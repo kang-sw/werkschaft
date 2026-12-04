@@ -8,7 +8,8 @@ import (
 	xhtml "golang.org/x/net/html"
 )
 
-// This is the authoring schema of ws-view.js compileElement and preprocess.
+// This is the authoring schema of compileElement and preprocessDsl in
+// agents-plugin-tool/frontend/src/ws-view/compiler.ts and dsl.ts.
 // Diagram annotations have a separate parent-specific schema.
 var viewSchema = map[string]string{
 	"v:article": "eyebrow title subtitle depth-lock",

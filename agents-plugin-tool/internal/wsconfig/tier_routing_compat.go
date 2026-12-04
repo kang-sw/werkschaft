@@ -167,6 +167,13 @@ func (g *TierGraph) validateTarget(target tierTarget, bare, packaged bool) error
 	if _, ok := g.bundles[target.name]; ok && g.targetsBundle(target, packaged) {
 		return nil
 	}
+	// An unsized reference could name a Global bundle before this group
+	// existed. Keep a dangling Project reference isolated; changed pointers
+	// are checked strictly by checkChangedPointers before a save.
+	if _, overridden := g.routing.Nodes[target.name]; g.project && !overridden &&
+		target.kind == tierTargetBundle && tierGroupsAfterBundles[target.name] {
+		return nil
+	}
 	if _, ok := g.nodes[target.name]; ok {
 		if bare {
 			return fmt.Errorf("target %q may not point to a node", target.name)
@@ -224,6 +231,28 @@ func (g *TierGraph) findCycle(names []string) []string {
 			if c := visit(name); c != nil {
 				return c
 			}
+		}
+	}
+	return nil
+}
+
+func (g *TierGraph) checkChangedPointers(pointers, prior map[string]string) error {
+	for _, selector := range sortedKeys(pointers) {
+		pointer := pointers[selector]
+		if pointer == prior[selector] {
+			continue
+		}
+		target, err := parseTierTarget(pointer)
+		if err != nil {
+			return err
+		}
+		if target.kind == tierTargetHarness || target.kind == tierTargetDynamic {
+			continue
+		}
+		strict := *g
+		strict.project = false
+		if err := strict.validateTarget(target, false, false); err != nil {
+			return err
 		}
 	}
 	return nil

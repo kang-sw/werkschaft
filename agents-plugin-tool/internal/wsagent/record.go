@@ -60,8 +60,11 @@ type Record struct {
 	// orders a binding against a worktree release in the same second
 	// (wsgit.BoundBeforeRelease). Additive: a record from before it has 0,
 	// and an older writer keeps it as an unknown member.
-	CreatedUnixNano int64  `json:"created_unix_nano,omitempty"`
-	ClosedAt        string `json:"closed_at,omitempty"`
+	CreatedUnixNano int64 `json:"created_unix_nano,omitempty"`
+	// NativeDiscardedAt is a T0 additive marker: older daemons preserve unknown
+	// top-level JSON members. It permits O(1) sweep skips and reopen recovery.
+	NativeDiscardedAt string `json:"native_discarded_at,omitempty"`
+	ClosedAt          string `json:"closed_at,omitempty"`
 	// DeadBindingClosure records the permanent refusal only when the runner
 	// automatically closes this binding. Legacy closes have no such evidence.
 	DeadBindingClosure *deadBindingClosure `json:"dead_binding_closure,omitempty"`
@@ -955,4 +958,18 @@ func normalizeExtChatAccess(ids []string) ([]string, error) {
 	out := slices.Clone(ids)
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+func (rec Record) nativeDiscardedForClose() bool {
+	if rec.NativeDiscardedAt == "" {
+		return false
+	}
+	if rec.ClosedAt != "" {
+		closedAt, ce := time.Parse(time.RFC3339, rec.ClosedAt)
+		discardAt, de := time.Parse(time.RFC3339, rec.NativeDiscardedAt)
+		if ce == nil && de == nil && discardAt.Before(closedAt) {
+			return false
+		}
+	}
+	return true
 }

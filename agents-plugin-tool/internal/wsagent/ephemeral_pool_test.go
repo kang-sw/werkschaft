@@ -18,6 +18,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fakeEphemeralBackend records every StartSpec and constructs fakeEphemeralProcess instances.
@@ -1513,6 +1514,608 @@ func TestEphemeralPoolAccountSlotResolutionDeadline(t *testing.T) {
 			}
 			if backend.startCount() != 0 {
 				t.Fatal("cancelled preflight launched a process")
+			}
+		})
+	}
+}
+
+// Phase timers are manual: no elapsed-time assertion or context fake clock.
+type fakeEphemeralPhaseTimer struct {
+	duration time.Duration
+	ch       chan time.Time
+	stopped  atomic.Bool
+}
+
+func (t *fakeEphemeralPhaseTimer) C() <-chan time.Time { return t.ch }
+func (t *fakeEphemeralPhaseTimer) Stop() bool          { return !t.stopped.Swap(true) }
+func (t *fakeEphemeralPhaseTimer) fire()               { t.ch <- time.Time{} }
+
+func ephemeralAwait[T any](t *testing.T, condition string, ch <-chan T) T {
+	t.Helper()
+	watchdog := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer watchdog.Stop()
+	select {
+	case value := <-ch:
+		return value
+	case <-watchdog.C:
+		t.Fatalf("timed out waiting for %s", condition)
+		var zero T
+		return zero
+	}
+}
+
+func installEphemeralPhaseTimers(pool *EphemeralPool) <-chan *fakeEphemeralPhaseTimer {
+	timers := make(chan *fakeEphemeralPhaseTimer, 8)
+	pool.newPhaseTimer = func(d time.Duration) ephemeralPhaseTimer {
+		timer := &fakeEphemeralPhaseTimer{duration: d, ch: make(chan time.Time, 1)}
+		timers <- timer
+		return timer
+	}
+	return timers
+}
+
+func assertEphemeralPhaseTimeout(t *testing.T, pool *EphemeralPool, err, want error) {
+	t.Helper()
+	if !errors.Is(err, want) || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrEphemeralStartFailed) {
+		t.Fatalf("phase error = %v, want %v without start-failed classification", err, want)
+	}
+	calls := pool.CallLog().List("").Calls
+	if len(calls) != 1 || calls[0].Status != EphemeralStatusTimedOut || calls[0].ErrorCode == nil || *calls[0].ErrorCode != EphemeralErrTimeout {
+		t.Fatalf("timeout call log = %+v", calls)
+	}
+	detail, _ := pool.CallLog().Get(calls[0].ID)
+	if detail.Error == nil || !strings.Contains(detail.Error.Text, want.Error()) {
+		t.Fatalf("phase error text = %+v, want %q", detail.Error, want.Error())
+	}
+}
+
+func TestEphemeralPoolResponseStartIgnoresMetadata(t *testing.T) {
+	metadataSent := make(chan struct{})
+	backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
+		p := newFakeEphemeralProcess(idx, true)
+		// Unbuffered deliveries establish that runTurn read these before expiry.
+		p.events = make(chan Event)
+		p.onInterrupt = func(*fakeEphemeralProcess) error { return ErrUnsupported }
+		p.onSend = func(p *fakeEphemeralProcess, _ string) {
+			for _, ev := range []Event{
+				{Harness: &HarnessReport{}}, {SessionID: "metadata"},
+				{Live: &wslive.Event{Kind: wslive.KindStatus}},
+				{LineEnd: true}, {TokenUsages: []TokenUsageDelta{{}}},
+			} {
+				p.events <- ev
+			}
+			close(metadataSent)
+		}
+		return p
+	}}
+	pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+	defer pool.Close()
+	timers := installEphemeralPhaseTimers(pool)
+	done := make(chan error, 1)
+	go func() {
+		_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude}, ResponseStartTimeout: 30 * time.Second, InferenceTimeout: 600 * time.Second})
+		done <- err
+	}()
+	phase1 := ephemeralAwait(t, "phase 1 timer", timers)
+	wstestutil.WaitSignal(t, "metadata consumed", metadataSent)
+	if phase1.duration != 30*time.Second || phase1.stopped.Load() {
+		t.Fatalf("metadata changed phase 1: duration=%v stopped=%v", phase1.duration, phase1.stopped.Load())
+	}
+	phase1.fire()
+	assertEphemeralPhaseTimeout(t, pool, ephemeralAwait(t, "phase 1 expiry", done), ErrResponseStartTimeout)
+}
+
+func TestEphemeralPoolInferencePhaseHandoff(t *testing.T) {
+	for _, activity := range []Event{{TurnStart: true}, {ModelContent: true}, {Live: &wslive.Event{Kind: wslive.KindAgent}}} {
+		t.Run(fmt.Sprintf("%+v", activity), func(t *testing.T) {
+			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
+				p := newFakeEphemeralProcess(idx, true)
+				p.onSend = func(p *fakeEphemeralProcess, _ string) { p.events <- activity }
+				return p
+			}}
+			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+			defer pool.Close()
+			timers := installEphemeralPhaseTimers(pool)
+			done := make(chan error, 1)
+			go func() {
+				_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude}, Timeout: time.Hour, ResponseStartTimeout: 30 * time.Second, InferenceTimeout: 600 * time.Second})
+				done <- err
+			}()
+			phase1 := ephemeralAwait(t, "phase 1", timers)
+			phase2 := ephemeralAwait(t, "phase 2 after activity", timers)
+			if !phase1.stopped.Load() || phase2.duration != 600*time.Second {
+				t.Fatalf("handoff: phase1 stopped=%v phase2=%v", phase1.stopped.Load(), phase2.duration)
+			}
+			// Even an already queued stale firing must have no effect after disarm.
+			phase1.fire()
+			phase2.fire()
+			assertEphemeralPhaseTimeout(t, pool, ephemeralAwait(t, "phase 2 expiry", done), ErrInferenceTimeout)
+		})
+	}
+}
+
+func TestEphemeralPoolTwoPhaseReplacesSingleBudget(t *testing.T) {
+	pool := NewEphemeralPool(EphemeralPoolOptions{SweepInterval: -1})
+	defer pool.Close()
+	for _, req := range []EphemeralRequest{
+		{ResponseStartTimeout: 30 * time.Second}, {InferenceTimeout: 600 * time.Second},
+		{Timeout: time.Second, ResponseStartTimeout: 30 * time.Second, InferenceTimeout: 600 * time.Second},
+	} {
+		ctx, cancel := pool.deriveTurnContext(context.Background(), req)
+		_, deadline := ctx.Deadline()
+		cancel()
+		if deadline {
+			t.Fatalf("two-phase request gained default/Timeout cap: %+v", req)
+		}
+	}
+	for _, req := range []EphemeralRequest{{}, {Timeout: time.Hour}} {
+		ctx, cancel := pool.deriveTurnContext(context.Background(), req)
+		deadline, ok := ctx.Deadline()
+		cancel()
+		budget := req.Timeout
+		if budget == 0 {
+			budget = DefaultEphemeralTimeout
+		}
+		if !ok || time.Until(deadline) > budget {
+			t.Fatalf("legacy deadline %v missing/outside budget %v", deadline, budget)
+		}
+	}
+}
+
+type ephemeralBackendFunc func(context.Context, StartSpec) (Process, error)
+
+func (f ephemeralBackendFunc) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	return f(ctx, spec)
+}
+
+// Close signals the blocked transport. A second fixture latch delays Send's
+// return after Close to prove that recovery joins it before releasing the gate.
+type blockedEphemeralSend struct {
+	*fakeEphemeralProcess
+	entered         chan struct{}
+	closed          chan struct{}
+	release         chan struct{}
+	returned        chan struct{}
+	transportEvents chan Event
+	activity        *Event
+	closeTransport  sync.Once
+}
+
+func newBlockedEphemeralSend() *blockedEphemeralSend {
+	return &blockedEphemeralSend{fakeEphemeralProcess: newFakeEphemeralProcess(1, true), entered: make(chan struct{}), closed: make(chan struct{}), release: make(chan struct{}), returned: make(chan struct{}), transportEvents: make(chan Event, 4)}
+}
+func (p *blockedEphemeralSend) Events() <-chan Event { return p.transportEvents }
+func (p *blockedEphemeralSend) Send(string) error {
+	close(p.entered)
+	defer close(p.returned)
+	if p.activity != nil {
+		p.transportEvents <- *p.activity
+	}
+	<-p.closed
+	<-p.release
+	// A late delivery is confined to the discarded process, never a successor.
+	p.transportEvents <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "stale", Final: true}}
+	p.transportEvents <- Event{TurnEnd: true}
+	return nil
+}
+func (p *blockedEphemeralSend) Close() error {
+	p.closeTransport.Do(func() { close(p.closed) })
+	return p.fakeEphemeralProcess.Close()
+}
+
+func waitEphemeralQueue(t *testing.T, pool *EphemeralPool, spec AcquireSpec) {
+	t.Helper()
+	wstestutil.Wait(t, "same-key caller enrolled behind held gate", func() (bool, string) {
+		pool.mu.Lock()
+		slot := pool.slots[slotKeyFor(spec)]
+		pool.mu.Unlock()
+		if slot == nil {
+			return false, "slot absent"
+		}
+		slot.gate.mu.Lock()
+		defer slot.gate.mu.Unlock()
+		return len(slot.gate.waiters) == 1, fmt.Sprintf("waiters=%d locked=%v", len(slot.gate.waiters), slot.gate.locked)
+	})
+}
+
+func TestEphemeralPoolBlockedSendClosesAndJoins(t *testing.T) {
+	for _, cut := range []string{"phase1", "phase2", "cancel", "cancel-inference-only", "pool-close"} {
+		t.Run(cut, func(t *testing.T) {
+			blocked := newBlockedEphemeralSend()
+			if cut == "phase2" {
+				blocked.activity = &Event{ModelContent: true}
+			}
+			var starts atomic.Int32
+			backend := ephemeralBackendFunc(func(context.Context, StartSpec) (Process, error) {
+				if starts.Add(1) == 1 {
+					return blocked, nil
+				}
+				return newFakeEphemeralProcess(2, true), nil
+			})
+			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+			defer pool.Close()
+			var release sync.Once
+			defer release.Do(func() { close(blocked.release) })
+			timers := installEphemeralPhaseTimers(pool)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			spec := AcquireSpec{Harness: BackendClaude, Mode: BoundedRotation}
+			req := EphemeralRequest{Acquire: spec, ResponseStartTimeout: 30 * time.Second, InferenceTimeout: 600 * time.Second}
+			if cut == "cancel-inference-only" {
+				req.ResponseStartTimeout = 0
+			}
+			done := make(chan error, 1)
+			go func() { _, err := pool.Execute(ctx, req); done <- err }()
+			wstestutil.WaitSignal(t, "transport Send entered", blocked.entered)
+			var shutdown chan struct{}
+			if cut == "phase1" {
+				ephemeralAwait(t, "phase 1 timer", timers).fire()
+			} else if cut == "phase2" {
+				phase1 := ephemeralAwait(t, "phase 1 before blocked activity", timers)
+				phase2 := ephemeralAwait(t, "activity while Send remains blocked", timers)
+				if !phase1.stopped.Load() {
+					t.Fatal("activity while Send blocked did not disarm phase 1")
+				}
+				phase1.fire()
+				phase2.fire()
+			} else if cut == "pool-close" {
+				shutdown = make(chan struct{})
+				go func() { defer close(shutdown); _ = pool.Close() }()
+			} else {
+				cancel()
+			}
+			err := ephemeralAwait(t, "cut returns caller before Send", done)
+			if cut == "phase1" {
+				assertEphemeralPhaseTimeout(t, pool, err, ErrResponseStartTimeout)
+			} else if cut == "phase2" {
+				assertEphemeralPhaseTimeout(t, pool, err, ErrInferenceTimeout)
+			} else if !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancel = %v", err)
+			}
+			wstestutil.WaitSignal(t, "recovery closed transport", blocked.closed)
+			blocked.mu.Lock()
+			interrupts, resets := blocked.interrupts, blocked.resets
+			blocked.mu.Unlock()
+			if interrupts != 0 || resets != 0 {
+				t.Fatalf("blocked Send interrupted/reset: %d/%d", interrupts, resets)
+			}
+			if cut == "pool-close" {
+				release.Do(func() { close(blocked.release) })
+				wstestutil.WaitSignal(t, "shutdown joined Send", shutdown)
+				return
+			}
+			nextDone := make(chan struct{})
+			var reply string
+			var nextErr error
+			go func() {
+				defer close(nextDone)
+				reply, nextErr = pool.Execute(context.Background(), EphemeralRequest{Acquire: spec, Prompt: "fresh"})
+			}()
+			waitEphemeralQueue(t, pool, spec)
+			if starts.Load() != 1 {
+				t.Fatal("slot reused before Send joined")
+			}
+			release.Do(func() { close(blocked.release) })
+			wstestutil.WaitSignal(t, "Send joined", blocked.returned)
+			wstestutil.WaitSignal(t, "successor completed", nextDone)
+			if nextErr != nil || reply != "p2:fresh" || starts.Load() != 2 {
+				t.Fatalf("successor reply=%q err=%v starts=%d", reply, nextErr, starts.Load())
+			}
+		})
+	}
+}
+
+func TestEphemeralPoolPhase1StartsAfterColdStart(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	backend := ephemeralBackendFunc(func(context.Context, StartSpec) (Process, error) {
+		close(entered)
+		<-release
+		p := newFakeEphemeralProcess(1, true)
+		p.onSend = nil
+		return p, nil
+	})
+	pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+	defer pool.Close()
+	defer once.Do(func() { close(release) })
+	timers := installEphemeralPhaseTimers(pool)
+	done := make(chan error, 1)
+	go func() {
+		_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude}, ResponseStartTimeout: 30 * time.Second})
+		done <- err
+	}()
+	wstestutil.WaitSignal(t, "cold start held before prompt", entered)
+	select {
+	case <-timers:
+		t.Fatal("phase timer armed during startup")
+	default:
+	}
+	once.Do(func() { close(release) })
+	phase1 := ephemeralAwait(t, "full phase 1 after startup", timers)
+	if phase1.duration != 30*time.Second {
+		t.Fatalf("phase 1 budget = %v", phase1.duration)
+	}
+	phase1.fire()
+	assertEphemeralPhaseTimeout(t, pool, ephemeralAwait(t, "phase 1 timeout", done), ErrResponseStartTimeout)
+}
+
+// Drives context deadline expiry by an event, independent of wall time. The
+// phase timer factory deliberately does not stand in for context deadlines.
+type ephemeralDeadlineContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c *ephemeralDeadlineContext) Done() <-chan struct{} { return c.done }
+func (c *ephemeralDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func assertEphemeralStartFailure(t *testing.T, err error, text string, cause error) {
+	t.Helper()
+	if !errors.Is(err, ErrEphemeralStartFailed) || err.Error() != text || (cause != nil && !errors.Is(err, cause)) {
+		t.Fatalf("start error = %v, want exact %q and cause %v", err, text, cause)
+	}
+}
+
+func TestEphemeralPoolStartFailedClassification(t *testing.T) {
+	t.Run("startup", func(t *testing.T) {
+		cause := errors.New("backend refused")
+		pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: &fakeEphemeralBackend{startErr: cause}}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+		defer pool.Close()
+		_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude}})
+		assertEphemeralStartFailure(t, err, "ephemeral pool: startup: backend refused", cause)
+	})
+	t.Run("unknown-and-closed", func(t *testing.T) {
+		pool := NewEphemeralPool(EphemeralPoolOptions{SweepInterval: -1})
+		defer pool.Close()
+		_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: "not-a-harness"}})
+		assertEphemeralStartFailure(t, err, `ephemeral pool: unknown harness "not-a-harness"`, nil)
+		_ = pool.Close()
+		_, err = pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude}})
+		assertEphemeralStartFailure(t, err, ErrEphemeralPoolClosed.Error(), ErrEphemeralPoolClosed)
+	})
+	t.Run("invalid-request-schema", func(t *testing.T) {
+		pool := NewEphemeralPool(EphemeralPoolOptions{SweepInterval: -1})
+		defer pool.Close()
+		var schema map[string]any
+		parseErr := json.Unmarshal([]byte("{"), &schema)
+		_, err := pool.Execute(context.Background(), EphemeralRequest{ResponseSchema: json.RawMessage("{")})
+		assertEphemeralStartFailure(t, err, "ephemeral pool: invalid response schema: "+parseErr.Error(), nil)
+		var syntax *json.SyntaxError
+		if !errors.As(err, &syntax) {
+			t.Fatalf("schema error chain lost: %v", err)
+		}
+	})
+	for _, phase := range []string{"queue", "startup", "reset"} {
+		t.Run(phase+"-timeout", func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
+				if phase == "startup" {
+					close(entered)
+					<-release
+				}
+				p := newFakeEphemeralProcess(idx, true)
+				if phase == "queue" {
+					p.onSend = func(*fakeEphemeralProcess, string) { close(entered) }
+				}
+				if phase == "reset" {
+					p.onResetCtx = func(ctx context.Context) error { close(entered); <-ctx.Done(); return ctx.Err() }
+				}
+				return p
+			}}
+			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+			defer pool.Close()
+			defer once.Do(func() { close(release) })
+			spec := AcquireSpec{Harness: BackendClaude}
+			if phase == "reset" {
+				if _, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: spec}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			holderDone := make(chan struct{})
+			if phase == "queue" {
+				go func() {
+					defer close(holderDone)
+					_, _ = pool.Execute(context.Background(), EphemeralRequest{Acquire: spec})
+				}()
+				wstestutil.WaitSignal(t, "holder Send", entered)
+			}
+			ctx := &ephemeralDeadlineContext{Context: context.Background(), done: make(chan struct{})}
+			done := make(chan error, 1)
+			go func() { _, err := pool.Execute(ctx, EphemeralRequest{Acquire: spec}); done <- err }()
+			if phase == "queue" {
+				waitEphemeralQueue(t, pool, spec)
+			} else {
+				wstestutil.WaitSignal(t, "pre-send phase entered", entered)
+			}
+			close(ctx.done)
+			err := ephemeralAwait(t, "pre-send deadline result", done)
+			prefix := "ephemeral pool: queue/startup: "
+			if phase == "startup" {
+				prefix = "ephemeral pool: startup: "
+			}
+			assertEphemeralStartFailure(t, err, prefix+context.DeadlineExceeded.Error(), context.DeadlineExceeded)
+			once.Do(func() { close(release) })
+			if phase == "queue" {
+				_ = pool.Close()
+				wstestutil.WaitSignal(t, "holder canceled and joined", holderDone)
+			}
+		})
+	}
+}
+
+func TestEphemeralPoolTurnFailuresAreNotStartFailures(t *testing.T) {
+	for _, kind := range []string{"turn", "invalid-json", "schema"} {
+		t.Run(kind, func(t *testing.T) {
+			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
+				p := newFakeEphemeralProcess(idx, true)
+				p.onSend = func(p *fakeEphemeralProcess, _ string) {
+					if kind == "turn" {
+						p.events <- Event{TurnEnd: true, TurnError: "turn failed"}
+						return
+					}
+					text := "invalid"
+					if kind == "schema" {
+						text = `{"answer":1}`
+					}
+					p.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: text, Final: true}}
+					p.events <- Event{TurnEnd: true}
+				}
+				return p
+			}}
+			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+			defer pool.Close()
+			_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude}, ResponseSchema: json.RawMessage(`{"type":"object","required":["missing"]}`)})
+			if err == nil || errors.Is(err, ErrEphemeralStartFailed) {
+				t.Fatalf("turn classification = %v", err)
+			}
+			if kind == "invalid-json" && !errors.Is(err, ErrInvalidJSONResponse) {
+				t.Fatal(err)
+			}
+			if kind == "schema" && !errors.Is(err, ErrSchemaViolation) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestEphemeralTurnActivityMapperEvidence(t *testing.T) {
+	acp := func() lineMapper {
+		m := newACPMapper("s", agyDialect{})
+		m.ephemeral = true
+		m.promptSent("prompt")
+		return m
+	}
+	werkMap := func(line string) []Event {
+		var l werk.Line
+		if err := json.Unmarshal([]byte(line), &l); err != nil {
+			t.Fatal(err)
+		}
+		return newWerkMapper("s").mapEvent(l)
+	}
+	for _, tc := range []struct {
+		name   string
+		mapper func() lineMapper
+		line   string
+		want   bool
+		field  string
+	}{
+		{"codex/turn-started", func() lineMapper { return newCodexMapper("s") }, `{"method":"turn/started","params":{"threadId":"s","turn":{"id":"t1"}}}`, true, "TurnStart"},
+		{"pi-rpc/agent-start", func() lineMapper { return newPiRPCMapper("s", "", false) }, `{"type":"agent_start"}`, true, "TurnStart"},
+		{"werk/turn-start", nil, `{"t":"turn_start","turn":1,"turn_id":"t1"}`, true, "TurnStart"},
+		{"acp-agy/message", acp, `{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}`, true, "TurnStart"},
+		{"acp-agy/thought", acp, `{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking"}}}}`, true, "TurnStart"},
+		{"acp-agy/tool", acp, `{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read","status":"pending"}}}`, true, "TurnStart"},
+		{"claude/message-start", func() lineMapper { return newClaudeMapper(StartSpec{Ephemeral: true}) }, `{"type":"stream_event","event":{"type":"message_start","message":{"role":"assistant"}}}`, true, "ModelContent"},
+		{"claude/init", func() lineMapper { return newClaudeMapper(StartSpec{Ephemeral: true}) }, `{"type":"system","subtype":"init","session_id":"s","permissionMode":"dontAsk","tools":[],"mcp_servers":[]}`, false, ""},
+		{"codex/rate-limits", func() lineMapper { return newCodexMapper("s") }, `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":1,"windowDurationMins":300,"resetsAt":1111111111}}}}`, false, ""},
+		{"acp-agy/usage", acp, `{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"usage_update","used":9404,"size":1048576}}}`, false, ""},
+		{"werk/init", nil, `{"t":"init","session":"s","version":"1"}`, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []Event
+			if tc.mapper != nil {
+				events = tc.mapper().mapLine([]byte(tc.line), nopReplies{})
+			} else {
+				events = werkMap(tc.line)
+			}
+			if len(events) == 0 {
+				t.Fatal("representative protocol line mapped no events")
+			}
+			got := slices.ContainsFunc(events, ephemeralTurnActivity)
+			if got != tc.want {
+				t.Fatalf("disarms=%v want=%v events=%+v", got, tc.want, events)
+			}
+			if tc.field == "TurnStart" && !slices.ContainsFunc(events, func(e Event) bool { return e.TurnStart }) {
+				t.Fatalf("missing TurnStart: %+v", events)
+			}
+			if tc.field == "ModelContent" && !slices.ContainsFunc(events, func(e Event) bool { return e.ModelContent && e.Live == nil }) {
+				t.Fatalf("missing bare ModelContent: %+v", events)
+			}
+		})
+	}
+}
+
+func TestEphemeralTurnActivityFields(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event Event
+		want  bool
+	}{
+		{"empty", Event{}, false}, {"harness", Event{Harness: &HarnessReport{}}, false},
+		{"session", Event{SessionID: "s"}, false}, {"line-end", Event{LineEnd: true}, false},
+		{"usage", Event{TokenUsages: []TokenUsageDelta{{Input: 1}}}, false},
+		{"status", Event{Live: &wslive.Event{Kind: wslive.KindStatus}}, false},
+		{"turn-start", Event{TurnStart: true}, true}, {"model-content", Event{ModelContent: true}, true},
+		{"retry", Event{Retry: &wslive.Retry{}}, true},
+		{"reply", Event{Live: &wslive.Event{Kind: wslive.KindReply}}, true},
+		{"tool", Event{Live: &wslive.Event{Kind: wslive.KindAgent}}, true},
+		{"turn-end", Event{TurnEnd: true}, true}, {"fatal", Event{Fatal: errors.New("fatal")}, true},
+		{"metadata-plus-activity", Event{SessionID: "s", TurnStart: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ephemeralTurnActivity(tc.event); got != tc.want {
+				t.Fatalf("activity=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEphemeralPoolZeroPhaseBudgetUsesCallerContext(t *testing.T) {
+	for _, phase1Budget := range []time.Duration{0, 30 * time.Second} {
+		t.Run(fmt.Sprintf("phase1=%v", phase1Budget), func(t *testing.T) {
+			processed := make(chan struct{})
+			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
+				p := newFakeEphemeralProcess(idx, true)
+				p.events = make(chan Event)
+				p.onInterrupt = func(*fakeEphemeralProcess) error { return ErrUnsupported }
+				p.onSend = func(p *fakeEphemeralProcess, _ string) {
+					p.events <- Event{TurnStart: true}
+					// The next receive establishes that the first event was handled.
+					p.events <- Event{SessionID: "after-activity"}
+					close(processed)
+				}
+				return p
+			}}
+			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+			defer pool.Close()
+			timers := installEphemeralPhaseTimers(pool)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req := EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude}, ResponseStartTimeout: phase1Budget}
+			if phase1Budget == 0 {
+				req.InferenceTimeout = 600 * time.Second
+			}
+			done := make(chan error, 1)
+			go func() { _, err := pool.Execute(ctx, req); done <- err }()
+			wstestutil.WaitSignal(t, "activity handled", processed)
+			timer := ephemeralAwait(t, "only nonzero phase has timer", timers)
+			if phase1Budget == 0 {
+				if timer.duration != 600*time.Second {
+					t.Fatalf("inference-only timer=%v", timer.duration)
+				}
+			} else {
+				if !timer.stopped.Load() || timer.duration != phase1Budget {
+					t.Fatal("response-only timer not disarmed")
+				}
+				// A queued firing from the disarmed phase cannot replace caller cancellation.
+				timer.fire()
+			}
+			select {
+			case <-timers:
+				t.Fatal("zero phase armed an extra timer")
+			default:
+			}
+			cancel()
+			if err := ephemeralAwait(t, "caller cancellation", done); !errors.Is(err, context.Canceled) || errors.Is(err, ErrEphemeralStartFailed) {
+				t.Fatalf("zero phase result=%v", err)
 			}
 		})
 	}

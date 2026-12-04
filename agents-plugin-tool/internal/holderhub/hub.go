@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/childenv"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 )
@@ -358,6 +359,7 @@ func (h *Hub) launch(spec wsholder.LaunchSpec, manager *core.Manager, kind strin
 // normalizeEnvironment follows os/exec's last-entry-wins rule, dropping the
 // Windows hidden per-drive entries which Core deliberately does not accept.
 func normalizeEnvironment(env []string, windows bool) []string {
+	env = childenv.Scrub(env, windows)
 	out := make([]string, 0, len(env))
 	seen := map[string]bool{}
 	for i := len(env) - 1; i >= 0; i-- {

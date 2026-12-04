@@ -498,6 +498,22 @@ func (c *conv) checkInterrupt() {
 	if err != nil || len(recs) == 0 {
 		return
 	}
+	if p := c.summaryPending; p != nil {
+		c.summaryPending = nil
+		p.cancel(errSummaryInterrupted)
+		// Slot-switch rollback is the only abort hook and also runs in its
+		// failure callback. Callbacks alone settle workers and roll back once.
+		p.finish(errSummaryInterrupted, true)
+		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
+		c.compactOrigin = ""
+		c.finishAlarmCompactionBoundary()
+		c.releaseHeld()
+		c.publishCompaction(false)
+		if !c.turn && !c.compacting {
+			c.armIdle()
+			c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
+		}
+	}
 	if _, err := c.cancelTurn(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: interrupt: %v\n", c.rec.ReplyID, err)
 		c.stopProcess("")

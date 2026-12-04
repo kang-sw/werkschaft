@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 47a8e7b32bb1bd91
 sage-review-completeness-reviewed: 47a8e7b32bb1bd91
+completed: 2026-12-04
 ---
 
 # Pooled compaction summary: self-tuple fallback, 2-phase timeout, and pooled default
@@ -674,3 +675,180 @@ end), using the existing fake pool and runner clock seams; the pool's
   in the Result: which first event each ephemeral slot emits after Send.
 - Performance: the compaction path adds no file operations (assert or measure
   per `performance.md`).
+
+### Result (5c1333ff1) - 2026-12-04
+
+Landed in `0e46760ea..5c1333ff1` on `impl/develop/gas-gush-skied`, in four
+commits: spine `61296ce14`, pool `c9e084c77`, compaction `ef458a565`, and
+default `5c1333ff1`.
+
+- **2-phase timeout** (`ephemeral_pool.go`):
+  - New opt-in fields `EphemeralRequest.ResponseStartTimeout` and
+    `InferenceTimeout`.
+  - Sentinels `ErrResponseStartTimeout` and `ErrInferenceTimeout` wrap
+    `context.DeadlineExceeded`. The call-log code stays `timeout`, and the
+    error text names the phase. `ErrEphemeralStartFailed` is added through an
+    `ephemeralStartError` wrapper that keeps the exact text and unwrap chain on
+    every pre-Send return.
+  - `deriveTurnContext` drops the `Timeout`/`p.defaultTimeout` cap when either
+    phase budget is positive.
+  - `runTurn` sends asynchronously in the opted-in mode and selects over Send
+    completion, events, the phase timer, and ctx together.
+  - `ephemeralTurnActivity` implements `(2178)`. A pool-local
+    `newPhaseTimer` seam returns an `ephemeralPhaseTimer`.
+  - A pending Send is closed and joined in `reclaimTurn` while the gate stays
+    held: no interrupt, no reset, and a fresh successor process.
+  - When both fields are zero, Send stays synchronous with the single budget.
+  - An audit of 21 Execute caller files found no non-nil `==` comparisons and
+    no concrete type assertions that the wrapper breaks.
+- **Claude**: `claudeEphemeralArgs` adds `--include-partial-messages`. Final
+  reply text is identical with and without partial messages.
+- **Pooled compaction** (`pooled_compaction.go`):
+  - `compactionSummaryTimeout` and the outer deadline are removed. The context
+    is created with `context.WithCancelCause`: `errSummarySuperseded` and
+    `errSummaryInterrupted` wrap `context.Canceled`, and Stop, close, and quit
+    use a plain cancel.
+  - Each attempt passes `pooledSummaryResponseStartBudget` (30s) and
+    `pooledSummaryInferenceBudget` (600s) with `Timeout` 0. Both are package
+    vars that tests override.
+  - Attempt chain: the primary target, or `unavailable`, then exactly one
+    eligible `summarySelfTuple` attempt with Role `compaction-self-fallback`.
+    The self tuple bypasses `capSummaryRoute`.
+  - Skip reasons are `canceled`, `superseded`, `no_self_tuple`,
+    `unsupported_harness`, and `same_tuple`. Tuple identity is
+    `summaryTupleKey`, the pool slot key without mode or prompt.
+  - Re-entry is guarded once, after the last attempt.
+  - `classifyPooledSummary` checks classes in this order: canceled,
+    phase1_timeout, phase2_timeout, start_failed, invalid_json,
+    schema_violation, turn_failed, rejected_summary.
+  - `c.r.opts.Log` gets the lines `compaction summary primary`, `fallback`,
+    `fallback result`, and `outcome`
+    (pooled|self_fallback|mechanical|aborted).
+  - `pooledSummaryEnabled(req)` implements the effective mode: it reads the
+    configured mode from the source `c.rec.Backend`, then requires usable
+    wiring (`cache.wired`) and, on the destination harness, a routed primary
+    or self-harness support. All three call sites use it: the Stage-1 skip,
+    `gatesAutoNativeFallback`, and `startPooledRotation`.
+- **Interrupt** (`checkInterrupt`): after drained interrupt records, it clears
+  `summaryPending`, cancels with `errSummaryInterrupted`, and runs
+  `p.finish(err, true)` failure callbacks. It then clears the command, resume,
+  and origin flags, settles the alarm boundary, releases held input, publishes
+  state, and arms idle. `cancelTurn` and forced worktree release are unchanged.
+- **Default**:
+  - `CompactionDefaults[compaction.summary_mode] = pooled`.
+  - The onboarding fallback is `pooled`.
+  - All 11 locale `js.settings.key.compaction.summary_mode.description`
+    strings name pooled as the default.
+  - The onboarding strings at L1668 name no default and are unchanged.
+  - Settings digest: no regeneration needed; its digest test passes.
+
+Per-harness Phase-1 trigger evidence: the first activity event after Send,
+from a real-mapper table test over recorded protocol lines in
+`ephemeral_pool_test.go`. This shows mapping behavior only, not live backend
+latency.
+
+| Harness | First activity event after Send | Disarms Phase 1 |
+|---|---|---|
+| claude (ephemeral, non-lead mapper) | `stream_event` (`message_start`) → bare `ModelContent` | yes |
+| codex | `turn/started` → `TurnStart` | yes |
+| pi (rpc) | `agent_start` → `TurnStart` | yes |
+| werk | `turn_start` → `TurnStart` | yes |
+| acp / agy | `agent_message_chunk` / `agent_thought_chunk` / `tool_call` → `TurnStart` | yes |
+| metadata only | Claude `init`, codex `account/rateLimits/updated`, ACP `usage_update`, Werk init, `Harness`/`SessionID`-only, `KindStatus` Live | no |
+
+Overridable-budget test coverage:
+
+- Pool:
+  - Phase 1 with metadata-only events and `KindStatus` Live, which do not
+    disarm.
+  - Phase 2 silence cut after the disarm.
+  - A stale Phase-1 fire after the disarm.
+  - No default cap when phases are set and `Timeout` is 0.
+  - Both phases zero keeps the legacy behavior.
+  - A slow cold start inside `startupTimeout` does not consume Phase 1.
+  - Blocked Send cut at Phase 1, at Phase 2, by caller cancel, and by pool
+    close.
+  - A same-key caller waits for the Send join and gets a fresh successor.
+  - Start, error, and schema classifications.
+- Compaction: tests override the package budget vars.
+  - `TestPooledSummaryAttemptChain`: every primary class, then self success,
+    or both failing to a mechanical rotation. Two attributed calls, the
+    budgets passed, one rotation, and the fixed log chain.
+  - `TestPooledSummaryFallbackEligibility`: primary success without a
+    fallback, same tuple, unsupported self harness, and a primary that is
+    unavailable so only self runs.
+  - `TestPooledSummaryEffectiveModeAndTuples`: no pool, empty prompt or
+    schema, no launchable route, source-versus-destination keying, the Werk
+    empty slot, empty model/effort, and an above-ceiling self tuple.
+  - `TestPooledSummarySwitchUsesDestinationFallback`, using a real
+    SwitchHarness.
+  - `TestPooledSummaryInterruptRestoresIdle`.
+  - `TestPooledSummaryCancellationAndInvalidation`: Stop, CloseConversation,
+    runner quit, turn invalidation, and supersede. One call, outcome
+    `aborted`.
+  - `TestPooledSummaryForcedReleaseCancelTurnUnchanged`.
+  - Extended `TestPooledSummaryWorkerQuotaHoldsReport`: worker self success,
+    the mechanical worker checkpoint, and Interrupt during a quota rotation
+    and during a natural post-turn threshold rotation. The turn settles with a
+    single parent report and no stale `PendingCompaction`.
+  - Existing no-file-operation tests cover the new paths, and the counted
+    delta stays zero.
+- Default: `TestCompactionSummaryModeLayerMajor` and
+  `TestCompactionRegistryManifestParity` assert the `pooled` builtin; the
+  explicit `self` override cases are retained. No wsagent test depended on
+  the `self` builtin implicitly, because unwired sessions keep self semantics
+  through the effective mode.
+
+Verification, all on w5090:
+
+- `go test -count=1 -short -run 'EphemeralPool|ClaudeEphemeral|TurnActivity' ./internal/wsagent`:
+  PASS, 3.584s.
+- `go test -count=1 -race -run 'Ephemeral|Claude' ./internal/wsagent`: PASS,
+  26.815s.
+- `go test -count=1 -short -run 'Pooled|Compaction|Stage1|NativeFallback|Interrupt|Ephemeral' ./internal/wsagent`:
+  PASS, 45.098s.
+- `go test -count=1 -race -run 'Pooled|Summary|Interrupt|NativeFallback|Stage1' ./internal/wsagent`:
+  PASS, 22.853s.
+- `go test -count=1 -short ./internal/wstestutil`: PASS, ratchet green.
+- `go test -count=1 -short ./internal/wsconfig`: PASS.
+- Targeted `Compaction|Settings|Manifest|Onboarding` in `./internal/mcp` and
+  `./internal/wsdashboard`: PASS, including the settings digest test.
+- Onboarding node suite: 23/23 PASS.
+- `generate-package-assets.py --check`: PASS.
+- Final gate `go test -count=1 -short -race ./internal/wsagent ./internal/wsconfig ./internal/mcp`:
+  no data races; wsconfig ok. It failed only the pre-existing
+  `TestCommonCodeHasNoHarnessNameBranch` (wsagent) and
+  `TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance` (mcp).
+- `GOOS=windows go vet ./...`: exit 0.
+- gofmt on touched files and `git diff --check`: clean.
+- Lite review: clean, with 0 Critical, 0 Important, and 0 Minor findings.
+
+Pre-existing failures outside this branch's files are left for follow-up. The
+branch does not touch their sources; the only dashboard change is one +2-byte
+onboarding JS line.
+
+- `TestCommonCodeHasNoHarnessNameBranch`: harness-name literals in
+  `internal/wsdashboard/account_slot_signin.go`.
+- `TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance`.
+- `TestBoardTopicSkipKeepsHeadsAndSheets`.
+- `TestScriptLineStartMetadata`: 469758 > 450000 bytes.
+- `TestSessionOverlayLayerScale`.
+- wsi18n: missing `js.loading` in the Overview code, confirmed at
+  `ef458a565`.
+
+Decisions:
+
+- Async Send in either opted-in mode, including inference-only calls, so
+  caller cancellation bounds the zero-budget response-start phase.
+- The call-log shape is unchanged (T0): phases differ by sentinel and text.
+- `summaryAccountSlot` returns the empty slot for any non-slot harness on both
+  the primary and the self tuple. This fixes the same-destination Werk
+  `default` slot rejection.
+- The Interrupt hook runs only the failure callbacks, not the abort hooks. The
+  only abort hook, the account-slot 2b rollback, already runs through its
+  failure callback, so this avoids a double rollback.
+- Under the pooled default, `loadCompactionSummary` resolves the tier graph for
+  wired sessions at config load. That happens at startup or config refresh,
+  not on the interactive path.
+- gofmt realigned the `wsconfig/compaction.go` const block. The base file was
+  not gofmt-clean.

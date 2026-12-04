@@ -17,6 +17,16 @@ import (
 // surfaces. WS_WINDOW_MODES_CAPTURE=<dir> additionally writes per-mode
 // screenshots, mockup references and a scroll/resize/mode-switch trace report.
 func TestCompanionWindowModesBrowser(t *testing.T) {
+	runCompanionWindowModesBrowser(t)
+}
+
+func TestCompanionCharacterHideBrowser(t *testing.T) {
+	t.Setenv("WS_COMPANION_HIDE_ONLY", "1")
+	runCompanionWindowModesBrowser(t)
+}
+
+func runCompanionWindowModesBrowser(t *testing.T) {
+	t.Helper()
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

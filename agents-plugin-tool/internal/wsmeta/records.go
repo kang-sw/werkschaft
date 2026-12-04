@@ -278,6 +278,87 @@ func (s *Store) Record(ctx context.Context, replyID string) (AgentRecord, bool, 
 	return rec, found, err
 }
 
+// Records reads and assembles every agent record from the store's snapshot,
+// deltas, and holder cursors. It is read-only and, like Load, requires the
+// legacy import to have committed before serving the result.
+func (s *Store) Records(ctx context.Context) (map[string]AgentRecord, error) {
+	var records map[string]AgentRecord
+	err := s.read(ctx, func(q querier) error {
+		if err := s.requireImported(ctx, q); err != nil {
+			return err
+		}
+		assembled, err := loadRecords(ctx, q)
+		if err != nil {
+			return err
+		}
+		records = assembled
+		return nil
+	})
+	return records, err
+}
+
+func loadRecords(ctx context.Context, q querier) (map[string]AgentRecord, error) {
+	type recordParts struct {
+		gen      string
+		snapshot []byte
+		deltas   [][]byte
+		cursors  map[string]uint64
+	}
+	parts := map[string]*recordParts{}
+	if err := each(ctx, q, `SELECT reply_id, session_gen, snapshot_json FROM agent_records ORDER BY reply_id`, func(row scanner) error {
+		var id string
+		p := &recordParts{cursors: map[string]uint64{}}
+		if err := row.Scan(&id, &p.gen, &p.snapshot); err != nil {
+			return err
+		}
+		parts[id] = p
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := each(ctx, q, `SELECT reply_id, patch_json FROM agent_record_deltas ORDER BY reply_id, seq`, func(row scanner) error {
+		var id string
+		var delta []byte
+		if err := row.Scan(&id, &delta); err != nil {
+			return err
+		}
+		if p := parts[id]; p != nil {
+			p.deltas = append(p.deltas, delta)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := each(ctx, q, `SELECT reply_id, holder_id, holder_seq FROM agent_holder_cursors ORDER BY reply_id, holder_id`, func(row scanner) error {
+		var id, holder string
+		var seq int64
+		if err := row.Scan(&id, &holder, &seq); err != nil {
+			return err
+		}
+		if p := parts[id]; p != nil {
+			p.cursors[holder] = uint64(seq)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	records := make(map[string]AgentRecord, len(parts))
+	for id, p := range parts {
+		assembled, err := mergeRecord(p.snapshot, p.deltas, p.cursors)
+		if err != nil {
+			return nil, fmt.Errorf("agent record %s: %w", id, err)
+		}
+		records[id] = AgentRecord{
+			ReplyID:       id,
+			SessionGen:    p.gen,
+			JSON:          assembled,
+			HolderCursors: p.cursors,
+			Deltas:        len(p.deltas),
+		}
+	}
+	return records, nil
+}
+
 func loadRecordParts(ctx context.Context, q querier, replyID string) ([]byte, [][]byte, error) {
 	var snapshot []byte
 	if err := q.QueryRowContext(driverCtx(ctx), `SELECT snapshot_json FROM agent_records WHERE reply_id = ?`, replyID).Scan(&snapshot); err != nil {

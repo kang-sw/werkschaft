@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -206,6 +207,10 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	}
 	// From the full set, before any record is loaded or rejoined, so a
 	// child read before its parent is admitted from that parent.
+	r.mu.Lock()
+	r.nativeDiscardStartup = all
+	r.mu.Unlock()
+	defer func() { r.mu.Lock(); r.nativeDiscardStartup = nil; r.mu.Unlock() }()
 	r.resolveSpawnerBackends(all)
 	dead := map[string]*admissionRefusal{}
 	bindings := map[string]resolvedAgentBinding{}
@@ -508,6 +513,12 @@ func (r *Runner) closeAtStart(rec Record) bool {
 	now := r.opts.Now()
 	// An orphan's cut-off turn ends here, as close ends a running one.
 	stampClosed(&rec, now)
+	if !rec.Lead && (rec.HolderID == "" || r.opts.Holders == nil) {
+		if r.opts.Holders == nil {
+			rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		}
+		r.discardChildNativeSession(&rec, now)
+	}
 	if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
 		return false
@@ -617,6 +628,11 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 	if !inventory.Incomplete {
 		r.finalizeDeadHolders(deadHolders, listed)
 	}
+	stopped := map[string]bool{}
+	present := map[string]bool{}
+	for _, info := range listed {
+		present[info.ID] = true
+	}
 	for _, info := range listed {
 		var meta holderSession
 		if json.Unmarshal(info.Session, &meta) != nil || retiredPiHolders[info.ID] || meta.retiredPi() {
@@ -633,10 +649,13 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 			continue
 		}
 		fmt.Fprintf(r.opts.Log, "agent: ending conversation holder %s of %s: no open conversation runs under it\n", info.ID, meta.ReplyID)
-		if err := r.opts.Holders.Stop(info.ID); err != nil {
+		if err := r.opts.Holders.Stop(info.ID); err != nil && (!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 			fmt.Fprintf(r.opts.Log, "agent: stop holder %s: %v\n", info.ID, err)
+		} else if meta.Kind == holderKindAgentWorker {
+			stopped[info.ID] = true
 		}
 	}
+	r.finalizeOrphanChildHolders(stopped, present, deadHolders, !inventory.Incomplete)
 	return stillRecovering
 }
 

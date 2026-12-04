@@ -203,19 +203,22 @@ async function overflow(page) {
           assert.deepEqual(await sourceLocator.evaluate(el => ({ height: el.getBoundingClientRect().height, style: el.style.height })),
             sourceSize, 'modal height reports leave the original frame height unchanged');
 
+          assert.equal(await shell.locator('.wsv-side-sheet,.wsv-glass-popover').count(), 0,
+            'flowchart retires side-sheet and glass popover in favor of 3-tier cards');
+          await alpha.locator('.wsv-tile-detail:visible').filter({ hasText: 'Interactive Alpha detail.' }).waitFor();
           await alpha.click();
-          const detail = shell.locator('.wsv-detail-body:visible').filter({ hasText: 'Interactive Alpha detail.' });
-          await detail.waitFor();
+          await focused.waitForFunction(() => document.querySelector('.wsv-focused-diagram .wsv-tile[data-node-id="A"]')?.getAttribute('data-ws-active') === 'true');
           const beta = shell.locator('.wsv-tile').filter({ hasText: 'Target Beta' });
+          await beta.locator('.wsv-tile-detail:visible').filter({ hasText: 'Interactive Beta detail.' }).waitFor();
           await beta.click();
-          await shell.locator('.wsv-detail-body:visible').filter({ hasText: 'Interactive Beta detail.' }).waitFor();
+          await focused.waitForFunction(() => document.querySelector('.wsv-focused-diagram .wsv-tile[data-node-id="B"]')?.getAttribute('data-ws-active') === 'true');
           await tab.screenshot({ path: path.join(artifacts, hostKind + '-' + exit + '.png') });
           await sourceSurvives();
           if (exit === 'Escape') {
             await beta.focus();
             await beta.press('Escape');
-            await shell.locator('.wsv-detail-body:visible').waitFor({ state: 'hidden' });
-            assert(await modal.isVisible(), 'first Escape consumes the active detail before fullscreen');
+            await focused.waitForFunction(() => document.querySelector('.wsv-focused-diagram .wsv-tile[data-node-id="B"]')?.getAttribute('data-ws-active') === 'false');
+            assert(await modal.isVisible(), 'first Escape consumes the active flowchart selection before fullscreen');
             await beta.press('Escape');
           } else if (exit === 'host-close') {
             await widthButton.click(); // the next reopen must reset this extended state

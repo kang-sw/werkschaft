@@ -301,6 +301,9 @@ func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (b
 			return true, err
 		}
 	}
+	oldSessionID, srcSlot := rec.SessionID, rec.AccountSlotID
+	srcHome := c.r.resolveAccountSlotHome(rec.Backend, srcSlot)
+	dstHome := c.r.resolveAccountSlotHome(rec.Backend, pending)
 	req := &compactRequest{
 		resume:          false,
 		triggerPath:     "account_slot_restart_2b",
@@ -320,6 +323,12 @@ func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (b
 			return errors.New("account slot restart rotation did not complete")
 		}
 		c.commitHarnessSlotCursor(admitCur)
+		if oldSessionID != "" && c.record().SessionID != oldSessionID {
+			c.r.cleanupMigratedSlotCopy(rec.ReplyID, rec.Backend, srcSlot, srcHome, oldSessionID)
+			if dstHome != "" && filepath.Clean(dstHome) != filepath.Clean(srcHome) {
+				c.r.cleanupMigratedSlotCopy(rec.ReplyID, rec.Backend, pending, dstHome, oldSessionID)
+			}
+		}
 		return nil
 	})
 }
@@ -457,6 +466,8 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 func (c *conv) fallbackSlot2aTo2b(cause error) error {
 	fmt.Fprintf(c.r.opts.Log, "agent %s: slot 2a post-resume turn rejected (%v); falling back to 2b session rotation\n", c.rec.ReplyID, cause)
 	rec := c.record()
+	oldSessionID, curSlot := rec.SessionID, rec.AccountSlotID
+	curHome := c.r.resolveAccountSlotHome(rec.Backend, curSlot)
 	req := &compactRequest{
 		resume:          false,
 		triggerPath:     "account_slot_2b_fallback",
@@ -471,6 +482,9 @@ func (c *conv) fallbackSlot2aTo2b(cause error) error {
 		}
 		if !rotated {
 			return errors.New("slot 2b fallback rotation did not complete")
+		}
+		if oldSessionID != "" && c.record().SessionID != oldSessionID {
+			c.r.cleanupMigratedSlotCopy(rec.ReplyID, rec.Backend, curSlot, curHome, oldSessionID)
 		}
 		return nil
 	})
@@ -587,6 +601,9 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 
 	// Path 2b: rotateExternalSession with target slot committed between
 	// retireCompactionProcess and startLead/startWorker.
+	oldSessionID, srcSlot := rec.SessionID, rec.AccountSlotID
+	srcHome := c.r.resolveAccountSlotHome(rec.Backend, srcSlot)
+	dstHome := c.r.resolveAccountSlotHome(rec.Backend, target)
 	prevPending := rec.PendingAccountSlotID
 	prevStamp := cloneAccountSlotStamp(rec.AccountSlotStamp)
 	c.update(func(r *Record) {
@@ -625,6 +642,12 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 			return err
 		}
 		c.commitHarnessSlotCursor(admitCur)
+		if oldSessionID != "" && c.record().SessionID != oldSessionID {
+			c.r.cleanupMigratedSlotCopy(rec.ReplyID, rec.Backend, srcSlot, srcHome, oldSessionID)
+			if dstHome != "" && filepath.Clean(dstHome) != filepath.Clean(srcHome) {
+				c.r.cleanupMigratedSlotCopy(rec.ReplyID, rec.Backend, target, dstHome, oldSessionID)
+			}
+		}
 		return nil
 	})
 	if err != nil && rotationPending(err) == nil {
@@ -671,11 +694,16 @@ func (c *conv) trySlot2aSwitch(rec Record, target string, admitCur slotCursor) (
 	c.slot2aVerifyGen++
 	c.slot2aFallbackRetried = false
 	c.commitHarnessSlotCursor(admitCur)
-	c.update(func(r *Record) {
+	if err := c.update(func(r *Record) {
 		r.AccountSlotID = storedAccountSlotID(target)
 		clearPendingAccountSlotIfApplied(r, target)
 		r.advanceAccountSlotStamp(admitCur.rev)
-	})
+	}); err != nil {
+		return false, err
+	}
+	if filepath.Clean(srcHome) != filepath.Clean(dstHome) {
+		c.r.cleanupMigratedSlotCopy(rec.ReplyID, rec.Backend, rec.AccountSlotID, srcHome, rec.SessionID)
+	}
 	c.changed(false)
 	c.watched()
 	if !c.turn {

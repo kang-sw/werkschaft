@@ -107,3 +107,33 @@ test("receiveSignal fires the runner once per keyed event and wakes the VRM loop
   assert.equal(fired.join(","), "mail.send|brain");
   assert.ok(marks >= 1 && schedules >= 1);
 });
+
+test("hidden character receives rail asks without pills or breakout and restores cleanly", () => {
+  const C = load(["stage-signals"]);
+  let shows = 0, breakouts = 0, visible = false, current = null;
+  const S = {
+    characterHidden: true, vrmRailVisible: true, doc: { hidden: false },
+    guards: {}, state: { routeKind: "session" }, posture: { activity: "idle" }, now: 0,
+    runner: { fire() {}, preferFrame() {} }, pairs: { observe: () => false },
+    rig: { triggerBreakout() { breakouts++; } },
+    alertCtrl: {
+      show(signal) { shows++; visible = true; current = signal; return true; },
+      isVisible: () => visible, current: () => current, position() {}, hide() { visible = false; }
+    }
+  };
+  const api = C.stageSignals.create(S, {
+    isVrm: () => true, isModalDimActive: () => false, markVrmActivity() {}, schedule() {}
+  });
+  const ask = token => ({ kind: "ask.open", source: "rail", reason: "ask", rid: "other", token });
+  api.receiveSignal(ask("hidden"));
+  api.receiveSignal({ kind: "session.error", source: "rail", token: "error" });
+  assert.equal(shows, 0, "no orphaned pill can mount on the stage node");
+  assert.equal(breakouts, 0, "hidden signals cannot start a character effect");
+  S.characterHidden = false;
+  assert.equal(visible, false, "restore has no stale hidden-time pill");
+  api.receiveSignal(ask("restored"));
+  assert.equal(shows, 1);
+  assert.equal(visible, true);
+  assert.equal(S.alertUntil, S.now + 9000, "restored alerts retain their bounded lifetime");
+  assert.equal(breakouts, 1);
+});

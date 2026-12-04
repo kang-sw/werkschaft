@@ -1948,3 +1948,50 @@ func assertRailActMarkup(t *testing.T, row RailRow, stage string) {
 		}
 	}
 }
+
+func TestRailWorktreeFoldMarkup(t *testing.T) {
+	live := []RailRow{{ReplyID: "live", Live: true}}
+	for _, tc := range []struct {
+		name   string
+		wt     RailWorktree
+		folder bool
+		want   bool
+	}{
+		{name: "admitted live", wt: RailWorktree{Sessions: live}, want: true},
+		{name: "empty"},
+		{name: "ended only", wt: RailWorktree{Ended: live}},
+		{name: "archived only", wt: RailWorktree{Archived: live}},
+		{name: "pending", wt: RailWorktree{Admission: "pending", Sessions: live}},
+		{name: "rejected", wt: RailWorktree{Admission: "rejected", Sessions: live}},
+		{name: "plain folder", folder: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.wt.Path = "/repo/wt"
+			view := RailView{Workspaces: []RailWorkspace{{Path: "/repo", Repo: !tc.folder, Worktrees: []RailWorktree{tc.wt}}}}
+			if tc.folder {
+				view.Workspaces[0].Sessions = live
+			}
+			region, err := renderRailRegion(view, "en")
+			if err != nil {
+				t.Fatal(err)
+			}
+			html := string(region.HTML)
+			for _, token := range []string{`class="wthd-tog"`, `class="wt-rollup"`} {
+				if got := strings.Contains(html, token); got != tc.want {
+					t.Errorf("%s present = %v, want %v", token, got, tc.want)
+				}
+			}
+			if tc.want {
+				const first = `<div class="wthd" tabindex="0" role="link" title="/repo/wt"><button type="button" class="wthd-tog"`
+				if !strings.Contains(html, first) {
+					t.Fatal("fold toggle is not first heading child")
+				}
+				_, rest, _ := strings.Cut(html, first)
+				_, rest, _ = strings.Cut(rest, `</button>`)
+				if !strings.HasPrefix(rest, `<svg`) {
+					t.Fatal("branch icon must follow toggle")
+				}
+			}
+		})
+	}
+}

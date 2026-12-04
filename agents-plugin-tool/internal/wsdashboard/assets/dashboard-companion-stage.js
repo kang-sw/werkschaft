@@ -172,7 +172,7 @@
     return { node, hit, dock, character, stageOverlay, vrmContainer, grip, crown, gear, unreadPop, unreadPopNum, unreadPopTip, laptopHit, knockFxLayer, menu };
   }
 
-  function mount(config, mute, openSettings, onEntryPlace) {
+  function mount(config, _mute, openSettings, onEntryPlace) {
     const doc = document, root = doc.documentElement, rail = doc.getElementById("rail");
     const cancel = new AbortController(), options = { signal: cancel.signal };
     let controls = null;
@@ -216,7 +216,7 @@
         window.WsCompanionMessenger?.toggle?.(button);
       },
       allowDock: () => !isVrm(),
-      vrmDocked: () => S.node.dataset.dock === "rail-slot",
+      vrmDocked: () => !S.characterHidden && S.node.dataset.dock === "rail-slot",
       onPlace: typeof onEntryPlace === "function" ? onEntryPlace : null
     }) || null;
 
@@ -230,6 +230,7 @@
       entry,
       narrowBtn: entry?.button || null,
       narrowBadge: entry?.badge || null,
+      characterHidden: (() => { try { return localStorage.getItem("ws.companion.characterHidden") === "1"; } catch (_) { return false; } })(),
       model: null,
       rig: null,
       view: null,
@@ -321,6 +322,37 @@
       marks: Object.create(null),
       knockTimers: new Set()
     };
+
+    const restore = doc.createElement("button");
+    restore.type = "button";
+    restore.className = "ws-companion-restore-btn";
+    restore.title = wsT("js.companion.show");
+    restore.setAttribute("aria-label", restore.title);
+    restore.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="7" r="3"/><path d="M5 21v-3a7 7 0 0 1 14 0v3M3 4v5h5M3 9a10 10 0 0 1 18 3"/></svg>';
+    restore.hidden = !S.characterHidden;
+    S.node.append(restore);
+    restore.addEventListener("click", () => setCharacterHidden(false), options);
+
+    function setCharacterHidden(hidden) {
+      S.characterRestorePending = S.characterHidden && !hidden;
+      S.characterHidden = !!hidden;
+      try { localStorage.setItem("ws.companion.characterHidden", hidden ? "1" : "0"); } catch (_) { /* storage unavailable */ }
+      restore.hidden = !hidden;
+      signals.clearDialogue();
+      S.alertCtrl?.hide?.();
+      if (hidden) {
+        if (S.frame) cancelAnimationFrame(S.frame);
+        S.frame = 0;
+        if (S.idleTimer) clearTimeout(S.idleTimer);
+        S.idleTimer = 0;
+        S.rig?.pause?.();
+      }
+      S.last = 0;
+      layoutCtrl.layout();
+      controls.close();
+      S.entry?.refresh();
+      schedule();
+    }
 
     function isVrm() { return S.rig?.renderer === "vrm"; }
     const stageWindow = rail && C.stageWindow?.(rail,
@@ -486,7 +518,7 @@
       }
       const next = makeAdapter(pack, {
         onReady: () => {
-          if (!S.vrmRailVisible) { next.pause?.(); return; }
+          if (S.characterHidden || !S.vrmRailVisible) { next.pause?.(); return; }
           layoutCtrl.syncLaptopHit(next.getLaptopBounds?.());
           markVrmActivity();
           layoutCtrl.invalidated();
@@ -509,7 +541,7 @@
           S.lastVrmRenderAt = -Infinity;
         },
         onContextRestored: () => {
-          if (!S.vrmRailVisible) { next.pause?.(); return; }
+          if (S.characterHidden || !S.vrmRailVisible) { next.pause?.(); return; }
           markVrmActivity();
           layoutCtrl.invalidated();
         },
@@ -567,12 +599,12 @@
         viewport: { width: Math.max(64, Math.round(S.vw || window.innerWidth || anchorW)), height: Math.max(64, Math.round(S.vh || window.innerHeight || anchorH)), dpr: nextDpr },
         anchorRect: { left: anchorL, top: anchorT, width: anchorW, height: anchorH }
       });
-      if (S.vrmRailVisible) {
+      if (!S.characterHidden && S.vrmRailVisible) {
         markVrmActivity();
         layoutCtrl.setOverlayVisible(true);
       } else {
         next.pause?.();
-        layoutCtrl.setOverlayVisible(false);
+        layoutCtrl.setOverlayVisible(S.vrmRailVisible);
       }
       reportFocus();
       if (!S.menu.hidden) controls.rebuild();
@@ -592,10 +624,11 @@
       },
       returnHome: layoutCtrl.returnHome,
       resetSize: layoutCtrl.resetSize,
-      mute,
+      mute: () => setCharacterHidden(!S.characterHidden),
+      getCharacterHidden: () => S.characterHidden,
       notice,
       openSettings,
-      extraTriggers: [S.laptopHit],
+      extraTriggers: [S.laptopHit, S.gear],
       onOpen() {
         layoutCtrl.placeMenu();
         if (isVrm() && S.vrmRailVisible) { markVrmActivity(); schedule(); }
@@ -610,6 +643,7 @@
     S.entry?.refresh();
 
     function apply(next) {
+      if (C.levelOf(next) !== C.levelOf(S.currentConfig)) setCharacterHidden(false);
       S.currentConfig = next;
       if (S.menu && !S.menu.hidden) controls.rebuild();
       stageWindow?.sync();
@@ -631,7 +665,7 @@
       }
       if (!isVrm()) return;
       if (S.dirty) layoutCtrl.layout();
-      if (!S.vrmRailVisible) {
+      if (S.characterHidden || !S.vrmRailVisible) {
         signals.clearDialogue();
         return;
       }
@@ -727,7 +761,7 @@
     }
 
     function schedule(stamp) {
-      if (S.frame || S.idleTimer || !isVrm() || S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.() || !S.vrmRailVisible) return;
+      if (S.characterHidden || S.frame || S.idleTimer || !isVrm() || S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.() || !S.vrmRailVisible) return;
       if (S.vrmIdleMode) {
         const nowMs = typeof stamp === "number" ? stamp : performance.now();
         const elapsedSinceRender = S.lastVrmRenderAt > -Infinity ? Math.max(0, nowMs - S.lastVrmRenderAt) : 1000 / VRM_IDLE_FPS;
@@ -767,6 +801,7 @@
     requestPack();
     const api = {
       apply,
+      showCharacter() { setCharacterHidden(false); },
       railSwapped() {
         if (isVrm()) bindScrollMotion(rail?.querySelector("#rlist") || null);
         stageWindow?.sync();
@@ -824,6 +859,7 @@
           entry: S.entry?.place?.() || "",
           hidden: S.hit.hidden,
           vrmRailVisible: S.vrmRailVisible,
+          characterHidden: S.characterHidden,
           size: S.size,
           vrmHeight: S.vrmHeight,
           home: { ...S.home },

@@ -12,6 +12,17 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dev  # noqa: E402
 
+_real_detection = dev._needs_windows_out_of_job_launch
+
+def setUpModule():
+    global detection_patch
+    detection_patch = mock.patch.object(dev, "_needs_windows_out_of_job_launch", return_value=False)
+    detection_patch.start()
+
+def tearDownModule():
+    detection_patch.stop()
+
+
 
 class SeedPackageTest(unittest.TestCase):
     def setUp(self):
@@ -825,6 +836,180 @@ class EncodingAndStagedMetadataTest(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0][:3], [str(staged), "daemon-start", "--replace"])
         seed.assert_called_once_with(self.launcher, staged)
+
+
+
+class OutOfJobTest(unittest.TestCase):
+    def setUp(self):
+        self.job_patch = mock.patch.object(dev, '_WindowsLaunchJob')
+        self.job_mock = self.job_patch.start()
+        self.job_mock.return_value.__enter__.return_value.name = "test-job"
+        self.addCleanup(self.job_patch.stop)
+
+    def test_flags_and_errors(self):
+        import ctypes
+        kernel = mock.Mock()
+        def inside(process, job, value):
+            value._obj.value = True
+            return 1
+        kernel.IsProcessInJob.side_effect = inside
+        with mock.patch.object(dev.sys, 'platform', 'win32'), mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(ctypes, 'WinDLL', return_value=kernel, create=True):
+            for flags, expected in [(0x2000, True), (0, False), (0x2800, False), (0x3000, False)]:
+                def query(job, kind, value, size, written):
+                    self.assertEqual(kind, 9)
+                    value._obj.basic.flags = flags
+                    return 1
+                kernel.QueryInformationJobObject.side_effect = query
+                self.assertEqual(_real_detection(), expected)
+            kernel.QueryInformationJobObject.side_effect = None
+            kernel.QueryInformationJobObject.return_value = 0
+            self.assertFalse(_real_detection())
+            kernel.IsProcessInJob.side_effect = OSError('denied')
+            self.assertFalse(_real_detection())
+
+    def test_override(self):
+        for platform, override, expected in [('linux', '1', False), ('win32', '1', True), ('win32', '0', False)]:
+            with mock.patch.object(dev.sys, 'platform', platform), mock.patch.dict(os.environ, {'WS_DEV_DAEMON_OUT_OF_JOB': override}):
+                self.assertEqual(_real_detection(), expected)
+
+    def test_capture_and_cleanup(self):
+        import base64
+        roots = []
+        real_temp = tempfile.TemporaryDirectory
+        def temp(**kwargs):
+            result = real_temp(**kwargs)
+            roots.append(Path(result.name))
+            return result
+        argv = ['C:/a b/daemon.exe', 'quote" & % !']
+        def create(args, **kwargs):
+            script = base64.b64decode(args[-1]).decode('utf-16-le')
+            self.assertIn('Invoke-CimMethod -ClassName Win32_Process', script)
+            root = roots[-1]
+            payload = json.loads((root / 'input.json').read_text(encoding='utf-8'))
+            self.assertEqual(payload['argv'], argv)
+            self.assertEqual(payload['env']['WS_MCP_NAMESPACE'], "a'b & % !")
+            self.assertEqual(payload['env']['PATH'], 'C:/harness/bin;C:/Windows/System32')
+            self.assertEqual(payload['env']['CODEX_HOME'], 'C:/harness/codex\nprofile')
+            self.assertEqual(payload['env']['CLAUDE_CONFIG_DIR'], '')
+            self.assertIn('runner.py', script)
+            (root / 'stdout').write_bytes(b'out\xff')
+            (root / 'stderr').write_bytes(b'err')
+            (root / 'exit').write_text('7')
+            return mock.Mock(returncode=0)
+        with mock.patch.dict(os.environ, {'UNRELATED_SECRET': 'secret'}), mock.patch.object(dev.tempfile, 'TemporaryDirectory', side_effect=temp), mock.patch.object(dev.subprocess, 'run', side_effect=create):
+            result = dev._run_windows_out_of_job(argv, dict(os.environ,
+                WS_MCP_NAMESPACE="a'b & % !",
+                PATH='C:/harness/bin;C:/Windows/System32',
+                CODEX_HOME='C:/harness/codex\nprofile',
+                CLAUDE_CONFIG_DIR=''), 10)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (7, 'out\ufffd', 'err'))
+        self.assertTrue(all(not root.exists() for root in roots))
+        self.job_mock.return_value.__exit__.assert_called()
+
+    def test_full_environment_reaches_wmi_runner_payload(self):
+        roots = []
+        real_temp = tempfile.TemporaryDirectory
+        def temp(**kwargs):
+            result = real_temp(**kwargs)
+            roots.append(Path(result.name))
+            return result
+        caller_env = {
+            'PATH': 'C:/harness/bin;C:/Windows/System32',
+            'CODEX_HOME': 'C:/harness/codex',
+            'CLAUDE_CONFIG_DIR': 'C:/harness/claude',
+        }
+        def create(*args, **kwargs):
+            root = roots[-1]
+            payload = json.loads((root / 'input.json').read_text(encoding='utf-8'))
+            self.assertEqual(payload['env'], caller_env)
+            (root / 'stdout').write_bytes(b'')
+            (root / 'stderr').write_bytes(b'')
+            (root / 'exit').write_text('0')
+            return mock.Mock(returncode=0)
+        with mock.patch.object(dev.tempfile, 'TemporaryDirectory', side_effect=temp), mock.patch.object(dev.subprocess, 'run', side_effect=create):
+            result = dev._run_windows_out_of_job(['daemon-start'], caller_env, 10)
+        self.assertEqual(result.returncode, 0)
+
+    def test_timeout_and_create_failure(self):
+        for failure in (False, True):
+            roots = []
+            real_temp = tempfile.TemporaryDirectory
+            def temp(**kwargs):
+                result = real_temp(**kwargs)
+                roots.append(Path(result.name))
+                return result
+            now = [0]
+            def sleep(seconds):
+                now[0] += seconds
+            with mock.patch.object(dev.tempfile, 'TemporaryDirectory', side_effect=temp), mock.patch.object(dev.subprocess, 'run', return_value=mock.Mock(returncode=int(failure), stderr='denied')), mock.patch.object(dev.time, 'monotonic', side_effect=lambda: now[0]), mock.patch.object(dev.time, 'sleep', side_effect=sleep):
+                with self.assertRaises(RuntimeError if failure else dev.subprocess.TimeoutExpired):
+                    dev._run_windows_out_of_job(['harmless'], {}, .1)
+            self.assertTrue(all(not root.exists() for root in roots))
+
+    def test_reports_and_env(self):
+        for code, outcome, fails in [(0, 'started', False), (1, 'unavailable', False), (2, 'unavailable', True)]:
+            result = dev.subprocess.CompletedProcess([], code, json.dumps({'outcome': outcome}), 'diagnostic')
+            with mock.patch.object(dev, '_needs_windows_out_of_job_launch', return_value=True), mock.patch.object(dev, '_run_windows_out_of_job', return_value=result) as run, mock.patch.object(dev.subprocess, 'run') as direct:
+                if fails:
+                    with self.assertRaises(RuntimeError):
+                        dev.run_daemon_start(None, Path('staged.exe'), 123)
+                else:
+                    self.assertEqual(dev.run_daemon_start(None, Path('staged.exe'), 123), {'outcome': outcome})
+                direct.assert_not_called()
+                argv, env, timeout = run.call_args.args
+                self.assertEqual(argv, ['staged.exe', 'daemon-start', '--replace', '--build-time', '123'])
+                self.assertEqual(env['WS_MCP_LAUNCHER_START_LOCK_HELD'], '1')
+                self.assertEqual(env['WS_RSRC_ROOT'], str(dev.DAEMON_PACKAGE / 'rsrc'))
+                self.assertEqual(env['WS_SKILLS_ROOT'], str(dev.DAEMON_PACKAGE / 'skills'))
+                self.assertTrue(env['WS_MCP_HOLDER_PYTHON'])
+
+    @unittest.skipUnless(sys.platform == 'win32', 'real Windows Job runner')
+    def test_runner_executes_exact_argv_and_env(self):
+        self.job_patch.stop()
+        real_run = dev.subprocess.run
+        real_temp = tempfile.TemporaryDirectory
+        roots = []
+        def temp(**kwargs):
+            result = real_temp(**kwargs)
+            roots.append(Path(result.name))
+            return result
+        def create(*args, **kwargs):
+            result = real_run([sys.executable, str(roots[-1] / 'runner.py')], capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result
+        value = "quote' & % ! \" space"
+        code = "import os,sys; print(sys.argv[1]); print(os.environ['WS_MCP_NAMESPACE'],file=sys.stderr); sys.exit(7)"
+        with mock.patch.object(dev.tempfile, 'TemporaryDirectory', side_effect=temp), mock.patch.object(dev.subprocess, 'run', side_effect=create):
+            result = dev._run_windows_out_of_job([sys.executable, '-c', code, value], dict(os.environ, WS_MCP_NAMESPACE=value), 10)
+        self.assertEqual(result.returncode, 7)
+        self.assertEqual(result.stdout.strip(), value)
+        self.assertEqual(result.stderr.strip(), value)
+        self.assertFalse(roots[0].exists())
+
+    @unittest.skipUnless(sys.platform == 'win32', 'real WMI timeout lifecycle')
+    def test_real_wmi_timeout_leaves_no_starter(self):
+        import ctypes
+        from ctypes import wintypes
+        self.job_patch.stop()
+        with tempfile.TemporaryDirectory() as outer:
+            pidfile = Path(outer) / 'pid'
+            code = "import os,pathlib,time; pathlib.Path(" + repr(str(pidfile)) + ").write_text(str(os.getpid())); time.sleep(60)"
+            with self.assertRaises(dev.subprocess.TimeoutExpired):
+                dev._run_windows_out_of_job([sys.executable, '-c', code], dict(os.environ), 4)
+            self.assertTrue(pidfile.exists(), 'probe must reach the sleeping starter')
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel.OpenProcess.restype = wintypes.HANDLE
+            kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel.OpenProcess(0x1000, False, int(pidfile.read_text()))
+            if handle:
+                try:
+                    status = wintypes.DWORD()
+                    self.assertTrue(kernel.GetExitCodeProcess(handle, ctypes.byref(status)))
+                    self.assertNotEqual(status.value, 259, 'starter must have exited before timeout returns')
+                finally:
+                    kernel.CloseHandle(handle)
 
 
 if __name__ == "__main__":

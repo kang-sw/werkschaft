@@ -899,3 +899,29 @@ func TestNonClaudeRendersOmitEffortAgents(t *testing.T) {
 		}
 	}
 }
+
+func TestMockupBaseContractRenders(t *testing.T) {
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
+	for _, harness := range []string{"claude", "codex", "pi"} {
+		t.Run(harness, func(t *testing.T) {
+			s := newTestServerWithHarness(t, harness)
+			for name, wants := range map[string][]string{
+				"lead-mockup":   {"Base: existing (<target surface / known paths>) | greenfield", "Base: greenfield", "template/component/stylesheet/token paths"},
+				"mockup-writer": {"real markup/template structure", "layout/viewport proportions", "untouched surrounding chrome", "paths are missing or incomplete", "before authoring", "ground truth", "skip existing-surface lookup", "Minimal snapshot", "256", "8 MiB", "node_modules", "verification goal"},
+			} {
+				body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), name, nil, isolatedPlaybookConfigOptions(t), "", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range wants {
+					if !strings.Contains(body, want) {
+						t.Errorf("%s missing %q", name, want)
+					}
+				}
+				if strings.Contains(body, "{{.") {
+					t.Errorf("%s has unresolved template variables", name)
+				}
+			}
+		})
+	}
+}

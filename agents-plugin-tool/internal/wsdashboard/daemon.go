@@ -284,6 +284,9 @@ type DaemonOptions struct {
 	// CacheGC overrides the cache GC bounds; nil reads the WS_CACHE_GC*
 	// environment once at start (CacheGCConfigFromEnv).
 	CacheGC *CacheGCConfig
+	// OnCacheGC runs after the dashboard cache pass with cancellation tied to
+	// daemon shutdown. Nil leaves caller-owned cache maintenance disabled.
+	OnCacheGC func(context.Context)
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
 	sessionPruneEvery time.Duration
 }
@@ -587,6 +590,7 @@ type Daemon struct {
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
 	executable        string
 	gcDone            chan struct{}
+	onCacheGC         func(context.Context)
 	sessionPruneEvery time.Duration
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error

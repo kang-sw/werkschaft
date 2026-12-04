@@ -39,7 +39,7 @@ func (c *conv) loadNativeFallbackPercent(r *wsconfig.Resolver) {
 }
 
 func (c *conv) gatesAutoNativeFallback() bool {
-	return c.wsManagedLeadCompaction() && c.rec.CompanionRole != companionRoleBody && !c.pooledSummaryEnabled()
+	return c.wsManagedLeadCompaction() && c.rec.CompanionRole != companionRoleBody && !c.pooledSummaryEnabled(nil)
 }
 
 func (c *conv) suppressAutoStage1Fallback(auto bool) bool {

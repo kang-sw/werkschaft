@@ -176,3 +176,55 @@ func TestGlobalLegacyGroupBundleInheritedByProject(t *testing.T) {
 		t.Errorf("project-overridden design = %+v, want the group", res)
 	}
 }
+
+func TestProjectDanglingLegacyGroupBundleIsolation(t *testing.T) {
+	for group := range tierGroupsAfterBundles {
+		for _, bare := range []bool{false, true} {
+			label := group + "/node"
+			fragment, token := `"nodes":{"pending":{"*":"`+group+`"},"mine":{"*":"claude.*"}}`, "pending:small"
+			if bare {
+				label = group + "/bare"
+				fragment, token = `"bare":{"large":"`+group+`"},"nodes":{"mine":{"*":"claude.*"}}`, "large"
+			}
+			t.Run(label, func(t *testing.T) {
+				opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+				routing := mustRouting(t, `{`+fragment+`}`)
+				prior := Config{StructuredOverrides: map[string]json.RawMessage{ItemAgentTierRouting: json.RawMessage(`{` + fragment + `}`)}}
+				global := mustRouting(t, `{"bundles":{"`+group+`":{"harness":"claude","model":"legacy"}}}`)
+				for _, bundles := range []TierRouting{global, {}} {
+					g := NewProjectTierGraph(groupTierRoles, routing, bundles, nil, testHarnesses, nil)
+					if err := g.Err(); err != nil {
+						t.Fatal(err)
+					}
+					if res := mustResolve(t, g, "mine:small", "codex"); res.Harness != "claude" {
+						t.Fatalf("unrelated route = %+v", res)
+					}
+					_, err := g.Resolve(token, "codex")
+					if len(bundles.Bundles) == 0 && (err == nil || !strings.Contains(err.Error(), group)) {
+						t.Fatalf("missing bundle route = %v", err)
+					}
+					if len(bundles.Bundles) != 0 && err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := CheckProjectTierRoutingWrite(opts, routing, groupTierRoles, testHarnesses, prior); err != nil {
+					t.Fatalf("retained save = %v", err)
+				}
+				routing.Nodes["unrelated"] = map[string]string{"*": "codex.*"}
+				if err := CheckProjectTierRoutingWrite(opts, routing, groupTierRoles, testHarnesses, prior); err != nil {
+					t.Fatalf("unrelated save = %v", err)
+				}
+				if err := CheckProjectTierRoutingWrite(opts, routing, groupTierRoles, testHarnesses, Config{}); err == nil {
+					t.Fatal("accepted freshly authored unsized group target")
+				}
+				routing.Nodes[group] = map[string]string{}
+				if err := NewProjectTierGraph(groupTierRoles, routing, TierRouting{}, nil, testHarnesses, nil).Err(); err == nil {
+					t.Fatal("accepted unsized explicit node target")
+				}
+				if err := NewTierGraph(groupTierRoles, mustRouting(t, `{`+fragment+`}`), nil, testHarnesses).Err(); err == nil {
+					t.Fatal("accepted unsized Global node target")
+				}
+			})
+		}
+	}
+}

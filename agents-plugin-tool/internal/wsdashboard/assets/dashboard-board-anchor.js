@@ -238,10 +238,10 @@ function anchorSelect(t, o) {
 }
 function anchorStep(d) {
   var l = anchorCards(); if (!l.length) return false;
-  var cur = anchorCurrent(), nxt = Math.max(0, cur ? l.indexOf(cur) : 0) + (d > 0 ? 1 : -1), rm = typeof reducedMotion === AF && reducedMotion();
+  var cur = anchorCurrent(), nxt = Math.max(0, cur ? l.indexOf(cur) : 0) + (d > 0 ? 1 : -1);
   if (nxt < 0) return false;
-  if (nxt >= l.length) { var col = $("bcol"); if (col) BoardScroll.jump(col.scrollHeight || 0, { behavior: rm ? "instant" : "smooth", force: true }); return false; }
-  return anchorSelect(l[nxt], { smooth: !rm });
+  if (nxt >= l.length) { var col = $("bcol"); if (col) BoardScroll.jump(col.scrollHeight || 0, { behavior: "instant", force: true }); return false; }
+  return anchorSelect(l[nxt], { smooth: false });
 }
 function anchorSettle(before) {
   anchorCache = null; var l = anchorCards(true); anchorSlotCaps(l);

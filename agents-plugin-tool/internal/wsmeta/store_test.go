@@ -98,6 +98,60 @@ func importedStore(t *testing.T) (*Store, string) {
 	return s, dir
 }
 
+func TestRecordsReturnsEmptyAfterImport(t *testing.T) {
+	s := openTest(t, filepath.Join(t.TempDir(), "dashboard"), testOpts())
+	if _, err := s.Commit(context.Background(), testCommit()); err != nil {
+		t.Fatal(err)
+	}
+	records, err := s.Records(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 0 {
+		t.Fatalf("records = %d, want empty", len(records))
+	}
+}
+
+func TestRecordsAssemblesSnapshotDeltasAndCursors(t *testing.T) {
+	s, _ := importedStore(t)
+	ctx := context.Background()
+	if err := s.PutRecord(ctx, "assembly", "generation-1", []byte("{\"reply_id\":\"assembly\",\"holder_id\":\"holder-1\",\"holder_seq\":2,\"status\":\"open\"}")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PatchRecord(ctx, "assembly", map[string]json.RawMessage{
+		"status": json.RawMessage(`"closed"`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetHolderCursor(ctx, "assembly", "holder-1", 9); err != nil {
+		t.Fatal(err)
+	}
+	records, err := s.Records(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got AgentRecord
+	for _, record := range records {
+		if record.ReplyID == "assembly" {
+			got = record
+			break
+		}
+	}
+	if got.ReplyID == "" {
+		t.Fatal("assembled record is missing")
+	}
+	var members map[string]any
+	if err := json.Unmarshal(got.JSON, &members); err != nil {
+		t.Fatal(err)
+	}
+	if members["status"] != "closed" || members["holder_seq"] != float64(9) {
+		t.Fatalf("assembled members = %#v", members)
+	}
+	if got.SessionGen != "generation-1" || got.Deltas != 1 || got.HolderCursors["holder-1"] != 9 {
+		t.Fatalf("assembled metadata = %#v", got)
+	}
+}
+
 func recordMembers(t *testing.T, s *Store, id string) (map[string]any, AgentRecord) {
 	t.Helper()
 	rec, ok, err := s.Record(context.Background(), id)

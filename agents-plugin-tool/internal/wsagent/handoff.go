@@ -181,6 +181,7 @@ func (r *Runner) TakeOver(id string) (State, error) {
 		// not end carry over.
 		rec = old
 		rec.ClosedAt, rec.HandedOffAt = "", ""
+		rec.NativeDiscardedAt = ""
 	}
 	if rec.CreatedAt == "" {
 		rec.CreatedAt = now.UTC().Format(time.RFC3339)
@@ -322,6 +323,30 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 		unlock()
 		return State{}, conflict("the session runs in a terminal now. Use Take over on its rail row after the terminal session exits")
 	}
+	// Reload the closed payload after taking LockRegistration so a concurrent
+	// SweepClosedNativeDiscards stamp/deletion is observed before removing the
+	// closed index entry and persisting the reopened record.
+	freshRec, ok := r.loadClosedRecord(id)
+	if !ok {
+		r.mu.Lock()
+		_, openNow := r.convs[id]
+		_, still := r.closedIndex[id]
+		r.mu.Unlock()
+		unlock()
+		if openNow || !still {
+			return State{}, conflict("the session is open")
+		}
+		return State{}, errUnknown
+	}
+	rec = freshRec
+	switch {
+	case !rec.Lead:
+		unlock()
+		return State{}, badRequest("reopen applies to a lead session only")
+	case rec.ClosedAt == "":
+		unlock()
+		return State{}, errHandedOff
+	}
 	durable := r.durableProcess(rec.Backend)
 	if durable {
 		release, err := r.admitDurableTransition()
@@ -339,10 +364,18 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 	}
 	previous := r.closedIndex[id]
 	rec.ExtChatAccess = slices.Clone(previous.state.ExtChatAccess)
+	if previous.nativeDiscardedAt != "" && rec.NativeDiscardedAt == "" {
+		rec.NativeDiscardedAt = previous.nativeDiscardedAt
+	}
 	r.removeClosedLocked(id)
 	r.mu.Unlock()
 	closedRec := rec
 	rec.ClosedAt = ""
+	if closedRec.nativeDiscardedForClose() {
+		rec.SessionID, rec.SessionFile = "", ""
+	} else if rec.NativeDiscardedAt != "" {
+		rec.NativeDiscardedAt = ""
+	}
 	dir := wsdashboard.SessionDir(r.opts.Dir, id)
 	prevHidden, visErr := wsdashboard.ReadSessionHidden(r.opts.Dir, id)
 	visChanged := false

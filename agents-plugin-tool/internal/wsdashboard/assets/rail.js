@@ -1,8 +1,8 @@
 (function () {
   // The session rail's browser-side state, window.WsRail, for the session
   // page's script (dashboard.js) and the iframe shell's first paint:
-  // per-session drafts, the collapsed workspaces, parents, and ended folds
-  // left open, and the rail's client-side marks (the viewed session's row,
+  // per-session drafts, collapsed workspaces, worktrees and parents, ended
+  // folds left open, and client-side marks (the viewed session's row,
   // the revive entry in flight), with the drag's refusal, re-find, and
   // swap-hold rules, the tree's drop zones (which the keyboard path's moves
   // and the context menu's "move under" read too), and the rail layout
@@ -20,6 +20,7 @@
   var DRAFT = "ws.dashboard.draft.", DRAFTS = "ws.dashboard.drafts";
   var STARS = "ws.dashboard.stars", COLLAPSED = "ws.dashboard.railcol";
   var ORDER = "ws.dashboard.railorder", WSORDER = "ws.dashboard.wsorder";
+  var WTCOL = "ws.dashboard.railwtcol";
   var ENDED = "ws.dashboard.railended";
   // DRAFT_CAP bounds the sessions whose drafts are kept; the oldest saved
   // goes first.
@@ -143,6 +144,7 @@
   // collapsed is the collapsed workspaces' paths; endedOpen the fold rows'
   // open lists, by FOLD_KEYS (marks).
   function collapsed(store) { return stringSet(store, COLLAPSED); }
+  function wtCollapsed(store) { return stringSet(store, WTCOL); }
   function endedOpen(store) { return stringSet(store, ENDED); }
 
   // LEGACY are the retired local layout's keys (the starred sessions, the
@@ -922,15 +924,15 @@
   }
 
   // state is the rail's stored sets over store, as marks reads them: the
-  // collapsed workspaces and parents and the ended folds left open. The
-  // rows' order and stars come rendered from the daemon's layout.
+  // collapsed workspaces, worktrees and parents, and ended folds left open.
+  // The rows' order and stars come rendered from the daemon's layout.
   function state(store) {
-    return { collapsed: collapsed(store), kids: kidsCollapsed(store), ended: endedOpen(store) };
+    return { collapsed: collapsed(store), kids: kidsCollapsed(store), ended: endedOpen(store), wtcol: wtCollapsed(store) };
   }
   // marks applies the stored marks (s, state) to the rendered rail region
   // r: marks the viewed session's row (rid), collapses the collapsed
-  // workspaces and parents. The page script runs it after every rail swap;
-  // the iframe shell also runs it as soon as the rail is parsed, before the
+  // workspaces, worktrees and parents. The page runs it after every rail
+  // swap; the iframe shell runs it as soon as the rail is parsed, before the
   // first paint. (The archived and ended lists open as a popup, not here.)
   function marks(r, s, rid) {
     function all(sel) { return Array.prototype.slice.call(r.querySelectorAll(sel)); }
@@ -944,6 +946,74 @@
       var row = tog.closest(".rs"), col = !!row && s.kids.has(row.getAttribute("data-rid") || "");
       if (row) { if (col) row.classList.add("kcol"); else row.classList.remove("kcol"); }
       tog.setAttribute("aria-expanded", String(!col));
+    });
+    all(".wthd-tog").forEach(function (tog) {
+      var rwt = tog.closest(".rwt"), col = !!rwt && !!s.wtcol && s.wtcol.has(rwt.getAttribute("data-g") || "");
+      if (rwt) { rwt.classList.toggle("wtcol", col); if (!col) rwt.classList.remove("wtcur"); }
+      tog.setAttribute("aria-expanded", String(!col));
+      var label = tog.getAttribute(col ? "data-label-col" : "data-label-exp");
+      if (label) { tog.setAttribute("title", label); tog.setAttribute("aria-label", label); }
+    });
+    all(".rwt.wtcol").forEach(function (wt) {
+      if (!wt.querySelector(":scope > .wthd > .wthd-tog")) { wt.classList.remove("wtcol"); wt.classList.remove("wtcur"); }
+    });
+    wtRollup(r);
+  }
+
+  // Summarize only live rows hidden by a worktree fold; ended lists are separate.
+  function wtRollup(r) {
+    Array.prototype.forEach.call(r.querySelectorAll(".rwt.wtcur"), function (wt) {
+      if (!hasClass(wt, "wtcol")) wt.classList.remove("wtcur");
+    });
+    Array.prototype.forEach.call(r.querySelectorAll(".rwt.wtcol"), function (wt) {
+      var box = wt.querySelector(":scope > .rsessions"), rows = rowsIn(box);
+      Array.prototype.forEach.call(box ? box.children : [], function (child) {
+        if (hasClass(child, "rkids")) rows = rows.concat(rowsIn(child));
+      });
+      var attn = false, working = false, sub = 0, cur = false, svg = null;
+      rows.forEach(function (row) {
+        attn = attn || !!row.querySelector(".qdot") || hasClass(row, "attn") || row.hasAttribute("data-ap");
+        working = working || !!row.querySelector(".hbr");
+        cur = cur || hasClass(row, "cur");
+        var n = row.querySelector(".sbn .d-sbn-sub");
+        sub += n ? parseInt(n.textContent.replace(/[^0-9]/g, ""), 10) || 0 : 0;
+        if (!svg) svg = row.querySelector(".sbn svg");
+      });
+      wt.classList.toggle("wtcur", cur);
+      var slot = wt.querySelector(":scope > .wthd > .wt-rollup");
+      if (!slot) return;
+      // The shell's pre-paint marks runs before i18n loads; translator
+      // readiness is part of the cache key so labels fill in once it does.
+      var i18n = (typeof window.wsT === "function" ? "t" : "") + (typeof window.wsTn === "function" ? "n" : "");
+      var sig = [rows.length, attn, working, sub, i18n].join("|");
+      if (slot.getAttribute("data-sig") === sig) return;
+      var doc = slot.ownerDocument;
+      slot.textContent = "";
+      function add(tag, cls, text) {
+        var el = doc.createElement(tag); el.className = cls;
+        if (text !== undefined) el.textContent = text;
+        slot.appendChild(el); return el;
+      }
+      add("span", "wt-rollup-cnt", String(rows.length));
+      if (working && !attn && sub === 0) {
+        var run = add("i", "wt-rollup-run");
+        if (typeof window.wsT === "function") run.title = window.wsT("js.rail.wt.working");
+      }
+      if (attn) {
+        var dot = add("i", "wt-rollup-dot");
+        if (typeof window.wsT === "function") dot.title = window.wsT("js.rail.wt.attention");
+      }
+      if (sub > 0) {
+        var badge = add("span", "wt-rollup-sbn");
+        if (svg) badge.appendChild(svg.cloneNode(true));
+        badge.appendChild(doc.createTextNode(String(sub)));
+        if (typeof window.wsTn === "function") badge.title = window.wsTn("js.rail.wt.subagents", sub);
+      }
+      if (typeof window.wsTn === "function") {
+        var label = window.wsTn("js.rail.wt.hidden", rows.length);
+        slot.setAttribute("title", label); slot.setAttribute("aria-label", label); slot.setAttribute("role", "img");
+      }
+      slot.setAttribute("data-sig", sig);
     });
   }
   // A group's header has two lifecycle buttons, archived
@@ -1535,11 +1605,13 @@
     endedOpen: endedOpen,
     state: state,
     marks: marks,
+    wtRollup: wtRollup,
     foldMatch: foldMatch,
     foldSource: foldSource,
     drop: drop,
     dropRefusal: dropRefusal,
     kidsCollapsed: kidsCollapsed,
+    wtCollapsed: wtCollapsed,
     rowFacts: rowFacts,
     dropZone: dropZone,
     dropNoop: dropNoop,

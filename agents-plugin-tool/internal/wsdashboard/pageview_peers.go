@@ -77,7 +77,7 @@ func peerGroup(contacts []Contact, project string, lookup sessionLookup, now tim
 					row.Adapter = true
 					if row.Live {
 						for _, a := range snap.Agents {
-							if (AgentNode{Agent: a}).IsRunning() {
+							if (AgentNode{Agent: a}).IsActive() {
 								row.RunningAgents++
 							}
 						}

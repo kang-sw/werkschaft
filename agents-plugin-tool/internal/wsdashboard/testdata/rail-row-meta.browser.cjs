@@ -343,7 +343,11 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
           assert.ok(m.sbnDisplay === 'inline-flex' || m.sbnDisplay === 'flex', `${scheme}@${railW}px ${id}: C1 .sbn visible at rest (got ${m.sbnDisplay})`);
           assert.equal(m.sbnText, wantTxt, `${scheme}@${railW}px ${id}: C1 text ${wantTxt}`);
           assert.ok(m.iconRect && m.subRect && m.subRect.width > 0, `${scheme}@${railW}px ${id}: icon and count have geometry`);
-          assert.ok(m.subRect.left >= m.iconRect.right - 0.5, `${scheme}@${railW}px ${id}: count does not overlap robot icon (${JSON.stringify(m.iconRect)} vs ${JSON.stringify(m.subRect)})`);
+          assert.ok(m.subRect.left > m.iconRect.left && m.subRect.left < m.iconRect.right, `${scheme}@${railW}px ${id}: C1 overlaps robot right edge`);
+          assert.ok(m.subRect.top > m.iconRect.top && m.subRect.top < m.iconRect.bottom && m.subRect.bottom > m.iconRect.bottom, `${scheme}@${railW}px ${id}: C1 tucked below robot`);
+          assert.ok(Math.abs(m.subRect.right - m.sbnRect.right) <= 0.5 && Math.abs(m.subRect.bottom - m.sbnRect.bottom) <= 0.5, `${scheme}@${railW}px ${id}: C1 anchored bottom-right`);
+          assert.ok(m.subRect.right <= m.sbnRect.right + 0.5, `${scheme}@${railW}px ${id}: count contained in badge`);
+          assert.ok(m.subRect.left >= m.rlRect.left && m.subRect.top >= m.rlRect.top && m.subRect.bottom <= m.rlRect.bottom + 1, `${scheme}@${railW}px ${id}: count contained in .rl`);
           assert.ok(m.sbnRect.right <= m.rlRect.right, `${scheme}@${railW}px ${id}: .sbn fits inside .rl (${m.sbnRect.right} <= ${m.rlRect.right})`);
           assert.ok(m.subRect.right <= m.rlRect.right, `${scheme}@${railW}px ${id}: count fits inside .rl (${m.subRect.right} <= ${m.rlRect.right})`);
         }

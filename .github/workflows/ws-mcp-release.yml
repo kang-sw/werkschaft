@@ -220,6 +220,8 @@ jobs:
           if (-not (Test-Path internal/wsdashboard/assets/generated/companion-scene-engine.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-scene-engine.mjs).Length -eq 0) { throw "frontend build produced no companion-scene-engine.mjs" }
           if (-not (Test-Path internal/wsdashboard/assets/generated/companion-scene-colosseum.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-scene-colosseum.mjs).Length -eq 0) { throw "frontend build produced no companion-scene-colosseum.mjs" }
           if (-not (Test-Path internal/wsdashboard/assets/generated/companion-scene-moraine.mjs) -or (Get-Item internal/wsdashboard/assets/generated/companion-scene-moraine.mjs).Length -eq 0) { throw "frontend build produced no companion-scene-moraine.mjs" }
+          if (-not (Test-Path internal/wsdashboard/assets/generated/ws-view.mjs) -or (Get-Item internal/wsdashboard/assets/generated/ws-view.mjs).Length -eq 0) { throw "frontend build produced no ws-view.mjs" }
+          if (-not (Test-Path internal/wsdashboard/assets/generated/ws-view-classic.mjs) -or (Get-Item internal/wsdashboard/assets/generated/ws-view-classic.mjs).Length -eq 0) { throw "frontend build produced no ws-view-classic.mjs" }
           python scripts/generate-package-assets.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $ldflags = "-s -w -X main.version=$buildVersion -X main.sourceCommit=$sourceCommit"

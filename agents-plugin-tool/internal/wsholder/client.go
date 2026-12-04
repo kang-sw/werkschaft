@@ -7,11 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/childenv"
 )
 
 // Cause is why the daemon is not attached to a holder.
@@ -137,7 +142,8 @@ const AuditVersion = 1
 
 // SpawnSpec is the child a holder starts. Env, when not nil, is the child's
 // whole environment. Mode is "pipe" or "pty"; Rows and Cols are a PTY's
-// initial size.
+// initial size. Nil Env uses the daemon environment; daemon-only lifetime
+// permissions are removed before handing any environment to the holder.
 type SpawnSpec struct {
 	Argv []string          `json:"argv"`
 	Cwd  string            `json:"cwd,omitempty"`
@@ -414,6 +420,28 @@ func (c *Client) call(op string, fields map[string]any) (reply, error) {
 	}
 }
 
+// spawnEnvironment is the explicit environment a spawn request carries: env
+// when not nil, else the daemon's base environment, without daemon-only
+// lifetime permissions. Entries with an empty key (the Windows hidden
+// per-drive "=C:=C:\dir" entries of os.Environ) are not variables and are
+// dropped, so the holder never receives an empty environment name.
+func spawnEnvironment(base []string, env map[string]string, windows bool) map[string]string {
+	entries := base
+	if env != nil {
+		entries = make([]string, 0, len(env))
+		for key, value := range env {
+			entries = append(entries, key+"="+value)
+		}
+	}
+	explicit := make(map[string]string, len(entries))
+	for _, entry := range childenv.Scrub(entries, windows) {
+		if key, value, ok := strings.Cut(entry, "="); ok && key != "" {
+			explicit[key] = value
+		}
+	}
+	return explicit
+}
+
 // Spawn starts the holder's child. A holder has one child in its lifetime.
 //
 // spec.Input and spec.InputEOF ride in the spawn request, atomic with the
@@ -428,9 +456,7 @@ func (c *Client) Spawn(spec SpawnSpec) (ChildStatus, error) {
 	if spec.Cwd != "" {
 		fields["cwd"] = spec.Cwd
 	}
-	if spec.Env != nil {
-		fields["env"] = spec.Env
-	}
+	fields["env"] = spawnEnvironment(os.Environ(), spec.Env, runtime.GOOS == "windows")
 	if spec.Rows > 0 || spec.Cols > 0 {
 		fields["rows"], fields["cols"] = spec.Rows, spec.Cols
 	}

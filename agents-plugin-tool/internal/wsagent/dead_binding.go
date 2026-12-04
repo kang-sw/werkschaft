@@ -88,7 +88,8 @@ func (c *conv) closeDeadAfterRefusal(refusal *admissionRefusal) {
 func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.wmu.Lock()
 	rec := c.record()
-	closeDeadRecord(&rec, c.r.opts.Now(), refusal)
+	now := c.r.opts.Now()
+	closeDeadRecord(&rec, now, refusal)
 	// The refusal is known before the record closes in memory, so mail
 	// claimed while the holder stops is answered with it.
 	c.r.mu.Lock()
@@ -96,6 +97,7 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.r.mu.Unlock()
 	c.mu.Lock()
 	hp, _ := c.proc.(holderProcess)
+	directEvents := c.events
 	c.mu.Unlock()
 	// A direct stream has the holderProcess methods too; only one under a
 	// session holder reports one.
@@ -104,6 +106,9 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 		_, _, held = hp.HolderInfo()
 	}
 	if !held && rec.HolderID == "" {
+		if directEvents == nil {
+			c.r.discardChildNativeSession(&rec, now)
+		}
 		if err := c.r.persistAgentRecord(c.dir, rec); err != nil {
 			c.wmu.Unlock()
 			return fmt.Errorf("close dead binding: %w", err)
@@ -131,6 +136,10 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 		// the manager, then persist the closure. One that cannot be ended
 		// stays in the closure, fenced, for the next start's inventory.
 		rec = c.stopUnattachedDeadHolder(rec)
+		if rec.HolderID == "" {
+			c.r.discardChildNativeSession(&rec, c.r.opts.Now())
+			c.setStatus(func() { c.rec.NativeDiscardedAt = rec.NativeDiscardedAt })
+		}
 		if err := c.r.persistAgentRecord(c.dir, rec); err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: close dead binding: %v\n", rec.ReplyID, err)
 		} else {
@@ -139,7 +148,7 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	case events != nil:
 		// A direct process can still publish events even after the runner
 		// closes its conversation. Let its event producer finish normally.
-		go c.drainClosedProcess(events)
+		// Start the drain after publishing closed state below.
 	}
 	c.r.rememberDeadBinding(rec, c.canonRoot, c.canonCwd, refusal, rec.HolderID != "" || (!held && events != nil))
 	if persisted && rec.HolderID != "" {
@@ -173,6 +182,9 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.r.mu.Unlock()
 	c.r.pruneClosedBase()
 	c.lifecycle("closed")
+	if !held && rec.HolderID == "" && events != nil {
+		go c.drainClosedProcess(events)
+	}
 	return nil
 }
 
@@ -188,6 +200,8 @@ func (c *conv) stopDeadHolder(proc Process, hp holderProcess, rec Record) (Recor
 		fmt.Fprintf(c.r.opts.Log, "agent %s: end released holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 	} else {
 		rec = c.forgetDeadHolder(rec)
+		c.r.discardChildNativeSession(&rec, c.r.opts.Now())
+		c.setStatus(func() { c.rec.NativeDiscardedAt = rec.NativeDiscardedAt })
 	}
 	if err := c.r.persistAgentRecord(c.dir, rec); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: close dead binding: %v\n", rec.ReplyID, err)
@@ -240,7 +254,7 @@ func (r *Runner) markDeadClosurePersisted(id string) {
 }
 
 func (c *conv) drainClosedProcess(events <-chan Event) {
-	id := c.rec.ReplyID
+	id := c.record().ReplyID
 	for {
 		select {
 		case _, ok := <-events:
@@ -248,6 +262,13 @@ func (c *conv) drainClosedProcess(events <-chan Event) {
 				c.r.mu.Lock()
 				delete(c.r.deadBindings, id)
 				c.r.mu.Unlock()
+				rec := c.record()
+				if c.r.discardChildNativeSession(&rec, c.r.opts.Now()) {
+					if err := c.r.persistClosedNativeRecord(rec); err != nil {
+						c.r.logNativeDiscardWarning(rec, err)
+					}
+					c.setStatus(func() { c.rec.NativeDiscardedAt = rec.NativeDiscardedAt })
+				}
 				return
 			}
 		case <-c.r.quit:
@@ -417,6 +438,9 @@ func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding
 	now := r.opts.Now()
 	closeDeadRecord(&rec, now, refusal)
 	r.rememberDeadBinding(rec, binding.root, binding.cwd, refusal, false)
+	if rec.HolderID == "" {
+		r.discardChildNativeSession(&rec, now)
+	}
 	r.loadClosed(rec)
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	var persistErr error
@@ -507,13 +531,14 @@ func (r *Runner) finalizeDeadHolders(records []Record, listed []wsholder.Info) {
 	}
 	for _, rec := range records {
 		if present[rec.HolderID] {
-			if err := r.opts.Holders.Stop(rec.HolderID); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+			if err := r.opts.Holders.Stop(rec.HolderID); err != nil && (!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 				fmt.Fprintf(r.opts.Log, "agent %s: end closed conversation's holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 				continue
 			}
 			fmt.Fprintf(r.opts.Log, "agent %s: ended closed conversation's holder %s\n", rec.ReplyID, rec.HolderID)
 		}
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		r.discardChildNativeSession(&rec, r.opts.Now())
 		if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
 			fmt.Fprintf(r.opts.Log, "agent %s: close dead binding: %v\n", rec.ReplyID, err)
 			continue

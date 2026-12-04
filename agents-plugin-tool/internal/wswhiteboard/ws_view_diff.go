@@ -53,7 +53,8 @@ var wsvWords = wsvSet("p h1 h2 h3 h4 h5 h6 li pre blockquote table v:lead")
 
 func wsvList(tag string) bool { return tag == "ul" || tag == "ol" }
 
-// These scanners deliberately mirror preprocessDsl in ws-view.js. In particular,
+// These scanners deliberately mirror preprocessDsl in
+// agents-plugin-tool/frontend/src/ws-view/dsl.ts. In particular,
 // Mermaid is extracted before the quote-aware term and self-closing scans.
 func wsvTagEnd(src string, start int) int {
 	var quote byte

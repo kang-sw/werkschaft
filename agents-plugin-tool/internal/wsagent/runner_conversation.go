@@ -237,6 +237,9 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		// reconciliation without admitting sessions spawned during the scan.
 		c.compactNote = restartRestoreMarker
 	}
+	if rec.Lead && rec.NativeDiscardedAt != "" && rec.SessionID == "" && (c.compactNote == "" || c.compactNote == restartRestoreMarker) {
+		c.queueNativeRecoveryRestore()
+	}
 	c.refreshHeld()
 	c.live.coverage = c.snapshotCoverage
 	if rec.Lead {

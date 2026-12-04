@@ -8,15 +8,17 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
 // startDetached starts exe in its own process group with its own hidden
-// console. It first asks to break away from the caller's job object,
-// so a host that kills its job on exit does not take the daemon with it; a
-// job that forbids breakaway refuses that start, and the daemon then starts
-// inside the job (it ends with the host, and the next ws-mcp starts another).
+// console. This cold start asks for breakaway, probes for remaining Job
+// membership, and warns if the daemon must share the caller's Job lifetime.
+// Only access-denied creation errors retry without breakaway. Prepared
+// replacements require explicit job-lifetime permission; strict Electron
+// starts keep their existing marker and retry contract without a probe.
 //
 // CREATE_NO_WINDOW, not DETACHED_PROCESS: a console-less parent makes Windows
 // allocate a new, visible console for every console-subsystem child, so a
@@ -24,10 +26,10 @@ import (
 // With a hidden console of its own, children and grandchildren inherit it and
 // open no window, and the console is still not the host terminal's.
 func startDetached(exe string, args []string, dir string) (*exec.Cmd, error) {
-	return startDetachedWithPipes(exe, args, dir, nil, nil, false)
+	return startDetachedWithPipes(exe, args, dir, nil, nil, detachCold)
 }
 
-func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout *os.File, strict bool) (*exec.Cmd, error) {
+func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout *os.File, mode detachMode) (*exec.Cmd, error) {
 	start := func(flags uint32) (*exec.Cmd, error) {
 		cmd := exec.Command(exe, args...)
 		cmd.Dir = dir
@@ -40,12 +42,12 @@ func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
 		return cmd, cmd.Start()
 	}
-	if strict {
-		// Electron retries only after the numeric breakaway-denied marker.
-		jobLifetime := os.Getenv("WS_MCP_DAEMON_JOB_LIFETIME") == "1"
-		return startElectronDetachedWith(jobLifetime, start, func(message string) { fmt.Fprintln(os.Stderr, message) })
-	}
-	return startWindowsDetachedWith(false, start)
+	warn := func(message string) { fmt.Fprintln(os.Stderr, message) }
+	jobLifetime := os.Getenv("WS_MCP_DAEMON_JOB_LIFETIME") == "1"
+	return startWindowsDetachedWith(mode, jobLifetime, start, detachedProcessInJob, func(cmd *exec.Cmd) {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}, warn)
 }
 
 const windowsDetachedBaseFlags = uint32(windows.CREATE_NO_WINDOW | syscall.CREATE_NEW_PROCESS_GROUP | windows.NORMAL_PRIORITY_CLASS)
@@ -66,12 +68,36 @@ func startElectronDetachedWith(jobLifetime bool, start func(uint32) (*exec.Cmd, 
 	return cmd, err
 }
 
-func startWindowsDetachedWith(strict bool, start func(uint32) (*exec.Cmd, error)) (*exec.Cmd, error) {
-	base := windowsDetachedBaseFlags
-	if cmd, err := start(base | windows.CREATE_BREAKAWAY_FROM_JOB); err == nil {
-		return cmd, nil
-	} else if strict {
-		return nil, err // Never retry inside Electron's job.
+func startWindowsDetachedWith(mode detachMode, jobLifetime bool, start func(uint32) (*exec.Cmd, error), inJob func(*exec.Cmd) (bool, error), terminate func(*exec.Cmd), warn func(string)) (*exec.Cmd, error) {
+	if mode == detachStrict {
+		// Electron retries only after the numeric breakaway-denied marker.
+		return startElectronDetachedWith(jobLifetime, start, warn)
 	}
-	return start(base)
+	return (detachedStarter{
+		startBreakaway: func() (*exec.Cmd, error) { return start(windowsDetachedBaseFlags | windows.CREATE_BREAKAWAY_FROM_JOB) },
+		startInJob:     func() (*exec.Cmd, error) { return start(windowsDetachedBaseFlags) },
+		denied:         func(err error) bool { return errors.Is(err, windows.ERROR_ACCESS_DENIED) },
+		inJob:          inJob,
+		terminate:      terminate,
+		warn:           warn,
+		jobLifetime:    jobLifetime,
+	}).start(mode)
+}
+
+var detachedIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+
+func detachedProcessInJob(cmd *exec.Cmd) (bool, error) {
+	// cmd.Process still owns its original handle, preventing PID reuse while
+	// this query handle is opened. Probe before readiness or background Wait.
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		return false, err
+	}
+	defer windows.CloseHandle(h)
+	var inJob int32
+	r, _, err := detachedIsProcessInJob.Call(uintptr(h), 0, uintptr(unsafe.Pointer(&inJob)))
+	if r == 0 {
+		return false, err
+	}
+	return inJob != 0, nil
 }

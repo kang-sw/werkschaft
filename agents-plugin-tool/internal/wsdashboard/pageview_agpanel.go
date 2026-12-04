@@ -118,7 +118,7 @@ func panelRunning(nodes []AgentNode) (direct, sub int) {
 	var walk func([]AgentNode)
 	walk = func(list []AgentNode) {
 		for _, n := range list {
-			if n.IsRunning() {
+			if n.IsActive() {
 				if n.Panel.Depth <= 1 {
 					direct++
 				} else {

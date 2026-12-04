@@ -191,9 +191,9 @@ func TestHUDProjectionDepthCapOverflowAndLinkedDedup(t *testing.T) {
 	if v.Tree.HUD.Completed != 1 || v.Tree.HUD.Folded != 0 {
 		t.Fatalf("HUD = (Completed=%d, Folded=%d), want (1, 0) (n5-done only, no double count of pi:n2)", v.Tree.HUD.Completed, v.Tree.HUD.Folded)
 	}
-	// Verify SubagentCount and CompactAgents stay untouched by HUD holding/alive rules.
-	if v.Tree.Subagents != (SubagentCount{}) || len(v.Tree.CompactAgents) != 0 {
-		t.Fatalf("legacy Subagents/CompactAgents drifted: %+v / %+v", v.Tree.Subagents, v.Tree.CompactAgents)
+	// Holding children and their linked active roster count; Alive alone does not.
+	if v.Tree.Subagents != (SubagentCount{Direct: 1, Deep: 5}) || len(v.Tree.CompactAgents) != 6 {
+		t.Fatalf("active Subagents/CompactAgents drifted: %+v / %+v", v.Tree.Subagents, v.Tree.CompactAgents)
 	}
 	// Verify rendered .ag-hud-data JSON inside .ag-source.
 	set, err := renderSessionRegions(v, newEntryCache())

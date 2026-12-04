@@ -65,6 +65,7 @@ function createHarness(opts) {
   }
 
   const sandbox = {
+    outbox: [], outboxSync() {}, outboxDrop() {}, outboxAdoptSteered() {},
     isMacPlatform: options.isMacPlatform || false,
     liveMode: options.liveMode !== false,
     $: (id) => (id === "convo-steer-all-btn" ? steerAllBtn : id === "r-convlive" ? convlive : null),
