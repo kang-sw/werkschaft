@@ -61,3 +61,30 @@ test("fractional DPR no-op releases eligibility without waiting for an event", (
   applyCameraTransform(world.el, cameraTransform(10.2, 20.2, 1, 1.25), true);
   assert.equal(world.classes.has("wsv-cam-anim"), false);
 });
+
+test("API-absent lifecycle preserves replacement and settles repeated reset", () => {
+  const world = element();
+  const listeners = new Map<string, (event: { target: HTMLElement; propertyName: string }) => void>();
+  let frames: FrameRequestCallback[] = [];
+  Object.assign(world.el, {
+    getAnimations: undefined,
+    addEventListener: (name: string, listener: (event: { target: HTMLElement; propertyName: string }) => void) => listeners.set(name, listener),
+    ownerDocument: { defaultView: { requestAnimationFrame: (fn: FrameRequestCallback) => { frames.push(fn); return frames.length; } } }
+  });
+  world.el.classList.toggle = (name, on) => { if (on) world.classes.add(name); else world.classes.delete(name); return !!on; };
+  const frame = () => { const current = frames; frames = []; current.forEach(fn => fn(0)); };
+  const run = () => listeners.get("transitionrun")!({ target: world.el, propertyName: "transform" });
+  applyCameraTransform(world.el, cameraTransform(0, 0, 1, 1.25), true);
+  run(); frame(); frame();
+  applyCameraTransform(world.el, cameraTransform(100, 0, 1, 1.25), true);
+  settleCamera(world.el, world.el, "transform"); // obsolete cancellation
+  run(); frame(); frame();
+  assert.equal(world.classes.has("wsv-cam-anim"), true);
+  applyCameraTransform(world.el, cameraTransform(100, 0, 1, 1.25), true);
+  assert.equal(world.classes.has("wsv-cam-anim"), true, "same destination preserves active movement");
+  settleCamera(world.el, world.el, "transform"); frame(); frame();
+  assert.equal(world.classes.has("wsv-cam-anim"), false);
+  for (let i = 0; i < 2; i++) applyCameraTransform(world.el, cameraTransform(100.1, 0, 1, 1.25), true);
+  assert.equal(world.classes.has("wsv-cam-anim"), false);
+  assert.equal(frames.length, 0);
+});
