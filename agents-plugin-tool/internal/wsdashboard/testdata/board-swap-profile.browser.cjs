@@ -103,12 +103,13 @@ const ms = n => n.toFixed(1);
       ['LoAF blocking',loafs.map(l => l.blockingDuration)],
       ['LoAF forced',loafs.map(l => l.scripts.reduce((n,s) => n+(s.forcedStyleAndLayoutDuration||0),0))]
     ]) console.log(label.padEnd(15)+ms(median(values)).padStart(9)+ms(max(values)).padStart(10));
-    // Shared observers also dispatch other consumers; their aggregate forced
-    // layout is not a fill-only metric. Require the scheduled history round's
-    // attribution here; Node cases isolate exact zero-read continuations.
-    if (loafs.length) assert.ok(loafs.some(loaf => loaf.scripts.some(script =>
-      script.invoker === 'FrameRequestCallback' && /^stream\.js:/.test(script.location || '')
-    )), 'history geometry is attributed to its scheduled frame');
+    // Diagnostic only: whether a frame lands in a LoAF depends on elapsed time
+    // (a fast scheduled history round never appears), so attribution is logged,
+    // not asserted. The Node cases pin the zero-read continuations and the
+    // scheduled-frame handoff deterministically.
+    const historyFrames = loafs.filter(loaf => loaf.scripts.some(script =>
+      script.invoker === 'FrameRequestCallback' && /^stream\.js:/.test(script.location || '')));
+    console.log('LoAFs attributed to the scheduled history frame: '+historyFrames.length+' of '+loafs.length);
     console.log('LoAF entries: '+JSON.stringify(loafs));
     assert.deepEqual(errors, []);
     console.log('PASS stage attribution, 8 swaps applied, no page errors');
