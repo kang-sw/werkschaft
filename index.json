@@ -518,14 +518,14 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T13:19:04Z"
+        "touched_at": "2026-12-04T13:23:37Z",
+        "impl": {
+          "branch": "impl/develop/glass-issue-swell"
+        }
       }
     },
     "261204-fix-windows-holder-job-breakaway-and-daemon-replace-guard": {
       "registered_at": "2026-12-04T04:30:33Z"
-    },
-    "261204-refactor-retire-legacy-companion-phone-mode": {
-      "registered_at": "2026-12-04T02:46:37Z"
     },
     "261204-research-repo-level-whiteboard": {
       "registered_at": "2026-12-03T22:24:05Z"
