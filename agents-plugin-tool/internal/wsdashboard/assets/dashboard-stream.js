@@ -526,6 +526,14 @@
   doc.addEventListener("ws-page-visibility", pendingVisibility);
   onSessionReset(function () { pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; });
 
+  var lastBootId = null, RELOADED_TOAST = "ws.dashboard.reloadedToast";
+  function daemonReloadToast(version, reload) {
+    if (!window.WsToast) return;
+    window.WsToast.show(version ? wsT("js.toast.daemon_reloaded_version", version) : wsT("js.toast.daemon_reloaded"), {
+      kind: "notice",
+      actions: reload ? [{ label: wsT("js.web.reload"), run: reload }] : []
+    });
+  }
   var ASSETS_TRIED = "ws.dashboard.assetsreload", assetsSkewed = false;
   var mainStream = null, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
   // Cold loads and long disconnects (> 60s, e.g. sleep/wake) silently
@@ -906,16 +914,53 @@
     // never reload in a loop.
     function onAssets(ev) {
       var mine = root.getAttribute("data-assets"), tried = null;
-      if (!ev || !ev.id || !mine || ev.id === mine) return;
+      if (!ev) return;
+      var restarted = false;
+      if (typeof ev.bootId === "string" && ev.bootId) {
+        restarted = lastBootId !== null && lastBootId !== ev.bootId;
+        if (lastBootId === null) {
+          try {
+            var marker = JSON.parse(window.sessionStorage.getItem(RELOADED_TOAST));
+            window.sessionStorage.removeItem(RELOADED_TOAST);
+            var age = marker && Date.now() - marker.timestamp;
+            if (marker && Number.isFinite(age) && age >= 0 && age <= 30000) daemonReloadToast(ev.version || marker.version);
+          } catch (x) {}
+        }
+        lastBootId = ev.bootId;
+      }
+      if (!ev.id || !mine || ev.id === mine) {
+        if (restarted) daemonReloadToast(ev.version);
+        return;
+      }
       assetsSkewed = true;
       try { tried = window.sessionStorage.getItem(ASSETS_TRIED); } catch (x) {}
-      if (holdsDraft() || shDrafts() || tried === ev.id) { banner(wsT("js.banner.updated")); return; }
+      if (holdsDraft() || shDrafts() || tried === ev.id) {
+        banner(wsT("js.banner.updated"));
+        if (restarted) daemonReloadToast(ev.version, async function () {
+          await draftReady;
+          if (!await saveDraft()) return;
+          boardSaveReload();
+          if (shell && shOn) {
+            try {
+              var frame = shOn.el.contentWindow;
+              if (frame.wsPrepareSessionLeave && await frame.wsPrepareSessionLeave()) return;
+              if (frame.wsFinishSessionLeave) frame.wsFinishSessionLeave();
+            } catch (x) {}
+          }
+          draftDetached = true;
+          location.reload();
+        });
+        return;
+      }
       try { window.sessionStorage.setItem(ASSETS_TRIED, ev.id); } catch (x) {}
       boardSaveReload();
       // Only the active frame returns with the shell reload; inactive
       // frames would leave unreachable entries in the tab's storage.
       if (shell && shOn) {
         try { if (shOn.el.contentWindow.wsSaveBoardReload) shOn.el.contentWindow.wsSaveBoardReload(); } catch (e) {}
+      }
+      if (restarted) {
+        try { window.sessionStorage.setItem(RELOADED_TOAST, JSON.stringify({ timestamp: Date.now(), version: ev.version || "" })); } catch (x) {}
       }
       location.reload();
     }

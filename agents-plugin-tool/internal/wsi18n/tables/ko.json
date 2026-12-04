@@ -5191,6 +5191,8 @@
   "js.tmap.view.b": "B · 스윔레인",
   "js.tmap.view.c": "C · 성좌",
   "js.tmap.view.group": "보기",
+  "js.toast.daemon_reloaded": "데몬이 리로드되었습니다",
+  "js.toast.daemon_reloaded_version": "데몬이 리로드되었습니다 ({0})",
   "js.toast.copied": "복사함: {0}",
   "js.toast.copydone": "복사함",
   "js.toast.copyfail": "복사하지 못함: {0}",

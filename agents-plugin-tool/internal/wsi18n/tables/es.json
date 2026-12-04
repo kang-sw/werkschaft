@@ -5191,6 +5191,8 @@
   "js.tmap.view.b": "B · Carriles",
   "js.tmap.view.c": "C · Constelación",
   "js.tmap.view.group": "Vista",
+  "js.toast.daemon_reloaded": "Demonio recargado",
+  "js.toast.daemon_reloaded_version": "Demonio recargado ({0})",
   "js.toast.copied": "Copiado {0}",
   "js.toast.copydone": "Copiado.",
   "js.toast.copyfail": "No se pudo copiar: {0}",
