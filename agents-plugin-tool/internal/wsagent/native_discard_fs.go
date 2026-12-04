@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -219,4 +220,37 @@ func removeManagedDir(slotRoot, dir string) error {
 		return nil
 	}
 	return err
+}
+
+// walkManagedNativeFiles refuses linked roots and never descends through a
+// linked entry. The removal helpers recheck containment at the mutation site.
+func walkManagedNativeFiles(ctx context.Context, slot, root string, visit fs.WalkDirFunc) error {
+	return walkManagedNativeEntries(ctx, slot, root, false, visit)
+}
+
+// includeLinks lets age validation reject a whole tree containing links. The
+// deletion walkers keep their existing behavior of skipping linked entries.
+func walkManagedNativeEntries(ctx context.Context, slot, root string, includeLinks bool, visit fs.WalkDirFunc) error {
+	root, ok, err := managedDiscardPath(slot, root, true)
+	if err != nil || !ok {
+		return err
+	}
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !includeLinks && d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		return visit(p, d, nil)
+	})
 }

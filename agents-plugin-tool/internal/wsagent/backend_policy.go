@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"sort"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -475,4 +477,40 @@ func (r *Runner) nativeDiscarder(backend string) nativeSessionDiscarder {
 	}
 	d, _ := reg.Backend.(nativeSessionDiscarder)
 	return d
+}
+
+// nativeOrphanSweeper is optionally implemented by a backend that stores
+// per-session native transcripts inside daemon-managed account slots and can
+// safely prune unreferenced artifacts whose latest modification time is older
+// than cutoff.
+type nativeOrphanSweeper interface {
+	sweepOrphanNativeSlot(ctx context.Context, slot string, protected map[string]bool, cutoff time.Time) int
+}
+
+type namedOrphanSweeper struct {
+	harness string
+	sweeper nativeOrphanSweeper
+}
+
+func (r *Runner) nativeOrphanSweepers() []namedOrphanSweeper {
+	var out []namedOrphanSweeper
+	if r != nil && len(r.opts.Backends) > 0 {
+		names := make([]string, 0, len(r.opts.Backends))
+		for name := range r.opts.Backends {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if s, ok := r.opts.Backends[name].Backend.(nativeOrphanSweeper); ok {
+				out = append(out, namedOrphanSweeper{harness: name, sweeper: s})
+			}
+		}
+		return out
+	}
+	for _, value := range builtinRegistrations() {
+		if s, ok := value.reg.Backend.(nativeOrphanSweeper); ok {
+			out = append(out, namedOrphanSweeper{harness: value.name, sweeper: s})
+		}
+	}
+	return out
 }
