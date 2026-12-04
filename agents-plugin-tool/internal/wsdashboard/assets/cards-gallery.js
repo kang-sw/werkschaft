@@ -643,7 +643,8 @@
             };
           }
           var c = cards.filter(function (x) { return "c:" + x.id === ref; })[0];
-          var folded = c && c.k && typeof c.k.folded === "function" ? String(c.k.folded(c) || "").trim() : "";
+          var rawFolded = c && c.k && typeof c.k.folded === "function" ? c.k.folded(c) : "";
+          var folded = String(rawFolded && typeof rawFolded === "object" && "textContent" in rawFolded ? rawFolded.textContent : (rawFolded || "")).trim();
           if (!folded && c && c.sub && c.sub.textContent) folded = c.sub.textContent.trim();
           var badge = c && c.badge && c.badge.textContent ? c.badge.textContent.trim() : "";
           return {
