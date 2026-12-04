@@ -73,7 +73,7 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
         page.on('pageerror', e => errors.push(e.message));
         await page.setContent(composerHtml({ theme, width: vw, harness: 'claude', model: 'opus-4.6', effort: 'high', isChild: false, canEdit: true, hosted: true, meter: { cur: 51293, soft: 110000, hard: 180000, native: 1000000 } }));
         await page.evaluate(({ en }) => { window.wsI18n = { lang: 'en', t: en }; window.wsT = k => en[k] || k; window.wsTn = k => k; window.WebSocket = undefined; }, { en: ASSETS.en });
-        await page.addScriptTag({ content: ASSETS.dashJs });
+        await page.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + ASSETS.dashJs });
         assert.deepEqual(errors, []);
 
         const cfoot = page.locator('.cfoot');
@@ -199,7 +199,7 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
     }, { at: AT, en: ASSETS.en, choices: CHOICES, usage: usagePayload() });
     await iPage.addScriptTag({ content: ASSETS.railJs });
     await iPage.addScriptTag({ content: ASSETS.usageJs });
-    await iPage.addScriptTag({ content: ASSETS.dashJs });
+    await iPage.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + ASSETS.dashJs });
 
     // Codex 5h top-bar pace & history popover check
     await iPage.locator('.usage-toggle .usage-column').first().waitFor();
