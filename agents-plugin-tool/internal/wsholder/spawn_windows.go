@@ -3,10 +3,14 @@
 package wsholder
 
 import (
+	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/kang-sw/devenv/internal/childenv"
 )
 
 // breakawayApplies reports whether a holder start first asks to leave the
@@ -32,6 +36,7 @@ func startDetached(exe string, args []string, dir string, breakaway bool) (*exec
 	flags := windowsDetachedCreationFlags(breakaway)
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
+	cmd.Env = childenv.Scrub(os.Environ(), runtime.GOOS == "windows")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
 	return cmd, cmd.Start()
 }

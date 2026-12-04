@@ -931,6 +931,8 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 	return hub
 }
 
+var prepareDashboardSuccessor = wsdashboard.PrepareDetachedSuccessor
+
 func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer) {
 	spawn := func(args []string) error {
 		exe, err := candidate()
@@ -949,7 +951,7 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 		}
 		preflight, cancel := context.WithTimeout(ctx, 2*wsdashboard.DefaultStartWait)
 		defer cancel()
-		return wsdashboard.PrepareDetachedSuccessor(preflight, exe, args, dir, strict)
+		return prepareDashboardSuccessor(preflight, exe, args, dir, strict)
 	}
 	return spawn, prepare
 }
