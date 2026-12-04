@@ -265,7 +265,7 @@ func TestCheckpointFailureLeavesInputIntact(t *testing.T) {
 			case "endpoint":
 				response = failWith(errors.New("unavailable"))
 			case "malformed":
-				response = reply(msgItem(`{"next_step":"missing fields"}`))
+				response = reply(msgItem(`{"next_step":{}}`))
 			}
 			model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){response}}
 			var last Line
@@ -491,5 +491,119 @@ func TestWerkZeroDeltaCarryoverRollingDialogAndPartialOverlay(t *testing.T) {
 	a.reportCompaction(ctx, partialDelta)
 	if !strings.Contains(cp.Text, "sticky-pref") || !strings.Contains(cp.Text, "after-three") || strings.Contains(cp.Text, "keep-file-content") {
 		t.Fatalf("delta caller overlay mismatch:\n%s", cp.Text)
+	}
+}
+
+func TestWerkPhase2IncrementalDeltaMergeAndClearSemantics(t *testing.T) {
+	ctx := context.Background()
+	bigText := strings.Repeat("한글앵커", 1000)
+	rawBig, _ := json.Marshal(map[string]string{"current_work": bigText})
+	model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){
+		reply(msgItem(`{"current_work":"Updated Phase 2 in internal/werk/compaction.go","mood_rapport":"","next_step":null}`)),
+		reply(msgItem(`{}`)),
+		reply(msgItem(string(rawBig))),
+	}}
+	var cp Line
+	var hookCalls int
+	var hookReply []string
+	var hookEnabled bool
+
+	dir, root, session := t.TempDir(), t.TempDir(), NewSessionID()
+	a, err := New(Config{
+		Dir:       dir,
+		Root:      root,
+		Cwd:       root,
+		Session:   session,
+		Model:     "gpt-test",
+		Authority: AuthorityReadOnly,
+		Endpoint:  model,
+		Lead:      true,
+		Emit: func(l Line) {
+			if l.T == LineCheckpoint {
+				cp = l
+			}
+		},
+		SummarizeCompaction: func(_ context.Context, _ CompactionSummaryRequest) ([]string, bool, error) {
+			if !hookEnabled {
+				return nil, false, nil
+			}
+			hookCalls++
+			return hookReply, true, nil
+		},
+	})
+	must(t, err)
+	t.Cleanup(func() { _ = a.Close() })
+
+	// Seed initial summary with sticky fields, concrete anchors, and transient mood.
+	a.append(userItem("turn 1"))
+	seed, _, err := wscompact.ParseLeadSummaryDraft(json.RawMessage(`{
+		"user_preferences":"Keep replies brief",
+		"working_practices":"Run go test -race",
+		"unrecorded_decisions":"Commit d2da12c29: keep T0 compatibility",
+		"current_work":"Editing internal/werk/compaction.go",
+		"next_step":"Finish Phase 2",
+		"mood_rapport":"Focused sprint mood",
+		"residual_details":"Unresolved: confirm anchor a/b.go"
+	}`))
+	must(t, err)
+	a.reportCompaction(ctx, seed)
+
+	// 1. Primary model (compactModelProse) partial delta update:
+	//    updates current_work, sets mood_rapport="", sets next_step=null, omits sticky fields.
+	a.append(userItem("turn 2: updated current_work and finished sprint mood"))
+	a.reportCompaction(ctx, nil)
+	if len(model.requests()) != 1 {
+		t.Fatalf("expected 1 model call, got %d", len(model.requests()))
+	}
+	if !strings.Contains(model.requests()[0].Instructions, "incremental delta merge") ||
+		!strings.Contains(model.requests()[0].Instructions, "mood_rapport") {
+		t.Fatalf("proseInstructions missing incremental merge guidance: %s", model.requests()[0].Instructions)
+	}
+	for _, want := range []string{
+		"Keep replies brief",
+		"Run go test -race",
+		"Commit d2da12c29: keep T0 compatibility",
+		"Updated Phase 2 in internal/werk/compaction.go",
+		"Finish Phase 2",
+		"Unresolved: confirm anchor a/b.go",
+	} {
+		if !strings.Contains(cp.Text, want) {
+			t.Fatalf("partial merge checkpoint missing %q:\n%s", want, cp.Text)
+		}
+	}
+	if strings.Contains(cp.Text, "Focused sprint mood") {
+		t.Fatalf("explicit clear failed to remove mood_rapport:\n%s", cp.Text)
+	}
+
+	// 2. Primary model no-op {} preserves all prior prose without error.
+	a.append(userItem("turn 3: minor ack"))
+	a.reportCompaction(ctx, nil)
+	if !strings.Contains(cp.Text, "Keep replies brief") || !strings.Contains(cp.Text, "Updated Phase 2 in internal/werk/compaction.go") {
+		t.Fatalf("noop {} did not preserve prior prose:\n%s", cp.Text)
+	}
+
+	// 3. Pooled SummarizeCompaction hook returning all-empty clear-all succeeds
+	//    WITHOUT firing a secondary compactModelProse retry!
+	reqsBefore := len(model.requests())
+	hookEnabled = true
+	hookReply = make([]string, len(wscompact.ProseFields()))
+	a.append(userItem("turn 4: everything completed and cleared"))
+	a.reportCompaction(ctx, nil)
+	if hookCalls != 1 {
+		t.Fatalf("expected 1 hook call, got %d", hookCalls)
+	}
+	if len(model.requests()) != reqsBefore {
+		t.Fatalf("clear-all from SummarizeCompaction triggered secondary compactModelProse retry: %d -> %d", reqsBefore, len(model.requests()))
+	}
+	if strings.Contains(cp.Text, "Keep replies brief") || cp.CompactionSummary != nil {
+		t.Fatalf("expected cleared summary after clear-all, got summary=%+v text:\n%s", cp.CompactionSummary, cp.Text)
+	}
+
+	// 4. Oversized field from model is bounded to wscompact.ProseFieldBytes.
+	hookEnabled = false
+	a.append(userItem("turn 5: long field"))
+	a.reportCompaction(ctx, nil)
+	if cp.CompactionSummary == nil || len(cp.CompactionSummary.CurrentWork) > wscompact.ProseFieldBytes {
+		t.Fatalf("expected bounded current_work <= %d, got %+v", wscompact.ProseFieldBytes, cp.CompactionSummary)
 	}
 }

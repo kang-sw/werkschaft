@@ -158,6 +158,10 @@ func TestSummarizeCompactionFallbacks(t *testing.T) {
 				if mode == "cancel" && len(model.requests()) != 0 {
 					t.Fatal("cancellation invoked fallback")
 				}
+			} else if mode == "empty" {
+				if cp := a.store.checkpointLine(); cp == nil || len(model.requests()) != 0 {
+					t.Fatalf("all-empty handled summary should succeed without primary-model fallback: cp=%+v reqs=%d", cp, len(model.requests()))
+				}
 			} else if cp := a.store.checkpointLine(); cp == nil || !strings.Contains(cp.Summary, "self summary") || len(model.requests()) != 1 {
 				t.Fatal("did not fall back to primary model")
 			}

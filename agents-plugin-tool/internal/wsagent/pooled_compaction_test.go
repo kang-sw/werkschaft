@@ -41,14 +41,45 @@ func TestPooledSummaryCeiling(t *testing.T) {
 }
 
 func TestPooledSummaryParseBoundedPaths(t *testing.T) {
-	raw, _ := json.Marshal(map[string]any{"current_work": strings.Repeat("작업", 2000), "reread": []string{"known.md", "new.md", "known.md"}})
-	got := parsePooledSummary(string(raw), []string{"known.md"})
-	if got == nil || !reflect.DeepEqual(got.Paths, []string{"known.md"}) || len(got.Prose[3]) > wscompact.ProseFieldBytes {
-		t.Fatalf("summary=%+v", got)
+	prior := &wscompact.LeadSummary{
+		Prose: []string{
+			"Prefer concise diffs.",
+			"Always run go test -race.",
+			"Decision abc1234: keep Meta T0.",
+			"Old current work",
+			"Old next step",
+			"Transient rapport",
+			"Open question: confirm anchor pkg/foo.go",
+		},
+		Paths: []string{"stale.md"},
 	}
-	for _, raw := range []string{"{", "null", "{}", strings.Repeat("x", wscompact.MaxSummaryBytes+1), `{"reread":["new.md"]}`} {
-		if got := parsePooledSummary(raw, nil); got != nil {
-			t.Fatalf("%q unexpectedly accepted: %+v", raw[:min(30, len(raw))], got)
+	raw, _ := json.Marshal(map[string]any{
+		"current_work": strings.Repeat("작업", 2000),
+		"mood_rapport": "",
+		"next_step":    nil,
+		"reread":       []string{"known.md", "new.md", "known.md"},
+	})
+	got, ok := parsePooledSummary(string(raw), []string{"known.md"}, prior)
+	if !ok || got == nil || !reflect.DeepEqual(got.Paths, []string{"known.md"}) || len(got.Prose[3]) > wscompact.ProseFieldBytes {
+		t.Fatalf("summary=%+v ok=%v", got, ok)
+	}
+	// Sticky fields and concrete anchors preserved; null preserved next_step; "" cleared mood_rapport; stale.md NOT carried.
+	if got.Prose[0] != "Prefer concise diffs." || got.Prose[1] != "Always run go test -race." || got.Prose[2] != "Decision abc1234: keep Meta T0." || got.Prose[4] != "Old next step" || got.Prose[5] != "" || got.Prose[6] != "Open question: confirm anchor pkg/foo.go" {
+		t.Fatalf("incremental overlay mismatch: %+v", got.Prose)
+	}
+	// No-op {} preserves prior prose verbatim and strips stale prior rereads.
+	if noop, ok := parsePooledSummary("{}", nil, prior); !ok || noop == nil || noop.Prose[0] != "Prefer concise diffs." || len(noop.Paths) != 0 {
+		t.Fatalf("noop {} mismatch: %+v ok=%v", noop, ok)
+	}
+	// Explicit clear of the last remaining field succeeds (accepted=true) with all-empty prose.
+	onlyMood := &wscompact.LeadSummary{Prose: []string{"", "", "", "", "", "Transient rapport", ""}}
+	if cleared, ok := parsePooledSummary(`{"mood_rapport":""}`, nil, onlyMood); !ok || cleared == nil || !cleared.Empty() {
+		t.Fatalf("clear-last-field mismatch: %+v ok=%v", cleared, ok)
+	}
+	// Malformed JSON, non-object, oversized, or non-string/scalar fields are still rejected.
+	for _, bad := range []string{"{", "null", strings.Repeat("x", wscompact.MaxSummaryBytes+1), `{"current_work":{}}`} {
+		if got, ok := parsePooledSummary(bad, nil, prior); ok || got != nil {
+			t.Fatalf("%q unexpectedly accepted: %+v ok=%v", bad[:min(30, len(bad))], got, ok)
 		}
 	}
 }
@@ -85,13 +116,13 @@ func TestPooledSummaryFormattingReadsNoFiles(t *testing.T) {
 		if !strings.Contains(prompt, "loaded") {
 			t.Fatal(prompt)
 		}
-		parsePooledSummary(`{"current_work":"ready"}`, nil)
+		parsePooledSummary(`{"current_work":"ready"}`, nil, nil)
 		self := c.summarySelfTuple(&compactRequest{}, "prompt")
 		if !c.pooledSummaryEnabled(nil) || self.AccountSlotID != "" {
 			t.Fatal("cached effective mode/slot")
 		}
 		summaryTupleKey(self)
-		classifyPooledSummary(context.Background(), "{}", nil, nil)
+		classifyPooledSummary(context.Background(), "{}", nil, nil, nil)
 	}
 	after := wsstate.FileIOCounters()
 	if !reflect.DeepEqual(before, after) {
@@ -201,7 +232,7 @@ func TestPooledSummaryAttemptChain(t *testing.T) {
 		{"invalid_json", summaryPoolResult{err: ErrInvalidJSONResponse}},
 		{"schema_violation", summaryPoolResult{err: ErrSchemaViolation}},
 		{"turn_failed", summaryPoolResult{err: errors.New("turn failed")}},
-		{"rejected_summary", summaryPoolResult{raw: "{}"}},
+		{"rejected_summary", summaryPoolResult{raw: "null"}},
 		{"oversize", summaryPoolResult{raw: strings.Repeat("x", wscompact.MaxSummaryBytes+1)}},
 	}
 	for _, failure := range failures {
@@ -513,4 +544,123 @@ func TestPooledSummarySwitchUsesDestinationFallback(t *testing.T) {
 		t.Fatalf("audits=%+v", audits)
 	}
 	assertSummaryLog(t, log, st.ID, "outcome", "self_fallback")
+}
+
+func TestPooledSummaryIncrementalMergeNoFallbackOnEmptyOrClearAll(t *testing.T) {
+	cases := []struct {
+		name      string
+		prior     *wscompact.LeadSummary
+		reply     string
+		wantIn    []string
+		wantNotIn []string
+	}{
+		{
+			name: "partial_update_preserves_sticky_and_drops_stale_reread",
+			prior: &wscompact.LeadSummary{
+				Prose: []string{
+					"Keep responses concise",
+					"Run go test -race",
+					"Commit d2da12c29: T0 metadata",
+					"Old work item",
+					"Old next step",
+					"Transient sprint rapport",
+					"Anchor path internal/wsagent/pooled_compaction.go",
+				},
+				Paths: []string{"stale-reread.md"},
+			},
+			reply: `{"current_work":"Updated Phase 2 work","mood_rapport":"","next_step":null}`,
+			wantIn: []string{
+				"Keep responses concise",
+				"Run go test -race",
+				"Commit d2da12c29: T0 metadata",
+				"Updated Phase 2 work",
+				"Old next step",
+				"Anchor path internal/wsagent/pooled_compaction.go",
+			},
+			wantNotIn: []string{"Transient sprint rapport", "stale-reread.md"},
+		},
+		{
+			name: "empty_json_object_preserves_prior_without_fallback",
+			prior: &wscompact.LeadSummary{
+				Prose: []string{"Sticky preference", "", "Decision 77aa11", "Active task", "", "", ""},
+			},
+			reply:  `{}`,
+			wantIn: []string{"Sticky preference", "Decision 77aa11", "Active task"},
+		},
+		{
+			name: "clear_last_field_succeeds_without_fallback",
+			prior: &wscompact.LeadSummary{
+				Prose: []string{"", "", "", "", "", "Transient rapport only", ""},
+			},
+			reply:     `{"mood_rapport":""}`,
+			wantNotIn: []string{"Transient rapport only", "<lead-summary>"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := newControlledSummaryPool()
+			pool.results = []summaryPoolResult{
+				{raw: tc.reply},
+				{raw: `{"current_work":"UNEXPECTED SELF FALLBACK"}`},
+			}
+			_, b, id, c := pooledTestRunner(t, pool)
+			log := pooledSummaryLogs(t, c)
+			var pending *pendingRotation
+			c.do(func() {
+				c.update(func(rec *Record) {
+					rec.Model, rec.Effort, rec.Provider, rec.Tier = "self-premium", "high", "provider", "small"
+				})
+				in := externalRotationInput{
+					rec:          c.record(),
+					summary:      emptyWorkerSummary(),
+					priorSummary: tc.prior,
+					hasDelta:     true,
+				}
+				err := c.startPooledRotation(&compactRequest{rotate: true}, "manual", in)
+				if rotationPending(err) == nil {
+					t.Errorf("startPooledRotation did not start: %v", err)
+					return
+				}
+				pending = c.summaryPending
+			})
+			req := awaitSummaryRequest(t, pool)
+			if !strings.Contains(req.Prompt, `"prior_summary"`) || !strings.Contains(req.Prompt, `"reread_paths":[]`) {
+				t.Fatalf("pooled prompt missing prior_summary or empty reread_paths:\n%s", req.Prompt)
+			}
+			if strings.Contains(req.Prompt, "stale-reread.md") {
+				t.Fatalf("pooled prompt leaked stale prior reread path:\n%s", req.Prompt)
+			}
+			close(pool.release)
+			wstestutil.WaitSignal(t, "rotation complete", pending.done)
+			if err := awaitRotation(pending); err != nil {
+				t.Fatal(err)
+			}
+			c.do(func() {})
+			pool.mu.Lock()
+			calls := len(pool.requests)
+			pool.mu.Unlock()
+			if calls != 1 {
+				t.Fatalf("expected 1 pool call (no self-fallback), got %d", calls)
+			}
+			assertSummaryLog(t, log, id, "outcome", "pooled")
+			if strings.Contains(log.String(), "fallback") {
+				t.Fatalf("unexpected fallback log:\n%s", log.String())
+			}
+			_, audits := b.latest().audits()
+			if len(audits) != 1 {
+				t.Fatalf("audits=%+v", audits)
+			}
+			for _, want := range tc.wantIn {
+				if !strings.Contains(audits[0].Out, want) {
+					t.Fatalf("checkpoint missing %q:\n%s", want, audits[0].Out)
+				}
+			}
+			for _, unwanted := range tc.wantNotIn {
+				if strings.Contains(audits[0].Out, unwanted) {
+					t.Fatalf("checkpoint unexpectedly contained %q:\n%s", unwanted, audits[0].Out)
+				}
+			}
+		})
+	}
 }

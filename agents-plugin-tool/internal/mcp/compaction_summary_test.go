@@ -57,11 +57,11 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 			t.Fatal(err)
 		}
 		fields := wscompact.ProseFields()
-		if schema.Type != "object" || len(schema.Required) != len(fields) || len(schema.Properties) != len(fields)+1 || schema.AdditionalProperties {
+		if schema.Type != "object" || len(schema.Required) != 0 || len(schema.Properties) != len(fields)+1 || schema.AdditionalProperties {
 			t.Fatalf("schema = %+v", schema)
 		}
-		for i, f := range fields {
-			if schema.Required[i] != f.Key || schema.Properties[f.Key].Type != "string" {
+		for _, f := range fields {
+			if schema.Properties[f.Key].Type != "string" {
 				t.Fatalf("missing prose field %s", f.Key)
 			}
 		}
