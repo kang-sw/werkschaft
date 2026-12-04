@@ -544,7 +544,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T06:49:46Z"
+        "touched_at": "2026-12-04T06:51:36Z",
+        "impl": {
+          "branch": "impl/develop/saucy-strep-pushy"
+        }
       }
     },
     "261204-feat-whiteboard-bulk-hold-button-api-and-agent-held-visibility": {
