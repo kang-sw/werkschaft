@@ -280,6 +280,102 @@
       cw: +v.cw || 0
     };
   }
+  function removePersistedSessionCard(owner, key, cardId, clearExtra) {
+    if (typeof clearExtra === "function") { try { clearExtra(); } catch (e) {} }
+    if (!owner || !key || !cardId || typeof owner.load !== "function" || typeof owner.save !== "function") return;
+    var v = null;
+    try { v = JSON.parse(owner.load(key) || "null"); } catch (e) { return; }
+    if (!v || typeof v !== "object") return;
+    if (Array.isArray(v)) v = { cards: v };
+    var list = Array.isArray(v.cards) ? v.cards : [];
+    var nextCards = list.filter(function (r) { return !r || r.id !== cardId; });
+    var ref = "c:" + cardId, hadGallery = !!(v.gallery && typeof v.gallery === "object");
+    if (nextCards.length === list.length && !hadGallery) return;
+    var nextGal = G.undock(G.load(v, function (c) { return !!(c && typeof c.kind === "string" && kinds[c.kind]); }), ref);
+    var ord = G.ordinals(nextGal);
+    v.cards = nextCards;
+    v.cards.forEach(function (r) { if (r && r.id) r.pinned = ord["c:" + r.id] || 0; });
+    if (Array.isArray(v.topics)) v.topics.forEach(function (t) { if (t && t.n) t.p = ord["t:" + t.n] || 0; });
+    v.gallery = G.record(nextGal);
+    var hasTopics = Array.isArray(v.topics) && v.topics.length > 0;
+    var hasPages = nextGal.pages.length > 0;
+    owner.save(key, v.cards.length || hasTopics || (+v.cw > 0) || hasPages ? JSON.stringify(v) : null);
+  }
+
+  var lmenuEl = null, lmenuCleanup = null, lmenuOpener = null;
+  function closeCardMenu(refocus) {
+    if (lmenuCleanup) { lmenuCleanup(); lmenuCleanup = null; }
+    if (lmenuEl && lmenuEl.parentNode) lmenuEl.parentNode.removeChild(lmenuEl);
+    lmenuEl = null;
+    var op = lmenuOpener; lmenuOpener = null;
+    if (op) {
+      if (op.hasAttribute && op.hasAttribute("aria-expanded")) op.setAttribute("aria-expanded", "false");
+      if (refocus && op.focus && op.isConnected) op.focus();
+    }
+  }
+  function openCardMenu(target, x, y, opener) {
+    var wasSame = !!(lmenuEl && opener && lmenuOpener === opener);
+    closeCardMenu(false);
+    if (wasSame) return;
+    var items = cardMenuItems(target);
+    if (!items.length) return;
+    var menu = mk("div", "lmenu gal-card-menu");
+    menu.setAttribute("role", "menu");
+    if (target.kind === "global" && target.panel) menu.setAttribute("data-global", target.panel.id);
+    else if (target.kind === "session" && target.card) menu.setAttribute("data-card", target.card.id);
+    var btns = items.map(function (it) {
+      var b = mk("button", it.cls || "", it.label);
+      b.type = "button"; b.setAttribute("role", "menuitem"); b.setAttribute("data-act", it.act);
+      b.addEventListener("click", function (e) { e.stopPropagation(); closeCardMenu(false); it.run(); });
+      menu.appendChild(b); return b;
+    });
+    doc.body.appendChild(menu); lmenuEl = menu; lmenuOpener = opener || null;
+    if (opener && opener.hasAttribute && opener.hasAttribute("aria-expanded")) opener.setAttribute("aria-expanded", "true");
+    var r = menu.getBoundingClientRect(), vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
+    menu.style.left = Math.round(Math.max(8, Math.min(x, vw - r.width - 8))) + "px";
+    menu.style.top = Math.round(Math.max(8, Math.min(y, vh - r.height - 8))) + "px";
+    if (btns[0]) btns[0].focus();
+    function onDocPointer(e) { if (!menu.contains(e.target) && (!opener || !opener.contains(e.target))) closeCardMenu(false); }
+    function onKey(e) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCardMenu(true); return; }
+      var dir = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      if (!dir && e.key !== "Home" && e.key !== "End") return;
+      e.preventDefault();
+      var idx = btns.indexOf(doc.activeElement);
+      var next = e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1 : (idx + dir + btns.length) % btns.length;
+      if (btns[next]) btns[next].focus();
+    }
+    function onDismiss() { closeCardMenu(false); }
+    var evs = [[doc, "pointerdown", onDocPointer, true], [doc, "keydown", onKey, true], [window, "resize", onDismiss, false], [window, "scroll", onDismiss, true]];
+    evs.forEach(function (x) { x[0].addEventListener(x[1], x[2], x[3]); });
+    lmenuCleanup = function () { evs.forEach(function (x) { x[0].removeEventListener(x[1], x[2], x[3]); }); };
+  }
+  var MENU_ICON_SVG = '<svg class="li" viewBox="0 0 24 24" aria-hidden="true">' +
+    '<circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none"/>' +
+    '<circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>' +
+    '<circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none"/></svg>';
+  function makeCardMenuButton(head, getTarget, guardTouch) {
+    var btn = mk("button", "ibtn bc-menu");
+    btn.type = "button";
+    btn.innerHTML = MENU_ICON_SVG;
+    btn.title = wsT("js.card.menu");
+    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-haspopup", "menu");
+    btn.setAttribute("aria-expanded", "false");
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var r = btn.getBoundingClientRect();
+      openCardMenu(getTarget(), r.left, r.bottom + 4, btn);
+    });
+    head.addEventListener("contextmenu", function (e) {
+      if (guardTouch && dg && dg.touch) { e.preventDefault(); return; }
+      var target = getTarget();
+      if (!canOpenCardMenu(target)) return;
+      e.preventDefault();
+      openCardMenu(target, e.clientX, e.clientY, head);
+    });
+    return btn;
+  }
 
   // --- a card -------------------------------------------------------------------
   function Card(kind, rec) {
@@ -311,13 +407,7 @@
     c.sub = mk("span", "bc-sub");
     c.badge = mk("span", "bc-kind");
     c.acts = mk("span", "bc-acts");
-    c.menuBtn = mk("button", "ibtn bc-menu");
-    c.menuBtn.type = "button";
-    c.menuBtn.innerHTML = MENU_ICON_SVG;
-    c.menuBtn.title = wsT("js.card.menu");
-    c.menuBtn.setAttribute("aria-label", wsT("js.card.menu"));
-    c.menuBtn.setAttribute("aria-haspopup", "menu");
-    c.menuBtn.setAttribute("aria-expanded", "false");
+    c.menuBtn = makeCardMenuButton(head, function () { return { kind: "session", card: c }; }, true);
     c.pinBtn = ibtn("bc-pin", "pin", wsT("js.card.pin"));
     c.foldBtn = ibtn("bc-fold", "chevron-down", wsT("js.card.fold"));
     c.raiseBtn = ibtn("bc-raise", "arrow-up-to-line", wsT("js.card.raise"));
@@ -335,17 +425,6 @@
     c.grip.setAttribute("aria-label", wsT("js.card.grip"));
     [head, c.foldEl, c.body, c.grip].forEach(function (n) { inner.appendChild(n); });
     el.appendChild(inner);
-    c.menuBtn.addEventListener("click", function (e) {
-      e.stopPropagation();
-      var r = c.menuBtn.getBoundingClientRect();
-      openCardMenu({ kind: "session", card: c }, r.left, r.bottom + 4, c.menuBtn);
-    });
-    head.addEventListener("contextmenu", function (e) {
-      if (dg && dg.touch) { e.preventDefault(); return; }
-      if (!canOpenCardMenu({ kind: "session", card: c })) return;
-      e.preventDefault();
-      openCardMenu({ kind: "session", card: c }, e.clientX, e.clientY, head);
-    });
     c.pinBtn.addEventListener("click", function () { c.pin(!c.pinned); });
     c.foldBtn.addEventListener("click", function () { c.fold(!c.folded); });
     c.raiseBtn.addEventListener("click", function () { raise(c); });

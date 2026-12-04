@@ -378,7 +378,7 @@
   // folder that is gone collapses away, and a loaded but closed folder is
   // listed afresh when it opens next.
   function refresh() {
-    if (!lists[""]) { loadRoot(); return; }
+    if (!lists[""]) { loadRoot(true); return; }
     ancestorLoads = {};
     var chain = viewMode === "column" ? columnDirs() : [];
     var g = gen, dirs = Object.keys(lists).filter(function (d) { return d === "" || d === dir || open[d] || chain.indexOf(d) >= 0; });
