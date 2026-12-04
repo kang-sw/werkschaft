@@ -531,7 +531,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T14:48:29Z"
+        "touched_at": "2026-12-04T14:51:02Z",
+        "impl": {
+          "branch": "impl/develop/spud-bless-rare"
+        }
       }
     },
     "261204-feat-voice-silence-chunked-stt-and-input-badge": {
