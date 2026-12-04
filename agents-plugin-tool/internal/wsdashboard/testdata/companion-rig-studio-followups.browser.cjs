@@ -12,11 +12,25 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
 
     // Q1: exercise both catalog readOnly refresh paths on a real std preview.
     const ref = await page.evaluate(() => window.WsRigStudioBoot.stdRefs.find(ref => ref.startsWith('std:motion/')));
-    const stdButton = page.locator('#studioLibrary button').filter({hasText:ref.slice(ref.indexOf('/')+1)}).first();
-    await stdButton.evaluate(el => { el.closest('details').open = true; });
+    const label = ref.slice(ref.indexOf('/')+1);
+    if (!await page.locator('#studioExplorer').evaluate(el => el.open)) {
+      await page.locator('#studioExplorer > summary').click();
+    }
+    const stdButton = page.locator('#studioLibrary button.rsa-library-clip').filter({
+      hasText: new RegExp('^'+label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')+'$')
+    }).first();
+    await stdButton.evaluate(el => {
+      for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
+    });
     await stdButton.click();
     await page.waitForFunction(ref => window.WsCompanion._rigStudio.getSelectedItem()?.stdRef === ref, ref);
     for (const refresh of ['catalog', 'author']) {
+      // S.author.pack() opens a fresh EventSource whose async "open" handler runs
+      // reconcilePackManifest(); wait for its pack.json fetch and drain eventWork
+      // before injecting transient Q7 items that reconciliation would prune.
+      const reconcileDone = refresh === 'author'
+        ? page.waitForResponse(r => r.url().includes('/pack.json?rev='))
+        : null;
       const result = await page.evaluate(async ({ref, refresh}) => {
         const S = window.WsCompanion._rigStudio;
         if (refresh === 'catalog') {
@@ -34,6 +48,10 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
         item.readOnly = readOnly; item.dirty = false;
         return {readOnly, stdRef:item.stdRef, dirty};
       }, {ref, refresh});
+      if (reconcileDone) {
+        await reconcileDone;
+        await page.evaluate(() => window.WsCompanion._rigStudio.author.flush());
+      }
       assert.equal(result.readOnly, true, 'Q1 '+refresh+' preserves std readOnly');
       assert.equal(result.stdRef, ref);
       assert.ok(!result.dirty.includes(ref), 'Q1 std preview excluded from dirtyItems');
@@ -73,9 +91,10 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
     const backgrounds = [];
     await page.mouse.move(0, 0);
     for (const theme of ['dark', 'light']) {
-      const colors = await page.evaluate(theme => {
-        document.documentElement.dataset.theme = theme;
+      await page.locator('#segTheme [data-theme="'+theme+'"]').click();
+      const colors = await page.evaluate(() => {
         const button = document.querySelector('#btnLoop');
+        button.getAnimations().forEach(a => a.finish());
         const probe = document.createElement('span');
         probe.style.background = 'color-mix(in srgb, var(--rs-accent) 14%, var(--wb-card))';
         probe.style.color = 'var(--rs-accent)';
@@ -85,18 +104,20 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
           expectedBackground:expected.backgroundColor, expectedColor:expected.color};
         probe.remove();
         return result;
-      }, theme);
+      });
       assert.equal(colors.background, colors.expectedBackground, 'Q2 '+theme+' active wash');
       assert.equal(colors.color, colors.expectedColor, 'Q2 '+theme+' active ink');
       backgrounds.push(colors.background);
       await page.locator('#btnLoop').evaluate(el => el.click());
-      const inactive = await page.locator('#btnLoop').evaluate(el => ({
-        on:el.classList.contains('rs-on'), background:getComputedStyle(el).backgroundColor
-      }));
+      const inactive = await page.locator('#btnLoop').evaluate(el => {
+        el.getAnimations().forEach(a => a.finish());
+        return {on:el.classList.contains('rs-on'), background:getComputedStyle(el).backgroundColor};
+      });
       assert.equal(inactive.on, false);
       assert.notEqual(inactive.background, colors.background, 'Q2 '+theme+' visibly distinct on/off');
       await page.locator('#btnLoop').evaluate(el => el.click());
     }
+    await page.locator('#segTheme [data-theme="dark"]').click();
     assert.notEqual(backgrounds[0], backgrounds[1], 'Q2 theme-specific wash');
     assert.deepEqual(await snapshot(), before, 'Q7 repeated toggles preserve dirty/history');
     console.log('PASS Q2 dark/light loop active styling');
@@ -117,7 +138,7 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
     for (const width of [1120, 720, 480]) {
       await page.setViewportSize({width, height:840});
       await page.locator('#v2SourceBtn').evaluate(el => {
-        el.style.position = 'fixed'; el.style.right = '16px'; el.style.bottom = '240px';
+        el.style.position = 'fixed'; el.style.right = '16px'; el.style.bottom = '240px'; el.style.zIndex = '65';
       });
       await page.locator('#v2SourceBtn').click();
       const rect = await page.locator('#v2SourcePop').evaluate(el => {

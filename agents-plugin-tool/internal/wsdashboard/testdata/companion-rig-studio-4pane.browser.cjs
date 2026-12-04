@@ -17,8 +17,7 @@ const errors = []; const responses = [];
 function observe(page) {
   page.on('response', r=>{if(r.status()>=400) responses.push([r.status(),r.url()]);});
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => {
-    if (m.type() === 'error') errors.push('console.error: ' + m.text() + ' page=' + page.url()); });
+  page.on('console', m => { if (m.type() === 'error') errors.push('console.error: ' + m.text() + ' page=' + page.url()); });
 }
 // Re-key the downloaded archive, preserving its payloads, so validation does
 // not collide with the hand-authored source pack. Go inspects the original zip.
