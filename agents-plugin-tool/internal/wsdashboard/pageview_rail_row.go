@@ -304,7 +304,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			row.permission = snap.Lead.Phase == wslive.PhasePermission
 			row.Subagents = levelOneRunning(snap.Agents)
 			for _, a := range snap.Agents {
-				if a.Status == wslive.StatusRunning {
+				if activeChild(a) {
 					row.runningAgents++
 					if wslive.NativeAgentID(a.ID) {
 						runningNativeAgents++

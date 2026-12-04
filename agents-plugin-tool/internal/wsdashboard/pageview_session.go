@@ -34,7 +34,7 @@ func subagentProjection(self string, agents []wslive.Agent, lookup sessionLookup
 	var linked func(agents []wslive.Agent)
 	linked = func(agents []wslive.Agent) {
 		for _, a := range agents {
-			if a.Status != wslive.StatusRunning || a.ReplyID == "" || visited[a.ReplyID] {
+			if !activeChild(a) || a.ReplyID == "" || visited[a.ReplyID] {
 				continue
 			}
 			visited[a.ReplyID] = true
@@ -43,7 +43,7 @@ func subagentProjection(self string, agents []wslive.Agent, lookup sessionLookup
 			}
 			if snap := lookup.snap(a.ReplyID); adapterPresent(snap, now) {
 				for _, b := range snap.Agents {
-					if b.Status == wslive.StatusRunning {
+					if activeChild(b) {
 						c.Deep++
 						rows = append(rows, AgentNode{Agent: b})
 					}
@@ -57,7 +57,7 @@ func subagentProjection(self string, agents []wslive.Agent, lookup sessionLookup
 		known[a.ID] = true
 	}
 	for _, a := range agents {
-		if a.Status != wslive.StatusRunning {
+		if !activeChild(a) {
 			continue
 		}
 		rows = append(rows, AgentNode{Agent: a})
@@ -369,7 +369,7 @@ func buildSessionView(in pageInputs) SessionView {
 	markNativeAgents(v.Tree.Agents, v.Harness, lookup.harnesses)
 	for _, a := range in.Snapshot.Agents {
 		switch {
-		case a.Status == wslive.StatusRunning:
+		case activeChild(a):
 			v.Tree.Running++
 		case hudEndUnknown(a, hudNative(a, v.Harness, lookup.harnesses)):
 			// Observation ended, outcome unknown: neither done nor failed.
