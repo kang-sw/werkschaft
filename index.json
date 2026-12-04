@@ -487,7 +487,14 @@
       "registered_at": "2026-12-04T12:26:46Z"
     },
     "261204-feat-convo-left-edge-subagent-activity-badges": {
-      "registered_at": "2026-12-03T22:24:31Z"
+      "registered_at": "2026-12-03T22:24:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T22:39:42Z"
+      }
     },
     "261204-feat-daemon-review-patrol-two-stage-escalation": {
       "registered_at": "2026-12-04T10:10:27Z"
