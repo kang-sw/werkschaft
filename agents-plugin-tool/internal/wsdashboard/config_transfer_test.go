@@ -42,7 +42,9 @@ func transferHTTPFixture(t *testing.T) (*Daemon, wsconfig.Options) {
 		t.Fatal(err)
 	}
 	backend.Catalog = catalog
-	return d, backend.Options
+	opts := backend.Options
+	opts.ProjectRoot = settingsTestWorkspace(t, d)
+	return d, opts
 }
 
 func transferHTTPRecord(scope wsconfig.Scope, key, value string, selectors map[string]string) wsconfigservice.TransferRecord {
@@ -62,6 +64,9 @@ func transferHTTPZip(t *testing.T, records ...wsconfigservice.TransferRecord) []
 
 func transferHTTPCall(t *testing.T, d *Daemon, action string, body map[string]any, want int) []byte {
 	t.Helper()
+	if scope, ok := body["scope"]; ok && (scope == wsconfig.ScopeProject || scope == "project") && body["target"] == nil && body["context"] == nil {
+		body["target"] = transferHTTPWorkspace(t, d)
+	}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +140,7 @@ func TestConfigTransferHTTPRoundTrip(t *testing.T) {
 			source, opts := transferHTTPFixture(t)
 			transferHTTPSeed(t, opts, wsconfig.ScopeGlobal, `{"overrides":{"workflow.lang":"ko"}}`)
 			transferHTTPSeed(t, opts, scope, `{"schema_version":1,"overrides":{"workflow.lang":"ja","workflow.profile.codex":"orchestrate","dashboard.voice_openrouter_shared_key":"never-export-secret"},"agents":{"tiers":{"small":{"backend":"codex","model":"raw-small","effort":"high"}},"model_aliases":{"large":{"codex":{"backend":"codex","model":"raw-alias"}}}},"structured_overrides":{"agent.tier_routing":{"nodes":{"mine":{"*":"codex.*","large":"large"}}}}}`)
-			got := settingsRequest(t, source, http.MethodGet, "/api/config/transfer/catalog?scope="+string(scope), "", "")
+			got := settingsRequest(t, source, http.MethodGet, "/api/config/transfer/catalog?scope="+string(scope)+transferHTTPContextQuery(t, source, scope), "", "")
 			if got.Code != 200 {
 				t.Fatalf("catalog = %d %s", got.Code, got.Body)
 			}
@@ -221,7 +226,7 @@ func TestConfigTransferHTTPRoundTrip(t *testing.T) {
 func TestConfigTransferHTTPNoInheritedRecords(t *testing.T) {
 	d, opts := transferHTTPFixture(t)
 	transferHTTPSeed(t, opts, wsconfig.ScopeGlobal, `{"overrides":{"workflow.lang":"ko"}}`)
-	got := settingsRequest(t, d, http.MethodGet, "/api/config/transfer/catalog?scope=project", "", "")
+	got := settingsRequest(t, d, http.MethodGet, "/api/config/transfer/catalog?scope=project&target="+transferHTTPWorkspace(t, d), "", "")
 	if got.Code != 200 {
 		t.Fatalf("catalog = %d %s", got.Code, got.Body)
 	}
@@ -379,4 +384,24 @@ func TestConfigTransferHTTPAccessAndTargets(t *testing.T) {
 	if !bytes.Equal(before, transferHTTPBytes(t, opts, wsconfig.ScopeGlobal)) {
 		t.Fatal("access refusal changed config")
 	}
+}
+
+func transferHTTPWorkspace(t *testing.T, d *Daemon) string {
+	t.Helper()
+	workspaces, _, _ := d.settingsTargets()
+	if len(workspaces) != 1 {
+		t.Fatalf("fixture needs one explicitly selected workspace: %v", workspaces)
+	}
+	for target := range workspaces {
+		return target
+	}
+	return ""
+}
+
+func transferHTTPContextQuery(t *testing.T, d *Daemon, scope wsconfig.Scope) string {
+	t.Helper()
+	if scope == wsconfig.ScopeProject {
+		return "&target=" + transferHTTPWorkspace(t, d)
+	}
+	return ""
 }

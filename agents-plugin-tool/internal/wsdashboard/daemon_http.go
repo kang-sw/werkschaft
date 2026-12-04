@@ -79,6 +79,8 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/api/config/transfer/", d.handleConfigTransfer)
 	mux.HandleFunc("/api/config/set", d.handleConfigMutation)
 	mux.HandleFunc("/api/config/reset", d.handleConfigMutation)
+	mux.HandleFunc("/api/config/project/clear", d.handleConfigProject)
+	mux.HandleFunc("/api/config/project/keep", d.handleConfigProject)
 	mux.HandleFunc("/api/config/proposal", d.handleConfigProposal)
 	mux.HandleFunc("/api/config/tier-routing", d.handleTierRouting)
 	mux.HandleFunc("/api/config/tier-routing/preview", d.handleTierRouting)
