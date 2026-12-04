@@ -347,6 +347,8 @@
 }
 
 :root[data-compact="1"][data-cm-theme="butter"] .composer .csend {
+  align-self: flex-end;
+  height: 32px;
   border-radius: 6px;
 }
 
@@ -382,6 +384,7 @@
   :root[data-compact="1"][data-cm-theme="skyline"],
   :root[data-compact="1"][data-cm-theme="forest"]
 ) .composer .csend {
+  align-self: flex-end;
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -416,6 +419,7 @@
 }
 
 :root[data-compact="1"][data-cm-theme="mint"] .composer .csend {
+  align-self: flex-end;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -493,6 +497,7 @@
 
 :root[data-compact="1"][data-cm-theme="channel"] .msg.user .mh {
   display: flex;
+  justify-content: flex-start;
   align-items: baseline;
   gap: 6px;
   padding: 0 0 2px 37px;
@@ -537,6 +542,8 @@
 }
 
 :root[data-compact="1"][data-cm-theme="channel"] .composer .csend {
+  align-self: flex-end;
+  height: 32px;
   border-radius: 5px;
 }
 
