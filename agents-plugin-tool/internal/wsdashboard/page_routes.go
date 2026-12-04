@@ -232,6 +232,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "appearance-fonts-") {
+		if name, data := appearanceFontsAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "wref-hover-") {
 		if name, data := wrefHoverAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)

@@ -716,7 +716,7 @@ live phase (a stale snapshot reads as waiting, never as working). */}}
 <body class="dash live">{{.Assets.Sprite}}{{.Assets.LucideSprite}}<div class="dwrap">
 <div class="top">{{template "railbtn"}}</div>
 <div class="dbody">{{template "railph"}}
-<main class="stage" data-settings-view data-settings-transfer-module="{{if .Assets.TransferFile}}/s/{{.Assets.TransferFile}}{{end}}"{{if .HasAccount}} data-settings-account{{end}} aria-labelledby="settings-title">
+<main class="stage" data-settings-view data-appearance-fonts-module="{{if .Assets.AppearanceFontsFile}}/s/{{.Assets.AppearanceFontsFile}}{{end}}" data-settings-transfer-module="{{if .Assets.TransferFile}}/s/{{.Assets.TransferFile}}{{end}}"{{if .HasAccount}} data-settings-account{{end}} aria-labelledby="settings-title">
 <header class="shd">
 <div class="shd-top"><div class="shd-title">{{icon "gear"}}<h1 id="settings-title">{{t "js.settings.title"}}</h1><span class="route-pill">/settings</span></div>
 <div class="scope-target-pill" data-settings-target-display><span></span><code></code></div>
