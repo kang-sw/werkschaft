@@ -139,7 +139,7 @@ async function compactCSS(page) {
     await host.goto(base + '/s/articlehosts');
     const session = await (await host.locator('iframe.sframe.on').elementHandle()).contentFrame();
     await session.locator('#bcol').waitFor({ state: 'attached' });
-    if (!(await session.locator('#bcol').isVisible())) await session.locator('[data-tab="board"]').first().click();
+    if (!(await session.locator('#bcol').isVisible())) await session.locator('#conv-right-group [data-cv-right="board"]').click();
     await session.locator('#bcol').waitFor();
     const topic = session.locator('section.topic[data-topic="orbital"]');
     await topic.evaluate(n => {

@@ -328,7 +328,7 @@
 }
 
 /* ---- Butter compact composer: full-width solid bottom dock ---- */
-:root[data-compact="1"][data-cm-theme="butter"] .dgrid.live > .composer {
+:root[data-compact="1"][data-cm-theme="butter"] .dgrid .convo-shell > .composer {
   margin: 0;
   border-radius: 0;
   padding: 8px 10px 7px;
@@ -356,7 +356,7 @@
 :is(
   :root[data-compact="1"][data-cm-theme="skyline"],
   :root[data-compact="1"][data-cm-theme="forest"]
-) .dgrid.live > .composer {
+) .dgrid .convo-shell > .composer {
   margin: 0;
   border-radius: 0;
   padding: 8px 10px 7px;
@@ -404,7 +404,7 @@
 }
 
 /* ---- Mint compact composer: full-width bar, 18px rounded well, clean green arrow ---- */
-:root[data-compact="1"][data-cm-theme="mint"] .dgrid.live > .composer {
+:root[data-compact="1"][data-cm-theme="mint"] .dgrid .convo-shell > .composer {
   margin: 0;
   border-radius: 0;
   padding: 8px 10px 7px;
@@ -523,7 +523,7 @@
   line-height: 1.44;
 }
 
-:root[data-compact="1"][data-cm-theme="channel"] .dgrid.live > .composer {
+:root[data-compact="1"][data-cm-theme="channel"] .dgrid .convo-shell > .composer {
   margin: 6px 10px 10px;
   padding: 6px 9px 6px;
   border-radius: 8px;

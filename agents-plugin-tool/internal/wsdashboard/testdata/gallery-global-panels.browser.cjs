@@ -230,7 +230,7 @@ async function capture(tab, name) {
         const { page, errors } = await openShell(ctx, base, 'livesession');
         await waitCount(gDot(page, gpId), 1, '2c global loaded in narrow');
         assert.equal(await page.locator('#bgal').getAttribute('data-pos'), '-1', '2c narrow opens on Home');
-        assert.equal(await page.locator('.gal-dot.main.active').count(), 1);
+        assert.equal(await page.locator('#bgal .gal-dot.main.active').count(), 1);
         assert.deepEqual(errors, [], '2c zero errors');
         await ctx.close();
       }
@@ -610,7 +610,7 @@ async function capture(tab, name) {
 
       // 9. < 1100px narrow-mode transitions
       await tab.setViewportSize({ width: 960, height: 800 });
-      const boardTab = fr.locator('#tabbar button[data-tab="board"]');
+      const boardTab = fr.locator('#conv-right-group [data-cv-right="board"]');
       await boardTab.waitFor({ state: 'visible', timeout: 5000 });
       await boardTab.click();
       await fr.locator('#bgal .gal-dot.main').waitFor({ state: 'visible', timeout: 5000 });

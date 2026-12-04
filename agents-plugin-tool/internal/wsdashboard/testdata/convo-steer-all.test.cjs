@@ -180,9 +180,9 @@ test("steerAllHeld disables buttons, posts steer-all, handles success, idempoten
 
 test("CSS, template, input, and delegated action contracts for #convo-steer-all-btn", () => {
   assert.match(tmplSrc, /id="convo-bottom-btn"[\s\S]*?<button type="button" id="convo-steer-all-btn" class="d-convo-steer-all"[^>]*hidden>/);
-  assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-steer-all\s*\{[^}]*grid-area:\s*convo;[^}]*align-self:\s*end;[^}]*justify-self:\s*start;[^}]*margin:\s*0 0 18px 10px;/);
-  assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-steer-all\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
-  assert.match(convoCss, /\.dgrid\.live\[data-tab="board"\]\s*>\s*\.d-convo-steer-all/);
+  assert.match(convoCss, /\.dgrid \.convo-shell\s*>\s*\.d-convo-steer-all\s*\{[^}]*grid-area:\s*convo;[^}]*align-self:\s*end;[^}]*justify-self:\s*start;[^}]*margin:\s*0 0 18px 10px;/);
+  assert.match(convoCss, /\.dgrid \.convo-shell\s*>\s*\.d-convo-steer-all\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  assert.match(convoCss, /\.dgrid\[data-tab="board"\] \.convo-shell\s*>\s*\.d-convo-steer-all/);
   assert.match(convoCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.d-convo-steer-all/);
   assert.match(inputSrc, /route === "steer" \|\| route === "steer-all"/);
   assert.match(actionsSrc, /t\.closest\("#convo-steer-all-btn"\)[\s\S]*steerAllHeld\(u\)/);

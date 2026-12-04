@@ -1239,7 +1239,7 @@ async function routeTerminal(context) {
       const context = await browser.newContext({ viewport: { width: 420, height: 860 }, hasTouch: true, isMobile: true, locale: 'en-US', reducedMotion: 'no-preference' });
       await seed(context, 'livesession', { cards: [], topics: [{ n: 'alpha', p: 1, a: 0, b: 0 }] });
       const { tab, page, errors } = await open(context, 'livesession');
-      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').tap();
+      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#conv-right-group [data-cv-right="board"]').tap();
       await until(() => page.locator('#bgal .gal-rail').isVisible(), 'touch rail');
       if (await pos(page) !== -1) await dot(page, -1).tap();
       await until(async () => await pos(page) === -1, 'touch Page 0');
@@ -1348,7 +1348,7 @@ async function routeTerminal(context) {
         if (window.WsCards && window.WsCards.relayout) window.WsCards.relayout();
       });
       await until(async () => (await layout()).gal === 'narrow', 'tabs layout');
-      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').click();
+      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#conv-right-group [data-cv-right="board"]').click();
       l = await until(async () => { const v = await layout(); return v.gal === 'narrow' ? v : null; }, 'tabs at 2560 is narrow');
       assert.equal(l.pincol, false, 'tabs never takes the column');
       await shot(tab, 'layout-2560-tabs');
@@ -1480,7 +1480,7 @@ async function routeTerminal(context) {
       const context = await browser.newContext({ viewport: { width: 420, height: 860 }, hasTouch: true, isMobile: true, locale: 'en-US', reducedMotion: 'reduce' });
       await seed(context, 'livesession', { cards: [], topics: [{ n: 'alpha', p: 1, a: 0, b: 0 }, { n: 'gamma', p: 2, a: 0, b: 0 }] });
       const { tab, page, errors } = await open(context, 'livesession');
-      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').tap();
+      if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#conv-right-group [data-cv-right="board"]').tap();
       await until(() => page.locator('#bgal .gal-rail').isVisible(), 'touch rail');
       await dot(page, 1).tap();
       await until(async () => await pos(page) === 1, 'tap shows page 2');
@@ -1624,7 +1624,7 @@ async function routeTerminal(context) {
         const context = await browser.newContext({ viewport, ...extra, colorScheme: 'dark', locale: 'en-US', reducedMotion: 'reduce' });
         await seed(context, 'livesession', two);
         const { tab, page } = await open(context, 'livesession');
-        if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').click();
+        if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#conv-right-group [data-cv-right="board"]').click();
         await until(() => page.locator('#bgal .gal-rail').isVisible(), 'capture rail');
         const want = home ? -1 : 0;
         if (await pos(page) !== want) await dot(page, want).click();

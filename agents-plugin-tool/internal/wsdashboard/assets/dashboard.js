@@ -508,31 +508,16 @@
 
   // --- layout and tabs (live or saved session conversation) ----------------
   // A saved-history page shares tab/scroll handling, not live controls.
-  var grid = $("grid"), gmenu = $("gmenu"), live = !!$("tabbar");
+  var grid = $("grid"), gmenu = $("gmenu"), live = cvLive();
   var LAYOUT_KEY = "ws.dashboard.layout", layoutMode = "auto";
   // TAB maps a region to the tab that shows it; PANE names the element whose
   // visibility tells whether a tab is shown in the current view. The panels
-  // live in the drawer, whose handle carries their dot instead.
-  // The conversation panel's header (chead) switches "Conversation |
-  // Files" (ctabs): the Files pane (files.js) stands in for the
-  // conversation below the header, which is only hidden meanwhile, so its
-  // scroll and pin survive the switch; the composer, with the agents
-  // popover, stays. The conversation tab counts as shown while either of the two
-  // shows.
+  // live in the drawer, whose handle carries their dot instead. Tab and
+  // column-tab switching, their dots and the header counts live in
+  // dashboard-convo-glue.js.
   var TAB = { entries: "convo", convlive: "convo", board: "board" };
   var PANE = { convo: "convo", board: "bcol" };
   var fpane = $("files"), chead = $("chead"), filesSeen = false, filesTab = null, filesSheet = null;
-  // syncChead moves the conversation's counts from the entries region's
-  // own title bar, which a live page hides, into the panel's header; it
-  // runs on load and after each entries swap.
-  function syncChead() {
-    var slot = chead && chead.querySelector(".csum"), sum = doc.querySelector("#r-entries > .thead > .sum");
-    if (slot && sum) {
-      slot.textContent = "";
-      slot.appendChild(sum);
-    }
-    modelHistorySync();
-  }
   syncChead();
   function paneShown(id) {
     var el = $(id);
@@ -540,8 +525,6 @@
     return paneObserver && Object.prototype.hasOwnProperty.call(paneVisible, id) ? paneVisible[id] : visible(el);
   }
   function tabShown(t) { return paneShown(PANE[t]) || (t === "convo" && (paneShown("files") || paneShown("cterm-panes"))); }
-  function tabDot(t) { var b = doc.querySelector('#tabbar [data-tab="' + t + '"]'); return b && b.querySelector(".tdot"); }
-  function ctabDot() { return doc.querySelector('#ctabs [data-ctab="convo"] .tdot'); }
   // swapBoot: a swap boots the page (dashboard-session-swap.js); its geometry
   // reads wait for the read phase (dashboard-layout-phase.js).
   function revealPanes() {
@@ -711,23 +694,6 @@
     doc.dispatchEvent(new CustomEvent("ws-extra-motion", { detail: { enabled: next } }));
     if (user && framed) shPost("settings", { layout: layoutMode, input: inputMode, stageFill: stageFill, extraMotion: extraMotion });
     if (user && shell) shFrames.forEach(shSettings);
-  }
-  function setTab(t) {
-    grid.setAttribute("data-tab", t);
-    q("#tabbar [data-tab]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-tab") === t)); });
-    revealPanes();
-  }
-  // setCtab switches the conversation column between the conversation, the
-  // Files pane, and chat-header terminal tabs; it is not kept across a reload.
-  function setCtab(t) {
-    if (t === "term") {
-      if (!window.WsTerm || !window.WsTerm.hasTabs || !window.WsTerm.hasTabs()) t = "convo";
-    } else if (t !== "files" || !fpane || !window.WsFiles) {
-      t = "convo";
-    }
-    grid.setAttribute("data-ctab", t);
-    q("#ctabs [data-ctab]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-ctab") === t)); });
-    revealPanes();
   }
   if (live || worktree) {
     // "auto" crosses its breakpoint on a resize without a click.

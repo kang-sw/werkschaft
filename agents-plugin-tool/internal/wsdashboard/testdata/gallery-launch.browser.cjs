@@ -232,7 +232,7 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         const { tab, page } = await open(context, errors);
         assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-gal')), 'narrow', theme + ' ' + vp.width + ': the narrow gallery');
         // A phone shows one tab at a time: the board tab carries the gallery.
-        if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').tap();
+        if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#conv-right-group [data-cv-right="board"]').tap();
         await until(() => page.locator('#bgal .gal-rail').isVisible(), 'the narrow rail');
         assert.equal(await page.locator('#bgal[data-narrow]').count(), 1, 'data-narrow on the gallery');
         if (vp.mobile) await plusDot(page).tap(); else await plusDot(page).click();

@@ -88,37 +88,20 @@
 :root[data-theme="dark"] .dlogo-l { display: none; }
 @media (max-width: 760px) { .dlanding { padding: 32px calc(16px + var(--dl-x)) calc(64px + var(--dl-y)); } }
 .dgrid.live { flex: 1 1 0; min-height: 0; display: grid; gap: 0 var(--dgrid-gap); --sa: 250fr; --sb: 750fr;
-  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(96px, 1fr) auto;
-  grid-template-areas: "tabbar" "chead" "convo" "composer"; }
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .dgrid.live > * { min-width: 0; min-height: 0; }
-.dgrid.live > .tabbar { grid-area: tabbar; margin-bottom: 10px; }
-.dgrid.live > .convo { grid-area: convo; overflow: auto; contain: layout style; overflow-anchor: none; }
-.dgrid.live > .composer { grid-area: composer; margin-top: 10px; z-index: 6; }
+.dgrid .convo-shell > .convo { grid-area: convo; overflow: auto; contain: layout style; overflow-anchor: none; }
+.dgrid .convo-shell > .composer { grid-area: composer; margin-top: 10px; z-index: 6; }
 /* The shell's companion entry floats bottom-left (44px icon, 12px in) over the
    composer's lower-left corner (companion-entry message): the composer's left
    edge clears it by 44 + 8px, as the mockup's mid composer slot does. */
-:root[data-companion-entry-float]:not([data-compact="1"]) .dgrid.live > .composer { margin-left: 52px; }
-/* One shared release control for staged rendering, placement and heights.
-   Fixed outside the board flow so the badge itself changes no reading geometry. */
-/* The board column anchors natively, scoped to the current card (dashboard-board.css); inner owned scrollers use manual anchoring (wbHistory.keep). */
-.dgrid.live > .bcol { grid-column: 1; grid-row: chead-start / convo-end; overflow: auto; overflow-anchor: auto; padding: 2px 4px 0 2px; }
-.dgrid.live > .d-board-dial { grid-column: 1; grid-row: chead-start / convo-end; justify-self: end; align-self: center; }
-.dgrid.live[data-tab="board"] > .convo, .dgrid.live:not([data-tab="board"]) > .bcol, .dgrid.live:not([data-tab="board"]) > .d-board-dial { display: none; }
-/* The conversation panel's header (chead) carries its own tabs (ctabs):
-   "Conversation | Files". Under the Files tab the Files pane takes the
-   conversation's place below the header, while the conversation is hidden
-   (never removed), so its scroll and pin survive; the composer, with the
-   agents popover, stays. The header shows the conversation's
-   counts under one tab and the Files pane's root under the other. In the
-   one-column view the header shows with the conversation, under its tab. */
-.dgrid.live > .chead { grid-area: chead; }
-.dgrid.live > .fpane { grid-area: convo; display: none; }
-.dgrid.live > .d-tpanes { grid-area: convo; display: none; flex-direction: column; min-width: 0; min-height: 0; background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); overflow: hidden; }
-.dgrid.live[data-tab="board"] > .chead { display: none; }
-.dgrid.live[data-ctab="files"]:not([data-tab="board"]) > .fpane { display: flex; }
-.dgrid.live[data-ctab="files"] > .convo { display: none; }
-.dgrid.live[data-ctab="term"]:not([data-tab="board"]) > .d-tpanes { display: flex; }
-.dgrid.live[data-ctab="term"] > .convo { display: none; }
+:root[data-companion-entry-float]:not([data-compact="1"]) .dgrid .convo-shell > .composer { margin-left: 52px; }
+/* The board column anchors natively, scoped to the current card (dashboard-board.css); inner owned scrollers use manual anchoring (wbHistory.keep).
+   One column: the board takes the row under the conversation gallery's strip
+   (dashboard-convo-gallery.css), under the board tab only. */
+.dgrid.live > .bcol { grid-column: 1; grid-row: 2; overflow: auto; overflow-anchor: auto; padding: 2px 4px 0 2px; }
+.dgrid.live > .d-board-dial { grid-column: 1; grid-row: 2; justify-self: end; align-self: center; }
+.dgrid.live:not([data-tab="board"]) > .bcol, .dgrid.live:not([data-tab="board"]) > .d-board-dial { display: none; }
 /* The split handle (.dcv-edge, cards.js splitHandle) stands in the gap left
    of the board where the conversation and the board stand side by side,
    styled as the gallery column's handle (.bp-edge). Dragging it sets the
@@ -128,32 +111,16 @@
 :root[data-convow] .dgrid.live { --dgrid-cols: minmax(320px, min(var(--convow), 100% - 360px - var(--dgrid-gap))) minmax(0, 1fr); }
 .dgrid.live > .dcv-edge { display: none; grid-area: board; justify-self: start; position: relative; z-index: 2; width: 8px; margin-left: -8px; cursor: col-resize; touch-action: none; }
 @media (min-width: 760px) {
-  .dgrid.live[data-layout="split"] { grid-template-columns: var(--dgrid-cols); grid-template-rows: auto minmax(96px, 1fr) auto;
-    grid-template-areas: "chead board" "convo board" "composer board"; }
+  .dgrid.live[data-layout="split"] { grid-template-columns: var(--dgrid-cols); grid-template-rows: minmax(0, 1fr); grid-template-areas: "cgal board"; }
   .dgrid.live[data-layout="split"] > .dcv-edge { display: block; }
-  .dgrid.live[data-layout="split"] > .tabbar { display: none; }
-  .dgrid.live[data-layout="split"] > .convo, .dgrid.live[data-layout="split"] > .bcol { display: block; }
-  .dgrid.live[data-layout="split"] > .bcol { grid-area: board; }
+  .dgrid.live[data-layout="split"] > .bcol { display: block; grid-area: board; }
   .dgrid.live[data-layout="split"] > .d-board-dial { display: flex; grid-area: board; }
-  .dgrid.live[data-layout="split"] > .chead { display: flex; }
-  .dgrid.live[data-layout="split"][data-ctab="files"] > .fpane { display: flex; }
-  .dgrid.live[data-layout="split"][data-ctab="files"] > .convo { display: none; }
-  .dgrid.live[data-layout="split"][data-ctab="term"] > .d-tpanes { display: flex; }
-  .dgrid.live[data-layout="split"][data-ctab="term"] > .convo { display: none; }
 }
 @media (min-width: 1100px) {
-  .dgrid.live:not([data-layout="tabs"]) { grid-template-columns: var(--dgrid-cols); grid-template-rows: auto minmax(96px, 1fr) auto;
-    grid-template-areas: "chead board" "convo board" "composer board"; }
+  .dgrid.live:not([data-layout="tabs"]) { grid-template-columns: var(--dgrid-cols); grid-template-rows: minmax(0, 1fr); grid-template-areas: "cgal board"; }
   .dgrid.live:not([data-layout="tabs"]) > .dcv-edge { display: block; }
-  .dgrid.live:not([data-layout="tabs"]) > .tabbar { display: none; }
-  .dgrid.live:not([data-layout="tabs"]) > .convo, .dgrid.live:not([data-layout="tabs"]) > .bcol { display: block; }
-  .dgrid.live:not([data-layout="tabs"]) > .bcol { grid-area: board; }
+  .dgrid.live:not([data-layout="tabs"]) > .bcol { display: block; grid-area: board; }
   .dgrid.live:not([data-layout="tabs"]) > .d-board-dial { display: flex; grid-area: board; }
-  .dgrid.live:not([data-layout="tabs"]) > .chead { display: flex; }
-  .dgrid.live:not([data-layout="tabs"])[data-ctab="files"] > .fpane { display: flex; }
-  .dgrid.live:not([data-layout="tabs"])[data-ctab="files"] > .convo { display: none; }
-  .dgrid.live:not([data-layout="tabs"])[data-ctab="term"] > .d-tpanes { display: flex; }
-  .dgrid.live:not([data-layout="tabs"])[data-ctab="term"] > .convo { display: none; }
 }
 @media (max-width: 640px) {
   .dwrap { padding: 0 10px 8px; }
@@ -201,18 +168,11 @@ body[data-files-docked] .board-toolbar .sheet-width { display: none; }
 :root[data-file-preview] .dgrid.live > .dcv-edge,
 :root[data-file-preview] .bgal { visibility: hidden; }
 
-/* the conversation panel's header with its tabs, and its Files pane
-   (files.js). The header is the panel's top: the conversation or the Files
-   pane below it squares its own top corners. The region's own title bar
-   (r-entries) stays hidden on a live page; its counts are moved into the
-   header (dashboard.js syncChead). */
-.chead { position: static; padding: 0 8px 0 4px; border-radius: var(--wb-radius) var(--wb-radius) 0 0; box-shadow: var(--wb-shadow); min-width: 0; }
-.dgrid.live > .convo, .dgrid.live > .fpane, .dgrid.live > .d-tpanes { border-top-left-radius: 0; border-top-right-radius: 0; }
-.dgrid.live > .convo .r-entries > .thead { display: none; }
-.chead .csum, .chead .fsum { margin-left: auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; }
-.chead .csum > .sum { margin-left: 0; }
-.dgrid[data-ctab="files"] > .chead .csum, .dgrid:not([data-ctab="files"]) > .chead .fsum { display: none; }
-.dgrid[data-ctab="term"] > .chead .csum { display: none; }
+/* The conversation's region title bar (r-entries) stays hidden on a live
+   page; its counts move into the conversation gallery's strip
+   (dashboard-convo-glue.js syncChead). */
+.dgrid .convo-shell > .convo { border-top-left-radius: 0; border-top-right-radius: 0; }
+.dgrid .convo-shell > .convo .r-entries > .thead { display: none; }
 .thead .fsum .froot { flex: 0 1 auto; font-size: 11.5px; color: var(--wb-muted-fg); }
 .thead .fsum .froot.alt { color: var(--wb-primary); }
 .ctabs { display: flex; gap: 2px; align-items: stretch; align-self: stretch; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
@@ -235,11 +195,6 @@ body[data-files-docked] .board-toolbar .sheet-width { display: none; }
 /* The independent toolbar explorer shares the card sheet's scrim.
    Keep its toggle and row menu reachable. */
 .fpane[data-max] { display: flex; position: fixed; z-index: var(--z-modal); top: var(--files-top, 52px); left: 16px; right: 16px; bottom: 12px; border-radius: var(--wb-radius); box-shadow: var(--wb-shadow-hi); }
-/* The old sheet removed the tab pane and its label from their slots.
-   Conceal their paint under the scrim without disturbing the new owner's
-   layout or state; otherwise the tab shadow protrudes beside the sheet. */
-body[data-fpane-max] .dgrid.live > .fpane,
-body[data-fpane-max] .chead .fsum .froot { visibility: hidden; }
 .board-toolbar[data-files] { z-index: calc(var(--z-modal) + 1); }
 .board-toolbar[data-files] .board-toolbar-face,
 .board-toolbar[data-files] :is(.board-state-meta, .board-state-pipeline, .board-state-trigger, .board-state-pop) { pointer-events: none; }

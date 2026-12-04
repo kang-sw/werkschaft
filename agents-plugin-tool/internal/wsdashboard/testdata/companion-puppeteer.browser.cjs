@@ -76,7 +76,7 @@ const [base, brainRid, vrm0ID, vrm1ID] = process.argv.slice(2);
         if (!doc) return null;
         const root = doc.documentElement;
         const topEl = doc.querySelector('.top');
-        const chead = doc.getElementById('chead');
+        const chead = doc.getElementById('conv-strip');
         const bcol = doc.getElementById('bcol');
         return {
           dataFrame: root.getAttribute('data-frame'),
@@ -91,7 +91,7 @@ const [base, brainRid, vrm0ID, vrm1ID] = process.argv.slice(2);
       assert.equal(compactCheck.dataFrame, '1');
       assert.equal(compactCheck.dataCompact, '1');
       assert.equal(compactCheck.topDisplay, 'none', 'compact iframe must hide .top');
-      assert.equal(compactCheck.cheadDisplay, 'none', 'compact iframe must hide #chead');
+      assert.equal(compactCheck.cheadDisplay, 'none', 'compact iframe must hide #conv-strip');
       assert.equal(compactCheck.bcolDisplay, 'none', 'compact iframe must hide #bcol');
       assert.equal(compactCheck.hasConvo, true);
       assert.equal(compactCheck.hasComposer, true);

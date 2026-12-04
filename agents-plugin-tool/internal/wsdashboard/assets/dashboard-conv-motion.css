@@ -1,7 +1,7 @@
 /* Unified #r-convlive Extra Motion 2D canvas overlay, inline hover mute button,
    and static semantic dot fallback (0 rAF when OFF / reduced-motion / stale). */
 
-.dgrid.live > .d-conv-motion-overlay {
+.dgrid .convo-shell > .d-conv-motion-overlay {
   grid-area: convo;
   position: relative;
   min-width: 0;
@@ -11,18 +11,18 @@
   z-index: 2;
   display: block;
 }
-.dgrid.live > .d-conv-motion-overlay[hidden],
-.dgrid.live[data-tab="board"] > .d-conv-motion-overlay,
-.dgrid.live[data-ctab="files"] > .d-conv-motion-overlay,
-.dgrid.live[data-ctab="term"] > .d-conv-motion-overlay {
+.dgrid .convo-shell > .d-conv-motion-overlay[hidden],
+.dgrid[data-tab="board"] .convo-shell > .d-conv-motion-overlay,
+.dgrid[data-ctab="files"] .convo-shell > .d-conv-motion-overlay,
+.dgrid[data-ctab="term"] .convo-shell > .d-conv-motion-overlay {
   display: none;
 }
 @media (min-width: 1100px) {
-  .dgrid.live:not([data-layout="tabs"]) > .d-conv-motion-overlay:not([hidden]) {
+  .dgrid:not([data-layout="tabs"]) .convo-shell > .d-conv-motion-overlay:not([hidden]) {
     display: block;
   }
-  .dgrid.live:not([data-layout="tabs"])[data-ctab="files"] > .d-conv-motion-overlay,
-  .dgrid.live:not([data-layout="tabs"])[data-ctab="term"] > .d-conv-motion-overlay {
+  .dgrid:not([data-layout="tabs"])[data-ctab="files"] .convo-shell > .d-conv-motion-overlay,
+  .dgrid:not([data-layout="tabs"])[data-ctab="term"] .convo-shell > .d-conv-motion-overlay {
     display: none;
   }
 }
@@ -135,7 +135,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dgrid.live > .d-conv-motion-overlay,
+  .dgrid .convo-shell > .d-conv-motion-overlay,
   .d-conv-motion-canvas { display: none !important; }
   .clive .activity .d-motion-mute { display: none !important; }
   .d-turn-tok.d-motion-tok-shake { animation: none; }

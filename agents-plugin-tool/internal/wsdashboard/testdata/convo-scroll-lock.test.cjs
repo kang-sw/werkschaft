@@ -690,9 +690,9 @@ test("#convo is out of scrollState/restoreScroll: its position has one owner", (
 
 test("CSS and template contract for overflow-anchor and floating bottom-center capsule", () => {
   assert.match(layoutCss, /\.dgrid\.history\s*>\s*\.convo\s*\{[^}]*overflow-anchor:\s*none;/);
-  assert.match(layoutCss, /\.dgrid\.live\s*>\s*\.convo\s*\{[^}]*overflow-anchor:\s*none;/);
-  assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-bottom\s*\{[^}]*grid-area:\s*convo;[^}]*align-self:\s*end;[^}]*justify-self:\s*center;/);
-  assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-bottom\.is-shown\s*\{[^}]*cubic-bezier\(\.34,\s*1\.56,\s*\.64,\s*1\)/);
+  assert.match(layoutCss, /\.dgrid \.convo-shell\s*>\s*\.convo\s*\{[^}]*overflow-anchor:\s*none;/);
+  assert.match(convoCss, /\.dgrid \.convo-shell\s*>\s*\.d-convo-bottom\s*\{[^}]*grid-area:\s*convo;[^}]*align-self:\s*end;[^}]*justify-self:\s*center;/);
+  assert.match(convoCss, /\.dgrid \.convo-shell\s*>\s*\.d-convo-bottom\.is-shown\s*\{[^}]*cubic-bezier\(\.34,\s*1\.56,\s*\.64,\s*1\)/);
   assert.match(convoCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.d-convo-bottom/);
   assert.match(tmplSrc, /id="convo-bottom-btn"[^>]*aria-label="\{\{t "js\.convo\.jump\.bottom"\}\}"[^>]*title="\{\{t "js\.convo\.jump\.bottom"\}\}"/);
 });

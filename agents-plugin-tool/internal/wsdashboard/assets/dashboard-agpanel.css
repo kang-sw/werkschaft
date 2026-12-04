@@ -4,7 +4,7 @@
    right edge: the strip (the HUD while agents run, else the idle pill), then
    the panel at the user width --agp-w (dashboard-composer-status.js). The
    column passes pointer events through; only its two surfaces take them. */
-.dgrid.live > .agisland[data-mode="full"] { width: var(--agp-w, 560px); height: auto; max-width: calc(100% - 16px); min-height: 0; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; overflow: visible; background: transparent; box-shadow: none; border-radius: 0; pointer-events: none; transition: none; }
+.dgrid .convo-shell > .agisland[data-mode="full"] { width: var(--agp-w, 560px); height: auto; max-width: calc(100% - 16px); min-height: 0; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; overflow: visible; background: transparent; box-shadow: none; border-radius: 0; pointer-events: none; transition: none; }
 .agisland[data-mode="full"].agp-has-run > .agcompact, .agisland[data-mode="full"]:not(.agp-has-run) > .agidle { position: relative; flex: none; opacity: 1; visibility: visible; pointer-events: auto; background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); transition: opacity .12s ease, visibility 0s; }
 .agisland[data-mode="full"] > .agcompact { width: max-content; max-width: 100%; border-radius: 12px; }
 .agisland[data-mode="full"] > .agidle { border-radius: 999px; }
@@ -14,11 +14,11 @@
 /* The full column's display: flex must not outrank the tab rules that hide
    the island with its conversation cell (dashboard-composer.css), nor the
    split layouts that show it beside the board. */
-.dgrid.live[data-tab="board"] > .agisland[data-mode="full"], .dgrid.live[data-ctab="files"] > .agisland[data-mode="full"], .dgrid.live[data-ctab="term"] > .agisland[data-mode="full"] { display: none; }
-@media (min-width: 760px) { .dgrid.live[data-layout="split"][data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) > .agisland[data-mode="full"] { display: flex; } }
-@media (min-width: 1100px) { .dgrid.live:not([data-layout="tabs"])[data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) > .agisland[data-mode="full"] { display: flex; } }
+.dgrid[data-tab="board"] .convo-shell > .agisland[data-mode="full"], .dgrid[data-ctab="files"] .convo-shell > .agisland[data-mode="full"], .dgrid[data-ctab="term"] .convo-shell > .agisland[data-mode="full"] { display: none; }
+@media (min-width: 760px) { .dgrid[data-layout="split"][data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) .convo-shell > .agisland[data-mode="full"] { display: flex; } }
+@media (min-width: 1100px) { .dgrid:not([data-layout="tabs"])[data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) .convo-shell > .agisland[data-mode="full"] { display: flex; } }
 @media (max-width: 720px) {
-  .dgrid.live > .agisland[data-mode="full"] { width: calc(100% - 16px); }
+  .dgrid .convo-shell > .agisland[data-mode="full"] { width: calc(100% - 16px); }
   .agp-grip { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .agisland[data-mode="full"] > .agpop:not([hidden]) { animation: none; } .agpop * { transition: none !important; } }

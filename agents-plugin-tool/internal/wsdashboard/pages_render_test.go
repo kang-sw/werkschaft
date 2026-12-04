@@ -115,7 +115,7 @@ func TestSessionPagesCarryScriptHooks(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<div id="bcol" class="bcol"><div id="r-board" class="region r-board" data-region="board"`,
-		`id="tabbar"`, `data-tab="convo"`, `data-tab="board"`, `<span class="tdot"></span>`,
+		`id="conv-strip"`, `data-tab-id="main"`, `data-cv-right="board"`, `<span class="tdot"></span>`,
 		`id="ctext"`, `id="csend"`, `aria-label="send"`, `id="sse"`, `id="dash-banner"`,
 		`<div id="composer" class="composer"><div class="cbadges"><button type="button" class="ibadge" id="ibadge"`, `<span class="ilabel">Interrupt</span>`,
 		`</button><span class="sbwrap"><button type="button" class="sbadge" id="sbadge" title="running subagents: the lead&#39;s own, and (&#43;) those they started" aria-haspopup="dialog" aria-expanded="false" aria-controls="agpop" hidden><span class="spin"></span><svg class="i" aria-hidden="true"><use href="#i-agents"/></svg><span class="slabel"></span><span class="sword">running</span></button><button type="button" class="bgbadge" id="bgbadge" title="background tasks the harness runs: shells, monitors, and background subagents" aria-haspopup="dialog" aria-expanded="false" aria-controls="bgpop" hidden><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="blabel"></span></button><span class="bgbadge" id="monbadge" title="running monitors" hidden><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="blabel"></span></span></span></div>`,

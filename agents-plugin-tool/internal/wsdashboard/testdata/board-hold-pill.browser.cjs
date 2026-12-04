@@ -46,7 +46,7 @@ const report = {cases: [], screenshots: [], errors: []};
       await page.waitForFunction(() => document.querySelector('[data-region="board"]').getAttribute('data-h'));
       async function frames(n = 8) { await page.evaluate(async n => {while (n--) await new Promise(requestAnimationFrame);}, n); }
       await frames();
-      if (!(await page.locator('#bcol').isVisible())) await page.locator('[data-tab="board"]').first().click();
+      if (!(await page.locator('#bcol').isVisible())) await page.locator('#conv-right-group [data-cv-right="board"]').click();
       await page.evaluate(() => {window.__holdScroller = () => window.wbHistory.keep(document.querySelector('section.topic'), {capture: false}).scroller;});
       assert.equal(await page.evaluate(() => window.__holdScroller() === document.scrollingElement), documentMode, 'fixture uses the intended real scroll root');
       const pill = page.locator('.wb-oq-top .oq-pill:not([inert])');
@@ -244,7 +244,7 @@ const report = {cases: [], screenshots: [], errors: []};
       await page.evaluate(() => window.addEventListener('pagehide', () => sessionStorage.removeItem('ws.dashboard.session-views')));
       await page.goto(origin + '/s/holdpill' + (documentMode ? '?document=1' : ''), {waitUntil: 'domcontentloaded'});
       await page.waitForFunction(() => window.wbPill?.update && window.wbHistory && document.querySelectorAll('section.topic').length === 25);
-      if (!(await page.locator('#bcol').isVisible())) await page.locator('[data-tab="board"]').first().click();
+      if (!(await page.locator('#bcol').isVisible())) await page.locator('#conv-right-group [data-cv-right="board"]').click();
       await page.evaluate(() => {window.__holdScroller = () => window.wbHistory.keep(document.querySelector('section.topic'), {capture: false}).scroller;});
       await page.evaluate(() => {window.__holdScroller().scrollTop = 0; window.wbPill.update();});
       await frames(18);
