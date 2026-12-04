@@ -205,11 +205,12 @@
   // markers; the re-run of this script then redraws the chips.
   function holdAttrSkip(el, name) {
     if (name === "data-th") return el.matches("section.topic");
+    if (el.classList.contains("wb-topic-hold") && (name === "disabled" || name === "data-hold-action" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
     if (el.hasAttribute("data-tbar-ask") && (name === "hidden" || name === "title" || name === "aria-label" || name === "data-status-count")) return true;
     return el.hasAttribute("data-wb-hold") && (name === "aria-pressed" || name === "title" || name === "aria-label");
   }
   function holdClass(el) {
-    return (el.getAttribute("class") || "").split(/\s+/).filter(function (c) { return c && c !== "wb-held"; }).join(" ");
+    return (el.getAttribute("class") || "").split(/\s+/).filter(function (c) { return c && c !== "wb-held" && !(el.classList.contains("wb-topic-hold") && (c === "is-held" || c === "is-empty")); }).join(" ");
   }
   function holdSame(a, b) {
     if (a.nodeType !== b.nodeType) return false;
@@ -365,6 +366,19 @@
     byTopic.forEach(function (c, topic) {
       var bar = topicBarOf(topic);
       if (!bar) return;
+      var toggle = bar.querySelector(".wb-topic-hold");
+      if (toggle) {
+        var resume = c.open === 0 && c.held > 0;
+        var key = resume ? "js.wb.topic.resume.title" : "js.wb.topic.hold.title";
+        var empty = c.open + c.held === 0;
+        toggle.classList.toggle("is-held", resume);
+        toggle.classList.toggle("is-empty", empty);
+        toggle.setAttribute("data-hold-action", empty ? "empty" : resume ? "resume" : "hold");
+        toggle.disabled = empty || !!toggle._wbHoldPending;
+        if (toggle.title !== wsT(key)) toggle.title = wsT(key);
+        if (toggle.getAttribute("aria-label") !== toggle.title) toggle.setAttribute("aria-label", toggle.title);
+        if (toggle.getAttribute("aria-pressed") !== String(resume)) toggle.setAttribute("aria-pressed", String(resume));
+      }
       var polChanged = patchAskChip(bar, ".chip.policy", c.open);
       var ansChanged = patchAskChip(bar, ".chip.wb-chip-ans", c.ans);
       var heldChanged = patchAskChip(bar, ".chip.wb-chip-held", c.held);
@@ -405,6 +419,7 @@
     return out;
   }
   function holdVisibleOpenAsks(ids, opts) {
+    var nextHeld = !opts || opts.held !== false;
     var reqIDs = [], reqSeen = {};
     (Array.isArray(ids) ? ids : []).forEach(function (entry) {
       var nid = normItemId(entry && typeof entry === "object" ? entry.id : entry);
@@ -418,7 +433,7 @@
       var els = byId[nid];
       if (!els || !els.length) return false;
       if (els.some(answered)) return false;
-      return els.some(function (el) { return !held(el); });
+      return els.some(function (el) { return held(el) !== nextHeld; });
     });
     if (!targetIDs.length) return Promise.resolve({ ok: true, changed: [], held: [] });
 
@@ -431,11 +446,12 @@
         prevHeld: !!(heldMap[nid] || els.some(domHeld)),
         prevDraftCleared: !!holdDraftCleared[nid]
       };
-      heldMap[nid] = true;
+      if (nextHeld) heldMap[nid] = true;
+      else delete heldMap[nid];
       holdItemSeq[nid] = seq;
-      holdPending[nid] = { seq: seq, held: true };
+      holdPending[nid] = { seq: seq, held: nextHeld };
       delete holdDraftCleared[nid];
-      els.forEach(function (el) { syncHoldDOM(el, true); });
+      els.forEach(function (el) { syncHoldDOM(el, nextHeld); });
     });
     syncTopicBars();
     retitle();
@@ -473,7 +489,7 @@
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids: targetIDs, held: true })
+      body: JSON.stringify({ ids: targetIDs, held: nextHeld })
     }).then(function (resp) {
       if (!resp || !resp.ok) {
         var httpErr = new Error("HTTP " + (resp ? resp.status : 0));
@@ -804,6 +820,24 @@
   }
   function onHostClick(e) {
     var t = e && e.target;
+    var topicToggle = t && t.closest ? t.closest(".wb-topic-hold") : null;
+    if (topicToggle) {
+      e.preventDefault();
+      if (topicToggle.disabled) return;
+      var topic = topicToggle.closest("section.topic");
+      var nextHeld = topicToggle.getAttribute("aria-pressed") !== "true";
+      var ids = items.filter(function (el) {
+        return el.closest("section.topic") === topic && isTopicAsk(el) && !answered(el) && held(el) !== nextHeld;
+      }).map(itemKey);
+      topicToggle._wbHoldPending = true;
+      topicToggle.disabled = true;
+      holdVisibleOpenAsks(ids, { held: nextHeld }).then(function (result) {
+        topicToggle._wbHoldPending = false;
+        syncTopicBars();
+        if (!result.ok && window.WsToast && window.WsToast.show) window.WsToast.show(wsT("js.board.hold_all.error"), { kind: "warn" });
+      });
+      return;
+    }
     var btn = t && t.closest ? t.closest(".wb-hold-toggle") : null;
     if (btn && btn.hasAttribute && btn.hasAttribute("data-wb-hold")) {
       var item = btn.closest(".card.policy, .arow, .ckrow");

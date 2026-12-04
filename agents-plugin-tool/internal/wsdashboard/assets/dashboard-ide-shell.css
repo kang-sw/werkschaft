@@ -744,3 +744,34 @@
     transition: none;
   }
 }
+
+/* Top-level shell #dash-banner (daemon swap / reload notice): sits under the
+   topbar (and any consent/confirm banner), shifts .frames, stage well, and
+   splitter down, and clears the docked rail at >=1600px without altering the
+   existing --account-banner-space / --daemon-confirm-space rules above. */
+:root[data-dash-banner] {
+  --dash-banner-space: calc(var(--dash-banner-height, 0px) + 8px);
+}
+:root[data-shell] #dash-banner {
+  margin: 0 12px 8px;
+}
+:root[data-shell]:not([data-fdim]) #dash-banner {
+  pointer-events: auto;
+}
+:root[data-shell][data-dash-banner] .frames {
+  inset-block-start: calc(var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + var(--dash-banner-space, 0px));
+}
+:root[data-shell][data-dash-banner] .stage-well-bg {
+  top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + var(--dash-banner-space, 0px));
+}
+@media (min-width: 1600px) {
+  :root[data-shell] #dash-banner {
+    margin-inline-start: max(12px, calc(var(--rail-reserve, 288px) + var(--sh-stage-side, 0px)));
+  }
+  :root[data-shell][data-dash-banner] .dwrap .dbody > .rail {
+    margin-block-start: calc(-1 * (var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + var(--dash-banner-space, 0px)));
+  }
+  :root[data-shell][data-dash-banner]:not([data-rail-collapsed="true"]) .rail-splitter {
+    top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + var(--dash-banner-space, 0px) + 8px);
+  }
+}

@@ -21,6 +21,7 @@
   --wb-on-now: var(--wb-primary-fg);
   --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-warn: #c27a00; --wb-warn-ink: #a35f00;
   --wb-policy: #b25000;      --wb-on-policy: #ffffff;
   --wb-technical: #2457c5;   --wb-on-technical: #ffffff;
   --wb-announced: #1d7348;   --wb-on-announced: #ffffff;
@@ -67,6 +68,7 @@
   --wb-on-topic: #e4e5e8;
   --wb-now: #243457;
   --wb-on-now: #d3defb;
+  --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c;
   --wb-policy: #5b3a1c;      --wb-on-policy: #f6d9bd;
   --wb-technical: #26385e;   --wb-on-technical: #d2dcf6;
   --wb-announced: #1f4433;   --wb-on-announced: #c6ead6;
@@ -96,6 +98,7 @@
   --wb-on-topic: #e4e5e8;
   --wb-now: #243457;
   --wb-on-now: #d3defb;
+  --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c;
   --wb-policy: #5b3a1c;      --wb-on-policy: #f6d9bd;
   --wb-technical: #26385e;   --wb-on-technical: #d2dcf6;
   --wb-announced: #1f4433;   --wb-on-announced: #c6ead6;
@@ -431,3 +434,13 @@ a { color: var(--wb-primary); }
 .tbar button.chip[data-tbar-ask][hidden] { display: none; }
 .tbar button.chip[data-tbar-ask]:hover { filter: brightness(1.12); }
 .tbar button.chip[data-tbar-ask]:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+/* Per-topic one-shot hold/resume, beside the close control. */
+.tbar .wb-topic-hold { flex: none; width: 24px; min-width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; cursor: pointer; border: 0; border-radius: 7px; background: var(--wb-wash); color: inherit; white-space: nowrap; }
+.wb-topic-hold .wb-hold-play, .wb-topic-hold.is-held .wb-hold-pause { display: none; }
+.wb-topic-hold.is-held .wb-hold-play { display: inline-flex; }
+.tbar .wb-topic-hold:enabled:hover { background: var(--wb-muted); }
+.tbar .wb-topic-hold[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-warn, #e8b95b) 16%, transparent); color: var(--wb-warn-ink, #a57620); }
+.tbar .wb-topic-hold.is-empty { color: var(--wb-dim, #8a8e95); }
+.wb-topic-hold:disabled { cursor: default; opacity: .45; }
+.wb-topic-hold:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }

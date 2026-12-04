@@ -450,3 +450,32 @@ func TestCompanionMessengerDigest(t *testing.T) {
 		t.Fatalf("digest = %q", digest)
 	}
 }
+
+func TestCompanionMessengerRingLegacyResetSummaryReplay(t *testing.T) {
+	const prefix = `{"type":"snapshot","msgSeq":1}
+{"type":"summary","summary":"old summary","turns":1,"msgSeq":2}
+`
+	for _, reset := range []bool{false, true} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, companionRingSegmentName(1))
+		fixture := prefix
+		if reset {
+			fixture += `{"type":"reset_summary","msgSeq":3}` + "\n"
+		}
+		if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ring, hist, err := openCompanionMessengerRing(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ring.close()
+		if !reset {
+			if len(hist.Summaries) != 1 || hist.Summaries[0] != "old summary" || hist.Turns != 1 || hist.MsgSeq != 2 {
+				t.Fatalf("summary replay = %+v", hist)
+			}
+		} else if len(hist.Summaries) != 0 || hist.Turns != 0 || hist.MsgSeq != 3 {
+			t.Fatalf("legacy reset replay = %+v", hist)
+		}
+	}
+}

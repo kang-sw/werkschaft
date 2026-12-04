@@ -302,7 +302,6 @@
           C.messengerPresence?.set?.(isOpen);
           entry.setOpen(isOpen);
         },
-        onSnapshot(snap) { entry.setUnread(snap?.unreadClient); }
       });
     }
     let disposed = false;

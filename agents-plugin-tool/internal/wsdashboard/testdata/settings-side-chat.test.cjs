@@ -22,7 +22,7 @@ function fixture({ width = 1600, mounted = true, preopen = false, brain = false 
       focus() { counts.focus++; }
     };
   }
-  const body = node(), slot = node(), dialog = node(), popup = node(), input = node();
+  const body = node(), slot = node(), dialog = node(), popup = node();
   slot.hidden = true; popup.parentElement = body;
   dialog.contains = n => n === dialog || n === slot || n?.settings || slot.contains(n);
   dialog.querySelector = () => ({ focus: () => counts.settingsFocus++ });
@@ -30,11 +30,11 @@ function fixture({ width = 1600, mounted = true, preopen = false, brain = false 
   const response = new Promise(r => { resolveBrain = r; });
   const doc = { body, documentElement: { getAttribute: () => '' },
     addEventListener(k, f) { listeners[k] = f; }, dispatchEvent() {} };
-  const S = { mounted, popup, openState: preopen, pinned: false, inputEl: input,
+  const S = { mounted, popup, openState: preopen, pinned: false,
     snapshot: { messages: [], tier1Summary: [] }, opts: {}, brainMode: brain,
     brainInfo: brain ? { replyId: 'brain' } : null };
-  for (const key of ['popoutBtn', 'brainRetryBtn', 'tier1Btn', 'tier1Strip', 'pinBtn',
-    'settingsBtn', 'closeBtn', 'tier1ResetBtn', 'sendBtn']) S[key] = node();
+  for (const key of ['popoutBtn', 'brainRetryBtn', 'pinBtn',
+    'settingsBtn', 'closeBtn']) S[key] = node();
   if (brain) S.brainFrame = { contentWindow: { postMessage(m) { if (m.wsShell === 'companion-focus') counts.brainFocus++; } } };
   const win = { innerWidth: width, location: { origin: 'http://fixture' },
     addEventListener(k, f) { windowListeners[k] = f; } };
@@ -42,8 +42,8 @@ function fixture({ width = 1600, mounted = true, preopen = false, brain = false 
   vm.runInNewContext(source, { window: win, AbortController, CustomEvent: class {} });
   const F = win.WsCompanionMessengerControl.install({ S, t: (_, s) => s,
     statusForSnapshot: () => ({}), docRef: () => doc, fetchImpl: () => () => response,
-    render() {}, reposition() { counts.layouts++; }, syncInputSize() {}, resetComposer() {},
-    buildDom() {}, attachWsInput: () => null, isBrainActive: () => S.brainMode, dispose() {} });
+    render() {}, reposition() { counts.layouts++; },
+    buildDom() {}, isBrainActive: () => S.brainMode, dispose() {} });
   return { S, F, win, doc, dialog, slot, popup, counts, listeners, windowListeners,
     resolveBrain: () => resolveBrain({ status: 404, ok: false }), node };
 }
@@ -84,10 +84,10 @@ test('1280 is inclusive; resize closes unused auto-open then redocks without chu
 
 test('pre-opened and pinned chat restore their open state outside the modal', () => {
   for (const kind of ['preopen', 'pinned', 'shortcut']) {
-    const h = fixture({ preopen: kind === 'preopen' });
+    const h = fixture({ brain: true, preopen: kind === 'preopen' });
     h.F.beginSettings(h.dialog, h.slot);
     if (kind === 'pinned') h.S.pinned = true;
-    if (kind === 'shortcut') { assert.equal(h.F.settingsShortcut(), true); assert.equal(h.counts.focus, 1); }
+    if (kind === 'shortcut') { assert.equal(h.F.settingsShortcut(), true); assert.equal(h.counts.brainFocus, 1); }
     h.win.innerWidth = 1279; h.F.syncSettings();
     assert.equal(h.S.openState, true, kind);
     h.F.endSettings(); assert.equal(h.S.openState, true, kind);
@@ -96,7 +96,7 @@ test('pre-opened and pinned chat restore their open state outside the modal', ()
 });
 
 test('manual dismissal collapses/suppresses until explicit wide shortcut or next Settings session', () => {
-  const h = fixture();
+  const h = fixture({ brain: true });
   h.F.beginSettings(h.dialog, h.slot); h.F.close();
   assert.equal(h.slot.hidden, true); assert.equal(h.S.openState, false);
   assert.equal(h.counts.settingsFocus, 1);
@@ -104,7 +104,7 @@ test('manual dismissal collapses/suppresses until explicit wide shortcut or next
   assert.equal(h.S.openState, false); assert.equal(h.popup.parentElement, h.doc.body);
   assert.equal(h.F.settingsShortcut(), true);
   assert.equal(h.popup.parentElement, h.slot); assert.equal(h.S.openState, true);
-  assert.equal(h.counts.focus, 1);
+  assert.equal(h.counts.brainFocus, 1);
   h.F.close(); h.F.endSettings();
   h.F.beginSettings(h.dialog, h.slot); assert.equal(h.S.openState, true);
 });
@@ -154,10 +154,10 @@ test('pre-opened retention survives host replacement while Settings stays open',
 
 test('floating pinned keyboard focus works after narrow and wide Settings closes', () => {
   for (const width of [1279, 1600]) {
-    const h = fixture({ preopen: true, width });
+    const h = fixture({ preopen: true, width, brain: true });
     h.S.pinned = true; h.F.beginSettings(h.dialog, h.slot); h.F.endSettings();
     h.F.keyboardToggle();
-    assert.equal(h.counts.focus, 1);
+    assert.equal(h.counts.brainFocus, 1);
   }
 });
 test('resize returns focus to Settings and later Settings presses cancel pending chat focus', () => {

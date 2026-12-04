@@ -970,7 +970,13 @@
       Array.prototype.forEach.call(box ? box.children : [], function (child) {
         if (hasClass(child, "rkids")) rows = rows.concat(rowsIn(child));
       });
-      var attn = false, working = false, sub = 0, cur = false, svg = null;
+      var attn = false, working = false, sub = 0, exec = 0, cur = false, svg = null, execSVG = null;
+      // Listed runner descendants are already included in their ancestor badge.
+      var covered = new Set();
+      rows.forEach(function (row) {
+        var badge = row.querySelector(".ebn");
+        if (badge) (badge.getAttribute("data-exec-descendants") || "").split(/\s+/).forEach(function (id) { if (id) covered.add(id); });
+      });
       rows.forEach(function (row) {
         attn = attn || !!row.querySelector(".qdot") || hasClass(row, "attn") || row.hasAttribute("data-ap");
         working = working || !!row.querySelector(".hbr");
@@ -978,6 +984,9 @@
         var n = row.querySelector(".sbn .d-sbn-sub");
         sub += n ? parseInt(n.textContent.replace(/[^0-9]/g, ""), 10) || 0 : 0;
         if (!svg) svg = row.querySelector(".sbn svg");
+        var e = row.querySelector(".ebn");
+        exec += e && !covered.has(row.getAttribute("data-rid")) ? parseInt(e.getAttribute("data-bgexec"), 10) || 0 : 0;
+        if (!execSVG) execSVG = row.querySelector(".ebn svg");
       });
       wt.classList.toggle("wtcur", cur);
       var slot = wt.querySelector(":scope > .wthd > .wt-rollup");
@@ -985,7 +994,7 @@
       // The shell's pre-paint marks runs before i18n loads; translator
       // readiness is part of the cache key so labels fill in once it does.
       var i18n = (typeof window.wsT === "function" ? "t" : "") + (typeof window.wsTn === "function" ? "n" : "");
-      var sig = [rows.length, attn, working, sub, i18n].join("|");
+      var sig = [rows.length, attn, working, sub, exec, i18n].join("|");
       if (slot.getAttribute("data-sig") === sig) return;
       var doc = slot.ownerDocument;
       slot.textContent = "";
@@ -1008,6 +1017,12 @@
         if (svg) badge.appendChild(svg.cloneNode(true));
         badge.appendChild(doc.createTextNode(String(sub)));
         if (typeof window.wsTn === "function") badge.title = window.wsTn("js.rail.wt.subagents", sub);
+      }
+      if (exec > 0) {
+        var execBadge = add("span", "wt-rollup-ebn");
+        if (execSVG) execBadge.appendChild(execSVG.cloneNode(true));
+        execBadge.appendChild(doc.createTextNode("×" + exec));
+        if (typeof window.wsT === "function") execBadge.title = window.wsT("js.rail.exec.count", exec);
       }
       if (typeof window.wsTn === "function") {
         var label = window.wsTn("js.rail.wt.hidden", rows.length);

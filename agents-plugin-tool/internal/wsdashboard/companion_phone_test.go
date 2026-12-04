@@ -1,13 +1,9 @@
 package wsdashboard
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -119,11 +115,6 @@ func TestCompanionPhoneStoreLifecycleAndCaps(t *testing.T) {
 		t.Fatalf("reply=%+v snap=%+v", reply, snap)
 	}
 
-	// MarkClientRead clears unreadClient.
-	if snap = store.MarkClientRead(); snap.UnreadClient != 0 {
-		t.Fatalf("UnreadClient after MarkClientRead = %d, want 0", snap.UnreadClient)
-	}
-
 	// PhonePutdown(facedown_merong, ambient) flips phone face-down, frees lease, records Tier-1 summary.
 	snap, changed, err := store.PhonePutdown("sess-a", CompanionPutdownFacedownMerong, CompanionPutdownNextAmbient)
 	if err != nil || !changed {
@@ -188,9 +179,6 @@ func TestCompanionPhoneStoreLifecycleAndCaps(t *testing.T) {
 	if got := len(store.Snapshot().Tier1Summary); got != companionPhoneMaxSummaries {
 		t.Fatalf("tier1Summary len = %d, want cap %d", got, companionPhoneMaxSummaries)
 	}
-	if snap = store.ResetSummary(); len(snap.Tier1Summary) != 0 || snap.RotationMeta.Turns != 0 {
-		t.Fatalf("ResetSummary snap = %+v", snap)
-	}
 }
 
 type stubCompanionRunner struct {
@@ -225,89 +213,6 @@ func TestCompanionDirectorPausedByEmbodimentLease(t *testing.T) {
 	}
 	if got := d.director.dropped["embodiment-lease"]; got != 1 {
 		t.Fatalf("dropped[embodiment-lease] = %d, want 1", got)
-	}
-}
-
-func TestCompanionPhoneHTTPRoutes(t *testing.T) {
-	d := &Daemon{}
-	mux := http.NewServeMux()
-	d.registerCompanionPhoneRoutes(mux)
-
-	// GET /api/companion/phone/thread returns initial laptop_ambient snapshot.
-	req := httptest.NewRequest(http.MethodGet, companionPhoneThreadRoute, nil)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET thread status = %d, want 200", rec.Code)
-	}
-	var snap CompanionPhoneSnapshot
-	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
-		t.Fatalf("decode thread: %v", err)
-	}
-	if snap.State != CompanionStateLaptopAmbient || snap.Posture != CompanionPostureLaptop {
-		t.Fatalf("GET thread snap = %+v", snap)
-	}
-
-	// Cross-origin POST is forbidden by TrustedWrite.
-	cross := httptest.NewRequest(http.MethodPost, companionPhoneSendRoute, bytes.NewBufferString(`{"text":"hi"}`))
-	cross.RemoteAddr = "127.0.0.1:43210"
-	cross.Host = "127.0.0.1:8080"
-	cross.Header.Set("Origin", "https://evil.example")
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, cross)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-origin POST status = %d, want 403", rec.Code)
-	}
-
-	// Same-origin local POST /api/companion/phone/send enqueues message & emits phone_buzz command.
-	cmdSeqBefore, _, _ := d.companionCommands.current()
-	sendReq := httptest.NewRequest(http.MethodPost, companionPhoneSendRoute, bytes.NewBufferString(`{"text":"check phone"}`))
-	sendReq.RemoteAddr = "127.0.0.1:43210"
-	sendReq.Host = "127.0.0.1:8080"
-	sendReq.Header.Set("Origin", "http://127.0.0.1:8080")
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, sendReq)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST send status = %d, body=%q", rec.Code, rec.Body.String())
-	}
-	cmdSeqAfter, cmdBytes, _ := d.companionCommands.current()
-	if cmdSeqAfter <= cmdSeqBefore || !strings.Contains(string(cmdBytes), `"phone_buzz"`) {
-		t.Fatalf("expected phone_buzz companion command, seq %d->%d payload=%s", cmdSeqBefore, cmdSeqAfter, string(cmdBytes))
-	}
-
-	// Companion replies -> unreadClient increments -> POST mark-read clears it.
-	if _, err := d.CompanionPhonePickup("lead"); err != nil {
-		t.Fatalf("pickup: %v", err)
-	}
-	if _, err := d.CompanionPhoneSend("lead", "got it", "happy"); err != nil {
-		t.Fatalf("reply: %v", err)
-	}
-	if _, err := d.CompanionPhonePutdown("lead", CompanionPutdownNormal, CompanionPutdownNextAmbient); err != nil {
-		t.Fatalf("putdown: %v", err)
-	}
-	if d.companionPhone.Snapshot().UnreadClient != 1 {
-		t.Fatalf("expected unreadClient=1 before mark-read")
-	}
-
-	markReq := httptest.NewRequest(http.MethodPost, companionPhoneMarkReadRoute, nil)
-	markReq.RemoteAddr = "127.0.0.1:43210"
-	markReq.Host = "127.0.0.1:8080"
-	markReq.Header.Set("Origin", "http://127.0.0.1:8080")
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, markReq)
-	if rec.Code != http.StatusOK || d.companionPhone.Snapshot().UnreadClient != 0 {
-		t.Fatalf("mark-read status=%d unread=%d", rec.Code, d.companionPhone.Snapshot().UnreadClient)
-	}
-
-	// POST reset-summary clears Tier-1 summary ring.
-	resetReq := httptest.NewRequest(http.MethodPost, companionPhoneResetSummaryRoute, nil)
-	resetReq.RemoteAddr = "127.0.0.1:43210"
-	resetReq.Host = "127.0.0.1:8080"
-	resetReq.Header.Set("Origin", "http://127.0.0.1:8080")
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, resetReq)
-	if rec.Code != http.StatusOK || len(d.companionPhone.Snapshot().Tier1Summary) != 0 {
-		t.Fatalf("reset-summary status=%d summaries=%v", rec.Code, d.companionPhone.Snapshot().Tier1Summary)
 	}
 }
 

@@ -30,6 +30,30 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       const left = (sel) => page.locator(sel).first().evaluate(e => e.getBoundingClientRect().left);
       const height = (id) => page.locator(row(id)).evaluate(e => e.getBoundingClientRect().height);
 
+      // Compare real server-rendered exec and subagent badges in each theme.
+      const geometry = await page.locator(row('agentsrow')).evaluate(r => {
+        const sbn = r.querySelector('.sbn'), ebn = r.querySelector('.ebn');
+        const rect = e => { const b = e.getBoundingClientRect(); return {top:b.top,right:b.right,bottom:b.bottom,height:b.height}; };
+        const sub = e => ({...rect(e), font:getComputedStyle(e).fontSize, shadow:getComputedStyle(e).textShadow});
+        const result = {s:rect(sbn), e:rect(ebn), ss:sub(sbn.querySelector('span')), es:sub(ebn.querySelector('span')), icon:rect(ebn.querySelector('svg')), color:getComputedStyle(ebn.querySelector('svg')).color, glow:getComputedStyle(ebn.querySelector('svg')).filter, height:rect(r).height};
+        ebn.style.display = 'none';
+        result.alone = rect(r).height;
+        ebn.style.removeProperty('display');
+        return result;
+      });
+      assert.ok(Math.abs(geometry.e.height - geometry.s.height) <= 2 && geometry.e.height <= 24, scheme + ': compact equal heights');
+      assert.ok(Math.abs(geometry.e.top - geometry.s.top) <= 2, scheme + ': aligned inline');
+      assert.equal(geometry.es.font, geometry.ss.font, scheme + ': equal subscript font');
+      assert.equal(geometry.es.shadow, geometry.ss.shadow, scheme + ': equal crisp halo');
+      assert.ok(geometry.es.top >= geometry.icon.top && geometry.es.top < geometry.icon.bottom, scheme + ': subscript overlaps icon');
+      assert.ok(Math.abs(geometry.es.right - geometry.e.right) <= 1, scheme + ': right tucked subscript');
+      assert.ok(Math.abs(geometry.height - geometry.alone) <= 1, scheme + ': unchanged row height');
+      assert.notEqual(geometry.glow, 'none', scheme + ': tinted glow');
+      assert.equal(geometry.color, scheme === 'dark' ? 'rgb(232, 180, 94)' : 'rgb(152, 96, 8)', scheme + ': theme amber ink');
+      assert.equal(await page.locator(row('agentsrow') + ' .ebn use').getAttribute('href'), '#i-rail-exec');
+      assert.equal(await page.locator('#i-rail-exec path').getAttribute('d'), 'm4.5 6 2 2-2 2M8.5 10h3');
+      console.log(scheme + ' exec badge geometry: ' + JSON.stringify(geometry));
+
       // Line 1: no robot badge and no policy capsule in any row.
       assert.equal(await page.locator('#r-rail .rs .bots, #r-rail .rs .chip.policy').count(), 0, scheme + ': no robot badge or capsule in a row');
       // C1: .sbn lives inside .rl immediately after .rid with robot sprite and ×N text, hidden at zero.

@@ -289,7 +289,7 @@
       cardsPhasedLayout = !first || !!window.wsDashboardBooting;
       applyBgalWidth();
       cardsPhasedLayout = false;
-      setConvo(s.cw);
+      setConvo(loadConvoWidth(s.cw));
       gal = G.load(raw(), function (c) { return typeof c.kind === "string" && !!kinds[c.kind]; });
       s.topics.forEach(function (r) { topics[r.n] = { name: r.n, pinned: +r.p || 0, at: +r.a || 0, bar: r.b === null ? null : +r.b || 0, folded: !!r.f, rank: r.rank, el: null }; });
       s.cards.forEach(function (r) { add(r.kind, r); });

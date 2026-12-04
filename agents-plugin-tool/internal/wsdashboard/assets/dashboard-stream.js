@@ -229,11 +229,62 @@
     window.WsToast.show(wsTn("js.toast.newnotes", n), { kind: "summary", onClick: function () { if (tkApi) tkApi.openNotify(store); } });
   }
 
-  function banner(text) {
+  var dashBannerResize = null;
+  function setDashBannerSpace(shown) {
+    var b = $("dash-banner");
+    if (!b || !root || typeof root.setAttribute !== "function") return;
+    if (!shown) {
+      root.removeAttribute("data-dash-banner");
+      if (dashBannerResize) dashBannerResize.disconnect();
+      if (root.style && root.style.removeProperty) root.style.removeProperty("--dash-banner-height");
+      return;
+    }
+    root.setAttribute("data-dash-banner", "");
+    function syncHeight(h) {
+      if (b.hidden || !root.style || !root.style.setProperty) return;
+      if (h > 0) root.style.setProperty("--dash-banner-height", Math.ceil(h) + "px");
+    }
+    if (b.offsetHeight) syncHeight(b.offsetHeight);
+    if (typeof ResizeObserver === "function") {
+      dashBannerResize = dashBannerResize || new ResizeObserver(function (entries) {
+        var entry = entries && entries[0];
+        if (!entry || b.hidden) return;
+        var h = entry.borderBoxSize && entry.borderBoxSize[0] ? entry.borderBoxSize[0].blockSize : b.offsetHeight;
+        syncHeight(h);
+      });
+      dashBannerResize.observe(b, { box: "border-box" });
+    }
+  }
+  function clearBanner() {
     var b = $("dash-banner");
     if (!b) return;
-    b.textContent = text;
+    b.hidden = true;
+    b.textContent = "";
+    setDashBannerSpace(false);
+  }
+  function banner(text, action) {
+    var b = $("dash-banner");
+    if (!b) return;
+    if (action && action.label && typeof action.run === "function" && typeof doc.createElement === "function") {
+      b.textContent = "";
+      var msg = doc.createElement("span");
+      msg.className = "dash-banner-text";
+      msg.textContent = text;
+      b.appendChild(msg);
+      var btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "dash-banner-btn";
+      btn.textContent = action.label;
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        Promise.resolve().then(function () { return action.run(); }).catch(function () {}).finally(function () { btn.disabled = false; });
+      });
+      b.appendChild(btn);
+    } else {
+      b.textContent = text;
+    }
     b.hidden = false;
+    setDashBannerSpace(true);
   }
 
   var sseOn = true;
@@ -505,12 +556,17 @@
     // Invalidates an already queued callback, including across hide/show.
     pendingRegionFrame++;
     pendingRegionScheduled = false;
+    if (typeof assetsSkewed !== "undefined" && assetsSkewed) {
+      pendingRegions.clear();
+      return;
+    }
     if (pageHidden()) { holdPendingRegions(); return; }
     var updates = Array.from(pendingRegions.values());
     pendingRegions.clear();
     if (updates.length) applyRegions(updates);
   }
   function queueRegionApply(ev) {
+    if (typeof assetsSkewed !== "undefined" && assetsSkewed) return;
     pendingRegions.delete(ev.name);
     pendingRegions.set(ev.name, ev);
     if (pendingRegionScheduled) return;
@@ -524,7 +580,7 @@
   function pendingVisibility() { if (pageHidden()) holdPendingRegions(); }
   doc.addEventListener("visibilitychange", pendingVisibility);
   doc.addEventListener("ws-page-visibility", pendingVisibility);
-  onSessionReset(function () { pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; });
+  onSessionReset(function () { pendingRegions.clear(); pendingRegionFrame++; pendingRegionScheduled = false; if (typeof stopPendingAssetsReload === "function") stopPendingAssetsReload(); });
 
   var lastBootId = null, RELOADED_TOAST = "ws.dashboard.reloadedToast";
   function daemonReloadToast(version, reload) {
@@ -535,6 +591,195 @@
     });
   }
   var ASSETS_TRIED = "ws.dashboard.assetsreload", assetsSkewed = false;
+  var pendingAssetsReload = null, pendingReloadTimer = null, pendingReloadCheckQueued = false;
+  var pendingReloadCleanups = [], PENDING_RELOAD_FALLBACK_MS = 500;
+  function assetsAttemptKey(ev, mine) {
+    var id = (ev && ev.id) || mine || "";
+    var boot = ev && typeof ev.bootId === "string" && ev.bootId ? ev.bootId : "";
+    return boot ? id + ":" + boot : id;
+  }
+  function markAssetsSkewed() {
+    assetsSkewed = true;
+    if (typeof pendingRegions !== "undefined" && pendingRegions) pendingRegions.clear();
+    if (typeof pendingRegionFrame !== "undefined") pendingRegionFrame++;
+    if (typeof pendingRegionScheduled !== "undefined") pendingRegionScheduled = false;
+    if (typeof hiddenRegions !== "undefined") hiddenRegions = {};
+    if (typeof shell !== "undefined" && shell) {
+      var frames = typeof shFrames !== "undefined" && Array.isArray(shFrames) ? shFrames : (typeof shOn !== "undefined" && shOn ? [shOn] : []);
+      frames.forEach(function (ent) {
+        try {
+          if (ent && ent.el && ent.el.contentWindow && typeof ent.el.contentWindow.wsMarkAssetsSkewed === "function") {
+            ent.el.contentWindow.wsMarkAssetsSkewed();
+          }
+        } catch (x) {}
+      });
+    }
+  }
+  function stopPendingAssetsReload() {
+    pendingAssetsReload = null;
+    pendingReloadCheckQueued = false;
+    if (pendingReloadTimer !== null) {
+      clearTimeout(pendingReloadTimer);
+      pendingReloadTimer = null;
+    }
+    while (pendingReloadCleanups.length) {
+      try { pendingReloadCleanups.pop()(); } catch (x) {}
+    }
+  }
+  function executeAssetsReload(info) {
+    stopPendingAssetsReload();
+    if (info && info.key) {
+      try { window.sessionStorage.setItem(ASSETS_TRIED, info.key); } catch (x) {}
+    }
+    boardSaveReload();
+    // Only the active frame returns with the shell reload; inactive
+    // frames would leave unreachable entries in the tab's storage.
+    if (shell && shOn) {
+      try { if (shOn.el && shOn.el.contentWindow && shOn.el.contentWindow.wsSaveBoardReload) shOn.el.contentWindow.wsSaveBoardReload(); } catch (e) {}
+    }
+    if (info && info.restarted) {
+      try { window.sessionStorage.setItem(RELOADED_TOAST, JSON.stringify({ timestamp: Date.now(), version: info.version || "" })); } catch (x) {}
+    }
+    location.reload();
+  }
+  async function manualAssetsReload(info) {
+    await draftReady;
+    if (!await saveDraft()) return;
+    boardSaveReload();
+    if (shell && shOn) {
+      try {
+        var frame = shOn.el.contentWindow;
+        if (typeof frame.wsPrepareSessionLeave !== "function" || await frame.wsPrepareSessionLeave()) return;
+        if (frame.wsFinishSessionLeave) frame.wsFinishSessionLeave();
+      } catch (x) { return; }
+    }
+    stopPendingAssetsReload();
+    if (info && info.key) {
+      try { window.sessionStorage.setItem(ASSETS_TRIED, info.key); } catch (x) {}
+    }
+    if (info && info.restarted) {
+      try { window.sessionStorage.setItem(RELOADED_TOAST, JSON.stringify({ timestamp: Date.now(), version: info.version || "" })); } catch (x) {}
+    }
+    draftDetached = true;
+    location.reload();
+  }
+  function checkPendingAssetsReload() {
+    var info = pendingAssetsReload;
+    if (!info) return;
+    if (holdsDraft() || shDrafts()) return;
+    var tried = null;
+    try { tried = window.sessionStorage.getItem(ASSETS_TRIED); } catch (x) {}
+    if (tried && info.key && tried === info.key) {
+      stopPendingAssetsReload();
+      return;
+    }
+    executeAssetsReload(info);
+  }
+  function queuePendingReloadCheck() {
+    if (!pendingAssetsReload || pendingReloadCheckQueued) return;
+    pendingReloadCheckQueued = true;
+    setTimeout(function () {
+      pendingReloadCheckQueued = false;
+      checkPendingAssetsReload();
+    }, 0);
+  }
+  function watchPendingAssetsReload() {
+    if (pendingReloadCleanups.length || pendingReloadTimer !== null) return;
+    var evNames = ["input", "change", "submit", "click", "ws-draft-changed"];
+    function bindTarget(target) {
+      if (!target || typeof target.addEventListener !== "function") return;
+      evNames.forEach(function (evName) {
+        target.addEventListener(evName, queuePendingReloadCheck, true);
+        pendingReloadCleanups.push(function () {
+          try { target.removeEventListener(evName, queuePendingReloadCheck, true); } catch (x) {}
+        });
+      });
+    }
+    var ownDoc = typeof doc !== "undefined" ? doc : (typeof document !== "undefined" ? document : null);
+    bindTarget(ownDoc);
+    if (typeof shell !== "undefined" && shell) {
+      var frames = typeof shFrames !== "undefined" && Array.isArray(shFrames) ? shFrames : (typeof shOn !== "undefined" && shOn ? [shOn] : []);
+      frames.forEach(function (ent) {
+        try {
+          if (ent && ent.el && ent.el.contentDocument && ent.el.contentDocument !== ownDoc) bindTarget(ent.el.contentDocument);
+        } catch (x) {}
+      });
+    }
+    if (window && typeof window.addEventListener === "function") {
+      window.addEventListener("pagehide", stopPendingAssetsReload);
+      pendingReloadCleanups.push(function () {
+        try { window.removeEventListener("pagehide", stopPendingAssetsReload); } catch (x) {}
+      });
+    }
+    function fallbackTick() {
+      pendingReloadTimer = null;
+      if (!pendingAssetsReload) return;
+      checkPendingAssetsReload();
+      if (pendingAssetsReload) pendingReloadTimer = setTimeout(fallbackTick, PENDING_RELOAD_FALLBACK_MS);
+    }
+    pendingReloadTimer = setTimeout(fallbackTick, PENDING_RELOAD_FALLBACK_MS);
+  }
+  function handleAssetsSwap(ev, fromFrame) {
+    var mine = root.getAttribute("data-assets"), tried = null;
+    if (!ev) return;
+    var restarted = !!(fromFrame && ev.restarted);
+    if (typeof ev.bootId === "string" && ev.bootId) {
+      if (lastBootId !== null && lastBootId !== ev.bootId) restarted = true;
+      if (lastBootId === null && !fromFrame) {
+        try {
+          var marker = JSON.parse(window.sessionStorage.getItem(RELOADED_TOAST));
+          window.sessionStorage.removeItem(RELOADED_TOAST);
+          var age = marker && Date.now() - marker.timestamp;
+          if (marker && Number.isFinite(age) && age >= 0 && age <= 30000) daemonReloadToast(ev.version || marker.version);
+        } catch (x) {}
+      }
+      lastBootId = ev.bootId;
+    }
+    var idChanged = !!(ev.id && mine && ev.id !== mine);
+    if (!idChanged && !restarted) return;
+    if (!fromFrame && typeof framed !== "undefined" && framed) {
+      var parentCoord = null;
+      try {
+        if (window.parent && window.parent !== window && typeof window.parent.wsShellAssetsSwap === "function") {
+          parentCoord = window.parent.wsShellAssetsSwap;
+        }
+      } catch (x) {}
+      if (parentCoord) {
+        markAssetsSkewed();
+        parentCoord({ id: ev.id, bootId: ev.bootId, version: ev.version, restarted: restarted });
+        return;
+      }
+    }
+    markAssetsSkewed();
+    var attemptKey = assetsAttemptKey(ev, mine);
+    var info = {
+      key: attemptKey,
+      restarted: restarted || !!(pendingAssetsReload && pendingAssetsReload.restarted),
+      version: ev.version || (pendingAssetsReload && pendingAssetsReload.version) || ""
+    };
+    try { tried = window.sessionStorage.getItem(ASSETS_TRIED); } catch (x) {}
+    var dirty = holdsDraft() || shDrafts();
+    var loopBlocked = !!(tried && attemptKey && tried === attemptKey);
+    if (dirty || loopBlocked) {
+      var reloadNow = function () { return manualAssetsReload(info); };
+      banner(wsT("js.banner.updated"), { label: wsT("js.web.reload"), run: reloadNow });
+      if (restarted) daemonReloadToast(ev.version, reloadNow);
+      if (dirty && !loopBlocked) {
+        pendingAssetsReload = info;
+        watchPendingAssetsReload();
+      } else {
+        stopPendingAssetsReload();
+      }
+      return;
+    }
+    executeAssetsReload(info);
+  }
+  if (typeof shell !== "undefined" && shell && window) {
+    window.wsShellAssetsSwap = function (ev) { handleAssetsSwap(ev, true); };
+  }
+  if (typeof framed !== "undefined" && framed && window) {
+    window.wsMarkAssetsSkewed = markAssetsSkewed;
+  }
   var mainStream = null, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
   // Cold loads and long disconnects (> 60s, e.g. sleep/wake) silently
   // re-baseline rail attention so stale arrivals never storm; short reconnects
@@ -759,7 +1004,7 @@
       if (current() && ev && typeof wbUpdateApplyItemStates === "function") wbUpdateApplyItemStates(ev);
     }
     function onRegion(ev) {
-      if (!current() || !ev) return;
+      if (!current() || !ev || assetsSkewed) return;
       if (worktree && ev.name !== "rail") return;
       if (ev.name === "mode") {
         flushRegionApplies();
@@ -792,6 +1037,7 @@
       receiveRegion(ev);
     }
     function onPanelRows(ev) {
+      if (!current() || assetsSkewed) return;
       var next = panelInputPatch(panelInput, ev);
       if (!next) {
         railNoteDisconnect();
@@ -803,6 +1049,7 @@
       receiveRegion({ name: "panels", hash: ev.hash, html: next });
     }
     function onEntryRows(ev) {
+      if (!current() || assetsSkewed) return;
       var next = entryInputPatch(entryInput, ev);
       if (!next) {
         railNoteDisconnect();
@@ -814,6 +1061,7 @@
       receiveRegion({ name: "entries", hash: ev.hash, html: next });
     }
     function onTreeRows(ev) {
+      if (!current() || assetsSkewed) return;
       var next = treeInputPatch(treeInput, ev);
       if (!next) {
         railNoteDisconnect();
@@ -825,6 +1073,7 @@
       receiveRegion({ name: "tree", hash: ev.hash, html: next });
     }
     function onRailRows(ev) {
+      if (!current() || assetsSkewed) return;
       var next = WsRail && WsRail.rowInputPatch(railInput, ev, doc);
       if (!next) {
         // Close before reopening: the new connection always sends a full rail.
@@ -837,6 +1086,7 @@
       receiveRegion({ name: "rail", hash: ev.hash, html: next });
     }
     function onBoardTopics(ev) {
+      if (!current() || assetsSkewed) return;
       var next = boardInputPatch(boardInput, ev);
       if (!next) {
         // This connection's baseline cannot be trusted. Close it before
@@ -851,6 +1101,7 @@
       receiveRegion({ name: "board", hash: ev.hash, html: next });
     }
     function receiveRegion(ev) {
+      if (assetsSkewed) return;
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "receiveRegion") : null;
       try {
       if (ev.name === "board" && companionRelay) companionRelay.board(ev.html);
@@ -910,63 +1161,13 @@
       if (shHidden) shTrackerRev = ev.rev;
       else trackerNudge(ev.rev);
     }
-    // Every (re)connect first names the page assets the daemon serves now:
-    // other ones than this page runs (a replaced daemon) reload it, as
-    // modeChanged does, or banner while a draft is held. A daemon that names
-    // none, or a page rendered without one, never acts. A reload already
-    // tried for the same assets (per tab) banners instead, so a page can
-    // never reload in a loop.
+    // Every (re)connect first names the page assets and daemon bootId:
+    // either an asset mismatch or a fresh daemon bootId reloads the page, or
+    // freezes skewed DOM updates, shows the reload banner, and auto-reloads
+    // once held drafts clear. A reload already tried for the same (id, bootId)
+    // banners instead, preventing infinite reload loops.
     function onAssets(ev) {
-      var mine = root.getAttribute("data-assets"), tried = null;
-      if (!ev) return;
-      var restarted = false;
-      if (typeof ev.bootId === "string" && ev.bootId) {
-        restarted = lastBootId !== null && lastBootId !== ev.bootId;
-        if (lastBootId === null) {
-          try {
-            var marker = JSON.parse(window.sessionStorage.getItem(RELOADED_TOAST));
-            window.sessionStorage.removeItem(RELOADED_TOAST);
-            var age = marker && Date.now() - marker.timestamp;
-            if (marker && Number.isFinite(age) && age >= 0 && age <= 30000) daemonReloadToast(ev.version || marker.version);
-          } catch (x) {}
-        }
-        lastBootId = ev.bootId;
-      }
-      if (!ev.id || !mine || ev.id === mine) {
-        if (restarted) daemonReloadToast(ev.version);
-        return;
-      }
-      assetsSkewed = true;
-      try { tried = window.sessionStorage.getItem(ASSETS_TRIED); } catch (x) {}
-      if (holdsDraft() || shDrafts() || tried === ev.id) {
-        banner(wsT("js.banner.updated"));
-        if (restarted) daemonReloadToast(ev.version, async function () {
-          await draftReady;
-          if (!await saveDraft()) return;
-          boardSaveReload();
-          if (shell && shOn) {
-            try {
-              var frame = shOn.el.contentWindow;
-              if (typeof frame.wsPrepareSessionLeave !== "function" || await frame.wsPrepareSessionLeave()) return;
-              if (frame.wsFinishSessionLeave) frame.wsFinishSessionLeave();
-            } catch (x) { return; }
-          }
-          draftDetached = true;
-          location.reload();
-        });
-        return;
-      }
-      try { window.sessionStorage.setItem(ASSETS_TRIED, ev.id); } catch (x) {}
-      boardSaveReload();
-      // Only the active frame returns with the shell reload; inactive
-      // frames would leave unreachable entries in the tab's storage.
-      if (shell && shOn) {
-        try { if (shOn.el.contentWindow.wsSaveBoardReload) shOn.el.contentWindow.wsSaveBoardReload(); } catch (e) {}
-      }
-      if (restarted) {
-        try { window.sessionStorage.setItem(RELOADED_TOAST, JSON.stringify({ timestamp: Date.now(), version: ev.version || "" })); } catch (x) {}
-      }
-      location.reload();
+      handleAssetsSwap(ev, false);
     }
     // A WebSocket handshake hides HTTP status. Recheck the stream once after
     // the usual retry delay before calling the session gone; never replace

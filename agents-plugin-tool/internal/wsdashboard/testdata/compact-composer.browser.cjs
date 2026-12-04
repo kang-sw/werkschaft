@@ -1,6 +1,6 @@
 // Playwright verification of the shared compact composer (Variant A v3) in the
-// two hosts that build it: the Companion Messenger panel (legacy composer, with
-// resize grips) and the Tracker chat card (.tk .supcomp). Runs on a static page
+// Tracker chat card (.tk .supcomp), plus Companion Messenger resize grips.
+// Runs on a static page
 // that assembles the real CSS and JS fragments; no daemon needed.
 // Run: WS_PLAYWRIGHT_MODULE=<abs playwright> node testdata/compact-composer.browser.cjs [shots-dir]
 const assert = require('node:assert/strict');
@@ -105,7 +105,7 @@ async function run(theme) {
       assert.ok('claude-sonnet-4-6-experimental-long-name'.endsWith(m.nameText.replace(/^…/, '')), 'suffix kept: ' + m.nameText);
       if (shots) await page.locator('#supchat').screenshot({ path: path.join(shots, `tracker-${theme}-${width}.png`) });
 
-      // --- messenger host: legacy composer + resize grips
+      // --- messenger host: resize grips
       await page.evaluate(() => {
         window.fetch = () => Promise.resolve({ ok: false });
         const writes = [];
@@ -122,15 +122,9 @@ async function run(theme) {
       const pop = page.locator('#companion-messenger, .ws-cm-popup').first();
       const box0 = await pop.boundingBox();
       assert.ok(box0 && box0.width >= 320, 'messenger opens');
-      const cardInfo = await page.evaluate(() => {
-        const ccEl = document.querySelector('.ws-cm-popup .ccomp');
-        return { has: !!ccEl, overflow: ccEl ? ccEl.scrollWidth > ccEl.clientWidth + 1 : null,
-          grips: [...document.querySelectorAll('.ws-cm-popup .ws-cm-grip')].map(g => g.dataset.edge).sort(),
-          footH: document.querySelector('.ws-cm-composer').getBoundingClientRect().height };
-      });
-      assert.ok(cardInfo.has, 'messenger uses the shared composer');
-      assert.equal(cardInfo.overflow, false);
-      assert.deepEqual(cardInfo.grips, ['corner', 'side', 'top']);
+      const grips = await page.evaluate(() =>
+        [...document.querySelectorAll('.ws-cm-popup .ws-cm-grip')].map(g => g.dataset.edge).sort());
+      assert.deepEqual(grips, ['corner', 'side', 'top']);
 
       // drag the corner grip up and right: grows to the maximum, clamped
       const corner = await page.locator('.ws-cm-popup .ws-cm-grip[data-edge="corner"]').boundingBox();
@@ -188,12 +182,8 @@ async function run(theme) {
       await page.mouse.up();
       box = await pop.boundingBox();
       assert.ok(Math.abs(box.width - 320) <= 1 && Math.abs(box.height - 340) <= 1, `min clamp, got ${box.width}x${box.height}`);
-      const small = await page.evaluate(() => {
-        const ccEl = document.querySelector('.ws-cm-popup .ccomp'), p = document.querySelector('.ws-cm-popup');
-        return { cardOverflow: ccEl.scrollWidth > ccEl.clientWidth + 1, popOverflow: p.scrollWidth > p.clientWidth + 1, tier: ccEl.dataset.tier };
-      });
-      assert.equal(small.cardOverflow, false, 'no overflow at the 320px panel');
-      assert.equal(small.popOverflow, false);
+      const popOverflow = await pop.evaluate(p => p.scrollWidth > p.clientWidth + 1);
+      assert.equal(popOverflow, false);
       if (shots) await page.screenshot({ path: path.join(shots, `messenger-${theme}-min-${width}.png`) });
 
       // voice that binds after the mount still reveals the mic (onVoiceReady)

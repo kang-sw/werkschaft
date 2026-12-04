@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -216,5 +217,28 @@ func TestBandRegionsSitAroundTheMessageBox(t *testing.T) {
 		t.Error("board page rendered a context bar")
 	} else if _, ok := regions[regionSLine]; ok {
 		t.Error("board page rendered a status line")
+	}
+}
+
+func TestBandContextStatesSegments(t *testing.T) {
+	for _, b := range []*wslive.ContextBreakdown{nil, {}, {HasData: true, WS: 1, File: 2, Exec: 3, Agent: 4, Mailbox: 5, Other: 6, Base: 7}, {HasData: true, WS: 1, Base: 3}} {
+		html, _ := bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{Tokens: i64p(50), Window: 100, Breakdown: b}}, nil)
+		contains(t, "fill width", html, `class="fill" style="width: 50.0%"`)
+		if b == nil || !b.HasData {
+			lacks(t, "fallback", html, "sb-segment")
+			continue
+		}
+		v := ctxBreakdownView(b)
+		count := 0
+		for _, r := range v.Rows {
+			if r.Tokens == 0 {
+				continue
+			}
+			count++
+			contains(t, "weighted segment", html, `class="sb-segment cbd-k-`+r.Key+`" style="flex: `+strconv.FormatInt(r.Tokens, 10)+` 0 0%"`)
+		}
+		if got := strings.Count(html, `class="sb-segment `); got != count {
+			t.Fatalf("segments = %d, want %d", got, count)
+		}
 	}
 }

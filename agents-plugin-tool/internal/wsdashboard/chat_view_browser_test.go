@@ -161,34 +161,6 @@ func TestArticleMathAndStickyHostsBrowser(t *testing.T) {
 		_, ok := f.d.Index().Session("articlehosts")
 		return ok, "articlehosts session in daemon index"
 	})
-	phone := f.d.CompanionPhone()
-	if _, _, err := phone.PhonePickup("article-test"); err != nil {
-		t.Fatal(err)
-	}
-	// PhoneSend's existing 2000-rune contract requires a compact authored
-	// article here; the board and chat above retain the full orbital fixture.
-	compact := `<ws:view><v:article title="Companion article" depth-lock="true">
-<v:beat num="01" title="Orbit"><v:lead>확률 구름으로 전자를 설명합니다.</v:lead>
-<v:term label="에너지" title="Energy" tag="E" formula="E = mc^2">에너지는 질량과 연결됩니다.</v:term>
-<v:deep summary="First equation" open>$$E = mc^2$$</v:deep></v:beat>
-<v:beat num="02" title="Wave">` + strings.Repeat("\n\n한국어 낱말과 파동의 확률 분포를 자연스럽게 읽습니다.", 12) + `
-<v:deep summary="Second equation">$$a^2 + b^2 = c^2$$</v:deep></v:beat>
-<v:beat num="03" title="Result"><v:callout title="Takeaway">정상파는 안정된 확률 구름입니다.</v:callout></v:beat>
-</v:article></ws:view>`
-	for _, text := range []string{
-		strings.Repeat("Surrounding Messenger reply before article.\n\n", 8),
-		compact,
-		"Companion plain math\n\n$E = mc^2$\n\n$$a^2 + b^2 = c^2$$\n\nCurrency $5 and $10.",
-		strings.Repeat("Surrounding Messenger reply after article.\n\n", 16),
-	} {
-		message, _, err := phone.PhoneSend("article-test", text, "", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if message.Text != strings.TrimSpace(text) {
-			t.Fatal("article fixture exceeded the phone text limit")
-		}
-	}
 	artifacts := os.Getenv("WS_ARTICLE_HOST_ARTIFACTS")
 	if artifacts == "" {
 		artifacts = t.TempDir()

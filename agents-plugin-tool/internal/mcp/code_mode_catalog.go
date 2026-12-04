@@ -21,7 +21,7 @@ const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations,
 
 type codeCatalogKey struct {
 	Role                                                                               toolRole
-	TopLevelLead, SubleadMarked                                                        bool
+	TopLevelLead, WhiteboardAllowed                                                    bool
 	CompanionRole, CompanionPosture                                                    string
 	ReadOnly, NoAgent, AgentListed, WorkerForwards, CompactSummary, UserCommandsListed bool
 	ExecCutover                                                                        string
@@ -37,14 +37,16 @@ type codeSurfaceKey struct {
 }
 type codeCatalogValue struct{ block, hash string }
 type codeModeCatalogCache struct {
-	mu       sync.RWMutex
-	catalogs map[codeCatalogKey]codeCatalogValue
-	surfaces map[codeSurfaceKey]string
-	// Authority that requires profile/marker recovery is prepared only by the
-	// explicit renderer, never by the tool-response interception path.
-	support     map[string]string
-	subleads    map[string]bool
-	renderCount uint64
+	mu           sync.RWMutex
+	catalogs     map[codeCatalogKey]codeCatalogValue
+	surfaces     map[codeSurfaceKey]string
+	whiteboardMu sync.Mutex
+	// Authority that requires profile/marker recovery is prepared once before a
+	// catalog render; subsequent catalog and surface paths read only memory.
+	support            map[string]string
+	whiteboard         map[string]bool
+	whiteboardPrepared map[string]bool
+	renderCount        uint64
 }
 
 func codeModeHash(body string) string {
@@ -61,19 +63,28 @@ func (s *Server) codeModeBypassEntry(entry sessionEntry) bool {
 	return entry.companionRole == CompanionRoleRigStudio || entry.companionRole == CompanionRoleBody
 }
 
-// prepareCodeModeAuthority belongs to explicit prompt/restore rendering. It
-// recovers immutable marker/profile authority once; hashes read only memory.
+// prepareCodeModeAuthority recovers immutable marker/profile authority once;
+// catalog and surface hashes then read only memory.
 func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
 	s.initCodeModeConnection()
-	if entry.scope == roleLead && entry.parent != "" {
-		_, marked := s.subleadBoardFor(key, entry)
+	s.codeCatalog.whiteboardMu.Lock()
+	s.codeCatalog.mu.RLock()
+	whiteboardPrepared := s.codeCatalog.whiteboardPrepared[key]
+	s.codeCatalog.mu.RUnlock()
+	if !whiteboardPrepared {
+		_, refusal := s.whiteboardToolAccess("whiteboard.query", key, entry)
 		s.codeCatalog.mu.Lock()
-		if s.codeCatalog.subleads == nil {
-			s.codeCatalog.subleads = map[string]bool{}
+		if s.codeCatalog.whiteboard == nil {
+			s.codeCatalog.whiteboard = map[string]bool{}
 		}
-		s.codeCatalog.subleads[key] = marked
+		if s.codeCatalog.whiteboardPrepared == nil {
+			s.codeCatalog.whiteboardPrepared = map[string]bool{}
+		}
+		s.codeCatalog.whiteboard[key] = refusal == ""
+		s.codeCatalog.whiteboardPrepared[key] = true
 		s.codeCatalog.mu.Unlock()
 	}
+	s.codeCatalog.whiteboardMu.Unlock()
 	if entry.scope != roleDelegate || entry.parent != "" {
 		return
 	}
@@ -100,7 +111,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	descriptor := s.connectionDescriptor()
 	forward := s.codeModeWorkerForwards
 	s.codeCatalog.mu.RLock()
-	marked := s.codeCatalog.subleads[key]
+	whiteboardAllowed := s.codeCatalog.whiteboard[key]
 	s.codeCatalog.mu.RUnlock()
 	posture := ""
 	if s.companion != nil && entry.companionRole != "" {
@@ -122,7 +133,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		}
 	}
 	ck := codeCatalogKey{
-		Role: entry.scope, TopLevelLead: entry.isTopLevelLead(), SubleadMarked: marked,
+		Role: entry.scope, TopLevelLead: entry.isTopLevelLead(), WhiteboardAllowed: whiteboardAllowed,
 		CompanionRole: entry.companionRole, CompanionPosture: posture,
 		ReadOnly: s.readOnlyAuthority(), NoAgent: s.noAgentMode(),
 		AgentListed: s.agents != nil || forward || descriptor.leadRender, WorkerForwards: forward,
@@ -199,7 +210,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {
 			continue
 		}
-		if isWhiteboardTool(name) && !ck.TopLevelLead && !ck.SubleadMarked {
+		if isWhiteboardTool(name) && !ck.WhiteboardAllowed {
 			continue
 		}
 		if (isTrackerTool(name) || isWikiTool(name) || name == trackerShowTool || name == trackerUITool) && !ck.TopLevelLead && !support[name] {
@@ -219,8 +230,21 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 	return visible
 }
 
+func (s *Server) ensureCodeModeAuthority(key string, entry sessionEntry, found bool) {
+	if !found {
+		entry = sessionEntry{scope: roleLeaf}
+	}
+	s.codeCatalog.mu.RLock()
+	prepared := s.codeCatalog.whiteboardPrepared[key]
+	s.codeCatalog.mu.RUnlock()
+	if !prepared {
+		s.prepareCodeModeAuthority(key, entry)
+	}
+}
+
 func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (string, string, string) {
 	s.initCodeModeConnection()
+	s.ensureCodeModeAuthority(key, entry, found)
 	ck, sk := s.codeModeCapabilityKeys(key, entry, found)
 	s.codeCatalog.mu.RLock()
 	catalog, hit := s.codeCatalog.catalogs[ck]

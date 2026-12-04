@@ -66,3 +66,36 @@ func TestTopicUserCloseLocalizedAssets(t *testing.T) {
 		t.Fatalf("English close copy = %q", got)
 	}
 }
+
+func TestTopicHoldHeaderStates(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		items  []ItemView
+		state  string
+		closed bool
+	}{
+		{"empty", nil, `aria-pressed="false" disabled`, false},
+		{"open", []ItemView{{}}, `data-hold-action="hold"`, false},
+		{"held", []ItemView{{Held: true}}, `data-hold-action="resume"`, false},
+		{"mixed", []ItemView{{Held: true}, {}}, `aria-pressed="false"`, false},
+		{"closed", []ItemView{{Held: true}}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := render(t, View{Layout: LayoutFull, Lang: "en", Topics: []TopicView{{Name: "topic", Label: "Topic", Policy: tc.items, Closed: tc.closed}}})
+			if tc.closed {
+				wantNone(t, out, `wb-topic-hold`)
+			} else {
+				wantAll(t, out, `class="btn wb-topic-hold`, tc.state, `class="wb-hold-pause"`, `href="#i-pause"`, `class="wb-hold-play"`, `href="#i-play"`)
+				start := strings.Index(out, `class="btn wb-topic-hold`)
+				button := out[start : start+strings.Index(out[start:], "</button>")]
+				wantNone(t, button, " hidden", ">Hold<", ">Resume<")
+				if tc.name == "held" {
+					wantAll(t, button, "is-held", `aria-pressed="true"`)
+				}
+				if tc.name == "empty" {
+					wantAll(t, button, "is-empty", `data-hold-action="empty"`)
+				}
+			}
+		})
+	}
+}

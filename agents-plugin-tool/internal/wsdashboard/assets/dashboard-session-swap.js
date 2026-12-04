@@ -2,6 +2,7 @@
   // showRegions applies, once each and in arrival order, the region updates
   // a hidden tab held back.
   function showRegions() {
+    if (typeof assetsSkewed !== "undefined" && assetsSkewed) return;
     if (pageHidden()) { holdPendingRegions(); return; }
     var p = hiddenRegions;
     hiddenRegions = {};

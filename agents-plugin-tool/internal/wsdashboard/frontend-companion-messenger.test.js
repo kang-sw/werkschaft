@@ -411,9 +411,6 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
       if (url.includes("/vrm1/pack.json")) {
         return { ok: true, json: async () => ({ schema: "ws-companion-vrm/v1", id: "vrm1", model: "a.vrm" }) };
       }
-      if (url === "/api/companion/phone/thread" || url === "/api/companion/phone/mark-read") {
-        return { ok: true, json: async () => ({ seq: 1, state: "laptop_ambient", posture: "laptop", messages: [], unreadClient: 0, unreadAgent: 0, tier1Summary: [] }) };
-      }
       return { ok: true, json: async () => ({}) };
     }
   });
@@ -511,7 +508,7 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
   stage.dispose();
 });
 
-test("Step 4 Phase 1: messenger popup anchoring, Variant D rail widths, viewport clamping, pin/Escape, and send flow", async () => {
+test("Step 4 Phase 1: messenger popup anchoring, Variant D rail widths, viewport clamping, pin/Escape, and snapshot status", async () => {
   const { M } = loadCompanionWithMessenger();
 
   // 1. Standard left-rail dock at 1680x960 (340px wide rail).
@@ -573,67 +570,12 @@ test("Step 4 Phase 1: messenger popup anchoring, Variant D rail widths, viewport
   };
   doc.body = makeFakeElement("body", doc);
 
-  const sentBodies = [];
-  let resetCalls = 0;
   let settingsOpens = 0;
   M.mount({
     document: doc,
     getAnchorRect: () => ({ left: 12, top: 720, right: 352, bottom: 960, width: 340, height: 240 }),
     openSettings: () => { settingsOpens++; },
-    fetch: async (url, init) => {
-      if (url === "/api/companion/phone/thread") {
-        return {
-          ok: true,
-          json: async () => ({
-            seq: 1,
-            state: "laptop_ambient",
-            posture: "laptop",
-            messages: [
-              { id: "m1", sender: "companion", text: "Ready on laptop!", tone: "laugh", createdAt: Date.now() }
-            ],
-            unreadClient: 0,
-            unreadAgent: 0,
-            tier1Summary: ["Checked build status on develop"],
-            rotationMeta: { turns: 3, maxTurns: 20, summaryCap: 10 }
-          })
-        };
-      }
-      if (url === "/api/companion/phone/send") {
-        const body = JSON.parse(init.body);
-        sentBodies.push(body);
-        return {
-          ok: true,
-          json: async () => ({
-            message: { id: "m2", sender: "user", text: body.text, createdAt: Date.now() },
-            snapshot: {
-              seq: 2,
-              state: "laptop_ambient",
-              posture: "laptop",
-              messages: [
-                { id: "m1", sender: "companion", text: "Ready on laptop!", tone: "laugh", createdAt: Date.now() },
-                { id: "m2", sender: "user", text: body.text, createdAt: Date.now() }
-              ],
-              unreadClient: 0,
-              unreadAgent: 1,
-              tier1Summary: ["Checked build status on develop"],
-              rotationMeta: { turns: 3, maxTurns: 20, summaryCap: 10 }
-            }
-          })
-        };
-      }
-      if (url === "/api/companion/phone/reset-summary") {
-        resetCalls++;
-        return {
-          ok: true,
-          json: async () => ({
-            seq: 3, state: "laptop_ambient", posture: "laptop",
-            messages: [], unreadClient: 0, unreadAgent: 0, tier1Summary: [],
-            rotationMeta: { turns: 0, maxTurns: 20, summaryCap: 10 }
-          })
-        };
-      }
-      return { ok: true, json: async () => ({}) };
-    }
+    fetch: async () => ({ ok: false, status: 404, json: async () => ({}) })
   });
 
   M.open();
@@ -641,26 +583,6 @@ test("Step 4 Phase 1: messenger popup anchoring, Variant D rail widths, viewport
   assert.equal(M.isOpen(), true);
   const popup = doc.body.children.find(el => el.id === "companion-messenger");
   assert.ok(popup && !popup.classList.contains("is-closed"));
-
-  // Send message with Enter.
-  const input = popup.all().find(el => el.className === "ws-cm-input");
-  input.value = "Check tests please";
-  input.dispatchEvent({ type: "input" });
-  input.dispatchEvent({ type: "keydown", key: "Enter", shiftKey: false, isComposing: false, preventDefault() {} });
-  await new Promise(r => setImmediate(r));
-  assert.deepEqual(sentBodies, [{ text: "Check tests please" }]);
-  assert.equal(input.value, "");
-
-  // Toggle Tier-1 summary drawer and click reset.
-  const tier1Btn = popup.all().find(el => el.dataset?.action === "toggle-tier1");
-  const tier1Strip = popup.all().find(el => el.className === "ws-cm-tier1-strip");
-  const tier1Reset = popup.all().find(el => el.className === "ws-cm-tier1-reset");
-  assert.equal(tier1Strip.hidden, true);
-  tier1Btn.dispatchEvent({ type: "click" });
-  assert.equal(tier1Strip.hidden, false);
-  tier1Reset.dispatchEvent({ type: "click" });
-  await new Promise(r => setImmediate(r));
-  assert.equal(resetCalls, 1);
 
   // Pin prevents Escape dismissal; unpinning allows Escape dismissal.
   const pinBtn = popup.all().find(el => el.dataset?.action === "toggle-pin");
@@ -702,7 +624,7 @@ test("Step 4 Phase 1: messenger popup anchoring, Variant D rail widths, viewport
   });
   assert.equal(dot.dataset.state, "laptop", "clearing unavailable with no unread messages must restore laptop dot state");
 
-  // Phase 2: pendingApproval renders pause status echo + approval status dot,
+  // Phase 2: pendingApproval updates the approval status dot,
   // and clears cleanly when omitted from a subsequent snapshot (Go omitempty).
   M.applySnapshot({
     seq: 7, state: "laptop_work", posture: "laptop", unavailable: false,
@@ -717,16 +639,7 @@ test("Step 4 Phase 1: messenger popup anchoring, Variant D rail widths, viewport
   });
   assert.equal(dot.dataset.state, "approval", "pendingApproval must set dot data-state=approval");
   assert.ok(subtitle.textContent.toLowerCase().includes("approval"), `expected approval subtitle, got ${subtitle.textContent}`);
-  const pauseEcho = popup.all().find(el => el.className === "ws-cm-pause-echo");
-  assert.ok(pauseEcho, "pendingApproval must render .ws-cm-pause-echo status card in thread");
-  assert.equal(pauseEcho.getAttribute("role"), "status");
-  assert.equal(pauseEcho.getAttribute("data-request-id"), "req-42");
-  const pauseTool = pauseEcho.all().find(el => el.className === "ws-cm-pause-tool");
-  const pauseSummary = pauseEcho.all().find(el => el.className === "ws-cm-pause-summary");
-  assert.equal(pauseTool?.textContent, "config.tune");
-  assert.equal(pauseSummary?.textContent, "config.tune (key=workflow.lang, scope=global)");
-
-  // Subsequent snapshot omitting pendingApproval (Go omitempty) must remove the echo and restore laptop_work dot state.
+  // Omitting pendingApproval (Go omitempty) restores the laptop_work dot state.
   M.applySnapshot({
     seq: 8, state: "laptop_work", posture: "laptop", unavailable: false,
     messages: [{ id: "m1", sender: "companion", text: "On it!", createdAt: Date.now() }],
@@ -738,18 +651,7 @@ test("Step 4 Phase 1: messenger popup anchoring, Variant D rail widths, viewport
   M.dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Composer (WsInput) + bubble Markdown rendering
-// ---------------------------------------------------------------------------
-
-function textOf(node) {
-  if (!node) return "";
-  if (node.nodeType === 3) return node.textContent;
-  const own = node.children && node.children.length ? "" : (node.textContent || "");
-  return own + (node.children || []).map(textOf).join("");
-}
-
-function makeMessengerHarness({ globals = {}, window: winExtra = {}, fetchImpl, realWsInput = false, handlesBrain = false } = {}) {
+function makeMessengerHarness({ globals = {}, window: winExtra = {}, fetchImpl, handlesBrain = false } = {}) {
   const counts = {};
   const docListeners = {};
   const doc = {
@@ -757,7 +659,7 @@ function makeMessengerHarness({ globals = {}, window: winExtra = {}, fetchImpl, 
     createElement: tag => {
       counts[tag] = (counts[tag] || 0) + 1;
       const el = makeFakeElement(tag, doc);
-      // Bubbles must never reach innerHTML.
+      // The popup builds its DOM without innerHTML.
       Object.defineProperty(el, "innerHTML", { set() { throw new Error("innerHTML is forbidden in messenger rendering"); }, get() { return ""; } });
       return el;
     },
@@ -772,9 +674,6 @@ function makeMessengerHarness({ globals = {}, window: winExtra = {}, fetchImpl, 
     ...globals,
     window: winExtra
   });
-  if (realWsInput) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "ws-input.js"), "utf8"), context, { filename: "ws-input.js" });
-  }
   const fetchLog = [];
   const baseFetch = fetchImpl || (async () => ({ ok: true, json: async () => ({}) }));
   M.mount({
@@ -782,8 +681,7 @@ function makeMessengerHarness({ globals = {}, window: winExtra = {}, fetchImpl, 
     getAnchorRect: () => ({ left: 12, top: 720, right: 352, bottom: 960, width: 340, height: 240 }),
     fetch: async (url, init) => {
       fetchLog.push({ url, init });
-      // A daemon without the Brain route answers 404: the legacy /phone/*
-      // routes run only then. Tests that script the Brain route say so.
+      // A daemon without the Brain route answers 404: the unavailable panel is shown. Tests that script the Brain route say so.
       if (url === "/api/companion/brain" && !handlesBrain) return { ok: false, status: 404, json: async () => ({}) };
       return baseFetch(url, init);
     }
@@ -795,242 +693,6 @@ function makeMessengerHarness({ globals = {}, window: winExtra = {}, fetchImpl, 
 function snapshotWith(messages, extra = {}) {
   return { seq: 1, state: "laptop_ambient", posture: "laptop", messages, unreadClient: 0, unreadAgent: 0, tier1Summary: [], ...extra };
 }
-
-test("Messenger bubbles render Markdown + badges XSS-safely (DOM only, never innerHTML)", () => {
-  const { M, popup } = makeMessengerHarness({ window: {} });
-  const hostile = [
-    "<img src=x onerror=alert(1)> and <script>alert(2)</script>",
-    "**bold** *it* ~~gone~~ `inline <b>code</b>`",
-    "[evil](javascript:alert(3)) [good](https://example.com/a?b=1) https://example.org/x.",
-    "ping @alice and mail@example.com then <mailbox id=\"id:abcdef123456\" dir=\"/tmp/proj\" label=\"Lead\"/>",
-    "# Title\n\n- one\n- [x] two\n\n> quoted\n\n```js\n<b>raw</b>\n```"
-  ];
-  M.applySnapshot(snapshotWith(hostile.map((text, i) => ({ id: "h" + i, sender: i % 2 ? "companion" : "user", text, createdAt: 1 }))));
-  const all = popup.all();
-  const tags = all.map(el => el.tagName);
-  assert.ok(!tags.includes("IMG"), "<img> text must stay inert");
-  assert.ok(!tags.includes("SCRIPT"), "<script> text must stay inert");
-  assert.ok(!tags.includes("B"), "<b> inside code/fence must stay literal");
-  const bubbles = all.filter(el => el.className === "ws-cm-bubble ws-cm-md");
-  assert.equal(bubbles.length, 5);
-  assert.ok(textOf(bubbles[0]).includes("<img src=x onerror=alert(1)>"), "raw <img> text preserved literally");
-  assert.ok(textOf(bubbles[0]).includes("<script>alert(2)</script>"), "raw <script> text preserved literally");
-
-  const b1 = bubbles[1];
-  assert.equal(b1.all().find(el => el.tagName === "STRONG")?.children.map(textOf).join(""), "bold");
-  assert.ok(b1.all().some(el => el.tagName === "EM"));
-  assert.ok(b1.all().some(el => el.tagName === "DEL"));
-  assert.equal(b1.all().find(el => el.className === "ws-cm-md-code")?.textContent, "inline <b>code</b>");
-
-  M.applySnapshot(snapshotWith([
-    { id: "range", sender: "companion", text: "10~20분 and 100%~119%", createdAt: 1 },
-    { id: "strike", sender: "companion", text: "~~old~~", createdAt: 2 },
-  ], { seq: 2 }));
-  const rangeBubbles = popup.all().filter(el => el.className === "ws-cm-bubble ws-cm-md");
-  assert.equal(rangeBubbles.length, 2);
-  assert.equal(rangeBubbles[0].all().filter(el => el.tagName === "DEL").length, 0);
-  assert.equal(textOf(rangeBubbles[0]), "10~20분 and 100%~119%");
-  assert.equal(rangeBubbles[1].all().filter(el => el.tagName === "DEL").length, 1);
-
-  const links = bubbles[2].all().filter(el => el.tagName === "A");
-  assert.deepEqual(links.map(a => a.getAttribute("href")), ["https://example.com/a?b=1", "https://example.org/x"]);
-  assert.ok(links.every(a => a.getAttribute("rel") === "noopener noreferrer" && a.getAttribute("target") === "_blank"));
-  assert.ok(textOf(bubbles[2]).includes("evil"), "javascript: link keeps only its label text");
-  assert.ok(!bubbles[2].all().some(el => String(el.getAttribute?.("href") || "").startsWith("javascript")));
-
-  const badges = bubbles[3].all().filter(el => (el.className || "").startsWith("ws-cm-badge"));
-  const mention = badges.find(el => el.className.includes("mention"));
-  const mailbox = badges.find(el => el.className.includes("mailbox"));
-  assert.equal(mention?.textContent, "@alice", "@mention renders a badge");
-  assert.equal(badges.filter(el => el.className.includes("mention")).length, 1, "email address is not a mention");
-  assert.equal(mailbox?.textContent, "Lead", "<mailbox/> tag renders a labelled badge");
-  assert.ok(mailbox.title.includes("id:abcdef123456"));
-
-  const b4 = bubbles[4];
-  assert.ok(b4.all().some(el => el.className?.startsWith("ws-cm-md-h")));
-  assert.equal(b4.all().filter(el => el.tagName === "LI").length, 2);
-  assert.ok(b4.all().some(el => el.tagName === "BLOCKQUOTE"));
-  assert.equal(b4.all().find(el => el.tagName === "PRE")?.children[0].textContent, "<b>raw</b>");
-  M.dispose();
-});
-
-test("Messenger bubble badges use WsCapsules mailbox label/tooltip when available", () => {
-  const { M, popup } = makeMessengerHarness({
-    window: {
-      WsCapsules: {
-        parseMailboxTag: (s, at) => /^<mailbox /.test(s.slice(at)) ? { end: s.indexOf("/>", at) + 2, tag: { id: "id:zz", label: "L" } } : null,
-        formatMailboxLabel: tag => "fmt:" + tag.label,
-        formatMailboxTooltip: tag => "tip:" + tag.id
-      }
-    }
-  });
-  M.applySnapshot(snapshotWith([{ id: "a", sender: "companion", text: "see <mailbox id=\"id:zz\" label=\"L\"/> ok", createdAt: 1 }]));
-  const badge = popup.all().find(el => (el.className || "").includes("ws-cm-badge mailbox"));
-  assert.equal(badge.textContent, "fmt:L");
-  assert.equal(badge.title, "tip:id:zz");
-  M.dispose();
-});
-
-test("Messenger thread patches by key: state-only snapshots re-use bubble nodes and never re-parse Markdown", () => {
-  const { M, popup, counts } = makeMessengerHarness();
-  const msgs = Array.from({ length: 50 }, (_, i) => ({ id: "m" + i, sender: i % 3 ? "companion" : "user", text: "msg **" + i + "**", createdAt: 1000 + i }));
-  M.applySnapshot(snapshotWith(msgs));
-  const thread = popup.all().find(el => el.className === "ws-cm-thread");
-  const rowsBefore = [...thread.children];
-  assert.equal(rowsBefore.length, 50);
-  const strongBefore = counts.strong || 0;
-  const timeBefore = counts.time || 0;
-  assert.ok(strongBefore >= 50, "each message parsed its Markdown once (plus the header name)");
-
-  // Typing/state-only snapshot: same messages, different state.
-  M.applySnapshot(snapshotWith(msgs, { seq: 2, state: "phone_active" }));
-  assert.deepEqual(thread.children, rowsBefore, "unchanged rows must be the very same nodes");
-  assert.equal((counts.strong || 0) - strongBefore, 0, "no Markdown is re-parsed");
-  assert.equal((counts.time || 0) - timeBefore, 0, "no row is re-created");
-
-  // One appended message builds exactly one new row; one edited message rebuilds only itself.
-  const grown = [...msgs, { id: "m50", sender: "user", text: "new", createdAt: 2000 }];
-  M.applySnapshot(snapshotWith(grown, { seq: 3 }));
-  assert.equal(thread.children.length, 51);
-  assert.deepEqual(thread.children.slice(0, 50), rowsBefore);
-  const edited = grown.map(m => (m.id === "m10" ? { ...m, text: "edited" } : m));
-  M.applySnapshot(snapshotWith(edited, { seq: 4 }));
-  assert.notEqual(thread.children[10], rowsBefore[10]);
-  assert.equal(thread.children.filter((row, i) => i !== 10 && row === (i < 50 ? rowsBefore[i] : row)).length, 50);
-  M.dispose();
-});
-
-test("Messenger send applies server {message, thread}, falls back to snapshot, Enter sends and Shift+Enter does not (plain textarea fallback)", async () => {
-  const thread = snapshotWith([{ id: "s1", sender: "user", text: "hello **there**", createdAt: 5 }], { seq: 9 });
-  let reply = { message: { id: "s1" }, thread };
-  const { M, popup, fetchLog } = makeMessengerHarness({
-    fetchImpl: async url => (url === "/api/companion/phone/send" ? { ok: true, json: async () => reply } : { ok: true, json: async () => ({}) })
-  });
-  const input = popup.all().find(el => el.className === "ws-cm-input");
-  const sendBtn = popup.all().find(el => el.className === "ws-cm-send-btn");
-  const sends = () => fetchLog.filter(f => f.url === "/api/companion/phone/send");
-  assert.equal(sendBtn.disabled, true);
-
-  input.value = "hello **there**";
-  input.dispatchEvent({ type: "input" });
-  assert.equal(sendBtn.disabled, false);
-  let prevented = false;
-  input.dispatchEvent({ type: "keydown", key: "Enter", shiftKey: true, isComposing: false, preventDefault() { prevented = true; } });
-  await new Promise(r => setImmediate(r));
-  assert.equal(sends().length, 0, "Shift+Enter must not send");
-  assert.equal(prevented, false);
-  input.dispatchEvent({ type: "keydown", key: "Enter", shiftKey: false, isComposing: true, preventDefault() {} });
-  await new Promise(r => setImmediate(r));
-  assert.equal(sends().length, 0, "IME composition Enter must not send");
-  input.dispatchEvent({ type: "keydown", key: "Enter", shiftKey: false, isComposing: false, preventDefault() {} });
-  await new Promise(r => setImmediate(r));
-  assert.equal(sends().length, 1);
-  assert.equal(input.value, "", "composer clears after send");
-  assert.equal(input.focused, true, "composer re-focused after send");
-  assert.equal(M.getState().snapshot.seq, 9, "data.thread must be applied");
-  assert.ok(popup.all().some(el => el.tagName === "STRONG" && textOf(el) === "there"), "thread rendered with Markdown");
-
-  // Legacy shape: {message, snapshot}.
-  reply = { message: { id: "s2" }, snapshot: snapshotWith([], { seq: 12 }) };
-  input.value = "again";
-  input.dispatchEvent({ type: "input" });
-  input.dispatchEvent({ type: "keydown", key: "Enter", shiftKey: false, isComposing: false, preventDefault() {} });
-  await new Promise(r => setImmediate(r));
-  assert.equal(M.getState().snapshot.seq, 12, "data.snapshot fallback must still apply");
-  M.dispose();
-});
-
-test("Messenger composer attaches WsInput (markdown/capsules/list continuation/auto-grow) and follows its keymap + submit contract", async () => {
-  const attached = [];
-  let destroyed = 0;
-  const WsInput = {
-    attach(target, o) {
-      const api = { field: target, setValues: [], setValue(v) { target.value = v; api.setValues.push(v); }, destroy() { destroyed++; } };
-      attached.push({ target, o, api });
-      return api;
-    }
-  };
-  const { M, popup, fetchLog } = makeMessengerHarness({
-    window: { WsInput },
-    fetchImpl: async () => ({ ok: true, json: async () => ({ thread: snapshotWith([], { seq: 2 }) }) })
-  });
-  assert.equal(attached.length, 1);
-  const { target, o, api } = attached[0];
-  assert.equal(target.className, "ws-cm-input", "WsInput attaches to the composer textarea");
-  assert.equal(target.tagName, "TEXTAREA");
-  assert.deepEqual(
-    { markdown: o.features.markdown, capsules: o.features.capsules, listContinuation: o.features.listContinuation, autoGrow: o.features.autoGrow },
-    { markdown: true, capsules: true, listContinuation: true, autoGrow: true }
-  );
-  assert.equal(o.features.mentions || o.features.topics || o.features.slash, false, "no file/topic/slash popups without providers");
-  assert.equal(target.listeners.keydown, undefined, "WsInput owns keydown; messenger adds no competing handler");
-
-  const sendBtn = popup.all().find(el => el.className === "ws-cm-send-btn");
-  assert.equal(o.keymap(), "enter-send");
-  assert.equal(sendBtn.title, "Send message");
-
-  // A multiline draft keeps Enter-send (Shift+Enter is the newline key).
-  target.value = "line one\nline two";
-  o.onChange("line one\nline two", api);
-  assert.equal(o.keymap(), "enter-send");
-  assert.equal(sendBtn.title, "Send message");
-  assert.equal(sendBtn.disabled, false);
-
-  o.onSubmit(api, {});
-  await new Promise(r => setImmediate(r));
-  assert.equal(fetchLog.filter(f => f.url === "/api/companion/phone/send").length, 1);
-  assert.deepEqual(JSON.parse(fetchLog.find(f => f.url === "/api/companion/phone/send").init.body), { text: "line one\nline two" });
-  assert.deepEqual(api.setValues, [""], "composer cleared through WsInput.setValue");
-  assert.equal(o.keymap(), "enter-send");
-
-  M.dispose();
-  assert.equal(destroyed, 1, "dispose destroys the WsInput instance");
-});
-
-test("Messenger composer with the real WsInput: Enter/Shift+Enter/IME, list continuation, and WsMdEditor wired to the capsule editor", async () => {
-  const mdAttach = [];
-  const editorEl = makeFakeElement("div", null);
-  const WsCapsules = { attach() { return { editor: editorEl }; } };
-  const WsMdEditor = {
-    attach(el, o) { mdAttach.push({ el, o }); return { schedule() {}, reconcile() {}, clear() {}, detach() {} }; }
-  };
-  const { M: M2, popup: popup2, fetchLog: sent } = makeMessengerHarness({
-    realWsInput: true,
-    window: { WsCapsules, WsMdEditor },
-    fetchImpl: async () => ({ ok: true, json: async () => ({ thread: snapshotWith([], { seq: 4 }) }) })
-  });
-  const input = popup2.all().find(el => el.className === "ws-cm-input");
-  assert.ok(input.wsInput, "real WsInput instance is attached to the composer textarea");
-  assert.equal(mdAttach.length, 1, "WsMdEditor is attached once");
-  assert.equal(mdAttach[0].el, editorEl, "WsMdEditor binds to the capsule editor");
-  assert.equal(mdAttach[0].o.isComposing(), false);
-  assert.equal(mdAttach[0].o.getMentions().length, 0);
-
-  const key = (k, extra = {}) => {
-    let prevented = false;
-    input.dispatchEvent({ type: "keydown", key: k, code: k, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false, keyCode: 13, preventDefault() { prevented = true; this.defaultPrevented = true; }, ...extra });
-    return prevented;
-  };
-  const setValue = v => { input.value = v; input.selectionStart = input.selectionEnd = v.length; input.dispatchEvent({ type: "input" }); };
-
-  setValue("hi there");
-  assert.equal(key("Enter", { shiftKey: true }), false, "Shift+Enter leaves the newline to the editor");
-  await new Promise(r => setImmediate(r));
-  assert.equal(sent.filter(f => f.url === "/api/companion/phone/send").length, 0, "Shift+Enter does not send");
-  assert.equal(key("Enter", { isComposing: true, keyCode: 229 }), false);
-  await new Promise(r => setImmediate(r));
-  assert.equal(sent.filter(f => f.url === "/api/companion/phone/send").length, 0, "IME composition Enter does not send");
-  assert.equal(key("Enter"), true, "plain Enter submits");
-  await new Promise(r => setImmediate(r));
-  assert.equal(sent.filter(f => f.url === "/api/companion/phone/send").length, 1);
-  assert.equal(input.value, "");
-
-  // listContinuation on Shift+Enter inside a markdown list.
-  setValue("- item");
-  assert.equal(key("Enter", { shiftKey: true }), true, "list continuation takes over Shift+Enter");
-  assert.equal(input.value, "- item\n- ");
-  M2.dispose();
-});
 
 test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape use the body, stale-hover press routes, overlays/scrim/controls/touch never hold body-hit, drag >6px ignored, null bounds toggles, body-hit, focus pill and wheel forwarding without layout reads", async () => {
   let now = 0, raf = null, rafId = 0, fdim = false;
@@ -1721,7 +1383,7 @@ test("Phase 2: Messenger mounts compact Brain iframe, pauses on close, syncs the
   M.dispose();
 });
 
-test("Messenger preserves Brain-mode header subtitle and keeps legacy typing indicator hidden on companion-phone SSE updates", async () => {
+test("Messenger preserves Brain-mode header subtitle with no legacy host elements on companion-phone SSE updates", async () => {
   let brainReady = true;
   const { M, popup } = makeMessengerHarness({
     handlesBrain: true,
@@ -1755,13 +1417,13 @@ test("Messenger preserves Brain-mode header subtitle and keeps legacy typing ind
   await new Promise(r => setImmediate(r));
   assert.equal(popup.dataset.mode, "brain");
   assert.equal(subtitleEl.textContent, "codex · gpt-5.4");
-  assert.equal(typingEl.hidden, true);
-  assert.equal(threadEl.hidden, true);
-  assert.equal(composerEl.hidden, true);
+  assert.equal(typingEl, undefined);
+  assert.equal(threadEl, undefined);
+  assert.equal(composerEl, undefined);
 
   // Incoming companion-phone SSE updates with phone_active, unavailable,
   // pendingApproval, or laptop_work must NEVER clobber Brain's header subtitle
-  // or unhide typingEl.
+  // or create retired host elements.
   for (const snap of [
     snapshotWith([], { seq: 2, state: "phone_active", posture: "phone", unreadAgent: 1 }),
     snapshotWith([], { seq: 3, state: "laptop_ambient", posture: "laptop", unavailable: true, unreadAgent: 1 }),
@@ -1774,18 +1436,18 @@ test("Messenger preserves Brain-mode header subtitle and keeps legacy typing ind
     M.applySnapshot(snap);
     assert.equal(popup.dataset.mode, "brain");
     assert.equal(subtitleEl.textContent, "codex · gpt-5.4", "Brain header subtitle must not be clobbered by companion-phone SSE");
-    assert.equal(typingEl.hidden, true, "legacy typing indicator must stay hidden in Brain mode");
-    assert.equal(threadEl.hidden, true);
-    assert.equal(composerEl.hidden, true);
+    assert.equal(typingEl, undefined);
+    assert.equal(threadEl, undefined);
+    assert.equal(composerEl, undefined);
   }
 
-  // Falling back from Brain to legacy mode restores legacy subtitle and typing state.
+  // An unavailable Brain restores the snapshot subtitle without creating host input.
   brainReady = false;
   M.open();
   await new Promise(r => setImmediate(r));
   assert.equal(popup.dataset.mode, "legacy");
   assert.notEqual(subtitleEl.textContent, "codex · gpt-5.4");
-  assert.equal(typingEl.hidden, false);
+  assert.equal(typingEl, undefined);
 
   M.dispose();
 });
@@ -1801,7 +1463,7 @@ for (const [name, brainRes] of [
   ["403", async () => ({ ok: false, status: 403, json: async () => ({}) })],
   ["network error", async () => { throw new TypeError("Failed to fetch"); }]
 ]) {
-  test(`Messenger never calls the loopback-only /phone/* routes and hides the legacy composer on a Brain ${name}`, async () => {
+  test(`Messenger never calls the loopback-only /phone/* routes and omits the host composer on a Brain ${name}`, async () => {
     const { M, popup, fetchLog } = makeMessengerHarness({
       handlesBrain: true,
       fetchImpl: async url => (url === "/api/companion/brain" ? brainRes() : { ok: true, json: async () => unreadSnap(9) })
@@ -1814,43 +1476,17 @@ for (const [name, brainRes] of [
     await settle();
     assert.equal(popup.dataset.mode, "legacy");
     assert.equal(fallback.hidden, false, "the retry panel shows");
-    assert.equal(thread.hidden, true, "the legacy thread stays hidden");
-    assert.equal(composer.hidden, true, "the legacy composer stays hidden");
+    assert.equal(thread, undefined);
+    assert.equal(composer, undefined);
     // A snapshot with unread messages (SSE) must not mark them read either.
     M.applySnapshot(unreadSnap(2));
     await settle();
     assert.deepEqual(phoneCalls(fetchLog), [], "no /api/companion/phone/* call");
-    assert.equal(thread.hidden, true);
-    assert.equal(composer.hidden, true);
+    assert.equal(thread, undefined);
+    assert.equal(composer, undefined);
     M.dispose();
   });
 }
-
-test("Messenger keeps the legacy thread and mark-read only for a daemon without the Brain route (404)", async () => {
-  const { M, popup, fetchLog } = makeMessengerHarness({
-    handlesBrain: true,
-    fetchImpl: async url => {
-      if (url === "/api/companion/brain") return { ok: false, status: 404, json: async () => ({}) };
-      if (url === "/api/companion/phone/thread") return { ok: true, json: async () => unreadSnap(1) };
-      return { ok: true, json: async () => unreadSnap(2, { unreadClient: 0 }) };
-    }
-  });
-  const thread = popup.all().find(el => el.className === "ws-cm-thread");
-  const composer = popup.all().find(el => el.className === "ws-cm-composer");
-  const fallback = popup.all().find(el => el.className === "ws-cm-brain-fallback");
-
-  M.open();
-  await settle();
-  assert.equal(popup.dataset.mode, "legacy");
-  assert.equal(fallback.hidden, true, "no error panel for a legacy daemon");
-  assert.equal(thread.hidden, false);
-  assert.equal(composer.hidden, false);
-  assert.deepEqual(phoneCalls(fetchLog), ["/api/companion/phone/thread", "/api/companion/phone/mark-read"]);
-  M.applySnapshot(unreadSnap(3));
-  await settle();
-  assert.equal(phoneCalls(fetchLog).filter(u => u.endsWith("/mark-read")).length, 2, "a later unread snapshot is marked read");
-  M.dispose();
-});
 
 test("Messenger does not mark read from applySnapshot while the Brain is active", async () => {
   const { M, popup, fetchLog } = makeMessengerHarness({
@@ -1891,168 +1527,6 @@ test("floating messenger popup uses canonical matte dark elevation", () => {
   assert.doesNotMatch(css, /90px 12px|primary\) 75%/);
   assert.match(css, /--ws-cm-elev: var\(--wb-shadow-hi\)/);
   assert.match(css, /:root\[data-theme="dark"\] \.ws-cm-popup::after \{ display: none; \}/);
-});
-
-test("Messenger bubbles parse inline $...$ and display $$...$$ math with Pandoc currency boundaries and DOM-only XSS safety", () => {
-  const { M, popup } = makeMessengerHarness({ window: {} });
-  const samples = [
-    "Energy $E = mc^2$ and product $a_1 * b_2$ plus `$x$` and \\$y$",
-    "Prices: $5, $100, $5 and $10, ($5) and ($10), cost $50.",
-    "Before\n$$F = ma$$\n$$\n\\int_0^1 x^2 \\, dx\n$$\n```\n$$not math$$\n```",
-    "XSS $<img src=x onerror=alert(1)>$"
-  ];
-  M.applySnapshot(snapshotWith(samples.map((text, i) => ({ id: "math-" + i, sender: "companion", text, createdAt: 10 + i }))));
-  const bubbles = popup.all().filter(el => el.className === "ws-cm-bubble ws-cm-md");
-  assert.equal(bubbles.length, 4);
-
-  // 1. Inline math parses before emphasis and preserves code spans and escaped \$.
-  const inlineSpans = bubbles[0].all().filter(el => el.className === "ws-math ws-math-inline");
-  assert.deepEqual(inlineSpans.map(el => el.textContent), ["E = mc^2", "a_1 * b_2"]);
-  assert.ok(inlineSpans.every(el => el.tagName === "SPAN" && el.getAttribute("data-ws-math") === "inline"));
-  assert.equal(bubbles[0].all().filter(el => el.tagName === "EM").length, 0, "* and _ inside $...$ must not become emphasis");
-  assert.equal(bubbles[0].all().find(el => el.className === "ws-cm-md-code")?.textContent, "$x$");
-  assert.ok(textOf(bubbles[0]).includes("$y$"), "escaped \\$ must stay literal text");
-
-  // 2. Pandoc currency non-false-positives stay literal text with zero math nodes.
-  assert.equal(bubbles[1].all().filter(el => (el.className || "").includes("ws-math")).length, 0);
-  assert.equal(textOf(bubbles[1]), "Prices: $5, $100, $5 and $10, ($5) and ($10), cost $50.");
-
-  // 3. Single-line and multi-line $$...$$ blocks interrupt paragraphs while fenced code stays literal.
-  const blockDivs = bubbles[2].all().filter(el => el.className === "ws-math ws-math-block");
-  assert.deepEqual(blockDivs.map(el => el.textContent), ["F = ma", "\\int_0^1 x^2 \\, dx"]);
-  assert.ok(blockDivs.every(el => el.tagName === "DIV" && el.getAttribute("data-ws-math") === "block"));
-  assert.equal(bubbles[2].all().find(el => el.tagName === "P")?.children.map(textOf).join(""), "Before");
-  assert.equal(bubbles[2].all().find(el => el.tagName === "PRE")?.children[0].textContent, "$$not math$$");
-
-  // 4. HTML inside math stays inert textContent (never innerHTML).
-  const xssMath = bubbles[3].all().filter(el => el.className === "ws-math ws-math-inline");
-  assert.equal(xssMath.length, 1);
-  assert.equal(xssMath[0].textContent, "<img src=x onerror=alert(1)>");
-  assert.equal(bubbles[3].all().filter(el => el.tagName === "IMG").length, 0);
-  M.dispose();
-});
-
-test("Messenger lazily loads KaTeX once only when unrendered .ws-math exists, retries on error, and reuses loaded WsMath", () => {
-  let wbMathCalls = 0;
-  const renderedRoots = [];
-  const { M, doc, win } = makeMessengerHarness({
-    window: {
-      wbKatexFile: "/s/wb-katex-test123.js",
-      wbMath() { wbMathCalls++; }
-    }
-  });
-  doc.head = makeFakeElement("head", doc);
-
-  // 1. Math-free message: zero script fetch and zero wbMath calls.
-  M.applySnapshot(snapshotWith([{ id: "plain", sender: "companion", text: "Just $5 and plain text.", createdAt: 1 }], { seq: 1 }));
-  assert.equal(doc.head.children.length, 0, "math-free message must not fetch KaTeX");
-  assert.equal(wbMathCalls, 0);
-
-  // 2. First math message appends one <script>; second while loading appends no duplicate.
-  M.applySnapshot(snapshotWith([
-    { id: "plain", sender: "companion", text: "Just $5 and plain text.", createdAt: 1 },
-    { id: "m1", sender: "companion", text: "Euler $e^{i\\pi} + 1 = 0$", createdAt: 2 }
-  ], { seq: 2 }));
-  assert.equal(doc.head.children.length, 1);
-  const s1 = doc.head.children[0];
-  assert.equal(s1.tagName, "SCRIPT");
-  assert.equal(s1.src, "/s/wb-katex-test123.js");
-
-  M.applySnapshot(snapshotWith([
-    { id: "plain", sender: "companion", text: "Just $5 and plain text.", createdAt: 1 },
-    { id: "m1", sender: "companion", text: "Euler $e^{i\\pi} + 1 = 0$", createdAt: 2 },
-    { id: "m2", sender: "companion", text: "$$a^2 + b^2 = c^2$$", createdAt: 3 }
-  ], { seq: 3 }));
-  assert.equal(doc.head.children.length, 1, "concurrent math bubble must not append a duplicate script");
-
-  // 3. Failed script load resets loading state and removes the failed tag so a later bubble retries.
-  s1.onerror();
-  assert.equal(s1.removed, true);
-  M.applySnapshot(snapshotWith([
-    { id: "m3", sender: "companion", text: "$x + y$", createdAt: 4 }
-  ], { seq: 4 }));
-  assert.equal(doc.head.children.length, 2, "retry after onerror appends a new script");
-  const s2 = doc.head.children[1];
-  s2.onload();
-  assert.equal(wbMathCalls, 1, "onload invokes wbMath()");
-
-  // 4. Once window.katex + WsMath are present, new math bubbles render directly without fetching.
-  win.katex = { renderToString: () => "<math></math>" };
-  win.WsMath = { render(root) { renderedRoots.push(root); } };
-  M.applySnapshot(snapshotWith([
-    { id: "m3", sender: "companion", text: "$x + y$", createdAt: 4 },
-    { id: "m4", sender: "companion", text: "$\\alpha + \\beta$", createdAt: 5 }
-  ], { seq: 5 }));
-  assert.equal(doc.head.children.length, 2, "already-loaded katex must not append another script");
-  assert.equal(renderedRoots.length, 1, "loaded WsMath.render runs on the new math bubble");
-  M.dispose();
-});
-
-test("Messenger theme optional nodes render with Decision (2125) single sent check and stay hidden by default CSS", () => {
-  const { M, popup } = makeMessengerHarness({ window: {} });
-  const day1 = new Date(2026, 11, 3, 14, 10).getTime();
-  const day2 = new Date(2026, 11, 4, 9, 15).getTime();
-  M.applySnapshot(snapshotWith([
-    { id: "m1", sender: "companion", text: "Hello from companion", createdAt: day1 },
-    { id: "m2", sender: "user", text: "Reply from user", createdAt: day1 + 60000 },
-    { id: "m3", sender: "user", text: "Follow-up on next day", createdAt: day2 }
-  ]));
-
-  // Header channel-hash mark and composer Send label exist.
-  const hash = popup.all().find(el => el.className === "ws-cm-channel-hash");
-  assert.equal(hash?.textContent, "#");
-  const sendLbl = popup.all().find(el => el.className === "ws-cm-send-lbl");
-  assert.equal(sendLbl?.textContent, "Send");
-
-  // Thread keeps one direct child per message; date dividers live inside the first row of each day.
-  const thread = popup.all().find(el => el.className === "ws-cm-thread");
-  assert.equal(thread.children.length, 3);
-  const dividers = popup.all().filter(el => el.className === "ws-cm-date-divider");
-  assert.equal(dividers.length, 2, "date divider renders at each day boundary");
-  assert.ok(thread.children[0].classList.contains("has-date-divider"));
-  assert.ok(!thread.children[1].classList.contains("has-date-divider"));
-  assert.ok(thread.children[2].classList.contains("has-date-divider"));
-
-  // User avatar, sender row + inline header timestamp, and in-bubble vs outside meta slots exist.
-  const userRow = thread.children[1];
-  const aiRow = thread.children[0];
-  assert.ok(userRow.all().some(el => el.className === "ws-cm-msg-av user-av" && el.textContent === "U"));
-  assert.ok(aiRow.all().some(el => el.className === "ws-cm-sender-row"));
-  assert.ok(userRow.all().some(el => el.className === "ws-cm-sender-row"));
-  assert.ok(aiRow.all().some(el => el.className === "ws-cm-inline-time" && el.textContent.length > 0));
-  assert.ok(userRow.all().some(el => el.className === "ws-cm-inline-time" && el.textContent.length > 0));
-  assert.ok(aiRow.all().some(el => el.className === "ws-cm-out-meta"));
-  assert.ok(userRow.all().some(el => el.className === "ws-cm-out-meta"));
-  assert.ok(aiRow.all().some(el => el.className === "ws-cm-inbubble-meta"));
-  assert.ok(userRow.all().some(el => el.className === "ws-cm-inbubble-meta"));
-
-  // Decision (2125): exactly ONE optional sent check on user rows, zero on AI rows, zero read labels, zero double checks.
-  const userChecks = userRow.all().filter(el => (el.getAttribute?.("class") || "").includes("ws-cm-sent-check"));
-  assert.equal(userChecks.length, 1, "user row has exactly one sent check SVG");
-  assert.equal(userChecks[0].children.length, 1, "single check path only, never double check");
-  const aiChecks = aiRow.all().filter(el => (el.getAttribute?.("class") || "").includes("ws-cm-sent-check"));
-  assert.equal(aiChecks.length, 0, "AI row has no sent check");
-  assert.equal(popup.all().some(el => (el.className || "").includes("ws-cm-read") || (el.className || "").includes("dblcheck")), false);
-
-  // Base CSS hides every new optional node by default, and theme files stay scoped with zero default rules.
-  const baseCss = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-messenger.css"), "utf8");
-  for (const sel of [".ws-cm-channel-hash", ".ws-cm-date-divider", ".ws-cm-msg-av.user-av", ".ws-cm-inline-time", ".ws-cm-inbubble-meta", ".ws-cm-sent-check", ".ws-cm-send-lbl"]) {
-    assert.ok(baseCss.includes(sel), "base CSS hides " + sel);
-  }
-  const stripComments = s => s.replace(/\/\*[\s\S]*?\*\//g, "");
-  const popupThemesCss = stripComments(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-messenger-themes.css"), "utf8"));
-  const compactThemesCss = stripComments(fs.readFileSync(path.join(__dirname, "assets", "dashboard-compact-themes.css"), "utf8"));
-  assert.doesNotMatch(popupThemesCss, /data-cm-theme="default"/, "no default rules in popup themes CSS");
-  assert.doesNotMatch(compactThemesCss, /data-cm-theme="default"/, "no default rules in compact themes CSS");
-  assert.doesNotMatch(popupThemesCss, /:root\[data-cm-theme/, "no bare :root[data-cm-theme] in popup themes CSS");
-  assert.doesNotMatch(compactThemesCss, /:root\[data-cm-theme/, "no bare :root[data-cm-theme] in compact themes CSS");
-  assert.doesNotMatch(popupThemesCss, /\.ws-cm-md\b/, "popup themes CSS never touches .ws-cm-md inner structure");
-  assert.doesNotMatch(popupThemesCss, /url\(\s*['"]?https?:/i, "no external URLs in popup themes CSS");
-  assert.doesNotMatch(compactThemesCss, /url\(\s*['"]?https?:/i, "no external URLs in compact themes CSS");
-  assert.match(popupThemesCss, /data:image\/svg\+xml/, "forest tile uses inline SVG data URI");
-  assert.match(compactThemesCss, /data:image\/svg\+xml/, "compact forest tile uses inline SVG data URI");
-
-  M.dispose();
 });
 
 test("Messenger popup normalizes data-cm-theme at mount and live syncs cmTheme to Brain iframe via postMessage", async () => {
