@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
@@ -111,11 +112,7 @@ func (b WerkBackend) listLocalModels(ctx context.Context, provider wscred.Provid
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("the endpoint answered %d", resp.StatusCode)
 	}
-	var list struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
+	var list localModelList
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxModelList+1))
 	if err != nil || len(raw) > maxModelList || json.Unmarshal(raw, &list) != nil || list.Data == nil {
 		return nil, errors.New("the endpoint model list is not readable")
@@ -126,6 +123,11 @@ func (b WerkBackend) listLocalModels(ctx context.Context, provider wscred.Provid
 		if modelPattern.MatchString(entry.ID) && !seen[entry.ID] {
 			seen[entry.ID] = true
 			models = append(models, ModelChoice{ID: entry.ID, Provider: string(provider.ID)})
+			if window := entry.window(); window > 0 {
+				value := authoritativeLocalWindow(provider.Dialect, "models", window)
+				value.resolved = time.Now()
+				b.localWindows.publish(localKey(provider, entry.ID), value)
+			}
 		}
 	}
 	slices.SortFunc(models, func(a, b ModelChoice) int { return strings.Compare(a.ID, b.ID) })
@@ -227,6 +229,9 @@ func (b WerkBackend) contextWindow(model string) int64 {
 }
 
 func (b WerkBackend) providerContextWindow(provider, model string) int64 {
+	if wsconfig.IsLocalWerkProvider(provider) {
+		return b.localContextWindow(provider, model)
+	}
 	cache := b.modelWindows
 	if provider == string(wscred.ProviderOpenAI) {
 		cache = b.openAIWindows

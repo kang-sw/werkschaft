@@ -37,6 +37,7 @@ type WerkBackend struct {
 	// read its last successful publication from memory.
 	modelWindows  *atomic.Pointer[map[string]int64]
 	openAIWindows *atomic.Pointer[map[string]int64]
+	localWindows  *localWindowCache
 	// onUsage receives per-request werk token/cost deltas for the daemon's
 	// batched wsmeta store.
 	onUsage func(wsdashboard.WerkUsageDelta)
@@ -54,6 +55,7 @@ func init() {
 func (b WerkBackend) registration() (string, BackendRegistration) {
 	b.modelWindows = new(atomic.Pointer[map[string]int64])
 	b.openAIWindows = new(atomic.Pointer[map[string]int64])
+	b.localWindows = newLocalWindowCache()
 	lead := leadBuiltinProfile(LeadProfileWerk, BackendWerk, "")
 	worker := agentWorkerBuiltinProfile(BackendWerk, nil)
 	worker.Definition.WSTools = append(slices.Clone(worker.Definition.WSTools), "fs.edit", "fs.write", "web.fetch")
