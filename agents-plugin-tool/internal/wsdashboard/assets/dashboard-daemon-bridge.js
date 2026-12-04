@@ -182,7 +182,7 @@
     for (var i = 0; i < el.attributes.length; i++) {
       var a = el.attributes[i];
       if (!a || !a.name) continue;
-      if (a.name.indexOf("data-ws-") === 0 || a.name === "data-tab" || a.name === "data-ctab" || a.name === "data-panel" || a.name === "data-entry" || a.name === "data-rid" || a.name === "data-scope-entry" || a.name === "data-dashboard-control-toggle" || a.name === "data-dashboard-control-switch") {
+      if (a.name.indexOf("data-ws-") === 0 || a.name === "data-tab" || a.name === "data-panel" || a.name === "data-entry" || a.name === "data-rid" || a.name === "data-scope-entry" || a.name === "data-dashboard-control-toggle" || a.name === "data-dashboard-control-switch") {
         if (!out) out = {};
         out[a.name] = dcRedactText(String(a.value || "").slice(0, 200));
       }

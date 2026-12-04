@@ -112,7 +112,8 @@
   // shows a side at a time (opt.convo.show).
   function cvReveal(id) {
     var moved = cvActivate(id);
-    if (opt.convo.show) opt.convo.show("convo");
+    if (opt.convo && opt.convo.show) opt.convo.show("convo");
+    cvPaintStrip();
     return moved;
   }
   function cvMoveTo(id, idx) {
@@ -137,6 +138,8 @@
     cv = next; gal = G.undock(gal, ref); u.convo = true; u.pinned = 0;
     cvSync(); cvPersist(); sync(); arrange(u); persist(); u.paint && u.paint();
     if (u.k && u.k.pinned) u.k.pinned(u);
+    if (opt.convo && opt.convo.show) opt.convo.show("convo");
+    cvPaintStrip();
     cvNotify();
     return true;
   }
@@ -194,7 +197,7 @@
         return !!held;
       });
     });
-    if (held) { var id = G.cvTabOf(cv, refOf(held)); cvActivate(id); return Promise.resolve(id); }
+    if (held) { var id = G.cvTabOf(cv, refOf(held)); cvReveal(id); return Promise.resolve(id); }
     if (!open || !kinds[kind]) return Promise.resolve(false);
     if (cvPending[kind]) return cvPending[kind].promise;
     var epoch = mountEpoch, owner = opt, done;

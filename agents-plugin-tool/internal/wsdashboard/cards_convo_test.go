@@ -214,6 +214,14 @@ function layout() {
   check("eligible drop on narrow global mirror targets global and lights mirror", [okHit.to, okHit.lit === gMirrors[0]], [{ gal: "global" }, true]);
   var noHit = page.win.cvX.over(r, gx, 10, null, false);
   check("ineligible drop on narrow global mirror ignored", [noHit.to, noHit.lit], [null, null]);
+
+  // Unified mode on data-tab="board": docking onto #conv-strip switches to "convo" and lights the new tab dot.
+  page.dbody.setAttribute("data-tab", "board"); page.W.convo.mirror(); layout();
+  shows = [];
+  var bg4 = card("bg4");
+  page.win.cvX.drop(bg4, 45, 10);
+  var bg4Tab = page.W.convo.active();
+  check("strip drop from unified board reveals convo", [shows, page.dbody.getAttribute("data-tab"), cvDot(bg4Tab).classList.contains("active"), activeMirror()], [["convo"], "convo", true, []]);
   if (bad.length) { console.error(bad.join("\n")); process.exitCode = 1; }
 })().catch(function (e) { console.error(e.stack); process.exitCode = 1; });
 function cvDot(id) { return page.cvDots.querySelector('[data-tab-id="' + id + '"]'); }
@@ -454,6 +462,52 @@ function setup(p) {
   page.win.cvTest.removePersisted(swapOwner, "swap", "c3");
   var after2 = JSON.parse(swapStore["swap.convo"]);
   check("removePersisted drops lone active tab in .convo and falls back", [after2.cards.map(function (c) { return c.id; }), after2.tabs.map(function (t) { return t.id; }), after2.activeTabId], [["c2"], ["main", "s1"], "s1"]);
+
+  // Unified mode on data-tab="board": focusKind (existing & new) switches to "convo" and lights the user dot.
+  store = { "cards.convo": convRecord([{ id: "exp", root: { card: "e1" } }], [{ id: "e1", kind: "explorer", data: {} }], "main") };
+  boot(store, empty, { convo: true, kinds: ["explorer", "web"] });
+  var uShows = [];
+  page.mountOptions.convo.show = function (t) { uShows.push(t); page.dbody.setAttribute("data-tab", t); };
+  page.dbody.setAttribute("data-cv-unified", ""); page.dbody.setAttribute("data-tab", "board");
+  page.W.convo.mirror();
+  var fk1 = await page.W.convo.focusKind("explorer", false);
+  check("focusKind existing on unified board reveals convo", [fk1, uShows, page.dbody.getAttribute("data-tab"), cvDot("exp").classList.contains("active")], ["exp", ["convo"], "convo", true]);
+  page.dbody.setAttribute("data-tab", "board"); page.W.convo.mirror(); uShows = [];
+  var fk2 = await page.W.convo.focusKind("web", true, { url: "https://example.org" });
+  check("focusKind new on unified board reveals convo", [typeof fk2, uShows, page.dbody.getAttribute("data-tab"), cvDot(fk2).classList.contains("active")], ["string", ["convo"], "convo", true]);
+
+  // cvCloseDot confirms split tabs holding 2+ closing-guarded cards sequentially (never concurrently), and aborts on cancel.
+  var inFlight = 0, maxConcurrent = 0, promptOrder = [], decisions = [];
+  function flushMicrotasks() { return new Promise(function (r) { setTimeout(r, 0); }); }
+  store = { "cards.convo": convRecord([{ id: "split-terms", root: { axis: "row", ratio: 0.5, a: { card: "t1" }, b: { card: "t2" } } }],
+    [{ id: "t1", kind: "guarded", data: {} }, { id: "t2", kind: "guarded", data: {} }], "split-terms") };
+  boot(store, empty, { convo: true, setup: function (p) {
+    p.W.register("guarded", {
+      open: function (c) { c.title({ icon: "terminal", name: c.id }); },
+      closing: function (c) {
+        inFlight++; if (inFlight > maxConcurrent) maxConcurrent = inFlight;
+        promptOrder.push(c.id);
+        return new Promise(function (resolve) { decisions.push(function (ans) { inFlight--; resolve(ans); }); });
+      }
+    });
+  }});
+  var closeBtn = page.cvDots.querySelector('[data-tab-id="split-terms"]').parentNode.querySelector(".conv-dot-close");
+  closeBtn.fire("click", { stopPropagation: function () {} });
+  await flushMicrotasks();
+  check("cancel stops before second confirm", [promptOrder, maxConcurrent, decisions.length], [["t1"], 1, 1]);
+  decisions.shift()(false);
+  await flushMicrotasks();
+  check("after cancel both guarded cards remain", [promptOrder, page.W.list("guarded").length, page.W.convo.tabs().length], [["t1"], 2, 2]);
+  promptOrder = []; maxConcurrent = 0; decisions = [];
+  closeBtn.fire("click", { stopPropagation: function () {} });
+  await flushMicrotasks();
+  check("confirm-all starts first confirm only", [promptOrder, maxConcurrent, decisions.length], [["t1"], 1, 1]);
+  decisions.shift()(true);
+  await flushMicrotasks();
+  check("confirming first closes it and opens second confirm sequentially", [promptOrder, maxConcurrent, page.W.list("guarded").map(function (c) { return c.id; }), decisions.length], [["t1", "t2"], 1, ["t2"], 1]);
+  decisions.shift()(true);
+  await flushMicrotasks();
+  check("confirming second closes remaining card and removes tab", [page.W.list("guarded").length, page.W.convo.tabs().length, page.W.convo.active()], [0, 1, "main"]);
   if (bad.length) { console.error(bad.join("\n")); process.exitCode=1; }
 })().catch(function(e){console.error(e.stack);process.exitCode=1;});
 `

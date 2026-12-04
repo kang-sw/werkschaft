@@ -174,16 +174,24 @@
     cvLine.style.left = px + "px";
     cvLine.style.display = "block";
   }
-  // cvCloseDot: a tab holding a card that asks before it closes (a running
-  // terminal: confirm, then the daemon's close) closes that card as its own
-  // close button does; the tab's other leaves stay for the next ×.
+  // cvCloseDot: a tab holding cards that ask before closing (running terminals:
+  // confirm, then the daemon's close) confirms them sequentially so single-slot
+  // wsConfirm never drops the second prompt; cancelling stops, and non-asking
+  // leaves stay for the next ×.
   function cvCloseDot(id, opener) {
     var i = cv ? G.cvTabIndex(cv, id) : -1, refs = i < 1 ? [] : G.leaves(cv.tabs[i].root);
     var ask = cards.filter(function (c) { return c.k.closing && refs.indexOf(refOf(c)) >= 0; });
     if (!ask.length) { cvClose(id); return; }
-    ask.forEach(function (c) {
-      Promise.resolve(c.k.closing(c, opener)).then(function (go) { if (go !== false && !c.disposed) c.close(); });
-    });
+    var stopped = false;
+    ask.reduce(function (chain, c) {
+      return chain.then(function () {
+        if (stopped || c.disposed) return;
+        return Promise.resolve(c.k.closing(c, opener)).then(function (go) {
+          if (go === false) { stopped = true; return; }
+          if (!c.disposed) c.close();
+        });
+      });
+    }, Promise.resolve());
   }
   // cvDescribe is the strip preview's text for a dot: its own label and icon
   // for the fixed dots, a user tab's cards (chips when it is split).
