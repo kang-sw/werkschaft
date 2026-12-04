@@ -126,7 +126,9 @@
       if (!panel || !panel.matches('details.entry-panel')) return;
       var fold = e.target.closest('.pmark, .pchev');
       if (e.type === 'keydown' && ((e.key !== 'Enter' && e.key !== ' ') || (!fold && e.target !== summary))) return;
-      if (!fold && e.target.closest('a,button,input,textarea,select,[role="button"],.pmeta-actions,.d-zoom-grp,.ppin,.d-max,.d-min,.pfmention,.pflink')) {
+      // Native controls suppress summary activation; preserve navigation defaults.
+      if (!fold && e.target.closest('a,button,input,textarea,select')) return;
+      if (!fold && e.target.closest('[role="button"],.pmeta-actions,.d-zoom-grp,.ppin,.d-max,.d-min,.pfmention,.pflink,.pfmenu')) {
         if (e.type === 'click') e.preventDefault();
         return;
       }
@@ -135,10 +137,10 @@
         if (sel && !sel.isCollapsed && summary.contains(sel.anchorNode)) { e.preventDefault(); return; }
         if (e.type === 'click' && e.detail > 0) {
           var rects = [];
-          summary.querySelectorAll('.ppin,.d-zoom-grp,.d-max,.d-min,.pmeta-actions,button,a,input,select,textarea,[role="button"]').forEach(function (b) {
+          summary.querySelectorAll('.ppin,.d-zoom-grp,.d-max,.d-min,.pmeta-actions,.pfmention,.pflink').forEach(function (b) {
             if (b.matches('.pmark,.pchev') || b.closest('.pmark,.pchev')) return;
             var r = b.getBoundingClientRect();
-            if (r.width && r.height) rects.push(r);
+            if (r.width && r.height && getComputedStyle(b).visibility !== 'hidden') rects.push(r);
           });
           if (rects.length) {
             // Union both action rows: the gaps are as easy to misclick as their edges.
@@ -146,13 +148,24 @@
             var right = Math.max.apply(null, rects.map(function (r) { return r.right; }));
             var top = Math.min.apply(null, rects.map(function (r) { return r.top; }));
             var bottom = Math.max.apply(null, rects.map(function (r) { return r.bottom; }));
-            var recap = summary.querySelector('.entry-recap');
+            var rtl = getComputedStyle(summary).direction === 'rtl';
+            var recap = summary.querySelector('.entry-recap'), lines = [];
             if (recap) {
               var range = doc.createRange(); range.selectNodeContents(recap);
-              var text = range.getBoundingClientRect(), box = recap.getBoundingClientRect();
-              left = Math.max(left - 20, Math.min(text.right, box.right));
-            } else left -= 20;
-            if (e.clientX >= left && e.clientX <= right + 12 && e.clientY >= top - 12 && e.clientY <= bottom + 12) {
+              lines = Array.prototype.slice.call(range.getClientRects()).filter(function (r) {
+                return r.width && r.height && e.clientY >= r.top && e.clientY <= r.bottom;
+              });
+            }
+            // Cap at the title line under the pointer rather than the wrapped union.
+            var onTitle = lines.some(function (r) { return e.clientX >= r.left && e.clientX <= r.right; });
+            if (rtl) {
+              right = Math.min(right + 20, lines.length ? Math.max(right, Math.min.apply(null, lines.map(function (r) { return r.left; }))) : right + 20);
+              left -= 12;
+            } else {
+              left = Math.max(left - 20, lines.length ? Math.min(left, Math.max.apply(null, lines.map(function (r) { return r.right; }))) : left - 20);
+              right += 12;
+            }
+            if (!onTitle && e.clientX >= left && e.clientX <= right && e.clientY >= top - 12 && e.clientY <= bottom + 12) {
               e.preventDefault(); return;
             }
           }

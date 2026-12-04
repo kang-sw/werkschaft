@@ -39,6 +39,8 @@ async function open(p, hash = '') {
     document.addEventListener('click', e => {
       const a = e.target.closest('a[href^="#"]');
       if (!a) return;
+      window.linkDefaultPrevented = e.defaultPrevented;
+      if (e.defaultPrevented) return;
       const id = a.getAttribute('href').slice(1);
       if (!/^(?:e|p)[1-9][0-9]*$/.test(id)) return;
       e.preventDefault();
@@ -115,6 +117,13 @@ async function tab(b, width) {
         assert(item.overflowX <= 1, `summary must not overflow horizontally (${JSON.stringify(item)})`);
       }
       await shot(p, `mixed-dark-${width}`);
+      const latest = p.locator(`#${v2.id} .mref`);
+      await latest.scrollIntoViewIfNeeded();
+      const box = await latest.boundingBox();
+      await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      assert.equal(await p.evaluate(() => window.linkDefaultPrevented), false);
+      assert.equal((await rows(p)).find(r => r.id === v2.id).open, true);
+
 
       // Expanding the earlier version recovers its own payload in place.
       await p.locator(`#${v1.id} .pmark`).click();
@@ -153,7 +162,9 @@ async function tab(b, width) {
       let arrived = await p.evaluate(id => { const d = document.getElementById(id).querySelector('.entry-panel'); return [d.open, d.classList.contains('flash')]; }, v1.id);
       assert.deepEqual(arrived, [true, true], 'arrival on the exact version');
       await shot(p, `arrive-exact-dark-${width}`);
-      await p.locator(`#${v1.id} .pfnewer`).click();
+      const newer = await p.locator(`#${v1.id} .pfnewer`).boundingBox();
+      await p.mouse.click(newer.x + newer.width / 2, newer.y + newer.height / 2);
+      assert.equal(await p.evaluate(() => window.linkDefaultPrevented), false);
       await p.waitForTimeout(200);
       arrived = await p.evaluate(id => { const d = document.getElementById(id).querySelector('.entry-panel'); return [d.open, d.classList.contains('flash')]; }, v2.id);
       assert.deepEqual(arrived, [true, true], 'the newer link reaches the latest version');
