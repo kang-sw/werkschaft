@@ -295,10 +295,15 @@
       cap.appendChild(acts);
     }
 
+    function syncEmptyState() {
+      if (ctext && ctext.wsc && typeof ctext.wsc.syncEmpty === "function") ctext.wsc.syncEmpty();
+    }
+
     function clearSpan() {
       if (!liveSpan) return;
       removeNode(liveSpan);
       liveSpan = null;
+      syncEmptyState();
     }
 
     function reconcileEditorOnce() {
@@ -321,6 +326,7 @@
         span.setAttribute("aria-live", "polite");
         insertSpanAtCaret(editor, span, caretStart, ctext.wsc);
         liveSpan = span;
+        syncEmptyState();
         renderCapsule("idle", "");
         return span;
       }
@@ -367,6 +373,7 @@
         liveSpan.setAttribute("data-voice-span", "refining");
         liveSpan.setAttribute("data-label", translate("js.voice.refining"));
         if (saturated && !String(liveSpan.textContent || "").trim()) liveSpan.textContent = getSettledText();
+        syncEmptyState();
       }
       if (saturated) renderCapsule("saturated", "");
       else if (!liveSpan) renderCapsule("transcribing", "");
@@ -421,6 +428,7 @@
           // Show exactly what Keep settled commits, not the failed chunk's partial.
           var settled = getSettledText();
           if (settled && liveSpan.textContent !== settled) liveSpan.textContent = settled;
+          syncEmptyState();
         }
       } else {
         clearSpan();
