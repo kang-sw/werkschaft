@@ -26,7 +26,7 @@ func dashboardTierFixture(t *testing.T) (fs.FS, wsconfig.Options) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rsrc, wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	return rsrc, wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
 }
 
 func tierViewNode(t *testing.T, view dashboardTierView, name string) dashboardTierNode {

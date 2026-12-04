@@ -717,7 +717,7 @@ live phase (a stale snapshot reads as waiting, never as working). */}}
 <body class="dash live">{{.Assets.Sprite}}{{.Assets.LucideSprite}}<div class="dwrap">
 <div class="top">{{template "railbtn"}}</div>
 <div class="dbody">{{template "railph"}}
-<main class="stage" data-settings-view data-settings-transfer-module="{{if .Assets.TransferFile}}/s/{{.Assets.TransferFile}}{{end}}"{{if .HasAccount}} data-settings-account{{end}} aria-labelledby="settings-title">
+<main class="stage" data-settings-view data-settings-transfer-module="{{if .Assets.TransferFile}}/s/{{.Assets.TransferFile}}{{end}}" data-settings-legacy-notice-module="{{if .Assets.LegacyNoticeFile}}/s/{{.Assets.LegacyNoticeFile}}{{end}}"{{if .HasAccount}} data-settings-account{{end}} aria-labelledby="settings-title">
 <header class="shd">
 <div class="shd-top"><div class="shd-title">{{icon "gear"}}<h1 id="settings-title">{{t "js.settings.title"}}</h1><span class="route-pill">/settings</span></div>
 <div class="scope-target-pill" data-settings-target-display><span></span><code></code></div>
@@ -735,6 +735,7 @@ live phase (a stale snapshot reads as waiting, never as working). */}}
 <div class="fchips" data-settings-filters role="group" aria-label="{{t "js.settings.filters"}}"></div>
 <span class="ov-counter" data-settings-count></span>
 </div>
+<div data-settings-legacy-notice hidden></div>
 <section class="scontent" data-settings-content></section></div></div>
 <div data-settings-proposal hidden></div>
 </main></div></div></body></html>{{end}}

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/mcp"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 // TestMain selects canonical build inputs for bare go test independently of
@@ -384,7 +385,12 @@ func TestNoAgentCLIConfigTuneSucceeds(t *testing.T) {
 	if !strings.Contains(string(out), "claude-test-model") {
 		t.Fatalf("config tune output does not carry the tuned model:\n%s", string(out))
 	}
-	written, err := os.ReadFile(filepath.Join(cache, "config.json"))
+	// Project config lives in the per-clone directory of the anchored root.
+	cloneConfig, err := wsconfig.Path(wsconfig.Options{CacheHome: cache, ProjectRoot: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(cloneConfig)
 	if err != nil {
 		t.Fatalf("config tune wrote no config under the temp cache: %v", err)
 	}
@@ -768,6 +774,9 @@ func TestConfigCLICommandsReturnConfigView(t *testing.T) {
 	}
 
 	cache := filepath.Join(t.TempDir(), "cache")
+	// Anchor the CLI to a throwaway root so the per-clone project path is
+	// deterministic and never derived from this checkout.
+	project := t.TempDir()
 	wantConfigPath := func() string {
 		t.Helper()
 		abs, err := filepath.Abs(cache)
@@ -777,12 +786,17 @@ func TestConfigCLICommandsReturnConfigView(t *testing.T) {
 		if evaluated, err := filepath.EvalSymlinks(abs); err == nil {
 			abs = evaluated
 		}
-		return filepath.Join(abs, "config.json")
+		path, err := wsconfig.Path(wsconfig.Options{CacheHome: abs, ProjectRoot: project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
 	show := func(args ...string) []byte {
 		t.Helper()
 		cmd := exec.Command(bin, args...)
-		cmd.Env = append(os.Environ(), "WS_CACHE_HOME="+cache)
+		cmd.Dir = project
+		cmd.Env = append(os.Environ(), "WS_CACHE_HOME="+cache, "WS_MCP_PROJECT_ROOT="+project)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("ws-mcp %v failed: %v\n%s", args, err, string(out))

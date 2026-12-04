@@ -37,19 +37,20 @@ func TestConfigTuneAgentsTierResetAndShadow(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
 	s := NewServer(root, "test")
+	key, _ := parseLoginResponse(t, callLogin(t, s, 100, root, nil))
 	write := func(id int, scope, harness, model string) map[string]any {
 		t.Helper()
-		return tierTune(t, s, id, map[string]any{"key": "agents.tier", "scope": scope, "harness": harness,
+		return tierTune(t, s, id, map[string]any{"session_key": key, "key": "agents.tier", "scope": scope, "harness": harness,
 			"value": map[string]any{"tier": "medium", "backend": harness, "model": model}})
 	}
 	reset := func(id int, scope, harness string) map[string]any {
 		t.Helper()
-		return tierTune(t, s, id, map[string]any{"key": "agents.tier", "scope": scope, "harness": harness,
+		return tierTune(t, s, id, map[string]any{"session_key": key, "key": "agents.tier", "scope": scope, "harness": harness,
 			"reset": true, "value": map[string]any{"tier": "core"}})
 	}
 	resolve := func(id int, harness, model string) {
 		t.Helper()
-		resp := callToolOnce(t, s, id, "config.resolve_agent", map[string]any{"tier": "medium", "harness": harness, "format": "json"})
+		resp := callToolOnce(t, s, id, "config.resolve_agent", map[string]any{"session_key": key, "tier": "medium", "harness": harness, "format": "json"})
 		if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), `"model":"`+model+`"`) {
 			t.Fatalf("resolve %s: %s, want %s", harness, resp, model)
 		}
@@ -87,7 +88,7 @@ func TestConfigTuneGlobalTierIgnoresBrokenProjectShadowLookup(t *testing.T) {
 	root := initTicketRepo(t, "260923-feat-config-tune-agents-tier-reset")
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
-	projectPath, err := wsconfig.Path(wsconfig.Options{})
+	projectPath, err := wsconfig.Path(wsconfig.Options{RepoRoot: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,12 +99,13 @@ func TestConfigTuneGlobalTierIgnoresBrokenProjectShadowLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewServer(root, "test")
-	write := tierTune(t, s, 1, map[string]any{"key": "agents.tier", "scope": "global", "harness": "agy",
+	key, _ := parseLoginResponse(t, callLogin(t, s, 100, root, nil))
+	write := tierTune(t, s, 1, map[string]any{"session_key": key, "key": "agents.tier", "scope": "global", "harness": "agy",
 		"value": map[string]any{"tier": "medium", "model": "global-agy"}})
 	if w := tierWarnings(t, write); len(w) != 1 || !strings.Contains(w[0].(string), "could not check project scope") {
 		t.Fatalf("write should succeed with shadow lookup diagnostic: %v", w)
 	}
-	reset := tierTune(t, s, 2, map[string]any{"key": "agents.tier", "scope": "global", "harness": "agy",
+	reset := tierTune(t, s, 2, map[string]any{"session_key": key, "key": "agents.tier", "scope": "global", "harness": "agy",
 		"reset": true, "value": map[string]any{"tier": "medium"}})
 	if w := tierWarnings(t, reset); len(w) != 1 || !strings.Contains(w[0].(string), "could not check project scope") {
 		t.Fatalf("reset should succeed with shadow lookup diagnostic: %v", w)
@@ -116,30 +118,31 @@ func TestConfigTuneAgentsTierResetValidationAndFallbackWarning(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
 	s := NewServer(root, "test")
+	key, _ := parseLoginResponse(t, callLogin(t, s, 100, root, nil))
 	for i, field := range []string{"backend", "model", "effort"} {
-		resp := callToolOnce(t, s, i+1, "config.tune", map[string]any{"key": "agents.tier", "reset": true,
+		resp := callToolOnce(t, s, i+1, "config.tune", map[string]any{"session_key": key, "key": "agents.tier", "reset": true,
 			"value": map[string]any{"tier": "medium", field: ""}})
 		if !toolIsError(t, resp) || !strings.Contains(toolText(t, resp), "only tier") {
 			t.Fatalf("reset with %s should be rejected: %s", field, resp)
 		}
 	}
 	for _, value := range []any{nil, map[string]any{}, "medium"} {
-		resp := callToolOnce(t, s, 10, "config.tune", map[string]any{"key": "agents.tier", "reset": true, "value": value})
+		resp := callToolOnce(t, s, 10, "config.tune", map[string]any{"session_key": key, "key": "agents.tier", "reset": true, "value": value})
 		if !toolIsError(t, resp) {
 			t.Fatalf("reset without tier object succeeded: %s", resp)
 		}
 	}
-	tierTune(t, s, 11, map[string]any{"key": "agents.tier", "scope": "project", "harness": "default",
+	tierTune(t, s, 11, map[string]any{"session_key": key, "key": "agents.tier", "scope": "project", "harness": "default",
 		"value": map[string]any{"tier": "medium", "model": "project-default"}})
-	if w := tierWarnings(t, tierTune(t, s, 12, map[string]any{"key": "agents.tier", "scope": "global", "harness": "agy",
+	if w := tierWarnings(t, tierTune(t, s, 12, map[string]any{"session_key": key, "key": "agents.tier", "scope": "global", "harness": "agy",
 		"value": map[string]any{"tier": "medium", "model": "global-agy"}})); len(w) != 0 {
 		t.Fatalf("harness fallback counted as shadow: %v", w)
 	}
-	if w := tierWarnings(t, tierTune(t, s, 13, map[string]any{"key": "agents.tier", "scope": "global", "harness": "agy",
+	if w := tierWarnings(t, tierTune(t, s, 13, map[string]any{"session_key": key, "key": "agents.tier", "scope": "global", "harness": "agy",
 		"reset": true, "value": map[string]any{"tier": "medium"}})); len(w) != 0 {
 		t.Fatalf("harness fallback counted as reset shadow: %v", w)
 	}
-	projectPath, err := wsconfig.Path(wsconfig.Options{})
+	projectPath, err := wsconfig.Path(wsconfig.Options{RepoRoot: root})
 	if err != nil {
 		t.Fatal(err)
 	}

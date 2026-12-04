@@ -15,8 +15,8 @@ import (
 // repoConfigDirName is the committed, version-tracked project config directory
 // at the repo root. Its config.json is checked into the downstream repository so
 // a project-wide decision is shared across every contributor and read
-// deterministically by the tools — the gap the machine-local project scope
-// (~/.ws@<id>/config.json) cannot fill.
+// deterministically by the tools — the gap the per-clone, machine-local project
+// scope (<CacheRoot>/proj/<rootID>/config.json) cannot fill.
 const repoConfigDirName = ".ws-workflow"
 
 // RepoOverridesShape is the committed repo-scope file's accepted shape: only the

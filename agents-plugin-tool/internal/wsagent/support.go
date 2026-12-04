@@ -179,7 +179,7 @@ func NewSupport(opts SupportOptions) *Support {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	if opts.Config == (wsconfig.Options{}) {
+	if opts.Config.CacheHome == "" && opts.Config.ConfigHome == "" && opts.Config.RepoRoot == "" && opts.Config.ProjectRoot == "" && opts.Config.Env == nil {
 		opts.Config = opts.Runner.opts.Config
 	}
 	opts.Config.RepoRoot = ""

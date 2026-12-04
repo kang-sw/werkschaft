@@ -84,6 +84,7 @@ const CHOICES = {
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
     const base = new URL(page.url()).origin;
+    const legacySettingsURL = page.url();
     const frame = () => page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
 
     async function setTheme(theme) {
@@ -126,7 +127,7 @@ const CHOICES = {
 
     if (mode && mode.startsWith('legacy-')) {
       await context.addCookies([{ name: 'ws_dashboard_theme', value: 'dark', url: base }]);
-      await page.goto(base + '/settings');
+      await page.goto(legacySettingsURL);
       await frame().locator('[data-settings-section=agents]').click();
       await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
       const banner = frame().locator('[data-settings-tier-legacy="1"]');
@@ -140,11 +141,11 @@ const CHOICES = {
         if (shots) {
           await page.screenshot({ path: shot(process.env.WS_LOOK_BEFORE ? '01-settings-banner-project-only.png' : '01-settings-banner-project-only-enabled.png') });
         }
-        assert.equal(await clearBtn.isDisabled(), false, 'Project-only legacy cleanup button must be enabled from plain /settings');
+        assert.equal(await clearBtn.isDisabled(), false, 'Project-only legacy cleanup button must be enabled with the clone selected');
         await clearBtn.click();
         await banner.waitFor({ state: 'detached' });
         if (shots) await page.screenshot({ path: shot('02-settings-banner-project-only-cleared.png') });
-        await page.goto(base + '/settings');
+        await page.goto(legacySettingsURL);
         await frame().locator('[data-settings-section=agents]').click();
         await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
         assert.equal(await banner.count(), 0, 'Project-only legacy banner stays gone after reload');
@@ -155,11 +156,11 @@ const CHOICES = {
         if (shots) {
           await page.screenshot({ path: shot(process.env.WS_LOOK_BEFORE ? '02-settings-banner-mixed-scopes.png' : '03-settings-banner-mixed-scopes-enabled.png') });
         }
-        assert.equal(await clearBtn.isDisabled(), false, 'mixed Global+Project legacy cleanup button must be enabled from plain /settings');
+        assert.equal(await clearBtn.isDisabled(), false, 'mixed Global+Project legacy cleanup button must be enabled with the clone selected');
         await clearBtn.click();
         await banner.waitFor({ state: 'detached' });
         if (shots) await page.screenshot({ path: shot('04-settings-banner-mixed-scopes-cleared.png') });
-        await page.goto(base + '/settings');
+        await page.goto(legacySettingsURL);
         await frame().locator('[data-settings-section=agents]').click();
         await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
         assert.equal(await banner.count(), 0, 'mixed Global+Project legacy banner stays gone after reload');
@@ -175,7 +176,7 @@ const CHOICES = {
         assert.equal(await clearBtn.isDisabled(), false, 'global-only legacy cleanup button is enabled');
         await clearBtn.click();
         await banner.waitFor({ state: 'detached' });
-        await page.goto(base + '/settings');
+        await page.goto(legacySettingsURL);
         await frame().locator('[data-settings-section=agents]').click();
         await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
         assert.equal(await banner.count(), 0, 'global-only legacy banner stays gone after reload');

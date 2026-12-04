@@ -706,6 +706,7 @@ func writeOverrides(t *testing.T, path string, values map[string]string) {
 // accepted by the gate, even when a stored report carries the same
 // unresolved fingerprint.
 func TestHarnessBinaryResolvesABareCommandOnPath(t *testing.T) {
+	originalPath := os.Getenv("PATH")
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "codex")
 	if runtime.GOOS == "windows" {
@@ -733,6 +734,9 @@ func TestHarnessBinaryResolvesABareCommandOnPath(t *testing.T) {
 	if v := s.get(BackendCodex); v.Version != "" {
 		t.Fatalf("the store kept an unresolved binary's report: %+v", v)
 	}
+
+	// Restore fixture dependencies before constructing the runner.
+	t.Setenv("PATH", originalPath)
 
 	h := cutoverHarness(t)
 	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})

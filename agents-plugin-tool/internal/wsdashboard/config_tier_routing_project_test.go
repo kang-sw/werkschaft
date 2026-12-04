@@ -26,6 +26,8 @@ func TestSettingsTierRoutingProjectScopeSaveAndReset(t *testing.T) {
 	opts := wsconfig.Options{CacheHome: filepath.Join(t.TempDir(), "cache"), ConfigHome: filepath.Join(t.TempDir(), "global")}
 	d := authFixture(t)
 	d.config = &ConfigBackend{Catalog: catalog, Options: opts}
+	root := settingsTestWorkspace(t, d)
+	opts.ProjectRoot = root
 	own := "http://127.0.0.1:43210"
 	stored := func(scope wsconfig.Scope) wsconfig.TierRoutingStored {
 		t.Helper()
@@ -37,6 +39,9 @@ func TestSettingsTierRoutingProjectScopeSaveAndReset(t *testing.T) {
 	}
 	save := func(scope, action, value string, revision string) (int, string) {
 		body := `{"scope":"` + scope + `","key":"agent.tier_routing"`
+		if scope == "project" {
+			body += `,"target":"` + settingsID("workspace", root) + `"`
+		}
 		if value != "" {
 			body += `,"value":` + value
 		}
@@ -118,6 +123,9 @@ func TestSettingsTierRoutingBundleRenameReferences(t *testing.T) {
 	d := authFixture(t)
 	d.config = settingsTestBackend(t)
 	opts := d.config.Options
+	root := settingsTestWorkspace(t, d)
+	opts.ProjectRoot = root
+	context := `,"context":{"worktree":"` + settingsID("worktree", root) + `"}`
 	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
 	own := "http://127.0.0.1:43210"
 	rename := func(global, project, from, to string) (int, string) {
@@ -143,7 +151,7 @@ func TestSettingsTierRoutingBundleRenameReferences(t *testing.T) {
 		if from != "" {
 			body += `,"bundle_rename":{"from":"` + from + `","to":"` + to + `"}`
 		}
-		got := settingsRequest(t, d, http.MethodPost, "/api/config/set", body+`}`, own)
+		got := settingsRequest(t, d, http.MethodPost, "/api/config/set", body+context+`}`, own)
 		unchanged, err := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
 		if err != nil || !unchanged.Stored {
 			t.Fatalf("Project was changed by rename: %v %+v", err, unchanged)
@@ -188,7 +196,7 @@ func TestSettingsTierRoutingBundleRenameReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	for action, value := range map[string]string{"set": `,"value":{}`, "reset": ""} {
-		body := `{"scope":"global","key":"agent.tier_routing","revision":"` + revision + `"` + value + `}`
+		body := `{"scope":"global","key":"agent.tier_routing","revision":"` + revision + `"` + value + context + `}`
 		got := settingsRequest(t, d, http.MethodPost, "/api/config/"+action, body, own)
 		if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "still references") {
 			t.Fatalf("referenced %s = %d %s", action, got.Code, got.Body)

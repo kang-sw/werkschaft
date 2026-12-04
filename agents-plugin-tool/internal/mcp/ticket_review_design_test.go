@@ -31,7 +31,7 @@ func TestTicketDesignReviewExplorationBindings(t *testing.T) {
 				t.Run(product.namespace+"/"+tc.harness+"/"+config, func(t *testing.T) {
 					t.Setenv("WS_MCP_NAMESPACE", product.namespace)
 					t.Setenv("WS_MCP_NO_AGENT", map[bool]string{true: "1", false: "0"}[product.namespace == "wsflow"])
-					opts := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
+					opts := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), ProjectRoot: t.TempDir()}
 					rows := tc.rows
 					if config == "custom" || config == "unset" {
 						rows = nil
@@ -55,7 +55,14 @@ func TestTicketDesignReviewExplorationBindings(t *testing.T) {
 						}
 					}
 					if config == "invalid" {
-						if err := os.WriteFile(filepath.Join(opts.CacheHome, "config.json"), []byte("{invalid"), 0o644); err != nil {
+						configPath, err := wsconfig.Path(opts)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err := os.MkdirAll(filepath.Dir(configPath), 0700); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(configPath, []byte("{invalid"), 0o644); err != nil {
 							t.Fatal(err)
 						}
 						rows = []string{"| small | the small-tier model | |", "| medium | the medium-tier model | |", "| large | the large-tier model | |"}

@@ -73,15 +73,36 @@
   function setConfig(key, value) {
     return postJson("/api/config/set", { scope: "global", key: key, value: value });
   }
+  function activeProjectInfo() {
+    if (window.WsShell && typeof window.WsShell.railActiveWorkspace === "function") {
+      try {
+        var parentDoc = (window.parent && window.parent !== window && window.parent.document) || document;
+        return window.WsShell.railActiveWorkspace(parentDoc);
+      } catch (_) {}
+    }
+    return { target: "", name: "", worktree: "" };
+  }
   function setConfigWith(key, value, opts) {
     opts = opts || {};
-    var body = { scope: opts.scope || "global", key: key, value: value };
+    var scope = opts.scope || "global";
+    var body = { scope: scope, key: key, value: value };
+    if (scope === "project") {
+      var target = opts.target || activeProjectInfo().target;
+      if (!target) return Promise.resolve({ ok: false, status: 404, data: null });
+      body.target = target;
+    }
     if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
     return postJson("/api/config/set", body);
   }
   function resetConfig(key, opts) {
     opts = opts || {};
-    var body = { scope: opts.scope || "global", key: key };
+    var scope = opts.scope || "global";
+    var body = { scope: scope, key: key };
+    if (scope === "project") {
+      var target = opts.target || activeProjectInfo().target;
+      if (!target) return Promise.resolve({ ok: false, status: 404, data: null });
+      body.target = target;
+    }
     if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
     return postJson("/api/config/reset", body);
   }
@@ -312,11 +333,17 @@
   P.projectSnapshot = function () {
     var self = this;
     if (!this.projSnapPromise) {
-      this.projSnapPromise = api("/api/config/snapshot?scope=project").then(function (r) {
-        var snap = r.ok && r.data && Array.isArray(r.data.entries) ? r.data : null;
-        self.state.projectSnapshot = snap;
-        return snap;
-      });
+      var info = activeProjectInfo();
+      if (!info.target) {
+        self.state.projectSnapshot = null;
+        this.projSnapPromise = Promise.resolve(null);
+      } else {
+        this.projSnapPromise = api("/api/config/snapshot?scope=project&target=" + encodeURIComponent(info.target)).then(function (r) {
+          var snap = r.ok && r.data && Array.isArray(r.data.entries) ? r.data : null;
+          self.state.projectSnapshot = snap;
+          return snap;
+        });
+      }
     }
     return this.projSnapPromise;
   };

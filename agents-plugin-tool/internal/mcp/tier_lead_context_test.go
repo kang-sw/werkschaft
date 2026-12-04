@@ -30,13 +30,13 @@ func TestResolveAgentTierDynamicLeadContext(t *testing.T) {
 		{"implement:small", "codex", "claude", "codex"},
 		{"implement:medium", "codex", "codex", "codex"},
 	} {
-		got, err := f.s.resolveAgentTier(tc.token, tc.caller, tc.lead)
+		got, err := f.s.resolveAgentTier(tc.token, tc.caller, "", tc.lead)
 		if err != nil || got.Backend != tc.want {
 			t.Fatalf("%+v: %+v %v", tc, got, err)
 		}
 	}
 	for _, token := range []string{"@caller.large", "@lead.large"} {
-		if _, err := f.s.resolveAgentTier(token, "codex"); err == nil || !strings.Contains(err.Error(), "pointer targets") {
+		if _, err := f.s.resolveAgentTier(token, "codex", ""); err == nil || !strings.Contains(err.Error(), "pointer targets") {
 			t.Fatalf("%s: %v", token, err)
 		}
 	}
@@ -107,10 +107,10 @@ func TestResolveAgentTierRefusesDynamicAliasAtResolution(t *testing.T) {
 	if err := r.Set(wsconfig.ItemAgentTierAliases, "bad=@lead.large good=codex.large", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.resolveAgentTier("bad", "codex"); err == nil || !strings.Contains(err.Error(), "pointer targets") {
+	if _, err := f.s.resolveAgentTier("bad", "codex", ""); err == nil || !strings.Contains(err.Error(), "pointer targets") {
 		t.Fatalf("bad alias: %v", err)
 	}
-	if _, err := f.s.resolveAgentTier("good", "codex"); err != nil {
+	if _, err := f.s.resolveAgentTier("good", "codex", ""); err != nil {
 		t.Fatalf("good alias: %v", err)
 	}
 }
@@ -130,7 +130,7 @@ func TestResolveAgentTierDynamicSymbolicCaller(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := resolveAgentTierResult{Backend: backend, Model: model, Effort: effort, ResolvedFrom: from}
-		got, err := f.s.resolveAgentTier("implement:medium", "")
+		got, err := f.s.resolveAgentTier("implement:medium", "", "")
 		if err != nil || !strings.Contains(got.Trace, "["+strings.Split(target, ".")[0]+"]") {
 			t.Fatalf("%s: %+v %v", target, got, err)
 		}

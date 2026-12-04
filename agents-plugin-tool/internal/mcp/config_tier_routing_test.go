@@ -392,7 +392,7 @@ func TestDashboardCatalogTierRoutingMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
 	op := func(action string, value any) wsconfigservice.Operation {
 		return wsconfigservice.Operation{Key: wsconfig.ItemAgentTierRouting, Selectors: map[string]string{}, Action: action, Value: value}
 	}

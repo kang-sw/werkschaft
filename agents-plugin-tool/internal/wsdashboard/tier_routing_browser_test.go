@@ -44,18 +44,18 @@ func (tierUIWorktrees) ReadRepoWorktrees(repo string, _ []wsdashboard.Registrati
 // daemon's resolution, and the picker filling the launch fields.
 // WS_TIER_ROUTING_SHOTS=<abs dir> saves the captures. Needs
 // WS_PLAYWRIGHT_MODULE.
-func TestTierRoutingUIBrowser(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
+type tierRoutingFixture struct {
+	login        string
+	projectPath  string
+	project2Path string
+	ws1ID        string
+	ws2ID        string
+	wt1ID        string
+	wt2ID        string
+}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing Chromium acceptance")
-	}
-	shots := os.Getenv("WS_TIER_ROUTING_SHOTS")
-	if shots != "" && !filepath.IsAbs(shots) {
-		t.Fatal("WS_TIER_ROUTING_SHOTS must be absolute")
-	}
+func startTierRoutingFixture(t *testing.T) tierRoutingFixture {
+	t.Helper()
 	cache, home := t.TempDir(), t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_CONFIG_HOME", home)
@@ -65,6 +65,10 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	root := filepath.Join(base, "devenv")
 	if out, err := exec.Command("git", "init", "-q", "-b", "develop", root).CombinedOutput(); err != nil {
 		t.Fatalf("initialize session worktree: %v\n%s", err, out)
+	}
+	root2 := filepath.Join(base, "second-app")
+	if out, err := exec.Command("git", "init", "-q", "-b", "main", root2).CombinedOutput(); err != nil {
+		t.Fatalf("initialize second workspace: %v\n%s", err, out)
 	}
 	// The seed: review and explore move to codex, explore:small pins a
 	// claude slot, one playbook goes through a user node to a bundle, one to
@@ -86,7 +90,11 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(seed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	projectPath, err := wsconfig.Path(wsconfig.Options{CacheHome: cache, ConfigHome: home})
+	projectPath, err := wsconfig.Path(wsconfig.Options{CacheHome: cache, ConfigHome: home, ProjectRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project2Path, err := wsconfig.Path(wsconfig.Options{CacheHome: cache, ConfigHome: home, ProjectRoot: root2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,16 +112,25 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(cache, "dashboard")
-	key, err := mcp.NewAgentKeyStore().MintLead(root)
+	keys := mcp.NewAgentKeyStore()
+	key, err := keys.MintLead(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{
-		ReplyID: wsmailbox.ReplyID(key), Project: root, Harness: "claude", GitCommonDir: filepath.Join(root, ".git"),
-		RegisteredAt: now, HeartbeatAt: now,
-	}); err != nil {
+	replyID1 := wsmailbox.ReplyID(key)
+	key2, err := keys.MintLead(root2)
+	if err != nil {
 		t.Fatal(err)
+	}
+	replyID2 := wsmailbox.ReplyID(key2)
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, reg := range []wsdashboard.Registration{
+		{ReplyID: replyID1, Project: root, Harness: "claude", GitCommonDir: filepath.Join(root, ".git"), RegisteredAt: now, HeartbeatAt: now},
+		{ReplyID: replyID2, Project: root2, Harness: "claude", GitCommonDir: filepath.Join(root2, ".git"), RegisteredAt: now, HeartbeatAt: now},
+	} {
+		if err := wsdashboard.WriteRegistration(dir, reg); err != nil {
+			t.Fatal(err)
+		}
 	}
 	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 		Dir: dir, Home: t.TempDir(), Sessions: source, Worktrees: tierUIWorktrees{}, Config: backend, Agents: tierUIAgents{},
@@ -121,22 +138,68 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	t.Cleanup(d.Close)
 	deadline := time.Now().Add(5 * time.Second)
-	for !d.Index().Loaded() && time.Now().Before(deadline) {
+	for (!d.Index().Loaded() || len(d.Index().Sessions()) < 2) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	login, err := d.LoginLink("/settings")
+	ws1ID := wsdashboard.RailWorkspace{Path: root}.SettingsID()
+	ws2ID := wsdashboard.RailWorkspace{Path: root2}.SettingsID()
+	wt1ID := wsdashboard.RailWorktree{Path: root}.SettingsID()
+	wt2ID := wsdashboard.RailWorktree{Path: root2}.SettingsID()
+	login, err := d.LoginLink("/settings?worktree=" + wt1ID + "&session=" + replyID1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return tierRoutingFixture{
+		login: login, projectPath: projectPath, project2Path: project2Path,
+		ws1ID: ws1ID, ws2ID: ws2ID, wt1ID: wt1ID, wt2ID: wt2ID,
+	}
+}
+
+func TestTierRoutingUIBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing Chromium acceptance")
+	}
+	shots := os.Getenv("WS_TIER_ROUTING_SHOTS")
+	if shots != "" && !filepath.IsAbs(shots) {
+		t.Fatal("WS_TIER_ROUTING_SHOTS must be absolute")
+	}
+	f := startTierRoutingFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing.browser.cjs", login, shots, projectPath)
+	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing.browser.cjs", f.login, shots, f.projectPath, f.ws1ID, f.wt1ID)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("tier routing UI in Chromium: %v", err)
+	}
+}
+
+// TestTierRoutingScopeBrowser verifies unified page-scope behavior on Tier
+// Routing (no per-card scope bar, workspace/machine header + save path),
+// unsupported repo/session banner with zero tier-routing requests, two-workspace
+// project isolation + global worktree shadow context, and legacy-copy notice
+// Clear/Keep across Settings sections.
+func TestTierRoutingScopeBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing scope Chromium acceptance")
+	}
+	f := startTierRoutingFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing-scope.browser.cjs", f.login, f.projectPath, f.project2Path, f.ws1ID, f.ws2ID, f.wt1ID, f.wt2ID)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("tier routing scope UI in Chromium: %v", err)
 	}
 }

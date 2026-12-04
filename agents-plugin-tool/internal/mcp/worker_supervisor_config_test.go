@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -43,6 +44,8 @@ func TestSupervisorConfigKnobsTuneAndList(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", cacheHome)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: []string{
+		"PATH=" + os.Getenv("PATH"),
+		"SystemRoot=" + os.Getenv("SystemRoot"),
 		"XDG_CACHE_HOME=" + cacheHome,
 		"XDG_CONFIG_HOME=" + configHome,
 	}})

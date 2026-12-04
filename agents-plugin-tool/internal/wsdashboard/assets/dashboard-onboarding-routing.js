@@ -237,19 +237,35 @@
           selectors: {}
         };
         var snap = ctx.state.snapshot || {};
+        var wsInfo = { target: "", name: "", worktree: "" };
+        if (window.WsShell && typeof window.WsShell.railActiveWorkspace === "function") {
+          try {
+            var pdoc = window.parent && window.parent !== window ? window.parent.document : document;
+            wsInfo = window.WsShell.railActiveWorkspace(pdoc);
+          } catch (_) {}
+        }
         var card = api.render({
           entry: entry,
           editable: entry.editable !== false,
           scope: "global",
+          selection: { scope: "global", target: "", context: { worktree: wsInfo.worktree || "", session: "" } },
+          workspaceName: wsInfo.name || "",
+          globalContextWorktree: wsInfo.worktree || "",
+          snapshotPath: snap.path || "",
           label: t("js.onboarding.routing.editor_title"),
           description: t("js.onboarding.routing.editor_desc"),
           lockText: "",
           sessionHarness: snap.session_harness || "",
           callerState: {},
-          canOpenScope: function (sc) { return sc === "project" || sc === "global"; },
+          canOpenScope: function (sc) { return sc === "global" || (sc === "project" && Boolean(wsInfo.target)); },
           openScope: function (sc) {
-            var q = sc && sc !== "global" ? "&scope=" + encodeURIComponent(sc) : "";
-            ctx.openSettings("/settings?section=tier_routing" + q);
+            if (sc === "project") {
+              if (!wsInfo.target) return false;
+              ctx.openSettings("/settings?section=tier_routing&scope=project&target=" + encodeURIComponent(wsInfo.target));
+              return true;
+            }
+            ctx.openSettings("/settings?section=tier_routing");
+            return true;
           },
           onSaved: function () { ctx.revalidate(); }
         });

@@ -615,21 +615,6 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: resolve rsrc root: %w", err))
 	}
 
-	overrideLookup, err := buildOverrideLookup(s, key)
-	if err != nil {
-		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: %w", err))
-	}
-
-	// Resolve workflow.lang and workflow.skeptical_posture for rendering.
-	langResolver := s.sessionResolver(key, nil)
-	workflowLangRV, err := langResolver.Get(key, wsconfig.ItemWorkflowLang)
-	if err != nil {
-		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: %w", err))
-	}
-	workflowLang := workflowLangRV.Value
-	skepticalRV, _ := langResolver.Get(key, wsconfig.ItemWorkflowSkepticalPosture)
-	skepticalPosture := skepticalRV.Value != "off" // builtin default is "on"
-
 	// FRESH with root canonicalizes before rendering so the whiteboard knob
 	// below reads the committed repo scope at that root, as the keyed renders
 	// do; a FRESH render has no session, and the sentinel resolves no root.
@@ -641,13 +626,28 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 		}
 	}
 
+	knobOpts := s.sessionConfigOptions(key)
 	knobResolver := s.sessionResolver(key, builtinConfigDefaults())
 	if canonical != "" {
 		knobAdapter := sessionConfigAdapter{s: s.sessions}
-		knobOpts := s.configOptions()
 		knobOpts.RepoRoot = canonical
 		knobResolver = wsconfig.NewResolver(knobOpts, builtinConfigDefaults(), knobAdapter, knobAdapter)
 	}
+	overrideLookup, err := buildOverrideLookupForOptions(s, key, knobOpts)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: %w", err))
+	}
+
+	// Resolve workflow.lang and workflow.skeptical_posture for rendering.
+	langResolver := knobResolver
+	workflowLangRV, err := langResolver.Get(key, wsconfig.ItemWorkflowLang)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: %w", err))
+	}
+	workflowLang := workflowLangRV.Value
+	skepticalRV, _ := langResolver.Get(key, wsconfig.ItemWorkflowSkepticalPosture)
+	skepticalPosture := skepticalRV.Value != "off" // builtin default is "on"
+
 	// FRESH mints a parent-less lead, so it selects the profile through the
 	// same resolver as the knobs below; any other key selects one only as a
 	// top-level lead (callerPlaybookProfile).
@@ -658,7 +658,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			return toolTextResponse(id, "", fmt.Errorf("workflow_manual: %w", err))
 		}
 	}
-	body, _, err := printPlaybookForCaller(s, key, profile, rsrcRoot, "lead-workflow-manual", nil, s.configOptions(), workflowLang, overrideLookup)
+	body, _, err := printPlaybookForCaller(s, key, profile, rsrcRoot, "lead-workflow-manual", nil, knobOpts, workflowLang, overrideLookup)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: render playbook: %w", err))
 	}
@@ -677,7 +677,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 	if !topLevelLead {
 		whiteboardOn, trackerOn = false, false
 	}
-	body, err = applyKnobVariants(s, rsrcRoot, workflowManualPlaybookName, body, whiteboardOn, trackerOn, key)
+	body, err = applyKnobVariants(s, rsrcRoot, workflowManualPlaybookName, body, whiteboardOn, trackerOn, key, knobOpts)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: %w", err))
 	}

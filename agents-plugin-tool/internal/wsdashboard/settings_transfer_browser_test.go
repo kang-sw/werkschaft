@@ -44,7 +44,7 @@ func TestSettingsTransferUIBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projectPath, err := wsconfig.Path(opts)
+	projectPath, err := wsconfig.Path(wsconfig.Options{CacheHome: cache, ConfigHome: home, ProjectRoot: root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,13 +131,15 @@ func TestSettingsTransferUIBrowser(t *testing.T) {
 	if !d.Index().Loaded() {
 		t.Fatal("isolated dashboard index did not load")
 	}
-	login, err := d.LoginLink("/settings")
+	wsID := wsdashboard.RailWorkspace{Path: root}.SettingsID()
+	wtID := wsdashboard.RailWorktree{Path: root}.SettingsID()
+	login, err := d.LoginLink("/settings?worktree=" + wtID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/settings-transfer.browser.cjs", login, shots, fixtures, globalPath, projectPath, relative)
+	cmd := exec.CommandContext(ctx, "node", "testdata/settings-transfer.browser.cjs", login, shots, fixtures, globalPath, projectPath, relative, wsID, wtID)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))

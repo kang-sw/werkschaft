@@ -9,7 +9,8 @@ import (
 )
 
 func TestAgyBuiltinTiers(t *testing.T) {
-	opts := Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
+	projectRoot := t.TempDir()
+	opts := Options{ProjectRoot: projectRoot, CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 	want := map[string]AgentTier{
 		"small":  {Backend: "agy", Model: "gemini-4-hydrogen", Effort: "medium"},
 		"medium": {Backend: "agy", Model: "gemini-4-hydrogen", Effort: "high"},
@@ -33,7 +34,8 @@ func TestAgyBuiltinTiers(t *testing.T) {
 }
 
 func TestAgyTierOverlayAndReset(t *testing.T) {
-	opts := Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
+	projectRoot := t.TempDir()
+	opts := Options{ProjectRoot: projectRoot, CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 	global := AgentTier{Backend: "agy", Model: "global-base-model", Effort: "low"}
 	project := AgentTier{Backend: "agy", Model: "project-base-model", Effort: "medium"}
 	if _, err := SetGlobalAgentsTierForHarness(opts, "small", global.Backend, global.Model, "agy", global.Effort); err != nil {
@@ -68,13 +70,14 @@ func TestAgyTierOverlayAndReset(t *testing.T) {
 // still-unknown bucket, so accepting agy cannot mask filtering unknown buckets.
 // This covers existing AgentTier fields, not arbitrary future JSON members.
 func TestTierWritesPreserveUnknownHarnessBuckets(t *testing.T) {
+	projectRoot := t.TempDir()
 	for _, global := range []bool{false, true} {
 		name := "project"
 		if global {
 			name = "global"
 		}
 		t.Run(name, func(t *testing.T) {
-			opts := Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
+			opts := Options{ProjectRoot: projectRoot, CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 			path, err := agentsConfigPath(opts, global)
 			if err != nil {
 				t.Fatal(err)

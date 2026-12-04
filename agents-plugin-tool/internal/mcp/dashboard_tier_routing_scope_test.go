@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -183,7 +184,8 @@ func TestDashboardTierRoutingMultiBundlePreviewAndRefs(t *testing.T) {
 
 func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
 	_, opts := dashboardTierFixture(t)
-	backend, err := DashboardConfigBackend("ws", opts, NewDashboardSessionSource(), nil, nil)
+	source := NewDashboardSessionSource()
+	backend, err := DashboardConfigBackend("ws", opts, source, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,13 +193,24 @@ func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: t.TempDir(), Config: backend})
+	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: t.TempDir(), Config: backend, Sessions: source, WorkspacesFile: filepath.Join(dir, "workspaces.json")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(daemon.Close)
 	base := fmt.Sprintf("http://127.0.0.1:%d", daemon.Endpoint().Port)
 	cookie := dashboardCookieForTest(t, daemon)
+	workspaceBody, _ := json.Marshal(map[string]string{"path": opts.ProjectRoot})
+	add := httptest.NewRequest(http.MethodPost, base+"/rail/workspaces/add", strings.NewReader(string(workspaceBody)))
+	add.RemoteAddr = "127.0.0.1:12345"
+	add.AddCookie(cookie)
+	add.Header.Set("Origin", base)
+	added := httptest.NewRecorder()
+	daemon.Handler().ServeHTTP(added, add)
+	if added.Code != http.StatusOK {
+		t.Fatalf("add fixture workspace = %d %s", added.Code, added.Body)
+	}
+	target := (wsdashboard.RailWorkspace{Path: opts.ProjectRoot}).SettingsID()
 	prior := `{"nodes":{"review":{"*":"gone:*"}}}`
 	seedProjectTierRouting(t, opts, prior)
 	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"bundles":{"budget":{"slots":{"small":{"harness":"claude","model":"fast"}}}}}`)
@@ -211,7 +224,7 @@ func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
 	}
 	save := func(value string) *httptest.ResponseRecorder {
 		t.Helper()
-		body := fmt.Sprintf(`{"scope":"project","key":"agent.tier_routing","value":%s,"revision":%q}`, value, stored().Revision)
+		body := fmt.Sprintf(`{"scope":"project","target":%q,"key":"agent.tier_routing","value":%s,"revision":%q}`, target, value, stored().Revision)
 		req := httptest.NewRequest(http.MethodPost, base+"/api/config/set", strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:12345"
 		req.AddCookie(cookie)

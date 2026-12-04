@@ -18,61 +18,45 @@ func TestServeStdioConfigShow(t *testing.T) {
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	cache := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cache)
-
-	var out bytes.Buffer
-	if err := NewServer(root, "test").ServeStdio(context.Background(), strings.NewReader(
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.list","arguments":{"format":"json"}}}`+"\n",
-	), &out); err != nil {
-		t.Fatalf("ServeStdio returned error: %v", err)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	s := NewServer(root, "test")
+	key, _ := parseLoginResponse(t, callLogin(t, s, 100, root, nil))
+	show := func(id int, args map[string]any) string {
+		t.Helper()
+		resp := keyedCall(t, s, id, key, "config.list", args)
+		if toolIsError(t, resp) {
+			t.Fatal(toolText(t, resp))
+		}
+		return toolText(t, resp)
 	}
-	byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
-	showBefore := toolText(t, byID["1"])
 	var before struct {
 		Path   string `json:"path"`
 		Config struct {
 			SchemaVersion int `json:"schema_version"`
 		} `json:"config"`
 	}
-	if err := json.Unmarshal([]byte(showBefore), &before); err != nil {
-		t.Fatalf("config.show json response is not JSON: %v\n%s", err, showBefore)
+	text := show(1, map[string]any{"format": "json"})
+	if err := json.Unmarshal([]byte(text), &before); err != nil {
+		t.Fatal(err)
 	}
-	// config.list creates no cache home, and wsstate resolves one only once it
-	// exists: a missing home is reported as written, its symlinked or 8.3
-	// short-name ancestors (macOS /var, Windows RUNNER~1) unresolved.
-	wantConfigPath := filepath.Join(cache, "config.json")
-	if resolved, err := filepath.EvalSymlinks(cache); err == nil {
-		wantConfigPath = filepath.Join(resolved, "config.json")
+	wantPath, err := wsconfig.Path(s.sessionConfigOptions(key))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if before.Path != wantConfigPath || before.Config.SchemaVersion != 1 {
-		t.Fatalf("config.show json response mismatch: %s", byID["1"])
+	if before.Path != wantPath || before.Config.SchemaVersion != 1 {
+		t.Fatalf("config.list = %s", text)
 	}
-
-	if _, err := wsconfig.SetAgentsTier(wsconfig.Options{}, "small", "", "claude-sonnet-4", "low"); err != nil {
-		t.Fatalf("SetAgentsTier returned error: %v", err)
+	if _, err := wsconfig.SetAgentsTier(s.sessionConfigOptions(key), "small", "", "claude-sonnet-4", "low"); err != nil {
+		t.Fatal(err)
 	}
-	out.Reset()
-	if err := NewServer(root, "test").ServeStdio(context.Background(), strings.NewReader(
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.list","arguments":{"format":"json"}}}`+"\n",
-	), &out); err != nil {
-		t.Fatalf("ServeStdio returned error: %v", err)
+	text = show(2, map[string]any{"format": "json"})
+	for _, want := range []string{`"backend":"claude"`, `"model":"claude-sonnet-4"`, `"effort":"low"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("config.list missing %s: %s", want, text)
+		}
 	}
-	byID = responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
-	showAfter := toolText(t, byID["2"])
-	if !strings.Contains(showAfter, `"backend":"claude"`) || !strings.Contains(showAfter, `"model":"claude-sonnet-4"`) || !strings.Contains(showAfter, `"effort":"low"`) {
-		t.Fatalf("config.show response missing tier mapping: %s", byID["2"])
-	}
-
-	out.Reset()
-	if err := NewServer(root, "test").ServeStdio(context.Background(), strings.NewReader(
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"config.list","arguments":{}}}`+"\n",
-	), &out); err != nil {
-		t.Fatalf("ServeStdio returned error: %v", err)
-	}
-	byID = responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
-	if readable := toolText(t, byID["3"]); !strings.Contains(readable, "effort=low") {
-		t.Fatalf("readable config.show missing effort: %s", readable)
+	if text := show(3, map[string]any{}); !strings.Contains(text, "effort=low") {
+		t.Fatalf("text config.list missing effort: %s", text)
 	}
 }
 
@@ -83,9 +67,9 @@ func TestServeStdioConfigAgentsTier(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	var out bytes.Buffer
-	if err := NewServer(root, "test").ServeStdio(context.Background(), strings.NewReader(
+	if err := serveStdioWithSession(t, NewServer(root, "test"), root,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","value":{"tier":"small","model":"claude-sonnet-4"}}}}`+"\n",
-	), &out); err != nil {
+		&out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
 	}
 	byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
@@ -104,13 +88,13 @@ func TestServeStdioConfigAgentsTierUsesDetectedHarness(t *testing.T) {
 	server := NewServer(root, "test")
 	var out bytes.Buffer
 	initializeInput := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Claude Code","version":"test"}}}`
-	if err := server.ServeStdio(context.Background(), strings.NewReader(initializeInput), &out); err != nil {
+	if err := serveStdioWithSession(t, server, root, initializeInput, &out); err != nil {
 		t.Fatalf("ServeStdio initialize returned error: %v", err)
 	}
 
 	out.Reset()
 	configInput := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","value":{"tier":"medium","backend":"claude","model":"gpt-5.4","effort":"medium"}}}}`
-	if err := server.ServeStdio(context.Background(), strings.NewReader(configInput), &out); err != nil {
+	if err := serveStdioWithSession(t, server, root, configInput, &out); err != nil {
 		t.Fatalf("ServeStdio config returned error: %v", err)
 	}
 	byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
@@ -123,7 +107,7 @@ func TestServeStdioConfigAgentsTierUsesDetectedHarness(t *testing.T) {
 	// that same detected harness reads it back.
 	out.Reset()
 	resolveInput := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"config.resolve_agent","arguments":{"tier":"medium","format":"json"}}}`
-	if err := server.ServeStdio(context.Background(), strings.NewReader(resolveInput), &out); err != nil {
+	if err := serveStdioWithSession(t, server, root, resolveInput, &out); err != nil {
 		t.Fatalf("ServeStdio config.resolve_agent returned error: %v", err)
 	}
 	byID = responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
@@ -179,20 +163,20 @@ func TestServeStdioConfigResolveAgentRedirectsDetectedPiToWerk(t *testing.T) {
 			server := NewServer(root, "test")
 			var out bytes.Buffer
 			initializeInput := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"ws-pi-bridge","version":"test"}}}`
-			if err := server.ServeStdio(context.Background(), strings.NewReader(initializeInput), &out); err != nil {
+			if err := serveStdioWithSession(t, server, root, initializeInput, &out); err != nil {
 				t.Fatalf("ServeStdio initialize returned error: %v", err)
 			}
 
 			out.Reset()
 			model := "provider/model-" + tier
 			configInput := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"harness":"werk","key":"agents.tier","value":{"tier":%q,"backend":"werk","model":%q,"effort":"high"}}}}`, tier, model)
-			if err := server.ServeStdio(context.Background(), strings.NewReader(configInput), &out); err != nil {
+			if err := serveStdioWithSession(t, server, root, configInput, &out); err != nil {
 				t.Fatalf("ServeStdio config.tune returned error: %v", err)
 			}
 
 			out.Reset()
 			resolveInput := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"config.resolve_agent","arguments":{"tier":%q,"format":"json"}}}`, tier)
-			if err := server.ServeStdio(context.Background(), strings.NewReader(resolveInput), &out); err != nil {
+			if err := serveStdioWithSession(t, server, root, resolveInput, &out); err != nil {
 				t.Fatalf("ServeStdio config.resolve_agent returned error: %v", err)
 			}
 			byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
@@ -313,25 +297,25 @@ func TestServeStdioConfigResolveAgentExplicitHarnessOverridesDetected(t *testing
 	server := NewServer(root, "test")
 	var out bytes.Buffer
 	initializeInput := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-cli","version":"test"}}}`
-	if err := server.ServeStdio(context.Background(), strings.NewReader(initializeInput), &out); err != nil {
+	if err := serveStdioWithSession(t, server, root, initializeInput, &out); err != nil {
 		t.Fatalf("ServeStdio initialize returned error: %v", err)
 	}
 
 	out.Reset()
 	seedCodexInput := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","value":{"tier":"medium","backend":"codex","model":"codex-medium-model"}}}}`
-	if err := server.ServeStdio(context.Background(), strings.NewReader(seedCodexInput), &out); err != nil {
+	if err := serveStdioWithSession(t, server, root, seedCodexInput, &out); err != nil {
 		t.Fatalf("ServeStdio config.tune (codex) returned error: %v", err)
 	}
 
 	out.Reset()
 	seedClaudeInput := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","harness":"claude","value":{"tier":"medium","backend":"claude","model":"claude-medium-model"}}}}`
-	if err := server.ServeStdio(context.Background(), strings.NewReader(seedClaudeInput), &out); err != nil {
+	if err := serveStdioWithSession(t, server, root, seedClaudeInput, &out); err != nil {
 		t.Fatalf("ServeStdio config.tune (claude) returned error: %v", err)
 	}
 
 	out.Reset()
 	resolveInput := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"config.resolve_agent","arguments":{"tier":"medium","harness":"claude","format":"json"}}}`
-	if err := server.ServeStdio(context.Background(), strings.NewReader(resolveInput), &out); err != nil {
+	if err := serveStdioWithSession(t, server, root, resolveInput, &out); err != nil {
 		t.Fatalf("ServeStdio config.resolve_agent returned error: %v", err)
 	}
 	byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
@@ -401,7 +385,7 @@ func TestServeStdioConfigAgentsTierAcceptsHarnessCaseInsensitively(t *testing.T)
 			var out bytes.Buffer
 			uniqueModel := "case-test-model-" + tc.bucketKey
 			configInput := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","harness":%q,"value":{"tier":"medium","backend":%q,"model":%q}}}}`, tc.harness, tc.backend, uniqueModel)
-			if err := server.ServeStdio(context.Background(), strings.NewReader(configInput+"\n"), &out); err != nil {
+			if err := serveStdioWithSession(t, server, root, configInput+"\n", &out); err != nil {
 				t.Fatalf("ServeStdio config returned error: %v", err)
 			}
 			byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
@@ -438,7 +422,7 @@ func TestServeStdioConfigAgentsTierScopesWriteAndResolve(t *testing.T) {
 	var out bytes.Buffer
 	for _, input := range inputs {
 		out.Reset()
-		if err := server.ServeStdio(context.Background(), strings.NewReader(input+"\n"), &out); err != nil {
+		if err := serveStdioWithSession(t, server, root, input+"\n", &out); err != nil {
 			t.Fatalf("ServeStdio: %v", err)
 		}
 		byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
@@ -494,7 +478,7 @@ func TestServeStdioConfigAgentsTierAcceptsTierSynonyms(t *testing.T) {
 			var out bytes.Buffer
 			model := "model-" + tc.canonicalKey
 			configInput := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","harness":"claude","value":{"tier":%q,"model":%q}}}}`, tc.tier, model)
-			if err := server.ServeStdio(context.Background(), strings.NewReader(configInput+"\n"), &out); err != nil {
+			if err := serveStdioWithSession(t, server, root, configInput+"\n", &out); err != nil {
 				t.Fatalf("ServeStdio config returned error: %v", err)
 			}
 			byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))

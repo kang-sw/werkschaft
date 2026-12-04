@@ -6,13 +6,14 @@
 // resolver, so this page never re-implements resolution. An edit becomes a
 // draft the daemon previews (POST .../preview) before it can be saved through
 // /api/config/set, which validates again; a cycle or the hop limit shows
-// inline and leaves the stored graph in force. The graph has two scopes: the
-// global one (every worktree) and the project's own, which replaces the
-// global one wholesale and alone may hold the `bare` size pointers. A project
-// that stores nothing inherits the global graph; its first edit silently
-// copies that graph into an override (undoable), and "reset" stages unsetting
-// the override, which a save commits. A save carries the revision of the
-// scope's own file, and the daemon refuses it once that file has changed
+// The graph follows the Settings page scope: global (machine-wide) or the
+// selected workspace's project scope (which replaces global routes while
+// inheriting global bundles and alone may hold `bare` size pointers). Repo and
+// session scopes show read-only guidance without requesting the graph. A
+// project that stores nothing inherits the global graph; its first edit
+// silently copies that graph into an override (undoable), and "reset" stages
+// unsetting the override, which a save commits. A save carries the revision of
+// the scope's own file, and the daemon refuses it once that file has changed
 // (another tab saved meanwhile). Drafts live in this page only; nothing is
 // stored in the browser but the simulation harnesses (best effort).
 //
@@ -26,6 +27,7 @@
   const CALLER_KEY = "ws.settings.tierCaller";
   const LEAD_KEY = "ws.settings.tierLead";
   const NEW_GROUP_KEY = "ws.settings.tierNewGroup";
+  const EDIT_BUNDLE_KEY = "ws.settings.tierEditBundle";
 
   async function call(path, body) {
     const opts = { credentials: "same-origin", cache: "no-store" };
@@ -50,16 +52,21 @@
   }
 
   function render(ctx) {
-    const editable = !!ctx.editable;
+    const pageSel = ctx.selection || { scope: ctx.scope || "global", target: "", context: { worktree: "", session: "" } };
+    const pageCtx = pageSel.context || { worktree: "", session: "" };
+    const pageScope = ctx.scope || pageSel.scope || "global";
+    const unsupported = pageScope === "repo" || pageScope === "session";
+    const editable = !!ctx.editable && !unsupported && pageScope !== "builtin";
+    const globalWorktree = ctx.globalContextWorktree || pageCtx.worktree || "";
     const callerState = ctx.callerState || {};
     let triedSessionFallback = false;
     const sessionCaller = callerState.manual ? "" : ctx.sessionHarness || "";
     const blank = function () { return { saved: null, revision: "", cur: null, undo: [], label: "", base: null, notice: "" }; };
     const S = {
       leadHarness: storedCaller(LEAD_KEY),
-      scope: ctx.scope === "project" ? "project" : "global", harness: callerState.manual || sessionCaller || storedCaller(), view: null, loading: true, loadError: "",
+      scope: pageScope === "project" ? "project" : "global", harness: callerState.manual || sessionCaller || storedCaller(), view: null, loading: !unsupported, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, selected: null, bundleDraft: null, drag: null,
-      seq: 0, cseq: 0, saving: false, switching: false, flash: "", late: false
+      seq: 0, cseq: 0, saving: false, flash: "", late: false
     };
     const sc = () => S.scopes[S.scope];
     const card = el("section", "sgroup tr-card");
@@ -132,7 +139,7 @@
       return s.cur;
     }
     function edit(label, fn, flash) {
-      if (!editable || !S.view || S.saving || S.switching) return;
+      if (!editable || !S.view || S.saving) return;
       const s = sc();
       s.undo.push({ cur: M.clone(s.cur), label: s.label });
       const routing = ensureCur();
@@ -144,7 +151,7 @@
     }
     function undo() {
       const s = sc();
-      if (S.saving || S.switching || !s.undo.length) return;
+      if (S.saving || !s.undo.length) return;
       const u = s.undo.pop();
       s.cur = u.cur;
       s.label = u.label;
@@ -152,7 +159,7 @@
     }
     async function discard() {
       const s = sc();
-      if (S.saving || S.switching || (!s.notice && !dirty(S.scope))) return;
+      if (S.saving || (!s.notice && !dirty(S.scope))) return;
       if (s.notice) {
         S.saving = true;
         renderDock();
@@ -171,7 +178,7 @@
     // the global graph, the global scope the packaged defaults. Save commits.
     function resetScope() {
       const s = sc();
-      if (S.saving || S.switching || M.norm(s.cur) === null) return;
+      if (S.saving || M.norm(s.cur) === null) return;
       s.undo.push({ cur: M.clone(s.cur), label: s.label });
       s.cur = null;
       s.label = tr("js.settings.tier_routing.edit.reset_scope");
@@ -186,10 +193,34 @@
     }
 
     // ---- data flow
-    const selection = (scope) => ({ scope: scope, target: "", context: { worktree: "", session: "" } });
-    function query(scope) {
-      return "/api/config/tier-routing?scope=" + scope + "&harness=" + encodeURIComponent(S.harness || "") + "&lead_harness=" + encodeURIComponent(S.leadHarness || "");
+    function selectionFor(targetScope) {
+      if (targetScope === "project") {
+        return {
+          scope: "project",
+          target: pageSel.target || "",
+          context: { worktree: pageCtx.worktree || "", session: pageCtx.session || "" }
+        };
+      }
+      const sameWorktree = Boolean(pageCtx.worktree && globalWorktree === pageCtx.worktree);
+      return {
+        scope: "global",
+        target: "",
+        context: { worktree: globalWorktree, session: sameWorktree ? (pageCtx.session || "") : "" }
+      };
     }
+    function query(targetScope) {
+      const sel = selectionFor(targetScope);
+      const params = new URLSearchParams({
+        scope: sel.scope,
+        harness: S.harness || "",
+        lead_harness: S.leadHarness || ""
+      });
+      if (sel.scope === "project" && sel.target) params.set("target", sel.target);
+      if (sel.context.worktree) params.set("worktree", sel.context.worktree);
+      if (sel.context.session) params.set("session", sel.context.session);
+      return "/api/config/tier-routing?" + params.toString();
+    }
+    function activeScopes() { return S.scope === "project" ? ["global", "project"] : ["global"]; }
     // loadScope reads a scope's stored graph and its description; fresh also
     // restarts the draft from the stored value.
     async function loadScope(scope, fresh, stale) {
@@ -214,30 +245,39 @@
       S.harness = result.json.harness;
       return result.json;
     }
-    function consumePendingNewGroup() {
-      if (!editable) return false;
+    function consumePending(key, want) {
+      if (!editable) return "";
       try {
-        const pending = sessionStorage.getItem(NEW_GROUP_KEY);
-        if (!pending) return false;
-        sessionStorage.removeItem(NEW_GROUP_KEY);
-        return pending === S.scope;
+        const pending = sessionStorage.getItem(key);
+        if (!pending) return "";
+        sessionStorage.removeItem(key);
+        return want ? (pending === want ? pending : "") : pending;
       } catch (error) {
-        return false;
+        return "";
       }
     }
     async function init() {
+      if (unsupported) {
+        S.loading = false;
+        renderAll();
+        return;
+      }
       // Claim once before I/O; a failed load or another writable scope expires it.
-      const pendingNewGroup = consumePendingNewGroup();
+      const pendingNewGroup = Boolean(consumePending(NEW_GROUP_KEY, S.scope));
+      const pendingBundle = S.scope === "global" ? consumePending(EDIT_BUNDLE_KEY) : "";
       S.loading = true;
       S.loadError = "";
       renderAll();
       try {
-        await loadScope("global", true);
-        await loadScope("project", true);
+        for (const scName of activeScopes()) {
+          await loadScope(scName, true);
+        }
         if (!S.selected) S.selected = null;
         await refresh();
         if (pendingNewGroup) {
           select({ type: "newgroup" });
+        } else if (pendingBundle && S.view && M.findGlobalBundle(S.view, pendingBundle)) {
+          select({ type: "bundle", name: pendingBundle });
         }
       } catch (error) {
         S.loadError = error.code || "config_error";
@@ -246,11 +286,12 @@
       }
     }
     async function refresh() {
+      if (unsupported) return true;
       const mine = ++S.seq, s = sc();
       let view = s.base;
       if (dirty(S.scope)) {
         const value = M.norm(s.cur);
-        const result = await call("/api/config/tier-routing/preview", Object.assign(selection(S.scope), { harness: S.harness, lead_harness: S.leadHarness, value: value === null ? null : value }));
+        const result = await call("/api/config/tier-routing/preview", Object.assign(selectionFor(S.scope), { harness: S.harness, lead_harness: S.leadHarness, value: value === null ? null : value }));
         if (mine !== S.seq) return true;
         if (!result.ok) { toast(failText(result), "bad"); return false; }
         view = result.json;
@@ -268,11 +309,11 @@
     }
     async function save(rename) {
       const s = sc();
-      if (S.saving || S.switching || !editable) return;
+      if (S.saving || !editable) return;
       S.saving = true;
       renderDock();
       const scope = S.scope, value = M.norm(s.cur);
-      const request = Object.assign(selection(scope), { key: ctx.entry.key, selectors: {}, revision: s.revision || "" });
+      const request = Object.assign(selectionFor(scope), { key: ctx.entry.key, selectors: {}, revision: s.revision || "" });
       if (value !== null) request.value = value;
       if (rename) request.bundle_rename = rename;
       const result = await call("/api/config/" + (value === null ? "reset" : "set"), request);
@@ -291,9 +332,9 @@
         return;
       }
       if (ctx.onSaved) ctx.onSaved(result.json, scope);
-      // The other scope's description depends on this one (a project inherits
-      // the global graph, the global view notes a project override): reread both.
-      try { await Promise.all([loadScope(scope, true), loadScope(scope === "global" ? "project" : "global", false)]); } catch (error) { /* shown on the next load */ }
+      try {
+        await Promise.all(activeScopes().map(function (k) { return loadScope(k, k === scope); }));
+      } catch (error) { /* shown on the next load */ }
       S.saving = false;
       if (rename) S.selected = { type: "bundle", name: rename.to };
       const left = result.json.project_references_left || [];
@@ -301,41 +342,20 @@
       else toast(tr("js.settings.tier_routing.toast.saved", scope === "global" ? tr("js.settings.tier_routing.scope.global") : projectLabel(), s.revision), "ok");
       await refresh();
     }
-    // A scope whose preview fails is not entered: the page stays on the scope
-    // it was showing, so an edit never meets a view of the other scope.
-    async function setScope(scope, selected) {
-      if (S.scope === scope || S.switching || S.saving) return;
-      const prior = { scope: S.scope, selected: S.selected, draft: S.bundleDraft };
-      S.scope = scope;
-      S.selected = selected || null;
-      S.bundleDraft = null;
-      S.hover = null;
-      S.switching = true;
-      const ok = await refresh();
-      S.switching = false;
-      if (ok === false) {
-        S.scope = prior.scope;
-        S.selected = prior.selected;
-        S.bundleDraft = prior.draft;
-        renderAll();
-      }
-    }
     async function setCaller(harness, lead) {
       if (!lead) callerState.manual = harness;
       const mine = ++S.cseq;
       if (lead) S.leadHarness = harness; else S.harness = harness;
       try { localStorage.setItem(lead ? LEAD_KEY : CALLER_KEY, harness); } catch (error) { /* storage may be unavailable */ }
-      try { await Promise.all(["global", "project"].map(function (k) { return loadScope(k, false, function () { return mine !== S.cseq; }); })); } catch (error) { /* shown on refresh */ }
+      try { await Promise.all(activeScopes().map(function (k) { return loadScope(k, false, function () { return mine !== S.cseq; }); })); } catch (error) { /* shown on refresh */ }
       if (mine === S.cseq) refresh();
     }
-    // The project config is not tied to one worktree, so the scope is named by
-    // the plain word, not by a repository.
-    function projectLabel() { return tr("js.settings.tier_routing.prec.project"); }
+    function projectLabel() { return ctx.workspaceName || tr("js.settings.tier_routing.prec.project"); }
 
     // ---- selection, hover, drop
     function select(sel) {
       hideRoleTip();
-      if (S.switching || S.saving) return;
+      if (S.saving) return;
       S.selected = sel;
       if (!sel || sel.type !== "newbundle") S.bundleDraft = null;
       if (sel) {
@@ -357,12 +377,12 @@
       applyFocus();
     }
     function newBundle() {
-      if (!editable || S.scope !== "global" || S.saving || S.switching) return;
+      if (!editable || S.scope !== "global" || S.saving) return;
       S.bundleDraft = { name: "", slots: {} };
       select({ type: "newbundle" });
     }
     function applyDrop(src, res) {
-      if (S.saving || S.switching) return;
+      if (S.saving) return;
       const name = src.type === "node" ? src.name : tr("js.settings.tier_routing.bare.title") + " " + src.size;
       const pointer = res.ptr || tr("js.settings.tier_routing.chip.caller");
       if (src.type === "node") edit(tr("js.settings.tier_routing.edit.pointer", src.name, pointer), function (r) { M.setPtr(r, src.name, src.selector || "*", res.ptr); }, src.name);
@@ -375,12 +395,15 @@
       S: S, root: card, editable: editable, edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
       newBundle: newBundle,
       editGlobal: function (name) {
-        if (editable) setScope("global", name ? { type: "bundle", name: name } : null);
-        else if (ctx.openScope && ctx.canOpenScope && ctx.canOpenScope("global")) ctx.openScope("global");
+        if (!ctx.openScope || !ctx.canOpenScope || !ctx.canOpenScope("global")) return;
+        if (name) { try { sessionStorage.setItem(EDIT_BUNDLE_KEY, name); } catch (error) { /* best effort */ } }
+        let ok = false;
+        try { ok = ctx.openScope("global") !== false; } catch (error) { ok = false; }
+        if (!ok && name) { try { sessionStorage.removeItem(EDIT_BUNDLE_KEY); } catch (error) { /* best effort */ } }
       },
-      canEditGlobal: editable || Boolean(ctx.openScope && ctx.canOpenScope && ctx.canOpenScope("global")),
+      canEditGlobal: Boolean(ctx.openScope && ctx.canOpenScope && ctx.canOpenScope("global")),
       renameBundle: function (from, to) {
-        if (editable && S.scope === "global" && !S.switching && sc().cur && Object.hasOwn(sc().cur.bundles || {}, from)) save({ from: from, to: to });
+        if (editable && S.scope === "global" && sc().cur && Object.hasOwn(sc().cur.bundles || {}, from)) save({ from: from, to: to });
       },
       toggleNode: toggleNode, applyDrop: applyDrop,
       afterDrag: function () { if (S.late) { S.late = false; renderAll(); } }
@@ -389,7 +412,7 @@
     const floating = window.WsTierInspector.floating(host);
 
     // ---- rendering
-    function renderAll() { if (disposed) return; renderStatus(); renderScopeBar(); renderToolBar(); renderBody(); renderDock(); }
+    function renderAll() { if (disposed) return; renderStatus(); renderScopeHeader(); renderToolBar(); renderBody(); renderDock(); }
     function renderStatus() {
       const v = S.view;
       status.className = "status" + (v ? (v.error ? " bad" : " ok") : "");
@@ -411,15 +434,27 @@
       });
       return group;
     }
-    function renderScopeBar() {
+    function renderScopeHeader() {
       scopeBar.replaceChildren();
+      if (unsupported) {
+        scopeBar.hidden = true;
+        return;
+      }
+      scopeBar.hidden = false;
       const proj = S.scopes.project, over = M.norm(proj.cur) !== null;
-      const box = el("div", "scope-box");
-      box.append(el("span", "blbl", tr("js.settings.tier_routing.scope.label")), seg([
-        { value: "global", label: tr("js.settings.tier_routing.scope.global"), dot: dirty("global") },
-        { value: "project", label: projectLabel(), dot: dirty("project") }
-      ], S.scope, setScope, tr("js.settings.tier_routing.scope.label")));
-      scopeBar.append(box);
+      const ident = el("span", "tr-scope-ident");
+      ident.dataset.tierScopeIdent = S.scope;
+      ident.textContent = S.scope === "project"
+        ? (ctx.workspaceName ? tr("js.settings.tier_routing.header.project", ctx.workspaceName) : tr("js.settings.tier_routing.prec.project"))
+        : tr("js.settings.tier_routing.header.global");
+      scopeBar.append(ident);
+      const savePath = (S.view && S.view.path) || ctx.snapshotPath || "";
+      if (savePath) {
+        const pathEl = el("code", "tr-scope-path", savePath);
+        pathEl.dataset.tierSavePath = "1";
+        pathEl.title = savePath;
+        scopeBar.append(pathEl);
+      }
       let badge;
       if (S.scope === "project") {
         badge = el("span", "scope-badge " + (over ? "over" : "inh"));
@@ -431,7 +466,7 @@
         badge.append(el("i"), el("span", "", tr("js.settings.tier_routing.scope")));
       }
       scopeBar.append(badge);
-      if (S.scope === "global" && proj.saved) {
+      if (S.scope === "global" && S.view && S.view.project_override) {
         const soft = el("span", "scope-badge over soft", "");
         soft.append(el("i"), el("span", "", tr("js.settings.tier_routing.scope.shadowed", projectLabel())));
         soft.title = tr("js.settings.tier_routing.scope.shadowed_hint");
@@ -441,9 +476,9 @@
       const prec = el("span", "prec");
       prec.title = tr("js.settings.tier_routing.prec.hint");
       const activeProject = S.scope === "project" && over, activeGlobal = !activeProject;
-      [["js.settings.tier_routing.prec.project", activeProject, false], ["js.settings.tier_routing.prec.global", activeGlobal, false], ["js.settings.tier_routing.prec.base", true, true]].forEach(function (c, i) {
+      [[projectLabel(), activeProject, false], [tr("js.settings.tier_routing.prec.global"), activeGlobal, false], [tr("js.settings.tier_routing.prec.base"), true, true]].forEach(function (c, i) {
         if (i) prec.append(el("span", "prec-arr", "›"));
-        prec.append(el("span", "prec-step" + (c[1] ? " on" : "") + (c[2] ? " base" : ""), tr(c[0])));
+        prec.append(el("span", "prec-step" + (c[1] ? " on" : "") + (c[2] ? " base" : ""), c[0]));
       });
       scopeBar.append(prec);
       if (editable) {
@@ -456,6 +491,12 @@
       }
     }
     function renderToolBar() {
+      if (unsupported) {
+        toolBar.hidden = true;
+        toolBar.replaceChildren();
+        return;
+      }
+      toolBar.hidden = false;
       const state = JSON.stringify([S.scope, S.view && S.view.harnesses, S.view && S.view.harness, S.view && S.view.lead_harness, S.leadHarness]);
       if (renderToolBar.state === state) return;
       renderToolBar.state = state;
@@ -550,6 +591,10 @@
       floating.close();
       body.replaceChildren();
       if (observer) { observer.disconnect(); observer = null; }
+      if (unsupported) {
+        body.append(G.unsupportedBanner(pageScope, projectLabel(), ctx));
+        return;
+      }
       if (S.loadError) {
         body.append(note(tr(codeKey(S.loadError)), "bad", "alert"), btn("btn", tr("js.settings.tier_routing.retry"), init));
         return;
@@ -608,6 +653,11 @@
     }
     function renderDock() {
       dock.replaceChildren();
+      if (unsupported) {
+        dock.hidden = true;
+        return;
+      }
+      dock.hidden = false;
       const s = sc(), changed = dirty(S.scope), count = M.diffCount(M.norm(s.cur), M.norm(s.saved));
       dock.append(el("div", "trace"));
       const bar = el("div", "dirty" + (changed ? " on" : ""));
@@ -641,8 +691,9 @@
 
     // Keep each dirty graph paired with the revision it was edited from.
     card.wsRefreshAfterTransfer = async function (preserveInputs) {
+      if (unsupported) return false;
       let conflict = false;
-      await Promise.all(["global", "project"].map(async function (scope) {
+      await Promise.all(activeScopes().map(async function (scope) {
         const preserve = preserveInputs || dirty(scope);
         await loadScope(scope, !preserve);
         if (preserve) {

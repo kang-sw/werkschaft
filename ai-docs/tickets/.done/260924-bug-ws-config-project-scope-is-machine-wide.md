@@ -1,13 +1,13 @@
 ---
 title: "ScopeProject 클론 단위 격리 · HTTP target 실반영 · 티어 라우팅 설정 UI 범위 통합 및 config.list 표시 수정"
-blocked-by: 261204-feat-tier-routing-triage-group-split
 related:
-  261204-feat-tier-routing-triage-group-split: "prerequisite: in flight on the same files (tier_routing.go byte cap, config_tier_routing.go, dashboard-settings-tiers*.js, release-compatibility.md row 36)"
+  261204-feat-tier-routing-triage-group-split: "prerequisite (closed and merged before this ticket's implementation): same files (tier_routing.go byte cap, config_tier_routing.go, dashboard-settings-tiers*.js, release-compatibility.md row 36)"
   261119-feat-ws-config-git-sync: "its Decision 10 (1705)=b leaves the project file untouched on first enable; after this ticket that file is the per-clone proj/<rootID>/config.json"
 sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 8cf8e443af5deccb
 sage-review-design-reviewed: 8cf8e443af5deccb
+completed: 2026-12-04
 ---
 
 # ScopeProject per-clone isolation, HTTP `target` wiring, Tier Routing Settings scope unification, and `config.list` display fix
@@ -414,6 +414,80 @@ card still sends `target: ""`, which Phase 1 answers with
      honor `target`; the global-edit precondition checks the selected clone
      only; settings export/import of the project scope uses the target clone.
 
+### Result (105c0dcb6) - 2026-12-04
+
+- **Landed** (`41ed391c8`, `5de313de2`, `a9b4520db`, `4195f3752`,
+  `18da9f15b`, `3170de83a`; testwait baseline rekey `105c0dcb6`):
+  - Storage and migration (`41ed391c8`): `wsconfig.Options.ProjectRoot`;
+    `Path` resolves `<CacheRoot>/proj/<rootID>/config.json` through the new
+    `wsstate/clone_dir.go` (memoized per anchor). Unanchored reads see no
+    project layer, and unanchored writes return `ErrNoProjectAnchor`.
+    `LegacyPath` exists for migration and tests only. The locked copy
+    migration in `wsconfig/project_scope.go` writes
+    `legacy_copy {source, copied_at}` and leaves the legacy bytes untouched. A
+    process memo stops repeat legacy stats. `Show`/`ShowResolved` moved to the
+    new `wsconfig/project_view.go`, and the stale comments are corrected.
+  - Caller anchoring (`5de313de2`, `a9b4520db`): MCP handlers use
+    `sessionConfigOptions(sessionKey)`. These paths are anchored to the caller
+    clone: tier routing for agent.spawn and playbook render, `config.tune`,
+    `config.list`, the workflow-manual resolvers, and the whiteboard and
+    tracker bodies. `resolveAgentTier` moved to the new
+    `mcp/tier_routing_resolve.go`. `wsagent` uses the record root, and
+    `cmd/ws-mcp` uses the CLI root.
+  - `config.list` (`4195f3752`): adds structured winner rows
+    (`agent.tier_routing`, `worktree.profile.<name>`) with their winning scope.
+    Per-scope paths (`View.Paths`) print under `path:` via the new
+    `mcp/config_list_view.go`. Hidden keys stay hidden.
+  - HTTP (`18da9f15b`): `resolveConfig` anchors the project scope to the
+    `target` workspace path, else `context.worktree`, else answers
+    `target_not_found`. Mutation, layers, tier-routing GET/preview (which gain
+    `path`), the global-edit precondition, and export/import all use those
+    options. Transfers exclude `legacy_copy`. Tier routing answers
+    repo/session with 409 `scope_unsupported`. The snapshot gains
+    `legacy_copy`. `POST /api/config/project/{clear,keep}` (TrustedWrite) live
+    in the new `wsdashboard/config_project_routes.go`, which Phase 2 step 4
+    uses.
+  - Release compatibility (`3170de83a`): new Scenario Sheet row 37: T0
+    forward for anchored callers, T1 backward, and T0 for the additive
+    surfaces. It records the unanchored residuals R1–R6. Row 20 now names the
+    clone file.
+- **Verification** (w5090 final gate at `3c637b890`):
+  - Asset generation (`build.mjs`, `go generate`,
+    `generate-package-assets --check`), `go build ./...`, and
+    `GOOS=windows go vet ./...` all pass.
+  - `go test -race`: wsconfig (23.5s), wsstate (2.8s) and wsconfigservice
+    (2.0s) pass.
+  - `go test -short` over 75 packages: wsconfig, wsstate, wsconfigservice and
+    cmd/ws-mcp pass.
+  - mcp fails only on the pre-existing
+    `TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance`. wsagent fails
+    only on the pre-existing `TestCommonCodeHasNoHarnessNameBranch`
+    (`account_slot_signin.go`).
+  - `TestTestwaitRatchet` failed because of the moved legacy waits.
+    `105c0dcb6` rekeys them, and the w5090 rerun passes.
+  - wsrsrc `TestValidateRealTree` fails on a stale, empty
+    `agents-plugin-wsflow/rsrc/lead-discuss/` directory in the w5090 sync
+    copy. That directory is absent locally and at base, and this branch
+    changes nothing under `agents-plugin-wsflow`.
+- **Decisions:**
+  - Added `wsconfig.Options.Env` so hosted tool calls resolve clone identity
+    with the connection's PATH and GIT_* (`TestHostedToolsRunGitOnTheConnectionPATH`).
+    Test fixtures that set a partial Env gained PATH/SystemRoot. No runtime
+    fallback was added.
+  - CLI `ShowResolved` prints no per-scope paths. `View.Paths` is shown by MCP
+    `config.list` only.
+  - Size caps: `mcp/tier_routing.go` 15,812 → 12,038 B and
+    `mcp/server_config.go` 56,851 → 55,315 B. `wsconfig/tier_routing.go` is
+    unchanged at 43,380 B. New code went into new files.
+  - Unanchored residuals R1–R6 read global/builtin values by design and are
+    recorded in compat row 37:
+    - R1: daemon-wide `wsagent` support choices
+    - R2: companion tier selection
+    - R3: dashboard startup settings
+    - R4: whiteboard/tracker refusal sections
+    - R5: keyless `config.resolve_agent`
+    - R6: empty-key `sessionConfigOptions`
+
 ### Phase 2: Settings UI scope unification and the legacy-copy notice
 
 Depends on Phase 1.
@@ -463,6 +537,77 @@ Depends on Phase 1.
    clone file; the notice appears for a migrated clone, Clear empties its
    overrides and the notice disappears, and Keep keeps values and removes the
    notice. `wsi18n` parity tests pass.
+
+### Result (105c0dcb6) - 2026-12-04
+
+- **Landed** (`65684a5f7`, `a34c8b0db`, `3c637b890`; the HTTP routes are from
+  Phase 1's `18da9f15b`):
+  - The Tier Routing card and the `agents.tier` matrix follow the page's
+    scope, target and context. Removed: the card's own scope segment,
+    `setScope`, the per-card `selection(scope)`, and the matrix's hardcoded
+    `target: ""`. The Global view sends the selected workspace's worktree
+    settings ID as `context.worktree`, and `prec.project` shows the workspace
+    name.
+  - The card header shows the workspace name (Project) or the machine scope
+    (Global), plus the snapshot's save path.
+  - With the page scope at repo or session, the card shows a read-only
+    `scope_unsupported` banner with Global/Project `scopeHref` links and sends
+    no tier-routing request.
+  - Legacy-copy notice: the new lazy module
+    `frontend/src/settings-project-notice.ts` (with
+    `dashboard-settings-legacy-notice.css` and a mount point in
+    `dashboard.tmpl`) shows the source path and date. Its Clear action has a
+    confirm step; Clear and Keep call `POST /api/config/project/{clear,keep}`,
+    then refresh the snapshot.
+  - Project-scope callers: new rail helpers in `shell.js`
+    (`railActiveWorkspace`, `railWorkspaceInfo`, `railProjectForWorktree`).
+    `dashboard-onboarding.js` `setConfigWith`/`resetConfig` send the active
+    workspace target, and send no request when there is none. The nav code
+    moved to `dashboard-settings-nav.js`, so `dashboard-settings.js` shrank
+    from 53,651 to 51,445 B.
+  - i18n: 15 keys added to all 11 tables (`js.settings.legacy_copy.*`,
+    `js.settings.tier_routing.header.{global,project}`,
+    `js.settings.tier_routing.unsupported.{title,body}`).
+    `js.settings.project_path` is updated, and
+    `js.settings.tier_routing.scope.label` is deleted.
+  - Docs: updated the `tier_routing` paragraph in `config-settings-ui.md`.
+  - Tests: new `TestTierRoutingScopeUI` and `TestTierRoutingScopeBrowser`
+    cover scope switching, the banner, the save path, project isolation, and
+    the legacy notice's Clear/Keep. They live in the split files
+    `tier-routing-scope-ui.test.cjs`, `tier-routing-ui-harness.cjs`,
+    `tier-routing-scope.browser.cjs` and `tier-routing-browser-helpers.cjs`.
+    `companion-settings.browser.cjs` now opens the project scope with a rail
+    workspace target.
+- **Verification** (w5090 final gate at `3c637b890`; build, generate,
+  `--check` and vet as in Phase 1):
+  - The browser run passes all Settings*, TierRouting*, Onboarding*,
+    SettingsTransfer* and GeneratedAssetEmbedSmoke tests.
+  - Leaf runs also hit two pre-existing Settings browser failures:
+    `SettingsGearScopeBrowser:99` (fails identically at base `a07341468`) and
+    `SettingsIAReorgBrowser:66`.
+  - Frontend `npm` verify passes 706 tests.
+  - wsi18n parity passes, apart from the pre-existing missing `js.loading` in
+    `overview.js`.
+  - Pre-existing or unrelated wsdashboard failures:
+    - `TestCSSClassesDoNotCollideAcrossModules` (`.li`)
+    - `RailSessionRowBrowser:76`
+    - `BoardSnapDeck0512Browser`, `BoardSnapDeckP4Browser`
+    - `BoardTopicSkipKeepsHeadsAndSheets`, `BoardFramesMountAtEveryInsert`,
+      `BoardKeepWiring`
+    - `ScriptLineStartMetadata`, `SessionOverlayLayerScale`
+    - Seven `TestCompanion*Browser` tests. They fail on companion dock,
+      pointer-passthrough and rim assertions in files this branch does not
+      touch. `CompanionSettingsVrmAndTheme`'s console errors are four 404s from
+      the messenger's `/api/companion/brain` fetch, which that fixture does not
+      stub. The lead confirmed the dock failures on `develop`.
+- **Decisions:**
+  - code-review-lite I-01 (file growth): split the two tier-routing testdata
+    files, so `tier-routing-ui.test.cjs` (56,389 → 37,653 B) and
+    `tier-routing.browser.cjs` (53,546 → 51,235 B) end below base size.
+  - Accepted the growth of the 11 i18n tables, `release-compatibility.md`,
+    and `dashboard.tmpl` (+154 B). These file types are outside the source
+    size guard, and step 5 requires the i18n growth.
+  - No approved visual reference is linked, so no visual comparison was done.
 
 ## Verification Plan
 

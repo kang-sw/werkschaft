@@ -11,9 +11,10 @@ declare global {
 export interface SettingsTransferOptions {
   mode: TransferMode;
   selection: TransferSelection;
+  projectTarget?: string;
   initialCategories?: string[];
   trigger?: HTMLElement;
-  /** Refresh general settings and routing snapshots for both scopes; true preserves a visible editor draft conflict. */
+  /** Refresh general settings and routing snapshots for active scopes; true preserves a visible editor draft conflict. */
   onApplied: () => Promise<boolean>;
 }
 
@@ -146,9 +147,12 @@ export async function openSettingsTransfer(options: SettingsTransferOptions): Pr
   modeLabel.append(mode);
   const targetLabel = el("label", "", tr("target"));
   const target = el("select");
+  const projectTarget = options.selection.scope === "project" ? options.selection.target : (options.projectTarget ?? "");
+  const hasProject = Boolean(projectTarget || options.selection.context.worktree);
   for (const value of ["global", "project"]) {
     const option = el("option", "", tr(value));
     option.value = value;
+    if (value === "project" && !hasProject) option.disabled = true;
     target.append(option);
   }
   target.value = model.target.scope;
@@ -402,7 +406,7 @@ export async function openSettingsTransfer(options: SettingsTransferOptions): Pr
   });
   target.addEventListener("change", () => {
     model.setTarget({ ...options.selection, scope: target.value as TransferSelection["scope"],
-      target: target.value === "global" ? "" : options.selection.scope === "project" ? options.selection.target : "" });
+      target: target.value === "global" ? "" : projectTarget });
     showStatus("preview_required");
     void load();
   });

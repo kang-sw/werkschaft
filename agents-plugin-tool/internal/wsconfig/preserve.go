@@ -35,7 +35,7 @@ func preserveConfigMembers(original []byte, cfg Config) ([]byte, error) {
 	}
 	edited["agents"] = agents
 	for key := range members {
-		if jsonNameIs(key, "schema_version", "agents", "overrides", "structured_overrides") {
+		if jsonNameIs(key, "schema_version", "agents", "overrides", "structured_overrides", "legacy_copy") {
 			delete(members, key)
 		}
 	}

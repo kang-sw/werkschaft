@@ -270,6 +270,13 @@ func TestHostedToolsRunGitOnTheConnectionPATH(t *testing.T) {
 	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env, OwnerPID: os.Getppid()})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 
+	if _, err := wsconfig.Path(s.sessionConfigOptions(key)); err != nil {
+		t.Fatal(err)
+	}
+	if log := readGitLog(t, logPath); !strings.Contains(log, "--git-common-dir") {
+		t.Fatalf("clone identity did not use the connection git: %s", log)
+	}
+
 	const sparseScope = "config --type=bool --get core.sparseCheckout"
 	for i, c := range []struct {
 		tool string
@@ -280,9 +287,9 @@ func TestHostedToolsRunGitOnTheConnectionPATH(t *testing.T) {
 		{"tickets.query", map[string]any{"ticket_stem": "260101-feat-alpha"}, []string{sparseScope}},
 		{"tickets.sage_gate", map[string]any{"stem": "260102-epic-beta", "landing": "todo"}, []string{"log --follow"}},
 		{"review.marker", map[string]any{"bootstrap": true}, []string{"rev-parse HEAD"}},
-		{"workflow_manual", nil, []string{"symbolic-ref --short refs/remotes/origin/HEAD", "log --first-parent --merges", "diff --raw --numstat", "--git-common-dir"}},
+		{"workflow_manual", nil, []string{"symbolic-ref --short refs/remotes/origin/HEAD", "log --first-parent --merges", "diff --raw --numstat"}},
 		// The rest resolve the worktree identity through wsstate.Ensure, which
-		// remembers it per top level after the first resolution above (and
+		// remembers it per top level after the anchored config resolution (and
 		// revalidates it by a stat of .git), so they run no further git for
 		// it; the call above already proved that resolution uses the
 		// connection's git.

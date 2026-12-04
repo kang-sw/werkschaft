@@ -495,5 +495,35 @@
     return translated && translated !== key ? translated : node.description;
   }
 
-  window.WsTierGraph = { roleDescription: roleDescription, el: el, btn: btn, svgEl: svgEl, graph: graph, bundleMatrix: bundleMatrix, matrixText: matrixText, slotChip: slotChip, slotSummary: slotSummary, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips };
+  function unsupportedBanner(pageScope, projectLabel, ctx) {
+    const tr = (...args) => window.wsT(...args);
+    const banner = el("div", "tr-unsupported");
+    banner.dataset.tierUnsupported = pageScope;
+    banner.setAttribute("role", "status");
+    const scopeKey = pageScope === "repo" ? "js.settings.scope.repo" : "js.settings.scope.session";
+    banner.append(
+      el("strong", "tr-unsupported-title", tr("js.settings.tier_routing.unsupported.title")),
+      el("p", "tr-unsupported-body", tr("js.settings.tier_routing.unsupported.body", tr(scopeKey)))
+    );
+    const acts = el("div", "tr-unsupported-acts");
+    function link(targetScope, label) {
+      const a = el("a", "btn ghost tr-open-scope", label);
+      a.href = (ctx.scopeHref && ctx.scopeHref(targetScope)) || "#";
+      a.dataset.tierOpenScope = targetScope;
+      a.addEventListener("click", function (e) {
+        if (ctx.openScope) { e.preventDefault(); ctx.openScope(targetScope); }
+      });
+      return a;
+    }
+    if ((ctx.scopeHref && ctx.scopeHref("global")) || (ctx.canOpenScope && ctx.canOpenScope("global"))) {
+      acts.append(link("global", tr("js.settings.tier_routing.open_scope", tr("js.settings.tier_routing.scope.global"))));
+    }
+    if ((ctx.scopeHref && ctx.scopeHref("project")) || (ctx.canOpenScope && ctx.canOpenScope("project"))) {
+      acts.append(link("project", tr("js.settings.tier_routing.open_scope", projectLabel)));
+    }
+    if (acts.children.length) banner.append(acts);
+    return banner;
+  }
+
+  window.WsTierGraph = { roleDescription: roleDescription, el: el, btn: btn, svgEl: svgEl, graph: graph, bundleMatrix: bundleMatrix, matrixText: matrixText, slotChip: slotChip, slotSummary: slotSummary, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, unsupportedBanner: unsupportedBanner };
 })();

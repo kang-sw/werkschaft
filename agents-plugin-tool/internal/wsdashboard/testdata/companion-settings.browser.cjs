@@ -287,7 +287,9 @@ async function shot(page, name) {
 
     // Open Settings from a non-global scope (project) directly at ?section=companion -> controls stay editable and write to global scope!
     const writesBeforeNonGlobal = writes.length;
-    await page.goto(base + '/settings?scope=project&section=companion');
+    const wsTarget = await page.locator('.rail .wsbar [data-scope-entry="project"]').first().getAttribute('data-settings-target');
+    assert.ok(wsTarget, 'rail exposes a workspace settings target');
+    await page.goto(base + '/settings?scope=project&target=' + encodeURIComponent(wsTarget) + '&section=companion');
     await settingsDialog.waitFor();
     const sessFrame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const standaloneView = sessFrame.locator('[data-settings-view]');

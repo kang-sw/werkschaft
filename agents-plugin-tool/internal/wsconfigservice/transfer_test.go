@@ -140,7 +140,7 @@ func TestTransferRawSelectiveRoundTrip(t *testing.T) {
 
 func TestTransferPreviewSecurityAndAtomicFailure(t *testing.T) {
 	c := transferCatalog(t)
-	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
 	saveTransferConfig(t, opts, wsconfig.ScopeProject, wsconfig.Config{Overrides: map[string]string{"workflow.lang": "en"}})
 	cases := []struct {
 		key, value, status string
@@ -270,7 +270,7 @@ func TestTransferNestedRedactionScansDuplicateMembers(t *testing.T) {
 
 func TestTransferFileOperationMeasurements(t *testing.T) {
 	c := transferCatalog(t)
-	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), ProjectRoot: t.TempDir()}
 	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject} {
 		saveTransferConfig(t, opts, scope, wsconfig.Config{Overrides: map[string]string{"workflow.lang": "en"}})
 	}

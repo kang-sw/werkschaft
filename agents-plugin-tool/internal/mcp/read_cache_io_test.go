@@ -36,7 +36,7 @@ func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyPath := dirs.partPath(key, partKey)
-	configPath, err := wsconfig.Path(wsconfig.Options{})
+	configPath, err := wsconfig.Path(server.sessionConfigOptions(key))
 	if err != nil {
 		t.Fatal(err)
 	}
