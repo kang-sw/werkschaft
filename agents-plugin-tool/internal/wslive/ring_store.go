@@ -1236,6 +1236,29 @@ func ReadPinnedRingTail(dir string, n int) ([]RingRecord, bool) {
 	return sliceRingPage(rm.records, "", n).Records, true
 }
 
+// ReadPinnedRingTailWithLatestMail reads the newest n records and latest mail
+// from a loaded pinned ring in RAM. It never loads segments from disk.
+func ReadPinnedRingTailWithLatestMail(dir string, n int) (tail []RingRecord, latestMail *RingRecord, ok bool) {
+	rm := pinnedRing(dir)
+	if rm == nil {
+		return nil, nil, false
+	}
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if rm.closed || !rm.loaded {
+		return nil, nil, false
+	}
+	tail = sliceRingPage(rm.records, "", n).Records
+	for i := len(rm.records) - 1; i >= 0; i-- {
+		if rm.records[i].Kind == RingMail {
+			record := rm.records[i]
+			latestMail = &record
+			break
+		}
+	}
+	return tail, latestMail, true
+}
+
 // ReadRingRecords returns all retained ring records for dir in chronological
 // order (bounded by RingHistoryCap). Pinned rings are copied from RAM without
 // disk reads; unpinned rings load once from disk (used for one-time index

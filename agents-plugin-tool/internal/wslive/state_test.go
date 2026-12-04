@@ -1139,3 +1139,51 @@ func TestAgentCompactionStateRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnTelemetry(t *testing.T) {
+	st := NewState(ownerKey)
+	check := func(want TurnTelemetry) {
+		t.Helper()
+		if got := st.TurnTelemetry(); got != want {
+			t.Fatalf("telemetry = %+v, want %+v", got, want)
+		}
+	}
+	check(TurnTelemetry{})
+	tokens, pct := int64(100), float64(25)
+	mustApply(t, st, Event{Kind: KindStatus, Context: &UsageContext{Tokens: &tokens, Window: 400, Percent: &pct}}, 100)
+	want := TurnTelemetry{ContextTokens: 100, HasContextTokens: true, ContextWindow: 400, ContextPercent: 25, HasContextPercent: true}
+	check(want)
+	mustApply(t, st, Event{Kind: KindStatus, Context: &UsageContext{Tokens: &tokens}}, 101)
+	want.ContextWindow, want.ContextPercent, want.HasContextPercent = 0, 0, false
+	check(want)
+	mustApply(t, st, Event{Kind: KindTurnStart}, 200)
+	check(want)
+	ev := Event{Kind: KindAgent, Batches: batchesJSON(t, finished(1, 3, 1, "Read"))}
+	mustApply(t, st, ev, 300)
+	want.ToolBatches, want.ToolCallsDone, want.ToolCallsFailed = 1, 2, 1
+	check(want)
+	mustApply(t, st, ev, 301)
+	check(want)
+	mustApply(t, st, Event{Kind: KindAgent, AgentID: "child", Batches: batchesJSON(t, finished(1, 5, 0, "Read"))}, 302)
+	check(want)
+	st.RecordDoSubCall("call", "read", "", 310, 320, false)
+	want.ToolBatches, want.ToolCallsDone = 2, 3
+	check(want)
+	tokens = 160
+	mustApply(t, st, Event{Kind: KindStatus, Context: &UsageContext{Tokens: &tokens}}, 330)
+	want.ContextTokens, want.TurnAddedTokens = 160, 60
+	check(want)
+	mustApply(t, st, Event{Kind: KindAgent, Batches: batchesJSON(t, running(2, 2, 1, "Read", ""))}, 340)
+	want.ToolCallsDone = 4
+	check(want)
+	mustApply(t, st, Event{Kind: KindTurnEnd}, 400)
+	want.ToolBatches, want.ToolCallsFailed, want.TurnAddedTokens = 3, 2, 0
+	check(want)
+	mustApply(t, st, Event{Kind: KindTurnStart}, 500)
+	want.ToolBatches, want.ToolCallsDone, want.ToolCallsFailed = 0, 0, 0
+	check(want)
+	tokens = 170
+	mustApply(t, st, Event{Kind: KindStatus, Context: &UsageContext{Tokens: &tokens}}, 510)
+	want.ContextTokens, want.TurnAddedTokens = 170, 10
+	check(want)
+}
