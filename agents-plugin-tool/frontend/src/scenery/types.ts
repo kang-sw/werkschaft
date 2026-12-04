@@ -1,0 +1,199 @@
+export type WeatherModeId = 'clear' | 'partly_cloudy' | 'overcast' | 'fog' | 'rain' | 'thunderstorm' | 'snow';
+export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
+export type TodId = 'dawn' | 'day' | 'golden' | 'blue';
+export type SkyStyleId = 'realistic' | 'dramatic' | 'painterly';
+export type ConcreteSkyArchetypeId = 'mega_anvil' | 'cumulus_street' | 'billowing_wall' | 'sky_sea_deck' | 'flanking_drama' | 'high_cirrus_scattered' | 'alpine_lenticular';
+export type SkyArchetypeId = 'auto' | ConcreteSkyArchetypeId;
+export type QualityId = 'lite' | 'balanced' | 'high';
+export type MorphTickMode = 'slow' | 'normal' | 'off';
+export type PrecipType = 0 | 1 | 2;
+export type Vec3 = [number, number, number];
+export type Vec4 = [number, number, number, number];
+export type RgbTuple = [number, number, number];
+
+export interface SkyPalette {
+  zenith: RgbTuple;
+  mid: RgbTuple;
+  horizon: RgbTuple;
+  hazeColor: RgbTuple;
+  cloudSun: RgbTuple;
+  ambTop: RgbTuple;
+  ambBottom: RgbTuple;
+  bounce: RgbTuple;
+  sunColor: RgbTuple;
+  sunGlow: RgbTuple;
+  ambientSky: RgbTuple;
+  sunDisk: number;
+  exposure: number;
+  fogDensity: number;
+}
+
+export interface WeatherStatePayload {
+  wmoCode?: number;
+  weather?: WeatherModeId;
+  season?: SeasonId;
+  tod?: TodId;
+  style?: SkyStyleId;
+  instantStyle?: boolean;
+  seed?: number;
+  archetype?: SkyArchetypeId;
+  visibilityKm?: number;
+  precipitationIntensity?: number;
+  precipIntensity?: number;
+  wetness?: number;
+  snowCover?: number;
+  overcast?: number;
+  fogBoost?: number;
+  sunElevationDeg?: number;
+  sunAzimuthDeg?: number;
+  windSpeed?: number;
+  windAngleDeg?: number;
+  coverage?: number;
+  cloudBaseM?: number;
+  haze?: number;
+}
+
+export interface RuntimeBlendFrame {
+  palette: SkyPalette;
+  sunElevationDeg: number;
+  sunAzimuthDeg: number;
+  nightFactor: number;
+  exposure: number;
+  starAmt: number;
+  fogDensity: number;
+  seasonTintRgb: [number, number, number];
+  seasonNumId: number;
+  baseSnow: number;
+  cloudBaseDeltaM: number;
+  windSpeedDelta: number;
+  evolutionRateScale: number;
+  todLabel: TodId;
+  seasonLabel: SeasonId;
+}
+
+export interface SkyCameraParams {
+  eye: Vec3;
+  yaw?: number;
+  pitch?: number;
+  fovYDeg?: number;
+  width?: number;
+  height?: number;
+  near?: number;
+  far?: number;
+}
+
+export interface SkyCameraState {
+  eye: Vec3;
+  forward: Vec3;
+  right: Vec3;
+  up: Vec3;
+  yaw: number;
+  pitch: number;
+  fovY: number;
+  aspect: number;
+  near: number;
+  far: number;
+  tanHalfY: number;
+  tanHalfX: number;
+  width: number;
+  height: number;
+  proj: Float32Array;
+  view: Float32Array;
+  viewProj: Float32Array;
+}
+
+export interface EnvironmentState {
+  time: number;
+  dt: number;
+  preset: string;
+  weather: WeatherModeId;
+  season: SeasonId;
+  tod: TodId;
+  style: SkyStyleId;
+  seed: number;
+  archetype: SkyArchetypeId;
+  resolvedArchetype: ConcreteSkyArchetypeId;
+  styleWeights: Vec3;
+  sunDir: Vec3;
+  sunColor: RgbTuple;
+  ambientColor: RgbTuple;
+  fogColor: RgbTuple;
+  fogDensity: number;
+  zenith: RgbTuple;
+  horizon: RgbTuple;
+  haze: number;
+  exposure: number;
+  windVec: [number, number];
+  windSpeed: number;
+  windAngleDeg: number;
+  coverage: number;
+  cloudBaseM: number;
+  cloudsEnabled: boolean;
+  precipEnabled: boolean;
+  wetness: number;
+  snowCover: number;
+  rainIntensity: number;
+  precipType: PrecipType;
+  precipIntensity: number;
+  overcast: number;
+  fogBoost: number;
+  nightFactor: number;
+  visibilityKm: number;
+  lightning: number;
+  seasonTint: RgbTuple;
+}
+
+/** Read-only sky services used by ground renderers. */
+export interface SkyBaseGroundView {
+  getEnvironmentState(): EnvironmentState;
+  bindSamplers(gl: WebGL2RenderingContext, program: WebGLProgram, firstUnit?: number): void;
+}
+export type SkyEnvState = SkyBaseGroundView;
+
+export interface GroundLayerToggles {
+  terrain?: boolean;
+  grass?: boolean;
+  ribbons?: boolean;
+  lake?: boolean;
+  birds?: boolean;
+}
+export interface GroundRenderStats {
+  drawCalls: number;
+  grassInstances: number;
+  heroInstances?: number;
+  ribbonInstances?: number;
+}
+export interface GroundCameraDefaults {
+  eye: Vec3;
+  yaw: number;
+  pitch: number;
+  fovYDeg: number;
+}
+export interface GroundAdapter {
+  id: string;
+  label?: string;
+  getCameraDefaults(): GroundCameraDefaults;
+  setQuality(quality: QualityId): void;
+  getGrassCount(): number;
+  render(camera: SkyCameraState, skyBase: SkyBaseGroundView, layers?: GroundLayerToggles): GroundRenderStats;
+  resize?(width: number, height: number): void;
+  update?(timeSec: number, dt: number, env: EnvironmentState): void;
+  onContextLost?(): void;
+  onContextRestored?(gl: WebGL2RenderingContext): void;
+  dispose(): void;
+}
+export type GroundAdapterFactory = (gl: WebGL2RenderingContext) => GroundAdapter;
+
+export interface SceneryMountOptions {
+  host: HTMLElement;
+  t?: (key: string) => string;
+  reduced?: boolean;
+  onFallback?: (reason: string) => void;
+  groundId?: string;
+}
+export interface SceneryHostHandle {
+  setActive(active: boolean): void;
+  reseed(): number;
+  applyWeatherState(payload: WeatherStatePayload | null): void;
+  dispose(): void;
+}
