@@ -13,26 +13,58 @@
     {
       id: "explore",
       pill: "js.onboarding.routing.sc.explore.pill",
-      req: "explore:small",
-      rule: "explore -> @lead",
+      req: "playbook-explore:small",
+      rule: "playbook-explore -> explore:*",
       tier: "small",
       note: "js.onboarding.routing.sc.explore.note"
     },
     {
+      id: "triage",
+      pill: "js.onboarding.routing.sc.triage.pill",
+      req: "ticket-selector:small",
+      rule: "ticket-selector -> triage:*",
+      tier: "small",
+      note: "js.onboarding.routing.sc.triage.note"
+    },
+    {
       id: "implement",
       pill: "js.onboarding.routing.sc.implement.pill",
-      req: "implement:large",
-      rule: "implement -> @lead",
-      tier: "large",
+      req: "ticket-worker:medium",
+      rule: "ticket-worker -> implement:*",
+      tier: "medium",
       note: "js.onboarding.routing.sc.implement.note"
+    },
+    {
+      id: "orchestrate",
+      pill: "js.onboarding.routing.sc.orchestrate.pill",
+      req: "ticket-handler:large",
+      rule: "ticket-handler -> orchestrate:*",
+      tier: "large",
+      note: "js.onboarding.routing.sc.orchestrate.note"
     },
     {
       id: "review",
       pill: "js.onboarding.routing.sc.review.pill",
-      req: "review:medium",
-      rule: "review -> cross-harness",
-      tier: "medium",
+      req: "reviewer:large",
+      rule: "reviewer -> review:*",
+      tier: "large",
       note: "js.onboarding.routing.sc.review.note"
+    },
+    {
+      id: "critique",
+      pill: "js.onboarding.routing.sc.critique.pill",
+      req: "ticket-reviewer-design:large",
+      rule: "ticket-reviewer-design -> critique:*",
+      tier: "large",
+      note: "js.onboarding.routing.sc.critique.note"
+    },
+    {
+      id: "design",
+      pill: "js.onboarding.routing.sc.design.pill",
+      req: "mockup-writer:medium",
+      rule: "mockup-writer -> design:*",
+      tier: "medium",
+      note: "js.onboarding.routing.sc.design.note"
     }
   ];
 
