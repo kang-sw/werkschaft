@@ -522,17 +522,7 @@
       "registered_at": "2026-12-03T22:23:58Z"
     },
     "261204-feat-rail-worktree-collapse-toggle": {
-      "registered_at": "2026-12-04T05:25:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T05:44:08Z",
-        "impl": {
-          "branch": "impl/develop/rash-very-bunch"
-        }
-      }
+      "registered_at": "2026-12-04T05:25:10Z"
     },
     "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
       "registered_at": "2026-12-03T22:24:12Z"
