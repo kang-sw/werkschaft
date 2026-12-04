@@ -528,7 +528,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T12:49:51Z"
+        "touched_at": "2026-12-04T12:51:52Z",
+        "impl": {
+          "branch": "impl/develop/lazy-try-swoop"
+        }
       }
     },
     "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
