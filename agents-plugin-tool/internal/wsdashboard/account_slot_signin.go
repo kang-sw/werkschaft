@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const (
@@ -28,6 +30,8 @@ const (
 // accountSlotSignIn tracks one in-progress harness CLI slot sign-in across
 // HTTP requests (D14 + D18).
 type accountSlotSignIn struct {
+	// mutationMu serializes start preparation with slot removal before cancel is armed.
+	mutationMu   sync.Mutex
 	mu           sync.Mutex
 	stdinMu      sync.Mutex
 	state        accountSlotSignInStatus
@@ -39,6 +43,7 @@ type accountSlotSignIn struct {
 }
 
 type accountSlotSignInStatus struct {
+	Reauth        bool   `json:"reauth,omitempty"`
 	State         string `json:"state"`
 	Attempt       string `json:"attempt,omitempty"`
 	Harness       string `json:"harness,omitempty"`
@@ -138,6 +143,7 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		Mode     string `json:"mode"`
 		CopyOnly bool   `json:"copy_only"`
 		Activate bool   `json:"activate"`
+		Reauth   bool   `json:"reauth"`
 	}
 	if !accountBody(w, r, &body) {
 		return
@@ -164,14 +170,51 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		accountError(w, http.StatusBadRequest, "account_slot_unsupported")
 		return
 	}
-	slotID := deriveSlotID(harness, body.SlotID, body.Label)
+	d.slotSignIn.mutationMu.Lock()
+	defer d.slotSignIn.mutationMu.Unlock()
+	slotID := strings.TrimSpace(strings.ToLower(body.SlotID))
+	if !body.Reauth {
+		slotID = deriveSlotID(harness, body.SlotID, body.Label)
+	}
 	if !wscred.ValidAccountSlotID(slotID) || slotID == wscred.DefaultAccountSlotID {
 		accountError(w, http.StatusBadRequest, "invalid_slot_id")
 		return
 	}
 	label := strings.TrimSpace(body.Label)
-	// An unlabelled AgY slot is named after the signed-in account email.
-	labelFromEmail := isAgy && label == ""
+	// An unlabelled new AgY slot is named after the signed-in account email.
+	labelFromEmail := isAgy && label == "" && !body.Reauth
+	var slotDir string
+	// Repeat this lookup under s.mu before arming cancel, including all ownership checks.
+	resolveReauth := func() (int, string) {
+		existing, exists := d.accountSlots.ResolveSlot(harness, slotID)
+		if !exists {
+			return http.StatusNotFound, "account_slot_not_found"
+		}
+		if !existing.Managed {
+			return http.StatusBadRequest, "unmanaged_slot_unsupported"
+		}
+		cleanBaseDir := wscred.StripWindowsExtendedPrefix(strings.TrimSpace(d.dir))
+		slotDir = wscred.StripWindowsExtendedPrefix(strings.TrimSpace(existing.ConfigDir))
+		if cleanBaseDir == "" || slotDir == "" {
+			return http.StatusBadRequest, "invalid_config_dir"
+		}
+		cleanBaseDir = filepath.Clean(cleanBaseDir)
+		slotDir = filepath.Clean(slotDir)
+		if !withinDir(slotDir, filepath.Join(cleanBaseDir, "slots", harness)) {
+			return http.StatusBadRequest, "invalid_config_dir"
+		}
+		label = strings.TrimSpace(existing.Label)
+		if label == "" {
+			label = existing.ID
+		}
+		return 0, ""
+	}
+	if body.Reauth {
+		if code, reason := resolveReauth(); code != 0 {
+			accountError(w, code, reason)
+			return
+		}
+	}
 	if label == "" {
 		label = slotID
 	}
@@ -179,9 +222,11 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		accountError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	if _, exists := d.accountSlots.ResolveSlot(harness, slotID); exists {
-		accountError(w, http.StatusConflict, "slot_exists")
-		return
+	if !body.Reauth {
+		if _, exists := d.accountSlots.ResolveSlot(harness, slotID); exists {
+			accountError(w, http.StatusConflict, "slot_exists")
+			return
+		}
 	}
 
 	var exe string
@@ -220,7 +265,19 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	slotDir, err := wscred.CreateManagedSlotDirUnder(d.dir, harness, slotID)
+	if body.Reauth {
+		if code, reason := resolveReauth(); code != 0 {
+			s.mu.Unlock()
+			accountError(w, code, reason)
+			return
+		}
+		err = os.MkdirAll(slotDir, 0o700)
+		if err == nil {
+			err = wscred.RestrictPrivateDir(slotDir)
+		}
+	} else {
+		slotDir, err = wscred.CreateManagedSlotDirUnder(d.dir, harness, slotID)
+	}
 	if err != nil {
 		s.mu.Unlock()
 		accountError(w, http.StatusInternalServerError, "slot_dir_failed")
@@ -238,7 +295,9 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		if dirErr != nil {
 			s.mu.Unlock()
 			releaseTempDeny()
-			_ = os.RemoveAll(slotDir)
+			if !body.Reauth {
+				_ = os.RemoveAll(slotDir)
+			}
 			accountError(w, http.StatusInternalServerError, "slot_dir_failed")
 			return
 		}
@@ -247,6 +306,30 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		env = applyEnvContract(os.Environ(), contract.Set, contract.Strip, envFoldDefault())
 	} else {
 		env = replaceEnvVar(os.Environ(), envKey, slotDir)
+	}
+
+	credPath := ""
+	preExisted, preReady := false, false
+	var preHash [sha256.Size]byte
+	var backupBytes []byte
+	if body.Reauth {
+		switch harness {
+		case "codex":
+			credPath = filepath.Join(slotDir, "auth.json")
+		case "claude":
+			credPath = filepath.Join(slotDir, ".credentials.json")
+		case "agy":
+			credPath = filepath.Join(wscred.AgyCLIDir(slotDir), "antigravity-oauth-token")
+		}
+		if backupBytes, err = os.ReadFile(credPath); err == nil {
+			preExisted = true
+			preHash = sha256.Sum256(backupBytes)
+			preReady = len(backupBytes) > 0 && wscred.SlotAuthReady(harness, slotDir)
+		}
+		if !preReady {
+			clear(backupBytes)
+			backupBytes = nil
+		}
 	}
 
 	timeout := d.slotSignInTimeout
@@ -259,6 +342,7 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	s.cmd = nil
 	s.callbackPort = 0
 	s.state = accountSlotSignInStatus{
+		Reauth:  body.Reauth,
 		State:   "starting",
 		Attempt: attempt,
 		Harness: harness,
@@ -273,7 +357,7 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	if body.CopyOnly {
 		openFn = nil
 	}
-	go d.runSlotSignIn(ctx, attempt, harness, slotID, label, labelFromEmail, body.Activate, mode, env, slotDir, exe, args, openFn, releaseTempDeny)
+	go d.runSlotSignIn(ctx, attempt, harness, slotID, label, labelFromEmail, body.Activate && !body.Reauth, mode, env, slotDir, exe, args, openFn, releaseTempDeny, body.Reauth, credPath, preExisted, preReady, preHash, backupBytes)
 	writeJSON(w, http.StatusAccepted, resp)
 }
 
@@ -287,16 +371,72 @@ func (d *Daemon) runSlotSignIn(
 	args []string,
 	openBrowser func(string) error,
 	releaseTempDeny func(),
+	reauth bool,
+	credPath string,
+	preExisted, preReady bool,
+	preHash [sha256.Size]byte,
+	backupBytes []byte,
 ) {
 	s := &d.slotSignIn
 	defer releaseTempDeny()
+	defer clear(backupBytes)
 
 	registered := false
 	defer func() {
-		if !registered {
+		if !reauth && !registered {
 			_ = os.RemoveAll(slotDir)
 		}
 	}()
+
+	// Keep cancel armed until recovery finishes: a terminal status must never
+	// expose damaged credentials to a new attempt or a concurrent removal.
+	restoreBackupIfDamaged := func() {
+		if !reauth || !preReady || len(backupBytes) == 0 || wscred.SlotAuthReady(harness, slotDir) {
+			return
+		}
+		restore := func() error {
+			parent := filepath.Dir(credPath)
+			if err := os.MkdirAll(parent, 0o700); err != nil {
+				return err
+			}
+			if err := wscred.RestrictPrivateDir(parent); err != nil {
+				return err
+			}
+			tmp, err := os.CreateTemp(parent, ".slot-auth-restore-*")
+			if err != nil {
+				return err
+			}
+			tmpName := tmp.Name()
+			defer os.Remove(tmpName)
+			defer tmp.Close()
+			if err := wscred.RestrictPrivateFile(tmpName); err != nil {
+				return err
+			}
+			if _, err := tmp.Write(backupBytes); err != nil {
+				return err
+			}
+			if err := tmp.Sync(); err != nil {
+				return err
+			}
+			if err := tmp.Close(); err != nil {
+				return err
+			}
+			// A valid concurrent rotation must survive a failed login attempt.
+			if wscred.SlotAuthReady(harness, slotDir) {
+				return nil
+			}
+			return wsstate.AtomicReplaceFile(tmpName, credPath)
+		}
+		if err := restore(); err != nil && d.log != nil {
+			fmt.Fprintf(d.log, "dashboard: account slot credential restore failed harness=%s slot_id=%s\n", harness, slotID)
+		}
+	}
+	finish := func(state, reason string) {
+		if state != "succeeded" {
+			restoreBackupIfDamaged()
+		}
+		d.finishSlotSignIn(attempt, state, reason)
+	}
 
 	// CommandContext guarantees Cancel never fires after Wait has reaped the
 	// child, so the process-group kill can never hit a recycled PID/PGID.
@@ -311,19 +451,19 @@ func (d *Daemon) runSlotSignIn(
 	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		d.finishSlotSignIn(attempt, "failed", "login_failed")
+		finish("failed", "login_failed")
 		return
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
-		d.finishSlotSignIn(attempt, "failed", "login_failed")
+		finish("failed", "login_failed")
 		return
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdin.Close()
-		d.finishSlotSignIn(attempt, "failed", "login_failed")
+		finish("failed", "login_failed")
 		return
 	}
 	if err := cmd.Start(); err != nil {
@@ -332,13 +472,13 @@ func (d *Daemon) runSlotSignIn(
 		// timeout outcomes distinct from a missing CLI.
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			if errors.Is(ctxErr, context.DeadlineExceeded) {
-				d.finishSlotSignIn(attempt, "failed", "timed_out")
+				finish("failed", "timed_out")
 			} else {
-				d.finishSlotSignIn(attempt, "cancelled", "")
+				finish("cancelled", "")
 			}
 			return
 		}
-		d.finishSlotSignIn(attempt, "failed", "cli_unavailable")
+		finish("failed", "cli_unavailable")
 		return
 	}
 
@@ -412,18 +552,18 @@ func (d *Daemon) runSlotSignIn(
 
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		if errors.Is(ctxErr, context.DeadlineExceeded) {
-			d.finishSlotSignIn(attempt, "failed", "timed_out")
+			finish("failed", "timed_out")
 		} else {
-			d.finishSlotSignIn(attempt, "cancelled", "")
+			finish("cancelled", "")
 		}
 		return
 	}
 	if waitErr != nil {
-		d.finishSlotSignIn(attempt, "failed", "login_failed")
+		finish("failed", "login_failed")
 		return
 	}
 	if !wscred.SlotAuthReady(harness, slotDir) {
-		d.finishSlotSignIn(attempt, "failed", "auth_not_ready")
+		finish("failed", "auth_not_ready")
 		return
 	}
 	if isAgySlotHarness(harness) {
@@ -432,28 +572,39 @@ func (d *Daemon) runSlotSignIn(
 	}
 	if d.slotAuthPreflight != nil {
 		if err := d.slotAuthPreflight(harness, slotDir); err != nil {
-			d.finishSlotSignIn(attempt, "failed", "auth_not_ready")
+			finish("failed", "auth_not_ready")
 			return
 		}
 	}
-	if labelFromEmail {
+	if reauth && preExisted {
+		postBytes, readErr := os.ReadFile(credPath)
+		postHash := sha256.Sum256(postBytes)
+		clear(postBytes)
+		if readErr != nil || postHash == preHash {
+			finish("failed", "auth_not_ready")
+			return
+		}
+	}
+	if !reauth && labelFromEmail {
 		if email := wscred.ReadAgySlotEmail(slotDir); email != "" && utf8.RuneCountInString(email) <= 80 {
 			label = email
 		}
 	}
-	if _, err := d.accountSlots.AddSlot(wscred.AccountSlot{
-		ID:        slotID,
-		Harness:   harness,
-		Label:     label,
-		ConfigDir: filepath.Clean(slotDir),
-		Managed:   true,
-	}); err != nil {
-		d.finishSlotSignIn(attempt, "failed", "slot_register_failed")
-		return
+	if !reauth {
+		if _, err := d.accountSlots.AddSlot(wscred.AccountSlot{
+			ID:        slotID,
+			Harness:   harness,
+			Label:     label,
+			ConfigDir: filepath.Clean(slotDir),
+			Managed:   true,
+		}); err != nil {
+			finish("failed", "slot_register_failed")
+			return
+		}
+		registered = true
 	}
-	registered = true
 	activated := false
-	if activate {
+	if activate && !reauth {
 		if err := d.accountSlots.SetActive(harness, slotID); err == nil {
 			activated = true
 			if host, ok := d.agents.(AgentAccountSlotHost); ok {
@@ -465,8 +616,20 @@ func (d *Daemon) runSlotSignIn(
 	if d.log != nil {
 		fmt.Fprintf(d.log, "dashboard: account slot sign-in completed harness=%s slot_id=%s label=%q activated=%v\n", harness, slotID, label, activated)
 	}
-	d.finishSlotSignIn(attempt, "succeeded", "")
+	if reauth && isAgySlotHarness(harness) && d.planUsage != nil &&
+		wscred.NormalizeAccountSlotID(d.accountSlots.ActiveSlots()[harness]) == wscred.NormalizeAccountSlotID(slotID) {
+		d.planUsage.clearAgyAuthHoldAndReverify()
+	}
+	finish("succeeded", "")
 	d.accountChanged()
+}
+
+func (d *Daemon) slotSignInBusyForSlot(harness, slotID string) bool {
+	s := &d.slotSignIn
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cancel != nil && s.state.Harness == harness &&
+		wscred.NormalizeAccountSlotID(s.state.SlotID) == wscred.NormalizeAccountSlotID(slotID)
 }
 
 func (d *Daemon) finishSlotSignIn(attempt, state, reason string) {
