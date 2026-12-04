@@ -2,8 +2,10 @@
 title: "대화창 좌단 엣지 서브에이전트 스폰·메시지 활동 배지 표시"
 related:
   261204-feat-unified-card-dashboard-and-gallery-scroll-conversation: interaction with draggable card layout for conversation
-sage-review-design: required
-sage-review-completeness: required
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 73f4279af1d6e6c6
+sage-review-completeness-reviewed: 73f4279af1d6e6c6
 ---
 
 # Conversation Left-Edge Subagent Spawn and Message Activity Badges
