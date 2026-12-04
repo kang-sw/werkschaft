@@ -388,6 +388,10 @@ func dashboardCommand(args []string) {
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
+		OnCacheGC: func(ctx context.Context) {
+				agents.SweepClosedNativeDiscards(ctx)
+				agents.SweepOrphanNativeSessions(ctx)
+		},
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
 			if err := remoteMail.open(dir, d, agents); err != nil {
 				fmt.Fprintf(logw, "dashboard: remote mailbox unavailable: %v\n", err)

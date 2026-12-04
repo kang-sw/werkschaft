@@ -7,6 +7,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -440,6 +441,9 @@ func cacheRootOf(dir string) (string, bool) {
 // runCacheGC runs one pass over the cache root's large areas. It reads a
 // session registration only for a dead-worktree candidate.
 func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
+	if !cfg.Enabled {
+		return
+	}
 	root, ok := cacheRootOf(d.dir)
 	if !ok {
 		return
@@ -497,6 +501,24 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	if d.log != nil && (removed > 0 || res.Entries > 0) {
 		fmt.Fprintf(d.log, "dashboard: cache gc removed %d staged/rollback entries, %d proj entries (%d bytes, %d dead worktrees)\n", removed, res.Entries, res.Bytes, res.DeadWorktrees)
 	}
+	if d.onCacheGC == nil || stopped() {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	watchStop := make(chan struct{})
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-d.stop:
+			cancel()
+		case <-watchStop:
+		}
+	}()
+	d.onCacheGC(ctx)
+	cancel()
+	close(watchStop)
+	<-watchDone
 }
 
 // cacheGCLoop runs one pass shortly after startup and then every cfg.Interval.

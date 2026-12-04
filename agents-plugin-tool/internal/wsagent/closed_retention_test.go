@@ -417,7 +417,7 @@ func TestClosedRetentionSQLiteEvictionUpsertAndForget(t *testing.T) {
 	rec.Lead = true
 	rec.Parent = nil
 	rec.SessionID, rec.SessionFile = "native-sqlite", "/native/sqlite.jsonl"
-	rec.unknown = map[string]json.RawMessage{"native_discarded_at": json.RawMessage(`"2026-01-01T00:00:00Z"`)}
+	rec.unknown = map[string]json.RawMessage{"future_native_discard_detail": json.RawMessage(`"2026-01-01T00:00:00Z"`)}
 	persist := func(rec Record) {
 		t.Helper()
 		if err := r.persistAgentRecord(wsdashboard.SessionDir(dir, rec.ReplyID), rec); err != nil {
@@ -445,7 +445,7 @@ func TestClosedRetentionSQLiteEvictionUpsertAndForget(t *testing.T) {
 	}
 	loaded, ok := r.loadClosedRecord(rec.ReplyID)
 	if !ok || loaded.SessionID != rec.SessionID || loaded.SessionFile != rec.SessionFile ||
-		!retentionJSONEqual(loaded.unknown["native_discarded_at"], rec.unknown["native_discarded_at"]) {
+		!retentionJSONEqual(loaded.unknown["future_native_discard_detail"], rec.unknown["future_native_discard_detail"]) {
 		t.Fatalf("SQLite lazy read lost payload: %+v", loaded)
 	}
 	r.recordBaseMu.Lock()
@@ -466,7 +466,7 @@ func TestClosedRetentionSQLiteEvictionUpsertAndForget(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(saved.ExtChatAccess, []string{"retained-plugin"}) || saved.SessionID != rec.SessionID ||
-		saved.SessionFile != rec.SessionFile || !retentionJSONEqual(saved.unknown["native_discarded_at"], rec.unknown["native_discarded_at"]) {
+		saved.SessionFile != rec.SessionFile || !retentionJSONEqual(saved.unknown["future_native_discard_detail"], rec.unknown["future_native_discard_detail"]) {
 		t.Fatalf("upsert lost grant or native payload: %+v", saved)
 	}
 	// Re-parent the ended row to exercise its real incoming index cleanup.

@@ -146,10 +146,11 @@ func (c *conv) startProcessOnce() error {
 	}
 	if c.r.durableProcess(rec.Backend) && rec.SessionID == "" {
 		session := newReportID()
-		if err := c.commitDurableRecord(func(rec *Record) { rec.SessionID = session }, nil); err != nil {
+		if err := c.commitDurableRecord(func(rec *Record) { rec.SessionID = session; rec.NativeDiscardedAt = "" }, nil); err != nil {
 			return fmt.Errorf("save the backend session identity: %w", err)
 		}
 		rec.SessionID = session
+		rec.NativeDiscardedAt = ""
 	}
 	if !c.r.durableProcess(rec.Backend) {
 		if handled, err := c.applyPendingAccountSlotOnStart(rec, rp); handled || err != nil {

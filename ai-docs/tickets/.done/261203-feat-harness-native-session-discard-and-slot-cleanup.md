@@ -6,6 +6,7 @@ sage-review-completeness-reviewed: a7941b860f028645
 sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a7941b860f028645
+completed: 2026-12-04
 ---
 
 # Common Harness `Discard` Interface & Managed Slot Native Transcript Cleanup
@@ -81,6 +82,12 @@ Code inspection confirmed that **nothing in the worker or lead lifecycle ever de
 **Verification:**
 - Unit tests for `Record` JSON/SQLite round-trip (including unknown-member preservation), no `registration.json` rewrite on discard stamp, and direct ring-recovery fast-path on reopen after discard.
 
+### Result (0a0dcaa) - 2026-12-04
+
+- Landed optional `nativeSessionDiscarder` (`DiscardSpec` / `DiscardNativeSession`) in `backend_policy.go`, additive T0 `Record.NativeDiscardedAt` (`json:"native_discarded_at,omitempty"`) with close-freshness helper and unknown-member preservation in `record.go`, `closedSummary.nativeDiscardedAt` O(1) RAM tracking in `runner_closed_cache.go`, agent-record-only discard stamping in `native_discard.go` (never touching `registration.json`), and direct ring/checkpoint recovery fast-path on `Runner.reopen` in `handoff.go` (clearing `SessionID`/`SessionFile`, retaining marker until new `ev.SessionID` or `TakeOver`). Follow-up commit `60319fe` added post-`LockRegistration` reload in `Runner.reopen` so a concurrent discard sweep cannot be overwritten by a stale pre-lock record.
+- Deviations: updated `closed_retention_test.go` unknown-field fixture from `native_discarded_at` to `future_native_discard_detail` now that `native_discarded_at` is a known T0 field.
+- Verification (`w5090`): `go test -race -count=1 -run "TestRecord|TestNativeDiscard|TestReopen|TestMissingNativeSession|TestClosed" ./internal/wsagent` (PASS 6.141s), `go test -short -count=1 ./internal/wstestutil` (PASS 4.253s); also covered by final integrated `-race` gate below.
+
 ### Phase 2: Per-Harness `DiscardNativeSession` Implementations & Cross-Slot Copy Cleanup
 
 **Goal:** Safely delete exact per-session native files for AGY, Claude, and Codex (and clean up source duplicates after committed cross-slot migration).
@@ -100,6 +107,12 @@ Code inspection confirmed that **nothing in the worker or lead lifecycle ever de
 **Verification:**
 - Unit tests with temp managed-slot fixtures for AGY (`conversations/*.db` + `-wal`/`-shm` + `brain/<id>/`), Claude (`projects/**/<id>.jsonl`, `projects/**/<id>/`, `file-history/<id>/`), and Codex verifying exact deletion, sibling preservation, symlink/traversal rejection, and post-commit cross-slot source cleanup (including shared-session preservation and failed-resume retention).
 
+### Result (1688a69) - 2026-12-04
+
+- Landed strict managed-slot containment, `SessionID` validation, and symlink/junction-skipping removal helpers (`native_discard_fs.go`), exact per-session `DiscardNativeSession` implementations for AGY (`agy_state_dir.go`, `agy_discard.go`), Claude (`claude_discard.go`), and Codex (`codex_slots.go`, `codex_discard.go`), and post-commit 2a/2b migration source-copy cleanup in `account_slots.go` with shared-slot reference protection (`hasOtherSlotSessionRef`, never nesting `c.mu` under `r.mu`). Pi/PiRPC/Werk intentionally do not implement `nativeSessionDiscarder`.
+- Follow-up commits `62e40e1` (moved per-harness implementations out of common `native_discard_backends.go` into adapter-owned `agy_discard.go`/`claude_discard.go`/`codex_discard.go` to satisfy `TestCommonCodeHasNoHarnessNameBranch`) and `60319fe` (added failed-stop holder and draining dead-binding protection to `hasOtherSlotSessionRef`, with resident/cold/unreadable and migration shared-source tests).
+- Verification (`w5090`): `go test -race -count=1 -run "TestNativeDiscard|TestAgy|TestClaude|TestCodex|TestAccountSlot|TestSlot2a|TestCopy" ./internal/wsagent` (PASS 52.529s), `go test -short -count=1 ./internal/wstestutil` (PASS 5.089s); also covered by final integrated `-race` gate below.
+
 ### Phase 3: Lifecycle Wiring (Immediate Child / 24h Lead Grace / Retry Backstop) & Orphan Backfill Sweep
 
 **Goal:** Wire automatic discard into every child close/expiry path, periodic closed-session sweep (0-grace child retry + 24h-grace lead discard), and safe orphan cleanup for existing accumulated managed-slot files.
@@ -117,3 +130,16 @@ Code inspection confirmed that **nothing in the worker or lead lifecycle ever de
   - Lead closed <24h is preserved (native resume intact); lead closed >=24h is discarded once (without rewriting `registration.json`) and never re-scanned; reopening it recovers directly via `queueNativeRecoveryRestore`.
   - Orphan sweep fails closed with a warning log on unreadable/unloaded census, cleans >24h unreferenced files under an authoritatively empty census, protects active/waiting/parked/within-grace sessions, never escapes managed slot roots, and removes >24h unreferenced AGY/Claude (JSONL + `<id>/` + `file-history/<id>/`)/Codex leftovers.
 - Targeted `go test -race ./internal/wsagent/... ./internal/wsdashboard/...` on w5090.
+
+### Result (03e2cd5) - 2026-12-04
+
+- Landed immediate post-exit child discard across runtime close/expiry (`runner_finish_close.go`, `agent_delivery.go`), startup expiry/orphan holders (`runner_startup.go`, `runner_closed_cache.go`), and dead-binding closures (`dead_binding.go`) with process-exit fencing (`native_discard_lifecycle.go`), `Runner.SweepClosedNativeDiscards` (0-grace child retry + 24h lead grace, RAM-only O(1) skip for stamped/unsupported backends, `LockRegistration` serialization, agent-record-only persistence), `Runner.SweepOrphanNativeSessions` (fail-closed census across live/parked/closed/dead-binding/`wsmeta`/durable/`sessions/` with warning logs + authoritatively empty census support + 24h max-mtime tree pruning strictly under `<dir>/slots/`), read-only T0 `wsmeta.Store.Records`, and `wsdashboard.DaemonOptions.OnCacheGC` wired in `cache_gc.go`, `daemon.go`, `daemon_start.go`, and `cmd/ws-mcp/dashboard.go`.
+- Follow-up commits `62e40e1` (introduced optional `nativeOrphanSweeper` seam in `backend_policy.go` and adapter-owned `agy_discard.go`/`claude_discard.go`/`codex_discard.go` to eliminate harness-name references in common files for `TestCommonCodeHasNoHarnessNameBranch`) and `60319fe` (fixed both Important findings from `code-review-lite`: post-`LockRegistration` reload in `Runner.reopen` + event-gated `TestSweepClosedNativeDiscardsReopenRace`, and failed-stop/draining dead-binding protection in `hasOtherSlotSessionRef` + `hasOtherBackendSessionRef`).
+- Verification (`w5090` final integrated gate after `60319fe`, exit 0):
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsagent/...` — PASS (411.111s)
+  - `env -u WS_MCP_NAMESPACE go test -race -short -count=1 ./internal/wsdashboard/...` — PASS (262.556s)
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsmeta/...` — PASS (39.962s)
+  - `env -u WS_MCP_NAMESPACE go test -short -count=1 ./internal/wstestutil` — PASS (4.973s)
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./cmd/ws-mcp ./internal/wsagent/... ./internal/wsdashboard/... ./internal/wsmeta/...` — PASS
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go build -o /dev/null ./cmd/ws-mcp` — PASS
+- Review (`code-review-lite`, `58a126a5-01-findings.md`): 0 Critical, 2 Important (both fixed in `60319fe` with regression tests), 0 Minor. Unresolved: none.

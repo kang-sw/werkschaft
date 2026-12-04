@@ -62,8 +62,8 @@ func (c *conv) handle(ev Event) {
 			c.replayGap, c.replayBoundary = true, false
 		}
 	case ev.SessionID != "":
-		if ev.SessionID != c.rec.SessionID {
-			c.update(func(rec *Record) { rec.SessionID = ev.SessionID })
+		if ev.SessionID != c.rec.SessionID || c.rec.NativeDiscardedAt != "" {
+			c.update(func(rec *Record) { rec.SessionID = ev.SessionID; rec.NativeDiscardedAt = "" })
 		}
 	case ev.ReasoningSummary != nil:
 		c.summaryProjection(ev, quiet)

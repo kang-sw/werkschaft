@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -634,6 +635,86 @@ func TestDaemonRunCacheGCCoversRollbackBinAndProj(t *testing.T) {
 	if !gcPresent(again) {
 		t.Fatal("a scratch state dir triggered proj GC")
 	}
+}
+
+func TestCacheGCCallbackSkipsStoppedAndDisabledPasses(t *testing.T) {
+	root := t.TempDir()
+	d := &Daemon{dir: filepath.Join(root, dirName), stop: make(chan struct{})}
+	calls := 0
+	d.onCacheGC = func(context.Context) { calls++ }
+	cfg := gcTestConfig()
+	d.runCacheGC(cfg)
+	if calls != 1 {
+		t.Fatalf("callback calls = %d, want 1", calls)
+	}
+	off := cfg
+	off.Enabled = false
+	d.runCacheGC(off)
+	if calls != 1 {
+		t.Fatalf("disabled pass invoked callback; calls = %d", calls)
+	}
+	close(d.stop)
+	d.runCacheGC(cfg)
+	if calls != 1 {
+		t.Fatalf("stopped pass invoked callback; calls = %d", calls)
+	}
+}
+
+func TestCacheGCCallbackCancellationJoinsWatcher(t *testing.T) {
+	root := t.TempDir()
+	d := &Daemon{dir: filepath.Join(root, dirName), stop: make(chan struct{})}
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	finished := make(chan struct{})
+	d.onCacheGC = func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+	}
+	go func() {
+		d.runCacheGC(gcTestConfig())
+		close(finished)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-d.stop:
+		default:
+			close(d.stop)
+		}
+		waitFor(t, "cache GC callback cleanup", func() bool {
+			select {
+			case <-finished:
+				return true
+			default:
+				return false
+			}
+		})
+	})
+	waitFor(t, "cache GC callback start", func() bool {
+		select {
+		case <-started:
+			return true
+		default:
+			return false
+		}
+	})
+	close(d.stop)
+	waitFor(t, "cache GC callback cancellation", func() bool {
+		select {
+		case <-cancelled:
+			return true
+		default:
+			return false
+		}
+	})
+	waitFor(t, "cache GC callback join", func() bool {
+		select {
+		case <-finished:
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 // The started daemon runs the pass in the background and Close waits for it.

@@ -18,6 +18,7 @@ const defaultClosedColdCap = 256
 // closedSummary retains routing and presentation, never a prompt, definition,
 // native session payload, or delivery queue. All access is under r.mu.
 type closedSummary struct {
+	nativeDiscardedAt                     string
 	rootLeadHarness                       string
 	lastReport                            string
 	awaitingReport, settledInterruptError bool
@@ -39,7 +40,7 @@ func (s closedSummary) record() Record {
 	st := s.state
 	return Record{ReplyID: st.ID, Profile: st.Profile, Backend: st.Backend, Root: st.Root,
 		Cwd: st.Cwd, Parent: st.Parent, Lead: st.Lead, CreatedAt: st.CreatedAt,
-		ClosedAt: st.ClosedAt, HandedOffAt: st.HandedOffAt, Label: st.Label, Tier: st.Tier,
+		ClosedAt: st.ClosedAt, NativeDiscardedAt: s.nativeDiscardedAt, HandedOffAt: st.HandedOffAt, Label: st.Label, Tier: st.Tier,
 		Model: st.Model, Provider: st.Provider, Effort: st.Effort, WSKey: s.wsKey,
 		CompanionRole: s.companionRole, HolderID: s.holderID, HostPID: s.hostPID,
 		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly,
@@ -102,7 +103,7 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	if !hadPrev {
 		rev = r.nextClosedRevLocked()
 	}
-	s := closedSummary{state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole,
+	s := closedSummary{nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
 		queuedCount: len(rec.Queued), hasPendingReports: len(rec.PendingReports) != 0,
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
@@ -403,6 +404,9 @@ func (r *Runner) retireExpiredAtStart(rec Record) bool {
 	now := r.opts.Now()
 	stampClosed(&rec, now)
 	clearTransientQueues(&rec)
+	if !rec.Lead && rec.HolderID == "" {
+		r.discardChildNativeSession(&rec, now)
+	}
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	if err := r.persistAgentRecord(dir, rec); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: expiry record write: %v\n", rec.ReplyID, err)

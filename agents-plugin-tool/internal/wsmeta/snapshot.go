@@ -227,12 +227,11 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 	if err := loadSessionIndex(ctx, q, snap); err != nil {
 		return err
 	}
-	type recordParts struct {
-		gen      string
-		snapshot []byte
-		deltas   [][]byte
-		cursors  map[string]uint64
+	records, err := loadRecords(ctx, q)
+	if err != nil {
+		return err
 	}
+	snap.Records = records
 	archives, err := loadRetiredPiArchives(ctx, q)
 	if err != nil {
 		return err
@@ -249,42 +248,10 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 	}); err != nil {
 		return err
 	}
-	parts := map[string]*recordParts{}
 	steps := []struct {
 		query string
 		scan  func(scanner) error
 	}{
-		{`SELECT reply_id, session_gen, snapshot_json FROM agent_records`, func(r scanner) error {
-			var id string
-			p := &recordParts{cursors: map[string]uint64{}}
-			if err := r.Scan(&id, &p.gen, &p.snapshot); err != nil {
-				return err
-			}
-			parts[id] = p
-			return nil
-		}},
-		{`SELECT reply_id, patch_json FROM agent_record_deltas ORDER BY reply_id, seq`, func(r scanner) error {
-			var id string
-			var d []byte
-			if err := r.Scan(&id, &d); err != nil {
-				return err
-			}
-			if p := parts[id]; p != nil {
-				p.deltas = append(p.deltas, d)
-			}
-			return nil
-		}},
-		{`SELECT reply_id, holder_id, holder_seq FROM agent_holder_cursors`, func(r scanner) error {
-			var id, h string
-			var seq int64
-			if err := r.Scan(&id, &h, &seq); err != nil {
-				return err
-			}
-			if p := parts[id]; p != nil {
-				p.cursors[h] = uint64(seq)
-			}
-			return nil
-		}},
 		{`SELECT reply_id, state, level, delegated_set, delegated, body_json, error FROM permissions`, func(r scanner) error {
 			var id string
 			var p Permission
@@ -568,13 +535,6 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 		if err := each(ctx, q, step.query, step.scan); err != nil {
 			return err
 		}
-	}
-	for id, p := range parts {
-		assembled, err := mergeRecord(p.snapshot, p.deltas, p.cursors)
-		if err != nil {
-			return fmt.Errorf("agent record %s: %w", id, err)
-		}
-		snap.Records[id] = AgentRecord{ReplyID: id, SessionGen: p.gen, JSON: assembled, HolderCursors: p.cursors, Deltas: len(p.deltas)}
 	}
 	return nil
 }

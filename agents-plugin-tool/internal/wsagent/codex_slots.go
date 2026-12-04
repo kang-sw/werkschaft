@@ -86,8 +86,6 @@ func copyCodexRollout(srcHome, dstHome, sessionID string) error {
 		return nil
 	}
 	srcSessions := filepath.Join(srcHome, "sessions")
-	suffixDash := "-" + sessionID + ".jsonl"
-	exactName := sessionID + ".jsonl"
 	var foundRel string
 	err := filepath.WalkDir(srcSessions, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -97,7 +95,7 @@ func copyCodexRollout(srcHome, dstHome, sessionID string) error {
 			return nil
 		}
 		name := d.Name()
-		if strings.HasSuffix(name, suffixDash) || name == exactName {
+		if codexRolloutMatchesSessionID(name, sessionID) {
 			rel, relErr := filepath.Rel(srcSessions, p)
 			if relErr == nil {
 				foundRel = rel
