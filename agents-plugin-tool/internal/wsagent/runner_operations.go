@@ -269,6 +269,7 @@ func (r *Runner) sendWithSender(id, text string, operator, user bool, sender str
 // is not held: the inbox shows it received, so it stays and is sent after
 // the interrupted turn ends, as the page's interrupt leaves it too.
 func (r *Runner) Interrupt(id string) (State, []string, error) {
+	r.stopWebResearch(id, false)
 	var returned []string
 	st, err := r.act(id, func(c *conv) error {
 		c.mu.Lock()

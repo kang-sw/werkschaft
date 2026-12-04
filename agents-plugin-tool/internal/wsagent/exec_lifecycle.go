@@ -161,6 +161,7 @@ func (r *Runner) BindExecJobs(src ExecJobs) {
 		next = src.RunningOwners()
 		nextAgent = agentExecCounts(src, next)
 	}
+	next, nextAgent = r.mergeWebResearchCounts(next, nextAgent)
 	r.exec.live.Store(&next)
 	r.exec.liveAgent.Store(&nextAgent)
 	r.exec.bound.Store(true)
@@ -207,6 +208,7 @@ func (r *Runner) ExecJobsChanged() {
 		next = src.RunningOwners()
 		nextAgent = agentExecCounts(src, next)
 	}
+	next, nextAgent = r.mergeWebResearchCounts(next, nextAgent)
 	var prev, prevAgent map[string]int
 	if p := r.exec.live.Swap(&next); p != nil {
 		prev = *p
@@ -444,6 +446,7 @@ func (c *conv) ownsLiveExec() bool {
 
 // fenceExec refuses c's new exec jobs, ahead of an explicit close.
 func (r *Runner) fenceExec(ids []string) {
+	r.fenceWebResearch(ids, true)
 	if src := r.execJobs(); src != nil {
 		for _, id := range ids {
 			src.FenceOwner(id)
@@ -453,6 +456,7 @@ func (r *Runner) fenceExec(ids []string) {
 
 // unfenceExec lets conversation id own exec jobs again (a revival).
 func (r *Runner) unfenceExec(id string) {
+	r.fenceWebResearch([]string{id}, false)
 	if src := r.execJobs(); src != nil {
 		src.UnfenceOwner(id)
 	}
@@ -461,6 +465,7 @@ func (r *Runner) unfenceExec(id string) {
 // stopExec ends conversation id's live exec jobs, each one's whole process
 // group; an error means one may still run.
 func (r *Runner) stopExec(id string) error {
+	r.stopWebResearch(id, false)
 	src := r.execJobs()
 	if src != nil {
 		return src.StopOwner(id)

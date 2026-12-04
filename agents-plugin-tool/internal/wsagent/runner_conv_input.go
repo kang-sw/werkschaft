@@ -854,6 +854,7 @@ func (c *conv) kickInput() {
 			}
 			return
 		}
+		c.prepareTurnGen()
 		c.setStatus(func() { c.turn, c.lastErr = true, "" })
 		// The admitted turn is a keep-awake member before its send is
 		// tried; a failed send clears turn below, and the loop step's sync
