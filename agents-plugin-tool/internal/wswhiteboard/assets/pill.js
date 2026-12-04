@@ -205,19 +205,18 @@
   // markers; the re-run of this script then redraws the chips.
   function holdAttrSkip(el, name) {
     if (name === "data-th") return el.matches("section.topic");
-    if (el.classList.contains("wb-topic-hold") && (name === "hidden" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
+    if (el.classList.contains("wb-topic-hold") && (name === "disabled" || name === "data-hold-action" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
     if (el.hasAttribute("data-tbar-ask") && (name === "hidden" || name === "title" || name === "aria-label" || name === "data-status-count")) return true;
     return el.hasAttribute("data-wb-hold") && (name === "aria-pressed" || name === "title" || name === "aria-label");
   }
   function holdClass(el) {
-    return (el.getAttribute("class") || "").split(/\s+/).filter(function (c) { return c && c !== "wb-held"; }).join(" ");
+    return (el.getAttribute("class") || "").split(/\s+/).filter(function (c) { return c && c !== "wb-held" && !(el.classList.contains("wb-topic-hold") && (c === "is-held" || c === "is-empty")); }).join(" ");
   }
   function holdSame(a, b) {
     if (a.nodeType !== b.nodeType) return false;
     if (a.nodeType !== 1) {
       if (a.nodeValue === b.nodeValue) return true;
       var p = a.parentNode;
-      if (a.nodeType === 3 && p && p.classList.contains("wb-topic-hold")) return true;
       return a.nodeType === 3 && !!p && p.classList.contains("n") && !!p.parentNode && p.parentNode.hasAttribute("data-tbar-ask");
     }
     if (a.tagName !== b.tagName) return false;
@@ -370,10 +369,13 @@
       var toggle = bar.querySelector(".wb-topic-hold");
       if (toggle) {
         var resume = c.open === 0 && c.held > 0;
-        var key = resume ? "js.wb.topic.resume" : "js.wb.topic.hold";
-        if (toggle.hidden !== (c.open + c.held === 0)) toggle.hidden = c.open + c.held === 0;
-        if (toggle.textContent !== wsT(key)) toggle.textContent = wsT(key);
-        if (toggle.title !== wsT(key + ".title")) toggle.title = wsT(key + ".title");
+        var key = resume ? "js.wb.topic.resume.title" : "js.wb.topic.hold.title";
+        var empty = c.open + c.held === 0;
+        toggle.classList.toggle("is-held", resume);
+        toggle.classList.toggle("is-empty", empty);
+        toggle.setAttribute("data-hold-action", empty ? "empty" : resume ? "resume" : "hold");
+        toggle.disabled = empty || !!toggle._wbHoldPending;
+        if (toggle.title !== wsT(key)) toggle.title = wsT(key);
         if (toggle.getAttribute("aria-label") !== toggle.title) toggle.setAttribute("aria-label", toggle.title);
         if (toggle.getAttribute("aria-pressed") !== String(resume)) toggle.setAttribute("aria-pressed", String(resume));
       }
@@ -827,9 +829,11 @@
       var ids = items.filter(function (el) {
         return el.closest("section.topic") === topic && isTopicAsk(el) && !answered(el) && held(el) !== nextHeld;
       }).map(itemKey);
+      topicToggle._wbHoldPending = true;
       topicToggle.disabled = true;
       holdVisibleOpenAsks(ids, { held: nextHeld }).then(function (result) {
-        topicToggle.disabled = false;
+        topicToggle._wbHoldPending = false;
+        syncTopicBars();
         if (!result.ok && window.WsToast && window.WsToast.show) window.WsToast.show(wsT("js.board.hold_all.error"), { kind: "warn" });
       });
       return;

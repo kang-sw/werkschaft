@@ -5734,8 +5734,6 @@
   "js.wb.tag.policy": "Pregunta de criterio — depende de tus preferencias, prioridades o dirección del producto; elige una opción.",
   "js.wb.tag.technical": "Decisión técnica — el agente la tomó por motivos técnicos, independientes de tus preferencias; el razonamiento está en el elemento; responde ok salvo que te opongas.",
   "js.wb.timeline.gap": "⋯ {0} entradas del historial",
-  "js.wb.topic.hold": "Pausar",
-  "js.wb.topic.resume": "Reanudar",
   "js.wb.topic.hold.title": "Pausar preguntas abiertas de este tema",
   "js.wb.topic.resume.title": "Reanudar preguntas pausadas de este tema",
   "js.wb.topic.close.asks": "También se retirarán {0} solicitudes abiertas.",

@@ -5734,8 +5734,6 @@
   "js.wb.tag.policy": "Question de principe — dépend de vos préférences, priorités ou de l'orientation du produit ; choisissez une option.",
   "js.wb.tag.technical": "Décision technique — choix de l'agent pour des raisons techniques, indépendant de vos préférences ; la justification figure sur l'élément ; répondez ok sauf objection.",
   "js.wb.timeline.gap": "⋯ {0} entrées d’historique",
-  "js.wb.topic.hold": "Suspendre",
-  "js.wb.topic.resume": "Reprendre",
   "js.wb.topic.hold.title": "Suspendre les questions ouvertes de ce sujet",
   "js.wb.topic.resume.title": "Reprendre les questions suspendues de ce sujet",
   "js.wb.topic.close.asks": "Les demandes ouvertes ({0}) seront également retirées.",

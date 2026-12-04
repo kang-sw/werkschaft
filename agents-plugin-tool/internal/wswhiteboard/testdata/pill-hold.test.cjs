@@ -440,7 +440,7 @@ function renderedTopic(held, opts = {}) {
   const chip = (kind, count) => tree('button', Object.assign({ type: 'button', class: 'chip', 'data-tbar-ask': kind, 'data-status-label': kind, 'data-status-count': String(count), title: kind + ' · ' + count, 'aria-label': kind + ' · ' + count }, count ? {} : { hidden: '' }), {open:'?', held:'..'}[kind]);
   return tree('section', { class: 'topic', id: 'topic-a', 'data-topic': 'a', 'data-th': 'th-' + held.join('-') },
     tree('div', { class: 'tophead' }, tree('div', { class: 'tbar' }, chip('open', 2 - held.length), chip('held', held.length),
-      tree('button', { class: 'btn wb-topic-hold', 'aria-pressed': String(held.length === 2), title: held.length === 2 ? 'Resume topic' : 'Hold topic', 'aria-label': held.length === 2 ? 'Resume topic' : 'Hold topic' }, held.length === 2 ? 'Resume' : 'Hold'),
+      tree('button', { class: 'btn wb-topic-hold' + (held.length === 2 ? ' is-held' : ''), 'data-hold-action': held.length === 2 ? 'resume' : 'hold', 'aria-pressed': String(held.length === 2), title: held.length === 2 ? 'Resume topic' : 'Hold topic', 'aria-label': held.length === 2 ? 'Resume topic' : 'Hold topic' }, tree('span', {class: 'wb-hold-pause'}, tree('svg', {'aria-hidden': 'true'})), tree('span', {class: 'wb-hold-play'}, tree('svg', {'aria-hidden': 'true'}))),
       tree('span', { class: 'n' }, opts.count || '7'))),
     tree('div', { class: 'tdoc' }, opts.body || 'Body'),
     item(1), item(2));
@@ -1389,11 +1389,13 @@ test('topic hold synchronizes mixed, held and answered states and gates pending 
   h.win.WsToast = { show: (...args) => toast.push(args) };
   const pill = h.boot();
   const button = topic.querySelector('.wb-topic-hold');
-  assert.equal(button.textContent, 'js.wb.topic.hold');
+  assert.equal(button.getAttribute('data-hold-action'), 'hold');
+  assert.equal(button.disabled, false);
   assert.equal(button.getAttribute('aria-pressed'), 'false');
   b.classList.toggle('wb-held', true);
   pill.syncTopicBars();
-  assert.equal(button.textContent, 'js.wb.topic.resume');
+  assert.equal(button.getAttribute('data-hold-action'), 'resume');
+  assert.equal(button.classList.contains('is-held'), true);
   assert.equal(button.getAttribute('aria-pressed'), 'true');
   button.dispatch('click');
   assert.equal(button.disabled, true);
@@ -1406,13 +1408,17 @@ test('topic hold synchronizes mixed, held and answered states and gates pending 
   assert.equal(a.classList.contains('wb-held'), true);
   assert.equal(b.classList.contains('wb-held'), true);
   assert.equal(button.disabled, false);
-  assert.equal(button.textContent, 'js.wb.topic.resume');
+  assert.equal(button.getAttribute('data-hold-action'), 'resume');
+  assert.equal(button.classList.contains('is-held'), true);
   assert.equal(toast.length, 1);
   assert.equal(toast[0][0], 'js.board.hold_all.error');
   assert.equal(toast[0][1].kind, 'warn');
   for (const item of [a, b]) item.querySelector('.opt').setAttribute('aria-pressed', 'true');
   pill.syncTopicBars();
-  assert.equal(button.hidden, true);
+  assert.equal(button.hidden, false);
+  assert.equal(button.disabled, true);
+  assert.equal(button.getAttribute('data-hold-action'), 'empty');
+  assert.equal(button.classList.contains('is-empty'), true);
 });
 
 test('failed bulk resume restores held items', async () => {
