@@ -626,3 +626,93 @@ func TestPlanUsageSlotSnapshotsT0CompatibilityAndOldReaderLoad(t *testing.T) {
 		t.Fatalf("old reader saw wrong active claude entry: %+v", oldClaude)
 	}
 }
+
+func TestPlanUsageAgySlotPreviewsT0Compatibility(t *testing.T) {
+	now := int64(1796385600000)
+	s := usageTestStore(t)
+	g := planUsageEntry{Harness: "agy", Group: "gemini", Source: agyUsageSource, AsOf: now,
+		Windows: []planUsageWindow{{Kind: "five_hour", Percent: 30, ResetsAt: now + 3600000}}}
+	s.agyGroups = []planUsageEntry{g}
+	s.saveAgyLocked()
+	path := filepath.Join(s.dir, planUsageAgyCache)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.agySlotGroups = map[string][]planUsageEntry{"work": {g}}
+	s.claudeSlotID, s.gptSlotID = "default", "default"
+	s.slotSnapshots = map[slotKey]planUsageEntry{
+		{harness: "claude", slotID: "work"}: {Harness: "claude", AsOf: now, Windows: g.Windows},
+		{harness: "codex", slotID: "work"}:  {Harness: "codex", AsOf: now, Windows: g.Windows},
+	}
+	raw, err := json.Marshal(map[string]any{"slotPreviews": s.slotPreviews(now)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This reader has the pre-extension fields only; unknown groups are ignored.
+	type oldPreview struct {
+		AsOf    int64
+		Windows []planUsageWindow
+		Samples []planUsageSample
+	}
+	var old struct {
+		SlotPreviews map[string]map[string]oldPreview
+	}
+	if err := json.Unmarshal(raw, &old); err != nil {
+		t.Fatal(err)
+	}
+	for _, harness := range []string{"claude", "codex"} {
+		if len(old.SlotPreviews[harness]["work"].Windows) != 1 {
+			t.Fatalf("old %s reader lost windows: %s", harness, raw)
+		}
+	}
+	if len(old.SlotPreviews["agy"]["work"].Windows) != 0 {
+		t.Fatal("AgY container exposed top-level windows")
+	}
+	var wire struct {
+		SlotPreviews map[string]map[string]map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	agy := wire.SlotPreviews["agy"]["work"]
+	if len(agy["groups"]) == 0 || agy["windows"] != nil || agy["samples"] != nil {
+		t.Fatalf("container shape: %s", raw)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("preview changed default AgY cache bytes")
+	}
+}
+
+func TestPlanUsageAgySlotPreviewsT0MetaUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	meta, snap := openMetaForUsageSlotsTest(t, dir)
+	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	now := int64(1796385600000)
+	g := planUsageEntry{Harness: "agy", Group: "gemini", Source: agyUsageSource, AsOf: now,
+		Windows: []planUsageWindow{{Kind: "five_hour", Percent: 30, ResetsAt: now + 3600000}}}
+	s.agyGroups = []planUsageEntry{g}
+	s.saveAgyLocked()
+	before, err := meta.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.LatestUsage[wsmeta.UsageSourceAgy].Entries) != 1 {
+		t.Fatal("default AgY cache not persisted")
+	}
+	s.agySlotGroups = map[string][]planUsageEntry{"work": {g}}
+	if len(s.slotPreviews(now)["agy"]["work"].Groups) != 1 {
+		t.Fatal("missing AgY preview")
+	}
+	after, err := meta.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before.LatestUsage[wsmeta.UsageSourceAgy], after.LatestUsage[wsmeta.UsageSourceAgy]) {
+		t.Fatal("preview changed persisted AgY entry bytes")
+	}
+}

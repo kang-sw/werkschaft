@@ -1,37 +1,130 @@
-    /* ---- Account slot pills, provider rows, sessions drawer, Group 1 (fragment of the usage.js closure) ---- */
-    function buildSlotPills(harness) {
-      var list = slotsOf(harness);
-      if (list.length < 2) return null;
-      var wrap = el("span", "up-slots");
-      wrap.setAttribute("role", "group");
-      wrap.setAttribute("aria-label", harness);
-      list.forEach(function (slot) {
-        var lbl = slot.id === "default" ? t("defaultSlot") : (slot.label || slot.id);
-        var isBusy = busyHarness === harness && busySlotId === slot.id;
-        var b = el("button", "up-sp" + (isBusy ? " busy" : ""), lbl);
-        b.type = "button";
-        b.setAttribute("data-slot-harness", harness);
-        b.setAttribute("data-slot-id", slot.id);
-        b.setAttribute("aria-pressed", String(!!slot.active));
-        b.disabled = switchBusy;
-        b.title = slot.active ? t("slotActiveTip", lbl) : t("slotSwitchTip", lbl);
-        b.addEventListener("click", function (ev) {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          if (slot.active || switchBusy) return;
-          setPreview(null, null);
-          switchHarnessSlot(harness, slot.id, lbl);
-        });
-        var hDef = defForHarness(harness, "");
-        // Antigravity keeps one probed quota set (the active slot's), so inactive slots have no cached preview.
-        if (!slot.active && harness !== "agy" && !(hDef && hDef.noQuota)) {
-          b.addEventListener("mouseenter", function () { setPreview(harness, slot.id); });
-          b.addEventListener("mouseleave", function () { setPreview(null, null); });
-          b.addEventListener("focus", function () { setPreview(harness, slot.id); });
-          b.addEventListener("blur", function () { setPreview(null, null); });
+    /* ---- Group 1 account tree, 0.75s hold-to-switch, provider rows, sessions drawer (fragment of the usage.js closure) ---- */
+    var HOLD_DURATION_MS = 750, HOLD_TIP_MS = 2200;
+    var holdState = null, holdTipEl = null, holdTipTimer = null, holdBlurBound = false;
+    function slotLabel(slot) { return slot.id === "default" ? t("defaultSlot") : (slot.label || slot.id); }
+    function inInteractive(node, stop) {
+      for (var n = node; n && n !== stop; n = n.parentNode) {
+        var tag = n.tagName ? String(n.tagName).toLowerCase() : "";
+        if (tag === "a" || tag === "button") return true;
+      }
+      return false;
+    }
+    // One hold at a time. Completion is time-based (Date.now), frames only paint
+    // --hold-p, so a dropped frame or an early pointerup past 750ms still switches.
+    function holdFrame(h) {
+      h.raf = h.useRaf ? window.requestAnimationFrame(holdTick) : window.setTimeout(holdTick, 16);
+    }
+    function holdStop(h) {
+      if (h.raf !== null) {
+        if (h.useRaf) window.cancelAnimationFrame(h.raf);
+        else window.clearTimeout(h.raf);
+      }
+      h.raf = null;
+      setVar(h.el, "--hold-p", "0");
+      h.el.removeAttribute("data-hold-state");
+      if (h.pointerId != null && typeof h.el.releasePointerCapture === "function") {
+        try { h.el.releasePointerCapture(h.pointerId); } catch (_) { /* already released by pointerup */ }
+      }
+    }
+    function holdTick() {
+      var h = holdState;
+      if (!h) return;
+      h.raf = null;
+      var p = Math.min(1, (Date.now() - h.t0) / HOLD_DURATION_MS);
+      if (p >= 1) { finishHold(); return; }
+      setVar(h.el, "--hold-p", p.toFixed(3));
+      holdFrame(h);
+    }
+    function finishHold() {
+      var h = holdState;
+      holdState = null;
+      holdStop(h);
+      setPreview(null, null);
+      switchHarnessSlot(h.harness, h.slotId);
+    }
+    // Returns true only when a hold was active, so back() can consume Escape.
+    function cancelHold() {
+      var h = holdState;
+      if (!h) return false;
+      holdState = null;
+      holdStop(h);
+      return true;
+    }
+    function releaseHold(node) {
+      var h = holdState;
+      if (!h || h.el !== node) return;
+      if (Date.now() - h.t0 >= HOLD_DURATION_MS) { finishHold(); return; }
+      cancelHold();
+      showHoldTip(node);
+    }
+    function clearHoldTip() {
+      if (holdTipTimer !== null) window.clearTimeout(holdTipTimer);
+      holdTipTimer = null;
+      if (holdTipEl && holdTipEl.parentNode) holdTipEl.parentNode.removeChild(holdTipEl);
+      holdTipEl = null;
+    }
+    // Absolutely positioned overlay on the row/block, never inside .up-acct-id or
+    // .up-ag-acct-hd, so the account label never shrinks when the hint appears.
+    function showHoldTip(node) {
+      clearHoldTip();
+      holdTipEl = node.appendChild(el("span", "up-hold-tip", t("holdHint")));
+      holdTipEl.setAttribute("role", "status");
+      holdTipEl.setAttribute("aria-live", "polite");
+      holdTipTimer = window.setTimeout(clearHoldTip, HOLD_TIP_MS);
+    }
+    function startHold(node, harness, slotId, ev, keyName) {
+      if (switchBusy || inInteractive(ev.target, node)) return;
+      cancelHold();
+      clearHoldTip();
+      var h = holdState = {
+        el: node, harness: harness, slotId: slotId, src: keyName ? "key" : "pointer",
+        pointerId: keyName ? null : ev.pointerId, keyName: keyName || null, t0: Date.now(), raf: null, rect: null,
+        useRaf: typeof window.requestAnimationFrame === "function" && typeof window.cancelAnimationFrame === "function"
+      };
+      if (!keyName) {
+        // One rect read per press; the hold never shifts layout, so it stays valid.
+        if (typeof node.getBoundingClientRect === "function") h.rect = node.getBoundingClientRect();
+        if (h.pointerId != null && typeof node.setPointerCapture === "function") {
+          try { node.setPointerCapture(h.pointerId); } catch (_) { h.pointerId = null; }
         }
-        wrap.appendChild(b);
+      }
+      node.setAttribute("data-hold-state", "holding");
+      setVar(node, "--hold-p", "0");
+      if (!holdBlurBound && typeof window.addEventListener === "function") {
+        holdBlurBound = true;
+        window.addEventListener("blur", function () { cancelHold(); });
+      }
+      holdFrame(h);
+    }
+    function wireHold(node, harness, hName, slot) {
+      node.setAttribute("data-hold-target", "true");
+      node.setAttribute("role", "button");
+      node.setAttribute("tabindex", "0");
+      node.setAttribute("aria-label", t("holdAria", hName, slotLabel(slot)));
+      if (switchBusy) node.setAttribute("aria-disabled", "true");
+      if (busyHarness === harness && busySlotId === slot.id) node.setAttribute("aria-busy", "true");
+      ["up-hold-wash", "up-hold-bar"].forEach(function (cls) {
+        node.appendChild(el("span", cls)).setAttribute("aria-hidden", "true");
       });
-      return wrap;
+      node.addEventListener("pointerdown", function (e) {
+        if (e && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.altKey) startHold(node, harness, slot.id, e, null);
+      });
+      node.addEventListener("pointermove", function (e) {
+        var h = holdState, r = h && h.el === node ? h.rect : null;
+        if (r && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) cancelHold();
+      });
+      node.addEventListener("pointerup", function () { if (holdState && holdState.src === "pointer") releaseHold(node); });
+      ["pointercancel", "pointerleave"].forEach(function (name) {
+        node.addEventListener(name, function () { if (holdState && holdState.el === node && holdState.src === "pointer") cancelHold(); });
+      });
+      node.addEventListener("keydown", function (e) {
+        if (!e || (e.key !== " " && e.key !== "Enter") || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+        if (e.preventDefault) e.preventDefault();
+        if (!e.repeat) startHold(node, harness, slot.id, e, e.key);
+      });
+      node.addEventListener("keyup", function (e) { if (holdState && e && holdState.keyName === e.key) releaseHold(node); });
+      // Focus moving away (Tab, click elsewhere) sends the key release to another element.
+      node.addEventListener("blur", function () { if (holdState && holdState.el === node) cancelHold(); });
     }
     function buildAuthCta() {
       var a = el("a", "up-pill fail sm", t("signInRequired"));
@@ -55,23 +148,16 @@
       n.appendChild(el("span", "", b.text));
       return n;
     }
-    function buildProviderRow(def, now, withSlots) {
+    function harnessName(def) {
       var e = entryOf(def);
-      var slots = withSlots && switcherOn ? slotsOf(def.harness) : [];
-      if (!e && !slots.some(function (s) { return s && !s.implicit; })) return null;
-      var r = el("div", "up-hr");
-      r.setAttribute("data-k", def.k);
-      var rec = { k: def.k, el: r, liveCells: [], liveStatus: [], prevCells: [], nocacheEls: [] };
-      var id = el("div", "up-hr-id");
-      id.appendChild(hbadge(def, false));
-      var displayName = def.harness === "codex" && e && e.harness === "codex_openai" ? localizedEntryName(e)
+      return def.harness === "codex" && e && e.harness === "codex_openai" ? localizedEntryName(e)
         : (def.group && e && e.label ? e.label : def.name);
-      id.appendChild(el("span", "up-hr-name", displayName));
-      if (withSlots && switcherOn) {
-        var pills = buildSlotPills(def.harness);
-        if (pills) id.appendChild(pills);
-      }
-      r.appendChild(id);
+    }
+    function pushRow(node, k, h, slotId, g) {
+      if (rowCache) rowCache.push({ el: node, k: k, h: h, slot: slotId, g: g });
+    }
+    function appendLiveCells(r, def, now) {
+      var e = entryOf(def);
       var s5 = activeSeries(def, "five_hour", now);
       var s7 = activeSeries(def, "seven_day", now);
       if (e && e.pending) {
@@ -81,43 +167,127 @@
         pendEl.appendChild(sp);
         pendEl.appendChild(el("span", "", t("pending")));
         r.appendChild(pendEl);
-        rec.liveStatus.push(pendEl);
       } else if (!s5 && !s7) {
         var st = el("div", "up-hr-status up-hr-status-live");
         st.appendChild(el("span", "", e ? statusText(e.status) : t("unavailable")));
         if (e && e.status === "sign-in required" && !def.group) st.appendChild(buildAuthCta());
         r.appendChild(st);
-        rec.liveStatus.push(st);
       } else {
-        var l5 = buildNumCell(s5, "five_hour", now, "up-nc-live", null);
-        var l7 = buildNumCell(s7, "seven_day", now, "up-nc-live", null);
-        r.appendChild(l5);
-        r.appendChild(l7);
-        rec.liveCells.push(l5, l7);
+        r.appendChild(buildNumCell(s5, "five_hour", now, "up-nc-live", null));
+        r.appendChild(buildNumCell(s7, "seven_day", now, "up-nc-live", null));
       }
-      // Pre-built inactive slot preview cells (hidden until pill hover/focus).
-      if (withSlots && switcherOn && slots.length > 1) {
-        slots.forEach(function (slot) {
-          if (slot.active) return;
-          var p5 = previewSeries(def, slot.id, "five_hour", now);
-          var p7 = previewSeries(def, slot.id, "seven_day", now);
-          if (p5 || p7) {
-            var c5 = buildNumCell(p5, "five_hour", now, "up-nc-prev", { "data-preview-slot": slot.id });
-            var c7 = buildNumCell(p7, "seven_day", now, "up-nc-prev", { "data-preview-slot": slot.id });
-            c5.hidden = true; c7.hidden = true;
-            r.appendChild(c5); r.appendChild(c7);
-            rec.prevCells.push({ slot: slot.id, el: c5 }, { slot: slot.id, el: c7 });
-          } else {
-            var nc = el("div", "up-hr-status up-hr-nocache", t("previewNoCache"));
-            nc.setAttribute("data-preview-slot", slot.id);
-            nc.hidden = true;
-            r.appendChild(nc);
-            rec.nocacheEls.push({ slot: slot.id, el: nc });
-          }
-        });
-      }
-      if (rowCache) rowCache.push(rec);
+    }
+    // Inactive-account cells come only from the cached slotPreviews payload.
+    function appendCachedCells(r, def, slotId, now) {
+      var c5 = previewSeries(def, slotId, "five_hour", now);
+      var c7 = previewSeries(def, slotId, "seven_day", now);
+      if (!c5 && !c7) return false;
+      r.appendChild(buildNumCell(c5, "five_hour", now, "up-nc-cached", null));
+      r.appendChild(buildNumCell(c7, "seven_day", now, "up-nc-cached", null));
+      return true;
+    }
+    function buildProviderRow(def, now, withSlots, cls) {
+      var slots = withSlots && switcherOn ? slotsOf(def.harness) : [];
+      if (!entryOf(def) && !slots.some(function (s) { return s && !s.implicit; })) return null;
+      var r = el("div", cls || "up-hr");
+      r.setAttribute("data-k", def.k);
+      var id = el("div", "up-hr-id");
+      id.appendChild(hbadge(def, false));
+      id.appendChild(el("span", "up-hr-name", harnessName(def)));
+      r.appendChild(id);
+      appendLiveCells(r, def, now);
+      pushRow(r, def.k, null, null, null);
       return r;
+    }
+    function previewHover(node, h, slotId, g, focusable) {
+      node.addEventListener("mouseenter", function () { setPreview(h, slotId, g); });
+      // Leaving a bucket sub-row lands in its block, so it reverts to the block preview.
+      node.addEventListener("mouseleave", function () { if (g) setPreview(h, slotId); else setPreview(null, null); });
+      if (!focusable) return;
+      node.addEventListener("focus", function () { setPreview(h, slotId, g); });
+      node.addEventListener("blur", function () { setPreview(null, null); });
+    }
+    // Label column holds only dot + name + active badge; hold UI lives in overlays.
+    function acctHead(cls, slot) {
+      var id = el("div", cls);
+      id.appendChild(el("span", "up-acct-dot"));
+      var lbl = slotLabel(slot), nm = id.appendChild(el("span", "up-acct-name", lbl));
+      nm.title = lbl;
+      if (slot.active) id.appendChild(el("span", "up-acct-badge active", t("acctActive")));
+      return id;
+    }
+    function acctShell(cls, harness, hName, slot) {
+      var r = el("div", cls);
+      r.setAttribute("data-slot-harness", harness);
+      r.setAttribute("data-slot-id", slot.id);
+      r.setAttribute("data-active", String(!!slot.active));
+      if (!slot.active) wireHold(r, harness, hName, slot);
+      return r;
+    }
+    function buildAcctRow(def, hName, slot, now) {
+      var h = def.harness, r = acctShell("up-acct-row", h, hName, slot);
+      r.appendChild(acctHead("up-acct-id", slot));
+      if (def.noQuota) {
+        // Non-quota rows never carry data-k nor drive setFocus/setPreview.
+        r.appendChild(el("div", "up-hr-status", t("piNoQuotaNote")));
+      } else if (slot.active) {
+        r.setAttribute("data-k", def.k);
+        appendLiveCells(r, def, now);
+        pushRow(r, def.k, null, null, null);
+      } else {
+        if (!appendCachedCells(r, def, slot.id, now)) r.appendChild(el("div", "up-acct-nocache", t("previewNoCache")));
+        previewHover(r, h, slot.id, null, true);
+        pushRow(r, def.k, h, slot.id, null);
+      }
+      return r;
+    }
+    function buildAcctGroup(def, hName, list, now) {
+      var hg = el("div", "up-hg");
+      hg.setAttribute("data-slot-harness", def.harness);
+      var hh = hg.appendChild(el("div", "up-hg-h"));
+      hh.appendChild(hbadge(def, false));
+      hh.appendChild(el("span", "up-hr-name", hName));
+      hh.appendChild(el("span", "up-hg-count", t("acctCount", list.length)));
+      var kids = hg.appendChild(el("div", "up-hg-kids"));
+      list.forEach(function (slot) { kids.appendChild(buildAcctRow(def, hName, slot, now)); });
+      return hg;
+    }
+    function buildAgyBareRow(agyBare) {
+      var bareRow = el("div", "up-hr");
+      var bId = bareRow.appendChild(el("div", "up-hr-id"));
+      bId.appendChild(el("span", "up-hr-name", localizedEntryName(agyBare)));
+      bareRow.appendChild(el("div", "up-hr-status", statusText(agyBare.status)));
+      return bareRow;
+    }
+    // The whole block is the hold hitbox; an unprobed inactive account collapses to one line.
+    function buildAgyBlock(slot, agyBare, now) {
+      var b = acctShell("up-ag-acct-block", "agy", "Antigravity", slot);
+      b.appendChild(acctHead("up-ag-acct-hd", slot));
+      var subs = el("div", "up-ag-acct-subrows");
+      [DEFS[2], DEFS[3]].forEach(function (def) {
+        if (slot.active) {
+          var live = buildProviderRow(def, now, false, "up-ag-subrow");
+          if (live) subs.appendChild(live);
+          return;
+        }
+        var r = el("div", "up-ag-subrow");
+        r.setAttribute("data-preview-group", def.group);
+        var id = r.appendChild(el("div", "up-hr-id"));
+        id.appendChild(hbadge(def, false));
+        id.appendChild(el("span", "up-hr-name", def.name));
+        if (!appendCachedCells(r, def, slot.id, now)) return;
+        previewHover(r, "agy", slot.id, def.group, false);
+        pushRow(r, def.k, "agy", slot.id, def.group);
+        subs.appendChild(r);
+      });
+      if (slot.active && !subs.children.length && agyBare) subs.appendChild(buildAgyBareRow(agyBare));
+      if (!slot.active) {
+        if (!subs.children.length) subs.appendChild(el("div", "up-acct-nocache", t("previewNoCache")));
+        previewHover(b, "agy", slot.id, null, true);
+        pushRow(b, null, "agy", slot.id, null);
+      }
+      if (subs.children.length) b.appendChild(subs);
+      return b;
     }
     function eligibleConversations() {
       if (!accountData || !Array.isArray(accountData.conversations)) return [];
@@ -262,24 +432,21 @@
       rowCache = [];
       lastAppliedVisSig = null;
       var hd = el("div", "up-grp-h");
-      hd.appendChild(el("span", "up-grp-n", "\u2460"));
+      hd.appendChild(el("span", "up-grp-n", "①"));
       var titleWrap = el("span", "up-grp-t", t("group1Title"));
       titleWrap.appendChild(el("small", "", t("group1Hint")));
       hd.appendChild(titleWrap);
       g.appendChild(hd);
       var rows = el("div", "up-rows");
-      var clRow = buildProviderRow(DEFS[0], now, true);
-      if (clRow) {
-        rows.appendChild(clRow);
-        var b1 = buildRowBanner("claude");
-        if (b1) rows.appendChild(b1);
-      }
-      var cxRow = buildProviderRow(DEFS[1], now, true);
-      if (cxRow) {
-        rows.appendChild(cxRow);
-        var b2 = buildRowBanner("codex");
-        if (b2) rows.appendChild(b2);
-      }
+      // Claude / Codex: one compact row for a single account, a header + one row per account otherwise.
+      [DEFS[0], DEFS[1]].forEach(function (def) {
+        var list = switcherOn ? slotsOf(def.harness) : [];
+        var node = list.length > 1 ? buildAcctGroup(def, harnessName(def), list, now) : buildProviderRow(def, now, true);
+        if (!node) return;
+        rows.appendChild(node);
+        var bn = buildRowBanner(def.harness);
+        if (bn) rows.appendChild(bn);
+      });
       // Antigravity nested group (handles gemini + claude_gpt, or single bare agy entry, or harness_auth single_slot)
       var agyG = entryOf(DEFS[2]), agyC = entryOf(DEFS[3]);
       var agyBare = (data.entries || []).filter(function (e) { return e.harness === "agy" && !e.group; })[0] || null;
@@ -299,50 +466,43 @@
         var authReq = (agyAuth && agyAuth.auth_required) ||
           ((agyBare && agyBare.status === "sign-in required") && !agyG && !agyC) ||
           ((agyG && agyG.status === "sign-in required") && (!agyC || agyC.status === "sign-in required"));
-        var agyPills = agyMulti ? buildSlotPills("agy") : null;
-        if (agyPills) hh.appendChild(agyPills);
         if (authReq) {
           hh.appendChild(buildAuthCta());
-        } else if (!agyMulti) {
+        } else if (agyMulti) {
+          hh.appendChild(el("span", "up-hg-count", t("agyAcctCount", agySlotList.length, 2)));
+        } else {
           hh.appendChild(el("span", "up-pill ok sm dot", t("singleAccount")));
         }
         hg.appendChild(hh);
         var kids = el("div", "up-hg-kids");
-        if (agyG) { var gr = buildProviderRow(DEFS[2], now, false); if (gr) kids.appendChild(gr); }
-        if (agyC) { var cr = buildProviderRow(DEFS[3], now, false); if (cr) kids.appendChild(cr); }
-        if (agyBare && !agyG && !agyC) {
-          var bareRow = el("div", "up-hr");
-          var bId = el("div", "up-hr-id"); bId.appendChild(el("span", "up-hr-name", localizedEntryName(agyBare)));
-          bareRow.appendChild(bId);
-          var bSt = el("div", "up-hr-status", statusText(agyBare.status));
-          bareRow.appendChild(bSt);
-          kids.appendChild(bareRow);
+        if (agyMulti) {
+          var acctList = kids.appendChild(el("div", "up-ag-acct-list"));
+          agySlotList.forEach(function (slot) { acctList.appendChild(buildAgyBlock(slot, agyBare, now)); });
+        } else {
+          if (agyG) { var gr = buildProviderRow(DEFS[2], now, false); if (gr) kids.appendChild(gr); }
+          if (agyC) { var cr = buildProviderRow(DEFS[3], now, false); if (cr) kids.appendChild(cr); }
+          if (agyBare && !agyG && !agyC) kids.appendChild(buildAgyBareRow(agyBare));
         }
         if (kids.children.length) hg.appendChild(kids);
         rows.appendChild(hg);
       }
-      // Managed Pi (pi-rpc) compact switcher row without data-k so hover/click never
+      // Managed Pi (pi-rpc) rows carry no data-k so hover/click never
       // locks or dims Claude/Codex/Agy quota charts or rows.
       var piSlots = switcherOn ? slotsOf("pi-rpc") : [];
       if (switcherOn && piSlots.length > 0 && ((accountData && accountData.pi_runtime && accountData.pi_runtime.installed) || piSlots.length > 1)) {
         var piDef = defForHarness("pi-rpc", "");
-        var piRow = el("div", "up-hr up-hr-noquota");
-        piRow.setAttribute("data-slot-harness", "pi-rpc");
-        var piId = el("div", "up-hr-id");
-        if (piDef) piId.appendChild(hbadge(piDef, false));
-        piId.appendChild(el("span", "up-hr-name", "Pi"));
-        if (piSlots.length >= 2) {
-          var piPills = buildSlotPills("pi-rpc");
-          if (piPills) piId.appendChild(piPills);
+        if (piSlots.length > 1) {
+          rows.appendChild(buildAcctGroup(piDef, "Pi", piSlots, now));
         } else {
-          var activePi = piSlots.filter(function (s) { return s.active; })[0] || piSlots[0];
-          var piLbl = activePi.id === "default" ? t("defaultSlot") : (activePi.label || activePi.id);
-          piId.appendChild(el("span", "up-pill sm", piLbl));
-        }
-        piRow.appendChild(piId);
-        var piSt = el("div", "up-hr-status");
-        piSt.appendChild(el("span", "", t("piNoQuotaNote")));
-        if (piSlots.length < 2) {
+          var piRow = el("div", "up-hr up-hr-noquota");
+          piRow.setAttribute("data-slot-harness", "pi-rpc");
+          var piId = el("div", "up-hr-id");
+          piId.appendChild(hbadge(piDef, false));
+          piId.appendChild(el("span", "up-hr-name", "Pi"));
+          piId.appendChild(el("span", "up-pill sm", slotLabel(piSlots[0])));
+          piRow.appendChild(piId);
+          var piSt = el("div", "up-hr-status");
+          piSt.appendChild(el("span", "", t("piNoQuotaNote")));
           var piManage = el("a", "usage-manage-link", t("manageAccounts"));
           piManage.href = "/settings?section=account&provider=pi-rpc";
           if (openSettings) {
@@ -354,9 +514,9 @@
             });
           }
           piSt.appendChild(piManage);
+          piRow.appendChild(piSt);
+          rows.appendChild(piRow);
         }
-        piRow.appendChild(piSt);
-        rows.appendChild(piRow);
         var bPi = buildRowBanner("pi-rpc");
         if (bPi) rows.appendChild(bPi);
       }

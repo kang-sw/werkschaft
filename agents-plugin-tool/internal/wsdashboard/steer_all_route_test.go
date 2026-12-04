@@ -76,6 +76,16 @@ func TestSteerAllRouteAtomicAndSingleWake(t *testing.T) {
 		if got := mapped.Remapped[before[i].ID()]; got == "" || got == before[i].ID() || got != after[i].ID() {
 			t.Fatalf("mapping for %s = %s, want %s", before[i].ID(), got, after[i].ID())
 		}
+		if after[i].Entry.SteeredFrom != before[i].ID() {
+			t.Fatalf("after[%d].SteeredFrom = %q, want %q", i, after[i].Entry.SteeredFrom, before[i].ID())
+		}
+	}
+	_, pageAfter := get(t, f.base+"/s/livesession?frame=1")
+	for i := 0; i < 2; i++ {
+		wantAttr := `data-entry="` + after[i].ID() + `" data-steered-from="` + before[i].ID() + `"`
+		if !strings.Contains(pageAfter, wantAttr) {
+			t.Fatalf("rendered page lacks %s", wantAttr)
+		}
 	}
 	wakesAfter, _ := wake.counts()
 	if wakesAfter-wakesBefore != 1 {

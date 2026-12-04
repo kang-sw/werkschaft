@@ -72,6 +72,144 @@ for (const count of [0, 1]) test("old daemon fallback preserves later acknowledg
   assert.equal(ctx.outbox[0], later);
   assert.equal(root.children.length, 1);
   assert.equal(root.children[0], laterEl);
-  assert.equal(laterEl.querySelector("[data-steer]").getAttribute("data-steer"), "C");
+assert.equal(laterEl.querySelector("[data-steer]").getAttribute("data-steer"), "C");
   assert.equal(laterEl.querySelector("[data-cancel]").getAttribute("data-cancel"), "C");
+});
+
+function patchHarness(initialOutbox) {
+  const convSrc = read("dashboard-conversation.js");
+  const bubbleSrc = read("dashboard-composer-outbox-bubble.js");
+  const cur = new El("div");
+  cur.className = "conv clive";
+  const convlive = new El("div");
+  convlive.setAttribute("id", "r-convlive");
+  convlive.appendChild(cur);
+  const heldacts = new El("template");
+  heldacts.setAttribute("id", "heldacts");
+  heldacts.content = {
+    children: [
+      parse('<button class="btn mini hsteer" data-steer=""></button>')[0],
+      parse('<button class="btn mini hcancel" data-cancel=""></button>')[0],
+      parse('<span class="heldtag steertag" title="Steering on next tool">즉시 전달</span>')[0],
+    ],
+    querySelector(sel) {
+      for (const ch of this.children) {
+        if (ch.matches && ch.matches(sel)) return ch;
+      }
+      return null;
+    },
+  };
+  const outbox = initialOutbox.map(m => Object.assign({}, m));
+  outbox.forEach(m => { if (m.el && !m.el.parentNode) cur.appendChild(m.el); });
+  const ctx = {
+    outbox, imgs: [], imgTrash: {}, clearTimeout, release() {}, lastUserEntry: () => "u", OUTBOX_LINGER: 30000,
+    Map, Set, Array, Date,
+    doc: {
+      createElement: tag => new El(tag),
+      querySelector: sel => sel === "#r-convlive .clive" ? cur
+        : sel === "#heldacts" ? heldacts
+        : sel === "#convo .msg .src.wb" ? null
+        : convlive.querySelector(sel),
+      querySelectorAll: sel => convlive.querySelectorAll(sel),
+    },
+    $: () => null, isMacPlatform: false, liveMode: true, wsT: k => k, noteOk() {}, noteWarn() {},
+    window: {}, formatUcmdPreview: s => s, parseUcmdBlock: () => null,
+    post(route, body, done) { ctx.request = { route, body, done }; },
+    patchLiveBubble() {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(delivery.slice(delivery.indexOf("  function heldAct("), delivery.indexOf("  function ucmdUnescapeXml(")), ctx);
+  vm.runInContext(delivery.slice(delivery.indexOf("  function outboxDrop("), delivery.indexOf("  function outboxFail(")), ctx);
+  vm.runInContext(delivery.slice(delivery.indexOf("  function outboxAdoptSteered(")), ctx);
+  vm.runInContext(status.slice(status.indexOf("  function steerHeld("), status.indexOf("  // applySent marks")), ctx);
+  vm.runInContext(bubbleSrc + "\nvar outboxBubbleExport = outboxBubble;", ctx);
+  vm.runInContext(convSrc.slice(convSrc.indexOf("  function patchHeldNode("), convSrc.indexOf("  function swapConvLive(")), ctx);
+
+  // Record the held-bubble count after every synchronous DOM mutation on cur.
+  const heldHistory = [];
+  const recordHeld = () => heldHistory.push(cur.children.filter(c => c.classList && c.classList.contains("held")).length);
+  const origInsertBefore = cur.insertBefore.bind(cur);
+  cur.insertBefore = (ch, ref) => { const r = origInsertBefore(ch, ref); recordHeld(); return r; };
+  const origRemoveChild = cur.removeChild.bind(cur);
+  cur.removeChild = (ch) => { const r = origRemoveChild(ch); recordHeld(); return r; };
+
+  return {
+    ctx, cur, heldHistory,
+    patchHtml(html) {
+      const fresh = parse(`<div class="conv clive">${html}</div>`)[0];
+      return ctx.patchLiveReply(cur, fresh);
+    },
+  };
+}
+
+for (const all of [false, true]) {
+  test("SSE before HTTP steer drops A before inserting B (zero intermediate 2-bubble state), all=" + all, () => {
+    const elA = parse('<div class="msg user held" data-entry="A"><div class="mh"><span class="heldtag">대기</span><button data-steer="A"></button><button data-cancel="A"></button></div><div class="bub"><div class="hpart">same text</div></div></div>')[0];
+    const h = patchHarness([{ acked: true, id: "A", el: elA, pics: [], user: "u", at: Date.now() }]);
+    const { ctx, cur, heldHistory } = h;
+
+    if (all) ctx.steerAllHeld({});
+    else ctx.steerHeld(elA.querySelector("[data-steer]"));
+
+    // SSE arrives BEFORE HTTP response, carrying B with data-steered-from="A".
+    const ok = h.patchHtml('<div class="msg user held" data-entry="B" data-steered-from="A"><div class="mh"><span class="heldtag steertag">즉시 전달</span><button data-cancel="B"></button></div><div class="bub"><div class="hpart">same text</div></div></div>');
+    assert.equal(ok, true);
+    assert.deepEqual(heldHistory, [0, 1], "A must be removed before B is inserted; never 2 held bubbles simultaneously");
+    assert.equal(cur.children.length, 1);
+    assert.equal(cur.children[0].getAttribute("data-entry"), "B");
+    assert.equal(ctx.outbox.length, 0);
+
+    // Late HTTP response arrives cleanly as a no-op.
+    ctx.request.done(true, all ? { ok: true, count: 1, remapped: { A: "B" } } : { id: "B" });
+    assert.equal(cur.children.length, 1);
+    assert.equal(cur.children[0].getAttribute("data-entry"), "B");
+    assert.equal(ctx.outbox.length, 0);
+  });
+}
+
+test("distinct equal-text held entries A1 and A2 never falsely drop A2 when A1 is steered", () => {
+  const el1 = parse('<div class="msg user held" data-entry="A1"><div class="mh"><span class="heldtag">대기</span><button data-steer="A1"></button><button data-cancel="A1"></button></div><div class="bub"><div class="hpart">hello</div></div></div>')[0];
+  const el2 = parse('<div class="msg user held" data-entry="A2"><div class="mh"><span class="heldtag">대기</span><button data-steer="A2"></button><button data-cancel="A2"></button></div><div class="bub"><div class="hpart">hello</div></div></div>')[0];
+  const h = patchHarness([
+    { acked: true, id: "A1", el: el1, pics: [], user: "u", at: Date.now() },
+    { acked: true, id: "A2", el: el2, pics: [], user: "u", at: Date.now() },
+  ]);
+  const { ctx, cur, heldHistory } = h;
+
+  // Steer only A1; SSE delivers B1 (data-steered-from="A1") while A2 is still only in client outbox.
+  ctx.steerHeld(el1.querySelector("[data-steer]"));
+  h.patchHtml('<div class="msg user held" data-entry="B1" data-steered-from="A1"><div class="mh"><span class="heldtag steertag">즉시 전달</span><button data-cancel="B1"></button></div><div class="bub"><div class="hpart">hello</div></div></div>');
+
+  assert.equal(Math.max(...heldHistory), 2, "never 3 held bubbles during A1 -> B1 reconciliation");
+  assert.deepEqual(cur.children.map(c => c.getAttribute("data-entry")), ["B1", "A2"]);
+  assert.deepEqual(ctx.outbox.map(m => m.id), ["A2"]);
+
+  ctx.request.done(true, { id: "B1" });
+  assert.deepEqual(cur.children.map(c => c.getAttribute("data-entry")), ["B1", "A2"]);
+  assert.deepEqual(ctx.outbox.map(m => m.id), ["A2"]);
+});
+
+test("outboxBubble renders steertag without [data-steer] when steer=true and falls back for old daemons", () => {
+  const { ctx } = patchHarness([]);
+  const steeredEl = ctx.outboxBubble({
+    id: "S1",
+    body: { text: "now", steer: true },
+    pics: [],
+    back: { text: "now", chips: [], topics: [], mentions: [] },
+  });
+  assert.ok(steeredEl.querySelector(".heldtag.steertag"));
+  assert.equal(steeredEl.querySelector("[data-steer]"), null);
+  assert.equal(steeredEl.querySelector("[data-cancel]").getAttribute("data-cancel"), "S1");
+
+  // Old daemon omitted res.steered -> outboxAcked sets m.steered = false, so
+  // outboxBubble preserves [data-steer] for the steerAllHeld fallback.
+  const fallbackEl = ctx.outboxBubble({
+    id: "S2",
+    steered: false,
+    body: { text: "now", steer: true },
+    pics: [],
+    back: { text: "now", chips: [], topics: [], mentions: [] },
+  });
+  assert.equal(fallbackEl.querySelector(".heldtag.steertag"), null);
+  assert.equal(fallbackEl.querySelector("[data-steer]").getAttribute("data-steer"), "S2");
 });

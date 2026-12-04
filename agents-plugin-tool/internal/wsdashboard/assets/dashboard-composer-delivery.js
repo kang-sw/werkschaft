@@ -59,7 +59,7 @@
       if (doc.querySelectorAll("#r-convlive [data-steer]").length) steerAllHeld(steerAllBtn);
       return;
     }
-    composerFlush = { rid: rid, draft: draft, sending: false };
+    composerFlush = { rid: rid, draft: draft, sending: false, steerSent: false, steerFallback: false };
     pumpComposerFlush();
   }
   function pumpComposerFlush() {
@@ -77,21 +77,25 @@
         pending.draft = false;
         pending.sending = false;
         pumpComposerFlush();
-      });
+      }, { steer: true });
       return;
     }
     cancelComposerFlush();
+    if (pending.steerSent && !pending.steerFallback) {
+      if (doc.querySelectorAll("#r-convlive [data-steer]").length) steerAllHeld(steerAllBtn);
+      return;
+    }
     // The message acknowledgement can precede its SSE-held bubble.
     steerAllHeld(steerAllBtn);
   }
   var studioSendPending = false;
-  function sendMessage(done) {
+  function sendMessage(done, opts) {
     var origin = typeof rid === "undefined" ? null : rid;
     var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
     function run() {
       if ((origin !== null && origin !== rid) || (epoch !== null && epoch !== composerInputEpoch)) return;
       var before = typeof deliverySequence === "number" ? deliverySequence : 0;
-      sendMessageNow();
+      sendMessageNow(opts);
       if (done) done(deliverySequence !== before);
     }
     // Only Studio waits. Ordinary composer sends remain synchronous.
@@ -113,7 +117,7 @@
       try { window.parent.postMessage({ wsCompanionCompact: "save-error", error: message }, location.origin); } catch (_) {}
     }).finally(function () { clearTimeout(timer); studioSendPending = false; });
   }
-  function sendMessageNow() {
+  function sendMessageNow(opts) {
     if (restoring || draftStore && !draftLoaded) return;
     var comp = (typeof $ === "function" ? $("composer") : (typeof doc !== "undefined" && doc && typeof doc.getElementById === "function" ? doc.getElementById("composer") : null));
     if (comp && comp.hasAttribute && comp.hasAttribute("data-voice-locked")) return;
@@ -197,6 +201,7 @@
     var body = { utcOffsetMinutes: -new Date().getTimezoneOffset(), text: t, chips: list, topics: notes.map(function (n) { return { topic: n.topic, note: n.value.trim() }; }), mentions: said };
     if (typeof boardIncarnation === "string") body.boardIncarnation = boardIncarnation;
     if (typeof wbOnlyOn === "function" && wbOnlyOn()) body.whiteboard_first = true;
+    if (opts && opts.steer) body.steer = true;
     if (closing.length) body.closeRequests = closing.map(function (r) { return { topic: r.topic, reason: r.reason }; });
     if (wp.length) body.picks = wp;
     if (wc.length) body.consoles = wc;
@@ -603,7 +608,7 @@
         cancelSkewedTextFileEntry(m, res.id);
         return;
       }
-      outboxAcked(m, res.id);
+      outboxAcked(m, res.id, res.steered === true);
       outboxPump();
     }
     persistOutbox(function (saved) {
@@ -631,12 +636,17 @@
       }, settle);
     });
   }
-  function outboxAcked(m, id) {
+  function outboxAcked(m, id, steered) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("composer", "outboxAcked") : null;
     try {
       m.acked = true;
       m.id = id;
+      m.steered = typeof steered === "boolean" ? steered : !!(m.body && m.body.steer && steered !== false);
       m.at = Date.now();
+      if (typeof composerFlush !== "undefined" && composerFlush && (typeof rid === "undefined" || composerFlush.rid === rid) && m.body && m.body.steer) {
+        if (m.steered) composerFlush.steerSent = true;
+        else composerFlush.steerFallback = true;
+      }
       outboxUnrow(m);
       if (m.body.command) outboxDrop(m);
       else {
