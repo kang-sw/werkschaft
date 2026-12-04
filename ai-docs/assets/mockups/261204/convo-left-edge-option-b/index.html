@@ -1,32 +1,49 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html data-mode="live" data-theme="dark" data-lang="ko" data-hosted="1" data-sysopen="1" data-can-control="1" lang="ko">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Werkschaft Mockup — (2104) Option B Left-Edge Subagent Badges &amp; Full Element Audit</title>
+  <title>Werkschaft Mockup — (2104) Option B Left-Edge Subagent Badges (1:1 Production CSS)</title>
   <link rel="stylesheet" href="./prod-styles.css">
   <link rel="stylesheet" href="./mockup.css">
 </head>
-<body data-view-mode="whiteboard-only" data-variant="option-b" data-disclosure="collapsed" data-viewport="wide">
+<body class="dash live" data-split-grid data-view-mode="whiteboard-only" data-variant="option-b" data-disclosure="collapsed" data-viewport="wide">
 
-  <!-- Inline Production SVG Sprite (scraped from agents-plugin-tool/internal/wsdashboard/assets/sprite.svg) -->
+  <!-- Verbatim Production SVG Sprites (wswhiteboard + wsdashboard + used Lucide symbols) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="i-send" viewBox="0 0 16 16"><path d="M2.5 8L13.5 2.8 10.6 13.4 7.6 9.1z"/><path d="M7.6 9.1l5.9-6.3"/></symbol>
+    <!-- wswhiteboard/assets/sprite.svg -->
     <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.1L13 4.6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.2V3a.8.8 0 0 0-.8-.8H3a.8.8 0 0 0-.8.8v6.7c0 .4.4.8.8.8h.2"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M2.5 8h10M9 4.5L12.5 8 9 11.5"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 16 16"><path d="M6 6.2a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.3v.4"/><circle cx="8" cy="12.3" r=".6" fill="currentColor"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1.6"/><path d="M2.6 4.6L8 8.8l5.4-4.2"/></symbol>
+    <symbol id="i-board" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.6"/><path d="M6 2.5v11M10 2.5v11"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h3"/></symbol>
+    <symbol id="i-ticket" viewBox="0 0 16 16"><path d="M2.5 4.8a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1.7a1.5 1.5 0 0 0 0 3v1.7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V9.5a1.5 1.5 0 0 0 0-3z"/><path d="M10.2 4.6v1.2M10.2 7.4v1.2M10.2 10.2v1.2"/></symbol>
+    <!-- wsdashboard/assets/sprite.svg -->
+    <symbol id="i-send" viewBox="0 0 16 16"><path d="M2.5 8L13.5 2.8 10.6 13.4 7.6 9.1z"/><path d="M7.6 9.1l5.9-6.3"/></symbol>
     <symbol id="i-agents" viewBox="0 0 16 16"><rect x="3" y="5.6" width="10" height="7.4" rx="2"/><path d="M8 5.6V3.4M1.6 8.6v2M14.4 8.6v2M6.2 11h3.6"/><circle cx="8" cy="2.6" r="0.8"/><circle cx="6" cy="8.6" r="0.7"/><circle cx="10" cy="8.6" r="0.7"/></symbol>
     <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5.5 3.5L2.8 6.2l2.7 2.7"/><path d="M2.8 6.2h6.7a3.6 3.6 0 0 1 0 7.2H6.5"/></symbol>
     <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
-    <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.2-.6-.6-2.2z"/></symbol>
-    <symbol id="i-ticket" viewBox="0 0 16 16"><path d="M2.5 4.8a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1.7a1.5 1.5 0 0 0 0 3v1.7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V9.5a1.5 1.5 0 0 0 0-3z"/><path d="M10.2 4.6v1.2M10.2 7.4v1.2M10.2 10.2v1.2"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.2h4l1.4 1.6H14v6.7H2z"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
     <symbol id="i-robot" viewBox="0 0 16 16"><path d="M8 2.2v2"/><circle cx="8" cy="1.8" r=".9" fill="currentColor" stroke="none"/><rect x="2.8" y="4.6" width="10.4" height="8.4" rx="2.4"/><circle cx="6" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><circle cx="10" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><path d="M1.2 8v2.2M14.8 8v2.2"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 16 16"><path d="M10.9 2.7a1.4 1.4 0 0 1 2 2L5.4 12.2l-2.9.8.8-2.9z"/><path d="M9.6 4l2 2"/></symbol>
     <symbol id="i-layers" viewBox="0 0 16 16"><path d="M8 2.2 14 5.4 8 8.6 2 5.4z"/><path d="M2 8.4l6 3.2 6-3.2M2 11.2l6 3.2 6-3.2"/></symbol>
     <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.6 14 13H2z"/><path d="M8 6.8v3M8 11.6v.1"/></symbol>
-    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
-    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></symbol>
-    <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
-    <symbol id="i-mail" viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1.6"/><path d="M2.6 4.4L8 8.6l5.4-4.2"/></symbol>
-    <symbol id="i-term" viewBox="0 0 16 16"><rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M4.6 6.4L7 8.4 4.6 10.4M8.2 10.4h3.2"/></symbol>
-    <symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 2l1.4 4.1L13.5 7.5 9.4 8.9 8 13l-1.4-4.1L2.5 7.5l4.1-1.4z"/></symbol>
+    <symbol id="i-repo" viewBox="0 0 16 16"><path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/><path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/><path d="M6 5h4"/></symbol>
+    <!-- Lucide symbols used by dashboard.tmpl -->
+    <symbol id="l-square-terminal" viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></symbol>
+    <symbol id="l-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+    <symbol id="l-paperclip" viewBox="0 0 24 24"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></symbol>
+    <symbol id="l-cpu" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></symbol>
+    <symbol id="l-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+    <symbol id="l-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="l-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
   </svg>
 
   <div class="mock-root">
@@ -34,7 +51,7 @@
     <header class="harness-bar" aria-label="Interactive mockup controls">
       <div class="harness-brand">
         <span>MOCKUP HARNESS</span>
-        <span class="pill">2104 · Option B</span>
+        <span class="pill">1:1 Prod CSS · 2104</span>
       </div>
 
       <div class="hctrl">
@@ -94,315 +111,399 @@
       </div>
     </header>
 
-    <!-- ===== Application Workspace Frame ===== -->
+    <!-- ===== Verbatim Werkschaft .dwrap / .dbody / #rail / #grid Shell ===== -->
     <div class="mock-stage-host">
-      <div class="app-shell">
-        <!-- Adjacent Left Session Rail (#rail) — verifies (2101)=a clearance -->
-        <aside class="rail" id="rail" aria-label="Sessions rail">
-          <div class="rail-hd">
-            <svg class="i"><use href="#i-layers"/></svg>
-            <span>Sessions (#rail)</span>
-          </div>
-          <div class="rail-item active">
-            <span class="rail-dot"></span>
-            <span class="rail-name">devenv · left-edge-badges</span>
-          </div>
-          <div class="rail-item">
-            <span class="rail-dot" style="background:var(--wb-ph-idle)"></span>
-            <span class="rail-name">wsflow · review-sweep</span>
-          </div>
-          <div class="rail-item">
-            <span class="rail-dot" style="background:var(--wb-ph-wait)"></span>
-            <span class="rail-name">dashboard-lead (peer)</span>
-          </div>
-          <div class="rail-note">
-            <b>(2101)=a Clearance</b><br>
-            <code>#rail</code> sits outside the rounded stage well. Left-edge subagent badges render on <code>#convo</code>&rsquo;s sibling overlay rail — never overlapping <code>#rail</code> and never clipped by <code>#convo</code>&rsquo;s <code>overflow:auto</code>.
-          </div>
-        </aside>
-
-        <!-- Stage Well wrapping .dgrid.live -->
-        <div class="stage-well">
-          <main class="dgrid live" id="grid" data-layout="split">
-            <!-- Conversation Header -->
-            <div class="chead" id="chead">
-              <svg class="i"><use href="#i-branch"/></svg>
-              <span class="chead-title">devenv / develop · 261204-feat-convo-left-edge-subagent-activity-badges</span>
-              <div class="chead-meta">
-                <span class="chip wb-mode-chip" id="chead-mode-chip">Whiteboard-Only</span>
-                <span class="chip ok" id="chead-variant-chip">Option B</span>
-                <span class="chip fail" title="1 failed tool turn remains unhidden">1 fail</span>
+      <div class="dwrap">
+        <div class="dbody" data-split-grid>
+          <!-- Production Left Rail (#rail) -->
+          <aside id="rail" class="rail" aria-label="세션 목록">
+            <div class="rail-session-panel">
+              <div class="rhd">
+                <b class="rtitle">세션</b>
+                <span class="rsp"></span>
+                <span class="chip">실행 중 2</span>
+              </div>
+              <div class="rlist" id="rlist">
+                <section class="rws">
+                  <div class="wsbar">
+                    <button type="button" class="wstog" aria-expanded="true">
+                      <span class="wsi"><svg class="i"><use href="#i-repo"/></svg></span>
+                      <span class="nm">devenv</span>
+                    </button>
+                    <span class="ct">2</span>
+                  </div>
+                  <div class="wsbody">
+                    <div class="rwt">
+                      <div class="wthd">
+                        <svg class="i"><use href="#i-branch"/></svg>
+                        <span class="wt-label"><span class="br">develop</span><span class="wf">· 루트</span></span>
+                      </div>
+                      <div class="rsess">
+                        <div class="rrow cur">
+                          <a class="rlink" href="#session-current">
+                            <span class="hb sm" data-h="claude"></span>
+                            <span class="rn lbl">좌측 배지 Option B</span>
+                            <span class="rph"><span class="phase tool">도구</span></span>
+                          </a>
+                        </div>
+                        <div class="rrow">
+                          <a class="rlink" href="#session-peer">
+                            <span class="hb sm" data-h="codex"></span>
+                            <span class="rn lbl">dashboard-lead</span>
+                            <span class="rph"><span class="phase idle"><span class="idle-dot"></span>대기</span></span>
+                          </a>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+              <div class="mock-rail-note">
+                <b>(2101)=a Clearance</b><br>
+                <code>#rail</code>은 스테이지 웰 바깥에 위치하며, <code>#convo</code> 좌측 오버레이 레일과 절대 겹치거나 클리핑되지 않습니다.
               </div>
             </div>
+          </aside>
 
-            <!-- Conversation Scroll Viewport (#convo) -->
-            <section class="convo" id="convo" aria-label="Conversation stream">
+          <!-- Production Main Split Grid (#grid.dgrid.live) -->
+          <main id="grid" class="dgrid live" data-has-composer>
+            <nav id="tabbar" class="tabbar">
+              <button data-tab="convo" aria-pressed="true"><svg class="i"><use href="#i-chat"/></svg>대화</button>
+              <button data-tab="board" aria-pressed="false"><svg class="i"><use href="#i-board"/></svg>화이트보드</button>
+            </nav>
+
+            <!-- Production Column Header (#chead) -->
+            <div id="chead" class="thead chead">
+              <nav id="ctabs" class="ctabs" aria-label="대화 열">
+                <button type="button" data-ctab="convo" aria-pressed="true"><svg class="i"><use href="#i-chat"/></svg>대화</button>
+                <button type="button" data-ctab="files" aria-pressed="false"><svg class="i"><use href="#i-folder"/></svg>파일</button>
+              </nav>
+              <span class="csum">
+                <span class="chip" id="chead-mode-chip">화이트보드 전용</span>
+                <span class="chip ok" id="chead-variant-chip">Option B</span>
+                <span class="chip fail">실패 1</span>
+              </span>
+            </div>
+
+            <!-- Production Conversation Scroll Viewport (#convo.convo) -->
+            <div id="convo" class="convo">
               <div class="r-entries">
                 <div class="conv centries" id="centries">
 
-                  <!-- [11] CardRef & UI navigation divider -->
-                  <div class="cardref" data-entry="card-1" data-at="2026-12-04T21:04:40+09:00">
-                    <svg class="i" style="color:var(--wb-primary)"><use href="#i-ticket"/></svg>
-                    <span>Linked ticket:</span>
-                    <code>261204-feat-convo-left-edge-subagent-activity-badges</code>
-                    <time class="t" style="margin-left:auto">21:04</time>
-                  </div>
-
-                  <div class="sysline uiline conv-row" data-entry="ui-1" data-at="2026-12-04T21:04:55+09:00">
-                    <svg class="i"><use href="#i-layers"/></svg>
-                    <span>Switched whiteboard focus &rarr; topic <code>2104-option-b</code></span>
-                    <time class="t">21:04</time>
-                  </div>
-
-                  <!-- [1] User Message Bubble with ALL chip variants, icapsule, thumbs, file textref -->
-                  <article class="msg user" data-entry="u-1" data-at="2026-12-04T21:05:12+09:00">
+                  <!-- [1] User Message Bubble (dark blue-slate right-aligned, matching screenshot top) -->
+                  <div class="msg user" data-entry="u-1" data-at="2026-12-04T22:10:12+09:00">
                     <div class="mh">
-                      <span class="src wb">Whiteboard</span>
-                      <time class="t">21:05</time>
+                      <span class="src wb">화이트보드</span>
+                      <time class="t">22:10</time>
                     </div>
                     <div class="bub">
                       <div class="hchips">
-                        <span class="achip">2101=a · Left overlay rail</span>
-                        <span class="achip tchip">Topic: 2104-option-b</span>
-                        <span class="achip mchip">@2103 HUD sync</span>
-                        <span class="achip pchip">#convo.convo</span>
-                        <span class="achip cchip">1 console warn</span>
-                        <span class="achip close-request-chip">Close request: 2102</span>
+                        <span class="achip"><b>(2285)</b> 확인<span class="anote">아이콘 전용 버튼 교체</span></span>
+                        <span class="achip tchip"><b>[2104-option-b]</b><span class="anote">좌측 콤팩트 배지 검증</span></span>
+                        <span class="achip mchip"><b>[2103] (2103)</b><span class="anote">HUD 노란색 동기화</span></span>
+                        <span class="achip close-request-chip"><b>종료 요청: 2102</b><span class="anote">배지 스택 규칙 확정</span></span>
+                        <span class="achip mchip pchip"><b>#convo.convo</b><span class="anote">overflow: auto</span></span>
+                        <span class="achip mchip cchip"><b>console &times;1</b><span class="anote">scrollHeight 체크</span></span>
                       </div>
-                      <div>
-                        (2104) Option B를 확정하기 전에 <span class="icapsule">dashboard.tmpl</span>의 모든 실제 대화 요소를 빠짐없이 포함한 목업으로 검증해 주세요. 접힌 턴/클러스터 요약 크롬을 콤팩트 배지로 접되 실패 턴·라이브 턴·승인 배너는 절대 숨기지 말아야 합니다.
-                      </div>
+                      텍스트 라벨 대신 일시정지/재생 아이콘 전용 버튼으로 교체하고, 보류할 열린 항목이 없는 토픽은 비활성 그레이아웃 시키는 식으로 수정해 주세요. <span class="icapsule">dashboard-conv-turns.css</span> 실제 DOM/CSS도 그대로 맞춰주세요.
                       <div class="thumbs">
-                        <div class="thumb" title="Attached screenshot #1">
-                          <svg viewBox="0 0 96 60" xmlns="http://www.w3.org/2000/svg">
+                        <a class="thumb" href="#img-1" title="capture-1.png">
+                          <svg viewBox="0 0 96 60" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:100%;display:block">
                             <rect width="96" height="60" fill="#181a20"/>
-                            <rect x="4" y="5" width="18" height="50" rx="3" fill="#23262e"/>
-                            <rect x="26" y="5" width="44" height="50" rx="3" fill="#1e2024"/>
-                            <rect x="28" y="13" width="6" height="6" rx="1.5" fill="#d97757"/>
-                            <rect x="37" y="13" width="28" height="6" rx="2" fill="#2b2d32"/>
-                            <rect x="28" y="25" width="6" height="6" rx="1.5" fill="#3b7be8"/>
-                            <rect x="37" y="25" width="28" height="10" rx="2" fill="#2b2d32"/>
-                            <rect x="74" y="5" width="18" height="50" rx="3" fill="#1b1d22"/>
-                            <rect x="77" y="8" width="12" height="7" rx="2" fill="#facc15"/>
+                            <rect x="6" y="7" width="84" height="18" rx="4" fill="#22242a"/>
+                            <rect x="10" y="12" width="16" height="6" rx="3" fill="#4f74c8"/>
+                            <rect x="6" y="29" width="84" height="7" rx="3" fill="#1d2026"/>
+                            <circle cx="12" cy="46" r="5" fill="#6b93f8"/>
+                            <rect x="22" y="41" width="68" height="14" rx="4" fill="#1f2127"/>
                           </svg>
                           <span class="tnum">#1</span>
-                        </div>
-                        <div class="textref-thumb">
-                          <b>Clipboard excerpt</b>
-                          <span>contain: layout style; overflow: auto</span>
-                        </div>
-                        <div class="textref-thumb is-file">
-                          <b>dashboard-conv-turns.css</b>
-                          <span>L1-L359 · .toolsline.d-turn</span>
-                        </div>
+                        </a>
+                        <span class="textref-thumb" data-textref="1" role="button" tabindex="0">
+                          <span class="textref-ico"><svg class="li"><use href="#l-file-text"/></svg></span>
+                          <span class="tnum">#1</span>
+                        </span>
+                        <span class="textref-thumb is-file" data-textfile="2" role="button" tabindex="0">
+                          <span class="textref-ico"><svg class="li"><use href="#l-file-text"/></svg></span>
+                          <span class="txtfile-info"><span class="txtfile-label">dashboard-conv-turns.css</span><span class="txtfile-meta">14.2 KB · 359 lines</span></span>
+                          <span class="tnum">#2</span>
+                        </span>
                       </div>
                     </div>
-                    <div class="d-acts">
-                      <button type="button" title="Copy">Copy</button>
-                      <button type="button" title="Quote">Quote</button>
+                    <div class="d-acts" role="toolbar" aria-label="메시지 동작">
+                      <button type="button" class="d-act" data-act="rewind" aria-disabled="true" aria-label="되돌리기"><svg class="i"><use href="#i-undo"/></svg></button>
+                      <button type="button" class="d-act" data-act="edit" aria-disabled="true" aria-label="편집"><svg class="i"><use href="#i-pencil"/></svg></button>
+                      <button type="button" class="d-act" data-act="copy" aria-label="복사"><span class="d-act-cp"><svg class="i"><use href="#i-copy"/></svg></span></button>
                     </div>
+                  </div>
+
+                  <!-- [9] Single Whiteboard Update Card (EXACT 1:1 markup matching the live screenshot!) -->
+                  <article class="wbeffects wbupdate" data-entry="wb-1" data-at="2026-12-04T22:11:00+09:00" data-agent-events='[{"agentId":"ag-done-sage","action":"recv","at":"22:11","detail":"Recorded (2285) feedback from sage-reviewer"}]'>
+                    <div class="wbupdate-head"><b>화이트보드 업데이트 확정됨</b><time class="t">22:11</time></div>
+                    <section class="wbupdate-topic" data-wb-topic="wb-topic-hold-toggle-button">
+                      <div class="wbupdate-bar">
+                        <b>화이트보드 각 토픽 헤더 보류/재개 원샷 버튼 추가</b>
+                        <span class="wbupdate-key">wb-topic-hold-toggle-button</span>
+                        <a href="#wb-topic-hold-toggle-button" data-wb-jump="wb-topic-hold-toggle-button" data-wb-topic="wb-topic-hold-toggle-button">토픽 ↗</a>
+                      </div>
+                      <div class="wbupdate-rows">
+                        <div class="wbupdate-log-well">
+                          <div class="wbupdate-row wbupdate-log" data-wb-element="log-2285" tabindex="0" role="link">
+                            <span class="wbupdate-l" aria-hidden="true">L</span>
+                            <span class="wbupdate-text"><a class="wbref" data-kind="q" href="#item-2285"><span class="wbref-ico" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.1a1.9 1.9 0 0 1 3.6.7c0 1.1-1.3 1.3-1.8 2v.6"/><circle cx="8" cy="11.7" r=".55" fill="currentColor" stroke="none"/></svg></span><span class="wbref-lbl">(2285)</span></a> 피드백 반영 — 텍스트 라벨 대신 메인 패널 상단과 동일한 일시정지(<code>||</code>) 아이콘(보류) / 재생(<code>▶</code>) 아이콘(재개) 전용 버튼으로 교체하고, 보류할 열린 항목이 없는 토픽은 숨김 대신 비활성 그레이아웃 일시정지 아이콘으로 유지하도록 격리 워크트리(<code>impl/develop/fix-wb-topic-hold-pause-play-icons</code>)에서 즉시 수정 착수.</span>
+                          </div>
+                        </div>
+                        <div class="wbupdate-items wbupdate-hydrated">
+                          <span class="wbupdate-qitem" data-wb-state="settled">
+                            <a class="wbupdate-item-id wbupdate-cap wbupdate-cls-check" href="#item-2285" data-wb-jump="item-2285" data-wb-topic="wb-topic-hold-toggle-button" title="(2285) 라이브 화이트보드 각 토픽 헤더 `×` 왼쪽의 원샷 `보류` / `재개` 버튼">
+                              <span class="wbupdate-cap-id">(2285)</span>
+                              <span class="wbupdate-cap-cls">확인</span>
+                              <span class="wbupdate-cap-ttl">라이브 화이트보드 각 토픽 헤더 `×` 왼쪽의 원샷 `보류` / ...</span>
+                              <span class="wbupdate-cap-mark"><svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.1L13 4.6"/></svg></span>
+                              <span class="wbupdate-cap-arr" aria-hidden="true">↗</span>
+                            </a>
+                            <span class="wbupdate-ans">✓ 반영</span>
+                          </span>
+                        </div>
+                      </div>
+                      <span class="wbupdate-status" role="status" aria-live="polite"></span>
+                    </section>
                   </article>
 
-                  <!-- [2] Assistant Reply #1 (EXEMPT: first completed reply after user message) with prose, code, <ws:view> .doc-frame -->
-                  <article class="msg fromlead" data-entry="a-1" data-at="2026-12-04T21:05:38+09:00">
+                  <!-- [3] Standalone Completed Turn Summary (EXACT 1:1 markup matching the live screenshot!) -->
+                  <details class="toolsline d-turn" data-conv-turn="1" data-entry="t-4" data-key="turn-4" data-turn-key="turn-4" data-turn-calls="6" data-turn-mails="1" data-turn-tok="6400" data-at="2026-12-04T22:13:00+09:00" data-agent-events='[{"agentId":"ag-agy-sub","action":"recv","at":"22:12","detail":"Received CSS cascade check from agy-css-check (active nested child)"},{"agentId":"ag-explorer-1","action":"recv","at":"22:13","detail":"Synced layout findings with explorer-dom (active parent)"}]'>
+                    <summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="false">
+                      <span class="row-icon d-turn-ico" aria-hidden="true"><svg class="i"><use href="#i-check"/></svg></span>
+                      <span class="optb-inline-strip" data-optb-strip="t-4"></span>
+                      <span class="row-content d-turn-main">
+                        <span class="d-turn-head">
+                          <span class="src wb">화이트보드</span>
+                          <span class="d-turn-count" data-conv-turn-count>도구 호출 6회</span>
+                          <span class="d-turn-meta">
+                            <span class="d-turn-dot" aria-hidden="true">·</span>
+                            <span class="d-turn-dur">1m 27s</span>
+                            <span class="d-turn-dot" aria-hidden="true">·</span>
+                            <span class="d-turn-mails" data-conv-turn-mails>메일 1건</span>
+                            <span class="d-turn-folded" data-conv-turn-folded hidden><span class="d-turn-dot" aria-hidden="true">·</span>접힌 답장 <span data-conv-turn-folded-count></span></span>
+                          </span>
+                        </span>
+                        <span class="d-turn-dot" aria-hidden="true">·</span>
+                        <span class="d-turn-tok" data-conv-turn-tokens>+6.4k tok</span>
+                      </span>
+                      <span class="row-time"><time class="t">22:13</time></span>
+                      <span class="row-chevron" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg></span>
+                    </summary>
+                    <div class="d-turn-drawer" data-conv-turn-drawer="turn-4">
+                      <div class="d-turn-gap">
+                        <ol class="au-calls">
+                          <li>
+                            <details class="au-call-details" data-key="call-recv-agy" data-agent-id="ag-agy-sub" data-agent-action="recv">
+                              <summary class="conv-row au-row au-done" data-call="call-recv-agy">
+                                <span class="row-icon au-mk"><span class="d-turn-cat" data-cat="agent" aria-hidden="true"></span></span>
+                                <span class="row-content trace-content"><span class="au-tool" title="ws/mailbox.recv">mailbox.recv</span> <span class="au-args au-pv">from="id:agy-sub-2" Confirmed: sibling overlay rail = 0px scrollHeight &Delta;</span></span>
+                                <span class="row-time au-right"><span class="au-dur">0.1s</span><span class="au-tok">+540 tok</span></span>
+                                <span class="row-chevron au-call-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
+                              </summary>
+                              <pre class="au-call-input">{"from":"id:agy-sub-2","status":"holding","note":"Zero vertical inflation verified."}</pre>
+                              <div class="conv-audit-items"></div>
+                              <button type="button" class="au-open-call" data-open-call="call-recv-agy">
+                                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/></svg>
+                                <span>감사 보기</span><span class="au-open-call-meta">· 입력 · 출력 · 원문</span>
+                              </button>
+                            </details>
+                          </li>
+                        </ol>
+                        <!-- [4] Aggregated batch rows with multiplicity xN and omitted count -->
+                        <ol class="brows">
+                          <li class="brow done">
+                            <span class="mk"><span class="d-turn-cat" data-cat="git" aria-hidden="true"></span></span>
+                            <span class="bp one"><span class="tool">git.diff<b class="x">&times;3</b></span><span class="ba">dashboard-conv-turns.css, dashboard-whiteboard-only.js</span></span>
+                            <span class="bm">1.5s · +3.6k tok</span>
+                          </li>
+                          <li class="brow more"><span class="mk"></span><span class="bp">생략된 배치 2건</span><span class="bm"></span></li>
+                        </ol>
+                        <div class="d-turn-gap-meta"><span class="ttok">+6.4k tok</span></div>
+                      </div>
+                    </div>
+                    <div class="conv-audit-items"></div>
+                  </details>
+
+                  <!-- [2] Assistant Reply #1 (EXEMPT: first reply — EXACT 1:1 markup matching live screenshot!) -->
+                  <div class="msg fromlead" data-entry="a-1" data-at="2026-12-04T22:13:10+09:00">
                     <div class="mh conv-row">
-                      <span class="row-avatar">Cl</span>
-                      <b>Lead</b>
-                      <span class="chip" style="font-size:10px;padding:0 6px">Exempt: 1st reply</span>
-                      <time class="t row-time">21:05</time>
+                      <span class="row-icon"><span class="row-avatar"><svg class="i"><use href="#i-robot"/></svg></span></span>
+                      <span class="row-content"><b>리드</b></span>
+                      <span class="row-time"><time class="t">22:13</time></span>
+                      <span></span>
                     </div>
                     <div class="bub md">
-                      <p>
-                        Checked <span class="wbref" data-kind="q">2104</span> and <span class="wbref" data-kind="topic">left-edge-badges</span>. Placing <code>.convo-edge-rail</code> as a sibling in <code>grid-area: convo</code> avoids horizontal clipping under <code>#convo</code>&rsquo;s <code>overflow: auto</code> while keeping vertical <code>scrollHeight</code> delta at <code>0px</code>.
-                      </p>
+                      <p>피드백(<a class="wbref" data-kind="q" href="#item-2285"><span class="wbref-ico" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.1a1.9 1.9 0 0 1 3.6.7c0 1.1-1.3 1.3-1.8 2v.6"/><circle cx="8" cy="11.7" r=".55" fill="currentColor" stroke="none"/></svg></span><span class="wbref-lbl">(2285)</span></a>)을 바로 반영해 <a class="wbref" data-kind="topic" href="#wb-topic-hold-toggle-button"><span class="wbref-ico" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2.7 8.4V3.7a1 1 0 0 1 1-1h4.7l4.9 4.9-4.7 4.7-5.9-3.9z"/><circle cx="5.7" cy="5.7" r=".85" fill="currentColor" stroke="none"/></svg></span><span class="wbref-lbl">화이트보드 각 토픽 헤더 보류/재개 원샷 버튼 추가</span></a> 의 텍스트 라벨을 상단 전체 보류 버튼과 동일한 일시정지(<code>||</code>)·재생(<code>▶</code>) 아이콘 전용 버튼으로 교체하고, 열린 항목이 없는 토픽은 숨김 대신 회색 비활성 일시정지 아이콘으로 유지하도록 즉시 수정에 착수했습니다.</p>
                       <pre><code>.convo-edge-rail {
   grid-area: convo; align-self: stretch; justify-self: start;
-  width: 0; overflow: visible; pointer-events: none; z-index: 32;
+  width: 0; overflow: visible; pointer-events: none; z-index: 34;
 }</code></pre>
                       <!-- Embedded <ws:view> card / .doc-frame diagram -->
                       <div class="doc-frame" data-ws-view="diagram">
-                        <div class="doc-head">
-                          <span class="doc-tag">&lt;ws:view&gt;</span>
+                        <div class="doc-frame-bar" style="display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:11.5px;font-weight:700;background:color-mix(in srgb,var(--wb-muted) 75%,var(--wb-card))">
+                          <span class="chip">&lt;ws:view&gt;</span>
                           <span>Convo Left-Edge Rail &amp; #agisland Sync Topology</span>
                         </div>
-                        <div class="doc-body">
-                          <svg viewBox="0 0 540 92" width="100%" height="92" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Topology diagram">
-                            <rect x="4" y="10" width="96" height="72" rx="8" fill="rgba(162,166,173,0.12)" stroke="rgba(162,166,173,0.28)"/>
-                            <text x="52" y="42" text-anchor="middle" fill="currentColor" font-size="11" font-weight="700">#rail</text>
-                            <text x="52" y="58" text-anchor="middle" fill="currentColor" opacity="0.65" font-size="9.5">clear gap</text>
-
-                            <rect x="118" y="10" width="44" height="72" rx="8" fill="rgba(122,162,255,0.16)" stroke="#7aa2ff" stroke-dasharray="3 2"/>
-                            <rect x="130" y="22" width="20" height="20" rx="5" fill="#d97757"/>
-                            <text x="140" y="35" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">Cl</text>
-                            <rect x="130" y="49" width="20" height="20" rx="5" fill="#3b7be8"/>
-                            <text x="140" y="62" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">Ag</text>
-
-                            <rect x="172" y="10" width="222" height="72" rx="8" fill="rgba(108,195,154,0.10)" stroke="rgba(108,195,154,0.38)"/>
-                            <text x="283" y="36" text-anchor="middle" fill="currentColor" font-size="11" font-weight="700">#convo (.toolsline.d-turn)</text>
-                            <text x="283" y="54" text-anchor="middle" fill="currentColor" opacity="0.7" font-size="9.5">scrollHeight &Delta; = 0px (Option A)</text>
-                            <text x="283" y="68" text-anchor="middle" fill="#6cc39a" font-size="9.5">Option B: compact badge &rarr; inline &lt;details&gt;</text>
-
-                            <path d="M162 32 C240 2, 340 2, 412 32" fill="none" stroke="#facc15" stroke-width="2" stroke-dasharray="4 3"/>
-                            <rect x="414" y="10" width="122" height="72" rx="8" fill="rgba(250,204,21,0.14)" stroke="#facc15"/>
-                            <text x="475" y="40" text-anchor="middle" fill="currentColor" font-size="11" font-weight="700">#agisland HUD</text>
-                            <text x="475" y="57" text-anchor="middle" fill="#facc15" font-size="9.5">yellow light sync blink</text>
+                        <div style="padding:10px 12px">
+                          <svg viewBox="0 0 540 84" width="100%" height="84" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Topology diagram">
+                            <rect x="4" y="8" width="94" height="68" rx="8" fill="rgba(162,166,173,0.10)" stroke="rgba(162,166,173,0.28)"/>
+                            <text x="51" y="38" text-anchor="middle" fill="currentColor" font-size="11" font-weight="700">#rail</text>
+                            <text x="51" y="54" text-anchor="middle" fill="currentColor" opacity="0.6" font-size="9.5">clear gap</text>
+                            <rect x="114" y="8" width="44" height="68" rx="8" fill="rgba(122,162,255,0.14)" stroke="#7aa2ff" stroke-dasharray="3 2"/>
+                            <rect x="126" y="19" width="20" height="20" rx="5" fill="#d97757"/>
+                            <text x="136" y="32" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">Cl</text>
+                            <rect x="126" y="45" width="20" height="20" rx="5" fill="#3b7be8"/>
+                            <text x="136" y="58" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">Ag</text>
+                            <rect x="170" y="8" width="224" height="68" rx="8" fill="rgba(108,195,154,0.09)" stroke="rgba(108,195,154,0.34)"/>
+                            <text x="282" y="34" text-anchor="middle" fill="currentColor" font-size="11" font-weight="700">#convo (.toolsline.d-turn)</text>
+                            <text x="282" y="51" text-anchor="middle" fill="currentColor" opacity="0.7" font-size="9.5">Option A: 0px &Delta; · Option B: compact badge</text>
+                            <path d="M158 29 C238 0, 340 0, 412 29" fill="none" stroke="#facc15" stroke-width="2" stroke-dasharray="4 3"/>
+                            <rect x="414" y="8" width="122" height="68" rx="8" fill="rgba(250,204,21,0.12)" stroke="#facc15"/>
+                            <text x="475" y="38" text-anchor="middle" fill="currentColor" font-size="11" font-weight="700">#agisland HUD</text>
+                            <text x="475" y="54" text-anchor="middle" fill="#facc15" font-size="9.5">yellow light blink</text>
                           </svg>
                         </div>
                       </div>
                     </div>
-                    <div class="d-acts">
-                      <button type="button" title="Copy">Copy</button>
-                      <button type="button" title="Pin">Pin</button>
+                    <div class="d-acts" role="toolbar" aria-label="메시지 동작">
+                      <button type="button" class="d-act" data-act="copy" aria-label="복사"><span class="d-act-cp"><svg class="i"><use href="#i-copy"/></svg></span></button>
                     </div>
-                  </article>
+                  </div>
 
                   <!-- [10] Consecutive Completed Turns t-1, t-2, t-3 -> dynamically clustered into .wb-turn-cluster in WB-Only!
-                       Together they span 4 agents (ag-done-sage, ag-done-audit, ag-done-grep, ag-explorer-1),
-                       demonstrating the (2102)=a overlapping stack + +N superscript + action icon! -->
-
-                  <!-- Turn t-1 (with saved reasoning .d-summary & 2 subagent spawns + aggregated .brows batch) -->
-                  <div class="turn-with-summary" data-entry="t-1" data-at="2026-12-04T21:06:15+09:00" data-cluster-eligible="1" data-turn-calls="5" data-turn-mails="1" data-turn-tok="6400">
-                    <details class="d-summary saved">
-                      <summary class="conv-row">
-                        <span class="row-icon"><svg class="i"><use href="#i-spark"/></svg></span>
-                        <span class="row-content">Reasoning summary · Planning template audit fan-out</span>
-                        <time class="t row-time">21:06</time>
-                        <svg class="i row-chevron"><use href="#i-chev"/></svg>
-                      </summary>
-                      <div class="sum-body">Spawning two read-only explorers in parallel to verify all <code>dashboard.tmpl</code> conversation element shapes and <code>.d-turn-drawer</code> contracts.</div>
+                       Spans 4 distinct subagents -> shows 2-3 individual -> overlapping stack + +N + action icon! -->
+                  <div class="turn-with-summary" data-entry="t-1" data-at="2026-12-04T22:13:40+09:00" data-cluster-eligible="1" data-turn-calls="5" data-turn-mails="1" data-turn-tok="6400">
+                    <details class="d-summary saved" data-key="sum-t-1">
+                      <summary><svg class="i"><use href="#i-chev"/></svg><span class="d-label">추론 요약</span><span class="d-meta">템플릿 감사 병렬 분산</span></summary>
+                      <div class="d-body"><div class="d-attempt"><div class="d-part"><p><code>dashboard.tmpl</code>의 모든 대화 요소 타입과 <code>.d-turn-drawer</code> 재사용 규약을 검증하기 위해 2명의 읽기 전용 탐색 에이전트를 병렬 실행합니다.</p></div></div></div>
                     </details>
 
-                    <details class="toolsline d-turn" data-conv-turn="1" data-entry="t-1-turn" data-turn-key="turn-1" data-turn-calls="5" data-turn-mails="1" data-turn-tok="6400" data-replies="a-mid" data-at="2026-12-04T21:06:20+09:00" data-agent-events='[{"agentId":"ag-done-sage","action":"spawn","at":"21:06","detail":"Spawned Sage Design Reviewer (explore:medium)"},{"agentId":"ag-done-audit","action":"spawn","at":"21:07","detail":"Spawned Audit Drawer Inspector (explore:small)"}]'>
-                      <summary class="conv-row d-turn-sum">
-                        <span class="row-icon d-turn-ico"><svg class="i"><use href="#i-wrench"/></svg></span>
+                    <details class="toolsline d-turn" data-conv-turn="1" data-entry="t-1-turn" data-key="turn-1" data-turn-key="turn-1" data-turn-calls="5" data-turn-mails="1" data-turn-tok="6400" data-replies="a-mid" data-at="2026-12-04T22:13:45+09:00" data-agent-events='[{"agentId":"ag-done-sage","action":"spawn","at":"22:13","detail":"Spawned Sage Design Reviewer (explore:medium)"},{"agentId":"ag-done-audit","action":"spawn","at":"22:14","detail":"Spawned Audit Drawer Inspector (explore:small)"}]'>
+                      <summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="false">
+                        <span class="row-icon d-turn-ico" aria-hidden="true"><svg class="i"><use href="#i-check"/></svg></span>
                         <span class="optb-inline-strip" data-optb-strip="t-1-turn"></span>
                         <span class="row-content d-turn-main">
                           <span class="d-turn-head">
-                            <span class="d-turn-count">5 tool calls</span>
+                            <span class="d-turn-count" data-conv-turn-count>도구 호출 5회</span>
+                            <span class="d-turn-meta">
+                              <span class="d-turn-dot" aria-hidden="true">·</span>
+                              <span class="d-turn-mails" data-conv-turn-mails>메일 1건</span>
+                              <span class="d-turn-folded" data-conv-turn-folded hidden><span class="d-turn-dot" aria-hidden="true">·</span>접힌 답장 <span data-conv-turn-folded-count></span></span>
+                              <span class="d-turn-dot" aria-hidden="true">·</span>
+                              <span class="d-turn-dur">3.8s</span>
+                            </span>
                           </span>
-                          <span class="d-turn-meta">
-                            <span class="d-turn-mails">1 mail</span>
-                            <span class="d-turn-folded" data-conv-turn-folded-badge hidden><span data-conv-turn-folded-count>0</span> folded reply</span>
-                            <span class="d-turn-dur">3.8s</span>
-                          </span>
-                          <span class="d-turn-tok">6.4k tok</span>
+                          <span class="d-turn-dot" aria-hidden="true">·</span>
+                          <span class="d-turn-tok" data-conv-turn-tokens>+6.4k tok</span>
                         </span>
-                        <time class="t row-time">21:06</time>
-                        <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                        <span class="row-time"><time class="t">22:13</time></span>
+                        <span class="row-chevron" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg></span>
                       </summary>
                       <div class="d-turn-drawer" data-conv-turn-drawer="turn-1">
                         <div class="d-turn-gap">
-                          <div class="d-turn-gap-meta">Tool Calls (gap 1)</div>
                           <ol class="au-calls">
                             <li>
                               <details class="au-call-details" data-key="call-spawn-sage" data-agent-id="ag-done-sage" data-agent-action="spawn">
                                 <summary class="conv-row au-row au-done" data-call="call-spawn-sage">
-                                  <span class="d-turn-cat" data-cat="agent">agent</span>
-                                  <span class="au-tool">ws/agent.spawn_playbook</span>
-                                  <span class="au-args au-pv">explore:medium · Sage Design Reviewer</span>
-                                  <span class="au-right"><span class="au-dur">1.4s</span><span class="au-tok">1.9k</span></span>
-                                  <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                                  <span class="row-icon au-mk"><span class="d-turn-cat" data-cat="agent" aria-hidden="true"></span></span>
+                                  <span class="row-content trace-content"><span class="au-tool" title="ws/agent.spawn_playbook">agent.spawn_playbook</span> <span class="au-args au-pv">explore:medium · Sage Design Reviewer</span></span>
+                                  <span class="row-time au-right"><span class="au-dur">1.4s</span><span class="au-tok">+1.9k</span></span>
+                                  <span class="row-chevron au-call-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                                 </summary>
-                                <div class="au-call-body">
-                                  <pre class="au-call-input">{"playbook":"explore:medium","authority":"read-only","label":"Sage Design Reviewer"}</pre>
-                                  <div class="au-call-foot">
-                                    <span class="src subagent">agent: ag-done-sage (completed)</span>
-                                    <button type="button" class="au-open-call" data-open-call="call-spawn-sage">Open Audit</button>
-                                  </div>
-                                </div>
+                                <pre class="au-call-input">{"playbook":"explore:medium","authority":"read-only","label":"Sage Design Reviewer"}</pre>
+                                <div class="conv-audit-items"></div>
+                                <button type="button" class="au-open-call" data-open-call="call-spawn-sage">
+                                  <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/></svg>
+                                  <span>감사 보기</span><span class="au-open-call-meta">· 입력 · 출력 · 원문</span>
+                                </button>
                               </details>
                             </li>
                             <li>
                               <details class="au-call-details" data-key="call-spawn-audit" data-agent-id="ag-done-audit" data-agent-action="spawn">
                                 <summary class="conv-row au-row au-done" data-call="call-spawn-audit">
-                                  <span class="d-turn-cat" data-cat="agent">agent</span>
-                                  <span class="au-tool">ws/agent.spawn_playbook</span>
-                                  <span class="au-args au-pv">explore:small · Audit Drawer Inspector</span>
-                                  <span class="au-right"><span class="au-dur">0.9s</span><span class="au-tok">1.1k</span></span>
-                                  <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                                  <span class="row-icon au-mk"><span class="d-turn-cat" data-cat="agent" aria-hidden="true"></span></span>
+                                  <span class="row-content trace-content"><span class="au-tool" title="ws/agent.spawn_playbook">agent.spawn_playbook</span> <span class="au-args au-pv">explore:small · Audit Drawer Inspector</span></span>
+                                  <span class="row-time au-right"><span class="au-dur">0.9s</span><span class="au-tok">+1.1k</span></span>
+                                  <span class="row-chevron au-call-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                                 </summary>
-                                <div class="au-call-body">
-                                  <pre class="au-call-input">{"playbook":"explore:small","authority":"read-only","label":"Audit Drawer Inspector"}</pre>
-                                  <div class="au-call-foot">
-                                    <span class="src subagent">agent: ag-done-audit (completed)</span>
-                                    <button type="button" class="au-open-call" data-open-call="call-spawn-audit">Open Audit</button>
-                                  </div>
-                                </div>
+                                <pre class="au-call-input">{"playbook":"explore:small","authority":"read-only","label":"Audit Drawer Inspector"}</pre>
+                                <div class="conv-audit-items"></div>
+                                <button type="button" class="au-open-call" data-open-call="call-spawn-audit">
+                                  <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/></svg>
+                                  <span>감사 보기</span><span class="au-open-call-meta">· 입력 · 출력 · 원문</span>
+                                </button>
                               </details>
                             </li>
                           </ol>
-                          <!-- [4] Aggregated batch rows with multiplicity xN and omitted count -->
                           <ol class="brows">
                             <li class="brow done">
-                              <span class="mk"><span class="d-turn-cat" data-cat="file">file</span></span>
-                              <span class="bp"><span class="tool">read_file</span> <b class="x">&times;3</b> <span class="ba">dashboard.tmpl, dashboard-conv-turns.css, dashboard-whiteboard-only.js</span></span>
-                              <span class="bm">1.5s · 3.4k tok</span>
+                              <span class="mk"><span class="d-turn-cat" data-cat="file" aria-hidden="true"></span></span>
+                              <span class="bp one"><span class="tool">read_file<b class="x">&times;3</b></span><span class="ba">dashboard.tmpl, dashboard-conv-turns.css, dashboard-whiteboard-only.js</span></span>
+                              <span class="bm">1.5s · +3.4k tok</span>
                             </li>
-                            <li class="brow more">+2 omitted file-stat batches</li>
+                            <li class="brow more"><span class="mk"></span><span class="bp">생략된 배치 2건</span><span class="bm"></span></li>
                           </ol>
                         </div>
-                        <!-- [8] Folded turnmailitem inside .d-turn-mail-gap + board nudge -->
+                        <!-- [8] Folded turnmailitem & board nudge inside .d-turn-mail-gap -->
                         <div class="d-turn-gap d-turn-mail-gap">
-                          <div class="d-turn-gap-meta">Folded Mail &amp; Nudges</div>
-                          <details class="mailline turn-trigger sent" data-agent-id="ag-done-sage" data-agent-action="send">
+                          <details class="mailline turn-trigger sent" data-key="mail-folded-1" data-agent-id="ag-done-sage" data-agent-action="send">
                             <summary class="conv-row">
-                              <span class="arr">&rarr;</span>
-                              <span class="mpeer">sage-reviewer</span>
-                              <span class="src subagent">turnmailitem</span>
-                              <span class="mfirst">Double-check Option B failed-turn exemption in wbClusterRole</span>
-                              <time class="t row-time">21:07</time>
-                              <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                              <span class="row-icon"><span class="arr">→</span><svg class="i mail-icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+                              <span class="row-content"><span class="mpeer">sage-reviewer</span><span class="mfirst">Option B 실패 턴 비접힘 불변식 재확인 요청</span></span>
+                              <span class="row-time au-right"><time class="t">22:14</time></span>
+                              <span class="row-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                             </summary>
-                            <div class="row-details">
-                              <p class="mbody">Verify that data-turn-failed &gt; 0 always returns "break" in dashboard-whiteboard-only.js so Option B never folds a failing turn.</p>
-                            </div>
+                            <div class="mbody">dashboard-whiteboard-only.js에서 data-turn-failed &gt; 0 이 항상 "break"를 반환하는지 검증해 주세요.</div>
                           </details>
-                          <details class="mail-notification" data-board-nudge="1">
+                          <details class="mail-notification turn-trigger" data-key="wake-nudge-1" data-board-nudge="1">
                             <summary class="conv-row">
                               <span class="row-icon"><svg class="i"><use href="#i-mail"/></svg></span>
-                              <span class="mpeer">Whiteboard Nudge</span>
-                              <span class="mfirst">Owner replied on topic 2104-option-b (unread)</span>
-                              <time class="t row-time">21:07</time>
-                              <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                              <span class="row-content"><b>화이트보드 알림 · 토픽 2104-option-b 새 답변</b></span>
+                              <span class="row-time au-right"><time class="t">22:14</time></span>
+                              <span class="row-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                             </summary>
-                            <div class="row-details">
-                              <p class="mbody">Board update notification folded into active turn gap.</p>
-                            </div>
+                            <div class="row-details"><pre class="wake-body">Board update notification folded into turn mail gap.</pre></div>
                           </details>
                         </div>
-                        <!-- Folded mid-turn reply clone slot populated by wbFoldSync() in WB-Only -->
                         <div class="wb-folded-replies-slot" data-wb-clone-slot="t-1-turn"></div>
                       </div>
+                      <div class="conv-audit-items"></div>
                     </details>
                   </div>
 
-                  <!-- [2] Mid-turn Assistant Reply (.reply-batch) — folds in WB-Only into t-1-turn's .d-turn-drawer as data-wb-clone-entry="a-mid"! -->
-                  <div class="reply-batch" data-entry="a-mid" data-parent-turn="t-1-turn" data-at="2026-12-04T21:08:05+09:00">
-                    <article class="msg fromlead">
+                  <!-- [2] Mid-turn Assistant Reply (.reply-batch) — folds in WB-Only into t-1-turn drawer as data-wb-clone-entry="a-mid" -->
+                  <div class="reply-batch" data-entry="a-mid" data-parent-turn="t-1-turn" data-at="2026-12-04T22:14:15+09:00">
+                    <div class="msg fromlead">
                       <div class="mh conv-row">
-                        <span class="row-avatar">Cl</span>
-                        <b>Lead</b>
-                        <span class="chip" style="font-size:10px;padding:0 6px">Mid-turn (folds in WB-Only)</span>
-                        <time class="t row-time">21:08</time>
+                        <span class="row-icon"><span class="row-avatar"><svg class="i"><use href="#i-robot"/></svg></span></span>
+                        <span class="row-content"><b>리드</b></span>
+                        <span class="row-time"><time class="t">22:14</time></span>
+                        <span></span>
                       </div>
                       <div class="bub md">
-                        <p>Mid-turn checkpoint: both read-only explorers returned the template inventory; sending follow-up verification to <code>agy-sym-scan</code> and <code>explorer-dom</code> next.</p>
+                        <p>중간 체크포인트: 두 탐색 에이전트가 템플릿 목록을 반환했습니다. 이어서 <code>agy-sym-scan</code>과 <code>explorer-dom</code>에 추가 확인을 보냅니다. (화이트보드 전용 모드에서는 위 턴 드로어 안의 <code>data-wb-clone-entry</code>로 접힙니다.)</p>
                       </div>
-                    </article>
+                    </div>
                   </div>
 
-                  <!-- Turn t-2 (part of cluster: ag-done-grep send) -->
-                  <details class="toolsline d-turn" data-conv-turn="1" data-entry="t-2" data-turn-key="turn-2" data-cluster-eligible="1" data-turn-calls="4" data-turn-mails="1" data-turn-tok="4900" data-at="2026-12-04T21:09:10+09:00" data-agent-events='[{"agentId":"ag-done-grep","action":"send","at":"21:09","detail":"Sent template symbol scan request to agy-sym-scan"}]'>
-                    <summary class="conv-row d-turn-sum">
-                      <span class="row-icon d-turn-ico"><svg class="i"><use href="#i-wrench"/></svg></span>
+                  <!-- Turn t-2 (clustered) -->
+                  <details class="toolsline d-turn" data-conv-turn="1" data-entry="t-2" data-key="turn-2" data-turn-key="turn-2" data-cluster-eligible="1" data-turn-calls="4" data-turn-mails="1" data-turn-tok="4900" data-at="2026-12-04T22:14:50+09:00" data-agent-events='[{"agentId":"ag-done-grep","action":"send","at":"22:14","detail":"Sent template symbol scan request to agy-sym-scan"}]'>
+                    <summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="false">
+                      <span class="row-icon d-turn-ico" aria-hidden="true"><svg class="i"><use href="#i-check"/></svg></span>
                       <span class="optb-inline-strip" data-optb-strip="t-2"></span>
                       <span class="row-content d-turn-main">
-                        <span class="d-turn-head"><span class="d-turn-count">4 tool calls</span></span>
-                        <span class="d-turn-meta"><span class="d-turn-mails">1 mail</span><span class="d-turn-dur">2.1s</span></span>
-                        <span class="d-turn-tok">4.9k tok</span>
+                        <span class="d-turn-head">
+                          <span class="d-turn-count" data-conv-turn-count>도구 호출 4회</span>
+                          <span class="d-turn-meta"><span class="d-turn-dot" aria-hidden="true">·</span><span class="d-turn-mails">메일 1건</span><span class="d-turn-dot" aria-hidden="true">·</span><span class="d-turn-dur">2.1s</span></span>
+                        </span>
+                        <span class="d-turn-dot" aria-hidden="true">·</span>
+                        <span class="d-turn-tok">+4.9k tok</span>
                       </span>
-                      <time class="t row-time">21:09</time>
-                      <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                      <span class="row-time"><time class="t">22:14</time></span>
+                      <span class="row-chevron" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg></span>
                     </summary>
                     <div class="d-turn-drawer" data-conv-turn-drawer="turn-2">
                       <div class="d-turn-gap">
@@ -410,19 +511,17 @@
                           <li>
                             <details class="au-call-details" data-key="call-send-grep" data-agent-id="ag-done-grep" data-agent-action="send">
                               <summary class="conv-row au-row au-done" data-call="call-send-grep">
-                                <span class="d-turn-cat" data-cat="agent">agent</span>
-                                <span class="au-tool">ws/mailbox.send</span>
-                                <span class="au-args au-pv">to="id:agy-grep-7" Verify .turn-plain-host and .d-summary.saved</span>
-                                <span class="au-right"><span class="au-dur">0.2s</span><span class="au-tok">420</span></span>
-                                <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                                <span class="row-icon au-mk"><span class="d-turn-cat" data-cat="agent" aria-hidden="true"></span></span>
+                                <span class="row-content trace-content"><span class="au-tool">mailbox.send</span> <span class="au-args au-pv">to="id:agy-grep-7" .turn-plain-host 및 .d-summary.saved 확인</span></span>
+                                <span class="row-time au-right"><span class="au-dur">0.2s</span><span class="au-tok">+420</span></span>
+                                <span class="row-chevron au-call-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                               </summary>
-                              <div class="au-call-body">
-                                <pre class="au-call-input">{"to":"id:agy-grep-7","content":"Verify .turn-plain-host, .d-summary.saved, .cmdrun, and .cardref."}</pre>
-                                <div class="au-call-foot">
-                                  <span class="src subagent">agent: ag-done-grep (completed)</span>
-                                  <button type="button" class="au-open-call" data-open-call="call-send-grep">Open Audit</button>
-                                </div>
-                              </div>
+                              <pre class="au-call-input">{"to":"id:agy-grep-7","content":"Verify .turn-plain-host, .d-summary.saved, .cmdrun, and .cardref."}</pre>
+                              <div class="conv-audit-items"></div>
+                              <button type="button" class="au-open-call" data-open-call="call-send-grep">
+                                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/></svg>
+                                <span>감사 보기</span><span class="au-open-call-meta">· 입력 · 출력 · 원문</span>
+                              </button>
                             </details>
                           </li>
                         </ol>
@@ -430,18 +529,21 @@
                     </div>
                   </details>
 
-                  <!-- Turn t-3 (part of cluster: ag-explorer-1 active send) -->
-                  <details class="toolsline d-turn" data-conv-turn="1" data-entry="t-3" data-turn-key="turn-3" data-cluster-eligible="1" data-turn-calls="5" data-turn-mails="1" data-turn-tok="6900" data-at="2026-12-04T21:11:02+09:00" data-agent-events='[{"agentId":"ag-explorer-1","action":"send","at":"21:11","detail":"Sent #convo overflow/contain verification to explorer-dom (active)"}]'>
-                    <summary class="conv-row d-turn-sum">
-                      <span class="row-icon d-turn-ico"><svg class="i"><use href="#i-wrench"/></svg></span>
+                  <!-- Turn t-3 (clustered) -->
+                  <details class="toolsline d-turn" data-conv-turn="1" data-entry="t-3" data-key="turn-3" data-turn-key="turn-3" data-cluster-eligible="1" data-turn-calls="5" data-turn-mails="1" data-turn-tok="6900" data-at="2026-12-04T22:15:30+09:00" data-agent-events='[{"agentId":"ag-explorer-1","action":"send","at":"22:15","detail":"Sent #convo overflow/contain verification to explorer-dom (active)"}]'>
+                    <summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="false">
+                      <span class="row-icon d-turn-ico" aria-hidden="true"><svg class="i"><use href="#i-check"/></svg></span>
                       <span class="optb-inline-strip" data-optb-strip="t-3"></span>
                       <span class="row-content d-turn-main">
-                        <span class="d-turn-head"><span class="d-turn-count">5 tool calls</span></span>
-                        <span class="d-turn-meta"><span class="d-turn-mails">1 mail</span><span class="d-turn-dur">3.2s</span></span>
-                        <span class="d-turn-tok">6.9k tok</span>
+                        <span class="d-turn-head">
+                          <span class="d-turn-count" data-conv-turn-count>도구 호출 5회</span>
+                          <span class="d-turn-meta"><span class="d-turn-dot" aria-hidden="true">·</span><span class="d-turn-mails">메일 1건</span><span class="d-turn-dot" aria-hidden="true">·</span><span class="d-turn-dur">3.2s</span></span>
+                        </span>
+                        <span class="d-turn-dot" aria-hidden="true">·</span>
+                        <span class="d-turn-tok">+6.9k tok</span>
                       </span>
-                      <time class="t row-time">21:11</time>
-                      <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                      <span class="row-time"><time class="t">22:15</time></span>
+                      <span class="row-chevron" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg></span>
                     </summary>
                     <div class="d-turn-drawer" data-conv-turn-drawer="turn-3">
                       <div class="d-turn-gap">
@@ -449,19 +551,17 @@
                           <li>
                             <details class="au-call-details" data-key="call-send-explorer" data-agent-id="ag-explorer-1" data-agent-action="send">
                               <summary class="conv-row au-row au-done" data-call="call-send-explorer">
-                                <span class="d-turn-cat" data-cat="agent">agent</span>
-                                <span class="au-tool">ws/mailbox.send</span>
-                                <span class="au-args au-pv">to="id:exp-claude-1" Check #convo overflow clipping vs #rail</span>
-                                <span class="au-right"><span class="au-dur">0.3s</span><span class="au-tok">610</span></span>
-                                <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                                <span class="row-icon au-mk"><span class="d-turn-cat" data-cat="agent" aria-hidden="true"></span></span>
+                                <span class="row-content trace-content"><span class="au-tool">mailbox.send</span> <span class="au-args au-pv">to="id:exp-claude-1" #convo overflow 클리핑 여부 확인</span></span>
+                                <span class="row-time au-right"><span class="au-dur">0.3s</span><span class="au-tok">+610</span></span>
+                                <span class="row-chevron au-call-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                               </summary>
-                              <div class="au-call-body">
-                                <pre class="au-call-input">{"to":"id:exp-claude-1","content":"Confirm #convo contain: layout style &amp; overflow: auto."}</pre>
-                                <div class="au-call-foot">
-                                  <span class="src subagent">agent: ag-explorer-1 (active · thinking)</span>
-                                  <button type="button" class="au-open-call" data-open-call="call-send-explorer">Open Audit</button>
-                                </div>
-                              </div>
+                              <pre class="au-call-input">{"to":"id:exp-claude-1","content":"Confirm #convo contain: layout style &amp; overflow: auto."}</pre>
+                              <div class="conv-audit-items"></div>
+                              <button type="button" class="au-open-call" data-open-call="call-send-explorer">
+                                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/></svg>
+                                <span>감사 보기</span><span class="au-open-call-meta">· 입력 · 출력 · 원문</span>
+                              </button>
                             </details>
                           </li>
                         </ol>
@@ -469,71 +569,65 @@
                     </div>
                   </details>
 
-                  <!-- [8] Subagent completion wake receipt (completed child ag-done-sage -> syncs to #agisland .hud-folded!) -->
-                  <article class="mail-block" data-entry="m-sub-done" data-at="2026-12-04T21:11:30+09:00" data-agent-events='[{"agentId":"ag-done-sage","action":"recv","at":"21:11","detail":"Subagent completion wake receipt from sage-reviewer (completed)"}]'>
-                    <details class="mailline turn-trigger recv child-report" data-audit-owner="subagent" data-wake-cause="subagent_done">
-                      <summary class="conv-row">
-                        <span class="arr">&larr;</span>
-                        <span class="row-icon"><svg class="i"><use href="#i-robot"/></svg></span>
-                        <span class="mpeer">sage-reviewer</span>
-                        <span class="src subagent">Subagent done</span>
-                        <span class="mfirst">Completed (2101)-(2105) review — verified Option B drawer reuse &amp; failed-turn guard</span>
-                        <time class="t row-time">21:11</time>
-                        <svg class="i row-chevron"><use href="#i-chev"/></svg>
-                      </summary>
-                      <div class="row-details">
-                        <p class="mbody">Report from ag-done-sage (Claude · Completed): All 12 conversation element types mapped. Confirmed Option B must never fold failed turns, live turns, or approval/quota banners.</p>
-                      </div>
-                    </details>
-                  </article>
+                  <!-- [8] Subagent completion wake receipt (completed child ag-done-sage -> blinks #agisland .hud-folded!) -->
+                  <details class="mailline turn-trigger recv child-report" data-audit-owner="subagent" data-wake-cause="subagent_done" data-entry="m-sub-done" data-key="wake-m-sub-done" data-at="2026-12-04T22:15:50+09:00" data-agent-events='[{"agentId":"ag-done-sage","action":"recv","at":"22:15","detail":"Subagent completion wake receipt from sage-reviewer (completed)"}]'>
+                    <summary class="conv-row">
+                      <span class="row-icon"><span class="arr">←</span><svg class="i"><use href="#i-robot"/></svg></span>
+                      <span class="row-content"><span class="mpeer">sage-reviewer</span><span class="src">완료 보고</span><span class="mfirst">(2101)-(2105) 검토 완료 — Option B 드로어 재사용 및 실패 턴 비접힘 확인</span></span>
+                      <span class="row-time"><time class="t">22:15</time></span>
+                      <span class="row-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
+                    </summary>
+                    <div class="row-details"><div class="mbody"><pre class="wake-body">Report from ag-done-sage (Claude · Completed): All 12 conversation element types verified. Hovering its left-edge badge blinks the +4 folded chip in #agisland; clicking opens #agpop and flashes agent-ag-done-sage.</pre></div></div>
+                    <div class="conv-audit-items"></div>
+                  </details>
 
-                  <!-- [5] FAILED TURN & FAILED TOOL CALL — NEVER clustered & NEVER folded behind Option B! -->
-                  <details class="toolsline d-turn d-turn-has-fail optb-exempt" data-conv-turn="1" data-entry="t-fail" data-turn-key="turn-fail" data-turn-failed="1" data-turn-calls="2" data-turn-mails="0" data-turn-tok="3100" data-at="2026-12-04T21:12:18+09:00" data-agent-events='[{"agentId":"ag-done-fail","action":"fail","at":"21:12","detail":"TestWbClusterExcludesFailedTurn failed (exit 1)"}]'>
-                    <summary class="conv-row d-turn-sum">
-                      <span class="row-icon d-turn-ico"><svg class="i"><use href="#i-x"/></svg></span>
+                  <!-- [5] FAILED TURN & FAILED TOOL CALL — NEVER clustered & NEVER folded in Option B! -->
+                  <details class="toolsline d-turn d-turn-has-fail optb-exempt" data-conv-turn="1" data-entry="t-fail" data-key="turn-fail" data-turn-key="turn-fail" data-turn-failed="1" data-turn-calls="2" data-turn-mails="0" data-turn-tok="3100" data-at="2026-12-04T22:16:15+09:00" data-agent-events='[{"agentId":"ag-done-fail","action":"fail","at":"22:16","detail":"TestWbClusterExcludesFailedTurn failed (exit 1)"}]'>
+                    <summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="false">
+                      <span class="row-icon d-turn-ico" aria-hidden="true"><svg class="i"><use href="#i-x"/></svg></span>
                       <span class="row-content d-turn-main">
                         <span class="d-turn-head">
-                          <span class="d-turn-count">2 tool calls</span>
-                          <span class="d-turn-fails">1 failed</span>
+                          <span class="d-turn-count" data-conv-turn-count>도구 호출 2회</span>
+                          <span class="d-turn-meta">
+                            <span class="d-turn-dot" aria-hidden="true">·</span>
+                            <span class="d-turn-dur">4.8s</span>
+                            <span class="d-turn-fails" data-conv-turn-fails><span class="d-turn-dot" aria-hidden="true">·</span><b>실패 1건</b></span>
+                            <span class="d-turn-dot" aria-hidden="true">·</span>
+                            <span class="d-turn-reason">exit 1</span>
+                          </span>
                           <span class="optb-safety-tag">NEVER FOLDED</span>
                         </span>
-                        <span class="d-turn-meta">
-                          <span class="d-turn-dur">4.8s</span>
-                          <span class="d-turn-reason">exit 1</span>
-                        </span>
-                        <span class="d-turn-tok">3.1k tok</span>
+                        <span class="d-turn-dot" aria-hidden="true">·</span>
+                        <span class="d-turn-tok">+3.1k tok</span>
                       </span>
-                      <time class="t row-time">21:12</time>
-                      <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                      <span class="row-time"><time class="t">22:16</time></span>
+                      <span class="row-chevron" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg></span>
                     </summary>
                     <div class="d-turn-drawer" data-conv-turn-drawer="turn-fail">
                       <div class="d-turn-gap">
-                        <div class="d-turn-gap-meta">Failed Execution</div>
                         <ol class="au-calls">
                           <li>
                             <details class="au-call-details" data-key="call-fail-test" data-agent-id="ag-done-fail" data-agent-action="fail" open>
                               <summary class="conv-row au-row au-fail" data-call="call-fail-test">
-                                <span class="d-turn-cat" data-cat="exec">exec</span>
-                                <span class="au-tool">ws/exec.run</span>
-                                <span class="au-args au-pv">go test ./internal/wsdashboard -run TestWbClusterExcludesFailedTurn</span>
-                                <span class="au-right"><span class="au-dur">4.8s</span><span class="au-tok">2.6k</span></span>
-                                <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                                <span class="row-icon au-mk"><span class="d-turn-cat" data-cat="exec" aria-hidden="true"></span></span>
+                                <span class="row-content trace-content"><span class="au-tool">exec.run</span> <span class="au-args au-pv">go test ./internal/wsdashboard -run TestWbClusterExcludesFailedTurn</span></span>
+                                <span class="row-time au-right"><span class="au-dur">4.8s</span><span class="au-tok">+2.6k</span></span>
+                                <span class="row-chevron au-call-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                               </summary>
-                              <div class="au-call-body">
-                                <pre class="au-call-input">--- FAIL: TestWbClusterExcludesFailedTurn (0.14s)
-whiteboard_only_test.go:184: expected failed turn to stay unclustered (exit status 1)</pre>
-                                <div class="au-call-foot">
-                                  <span class="chip fail">exit status 1</span>
-                                  <button type="button" class="au-open-call" data-open-call="call-fail-test">Open Audit</button>
-                                </div>
-                              </div>
+                              <pre class="au-call-input">--- FAIL: TestWbClusterExcludesFailedTurn (0.14s)
+whiteboard_only_test.go:184: expected failed turn to remain unclustered (exit status 1)</pre>
+                              <div class="conv-audit-items"></div>
+                              <button type="button" class="au-open-call" data-open-call="call-fail-test">
+                                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/></svg>
+                                <span>감사 보기</span><span class="au-open-call-meta">· 입력 · 출력 · 원문</span>
+                              </button>
                             </details>
                           </li>
                         </ol>
                         <ol class="brows">
                           <li class="brow fail">
-                            <span class="mk"><span class="d-turn-cat" data-cat="exec">exec</span></span>
-                            <span class="bp"><span class="tool">go test</span> <b class="x">&times;1</b> <span class="ba">TestWbClusterExcludesFailedTurn failed</span></span>
+                            <span class="mk"><span class="d-turn-cat" data-cat="exec" aria-hidden="true"></span></span>
+                            <span class="bp one"><span class="tool">go test<b class="x">&times;1</b></span><span class="ba">TestWbClusterExcludesFailedTurn failed</span></span>
                             <span class="bm">4.8s</span>
                           </li>
                         </ol>
@@ -542,330 +636,235 @@ whiteboard_only_test.go:184: expected failed turn to stay unclustered (exit stat
                   </details>
 
                   <!-- [8] Subagent failure wake receipt (NEVER hidden!) -->
-                  <article class="mail-block optb-exempt" data-entry="m-sub-fail" data-at="2026-12-04T21:12:44+09:00" data-agent-events='[{"agentId":"ag-done-fail","action":"fail","at":"21:12","detail":"Subagent failed wake receipt from codex-test-fail"}]'>
-                    <details class="mailline turn-trigger recv agent-note fail" data-audit-owner="subagent" data-wake-cause="subagent_failed">
-                      <summary class="conv-row">
-                        <span class="arr">!</span>
-                        <span class="row-icon" style="color:var(--wb-fail)"><svg class="i"><use href="#i-warn"/></svg></span>
-                        <span class="mpeer">codex-test-fail</span>
-                        <span class="chip fail" style="font-size:10px;padding:0 6px">Subagent failed</span>
-                        <span class="optb-safety-tag">ALWAYS VISIBLE</span>
-                        <span class="mfirst">Regression check failed on TestWbClusterExcludesFailedTurn (exit 1)</span>
-                        <time class="t row-time">21:12</time>
-                        <svg class="i row-chevron"><use href="#i-chev"/></svg>
-                      </summary>
-                      <div class="row-details">
-                        <p class="mbody">Wake receipt (subagent_failed): codex-test-fail exited non-zero. Hovering its left-edge badge blinks the +4 folded chip in #agisland; clicking opens #agpop directly to agent-ag-done-fail.</p>
-                      </div>
-                    </details>
-                  </article>
-
-                  <!-- [9] Single Whiteboard Update Card -->
-                  <article class="wbeffects wbupdate" data-entry="wb-1" data-at="2026-12-04T21:13:10+09:00" data-agent-events='[{"agentId":"ag-done-sage","action":"recv","at":"21:13","detail":"Recorded (2101)=a decision from sage-reviewer findings"}]'>
-                    <div class="wbupdate-head">
-                      <svg class="i" style="color:var(--wb-primary)"><use href="#i-layers"/></svg>
-                      <b>Whiteboard update</b>
-                      <time class="t" style="margin-left:auto">21:13</time>
-                    </div>
-                    <section class="wbupdate-topic" data-wb-topic="2101-gutter">
-                      <div class="wbupdate-bar">
-                        <span>Topic: 2101-gutter</span>
-                        <span class="chip ok">Settled</span>
-                      </div>
-                      <div class="wbupdate-rows">
-                        <div class="wbupdate-log-well">
-                          <div class="wbupdate-log"><span class="wbupdate-l">L</span><span>Confirmed sibling overlay rail on <code>grid-area: convo</code> avoids <code>#convo</code> clipping and adds 0px scrollHeight.</span></div>
-                        </div>
-                        <div class="wbupdate-panel-wrap">
-                          <div class="wbupdate-panel">Panel · Gutter Spec</div>
-                          <div class="wbupdate-panel-body">Wide (&ge;1100px): dedicated left gutter clear of <code>#rail</code>. Narrow (&lt;768px): inward left-edge inset.</div>
-                        </div>
-                        <div class="wbupdate-items wbupdate-hydrated">
-                          <span class="wbupdate-qitem"><a href="#q-2101" class="wbupdate-cap wbupdate-cls-technical wbupdate-settled">&#10003; 2101=a · Overlay rail</a></span>
-                          <span class="wbupdate-qitem"><a href="#q-2105" class="wbupdate-cap wbupdate-cls-policy wbupdate-settled">&#10003; 2105=a · Narrow inset</a></span>
-                        </div>
-                      </div>
-                    </section>
-                  </article>
-
-                  <!-- [3] Standalone Completed Turn t-4 (NOT clustered — shows Option B standalone badge folding!)
-                       Contains ag-agy-sub recv & ag-explorer-1 active sync -->
-                  <details class="toolsline d-turn" data-conv-turn="1" data-entry="t-4" data-turn-key="turn-4" data-turn-calls="3" data-turn-mails="1" data-turn-tok="4200" data-at="2026-12-04T21:13:45+09:00" data-agent-events='[{"agentId":"ag-agy-sub","action":"recv","at":"21:13","detail":"Received CSS cascade check from agy-css-check (active nested child)"},{"agentId":"ag-explorer-1","action":"recv","at":"21:13","detail":"Synced layout findings with explorer-dom (active parent)"}]'>
-                    <summary class="conv-row d-turn-sum">
-                      <span class="row-icon d-turn-ico"><svg class="i"><use href="#i-wrench"/></svg></span>
-                      <span class="optb-inline-strip" data-optb-strip="t-4"></span>
-                      <span class="row-content d-turn-main">
-                        <span class="d-turn-head"><span class="d-turn-count">3 tool calls</span></span>
-                        <span class="d-turn-meta"><span class="d-turn-mails">1 mail</span><span class="d-turn-dur">1.6s</span></span>
-                        <span class="d-turn-tok">4.2k tok</span>
-                      </span>
-                      <time class="t row-time">21:13</time>
-                      <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                  <details data-audit-owner="subagent" class="mailline turn-trigger recv agent-note fail optb-exempt" data-wake-cause="subagent_failed" data-entry="m-sub-fail" data-at="2026-12-04T22:16:30+09:00" data-agent-events='[{"agentId":"ag-done-fail","action":"fail","at":"22:16","detail":"Subagent failed wake receipt from codex-test-fail"}]'>
+                    <summary class="conv-row">
+                      <span class="row-icon"><span class="arr">←</span><svg class="i"><use href="#i-robot"/></svg></span>
+                      <span class="row-content"><span class="mpeer">codex-test-fail</span><span class="src">실패</span><span class="optb-safety-tag">ALWAYS VISIBLE</span><span class="mfirst">회귀 테스트 실패: TestWbClusterExcludesFailedTurn (exit 1)</span></span>
+                      <span class="row-time"><time class="t">22:16</time></span>
+                      <span class="row-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                     </summary>
-                    <div class="d-turn-drawer" data-conv-turn-drawer="turn-4">
-                      <div class="d-turn-gap">
-                        <div class="d-turn-gap-meta">Tool Calls</div>
-                        <ol class="au-calls">
-                          <li>
-                            <details class="au-call-details" data-key="call-recv-agy" data-agent-id="ag-agy-sub" data-agent-action="recv">
-                              <summary class="conv-row au-row au-done" data-call="call-recv-agy">
-                                <span class="d-turn-cat" data-cat="agent">agent</span>
-                                <span class="au-tool">ws/mailbox.recv</span>
-                                <span class="au-args au-pv">from="id:agy-sub-2" Confirmed: sibling overlay rail = 0px scrollHeight &Delta;</span>
-                                <span class="au-right"><span class="au-dur">0.1s</span><span class="au-tok">540</span></span>
-                                <svg class="i row-chevron"><use href="#i-chev"/></svg>
-                              </summary>
-                              <div class="au-call-body">
-                                <pre class="au-call-input">{"from":"id:agy-sub-2","status":"holding","note":"Zero vertical inflation verified."}</pre>
-                                <div class="au-call-foot">
-                                  <span class="src subagent">agent: ag-agy-sub (active · holding)</span>
-                                  <button type="button" class="au-open-call" data-open-call="call-recv-agy">Open Audit</button>
-                                </div>
-                              </div>
-                            </details>
-                          </li>
-                        </ol>
-                        <ol class="brows">
-                          <li class="brow done">
-                            <span class="mk"><span class="d-turn-cat" data-cat="git">git</span></span>
-                            <span class="bp"><span class="tool">ws/git.diff</span> <b class="x">&times;2</b> <span class="ba">dashboard-conv-turns.css, dashboard-whiteboard-only.js</span></span>
-                            <span class="bm">1.5s · 3.6k tok</span>
-                          </li>
-                        </ol>
-                      </div>
-                    </div>
+                    <div class="conv-audit-items"></div>
                   </details>
 
                   <!-- [3] Plain-host turn variant (.turn-plain-host) from dashboard.tmpl -->
-                  <div class="turn-plain-host" data-entry="t-plain" data-at="2026-12-04T21:13:55+09:00">
+                  <div class="turn-plain-host" data-entry="t-plain" data-at="2026-12-04T22:16:45+09:00">
                     <details class="turnline">
                       <summary class="conv-row">
                         <span class="row-icon"><svg class="i"><use href="#i-clock"/></svg></span>
-                        <span class="row-content">Plain turn checkpoint · 1 git status check (0.3s)</span>
-                        <time class="t row-time">21:13</time>
-                        <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                        <span class="row-content">턴 완료 · 1회 · <span>0.3s</span></span>
+                        <span class="row-time"><time class="t">22:16</time></span>
+                        <span class="row-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                       </summary>
-                      <div class="d-turn-drawer">
-                        <div class="d-turn-gap"><code>ws/git.status &rarr; develop (clean)</code></div>
-                      </div>
+                      <div class="conv-audit-items"></div>
                     </details>
-                    <details class="toolsline d-turn" data-conv-turn-plain="1"></details>
+                    <details class="toolsline d-turn" data-conv-turn-plain="1" hidden></details>
                   </div>
 
-                  <!-- [9] Adjacent Multi-Topic Whiteboard Cards (wb-2a & wb-2b) -> merged into [data-wb-merged-card="1"] in WB-Only! -->
-                  <article class="wbeffects wbupdate" data-entry="wb-2a" data-merge-group="wb-pair-1" data-clock="21:14" data-at="2026-12-04T21:14:12+09:00" data-agent-events='[{"agentId":"ag-codex-impl","action":"spawn","at":"21:14","detail":"Codex prototyper updated HUD sync spec"}]'>
-                    <div class="wbupdate-head">
-                      <svg class="i" style="color:var(--wb-primary)"><use href="#i-layers"/></svg>
-                      <b>Whiteboard update</b>
-                      <time class="t" style="margin-left:auto">21:14</time>
-                    </div>
+                  <!-- [9] Adjacent Multi-Topic Whiteboard Cards (wb-2a + wb-2b) -> merged into [data-wb-merged-card="1"] in WB-Only! -->
+                  <article class="wbeffects wbupdate" data-entry="wb-2a" data-merge-group="wb-pair-1" data-clock="22:17" data-at="2026-12-04T22:17:05+09:00" data-agent-events='[{"agentId":"ag-codex-impl","action":"spawn","at":"22:17","detail":"Codex prototyper updated HUD sync spec"}]'>
+                    <div class="wbupdate-head"><b>화이트보드 업데이트 확정됨</b><time class="t">22:17</time></div>
                     <section class="wbupdate-topic" data-wb-topic="2103-hud-sync">
                       <div class="wbupdate-bar">
-                        <span>Topic: 2103-hud-sync</span>
-                        <span class="chip ok">Settled</span>
+                        <b>좌측 배지 ↔ 상단 #agisland HUD 노란색 동기화</b>
+                        <span class="wbupdate-key">2103-hud-sync</span>
+                        <a href="#2103-hud-sync" data-wb-jump="2103-hud-sync" data-wb-topic="2103-hud-sync">토픽 ↗</a>
                       </div>
                       <div class="wbupdate-rows">
                         <div class="wbupdate-log-well">
-                          <div class="wbupdate-log"><span class="wbupdate-l">L</span><span>Hovering left-edge badge triggers strong yellow light blink on active <code>.hud-node</code> or <code>.hud-folded</code> chip.</span></div>
+                          <div class="wbupdate-row wbupdate-log" tabindex="0" role="link">
+                            <span class="wbupdate-l" aria-hidden="true">L</span>
+                            <span class="wbupdate-text">좌측 배지 호버/포커스 시 매칭되는 활성 <code>.hud-node</code> 또는 완료 합산 <code>.hud-folded</code> 칩에 강한 노란색 오버레이 점멸을 표시하고, 클릭 시 <code>#agpop</code>을 열어 <code>agent-&lt;ID&gt;</code> 카드를 플래시.</span>
+                          </div>
                         </div>
                         <div class="wbupdate-items wbupdate-hydrated">
-                          <span class="wbupdate-qitem"><a href="#q-2103" class="wbupdate-cap wbupdate-cls-technical wbupdate-settled">&#10003; 2103=a · Yellow HUD sync</a></span>
+                          <span class="wbupdate-qitem" data-wb-state="settled">
+                            <a class="wbupdate-item-id wbupdate-cap wbupdate-cls-technical" href="#item-2103" data-wb-jump="item-2103">
+                              <span class="wbupdate-cap-id">(2103)</span>
+                              <span class="wbupdate-cap-cls">기술</span>
+                              <span class="wbupdate-cap-ttl">좌측 배지 호버 ↔ #agisland HUD 노란색 하이라이트 동기화</span>
+                              <span class="wbupdate-cap-mark"><svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.1L13 4.6"/></svg></span>
+                              <span class="wbupdate-cap-arr" aria-hidden="true">↗</span>
+                            </a>
+                          </span>
                         </div>
                       </div>
                     </section>
                   </article>
 
-                  <article class="wbeffects wbupdate" data-entry="wb-2b" data-merge-group="wb-pair-1" data-clock="21:16" data-at="2026-12-04T21:16:04+09:00" data-agent-events='[{"agentId":"ag-explorer-1","action":"recv","at":"21:16","detail":"Attached full 12-element coverage checklist to 2104"}]'>
-                    <div class="wbupdate-head">
-                      <svg class="i" style="color:var(--wb-primary)"><use href="#i-layers"/></svg>
-                      <b>Whiteboard update</b>
-                      <time class="t" style="margin-left:auto">21:16</time>
-                    </div>
+                  <article class="wbeffects wbupdate" data-entry="wb-2b" data-merge-group="wb-pair-1" data-clock="22:18" data-at="2026-12-04T22:18:10+09:00" data-agent-events='[{"agentId":"ag-explorer-1","action":"recv","at":"22:18","detail":"Attached full 12-element coverage checklist to 2104"}]'>
+                    <div class="wbupdate-head"><b>화이트보드 업데이트 확정됨</b><time class="t">22:18</time></div>
                     <section class="wbupdate-topic" data-wb-topic="2104-option-b">
                       <div class="wbupdate-bar">
-                        <span>Topic: 2104-option-b</span>
-                        <span class="chip wb-mode-chip">Open for Review</span>
+                        <b>Option B: 화이트보드 전용 요약 크롬 콤팩트 배지화</b>
+                        <span class="wbupdate-key">2104-option-b</span>
+                        <a href="#2104-option-b" data-wb-jump="2104-option-b" data-wb-topic="2104-option-b">토픽 ↗</a>
                       </div>
                       <div class="wbupdate-rows">
                         <div class="wbupdate-log-well">
-                          <div class="wbupdate-log"><span class="wbupdate-l">L</span><span>Option B folds collapsed turn/cluster summary chrome into compact badge strips while preserving inline <code>&lt;details&gt;</code> audit drawers.</span></div>
+                          <div class="wbupdate-row wbupdate-log" tabindex="0" role="link">
+                            <span class="wbupdate-l" aria-hidden="true">L</span>
+                            <span class="wbupdate-text">화이트보드 전용 모드에서 접힌 턴/클러스터 요약 크롬을 좌측 콤팩트 배지로 접되 클릭 시 기존 <code>&lt;details&gt;</code> 감사 드로어를 인라인으로 재사용.</span>
+                          </div>
                         </div>
                         <div class="wbupdate-items wbupdate-hydrated">
-                          <span class="wbupdate-qitem"><a href="#q-2104" class="wbupdate-cap wbupdate-cls-policy">? 2104 · Settle Option B chrome folding</a></span>
+                          <span class="wbupdate-qitem" data-wb-state="open">
+                            <a class="wbupdate-item-id wbupdate-cap wbupdate-cls-policy" href="#item-2104" data-wb-jump="item-2104">
+                              <span class="wbupdate-cap-id">(2104)</span>
+                              <span class="wbupdate-cap-cls">정책</span>
+                              <span class="wbupdate-cap-ttl">화이트보드 전용 모드 Option B 요약 크롬 배지화 채택 여부</span>
+                              <span class="wbupdate-cap-arr" aria-hidden="true">↗</span>
+                            </a>
+                          </span>
                         </div>
                       </div>
                     </section>
                   </article>
 
                   <!-- [2] Assistant Reply (EXEMPT: last completed reply before next user message) -->
-                  <article class="msg fromlead" data-entry="a-last" data-at="2026-12-04T21:16:40+09:00">
+                  <div class="msg fromlead" data-entry="a-last" data-at="2026-12-04T22:18:30+09:00">
                     <div class="mh conv-row">
-                      <span class="row-avatar">Cl</span>
-                      <b>Lead</b>
-                      <span class="chip" style="font-size:10px;padding:0 6px">Exempt: last before user</span>
-                      <time class="t row-time">21:16</time>
+                      <span class="row-icon"><span class="row-avatar"><svg class="i"><use href="#i-robot"/></svg></span></span>
+                      <span class="row-content"><b>리드</b></span>
+                      <span class="row-time"><time class="t">22:18</time></span>
+                      <span></span>
                     </div>
                     <div class="bub md">
-                      <p>Updated both whiteboard topics. Notice how <code>wb-2a</code> and <code>wb-2b</code> coalesce into a single <code>[data-wb-merged-card="1"]</code> card with clock range <code>21:14..21:16</code> in Whiteboard-Only mode.</p>
+                      <p>화이트보드 전용 모드에서는 인접한 두 업데이트 카드(<code>wb-2a</code>, <code>wb-2b</code>)가 자동으로 하나의 <code>[data-wb-merged-card="1"]</code> 카드로 병합되며 시각 범위 <code>22:17..22:18</code>을 유지합니다.</p>
                     </div>
-                  </article>
+                  </div>
 
-                  <!-- [11] System / Compaction / Retry / Notice / CmdRun Dividers -->
-                  <details class="sysline boundary-badge compaction" data-entry="sys-compact" data-audit-owner="compaction" data-at="2026-12-04T21:17:02+09:00">
-                    <summary class="conv-row">
-                      <span class="row-icon"><svg class="i"><use href="#i-layers"/></svg></span>
-                      <span class="row-content">Context compacted &middot; auto &middot; 184k &rarr; 42k tok</span>
-                      <time class="t row-time">21:17</time>
-                      <svg class="i row-chevron"><use href="#i-chev"/></svg>
-                    </summary>
-                    <div class="sys-body">Compaction preserved session agenda, ticket decisions (2101)-(2105), and active subagent addresses.</div>
+                  <!-- [11] System / Compaction / Retry / Notice / CmdRun / CardRef / UILine Dividers -->
+                  <details data-audit-owner="compaction" class="sysline boundary-badge compaction" data-entry="sys-compact" data-at="2026-12-04T22:18:40+09:00">
+                    <summary><span class="mk">✓</span>컨텍스트 압축 완료 자동 <time class="t">22:18</time></summary>
+                    <div class="conv-audit-items"></div>
                   </details>
 
-                  <details class="sysline boundary-badge retry" data-entry="sys-retry" data-at="2026-12-04T21:17:18+09:00">
-                    <summary class="conv-row">
-                      <span class="row-icon"><svg class="i"><use href="#i-clock"/></svg></span>
-                      <span class="row-content">Retrying upstream stream &middot; attempt 2/3 (recovered in 1.2s)</span>
-                      <time class="t row-time">21:17</time>
-                    </summary>
+                  <details class="sysline boundary-badge retry" data-entry="sys-retry" data-at="2026-12-04T22:18:48+09:00">
+                    <summary><span class="mk">↻</span><span class="nt">응답 스트림 재시도 (2/3) · 1.2s 만에 복구됨</span><time class="t">22:18</time></summary>
                   </details>
 
-                  <details class="sysline boundary-badge notice fail" data-entry="sys-notice" data-notice="usage_limit" data-at="2026-12-04T21:17:25+09:00">
-                    <summary class="conv-row">
-                      <span class="row-icon"><svg class="i"><use href="#i-warn"/></svg></span>
-                      <span class="row-content"><b>Rate limit notice</b> &middot; soft burst threshold crossed; fallback tier active</span>
-                      <time class="t row-time">21:17</time>
-                    </summary>
+                  <details class="sysline boundary-badge notice fail" data-entry="sys-notice" data-notice="usage_limit" data-at="2026-12-04T22:18:55+09:00">
+                    <summary><span class="mk">✗</span><span class="nt"><b>사용량 한도</b> · 폴백 티어로 자동 전환됨</span><time class="t">22:18</time></summary>
+                    <div class="conv-audit-items"></div>
                   </details>
 
-                  <div class="cmdrun" data-entry="cmd-1" data-at="2026-12-04T21:17:40+09:00">
-                    <div class="cmdecho">$ /status --agents</div>
+                  <div class="cmdrun" data-entry="cmd-1" data-at="2026-12-04T22:19:02+09:00">
+                    <div class="cmdecho"><span class="mk">❯</span><code>/status --agents</code><time class="t">22:19</time></div>
                     <pre class="cmdout">branch: develop  |  active subagents: 4 (1 nested)  |  ended: 4  |  wb-only: synced</pre>
                   </div>
 
+                  <div class="cardref" data-entry="card-1" data-tk-store="tickets" data-tk-alias="261204-feat-convo-left-edge-subagent-activity-badges" data-at="2026-12-04T22:19:08+09:00">
+                    <span class="crk">카드</span>
+                    <b class="cra">261204-feat-convo-left-edge-subagent-activity-badges</b>
+                    <span class="crt">대화창 좌측 서브에이전트 활동 배지</span>
+                  </div>
+
+                  <div class="sysline uiline conv-row" data-entry="ui-1" data-ui-op="focus" data-ui-arg="2104-option-b" data-at="2026-12-04T22:19:12+09:00">
+                    <span class="row-icon mk">↗</span>
+                    <span class="row-content">화이트보드 포커스 이동: 2104-option-b</span>
+                    <span class="row-time"><time class="t">22:19</time></span>
+                    <span></span>
+                  </div>
+
                   <!-- [8] Independent Peer-Lead Mail <article class="mail-block"> & Background Exec Exit Notice -->
-                  <article class="mail-block" data-entry="m-peer" data-at="2026-12-04T21:18:02+09:00" data-mail-wake="matched">
-                    <details class="mailline turn-trigger recv">
+                  <article class="mail-block" data-entry="m-peer" data-mail-wake="matched" data-at="2026-12-04T22:19:20+09:00">
+                    <details class="mailline turn-trigger recv" data-key="mail-m-peer">
                       <summary class="conv-row">
-                        <span class="arr">&larr;</span>
-                        <span class="row-icon"><svg class="i"><use href="#i-mail"/></svg></span>
-                        <a class="mpeer" href="#peer-dashboard">dashboard-lead@worktree</a>
-                        <span class="src peer-lead">Peer lead</span>
-                        <span class="mfirst">Confirmed #agisland compact chip uses .hud-folded for ended children</span>
-                        <time class="t row-time">21:18</time>
-                        <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                        <span class="row-icon"><span class="arr">←</span><svg class="i mail-icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+                        <span class="row-content"><a class="mpeer" href="#peer-dashboard">dashboard-lead@worktree</a><span class="src peer-lead">피어 리드</span><span class="mfirst">#agisland 접힌 완료 칩(.hud-folded) 동기화 규약 확인 완료</span></span>
+                        <span class="row-time au-right"><time class="t">22:19</time></span>
+                        <span class="row-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                       </summary>
-                      <div class="row-details">
-                        <p class="mbody">From dashboard-lead@worktree: Keep #agisland's .hud-folded chip synced when hovering completed subagents on the left edge, and open #agpop to details[data-key="agent-&lt;ID&gt;"] on click.</p>
-                      </div>
+                      <div class="row-details"><div class="mbody">From dashboard-lead@worktree: 완료된 서브에이전트 배지 호버 시 .hud-folded를 점멸시키고 클릭 시 #agpop의 details[data-key="agent-&lt;ID&gt;"]를 열어 플래시합니다.</div></div>
                     </details>
                   </article>
 
-                  <article class="mail-block" data-entry="m-exec" data-at="2026-12-04T21:18:19+09:00">
-                    <details class="exec-notice turn-trigger" data-wake-cause="background_exit">
-                      <summary class="conv-row">
-                        <span class="row-icon"><svg class="i"><use href="#i-term"/></svg></span>
-                        <span class="mpeer">Background exec exited (0)</span>
-                        <span class="mfirst">go test ./internal/wsdashboard -run TestHudTreeLayout (1.9s)</span>
-                        <time class="t row-time">21:18</time>
-                        <svg class="i row-chevron"><use href="#i-chev"/></svg>
-                      </summary>
-                      <div class="row-details">
-                        <p class="mbody">PASS — TestHudTreeLayout ok in 1.91s.</p>
-                      </div>
-                    </details>
-                  </article>
+                  <details class="exec-notice turn-trigger" data-wake-cause="background_exit" data-exec-id="exec-hud-test" data-entry="m-exec" data-key="exec-m-exec" data-at="2026-12-04T22:19:28+09:00">
+                    <summary class="conv-row">
+                      <span class="row-icon"><svg class="i li"><use href="#l-square-terminal"/></svg></span>
+                      <span class="row-content"><span class="exec-cmd">go test ./internal/wsdashboard -run TestHudTreeLayout</span><span class="exec-meta">종료 0 · 1.9s</span></span>
+                      <span class="row-time"><time class="t">22:19</time></span>
+                      <span class="row-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
+                    </summary>
+                    <div class="row-details">
+                      <div class="exec-details-cmd"><code>go test ./internal/wsdashboard -run TestHudTreeLayout</code></div>
+                      <pre class="wake-body">PASS — TestHudTreeLayout ok in 1.91s.</pre>
+                    </div>
+                  </details>
 
                   <!-- [1] User Message #2 with Ask Agent command card (.ucmd-req) -->
-                  <article class="msg user" data-entry="u-2" data-at="2026-12-04T21:18:45+09:00">
-                    <div class="mh">
-                      <time class="t">21:18</time>
-                    </div>
+                  <div class="msg user" data-entry="u-2" data-at="2026-12-04T22:19:40+09:00">
+                    <div class="mh"><time class="t">22:19</time></div>
                     <div class="bub">
                       <div class="ucmd-req">
-                        <svg class="i" style="color:var(--wb-primary)"><use href="#i-term"/></svg>
-                        <code>/verify-mockup --narrow --reduced-motion</code>
+                        <span class="ucmd-req-head"><span class="ucmd-req-name">/verify-mockup</span><span class="ucmd-req-args">--narrow --reduced-motion</span></span>
                       </div>
-                      <div>Narrow(&lt;768px) 안쪽 들여쓰기와 완료 에이전트 클릭 시 #agpop 펼침/플래시 동작도 라이브로 확인해 주세요.</div>
+                      Narrow(&lt;768px) 안쪽 들여쓰기와 완료 에이전트 클릭 시 #agpop 펼침/플래시 동작도 확인해 주세요.
                     </div>
-                  </article>
+                  </div>
 
                   <!-- [2] Assistant Reply (EXEMPT: conversation tail reply) -->
-                  <article class="msg fromlead" data-entry="a-tail" data-at="2026-12-04T21:19:02+09:00">
+                  <div class="msg fromlead" data-entry="a-tail" data-at="2026-12-04T22:19:52+09:00">
                     <div class="mh conv-row">
-                      <span class="row-avatar">Cl</span>
-                      <b>Lead</b>
-                      <span class="chip" style="font-size:10px;padding:0 6px">Exempt: tail reply</span>
-                      <time class="t row-time">21:19</time>
+                      <span class="row-icon"><span class="row-avatar"><svg class="i"><use href="#i-robot"/></svg></span></span>
+                      <span class="row-content"><b>리드</b></span>
+                      <span class="row-time"><time class="t">22:19</time></span>
+                      <span></span>
                     </div>
                     <div class="bub md">
-                      <p>Running final narrow-viewport inset verification with <code>codex-rail</code> and waiting on <code>werk-guard</code> approval below.</p>
+                      <p><code>codex-rail</code>로 좁은 화면 안쪽 들여쓰기를 검증 중이며, 아래 <code>werk-guard</code> 승인 요청이 대기 중입니다.</p>
                     </div>
-                  </article>
+                  </div>
                 </div>
               </div>
 
               <!-- [6] LIVE / RUNNING / GENERATING TURN (.conv.clive[data-phase="tool"]) — NEVER clustered or hidden! -->
               <div class="r-convlive">
-                <div class="conv clive optb-exempt" data-phase="tool" data-entry="live-turn">
-                  <details class="d-summary live">
-                    <summary class="conv-row">
-                      <span class="spin" aria-hidden="true"></span>
-                      <span class="row-content">Thinking &middot; Verifying narrow inset geometry &amp; #agpop scroll target</span>
-                      <span class="optb-safety-tag live">LIVE · NEVER FOLDED</span>
-                    </summary>
-                    <div class="sum-body">Checking that <code>body[data-viewport="narrow"]</code> insets left-edge badges inside <code>#convo</code> without clipping.</div>
-                  </details>
-
-                  <details class="toolsline d-turn live d-turn-live optb-exempt" data-conv-turn="1" data-entry="t-live" data-turn-key="turn-live" open data-agent-events='[{"agentId":"ag-codex-impl","action":"spawn","at":"21:19","detail":"Active Codex worker verifying narrow viewport inset"},{"agentId":"ag-werk-perm","action":"send","at":"21:19","detail":"Werk guard waiting on user approval"}]'>
-                    <summary class="conv-row d-turn-sum">
-                      <span class="row-icon d-turn-ico"><span class="spin" aria-hidden="true"></span></span>
+                <div class="conv clive optb-exempt" data-phase="tool" data-sub="4" data-subdeep="1" data-entry="live-turn">
+                  <details class="toolsline d-turn live d-turn-live optb-exempt" data-conv-turn="1" data-entry="t-live" data-key="turn-live" data-turn-key="turn-live" open data-agent-events='[{"agentId":"ag-codex-impl","action":"spawn","at":"22:20","detail":"Active Codex worker verifying narrow viewport inset"},{"agentId":"ag-werk-perm","action":"send","at":"22:20","detail":"Werk guard waiting on user approval"}]'>
+                    <summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="true">
+                      <span class="row-icon d-turn-ico" aria-hidden="true"><span class="spin"></span></span>
                       <span class="row-content d-turn-main">
                         <span class="d-turn-head">
-                          <span class="d-turn-count">Running 2 tools&hellip;</span>
+                          <span class="d-turn-count" data-conv-turn-count>도구 실행 중 2회</span>
+                          <span class="d-turn-meta"><span class="d-turn-dot" aria-hidden="true">·</span><time class="t d-turn-dur">12s</time></span>
                           <span class="optb-safety-tag live">LIVE · NEVER FOLDED</span>
                         </span>
-                        <span class="d-turn-meta"><span class="d-turn-dur">12.4s</span></span>
                       </span>
-                      <time class="t row-time">21:19</time>
-                      <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                      <span class="row-time"><time class="t">22:20</time></span>
+                      <span class="row-chevron" aria-hidden="true"><svg class="i"><use href="#i-chev"/></svg></span>
                     </summary>
                     <div class="d-turn-drawer" data-conv-turn-drawer="turn-live">
                       <div class="d-turn-gap">
                         <ol class="au-calls">
                           <li>
                             <details class="au-call-details" data-key="call-live-codex" data-agent-id="ag-codex-impl" data-agent-action="spawn">
-                              <summary class="conv-row au-row au-run" data-call="call-live-codex">
-                                <span class="d-turn-cat" data-cat="agent">agent</span>
-                                <span class="au-tool">ws/agent.spawn_playbook</span>
-                                <span class="au-args au-pv">implement:large · codex-rail (running)</span>
-                                <span class="au-right"><span class="au-dur">12.4s&hellip;</span><span class="au-tok">4.1k</span></span>
-                                <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                              <summary class="conv-row au-row au-done" data-call="call-live-codex">
+                                <span class="row-icon au-mk"><span class="d-turn-cat" data-cat="agent" aria-hidden="true"></span></span>
+                                <span class="row-content trace-content"><span class="au-tool">agent.spawn_playbook</span> <span class="au-args au-pv">implement:large · codex-rail (running)</span></span>
+                                <span class="row-time au-right"><span class="au-dur">12.4s…</span><span class="au-tok">+4.1k</span></span>
+                                <span class="row-chevron au-call-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                               </summary>
-                              <div class="au-call-body">
-                                <pre class="au-call-input">{"playbook":"implement:large","label":"Badge Rail Prototyper"}</pre>
-                                <div class="au-call-foot">
-                                  <span class="src subagent">agent: ag-codex-impl (active · tool)</span>
-                                  <button type="button" class="au-open-call" data-open-call="call-live-codex">Open Audit</button>
-                                </div>
-                              </div>
+                              <pre class="au-call-input">{"playbook":"implement:large","label":"Badge Rail Prototyper"}</pre>
+                              <button type="button" class="au-open-call" data-open-call="call-live-codex">
+                                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/></svg>
+                                <span>감사 보기</span><span class="au-open-call-meta">· 입력 · 출력 · 원문</span>
+                              </button>
                             </details>
                           </li>
                           <li>
                             <details class="au-call-details" data-key="call-live-exec" data-agent-id="ag-werk-perm" data-agent-action="send">
-                              <summary class="conv-row au-row au-run" data-call="call-live-exec">
-                                <span class="d-turn-cat" data-cat="exec">exec</span>
-                                <span class="au-tool">ws/exec.shell</span>
-                                <span class="au-args au-pv">git status -sb &amp;&amp; node --check app.js</span>
-                                <span class="au-right"><span class="au-dur">3.1s&hellip;</span><span class="au-tok">680</span></span>
-                                <svg class="i row-chevron"><use href="#i-chev"/></svg>
+                              <summary class="conv-row au-row au-done" data-call="call-live-exec">
+                                <span class="row-icon au-mk"><span class="d-turn-cat" data-cat="exec" aria-hidden="true"></span></span>
+                                <span class="row-content trace-content"><span class="au-tool">exec.shell</span> <span class="au-args au-pv">git status -sb &amp;&amp; node --check app.js</span></span>
+                                <span class="row-time au-right"><span class="au-dur">3.1s…</span><span class="au-tok">+680</span></span>
+                                <span class="row-chevron au-call-chevron"><svg class="i"><use href="#i-chev"/></svg></span>
                               </summary>
-                              <div class="au-call-body">
-                                <pre class="au-call-input">{"cmd":"git status -sb &amp;&amp; node --check app.js"}</pre>
-                                <div class="au-call-foot">
-                                  <span class="src subagent">agent: ag-werk-perm (permission)</span>
-                                  <button type="button" class="au-open-call" data-open-call="call-live-exec">Open Audit</button>
-                                </div>
-                              </div>
+                              <pre class="au-call-input">{"cmd":"git status -sb &amp;&amp; node --check app.js"}</pre>
+                              <button type="button" class="au-open-call" data-open-call="call-live-exec">
+                                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/></svg>
+                                <span>감사 보기</span><span class="au-open-call-meta">· 입력 · 출력 · 원문</span>
+                              </button>
                             </details>
                           </li>
                         </ol>
@@ -873,209 +872,233 @@ whiteboard_only_test.go:184: expected failed turn to stay unclustered (exit stat
                     </div>
                   </details>
 
-                  <!-- Streaming assistant reply with blinking caret -->
-                  <article class="msg fromlead streaming">
+                  <!-- Streaming assistant reply -->
+                  <div class="msg fromlead streaming" data-live-seg="0">
                     <div class="mh conv-row">
-                      <span class="row-avatar">Cl</span>
-                      <b>Lead</b>
-                      <span class="chip wb-mode-chip" style="font-size:10px;padding:0 6px">Streaming</span>
-                      <time class="t row-time">21:19</time>
+                      <span class="row-icon"><span class="row-avatar"><svg class="i"><use href="#i-robot"/></svg></span></span>
+                      <span class="row-content"><b>리드</b></span>
+                      <span class="row-time"><time class="t">22:20</time></span>
+                      <span></span>
                     </div>
                     <div class="bub md">
-                      <p>Verifying that toggling <code>Collapsed</code> &harr; <code>Expanded</code> smoothly re-anchors badges from container stacks to per-row tool/mail anchors without shifting scroll position<span class="caret" aria-hidden="true"></span></p>
+                      <p>접힘 ↔ 펼침 전환 시 좌측 배지가 컨테이너 앵커에서 개별 도구/메일 행 앵커로 부드럽게 이동하며 스크롤 높이가 변하지 않는지 검증 중입니다<span class="caret"></span></p>
                     </div>
-                  </article>
-
-                  <!-- [1] Queued / held user message inside .clive -->
-                  <article class="msg user held" id="held-user-msg" data-entry="u-held">
-                    <div class="mh">
-                      <span class="heldtag">Queued</span>
-                      <time class="t">21:19</time>
-                    </div>
-                    <div class="bub">
-                      <div>완료되면 Light 테마에서도 노란색 HUD 하이라이트 대비 확인해 주세요.</div>
-                      <div class="held-acts">
-                        <button type="button" class="hsteer" id="btn-held-steer">Steer now</button>
-                        <button type="button" class="hcancel" id="btn-held-cancel">Cancel</button>
-                      </div>
-                    </div>
-                  </article>
-
-                  <!-- Live activity bar & inline permwait slot -->
-                  <div class="activity">
-                    <span class="spin" aria-hidden="true"></span>
-                    <span>Running tool &middot; <b>codex-rail</b> validating CSS cascade &amp; zero scrollHeight delta</span>
                   </div>
+
+                  <div class="activity">
+                    <span class="spin"></span>
+                    <span class="act-copy">도구 실행 중 · codex-rail · <time class="act-t">12s</time></span>
+                  </div>
+
+                  <details class="d-summary live" data-key="sum-live" open>
+                    <summary><svg class="i"><use href="#i-chev"/></svg><span class="d-label">추론 요약</span><span class="d-updating">업데이트 중</span></summary>
+                    <div class="d-body"><div class="d-attempt"><div class="d-part"><p><code>body[data-viewport="narrow"]</code>에서 좌측 배지가 안쪽 여백 안에 클리핑 없이 배치되는지 확인합니다.</p></div></div></div>
+                  </details>
+
                   <div class="permwait apslot" id="permwait-slot">
                     <svg class="i"><use href="#i-lock"/></svg>
-                    <span>Waiting for user approval &middot; <code>werk-guard</code></span>
-                    <span class="optb-safety-tag perm" style="margin-left:auto">ATTENTION · NEVER HIDDEN</span>
+                    <span><b>승인 대기</b> · <code>exec.shell</code> <span class="args">git push --dry-run origin develop</span></span>
+                    <time class="t">8s</time>
+                  </div>
+
+                  <!-- [1] Held / queued user message inside .clive -->
+                  <div class="msg user held" id="held-user-msg" data-entry="u-held">
+                    <div class="mh">
+                      <span class="src wb">화이트보드</span>
+                      <span class="heldtag">대기 중</span>
+                      <time class="t">22:20</time>
+                      <button class="btn mini hsteer" id="btn-held-steer"><svg class="i"><use href="#i-arrow"/></svg>즉시 전달</button>
+                      <button class="btn mini hcancel" id="btn-held-cancel"><svg class="i"><use href="#i-x"/></svg>취소</button>
+                    </div>
+                    <div class="bub">
+                      <div class="hpart">Light 테마에서도 노란색 HUD 동기화 하이라이트 대비 확인 부탁드립니다.</div>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <!-- [7] Permission Approval Card (#apbox) & Quota Continuation Banner (#qcbox) — ALWAYS VISIBLE -->
-              <div class="conv" style="margin-top:0">
-                <div class="apbox optb-exempt" id="apbox" data-agent-events='[{"agentId":"ag-werk-perm","action":"send","at":"21:19","detail":"Permission approval needed for werk-guard"}]'>
-                  <div class="apcard" id="apcard-main">
-                    <div class="aph">
-                      <svg class="i"><use href="#i-lock"/></svg>
-                      <code>ws/exec.shell</code>
-                      <span class="apsub">werk-guard</span>
-                      <span class="optb-safety-tag perm">NEVER FOLDED</span>
-                      <time class="t">21:19</time>
+              <!-- [7] Quota Continuation Banner (#qcbox) & Permission Approval Card (#apbox) — ALWAYS VISIBLE -->
+              <div class="qcbox optb-exempt" id="qcbox">
+                <div class="qccard qccard-scheduled" id="qccard-main">
+                  <div class="qcbody">
+                    <div class="qchd">
+                      <svg class="i"><use href="#i-clock"/></svg>
+                      <span class="qctitle">할당량 자동 재개 예약됨</span>
+                      <span class="qcatt">1/3</span>
+                      <span class="optb-safety-tag perm">ALWAYS VISIBLE</span>
                     </div>
-                    <div class="apb">
-                      <div class="apdesc" id="ap-desc">Subagent <b>werk-guard</b> requests permission to run a dry-run push verification command.</div>
-                      <pre class="apin">git push --dry-run origin develop</pre>
-                    </div>
-                    <div class="apact" id="ap-actions">
-                      <button type="button" class="btn allow" id="btn-ap-allow">Allow</button>
-                      <button type="button" class="btn deny" id="btn-ap-deny">Deny</button>
-                      <button type="button" class="btn" id="btn-ap-reset" hidden style="background:var(--wb-muted);color:var(--wb-fg)">Reset Demo</button>
-                    </div>
+                    <div class="qcdesc" id="qc-desc"><time>22:25</time>에 한도 초기화 시 자동으로 재개됩니다.</div>
                   </div>
-                </div>
-
-                <div class="qcbox optb-exempt" id="qcbox">
-                  <div class="qccard qccard-scheduled" id="qccard-main">
-                    <div class="qcbody">
-                      <div class="qchd">
-                        <svg class="i"><use href="#i-clock"/></svg>
-                        <span class="qctitle">Quota continuation armed</span>
-                        <span class="qcatt">Attempt 1/3</span>
-                        <span class="optb-safety-tag perm">ALWAYS VISIBLE</span>
-                      </div>
-                      <div class="qcdesc" id="qc-desc">Scheduled auto-resume at <time>21:24</time> if upstream bucket throttles.</div>
-                    </div>
-                    <div class="qcact">
-                      <button type="button" class="btn qcswitch" id="btn-qc-switch">Switch tier</button>
-                      <button type="button" class="btn qccancel" id="btn-qc-cancel">Cancel</button>
-                    </div>
+                  <div class="qcact">
+                    <button type="button" class="btn qcswitch" id="btn-qc-switch">티어 전환</button>
+                    <button type="button" class="btn qccancel" id="btn-qc-cancel">취소</button>
                   </div>
                 </div>
               </div>
-            </section>
+
+              <div class="apbox optb-exempt" id="apbox" data-agent-events='[{"agentId":"ag-werk-perm","action":"send","at":"22:20","detail":"Permission approval needed for werk-guard"}]'>
+                <div class="apcard" id="apcard-main">
+                  <div class="aph">
+                    <svg class="i"><use href="#i-lock"/></svg>
+                    <code>ws/exec.shell</code>
+                    <span class="apsub">werk-guard</span>
+                    <span class="optb-safety-tag perm">NEVER FOLDED</span>
+                    <time class="t">22:20</time>
+                  </div>
+                  <div class="apb">
+                    <div class="apdesc" id="ap-desc">서브에이전트 <b>werk-guard</b>가 드라이런 푸시 검증 명령 실행 승인을 요청했습니다.</div>
+                    <pre class="apin">git push --dry-run origin develop</pre>
+                  </div>
+                  <div class="apact" id="ap-actions">
+                    <button type="button" class="btn allow" id="btn-ap-allow">허용</button>
+                    <button type="button" class="btn go deny" id="btn-ap-deny">거부</button>
+                    <button type="button" class="btn" id="btn-ap-reset" hidden style="background:var(--wb-muted);color:var(--wb-fg)">데모 초기화</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Production Scroll-to-Bottom Floating Button (visible in live screenshot!) -->
+            <button type="button" id="convo-bottom-btn" class="d-convo-bottom" aria-label="맨 아래로 이동" title="맨 아래로 이동">
+              <svg class="d-convo-bottom-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10"/><path d="M4 9l4 4 4-4"/></svg>
+            </button>
 
             <!-- (2101)=a Non-Clipping Left-Edge Subagent Activity Rail (sibling in grid-area: convo) -->
-            <div class="convo-edge-rail" id="convo-edge-rail" aria-label="Subagent activity edge badges">
+            <div class="convo-edge-rail" id="convo-edge-rail" aria-label="서브에이전트 좌측 활동 배지">
               <div class="edge-rail-guide" aria-hidden="true"></div>
               <div class="edge-rail-clip" id="edge-rail-clip"></div>
             </div>
 
-            <!-- [12] Top-Right #agisland Agent Summary HUD & Expandable #agpop Panel -->
-            <aside class="agisland" id="agisland" data-mode="compact" aria-label="Active agents HUD">
-              <div class="agcompact" id="agcompact" role="button" tabindex="0" aria-expanded="false" title="Click to expand #agpop agent panel">
+            <!-- [12] Production Top-Right #agisland Agent Summary HUD & #agpop -->
+            <div id="agisland" class="agisland" data-mode="compact">
+              <div id="agcompact" class="agview agcompact" role="button" tabindex="0" aria-label="에이전트 패널 펼치기" title="클릭하여 #agpop 펼치기" aria-controls="agpop" aria-expanded="false">
                 <div class="hud-tree-scroll">
                   <div class="hud-canvas" id="hud-canvas">
                     <svg class="hud-lines" id="hud-lines" aria-hidden="true"></svg>
                     <div class="hud-roots" id="hud-roots"></div>
                   </div>
                 </div>
-                <button type="button" class="hud-folded" id="hud-folded-chip" title="Completed / ended subagents (click to expand #agpop)">
-                  <span id="hud-folded-count">+4</span>
-                </button>
               </div>
-
               <div class="hud-sync-banner" id="hud-sync-banner" hidden>
                 <span class="hud-sync-dot"></span>
                 <span id="hud-sync-text">Synced with #agisland</span>
               </div>
-
-              <div class="agpop" id="agpop" aria-label="Expanded agents panel">
-                <div class="agp-hd">
-                  <svg class="i"><use href="#i-agents"/></svg>
-                  <span>Agents &amp; Peers</span>
-                  <span class="chip ok" id="agp-run-cnt">4 active</span>
-                  <span class="chip" id="agp-end-cnt">4 ended</span>
-                  <button type="button" class="agp-close" id="agp-close-btn">Close</button>
+              <div class="agpop" id="agpop" role="dialog" aria-label="에이전트">
+                <div class="r-tree" style="display:contents">
+                  <div class="agp-hd">
+                    <span class="agp-title"><svg class="i"><use href="#i-agents"/></svg><span>에이전트</span></span>
+                    <span class="agp-chips">
+                      <span class="agp-chip agp-run" id="agp-run-cnt">실행 중 4</span>
+                      <span class="agp-chip agp-done" id="agp-end-cnt">완료 4</span>
+                      <span class="agp-chip agp-fail">실패 1</span>
+                    </span>
+                  </div>
+                  <div class="agp-body" id="agp-body"></div>
                 </div>
-                <div class="agp-body" id="agp-body"></div>
+                <div class="agctl">
+                  <button type="button" class="agpin" aria-pressed="false" title="고정"><svg class="li"><use href="#l-pin"/></svg></button>
+                  <button type="button" class="agclose" id="agp-close-btn" title="닫기" aria-label="닫기"><svg class="i"><use href="#i-x"/></svg></button>
+                </div>
               </div>
-            </aside>
+            </div>
+            <div id="hud-tooltip" class="hud-tooltip" role="tooltip" hidden></div>
 
-            <!-- Composer -->
-            <footer class="composer" id="composer">
-              <div class="cfield">
-                <input type="text" placeholder="Message Lead or answer whiteboard question 2104…" aria-label="Message input">
-                <button type="button" class="csend" id="btn-send-demo">Send</button>
+            <!-- Production Composer (#composer) -->
+            <div id="composer" class="composer" data-cexec="1">
+              <div class="cbadges">
+                <span class="sbwrap">
+                  <button type="button" class="sbadge" id="sbadge"><span class="spin"></span><svg class="i"><use href="#i-agents"/></svg><span class="slabel">4</span><span class="sword">실행 중</span></button>
+                  <button type="button" class="bgbadge has-exec" id="bgbadge"><svg class="i"><use href="#i-clock"/></svg><span class="blabel">백그라운드 작업 2개</span></button>
+                </span>
               </div>
-            </footer>
+              <div class="crow">
+                <div class="cfield">
+                  <textarea id="ctext" rows="1" placeholder="리드에게 메시지를 보내거나 (2104) 결정에 답변하세요…"></textarea>
+                </div>
+                <div class="cacts">
+                  <button type="button" class="cattach" title="파일 첨부"><svg class="i li"><use href="#l-paperclip"/></svg></button>
+                  <div class="csend-wrap">
+                    <button type="button" class="csend" id="btn-send-demo" title="전송"><svg class="i"><use href="#i-send"/></svg></button>
+                  </div>
+                </div>
+              </div>
+              <div class="cfoot">
+                <div class="fpills" id="composer-pills">
+                  <div class="fpill-wrap"><button type="button" class="fpill"><svg class="i li ico"><use href="#l-cpu"/></svg><span class="pv">claude-opus-4-6</span><svg class="i li chev"><use href="#l-chevron-down"/></svg></button></div>
+                  <div class="fpill-wrap"><button type="button" class="fpill"><svg class="i li ico"><use href="#l-gauge"/></svg><span class="pv">high</span><svg class="i li chev"><use href="#l-chevron-down"/></svg></button></div>
+                </div>
+                <button type="button" class="wbonly-btn" id="wbonly" aria-pressed="true" title="화이트보드 전용 모드 전환">
+                  <span class="wbonly-dot" aria-hidden="true"></span>
+                  <span>화이트보드 전용</span>
+                </button>
+              </div>
+            </div>
 
             <!-- Right Whiteboard Column (#bcol) -->
-            <aside class="bcol" id="bcol" aria-label="Whiteboard panel">
-              <div class="bcol-hd">
-                <svg class="i" style="color:var(--wb-primary)"><use href="#i-layers"/></svg>
-                <span>Whiteboard · 261204</span>
-                <span class="chip wb-mode-chip" style="margin-left:auto">4 topics</span>
+            <div id="bcol" class="bcol">
+              <div class="mock-bcol-hd">
+                <svg class="i" style="color:var(--wb-primary)"><use href="#i-board"/></svg>
+                <span>화이트보드 · 261204</span>
+                <span class="chip" style="margin-left:auto">토픽 4</span>
               </div>
-              <div class="bcol-body">
-                <div class="bcard">
-                  <div class="bcard-title">
+              <div class="mock-bcol-body">
+                <div class="mock-bcard">
+                  <div class="mock-bcard-title">
                     <span>2104 · Option B 검토안</span>
-                    <span class="chip wb-mode-chip">Active</span>
+                    <span class="chip">Active</span>
                   </div>
-                  <div class="bcard-meta">
-                    Whiteboard-Only 모드에서 접힌 턴/클러스터 요약 크롬을 좌측 콤팩트 배지 스트립으로 접고, 클릭 시 실제 <code>&lt;details class="toolsline d-turn"&gt;</code> 감사 드로어를 인라인으로 재사용합니다.
-                  </div>
-                </div>
-                <div class="bcard">
-                  <div class="bcard-title">
-                    <span>Settled Decisions</span>
-                    <span class="chip ok">4 settled</span>
-                  </div>
-                  <div class="bcard-meta">
-                    &bull; <b>2101=a</b>: Non-clipping left overlay rail, 0px vertical inflation<br>
-                    &bull; <b>2102=a</b>: 2&ndash;3 badges &rarr; overlap stack + <code>+N</code> + action glyph<br>
-                    &bull; <b>2103=a</b>: Hover &rarr; popover + yellow light blink on <code>#agisland</code> (active node or <code>.hud-folded</code> chip; click &rarr; open <code>#agpop</code> &amp; flash <code>agent-&lt;ID&gt;</code>)<br>
-                    &bull; <b>2105=a</b>: Narrow &lt;768px inward inset
+                  <div class="mock-bcard-meta">
+                    <b>현재 (Current)</b> 모드는 <code>prod-styles.css</code>(실제 26개 프로덕션 CSS 원문 합본)와 <code>dashboard.tmpl</code> 1:1 마크업으로 라이브 대화창과 픽셀 단위로 동일하게 렌더링됩니다.
                   </div>
                 </div>
-                <div class="bcard">
-                  <div class="bcard-title">
-                    <span>Try These Live Tests</span>
+                <div class="mock-bcard">
+                  <div class="mock-bcard-title"><span>확정된 결정 (2101–2105)</span></div>
+                  <div class="mock-bcard-meta">
+                    &bull; <b>2101=a</b>: 비클리핑 좌측 오버레이 레일, 세로 <code>scrollHeight</code> 증가 0px<br>
+                    &bull; <b>2102=a</b>: 2~3개 개별 배지 → 겹침 스택 + <code>+N</code> + 동작 아이콘<br>
+                    &bull; <b>2103=a</b>: 호버 → 팝오버 + <code>#agisland</code> 강한 노란색 점멸(활성 노드 / <code>.hud-folded</code> 완료 합산 칩; 클릭 → <code>#agpop</code> 오픈 &amp; <code>agent-&lt;ID&gt;</code> 플래시)<br>
+                    &bull; <b>2105=a</b>: Narrow &lt;768px 안쪽 경계 들여쓰기
                   </div>
-                  <div class="bcard-meta">
-                    1. Hover the <b>3-turn cluster badge stack</b> (<code>Cl Pi +2</code>) &rarr; watch top-right <code>#agisland</code> blink both active <code>Cl</code> &amp; completed <code>+4</code> chip in bright yellow.<br>
-                    2. Click the folded Option B strip &rarr; real inline <code>&lt;details&gt;</code> drawers expand.<br>
-                    3. Click a completed agent inside the popover (or the <code>sage-reviewer</code> / <code>codex-test-fail</code> badge) &rarr; <code>#agpop</code> opens and flashes <code>details[data-key="agent-&lt;ID&gt;"]</code>.<br>
-                    4. Toggle <b>Collapsed &harr; Expanded</b> &rarr; watch badges glide from container anchors to per-row anchors.<br>
-                    5. Open <b>Element Coverage (12/12)</b> to audit every production element.
+                </div>
+                <div class="mock-bcard">
+                  <div class="mock-bcard-title"><span>라이브 검증 가이드</span></div>
+                  <div class="mock-bcard-meta">
+                    1. 상단 <b>현재 (Current)</b>를 눌러 실제 대화창 스크린샷과 1:1 비교하세요.<br>
+                    2. <b>Option A / Option B</b>로 전환하고 좌측 <code>Cl Pi +2</code> 스택에 마우스를 올려 우측 상단 <code>#agisland</code>의 노란색 점멸을 확인하세요.<br>
+                    3. 완료된 에이전트(<code>sage-reviewer</code> 등) 배지를 클릭해 <code>#agpop</code>이 열리며 <code>agent-&lt;ID&gt;</code>가 플래시되는지 확인하세요.<br>
+                    4. <b>Element Coverage (12/12)</b>로 누락 없는 전체 프로덕션 요소를 점프 검증하세요.
                   </div>
                 </div>
               </div>
-            </aside>
+            </div>
           </main>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Floating Event-Ordered Badge Popover (#edge-popover) -->
+  <!-- Floating Event-Ordered Left-Edge Badge Summary Popover -->
   <div class="edge-popover" id="edge-popover" hidden role="dialog" aria-label="Subagent activity summary"></div>
 
-  <!-- Floating #agisland HUD Tooltip -->
-  <div class="hud-tooltip" id="hud-tooltip" hidden role="tooltip"></div>
-
-  <!-- Element Coverage Checklist Slide-Over Drawer -->
+  <!-- Element Coverage Checklist Drawer -->
   <aside class="cov-drawer" id="cov-drawer" hidden aria-label="Element Coverage Checklist">
     <div class="cov-hd">
       <span>Production Element Coverage Checklist</span>
       <span class="chip ok" id="cov-drawer-summary">12 / 12 verified</span>
-      <button type="button" class="cov-close" id="cov-close-btn">Close</button>
+      <button type="button" class="cov-close" id="cov-close-btn">닫기</button>
     </div>
     <div class="cov-sub">
-      Scraped directly from <code>dashboard.tmpl</code>, <code>dashboard-conv-turns.css</code>, and <code>dashboard-whiteboard-only.js</code>. Click any item to jump &amp; spotlight it inside <code>#convo</code> or <code>#agisland</code>.
+      <code>dashboard.tmpl</code> + <code>dashboard-reply.tmpl</code> + 26개 프로덕션 CSS 원문에서 직접 추출한 모든 대화 요소입니다. 항목 클릭 시 해당 요소로 스크롤하고 하이라이트합니다.
     </div>
     <div class="cov-list" id="cov-list"></div>
   </aside>
 
-  <!-- Audit Call Inspector Modal (triggered by button.au-open-call) -->
+  <!-- Audit Call Inspector Modal -->
   <div class="audit-modal-bg" id="audit-modal-bg" hidden>
     <div class="audit-modal" role="dialog" aria-modal="true" aria-labelledby="audit-modal-title">
       <div class="audit-modal-hd">
         <span id="audit-modal-title">Tool Call Audit</span>
-        <button type="button" class="agp-close" id="audit-modal-close">Close</button>
+        <button type="button" class="cov-close" id="audit-modal-close">닫기</button>
       </div>
       <div class="audit-modal-body" id="audit-modal-body"></div>
     </div>

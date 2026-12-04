@@ -1,4 +1,5 @@
 /* Interactive Mockup View Controller for Werkschaft (2104) Option B
+   Layered cleanly over verbatim production CSS (prod-styles.css) & dashboard.tmpl DOM.
    Consumes MockDashboardAPI (mock-api.js) without embedding fixture storage here. */
 
 (function () {
@@ -24,6 +25,9 @@
     root: document.documentElement,
     convo: document.getElementById("convo"),
     centries: document.getElementById("centries"),
+    convoBottomBtn: document.getElementById("convo-bottom-btn"),
+    wbonlyBtn: document.getElementById("wbonly"),
+    sbadge: document.getElementById("sbadge"),
     edgeRail: document.getElementById("convo-edge-rail"),
     edgeClip: document.getElementById("edge-rail-clip"),
     edgePopover: document.getElementById("edge-popover"),
@@ -32,8 +36,6 @@
     hudCanvas: document.getElementById("hud-canvas"),
     hudLines: document.getElementById("hud-lines"),
     hudRoots: document.getElementById("hud-roots"),
-    hudFoldedChip: document.getElementById("hud-folded-chip"),
-    hudFoldedCount: document.getElementById("hud-folded-count"),
     hudSyncBanner: document.getElementById("hud-sync-banner"),
     hudSyncText: document.getElementById("hud-sync-text"),
     hudTooltip: document.getElementById("hud-tooltip"),
@@ -59,6 +61,8 @@
     auditModalClose: document.getElementById("audit-modal-close")
   };
 
+  let hudFoldedChipEl = null;
+
   const ACTION_GLYPHS = {
     spawn: "+",
     send: "\u2197",
@@ -73,7 +77,6 @@
     fail: "fail"
   };
 
-  /* ===== Utilities ===== */
   function escapeHtml(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;")
@@ -120,7 +123,7 @@
     let html = '<span class="' + cls + '">';
     for (const a of shown) {
       const meta = api.getHarnessMeta(a.harness);
-      html += '<span class="edge-badge" data-harness="' + escapeHtml(a.harness) + '" data-state="' + escapeHtml(a.state) + '">' + escapeHtml(meta.abbr) + "</span>";
+      html += '<span class="edge-badge" data-h="' + escapeHtml(a.harness) + '" data-state="' + escapeHtml(a.state) + '">' + escapeHtml(meta.abbr) + "</span>";
     }
     html += "</span>";
     if (extra > 0) {
@@ -129,7 +132,7 @@
     return html;
   }
 
-  /* ===== 1. #agisland HUD & #agpop Renderer ===== */
+  /* ===== 1. Production #agisland HUD & #agpop Renderer ===== */
   function renderHud() {
     const tree = api.getHudTree();
     els.hudRoots.innerHTML = "";
@@ -138,9 +141,26 @@
       els.hudRoots.appendChild(buildHudTreeNode(root));
     }
 
-    els.hudFoldedCount.textContent = "+" + tree.counts.ended;
-    els.agpRunCnt.textContent = tree.counts.running + " active";
-    els.agpEndCnt.textContent = tree.counts.ended + " ended";
+    // Production .hud-folded chip lives inside .hud-roots (matching dashboard-hud.js)
+    const folded = document.createElement("button");
+    folded.type = "button";
+    folded.className = "hud-folded";
+    folded.id = "hud-folded-chip";
+    folded.textContent = "+" + tree.counts.ended;
+    folded.title = "완료/종료된 서브에이전트 " + tree.counts.ended + "개 (클릭하여 #agpop 펼치기)";
+    folded.addEventListener("mouseenter", () => {
+      showHudTooltip(folded, "완료/종료 에이전트 " + tree.counts.ended + "개 (sage-reviewer, pi-drawer-scan, agy-sym-scan, codex-test-fail). 클릭하여 #agpop 펼치기.");
+    });
+    folded.addEventListener("mouseleave", hideHudTooltip);
+    folded.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setAgislandMode("full");
+    });
+    els.hudRoots.appendChild(folded);
+    hudFoldedChipEl = folded;
+
+    els.agpRunCnt.textContent = "실행 중 " + tree.counts.running;
+    els.agpEndCnt.textContent = "완료 " + tree.counts.ended;
 
     renderAgpop(tree);
     requestAnimationFrame(drawHudLines);
@@ -163,8 +183,7 @@
     btn.setAttribute("aria-label", agent.name + " (" + meta.label + " · " + agent.state + ")");
     btn.innerHTML =
       '<span class="hud-ring" aria-hidden="true"></span>' +
-      '<span class="hud-emblem" data-harness="' + escapeHtml(agent.harness) + '">' + escapeHtml(meta.abbr) + "</span>" +
-      '<span class="hud-dot" aria-hidden="true"></span>';
+      '<span class="hud-emblem" data-h="' + escapeHtml(agent.harness) + '">' + escapeHtml(meta.abbr) + "</span>";
 
     btn.addEventListener("mouseenter", () => showHudTooltip(btn, agent.name + " · " + agent.role + " (" + agent.state + ")"));
     btn.addEventListener("mouseleave", hideHudTooltip);
@@ -229,60 +248,78 @@
     }
 
     let html = "";
+    // Verbatim r-tree lead + running + ended + peers DOM structure
     html +=
-      '<div class="agp-lead agp-sec">' +
-      '  <div class="agp-sec-title">Lead Session</div>' +
-      '  <div class="agp-card" style="padding:7px 9px;display:flex;align-items:center;gap:8px">' +
-      '    <span class="hud-emblem" data-harness="claude">Cl</span>' +
-      '    <div><div class="agp-r1">devenv · Lead <span class="agp-badge run">tool</span></div><div class="agp-r2">develop &middot; 261204-feat-convo-left-edge-subagent-activity-badges</div></div>' +
-      "  </div>" +
+      '<div class="agent root agp-lead tool">' +
+      '  <details data-key="agent-lead">' +
+      '    <summary class="agp-leadsum">' +
+      '      <span class="amk"><span class="pulse"></span></span>' +
+      '      <span class="aname">리드</span>' +
+      '      <span class="phase tool">도구</span>' +
+      '      <span class="agp-ltool"><span class="agp-tn">agent.spawn_playbook</span><span class="agp-det">codex-rail</span></span>' +
+      '      <span class="agp-lmeta"><span>배치 6개</span><span class="agp-ico agp-chev"><svg class="i"><use href="#i-chev"/></svg></span></span>' +
+      "    </summary>" +
+      "  </details>" +
       "</div>";
 
-    html += '<div class="tgroup run agp-sec"><div class="agp-sec-title">Active Subagents (' + activeFlat.length + ')</div><div class="agp-list">';
-    for (const a of activeFlat) {
-      html += buildAgpCardHtml(a, true);
-    }
-    html += "</div></div>";
+    html +=
+      '<section class="tgroup run agp-sec">' +
+      '  <div class="agp-sechd"><span>실행 중</span><span class="agp-cnt">' + activeFlat.length + "</span></div>";
+    for (const a of activeFlat) html += buildAgpCardHtml(a, true);
+    html += "</section>";
 
-    html += '<div class="tgroup ended agp-sec"><div class="agp-sec-title">Completed &amp; Ended (' + tree.foldedEnded.length + ')</div><div class="agp-list">';
-    for (const a of tree.foldedEnded) {
-      html += buildAgpCardHtml(a, false);
-    }
-    html += "</div></div>";
+    html +=
+      '<section class="tgroup ended agp-sec">' +
+      '  <div class="agp-sechd"><span>종료됨</span><span class="agp-cnt">' + tree.foldedEnded.length + "</span></div>";
+    for (const a of tree.foldedEnded) html += buildAgpCardHtml(a, false);
+    html += "</section>";
 
-    html += '<div class="pgroup agp-sec"><div class="agp-sec-title">Peer Leads (' + tree.peerLeads.length + ')</div><div class="agp-list">';
+    html +=
+      '<section class="pgroup agp-sec">' +
+      '  <div class="agp-sechd"><svg class="i"><use href="#i-mail"/></svg><span>피어 리드</span><span class="agp-cnt">' + tree.peerLeads.length + "</span></div>";
     for (const p of tree.peerLeads) {
-      const meta = api.getHarnessMeta(p.harness);
       html +=
-        '<div class="agp-card" style="padding:6px 9px;display:flex;align-items:center;gap:8px">' +
-        '  <span class="hud-emblem" data-harness="' + escapeHtml(p.harness) + '">' + escapeHtml(meta.abbr) + "</span>" +
-        '  <div><div class="agp-r1">' + escapeHtml(p.address) + ' <span class="agp-badge">peer</span></div><div class="agp-r2">' + escapeHtml(p.note) + "</div></div>" +
+        '<div class="peer live nophase labeled">' +
+        '  <span class="amk"><span class="pdot"></span></span>' +
+        '  <span class="pname">' + escapeHtml(p.address) + "</span>" +
+        '  <span class="phost"><span class="host sm">' + escapeHtml(p.harness) + "</span></span>" +
+        '  <span class="am"><span>' + escapeHtml(p.note) + "</span></span>" +
         "</div>";
     }
-    html += "</div></div>";
+    html += "</section>";
 
     els.agpBody.innerHTML = html;
   }
 
   function buildAgpCardHtml(agent, isRunning) {
-    const meta = api.getHarnessMeta(agent.harness);
-    const badgeCls = agent.state === "failed" ? "fail" : (agent.state === "permission" ? "perm" : (isRunning ? "run" : "ok"));
+    const statusCls = isRunning ? "running" : (agent.state === "failed" ? "failed" : "done");
+    const phasePill = isRunning
+      ? '<span class="phase ' + escapeHtml(agent.state) + '">' + escapeHtml(agent.state) + "</span>"
+      : '<span class="agp-epill' + (agent.state === "failed" ? " agp-bad" : "") + '">' + (agent.state === "failed" ? "실패" : "완료") + "</span>";
+    const endMark = isRunning ? "" : '<span class="agp-emk">' + (agent.state === "failed" ? "✗" : "✓") + "</span>";
     return (
-      '<details class="agp-card agp-d1' + (isRunning ? " running" : "") + '" data-key="agent-' + escapeHtml(agent.id) + '">' +
-      "  <summary>" +
-      '    <span class="hud-emblem" data-harness="' + escapeHtml(agent.harness) + '">' + escapeHtml(meta.abbr) + "</span>" +
-      '    <div style="min-width:0;flex:1 1 auto">' +
-      '      <div class="agp-r1">' + escapeHtml(agent.name) + ' <span class="agp-badge ' + badgeCls + '">' + escapeHtml(agent.state) + "</span></div>" +
-      '      <div class="agp-r2">' + escapeHtml(agent.role) + " &middot; " + escapeHtml(agent.replyId) + "</div>" +
-      "    </div>" +
-      '    <svg class="i row-chevron"><use href="#i-chev"/></svg>' +
-      "  </summary>" +
-      '  <div class="agp-detail">' +
-      "    <div><b>Summary:</b> " + escapeHtml(agent.summary) + "</div>" +
-      "    <div><b>Last activity:</b> <code>" + escapeHtml(agent.lastTool) + "</code></div>" +
-      "    <div><b>Started:</b> " + escapeHtml(agent.startedAt) + (agent.endedAt ? " &rarr; " + escapeHtml(agent.endedAt) + " (" + escapeHtml(agent.duration) + ")" : " (live)") + "</div>" +
-      "  </div>" +
-      "</details>"
+      '<div class="agent agp-card agp-d1 ' + statusCls + (agent.state === "permission" ? " agp-perm" : "") + '">' +
+      '  <details data-key="agent-' + escapeHtml(agent.id) + '">' +
+      '    <summary class="agp-sum">' +
+      '      <span class="agp-r1">' +
+               endMark +
+      '        <span class="hb' + (isRunning ? "" : " sm") + '" data-h="' + escapeHtml(agent.harness) + '"></span>' +
+      '        <span class="aname agp-label">' + escapeHtml(agent.name) + "</span>" +
+      '        <span class="agp-r1r">' + phasePill + '<span class="agp-el">' + escapeHtml(agent.duration || agent.startedAt) + "</span></span>" +
+      "      </span>" +
+      '      <span class="agp-r2">' +
+      '        <span class="agp-slug" data-reply-id="' + escapeHtml(agent.replyId) + '">' + escapeHtml(agent.replyId) + "</span>" +
+      '        <span class="amodel agp-model">' + escapeHtml(agent.role) + "</span>" +
+      "      </span>" +
+      "    </summary>" +
+      '    <ol class="brows">' +
+      '      <li class="brow ' + (agent.state === "failed" ? "fail" : "done") + '">' +
+      '        <span class="mk">' + (agent.state === "failed" ? "✗" : "✓") + "</span>" +
+      '        <span class="bp"><span class="tool">' + escapeHtml(agent.lastTool) + '</span><span class="ba">' + escapeHtml(agent.summary) + "</span></span>" +
+      "      </li>" +
+      "    </ol>" +
+      "  </details>" +
+      "</div>"
     );
   }
 
@@ -311,16 +348,15 @@
 
   function openHudAgent(agentId) {
     setAgislandMode("full");
-    const card = els.agpop.querySelector('details[data-key="agent-' + CSS.escape(agentId) + '"]');
-    if (!card) return;
-    card.open = true;
+    const details = els.agpop.querySelector('details[data-key="agent-' + CSS.escape(agentId) + '"]');
+    if (!details) return;
+    details.open = true;
+    const card = details.closest(".agp-card") || details;
     card.scrollIntoView({ behavior: uiState.reducedMotion ? "auto" : "smooth", block: "nearest" });
     card.classList.remove("agp-sync-flash");
-    void card.offsetWidth; // restart animation cleanly
+    void card.offsetWidth;
     card.classList.add("agp-sync-flash");
-    setTimeout(() => {
-      card.classList.remove("agp-sync-flash");
-    }, 2200);
+    setTimeout(() => card.classList.remove("agp-sync-flash"), 2200);
   }
 
   /* ===== 2. #agisland Yellow Overlay Light Sync ===== */
@@ -343,14 +379,14 @@
         if (node) node.classList.add("hud-sync-pulse");
         matchedActiveNames.push(agent.name);
       } else {
-        els.hudFoldedChip.classList.add("hud-sync-pulse");
+        if (hudFoldedChipEl) hudFoldedChipEl.classList.add("hud-sync-pulse");
         matchedFoldedNames.push(agent.name);
       }
     }
 
     const parts = [];
-    if (matchedActiveNames.length) parts.push("Active: " + matchedActiveNames.join(", "));
-    if (matchedFoldedNames.length) parts.push("In +4 folded: " + matchedFoldedNames.join(", "));
+    if (matchedActiveNames.length) parts.push("활성: " + matchedActiveNames.join(", "));
+    if (matchedFoldedNames.length) parts.push("+4 완료 칩: " + matchedFoldedNames.join(", "));
     if (parts.length) {
       els.hudSyncText.textContent = parts.join(" · ");
       els.hudSyncBanner.hidden = false;
@@ -364,8 +400,8 @@
     // A) Mid-turn reply folding (a-mid -> clone inside t-1-turn drawer)
     const midReply = els.centries.querySelector('[data-entry="a-mid"]');
     const cloneSlot = els.centries.querySelector('[data-wb-clone-slot="t-1-turn"]');
-    const foldedBadge = els.centries.querySelector('[data-conv-turn-folded-badge]');
-    const foldedCount = els.centries.querySelector('[data-conv-turn-folded-count]');
+    const foldedBadge = els.centries.querySelector('#centries [data-entry="t-1-turn"] [data-conv-turn-folded]');
+    const foldedCount = els.centries.querySelector('#centries [data-entry="t-1-turn"] [data-conv-turn-folded-count]');
     if (midReply && cloneSlot) {
       cloneSlot.innerHTML = "";
       if (isWb) {
@@ -375,21 +411,14 @@
           const clone = inner.cloneNode(true);
           clone.setAttribute("data-wb-clone", "1");
           clone.setAttribute("data-wb-clone-entry", "a-mid");
-          const mh = clone.querySelector(".mh");
-          if (mh) {
-            const tag = document.createElement("span");
-            tag.className = "wb-clone-badge";
-            tag.textContent = "Folded clone";
-            mh.insertBefore(tag, mh.querySelector(".row-time"));
-          }
           cloneSlot.appendChild(clone);
         }
         if (foldedBadge) foldedBadge.hidden = false;
-        if (foldedCount) foldedCount.textContent = "1";
+        if (foldedCount) foldedCount.textContent = " 1";
       } else {
         midReply.removeAttribute("data-wb-folded");
         if (foldedBadge) foldedBadge.hidden = true;
-        if (foldedCount) foldedCount.textContent = "0";
+        if (foldedCount) foldedCount.textContent = "";
       }
     }
 
@@ -400,8 +429,8 @@
     const wb2b = els.centries.querySelector('[data-entry="wb-2b"]');
     if (wb2a && wb2b) {
       if (isWb) {
-        wb2a.setAttribute("data-wb-folded", "1");
-        wb2b.setAttribute("data-wb-folded", "1");
+        wb2a.setAttribute("data-wb-merged", "1");
+        wb2b.setAttribute("data-wb-merged", "1");
         const mergedEvents = parseEvents(wb2a).concat(parseEvents(wb2b));
         const merged = document.createElement("article");
         merged.className = "wbeffects wbupdate";
@@ -409,29 +438,24 @@
         merged.setAttribute("data-entry", "wb-merged-pair-1");
         merged.setAttribute("data-agent-events", JSON.stringify(mergedEvents));
         merged.innerHTML =
-          '<div class="wbupdate-head">' +
-          '  <svg class="i" style="color:var(--wb-primary)"><use href="#i-layers"/></svg>' +
-          "  <b>Whiteboard update</b>" +
-          '  <span class="wbupdate-merged-tag">Merged 2 topics</span>' +
-          '  <time class="t" style="margin-left:auto">21:14..21:16</time>' +
-          "</div>" +
+          '<div class="wbupdate-head"><b>화이트보드 업데이트 확정됨 (병합 2개 토픽)</b><time class="t">22:17..22:18</time></div>' +
           '<section class="wbupdate-topic" data-wb-topic="2103-hud-sync,2104-option-b">' +
-          '  <div class="wbupdate-bar"><span>Topics: 2103-hud-sync &amp; 2104-option-b</span><span class="chip wb-mode-chip">Coalesced</span></div>' +
+          '  <div class="wbupdate-bar"><b>좌측 배지 HUD 동기화 &amp; Option B 요약 크롬 배지화</b><span class="wbupdate-key">2103-hud-sync · 2104-option-b</span><a href="#2104-option-b">토픽 ↗</a></div>' +
           '  <div class="wbupdate-rows">' +
           '    <div class="wbupdate-log-well">' +
-          '      <div class="wbupdate-log"><span class="wbupdate-l">L</span><span>Hovering left-edge badge triggers strong yellow light blink on active <code>.hud-node</code> or <code>.hud-folded</code> chip.</span></div>' +
-          '      <div class="wbupdate-log"><span class="wbupdate-l">L</span><span>Option B folds collapsed turn/cluster summary chrome into compact badge strips while preserving inline <code>&lt;details&gt;</code> audit drawers.</span></div>' +
+          '      <div class="wbupdate-row wbupdate-log"><span class="wbupdate-l" aria-hidden="true">L</span><span class="wbupdate-text">좌측 배지 호버/포커스 시 매칭되는 활성 <code>.hud-node</code> 또는 완료 합산 <code>.hud-folded</code> 칩에 강한 노란색 점멸 표시.</span></div>' +
+          '      <div class="wbupdate-row wbupdate-log"><span class="wbupdate-l" aria-hidden="true">L</span><span class="wbupdate-text">Option B는 접힌 턴/클러스터 요약 크롬을 콤팩트 배지로 접되 클릭 시 기존 <code>&lt;details&gt;</code> 감사 드로어를 인라인으로 재사용.</span></div>' +
           "    </div>" +
           '    <div class="wbupdate-items wbupdate-hydrated">' +
-          '      <span class="wbupdate-qitem"><a href="#q-2103" class="wbupdate-cap wbupdate-cls-technical wbupdate-settled">&#10003; 2103=a &middot; Yellow HUD sync</a></span>' +
-          '      <span class="wbupdate-qitem"><a href="#q-2104" class="wbupdate-cap wbupdate-cls-policy">? 2104 &middot; Settle Option B chrome folding</a></span>' +
+          '      <span class="wbupdate-qitem" data-wb-state="settled"><a class="wbupdate-item-id wbupdate-cap wbupdate-cls-technical" href="#item-2103"><span class="wbupdate-cap-id">(2103)</span><span class="wbupdate-cap-cls">기술</span><span class="wbupdate-cap-ttl">좌측 배지 호버 ↔ #agisland HUD 노란색 하이라이트 동기화</span><span class="wbupdate-cap-mark"><svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.1L13 4.6"/></svg></span><span class="wbupdate-cap-arr" aria-hidden="true">↗</span></a></span>' +
+          '      <span class="wbupdate-qitem" data-wb-state="open"><a class="wbupdate-item-id wbupdate-cap wbupdate-cls-policy" href="#item-2104"><span class="wbupdate-cap-id">(2104)</span><span class="wbupdate-cap-cls">정책</span><span class="wbupdate-cap-ttl">화이트보드 전용 모드 Option B 요약 크롬 배지화 채택 여부</span><span class="wbupdate-cap-arr" aria-hidden="true">↗</span></a></span>' +
           "    </div>" +
           "  </div>" +
           "</section>";
         wb2a.parentNode.insertBefore(merged, wb2a);
       } else {
-        wb2a.removeAttribute("data-wb-folded");
-        wb2b.removeAttribute("data-wb-folded");
+        wb2a.removeAttribute("data-wb-merged");
+        wb2b.removeAttribute("data-wb-merged");
       }
     }
 
@@ -458,7 +482,6 @@
       }
 
       const uniqueAgents = uniqueAgentsFromEvents(clusterEvents);
-      const act = dominantAction(clusterEvents);
 
       const clusterBtn = document.createElement("button");
       clusterBtn.type = "button";
@@ -468,23 +491,20 @@
       clusterBtn.setAttribute("data-agent-events", JSON.stringify(clusterEvents));
       clusterBtn.innerHTML =
         '<span class="wbc-ico"><svg class="i"><use href="#i-layers"/></svg></span>' +
-        '<span class="optb-inline-strip">' +
-          '<span class="optb-pill-hint">Audit &lt;details&gt;</span>' +
-        "</span>" +
+        '<span class="optb-inline-strip"><span class="optb-pill-hint">Audit &lt;details&gt;</span></span>' +
         '<span class="wbc-main">' +
-        '  <span class="wbc-count">' + clusterMembers.length + " turns</span>" +
-        '  <span class="wbc-calls">' + totalCalls + " calls</span>" +
-        '  <span class="wbc-mails">' + totalMails + " mails</span>" +
-        '  <span class="wbc-tok">' + (totalTok / 1000).toFixed(1) + "k tok</span>" +
+        '  <span class="wbc-count">턴 ' + clusterMembers.length + "개</span>" +
+        '  <span class="wbc-calls">도구 호출 ' + totalCalls + "회</span>" +
+        '  <span class="wbc-mails">메일 ' + totalMails + "건</span>" +
+        '  <span class="wbc-tok">+' + (totalTok / 1000).toFixed(1) + "k tok</span>" +
         "</span>" +
-        '<span class="wbc-time">21:06..21:11</span>' +
-        '<svg class="i wbc-chev"><use href="#i-chev"/></svg>';
+        '<span class="wbc-time">22:13..22:15</span>' +
+        '<span class="wbc-chev"><svg class="i"><use href="#i-chev"/></svg></span>';
 
       clusterBtn.addEventListener("click", () => {
         uiState.clusterExpanded = !uiState.clusterExpanded;
         syncWhiteboardOnly();
         if (uiState.clusterExpanded && uiState.variant === "option-b") {
-          // Immediately open first turn's real <details> audit drawer inline!
           const firstTurn = els.centries.querySelector('details[data-entry="t-1-turn"]');
           if (firstTurn) firstTurn.open = true;
         }
@@ -509,14 +529,16 @@
           m.setAttribute("data-wb-clustered", "1");
         }
       }
-      // Tag action attr for popover parity
-      clusterBtn.setAttribute("data-dominant-act", act);
     }
 
-    // D) Populate inline Option B drawer cue inside standalone turns (no duplicate emblems)
+    // D) Inline Option B drawer cue inside standalone collapsed turns (zero emblem duplication)
     els.centries.querySelectorAll("[data-optb-strip]").forEach((strip) => {
       strip.innerHTML = '<span class="optb-pill-hint">Drawer</span>';
     });
+
+    if (els.wbonlyBtn) {
+      els.wbonlyBtn.setAttribute("aria-pressed", isWb ? "true" : "false");
+    }
   }
 
   /* ===== 4. Disclosure Sync (Collapsed <-> Expanded) ===== */
@@ -527,27 +549,21 @@
       syncWhiteboardOnly();
     }
 
-    // Toggle completed turns (keep live turn always open, keep failed turn open when expanded or user toggles)
     els.convo.querySelectorAll('details.toolsline.d-turn[data-conv-turn="1"]').forEach((d) => {
       if (d.classList.contains("d-turn-live")) {
         d.open = true;
         return;
       }
-      if (d.classList.contains("d-turn-has-fail")) {
-        d.open = expand;
-        return;
-      }
       d.open = expand;
     });
 
-    // Also expand/collapse inner reasoning summaries & mail details subtly
     els.convo.querySelectorAll("details.d-summary.saved").forEach((d) => {
       d.open = expand;
     });
   }
 
   /* ===== 5. Left-Edge Subagent Activity Rail (Zero ScrollHeight Inflation) ===== */
-  const anchorDomPool = new Map(); // anchorKey -> HTMLElement
+  const anchorDomPool = new Map();
 
   function collectAnchors() {
     const anchors = [];
@@ -559,7 +575,7 @@
       if (!targetEl || !events.length) return;
       const rect = targetEl.getBoundingClientRect();
       if (rect.height === 0 && rect.width === 0) return;
-      const y = Math.round(rect.top - convoRect.top + Math.min(4, Math.max(0, (rect.height - 24) / 2)));
+      const y = Math.round(rect.top - convoRect.top + Math.min(4, Math.max(0, (rect.height - 22) / 2)));
       anchors.push({
         key,
         targetEl,
@@ -577,7 +593,7 @@
     const clusterBtn = els.centries.querySelector(".wb-turn-cluster");
     if (clusterBtn && clusterBtn.getAttribute("aria-expanded") === "false") {
       addAnchor("cluster-1", clusterBtn, parseEvents(clusterBtn), {
-        scopeLabel: "3-turn cluster",
+        scopeLabel: "턴 3개 클러스터",
         onClickTarget: () => {
           uiState.clusterExpanded = true;
           syncWhiteboardOnly();
@@ -588,7 +604,7 @@
       });
     }
 
-    // 2) Visible turns (both completed, failed, and live)
+    // 2) Visible turns (completed, failed, live)
     const turns = els.convo.querySelectorAll('details.toolsline.d-turn[data-conv-turn="1"]');
     for (const turn of turns) {
       if (turn.closest('[data-wb-clustered="1"]')) continue;
@@ -598,10 +614,9 @@
       const isLive = turn.classList.contains("d-turn-live");
 
       if (!turn.open) {
-        // Collapsed state -> single container-level anchor on summary row
         const sum = turn.querySelector(":scope > summary");
         addAnchor("turn-" + turnEntry, sum || turn, turnEvents, {
-          scopeLabel: isLive ? "Live turn" : (turn.classList.contains("d-turn-has-fail") ? "Failed turn" : "Collapsed turn"),
+          scopeLabel: isLive ? "라이브 턴" : (turn.classList.contains("d-turn-has-fail") ? "실패 턴" : "접힌 턴"),
           hasLive: isLive,
           onClickTarget: () => {
             turn.open = true;
@@ -609,7 +624,6 @@
           }
         });
       } else {
-        // Expanded state -> per-row anchoring on individual tool calls & folded mail items!
         const rows = turn.querySelectorAll(".au-call-details[data-agent-id], .d-turn-mail-gap .mailline[data-agent-id]");
         if (rows.length) {
           rows.forEach((row, idx) => {
@@ -626,24 +640,25 @@
             addAnchor("row-" + turnEntry + "-" + idx + "-" + agentId, summaryEl, [matchedEv], {
               isRowLevel: true,
               hasLive: isLive,
-              scopeLabel: callId ? "Tool call (" + callId + ")" : "Folded mail",
+              scopeLabel: callId ? "도구 호출 (" + callId + ")" : "접힌 메일",
               onClickTarget: () => openHudAgent(agentId)
             });
           });
         } else {
           const sum = turn.querySelector(":scope > summary");
-          addAnchor("turn-" + turnEntry, sum || turn, turnEvents, { scopeLabel: "Turn", hasLive: isLive });
+          addAnchor("turn-" + turnEntry, sum || turn, turnEvents, { scopeLabel: "턴", hasLive: isLive });
         }
       }
     }
 
-    // 3) Independent mail blocks (subagent done/fail wake receipts)
-    els.centries.querySelectorAll("article.mail-block[data-agent-events]").forEach((mb) => {
+    // 3) Subagent wake receipts (production top-level details.mailline[data-agent-events] or article.mail-block)
+    els.centries.querySelectorAll("details.mailline[data-agent-events], article.mail-block[data-agent-events]").forEach((mb) => {
+      if (mb.closest(".d-turn-drawer")) return;
       const entry = mb.getAttribute("data-entry") || "mail";
       const events = parseEvents(mb);
-      const sum = mb.querySelector("summary") || mb;
+      const sum = mb.querySelector(":scope > summary") || mb;
       addAnchor("mail-" + entry, sum, events, {
-        scopeLabel: "Subagent wake receipt",
+        scopeLabel: "서브에이전트 보고",
         onClickTarget: () => {
           if (events[0]) openHudAgent(events[0].agentId);
         }
@@ -652,11 +667,11 @@
 
     // 4) Visible Whiteboard update cards (single & merged [data-wb-merged-card="1"])
     els.centries.querySelectorAll("article.wbeffects.wbupdate[data-agent-events]").forEach((wb) => {
-      if (wb.getAttribute("data-wb-folded") === "1") return;
+      if (wb.getAttribute("data-wb-merged") === "1" || wb.getAttribute("data-wb-folded") === "1") return;
       const entry = wb.getAttribute("data-entry") || "wb";
       const isMerged = wb.getAttribute("data-wb-merged-card") === "1";
       addAnchor("wb-" + entry, wb, parseEvents(wb), {
-        scopeLabel: isMerged ? "Merged whiteboard card" : "Whiteboard card",
+        scopeLabel: isMerged ? "병합 화이트보드 카드" : "화이트보드 카드",
         onClickTarget: () => {
           const evs = parseEvents(wb);
           if (evs[0]) openHudAgent(evs[0].agentId);
@@ -669,7 +684,7 @@
     if (apbox && !apbox.hidden) {
       const evs = parseEvents(apbox);
       addAnchor("apbox-main", apbox, evs, {
-        scopeLabel: "Approval prompt",
+        scopeLabel: "승인 요청",
         hasLive: true,
         onClickTarget: () => {
           if (evs[0]) openHudAgent(evs[0].agentId);
@@ -710,7 +725,6 @@
       node.classList.toggle("is-row-level", a.isRowLevel);
       node.style.transform = "translateY(" + a.y + "px)";
 
-      // Rebuild inner button only when event signature changes
       const sig = a.key + "|" + uniqueAgents.map((x) => x.id + ":" + x.state).join(",") + "|" + act + "|" + a.events.length;
       if (node.getAttribute("data-sig") !== sig) {
         node.setAttribute("data-sig", sig);
@@ -730,9 +744,7 @@
           applyHudSync(agentIds);
           showEdgePopover(btn, a, uniqueAgents);
         };
-        const leaveHandler = () => {
-          schedulePopoverHide();
-        };
+        const leaveHandler = () => schedulePopoverHide();
 
         btn.addEventListener("mouseenter", enterHandler);
         btn.addEventListener("focus", enterHandler);
@@ -746,7 +758,6 @@
           e.stopPropagation();
           hideEdgePopover();
           if (a.onClickTarget) a.onClickTarget();
-          // If targeting a single completed agent (or non-Option-B click), also open #agpop & flash
           const hasCompleted = uniqueAgents.some((ag) => !ag.active);
           if (uniqueAgents.length === 1) {
             openHudAgent(uniqueAgents[0].id);
@@ -761,7 +772,6 @@
       }
     }
 
-    // Prune stale anchors cleanly
     for (const [key, dom] of anchorDomPool.entries()) {
       if (!activeKeys.has(key)) {
         dom.remove();
@@ -775,7 +785,7 @@
     const hasFolded = uniqueAgents.some((a) => !a.active);
     let html =
       '<div class="ep-hd">' +
-      "  <span>Subagent Activity (" + anchorInfo.events.length + ")</span>" +
+      "  <span>서브에이전트 활동 (" + anchorInfo.events.length + ")</span>" +
       '  <span class="ep-scope">' + escapeHtml(anchorInfo.scopeLabel) + "</span>" +
       "</div>" +
       '<div class="ep-list">';
@@ -784,10 +794,10 @@
       const agent = api.getAgent(ev.agentId);
       if (!agent) continue;
       const meta = api.getHarnessMeta(agent.harness);
-      const stateTag = agent.active ? agent.state : "ended (+4 folded)";
+      const stateTag = agent.active ? agent.state : "완료 (+4 접힘)";
       html +=
         '<button type="button" class="ep-item" data-ep-agent="' + escapeHtml(agent.id) + '">' +
-        '  <span class="edge-badge" data-harness="' + escapeHtml(agent.harness) + '" data-state="' + escapeHtml(agent.state) + '" style="margin-top:2px">' + escapeHtml(meta.abbr) + "</span>" +
+        '  <span class="edge-badge" data-h="' + escapeHtml(agent.harness) + '" data-state="' + escapeHtml(agent.state) + '" style="margin-top:2px">' + escapeHtml(meta.abbr) + "</span>" +
         '  <span class="ep-item-main">' +
         '    <span class="ep-item-r1">' +
         "      <span>" + escapeHtml(agent.name) + "</span>" +
@@ -801,7 +811,7 @@
     html += "</div>";
     html +=
       '<div class="ep-foot">' +
-      "  <span><b>#agisland synced</b> &middot; " + (hasFolded ? "click agent &rarr; open #agpop &amp; flash" : "yellow pulse on active node") + "</span>" +
+      "  <span><b>#agisland 동기화</b> &middot; " + (hasFolded ? "클릭 시 #agpop 오픈 &amp; 플래시" : "활성 노드에 노란색 점멸") + "</span>" +
       "</div>";
 
     pop.innerHTML = html;
@@ -831,9 +841,7 @@
 
   function schedulePopoverHide() {
     clearTimeout(uiState.popoverHideTimer);
-    uiState.popoverHideTimer = setTimeout(() => {
-      hideEdgePopover();
-    }, 180);
+    uiState.popoverHideTimer = setTimeout(() => hideEdgePopover(), 180);
   }
 
   function hideEdgePopover() {
@@ -847,7 +855,6 @@
 
   /* ===== 6. ScrollHeight Delta Verification Metric ===== */
   function updateScrollHeightMetric() {
-    // Measure current variant scrollHeight vs "current" baseline without visual flicker
     const prevVariant = els.body.getAttribute("data-variant");
     const activeH = els.convo.scrollHeight;
 
@@ -955,7 +962,7 @@
     document.querySelectorAll("[data-view-btn]").forEach((b) => {
       b.setAttribute("aria-pressed", b.getAttribute("data-view-btn") === mode ? "true" : "false");
     });
-    els.cheadModeChip.textContent = mode === "whiteboard-only" ? "Whiteboard-Only" : "Normal Convo";
+    els.cheadModeChip.textContent = mode === "whiteboard-only" ? "화이트보드 전용" : "일반 대화";
     syncWhiteboardOnly();
     syncEdgeRailAndMetrics();
   }
@@ -966,7 +973,7 @@
     document.querySelectorAll("[data-variant-btn]").forEach((b) => {
       b.setAttribute("aria-pressed", b.getAttribute("data-variant-btn") === variant ? "true" : "false");
     });
-    const labels = { current: "Current", "option-a": "Option A", "option-b": "Option B" };
+    const labels = { current: "현재 (Current)", "option-a": "Option A", "option-b": "Option B" };
     els.cheadVariantChip.textContent = labels[variant] || variant;
     syncEdgeRailAndMetrics();
   }
@@ -995,11 +1002,7 @@
 
   function setTheme(theme) {
     uiState.theme = theme;
-    if (theme === "light") {
-      els.root.setAttribute("data-theme", "light");
-    } else {
-      els.root.removeAttribute("data-theme");
-    }
+    els.root.setAttribute("data-theme", theme === "light" ? "light" : "dark");
     document.querySelectorAll("[data-theme-btn]").forEach((b) => {
       b.setAttribute("aria-pressed", b.getAttribute("data-theme-btn") === theme ? "true" : "false");
     });
@@ -1022,6 +1025,23 @@
       b.addEventListener("click", () => setTheme(b.getAttribute("data-theme-btn")));
     });
 
+    if (els.wbonlyBtn) {
+      els.wbonlyBtn.addEventListener("click", () => {
+        setViewMode(uiState.viewMode === "whiteboard-only" ? "normal" : "whiteboard-only");
+      });
+    }
+    if (els.sbadge) {
+      els.sbadge.addEventListener("click", () => {
+        const isFull = els.agisland.getAttribute("data-mode") === "full";
+        setAgislandMode(isFull ? "compact" : "full");
+      });
+    }
+    if (els.convoBottomBtn) {
+      els.convoBottomBtn.addEventListener("click", () => {
+        els.convo.scrollTo({ top: els.convo.scrollHeight, behavior: uiState.reducedMotion ? "auto" : "smooth" });
+      });
+    }
+
     els.reducedMotionChk.addEventListener("change", () => {
       uiState.reducedMotion = els.reducedMotionChk.checked;
       if (uiState.reducedMotion) {
@@ -1031,7 +1051,6 @@
       }
     });
 
-    // Coverage drawer toggle
     els.covToggleBtn.addEventListener("click", () => {
       const opening = els.covDrawer.hidden;
       els.covDrawer.hidden = !opening;
@@ -1043,7 +1062,6 @@
       els.covToggleBtn.setAttribute("aria-expanded", "false");
     });
 
-    // #agisland compact/full toggle
     els.agcompact.addEventListener("click", () => {
       const isFull = els.agisland.getAttribute("data-mode") === "full";
       setAgislandMode(isFull ? "compact" : "full");
@@ -1055,17 +1073,8 @@
         setAgislandMode(isFull ? "compact" : "full");
       }
     });
-    els.hudFoldedChip.addEventListener("mouseenter", () => {
-      showHudTooltip(els.hudFoldedChip, "4 completed/ended subagents (sage-reviewer, pi-drawer-scan, agy-sym-scan, codex-test-fail). Click to expand #agpop.");
-    });
-    els.hudFoldedChip.addEventListener("mouseleave", hideHudTooltip);
-    els.hudFoldedChip.addEventListener("click", (e) => {
-      e.stopPropagation();
-      setAgislandMode("full");
-    });
     els.agpCloseBtn.addEventListener("click", () => setAgislandMode("compact"));
 
-    // Scroll & resize & native <details> toggle listeners for live badge rail repositioning
     els.convo.addEventListener("scroll", scheduleEdgeRailUpdate, { passive: true });
     window.addEventListener("resize", () => {
       drawHudLines();
@@ -1077,8 +1086,7 @@
       }
     }, true);
 
-    // Hovering a folded Option B standalone turn pill also syncs #agisland yellow blink
-    els.centries.querySelectorAll('details.toolsline.d-turn[data-agent-events] > summary').forEach((sum) => {
+    els.centries.querySelectorAll("details.toolsline.d-turn[data-agent-events] > summary").forEach((sum) => {
       sum.addEventListener("mouseenter", () => {
         if (uiState.variant === "option-b" && uiState.viewMode === "whiteboard-only") {
           const turn = sum.parentElement;
@@ -1102,9 +1110,9 @@
       if (!call) return;
       els.auditModalTitle.textContent = call.tool + " (" + call.id + ")";
       els.auditModalBody.innerHTML =
-        '<div><b>Status:</b> ' + escapeHtml(call.status) + " &middot; <b>Duration:</b> " + escapeHtml(call.dur) + " &middot; <b>Tokens:</b> " + escapeHtml(call.tok) + "</div>" +
-        '<div><b>Input</b></div><pre>' + escapeHtml(call.input) + "</pre>" +
-        '<div><b>Output</b></div><pre>' + escapeHtml(call.output) + "</pre>";
+        "<div><b>Status:</b> " + escapeHtml(call.status) + " &middot; <b>Duration:</b> " + escapeHtml(call.dur) + " &middot; <b>Tokens:</b> " + escapeHtml(call.tok) + "</div>" +
+        "<div><b>Input</b></div><pre>" + escapeHtml(call.input) + "</pre>" +
+        "<div><b>Output</b></div><pre>" + escapeHtml(call.output) + "</pre>";
       els.auditModalBg.hidden = false;
     });
     els.auditModalClose.addEventListener("click", () => { els.auditModalBg.hidden = true; });
@@ -1119,7 +1127,7 @@
     const apDesc = document.getElementById("ap-desc");
     apAllow.addEventListener("click", () => {
       api.resolveApproval("allow");
-      apDesc.innerHTML = "Approved &mdash; <b>werk-guard</b> resumed running dry-run verification (HUD node transitioned to <code>thinking</code>).";
+      apDesc.innerHTML = "허용됨 &mdash; <b>werk-guard</b>가 검증 명령을 재개했습니다 (HUD 상태: <code>thinking</code>).";
       apAllow.hidden = true;
       apDeny.hidden = true;
       apReset.hidden = false;
@@ -1128,7 +1136,7 @@
     });
     apDeny.addEventListener("click", () => {
       api.resolveApproval("deny");
-      apDesc.innerHTML = "Denied &mdash; <b>werk-guard</b> paused (HUD node transitioned to <code>holding</code>).";
+      apDesc.innerHTML = "거부됨 &mdash; <b>werk-guard</b>가 대기 상태로 전환되었습니다 (HUD 상태: <code>holding</code>).";
       apAllow.hidden = true;
       apDeny.hidden = true;
       apReset.hidden = false;
@@ -1137,7 +1145,7 @@
     });
     apReset.addEventListener("click", () => {
       api.resetApproval();
-      apDesc.innerHTML = "Subagent <b>werk-guard</b> requests permission to run a dry-run push verification command.";
+      apDesc.innerHTML = "서브에이전트 <b>werk-guard</b>가 드라이런 푸시 검증 명령 실행 승인을 요청했습니다.";
       apAllow.hidden = false;
       apDeny.hidden = false;
       apReset.hidden = true;
@@ -1145,40 +1153,36 @@
       syncEdgeRailAndMetrics();
     });
 
-    // Interactive Quota card buttons
     const qcDesc = document.getElementById("qc-desc");
     document.getElementById("btn-qc-switch").addEventListener("click", () => {
       api.resolveQuota("switched");
-      qcDesc.textContent = "Switched active fallback tier -> medium (auto-continuation disarmed).";
+      qcDesc.textContent = "폴백 티어로 전환되었습니다 (자동 재개 예약 해제).";
     });
     document.getElementById("btn-qc-cancel").addEventListener("click", () => {
       api.resolveQuota("cancelled");
-      qcDesc.textContent = "Scheduled continuation cancelled (banner stays visible for audit confirmation).";
+      qcDesc.textContent = "자동 재개 예약이 취소되었습니다 (배너는 감사 확인을 위해 유지됨).";
     });
 
-    // Interactive Held message buttons
     const heldMsg = document.getElementById("held-user-msg");
     document.getElementById("btn-held-steer").addEventListener("click", () => {
       api.resolveHeldMessage("steered");
       const tag = heldMsg.querySelector(".heldtag");
-      if (tag) tag.textContent = "Steered into live turn";
+      if (tag) tag.textContent = "즉시 전달됨";
     });
     document.getElementById("btn-held-cancel").addEventListener("click", () => {
       api.resolveHeldMessage("cancelled");
       const tag = heldMsg.querySelector(".heldtag");
-      if (tag) tag.textContent = "Cancelled";
+      if (tag) tag.textContent = "취소됨";
     });
 
-    // Composer demo feedback
     document.getElementById("btn-send-demo").addEventListener("click", () => {
-      const inp = document.querySelector("#composer input");
+      const inp = document.getElementById("ctext");
       if (!inp || !inp.value.trim()) return;
       inp.value = "";
-      inp.placeholder = "Mock message queued — use harness controls to inspect Option B states…";
+      inp.placeholder = "모의 메시지 전송됨 — 상단 하네스 컨트롤로 Option B 상태를 비교해 보세요…";
     });
   }
 
-  /* ===== Boot ===== */
   function init() {
     renderHud();
     wireControls();
