@@ -3026,7 +3026,7 @@
   "js.settings.key.compaction.lead_mode.label": "Mode de compactage du responsable",
   "js.settings.key.compaction.native_fallback_percent.description": "Repli automatique vers la compaction native en pourcentage du seuil strict de l’agent principal (au moins 100 %).",
   "js.settings.key.compaction.native_fallback_percent.label": "Seuil de repli natif",
-  "js.settings.key.compaction.summary_mode.description": "Utiliser le résumé de l’agent hébergé (self, par défaut) ou le résumeur dédié du pool (pooled).",
+  "js.settings.key.compaction.summary_mode.description": "Utiliser le résumeur dédié du pool (pooled, par défaut) ou le résumé de l’agent hébergé (self).",
   "js.settings.key.compaction.summary_mode.label": "Source du résumé de compression",
   "js.settings.key.compaction.worker_advisory.description": "Utilisation du contexte à partir de laquelle on conseille à l’agent de compacter.",
   "js.settings.key.compaction.worker_advisory.label": "Seuil d’avis de compactage d’un agent",

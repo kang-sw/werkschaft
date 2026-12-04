@@ -111,7 +111,7 @@ func TestCompactionRegistryManifestParity(t *testing.T) {
 			continue
 		}
 		if key == wsconfig.ItemCompactionSummaryMode {
-			if def != wsconfig.CompactionSummarySelf {
+			if def != wsconfig.CompactionSummaryPooled {
 				t.Fatalf("summary default = %q", def)
 			}
 			for _, v := range []string{"self", "pooled"} {

@@ -3026,7 +3026,7 @@
   "js.settings.key.compaction.lead_mode.label": "Режим сжатия ведущего",
   "js.settings.key.compaction.native_fallback_percent.description": "Автоматический переход к встроенному сжатию в процентах от жёсткого порога ведущего агента (не менее 100%).",
   "js.settings.key.compaction.native_fallback_percent.label": "Порог перехода к встроенному сжатию",
-  "js.settings.key.compaction.summary_mode.description": "Использовать сводку размещённого агента (self, по умолчанию) или выделенный суммаризатор пула (pooled).",
+  "js.settings.key.compaction.summary_mode.description": "Использовать выделенный суммаризатор пула (pooled, по умолчанию) или сводку размещённого агента (self).",
   "js.settings.key.compaction.summary_mode.label": "Источник сводки при сжатии",
   "js.settings.key.compaction.worker_advisory.description": "Объём контекста, при котором исполнителю рекомендуют сжать его.",
   "js.settings.key.compaction.worker_advisory.label": "Порог рекомендации сжатия исполнителю",

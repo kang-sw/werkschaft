@@ -203,7 +203,7 @@ func TestCompactionSummaryModeLayerMajor(t *testing.T) {
 			t.Fatalf("mode = %+v, %v; want %s %s", got, err, want, scope)
 		}
 	}
-	check(CompactionSummarySelf, ScopeBuiltin)
+	check(CompactionSummaryPooled, ScopeBuiltin)
 	set := func(k, v string, scope Scope) {
 		t.Helper()
 		if err := r.Set(k, v, SetOptions{ExplicitScope: scope}); err != nil {

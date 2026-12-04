@@ -3026,7 +3026,7 @@
   "js.settings.key.compaction.lead_mode.label": "主会话压缩模式",
   "js.settings.key.compaction.native_fallback_percent.description": "自动回退到原生压缩的阈值，以主代理强制压缩阈值的百分比表示（至少为 100%）。",
   "js.settings.key.compaction.native_fallback_percent.label": "原生回退阈值",
-  "js.settings.key.compaction.summary_mode.description": "使用托管代理的自我摘要（self，默认）或专用池化摘要器（pooled）。",
+  "js.settings.key.compaction.summary_mode.description": "使用专用池化摘要器（pooled，默认）或托管代理的自我摘要（self）。",
   "js.settings.key.compaction.summary_mode.label": "压缩摘要来源",
   "js.settings.key.compaction.worker_advisory.description": "开始建议工作智能体压缩的上下文用量。",
   "js.settings.key.compaction.worker_advisory.label": "工作智能体压缩建议阈值",

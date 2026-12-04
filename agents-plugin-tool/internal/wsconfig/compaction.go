@@ -10,13 +10,13 @@ import (
 )
 
 const (
-	ItemCompactionIdleNudgeTokens          = "compaction.idle_nudge_tokens"
-	DefaultCompactionIdleNudgeTokens       = 100000
-	ItemCompactionIdleNudgeSeconds         = "compaction.idle_nudge_seconds"
-	DefaultCompactionIdleNudgeSeconds      = 1500
-	MaxCompactionIdleNudgeSeconds    int64 = math.MaxInt64 / int64(time.Second)
-	ItemCompactionNativeFallbackPercent    = "compaction.native_fallback_percent"
-	DefaultCompactionNativeFallbackPercent = 120
+	ItemCompactionIdleNudgeTokens                = "compaction.idle_nudge_tokens"
+	DefaultCompactionIdleNudgeTokens             = 100000
+	ItemCompactionIdleNudgeSeconds               = "compaction.idle_nudge_seconds"
+	DefaultCompactionIdleNudgeSeconds            = 1500
+	MaxCompactionIdleNudgeSeconds          int64 = math.MaxInt64 / int64(time.Second)
+	ItemCompactionNativeFallbackPercent          = "compaction.native_fallback_percent"
+	DefaultCompactionNativeFallbackPercent       = 120
 	// ItemCompactionLeadMode selects whether hosted leads use native or ws-managed compaction.
 	ItemCompactionLeadMode = "compaction.lead_mode"
 	// ItemCompactionWorkerMode is the worker counterpart: native or ws-managed
@@ -35,7 +35,7 @@ var CompactionDefaults = map[string]string{
 	ItemCompactionIdleNudgeTokens:       "100000",
 	ItemCompactionIdleNudgeSeconds:      "1500",
 	ItemCompactionNativeFallbackPercent: strconv.Itoa(DefaultCompactionNativeFallbackPercent),
-	ItemCompactionSummaryMode:           CompactionSummarySelf,
+	ItemCompactionSummaryMode:           CompactionSummaryPooled,
 	ItemCompactionLeadMode:              CompactionModeWS,
 	ItemCompactionWorkerMode:            CompactionModeWS,
 	"compaction.lead_advisory":          "70%|200k",
