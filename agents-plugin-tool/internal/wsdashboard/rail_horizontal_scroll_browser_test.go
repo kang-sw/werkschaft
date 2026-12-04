@@ -75,7 +75,7 @@ func TestRailHorizontalScrollBrowser(t *testing.T) {
 	}
 
 	src := newPageFake()
-	seed := func(id, project, label, harness string, at time.Time) {
+	seed := func(id, project, label, harness, phase string, lastTool int64, at time.Time) {
 		t.Helper()
 		if err := WriteRegistration(dir, Registration{
 			ReplyID:      id,
@@ -90,15 +90,17 @@ func TestRailHorizontalScrollBrowser(t *testing.T) {
 		if err := writeSessionLabel(SessionDir(dir, id), label); err != nil {
 			t.Fatal(err)
 		}
+		lead := wslive.Lead{Activity: wslive.Activity{Phase: phase}}
+		if lastTool > 0 {
+			lead.Batches = []wslive.BatchView{{Seq: 1, CallCount: 1, StartedAt: lastTool - 5000, EndedAt: lastTool}}
+		}
 		snap := &wslive.Snapshot{
 			SchemaVersion: 1,
 			ReplyID:       id,
 			Adapter:       harness,
 			UpdatedAt:     time.Now().UnixMilli(),
 			HeartbeatMs:   3600000,
-			Lead: wslive.Lead{
-				Activity: wslive.Activity{Phase: wslive.PhasePermission},
-			},
+			Lead:          lead,
 		}
 		raw, err := json.Marshal(snap)
 		if err != nil {
@@ -112,12 +114,12 @@ func TestRailHorizontalScrollBrowser(t *testing.T) {
 	}
 
 	now := time.Now()
-	seed("rootlong", repoMain, "root-session-long-label", "claude", now.Add(-5*time.Minute))
-	seed("parentlong", repoWT, "parent-session-with-an-extremely-long-label-feature-scale", "claude", now.Add(-4*time.Minute))
-	seed("kidlong", repoWT, "nested-child-session-with-an-extremely-long-label-feature-scale", "pi", now.Add(-3*time.Minute))
-	seed("archivedlong", repoWT, "archived-session-with-an-extremely-long-label-feature-scale", "codex", now.Add(-2*time.Minute))
-	seed("shortrow", repoWT, "ok", "claude", now.Add(-90*time.Second))
-	seed("plainlong", plainWS, "plain-folder-session-with-an-extremely-long-label-feature-scale", "claude", now.Add(-1*time.Minute))
+	seed("rootlong", repoMain, "root-session-long-label", "claude", wslive.PhasePermission, 0, now.Add(-5*time.Minute))
+	seed("parentlong", repoWT, "parent-session-with-an-extremely-long-label-feature-scale", "claude", wslive.PhasePermission, 0, now.Add(-4*time.Minute))
+	seed("kidlong", repoWT, "nested-child-session-with-an-extremely-long-label-feature-scale", "pi", wslive.PhasePermission, 0, now.Add(-3*time.Minute))
+	seed("archivedlong", repoWT, "archived-session-with-an-extremely-long-label-feature-scale", "codex", wslive.PhasePermission, 0, now.Add(-2*time.Minute))
+	seed("shortrow", repoWT, "ok", "claude", wslive.PhasePermission, 0, now.Add(-90*time.Second))
+	seed("plainlong", plainWS, "plain-folder-session-with-an-extremely-long-label-feature-scale", "claude", wslive.PhaseTool, now.Add(-30*time.Second).UnixMilli(), now.Add(-1*time.Minute))
 	if err := WriteSessionHidden(dir, "archivedlong", true); err != nil {
 		t.Fatal(err)
 	}

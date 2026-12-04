@@ -231,18 +231,24 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   .rail .rs.conv-reveal-pulse::after { animation: none; opacity: 0; }
 }
 
-/* Session rail compact inner .s1 row layout, hover action swap, .remote-dot, and C1 .sbn badge */
+/* Session rail compact inner .s1 row layout, hover action swap, .remote-dot, .ract, and C1 .sbn badge */
 :root:not([data-theme="light"]) {
   --rc-remote-green: #56d364;
   --sbn-accent: #67c7d6;
   --sbn-glow: rgb(103 199 214 / .42);
   --sbn-num: var(--wb-fg);
+  --ract-muted: color-mix(in srgb, var(--wb-muted-fg) 80%, transparent);
+  --ract-reply-ink: color-mix(in srgb, var(--wb-on-ph-reply) 74%, var(--wb-ph-reply));
+  --ract-compact-ink: color-mix(in srgb, var(--wb-warn-ink) 86%, var(--wb-muted-fg));
 }
 :root[data-theme="light"] {
   --rc-remote-green: #2ea043;
   --sbn-accent: #0b7a83;
   --sbn-glow: rgb(11 122 131 / .28);
   --sbn-num: var(--wb-fg);
+  --ract-muted: color-mix(in srgb, var(--wb-muted-fg) 80%, transparent);
+  --ract-reply-ink: var(--wb-ph-reply);
+  --ract-compact-ink: var(--wb-warn-ink);
 }
 
 .rail .s1 {
@@ -258,8 +264,43 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   container-name: rail-s1;
 }
 
+/* Priority 1 (.drslot/.chip) protected by min-width: min-content;
+   Priority 3 (.ract) uses contain: inline-size so it contributes 0px
+   to .drtail's min-content and collapses to 0px BEFORE .rid truncates. */
+.rail .drtail {
+  min-width: min-content;
+  gap: 0;
+}
+.rail .drtail > .chip {
+  flex: none;
+  margin-left: 6px;
+}
+.rail .ract {
+  flex: 1 1 0;
+  min-width: 0;
+  contain: inline-size;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  text-indent: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ract-muted);
+}
+.rail .ract[data-act="reply"] {
+  color: var(--ract-reply-ink);
+  font-weight: 550;
+}
+.rail .ract[data-act="compacting"] {
+  color: var(--ract-compact-ink);
+}
+
 .rail .drslot {
   flex: none;
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
   margin-left: 4px;
   text-align: right;

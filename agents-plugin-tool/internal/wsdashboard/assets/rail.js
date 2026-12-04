@@ -1181,16 +1181,34 @@
     return input.order.map(function (id, i) { return input.shell[i] + input.rows[id].html; }).join("") + input.shell[input.order.length];
   }
   // Validate everything before mutating. Only changed rows are parsed; an
-  // unchanged row and a hover-only row keep their nodes and running spinners.
-  // Return null for the existing full swap, false for hover-only/no-op, true
-  // when visible markup changed and client marks must run again.
+  // unchanged row and a hover-only or .ract-stage-only row keep their nodes
+  // and running spinners. Return null for the existing full swap, false for
+  // in-place-only/no-op, true when visible markup changed and client marks
+  // must run again.
   function mergeRows(root, previous, next) {
     if (!previous || !next || previous.shell.length !== next.shell.length || previous.shell.some(function (s, i) { return s !== next.shell[i]; })) return null;
     var live = Object.create(null), updates = [], doc = root.ownerDocument;
     Array.prototype.forEach.call(root.querySelectorAll(".rs[data-rid]"), function (n) { live[n.getAttribute("data-rid")] = n; });
     if (Object.keys(live).length !== previous.order.length || previous.order.some(function (id) { return !live[id]; })) return null;
     var reordered = previous.order.some(function (id, i) { return id !== next.order[i]; }), visible = reordered;
-    function withoutHover(n) { n = n.cloneNode(true); var src = n.querySelector(":scope > template.shp-source"); if (src) src.remove(); return n.outerHTML; }
+    function withoutHover(n) {
+      n = n.cloneNode(true);
+      var src = n.querySelector(":scope > template.shp-source");
+      if (src) src.remove();
+      var ract = n.querySelector(".s1 > .drtail > .ract");
+      if (ract && ract.children.length === 0) {
+        ract.textContent = "";
+        ract.removeAttribute("data-act");
+      }
+      return n.outerHTML;
+    }
+    function ractAttrsOk(el) {
+      for (var i = 0; i < el.attributes.length; i++) {
+        var name = el.attributes[i].name;
+        if (name !== "class" && name !== "data-act") return false;
+      }
+      return true;
+    }
     if (next.order.some(function (id) {
       var old = previous.rows[id], value = next.rows[id];
       if (!old || !live[id]) return true;
@@ -1198,11 +1216,29 @@
       var a = rowNode(old.html, id, doc), b = rowNode(value.html, id, doc);
       if (!a || !b) return true;
       var source = b.querySelector(":scope > template.shp-source"), oldSource = live[id].querySelector(":scope > template.shp-source");
-      if (source && oldSource && withoutHover(a) === withoutHover(b)) updates.push({ old: oldSource, node: source });
-      else { updates.push({ old: live[id], node: b, id: id }); visible = true; }
+      var bRact = b.querySelector(".s1 > .drtail > .ract"), oldRact = live[id].querySelector(".s1 > .drtail > .ract");
+      var ractOk = !bRact || (oldRact && oldRact.className === bRact.className && bRact.children.length === 0 && oldRact.children.length === 0 && ractAttrsOk(oldRact) && ractAttrsOk(bRact));
+      if (source && oldSource && ractOk && withoutHover(a) === withoutHover(b)) {
+        if (oldSource.outerHTML !== source.outerHTML) updates.push({ old: oldSource, node: source });
+        if (bRact) updates.push({ ract: oldRact, act: bRact.getAttribute("data-act"), text: bRact.textContent });
+      } else {
+        updates.push({ old: live[id], node: b, id: id });
+        visible = true;
+      }
       return false;
     })) return null;
-    updates.forEach(function (u) { u.old.replaceWith(u.node); if (u.id) live[u.id] = u.node; });
+    updates.forEach(function (u) {
+      if (u.ract) {
+        if (u.ract.getAttribute("data-act") !== u.act) {
+          if (u.act === null) u.ract.removeAttribute("data-act");
+          else u.ract.setAttribute("data-act", u.act);
+        }
+        if (u.ract.textContent !== u.text) u.ract.textContent = u.text;
+        return;
+      }
+      u.old.replaceWith(u.node);
+      if (u.id) live[u.id] = u.node;
+    });
     if (reordered) {
       var slots = previous.order.map(function (id, i) {
         if (id === next.order[i]) return null;
