@@ -57,6 +57,10 @@ const ms = n => n.toFixed(1);
           startTime:entry.startTime, duration:entry.duration, blockingDuration:entry.blockingDuration,
           scripts:entry.scripts.map(s => ({
             invoker:s.invoker, sourceFunctionName:s.sourceFunctionName,
+            sourceURL:s.sourceURL, sourceCharPosition:s.sourceCharPosition,
+            location:document.getElementById('profile-frame').contentWindow.WsJank.mapLocation({
+              url:s.sourceURL, charPos:s.sourceCharPosition
+            }).loc,
             forcedStyleAndLayoutDuration:s.forcedStyleAndLayoutDuration
           }))
         });
@@ -99,6 +103,12 @@ const ms = n => n.toFixed(1);
       ['LoAF blocking',loafs.map(l => l.blockingDuration)],
       ['LoAF forced',loafs.map(l => l.scripts.reduce((n,s) => n+(s.forcedStyleAndLayoutDuration||0),0))]
     ]) console.log(label.padEnd(15)+ms(median(values)).padStart(9)+ms(max(values)).padStart(10));
+    // Shared observers also dispatch other consumers; their aggregate forced
+    // layout is not a fill-only metric. Require the scheduled history round's
+    // attribution here; Node cases isolate exact zero-read continuations.
+    if (loafs.length) assert.ok(loafs.some(loaf => loaf.scripts.some(script =>
+      script.invoker === 'FrameRequestCallback' && /^stream\.js:/.test(script.location || '')
+    )), 'history geometry is attributed to its scheduled frame');
     console.log('LoAF entries: '+JSON.stringify(loafs));
     assert.deepEqual(errors, []);
     console.log('PASS stage attribution, 8 swaps applied, no page errors');

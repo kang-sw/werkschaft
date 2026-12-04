@@ -49,14 +49,18 @@
       var list = targets.get(id) || [], scope = root || document;
       if (!fetched && lazyIn(scope) && !list.some(function (t) { return t.root === scope; })) {
         var t = { root: scope };
+        var epoch = historyEpoch;
         t.promise = hydrateTarget(scope, id).then(function () {
-          var rest = (targets.get(id) || []).filter(function (x) { return x !== t; });
-          if (rest.length) targets.set(id, rest); else targets.delete(id);
-          if (scope.isConnected === false) return null;
-          // A concurrent prefetch may already have filled every placeholder.
-          // Resolve the actual target, not this response's fill count; a fill
-          // of some other content likewise does not prove the target exists.
-          return t.claimed ? (materialize(scope, id, beforeGeometry) ? true : null) : loadTarget(scope, id, beforeGeometry, true);
+          if (epoch !== historyEpoch) return null;
+          return resume(scope, function () {
+            var rest = (targets.get(id) || []).filter(function (x) { return x !== t; });
+            if (rest.length) targets.set(id, rest); else targets.delete(id);
+            if (scope.isConnected === false) return null;
+            // A concurrent prefetch may already have filled every placeholder.
+            // Resolve the actual target, not this response's fill count; a fill
+            // of some other content likewise does not prove the target exists.
+            return t.claimed ? (materialize(scope, id, beforeGeometry) ? true : null) : loadTarget(scope, id, beforeGeometry, true);
+          });
         });
         targets.set(id, list.concat([t]));
       }
@@ -123,13 +127,13 @@
       var pendingLazy = !!(h._wbFillPending || unfilled.has(key) || (h.querySelector && h.querySelector('.history-gap[data-lazy]')));
       if (reserved > 0) recordLastHeight(h, Math.max(reserved, lastHeights.get(key) || 0));
       else if (!pendingLazy && h._wbHistoryHeight > 0) recordLastHeight(h, h._wbHistoryHeight);
-      var seen = kit.seen(h.closest('.topic') || h);
+      var seen = kit.seen(h.closest('.topic') || h), rows = Array.from(h.querySelectorAll('.timeline-row'));
       return carried({ key: h.getAttribute('data-history'), shown: !!(seen && seen.visible),
         panels: panelState ? panelState.capture(h) : [],
-        rows: Array.from(h.querySelectorAll('.timeline-row')).map(function (n) { return n.getAttribute('data-row'); }),
+        rows: rows.map(function (n) { return n.getAttribute('data-row'); }),
         entries: Array.from(h.querySelectorAll('.wb-entry')).map(function (n) { return n.id; }),
         systems: Array.from(h.querySelectorAll('.system-run .wb-entry')).map(function (n) { return [n.id, n.closest('.system-run').open]; }),
-        loaded: Array.from(h.querySelectorAll('.timeline-row')).filter(function (n) { return loadedRows.has(n); }).map(function (n) { return n.getAttribute('data-row'); }),
+        loaded: rows.filter(function (n) { return loadedRows.has(n); }).map(function (n) { return n.getAttribute('data-row'); }),
         pending: (h._wbHistoryPending || []).map(function (p) {
           var list = p.gap && payload(p.gap).children, next = list && (p.direction === 'up' ? list[list.length - 1] : list[0]);
           var before = p.fallback && payload(p.fallback).children, edge = before && before[before.length - 1];
@@ -162,15 +166,33 @@
     // Materialize exact previously admitted rows without granting another
     // 1000px window on each update. No append can evict a viewed row.
     init(root);
+    // A swap restores a board-wide capture into each changed subtree. Index
+    // that subtree once; missing keys must not rescan it for every topic.
+    var byKey = new Map(), templates = new Map();
+    function index(list) {
+      list.forEach(function (h) {
+        var key = h.getAttribute('data-history');
+        if (!byKey.has(key)) byKey.set(key, h);
+      });
+    }
+    index(histories(root));
+    deferredTemplates(root || document, false).forEach(function (tpl) {
+      var key = tpl.getAttribute('data-history-topic');
+      if (!templates.has(key)) templates.set(key, []);
+      templates.get(key).push(tpl);
+    });
     (snapshot || []).forEach(function (saved) {
-      var h = histories(root).find(function (n) { return n.getAttribute('data-history') === saved.key; });
+      var h = byKey.get(saved.key);
       if (!h) {
-        var deferred = deferredTemplates(root || document, false, saved.key)[0];
+        var slots = templates.get(saved.key) || [], deferred = slots[0];
         if (deferred && lazy(deferred)) { rehydrate(root, saved); return; }
         if (deferred) {
           var fragment = deferred.content.cloneNode(true), topic = fragment.querySelector('.topic');
           deferred.parentElement.insertBefore(fragment, deferred); deferred.remove(); init(topic); admitted(topic);
-          h = histories(topic)[0];
+          slots.shift();
+          var added = histories(topic);
+          index(added);
+          h = added[0];
         }
       }
       if (!h) return;
@@ -278,39 +300,28 @@
       if (lazyIn(topic)) {
         h._wbFillPending = true;
         hydrateTopic(topic).then(function () {
-          if (epoch !== historyEpoch || h.isConnected === false) {
-            h._wbFillPending = false;
-            clearPlaceholder(h, false);
-            return;
-          }
-          // Another path may have fetched the topic first; fill once no gap
-          // is still lazy.
-          if (h.querySelector('.history-gap[data-lazy]')) {
-            h._wbFillPending = false;
-            clearPlaceholder(h, false);
-            return;
-          }
-          if (!h._wbHistoryPending.length) {
+          if (epoch !== historyEpoch || h.isConnected === false) return;
+          // A parse slice has written the payload. Fill and placeholder keep
+          // reads belong to the shared frame round, never this continuation.
+          if (!h.querySelector('.history-gap[data-lazy]')) {
             h._wbHistoryFilling = true;
-            fill(h);
-          }
-          if (!h._wbHistoryPending.length && !h._wbHistoryFilling) {
+            resume(h);
+          } else resume(h, function () {
             h._wbFillPending = false;
             clearPlaceholder(h, false);
-          }
+          });
         }, function () {
-          h._wbFillPending = false;
-          clearPlaceholder(h, false);
+          if (epoch !== historyEpoch) return;
+          resume(h, function () {
+            h._wbFillPending = false;
+            clearPlaceholder(h, false);
+          });
         });
         return;
       }
       if (!h._wbHistoryPending.length) {
         h._wbHistoryFilling = true;
-        fill(h);
-      }
-      if (!h._wbHistoryPending.length && !h._wbHistoryFilling && !h.querySelector('.history-gap[data-lazy]')) {
-        h._wbFillPending = false;
-        clearPlaceholder(h, false);
+        resume(h);
       }
     } }));
   }
@@ -416,13 +427,12 @@
       h._wbHistoryHeight = Math.ceil(h.querySelector('.history-live').getBoundingClientRect().height);
       if (typeof recordLastHeight === 'function' && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
     });
-    // Fill inside the shared capture: each fill's own keep() joins it, so
-    // N histories cost one capture per scroller, not one per history.
-    initialOps = [];
-    initialSnap = snap;
-    fresh.forEach(function (h) { h._wbHistoryFilling = true; fill(h); });
-    var pending = initialOps; initialOps = null; initialSnap = null;
-    progressBatch(pending);
+    // Binding during a swap must not fill history in the swap's own frame.
+    // Offscreen histories can arm their visibility watch without geometry.
+    fresh.forEach(function (h) {
+      h._wbHistoryFilling = true;
+      if (topicVisible(h, snap)) resume(h); else fillLater(h);
+    });
     kept.forEach(function (k) { k.apply(); });
     if (typeof watchDeferred === 'function') watchDeferred(root || document);
     fresh.forEach(function (h) {
@@ -446,7 +456,11 @@
         }
         var gap = button.closest('.history-gap'), direction = button.getAttribute('data-load');
         if (lazy(gap)) {
-          hydrateTopic(h.closest('.topic')).then(function () { if (!lazy(gap) && gap.isConnected) load(h, gap, direction, null, true); });
+          var epoch = historyEpoch;
+          hydrateTopic(h.closest('.topic')).then(function () {
+            if (epoch !== historyEpoch) return;
+            resume(h, function () { if (!lazy(gap) && gap.isConnected) load(h, gap, direction, null, true); });
+          });
           return;
         }
         load(h, gap, direction, null, true);
@@ -615,7 +629,8 @@
     return handle;
   }
   function flushPausedSlices() {
-    if (pagePaused() || !pausedSlices.length) return;
+    if (pagePaused()) return;
+    if (resumeHistories.size || resumeActions.length) resume();
     var list = pausedSlices.splice(0);
     list.forEach(function (item) { if (item.epoch === historyEpoch) scheduleSlice(item.fn); });
   }
@@ -733,6 +748,7 @@
     if (resumeRafId && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(resumeRafId);
     resumeRafId = 0;
     resumeHistories.clear();
+    resumeActions.splice(0).forEach(function (item) { item.resolve(null); });
     resumeFrame = false;
     lastHeights.clear();
     unfilled.clear();

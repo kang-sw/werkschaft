@@ -15,7 +15,7 @@ const asset = readAssetSource('wswhiteboard', 'stream.js').replace('var kit = vi
 function run(source) { vm.runInNewContext(source, { console }, { timeout: 10000 }); }
 
 test('history retains gap, pending-height, navigation, restore and auto-fold contracts', () => {
-  run("var BOARD='',BODY_CLASS='';" + prelude + setup + asset.replace('h._wbHistoryFilling = true; fill(h);', '') + regression);
+  run("var BOARD='',BODY_CLASS='';" + prelude + setup + asset.replace('h._wbHistoryFilling = true;\n      if (topicVisible(h, snap)) resume(h); else fillLater(h);', '') + regression);
 });
 
 test('watchBoard subscriptions defer visibility and scroller probes into one read phase', () => {
@@ -50,6 +50,7 @@ var dirty=false,flushes=0,reads=0,baseInsert=E.prototype.insertBefore,baseRect=E
 E.prototype.insertBefore=function(n,b){dirty=true;return baseInsert.call(this,n,b);};
 E.prototype.getBoundingClientRect=function(){reads++;if(dirty){flushes++;dirty=false;}return baseRect.call(this);};
 ` + asset + `
+flush();
 check('round 1 yields after 32 admitted rows per topic',histories.map(function(h){return liveIDs(h).length;}),Array(27).fill(33));
 while(frames.length)flush();
 check('27 exact bottom windows',histories.map(function(h){return liveIDs(h).length;}),Array(27).fill(141));
@@ -60,6 +61,7 @@ check('settled resize does not add rows or notifications',loads,prior);
 // A pending frame stays the final admitted row; repeated resize reports share one rAF.
 var panel='<article class="wb-entry panel" id="e12" data-entry="e12"><details class="entry-panel" open><iframe class="doc-frame"></iframe></details></article>';
 h=board(gap(row(11,600)+row(12,500,panel)+row(13,100),true)+row(14,50));window.wbHistory.init(document);
+flush();
 check('unknown height returns speculative older rows',liveIDs(h),['e12','e13','e14']);
 flush();var start=frames.length;h.querySelector('.doc-frame').style.height='500px';h._wbHistoryObserver.fn();h._wbHistoryObserver.fn();
 check('late height reports coalesce',frames.length-start,1);flush();flush();

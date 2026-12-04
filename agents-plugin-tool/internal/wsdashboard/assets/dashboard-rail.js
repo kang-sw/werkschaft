@@ -472,6 +472,13 @@
     if (n.approve) lines.push(wsT("js.admission.toast.approved", n.approve));
     if (n.undo) lines.push(wsT("js.admission.toast.undone", n.undo));
     if (!lines.length || !railEl) return;
+    var r = region("rail"), anchor = null;
+    ["admission-feedback", "rcap", "rfoot", "rail-companion-slot"].some(function (c) {
+      var el = (r && r.querySelector("." + c)) || (railEl && railEl.querySelector("." + c));
+      if (el && !el.hidden && el.offsetHeight) anchor = el;
+      return !!anchor;
+    });
+    var bottom = anchor ? Math.round(railEl.getBoundingClientRect().bottom - anchor.getBoundingClientRect().top + 8) + "px" : "8px";
     if (!rtoastEl) {
       rtoastEl = mk("div", "rtoast");
       rtoastEl.setAttribute("role", "status");
@@ -481,13 +488,7 @@
     rtoastEl.textContent = lines[0];
     lines.slice(1).forEach(function (x) { rtoastEl.appendChild(mk("small", "", x)); });
     rtoastEl.className = "rtoast" + (n.reject ? "" : " ok");
-    var r = region("rail"), anchor = null;
-    ["admission-feedback", "rcap", "rfoot", "rail-companion-slot"].some(function (c) {
-      var el = (r && r.querySelector("." + c)) || (railEl && railEl.querySelector("." + c));
-      if (el && !el.hidden && el.offsetHeight) anchor = el;
-      return !!anchor;
-    });
-    rtoastEl.style.bottom = anchor ? Math.round(railEl.getBoundingClientRect().bottom - anchor.getBoundingClientRect().top + 8) + "px" : "8px";
+    rtoastEl.style.bottom = bottom;
     void rtoastEl.offsetWidth;
     rtoastEl.classList.add("on");
     clearTimeout(rtoastTimer);

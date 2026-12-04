@@ -87,14 +87,19 @@
   // Session-scoped slice state (helpers live in stream-navigation.js).
   var historyEpoch = 0, sliceHandles = new Set(), pausedSlices = [], activeWatches = new Set();
   var lastHeights = new Map(), initialOps = null, initialSnap = null;
-  var resumeHistories = new Set(), resumeFrame = false, resumeEpoch = 0, resumeRafId = 0;
+  var resumeHistories = new Set(), resumeActions = [], resumeFrame = false, resumeEpoch = 0, resumeRafId = 0;
   // Initial histories share rounds: only revealed topics take rows, one round
   // forces at most one layout, and initial WINDOW_PX fills yield between
   // rounds over session-scoped slices. Exact whole-row windows, explicit user
   // loads, and unknown-height waits remain unchanged.
-  function resume(h) {
-    resumeHistories.add(h);
-    if (resumeFrame) return;
+  // Hydration promises and visibility observers only enqueue work. Geometry
+  // resumes in a later frame, sharing the round across all revealed histories.
+  // Action promises settle on reset too, so a navigation waiter cannot hang.
+  function resume(h, action) {
+    var result;
+    if (action) result = new Promise(function (resolve, reject) { resumeActions.push({ h: h, run: action, resolve: resolve, reject: reject }); });
+    else if (h) resumeHistories.add(h);
+    if (resumeFrame || pagePaused()) return result;
     resumeFrame = true;
     resumeEpoch = historyEpoch;
     var epoch = resumeEpoch;
@@ -102,8 +107,14 @@
       if (epoch !== historyEpoch) return;
       resumeRafId = 0;
       resumeFrame = false;
+      if (pagePaused()) return;
       var list = Array.from(resumeHistories).filter(function (h) { return h.isConnected !== false; });
+      var actions = resumeActions.splice(0);
       resumeHistories.clear();
+      actions.forEach(function (item) {
+        try { item.resolve(item.h.isConnected === false ? null : item.run()); }
+        catch (e) { item.reject(e); }
+      });
       initialOps = [];
       initialSnap = kit.snapshot ? kit.snapshot() : null;
       list.forEach(function (h) {
@@ -112,7 +123,14 @@
       });
       var pending = initialOps; initialOps = null; initialSnap = null;
       progressBatch(pending);
+      list.forEach(function (h) {
+        if (!h._wbHistoryPending.length && !h._wbHistoryFilling && !h.querySelector('.history-gap[data-lazy]')) {
+          h._wbFillPending = false;
+          clearPlaceholder(h, false);
+        }
+      });
     });
+    return result;
   }
   function progress(h, op) {
     if (initialOps) { initialOps.push({ h: h, op: op }); return; }
@@ -679,29 +697,39 @@
     var liveH = histories(scope).find(function (n) { return n.getAttribute('data-history') === saved.key; });
     var target = (liveH && liveH.closest && liveH.closest('section.topic')) || (!liveH && deferredTemplates(scope, true, saved.key)[0]) || scope;
     if (liveH) { liveH._wbFillPending = true; mountPlaceholder(liveH); }
+    function afterHydrate(fn) {
+      if (epoch !== historyEpoch) { clearUnfilled(); return; }
+      return resume(liveH || scope, fn);
+    }
     fetchNames([saved.key]).promise.then(function (topics) {
-      if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); } return; }
+      if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); return; }
       enqueueHydrate(target, topics).then(function (filled) {
-        if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); } return; }
-        var kept = liveH && liveH.isConnected !== false ? kit.keep(liveH) : null;
-        // The first restore already ran this snapshot's pending loads.
-        if (filled) restore(scope, [Object.assign({}, saved, { pending: [] })]);
-        clearUnfilled();
-        // Fetch failures resolve as an empty response; release this attempt's
-        // overlay so the still-lazy topic can be retried on reveal.
-        if (!filled && liveH && liveH.querySelector('.history-gap[data-lazy]')) {
-          liveH._wbFillPending = false;
-          clearPlaceholder(liveH, !!kept);
-        }
-        if (liveH && !liveH._wbHistoryPending.length && !liveH._wbHistoryFilling) { liveH._wbFillPending = false; clearPlaceholder(liveH, !!kept); }
-        if (kept) kept.apply();
+        return afterHydrate(function () {
+          if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); return; }
+          var kept = liveH && liveH.isConnected !== false ? kit.keep(liveH) : null;
+          // The first restore already ran this snapshot's pending loads.
+          if (filled) restore(scope, [Object.assign({}, saved, { pending: [] })]);
+          clearUnfilled();
+          // Fetch failures resolve as an empty response; release this attempt's
+          // overlay so the still-lazy topic can be retried on reveal.
+          if (!filled && liveH && liveH.querySelector('.history-gap[data-lazy]')) {
+            liveH._wbFillPending = false;
+            clearPlaceholder(liveH, !!kept);
+          }
+          if (liveH && !liveH._wbHistoryPending.length && !liveH._wbHistoryFilling) { liveH._wbFillPending = false; clearPlaceholder(liveH, !!kept); }
+          if (kept) kept.apply();
+        });
       }, function () {
+        return afterHydrate(function () {
+          clearUnfilled();
+          if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); }
+        });
+      });
+    }, function () {
+      return afterHydrate(function () {
         clearUnfilled();
         if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); }
       });
-    }, function () {
-      clearUnfilled();
-      if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); }
     });
   }
   function carried(record, h) {
