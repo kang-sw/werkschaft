@@ -555,7 +555,14 @@
       "registered_at": "2026-12-02T21:20:01Z"
     },
     "261204-chore-raise-lead-compaction-defaults-200k-300k": {
-      "registered_at": "2026-12-04T02:55:00Z"
+      "registered_at": "2026-12-04T02:55:00Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-04T03:30:37Z"
+      }
     },
     "261204-feat-companion-brain-popup-3phase-preset-indicators": {
       "registered_at": "2026-12-04T02:27:23Z"
