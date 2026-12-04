@@ -484,7 +484,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T00:42:25Z"
+        "touched_at": "2026-12-04T00:44:30Z",
+        "impl": {
+          "branch": "impl/develop/stark-rehab-poppy"
+        }
       }
     },
     "261203-feat-settings-appearance-fonts-and-messenger-themes": {
