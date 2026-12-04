@@ -1638,6 +1638,7 @@
   "js.lmenu.pill.applied": "Aplicado",
   "js.lmenu.readonly": "Los agentes hijos no pueden cambiar de harness, fijar un nivel de permisos ni alternar el acceso MCP.",
   "js.lmenu.target_model": "Modelo de destino",
+  "js.loading": "Cargando…",
   "js.login.copied": "Enlace de inicio de sesión copiado. Úsalo una sola vez en un plazo de 10 minutos.",
   "js.login.copyfail": "No se pudo copiar un enlace de inicio de sesión.",
   "js.memo.toolong": "La nota es demasiado larga: {0} bytes (límite {1})",

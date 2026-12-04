@@ -1638,6 +1638,7 @@
   "js.lmenu.pill.applied": "Angewendet",
   "js.lmenu.readonly": "Unteragenten können weder den Harness wechseln noch eine Berechtigungsstufe setzen oder MCP-Zugriff umschalten.",
   "js.lmenu.target_model": "Zielmodell",
+  "js.loading": "Laden…",
   "js.login.copied": "Anmeldelink kopiert. Verwenden Sie ihn einmal innerhalb von 10 Minuten.",
   "js.login.copyfail": "Der Anmeldelink konnte nicht kopiert werden.",
   "js.memo.toolong": "Notiz ist zu lang: {0} Bytes (Limit {1})",

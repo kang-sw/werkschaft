@@ -1638,6 +1638,7 @@
   "js.lmenu.pill.applied": "適用済み",
   "js.lmenu.readonly": "子エージェントはハーネス切り替え、権限レベルの設定、MCP アクセスの切り替えができません。",
   "js.lmenu.target_model": "切り替え先モデル",
+  "js.loading": "読み込み中…",
   "js.login.copied": "ログインリンクをコピーしました。10分以内に1回だけ使ってください。",
   "js.login.copyfail": "ログインリンクをコピーできませんでした。",
   "js.memo.toolong": "メモが長すぎます: {0} バイト(上限 {1})",
