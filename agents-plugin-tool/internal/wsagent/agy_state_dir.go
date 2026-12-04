@@ -8,6 +8,17 @@ import (
 	"time"
 )
 
+func agyConversationsDir(geminiDir string) string {
+	return filepath.Join(geminiDir, "antigravity-cli", "conversations")
+}
+
+func agyBrainDirs(geminiDir string) []string {
+	return []string{
+		filepath.Join(geminiDir, "antigravity-cli", "brain"),
+		filepath.Join(geminiDir, "brain"),
+	}
+}
+
 // pruneEphemeralStateDir bounds an ephemeral slot's isolated agy state
 // directory (ephemeralStatePruner).
 func (AgyBackend) pruneEphemeralStateDir(dir, keepSession string, maxKeep int) {
@@ -28,10 +39,7 @@ func pruneAgyGeminiDir(geminiDir, keepSession string, maxKeep int) {
 
 	// Prune brain/<session-id> subdirectories under <geminiDir>/antigravity-cli/brain
 	// and <geminiDir>/brain.
-	for _, brainDir := range []string{
-		filepath.Join(geminiDir, "antigravity-cli", "brain"),
-		filepath.Join(geminiDir, "brain"),
-	} {
+	for _, brainDir := range agyBrainDirs(geminiDir) {
 		entries, err := os.ReadDir(brainDir)
 		if err != nil {
 			continue

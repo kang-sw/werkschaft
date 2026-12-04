@@ -1,12 +1,84 @@
 package wsagent
 
 import (
+	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
+
+const nativeDiscardLeadGrace = 24 * time.Hour
+
+func (r *Runner) hasOtherSlotSessionRef(excludeID, backend, slotID, sessionID string, now time.Time) bool {
+	normSlot := wscred.NormalizeAccountSlotID(slotID)
+	var convs []*conv
+	var records []Record
+	var coldIDs []string
+	r.mu.Lock()
+	for id, c := range r.convs {
+		if id != excludeID {
+			convs = append(convs, c)
+		}
+	}
+	for id, s := range r.closedIndex {
+		if id == excludeID || s.state.Backend != backend || wscred.NormalizeAccountSlotID(s.state.AccountSlotID) != normSlot {
+			continue
+		}
+		if !r.parked[id] && !(s.state.ClosedAt == "" && s.state.HandedOffAt != "") &&
+			!(s.state.Lead && !s.record().nativeDiscardedForClose() && (s.retiredAt.IsZero() || now.Sub(s.retiredAt) < nativeDiscardLeadGrace)) {
+			continue
+		}
+		if rec, ok := r.closed[id]; ok {
+			records = append(records, rec)
+		} else {
+			coldIDs = append(coldIDs, id)
+		}
+	}
+	r.mu.Unlock()
+	// c.record takes c.mu; never nest it under the runner lock.
+	for _, c := range convs {
+		rec := c.record()
+		if rec.ReplyID != excludeID && rec.Backend == backend && rec.SessionID == sessionID && wscred.NormalizeAccountSlotID(rec.AccountSlotID) == normSlot {
+			return true
+		}
+	}
+	for _, rec := range records {
+		if rec.SessionID == sessionID {
+			return true
+		}
+	}
+	for _, id := range coldIDs {
+		rec, ok := r.loadClosedRecord(id)
+		// An unreadable protected record cannot prove the source unshared.
+		if !ok || rec.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runner) cleanupMigratedSlotCopy(excludeID, backend, srcSlotID, srcHome, sessionID string) {
+	if r == nil || sessionID == "" || srcHome == "" {
+		return
+	}
+	d := r.nativeDiscarder(backend)
+	if d == nil || r.managedSlotsRoot() == "" {
+		return
+	}
+	if r.hasOtherSlotSessionRef(excludeID, backend, srcSlotID, sessionID, r.opts.Now()) {
+		return
+	}
+	if err := d.DiscardNativeSession(context.Background(), DiscardSpec{
+		SessionID: sessionID, AccountSlotID: wscred.NormalizeAccountSlotID(srcSlotID),
+		SlotConfigDir: srcHome, ManagedSlotsRoot: r.managedSlotsRoot(),
+	}); err != nil && r.opts.Log != nil {
+		fmt.Fprintf(r.opts.Log, "agent %s: migrated slot native session cleanup warning (%s/%s): %v\n", excludeID, backend, srcSlotID, err)
+	}
+}
 
 func (r *Runner) managedSlotsRoot() string {
 	if r == nil || strings.TrimSpace(r.opts.Dir) == "" {
