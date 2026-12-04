@@ -66,3 +66,20 @@ func TestTopicUserCloseLocalizedAssets(t *testing.T) {
 		t.Fatalf("English close copy = %q", got)
 	}
 }
+
+func TestTopicHoldHeaderStates(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		items []ItemView
+		state string
+	}{
+		{"empty", nil, `aria-pressed="false" hidden`},
+		{"open", []ItemView{{}}, `>Hold</button><button type="button" class="btn mini wb-topic-close"`},
+		{"held", []ItemView{{Held: true}}, `>Resume</button><button type="button" class="btn mini wb-topic-close"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := render(t, View{Layout: LayoutFull, Lang: "en", Topics: []TopicView{{Name: "topic", Label: "Topic", Policy: tc.items}}})
+			wantAll(t, out, `class="btn mini wb-topic-hold"`, tc.state)
+		})
+	}
+}

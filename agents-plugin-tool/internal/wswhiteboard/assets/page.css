@@ -431,3 +431,11 @@ a { color: var(--wb-primary); }
 .tbar button.chip[data-tbar-ask][hidden] { display: none; }
 .tbar button.chip[data-tbar-ask]:hover { filter: brightness(1.12); }
 .tbar button.chip[data-tbar-ask]:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+/* Per-topic one-shot hold/resume, beside the close control. */
+.tbar .wb-topic-hold { flex: none; height: 24px; padding: 0 7px; border: 0; border-radius: 7px; background: var(--wb-wash); color: inherit; white-space: nowrap; }
+.tbar .wb-topic-hold[hidden] { display: none; }
+.tbar .wb-topic-hold:hover { background: var(--wb-muted); }
+.tbar .wb-topic-hold[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-warn) 16%, transparent); color: var(--wb-warn-ink); }
+.wb-topic-hold:disabled { cursor: default; opacity: .45; }
+.wb-topic-hold:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }

@@ -68,6 +68,22 @@ const [base, workBase, root] = process.argv.slice(2);
     assert.equal(await bar.locator('.wb-chip-held').getAttribute('data-status-count'),String(held));
     assert.equal(await bar.locator('.wb-chip-ans').getAttribute('data-status-count'),String(answered));
    }
+   const topicHold = page.locator('section.topic[data-topic="A"] .wb-topic-hold');
+   assert.equal(await topicHold.textContent(), 'Resume');
+   let topicResponse = tab.waitForResponse(r => r.url().endsWith('/board/holds') && r.request().method()==='POST');
+   await topicHold.click();
+   assert.equal((await topicResponse).status(), 200);
+   await page.waitForFunction(() => document.querySelector('section.topic[data-topic="A"] .wb-topic-hold').textContent === 'Hold');
+   assert.deepEqual(posts.at(-1).body, {ids:['1','2'], held:false});
+   assert(await page.locator('#item-4').evaluate(e => e.classList.contains('wb-held') || e.hasAttribute('data-wb-held')));
+   assert.equal(await button.isEnabled(), true);
+   topicResponse = tab.waitForResponse(r => r.url().endsWith('/board/holds') && r.request().method()==='POST');
+   await topicHold.click();
+   assert.equal((await topicResponse).status(), 200);
+   await page.waitForFunction(() => document.querySelector('section.topic[data-topic="A"] .wb-topic-hold').textContent === 'Resume');
+   assert.deepEqual(posts.at(-1).body, {ids:['1','2'], held:true});
+   await page.waitForFunction(() => document.querySelector('.board-hold-all').disabled);
+   console.log(theme + ': per-topic resume/hold and sibling isolation passed');
    // Put A's asks below the viewport to exercise the real floating capsule.
    await page.evaluate(() => { document.getElementById('bcol').scrollTop = 0; window.wbPill.update(); });
    await page.waitForFunction(() => {
