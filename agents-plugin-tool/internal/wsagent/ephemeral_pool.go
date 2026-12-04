@@ -66,6 +66,14 @@ var (
 	ErrEphemeralStartFailed = errors.New("ephemeral pool: start failed")
 )
 
+// ephemeralStartError adds a classification without altering existing text or
+// the wrapped error chain used by callers (including context cancellation).
+type ephemeralStartError struct{ err error }
+
+func (e ephemeralStartError) Error() string        { return e.err.Error() }
+func (e ephemeralStartError) Unwrap() error        { return e.err }
+func (e ephemeralStartError) Is(target error) bool { return target == ErrEphemeralStartFailed }
+
 // AcquireSpec identifies an exact warm slot and its rotation/idle policy.
 type AcquireSpec struct {
 	AccountSlotID string
@@ -226,6 +234,17 @@ func (l *fifoLock) unlockLocked() {
 	l.locked = false
 }
 
+// ephemeralPhaseTimer keeps phase budgets independent of context deadlines so
+// tests can drive the response-start/inference handoff without elapsed time.
+type ephemeralPhaseTimer interface {
+	C() <-chan time.Time
+	Stop() bool
+}
+
+type realEphemeralPhaseTimer struct{ *time.Timer }
+
+func (t realEphemeralPhaseTimer) C() <-chan time.Time { return t.Timer.C }
+
 type ephemeralSlot struct {
 	key  ephemeralSlotKey
 	gate fifoLock
@@ -237,6 +256,8 @@ type ephemeralSlot struct {
 
 	// Fields owned exclusively by the goroutine holding gate (or by pool
 	// eviction/Close once removed from pool.slots with inUse == 0):
+	// pendingSend is joined by recovery before gate ownership can be released.
+	pendingSend <-chan error
 	proc        Process
 	controls    processControls
 	lifecycle   LifecyclePolicy
@@ -265,6 +286,7 @@ type EphemeralPool struct {
 	recoveryTimeout    time.Duration
 	maxStateSessions   int
 	now                func() time.Time
+	newPhaseTimer      func(time.Duration) ephemeralPhaseTimer
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -321,10 +343,13 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 		recoveryTimeout:    ephemeralRecoveryTimeout,
 		maxStateSessions:   maxState,
 		now:                nowFn,
-		ctx:                ctx,
-		cancel:             cancel,
-		callLog:            NewEphemeralCallLog(DefaultEphemeralLogCapacity, DefaultEphemeralLogMaxBodyBytes, nowFn),
-		slots:              make(map[ephemeralSlotKey]*ephemeralSlot),
+		newPhaseTimer: func(d time.Duration) ephemeralPhaseTimer {
+			return realEphemeralPhaseTimer{time.NewTimer(d)}
+		},
+		ctx:     ctx,
+		cancel:  cancel,
+		callLog: NewEphemeralCallLog(DefaultEphemeralLogCapacity, DefaultEphemeralLogMaxBodyBytes, nowFn),
+		slots:   make(map[ephemeralSlotKey]*ephemeralSlot),
 	}
 	sweep := opts.SweepInterval
 	if sweep == 0 {
@@ -480,7 +505,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 				errText:   outErr.Error(),
 				hasError:  true,
 			})
-			return "", outErr
+			return "", ephemeralStartError{outErr}
 		}
 	}
 	backend, err := p.backendFor(strings.TrimSpace(req.Acquire.Harness))
@@ -491,7 +516,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			errText:   err.Error(),
 			hasError:  true,
 		})
-		return "", err
+		return "", ephemeralStartError{err}
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -508,7 +533,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			errText:   err.Error(),
 			hasError:  true,
 		})
-		return "", err
+		return "", ephemeralStartError{err}
 	}
 
 	handedOff := false
@@ -519,10 +544,6 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		}
 	}()
 
-	timeout := req.Timeout
-	if timeout <= 0 {
-		timeout = p.defaultTimeout
-	}
 	readyCtx, cancelReady := p.deriveCallContext(ctx, p.startupTimeout)
 	defer cancelReady()
 
@@ -535,7 +556,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			errText:   err.Error(),
 			hasError:  true,
 		})
-		return "", err
+		return "", ephemeralStartError{err}
 	}
 	gateReleased := false
 	defer func() {
@@ -561,7 +582,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		p.callLog.finish(callID, ephemeralFinishSpec{
 			status: st, errorCode: code, errText: err.Error(), hasError: true,
 		})
-		return "", err
+		return "", ephemeralStartError{err}
 	}
 
 	if slot.proc != nil && p.slotStale(slot) {
@@ -580,7 +601,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 				errText:   err.Error(),
 				hasError:  true,
 			})
-			return "", err
+			return "", ephemeralStartError{err}
 		}
 	}
 	if slot.proc == nil {
@@ -597,7 +618,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 				errText:   err.Error(),
 				hasError:  true,
 			})
-			return "", err
+			return "", ephemeralStartError{err}
 		}
 	}
 	if err := readyCtx.Err(); err != nil {
@@ -611,14 +632,14 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			errText:   err.Error(),
 			hasError:  true,
 		})
-		return "", err
+		return "", ephemeralStartError{err}
 	}
 
 	cancelReady()
-	callCtx, cancelTurn := p.deriveCallContext(ctx, timeout)
+	callCtx, cancelTurn := p.deriveTurnContext(ctx, req)
 	defer cancelTurn()
 	p.callLog.setStatus(callID, EphemeralStatusRunning)
-	reply, usage, timedOut, err := p.runTurn(callCtx, slot, req.Prompt)
+	reply, usage, timedOut, err := p.runTurn(callCtx, slot, req)
 	if timedOut {
 		// Record terminal state immediately when caller returns, before the
 		// async cleanup goroutine runs.
@@ -800,6 +821,16 @@ func (p *EphemeralPool) InvalidateHarness(harness string) int {
 	return len(evicted)
 }
 
+func (p *EphemeralPool) deriveTurnContext(ctx context.Context, req EphemeralRequest) (context.Context, context.CancelFunc) {
+	timeout := req.Timeout
+	if req.ResponseStartTimeout > 0 || req.InferenceTimeout > 0 {
+		timeout = 0
+	} else if timeout <= 0 {
+		timeout = p.defaultTimeout
+	}
+	return p.deriveCallContext(ctx, timeout)
+}
+
 func (p *EphemeralPool) deriveCallContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	merged, cancelMerged := context.WithCancel(ctx)
 	stop := context.AfterFunc(p.ctx, cancelMerged)
@@ -871,6 +902,17 @@ func (s *ephemeralSlot) didReset(maxStateSessions int) {
 // reclaimTurn owns slot.gate. Close unblocks Process controls on recovery
 // expiry; join the control goroutine before releasing the gate or deleting state.
 func (p *EphemeralPool) reclaimTurn(slot *ephemeralSlot) {
+	if slot.pendingSend != nil {
+		// The prompt may still be undelivered: Interrupt cannot guarantee a
+		// TurnEnd. Close unblocks transport Send, then join it before either
+		// deleting state or letting another caller use this slot.
+		_ = slot.proc.Close()
+		<-slot.pendingSend
+		slot.pendingSend = nil
+		slot.proc = nil
+		slot.closeProcess()
+		return
+	}
 	ctx, cancel := context.WithTimeout(p.ctx, p.recoveryTimeout)
 	defer cancel()
 	proc, controls := slot.proc, slot.controls
@@ -1082,14 +1124,50 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 	}
 }
 
-func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, prompt string) (string, *EphemeralCallUsage, bool, error) {
+// ephemeralTurnActivity excludes startup/reset metadata and independent status
+// traffic; only turn-scoped activity starts the inference completion budget.
+func ephemeralTurnActivity(ev Event) bool {
+	return ev.TurnStart || ev.ModelContent || ev.Retry != nil ||
+		(ev.Live != nil && ev.Live.Kind != wslive.KindStatus) || ev.TurnEnd || ev.Fatal != nil
+}
+
+func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req EphemeralRequest) (string, *EphemeralCallUsage, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return "", nil, false, err
+		return "", nil, false, ephemeralStartError{err}
 	}
 	// Clear any trailing buffered events from a prior turn (including
 	// BoundedRotation turns where Reset did not run) before sending.
 	slot.drainPendingEvents()
-	if err := slot.proc.Send(prompt); err != nil {
+	twoPhase := req.ResponseStartTimeout > 0 || req.InferenceTimeout > 0
+	var phaseTimer ephemeralPhaseTimer
+	var phaseC <-chan time.Time
+	phaseStarted := false
+	armPhase := func(d time.Duration) {
+		if phaseTimer != nil {
+			phaseTimer.Stop()
+		}
+		phaseC = nil
+		if d > 0 {
+			phaseTimer = p.newPhaseTimer(d)
+			phaseC = phaseTimer.C()
+		}
+	}
+	defer func() {
+		if phaseTimer != nil {
+			phaseTimer.Stop()
+		}
+	}()
+	var sent <-chan error
+	if twoPhase {
+		// Count from invocation, including time blocked in the transport. Read
+		// events alongside Send: activity can precede the transport's return.
+		armPhase(req.ResponseStartTimeout)
+		done := make(chan error, 1)
+		proc := slot.proc
+		slot.pendingSend = done
+		sent = done
+		go func() { done <- proc.Send(req.Prompt) }()
+	} else if err := slot.proc.Send(req.Prompt); err != nil {
 		return "", nil, false, err
 	}
 	var finalParts []string
@@ -1104,11 +1182,33 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, prompt
 		return &cp
 	}
 	events := slot.proc.Events()
+	terminal := false
+	var terminalReply string
+	var terminalErr error
 	for {
+		if terminal && sent == nil {
+			return terminalReply, usagePtr(), false, terminalErr
+		}
 		select {
+		case err := <-sent:
+			sent = nil
+			slot.pendingSend = nil
+			if err != nil {
+				return "", usagePtr(), false, err
+			}
+		case <-phaseC:
+			if phaseStarted {
+				return "", usagePtr(), true, ErrInferenceTimeout
+			}
+			return "", usagePtr(), true, ErrResponseStartTimeout
 		case ev, ok := <-events:
 			if !ok {
-				return "", usagePtr(), false, io.ErrClosedPipe
+				terminal, terminalErr, events = true, io.ErrClosedPipe, nil
+				continue
+			}
+			if twoPhase && !phaseStarted && ephemeralTurnActivity(ev) {
+				phaseStarted = true
+				armPhase(req.InferenceTimeout)
 			}
 			if ev.SessionID != "" {
 				slot.sessionID = ev.SessionID
@@ -1139,19 +1239,21 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, prompt
 				}
 			}
 			if ev.Fatal != nil {
-				return "", usagePtr(), false, ev.Fatal
+				terminal, terminalErr, events = true, ev.Fatal, nil
+				continue
 			}
 			if ev.TurnEnd {
-				if ev.TurnError != "" {
-					return "", usagePtr(), false, errors.New(ev.TurnError)
+				terminal, events = true, nil
+				switch {
+				case ev.TurnError != "":
+					terminalErr = errors.New(ev.TurnError)
+				case ev.ModelFailure != "":
+					terminalErr = errors.New(ev.ModelFailure)
+				case len(finalParts) > 0:
+					terminalReply = strings.Join(finalParts, "\n")
+				default:
+					terminalReply = lastPartial
 				}
-				if ev.ModelFailure != "" {
-					return "", usagePtr(), false, errors.New(ev.ModelFailure)
-				}
-				if len(finalParts) > 0 {
-					return strings.Join(finalParts, "\n"), usagePtr(), false, nil
-				}
-				return lastPartial, usagePtr(), false, nil
 			}
 		case <-ctx.Done():
 			return "", usagePtr(), true, ctx.Err()

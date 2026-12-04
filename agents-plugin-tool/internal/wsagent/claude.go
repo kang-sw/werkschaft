@@ -308,6 +308,7 @@ func claudeEphemeralArgs(spec StartSpec) []string {
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
 		"--verbose",
+		"--include-partial-messages",
 		"--setting-sources", "",
 		"--settings", string(settings),
 		"--strict-mcp-config",

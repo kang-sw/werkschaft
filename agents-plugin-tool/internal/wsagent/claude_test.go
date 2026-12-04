@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -718,5 +719,51 @@ func TestLiveWriterEndAgentsLeavesPiChildRows(t *testing.T) {
 	}
 	if got["native"] != wslive.StatusFailed || got["pi:child"] != wslive.StatusRunning {
 		t.Fatalf("agents after endAgents: %v", got)
+	}
+}
+
+func TestClaudeEphemeralPartialMessagesKeepReply(t *testing.T) {
+	spec := StartSpec{Ephemeral: true}
+	if args := claudeEphemeralArgs(spec); !slices.Contains(args, "--include-partial-messages") {
+		t.Fatalf("ephemeral args lack partial messages: %v", args)
+	}
+	for _, partials := range []bool{false, true} {
+		t.Run(fmt.Sprintf("partials=%v", partials), func(t *testing.T) {
+			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
+				p := newFakeEphemeralProcess(idx, true)
+				p.onSend = func(p *fakeEphemeralProcess, _ string) {
+					mapper := newClaudeMapper(spec)
+					lines := []string{}
+					if partials {
+						lines = append(lines,
+							`{"type":"stream_event","event":{"type":"message_start","message":{"role":"assistant"}}}`,
+							`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial draft"}}}`)
+						for _, line := range lines {
+							for _, ev := range mapper.mapLine([]byte(line), nopReplies{}) {
+								if !ev.ModelContent || ev.Live != nil {
+									t.Errorf("non-lead partial = %+v", ev)
+								}
+								p.events <- ev
+							}
+						}
+					}
+					for _, line := range []string{
+						`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"final answer"}]}}`,
+						`{"type":"result","subtype":"success","is_error":false,"result":"final answer"}`,
+					} {
+						for _, ev := range mapper.mapLine([]byte(line), nopReplies{}) {
+							p.events <- ev
+						}
+					}
+				}
+				return p
+			}}
+			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+			defer pool.Close()
+			reply, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude}, Prompt: "answer"})
+			if err != nil || reply != "final answer" {
+				t.Fatalf("reply=%q error=%v", reply, err)
+			}
+		})
 	}
 }
