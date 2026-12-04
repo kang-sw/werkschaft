@@ -294,8 +294,12 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 
 /* banner: the whiteboard sheet hides every .banner until .show; this one
    follows its hidden attribute instead */
-#dash-banner { display: block; position: static; flex: none; margin: 0 0 10px; padding: 6px 14px; border-radius: 10px; background: var(--wb-now); color: var(--wb-on-now); font-size: 13px; font-weight: 600; text-align: center; cursor: default; box-shadow: var(--wb-shadow); }
+#dash-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; position: static; flex: none; margin: 0 0 10px; padding: 6px 14px; border-radius: 10px; background: var(--wb-now); color: var(--wb-on-now); font-size: 13px; font-weight: 600; text-align: center; cursor: default; box-shadow: var(--wb-shadow); }
 #dash-banner[hidden] { display: none; }
+#dash-banner .dash-banner-btn { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--wb-on-now) 18%, transparent); color: var(--wb-on-now); font: 700 12px var(--wb-sans); cursor: pointer; transition: background .12s ease; }
+#dash-banner .dash-banner-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-on-now) 28%, transparent); }
+#dash-banner .dash-banner-btn:focus-visible { outline: 1.5px solid var(--wb-on-now); outline-offset: 1px; }
+#dash-banner .dash-banner-btn:disabled { opacity: .55; cursor: not-allowed; }
 /* handed: the notice of a session handed to a terminal, under the banner,
    with the command that resumes it there and its copy button */
 .handed { display: flex; align-items: flex-start; gap: 9px; flex: none; margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--wb-line); border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); font-size: 13px; box-shadow: var(--wb-shadow); }
