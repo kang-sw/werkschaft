@@ -26,7 +26,7 @@
   var bgSplitEl = null, bgCountsEl = null, bgStopBtn = null, bgStopHold = null;
   var bgListRequest = null, bgListDirty = false;
   var bgTailState = null, bgTailTimer = 0, bgTailAC = null;
-  var bgTickTimer = 0, bgCopyTimer = 0;
+  var bgTickTimer = 0, bgCopyTimer = 0, bgRootObserver = null;
   var bgPendingSel = "", bgJumpAnchor = null;
 
   function bgExecOpen() { return bgSt.open; }
@@ -178,6 +178,11 @@
     window.addEventListener("resize", function () {
       if (bgSt.open) bgPosition();
     });
+    if (!bgRootObserver && window.MutationObserver) {
+      bgRootObserver = new MutationObserver(function () {
+        if (bgSt.open) bgPosition();
+      });
+    }
 
     function bgOnVisibility() {
       if (!bgSt.open) return;
@@ -202,7 +207,16 @@
     var vw = window.innerWidth || doc.documentElement.clientWidth || 1024;
     var vh = window.innerHeight || doc.documentElement.clientHeight || 768;
     var margin = 8;
-    var popW = Math.min(500, Math.max(260, vw - margin * 2));
+    var minLeft = margin;
+    var railEl = doc.querySelector("#rail, .rail-ph");
+    if (railEl) {
+      var railRect = railEl.getBoundingClientRect();
+      if (railRect.width > 0 && typeof getComputedStyle === "function" && getComputedStyle(railEl).position !== "fixed") {
+        minLeft = Math.max(minLeft, Math.ceil(railRect.right) + margin);
+      }
+    }
+    var maxAvailW = Math.max(220, vw - minLeft - margin);
+    var popW = Math.min(500, maxAvailW);
     bgPop.style.width = popW + "px";
     var rect = null;
     if (bgbadge && !bgbadge.hidden) {
@@ -222,7 +236,7 @@
     }
     if (!rect) rect = { right: vw - margin, top: vh - margin };
     var left = rect.right - popW;
-    left = Math.max(margin, Math.min(left, vw - popW - margin));
+    left = Math.max(minLeft, Math.min(left, vw - popW - margin));
     var availAbove = Math.max(220, rect.top - 18);
     var maxH = Math.min(520, availAbove, Math.max(220, vh - margin * 2));
     var bottom = Math.max(margin, vh - rect.top + 10);
@@ -257,6 +271,9 @@
     bgSt.error = false;
     bgSt.loading = bgSt.jobs.length === 0;
     bgPop.hidden = false;
+    if (bgRootObserver && doc.documentElement) {
+      bgRootObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-rail-collapsed", "style"] });
+    }
     if (bgbadge) bgbadge.setAttribute("aria-expanded", "true");
     bgRenderAll();
     bgPosition();
@@ -277,6 +294,7 @@
     bgDockJob = "";
     clearTimeout(bgCopyTimer);
     bgCopyTimer = 0;
+    if (bgRootObserver) bgRootObserver.disconnect();
     if (bgPop) bgPop.hidden = true;
     if (bgbadge) {
       bgbadge.setAttribute("aria-expanded", "false");

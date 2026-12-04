@@ -98,7 +98,7 @@ q = function (sel) {
   if (/time\[data-ms\]/.test(sel)) return [{}];
   if (sel === "#sse") return [indicator];
   if (sel === ".rpop:not([hidden])") return railPops;
-  if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open]") return railPops.concat(linkMenus, tkDrawers);
+  if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden])") return railPops.concat(linkMenus, tkDrawers);
   return [];
 };
 `+mustAsset(t, "shell.js")+dashboardFuncs(t, "docHidden", "syncPageVisibility")+open+connect+show+tick+post+search+frame+`
