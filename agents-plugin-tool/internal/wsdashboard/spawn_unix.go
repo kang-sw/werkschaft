@@ -10,7 +10,7 @@ import (
 
 // startDetached starts exe in a new session, so it has no controlling
 // terminal and no hangup or job-control signal aimed at the caller reaches it.
-func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout *os.File, _ bool) (*exec.Cmd, error) {
+func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout *os.File, _ detachMode) (*exec.Cmd, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
 	if stdin != nil {
@@ -24,5 +24,5 @@ func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout
 }
 
 func startDetached(exe string, args []string, dir string) (*exec.Cmd, error) {
-	return startDetachedWithPipes(exe, args, dir, nil, nil, false)
+	return startDetachedWithPipes(exe, args, dir, nil, nil, detachCold)
 }
