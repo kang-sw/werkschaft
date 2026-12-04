@@ -49,15 +49,17 @@ func TestRailRowMetaBrowser(t *testing.T) {
 	})
 	type spec struct {
 		id, harness, label, msg string
-		user, working           bool
+		user, working, hosted   bool
+		phase, approvalTool     string
+		lastToolAgo             time.Duration
 		agents, questions       int
 	}
 	const wb = "Whiteboard: http://127.0.0.1:47213/wb/devenv/rail-meta#topic-3"
 	specs := []spec{
-		{id: "metaparent", harness: "claude", label: "메타 라인 목업 정리", msg: wb, working: true, agents: 1, questions: 2},
-		{id: "kidone", harness: "claude", label: "worker: rail drag reorder", working: true, agents: 2, questions: 1},
-		{id: "kidtwo", harness: "codex", label: "review: whiteboard relay", working: true},
-		{id: "kidthree", harness: "pi", label: "pi: lockup svg pass", working: true},
+		{id: "metaparent", harness: "claude", label: "메타 라인 목업 정리", msg: wb, working: true, agents: 1, questions: 2, lastToolAgo: 3 * time.Minute},
+		{id: "kidone", harness: "claude", label: "worker: rail drag reorder", working: true, agents: 2, questions: 1, lastToolAgo: 2 * time.Minute},
+		{id: "kidtwo", harness: "codex", label: "review: whiteboard relay", working: true, lastToolAgo: 90 * time.Second},
+		{id: "kidthree", harness: "pi", label: "pi: lockup svg pass", working: true, lastToolAgo: 45 * time.Second},
 		{id: "kidfour", harness: "claude", label: "ticket draft: center scroll"},
 		{id: "kidfive", harness: "codex", label: "audit-doc fresh read"},
 		{id: "idleparent", harness: "claude", label: "release gate sweep", msg: "Merged develop into main; waiting for the canary ledger."},
@@ -66,15 +68,21 @@ func TestRailRowMetaBrowser(t *testing.T) {
 		{id: "idlethree", harness: "pi", label: "idle child three"},
 		{id: "idlefour", harness: "claude", label: "idle child four"},
 		{id: "idlefive", harness: "codex", label: "idle child five"},
-		{id: "agentsrow", harness: "codex", label: "dashboard i18n pass", msg: "Updating ko strings for the rail fold and the usage popover.", working: true, agents: 3},
+		{id: "agentsrow", harness: "codex", label: "dashboard i18n pass", msg: "Updating ko strings for the rail fold and the usage popover.", working: true, agents: 3, lastToolAgo: 2 * time.Minute},
 		{id: "fourrow", harness: "codex", label: "four", agents: 4},
-		{id: "plainrow", harness: "claude", label: "mailbox peer chat", msg: "ping me when the whiteboard topic settles.", user: true},
+		{id: "plainrow", harness: "claude", label: "mailbox peer chat", msg: "ping me when the whiteboard topic settles.", user: true, lastToolAgo: 5 * time.Minute},
 		{id: "dotrow", harness: "claude", label: "ship notes draft", msg: "Release notes for the next patch: rail drag reorder, working-children count.", working: true, agents: 12, questions: 1},
 		{id: "hundredrow", harness: "codex", label: "hundred", agents: 100},
+		{id: "actwork", harness: "claude", label: "ws-ui", working: true, phase: wslive.PhaseThinking, lastToolAgo: 30 * time.Second},
+		{id: "acttool", harness: "codex", label: "build", working: true, phase: wslive.PhaseTool, lastToolAgo: 15 * time.Second},
+		{id: "actreply", harness: "claude", label: "api", working: true, phase: wslive.PhaseReplying, lastToolAgo: 45 * time.Second},
+		{id: "actcompact", harness: "pi", label: "sync", working: true, phase: wslive.PhaseCompacting, lastToolAgo: time.Minute},
+		{id: "actlong", harness: "claude", label: "session-rail-compact-activity-slot-overflow", working: true, phase: wslive.PhaseTool, lastToolAgo: 20 * time.Second},
+		{id: "approw", harness: "claude", label: "deploy", hosted: true, phase: wslive.PhasePermission, approvalTool: "Bash", lastToolAgo: 10 * time.Second},
 	}
 	now := time.Now()
 	for _, s := range specs {
-		reg := Registration{ReplyID: s.id, Project: f.project, Harness: s.harness, RegisteredAt: stampFor(now), HeartbeatAt: stampFor(now)}
+		reg := Registration{ReplyID: s.id, Project: f.project, Harness: s.harness, Hosted: s.hosted, RegisteredAt: stampFor(now), HeartbeatAt: stampFor(now)}
 		if err := WriteRegistration(f.dir, reg); err != nil {
 			t.Fatal(err)
 		}
@@ -82,11 +90,21 @@ func TestRailRowMetaBrowser(t *testing.T) {
 		if err := f.d.setSessionLabel(s.id, s.label); err != nil {
 			t.Fatal(err)
 		}
-		snap := &wslive.Snapshot{SchemaVersion: 1, Adapter: s.harness, UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000,
-			Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}}
-		if s.working {
-			snap.Lead.Phase = wslive.PhaseReplying
+		phase := wslive.PhaseIdle
+		if s.phase != "" {
+			phase = s.phase
+		} else if s.working {
+			phase = wslive.PhaseReplying
 		}
+		lead := wslive.Lead{Activity: wslive.Activity{Phase: phase}}
+		if s.approvalTool != "" {
+			lead.Permission = &wslive.Permission{ToolName: s.approvalTool}
+		}
+		if s.lastToolAgo > 0 {
+			toolEnd := now.Add(-s.lastToolAgo).UnixMilli()
+			lead.Batches = []wslive.BatchView{{Seq: 1, CallCount: 1, StartedAt: toolEnd - 5000, EndedAt: toolEnd}}
+		}
+		snap := &wslive.Snapshot{SchemaVersion: 1, Adapter: s.harness, UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000, Lead: lead}
 		for i := 0; i < s.agents; i++ {
 			snap.Agents = append(snap.Agents, wslive.Agent{ID: s.id + "-sub-" + strconv.Itoa(i), Status: wslive.StatusRunning, StartedAt: now.UnixMilli()})
 		}
@@ -117,7 +135,7 @@ func TestRailRowMetaBrowser(t *testing.T) {
 			t.Fatalf("POST %s = %d %s", body, code, raw)
 		}
 	}
-	layout(`{"op":"import","order":["metaparent","kidone","kidtwo","kidthree","kidfour","kidfive","idleparent","idleone","idletwo","idlethree","idlefour","idlefive","agentsrow","fourrow","plainrow","dotrow","hundredrow","livesession","boardsession"]}`)
+	layout(`{"op":"import","order":["metaparent","kidone","kidtwo","kidthree","kidfour","kidfive","idleparent","idleone","idletwo","idlethree","idlefour","idlefive","agentsrow","fourrow","plainrow","dotrow","hundredrow","actwork","acttool","actreply","actcompact","actlong","approw","livesession","boardsession"]}`)
 	for _, k := range []string{"kidone", "kidtwo", "kidthree", "kidfour", "kidfive"} {
 		layout(`{"op":"attach","rid":"` + k + `","parent":"metaparent"}`)
 	}

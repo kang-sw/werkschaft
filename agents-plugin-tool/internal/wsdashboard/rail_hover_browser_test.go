@@ -37,22 +37,62 @@ func TestRailHoverUpdatesBrowser(t *testing.T) {
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
 	})
+	fixedToolAt := time.Now().Add(-2 * time.Minute).UnixMilli()
 	updates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Each push changes hover-only evidence: the working turn's start, or
-		// the idle session's last-turn duration. The script waits for its mark.
+		// Each push changes hover-only evidence (the working turn's start or
+		// the idle session's last-turn duration) or a working .ract stage with
+		// LastTool held fixed. The script waits for its mark.
 		now := time.Now()
+		q := r.URL.Query()
+		stage := q.Get("stage")
 		lead := wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking}, TurnStartedAt: now.UnixMilli()}
+		agents := []wslive.Agent{{ID: "hover-child", Status: wslive.StatusRunning}}
 		mark := fmt.Sprintf(`data-ms="%d"`, now.UnixMilli())
-		if r.URL.Query().Get("idle") == "1" {
+		if q.Get("idle") == "1" {
 			lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}, PreviousTurnMs: now.UnixMilli()%1e9 + 1}
 			mark = fmt.Sprintf(`data-span="%d"`, lead.PreviousTurnMs)
+		} else if stage != "" {
+			toolEnd := fixedToolAt
+			if q.Get("lasttool") == "advance" {
+				toolEnd = fixedToolAt + 60_000
+			}
+			batches := []wslive.BatchView{{Seq: 1, CallCount: 1, StartedAt: toolEnd - 5000, EndedAt: toolEnd}}
+			agents = nil
+			switch stage {
+			case "thinking":
+				lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking, Batches: batches}, TurnStartedAt: now.UnixMilli()}
+			case "toolprep":
+				batches = append(batches, wslive.BatchView{
+					Seq: 2, StartedAt: now.UnixMilli(),
+					Generating: &wslive.GeneratingView{Kind: wslive.PhaseTool, PhaseStartedAt: now.UnixMilli(), ToolName: "Read", Chars: 12},
+				})
+				lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking, Batches: batches}, TurnStartedAt: now.UnixMilli()}
+			case "tool":
+				lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseTool, Batches: batches}, TurnStartedAt: now.UnixMilli()}
+			case "reply":
+				lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying, Batches: batches}, TurnStartedAt: now.UnixMilli()}
+			case "compacting":
+				lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseCompacting, Batches: batches}, TurnStartedAt: now.UnixMilli()}
+			case "tool_sub":
+				lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseTool, Batches: batches}, TurnStartedAt: now.UnixMilli()}
+				agents = []wslive.Agent{{ID: "hover-child", Status: wslive.StatusRunning, StartedAt: fixedToolAt}}
+			case "subagent":
+				lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking, Batches: batches}, TurnStartedAt: now.UnixMilli()}
+				agents = []wslive.Agent{{ID: "hover-child", Status: wslive.StatusRunning, StartedAt: fixedToolAt}}
+			case "compacting_sub":
+				lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseCompacting, Batches: batches}, TurnStartedAt: now.UnixMilli()}
+				agents = []wslive.Agent{{ID: "hover-child", Status: wslive.StatusRunning, StartedAt: fixedToolAt}}
+			case "idle_fixed":
+				lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle, Batches: batches}, PreviousTurnMs: now.UnixMilli()%1e9 + 1}
+				mark = fmt.Sprintf(`data-span="%d"`, lead.PreviousTurnMs)
+			}
 		}
 		writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
-			SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000, Lead: lead, Agents: []wslive.Agent{{ID: "hover-child", Status: wslive.StatusRunning}},
+			SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000, Lead: lead, Agents: agents,
 		})
 		// The fake source does not fingerprint snapshots itself; model the
 		// production source's changed fingerprint to wake the rail stream.
-		f.src.set("livesession", SessionData{HasBoard: true, CountPolicy: map[bool]int{true: 2, false: 1}[r.URL.Query().Get("asks") == "2"], Fingerprint: now.String(), SnapshotUpdatedAt: now})
+		f.src.set("livesession", SessionData{HasBoard: true, CountPolicy: map[bool]int{true: 2, false: 1}[q.Get("asks") == "2"], Fingerprint: now.String(), SnapshotUpdatedAt: now})
 		f.d.Index().Refresh()
 		json.NewEncoder(w).Encode(map[string]string{"at": mark})
 	}))

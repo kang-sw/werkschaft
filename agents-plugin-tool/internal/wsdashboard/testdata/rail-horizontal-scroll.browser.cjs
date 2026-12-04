@@ -33,7 +33,11 @@ async function assertRailBounds(page, label) {
       const s1 = rs.querySelector('.s1');
       const link = rs.querySelector('.rl');
       const rid = rs.querySelector('.rid');
+      const hb = rs.querySelector('.hb');
       const tail = rs.querySelector('.drtail');
+      const ract = rs.querySelector('.ract');
+      const chip = rs.querySelector('.drtail > .chip');
+      const when = rs.querySelector('.when');
       const rhover = rs.querySelector('.d-rhover');
       return {
         id: rs.getAttribute('data-rid'),
@@ -42,7 +46,12 @@ async function assertRailBounds(page, label) {
         ridWidth: rid ? rid.getBoundingClientRect().width : 0,
         ridScrollWidth: rid ? rid.scrollWidth : 0,
         ridClientWidth: rid ? rid.clientWidth : 0,
+        hbWidth: hb ? hb.getBoundingClientRect().width : 0,
+        hbSm: hb ? hb.classList.contains('sm') : false,
         tailWidth: tail ? tail.getBoundingClientRect().width : 0,
+        ractWidth: ract ? ract.getBoundingClientRect().width : 0,
+        chip: chip ? { width: chip.getBoundingClientRect().width, right: chip.getBoundingClientRect().right, scrollWidth: chip.scrollWidth, clientWidth: chip.clientWidth } : null,
+        when: when ? { width: when.getBoundingClientRect().width, right: when.getBoundingClientRect().right, scrollWidth: when.scrollWidth, clientWidth: when.clientWidth } : null,
         rhoverWidth: rhover ? rhover.getBoundingClientRect().width : 0,
       };
     });
@@ -78,10 +87,37 @@ async function assertRailBounds(page, label) {
       `${label}: row ${row.id} .s1 height=${row.s1Height} (expected ~28px single-line)`
     );
     assert.equal(row.rhoverWidth, 0, `${label}: row ${row.id} must reserve zero .d-rhover width at rest`);
+    assert.ok(row.hbWidth >= (row.hbSm ? 18 : 23), `${label}: row ${row.id} Priority 1 .hb must stay unclipped (hbWidth=${row.hbWidth})`);
+    if (row.chip) {
+      assert.ok(
+        row.chip.width > 0 && row.chip.scrollWidth <= row.chip.clientWidth + 0.5 && row.chip.right <= metrics.rlistRight + 0.5,
+        `${label}: row ${row.id} Priority 1 .chip must stay unclipped (${JSON.stringify(row.chip)} vs rlistRight=${metrics.rlistRight})`
+      );
+    }
+    if (row.when) {
+      assert.ok(
+        row.when.width > 0 && row.when.scrollWidth <= row.when.clientWidth + 0.5 && row.when.right <= metrics.rlistRight + 0.5,
+        `${label}: row ${row.id} Priority 1 .when must stay unclipped (${JSON.stringify(row.when)} vs rlistRight=${metrics.rlistRight})`
+      );
+    }
+    if (row.ridScrollWidth > row.ridClientWidth + 0.5) {
+      assert.ok(
+        row.ractWidth <= 0.5,
+        `${label}: row ${row.id} Priority 3 .ract (${row.ractWidth}) must collapse to 0px before .rid truncates`
+      );
+    }
     if (id === 'shortrow') {
       assert.ok(
         row.ridScrollWidth <= row.ridClientWidth + 0.5 && row.ridWidth > 0,
         `${label}: short row ${id} label must not truncate while .drtail yields (scroll=${row.ridScrollWidth}, client=${row.ridClientWidth})`
+      );
+      continue;
+    }
+    if (row.chip) {
+      // Priority 1 (.chip) stays unclipped via .drtail { min-width: min-content }, so .rl keeps .hb plus remaining title space.
+      assert.ok(
+        row.rlWidth >= row.hbWidth && row.ridWidth > 0,
+        `${label}: approval row ${row.id} .rl retains .hb + title beside unclipped .chip (rlWidth=${row.rlWidth}, ridWidth=${row.ridWidth}, tailWidth=${row.tailWidth})`
       );
       continue;
     }

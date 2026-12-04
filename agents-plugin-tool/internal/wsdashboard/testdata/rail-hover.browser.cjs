@@ -31,9 +31,14 @@ const [base, updates] = process.argv.slice(2);
     await page.locator('.shp').waitFor({ state: 'visible' });
     await page.evaluate(() => {
       const rail = document.querySelector('#r-rail');
+      const ract = rail.querySelector('.rs[data-rid="livesession"] .ract');
       window.railBefore = {
         row: rail.querySelector('.rs[data-rid="livesession"]'),
         spinner: rail.querySelector('.rs[data-rid="livesession"] .hbr'),
+        ract,
+        ractAct: ract ? ract.getAttribute('data-act') : null,
+        ractText: ract ? ract.textContent : null,
+        ractMutations: 0,
         list: rail.querySelector('#rlist'), focus: document.activeElement,
         other: rail.querySelector('.rs[data-rid="boardsession"]'),
         hash: rail.getAttribute('data-h'), classMutations: 0
@@ -42,6 +47,10 @@ const [base, updates] = process.argv.slice(2);
         window.railBefore.classMutations += ms.filter(m => m.type === 'attributes').length;
       });
       window.railObserver.observe(rail, { subtree: true, attributes: true, attributeFilter: ['class'] });
+      window.ractObserver = new MutationObserver(ms => {
+        window.railBefore.ractMutations += ms.length;
+      });
+      if (ract) window.ractObserver.observe(ract, { attributes: true, childList: true, characterData: true, subtree: true });
     });
     async function update(query = '') {
       const { at } = await (await fetch(updates + query)).json();
@@ -60,7 +69,12 @@ const [base, updates] = process.argv.slice(2);
         r.querySelector('#rlist') === b.list, document.activeElement === b.focus,
         r.getAttribute('data-h') !== b.hash, b.classMutations];
     }), [true, true, true, true, true, 0], 'hover-only push keeps rows, spinner, scroll container and focus without re-marking');
-    await page.evaluate(() => window.railObserver.disconnect());
+    assert.deepEqual(await page.evaluate(() => {
+      const ract = document.querySelector('#r-rail .rs[data-rid="livesession"] .ract');
+      const b = window.railBefore;
+      return [ract === b.ract, ract.getAttribute('data-act') === b.ractAct, ract.textContent === b.ractText, b.ractMutations];
+    }), [true, true, true, 0], 'hover-only push leaves .ract untouched');
+    await page.evaluate(() => { window.railObserver.disconnect(); window.ractObserver.disconnect(); });
     // Opening after another push also reads current evidence, not a cached card.
     await page.locator('body').click({ position: { x: 1000, y: 800 } });
     const reopenedAt = await update();
@@ -142,7 +156,194 @@ const [base, updates] = process.argv.slice(2);
       b.remove();
       if (R.mergeRows(root, reordered, next) !== null) throw Error('missing live row did not fall back');
       if (R.rowInputHTML(input) !== raw) throw Error('canonical full HTML not preserved');
+
+      // Direct WsRail.mergeRows unit assertions for .ract in-place patching and fallback guards.
+      const actRow = (id, { act = null, text = '', extraAttr = '', inner = null, ractCls = 'ract', working = true, lastTool = 1000, hover = 'h1', includeRact = true } = {}) => {
+        const hbr = working ? '<span class="hbr"></span>' : '';
+        const attr = (act !== null ? ' data-act="' + act + '"' : '') + extraAttr;
+        const body = inner !== null ? inner : text;
+        const ractHtml = includeRact ? '<span class="' + ractCls + '"' + attr + '>' + body + '</span>' : '';
+        return '<div class="rs" data-rid="' + id + '"><div class="drbody"><div class="s1">' +
+          '<a class="rl" href="/s/' + id + '"><span class="hb" data-h="pi">' + hbr + '</span><span class="rid">' + id + '</span></a>' +
+          '<a class="drtail" href="/s/' + id + '">' + ractHtml + '<span class="drslot"><time class="when t" data-ms="' + lastTool + '">1m</time></span></a>' +
+          '</div></div><template class="shp-source">' + hover + '</template></div>';
+      };
+      const wrap = (aHtml, bHtml) => '<section>' + aHtml + bHtml + '</section>';
+      const root2 = doc.createElement('div');
+      doc.body.appendChild(root2);
+      try {
+        const raw2 = wrap(actRow('a', { act: 'working', text: 'Working', hover: 'h0' }), actRow('b', { act: null, text: '', working: false, hover: 'hb0' }));
+        root2.innerHTML = raw2;
+        let curInput = R.rowInputFull(raw2, doc);
+        const rowA = root2.querySelector('[data-rid="a"]');
+        const hbrA = rowA.querySelector('.hbr');
+        const ractA = rowA.querySelector('.ract');
+        const rlA = rowA.querySelector('.rl');
+        rowA.classList.add('cur');
+        rlA.focus();
+        let classMuts = 0;
+        const clsObs = new MutationObserver(ms => { classMuts += ms.length; });
+        clsObs.observe(root2, { subtree: true, attributes: true, attributeFilter: ['class'] });
+
+        // Stage transitions patch .ract in-place without replacing .rs/.hbr or mutating class.
+        for (const [stageAct, stageText, hoverVal] of [
+          ['tool', 'Running tool', 'h1'],
+          ['reply', 'Replying', 'h2'],
+          ['compacting', 'Compacting', 'h3'],
+          ['subagent', 'Subagent', 'h3'], // same template.shp-source: template node stays untouched!
+          [null, '', 'h4'],
+          ['working', 'Working', 'h5'],
+        ]) {
+          const prevTpl = rowA.querySelector(':scope > template.shp-source');
+          const sameHover = prevTpl.innerHTML === hoverVal;
+          const nextIn = R.rowInputPatch(curInput, {
+            hash: 's-' + stageAct + '-' + hoverVal,
+            order: ['a', 'b'],
+            rows: [{ key: 'a', hash: 'ra-' + stageAct, html: actRow('a', { act: stageAct, text: stageText, hover: hoverVal }) }]
+          }, doc);
+          if (!nextIn || R.mergeRows(root2, curInput, nextIn) !== false) throw Error('stage transition did not patch in-place: ' + stageAct);
+          if (root2.querySelector('[data-rid="a"]') !== rowA) throw Error('stage transition replaced .rs: ' + stageAct);
+          if (rowA.querySelector('.hbr') !== hbrA) throw Error('stage transition replaced .hbr: ' + stageAct);
+          if (rowA.querySelector('.ract') !== ractA) throw Error('stage transition replaced .ract: ' + stageAct);
+          if (!rowA.classList.contains('cur')) throw Error('stage transition lost .cur: ' + stageAct);
+          if (doc.activeElement !== rlA) throw Error('stage transition lost .rl focus: ' + stageAct);
+          if (ractA.getAttribute('data-act') !== stageAct || ractA.textContent !== stageText) throw Error('stage transition content mismatch: ' + stageAct);
+          if (sameHover && rowA.querySelector(':scope > template.shp-source') !== prevTpl) throw Error('unchanged shp-source was unnecessarily replaced');
+          if (!sameHover && rowA.querySelector(':scope > template.shp-source').innerHTML !== hoverVal) throw Error('changed shp-source not updated');
+          curInput = nextIn;
+        }
+        if (clsObs.takeRecords().length + classMuts !== 0) throw Error('stage transitions mutated class attribute');
+        clsObs.disconnect();
+
+        // Hover-only push leaves .ract untouched (zero mutations on .ract).
+        const ractObs = new MutationObserver(() => {});
+        ractObs.observe(ractA, { attributes: true, childList: true, characterData: true, subtree: true });
+        const hoverOnlyIn = R.rowInputPatch(curInput, {
+          hash: 'h-only', order: ['a', 'b'],
+          rows: [{ key: 'a', hash: 'ra-ho', html: actRow('a', { act: 'working', text: 'Working', hover: 'h6' }) }]
+        }, doc);
+        if (R.mergeRows(root2, curInput, hoverOnlyIn) !== false) throw Error('hover-only with .ract fell back');
+        if (ractObs.takeRecords().length !== 0) throw Error('hover-only mutated .ract');
+        ractObs.disconnect();
+        curInput = hoverOnlyIn;
+
+        // Validate-before-mutate: if row b fails validation, row a's .ract is not mutated.
+        const badB = { shell: curInput.shell, order: ['a', 'b'], rows: { a: { html: actRow('a', { act: 'reply', text: 'Replying', hover: 'h7' }) }, b: { html: '<p>bad</p>' } } };
+        if (R.mergeRows(root2, curInput, badB) !== null) throw Error('invalid sibling row did not abort mergeRows');
+        if (ractA.getAttribute('data-act') !== 'working' || ractA.textContent !== 'Working') throw Error('aborted mergeRows mutated row a');
+
+        // Fallbacks to full .rs replacement (returns true, replaces .rs):
+        const assertFallback = (label, nextOpts, beforeMut) => {
+          const prevNode = root2.querySelector('[data-rid="a"]');
+          if (beforeMut) beforeMut(prevNode);
+          const patched = R.rowInputPatch(curInput, {
+            hash: 'fb-' + label, order: ['a', 'b'],
+            rows: [{ key: 'a', hash: 'ra-' + label, html: actRow('a', nextOpts) }]
+          }, doc);
+          if (!patched) throw Error('patch invalid for fallback ' + label);
+          const res = R.mergeRows(root2, curInput, patched);
+          if (res !== true) throw Error('expected full .rs fallback (true) for ' + label + ', got ' + res);
+          if (root2.querySelector('[data-rid="a"]') === prevNode) throw Error('expected .rs replacement for ' + label);
+          curInput = patched;
+        };
+        assertFallback('extra-attr', { act: 'tool', text: 'Running tool', extraAttr: ' title="nope"', hover: 'h8' });
+        assertFallback('reset-1', { act: 'working', text: 'Working', hover: 'h9' });
+        assertFallback('element-child', { act: 'tool', text: '', inner: '<b>Running</b>', hover: 'h10' });
+        assertFallback('reset-2', { act: 'working', text: 'Working', hover: 'h11' });
+        assertFallback('missing-live-ract', { act: 'reply', text: 'Replying', hover: 'h12' }, node => node.querySelector('.ract').remove());
+        assertFallback('drifted-live-class', { act: 'compacting', text: 'Compacting', hover: 'h13' }, node => node.querySelector('.ract').classList.add('extra'));
+        assertFallback('lasttool-advance', { act: 'compacting', text: 'Compacting', lastTool: 2000, hover: 'h14' });
+        assertFallback('working-to-idle', { act: null, text: '', working: false, lastTool: 2000, hover: 'h15' });
+        assertFallback('idle-to-working', { act: 'working', text: 'Working', working: true, lastTool: 2000, hover: 'h16' });
+      } finally {
+        root2.remove();
+      }
     });
+
+    // Live fixture .ract stage transitions with LastTool held fixed: thinking -> toolprep -> tool -> reply -> compacting -> thinking,
+    // plus subagent transitions (tool -> subagent -> compacting -> subagent) and fallback on LastTool advance & working->idle.
+    await update('?stage=thinking');
+    await row.locator('.hbr').waitFor();
+    assert.deepEqual(await row.locator('.ract').evaluate(e => [e.getAttribute('data-act'), e.textContent]), ['working', 'Working'], 'baseline working stage');
+    await row.locator('.rl').focus();
+    await page.evaluate(() => {
+      const rail = document.querySelector('#r-rail');
+      const rs = rail.querySelector('.rs[data-rid="livesession"]');
+      window.stageBefore = {
+        row: rs, spinner: rs.querySelector('.hbr'), ract: rs.querySelector('.ract'),
+        list: rail.querySelector('#rlist'), focus: document.activeElement, classMutations: 0,
+      };
+      window.stageObs = new MutationObserver(ms => {
+        window.stageBefore.classMutations += ms.filter(m => m.type === 'attributes').length;
+      });
+      window.stageObs.observe(rail, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    });
+    for (const [q, wantAct, wantText] of [
+      ['?stage=toolprep', 'tool', 'Running tool'],
+      ['?stage=tool', 'tool', 'Running tool'],
+      ['?stage=reply', 'reply', 'Replying'],
+      ['?stage=compacting', 'compacting', 'Compacting'],
+      ['?stage=thinking', 'working', 'Working'],
+    ]) {
+      await update(q);
+      assert.deepEqual(await page.evaluate(() => {
+        const rail = document.querySelector('#r-rail'), b = window.stageBefore;
+        const rs = rail.querySelector('.rs[data-rid="livesession"]');
+        const ract = rs.querySelector('.ract');
+        return [rs === b.row, rs.querySelector('.hbr') === b.spinner, ract === b.ract,
+          rail.querySelector('#rlist') === b.list, document.activeElement === b.focus,
+          b.classMutations, ract.getAttribute('data-act'), ract.textContent];
+      }), [true, true, true, true, true, 0, wantAct, wantText], 'live stage transition ' + q + ' patches .ract in-place');
+    }
+    await page.evaluate(() => window.stageObs.disconnect());
+
+    // Live subagent transitions with steady subagent badge and fixed LastTool.
+    await update('?stage=tool_sub');
+    await row.locator('.sbn').waitFor();
+    await row.locator('.rl').focus();
+    await page.evaluate(() => {
+      const rail = document.querySelector('#r-rail');
+      const rs = rail.querySelector('.rs[data-rid="livesession"]');
+      window.subBefore = {
+        row: rs, spinner: rs.querySelector('.hbr'), ract: rs.querySelector('.ract'),
+        focus: document.activeElement, classMutations: 0,
+      };
+      window.subObs = new MutationObserver(ms => {
+        window.subBefore.classMutations += ms.filter(m => m.type === 'attributes').length;
+      });
+      window.subObs.observe(rail, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    });
+    for (const [q, wantAct, wantText] of [
+      ['?stage=subagent', 'subagent', 'Subagent'],
+      ['?stage=compacting_sub', 'compacting', 'Compacting'],
+      ['?stage=subagent', 'subagent', 'Subagent'],
+    ]) {
+      await update(q);
+      assert.deepEqual(await page.evaluate(() => {
+        const rail = document.querySelector('#r-rail'), b = window.subBefore;
+        const rs = rail.querySelector('.rs[data-rid="livesession"]');
+        const ract = rs.querySelector('.ract');
+        return [rs === b.row, rs.querySelector('.hbr') === b.spinner, ract === b.ract,
+          document.activeElement === b.focus, b.classMutations,
+          ract.getAttribute('data-act'), ract.textContent];
+      }), [true, true, true, true, 0, wantAct, wantText], 'live subagent transition ' + q + ' patches .ract in-place');
+    }
+    await page.evaluate(() => window.subObs.disconnect());
+
+    // LastTool data-ms advance falls back to full .rs replacement.
+    await update('?stage=subagent&lasttool=advance');
+    assert.equal(await page.evaluate(() => document.querySelector('#r-rail .rs[data-rid="livesession"]') === window.subBefore.row), false, 'LastTool advance replaces .rs');
+
+    // Working -> idle with fixed LastTool falls back to full .rs replacement and clears .ract.
+    await update('?stage=thinking');
+    await page.evaluate(() => { window.beforeIdleRow = document.querySelector('#r-rail .rs[data-rid="livesession"]'); });
+    await update('?stage=idle_fixed');
+    assert.deepEqual(await page.evaluate(() => {
+      const rs = document.querySelector('#r-rail .rs[data-rid="livesession"]');
+      const ract = rs.querySelector('.ract');
+      return [rs === window.beforeIdleRow, rs.querySelectorAll('.hbr').length, ract.getAttribute('data-act'), ract.textContent];
+    }), [false, 0, null, ''], 'working->idle replaces .rs and clears .ract');
+
     await row.locator('.rl').hover();
     await update('?asks=2');
     await page.waitForFunction(() => document.querySelector('.shp .rhc-metric.asks b')?.textContent === '2');
