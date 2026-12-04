@@ -525,14 +525,7 @@
       "registered_at": "2026-12-04T22:03:48Z"
     },
     "261205-feat-compaction-summary-carryover-and-rolling-dialog": {
-      "registered_at": "2026-12-04T21:48:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T22:15:44Z"
-      }
+      "registered_at": "2026-12-04T21:48:07Z"
     }
   }
 }
