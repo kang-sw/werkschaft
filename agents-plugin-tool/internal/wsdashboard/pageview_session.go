@@ -165,6 +165,13 @@ type ConvEntry struct {
 	// TurnPlain is the hidden summary of a completed turn that ran no tool.
 	// It rides the closing turn entry and names the replies it folds.
 	TurnPlain *TurnSummaryView
+	// AgentID, AgentHarness, AgentRole, AgentAction and ToolAgents carry
+	// render-only in-memory subagent badge projection attributes (T0).
+	AgentID      string
+	AgentHarness string
+	AgentRole    string
+	AgentAction  string
+	ToolAgents   map[string]agentActivityMeta
 }
 
 func (e ConvEntry) ReplyActions(last bool) messageActions {
@@ -350,6 +357,7 @@ func buildSessionView(in pageInputs) SessionView {
 			v.SavedConversation = true
 			contacts := resolvedContacts(in.Page.Contacts, reg.ReplyID)
 			v.Conversation = conversation(wslive.Lead{}, in.Ring, in.Page.MailBodies, contacts, in.Lookup, replyMarkdown(reg.Project, reg.ReplyID, in.Page.References), reg)
+			projectConversationAgents(&v.Conversation, nil, contacts, in.Lookup)
 			splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)
 			v.Conversation.Users = countUserEntries(v.Conversation.Entries)
 			attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets, in.Page)
@@ -398,6 +406,7 @@ func buildSessionView(in pageInputs) SessionView {
 	peerContacts := excludeOwnedPeers(contacts, reg.ReplyID, panelReplyIDs(v.Tree.Agents, in.Snapshot.Agents), lookup)
 	v.Tree.Peers = peerGroup(peerContacts, reg.Project, lookup, in.Now)
 	v.Conversation = conversation(in.Snapshot.Lead, in.Ring, in.Page.MailBodies, contacts, lookup, replyMarkdown(reg.Project, reg.ReplyID, in.Page.References), reg)
+	projectConversationAgents(&v.Conversation, in.Snapshot.Agents, contacts, lookup)
 	splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)
 	v.Conversation.Users = countUserEntries(v.Conversation.Entries)
 	v.Conversation.Held = heldViews(in.Held, in.AttachDir, reg.ReplyID)

@@ -28,6 +28,13 @@
     el.setAttribute("data-approval-id", String(a.id));
     if (a.tool_use_id) el.setAttribute("data-approval-call", String(a.tool_use_id));
     if (a.started_at) el.setAttribute("data-at", new Date(a.started_at).toISOString());
+    if (a.agent_id) {
+      el.setAttribute("data-agent-id", String(a.agent_id));
+      el.setAttribute("data-agent-action", "recv");
+      el.setAttribute("data-agent-perm", "1");
+      if (a.agent_label) el.setAttribute("data-agent-role", String(a.agent_label));
+      if (a.agent_harness) el.setAttribute("data-agent-harness", String(a.agent_harness));
+    }
   }
   // State contains pending prompts only; disappearance cannot prove a decision.
   // Client-owned rows have no data-entry, so transcript merges retain them.

@@ -34,7 +34,8 @@
   }
   function wbNodeTouchesFold(node) {
     if (!node || (node.nodeType !== undefined && node.nodeType !== 1)) return false;
-    if (node.hasAttribute && node.hasAttribute("data-wb-clone")) return false;
+    if (node.hasAttribute && (node.hasAttribute("data-wb-clone") || node.hasAttribute("data-edge-anchor"))) return false;
+    if (node.classList && (node.classList.contains("d-edge-track") || node.classList.contains("d-optb-inline-strip"))) return false;
     if (node.matches) {
       // The cluster header is this script's own node: never a reason to sync.
       if (node.matches("." + WB_CLUSTER + ", [data-wb-merged-card]")) return false;
@@ -90,7 +91,7 @@
   // generated visibility must not feed back into the exemption decision.
   // Tail probes happen before the fold writes.
   function wbTailHidden(row) {
-    if (row.hasAttribute("data-wb-merged-card")) return true;
+    if (row.hasAttribute("data-wb-merged-card") || row.hasAttribute("data-edge-anchor")) return true;
     if (row.hidden || row.hasAttribute("data-absorbed") || row.hasAttribute("data-turn-absorbed") ||
         row.hasAttribute("data-turn-live-absorbed") || row.getAttribute("data-mail-wake") === "suppressed") return true;
     if (row.hasAttribute("data-wb-folded") || row.hasAttribute("data-wb-clustered") || row.hasAttribute("data-wb-merged")) return false;
@@ -123,6 +124,7 @@
         if (wbTurnState) wbTurnState = new WeakMap();
         wbMergeOff(box);
         wbClusterOff(box);
+        if (typeof edgeBadgesSchedule === "function") edgeBadgesSchedule();
         return;
       }
       var replies = Object.create(null), closings = Object.create(null);
@@ -267,6 +269,7 @@
       }
       wbMergeSync(box);
       wbClusterSync(box);
+      if (typeof edgeBadgesSchedule === "function") edgeBadgesSchedule();
     } finally {
       // Drain mutations we just performed (and any preceding merge already folded) so Observer won't rerun synchronously later.
       if (wbObserver && typeof wbObserver.takeRecords === "function") wbObserver.takeRecords();
@@ -315,6 +318,7 @@
   // transparent to a run), "break", or a member descriptor.
   function wbClusterRole(c) {
     if (!c || c.nodeType !== 1) return "skip";
+    if (c.hasAttribute("data-edge-anchor")) return "skip";
     if (c.hasAttribute("data-wb-merged-card")) return "break";
     if (c.hasAttribute("data-wb-merged")) return "skip";
     if (c.matches("." + WB_CLUSTER)) return "header";
@@ -394,7 +398,7 @@
     var old = box.querySelectorAll("[data-wb-merged-card]"), used = new Set(), merged = new Set();
     function close() { if (run.length > 1) groups.push(run); run = []; signature = ""; }
     kids.forEach(function (c) {
-      if (c.hasAttribute("data-wb-merged-card") || c.matches("." + WB_CLUSTER)) return;
+      if (c.hasAttribute("data-wb-merged-card") || c.hasAttribute("data-edge-anchor") || c.matches("." + WB_CLUSTER)) return;
       if (c.matches(".wbupdate")) {
         var topics = Array.prototype.slice.call(c.querySelectorAll(".wbupdate-topic"));
         var sig = JSON.stringify(topics.map(function (t) { return t.getAttribute("data-wb-topic"); }));
@@ -415,7 +419,7 @@
       // card. This includes mail-woken summaries that precede their first card.
       for (var i = idx - 1; i >= 0; i--) {
         var c = kids[i];
-        if (c.matches("." + WB_CLUSTER) || c.hasAttribute("data-wb-merged-card")) continue;
+        if (c.matches("." + WB_CLUSTER) || c.hasAttribute("data-wb-merged-card") || c.hasAttribute("data-edge-anchor")) continue;
         if (c.matches(".wbupdate")) break;
         var role = wbClusterRole(c);
         if (role === "break") break;
@@ -455,9 +459,13 @@
         if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(h);
       }
       used.add(h);
-      // Ignore existing cluster headers when checking placement.
-      var before = box.children[Array.prototype.indexOf.call(box.children, anchor) - 1];
-      if (before && before.matches("." + WB_CLUSTER)) before = box.children[Array.prototype.indexOf.call(box.children, before) - 1];
+      // Ignore existing cluster headers and edge anchors when checking placement.
+      var bIdx = Array.prototype.indexOf.call(box.children, anchor) - 1;
+      var before = bIdx >= 0 ? box.children[bIdx] : null;
+      while (before && (before.matches("." + WB_CLUSTER) || before.hasAttribute("data-edge-anchor"))) {
+        bIdx--;
+        before = bIdx >= 0 ? box.children[bIdx] : null;
+      }
       if (before !== h) box.insertBefore(h, anchor);
       cards.forEach(function (c) { merged.add(c); wbSetAttr(c, "data-wb-merged", true); });
     });
@@ -500,8 +508,10 @@
       if (!h) {
         h = wbClusterBuild(key);
         box.insertBefore(h, first.el);
-      } else if (kids[first.idx - 1] !== h) {
-        box.insertBefore(h, first.el);
+      } else {
+        var prevIdx = first.idx - 1;
+        while (prevIdx >= 0 && kids[prevIdx] && kids[prevIdx].hasAttribute("data-edge-anchor")) prevIdx--;
+        if (kids[prevIdx] !== h) box.insertBefore(h, first.el);
       }
       var st = { turns: 0, calls: 0, mails: 0, tok: 0, est: false, t0: 0, t1: 0 }, keys = [];
       r.forEach(function (m) {
@@ -533,6 +543,7 @@
     keys.forEach(function (k) { if (open) delete wbClusterOpen[k]; else wbClusterOpen[k] = true; });
     var tok = ConvoScroll.captureAnchor();
     wbClusterSync(box);
+    if (typeof edgeBadgesSchedule === "function") edgeBadgesSchedule();
     ConvoScroll.restoreAnchor(tok, true);
   }
   // wbRevealClustered opens the cluster that hides node (an entry jump target).
