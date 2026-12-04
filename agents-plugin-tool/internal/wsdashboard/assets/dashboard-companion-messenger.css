@@ -685,3 +685,31 @@
 /* Matte dark popup elevation. */
 :root[data-theme="dark"] .ws-cm-popup::after { display: none; }
 :root:not([data-theme="light"]) .ws-cm-popup::after { display: none; }
+
+/* Optional preset nodes: present in every popup row/chrome, hidden by default
+   so default and unset data-cm-theme render identically to baseline. */
+.ws-cm-channel-hash,
+.ws-cm-date-divider,
+.ws-cm-msg-av.user-av,
+.ws-cm-inline-time,
+.ws-cm-inbubble-meta,
+.ws-cm-sent-check,
+.ws-cm-send-lbl {
+  display: none;
+}
+
+.ws-cm-sender-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ws-cm-msg.user .ws-cm-sender-row,
+.ws-cm-msg.is-cont .ws-cm-sender-row {
+  display: none;
+}
+
+.ws-cm-bubble-box,
+.ws-cm-out-meta {
+  display: contents;
+}

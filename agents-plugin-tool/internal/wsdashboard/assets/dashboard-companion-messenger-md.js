@@ -375,6 +375,9 @@
       { tag: "path", attrs: { d: "M15 3h6v6" } },
       { tag: "path", attrs: { d: "M10 14 21 3" } },
       { tag: "path", attrs: { d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" } }
+    ],
+    check: [
+      { tag: "path", attrs: { d: "M5 13l4 4L19 7" } }
     ]
   };
 
@@ -384,6 +387,23 @@
       return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     } catch (_) {
       return "";
+    }
+  }
+
+  function formatDate(ms, t) {
+    if (!Number.isFinite(ms) || ms <= 0) return { key: "", label: "" };
+    try {
+      const d = new Date(ms);
+      if (Number.isNaN(d.getTime())) return { key: "", label: "" };
+      const key = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      const now = new Date();
+      const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+      const label = sameDay
+        ? (typeof t === "function" ? t("js.tk.today", "Today") : "Today")
+        : d.toLocaleDateString([], { month: "short", day: "numeric" });
+      return { key, label };
+    } catch (_) {
+      return { key: "", label: "" };
     }
   }
 
@@ -572,7 +592,7 @@
 
   const api = {
     renderMarkdownInto, renderBlocks, renderInline, safeHref, parseMailboxAt,
-    ICONS, makeSvg, formatTime, statusForSnapshot, toneMeta, patchChildren, renderConfirmCard, computePopupRect
+    ICONS, makeSvg, formatTime, formatDate, statusForSnapshot, toneMeta, patchChildren, renderConfirmCard, computePopupRect
   };
   global.WsCompanionMessengerMd = api;
   if (global.WsCompanion) {

@@ -1987,3 +1987,213 @@ test("Messenger lazily loads KaTeX once only when unrendered .ws-math exists, re
   assert.equal(renderedRoots.length, 1, "loaded WsMath.render runs on the new math bubble");
   M.dispose();
 });
+
+test("Messenger theme optional nodes render with Decision (2125) single sent check and stay hidden by default CSS", () => {
+  const { M, popup } = makeMessengerHarness({ window: {} });
+  const day1 = new Date(2026, 11, 3, 14, 10).getTime();
+  const day2 = new Date(2026, 11, 4, 9, 15).getTime();
+  M.applySnapshot(snapshotWith([
+    { id: "m1", sender: "companion", text: "Hello from companion", createdAt: day1 },
+    { id: "m2", sender: "user", text: "Reply from user", createdAt: day1 + 60000 },
+    { id: "m3", sender: "user", text: "Follow-up on next day", createdAt: day2 }
+  ]));
+
+  // Header channel-hash mark and composer Send label exist.
+  const hash = popup.all().find(el => el.className === "ws-cm-channel-hash");
+  assert.equal(hash?.textContent, "#");
+  const sendLbl = popup.all().find(el => el.className === "ws-cm-send-lbl");
+  assert.equal(sendLbl?.textContent, "Send");
+
+  // Thread keeps one direct child per message; date dividers live inside the first row of each day.
+  const thread = popup.all().find(el => el.className === "ws-cm-thread");
+  assert.equal(thread.children.length, 3);
+  const dividers = popup.all().filter(el => el.className === "ws-cm-date-divider");
+  assert.equal(dividers.length, 2, "date divider renders at each day boundary");
+  assert.ok(thread.children[0].classList.contains("has-date-divider"));
+  assert.ok(!thread.children[1].classList.contains("has-date-divider"));
+  assert.ok(thread.children[2].classList.contains("has-date-divider"));
+
+  // User avatar, sender row + inline header timestamp, and in-bubble vs outside meta slots exist.
+  const userRow = thread.children[1];
+  const aiRow = thread.children[0];
+  assert.ok(userRow.all().some(el => el.className === "ws-cm-msg-av user-av" && el.textContent === "U"));
+  assert.ok(aiRow.all().some(el => el.className === "ws-cm-sender-row"));
+  assert.ok(userRow.all().some(el => el.className === "ws-cm-sender-row"));
+  assert.ok(aiRow.all().some(el => el.className === "ws-cm-inline-time" && el.textContent.length > 0));
+  assert.ok(userRow.all().some(el => el.className === "ws-cm-inline-time" && el.textContent.length > 0));
+  assert.ok(aiRow.all().some(el => el.className === "ws-cm-out-meta"));
+  assert.ok(userRow.all().some(el => el.className === "ws-cm-out-meta"));
+  assert.ok(aiRow.all().some(el => el.className === "ws-cm-inbubble-meta"));
+  assert.ok(userRow.all().some(el => el.className === "ws-cm-inbubble-meta"));
+
+  // Decision (2125): exactly ONE optional sent check on user rows, zero on AI rows, zero read labels, zero double checks.
+  const userChecks = userRow.all().filter(el => (el.getAttribute?.("class") || "").includes("ws-cm-sent-check"));
+  assert.equal(userChecks.length, 1, "user row has exactly one sent check SVG");
+  assert.equal(userChecks[0].children.length, 1, "single check path only, never double check");
+  const aiChecks = aiRow.all().filter(el => (el.getAttribute?.("class") || "").includes("ws-cm-sent-check"));
+  assert.equal(aiChecks.length, 0, "AI row has no sent check");
+  assert.equal(popup.all().some(el => (el.className || "").includes("ws-cm-read") || (el.className || "").includes("dblcheck")), false);
+
+  // Base CSS hides every new optional node by default, and theme files stay scoped with zero default rules.
+  const baseCss = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-messenger.css"), "utf8");
+  for (const sel of [".ws-cm-channel-hash", ".ws-cm-date-divider", ".ws-cm-msg-av.user-av", ".ws-cm-inline-time", ".ws-cm-inbubble-meta", ".ws-cm-sent-check", ".ws-cm-send-lbl"]) {
+    assert.ok(baseCss.includes(sel), "base CSS hides " + sel);
+  }
+  const stripComments = s => s.replace(/\/\*[\s\S]*?\*\//g, "");
+  const popupThemesCss = stripComments(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-messenger-themes.css"), "utf8"));
+  const compactThemesCss = stripComments(fs.readFileSync(path.join(__dirname, "assets", "dashboard-compact-themes.css"), "utf8"));
+  assert.doesNotMatch(popupThemesCss, /data-cm-theme="default"/, "no default rules in popup themes CSS");
+  assert.doesNotMatch(compactThemesCss, /data-cm-theme="default"/, "no default rules in compact themes CSS");
+  assert.doesNotMatch(popupThemesCss, /:root\[data-cm-theme/, "no bare :root[data-cm-theme] in popup themes CSS");
+  assert.doesNotMatch(compactThemesCss, /:root\[data-cm-theme/, "no bare :root[data-cm-theme] in compact themes CSS");
+  assert.doesNotMatch(popupThemesCss, /\.ws-cm-md\b/, "popup themes CSS never touches .ws-cm-md inner structure");
+  assert.doesNotMatch(popupThemesCss, /url\(\s*['"]?https?:/i, "no external URLs in popup themes CSS");
+  assert.doesNotMatch(compactThemesCss, /url\(\s*['"]?https?:/i, "no external URLs in compact themes CSS");
+  assert.match(popupThemesCss, /data:image\/svg\+xml/, "forest tile uses inline SVG data URI");
+  assert.match(compactThemesCss, /data:image\/svg\+xml/, "compact forest tile uses inline SVG data URI");
+
+  M.dispose();
+});
+
+test("Messenger popup normalizes data-cm-theme at mount and live syncs cmTheme to Brain iframe via postMessage", async () => {
+  const posted = [];
+  const doc = {
+    documentElement: { getAttribute: k => (k === "data-theme" ? "dark" : null) },
+    body: null,
+    createElement: tag => {
+      const el = makeFakeElement(tag, doc);
+      if (tag === "iframe") {
+        el.contentWindow = { postMessage: (payload, targetOrigin) => posted.push({ payload, targetOrigin }) };
+      }
+      return el;
+    },
+    createElementNS: (_ns, tag) => makeFakeElement(tag, doc),
+    createTextNode: s => ({ nodeType: 3, textContent: String(s) }),
+    addEventListener() {}
+  };
+  doc.body = makeFakeElement("body", doc);
+
+  const { M } = loadCompanionWithMessenger({
+    document: doc,
+    window: {
+      location: { origin: "http://127.0.0.1:41234" },
+      wsCompanionConfig: { level: "messenger", messengerTheme: "unknown-preset" }
+    }
+  });
+  M.mount({
+    document: doc,
+    fetch: async url => url === "/api/companion/brain"
+      ? { ok: true, status: 200, json: async () => ({ ready: true, replyId: "brain-theme-1", harness: "codex", model: "m" }) }
+      : { ok: true, status: 200, json: async () => snapshotWith([]) }
+  });
+
+  const popup = doc.body.children.find(el => el.id === "companion-messenger");
+  assert.equal(popup.getAttribute("data-cm-theme"), "default", "unknown initial messengerTheme normalizes to default");
+
+  M.open();
+  await settle();
+  const frame = popup.all().find(el => el.tagName === "IFRAME");
+  assert.ok(frame, "Brain iframe mounted");
+
+  // Load triggers appearance message carrying both fontMessenger and normalized cmTheme.
+  posted.length = 0;
+  frame.dispatchEvent({ type: "load" });
+  const initApp = posted.find(m => m.payload.wsShell === "appearance");
+  assert.ok(initApp, "load sends wsShell:appearance");
+  assert.equal(initApp.payload.cmTheme, "default");
+  assert.equal(typeof initApp.payload.fontMessenger, "string");
+
+  // Live theme switches normalize valid vs invalid ids and forward to Brain without changing iframe src.
+  const srcBefore = frame.getAttribute("src");
+  for (const [input, want] of [
+    ["butter", "butter"],
+    ["skyline", "skyline"],
+    ["channel", "channel"],
+    ["mint", "mint"],
+    ["forest", "forest"],
+    ["default", "default"],
+    ["bogus", "default"],
+    ["", "default"],
+    [null, "default"]
+  ]) {
+    posted.length = 0;
+    M.syncMessengerTheme(input);
+    assert.equal(popup.getAttribute("data-cm-theme"), want, `popup data-cm-theme for ${String(input)}`);
+    const msg = posted.find(m => m.payload.wsShell === "appearance");
+    assert.ok(msg, `appearance postMessage sent for ${String(input)}`);
+    assert.equal(msg.payload.cmTheme, want, `Brain cmTheme normalized for ${String(input)}`);
+  }
+  assert.equal(frame.getAttribute("src"), srcBefore, "live switch never reloads Brain iframe");
+  M.dispose();
+});
+
+test("Shell bridge appearance receiver validates cmTheme in compact frame only and never mutates non-compact frames", () => {
+  const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-shell-bridge.js"), "utf8");
+  const start = src.lastIndexOf('window.addEventListener("message", function (e) {');
+  const end = src.indexOf('    if (typeof compact === "undefined" || !compact) {', start);
+  assert.ok(start > 0 && end > start, "locate shell-bridge message listener");
+  const snippet = src.slice(start, end);
+
+  const runBridge = compact => {
+    const attrs = {};
+    const props = {};
+    const root = {
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k] ?? null; },
+      removeAttribute(k) { delete attrs[k]; },
+      style: {
+        setProperty(k, v) { props[k] = String(v); },
+        removeProperty(k) { delete props[k]; }
+      }
+    };
+    const parent = { marker: "parent" };
+    let onMessage = null;
+    const win = {
+      parent,
+      WsShell: { message: d => (d && typeof d === "object" && typeof d.wsShell === "string" ? d : null) },
+      WsAppearanceFonts: { sanitize: v => (typeof v === "string" ? v.trim() : "") },
+      addEventListener(type, fn) { if (type === "message") onMessage = fn; }
+    };
+    const ctx = vm.createContext({
+      window: win,
+      location: { origin: "http://127.0.0.1:41234" },
+      root,
+      compact
+    });
+    vm.runInContext(snippet, ctx);
+    assert.equal(typeof onMessage, "function");
+    return {
+      send: (data, { origin = "http://127.0.0.1:41234", source = parent } = {}) => onMessage({ origin, source, data }),
+      attrs,
+      props
+    };
+  };
+
+  // Compact frame applies validated cmTheme and fontMessenger.
+  const c = runBridge(true);
+  for (const [raw, want] of [
+    ["butter", "butter"], ["skyline", "skyline"], ["channel", "channel"],
+    ["mint", "mint"], ["forest", "forest"], ["default", "default"],
+    ["invalid-theme", "default"], ["", "default"], [42, "default"]
+  ]) {
+    c.send({ wsShell: "appearance", fontMessenger: "Georgia", cmTheme: raw });
+    assert.equal(c.attrs["data-cm-theme"], want, `compact cmTheme for ${String(raw)}`);
+    assert.equal(c.props["--ws-font-messenger"], "Georgia");
+  }
+  // Foreign origin or non-parent source is ignored.
+  c.send({ wsShell: "appearance", cmTheme: "forest" }, { origin: "https://evil.example" });
+  assert.equal(c.attrs["data-cm-theme"], "default", "foreign origin ignored");
+  c.send({ wsShell: "appearance", cmTheme: "forest" }, { source: {} });
+  assert.equal(c.attrs["data-cm-theme"], "default", "non-parent source ignored");
+  // Font-only appearance message leaves data-cm-theme unchanged.
+  c.send({ wsShell: "appearance", cmTheme: "skyline" });
+  c.send({ wsShell: "appearance", fontMessenger: "Courier New" });
+  assert.equal(c.attrs["data-cm-theme"], "skyline", "font-only message preserves data-cm-theme");
+  assert.equal(c.props["--ws-font-messenger"], "Courier New");
+
+  // Non-compact session frame ignores wsShell:appearance entirely.
+  const nc = runBridge(false);
+  nc.send({ wsShell: "appearance", fontMessenger: "Georgia", cmTheme: "forest" });
+  assert.equal(nc.attrs["data-cm-theme"], undefined, "non-compact frame never receives data-cm-theme");
+  assert.equal(nc.props["--ws-font-messenger"], undefined, "non-compact frame never receives --ws-font-messenger");
+});

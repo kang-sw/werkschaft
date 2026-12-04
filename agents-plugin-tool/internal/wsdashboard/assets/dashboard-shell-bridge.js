@@ -557,10 +557,16 @@
       else if (m.wsShell === "rail-layout") { if (typeof ideRailApplyFromShell === "function") ideRailApplyFromShell(m.width, m.collapsed); }
       else if (m.wsShell === "theme") setTheme(m.theme, true);
       else if (m.wsShell === "appearance" && compact) {
-        var fontMessenger = window.WsAppearanceFonts.sanitize(m.fontMessenger);
-        if (fontMessenger) root.style.setProperty("--ws-font-messenger", fontMessenger);
-        else root.style.removeProperty("--ws-font-messenger");
-        // Phase 2: validate and apply cmTheme here alongside fontMessenger.
+        if ("fontMessenger" in m && window.WsAppearanceFonts) {
+          var fontMessenger = window.WsAppearanceFonts.sanitize(m.fontMessenger);
+          if (fontMessenger) root.style.setProperty("--ws-font-messenger", fontMessenger);
+          else root.style.removeProperty("--ws-font-messenger");
+        }
+        if ("cmTheme" in m) {
+          var cmAllowed = ["default", "butter", "skyline", "channel", "mint", "forest"];
+          var cmTheme = typeof m.cmTheme === "string" && cmAllowed.indexOf(m.cmTheme) !== -1 ? m.cmTheme : "default";
+          root.setAttribute("data-cm-theme", cmTheme);
+        }
       }
       else if (m.wsShell === "rail-open") { if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore(); if (window.WsExtChat) window.WsExtChat.close(); }
       else if (m.wsShell === "sync") {

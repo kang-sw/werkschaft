@@ -105,6 +105,7 @@
     if (level === "messenger") {
       if (shCompanionHost) shCompanionHost.apply(config);
       else shCompanionHost = window.WsCompanion.mountMessengerHost(config, shCompanionSettings, shCompanionEntryPlace);
+      window.WsCompanionMessenger?.syncMessengerTheme?.(config.messengerTheme);
       return;
     }
     if (level !== "avatar" || shCompanionMuted) return;
@@ -116,6 +117,7 @@
       }, shCompanionSettings, shCompanionEntryPlace);
       if (!shWant && shOn?.loaded) shCompanionTarget(shOn);
     }
+    window.WsCompanionMessenger?.syncMessengerTheme?.(config.messengerTheme);
   }
   function shHistoryIndex() { return history.state && Number.isSafeInteger(history.state.wsShellIndex) ? history.state.wsShellIndex : shIndex; }
   function shPush(f) {

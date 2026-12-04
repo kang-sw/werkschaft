@@ -145,13 +145,17 @@
       meta.className = "ws-cm-head-meta";
       const nameRow = doc.createElement("div");
       nameRow.className = "ws-cm-name-row";
+      const channelHash = doc.createElement("span");
+      channelHash.className = "ws-cm-channel-hash";
+      channelHash.setAttribute("aria-hidden", "true");
+      channelHash.textContent = "#";
       S.nameEl = doc.createElement("strong");
       S.nameEl.className = "ws-cm-name";
       S.nameEl.textContent = t("js.companion.messenger.title", "Companion");
       const rolePill = doc.createElement("span");
       rolePill.className = "ws-cm-role-pill";
       rolePill.textContent = "Co-Lead";
-      nameRow.append(S.nameEl, rolePill);
+      nameRow.append(channelHash, S.nameEl, rolePill);
       S.subtitleEl = doc.createElement("div");
       S.subtitleEl.className = "ws-cm-subtitle";
       meta.append(nameRow, S.subtitleEl);
@@ -305,6 +309,11 @@
         well.append(S.inputEl, S.sendBtn);
         S.composerEl.append(well);
       }
+      const sendLbl = doc.createElement("span");
+      sendLbl.className = "ws-cm-send-lbl";
+      sendLbl.setAttribute("aria-hidden", "true");
+      sendLbl.textContent = t("js.delivery.send", "Send");
+      S.sendBtn.append(sendLbl);
       S.sendBtn.disabled = true;
 
       S.popup.append(S.caret, header, S.brainFallbackEl, S.brainWrap, S.tier1Strip, S.threadEl, S.typingEl, S.composerEl);
@@ -463,46 +472,87 @@
           }));
         } else {
           let prevSender = "";
+          let prevDayKey = "";
+          const formatDate = mdApi().formatDate;
           msgs.forEach((msg, idx) => {
             const isUser = msg.sender === "user";
             const isCont = prevSender === msg.sender;
             prevSender = msg.sender;
+            const day = typeof formatDate === "function" ? formatDate(msg.createdAt, t) : { key: "", label: "" };
+            const showDate = !!(day.key && day.key !== prevDayKey);
+            if (day.key) prevDayKey = day.key;
             const card = msg.confirmCard && typeof msg.confirmCard === "object" ? msg.confirmCard : null;
             const sig = JSON.stringify([
-              msg.sender, isCont, msg.text || "", msg.tone || "", msg.createdAt || 0,
+              msg.sender, isCont, showDate ? day.label : "", msg.text || "", msg.tone || "", msg.createdAt || 0,
               card ? [card, localCardStatus.get(card.id) || ""] : null
             ]);
             nextNodes.push(keyed("m:" + (msg.id || "#" + idx), sig, () => {
               const row = doc.createElement("div");
-              row.className = "ws-cm-msg " + (isUser ? "user" : "ai") + (isCont ? " is-cont" : "");
+              row.className = "ws-cm-msg " + (isUser ? "user" : "ai") + (isCont ? " is-cont" : "") + (showDate ? " has-date-divider" : "");
 
-              if (!isUser) {
-                const av = doc.createElement("div");
-                av.className = "ws-cm-msg-av" + (isCont ? " is-cont" : "");
-                if (!isCont) av.append(makeSvg(doc, "avatar"));
-                row.append(av);
+              if (showDate) {
+                const divider = doc.createElement("div");
+                divider.className = "ws-cm-date-divider";
+                const pill = doc.createElement("span");
+                pill.textContent = day.label;
+                divider.append(pill);
+                row.append(divider);
               }
 
+              const av = doc.createElement("div");
+              av.className = "ws-cm-msg-av" + (isUser ? " user-av" : "") + (isCont ? " is-cont" : "");
+              if (!isCont) {
+                if (isUser) av.textContent = "U";
+                else av.append(makeSvg(doc, "avatar"));
+              }
+              row.append(av);
+
+              const timeText = formatTime(msg.createdAt);
               const col = doc.createElement("div");
               col.className = "ws-cm-msg-col";
-              if (!isUser && !isCont) {
+              if (!isCont) {
+                const senderRow = doc.createElement("div");
+                senderRow.className = "ws-cm-sender-row";
                 const sender = doc.createElement("span");
                 sender.className = "ws-cm-sender";
-                sender.textContent = t("js.companion.messenger.title", "Companion");
-                col.append(sender);
+                sender.textContent = isUser ? t("js.extchat.you", "You") : t("js.companion.messenger.title", "Companion");
+                const inlineTime = doc.createElement("time");
+                inlineTime.className = "ws-cm-inline-time";
+                inlineTime.textContent = timeText;
+                senderRow.append(sender, inlineTime);
+                col.append(senderRow);
               }
 
               const line = doc.createElement("div");
               line.className = "ws-cm-bubble-line";
+              const bubbleBox = doc.createElement("div");
+              bubbleBox.className = "ws-cm-bubble-box";
               const bubble = doc.createElement("div");
               bubble.className = "ws-cm-bubble ws-cm-md";
               renderMarkdownInto(doc, bubble, msg.text || "");
               hydrateMath(bubble);
               hydrateReply(bubble, msg);
+              const inMeta = doc.createElement("span");
+              inMeta.className = "ws-cm-inbubble-meta";
+              const inTime = doc.createElement("time");
+              inTime.className = "ws-cm-inbubble-time";
+              inTime.textContent = timeText;
+              inMeta.append(inTime);
+              if (isUser) {
+                // Decision (2125): one optional "sent" check only; no read label, no double check.
+                const check = makeSvg(doc, "check");
+                check.setAttribute("class", "ws-cm-i ws-cm-sent-check");
+                inMeta.append(check);
+              }
+              bubbleBox.append(bubble, inMeta);
+
+              const outMeta = doc.createElement("span");
+              outMeta.className = "ws-cm-out-meta";
               const time = doc.createElement("time");
               time.className = "ws-cm-time";
-              time.textContent = formatTime(msg.createdAt);
-              line.append(bubble, time);
+              time.textContent = timeText;
+              outMeta.append(time);
+              line.append(bubbleBox, outMeta);
               col.append(line);
 
               const tm = !isUser ? toneMeta(msg.tone) : null;
@@ -683,6 +733,7 @@
       S.brainDenied = false;
       S.brainLegacy = false;
       S.mountedBrainRid = "";
+      S.cmTheme = undefined;
       S.openState = false;
       S.mounted = false;
     }
@@ -707,6 +758,8 @@
       reposition,
       applySnapshot: F.applySnapshot,
       syncTheme: F.syncTheme,
+      syncAppearance: F.syncAppearance,
+      syncMessengerTheme: F.syncMessengerTheme,
       onBrainChanged: F.onBrainChanged,
       isMounted() { return S.mounted; },
       isOpen() { return S.openState; },
