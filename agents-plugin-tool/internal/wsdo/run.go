@@ -55,10 +55,19 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 		return messages
 	}
 	script, diagnostics, err := Validate(opts.Code, check, l)
+	if err == nil {
+		for _, site := range script.Calls {
+			if isStatePath(site.Path) {
+				if message := statePermission(opts.StateBridge, site.Path); message != "" {
+					diagnostics = append(diagnostics, Diagnostic{Line: site.Line, Message: message})
+				}
+			}
+		}
+	}
 	if err != nil || len(diagnostics) != 0 {
 		result.StaticRefused, result.StaticDiagnostics = true, diagnostics
 		if err == nil {
-			err = errors.New("script refused by static validation")
+			err = validationError(diagnostics)
 		}
 		result.Err = err
 		return
@@ -71,7 +80,7 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 	}
 	s := newRunState(ctx, vm, l)
 	defer s.close()
-	bridge := &hostBridge{vm: vm, state: s, invoke: opts.Invoke, result: &result}
+	bridge := &hostBridge{vm: vm, state: s, invoke: opts.Invoke, result: &result, stateBridge: opts.StateBridge}
 	if err := bridge.bind(opts.ToolPaths); err != nil {
 		result.Err = err
 		return
@@ -150,6 +159,7 @@ type runState struct {
 	pauseDepth                               int
 	jsActive, cleanup                        bool
 	mainCalls, cleanupCalls                  int
+	mainStateOps, cleanupStateOps            int
 	cleanupStart, hardCeiling                time.Duration
 	heapBaseline                             uint64
 	unmaskable                               error
@@ -312,13 +322,18 @@ type hostFailure struct {
 }
 
 type hostBridge struct {
-	vm       *goja.Runtime
-	state    *runState
-	invoke   InvokeFunc
-	result   *Result
-	failures []hostFailure
-	pending  map[*goja.Object]completionError
-	masked   []completionError
+	stateBridge             StateBridge
+	inStateUpdate           int
+	objectProto, arrayProto *goja.Object
+	wsObject                *goja.Object
+	ownSymbols, hasOwn      goja.Callable
+	vm                      *goja.Runtime
+	state                   *runState
+	invoke                  InvokeFunc
+	result                  *Result
+	failures                []hostFailure
+	pending                 map[*goja.Object]completionError
+	masked                  []completionError
 }
 
 type completionError struct {
@@ -328,9 +343,13 @@ type completionError struct {
 
 func (b *hostBridge) bind(paths []string) error {
 	root := b.vm.NewObject()
+	b.wsObject = root
 	namespaces := map[string]*goja.Object{"": root}
 	for _, path := range paths {
 		parts := strings.Split(path, ".")
+		if parts[0] == StateScopeLocal || parts[0] == StateScopeGlobal {
+			return fmt.Errorf("conflicting reserved state tool path: %s", path)
+		}
 		parent := root
 		for i, part := range parts {
 			if part == "" || part == "__proto__" || part == "constructor" || part == "prototype" {
@@ -360,6 +379,9 @@ func (b *hostBridge) bind(paths []string) error {
 				parent = next
 			}
 		}
+	}
+	if err := b.bindState(root, namespaces); err != nil {
+		return err
 	}
 	freeze, _ := goja.AssertFunction(b.vm.Get("Object").ToObject(b.vm).Get("freeze"))
 	for _, obj := range namespaces {
@@ -392,6 +414,9 @@ func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
 	defer s.leaveHost()
 	stack := b.vm.CaptureCallStack(0, nil)
 	line, _ := userFrame(stack)
+	if b.inStateUpdate > 0 {
+		b.throw(errors.New("nested ws.* calls are forbidden inside ws.global.update"), line)
+	}
 	s.mu.Lock()
 	if s.boundaryErr != nil {
 		err := s.boundaryErr
@@ -509,7 +534,7 @@ func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
 	if budget != nil {
 		b.throw(budget, line)
 	}
-	return b.vm.ToValue(res.Value)
+	return toNativeJSValue(b.vm, res.Value)
 }
 
 // completion is a private lexical callback inserted only after validation.
