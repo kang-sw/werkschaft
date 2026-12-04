@@ -169,11 +169,23 @@ func renderWorkerPlaybook(render mcp.HostedRender, caller wsagent.AgentCaller, r
 		// wording conservative when the launched allowlist is unknown.
 		allowedTools = "compact"
 	}
-	hello := callerHello(wsdashboard.ProxyHello{Env: map[string]string{
-		"WS_MCP_NAMESPACE": name, "WS_MCP_NO_AGENT": "0",
-		wsagent.EnvAllowedTools: allowedTools,
-		"WS_CACHE_HOME":         caller.Config.CacheHome, "WS_CONFIG_HOME": caller.Config.ConfigHome,
-	}, Cwd: caller.Root})
+	// Preserve the authenticated caller's subprocess environment, including Git
+	// overrides. A nil environment denotes the daemon's environment.
+	base := caller.Config.Env
+	if base == nil {
+		base = os.Environ()
+	}
+	env := map[string]string{}
+	for _, kv := range base {
+		if key, value, ok := strings.Cut(kv, "="); ok {
+			env[key] = value
+		}
+	}
+	env["WS_MCP_NAMESPACE"], env["WS_MCP_NO_AGENT"] = name, "0"
+	env[wsagent.EnvAllowedTools] = allowedTools
+	env["WS_CACHE_HOME"], env["WS_CONFIG_HOME"] = caller.Config.CacheHome, caller.Config.ConfigHome
+	env["WS_MAILBOX"], env["WS_MAILBOX_AUTO"] = "", ""
+	hello := callerHello(wsdashboard.ProxyHello{Env: env, Cwd: caller.Root})
 	return mcp.RenderAgentPlaybook(mcp.EnvFromMap(hello.Env), render, caller, ref, resolve)
 }
 
