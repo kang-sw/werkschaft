@@ -140,6 +140,8 @@ async function runSafetyScenarios(env) {
 
     // Also verify already-pinned reused card stays pinned when remove fails.
     await page.evaluate(id => {
+      const box = document.getElementById('wstoasts');
+      if (box) box.textContent = '';
       const c = window.WsCards.list('preview').find(x => x.id === id);
       if (c) c.pin(true);
     }, existingId);
@@ -150,9 +152,7 @@ async function runSafetyScenarios(env) {
     await page.locator('.lmenu.gal-card-menu [data-act="demote"]').click();
     await remSeen.promise;
     remGate.resolve();
-    await until(() => page.evaluate(() => !!document.querySelector('.toast, .ws-toast') || true), 'S3 pinned rollback');
-    // Wait for the rejected remove promise to settle by checking daemon & card state after a micro-settle.
-    await page.evaluate(() => new Promise(r => setTimeout(r, 80)));
+    await page.locator('#wstoasts .wstoast.warn', { hasText: 'injected remove failure' }).first().waitFor({ state: 'visible', timeout: 5000 });
     const afterPinned = await page.evaluate(() => window.WsCards.list('preview').map(c => ({ id: c.id, pinned: !!c.pinned })));
     assert.deepEqual(afterPinned, [{ id: existingId, pinned: true }], 'S3 already-pinned reused card stays pinned on remove failure');
     assert.equal(await gDot(page, pvId).count(), 1, 'S3 global preview still retained');
@@ -206,8 +206,7 @@ async function runSafetyScenarios(env) {
   // S5 (F2): Warm session swap while Promote POST is in flight cleans up outgoing Session storage
   {
     const ctx = await newCtx(browser);
-    let holdAdd = false;
-    const addSeen = deferred(), addRelease = deferred();
+    let holdAdd = false, addSeen = deferred(), addRelease = deferred();
     await ctx.route('**/api/gallery/global-panels', async route => {
       const req = route.request();
       if (holdAdd && req.method() === 'POST') {
@@ -255,6 +254,29 @@ async function runSafetyScenarios(env) {
     await gDot(page, gpId).click();
     assert.equal(await gPage(page, gpId).locator('textarea.sp-body').inputValue(), 'move across warm swap');
 
+    // Also cover swap-away-and-back while POST add is still in flight (rehydrated live card + re-entry guard).
+    await clearDaemonState(page);
+    await waitCount(gDot(page), 0, 'S5b cleared global panels');
+    await pinScratchpad(page, 'Swap Roundtrip', 'roundtrip while pending', true);
+    await waitCount(sDots(page), 1, 'S5b session scratchpad pinned');
+    addSeen = deferred(); addRelease = deferred();
+    holdAdd = true;
+    await page.locator('#bgal .gal-page[data-active] .bcard[data-kind="scratchpad"] button.bc-menu').click();
+    await page.locator('.lmenu.gal-card-menu [data-act="promote"]').click();
+    await addSeen.promise;
+    await swapToSession(tab, page, 'livepeer');
+    await swapToSession(tab, page, 'livesession');
+    await waitCount(sDots(page), 1, 'S5b rehydrated session scratchpad still docked while pending');
+    // Second Promote click on rehydrated card must be ignored while first POST is in flight.
+    await sDots(page).first().click();
+    await page.locator('#bgal .gal-page[data-active] .bcard[data-kind="scratchpad"] button.bc-menu').click();
+    await page.locator('.lmenu.gal-card-menu [data-act="promote"]').click();
+    addRelease.resolve();
+    await waitCount(page.locator('#bgal .gal-dot.global[data-kind="scratchpad"]'), 1, 'S5b exactly one global panel created');
+    await waitCount(sDots(page), 0, 'S5b rehydrated session card closed when POST resolved');
+    assert.equal(await page.evaluate(() => window.WsCards.list('scratchpad').length), 0, 'S5b zero session scratchpads remain');
+    assert.equal((await apiGet(page)).body.panels.length, 1, 'S5b re-entry guard prevented duplicate daemon add');
+
     assert.deepEqual(errors, [], 'S5 zero errors');
     passed.push('S5 (F2). Warm session swap during in-flight Promote completes Symmetric Move without Copy');
     await ctx.close();
@@ -270,7 +292,12 @@ async function runSafetyScenarios(env) {
 
     const ctx1 = await newCtx(browser);
     let intercepted = false;
-    const getHeld = deferred(), getRelease = deferred();
+    const getHeld = deferred(), getRelease = deferred(), streamReady = deferred();
+    ctx1.on('page', p => p.on('websocket', ws => {
+      if (ws.url().includes('/s/livesession/events')) {
+        ws.once('framereceived', () => streamReady.resolve());
+      }
+    }));
     await ctx1.route('**/api/gallery/global-panels', async route => {
       if (!intercepted && route.request().method() === 'GET') {
         intercepted = true;
@@ -285,18 +312,7 @@ async function runSafetyScenarios(env) {
 
     const t1 = await openShell(ctx1, base, 'livesession');
     await getHeld.promise;
-
-    // Wait until Tab 1's SSE stream has connected, then mutate via prep tab to produce rev N+1.
-    // Poll briefly by mutating once; if SSE connected right after, a quick second update isn't needed
-    // because openShell waits for the live frame's DOM + EventSource connection.
-    const sseReady = deferred();
-    const onResp = r => { if (r.url().includes('/events')) sseReady.resolve(); };
-    t1.tab.on('response', onResp);
-    // If /events already opened before we attached listener, proceed without hanging.
-    const alreadyOpen = await t1.page.evaluate(() => performance.getEntriesByType('resource').some(e => e.name.includes('/events')));
-    if (alreadyOpen) sseReady.resolve();
-    await Promise.race([sseReady.promise, new Promise(r => setTimeout(r, 400))]);
-    t1.tab.off('response', onResp);
+    await streamReady.promise;
 
     const p2 = (await apiPost(prep.page, { action: 'add', kind: 'scratchpad', title: 'Rev2 Panel', data: { text: 'newer sse body' } })).body.panel;
     assert.ok(p2 && p2.id, 'S6 added rev2 panel');

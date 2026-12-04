@@ -547,12 +547,17 @@
     var ad = globalKinds[k], custom = ad && typeof ad.fromCard === "function" ? ad.fromCard(card) : null;
     return { action: "add", kind: k, title: (custom && custom.title) || cardName || k, source_workspace: root, data: (custom && custom.data) || Object.assign({}, d) };
   }
+  var promotingCards = Object.create(null);
   function promoteCardToGlobal(card) {
     if (!globalWritable || !isGlobalEligible(card) || card._promoting) return Promise.resolve(false);
     var srcOpt = opt, srcKey = opt && opt.key, srcId = card.id, srcClear = card.clearExplorerState;
+    var pKey = (srcKey || "") + "\0" + srcId;
+    if (promotingCards[pKey]) return Promise.resolve(false);
     card._promoting = true;
+    promotingCards[pKey] = true;
     return postGlobalPanels(buildPromotePayload(card)).then(function (res) {
       card._promoting = false;
+      delete promotingCards[pKey];
       applyGlobalSnapshot(res, false);
       if (!card.disposed) {
         card.close();
@@ -566,7 +571,7 @@
       }
       if (res && res.panel && res.panel.id) showGlobal(res.panel.id);
       return true;
-    }, function (err) { card._promoting = false; toastWarn(err && err.message); return false; });
+    }, function (err) { card._promoting = false; delete promotingCards[pKey]; toastWarn(err && err.message); return false; });
   }
   function openSessionCardForKind(kind, data, title) {
     data = data || {};
