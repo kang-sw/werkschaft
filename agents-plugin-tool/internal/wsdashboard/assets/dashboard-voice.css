@@ -58,7 +58,7 @@ textarea[data-voice-locked="1"] + .wsc-editor { opacity: .72; pointer-events: no
 .cvox-btn.cvox-muted:hover { color: var(--wb-fg); }
 
 /* Voice-input provenance: red circular mic badge, removable first chip in #cchips and a real first child of user bubbles (never .mh, never a pseudo-element) */
-.vox-badge { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box; background: var(--wb-fail); color: #fff; line-height: 0; vertical-align: -3px; }
+.vox-badge { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box; background: var(--wb-fail); color: #fff; line-height: 0; vertical-align: 1px; }
 :root[data-theme="dark"] .vox-badge { color: #1b0b0c; }
 :root:not([data-theme="light"]) .vox-badge { color: #1b0b0c; }
 .vox-badge .i { width: 10px; height: 10px; }
