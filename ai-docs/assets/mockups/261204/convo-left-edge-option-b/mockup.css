@@ -1,0 +1,906 @@
+/* Mockup Preview Harness, Coverage Checklist, Left-Edge Badge Rail,
+   Option B Chrome Folding & #agisland Yellow Overlay Sync Pulse */
+
+/* ===== Outer Preview Shell ===== */
+.mock-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background: var(--d-shell-bg);
+}
+
+/* Distinct Preview Harness Bar (visually separate from Werkschaft app chrome) */
+.harness-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 7px 12px;
+  background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-bg));
+  border-bottom: 1.5px solid color-mix(in srgb, var(--wb-primary) 28%, transparent);
+  font-size: 11.5px;
+  z-index: 60;
+}
+.harness-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  color: var(--wb-primary);
+  letter-spacing: .01em;
+  padding-right: 6px;
+  border-right: 1px solid color-mix(in srgb, var(--wb-fg) 14%, transparent);
+}
+.harness-brand .pill {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card));
+  color: var(--wb-primary);
+}
+.hctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.hctrl-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--wb-muted-fg);
+  text-transform: uppercase;
+  letter-spacing: .03em;
+}
+.hseg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-bg) 65%, var(--wb-muted));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 8%, transparent);
+}
+.hseg button {
+  border: 0;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s ease, color .12s ease;
+}
+.hseg button:hover { color: var(--wb-fg); }
+.hseg button[aria-pressed="true"] {
+  background: var(--wb-primary);
+  color: var(--wb-primary-fg);
+}
+.hseg button[data-variant-btn="option-b"][aria-pressed="true"] {
+  background: var(--wb-ok);
+  color: #0b1912;
+}
+
+.harness-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hmetric {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-muted-fg);
+}
+.hmetric b { color: var(--wb-ok); }
+.hmetric.saved b { color: var(--wb-primary); }
+
+.hmotion-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--wb-card);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wb-muted-fg);
+  cursor: pointer;
+  user-select: none;
+}
+.hmotion-toggle input { margin: 0; accent-color: #facc15; }
+
+.cov-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 11px;
+  background: color-mix(in srgb, #facc15 20%, var(--wb-card));
+  color: var(--wb-fg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #facc15 55%, transparent);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.cov-pill-btn:hover { background: color-mix(in srgb, #facc15 30%, var(--wb-card)); }
+.cov-pill-btn .cov-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #facc15;
+  color: #18181b;
+  font-size: 10.5px;
+}
+
+/* ===== Stage Workspace Frame (Variant D IDE Shell + Viewport Switch) ===== */
+.mock-stage-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  overflow: hidden;
+  position: relative;
+}
+.app-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+  transition: max-width .2s ease;
+}
+
+/* Narrow (< 768px) Viewport Preview */
+body[data-viewport="narrow"] .app-shell {
+  max-width: 520px;
+  border-radius: 16px;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .55), 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 42%, transparent);
+  overflow: hidden;
+}
+body[data-viewport="narrow"] .rail { display: none; }
+body[data-viewport="narrow"] .dgrid {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "chead"
+    "convo"
+    "composer";
+}
+body[data-viewport="narrow"] .bcol { display: none; }
+body[data-viewport="narrow"] .agpop { width: min(320px, calc(100vw - 44px)); }
+
+/* Adjacent #rail (left session list, proves clearance from #convo left-edge rail) */
+.rail {
+  width: 214px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 6px;
+  background: var(--d-shell-bg);
+  color: var(--wb-muted-fg);
+  font-size: 12px;
+  overflow-y: auto;
+}
+.rail-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--wb-muted-fg);
+}
+.rail-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  cursor: pointer;
+  color: var(--wb-muted-fg);
+}
+.rail-item.active {
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow);
+  font-weight: 700;
+}
+.rail-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wb-ok);
+  flex: none;
+}
+.rail-item .rail-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.rail-note {
+  margin-top: auto;
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-muted) 42%, transparent);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--wb-muted-fg);
+}
+
+/* Stage well wrapping #grid */
+.stage-well {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--d-stage-bg);
+  box-shadow: inset 0 0 0 1px var(--stage-rim);
+  display: flex;
+  flex-direction: column;
+}
+
+/* ===== Left Gutter Space for Zero-ScrollHeight-Inflation Badges (2101)=a ===== */
+/* Keeping constant left padding on #convo across Current and Option A guarantees
+   0px vertical scrollHeight change between Current and Option A on Wide! */
+.convo {
+  padding-left: 56px;
+  padding-right: 18px;
+}
+body[data-viewport="narrow"] .convo {
+  padding-left: 44px;
+  padding-right: 12px;
+}
+
+/* Non-clipping overlay rail sitting in grid-area: convo (sibling of #convo).
+   Never clips under #convo's overflow:auto, stays completely clear of #rail,
+   and contributes 0px to #convo.scrollHeight. */
+.convo-edge-rail {
+  grid-area: convo;
+  align-self: stretch;
+  justify-self: start;
+  width: 0;
+  position: relative;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 32;
+}
+body[data-variant="current"] .convo-edge-rail {
+  display: none;
+}
+
+/* Subtle gutter guide line visible on Option A/B so boundary vs #rail is crystal clear */
+.edge-rail-guide {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 47px;
+  width: 1px;
+  background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  pointer-events: none;
+}
+body[data-viewport="narrow"] .edge-rail-guide {
+  left: 38px;
+}
+
+.edge-rail-clip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 110px;
+  overflow-y: hidden;
+  overflow-x: visible;
+  pointer-events: none;
+}
+
+/* Individual anchor slot positioned smoothly to match target container or row */
+.edge-anchor {
+  position: absolute;
+  top: 0;
+  left: 8px;
+  pointer-events: auto;
+  will-change: transform, opacity;
+  transition: transform .22s cubic-bezier(.2, .8, .2, 1), opacity .18s ease;
+  z-index: 2;
+}
+body[data-viewport="narrow"] .edge-anchor {
+  left: 6px;
+}
+.edge-anchor:hover,
+.edge-anchor:focus-within {
+  z-index: 25;
+}
+.edge-anchor.is-offscreen {
+  opacity: 0;
+  pointer-events: none;
+}
+.edge-anchor.is-row-level {
+  left: 11px;
+}
+body[data-viewport="narrow"] .edge-anchor.is-row-level {
+  left: 8px;
+}
+
+/* Badge cluster button (2102)=a: up to 2-3 individual badges, then overlap stack + +N + action icon */
+.edge-cluster {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 3px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-card) 86%, transparent);
+  backdrop-filter: blur(6px);
+  box-shadow: var(--wb-shadow);
+  cursor: pointer;
+  transition: transform .14s ease, box-shadow .15s ease, background .14s ease;
+}
+.edge-cluster:hover,
+.edge-cluster:focus-visible {
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), 0 0 0 1.5px color-mix(in srgb, #facc15 72%, transparent);
+  transform: translateX(2px);
+  outline: none;
+}
+.edge-cluster.has-fail {
+  box-shadow: var(--wb-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-fail) 70%, transparent);
+}
+.edge-cluster.has-live {
+  box-shadow: var(--wb-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 70%, transparent);
+}
+
+.edge-badges {
+  display: inline-flex;
+  align-items: center;
+}
+.edge-badge {
+  position: relative;
+  width: 19px;
+  height: 19px;
+  border-radius: 5.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  flex: none;
+  box-shadow: 0 0 0 1.5px var(--wb-card);
+}
+.edge-badge[data-harness="claude"] { background: var(--h-claude-bg); color: var(--h-claude-fg); }
+.edge-badge[data-harness="codex"] { background: var(--h-codex-bg); color: var(--h-codex-fg); }
+.edge-badge[data-harness="agy"] { background: var(--h-agy-bg); color: var(--h-agy-fg); }
+.edge-badge[data-harness="werk"] { background: var(--h-werk-bg); color: var(--h-werk-fg); }
+.edge-badge[data-harness="pi-rpc"] { background: var(--h-pi-bg); color: var(--h-pi-fg); }
+
+.edge-badges.is-stacked .edge-badge + .edge-badge {
+  margin-left: -7px;
+}
+.edge-badges.is-pair .edge-badge + .edge-badge {
+  margin-left: -4px;
+}
+.edge-badge[data-state="failed"]::after {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 6.5px;
+  box-shadow: 0 0 0 1.5px var(--wb-fail);
+}
+.edge-badge[data-state="thinking"]::after,
+.edge-badge[data-state="tool"]::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wb-ok);
+  border: 1px solid var(--wb-card);
+}
+
+.edge-plus {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  padding: 0 4px;
+  min-width: 16px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--wb-primary);
+  color: var(--wb-primary-fg);
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 14px;
+  text-align: center;
+  box-shadow: 0 0 0 1.5px var(--wb-card);
+}
+
+/* Action glyph chip (spawn / send / recv / fail) */
+.edge-act {
+  position: absolute;
+  left: -4px;
+  bottom: -5px;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+  font-weight: 900;
+  line-height: 1;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  box-shadow: 0 0 0 1.5px var(--wb-card);
+}
+.edge-act[data-act="spawn"] { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.edge-act[data-act="send"] { background: var(--wb-ph-wait); color: #120b24; }
+.edge-act[data-act="recv"] { background: var(--wb-ok); color: #092014; }
+.edge-act[data-act="fail"] { background: var(--wb-fail); color: #1f0708; }
+
+/* ===== (2104) Option B Core: Compact Badge Folding in Whiteboard-Only Mode ===== */
+/* When Whiteboard-Only + Option B is active, collapsed normal completed turns
+   and collapsed .wb-turn-cluster bars shed their bulky full-width summary chrome
+   and fold into sleek, left-hugging compact badge pills. Clicking them opens
+   the EXACT real inline <details class="toolsline d-turn"> audit drawer! */
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .wb-turn-cluster[aria-expanded="false"] {
+  width: auto;
+  max-width: max-content;
+  align-self: flex-start;
+  padding: 2px 10px 2px 8px;
+  min-height: 24px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-card) 82%, transparent);
+  box-shadow: var(--wb-shadow);
+  gap: 6px;
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .wb-turn-cluster[aria-expanded="false"]:hover {
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, #facc15 55%, transparent);
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .wb-turn-cluster[aria-expanded="false"] .wbc-ico,
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .wb-turn-cluster[aria-expanded="false"] .wbc-tok {
+  display: none;
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .wb-turn-cluster[aria-expanded="false"] .wbc-count {
+  font-size: 11px;
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .wb-turn-cluster[aria-expanded="false"] .wbc-calls,
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .wb-turn-cluster[aria-expanded="false"] .wbc-mails,
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .wb-turn-cluster[aria-expanded="false"] .wbc-time {
+  font-size: 10.5px;
+}
+
+/* Standalone completed normal turns fold into a compact inline badge pill when collapsed */
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) {
+  width: auto;
+  align-self: flex-start;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-card) 80%, transparent);
+  box-shadow: var(--wb-shadow);
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum {
+  padding: 2px 10px 2px 8px;
+  min-height: 24px;
+  gap: 6px;
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum:hover {
+  background: var(--wb-card);
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #facc15 50%, transparent);
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary .d-turn-ico,
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary .d-turn-tok,
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary .d-turn-dur {
+  display: none;
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary .d-turn-count {
+  font-size: 11px;
+}
+
+/* Inline Option B drawer cue inside collapsed cluster / turn pills (emblems live cleanly on the left-edge rail with zero duplication) */
+.optb-inline-strip {
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .wb-turn-cluster[aria-expanded="false"] .optb-inline-strip,
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary .optb-inline-strip {
+  display: inline-flex;
+}
+.optb-pill-hint {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-muted));
+  color: var(--wb-ok);
+}
+
+/* Safety-invariant badge on Failed / Live / Permission elements in Option B */
+.optb-safety-tag {
+  display: none;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  letter-spacing: .02em;
+  background: color-mix(in srgb, var(--wb-fail) 18%, var(--wb-card));
+  color: var(--wb-fail);
+}
+.optb-safety-tag.live {
+  background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  color: var(--wb-primary);
+}
+.optb-safety-tag.perm {
+  background: color-mix(in srgb, var(--wb-ph-perm) 20%, var(--wb-card));
+  color: var(--wb-perm-ink);
+}
+body[data-view-mode="whiteboard-only"][data-variant="option-b"] .optb-safety-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* ===== (2103)=a + Owner Directive: Strong Yellow Overlay Light Blink/Pulse on #agisland ===== */
+@keyframes hud-yellow-blink {
+  0%, 100% {
+    opacity: .96;
+    box-shadow: 0 0 0 2.5px #facc15, 0 0 18px 5px rgba(250, 204, 21, .88);
+  }
+  50% {
+    opacity: .24;
+    box-shadow: 0 0 0 1.5px rgba(250, 204, 21, .5), 0 0 6px 1px rgba(250, 204, 21, .35);
+  }
+}
+
+@keyframes agp-card-yellow-flash {
+  0% {
+    box-shadow: 0 0 0 2.5px #facc15, 0 0 22px 4px rgba(250, 204, 21, .82);
+    background: color-mix(in srgb, #facc15 24%, var(--wb-card));
+  }
+  50% {
+    box-shadow: 0 0 0 1.5px rgba(250, 204, 21, .35), 0 0 6px rgba(250, 204, 21, .2);
+    background: color-mix(in srgb, #facc15 9%, var(--wb-card));
+  }
+  100% {
+    box-shadow: 0 0 0 2.5px #facc15, 0 0 18px 3px rgba(250, 204, 21, .75);
+    background: color-mix(in srgb, #facc15 20%, var(--wb-card));
+  }
+}
+
+.hud-node.hud-sync-pulse,
+.hud-folded.hud-sync-pulse {
+  z-index: 12;
+  transform: scale(1.1);
+}
+.hud-node.hud-sync-pulse::after,
+.hud-folded.hud-sync-pulse::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 10px;
+  background: radial-gradient(circle, rgba(253, 224, 71, .58) 0%, rgba(250, 204, 21, .22) 70%, transparent 100%);
+  pointer-events: none;
+  animation: hud-yellow-blink .68s ease-in-out infinite;
+  z-index: 4;
+}
+.hud-folded.hud-sync-pulse {
+  color: #18181b;
+  background: #fde047;
+}
+
+.agp-card.agp-sync-flash {
+  animation: agp-card-yellow-flash .55s ease-in-out 3;
+  box-shadow: 0 0 0 2px #facc15, 0 0 14px rgba(250, 204, 21, .55);
+  background: color-mix(in srgb, #facc15 16%, var(--wb-card));
+}
+
+/* Crisp static yellow overlay glow under prefers-reduced-motion OR harness toggle */
+@media (prefers-reduced-motion: reduce) {
+  .hud-node.hud-sync-pulse::after,
+  .hud-folded.hud-sync-pulse::after {
+    animation: none !important;
+    opacity: 1 !important;
+    box-shadow: 0 0 0 2.5px #facc15, 0 0 14px 2px rgba(250, 204, 21, .78) !important;
+  }
+  .agp-card.agp-sync-flash {
+    animation: none !important;
+    box-shadow: 0 0 0 2.5px #facc15, 0 0 14px rgba(250, 204, 21, .7) !important;
+  }
+  .edge-anchor { transition: none !important; }
+}
+:root[data-reduced-motion="true"] .hud-node.hud-sync-pulse::after,
+:root[data-reduced-motion="true"] .hud-folded.hud-sync-pulse::after {
+  animation: none !important;
+  opacity: 1 !important;
+  box-shadow: 0 0 0 2.5px #facc15, 0 0 14px 2px rgba(250, 204, 21, .78) !important;
+}
+:root[data-reduced-motion="true"] .agp-card.agp-sync-flash {
+  animation: none !important;
+  box-shadow: 0 0 0 2.5px #facc15, 0 0 14px rgba(250, 204, 21, .7) !important;
+}
+:root[data-reduced-motion="true"] .edge-anchor { transition: none !important; }
+
+/* HUD sync status callout below compact HUD while hovering a left-edge badge */
+.hud-sync-banner {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #facc15 24%, var(--wb-card));
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px #facc15;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.hud-sync-banner[hidden] { display: none; }
+.hud-sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #facc15;
+  box-shadow: 0 0 6px #facc15;
+}
+
+/* ===== Event-Ordered Left-Edge Badge Summary Popover (#edge-popover) ===== */
+.edge-popover {
+  position: fixed;
+  z-index: 90;
+  width: min(330px, calc(100vw - 32px));
+  border-radius: 12px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, #facc15 45%, transparent);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+}
+.edge-popover[hidden] { display: none; }
+.ep-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+.ep-hd .ep-scope {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+}
+.ep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.ep-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-muted) 56%, var(--wb-card));
+  cursor: pointer;
+  border: 0;
+  text-align: left;
+  width: 100%;
+}
+.ep-item:hover { background: color-mix(in srgb, #facc15 15%, var(--wb-muted)); }
+.ep-item-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ep-item-r1 { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; color: var(--wb-fg); }
+.ep-item-r2 { font-size: 11px; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-act-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 0 5px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+.ep-act-pill.spawn { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); color: var(--wb-primary); }
+.ep-act-pill.send { background: color-mix(in srgb, var(--wb-ph-wait) 22%, var(--wb-card)); color: var(--wb-ph-wait); }
+.ep-act-pill.recv { background: color-mix(in srgb, var(--wb-ok) 22%, var(--wb-card)); color: var(--wb-ok); }
+.ep-act-pill.fail { background: color-mix(in srgb, var(--wb-fail) 22%, var(--wb-card)); color: var(--wb-fail); }
+.ep-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--wb-muted-fg);
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--wb-fg) 7%, transparent);
+}
+.ep-foot b { color: #facc15; }
+
+/* ===== Element Coverage Checklist Drawer ===== */
+.cov-drawer {
+  position: fixed;
+  top: 52px;
+  right: 12px;
+  bottom: 14px;
+  width: min(430px, calc(100vw - 24px));
+  z-index: 92;
+  border-radius: 13px;
+  background: var(--wb-card);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .58), inset 0 0 0 1px color-mix(in srgb, #facc15 40%, transparent);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cov-drawer[hidden] { display: none; }
+.cov-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  background: color-mix(in srgb, #facc15 14%, var(--wb-card));
+  font-size: 13px;
+  font-weight: 800;
+}
+.cov-hd .cov-close {
+  margin-left: auto;
+  border: 0;
+  border-radius: 7px;
+  padding: 3px 9px;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cov-sub {
+  padding: 7px 13px;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+  border-bottom: 1px solid color-mix(in srgb, var(--wb-fg) 7%, transparent);
+}
+.cov-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cov-item {
+  border: 0;
+  width: 100%;
+  text-align: left;
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--wb-muted) 52%, var(--wb-card));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: background .12s ease, box-shadow .12s ease;
+}
+.cov-item:hover {
+  background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 42%, transparent);
+}
+.cov-item-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.cov-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wb-ok) 20%, var(--wb-card));
+  color: var(--wb-ok);
+  font-size: 10.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.cov-title { font-size: 12px; font-weight: 700; color: var(--wb-fg); flex: 1 1 auto; }
+.cov-dom-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-muted));
+  color: var(--wb-ok);
+  font-variant-numeric: tabular-nums;
+}
+.cov-sel {
+  font-family: var(--wb-mono);
+  font-size: 10.5px;
+  color: var(--wb-primary);
+  word-break: break-all;
+}
+.cov-desc {
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+}
+
+/* Spotlight highlight when jumping from Element Coverage Checklist */
+@keyframes cov-spotlight-pulse {
+  0% { box-shadow: 0 0 0 3px #facc15, 0 0 22px rgba(250, 204, 21, .75); }
+  50% { box-shadow: 0 0 0 1.5px rgba(250, 204, 21, .45), 0 0 8px rgba(250, 204, 21, .3); }
+  100% { box-shadow: 0 0 0 3px #facc15, 0 0 22px rgba(250, 204, 21, .75); }
+}
+.cov-spotlight {
+  border-radius: 10px;
+  animation: cov-spotlight-pulse .65s ease-in-out 3;
+  box-shadow: 0 0 0 2.5px #facc15, 0 0 16px rgba(250, 204, 21, .55) !important;
+  position: relative;
+  z-index: 15;
+}
+
+/* ===== Audit Call Inspector Modal (for button.au-open-call) ===== */
+.audit-modal-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, .52);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.audit-modal-bg[hidden] { display: none; }
+.audit-modal {
+  width: min(560px, 100%);
+  max-height: 80vh;
+  border-radius: 14px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.audit-modal-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--wb-muted);
+  font-size: 13px;
+  font-weight: 800;
+}
+.audit-modal-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+.audit-modal-body pre {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--wb-bg);
+  font: 11.5px/1.48 var(--wb-mono);
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
