@@ -512,7 +512,14 @@
       "registered_at": "2026-12-03T22:24:12Z"
     },
     "261204-feat-usage-popover-multi-account-rows-and-hold-switch": {
-      "registered_at": "2026-12-04T13:29:20Z"
+      "registered_at": "2026-12-04T13:29:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T13:50:56Z"
+      }
     },
     "261204-feat-voice-silence-chunked-stt-and-input-badge": {
       "registered_at": "2026-12-04T12:25:31Z",
