@@ -39,6 +39,8 @@
     var legacyEntry = byKey["dashboard.voice_backend"];
     var sharedEntry = byKey["dashboard.voice_openrouter_shared_key"];
     var str = function (k) { return byKey[k] ? String(byKey[k].value || "").trim() : ""; };
+    var chunkEntry = byKey["dashboard.voice_silence_chunking"];
+    var ms = parseInt(str("dashboard.voice_silence_threshold_ms"), 10);
 
     var storedOrder = parseOrderString(orderEntry ? String(orderEntry.value || "") : "");
     var legacyBackend = legacyEntry ? String(legacyEntry.value || "").trim() : "";
@@ -58,7 +60,9 @@
       sharedEffective: sharedEffective,
       openrouterModel: str("dashboard.voice_openrouter_model"),
       voiceModel: str("dashboard.voice_model"),
-      language: str("dashboard.voice_language")
+      language: str("dashboard.voice_language"),
+      silenceChunking: !(chunkEntry && (chunkEntry.value === false || String(chunkEntry.value || "").trim().toLowerCase() === "false")),
+      silenceThresholdMs: ms > 0 ? Math.min(3000, Math.max(200, ms)) : 500
     };
   }
 
@@ -130,6 +134,7 @@
       : null;
     sectionEl.append(head, plWrap, hintEl, liveEl, noticeEl, rowsEl);
     if (vmod) sectionEl.append(vmod.languageEl);
+    if (vmod && vmod.chunkingEl) sectionEl.append(vmod.chunkingEl);
 
     var voiceCfg = {
       order: ["native"],
@@ -139,7 +144,9 @@
       sharedEffective: false,
       openrouterModel: "",
       voiceModel: "",
-      language: ""
+      language: "",
+      silenceChunking: true,
+      silenceThresholdMs: 500
     };
     var nativeStatus = readNativeStatus();
     var nativeUnsub = null;

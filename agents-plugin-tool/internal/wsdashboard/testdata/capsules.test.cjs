@@ -340,7 +340,7 @@ context.commandList = () => []; assert.equal(context.slashToken('/lrv', 4), null
 
 // The real composer submission functions keep structured commands separate.
 vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-bundles.js'), 'utf8'), context);
-Object.assign(context, { ctext: f, cmdSel: null, sending: false, imgs: [], posted: [], warns: [], chips: {}, bmentions: [], closeRequests: [], bselections: [], mpend: null, wpicks: [], wconsoles: [] });
+Object.assign(context, { ctext: f, cmdSel: null, sending: false, imgs: [], posted: [], warns: [], chips: {}, bmentions: [], closeRequests: [], bselections: [], mpend: null, wpicks: [], wconsoles: [], voiceInput: false });
 context.allNums = () => ({}); // Ordinary sends here have no image markers; image sends are guarded below.
 context.sendText = () => f.value; context.followConvo = () => {}; context.noteWarn = s => context.warns.push(s); context.clearDraft = () => {}; context.grow = () => {}; context.clearMentions = () => {};
 context.post = (route, body, done) => { context.posted.push(plain(body)); done(true, {}); };

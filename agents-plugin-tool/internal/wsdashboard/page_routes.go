@@ -52,7 +52,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	// The host anchor is not a session, including at the page's redirect
 	// path. Refuse before any session handler or method-specific response.
 	if replyID, sub, _ := strings.Cut(rest, "/"); replyID == LocalBrowseAnchor &&
-		!strings.HasPrefix(sub, "fs/") && sub != "terminals" && !strings.HasPrefix(sub, "terminals/") {
+		!strings.HasPrefix(sub, "fs/") && sub != "terminals" && !strings.HasPrefix(sub, "terminals/") &&
+		sub != "web" && !strings.HasPrefix(sub, "web/") {
 		http.NotFound(w, r)
 		return
 	}

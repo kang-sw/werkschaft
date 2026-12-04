@@ -143,6 +143,9 @@ func hostedRenderEnv(dir string) ([]string, error) {
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
 		if name, value, ok := strings.Cut(kv, "="); ok {
+			if strings.EqualFold(name, wsagent.EnvAllowedTools) || strings.EqualFold(name, wsagent.EnvPermissionLevel) || strings.EqualFold(name, wsagent.EnvNoDashboard) {
+				continue
+			}
 			env[name] = value
 		}
 	}

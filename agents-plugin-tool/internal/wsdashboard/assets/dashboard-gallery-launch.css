@@ -5,8 +5,14 @@
    is untouched. Nothing animates but one background/shadow transition. */
 .gal-plus .gl-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(100%, 560px); min-width: 0; }
 .gal-plus .gl-drop { font-weight: 700; font-size: 13px; }
+.gal-plus .gl-target { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; background: var(--wb-muted); }
+.gal-plus .gl-target-btn { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--wb-muted-fg); font: 600 12px/1 var(--wb-sans); cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s; }
+.gal-plus .gl-target-btn:hover:not(:disabled) { color: var(--wb-fg); background: color-mix(in srgb, var(--wb-fg) 6%, transparent); }
+.gal-plus .gl-target-btn[aria-checked="true"] { background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
+.gal-plus .gl-target-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.gal-plus .gl-target-btn:disabled { opacity: .45; cursor: not-allowed; }
 .gal-plus .gl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; width: 100%; }
-.gal-plus .gl-cards[hidden], .gal-plus .gl-card[hidden], .gal-plus .gl-form[hidden] { display: none; }
+.gal-plus .gl-cards[hidden], .gal-plus .gl-card[hidden], .gal-plus .gl-form[hidden], .gal-plus .gl-err[hidden], .gal-plus .gl-presets[hidden], .gal-plus .gl-preset-form[hidden], .gal-plus .gl-preset-list[hidden], .gal-plus .gl-preset-empty[hidden], .gal-plus .gl-preset-add[hidden] { display: none; }
 .gal-plus .gl-card { box-sizing: border-box; display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-areas: "ic t" "ic d"; align-items: center; column-gap: 12px; row-gap: 1px; margin: 0; padding: 12px 14px; border: 0; border-radius: var(--wb-radius); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); font: inherit; text-align: left; cursor: pointer; transition: background-color .15s, box-shadow .15s; }
 .gal-plus .gl-card:hover { background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); box-shadow: var(--wb-shadow-hi); }
 .gal-plus .gl-card:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); }
@@ -22,6 +28,44 @@
 .gal-plus .gl-go { flex: none; height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--wb-primary); color: var(--wb-primary-fg); font: 700 12.5px/1 var(--wb-sans); cursor: pointer; }
 .gal-plus .gl-go:hover { background: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg)); }
 .gal-plus .gl-go:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
+.gal-plus .gl-go:disabled { opacity: .6; cursor: progress; }
+.gal-plus .gl-cancel { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: 600 12.5px/1 var(--wb-sans); cursor: pointer; }
+.gal-plus .gl-cancel:hover { background: color-mix(in srgb, var(--wb-fg) 10%, var(--wb-muted)); }
+.gal-plus .gl-cancel:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
+.gal-plus .gl-err { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); color: var(--wb-fail); font: 500 12px/1.35 var(--wb-sans); text-align: left; overflow-wrap: anywhere; }
+.gal-plus .gl-presets { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.gal-plus .gl-presets-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.gal-plus .gl-presets-t { font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: var(--wb-muted-fg); }
+.gal-plus .gl-preset-add { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: 600 11.5px/1 var(--wb-sans); cursor: pointer; transition: background-color .15s; }
+.gal-plus .gl-preset-add:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-muted)); color: var(--wb-primary); }
+.gal-plus .gl-preset-add:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.gal-plus .gl-preset-add-ic { display: grid; place-items: center; width: 14px; height: 14px; }
+.gal-plus .gl-preset-add-ic .li { width: 14px; height: 14px; }
+.gal-plus .gl-preset-form { display: flex; flex-direction: column; gap: 8px; width: 100%; box-sizing: border-box; padding: 12px; border-radius: var(--wb-radius); background: var(--wb-card); box-shadow: var(--wb-shadow); }
+.gal-plus .gl-preset-kinds { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 3px; border-radius: 8px; background: var(--wb-muted); }
+.gal-plus .gl-preset-kind { height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font: 600 11.5px/1 var(--wb-sans); cursor: pointer; }
+.gal-plus .gl-preset-kind:hover { color: var(--wb-fg); }
+.gal-plus .gl-preset-kind[aria-checked="true"] { background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
+.gal-plus .gl-preset-kind:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.gal-plus .gl-preset-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.gal-plus .gl-preset-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.gal-plus .gl-preset-row { display: flex; align-items: center; gap: 6px; width: 100%; border-radius: var(--wb-radius); background: var(--wb-card); box-shadow: var(--wb-shadow); transition: background-color .15s, box-shadow .15s; }
+.gal-plus .gl-preset-row:hover { background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); box-shadow: var(--wb-shadow-hi); }
+.gal-plus .gl-preset-btn { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: var(--wb-radius); background: transparent; color: var(--wb-fg); font: inherit; text-align: left; cursor: pointer; }
+.gal-plus .gl-preset-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+.gal-plus .gl-preset-btn:disabled { opacity: .6; cursor: progress; }
+.gal-plus .gl-preset-ic { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in srgb, var(--wb-primary) 12%, transparent); color: var(--wb-primary); }
+.gal-plus .gl-preset-ic .li { width: 15px; height: 15px; }
+.gal-plus .gl-preset-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.gal-plus .gl-preset-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gal-plus .gl-preset-name { font-size: 12.5px; font-weight: 700; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gal-plus .gl-preset-badge { flex: none; padding: 2px 6px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); font: 600 10px/1.2 var(--wb-sans); }
+.gal-plus .gl-preset-sub { font-size: 11px; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gal-plus .gl-preset-rm { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-right: 6px; border: 0; border-radius: 8px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; transition: background-color .15s, color .15s; }
+.gal-plus .gl-preset-rm:hover { background: color-mix(in srgb, var(--wb-fail) 14%, transparent); color: var(--wb-fail); }
+.gal-plus .gl-preset-rm:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.gal-plus .gl-preset-rm .li { width: 14px; height: 14px; }
+.gal-plus .gl-preset-empty { font-size: 11.5px; color: var(--wb-muted-fg); text-align: left; }
 .gal-plus .gl-hint { font-size: 11.5px; font-weight: 400; color: var(--wb-muted-fg); }
 /* one drag hint at a time: with cards the quiet hint, while a drag is in
    flight the drop line (its words say what the pointer is over), and with no
@@ -30,4 +74,4 @@
 :root[data-bdrag] .gal-plus .gl-hint, .gal-plus.drop .gl-hint { display: none; }
 :root[data-bdrag] .gal-plus[data-launch] .gl-drop, .gal-plus.drop[data-launch] .gl-drop { display: block; }
 /* a drag in flight: the page is a drop target, not a launcher */
-:root[data-bdrag] .gal-plus .gl-card, .gal-plus.drop .gl-card { opacity: .45; pointer-events: none; }
+:root[data-bdrag] .gal-plus .gl-card, .gal-plus.drop .gl-card, :root[data-bdrag] .gal-plus .gl-presets, .gal-plus.drop .gl-presets, :root[data-bdrag] .gal-plus .gl-target, .gal-plus.drop .gl-target { opacity: .45; pointer-events: none; }

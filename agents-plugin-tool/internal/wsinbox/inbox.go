@@ -209,6 +209,10 @@ type Entry struct {
 	// the turn or steer that delivers it. It never changes the stored or
 	// displayed text, and an older binary ignores it.
 	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
+	// VoiceInput marks a message whose text originated from voice transcription.
+	// Text() emits VoiceInputTag as a leading child line inside <ws:user> so
+	// older binaries still parse the envelope cleanly (T1 display-degraded).
+	VoiceInput bool `json:"voiceInput,omitempty"`
 	// EventID is the stable id of the event a system notice delivers (an
 	// exec job's completion), empty for every other entry. The runner
 	// reads it back to admit one event once (EventIDs).

@@ -612,6 +612,23 @@ var schema = []string{
 		dismissed_at INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (repo_key, shipped_version)
 	)`,
+
+	// Machine-global pinned gallery panels and saved launcher presets.
+	// T0 additive tables: SchemaVersion stays 1 so older schema-1 binaries
+	// ignore and preserve them without corruption.
+	`CREATE TABLE IF NOT EXISTS global_panels (
+		position INTEGER PRIMARY KEY,
+		panel_id TEXT NOT NULL UNIQUE,
+		kind TEXT NOT NULL,
+		source_workspace TEXT NOT NULL DEFAULT '',
+		body_json BLOB NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS global_launch_presets (
+		position INTEGER PRIMARY KEY,
+		preset_id TEXT NOT NULL UNIQUE,
+		kind TEXT NOT NULL,
+		body_json BLOB NOT NULL
+	)`,
 }
 
 // keyedTables are the imported-state tables, children before parents, which

@@ -289,7 +289,7 @@ function swap() {}
 function tlHold() {}
 function syncBadge() {}
 function banner(text) { log.push("banner:" + text); }
-var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], pendingDelivery = false;
+var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], voiceInput = false, pendingDelivery = false;
 function outboxUnsent() { return pendingDelivery; }
 function boardAnswers() { return false; }
 function topicNotes() { return []; }
@@ -512,6 +512,134 @@ check("framed page freezes its own skewed DOM immediately", assetsSkewed, true);
 log = [];
 s.msg("region", { name: "entries", hash: "e-skew-frame", html: "skew" });
 check("framed page drops post-swap regions after delegating", log, []);
+
+process.stdout.write(bad.join("\n"));
+})();
+`)
+}
+
+// TestPageAssetsSwapSkewGuardAndDeferredReloadSessionResetAndRepoDrafts pins
+// two closely related reload-lifecycle contracts:
+//   - invoking the registered onSessionReset callback after arming a dirty
+//     assets reload clears pendingAssetsReload, listeners, and fallback timers;
+//   - shell-owned window.wsSettingsRepoDrafts (via shDrafts and
+//     hasRepoSettingsDrafts) defers daemon-swap reload with #dash-banner and
+//     auto-reloads when the staged repo drafts clear.
+func TestPageAssetsSwapSkewGuardAndDeferredReloadSessionResetAndRepoDrafts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	data, err := dashboardTestAsset("assets/dashboard.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(data)
+	block := func(what, pattern string) string {
+		t.Helper()
+		got := regexp.MustCompile(pattern).FindString(js)
+		if got == "" {
+			t.Fatalf("dashboard.js holds no %s", what)
+		}
+		return got
+	}
+	open := block("openStream", `(?s)\n  function openStream\(path, on\) \{.*?\n  \}\n`)
+	connect := block("connected ... connect", `(?s)\n  var sseOn = true;\n.*?\n  // showRegions applies`)
+	draft := block("holdsDraft", `\n  function holdsDraft\(\) \{[^\n]+\n`)
+	shDrafts := block("shDrafts", `(?s)\n  function shHolds\(x\) \{.*?\n  function shDrafts\(\) \{[^\n]+\n`)
+
+	runNode(t, "onSessionReset cleanup and wsSettingsRepoDrafts deferral", "(function () {\n"+streamPageHarness(t)+`
+var resetCallbacks = [];
+function onSessionReset(fn) { resetCallbacks.push(fn); }
+var shFrames = [], shSettingsEntry = null;
+var mode = "session", rid = "rid1", worktree = "", hiddenRegions = {}, modeHash = "", liveMode = false;
+function held() { return ""; }
+function trackerLost() {}
+function trackerNudge() {}
+function boardSaveReload() { log.push("save-board"); }
+function swap(name, hash) { log.push("swap:" + name + "." + hash); }
+function tlHold() {}
+function syncBadge() {}
+function modeChanged(m) { log.push("mode:" + m); }
+function banner(text) { log.push("banner:" + text); }
+var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], pendingDelivery = false;
+function outboxUnsent() { return pendingDelivery; }
+function boardAnswers() { return false; }
+function topicNotes() { return []; }
+var mine = "aaa";
+var root = { getAttribute: function (k) { return k === "data-assets" ? mine : null; } };
+var stored = {};
+window.sessionStorage = {
+  getItem: function (k) { return Object.prototype.hasOwnProperty.call(stored, k) ? stored[k] : null; },
+  setItem: function (k, v) { stored[k] = String(v); },
+  removeItem: function (k) { delete stored[k]; }
+};
+location.reload = function () { log.push("reload"); };
+`+open+draft+connect+shDrafts+`
+connect();
+var s = sockets[0];
+s.msg("assets", { id: "aaa", bootId: "b1", version: "0.55.0" });
+
+// 1. Registered onSessionReset callback cleans up an armed pending reload.
+check("onSessionReset registered", resetCallbacks.length > 0, true);
+ctext.value = "unsent draft";
+log = [];
+s.msg("assets", { id: "aaa", bootId: "b2", version: "0.55.1" });
+check("dirty reload armed", log, ["banner:js.banner.updated"]);
+check("pending reload fallback timer armed", timers.length, 1);
+check("input watcher attached", (doc.listeners["input"] || []).length, 1);
+check("ws-draft-changed watcher attached", (doc.listeners["ws-draft-changed"] || []).length, 1);
+
+resetCallbacks.forEach(function (fn) { fn(); });
+check("onSessionReset clears fallback timer", timers.length, 0);
+check("onSessionReset detaches input listener", (doc.listeners["input"] || []).length, 0);
+check("onSessionReset detaches ws-draft-changed listener", (doc.listeners["ws-draft-changed"] || []).length, 0);
+log = [];
+ctext.value = "";
+doc.dispatchEvent({ type: "input" });
+advance(500);
+check("clearing draft after onSessionReset does not reload", log, []);
+
+// 2. Shell-owned window.wsSettingsRepoDrafts defers reload and auto-reloads on clear.
+assetsSkewed = false; lastBootId = "b2"; log = [];
+var repoDrafts = new Map();
+repoDrafts.set("wt-1", new Map([['["workflow.lang",[]]', { action: "set", key: "workflow.lang", value: "ko" }]]));
+window.wsSettingsRepoDrafts = repoDrafts;
+check("shDrafts sees active wsSettingsRepoDrafts", shDrafts(), true);
+check("hasRepoSettingsDrafts sees active wsSettingsRepoDrafts", hasRepoSettingsDrafts(), true);
+
+s.msg("assets", { id: "aaa", bootId: "b3", version: "0.55.2" });
+check("wsSettingsRepoDrafts defers reload with banner", log, ["banner:js.banner.updated"]);
+check("assetsSkewed set while repo draft is held", assetsSkewed, true);
+check("deferred timer armed for repo draft", timers.length, 1);
+
+log = [];
+advance(500);
+check("reload stays deferred while wsSettingsRepoDrafts is non-empty", log, []);
+
+repoDrafts.get("wt-1").clear();
+doc.dispatchEvent({ type: "ws-draft-changed" });
+advance(0);
+check("clearing wsSettingsRepoDrafts triggers deferred reload via ws-draft-changed", log, ["save-board", "reload"]);
+check("deferred reload clears timer", timers.length, 0);
+check("deferred reload detaches ws-draft-changed listener", (doc.listeners["ws-draft-changed"] || []).length, 0);
+
+// 3. Fallback timer also catches programmatic repo draft clearance without DOM event.
+assetsSkewed = false; lastBootId = "b3"; log = [];
+repoDrafts.get("wt-1").set("k", { action: "reset", key: "k" });
+s.msg("assets", { id: "aaa", bootId: "b4", version: "0.55.3" });
+check("second repo draft swap defers with banner", log, ["banner:js.banner.updated"]);
+log = [];
+repoDrafts.clear();
+advance(500);
+check("fallback timer reloads once wsSettingsRepoDrafts clears", log, ["save-board", "reload"]);
+check("fallback reload clears all timers", timers.length, 0);
+
+// 4. shSettingsEntry.wsHoldsDraft is also included in shDrafts.
+shSettingsEntry = { el: { contentWindow: { wsHoldsDraft: function () { return true; } } } };
+check("shDrafts checks shSettingsEntry.wsHoldsDraft", shDrafts(), true);
+shSettingsEntry = null;
+check("shDrafts returns false when clean", shDrafts(), false);
 
 process.stdout.write(bad.join("\n"));
 })();

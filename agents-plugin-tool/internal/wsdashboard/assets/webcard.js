@@ -31,7 +31,7 @@
   // cannot put elements into the message on its own.
   var doc = document, root = doc.documentElement, cards = window.WsCards, WN = window.WsWebNative;
   if (!cards || !root.hasAttribute("data-sysopen")) return;
-  var KIND = "web", hooks = {}, ui = {}, sessionActive = true;
+  var KIND = "web", hooks = {}, ui = {}, sessionActive = true, globalCards = [];
   // BASE is the body's base height in px. The byte limits are the inbox's
   // (wsinbox): a message over one is refused whole, so every value the
   // card hands the composer stays within them.
@@ -47,7 +47,44 @@
     return e;
   }
   function rid() { return hooks.rid || root.getAttribute("data-rid") || ""; }
+  function ridFor(card) { return card && card._global ? "host0" : rid(); }
+  function isActive(card) { return card && card.w && !card.w.dead && (card._global ? true : sessionActive); }
   function toast(s) { if (hooks.toast) hooks.toast(s); }
+  function toastFor(card, s) {
+    if (card && card._global && typeof card.toast === "function") card.toast(s);
+    else toast(s);
+  }
+  function hostPost(route, body, done) {
+    if (typeof fetch !== "function") { done(false, wsT("js.post.nobrowser")); return; }
+    fetch("/s/host0/" + route, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.text().then(function (s) {
+        if (!r.ok) { done(false, (s || "").trim() || "HTTP " + r.status); return; }
+        var v = {};
+        try { v = JSON.parse(s); } catch (e) { v = {}; }
+        done(true, v);
+      }, function () { done(false, wsT("js.post.unreachable")); });
+    }, function () { done(false, wsT("js.post.unreachable")); });
+  }
+  function postFor(card, route, body, done) {
+    if (card && card._global) {
+      if (typeof card.post === "function") card.post(route, body, done);
+      else hostPost(route, body, done);
+      return true;
+    }
+    if (!hooks.post) return false;
+    hooks.post(route, body, done);
+    return true;
+  }
+  function saveCard(card) {
+    if (typeof card.save === "function") card.save();
+    if (card._global && card.data && card.data.url) {
+      if (typeof card.onNavigate === "function") card.onNavigate(card.data.url);
+      if (typeof card.onUpdate === "function") card.onUpdate({ url: card.data.url });
+    }
+  }
   function str(v) { return typeof v === "string" ? v : ""; }
   function baseName(p) { var s = p.replace(/[\\/]+$/, ""); return s.slice(Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\")) + 1) || p; }
 
@@ -147,7 +184,9 @@
     if (w.reg && w.reg.kind === "dev") { var b = parse(w.reg.base); name = b ? b.host : w.reg.base; }
     else if (d.url) { var u = parse(d.url); name = u ? u.host : d.url; }
     else name = baseName(d.path || "");
-    card.title({ icon: "globe", name: name, sub: w.cur && w.reg ? pageURL(w, w.cur) : d.url || d.path || "", badge: wsT("js.web.kind") });
+    var meta = { icon: "globe", name: name, sub: w.cur && w.reg ? pageURL(w, w.cur) : d.url || d.path || "", badge: wsT("js.web.kind") };
+    if (typeof card.title === "function") card.title(meta);
+    else if (typeof card.setTitle === "function") card.setTitle(meta.name || meta.sub || "");
   }
   // paint draws the card's own state: the address bar (unless it is being
   // edited), the pick toggle and attach button (usable once the current
@@ -189,23 +228,27 @@
   // instead of the page.
   function register(card, t, again) {
     var w = card.w;
-    if (!sessionActive || w.dead) return;
+    if (!isActive(card)) return;
     var turn = ++w.turn, want = t || card.data;
+    if (card._global && (!want || !want.url)) {
+      fail(card, wsT("js.web.failed", wsT("js.pins.launch.web.url_only")));
+      return;
+    }
     if (want.url && WN && w.ext && WN.external(want.url)) {
       w.want = w.ready = w.picking = w.armed = w.asked = false;
       w.reg = null;
       w.cur = "";
       w.frame.hidden = true;
       w.frame.src = "about:blank";
-      if (t) { card.data = { url: want.url }; card.save(); }
+      if (t) { card.data = { url: want.url }; saveCard(card); }
       w.ext.show(want.url);
       paint(card);
       return;
     }
     if (w.ext && w.ext.on) { w.ext.stop(); paint(card); }
-    if (!hooks.post) return;
     note(card, "");
-    hooks.post("web", want.url ? { url: want.url } : { path: want.path }, function (ok, v) {
+    var payload = card._global ? { url: want.url } : (want.url ? { url: want.url } : { path: want.path });
+    postFor(card, "web", payload, function (ok, v) {
       if (w.dead || w.turn !== turn) return;
       if (!ok || !v || typeof v.id !== "string" || !v.id || (v.kind !== "dev" && v.kind !== "static") || typeof v.path !== "string" || v.path.charAt(0) !== "/") {
         fail(card, ok ? wsT("js.web.lost") : wsT("js.web.failed", str(v)));
@@ -215,7 +258,7 @@
       w.reg = { id: v.id, kind: v.kind, base: str(v.base) };
       if (t) {
         card.data = want.url ? { url: want.url } : { path: want.path };
-        card.save();
+        saveCard(card);
       }
       load(card, p);
     });
@@ -241,7 +284,7 @@
     w.loads++;
     w.frame.hidden = false;
     paint(card);
-    w.frame.src = "/s/" + encodeURIComponent(rid()) + "/web/" + encodeURIComponent(w.reg.id) + "?p=" + encodeURIComponent(p);
+    w.frame.src = "/s/" + encodeURIComponent(ridFor(card)) + "/web/" + encodeURIComponent(w.reg.id) + "?p=" + encodeURIComponent(p);
   }
   // retry registers again, once, when the wrapper says its registration is
   // gone or did not come up at all (a daemon restart); a second failure in
@@ -299,14 +342,18 @@
   // shows only moves the wrapper; anything else registers again.
   function go(card) {
     var w = card.w;
-    if (!sessionActive || w.dead) return;
+    if (!isActive(card)) return;
     var t = target(w.bar.value);
     if (!t) { paint(card); return; }
+    if (card._global && !t.url) {
+      note(card, wsT("js.web.failed", wsT("js.pins.launch.web.url_only")));
+      return;
+    }
     if (t.url && w.reg && w.reg.kind === "dev") {
       var u = parse(t.url), b = parse(w.reg.base);
       if (u && b && originKey(u) === originKey(b)) {
         card.data = { url: t.url };
-        card.save();
+        saveCard(card);
         load(card, u.pathname + u.search + u.hash);
         return;
       }
@@ -340,7 +387,7 @@
       var r = w.reg && record(w, p);
       if (r && !sameTarget(r, card.data)) {
         card.data = r;
-        card.save();
+        saveCard(card);
       }
       paint(card);
     } else if (type === "picking") {
@@ -349,7 +396,7 @@
       paint(card);
     } else if (type === "pick") {
       var sel = str(m.selector), path = str(m.path);
-      if (!w.armed || !sel.trim() || bytes(sel) > SELECTOR_BYTES || /[\r\n]/.test(sel) || path.charAt(0) !== "/") return;
+      if (card._global || !w.armed || !sel.trim() || bytes(sel) > SELECTOR_BYTES || /[\r\n]/.test(sel) || path.charAt(0) !== "/") return;
       w.armed = false;
       if (hooks.addPick) hooks.addPick({ url: pageURL(w, path), selector: sel.trim(), text: cut(oneLine(str(m.text)).trim(), TEXT_BYTES) });
     } else if (type === "errors") {
@@ -358,21 +405,22 @@
       w.errors = n;
       paint(card);
     } else if (type === "console") {
-      if (!w.asked || str(m.path).charAt(0) !== "/") return;
+      if (card._global || !w.asked || str(m.path).charAt(0) !== "/") return;
       w.asked = false;
       var lines = (Array.isArray(m.lines) ? m.lines : []).filter(function (l) { return typeof l === "string"; }).map(function (l) {
         return cut(oneLine(l), LINE_BYTES);
       }).filter(function (l) { return l.trim(); }).slice(-LINES);
       w.errors = 0;
       paint(card);
-      if (!lines.length) toast(wsT("js.web.noerrors"));
+      if (!lines.length) toastFor(card, wsT("js.web.noerrors"));
       else if (hooks.addConsole) hooks.addConsole({ url: pageURL(w, m.path), lines: lines });
     }
   }
   window.addEventListener("message", function (e) {
     var m = e.data;
     if (e.origin !== location.origin || !e.source || !m || typeof m !== "object" || typeof m.wsWeb !== "string") return;
-    var card = cards.list(KIND).filter(function (c) { return c.w && !c.w.dead && c.w.frame.contentWindow === e.source; })[0];
+    var all = cards.list(KIND).concat(globalCards);
+    var card = all.filter(function (c) { return c.w && !c.w.dead && c.w.frame.contentWindow === e.source; })[0];
     if (card) take(card, m);
   });
 
@@ -398,16 +446,32 @@
     });
     w.bar.addEventListener("blur", function () { paint(card); });
     w.frame.addEventListener("load", function () { loaded(card); });
-    // Pick and attach go to the composer: a page without one gets neither.
+    // Pick and attach go to the composer: a page without one (or a global
+    // panel surviving across session swaps) gets neither.
+    var hasComposer = !card._global && !!hooks.addPick;
     var acts = [];
-    if (hooks.addPick) {
+    if (hasComposer) {
       acts.push({ icon: "square-mouse-pointer", title: wsT("js.web.pick"), cls: "wc-pick", run: togglePick });
       acts.push({ icon: "bug", title: wsT("js.web.attach"), cls: "wc-att", run: attach });
     }
     acts.push({ icon: "refresh-cw", title: wsT("js.web.reload"), run: reload });
     acts.push({ icon: "external-link", title: wsT("js.web.tab"), cls: "wc-tab", run: openTab });
-    var btns = card.actions(acts) || [];
-    if (hooks.addPick) {
+    var btns;
+    if (typeof card.actions === "function") {
+      btns = card.actions(acts) || [];
+    } else {
+      btns = acts.map(function (act) {
+        var b = mk("button", "ibtn" + (act.cls ? " " + act.cls : ""));
+        b.type = "button";
+        b.innerHTML = cards.icon(act.icon);
+        b.title = act.title;
+        b.setAttribute("aria-label", act.title);
+        b.addEventListener("click", function () { act.run(card); });
+        bar.appendChild(b);
+        return b;
+      });
+    }
+    if (hasComposer) {
       w.pick = btns[0];
       w.att = btns[1];
       w.badge = mk("span", "wc-badge");
@@ -434,7 +498,7 @@
         saved: function (url) {
           if (w.dead || card.data.url === url) return;
           card.data = { url: url };
-          card.save();
+          saveCard(card);
         },
         paint: function () { if (!w.dead) paint(card); }
       });
@@ -559,6 +623,54 @@
     return card;
   }
 
+  function findGlobal(cardOrId) {
+    if (!cardOrId) return -1;
+    for (var i = 0; i < globalCards.length; i++) {
+      if (globalCards[i] === cardOrId || (typeof cardOrId === "string" && globalCards[i].id === cardOrId)) return i;
+    }
+    return -1;
+  }
+  function unmountGlobal(cardOrId) {
+    var i = findGlobal(cardOrId);
+    if (i < 0) return false;
+    var card = globalCards.splice(i, 1)[0];
+    stop(card);
+    if (card.body) card.body.textContent = "";
+    return true;
+  }
+  function updateGlobal(cardOrId, data) {
+    var i = findGlobal(cardOrId);
+    if (i < 0) return false;
+    var card = globalCards[i];
+    var nextUrl = str(data && data.url).trim();
+    if (!nextUrl || nextUrl === str(card.data && card.data.url)) return false;
+    card.data = { url: nextUrl };
+    var w = card.w;
+    if (w && w.reg && w.reg.kind === "dev") {
+      var u = parse(nextUrl), b = parse(w.reg.base);
+      if (u && b && originKey(u) === originKey(b)) {
+        load(card, u.pathname + u.search + u.hash);
+        return true;
+      }
+    }
+    register(card, null, false);
+    return true;
+  }
+  function mountGlobal(card) {
+    if (!card || !card.body) return null;
+    if (card.id) unmountGlobal(card.id);
+    card._global = true;
+    card.data = { url: str(card.data && card.data.url).trim() };
+    globalCards.push(card);
+    build(card);
+    return {
+      card: card,
+      reload: function () { reload(card); },
+      update: function (data) { return updateGlobal(card, data); },
+      unmount: function () { return unmountGlobal(card); }
+    };
+  }
+
   window.WsWeb = {
     // setup hands the kind the page's own pieces: post (a session write
     // route, which passes a refusal's text through), toast, rid, and the
@@ -582,6 +694,9 @@
       button();
     },
     open: open,
+    mountGlobal: mountGlobal,
+    unmountGlobal: unmountGlobal,
+    updateGlobal: updateGlobal,
     // ready tells whether the page mounted the kind (quick-launch gating).
     ready: function () { return sessionActive && !!ui.btn; },
     localLink: localLink,

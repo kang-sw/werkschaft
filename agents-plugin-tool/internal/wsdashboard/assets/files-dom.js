@@ -614,7 +614,157 @@
   // ready and defaultLocation serve the quick-launch card: a page that ran
   // setup can open an explorer card, at its own root (a worktree) or the
   // session's.
+  var globalExplorers = [];
+  function hostPost(route, body, done) {
+    if (typeof fetch !== "function") { done(false, wsT("js.post.nobrowser")); return; }
+    fetch("/s/host0/" + route, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.text().then(function (s) {
+        if (!r.ok) { done(false, (s || "").trim() || "HTTP " + r.status); return; }
+        var v = {};
+        try { v = JSON.parse(s); } catch (e) { v = {}; }
+        done(true, v);
+      }, function () { done(false, wsT("js.post.unreachable")); });
+    }, function () { done(false, wsT("js.post.unreachable")); });
+  }
+  function globalStorageLoad(key) {
+    try { return window.localStorage ? window.localStorage.getItem(key) : null; } catch (e) { return null; }
+  }
+  function globalStorageSave(key, val) {
+    try {
+      if (!window.localStorage) return;
+      if (val == null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, val);
+    } catch (e) {}
+  }
+  function findGlobalExplorer(cardOrId) {
+    if (!cardOrId) return -1;
+    for (var i = 0; i < globalExplorers.length; i++) {
+      if (globalExplorers[i].card === cardOrId || (typeof cardOrId === "string" && globalExplorers[i].id === cardOrId)) return i;
+    }
+    return -1;
+  }
+  function startGlobalExplorer(entry) {
+    var card = entry.card, id = entry.id, key = "ws.dashboard.global.explorer." + id;
+    var loadFn = typeof card.load === "function" ? card.load : globalStorageLoad;
+    var saveFn = typeof card.save === "function" ? card.save : globalStorageSave;
+    var record = {};
+    try { record = JSON.parse(loadFn(key) || "{}"); } catch (e) { record = {}; }
+    if (!record || typeof record !== "object") record = {};
+    var wantRoot = String(card.data && card.data.root || "");
+    var wantDir = String(card.data && card.data.dir || "");
+    // Keep view toggles per global panel, but start from the daemon-persisted
+    // {root, dir} whenever stored tabs point to a different root.
+    if (record[TABS_KEY + "host0"]) {
+      try {
+        var st = JSON.parse(record[TABS_KEY + "host0"]);
+        var act = st && Array.isArray(st.tabs) ? st.tabs[Math.max(0, Math.min(st.tabs.length - 1, Math.floor(+st.active) || 0))] : null;
+        if (!act || act.root !== wantRoot) delete record[TABS_KEY + "host0"];
+      } catch (e) { delete record[TABS_KEY + "host0"]; }
+    }
+    card.body.textContent = "";
+    var pane = doc.createElement("section");
+    pane.className = "fpane fcard";
+    card.body.appendChild(pane);
+    entry.pane = pane;
+    entry.lastRoot = wantRoot;
+    entry.lastDir = wantDir;
+    var explorer = create(pane, {
+      rid: "host0",
+      routeBase: "/s/host0/",
+      location: { root: wantRoot, dir: wantDir },
+      local: function () { return doc.documentElement.hasAttribute("data-sysopen"); },
+      post: typeof card.post === "function" ? card.post : hostPost,
+      toast: typeof card.toast === "function" ? card.toast : function (msg) {
+        if (window.WsToast && window.WsToast.show) window.WsToast.show(msg);
+      },
+      copy: typeof card.copy === "function" ? card.copy : function (text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function () {});
+      },
+      load: function (k) { return record[k]; },
+      save: function (k, v) {
+        if (v == null) delete record[k]; else record[k] = v;
+        saveFn(key, JSON.stringify(record));
+      },
+      preview: function (path, o) {
+        var r = (o && o.root) || entry.lastRoot || wantRoot;
+        if (typeof card.onOpenFile === "function") { card.onOpenFile(r, path, o); return; }
+        if (typeof card.preview === "function") { card.preview(path, o); return; }
+        if (window.WsPreview && window.WsPreview.open) window.WsPreview.open(path, o);
+      },
+      openCard: typeof card.openCard === "function" ? card.openCard : function (loc) {
+        if (cardHooks && cardHooks.post) openCard(loc);
+      },
+      onNavigate: function (s, api) {
+        if (!s || !api) return;
+        var loc = api.location();
+        var nextRoot = loc.root || s.root || "";
+        var nextDir = loc.dir || "";
+        var sub = nextDir || s.root || nextRoot;
+        if (typeof card.title === "function") card.title({ icon: "folder-open", name: wsT("js.board.toolbar.files"), sub: sub });
+        else if (typeof card.setTitle === "function") card.setTitle(sub);
+        if (entry.syncing) return;
+        if (nextRoot !== entry.lastRoot || nextDir !== entry.lastDir) {
+          entry.lastRoot = nextRoot;
+          entry.lastDir = nextDir;
+          card.data = { root: nextRoot, dir: nextDir };
+          if (typeof card.onNavigate === "function") card.onNavigate(nextRoot, nextDir);
+          if (typeof card.onUpdate === "function") card.onUpdate({ root: nextRoot, dir: nextDir });
+        }
+      }
+    });
+    entry.explorer = explorer;
+    explorer.shown();
+  }
+  function unmountGlobal(cardOrId) {
+    var i = findGlobalExplorer(cardOrId);
+    if (i < 0) return false;
+    var entry = globalExplorers.splice(i, 1)[0];
+    if (entry.explorer) entry.explorer.destroy();
+    if (entry.card && entry.card.body) entry.card.body.textContent = "";
+    return true;
+  }
+  function updateGlobal(cardOrId, data) {
+    var i = findGlobalExplorer(cardOrId);
+    if (i < 0) return false;
+    var entry = globalExplorers[i];
+    var nextRoot = String(data && data.root || "");
+    var nextDir = String(data && data.dir || "");
+    if (!nextRoot || (nextRoot === entry.lastRoot && nextDir === entry.lastDir)) return false;
+    entry.card.data = { root: nextRoot, dir: nextDir };
+    if (nextRoot !== entry.lastRoot) {
+      if (entry.explorer) entry.explorer.destroy();
+      entry.syncing = true;
+      try { startGlobalExplorer(entry); } finally { entry.syncing = false; }
+      return true;
+    }
+    entry.lastDir = nextDir;
+    entry.syncing = true;
+    try { if (entry.explorer) entry.explorer.navigate(nextDir); } finally { entry.syncing = false; }
+    return true;
+  }
+  function mountGlobal(card) {
+    if (!card || !card.body) return null;
+    var id = String(card.id || "");
+    if (id) unmountGlobal(id);
+    card.data = { root: String(card.data && card.data.root || ""), dir: String(card.data && card.data.dir || "") };
+    var entry = { id: id, card: card, explorer: null, pane: null, lastRoot: "", lastDir: "", syncing: false };
+    globalExplorers.push(entry);
+    startGlobalExplorer(entry);
+    return {
+      card: card,
+      explorer: function () { return entry.explorer; },
+      shown: function () { if (entry.explorer) entry.explorer.shown(); },
+      hidden: function () { if (entry.explorer) entry.explorer.hidden(); },
+      update: function (data) { return updateGlobal(card, data); },
+      unmount: function () { return unmountGlobal(card); }
+    };
+  }
+
   window.WsFiles = { create: create, setup: function (hooks) { cardHooks = hooks || {}; }, open: openCard,
+    mountGlobal: mountGlobal, unmountGlobal: unmountGlobal, updateGlobal: updateGlobal,
     ready: function () { return !!(cardHooks && cardHooks.post); },
     defaultLocation: function () { return cardHooks && cardHooks.location ? Object.assign({}, cardHooks.location) : {}; } };
 })();

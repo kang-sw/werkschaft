@@ -356,6 +356,7 @@ function buildComposerFixture() {
     bmentions: [],
     wpicks: [],
     wconsoles: [],
+    voiceInput: false,
     closeRequests: [],
     mpend: null,
     mimgs: null,

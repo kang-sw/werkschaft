@@ -181,6 +181,7 @@
       closeRequests: closeRequests.map(function (r) { return { topic: r.topic, reason: r.reason }; }),
       wpicks: wpicks.slice(),
       wconsoles: wconsoles.slice(),
+      voiceInput: !!voiceInput,
       refs: imgs.filter(function (p) { return !!p.ref; }).map(function (p) { return { ref: p.ref, name: p.name, n: p.n }; }),
       textRefs: typeof textRefs !== "undefined" ? textRefs.map(function (r) { return { n: r.n, body: r.body }; }) : [],
       textFiles: typeof textFiles !== "undefined" ? textFiles.map(function (f) {
@@ -579,6 +580,7 @@
         ctext.value = stripLostTxt(imgStripped0, [], lostTF).text;
         ctext.wsc.restore(stripLostTxtCap(imgStripped0, capStripped0, lostTF));
       }
+      voiceInput = !!d.voiceInput;
       if (cchips) renderChips();
       // A lost image's marker leaves the notes as it leaves the text; what
       // the restored notes still name may bring a reference image back.

@@ -371,6 +371,22 @@
       "default": "",
       "default_scope": "global",
       "description": "Language hint for voice transcription (ISO-639-1/BCP-47 code, or comma-separated codes for OpenAI gpt-transcribe). Empty lets the backend auto-detect the spoken language. Only the global value applies."
+    },
+    {
+      "key": "dashboard.voice_silence_chunking",
+      "type": "boolean",
+      "default": true,
+      "default_scope": "global",
+      "description": "When true, push-to-talk voice typing through an external HTTP-upload speech-to-text backend captures continuous PCM audio, seals a chunk at each pause in speech, and uploads chunks while the key is still held so the transcript previews live. When false, the whole recording uploads once on key release. OS-native speech recognition is unaffected. Only the global value applies."
+    },
+    {
+      "key": "dashboard.voice_silence_threshold_ms",
+      "type": "integer",
+      "minimum": 200,
+      "maximum": 3000,
+      "default": 500,
+      "default_scope": "global",
+      "description": "Milliseconds of trailing silence after detected speech before silence-chunked voice typing seals the current audio chunk and uploads it (200 to 3000). Applies only while dashboard.voice_silence_chunking is on. Only the global value applies."
     }
   ]
 }

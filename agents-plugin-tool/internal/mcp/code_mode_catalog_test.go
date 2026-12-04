@@ -162,6 +162,7 @@ func TestCodeModeCatalogVisibilityParityAndMemoryCache(t *testing.T) {
 		t.Fatal("not enabled")
 	}
 	entry, _ := s.lookupSession(f.hosted)
+	s.prepareCodeModeAuthority(f.hosted, entry)
 	ck, sk := s.codeModeCapabilityKeys(f.hosted, entry, true)
 	want := discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, true))
 	got := discoveryToolNames(s.codeModeVisibleTools(f.hosted, entry, true, ck, sk))
@@ -332,6 +333,199 @@ func TestCodeModeCatalogAuthorityParity(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestCodeModeCatalogWhiteboardVisibilityParity(t *testing.T) {
+	setupWorkflowManualNoteEnv(t)
+	s, top := doTestServer(t)
+	enableCatalogMode(t, s, top)
+	marked := mintSublead(t, s, s.root, top, "ticket-runner")
+	unmarkedLead, err := s.sessions.mint(s.root, roleLead, top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.sessions.mint(s.root, roleLeaf, top)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type sessionCase struct {
+		name     string
+		key      string
+		expected bool
+	}
+	cases := []sessionCase{
+		{name: "top-level lead", key: top, expected: true},
+		{name: "marked sublead", key: marked, expected: true},
+		{name: "unmarked lead child", key: unmarkedLead, expected: false},
+		{name: "ordinary child", key: child, expected: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry, found := s.lookupSession(tc.key)
+			if !found {
+				t.Fatal("session record not found")
+			}
+			s.prepareCodeModeAuthority(tc.key, entry)
+			ck, sk := s.codeModeCapabilityKeys(tc.key, entry, true)
+			docVisible := discoveryToolNames(s.codeModeDiscoveryTools(tc.key, entry, true))["whiteboard.query"]
+			catalogVisible := discoveryToolNames(s.codeModeVisibleTools(tc.key, entry, true, ck, sk))["whiteboard.query"]
+			if docVisible != tc.expected || catalogVisible != tc.expected {
+				t.Fatalf("expected=%v, ws/doc=%v, catalog=%v", tc.expected, docVisible, catalogVisible)
+			}
+			block, _, _ := s.codeModeCatalog(tc.key, entry, found)
+			catalogBlockVisible := strings.Contains(block, "namespace whiteboard {") && strings.Contains(block, "function query(")
+			if catalogBlockVisible != tc.expected {
+				t.Fatalf("expected=%v, rendered catalog=%v", tc.expected, catalogBlockVisible)
+			}
+			assertDocVisibility(t, s, tc.key, "whiteboard.query", tc.expected)
+		})
+	}
+	for _, order := range [][]sessionCase{
+		{cases[1], cases[2]},
+		{cases[2], cases[1]},
+	} {
+		s.codeCatalog.mu.Lock()
+		s.codeCatalog.catalogs = map[codeCatalogKey]codeCatalogValue{}
+		s.codeCatalog.surfaces = map[codeSurfaceKey]string{}
+		s.codeCatalog.mu.Unlock()
+		for _, tc := range order {
+			entry, found := s.lookupSession(tc.key)
+			if !found {
+				t.Fatal("session record not found")
+			}
+			s.prepareCodeModeAuthority(tc.key, entry)
+			block, _, _ := s.codeModeCatalog(tc.key, entry, found)
+			if got := renderedWhiteboardQueryVisible(block); got != tc.expected {
+				t.Fatalf("cache order %s then %s: %s expected=%v got=%v", order[0].name, order[1].name, tc.name, tc.expected, got)
+			}
+		}
+	}
+
+	render := HostedRender{Harness: "claude"}
+	for _, key := range []string{top, marked} {
+		manual, err := RenderLeadManual(os.Environ(), s.root, render, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if renderedWhiteboardQueryVisible(manual) {
+			continue
+		}
+		t.Fatalf("hosted lead manual omitted whiteboard.query for %s", key)
+	}
+	for _, key := range []string{top, marked} {
+		restore, err := RenderHostedRestoreBundle(os.Environ(), s.root, render, key, "restart", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !renderedWhiteboardQueryVisible(restore) {
+			t.Fatalf("hosted lead restore omitted whiteboard.query for %s", key)
+		}
+	}
+	workerEnv := append(os.Environ(),
+		wsagent.EnvAgentSessionKey+"="+child,
+		wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionReadOnly),
+		envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","),
+	)
+	workerBlock, err := RenderWorkerToolCatalog(workerEnv, s.root, render, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renderedWhiteboardQueryVisible(workerBlock) {
+		t.Fatal("ordinary child catalog advertised whiteboard.query")
+	}
+}
+
+func TestCodeModeCatalogHostedRenderDropsWorkerRestrictions(t *testing.T) {
+	setupWorkflowManualNoteEnv(t)
+	s, key := doTestServer(t)
+	enableCatalogMode(t, s, key)
+	restrictedEnv := append(os.Environ(),
+		envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ","),
+		wsagent.EnvPermissionLevel+"="+string(wsagent.PermissionReadOnly),
+		envNoDashboard+"=1",
+	)
+
+	for _, tc := range []struct {
+		name   string
+		scheme string
+	}{
+		{name: "dot", scheme: ""},
+		{name: "underscore", scheme: wsagent.ToolNameSchemeSanitize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			render := HostedRender{Harness: "agy", ToolNameScheme: tc.scheme}
+			for _, renderName := range []string{"manual", "restore"} {
+				var text string
+				var err error
+				if renderName == "manual" {
+					text, err = RenderLeadManual(restrictedEnv, s.root, render, key)
+				} else {
+					text, err = RenderHostedRestoreBundle(restrictedEnv, s.root, render, key, "restart", nil)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, tool := range []string{"whiteboard.query", "git.merge", "note.write", "agenda.list", "worktree.list"} {
+					parts := strings.Split(tool, ".")
+					if tc.scheme == wsagent.ToolNameSchemeSanitize {
+						if !strings.Contains(text, "function "+strings.ReplaceAll(tool, ".", "_")+"(") {
+							t.Fatalf("%s omitted %s: %s", renderName, strings.ReplaceAll(tool, ".", "_"), text)
+						}
+					} else if !strings.Contains(text, "namespace "+parts[0]+" {") || !strings.Contains(text, "function "+parts[1]+"(") {
+						t.Fatalf("%s omitted %s: %s", renderName, tool, text)
+					}
+				}
+			}
+		})
+	}
+
+	worker, err := RenderWorkerToolCatalog(restrictedEnv, s.root, HostedRender{Harness: "claude"}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, omitted := range []string{"whiteboard.query", "git.merge", "note.write"} {
+		parts := strings.Split(omitted, ".")
+		if strings.Contains(worker, "namespace "+parts[0]+" {") && strings.Contains(worker, "function "+parts[1]+"(") {
+			t.Fatalf("worker catalog advertised restricted tool %q: %s", omitted, worker)
+		}
+	}
+}
+
+func renderedWhiteboardQueryVisible(text string) bool {
+	return strings.Contains(text, "namespace whiteboard {") && strings.Contains(text, "function query(")
+}
+
+func TestCodeModeCatalogWhiteboardPreparationAvoidsParentReads(t *testing.T) {
+	s, top := doTestServer(t)
+	enableCatalogMode(t, s, top)
+	intermediate, err := s.sessions.mint(s.root, roleLead, top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := mintSublead(t, s, s.root, intermediate, "ticket-runner")
+	entry, found := s.lookupSession(marked)
+	if !found {
+		t.Fatal("marked sublead record not found")
+	}
+	s.prepareCodeModeAuthority(marked, entry)
+	block, _, previousSurface := s.codeModeCatalog(marked, entry, found)
+	if !renderedWhiteboardQueryVisible(block) {
+		t.Fatal("prepared marked sublead catalog omitted whiteboard.query")
+	}
+
+	before := wsstate.FileIOCounters()["file_io_total"]
+	for _, effective := range []bool{true, false, true} {
+		s.dashboardControlEffective = effective
+		_, _, surface := s.codeModeCatalog(marked, entry, found)
+		if surface == "" {
+			t.Fatal("empty surface hash")
+		}
+		previousSurface = surface
+	}
+	if operations := wsstate.FileIOCounters()["file_io_total"] - before; operations != 0 {
+		t.Fatalf("prepared catalog surface transitions touched %d files (last surface %s)", operations, previousSurface)
 	}
 }
 

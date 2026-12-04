@@ -760,7 +760,7 @@
     doc.cookie = LANG_COOKIE + "=" + encodeURIComponent(v) + "; Path=/; SameSite=Lax; Max-Age=" + (v ? 31536000 : 0);
     root.setAttribute("data-langpref", v);
     markLang();
-    if (holdsDraft() || (shell && shFrames.some(shHolds))) {
+    if (holdsDraft() || (shell && shDrafts())) {
       if (shell) toast(wsT("js.banner.lang"));
       else banner(wsT("js.banner.lang"));
     }

@@ -153,7 +153,7 @@
     var c = cards.filter(function (x) { return "c:" + x.id === ref; })[0];
     var use = c && c.icon && c.icon.querySelector("use"), href = use && use.getAttribute("href");
     if (!href || !/^#l-[a-z0-9-]+$/.test(href)) {
-      var kinds = { explorer: "folder-open", terminal: "square-terminal", preview: "file", web: "globe", panel: "file-text" };
+      var kinds = { explorer: "folder-open", terminal: "square-terminal", preview: "file", web: "globe", panel: "file-text", scratchpad: "file-text" };
       href = "#l-" + (c && kinds[c.kind] || "file");
     }
     return { href: href, state: "card" };
@@ -201,21 +201,25 @@
     if (opt && opt.save) opt.save(BGAL_SYS_KEY, G.sysIndex(id) >= 0 ? id : null);
   }
   function curPos() {
-    var narrow = !!(lay && lay.narrow);
-    return G.position(gal, narrow, narrow ? sysActive : (sysActive || storedSys || G.DEFAULT_SYS));
+    var narrow = !!(lay && lay.narrow), gc = globalCount();
+    var gi = globalActive ? globalIndex(globalActive) : -1;
+    return G.position(gal, narrow, narrow ? sysActive : (sysActive || storedSys || G.DEFAULT_SYS), gc, gi);
   }
   function pageElAt(p) {
-    var n = gal.pages.length;
+    var n = gal.pages.length, gc = globalCount();
     if (p < 0) return null;
     if (p < n) return pageEls[gal.pages[p].id] || null;
     if (p === n) return plusEl;
-    var sys = G.sysAt(gal, p);
+    var gi = G.globalAt(gal, p, gc);
+    if (gi >= 0) return globalPageEls[globalPanels[gi].id] || null;
+    var sys = G.sysAt(gal, p, gc);
     return sys ? sysPageEls[sys] || null : null;
   }
   function notifyGalChange(reason) {
-    var pos = curPos(), sys = G.sysAt(gal, pos);
+    var pos = curPos(), gc = globalCount(), sys = G.sysAt(gal, pos, gc);
+    var gi = G.globalAt(gal, pos, gc), gid = gi >= 0 ? globalPanels[gi].id : null;
     galListeners.slice().forEach(function (fn) {
-      try { fn({ reason: reason, pos: pos, sys: sys, narrow: !!(lay && lay.narrow), width: bgalW }); } catch (e) {}
+      try { fn({ reason: reason, pos: pos, sys: sys, global: gid, narrow: !!(lay && lay.narrow), width: bgalW }); } catch (e) {}
     });
   }
   function buildSysPages() {
@@ -312,7 +316,7 @@
   var dotRevealSeq = 0;
   function paintGallery(dir) {
     if (!galEl) return;
-    var narrow = !!(lay && lay.narrow), n = gal.pages.length, pos = curPos(), seen = {};
+    var narrow = !!(lay && lay.narrow), n = gal.pages.length, gc = globalCount(), pos = curPos(), seen = {};
     var topKeys = (narrow ? ["main"] : []).concat(gal.pages.map(function (pg) { return pg.id; }), [G.PLUS]);
     var topNodes = [];
     topKeys.forEach(function (k, i) {
@@ -343,13 +347,14 @@
       sepEl.setAttribute("role", "separator");
       sepEl.setAttribute("aria-orientation", "horizontal");
     }
+    paintGlobalRail(n, pos, seen);
     if (!sysGroupEl) {
       sysGroupEl = mk("div", "gal-group-sys");
       sysGroupEl.setAttribute("role", "group");
       sysGroupEl.setAttribute("aria-label", "System pages");
     }
     G.SYS.forEach(function (id, si) {
-      var k = "sys:" + id, p = n + 1 + si, b = dotEls[k];
+      var k = "sys:" + id, p = n + 1 + gc + si, b = dotEls[k];
       if (!b) {
         b = dotEls[k] = mk("button", "gal-dot sys");
         b.type = "button";
@@ -375,7 +380,7 @@
       if (dotEls[k].parentNode) dotEls[k].parentNode.removeChild(dotEls[k]);
       delete dotEls[k];
     });
-    var wantTop = topNodes.concat([sepEl, sysGroupEl]);
+    var wantTop = topNodes.concat([sepEl, globalGroupEl, sepSysEl, sysGroupEl]);
     wantTop.forEach(function (node, idx) {
       if (dotsEl.children[idx] !== node) dotsEl.insertBefore(node, dotsEl.children[idx] || null);
     });
@@ -385,13 +390,15 @@
     railEl.hidden = !rail;
     galEl.setAttribute("data-pos", String(pos));
     galEl.setAttribute("data-pages", String(n));
-    var curSys = G.sysAt(gal, pos);
+    var curSys = G.sysAt(gal, pos, gc), curGi = G.globalAt(gal, pos, gc);
     if (curSys) galEl.setAttribute("data-sys-active", curSys); else galEl.removeAttribute("data-sys-active");
+    if (curGi >= 0) galEl.setAttribute("data-global-active", globalPanels[curGi].id); else galEl.removeAttribute("data-global-active");
     if (narrow) galEl.setAttribute("data-narrow", ""); else galEl.removeAttribute("data-narrow");
     gal.pages.forEach(function (pg, i) { slide(pageEls[pg.id], i - pos, dir); });
     slide(plusEl, n - pos, dir);
     if (launchUI && pos === n) launchUI.refresh();
-    G.SYS.forEach(function (id, si) { slide(sysPageEls[id], n + 1 + si - pos, dir); });
+    slideGlobalPages(n, pos, dir);
+    G.SYS.forEach(function (id, si) { slide(sysPageEls[id], n + 1 + gc + si - pos, dir); });
     var activeDot = dotEls[dotKey(pos)];
     // Coalesce navigation reads and retire work from an ended session.
     var seq = ++dotRevealSeq, epoch = mountEpoch;
@@ -459,7 +466,12 @@
   function galSet(g, moved) {
     var was = cards.map(function (c) { return !!c.pinned; });
     gal = g;
-    if (gal.active !== null) sysActive = null;
+    if (gal.active !== null) {
+      sysActive = null;
+      globalActive = null;
+      saveGlobalActive(null);
+      userNavigatedGlobal = true;
+    }
     var list = cards.slice();
     sync();
     list.forEach(function (c) { c.paint(); });
@@ -472,15 +484,20 @@
   // narrow view's Main Board, then user pages, +, then fixed system pages),
   // animated by dir.
   function show(pos, dir) {
-    var narrow = !!(lay && lay.narrow), n = gal.pages.length;
-    var min = narrow ? -1 : 0, max = n + G.SYS.length;
+    var narrow = !!(lay && lay.narrow), gc = globalCount();
+    var min = narrow ? -1 : 0, max = G.maxPos(gal, gc);
     pos = Math.max(min, Math.min(max, pos));
     var cur = curPos();
     if (pos === cur) return false;
-    var nextSys = G.sysAt(gal, pos);
-    var g = G.activate(gal, pos, narrow);
+    userNavigatedGlobal = true;
+    var nextGi = G.globalAt(gal, pos, gc);
+    var nextGlobal = nextGi >= 0 ? globalPanels[nextGi].id : null;
+    var nextSys = G.sysAt(gal, pos, gc);
+    var g = G.activate(gal, pos, narrow, gc);
     if (window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide();
     gal = g;
+    globalActive = nextGlobal;
+    saveGlobalActive(nextGlobal);
     sysActive = nextSys;
     if (nextSys) {
       storedSys = nextSys;
@@ -488,13 +505,14 @@
     }
     if (pullEl) { pullOff(); gate.clear(); }
     paintGallery(dir === undefined ? (pos > cur ? 1 : -1) : dir);
+    if (nextGlobal) onGlobalActivated(nextGlobal);
     persist();
     notifyGalChange("show");
     return true;
   }
   function showSys(id) {
     if (!gal || !galEl) return false;
-    var pos = G.sysPos(gal, id);
+    var pos = G.sysPos(gal, id, globalCount());
     if (pos < 0) return false;
     if (pos === curPos()) { notifyGalChange("show"); return true; }
     return show(pos, 0);
@@ -536,11 +554,7 @@
     // The quick-launch cards run the toolbar's own creation flows and pin
     // the card they make; the page keeps its drop hint without the module.
     if (window.WsGalLaunch) {
-      launchUI = window.WsGalLaunch.attach({
-        host: plusEl, t: wsT, icon: licon,
-        pin: function (c) { if (c && c.pin && cards.indexOf(c) >= 0) c.pin(true); },
-        toast: function (s) { if (window.WsToast) window.WsToast.show(s); }
-      });
+      launchUI = window.WsGalLaunch.attach(buildLaunchOptions());
     }
     buildSysPages();
     galEl.appendChild(railEl);
@@ -562,8 +576,11 @@
     railEl.addEventListener("pointerdown", function (e) {
       if (rg || dg || (e.button !== undefined && e.button !== 0)) return;
       var b = e.target.closest && e.target.closest(".gal-dot"), p = b ? +b.getAttribute("data-pos") : NaN;
+      var gid = b ? b.getAttribute("data-global") : null;
+      var gidx = gid && globalWritable ? globalIndex(gid) : -1;
       rg = { id: e.pointerId, x0: e.clientX, y0: e.clientY, from: curPos(), on: false,
-        dot: b && p >= 0 && p < gal.pages.length ? p : null, onDot: !!b, target: null };
+        dot: b && !gid && !b.classList.contains("sys") && p >= 0 && p < gal.pages.length ? p : null,
+        gdot: gidx >= 0 ? gidx : null, onDot: !!b, target: null };
     });
     if (window.WsGalPreview && window.WsGalPreview.attach) {
       window.WsGalPreview.attach({
@@ -577,6 +594,10 @@
           return { gal: gal, narrow: narrow, pos: curPos() };
         },
         getSysInfo: function (id) { return SYS_META[id] || null; },
+        getGlobalInfo: function (id) {
+          var p = globalById(id);
+          return p ? { id: p.id, kind: p.kind, title: globalPanelTitle(p), sub: globalPanelSub(p), iconHref: "#l-" + globalIconName(p.kind) } : null;
+        },
         getLeafInfo: function (ref) {
           var icon = pageIcon(ref);
           if (ref.slice(0, 2) === "t:") {
@@ -622,7 +643,8 @@
             };
           }
           var c = cards.filter(function (x) { return "c:" + x.id === ref; })[0];
-          var folded = c && c.k && typeof c.k.folded === "function" ? String(c.k.folded(c) || "").trim() : "";
+          var rawFolded = c && c.k && typeof c.k.folded === "function" ? c.k.folded(c) : "";
+          var folded = String(rawFolded && typeof rawFolded === "object" && "textContent" in rawFolded ? rawFolded.textContent : (rawFolded || "")).trim();
           if (!folded && c && c.sub && c.sub.textContent) folded = c.sub.textContent.trim();
           var badge = c && c.badge && c.badge.textContent ? c.badge.textContent.trim() : "";
           return {
@@ -650,10 +672,10 @@
     if (!r || e.pointerId !== r.id) return;
     if (!r.on) {
       if (Math.abs(e.clientX - r.x0) <= SLOP && Math.abs(e.clientY - r.y0) <= SLOP) return;
-      if (r.onDot && r.dot === null) { rg = null; return; }
+      if (r.onDot && r.dot === null && r.gdot === null) { rg = null; return; }
       r.on = true;
       railMoved = true;
-      if (r.dot !== null) galEl.setAttribute("data-dotdrag", "");
+      if (r.dot !== null || r.gdot !== null) galEl.setAttribute("data-dotdrag", "");
     }
     if (e.preventDefault) e.preventDefault();
     if (r.dot !== null) {
@@ -662,8 +684,16 @@
       markDrop(r.target && r.target.el);
       return;
     }
-    var n = gal.pages.length, narrow = !!(lay && lay.narrow);
-    var next = Math.max(narrow ? -1 : 0, Math.min(n + G.SYS.length, r.from + Math.round((e.clientY - r.y0) / RAIL_PAN)));
+    if (r.gdot !== null) {
+      var gt = dotAt(e.clientX, e.clientY);
+      var tGid = gt && gt.el ? gt.el.getAttribute("data-global") : null;
+      var tIdx = tGid ? globalIndex(tGid) : -1;
+      r.target = tIdx >= 0 && tIdx !== r.gdot ? { idx: tIdx, el: gt.el } : null;
+      markDrop(r.target && r.target.el);
+      return;
+    }
+    var narrow = !!(lay && lay.narrow);
+    var next = Math.max(narrow ? -1 : 0, Math.min(G.maxPos(gal, globalCount()), r.from + Math.round((e.clientY - r.y0) / RAIL_PAN)));
     if (next !== curPos()) show(next);
   }
   function railEnd(e) {
@@ -676,7 +706,9 @@
     setTimeout(function () { railMoved = false; }, 0);
     if (e && e.type === "pointerup" && r.dot !== null && r.target) {
       var id = gal.pages[r.dot].id, g = G.movePage(gal, r.dot, r.target.pos);
-      galSet(G.activate(g, G.pageIndex(g, id), !!(lay && lay.narrow)), null);
+      galSet(G.activate(g, G.pageIndex(g, id), !!(lay && lay.narrow), globalCount()), null);
+    } else if (e && e.type === "pointerup" && r.gdot !== null && r.target) {
+      reorderGlobalPanels(r.gdot, r.target.idx);
     }
   }
   // dotAt is the rail dot at (x, y): {pos, el}, or null.
@@ -701,11 +733,13 @@
   function clock() { return window.performance && window.performance.now ? window.performance.now() : Date.now(); }
   // dotKey is the key of the rail dot (dotEls) for position p.
   function dotKey(p) {
-    var n = gal.pages.length;
+    var n = gal.pages.length, gc = globalCount();
     if (p < 0) return "main";
     if (p < n) return gal.pages[p].id;
     if (p === n) return G.PLUS;
-    var sys = G.sysAt(gal, p);
+    var gi = G.globalAt(gal, p, gc);
+    if (gi >= 0) return "global:" + globalPanels[gi].id;
+    var sys = G.sysAt(gal, p, gc);
     return sys ? "sys:" + sys : G.PLUS;
   }
 

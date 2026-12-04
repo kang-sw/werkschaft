@@ -1,0 +1,538 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { MAX_PENDING_BYTES, MAX_PENDING_CHUNKS, composeTranscript, createUploadQueue, isQueueCancelledError } from "./queue.ts";
+import type { QueueSnapshot, UploadChunkFn, UploadItem, UploadResult } from "./queue.ts";
+import {
+  DEFAULT_SILENCE_THRESHOLD_MS,
+  MAX_SILENCE_THRESHOLD_MS,
+  MIN_SILENCE_THRESHOLD_MS,
+  clampSilenceThresholdMs,
+  computeRms,
+  createSilenceSegmenter,
+} from "./segmenter.ts";
+import type { SealedAudioChunk, SilenceSegmenterOptions } from "./segmenter.ts";
+import { encodeWavPCM16 } from "./wav.ts";
+
+// 16kHz, 1600-sample frames: every frame is exactly 100ms.
+const RATE = 16000;
+const FRAME = 1600;
+const speech = (amp = 0.1): Float32Array => new Float32Array(FRAME).fill(amp);
+const silence = (): Float32Array => new Float32Array(FRAME);
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (err: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+// Drains every pending microtask and promise continuation (no wall clock).
+const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+function segmenter(opts: SilenceSegmenterOptions = {}) {
+  const sealed: SealedAudioChunk[] = [];
+  const seg = createSilenceSegmenter({ sampleRate: RATE, preRollMs: 0, ...opts, onChunk: (c) => sealed.push(c) });
+  const push = (frames: Float32Array[]): void => {
+    for (const f of frames) seg.pushFrame(f, RATE);
+  };
+  return { seg, sealed, push };
+}
+
+const repeat = (n: number, make: () => Float32Array): Float32Array[] => Array.from({ length: n }, make);
+
+// ---------------------------------------------------------------- WAV
+
+test("encodeWavPCM16 writes a mono 16-bit RIFF header and clamped samples", async () => {
+  const blob = encodeWavPCM16([new Float32Array([0.5, -0.5]), new Float32Array([2, -2, 0])], 22050);
+  assert.equal(blob.type, "audio/wav");
+  assert.equal(blob.size, 44 + 5 * 2);
+  const view = new DataView(await blob.arrayBuffer());
+  const ascii = (off: number) => String.fromCharCode(...[0, 1, 2, 3].map((i) => view.getUint8(off + i)));
+  assert.equal(ascii(0), "RIFF");
+  assert.equal(view.getUint32(4, true), 36 + 10);
+  assert.equal(ascii(8), "WAVE");
+  assert.equal(ascii(12), "fmt ");
+  assert.equal(view.getUint32(16, true), 16);
+  assert.equal(view.getUint16(20, true), 1);
+  assert.equal(view.getUint16(22, true), 1);
+  assert.equal(view.getUint32(24, true), 22050);
+  assert.equal(view.getUint32(28, true), 44100);
+  assert.equal(view.getUint16(32, true), 2);
+  assert.equal(view.getUint16(34, true), 16);
+  assert.equal(ascii(36), "data");
+  assert.equal(view.getUint32(40, true), 10);
+  const samples = [0, 1, 2, 3, 4].map((i) => view.getInt16(44 + i * 2, true));
+  assert.deepEqual(samples, [16383, -16384, 32767, -32768, 0]);
+});
+
+test("encodeWavPCM16 defaults the sample rate and encodes an empty chunk list", async () => {
+  const view = new DataView(await encodeWavPCM16([], 0).arrayBuffer());
+  assert.equal(view.byteLength, 44);
+  assert.equal(view.getUint32(24, true), 16000);
+  assert.equal(view.getUint32(40, true), 0);
+});
+
+// ---------------------------------------------------------------- segmenter
+
+test("clampSilenceThresholdMs clamps to 200..3000 and defaults invalid input", () => {
+  assert.equal(DEFAULT_SILENCE_THRESHOLD_MS, 500);
+  assert.equal(MIN_SILENCE_THRESHOLD_MS, 200);
+  assert.equal(MAX_SILENCE_THRESHOLD_MS, 3000);
+  for (const bad of [undefined, null, "", "abc", Number.NaN, Number.POSITIVE_INFINITY, {}, true]) {
+    assert.equal(clampSilenceThresholdMs(bad), 500, String(bad));
+  }
+  assert.equal(clampSilenceThresholdMs(50), 200);
+  assert.equal(clampSilenceThresholdMs(-10), 200);
+  assert.equal(clampSilenceThresholdMs(99999), 3000);
+  assert.equal(clampSilenceThresholdMs(750.6), 751);
+  assert.equal(clampSilenceThresholdMs("1200"), 1200);
+});
+
+test("computeRms measures frame energy", () => {
+  assert.equal(computeRms(new Float32Array()), 0);
+  assert.equal(computeRms(silence()), 0);
+  assert.ok(Math.abs(computeRms(speech(0.1)) - 0.1) < 1e-6);
+  assert.ok(Math.abs(computeRms(new Float32Array([1, -1, 1, -1])) - 1) < 1e-9);
+});
+
+test("speech followed by the silence threshold seals one chunk with pre-roll", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500, preRollMs: 120 });
+  push(repeat(3, silence));
+  push(repeat(4, () => speech()));
+  push(repeat(4, silence));
+  assert.equal(sealed.length, 0, "400ms of silence is under the 500ms threshold");
+  push([silence()]);
+  assert.equal(sealed.length, 1);
+  const chunk = sealed[0]!;
+  assert.equal(chunk.reason, "silence");
+  assert.equal(chunk.seq, 0);
+  assert.equal(chunk.sampleRate, RATE);
+  // Two 100ms pre-roll frames cover the 120ms window, then 4 speech + 5 silence.
+  assert.equal(chunk.chunks.length, 2 + 4 + 5);
+  assert.equal(chunk.sampleCount, 11 * FRAME);
+  assert.equal(chunk.durationMs, 1100);
+  assert.equal(seg.getSeq(), 1);
+});
+
+test("a speech frame inside the pause restarts the silence count", () => {
+  const { sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  push(repeat(3, () => speech()));
+  push(repeat(4, silence));
+  push([speech()]);
+  push(repeat(4, silence));
+  assert.equal(sealed.length, 0);
+  push([silence()]);
+  assert.equal(sealed.length, 1);
+  assert.equal(sealed[0]!.chunks.length, 3 + 4 + 1 + 5);
+});
+
+test("the segmenter clamps its silence threshold", () => {
+  const low = segmenter({ silenceThresholdMs: 50 });
+  low.push(repeat(3, () => speech()));
+  low.push([silence()]);
+  assert.equal(low.sealed.length, 0, "50ms clamps up to 200ms");
+  low.push([silence()]);
+  assert.equal(low.sealed.length, 1);
+
+  const high = segmenter({ silenceThresholdMs: 10000 });
+  high.push(repeat(3, () => speech()));
+  high.push(repeat(29, silence));
+  assert.equal(high.sealed.length, 0, "10s clamps down to 3s");
+  high.push([silence()]);
+  assert.equal(high.sealed.length, 1);
+});
+
+test("a click shorter than minSpeechMs is discarded without an empty chunk", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500, minSpeechMs: 250 });
+  push([speech(0.5)]);
+  push(repeat(5, silence));
+  assert.equal(sealed.length, 0);
+  assert.equal(seg.getSeq(), 0);
+  push(repeat(3, () => speech()));
+  push(repeat(5, silence));
+  assert.equal(sealed.length, 1);
+  assert.equal(sealed[0]!.seq, 0);
+  assert.equal(sealed[0]!.chunks.length, 3 + 5);
+});
+
+test("continuous speech seals at maxChunkMs", () => {
+  const { sealed, push } = segmenter({ maxChunkMs: 1000 });
+  push(repeat(25, () => speech()));
+  assert.deepEqual(
+    sealed.map((c) => [c.seq, c.reason, c.chunks.length]),
+    [
+      [0, "max_duration", 10],
+      [1, "max_duration", 10],
+    ],
+  );
+});
+
+test("the default ~25s ceiling flushes pause-free speech", () => {
+  const { sealed, push } = segmenter();
+  push(repeat(249, () => speech()));
+  assert.equal(sealed.length, 0);
+  push([speech()]);
+  assert.equal(sealed.length, 1);
+  assert.equal(sealed[0]!.reason, "max_duration");
+  assert.equal(sealed[0]!.durationMs, 25000);
+});
+
+test("release on the silence boundary does not extract a duplicate tail", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  push(repeat(4, () => speech()));
+  push(repeat(5, silence));
+  assert.equal(sealed.length, 1);
+  assert.equal(seg.flushTail(), null);
+  assert.equal(seg.getSeq(), 1);
+});
+
+test("release before the boundary flushes the tail once", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  push(repeat(4, () => speech()));
+  push(repeat(5, silence));
+  push(repeat(3, () => speech()));
+  push(repeat(4, silence));
+  const tail = seg.flushTail();
+  assert.ok(tail);
+  assert.equal(tail.reason, "flush");
+  assert.equal(tail.seq, 1);
+  assert.equal(tail.chunks.length, 7);
+  assert.equal(sealed.length, 1, "flushTail returns the tail instead of calling onChunk");
+  assert.equal(seg.flushTail(), null, "a second flush extracts nothing");
+  assert.equal(seg.getSeq(), 2);
+});
+
+test("a short pause-free utterance flushes once on release", () => {
+  const { seg, sealed, push } = segmenter();
+  push(repeat(6, () => speech()));
+  const tail = seg.flushTail();
+  assert.ok(tail);
+  assert.equal(tail.seq, 0);
+  assert.equal(tail.reason, "flush");
+  assert.equal(tail.sampleCount, 6 * FRAME);
+  assert.equal(sealed.length, 0);
+  assert.equal(seg.flushTail(), null);
+});
+
+test("a quiet microphone below the RMS threshold still yields one chunk on release", () => {
+  const { seg, sealed, push } = segmenter();
+  push(repeat(10, () => speech(0.005)));
+  assert.equal(sealed.length, 0);
+  const tail = seg.flushTail();
+  assert.ok(tail);
+  assert.equal(tail.reason, "flush");
+  assert.equal(tail.seq, 0);
+  assert.equal(tail.sampleCount, 10 * FRAME);
+  assert.equal(seg.flushTail(), null);
+});
+
+test("the quiet fallback skips pure silence, empty sessions and later chunks", () => {
+  const empty = segmenter();
+  assert.equal(empty.seg.flushTail(), null);
+  const zeros = segmenter();
+  zeros.push(repeat(5, silence));
+  assert.equal(zeros.seg.flushTail(), null);
+  const after = segmenter({ silenceThresholdMs: 500 });
+  after.push(repeat(4, () => speech()));
+  after.push(repeat(5, silence));
+  after.push(repeat(5, () => speech(0.005)));
+  assert.equal(after.seg.flushTail(), null, "quiet frames after a sealed chunk are trailing noise");
+});
+
+test("the quiet fallback window stays bounded by maxChunkMs", () => {
+  const { seg, push } = segmenter({ maxChunkMs: 1000 });
+  push(repeat(30, () => speech(0.005)));
+  const tail = seg.flushTail();
+  assert.ok(tail);
+  assert.ok(tail.sampleCount <= 11 * FRAME, `kept ${tail.sampleCount} samples`);
+  assert.ok(tail.sampleCount >= 10 * FRAME);
+});
+
+test("reset clears sequence and buffers", () => {
+  const { seg, sealed, push } = segmenter();
+  push(repeat(4, () => speech()));
+  push(repeat(5, silence));
+  push(repeat(2, () => speech()));
+  seg.reset();
+  assert.equal(seg.getSeq(), 0);
+  assert.equal(seg.flushTail(), null);
+  assert.equal(sealed.length, 1);
+});
+
+// ---------------------------------------------------------------- queue
+
+interface UploadCall {
+  item: UploadItem;
+  signal: AbortSignal | undefined;
+  onPartial: (chunkPartial: string) => void;
+  d: Deferred<UploadResult>;
+}
+
+function uploader() {
+  const calls: UploadCall[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const upload: UploadChunkFn = (item, signal, onPartial) => {
+    const d = deferred<UploadResult>();
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    calls.push({ item, signal, onPartial, d });
+    return d.promise.finally(() => {
+      inFlight--;
+    });
+  };
+  return {
+    calls,
+    upload,
+    maxInFlight: () => maxInFlight,
+    seqs: () => calls.map((c) => c.item.seq),
+  };
+}
+
+const blobOf = (bytes: number): Blob => new Blob([new Uint8Array(bytes)]);
+
+function queueHarness(extra: { maxChunks?: number; maxBytes?: number } = {}) {
+  const up = uploader();
+  const previews: string[] = [];
+  const errors: unknown[] = [];
+  const saturations: QueueSnapshot[] = [];
+  const queue = createUploadQueue({
+    uploadChunk: up.upload,
+    onPreview: (t) => previews.push(t),
+    onError: (err) => errors.push(err),
+    onSaturated: (snap) => saturations.push(snap),
+    ...extra,
+  });
+  let seq = 0;
+  const add = (bytes = 10) => queue.enqueue({ seq: seq++, blob: blobOf(bytes) });
+  return { up, previews, errors, saturations, queue, add };
+}
+
+test("composeTranscript joins settled parts and the active delta with single spaces", () => {
+  const parts = ["  hello ", "", " world"];
+  assert.equal(composeTranscript(parts), "hello world");
+  assert.equal(composeTranscript(parts, "  more  "), "hello world more");
+  assert.equal(composeTranscript(parts, "   "), "hello world");
+  assert.equal(composeTranscript([], " solo "), "solo");
+  assert.equal(composeTranscript([]), "");
+  assert.deepEqual(parts, ["  hello ", "", " world"], "inputs are never mutated");
+});
+
+test("uploads run strictly head-of-line in sequence order", async () => {
+  const { up, queue, add, previews } = queueHarness();
+  add();
+  add();
+  add();
+  assert.equal(up.calls.length, 1, "one request in flight");
+  for (const [i, word] of ["one", "two", "three"].entries()) {
+    up.calls[i]!.d.resolve({ text: ` ${word} ` });
+    await settle();
+  }
+  assert.deepEqual(up.seqs(), [0, 1, 2]);
+  assert.equal(up.maxInFlight(), 1);
+  assert.deepEqual(previews, ["one", "one two", "one two three"]);
+  assert.equal(queue.hasPending(), false);
+  assert.equal(queue.hasSettled(), true);
+  assert.deepEqual(await queue.finish(), { text: "one two three" });
+});
+
+test("streamed deltas compose onto the settled prefix without rewriting it", async () => {
+  const { up, queue, add, previews } = queueHarness();
+  add();
+  add();
+  up.calls[0]!.onPartial("hel");
+  up.calls[0]!.onPartial("hello wor");
+  up.calls[0]!.d.resolve({ text: "hello world" });
+  await settle();
+  up.calls[1]!.onPartial("foo");
+  up.calls[1]!.onPartial("foo bar");
+  assert.equal(queue.getSettledText(), "hello world");
+  up.calls[1]!.d.resolve({ text: "foo bar." });
+  await settle();
+  assert.deepEqual(previews, ["hel", "hello wor", "hello world", "hello world foo", "hello world foo bar", "hello world foo bar."]);
+  // A late delta from a finished chunk must not reach the preview.
+  up.calls[0]!.onPartial("stale");
+  assert.equal(previews.length, 6);
+});
+
+test("a mid-recording failure pauses and retains later chunks in order; retry resumes there", async () => {
+  const { up, queue, add, errors } = queueHarness();
+  add();
+  up.calls[0]!.d.resolve({ text: "one" });
+  await settle();
+  add();
+  const boom = new Error("upload failed");
+  up.calls[1]!.d.reject(boom);
+  await settle();
+  assert.equal(queue.isPaused(), true);
+  assert.equal(queue.getLastError(), boom);
+  assert.deepEqual(errors, [boom]);
+  assert.deepEqual(add(), { accepted: true, saturated: false });
+  assert.deepEqual(add(), { accepted: true, saturated: false });
+  assert.equal(up.calls.length, 2, "nothing advances past the failed chunk");
+  assert.equal(queue.snapshot().pendingCount, 3);
+  await assert.rejects(queue.finish(), (err) => err === boom);
+  assert.equal(queue.snapshot().pendingCount, 3, "finish keeps the failed tail for retry");
+
+  const retried = queue.retry();
+  assert.equal(queue.isPaused(), false);
+  for (const word of ["two", "three", "four"]) {
+    up.calls.at(-1)!.d.resolve({ text: word });
+    await settle();
+  }
+  assert.deepEqual(await retried, { text: "one two three four" });
+  assert.deepEqual(up.seqs(), [0, 1, 1, 2, 3], "seq 0 settled once; retry starts at seq 1");
+});
+
+test("a failure while finish waits rejects it and keeps every chunk", async () => {
+  const { up, queue, add } = queueHarness();
+  add();
+  add();
+  const finished = queue.finish();
+  const boom = new Error("network");
+  up.calls[0]!.d.reject(boom);
+  await assert.rejects(finished, (err) => err === boom);
+  assert.equal(queue.snapshot().pendingCount, 2);
+  const retried = queue.retry();
+  up.calls[1]!.d.resolve({ text: "a" });
+  await settle();
+  up.calls[2]!.d.resolve({ text: "b" });
+  assert.deepEqual(await retried, { text: "a b" });
+  assert.deepEqual(up.seqs(), [0, 0, 1]);
+});
+
+test("keepSettled returns the settled text and drops the failed tail", async () => {
+  const { up, queue, add } = queueHarness();
+  add();
+  up.calls[0]!.d.resolve({ text: "kept" });
+  await settle();
+  add();
+  add();
+  up.calls[1]!.d.reject(new Error("fail"));
+  await settle();
+  assert.deepEqual(queue.keepSettled(), { text: "kept" });
+  assert.equal(queue.hasPending(), false);
+  assert.equal(queue.getSettledText(), "");
+  assert.equal(queue.hasSettled(), false);
+  assert.equal(queue.isPaused(), false);
+  assert.equal(queue.getLastError(), null);
+});
+
+test("keepSettled aborts an in-flight upload and ignores its late result", async () => {
+  const { up, queue, add, previews } = queueHarness();
+  add();
+  up.calls[0]!.d.resolve({ text: "first" });
+  await settle();
+  add();
+  const waiting = queue.finish();
+  const signal = up.calls[1]!.signal;
+  assert.ok(signal);
+  assert.deepEqual(queue.keepSettled(), { text: "first" });
+  assert.equal(signal.aborted, true);
+  await assert.rejects(waiting, (err) => isQueueCancelledError(err));
+  up.calls[1]!.d.resolve({ text: "late" });
+  await settle();
+  assert.deepEqual(previews, ["first"]);
+});
+
+test("cancel aborts the in-flight signal and clears every buffer", async () => {
+  const { up, queue, add, previews, errors } = queueHarness();
+  add();
+  up.calls[0]!.d.resolve({ text: "gone" });
+  await settle();
+  add();
+  add();
+  const finished = queue.finish();
+  const signal = up.calls[1]!.signal;
+  queue.cancel();
+  assert.equal(signal?.aborted, true);
+  await assert.rejects(finished, (err) => isQueueCancelledError(err));
+  assert.deepEqual(queue.snapshot(), { settledText: "", settledCount: 0, pendingCount: 0, pendingBytes: 0, saturated: false, paused: false });
+  up.calls[1]!.d.reject(new Error("aborted"));
+  await settle();
+  assert.deepEqual(errors, [], "an aborted upload after cancel is not an error");
+  assert.deepEqual(previews, ["gone"]);
+  assert.equal(up.calls.length, 2);
+  assert.deepEqual(add(), { accepted: false, saturated: false });
+  await assert.rejects(queue.finish(), (err) => isQueueCancelledError(err));
+  await assert.rejects(queue.retry(), (err) => isQueueCancelledError(err));
+});
+
+test("cancel without a waiter raises no unhandled rejection", async () => {
+  const { up, queue, add } = queueHarness();
+  add();
+  queue.cancel();
+  up.calls[0]!.d.resolve({ text: "x" });
+  await settle();
+  assert.equal(queue.getSettledText(), "");
+});
+
+test("the 16-chunk cap saturates once, never breaches, and drains cleanly", async () => {
+  assert.equal(MAX_PENDING_CHUNKS, 16);
+  const { up, queue, add, saturations } = queueHarness();
+  let maxPending = 0;
+  for (let i = 0; i < 15; i++) {
+    assert.deepEqual(add(), { accepted: true, saturated: false });
+    maxPending = Math.max(maxPending, queue.snapshot().pendingCount);
+  }
+  assert.deepEqual(add(), { accepted: true, saturated: true });
+  assert.equal(saturations.length, 1);
+  assert.equal(saturations[0]!.pendingCount, 16);
+  assert.deepEqual(add(), { accepted: false, saturated: true });
+  assert.equal(saturations.length, 1, "onSaturated fires once");
+  maxPending = Math.max(maxPending, queue.snapshot().pendingCount);
+  assert.equal(maxPending, 16);
+  const drained = queue.finish();
+  for (let i = 0; i < 16; i++) {
+    up.calls[i]!.d.resolve({ text: `w${i}` });
+    await settle();
+  }
+  const { text } = await drained;
+  assert.equal(text.split(" ").length, 16);
+  assert.deepEqual(up.seqs(), Array.from({ length: 16 }, (_, i) => i));
+});
+
+test("the 16-MiB cap refuses a chunk that would breach it, then falls back to failure", async () => {
+  assert.equal(MAX_PENDING_BYTES, 16 * 1024 * 1024);
+  const MiB = 1024 * 1024;
+  const { up, queue, add, saturations } = queueHarness();
+  assert.deepEqual(add(6 * MiB), { accepted: true, saturated: false });
+  assert.deepEqual(add(6 * MiB), { accepted: true, saturated: false });
+  assert.deepEqual(add(6 * MiB), { accepted: false, saturated: true });
+  assert.equal(saturations.length, 1);
+  assert.equal(queue.snapshot().pendingBytes, 12 * MiB);
+  const drained = queue.finish();
+  up.calls[0]!.d.resolve({ text: "first" });
+  await settle();
+  const boom = new Error("late failure");
+  up.calls[1]!.d.reject(boom);
+  await assert.rejects(drained, (err) => err === boom);
+  assert.equal(queue.snapshot().pendingBytes, 6 * MiB);
+  const retried = queue.retry();
+  up.calls[2]!.d.resolve({ text: "second" });
+  assert.deepEqual(await retried, { text: "first second" });
+});
+
+test("reaching the byte cap exactly saturates after accepting", () => {
+  const { queue, add, saturations } = queueHarness({ maxBytes: 100 });
+  assert.deepEqual(add(50), { accepted: true, saturated: false });
+  assert.deepEqual(add(50), { accepted: true, saturated: true });
+  assert.equal(saturations.length, 1);
+  assert.equal(queue.isSaturated(), true);
+});
+
+test("finish on an empty queue resolves immediately with the settled text", async () => {
+  const { queue } = queueHarness();
+  assert.deepEqual(await queue.finish(), { text: "" });
+  assert.equal(queue.hasSettled(), false);
+});
