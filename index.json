@@ -490,7 +490,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T12:29:39Z"
+        "touched_at": "2026-12-04T12:37:19Z",
+        "impl": {
+          "branch": "impl/develop/mangy-uncut-opt"
+        }
       }
     },
     "261204-bug-go-test-orphan-holders-and-tmpdir-leak": {
