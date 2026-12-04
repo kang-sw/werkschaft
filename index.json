@@ -538,7 +538,14 @@
       "registered_at": "2026-12-03T22:24:12Z"
     },
     "261204-feat-werk-local-model-context-window-probe": {
-      "registered_at": "2026-12-04T06:18:33Z"
+      "registered_at": "2026-12-04T06:18:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T06:49:46Z"
+      }
     },
     "261204-feat-whiteboard-bulk-hold-button-api-and-agent-held-visibility": {
       "registered_at": "2026-12-04T06:45:19Z"
