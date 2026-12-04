@@ -24,6 +24,7 @@ class FakeElement {
   constructor(tag, id, cls) {
     this.nodeType = 1;
     this.tagName = String(tag || 'div').toUpperCase();
+    this.nodeName = this.tagName;
     this.id = id || '';
     this.className = cls || '';
     this.attrs = new Map();
@@ -43,18 +44,37 @@ class FakeElement {
   }
   get childNodes() { return this.children; }
   get firstChild() { return this.children[0] || null; }
+  get previousSibling() { const a = this.parentNode && this.parentNode.children; return a ? a[a.indexOf(this) - 1] || null : null; }
+  get nextSibling() { const a = this.parentNode && this.parentNode.children; return a ? a[a.indexOf(this) + 1] || null : null; }
+  get nextElementSibling() { let n = this.nextSibling; while (n && n.nodeType !== 1) n = n.nextSibling; return n; }
+  get classList() {
+    return {
+      add: c => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); s.add(c); this.className = [...s].join(' '); },
+      contains: c => this.className.split(/\s+/).includes(c)
+    };
+  }
   get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
   set textContent(v) { this._text = String(v == null ? '' : v); this.children = []; }
   setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === 'class') this.className = String(v); }
   getAttribute(k) { return k === 'class' ? this.className : this.attrs.has(k) ? this.attrs.get(k) : null; }
   hasAttribute(k) { return this.attrs.has(k); }
   removeAttribute(k) { this.attrs.delete(k); }
-  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  appendChild(child) { if (child.parentNode) child.parentNode.removeChild(child); child.parentNode = this; this.children.push(child); return child; }
   insertBefore(child, ref) {
+    if (child.parentNode) child.parentNode.removeChild(child);
     child.parentNode = this;
     const idx = ref ? this.children.indexOf(ref) : -1;
     if (idx >= 0) this.children.splice(idx, 0, child); else this.children.push(child);
     return child;
+  }
+  insertAdjacentElement(_pos, node) {
+    if (this.parentNode) {
+      const a = this.parentNode.children;
+      if (node.parentNode) node.parentNode.removeChild(node);
+      node.parentNode = this.parentNode;
+      a.splice(a.indexOf(this) + 1, 0, node);
+    }
+    return node;
   }
   removeChild(child) {
     const idx = this.children.indexOf(child);
@@ -78,7 +98,7 @@ class FakeElement {
     return true;
   }
   click() { this.dispatchEvent({ type: 'click', preventDefault() {} }); }
-  focus() { this.focused = true; }
+  focus() { this.focused = true; if (this._doc) this._doc.activeElement = this; }
   getBoundingClientRect() { return this.rect; }
   setRangeText(replacement, start, end, selectMode) {
     const a = typeof start === 'number' ? start : this.selectionStart;
@@ -223,22 +243,46 @@ function createComposerEnv(opts) {
   opts = opts || {};
   const cchips = new FakeElement('div', 'cchips', 'cchips');
   const ctext = opts.noText ? null : new FakeElement('textarea', 'ctext');
-  if (ctext && opts.inline) {
-    ctext.wsc = { insertCapsule() {}, ordered: () => [], upsert() {}, remove() {}, snapshot: () => [], restore() {} };
-  }
+  const textNode = s => ({
+    nodeType: 3, nodeValue: String(s), parentNode: null,
+    get textContent() { return this.nodeValue; },
+    set textContent(v) { this.nodeValue = String(v == null ? '' : v); },
+    get previousSibling() { const a = this.parentNode && this.parentNode.children; return a ? a[a.indexOf(this) - 1] || null : null; },
+    get nextSibling() { const a = this.parentNode && this.parentNode.children; return a ? a[a.indexOf(this) + 1] || null : null; },
+    contains(n) { return n === this; },
+    remove() { if (this.parentNode) this.parentNode.removeChild(this); }
+  });
   const docListeners = new Map();
+  let currentRange = null;
+  const selObj = {
+    get rangeCount() { return currentRange ? 1 : 0; },
+    get anchorNode() { return currentRange && currentRange.startContainer; },
+    get focusNode() { return currentRange && currentRange.endContainer; },
+    getRangeAt() { return currentRange; },
+    removeAllRanges() { currentRange = null; },
+    addRange(r) { currentRange = r; }
+  };
+  const body = new FakeElement('body');
   const doc = {
     activeElement: null,
-    createElement(tag) { return new FakeElement(tag); },
-    createElementNS(_ns, tag) { const el = new FakeElement(tag); el.ns = _ns; return el; },
+    body,
+    createElement(tag) { const el = new FakeElement(tag); el._doc = doc; return el; },
+    createTextNode: textNode,
+    createElementNS(_ns, tag) { const el = new FakeElement(tag); el.ns = _ns; el._doc = doc; return el; },
+    createRange() { return { startContainer: null, startOffset: 0, endContainer: null, endOffset: 0, setStart(n, o) { this.startContainer = n; this.startOffset = o; }, setEnd(n, o) { this.endContainer = n; this.endOffset = o; }, collapse() {} }; },
+    execCommand() { return false; },
     querySelector: () => null,
     querySelectorAll: () => [],
     addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); }
   };
+  body._doc = doc;
+  cchips._doc = doc;
+  if (ctext) ctext._doc = doc;
   const drafts = [];
   const ctx = vm.createContext({
     console, Object, Array, String, JSON, Math, Date, Set, Map, RegExp, Number, Boolean, Error,
-    doc,
+    doc, document: doc, Event: FakeEvent, KeyboardEvent: FakeEvent, MutationObserver: class { observe() {} },
+    setTimeout, clearTimeout,
     $: id => (id === 'ctext' ? ctext : id === 'cchips' ? cchips : null),
     q: (sel, root) => (root ? root.querySelectorAll(sel) : []),
     wsT: (k, v) => (v === undefined ? k : k + ':' + v),
@@ -251,6 +295,16 @@ function createComposerEnv(opts) {
     syncWbUpdateItems: undefined
   });
   ctx.window = ctx;
+  ctx.getSelection = () => selObj;
+  if (ctext && opts.inline) {
+    doc.body.appendChild(ctext);
+    if (opts.realCapsules) {
+      vm.runInContext(read('capsules.js'), ctx);
+      ctx.WsCapsules.attach(ctext);
+    } else {
+      ctext.wsc = { insertCapsule() {}, ordered: () => [], upsert() {}, remove() {}, snapshot: () => [], restore() {} };
+    }
+  }
   vm.runInContext(composerJS, ctx);
   return { ctx, doc, docListeners, cchips, ctext, drafts };
 }
@@ -296,7 +350,73 @@ test('setVoiceInput renders a removable red mic chip first in #cchips and saves 
   assert.equal(ctx.window.WsComposer.getVoiceInput, ctx.getVoiceInput);
 });
 
-test('the badge renders beside the inline editor and updateNoteChips never keeps a stale strip', () => {
+test('with inline editor, the badge pins at index 0 in .wsc-editor and #cchips stays empty', () => {
+  const env = createComposerEnv({ inline: true, realCapsules: true });
+  const { ctx, cchips, ctext } = env;
+  const editor = ctext.wsc.editor;
+  assert.ok(ctx.inlineEditor());
+  assert.equal(ctx.updateNoteChips(), true, 'inline editor without badge keeps the strip');
+
+  ctx.setVoiceInput(true);
+  assert.equal(badgeChip(cchips), null, '#cchips stays empty when inline editor pins the badge');
+  const pin = editor.children[0];
+  assert.ok(pin, 'pinned badge sits inside .wsc-editor at index 0');
+  assert.equal(pin.className, 'vox-input-chip wsc-voice-pin');
+  assert.equal(pin.getAttribute('contenteditable'), 'false');
+  assert.equal(pin.getAttribute('data-wsc-pin'), 'voice');
+  assert.equal(editor.getAttribute('data-empty'), '1', 'empty inline editor keeps placeholder hook with badge');
+  assert.equal(ctx.updateNoteChips(), true);
+
+  // Typing or inserting text at offset 0 keeps the badge pinned at child index 0.
+  ctext.setRangeText('hello', 0, 0, 'end');
+  assert.equal(editor.childNodes[0], pin, 'pin remains strictly at child 0');
+  assert.equal(ctext.value, 'hello');
+  assert.equal(ctext.wsc.readDom().text, 'hello', 'readDom excludes pinned badge');
+  assert.equal(editor.getAttribute('data-empty'), null);
+
+  // Backspace at offset 0 removes only the voice pin cleanly, keeping following text.
+  ctext.focus();
+  ctext.setSelectionRange(0, 0);
+  editor.dispatchEvent(new FakeEvent('keydown', { key: 'Backspace', preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} }));
+  assert.equal(ctx.voiceInput, false, 'Backspace at offset 0 clears voiceInput');
+  assert.equal(badgeChip(editor), null, 'pin removed from .wsc-editor');
+  assert.equal(ctext.value, 'hello', 'text after badge is preserved');
+
+  // composerHasDraft() remains false when only the inline pinned voice badge is present.
+  ctx.cmdSel = null;
+  ctx.imgs = [];
+  vm.runInContext(extract('dashboard-composer-delivery.js', 'composerHasDraft'), ctx);
+  ctext.value = '';
+  ctx.setVoiceInput(true);
+  assert.ok(badgeChip(editor));
+  assert.equal(ctx.composerHasDraft(), false, 'bare inline voice badge is never sendable');
+  ctext.value = 'spoken';
+  assert.equal(ctx.composerHasDraft(), true);
+
+  // [data-unvoice-input] removes the inline badge from .wsc-editor cleanly.
+  ctx.inBoard = () => false;
+  ctx.syncChips = () => {};
+  const actSrc = read('dashboard-actions.js');
+  const clickHandler = actSrc.match(/\n  doc\.addEventListener\("click", function \(e\) \{[^]*?\n  \}\);\n/);
+  assert.ok(clickHandler);
+  vm.runInContext(clickHandler[0], ctx);
+  env.docListeners.get('click')[0]({ target: editor.querySelector('[data-unvoice-input]') });
+  assert.equal(ctx.voiceInput, false);
+  assert.equal(badgeChip(editor), null);
+  assert.equal(ctext.value, 'spoken');
+
+  // session reset clears both voiceInput and inline pin without saving a draft.
+  ctx.setVoiceInput(true);
+  assert.ok(badgeChip(editor));
+  const draftsBeforeReset = env.drafts.length;
+  vm.runInContext(extract('dashboard-session-reset.js', 'resetSessionComposer'), ctx);
+  ctx.resetSessionComposer();
+  assert.equal(ctx.voiceInput, false);
+  assert.equal(badgeChip(editor), null);
+  assert.equal(env.drafts.length, draftsBeforeReset);
+});
+
+test('fallback renders beside the inline editor in #cchips when setPin is absent', () => {
   const env = createComposerEnv({ inline: true });
   const { ctx, cchips } = env;
   assert.ok(ctx.inlineEditor());
@@ -538,9 +658,13 @@ test('CSS, i18n, and size invariants', () => {
   assert.match(rule(':root[data-theme="dark"] .vox-badge'), /color: #1b0b0c/);
   assert.match(rule('.vox-input-chip'), /background: color-mix\(in srgb, var\(--wb-fail\) 14%, var\(--wb-muted\)\)/);
   assert.match(rule('.vox-input-chip'), /border: 0/);
+  assert.match(rule('.vox-input-chip.wsc-voice-pin'), /user-select: none/);
   rule('.vox-input-remove:hover');
   assert.match(rule('.vox-input-remove:focus-visible'), /outline/);
   rule(':root[data-compact="1"] .vox-input-chip');
+  rule(':root[data-compact="1"] .vox-input-chip.wsc-voice-pin');
+  const inputCss = read('dashboard-composer-input.css');
+  assert.match(inputCss, /\.wsc-editor\[data-empty="1"\]:not\(:empty\)::after/);
   rule('.msg.user .bub > .vox-badge');
   assert.match(rule('.msg.user.held .bub > .vox-badge + .hpart'), /display: inline/);
   const rules = css.replace(/\/\*[\s\S]*?\*\//g, '');

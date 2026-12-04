@@ -1,10 +1,14 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -330,5 +334,20 @@ func TestHeldViewsAndTemplatesRenderVoiceInputBadge(t *testing.T) {
 	// Verify Korean localized tooltip renders cleanly in template.
 	if got := wsi18n.T("ko", "voice.input.badge"); got != "음성 입력됨" {
 		t.Fatalf("ko voice.input.badge = %q, want %q", got, "음성 입력됨")
+	}
+}
+
+func TestVoiceInputInlineBadgeBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium inline voice badge verification")
+	}
+	ensurePlaywrightBrowsersPath(t)
+	f := startPageFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/voice-inline-badge.browser.cjs", f.base).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium inline voice badge: %v", err)
 	}
 }

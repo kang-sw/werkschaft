@@ -47,7 +47,7 @@
   // window.WsComposer since that script runs outside this closure); the
   // badge's remove button, a send, or a command clears it, and typing never
   // re-attaches it.
-  var voiceInput = false;
+  var voiceInput = false, voiceChipEl = null;
   function setVoiceInput(on) {
     if (!!on === voiceInput) return;
     voiceInput = !!on;
@@ -55,6 +55,38 @@
     queueDraft();
   }
   function getVoiceInput() { return !!voiceInput; }
+  function clearVoiceInput() { setVoiceInput(false); }
+  function makeVoiceChip(inline) {
+    if (inline && voiceChipEl) return voiceChipEl;
+    var vchip = doc.createElement("span"), vx = doc.createElement("button");
+    vchip.className = inline ? "vox-input-chip wsc-voice-pin" : "vox-input-chip";
+    if (inline) {
+      vchip.setAttribute("contenteditable", "false");
+      vchip.setAttribute("data-wsc-pin", "voice");
+    }
+    vchip.setAttribute("data-voice-input-chip", "1");
+    vchip.appendChild(voiceBadge());
+    vx.type = "button";
+    vx.className = "vox-input-remove";
+    vx.setAttribute("data-unvoice-input", "1");
+    vx.title = wsT("js.voice.input.remove");
+    vx.setAttribute("aria-label", vx.title);
+    vx.textContent = "×";
+    vchip.appendChild(vx);
+    if (inline) voiceChipEl = vchip;
+    return vchip;
+  }
+  function canInlineVoicePin(edit) { return !!(edit && typeof edit.setPin === "function"); }
+  function syncVoicePin() {
+    var edit = inlineEditor();
+    if (!canInlineVoicePin(edit)) return false;
+    edit.setPin(voiceInput ? makeVoiceChip(true) : null, clearVoiceInput);
+    if (cchips) {
+      var stray = cchips.querySelector && cchips.querySelector("[data-voice-input-chip]");
+      if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+    }
+    return true;
+  }
   window.WsComposer = Object.assign(window.WsComposer || {}, { setVoiceInput: setVoiceInput, getVoiceInput: getVoiceInput });
   // voiceBadge is the red circular mic badge shared by the composer chip and
   // the optimistic held bubble; dashboard.tmpl renders the same markup.
@@ -219,10 +251,11 @@
   // Typing changes note text, not the chip set. Keep the existing strip (and
   // focused controls) intact; replacing its children also dirties :has() ancestors.
   function updateNoteChips() {
-    // The voice badge renders even beside the inline editor, so a stale
-    // strip must re-render before the inline shortcut.
+    var edit = inlineEditor();
+    if (syncVoicePin()) return true;
+    // The fallback strip renders the voice badge when no inline editor is active.
     if (cchips && !!cchips.querySelector(".vox-input-chip") !== !!voiceInput) return false;
-    if (inlineEditor()) return true;
+    if (edit) return true;
     var list = chipList(), notes = topicNotes();
     var answers = q("[data-unchip]", cchips), topics = q("[data-tchip]", cchips);
     if (answers.length !== list.length || topics.length !== notes.length) return false;
@@ -239,6 +272,7 @@
     return true;
   }
   function renderChips() {
+    var pinnedInline = syncVoicePin();
     if (!cchips) return;
     if (inlineEditor()) syncInlineTopics();
     var win = typeof window !== "undefined" ? window : null;
@@ -248,21 +282,9 @@
     var selection = focused != null ? [activeField.selectionStart, activeField.selectionEnd] : null;
     if (win && win.WsInput && win.WsInput.sweep) win.WsInput.sweep(cchips);
     cchips.textContent = "";
-    // Like close requests, the voice badge shows with or without the inline
-    // editor, always first in the strip.
-    if (voiceInput) {
-      var vchip = doc.createElement("span"), vx = doc.createElement("button");
-      vchip.className = "vox-input-chip";
-      vchip.setAttribute("data-voice-input-chip", "1");
-      vchip.appendChild(voiceBadge());
-      vx.type = "button";
-      vx.className = "vox-input-remove";
-      vx.setAttribute("data-unvoice-input", "1");
-      vx.title = wsT("js.voice.input.remove");
-      vx.setAttribute("aria-label", vx.title);
-      vx.textContent = "×";
-      vchip.appendChild(vx);
-      cchips.appendChild(vchip);
+    // Fallback strip chip when the inline .wsc-editor pin is unavailable.
+    if (voiceInput && !pinnedInline) {
+      cchips.appendChild(makeVoiceChip(false));
     }
     if (!inlineEditor()) chipList().forEach(function (c) {
       var el = doc.createElement("span"), b = doc.createElement("b"), x = doc.createElement("button");
