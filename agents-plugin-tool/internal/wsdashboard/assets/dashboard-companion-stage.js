@@ -172,7 +172,7 @@
     return { node, hit, dock, character, stageOverlay, vrmContainer, grip, crown, gear, unreadPop, unreadPopNum, unreadPopTip, laptopHit, knockFxLayer, menu };
   }
 
-  function mount(config, mute, openSettings, onEntryPlace) {
+  function mount(config, _mute, openSettings, onEntryPlace) {
     const doc = document, root = doc.documentElement, rail = doc.getElementById("rail");
     const cancel = new AbortController(), options = { signal: cancel.signal };
     let controls = null;

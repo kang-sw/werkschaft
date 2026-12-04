@@ -99,9 +99,9 @@
       S.stageOverlay.hidden = hidden;
       S.hit.hidden = hidden;
       S.dock.hidden = !visible;
-      S.grip.hidden = hidden;
-      if (S.characterHidden) { setBodyHit(false); S.crown.hidden = true; }
       bay?.show(visible);
+      S.grip.hidden = !visible || (S.characterHidden && (!bay || bay.drivesVrm(S.grip)));
+      if (S.characterHidden) { setBodyHit(false); S.crown.hidden = true; }
     }
 
     // The messenger entry's rect while it shows (no docked body), otherwise
