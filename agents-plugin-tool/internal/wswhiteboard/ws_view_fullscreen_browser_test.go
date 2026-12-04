@@ -48,6 +48,12 @@ flowchart LR
 	if err != nil {
 		t.Fatal(err)
 	}
+	if a.viewJSFile.name == "" {
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatal("ws-view-classic.mjs not built; frontend build has not run")
+		}
+		t.Skip("ws-view-classic.mjs not built; frontend build has not run")
+	}
 	p := &pageData{}
 	panel := p.panelHTML("plan", EntryView{Entry: wsViewStoredPanel(t, state)}, a)
 	assets, err := PageAssets()

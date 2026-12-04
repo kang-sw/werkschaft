@@ -157,7 +157,7 @@ def build_remote(launcher, scratch: Path) -> Path:
         "cd agents-plugin-tool && node frontend/build.mjs --install && "
         "for module in companion-stage-window companion-clip-v2 "
         "companion-scene-engine companion-scene-colosseum companion-scene-moraine "
-        "companion-state-machine companion-state-machine-bridge; do "
+        "companion-state-machine companion-state-machine-bridge ws-view ws-view-classic; do "
         'bundle="internal/wsdashboard/assets/generated/$module.mjs"; '
         '[ -s "$bundle" ] || { echo "error: missing or empty frontend bundle: $bundle" >&2; exit 1; }; '
         "done && python3 scripts/generate-package-assets.py && mkdir -p dist-x && "

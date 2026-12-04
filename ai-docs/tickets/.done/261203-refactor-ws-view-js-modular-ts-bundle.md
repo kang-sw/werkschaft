@@ -14,6 +14,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a219888bda0a29c2
 sage-review-completeness-reviewed: a219888bda0a29c2
+completed: 2026-12-04
 ---
 
 # Split ws-view.js into modular TypeScript bundles
@@ -102,6 +103,13 @@ Verification:
 - `npm run --prefix agents-plugin-tool/frontend verify` (`tsc` on browser & test tsconfigs + `node --test 'src/**/*.test.ts'`) passes.
 - `node agents-plugin-tool/frontend/build.mjs --check` and `node agents-plugin-tool/frontend/build.mjs` succeed cleanly, emitting non-empty `assets/generated/ws-view.mjs` and `assets/generated/ws-view-classic.mjs`, with zero edits to `agents-plugin-tool/internal/wswhiteboard/assets/ws-view.js`.
 
+### Result (f09bfecf4) - 2026-12-04
+
+- Extracted the 3,489-line `ws-view.js` runtime into strictly typed modules under `agents-plugin-tool/frontend/src/ws-view/` (`types.ts`, `i18n-theme.ts`, `dsl.ts`, `sanitize.ts`, `mermaid-helpers.ts`, `zoom.ts`, `terms.ts`, `canvas.ts`, `compiler.ts`, `bootstrap.ts`, `classic.ts`) plus ESM entry `agents-plugin-tool/frontend/src/ws-view.ts` and modular unit test suites (`i18n-theme.test.ts`, `dsl.test.ts`, `sanitize.test.ts`, `mermaid-helpers.test.ts`, `terms.test.ts`, `runtime.test.ts`, `test-dom.ts`).
+- Wired `ws-view-classic.mjs` (IIFE, no `globalName`, one-shot/`--check`/`--watch`, `pruneStale` keep set) alongside `ws-view.mjs` in `agents-plugin-tool/frontend/build.mjs`.
+- Commits: `531aaef94`, `fc0b759ae`, `2a7a50068`, `28c18657a`, `dd90eba99`, `f09bfecf4`.
+- Verification (on `w5090`): `npm run --prefix agents-plugin-tool/frontend verify` (`tsc` browser + test + `node --test "src/**/*.test.ts"`) passed `754/754` (including `53/53` new `ws-view` tests); `node frontend/build.mjs --check` (`23` bundles in `91ms`) and `node frontend/build.mjs` (`23` bundles in `125ms`) emitted `ws-view.mjs` (`140,997` bytes) and `ws-view-classic.mjs` (`149,277` bytes); `git diff cf67168ff -- agents-plugin-tool/internal/wswhiteboard/assets/ws-view.js` was empty and no generated `.mjs` files were tracked.
+
 ### Phase 2: Cut over Go asset loading, register CI/release build checks, update tests, and retire monolith ws-view.js
 
 Wire `wswhiteboard` and `wsdashboard` to serve the generated `ws-view-classic.mjs` bundle across embedded, dev-assets, standalone-test, and clean-checkout modes, register `ws-view.mjs` and `ws-view-classic.mjs` in all build/CI/release verification lists, migrate Node/browser test harnesses, and delete the monolith:
@@ -132,3 +140,24 @@ Verification:
 - Clean-checkout check (temporarily without `ws-view*.mjs` and `WS_REQUIRE_FRONTEND_BUILD` unset): `go test ./internal/wswhiteboard ./internal/wsdashboard -run 'TestGeneratedAsset|TestWSView|TestFrameAssets'` compiles and passes/skips cleanly.
 - Playwright browser acceptance suites (`TestWSViewBrowser`, `TestWSViewFullscreenBrowser`, `TestWSViewMermaidFullscreenBrowser`, and `dogfood-browser.test.cjs`) pass on remote build host (`w5090`).
 - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and `GOOS=windows go vet ./...` pass, and `git status` confirms no generated `.mjs` files are tracked under `assets/generated/` (only `PLACEHOLDER`).
+
+### Result (c96d7e62f) - 2026-12-04
+
+- Cut over `agents-plugin-tool/internal/wswhiteboard/render.go` and `reply_view.go` from embedded `assets/ws-view.js` to the generated `ws-view-classic.mjs` bundle via exported `RegisterGeneratedViewScript` (wired from `wsdashboard/generated_assets.go`'s `init()`), `wsdevassets.Root` live dev-root loading, test-only relative disk fallback strictly when no provider is registered, clean-checkout `fs.ErrNotExist` degradation (empty `viewJSFile`, `FrameAsset("")` returning `ok=false`, omitted empty `<script>` tag), and retired `agents-plugin-tool/internal/wswhiteboard/assets/ws-view.js`.
+- Registered `ws-view.mjs` and `ws-view-classic.mjs` across `scripts/dev.py`, `scripts/test_dev_frontend.py`, `agents-plugin-tool/scripts/build-release-assets.sh`, `.github/workflows/ws-mcp-release.yml`, and `agents-plugin-tool/internal/wsdashboard/generated_assets_test.go` (including `TestWSViewModuleDevRoot`); confirmed `.github/workflows/ws-mcp-ci.yml` already builds, verifies, and sets `WS_REQUIRE_FRONTEND_BUILD=1`.
+- Migrated `ws-view.test.cjs` (removing the monolith string-replace helper-injection hack while keeping compiled-bundle runtime, `__wbMermaid` order, `doc-frame.js`, server-only `data-wsv-diff`, `ws:act`, and CSS checks), `dogfood-browser.test.cjs`, `ws_view_test.go` (plus `TestWSViewAbsentGeneratedScriptDegradesCleanly`), `pages_routes_test.go`, `ws_view_browser_test.go`, `ws_view_fullscreen_browser_test.go`, and updated stale comments in `ws_view_diff.go` and `ws_view_lint.go`. Aligned `wsdashboard/testdata/ws-view-fullscreen.browser.cjs` (`c96d7e62f`) with commit `3c364e0f5`'s 3-tier flowchart card contract (inline `.wsv-tile-detail`, `data-ws-active`, layered `Escape`).
+- Commits: `84183be7d` (Phase 2 cutover & monolith deletion), `c96d7e62f` (`wsdashboard` fullscreen flowchart test alignment).
+- Verification (on `w5090`):
+  - `npm run --prefix agents-plugin-tool/frontend verify`: `754/754` pass; `build.mjs --check` & `build.mjs`: `23` bundles pass.
+  - `python3 -m unittest discover -s scripts -p 'test_dev*.py' -v`: `48/48` OK (`1.474s`).
+  - `python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check`: pass.
+  - `WS_REQUIRE_FRONTEND_BUILD=1 go test -count=1 ./internal/wswhiteboard`: pass (`145.8s`, including `TestWSViewRuntime` `15/15` CJS subtests, `TestWSViewPanelScopeAndAssets`, `TestWSViewReplyPayloadIdentityAndAssets`, `TestWSViewAbsentGeneratedScriptDegradesCleanly`).
+  - `WS_REQUIRE_FRONTEND_BUILD=1 go test -count=1 -v ./internal/wsdashboard -run '^(TestGeneratedAssetEmbedSmoke|TestGeneratedAssetDevRoot|TestWSViewModuleDevRoot|TestWSViewAssetsArePublicExactNames|TestCSSClassesDoNotCollideAcrossModules)$'`: pass. (Full `internal/wsdashboard` also passed all `ws:view`/generated/CSS tests; only pre-existing `TestScriptLineStartMetadata` and `TestSelection*` failed on `w5090` due to untouched `dashboard-bg-exec-monitor.js` `w/crlf` working-copy line endings from the Windows checkout.)
+  - Playwright acceptance: `TestWSViewBrowser` (`98.83s`), `TestWSViewFullscreenBrowser` (`9.03s`), `TestWSViewMermaidFullscreenBrowser` (`16.94s`), and `dogfood-browser.test.cjs` (`1/1`, `1.52s`) all passed.
+  - Clean-checkout absent-bundle check (without `ws-view*.mjs`): unset `WS_REQUIRE_FRONTEND_BUILD` passed/skipped cleanly in both `wswhiteboard` (`0.67s`) and `wsdashboard` (`0.92s`), while `WS_REQUIRE_FRONTEND_BUILD=1` failed loudly on `TestWSViewPanelScopeAndAssets`, `TestWSViewAssetsArePublicExactNames`, and `ws-view.test.cjs`.
+  - `GOOS=windows go vet ./...`: pass; `code-review-lite`: clean (`Remaining: none`); `git status`: no generated `.mjs` files tracked or untracked (only `PLACEHOLDER`).
+
+
+## Resolution (2026-12-04)
+
+Completed Phase 1 (modular TypeScript extraction under `agents-plugin-tool/frontend/src/ws-view/`, `src/ws-view.ts`, dual ESM + classic IIFE `frontend/build.mjs` wiring, and unit tests) and Phase 2 (Go `RegisterGeneratedViewScript` provider hook, `wsdashboard` `init()` registration, dev-root live loading, clean-checkout absent-bundle degradation, CI/release verification registration, test migration, and deletion of monolith `agents-plugin-tool/internal/wswhiteboard/assets/ws-view.js`). All frontend, Python, Go, Playwright browser acceptance, clean-checkout, package-assets, `GOOS=windows go vet`, and `code-review-lite` checks passed.

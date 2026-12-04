@@ -1,0 +1,583 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { bootstrapClassicViews } from "./bootstrap.ts";
+import { buildInteractiveCanvas } from "./canvas.ts";
+import { createView, focusDiagram, refreshTheme } from "./compiler.ts";
+import type { MountTargetWithDiff } from "./compiler.ts";
+import type { DiagramController, DiffPayload, ResolvedDiffItem, TermChipElement, ViewFocusSnapshot, ViewInstance, WsViewGlobal } from "./types.ts";
+
+interface FixtureEvent {
+  target: FixtureNode;
+  key: string;
+  button: number;
+  pointerId: number;
+  clientX: number;
+  clientY: number;
+  deltaY: number;
+  deltaMode: number;
+  defaultPrevented: boolean;
+  stopped: boolean;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+type Listener = (event: FixtureEvent) => void;
+
+/** Only the DOM operations used by these runtime paths; no clocks or browser dependency. */
+class FixtureNode {
+  readonly attrs = new Map<string, string>();
+  readonly childNodes: FixtureNode[] = [];
+  readonly listeners = new Map<string, Set<Listener>>();
+  parentNode: FixtureNode | null = null;
+  hidden = false;
+  clientWidth = 800;
+  clientHeight = 600;
+  offsetWidth = 240;
+  offsetHeight = 120;
+  focusCount = 0;
+  private text = "";
+  readonly style: Record<string, string | ((name: string, value: string) => void)> = {
+    setProperty: (name: string, value: string) => { this.style[name] = value; }
+  };
+  ownerDocument: FixtureDocument;
+  tagName: string;
+  nodeType: number;
+
+  constructor(tag: string, doc: FixtureDocument, nodeType = 1) {
+    this.tagName = tag.toUpperCase();
+    this.ownerDocument = doc;
+    this.nodeType = nodeType;
+  }
+  get dom(): HTMLElement { return this as unknown as HTMLElement; }
+  get attributes(): Array<{ name: string; value: string }> {
+    return Array.from(this.attrs, ([name, value]) => ({ name, value }));
+  }
+  get children(): FixtureNode[] { return this.childNodes.filter(n => n.nodeType === 1); }
+  get firstChild(): FixtureNode | null { return this.childNodes[0] || null; }
+  get firstElementChild(): FixtureNode | null { return this.children[0] || null; }
+  get parentElement(): FixtureNode | null { return this.parentNode; }
+  get nextSibling(): FixtureNode | null {
+    const siblings = this.parentNode?.childNodes;
+    return siblings?.[siblings.indexOf(this) + 1] || null;
+  }
+  get nextElementSibling(): FixtureNode | null {
+    let next = this.nextSibling;
+    while (next && next.nodeType !== 1) next = next.nextSibling;
+    return next;
+  }
+  get isConnected(): boolean { return this.ownerDocument.contains(this); }
+  get className(): string { return this.getAttribute("class") || ""; }
+  set className(value: string) { this.setAttribute("class", value); }
+  get classList() {
+    const tokens = () => this.className.split(/\s+/).filter(Boolean);
+    return {
+      contains: (name: string) => tokens().includes(name),
+      add: (...names: string[]) => { this.className = [...new Set([...tokens(), ...names])].join(" "); },
+      remove: (...names: string[]) => { this.className = tokens().filter(n => !names.includes(n)).join(" "); },
+      toggle: (name: string, force?: boolean) => {
+        const present = force ?? !tokens().includes(name);
+        this.className = [...tokens().filter(n => n !== name), ...(present ? [name] : [])].join(" ");
+        return present;
+      }
+    };
+  }
+  get textContent(): string { return this.text + this.childNodes.map(n => n.textContent).join(""); }
+  set textContent(value: string) { this.replaceChildren(); this.text = value; }
+  get innerHTML(): string {
+    return this.childNodes.map(n => n.nodeType === 3 ? n.textContent :
+      "<" + n.tagName.toLowerCase() + Array.from(n.attrs, ([k, v]) => ' ' + k + '="' + v + '"').join("") +
+      ">" + n.innerHTML + "</" + n.tagName.toLowerCase() + ">").join("");
+  }
+  set innerHTML(value: string) { this.replaceChildren(); parseInto(this, value); }
+  setAttribute(name: string, value: string): void { this.attrs.set(name.toLowerCase(), String(value)); }
+  getAttribute(name: string): string | null { return this.attrs.get(name.toLowerCase()) ?? null; }
+  hasAttribute(name: string): boolean { return this.attrs.has(name.toLowerCase()); }
+  removeAttribute(name: string): void { this.attrs.delete(name.toLowerCase()); }
+  toggleAttribute(name: string, force?: boolean): boolean {
+    const present = force ?? !this.hasAttribute(name);
+    if (present) this.setAttribute(name, ""); else this.removeAttribute(name);
+    return present;
+  }
+  appendChild(child: FixtureNode): FixtureNode {
+    if (child.nodeType === 11) {
+      for (const n of [...child.childNodes]) this.appendChild(n);
+      return child;
+    }
+    child.parentNode?.removeChild(child);
+    this.childNodes.push(child);
+    child.parentNode = this;
+    return child;
+  }
+  insertBefore(child: FixtureNode, next: FixtureNode | null): FixtureNode {
+    if (!next) return this.appendChild(child);
+    if (child === next) return child;
+    assert.equal(next.parentNode, this, "insertBefore reference belongs to the parent");
+    child.parentNode?.removeChild(child);
+    this.childNodes.splice(this.childNodes.indexOf(next), 0, child);
+    child.parentNode = this;
+    return child;
+  }
+  removeChild(child: FixtureNode): FixtureNode {
+    assert.equal(child.parentNode, this);
+    this.childNodes.splice(this.childNodes.indexOf(child), 1);
+    child.parentNode = null;
+    return child;
+  }
+  replaceChildren(...nodes: FixtureNode[]): void {
+    for (const child of [...this.childNodes]) this.removeChild(child);
+    this.text = "";
+    for (const child of nodes) this.appendChild(child);
+  }
+  contains(node: FixtureNode): boolean { return node === this || this.childNodes.some(c => c.contains(node)); }
+  matches(selector: string): boolean {
+    return selector.split(",").some(raw => {
+      const s = raw.trim().replace(/\\:/g, ":");
+      if (s === "*") return this.nodeType === 1;
+      const tag = /^[\w:-]+/.exec(s)?.[0];
+      if (tag && this.tagName.toLowerCase() !== tag.toLowerCase()) return false;
+      for (const c of s.matchAll(/\.([\w-]+)/g)) if (!this.classList.contains(c[1]!)) return false;
+      for (const a of s.matchAll(/\[([\w:-]+)(?:=["']?([^\]"']+)["']?)?\]/g)) {
+        if (!this.hasAttribute(a[1]!)) return false;
+        if (a[2] !== undefined && this.getAttribute(a[1]!) !== a[2]) return false;
+      }
+      return this.nodeType === 1;
+    });
+  }
+  closest(selector: string): FixtureNode | null {
+    for (let n: FixtureNode | null = this; n; n = n.parentNode) if (n.matches(selector)) return n;
+    return null;
+  }
+  querySelectorAll(selector: string): FixtureNode[] {
+    return this.childNodes.flatMap(c => [...(c.matches(selector) ? [c] : []), ...c.querySelectorAll(selector)]);
+  }
+  querySelector(selector: string): FixtureNode | null { return this.querySelectorAll(selector)[0] || null; }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }; }
+  focus(): void { this.focusCount++; }
+  addEventListener(type: string, listener: Listener): void {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type)!.add(listener);
+  }
+  removeEventListener(type: string, listener: Listener): void { this.listeners.get(type)?.delete(listener); }
+  emit(type: string, init: Partial<FixtureEvent> = {}): FixtureEvent {
+    const event: FixtureEvent = {
+      target: this, key: "", button: 0, pointerId: 1, clientX: 20, clientY: 20, deltaY: 20, deltaMode: 0,
+      defaultPrevented: false, stopped: false,
+      preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...init
+    };
+    for (const listener of this.listeners.get(type) || []) listener(event);
+    return event;
+  }
+}
+
+class FixtureDocument extends FixtureNode {
+  readonly documentElement: FixtureNode;
+  readonly body: FixtureNode;
+  defaultView: WsViewGlobal | null = null;
+  constructor() {
+    super("#document", undefined as unknown as FixtureDocument, 9);
+    this.ownerDocument = this;
+    this.documentElement = this.appendChild(this.createElement("html"));
+    this.body = this.documentElement.appendChild(this.createElement("body"));
+  }
+  get doc(): Document { return this as unknown as Document; }
+  createElement(tag: string): FixtureNode { return new FixtureNode(tag, this); }
+  createElementNS(_ns: string, tag: string): FixtureNode { return this.createElement(tag); }
+  createDocumentFragment(): FixtureNode { return new FixtureNode("#fragment", this, 11); }
+  createTextNode(text: string): FixtureNode {
+    const node = new FixtureNode("#text", this, 3);
+    node.textContent = text;
+    return node;
+  }
+}
+
+/** Deliberately parses only well-formed fixture markup, without browser HTML repair. */
+function parseInto(parent: FixtureNode, markup: string): void {
+  const stack = [parent];
+  for (const token of markup.matchAll(/<\/?([\w:-]+)\b([^>]*)>|([^<]+)/g)) {
+    if (token[3] !== undefined) {
+      stack.at(-1)!.appendChild(parent.ownerDocument.createTextNode(token[3]));
+    } else if (token[0].startsWith("</")) {
+      assert.equal(stack.at(-1)!.tagName.toLowerCase(), token[1]!.toLowerCase(), "fixture markup is balanced");
+      stack.pop();
+    } else {
+      const node = parent.ownerDocument.createElement(token[1]!);
+      for (const a of token[2]!.matchAll(/([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>/]+)))?/g)) {
+        node.setAttribute(a[1]!, a[2] ?? a[3] ?? a[4] ?? "");
+      }
+      stack.at(-1)!.appendChild(node);
+      if (!token[0].endsWith("/>") && !/^(br|hr|img|input|meta|link|col)$/i.test(token[1]!)) stack.push(node);
+    }
+  }
+  assert.equal(stack.length, 1, "fixture markup closes every non-void element");
+}
+
+function fixture(t: TestContext) {
+  const doc = new FixtureDocument();
+  const views: ViewInstance[] = [];
+  const frames: FrameRequestCallback[] = [];
+  const timers = new Map<number, () => void>();
+  let timerId = 0;
+  const global: WsViewGlobal = {
+    document: doc.doc, innerWidth: 1000, innerHeight: 800,
+    setTimeout(fn) { timers.set(++timerId, fn); return timerId; },
+    clearTimeout(id) { timers.delete(id); },
+    requestAnimationFrame(fn) { frames.push(fn); return frames.length; },
+    cancelAnimationFrame() {}, addEventListener() {}, removeEventListener() {}
+  };
+  doc.defaultView = global;
+  const observations: Array<{ target: Node; options: MutationObserverInit; callback: MutationCallback }> = [];
+  const replacements: Record<string, unknown> = {
+    document: doc.doc,
+    DOMParser: class { parseFromString(html: string) { const parsed = new FixtureDocument(); parsed.body.innerHTML = html; return parsed.doc; } },
+    MutationObserver: class {
+      callback: MutationCallback;
+      constructor(callback: MutationCallback) { this.callback = callback; }
+      observe(target: Node, options: MutationObserverInit) { observations.push({ target, options, callback: this.callback }); }
+    },
+    // Observer callbacks are explicit in these tests; no browser layout scheduler is involved.
+    ResizeObserver: undefined,
+    IntersectionObserver: undefined
+  };
+  const originals = Object.keys(replacements).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(replacements)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  t.after(async () => {
+    for (const view of views) { await view.ready.catch(() => {}); view.destroy(); }
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  function mount(raw = "<ws:view></ws:view>", diff?: DiffPayload, source?: FixtureNode) {
+    const target = doc.body.appendChild(doc.createElement("div"));
+    const view = createView(raw, target.dom, diff, source?.dom);
+    assert.ok(view);
+    views.push(view);
+    return { target, view, root: view.el as unknown as FixtureNode };
+  }
+  return { doc, global, frames, timers, observations, mount };
+}
+
+function requireNode(parent: FixtureNode, selector: string): FixtureNode {
+  const node = parent.querySelector(selector);
+  assert.ok(node, selector);
+  return node;
+}
+
+test("compiler resolves diff anchors, headers, containers and root fallback in both script orders", async t => {
+  const f = fixture(t);
+  const source = f.doc.createElement("script");
+  const words = [{ k: "del" as const, t: "old" }, { k: "new" as const, t: "new" }];
+  const payload: DiffPayload = { items: [
+    { k: "new", loc: "v:article[0]/x-wrap[0]/v:card[0]" },
+    { k: "mod", loc: "v:article[0]/@head", old: "old", wd: true, words },
+    { k: "mod", loc: "v:article[0]/p[0]/@head" },
+    { k: "mod", loc: "missing/@head" },
+    { k: "del", loc: "v:article[0]/p[0]", old: "before" },
+    { k: "del", loc: "v:article[0]/p[0]", after: true },
+    { k: "del", loc: "gone", cont: "v:article[0]" },
+    { k: "del", loc: "gone", cont: "missing" },
+    { k: "del", cont: "v:article[0]/v:tabs[0]/v:tab[0]" }
+  ] };
+  for (const registered of [true, false]) {
+    const calls: Array<{ source: Element | null; mount: Element; items: ResolvedDiffItem[] }> = [];
+    f.global.wbPanelDiff = registered ? { registerView(source, mount, items) { calls.push({ source, mount, items }); } } : undefined;
+    const { target, view, root } = f.mount(
+      '<ws:view><v:article title="Doc"><p>anchor</p><x-wrap><script>unsafe</script><v:card title="Card"><p>card</p></v:card></x-wrap><v:tabs><v:tab value="a" label="A"></v:tab></v:tabs></v:article></ws:view>',
+      payload, source
+    );
+    await view.ready;
+    const queued = (target.dom as MountTargetWithDiff).__wsvPanelDiff;
+    if (registered) {
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0]!.source, source.dom);
+      assert.equal(calls[0]!.mount, target.dom);
+      assert.equal(queued, undefined);
+    } else {
+      assert.equal(calls.length, 0);
+      assert.equal(queued?.source, source.dom);
+    }
+    const items = registered ? calls[0]!.items : queued!.items;
+    assert.equal(items.length, 9);
+    const article = requireNode(root, ".wsv-art-root");
+    const anchor = requireNode(article, "p");
+    assert.equal(items[0]!.block, requireNode(root, ".wsv-card").dom);
+    assert.equal(items[1]!.block, requireNode(root, ".wsv-art-header").dom);
+    assert.deepEqual(items[1]!.change, { k: "mod", old: "old", wd: true, words });
+    assert.equal(items[2]!.block, anchor.dom);
+    assert.equal(items[3]!.block, target.dom);
+    assert.equal(items[4]!.block, anchor.dom);
+    assert.equal(items[4]!.insertHost, anchor.parentNode!.dom);
+    assert.equal(items[4]!.insertBefore, anchor.dom);
+    assert.equal(items[4]!.insertAfter, null);
+    assert.equal(items[5]!.insertBefore, null);
+    assert.equal(items[5]!.insertAfter, anchor.dom);
+    assert.equal(items[6]!.block, article.dom);
+    assert.equal(items[6]!.insertHost, requireNode(article, ".wsv-beats-stack").dom);
+    assert.equal(items[7]!.block, target.dom);
+    assert.equal(items[7]!.insertHost, root.dom);
+    assert.equal(items[8]!.block, requireNode(root, ".wsv-tab-panel").dom);
+    for (const item of items.slice(6)) {
+      assert.equal(item.change.after, true);
+      assert.equal(item.insertBefore, null);
+      assert.equal(item.insertAfter, null);
+    }
+  }
+});
+
+test("compiler never trusts or copies author data-wsv-diff", async t => {
+  const f = fixture(t);
+  const calls: ResolvedDiffItem[][] = [];
+  f.global.wbPanelDiff = { registerView(_source, _mount, items) { calls.push(items); } };
+  const { target, root, view } = f.mount(
+    '<ws:view data-wsv-diff=\'{"items":[{"k":"new","loc":""}]}\'><v:card data-wsv-diff="spoof"><p data-wsv-diff="spoof">plain</p></v:card></ws:view>'
+  );
+  await view.ready;
+  assert.deepEqual(calls, []);
+  assert.equal((target.dom as MountTargetWithDiff).__wsvPanelDiff, undefined);
+  assert.deepEqual(root.querySelectorAll("[data-wsv-diff]"), []);
+});
+
+test("SVG permission nests inside terms and figures and ends at their boundaries", async t => {
+  const f = fixture(t);
+  const svg = '<svg viewBox="0 0 16 16" href="https://example.test" src="https://example.test"><g><path d="M0 0" href="#bad" src="/bad"></path></g><foreignObject><p>discard foreign content</p></foreignObject></svg>';
+  const { root, view } = f.mount('<ws:view><v:figure><v:figure>' + svg + '</v:figure>' + svg +
+    '</v:figure><v:term label="Term"><v:figure>' + svg + '</v:figure>' + svg +
+    '</v:term>' + svg + '<p>end</p></ws:view>');
+  await view.ready;
+  const body = (requireNode(root, ".wsv-term-chip").dom as TermChipElement).__wsvTermData!.bodyTemplate as unknown as FixtureNode;
+  assert.equal(root.querySelectorAll("svg").length, 2);
+  assert.equal(body.querySelectorAll("svg").length, 2);
+  for (const scope of [root, body]) {
+    assert.deepEqual(scope.querySelectorAll("foreignobject"), []);
+    assert.equal(scope.textContent.includes("discard foreign content"), false);
+    for (const svgNode of scope.querySelectorAll("svg, g, path")) {
+      assert.equal(svgNode.getAttribute("href"), null);
+      assert.equal(svgNode.getAttribute("src"), null);
+    }
+    assert.equal(requireNode(scope, "svg").getAttribute("viewBox"), "0 0 16 16");
+    assert.equal(requireNode(scope, "path").getAttribute("d"), "M0 0");
+  }
+});
+
+test("only source-token authenticated wsact keeps action attributes and SVG, never its trust token", async t => {
+  const f = fixture(t);
+  const source = f.doc.createElement("script");
+  source.setAttribute("data-wsv-act-token", "server-token");
+  function action(trust: string) {
+    return '<span role="button" tabindex="0" class="wsact wsact-green wsact-forged" data-ws-act="document.focus" ' +
+      'data-ws-act-params=\'{"target":"chapter"}\' data-ws-act-trust="' + trust +
+      '"><span class="wsact-ico"><svg focusable="false"><path d="M0 0"></path></svg></span><span class="wsact-lbl">Focus</span></span>';
+  }
+  for (const [token, trusted] of [["server-token", true], ["forged", false]] as const) {
+    const { root, view } = f.mount("<ws:view>" + action(token) + "</ws:view>", undefined, source);
+    await view.ready;
+    const span = root.children[0]!;
+    assert.equal(span.getAttribute("data-ws-act"), trusted ? "document.focus" : null);
+    assert.equal(span.getAttribute("data-ws-act-params"), trusted ? '{"target":"chapter"}' : null);
+    assert.equal(span.classList.contains("wsact"), trusted);
+    assert.equal(span.classList.contains("wsact-forged"), false);
+    assert.equal(root.querySelectorAll("svg").length, trusted ? 1 : 0);
+    assert.deepEqual(root.querySelectorAll("[data-ws-act-trust]"), []);
+  }
+  const untrusted = f.mount("<ws:view>" + action("server-token") + "</ws:view>");
+  await untrusted.view.ready;
+  assert.deepEqual(untrusted.root.querySelectorAll("[data-ws-act]"), []);
+});
+
+test("state actions, explicit sync, ready, theme refresh and destroy preserve the lifecycle", async t => {
+  const f = fixture(t);
+  let relayouts = 0, renders = 0, hydrations = 0;
+  f.global.wbPanelDiff = { relayout() { relayouts++; } };
+  f.global.WsMath = { render() { hydrations++; } };
+  const mounted = f.mount('<ws:view state="open=false"><v:trigger ws-toggle="open=true">Toggle</v:trigger><v:when expr="open == true"><p>shown</p></v:when><v:drawer when="open == true"><p>drawer</p></v:drawer><v:term label="T">definition</v:term></ws:view>');
+  const { root, view } = mounted;
+  const when = requireNode(root, ".wsv-when"), drawer = requireNode(root, ".wsv-drawer");
+  assert.equal(when.hidden, true);
+  await view.ready;
+  assert.equal(hydrations, 1);
+  assert.ok(relayouts >= 2);
+  requireNode(root, ".wsv-trigger").emit("click");
+  assert.equal(view.state.open, "true");
+  assert.equal(when.hidden, false);
+  assert.equal(drawer.getAttribute("data-ws-open"), "true");
+  view.state.open = "";
+  view.sync();
+  assert.equal(when.hidden, true);
+  const controller: DiagramController = {
+    el: f.doc.createElement("div").dom, async render() { renders++; }, async focus() {}
+  };
+  view.diagrams.push(controller);
+  await view.rerenderMermaid();
+  await refreshTheme();
+  assert.equal(renders, 2);
+  root.emit("mouseover", { target: requireNode(root, ".wsv-term-chip") });
+  assert.equal(f.timers.size, 1);
+  assert.equal(f.doc.listeners.get("click")!.size, 2);
+  view.destroy();
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.doc.listeners.get("click")!.size, 0);
+  assert.equal(f.doc.listeners.get("keydown")!.size, 0);
+  await refreshTheme();
+  assert.equal(renders, 2, "destroy removes the view from theme refresh");
+});
+
+function focusFixture(t: TestContext) {
+  const f = fixture(t);
+  const { target, view, root } = f.mount('<ws:view state="selected=old"><v:when expr="selected == new"><p>selected</p></v:when></ws:view>');
+  const viewBefore = target.insertBefore(f.doc.createElement("i"), root);
+  const viewAfter = target.appendChild(f.doc.createElement("b"));
+  const shellParent = root.appendChild(f.doc.createElement("section"));
+  const before = shellParent.appendChild(f.doc.createTextNode("before"));
+  const shell = shellParent.appendChild(f.doc.createElement("div"));
+  shell.className = "wsv-canvas-shell";
+  const after = shellParent.appendChild(f.doc.createTextNode("after"));
+  return { ...f, target, view, root, shell, shellParent, shellOrder: [before, shell, after], viewOrder: [viewBefore, root, viewAfter] };
+}
+
+test("focus syncs restored state before controller focus and after completion", async t => {
+  const f = focusFixture(t);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let enter!: () => void;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const snapshot = { diagramIndex: 0, state: { selected: "new" } };
+  f.view.diagrams.push({
+    el: f.shell.dom, async render() {},
+    async focus(value) {
+      assert.equal(value, snapshot);
+      assert.equal(f.view.state.selected, "new");
+      assert.equal(requireNode(f.root, ".wsv-when").hidden, false);
+      enter();
+      await gate;
+      f.view.state.selected = "old";
+    }
+  });
+  const focused = focusDiagram(snapshot, f.doc.doc);
+  try {
+    await Promise.race([entered, focused.then(() => { throw new Error("focus completed before entering the controller"); })]);
+    assert.equal(f.shell.parentNode, f.root);
+    assert.equal(f.root.parentNode, f.doc.body);
+    assert.equal(f.doc.documentElement.classList.contains("wsv-focused"), true);
+    assert.equal(f.root.classList.contains("wsv-focus-root"), true);
+    assert.equal(f.shell.classList.contains("wsv-focused-diagram"), true);
+  } finally { release(); }
+  assert.equal(await focused, true);
+  assert.equal(requireNode(f.root, ".wsv-when").hidden, true, "post-focus sync observes controller changes");
+});
+
+for (const failure of ["synchronous focus", "asynchronous focus", "synchronous sync", "ready rejection"] as const) {
+  test("focus rollback restores shell and view sibling order after " + failure, async t => {
+    const f = focusFixture(t);
+    await f.view.ready;
+    const error = new Error(failure);
+    f.view.diagrams.push({
+      el: f.shell.dom, async render() {},
+      focus() { if (failure === "synchronous focus") throw error; return Promise.reject(error); }
+    });
+    if (failure === "synchronous sync") f.view.sync = () => { throw error; };
+    if (failure === "ready rejection") f.view.ready = Promise.reject(error);
+    assert.equal(await focusDiagram({ diagramIndex: 0, state: { selected: "new" } }, f.doc.doc), false);
+    assert.deepEqual(f.shellParent.childNodes, f.shellOrder);
+    assert.deepEqual(f.target.childNodes, f.viewOrder);
+    assert.equal(f.shell.parentNode, f.shellParent);
+    assert.equal(f.root.parentNode, f.target);
+    assert.equal(f.doc.documentElement.classList.contains("wsv-focused"), false);
+    assert.equal(f.root.classList.contains("wsv-focus-root"), false);
+    assert.equal(f.shell.classList.contains("wsv-focused-diagram"), false);
+  });
+}
+
+test("focus rejects invalid or unregistered diagrams without changing the tree", async t => {
+  const f = focusFixture(t);
+  const order = [...f.doc.body.childNodes];
+  for (const value of [null, { diagramIndex: -1 }, { diagramIndex: 0.5 }, { diagramIndex: 99 }, { diagramIndex: 0 }]) {
+    assert.equal(await focusDiagram(value, f.doc.doc), false);
+  }
+  assert.deepEqual(f.doc.body.childNodes, order);
+  assert.deepEqual(f.target.childNodes, f.viewOrder);
+});
+
+test("inline canvas preserves wheel and chip/link gestures while preventing native selection and dragging", t => {
+  const f = fixture(t);
+  const cleanups: Array<() => void> = [], controllers: DiagramController[] = [];
+  const shell = buildInteractiveCanvas({ attrs: {}, source: "flowchart LR\nA-->B", nodes: [], scenes: [], beats: [] }, {
+    doc: f.doc.doc, global: f.global, state: {}, cleanups, popovers: [], mermaidControllers: controllers,
+    termController: {
+      state: { anchorEl: null, pinned: false }, popoverEl: null,
+      attachTermInteractions() {}, clearTermTimers() {}, closeTermPopover() {}, openTermForChip() {},
+      positionTermPopover() {}, isTermNarrow() { return false; }
+    },
+    compileHtmlFragment() {}, hydrateViewMath() {}
+  }) as unknown as FixtureNode;
+  t.after(() => { for (const cleanup of cleanups) cleanup(); });
+  f.doc.body.appendChild(shell);
+  assert.equal(controllers.length, 1, "construction collects a controller without rendering");
+  const viewport = requireNode(shell, ".wsv-cam-viewport");
+  assert.equal(viewport.emit("wheel").defaultPrevented, false);
+  assert.equal(viewport.emit("selectstart").defaultPrevented, true);
+  assert.equal(viewport.emit("dragstart").defaultPrevented, true);
+  for (const [tag, attr, value] of [["span", "class", "wbref"], ["span", "class", "wsact"], ["a", "href", "/link"]] as const) {
+    const link = viewport.appendChild(f.doc.createElement(tag));
+    link.setAttribute(attr, value);
+    assert.equal(viewport.emit("mousedown", { target: link }).defaultPrevented, false);
+    viewport.emit("pointerdown", { target: link });
+    assert.equal(shell.focusCount, 0);
+  }
+  assert.equal(viewport.emit("mousedown").defaultPrevented, true);
+  assert.equal(shell.focusCount, 1);
+});
+
+test("classic bootstrap exposes exactly four keys, shares Mermaid queue and consumes only script diff before rebind", async t => {
+  const f = fixture(t);
+  let initializes = 0;
+  f.global.mermaid = { startOnLoad: true, initialize() { initializes++; }, async render() { throw new Error("no diagrams expected"); } };
+  const shared = { lock: Promise.resolve(), enqueue: async <T>(fn: () => T | Promise<T>) => fn() };
+  f.global.__wbMermaid = shared;
+  const calls: Array<{ source: Element; target: Element; kind: string }> = [];
+  f.global.wbPanelDiff = {
+    registerView(source, target, items) {
+      assert.ok(source);
+      assert.equal(items.length, 1);
+      assert.equal(items[0]!.change.k, "mod");
+      calls.push({ source, target, kind: "register" });
+    },
+    rebind(source, target) { calls.push({ source, target, kind: "rebind" }); }
+  };
+  const raw = '<ws:view data-wsv-diff=\'{"items":[{"k":"new","loc":""}]}\'><p data-wsv-diff="spoof">text</p></ws:view>';
+  const scripts = ["server", "spoof", "malformed"].map(kind => {
+    const source = f.doc.body.appendChild(f.doc.createElement("script"));
+    source.setAttribute("type", "text/ws-view");
+    source.setAttribute("data-wsv-escape", "WSVEND");
+    if (kind === "server") source.setAttribute("data-wsv-diff", '{"items":[{"k":"mod","loc":"p[0]"}]}');
+    if (kind === "malformed") source.setAttribute("data-wsv-diff", "{bad");
+    source.textContent = raw.replace(/</g, "WSVEND");
+    return source;
+  });
+  const ignored = f.doc.body.appendChild(f.doc.createElement("script"));
+  ignored.setAttribute("type", "text/ws-view");
+  ignored.textContent = raw;
+  bootstrapClassicViews(f.global, f.doc.doc);
+  assert.deepEqual(Object.keys(f.global.WsView!).sort(), ["evalExpr", "focusDiagram", "mount", "refreshTheme"]);
+  assert.equal(f.global.WsView!.mount, createView);
+  assert.equal(f.global.WsView!.focusDiagram, focusDiagram);
+  assert.equal(f.global.WsView!.refreshTheme, refreshTheme);
+  assert.equal(f.global.WsView!.evalExpr("a == b", { a: "b" }), true);
+  assert.equal(f.global.mermaid.startOnLoad, false);
+  assert.equal(f.global.__wbMermaid, shared);
+  assert.equal(initializes, 0);
+  assert.deepEqual(calls.map(c => c.kind), ["register", "rebind", "rebind", "rebind"]);
+  assert.equal(calls[0]!.source, scripts[0]!.dom);
+  assert.equal(calls[0]!.target, scripts[0]!.nextSibling!.dom);
+  for (const source of scripts) {
+    const target = source.nextSibling!;
+    assert.equal(target.className, "wsv-mount");
+    assert.equal(requireNode(target, "p").textContent, "text");
+    assert.equal((target.dom as MountTargetWithDiff).__wsvPanelDiff, undefined);
+    assert.deepEqual(target.querySelectorAll("[data-wsv-diff]"), []);
+    assert.ok(calls.some(c => c.kind === "rebind" && c.source === source.dom && c.target === target.dom));
+  }
+  assert.equal(ignored.nextSibling, null);
+  assert.equal(f.observations.length, 1);
+  assert.equal(f.observations[0]!.target, f.doc.documentElement.dom);
+  assert.deepEqual(f.observations[0]!.options, { attributes: true, attributeFilter: ["data-theme"] });
+  await shared.lock;
+});
