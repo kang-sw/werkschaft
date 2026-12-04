@@ -698,7 +698,7 @@
   transition: transform .12s ease, box-shadow .12s ease, background-color .12s ease;
 }
 
-.appearance-view .preset-card:hover:not(:disabled) {
+.appearance-view .preset-card:hover:not(:disabled):not([aria-checked="true"]) {
   background: color-mix(in srgb, var(--wb-fg) 3%, var(--wb-card));
   box-shadow: var(--wb-shadow-hi);
   transform: translateY(-1px);
@@ -1094,12 +1094,14 @@
 }
 
 .ws-cm-popup.ws-cm-popup--thumb .ws-cm-msg.ai .ws-cm-bubble-box {
+  display: flex;
   flex: 0 0 64%;
   width: 64%;
   max-width: 64%;
 }
 
 .ws-cm-popup.ws-cm-popup--thumb .ws-cm-msg.user .ws-cm-bubble-box {
+  display: flex;
   flex: 0 0 54%;
   width: 54%;
   max-width: 54%;
