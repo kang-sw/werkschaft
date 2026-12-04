@@ -317,10 +317,30 @@ async function assertStickyPanel(page, label) {
   await page.locator('#p1 > summary .pflink').click();
   const menu = await page.locator('.pfmenu').boundingBox();
   assert(menu && menu.y >= 0 && menu.y + menu.height <= page.viewportSize().height, `${label}: stuck link menu remains in view`);
+  const heading = await page.locator('.pfmenu .pfmh').boundingBox();
+  await page.mouse.click(heading.x + heading.width / 2, heading.y + heading.height / 2);
+  await page.mouse.click(menu.x + 2, menu.y + 2);
+  assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: menu header and padding preserve panel`);
   await page.keyboard.press('Escape');
+  const stickyTitle = await page.locator('#p1 > summary .entry-recap').innerHTML();
+  await page.locator('#p1 > summary .entry-recap').evaluate(n => { n.textContent = 'Title'; });
+  const guard = await page.locator('#p1 > summary .pflink').boundingBox();
+  await page.mouse.click(guard.x - 4, guard.y + guard.height / 2);
+  assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: sticky action buffer preserves panel`);
+  await page.locator('#p1 > summary .entry-recap').evaluate((n, html) => { n.innerHTML = html; }, stickyTitle);
   for (const target of ['.entry-recap', '.ptime', ':scope']) {
     const sum = page.locator('#p1 > summary');
-    await sum.evaluate((sum, target) => (target === ':scope' ? sum : sum.querySelector(target)).click(), target);
+    const point = await sum.evaluate((sum, target) => {
+      const node = target === ':scope' ? sum : sum.querySelector(target);
+      const r = node.getBoundingClientRect();
+      if (target === '.entry-recap') {
+        const range = document.createRange(); range.selectNodeContents(node);
+        const text = range.getClientRects()[0];
+        return { x: text.left + 2, y: text.top + text.height / 2 };
+      }
+      return { x: r.left + r.width / 2, y: target === ':scope' ? r.bottom - 2 : r.top + r.height / 2 };
+    }, target);
+    await page.mouse.click(point.x, point.y);
     assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: sticky ${target} folds`);
     await sum.locator('.pchev').click();
     assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: chevron reopens`);
@@ -334,6 +354,60 @@ async function assertStickyPanel(page, label) {
   assert.equal(bodyClick.open, true, `${label}: body click leaves panel open`);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.waitForFunction(() => !document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+}
+
+// Controlled geometry exercises the production capture handler with real pointer events.
+async function assertPointerGeometry(page) {
+  for (const rtl of [false, true]) {
+    await page.evaluate(rtl => {
+      const p = document.createElement('details'); p.id = 'pointer-probe'; p.className = 'entry-panel'; p.open = true;
+      p.style.cssText = 'position:fixed;top:100px;left:0;width:300px;z-index:9999;background:var(--wb-card)';
+      p.innerHTML = `<summary dir="${rtl ? 'rtl' : 'ltr'}" style="display:block;position:relative;height:150px;padding:0">
+        <span class="entry-recap" style="position:absolute;top:4px;${rtl ? 'right' : 'left'}:8px;width:110px;white-space:normal">Short</span>
+        <span class="pmeta-info" style="position:absolute;top:110px;${rtl ? 'right' : 'left'}:8px"><a class="mref" href="#probe">ref</a><button class="pdg-chip">chip</button></span>
+        <span class="d-zoom-grp" style="position:absolute;top:45px;${rtl ? 'left' : 'right'}:24px;width:40px;height:24px"><button class="d-min">−</button></span>
+        <button class="d-max" style="display:none">hidden</button>
+      </summary>`;
+      document.body.append(p);
+      p.querySelector('summary').addEventListener('click', e => {
+        window.probePrevented = e.defaultPrevented;
+        if (e.target.closest('a')) e.preventDefault();
+      });
+    }, rtl);
+    const flipX = x => rtl ? 300 - x : x;
+    for (const x of [220, 282, 270]) {
+      await page.mouse.click(flipX(x), 158);
+      assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), true, 'action buffers and wrapper preserve panel');
+    }
+    await page.mouse.click(150, 220);
+    assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), false, 'middle space with left controls folds');
+    await page.locator('#pointer-probe').evaluate(p => { p.open = true; });
+    for (const selector of ['.mref', '.pdg-chip', '.d-min']) {
+      const r = await page.locator('#pointer-probe ' + selector).boundingBox();
+      await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+      assert.equal(await page.evaluate(() => window.probePrevented), false, 'native control arrives uncancelled');
+      assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), true);
+    }
+    await page.locator('#pointer-probe .entry-recap').evaluate(n => { n.innerHTML = '<a class="pfexact" href="#probe">exact</a> <a class="inline-recap" href="#probe">inline</a>'; });
+    for (const selector of ['.pfexact', '.inline-recap']) {
+      const r = await page.locator('#pointer-probe ' + selector).boundingBox();
+      await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+      assert.equal(await page.evaluate(() => window.probePrevented), false, 'recap link arrives uncancelled');
+      assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), true);
+    }
+    await page.locator('#pointer-probe .entry-recap').evaluate(n => { n.textContent = 'Wrapped title words on several lines'; });
+    const lines = await page.locator('#pointer-probe .entry-recap').evaluate(n => {
+      const range = document.createRange(); range.selectNodeContents(n);
+      return [...range.getClientRects()].map(r => ({ x: r.left + 2, y: r.top + r.height / 2 }));
+    });
+    assert(lines.length > 1, 'title wraps');
+    for (const point of lines) {
+      await page.mouse.click(point.x, point.y);
+      assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), false, 'each title line folds');
+      await page.locator('#pointer-probe').evaluate(p => { p.open = true; });
+    }
+    await page.locator('#pointer-probe').evaluate(p => p.remove());
+  }
 }
 
 (async () => {
@@ -355,6 +429,7 @@ async function assertStickyPanel(page, label) {
       page.on('pageerror', e => errors.push(`${sc.name}: ${e.message}`));
       await page.goto(baseURL + sc.route);
       await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), sc.theme);
+      await assertPointerGeometry(page);
       await mountFramesAndFoldSecondPanel(page);
       await assertTwoRowPanels(page, sc.name, sc.dash);
       if (sc.dash) {
