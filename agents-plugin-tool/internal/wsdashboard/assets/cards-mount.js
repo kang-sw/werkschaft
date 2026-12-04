@@ -185,7 +185,7 @@
     opt = null;
     if (dg) { clearTimeout(dg.timer); dg.el.classList.remove("bdrag"); }
     dg = rg = null; dragged = railMoved = false; titlePress = null;
-    convoFreeze = 0; edgeDragging = false;
+    convoFreeze = 0; edgeDragging = false; pendingSyncPrefs = false;
     [raf, bgalRaf].forEach(function (id) { if (id) cancelAnimationFrame(id); });
     raf = bgalRaf = 0;
     resizeResets.forEach(function (reset) { reset(); });

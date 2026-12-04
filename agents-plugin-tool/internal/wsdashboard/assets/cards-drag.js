@@ -346,11 +346,23 @@
   }
   // colShown tells whether the wide view shows the gallery as a column.
   function colShown() { return !!(lay && lay.column); }
+  function readBgalPrefRaw() {
+    try { return opt && opt.load ? opt.load(BGAL_W_KEY) : null; } catch (e) { return null; }
+  }
+  function readConvoPrefRaw() {
+    try { return opt && opt.load ? opt.load(CONVO_W_KEY) : null; } catch (e) { return null; }
+  }
   // syncWidthPrefs reloads the global gallery and conversation width preferences
   // (ws.dashboard.bgal.w and ws.dashboard.convow), migrating a legacy session cw
-  // once when ws.dashboard.convow is absent, without overriding an active drag.
+  // once when ws.dashboard.convow is absent; if an edge drag is active, defers sync
+  // until drag completion or cancellation.
   function syncWidthPrefs(legacy) {
-    if (!opt || edgeDragging) return;
+    if (!opt) return;
+    if (edgeDragging) {
+      pendingSyncPrefs = true;
+      return;
+    }
+    pendingSyncPrefs = false;
     bgalW = loadBgalWidth();
     convoWanted = loadConvoWidth(legacy);
     convoFreeze = 0;
@@ -369,6 +381,9 @@
   function edgeHandle() {
     grab("bp-edge", galEl, function () {
       var origBgalW = bgalW;
+      var origConvoWanted = convoWanted;
+      var origRawBgal = readBgalPrefRaw();
+      var origRawConvo = readConvoPrefRaw();
       var froze = freezeConvo();
       var w = galEl.getBoundingClientRect().width || bgalW;
       var avail = availBgalWidth();
@@ -376,7 +391,7 @@
         if (froze) { convoFreeze = 0; applyConvo(); }
         return null;
       }
-      return { w: w, max: isFinite(avail) ? Math.max(BGAL_W_MIN, avail) : Infinity, origBgalW: origBgalW, froze: froze, moved: false };
+      return { w: w, max: isFinite(avail) ? Math.max(BGAL_W_MIN, avail) : Infinity, origBgalW: origBgalW, origConvoWanted: origConvoWanted, origRawBgal: origRawBgal, origRawConvo: origRawConvo, froze: froze, moved: false };
     }, function (from, dx) {
       if (!dx && !from.moved) return;
       from.moved = true;
@@ -386,8 +401,13 @@
       setBgalWidth(BGAL_W_DEF, true);
     }, function (from, cancelled) {
       if (bgalRaf && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(bgalRaf); bgalRaf = 0; }
+      var syncAfter = pendingSyncPrefs;
+      pendingSyncPrefs = false;
+      var bgalChanged = readBgalPrefRaw() !== from.origRawBgal;
+      var convoChanged = readConvoPrefRaw() !== from.origRawConvo;
       if (cancelled || !from.moved) {
-        bgalW = from.origBgalW;
+        bgalW = (bgalChanged || syncAfter) ? loadBgalWidth() : from.origBgalW;
+        convoWanted = (convoChanged || syncAfter) ? loadConvoWidth(0) : from.origConvoWanted;
         convoFreeze = 0;
         applyBgalWidth();
         applyConvo();
@@ -395,13 +415,18 @@
       }
       applyBgalWidth();
       saveBgalWidth();
-      if (from.froze && !convoWanted) {
+      if (convoChanged) {
+        convoWanted = loadConvoWidth(0);
+        convoFreeze = 0;
+        applyConvo();
+      } else if (from.froze && !convoWanted) {
         convoWanted = from.froze;
         convoFreeze = 0;
         saveConvoWidth();
         applyConvo();
-      } else if (convoFreeze) {
-        convoFreeze = 0;
+      } else {
+        if (syncAfter) convoWanted = loadConvoWidth(0);
+        if (convoFreeze) convoFreeze = 0;
         applyConvo();
       }
       notifyGalChange("resize");
@@ -459,18 +484,29 @@
   function splitHandle(grid) {
     grab("dcv-edge", grid, function () {
       var t = tracks();
-      return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN, origConvo: convoWanted, moved: false } : null;
+      return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN, origConvo: convoWanted, origRawConvo: readConvoPrefRaw(), origRawBgal: readBgalPrefRaw(), moved: false } : null;
     }, function (from, dx) {
       if (!dx && !from.moved) return;
       from.moved = true;
       setConvo(Math.min(from.w + dx, Math.max(from.max, CONVW_MIN)));
     }, function () { setConvo(0); saveConvoWidth(); }, function (from, cancelled) {
-      if (cancelled) {
-        convoWanted = from.origConvo;
+      var syncAfter = pendingSyncPrefs;
+      pendingSyncPrefs = false;
+      var convoChanged = readConvoPrefRaw() !== from.origRawConvo;
+      var bgalChanged = readBgalPrefRaw() !== from.origRawBgal;
+      if (cancelled || !from.moved) {
+        convoWanted = (convoChanged || syncAfter) ? loadConvoWidth(0) : from.origConvo;
+        if (bgalChanged || syncAfter) bgalW = loadBgalWidth();
+        applyBgalWidth();
         applyConvo();
         return;
       }
-      if (from.moved) saveConvoWidth();
+      if (bgalChanged || syncAfter) {
+        bgalW = loadBgalWidth();
+        applyBgalWidth();
+      }
+      saveConvoWidth();
+      applyConvo();
     });
   }
   // grab makes a width handle (class cls) in host: a press of the main
@@ -484,6 +520,7 @@
       from = null;
       convoFreeze = 0;
       edgeDragging = false;
+      pendingSyncPrefs = false;
       edge.classList.remove("drag");
       if (pointer !== null && edge.releasePointerCapture) {
         try { edge.releasePointerCapture(pointer); } catch (e) { /* already released */ }

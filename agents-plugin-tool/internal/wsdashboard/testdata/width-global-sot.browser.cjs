@@ -250,10 +250,38 @@ function assertClose(a, b, msg, tol = 1.5) {
 
       await p1.goto(`${base}/s/${SESS_1}`);
       let f1 = await waitForRid(p1, SESS_1);
-      // Simulate shell caching p1's frame while hidden
-      await f1.evaluate(() => {
-        window.postMessage({ wsShell: 'shown', shown: false }, location.origin);
+      await p1.evaluate(() => localStorage.clear());
+      await p1.goto(`${base}/s/${SESS_1}`);
+      f1 = await waitForRid(p1, SESS_1);
+
+      // Hide p1's frame from the shell parent (real event.source === window.parent).
+      await p1.evaluate(() => {
+        const f = document.querySelector('iframe.sframe.on');
+        f.contentWindow.postMessage({ wsShell: 'shown', shown: false }, location.origin);
       });
+      await settleFrames(f1);
+
+      // Mutate localStorage from inside f1 so no cross-tab storage event fires on f1 itself,
+      // leaving f1 with genuinely stale width custom properties until `shown: true`.
+      await f1.evaluate(() => {
+        localStorage.setItem('ws.dashboard.bgal.w', '660');
+        localStorage.setItem('ws.dashboard.convow', '600');
+      });
+      await settleFrames(f1);
+      const stale = await measure(f1, SESS_1);
+      assert.equal(stale.bgalWProp, '540px', 'Scenario 3 pre-shown bgal stays stale without storage event');
+      assert.equal(stale.convowProp, null, 'Scenario 3 pre-shown convo stays stale without storage event');
+
+      // Re-activate p1 via shell parent postMessage({ wsShell: 'shown', shown: true })
+      await p1.evaluate(() => {
+        const f = document.querySelector('iframe.sframe.on');
+        f.contentWindow.postMessage({ wsShell: 'shown', shown: true }, location.origin);
+      });
+      const shownSynced = await measure(f1, SESS_1);
+      assert.equal(shownSynced.bgalWProp, '660px', 'Scenario 3 shown handler refreshes --bgal-w');
+      assert.equal(shownSynced.convowProp, '600px', 'Scenario 3 shown handler refreshes --convow');
+      assertClose(shownSynced.bgalRect.width, 660, 'Scenario 3 shown handler updates bgal DOM width');
+      assertClose(shownSynced.convoRect.width, 600, 'Scenario 3 shown handler updates convo DOM width');
 
       // Open session 2 in another tab and drag BOTH .dcv-edge and .bp-edge
       await p2.goto(`${base}/s/${SESS_2}`);
@@ -262,17 +290,14 @@ function assertClose(a, b, msg, tol = 1.5) {
       await dragEdge(p2, f2, '.bp-edge', -60);
       const m2 = await measure(f2, SESS_2);
 
-      // Re-activate p1 via shell "shown: true" message (cached frame reactivation)
-      await f1.evaluate(() => {
-        window.postMessage({ wsShell: 'shown', shown: true }, location.origin);
-      });
+      // Verify p1 synced via cross-tab storage AND keeps widths across warm swaps
       const m1Synced = await measure(f1, SESS_1);
       assert.equal(m1Synced.storedBgalW, m2.storedBgalW);
       assert.equal(m1Synced.storedConvow, m2.storedConvow);
       assert.equal(m1Synced.bgalWProp, m2.bgalWProp);
       assert.equal(m1Synced.convowProp, m2.convowProp);
-      assertClose(m1Synced.bgalRect.width, m2.bgalRect.width, 'Scenario 3 cached frame bgal DOM matches');
-      assertClose(m1Synced.convoRect.width, m2.convoRect.width, 'Scenario 3 cached frame convo DOM matches');
+      assertClose(m1Synced.bgalRect.width, m2.bgalRect.width, 'Scenario 3 storage sync bgal DOM matches');
+      assertClose(m1Synced.convoRect.width, m2.convoRect.width, 'Scenario 3 storage sync convo DOM matches');
 
       // Also warm-swap p1 -> SESS_3 -> SESS_1 after drags in p2
       f1 = await switchViaRail(p1, SESS_3);
@@ -282,7 +307,132 @@ function assertClose(a, b, msg, tol = 1.5) {
 
       await p1.close();
       await p2.close();
-      console.log('PASS Scenario 3: cached frame reactivation, storage events, and warm swap sync global widths');
+      console.log('PASS Scenario 3: cached frame parent shown message, storage events, and warm swap sync global widths');
+    }
+
+    // =========================================================================
+    // Scenario 3b: Concurrent two-tab drag + deferred sync + cancel isolation
+    // =========================================================================
+    {
+      const p1 = await context.newPage();
+      const p2 = await context.newPage();
+      p1.on('pageerror', e => pageErrors.push(String(e)));
+      p2.on('pageerror', e => pageErrors.push(String(e)));
+
+      // Part A: Tab A holds .dcv-edge drag while Tab B drags .bp-edge and releases ->
+      // Tab A defers sync during drag, then adopts Tab B's new bgal.w on release.
+      await p1.goto(`${base}/s/${SESS_1}`);
+      await waitForRid(p1, SESS_1);
+      await p1.evaluate(() => localStorage.clear());
+      await p1.goto(`${base}/s/${SESS_1}`);
+      const f1 = await waitForRid(p1, SESS_1);
+      await p2.goto(`${base}/s/${SESS_2}`);
+      const f2 = await waitForRid(p2, SESS_2);
+
+      await waitForSelectorVisible(f1, '.dcv-edge');
+      const dcvBox1 = await f1.locator('.dcv-edge').boundingBox();
+      const dcvX = dcvBox1.x + dcvBox1.width / 2, dcvY = dcvBox1.y + dcvBox1.height / 2;
+      await p1.mouse.move(dcvX, dcvY);
+      await p1.mouse.down();
+      await p1.mouse.move(dcvX + 70, dcvY, { steps: 4 });
+      await settleFrames(f1);
+
+      // While Tab A holds .dcv-edge, Tab B widens .bp-edge by 100px (540 -> 640)
+      await dragEdge(p2, f2, '.bp-edge', -100);
+      const midA = await measure(f1, SESS_1);
+      assert.equal(midA.bgalWProp, '540px', 'Scenario 3b Part A active drag defers bgal sync until release');
+
+      await p1.mouse.up();
+      await settleFrames(f1);
+      await settleFrames(p1);
+      const endA = await measure(f1, SESS_1);
+      assert.equal(endA.storedBgalW, '640', 'Scenario 3b Part A keeps Tab B bgal.w');
+      assert.equal(endA.bgalWProp, '640px', 'Scenario 3b Part A adopts deferred bgal.w on release');
+      assertClose(endA.bgalRect.width, 640, 'Scenario 3b Part A adopts deferred bgal DOM width on release');
+
+      // Part B: Auto convoWanted (0) + Tab A starts .bp-edge (freezing convo);
+      // Tab B updates ws.dashboard.convow concurrently; Tab A releases .bp-edge ->
+      // Tab A must NOT overwrite Tab B's convow with frozen track, and adopts it cleanly.
+      await p1.evaluate(() => localStorage.clear());
+      await p1.goto(`${base}/s/${SESS_1}`);
+      const f1b = await waitForRid(p1, SESS_1);
+      await p2.goto(`${base}/s/${SESS_2}`);
+      const f2b = await waitForRid(p2, SESS_2);
+
+      await waitForSelectorVisible(f1b, '.bp-edge');
+      const bpBox = await f1b.locator('.bp-edge').boundingBox();
+      const bpX = bpBox.x + bpBox.width / 2, bpY = bpBox.y + bpBox.height / 2;
+      await p1.mouse.move(bpX, bpY);
+      await p1.mouse.down();
+      await p1.mouse.move(bpX - 90, bpY, { steps: 4 });
+      await settleFrames(f1b);
+
+      await dragEdge(p2, f2b, '.dcv-edge', 95);
+      const m2b = await measure(f2b, SESS_2);
+
+      await p1.mouse.up();
+      await settleFrames(f1b);
+      await settleFrames(p1);
+      const endB = await measure(f1b, SESS_1);
+      assert.equal(endB.storedBgalW, '630', 'Scenario 3b Part B keeps Tab A dragged bgal.w');
+      assert.equal(endB.storedConvow, m2b.storedConvow, 'Scenario 3b Part B does not clobber concurrent convow');
+      assert.equal(endB.convowProp, m2b.convowProp, 'Scenario 3b Part B adopts concurrent convow on release');
+      assertClose(endB.convoRect.width, m2b.convoRect.width, 'Scenario 3b Part B convo DOM matches Tab B');
+
+      // Part C: Tab A drags .bp-edge (-70px), Tab B concurrently drags .dcv-edge (-60px),
+      // then Tab A receives pointercancel -> reverts bgal to 630 AND adopts Tab B's new convow.
+      const bpBoxC = await f1b.locator('.bp-edge').boundingBox();
+      const bpXC = bpBoxC.x + bpBoxC.width / 2, bpYC = bpBoxC.y + bpBoxC.height / 2;
+      await p1.mouse.move(bpXC, bpYC);
+      await p1.mouse.down();
+      await p1.mouse.move(bpXC - 70, bpYC, { steps: 4 });
+      await settleFrames(f1b);
+
+      await dragEdge(p2, f2b, '.dcv-edge', -60);
+      const m2c = await measure(f2b, SESS_2);
+
+      await f1b.evaluate(() => {
+        const edge = document.querySelector('.bp-edge');
+        edge.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 1 }));
+      });
+      await p1.mouse.up().catch(() => {});
+      await settleFrames(f1b);
+      await settleFrames(p1);
+      const endC = await measure(f1b, SESS_1);
+      assert.equal(endC.bgalWProp, '630px', 'Scenario 3b Part C cancel reverts bgalW cleanly');
+      assert.equal(endC.storedConvow, m2c.storedConvow, 'Scenario 3b Part C cancel keeps concurrent convow');
+      assert.equal(endC.convowProp, m2c.convowProp, 'Scenario 3b Part C cancel adopts concurrent convow');
+      assertClose(endC.convoRect.width, m2c.convoRect.width, 'Scenario 3b Part C cancel convo DOM matches Tab B');
+
+      // Part D: Tab A drags .dcv-edge (+70px), Tab B concurrently drags .bp-edge (-50px),
+      // then Tab A receives pointercancel -> reverts convow AND adopts Tab B's new bgal.w.
+      const dcvBoxD = await f1b.locator('.dcv-edge').boundingBox();
+      const dcvXD = dcvBoxD.x + dcvBoxD.width / 2, dcvYD = dcvBoxD.y + dcvBoxD.height / 2;
+      await p1.mouse.move(dcvXD, dcvYD);
+      await p1.mouse.down();
+      await p1.mouse.move(dcvXD + 70, dcvYD, { steps: 4 });
+      await settleFrames(f1b);
+
+      await dragEdge(p2, f2b, '.bp-edge', -50);
+      const m2d = await measure(f2b, SESS_2);
+
+      await f1b.evaluate(() => {
+        const edge = document.querySelector('.dcv-edge');
+        edge.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 1 }));
+      });
+      await p1.mouse.up().catch(() => {});
+      await settleFrames(f1b);
+      await settleFrames(p1);
+      const endD = await measure(f1b, SESS_1);
+      assert.equal(endD.storedConvow, m2c.storedConvow, 'Scenario 3b Part D cancel keeps convow untouched');
+      assert.equal(endD.convowProp, m2c.convowProp, 'Scenario 3b Part D cancel reverts convow cleanly');
+      assert.equal(endD.storedBgalW, m2d.storedBgalW, 'Scenario 3b Part D cancel keeps concurrent bgal.w');
+      assert.equal(endD.bgalWProp, m2d.bgalWProp, 'Scenario 3b Part D cancel adopts concurrent bgal.w');
+      assertClose(endD.bgalRect.width, m2d.bgalRect.width, 'Scenario 3b Part D cancel bgal DOM matches Tab B');
+
+      await p1.close();
+      await p2.close();
+      console.log('PASS Scenario 3b: deferred sync & concurrent pref clobber protection across release and cancel');
     }
 
     // =========================================================================
