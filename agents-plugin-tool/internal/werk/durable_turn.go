@@ -100,6 +100,7 @@ func (a *Agent) runDurableTurn(ctx, host context.Context, cmd Command) (err erro
 		return err
 	}
 	journal := &a.journal
+	alreadySettled := journal.end != nil
 	turn := journal.number
 	a.mu.Lock()
 	a.turn = turn
@@ -136,6 +137,9 @@ func (a *Agent) runDurableTurn(ctx, host context.Context, cmd Command) (err erro
 			UsageLimit: result.UsageLimit,
 			PlanPaused: result.PlanPaused,
 		})
+		if !alreadySettled {
+			a.afterTurn(host, turn, cmd.TurnID, result)
+		}
 	}()
 
 	a.out.line(Line{T: LineTurnStart, Turn: turn, TurnID: cmd.TurnID})

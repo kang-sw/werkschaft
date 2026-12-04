@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e69aa8fe12c79634
 sage-review-completeness-reviewed: e69aa8fe12c79634
+completed: 2026-12-04
 ---
 
 # Werk compactor EphemeralPool offloading and non-destructive memory extension hooks
@@ -212,3 +213,48 @@ sage-review-completeness-reviewed: e69aa8fe12c79634
    - `go test -race -count=1 ./internal/werk ./internal/wsagent`
    - `go test -count=1 -short ./internal/wstestutil` (AST `TestTestwaitRatchet`)
    - `GOOS=windows go vet ./internal/werk ./internal/wsagent`
+
+
+### Result (991a2dde0) - 2026-12-04
+
+Implemented Phase 1 in 991a2dde0828b45c456ff323a8658192c6628112.
+
+- Added optional SummarizeCompaction, TransformInput, and AfterTurn contracts. Pooled summaries are validated, scrubbed and bounded; invalid or unavailable results fall back to primary-model prose, while cancellation preserves the transcript and recovery log.
+- Request projection runs outside the mutex once per attempt before search reservation and affects only outgoing requests. Turn observation runs after successful flush/commit and turn-end delivery with host context; duplicate durable replay and failed flushes skip it, and hook panics cannot stop queued turns.
+- Durable werk launches inject the pooled adapter; ephemeral launches exclude it. The adapter reads independent immutable atomic cache snapshots, locked records and thread-safe slot state, using the existing capped summary route, loaded state, mail projection, schema, attribution and outcome classification.
+- Added focused tests covering callback success/fallback/cancellation, secret bounds, explicit summaries, non-destructive replay and pending/durable tool recovery, flush ordering, abort/shutdown, replay/panic behavior, real Runner-to-werk wiring, ceiling enforcement, ephemeral exclusion, pool failures/timeouts, concurrent cache refresh and zero counted callback file operations.
+
+Decisions:
+
+- Bound the entire pooled attempt to 30s + 3m in addition to its per-phase budgets: pool startup/queueing has a separate budget, so the aggregate deadline preserves the ticket's fallback headroom inside the 10-minute command watchdog.
+- Clone cache maps when publishing the atomic snapshot, keeping later actor-owned mutations independent.
+- Keep callback I/O measurement on an unstarted runner. A live runner can still write reports and scan inboxes after its turn settles; concurrent refresh coverage remains on the real runner.
+- T0 remains unchanged: all additions are in-process Go contracts; storeVersion, JSONL, MCP, manifests and shared-store formats are unchanged. External harness behavior is preserved.
+
+Verification (all Go execution on w5090):
+
+- Final command:
+  `go test -race -count=1 -run "Test(SummarizeCompaction|TransformInput|AfterTurn|Werk|PooledSummary|Checkpoint|DurableTurn|Loop)" ./internal/werk ./internal/wsagent`
+  Exact output:
+  ```text
+  ok  	github.com/kang-sw/devenv/internal/werk	2.441s
+  ok  	github.com/kang-sw/devenv/internal/wsagent	21.445s
+  ```
+- `go test -count=1 -short ./internal/wstestutil` (includes TestTestwaitRatchet):
+  ```text
+  ok  	github.com/kang-sw/devenv/internal/wstestutil	4.277s
+  ```
+- `GOOS=windows go vet ./internal/werk ./internal/wsagent`: no diagnostics; chained remote command exited 0.
+- Broader race run once:
+  `go test -race -count=1 -skip "^TestCommonCodeHasNoHarnessNameBranch$" ./internal/werk ./internal/wsagent`.
+  Werk passed in 8.848s. Wsagent failed in 405.347s solely on the new process-global I/O assertion observing eight background-runner operations; no data-race reports or other failures appeared in the full 131728-byte output. The fixture was isolated and affected final race checks above passed. The named known develop baseline test was excluded as instructed; the broad suite was not rerun after the test-only isolation fix.
+- Earlier focused iterations corrected missing fixture authority and an ephemeral-store expectation: ephemeral stores already refuse compaction before any model call. Production validation and recovery guards were preserved.
+- Initial remote launch stopped before Go execution on a transient sys_lock Windows state-file rename access denial; retry reached Go.
+- `git diff --check`: exit 0. LF audit: 13 implementation files, zero CRLF violations.
+- Independent code-review-lite, fresh reviewer id:frustrateclappergnatpunk: clean, no actionable findings. Artifact:
+  `C:\Users\user\.cache\ws@kang-sw-devenv\proj\de04b4ac@c5626956\review-paths\36014057-01-findings.md`.
+  Full artifact read; review covered all 13 changed files and surrounding contracts. Static review did not rerun Go commands.
+
+Unresolved: none.
+
+Omitted: no linked visual reference exists; no live-provider/account-slot credential exercise; no final broad-suite rerun after the fixture-only repair. L0/L1/L2 memory policy, LTM persistence and JSONL indexing remain deferred to the related research ticket. No local Go tests, merge, push or release.
