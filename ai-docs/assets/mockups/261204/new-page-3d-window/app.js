@@ -1,17 +1,20 @@
-// UI wiring for Werkschaft Pinned Gallery 3D Window mockup.
+// UI wiring for Werkschaft Pinned Gallery 3D Terrace Window mockup.
 // Connects rail page switching (with 0 FPS sleep on inactive pages),
-// quick-launch card interactions, cost/quality controls, and live telemetry HUD.
+// quick-launch card interactions, floating cost/quality controls,
+// foreground terrace parallax, and live telemetry HUD.
 
 (function () {
   "use strict";
 
   var doc = document;
-  var bgal = doc.getElementById("bgal");
   var plusPage = doc.getElementById("page-plus");
   var canvas = doc.getElementById("win-canvas");
   var fallbackEl = doc.getElementById("win-fallback");
   var ctrlBar = doc.getElementById("ctrl-bar");
-  var ctrlCollapseBtn = doc.getElementById("ctrl-collapse");
+  var ctrlGearBtn = doc.getElementById("ctrl-gear-btn");
+  var ctrlPopover = doc.getElementById("ctrl-popover");
+  var ctrlHideBtn = doc.getElementById("ctrl-hide-btn");
+  var ctrlReopenBtn = doc.getElementById("ctrl-reopen");
   var moodSlider = doc.getElementById("mood-slider");
   var moodTag = doc.getElementById("mood-tag");
   var toastEl = doc.getElementById("demo-toast");
@@ -29,14 +32,13 @@
   var motionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
   var state = {
-    activePage: 2, // 0: terminal, 1: files, 2: + (3D window)
+    activePage: 2, // 0: terminal, 1: files, 2: + (3D terrace window)
     scene: "rainy-night",
     tier: "balanced",
     idleThrottle: true,
     cardStyle: "tint",
     frame: true,
-    widthMode: "wide",
-    mood: 0.82,
+    mood: 0.76,
     reducedMotion: !!(motionQuery && motionQuery.matches)
   };
 
@@ -49,7 +51,6 @@
     reducedMotion: state.reducedMotion
   });
 
-  // Check immediate fallback state
   var initTel = renderer.getTelemetry();
   if (initTel.state === "fallback") {
     canvas.hidden = true;
@@ -75,6 +76,40 @@
       moodTag.textContent = "밤";
     }
   }
+
+  function setPopoverOpen(open) {
+    ctrlPopover.hidden = !open;
+    ctrlGearBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  ctrlGearBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    setPopoverOpen(ctrlPopover.hidden);
+  });
+
+  ctrlHideBtn.addEventListener("click", function () {
+    setPopoverOpen(false);
+    ctrlBar.setAttribute("data-hidden", "true");
+    ctrlReopenBtn.hidden = false;
+  });
+
+  ctrlReopenBtn.addEventListener("click", function () {
+    ctrlBar.setAttribute("data-hidden", "false");
+    ctrlReopenBtn.hidden = true;
+  });
+
+  doc.addEventListener("click", function (e) {
+    if (!ctrlPopover.hidden && !ctrlPopover.contains(e.target) && e.target !== ctrlGearBtn) {
+      setPopoverOpen(false);
+    }
+  });
+
+  doc.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !ctrlPopover.hidden) {
+      setPopoverOpen(false);
+      ctrlGearBtn.focus();
+    }
+  });
 
   function applyPageSwitch(idx) {
     var clamped = Math.max(0, Math.min(pages.length - 1, idx));
@@ -106,7 +141,6 @@
     refreshHud();
   }
 
-  // Rail dot clicks & keyboard navigation
   dots.forEach(function (dot) {
     dot.addEventListener("click", function () {
       var idx = parseInt(dot.getAttribute("data-page-idx"), 10);
@@ -125,7 +159,6 @@
     });
   });
 
-  // Rail up/down zones & "return to +" jump buttons on inactive mock cards
   doc.querySelectorAll("[data-rail-step]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var step = parseInt(btn.getAttribute("data-rail-step"), 10);
@@ -139,7 +172,6 @@
     });
   });
 
-  // Segmented controls helper
   function bindSegmented(groupName, onSelect) {
     var btns = Array.prototype.slice.call(doc.querySelectorAll('[data-seg="' + groupName + '"]'));
     btns.forEach(function (btn) {
@@ -183,7 +215,6 @@
     renderer.markActivity();
   });
 
-  // Toggle buttons (Idle throttle, Window frame, Width)
   var idleBtn = doc.getElementById("toggle-idle");
   idleBtn.addEventListener("click", function () {
     state.idleThrottle = !state.idleThrottle;
@@ -197,51 +228,38 @@
   frameBtn.addEventListener("click", function () {
     state.frame = !state.frame;
     frameBtn.setAttribute("aria-pressed", state.frame ? "true" : "false");
-    frameBtn.textContent = state.frame ? "창틀 있음" : "프레임리스";
+    frameBtn.textContent = state.frame ? "테라스 난간 ON" : "프레임리스";
     plusPage.setAttribute("data-frame", state.frame ? "on" : "off");
     renderer.setOptions({ frame: state.frame });
     refreshHud();
   });
 
-  var widthBtn = doc.getElementById("toggle-width");
-  widthBtn.addEventListener("click", function () {
-    state.widthMode = state.widthMode === "wide" ? "column" : "wide";
-    var isCol = state.widthMode === "column";
-    widthBtn.setAttribute("aria-pressed", isCol ? "true" : "false");
-    widthBtn.textContent = isCol ? "표준 핀 폭 (580px)" : "넓게 보기";
-    bgal.setAttribute("data-width", state.widthMode);
-    renderer.markActivity();
-  });
-
   moodSlider.addEventListener("input", function () {
     var val = parseFloat(moodSlider.value);
-    state.mood = isNaN(val) ? 0.82 : val;
+    state.mood = isNaN(val) ? 0.76 : val;
     updateMoodLabel(state.mood);
     renderer.setOptions({ mood: state.mood });
   });
 
-  ctrlCollapseBtn.addEventListener("click", function () {
-    var collapsed = ctrlBar.getAttribute("data-collapsed") === "true";
-    ctrlBar.setAttribute("data-collapsed", collapsed ? "false" : "true");
-    ctrlCollapseBtn.setAttribute("aria-expanded", collapsed ? "true" : "false");
-    ctrlCollapseBtn.textContent = collapsed ? "접기" : "설정 열기";
-  });
-
-  // Pointer parallax on .gal-plus
+  // Pointer parallax across foreground terrace balustrade, glass door jambs, and shader world
   plusPage.addEventListener("pointermove", function (e) {
     var rect = plusPage.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     var nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     var ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
     renderer.setPointer(nx, ny);
-    plusPage.style.setProperty("--px-fg-x", (nx * -4).toFixed(2) + "px");
-    plusPage.style.setProperty("--px-fg-y", (ny * 4).toFixed(2) + "px");
+    plusPage.style.setProperty("--px-jamb-x", (nx * -4).toFixed(2) + "px");
+    plusPage.style.setProperty("--px-jamb-y", (ny * 3).toFixed(2) + "px");
+    plusPage.style.setProperty("--px-rail-x", (nx * -14).toFixed(2) + "px");
+    plusPage.style.setProperty("--px-rail-y", (ny * 8).toFixed(2) + "px");
   });
 
   plusPage.addEventListener("pointerleave", function () {
     renderer.setPointer(0, 0);
-    plusPage.style.setProperty("--px-fg-x", "0px");
-    plusPage.style.setProperty("--px-fg-y", "0px");
+    plusPage.style.setProperty("--px-jamb-x", "0px");
+    plusPage.style.setProperty("--px-jamb-y", "0px");
+    plusPage.style.setProperty("--px-rail-x", "0px");
+    plusPage.style.setProperty("--px-rail-y", "0px");
   });
 
   // Quick-launch card interactions (matching gal-launch.js behavior)
@@ -294,7 +312,6 @@
     }
   });
 
-  // Page visibility sleep (0 FPS when tab hidden)
   doc.addEventListener("visibilitychange", function () {
     if (doc.hidden) {
       renderer.sleep("탭 비활성 절전");
@@ -304,7 +321,6 @@
     refreshHud();
   });
 
-  // Reduced motion listener
   if (motionQuery && typeof motionQuery.addEventListener === "function") {
     motionQuery.addEventListener("change", function (e) {
       state.reducedMotion = !!e.matches;
@@ -313,7 +329,6 @@
     });
   }
 
-  // Telemetry HUD refresh
   function refreshHud() {
     var tel = renderer.getTelemetry();
     hudStateEl.setAttribute("data-state", tel.state);
