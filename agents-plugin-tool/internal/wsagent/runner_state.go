@@ -2,6 +2,8 @@
 package wsagent
 
 import (
+	"slices"
+
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -95,7 +97,9 @@ type State struct {
 	// ConvHistoryAccessEffective is the conv_history_access value bound when
 	// the running process attached its MCP token (matches ConvHistoryAccess
 	// when no process is running).
-	ConvHistoryAccessEffective bool `json:"conv_history_access_effective,omitempty"`
+	ConvHistoryAccessEffective bool     `json:"conv_history_access_effective,omitempty"`
+	ExtChatAccess              []string `json:"ext_chat_access,omitempty"`
+	ExtChatAccessEffective     []string `json:"ext_chat_access_effective,omitempty"`
 	// IsChild marks a spawned worker or card-bound subordinate session whose
 	// model and effort are fixed at spawn (read-only on HTTP settings writes).
 	IsChild bool `json:"is_child,omitempty"`
@@ -174,19 +178,31 @@ type State struct {
 func (r *Runner) memoryClosedState(rec Record) State {
 	if st, ok := r.closedRows[rec.ReplyID]; ok {
 		st.IsChild = r.isChildRecord(rec)
+		st.ExtChatAccess = slices.Clone(st.ExtChatAccess)
+		st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
 		return st
+	}
+	if summary, ok := r.closedIndex[rec.ReplyID]; ok {
+		return cloneClosedState(summary.state)
 	}
 	return r.closedRecordState(rec)
 }
 
 // closedState reads the presentation of a record no loop serves.
 func (r *Runner) closedState(rec Record) State {
+	st, _ := r.closedStateWithCommands(rec)
+	return st
+}
+
+func (r *Runner) closedStateWithCommands(rec Record) (State, []wslive.SlashCommand) {
+	var commands []wslive.SlashCommand
 	st := r.closedRecordState(rec)
 	if r.opts.closedSnapshotRead != nil {
 		r.opts.closedSnapshotRead(rec.ReplyID)
 	}
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	if snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(dir)); err == nil {
+		commands = slices.Clone(snap.Commands)
 		if records, err := wslive.ReadObserved(dir); err == nil {
 			wslive.OverlayObserved(&snap, records)
 			for _, rec := range records {
@@ -211,7 +227,7 @@ func (r *Runner) closedState(rec Record) State {
 	if st.Status == StatusHandedOff {
 		st.ResumeCommand = r.resumeCommand(rec, dir)
 	}
-	return r.permissionState(st, rec, dir)
+	return r.permissionState(st, rec, dir), commands
 }
 
 func (r *Runner) closedRecordState(rec Record) State {
@@ -237,6 +253,10 @@ func closedState(rec Record) State {
 		st.DashboardControlAccessEffective = rec.DashboardControlAccess
 	}
 	st.PluginWarning = rec.PluginWarning
+	if rec.Lead && rec.Parent == nil {
+		st.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+		st.ExtChatAccessEffective = slices.Clone(rec.ExtChatAccess)
+	}
 	if rec.Parent != nil {
 		parent := *rec.Parent
 		st.Parent = &parent

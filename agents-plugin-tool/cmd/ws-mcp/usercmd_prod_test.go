@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,14 +108,19 @@ func (a *tokenAgents) ResolveMCPToken(token string) (wsdashboard.ProxyHello, <-c
 	return h, nil, ok
 }
 
-// Override the diagnostic resolver too: embedding Runner would otherwise
-// promote its real-token lookup past this fixture's synthetic token map.
+// Override the diagnostic and context resolvers too: embedding Runner would
+// otherwise promote its real-token lookup past this fixture's synthetic token map.
 func (a *tokenAgents) ResolveMCPTokenWithReason(token string) (wsdashboard.ProxyHello, <-chan struct{}, string) {
 	h, void, ok := a.ResolveMCPToken(token)
 	if !ok {
 		return h, void, "token unknown"
 	}
 	return h, void, ""
+}
+
+func (a *tokenAgents) ResolveMCPTokenContext(_ context.Context, token string) (wsdashboard.ProxyHello, <-chan struct{}, string, string, bool) {
+	h, void, reason := a.ResolveMCPTokenWithReason(token)
+	return h, void, reason, "", false
 }
 
 // TestHostedLeadsFirstToolListWaitsForTheUserCommandsAlone: while the daemon's

@@ -1,0 +1,41 @@
+import type { Message } from './api.ts';
+import { byteCompare } from './capabilities.ts';
+export function messageKey(m: Message): string { return m.client_msg_id || m.ext_msg_id; }
+export function mergeMessages(previous: readonly Message[], incoming: readonly Message[]): Message[] {
+  const rows = new Map(previous.map(m => [messageKey(m),m]));
+  for (const m of incoming) { const key = messageKey(m); const old = rows.get(key); if (old?.delivery_state === 'committed' && m.delivery_state !== 'committed') continue; if (m.tombstone) rows.delete(key); else rows.set(key,m); }
+  return [...rows.values()].sort((a,b)=>byteCompare(a.sort_key,b.sort_key) || byteCompare(a.ext_msg_id,b.ext_msg_id));
+}
+export class ReadCursor {
+  ts: number; id: string;
+  constructor(ts = 0, id = '') { this.ts = ts; this.id = id; }
+  advance(m: Message): boolean { if (m.delivery_state !== 'committed' || m.ts_ms < this.ts || (m.ts_ms === this.ts && byteCompare(m.ext_msg_id,this.id) <= 0)) return false; this.ts = m.ts_ms; this.id = m.ext_msg_id; return true; }
+}
+// Stable keys keep focus, lazy images and unchanged messages alive through events.
+export class KeyedList<T> {
+  readonly host: HTMLElement; readonly nodes = new Map<string, {node: HTMLElement; signature: string}>();
+  constructor(host: HTMLElement) { this.host = host; }
+  update(rows: readonly T[], key: (row:T)=>string, render: (row:T)=>HTMLElement, signature: (row:T)=>string = JSON.stringify): void {
+    const keep = new Set<string>(); let cursor = this.host.firstElementChild;
+    for (const row of rows) { const id = key(row), sig = signature(row); keep.add(id); let item = this.nodes.get(id);
+      if (!item || item.signature !== sig) { const node = render(row); if (item) { if (cursor === item.node) cursor = node; item.node.replaceWith(node); } item = {node,signature:sig}; this.nodes.set(id,item); }
+      if (item.node !== cursor) this.host.insertBefore(item.node,cursor); cursor = item.node.nextElementSibling;
+    }
+    for (const [id,item] of this.nodes) if (!keep.has(id)) { item.node.remove(); this.nodes.delete(id); }
+  }
+}
+export class Generation { value = 0; next(): number { return ++this.value; } current(n: number): boolean { return n === this.value; } }
+
+export interface EventWork { list:boolean; runtime:boolean; rooms:boolean; messages:boolean; proposals:boolean }
+export function eventWork(kind:string, event:{plugin_id:string;payload:Record<string,unknown>}, active:{plugin:string;workspace:string;room:string}|null):EventWork {
+  const work:EventWork={list:kind!=='ephemeral',runtime:false,rooms:false,messages:false,proposals:false};
+  if(!active || event.plugin_id && event.plugin_id!==active.plugin)return work;
+  const p=event.payload,ws=p.workspace_ext_id ?? p.workspace_id,room=p.conversation_ext_id ?? p.conv_id;
+  if(p.refetch){work.runtime=work.rooms=work.messages=work.proposals=true;return work;}
+  work.runtime=['drawer.changed','plugin.status','workspace.updated'].includes(kind);
+  const workspaceMatches=!ws || ws===active.workspace,roomMatches=!room || room===active.room;
+  work.rooms=workspaceMatches && (kind==='conversation.updated' || kind==='workspace.updated' || kind.startsWith('message.'));
+  work.messages=workspaceMatches && roomMatches && kind.startsWith('message.');
+  work.proposals=workspaceMatches && roomMatches && kind.startsWith('proposal.');
+  return work;
+}

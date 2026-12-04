@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { RemoteRequestError } from "./adapters.ts";
 import { createServe, safePairingSVG } from "./ui-serve.ts";
 import type { CFDeployStatus, MountOptions, ServeStatusView } from "./types.ts";
 
@@ -110,21 +111,49 @@ for (const [attribute, value] of [
   });
 }
 
-function serveFixture(t: TestContext) {
+function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = {}) {
   const doc = documentFixture();
   const root = node("div"); root.ownerDocument = doc;
   let listener: (change: unknown) => void = () => {};
   let current: CFDeployStatus = { job_id: "job", state: "idle", step: "" };
   const starts: string[] = []; const statuses: ServeStatusView[] = []; const tasks: Promise<unknown>[] = [];
+  let verifyCalls = 0; let disconnectCalls = 0; let pairingCalls = 0;
+  const teardownCalls: (string | undefined)[] = [];
   let reads = 0;
-  const status = { host_id: "desk", host_name: "Desk", relay_url: "https://relay.example" } as ServeStatusView;
+  let status: ServeStatusView = {
+    transport_kind: "cf_oauth",
+    host_id: "desk",
+    host_name: "Desk",
+    relay_url: "https://relay.example",
+    has_host_token: true,
+    connection_state: "connected",
+    last_error: "",
+    paired_count: 0,
+    worker_name: "ws-remote-relay-1234abcd",
+    has_staged_cf_worker: true,
+    can_verify_only: false,
+    ...initialStatus,
+  };
+  let onDisconnect: () => Promise<ServeStatusView> = async () => {
+    status = { ...status, transport_kind: "local_only", relay_url: "", has_host_token: false, connection_state: "disconnected", can_verify_only: true, has_staged_cf_worker: true };
+    current = { job_id: "job", state: "idle", step: "", worker_name: status.worker_name, worker_url: "https://ws-remote-relay-1234abcd.example.workers.dev", can_verify_only: true };
+    return status;
+  };
+  let onTeardown: (accountId?: string) => Promise<ServeStatusView> = async () => {
+    status = { ...status, transport_kind: "local_only", relay_url: "", has_host_token: false, connection_state: "disconnected", paired_count: 0, has_staged_cf_worker: false, can_verify_only: false };
+    current = { job_id: "", state: "idle", step: "", can_verify_only: false };
+    return status;
+  };
   const api = {
     startCFDeploy: async (id: string) => { starts.push(id); },
+    verifyPendingCFDeploy: async () => { verifyCalls++; return { job_id: "verify-job", state: "running" }; },
+    disconnectRemote: async () => { disconnectCalls++; return onDisconnect(); },
+    teardownCFWorker: async (accountId?: string) => { teardownCalls.push(accountId); return onTeardown(accountId); },
     cfDeployStatus: async () => current,
     serveStatus: async () => { reads++; return status; },
     listDevices: async () => ({ devices: [] }),
     listSessions: async () => ({ entries: [] }),
-    createPairing: async () => ({ pair_uri: "ws-pair://v1?code=one-time", qr_svg: "QR fixture", expires_at: new Date(Date.now() + 300_000).toISOString() }),
+    createPairing: async () => { pairingCalls++; return { pair_uri: "ws-pair://v1?code=one-time", qr_svg: "QR fixture", expires_at: new Date(Date.now() + 300_000).toISOString() }; },
   };
   const options = { localAdapter: { hostId: "desk", api }, broker: {
     subscribe: (fn: typeof listener) => { listener = fn; return () => {}; },
@@ -134,9 +163,14 @@ function serveFixture(t: TestContext) {
     (task) => { tasks.push(task()); }, (value) => statuses.push(value));
   t.after(() => serve.destroy());
   const element = serve.element as unknown as NodeFixture;
-  function find(selector: string) { const found = element.querySelectorAll(selector)[0]; assert.ok(found, selector); return found; }
-  function button(text: string) { const found = element.querySelectorAll("button").find((btn) => btn.textContent === text); assert.ok(found, text); return found; }
-  return { serve, find, button, starts, statuses, reads: () => reads,
+  function find(selector: string, scope: NodeFixture = element) { const found = scope.querySelectorAll(selector)[0]; assert.ok(found, selector); return found; }
+  function button(text: string, scope: NodeFixture = element) { const found = scope.querySelectorAll("button").find((btn) => btn.textContent === text); assert.ok(found, text); return found; }
+  return { serve, doc, root, element, find, button, starts, statuses, teardownCalls,
+    reads: () => reads, verifyCalls: () => verifyCalls, disconnectCalls: () => disconnectCalls, pairingCalls: () => pairingCalls,
+    setStatus(next: Partial<ServeStatusView>) { status = { ...status, ...next }; },
+    setDeploy(next: CFDeployStatus) { current = next; },
+    setOnDisconnect(fn: () => Promise<ServeStatusView>) { onDisconnect = fn; },
+    setOnTeardown(fn: (accountId?: string) => Promise<ServeStatusView>) { onTeardown = fn; },
     async flush() { while (tasks.length) await tasks.shift(); },
     progress(value: CFDeployStatus) { current = value; listener({ type: "adapter", hostId: "desk", event: { type: "cf_deploy_progress", ...value } }); },
   };
@@ -199,6 +233,7 @@ test("pairing QR counts down five minutes then hides QR, URI and copy; reissue r
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-01T00:00:00Z") });
   installParser(t, validQR);
   const f = serveFixture(t);
+  await f.serve.refresh();
   f.serve.setVisible(true);
   f.button("QR 발급 / 재발급").click(); await f.flush();
   const qr = f.find(".rc-serve-qr"); const countdown = qr.parent!.querySelectorAll(".rc-badge")[0]!; const uri = f.find(".rc-serve-uri"); const copy = f.button("URI 복사");
@@ -238,4 +273,157 @@ test("OAuth links and copy stay hidden outside running OAuth even with a stale H
     assert.equal(f.button("로그인 URL 복사").hidden, true, status.state + "/" + status.step + " copy");
   }
   await f.flush();
+});
+
+test("QR issuance stays disabled with inline hint until relay is configured with URL and host token", async (t) => {
+  const cases: [string, Partial<ServeStatusView>][] = [
+    ["local_only", { transport_kind: "local_only", relay_url: "", has_host_token: false }],
+    ["missing relay_url", { transport_kind: "cf_oauth", relay_url: "", has_host_token: true }],
+    ["missing host token", { transport_kind: "direct_relay_ws", relay_url: "https://relay.example", has_host_token: false }],
+  ];
+  for (const [label, unconfigured] of cases) {
+    const f = serveFixture(t, unconfigured);
+    assert.equal(f.button("QR 발급 / 재발급").disabled, true, `${label}: initial`);
+    assert.equal(f.find(".rc-serve-hint").hidden, false, `${label}: initial hint`);
+    await f.serve.refresh();
+    assert.equal(f.button("QR 발급 / 재발급").disabled, true, `${label}: after refresh`);
+    assert.equal(f.find(".rc-serve-hint").hidden, false, `${label}: hint visible`);
+    assert.equal(f.find(".rc-serve-hint").textContent, "먼저 Cloudflare 자동 연결 또는 직접 연결을 완료하세요");
+    f.button("QR 발급 / 재발급").click(); await f.flush();
+    assert.equal(f.pairingCalls(), 0, `${label}: disabled click must not invoke createPairing`);
+  }
+  const f = serveFixture(t, { transport_kind: "local_only", relay_url: "", has_host_token: false });
+  await f.serve.refresh();
+  assert.equal(f.button("QR 발급 / 재발급").disabled, true);
+  f.setStatus({ transport_kind: "cf_oauth", relay_url: "https://relay.example", has_host_token: true });
+  await f.serve.refresh();
+  assert.equal(f.button("QR 발급 / 재발급").disabled, false);
+  assert.equal(f.find(".rc-serve-hint").hidden, true);
+});
+
+test("worker_url and last_probe_detail render safely and can_verify_only offers verify-only retry alongside full redeploy", async (t) => {
+  const f = serveFixture(t, { transport_kind: "local_only", relay_url: "", has_host_token: false, can_verify_only: false, has_staged_cf_worker: false });
+  f.progress({
+    job_id: "job",
+    state: "failed",
+    step: "verify",
+    worker_name: "ws-remote-relay-1234abcd",
+    worker_url: "https://ws-remote-relay-1234abcd.example.workers.dev",
+    can_verify_only: true,
+    last_probe_detail: "DNS lookup failed; waiting for workers.dev propagation",
+    error: { step: "verify", code: "deploy_failed", message: "Relay verification failed" },
+  });
+  const urlWrap = f.find(".rc-serve-worker-url");
+  const urlLink = f.find(".rc-serve-worker-link");
+  assert.equal(urlWrap.hidden, false);
+  assert.equal(urlLink.href, "https://ws-remote-relay-1234abcd.example.workers.dev/");
+  assert.equal(urlLink.textContent, "https://ws-remote-relay-1234abcd.example.workers.dev");
+  assert.equal(f.find(".rc-serve-probe-detail").hidden, false);
+  assert.equal(f.find(".rc-serve-probe-detail").textContent, "DNS lookup failed; waiting for workers.dev propagation");
+  assert.equal(f.button("검증·연결만 다시 시도").hidden, false);
+  assert.equal(f.button("전체 재배포").hidden, false);
+  assert.equal(f.button("다시 시도").hidden, true);
+  f.button("검증·연결만 다시 시도").click(); await f.flush();
+  assert.equal(f.verifyCalls(), 1);
+  f.button("전체 재배포").click(); await f.flush();
+  assert.deepEqual(f.starts, [""]);
+  // Unsafe worker URLs remain hidden.
+  f.progress({ job_id: "job", state: "failed", step: "verify", worker_url: "javascript:alert(1)", can_verify_only: true });
+  assert.equal(urlWrap.hidden, true);
+  // Succeeded clears can_verify_only and probe detail.
+  f.setStatus({ transport_kind: "cf_oauth", relay_url: "https://ws-remote-relay-1234abcd.example.workers.dev", has_host_token: true, can_verify_only: false });
+  f.progress({ job_id: "job", state: "succeeded", step: "connect", last_probe_detail: "stale detail" });
+  await f.flush();
+  assert.equal(f.button("검증·연결만 다시 시도").hidden, true);
+  assert.equal(f.button("전체 재배포").hidden, true);
+  assert.equal(f.find(".rc-serve-probe-detail").hidden, true);
+});
+
+test("disconnect keeps Worker, clears active QR, and surfaces one-click verify-only reconnect", async (t) => {
+  installParser(t, validQR);
+  const f = serveFixture(t);
+  await f.serve.refresh();
+  f.serve.setVisible(true);
+  assert.equal(f.button("원격 연결 끊기 (Worker 유지)").hidden, false);
+  assert.equal(f.button("원격 연결 끊기 (Worker 유지)").disabled, false);
+  f.button("QR 발급 / 재발급").click(); await f.flush();
+  assert.equal(f.find(".rc-serve-qr").hidden, false);
+  // Disabled while deploy is running.
+  f.progress({ job_id: "job", state: "running", step: "verify" });
+  assert.equal(f.button("원격 연결 끊기 (Worker 유지)").disabled, true);
+  assert.equal(f.button("Cloudflare Worker 삭제").disabled, true);
+  f.progress({ job_id: "job", state: "idle", step: "" });
+  assert.equal(f.button("원격 연결 끊기 (Worker 유지)").disabled, false);
+  f.button("원격 연결 끊기 (Worker 유지)").click(); await f.flush();
+  assert.equal(f.disconnectCalls(), 1);
+  assert.equal(f.statuses.at(-1)?.transport_kind, "local_only");
+  assert.equal(f.find(".rc-serve-qr").hidden, true);
+  assert.equal(f.find(".rc-serve-uri").hidden, true);
+  assert.equal(f.button("원격 연결 끊기 (Worker 유지)").hidden, true);
+  assert.equal(f.button("QR 발급 / 재발급").disabled, true);
+  assert.equal(f.find(".rc-serve-hint").hidden, false);
+  assert.equal(f.button("검증·연결만 다시 시도").hidden, false);
+  assert.equal(f.button("Cloudflare Worker 삭제").hidden, false);
+});
+
+test("Cloudflare Worker teardown modal confirms, handles auth/failure/multi-account retry, and refreshes on success", async (t) => {
+  installParser(t, validQR);
+  const f = serveFixture(t);
+  await f.serve.refresh();
+  f.serve.setVisible(true);
+  f.button("QR 발급 / 재발급").click(); await f.flush();
+  assert.equal(f.find(".rc-serve-qr").hidden, false);
+
+  // Open modal and dismiss with Escape without calling API.
+  f.button("Cloudflare Worker 삭제").click();
+  let dialog = f.find(".rc-modal-card", f.root);
+  assert.equal(dialog.getAttribute("role"), "dialog");
+  assert.equal(dialog.getAttribute("aria-modal"), "true");
+  assert.equal(f.find(".rc-serve-worker-pill", dialog).textContent, "ws-remote-relay-1234abcd");
+  assert.match(f.find(".rc-modal-notice", dialog).textContent, /로컬 에이전트 세션 기록은 그대로 유지/);
+  dialog.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  assert.equal(f.root.querySelectorAll(".rc-modal-backdrop").length, 0);
+  assert.deepEqual(f.teardownCalls, []);
+
+  // Reopen and verify auth_required + teardown_failed stay open with localized error.
+  f.button("Cloudflare Worker 삭제").click();
+  dialog = f.find(".rc-modal-card", f.root);
+  f.setOnTeardown(async () => { throw new RemoteRequestError(401, "auth_required", { serverMessage: "Cloudflare authentication is required" }); });
+  f.button("Worker 삭제 확인", dialog).click(); await f.flush();
+  assert.equal(f.root.querySelectorAll(".rc-modal-backdrop").length, 1);
+  assert.equal(f.find(".rc-modal-error", dialog).textContent, "Cloudflare 인증이 필요합니다. 먼저 로그인한 뒤 다시 시도하세요");
+
+  f.setOnTeardown(async () => { throw new RemoteRequestError(502, "teardown_failed"); });
+  f.button("Worker 삭제 확인", dialog).click(); await f.flush();
+  assert.equal(f.root.querySelectorAll(".rc-modal-backdrop").length, 1);
+  assert.equal(f.find(".rc-modal-error", dialog).textContent, "Cloudflare Worker 삭제에 실패했습니다. 잠시 후 다시 시도하세요");
+
+  // multiple_accounts_select renders account buttons inside the modal and retries with account_id.
+  f.setOnTeardown(async (accountId) => {
+    if (!accountId) {
+      throw new RemoteRequestError(409, "multiple_accounts_select", {
+        serverMessage: "select a Cloudflare account",
+        accounts: [{ id: "acc-1", name: "Work" }, { id: "acc-2", name: "Personal" }],
+      });
+    }
+    const next: ServeStatusView = {
+      transport_kind: "local_only", host_id: "desk", host_name: "Desk", relay_url: "", has_host_token: false,
+      connection_state: "disconnected", last_error: "", paired_count: 0, worker_name: "", has_staged_cf_worker: false, can_verify_only: false,
+    };
+    f.setStatus(next);
+    f.setDeploy({ job_id: "", state: "idle", step: "", can_verify_only: false });
+    return next;
+  });
+  const readsBefore = f.reads();
+  f.button("Worker 삭제 확인", dialog).click(); await f.flush();
+  assert.equal(f.root.querySelectorAll(".rc-modal-backdrop").length, 1);
+  assert.equal(f.find(".rc-modal-error", dialog).textContent, "Worker가 속한 Cloudflare 계정을 선택하세요");
+  f.button("Personal", dialog).click(); await f.flush();
+  assert.deepEqual(f.teardownCalls, [undefined, undefined, undefined, "acc-2"]);
+  assert.equal(f.root.querySelectorAll(".rc-modal-backdrop").length, 0);
+  assert.equal(f.find(".rc-serve-qr").hidden, true);
+  assert.equal(f.button("Cloudflare Worker 삭제").hidden, true);
+  assert.equal(f.button("원격 연결 끊기 (Worker 유지)").hidden, true);
+  assert.equal(f.button("QR 발급 / 재발급").disabled, true);
+  assert.ok(f.reads() > readsBefore, "teardown success must refresh serve status and devices");
 });

@@ -151,6 +151,15 @@ func unbalancedMermaidLine(line string) bool {
 }
 
 func changedMermaidWarnings(before, after *State) []string {
+	return changedWarnings(before, after, MermaidWarnings)
+}
+
+func changedViewWarnings(before, after *State) []string {
+	return changedWarnings(before, after, MermaidWarnings, viewSchemaWarnings)
+}
+
+// Both advisory passes use the same changed sources and total response budget.
+func changedWarnings(before, after *State, linters ...func(string) []string) []string {
 	seen := map[string]bool{}
 	bodies := map[string]string{}
 	for _, t := range before.Topics {
@@ -162,9 +171,11 @@ func changedMermaidWarnings(before, after *State) []string {
 	var warnings []string
 	for _, t := range after.Topics {
 		add := func(label, source string) {
-			for _, w := range MermaidWarnings(source) {
-				if len(warnings) < 16 {
-					warnings = append(warnings, label+": "+w)
+			for _, lint := range linters {
+				for _, w := range lint(source) {
+					if len(warnings) < 16 {
+						warnings = append(warnings, label+": "+w)
+					}
 				}
 			}
 		}

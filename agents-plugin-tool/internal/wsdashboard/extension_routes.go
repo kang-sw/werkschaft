@@ -27,6 +27,9 @@ func (d *Daemon) registerExtensionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(extensionsRoutePrefix+"/sources/fetch", d.handleExtensionSourceFetch)
 	mux.HandleFunc(extensionsRoutePrefix+"/sources/install", d.handleExtensionSourceInstall)
 	mux.HandleFunc(extensionsRoutePrefix+"/sources/token", d.handleExtensionSourceToken)
+	mux.HandleFunc(extensionsRoutePrefix+"/local/inspect", d.handleExtensionLocalInspect)
+	mux.HandleFunc(extensionsRoutePrefix+"/local/register", d.handleExtensionLocalRegister)
+	mux.HandleFunc(extensionsRoutePrefix+"/local/unregister", d.handleExtensionLocalUnregister)
 	mux.HandleFunc(extensionsRoutePrefix+"/{id}/enable", d.handleExtensionEnable)
 	mux.HandleFunc(extensionsRoutePrefix+"/{id}/run-mode", d.handleExtensionRunMode)
 	mux.HandleFunc(extensionsRoutePrefix+"/{id}/restart", d.handleExtensionRestart)
@@ -56,6 +59,9 @@ type extensionStateView struct {
 }
 
 type extensionItemView struct {
+	LocalDev         bool                             `json:"local_dev,omitempty"`
+	LocalDir         string                           `json:"local_dir,omitempty"`
+	LocalError       string                           `json:"local_error,omitempty"`
 	ID               string                           `json:"id"`
 	Manifest         ExtensionManifest                `json:"manifest"`
 	Receipt          *ExtensionReceipt                `json:"receipt,omitempty"`
@@ -123,9 +129,9 @@ func (d *Daemon) buildExtensionsOverview() extensionsOverviewResponse {
 		sources = append(sources, sv)
 	}
 
-	installed, scanErrs := d.extensions.Scan(opts)
-	items := make([]extensionItemView, 0, len(installed))
-	for _, ext := range installed {
+	scanRes := d.extensions.scanAll(opts)
+	items := make([]extensionItemView, 0, len(scanRes.Installed)+len(scanRes.ShadowedLocal))
+	for _, ext := range scanRes.Installed {
 		spec := ToExtensionPluginSpec(ext)
 		var runtimeSnap wsext.PluginSnapshot
 		if d.extSupervisor != nil {
@@ -138,10 +144,14 @@ func (d *Daemon) buildExtensionsOverview() extensionsOverviewResponse {
 		items = append(items, d.buildExtensionItemView(ext, spec, runtimeSnap))
 	}
 
+	for _, ext := range scanRes.ShadowedLocal {
+		items = append(items, d.buildShadowedLocalItemView(ext))
+	}
+
 	return extensionsOverviewResponse{
 		Sources:      sources,
 		Extensions:   items,
-		ScanErrors:   scanErrs,
+		ScanErrors:   scanRes.Errors,
 		CacheEnabled: d.extCache != nil,
 		CacheError:   d.extCacheErr,
 		Port:         d.endpoint.Port,
@@ -195,7 +205,14 @@ func (d *Daemon) buildExtensionItemView(ext InstalledExtension, spec wsext.Plugi
 		authStatus.ConfigSecrets = []wscred.ExtensionPluginSecretStatus{}
 	}
 
+	localDir := ""
+	if ext.LocalDev {
+		localDir = ext.Dir
+	}
 	return extensionItemView{
+		LocalDev:         ext.LocalDev,
+		LocalDir:         localDir,
+		LocalError:       ext.LocalError,
 		ID:               ext.ID,
 		Manifest:         ext.Manifest,
 		Receipt:          ext.Receipt,
@@ -205,6 +222,128 @@ func (d *Daemon) buildExtensionItemView(ext InstalledExtension, spec wsext.Plugi
 		Runtime:          runtimeSnap,
 		OAuthCallbackURL: fmt.Sprintf("http://127.0.0.1:%d/api/ext/%s/oauth/callback", d.endpoint.Port, ext.ID),
 	}
+}
+
+func (d *Daemon) buildShadowedLocalItemView(ext InstalledExtension) extensionItemView {
+	return extensionItemView{
+		ID: ext.ID, Manifest: ext.Manifest, LocalDev: true, LocalDir: ext.Dir, LocalError: ext.LocalError,
+		State:            extensionStateView{EffectiveRunMode: wsext.RunModeBackground, Config: map[string]any{}},
+		Auth:             wscred.ExtensionPluginAuthStatus{PluginID: ext.ID, ConfigSecrets: []wscred.ExtensionPluginSecretStatus{}},
+		Runtime:          wsext.PluginSnapshot{PluginID: ext.ID},
+		OAuthCallbackURL: fmt.Sprintf("http://127.0.0.1:%d/api/ext/%s/oauth/callback", d.endpoint.Port, ext.ID),
+	}
+}
+
+func (d *Daemon) handleExtensionLocalInspect(w http.ResponseWriter, r *http.Request) {
+	if !companionTrustedPost(w, r) {
+		return
+	}
+	var req struct {
+		Path string `json:"path"`
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, extensionAPIReadLimit))
+	if err != nil || json.Unmarshal(raw, &req) != nil {
+		companionWriteError(w, http.StatusBadRequest, "the request body must be a JSON object")
+		return
+	}
+	out, err := d.extensions.InspectLocal(d.companionOptions(), req.Path)
+	if err != nil {
+		companionOperationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (d *Daemon) lockExtLifecycle(op string) func() {
+	if fn := d.extTestBeforeLifecycleLock; fn != nil {
+		fn(op)
+	}
+	d.extLifecycleMu.Lock()
+	return d.extLifecycleMu.Unlock
+}
+
+func (d *Daemon) handleExtensionLocalRegister(w http.ResponseWriter, r *http.Request) {
+	if !companionTrustedPost(w, r) {
+		return
+	}
+	var req struct {
+		Path                   string `json:"path"`
+		TrustConsent           bool   `json:"trust_consent"`
+		ExpectedManifestSHA256 string `json:"expected_manifest_sha256"`
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, extensionAPIReadLimit))
+	if err != nil || json.Unmarshal(raw, &req) != nil {
+		companionWriteError(w, http.StatusBadRequest, "the request body must be a JSON object")
+		return
+	}
+	unlock := d.lockExtLifecycle("local_register")
+	defer unlock()
+	ext, alreadyRegistered, err := d.extensions.RegisterLocal(d.companionOptions(), req.Path, req.TrustConsent, req.ExpectedManifestSHA256)
+	if err != nil {
+		companionOperationError(w, err)
+		return
+	}
+	d.rememberExtChatPlugin(ext.ID, ext.Manifest.Name)
+	if alreadyRegistered {
+		d.extPanels.revokePlugin(ext.ID)
+	}
+	spec := ToExtensionPluginSpec(ext)
+	var runtimeSnap wsext.PluginSnapshot
+	if d.extSupervisor != nil {
+		if _, exists := d.extSupervisor.Snapshot(ext.ID); exists {
+			runtimeSnap, _ = d.extSupervisor.OnUpgrade(r.Context(), spec)
+		} else if snap, err := d.extSupervisor.Register(spec, false); err == nil {
+			runtimeSnap = snap
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"registered": true, "extension": d.buildExtensionItemView(ext, spec, runtimeSnap)})
+}
+
+func (d *Daemon) handleExtensionLocalUnregister(w http.ResponseWriter, r *http.Request) {
+	if !companionTrustedPost(w, r) {
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, extensionAPIReadLimit))
+	if err != nil || json.Unmarshal(raw, &req) != nil {
+		companionWriteError(w, http.StatusBadRequest, "the request body must be a JSON object")
+		return
+	}
+	unlock := d.lockExtLifecycle("local_unregister")
+	defer unlock()
+	opts := d.companionOptions()
+	shadowed, err := d.extensions.UnregisterLocal(opts, req.ID)
+	if err != nil {
+		companionOperationError(w, err)
+		return
+	}
+	if fn := d.extTestAfterLocalUnregister; fn != nil {
+		fn(req.ID)
+	}
+	if shadowed {
+		writeJSON(w, http.StatusOK, map[string]any{"unregistered": true, "id": req.ID})
+		return
+	}
+	if d.extSupervisor != nil {
+		_, _ = d.extSupervisor.SetEnabled(r.Context(), req.ID, false)
+	}
+	d.extPanels.revokePlugin(req.ID)
+	if d.extSupervisor != nil {
+		err = d.extSupervisor.OnUninstall(r.Context(), req.ID)
+	} else {
+		err = wsext.RemovePluginState(opts, req.ID)
+		if err == nil {
+			err = d.extensions.removePluginCredentials(opts, req.ID)
+		}
+	}
+	if err != nil {
+		companionOperationError(w, err)
+		return
+	}
+	d.forgetExtChatPlugin(req.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"unregistered": true, "id": req.ID})
 }
 
 func (d *Daemon) findInstalledExtension(id string) (InstalledExtension, bool) {
@@ -268,6 +407,7 @@ func (d *Daemon) extensionSourcePlan(ctx context.Context, source string, useCach
 				Errors:     []companionPackError{packErr},
 			}
 		}
+		fetched.Retain() // Pin before publishing: replacement can close it immediately.
 		d.extSources.put(fetched, now)
 		bundle = fetched
 	}
@@ -276,12 +416,13 @@ func (d *Daemon) extensionSourcePlan(ctx context.Context, source string, useCach
 		return d.extFetch.fetchExternalExtensionZip(ctx, bundle.sourceURL, entry, token, inflate)
 	}
 	return ExtensionInstallPlan{
-		Archive:  bundle.archive,
-		CloneDir: bundle.cloneDir,
-		Inflate:  newCompanionInflate(),
-		Market:   bundle.market,
-		Origin:   bundle.origin,
-		External: external,
+		sourceBundle: bundle,
+		Archive:      bundle.archive,
+		CloneDir:     bundle.cloneDir,
+		Inflate:      newCompanionInflate(),
+		Market:       bundle.market,
+		Origin:       bundle.origin,
+		External:     external,
 	}, 0, nil
 }
 
@@ -317,6 +458,8 @@ func (d *Daemon) handleExtensionSourceInstall(w http.ResponseWriter, r *http.Req
 		writeJSON(w, status, ExtensionInstallResult{Listing: *failure})
 		return
 	}
+	unlock := d.lockExtLifecycle("source_install")
+	defer unlock()
 	result, err := d.extensions.Install(d.companionOptions(), plan, ExtensionInstallOptions{
 		IDs:          ids,
 		DryRun:       false,
@@ -338,6 +481,11 @@ func (d *Daemon) handleExtensionSourceInstall(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	for _, ext := range result.Installed {
+		if installedSet[ext.ID] {
+			d.rememberExtChatPlugin(ext.ID, ext.Manifest.Name)
+		}
+	}
 	if d.extSupervisor != nil && len(installedSet) > 0 {
 		for _, ext := range result.Installed {
 			if !installedSet[ext.ID] {
@@ -443,6 +591,44 @@ func (d *Daemon) extensionPathID(w http.ResponseWriter, r *http.Request) (string
 	return id, true
 }
 
+func (d *Daemon) applyExtensionEnabled(ctx context.Context, id string, enabled bool) (wsext.PluginSnapshot, error) {
+	op := "disable"
+	if enabled {
+		op = "enable"
+	}
+	unlock := d.lockExtLifecycle(op)
+	defer unlock()
+
+	if enabled {
+		if ext, found := d.findInstalledExtension(id); found && ext.LocalDev {
+			manifest, spec, err := d.extensions.RefreshLocalSpec(d.companionOptions(), id)
+			if err != nil {
+				return wsext.PluginSnapshot{}, err
+			}
+			if !spec.TrustConsentValid {
+				return wsext.PluginSnapshot{}, wsext.ErrTrustConsentRequired
+			}
+			if curSnap, exists := d.extSupervisor.Snapshot(id); !exists {
+				_, err = d.extSupervisor.Register(spec, false)
+			} else if !curSnap.Enabled {
+				_, err = d.extSupervisor.OnUpgrade(ctx, spec)
+			}
+			if err != nil {
+				return wsext.PluginSnapshot{}, err
+			}
+			d.rememberExtChatPlugin(id, manifest.Name)
+		}
+	}
+	snap, err := d.extSupervisor.SetEnabled(ctx, id, enabled)
+	if err != nil {
+		return wsext.PluginSnapshot{}, err
+	}
+	if !enabled {
+		d.extPanels.revokePlugin(id)
+	}
+	return snap, nil
+}
+
 func (d *Daemon) handleExtensionEnable(w http.ResponseWriter, r *http.Request) {
 	if !companionTrustedPost(w, r) {
 		return
@@ -463,15 +649,17 @@ func (d *Daemon) handleExtensionEnable(w http.ResponseWriter, r *http.Request) {
 		companionWriteError(w, http.StatusBadRequest, "the request body must be a JSON object")
 		return
 	}
-	snap, err := d.extSupervisor.SetEnabled(r.Context(), id, req.Enabled)
+	snap, err := d.applyExtensionEnabled(r.Context(), id, req.Enabled)
 	if err != nil {
 		extensionSupervisorError(w, err)
 		return
 	}
-	if !req.Enabled {
-		d.extPanels.revokePlugin(id)
-	}
+	// Release d.extLifecycleMu before WaitRunning so slow adapter startup
+	// cannot block concurrent register/unregister/uninstall operations.
 	if req.Enabled && snap.RunMode == wsext.RunModeBackground {
+		if fn := d.extTestBeforeEnableWait; fn != nil {
+			fn(id)
+		}
 		waitCtx, cancel := context.WithTimeout(r.Context(), extensionEnableWaitMax)
 		_ = d.extSupervisor.WaitRunning(waitCtx, id)
 		cancel()
@@ -530,6 +718,9 @@ func (d *Daemon) handleExtensionRestart(w http.ResponseWriter, r *http.Request) 
 		companionWriteError(w, http.StatusServiceUnavailable, "extension supervisor is unavailable")
 		return
 	}
+	if ext, found := d.findInstalledExtension(id); found && ext.LocalDev {
+		d.extPanels.revokePlugin(id)
+	}
 	snap, err := d.extSupervisor.Restart(r.Context(), id)
 	if err != nil {
 		extensionSupervisorError(w, err)
@@ -546,6 +737,8 @@ func (d *Daemon) handleExtensionUninstall(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	unlock := d.lockExtLifecycle("uninstall")
+	defer unlock()
 	// Stop any running adapter process first so locked files on Windows can be
 	// removed cleanly, without destroying persisted credentials/cache until the
 	// directory removal itself succeeds.
@@ -557,6 +750,7 @@ func (d *Daemon) handleExtensionUninstall(w http.ResponseWriter, r *http.Request
 		companionOperationError(w, err)
 		return
 	}
+	d.forgetExtChatPlugin(id)
 	if d.extSupervisor != nil {
 		if err := d.extSupervisor.OnUninstall(r.Context(), id); err != nil {
 			companionWriteError(w, http.StatusInternalServerError, err.Error())
@@ -844,6 +1038,8 @@ func safeInlineBlobImageMIME(mime string) string {
 
 func extensionSupervisorError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, wsext.ErrPluginSpecInvalid):
+		companionWriteError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, wsext.ErrPluginNotFound):
 		companionWriteError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, wsext.ErrPluginDisabled), errors.Is(err, wsext.ErrTrustConsentRequired):

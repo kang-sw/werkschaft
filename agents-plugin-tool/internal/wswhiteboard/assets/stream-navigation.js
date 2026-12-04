@@ -552,15 +552,26 @@
     } else if (h.kind === 'raf' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(h.id);
     else if (h.kind === 'to' && typeof window.clearTimeout === 'function') window.clearTimeout(h.id);
   }
+  var sliceFrameBusy = false;
   function scheduleSlice(fn, opt) {
     var epoch = historyEpoch, immediate = !!(opt && opt.immediate);
     var handle = { done: false, kind: '', id: 0, ch: null };
-    var run = function () {
+    var run = function (deadline) {
       if (handle.done) return;
+      if (epoch === historyEpoch && typeof window.requestAnimationFrame === 'function' &&
+          (sliceFrameBusy || (deadline && !deadline.didTimeout && deadline.timeRemaining() < 3))) {
+        handle.kind = 'raf';
+        handle.id = window.requestAnimationFrame(function () { run(); });
+        return;
+      }
       handle.done = true;
       sliceHandles.delete(handle);
       if (epoch !== historyEpoch) return;
       if (!immediate && pagePaused()) { pausedSlices.push({ epoch: epoch, fn: fn }); return; }
+      if (typeof window.requestAnimationFrame === 'function') {
+        sliceFrameBusy = true;
+        window.requestAnimationFrame(function () { sliceFrameBusy = false; });
+      }
       fn();
     };
     if (!immediate && pagePaused()) { pausedSlices.push({ epoch: epoch, fn: fn }); return handle; }
@@ -680,7 +691,10 @@
     var ph = h.querySelector && h.querySelector('[data-wb-history-placeholder]');
     var hadReserved = !!(live && (live.hasAttribute('data-wb-reserved-h') || (live.style && live.style.minHeight)));
     if (!ph && !hadReserved && !(h.hasAttribute && h.hasAttribute('data-loading'))) return;
-    var kept = !inKeep && hadReserved && h.isConnected !== false ? kit.keep(h) : null;
+    var topic = h.closest && h.closest('section.topic');
+    var seen = kit.seen && kit.seen(topic || h, '0px');
+    var visible = seen ? seen.visible : topicVisible(h);
+    var kept = !inKeep && hadReserved && h.isConnected !== false && visible ? kit.keep(h) : null;
     if (ph) {
       if (ph.remove) ph.remove();
       else if (ph.parentNode) ph.parentNode.removeChild(ph);

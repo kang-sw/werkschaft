@@ -3,9 +3,11 @@
 One ticket per cycle: pick it, spawn one worker, act on its report, end on a
 verdict line. The worker implements and verifies; you edit no source.
 
-- Trivial ticket (no open decision, no new structure, files named, one
-  commit) → you may propose `/lead-delegate` instead; on
-  yes, delegate it and close the ticket citing the commit.
+- A trivial `todo/` or `ready/` ticket with a bounded 1–2-file change, no open
+  decision or new structure, and zero design or compatibility risk may take
+  the delegate-and-close shortcut without `ready/` promotion overhead; on
+  the user's yes, propose `/lead-delegate`, delegate it,
+  and close the ticket citing the commit.
 
 ## Select
 

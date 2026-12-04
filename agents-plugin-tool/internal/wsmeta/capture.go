@@ -243,7 +243,7 @@ func (s *Store) Captures(ctx context.Context) ([]Capture, error) {
 const captureColumns = `path, store, reply_id, session_gen, state, bytes, digest, read_error, attempt, captured_at, fence_state, fence_digest, fence_required, fence_mtime, fence_witness, import_status, import_detail`
 
 func loadCaptures(ctx context.Context, q querier) ([]Capture, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+captureColumns+` FROM legacy_captures ORDER BY path`)
+	rows, err := q.QueryContext(driverCtx(ctx), `SELECT `+captureColumns+` FROM legacy_captures ORDER BY path`)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +269,7 @@ type captureMeta struct {
 // loadCaptureMeta reads one capture row's state and fence columns.
 func loadCaptureMeta(ctx context.Context, q querier, rel string) (captureMeta, bool, error) {
 	var m captureMeta
-	err := q.QueryRowContext(ctx, `SELECT state, digest, fence_state, fence_digest, fence_witness, fence_kind, fence_required, fence_mtime, witness_digest, witness_mtime FROM legacy_captures WHERE path = ?`, rel).
+	err := q.QueryRowContext(driverCtx(ctx), `SELECT state, digest, fence_state, fence_digest, fence_witness, fence_kind, fence_required, fence_mtime, witness_digest, witness_mtime FROM legacy_captures WHERE path = ?`, rel).
 		Scan(&m.state, &m.digest, &m.fenceState, &m.fenceDigest, &m.fenceWitness, &m.fenceKind, &m.fenceRequired, &m.fenceMtime, &m.witnessDigest, &m.witnessMtime)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, false, nil
@@ -283,7 +283,7 @@ const (
 )
 
 func importState(ctx context.Context, q querier) (state string, attempt int, err error) {
-	rows, err := q.QueryContext(ctx, `SELECT key, value FROM meta WHERE key IN ('import_state', 'import_attempt')`)
+	rows, err := q.QueryContext(driverCtx(ctx), `SELECT key, value FROM meta WHERE key IN ('import_state', 'import_attempt')`)
 	if err != nil {
 		return "", 0, err
 	}
@@ -305,7 +305,7 @@ func importState(ctx context.Context, q querier) (state string, attempt int, err
 
 func setImportState(ctx context.Context, tx *sql.Tx, state string, attempt int) error {
 	for k, v := range map[string]string{"import_state": state, "import_attempt": strconv.Itoa(attempt)} {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
 			return err
 		}
 	}

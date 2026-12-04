@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -114,6 +115,7 @@ type mcpToken struct {
 	// cutover is the backend of a process started under the exec cutover
 	// (markMCPCutover), "" otherwise.
 	cutover                string
+	extChatAccess          []string
 	convHistoryAccess      bool
 	dashboardControlAccess bool
 	fileWrites             *wsfs.FileWriteSession
@@ -667,11 +669,21 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	// The token is the binding: only this resolution names the conversation.
 	hello.Conversation = t.id
 	hello.ExecCutover = t.cutover
+	hello.ExtChatAccess = slices.Clone(t.extChatAccess)
 	hello.ConvHistoryAccess = t.convHistoryAccess
 	hello.DashboardControlAccess = t.dashboardControlAccess
 	hello.FileWrites = t.fileWrites
 	hello.RecordExecLaunch = t.recordExecLaunch
 	return hello, t.void, "", recoveryAttemptID, false
+}
+
+// markMCPExtChatAccess binds trusted discovery state, never caller input.
+func (r *Runner) markMCPExtChatAccess(id string, plugins []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if t := r.mcpTokens[r.mcpTokenOf[id]]; t != nil {
+		t.extChatAccess = slices.Clone(plugins)
+	}
 }
 
 // markMCPConvHistoryAccess binds the start-time conv_history_access snapshot
@@ -835,6 +847,7 @@ func mcpSessionEnv(env []string, session *MCPSession) []string {
 
 // forgetMCP clears the record's ws-mcp session (Record.MCPToken).
 func (rec *Record) forgetMCP() {
+	rec.MCPExtChatAccess = nil
 	rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = "", "", nil, "", false, false
 	rec.MCPToolset = ""
 }

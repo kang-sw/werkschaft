@@ -121,8 +121,9 @@ type RailRow struct {
 	// an ended child, which can never become a child. KidApprovals and
 	// KidWorking roll the children's approval waits and work up onto the
 	// parent, shown while the page collapses it. KidBusy counts the
-	// descendants at work (railKidBusy), shown beside the toggle whatever
-	// the collapse state.
+	// descendants at work (railKidBusy). KidRunning and KidIdle partition
+	// direct attached sessions. KidSubagents totals descendant sessions and
+	// their running snapshot agents; these tokens stay visible when collapsed.
 	Group        string
 	Children     []RailRow
 	Child        bool
@@ -132,6 +133,9 @@ type RailRow struct {
 	KidApprovals int
 	KidWorking   bool
 	KidBusy      int
+	KidRunning   int
+	KidIdle      int
+	KidSubagents int
 	// Revive is how the dashboard brings an ended session back, on a daemon
 	// that hosts lead sessions: ReviveReopen for a closed hosted session,
 	// ReviveTakeover for a session a terminal harness ran, empty when it
@@ -264,6 +268,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		ExecJobs:    in.ExecJobs,
 		OwnExecJobs: in.OwnExecJobs,
 	}
+	row.Hover.OpenAsks = row.CountPolicy
 	if !live {
 		row.Revive, row.ReviveBlocked = railRevive(in)
 	}
@@ -276,6 +281,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			row.DeleteAt = seen.Add(retention).UnixMilli()
 		}
 	}
+	runningNativeAgents := 0
 	snap := in.Snapshot
 	if snap != nil {
 		row.LastTool = lastToolAt(snap.Lead)
@@ -286,6 +292,9 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			for _, a := range snap.Agents {
 				if a.Status == wslive.StatusRunning {
 					row.runningAgents++
+					if wslive.NativeAgentID(a.ID) {
+						runningNativeAgents++
+					}
 				}
 			}
 			bg, mon := taskBadgeCounts(snap)
@@ -317,7 +326,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			// having a process, never assuming safe-stop without holder proof.
 			row.HasProcess = true
 		}
-		if row.SafeStop && (!row.HasProcess || row.runningAgents > 0 || row.Working || row.permission || row.Approval != nil || row.BackgroundTasks > 0 || row.OwnExecJobs > 0) {
+		if row.SafeStop && (!row.HasProcess || runningNativeAgents > 0 || row.Working || row.permission || row.Approval != nil || row.BackgroundTasks > 0) {
 			row.SafeStop = false
 		}
 	}

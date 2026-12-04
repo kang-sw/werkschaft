@@ -444,9 +444,31 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 		}
 		if err != nil {
 			result.Remaining = append(result.Remaining, wsholder.StopFailure{Info: wsholder.Info{ID: id, PID: g.record.PID}, Error: err.Error()})
+			continue
 		}
+		h.retireGeneration(id, g, c)
 	}
 	return result, release
+}
+
+// retireGeneration drops an authoritatively shut-down generation and closes
+// its client immediately so a follow-up Scan, List, or StopAllFenced never
+// races remote socket teardown (EOF in finalInventory or a spurious reconnect).
+func (h *Hub) retireGeneration(id string, g *generation, c *core.Client) {
+	h.mu.Lock()
+	if h.generations[id] == g && g.client == c {
+		g.client = nil
+		delete(h.generations, id)
+		for _, e := range h.entries {
+			if e.generation == g {
+				h.retireEntryLocked(e)
+			}
+		}
+	}
+	h.mu.Unlock()
+	if c != nil {
+		_ = c.Close()
+	}
 }
 
 func finalInventory(ctx context.Context, c *core.Client) error {

@@ -304,27 +304,14 @@
     else if (e.data.wbDoc === "size") {
       if (typeof e.data.maximized === "boolean") {
         d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
-        if (e.data.maximized) {
-          window.__wbViewportTop = null;
-          if (window.WsView && typeof window.WsView.setViewportTop === "function") window.WsView.setViewportTop(null);
-        }
       }
       last = -1; size(); askRelays();
     }
     else if (e.data.wbDoc === "theme") {
       if (typeof e.data.maximized === "boolean") {
         d.documentElement.toggleAttribute("data-wb-max", e.data.maximized);
-        if (e.data.maximized) {
-          window.__wbViewportTop = null;
-          if (window.WsView && typeof window.WsView.setViewportTop === "function") window.WsView.setViewportTop(null);
-        }
       }
       theme(e.data.theme);
-    }
-    else if (e.data.wbDoc === "viewport") {
-      var vpTop = (typeof e.data.top === "number" && isFinite(e.data.top) && !d.documentElement.hasAttribute("data-wb-max")) ? e.data.top : null;
-      window.__wbViewportTop = vpTop;
-      if (window.WsView && typeof window.WsView.setViewportTop === "function") window.WsView.setViewportTop(vpTop);
     }
     else if (e.data.wbDoc === "img") relayed(e.data);
     else if (e.data.wbDoc === "unsel" && window.getSelection) window.getSelection().removeAllRanges();
@@ -353,6 +340,49 @@
       selQueued = false;
       var s = window.getSelection(), inside = s && body.contains(s.anchorNode) && body.contains(s.focusNode);
       var text = inside && !s.isCollapsed && s.rangeCount ? s.toString() : "";
+      if (text) {
+        var range = s.getRangeAt(0), base = range.commonAncestorContainer;
+        if (base.nodeType === 3) base = base.parentNode;
+        if (base.closest && base.closest(".wsv-cam-viewport")) text = "";
+        else if (base.querySelectorAll && Array.prototype.some.call(base.querySelectorAll(".wsv-cam-viewport"), function (el) { return range.intersectsNode(el); })) {
+          // Read styles on live nodes: stylesheet visibility is lost in a clone.
+          // Copy only intersecting nodes, clipping text at the range endpoints.
+          var fragment = d.createDocumentFragment(), root = range.commonAncestorContainer;
+          // A closed disclosure renders only its first direct summary branch.
+          function closedDetailBody(node) {
+            var parent = node.parentNode;
+            return parent && parent.nodeType === 1 && parent.matches("details:not([open])") && node !== parent.querySelector(":scope > summary");
+          }
+          function copySelected(node, parent) {
+            if (!range.intersectsNode(node) || closedDetailBody(node)) return;
+            if (node.nodeType === 3) {
+              var style = window.getComputedStyle(node.parentNode);
+              if (style.visibility === "hidden" || style.visibility === "collapse") return;
+              var start = node === range.startContainer ? range.startOffset : 0;
+              var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+              parent.appendChild(d.createTextNode(node.nodeValue.slice(start, end)));
+            } else if (node.nodeType === 1) {
+              if (node.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(node).display === "none") return;
+              var clone = node.cloneNode(false);
+              parent.appendChild(clone);
+              Array.prototype.forEach.call(node.childNodes, function (child) { copySelected(child, clone); });
+            }
+          }
+          // The common ancestor itself is not included by cloneContents either.
+          var ancestor = root.nodeType === 1 ? root : root.parentNode, excluded = false;
+          for (var el = ancestor; el && el.nodeType === 1; el = el.parentNode) {
+            if (closedDetailBody(el) || el.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(el).display === "none") { excluded = true; break; }
+          }
+          if (!excluded) Array.prototype.forEach.call(root.childNodes, function (child) { copySelected(child, fragment); });
+          // Detached textContent omits rendered block and explicit line breaks.
+          fragment.querySelectorAll("br, p, div, li, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6").forEach(function (el) {
+            el.parentNode.insertBefore(d.createTextNode("\n"), el);
+            if (el.tagName.toLowerCase() !== "br") el.parentNode.insertBefore(d.createTextNode("\n"), el.nextSibling);
+            else el.remove();
+          });
+          text = fragment.textContent.replace(/\n{3,}/g, "\n\n").trim();
+        }
+      }
       if (!text && !selLast) return;
       selLast = text;
       var r = null;
@@ -391,7 +421,7 @@
   d.addEventListener("click", function (e) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var t = e.target, a = t && t.closest && t.closest("a"), img = t && t.closest && t.closest("img");
-    if (t && t.closest && t.closest(".wsv-canvas-shell, .wsv-zoom-overlay, .wbref")) return;
+    if (t && t.closest && t.closest(".wsv-canvas-shell, .wsv-zoom-overlay, .wbref, .wsact")) return;
     if (!t || !t.closest || (a && (a.hasAttribute("data-wl") || (a.getAttribute("href") || "").charAt(0) === "#"))) return;
     if (img) {
       if (!img.complete || !img.naturalWidth) return;
@@ -438,6 +468,29 @@
     var a = e.target && e.target.closest && e.target.closest("a[data-wl]:not([href])");
     if (a && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); link(a, e); }
   });
+  function activateWsAct(ev) {
+    var keyboard = ev.type === "keydown";
+    if (keyboard && ev.key !== "Enter" && ev.key !== " " && ev.key !== "Spacebar") return;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var btn = ev.target && ev.target.closest && ev.target.closest('span.wsact[role="button"][data-ws-act]');
+    if (!btn) return;
+    // A span has no native keyboard click; handle it once and keep Space from scrolling.
+    if (keyboard) ev.preventDefault();
+    if (ev.isTrusted !== true || (keyboard ? ev.repeat : ev.button !== 0)) return;
+    var sel = window.getSelection();
+    if ((sel && !sel.isCollapsed) || (navigator.userActivation && navigator.userActivation.isActive !== true)) return;
+    var params = {};
+    try {
+      var p = JSON.parse(btn.getAttribute("data-ws-act-params"));
+      if (p && typeof p === "object" && !Array.isArray(p)) params = p;
+    } catch (e) { /* malformed params fall back to an empty object */ }
+    var labelEl = btn.querySelector(".wsact-lbl");
+    var label = (labelEl ? labelEl.textContent : btn.textContent).replace(/^\u2060+/, "").trim();
+    if (!keyboard) ev.preventDefault();
+    post({ wbDoc: "act", action: btn.getAttribute("data-ws-act"), params: params, label: label });
+  }
+  d.addEventListener("click", activateWsAct);
+  d.addEventListener("keydown", activateWsAct);
   // Ctrl+` (the host's rail key, same test): a key pressed in this frame
   // reaches only this document, so the frame hands it to the host
   // ({wbDoc: "rail"}), which decides whether the rail toggles.

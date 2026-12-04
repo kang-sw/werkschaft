@@ -19,6 +19,7 @@ var wsSettingsChoiceLabels = {
   query.delete("frame");
   query.delete("modal");
   var requestedSection = query.get("section");
+  if (requestedSection === "profiles") requestedSection = "execution";
   var requestedProvider = query.get("provider");
   query.delete("section");
   query.delete("provider");
@@ -30,7 +31,7 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["workflow", "prompts", "agents", "tier_routing", "profiles", "account", "voice", "companion", "companion_avatars", "companion_soul", "compaction", "adapters", "extensions"];
+  var sections = ["workflow", "execution", "compaction", "review", "prompts", "agents", "tier_routing", "account", "voice", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
   var adapters = ["claude", "agy", "dashboard"];
   function isCompanionSection(name) {
     return name === "companion" || name === "companion_avatars" || name === "companion_soul";
@@ -44,14 +45,14 @@ var wsSettingsChoiceLabels = {
     workflow: "js.settings.section.workflow", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
     account: "js.settings.section.account", voice: "js.settings.section.voice", compaction: "js.settings.section.compaction",
     adapters: "js.settings.section.adapters", extensions: "js.settings.section.extensions", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
-    companion_soul: "js.settings.section.companion_soul", profiles: "js.settings.section.profiles", prompts: "js.settings.section.prompts",
+    companion_soul: "js.settings.section.companion_soul", execution: "js.settings.section.execution", review: "js.settings.section.review", hosted: "js.settings.section.hosted", prompts: "js.settings.section.prompts",
     claude: "js.settings.section.claude", agy: "js.settings.section.agy", dashboard: "js.settings.section.dashboard"
   };
   var sectionNotes = {
     workflow: "js.settings.section_note.workflow", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
     account: "js.settings.section_note.account", voice: "js.settings.section_note.voice", compaction: "js.settings.section_note.compaction",
     adapters: "js.settings.section_note.adapters", extensions: "js.settings.section_note.extensions", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
-    companion_soul: "js.settings.section_note.companion_soul", profiles: "js.settings.section_note.profiles", prompts: "js.settings.section_note.prompts"
+    companion_soul: "js.settings.section_note.companion_soul", execution: "js.settings.section_note.execution", review: "js.settings.section_note.review", hosted: "js.settings.section_note.hosted", prompts: "js.settings.section_note.prompts"
   };
   var scope = query.get("scope") || "global";
   var selection = {
@@ -66,6 +67,13 @@ var wsSettingsChoiceLabels = {
   var snapshot = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "workflow";
   var adapterTouched = false;
   var adapter = "claude", filter = "all", focusedTierProvider = "";
+  var compactionRole = "lead";
+  var compactionThresholdKeys = [
+    "compaction.lead_advisory",
+    "compaction.lead_hard",
+    "compaction.worker_advisory",
+    "compaction.worker_hard"
+  ];
   var buckets = new Map(), warnings = new Map(), openLayers = new Set();
   var catalog = window.WsSettingsCatalog;
   var specs = new Map(catalog.map(function (spec) { return [spec.key, spec]; }));
@@ -166,8 +174,6 @@ var wsSettingsChoiceLabels = {
 
   var dcSettingsGen = 0;
   var dcSettingsRefs = new Map();
-  // Same-origin ref resolver for the shell's interactive guide overlay
-  // (dashboard-daemon-guide.js); an Element cannot cross postMessage.
   window.wsDaemonGuideRef = function (gen, ref) {
     var g = Number(gen) || 0;
     if (!dcSettingsGen || (g && g !== dcSettingsGen)) return { error: "stale_ref" };
@@ -337,8 +343,6 @@ var wsSettingsChoiceLabels = {
   });
   if (modal) document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
-    // Consume before target handlers or native search clearing can erase the
-    // inner state; one key press must never also dismiss the outer modal.
     var combo = window.WsSettingsCombobox;
     if (combo && combo.closeActive && combo.closeActive()) {
       event.preventDefault();
@@ -524,29 +528,39 @@ var wsSettingsChoiceLabels = {
     throw err;
   }
 
+  function sectionVisible(name) {
+    return name === "account" ? !!account : name === "voice" ? !!voice : name === "extensions" ? !!extensionsPanel : true;
+  }
+
   var moduleCtx = {
     el, button, append, svgIcon, tr, request, navigate, scopeHref, scopeName, sectionName,
     shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries, isCompanionSection,
-    renderCounts, renderContent, syncAccountRemedy, openTransfer,
-    callerState: {},
-    catalog, content, buckets, warnings, openLayers, extension, preferences, adapters, scopes,
+    renderCounts, renderContent, syncAccountRemedy, openTransfer, specFor, selectSection,
+    visible: sectionVisible, callerState: {},
+    view, search, catalog, content, buckets, warnings, openLayers, extension, preferences,
+    adapters, scopes, filterLabels, sectionNotes,
     getScope: () => scope, getSelection: () => selection, getSnapshot: () => snapshot,
-    getActiveSection: () => activeSection, getAccount: () => account,
+    getActiveSection: () => activeSection, getAccount: () => account, getFilter: () => filter,
     getPreferenceEditor: () => preferenceEditor, getFocusedTierProvider: () => focusedTierProvider,
-    setFocusedTierProvider: v => { focusedTierProvider = v; }
+    setFocusedTierProvider: v => { focusedTierProvider = v; },
+    setAdapter: v => { adapter = v; adapterTouched = true; },
+    setCompactionRole: v => { compactionRole = v; }
   };
   var rows = window.WsSettingsRows.create(moduleCtx);
   moduleCtx.rows = rows;
   var tierMatrix = window.WsSettingsTierMatrix.create(moduleCtx);
   moduleCtx.tierMatrix = tierMatrix;
+  var searchUI = window.WsSettingsSearch.create(moduleCtx);
 
   function accountLink(label, action) {
     return append(button("account-link", tr(label), action), svgIcon("l-chevron-right"));
   }
 
   function selectSection(name, provider) {
+    if (name === "profiles") name = "execution";
     if (name === "account" && provider === "voice") { name = "voice"; provider = ""; }
-    if ((name === "account" && !account) || (name === "voice" && !voice)) return;
+    if (!sectionVisible(name)) return;
+    if (searchUI.query()) searchUI.clear(true);
     var wasAccount = activeSection === "account", wasVoice = activeSection === "voice";
     var wasAuth = wasAccount || wasVoice, wasMachine = isMachineSection(activeSection);
     var goingToAccount = name === "account", goingToVoice = name === "voice";
@@ -605,17 +619,8 @@ var wsSettingsChoiceLabels = {
       accountLink("js.settings.account.manage", function () { selectSection("account", provider); }));
   }
 
-  function matches(entry, spec) {
-    var term = search.value.trim().toLocaleLowerCase();
-    var text = [entry.key, window.wsT(spec.label), window.wsT(spec.description)].join(" ").toLocaleLowerCase();
-    if (term && !text.includes(term)) return false;
-    if (filter === "overridden") return rows.selected(entry) !== undefined;
-    if (filter === "shadowed") return rows.shadowed(entry);
-    if (filter === "editable") return editable(entry, spec);
-    return true;
-  }
+  function matches(entry, spec) { return searchUI.matches(entry, spec); }
 
-  // Rows with a non-panel surface (deprecated aliases) stay cataloged, unrendered.
   function sectionEntries(name) {
     var target = name === "companion_avatars" || name === "companion_soul" ? "companion" : name;
     return snapshot ? snapshot.entries.filter(function (entry) {
@@ -638,8 +643,6 @@ var wsSettingsChoiceLabels = {
     }
   }
 
-  // companionLevel reads dashboard.companion_level from the snapshot; an
-  // older daemon without it falls back to the legacy enabled flag (on = avatar).
   function companionLevel() {
     var find = function (key) { return snapshot && snapshot.entries.find(function (e) { return e.key === key; }); };
     var level = find("dashboard.companion_level");
@@ -674,8 +677,7 @@ var wsSettingsChoiceLabels = {
   function renderSections() {
     var nav = view.querySelector("[data-settings-sections]");
     nav.replaceChildren(...window.WsSettingsNav.render({
-      el, button, append, tr, sectionName, active: activeSection, select: selectSection,
-      visible: function (name) { return name === "account" ? !!account : name === "voice" ? !!voice : true; }
+      el, button, append, tr, sectionName, active: activeSection, select: selectSection, visible: sectionVisible
     }));
     var bar = view.querySelector("[data-settings-filters]");
     bar.replaceChildren(...Object.keys(filterLabels).map(function (name) {
@@ -708,6 +710,12 @@ var wsSettingsChoiceLabels = {
     if (activeSection !== "extensions" && extensionsPanel && typeof extensionsPanel.teardownPanels === "function") {
       extensionsPanel.teardownPanels();
     }
+    if (searchUI.query()) {
+      preferenceEditor = null;
+      searchUI.renderResults();
+      return;
+    }
+    searchUI.syncNav();
     if (activeSection === "account") {
       if (!account.panel.isConnected) {
         preferenceEditor = null;
@@ -779,7 +787,7 @@ var wsSettingsChoiceLabels = {
           content.querySelector(".subtab[aria-pressed=true]").focus();
         });
         tab.setAttribute("aria-pressed", String(adapter === name));
-        var size = catalog.filter(function (spec) { return spec.section === name; }).length;
+        var size = catalog.filter(function (spec) { return spec.section === name && !spec.surface; }).length;
         return append(tab, el("span", "scnt", size));
       }));
       content.append(tabs);
@@ -813,6 +821,7 @@ var wsSettingsChoiceLabels = {
       });
       if (companionPanel) list.append(companionPanel);
       content.append(list.children.length ? list : el("p", "info-note", tr("js.settings.no_results")));
+      searchUI.reapplyJump();
       return;
     }
     if (activeSection === "prompts" && preferences) {
@@ -827,23 +836,115 @@ var wsSettingsChoiceLabels = {
       });
       if (preferenceEditor) list.append(preferenceEditor.card);
     }
-    var rowGroup = null;
-    function appendRow(node) {
-      if (!rowGroup) {
-        rowGroup = el("div", "sgroup");
-        list.append(rowGroup);
-      }
-      rowGroup.append(node);
+    var grouper = searchUI.createGrouper(list);
+    var cmpMounted = false;
+    function buildCompactionWidget(items) {
+      if (!window.WsCompactionWidget) return null;
+      var bucket = rows.activeBucket("compaction", items);
+      var slotMap = [
+        ["lead_advisory", "compaction.lead_advisory"],
+        ["lead_hard", "compaction.lead_hard"],
+        ["worker_advisory", "compaction.worker_advisory"],
+        ["worker_hard", "compaction.worker_hard"]
+      ];
+      var found = {};
+      var leadMatched = false;
+      var workerMatched = false;
+      slotMap.forEach(function (pair) {
+        var slot = pair[0];
+        var key = pair[1];
+        var listRows = byKey.get(key) || [];
+        var cur = listRows.find(function (e) { return e.selectors.harness === bucket; });
+        var kSpec = specFor(key);
+        if (!cur || !kSpec) return;
+        found[slot] = { entry: cur, spec: kSpec };
+        if (matches(cur, kSpec)) {
+          if (slot.startsWith("lead_")) leadMatched = true;
+          else workerMatched = true;
+        }
+      });
+      if (!leadMatched && !workerMatched) return null;
+      var initialRole = compactionRole;
+      if (workerMatched && !leadMatched) initialRole = "worker";
+      else if (leadMatched && !workerMatched) initialRole = "lead";
+      var widgetValues = {};
+      slotMap.forEach(function (pair) {
+        var slot = pair[0];
+        var info = found[slot];
+        if (!info) return;
+        var entry = info.entry;
+        var kSpec = info.spec;
+        var canEdit = editable(entry, kSpec);
+        var val = scope === "builtin" ? entry.default : rows.selected(entry);
+        if (val === undefined) val = entry.value;
+        if (extension.value) val = extension.value(entry, selection, val);
+        var hBucket = entry.selectors && entry.selectors.harness;
+        var keySuffix = hBucket && hBucket !== "*" ? "." + hBucket : "";
+        widgetValues[slot] = {
+          key: entry.key,
+          raw: val,
+          defaultRaw: entry.default,
+          keyLabel: entry.key + keySuffix,
+          description: tr(kSpec.description),
+          editable: canEdit,
+          lockReason: !canEdit ? rows.reasonLabel(entry, kSpec) : "",
+          overridden: rows.selected(entry) !== undefined,
+          hasDraft: !!(extension.hasDraft && extension.hasDraft(entry, selection)),
+          entry: entry,
+          spec: kSpec,
+          warnings: rows.renderWarnings(entry),
+          renderProvenance: function () {
+            return rows.renderKeyProvenance(entry, kSpec);
+          },
+          onMountField: function (fieldEl) {
+            if (extension.renderRow) {
+              extension.renderRow({
+                entry: entry,
+                spec: kSpec,
+                selection: selection,
+                row: fieldEl,
+                control: fieldEl,
+                form: fieldEl,
+                editable: canEdit,
+                syncDrawer: function () {
+                  var existing = fieldEl.querySelector(".layer-drawer");
+                  if (existing && existing.isConnected) {
+                    var fresh = rows.buildLayerDrawer(entry, kSpec, existing.id);
+                    fresh.hidden = existing.hidden;
+                    existing.replaceWith(fresh);
+                  }
+                }
+              });
+            }
+          }
+        };
+      });
+      return window.WsCompactionWidget.render({
+        mode: "settings",
+        queueKey: scope + ":" + (selection.target || "") + ":" + bucket,
+        initialRole: initialRole,
+        onRoleChange: function (nextRole) { compactionRole = nextRole; },
+        values: widgetValues,
+        onSaveKey: rows.boundSubmit(),
+        t: tr
+      });
     }
     for (var spec of catalog) {
       if (spec.section !== (activeSection === "adapters" ? adapter : activeSection)) continue;
       for (var [key, listRows] of byKey) {
         if (specFor(key) !== spec) continue;
         if (preferences && preferences.replaces(key, listRows)) continue;
+        if (activeSection === "compaction" && compactionThresholdKeys.includes(key) && window.WsCompactionWidget) {
+          if (!cmpMounted) {
+            cmpMounted = true;
+            var cmp = buildCompactionWidget(compaction);
+            if (cmp) grouper.add(spec, cmp, "block");
+          }
+          continue;
+        }
         if (spec.control === "tier") {
           if (listRows.some(function (entry) { return matches(entry, spec); })) {
-            rowGroup = null;
-            list.append(tierMatrix.renderTier(listRows, spec));
+            grouper.add(spec, tierMatrix.renderTier(listRows, spec), "block");
           }
           continue;
         }
@@ -852,15 +953,13 @@ var wsSettingsChoiceLabels = {
         var selectedRow = listRows.find(function (entry) { return entry.selectors.harness === bucket; });
         if (selectedRow && matches(selectedRow, spec)) {
           if (spec.control === "tier_routing" && window.WsSettingsTierRouting) {
-            rowGroup = null;
-            list.append(tierMatrix.tierRoutingRow(selectedRow, spec));
+            grouper.add(spec, tierMatrix.tierRoutingRow(selectedRow, spec), "block");
           } else if (spec.control === "profile" || spec.control === "prompt") {
-            rowGroup = null;
-            list.append(rows.renderRow(selectedRow, spec));
+            grouper.add(spec, rows.renderRow(selectedRow, spec), "block");
           } else {
-            appendRow(rows.renderRow(selectedRow, spec));
+            grouper.add(spec, rows.renderRow(selectedRow, spec), "row");
             if (key === "agent.worker_supervisor") {
-              appendRow(append(el("div", "info-note"), accountLink("js.settings.supervisor.tier_routing", showTierRouting), el("span", "", " " + tr("js.settings.supervisor.stages"))));
+              grouper.add(spec, append(el("div", "info-note"), accountLink("js.settings.supervisor.tier_routing", showTierRouting), el("span", "", " " + tr("js.settings.supervisor.stages"))), "note");
             }
           }
         }
@@ -870,7 +969,6 @@ var wsSettingsChoiceLabels = {
     content.append(list.children.length ? list : el("p", "info-note", tr("js.settings.no_results")));
   }
 
-  // The dialog owns transient transfer state; existing editors keep their drafts.
   var transferModule;
   var transferLoading = false;
   var transferDraftSelector = "input, textarea, select, .tg, .settings-choice";

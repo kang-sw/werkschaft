@@ -265,7 +265,7 @@
       if (ok === false) return;
       glWalkTo(head, GP_PAGES, land);
     }
-    if (!gl.commits.length || !gl.loaded) glLoad(false, walk);
+    if (!gl.commits.length || !gl.loaded) glLoad(false, walk, true);
     else walk();
   }
   if (gpE.pill) gpE.pill.addEventListener("click", function () { if (!gpE.pill.disabled) gpJump(); });

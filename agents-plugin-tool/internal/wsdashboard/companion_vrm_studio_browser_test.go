@@ -115,6 +115,7 @@ func startCompanionVrmBrowserFixture(t *testing.T, prefix string, configure ...f
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 		o.WorkspacesFile = wsFile
+		o.Tracker = &fakeTracker{stores: []TrackerStore{}}
 	})
 	now := time.Now()
 	for i := 1; i <= 5; i++ {

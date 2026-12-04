@@ -30,10 +30,6 @@
     return null;
   }
   function keyStr(k) { return !k ? "" : k.card ? "c:" + k.card : k.topic !== undefined ? "t:" + k.topic : ""; }
-  function parseKeyStr(s) {
-    if (!s || !s.indexOf) return null;
-    return s.indexOf("t:") === 0 ? { topic: s.slice(2) } : s.indexOf("c:") === 0 ? { card: s.slice(2) } : null;
-  }
   function matchesKey(n, key) { var nk = keyOf(n); return !!(nk && key && keyStr(nk) === keyStr(key)); }
   function boardItems() {
     if (!o || !o.board) return [];
@@ -185,9 +181,10 @@
       if (!!s !== !!p) { syncPlaceholder(src, true); return; }
       if (!s) continue;
       if (p.hidden !== s.hidden) p.hidden = s.hidden;
-      var sn = s.querySelector && s.querySelector(".n"), pn = p.querySelector && p.querySelector(".n");
-      if (sn && pn) { if (pn.textContent !== sn.textContent) pn.textContent = sn.textContent; }
-      else if (p.textContent !== s.textContent) { syncPlaceholder(src, true); return; }
+      ["title", "aria-label", "data-status-count"].forEach(function (attr) {
+        var value = s.getAttribute(attr);
+        if (p.getAttribute(attr) !== value) p.setAttribute(attr, value);
+      });
     }
   }
   function setPreviewLoading(loading) {
@@ -392,10 +389,11 @@
       st.setProperty("--ov-height", Math.max(120, colBottom - top) + "px");
     }
   }
-  function revealOverlayCard(card) {
+  function revealOverlayCard(card, center) {
     if (!overlay || !overlay.scroll || !card || !card.getBoundingClientRect || !overlay.scroll.getBoundingClientRect) return;
     var sr = overlay.scroll.getBoundingClientRect(), cr = card.getBoundingClientRect(), pad = 8;
-    if (cr.top < sr.top + pad) overlay.scroll.scrollTop += cr.top - sr.top - pad;
+    if (center) overlay.scroll.scrollTop += (cr.top + cr.bottom - sr.top - sr.bottom) / 2;
+    else if (cr.top < sr.top + pad) overlay.scroll.scrollTop += cr.top - sr.top - pad;
     else if (cr.bottom > sr.bottom - pad) overlay.scroll.scrollTop += cr.bottom - sr.bottom + pad;
   }
   function rove(card, focus, scrollIntoPanel) {
@@ -571,14 +569,14 @@
     if (!on && releaseCallbacks.length) releaseCallbacks.splice(0).forEach(function (fn) { fn(); });
   }
   function currentBoardKey() {
-    var cur = o.board.querySelector("section.topic[data-current], .bcard[data-current]");
-    if (cur && !cur.hasAttribute("data-state-filtered")) return keyOf(cur);
-    if (window.WsBoardAnchor && window.WsBoardAnchor.key) {
-      var ak = parseKeyStr(window.WsBoardAnchor.key());
-      if (ak && findBoardNode(ak)) return ak;
+    var a = window.WsBoardAnchor, wi = a && a.free() && a.windowInfo();
+    var s = scroller(o.board), v = view(s), mid = (v.top + v.bottom) / 2;
+    var list = wi ? wi.list : boardItems(), n = null;
+    for (var i = 0; i < list.length; i++) {
+      n = list[i];
+      var bottom = wi ? v.top + wi.posOf(n) + wi.heightOf(n) - s.scrollTop : n.getBoundingClientRect().bottom;
+      if (bottom > mid) break;
     }
-    var s = scroller(o.toolbar), v = view(s), face = o.toolbar && o.toolbar.firstChild;
-    var n = face ? anchor(boardItems(), face.getBoundingClientRect(), v, o.toolbar.hasAttribute("data-floating")) : boardItems()[0];
     return keyOf(n);
   }
   function filter(run) {
@@ -595,7 +593,7 @@
   }
   function enter(state) {
     if (!o || on || doc.querySelector(".bcard[data-max], section.topic[data-max], details.entry-panel[data-max]")) return;
-    var initKey = state && state.key && findBoardNode(state.key) ? state.key : currentBoardKey();
+    var initKey = currentBoardKey() || (state && state.key && findBoardNode(state.key) ? state.key : null);
     var initNode = initKey ? findBoardNode(initKey) : null;
     if (initNode && initNode.hasAttribute("data-state-filtered")) { initNode = boardItems()[0] || null; initKey = keyOf(initNode); }
     entry = { key: initKey };
@@ -607,10 +605,11 @@
     mountOverlay();
     rovedKey = initKey ? keyStr(initKey) : null;
     bindPreviewCancel();
-    refresh({ focus: true, reveal: true });
+    refresh({ focus: true });
     var cards = overlayCards();
     var initial = (rovedKey && overlay && overlay.cards.get(rovedKey)) || cards[0] || null;
     if (initial && canPreview()) { showPreview(initial); positionOverlay(); }
+    revealOverlayCard(initial, true);
     save(); changed(); notifyDone();
     if (!state) hint();
   }

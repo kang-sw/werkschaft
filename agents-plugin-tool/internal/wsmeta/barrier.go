@@ -95,7 +95,7 @@ func (s *Store) interrupted(reason error) error {
 // (re-review fd1cff5e). The capture columns are checked as well.
 func cutoverStarted(ctx context.Context, q querier) (bool, error) {
 	var started bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key = '`+cutoverStartedKey+`')
+	err := q.QueryRowContext(driverCtx(ctx), `SELECT EXISTS(SELECT 1 FROM meta WHERE key = '`+cutoverStartedKey+`')
 		OR EXISTS(SELECT 1 FROM legacy_captures
 			WHERE fence_required = 1 OR fence_state != 'none' OR fence_witness != '' OR witness_digest != '')`).Scan(&started)
 	return started, err
@@ -106,7 +106,7 @@ const cutoverStartedKey = "cutover_started"
 
 // markCutoverStarted records, inside tx, that a fence record exists.
 func markCutoverStarted(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, '1') ON CONFLICT(key) DO NOTHING`, cutoverStartedKey)
+	_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO meta(key, value) VALUES(?, '1') ON CONFLICT(key) DO NOTHING`, cutoverStartedKey)
 	return err
 }
 

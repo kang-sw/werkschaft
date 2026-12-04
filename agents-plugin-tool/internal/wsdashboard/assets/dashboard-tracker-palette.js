@@ -294,6 +294,7 @@
     if (tkSupport) tkAdapter.ext = supExt();
     tkApi = window.WsTracker.mount(tkAdapter, paletteSearch(paletteFiles({ header: header, qsSlot: slot, pageParent: wrap.querySelector(":scope > .dbody") || wrap, storagePrefix: "ws.tracker.", onRender: tlTracker,
       drawerHeight: drMax, drawerBoundary: $("composer"), searchRows: paletteRows, searchPick: palettePick })));
+    window.WsExtChatHost = { openRegister: tkApi.openRegister, closeStore: tkApi.closeStore, height: drMax };
     if (load(DR_SEARCH) === "1" || tkWantSearch) tkApi.openSearch();
     tkWantSearch = false;
   }

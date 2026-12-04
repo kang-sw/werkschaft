@@ -48,11 +48,11 @@ func TestRailHoverUpdatesBrowser(t *testing.T) {
 			mark = fmt.Sprintf(`data-span="%d"`, lead.PreviousTurnMs)
 		}
 		writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
-			SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000, Lead: lead,
+			SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000, Lead: lead, Agents: []wslive.Agent{{ID: "hover-child", Status: wslive.StatusRunning}},
 		})
 		// The fake source does not fingerprint snapshots itself; model the
 		// production source's changed fingerprint to wake the rail stream.
-		f.src.set("livesession", SessionData{HasBoard: true, Fingerprint: now.String(), SnapshotUpdatedAt: now})
+		f.src.set("livesession", SessionData{HasBoard: true, CountPolicy: map[bool]int{true: 2, false: 1}[r.URL.Query().Get("asks") == "2"], Fingerprint: now.String(), SnapshotUpdatedAt: now})
 		f.d.Index().Refresh()
 		json.NewEncoder(w).Encode(map[string]string{"at": mark})
 	}))

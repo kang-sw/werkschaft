@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -81,6 +82,8 @@ type DaemonOptions struct {
 	// layer. Startup retains it and records its identity under the singleton
 	// lock so hosted launchers can restart without a plugin installation.
 	Executable string
+	// ExecutableInfo is stable identity captured around the startup hash.
+	ExecutableInfo os.FileInfo
 	// Proxy builds the MCP sessions the daemon hosts for the launchers
 	// that connect to ProxyPath (proxy.go); nil leaves the route off.
 	Proxy ProxyHandler
@@ -103,6 +106,9 @@ type DaemonOptions struct {
 	// Agents is the agent runner the daemon hosts; nil serves no agent
 	// routes.
 	Agents AgentHost
+	// AlarmDisarmer removes a one-shot alarm after an alert channel accepts it.
+	// Nil leaves alarms untouched.
+	AlarmDisarmer AlarmDisarmer
 	// LeadNudges starts after runner recovery and stops before the daemon
 	// releases its cache-root lock. It runs without pages or an index.
 	LeadNudges interface {
@@ -305,6 +311,7 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	gitReads               gitReadCache
 	remoteBridge           atomic.Pointer[wsremote.Bridge]
 	remoteConnID           atomic.Uint64
 	companionPacks         CompanionPackStore
@@ -316,21 +323,30 @@ type Daemon struct {
 	companionSources companionSourceCache
 
 	// Extension marketplace & ws-ext/v1 runtime host (extension_host.go).
-	extensions    ExtensionStore
-	extFetch      extensionFetcher
-	extSources    extensionSourceCache
-	extPanels     extensionPanelStore
-	extCache      *wsext.CacheStore
-	extCacheErr   string
-	extBlobs      *wsext.BlobStore
-	extEphemeral  *wsext.EphemeralBus
-	extState      *wsext.StateStore
-	extSupervisor *wsext.Supervisor
-	extChat       *wschat.Service
+	extensions                  ExtensionStore
+	extLifecycleMu              sync.Mutex
+	extTestBeforeLifecycleLock  func(op string)
+	extTestAfterLocalUnregister func(id string)
+	extTestBeforeEnableWait     func(id string)
+	extFetch                    extensionFetcher
+	extSources                  extensionSourceCache
+	extPanels                   extensionPanelStore
+	extCache                    *wsext.CacheStore
+	extCacheErr                 string
+	extBlobs                    *wsext.BlobStore
+	extEphemeral                *wsext.EphemeralBus
+	extState                    *wsext.StateStore
+	extSupervisor               *wsext.Supervisor
+	extChat                     *wschat.Service
+	extChatEvents               extChatEventBus
+	extChatNamesMu              sync.RWMutex
+	extChatNames                map[string]string
 
 	// auditRead, when set, replaces the audit store for the audit query
 	// routes (a test's fixture store).
 	auditRead auditViewer
+
+	initialRefreshDone chan struct{}
 
 	dir       string
 	home      string
@@ -364,7 +380,12 @@ type Daemon struct {
 	// convReveals broadcasts conv.reveal highlight/jump events to rail streams.
 	convReveals convRevealHub
 	// memosHub broadcasts global memo mutations as "memos" events to streams.
-	memosHub memoEventHub
+	memosHub       memoEventHub
+	userAlertsOnce sync.Once
+	userAlerts     *UserAlertRouter
+	localAlertSink *LocalDashboardSink
+	alarmDisarmer  atomic.Pointer[AlarmDisarmer]
+	userAlarms     atomic.Pointer[UserAlarmService]
 	// convIdx is the daemon's held Type 4 SQLite FTS5 conversation index
 	// (conv_host.go), opened under dashboard.lock and closed before unlock.
 	convIdx                 *wsconvidx.Store

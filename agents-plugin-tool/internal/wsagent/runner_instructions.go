@@ -12,6 +12,8 @@ import (
 
 // Instruction files a process appends to its system prompt, and the lead workflow manual.
 
+const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake this session across manual sleep or auto-parking, prefer daemon-persistent `ws/cron` over harness-local in-process timers such as a native `schedule` tool."
+
 // composeInstructions writes the instruction file a process appends to the
 // harness's own system prompt: agent.spawn's system prompt, the profile's
 // instruction file or builtin text, workerNotes (when non-empty, for every
@@ -19,7 +21,7 @@ import (
 // session key and direct parent's reply address, followed by steer, the
 // native-subagent line (Runner.subagentSteer; "" for none), and the checkout
 // manuals summary index when present. It returns "" when there is nothing to append.
-func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string) (string, error) {
+func composeInstructions(dir string, rec Record, p Profile, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
 	var parts []string
 	if text := strings.TrimSpace(system); text != "" {
 		parts = append(parts, text)
@@ -51,6 +53,11 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 			key += " " + steer
 		}
 		parts = append(parts, key)
+	}
+	for _, catalog := range toolCatalog {
+		if text := strings.TrimSpace(catalog); text != "" {
+			parts = append(parts, text)
+		}
 	}
 	// Snapshot the child's checkout once per instruction build, never per turn.
 	// ManualsList opens/stat/reads/closes one directory and reads each markdown
@@ -88,7 +95,7 @@ func composeInstructions(dir string, rec Record, p Profile, system, workerNotes,
 func composeLeadInstructions(dir string, rec Record, manual, steer string, commands bool) (string, error) {
 	intro := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement (no ferrule call, no fresh-bootstrap key). ", rec.WSKey)
-	text := ""
+	text := hostedLeadCronGuidance + " "
 	if steer != "" {
 		text += steer + " "
 	}
@@ -115,7 +122,18 @@ func composeLeadInstructions(dir string, rec Record, manual, steer string, comma
 		text = intro + text
 		if rec.CompanionRole != companionRoleWork {
 			text += "\n\nPlace <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
-			text += "\nIn hosted chat replies, <ws:view> renders directly (even without a board) for structured explanations, readable articles (<v:article>, <v:em>, <v:term>, <v:deep>, <v:compare>, <v:steps>), and interactive diagrams (<v:mermaid>); read ws/convention.read(name: \"ws-view\") before authoring one."
+			if rec.WhiteboardOnly && rec.CompanionRole == "" {
+				convention, err := wsdoc.ReadConvention("ws-view")
+				if err != nil {
+					return "", fmt.Errorf("read ws-view convention: %w", err)
+				}
+				text += "\n\n" + strings.TrimSpace(convention)
+			} else if !rec.WhiteboardOnly {
+				text += "\n" + `In hosted chat replies, <ws:view> renders directly for structured explanations; start <ws:view> at column 0, outside code fences.
+Inside <wb:panel>, wrap the view in <wb:raw>...</wb:raw>, with <ws:view> on its own line.
+Use <v:article>, <v:beat num="01" title="...">, <v:lead>, <v:compare>, <v:deep>, and <v:mermaid> for diagrams; Markdown is enabled inside <v:article>.
+Read ws/convention.read(name: "ws-view") only for advanced tags or state expressions.`
+			}
 		}
 	}
 	path := filepath.Join(dir, "instructions.md")

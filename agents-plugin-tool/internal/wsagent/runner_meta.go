@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -195,7 +196,7 @@ func (r *Runner) RecordByReplyID(replyID string) (Record, bool) {
 // AgentRecord implements wsdashboard.AgentMetadataHost using the runner's
 // in-memory conversation records.
 func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, bool) {
-	rec, ok := r.RecordByReplyID(replyID)
+	rec, ok := r.memoryRecordOf(replyID)
 	if !ok {
 		return wsdashboard.AgentRecordSnapshot{}, false
 	}
@@ -211,6 +212,7 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		Lead:              rec.Lead,
 		CompanionRole:     rec.CompanionRole,
 		WhiteboardOnly:    rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly,
+		ExtChatAccess:     slices.Clone(rec.ExtChatAccess),
 		ConvHistoryAccess: rec.ConvHistoryAccess,
 		ClosedAt:          rec.ClosedAt,
 		HandedOffAt:       rec.HandedOffAt,

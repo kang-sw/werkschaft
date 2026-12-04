@@ -138,7 +138,7 @@ test("boot overview, audit, and diagrams wait for paint and separate idle slices
   const log=[], w=scheduler({swapStep:(_n,f)=>f(),cardBoard:{},WsCards:{bound:()=>true},live:false,gmenu:null,worktree:false});
   const c=w.c;
   for(const n of ["setLayout","setInput","setExtraMotion","setTab","setCtab","revealPanes",
-    "restoreOpen","postDoc","scheduleFrameViewports","boardGestureInit","bindCapsuleNotes","bandBoard","mountFramesPaced",
+    "restoreOpen","postDoc","boardGestureInit","bindCapsuleNotes","bandBoard","mountFramesPaced",
     "boardRestoreReload","applySent","startDraftRecovery","tlCount","apScan","syncBadge","fmtTimes",
     "pinConvo","restoreSessionView","nearTop"]) c[n]=()=>{};
   Object.assign(c,{q:()=>[],$:()=>null,boardBoxes:()=>[],hostedPage:false,handedPage:false,

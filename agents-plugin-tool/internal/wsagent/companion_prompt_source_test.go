@@ -8,11 +8,15 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdoc"
 )
 
 func withLeadSplit(base string) string {
 	const split = "Place <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
-	return strings.TrimRight(base, "\n") + "\n\n" + split + "\n" + "In hosted chat replies, <ws:view> renders directly (even without a board) for structured explanations, readable articles (<v:article>, <v:em>, <v:term>, <v:deep>, <v:compare>, <v:steps>), and interactive diagrams (<v:mermaid>); read ws/convention.read(name: \"ws-view\") before authoring one." + "\n"
+	return strings.TrimRight(base, "\n") + "\n\n" + split + "\n" + `In hosted chat replies, <ws:view> renders directly for structured explanations; start <ws:view> at column 0, outside code fences.
+Inside <wb:panel>, wrap the view in <wb:raw>...</wb:raw>, with <ws:view> on its own line.
+Use <v:article>, <v:beat num="01" title="...">, <v:lead>, <v:compare>, <v:deep>, and <v:mermaid> for diagrams; Markdown is enabled inside <v:article>.
+Read ws/convention.read(name: "ws-view") only for advanced tags or state expressions.` + "\n"
 }
 
 type fakePromptSource struct {
@@ -192,4 +196,14 @@ func TestCompanionBrainTurnOmitsToneReminderFromAmbient(t *testing.T) {
 	if got := bare.turnInput("hi", false); got != "hi" {
 		t.Fatalf("bare Brain turn = %q, want %q", got, "hi")
 	}
+}
+
+func withWhiteboardLeadSplit(base string) string {
+	convention, err := wsdoc.ReadConvention("ws-view")
+	if err != nil {
+		panic(err)
+	}
+	text := withLeadSplit(base)
+	start := strings.Index(text, "\nIn hosted chat replies,")
+	return text[:start] + "\n\n" + strings.TrimSpace(convention) + "\n"
 }

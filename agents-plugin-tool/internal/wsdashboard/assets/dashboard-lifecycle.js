@@ -30,8 +30,7 @@
       restoreOpen(doc);
       // A body frame that posted its height before the listener above existed
       // posts it again.
-      q("iframe.doc-frame").forEach(function (f) { f.wbLastVpTop = undefined; postDoc(f, { wbDoc: "size" }); });
-      scheduleFrameViewports();
+      q("iframe.doc-frame").forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
       if (typeof boardGestureInit === "function") boardGestureInit($("bcol"));
       if (window.wbForm) window.wbForm();
       bindCapsuleNotes();
@@ -66,6 +65,10 @@
       if (typeof entryJumpFromHash === "function") {
         if (swapBoot && location.hash) sessionRaf(function () { entryJumpFromHash(); });
         else entryJumpFromHash();
+      }
+      if (typeof topicJumpFromHash === "function") {
+        if (swapBoot && location.hash) sessionRaf(function () { topicJumpFromHash(); });
+        else topicJumpFromHash();
       }
       nearTop();
     });

@@ -1,0 +1,87 @@
+package wsagent
+
+import (
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+)
+
+type leadIdleKeys struct {
+	compactionRootKeys
+	value string
+}
+
+func (k leadIdleKeys) GetOverride(session, key string) (string, bool) {
+	return k.value, session == "lead" && key == wsconfig.ItemHostedLeadIdleTimeoutSeconds && k.value != ""
+}
+
+func TestLeadIdleTimeoutResolution(t *testing.T) {
+	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject, wsconfig.ScopeRepo, wsconfig.ScopeSession} {
+		t.Run(string(scope), func(t *testing.T) {
+			cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}
+			keys := leadIdleKeys{compactionRootKeys: compactionRootKeys{root: cfg.RepoRoot}}
+			r := NewRunner(Options{Config: cfg, Keys: keys})
+			c := &conv{r: r}
+			rec := Record{WSKey: "lead", Root: t.TempDir()}
+			resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
+			for _, tc := range []struct {
+				value string
+				want  time.Duration
+			}{{"", 15 * time.Minute}, {"42", 42 * time.Second}, {"0", 0}, {"-1", 15 * time.Minute}, {"invalid", 15 * time.Minute}, {"9223372036854775807", 15 * time.Minute}} {
+				if scope == wsconfig.ScopeSession {
+					r.opts.Keys = leadIdleKeys{compactionRootKeys: keys.compactionRootKeys, value: tc.value}
+				} else if tc.value != "" {
+					if err := resolver.Set(wsconfig.ItemHostedLeadIdleTimeoutSeconds, tc.value, wsconfig.SetOptions{ExplicitScope: scope}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				c.idleAfter = c.resolveLeadIdleTimeout(rec, Profile{Lead: true})
+				if c.idleAfter != tc.want {
+					t.Fatalf("%q: got %v want %v", tc.value, c.idleAfter, tc.want)
+				}
+				for _, n := range []int{0, 75} {
+					if got := c.resolveLeadIdleTimeout(rec, Profile{Lead: true, IdleTimeoutSeconds: &n}); got != time.Duration(n)*time.Second {
+						t.Fatalf("explicit %d: %v", n, got)
+					}
+				}
+				if got := c.resolveLeadIdleTimeout(rec, Profile{}); got != 600*time.Second {
+					t.Fatalf("worker: %v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestLeadIdleTimeoutWaitsForDaemonChild(t *testing.T) {
+	h, _ := newHeldWorkerHarness(t)
+	lead, _ := h.settledLead()
+	child, err := h.runner.Spawn(SpawnSpec{
+		Profile: AgentWorkerProfile(BackendClaude), PermissionLevel: PermissionWorkdirWrite,
+		delegatedAuthority: true, Root: h.root, Prompt: "work", Tier: "small",
+		Parent: &ParentRef{Kind: ParentLead, ReplyID: lead},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := h.holder(child.ID)
+	h.holders.out(holder, stateLine(HarnessRunning), initLine("child-s1", "dontAsk"))
+	eventually(t, "child running", func() bool { return h.state(child.ID).Status == StatusRunning })
+	c := h.runner.conv(lead)
+	c.do(func() {
+		if c.idleNow() {
+			t.Error("running daemon child allowed auto-parking")
+		}
+	})
+	h.holders.out(holder, recoveryWorkerReply("done")...)
+	h.idle(child.ID)
+	c.do(func() {
+		if !c.idleNow() {
+			t.Error("settled child prevented auto-parking")
+		}
+		// Expire the real idle timer immediately after establishing eligibility.
+		c.idleAfter = time.Nanosecond
+		c.armIdle()
+	})
+	eventually(t, "lead auto-parking", func() bool { return !h.state(lead).Process })
+}

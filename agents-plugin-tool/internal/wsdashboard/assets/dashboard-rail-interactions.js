@@ -661,6 +661,9 @@
     if (rdrag || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
     var t = e.target, item, grip = t.closest && t.closest(".drgrip");
     if (!t.closest || t.closest(".rfpop")) return;
+    // Eligible header touch holds belong to the context menu. Mouse/pen
+    // header dragging and touch dragging from session grips keep their owners.
+    if (e.pointerType === "touch" && railHeaderInfo(t)) return;
     // A mouse or pen press drags a live row from anywhere on it but its
     // buttons and its rename field; a touch drags by the grip alone (on
     // the rest of the row it scrolls the list or holds for the row menu).

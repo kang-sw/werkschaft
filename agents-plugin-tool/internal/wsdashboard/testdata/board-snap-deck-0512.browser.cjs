@@ -1207,8 +1207,11 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       }
       window.WsOverview.toggle();
     }, [t1, t2]);
-    // Wait past the 240ms Overview FLIP entry transition so t2 settles to its final folded height.
-    await page.waitForTimeout(320);
+    // Opening follows the viewport centerline; explicitly preview the folded comparison target.
+    await page.evaluate(id => {
+      document.querySelector('.d-ov-card[data-ov-topic="' + id + '"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+    }, t1);
+    await page.waitForFunction(id => window.WsOverview.previewNode()?.dataset.topic === id, t1);
 
     const before = await page.evaluate((tid2) => {
       const sec = document.getElementById(tid2);

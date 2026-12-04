@@ -518,6 +518,9 @@ func TestQuotaHopStopsAtHealthyNonLeadSubWorker(t *testing.T) {
 
 	// healthySub finishes its first turn (held for children), exhaustedSub hits quota and hops to healthySub.
 	env.endTurn(healthyProc)
+	eventually(t, "healthySub idle after initial turn", func() bool {
+		return env.h.state(healthySub.ID).Status == StatusIdle
+	})
 	resetsAt := env.currentNow().Add(time.Hour).UnixMilli()
 	env.failWithUsageLimit(exhaustedProc, "sub quota hit", resetsAt)
 	// healthySub takes exhaustedSub's report and finishes that turn.
@@ -526,6 +529,9 @@ func TestQuotaHopStopsAtHealthyNonLeadSubWorker(t *testing.T) {
 		t.Fatalf("healthySub first exhaustion report = %q", msg1)
 	}
 	env.endTurn(healthyProc)
+	eventually(t, "healthySub idle after first exhaustion report", func() bool {
+		return env.h.state(healthySub.ID).Status == StatusIdle
+	})
 
 	// Now leaf hits quota: must skip exhaustedSub and land on healthySub (not top-lead).
 	env.failWithUsageLimit(leafProc, "leaf quota hit", resetsAt)
@@ -540,6 +546,10 @@ func TestQuotaHopStopsAtHealthyNonLeadSubWorker(t *testing.T) {
 		t.Fatalf("non-lead sub-worker recipient must not get ws/cron hint:\n%s", msg2)
 	}
 	noSend(t, exhaustedProc, "exhaustedSub must not wake for leaf")
+	eventually(t, "leaf settled and unblocked", func() bool {
+		rec := env.record(t, leaf.ID)
+		return !rec.TurnOpen && len(rec.PendingReports) == 0 && !env.h.runner.conv(leaf.ID).openChildOf(ParentRef{Kind: ParentConversation, ReplyID: exhaustedSub.ID})
+	})
 	time.Sleep(50 * time.Millisecond)
 	for _, rep := range env.reportsFor(lead.ID) {
 		if rep.Child.ID == leaf.ID || rep.Child.ID == exhaustedSub.ID || strings.Contains(rep.Text, "QUOTA EXHAUSTED") {

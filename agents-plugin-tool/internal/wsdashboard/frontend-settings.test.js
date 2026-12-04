@@ -9,6 +9,10 @@ function read(name) {
   return fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 }
 
+function runSettingsCore(ctx) {
+  for (const name of ["rows", "tier-matrix", "nav", "search"]) vm.runInContext(read(`dashboard-settings-${name}.js`), ctx);
+}
+
 function readLocale(name) {
   return JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wsi18n", "tables", name + ".json"), "utf8"));
 }
@@ -199,6 +203,7 @@ test("settings panel includes all active companion keys and skips deprecated row
   // Legacy keys stay declared for compatibility and count toward no Settings tab.
   const deprecated = catalog.filter(spec => spec.surface === "deprecated").map(spec => spec.key);
   assert.deepEqual(deprecated, [
+    "workflow.profile",
     "agent.tier_aliases", "git.merge_size_soft_lines", "git.merge_size_hard_lines",
     "dashboard.companion_enabled", "dashboard.companion_mode",
     "dashboard.companion_preset", "dashboard.companion_outfit", "dashboard.companion_hair",
@@ -277,8 +282,7 @@ test("rail gears preserve native activation and separate it from row actions", (
   const markup = read("dashboard.tmpl");
   assert.match(markup, /<button type="button" class="r-config-gear"[^>]*data-scope-entry=/);
   assert.match(markup, /<a class="settings-page-link" href="\/settings">/);
-  const rail = read("dashboard-rail.js");
-  assert.match(rail, /gear && root.hasAttribute\("data-can-control"\)\) \{\s+e.preventDefault\(\);\s+e.stopPropagation\(\);/);
+  assert.match(read("dashboard-rail-interactions.js"), /gear && root.hasAttribute\("data-can-control"\)\) \{\s+e.preventDefault\(\);\s+e.stopPropagation\(\);/);
   const css = readAssetSource("wsdashboard", "dashboard.css");
   assert.match(css, /\.r-config-gear \{[^}]*opacity: 0;/);
   assert.match(css, /\.r-config-gear:hover,\n:root\[data-can-control\] \.rail \.r-config-gear:focus-visible,\n:root\[data-can-control\] \.rail \.r-config-gear\[aria-current="page"\] \{ opacity: 1; \}/);
@@ -473,9 +477,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
     }
   });
   vm.runInContext(holdConfirmSource, ctx);
-  vm.runInContext(rowsSource, ctx);
-  vm.runInContext(tierMatrixSource, ctx);
-  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+  runSettingsCore(ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -690,9 +692,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
       throw new Error("unexpected fetch " + url);
     }
   });
-  vm.runInContext(rowsSource, ctx);
-  vm.runInContext(tierMatrixSource, ctx);
-  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+  runSettingsCore(ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -1334,9 +1334,7 @@ test("agy subagent settings DOM lifecycle: renderRow lock badge, makeSubmit togg
       }
     };
     vm.createContext(ctx);
-    vm.runInContext(rowsSource, ctx);
-    vm.runInContext(tierMatrixSource, ctx);
-    vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+    runSettingsCore(ctx);
     vm.runInContext(source, ctx);
     await flush();
 
@@ -1646,13 +1644,13 @@ test("tier routing is its own settings page with the graph editor above the expo
     ["agent.tier_routing", "tier_routing", ""],
     ["agent.tier_routing_expose", "toggle", ""],
     ["agent.tier_routing_guidance", "textarea", ""],
-    ["agent.tier_routing_dynamic", "toggle", ""],
-    ["agent.tier_routing_dynamic_classifier", "text", ""],
+    ["agent.tier_routing_dynamic", "toggle", "unimplemented"],
+    ["agent.tier_routing_dynamic_classifier", "text", "unimplemented"],
     ["agent.tier_aliases", "text", "deprecated"]
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
   const source = read("dashboard-settings.js");
-  assert.match(source, /var sections = \["workflow", "prompts", "agents", "tier_routing", "profiles", "account",/);
+  assert.match(source, /var sections = \["workflow", "execution", "compaction", "review", "prompts", "agents", "tier_routing", "account",/);
   const keys = [
     "js.settings.section.tier_routing",
     "js.settings.section_note.tier_routing",
@@ -1786,9 +1784,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
       }
     };
     vm.createContext(ctx);
-    vm.runInContext(rowsSource, ctx);
-    vm.runInContext(tierMatrixSource, ctx);
-    vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+    runSettingsCore(ctx);
     vm.runInContext(source, ctx);
     await flush();
     const nav = name => sectionsNav.querySelectorAll("[data-settings-section]").find(b => b.dataset.settingsSection === name);
@@ -1803,7 +1799,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
   const order = unset.sectionsNav.querySelectorAll("[data-settings-section]").map(b => b.dataset.settingsSection);
   assert.equal(order[order.indexOf("agents") + 1], "tier_routing");
   unset.open("tier_routing");
-  assert.deepEqual(unset.rowKeys(), ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.tier_routing_dynamic", "agent.tier_routing_dynamic_classifier"]);
+  assert.deepEqual(unset.rowKeys(), ["agent.tier_routing_expose", "agent.tier_routing_guidance"]);
   assert.ok(unset.content.querySelector("[data-tier-routing-editor]"), "the graph editor renders above the knobs");
   assert.equal(unset.banner(), null);
   unset.open("agents");
@@ -2071,9 +2067,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
     }
   });
   vm.runInContext(holdConfirmSource, ctx);
-  vm.runInContext(rowsSource, ctx);
-  vm.runInContext(tierMatrixSource, ctx);
-  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+  runSettingsCore(ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -2372,9 +2366,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
       throw new Error("unexpected fetch " + url);
     }
   });
-  vm.runInContext(rowsSource, ctx);
-  vm.runInContext(tierMatrixSource, ctx);
-  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
+  runSettingsCore(ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -2538,10 +2530,11 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
       throw new Error("unexpected fetch " + url);
     }
   });
-  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-companion-agents.js",
-    "dashboard-companion-scenes.js", "dashboard-settings-companion.js", "dashboard-vrm-discovery.js", "dashboard-settings-companion-packs.js", "dashboard-settings-companion-sources.js",
-    "dashboard-settings-companion-soul.js", "dashboard-settings-companion-memory-queue.js", "dashboard-settings.js"]) {
-    vm.runInContext(read(name), ctx);
+  for (const name of ["settings-rows", "settings-tier-matrix", "settings-nav", "settings-search",
+    "settings-companion-agents", "companion-scenes", "settings-companion", "vrm-discovery",
+    "settings-companion-packs", "settings-companion-sources", "settings-companion-soul",
+    "settings-companion-memory-queue", "settings"]) {
+    vm.runInContext(read(`dashboard-${name}.js`), ctx);
   }
   for (let i = 0; i < 4; i++) await flush();
   const group = id => content.querySelector(`[data-companion-group="${id}"]`);

@@ -93,6 +93,7 @@
     var emptyTokenWindow = { totals: emptyTokenTotals, models: [] };
     var tokenRenderCleanup = null;
     var pendingTokenMode = null;
+    var renderedTokenView = null;
 
     function tmRolling(harness, range) {
       return (harness && harness.rolling && harness.rolling[range]) || emptyTokenWindow;
@@ -188,8 +189,17 @@
 
     function clearTokenView() {
       pendingTokenMode = null;
+      renderedTokenView = null;
       if (tokenRenderCleanup) tokenRenderCleanup();
       tokenRenderCleanup = null;
+      var pinned = popover && popover.querySelector(".up-pinned");
+      var scroll = popover && popover.querySelector(".up-scroll");
+      if (scroll && typeof scroll.removeAttribute === "function") scroll.removeAttribute("data-token-view");
+      if (pinned && typeof pinned.removeAttribute === "function") pinned.removeAttribute("data-token-view");
+      if (pinned && (!pinned.hidden || (pinned.children && pinned.children.length))) {
+        pinned.hidden = true;
+        pinned.textContent = "";
+      }
       var host = popover && popover.querySelector(".up-token-view");
       if (!host || host.hidden) return;
       host.hidden = true;
@@ -197,22 +207,46 @@
     }
 
     function drawTokenView(view, now) {
-      var host = popover.querySelector(".up-token-view");
+      var host = popover && popover.querySelector(".up-token-view");
+      if (!host) return;
+      var pinned = popover && popover.querySelector(".up-pinned");
+      var scroll = popover && popover.querySelector(".up-scroll");
       if (popover.hidden) {
         pendingTokenMode = view;
         return;
       }
       pendingTokenMode = null;
       if (tokenRenderCleanup) tokenRenderCleanup();
+      tokenRenderCleanup = null;
+      if (pinned && (view !== renderedTokenView || !pinned.hidden || (pinned.children && pinned.children.length))) {
+        pinned.hidden = true;
+        pinned.textContent = "";
+      }
       host.hidden = false;
       host.textContent = "";
       var payload = data && data.tokenMatrix;
-      tokenRenderCleanup = null;
       if (!hasTokenMatrixData()) {
+        if (scroll && typeof scroll.removeAttribute === "function") scroll.removeAttribute("data-token-view");
+        if (pinned && typeof pinned.removeAttribute === "function") pinned.removeAttribute("data-token-view");
+        renderedTokenView = null;
+        if (pinned) {
+          pinned.hidden = true;
+          pinned.textContent = "";
+        }
         host.appendChild(el("p", "up-tv-empty dim", t("tmEmpty")));
         return;
       }
-      tokenRenderCleanup = tokenViews.get(view).draw(host, payload, now) || null;
+      var spec = tokenViews.get(view);
+      if (!spec) {
+        if (scroll && typeof scroll.removeAttribute === "function") scroll.removeAttribute("data-token-view");
+        if (pinned && typeof pinned.removeAttribute === "function") pinned.removeAttribute("data-token-view");
+        renderedTokenView = null;
+        return;
+      }
+      renderedTokenView = view;
+      if (scroll) scroll.setAttribute("data-token-view", view);
+      if (pinned) pinned.setAttribute("data-token-view", view);
+      tokenRenderCleanup = spec.draw(host, payload, now, pinned) || null;
     }
 
     function flushTokenView() {

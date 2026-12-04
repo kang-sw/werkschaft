@@ -40,6 +40,9 @@ func (c *conv) renderPendingNote(note string) string {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restore bundle: %v\n", rec.ReplyID, err)
 		bundle = fmt.Sprintf("<ws-restore cause=\"%s\" status=\"error\">\nYour ws session key is `%s`. The hosted session-state restore bundle could not be rendered after %s: %s. Call workflow_state with this same key before continuing.\n</ws-restore>\n", wscompact.EscapeXMLAttr(string(cause)), wscompact.EscapeFramingCloseTags(rec.WSKey), wscompact.EscapeFramingCloseTags(string(cause)), wscompact.EscapeFramingCloseTags(err.Error()))
 	}
+	if cause == RestoreCompaction && c.installedCatalogHash != "" {
+		bundle = wscompact.DedupToolCatalog(bundle, c.installedCatalogHash)
+	}
 	bundle = insertBeforeRestoreClose(bundle, c.r.CollectionRestoreState(rec.ReplyID))
 	if c.installedWhiteboardGuidance {
 		bundle = wscompact.OmitWhiteboardQuickCard(bundle)
@@ -51,4 +54,48 @@ func (c *conv) renderPendingNote(note string) string {
 		bundle = strings.TrimSpace(bundle) + "\n\n" + strings.TrimSpace(tail)
 	}
 	return new(wscompact.MailProjection).Project(bundle)
+}
+
+const heldMailRestoreByteBudget = 4 * 1024
+
+func formatHeldMailRestore(mails []string) string {
+	if len(mails) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<held-mail>\n## Held Undelivered Mail\n")
+	remaining := heldMailRestoreByteBudget - len("</held-mail>\n") - b.Len()
+	for i, raw := range mails {
+		if remaining <= 40 {
+			fmt.Fprintf(&b, "- ... %d more held message(s) will deliver with your next input turn.\n", len(mails)-i)
+			break
+		}
+		escaped := wscompact.EscapeFramingCloseTags(strings.TrimSpace(raw))
+		if escaped == "" {
+			escaped = "(empty)"
+		}
+		if len(escaped) > remaining-16 {
+			escaped = wscompact.EscapeFramingCloseTags(wscompact.BoundedText(escaped, max(32, remaining-16)))
+		}
+		line := fmt.Sprintf("- [%d] %s\n", i+1, escaped)
+		if len(line) > remaining && i > 0 {
+			fmt.Fprintf(&b, "- ... %d more held message(s) will deliver with your next input turn.\n", len(mails)-i)
+			break
+		}
+		b.WriteString(line)
+		remaining -= len(line)
+	}
+	b.WriteString("</held-mail>")
+	return b.String()
+}
+
+func insertBeforeRestoreClose(bundle, section string) string {
+	if section == "" {
+		return bundle
+	}
+	if idx := strings.LastIndex(bundle, "</ws-restore>"); idx >= 0 {
+		head := strings.TrimRight(bundle[:idx], "\n")
+		return head + "\n\n" + section + "\n" + bundle[idx:]
+	}
+	return strings.TrimSpace(bundle) + "\n\n" + section
 }

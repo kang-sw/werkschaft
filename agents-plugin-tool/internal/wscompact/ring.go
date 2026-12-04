@@ -85,6 +85,8 @@ func BuildRingDialog(records []wslive.RingRecord, ringRef string, secrets ...str
 			observeText(e.Text, false)
 			items = append(items, DialogItem{
 				Kind:       DialogMail,
+				Truncated:  e.Truncated,
+				bodyBytes:  e.BodyBytes,
 				Timestamp:  rec.At,
 				HistoryKey: e.HistoryKey,
 				Direction:  string(e.Direction),
@@ -99,6 +101,8 @@ func BuildRingDialog(records []wslive.RingRecord, ringRef string, secrets ...str
 			observeText(e.Text, false)
 			items = append(items, DialogItem{
 				Kind:      DialogWake,
+				Truncated: e.Truncated,
+				bodyBytes: e.BodyBytes,
 				Timestamp: rec.At,
 				Cause:     e.Cause,
 				Source:    e.Source,

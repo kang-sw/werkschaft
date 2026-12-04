@@ -7,6 +7,7 @@ const Module = require('node:module');
 const path = require('node:path');
 const policy = require('../electron/main-policy.cjs');
 const nav = require('../electron/navigation.cjs');
+const devToolsShortcut = require('../electron/devtools-shortcut.cjs');
 
 const PIN = 'http://127.0.0.1:39417';
 const FILE_BASE = 'file:///opt/werkschaft/ui';
@@ -47,7 +48,78 @@ test('main.cjs passes the unconditional DevTools policy to windows and menus', (
   for (const call of windows) assert.match(call, /\bdevTools\b/);
   assert.match(source, /trayMenu\.installMenus\(\{[^}]*\bdevTools\b[^}]*\}\)/);
   assert.match(source, /case MENU\.DEVTOOLS_F12: \{\s*if \(!devTools\) break;/);
+  assert.match(source, /contents\.on\('devtools-opened'/);
+  assert.match(source, /toggleContents: contents/);
   assert.ok(source.indexOf('devTools = policy.devToolsAllowed') < source.indexOf('trayMenu.installMenus('));
+});
+
+test('DevTools shortcuts open detached, toggle closed, and consume auto-repeat', () => {
+  const { EventEmitter } = require('node:events');
+  const contents = new EventEmitter();
+  let opened = 0;
+  let closed = 0;
+  let openOptions;
+  let openedState = false;
+  contents.isDevToolsOpened = () => openedState;
+  contents.openDevTools = (options) => { opened++; openOptions = options; openedState = true; };
+  contents.closeDevTools = () => { closed++; openedState = false; };
+  devToolsShortcut.attach(contents, { platform: 'win32' });
+
+  let prevented = 0;
+  let menuFallbacks = 0;
+  const menuFallback = () => {
+    menuFallbacks++;
+    if (openedState) {
+      closed++;
+      openedState = false;
+    } else {
+      opened++;
+      openedState = true;
+    }
+  };
+  const dispatch = input => {
+    let wasPrevented = false;
+    contents.emit('before-input-event', {
+      preventDefault: () => { prevented++; wasPrevented = true; },
+    }, input);
+    if (!wasPrevented) menuFallback();
+    return wasPrevented;
+  };
+
+  assert.equal(dispatch({ type: 'keyDown', key: 'F12' }), true);
+  assert.deepEqual(openOptions, { mode: 'detach' });
+  assert.equal(dispatch({ type: 'keyDown', key: 'F12', isAutoRepeat: true }), true);
+  assert.equal(dispatch({ type: 'keyDown', key: 'f12', isAutoRepeat: true }), true);
+  assert.deepEqual({ opened, closed, prevented, menuFallbacks }, { opened: 1, closed: 0, prevented: 3, menuFallbacks: 0 });
+
+  assert.equal(dispatch({ type: 'keyDown', key: 'i', control: true, shift: true }), true);
+  assert.equal(dispatch({ type: 'keyDown', key: 'I', control: true, shift: true, isAutoRepeat: true }), true);
+  assert.deepEqual({ opened, closed, prevented, menuFallbacks }, { opened: 1, closed: 1, prevented: 5, menuFallbacks: 0 });
+
+  assert.equal(dispatch({ type: 'keyDown', key: 'I', control: true, shift: true }), true);
+  assert.deepEqual(openOptions, { mode: 'detach' });
+  assert.deepEqual({ opened, closed, prevented, menuFallbacks }, { opened: 2, closed: 1, prevented: 6, menuFallbacks: 0 });
+});
+
+test('DevTools shortcut matching supports macOS and rejects modifier collisions', () => {
+  assert.equal(devToolsShortcut.isShortcut({ type: 'keyDown', key: 'I', meta: true, alt: true }, 'darwin'), true);
+  assert.equal(devToolsShortcut.isShortcut({ type: 'keyDown', key: 'I', meta: true, alt: true, isAutoRepeat: true }, 'darwin'), true);
+  assert.equal(devToolsShortcut.isShortcut({ type: 'keyDown', key: 'I', control: true, shift: true }, 'darwin'), false);
+  assert.equal(devToolsShortcut.isShortcut({ type: 'keyDown', key: 'F12', shift: true }, 'win32'), false);
+});
+
+test('devtools-opened attaches one close handler to the DevTools WebContents', () => {
+  const { EventEmitter } = require('node:events');
+  const shell = new EventEmitter();
+  const devtools = new EventEmitter();
+  let closed = 0;
+  shell.isDevToolsOpened = () => true;
+  shell.closeDevTools = () => { closed++; };
+  assert.equal(devToolsShortcut.attach(devtools, { platform: 'win32', toggleContents: shell }), true);
+  assert.equal(devToolsShortcut.attach(devtools, { platform: 'win32', toggleContents: shell }), false);
+  let prevented = 0;
+  devtools.emit('before-input-event', { preventDefault: () => { prevented++; } }, { type: 'keyDown', key: 'F12' });
+  assert.deepEqual({ closed, prevented }, { closed: 1, prevented: 1 });
 });
 
 test('window options: main shows with the connecting title, secondaries stay hidden', () => {
@@ -336,7 +408,7 @@ test('native main window hosts pages, Retry reloads, recovery preserves drafts, 
       } },
       './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
     };
-    const core = new Set(['./companion-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs', './window-chrome.cjs']);
+    const core = new Set(['./companion-shortcut.cjs', './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs', './window-chrome.cjs']);
     require('node:vm').runInNewContext(source + `
 hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection = waitForConnection;`, {
       hooks,
@@ -370,20 +442,34 @@ hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection 
     assert.ok(secondary, 'dashboard popup creates secondary');
     assert.equal(secondary.options.webPreferences.devTools, true);
     for (const target of [window, secondary]) {
-      let opened = 0, toggled = 0;
-      target.webContents.openDevTools = () => { opened++; };
-      target.webContents.toggleDevTools = () => { toggled++; };
+      let opened = 0, closed = 0, openState = false;
+      const options = [];
+      target.webContents.isDevToolsOpened = () => openState;
+      target.webContents.openDevTools = value => {
+        opened++;
+        options.push(value);
+        openState = true;
+      };
+      target.webContents.closeDevTools = () => { closed++; openState = false; };
       for (const item of devItems) {
-        const before = opened + toggled;
-        // Model Electron dispatch: input listeners, then the menu accelerator.
+        const before = opened + closed;
+        const isF12 = item.accelerator === 'F12';
         let prevented = false;
         target.webContents.emit('before-input-event', { preventDefault() { prevented = true; } },
-          { type: 'keyDown', key: item.accelerator === 'F12' ? 'F12' : 'I', control: platform !== 'darwin', shift: platform !== 'darwin', meta: platform === 'darwin', alt: platform === 'darwin' });
-        assert.equal(prevented, false);
-        item.click({}, target);
-        assert.equal(opened + toggled, before + 1, 'one action per shortcut');
+          isF12
+            ? { type: 'keyDown', key: 'F12' }
+            : { type: 'keyDown', key: 'I', control: platform !== 'darwin', shift: platform !== 'darwin', meta: platform === 'darwin', alt: platform === 'darwin' });
+        if (target === window) {
+          assert.equal(prevented, true);
+        } else {
+          assert.equal(prevented, false);
+          item.click({}, target);
+        }
+        assert.equal(opened + closed, before + 1, 'one action per shortcut');
       }
-      assert.equal(platform === 'darwin' ? toggled : opened, 2);
+      assert.equal(opened, 1);
+      assert.equal(closed, 1);
+      assert.deepEqual(options, [{ mode: 'detach' }]);
     }
     assert.equal(window.loaded.length, 2, 'both local and dashboard pages load in the native window');
     assert.ok(window.loaded[0].endsWith('index.html'));

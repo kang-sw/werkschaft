@@ -138,11 +138,12 @@
       var prevBody = box.querySelector(".up-sess-body");
       var savedScrollTop = typeof preserveScrollTop === "number" ? preserveScrollTop : (prevBody ? prevBody.scrollTop : 0);
       box.textContent = "";
-      if (!switcherOn || !accountData) { box.hidden = true; return; }
+      if (!switcherOn || !accountData) { box.hidden = true; toggleCls(box, "open", false); return; }
       var list = eligibleConversations();
       var hasMultiSlots = Object.keys((accountData && accountData.slots) || {}).some(function (h) { return slotsOf(h).length > 1; });
-      if (!hasMultiSlots && !list.length) { box.hidden = true; return; }
+      if (!hasMultiSlots && !list.length) { box.hidden = true; toggleCls(box, "open", false); return; }
       box.hidden = false;
+      toggleCls(box, "open", !!sessOpen);
       var pendCount = list.filter(function (c) { return !!c.pending_account_slot; }).length;
       var hd = el("button", "up-sess-hd");
       hd.type = "button";
@@ -154,6 +155,7 @@
       hd.appendChild(el("span", "up-sub", t(sessOpen ? "sessCollapse" : "sessExpand")));
       hd.addEventListener("click", function (ev) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        sessUserTouched = true;
         sessOpen = !sessOpen;
         drawSessions();
         place();
@@ -253,7 +255,8 @@
       if (!popover) return;
       var g = popover.querySelector(".up-grp1");
       if (!g) return;
-      var prevSessBody = g.querySelector(".up-sess-body");
+      var prevSess = popover.querySelector(".up-sess");
+      var prevSessBody = prevSess ? prevSess.querySelector(".up-sess-body") : null;
       var savedSessScroll = prevSessBody ? prevSessBody.scrollTop : 0;
       g.textContent = "";
       rowCache = [];
@@ -357,8 +360,6 @@
         var bPi = buildRowBanner("pi-rpc");
         if (bPi) rows.appendChild(bPi);
       }
-      var sess = el("div", "up-sess");
-      rows.appendChild(sess);
       g.appendChild(rows);
       drawSessions(savedSessScroll);
     }

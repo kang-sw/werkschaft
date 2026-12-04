@@ -29,3 +29,40 @@ test('VERSIONINFO stamps both executables and preserves icons, manifests and arb
     assert.throws(() => verify(fs.readFileSync(file), '0.55.0', kind === 'daemon' ? 'desktop' : 'daemon'), /differs/);
   }
 });
+
+test('icon override replaces every group/language and orphan while retaining other resources', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-icons-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const exe = NtExecutable.createEmpty(false), res = NtExecutableResource.from(exe);
+  const iconPath = path.resolve(__dirname, '../icons/icon.ico');
+  const ico = fs.readFileSync(iconPath);
+  for (const [id, lang] of [[1, 1033], [2, 0], ['alternate', 1041]]) {
+    res.entries.push({ type: 14, id, lang, codepage: 0, bin: new ArrayBuffer(6) });
+    res.entries.push({ type: 3, id: 99, lang, codepage: 0, bin: Uint8Array.from([1, 2, 3]).buffer });
+  }
+  res.entries.push({ type: 24, id: 1, lang: 1033, codepage: 0, bin: Uint8Array.from([4, 5, 6]).buffer });
+  res.outputResource(exe);
+  const file = path.join(root, 'desktop.exe');
+  fs.writeFileSync(file, Buffer.from(exe.generate()));
+  const before = retained(resources(fs.readFileSync(file)).res.entries, true);
+  for (let pass = 0; pass < 2; pass++) {
+    stamp(file, '0.55.0', 'desktop', { iconPath });
+    const bytes = fs.readFileSync(file), entries = resources(bytes).res.entries;
+    verify(bytes, '0.55.0', 'desktop');
+    assert.deepEqual(retained(entries, true), before);
+    const groups = require('resedit').Resource.IconGroupEntry.fromEntries(entries);
+    assert.deepEqual(groups.map(g => [g.id, g.lang]).sort(), [[1, 1033], [2, 0], ['alternate', 1041]].sort());
+    assert.equal(entries.filter(e => e.type === 3).length, groups.length * ico.readUInt16LE(4));
+    for (const group of groups) {
+      assert.equal(group.icons.length, ico.readUInt16LE(4));
+      group.icons.forEach((frame, i) => {
+        const p = 6 + i * 16, offset = ico.readUInt32LE(p + 12), size = ico.readUInt32LE(p + 8);
+        assert.equal(frame.width, ico[p]);
+        assert.equal(frame.height, ico[p + 1]);
+        assert.equal(frame.bitCount, ico.readUInt16LE(p + 6));
+        const entry = entries.find(e => e.type === 3 && e.id === frame.iconID && e.lang === group.lang);
+        assert.deepEqual(Buffer.from(entry.bin), ico.subarray(offset, offset + size));
+      });
+    }
+  }
+});

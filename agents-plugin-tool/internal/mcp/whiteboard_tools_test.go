@@ -17,13 +17,18 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-func whiteboardFolder(root, key string) wswhiteboard.FolderStore {
-	return wswhiteboard.FolderStore{Dir: whiteboardBoardDir(root, key)}
+func whiteboardFolder(_, key string) wswhiteboard.FolderStore {
+	dir, _ := wsdashboard.Dir("")
+	return wswhiteboard.FolderStore{Dir: whiteboardBoardDir(dir, wsmailbox.ReplyID(key))}
 }
 
 func newTestBoardOwner(t *testing.T, root, version string) *Server {
 	t.Helper()
-	boards := NewWhiteboardStores(nil)
+	dashDir, err := wsdashboard.Dir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	boards := NewWhiteboardStores(dashDir, nil)
 	t.Cleanup(func() {
 		if err := boards.Close(); err != nil {
 			t.Errorf("close boards: %v", err)
@@ -92,14 +97,13 @@ func embedDirCommand(dir string) string {
 	return `<wb:embed-dir path="` + dir + `"/>`
 }
 
-// collapseSpace folds every whitespace run to one space, so an assertion on
-// playbook prose does not depend on where the source wraps a line.
+// collapseSpace makes prose assertions insensitive to whitespace and wrapping.
 func collapseSpace(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
 func (f *whiteboardFixture) dir() string {
-	return filepath.Join(f.root, "ai-docs", "whiteboards")
+	return f.s.sessions.boards.boardsRoot()
 }
 
 func (f *whiteboardFixture) replyID() string {
@@ -107,7 +111,7 @@ func (f *whiteboardFixture) replyID() string {
 }
 
 func (f *whiteboardFixture) pageDir() string {
-	return filepath.Join(f.dir(), f.replyID())
+	return f.s.sessions.boards.boardDirForKey(f.key)
 }
 
 func (f *whiteboardFixture) embeds(t *testing.T, dir string) []string {
@@ -277,21 +281,19 @@ func TestWhiteboardEmbedDirIsDeprecatedNoop(t *testing.T) {
 	}
 }
 
-func TestWhiteboardExcludeFailureLeavesNoCommittedBoard(t *testing.T) {
+func TestWhiteboardIgnoresUnwritableExclude(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	exclude := filepath.Join(f.root, ".git", "info", "exclude")
 	os.Remove(exclude)
 	if err := os.MkdirAll(exclude, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if resp := f.call(t, "whiteboard.update", map[string]any{"commands": ""}); !isToolError(resp) {
-		t.Fatalf("an unwritable exclude file must fail the first render: %s", resp)
-	}
-	assertWhiteboardUncommittedForTest(t, f.pageDir())
-	os.Remove(exclude)
 	f.update(t, ``)
-	if n := excludeEntries(t, f.root); n != 1 {
-		t.Fatalf("the retried render must register the exclude: %d entries", n)
+	if _, err := os.Stat(filepath.Join(f.root, "ai-docs", "whiteboards")); !os.IsNotExist(err) {
+		t.Fatalf("created repository board directory: %v", err)
+	}
+	if entries, err := os.ReadDir(exclude); err != nil || len(entries) != 0 {
+		t.Fatalf("changed git exclude: %v %v", entries, err)
 	}
 }
 
@@ -868,8 +870,8 @@ func TestWhiteboardWorkflowTextFollowsKnob(t *testing.T) {
 	}
 	manualOff := read("lead-workflow-manual")
 	ticketOff := read("lead-ticket")
-	if strings.Contains(strings.ToLower(manualOff), "whiteboard") {
-		t.Fatalf("knob off: the manual must carry no whiteboard text")
+	if strings.Contains(manualOff, "### Whiteboard") || strings.Contains(manualOff, "<wb:topic") {
+		t.Fatalf("knob off: the manual must carry no whiteboard operational guidance")
 	}
 	if !strings.Contains(manualOff, lineDiscussionNoCounter) || strings.Contains(ticketOff, "wb:floor") {
 		t.Fatalf("knob off: the shipped rules must render unchanged")

@@ -159,7 +159,7 @@ const host=new Function('require','__dirname',prefix+'\nreturn {context,doc,El,E
 Object.assign(host.context,{require,process,TextEncoder,El:host.El,Event:host.Evt,setImmediate,advance:host.advance});
 host.context.window.WsTextFile = require(path.resolve('../../frontend/src/textfile.ts'));
 vm.runInContext(`+quoted(selectionRuntimeEnvironment)+`,host.context);
-['toast.js','mention.js','capsules.js','rail.js'].forEach(n=>vm.runInContext(fs.readFileSync(path.join('assets',n),'utf8'),host.context));
+['toast.js','mention.js','capsules.js','ws-input.js','rail.js'].forEach(n=>vm.runInContext(fs.readFileSync(path.join('assets',n),'utf8'),host.context));
 vm.runInContext(`+quoted(selectionProductionRuntime(t))+`,host.context);
 // These cases retain the separate-chip fallback path; the browser suite
 // exercises the live inline editor and its ordered capsule delivery.

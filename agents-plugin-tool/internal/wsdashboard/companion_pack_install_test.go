@@ -281,7 +281,7 @@ func TestCompanionPackInstallRejectsHostileArchives(t *testing.T) {
 		"unknown file": "only pack.json", "unreferenced raster": "not referenced", "svg file": "only pack.json",
 		"svg reference": "plain .webp or .png", "extension format mismatch": "not a PNG", "webp with png bytes": "not a WebP",
 		"oversized png dimensions": "dimensions", "oversized webp dimensions": "dimensions",
-		"archive entry count": "more than 4096 entries", "pack entry count": "more than 256 entries",
+		"archive entry count": "more than 4096 entries", "pack entry count": fmt.Sprintf("more than %d entries", companionPackEntryMax),
 		"asset byte cap": "file byte limit", "manifest byte cap": "file byte limit", "pack byte cap": "pack byte limit",
 		"ratio bomb": "compression ratio", "encrypted entry": "encrypted", "unsupported method": "stored or deflated",
 		"bad marketplace schema": "schema must be", "marketplace missing": "marketplace.json is missing",

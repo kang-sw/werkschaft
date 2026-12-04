@@ -40,6 +40,9 @@ const (
 	// CheckpointIdle is the quiet period before a background WAL checkpoint.
 	CheckpointIdle = 30 * time.Second
 
+	// JournalSizeLimit caps retained WAL capacity after checkpoint reuse.
+	JournalSizeLimit = 16 << 20
+
 	// MaxEntryBytes caps each indexed entry's stored display text (64 KiB).
 	MaxEntryBytes = 64 << 10
 
@@ -62,8 +65,14 @@ var (
 type Options struct {
 	Now  func() time.Time
 	Logf func(format string, args ...any)
+	// Observe, when set, receives every named stage reached.
+	Observe func(stage string)
 	// CheckpointIdle overrides CheckpointIdle; negative disables the background timer.
 	CheckpointIdle time.Duration
+	// CheckpointMaxDirtyAge defaults to five minutes; negative disables it.
+	CheckpointMaxDirtyAge time.Duration
+	// CheckpointMaxWrites defaults to 500 commits; negative disables it.
+	CheckpointMaxWrites int
 }
 
 // Store is the held SQLite FTS5 conversation index for one dashboard state dir.
@@ -76,6 +85,9 @@ type Store struct {
 	mu              sync.Mutex
 	closed          bool
 	checkpointTimer *time.Timer
+	checkpointDue   time.Time
+	dirtyWrites     int
+	firstDirtyAt    time.Time
 }
 
 // Open opens or creates dir's conv-index.sqlite database in EXCLUSIVE WAL mode.
@@ -89,6 +101,12 @@ func Open(dir string, opts Options) (*Store, error) {
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.CheckpointMaxDirtyAge == 0 {
+		opts.CheckpointMaxDirtyAge = 5 * time.Minute
+	}
+	if opts.CheckpointMaxWrites == 0 {
+		opts.CheckpointMaxWrites = 500
 	}
 	if opts.CheckpointIdle == 0 {
 		opts.CheckpointIdle = CheckpointIdle
@@ -118,6 +136,7 @@ func Open(dir string, opts Options) (*Store, error) {
 		`PRAGMA journal_mode=WAL`,
 		`PRAGMA synchronous=NORMAL`,
 		`PRAGMA wal_autocheckpoint=0`,
+		fmt.Sprintf("PRAGMA journal_size_limit=%d", JournalSizeLimit),
 		`PRAGMA busy_timeout=100`,
 		`PRAGMA foreign_keys=ON`,
 	} {
@@ -260,11 +279,31 @@ func (s *Store) Checkpoint(ctx context.Context) error {
 }
 
 func (s *Store) checkpointLocked(ctx context.Context) error {
+	return s.checkpointModeLocked(ctx, "TRUNCATE")
+}
+
+func (s *Store) checkpointModeLocked(ctx context.Context, mode string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(driverCtx(ctx), `PRAGMA wal_checkpoint(TRUNCATE)`)
-	return err
+	if s.opts.Observe != nil {
+		s.opts.Observe("checkpoint")
+		s.opts.Observe("checkpoint_" + strings.ToLower(mode))
+	}
+	var busy, logFrames, checkpointed int
+	err := s.db.QueryRowContext(driverCtx(ctx), "PRAGMA wal_checkpoint("+mode+")").Scan(&busy, &logFrames, &checkpointed)
+	if err != nil {
+		return err
+	}
+	if busy != 0 || logFrames > checkpointed {
+		if s.opts.Logf != nil {
+			s.opts.Logf("wsconvidx %s: checkpoint %s busy=%d log=%d checkpointed=%d", s.path, strings.ToLower(mode), busy, logFrames, checkpointed)
+		}
+	} else {
+		s.dirtyWrites = 0
+		s.firstDirtyAt = time.Time{}
+	}
+	return nil
 }
 
 // driverCtx is ctx without its cancellation, for every call that reaches the
@@ -281,21 +320,54 @@ func (s *Store) checkpointLocked(ctx context.Context) error {
 func driverCtx(ctx context.Context) context.Context { return context.WithoutCancel(ctx) }
 
 func (s *Store) armCheckpointLocked() {
+	if s.dirtyWrites == 0 {
+		s.firstDirtyAt = s.opts.Now()
+	}
+	s.dirtyWrites++
 	if s.opts.CheckpointIdle < 0 || s.closed {
 		return
 	}
-	if s.checkpointTimer != nil {
-		s.checkpointTimer.Reset(s.opts.CheckpointIdle)
+	now := s.opts.Now()
+	due := now.Add(s.opts.CheckpointIdle)
+	if s.opts.CheckpointMaxDirtyAge > 0 {
+		ceiling := s.firstDirtyAt.Add(s.opts.CheckpointMaxDirtyAge)
+		if ceiling.Before(due) {
+			due = ceiling
+		}
+	}
+	if s.opts.CheckpointMaxWrites > 0 && s.dirtyWrites >= s.opts.CheckpointMaxWrites {
+		due = now
+	}
+	// Once due, leave the callback waiting for mu alone. Never revive/reset it.
+	if !s.checkpointDue.IsZero() && !s.checkpointDue.After(now) {
 		return
 	}
-	s.checkpointTimer = time.AfterFunc(s.opts.CheckpointIdle, func() {
+	s.scheduleCheckpointLocked(due.Sub(now))
+}
+
+func (s *Store) scheduleCheckpointLocked(delay time.Duration) {
+	s.checkpointDue = s.opts.Now().Add(delay)
+	if s.checkpointTimer != nil {
+		s.checkpointTimer.Reset(delay)
+		return
+	}
+	s.checkpointTimer = time.AfterFunc(delay, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.checkpointDue = time.Time{}
+		s.checkpointTimer = nil
 		if s.closed {
 			return
 		}
-		if err := s.checkpointLocked(context.Background()); err != nil && s.opts.Logf != nil {
-			s.opts.Logf("wsconvidx %s: idle checkpoint: %v", s.path, err)
+		if err := s.checkpointModeLocked(context.Background(), "PASSIVE"); err != nil {
+			if s.opts.Logf != nil {
+				s.opts.Logf("wsconvidx %s: passive checkpoint: %v", s.path, err)
+			}
+		}
+		if s.dirtyWrites > 0 {
+			// Incomplete/busy checkpoints retry without spinning on expired ceilings.
+			delay := max(s.opts.CheckpointIdle, 10*time.Millisecond)
+			s.scheduleCheckpointLocked(delay)
 		}
 	})
 }

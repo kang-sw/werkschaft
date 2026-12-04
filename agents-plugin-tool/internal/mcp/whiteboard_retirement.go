@@ -9,15 +9,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-// One sweep per project/cache pair in the daemon, shared by its connections
+// One cache sweep and one legacy sweep per project/cache pair, shared by connections
 // and page reader. No recovery marker is needed: repeating the closed-set
 // sweep after a restart is harmless, including after an older writer ran.
 type whiteboardRetirement struct {
-	roots sync.Map
+	cacheRoots  sync.Map
+	legacyRoots sync.Map
 	// sweep is an instance-local test seam for holding the background scan.
 	sweep func(string, func() (map[string]bool, bool))
 	// now is an instance-local clock for the artifact retention sweep.
@@ -36,28 +36,39 @@ type whiteboardSweepGuard struct {
 	logf      func(format string, args ...any)
 }
 
-func (r *whiteboardRetirement) afterOpen(root, cacheHome string, live func() (map[string]bool, bool), guard whiteboardSweepGuard) {
+func (r *whiteboardRetirement) afterOpen(boardsDir, root, cacheRoot string, live func() (map[string]bool, bool), guard whiteboardSweepGuard) {
+	logf := r.logf
+	if logf == nil {
+		logf = guard.logf
+	}
+	if boardsDir != "" {
+		if _, loaded := r.cacheRoots.LoadOrStore(filepath.Clean(boardsDir), true); !loaded {
+			go func() {
+				if r.sweep != nil {
+					r.sweep(boardsDir, live)
+					return
+				}
+				sweepWhiteboardArtifacts(boardsDir, live, guard, r.now, logf)
+			}()
+		}
+	}
 	if strings.TrimSpace(root) == "" {
 		return
 	}
-	key := struct{ root, cache string }{filepath.Clean(root), cacheHome}
-	if _, loaded := r.roots.LoadOrStore(key, true); loaded {
-		return
-	}
-	sweep := r.sweep
-	if sweep == nil {
-		sweep = func(dir string, live func() (map[string]bool, bool)) {
-			sweepRetiredWhiteboardPages(dir, live)
-			// Artifact retention shares this one background pass: it never runs
-			// on Apply, Read or a page render.
-			logf := r.logf
-			if logf == nil {
-				logf = guard.logf
-			}
-			sweepWhiteboardArtifacts(dir, live, guard, r.now, logf)
+	key := struct{ root, cache string }{filepath.Clean(root), cacheRoot}
+	if _, loaded := r.legacyRoots.LoadOrStore(key, true); !loaded {
+		legacyDir := filepath.Join(root, filepath.FromSlash(legacyWhiteboardDirRel))
+		if _, err := os.Stat(legacyDir); err == nil {
+			go func() {
+				if r.sweep != nil {
+					r.sweep(legacyDir, live)
+					return
+				}
+				sweepRetiredWhiteboardPages(legacyDir, live)
+				sweepWhiteboardArtifacts(legacyDir, live, guard, r.now, logf)
+			}()
 		}
 	}
-	go sweep(filepath.Join(root, filepath.FromSlash(whiteboardDirRel)), live)
 }
 
 // sweepWhiteboardArtifacts applies the age and count retention of migrated
@@ -98,21 +109,16 @@ func sweepRetiredWhiteboardPages(dir string, live func() (map[string]bool, bool)
 }
 
 func (s *sessionStore) retireWhiteboardPages(root string) {
-	// Session lookup already resolved and memoized this path. Use the same
-	// identity for a hosted caller's explicit cache and the daemon's environment.
-	cacheHome, err := wsstate.CacheRoot(wsstate.Options{CacheHome: s.cacheHome})
-	if err != nil {
+	if s.boards == nil {
 		return
 	}
+	boards := s.boards
+	boardsDir, daemonCacheRoot := boards.boardsRoot(), boards.cacheRoot()
+	daemonLive := func() (map[string]bool, bool) { return liveReplyIDsInCache(daemonCacheRoot) }
 	r := s.boardRetirement
 	if r == nil {
 		r = &retiredWhiteboardPages
 	}
-	guard := whiteboardSweepGuard{}
-	if boards := s.boards; boards != nil {
-		guard.held = boards.holdsDir
-		guard.exclusive = boards.trySweepDir
-		guard.logf = boards.options.Logf
-	}
-	r.afterOpen(root, cacheHome, s.liveReplyIDs, guard)
+	guard := whiteboardSweepGuard{held: boards.holdsDir, exclusive: boards.trySweepDir, logf: boards.options.Logf}
+	r.afterOpen(boardsDir, root, daemonCacheRoot, daemonLive, guard)
 }

@@ -1,0 +1,226 @@
+{
+  "version": "v0.54.1",
+  "date": "2026-11-28",
+  "locales": {
+    "en": {
+      "subtitle": "Desktop updates and a smoother dashboard",
+      "items": [
+        {
+          "category": "new",
+          "title": "Cross-platform desktop packaging",
+          "body": "Install natively on Windows, macOS, and Linux."
+        },
+        {
+          "category": "improved",
+          "title": "Companion and session refinements",
+          "body": "Create companion avatars in the studio and navigate an improved session rail."
+        },
+        {
+          "category": "fixed",
+          "title": "Stability improvements",
+          "body": "Dashboard layouts stay steady and sessions reconnect more reliably."
+        }
+      ]
+    },
+    "de": {
+      "subtitle": "Desktop-Updates und ein flüssigeres Dashboard",
+      "items": [
+        {
+          "category": "new",
+          "title": "Plattformübergreifende Desktop-Pakete",
+          "body": "Native Installationsprogramme für Windows, macOS und Linux."
+        },
+        {
+          "category": "improved",
+          "title": "Begleiter und Sitzungen verbessert",
+          "body": "Gestalte Begleiter-Avatare im Studio und nutze die verbesserte Sitzungsleiste."
+        },
+        {
+          "category": "fixed",
+          "title": "Mehr Stabilität",
+          "body": "Stabilere Dashboard-Layouts und zuverlässigeres Wiederverbinden von Sitzungen."
+        }
+      ]
+    },
+    "es": {
+      "subtitle": "Novedades de escritorio y un panel más fluido",
+      "items": [
+        {
+          "category": "new",
+          "title": "Paquetes de escritorio multiplataforma",
+          "body": "Instaladores nativos para Windows, macOS y Linux."
+        },
+        {
+          "category": "improved",
+          "title": "Mejoras en acompañantes y sesiones",
+          "body": "Crea avatares de acompañantes en el estudio y navega por una barra de sesiones mejorada."
+        },
+        {
+          "category": "fixed",
+          "title": "Mejoras de estabilidad",
+          "body": "Diseños del panel más estables y reconexiones de sesión más fiables."
+        }
+      ]
+    },
+    "fr": {
+      "subtitle": "Nouveautés sur ordinateur et tableau de bord plus fluide",
+      "items": [
+        {
+          "category": "new",
+          "title": "Paquets de bureau multiplateformes",
+          "body": "Des installateurs natifs pour Windows, macOS et Linux."
+        },
+        {
+          "category": "improved",
+          "title": "Compagnons et sessions améliorés",
+          "body": "Créez des avatars de compagnons dans le studio et parcourez une barre de sessions améliorée."
+        },
+        {
+          "category": "fixed",
+          "title": "Stabilité renforcée",
+          "body": "Des mises en page plus stables et des reconnexions de session plus fiables."
+        }
+      ]
+    },
+    "it": {
+      "subtitle": "Novità desktop e dashboard più fluida",
+      "items": [
+        {
+          "category": "new",
+          "title": "Pacchetti desktop multipiattaforma",
+          "body": "Programmi di installazione nativi per Windows, macOS e Linux."
+        },
+        {
+          "category": "improved",
+          "title": "Migliorie a compagni e sessioni",
+          "body": "Crea avatar dei compagni nello studio e usa una barra delle sessioni migliorata."
+        },
+        {
+          "category": "fixed",
+          "title": "Maggiore stabilità",
+          "body": "Layout della dashboard più stabili e riconnessioni delle sessioni più affidabili."
+        }
+      ]
+    },
+    "ja": {
+      "subtitle": "デスクトップの更新とダッシュボードの改善",
+      "items": [
+        {
+          "category": "new",
+          "title": "クロスプラットフォームのデスクトップ配布",
+          "body": "Windows、macOS、Linux向けのネイティブインストーラーを提供します。"
+        },
+        {
+          "category": "improved",
+          "title": "コンパニオンとセッションの改善",
+          "body": "スタジオでコンパニオンのアバターを作成でき、セッションレールも使いやすくなりました。"
+        },
+        {
+          "category": "fixed",
+          "title": "安定性の向上",
+          "body": "ダッシュボードのレイアウトとセッション再接続の安定性を高めました。"
+        }
+      ]
+    },
+    "ko": {
+      "subtitle": "데스크톱 업데이트와 더 매끄러운 대시보드",
+      "items": [
+        {
+          "category": "new",
+          "title": "크로스 플랫폼 데스크톱 패키징",
+          "body": "Windows, macOS, Linux용 네이티브 설치 프로그램을 제공합니다."
+        },
+        {
+          "category": "improved",
+          "title": "컴패니언과 세션 개선",
+          "body": "스튜디오에서 컴패니언 아바타를 만들고 개선된 세션 레일을 이용할 수 있습니다."
+        },
+        {
+          "category": "fixed",
+          "title": "안정성 개선",
+          "body": "대시보드 레이아웃과 세션 재연결의 안정성을 높였습니다."
+        }
+      ]
+    },
+    "pt-BR": {
+      "subtitle": "Novidades para desktop e um painel mais fluido",
+      "items": [
+        {
+          "category": "new",
+          "title": "Pacotes de desktop multiplataforma",
+          "body": "Instaladores nativos para Windows, macOS e Linux."
+        },
+        {
+          "category": "improved",
+          "title": "Melhorias nos companheiros e nas sessões",
+          "body": "Crie avatares de companheiros no estúdio e navegue por uma barra de sessões aprimorada."
+        },
+        {
+          "category": "fixed",
+          "title": "Mais estabilidade",
+          "body": "Layouts do painel mais estáveis e reconexões de sessão mais confiáveis."
+        }
+      ]
+    },
+    "ru": {
+      "subtitle": "Обновления настольного приложения и улучшенная панель",
+      "items": [
+        {
+          "category": "new",
+          "title": "Пакеты для разных платформ",
+          "body": "Нативные установщики для Windows, macOS и Linux."
+        },
+        {
+          "category": "improved",
+          "title": "Улучшения компаньонов и сеансов",
+          "body": "Создавайте аватары компаньонов в студии и пользуйтесь улучшенной панелью сеансов."
+        },
+        {
+          "category": "fixed",
+          "title": "Повышение стабильности",
+          "body": "Более стабильная компоновка панели и надёжное восстановление соединения сеансов."
+        }
+      ]
+    },
+    "zh-Hans": {
+      "subtitle": "桌面版更新与更流畅的仪表盘",
+      "items": [
+        {
+          "category": "new",
+          "title": "跨平台桌面打包",
+          "body": "提供适用于Windows、macOS和Linux的原生安装程序。"
+        },
+        {
+          "category": "improved",
+          "title": "伙伴与会话优化",
+          "body": "在工作室中创建伙伴头像，并使用改进的会话栏。"
+        },
+        {
+          "category": "fixed",
+          "title": "稳定性提升",
+          "body": "提升仪表盘布局的稳定性和会话重连的可靠性。"
+        }
+      ]
+    },
+    "zh-Hant": {
+      "subtitle": "桌面版更新與更流暢的儀表板",
+      "items": [
+        {
+          "category": "new",
+          "title": "跨平台桌面封裝",
+          "body": "提供適用於Windows、macOS與Linux的原生安裝程式。"
+        },
+        {
+          "category": "improved",
+          "title": "夥伴與工作階段改善",
+          "body": "在工作室中建立夥伴頭像，並使用改良的工作階段列。"
+        },
+        {
+          "category": "fixed",
+          "title": "穩定性提升",
+          "body": "提升儀表板版面配置的穩定性與工作階段重新連線的可靠性。"
+        }
+      ]
+    }
+  }
+}

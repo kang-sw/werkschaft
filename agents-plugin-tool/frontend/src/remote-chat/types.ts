@@ -132,6 +132,9 @@ export interface ServeStatusView {
   connection_state: ConnectionState;
   last_error: string;
   paired_count: number;
+  worker_name?: string;
+  has_staged_cf_worker?: boolean;
+  can_verify_only?: boolean;
 }
 
 export interface ServeConfigInput {
@@ -156,9 +159,11 @@ export interface CFDeployStatus {
   worker_name?: string;
   oauth_url?: string;
   worker_url?: string;
+  can_verify_only?: boolean;
+  last_probe_detail?: string;
   error?: {
     step: CFDeployStep;
-    code: "missing_node_toolchain" | "multiple_accounts_select" | "subdomain_required" | "oauth_timeout" | "cancelled" | "deploy_failed";
+    code: "missing_node_toolchain" | "multiple_accounts_select" | "subdomain_required" | "oauth_timeout" | "cancelled" | "deploy_failed" | "no_pending_deploy" | "auth_required" | "teardown_failed";
     message: string;
     accounts?: { id: string; name: string }[];
   };

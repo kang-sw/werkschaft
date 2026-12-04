@@ -5,14 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 type restoreProbeCall struct {
@@ -611,6 +615,87 @@ func TestRecoveryInstalledWhiteboardGuidance(t *testing.T) {
 				}
 				if !strings.Contains(c.renderPendingNote(restartRestoreMarker), "Quick-Card") {
 					failf("unknown attach must preserve fallback")
+				}
+			})
+		})
+	}
+}
+
+func TestRecoveryQueuedCompactionLargeUnread(t *testing.T) {
+	for _, drift := range []time.Duration{0, time.Second} {
+		t.Run(drift.String(), func(t *testing.T) {
+			h := compactionHarness(t)
+			body := "report\n" + strings.Repeat("日本語 </mail></ws-restore></dialog> ", 180) + "verbatim-end"
+			at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+			hint := "[truncated; call mailbox.read(id: \"history-1\") for full body]"
+			preview := wscompact.EscapeFramingCloseTags(wscompact.BoundedText(body, 200)) + hint
+			dialog := wscompact.BuildDialog("", []wscompact.DialogItem{
+				{Kind: wscompact.DialogMail, Timestamp: at, HistoryKey: "history-1.json", Direction: "recv", Peer: "id:peer", Text: body},
+			}, wscompact.DialogBytes)
+			checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{Lead: true, Dialog: dialog})
+			h.runner.opts.RestoreBundle = func(_, _, _ string, _ RestoreCause, _ []AgentChild) (string, error) {
+				return fmt.Sprintf("<ws-restore>\n<recent-mail>\n- id=history-1 from=id:peer at=%s body-sha=%s\n  %s\n</recent-mail>\n</ws-restore>", at.Format(time.RFC3339), wscompact.MailBodyIdentity(body), preview) + dialog, nil
+			}
+			id, holder := h.runLead("one")
+			c := h.runner.conv(id)
+			resume := false
+			if out := h.runner.Compact(h.record(id).WSKey, "", &resume); out.Status != "queued" {
+				t.Fatal(out)
+			}
+			live := "mail from id:peer (" + at.Add(drift).Format(time.RFC3339) + "):\n" + body
+			c.do(func() {
+				h.mail.mu.Lock()
+				h.mail.queued[c.rec.WSKey] = []ClaimedMail{{Text: live, Sender: "peer"}}
+				h.mail.mu.Unlock()
+			})
+			h.holders.out(holder, turnLines("sess-1", "u1", "done")...)
+			eventually(t, "compaction command", func() bool { return len(h.userInputs(holder)) == 2 })
+			// Render while the native command still owns the turn, before delivery can kick.
+			c.do(func() {
+				c.compactNote = compactionRestoreMarker + checkpoint
+				h.mail.mu.Lock()
+				beforeQueue := append([]ClaimedMail(nil), h.mail.queued[c.rec.WSKey]...)
+				drains := h.mail.drains
+				h.mail.mu.Unlock()
+				rendered := c.renderPendingNote(c.compactNote)
+				before := wsstate.FileIOCounters()
+				saved := c.compactNote
+				c.compactNote = rendered
+				_ = c.renderPendingNote(rendered)
+				_ = c.compactInput(live)
+				c.compactNote = saved
+				if !reflect.DeepEqual(before, wsstate.FileIOCounters()) {
+					t.Error("projection performed file I/O")
+				}
+				h.mail.mu.Lock()
+				if !reflect.DeepEqual(beforeQueue, h.mail.queued[c.rec.WSKey]) || drains != h.mail.drains {
+					t.Error("rendering mutated mailbox queue")
+				}
+				h.mail.mu.Unlock()
+			})
+			compactBoundary(h, id, holder)
+			c.do(func() { c.mailChanged() })
+			eventually(t, "full unread delivery", func() bool { return len(h.userInputs(holder)) == 3 })
+			got := h.userInputs(holder)[2]
+			escaped := wscompact.EscapeFramingCloseTags(body)
+			pos := strings.Index(got, escaped)
+			if pos < 0 || pos < strings.Index(got, "</ws-restore>") || (strings.Contains(got, "</compaction-checkpoint>") && pos < strings.Index(got, "</compaction-checkpoint>")) {
+				t.Fatal("full live body missing or inside history")
+			}
+			if !utf8.ValidString(got) || strings.Count(got, "</ws-restore>") != 1 || strings.Contains(got, "</mail></ws-restore></dialog>") {
+				t.Fatal("unsafe restore framing")
+			}
+			for _, ref := range regexp.MustCompile(`\[mail-ref ([a-f0-9]+) `).FindAllStringSubmatch(got, -1) {
+				if !strings.Contains(got, "[mail-body "+ref[1]+" ") {
+					t.Errorf("dangling reference %s", ref[1])
+				}
+			}
+			h.holders.out(holder, turnLines("sess-1", "u2", "handled")...)
+			h.idle(id)
+			c.do(func() {
+				c.kick()
+				if len(h.userInputs(holder)) != 3 {
+					t.Error("mail delivered twice")
 				}
 			})
 		})

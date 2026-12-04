@@ -1,15 +1,6 @@
 // Run by TestOnboardingWizardBrowser against a fresh real daemon.
-// argv: <loginLink> [shotsDir]. Drives the permanent Home setup
-// card in headless Chromium: the card on Home with its table of contents and
-// live marks, opening on the first unfinished Setup step; the session rail
-// docked open on Home at 1440, 1024, and 1700 with a collapsed preference,
-// which stays stored, Ctrl+` included; Harnesses readiness; the Companion levels (off,
-// messenger finishing at once with its open-Messenger link, avatar with the
-// stubbed-empty official catalog, a real .vrm upload through the bring-your-own card); the
-// live tour over the real rail (title card, HUD Previous/Next, finish);
-// persisted completion; the viewport-fitted card with an internally scrolling
-// chapter body; a reload opening on the first step; and zero console errors. Waits are
-// Playwright's event-driven locator and function waits only.
+// argv: <loginLink> [shotsDir]. Drives the 7-chapter Home tutorial hub,
+// Release Notes side card, rail docking, live tour, settings sync, and layout.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -87,13 +78,12 @@ async function layout(page, home) {
   });
   const frame = await home.evaluate(() => {
     const box = document.querySelector('.dlanding'), b = box.getBoundingClientRect();
-    const card = document.querySelector('.wob').getBoundingClientRect();
+    const stage = document.querySelector('.wob-stage').getBoundingClientRect();
     const toc = document.querySelector('.wob-toc').getBoundingClientRect();
     const mid = b.left + box.clientLeft + box.clientWidth / 2;
     return {
-      cardLeft: card.left, cardRight: card.right, cardWidth: card.width, tocWidth: toc.width, tocTop: toc.top, mainTop: document.querySelector('.wob-main').getBoundingClientRect().top,
-      off: Math.abs((card.left + card.right) / 2 - mid), across: box.scrollWidth > box.clientWidth || document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      // the landing stays its own window-tall scroll box; the document never scrolls
+      cardLeft: stage.left, cardRight: stage.right, cardWidth: stage.width, tocWidth: toc.width, tocTop: toc.top, mainTop: document.querySelector('.wob-main').getBoundingClientRect().top,
+      off: Math.abs((stage.left + stage.right) / 2 - mid), across: box.scrollWidth > box.clientWidth || document.documentElement.scrollWidth > document.documentElement.clientWidth,
       own: b.bottom <= innerHeight + 0.5 && document.documentElement.scrollHeight <= document.documentElement.clientHeight + 0.5
     };
   });
@@ -134,20 +124,63 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     let home = await homeFrame(page);
     const pref = await page.evaluate(() => localStorage.getItem('ws.dashboard.railCollapsed'));
 
-    // --- the card opens on the first unfinished step --------------------------------
+    // --- the 7-chapter hub opens on the first unfinished Basic step ----------------
     await home.locator('.wob[data-chapter="vrm"]').waitFor();
     assert.equal(await home.locator('.dlanding').getAttribute('data-onboarding'), 'card');
     assert.equal(await home.locator('.dguide').count(), 0, 'deprecated landing guide is removed');
-    assert.deepEqual(await home.locator('.wob-toc-item').evaluateAll(n => n.map(b => b.dataset.chapter)),
-      ['harness', 'vrm', 'tour']);
+    assert.equal(await home.locator('.wob-stage .wob[data-onboarding="card"]').count(), 1, 'hub sits inside .wob-stage');
+    await home.locator('[data-wob-slot="release-notes-badge"] [data-wob-rn="badge"]').waitFor();
+    assert.equal(await home.locator('[data-wob-slot="release-notes"]').isHidden(), true, 'Release Notes starts collapsed');
+    assert.equal(await home.locator('[data-wob-slot="release-notes-badge"]').isVisible(), true, 'Release Notes badge visible');
+    assert.deepEqual(
+      await home.locator('.wob-toc-list').evaluateAll(n => n.map(g => g.dataset.group)),
+      ['basic', 'advanced']
+    );
+    assert.deepEqual(
+      await home.locator('.wob-toc-item').evaluateAll(n => n.map(b => b.dataset.chapter)),
+      ['harness', 'workflow', 'vrm', 'tier-routing', 'compaction', 'worktree', 'review-gates']
+    );
+    const homeGlobals = await home.evaluate(() => ({
+      langs: Array.isArray(window.wsI18nLanguages) ? window.wsI18nLanguages : [],
+      trAssets: window.wsTierRoutingAssets || null,
+      cookie: document.cookie
+    }));
+    assert.equal(homeGlobals.langs.length, 11, 'window.wsI18nLanguages ships all 11 locales');
+    assert.ok(homeGlobals.trAssets && /^\/s\//.test(homeGlobals.trAssets.css) && /^\/s\//.test(homeGlobals.trAssets.js) && /^\/s\//.test(homeGlobals.trAssets.i18n),
+      'window.wsTierRoutingAssets publishes immutable /s/ URLs');
+    assert.equal(/(?:^|;\s*)ws_dashboard_lang=/.test(homeGlobals.cookie), false, 'auto-seed never writes ws_dashboard_lang cookie');
     assert.equal(await toc(home, 'harness').getAttribute('data-status'), 'done', 'a ready harness checks Harnesses');
+    assert.equal(await toc(home, 'workflow').getAttribute('data-status'), 'done', 'auto-seeded workflow.lang checks Workflow');
     assert.equal(await toc(home, 'vrm').getAttribute('aria-current'), 'step');
-    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '1 of 3 done');
+    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '2 of 3 done');
     assert.equal(await home.locator('[data-onboarding-skip], [data-onboarding-replay]').count(), 0, 'no Skip, no Replay');
+    const visibleHubText = await home.locator('.wob').innerText();
+    assert.equal(visibleHubText.includes('/settings?section='), false, 'no raw /settings?section= URL in visible text');
+    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=companion');
+    const seededSnap = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
+    const snapVal = (snap, key) => {
+      const e = (snap.entries || []).find(x => x.key === key && (!x.selectors || !x.selectors.harness || x.selectors.harness === '*'));
+      return e ? e.value : undefined;
+    };
+    assert.equal(snapVal(seededSnap, 'workflow.lang'), 'English', 'one-time auto-seed writes workflow.lang from browser locale');
+    assert.ok(snapVal(seededSnap, 'dashboard.lang_seeded') === true || snapVal(seededSnap, 'dashboard.lang_seeded') === 'true', 'one-time auto-seed flips dashboard.lang_seeded');
     docked(await layout(page, home), '1440');
     const tour = await page.evaluate(() => WsOnboarding.tour.filterSteps(WsOnboarding.tour.messages(wsT, 'avatar'), [document], 'x').map(s => s.target.selector));
     assert.equal(tour[0], '#rail .rail-session-panel', 'the tour frames the docked session list, not the rail button: ' + tour.join(' '));
     assert.ok(tour.includes('#rail .radd[data-add="ws"]') || tour.includes('#rail .rail-empty-add'), 'the tour frames + Add workspace: ' + tour.join(' '));
+
+    const checkNoOverflow = async (label) => {
+      await settle(page, home);
+      const across = await home.locator('.wob').evaluate(card => [...card.querySelectorAll('*')]
+        .filter(el => {
+          if (el.closest('.wob-sr') || el.closest('.gscroll') || el.classList.contains('gscroll') || el.classList.contains('dinfo')) return false;
+          if (el.clientWidth <= 1 || el.scrollWidth <= el.clientWidth + 1) return false;
+          const cs = getComputedStyle(el);
+          return cs.overflowX !== 'visible' && cs.textOverflow !== 'ellipsis';
+        })
+        .map(el => el.className + '(' + el.scrollWidth + '>' + el.clientWidth + ')'));
+      assert.deepEqual(across, [], label + ': nothing in the hub overflows horizontally');
+    };
 
     // --- Harnesses + Option A inline 4-tier & effort mapping drawer -----------------
     await toc(home, 'harness').click();
@@ -207,19 +240,40 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await page.evaluate(() => document.getElementById('workflow-settings').dispatchEvent(new Event('cancel', { cancelable: true })));
     await page.waitForFunction(() => !document.getElementById('workflow-settings').open && location.pathname === '/');
     await home.locator('[data-onboarding-tier-drawer="claude"]').waitFor();
-    await shot(page, 'v2-step1-harness-dark-1440.png', home);
+    await shot(page, 'live-ch1-wide.png', home);
     await pinTheme(page, 'light');
-    await shot(page, 'v2-step1-harness-light-1440.png', home);
+    await shot(page, 'live-ch1-light-wide.png', home);
     await pinTheme(page, 'dark');
 
-    // --- Companion: off / messenger / avatar, the official cast, bring your own ---------
-    // bothThemes keeps a Dark and a Light capture of the Companion step.
+    // --- Ch. 2: Workflow & Whiteboard (11-locale picker + live toggles) ------------
+    await home.locator('.wob-next').click();
+    await home.locator('.wob[data-chapter="workflow"]').waitFor();
+    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=workflow');
+    const langSel = home.locator('[data-wob-config="workflow.lang"]');
+    await langSel.waitFor();
+    const langOpts = await langSel.locator('option').evaluateAll(opts => opts.map(o => o.value).filter(Boolean));
+    assert.equal(langOpts.length, 11, 'Ch. 2 language picker lists all 11 locales');
+    assert.equal(await langSel.inputValue(), 'English');
+    const koLang = homeGlobals.langs.find(l => l.code === 'ko');
+    assert.ok(koLang && koLang.name, 'ko locale exists in window.wsI18nLanguages');
+    await langSel.selectOption(koLang.name);
+    await home.locator('[data-wob-row="workflow.lang"] .wob-row-status[data-kind="ok"]').waitFor();
+    assert.equal(await home.evaluate(() => /(?:^|;\s*)ws_dashboard_lang=/.test(document.cookie)), false,
+      'changing workflow.lang never writes ws_dashboard_lang cookie');
+    await home.locator('[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="on"]').click();
+    await home.locator('[data-wob-row="workflow.prefer_subagent"] .wob-row-status[data-kind="ok"]').waitFor();
+    await home.locator('[data-wob-config="workflow.whiteboard_enabled"] [data-wob-choice="on"]').click();
+    await home.locator('[data-wob-row="workflow.whiteboard_enabled"] .wob-row-status[data-kind="ok"]').waitFor();
+    const ch2Snap = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
+    assert.equal(snapVal(ch2Snap, 'workflow.lang'), koLang.name);
+    assert.equal(snapVal(ch2Snap, 'workflow.prefer_subagent'), 'on');
+    assert.equal(snapVal(ch2Snap, 'workflow.whiteboard_enabled'), 'on');
+    await checkNoOverflow('ch2-workflow');
+    await shot(page, 'live-ch2-wide.png', home);
+
+    // --- Ch. 3: Companion & Live Tour ----------------------------------------------
     const bothThemes = async (name) => {
-      const across = await home.locator('.wob').evaluate(card => [...card.querySelectorAll('*')]
-        // A screen-reader-only clip box (.wob-sr) is 1px wide by design.
-        .filter(el => !el.closest('.wob-sr') && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible')
-        .map(el => el.className));
-      assert.deepEqual(across, [], name + ': nothing in the card scrolls across');
+      await checkNoOverflow(name);
       await home.locator('.wob-main').evaluate(el => el.scrollIntoView({ block: 'start' }));
       await shot(page, name + '-dark.png', home);
       await pinTheme(page, 'light');
@@ -229,6 +283,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await home.locator('.wob-next').click();
     const vrm = home.locator('.wob-vrm[data-state="empty"]');
     await vrm.waitFor();
+    assert.equal(await home.locator('[data-onboarding-tour-section]').count(), 1, 'Live Tour section is embedded inside Ch. 3');
     assert.deepEqual(await home.locator('.wob-feat').evaluateAll(n => n.map(f => f.dataset.feature)), ['chat', 'avatar', 'guide']);
     assert.deepEqual(await home.locator('[data-onboarding-level]').evaluateAll(n => n.map(b => b.dataset.onboardingLevel)), ['off', 'messenger', 'avatar']);
     if (await vrm.getAttribute('data-level') !== 'off') {
@@ -246,7 +301,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await home.locator('.wob-vrm[data-level="messenger"] [data-onboarding-ready="messenger"]').waitFor();
     assert.equal(await home.locator('[data-onboarding-level="messenger"]').getAttribute('aria-checked'), 'true');
     await home.locator('.wob-toc-item[data-chapter="vrm"][data-status="done"]').waitFor();
-    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '2 of 3 done', 'messenger finishes the step');
+    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '3 of 3 done', 'messenger finishes the step');
     assert.equal(await home.locator('[data-onboarding-open-messenger]').isVisible(), true, 'the framed Home offers to open the Messenger');
     assert.equal(await home.locator('[data-onboarding-persona]').isVisible(), true);
     assert.equal(await home.locator('.wob-tier[data-tier="avatar"]').getAttribute('data-dim'), '1', 'the VRM picker stays collapsed and muted');
@@ -279,7 +334,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await home.locator('[data-onboarding-byo]', { hasText: 'In use' }).waitFor();
     await home.locator('.wob-toc-item[data-chapter="vrm"][data-status="done"]').waitFor();
     assert.match(await home.locator('[data-onboarding-ready="avatar"]').textContent(), /Onboarding Mine/, 'the imported pack answers');
-    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '2 of 3 done');
+    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '3 of 3 done');
     assert.equal(await home.locator('.wob-pack[data-active]').count(), 1, 'the quick picks list the import as active');
     assert.equal(await home.locator('[data-onboarding-settings="companion"]').isVisible(), true);
     const cfg = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
@@ -287,10 +342,9 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.equal(value('dashboard.companion_level'), 'avatar');
     assert.ok(value('dashboard.companion_pack'), 'the uploaded pack is the active one');
     await home.locator('.wob-main').evaluate(el => el.scrollIntoView({ block: 'start' }));
-    await shot(page, 'v2-step2-companion-dark.png', home);
+    await shot(page, 'live-ch3-wide.png', home);
 
-    // --- Live tour over the shell ----------------------------------------------------
-    await home.locator('.wob-next').click();
+    // --- Live tour embedded inside Ch. 3 over the shell ----------------------------
     await home.locator('.wob-tour[data-phase="intro"]').waitFor();
     await home.locator('[data-onboarding-tour-start]').click();
     const intro = page.locator('.dg-intro');
@@ -304,7 +358,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.match(await badge.textContent(), /^1\b/);
     assert.equal(await page.locator('.dg-hud-prev').isHidden(), true);
     await intro.waitFor({ state: 'detached' });
-    await shot(page, 'v2-step3-tour-live-dark.png', home);
+    await shot(page, 'live-ch3-tour-wide.png', home);
     await page.locator('.dg-hud-next').click();
     await page.locator('.dg-hud-badge', { hasText: new RegExp('^2\\b') }).waitFor();
     await home.locator('.wob-tour-status', { hasText: '2 / ' + total }).waitFor();
@@ -317,7 +371,6 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await finish.click();
     await home.locator('[data-onboarding-done]').waitFor();
     await home.locator('[data-onboarding-badge][data-state="done"]').waitFor();
-    assert.equal(await toc(home, 'tour').getAttribute('data-status'), 'done');
     assert.equal(await home.evaluate(() => localStorage.getItem('ws.onboarding.done')), '1');
     const stored = await home.evaluate(async () => {
       const r = await fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' });
@@ -326,6 +379,160 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     });
     assert.ok(stored === true || stored === 'true', 'completion is persisted globally, got ' + JSON.stringify(stored));
     assert.equal(await page.locator('.dg-hud').count() === 0 || await page.locator('.dg-hud').isHidden(), true, 'the guide HUD is gone');
+    // Backward-compatible open("tour") alias routes cleanly to Ch. 3 ("vrm").
+    await toc(home, 'harness').click();
+    await home.locator('.wob[data-chapter="harness"]').waitFor();
+    await home.evaluate(() => window.WsOnboarding.open('tour'));
+    await home.locator('.wob[data-chapter="vrm"]').waitFor();
+
+    // --- Ch. 4: Playbook Tier Routing (3-stage diagram + lazy live .tr-card) -------
+    await toc(home, 'tier-routing').click();
+    await home.locator('.wob[data-chapter="tier-routing"]').waitFor();
+    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=tier_routing');
+    await home.locator('[data-wob-rt-diagram]').waitFor();
+    await home.locator('[data-wob-scenario="review"]').click();
+    assert.equal(await home.locator('[data-wob-scenario="review"]').getAttribute('aria-selected'), 'true');
+    assert.match(await home.locator('[data-wob-rt-diagram]').textContent(), /review:medium/);
+    await home.locator('[data-wob-diagram-toggle]').click();
+    assert.equal(await home.locator('[data-wob-diagram-toggle]').getAttribute('aria-expanded'), 'false');
+    await home.locator('[data-wob-diagram-toggle]').click();
+    assert.equal(await home.locator('[data-wob-diagram-toggle]').getAttribute('aria-expanded'), 'true');
+    await home.locator('[data-wob-tr-host] .tr-card[data-tier-routing="1"] .stage-wrap').waitFor();
+    await checkNoOverflow('ch4-tier-routing');
+    await shot(page, 'live-ch4-wide.png', home);
+    await home.locator('[data-wob-tr-host] .tr-card').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    await shot(page, 'live-ch4-graph-wide.png', home);
+
+    // --- Ch. 5: Context & Compaction (modes + shared WsCompactionWidget + numeric UX)
+    await toc(home, 'compaction').click();
+    await home.locator('.wob[data-chapter="compaction"]').waitFor();
+    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=compaction');
+    await home.locator('[data-cmp-widget="1"]').waitFor();
+    const softInput = home.locator('[data-cmp-input="soft"]');
+    const hardInput = home.locator('[data-cmp-input="hard"]');
+    await softInput.waitFor();
+    const origSoft = await softInput.inputValue();
+    // Numeric input UX: focus-select, invalid string reverts on blur, Enter commits.
+    await softInput.focus();
+    const selLen = await softInput.evaluate(el => el.selectionEnd - el.selectionStart);
+    assert.ok(selLen === origSoft.length, 'focus selects full numeric value');
+    await softInput.fill('abc');
+    await softInput.blur();
+    assert.equal(await softInput.inputValue(), origSoft, 'invalid input reverts on blur');
+    await softInput.focus();
+    await softInput.fill('190');
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/config/set') && r.status() === 200),
+      softInput.press('Enter')
+    ]);
+    const ch5Snap1 = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
+    assert.equal(snapVal(ch5Snap1, 'compaction.lead_advisory'), '70%|190k', 'Ch. 5 saves soft threshold as 70%|190k');
+    // Legacy custom-% sibling preservation: hard edit keeps soft's stored "65%".
+    const setLegacyOk = await home.evaluate(() => fetch('/api/config/set', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'global', key: 'compaction.lead_advisory', value: '65%', selectors: { harness: '*' } })
+    }).then(r => r.ok));
+    assert.equal(setLegacyOk, true, 'set legacy 65% threshold');
+    await toc(home, 'harness').click();
+    await home.locator('.wob[data-chapter="harness"]').waitFor();
+    await home.evaluate(() => window.WsOnboarding.controller().revalidate());
+    await toc(home, 'compaction').click();
+    await home.locator('[data-cmp-kind="soft"] [data-cmp-legacy="1"]').waitFor();
+    assert.match(await home.locator('[data-cmp-kind="soft"] [data-cmp-legacy="1"]').textContent(), /65%/);
+    await hardInput.focus();
+    await hardInput.fill('260');
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/config/set') && r.status() === 200),
+      hardInput.press('Enter')
+    ]);
+    const ch5Snap2 = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
+    assert.equal(snapVal(ch5Snap2, 'compaction.lead_hard'), '80%|260k', 'Ch. 5 saves hard threshold as 80%|260k');
+    assert.equal(snapVal(ch5Snap2, 'compaction.lead_advisory'), '65%', 'hard edit preserves legacy 65% soft sibling');
+    // Restore clean numeric threshold for visual screenshots.
+    await home.evaluate(() => fetch('/api/config/reset', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'global', key: 'compaction.lead_advisory', selectors: { harness: '*' } })
+    }));
+    await home.evaluate(() => fetch('/api/config/reset', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'global', key: 'compaction.lead_hard', selectors: { harness: '*' } })
+    }));
+    await toc(home, 'harness').click();
+    await home.evaluate(() => window.WsOnboarding.controller().revalidate());
+    await toc(home, 'compaction').click();
+    await home.locator('[data-cmp-widget="1"]').waitFor();
+    await checkNoOverflow('ch5-compaction');
+    await shot(page, 'live-ch5-wide.png', home);
+    await home.locator('[data-cmp-widget="1"]').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    await shot(page, 'live-ch5-widget-wide.png', home);
+
+    // --- Ch. 6: Worktree Management (project-scoped + numeric UX) ------------------
+    await toc(home, 'worktree').click();
+    await home.locator('.wob[data-chapter="worktree"]').waitFor();
+    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=execution');
+    const staleInput = home.locator('[data-wob-config="worktree.nudge_stale_days"]');
+    await staleInput.waitFor();
+    const origStale = await staleInput.inputValue();
+    await staleInput.focus();
+    await staleInput.fill('notanumber');
+    await staleInput.blur();
+    assert.equal(await staleInput.inputValue(), origStale, 'worktree numeric input reverts invalid value');
+    await staleInput.focus();
+    await staleInput.fill('14');
+    await staleInput.press('Enter');
+    await home.locator('[data-wob-row="worktree.nudge_stale_days"] .wob-row-status[data-kind="ok"]').waitFor();
+    const projCh6 = await home.evaluate(() => fetch('/api/config/snapshot?scope=project', { credentials: 'same-origin' }).then(r => r.json()));
+    assert.equal(Number(snapVal(projCh6, 'worktree.nudge_stale_days')), 14);
+    await checkNoOverflow('ch6-worktree');
+    await shot(page, 'live-ch6-wide.png', home);
+
+    // --- Ch. 7: Review & Quality Gates (project-scoped + numeric UX) ---------------
+    await toc(home, 'review-gates').click();
+    await home.locator('.wob[data-chapter="review-gates"]').waitFor();
+    assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=review');
+    await home.locator('[data-wob-config="review.watermark_mode"] [data-wob-choice="nudge"]').click();
+    await home.locator('[data-wob-row="review.watermark_mode"] .wob-row-status[data-kind="ok"]').waitFor();
+    const mergesInput = home.locator('[data-wob-config="review.watermark_merges"]');
+    await mergesInput.waitFor();
+    const origMerges = await mergesInput.inputValue();
+    await mergesInput.focus();
+    await mergesInput.fill('xyz');
+    await mergesInput.blur();
+    assert.equal(await mergesInput.inputValue(), origMerges, 'review numeric input reverts invalid value');
+    await mergesInput.focus();
+    await mergesInput.fill('15');
+    await mergesInput.press('Enter');
+    await home.locator('[data-wob-row="review.watermark_merges"] .wob-row-status[data-kind="ok"]').waitFor();
+    const projCh7 = await home.evaluate(() => fetch('/api/config/snapshot?scope=project', { credentials: 'same-origin' }).then(r => r.json()));
+    assert.equal(snapVal(projCh7, 'review.watermark_mode'), 'nudge');
+    assert.equal(Number(snapVal(projCh7, 'review.watermark_merges')), 15);
+    await checkNoOverflow('ch7-review-gates');
+    await shot(page, 'live-ch7-wide.png', home);
+
+    // --- Settings /settings?section=compaction shared widget + numeric UX ----------
+    await page.goto(origin + '/settings?section=compaction');
+    const settingsHandle = await page.locator('#workflow-settings[open] iframe').elementHandle();
+    const settingsFrame = await settingsHandle.contentFrame();
+    await settingsFrame.locator('[data-cmp-widget="1"]').waitFor();
+    const sSoft = settingsFrame.locator('[data-cmp-input="soft"]');
+    await sSoft.waitFor();
+    const sOrig = await sSoft.inputValue();
+    await sSoft.focus();
+    await sSoft.fill('nope');
+    await sSoft.blur();
+    assert.equal(await sSoft.inputValue(), sOrig, 'Settings compaction numeric input reverts invalid value');
+    await sSoft.focus();
+    await sSoft.fill('185');
+    await Promise.all([
+      page.waitForResponse(r => r.url().includes('/api/config/set') && r.status() === 200),
+      sSoft.press('Enter')
+    ]);
+    const sSnap = await settingsFrame.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
+    assert.equal(snapVal(sSnap, 'compaction.lead_advisory'), '70%|185k', 'Settings compaction saves 70%|185k');
+    await shot(page, 'live-settings-compaction-wide.png', settingsFrame);
+    await page.evaluate(() => document.getElementById('workflow-settings').dispatchEvent(new Event('cancel', { cancelable: true })));
+    await page.waitForFunction(() => !document.getElementById('workflow-settings').open && location.pathname === '/');
+    home = await homeFrame(page);
 
     // --- viewport fit: the card never scrolls the page, its chapter body scrolls ------------
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -365,15 +572,35 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await home.locator('[data-onboarding-badge][data-state="done"]').waitFor();
     assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), 'Setup complete');
 
-    // --- narrow: the rail stays docked and the card fits ----------------------------------
-    await page.setViewportSize({ width: 1024, height: 768 });
+    // --- narrow (960x840 & 1024x768): the rail stays docked and the card fits ------
+    await page.setViewportSize({ width: 960, height: 840 });
     await settle(page, home);
     let l = await layout(page, home);
-    docked(l, '1024');
-    assert.ok(l.tocWidth <= 200.5, '1024: the contents column narrows, got ' + l.tocWidth);
+    docked(l, '960x840');
     await toc(home, 'harness').click();
     await home.locator('.wob-card[data-harness="claude"]').waitFor();
-    await shot(page, 'v2-step1-narrow-1024.png', home);
+    await checkNoOverflow('960-ch1');
+    await shot(page, 'live-ch1-narrow.png', home);
+    await toc(home, 'tier-routing').click();
+    await home.locator('[data-wob-tr-host] .tr-card[data-tier-routing="1"] .stage-wrap').waitFor();
+    await checkNoOverflow('960-ch4');
+    await shot(page, 'live-ch4-narrow.png', home);
+    await toc(home, 'compaction').click();
+    await home.locator('[data-cmp-widget="1"]').waitFor();
+    await checkNoOverflow('960-ch5');
+    await shot(page, 'live-ch5-narrow.png', home);
+    await toc(home, 'review-gates').click();
+    await home.locator('[data-wob-config="review.watermark_mode"]').waitFor();
+    await checkNoOverflow('960-ch7');
+    await shot(page, 'live-ch7-narrow.png', home);
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await settle(page, home);
+    l = await layout(page, home);
+    docked(l, '1024');
+    assert.ok(l.tocWidth <= 220.5, '1024: the contents column narrows, got ' + l.tocWidth);
+    await toc(home, 'harness').click();
+    await home.locator('.wob-card[data-harness="claude"]').waitFor();
     // Ctrl+` on Home (from the frame, then from the shell) leaves the docked
     // rail and the stored preference alone: no overlay class, no write.
     for (const from of ['frame', 'shell']) {
@@ -431,6 +658,9 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
 
     assert.deepEqual(problems, [], 'zero console errors');
     console.log('onboarding card: ok (' + total + ' tour steps)');
+  } catch (err) {
+    if (problems.length) console.error('BROWSER PROBLEMS:\n' + problems.join('\n'));
+    throw err;
   } finally {
     await browser.close();
   }

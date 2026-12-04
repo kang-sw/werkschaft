@@ -95,6 +95,8 @@
 .rhc-metric b { font: 700 11.5px/1.3 var(--wb-mono); color: var(--wb-fg); }
 .rhc-metric.speed b { color: var(--wb-primary); }
 .rhc-metric.sub b { color: var(--wb-ok); }
+.rhc-metric.asks { background: var(--wb-policy); color: var(--wb-on-policy); }
+.rhc-metric.asks b { color: inherit; }
 .rhc-metric .i { width: 11px; height: 11px; opacity: .85; }
 .rhc-block { display: grid; gap: 5px; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--rhc-well); }
 .rhc-act.perm { background: color-mix(in srgb, var(--wb-warn) 11%, var(--rhc-well)); box-shadow: inset 3px 0 0 0 var(--wb-warn); }
@@ -466,15 +468,8 @@ dialog.rsleepdlg { line-height: 1.4; }
 :root[data-can-control] .rail .wsbar > .r-config-gear,
 :root:not([data-can-control]) .rail .wsbar > .r-config-gear + * { margin-left: auto; }
 .rail .r-config-gear .i { width: 13px; height: 13px; }
-.rail .rs .r-config-gear { margin-right: 5px; }
-.rail .rs .dracts { right: 32px; }
-:root:not([data-can-control]) .rail .rs .dracts,
-:root[data-can-control] .rail .rs.ended .dracts,
-:root[data-can-control] .rail .rs.archived .dracts { right: 8px; }
 :root[data-can-control] .rail :is(.wsbar, .wthd):hover > .r-config-gear,
-:root[data-can-control] .rail :is(.wsbar, .wthd):focus-within > .r-config-gear,
-:root[data-can-control] .rail .rs:hover > .drbody > .s1 > .r-config-gear,
-:root[data-can-control] .rail .rs:focus-within > .drbody > .s1 > .r-config-gear { opacity: .82; }
+:root[data-can-control] .rail :is(.wsbar, .wthd):focus-within > .r-config-gear { opacity: .82; }
 :root[data-can-control] .rail .r-config-gear:hover,
 :root[data-can-control] .rail .r-config-gear:focus-visible,
 :root[data-can-control] .rail .r-config-gear[aria-current="page"] { opacity: 1; }

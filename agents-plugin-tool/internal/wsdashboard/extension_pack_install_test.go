@@ -3,17 +3,24 @@ package wsdashboard
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsext"
 )
 
 func extensionTestOpts(t *testing.T) (wsconfig.Options, string) {
@@ -129,10 +136,10 @@ func TestExtensionMarketplaceListInstallPathAndURLEntries(t *testing.T) {
   "run_mode": "on-demand"
 }`
 	sourceZip := makeTestZip(t, map[string][]byte{
-		"repo/marketplace.json":                      []byte(marketJSON),
-		"repo/extensions/py-ext/ws-extension.json":   []byte(pyManifest),
-		"repo/extensions/py-ext/pkg/adapter.py":      []byte("print('hello')\n"),
-		"repo/extensions/py-ext/pkg/helper.py":       []byte("X = 1\n"),
+		"repo/marketplace.json":                    []byte(marketJSON),
+		"repo/extensions/py-ext/ws-extension.json": []byte(pyManifest),
+		"repo/extensions/py-ext/pkg/adapter.py":    []byte("print('hello')\n"),
+		"repo/extensions/py-ext/pkg/helper.py":     []byte("X = 1\n"),
 	})
 
 	inflate := newCompanionInflate()
@@ -613,5 +620,325 @@ func TestExtensionInstallFromClonedDirEndToEnd(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "companions")); !os.IsNotExist(err) {
 		t.Fatalf("companions/ must not be created by extension install")
+	}
+}
+
+func registerLocalDevFixture(t *testing.T, s *ExtensionStore, opts wsconfig.Options, dir string) InstalledExtension {
+	t.Helper()
+	out, err := s.InspectLocal(opts, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext, _, err := s.RegisterLocal(opts, dir, true, out.ManifestSHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ext
+}
+
+func localDevMarketplacePlan(t *testing.T, id string) ExtensionInstallPlan {
+	t.Helper()
+	_, raw := localRegistryFixture(t, id)
+	archive, err := openCompanionArchive(makeTestZip(t, map[string][]byte{
+		"marketplace.json":      []byte(fmt.Sprintf(`{"schema":"ws-extension-marketplace/v1","name":"Test","extensions":[{"id":%q,"name":"Test","version":"1.0.0","path":"ext"}]}`, id)),
+		"ext/ws-extension.json": raw,
+		"ext/src/adapter.py":    []byte(phase3TestAdapterPy),
+	}), newCompanionInflate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	market, err := readExtensionMarketplaceFromArchive(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ExtensionInstallPlan{Archive: archive, Market: market, Origin: extensionSourceOrigin{Source: "https://example.invalid/extensions.zip", SourceKind: "zip"}}
+}
+
+func TestExtensionLocalDevScanDowngradeAndPrecedence(t *testing.T) {
+	opts, home := extensionTestOpts(t)
+	s := &ExtensionStore{}
+	for _, id := range []string{"restored", "colliding"} {
+		dir, _ := localRegistryFixture(t, id)
+		registerLocalDevFixture(t, s, opts, dir)
+	}
+	registryPath := filepath.Join(home, localRegistryFileName)
+	before, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The pre-local-dev scanner opens only extensions/: no registry or stub directories.
+	oldScan := func() []string {
+		entries, err := os.ReadDir(filepath.Join(home, extensionDirName))
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, entry := range entries {
+			if entry.IsDir() && validExtensionID(entry.Name()) == nil {
+				raw, err := os.ReadFile(filepath.Join(home, extensionDirName, entry.Name(), extensionManifestName))
+				if err == nil {
+					if _, err := validateExtensionManifest(raw, entry.Name(), nil); err == nil {
+						ids = append(ids, entry.Name())
+					}
+				}
+			}
+		}
+		return ids
+	}
+	if got := oldScan(); len(got) != 0 {
+		t.Fatalf("downgrade sees local registrations: %v", got)
+	}
+	if got := (&ExtensionStore{}).scanAll(opts); len(got.Installed) != 2 || len(got.Errors) != 0 {
+		t.Fatalf("re-upgrade without extensions/: %+v", got)
+	}
+	// Simulate an older installer creating a colliding directory during downgrade.
+	_, raw := localRegistryFixture(t, "colliding")
+	localRegistryWrite(t, filepath.Join(home, extensionDirName, "colliding", extensionManifestName), raw)
+	if got := oldScan(); len(got) != 1 || got[0] != "colliding" {
+		t.Fatalf("downgrade directory scan: %v", got)
+	}
+	res := (&ExtensionStore{}).scanAll(opts)
+	if len(res.Installed) != 2 || len(res.ShadowedLocal) != 1 || len(res.Errors) != 0 {
+		t.Fatalf("re-upgrade collision: %+v", res)
+	}
+	if res.Installed[0].LocalDev || res.Installed[0].ID != "colliding" || !res.Installed[1].LocalDev || res.Installed[1].ID != "restored" {
+		t.Fatalf("directory precedence: %+v", res.Installed)
+	}
+	shadow := res.ShadowedLocal[0]
+	if !shadow.LocalDev || shadow.Receipt != nil || !strings.Contains(shadow.LocalError, "shadowed") {
+		t.Fatalf("shadowed local: %+v", shadow)
+	}
+	after, err := os.ReadFile(registryPath)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("downgrade/re-upgrade modified registry: %v", err)
+	}
+	// Even a malformed hand-placed case-folded directory must block the local source.
+	if err := os.Rename(filepath.Join(home, extensionDirName, "colliding"), filepath.Join(home, extensionDirName, "COLLIDING")); err != nil {
+		t.Fatal(err)
+	}
+	res = (&ExtensionStore{}).scanAll(opts)
+	if len(res.ShadowedLocal) != 1 || len(res.Installed) != 1 || res.Installed[0].ID != "restored" {
+		t.Fatalf("case-folded malformed directory failed open: %+v", res)
+	}
+}
+
+func TestExtensionLocalDevScanErrorsAndUnusedIO(t *testing.T) {
+	opts, home := extensionTestOpts(t)
+	var opens []string
+	s := &ExtensionStore{open: func(parent companionPackFile, name string, directory bool) (companionPackFile, error) {
+		opens = append(opens, name)
+		return openCompanionPackEntry(parent, name, directory)
+	}}
+	for i := 0; i < 2; i++ {
+		if res := s.scanAll(opts); len(res.Installed) != 0 || len(res.Errors) != 0 {
+			t.Fatalf("empty scan: %+v", res)
+		}
+	}
+	if len(opens) != 2 {
+		t.Fatalf("unused scan added directory walks: %v", opens)
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("unused scan created files: %v %v", entries, err)
+	}
+	res, err := s.Install(opts, localDevMarketplacePlan(t, "market"), ExtensionInstallOptions{TrustConsent: true})
+	if err != nil || !res.Listing.Extensions[0].Installed {
+		t.Fatalf("install marketplace: %+v %v", res, err)
+	}
+	localRegistryWrite(t, filepath.Join(home, localRegistryFileName), []byte("{broken"))
+	scan := (&ExtensionStore{}).scanAll(opts)
+	if len(scan.Installed) != 1 || len(scan.Errors) != 1 || scan.Errors[0].Path != localRegistryFileName {
+		t.Fatalf("corrupt registry dropped marketplace: %+v", scan)
+	}
+	if err := os.Remove(filepath.Join(home, localRegistryFileName)); err != nil {
+		t.Fatal(err)
+	}
+	for _, failure := range []string{"manifest", "reference", "missing", "symlink-target"} {
+		t.Run(failure, func(t *testing.T) {
+			opts, _ := extensionTestOpts(t)
+			dir, _ := localRegistryFixture(t, "broken")
+			s := &ExtensionStore{}
+			registerLocalDevFixture(t, s, opts, dir)
+			switch failure {
+			case "manifest":
+				localRegistryWrite(t, filepath.Join(dir, extensionManifestName), []byte("{}"))
+			case "reference":
+				if err := os.Remove(filepath.Join(dir, "src", "adapter.py")); err != nil {
+					t.Fatal(err)
+				}
+			case "missing":
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink-target":
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+				target, _ := localRegistryFixture(t, "broken")
+				if err := os.Symlink(target, dir); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			}
+			scan := s.scanAll(opts)
+			if len(scan.Installed) != 1 || len(scan.Errors) != 1 || scan.Installed[0].LocalError == "" || scan.Installed[0].Receipt != nil || ToExtensionPluginSpec(scan.Installed[0]).TrustConsentValid {
+				t.Fatalf("broken entry hidden or trusted: %+v", scan)
+			}
+		})
+	}
+}
+
+func TestExtensionLocalDevMarketplaceCollisionAndCombinedCap(t *testing.T) {
+	opts, home := extensionTestOpts(t)
+	s := &ExtensionStore{}
+	dir, _ := localRegistryFixture(t, "local-id")
+	registerLocalDevFixture(t, s, opts, dir)
+	res, err := s.Install(opts, localDevMarketplacePlan(t, "local-id"), ExtensionInstallOptions{TrustConsent: true})
+	if err != nil || res.Listing.Extensions[0].Error == nil || !strings.Contains(res.Listing.Extensions[0].Error.Message, "local development") {
+		t.Fatalf("marketplace replaced local registration: %+v %v", res, err)
+	}
+	for i := 0; i < extensionMaxInstalled-2; i++ {
+		if err := os.MkdirAll(filepath.Join(home, extensionDirName, fmt.Sprintf("manual-%02d", i)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err = s.Install(opts, localDevMarketplacePlan(t, "last-slot"), ExtensionInstallOptions{TrustConsent: true})
+	if err != nil || !res.Listing.Extensions[0].Installed {
+		t.Fatalf("last slot: %+v %v", res, err)
+	}
+	res, err = s.Install(opts, localDevMarketplacePlan(t, "over-cap"), ExtensionInstallOptions{TrustConsent: true})
+	if err != nil || res.Listing.Extensions[0].Error == nil || !strings.Contains(res.Listing.Extensions[0].Error.Message, "limit") {
+		t.Fatalf("marketplace cap: %+v %v", res, err)
+	}
+	another, _ := localRegistryFixture(t, "over-cap")
+	_, _, err = s.RegisterLocal(opts, another, true, strings.Repeat("0", 64))
+	localRegistryStatus(t, err, 409)
+	collision, _ := localRegistryFixture(t, "last-slot")
+	_, _, err = s.RegisterLocal(opts, collision, true, strings.Repeat("0", 64))
+	localRegistryStatus(t, err, 409)
+	// Uninstall must leave a shadowed local row behind when deleting the directory.
+	localRegistryWrite(t, filepath.Join(home, extensionDirName, "local-id", "keep"), []byte("manual"))
+	if err := s.Uninstall(opts, "local-id"); err == nil {
+		t.Fatal("hand-made directory uninstalled")
+	} else {
+		localRegistryStatus(t, err, 409)
+	}
+	if len(s.scanAll(opts).ShadowedLocal) != 1 {
+		t.Fatal("uninstall dropped shadowed row")
+	}
+}
+
+func TestExtensionLocalDevRemoteSourcesRemainStrict(t *testing.T) {
+	f := &extensionFetcher{runGit: func(context.Context, []string, ...string) ([]byte, error) {
+		t.Fatal("refused source reached git")
+		return nil, nil
+	}}
+	for _, raw := range []string{"file:///tmp/adapter", "http://example.com/adapter", "/tmp/adapter", `C:\source\adapter`} {
+		if _, err := parseExtensionSource(raw); err == nil {
+			t.Errorf("parse accepted %q", raw)
+		}
+		u, _ := url.Parse(raw)
+		scheme := ""
+		if u != nil {
+			scheme = u.Scheme
+		}
+		if _, err := f.cloneGitSource(context.Background(), extensionSource{scheme: scheme, url: raw}, "", "", newCompanionInflate()); !errors.Is(err, errExtensionGitSchemeRefused) {
+			t.Errorf("clone accepted %q: %v", raw, err)
+		}
+	}
+}
+
+func TestExtensionLocalDevUninstallDirectoryBeforeRegistry(t *testing.T) {
+	opts, home := extensionTestOpts(t)
+	s := &ExtensionStore{}
+	dir, _ := localRegistryFixture(t, "same-id")
+	registerLocalDevFixture(t, s, opts, dir)
+	otherOpts, otherHome := extensionTestOpts(t)
+	res, err := (&ExtensionStore{}).Install(otherOpts, localDevMarketplacePlan(t, "same-id"), ExtensionInstallOptions{TrustConsent: true})
+	if err != nil || !res.Listing.Extensions[0].Installed {
+		t.Fatalf("install: %+v %v", res, err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, extensionDirName), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(otherHome, extensionDirName, "same-id"), filepath.Join(home, extensionDirName, "SAME-ID")); err != nil {
+		t.Fatal(err)
+	}
+	registryBefore, err := os.ReadFile(filepath.Join(home, localRegistryFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := wsext.OpenStateStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := state.EnsurePlugin("same-id", true); err != nil {
+		t.Fatal(err)
+	}
+	cred := wscred.NewStore(filepath.Join(t.TempDir(), "credentials.json"))
+	if _, err := cred.SetExtensionPluginConfigSecret("same-id", "token", wscred.NewSecret("marketplace-secret")); err != nil {
+		t.Fatal(err)
+	}
+	s.CredStore = cred
+	if err := s.Uninstall(opts, "same-id"); err != nil {
+		t.Fatal(err)
+	}
+	state, err = wsext.OpenStateStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := state.Get("same-id"); err != nil || found {
+		t.Fatalf("case-folded uninstall kept state: %v %v", found, err)
+	}
+	if secrets, err := cred.ExtensionPluginConfigSecrets("same-id"); err != nil || len(secrets) != 0 {
+		t.Fatalf("case-folded uninstall kept credentials: %v", err)
+	}
+
+	registryAfter, err := os.ReadFile(filepath.Join(home, localRegistryFileName))
+	if err != nil || !bytes.Equal(registryBefore, registryAfter) {
+		t.Fatal("directory uninstall changed shadowed registry")
+	}
+	if _, err := os.Stat(filepath.Join(home, extensionDirName, "SAME-ID")); !os.IsNotExist(err) {
+		t.Fatalf("directory remains: %v", err)
+	}
+	if scan := s.scanAll(opts); len(scan.Installed) != 1 || !scan.Installed[0].LocalDev || len(scan.ShadowedLocal) != 0 {
+		t.Fatalf("local registration not restored: %+v", scan)
+	}
+	// Local-only uninstall must never enter any filesystem mutation path for the source.
+	s.rename = func(string, string) error { t.Fatal("local uninstall called rename"); return nil }
+	s.removeAll = func(string) error { t.Fatal("local uninstall called removeTree"); return nil }
+	before := localDevSourceSnapshot(t, dir)
+	if err := s.Uninstall(opts, "same-id"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, localDevSourceSnapshot(t, dir)) {
+		t.Fatal("local uninstall changed source")
+	}
+}
+
+func TestExtensionLocalDevBeforeStartLoadsRegistryOnce(t *testing.T) {
+	opts, home := extensionTestOpts(t)
+	dir, _ := localRegistryFixture(t, "pre-scan")
+	ext := registerLocalDevFixture(t, &ExtensionStore{}, opts, dir)
+	fresh := &ExtensionStore{}
+	if next, err := fresh.RefreshLocalSpecForStart(opts, ToExtensionPluginSpec(ext)); err != nil || !next.TrustConsentValid {
+		t.Fatalf("pre-scan refresh: %+v %v", next, err)
+	}
+	if err := os.Remove(filepath.Join(dir, extensionManifestName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.RefreshLocalSpecForStart(opts, ToExtensionPluginSpec(ext)); !errors.Is(err, wsext.ErrPluginSpecInvalid) || strings.Count(err.Error(), wsext.ErrPluginSpecInvalid.Error()) != 1 {
+		t.Fatalf("invalid-source wrapping: %v", err)
+	}
+	market := &ExtensionStore{}
+	spec := wsext.PluginSpec{ID: "market", Dir: "managed"}
+	if _, err := market.RefreshLocalSpecForStart(opts, spec); err != nil {
+		t.Fatal(err)
+	}
+	localRegistryWrite(t, filepath.Join(home, localRegistryFileName), []byte("invalid"))
+	if _, err := market.RefreshLocalSpecForStart(opts, spec); err != nil {
+		t.Fatalf("marketplace start reread cached registry: %v", err)
 	}
 }

@@ -59,9 +59,11 @@ async function installRigTrace(page) {
     const C = window.WsCompanion;
     // Live default gates stock arm clips; assert that, then opt in so the harness can exercise them.
     const live = C.vrmVocabulary({}).gestures;
-    for (const key of ['coffee', 'headrub', 'point', 'wave', 'cheer', 'phone_check']) {
+    for (const key of ['coffee', 'headrub', 'point', 'wave', 'cheer']) {
       if (Object.hasOwn(live, key) || C.clipV2.selection({}, C.clipV2.catalog({}), key, '')) throw new Error('arm clip live by default: ' + key);
     }
+    const phone = C.clipV2.selection({}, C.clipV2.catalog({}), 'phone_check', '');
+    if (!phone || phone.entry?.expose === true) throw new Error('phone_check must remain private by default');
     C.clipV2.allowStockArmClips = true;
     const create = C.makeVrmRig;
     window.clipTrace = { marks: [], errors: [] };
@@ -171,43 +173,34 @@ async function studio(context, pack, original, errors) {
   });
   try {
     await page.goto(base + '/companion/studio?pack=' + pack.id);
-    await page.locator('.rs-clip-row[data-clip-key="' + v2Key + '"]').click({ timeout: 30_000 })
-      .catch(async error => {
-        const view = await page.evaluate(() => ({
-          state: window.WsRigStudio?.getState(),
-          text: document.body.innerText.slice(-1500),
-        }));
-        throw new Error(pack.id + ' could not open read-only clip: ' + JSON.stringify(view), { cause: error });
-      });
-    // Local VRM packs are co-authorable: the fork banner ("Read-only pack") is for
-    // non-authorable packs only, so it stays hidden and the Studio author workspace
-    // reaches Ready through bound session 'studiovrm*'. The v2 clip keeps the legacy
-    // save/snap controls disabled; its edits flow through the author workspace.
-    await page.locator('#studioForkBanner').waitFor({ state: 'hidden' });
-    await page.waitForFunction(() => document.getElementById('studioAgentStatus')?.textContent.includes('Ready'), null, { timeout: 30_000 });
-    await page.locator('.rs-clip-row[data-clip-key="' + v2Key + '"]').getByText('agent', { exact: true }).waitFor();
-    assert.equal(await page.locator('#btnSave').isDisabled(), true);
-    assert.equal(await page.locator('#btnSnap').isDisabled(), true);
-    await page.waitForFunction(() => window.WsRigStudio?.getState()?.stage?.clipEditable === false &&
-      !document.getElementById('btnPlay').disabled);
+
+    await page.waitForFunction(() => window.WsRigStudio?.getStageDebug()?.ready, null, { timeout: 45000 });
+    await page.locator('[data-deck-key="' + v2Key + '"]').click();
+    assert.equal(await page.locator('#studioForkBanner').isVisible(), false);
+    assert.equal(await page.locator('#v2SourceBtn').isEnabled(), true);
+    await page.locator('#v2SourceBtn').click();
+    assert.deepEqual(JSON.parse(await page.locator('#v2SourceArea').inputValue()), v2);
+    await page.locator('#v2SourceBtn').click();
     const lane = await page.locator('#lane').boundingBox();
-    assert.ok(lane && lane.width > 0, 'v2 timeline scrub lane visible');
+    assert.ok(lane?.width > 0);
     await page.mouse.click(lane.x + lane.width * 0.43, lane.y + lane.height / 2);
-    assert.equal(await page.locator('.rs-clip-row[data-clip-key="' + v2Key + '"] .rs-cr-meta').textContent(), '2.74s');
-    await capture(page.locator('#studioWork'), pack.id, 'studio-read-only');
     await page.evaluate(() => window.WsRigStudio.saveAllDirty());
-    assert.deepEqual(writes, [], pack.id + ' Studio v2 must issue no writes');
-
-    await page.locator('.rs-clip-row[data-clip-key="' + v1Key + '"]').click();
-    await page.locator('.rs-tab[data-tab="agent"]').click();
-    const description = page.locator('#agentDescTa');
-    await description.fill('Legacy QA motion');
-    await description.dispatchEvent('change');
-    await page.locator('#btnSave').click();
-    await page.waitForFunction(() => window.WsRigStudio.getState().dirtyCount === 0);
+    assert.deepEqual(writes, [], 'preview and scrub must issue no writes');
+    await page.locator('[data-deck-key="' + v1Key + '"]').click();
+    await page.locator('#drawerV1Body').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#btnConvertV1').isEnabled(), true);
+    // Legacy editing UI is retired; retain the backend metadata save regression.
+    await page.evaluate(async ({id, clip}) => {
+      const s = window.WsRigStudio.getState();
+      const response = await fetch('/api/companion/packs/' + id + '/clips/' + clip.key, {
+        method: 'PUT', headers: {'Content-Type':'application/json', 'If-Match': '"' + s.rev + '"'},
+        body: JSON.stringify({clip, entry:{key:clip.key, kind:'clip', file:'clips/' + clip.key + '.clip.json', description:'Legacy QA motion', expose_to_agent:true}})
+      });
+      if (!response.ok) throw new Error(await response.text());
+      window.WsCompanion._rigStudio.state.rev = (await response.json()).pack.rev;
+    }, {id:pack.id, clip:v1});
     assert.equal(writes.length, 1);
-    assert.ok(writes[0].endsWith('/clips/' + v1Key), writes[0]);
-
+    assert.ok(writes[0].endsWith('/clips/' + v1Key));
     const after = await page.evaluate(async ({ pack, key }) => {
       const root = '/api/companion/packs/' + pack;
       const pinned = '?rev=' + window.WsRigStudio.getState().rev;

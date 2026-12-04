@@ -159,7 +159,9 @@ type Discovered struct {
 	Name                     string
 	Record                   Record
 	Supported, Authenticated bool
-	Err                      error
+	// Dead is OS proof of death or PID reuse, only for validated records.
+	Dead bool
+	Err  error
 }
 
 func discoveryDir(root string) (string, error) { return discoveryDirForKind(root, holderCore) }
@@ -252,6 +254,8 @@ func Discover(ctx context.Context, o DiscoveryOptions) ([]Discovered, error) {
 			if dialErr == nil {
 				e.Authenticated = true
 				c.Close()
+			} else {
+				e.Dead, _ = processDeadOrReused(r, o.Observe)
 			}
 		}
 		entries = append(entries, e)

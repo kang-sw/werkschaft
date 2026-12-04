@@ -46,6 +46,9 @@ func (c *conv) mailChanged() {
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: mailbox: %v\n", rec.ReplyID, err)
 	}
+	if len(mail) > 0 {
+		c.stopIdleCompactionNudgeTimer()
+	}
 	// A conversation whose checkout was released steers nothing into a
 	// turn that outlived the release. Its release state was settled when it
 	// was loaded, so a claim made before the first holder scan knows it too.
@@ -148,7 +151,7 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 // through its steer handle, a spawned child through the acknowledged
 // report path (reportSteerer) that keeps its report covering the message.
 func (c *conv) steersMail() bool {
-	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.compactInternalTurn {
+	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.compactInternalTurn || c.turnAlarmCheckOnly {
 		return false
 	}
 	c.mu.Lock()
@@ -221,7 +224,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 				fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 				return false
 			}
-			c.modelWaitSteered()
+			c.modelWaitExternalSteered()
 			return true
 		}
 		if err := ctl.steer.Steer(directed); err != nil {
@@ -231,7 +234,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 		}
 		c.compactionAmbientSettled(true)
 		c.submittedRemoteMail(m.Text)
-		c.modelWaitSteered()
+		c.modelWaitExternalSteered()
 		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
 		return true
 	}
@@ -285,6 +288,9 @@ func (c *conv) inboxChanged() {
 	c.mu.Lock()
 	held := c.held
 	c.mu.Unlock()
+	if held > 0 {
+		c.stopIdleCompactionNudgeTimer()
+	}
 	if c.modelWaitBackoffC != nil && held > 0 {
 		c.cancelModelWaitBackoff()
 	}
@@ -699,6 +705,10 @@ func (c *conv) kickInput() {
 		return
 	}
 	cmd, inputs, rest := nextTurn(queue)
+	alarmCheckOnly := cmd == nil && c.alarmCheckPending && len(recs) == 0 && len(pending) == 0 && len(inputs) == 0 && len(rest) == 0 && len(mail) == 0 && len(reports) == 1 && reports[0] == c.alarmCheckReport
+	// A command preempts the pending report; mixed external input also loses
+	// alarm-only provenance. Failed sends may retry as ordinary activity.
+	c.alarmCheckPending, c.alarmCheckReport = false, ""
 	parts := make([]string, len(inputs))
 	var workerInstructionParts []string
 	for i, input := range inputs {
@@ -797,6 +807,7 @@ func (c *conv) kickInput() {
 	if len(rest) > 0 {
 		mark = rest[0].After
 	}
+	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
 	// Read before the send: a request boundary is never later than the
 	// prompt's delivery.
@@ -838,6 +849,9 @@ func (c *conv) kickInput() {
 			}
 			interactive := c.rec.Lead && slices.ContainsFunc(queue[:len(queue)-len(rest)], func(input QueuedInput) bool { return input.Operator })
 			committed, err = c.admitDurableTurn(text, rest, mark, startedAt, len(mail) > 0, len(reports) > 0, false, interactive)
+			if committed {
+				c.turnAlarmCheckOnly, c.turnDaemonInternal = alarmCheckOnly, cmd != nil && cmd.Name == "compact"
+			}
 			return
 		}
 		c.setStatus(func() { c.turn, c.lastErr = true, "" })
@@ -1082,7 +1096,11 @@ func (c *conv) kickInput() {
 	for _, text := range submitted {
 		c.apply(*wakeEvent("mail", "mailbox", "", text).Live)
 	}
+	c.turnAlarmCheckOnly = alarmCheckOnly
+	c.alarmNudgeSuppressed = alarmCheckOnly
+	c.turnDaemonInternal = cmd != nil && cmd.Name == "compact"
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart, Origin: origin})
+	c.notifyLeadBusy()
 	c.started()
 }
 

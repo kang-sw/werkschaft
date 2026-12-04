@@ -43,7 +43,7 @@ func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
 	default:
 		t.Fatal("cold identity was not probed")
 	}
-	if _, err := whiteboardFolder(target.root, target.key).Open(&wswhiteboard.State{}); err != nil {
+	if _, err := (wswhiteboard.FolderStore{Dir: n.stores.boardDirForKey(target.key)}).Open(&wswhiteboard.State{}); err != nil {
 		t.Fatal(err)
 	}
 	clock.Store(start.Add(whiteboardNudgeRecoveryInterval).UnixNano())

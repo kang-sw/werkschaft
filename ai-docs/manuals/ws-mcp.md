@@ -16,8 +16,14 @@ coupling is the code itself:
   and each package's `runtime.json`
 
 For live tool schemas and current inventory, ask the runtime: use MCP
-`tools/list`, `ws/runtime.read`, `ws-mcp runtime capabilities`, or the source
-registry in `agents-plugin-tool/internal/mcp/server_schemas.go:11`.
+`tools/list` (narrowed to Tier 0 when `mcp.code_mode` is enabled), `ws/doc`
+for full catalog discovery, `ws/runtime.read`, `ws-mcp runtime capabilities`,
+or the TypeScript schema/metadata source-of-truth under
+`agents-plugin-tool/internal/mcp/toolsot/*.d.ts` (compiled by
+`agents-plugin-tool/cmd/ws-toolgen` into
+`agents-plugin-tool/internal/mcp/tools_generated.go` and indexed in
+`agents-plugin-tool/internal/mcp/tool_catalog.go:13`, with session-key
+postprocessing in `agents-plugin-tool/internal/mcp/server_schemas.go:12`).
 
 ## Tool Output Convention
 
@@ -27,7 +33,7 @@ caller needs stable machine parsing, protocol metadata, or a
 compatibility-preserving shape, and put it behind an explicit opt-in (a
 `format: "json"` argument) rather than making it the default. Nothing enforces
 this - `toolTextResponse` and `toolJSONResponse` are equally available at every
-dispatch site in `agents-plugin-tool/internal/mcp/server_dispatch.go:21` - so it has to be
+dispatch site in `agents-plugin-tool/internal/mcp/server_dispatch.go:39` - so it has to be
 applied when the tool is written.
 
 ## Hidden Call Summaries
@@ -99,17 +105,32 @@ Each session key is a directory, `<cache root>/sessions/<key>/`, holding
 `key.json` (the identity - root, scope, parent - plus the session-scope
 config overrides, the child note, and the once-only flags), `agenda.json`,
 and `todos.json`. A pre-0.50 `whiteboard.json` remains an immutable rollback
-snapshot. Whiteboards now live under the project's
-`ai-docs/whiteboards/<reply-id>/`: versioned session `meta.json`, opaque topic
-folders holding `meta.json`, immutable panel versions, and append-only
-`log.jsonl`. The daemon renders pages from this store without writing page
-artifacts. Its first board open schedules one background cleanup per project
-and cache root: retired index/stamp and hashed Mermaid files, plus dead
-sessions' repository embed snapshots. The cleanup preserves board data and
-live embeds and uses no marker or recurring GC. The first board open (queries and
-dashboard reads included) converts the old snapshot once under the folder
-lock. New writes never update either old board representation, and key expiry
-does not delete authoritative topic folders. An absent agenda/todo part is empty. A write replaces only the part files it changes, each atomically, and
+snapshot. Active whiteboards live in the daemon cache at
+`<cache root>/dashboard/whiteboards/<reply-id>/.board.sqlite` (SQLite-only
+active storage holding board state and snapshotted `mockup_bundles`; authoring
+mockup files remain under `ai-docs/assets/mockups/`). Opening or mutating a
+board creates no repository `ai-docs/whiteboards/` directory and registers no
+`<git-common-dir>/info/exclude` entry.
+
+On a cold open, when `<cache root>/dashboard/whiteboards/<reply-id>/` is absent
+and legacy `<root>/ai-docs/whiteboards/<reply-id>/` exists, the daemon performs
+a non-destructive, copy-once lazy migration: it copies legacy files read-only
+(WAL-safe) into a dot-prefixed staging directory under
+`<cache root>/dashboard/whiteboards/`, verifies and checkpoints only the staged
+copy, fsyncs it, and atomically renames it into place. It never deletes or
+modifies legacy repository files, writes a legacy sentinel, or re-migrates once
+the cache board exists; leftover legacy copies cannot resurrect retired
+sessions.
+
+The daemon's first board open schedules one cache-root artifact sweep of
+`<cache root>/dashboard/whiteboards/` (liveness comes from the daemon's own
+cache root; aged backups, retired boards, and stale migration staging
+directories) and one per-project legacy retirement sweep on existing
+`<root>/ai-docs/whiteboards/` directories (retired index/stamp/Mermaid/embed
+files and aged retired legacy boards). It uses no recovery marker. The first
+board open (queries and dashboard reads included) converts the pre-0.50 snapshot
+only when neither cache nor legacy board exists. New writes never update the old
+snapshot, and key expiry does not delete active board databases. An absent agenda/todo part is empty. A write replaces only the part files it changes, each atomically, and
 the lookup every keyed call makes reads `key.json` alone, except
 `dashboard.intake`'s: intake and the live snapshot writer's activity check
 keep each key's identity (root, scope, parent, written only at mint) in
@@ -1557,8 +1578,11 @@ Differences from a support conversation:
   is in the state and `host.backgroundTasks`; a subagent the lead's Agent
   call started takes its effort from an `effort-<level>` subagent type and
   its model and context size from its own assistant lines. Idle stop is
-  the profile's `idle_timeout_seconds`: absent defaults to 0 (off) for leads
-  and 600 seconds for workers; an explicit 0 disables it. Idle stop waits for
+  the profile's `idle_timeout_seconds`: when omitted on lead profiles, it
+  resolves `hosted.lead_idle_timeout_seconds` (default 900 seconds / 15 minutes;
+  `0` disables; `internal/wsagent/profile.go`,
+  `internal/wsagent/lead_idle_timeout.go`), and on worker profiles it defaults
+  to 600 seconds; an explicit `0` on the profile disables it. Idle stop waits for
   no running turn or pending input, a zero reported background task count,
   and no active spawned child (including a child's background work or held
   report).
@@ -2466,7 +2490,7 @@ Current launcher inputs:
 | `WS_MCP_BOOTSTRAP_URL` | Download a prebuilt binary when no runtime binary exists. |
 | `WS_MCP_BOOTSTRAP_SHA256` | Optional SHA-256 checksum for `WS_MCP_BOOTSTRAP_URL`. |
 | `WS_MCP_RELEASE_REPOSITORY` | Override the GitHub release repository from `runtime.json`. |
-| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.54.1`. |
+| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.55.0`. |
 | `WS_MCP_RELEASE_BASE_URL` | Override the full release asset base URL; useful for local file or HTTP smoke tests. |
 | `WS_MCP_LAUNCHER_DEBUG` | Print launcher diagnostics to stderr when set to `1`. |
 | `WS_CODESIGN_IDENTITY` | macOS local dev builds only: code-signing identity name or SHA-1 passed to `codesign --force -s "$WS_CODESIGN_IDENTITY" -i dev.ws.mcp <binary>` before SHA-256 metadata generation; unset leaves builds untouched, and a signing failure aborts the build. |
@@ -2525,7 +2549,7 @@ agents-plugin-tool/scripts/bump-ws-version.sh <X.Y.Z>
 
 The helper updates plugin manifests, runtime contracts, Go runtime development
 defaults, release workflow references, build script defaults, and selected
-documentation references. Development binaries such as `0.54.2-dev` satisfy the
+documentation references. Development binaries such as `0.55.1-dev` satisfy the
 plugin version the helper just set; older or newer minor releases are stale. The
 concrete range lives in `runtime.json.required_mcp` — read it there rather than
 restating a version here, which froze at `0.29.2` for seven minor releases
@@ -2763,7 +2787,7 @@ Level 2 validates local release assets:
 
 ```bash
 cd agents-plugin-tool
-scripts/build-release-assets.sh 0.54.2-dev
+scripts/build-release-assets.sh 0.55.1-dev
 python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist
 shasum -a 256 -c SHA256SUMS

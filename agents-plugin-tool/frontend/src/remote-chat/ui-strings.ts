@@ -1,3 +1,4 @@
+import { RemoteRequestError } from "./adapters.ts";
 import type { ContactSession, ConversationRecord, HostRecord, MemberRef, MountOptions, SessionDirectoryEntry } from "./types.ts";
 
 const english: Record<string, string> = {
@@ -65,11 +66,39 @@ const english: Record<string, string> = {
   "저장": "Save",
   "취소됨": "Cancelled",
   "페어링된 기기": "Paired devices",
+  "먼저 Cloudflare 자동 연결 또는 직접 연결을 완료하세요": "Complete Cloudflare automatic setup or direct connection first",
+  "Cloudflare 배포 또는 작업이 이미 진행 중입니다": "A Cloudflare deployment or operation is already in progress",
+  "다시 검증할 대기 중인 배포가 없습니다": "There is no pending deployment to verify again",
+  "대기 중인 배포 정보가 올바르지 않습니다. 전체 재배포를 진행하세요": "Pending deployment details are invalid. Run a full redeploy",
+  "Cloudflare 인증이 필요합니다. 먼저 로그인한 뒤 다시 시도하세요": "Cloudflare authentication is required. Sign in first and try again",
+  "Worker가 속한 Cloudflare 계정을 선택하세요": "Select the Cloudflare account that owns the Worker",
+  "Cloudflare Worker 삭제에 실패했습니다. 잠시 후 다시 시도하세요": "Failed to delete the Cloudflare Worker. Try again shortly",
+  "검증·연결만 다시 시도": "Retry verify & connect",
+  "전체 재배포": "Full redeploy",
+  "원격 연결 끊기 (Worker 유지)": "Disconnect (keep Worker)",
+  "Cloudflare Worker 삭제": "Delete Cloudflare Worker",
+  "이 Cloudflare Worker가 삭제되고 페어링된 모바일 기기 연결이 모두 해제됩니다. 이 PC의 로컬 에이전트 세션 기록은 그대로 유지됩니다.": "This Cloudflare Worker will be deleted and all paired mobile devices will be revoked. Local agent session history on this PC will remain untouched.",
+  "Worker 삭제 확인": "Confirm Worker deletion",
 };
 export function translator(options: Pick<MountOptions, "locale" | "strings">): (key: string) => string {
   return (key) => options.strings?.[key] ?? (options.locale?.startsWith("en") ? english[key] : undefined) ?? key;
 }
 export type Translate = ReturnType<typeof translator>;
+export function formatRemoteError(cause: unknown, t: Translate): string {
+  if (cause instanceof RemoteRequestError) {
+    switch (cause.code) {
+      case "relay_not_configured": return t("먼저 Cloudflare 자동 연결 또는 직접 연결을 완료하세요");
+      case "deploy_running": return t("Cloudflare 배포 또는 작업이 이미 진행 중입니다");
+      case "no_pending_deploy": return t("다시 검증할 대기 중인 배포가 없습니다");
+      case "invalid_pending_deploy": return t("대기 중인 배포 정보가 올바르지 않습니다. 전체 재배포를 진행하세요");
+      case "auth_required": return t("Cloudflare 인증이 필요합니다. 먼저 로그인한 뒤 다시 시도하세요");
+      case "multiple_accounts_select": return t("Worker가 속한 Cloudflare 계정을 선택하세요");
+      case "teardown_failed": return t("Cloudflare Worker 삭제에 실패했습니다. 잠시 후 다시 시도하세요");
+    }
+    return cause.serverMessage ?? cause.message;
+  }
+  return cause instanceof Error ? cause.message : String(cause);
+}
 export function memberKey(member: MemberRef): string { return `${member.host_id}::${member.session_reply_id}`; }
 export function metadata(entry?: Pick<SessionDirectoryEntry, "dir_name" | "branch_name">): string {
   return entry ? `${entry.dir_name} · ${entry.branch_name}` : "";

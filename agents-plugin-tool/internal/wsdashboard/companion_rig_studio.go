@@ -23,6 +23,7 @@ const companionRigStudioRoute = "/companion/studio"
 // nonce) into the standalone /companion/studio page. Studio-only files live
 // exclusively here and are never added to companionScriptFiles or dashboard.tmpl.
 var companionRigStudioScriptFiles = []string{
+	"dashboard-desktop-caps.js",
 	"hold-confirm.js",
 	// The built-in scenario table: the Event Simulator's built-in engine and
 	// the catalog the state-machine sandbox validates intents against.
@@ -53,18 +54,19 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-rig-studio-history.js",
 	"dashboard-companion-rig-studio-timeline.js",
 	"dashboard-companion-rig-studio-sentinel.js",
-	"dashboard-companion-rig-studio-inspector.js",
 	"dashboard-companion-rig-studio.js",
 }
 
 type companionRigStudioBoot struct {
-	PackID     string   `json:"packId"`
-	AuthorURL  string   `json:"authorURL"`
-	StdRefs    []string `json:"stdRefs"`
-	RuntimeURL string   `json:"runtimeUrl"`
-	Lang       string   `json:"lang"`
-	Theme      string   `json:"theme"`
-	Version    string   `json:"version"`
+	InitialTab   string   `json:"initialTab,omitempty"`
+	ActivePackID string   `json:"activePackId,omitempty"`
+	PackID       string   `json:"packId"`
+	AuthorURL    string   `json:"authorURL"`
+	StdRefs      []string `json:"stdRefs"`
+	RuntimeURL   string   `json:"runtimeUrl"`
+	Lang         string   `json:"lang"`
+	Theme        string   `json:"theme"`
+	Version      string   `json:"version"`
 }
 
 type companionRigStudioPageData struct {
@@ -101,7 +103,8 @@ func companionRigStudioCSP(nonce string) string {
 		frameAncestorsNone
 }
 
-func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, string, error) {
+func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, error) {
+	lang, theme := boot.Lang, boot.Theme
 	if !wsi18n.Supported(lang) {
 		lang = wsi18n.Default
 	}
@@ -126,6 +129,12 @@ func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, 
 	}
 	cssBytes = append(append(cssBytes, '\n'), authorCSS...)
 
+	titlebarCSS, err := readCompanionRigStudioAsset("dashboard-titlebar.css")
+	if err != nil {
+		return "", "", fmt.Errorf("read studio titlebar css: %w", err)
+	}
+	cssBytes = append(append(cssBytes, '\n'), titlebarCSS...)
+
 	var jsBuf strings.Builder
 	for i, name := range companionRigStudioScriptFiles {
 		raw, rerr := readCompanionRigStudioAsset(name)
@@ -144,15 +153,11 @@ func renderCompanionRigStudioPage(lang, theme, packID, version string) (string, 
 	if authorName != "" {
 		authorURL = "/s/" + authorName
 	}
-	bootBytes, err := json.Marshal(companionRigStudioBoot{
-		PackID:     packID,
-		AuthorURL:  authorURL,
-		StdRefs:    companionRigStudioStdRefs(),
-		RuntimeURL: "/s/" + runtimeName,
-		Lang:       lang,
-		Theme:      theme,
-		Version:    version,
-	})
+	boot.AuthorURL = authorURL
+	boot.StdRefs = companionRigStudioStdRefs()
+	boot.RuntimeURL = "/s/" + runtimeName
+	boot.Lang = lang
+	bootBytes, err := json.Marshal(boot)
 	if err != nil {
 		return "", "", fmt.Errorf("marshal studio boot: %w", err)
 	}
@@ -202,7 +207,23 @@ func (d *Daemon) handleCompanionRigStudio(w http.ResponseWriter, r *http.Request
 	lang, _ := requestLang(r)
 	theme := requestTheme(r)
 	packID := strings.TrimSpace(r.URL.Query().Get("pack"))
-	html, nonce, err := renderCompanionRigStudioPage(lang, theme, packID, d.endpoint.Version)
+	initialTab := r.URL.Query().Get("tab")
+	switch initialTab {
+	case "simulator":
+		initialTab = "sm"
+	case "timeline", "calibration", "sm":
+	default:
+		initialTab = ""
+	}
+	snapshot := d.companionPacks.snapshot(d.companionOptions())
+	activePackID := snapshot.resolvePackID(d.companion.current().config.Pack, "", "")
+	if pack := snapshot.byID[activePackID]; pack == nil || pack.info.Schema != companionPackVRMSchema {
+		activePackID = ""
+	}
+	html, nonce, err := renderCompanionRigStudioPage(companionRigStudioBoot{
+		Lang: lang, Theme: theme, PackID: packID, Version: d.endpoint.Version,
+		InitialTab: initialTab, ActivePackID: activePackID,
+	})
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: render companion rig studio: %v\n", err)
 		http.Error(w, "render failed", http.StatusInternalServerError)

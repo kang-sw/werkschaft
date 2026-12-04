@@ -23,16 +23,18 @@ type panelDiff struct {
 }
 
 func diffPanel(old, cur string) *panelDiff {
-	keys := func(body string) []string {
+	parse := func(body string) ([]bodyUnit, []string) {
 		src := []byte(body)
 		units := bodyUnits((&pageData{}).panelMarkdown().Parser().Parse(text.NewReader(src)), src)
 		out := make([]string, len(units))
 		for i, u := range units {
 			out[i] = u.key
 		}
-		return out
+		return units, out
 	}
-	d := &panelDiff{old: old, edits: pairBlocks(keys(old), keys(cur))}
+	oldUnits, oldKeys := parse(old)
+	curUnits, curKeys := parse(cur)
+	d := &panelDiff{old: old, edits: pairBlocks(oldKeys, curKeys)}
 	if len(d.edits) == 0 {
 		return nil
 	}
@@ -41,12 +43,32 @@ func diffPanel(old, cur string) *panelDiff {
 		case MarkNew:
 			d.Added++
 		case MarkMod:
+			if oldView, curView := pairedWSViews(e, oldUnits, curUnits); oldView != nil {
+				if vd := diffWSView(oldView.source([]byte(old)), curView.source([]byte(cur)), nil, ""); vd != nil && len(vd.Items) > 0 {
+					d.Added += vd.Added
+					d.Modified += vd.Modified
+					d.Removed += vd.Removed
+					continue
+				}
+			}
 			d.Modified++
 		case MarkDel:
 			d.Removed += e.oldTo - e.oldFrom
 		}
 	}
 	return d
+}
+
+func pairedWSViews(edit blockEdit, old, cur []bodyUnit) (*wsViewBlock, *wsViewBlock) {
+	if edit.Kind != MarkMod || edit.oldTo != edit.oldFrom+1 || edit.oldFrom < 0 || edit.oldTo > len(old) || edit.Block < 0 || edit.Block >= len(cur) {
+		return nil, nil
+	}
+	a, aok := old[edit.oldFrom].node.(*wsViewBlock)
+	b, bok := cur[edit.Block].node.(*wsViewBlock)
+	if aok && bok {
+		return a, b
+	}
+	return nil, nil
 }
 
 type wordEdit struct {
@@ -207,6 +229,15 @@ func (p *pageData) renderPanel(e EntryView) template.HTML {
 			if edit.Block > len(units) || edit.oldTo > len(oldUnits) {
 				continue // Cosmetic marks tolerate parser differences.
 			}
+			if oldView, curView := pairedWSViews(edit, oldUnits, units); oldView != nil {
+				if vd := diffWSView(oldView.source(oldSrc), curView.source(src), p, "panel-view/"+e.ID); vd != nil && len(vd.Items) > 0 {
+					raw, err := json.Marshal(wsViewDiffPayload{Items: vd.Items})
+					if err == nil {
+						curView.diffJSON = string(raw)
+						continue
+					}
+				}
+			}
 			change := panelChange{Kind: edit.Kind, After: edit.Block == len(units)}
 			var oldText strings.Builder
 			for i := edit.oldFrom; i < edit.oldTo; i++ {
@@ -215,8 +246,10 @@ func (p *pageData) renderPanel(e EntryView) template.HTML {
 				oldText.WriteString(text)
 			}
 			if edit.Kind == MarkMod && edit.Block < len(units) {
-				_, current := p.panelSnapshot(units[edit.Block].node, src, "panel-current/"+e.ID)
-				change.Words = diffWords(oldText.String(), current)
+				if _, view := units[edit.Block].node.(*wsViewBlock); !view {
+					_, current := p.panelSnapshot(units[edit.Block].node, src, "panel-current/"+e.ID)
+					change.Words = diffWords(oldText.String(), current)
+				}
 			}
 			mark := &changeNode{kind: strconv.Itoa(len(data.Changes)), panel: true}
 			data.Changes = append(data.Changes, change)

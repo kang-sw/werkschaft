@@ -17,12 +17,16 @@ live by the daemon.
 - State: `discussing`, `researching`, `waiting`, `implementing`,
   `awaiting-confirmation`.
 
-For interactive diagrams (`<v:mermaid>`) or structured readable articles and
-panels (`<v:article>`, `<v:em>`, `<v:term>`, `<v:deep>`, `<v:compare>`,
-`<v:steps>`), author `<ws:view>` inside a panel body. Read
-`{{.McpNamespace}}/convention.read(name: "ws-view")` for the tag catalog,
-Mermaid targets, state expressions, and compact responsive examples.
+Use `<ws:view>` by default for structured explanations, comparisons,
+architecture walkthroughs, and diagram panels. Keep brief status notes plain.
+Compose articles with `<v:article>`, `<v:beat num="01" title="...">`,
+`<v:lead>`, `<v:compare>`, and `<v:deep>`; use `<v:mermaid>` for diagrams
+and `<v:em>`, `<v:term>`, or `<v:steps>` where useful.
+Inside a panel, wrap the view in `<wb:raw>` and start `<ws:view>` at column 0.
 
+Use the ws-view convention already in your instructions; when it is absent,
+read `{{.McpNamespace}}/convention.read(name: "ws-view")` for the tag catalog,
+Mermaid targets, state expressions, and responsive examples.
 `<ws:view>` also works in regular dashboard chat output.
 
 ## Rules

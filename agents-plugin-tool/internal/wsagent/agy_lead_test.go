@@ -508,7 +508,7 @@ func TestAgyLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 					t.Fatalf("cutover %v, unexpected polling guidance %q: %q", tc.cutover, gone, text)
 				}
 			}
-			got, want := strings.TrimRight(text, "\n"), strings.TrimSuffix(withLeadSplit(base), "\n")
+			got, want := strings.TrimRight(text, "\n"), strings.TrimSuffix(withWhiteboardLeadSplit(base), "\n")
 			if tc.cutover {
 				want += "\n\n" + agyExecCutoverInstruction
 			}

@@ -236,8 +236,16 @@ func (m *Manager) logf(format string, args ...any) {
 func (m *Manager) Run() { m.run(nil) }
 
 // onWait is a test barrier after the next wait's state is settled.
-func (m *Manager) run(onWait func(bool)) {
-	m.Scan()
+func (m *Manager) run(onWait func(bool)) { m.runScanned(onWait, false) }
+
+// RunAfterScan prunes scripts and maintains rescans after a caller-owned census.
+// Run retains its unconditional startup scan for standalone callers.
+func (m *Manager) RunAfterScan() { m.runScanned(nil, true) }
+
+func (m *Manager) runScanned(onWait func(bool), scanned bool) {
+	if !scanned {
+		m.Scan()
+	}
 	m.PruneScripts()
 	select {
 	case <-m.runWake:

@@ -1,0 +1,646 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdo"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func doTestServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	initGit(t, root)
+	s := newCallTestServer(root)
+	t.Cleanup(s.Close)
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, key
+}
+
+func runDo(t *testing.T, s *Server, key, code string) response {
+	t.Helper()
+	args := map[string]any{"code": code}
+	if key != "" {
+		args["session_key"] = key
+	}
+	return s.callTool(context.Background(), doRequest(json.RawMessage("1"), "do", args, nil))
+}
+
+func doValue(t *testing.T, resp response) any {
+	t.Helper()
+	if responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
+	}
+	text, _, ok := strings.Cut(doResponseText(resp), "\n\n--- trace (")
+	if !ok {
+		t.Fatal(doResponseText(resp))
+	}
+	var value any
+	if err := json.Unmarshal([]byte(text), &value); err != nil {
+		t.Fatal(err, text)
+	}
+	return value
+}
+
+func TestDoAutoInjectJSONFormatParity(t *testing.T) {
+	count := 0
+	for _, meta := range AllToolCatalogMetadata() {
+		if meta.Tier == ToolTierCore && meta.HasFormatParam {
+			count++
+			if meta.ReturnType == "" || meta.ReturnType == "string" || !shouldAutoInjectJSONFormat(meta.Name) {
+				t.Errorf("format/return mismatch: %+v", meta)
+			}
+		}
+	}
+	if count != 29 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
+		t.Fatalf("core format count=%d or string-return parity changed", count)
+	}
+}
+
+func TestDoMultiStepAndFormat(t *testing.T) {
+	for _, namespace := range []string{"ws", "wsflow"} {
+		t.Run(namespace, func(t *testing.T) {
+			s, key := doTestServer(t)
+			t.Setenv(envNamespace, namespace)
+			resp := runDo(t, s, key, `const a = await ws.git.status();
+const b = ws.git.status({format:"text"});
+const c = ws.doc({tool:"git.status"});
+const d = ws.doc({tool:"git.status",format:"json"});
+const e = ws.doc({tool:"git.status",format:"text"});
+return [typeof a, typeof b, typeof c, typeof d, typeof e, d.canonical_name];`)
+			if got := fmt.Sprint(doValue(t, resp)); got != "[object string string object string git.status]" {
+				t.Fatal(got)
+			}
+			if text := doResponseText(resp); !strings.Contains(text, "trace (5 calls,") || !strings.Contains(text, "L2 git.status ok") {
+				t.Fatal(text)
+			}
+			if text := doResponseText(runDo(t, s, key, `ws.doc({tool:"doc"});`)); !strings.HasPrefix(text, "(ok)\n\n--- trace (1 calls,") {
+				t.Fatal(text)
+			}
+			// A three-segment tool is bound just like the one/two-segment tools;
+			// the host policy (rather than a missing JS namespace) refuses it.
+			resp = runDo(t, s, key, `ws.ext.chat.search({query:"test"});`)
+			if !responseIsError(resp) || strings.Contains(doResponseText(resp), "unknown tool") || !strings.Contains(doResponseText(resp), "L1") {
+				t.Fatal(doResponseText(resp))
+			}
+		})
+	}
+}
+
+func TestDoStaticFailureHasZeroSideEffects(t *testing.T) {
+	s, key := doTestServer(t)
+	var mutations atomic.Int32
+	old := testPanicHook
+	testPanicHook = func(name string) {
+		if name == "agenda.set" {
+			mutations.Add(1)
+		}
+	}
+	t.Cleanup(func() { testPanicHook = old })
+	cases := []struct{ code, want string }{
+		{`const = ;`, "unexpected token"},
+		{`eval("1")`, "forbidden"},
+		{`ws.nonexistent({})`, "unknown tool"},
+		{`ws.do({code:"return 1"})`, "recursive"},
+		{`ws.call({})`, "recursive"},
+		{`ws.todo.add({})`, "missing required"},
+		{`ws.worktree.acquire({base:"HEAD"})`, "profile"},
+		{`ws.doc({not_declared:true})`, "unknown argument"},
+		{`ws.tickets.query({spec_stem:"x"})`, "ticket_stem"},
+		{`ws.worktree.acquire({sparse_paths:[],base:"HEAD"})`, "use profile"},
+		{`ws.ferrule({relogin_session_key:"x"})`, "adapter-only"},
+		{`ws.ferrule({harness_session:"x"})`, "adapter-only"},
+		{`ws.ferrule({harness_cwd:"x"})`, "adapter-only"},
+		{`ws.doc({tool:42})`, "expected string"},
+		{`ws.doc({tier:1.5})`, "expected integer"},
+		{`ws.doc({tier:9})`, "enum"},
+		{`ws.git.diff({paths:[1]})`, "expected string"},
+		{`ws.git.log({include_body:"yes"})`, "expected boolean"},
+		{`ws.doc(null)`, "object"},
+		{`ws.doc("x")`, "object"},
+		{`ws.doc({}, {})`, "argument"},
+		{`ws.doc({...{},tool:42})`, "expected string"},
+		{`ws.doc({...{},not_declared:true})`, "unknown argument"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			resp := runDo(t, s, key, "ws.agenda.set({key:'sentinel',value:{x:1}});\n\n"+tc.code)
+			text := doResponseText(resp)
+			if !responseIsError(resp) || !strings.Contains(strings.ToLower(text), tc.want) {
+				t.Fatalf("want %q: %s", tc.want, text)
+			}
+			if mutations.Load() != 0 {
+				t.Fatal("L1 executed before static failure")
+			}
+		})
+	}
+	// Omitted and unresolved required keys are checked even with no outer key.
+	for _, code := range []string{`ws.git.status()`, `ws.git.status({})`, `ws.git.status({session_key:""})`} {
+		resp := runDo(t, s, "", fmt.Sprintf("ws.agenda.set({session_key:%q,key:'sentinel',value:{x:1}});\n\n", key)+code)
+		if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "missing required: session_key") {
+			t.Fatal(doResponseText(resp))
+		}
+		if mutations.Load() != 0 {
+			t.Fatal("L1 executed before missing session key was refused")
+		}
+	}
+	// Open-root schemas admit extensions; only the unrelated missing field
+	// below may refuse the script before the open-root handler would execute.
+	resp := runDo(t, s, key, `ws.route.resolve_implement({future_field:1}); ws.todo.add({});`)
+	if text := doResponseText(resp); strings.Contains(text, "unknown argument: future_field") || !strings.Contains(text, "todo.add") {
+		t.Fatal(text)
+	}
+	if resp := runDo(t, s, key, `ws.agenda.set({key:"sentinel",value:{x:1}});`); responseIsError(resp) || mutations.Load() != 1 {
+		t.Fatal("valid L1 control did not execute", doResponseText(resp))
+	}
+}
+
+func TestDoDeclarationSchemaSize(t *testing.T) {
+	for _, namespace := range []string{"ws", "wsflow"} {
+		for _, tool := range tools() {
+			if tool["name"] != "do" {
+				continue
+			}
+			raw, err := json.Marshal(publicToolDefinition(tool, "do", namespace))
+			if err != nil || len(raw) > 900 {
+				t.Fatalf("%s do schema: %d bytes: %v", namespace, len(raw), err)
+			}
+			t.Logf("%s do schema: %d bytes (cap %d)", namespace, len(raw), toolSchemaByteCap)
+		}
+	}
+}
+
+func TestDoStrictDynamicArguments(t *testing.T) {
+	s, key := doTestServer(t)
+	for _, tc := range []struct{ tool, args, want string }{
+		{"todo.add", `{}`, "missing required"},
+		{"doc", `{unknown:true}`, "unknown argument"},
+		{"doc", `{tool:42}`, "expected string"},
+		{"doc", `{tier:7}`, "enum"},
+		{"tickets.query", `{spec_stem:"x"}`, "ticket_stem"},
+		{"worktree.acquire", `{base:"HEAD"}`, "profile"},
+		{"ferrule", `{harness_session:"x"}`, "adapter-only"},
+	} {
+		t.Run(tc.tool+tc.args, func(t *testing.T) {
+			resp := runDo(t, s, key, "const args="+tc.args+"; ws."+tc.tool+"(args);")
+			text := doResponseText(resp)
+			if !responseIsError(resp) || !strings.Contains(text, tc.want) || !strings.Contains(text, "trace (1 calls,") {
+				t.Fatal(text)
+			}
+		})
+	}
+	resp := runDo(t, s, "", `const args={}; ws.git.status(args);`)
+	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "missing required: session_key") || !strings.Contains(doResponseText(resp), "trace (1 calls,") {
+		t.Fatal(doResponseText(resp))
+	}
+}
+
+func TestDoStrictSchemaTypesAndExceptions(t *testing.T) {
+	s, key := doTestServer(t)
+	_ = s
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"exec.shell", map[string]any{"session_key": key, "cmd": "x", "command": "x"}, "mixed argument forms"},
+		{"exec.shell", map[string]any{"session_key": key}, "missing required: cmd"},
+		{"exec.shell", map[string]any{"session_key": key, "working_dir": "/"}, "missing required: command"},
+		{"whiteboard.update", map[string]any{"session_key": key, "payload": map[string]any{}}, "use commands"},
+		{"route.resolve_implement", map[string]any{"session_key": key, "extra": true}, ""},
+		{"doc", map[string]any{"toolSummary": "test", "session_key": key}, ""},
+	} {
+		if got := strictDoArguments(tc.name, tc.args, true); tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %s; want %q", tc.name, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		value    any
+		typeName string
+		ok       bool
+	}{
+		{true, "boolean", true}, {"true", "boolean", false},
+		{nil, "null", true}, {false, "null", false},
+		{1.25, "number", true}, {1.25, "integer", false}, {float64(2), "integer", true},
+		{[]any{1.0}, "array", true}, {map[string]any{}, "array", false},
+		{map[string]any{}, "object", true}, {[]any{}, "object", false},
+	} {
+		if got := doSchemaValueError(tc.value, map[string]any{"type": tc.typeName}); (got == "") != tc.ok {
+			t.Errorf("%v %s: %s", tc.value, tc.typeName, got)
+		}
+	}
+	if doSchemaValueError([]any{"ok", 2.0}, map[string]any{"type": "array", "items": map[string]any{"type": "string"}}) == "" {
+		t.Fatal("wrong array item type accepted")
+	}
+}
+
+func TestDoReadOnlyChildSafeBoundary(t *testing.T) {
+	s, key := doTestServer(t)
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	if got := doValue(t, runDo(t, s, key, `return typeof ws.doc({tool:"doc"});`)); got != "string" {
+		t.Fatal(got)
+	}
+	for _, tool := range []string{"agent.spawn", "agent.spawn_batch", "agent.interrupt", "agenda.set", "playbook.render", "route.resolve_implement", "exec.run", "exec.shell"} {
+		t.Run(tool, func(t *testing.T) {
+			resp := runDo(t, s, key, "ws."+tool+"({});")
+			if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "permission denied") {
+				t.Fatal(doResponseText(resp))
+			}
+			// Exercise the runtime gate independently of the static pass.
+			req := doRequest(json.RawMessage("1"), tool, map[string]any{"session_key": key}, nil)
+			dynamic := s.callToolInternal(context.Background(), req, dispatchOptions{doInner: true, suppressPiggyback: true})
+			if !responseIsError(dynamic) || !strings.Contains(doResponseText(dynamic), "permission denied") {
+				t.Fatal(doResponseText(dynamic))
+			}
+		})
+	}
+	if !slices.Contains(wsagent.ChildSafeWSTools, "do") || !slices.Contains(wsagent.AgentWSTools, "do") {
+		t.Fatal("missing child loadout")
+	}
+}
+
+func TestDoHostedKeysAndDescendantRoot(t *testing.T) {
+	f := newHostedKeyFixture(t)
+	s := f.connect(t)
+	t.Cleanup(s.Close)
+	if got := doValue(t, runDo(t, s, "", `return typeof ws.git.status();`)); got != "object" {
+		t.Fatal(got)
+	}
+	for _, declaration := range []string{"", "const args="} {
+		var code string
+		if declaration == "" {
+			code = fmt.Sprintf("ws.git.status({session_key:%q});", f.peer)
+		} else {
+			code = fmt.Sprintf("const args={session_key:%q}; ws.git.status(args);", f.peer)
+		}
+		resp := runDo(t, s, "", code)
+		if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "neither its key") {
+			t.Fatal(doResponseText(resp))
+		}
+	}
+	childRoot := t.TempDir()
+	initGit(t, childRoot)
+	if err := os.WriteFile(filepath.Join(childRoot, "child-only.txt"), []byte("descendant"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.sessions.mint(childRoot, roleDelegate, f.hosted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := runDo(t, s, "", fmt.Sprintf("return ws.git.status({session_key:%q,format:'text'});", child))
+	if text, _ := doValue(t, resp).(string); !strings.Contains(text, "child-only.txt") {
+		t.Fatal(text)
+	}
+}
+
+func TestDoRoleParityAndPreflightHooks(t *testing.T) {
+	s, lead := doTestServer(t)
+	for _, tc := range []struct {
+		role toolRole
+		tool string
+	}{
+		{roleDelegate, "workflow_manual"}, {roleDelegate, "config.list"},
+		{roleLeaf, "git.commit"}, {roleLeaf, "worktree.acquire"},
+	} {
+		key, err := s.sessions.mint(s.root, tc.role, lead)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := map[string]any{"session_key": key}
+		direct := s.callTool(context.Background(), doRequest(json.RawMessage("1"), tc.tool, args, nil))
+		indirect := runDo(t, s, key, "ws.todo.add({key:'held',text:'never written'});\n\nws."+tc.tool+"({});")
+		if !responseIsError(direct) || !responseIsError(indirect) || !strings.Contains(doResponseText(indirect), doResponseText(direct)) {
+			t.Fatalf("%s: direct=%s do=%s", tc.tool, doResponseText(direct), doResponseText(indirect))
+		}
+		if !strings.Contains(doResponseText(indirect), "trace (0 calls,") {
+			t.Fatal("unauthorized L3 allowed L1", doResponseText(indirect))
+		}
+	}
+	before := s.currentHarness()
+	resp := s.preDispatchCheck(context.Background(), doRequest(json.RawMessage("1"), "doc", map[string]any{"session_key": lead}, map[string]any{"harness": "agy"}))
+	if responseIsError(resp) || s.currentHarness() != before {
+		t.Fatal("preflight observed harness", doResponseText(resp))
+	}
+}
+
+func TestDoCompanionSecurityParity(t *testing.T) {
+	s, _ := doTestServer(t)
+	host := &testCompanionHost{}
+	s.companion = host
+	body := mintCompanionTestKey(t, s, s.root, CompanionRoleBody)
+	for _, code := range []string{`ws.agenda.set({key:"x",value:{x:1}});`, `ws.git.commit({message:"x"});`} {
+		if resp := runDo(t, s, body, code); !responseIsError(resp) || !strings.Contains(doResponseText(resp), "companion-body") {
+			t.Fatal(doResponseText(resp))
+		}
+	}
+	if _, _, err := host.store.EnqueueUserMessage("ping"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.CompanionPhonePickup(body); err != nil {
+		t.Fatal(err)
+	}
+	if resp := runDo(t, s, body, `ws.git.status();`); !responseIsError(resp) || !strings.Contains(doResponseText(resp), "posture_locked") {
+		t.Fatal(doResponseText(resp))
+	}
+	if resp := runDo(t, s, body, `return typeof ws.doc({tool:"doc"});`); responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
+	}
+	work := mintCompanionTestKey(t, s, s.root, CompanionRoleWork)
+	confirm := &fakeDaemonControlHost{confirmResp: wsdashboard.DaemonConfirmResult{Reason: "rejected"}}
+	s.daemonControl = confirm
+	resp := runDo(t, s, work, `ws.config.tune({key:"workflow.lang",value:"en"});`)
+	if !responseIsError(resp) || confirm.confirmCalls != 1 || !confirm.lastConfirmReq.CompanionPause {
+		t.Fatal(confirm.confirmCalls, doResponseText(resp))
+	}
+	// The same runtime path brackets the interactive gate, with balanced
+	// callbacks even when the user rejects the request.
+	var pauses, resumes int
+	args := map[string]any{"session_key": work, "key": "workflow.lang", "value": "en"}
+	inner := wsdo.CallRequest{PauseTimer: func() { pauses++ }, ResumeTimer: func() { resumes++ }}
+	resp = s.callToolInternal(context.Background(), doRequest(json.RawMessage("1"), "config.tune", args, nil), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &inner})
+	if !responseIsError(resp) || pauses != 1 || resumes != 1 || confirm.confirmCalls != 2 {
+		t.Fatal(pauses, resumes, confirm.confirmCalls, doResponseText(resp))
+	}
+}
+
+func TestDoPiggybackOnlyOnOuterResponse(t *testing.T) {
+	setupMailboxTestEnv(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv(envMailbox, "alice@worktree")
+	a := NewServer(root, "test")
+	t.Cleanup(a.Close)
+	keyA := mailboxLogin(t, a, 1, root)
+	t.Setenv(envMailbox, "")
+	b := NewServer(root, "test")
+	t.Cleanup(b.Close)
+	keyB := mailboxLogin(t, b, 1, root)
+	callToolWithKey(t, b, 2, keyB, "mailbox.send", map[string]any{"to": "alice@worktree", "content": "do mail"})
+	resp := runDo(t, a, keyA, `const a=ws.doc({tool:"doc",format:"json"}); const b=ws.doc({tool:"doc"}); return [a.canonical_name,b.includes("unread")];`)
+	text := doResponseText(resp)
+	if responseIsError(resp) || !strings.HasPrefix(text, `["doc",false]`) || strings.Count(text, "unread 1") != 1 {
+		t.Fatal(text)
+	}
+}
+
+func TestDoObservabilityInMemory(t *testing.T) {
+	s, key := doTestServer(t)
+	var mu sync.Mutex
+	var envelopes []wsaudit.Envelope
+	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error {
+		mu.Lock()
+		defer mu.Unlock()
+		envelopes = append(envelopes, ev)
+		return fmt.Errorf("advisory sink failure")
+	})
+	var snapshots, rings atomic.Int32
+	old := setLiveSeams(func(seams *liveSeams) {
+		seams.writeSnapshot = func(string, []byte) error { snapshots.Add(1); return nil }
+		seams.appendRing = func(string, []wslive.RingEntry) error { rings.Add(1); return nil }
+	})
+	t.Cleanup(func() { setLiveSeams(func(s *liveSeams) { *s = old }) })
+	slot := &fakeHostedSlot{}
+	ls := &liveSession{state: wslive.NewState(key), slot: slot}
+	s.live.sessions = map[string]*liveSession{key: ls}
+	t.Cleanup(func() { s.live.mu.Lock(); delete(s.live.sessions, key); s.live.mu.Unlock() })
+	resp := runDo(t, s, key, `return ws.doc({tool:"doc",format:"json"});`)
+	if responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(envelopes) != 2 || envelopes[0].Kind != wsaudit.KindToolCall || envelopes[1].Kind != wsaudit.KindToolResult {
+		t.Fatalf("%+v", envelopes)
+	}
+	for _, ev := range envelopes {
+		if ev.CallID == "" || ev.CallID != envelopes[0].CallID || ev.Subkind != "doc" || ev.Meta["parent_tool"] != "do" || ev.Meta["line"] != 1 || ev.Meta["step"] != 1 || ev.Meta["finally"] != false || ev.Session == "" || ev.Harness == "" {
+			t.Fatalf("%+v", ev)
+		}
+		if strings.Contains(ev.In+ev.Out, key) {
+			t.Fatal("session key leaked", ev)
+		}
+	}
+	ls.mu.Lock()
+	snap := ls.state.Snapshot(time.Now().UnixMilli())
+	ls.mu.Unlock()
+	if snap.Lead.ToolGap == nil || snap.Lead.ToolGap.Calls != 1 || len(slot.published()) != 1 || snapshots.Load() != 0 || rings.Load() != 0 {
+		t.Fatalf("gap=%+v publish=%d snapshots=%d rings=%d", snap.Lead.ToolGap, len(slot.published()), snapshots.Load(), rings.Load())
+	}
+	_ = runDo(t, s, key, `ws.nonexistent();`)
+	events := s.debug.recent(0)
+	for _, name := range []string{"do.static_refused", "do.inner_call", "do.completed"} {
+		if !slices.ContainsFunc(events, func(ev map[string]any) bool { return ev["event"] == name }) {
+			t.Fatal("missing event", name)
+		}
+	}
+	secret := "sk-abcdefghijklmnopqrstuvwx"
+	preview := doPreview("Bearer abcdefghijklmnop "+secret+" "+key, key)
+	if strings.Contains(preview, secret) || strings.Contains(preview, key) || strings.Contains(preview, "abcdefghijklmnop") {
+		t.Fatal(preview)
+	}
+}
+
+func TestDoCleanupAuditAndApprovalTimerCallbacks(t *testing.T) {
+	s, key := doTestServer(t)
+	var records []wsaudit.Envelope
+	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error { records = append(records, ev); return nil })
+	paths := []string{"doc"}
+	result := wsdo.Run(context.Background(), wsdo.RunOptions{
+		Code: `try { ws.doc(); ws.doc(); } finally { ws.doc(); }`, ToolPaths: paths,
+		Limits: wsdo.Limits{MaxMainCalls: 1},
+		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
+			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 999, "doc", maps.Clone(req.Args), req)
+		},
+	})
+	if result.Err == nil || len(records) != 4 || records[2].Meta["finally"] != true || records[3].Meta["finally"] != true {
+		t.Fatalf("%v records=%+v", result.Err, records)
+	}
+}
+
+func TestDoApprovalWaitDoesNotConsumeWallDeadline(t *testing.T) {
+	s, _ := doTestServer(t)
+	key := mintCompanionTestKey(t, s, s.root, CompanionRoleWork)
+	var elapsed atomic.Int64
+	var waiting atomic.Bool
+	observed := make(chan struct{}, 1)
+	now := func() time.Time {
+		if waiting.Load() {
+			select {
+			case observed <- struct{}{}:
+			default:
+			}
+		}
+		return time.Unix(1, 0).Add(time.Duration(elapsed.Load()))
+	}
+	confirm := &fakeDaemonControlHost{confirmFn: func(ctx context.Context, _ wsdashboard.DaemonConfirmRequest) wsdashboard.DaemonConfirmResult {
+		// Simulate a human wait longer than every main/hard deadline. The
+		// watchdog must sample the clock during the suspended approval gate.
+		elapsed.Add(int64(300 * time.Second))
+		waiting.Store(true)
+		wstestutil.WaitSignal(t, "watchdog samples approval wait", observed)
+		waiting.Store(false)
+		return wsdashboard.DaemonConfirmResult{Reason: "rejected"}
+	}}
+	s.daemonControl = confirm
+	result := wsdo.Run(context.Background(), wsdo.RunOptions{
+		Code:      `try { ws.config.tune({key:"workflow.lang",value:"en"}); } catch(e) {} return 42;`,
+		ToolPaths: []string{"config.tune"}, Limits: wsdo.Limits{Now: now},
+		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
+			args := doArguments(req.Path, req.Args, key)
+			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 1000, req.Path, args, req)
+		},
+	})
+	if result.Err != nil || result.Value != float64(42) || confirm.confirmCalls != 1 {
+		t.Fatalf("result=%+v confirmations=%d", result, confirm.confirmCalls)
+	}
+}
+
+func TestDoCompanionBurstAndPhonePiggyback(t *testing.T) {
+	s, _ := doTestServer(t)
+	host := &testCompanionHost{}
+	s.companion = host
+	key := mintCompanionTestKey(t, s, s.root, CompanionRoleBody)
+	// Preflight must neither consume the body's budget nor prompt approval.
+	for i := 0; i < companionBurstMaxCalls+1; i++ {
+		check := s.preDispatchCheck(context.Background(), doRequest(json.RawMessage("1"), companionActTool, map[string]any{"session_key": key}, nil))
+		if responseIsError(check) {
+			t.Fatal(doResponseText(check))
+		}
+	}
+	for i := 0; i < companionBurstMaxCalls; i++ {
+		resp := s.callToolInternal(context.Background(), doRequest(json.RawMessage("1"), companionActTool, map[string]any{"session_key": key, "expression": "happy"}, nil), dispatchOptions{doInner: true, suppressPiggyback: true})
+		if responseIsError(resp) {
+			t.Fatal(i, doResponseText(resp))
+		}
+	}
+	if resp := runDo(t, s, key, `ws.companion.act({expression:"happy"});`); !responseIsError(resp) || !strings.Contains(doResponseText(resp), "burst_limit") {
+		t.Fatal(doResponseText(resp))
+	}
+	if _, _, err := host.store.EnqueueUserMessage("do phone ping"); err != nil {
+		t.Fatal(err)
+	}
+	resp := runDo(t, s, key, `const a=ws.doc({tool:"doc",format:"json"}); const b=ws.doc({tool:"doc"}); return [a.canonical_name,b.includes("phone buzz")];`)
+	if text := doResponseText(resp); responseIsError(resp) || !strings.HasPrefix(text, `["doc",false]`) || strings.Count(text, "[phone buzz: 1 unread]") != 1 {
+		t.Fatal(text)
+	}
+}
+
+func TestDoStaticRetiredPayloadAndCallerPolicies(t *testing.T) {
+	s, key := doTestServer(t)
+	owner := newTestBoardOwner(t, s.root, "test")
+	t.Cleanup(owner.Close)
+	resp := runDo(t, owner, key, `ws.agenda.set({key:"sentinel",value:{x:1}});
+
+ws.whiteboard.update({payload:{}});`)
+	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "use commands") || !strings.Contains(doResponseText(resp), "trace (0 calls,") {
+		t.Fatal(doResponseText(resp))
+	}
+	// A safe session-local write must still be held back by a later
+	// read-only authority refusal.
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	resp = runDo(t, s, key, `ws.todo.add({key:"sentinel",text:"never written"});
+
+ws.agenda.set({key:"denied",value:{}});`)
+	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "ChildSafeWSTools") || !strings.Contains(doResponseText(resp), "trace (0 calls,") {
+		t.Fatal(doResponseText(resp))
+	}
+	t.Setenv(wsagent.EnvPermissionLevel, "full")
+	// Explicit profile admission and agentless denial are shared with direct
+	// calls, including calls whose argument value is only known at runtime.
+	t.Setenv(envAllowedTools, "do,doc")
+	resp = runDo(t, s, key, `ws.git.status();`)
+	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "not available") {
+		t.Fatal(doResponseText(resp))
+	}
+	t.Setenv(envAllowedTools, "")
+	t.Setenv(envNoAgent, "1")
+	agentless := NewServer(s.root, "test")
+	t.Cleanup(agentless.Close)
+	resp = runDo(t, agentless, key, `ws.exec.run({exe:"git"});`)
+	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "agentless mode") {
+		t.Fatal(doResponseText(resp))
+	}
+}
+
+func TestDoAliasesAndThreeSegmentTools(t *testing.T) {
+	s, key := doTestServer(t)
+	names := make([]string, 0, len(toolCatalog))
+	for _, meta := range toolCatalog {
+		names = append(names, meta.Name)
+	}
+	aliases, err := buildToolAliasTable(wsagent.ToolNameSchemeSanitize, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.descriptor.aliases = aliases
+	if got := doValue(t, runDo(t, s, key, `return typeof ws.git_status();`)); got != "object" {
+		t.Fatal(got)
+	}
+	f := newExtChatReadFixture(t)
+	f.add(t, "chat-a", "w1", "c1", "DO-THREE", true)
+	// A one-segment root tool and a three-segment external chat tool both
+	// reach their real handlers in the same orchestration.
+	resp := runDo(t, f.server, "", `const a=ws.doc({tool:"doc"}); const b=ws.ext.chat.search({query:"needle",toolSummary:"find visible messages"}); return [typeof a,typeof b,b.includes("DO-THREE")];`)
+	if got := fmt.Sprint(doValue(t, resp)); got != "[string string true]" {
+		t.Fatal(got)
+	}
+}
+
+func TestDoAuditSinkServerOptions(t *testing.T) {
+	setupMailboxTestEnv(t)
+	var events atomic.Int32
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), AuditSink: wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error {
+		events.Add(1)
+		return nil
+	})})
+	t.Cleanup(s.Close)
+	if resp := runDo(t, s, "", `ws.doc({tool:"doc"});`); responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
+	}
+	wstestutil.Wait(t, "paired option-bound audit events", func() (bool, string) {
+		return events.Load() == 2, fmt.Sprint(events.Load())
+	})
+}
+
+func TestDoRejectedUnreadableValuesReturnToolError(t *testing.T) {
+	s, key := doTestServer(t)
+	scripts := []string{
+		`ws.doc({tool:"doc"});
+throw Object.create(null);`,
+		`ws.doc({tool:"doc"});
+throw {toString(){throw new Error("conversion failed");}};`,
+	}
+	for _, code := range scripts {
+		resp := runDo(t, s, key, code)
+		if resp.Error != nil {
+			t.Fatalf("expected MCP tool error, got JSON-RPC error: %+v", resp.Error)
+		}
+		if !responseIsError(resp) {
+			t.Fatalf("expected isError tool response, got: %s", doResponseText(resp))
+		}
+		text := doResponseText(resp)
+		if !strings.Contains(text, "script rejected with an unreadable error") || !strings.Contains(text, "--- trace (1 calls") || !strings.Contains(text, "L1 doc ok") {
+			t.Fatalf("unexpected formatted tool error:\n%s", text)
+		}
+	}
+}

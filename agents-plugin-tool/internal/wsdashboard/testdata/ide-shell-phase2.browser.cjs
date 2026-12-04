@@ -93,6 +93,9 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         viewport: { width: 1920, height: 1080 },
         colorScheme: theme
       });
+      // The dashboard's saved choice is cookie-driven; OS colorScheme
+      // does not select the served light theme.
+      await context.addCookies([{name: 'ws_dashboard_theme', value: theme, url: base}]);
       await context.addInitScript(() => {
         if (self !== top) return;
         const workers = navigator.serviceWorker;
@@ -201,7 +204,11 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         await page.locator('#gmenu').waitFor({ state: 'visible' });
         const gmenuBox = await page.locator('#gmenu').boundingBox();
         const gearBox = await page.locator('#gear').boundingBox();
-        assertInViewportUpward(`${theme}/${vp.width} #gmenu`, gmenuBox, gearBox, vp.width, vp.height);
+        const placement = await page.locator('#gmenu').evaluate(el => ({
+          maxHeight: el.style.maxHeight, top: el.style.top, offsetHeight: el.offsetHeight,
+          scrollHeight: el.scrollHeight, box: el.getBoundingClientRect().toJSON()
+        }));
+        assertInViewportUpward(`${theme}/${vp.width} #gmenu ${JSON.stringify(placement)}`, gmenuBox, gearBox, vp.width, vp.height);
         assert.equal(await page.locator('#gear').getAttribute('aria-expanded'), 'true');
         if (theme === 'dark' && vp.width === 1440) await shot(page, 'phase2-dark-1440-gmenu');
 

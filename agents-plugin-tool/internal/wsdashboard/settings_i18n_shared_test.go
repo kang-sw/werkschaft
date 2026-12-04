@@ -50,7 +50,7 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 		}
 		// Only the listed shared keys ride along: no other namespace leaks in.
 		for k := range table {
-			if !strings.HasPrefix(k, "js.settings.") && k != key {
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && k != key {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
 			}
 		}

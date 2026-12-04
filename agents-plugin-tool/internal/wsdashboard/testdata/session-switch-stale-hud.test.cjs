@@ -427,7 +427,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
     connect: () => {}, stopMainStream: () => {}, boardSeed: () => {}, tickTimes: () => {},
     fmtTimes: () => {}, mermaid: () => {}, math: () => {}, startDraftRecovery: () => {}, tlCount: () => {}, apScan: () => {},
     restoreSessionView: nop, nearTop: nop, revealPanes: nop, restoreOpen: nop,
-    bindCapsuleNotes: nop, boardBoxes: () => [], bandBoard: nop, postDoc: nop, scheduleFrameViewports: nop, boardQ: () => [], boardItem: () => null, mountBoardOverview: nop, boardRestoreReload: nop,
+    bindCapsuleNotes: nop, boardBoxes: () => [], bandBoard: nop, postDoc: nop, boardQ: () => [], boardItem: () => null, mountBoardOverview: nop, boardRestoreReload: nop,
     ConvoScroll: { pinPhased: nop, reset: nop },
     BoardViewport: { reset: nop },
     setLayout: nop, setInput: nop, setExtraMotion: nop, setTab: nop, setCtab: nop,
@@ -844,6 +844,8 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory
   ctx.sessionRun(ctx.sessionResetHooks);
   fetches.length = 0;
   ctx.sessionRun(ctx.sessionBootHooks);
+  // Git transport dispatches in a microtask so concurrent callers share it.
+  await Promise.resolve();
   const urls = fetches.map(f => f.url).sort();
   assert.deepEqual(urls, ['/s/D/git', '/s/D/git/log', '/s/D/git/status', '/s/D/review-ledger']);
 });

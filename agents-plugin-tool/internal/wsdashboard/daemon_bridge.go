@@ -628,10 +628,6 @@ func (d *Daemon) RequestDaemonConfirmation(ctx context.Context, req DaemonConfir
 		Summary:         req.Summary,
 		ExpiresInMs:     timeout.Milliseconds(),
 	})
-	if !tab.enqueue(DaemonConfirmRequestEvent, payload) {
-		b.mu.Unlock()
-		return DaemonConfirmResult{Approved: false, Code: "tab_gone", Reason: "tab_queue_full", TabID: tab.tabID, RequestID: requestID}
-	}
 	ch := make(chan bridgeReplyOutcome, 1)
 	if b.pending == nil {
 		b.pending = map[string]*bridgePending{}
@@ -653,11 +649,24 @@ func (d *Daemon) RequestDaemonConfirmation(ctx context.Context, req DaemonConfir
 		shorterTTLSec:   req.ShorterTTLSec,
 		scopes:          scopesCopy,
 	}
+	// Publish the companion-phone approval pause BEFORE enqueueing the WS
+	// confirmation request so any observer woken by DaemonConfirmRequestEvent
+	// sees PendingApproval already set.
+	if req.CompanionPause {
+		d.companionPhone.BeginApprovalPause(requestID, req.Tool, req.Summary)
+	}
+	if !tab.enqueue(DaemonConfirmRequestEvent, payload) {
+		delete(b.pending, requestID)
+		b.mu.Unlock()
+		if req.CompanionPause {
+			d.companionPhone.EndApprovalPause(requestID)
+		}
+		return DaemonConfirmResult{Approved: false, Code: "tab_gone", Reason: "tab_queue_full", TabID: tab.tabID, RequestID: requestID}
+	}
 	tabID := tab.tabID
 	b.mu.Unlock()
 
 	if req.CompanionPause {
-		d.companionPhone.BeginApprovalPause(requestID, req.Tool, req.Summary)
 		defer d.companionPhone.EndApprovalPause(requestID)
 	}
 

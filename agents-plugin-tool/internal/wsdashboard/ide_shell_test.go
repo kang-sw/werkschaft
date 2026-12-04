@@ -396,10 +396,10 @@ func TestIdeShellPhase3AssetsAndTopbarJS(t *testing.T) {
 
 	css := mustAsset(t, "dashboard-ide-shell.css")
 	for _, want := range []string{
-		"grid-template-columns: minmax(0, 1fr) auto minmax(calc(var(--sh-right-w, 0px) + 34px), 1fr);",
-		":root[data-shell] .dwrap > .top > .top-left {",
+		"grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) var(--tb-caption-w);",
+		":root[data-shell] .top-left {",
 		":root[data-shell] .dwrap > .top > .top-center {",
-		":root[data-shell] .dwrap > .top > .top-right {",
+		":root[data-shell] .top-right {",
 		"pointer-events: none;",
 		":root[data-shell] .dwrap > .top.tmeas .tph-id {",
 		":root[data-frame] .dr-search-handle,",
@@ -464,7 +464,7 @@ func TestIdeShellPhase3AssetsAndTopbarJS(t *testing.T) {
 		t.Errorf("non-git session header must omit .worktree-branch, got: %s", head)
 	}
 
-	// Verify WsRail.topOver measures :scope > .top-left when present.
+	// Verify WsRail.topOver measures the nested .top-left control group.
 	railJS, _ := json.Marshal(mustAsset(t, "rail.js"))
 	runNode(t, "phase 3 topOver measures top-left", "var RAIL_JS = "+string(railJS)+";\n"+`
 var bad = [];
@@ -492,7 +492,7 @@ function makeTop(leftW, scrollW, childRight) {
       remove: function () { Array.prototype.forEach.call(arguments, function (c) { classes.delete(c); }); },
       contains: function (c) { return classes.has(c); }
     },
-    querySelector: function (sel) { return sel === ":scope > .top-left" ? left : null; }
+    querySelector: function (sel) { return sel === ".top-left" ? left : null; }
   };
 }
 

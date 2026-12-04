@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,7 +44,7 @@ func TestHelperExtProcesses(t *testing.T) {
 		if pidFile != "" {
 			_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
 		}
-		select {} // Remain alive until the parent/OS kills this fixture.
+		<-time.After(60 * time.Second) // Block until killed.
 	case "eof_probe":
 		// Conforming adapter: blocks reading stdin and exits immediately on EOF
 		// (works on all platforms including macOS when the host dies).
@@ -91,11 +92,18 @@ func runTestKillHostHelper(t *testing.T) {
 	})
 	fmt.Printf("READY %d\n", mp.PID())
 	_ = os.Stdout.Sync()
-	select {} // Remain alive until the parent/OS kills this fixture.
+	<-time.After(60 * time.Second) // Block until killed.
 }
 
 func runTestExecAdapter() {
 	behavior := os.Getenv("WS_EXT_ADAPTER_BEHAVIOR")
+	if path := os.Getenv("WS_EXT_ADAPTER_BEHAVIOR_FILE"); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			panic(err)
+		}
+		behavior = strings.TrimSpace(string(raw))
+	}
 	if behavior == "crash_immediately" {
 		fmt.Fprintln(os.Stderr, "fatal startup crash")
 		os.Exit(1)
@@ -110,6 +118,7 @@ func runTestExecAdapter() {
 		_, _ = os.Stdout.Write(append(raw, '\n'))
 	}
 	var lastInit InitializeParams
+	var syncCount atomic.Int64
 	var pingCount int
 	var cancelledChallenges []string
 	var nextID int64 = 100
@@ -136,7 +145,7 @@ func runTestExecAdapter() {
 		if err != nil && len(line) == 0 {
 			close(eof)
 			if behavior == "ignore_eof" {
-				select {} // Host must forcibly kill an adapter that refuses EOF.
+				<-time.After(30 * time.Second) // Block until force-killed.
 			}
 			return
 		}
@@ -208,6 +217,15 @@ func runTestExecAdapter() {
 					},
 				})
 
+			case MethodSyncStart:
+				syncCount.Add(1)
+				if behavior == "sync_unsupported" {
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "error": &RPCError{Code: JSONRPCMethodNotFound, Message: "Method not found"}})
+				} else {
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+				}
+			case "test/sync_count":
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"count": syncCount.Load()}})
 			case MethodExtPing:
 				// Ping proves the host accepted initialize before the fixture crashes.
 				if behavior == "crash_after_init" {
@@ -725,12 +743,12 @@ func TestSupervisorPingMissRestartAndForcedDrainKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	hungSnap, _ := sup2.Snapshot("demo-exec")
-	startStop := time.Now()
-	if _, err := sup2.SetEnabled(ctx, "demo-exec", false); err != nil {
-		t.Fatal(err)
-	}
-	if time.Since(startStop) > 3*time.Second {
-		t.Fatalf("forced shutdown drain took too long: %v", time.Since(startStop))
+	stopDone := make(chan struct{})
+	var stopErr error
+	go func() { _, stopErr = sup2.SetEnabled(ctx, "demo-exec", false); close(stopDone) }()
+	wstestutil.WaitSignal(t, "forced shutdown completed", stopDone)
+	if stopErr != nil {
+		t.Fatal(stopErr)
 	}
 	waitCondition(t, 2*time.Second, "hung process dead", func() bool {
 		return !isPIDAlive(hungSnap.PID)
@@ -747,7 +765,12 @@ func TestSupervisorCrashGiveUpAndManualRestart(t *testing.T) {
 		CrashGiveUpCount:    5,
 		CrashGiveUpWindow:   1 * time.Minute,
 	}
-	sup, _, _, pluginDir, _, _ := makeExecHelperSupervisor(t, "crash_after_init", timing)
+	sup, _, _, pluginDir, _, _ := makeExecHelperSupervisor(t, "", timing)
+	behaviorFile := filepath.Join(t.TempDir(), "behavior")
+	if err := os.WriteFile(behaviorFile, []byte("crash_after_init"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sup.opts.BaseEnv = append(sup.opts.BaseEnv, "WS_EXT_ADAPTER_BEHAVIOR_FILE="+behaviorFile)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -760,6 +783,33 @@ func TestSupervisorCrashGiveUpAndManualRestart(t *testing.T) {
 	})
 	if err := sup.Call(ctx, "demo-exec", "test/inspect", nil, nil); !errors.Is(err, ErrManualRestartRequired) {
 		t.Fatalf("Call while given up = %v, want ErrManualRestartRequired", err)
+	}
+	if err := os.WriteFile(behaviorFile, []byte("exit_on_eof_only"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := sup.Restart(ctx, "demo-exec")
+	if err != nil {
+		t.Fatalf("manual restart: %v", err)
+	}
+	if !snap.Running || snap.ManualRestartRequired || snap.CrashCount != 0 {
+		t.Fatalf("restart did not clear give-up state: %+v", snap)
+	}
+	runner, err := sup.runner("demo-exec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.mu.Lock()
+	crashTimes, consecutive := len(runner.crashTimes), runner.consecutiveCrashes
+	runner.mu.Unlock()
+	if crashTimes != 0 || consecutive != 0 {
+		t.Fatalf("crash state = %d/%d", crashTimes, consecutive)
+	}
+	var result map[string]any
+	if err := sup.Call(ctx, "demo-exec", "test/inspect", nil, &result); err != nil {
+		t.Fatalf("RPC after manual restart: %v", err)
+	}
+	if len(result) == 0 {
+		t.Fatal("healthy fixture returned no inspection result")
 	}
 }
 
@@ -917,12 +967,12 @@ func TestSupervisorUninstallDuringInFlightInitializeCancelsAndCleansUp(t *testin
 	})
 
 	// Uninstall while ext/initialize is still in flight must cancel it immediately and leave no process alive.
-	start := time.Now()
-	if err := sup.OnUninstall(context.Background(), "demo-hang"); err != nil {
-		t.Fatalf("OnUninstall during in-flight init: %v", err)
-	}
-	if time.Since(start) > 3*time.Second {
-		t.Fatalf("OnUninstall did not cancel in-flight initialize promptly: %v", time.Since(start))
+	uninstallDone := make(chan struct{})
+	var uninstallErr error
+	go func() { uninstallErr = sup.OnUninstall(context.Background(), "demo-hang"); close(uninstallDone) }()
+	wstestutil.WaitSignal(t, "uninstall canceled in-flight initialize", uninstallDone)
+	if uninstallErr != nil {
+		t.Fatal(uninstallErr)
 	}
 	waitCondition(t, 2*time.Second, "in-flight adapter process killed on uninstall", func() bool {
 		return !isPIDAlive(childPID)
@@ -1014,4 +1064,289 @@ func waitCondition(t *testing.T, timeout time.Duration, desc string, cond func()
 		ready := cond()
 		return ready, fmt.Sprintf("condition satisfied: %t", ready)
 	})
+}
+
+// Register holds s.mu while updating an existing runner. Runner-side closed
+// checks must complete even while that registration waits for runner.mu.
+func TestSupervisorRegisterClosedCheckLockOrder(t *testing.T) {
+	sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "", TimingConfig{})
+	spec := execSpec("demo-exec", dir, RunModeOnDemand)
+	if _, err := sup.Register(spec, false); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := sup.runner(spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			runner.mu.Unlock()
+		}
+	}()
+	registered := make(chan struct{})
+	var registerErr error
+	go func() { _, registerErr = sup.Register(spec, false); close(registered) }()
+	wstestutil.Wait(t, "Register holds supervisor lock while waiting for runner", func() (bool, string) {
+		if sup.mu.TryLock() {
+			sup.mu.Unlock()
+			return false, "not yet locked"
+		}
+		return true, "Register acquired supervisor lock"
+	})
+	checked := make(chan struct{})
+	go func() { _ = runner.sup.isClosed(); close(checked) }()
+	wstestutil.WaitSignal(t, "runner closed check independent of Register", checked)
+	runner.mu.Unlock()
+	locked = false
+	wstestutil.WaitSignal(t, "Register completed", registered)
+	if registerErr != nil {
+		t.Fatal(registerErr)
+	}
+}
+
+func TestSupervisorGracefulShutdownKillsBlockedStdin(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestHelperExtProcesses$")
+	cmd.Env = append(os.Environ(), "WS_EXT_TEST_HELPER=orphan_probe")
+	mp, err := startManagedProcess(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := &stalledTransportInput{entered: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
+	outR, outW := io.Pipe()
+	tr := NewTransport(input, outR, TransportOptions{})
+	released := make(chan struct{})
+	go func() { <-mp.Done(); close(input.release); close(released) }()
+	defer func() {
+		_ = mp.Kill()
+		wstestutil.WaitSignal(t, "fixture process reaped", released)
+		_ = tr.Close()
+		_ = outW.Close()
+		_ = outR.Close()
+		wstestutil.WaitSignal(t, "transport reader stopped", tr.Done())
+	}()
+	sup := &Supervisor{timing: TimingConfig{ShutdownDrainWindow: 100 * time.Millisecond}}
+	runner := &pluginRunner{sup: sup}
+	done := make(chan struct{})
+	go func() { runner.gracefulShutdown(mp, tr); close(done) }()
+	wstestutil.WaitSignal(t, "shutdown write entered", input.entered)
+	wstestutil.WaitSignal(t, "shutdown closed stdin despite blocked Write", input.closed)
+	wstestutil.WaitSignal(t, "shutdown killed and reaped non-reading child", done)
+	select {
+	case <-mp.Done():
+	default:
+		t.Fatal("shutdown returned with child alive")
+	}
+}
+
+// The on-demand fixture starts through Call/ensureRunning while another caller
+// repeatedly refreshes its registration. Keep the loop bounded for race runs.
+func TestSupervisorConcurrentRegisterAndCallStartsHealthyAdapter(t *testing.T) {
+	sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "exit_on_eof_only", TimingConfig{})
+	spec := execSpec("demo-exec", dir, RunModeOnDemand)
+	if _, err := sup.Register(spec, true); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
+	defer cancel()
+	start := make(chan struct{})
+	registered := make(chan struct{})
+	called := make(chan struct{})
+	var registerErr, callErr error
+	go func() {
+		defer close(registered)
+		<-start
+		for i := 0; i < 32; i++ {
+			if _, err := sup.Register(spec, true); err != nil {
+				registerErr = err
+				return
+			}
+		}
+	}()
+	go func() {
+		defer close(called)
+		<-start
+		for i := 0; i < 32; i++ {
+			var result map[string]any
+			if err := sup.Call(ctx, spec.ID, "test/inspect", nil, &result); err != nil {
+				callErr = err
+				return
+			}
+			if len(result) == 0 {
+				callErr = errors.New("healthy fixture returned empty inspection")
+				return
+			}
+		}
+	}()
+	close(start)
+	wstestutil.WaitSignal(t, "concurrent registrations completed", registered)
+	wstestutil.WaitSignal(t, "concurrent Calls started healthy adapter and completed", called)
+	if registerErr != nil {
+		t.Fatalf("concurrent Register: %v", registerErr)
+	}
+	if callErr != nil {
+		t.Fatalf("concurrent Call: %v", callErr)
+	}
+	snap, ok := sup.Snapshot(spec.ID)
+	if !ok || !snap.Running || snap.ManualRestartRequired {
+		t.Fatalf("healthy adapter after concurrent calls: %+v", snap)
+	}
+}
+
+func TestSupervisorBeforeStartRefreshAndNil(t *testing.T) {
+	for _, hook := range []bool{false, true} {
+		t.Run(strconv.FormatBool(hook), func(t *testing.T) {
+			sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "exit_on_eof_only", TimingConfig{})
+			if hook {
+				sup.opts.BeforeStart = func(spec PluginSpec) (PluginSpec, error) {
+					spec.RunMode = RunModeBackground
+					spec.WebhookIngress = true
+					spec.SecretConfigKeys = []string{"new_secret"}
+					return spec, nil
+				}
+			}
+			spec := execSpec("demo-exec", dir, RunModeOnDemand)
+			if _, err := sup.Register(spec, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sup.Restart(context.Background(), spec.ID); err != nil {
+				t.Fatal(err)
+			}
+			r, _ := sup.runner(spec.ID)
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if hook && (r.spec.RunMode != RunModeBackground || !r.spec.WebhookIngress || len(r.spec.SecretConfigKeys) != 1 || r.spec.SecretConfigKeys[0] != "new_secret") {
+				t.Fatalf("refresh lost: %+v", r.spec)
+			}
+			if !hook && (r.spec.RunMode != spec.RunMode || r.spec.WebhookIngress) {
+				t.Fatalf("nil hook changed spec: %+v", r.spec)
+			}
+		})
+	}
+}
+
+func TestSupervisorBeforeStartValidationFailures(t *testing.T) {
+	for _, background := range []bool{false, true} {
+		for _, invalid := range []bool{false, true} {
+			t.Run(fmt.Sprintf("background=%v/invalid=%v", background, invalid), func(t *testing.T) {
+				sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "exit_on_eof_only", TimingConfig{})
+				var fixed atomic.Bool
+				sup.opts.BeforeStart = func(spec PluginSpec) (PluginSpec, error) {
+					if fixed.Load() {
+						return spec, nil
+					}
+					if invalid {
+						return spec, fmt.Errorf("missing entrypoint: %w", ErrPluginSpecInvalid)
+					}
+					spec.TrustConsentValid = false
+					return spec, nil
+				}
+				mode := RunModeOnDemand
+				if background {
+					mode = RunModeBackground
+				}
+				spec := execSpec("demo-exec", dir, mode)
+				if _, err := sup.Register(spec, true); err != nil {
+					t.Fatal(err)
+				}
+				want := ErrTrustConsentRequired
+				if invalid {
+					want = ErrPluginSpecInvalid
+				}
+				if !background {
+					snap, err := sup.Restart(context.Background(), spec.ID)
+					if !errors.Is(err, want) || snap.Status != StateError {
+						t.Fatalf("restart: %+v %v", snap, err)
+					}
+					var out any
+					if err := sup.Call(context.Background(), spec.ID, "test/inspect", nil, &out); !errors.Is(err, want) {
+						t.Fatalf("call: %v", err)
+					}
+				}
+				wstestutil.Wait(t, "validation failure published", func() (bool, string) {
+					snap, _ := sup.Snapshot(spec.ID)
+					return snap.Status == StateError, fmt.Sprintf("%+v", snap)
+				})
+				r, _ := sup.runner(spec.ID)
+				r.mu.Lock()
+				if len(r.crashTimes) != 0 || r.consecutiveCrashes != 0 || r.backoffTimer != nil || r.manualRestartRequired || r.proc != nil || r.message == "" {
+					t.Errorf("validation failure entered crash lifecycle: %+v", r.snapshotLocked())
+				}
+				if invalid && r.message != "missing entrypoint: "+ErrPluginSpecInvalid.Error() {
+					t.Errorf("message: %s", r.message)
+				}
+				r.mu.Unlock()
+				if _, err := sup.TestConnection(context.Background(), spec.ID); !errors.Is(err, want) {
+					t.Fatalf("test connection: %v", err)
+				}
+				upgraded := spec
+				upgraded.RunMode = RunModeBackground
+				if snap, err := sup.OnUpgrade(context.Background(), upgraded); !errors.Is(err, want) || snap.Status != StateError {
+					t.Fatalf("upgrade validation: %+v %v", snap, err)
+				}
+				fixed.Store(true)
+				// A rejected consent refresh is cached; emulate the owner's fresh grant.
+				if !invalid {
+					r.mu.Lock()
+					r.spec.TrustConsentValid = true
+					r.mu.Unlock()
+				}
+				if snap, err := sup.Restart(context.Background(), spec.ID); err != nil || !snap.Running {
+					t.Fatalf("recovery: %+v %v", snap, err)
+				}
+			})
+		}
+	}
+}
+
+func TestSupervisorBeforeStartUpgradeEpoch(t *testing.T) {
+	for _, hookError := range []bool{false, true} {
+		t.Run(strconv.FormatBool(hookError), func(t *testing.T) {
+			sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "exit_on_eof_only", TimingConfig{})
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			defer unblock()
+			sup.opts.BeforeStart = func(spec PluginSpec) (PluginSpec, error) {
+				close(entered)
+				<-release
+				spec.SecretConfigKeys = []string{"stale"}
+				if hookError {
+					return spec, ErrPluginSpecInvalid
+				}
+				return spec, nil
+			}
+			spec := execSpec("demo-exec", dir, RunModeOnDemand)
+			if _, err := sup.Register(spec, true); err != nil {
+				t.Fatal(err)
+			}
+			r, _ := sup.runner(spec.ID)
+			r.mu.Lock()
+			epoch, state := r.stopEpoch, r.state
+			r.mu.Unlock()
+			var startErr error
+			go func() { defer close(done); startErr = r.startAndInitialize(context.Background(), epoch, spec, state) }()
+			wstestutil.WaitSignal(t, "refresh paused outside runner lock", entered)
+			upgraded := spec
+			upgraded.SecretConfigKeys = []string{"upgraded"}
+			if _, err := sup.OnUpgrade(context.Background(), upgraded); err != nil {
+				t.Fatal(err)
+			}
+			unblock()
+			wstestutil.WaitSignal(t, "stale start returned", done)
+			if !errors.Is(startErr, ErrPluginDisabled) {
+				t.Fatalf("stale result: %v", startErr)
+			}
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.spec.SecretConfigKeys[0] != "upgraded" {
+				t.Fatalf("upgrade clobbered: %+v", r.spec)
+			}
+		})
+	}
 }

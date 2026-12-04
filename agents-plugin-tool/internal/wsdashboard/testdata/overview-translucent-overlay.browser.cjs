@@ -281,9 +281,52 @@ async function openHarness(browser, viewport = { width: 2560, height: 960 }, opt
   return { ctx, page, errors };
 }
 
-test('Overview translucent overlay regressions (4 required invariants)', { skip: !PLAYWRIGHT_MODULE }, async (t) => {
+test('Overview translucent overlay regressions (4 required invariants and opening alignment)', { skip: !PLAYWRIGHT_MODULE }, async (t) => {
   const browser = await chromium.launch({ headless: true });
   t.after(async () => { await browser.close(); });
+
+  await t.test('Opening centers the main viewport centerline topic independently, including edge clamping', async () => {
+    for (const width of [1280, 2560]) {
+      const { ctx, page, errors } = await openHarness(browser, { width, height: 960 });
+      try {
+        for (const position of ['middle', 'top', 'bottom']) {
+          await page.evaluate(position => {
+            const col = document.getElementById('bcol');
+            col.scrollTop = position === 'top' ? 0 : position === 'bottom' ? col.scrollHeight : 2400;
+          }, position);
+          await waitFrames(page, 6);
+          const before = await page.evaluate(() => {
+            const col = document.getElementById('bcol');
+            const mid = col.getBoundingClientRect().top + col.clientTop + col.clientHeight / 2;
+            const topics = [...document.querySelectorAll('#r-board > section.topic')];
+            const target = topics.find(n => n.getBoundingClientRect().bottom > mid) || topics.at(-1);
+            // Selection deliberately disagrees: opening must follow viewport geometry.
+            window.WsBoardAnchor.select(topics[0], { still: true });
+            return { id: target.dataset.topic, top: col.scrollTop };
+          });
+          await page.evaluate(() => window.WsOverview.toggle());
+          await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+          await waitFrames(page, 3);
+          const after = await page.evaluate(id => {
+            const sc = document.querySelector('.d-ov-scroll'), sr = sc.getBoundingClientRect();
+            const card = document.querySelector('.d-ov-card[data-ov-topic="' + id + '"]'), cr = card.getBoundingClientRect();
+            const ideal = sc.scrollTop + (cr.top + cr.bottom - sr.top - sr.bottom) / 2;
+            return { top: document.getElementById('bcol').scrollTop, scroll: sc.scrollTop,
+              desired: Math.max(0, Math.min(sc.scrollHeight - sc.clientHeight, ideal)),
+              focused: document.activeElement?.dataset.ovTopic,
+              overflow: getComputedStyle(sc).overflowY };
+          }, before.id);
+          assert.equal(after.top, before.top, width + '/' + position + ': main viewport stays fixed');
+          assert.equal(after.focused, before.id, width + '/' + position + ': centerline overrides selected topic');
+          assert.ok(Math.abs(after.scroll - after.desired) <= 1, width + '/' + position + ': centered or clamped ' + JSON.stringify(after));
+          assert.equal(after.overflow, 'auto');
+          await page.keyboard.press('Escape');
+          await waitFrames(page, 3);
+        }
+        assert.deepEqual(errors, []);
+      } finally { await ctx.close(); }
+    }
+  });
 
   await t.test('1. Open -> scroll overlay up/down -> dismiss (Esc & backdrop click): 0px #bcol.scrollTop delta and BoardViewport never SUSPENDED', async () => {
     const { ctx, page, errors } = await openHarness(browser, { width: 1280, height: 900 });
@@ -530,6 +573,7 @@ test('Overview translucent overlay regressions (4 required invariants)', { skip:
     });
     await waitFrames(page, 6);
     await page.evaluate(() => { window.WsOverview.toggle(); });
+    await page.evaluate(() => document.querySelector('.d-ov-card[data-ov-topic=\"topic-6\"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
     await page.waitForFunction(() => window.WsOverview.previewNode()?.getAttribute('data-topic') === 'topic-6');
     await waitFrames(page, 4);
 

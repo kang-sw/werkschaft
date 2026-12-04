@@ -163,6 +163,27 @@
    Visibility (not removal) preserves their scroll, placement and drop owners. */
 .file-preview-pane { grid-area: board; z-index: 3; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); overflow: hidden; }
 .file-preview-pane[hidden] { display: none; }
+.d-exp-split { display: flex; flex: 1 1 0; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.d-exp-split[data-orient="col"] { flex-direction: column; }
+.d-exp-split > .fpane { flex: 1 1 0; min-width: 0; min-height: 0; height: auto; }
+.d-exp-split[data-split="open"] > .fpane { flex: 0 0 calc((100% - 8px) * var(--d-exp-ratio)); }
+.d-exp-preview { flex: 1 1 0; border-radius: 0; box-shadow: none; background: var(--l2-side); }
+.d-exp-preview .file-preview-head { gap: 4px; padding: 4px 6px; border: 0; }
+.d-exp-preview .file-preview-head > strong { flex-shrink: 2; }
+.d-exp-preview .file-preview-body { padding: 10px 12px; }
+.d-exp-acts { display: flex; flex: none; align-items: center; gap: 2px; }
+.d-exp-preview .ibtn { width: 22px; height: 22px; flex: none; }
+.d-exp-preview .btn { padding: 2px 6px; white-space: nowrap; }
+.d-exp-div { flex: none; position: relative; touch-action: none; user-select: none; outline: none; background: var(--wb-wash); }
+.d-exp-div[hidden] { display: none; }
+.d-exp-split[data-orient="row"] > .d-exp-div { width: 8px; cursor: col-resize; }
+.d-exp-split[data-orient="col"] > .d-exp-div { height: 8px; cursor: row-resize; }
+.d-exp-div::after { content: ""; position: absolute; border-radius: 999px; background: var(--wb-line); }
+.d-exp-split[data-orient="row"] > .d-exp-div::after { left: 3px; right: 3px; top: 10px; bottom: 10px; }
+.d-exp-split[data-orient="col"] > .d-exp-div::after { top: 3px; bottom: 3px; left: 10px; right: 10px; }
+.d-exp-div:hover::after, .d-exp-div:focus-visible::after, .d-exp-dragging > .d-exp-div::after { background: var(--wb-primary); }
+.d-exp-dragging { user-select: none; }
+.d-exp-dragging .d-exp-preview iframe { pointer-events: none; }
 /* Both reading surfaces stay interactive above the shared sheet scrim. */
 body[data-files-docked] .file-preview-pane { z-index: var(--z-modal); }
 #toolbar-files[data-max][data-docked] { top: var(--files-dock-top); left: var(--files-dock-left); right: auto; bottom: auto; width: var(--files-dock-width); height: var(--files-dock-height); }

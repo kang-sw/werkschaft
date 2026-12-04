@@ -23,7 +23,7 @@ func TestWhiteboardConstructionBeforeDashboardBind(t *testing.T) {
 			for _, name := range []string{"WS_CACHE_HOME", "WS_CONFIG_HOME", "WS_MCP_PROJECT_ROOT", "WS_RSRC_ROOT", "WS_MCP_NO_DASHBOARD", "WS_MCP_CONFIG_MANIFESTS"} {
 				t.Setenv(name, hello.Env[name])
 			}
-			boards := mcp.NewWhiteboardStores(io.Discard)
+			boards := mcp.NewWhiteboardStores(filepath.Join(hello.Env["WS_CACHE_HOME"], "dashboard"), io.Discard)
 			t.Cleanup(func() {
 				if err := boards.Close(); err != nil {
 					t.Error(err)
@@ -69,7 +69,7 @@ func TestWhiteboardConstructionBeforeDashboardBind(t *testing.T) {
 			if err := boards.Close(); err != nil {
 				t.Fatal(err)
 			}
-			db, err := wswhiteboard.OpenBoardDB(filepath.Join(hello.Cwd, "ai-docs", "whiteboards", wsmailbox.ReplyID(key)), nil, wswhiteboard.BoardDBOptions{})
+			db, err := wswhiteboard.OpenBoardDB(filepath.Join(hello.Env["WS_CACHE_HOME"], "dashboard", "whiteboards", wsmailbox.ReplyID(key)), nil, wswhiteboard.BoardDBOptions{})
 			if err != nil || db == nil {
 				t.Fatalf("board did not commit: %v", err)
 			}

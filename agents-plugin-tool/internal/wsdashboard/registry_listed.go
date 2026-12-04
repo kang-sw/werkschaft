@@ -12,9 +12,13 @@ import (
 // directory's listing stamp without one real stat of the registration file.
 // Every in-tree writer replaces the file whole (rename into the directory),
 // which moves the directory's mtime; only a foreign in-place edit would not,
-// and this bound lets even that surface within the hour. Point reads
+// and this bound surfaces active edits within an hour and ended edits within
+// 24 hours. Atomic replacements still invalidate immediately. Point reads
 // (ReadRegistration: nudges, resume, delivery) always stat and are unaffected.
 const registrationListedRevalidate = time.Hour
+const registrationListedEndedRevalidate = 24 * time.Hour
+
+var registrationListedNow = time.Now
 
 // readRegistrationListed is ReadRegistration for a directory listing's entry.
 // A sweep over hundreds of mostly ended or idle sessions otherwise stats every
@@ -28,6 +32,11 @@ const registrationListedRevalidate = time.Hour
 // before the file is stat-ed, so a write in between leaves the row newer than
 // its stamp and the next sweep re-checks it.
 func readRegistrationListed(dir string, entry os.DirEntry) (Registration, error) {
+	reg, _, _, _, err := readRegistrationListedDetail(dir, entry)
+	return reg, err
+}
+
+func readRegistrationListedDetail(dir string, entry os.DirEntry) (Registration, wsstate.DirStamp, bool, bool, error) {
 	id := entry.Name()
 	path := filepath.Join(SessionDir(dir, id), registrationFileName)
 	registrationCache.mu.Lock()
@@ -37,18 +46,37 @@ func readRegistrationListed(dir string, entry os.DirEntry) (Registration, error)
 	if infoErr != nil {
 		listed = nil
 	}
-	if ok && listed != nil && cached.dirInfo != nil && time.Since(cached.dirAt) < registrationListedRevalidate && wsstate.SameDirMetadata(cached.dirInfo, listed) {
-		return cached.reg.clone(), nil
+	now := registrationListedNow()
+	revalidate := registrationListedRevalidate
+	if cached.reg.EndedAt != "" {
+		revalidate = registrationListedEndedRevalidate
+	}
+	stamp := wsstate.DirStampOf(listed)
+	if listed == nil || time.Since(listed.ModTime()) < fileCacheRacyWindow {
+		stamp = wsstate.DirStamp{}
+	}
+	knownStamp := cached.dirStamp.Identity != "" || cached.dirInfo != nil
+	matches := stamp.Identity != "" && (wsstate.MatchDirStamp(cached.dirStamp, listed) || wsstate.SameDirMetadata(cached.dirInfo, listed))
+	revalidated := ok && !cached.dirAt.IsZero() && now.Sub(cached.dirAt) >= revalidate
+	changed := (ok && knownStamp && !matches) || revalidated
+	if ok && matches && !revalidated {
+		return cached.reg.clone(), stamp, false, false, nil
 	}
 	reg, err := ReadRegistration(dir, id)
-	if err != nil || listed == nil || time.Since(listed.ModTime()) < fileCacheRacyWindow {
-		return reg, err
+	if err != nil {
+		return reg, stamp, changed, revalidated, err
 	}
 	registrationCache.mu.Lock()
 	if e, ok := registrationCache.entries[path]; ok {
-		e.dirInfo, e.dirAt = listed, time.Now()
+		if stamp.Identity != "" {
+			e.dirInfo, e.dirStamp, e.dirAt = listed, stamp, now
+		} else if cached.dirAt.IsZero() || revalidated {
+			e.dirAt = now
+		} else {
+			e.dirAt = cached.dirAt
+		}
 		registrationCache.entries[path] = e
 	}
 	registrationCache.mu.Unlock()
-	return reg, nil
+	return reg, stamp, changed, revalidated, nil
 }

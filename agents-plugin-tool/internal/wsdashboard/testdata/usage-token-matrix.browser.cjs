@@ -32,7 +32,7 @@ async function captureReference(browser, mode, width, out) {
     const index = path.resolve(__dirname, '../../../../ai-docs/assets/mockups/261201/usage-token-matrix/index.html');
     await page.goto(pathToFileURL(index).href);
     await page.locator('.mk-vbtn[data-variant="' + variants[mode] + '"]').click();
-    await page.locator('.mk-wbtn[data-width="' + (width === 1080 ? 'wide' : 'compact') + '"]').click();
+    await page.locator('.mk-wbtn[data-width="' + (width === 1000 ? 'wide' : 'compact') + '"]').click();
     await page.locator('#usagePop').screenshot({ path: path.join(out, 'mockup-' + mode + '-' + width + '.png') });
   } finally {
     await page.close();
@@ -55,7 +55,7 @@ async function captureReference(browser, mode, width, out) {
     page.on('pageerror', e => errors.push(e.message));
 
     const now = Date.now();
-    const payload = { entries: quotaFixture(now), history: { samples: [] }, tokenMatrix: tokenFixture(now) };
+    let payload = { entries: quotaFixture(now), history: { samples: [] }, tokenMatrix: tokenFixture(now) };
     await page.route('**/rail/usage*', route => route.fulfill({ json: payload }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
     await page.goto(base + '/s/livesession');
@@ -63,6 +63,7 @@ async function captureReference(browser, mode, width, out) {
 
     const pop = page.locator('.usage-pop');
     const host = pop.locator('.up-token-view');
+    const pinned = pop.locator('.up-pinned');
     const modes = ['progress', 'timeline', 'matrix', 'heatmap', 'telemetry'];
     const select = async mode => {
       await pop.locator('.up-as-opt[data-v="' + mode + '"]').click();
@@ -76,12 +77,14 @@ async function captureReference(browser, mode, width, out) {
     await select('matrix');
     assert.equal(await pop.locator('.up-col1').isVisible(), false);
     assert.equal(await pop.locator('.up-col2').isVisible(), false);
-    assert.equal(await host.locator('.up-tv-a-kpi').count(), 4);
+    assert.equal(await pinned.locator('.up-tv-a-kpi').count(), 4);
     assert.deepEqual(await host.locator('.up-tv-a-row').evaluateAll(els => els.map(el => el.dataset.harness)), roster);
     const expected = total(payload.tokenMatrix.harnesses.claude.rolling['7d'].totals).toLocaleString('ko');
     assert.equal(await host.locator('.up-tv-a-row').first().locator('.up-tv-a-week .up-tv-a-num').getAttribute('title'), expected);
     const expand = host.locator('.up-tv-a-row').first().locator('button');
-    await expand.click();
+    assert.equal(await host.locator('.up-tv-a-row button[aria-expanded="true"]').count(), 1);
+    const topHarness = roster.filter(id => total(payload.tokenMatrix.harnesses[id].rolling['35d'].totals) > 0).sort((a, b) => total(payload.tokenMatrix.harnesses[b].rolling['7d'].totals) - total(payload.tokenMatrix.harnesses[a].rolling['7d'].totals))[0];
+    assert.equal(await host.locator('.up-tv-a-row').filter({ has: page.locator('button[aria-expanded="true"]') }).getAttribute('data-harness'), topHarness);
     await assertFitsViewport(pop);
     assert.equal(await host.locator('.up-tv-a-models tbody tr').count(), 2);
     assert.equal(await host.locator('.up-tv-a-bar').count(), 5);
@@ -97,6 +100,11 @@ async function captureReference(browser, mode, width, out) {
     };
     await lockQuotaPin();
     await select('heatmap');
+    assert.equal(await pinned.locator('.up-tv-c-toolbar').count(), 1);
+    assert.equal(await pinned.locator('.up-tv-control').count(), roster.length + 4);
+    assert.equal(await pinned.locator('.up-tv-c-swatch').count(), 5);
+    assert.deepEqual(await pinned.locator('[data-metric]').evaluateAll(els => els.map(el => el.dataset.metric)), ['total', 'output', 'cacheRead']);
+    assert.equal(await host.locator('.up-tv-c-toolbar').count(), 0);
     const heatmap = host.locator('.up-tv-c-grid');
     assert.equal(await heatmap.locator('.up-tv-c-cell').count(), 840);
     const used = heatmap.locator('[data-state="used"]').last();
@@ -115,20 +123,50 @@ async function captureReference(browser, mode, width, out) {
     await pop.waitFor({ state: 'hidden', timeout: 2000 });
     await page.locator('.usage-toggle').click();
     await select('telemetry');
-    assert.equal(await host.locator('.up-tv-d-bar').count(), 7);
+    assert.equal(await pinned.locator('.up-tv-d-bar').count(), 7);
     assert.equal(await host.locator('.up-tv-d-row').count(), 5);
-    await host.locator('.up-tv-d-showZero').uncheck();
+    await pinned.locator('.up-tv-d-showZero').uncheck();
     assert.equal(await host.locator('.up-tv-d-row').count(), 4);
-    await host.locator('.up-tv-d-showZero').check();
+    await pinned.locator('.up-tv-d-showZero').check();
     await assertFitsViewport(pop);
-    const models = host.locator('.up-tv-d-models');
+    const models = pinned.locator('.up-tv-d-models');
     await models.uncheck();
     await models.check();
     await assertFitsViewport(pop);
 
+    assert.equal(await page.locator('.usage-toggle').evaluate(node => !!node.closest('#shell-bottom')), true, 'geometry suite exercises the production bottom-bar anchor');
+    // Frame geometry is invariant across every tab, including viewport clamps.
+    for (const [width, height] of [[1440, 900], [1120, 800], [720, 800], [420, 800], [1280, 560]]) {
+      await page.setViewportSize({ width, height });
+      let reference;
+      for (const mode of modes) {
+        await select(mode);
+        const box = await pop.boundingBox();
+        assert.ok(Math.abs(box.width - Math.min(1000, width - 16)) <= 1);
+        assert.ok(Math.abs(box.height - Math.min(620, height - 84)) <= 1);
+        if (reference) for (const key of ['width', 'height', 'x', 'y']) assert.ok(Math.abs(box[key] - reference[key]) <= 1, mode + '/' + width + '/' + key);
+        reference = box;
+        if (width === 1440 && ['matrix', 'telemetry'].includes(mode)) {
+          const metrics = await pop.locator('.up-scroll').evaluate(node => ({ scroll: node.scrollHeight, client: node.clientHeight, overflow: getComputedStyle(node).overflowY }));
+          assert.ok(metrics.scroll <= metrics.client + 1, mode + ': outer scroll overflow');
+          assert.equal(metrics.overflow, 'hidden');
+        }
+        await assertFitsViewport(pop);
+        assert.ok(box.x >= 0 && box.x + box.width <= width);
+        const anchor = await page.locator('#shell-bottom').boundingBox();
+        assert.ok(box.y + box.height <= anchor.y + 1);
+        await assertNoHorizontalOverflow(page, mode, Math.min(1000, width - 16));
+        assert.equal(await pop.locator('.up-hd').evaluate(node => getComputedStyle(node).flexWrap), 'nowrap');
+        const centers = await pop.locator('.up-hd').evaluate(node => [...node.children].filter(el => el.getBoundingClientRect().height).map(el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; }));
+        assert.ok(Math.max(...centers) - Math.min(...centers) <= 1);
+        assert.equal(await pinned.isVisible(), modes.indexOf(mode) >= 2);
+        if (mode === 'telemetry' && width === 420) assert.ok(await host.locator('.up-tv-d-table-wrap').evaluate(node => node.scrollWidth > node.clientWidth));
+      }
+    }
+
     const out = process.env.WS_USAGE_CAPTURE_DIR;
     if (out) mkdirSync(out, { recursive: true });
-    for (const width of [1080, 720, 420]) {
+    for (const width of [1000, 720, 420]) {
       await page.setViewportSize({ width: width + 16, height: 1000 });
       for (const mode of modes.slice(2)) {
         await select(mode);
@@ -147,6 +185,22 @@ async function captureReference(browser, mode, width, out) {
         if (mode === 'matrix') await expand.click();
       }
     }
+    payload = { entries: quotaFixture(now).filter(e => e.harness !== 'openrouter'), history: { samples: [] }, tokenMatrix: tokenFixture(now) };
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await select('progress');
+    await pop.locator('.up-refresh-btn').click();
+    await page.waitForFunction(() => document.querySelector('.usage-pop')?.getAttribute('data-layout') === 'single');
+    assert.equal(await pop.getAttribute('data-layout'), 'single');
+    assert.equal(await pop.locator('.up-col2').isVisible(), false);
+    assert.equal(await pop.locator('.up-grp2').isVisible(), true);
+    assert.equal(await pop.locator('.up-bottom-split').getAttribute('data-split'), '1');
+    const setupCta = pop.locator('.up-grp2.is-werk-slim .up-w-slim .up-w-ghost');
+    assert.equal(await setupCta.isVisible(), true);
+    await setupCta.click();
+    assert.equal(await pop.isVisible(), false);
+    const settingsFrame = page.locator('#workflow-settings-card iframe');
+    await settingsFrame.waitFor({ state: 'attached' });
+    assert.match(await settingsFrame.getAttribute('src'), /\/settings\?section=account/);
     for (const lang of ['en', 'ko']) for (const theme of ['dark', 'light']) {
       const pricingCtx = await browser.newContext({ viewport: { width: 1096, height: 1000 }, locale: lang, colorScheme: theme });
       await pricingCtx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
@@ -163,9 +217,10 @@ async function captureReference(browser, mode, width, out) {
         const pricingPop = pricingPage.locator('.usage-pop');
         await pricingPop.locator('[data-v="telemetry"]').click();
         const view = pricingPop.locator('.up-token-view');
-        assert.equal(await view.locator('.d-price-note').count(), 1);
-        assert.match(await view.locator('.d-price-source').getAttribute('title'), /2026.*https:\/\/models.dev\/api.json/);
-        assert.equal(await view.locator('.up-tv-d-stat').count(), 6);
+        const controls = pricingPop.locator('.up-pinned');
+        assert.equal(await controls.locator('.d-price-note').count(), 1);
+        assert.match(await controls.locator('.d-price-source').getAttribute('title'), /2026.*https:\/\/models.dev\/api.json/);
+        assert.equal(await controls.locator('.up-tv-d-stat').count(), 6);
         const subtotal = pricingPayload.tokenMatrix.harnesses.claude.rolling['7d'].totals;
         const amount = new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' }).format(subtotal.pricedUSD);
         assert.equal(await view.locator('.up-tv-d-row[data-harness="claude"] .d-price-value').textContent(), amount);
@@ -186,7 +241,7 @@ async function captureReference(browser, mode, width, out) {
         assert.equal(report.animations, 0);
         assert.equal(requests, beforeRequests, 'local sort makes no usage requests');
         console.log('Telemetry ' + lang + '/' + variant + ': keyed rows retained; sort=' + report.elapsed.toFixed(2) + 'ms; usage requests=0; animations=0');
-        for (const width of [1080, 720, 420]) {
+        for (const width of [1000, 720, 420]) {
           await pricingPage.setViewportSize({ width: width + 16, height: 1000 });
           await assertNoHorizontalOverflow(pricingPage, 'telemetry-' + variant, width);
           await assertFitsViewport(pricingPop);
@@ -218,7 +273,7 @@ async function captureReference(browser, mode, width, out) {
       await pricingCtx.close();
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1080/720/420px layout');
+    console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1000/720/420px layout');
   } finally {
     await browser.close();
   }

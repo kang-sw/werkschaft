@@ -17,12 +17,14 @@ import (
 
 func builtinConfigDefaults() map[string]string {
 	defaults := map[string]string{
+		wsconfig.ItemHostedLeadIdleTimeoutSeconds:         leadIdleTimeoutKey.Default,
 		wsconfig.HostedPluginPackageKey:                   "wsflow",
 		wsconfig.ItemWorkflowPreferSubagent:               "off",
 		wsconfig.ItemWorkflowWhiteboardEnabled:            "off",
 		wsconfig.ItemWorkflowPreferDiagram:                "off",
 		wsconfig.ItemWorkflowWhiteboardLogEmoji:           "off",
 		wsconfig.ItemWorkflowTrackerEnabled:               "off",
+		wsconfig.ItemMCPCodeMode:                          "off",
 		wsconfig.ItemExecNativeToolRemoval:                "on",
 		wsconfig.ItemAgentQuotaContinuation:               "off",
 		wsconfig.ItemAgentTierRoutingExpose:               "off",
@@ -312,7 +314,7 @@ type tuningAgentTierCurrent struct {
 // its tuning catalog. lead-tune draws its entries from the latter.
 func hideConfigDiscovery(view *wsconfig.View, catalog *tuningCatalog) {
 	for _, entry := range configRegistry {
-		if !entry.HideFromDiscovery {
+		if !entry.HiddenFromDiscovery() {
 			continue
 		}
 		delete(view.Config.Overrides, entry.Key)
@@ -448,6 +450,15 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		Current:        currentHarnessBucketedValue(resolver, sessionKey, trackerEntry.Key, harness),
 	})
 
+	idleEntry := leadIdleTimeoutKey.entry()
+	appendKnob(idleEntry, tuningKnob{
+		ID: idleEntry.Key, Kind: "hosted", Description: leadIdleTimeoutKey.Description,
+		Writer:         tuningWriter{Tool: idleEntry.WriterTool, FixedArguments: map[string]string{"key": idleEntry.Key}},
+		Reset:          &tuningWriter{Tool: idleEntry.ResetTool, FixedArguments: map[string]string{"key": idleEntry.Key, "reset": "true"}},
+		SelectorFields: idleEntry.SelectorFields, ValueFields: idleEntry.ValueFields,
+		Current: currentWorkflowPreference(resolver, sessionKey, idleEntry.Key),
+	})
+
 	hostedPackageEntry := registryEntryByKey(wsconfig.HostedPluginPackageKey)
 	appendKnob(hostedPackageEntry, tuningKnob{
 		ID:          hostedPackageEntry.Key,
@@ -579,46 +590,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		Current:        currentWorkflowPreference(resolver, sessionKey, classifierEntry.Key),
 	})
 
-	{
-		entry := registryEntryByKey(wsconfig.ItemCompactionLeadMode)
-		rv, _, _ := resolveCompactionValue(resolver, sessionKey, entry.Key, harness, registries...)
-		def := wsconfig.CompactionDefaults[entry.Key]
-		appendKnob(entry, tuningKnob{
-			ID:             entry.Key,
-			Kind:           "workflow_preference",
-			Description:    "Hosted lead compaction mode: native uses the harness's built-in compaction; ws uses ws-managed checkpoints and native session rotation. Backends without native compaction always run ws.",
-			Writer:         tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key}},
-			Reset:          &tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key, "reset": "true"}},
-			SelectorFields: entry.SelectorFields,
-			ValueFields:    entry.ValueFields,
-			Current:        tuningScopedValue{Value: rv.Value, Scope: string(rv.Scope)},
-			Default:        &def,
-		})
-	}
-
-	{
-		entry := registryEntryByKey(wsconfig.ItemCompactionWorkerMode)
-		rv, _, _ := resolveCompactionValue(resolver, sessionKey, entry.Key, harness, registries...)
-		def := wsconfig.CompactionDefaults[entry.Key]
-		appendKnob(entry, tuningKnob{
-			ID:             entry.Key,
-			Kind:           "workflow_preference",
-			Description:    "Hosted worker compaction mode: native uses the harness's built-in compaction; ws uses ws-managed checkpoints and session rotation. Backends without native compaction always run ws.",
-			Writer:         tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key}},
-			Reset:          &tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key, "reset": "true"}},
-			SelectorFields: entry.SelectorFields,
-			ValueFields:    entry.ValueFields,
-			Current:        tuningScopedValue{Value: rv.Value, Scope: string(rv.Scope)},
-			Default:        &def,
-		})
-	}
-
-	for _, key := range []string{"compaction.lead_advisory", "compaction.lead_hard", "compaction.worker_advisory", "compaction.worker_hard"} {
-		entry := registryEntryByKey(key)
-		rv, _, _ := resolveCompactionValue(resolver, sessionKey, key, harness, registries...)
-		def := wsconfig.CompactionDefaults[key]
-		appendKnob(entry, tuningKnob{ID: key, Kind: "workflow_preference", Description: "Hosted native compaction threshold, checked at idle boundaries. Advisory asks for durable agenda state; hard queues native compaction. Read at process start and reloaded on config.tune before the next threshold check.", Writer: tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": key}}, Reset: &tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": key, "reset": "true"}}, SelectorFields: entry.SelectorFields, ValueFields: entry.ValueFields, Current: tuningScopedValue{Value: rv.Value, Scope: string(rv.Scope)}, Default: &def})
-	}
+	appendCompactionTuningKnobs(resolver, sessionKey, harness, appendKnob, registries...)
 
 	childWaitingEntry := registryEntryByKey(wsconfig.ItemAgentChildWaitingDays)
 	appendKnob(childWaitingEntry, tuningKnob{

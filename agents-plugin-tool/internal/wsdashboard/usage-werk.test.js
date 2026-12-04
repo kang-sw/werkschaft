@@ -9,7 +9,7 @@ const { makeEnv, flush, nodes, hasClass, richWerkPayload } = require('./testdata
 const RAIL_SOURCE = fs.readFileSync(path.join(__dirname, 'assets/rail.js'), 'utf8');
 const POP_SOURCE = fs.readFileSync(path.join(__dirname, 'assets/dashboard-rail-popovers.js'), 'utf8');
 
-test('responsive layout states: wide (>=1240px), tabbed (<1240px), resize crossover, single (CLI-only), werk-only, and empty', async () => {
+test('unified wide layout normalizes tabbed below 1240px without redraw; single and werk-only', async () => {
   const now = Date.UTC(2026, 10, 29, 12, 0);
   const env = makeEnv({ now, innerWidth: 1360 });
   env.set(richWerkPayload(now));
@@ -20,56 +20,38 @@ test('responsive layout states: wide (>=1240px), tabbed (<1240px), resize crosso
   pop.open();
   await flush();
 
-  // Wide (>= 1240px): side-by-side columns, no group tab bar, Group 1 controls visible.
+  // Unified layout: both columns, no group tab bar, Group 1 controls visible.
   assert.equal(pop.el.attributes['data-layout'], 'wide');
-  assert.equal(pop.el.querySelector('.up-gtabs').hidden, true);
+  assert.equal(pop.el.querySelector('.up-gtabs'), null);
   assert.equal(pop.el.querySelector('.up-col1').hidden, false);
   assert.equal(pop.el.querySelector('.up-col2').hidden, false);
   assert.equal(pop.el.querySelector('.up-axis-seg').hidden, false);
   assert.equal(pop.el.querySelector('.up-legend-btn').hidden, false);
 
-  // Resize below 1240px -> flips to tabbed layout with Group 1 active by default.
-  env.setWidth(1100);
-  env.window.emit('resize');
-  const rz1 = env.timers.filter(t => t.live && t.ms === 60).at(-1);
-  assert.ok(rz1);
-  rz1.fn();
-  assert.equal(pop.el.attributes['data-layout'], 'tabbed');
-  assert.equal(pop.el.querySelector('.up-gtabs').hidden, false);
-  assert.equal(pop.el.querySelector('.up-col1').hidden, false);
-  assert.equal(pop.el.querySelector('.up-col2').hidden, true);
-  assert.equal(pop.el.querySelector('.up-axis-seg').hidden, false);
-
-  // Click Group 2 tab -> hides Group 1 & its header controls, shows Group 2, invokes place().
-  const placesBeforeTab = places;
-  const gtabs = nodes(pop.el, '.up-gtab');
-  assert.equal(gtabs.length, 2);
-  gtabs[1].emit('click', { stopPropagation() {} });
-  assert.equal(pop.el.querySelector('.up-col1').hidden, true);
-  assert.equal(pop.el.querySelector('.up-col2').hidden, false);
-  assert.equal(pop.el.querySelector('.up-axis-seg').hidden, true);
-  assert.equal(pop.el.querySelector('.up-legend-btn').hidden, true);
-  assert.ok(places > placesBeforeTab);
-
-  // Resize back >= 1240px -> returns to wide 2-column layout.
-  env.setWidth(1280);
-  env.window.emit('resize');
-  env.timers.filter(t => t.live && t.ms === 60).at(-1).fn();
-  assert.equal(pop.el.attributes['data-layout'], 'wide');
-  assert.equal(pop.el.querySelector('.up-col1').hidden, false);
-  assert.equal(pop.el.querySelector('.up-col2').hidden, false);
+  const group = pop.el.querySelector('.up-col2').children[0];
+  for (const width of [1100, 1280]) {
+    env.setWidth(width);
+    env.window.emit('resize');
+    env.timers.filter(t => t.live && t.ms === 60).at(-1).fn();
+    assert.equal(pop.el.attributes['data-layout'], 'wide');
+    assert.equal(pop.el.querySelector('.up-col1').hidden, false);
+    assert.equal(pop.el.querySelector('.up-col2').hidden, false);
+    assert.equal(pop.el.querySelector('.up-col2').children[0], group);
+  }
+  assert.ok(pop.el.querySelector('.up-bottom-split'));
+  assert.match(readAssetSource('wsdashboard', 'usage.css'), /\.up-bottom-split/);
 
   // Werk-only (!hasGroup1 && hasGroup2) -> direct Group 2 with no group tabs or Group 1 controls.
   env.set(richWerkPayload(now, { withGroup1: false }));
   pop.open();
   await flush();
   assert.equal(pop.el.attributes['data-layout'], 'werk-only');
-  assert.equal(pop.el.querySelector('.up-gtabs').hidden, true);
+  assert.equal(pop.el.querySelector('.up-gtabs'), null);
   assert.equal(pop.el.querySelector('.up-col1').hidden, true);
   assert.equal(pop.el.querySelector('.up-col2').hidden, false);
   assert.equal(pop.el.querySelector('.up-axis-seg').hidden, true);
 
-  // CLI-only (hasGroup1 && !hasGroup2) -> single 680px layout with Group 2 setup row.
+  // CLI-only (hasGroup1 && !hasGroup2) -> single unified layout with Group 2 setup row.
   let settingsUrl = '';
   const mounted2 = env.window.WsUsage.mount(env.doc, env.top, { openSettings: u => { settingsUrl = u; } });
   env.set(richWerkPayload(now, { withOpenRouter: false, withWerkOpenAI: false }));
@@ -78,8 +60,13 @@ test('responsive layout states: wide (>=1240px), tabbed (<1240px), resize crosso
   pop2.open();
   await flush();
   assert.equal(pop2.el.attributes['data-layout'], 'single');
-  assert.ok(pop2.el.querySelector('.up-ph'));
-  const setupCta = pop2.el.querySelector('.up-ph').querySelector('.up-w-ghost');
+  assert.equal(pop2.el.querySelector('.up-col2').hidden, true);
+  assert.equal(pop2.el.querySelector('.up-grp2').hidden, false);
+  assert.equal(pop2.el.querySelector('.up-bottom-split').attributes['data-split'], '1');
+  assert.ok(pop2.el.querySelector('.up-grp2').className.includes('is-werk-slim'));
+  assert.equal(pop2.el.querySelector('.up-grp2').parentNode, pop2.el.querySelector('.up-body-grid'));
+  assert.equal(pop2.el.querySelector('.up-bottom-split').getAttribute('data-after-werk'), 'empty');
+  const setupCta = pop2.el.querySelector('.up-w-slim').querySelector('.up-w-ghost');
   assert.ok(setupCta);
   setupCta.emit('click', { preventDefault() {}, stopPropagation() {} });
   assert.equal(settingsUrl, '/settings?section=account');
@@ -229,7 +216,7 @@ test('all 11 locales localize Group 2 Tab 1 & Tab 2 without raw js.usage.* keys'
   }
 });
 
-test('railPopPlace clamps 1200px wide usage popover within viewport margins from bottom bar and top header', () => {
+test('railPopPlace clamps 1000px wide usage popover within viewport margins from bottom bar and top header', () => {
   const railWin = {};
   vm.runInNewContext(RAIL_SOURCE, { window: railWin });
   const placeFn = POP_SOURCE.match(/\n  function railPopPlace\([\s\S]*?\n  \}/)[0];
@@ -257,15 +244,15 @@ test('railPopPlace clamps 1200px wide usage popover within viewport margins from
     };
   }
 
-  // Bottom-right status bar anchor at 1280x760 with 1200px wide popover.
-  const bot = runPlace({ vw: 1280, vh: 760, popW: 1200, popH: 520, inBotBar: true, anchor: { top: 734, bottom: 754, left: 1080, right: 1264 } });
-  assert.ok(bot.left >= 8 && bot.left + 1200 <= 1280 - 8, `bottom left=${bot.left}`);
-  assert.ok(bot.top >= 8 && bot.top + 520 <= 734, `bottom top=${bot.top}`);
+  // Bottom-right status bar anchor at 1280x760 with 1000px wide popover.
+  const bot = runPlace({ vw: 1280, vh: 760, popW: 1000, popH: 620, inBotBar: true, anchor: { top: 734, bottom: 754, left: 1000, right: 1264 } });
+  assert.ok(bot.left >= 8 && bot.left + 1000 <= 1280 - 8, `bottom left=${bot.left}`);
+  assert.ok(bot.top >= 8 && bot.top + 620 <= 734, `bottom top=${bot.top}`);
   assert.ok(bot.maxHeight <= 734 - 14);
 
-  // Top header centered anchor at 1280x760 with 1200px wide popover.
-  const hdr = runPlace({ vw: 1280, vh: 760, popW: 1200, popH: 900, inBotBar: false, anchor: { top: 6, bottom: 32, left: 560, right: 720 } });
-  assert.ok(hdr.left >= 8 && hdr.left + 1200 <= 1280 - 8, `header left=${hdr.left}`);
+  // Top header centered anchor at 1280x760 with 1000px wide popover.
+  const hdr = runPlace({ vw: 1280, vh: 760, popW: 1000, popH: 620, inBotBar: false, anchor: { top: 6, bottom: 32, left: 560, right: 720 } });
+  assert.ok(hdr.left >= 8 && hdr.left + 1000 <= 1280 - 8, `header left=${hdr.left}`);
   assert.ok(hdr.top >= 8, `header top=${hdr.top}`);
   assert.ok(hdr.maxHeight <= 760 - 32 - 12, `header maxHeight=${hdr.maxHeight}`);
 });
@@ -295,7 +282,7 @@ test('Finding #2: live-daemon empty slot maps and uninstalled pi-rpc keep werk-o
   assert.equal(pop.el.attributes['data-layout'], 'werk-only');
   assert.equal(pop.el.querySelector('.up-col1').hidden, true);
   assert.equal(pop.el.querySelector('.up-col2').hidden, false);
-  assert.equal(pop.el.querySelector('.up-gtabs').hidden, true);
+  assert.equal(pop.el.querySelector('.up-gtabs'), null);
 
   // Without Group 2, same live-daemon implicit-only slot map activates empty layout.
   env.set({ entries: [], warnPercent: 80, critPercent: 95 });
@@ -618,7 +605,7 @@ test('Finding #4: sub-cent spend stays visible without rounding to $0, and $0-co
   pTiny1.close();
 });
 
-test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes, and wide-mode stretch CSS', async () => {
+test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes, and bottom-split CSS', async () => {
   const now = Date.UTC(2026, 10, 29, 12, 0);
   const env = makeEnv({ now, innerWidth: 1440 });
   env.set(richWerkPayload(now, { balance: 44.0, totalCredits: 100, topups: [{ b: 28, amt: 50 }], extraModels: 5 }));
@@ -671,13 +658,50 @@ test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes,
   assert.equal(woTip.hidden, true);
   pWo.close();
 
-  // CSS assertions: wide-mode bidirectional stretch & scoped flex isolation.
   const css = readAssetSource('wsdashboard', 'usage.css');
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-body-grid\s*\{[^}]*align-items:\s*stretch;/);
-  assert.doesNotMatch(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-body-grid\s*\{[^}]*align-items:\s*start;/);
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-grp1\s*>\s*\.up-rows\s*\{[^}]*flex:\s*1 1 auto;/);
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-sess\s*\{[^}]*margin-top:\s*auto;/);
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-w-bgrid\s*\{[^}]*flex:\s*1 1 auto;[^}]*align-items:\s*stretch;/);
-  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-w-foot\s*\{[^}]*margin-top:\s*auto;/);
+  assert.match(css, /\.up-bottom-split\s*\{[^}]*grid-template-columns: minmax\(0, 1.08fr\) minmax\(0, 0.92fr\)/);
+  assert.match(css, /\.up-col2 > \.up-sess\s*\{[^}]*margin-top: 0/);
   assert.match(css, /\.up-w-bstrip\s*\{[^}]*border-top:\s*1px solid/);
+});
+
+test('slim Werk survives initial and subsequent ResizeObserver redraws', async () => {
+  const env = makeEnv();
+  let observer, target;
+  env.window.ResizeObserver = class {
+    constructor(cb) { observer = cb; }
+    observe(node) { target = node; }
+  };
+  env.set({ entries: [{ harness: 'claude', asOf: Date.UTC(2026, 10, 29, 12), windows: [] }] });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top);
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  pop.open(); pop.el.hidden = false; pop.focus(); await flush();
+  const slim = pop.el.querySelector('.up-w-slim');
+  assert.ok(slim);
+  for (const width of [1000, 720, 420]) {
+    target.clientWidth = width;
+    observer([]);
+    env.timers.filter(t => t.live && t.ms === 60).forEach(t => { t.live = false; t.fn(); });
+    assert.equal(pop.el.querySelector('.up-w-slim'), slim);
+    assert.ok(hasClass(pop.el.querySelector('.up-grp2'), 'is-werk-slim'));
+  }
+});
+
+for (const entry of [
+  ...['keyRejected', 'keyPending', 'creditsRestricted', 'unavailable'].map(status => ({ harness: 'openrouter', openrouter: { [status]: true } })),
+  { harness: 'werk_openai', windows: [] },
+  { harness: 'openrouter', openrouter: { creditsRestricted: true, usage: 0 } }
+]) test('connected Werk retains full Column 2 for ' + JSON.stringify(entry), async () => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  const env = makeEnv({ now });
+  env.set({ entries: [{ harness: 'claude', asOf: now, windows: [] }, { ...entry, asOf: now }] });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top);
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  pop.open(); await flush();
+  const group = pop.el.querySelector('.up-grp2');
+  assert.equal(group.parentNode, pop.el.querySelector('.up-col2'));
+  assert.ok(!hasClass(group, 'is-werk-slim'));
+  assert.ok(group.querySelector('.up-w-root'));
+  assert.equal(group.querySelector('.up-w-slim'), null);
 });

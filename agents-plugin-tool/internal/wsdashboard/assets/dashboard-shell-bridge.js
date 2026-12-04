@@ -408,7 +408,7 @@
         var dpad = hasGP ? (parseFloat(topCS.getPropertyValue("--dpad")) || 16) : 16;
         var handlesW = (drhw > 0 || tkhw > 0) ? Math.ceil(drhw + tkhw + dpad) : 0;
         head = top ? {
-          html: h ? h.innerHTML : null, qs: qs ? inline(qs) : "",
+          html: h && h.innerHTML.trim() ? h.innerHTML : null, qs: qs ? inline(qs) : "",
           pad: Math.max((parseFloat(topCS.paddingRight) || 0), handlesW) + Math.max(0, window.innerWidth - root.clientWidth),
           side: Math.round((parseFloat(topCS.marginRight) || 0) * 100) / 100,
           top: top.offsetHeight
@@ -421,7 +421,7 @@
       // While lifted for a popover the page drops its own background
       // (data-lifted, dashboard-shell.css), so the shell's header and rail
       // stay visible under the raised frame instead of going blank.
-      var popover = q(".rpop:not([hidden]), .lmenu, #tkdrawer[open]").some(function (el) { return !(el.classList && el.classList.contains("shp")) && el.getClientRects().length > 0; });
+      var popover = q(".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open]").some(function (el) { return !(el.classList && el.classList.contains("shp")) && el.getClientRects().length > 0; });
       var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover };
       // The reads above run in the read phase, this write in the write phase.
       (typeof wsWritePhase === "function" ? wsWritePhase : function (f) { f(); })(function () {
@@ -548,14 +548,11 @@
       } else if (m.wsShell === "overview" || m.wsShell === "git" || m.wsShell === "ticketmap" || m.wsShell === "files") {
         if (!shHidden) runGlobalShortcut(m.wsShell);
       } else if (m.wsShell === "settings") {
-        if (Number.isFinite(m.titlebarInset) && m.titlebarInset >= 0) {
-          var captionInset = m.titlebarInset + "px";
-          if (root.style.getPropertyValue("--desktop-caption-inset") !== captionInset) root.style.setProperty("--desktop-caption-inset", captionInset);
-        }
+        if (Number.isFinite(m.titlebarInset) && m.titlebarInset >= 0) window.WsDesktopTitlebarInset.set(root, m.titlebarInset);
         setLayout(m.layout); setInput(m.input); if (typeof m.stageFill === "boolean" && typeof setStageFill === "function") setStageFill(m.stageFill); if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function") setExtraMotion(m.extraMotion); }
       else if (m.wsShell === "rail-layout") { if (typeof ideRailApplyFromShell === "function") ideRailApplyFromShell(m.width, m.collapsed); }
       else if (m.wsShell === "theme") setTheme(m.theme, true);
-      else if (m.wsShell === "rail-open") { if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore(); }
+      else if (m.wsShell === "rail-open") { if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore(); if (window.WsExtChat) window.WsExtChat.close(); }
       else if (m.wsShell === "sync") {
         // The frame may have booted before its shell installed the listener.
         // Replay capabilities as well as chrome so that first ready is recoverable.

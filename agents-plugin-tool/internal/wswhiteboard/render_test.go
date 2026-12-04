@@ -38,8 +38,8 @@ func sampleState() *State {
 		Status:         StatusOpen, Changed: 12})
 	add(Item{ID: 78, Class: ClassTechnical, Topic: "page storage", Title: "The stamp follows the page publication",
 		Rationale: "readers reload only after the replacement page is ready", Status: StatusOpen, Changed: 11})
-	add(Item{ID: 69, Class: ClassPolicy, Topic: "page storage", Title: "Whiteboards live in ai-docs/whiteboards/",
-		Options: []string{"ai-docs/whiteboards/", "ai-docs/whiteboards.local/"}, Status: StatusAnswered, Answer: "a",
+	add(Item{ID: 69, Class: ClassPolicy, Topic: "page storage", Title: "Whiteboards live in dashboard/whiteboards/",
+		Options: []string{"dashboard/whiteboards/", "repo-local/"}, Status: StatusAnswered, Answer: "a",
 		AnswerQuote: "no need for a local folder", Settled: 9, Changed: 6})
 
 	add(Item{ID: 73, Class: ClassPolicy, Topic: "page layout", Title: "Where Now sits on the page",
@@ -258,7 +258,7 @@ func TestRenderRegionsTopicBlockOrder(t *testing.T) {
 	if !(list >= 0 && list < assumed && assumed < settled && settled < asks && asks < policy) {
 		t.Errorf("block order settled list %d, assumed %d, settled %d, asks %d, policy %d", list, assumed, settled, asks, policy)
 	}
-	if !strings.Contains(block, `<button type="button" class="chip policy bulk"`) || strings.Contains(block, "chip assumed") {
+	if !strings.Contains(block, `<button type="button" class="chip policy"`) || strings.Contains(block, "chip assumed") {
 		t.Errorf("title bar chips: want the policy count and no assumed count")
 	}
 
@@ -278,7 +278,7 @@ func TestRenderRegionsPolicyOptionsAndPicks(t *testing.T) {
 		`<button class="opt rec" data-opt="b" aria-pressed="false"><span class="k">b<svg class="i" aria-hidden="true"><use href="#i-star"/></svg></span>`,
 		`<b><svg class="i" aria-hidden="true"><use href="#i-star"/></svg>b</b> readers never observe a partial page`,
 		// a settled policy item shows its picked option
-		`<span class="pick" title="picked"><span class="k">a</span><span class="pt">ai-docs/whiteboards/</span></span>`,
+		`<span class="pick" title="picked"><span class="k">a</span><span class="pt">dashboard/whiteboards/</span></span>`,
 		`<input type="checkbox" data-id="78">`,
 	} {
 		if !strings.Contains(out, want) {
@@ -715,16 +715,16 @@ func TestRenderRegionsFollowsViewLanguage(t *testing.T) {
 	view.Lang = "ko"
 	ko := render(t, view)
 
-	for _, want := range []string{`title="` + wsi18n.T("ko", "chip.bulk.policy") + `"`, `title="` + wsi18n.T("ko", "wb.allok") + `"`} {
+	for _, want := range []string{`data-status-label="` + wsi18n.T("ko", "chip.answer") + `"`, `title="` + wsi18n.T("ko", "wb.allok") + `"`} {
 		if !strings.Contains(ko, want) {
 			t.Errorf("Korean page lacks %q", want)
 		}
 	}
-	for _, english := range []string{wsi18n.T("en", "chip.bulk.policy"), wsi18n.T("en", "wb.allok")} {
-		if !strings.Contains(en, `title="`+english+`"`) {
+	for _, english := range []string{`data-status-label="` + wsi18n.T("en", "chip.answer") + `"`, `title="` + wsi18n.T("en", "wb.allok") + `"`} {
+		if !strings.Contains(en, english) {
 			t.Errorf("English page lacks %q", english)
 		}
-		if strings.Contains(ko, `title="`+english+`"`) {
+		if strings.Contains(ko, english) {
 			t.Errorf("Korean page still carries the English %q", english)
 		}
 	}

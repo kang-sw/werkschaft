@@ -12,43 +12,60 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 func (r *Runner) Get(id string) (State, error) {
 	r.mu.Lock()
-	c, open := r.convs[id]
-	rec, closed := r.closed[id]
+	c := r.convs[id]
+	rec, resident := r.closed[id]
+	hydrated := resident && r.closedIndex[id].hydrated
 	var st State
-	if closed && !open {
+	if resident && hydrated && c == nil {
 		st = r.memoryClosedState(rec)
 	}
 	r.mu.Unlock()
-	switch {
-	case open:
-		c.refreshHeld() // explicit API reads retain authoritative held counts
+	if c != nil {
+		c.refreshHeld()
 		if c.record().Lead {
 			r.revalidatePermissionSelection(id, c.dir)
 		}
 		return c.state(), nil
-	case closed:
-		if st.Status == StatusHandedOff {
-			return r.closedState(rec), nil
-		}
+	}
+	if resident && hydrated && st.Status != StatusHandedOff {
 		return r.permissionState(st, rec, wsdashboard.SessionDir(r.opts.Dir, id)), nil
 	}
-	return State{}, errUnknown
+	rec, loadRev, ok := r.loadClosedRecordWithRev(id)
+	if !ok {
+		return State{}, errUnknown
+	}
+	st, commands := r.closedStateWithCommands(rec)
+	r.mu.Lock()
+	if current, exists := r.closedIndex[id]; exists && current.openGen == rec.OpenGen &&
+		current.state.ClosedAt == rec.ClosedAt && current.state.HandedOffAt == rec.HandedOffAt {
+		if current.rev == loadRev {
+			r.storeHydratedClosedLocked(rec, st)
+		} else {
+			st = r.mergeHydratedClosedLocked(id, current, st)
+		}
+		r.rememberClosedCommandsLocked(id, commands)
+	}
+	r.mu.Unlock()
+	r.pruneClosedBase()
+	return st, nil
 }
 
 // List reads every visible conversation's state, oldest first.
 // Companion-managed sessions (CompanionRole != "") are hidden from the roster.
 func (r *Runner) List() []State {
 	r.mu.Lock()
-	out := make([]State, 0, len(r.convs)+len(r.closed))
+	out := make([]State, 0, len(r.convs)+len(r.closedIndex))
 	convs := make([]*conv, 0, len(r.convs))
 	for _, c := range r.convs {
 		convs = append(convs, c)
 	}
-	for _, rec := range r.closed {
+	for _, summary := range r.closedIndex {
+		rec := summary.record()
 		if rec.CompanionRole != "" {
 			continue
 		}
@@ -73,7 +90,7 @@ func (r *Runner) List() []State {
 // IsCompanion reports whether conversation id is a daemon-managed companion
 // session (companion-body or companion-work).
 func (r *Runner) IsCompanion(id string) bool {
-	rec, ok := r.recordOf(id)
+	rec, ok := r.memoryRecordOf(id)
 	return ok && rec.CompanionRole != ""
 }
 
@@ -383,7 +400,7 @@ func (r *Runner) Restart(id string) (State, error) {
 func (r *Runner) IsLead(id string) bool {
 	r.mu.Lock()
 	c, open := r.convs[id]
-	rec, closed := r.closed[id]
+	rec, closed := r.closedRecordLocked(id)
 	r.mu.Unlock()
 	if open {
 		return c.record().Lead
@@ -404,7 +421,7 @@ func (r *Runner) isChildRecord(rec Record) bool {
 func (r *Runner) IsChild(id string) bool {
 	r.mu.Lock()
 	c, open := r.convs[id]
-	rec, closed := r.closed[id]
+	rec, closed := r.closedRecordLocked(id)
 	r.mu.Unlock()
 	if open {
 		return r.isChildRecord(c.record())
@@ -426,10 +443,6 @@ func isHolderBacked(p Process) bool {
 	return held
 }
 
-func (c *conv) blocksParentSafeStopLocked() bool {
-	return c.keepsAwakeLocked() || (!c.closed && c.proc != nil && !isHolderBacked(c.proc))
-}
-
 func safeStopParent(id string, lead bool) ParentRef {
 	kind := ParentConversation
 	if lead {
@@ -438,108 +451,18 @@ func safeStopParent(id string, lead bool) ParentRef {
 	return ParentRef{Kind: kind, ReplyID: id}
 }
 
-// admitsSafeStop runs inside the root loop. Keep the target tree and its
-// pending spawn slots together under r.mu. TryLock avoids waiting on another
-// conversation's transition while holding the registry lock.
+// admitsSafeStop runs inside the root loop and checks only its own process.
+// Release the registry lock before taking the conversation lock.
 func (r *Runner) admitsSafeStop(rootID string, root *conv) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.convs[rootID] != root || !root.mu.TryLock() {
+	current := r.convs[rootID] == root
+	r.mu.Unlock()
+	if !current {
 		return false
 	}
+	root.mu.Lock()
 	defer root.mu.Unlock()
-	if !root.safeStopSelfLocked() {
-		return false
-	}
-
-	live := []*conv{root}
-	queue := []ParentRef{safeStopParent(rootID, root.rec.Lead)}
-	visited := map[string]bool{rootID: true}
-	for i := 0; i < len(queue); i++ {
-		parent := queue[i]
-		if r.pendingSpawns[parent] > 0 {
-			return false
-		}
-		for id := range r.childrenIndex[parent] {
-			if visited[id] {
-				continue
-			}
-			visited[id] = true
-			child := r.convs[id]
-			if child == nil {
-				// Checkout release can close a worker while its children run
-				// elsewhere. The retained row still carries their ancestry.
-				if rec, ok := r.closed[id]; ok {
-					queue = append(queue, safeStopParent(id, rec.Lead))
-				}
-				continue
-			}
-			if !child.mu.TryLock() {
-				return false
-			}
-			defer child.mu.Unlock()
-			if child.blocksParentSafeStopLocked() {
-				return false
-			}
-			live = append(live, child)
-			queue = append(queue, safeStopParent(id, child.rec.Lead))
-		}
-	}
-
-	// The predicates above read exec counts independently. Validate all live
-	// tree members together against one immutable publication with their
-	// conversation state still pinned.
-	if exec := r.exec.live.Load(); exec != nil {
-		for _, c := range live {
-			if !c.closed && (*exec)[c.rec.ReplyID] > 0 {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// descendantsAllowSafeStop is the dashboard advisory for descendant work and
-// pending spawns. Read each parent's edges under r.mu, then inspect the live
-// children after releasing it.
-func (r *Runner) descendantsAllowSafeStop(rootID string, rootIsLead bool) bool {
-	if r == nil {
-		return true
-	}
-	queue := []ParentRef{safeStopParent(rootID, rootIsLead)}
-	visited := map[string]bool{rootID: true}
-	for i := 0; i < len(queue); i++ {
-		parent := queue[i]
-		r.mu.Lock()
-		if r.pendingSpawns[parent] > 0 {
-			r.mu.Unlock()
-			return false
-		}
-		var live []*conv
-		for id := range r.childrenIndex[parent] {
-			if visited[id] {
-				continue
-			}
-			visited[id] = true
-			if child := r.convs[id]; child != nil {
-				live = append(live, child)
-			} else if rec, ok := r.closed[id]; ok {
-				queue = append(queue, safeStopParent(id, rec.Lead))
-			}
-		}
-		r.mu.Unlock()
-		for _, child := range live {
-			child.mu.Lock()
-			busy := child.blocksParentSafeStopLocked()
-			next := safeStopParent(child.rec.ReplyID, child.rec.Lead)
-			child.mu.Unlock()
-			if busy {
-				return false
-			}
-			queue = append(queue, next)
-		}
-	}
-	return true
+	return root.safeStopSelfLocked()
 }
 
 // SessionMeta returns in-memory dashboard metadata for replyID without
@@ -547,7 +470,7 @@ func (r *Runner) descendantsAllowSafeStop(rootID string, rootIsLead bool) bool {
 func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool) {
 	r.mu.Lock()
 	c, open := r.convs[replyID]
-	rec, closed := r.closed[replyID]
+	rec, closed := r.closedRecordLocked(replyID)
 	r.mu.Unlock()
 	active := false
 	hasProcess := false
@@ -565,7 +488,6 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	} else if !closed {
 		return wsdashboard.AgentSessionMeta{}, false
 	}
-	safeStop := selfSafe && r.descendantsAllowSafeStop(replyID, rec.Lead)
 	isCompanion := rec.CompanionRole != ""
 	wbCapable := rec.Lead && !isCompanion
 	if !wbCapable {
@@ -578,7 +500,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		Closed:            closed,
 		Active:            active,
 		HasProcess:        hasProcess,
-		SafeStop:          safeStop,
+		SafeStop:          selfSafe,
 		WhiteboardOnly:    wbCapable && rec.WhiteboardOnly,
 		WhiteboardOnlyRev: wbOnlyRev,
 		Backend:           rec.Backend,
@@ -609,7 +531,7 @@ func (r *Runner) SetPermissionMode(id, mode string) (State, error) {
 
 func (r *Runner) setPermissionMode(id, mode string, user bool) (State, error) {
 	modes := LeadPermissionModes
-	if rec, ok := r.recordOf(id); ok {
+	if rec, ok := r.memoryRecordOf(id); ok {
 		modes = permissionModes(rec.Backend, []map[string]BackendRegistration{r.opts.Backends})
 	}
 	if !slices.Contains(modes, mode) {
@@ -832,6 +754,7 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 		return State{}, errExpiryAborted
 	}
 	var closedRec Record
+	var commands []wslive.SlashCommand
 	var closeErr error
 	ok := expected.do(func() {
 		if expected.closed || expected.parkedOut {
@@ -850,6 +773,7 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 			return
 		}
 		closedRec = expected.record()
+		commands = expected.cachedCommands()
 	})
 	if !ok {
 		return State{}, errExpiryAborted
@@ -862,13 +786,11 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 	if r.convs[id] == expected {
 		delete(r.convs, id)
 		r.liveOwners.CompareAndDelete(id, expected)
-		r.closed[id] = closedRec
-		if r.closedRows == nil {
-			r.closedRows = map[string]State{}
-		}
-		r.closedRows[id] = st
+		r.storeHydratedClosedLocked(closedRec, st)
+		r.setClosedCommandsLocked(id, commands, len(commands) > 0)
 	}
 	r.mu.Unlock()
+	r.pruneClosedBase()
 	return st, nil
 }
 
@@ -914,7 +836,7 @@ func (r *Runner) closeCascade(id string, order []string) (State, error) {
 // releaseParent releases the done turn conversation id's conversation
 // parent held for it (releaseHeld), once id closed.
 func (r *Runner) releaseParent(id string) {
-	if rec, ok := r.recordOf(id); ok && rec.Parent != nil && rec.Parent.Kind == ParentConversation {
+	if rec, ok := r.memoryRecordOf(id); ok && rec.Parent != nil && rec.Parent.Kind == ParentConversation {
 		if parent := r.conv(rec.Parent.ReplyID); parent != nil {
 			parent.do(parent.releaseHeld)
 		}
@@ -924,11 +846,13 @@ func (r *Runner) releaseParent(id string) {
 // closeOne closes conversation id alone.
 func (r *Runner) closeOne(id string) (State, error) {
 	var closedRec Record
+	var commands []wslive.SlashCommand
 	st, err := r.act(id, func(c *conv) error {
 		if err := c.close(); err != nil {
 			return err
 		}
 		closedRec = c.record()
+		commands = c.cachedCommands()
 		return nil
 	})
 	if err != nil {
@@ -938,13 +862,11 @@ func (r *Runner) closeOne(id string) (State, error) {
 	if c, ok := r.convs[id]; ok {
 		delete(r.convs, id)
 		r.liveOwners.CompareAndDelete(id, c)
-		r.closed[id] = closedRec
-		if r.closedRows == nil {
-			r.closedRows = map[string]State{}
-		}
-		r.closedRows[id] = st
+		r.storeHydratedClosedLocked(closedRec, st)
+		r.setClosedCommandsLocked(id, commands, len(commands) > 0)
 	}
 	r.mu.Unlock()
+	r.pruneClosedBase()
 	return st, nil
 }
 
@@ -1009,7 +931,7 @@ func (r *Runner) SetWhiteboardOnlyState(id string, enabled bool) (int64, error) 
 // ConvHistoryAccess reports the live persisted conv_history_access flag for
 // replyID from memory (zero disk I/O). Non-leads and unknown IDs return false.
 func (r *Runner) ConvHistoryAccess(id string) bool {
-	rec, ok := r.RecordByReplyID(id)
+	rec, ok := r.memoryRecordOf(id)
 	return ok && rec.Lead && rec.ConvHistoryAccess
 }
 
@@ -1018,7 +940,7 @@ func (r *Runner) ConvHistoryAccess(id string) bool {
 func (r *Runner) ReviveLead(id string) error {
 	r.mu.Lock()
 	c, open := r.convs[id]
-	rec, closed := r.closed[id]
+	rec, closed := r.closedRecordLocked(id)
 	parked := r.parked[id]
 	r.mu.Unlock()
 	if !open && parked {
@@ -1053,7 +975,7 @@ func (r *Runner) ReviveLead(id string) error {
 func (r *Runner) open(id string) (*conv, error) {
 	r.mu.Lock()
 	c, open := r.convs[id]
-	rec, closed := r.closed[id]
+	rec, closed := r.closedRecordLocked(id)
 	parked := r.parked[id]
 	r.mu.Unlock()
 	if !open && parked {
@@ -1063,7 +985,7 @@ func (r *Runner) open(id string) (*conv, error) {
 		}
 		r.mu.Lock()
 		c, open = r.convs[id]
-		rec, closed = r.closed[id]
+		rec, closed = r.closedRecordLocked(id)
 		r.mu.Unlock()
 	}
 	switch {
@@ -1098,6 +1020,81 @@ func (r *Runner) act(id string, fn func(c *conv) error) (State, error) {
 		return State{}, err
 	}
 	return c.state(), nil
+}
+
+// SetExtChatAccess updates live, closed, or parked lead settings. Desired
+// access is small mutable state (type 2); an identical update never persists.
+func (r *Runner) SetExtChatAccess(id string, plugins []string) (State, error) {
+	plugins, err := normalizeExtChatAccess(plugins)
+	if err != nil {
+		return State{}, err
+	}
+	rec, ok := r.recordOf(id)
+	if !ok {
+		return State{}, errUnknown
+	}
+	if !rec.Lead || rec.Parent != nil {
+		return State{}, &requestError{status: http.StatusForbidden, msg: "ext_chat_access applies to lead sessions only"}
+	}
+	r.mu.Lock()
+	live := r.convs[id] != nil
+	r.mu.Unlock()
+	if live {
+		return r.act(id, func(c *conv) error { return c.setExtChatAccess(plugins) })
+	}
+	if slices.Equal(rec.ExtChatAccess, plugins) {
+		return closedState(rec), nil
+	}
+	// Serialize historical edits against reopen, without holding the runner's
+	// global memory lock while persisting the changed record.
+	unlock, err := wsdashboard.LockRegistration(r.opts.Dir, id)
+	if err != nil {
+		return State{}, err
+	}
+	defer func() { unlock() }()
+	r.mu.Lock()
+	if r.convs[id] != nil {
+		r.mu.Unlock()
+		unlock()
+		unlock = func() {}
+		return r.act(id, func(c *conv) error { return c.setExtChatAccess(plugins) })
+	}
+	_, ok = r.closedIndex[id]
+	r.mu.Unlock()
+	if ok {
+		rec, ok = r.loadClosedRecord(id)
+	}
+	if !ok {
+		return State{}, errUnknown
+	}
+	if slices.Equal(rec.ExtChatAccess, plugins) {
+		return closedState(rec), nil
+	}
+	rec.ExtChatAccess = slices.Clone(plugins)
+	if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, id), rec); err != nil {
+		return State{}, err
+	}
+	r.mu.Lock()
+	st := r.memoryClosedState(rec)
+	st.ExtChatAccess = slices.Clone(plugins)
+	st.ExtChatAccessEffective = slices.Clone(plugins)
+	r.storeClosedLocked(rec, st)
+	r.bumpClosedRevLocked(id)
+	r.mu.Unlock()
+	r.pruneClosedBase()
+	unlock()
+	unlock = func() {}
+	r.notify(rec.ReplyID, rec.Root)
+	return closedState(rec), nil
+}
+
+// ExtChatAccess reads only the runner's in-memory desired policy.
+func (r *Runner) ExtChatAccess(id string) []string {
+	rec, ok := r.memoryRecordOf(id)
+	if !ok || !rec.Lead || rec.Parent != nil {
+		return nil
+	}
+	return slices.Clone(rec.ExtChatAccess)
 }
 
 // Conversation statuses a State reports.

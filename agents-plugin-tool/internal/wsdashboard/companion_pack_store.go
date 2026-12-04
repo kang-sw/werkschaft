@@ -81,10 +81,11 @@ type companionPackError struct {
 }
 
 type companionPack struct {
-	info     companionPackInfo
-	manifest []byte
-	assets   map[string][]byte
-	size     int
+	info       companionPackInfo
+	manifest   []byte
+	assets     map[string][]byte
+	vrmVersion string
+	size       int
 	// files is the validator's flat asset order, which the revision hashes.
 	files []string
 	// catalog is the parsed actions/sentinels state of a VRM pack, and clips
@@ -317,9 +318,11 @@ func loadCompanionPackWithValidator(
 		}
 		switch {
 		case validCompanionVRMFile(name):
-			if _, err := inspectCompanionVRM(data); err != nil {
+			ver, err := inspectCompanionVRM(data)
+			if err != nil {
 				return nil, name, err
 			}
+			pack.vrmVersion = ver
 		case validCompanionVRMAFile(name):
 			if err := validateCompanionVRMA(data); err != nil {
 				return nil, name, err

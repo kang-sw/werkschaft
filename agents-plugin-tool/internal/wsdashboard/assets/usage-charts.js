@@ -337,7 +337,7 @@
 
     // ---- Mode A: Normalized Progress % (x = window elapsed %, y = usage %) ----
     function drawModeA(kind, W, list, previewItems, now) {
-      var H = 172, x0 = 30, x1 = W - 46, y0 = 14, y1 = H - 24;
+      var H = 210, x0 = 30, x1 = W - 46, y0 = 14, y1 = H - 24;
       var X = function (e) { return x0 + Math.max(0, Math.min(1, e)) * (x1 - x0); };
       var Y = function (p) { return y1 - (p / 100) * (y1 - y0); };
       var hasKnown = list.some(function (s) { return s.knownReset; });
@@ -422,8 +422,8 @@
     // ---- Mode B: Shared Wall-Clock Axis + Now Line + Staggered Gantt Lanes ----
     function drawModeB(kind, W, list, previewItems, activeDefs, now) {
       var laneCount = Math.max(1, activeDefs.length);
-      var x0 = 40, x1 = W - 10, yt = 16, yb = 122, ly0 = 138, lh = 13, ls = 17;
-      var yEnd = ly0 + laneCount * ls - 4, H = yEnd + 22;
+      var x0 = 40, x1 = W - 10, yt = 16, lh = 13, ls = 17;
+      var H = Math.max(210, 125 + laneCount * ls + 17), yEnd = H - 21, ly0 = yEnd - laneCount * ls + 4, yb = ly0 - 13;
       var knownList = list.filter(function (s) { return s.knownReset; });
       // Exact measured bounds for 5H and 7D (no artificial padding beyond window start/reset).
       var D0 = knownList.length ? Math.min.apply(null, knownList.map(function (s) { return s.start; })) : (now - DUR[kind]);

@@ -156,6 +156,189 @@
     if (pinned && change.k !== 'new') pin(active);
     place(active);
   }
+  function isWsViewScript(el) {
+    return el && el.tagName === 'SCRIPT' && el.type === 'text/ws-view';
+  }
+  function refreshEnd(body) {
+    Array.from(body.children).forEach(function (el) { el.classList.remove('pdg-end'); });
+    var end = body.lastElementChild;
+    while (end && (end.classList.contains('pdg-gone') || isWsViewScript(end))) end = end.previousElementSibling;
+    if (end) end.classList.add('pdg-end');
+  }
+  function rebind(sourceEl, mountEl) {
+    var body = sourceEl && sourceEl.closest ? sourceEl.closest('.doc-body') : null;
+    var state = body && body.wbPanelDiff;
+    if (!state) return;
+    state.items.forEach(function (item) {
+      if (item.source !== sourceEl) return;
+      item.block = mountEl; item.pendingMount = false;
+      if (item.change.k !== 'del') {
+        sourceEl.classList.remove('pdg-b', 'pdg-new', 'pdg-mod');
+        mountEl.classList.add('pdg-b', item.change.k === 'mod' ? 'pdg-mod' : 'pdg-new');
+      }
+      item.hit.hidden = false;
+    });
+    if (state.observer) state.observer.observe(mountEl);
+    refreshEnd(state.body); layout(state);
+  }
+  function attachHit(state, item) {
+    var change = item.change, data = state.data;
+    var hit = button('pdg-hit ' + change.k, '', label(change.k) + ' · ' + version(data.current));
+    hit.setAttribute('aria-label', label(change.k) + ' · ' + version(data.current));
+    hit.setAttribute('aria-expanded', 'false');
+    if (!framed) {
+      hit.removeAttribute('title');
+      if (change.k !== 'new') hit.setAttribute('aria-haspopup', 'dialog');
+    }
+    hit.appendChild(el('span', 'pdg-bar'));
+    item.hit = hit;
+    state.items.push(item);
+    state.layer.appendChild(hit);
+    hit.addEventListener('pointerenter', function () { show(item, false); });
+    hit.addEventListener('pointerleave', later);
+    hit.addEventListener('focus', function () { if (!restoring) show(item, false); });
+    hit.addEventListener('blur', later);
+    hit.addEventListener('click', function () { if (active && active.hit === hit && active.pinned) close(true); else show(item, true); });
+    hit.addEventListener('keydown', function (e) {
+      if (e.key === 'Tab' && !e.shiftKey && active && active.hit === hit && active.pop.querySelector('button')) {
+        e.preventDefault(); pin(active); active.pop.querySelector('button').focus();
+      }
+    });
+    return hit;
+  }
+  function insertViewGone(entry) {
+    var gone = d.createElement('template');
+    gone.innerHTML = entry.change.old || '';
+    var elements = Array.from(gone.content.children);
+    var host = entry.insertHost || (entry.block && entry.block.parentNode);
+    if (!host || !elements.length) return [];
+    var after = !!entry.change.after;
+    var anchor = after ? entry.insertAfter : entry.insertBefore;
+    var ref = null;
+    if (anchor && anchor.parentNode === host) {
+      ref = after ? anchor.nextSibling : anchor;
+    }
+    var outerRef;
+    if (host.matches && host.matches('ul,ol') && anchor && anchor.tagName === 'LI' && host.parentNode) {
+      if (!after && anchor === host.firstElementChild) outerRef = host;
+      else if (after && anchor === host.lastElementChild) outerRef = host.nextSibling;
+    }
+    var liList = null;
+    elements.forEach(function (n) {
+      n.classList.add('pdg-gone');
+      if (n.tagName === 'LI') {
+        if (host.matches && host.matches('ul,ol')) {
+          host.insertBefore(n, ref);
+        } else {
+          if (!liList) {
+            var prev = after && anchor && anchor.matches && anchor.matches('ul,ol') ? anchor : null;
+            if (prev) {
+              liList = prev;
+            } else {
+              liList = d.createElement('ul');
+              liList.className = 'pdg-gone';
+              host.insertBefore(liList, ref);
+            }
+          }
+          liList.appendChild(n);
+        }
+        return;
+      }
+      liList = null;
+      if (outerRef !== undefined) {
+        host.parentNode.insertBefore(n, outerRef);
+        return;
+      }
+      host.insertBefore(n, ref);
+    });
+    return elements;
+  }
+  function registerView(sourceEl, mountEl, entries) {
+    if (!mountEl || !Array.isArray(entries) || !entries.length) return;
+    var body = mountEl.closest ? mountEl.closest('.doc-body') : null;
+    var state = body && body.wbPanelDiff;
+    if (!state) return;
+    if (!state.registeredViews) state.registeredViews = new Set();
+    if (state.registeredViews.has(mountEl)) return;
+    state.registeredViews.add(mountEl);
+    entries.forEach(function (entry) {
+      if (!entry || !entry.change || !entry.block) return;
+      var change = entry.change, block = entry.block;
+      var item = { state: state, change: change, block: block, hit: null, viewMount: mountEl };
+      if (change.k !== 'del') {
+        block.classList.add('pdg-b', change.k === 'mod' ? 'pdg-mod' : 'pdg-new');
+        if (change.k === 'mod' && change.wd && change.words && change.words.length) {
+          words(block, change.words, false);
+        }
+      } else {
+        item.gone = insertViewGone(entry);
+      }
+      attachHit(state, item);
+    });
+    if (state.observer) state.observer.observe(mountEl);
+    refreshEnd(state.body);
+    layout(state);
+  }
+  function relayout(root) {
+    var body = root && root.closest ? root.closest('.doc-body') : null;
+    if (body && body.wbPanelDiff) layout(body.wbPanelDiff);
+    else states.forEach(function (state) { if (state.body.isConnected) layout(state); });
+  }
+  function resolveVisibleAnchor(item) {
+    var block = item.block;
+    if (!block || !block.isConnected || item.pendingMount) return { hidden: true };
+    var r = block.getBoundingClientRect();
+    if (isWsViewScript(block) && !r.width && !r.height) return { hidden: true };
+
+    var gone = (item.gone || []).map(function (n) { return n.getBoundingClientRect(); }).filter(function (gr) { return gr.height > 0 && gr.width > 0; });
+    var delblock = gone.length > 0;
+
+    // A closed .wsv-drawer clips via grid-template-rows: 0fr + overflow: hidden,
+    // so descendants keep non-zero rects while visually invisible.
+    var hiddenWhen = block.closest ? block.closest('.wsv-when[hidden]') : null;
+    var closedDrawer = block.closest ? block.closest('.wsv-drawer[data-ws-open="false"]') : null;
+    var isClosedDrawer = !!(closedDrawer && (closedDrawer !== block || r.height <= 0.5));
+    var hiddenTab = block.closest ? block.closest('.wsv-tab-panel[hidden]') : null;
+
+    if (delblock && !hiddenWhen && !isClosedDrawer && !hiddenTab) {
+      return { hidden: false, delblock: true, top: gone[0].top, h: gone[gone.length - 1].bottom - gone[0].top };
+    }
+
+    if (hiddenWhen) return { hidden: true };
+    if (isClosedDrawer) {
+      var dr = closedDrawer.getBoundingClientRect();
+      if (dr.width > 0 && dr.height > 0.5 && !closedDrawer.closest('.wsv-when[hidden]')) {
+        if (item.change.k === 'del') return { hidden: false, delblock: false, top: dr.top - 7, h: 14 };
+        return { hidden: false, delblock: false, top: dr.top, h: dr.height };
+      }
+      return { hidden: true };
+    }
+    if (hiddenTab) {
+      var tabsWrap = hiddenTab.closest('.wsv-tabs-wrap');
+      if (tabsWrap && !tabsWrap.closest('.wsv-when[hidden]')) {
+        var outerDrawer = tabsWrap.closest('.wsv-drawer[data-ws-open="false"]');
+        if (!outerDrawer || outerDrawer.getBoundingClientRect().height > 0.5) {
+          var wr = tabsWrap.getBoundingClientRect();
+          if (wr.width > 0 && wr.height > 0) {
+            if (item.change.k === 'del') return { hidden: false, delblock: false, top: wr.top - 7, h: 14 };
+            return { hidden: false, delblock: false, top: wr.top, h: wr.height };
+          }
+        }
+      }
+      return { hidden: true };
+    }
+    if (!r.width && !r.height) return { hidden: true };
+
+    var top = r.top, h = r.height;
+    if (item.change.k === 'del') {
+      top = (item.change.after ? r.bottom : r.top) - 7;
+      h = 14;
+    } else {
+      var nested = block.tagName === 'LI' && block.querySelector(':scope > ul, :scope > ol');
+      if (nested) h = nested.getBoundingClientRect().top - r.top;
+    }
+    return { hidden: false, delblock: false, top: top, h: h };
+  }
   function layout(state) {
     var body = state.body, box = body.getBoundingClientRect(), origin = state.layer.getBoundingClientRect();
     if (!box.width) return;
@@ -164,22 +347,15 @@
     var gx = box.left + (framed ? parseFloat(getComputedStyle(body).paddingLeft || '0') - 7 : .5);
     // Batch all geometry reads before mutating hit classes/styles to avoid layout thrashing.
     var measured = state.items.map(function (item) {
-      var r = item.block.getBoundingClientRect(), h = r.height, top = r.top;
-      var gone = (item.gone || []).map(function (n) { return n.getBoundingClientRect(); }).filter(function (gr) { return gr.height > 0; });
-      var delblock = gone.length > 0;
-      if (item.change.k === 'del') {
-        if (delblock) { top = gone[0].top; h = gone[gone.length - 1].bottom - top; }
-        else { top = (item.change.after ? box.bottom : r.top) - 7; h = 14; }
-      } else {
-        var nested = item.block.querySelector(':scope > ul, :scope > ol');
-        if (nested) h = nested.getBoundingClientRect().top - r.top;
-      }
-      return { item: item, delblock: delblock, top: top, h: h };
+      var anchor = resolveVisibleAnchor(item);
+      return { item: item, hidden: !!anchor.hidden, delblock: !!anchor.delblock, top: anchor.top || 0, h: anchor.h || 0 };
     });
     var leftPx = (gx - origin.left - 7) + 'px';
     measured.forEach(function (m) {
       var item = m.item;
-      item.hit.classList.toggle('delblock', !!m.delblock);
+      item.hit.hidden = m.hidden;
+      if (m.hidden) return;
+      item.hit.classList.toggle('delblock', m.delblock);
       item.hit.classList.toggle('del', item.change.k === 'del' && !m.delblock);
       item.hit.style.left = leftPx;
       item.hit.style.top = (m.top - origin.top) + 'px';
@@ -196,24 +372,22 @@
     }
     if (!raw) return;
     var data; try { data = JSON.parse(raw); } catch (_) { return; }
-    var state = { body: body, data: data, items: [], layer: el('div', 'pdg-layer') };
+    var state = { body: body, data: data, items: [], registeredViews: new Set(), layer: el('div', 'pdg-layer') };
     body.wbPanelDiff = state; body.parentNode.insertBefore(state.layer, body.nextSibling);
     comments.forEach(function (comment) {
       var change = data.changes[+comment.data.slice(6)]; if (!change) return;
       var block = change.after ? body : comment.nextElementSibling;
       if (!block) block = body;
-      var hit = button('pdg-hit ' + change.k, '', label(change.k) + ' · ' + version(data.current));
-      hit.setAttribute('aria-label', label(change.k) + ' · ' + version(data.current));
-      hit.setAttribute('aria-expanded', 'false');
-      if (!framed) {
-        hit.removeAttribute('title');
-        if (change.k !== 'new') hit.setAttribute('aria-haspopup', 'dialog');
+      var item = { state: state, change: change, block: block, hit: null };
+      if (isWsViewScript(block)) {
+        item.source = block;
+        if (block.nextElementSibling && block.nextElementSibling.classList.contains('wsv-mount')) {
+          block = item.block = block.nextElementSibling;
+        } else item.pendingMount = true;
       }
-      hit.appendChild(el('span', 'pdg-bar'));
-      var item = { state: state, change: change, block: block, hit: hit };
       if (change.k !== 'del') {
-        block.classList.add('pdg-b', change.k === 'mod' ? 'pdg-mod' : 'pdg-new');
-        if (change.k === 'mod') words(block, change.words || [], false);
+        if (!item.pendingMount) block.classList.add('pdg-b', change.k === 'mod' ? 'pdg-mod' : 'pdg-new');
+        if (change.k === 'mod' && !item.source && !block.classList.contains('wsv-mount')) words(block, change.words || [], false);
       } else {
         var gone = d.createElement('template'); gone.innerHTML = change.old || '';
         var elements = Array.from(gone.content.children);
@@ -232,28 +406,23 @@
         });
         item.gone = elements;
       }
-      state.items.push(item); state.layer.appendChild(hit);
-      hit.addEventListener('pointerenter', function () { show(item, false); });
-      hit.addEventListener('pointerleave', later);
-      hit.addEventListener('focus', function () { if (!restoring) show(item, false); });
-      hit.addEventListener('blur', later);
-      hit.addEventListener('click', function () { if (active && active.hit === hit && active.pinned) close(true); else show(item, true); });
-      hit.addEventListener('keydown', function (e) {
-        if (e.key === 'Tab' && !e.shiftKey && active && active.hit === hit && active.pop.querySelector('button')) {
-          e.preventDefault(); pin(active); active.pop.querySelector('button').focus();
-        }
-      });
+      attachHit(state, item);
     });
     // The current body's last block once the hidden deletions are in
     // (pdg-end, page-panel-diff.css).
-    var end = body.lastElementChild;
-    while (end && end.classList.contains('pdg-gone')) end = end.previousElementSibling;
-    if (end) end.classList.add('pdg-end');
+    refreshEnd(body);
     body.classList.toggle('pdg-diffview', d.documentElement.getAttribute('data-pdg-compare') === 'true');
     if (window.ResizeObserver) {
       state.observer = new ResizeObserver(function () { if (body.isConnected) layout(state); });
       state.observer.observe(body);
+      state.items.forEach(function (item) { if (item.source && !item.pendingMount) state.observer.observe(item.block); });
     }
+    body.querySelectorAll('.wsv-mount').forEach(function (mount) {
+      if (!mount.__wsvPanelDiff) return;
+      var pending = mount.__wsvPanelDiff;
+      delete mount.__wsvPanelDiff;
+      registerView(pending.source, mount, pending.items);
+    });
     states.add(state);
     layout(state);
   }
@@ -290,7 +459,7 @@
     });
     if (active && !active.hit.isConnected) close(false);
   }
-  window.wbPanelDiff = { init: init };
+  window.wbPanelDiff = { init: init, rebind: rebind, relayout: relayout, registerView: registerView };
   bind(window.wbPanelDiff);
   d.addEventListener('wbhistoryload', function (e) { init(e.detail.root); });
   d.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(true); });

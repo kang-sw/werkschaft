@@ -13,8 +13,9 @@ import (
 )
 
 type companionClipV2Mutation struct {
-	key    string
-	delete bool
+	key       string
+	delete    bool
+	convertV1 bool
 }
 
 func (d *Daemon) handleCompanionClipV2(w http.ResponseWriter, r *http.Request) {
@@ -251,8 +252,18 @@ func (disk *companionClipV2Disk) checkTarget(pack *companionPack, edit companion
 		if err := disk.openV1(); err != nil {
 			return err
 		}
-		for _, suffix := range []string{companionClipExt, companionClipVRMAExt} {
-			if err := disk.requireAbsent(disk.v1Dir, edit.key+suffix); err != nil {
+		if err := disk.requireAbsent(disk.v1Dir, edit.key+companionClipVRMAExt); err != nil {
+			return err
+		}
+		if edit.convertV1 {
+			name := companionClipFile(edit.key, companionClipKindClip)
+			have, err := disk.read(name)
+			want, loaded := pack.clips[name]
+			if err != nil || !loaded || !bytes.Equal(have, want) {
+				return companionClipRefuse(http.StatusConflict, "%s changed on disk; reload the pack", name)
+			}
+		} else if !pack.catalog.v2.owns(edit.key) {
+			if err := disk.requireAbsent(disk.v1Dir, edit.key+companionClipExt); err != nil {
 				return err
 			}
 		}

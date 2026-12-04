@@ -3,7 +3,7 @@
 // werkschaftStrip.set), and every action goes back to the shell through the
 // few fixed commands of electron/strip-preload.cjs. The shell accepts them
 // from this page's own webContents only. The window is dragged by the
-// `-webkit-app-region: drag` area (strip.css); a double click there
+// `-webkit-app-region: drag` leaf (titlebar.css); a double click there
 // maximizes or restores natively.
 (() => {
   'use strict';

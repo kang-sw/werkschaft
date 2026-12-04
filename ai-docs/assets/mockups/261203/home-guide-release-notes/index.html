@@ -78,7 +78,7 @@
                 <div class="wob-toc-head">
                   <span class="wob-kicker">WERKSCHAFT GUIDE</span>
                   <h1 class="wob-title">홈 튜토리얼 허브</h1>
-                  <span class="wob-badge" data-state="done">준비 완료 · 6개 챕터</span>
+                  <span class="wob-badge" data-state="done">준비 완료 · 7개 챕터</span>
                 </div>
 
                 <div class="wob-toc-group" data-toc-group="basic">
@@ -87,7 +87,7 @@
                     <li class="wob-toc-li">
                       <button type="button" class="wob-toc-item" data-chapter="harness-tiers" data-status="done" aria-current="page">
                         <span class="wob-toc-n">1</span>
-                        <span class="wob-toc-text">하네스 &amp; 기본 티어</span>
+                        <span class="wob-toc-text">하네스 &amp; 에이전트 티어</span>
                       </button>
                     </li>
                     <li class="wob-toc-li">
@@ -113,7 +113,7 @@
                     <li class="wob-toc-li">
                       <button type="button" class="wob-toc-item" data-chapter="tier-routing">
                         <span class="wob-toc-n">4</span>
-                        <span class="wob-toc-text">에이전트 티어 라우팅</span>
+                        <span class="wob-toc-text">플레이북 티어 라우팅</span>
                       </button>
                     </li>
                     <li class="wob-toc-li">
@@ -123,9 +123,15 @@
                       </button>
                     </li>
                     <li class="wob-toc-li">
-                      <button type="button" class="wob-toc-item" data-chapter="workflow-adv">
+                      <button type="button" class="wob-toc-item" data-chapter="worktree">
                         <span class="wob-toc-n">6</span>
-                        <span class="wob-toc-text">워크플로우 심화 설정</span>
+                        <span class="wob-toc-text">워크트리 관리</span>
+                      </button>
+                    </li>
+                    <li class="wob-toc-li">
+                      <button type="button" class="wob-toc-item" data-chapter="review-gates">
+                        <span class="wob-toc-n">7</span>
+                        <span class="wob-toc-text">리뷰 &amp; 품질 게이트</span>
                       </button>
                     </li>
                   </ol>
@@ -141,14 +147,14 @@
 
               <!-- Right Chapter Pane -->
               <div class="wob-main">
-                <p class="wob-crumb" id="wobCrumb">기본 · 1 / 6 · 하네스 &amp; 기본 티어</p>
+                <p class="wob-crumb" id="wobCrumb">기본 · 1 / 7 · 하네스 &amp; 에이전트 티어</p>
 
                 <div class="wob-body" id="wobBody">
                   <!-- ====================================================
                        CHAPTER 1: Harness & Basic Tiers (Integrated Step 1 UX)
                        ==================================================== -->
                   <article class="wob-step" data-panel="harness-tiers">
-                    <h2 class="wob-step-title">하네스 &amp; 기본 티어</h2>
+                    <h2 class="wob-step-title">하네스 &amp; 에이전트 티어</h2>
                     <p class="wob-step-lead">Werkschaft는 각 코딩 에이전트의 CLI로 에이전트를 실행합니다. 준비된 하네스 확인과 표준 티어(<code>small..xlarge</code>) 기본 모델을 한 화면에서 바로 맞춤 설정합니다.</p>
 
                     <!-- Top 3 Harness Cards -->
@@ -245,20 +251,31 @@
                         <span class="wob-concept-tag">왜 · 언제 쓰나요?</span>
                         <strong>4단계 표준 리드 흐름을 화이트보드 중심 채널로 깔끔하게 운영합니다</strong>
                       </div>
-                      <p>리드는 작업 단계마다 화이트보드에 결정 대기열, 다이어그램, UI 목업을 게시합니다. 아래 전역 설정은 변경 즉시 반영됩니다.</p>
-                      <div class="wob-flow-pills" aria-label="표준 리드 워크플로우">
-                        <span class="wob-fpill">/lead-discuss</span>
-                        <span class="wob-farr">→</span>
-                        <span class="wob-fpill">/lead-ticket</span>
-                        <span class="wob-farr">→</span>
-                        <span class="wob-fpill pri">/lead-run</span>
-                        <span class="wob-farr">→</span>
-                        <span class="wob-fpill">/lead-review</span>
+                      <p>리드는 작업 단계마다 화이트보드에 결정 대기열, 다이어그램, UI 목업을 게시하고, 티켓은 상태 디렉터리(<code>idea → todo → ready → .done</code>)를 따라 이동합니다. 아래 전역 설정은 변경 즉시 반영됩니다.</p>
+                      <div class="wob-flow-row">
+                        <div class="wob-flow-pills" aria-label="표준 리드 워크플로우">
+                          <span class="wob-fpill">/lead-discuss</span>
+                          <span class="wob-farr">→</span>
+                          <span class="wob-fpill">/lead-ticket</span>
+                          <span class="wob-farr">→</span>
+                          <span class="wob-fpill pri">/lead-run</span>
+                          <span class="wob-farr">→</span>
+                          <span class="wob-fpill">/lead-review</span>
+                        </div>
+                        <div class="wob-flow-pills" aria-label="티켓 상태 수명주기">
+                          <span class="wob-fpill">idea/</span>
+                          <span class="wob-farr">→</span>
+                          <span class="wob-fpill">todo/</span>
+                          <span class="wob-farr">→</span>
+                          <span class="wob-fpill pri">ready/</span>
+                          <span class="wob-farr">→</span>
+                          <span class="wob-fpill">.done/</span>
+                        </div>
                       </div>
                     </div>
 
                     <div class="wob-live-list">
-                      <!-- Settled (16)=a: Browser auto-seeded workflow.lang -->
+                      <!-- Settled (16)=a: Browser auto-seeded workflow.lang (11 autonyms) -->
                       <div class="wob-live-row">
                         <div class="wob-live-info">
                           <div class="wob-live-title">
@@ -267,10 +284,23 @@
                             <span class="wob-seed-badge" id="wfLangSeedBadge">브라우저 언어에서 1회 자동 설정됨</span>
                             <span class="wob-saved-pill" data-saved-for="wfLang">전역 · 저장됨</span>
                           </div>
-                          <p>리드 응답과 사용자 선호 언어 지침에 주입됩니다. 직접 편집하거나 비워 기본 자동 감지로 되돌릴 수 있습니다.</p>
+                          <p>브라우저 언어 기준 11개 자국어(한국어·English·日本語·中文·Español 등)로 초기 시드되며, 직접 편집하거나 비워 기본 감지로 되돌릴 수 있습니다.</p>
                         </div>
                         <div class="wob-live-ctrl wob-lang-ctrl">
-                          <input type="text" class="wob-input-inline" id="cfgWfLangInput" value="한국어" placeholder="예: 한국어, English, 비움=자동" aria-label="대화 언어 입력">
+                          <input type="text" class="wob-input-inline" id="cfgWfLangInput" list="wfLangAutonyms" value="한국어" placeholder="예: 한국어, English, 비움=자동" aria-label="대화 언어 입력">
+                          <datalist id="wfLangAutonyms">
+                            <option value="한국어">
+                            <option value="English">
+                            <option value="日本語">
+                            <option value="中文">
+                            <option value="Español">
+                            <option value="Français">
+                            <option value="Deutsch">
+                            <option value="Português">
+                            <option value="Русский">
+                            <option value="Italiano">
+                            <option value="Tiếng Việt">
+                          </datalist>
                           <button type="button" class="wob-btn wob-ghost wob-btn-sm" id="cfgWfLangReset" title="자동 감지 값(한국어)으로 복원">↺ 초기화</button>
                         </div>
                       </div>
@@ -286,6 +316,22 @@
                         </div>
                         <div class="wob-live-ctrl">
                           <button type="button" class="wob-switch" id="cfgWbEnabled" role="switch" aria-checked="true" aria-label="화이트보드 주 채널 켜기/끄기">
+                            <span class="wob-switch-knob"></span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>서브에이전트 위임 우선</strong>
+                            <code>workflow.prefer_subagent</code>
+                            <span class="wob-saved-pill" data-saved-for="prefSub">전역 · 즉시 적용</span>
+                          </div>
+                          <p>다중 파일 조사·구현 시 리드가 직접 처리하기보다 서브에이전트 위임을 기본값으로 우선합니다 (기본 <code>off</code>).</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <button type="button" class="wob-switch" id="cfgPreferSubagent" role="switch" aria-checked="false" aria-label="서브에이전트 위임 우선 켜기/끄기">
                             <span class="wob-switch-knob"></span>
                           </button>
                         </div>
@@ -324,10 +370,26 @@
                           </button>
                         </div>
                       </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>트래커 이벤트 기록</strong>
+                            <code>workflow.tracker_enabled</code>
+                            <span class="wob-saved-pill" data-saved-for="wbTracker">전역 · 즉시 적용</span>
+                          </div>
+                          <p>티켓·에이전트·컴팩션 상태 변화를 실시간 트래커 뷰와 타임라인 이벤트로 기록합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <button type="button" class="wob-switch" id="cfgTrackerEnabled" role="switch" aria-checked="true" aria-label="트래커 이벤트 기록 켜기/끄기">
+                            <span class="wob-switch-knob"></span>
+                          </button>
+                        </div>
+                      </div>
                     </div>
 
                     <div class="wob-step-acts">
-                      <button type="button" class="wob-link-pill" data-href="/settings?section=workflow" title="프로젝트별 워크플로우 설정 열기">설정에서 상세 보기 · 프로젝트 오버라이드 ↗</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=workflow" title="워크플로우 설정 상세 보기">설정에서 상세 보기</button>
                     </div>
                   </article>
 
@@ -398,7 +460,7 @@
                        CHAPTER 4 (심화): Agent Tier Routing (.tr-card ONLY)
                        ==================================================== -->
                   <article class="wob-step" data-panel="tier-routing" hidden>
-                    <h2 class="wob-step-title">에이전트 티어 라우팅</h2>
+                    <h2 class="wob-step-title">플레이북 티어 라우팅</h2>
                     <p class="wob-step-lead">플레이북 역할·그룹·번들 포인터 그래프(<code>agent.tier_routing</code>)를 통해 작업 유형별로 어느 하네스·크기로 위임할지 정밀하게 제어합니다.</p>
 
                     <!-- Interactive 3-Stage Conceptual Architecture Diagram -->
@@ -809,19 +871,88 @@
                   </article>
 
                   <!-- ====================================================
-                       CHAPTER 5 (심화): Compaction & Context Management
+                       CHAPTER 5 (심화): Compaction & Context Management (v5 Full Redesign)
                        ==================================================== -->
                   <article class="wob-step" data-panel="compaction" hidden>
                     <h2 class="wob-step-title">컴팩션 &amp; 컨텍스트 관리</h2>
-                    <p class="wob-step-lead">리드와 워커의 컨텍스트 예산이 포화되기 전에 안전한 경계에서 체크포인트 요약과 세션 회전을 제어합니다.</p>
+                    <p class="wob-step-lead">모델의 추론 품질을 지키기 위해 노이즈가 쌓이기 전 이른 시점에 압축하고, 리드와 워커의 서로 다른 실행 리듬에 맞춰 임계선을 분리합니다.</p>
 
                     <div class="wob-concept">
                       <div class="wob-concept-head">
-                        <span class="wob-concept-tag">심화 · 언제 쓰나요?</span>
-                        <strong>리드(<code>lead_mode</code>)와 워커(<code>worker_mode</code>)의 회전·임계치를 역할별로 분리합니다</strong>
+                        <span class="wob-concept-tag">핵심 원리 · Low-Context 효율</span>
+                        <strong>모델의 최대 효율 구간은 대체로 low-context 영역입니다</strong>
                       </div>
-                      <p>권고 임계치 도달 시 다음 안전한 경계에서 <code>compact</code>를 안내하고, 강제 상한 도달 시 즉시 <code>workflow_state</code>에 어젠다·할 일을 보존한 채 세션을 회전합니다.</p>
+                      <p>파일 읽기·검색·빌드 로그 등 에이전트 도구 호출의 상당수는 곧 불필요해지는 노이즈 토큰을 빠르게 누적합니다. 컨텍스트 창 끝까지 채우기 전에 일찍·자주 컴팩션하면 추론 선명도를 유지하고 비용과 지연을 크게 줄일 수 있습니다.</p>
+
+                      <div class="cmp-cadence-grid" aria-label="리드와 워커의 컴팩션 타이밍 비교">
+                        <div class="cmp-cadence-card">
+                          <div class="cmp-cadence-head">
+                            <strong>리드 (Lead)</strong>
+                            <span class="cmp-cadence-pill">유휴 턴 경계</span>
+                          </div>
+                          <p>단위 작업이 깔끔하게 마무리된 <b>idle 턴 경계에서 압축 제안</b>을 받아, 사용자와 다음 논의를 시작하기 전에 어젠다·할 일만 남기고 비웁니다.</p>
+                        </div>
+                        <div class="cmp-cadence-card">
+                          <div class="cmp-cadence-head">
+                            <strong>워커 (Worker)</strong>
+                            <span class="cmp-cadence-pill is-worker">턴 중간 안전 시점</span>
+                          </div>
+                          <p><b>턴 중간에 압축 제안 → 워커가 안전 시점에 스스로 압축 시작</b>하는 비파괴적(non-destructive) 방식으로, 편집·테스트 도중 맥락 유실 없이 요약합니다.</p>
+                        </div>
+                      </div>
                     </div>
+
+                    <!-- Unified Single-Source Compaction Threshold Widget (/settings 동일 위젯) -->
+                    <section class="cmp-widget" id="cmpThresholdWidget" aria-label="리드·워커 컴팩션 임계치 설정 위젯">
+                      <div class="cmp-widget-hd">
+                        <div class="cmp-role-tabs" role="tablist" aria-label="컴팩션 임계치 역할 선택">
+                          <button type="button" class="cmp-role-tab" role="tab" data-cmp-role="lead" aria-selected="true">리드 (Lead)</button>
+                          <button type="button" class="cmp-role-tab" role="tab" data-cmp-role="worker" aria-selected="false">워커 (Worker)</button>
+                        </div>
+                        <div class="cmp-widget-meta">
+                          <span class="cmp-lock-pill" title="소형 컨텍스트 모델의 안전 상한 비율">안전 상한 비율 · Soft 70% / Hard 85%</span>
+                          <span class="wob-saved-pill" data-saved-for="cmpThresholds">전역 · 저장됨</span>
+                        </div>
+                      </div>
+
+                      <div class="cmp-fields">
+                        <div class="cmp-field">
+                          <div class="cmp-field-head">
+                            <label class="cmp-field-lbl" for="cmpSoftInput">압축 제안선 (Soft, K)</label>
+                            <span class="cmp-ratio-lock" title="소형 컨텍스트 안전 상한">고정 비율 70%</span>
+                          </div>
+                          <div class="cmp-field-ctrls">
+                            <input type="range" class="wob-range cmp-slider" id="cmpSoftRange" min="40" max="850" step="10" value="180" aria-label="압축 제안선 K 슬라이더">
+                            <div class="cmp-num-box">
+                              <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="cmp-num-input" id="cmpSoftInput" data-num-min="40" data-num-max="850" value="180" aria-label="압축 제안선 K 값">
+                              <span class="cmp-num-unit">K</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="cmp-field">
+                          <div class="cmp-field-head">
+                            <label class="cmp-field-lbl" for="cmpHardInput">하드 압축선 (Hard, K)</label>
+                            <span class="cmp-ratio-lock" title="소형 컨텍스트 안전 상한">고정 비율 85%</span>
+                          </div>
+                          <div class="cmp-field-ctrls">
+                            <input type="range" class="wob-range cmp-slider" id="cmpHardRange" min="80" max="950" step="10" value="250" aria-label="하드 압축선 K 슬라이더">
+                            <div class="cmp-num-box">
+                              <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="cmp-num-input" id="cmpHardInput" data-num-min="80" data-num-max="950" value="250" aria-label="하드 압축선 K 값">
+                              <span class="cmp-num-unit">K</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="cmp-preview-box" id="cmpPreviewBox" aria-live="polite">
+                        <div class="cmp-preview-top">
+                          <span class="cmp-preview-text" id="cmpPreviewText">1M 컨텍스트 모델 기준: <strong>180K</strong>에서 압축을 제안합니다. <strong>250K</strong>에서 무조건 압축이 시작됩니다.</span>
+                          <code class="cmp-stored-chip" id="cmpStoredChip">70%|180k · 85%|250k</code>
+                        </div>
+                        <p class="cmp-preview-note">200K 이하 모델에서는 안전 상한 비율(70% / 85%)이 먼저 적용됩니다.</p>
+                      </div>
+                    </section>
 
                     <div class="wob-live-list">
                       <div class="wob-live-row">
@@ -831,7 +962,7 @@
                             <code>compaction.lead_mode</code>
                             <span class="wob-saved-pill" data-saved-for="leadMode">전역 · 즉시 적용</span>
                           </div>
-                          <p><code>ws</code>는 어젠다·체크포인트를 보존해 회전하고, <code>native</code>는 하네스 자체 압축을 사용합니다.</p>
+                          <p><code>ws</code>는 어젠다·할 일·노트 포인터를 보존해 회전하고, <code>native</code>는 하네스 자체 압축을 사용합니다.</p>
                         </div>
                         <div class="wob-live-ctrl">
                           <div class="wob-seg-sm" role="radiogroup" aria-label="리드 컴팩션 모드">
@@ -848,35 +979,12 @@
                             <code>compaction.worker_mode</code>
                             <span class="wob-saved-pill" data-saved-for="workerMode">전역 · 즉시 적용</span>
                           </div>
-                          <p>장시간 구현을 수행하는 서브에이전트 워커의 컴팩션 전략입니다.</p>
+                          <p>장시간 구현·리뷰를 수행하는 서브에이전트 워커의 컴팩션 전략입니다.</p>
                         </div>
                         <div class="wob-live-ctrl">
                           <div class="wob-seg-sm" role="radiogroup" aria-label="워커 컴팩션 모드">
                             <button type="button" data-wmode="ws" aria-checked="true">ws 관리 (ws)</button>
                             <button type="button" data-wmode="native" aria-checked="false">하네스 기본 (native)</button>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div class="wob-live-row">
-                        <div class="wob-live-info">
-                          <div class="wob-live-title">
-                            <strong>권고 / 강제 임계치</strong>
-                            <code>compaction.lead_advisory / lead_hard</code>
-                            <span class="wob-saved-pill" data-saved-for="leadAdv">전역 · 즉시 적용</span>
-                          </div>
-                          <p>컨텍스트 사용률 기준 권고 시점과 강제 컴팩션 진입 상한선을 조절합니다.</p>
-                        </div>
-                        <div class="wob-live-ctrl wob-range-stack">
-                          <div class="wob-range-wrap">
-                            <span class="wob-range-lbl">권고</span>
-                            <input type="range" class="wob-range" id="cfgLeadAdv" min="45" max="85" step="5" value="70" aria-label="리드 권고 임계치">
-                            <span class="wob-range-val" id="cfgLeadAdvVal">70%</span>
-                          </div>
-                          <div class="wob-range-wrap">
-                            <span class="wob-range-lbl">강제</span>
-                            <input type="range" class="wob-range" id="cfgLeadHard" min="70" max="95" step="5" value="85" aria-label="리드 강제 상한">
-                            <span class="wob-range-val" id="cfgLeadHardVal">85%</span>
                           </div>
                         </div>
                       </div>
@@ -900,88 +1008,253 @@
                     </div>
 
                     <div class="wob-step-acts">
-                      <button type="button" class="wob-link-pill" data-href="/settings?section=compaction" title="컴팩션 세부 설정 열기">설정에서 상세 보기 · 워커 임계치 ↗</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=compaction" title="컴팩션 세부 설정 열기">설정에서 상세 보기</button>
                     </div>
                   </article>
 
                   <!-- ====================================================
-                       CHAPTER 6 (심화): Workflow Advanced Settings
+                       CHAPTER 6 (심화): Worktree Management (Project Scope)
                        ==================================================== -->
-                  <article class="wob-step" data-panel="workflow-adv" hidden>
-                    <h2 class="wob-step-title">워크플로우 심화 설정</h2>
-                    <p class="wob-step-lead">리뷰 워터마크, 세이지 리뷰(Sage Review), 워크트리 풀, 머지 크기 가드 및 프롬프트 오버라이드 정책을 관리합니다.</p>
+                  <article class="wob-step" data-panel="worktree" hidden>
+                    <h2 class="wob-step-title">워크트리 관리</h2>
+                    <p class="wob-step-lead">루트 체크아웃을 건드리지 않고 <code>1 키 = 1 Git 워크트리</code> 원칙으로 풀링·재사용하며, 독립된 티켓들을 안전하게 병렬 실행·병합합니다.</p>
 
                     <div class="wob-concept">
                       <div class="wob-concept-head">
-                        <span class="wob-concept-tag">심화 · 언제 쓰나요?</span>
-                        <strong>품질 게이트와 병렬 워크트리 풀, 프롬프트 오버라이드를 프로젝트 특성에 맞게 조율합니다</strong>
+                        <span class="wob-concept-tag">격리 &amp; 병렬 실행</span>
+                        <strong>풀드 워크트리 재사용과 의존성 그래프 기반 병렬 머지</strong>
                       </div>
-                      <p>전역 기본값을 여기에서 정해 두고, 저장소별 예외 규칙이나 커스텀 프롬프트 슬롯은 <b>설정</b> 화면에서 프로젝트 스코프로 덮어쓸 수 있습니다.</p>
+                      <p>리드 루트 체크아웃은 깨끗하게 유지하고, 워커는 <code>worktree.acquire</code>로 풀에서 워크트리를 대여한 뒤 완료 시 <code>worktree.release</code>로 훅·클린업을 거쳐 다음 워커에게 반납합니다. <code>blocked-by</code>/<code>parent</code> 의존성이 없는 티켓을 병렬 워크트리에서 동시 실행한 뒤, <code>git.merge_plan</code>이 충돌 없는 클린 웨이브를 먼저 합치고 충돌 클러스터만 격리해 해결합니다.</p>
+
+                      <div class="wt-prof-grid" aria-label="워크트리 프로필 비교">
+                        <div class="wt-prof-card">
+                          <div class="wt-prof-head">
+                            <code>full</code>
+                            <span class="wt-prof-tag">전체 구현</span>
+                          </div>
+                          <p>저장소 전체 체크아웃. 코드 수정·빌드·테스트를 수행하는 일반 구현 워커용 기본 프로필입니다.</p>
+                        </div>
+                        <div class="wt-prof-card">
+                          <div class="wt-prof-head">
+                            <code>housekeeping</code>
+                            <span class="wt-prof-tag">초경량 sparse</span>
+                          </div>
+                          <p><code>ai-docs/</code>만 sparse 체크아웃해 티켓 정리·문서 작업 시 디스크·초기화 시간을 절감합니다.</p>
+                        </div>
+                        <div class="wt-prof-card">
+                          <div class="wt-prof-head">
+                            <code>worktree.profile.&lt;name&gt;</code>
+                            <span class="wt-prof-tag">프로젝트 커스텀</span>
+                          </div>
+                          <p><code>sparse</code> 경로, <code>preserve[]</code> 캐시, <code>hooks</code>(예: <code>build</code>, <code>web</code>)를 프로젝트별로 정의합니다.</p>
+                        </div>
+                      </div>
                     </div>
 
                     <div class="wob-live-list">
                       <div class="wob-live-row">
                         <div class="wob-live-info">
                           <div class="wob-live-title">
-                            <strong>리뷰 워터마크 정책</strong>
-                            <code>review.watermark_policy</code>
-                            <span class="wob-saved-pill" data-saved-for="revPolicy">전역 · 즉시 적용</span>
+                            <strong>워크트리 풀 경로 템플릿</strong>
+                            <code>worktree_pool</code>
+                            <span class="wob-saved-pill wob-scope-proj" data-saved-for="wtPool">프로젝트 · 저장됨</span>
                           </div>
-                          <p>릴리즈·승격 게이트에서 미검토 커밋 범위가 남아 있을 때의 처리 강도입니다.</p>
-                        </div>
-                        <div class="wob-live-ctrl">
-                          <div class="wob-seg-sm" role="radiogroup" aria-label="리뷰 워터마크 정책">
-                            <button type="button" data-revpol="require" aria-checked="true">require</button>
-                            <button type="button" data-revpol="nudge" aria-checked="false">nudge</button>
-                            <button type="button" data-revpol="off" aria-checked="false">off</button>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div class="wob-live-row">
-                        <div class="wob-live-info">
-                          <div class="wob-live-title">
-                            <strong>세이지 리뷰 (Sage Review) 게이트</strong>
-                            <code>tickets.sage_review</code>
-                            <span class="wob-saved-pill" data-saved-for="sageRev">전역 · 즉시 적용</span>
-                          </div>
-                          <p>티켓을 <code>ready/</code>로 승격하기 전 설계·완전성 리뷰어 실행 기준을 설정합니다.</p>
-                        </div>
-                        <div class="wob-live-ctrl">
-                          <div class="wob-seg-sm" role="radiogroup" aria-label="세이지 리뷰 모드">
-                            <button type="button" data-sage="auto" aria-checked="true">자동 (auto)</button>
-                            <button type="button" data-sage="always" aria-checked="false">항상 (always)</button>
-                            <button type="button" data-sage="ask" aria-checked="false">확인 (ask)</button>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div class="wob-live-row">
-                        <div class="wob-live-info">
-                          <div class="wob-live-title">
-                            <strong>워크트리 풀 &amp; 머지 크기 가드</strong>
-                            <code>worktree.pool_profile · merge.size_guard</code>
-                            <span class="wob-saved-pill" data-saved-for="wtPool">전역 · 즉시 적용</span>
-                          </div>
-                          <p>병렬 워커용 풀드 워크트리 기본 프로필과 대규모 머지 전 경고 임계치를 선택합니다.</p>
+                          <p>IDE 파일 감시·인덱싱 충돌을 피하기 위해 기본적으로 리포지토리 바깥 상위 디렉터리에 풀을 생성합니다.</p>
                         </div>
                         <div class="wob-live-ctrl wob-lang-ctrl">
-                          <select class="wob-select" id="cfgWtPool" aria-label="워크트리 풀 프로필">
-                            <option value="full" selected>pool: full</option>
-                            <option value="housekeeping">pool: housekeeping</option>
-                          </select>
-                          <select class="wob-select" id="cfgMergeGuard" aria-label="머지 크기 가드">
-                            <option value="warn" selected>merge guard: warn (600L)</option>
-                            <option value="strict">merge guard: strict (400L)</option>
-                            <option value="off">merge guard: off</option>
-                          </select>
+                          <input type="text" class="wob-input-inline wob-input-wide" id="cfgWtPool" value="$(GitRoot)/../.ws-worktrees/$(GitRootDirName)" aria-label="워크트리 풀 경로 템플릿">
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>유휴 워크트리 정리 안내 기준</strong>
+                            <code>worktree.nudge_stale_days</code>
+                            <span class="wob-saved-pill wob-scope-proj" data-saved-for="wtStale">프로젝트 · 즉시 적용</span>
+                          </div>
+                          <p>풀에서 지정 일수 이상 재사용되지 않은 워크트리가 있으면 정리 안내를 표시합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-num-pill">
+                            <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="wob-num-sm" id="cfgWtStaleDays" data-num-min="1" data-num-max="90" value="7" aria-label="유휴 워크트리 기준 일수">
+                            <span>일</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>보존 캐시 용량 경고 기준</strong>
+                            <code>worktree.nudge_preserved_gb</code>
+                            <span class="wob-saved-pill wob-scope-proj" data-saved-for="wtPreserved">프로젝트 · 즉시 적용</span>
+                          </div>
+                          <p><code>preserve[]</code>로 유지되는 무시 파일(<code>node_modules</code> 등) 합계가 임계 용량을 넘으면 안내합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-num-pill">
+                            <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="wob-num-sm" id="cfgWtPreservedGb" data-num-min="1" data-num-max="100" value="1" aria-label="보존 캐시 경고 GB">
+                            <span>GB</span>
+                          </div>
                         </div>
                       </div>
                     </div>
 
                     <div class="wob-step-acts">
-                      <button type="button" class="wob-link-pill" data-href="/settings?section=prompts" title="프롬프트 오버라이드 설정 열기">프롬프트 오버라이드 설정 ↗</button>
-                      <button type="button" class="wob-link-pill" data-href="/settings?section=worktree" title="워크트리 풀 설정 열기">워크트리 풀 설정 ↗</button>
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=profiles" title="워크트리 및 프로필 세부 설정 열기">설정에서 상세 보기</button>
+                    </div>
+                  </article>
+
+                  <!-- ====================================================
+                       CHAPTER 7 (심화): Review & Quality Gates (Project Scope)
+                       ==================================================== -->
+                  <article class="wob-step" data-panel="review-gates" hidden>
+                    <h2 class="wob-step-title">리뷰 &amp; 품질 게이트</h2>
+                    <p class="wob-step-lead">티켓 작성(<code>ready/</code> 승격 전)부터 페이즈 구현, 그리고 <code>review-track</code> 릴리즈 직전까지 3단계 품질 검증 흐름을 제어합니다.</p>
+
+                    <div class="rv-pipe" aria-label="3단계 리뷰 품질 게이트 파이프라인">
+                      <div class="rv-stage">
+                        <div class="rv-stage-hd">
+                          <span class="rv-stage-num">1단계</span>
+                          <strong>사전 설계·완성도 리뷰 (Sage Review, <code>ready/</code> 승격 전)</strong>
+                        </div>
+                        <ul class="rv-stage-list">
+                          <li><b>디자인 리뷰 (<code>sage_review_design</code>, 기본 <code>off</code> opt-in):</b> 대부분의 구현을 에이전트에게 맡기는 팀을 위한 사전 안전망입니다. 워커 실행 토큰을 쓰기 전에 설계 비일관성, 임시방편(duct-tape) 패치, 잘못된 문제 프레이밍, 정책 누락, 기존 <code>ready/</code>·상위 에픽과의 충돌을 조기에 잡아내어 <b>구현자 차단 해제(implementer unblocking)</b>에 최적화합니다.</li>
+                          <li><b>완성도 리뷰 (<code>sage_review</code>, 기본 <code>auto</code>):</b> <code>ready/</code> 승격 직전의 기본 게이트로, 독립 워커가 컨텍스트 누락이나 검증 공백 없이 티켓만으로 구현할 수 있는지 검증합니다.</li>
+                        </ul>
+                      </div>
+
+                      <div class="rv-stage">
+                        <div class="rv-stage-hd">
+                          <span class="rv-stage-num">2단계</span>
+                          <strong>구현 페이즈 리뷰 (<code>review_phase</code>, 기본 <code>lite</code>)</strong>
+                        </div>
+                        <p>구현 페이즈 완료 시마다 독립 리뷰어가 diff를 점검합니다 (<code>off</code> 건너뜀 · <code>lite</code> 단일 패스 · <code>full</code> 리스크 기반 2라운드).</p>
+                      </div>
+
+                      <div class="rv-stage">
+                        <div class="rv-stage-hd">
+                          <span class="rv-stage-num">3단계</span>
+                          <strong>리뷰 워터마크 &amp; 릴리즈 게이트 (<code>review.watermark_mode</code>, 기본 <code>require</code>)</strong>
+                        </div>
+                        <p>리뷰 트랙의 미검토 머지 건수(<code>review.watermark_merges</code>, 기본 <code>10</code>)와 순 변경 줄 수(<code>review.watermark_lines</code>, 기본 <code>5000</code>)를 추적합니다. 임계치를 넘기면 머지 전 <code>/lead-review</code> 스윕 스탬프를 요구하며, 이 상태는 <code>/lead-ship</code> 릴리즈 게이트로 그대로 연결됩니다.</p>
+                      </div>
+                    </div>
+
+                    <div class="wob-live-list">
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>사전 디자인 리뷰 (opt-in)</strong>
+                            <code>sage_review_design</code>
+                            <span class="wob-saved-pill wob-scope-proj" data-saved-for="sageDesign">프로젝트 · 즉시 적용</span>
+                          </div>
+                          <p><code>ready/</code> 승격 전 설계 충돌·임시방편·구현자 차단 요소를 사전 차단하는 opt-in 게이트입니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="사전 디자인 리뷰">
+                            <button type="button" data-sage-design="off" aria-checked="true">끄기 (off · 기본)</button>
+                            <button type="button" data-sage-design="ask" aria-checked="false">확인 (ask)</button>
+                            <button type="button" data-sage-design="auto" aria-checked="false">자동 (auto)</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>사전 완성도 리뷰 (Sage Review)</strong>
+                            <code>sage_review</code>
+                            <span class="wob-saved-pill wob-scope-proj" data-saved-for="sageRev">프로젝트 · 즉시 적용</span>
+                          </div>
+                          <p>티켓을 <code>ready/</code>로 승격하기 전 명세·검증 완전성 리뷰어를 실행할 기준입니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="사전 완성도 리뷰">
+                            <button type="button" data-sage="off" aria-checked="false">끄기 (off)</button>
+                            <button type="button" data-sage="ask" aria-checked="false">확인 (ask)</button>
+                            <button type="button" data-sage="auto" aria-checked="true">자동 (auto · 기본)</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>리뷰 경미 의견 자동 확인</strong>
+                            <code>ticket_review_auto_ack</code>
+                            <span class="wob-saved-pill wob-scope-proj" data-saved-for="revAutoAck">프로젝트 · 즉시 적용</span>
+                          </div>
+                          <p><code>concern</code> 등급의 경미한 티켓 리뷰 의견을 리드가 자동 수용해 승격 지연을 줄입니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <button type="button" class="wob-switch" id="cfgTicketRevAutoAck" role="switch" aria-checked="true" aria-label="리뷰 경미 의견 자동 확인 켜기/끄기">
+                            <span class="wob-switch-knob"></span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>구현 페이즈 리뷰 깊이</strong>
+                            <code>review_phase</code>
+                            <span class="wob-saved-pill wob-scope-proj" data-saved-for="revPhase">프로젝트 · 즉시 적용</span>
+                          </div>
+                          <p>워커 구현 페이즈 종료 시 실행할 독립 코드 리뷰 할당 강도를 정합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="구현 페이즈 리뷰 깊이">
+                            <button type="button" data-rev-phase="off" aria-checked="false">끄기 (off)</button>
+                            <button type="button" data-rev-phase="lite" aria-checked="true">경량 (lite · 기본)</button>
+                            <button type="button" data-rev-phase="full" aria-checked="false">전체 (full)</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>리뷰 워터마크 게이트</strong>
+                            <code>review.watermark_mode</code>
+                            <span class="wob-saved-pill wob-scope-proj" data-saved-for="wmMode">프로젝트 · 즉시 적용</span>
+                          </div>
+                          <p><code>review-track</code>의 미검토 누적 범위가 임계치를 초과할 때의 강제 수준입니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl">
+                          <div class="wob-seg-sm" role="radiogroup" aria-label="리뷰 워터마크 게이트">
+                            <button type="button" data-wm-mode="require" aria-checked="true">필수 (require · 기본)</button>
+                            <button type="button" data-wm-mode="nudge" aria-checked="false">권고 (nudge)</button>
+                            <button type="button" data-wm-mode="off" aria-checked="false">끄기 (off)</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="wob-live-row">
+                        <div class="wob-live-info">
+                          <div class="wob-live-title">
+                            <strong>워터마크 임계치 (머지 건수 · 변경 줄 수)</strong>
+                            <code>review.watermark_merges · review.watermark_lines</code>
+                            <span class="wob-saved-pill wob-scope-proj" data-saved-for="wmThresh">프로젝트 · 즉시 적용</span>
+                          </div>
+                          <p>어느 한쪽이라도 초과하면 <code>/lead-review</code> 스윕과 릴리즈 게이트 확인을 트리거합니다.</p>
+                        </div>
+                        <div class="wob-live-ctrl wob-lang-ctrl">
+                          <div class="wob-num-pill">
+                            <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="wob-num-sm" id="cfgWmMerges" data-num-min="1" data-num-max="200" value="10" aria-label="워터마크 최대 머지 건수">
+                            <span>건</span>
+                          </div>
+                          <div class="wob-num-pill">
+                            <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" class="wob-num-sm wob-num-md" id="cfgWmLines" data-num-min="100" data-num-max="50000" value="5000" aria-label="워터마크 최대 변경 줄 수">
+                            <span>줄</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="wob-step-acts">
+                      <button type="button" class="wob-link-pill" data-href="/settings?section=review" title="리뷰 및 품질 게이트 세부 설정 열기">설정에서 상세 보기</button>
                     </div>
                   </article>
                 </div>
@@ -990,7 +1263,7 @@
                 <footer class="wob-foot">
                   <button type="button" class="wob-btn wob-ghost" id="wobPrevBtn">← 이전</button>
                   <span class="wob-foot-sp"></span>
-                  <button type="button" class="wob-link" id="wobDeepLink" data-href="/settings?section=account" title="하네스 &amp; 기본 티어 — 설정에서 상세 보기">설정에서 상세 보기</button>
+                  <button type="button" class="wob-link" id="wobDeepLink" data-href="/settings?section=account" title="하네스 &amp; 에이전트 티어 — 설정에서 상세 보기">설정에서 상세 보기</button>
                   <button type="button" class="wob-btn wob-primary" id="wobNextBtn">다음 →</button>
                 </footer>
               </div>

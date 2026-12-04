@@ -222,8 +222,8 @@ func TestHostedLeadPlaybookCommands(t *testing.T) {
 		"Use the session state delivered with your first turn or in a `## Hosted Session Restore` bundle: it already carries fresh `## Session State` after compaction or daemon restart, so do not call `workflow_state` right after receiving one. " +
 		"Call the ws `workflow_state` tool with this key only for mid-session refreshes, if a restore bundle reports a render error, or where the manual says to invoke `/lead-revive`.\n\n" +
 		"# Workflow Manual\nrendered\n"
-	if prompt := appendedPrompt(t, h.holders.spawned(holder).Argv); prompt != withLeadSplit(wantPrompt) {
-		t.Fatalf("lead prompt =\n%s\nwant\n%s", prompt, withLeadSplit(wantPrompt))
+	if prompt := appendedPrompt(t, h.holders.spawned(holder).Argv); prompt != withWhiteboardLeadSplit(wantPrompt) {
+		t.Fatalf("lead prompt =\n%s\nwant\n%s", prompt, withWhiteboardLeadSplit(wantPrompt))
 	}
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 	h.idle(id)

@@ -71,7 +71,7 @@ func (s *Store) PutPermission(ctx context.Context, replyID string, p Permission)
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO permissions(reply_id, state, level, delegated_set, delegated, body_json, error)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO permissions(reply_id, state, level, delegated_set, delegated, body_json, error)
 			VALUES(?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(reply_id) DO UPDATE SET state = excluded.state, level = excluded.level,
 				delegated_set = excluded.delegated_set, delegated = excluded.delegated,
@@ -90,7 +90,7 @@ func (s *Store) DeletePermission(ctx context.Context, replyID string) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM permissions WHERE reply_id = ?`, replyID)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM permissions WHERE reply_id = ?`, replyID)
 		return err
 	})
 }
@@ -109,7 +109,7 @@ func (s *Store) SetSupportLast(ctx context.Context, lastJSON []byte) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO support_state(id, last_json) VALUES(1, ?)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO support_state(id, last_json) VALUES(1, ?)
 			ON CONFLICT(id) DO UPDATE SET last_json = excluded.last_json`, lastJSON)
 		return err
 	})
@@ -125,7 +125,7 @@ func (s *Store) SetSupportMapping(ctx context.Context, store, conversation strin
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO support_mappings(store, conversation) VALUES(?, ?)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO support_mappings(store, conversation) VALUES(?, ?)
 			ON CONFLICT(store) DO UPDATE SET conversation = excluded.conversation`, store, conversation)
 		return err
 	})
@@ -140,7 +140,7 @@ func (s *Store) DeleteSupportMapping(ctx context.Context, store string) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM support_mappings WHERE store = ?`, store)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM support_mappings WHERE store = ?`, store)
 		return err
 	})
 }
@@ -188,11 +188,11 @@ func (s *Store) UpdateRailLayout(ctx context.Context, patch RailLayoutPatch) err
 			return err
 		}
 		// Ensure the document row exists so Load always populates Workspaces.
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO rail_layout(id, workspace_order_json) VALUES(1, '[]')`); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT OR IGNORE INTO rail_layout(id, workspace_order_json) VALUES(1, '[]')`); err != nil {
 			return err
 		}
 		if patch.OrderChanged {
-			if _, err := tx.ExecContext(ctx, `UPDATE rail_layout SET workspace_order_json = ? WHERE id = 1`, orderJSON); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE rail_layout SET workspace_order_json = ? WHERE id = 1`, orderJSON); err != nil {
 				return err
 			}
 		}
@@ -201,18 +201,18 @@ func (s *Store) UpdateRailLayout(ctx context.Context, patch RailLayoutPatch) err
 			if len(patch.Extra) > 0 && !isNull(patch.Extra) {
 				extra = patch.Extra
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE rail_layout SET extra_json = ? WHERE id = 1`, extra); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE rail_layout SET extra_json = ? WHERE id = 1`, extra); err != nil {
 				return err
 			}
 		}
 		for _, ws := range sortedKeys(patch.PutWorkspaces) {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO rail_layout_workspaces(workspace, body_json) VALUES(?, ?)
+			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO rail_layout_workspaces(workspace, body_json) VALUES(?, ?)
 				ON CONFLICT(workspace) DO UPDATE SET body_json = excluded.body_json`, ws, []byte(patch.PutWorkspaces[ws])); err != nil {
 				return err
 			}
 		}
 		for _, ws := range patch.DeleteWorkspaces {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM rail_layout_workspaces WHERE workspace = ?`, ws); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM rail_layout_workspaces WHERE workspace = ?`, ws); err != nil {
 				return err
 			}
 		}
@@ -233,21 +233,21 @@ func (s *Store) PutUsageLatestEntry(ctx context.Context, source, entryKey string
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO usage_latest_docs(source) VALUES(?)`, source); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT OR IGNORE INTO usage_latest_docs(source) VALUES(?)`, source); err != nil {
 			return err
 		}
 		var pos int
-		err := tx.QueryRowContext(ctx, `SELECT position FROM usage_latest WHERE source = ? AND entry_key = ? ORDER BY position LIMIT 1`, source, entryKey).Scan(&pos)
+		err := tx.QueryRowContext(driverCtx(ctx), `SELECT position FROM usage_latest WHERE source = ? AND entry_key = ? ORDER BY position LIMIT 1`, source, entryKey).Scan(&pos)
 		switch {
 		case err == nil:
-			_, err = tx.ExecContext(ctx, `UPDATE usage_latest SET body_json = ? WHERE source = ? AND position = ?`, bodyJSON, source, pos)
+			_, err = tx.ExecContext(driverCtx(ctx), `UPDATE usage_latest SET body_json = ? WHERE source = ? AND position = ?`, bodyJSON, source, pos)
 			return err
 		case errors.Is(err, sql.ErrNoRows):
 			var nextPos int
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position) + 1, 0) FROM usage_latest WHERE source = ?`, source).Scan(&nextPos); err != nil {
+			if err := tx.QueryRowContext(driverCtx(ctx), `SELECT COALESCE(MAX(position) + 1, 0) FROM usage_latest WHERE source = ?`, source).Scan(&nextPos); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO usage_latest(source, position, entry_key, body_json) VALUES(?, ?, ?, ?)`, source, nextPos, entryKey, bodyJSON)
+			_, err = tx.ExecContext(driverCtx(ctx), `INSERT INTO usage_latest(source, position, entry_key, body_json) VALUES(?, ?, ?, ?)`, source, nextPos, entryKey, bodyJSON)
 			return err
 		default:
 			return err
@@ -265,7 +265,7 @@ func (s *Store) DeleteUsageLatestEntry(ctx context.Context, source, entryKey str
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM usage_latest WHERE source = ? AND entry_key = ?`, source, entryKey)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM usage_latest WHERE source = ? AND entry_key = ?`, source, entryKey)
 		return err
 	})
 }
@@ -286,14 +286,14 @@ func (s *Store) SetUsageLatestEntries(ctx context.Context, source string, entrie
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO usage_latest_docs(source) VALUES(?)`, source); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT OR IGNORE INTO usage_latest_docs(source) VALUES(?)`, source); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM usage_latest WHERE source = ?`, source); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM usage_latest WHERE source = ?`, source); err != nil {
 			return err
 		}
 		for i, e := range entries {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_latest(source, position, entry_key, body_json) VALUES(?, ?, ?, ?)`, source, i, e.Key, []byte(e.Body)); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO usage_latest(source, position, entry_key, body_json) VALUES(?, ?, ?, ?)`, source, i, e.Key, []byte(e.Body)); err != nil {
 				return err
 			}
 		}
@@ -327,16 +327,16 @@ func (s *Store) MutateUsageHistory(ctx context.Context, history string, adds, up
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO usage_history_docs(history) VALUES(?)`, history); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT OR IGNORE INTO usage_history_docs(history) VALUES(?)`, history); err != nil {
 			return err
 		}
 		for _, seq := range deleteSeqs {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM usage_samples WHERE history = ? AND seq = ?`, history, seq); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM usage_samples WHERE history = ? AND seq = ?`, history, seq); err != nil {
 				return err
 			}
 		}
 		for _, u := range updates {
-			if _, err := tx.ExecContext(ctx, `UPDATE usage_samples
+			if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE usage_samples
 				SET harness = ?, grp = ?, kind = ?, source = ?, resets_at = ?, as_of = ?, percent = ?, body_json = ?
 				WHERE history = ? AND seq = ?`,
 				u.Harness, u.Group, u.Kind, u.Source, u.ResetsAt, u.AsOf, u.Percent, []byte(u.Body), history, u.Seq); err != nil {
@@ -346,14 +346,14 @@ func (s *Store) MutateUsageHistory(ctx context.Context, history string, adds, up
 		addedSeqs = nil
 		if len(adds) > 0 {
 			var nextSeq int64
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq) + 1, 0) FROM usage_samples WHERE history = ?`, history).Scan(&nextSeq); err != nil {
+			if err := tx.QueryRowContext(driverCtx(ctx), `SELECT COALESCE(MAX(seq) + 1, 0) FROM usage_samples WHERE history = ?`, history).Scan(&nextSeq); err != nil {
 				return err
 			}
 			addedSeqs = make([]int64, len(adds))
 			for i, a := range adds {
 				seq := nextSeq
 				nextSeq++
-				if _, err := tx.ExecContext(ctx, `INSERT INTO usage_samples(history, seq, harness, grp, kind, source, resets_at, as_of, percent, body_json)
+				if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO usage_samples(history, seq, harness, grp, kind, source, resets_at, as_of, percent, body_json)
 					VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 					history, seq, a.Harness, a.Group, a.Kind, a.Source, a.ResetsAt, a.AsOf, a.Percent, []byte(a.Body)); err != nil {
 					return err
@@ -380,15 +380,15 @@ func (s *Store) AddMemo(ctx context.Context, workspaceHash, workspace string, m 
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO memo_docs(workspace_hash, workspace, schema_version) VALUES(?, ?, 1)
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO memo_docs(workspace_hash, workspace, schema_version) VALUES(?, ?, 1)
 			ON CONFLICT(workspace_hash) DO UPDATE SET workspace = CASE WHEN excluded.workspace != '' THEN excluded.workspace ELSE memo_docs.workspace END`,
 			workspaceHash, workspace); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(position) - 1, 0) FROM memos WHERE workspace_hash = ?`, workspaceHash).Scan(&pos); err != nil {
+		if err := tx.QueryRowContext(driverCtx(ctx), `SELECT COALESCE(MIN(position) - 1, 0) FROM memos WHERE workspace_hash = ?`, workspaceHash).Scan(&pos); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO memos(workspace_hash, position, memo_id, body_json) VALUES(?, ?, ?, ?)`,
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO memos(workspace_hash, position, memo_id, body_json) VALUES(?, ?, ?, ?)`,
 			workspaceHash, pos, m.ID, []byte(m.Body))
 		return err
 	})
@@ -408,7 +408,7 @@ func (s *Store) UpdateMemo(ctx context.Context, workspaceHash string, position i
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE memos SET memo_id = ?, body_json = ? WHERE workspace_hash = ? AND position = ?`,
+		_, err := tx.ExecContext(driverCtx(ctx), `UPDATE memos SET memo_id = ?, body_json = ? WHERE workspace_hash = ? AND position = ?`,
 			m.ID, []byte(m.Body), workspaceHash, position)
 		return err
 	})
@@ -423,7 +423,7 @@ func (s *Store) DeleteMemo(ctx context.Context, workspaceHash string, position i
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM memos WHERE workspace_hash = ? AND position = ?`, workspaceHash, position)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM memos WHERE workspace_hash = ? AND position = ?`, workspaceHash, position)
 		return err
 	})
 }
@@ -443,7 +443,7 @@ func (s *Store) SetLabel(ctx context.Context, replyID, label string) error {
 			return err
 		}
 		if clean == "" {
-			_, err := tx.ExecContext(ctx, `DELETE FROM labels WHERE reply_id = ?`, replyID)
+			_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM labels WHERE reply_id = ?`, replyID)
 			return err
 		}
 		body, err := json.Marshal(struct {
@@ -452,7 +452,7 @@ func (s *Store) SetLabel(ctx context.Context, replyID, label string) error {
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO labels(reply_id, label, body_json) VALUES(?, ?, ?)
+		_, err = tx.ExecContext(driverCtx(ctx), `INSERT INTO labels(reply_id, label, body_json) VALUES(?, ?, ?)
 			ON CONFLICT(reply_id) DO UPDATE SET label = excluded.label, body_json = excluded.body_json`,
 			replyID, clean, body)
 		return err
@@ -476,7 +476,7 @@ func (s *Store) PutAckCheck(ctx context.Context, replyID string, bodyJSON []byte
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO ack_checks(reply_id, body_json) VALUES(?, ?)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO ack_checks(reply_id, body_json) VALUES(?, ?)
 			ON CONFLICT(reply_id) DO UPDATE SET body_json = excluded.body_json`, replyID, bodyJSON)
 		return err
 	})
@@ -491,7 +491,7 @@ func (s *Store) DeleteAckCheck(ctx context.Context, replyID string) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM ack_checks WHERE reply_id = ?`, replyID)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM ack_checks WHERE reply_id = ?`, replyID)
 		return err
 	})
 }
@@ -519,7 +519,7 @@ func (s *Store) PutHiring(ctx context.Context, replyID string, h Hiring) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO hiring(reply_id, enabled, hired, request_id, body_json) VALUES(?, ?, ?, ?, ?)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO hiring(reply_id, enabled, hired, request_id, body_json) VALUES(?, ?, ?, ?, ?)
 			ON CONFLICT(reply_id) DO UPDATE SET enabled = excluded.enabled, hired = excluded.hired,
 				request_id = excluded.request_id, body_json = excluded.body_json`,
 			replyID, h.Enabled, h.Hired, h.RequestID, []byte(body))
@@ -536,7 +536,7 @@ func (s *Store) DeleteHiring(ctx context.Context, replyID string) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM hiring WHERE reply_id = ?`, replyID)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM hiring WHERE reply_id = ?`, replyID)
 		return err
 	})
 }
@@ -573,17 +573,17 @@ func (s *Store) MarkHired(ctx context.Context, replyID, requestID, label string)
 			return err
 		}
 		if clean == "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM labels WHERE reply_id = ?`, replyID); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM labels WHERE reply_id = ?`, replyID); err != nil {
 				return err
 			}
 		} else {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO labels(reply_id, label, body_json) VALUES(?, ?, ?)
+			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO labels(reply_id, label, body_json) VALUES(?, ?, ?)
 				ON CONFLICT(reply_id) DO UPDATE SET label = excluded.label, body_json = excluded.body_json`,
 				replyID, clean, labelBody); err != nil {
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO hiring(reply_id, enabled, hired, request_id, body_json) VALUES(?, 0, 1, ?, ?)
+		_, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO hiring(reply_id, enabled, hired, request_id, body_json) VALUES(?, 0, 1, ?, ?)
 			ON CONFLICT(reply_id) DO UPDATE SET enabled = 0, hired = 1, request_id = excluded.request_id, body_json = excluded.body_json`,
 			replyID, requestID, hiringBody)
 		return err
@@ -600,8 +600,8 @@ func (s *Store) DeleteSession(ctx context.Context, replyID string) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		for _, table := range []string{"agent_records", "permissions", "labels", "ack_checks", "hiring", "durable_agent_records"} {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE reply_id = ?`, replyID); err != nil {
+		for _, table := range []string{"agent_records", "permissions", "labels", "ack_checks", "hiring", "durable_agent_records", "session_index"} {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM `+table+` WHERE reply_id = ?`, replyID); err != nil {
 				return err
 			}
 		}
@@ -646,15 +646,15 @@ func (s *Store) UpdateTrackerHook(ctx context.Context, key TrackerHookKey, delta
 		}
 		if delta.ResetNonce {
 			// Dropping other nonces cascades their processed and due rows.
-			if _, err := tx.ExecContext(ctx, `DELETE FROM tracker_hook_state WHERE store_id = ? AND nonce != ?`, key.StoreID, key.Nonce); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM tracker_hook_state WHERE store_id = ? AND nonce != ?`, key.StoreID, key.Nonce); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO tracker_hook_state(store_id, nonce) VALUES(?, ?)`, key.StoreID, key.Nonce); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT OR IGNORE INTO tracker_hook_state(store_id, nonce) VALUES(?, ?)`, key.StoreID, key.Nonce); err != nil {
 			return err
 		}
 		if delta.CursorChanged {
-			if _, err := tx.ExecContext(ctx, `UPDATE tracker_hook_state SET cursor_json = ? WHERE store_id = ? AND nonce = ?`,
+			if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE tracker_hook_state SET cursor_json = ? WHERE store_id = ? AND nonce = ?`,
 				[]byte(delta.Cursor), key.StoreID, key.Nonce); err != nil {
 				return err
 			}
@@ -664,32 +664,32 @@ func (s *Store) UpdateTrackerHook(ctx context.Context, key TrackerHookKey, delta
 			if len(delta.Extra) > 0 && !isNull(delta.Extra) {
 				extra = delta.Extra
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE tracker_hook_state SET extra_json = ? WHERE store_id = ? AND nonce = ?`,
+			if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE tracker_hook_state SET extra_json = ? WHERE store_id = ? AND nonce = ?`,
 				extra, key.StoreID, key.Nonce); err != nil {
 				return err
 			}
 		}
 		for _, id := range delta.DeleteProcessed {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM tracker_hook_processed WHERE store_id = ? AND nonce = ? AND event_id = ?`,
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM tracker_hook_processed WHERE store_id = ? AND nonce = ? AND event_id = ?`,
 				key.StoreID, key.Nonce, id); err != nil {
 				return err
 			}
 		}
 		for _, id := range sortedKeys(delta.UpsertProcessed) {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO tracker_hook_processed(store_id, nonce, event_id, body_json) VALUES(?, ?, ?, ?)
+			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO tracker_hook_processed(store_id, nonce, event_id, body_json) VALUES(?, ?, ?, ?)
 				ON CONFLICT(store_id, nonce, event_id) DO UPDATE SET body_json = excluded.body_json`,
 				key.StoreID, key.Nonce, id, []byte(delta.UpsertProcessed[id])); err != nil {
 				return err
 			}
 		}
 		for _, id := range delta.DeleteDue {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM tracker_hook_due WHERE store_id = ? AND nonce = ? AND item_id = ?`,
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM tracker_hook_due WHERE store_id = ? AND nonce = ? AND item_id = ?`,
 				key.StoreID, key.Nonce, id); err != nil {
 				return err
 			}
 		}
 		for _, id := range sortedKeys(delta.UpsertDue) {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO tracker_hook_due(store_id, nonce, item_id, at_json) VALUES(?, ?, ?, ?)
+			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO tracker_hook_due(store_id, nonce, item_id, at_json) VALUES(?, ?, ?, ?)
 				ON CONFLICT(store_id, nonce, item_id) DO UPDATE SET at_json = excluded.at_json`,
 				key.StoreID, key.Nonce, id, []byte(delta.UpsertDue[id])); err != nil {
 				return err

@@ -70,6 +70,12 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.WakeBlocked = !c.closed && (c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil)
 	st.Process = c.proc != nil
+	st.ExtChatAccess = slices.Clone(c.rec.ExtChatAccess)
+	if c.proc != nil && !c.closed {
+		st.ExtChatAccessEffective = slices.Clone(c.extChatAccessEffective)
+	} else {
+		st.ExtChatAccessEffective = slices.Clone(c.rec.ExtChatAccess)
+	}
 	st.ConvHistoryAccess = c.rec.ConvHistoryAccess
 	if c.proc != nil {
 		st.ConvHistoryAccessEffective = c.convHistoryAccessEffective
@@ -77,7 +83,6 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.ConvHistoryAccessEffective = c.rec.ConvHistoryAccess
 	}
 	selfSafe := c.safeStopSelfLocked()
-	replyID, isLead := c.rec.ReplyID, c.rec.Lead
 	st.Holding = c.holding && !c.closed
 	st.HoldingShell = st.Holding && c.holdingShell
 	st.Hidden = c.hidden
@@ -149,16 +154,17 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st = c.r.permissionState(st, c.rec, c.dir)
 	}
 	c.mu.Unlock()
-	if selfSafe {
-		st.SafeStop = c.r.descendantsAllowSafeStop(replyID, isLead)
-	}
+	st.SafeStop = selfSafe
 	return st
 }
 
 func (c *conv) record() Record {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.rec
+	rec := c.rec
+	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+	return rec
 }
 
 // update changes the record under mu and persists it; wmu keeps the
@@ -453,12 +459,10 @@ func (c *conv) release() {
 		delete(c.r.convs, rec.ReplyID)
 		c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
 	}
-	c.r.closed[rec.ReplyID] = rec
-	if c.r.closedRows == nil {
-		c.r.closedRows = map[string]State{}
-	}
-	c.r.closedRows[rec.ReplyID] = st
+	c.r.storeHydratedClosedLocked(rec, st)
+	c.r.setClosedCommandsLocked(rec.ReplyID, c.offeredCommands, len(c.offeredCommands) > 0)
 	c.r.mu.Unlock()
+	c.r.pruneClosedBase()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: handed to a terminal session\n", rec.ReplyID)
 	c.r.notify(rec.ReplyID, rec.Root)
 }
@@ -501,6 +505,9 @@ func (c *conv) applyCoalesced(ev wslive.Event, quiet bool) {
 }
 
 func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd bool) {
+	if ev.Kind == wslive.KindCommands {
+		c.setStatus(func() { c.offeredCommands = slices.Clone(ev.Commands) })
+	}
 	if !quiet && ev.Kind == wslive.KindTurnStart {
 		c.summaryTurnEpoch++
 	}

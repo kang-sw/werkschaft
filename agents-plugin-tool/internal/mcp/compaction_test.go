@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -76,6 +78,37 @@ func TestCompactionRegistryManifestParity(t *testing.T) {
 		}
 		if builtinConfigDefaults()[key] != def {
 			t.Fatal(key)
+		}
+		if key == wsconfig.ItemCompactionIdleNudgeTokens || key == wsconfig.ItemCompactionIdleNudgeSeconds {
+			for _, v := range []string{"1", def} {
+				if _, err := normalizeTuneScalar(e, v, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, v := range []string{"-1", "abc", ""} {
+				if _, err := normalizeTuneScalar(e, v, true); err == nil {
+					t.Fatalf("%s accepted %q", key, v)
+				}
+			}
+			_, err := normalizeTuneScalar(e, "0", true)
+			if (err == nil) != (key == wsconfig.ItemCompactionIdleNudgeTokens) {
+				t.Fatalf("%s zero: %v", key, err)
+			}
+			if key == wsconfig.ItemCompactionIdleNudgeSeconds {
+				if _, err := normalizeTuneScalar(e, strconv.FormatInt(wsconfig.MaxCompactionIdleNudgeSeconds, 10), true); err != nil {
+					t.Fatalf("%s max: %v", key, err)
+				}
+				if _, err := normalizeTuneScalar(e, strconv.FormatInt(wsconfig.MaxCompactionIdleNudgeSeconds+1, 10), true); err == nil {
+					t.Fatalf("%s accepted overflow", key)
+				}
+			}
+			continue
+		}
+		if key == wsconfig.ItemCompactionNativeFallbackPercent {
+			if _, err := normalizeTuneScalar(e, "120", true); err != nil {
+				t.Fatal(err)
+			}
+			continue
 		}
 		if key == wsconfig.ItemCompactionSummaryMode {
 			if def != wsconfig.CompactionSummarySelf {
@@ -715,6 +748,201 @@ func TestCompactionSummaryRoutingTuneInvalidatesCachedConfig(t *testing.T) {
 					t.Fatalf("successful mutation did not invalidate cache: %q", got)
 				}
 			})
+		}
+	}
+}
+
+func TestNativeFallbackConfigAndDashboard(t *testing.T) {
+	s, _, session := manifestServer(t)
+	s.observeHarness("test", "codex")
+	key := wsconfig.ItemCompactionNativeFallbackPercent
+	listed := keyedCall(t, s, 1, session, "config.list", nil)
+	if toolIsError(t, listed) || !strings.Contains(toolText(t, listed), key) {
+		t.Fatal(listed)
+	}
+	for _, tc := range []struct {
+		value, harness, want string
+		invalid, reset       bool
+	}{
+		{"135", "*", "135", false, false},
+		{"150", "codex", "150", false, false},
+		{"99", "codex", "150", true, false},
+		{"abc", "codex", "150", true, false},
+		{"", "codex", "135", false, true},
+		{"", "*", "120", false, true},
+	} {
+		args := map[string]any{"key": key, "harness": tc.harness, "scope": "project"}
+		if tc.reset {
+			args["reset"] = true
+		} else {
+			args["value"] = tc.value
+		}
+		resp := keyedCall(t, s, 1, session, "config.tune", args)
+		if toolIsError(t, resp) != tc.invalid {
+			t.Fatalf("tune %+v: %s", tc, resp)
+		}
+		got, err := s.resolveConfigGet(session, key)
+		if err != nil || fmt.Sprint(got.Value) != tc.want {
+			t.Fatalf("get %+v %v", got, err)
+		}
+		resp = keyedCall(t, s, 1, session, "config.get", map[string]any{"key": key})
+		if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), tc.want) {
+			t.Fatal(resp)
+		}
+	}
+	if !isCompactionKey(key) || !isCompactionTuneKey(key) {
+		t.Fatal("missing tune notification classification")
+	}
+	catalog, err := DashboardConfigCatalog("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := catalog.KeyEntries(key, wsconfig.ScopeProject, wsconfigservice.Layers{})
+	if len(entries) == 0 {
+		t.Fatal("missing dashboard key")
+	}
+	for _, e := range entries {
+		if e.Type != "integer" || e.Minimum == nil || *e.Minimum != 100 || e.Default != int64(120) || e.Selectors["harness"] == "" {
+			t.Fatalf("%+v", e)
+		}
+	}
+	for _, value := range []string{"135", "99", "abc"} {
+		_, err := catalog.Validate(wsconfig.ScopeProject, wsconfigservice.Operation{Key: key, Action: "set", Value: value, Selectors: map[string]string{"harness": "codex"}})
+		if (err == nil) != (value == "135") {
+			t.Fatalf("%s: %v", value, err)
+		}
+	}
+}
+
+func TestIdleNudgeTokensConfigAndDashboard(t *testing.T) {
+	s, _, session := manifestServer(t)
+	s.observeHarness("test", "codex")
+	key := wsconfig.ItemCompactionIdleNudgeTokens
+	listed := keyedCall(t, s, 1, session, "config.list", nil)
+	if toolIsError(t, listed) || !strings.Contains(toolText(t, listed), key) {
+		t.Fatal(listed)
+	}
+	for _, tc := range []struct {
+		value, harness, want string
+		invalid, reset       bool
+	}{
+		{"135", "*", "135", false, false},
+		{"150", "codex", "150", false, false},
+		{"-1", "codex", "150", true, false},
+		{"abc", "codex", "150", true, false},
+		{"0", "codex", "0", false, false},
+		{"", "codex", "135", false, true},
+		{"", "*", "100000", false, true},
+	} {
+		args := map[string]any{"key": key, "harness": tc.harness, "scope": "project"}
+		if tc.reset {
+			args["reset"] = true
+		} else {
+			args["value"] = tc.value
+		}
+		resp := keyedCall(t, s, 1, session, "config.tune", args)
+		if toolIsError(t, resp) != tc.invalid {
+			t.Fatalf("tune %+v: %s", tc, resp)
+		}
+		got, err := s.resolveConfigGet(session, key)
+		if err != nil || fmt.Sprint(got.Value) != tc.want {
+			t.Fatalf("get %+v %v", got, err)
+		}
+		resp = keyedCall(t, s, 1, session, "config.get", map[string]any{"key": key})
+		if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), tc.want) {
+			t.Fatal(resp)
+		}
+	}
+	if !isCompactionKey(key) || !isCompactionTuneKey(key) {
+		t.Fatal("missing tune notification classification")
+	}
+	catalog, err := DashboardConfigCatalog("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := catalog.KeyEntries(key, wsconfig.ScopeProject, wsconfigservice.Layers{})
+	if len(entries) == 0 {
+		t.Fatal("missing dashboard key")
+	}
+	for _, e := range entries {
+		if e.Type != "integer" || e.Minimum == nil || *e.Minimum != 0 || e.Default != int64(100000) || e.Selectors["harness"] == "" {
+			t.Fatalf("%+v", e)
+		}
+	}
+	for _, value := range []string{"135", "-1", "abc"} {
+		_, err := catalog.Validate(wsconfig.ScopeProject, wsconfigservice.Operation{Key: key, Action: "set", Value: value, Selectors: map[string]string{"harness": "codex"}})
+		if (err == nil) != (value == "135") {
+			t.Fatalf("%s: %v", value, err)
+		}
+	}
+}
+
+func TestIdleNudgeSecondsConfigAndDashboard(t *testing.T) {
+	s, _, session := manifestServer(t)
+	s.observeHarness("test", "codex")
+	key := wsconfig.ItemCompactionIdleNudgeSeconds
+	listed := keyedCall(t, s, 1, session, "config.list", nil)
+	if toolIsError(t, listed) || !strings.Contains(toolText(t, listed), key) {
+		t.Fatal(listed)
+	}
+	maxSec := strconv.FormatInt(wsconfig.MaxCompactionIdleNudgeSeconds, 10)
+	overflowSec := strconv.FormatInt(wsconfig.MaxCompactionIdleNudgeSeconds+1, 10)
+	for _, tc := range []struct {
+		value, harness, want string
+		invalid, reset       bool
+	}{
+		{"135", "*", "135", false, false},
+		{"150", "codex", "150", false, false},
+		{maxSec, "codex", maxSec, false, false},
+		{overflowSec, "codex", maxSec, true, false},
+		{"-1", "codex", maxSec, true, false},
+		{"abc", "codex", maxSec, true, false},
+		{"0", "codex", maxSec, true, false},
+		{"", "codex", "135", false, true},
+		{"", "*", "1500", false, true},
+	} {
+		args := map[string]any{"key": key, "harness": tc.harness, "scope": "project"}
+		if tc.reset {
+			args["reset"] = true
+		} else {
+			args["value"] = tc.value
+		}
+		resp := keyedCall(t, s, 1, session, "config.tune", args)
+		if toolIsError(t, resp) != tc.invalid {
+			t.Fatalf("tune %+v: %s", tc, resp)
+		}
+		got, err := s.resolveConfigGet(session, key)
+		if err != nil || fmt.Sprint(got.Value) != tc.want {
+			t.Fatalf("get %+v %v", got, err)
+		}
+		resp = keyedCall(t, s, 1, session, "config.get", map[string]any{"key": key})
+		if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), tc.want) {
+			t.Fatal(resp)
+		}
+	}
+	if !isCompactionKey(key) || !isCompactionTuneKey(key) {
+		t.Fatal("missing tune notification classification")
+	}
+	catalog, err := DashboardConfigCatalog("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := catalog.KeyEntries(key, wsconfig.ScopeProject, wsconfigservice.Layers{})
+	if len(entries) == 0 {
+		t.Fatal("missing dashboard key")
+	}
+	for _, e := range entries {
+		if e.Type != "integer" || e.Minimum == nil || *e.Minimum != 1 || e.Maximum == nil || *e.Maximum != wsconfig.MaxCompactionIdleNudgeSeconds || e.Default != int64(1500) || e.Selectors["harness"] == "" {
+			t.Fatalf("%+v", e)
+		}
+	}
+	for _, tc := range []struct {
+		value string
+		ok    bool
+	}{{"135", true}, {maxSec, true}, {overflowSec, false}, {"0", false}, {"-1", false}, {"abc", false}} {
+		_, err := catalog.Validate(wsconfig.ScopeProject, wsconfigservice.Operation{Key: key, Action: "set", Value: tc.value, Selectors: map[string]string{"harness": "codex"}})
+		if (err == nil) != tc.ok {
+			t.Fatalf("%s: %v", tc.value, err)
 		}
 	}
 }

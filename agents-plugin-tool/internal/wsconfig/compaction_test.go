@@ -3,7 +3,9 @@ package wsconfig
 import (
 	"encoding/json"
 	"os"
+	"strconv"
 	"testing"
+	"time"
 )
 
 type compactionSession map[string]string
@@ -118,16 +120,16 @@ func TestCompactionLayerMajorAndLegacyRoundTrip(t *testing.T) {
 	}
 	// Lead legacy values are not consulted for worker keys.
 	got, _, err := r.Compaction("session", "compaction.worker_advisory", "pi", "")
-	if err != nil || got.Value != "50%|200k" {
+	if err != nil || got.Value != "70%|200k" {
 		t.Fatalf("worker inherited lead legacy: %+v %v", got, err)
 	}
 }
 
 func TestCompactionWorkerDefaultThresholdsAcrossWindows(t *testing.T) {
-	if CompactionDefaults["compaction.worker_advisory"] != "50%|200k" || CompactionDefaults["compaction.worker_hard"] != "80%|500k" {
-		t.Fatalf("worker defaults = (%q, %q), want (50%%|200k, 80%%|500k)", CompactionDefaults["compaction.worker_advisory"], CompactionDefaults["compaction.worker_hard"])
+	if CompactionDefaults["compaction.worker_advisory"] != "70%|200k" || CompactionDefaults["compaction.worker_hard"] != "80%|500k" {
+		t.Fatalf("worker defaults = (%q, %q), want (70%%|200k, 80%%|500k)", CompactionDefaults["compaction.worker_advisory"], CompactionDefaults["compaction.worker_hard"])
 	}
-	if CompactionDefaults["compaction.lead_advisory"] != "60%|180k" || CompactionDefaults["compaction.lead_hard"] != "80%|230k" {
+	if CompactionDefaults["compaction.lead_advisory"] != "70%|180k" || CompactionDefaults["compaction.lead_hard"] != "80%|250k" {
 		t.Fatalf("lead defaults drifted: (%q, %q)", CompactionDefaults["compaction.lead_advisory"], CompactionDefaults["compaction.lead_hard"])
 	}
 	adv, err := ParseThreshold(CompactionDefaults["compaction.worker_advisory"])
@@ -143,8 +145,8 @@ func TestCompactionWorkerDefaultThresholdsAcrossWindows(t *testing.T) {
 		soft   float64
 		hard   float64
 	}{
-		{window: 128_000, soft: 64_000, hard: 102_400},
-		{window: 200_000, soft: 100_000, hard: 160_000},
+		{window: 128_000, soft: 89_600, hard: 102_400},
+		{window: 200_000, soft: 140_000, hard: 160_000},
 		{window: 500_000, soft: 200_000, hard: 400_000},
 		{window: 1_000_000, soft: 200_000, hard: 500_000},
 	} {
@@ -220,4 +222,134 @@ func TestCompactionSummaryModeLayerMajor(t *testing.T) {
 	check(CompactionSummaryPooled, ScopeSession)
 	r.sessionR = compactionSession{ItemCompactionSummaryMode: CompactionSummaryPooled, ItemCompactionSummaryMode + ".codex": CompactionSummarySelf}
 	check(CompactionSummarySelf, ScopeSession)
+}
+
+func TestNativeFallbackPercent(t *testing.T) {
+	for raw, want := range map[string]int{"100": 100, "120": 120, " 150 ": 150} {
+		got, err := ParseNativeFallbackPercent(raw)
+		if err != nil || got != want {
+			t.Fatalf("%q: %d %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{"", "99", "0", "-5", "120%", "120.5", "abc"} {
+		if _, err := ParseNativeFallbackPercent(raw); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+	key := ItemCompactionNativeFallbackPercent
+	if CompactionDefaults[key] != "120" || DefaultScope(key) != ScopeProject {
+		t.Fatal("default or scope drift")
+	}
+	r := NewResolver(Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}, nil, nil, nil)
+	for _, tc := range []struct {
+		key, value    string
+		scope         Scope
+		harness, want string
+	}{
+		{key + ".codex", "135", ScopeGlobal, "codex", "135"},
+		{key, "140", ScopeProject, "codex", "140"},
+		{key + ".codex", "150", ScopeProject, "codex", "150"},
+		{key, "140", ScopeProject, "*", "140"},
+	} {
+		if err := r.Set(tc.key, tc.value, SetOptions{ExplicitScope: tc.scope}); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := r.Compaction("", key, tc.harness, "")
+		if err != nil || got.Value != tc.want {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}
+
+func TestCompactionLegacyThresholdPoints(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want float64
+	}{
+		{"60%", 120000}, {"150k", 150000}, {"60%|180k", 120000},
+	} {
+		th, err := ParseThreshold(tc.raw)
+		if err != nil || th.Point(200000) != tc.want {
+			t.Fatalf("%s: %+v %v", tc.raw, th, err)
+		}
+	}
+}
+
+func TestIdleNudgeTokens(t *testing.T) {
+	for raw, want := range map[string]int{"0": 0, "100000": 100000, " 150 ": 150} {
+		got, err := ParseIdleNudgeTokens(raw)
+		if err != nil || got != want {
+			t.Fatalf("%q: %d %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{"", "-1", "abc", "1.5"} {
+		if _, err := ParseIdleNudgeTokens(raw); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+	key := ItemCompactionIdleNudgeTokens
+	if CompactionDefaults[key] != "100000" || DefaultScope(key) != ScopeProject {
+		t.Fatal("default or scope drift")
+	}
+	r := NewResolver(Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}, nil, nil, nil)
+	for _, tc := range []struct {
+		key, value    string
+		scope         Scope
+		harness, want string
+	}{
+		{key + ".codex", "135", ScopeGlobal, "codex", "135"},
+		{key, "140", ScopeProject, "codex", "140"},
+		{key + ".codex", "150", ScopeProject, "codex", "150"},
+		{key, "140", ScopeProject, "*", "140"},
+	} {
+		if err := r.Set(tc.key, tc.value, SetOptions{ExplicitScope: tc.scope}); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := r.Compaction("", key, tc.harness, "")
+		if err != nil || got.Value != tc.want {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+}
+
+func TestIdleNudgeSeconds(t *testing.T) {
+	maxRaw := strconv.FormatInt(MaxCompactionIdleNudgeSeconds, 10)
+	overflowRaw := strconv.FormatInt(MaxCompactionIdleNudgeSeconds+1, 10)
+	for raw, want := range map[string]int64{"1": 1, "1500": 1500, " 150 ": 150, maxRaw: MaxCompactionIdleNudgeSeconds} {
+		got, err := ParseIdleNudgeSeconds(raw)
+		if err != nil || got != want {
+			t.Fatalf("%q: %d %v", raw, got, err)
+		}
+		if d := time.Duration(got) * time.Second; d <= 0 {
+			t.Fatalf("%q overflowed duration: %v", raw, d)
+		}
+	}
+	for _, raw := range []string{"", "0", "-5", "abc", "1.5", overflowRaw, "9223372036854775807"} {
+		if _, err := ParseIdleNudgeSeconds(raw); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+	key := ItemCompactionIdleNudgeSeconds
+	if CompactionDefaults[key] != "1500" || DefaultScope(key) != ScopeProject {
+		t.Fatal("default or scope drift")
+	}
+	r := NewResolver(Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}, nil, nil, nil)
+	for _, tc := range []struct {
+		key, value    string
+		scope         Scope
+		harness, want string
+	}{
+		{key + ".codex", "135", ScopeGlobal, "codex", "135"},
+		{key, "140", ScopeProject, "codex", "140"},
+		{key + ".codex", "150", ScopeProject, "codex", "150"},
+		{key, "140", ScopeProject, "*", "140"},
+	} {
+		if err := r.Set(tc.key, tc.value, SetOptions{ExplicitScope: tc.scope}); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := r.Compaction("", key, tc.harness, "")
+		if err != nil || got.Value != tc.want {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
 }

@@ -57,6 +57,44 @@
   function selectionMentions(range, ta, tf, text) {
     var entries = boardQ("[data-entry]").filter(function (el) { return range.intersectsNode(el); });
     if (!entries.length) {
+      if (boardQ(".wsv-cam-viewport").some(function (el) { return range.intersectsNode(el); })) {
+        // Read styles on live nodes: stylesheet visibility is lost in a clone.
+        // Copy only intersecting nodes, clipping text at the range endpoints.
+        var fragment = doc.createDocumentFragment(), root = range.commonAncestorContainer;
+        // A closed disclosure renders only its first direct summary branch.
+        function closedDetailBody(node) {
+          var parent = node.parentNode;
+          return parent && parent.nodeType === 1 && parent.matches("details:not([open])") && node !== parent.querySelector(":scope > summary");
+        }
+        function copySelected(node, parent) {
+          if (!range.intersectsNode(node) || closedDetailBody(node)) return;
+          if (node.nodeType === 3) {
+            var style = window.getComputedStyle(node.parentNode);
+            if (style.visibility === "hidden" || style.visibility === "collapse") return;
+            var start = node === range.startContainer ? range.startOffset : 0;
+            var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+            parent.appendChild(doc.createTextNode(node.nodeValue.slice(start, end)));
+          } else if (node.nodeType === 1) {
+            if (node.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(node).display === "none") return;
+            var clone = node.cloneNode(false);
+            parent.appendChild(clone);
+            Array.prototype.forEach.call(node.childNodes, function (child) { copySelected(child, clone); });
+          }
+        }
+        // The common ancestor itself is not included by cloneContents either.
+        var ancestor = root.nodeType === 1 ? root : root.parentNode, excluded = false;
+        for (var el = ancestor; el && el.nodeType === 1; el = el.parentNode) {
+          if (closedDetailBody(el) || el.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(el).display === "none") { excluded = true; break; }
+        }
+        if (!excluded) Array.prototype.forEach.call(root.childNodes, function (child) { copySelected(child, fragment); });
+        // Detached textContent omits rendered block and explicit line breaks.
+        fragment.querySelectorAll("br, p, div, li, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6").forEach(function (el) {
+          el.parentNode.insertBefore(doc.createTextNode("\n"), el);
+          if (el.tagName.toLowerCase() !== "br") el.parentNode.insertBefore(doc.createTextNode("\n"), el.nextSibling);
+          else el.remove();
+        });
+        text = fragment.textContent.replace(/\n{3,}/g, "\n\n").trim();
+      }
       var plain = ta === tf && mentionOf(ta.getAttribute("data-topic"), itemIdAt(range.startContainer), itemIdAt(range.endContainer), text);
       return plain ? [plain] : [];
     }
@@ -65,7 +103,7 @@
     var walk = doc.createTreeWalker(base, 4), node;
     while ((node = walk.nextNode())) {
       var el = selEl(node), topic = el && el.closest("section.topic[data-topic]");
-      if (!topic || !inBoard(el) || !range.intersectsNode(node) || el.closest("script, style, template, [hidden]")) continue;
+      if (!topic || !inBoard(el) || !range.intersectsNode(node) || el.closest("script, style, template, [hidden], .wsv-cam-viewport")) continue;
       if (el.getClientRects && !el.getClientRects().length) continue;
       var start = node === range.startContainer ? range.startOffset : 0;
       var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
@@ -94,6 +132,8 @@
     if (!region("board") || !sel || sel.isCollapsed || !sel.rangeCount) return null;
     var a = selEl(sel.anchorNode), f = selEl(sel.focusNode), act = doc.activeElement;
     if (!a || !f || !inBoard(a) || !inBoard(f)) return null;
+    var diagram = a.closest(".wsv-cam-viewport");
+    if (diagram && diagram === f.closest(".wsv-cam-viewport")) return null;
     if (act && (/^(TEXTAREA|INPUT)$/.test(act.tagName) || act.isContentEditable) && inBoard(act)) return null;
     var ta = a.closest("section.topic[data-topic]"), tf = f.closest("section.topic[data-topic]");
     if (!ta || !tf) return null;

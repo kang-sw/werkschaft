@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
@@ -61,6 +62,13 @@ type ExtNotificationHandler func(pluginID, method string, params json.RawMessage
 
 // SupervisorOptions configures a per-plugin ws-ext/v1 Supervisor.
 type SupervisorOptions struct {
+	// BeforeStart optionally refreshes and re-validates a plugin's PluginSpec
+	// immediately before process launch (used by local-dev extensions to detect
+	// on-disk ws-extension.json changes and enforce ErrTrustConsentRequired).
+	// Invoked outside r.mu; write-back to r.spec holds r.mu and checks
+	// !r.uninstalled && r.stopEpoch == startEpoch.
+	// Nil or non-local plugins perform zero extra disk I/O.
+	BeforeStart    func(spec PluginSpec) (PluginSpec, error)
 	StateStore     *StateStore
 	CredStore      *wscred.Store
 	Cache          *CacheStore
@@ -101,10 +109,13 @@ type Supervisor struct {
 	netCfg NetworkConfig
 
 	mu          sync.Mutex
-	closed      bool
+	closed      atomic.Bool
 	plugins     map[string]*pluginRunner
 	blobFetchMu sync.Mutex
 	blobFetches map[blobFetchKey]*blobFetchFlight
+
+	// Optional test scheduler; set before any runners start.
+	dispatchBackgroundSync func(func())
 }
 
 // NewSupervisor creates a Supervisor backed by opts.StateStore and optional
@@ -170,7 +181,7 @@ func (s *Supervisor) Register(spec PluginSpec, defaultEnabled bool) (PluginSnaps
 	}
 
 	s.mu.Lock()
-	if s.closed {
+	if s.closed.Load() {
 		s.mu.Unlock()
 		return PluginSnapshot{}, errors.New("supervisor is closed")
 	}
@@ -249,6 +260,9 @@ func (s *Supervisor) SetRunMode(ctx context.Context, pluginID, runMode string) (
 	runner.mu.Lock()
 	runner.state = state
 	effective := state.EffectiveRunMode(runner.spec.RunMode)
+	if effective != RunModeBackground {
+		runner.syncStartTransport = nil
+	}
 	enabled := state.Enabled
 	running := runner.proc != nil
 	if running {
@@ -257,7 +271,7 @@ func (s *Supervisor) SetRunMode(ctx context.Context, pluginID, runMode string) (
 	}
 	runner.mu.Unlock()
 
-	if enabled && effective == RunModeBackground && !running {
+	if enabled && effective == RunModeBackground {
 		runner.triggerBackgroundStart()
 	}
 	snap := runner.snapshot()
@@ -304,6 +318,9 @@ func (s *Supervisor) Restart(ctx context.Context, pluginID string) (PluginSnapsh
 
 	if enabled {
 		if err := runner.ensureRunning(ctx); err != nil {
+			if errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) {
+				runner.recordStartFailure(err)
+			}
 			return runner.snapshot(), err
 		}
 	}
@@ -333,6 +350,9 @@ func (s *Supervisor) OnUpgrade(ctx context.Context, spec PluginSpec) (PluginSnap
 
 	if enabled && effective == RunModeBackground {
 		if err := runner.ensureRunning(ctx); err != nil {
+			if errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) {
+				runner.recordStartFailure(err)
+			}
 			return runner.snapshot(), err
 		}
 	}
@@ -656,11 +676,11 @@ func (s *Supervisor) Snapshots() []PluginSnapshot {
 // Close stops all supervised plugins cleanly in parallel.
 func (s *Supervisor) Close(ctx context.Context) error {
 	s.mu.Lock()
-	if s.closed {
+	if s.closed.Load() {
 		s.mu.Unlock()
 		return nil
 	}
-	s.closed = true
+	s.closed.Store(true)
 	runners := make([]*pluginRunner, 0, len(s.plugins))
 	for _, r := range s.plugins {
 		runners = append(runners, r)
@@ -704,6 +724,10 @@ type pluginRunner struct {
 	proc               *managedProc
 	transport          *Transport
 	loopCancel         context.CancelFunc
+
+	// The transport identifies a process generation; pending serializes mode re-entry.
+	syncStartTransport *Transport
+	syncStartPending   bool
 
 	starting    bool
 	startDone   chan struct{}
@@ -806,14 +830,58 @@ func (r *pluginRunner) triggerBackgroundStart() {
 		defer cancel()
 		if err := r.ensureRunning(ctx); err != nil {
 			r.recordStartFailure(err)
+			return
 		}
+		r.mu.Lock()
+		tr := r.transport
+		r.mu.Unlock()
+		r.queueBackgroundSync(tr)
 	}()
 }
 
+// startBackgroundSync runs only on the background worker, never on an HTTP caller.
+// Probe even without sync_push: v1 capabilities do not enumerate supported methods.
+func (r *pluginRunner) queueBackgroundSync(tr *Transport) {
+	work := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), r.sup.timing.InitializeTimeout+5*time.Second)
+		defer cancel()
+		r.startBackgroundSync(ctx, tr)
+	}
+	if dispatch := r.sup.dispatchBackgroundSync; dispatch != nil {
+		dispatch(work)
+	} else {
+		go work()
+	}
+}
+
+func (r *pluginRunner) startBackgroundSync(ctx context.Context, tr *Transport) {
+	r.mu.Lock()
+	if tr == nil || r.transport != tr || r.proc == nil || !r.state.Enabled || r.state.EffectiveRunMode(r.spec.RunMode) != RunModeBackground || r.sup.isClosed() || r.syncStartPending || r.syncStartTransport == tr {
+		r.mu.Unlock()
+		return
+	}
+	r.syncStartTransport = tr
+	r.syncStartPending = true
+	r.mu.Unlock()
+	err := tr.Call(ctx, MethodSyncStart, map[string]any{}, nil)
+	r.mu.Lock()
+	r.syncStartPending = false
+	next := r.transport
+	retry := next != nil && (r.syncStartTransport != tr || next != tr)
+	r.mu.Unlock()
+	// Missing optional methods must not become process-start failures.
+	var rpcErr *RPCError
+	if err != nil && !(errors.As(err, &rpcErr) && rpcErr.Code == JSONRPCMethodNotFound) {
+		r.sup.emitLog(LogEntry{PluginID: r.pluginID, Source: "host", Level: "warn", Message: "background sync/start: " + err.Error(), At: r.sup.now()})
+	}
+	if retry {
+		r.queueBackgroundSync(next)
+	}
+}
+
 func (s *Supervisor) isClosed() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.closed
+	// Runner paths call this while holding r.mu; never acquire s.mu here.
+	return s.closed.Load()
 }
 
 func (r *pluginRunner) waitRunning(ctx context.Context) error {
@@ -852,6 +920,9 @@ func (r *pluginRunner) waitRunning(ctx context.Context) error {
 
 func (r *pluginRunner) call(ctx context.Context, method string, params any, out any) error {
 	if err := r.ensureRunning(ctx); err != nil {
+		if errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) {
+			r.recordStartFailure(err)
+		}
 		return err
 	}
 	r.mu.Lock()
@@ -938,6 +1009,25 @@ func (r *pluginRunner) ensureRunning(ctx context.Context) error {
 }
 
 func (r *pluginRunner) startAndInitialize(ctx context.Context, epoch uint64, spec PluginSpec, state PluginState) error {
+	if r.sup.opts.BeforeStart != nil {
+		refreshed, err := r.sup.opts.BeforeStart(spec)
+		r.mu.Lock()
+		if r.stopEpoch != epoch || r.uninstalled || !r.state.Enabled || r.sup.isClosed() {
+			uninstalled := r.uninstalled
+			r.mu.Unlock()
+			if uninstalled {
+				return ErrPluginNotFound
+			}
+			return ErrPluginDisabled
+		}
+		if err != nil {
+			r.mu.Unlock()
+			return err
+		}
+		r.spec = refreshed
+		r.mu.Unlock()
+		spec = refreshed
+	}
 	cmd, err := buildAdapterCommand(spec, r.sup.netCfg, r.sup.launchOpts())
 	if err != nil {
 		return err
@@ -1065,6 +1155,7 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, epoch uint64, spe
 	go r.watchExit(gen, mp, tr, stdoutR, loopCancel)
 	go r.pingLoop(loopCtx, gen, mp, tr)
 	go r.idleLoop(loopCtx, gen)
+	r.queueBackgroundSync(tr)
 	return nil
 }
 
@@ -1597,9 +1688,9 @@ func (r *pluginRunner) watchExit(gen uint64, mp *managedProc, tr *Transport, std
 }
 
 func (r *pluginRunner) recordStartFailure(err error) {
-	if errors.Is(err, ErrPluginDisabled) || errors.Is(err, ErrPluginNotFound) || errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrManualRestartRequired) {
+	if errors.Is(err, ErrPluginDisabled) || errors.Is(err, ErrPluginNotFound) || errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) || errors.Is(err, ErrManualRestartRequired) {
 		r.mu.Lock()
-		if errors.Is(err, ErrTrustConsentRequired) {
+		if errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) {
 			r.status = StateError
 			r.message = err.Error()
 		}
@@ -1730,14 +1821,15 @@ func (r *pluginRunner) stopIfGeneration(ctx context.Context, gen uint64) {
 // the adapter has not exited in time.
 func (r *pluginRunner) gracefulShutdown(mp *managedProc, tr *Transport) {
 	drain := r.sup.timing.ShutdownDrainWindow
-	deadline := time.Now().Add(drain)
-
+	timer := time.NewTimer(drain)
+	defer timer.Stop()
 	if tr != nil {
 		rpcWait := drain / 2
 		if rpcWait < 50*time.Millisecond {
 			rpcWait = drain
 		}
 		rpcCtx, cancel := context.WithTimeout(context.Background(), rpcWait)
+		defer cancel()
 		rpcDone := make(chan struct{})
 		go func() {
 			_ = tr.Call(rpcCtx, MethodExtShutdown, map[string]any{}, nil)
@@ -1745,36 +1837,29 @@ func (r *pluginRunner) gracefulShutdown(mp *managedProc, tr *Transport) {
 		}()
 		select {
 		case <-mp.Done():
-			cancel()
 			_ = tr.Close()
 			return
 		case <-rpcDone:
-			cancel()
-		}
-		// Close stdin so a conforming adapter exits on EOF even if ext/shutdown
-		// returned immediately without terminating the process yet.
-		_ = tr.CloseStdin()
-	}
-
-	remaining := time.Until(deadline)
-	if remaining > 0 {
-		timer := time.NewTimer(remaining)
-		select {
-		case <-mp.Done():
-			timer.Stop()
-			if tr != nil {
-				_ = tr.Close()
-			}
-			return
+		case <-rpcCtx.Done():
 		case <-timer.C:
+			// Kill must not depend on either Write or Close completing.
+			go tr.Close()
+			_ = mp.Kill()
+			<-mp.Done()
+			return
 		}
+		go tr.CloseStdin()
 	}
-
+	select {
+	case <-mp.Done():
+	case <-timer.C:
+		_ = mp.Kill()
+		<-mp.Done()
+	}
 	if tr != nil {
 		_ = tr.Close()
 	}
-	_ = mp.Kill()
-	<-mp.Done()
+
 }
 
 func filterNonSecretConfig(raw map[string]any, secretKeys []string) map[string]any {

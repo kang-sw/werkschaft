@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -99,6 +100,25 @@ func validateCompactionLeadModeTarget(key, harness, value string, registries ...
 	return nil
 }
 
+var compactionNativeFallbackPercentKey = declaredConfigKey{
+	Key:          wsconfig.ItemCompactionNativeFallbackPercent,
+	Type:         declaredTypeInteger,
+	Minimum:      int64Ptr(100),
+	DefaultScope: wsconfig.ScopeProject,
+	Default:      strconv.Itoa(wsconfig.DefaultCompactionNativeFallbackPercent),
+	DefaultValue: int64(wsconfig.DefaultCompactionNativeFallbackPercent),
+}
+
+func compactionNativeFallbackPercentEntry() configKeyEntry {
+	return configKeyEntry{
+		Key: wsconfig.ItemCompactionNativeFallbackPercent, WriterTool: "config.tune", ResetTool: "config.tune",
+		ResolverBacked: true, HarnessApplicable: true, NoAgentVisible: true,
+		SelectorFields: []tuningField{{Name: "harness", Description: "Harness override; * writes the shared layer value.", Enum: promptHarnessEnum}, {Name: "scope", Enum: wsconfig.ScopeSchemaEnum()}},
+		ValueFields:    []tuningField{{Name: "value", Description: "Automatic native fallback threshold as a percentage of the lead hard compaction point; integer >= 100."}},
+		Declared:       &compactionNativeFallbackPercentKey,
+	}
+}
+
 func compactionKeyEntry(key string) configKeyEntry {
 	return configKeyEntry{Key: key, WriterTool: "config.tune", ResetTool: "config.tune", ResolverBacked: true, HarnessApplicable: true, NoAgentVisible: true,
 		SelectorFields: []tuningField{{Name: "harness", Description: "Harness override; * writes the shared layer value.", Enum: promptHarnessEnum}, {Name: "scope", Enum: wsconfig.ScopeSchemaEnum()}},
@@ -176,16 +196,7 @@ func (s *Server) compactAdvertisesSummary() bool {
 
 // compactTool is discoverable before use; an older daemon refuses the unknown
 // tool. It never falls back to sending a slash prompt from a caller.
-func compactTool() map[string]any {
-	return map[string]any{"name": "compact", "description": "Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{
-		"session_key":    map[string]any{"type": "string", "description": "Your ws session key."},
-		"summary":        wscompact.LeadSummarySchema(),
-		"agenda_updates": map[string]any{"type": "object", "description": "Self-only map: key -> null (clear) or {value, merge?} (wrap plain values in {value: ...})."},
-		"target":         map[string]any{"type": "string", "description": "Self key or owned descendant key/id:<id>; default self."},
-		"resume":         map[string]any{"type": "boolean", "description": "Continue turn after compaction; defaults true for self, false for descendant."},
-		"format":         map[string]any{"type": "string", "enum": []string{"text", "json"}},
-	}, "required": []string{"session_key"}}}
-}
+func compactTool() map[string]any { tool, _ := generatedToolDefByName("compact"); return tool }
 
 // selectCompactSummaryArg resolves the carry-forward summary input on compact.
 // Canonical `summary` wins when non-nil and non-empty; otherwise legacy
@@ -416,4 +427,113 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 		text += "\nsummary warnings: " + strings.Join(warnings, "; ")
 	}
 	return toolTextResponse(id, text, nil)
+}
+
+func compactionConfigEntries() []configKeyEntry {
+	return []configKeyEntry{
+		compactionLeadModeEntry(),
+		compactionSummaryModeEntry(),
+		compactionWorkerModeEntry(),
+		compactionKeyEntry("compaction.lead_advisory"),
+		compactionKeyEntry("compaction.lead_hard"),
+		compactionKeyEntry("compaction.worker_advisory"),
+		compactionKeyEntry("compaction.worker_hard"),
+		compactionNativeFallbackPercentEntry(),
+		compactionIdleNudgeTokensEntry(),
+		compactionIdleNudgeSecondsEntry(),
+	}
+}
+
+var compactionIdleNudgeTokensKey = declaredConfigKey{
+	Key:  wsconfig.ItemCompactionIdleNudgeTokens,
+	Type: declaredTypeInteger, Minimum: int64Ptr(0),
+	DefaultScope: wsconfig.ScopeProject,
+	Default:      wsconfig.CompactionDefaults[wsconfig.ItemCompactionIdleNudgeTokens],
+	DefaultValue: int64(wsconfig.DefaultCompactionIdleNudgeTokens),
+	Description:  "Context token threshold for an idle compaction suggestion; 0 disables the suggestion.",
+}
+
+func compactionIdleNudgeTokensEntry() configKeyEntry {
+	e := compactionNativeFallbackPercentEntry()
+	e.Key = wsconfig.ItemCompactionIdleNudgeTokens
+	e.Declared = &compactionIdleNudgeTokensKey
+	e.ValueFields = []tuningField{{Name: "value", Description: "Context token threshold for an idle compaction suggestion; 0 disables the suggestion."}}
+	e.Normalize = func(value string) (string, error) {
+		n, err := wsconfig.ParseIdleNudgeTokens(value)
+		return strconv.Itoa(n), err
+	}
+	return e
+}
+
+var compactionIdleNudgeSecondsKey = declaredConfigKey{
+	Key:  wsconfig.ItemCompactionIdleNudgeSeconds,
+	Type: declaredTypeInteger, Minimum: int64Ptr(1), Maximum: int64Ptr(wsconfig.MaxCompactionIdleNudgeSeconds),
+	DefaultScope: wsconfig.ScopeProject,
+	Default:      wsconfig.CompactionDefaults[wsconfig.ItemCompactionIdleNudgeSeconds],
+	DefaultValue: int64(wsconfig.DefaultCompactionIdleNudgeSeconds),
+	Description:  "Idle duration in seconds before suggesting compaction; positive integer.",
+}
+
+func compactionIdleNudgeSecondsEntry() configKeyEntry {
+	e := compactionNativeFallbackPercentEntry()
+	e.Key = wsconfig.ItemCompactionIdleNudgeSeconds
+	e.Declared = &compactionIdleNudgeSecondsKey
+	e.ValueFields = []tuningField{{Name: "value", Description: "Idle duration in seconds before suggesting compaction; positive integer."}}
+	e.Normalize = func(value string) (string, error) {
+		n, err := wsconfig.ParseIdleNudgeSeconds(value)
+		return strconv.FormatInt(n, 10), err
+	}
+	return e
+}
+
+func appendCompactionTuningKnobs(resolver *wsconfig.Resolver, sessionKey, harness string, appendKnob func(configKeyEntry, tuningKnob), registries ...map[string]wsagent.BackendRegistration) {
+
+	{
+		entry := registryEntryByKey(wsconfig.ItemCompactionLeadMode)
+		rv, _, _ := resolveCompactionValue(resolver, sessionKey, entry.Key, harness, registries...)
+		def := wsconfig.CompactionDefaults[entry.Key]
+		appendKnob(entry, tuningKnob{
+			ID:             entry.Key,
+			Kind:           "workflow_preference",
+			Description:    "Hosted lead compaction mode: native uses the harness's built-in compaction; ws uses ws-managed checkpoints and native session rotation. Backends without native compaction always run ws.",
+			Writer:         tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key}},
+			Reset:          &tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key, "reset": "true"}},
+			SelectorFields: entry.SelectorFields,
+			ValueFields:    entry.ValueFields,
+			Current:        tuningScopedValue{Value: rv.Value, Scope: string(rv.Scope)},
+			Default:        &def,
+		})
+	}
+
+	{
+		entry := registryEntryByKey(wsconfig.ItemCompactionWorkerMode)
+		rv, _, _ := resolveCompactionValue(resolver, sessionKey, entry.Key, harness, registries...)
+		def := wsconfig.CompactionDefaults[entry.Key]
+		appendKnob(entry, tuningKnob{
+			ID:             entry.Key,
+			Kind:           "workflow_preference",
+			Description:    "Hosted worker compaction mode: native uses the harness's built-in compaction; ws uses ws-managed checkpoints and session rotation. Backends without native compaction always run ws.",
+			Writer:         tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key}},
+			Reset:          &tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key, "reset": "true"}},
+			SelectorFields: entry.SelectorFields,
+			ValueFields:    entry.ValueFields,
+			Current:        tuningScopedValue{Value: rv.Value, Scope: string(rv.Scope)},
+			Default:        &def,
+		})
+	}
+
+	for _, key := range []string{"compaction.lead_advisory", "compaction.lead_hard", "compaction.worker_advisory", "compaction.worker_hard"} {
+		entry := registryEntryByKey(key)
+		rv, _, _ := resolveCompactionValue(resolver, sessionKey, key, harness, registries...)
+		def := wsconfig.CompactionDefaults[key]
+		appendKnob(entry, tuningKnob{ID: key, Kind: "workflow_preference", Description: "Hosted native compaction threshold, checked at idle boundaries. Advisory asks for durable agenda state; hard queues native compaction. Read at process start and reloaded on config.tune before the next threshold check.", Writer: tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": key}}, Reset: &tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": key, "reset": "true"}}, SelectorFields: entry.SelectorFields, ValueFields: entry.ValueFields, Current: tuningScopedValue{Value: rv.Value, Scope: string(rv.Scope)}, Default: &def})
+	}
+
+	for _, key := range []string{wsconfig.ItemCompactionNativeFallbackPercent, wsconfig.ItemCompactionIdleNudgeTokens, wsconfig.ItemCompactionIdleNudgeSeconds} {
+		entry := registryEntryByKey(key)
+		rv, _, _ := resolveCompactionValue(resolver, sessionKey, entry.Key, harness, registries...)
+		def := wsconfig.CompactionDefaults[entry.Key]
+		appendKnob(entry, tuningKnob{ID: entry.Key, Kind: "workflow_preference", Description: entry.ValueFields[0].Description, Writer: tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key}}, Reset: &tuningWriter{Tool: "config.tune", FixedArguments: map[string]string{"key": entry.Key, "reset": "true"}}, SelectorFields: entry.SelectorFields, ValueFields: entry.ValueFields, Current: tuningScopedValue{Value: rv.Value, Scope: string(rv.Scope)}, Default: &def})
+	}
+
 }

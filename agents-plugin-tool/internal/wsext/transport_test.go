@@ -8,8 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestLifecycleTimingDefaults(t *testing.T) {
@@ -310,5 +314,72 @@ func TestLaunchEnvAndTrustConsentGuard(t *testing.T) {
 		if envMap[k] != want {
 			t.Fatalf("env[%s] = %q, want %q", k, envMap[k], want)
 		}
+	}
+}
+
+// Model an OS pipe whose Close waits until the child is killed. Cancellation
+// must return without waiting for either Write or Close to finish.
+type stalledTransportInput struct {
+	entered chan struct{}
+	release chan struct{}
+	closed  chan struct{}
+	once    sync.Once
+	writes  atomic.Int32
+}
+
+func (w *stalledTransportInput) Write(p []byte) (int, error) {
+	w.writes.Add(1)
+	close(w.entered)
+	<-w.release
+	return 0, io.ErrClosedPipe
+}
+func (w *stalledTransportInput) Close() error {
+	w.once.Do(func() { close(w.closed) })
+	<-w.release
+	return nil
+}
+
+func TestTransportCallCancelsBlockedWrite(t *testing.T) {
+	input := &stalledTransportInput{entered: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
+	outR, outW := io.Pipe()
+	tr := NewTransport(input, outR, TransportOptions{})
+	defer outR.Close()
+	defer outW.Close()
+	defer func() {
+		close(input.release)
+		_ = tr.Close()
+		_ = outW.Close()
+		wstestutil.WaitSignal(t, "transport reader stopped", tr.Done())
+		wstestutil.Wait(t, "blocked writer released gate", func() (bool, string) {
+			return len(tr.writeGate) == 0, "waiting for writer completion"
+		})
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	var callErr error
+	go func() { callErr = tr.Call(ctx, "test/blocked", nil, nil); close(done) }()
+	wstestutil.WaitSignal(t, "stdin Write entered", input.entered)
+	cancel()
+	wstestutil.WaitSignal(t, "blocked Call canceled", done)
+	if !errors.Is(callErr, context.Canceled) {
+		t.Fatalf("Call error = %v", callErr)
+	}
+	wstestutil.WaitSignal(t, "cancellation closes stdin", input.closed)
+	for i := 0; i < 16; i++ {
+		canceled, stop := context.WithCancel(context.Background())
+		stop()
+		if err := tr.Call(canceled, "test/queued", nil, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued Call = %v", err)
+		}
+	}
+	if got := input.writes.Load(); got != 1 {
+		t.Fatalf("active writes = %d, want 1", got)
+	}
+	tr.pendingMu.Lock()
+	pending := len(tr.pending)
+	tr.pendingMu.Unlock()
+	if pending != 0 {
+		t.Fatalf("pending calls = %d", pending)
 	}
 }

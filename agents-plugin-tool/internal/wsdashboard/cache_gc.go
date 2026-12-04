@@ -245,11 +245,13 @@ func PruneStagedExecutables(dir, exe string) {
 	if exe != "" {
 		exeHash = ExecutableContentHash(exe)
 	}
-	pruneStagedExecutables(dir, exe, exeHash, DefaultCacheGCConfig(), nil)
+	_, _ = pruneStagedExecutables(dir, exe, exeHash, DefaultCacheGCConfig(), nil)
 }
 
-// pruneStagedExecutables keeps the pin set and the newest BinKeep distinct
-// builds, and removes builds past BinMaxAge beyond them, with their sidecars.
+// pruneStagedExecutables keeps pinned entries, builds younger than grace, and
+// at most the newest BinKeep distinct unpinned builds within BinMaxAge. It
+// removes builds past BinMaxAge or beyond BinKeep, plus duplicate-hash copies
+// past grace, together with their sidecars.
 //
 // Pinned, never removed: exe; the macOS stable executable; the executable
 // last-running-executable.json names and its hash's build; the build whose
@@ -258,15 +260,15 @@ func PruneStagedExecutables(dir, exe string) {
 // (directories, symlinks, temp files, unknown metadata). A record that exists
 // but cannot be read stops the pass: the rollback target is then unknown.
 // A file the OS will not remove (a locked Windows image) stays.
-func pruneStagedExecutables(dir, exe, exeHash string, cfg CacheGCConfig, stop func() bool) int {
+func pruneStagedExecutables(dir, exe, exeHash string, cfg CacheGCConfig, stop func() bool) (int, error) {
 	binDir := filepath.Join(dir, stagedBinDir)
 	entries, err := os.ReadDir(binDir)
 	if err != nil {
-		return 0
+		return 0, nil
 	}
-	pins, ok := stagedPins(dir, exe, exeHash)
-	if !ok {
-		return 0
+	pins, err := stagedPins(dir, exe, exeHash)
+	if err != nil {
+		return 0, err
 	}
 	type build struct {
 		sum     string
@@ -311,13 +313,13 @@ func pruneStagedExecutables(dir, exe, exeHash string, cfg CacheGCConfig, stop fu
 	seen := map[string]bool{}
 	for _, b := range builds {
 		if stop != nil && stop() {
-			return removed
+			return removed, nil
 		}
 		rank := len(seen)
 		fresh := !seen[b.sum]
 		seen[b.sum] = true
 		age := now.Sub(b.mod)
-		keepIt := age < cfg.grace() || age <= maxAge || (fresh && rank < keep) || pins.has(b.path, b.sum)
+		keepIt := age < cfg.grace() || (age <= maxAge && fresh && rank < keep) || pins.has(b.path, b.sum)
 		if keepIt {
 			continue
 		}
@@ -335,7 +337,7 @@ func pruneStagedExecutables(dir, exe, exeHash string, cfg CacheGCConfig, stop fu
 	// A sidecar whose build is gone, once it is itself past the grace.
 	for _, entry := range entries {
 		if stop != nil && stop() {
-			return removed
+			return removed, nil
 		}
 		base, ok := strings.CutSuffix(entry.Name(), stagedMetadataSuffix)
 		if !ok || stagedBuildName.FindStringSubmatch(base) == nil || !entry.Type().IsRegular() {
@@ -354,7 +356,7 @@ func pruneStagedExecutables(dir, exe, exeHash string, cfg CacheGCConfig, stop fu
 			removed++
 		}
 	}
-	return removed
+	return removed, nil
 }
 
 type stagedPinSet struct {
@@ -386,9 +388,9 @@ func sameCachePath(a, b string) bool {
 	return err == nil && os.SameFile(ai, bi)
 }
 
-// stagedPins collects what must outlive the pass. ok is false when the
+// stagedPins collects what must outlive the pass. It reports an error when the
 // running-executable record exists but is unusable.
-func stagedPins(dir, exe, exeHash string) (stagedPinSet, bool) {
+func stagedPins(dir, exe, exeHash string) (stagedPinSet, error) {
 	pins := stagedPinSet{sums: map[string]bool{}}
 	pinSum := func(sum string) {
 		if len(sum) >= 16 {
@@ -407,11 +409,11 @@ func stagedPins(dir, exe, exeHash string) (stagedPinSet, bool) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
-		return pins, false
+		return pins, fmt.Errorf("read %s: %w", RunningExecutableFile, err)
 	default:
 		var rec runningExecutable
-		if json.Unmarshal(raw, &rec) != nil {
-			return pins, false
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return pins, fmt.Errorf("parse %s: %w", RunningExecutableFile, err)
 		}
 		if rec.Executable != "" {
 			pins.paths = append(pins.paths, rec.Executable)
@@ -421,7 +423,7 @@ func stagedPins(dir, exe, exeHash string) (stagedPinSet, bool) {
 		}
 		pinSum(rec.SHA256)
 	}
-	return pins, true
+	return pins, nil
 }
 
 // cacheRootOf returns the cache root of a daemon state directory, or false for
@@ -457,7 +459,11 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	if stopped() {
 		return
 	}
-	removed += pruneStagedExecutables(d.dir, d.executable, d.contentHash, cfg, stopped)
+	binRemoved, binErr := pruneStagedExecutables(d.dir, d.executable, d.contentHash, cfg, stopped)
+	if binErr != nil && d.log != nil {
+		fmt.Fprintf(d.log, "dashboard: cache gc skipped staged bin pruning: %v\n", binErr)
+	}
+	removed += binRemoved
 	var registered []Registration
 	var registeredRead, registeredUncertain bool
 	res := wsstate.GCProjects(root, wsstate.GCOptions{

@@ -126,7 +126,7 @@ func (s *Store) Commit(ctx context.Context, opts CommitOptions) (ImportResult, e
 			return err
 		}
 		for _, table := range keyedTables {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM `+table); err != nil {
 				return err
 			}
 		}
@@ -145,7 +145,7 @@ func (s *Store) Commit(ctx context.Context, opts CommitOptions) (ImportResult, e
 			}
 			c.ImportStatus, c.ImportDetail = status, detail
 			res.Status[status]++
-			if _, err := tx.ExecContext(ctx, `UPDATE legacy_captures SET import_status = ?, import_detail = ? WHERE path = ?`, status, detail, c.Path); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `UPDATE legacy_captures SET import_status = ?, import_detail = ? WHERE path = ?`, status, detail, c.Path); err != nil {
 				return err
 			}
 		}
@@ -160,7 +160,7 @@ func (s *Store) Commit(ctx context.Context, opts CommitOptions) (ImportResult, e
 		if err := setImportState(ctx, tx, importComplete, attempt); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES('import_completed_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, s.opts.Now().UTC().Format(time.RFC3339Nano))
+		_, err = tx.ExecContext(driverCtx(ctx), `INSERT INTO meta(key, value) VALUES('import_completed_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, s.opts.Now().UTC().Format(time.RFC3339Nano))
 		return err
 	})
 	if err != nil {
@@ -182,7 +182,7 @@ func loadImportCaptures(ctx context.Context, q querier) ([]Capture, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.QueryContext(ctx, `SELECT reply_id FROM legacy_sessions WHERE missing = 1`)
+	rows, err := q.QueryContext(driverCtx(ctx), `SELECT reply_id FROM legacy_sessions WHERE missing = 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +212,7 @@ func loadImportCaptures(ctx context.Context, q querier) ([]Capture, error) {
 // its bytes (ApplyRemovalFence).
 func unreadableRemoval(ctx context.Context, q querier) (string, error) {
 	var p string
-	err := q.QueryRowContext(ctx, `SELECT path FROM legacy_captures WHERE store = ? AND state = ? ORDER BY path LIMIT 1`,
+	err := q.QueryRowContext(driverCtx(ctx), `SELECT path FROM legacy_captures WHERE store = ? AND state = ? ORDER BY path LIMIT 1`,
 		StoreTrackerHooksConfig, CaptureUnreadable).Scan(&p)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -255,7 +255,7 @@ func importCapture(ctx context.Context, tx *sql.Tx, c Capture, validate LegacyVa
 		if c.Store == StorePermission {
 			// An existing unusable selection fails closed: keep it as an
 			// invalid row, apart from omission.
-			if _, err := tx.ExecContext(ctx, `INSERT INTO permissions(reply_id, state, error) VALUES(?, 'invalid', ?)`, c.ReplyID, c.ReadError); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO permissions(reply_id, state, error) VALUES(?, 'invalid', ?)`, c.ReplyID, c.ReadError); err != nil {
 				return "", "", err
 			}
 		}
@@ -265,7 +265,7 @@ func importCapture(ctx context.Context, tx *sql.Tx, c Capture, validate LegacyVa
 		return ImportRetained, "", nil
 	}
 	// A document rejected halfway leaves none of its rows behind.
-	if _, err := tx.ExecContext(ctx, `SAVEPOINT capture`); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `SAVEPOINT capture`); err != nil {
 		return "", "", err
 	}
 	decodeErr := decodeCapture(ctx, tx, c)
@@ -276,11 +276,11 @@ func importCapture(ctx context.Context, tx *sql.Tx, c Capture, validate LegacyVa
 		}
 	}
 	if decodeErr != nil {
-		if _, err := tx.ExecContext(ctx, `ROLLBACK TO capture`); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `ROLLBACK TO capture`); err != nil {
 			return "", "", err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `RELEASE capture`); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `RELEASE capture`); err != nil {
 		return "", "", err
 	}
 	var future errFuture
@@ -298,7 +298,7 @@ func importCapture(ctx context.Context, tx *sql.Tx, c Capture, validate LegacyVa
 		return "", "", decodeErr // a database error aborts the commit
 	}
 	if c.Store == StorePermission {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO permissions(reply_id, state, body_json, error) VALUES(?, 'invalid', ?, ?)`, c.ReplyID, c.Bytes, invalid.detail); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO permissions(reply_id, state, body_json, error) VALUES(?, 'invalid', ?, ?)`, c.ReplyID, c.Bytes, invalid.detail); err != nil {
 			return "", "", err
 		}
 	}
@@ -429,11 +429,11 @@ func importAgentRecord(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if replyID != c.ReplyID || key == "" || root == "" {
 		return invalidf("not a complete agent record for %s", c.ReplyID)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_records(reply_id, session_gen, snapshot_json) VALUES(?, ?, ?)`, c.ReplyID, c.SessionGen, c.Bytes); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO agent_records(reply_id, session_gen, snapshot_json) VALUES(?, ?, ?)`, c.ReplyID, c.SessionGen, c.Bytes); err != nil {
 		return err
 	}
 	if holderID != "" && holderSeq > 0 && holderSeq <= math.MaxInt64 {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_holder_cursors(reply_id, holder_id, holder_seq) VALUES(?, ?, ?)`, c.ReplyID, holderID, int64(holderSeq)); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO agent_holder_cursors(reply_id, holder_id, holder_seq) VALUES(?, ?, ?)`, c.ReplyID, holderID, int64(holderSeq)); err != nil {
 			return err
 		}
 	}
@@ -465,7 +465,7 @@ func importPermission(ctx context.Context, tx *sql.Tx, c Capture) error {
 			return invalidf("invalid delegated_authority")
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO permissions(reply_id, state, level, delegated_set, delegated, body_json) VALUES(?, 'valid', ?, ?, ?, ?)`,
+	_, err = tx.ExecContext(driverCtx(ctx), `INSERT INTO permissions(reply_id, state, level, delegated_set, delegated, body_json) VALUES(?, 'valid', ?, ?, ?, ?)`,
 		c.ReplyID, level, delegatedSet, delegated, c.Bytes)
 	return err
 }
@@ -486,7 +486,7 @@ func importLabel(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if label == "" {
 		return errIgnored{"empty label"}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO labels(reply_id, label, body_json) VALUES(?, ?, ?)`, c.ReplyID, label, c.Bytes)
+	_, err = tx.ExecContext(driverCtx(ctx), `INSERT INTO labels(reply_id, label, body_json) VALUES(?, ?, ?)`, c.ReplyID, label, c.Bytes)
 	return err
 }
 
@@ -520,7 +520,7 @@ func importAckCheck(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if _, err := member(m, "interruptedAt", &interrupted); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO ack_checks(reply_id, body_json) VALUES(?, ?)`, c.ReplyID, c.Bytes)
+	_, err = tx.ExecContext(driverCtx(ctx), `INSERT INTO ack_checks(reply_id, body_json) VALUES(?, ?)`, c.ReplyID, c.Bytes)
 	return err
 }
 
@@ -540,7 +540,7 @@ func importHiring(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if _, err := member(m, "request_id", &requestID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO hiring(reply_id, enabled, hired, request_id, body_json) VALUES(?, ?, ?, ?, ?)`, c.ReplyID, enabled, hired, requestID, c.Bytes)
+	_, err = tx.ExecContext(driverCtx(ctx), `INSERT INTO hiring(reply_id, enabled, hired, request_id, body_json) VALUES(?, ?, ?, ?, ?)`, c.ReplyID, enabled, hired, requestID, c.Bytes)
 	return err
 }
 
@@ -567,11 +567,11 @@ func importSupport(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO support_state(id, last_json, extra_json) VALUES(1, ?, ?)`, last, extra); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO support_state(id, last_json, extra_json) VALUES(1, ?, ?)`, last, extra); err != nil {
 		return err
 	}
 	for _, store := range sortedKeys(stores) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO support_mappings(store, conversation) VALUES(?, ?)`, store, stores[store]); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO support_mappings(store, conversation) VALUES(?, ?)`, store, stores[store]); err != nil {
 			return err
 		}
 	}
@@ -602,7 +602,7 @@ func importRailLayout(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO rail_layout(id, workspace_order_json, extra_json) VALUES(1, ?, ?)`, orderJSON, extra); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO rail_layout(id, workspace_order_json, extra_json) VALUES(1, ?, ?)`, orderJSON, extra); err != nil {
 		return err
 	}
 	for _, ws := range sortedKeys(workspaces) {
@@ -625,7 +625,7 @@ func importRailLayout(ctx context.Context, tx *sql.Tx, c Capture) error {
 		if _, err := member(w, "children", &kids); err != nil {
 			return invalidf("workspace %q: %v", ws, err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO rail_layout_workspaces(workspace, body_json) VALUES(?, ?)`, ws, []byte(raw)); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO rail_layout_workspaces(workspace, body_json) VALUES(?, ?)`, ws, []byte(raw)); err != nil {
 			return err
 		}
 	}
@@ -653,11 +653,11 @@ func importUsageLatest(ctx context.Context, tx *sql.Tx, c Capture) error {
 		}
 	}
 	source := usageSources[c.Store]
-	if _, err := tx.ExecContext(ctx, `INSERT INTO usage_latest_docs(source) VALUES(?)`, source); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO usage_latest_docs(source) VALUES(?)`, source); err != nil {
 		return err
 	}
 	for i, k := range sortedKeys(m) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_latest(source, position, entry_key, body_json) VALUES(?, ?, ?, ?)`, source, i, k, []byte(m[k])); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO usage_latest(source, position, entry_key, body_json) VALUES(?, ?, ?, ?)`, source, i, k, []byte(m[k])); err != nil {
 			return err
 		}
 	}
@@ -683,7 +683,7 @@ func importUsageLatestAgy(ctx context.Context, tx *sql.Tx, c Capture) error {
 		return err
 	}
 	source := usageSources[c.Store]
-	if _, err := tx.ExecContext(ctx, `INSERT INTO usage_latest_docs(source, extra_json) VALUES(?, ?)`, source, extra); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO usage_latest_docs(source, extra_json) VALUES(?, ?)`, source, extra); err != nil {
 		return err
 	}
 	for i, raw := range groups {
@@ -695,7 +695,7 @@ func importUsageLatestAgy(ctx context.Context, tx *sql.Tx, c Capture) error {
 		if _, err := member(g, "group", &group); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_latest(source, position, entry_key, body_json) VALUES(?, ?, ?, ?)`, source, i, group, []byte(raw)); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO usage_latest(source, position, entry_key, body_json) VALUES(?, ?, ?, ?)`, source, i, group, []byte(raw)); err != nil {
 			return err
 		}
 	}
@@ -760,11 +760,11 @@ func importUsageHistory(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO usage_history_docs(history, extra_json) VALUES(?, ?)`, spec.key, extra); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO usage_history_docs(history, extra_json) VALUES(?, ?)`, spec.key, extra); err != nil {
 		return err
 	}
 	for i, v := range samples {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_samples(history, seq, harness, grp, kind, source, resets_at, as_of, percent, body_json) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO usage_samples(history, seq, harness, grp, kind, source, resets_at, as_of, percent, body_json) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			spec.key, i, v.Harness, v.Group, v.Kind, v.Source, v.ResetsAt, v.AsOf, v.Percent, []byte(records[i])); err != nil {
 			return err
 		}
@@ -804,7 +804,7 @@ func importPiProbe(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if gotKind != kind || observed == "" {
 		return invalidf("probe kind or observation missing")
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO pi_probes(fingerprint, kind, observed_at, body_json) VALUES(?, ?, ?, ?)`, fingerprint, kind, observed, c.Bytes)
+	_, err = tx.ExecContext(driverCtx(ctx), `INSERT INTO pi_probes(fingerprint, kind, observed_at, body_json) VALUES(?, ?, ?, ?)`, fingerprint, kind, observed, c.Bytes)
 	return err
 }
 
@@ -834,13 +834,13 @@ func importMemo(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO memo_docs(workspace_hash, schema_version, extra_json) VALUES(?, ?, ?)`, hash, v, extra); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO memo_docs(workspace_hash, schema_version, extra_json) VALUES(?, ?, ?)`, hash, v, extra); err != nil {
 		return err
 	}
 	for i, raw := range items {
 		if isNull(raw) {
 			// readMemoDoc keeps a null item and memos() skips it.
-			if _, err := tx.ExecContext(ctx, `INSERT INTO memos(workspace_hash, position, memo_id, body_json) VALUES(?, ?, '', ?)`, hash, i, []byte("null")); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO memos(workspace_hash, position, memo_id, body_json) VALUES(?, ?, '', ?)`, hash, i, []byte("null")); err != nil {
 				return err
 			}
 			continue
@@ -851,7 +851,7 @@ func importMemo(ctx context.Context, tx *sql.Tx, c Capture) error {
 		}
 		var id string
 		_, _ = member(item, "id", &id) // memoDoc.memos tolerates a mistyped id
-		if _, err := tx.ExecContext(ctx, `INSERT INTO memos(workspace_hash, position, memo_id, body_json) VALUES(?, ?, ?, ?)`, hash, i, id, []byte(raw)); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO memos(workspace_hash, position, memo_id, body_json) VALUES(?, ?, ?, ?)`, hash, i, id, []byte(raw)); err != nil {
 			return err
 		}
 	}
@@ -894,16 +894,16 @@ func importTrackerHookState(ctx context.Context, tx *sql.Tx, c Capture) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO tracker_hook_state(store_id, nonce, cursor_json, extra_json) VALUES(?, ?, ?, ?)`, storeID, nonce, cursor, extra); err != nil {
+	if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO tracker_hook_state(store_id, nonce, cursor_json, extra_json) VALUES(?, ?, ?, ?)`, storeID, nonce, cursor, extra); err != nil {
 		return err
 	}
 	for _, id := range sortedKeys(processed) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tracker_hook_processed(store_id, nonce, event_id, body_json) VALUES(?, ?, ?, ?)`, storeID, nonce, id, []byte(processed[id])); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO tracker_hook_processed(store_id, nonce, event_id, body_json) VALUES(?, ?, ?, ?)`, storeID, nonce, id, []byte(processed[id])); err != nil {
 			return err
 		}
 	}
 	for _, id := range sortedKeys(due) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tracker_hook_due(store_id, nonce, item_id, at_json) VALUES(?, ?, ?, ?)`, storeID, nonce, id, []byte(due[id])); err != nil {
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO tracker_hook_due(store_id, nonce, item_id, at_json) VALUES(?, ?, ?, ?)`, storeID, nonce, id, []byte(due[id])); err != nil {
 			return err
 		}
 	}

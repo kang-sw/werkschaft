@@ -256,10 +256,11 @@ test('forwarded card iframe wheel cancels smooth jump through the board owner', 
   w.b.dispose();
 });
 
-for (const free of [false, true]) {
-  test('bounded select avoids target rectangle reads, free=' + free, () => {
+for (const overview of [false, true]) {
+  test('bounded select avoids target rectangle reads, overview=' + overview, () => {
     const w = world(10), { ctx: c, nodes } = w;
-    if (!free) c.BoardViewport.suspendForOverview();
+    if (overview) c.doc.documentElement.setAttribute("data-overview", "");
+    assert.equal(c.BoardViewport.free(), true, "Overview preserves the running free canvas");
     nodes[4].getBoundingClientRect = () => assert.fail('select measured a bounded target rectangle');
     assert.equal(c.WsBoardAnchor.select(nodes[4], { smooth: true }), true);
   });

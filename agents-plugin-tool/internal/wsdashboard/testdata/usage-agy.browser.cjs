@@ -15,7 +15,7 @@ const css = [
   readAssetSource('wsdashboard', 'dashboard.css'),
   readAssetSource('wsdashboard', 'usage.css'),
 ].join('\n');
-const scripts = ['rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
+const scripts = ['ws-input.js', 'rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
 const enTable = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'wsi18n', 'tables', 'en.json'), 'utf8'));
 
 const at = Date.UTC(2026, 10, 19, 12, 0);
@@ -113,9 +113,15 @@ const pendingPayload = {
       await page.setContent(`<!doctype html><html data-theme="${theme}" data-mode="index" data-shell><head><style>${css}</style><style>
         body { margin: 0; padding: 12px; background: var(--wb-bg); color: var(--wb-fg); }
         .dwrap { padding: 0; }
+        .dwrap > .top { pointer-events: auto; }
       </style></head><body><div class="dwrap"><div class="top"><span class="tcen"><button class="usage-toggle" type="button" aria-label="Plan usage" aria-expanded="false"></button><span class="talert" id="talert" hidden></span></span></div></div><aside class="rail" id="rail"><div id="r-rail"><div class="rfoot"></div></div></aside></body></html>`);
       await page.evaluate(({ at, payload, enTable }) => {
         Date.now = () => at;
+        window.WsTextFile = Object.fromEntries([
+          'isValidTextAttachmentName', 'textAttachmentBaseName', 'cleanTextFileName',
+          'countTextFileLines', 'decodeUtf8PrefixTrimmed', 'decodeUtf8Fatal',
+          'parseTextBlocks', 'stripTextBlocks', 'planSendTextBudget', 'skipTextFile'
+        ].map(name => [name, () => { throw new Error('Unexpected textfile call: ' + name); }]));
         window.wsI18n = { lang: 'en', t: enTable };
         window.wsT = (key, ...args) => (enTable[key] || key).replace(/\{(\d+)\}/g, (m, i) => i < args.length ? String(args[i]) : m);
         window.wsTn = key => key;
@@ -165,7 +171,7 @@ const pendingPayload = {
         width: el.getBoundingClientRect().width,
         gridCols: getComputedStyle(el.querySelector('.up-cgrid')).gridTemplateColumns.split(' ').length,
       }));
-      assert.ok(wideLayout.width <= 680 && wideLayout.width >= 660, `${theme}: wide popover width ${wideLayout.width}`);
+      assert.ok(Math.abs(wideLayout.width - 1000) <= 1, `${theme}: wide popover width ${wideLayout.width}`);
       assert.equal(wideLayout.gridCols, 2, `${theme}: wide 2-column chart grid`);
       await pop.screenshot({ path: path.join(output, `agy-popover-${theme}.png`) });
 

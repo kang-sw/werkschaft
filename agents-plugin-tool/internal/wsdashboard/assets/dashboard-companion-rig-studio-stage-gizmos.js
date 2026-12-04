@@ -93,6 +93,14 @@
       }
     }
 
+    function resolvePropTarget() {
+      const calProp = opts.getCalibrationPropId?.();
+      if (calProp === "ci_badge" || calProp === "none") return "none";
+      if (calProp) return calProp;
+      const active = opts.getActivePropId();
+      return active === "both" ? "laptop" : active;
+    }
+
     function syncGizmoPositions() {
       if (authorStage?.enabled()) return;
       C.rigStudioPreview.syncLegacyGizmoPositions({
@@ -105,7 +113,7 @@
         boneWorld: opts.boneWorld,
         framing: opts.getFraming(),
         DEG,
-        activePropId: opts.getActivePropId(),
+        activePropId: resolvePropTarget(),
         props: opts.getProps(),
         runtime: opts.getRuntime(),
         clipEditable: opts.getClipEditable(),
@@ -119,14 +127,14 @@
       syncGizmoPositions();
       const activeMode = opts.getActiveMode();
       const activeSide = opts.getActiveSide();
-      const activePropId = opts.getActivePropId();
+      const propTarget = resolvePropTarget();
       let target = null;
       if (opts.getClipEditable() && opts.getPlayingKind() !== "vrma") {
         if (activeMode === "ik") target = activeSide === "left" ? gizmos.ikLeft : gizmos.ikRight;
         else if (activeMode === "pole") target = activeSide === "left" ? gizmos.poleLeft : gizmos.poleRight;
         else if (activeMode === "look") target = gizmos.look;
       }
-      if (activeMode === "prop" && activePropId !== "none") target = gizmos.prop;
+      if (activeMode === "prop" && propTarget !== "none") target = gizmos.prop;
       if (target && target.visible) transform.attach(target);
       else transform.detach();
       if (triggerActive !== false) opts.markActive();
@@ -161,17 +169,19 @@
         const yaw_deg = Math.round(clamp(Math.atan2(dx, dz) / DEG, -45, 45));
         const pitch_deg = Math.round(clamp(-Math.atan2(dy, Math.hypot(dx, dz)) / DEG, -30, 30));
         opts.onGizmoDrag?.({ kind: "look", value: { yaw_deg, pitch_deg } });
-      } else if (activeMode === "prop" && activePropId !== "none") {
+      } else if (activeMode === "prop") {
+        const propTarget = resolvePropTarget();
+        if (propTarget === "none") return;
         const calibration = opts.getCalibration();
-        const cur = calibration?.props?.[activePropId]?.offset || [0, 0, 0];
-        const anchorNow = opts.getProps()?.getPropAnchorWorld?.(opts.getRuntime()?.THREE, activePropId, activePropId === "smartphone" ? "grip" : "screen");
+        const cur = calibration?.props?.[propTarget]?.offset || [0, 0, 0];
+        const anchorNow = opts.getProps()?.getPropAnchorWorld?.(opts.getRuntime()?.THREE, propTarget, propTarget === "smartphone" ? "grip" : "screen");
         if (!anchorNow) return;
         const nextOff = [
           Number(clamp((cur[0] || 0) + (gizmos.prop.position.x - anchorNow.x), -0.5, 0.5).toFixed(3)),
           Number(clamp((cur[1] || 0) + (gizmos.prop.position.y - anchorNow.y), -0.5, 0.5).toFixed(3)),
           Number(clamp((cur[2] || 0) + (gizmos.prop.position.z - anchorNow.z), -0.5, 0.5).toFixed(3))
         ];
-        opts.onGizmoDrag?.({ kind: "prop", propId: activePropId, offset: nextOff });
+        opts.onGizmoDrag?.({ kind: "prop", propId: propTarget, offset: nextOff });
       }
     }
 

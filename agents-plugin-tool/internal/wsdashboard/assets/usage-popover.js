@@ -20,6 +20,7 @@
       else if (loadError) { tone = "err"; txt = t("syncErr"); }
       else if (staleMax > 0) { tone = "warn"; txt = t("syncStale", staleMax); }
       node.setAttribute("data-tone", tone);
+      node.title = txt;
       txtEl.textContent = txt;
     }
     function renderLegend() {
@@ -123,16 +124,53 @@
       hoverRaf = null;
       pendingHoverTarget = null;
     }
-    function syncGroupTabBar(isTabbed) {
-      if (!popover) return;
-      var gtabs = popover.querySelector(".up-gtabs");
-      if (!gtabs) return;
-      gtabs.hidden = !isTabbed;
-      queryAll(gtabs, "up-gtab").forEach(function (btn) {
-        var on = getAttr(btn, "data-gt") === werkGroupTab;
-        toggleCls(btn, "is-on", on);
-        btn.setAttribute("aria-selected", String(on));
+    function buildWerkSlimBar() {
+      var bar = el("div", "up-w-slim");
+      var title = bar.appendChild(el("span", "up-w-slim-title"));
+      title.appendChild(el("span", "up-grp-n", "\u2461"));
+      title.appendChild(el("span", "", t("werkSlimTitle")));
+      bar.appendChild(el("span", "up-w-slim-desc", t("werkSlimDesc")));
+      bar.appendChild(el("span", "up-rsp"));
+      var cta = bar.appendChild(el("a", "up-w-ghost", t("werkSlimCta")));
+      cta.href = "/settings?section=account";
+      if (openSettings) cta.addEventListener("click", function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openAccountSettings(cta);
       });
+      return bar;
+    }
+    function syncWerkSlimLayout(g1Visible, g2Visible) {
+      var isWerkSlim = !!(g1Visible && g2Visible && !hasGroup2Data());
+      var bodyGrid = popover.querySelector(".up-body-grid");
+      var bottomSplit = popover.querySelector(".up-bottom-split");
+      var col1 = popover.querySelector(".up-col1");
+      var col2 = popover.querySelector(".up-col2");
+      var grp2 = popover.querySelector(".up-grp2");
+      var sessEl = popover.querySelector(".up-sess");
+      if (isWerkSlim) {
+        if (sessEl && col2 && sessEl.parentNode !== col2) col2.appendChild(sessEl);
+        if (grp2 && bodyGrid && (grp2.parentNode !== bodyGrid || bodyGrid.lastChild !== grp2)) bodyGrid.appendChild(grp2);
+        toggleCls(grp2, "is-werk-slim", true);
+        if (grp2 && !grp2.querySelector(".up-w-slim")) grp2.appendChild(buildWerkSlimBar());
+        if (bottomSplit) bottomSplit.setAttribute("data-after-werk", "empty");
+        if (col2) col2.hidden = !sessEl || !!sessEl.hidden;
+      } else {
+        if (grp2) {
+          toggleCls(grp2, "is-werk-slim", false);
+          var slim = grp2.querySelector(".up-w-slim");
+          if (slim && slim.parentNode) slim.parentNode.removeChild(slim);
+          if (col2 && grp2.parentNode !== col2) col2.insertBefore(grp2, col2.firstChild || (col2.children && col2.children[0]) || null);
+        }
+        if (sessEl && col1 && sessEl.parentNode !== col1) col1.appendChild(sessEl);
+        if (bottomSplit && typeof bottomSplit.removeAttribute === "function") bottomSplit.removeAttribute("data-after-werk");
+        if (col2) col2.hidden = !g2Visible;
+      }
+      if (bottomSplit) {
+        var splitCols = (col1 && !col1.hidden ? 1 : 0) + (col2 && !col2.hidden ? 1 : 0);
+        bottomSplit.setAttribute("data-split", String(splitCols <= 1 ? 1 : 2));
+      }
     }
     function drawPopover() {
       if (!popover || !shown) return;
@@ -142,26 +180,35 @@
       var now = Date.now();
       var scroll = popover.querySelector(".up-scroll");
       var bodyGrid = popover.querySelector(".up-body-grid");
+      var chartsBox = popover.querySelector(".up-charts");
       var emptyBox = popover.querySelector(".up-empty-state");
       var col1 = popover.querySelector(".up-col1");
-      var col2 = popover.querySelector(".up-col2");
+      var grp2 = popover.querySelector(".up-grp2");
+      var sessEl = popover.querySelector(".up-sess");
+      var pinnedBox = popover.querySelector(".up-pinned");
+      var tabsWrap = popover.querySelector(".up-tabs-unified");
+      var tabSep = popover.querySelector(".up-tab-sep");
       var seg = popover.querySelector(".up-axis-seg");
       var tokenSeg = popover.querySelector(".up-token-seg");
       var legendBtn = popover.querySelector(".up-legend-btn");
       var legendBox = popover.querySelector(".up-legend");
       drawSync(now);
-      var layout = computePopoverLayout();
+      var rawLayout = computePopoverLayout();
+      var layout = rawLayout === "tabbed" ? "wide" : rawLayout;
       werkLastLayout = layout;
       if (layout === "empty") {
+        syncWerkSlimLayout(false, false);
         chartCache = null;
         rowCache = null;
         lastAppliedVisSig = null;
         popover.setAttribute("data-cols", "0");
         popover.setAttribute("data-layout", "empty");
-        syncGroupTabBar(false);
         clearTokenView();
+        if (pinnedBox) { pinnedBox.hidden = true; pinnedBox.textContent = ""; }
         if (seg) seg.hidden = true;
         if (tokenSeg) tokenSeg.hidden = true;
+        if (tabSep) tabSep.hidden = true;
+        if (tabsWrap) tabsWrap.hidden = true;
         if (legendBtn) legendBtn.hidden = true;
         if (legendBox) legendBox.hidden = true;
         if (scroll) scroll.hidden = true;
@@ -177,15 +224,16 @@
       popover.setAttribute("data-layout", view ? "token" : layout);
       if (emptyBox) emptyBox.hidden = true;
       if (scroll) scroll.hidden = false;
-      var isTabbed = layout === "tabbed";
-      syncGroupTabBar(isTabbed && !view);
-      var g1Visible = !view && (layout === "wide" || layout === "single" || (isTabbed && werkGroupTab === "g1"));
-      var g2Visible = !view && (layout === "wide" || layout === "single" || layout === "werk-only" || (isTabbed && werkGroupTab === "g2"));
+      var g1Visible = !view && (layout === "wide" || layout === "single");
+      var g2Visible = !view && (layout === "wide" || layout === "single" || layout === "werk-only");
+      if (chartsBox) chartsBox.hidden = !g1Visible;
       if (col1) col1.hidden = !g1Visible;
-      if (col2) col2.hidden = !g2Visible;
+      if (grp2) grp2.hidden = !g2Visible;
       if (bodyGrid) bodyGrid.hidden = !g1Visible && !g2Visible;
       if (seg) seg.hidden = view ? layout === "matrix-only" : !g1Visible;
       if (tokenSeg) tokenSeg.hidden = !view && !hasTokenMatrixData();
+      if (tabSep) tabSep.hidden = !seg || seg.hidden || !tokenSeg || tokenSeg.hidden;
+      if (tabsWrap) tabsWrap.hidden = (!seg || seg.hidden) && (!tokenSeg || tokenSeg.hidden);
       syncUsageMode(view || mode);
       if (view) {
         focusKey = null;
@@ -199,20 +247,25 @@
       // pill will never fire and the previewed slot may have become active or gone.
       previewState = null;
       var deferCharts = !view && hasResizeObserver && (popover.hidden || !(popover.clientWidth > 0));
+      var isWerkSlim = g1Visible && g2Visible && !hasGroup2Data();
+      if (g1Visible && !sessUserTouched) sessOpen = isWerkSlim;
       if (g1Visible) {
         if (!deferCharts) drawCharts(now);
         drawGroup1(now);
       } else {
         chartCache = null;
         rowCache = null;
+        if (sessEl) { sessEl.hidden = true; toggleCls(sessEl, "open", false); }
       }
       if (g2Visible) {
         drawGroup2(now, deferCharts);
       }
+      syncWerkSlimLayout(g1Visible, g2Visible);
       if (view) {
         drawTokenView(view, now);
       } else {
         clearTokenView();
+        if (pinnedBox) { pinnedBox.hidden = true; pinnedBox.textContent = ""; }
         applyVisualState();
       }
       place();
@@ -429,10 +482,18 @@
         });
         return seg;
       }
-      hd.appendChild(makeModeGroup("up-axis-seg", [["progress", "modeProgress"], ["timeline", "modeTimeline"]]));
-      hd.appendChild(makeModeGroup("up-token-seg", Array.from(tokenViews, function (entry) {
+      var tabsWrap = el("nav", "up-tabs-unified");
+      tabsWrap.setAttribute("aria-label", t("heading"));
+      tabsWrap.hidden = true;
+      tabsWrap.appendChild(makeModeGroup("up-axis-seg", [["progress", "modeProgress"], ["timeline", "modeTimeline"]]));
+      var tabSep = el("span", "up-tab-sep");
+      tabSep.setAttribute("aria-hidden", "true");
+      tabSep.hidden = true;
+      tabsWrap.appendChild(tabSep);
+      tabsWrap.appendChild(makeModeGroup("up-token-seg", Array.from(tokenViews, function (entry) {
         return [entry[0], entry[1].label];
       })));
+      hd.appendChild(tabsWrap);
       hd.appendChild(el("span", "up-rsp"));
 
       var refreshBtn = el("button", "up-ibtn up-refresh-btn");
@@ -486,29 +547,6 @@
       hd.appendChild(close);
       box.appendChild(hd);
 
-      var gtabs = el("div", "up-gtabs");
-      gtabs.setAttribute("role", "tablist");
-      gtabs.setAttribute("aria-label", t("werkGtabsLabel"));
-      gtabs.hidden = true;
-      [["g1", "\u2460", "group1Title"], ["g2", "\u2461", "group2Title"]].forEach(function (cfg) {
-        var on = werkGroupTab === cfg[0];
-        var tb = el("button", "up-gtab" + (on ? " is-on" : ""));
-        tb.type = "button";
-        tb.setAttribute("role", "tab");
-        tb.setAttribute("data-gt", cfg[0]);
-        tb.setAttribute("aria-selected", String(on));
-        tb.appendChild(el("span", "up-grp-n", cfg[1]));
-        tb.appendChild(el("span", "", t(cfg[2])));
-        tb.addEventListener("click", function (ev) {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          if (werkGroupTab === cfg[0]) return;
-          werkGroupTab = cfg[0];
-          drawPopover();
-        });
-        gtabs.appendChild(tb);
-      });
-      box.appendChild(gtabs);
-
       var topBanner = el("div", "up-banner");
       topBanner.setAttribute("role", "status");
       topBanner.hidden = true;
@@ -523,15 +561,25 @@
       emptyBox.hidden = true;
       box.appendChild(emptyBox);
 
+      var pinnedBox = el("div", "up-pinned");
+      pinnedBox.hidden = true;
+      box.appendChild(pinnedBox);
+
       var scroll = el("div", "up-scroll");
       var bodyGrid = el("div", "up-body-grid");
+      bodyGrid.appendChild(el("div", "up-charts"));
+      var bottomSplit = el("div", "up-bottom-split");
       var col1 = el("div", "up-col1");
-      col1.appendChild(el("div", "up-charts"));
       col1.appendChild(el("div", "up-grp1"));
       var col2 = el("div", "up-col2");
-      col2.appendChild(el("div", "up-grp2"));
-      bodyGrid.appendChild(col1);
-      bodyGrid.appendChild(col2);
+      var grp2 = el("div", "up-grp2");
+      col2.appendChild(grp2);
+      var sessEl = el("div", "up-sess");
+      sessEl.hidden = true;
+      col2.appendChild(sessEl);
+      bottomSplit.appendChild(col1);
+      bottomSplit.appendChild(col2);
+      bodyGrid.appendChild(bottomSplit);
       scroll.appendChild(bodyGrid);
       var tokenHost = el("div", "up-token-view");
       tokenHost.hidden = true;
@@ -613,7 +661,8 @@
         winRzTimer = window.setTimeout(function () {
           winRzTimer = null;
           if (!shown) return;
-          var nextLayout = computePopoverLayout();
+          var rawNext = computePopoverLayout();
+          var nextLayout = rawNext === "tabbed" ? "wide" : rawNext;
           if (nextLayout !== werkLastLayout) {
             drawPopover();
           } else {
@@ -634,7 +683,7 @@
           if (rzTimer !== null) { window.clearTimeout(rzTimer); rzTimer = null; }
           if (firstPaint) {
             if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
-            if (!col2.hidden) flushWerkCharts();
+            if (grp2 && !grp2.hidden && !hasCls(grp2, "is-werk-slim")) flushWerkCharts();
             flushTokenView();
             place();
             return;
@@ -643,7 +692,7 @@
             rzTimer = null;
             if (!shown) return;
             if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
-            if (!col2.hidden) drawGroup2(Date.now(), false);
+            if (grp2 && !grp2.hidden && !hasCls(grp2, "is-werk-slim")) drawGroup2(Date.now(), false);
             flushTokenView();
             place();
           }, 60);
@@ -675,6 +724,7 @@
           cancelHoverRaf();
           cancelWerkRaf();
           clearTokenView();
+          if (pinnedBox) { pinnedBox.hidden = true; pinnedBox.textContent = ""; }
           werkPendingDraw = null;
           werkHoverModel = null;
           lastHoverTarget = null;

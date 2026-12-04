@@ -334,21 +334,27 @@ test("dashboard-whiteboard-only deduplicates merge+observer, skips non-fold muta
   assert.equal(taken, 1);
 
   // Adding a second turn schedules via rAF when MutationObserver sees it and leaves turn1 untouched.
+  // Between user turns u1 and u2, the first reply after u1 and last reply before u2 stay exempt;
+  // intermediate reply2 folds once.
+  const reply2First = new El("article", { class: "msg fromlead", "data-entry": "e2a" });
   const reply2 = new El("article", { class: "msg fromlead", "data-entry": "e2" });
   const reply2Last = new El("article", { class: "msg fromlead", "data-entry": "e2b" });
   const drawer2 = new El("div", { "data-conv-turn-drawer": "" });
   const chip2 = new El("span", { "data-conv-turn-folded": "", hidden: "" });
-  const turn2 = new El("div", { "data-conv-turn": "", "data-replies": "e2 e2b" }, [drawer2, chip2]);
+  const turn2 = new El("div", { "data-conv-turn": "", "data-replies": "e2a e2 e2b" }, [drawer2, chip2]);
+  box.appendChild(reply2First);
   box.appendChild(reply2);
   box.appendChild(reply2Last);
   box.appendChild(turn2);
   box.appendChild(new El("div", { class: "msg user", "data-entry": "u2" }));
 
-  observerCb([{ addedNodes: [reply2, turn2], removedNodes: [] }]);
+  observerCb([{ addedNodes: [reply2First, reply2, turn2], removedNodes: [] }]);
   assert.equal(rafs.length, 1, "conversation mutation schedules rAF fold");
   rafs.shift()();
   assert.equal(reply1.cloneCount, 1, "existing unchanged turn stays intact");
-  assert.equal(reply2.cloneCount, 1, "newly added turn folds once");
+  assert.equal(reply2First.cloneCount, 0, "first reply after user stays exempt");
+  assert.equal(reply2.cloneCount, 1, "newly added intermediate turn reply folds once");
+  assert.equal(reply2Last.cloneCount, 0, "last reply before user stays exempt");
   assert.equal(taken, 2);
 });
 
@@ -627,8 +633,7 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
     convoFrameSwap() {}, convoFrameHeights() {},
     boardReturnTimer: 1,
     frameSizes: new Map(),
-    frameSizeFrame: 0, scheduleFrameViewports() {}, frameVpRaf: 0, frameVpEpoch: 0,
-    window: {},
+    frameSizeFrame: 0, window: {},
     requestAnimationFrame() {
       return 1;
     },

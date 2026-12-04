@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -207,7 +208,7 @@ func (r *Runner) TakeOver(id string) (State, error) {
 	unlock()
 	locked = false
 	r.mu.Lock()
-	delete(r.closed, id)
+	r.removeClosedLocked(id)
 	r.mu.Unlock()
 	fmt.Fprintf(r.opts.Log, "agent %s: taken over from a terminal session\n", id)
 	return r.startConv(rec, nil).state(), nil
@@ -286,8 +287,8 @@ func (r *Runner) ReopenHidden(id string, hidden bool) (State, error) {
 func (r *Runner) reopen(id string, hidden bool) (State, error) {
 	r.mu.Lock()
 	_, open := r.convs[id]
-	rec, closed := r.closed[id]
 	r.mu.Unlock()
+	rec, closed := r.loadClosedRecord(id)
 	switch {
 	case open:
 		return State{}, conflict("the session is open")
@@ -331,12 +332,14 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 		defer release()
 	}
 	r.mu.Lock()
-	if _, still := r.closed[id]; !still {
+	if _, still := r.closedIndex[id]; !still {
 		r.mu.Unlock()
 		unlock()
 		return State{}, conflict("the session is open")
 	}
-	delete(r.closed, id)
+	previous := r.closedIndex[id]
+	rec.ExtChatAccess = slices.Clone(previous.state.ExtChatAccess)
+	r.removeClosedLocked(id)
 	r.mu.Unlock()
 	closedRec := rec
 	rec.ClosedAt = ""
@@ -370,11 +373,18 @@ func (r *Runner) reopen(id string, hidden bool) (State, error) {
 	}
 	r.mu.Lock()
 	if err != nil {
-		r.closed[id] = closedRec
+		if previous.hydrated {
+			r.storeHydratedClosedLocked(closedRec, previous.state)
+		} else {
+			r.storeClosedLocked(closedRec, previous.state)
+		}
+		r.setClosedCommandsLocked(id, previous.commands, previous.commandsLoaded)
+		r.indexChildLocked(closedRec)
 	} else {
-		delete(r.closedRows, id)
+		r.removeClosedLocked(id)
 	}
 	r.mu.Unlock()
+	r.pruneClosedBase()
 	unlock()
 	if err != nil {
 		return State{}, err

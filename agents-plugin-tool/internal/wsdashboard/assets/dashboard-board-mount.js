@@ -337,8 +337,7 @@
         var cur = (window.WsOverview && window.WsOverview.previewNode && window.WsOverview.previewNode()) || node;
         if (cur) {
           mountFrames(cur);
-          q("iframe.doc-frame", cur).forEach(function (f) { f.wbLastVpTop = undefined; postDoc(f, { wbDoc: "size" }); });
-          scheduleFrameViewports();
+          q("iframe.doc-frame", cur).forEach(function (f) { postDoc(f, { wbDoc: "size" }); });
         }
       }
       });

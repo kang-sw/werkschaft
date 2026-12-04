@@ -1157,26 +1157,26 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 		if !ok {
 			t.Fatalf("no row for %s:\n%s", id, body)
 		}
-		row, _, _ := strings.Cut(rest, `</a></div>`)
+		row, _, _ := strings.Cut(rest, `<template class="shp-source"`)
 		return row
 	}
 	waits := rowOf("waits")
 	for _, want := range []string{
 		` data-ap="1" data-ap-tool="mcp__ws__tracker_update" data-ap-args="git push origin develop">`,
 		`<span class="hb perm" data-h="claude" role="img" aria-label="claude · awaiting approval" title="claude · awaiting approval"></span>`,
-		`<span class="hosted" title="session the dashboard runs">`,
+		`data-host="1"`,
 		`<span class="chip perm" title="awaiting approval: tracker_update">`,
-		`<span class="s2 ap"><b class="who">tracker_update</b>git push origin develop</span>`,
+		`</a><span class="d-rhover">`,
 	} {
 		if !strings.Contains(waits, want) {
 			t.Errorf("the waiting row lacks %s:\n%s", want, waits)
 		}
 	}
-	if strings.Contains(waits, `class="hbr"`) || strings.Contains(waits, "last reply") {
+	if strings.Contains(waits, `class="hbr"`) || strings.Contains(waits, `class="drmsg"`) {
 		t.Errorf("the waiting row shows a working ring or its last message:\n%s", waits)
 	}
-	if i, j := strings.Index(waits, `class="rid`), strings.Index(waits, `class="hosted"`); i < 0 || j < i {
-		t.Errorf("the hosted mark must follow the title:\n%s", waits)
+	if !strings.Contains(body, `hosted-row" data-rid="waits"`) || strings.Contains(waits, `class="hosted"`) {
+		t.Errorf("the hosted rail row must carry hosted-row without .hosted:\n%s", waits)
 	}
 	other := rowOf("plain")
 	for _, not := range []string{"data-ap", `class="hosted"`, "chip perm", `class="hb perm" data-h="pi"`} {
@@ -1184,7 +1184,7 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 			t.Errorf("a session the daemon does not host shows %q:\n%s", not, other)
 		}
 	}
-	if !strings.Contains(other, `<span class="hb" data-h="pi" role="img" aria-label="pi · lead working" title="pi · lead working"><span class="hbr"></span></span>`) || !strings.Contains(other, `<span class="s2">hi</span>`) {
+	if !strings.Contains(other, `<span class="hb" data-h="pi" role="img" aria-label="pi · lead working" title="pi · lead working"><span class="hbr"></span></span>`) || strings.Contains(other, `class="drmsg"`) {
 		t.Errorf("the working row lost its orbit line or message:\n%s", other)
 	}
 	if f := rowOf("failed"); !strings.Contains(f, `<span class="hb err" data-h="claude" role="img" aria-label="claude · usage limit reached" title="claude · usage limit reached"></span>`) || strings.Contains(f, `data-h="claude" role="img" aria-label="claude · lead working"`) {

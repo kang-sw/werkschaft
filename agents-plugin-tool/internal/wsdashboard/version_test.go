@@ -55,9 +55,10 @@ func TestCompareVersions(t *testing.T) {
 
 // TestStageExecutableCopiesAndPrunes: the daemon's binary copy is
 // content-addressed and reused for the same content; staging leaves the
-// other copies alone, and the background prune removes only expired
-// ws-mcp-dashboard-<sha16> builds (and their sidecars) beyond the pin set
-// and the newest five. Foreign files, directories and symlinks always stay.
+// other copies alone, and the background prune removes ws-mcp-dashboard-<sha16>
+// builds (and their sidecars) that are expired or beyond the newest five within
+// the retention window, leaving the pin set, foreign files, directories and
+// symlinks alone.
 func TestStageExecutableCopiesAndPrunes(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "ws-mcp.exe")
 	if err := os.WriteFile(src, []byte("binary-v1"), 0o755); err != nil {
@@ -126,14 +127,18 @@ func TestStageExecutableCopiesAndPrunes(t *testing.T) {
 	ago(foreign, 60*day)
 	linked := os.Symlink(first, link) == nil
 
-	// Six expired builds, each with a launcher sidecar, older than v1 (8 days).
-	ago(first, 8*day)
+	// Six older builds, each with a launcher sidecar, older than v1 (2 days):
+	// three within the 7-day retention window (3/4/5d, filling the newest five
+	// with second and first), one within 7d but past the newest five (6d), and
+	// two expired past 7d (9/10d).
+	ago(first, 2*day)
 	if err := os.WriteFile(first+".metadata.json", []byte(`{"accepted":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ago(first+".metadata.json", 8*day)
+	ago(first+".metadata.json", 2*day)
+	fakeAges := []time.Duration{3 * day, 4 * day, 5 * day, 6 * day, 9 * day, 10 * day}
 	var fakes []string
-	for i := 0; i < 6; i++ {
+	for i, age := range fakeAges {
 		path := filepath.Join(binDir, fmt.Sprintf("ws-mcp-dashboard-%016x.exe", 0xf0+i))
 		if err := os.WriteFile(path, []byte("old build"), 0o755); err != nil {
 			t.Fatal(err)
@@ -141,13 +146,14 @@ func TestStageExecutableCopiesAndPrunes(t *testing.T) {
 		if err := os.WriteFile(path+".metadata.json", []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		ago(path, time.Duration(9+i)*day)
-		ago(path+".metadata.json", time.Duration(9+i)*day)
+		ago(path, age)
+		ago(path+".metadata.json", age)
 		fakes = append(fakes, path)
 	}
 	PruneStagedExecutables(dir, second)
-	// Newest five: second, first (8d), and the 9/10/11-day builds. The 12, 13
-	// and 14-day builds are expired and beyond them: gone with their sidecars.
+	// Newest five within BinMaxAge (7d): second, first (2d), and the 3/4/5d
+	// builds. The 6d build (beyond newest five) and the 9/10d builds (expired)
+	// are gone with their sidecars.
 	for i, path := range fakes {
 		want := i < 3
 		for _, p := range []string{path, path + ".metadata.json"} {

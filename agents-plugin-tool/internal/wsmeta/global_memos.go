@@ -20,10 +20,10 @@ func (s *Store) AddGlobalMemo(ctx context.Context, m GlobalMemo) (int, error) {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(position) - 1, 0) FROM global_memos`).Scan(&pos); err != nil {
+		if err := tx.QueryRowContext(driverCtx(ctx), `SELECT COALESCE(MIN(position) - 1, 0) FROM global_memos`).Scan(&pos); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx,
+		_, err := tx.ExecContext(driverCtx(ctx),
 			`INSERT INTO global_memos(position, memo_id, source_workspace, body_json) VALUES(?, ?, ?, ?)`,
 			pos, m.ID, m.SourceWorkspace, []byte(m.Body))
 		return err
@@ -41,7 +41,7 @@ func (s *Store) UpdateGlobalMemo(ctx context.Context, position int, m GlobalMemo
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx,
+		_, err := tx.ExecContext(driverCtx(ctx),
 			`UPDATE global_memos SET memo_id = ?, body_json = ? WHERE position = ?`,
 			m.ID, []byte(m.Body), position)
 		return err
@@ -55,7 +55,7 @@ func (s *Store) DeleteGlobalMemo(ctx context.Context, position int) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM global_memos WHERE position = ?`, position)
+		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM global_memos WHERE position = ?`, position)
 		return err
 	})
 }
@@ -76,7 +76,7 @@ func (s *Store) MigrateGlobalMemos(ctx context.Context, nowMs int64) ([]GlobalMe
 			return err
 		}
 		var done int
-		err := tx.QueryRowContext(ctx, `SELECT 1 FROM global_memo_migration WHERE id = 1`).Scan(&done)
+		err := tx.QueryRowContext(driverCtx(ctx), `SELECT 1 FROM global_memo_migration WHERE id = 1`).Scan(&done)
 		if err == nil {
 			return nil
 		}
@@ -173,7 +173,7 @@ func (s *Store) MigrateGlobalMemos(ctx context.Context, nowMs int64) ([]GlobalMe
 				SourceWorkspace: row.workspace,
 				Body:            body,
 			}
-			if _, err := tx.ExecContext(ctx,
+			if _, err := tx.ExecContext(driverCtx(ctx),
 				`INSERT INTO global_memos(position, memo_id, source_workspace, body_json) VALUES(?, ?, ?, ?)`,
 				gm.Position, gm.ID, gm.SourceWorkspace, []byte(gm.Body)); err != nil {
 				return err
@@ -182,7 +182,7 @@ func (s *Store) MigrateGlobalMemos(ctx context.Context, nowMs int64) ([]GlobalMe
 			out = append(out, gm)
 		}
 
-		if _, err := tx.ExecContext(ctx,
+		if _, err := tx.ExecContext(driverCtx(ctx),
 			`INSERT OR IGNORE INTO global_memo_migration(id, migrated_at) VALUES(1, ?)`, nowMs); err != nil {
 			return err
 		}

@@ -72,13 +72,18 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				t.Fatalf("rejected: %v", declared.rejected)
 			}
 			own := loadDeclaredConfig(pkg.own)
-			if len(declared.keys) != len(own.keys)+40 {
-				t.Fatalf("%d keys loaded, want the package's %d plus 40 dashboard keys", len(declared.keys), len(own.keys))
+			if len(declared.keys) != len(own.keys)+41 {
+				t.Fatalf("%d keys loaded, want the package's %d plus 41 dashboard keys", len(declared.keys), len(own.keys))
 			}
 			onboarding, ok := declared.lookup(DashboardOnboardingCompletedKey)
 			if !ok || onboarding.Type != "boolean" || onboarding.DefaultValue != false || onboarding.DefaultScope != wsconfig.ScopeGlobal ||
 				!wsconfig.GlobalOnly(DashboardOnboardingCompletedKey) || !strings.Contains(onboarding.Description, "Only the global value applies") {
 				t.Fatalf("%s = %+v (declared %v), want a global-only boolean defaulting to false", DashboardOnboardingCompletedKey, onboarding, ok)
+			}
+			seeded, ok := declared.lookup(DashboardLangSeededKey)
+			if !ok || seeded.Type != "boolean" || seeded.DefaultValue != false || seeded.DefaultScope != wsconfig.ScopeGlobal ||
+				!wsconfig.GlobalOnly(DashboardLangSeededKey) || !strings.Contains(seeded.Description, "Only the global value applies") {
+				t.Fatalf("%s = %+v (declared %v), want a global-only boolean defaulting to false", DashboardLangSeededKey, seeded, ok)
 			}
 			for _, tc := range []struct {
 				key, kind, pattern string

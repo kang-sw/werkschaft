@@ -224,7 +224,7 @@ func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []W
 			return err
 		}
 		if len(cleanDeltas) > 0 {
-			stmt, err := tx.PrepareContext(ctx, `INSERT INTO werk_model_usage(
+			stmt, err := tx.PrepareContext(driverCtx(ctx), `INSERT INTO werk_model_usage(
 				provider, account_key, model,
 				requests, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, cost_usd, updated_at
 			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -242,7 +242,7 @@ func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []W
 			}
 			defer stmt.Close()
 			for _, d := range cleanDeltas {
-				if _, err := stmt.ExecContext(ctx,
+				if _, err := stmt.ExecContext(driverCtx(ctx),
 					d.Provider, d.AccountKey, d.Model,
 					d.Requests, d.InputTokens, d.OutputTokens,
 					d.CachedTokens, d.CacheWriteTokens, d.ReasoningTokens,
@@ -253,7 +253,7 @@ func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []W
 			}
 		}
 		if len(cleanBuckets) > 0 {
-			bstmt, err := tx.PrepareContext(ctx, `INSERT INTO werk_model_usage_buckets(
+			bstmt, err := tx.PrepareContext(driverCtx(ctx), `INSERT INTO werk_model_usage_buckets(
 				bucket_start, provider, account_key, model,
 				requests, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, cost_usd, updated_at
 			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -271,7 +271,7 @@ func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []W
 			}
 			defer bstmt.Close()
 			for _, b := range cleanBuckets {
-				if _, err := bstmt.ExecContext(ctx,
+				if _, err := bstmt.ExecContext(driverCtx(ctx),
 					b.BucketStart, b.Provider, b.AccountKey, b.Model,
 					b.Requests, b.InputTokens, b.OutputTokens,
 					b.CachedTokens, b.CacheWriteTokens, b.ReasoningTokens,
@@ -282,7 +282,7 @@ func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []W
 			}
 		}
 		if pruneBeforeMs > 0 {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM werk_model_usage_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM werk_model_usage_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
 				return err
 			}
 		}
@@ -302,7 +302,7 @@ func (s *Store) UpsertOpenRouterBalanceBucket(ctx context.Context, bucket OpenRo
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO openrouter_balance_buckets(
+		if _, err := tx.ExecContext(driverCtx(ctx), `INSERT INTO openrouter_balance_buckets(
 			bucket_start, balance_usd, total_credits, total_usage, topup_usd, updated_at
 		) VALUES(?, ?, ?, ?, ?, ?)
 		ON CONFLICT(bucket_start) DO UPDATE SET
@@ -317,7 +317,7 @@ func (s *Store) UpsertOpenRouterBalanceBucket(ctx context.Context, bucket OpenRo
 			return err
 		}
 		if pruneBeforeMs > 0 {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM openrouter_balance_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM openrouter_balance_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
 				return err
 			}
 		}

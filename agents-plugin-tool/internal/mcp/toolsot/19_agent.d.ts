@@ -1,0 +1,219 @@
+// Full wire descriptions and schema metadata; edit here, then run go generate.
+declare namespace ws {
+  namespace agent {
+    /**
+     * Spawn a child. Unusable tiers are refused. Read-only blocks ws commits and ticket changes. Each ended or failed turn mails you a report; end your turn and let it arrive. Mail steers running turns if supported, else waits; it wakes idle children.
+     * @tier 1
+     * @brief Spawn within your authority; reports arrive when turns end. Follow up by mailbox.send to its address.
+     */
+    function spawn(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Child's first message.
+       */
+      prompt: string;
+      /**
+       * Tier or alias; see agent.tiers.
+       */
+      tier: string;
+      /**
+       * read-only, workdir-write or full; capped at own level.
+       */
+      authority: string;
+      /**
+       * Absolute, or relative to the session's root. Default: the session's root. Excludes worktree.
+       */
+      cwd?: string;
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+      /**
+       * User-facing label; workflow.lang or prompt line.
+       */
+      label?: string;
+      /**
+       * Append to system prompt; excludes system_prompt_path.
+       */
+      system_prompt?: string;
+      /**
+       * File to append; absolute or relative to session root. Excludes system_prompt.
+       */
+      system_prompt_path?: string;
+      /**
+       * Acquired worktree as cwd+root; child key; root-relative; excludes cwd.
+       */
+      worktree?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace agent {
+    /**
+     * Spawn a child with an in-memory playbook and one session key. Use playbook.render for plan-reserving or sublead playbooks.
+     * @tier 1
+     * @brief Spawn from an in-memory playbook; use playbook.render for plan-reserving or sublead playbooks.
+     */
+    function spawn_playbook(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * <stem>[:<group>][:<size>]; group explore|implement|orchestrate|review|critique|design, size small|medium|large|xlarge. Tier-less playbooks need a size.
+       */
+      playbook: string;
+      /**
+       * Child's first message.
+       */
+      prompt: string;
+      /**
+       * read-only (default), workdir-write or full; capped at your own level.
+       */
+      authority?: string;
+      /**
+       * Working directory, absolute or relative to the session's root. Excludes worktree.
+       */
+      cwd?: string;
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+      /**
+       * User-facing label; workflow.lang or prompt line.
+       */
+      label?: string;
+      /**
+       * Acquired worktree as cwd+root, absolute or relative to the session's root. Excludes cwd.
+       */
+      worktree?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace agent {
+    /**
+     * Interrupt a direct child's running turn. The child stays; unconsumed messages return to you, and its next message starts a new turn. Refuses an address you did not spawn directly. Text by default; format=json for structured output.
+     * @tier 1
+     * @brief Interrupt a direct child's running turn.
+     */
+    function interrupt(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * The child's address, as agent.spawn returned it (id:<id>).
+       */
+      address: string;
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace agent {
+    /**
+     * List active direct children, up to 10 recent inactive names, and counts for the rest. Send follow-ups with mailbox.send to the child's address.
+     * @tier 1
+     * @brief List active direct children, up to 10 recent inactive names, and counts for the rest.
+     */
+    function list(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * "json" for the full array. Set full=false for a compact JSON summary.
+       */
+      format?: string;
+      /**
+       * Include all child details when true.
+       */
+      full?: boolean;
+    }): Record<string, unknown>[] | Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace agent {
+    /**
+     * List tiers agent.spawn accepts now: native bare tiers on your harness, ext harness.tier names, and user aliases. Unavailable harnesses and aliases say why they cannot spawn. Text by default; format=json for structured output.
+     * @tier 2
+     * @brief List tiers agent.spawn accepts now: native bare tiers on your harness, ext harness.tier names, and user aliases.
+     */
+    function tiers(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace agent {
+    /**
+     * Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.
+     * @tier 1
+     * @brief Launch an ordered batch; collect holds reports. Use any_mail or a timeout for interactive children.
+     */
+    function spawn_batch(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * @minItems 1
+       * @itemDescription Use agent.spawn_playbook arguments when playbook is present, else agent.spawn arguments. Omit session_key and format.
+       */
+      agents: Array<object>;
+      /**
+       * Enable collection. Defaults to false.
+       */
+      collect?: boolean;
+      /**
+       * Wait for each turn and its notice (default), or for one mail or notice per member.
+       */
+      mode?: "turn_done" | "any_mail";
+      /**
+       * Optional release timeout starting after admission.
+       * @minimum 1
+       */
+      timeout_sec?: int;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace agent {
+    /**
+     * Release your active collection and deliver held messages together.
+     * @tier 1
+     * @brief Release a collection's held reports using the id returned by agent.spawn_batch.
+     */
+    function collection_release(args: {
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Collection id returned by agent.spawn_batch.
+       */
+      id: string;
+    }): Record<string, unknown>;
+  }
+}
+

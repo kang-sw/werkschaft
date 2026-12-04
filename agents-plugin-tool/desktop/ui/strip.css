@@ -3,8 +3,7 @@
    copied from the dashboard (wswhiteboard/assets/page.css): this page cannot
    load dashboard CSS. The geometry (34px strip, 46px caption buttons) is
    mirrored in electron/window-chrome.cjs (STRIP_HEIGHT, CAPTION_WIDTH).
-   The strip is the window's caption (-webkit-app-region: drag); the menu
-   labels and caption buttons are cut out of it. */
+   An empty flex sibling fills the draggable space between menus and caps. */
 :root {
   color-scheme: light;
   --wb-bg: #f3f3f0; --wb-fg: #1b1d21; --wb-card: #ffffff; --wb-muted: #e9e8e3;
@@ -35,9 +34,7 @@ body { font-family: var(--wb-sans); }
   color: var(--wb-muted-fg); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1;
   container-type: inline-size;
   -webkit-user-select: none; user-select: none; cursor: default;
-  -webkit-app-region: drag; app-region: drag;
 }
-.menu, .cap { -webkit-app-region: no-drag; app-region: no-drag; }
 .app { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; min-width: 0; }
 .app img { width: 16px; height: 16px; display: block; flex: none; }
 .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wb-fg); padding-right: 6px; }
@@ -53,7 +50,6 @@ body { font-family: var(--wb-sans); }
 .menu.is-open::after {
   content: ""; position: absolute; left: 9px; right: 9px; bottom: -4px; height: 2px; border-radius: 2px 2px 0 0; background: var(--wb-primary);
 }
-.drag { flex: 1 1 0; min-width: 48px; }
 .caps { flex: none; display: flex; margin-top: -2px; border-radius: 0 0 8px 0; overflow: hidden; }
 .cap {
   all: unset; box-sizing: border-box; width: 46px; height: var(--strip-h);

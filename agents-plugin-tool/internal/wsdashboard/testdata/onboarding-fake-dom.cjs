@@ -78,7 +78,51 @@ class El extends Events {
     this.checked = false;
     this.value = "";
     this.rect = null;
+    const self = this;
+    this.classList = {
+      add(...cls) {
+        const set = new Set((self.className || "").split(/\s+/).filter(Boolean));
+        cls.forEach((c) => { if (c) set.add(c); });
+        self.className = [...set].join(" ");
+      },
+      remove(...cls) {
+        const drop = new Set(cls);
+        self.className = (self.className || "").split(/\s+/).filter((c) => c && !drop.has(c)).join(" ");
+      },
+      toggle(c, force) {
+        const has = this.contains(c);
+        const on = force !== undefined ? !!force : !has;
+        if (on) this.add(c); else this.remove(c);
+        return on;
+      },
+      contains(c) { return (self.className || "").split(/\s+/).includes(c); }
+    };
+    this.dataset = new Proxy({}, {
+      get(_, prop) {
+        if (typeof prop !== "string") return undefined;
+        const attr = "data-" + prop.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+        const v = self.getAttribute(attr);
+        return v === null ? undefined : v;
+      },
+      set(_, prop, val) {
+        if (typeof prop !== "string") return true;
+        const attr = "data-" + prop.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+        self.setAttribute(attr, String(val));
+        return true;
+      },
+      deleteProperty(_, prop) {
+        if (typeof prop !== "string") return true;
+        const attr = "data-" + prop.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+        self.removeAttribute(attr);
+        return true;
+      }
+    });
   }
+  get isConnected() { return this.attached(); }
+  select() {}
+  blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null; }
+  append(...nodes) { nodes.forEach((n) => { if (n && n.nodeType === 1) this.appendChild(n); else if (n != null) this._text += String(n); }); }
+  replaceChildren(...nodes) { this.textContent = ""; this.append(...nodes); }
   get className() { return this.attrs.get("class") || ""; }
   set className(v) { this.attrs.set("class", String(v)); }
   get id() { return this.attrs.get("id") || ""; }
@@ -123,10 +167,16 @@ class El extends Events {
     if (deep) this.children.forEach((k) => c.appendChild(k.cloneNode(true)));
     return c;
   }
-  setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  setAttribute(k, v) {
+    this.attrs.set(k, String(v));
+    if (this.ownerDocument) this.ownerDocument._mut(this, "attributes", k);
+  }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   hasAttribute(k) { return this.attrs.has(k); }
-  removeAttribute(k) { this.attrs.delete(k); }
+  removeAttribute(k) {
+    this.attrs.delete(k);
+    if (this.ownerDocument) this.ownerDocument._mut(this, "attributes", k);
+  }
   descendants() {
     const out = [];
     const walk = (n) => n.children.forEach((c) => { out.push(c); walk(c); });
@@ -147,8 +197,11 @@ class El extends Events {
   focus() { this.ownerDocument.activeElement = this; }
   click() {
     if (this.disabled) return;
-    const ev = { type: "click", target: this, bubbles: true };
-    for (let n = this; n && n.nodeType === 1; n = n.parentNode) n.dispatchEvent(Object.assign(ev, { currentTarget: n }));
+    const ev = { type: "click", target: this, bubbles: true, stopped: false, stopPropagation() { this.stopped = true; } };
+    for (let n = this; n && n.nodeType === 1; n = n.parentNode) {
+      n.dispatchEvent(Object.assign(ev, { currentTarget: n }));
+      if (ev.stopped) break;
+    }
   }
   // all text below this node, for assertions
   text() { return this.textContent; }
@@ -160,18 +213,31 @@ class Doc extends Events {
     this.nodeType = 9;
     this.observers = [];
     this.documentElement = new El(this, "html");
+    this.head = new El(this, "head");
     this.body = new El(this, "body");
+    this.documentElement.appendChild(this.head);
     this.documentElement.appendChild(this.body);
     this.activeElement = null;
     this.defaultView = null;
     this.visibilityState = "visible";
   }
   createElement(tag) { return new El(this, tag); }
+  createElementNS(_ns, tag) { return new El(this, tag); }
   getElementById(id) { return this.documentElement.querySelector("#" + id); }
   querySelectorAll(sel) { return this.documentElement.querySelectorAll(sel); }
   querySelector(sel) { return this.documentElement.querySelector(sel); }
-  _mut(target) {
-    this.observers.forEach((o) => { if (o.target && (o.target === target)) o.pending = true; });
+  _mut(target, kind, attr) {
+    const k = kind || "childList";
+    this.observers.forEach((o) => {
+      if (!o.target || o.target !== target) return;
+      if (k === "attributes") {
+        if (!o.opts.attributes) return;
+        if (o.opts.attributeFilter && !o.opts.attributeFilter.includes(attr)) return;
+      } else if (o.opts.childList === false) {
+        return;
+      }
+      o.pending = true;
+    });
   }
 }
 
@@ -247,10 +313,25 @@ function page(opts) {
   const idle = [];
   const channels = [];
   const win = new Events();
+  const defaultLangs = [
+    { code: "de", name: "Deutsch", tag: "de" },
+    { code: "en", name: "English", tag: "en" },
+    { code: "es", name: "Español", tag: "es" },
+    { code: "fr", name: "Français", tag: "fr" },
+    { code: "it", name: "Italiano", tag: "it" },
+    { code: "ja", name: "日本語", tag: "ja" },
+    { code: "ko", name: "한국어", tag: "ko" },
+    { code: "pt-BR", name: "Português (Brasil)", tag: "pt-BR" },
+    { code: "ru", name: "Русский", tag: "ru" },
+    { code: "zh-Hans", name: "中文（简体）", tag: "zh-Hans" },
+    { code: "zh-Hant", name: "中文（繁體）", tag: "zh-Hant" }
+  ];
   Object.assign(win, {
     document: doc,
     location: { origin: "http://127.0.0.1:1", pathname: opts.pathname || "/", search: opts.search || "", href: "http://127.0.0.1:1" + (opts.pathname || "/") },
-    navigator: { userAgent: "node" },
+    navigator: Object.assign({ userAgent: "node" }, opts.navigator || {}),
+    wsI18nLanguages: opts.languages !== undefined ? opts.languages : defaultLangs,
+    wsTierRoutingAssets: opts.tierRoutingAssets !== undefined ? opts.tierRoutingAssets : { css: "/s/tr.css", js: "/s/tr.js", i18n: "/s/tr-i18n.js" },
     console,
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval, clearInterval: clock.clearInterval,
@@ -264,8 +345,8 @@ function page(opts) {
     getComputedStyle: (el) => ({ display: el.style.display || "block", visibility: el.style.visibility || "visible" }),
     wsT: (k, ...a) => (a.length ? k + "|" + a.join(",") : k),
     MutationObserver: class {
-      constructor(fn) { this.fn = fn; this.target = null; this.pending = false; this.live = false; }
-      observe(target) { this.target = target; this.live = true; doc.observers.push(this); }
+      constructor(fn) { this.fn = fn; this.target = null; this.opts = {}; this.pending = false; this.live = false; }
+      observe(target, opts) { this.target = target; this.opts = opts || {}; this.live = true; doc.observers.push(this); }
       disconnect() { this.live = false; doc.observers = doc.observers.filter((o) => o !== this); }
     },
     BroadcastChannel: class {
@@ -297,6 +378,20 @@ async function flush(rounds) {
   for (let i = 0; i < (rounds || 12); i++) await new Promise((r) => setImmediate(r));
 }
 
-const ONBOARDING_FILES = ["shell.js", "dashboard-onboarding-tiers.js", "dashboard-onboarding-harness.js", "dashboard-vrm-discovery.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js", "dashboard-onboarding.js"];
+const ONBOARDING_FILES = [
+  "shell.js",
+  "dashboard-numeric-input.js",
+  "dashboard-compaction-widget.js",
+  "dashboard-onboarding-tiers.js",
+  "dashboard-onboarding-harness.js",
+  "dashboard-onboarding-workflow.js",
+  "dashboard-vrm-discovery.js",
+  "dashboard-onboarding-vrm.js",
+  "dashboard-onboarding-tour.js",
+  "dashboard-onboarding-routing.js",
+  "dashboard-onboarding-advanced.js",
+  "dashboard-onboarding-release-notes.js",
+  "dashboard-onboarding.js"
+];
 
 module.exports = { El, Doc, h, page, flush, read, matches, ONBOARDING_FILES };

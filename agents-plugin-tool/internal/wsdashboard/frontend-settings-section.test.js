@@ -71,7 +71,7 @@ test("the Tier Routing page renders the sgroup tr-card graph editor first, then 
     }
   };
   vm.createContext(ctx);
-  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings.js"]) {
+  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-search.js", "dashboard-settings.js"]) {
     vm.runInContext(read(name), ctx);
   }
   await new Promise(resolve => setImmediate(resolve));
@@ -83,7 +83,7 @@ test("the Tier Routing page renders the sgroup tr-card graph editor first, then 
   assert.ok(card.classList.contains("sgroup") && card.classList.contains("tr-card"), "the graph editor is klist's first child");
   assert.ok(knobs.classList.contains("sgroup"), "the knob rows follow in an sgroup");
   assert.deepEqual(knobs.querySelectorAll(".krow").map(row => row.dataset.configKey),
-    ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.tier_routing_dynamic", "agent.tier_routing_dynamic_classifier"]);
+    ["agent.tier_routing_expose", "agent.tier_routing_guidance"]);
 });
 
 test("settingsHref names the section tab only when it is not the workflow default", () => {
@@ -236,4 +236,10 @@ test("supervisor shortcut opens Tier Routing with search and filters cleared", (
   assert.deepEqual(pressed.map(item => item[2]), ["true", "false", "false"]);
   assert.match(source, /key === "agent.worker_supervisor"/);
   assert.match(source, /accountLink\("js.settings.supervisor.tier_routing", showTierRouting\)/);
+});
+
+test("legacy profiles URL opens execution and carries the canonical section into layer links", () => {
+  const m = mount("?scope=global&section=profiles&frame=1");
+  assert.equal(m.win.testSelection.section, "execution");
+  assert.equal(new URL(m.win.testScopeHref("global"), origin).searchParams.get("section"), "execution");
 });

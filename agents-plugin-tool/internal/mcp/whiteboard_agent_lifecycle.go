@@ -58,7 +58,7 @@ func (s *WhiteboardStores) indexRelatedAgents(dir, root, key string, board *wswh
 func (s *WhiteboardStores) agentRelated(root, key, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.closed && s.agentRelations[whiteboardBoardDir(root, key)][id]
+	return !s.closed && s.agentRelations[s.boardDirForKey(key)][id]
 }
 
 type whiteboardAgentDelta struct {

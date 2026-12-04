@@ -38,6 +38,8 @@ type railHover struct {
 	// Children and Execs count the session's running level-one subagents
 	// and its own running hosted exec jobs (live only).
 	Children, Execs int
+	// OpenAsks is the board's held-excluded open policy/check count.
+	OpenAsks int
 	// UserMsg and AgentMsg are the last user message and the last agent
 	// reply answering it, one line each; Streaming marks AgentMsg as the
 	// reply still being written (Lead.Reply).

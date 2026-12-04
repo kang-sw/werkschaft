@@ -86,3 +86,115 @@ func TestUnixReapProbeOutcomes(t *testing.T) {
 		}
 	}
 }
+
+func TestSignalGroupDarwinTransientZombieEPERM(t *testing.T) {
+	t.Run("transient_eperm_to_esrch", func(t *testing.T) {
+		clock := newClock()
+		var calls atomic.Int32
+		done := make(chan error, 1)
+		go func() {
+			done <- signalGroupWithClock(42, syscall.SIGKILL, clock, func(pgid int, sig syscall.Signal) error {
+				if pgid != -42 || sig != syscall.SIGKILL {
+					return fmt.Errorf("unexpected kill(%d, %v)", pgid, sig)
+				}
+				if calls.Add(1) < 3 {
+					return syscall.EPERM
+				}
+				return syscall.ESRCH
+			}, true)
+		}()
+		for i := 0; i < 2; i++ {
+			wstestutil.Wait(t, "retry timer armed", func() (bool, string) {
+				return clock.count() == 1, fmt.Sprintf("timers=%d", clock.count())
+			})
+			clock.Advance(darwinZombieEPERMBudget / 10)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("transient EPERM failed: %v", err)
+		}
+		if calls.Load() != 3 || clock.count() != 0 {
+			t.Fatalf("calls=%d timers=%d", calls.Load(), clock.count())
+		}
+	})
+
+	t.Run("persistent_eperm_surfaces", func(t *testing.T) {
+		clock := newClock()
+		done := make(chan error, 1)
+		go func() {
+			done <- signalGroupWithClock(42, syscall.SIGKILL, clock, func(int, syscall.Signal) error {
+				return syscall.EPERM
+			}, true)
+		}()
+		wstestutil.Wait(t, "persistent EPERM surfaced", func() (bool, string) {
+			if clock.count() > 0 {
+				clock.Advance(darwinZombieEPERMBudget)
+			}
+			select {
+			case err := <-done:
+				if err != syscall.EPERM {
+					t.Errorf("err=%v want=EPERM", err)
+				}
+				return true, ""
+			default:
+				return false, fmt.Sprintf("timers=%d", clock.count())
+			}
+		})
+	})
+
+	t.Run("non_darwin_eperm_immediate", func(t *testing.T) {
+		clock := newClock()
+		err := signalGroupWithClock(42, syscall.SIGKILL, clock, func(int, syscall.Signal) error {
+			return syscall.EPERM
+		}, false)
+		if err != syscall.EPERM || clock.count() != 0 {
+			t.Fatalf("err=%v timers=%d", err, clock.count())
+		}
+	})
+}
+
+func TestDarwinAwareReapProbeTransientAndPersistentEPERM(t *testing.T) {
+	t.Run("transient_eperm_to_esrch", func(t *testing.T) {
+		clock := newClock()
+		var calls atomic.Int32
+		probe := darwinAwareReapProbe(clock, func(int, syscall.Signal) error {
+			if calls.Add(1) < 3 {
+				return syscall.EPERM
+			}
+			return syscall.ESRCH
+		}, true)
+		done := make(chan error, 1)
+		go func() { done <- reapGroupWithClock(42, clock, probe) }()
+		for i := 0; i < 2; i++ {
+			wstestutil.Wait(t, "reap timer armed", func() (bool, string) {
+				return clock.count() == 1, fmt.Sprintf("timers=%d", clock.count())
+			})
+			clock.Advance(darwinZombieEPERMBudget / 10)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("transient reap EPERM failed: %v", err)
+		}
+	})
+
+	t.Run("persistent_eperm_surfaces", func(t *testing.T) {
+		clock := newClock()
+		probe := darwinAwareReapProbe(clock, func(int, syscall.Signal) error {
+			return syscall.EPERM
+		}, true)
+		done := make(chan error, 1)
+		go func() { done <- reapGroupWithClock(42, clock, probe) }()
+		wstestutil.Wait(t, "persistent reap EPERM surfaced", func() (bool, string) {
+			if clock.count() > 0 {
+				clock.Advance(darwinZombieEPERMBudget)
+			}
+			select {
+			case err := <-done:
+				if err != syscall.EPERM {
+					t.Errorf("err=%v want=EPERM", err)
+				}
+				return true, ""
+			default:
+				return false, fmt.Sprintf("timers=%d", clock.count())
+			}
+		})
+	})
+}

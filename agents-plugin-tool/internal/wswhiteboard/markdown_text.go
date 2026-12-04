@@ -64,6 +64,7 @@ func RenderText(s string, t TextTargets) template.HTML {
 	if !t.HTML {
 		return p.convertWith(p.markdown().block, s, t.Salt, nil)
 	}
+	p.allowActions = true
 	p.trusted = &[]trustedTarget{}
 	md := p.rawMarkdown()
 	if t.ViewKey != "" {

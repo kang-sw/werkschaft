@@ -400,6 +400,7 @@
     },
     // A dismissed preview surface also retires this owner's pending preflight.
     cancelPreview: function () { previewAttempt++; },
+    syncStates: paintFileStates,
     // Leaving a window pauses only its own search; returning restarts any
     // unfinished query. Other visible explorers keep their requests.
     hidden: function () {
@@ -440,6 +441,137 @@
   return api;
   }
 
+  // A docked explorer owns its preview and splitter; neither enters the gallery
+  // tree or the card record. Ratios last for this card's live session only.
+  function inlinePreview(c, pane) {
+    function node(tag, cls) { var n = doc.createElement(tag); n.className = cls; return n; }
+    var split = node("div", "d-exp-split"), div = node("div", "d-exp-div");
+    var preview = node("section", "file-preview-pane d-exp-preview"), toggle = node("button", "ibtn");
+    c.body.appendChild(split); split.appendChild(pane); split.appendChild(div); split.appendChild(preview);
+    split.setAttribute("data-split", "off"); split.setAttribute("data-orient", "row");
+    div.hidden = preview.hidden = true; div.tabIndex = 0; pane.tabIndex = -1;
+    div.setAttribute("role", "separator");
+    toggle.type = "button";
+    var destroyed = false, manual = null, orient = "row", ratios = { row: 0.40, col: 0.42 };
+    var width = 0, height = 0, raf = null, drag = null, listeners = [];
+    function docked() { return cards.isDocked ? cards.isDocked(c.el) : !!c.pinned; }
+    function listen(el, type, fn) {
+      el.addEventListener(type, fn);
+      listeners.push(function () { el.removeEventListener(type, fn); });
+    }
+    function sync() { if (c.explorer) c.explorer.syncStates(); }
+    function cancelPreview() { if (c.explorer) c.explorer.cancelPreview(); }
+    function endDrag() {
+      if (!drag) return;
+      var pointer = drag.pointer; drag = null;
+      split.classList.remove("d-exp-dragging");
+      if (div.hasPointerCapture && div.hasPointerCapture(pointer)) div.releasePointerCapture(pointer);
+    }
+    function apply() {
+      if (destroyed || !surface.current() || !docked() || !split.isConnected) return;
+      var next = manual || (height > 0 && width / height >= 1.15 && width >= 760 ? "row" : "col");
+      if (next !== orient) endDrag();
+      orient = next;
+      var size = Math.max(0, (orient === "row" ? width : height) - 8), min = orient === "row" ? 180 : 140;
+      var low = size >= 2 * min ? min / size : 0.2, high = 1 - low;
+      var ratio = Math.max(low, Math.min(high, ratios[orient]));
+      split.setAttribute("data-orient", orient);
+      split.style.setProperty("--d-exp-ratio", String(ratio));
+      div.setAttribute("aria-orientation", orient === "row" ? "vertical" : "horizontal");
+      div.setAttribute("aria-valuemin", String(Math.round(low * 100)));
+      div.setAttribute("aria-valuemax", String(Math.round(high * 100)));
+      div.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+      toggle.title = orient === "row" ? wsT("js.preview.split.col") : wsT("js.preview.split.row");
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.setAttribute("aria-pressed", String(!!manual));
+      toggle.innerHTML = cards.icon(orient === "row" ? "rows-2" : "columns-2");
+    }
+    function schedule() {
+      if (destroyed || raf !== null || !surface.current() || !docked()) return;
+      raf = window.requestAnimationFrame(function () { raf = null; apply(); });
+    }
+    function closed(previous, hadFocus) {
+      var divHadFocus = div.contains(doc.activeElement);
+      cancelPreview(); endDrag();
+      if (raf !== null) { window.cancelAnimationFrame(raf); raf = null; }
+      manual = null; div.hidden = true; split.setAttribute("data-split", "off"); sync();
+      if (!destroyed && (hadFocus || divHadFocus)) {
+        var target = pane.querySelector('.fentry[aria-selected="true"]') || pane.querySelector('.fr[tabindex="0"]') || pane.querySelector(".fq") || pane;
+        if (target.isConnected) target.focus({ preventScroll: true });
+      }
+    }
+    var surface = window.WsPreview.createPane(preview, null, {
+      renderActions: true, leadingControls: [toggle], onClose: closed,
+      onOpen: function () {
+        split.setAttribute("data-split", "open"); div.hidden = false;
+        var rect = split.getBoundingClientRect(); width = rect.width; height = rect.height;
+        apply(); sync();
+      }
+    });
+    var observer = new window.ResizeObserver(function (entries) {
+      if (destroyed) return;
+      var rect = entries[entries.length - 1].contentRect; width = rect.width; height = rect.height; schedule();
+    });
+    observer.observe(split);
+    listen(toggle, "click", function () { manual = orient === "row" ? "col" : "row"; apply(); });
+    listen(div, "pointerdown", function (e) {
+      if (e.button !== 0 || !surface.current()) return;
+      e.preventDefault(); endDrag();
+      drag = { pointer: e.pointerId, rect: split.getBoundingClientRect(), orient: orient };
+      split.classList.add("d-exp-dragging");
+      if (div.setPointerCapture) div.setPointerCapture(e.pointerId);
+    });
+    listen(div, "pointermove", function (e) {
+      if (!drag || drag.pointer !== e.pointerId) return;
+      var row = drag.orient === "row", rect = drag.rect, size = Math.max(1, (row ? rect.width : rect.height) - 8);
+      var min = row ? 180 : 140, low = size >= 2 * min ? min / size : 0.2;
+      ratios[orient] = Math.max(low, Math.min(1 - low, ((row ? e.clientX - rect.left : e.clientY - rect.top) - 4) / size));
+      apply();
+    });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (type) {
+      listen(div, type, function (e) { if (drag && drag.pointer === e.pointerId) endDrag(); });
+    });
+    listen(window, "blur", endDrag);
+    listen(div, "dblclick", function (e) { e.preventDefault(); ratios[orient] = orient === "row" ? 0.40 : 0.42; apply(); });
+    listen(div, "keydown", function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var keys = orient === "row" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"], index = keys.indexOf(e.key);
+      if (index < 0) return;
+      e.preventDefault();
+      ratios[orient] = (+split.style.getPropertyValue("--d-exp-ratio")) + (index ? 0.05 : -0.05);
+      ratios[orient] = Math.max(0.2, Math.min(0.8, ratios[orient])); apply();
+    });
+    listen(c.body, "keydown", function (e) {
+      var t = e.target, path = pane.querySelector(".fpath"), q = pane.querySelector(".fq");
+      if (!surface.current() || e.defaultPrevented || e.key !== "Escape" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
+          t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || "") ||
+          pane.querySelector(".fmenu") || Array.prototype.some.call(pane.querySelectorAll(".fpop"), function (pop) { return !pop.hidden; }) || (path && !path.hidden) || (q && q.value)) return;
+      e.preventDefault(); e.stopPropagation(); surface.close();
+    });
+    return {
+      preview: function (path, o) {
+        if (destroyed) return;
+        if (!docked() || o.keep) {
+          var previous = surface.close(true);
+          if (o.keep && previous && previous.path === path && (previous.options.root || "") === (o.root || "") && previous.zoom) o = Object.assign({}, o, { zoom: previous.zoom });
+          window.WsPreview.open(path, o.keep ? Object.assign({}, o, { keep: true }) : o);
+        } else surface.open(path, o);
+      },
+      previewState: function (path, root) {
+        var current = surface.current();
+        return current && current.path === path && (current.options.root || "") === (root || "") ? "preview" : "";
+      },
+      pinned: function () { if (!docked()) { cancelPreview(); surface.close(true); } },
+      destroy: function () {
+        if (destroyed) return;
+        destroyed = true; observer.disconnect();
+        if (raf !== null) { window.cancelAnimationFrame(raf); raf = null; }
+        endDrag(); cancelPreview(); surface.destroy();
+        listeners.forEach(function (off) { off(); }); listeners = [];
+      }
+    };
+  }
+
   function openCard(location) {
     var c = cards.open("explorer", location || {});
     if (c) c.show();
@@ -451,11 +583,13 @@
       var hooks = cardHooks, key = "ws.dashboard.explorer." + (hooks.rid || "") + "." + c.id, record = {};
       try { record = JSON.parse(hooks.load && hooks.load(key) || "{}"); } catch (e) { /* a bad browser record starts clean */ }
       if (!record || typeof record !== "object") record = {};
-      var pane = doc.createElement("section"); pane.className = "fpane fcard"; c.body.appendChild(pane);
+      var pane = doc.createElement("section"); pane.className = "fpane fcard";
+      c.inlinePreview = inlinePreview(c, pane);
       c.title({ icon: "folder-open", name: wsT("js.board.toolbar.files") });
       c.explorerKey = key;
       c.clearExplorerState = function () { if (hooks.save) hooks.save(key, null); };
       c.explorer = create(pane, Object.assign({}, hooks, { location: c.data,
+        preview: c.inlinePreview.preview, previewState: c.inlinePreview.previewState,
         load: function (k) { return record[k]; },
         save: function (k, v) { if (v == null) delete record[k]; else record[k] = v; if (hooks.save) hooks.save(key, JSON.stringify(record)); },
         onNavigate: function (s) { if (s) c.title({ icon: "folder-open", name: wsT("js.board.toolbar.files"), sub: c.explorer.location().dir || s.root }); }
@@ -463,8 +597,9 @@
       c.actions([{ icon: "external-link", cls: "bc-float", title: wsT("js.files.float"), run: function () { cards.float(c); } }]);
       c.explorer.shown();
     },
-    dispose: function (c) { c.explorer.destroy(); },
-    close: function (c) { c.explorer.destroy(); c.clearExplorerState(); }
+    pinned: function (c) { c.inlinePreview.pinned(); },
+    dispose: function (c) { c.inlinePreview.destroy(); c.explorer.destroy(); },
+    close: function (c) { c.inlinePreview.destroy(); c.explorer.destroy(); c.clearExplorerState(); }
   });
 
   // Each owner's load/save adapter isolates root, View and tabs records.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -125,5 +126,69 @@ func TestAgyWorkerFallbackUsesBackoffAndReportsExhaustion(t *testing.T) {
 	result := reports.lead()[0].Result
 	if result.Status != TurnFailed || !strings.Contains(result.Error, "660s after 1 automatic continue attempts") {
 		t.Fatalf("worker exhaustion report = %+v", result)
+	}
+}
+
+func TestAgyFallbackExternalSteersKeepOriginalDeadline(t *testing.T) {
+	for _, mode := range []string{"mail", "companion"} {
+		t.Run(mode, func(t *testing.T) {
+			r := newStallRig(t, 45, 1, nil)
+			r.out(agyTextLine)
+			r.until("model content disabled short cutoff", func(c *conv) bool { return c.modelWaitContent && c.modelWaitC == nil })
+			c := r.conv()
+			var fallback <-chan time.Time
+			c.do(func() { fallback = c.modelWaitFallbackC })
+			src := newLiveSource(liveSnap(wsdashboard.CompanionFocus{View: "home"}))
+			r.h.runner.SetCompanionPromptSource(src)
+			for i := 0; i < 3; i++ {
+				r.advanceSilence(3*time.Minute, 0)
+				c.do(func() {
+					if mode == "mail" {
+						if !c.steerMail(ClaimedMail{Text: "peer mail", Sender: "peer"}) {
+							t.Error("mail was not submitted")
+						}
+					} else {
+						// AgY's real replacement process holds ambient steers. A
+						// non-replacing process fixture exercises the shared live
+						// steer path while retaining AgY's real watchdog policy.
+						original, role := c.proc, c.rec.CompanionRole
+						p := &fakeProc{}
+						c.proc, c.rec.CompanionRole = fakeSteerProc{p}, companionRoleWork
+						src.set(liveSnap(wsdashboard.CompanionFocus{View: "session", ReplyID: string(rune('a' + i))}))
+						c.steerCompanionLive()
+						c.proc, c.rec.CompanionRole = original, role
+						if steers, _ := p.steered(); len(steers) != 1 {
+							t.Error("ambient steer was not submitted")
+						}
+					}
+					if c.modelWaitFallbackC != fallback {
+						t.Error("external steer renewed fallback deadline")
+					}
+				})
+			}
+			r.advanceSilence(2*time.Minute, 1)
+			if n := r.cancels(); n != 1 {
+				t.Fatalf("external steers deferred fallback, cancels=%d", n)
+			}
+		})
+	}
+}
+
+func TestAgyFallbackFreshMailWakeStartsNewDeadline(t *testing.T) {
+	r := newStallRig(t, 45, 1, map[string]string{wsconfig.ItemAgyStallLogCheck: "false"})
+	r.advanceSilence(10*time.Minute, 0)
+	c := r.conv()
+	c.do(func() {
+		previous := c.modelWaitFallbackC
+		sentAt := r.clock.Now()
+		c.startModelWait(sentAt)
+		if c.modelWaitFallbackC == previous || !c.modelWaitBoundary.Equal(sentAt) {
+			t.Error("fresh wake did not start a fresh deadline")
+		}
+	})
+	r.advanceSilence(10*time.Minute, 0)
+	r.advanceSilence(time.Minute, 1)
+	if r.cancels() != 1 {
+		t.Fatal("fresh deadline did not expire")
 	}
 }

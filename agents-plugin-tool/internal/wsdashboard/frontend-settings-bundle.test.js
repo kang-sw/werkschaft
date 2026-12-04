@@ -75,7 +75,7 @@ test("the settings bundle modules evaluate in page order without throwing", () =
     const src = fs.readFileSync(path.join(assets, name), "utf8");
     assert.doesNotThrow(() => vm.runInContext(src + "\n;\n", ctx, { filename: name }), `${name} threw at load`);
   }
-  for (const g of ["WsTierModel", "WsTierGraph", "WsTierDrag", "WsTierInspector"]) {
+  for (const g of ["WsTierModel", "WsTierGraph", "WsTierDrag", "WsTierInspector", "WsNumericInput", "WsCompactionWidget"]) {
     assert.ok(ctx.window[g], `window.${g} defined after the bundle loads`);
   }
 });

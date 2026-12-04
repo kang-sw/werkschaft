@@ -404,3 +404,67 @@ func TestArtifactGCBackupBoardIDShape(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactGCMigrateStagingBoardID(t *testing.T) {
+	for name, want := range map[string]string{
+		".abc.migrate-123": "abc", ".a1.migrate-x": "a1",
+		".abc.migrate-": "", "abc.migrate-x": "", "..abc.migrate-x": "",
+		".ABC.migrate-x": "", ".a-b.migrate-x": "", ".migrate-x": "",
+		"." + strings.Repeat("a", 65) + ".migrate-x": "",
+	} {
+		id, ok := migrateStagingBoardID(name)
+		if id != want || ok != (want != "") {
+			t.Errorf("migrateStagingBoardID(%q) = %q, %v; want %q", name, id, ok, want)
+		}
+		if ok {
+			if retiredBoardID.MatchString(name) {
+				t.Errorf("staging %q matches board rule", name)
+			}
+			if _, backup := backupBoardID(name); backup {
+				t.Errorf("staging %q matches backup rule", name)
+			}
+		}
+	}
+}
+
+func TestArtifactGCStaleMigrationStaging(t *testing.T) {
+	root := t.TempDir()
+	for name, age := range map[string]time.Duration{
+		".old.migrate-1":    MigrateStagingMaxAge,
+		".young.migrate-1":  MigrateStagingMaxAge - time.Second,
+		".held.migrate-1":   90 * day,
+		".nested.migrate-1": 90 * day,
+	} {
+		writeAged(t, root, name+"/"+boardDBName, "db", age)
+		writeAged(t, root, name+"/pending.json", `{"schema_version":3}`, age)
+		writeAged(t, root, name+"/meta.json", "{}", age)
+		agedAt(t, filepath.Join(root, name), age)
+	}
+	outside := t.TempDir()
+	writeAged(t, outside, "keep", "outside", 90*day)
+	symlinkOrSkip(t, outside, filepath.Join(root, ".linked.migrate-1"))
+	symlinkOrSkip(t, outside, filepath.Join(root, ".nested.migrate-1", "link"))
+	agedAt(t, filepath.Join(root, ".nested.migrate-1"), 90*day)
+	res := SweepArtifacts(root, ArtifactGCOptions{
+		Now: gcClock(), LiveKnown: true, Live: map[string]bool{"live": true},
+		Held: func(dir string) bool { return dir == filepath.Join(root, "held") },
+		Exclusive: func(string, func() error) (bool, error) {
+			t.Fatal("staging entered board retirement")
+			return false, nil
+		},
+	})
+	if res.StaleStaging != 1 || res.Backups != 0 || res.RetiredBoards != 0 || res.LegacyBoards != 0 {
+		t.Fatalf("staging sweep = %+v", res)
+	}
+	for name, want := range map[string]bool{
+		".old.migrate-1": false, ".young.migrate-1": true, ".held.migrate-1": true,
+		".linked.migrate-1": true, ".nested.migrate-1": true,
+	} {
+		if got := exists(filepath.Join(root, name)); got != want {
+			t.Errorf("%s exists = %v, want %v", name, got, want)
+		}
+	}
+	if !exists(filepath.Join(outside, "keep")) || !exists(filepath.Join(root, ".held.migrate-1", "meta.json")) {
+		t.Fatal("staging sweep touched held or external data")
+	}
+}

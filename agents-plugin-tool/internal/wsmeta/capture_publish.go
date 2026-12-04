@@ -138,7 +138,7 @@ func (s *Store) syncDir(dir string) error {
 // cutover lock keeps it current); any other record is a conflict.
 func (s *Store) markFenceLanded(ctx context.Context, rel, kind, digest string, mtime int64, witness string) error {
 	return s.write(ctx, durable, func(tx *sql.Tx) error {
-		r, err := tx.ExecContext(ctx, `UPDATE legacy_captures SET fence_state = 'landed'
+		r, err := tx.ExecContext(driverCtx(ctx), `UPDATE legacy_captures SET fence_state = 'landed'
 			WHERE path = ? AND fence_state = 'intent' AND fence_kind = ? AND fence_digest = ? AND fence_mtime = ? AND fence_witness = ?`,
 			rel, kind, digest, mtime, witness)
 		if err != nil {

@@ -21,11 +21,10 @@ const [base, updates, shots] = process.argv.slice(2);
       pages.push({ scheme, page });
     }
     const row = page => page.locator('#r-rail .rs[data-rid="livesession"]');
-    const busy = page => row(page).locator('.drkwork');
+    const busy = page => row(page).locator('.b-tok.run');
     async function expect(text) {
       for (const { page } of pages) {
-        if (text === '') await busy(page).waitFor({ state: 'detached' });
-        else await page.waitForFunction(t => { const b = document.querySelector('#r-rail .rs[data-rid="livesession"] .drkwork'); return b && b.textContent === t; }, text);
+        await page.waitForFunction(t => { const b = document.querySelector('#r-rail .rs[data-rid="livesession"] .b-tok.run'); return b && b.textContent === t; }, text);
       }
     }
     async function shoot(name) {
@@ -45,10 +44,8 @@ const [base, updates, shots] = process.argv.slice(2);
     for (const { scheme, page } of pages) {
       assert.equal(await row(page).locator('.kidtog .kn').textContent(), '5', scheme + ': fold count');
       assert.equal(await busy(page).getAttribute('title'), '3 sessions under this one at work', scheme + ': title');
-      const next = await busy(page).evaluate(b => b.previousElementSibling && b.previousElementSibling.className);
-      assert.equal(next, 'kidtog', scheme + ': the count sits right of the fold toggle');
-      const anim = await busy(page).evaluate(b => getComputedStyle(b).animationName);
-      assert.equal(anim, scheme === 'dark' ? 'rail-blink' : 'none', scheme + ': pulse honours reduced motion');
+      assert.equal(await row(page).locator('.b-tok.idle').textContent(), '2');
+      assert.equal(await row(page).locator('.b-tok.sub').textContent(), '7');
     }
     await shoot('rail-busy-3');
 
@@ -58,14 +55,14 @@ const [base, updates, shots] = process.argv.slice(2);
     // Subagents end on one child, it stays idle: one fewer.
     await set('kidtwo=idle');
     await expect('3');
-    // Every child idle: no working count at all, the fold count stays.
+    // Every child idle: the running token becomes zero, the fold count stays.
     await set('kidone=idle&kidthree=idle&kidfour=idle');
-    await expect('');
+    await expect('0');
     for (const { scheme, page } of pages) assert.equal(await row(page).locator('.kidtog .kn').textContent(), '5', scheme + ': fold count when idle');
     await shoot('rail-busy-0');
 
     assert.deepEqual(errors, []);
-    console.log('PASS: parent row shows its working descendants as a subscript after its fold count and follows live state');
+    console.log('PASS: parent micro-dot tokens follow live child state');
   } finally {
     await browser.close();
   }

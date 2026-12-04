@@ -101,7 +101,7 @@ func (r *Runner) deliverCollection(g *spawnCollection) {
 		if !hasCollectionReports(g, m.id) {
 			continue
 		}
-		if rec, ok := r.recordOf(m.id); ok {
+		if rec, ok := r.memoryRecordOf(m.id); ok {
 			sources = append(sources, source{m.id, r.resident(m.id), r.worktreeNudge(rec)})
 		}
 	}
@@ -148,9 +148,13 @@ func (r *Runner) deliverCollection(g *spawnCollection) {
 // so the close and its index update are finished before the handoff.
 func (r *Runner) takeClosedCollectionReports(id, nudge string, take func(PendingReport) bool, routed func(string) string) []string {
 	r.mu.Lock()
-	rec, closed := r.closed[id]
-	child := r.closedRows[id]
+	summary, closed := r.closedIndex[id]
+	child := cloneClosedState(summary.state)
 	r.mu.Unlock()
+	if !closed || !summary.hasPendingReports {
+		return nil
+	}
+	rec, closed := r.loadClosedRecord(id)
 	if !closed || rec.Parent == nil {
 		return nil
 	}
@@ -170,8 +174,10 @@ func (r *Runner) takeClosedCollectionReports(id, nudge string, take func(Pending
 		return nil
 	}
 	r.mu.Lock()
-	r.closed[id] = rec
+	r.storeClosedLocked(rec, child)
+	r.bumpClosedRevLocked(id)
 	r.mu.Unlock()
+	r.pruneClosedBase()
 	return reportTexts(*rec.Parent, child, taken, nudge, routed)
 }
 

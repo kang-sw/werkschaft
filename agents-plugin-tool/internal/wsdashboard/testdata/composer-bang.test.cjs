@@ -106,7 +106,7 @@ async function open(t, pre, opts) {
     if (opts && opts.hud) scriptNames.push('dashboard-exec-hud.js');
     scriptNames.push('dashboard-composer-keyboard.js');
     const files = scriptNames.map(read).join('\n');
-    await page.addScriptTag({ content: '(function(){' + shim + files + '\nwindow.__t = { slashToken: slashToken, dropToken: function () { cexecToken = ""; }, rootTag: bangRootTag, histTag: bangHistTag, setInputMode: function (m) { inputMode = m; if (typeof bangHistSyncMode === "function") bangHistSyncMode(); }, ucmdApply: function (l) { ucmdApply(l, false); }, xhDismiss: function (id) { if (typeof xhDismissed !== "undefined") { xhDismissed[id] = true; xhSaveDismissed(); xhRender(true); } } };\nif (typeof xhGroupEl === "function" && typeof execWake === "function") execWake(1);})();' });
+    await page.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { slashToken: slashToken, dropToken: function () { cexecToken = ""; }, rootTag: bangRootTag, histTag: bangHistTag, setInputMode: function (m) { inputMode = m; if (typeof bangHistSyncMode === "function") bangHistSyncMode(); }, ucmdApply: function (l) { ucmdApply(l, false); }, xhDismiss: function (id) { if (typeof xhDismissed !== "undefined") { xhDismissed[id] = true; xhSaveDismissed(); xhRender(true); } } };\nif (typeof xhGroupEl === "function" && typeof execWake === "function") execWake(1);})();' });
   };
   await page.goto('http://fx.test/');
   await mount();
@@ -646,7 +646,7 @@ test('cross-page storage sync prevents stale page from reviving deleted/cleared 
   await pageB.addScriptTag({ content: read('mention.js') });
   await pageB.addScriptTag({ content: route + `\nwindow.__slots = { rev: "1.1.${tag}", token: "tok", commands: [] };` });
   const files = ['dashboard-composer-exec.js', 'dashboard-composer-ucmd-editor.js', 'dashboard-composer-ucmd-card.js', 'dashboard-composer-ucmd.js', 'dashboard-composer-keyboard.js'].map(read).join('\n');
-  await pageB.addScriptTag({ content: '(function(){' + shim + files + '\nwindow.__t = { ucmdApply: function (l) { ucmdApply(l, false); } };})();' });
+  await pageB.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { ucmdApply: function (l) { ucmdApply(l, false); } };})();' });
 
   // 1) Page A launches running command; Page B deletes it before exit code resolves on A.
   await a.page.evaluate((cwd) => {

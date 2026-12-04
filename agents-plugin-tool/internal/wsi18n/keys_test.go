@@ -122,7 +122,19 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 			}
 			for _, re := range res {
 				for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+					// pre_effects/dashboard.tmpl is a SHA256-pinned historical fixture that
+					// still references the retired OS-theme keys; ignore them only there so
+					// any live reintroduction still fails the sweep.
+					if filepath.ToSlash(path) == "../wsdashboard/testdata/pre_effects/dashboard.tmpl" &&
+						(m[1] == "gear.theme.auto" || m[1] == "gear.theme.auto.sub") {
+						continue
+					}
 					keys[m[1]] = path
+					// The timeline builds hint.<mode> from the mode buttons in
+					// this template; include those dynamic lookup targets.
+					if name == "companion-rig-studio.tmpl" && strings.HasPrefix(m[1], "js.companion.rig_studio.mode.") {
+						keys[strings.Replace(m[1], ".mode.", ".hint.", 1)] = path
+					}
 				}
 			}
 			if filepath.Ext(name) == ".ts" && filepath.Base(filepath.Dir(path)) == "remote-chat" && strings.HasPrefix(name, "ui-") {

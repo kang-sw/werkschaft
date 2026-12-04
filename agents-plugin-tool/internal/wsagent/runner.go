@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"container/list"
 	"context"
 	"io"
 	"net/http"
@@ -138,6 +139,13 @@ var mailboxIdentityEnv = []string{"WS_MAILBOX", "WS_MAILBOX_AUTO"}
 
 // Options configures a Runner.
 type Options struct {
+	// Lead lifecycle observers run on c.loop, only for hosted top-level leads
+	// outside replay. They must be non-blocking and never re-enter c.do.
+	OnLeadBusy        func(replyID string)
+	OnLeadTurnSettled func(replyID string, snap LeadTurnSnapshot)
+	OnLeadIdle        func(replyID string, snap LeadIdleSnapshot)
+	OnLeadClosed      func(replyID string)
+
 	// RemoteMail observes only trusted mail submitted to the active model turn.
 	RemoteMail RemoteMailHooks
 
@@ -194,6 +202,9 @@ type Options struct {
 	// appends nothing; an error is logged and degrades without failing the
 	// spawn.
 	WorkerNotes func(root string) (string, error)
+	// WorkerToolCatalog renders the role-filtered catalog once per worker launch.
+	// Nil or an empty result appends nothing; errors degrade without failing spawn.
+	WorkerToolCatalog func(backend, dir, key string, allowedTools []string, permission PermissionLevel) (string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(key string) (string, error)
@@ -378,6 +389,8 @@ type Options struct {
 	detachFinishedAtShutdown bool
 	// closedSnapshotRead observes closed/handed-off snapshot reads in tests.
 	closedSnapshotRead func(string)
+	closedWarmWindow   time.Duration
+	closedColdCap      int
 	// sendAdmitting observes the revival admission fence in tests.
 	sendAdmitting func(string)
 	// OnHired, when not nil, notifies the daemon's in-memory hiring and label
@@ -435,6 +448,8 @@ type Runner struct {
 	piPurgeStore       *wsmeta.Store
 	piPurges           map[string]string // reply ID -> worktree, under piPurgeMu after startup
 	piArchiveIDs       map[string]bool   // under piPurgeMu after startup
+	piCompleteArchives map[string]bool   // complete directories verified at restore or publication
+	piArchiveStamps    map[string]wsmeta.RetiredPiArchiveStamp
 	piPurgeLoadErr     error
 	// Full Quit refuses durable starts and input before draining transitions
 	// that already hold admission.
@@ -451,11 +466,16 @@ type Runner struct {
 	supervisor        SupervisorWiring
 	supervisorDiff    func(ctx context.Context, dir string) string
 
-	mu            sync.Mutex
-	convs         map[string]*conv
-	closed        map[string]Record
-	childrenIndex map[ParentRef]map[string]bool // mu; parent identity is immutable
-	pendingSpawns map[ParentRef]int             // mu; in-flight width-checked spawns until registered
+	mu              sync.Mutex
+	convs           map[string]*conv
+	closed          map[string]Record
+	closedIndex     map[string]closedSummary
+	closedRev       uint64
+	closedCold      list.List
+	closedLRU       map[string]*list.Element
+	closedBasePrune map[string]bool
+	childrenIndex   map[ParentRef]map[string]bool // mu; parent identity is immutable
+	pendingSpawns   map[ParentRef]int             // mu; in-flight width-checked spawns until registered
 
 	collectionMu      sync.Mutex
 	collections       map[string]*spawnCollection

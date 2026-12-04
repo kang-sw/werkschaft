@@ -236,7 +236,7 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
     'data-state': 'discussing',
     'data-size': 'open',
     'data-board-held': '',
-    _rect: { top: 20, bottom: 112, height: 92 },
+    _rect: { top: 20, bottom: 512, height: 492 },
   }, [
     new El('div', { class: 'tophead', id: 'th-alpha' }, [
       new El('div', { class: 'tbar', id: 'tb-alpha' }, [
@@ -287,6 +287,7 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
     matchMedia: () => ({ matches: true }),
     WsCards: { isFourCol: () => true, relayout: () => {} },
     WsBoardAnchor: {
+      free: () => false,
       windowInfo: () => ({
         indexOf: n => (cachedHeights.has(n) ? 0 : -1),
         heightOf: n => cachedHeights.get(n),
@@ -523,4 +524,38 @@ test('folded topic placeholder keeps <section> selector match and overlay card r
     /section\.topic\[data-size="fold"\]:not\(\[data-max\]\):not\(\[data-overview-live\]\) > \.tophead > \.tbar \{ padding-right: 12px; \}/,
     'folded CSS rule preserves folded header padding on <section class="topic" data-size="fold">'
   );
+});
+
+
+test('Overview opening chooses the board centerline topic using cached virtual geometry', () => {
+  const fn = overviewSrc.match(/  function currentBoardKey\(\) \{[\s\S]*?\n  \}/)[0];
+  const nodes = [0, 1, 2, 3].map(i => ({ id: i, getBoundingClientRect() { assert.fail('free canvas must use cached geometry'); } }));
+  const scroll = { scrollTop: 250 };
+  const ctx = vm.createContext({
+    window: { WsBoardAnchor: { free: () => true, windowInfo: () => ({ list: nodes, posOf: n => n.id * 300, heightOf: () => 300 }) } },
+    o: { board: {} }, scroller: () => scroll, view: () => ({ top: 80, bottom: 680 }), keyOf: n => n?.id,
+  });
+  vm.runInContext(fn, ctx);
+  assert.equal(ctx.currentBoardKey(), 1, 'centerline is in topic 1 while top edge is in topic 0');
+  scroll.scrollTop = 300;
+  assert.equal(ctx.currentBoardKey(), 2, 'a centerline on a boundary belongs to the following topic');
+  scroll.scrollTop = 2000;
+  assert.equal(ctx.currentBoardKey(), 3, 'short content below the last topic clamps to the last topic');
+});
+
+test('Overview centers its own scroll viewport with natural edge clamping', () => {
+  const fn = overviewSrc.match(/  function revealOverlayCard\(card, center\) \{[\s\S]*?\n  \}/)[0];
+  let top = 0, cardY = 1000;
+  const scroll = { get scrollTop() { return top; }, set scrollTop(v) { top = Math.max(0, Math.min(1600, v)); }, getBoundingClientRect: () => ({ top: 80, bottom: 480 }) };
+  const card = { getBoundingClientRect: () => ({ top: 80 + cardY - top, bottom: 180 + cardY - top }) };
+  const ctx = vm.createContext({ overlay: { scroll } });
+  vm.runInContext(fn, ctx);
+  ctx.revealOverlayCard(card, true);
+  assert.equal(top, 850);
+  cardY = 0;
+  ctx.revealOverlayCard(card, true);
+  assert.equal(top, 0);
+  cardY = 1950;
+  ctx.revealOverlayCard(card, true);
+  assert.equal(top, 1600);
 });

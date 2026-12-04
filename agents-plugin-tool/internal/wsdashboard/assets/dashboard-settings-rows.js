@@ -481,19 +481,35 @@
         return {node: select, read: function () { return choices.find(function (choice) { return String(choice) === select.value; }); }};
       }
       var input = textInput(value, label, disabled, spec.control === "textarea" || spec.control === "prompt");
-      if (spec.control === "threshold") input.placeholder = "50% · 150k · 50%|150k";
+      if (spec.control === "threshold") input.placeholder = "70% · 180k · 70%|180k";
       if (spec.control === "number" && (value == null || value === "" || Number.isSafeInteger(Number(value)))) {
-        input.type = "number";
-        input.step = "1";
-        if (entry.minimum !== undefined) input.min = entry.minimum;
-        if (entry.maximum !== undefined) input.max = entry.maximum;
+        if (window.WsNumericInput && typeof window.WsNumericInput.attach === "function") {
+          var numOpts = {
+            value: value == null || value === "" ? null : Number(value),
+            allowEmpty: value == null || value === "",
+            submitFormOnEnter: true,
+            onCommit: function () {
+              input.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+          };
+          if (entry.minimum !== undefined) numOpts.min = entry.minimum;
+          if (entry.maximum !== undefined) numOpts.max = entry.maximum;
+          window.WsNumericInput.attach(input, numOpts);
+        } else {
+          input.type = "text";
+          input.inputMode = "numeric";
+          input.autocomplete = "off";
+          input.spellcheck = false;
+        }
       }
       var node = input;
       if (spec.unit) node = append(el("div", "ctl-row has-unit"), input, el("span", "unit", tr(spec.unit)));
       return {node: node, read: function () {
         if (spec.control !== "number") return input.value;
-        var n = Number(input.value);
-        if (input.value === "" || !Number.isSafeInteger(n) ||
+        var n = window.WsNumericInput && typeof window.WsNumericInput.parseIntStrict === "function"
+          ? window.WsNumericInput.parseIntStrict(input.value)
+          : (input.value.trim() === "" ? null : Number(input.value));
+        if (n === null || !Number.isSafeInteger(n) ||
             (entry.minimum !== undefined && n < entry.minimum) || (entry.maximum !== undefined && n > entry.maximum)) return undefined;
         return entry.type === "integer" ? n : String(n);
       }};
@@ -694,9 +710,28 @@
       return strip;
     }
 
-    async function submitConfig(entry, action, value) {
-      var companion = isCompanionActive();
-      var selection = rowSelection();
+    function submitContext() {
+      var sel = rowSelection();
+      return {
+        companion: isCompanionActive(),
+        selection: {
+          scope: sel.scope,
+          target: sel.target,
+          context: sel.context ? Object.assign({}, sel.context) : {}
+        }
+      };
+    }
+
+    function boundSubmit() {
+      var captured = submitContext();
+      return function (key, formatted, item) {
+        return submitConfig(item.entry, "set", formatted, captured);
+      };
+    }
+
+    async function submitConfig(entry, action, value, submitCtx) {
+      var companion = submitCtx ? !!submitCtx.companion : isCompanionActive();
+      var selection = (submitCtx && submitCtx.selection) || rowSelection();
       var snapshot = getSnapshot();
       var operation = { key: entry.key, selectors: entry.selectors || {}, action: action };
       if (action === "set") operation.value = value;
@@ -781,6 +816,7 @@
       bucketPicker: bucketPicker,
       activeBucket: activeBucket,
       submitConfig: submitConfig,
+      boundSubmit: boundSubmit,
       renderKeyProvenance: renderKeyProvenance
     };
   }

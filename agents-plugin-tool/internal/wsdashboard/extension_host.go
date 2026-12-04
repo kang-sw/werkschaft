@@ -30,6 +30,9 @@ func (c *extensionSourceCache) peek(source string, now time.Time) (*extensionSou
 	if c.entry == nil || c.entry.origin.Source != source || now.Sub(c.fetched) >= companionSourceCacheTTL {
 		return nil, false
 	}
+	if !c.entry.Retain() {
+		return nil, false
+	}
 	return c.entry, true
 }
 
@@ -43,23 +46,29 @@ func (c *extensionSourceCache) put(bundle *extensionSourceBundle, now time.Time)
 	c.entry = bundle
 	c.fetched = now
 	if bundle != nil {
-		c.timer = time.AfterFunc(companionSourceCacheTTL, func() {
-			c.mu.Lock()
-			var expired *extensionSourceBundle
-			if c.entry == bundle {
-				expired = c.entry
-				c.entry = nil
-				c.timer = nil
-			}
-			c.mu.Unlock()
-			if expired != nil {
-				expired.Close()
-			}
-		})
+		c.timer = time.AfterFunc(companionSourceCacheTTL, func() { c.expire(bundle) })
 	}
 	c.mu.Unlock()
 	if old != nil && old != bundle {
 		old.Close()
+	}
+}
+
+// expire is shared by the timer and deterministic expiry tests.
+func (c *extensionSourceCache) expire(bundle *extensionSourceBundle) {
+	c.mu.Lock()
+	var expired *extensionSourceBundle
+	if c.entry == bundle {
+		expired = c.entry
+		c.entry = nil
+		if c.timer != nil {
+			c.timer.Stop()
+		}
+		c.timer = nil
+	}
+	c.mu.Unlock()
+	if expired != nil {
+		expired.Close()
 	}
 }
 
@@ -151,7 +160,7 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 				installedIDs = append(installedIDs, id)
 			}
 		}
-		if err := wschat.Register(context.Background(), d.extCache, installedIDs, func(format string, args ...any) { fmt.Fprintf(logw, "dashboard: chat: "+format+"\n", args...) }, nil); err != nil {
+		if err := wschat.Register(context.Background(), d.extCache, installedIDs, func(format string, args ...any) { fmt.Fprintf(logw, "dashboard: chat: "+format+"\n", args...) }, d.extChatEvents.publish); err != nil {
 			// Do not start adapters when their chat writes could miss projection.
 			fmt.Fprintf(logw, "dashboard: chat projection unavailable: %v\n", err)
 			return
@@ -164,6 +173,12 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 		Cache:      d.extCache,
 		Blobs:      d.extBlobs,
 		Ephemeral:  d.extEphemeral,
+		BeforeStart: func(spec wsext.PluginSpec) (wsext.PluginSpec, error) {
+			return d.extensions.RefreshLocalSpecForStart(d.companionOptions(), spec)
+		},
+		OnStatus: func(snap wsext.PluginSnapshot) {
+			d.extChatEvents.publish(snap.PluginID, []wsext.ProjectionEvent{{Kind: "plugin.status", Payload: snap}})
+		},
 		OnLog: func(entry wsext.LogEntry) {
 			fmt.Fprintf(logw, "extension[%s] %s (%s): %s\n", entry.PluginID, entry.Level, entry.Source, entry.Message)
 		},
@@ -174,7 +189,7 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 	}
 	d.extSupervisor = sup
 	if d.extCache != nil {
-		d.extChat = wschat.NewService(d.extCache, sup, d.extBlobs, wschat.Options{})
+		d.extChat = wschat.NewService(d.extCache, sup, d.extBlobs, wschat.Options{Publish: d.extChatEvents.publish})
 	}
 
 	installed, scanErrs := d.extensions.Scan(d.companionOptions())
@@ -182,6 +197,7 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 		fmt.Fprintf(logw, "dashboard: extension scan %s: %s\n", se.Path, se.Message)
 	}
 	for _, ext := range installed {
+		d.rememberExtChatPlugin(ext.ID, ext.Manifest.Name)
 		if _, err := d.extSupervisor.Register(ToExtensionPluginSpec(ext), false); err != nil {
 			fmt.Fprintf(logw, "dashboard: register extension %s: %v\n", ext.ID, err)
 		}
@@ -192,6 +208,7 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 // staging sweeper, cleans up any cached source clones, and closes
 // ext-cache.sqlite cleanly before dashboard.lock is released.
 func (d *Daemon) closeExtensions() {
+	d.extChatEvents.close()
 	d.extChat = nil
 	d.extSources.close()
 	d.extPanels.clear()

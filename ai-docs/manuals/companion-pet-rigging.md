@@ -403,11 +403,42 @@ Local 3D VRM packs (`ws-companion-vrm/v1`, hand-made or `Kind: "local"` imported
 
 ### Instruction Clips (`ws-companion-clip/v2`, v2.1)
 
+Rig Studio uses four panes: the left AI Asset Deck, the center 3D Viewport with
+IK/Look/Pole/Prop gizmos and Live Dashboard PiP, the center bottom Context
+Drawer, and the right embedded Studio Agent chat. The drawer has Mode A for
+clip/v2 timeline and cue tuning, Mode B for legacy read-only playback and
+conversion, Mode C for prop/badge calibration, and Mode D for the State Machine
+and Event Simulator. The deck follows the selection and flashes on chat navigation.
+
+The pack menu supports `.vrm` drop/import, forking stock packs into local copies,
+and activating the viewed pack on the live dashboard. Export opens a checklist
+using `GET /api/companion/packs/{id}/export-check`; the user can then request
+`export.zip`. Both export operations build in memory. Archive validation accepts
+bounded depth-1 `clips-v2/` and `clips/` entries. The main dashboard companion
+quick menu and Settings link to `/companion/studio?pack=<id>&tab=sm` to open Mode D.
+
+Studio Agent links use `<ws:act name="studio.*">label</ws:act>` with parameters
+as attributes: `studio.clip.focus` takes `clip`, optional seconds `t` or 30fps
+`frame`, and optional cue index/mark `cue`; `studio.bone.select` takes `gizmo`
+(`ik|look|pole|prop`) and/or `bone`/`target`; `studio.tab.open` takes `tab`
+(`timeline|calibration|sm`, with `simulator` normalized to `sm`), optional `prop`
+or `event`; `studio.sm.focus` takes optional `event`/`state`; and
+`studio.export.open` opens the checklist. Canonical simulator event IDs are
+`lead_thinking`, `lead_tool`, `lead_replying`, `lead_idle`, `approval`, `error`,
+`turn_done`, `subagent_spawn`, `subagent_return`, `unread_mail`, `other_done`,
+`scroll`, `hover`, `window_mode`, `morning`, `afternoon`, `evening`, and `night`.
+The iframe sends `wsHostAction: "invoke"` with a request ID; Studio accepts only
+its own same-origin chat frame and synchronously acknowledges before preview
+loading. All `studio.*` requests are handled, with invalid targets reported by
+a toast; other namespaces receive `handled: false`. Links only navigate,
+preview, or open modals. Saving, conversion, deletion, and download remain
+explicit user operations.
+
 - Store v2 instructions in `clips-v2/<key>.clip2.json` (≤ 256 KiB). Declare them in the optional `clips_v2` manifest member with an `actions` array and a `sentinels` object keyed by sentinel ID. Entries take `key`, `description`, `expression`, `prop`, `expose`, `loop`, and `duration_s`. The file path comes from the key. Use `expose: true` to list an action for agents.
 - The clip header uses `schema: "ws-companion-clip/v2"` and matching `key`. Optional fields select the blend mode, mask, duration (`dur`), fades, and loop. `steps` holds instruction arrays. Place cues at absolute `["at", seconds]` timestamps on the integer-millisecond grid. `loop: [start, end]` repeats the half-open loop body and plays the tail on release. Cue value slots accept typed expressions for scalar, vector, and world-point values.
 - A `blend` cue references a pack key or a bundled `std:<group>/<name>` clip. The bundled library provides hand presets, effects, poses, and built-in motions such as `std:motion/wave` and `std:motion/phone_check`. The reachable closure is limited to four dependency edges and 32 expanded instances. Pack dependencies resolve to v2 first and use legacy v1 when the v2 key is absent.
 - Fetch pack clips from `GET /api/companion/packs/{id}/clips-v2/{key}.clip2.json?rev={rev}` using the revision returned by the pack catalog. Read bundled assets at `/api/companion/clips-v2/std/{group}/{name}.clip2.json`. Local same-origin authors can `PUT` or `DELETE /api/companion/packs/{id}/clips-v2/{key}` with `If-Match: "{rev}"`. A PUT uses `{ "clip": {...}, "entry": {...} }` and validates the clip and its closure before publishing a new pack revision.
-- Rig Studio edits local v2 instructions through compact numeric chips, structured rows, stage gizmos, and a collapsible JSON source editor. Timeline groups retain their `at` and `mark` instructions; Undo/Redo restores the editable AST and recompiles against the cached closure. Pointer drags stay in memory and release schedules a save after 300 ms. Metadata and exposure changes use the same v2 PUT contract. Studio's v1 authoring remains available and preserves the v2 files and manifest member.
+- Rig Studio edits local v2 instructions through compact numeric chips, structured rows, stage gizmos, and a collapsible JSON source editor. Timeline groups retain their `at` and `mark` instructions; Undo/Redo restores the editable AST and recompiles against the cached closure. Pointer drags stay in memory and release schedules a save after 300 ms. Metadata and exposure changes use the same v2 PUT contract. The sole authoring workflow is clip/v2; legacy v1 and VRMA clips retain read-only playback. Convert v1 with `POST /api/companion/packs/{id}/clips-v2/{key}/convert-v1`: this T0 backup conversion leaves `clips/<key>.clip.json` untouched and reports lossy or unsupported input through `warnings[]`.
 - Bundled `std:` clips preview read-only. Unpack one or all into the active local pack to edit them; new catalog entries default to `expose: false`. Official and other nonlocal packs preview read-only with Fork to Local, which switches to an editable copy while preserving the source pack.
 - The Studio Agent chat is a real session iframe for the local pack. Before sending, Studio flushes dirty clips and calibration and submits the current selection and recent tweaks to the session's memory context. A save failure leaves the draft intact. Agent file changes arrive through SSE, retain playhead, accumulated loop time, and orbit, and become Undo/Redo steps. Invalid agent bytes show a validation error while retaining the last valid preview; undoing that error saves the valid snapshot with the fresh revision.
 - The Studio Agent's context also carries the selection state, playhead and playback, selected cue and target, recent tweaks, validation errors, and the VRM's bones and expressions. Its Rig Studio connection is pinned to the bound pack and gets five extra MCP tools, hidden and refused on any other connection: `studio.std_list` (embedded std templates), `studio.std_read` (one template verbatim), `studio.unpack` (copy a template into `clips-v2/` and the catalog; refuses an existing key without `overwrite:true`), `studio.inspect` (pack and live Studio snapshot), and `studio.preview` (`select`, `play`, `pause`, `seek`, `reload` on the open tab). `studio.preview` returns `acked:false` when no tab is open, the tab does not answer within the bounded wait, or the tab failed to apply the command. Output is compact text by default; pass `format:"json"` for structured output (`studio.std_read` always returns the template bytes).

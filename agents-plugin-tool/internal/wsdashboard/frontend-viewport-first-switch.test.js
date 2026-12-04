@@ -100,8 +100,7 @@ function framesCtx(opts = {}) {
   });
   const ctx = {
     posts, bands, mounted, shHidden: false, topicNear: {},
-    mountTimer: 0, mountList: [], mountTask: false, mountGen: 0, frameSizeFrame: 0, frameSizes: new Map(), frameVpRaf: 0, frameVpEpoch: 0, scheduleFrameViewports() {},
-    clearTimeout() {}, cancelAnimationFrame() {},
+    mountTimer: 0, mountList: [], mountTask: false, mountGen: 0, frameSizeFrame: 0, frameSizes: new Map(), clearTimeout() {}, cancelAnimationFrame() {},
     frameInOverviewPreview: () => false,
     root: { hasAttribute: () => false },
     window: {
@@ -113,7 +112,6 @@ function framesCtx(opts = {}) {
     mountFramesPaced: t => { mounted.push(t.name); },
     unmountFrames: () => {},
     frameReveal: () => {},
-    scheduleFrameViewports: () => {},
     postDoc: (f, m) => { posts.push([f.id, m.wbDoc, m.paused]); },
     frameList: [],
     q: sel => (sel === 'iframe.doc-frame[data-srcdoc]' || sel === 'iframe.doc-frame' ? ctx.frameList.slice() : []),

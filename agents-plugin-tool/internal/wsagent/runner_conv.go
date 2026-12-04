@@ -16,6 +16,14 @@ import (
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	// Alarm provenance and activity are loop-owned and never persisted.
+	alarmActivityGen     uint64
+	alarmCheckPending    bool
+	alarmCheckReport     string
+	turnAlarmCheckOnly   bool
+	turnDaemonInternal   bool
+	alarmNudgeSuppressed bool
+
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string
 	r                 *Runner
@@ -102,6 +110,7 @@ type conv struct {
 	// when the current process attached its MCP token. Set at each start
 	// and rejoin under mu.
 	convHistoryAccessEffective bool
+	extChatAccessEffective     []string // guarded by mu; immutable process-start snapshot
 	// unrequestedCmdWarn records a user-visible advisory when a native command
 	// ran without a permission request under the exec cutover; cleared when a
 	// new process starts.
@@ -164,8 +173,9 @@ type conv struct {
 	// backend without a profile or before the first report. commands is
 	// the harness's last command list before allowedCommands took the
 	// commands of unsupported items out of it.
-	caps     *Capabilities
-	commands []wslive.SlashCommand
+	caps            *Capabilities
+	commands        []wslive.SlashCommand
+	offeredCommands []wslive.SlashCommand // under mu; roster command inheritance never reads the live writer
 	// heldKinds memoizes refreshHeld's reads under mu: held entry name ->
 	// whether it is a message (not an interrupt entry).
 	heldKinds map[string]bool
@@ -200,6 +210,7 @@ type conv struct {
 	// Installed guidance belongs to this process only. Attach after a daemon
 	// restart is unknown; successful launch replaces it, including with false.
 	installedWhiteboardGuidance bool
+	installedCatalogHash        string
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.
@@ -216,17 +227,23 @@ type conv struct {
 	compactModeMu  sync.Mutex
 	compactModeGen uint64
 	// compactWorkerMode caches compaction.worker_mode under its own generation.
-	compactWorkerMode                                                                                              string
-	compactWorkerModeGen                                                                                           uint64
-	compactLeadMode                                                                                                string
-	compactTokens, compactWindow                                                                                   float64
-	compactPrevTokens, compactPrevWindow                                                                           int64
-	compactGen                                                                                                     uint64
+	compactWorkerMode                    string
+	compactWorkerModeGen                 uint64
+	compactLeadMode                      string
+	compactTokens, compactWindow         float64
+	compactPrevTokens, compactPrevWindow int64
+	compactGen                           uint64
+	idleNudge                            idleCompactionNudgeState
+
 	compactLoaded                                                                                                  bool
 	compactUsageFresh, compactAdvised, compactM1Issued, compactM2Issued, compactHardIssued, compactAdvisoryEnabled bool
 	compactAwaitTurn                                                                                               bool
 	compactHardSteered, compactHardHandled, compactHardAtStart                                                     bool
 	compactHardSteerID                                                                                             string
+	// Bounded zero-tool hard-steer resends; loop-owned RAM only.
+	compactHardSteerAt         time.Time
+	compactZeroToolStepPending bool
+	compactZeroToolSteers      int
 	// Pre-hard worker milestone steer state (loop-owned, in-memory only):
 	// compactWorkerBand tracks the 1-based index of the highest granular
 	// milestone band already steered in this rotation segment; reset on
@@ -247,6 +264,8 @@ type conv struct {
 	compactPostRotationCheck                                                                                      bool
 	compactPostRotationNoShrink                                                                                   int
 	compactNativeFallback                                                                                         *nativeCompactFallback
+	compactNativeFallbackPercent                                                                                  int
+	compactStage1Reinduced, compactNativeFallbackDeferred                                                         bool
 	compactRecoveryHold                                                                                           bool
 	compactContinueAtIdle, compactIdleInternal                                                                    bool
 	replayCompactEnded, replayCompactFailed                                                                       bool
@@ -465,9 +484,9 @@ type conv struct {
 	rejoinIncompleteLogged        bool
 	rejoinIncompleteTimeoutLogged bool
 	rejoinIncompleteSince         time.Time
-	mcpChecking            bool
-	mcpAgain               bool
-	mcpAgainNames          []string
+	mcpChecking                   bool
+	mcpAgain                      bool
+	mcpAgainNames                 []string
 	// retry is the API request retry under way; alerted that the running
 	// turn brought a typed failure, so its end clears none.
 	retry   *wslive.Retry
@@ -636,13 +655,13 @@ func (c *conv) syncLoopBusy() {
 }
 
 // safeStopSelfLocked reports whether this conversation's own process is safe to
-// stop right now (ignoring descendants, which must be checked without holding
-// c.mu). Caller holds c.mu.
+// stop manually right now. Daemon children and hosted exec jobs survive sleep.
+// Caller holds c.mu.
 func (c *conv) safeStopSelfLocked() bool {
 	if c.closed || c.proc == nil || !isHolderBacked(c.proc) {
 		return false
 	}
-	if len(c.approvals) != 0 || c.turn || c.holding || c.bgTasks > 0 || c.cmpActive || c.ownsLiveExec() {
+	if len(c.approvals) != 0 || c.turn || c.holding || c.bgTasks > 0 || c.cmpActive {
 		return false
 	}
 	if c.loopBusy.Load() || c.live.hasRunningNativeAgents() {
@@ -682,6 +701,7 @@ func (c *conv) loop() {
 		c.stopModelWaitTimer()
 		c.stopModelWaitBackoff()
 		c.stopQuotaTimer()
+		c.stopIdleCompactionNudgeTimer()
 		if c.spawnTimer != nil {
 			c.spawnTimer.Stop()
 		}
@@ -733,6 +753,7 @@ func (c *conv) loop() {
 		c.syncLoopBusy()
 		c.syncModelWaitFallback()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
+		idleNudgeC := c.idleNudge.timerC
 		leverC = c.leverC
 		compactC = c.compactC
 		modelWaitC = c.modelWaitC
@@ -786,6 +807,9 @@ func (c *conv) loop() {
 			if c.idleNow() {
 				c.armIdle()
 				c.restartIfDue()
+				c.maybeArmIdleCompactionNudge()
+			} else if c.idleNudge.timerC != nil {
+				c.stopIdleCompactionNudgeTimer()
 			}
 		case <-spawnC:
 			c.spawnTimer, c.spawnNext = nil, time.Time{}
@@ -799,6 +823,8 @@ func (c *conv) loop() {
 			} else {
 				c.handle(ev)
 			}
+		case <-idleNudgeC:
+			c.idleCompactionNudgeTimedOut()
 		case <-idleC:
 			c.idle = nil
 			if c.idleNow() {
@@ -818,6 +844,7 @@ func (c *conv) loop() {
 				c.armIdle()
 				c.restartIfDue()
 				c.kickCompactionNudge()
+				c.maybeArmIdleCompactionNudge()
 			}
 		case <-streamC:
 			c.live.flushPendingStream()

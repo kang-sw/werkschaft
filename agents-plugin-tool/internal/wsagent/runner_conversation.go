@@ -155,6 +155,8 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 }
 
 func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool) *conv {
+	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
+	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	var validatedSlotCursor slotCursor
 	if !hasInitCursor {
@@ -290,6 +292,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	if len(seed) > 0 {
 		c.live.applyQuiet(wslive.Event{Kind: wslive.KindCommands, Commands: seed})
 	}
+	c.offeredCommands = slices.Clone(c.live.st.Snapshot(r.opts.Now().UnixMilli()).Commands)
 	c.sends, c.drained, c.turnMark, c.voided = rec.Sends, rec.Drained, rec.TurnMark, rec.Voided
 	c.heldRes, c.holding = rec.HeldTurn, rec.HeldTurn != nil
 	if c.heldRes != nil {
@@ -393,9 +396,8 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	// Store live *conv in liveOwners before removing parked state so a
 	// concurrent lock-free OwnsLive never observes a gap across unpark.
 	r.liveOwners.Store(rec.ReplyID, c)
+	r.removeClosedLocked(rec.ReplyID)
 	r.indexChildLocked(rec)
-	delete(r.closed, rec.ReplyID)
-	delete(r.closedRows, rec.ReplyID)
 	delete(r.parked, rec.ReplyID)
 	delete(r.parkedSlotCursor, rec.ReplyID)
 	staleParkStop := r.parkStop[rec.ReplyID]

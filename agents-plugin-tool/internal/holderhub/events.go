@@ -3,6 +3,7 @@ package holderhub
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -12,8 +13,30 @@ import (
 // Scan runs Core discovery before the legacy scan, whose exit hooks may read
 // this hub's listing (Run).
 func (h *Hub) Scan() {
+	h.startupMu.Lock()
+	defer h.startupMu.Unlock()
+	h.scan()
+}
+
+func (h *Hub) scan() {
 	h.scanCore()
 	h.opts.Legacy.Scan()
+	h.mu.Lock()
+	h.initialScanned = true
+	h.mu.Unlock()
+}
+
+// ScanForStartup reuses a complete census; explicit Scan always discovers anew.
+func (h *Hub) ScanForStartup() {
+	h.startupMu.Lock()
+	defer h.startupMu.Unlock()
+	h.mu.Lock()
+	complete := h.initialScanned && !h.incomplete
+	h.mu.Unlock()
+	if complete && !h.opts.Legacy.List().Incomplete {
+		return
+	}
+	h.scan()
 }
 
 func (h *Hub) scanCore() {
@@ -43,21 +66,36 @@ func (h *Hub) scanManager(ctx context.Context, manager *core.Manager, kind strin
 		return
 	}
 	records, err := manager.Discover(ctx)
+	h.scanRecords(ctx, records, kind, err)
+}
+
+func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind string, err error) {
 	completeDiscovery := err == nil
 	h.mu.Lock()
 	h.incomplete = h.incomplete || err != nil
 	h.mu.Unlock()
 	seen := map[string]bool{}
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 8)
 	for _, d := range records {
 		if ctx.Err() != nil {
 			h.mu.Lock()
 			h.incomplete = true
 			h.mu.Unlock()
-			return
+			completeDiscovery = false
+			break
 		}
 		id := d.Record.ID
 		if id == "" {
 			id = d.Name
+		}
+		// Leave proven-dead records unseen so the complete-census retirement
+		// below also removes a previously failed generation and its entries.
+		if !d.Authenticated && d.Dead {
+			continue
+		}
+		if seen[id] {
+			continue
 		}
 		seen[id] = true
 		if !d.Authenticated {
@@ -80,25 +118,34 @@ func (h *Hub) scanManager(ctx context.Context, manager *core.Manager, kind strin
 			h.mu.Unlock()
 			continue
 		}
-		h.mu.Lock()
-		g := h.generations[d.Record.ID]
-		var c *core.Client
-		if g != nil {
-			c = g.client
-		}
-		h.mu.Unlock()
-		if c == nil || c.Err() != nil {
-			c, err = core.Attach(ctx, d.Record)
-			if err != nil {
-				h.mu.Lock()
-				h.incomplete = true
-				h.mu.Unlock()
-				continue
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			h.mu.Lock()
+			g := h.generations[d.Record.ID]
+			var c *core.Client
+			if g != nil {
+				c = g.client
 			}
-			g = h.adopt(d.Record, c)
-		}
-		h.census(ctx, g, c)
+			h.mu.Unlock()
+			if c == nil || c.Err() != nil {
+				var err error
+				c, err = h.attachRecord(ctx, d.Record)
+				if err != nil {
+					h.mu.Lock()
+					h.incomplete = true
+					h.mu.Unlock()
+					return
+				}
+				g = h.adopt(d.Record, c)
+			}
+			h.census(ctx, g, c)
+		}()
 	}
+	wg.Wait()
+
 	// Complete discovery plus an absent record and dead connection proves that
 	// the generation retired. End reconnect rather than leaving a ghost census.
 	if completeDiscovery {
@@ -218,7 +265,16 @@ func (h *Hub) attach(ctx context.Context, e *entry, c *core.Client, from uint64,
 	e.attachedNext = f.NextSeq
 	e.needsReattach = false
 	if e.replay != nil {
-		if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
+		if e.generation.record.Kind == "pty" {
+			// PTY delivery filters strictly by e.status.AttachmentEpoch, so keep
+			// e.replay.epoch bound to f.AttachmentEpoch even if this attach
+			// already overflowed e.queue. That lets deliverOne clear
+			// e.replay.reset on the first delivered record of this epoch so the
+			// follow-up resync resumes from e.seq+1 without duplicating records.
+			e.replay.epoch = f.AttachmentEpoch
+			e.replay.fence = f.NextSeq
+			e.replay.order = f.ReplyOrder
+		} else if (e.overflowClient == c && f.AttachmentEpoch <= e.overflowEpoch) || e.resyncPending {
 			e.replay.epoch = 0
 			e.replay.fence = 0
 			e.replay.order = 0
@@ -251,6 +307,7 @@ func (e *entry) enqueueLocked(d delivery) bool {
 		return false
 	}
 }
+
 // dispatchEvent runs synchronously on c's reader goroutine via SetEventHandler.
 // It must stay strictly non-blocking and must never call sinks, acquire
 // transportMu, or perform RPCs.
@@ -295,6 +352,12 @@ func (h *Hub) demux(g *generation, c *core.Client) {
 			case <-h.done:
 				return
 			case <-delay.C:
+			}
+			h.mu.Lock()
+			retired := h.closed || h.generations[g.record.ID] != g
+			h.mu.Unlock()
+			if retired {
+				return
 			}
 			h.Scan()
 			h.mu.Lock()
@@ -560,4 +623,12 @@ func (e *entry) updateStatusLocked(st core.Status) {
 		}
 	}
 	e.status = st
+}
+
+// attachRecord permits deterministic transport barriers in scan tests.
+func (h *Hub) attachRecord(ctx context.Context, r core.Record) (*core.Client, error) {
+	if h.attachGeneration != nil {
+		return h.attachGeneration(ctx, r)
+	}
+	return core.Attach(ctx, r)
 }

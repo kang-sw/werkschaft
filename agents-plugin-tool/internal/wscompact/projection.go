@@ -17,11 +17,15 @@ import (
 type MailProjection struct{}
 
 const mailProjectionAllowance = 80
+const mailStampDriftMax = 10 * time.Second
 
 type mailOccurrence struct {
 	start, end                                                 int
 	key, peer, direction, stamp, body, source, oldID, identity string
+	refID                                                      string
 	indent                                                     string
+	ringAt                                                     string
+	truncated, hasHint                                         bool
 }
 
 type mailGroup struct {
@@ -36,7 +40,7 @@ var (
 	wakeBlockRE   = regexp.MustCompile(`(?ms)^<wake\b([^>]*?)>\n(.*?)\n</wake>`)
 	mailAttrRE    = regexp.MustCompile(`([a-z-]+)="([^"]*)"`)
 	recentEntryRE = regexp.MustCompile(`(?m)^- id=([^\n ]+) from=([^\n ]+) at=([^\n ]+)(?: body-sha=([a-f0-9]{64}))?\n((?:  [^\n]*\n)*)`)
-	envelopeRE    = regexp.MustCompile(`(?m)^(?:\([^\n()]+\) )?mail from ([^\n]+?) \(([^\n()]+)\):(?: \[body-sha=([a-f0-9]{64})\])?\n`)
+	envelopeRE    = regexp.MustCompile(`(?m)^(?:\([^\n()]+\) )?mail from ([^\n]+?)(?: \(([^\n()]+)\))?:(?: \[body-sha=([a-f0-9]{64})\])?\n`)
 	bodyLabelRE   = regexp.MustCompile(`^\[mail-body ([a-f0-9]{16}) at [^\]\n]+\]\n`)
 	referenceRE   = regexp.MustCompile(`\[mail-ref ([a-f0-9]{16}) at [^\]\n]+\]`)
 )
@@ -69,7 +73,7 @@ func annotateMailEnvelopes(text string) string {
 		if i+1 < len(matches) {
 			end = matches[i+1][0]
 		}
-		body := strings.TrimRight(text[m[1]:end], "\r\n")
+		body := strings.TrimRight(stripMailAmbient(strings.TrimRight(text[m[1]:end], "\r\n")), "\r\n")
 		if strings.HasPrefix(body, "[relation: ") {
 			if _, rest, ok := strings.Cut(body, "\n"); ok {
 				body = rest
@@ -92,8 +96,14 @@ func attrsOf(raw string) map[string]string {
 	return out
 }
 
-func mailKey(key string) string  { return strings.TrimSuffix(strings.TrimSpace(key), ".json") }
-func peerKey(peer string) string { return strings.TrimSpace(peer) }
+func mailKey(key string) string { return strings.TrimSuffix(strings.TrimSpace(key), ".json") }
+func peerKey(peer string) string {
+	peer = strings.TrimSpace(peer)
+	if peer == "unknown" {
+		return "system"
+	}
+	return peer
+}
 func stampKey(stamp string) string {
 	if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
 		return at.UTC().Format(time.RFC3339)
@@ -117,10 +127,10 @@ func (p *MailProjection) Project(payload string) string {
 	for _, m := range wakeBlockRE.FindAllStringSubmatchIndex(payload, -1) {
 		a := attrsOf(payload[m[2]:m[3]])
 		if a["cause"] == "mail" {
-			all = append(all, envelopeOccurrences(payload, m[4], m[5], "dialog-wake")...)
+			all = append(all, envelopeOccurrences(payload, m[4], m[5], "dialog-wake", mailKey(a["mail-id"]), stampKey(a["timestamp"]))...)
 		}
 	}
-	for _, tag := range []string{"dialog", "session-state", "rereads", "task", "lead-summary", "worker-summary"} {
+	for _, tag := range []string{"dialog", "session-state", "rereads", "task", "lead-summary", "worker-summary", "tool-catalog"} {
 		re := regexp.MustCompile(`(?ms)^<` + tag + `\b[^>]*>.*?^</` + tag + `>`)
 		for _, m := range re.FindAllStringIndex(payload, -1) {
 			protected = append(protected, [2]int{m[0], m[1]})
@@ -139,7 +149,7 @@ func (p *MailProjection) Project(payload string) string {
 		}
 		all = append(all, mailOccurrence{start: m[10], end: m[11], key: mailKey(payload[m[2]:m[3]]), peer: html.UnescapeString(payload[m[4]:m[5]]), direction: "recv", stamp: stampKey(payload[m[6]:m[7]]), body: strings.Join(lines, "\n"), identity: submatch(payload, m, 8), source: "recent-mail", indent: "  "})
 	}
-	for _, o := range envelopeOccurrences(payload, 0, len(payload), "triggering-mail") {
+	for _, o := range envelopeOccurrences(payload, 0, len(payload), "triggering-mail", "", "") {
 		inside := false
 		for _, span := range protected {
 			if o.start >= span[0] && o.start < span[1] {
@@ -159,53 +169,32 @@ func (p *MailProjection) Project(payload string) string {
 			all[i].oldID = m[1]
 			all[i].body = all[i].body[len(m[0]):]
 		}
-		if all[i].identity == "" {
+		all[i].truncated, all[i].hasHint = mailTruncation(all[i].body)
+		if all[i].source == "triggering-mail" {
+			all[i].truncated, all[i].hasHint = false, false
+		}
+		if ref := referenceRE.FindStringSubmatch(all[i].body); len(ref) > 0 && ref[0] == all[i].body {
+			all[i].refID = ref[1]
+		}
+		if all[i].identity == "" && all[i].refID == "" {
 			all[i].identity = MailBodyIdentity(all[i].body)
 		}
 	}
-	var groups []mailGroup
+	// References retain their original source and clocks. Reattach them to the
+	// labelled body before matching, so repeated projection cannot forget a
+	// contradictory send clock or make a same-source repeat look cross-source.
+	canonicalIDs := map[string]int{}
 	for i, o := range all {
-		if o.body == "" || referenceRE.FindString(o.body) == o.body {
-			continue
-		}
-		found := -1
-		for j, g := range groups {
-			c := all[g.canonical]
-			if o.key != "" && g.key != "" {
-				if o.key == g.key {
-					found = j
-					break
-				}
-				continue
-			}
-			// Cross-source, one-to-one fallback. Two identical messages within the
-			// same source remain two messages even with equal second-resolution times.
-			if !g.sources[o.source] && o.stamp != "" && o.stamp == c.stamp && peerKey(o.peer) == peerKey(c.peer) && o.direction == c.direction && o.identity == c.identity {
-				found = j
-				break
-			}
-		}
-		if found < 0 {
-			seed := o.key
-			if seed == "" {
-				seed = fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d", o.peer, o.direction, o.stamp, o.body, i)
-			}
-			digest := sha256.Sum256([]byte(seed))
-			groups = append(groups, mailGroup{canonical: i, key: o.key, id: fmt.Sprintf("%x", digest[:8]), members: []int{i}, sources: map[string]bool{o.source: true}})
-		} else {
-			g := &groups[found]
-			g.members = append(g.members, i)
-			g.sources[o.source] = true
-			if g.key == "" {
-				g.key = o.key
-			}
-			// Prefer an untruncated full body; fallback matching itself requires exact
-			// text, so this primarily selects a full keyed entry over a bounded one.
-			if len(o.body) > len(all[g.canonical].body) {
-				g.canonical = i
-			}
+		if o.oldID != "" {
+			canonicalIDs[o.oldID] = i
 		}
 	}
+	for i := range all {
+		if canonical, ok := canonicalIDs[all[i].refID]; ok && all[i].identity == "" {
+			all[i].identity = all[canonical].identity
+		}
+	}
+	groups := groupMailOccurrences(all)
 	replacements := map[int]string{}
 	// Even unmatched triggering mail must retain framing safety. Parsed bodies
 	// are escaped in memory; never rewrite the underlying mailbox entry.
@@ -258,10 +247,13 @@ func (p *MailProjection) Project(payload string) string {
 	return result
 }
 
-func envelopeOccurrences(payload string, start, end int, source string) []mailOccurrence {
+func envelopeOccurrences(payload string, start, end int, source, key, ringAt string) []mailOccurrence {
 	text := payload[start:end]
 	matches := envelopeRE.FindAllStringSubmatchIndex(text, -1)
 	var out []mailOccurrence
+	if len(matches) != 1 {
+		key = ""
+	}
 	for i, m := range matches {
 		bodyStart, bodyEnd := m[1], len(text)
 		if i+1 < len(matches) {
@@ -276,15 +268,264 @@ func envelopeOccurrences(payload string, start, end int, source string) []mailOc
 		for bodyEnd > bodyStart && (text[bodyEnd-1] == '\n' || text[bodyEnd-1] == '\r') {
 			bodyEnd--
 		}
+		// Ambient context belongs to the wake, not the delivered mail body.
+		bodyEnd = bodyStart + len(stripMailAmbient(text[bodyStart:bodyEnd]))
 		// Relations are delivery metadata and must survive alongside the reference.
 		if strings.HasPrefix(text[bodyStart:bodyEnd], "[relation: ") {
 			if cut := strings.IndexByte(text[bodyStart:bodyEnd], '\n'); cut >= 0 {
 				bodyStart += cut + 1
 			}
 		}
-		out = append(out, mailOccurrence{start: start + bodyStart, end: start + bodyEnd, peer: html.UnescapeString(text[m[2]:m[3]]), direction: "recv", stamp: stampKey(text[m[4]:m[5]]), body: EscapeFramingCloseTags(text[bodyStart:bodyEnd]), identity: submatch(text, m, 6), source: source})
+		out = append(out, mailOccurrence{start: start + bodyStart, end: start + bodyEnd, peer: html.UnescapeString(text[m[2]:m[3]]), direction: "recv", stamp: stampKey(submatch(text, m, 4)), body: EscapeFramingCloseTags(text[bodyStart:bodyEnd]), identity: submatch(text, m, 6), source: source, key: key, ringAt: ringAt})
 	}
 	return out
+}
+
+// stripMailAmbient recognizes only the trailing block appendAmbient emits.
+func stripMailAmbient(body string) string {
+	if strings.HasSuffix(body, "</ws-ambient>") {
+		if at := strings.LastIndex(body, "\n\n<ws-ambient>"); at >= 0 {
+			return body[:at]
+		}
+	}
+	return body
+}
+
+var mailReadHintRE = regexp.MustCompile(`^\[truncated; call mailbox\.read\(id: "(?:[^"\\]|\\.)*"\) for full body\]$`)
+
+func mailTruncation(body string) (truncated, hasHint bool) {
+	body = strings.TrimRight(body, "\r\n")
+	line := body[strings.LastIndexByte(body, '\n')+1:]
+	if mailReadHintRE.MatchString(line) {
+		return true, true
+	}
+	return line == restoredMailGenericNotice, false
+}
+
+func groupMailOccurrences(all []mailOccurrence) []mailGroup {
+	var groups []mailGroup
+	assigned := map[int]int{}
+	add := func(i int) {
+		o := all[i]
+		seed := o.key
+		if seed == "" {
+			seed = fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d", o.peer, o.direction, o.stamp, o.body, i)
+		}
+		digest := sha256.Sum256([]byte(seed))
+		id := fmt.Sprintf("%x", digest[:8])
+		if o.key == "" && o.oldID != "" {
+			id = o.oldID
+		}
+		assigned[i] = len(groups)
+		groups = append(groups, mailGroup{canonical: i, key: o.key, id: id, members: []int{i}, sources: map[string]bool{o.source: true}})
+	}
+	appendMember := func(g *mailGroup, i int) {
+		g.members = append(g.members, i)
+		g.sources[all[i].source] = true
+	}
+	valid := func(o mailOccurrence) bool {
+		return o.body != "" && o.refID == ""
+	}
+	// Pass 1: a retained history key is authoritative; distinct keys stay apart.
+	for i, o := range all {
+		if !valid(o) || o.key == "" {
+			continue
+		}
+		found := -1
+		for j := range groups {
+			if groups[j].key == o.key {
+				found = j
+				break
+			}
+		}
+		if found < 0 {
+			add(i)
+		} else {
+			appendMember(&groups[found], i)
+			assigned[i] = found
+		}
+	}
+	// Previously projected membership is already proven by the renderer's
+	// labels, including unkeyed groups. Preserve it before either fallback pass.
+	labelGroups := map[string]int{}
+	for i, o := range all {
+		if o.oldID == "" {
+			continue
+		}
+		group, ok := assigned[i]
+		if !ok {
+			add(i)
+			group = assigned[i]
+		}
+		labelGroups[o.oldID] = group
+	}
+	for i, o := range all {
+		if group, ok := labelGroups[o.refID]; ok {
+			appendMember(&groups[group], i)
+			assigned[i] = group
+			if groups[group].key == "" {
+				groups[group].key = o.key
+			}
+		}
+	}
+	// Pass 2 retains the existing ordered, cross-source same-stamp pairing,
+	// including two identical deliveries represented twice in each source.
+	for i, o := range all {
+		if _, ok := assigned[i]; ok || !valid(o) || o.key != "" {
+			continue
+		}
+		found := -1
+		for j, g := range groups {
+			if g.sources[o.source] || o.stamp == "" {
+				continue
+			}
+			for _, member := range g.members {
+				c := all[member]
+				if o.stamp == c.stamp && sameMailIdentity(o, c) {
+					found = j
+					break
+				}
+			}
+			if found >= 0 {
+				break
+			}
+		}
+		if found < 0 {
+			add(i)
+		} else {
+			appendMember(&groups[found], i)
+		}
+	}
+	// Pass 3 computes every eligible partner before merging. Neither proximity
+	// nor iteration order can choose between repeated equal-body deliveries.
+	partners := make([][]int, len(groups))
+	for a := range groups {
+		for b := a + 1; b < len(groups); b++ {
+			if mailDriftGroupsMatch(groups[a], groups[b], all) {
+				partners[a] = append(partners[a], b)
+				partners[b] = append(partners[b], a)
+			}
+		}
+	}
+	removed := make([]bool, len(groups))
+	for a, ps := range partners {
+		if len(ps) != 1 {
+			continue
+		}
+		b := ps[0]
+		if b < a || len(partners[b]) != 1 {
+			continue
+		}
+		for _, i := range groups[b].members {
+			appendMember(&groups[a], i)
+		}
+		if groups[a].key == "" {
+			groups[a].key = groups[b].key
+		}
+		removed[b] = true
+	}
+	out := groups[:0]
+	for i, g := range groups {
+		if removed[i] {
+			continue
+		}
+		if g.key != "" {
+			digest := sha256.Sum256([]byte(g.key))
+			g.id = fmt.Sprintf("%x", digest[:8])
+		}
+		for _, member := range g.members {
+			if all[member].refID == "" && preferMailOccurrence(all[member], all[g.canonical]) {
+				g.canonical = member
+			}
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+func sameMailIdentity(a, b mailOccurrence) bool {
+	return peerKey(a.peer) == peerKey(b.peer) && a.direction == b.direction && a.identity == b.identity
+}
+
+func preferMailOccurrence(a, b mailOccurrence) bool {
+	if a.truncated != b.truncated {
+		return !a.truncated
+	}
+	if !a.truncated && (a.source == "triggering-mail") != (b.source == "triggering-mail") {
+		return a.source == "triggering-mail"
+	}
+	if a.truncated && a.hasHint != b.hasHint {
+		return a.hasHint
+	}
+	return len(a.body) > len(b.body)
+}
+
+func mailDriftGroupsMatch(a, b mailGroup, all []mailOccurrence) bool {
+	if a.key != "" && b.key != "" {
+		return false
+	}
+	for source := range a.sources {
+		if b.sources[source] {
+			return false
+		}
+	}
+	matched := false
+	for _, i := range a.members {
+		for _, j := range b.members {
+			if !sameMailIdentity(all[i], all[j]) {
+				return false
+			}
+			ok, comparable := causalDriftMatch(all[i], all[j])
+			if comparable && !ok {
+				return false
+			}
+			matched = matched || ok
+		}
+	}
+	return matched
+}
+
+// causalDriftMatch returns comparable only when the source pair carries the
+// clocks needed to prove the causal window. Missing clocks cannot prove drift.
+func causalDriftMatch(a, b mailOccurrence) (bool, bool) {
+	if a.source > b.source {
+		a, b = b, a
+	}
+	ta, ea := time.Parse(time.RFC3339Nano, a.stamp)
+	tb, eb := time.Parse(time.RFC3339Nano, b.stamp)
+	between := func(earlier, later time.Time) bool {
+		delta := later.Sub(earlier)
+		return delta >= 0 && delta <= mailStampDriftMax
+	}
+	switch a.source + "/" + b.source {
+	case "dialog-wake/recent-mail":
+		if eb != nil {
+			return false, false
+		}
+		if ring, err := time.Parse(time.RFC3339Nano, a.ringAt); err == nil {
+			return (ea != nil || !tb.Before(ta)) && between(tb, ring), true
+		}
+		return ea == nil && between(ta, tb), ea == nil
+	case "dialog-mail/dialog-wake":
+		if ea != nil {
+			return false, false
+		}
+		if ring, err := time.Parse(time.RFC3339Nano, b.ringAt); err == nil {
+			return between(ta, ring), true
+		}
+		return eb == nil && between(tb, ta), eb == nil
+	case "dialog-mail/recent-mail":
+		return ea == nil && eb == nil && between(tb, ta), ea == nil && eb == nil
+	case "recent-mail/triggering-mail":
+		return ea == nil && eb == nil && between(tb, ta), ea == nil && eb == nil
+	case "dialog-wake/triggering-mail":
+		return ea == nil && eb == nil && ta.Equal(tb), ea == nil && eb == nil
+	case "dialog-mail/triggering-mail":
+		return ea == nil && eb == nil && between(tb, ta), ea == nil && eb == nil
+	case "dialog-mail/tool-mail":
+		return a.direction == "sent" && ea == nil && eb == nil && (between(ta, tb) || between(tb, ta)), a.direction == "sent" && ea == nil && eb == nil
+	}
+	return false, false
 }
 
 var execFieldRE = regexp.MustCompile(`(?m)^(exec_id|status|exit_code|elapsed): ([^\n]+)$`)
@@ -318,6 +559,31 @@ func compactConsumedExecWakes(items []DialogItem) {
 		}
 		item.Text = fmt.Sprintf("exec_id=%s exit_code=%s elapsed=%s; output handled; use exec.tail(exec_id) for retained output", fields["exec_id"], code, fields["elapsed"])
 	}
+}
+
+var toolCatalogBlockRE = regexp.MustCompile(`(?ms)^<tool-catalog hash="([^"\r\n<>]+)">\n.*?^</tool-catalog>`)
+var toolCatalogHashRE = regexp.MustCompile(`<tool-catalog hash="([^"\r\n<>]+)"(?:>| status="current"/>)`)
+
+// ExtractToolCatalogHash reads the catalog installed in the launch prompt.
+func ExtractToolCatalogHash(text string) string {
+	if match := toolCatalogHashRE.FindStringSubmatch(text); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+// DedupToolCatalog compares against the permanent launch prompt, never a prior
+// restore: transient replacements do not survive the next compaction.
+func DedupToolCatalog(bundle, installedHash string) string {
+	if installedHash == "" {
+		return bundle
+	}
+	return toolCatalogBlockRE.ReplaceAllStringFunc(bundle, func(block string) string {
+		if ExtractToolCatalogHash(block) == installedHash {
+			return `<tool-catalog hash="` + installedHash + `" status="current"/>`
+		}
+		return block
+	})
 }
 
 // OmitWhiteboardQuickCard removes only the renderer-owned card section. The

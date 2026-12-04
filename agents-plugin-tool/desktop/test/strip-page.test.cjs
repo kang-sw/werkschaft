@@ -88,11 +88,13 @@ test('the strip markup names exactly the commands strip.js knows', () => {
   assert.deepEqual(menus, require('../electron/window-chrome.cjs').MENUS.slice());
 });
 
-test('the drag area is CSS: the strip drags, menus and caps do not, and no :has(', () => {
+test('the strip uses the shared empty drag leaf and no page drag handler', () => {
   const css = fs.readFileSync(path.join(UI, 'strip.css'), 'utf8');
   assert.ok(!css.includes(':has('));
-  assert.match(css, /-webkit-app-region:\s*drag/);
-  assert.match(css, /\.menu,\s*\.cap\s*\{[^}]*-webkit-app-region:\s*no-drag/);
+  assert.doesNotMatch(css, /app-region\s*:/);
+  const html = fs.readFileSync(path.join(UI, 'strip.html'), 'utf8');
+  assert.match(html, /href="titlebar.css"/);
+  assert.match(html, /<div class="tb-drag" aria-hidden="true"><\/div>/);
   // No page-side drag handler any more: the strip element gets no mousedown.
   const s = load();
   assert.equal(s.ctx.document.getElementById('strip').listeners.mousedown, undefined);

@@ -577,6 +577,11 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 				})
 				continue
 			}
+			// A listed, valid key is present even when its replacement data is rejected.
+			if scopeSpec != nil && rec.Type == scopeSpec.spec.Name && keyMatchesScope(normKey, scopePrefix) {
+				seenSnapshotKeys[keyCanon] = struct{}{}
+			}
+
 			if !rec.Tombstone {
 				if err := validateRecordData(spec, rec.Data); err != nil {
 					res.Rejected = append(res.Rejected, CacheUpsertRejection{
@@ -586,10 +591,6 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 					})
 					continue
 				}
-			}
-
-			if scopeSpec != nil && rec.Type == scopeSpec.spec.Name && keyMatchesScope(normKey, scopePrefix) {
-				seenSnapshotKeys[keyCanon] = struct{}{}
 			}
 
 			if rec.Tombstone {

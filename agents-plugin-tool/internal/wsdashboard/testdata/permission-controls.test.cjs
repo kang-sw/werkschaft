@@ -606,6 +606,160 @@ const rowsOf = m => m.state.children.map(n => n.textContent);
   assert.equal(shown(byCls(m3.p.el, 'spconv')), false, 'child session hides conv_history_access');
   assert.equal(shown(m3.p.el.find(n => n.getAttribute('data-conv-restart-banner') === '1')), false);
 }
+// 9. Existing-session ext_chat_access plugin picker: lead-only, merges
+// /api/ext/chat/plugins with desired/effective grants, handles omitempty
+// (omitted ext_chat_access_effective on running lead != cur), shows effective
+// summary and restart banner with WsHoldConfirm Stop-now parity, and avoids
+// hammering /api/ext/chat/plugins on repeated SSE redraws.
+const extChatPromise = (async function () {
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  function makeFetchWorld(pluginsPayload) {
+    const w = world();
+    let pluginFetches = 0;
+    w.ctx.fetch = async (url) => {
+      assert.equal(url, '/api/ext/chat/plugins');
+      pluginFetches++;
+      return { ok: true, json: async () => ({ plugins: pluginsPayload }) };
+    };
+    return { w, count: () => pluginFetches };
+  }
+
+  // 9a. Lead session fetches plugins once per open, renders sorted toggles,
+  // toggles ON -> omitempty omitted effective triggers restart banner, Stop now clears it.
+  {
+    const { w, count } = makeFetchWorld([
+      { plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' },
+      { plugin_id: 'alpha-chat', display_name: 'Alpha Chat', status: 'stopped' }
+    ]);
+    const m = menu(w, { ...base, process: true, safe_stop: true });
+    await flush();
+    const sec = byCls(m.p.el, 'spextchat');
+    const list = byCls(sec, 'lmenu-extchat-list');
+    const effLine = sec.find(n => n.getAttribute('data-ext-chat-effective') === '1');
+    const banner = sec.find(n => n.getAttribute('data-ext-chat-restart-banner') === '1');
+    const stopNow = sec.find(n => n.getAttribute('data-ext-chat-stop-now') === '1');
+    assert.equal(shown(sec), true, 'lead shows spextchat section');
+    assert.equal(count(), 1, 'fetches plugins once on open');
+    m.p.draw();
+    m.p.draw();
+    assert.equal(count(), 1, 'repeated draw() calls do not re-fetch plugins');
+    assert.deepEqual(list.children.map(n => n.getAttribute('data-ext-chat-plugin')), ['alpha-chat', 'mock-chat']);
+    assert.equal(list.children[0].getAttribute('aria-checked'), 'false');
+    assert.equal(list.children[1].getAttribute('aria-checked'), 'false');
+    assert.equal(shown(effLine), false);
+    assert.equal(shown(banner), false);
+
+    // Toggle mock-chat ON.
+    list.children[1].click();
+    assert.equal(w.posts.length, 1);
+    assert.equal(w.posts[0].route, '/agents/s1/settings');
+    assert.deepEqual(w.posts[0].body, { ext_chat_access: ['mock-chat'] });
+    // Simulated Go response omits ext_chat_access_effective (omitempty -> undefined).
+    w.posts[0].done(200, { ...base, process: true, safe_stop: true, ext_chat_access: ['mock-chat'] }, '');
+    assert.equal(list.children[1].getAttribute('aria-checked'), 'true');
+    assert.equal(shown(effLine), true, 'effective line shown when running lead omits ext_chat_access_effective');
+    assert(effLine.textContent.includes('js.dc.off'));
+    assert.equal(shown(banner), true, 'restart banner shown when enabling from empty on running lead');
+    assert.equal(stopNow.disabled, false);
+    assert.equal(stopNow.getAttribute('data-safe'), '1');
+
+    // Stop now clears banner and effective mismatch once stopped.
+    stopNow.click();
+    assert.equal(w.posts.length, 2);
+    assert.equal(w.posts[1].route, '/agents/s1/stop');
+    assert.deepEqual(w.posts[1].body, { safe_only: true });
+    w.posts[1].done(200, { ...base, process: false, ext_chat_access: ['mock-chat'] }, '');
+    assert.equal(shown(banner), false, 'stopped session hides restart banner even with omitted effective');
+    assert.equal(shown(effLine), false, 'stopped session hides effective mismatch');
+
+    // Toggle mock-chat OFF.
+    list.children[1].click();
+    assert.equal(w.posts.length, 3);
+    assert.deepEqual(w.posts[2].body, { ext_chat_access: [] });
+  }
+
+  // 9b. Running lead revoking ["mock-chat"] -> [] while effective is ["mock-chat"]
+  // shows effective state and restart banner; adding a second plugin while already
+  // non-empty shows effective state without restart banner.
+  {
+    const { w } = makeFetchWorld([
+      { plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' },
+      { plugin_id: 'slack', display_name: 'Slack', status: 'ready' }
+    ]);
+    const m = menu(w, { ...base, process: true, safe_stop: true, ext_chat_access_effective: ['mock-chat'] });
+    await flush();
+    const sec = byCls(m.p.el, 'spextchat');
+    const effLine = sec.find(n => n.getAttribute('data-ext-chat-effective') === '1');
+    const banner = sec.find(n => n.getAttribute('data-ext-chat-restart-banner') === '1');
+    assert.equal(shown(effLine), true, 'revoking to empty shows effective summary');
+    assert(effLine.textContent.includes('Mock Chat'));
+    assert.equal(shown(banner), true, 'revoking to empty shows restart banner');
+
+    const w2 = makeFetchWorld([
+      { plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' },
+      { plugin_id: 'slack', display_name: 'Slack', status: 'ready' }
+    ]).w;
+    const m2 = menu(w2, { ...base, process: true, safe_stop: true, ext_chat_access: ['mock-chat', 'slack'], ext_chat_access_effective: ['mock-chat'] });
+    await flush();
+    const sec2 = byCls(m2.p.el, 'spextchat');
+    assert.equal(shown(sec2.find(n => n.getAttribute('data-ext-chat-effective') === '1')), true);
+    assert.equal(shown(sec2.find(n => n.getAttribute('data-ext-chat-restart-banner') === '1')), false, 'non-empty -> non-empty keeps tool visibility unchanged');
+  }
+
+  // 9c. Uninstalled granted plugin stays visible for revocation; empty state when none exist.
+  {
+    const { w } = makeFetchWorld([]);
+    const m = menu(w, { ...base, process: false, ext_chat_access: ['gone-plugin'] });
+    await flush();
+    const sec = byCls(m.p.el, 'spextchat');
+    const btn = sec.find(n => n.getAttribute('data-ext-chat-plugin') === 'gone-plugin');
+    assert.ok(btn, 'uninstalled granted plugin remains visible');
+    assert.equal(btn.getAttribute('aria-checked'), 'true');
+    btn.click();
+    assert.deepEqual(w.posts[0].body, { ext_chat_access: [] });
+
+    const { w: wEmpty } = makeFetchWorld([]);
+    const mEmpty = menu(wEmpty, { ...base, process: false });
+    await flush();
+    assert.equal(shown(byCls(mEmpty.p.el, 'lmenu-extchat-empty')), true, 'empty state shown with no plugins and no grants');
+  }
+
+  // 9d. WsHoldConfirm parity on extChatStopNow when safe_stop:false.
+  {
+    const { w } = makeFetchWorld([{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }]);
+    const attached = [];
+    w.ctx.window.WsHoldConfirm = {
+      attach(el, opts) {
+        attached.push({ el, opts });
+        return { sync() {}, cancel() {} };
+      }
+    };
+    const m = menu(w, { ...base, process: true, safe_stop: false, background_tasks: 2, ext_chat_access: ['mock-chat'] });
+    await flush();
+    const stopNowHeld = m.p.el.find(n => n.getAttribute('data-ext-chat-stop-now') === '1');
+    const rec = attached.find(x => x.el === stopNowHeld);
+    assert.ok(rec, 'extChatStopNow attaches WsHoldConfirm');
+    assert.equal(rec.opts.mode, 'bar');
+    assert.equal(rec.opts.shouldHold(), true);
+    assert.equal(stopNowHeld.getAttribute('data-safe'), '0');
+    stopNowHeld.click();
+    assert.equal(w.posts.length, 0, 'single click does not stop when safe_stop is false');
+    rec.opts.onConfirm(stopNowHeld, true);
+    assert.equal(w.posts.length, 1);
+    assert.equal(w.posts[0].route, '/agents/s1/stop');
+    assert.deepEqual(w.posts[0].body, {});
+  }
+
+  // 9e. Child session hides spextchat completely and never fetches /api/ext/chat/plugins.
+  {
+    const { w, count } = makeFetchWorld([{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }]);
+    const m = menu(w, { ...base, lead: false, is_child: true, process: true, ext_chat_access: ['mock-chat'] });
+    await flush();
+    assert.equal(shown(byCls(m.p.el, 'spextchat')), false, 'child session hides ext_chat_access');
+    assert.equal(shown(m.p.el.find(n => n.getAttribute('data-ext-chat-restart-banner') === '1')), false);
+    assert.equal(count(), 0, 'child session does not fetch /api/ext/chat/plugins');
+  }
+})();
 console.log('permission control cases passed');
 
 // Lead actions close the popover, then wait on their own decision. A row

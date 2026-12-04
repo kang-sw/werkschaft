@@ -12,7 +12,8 @@ import (
 )
 
 // TestBoardHoldHeaderOverviewRailBrowser runs live Chromium verification of
-// Phase 2 topic header open/answered/held chips, Overview placeholder live
+// Topic header status navigation without answer mutations, circular buttons,
+// folded-topic reveal, focus, and Overview placeholder live
 // sync, zero localStorage hold access, and left rail .qdot across session
 // switches in both dark and light themes.
 func TestBoardHoldHeaderOverviewRailBrowser(t *testing.T) {

@@ -152,11 +152,14 @@
     return n;
   }
   function stubSettle(mount) {
-    mount.forEach(function (sec) {
-      virtualHydrate(sec, { immediate: true });
-      if (sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
-    });
-    virtualReconcile({ full: true });
+    var update = BoardScroll.beginUpdate("stub-settle");
+    try {
+      mount.forEach(function (sec) {
+        virtualHydrate(sec);
+        if (sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
+      });
+      virtualReconcile({ full: true });
+    } finally { BoardScroll.commitUpdate(update); }
     if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
     stubSt().filled = 0;
   }
@@ -175,7 +178,18 @@
       else if (!st.queued.has(t.name)) { st.queued.set(t.name, t); st.queue.push(t); }
       else Object.assign(st.queued.get(t.name), t);
     });
-    var n = stubFillList(now);
+    now.sort(function (a, b) { return Number(st.want.has(b.name)) - Number(st.want.has(a.name)); });
+    var t0 = stubNow(), n = 0, mount = [];
+    now.forEach(function (t, i) {
+      if (paced && i > 0 && stubNow() - t0 >= STUB_SLICE_MS) {
+        if (!st.queued.has(t.name)) { st.queued.set(t.name, t); st.queue.push(t); }
+        else Object.assign(st.queued.get(t.name), t);
+        return;
+      }
+      var r = stubFill(t, board);
+      if (r) { n++; if (r !== true) mount.push(r); }
+    });
+    if (n) stubSettle(mount);
     stubDrainSchedule();
     return n;
   }

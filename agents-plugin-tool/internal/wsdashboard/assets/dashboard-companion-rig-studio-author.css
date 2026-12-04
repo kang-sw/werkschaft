@@ -1,132 +1,228 @@
-/* Studio co-authoring uses the same tonal ladder as the classic controls. */
-.rs-app { --chat-w: 340px; }
-.rs-work { grid-template-columns: 232px minmax(300px, 1fr) 340px var(--chat-w); gap: 10px; }
-.rsa-right-dock { display: contents; }
-#vp { container-type: inline-size; container-name: rig-stage; }
-@container rig-stage (max-width: 600px) {
-  .rs-f-tr { top: 48px; }
-  .rs-f-hint { top: 86px; }
+/* class prefix: rsa */
+/* Rig Studio 4-pane author modules: AST chips strip, Mode C calibration strip,
+ * Mode D inline simulator, and Pane ④ embedded Studio Agent chat. */
+
+/* ── Pane ④ Embedded Studio Agent Chat ── */
+.rsa-chat-pane {
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  border-radius: var(--rs-radius);
+  background: var(--rs-panel);
+  overflow: hidden;
 }
-.rsa-dock-controls { display: none; }
-.rs-rail { overflow: hidden; }
-.rs-rail-scroll { flex: 1 1 55%; min-height: 120px; }
-.rsa-library { overflow: auto; flex: 1 1 45%; padding: 2px 8px 8px; min-height: 80px; }
-.rsa-library-head { display: flex; gap: 4px; justify-content: space-between; align-items: center; padding: 7px 10px; font-size: 11px; color: var(--wb-muted-fg); }
-.rsa-library-head .rs-tbtn { font-size: 10px; height: 24px; padding: 0 5px; }
-.rsa-library-group summary { padding: 5px; font: 11px var(--wb-mono); color: var(--wb-muted-fg); cursor: pointer; }
-.rsa-library-clip { display: block; width: 100%; text-align: left; padding: 5px 10px; border-radius: 6px; font: 11px var(--wb-mono); }
-.rsa-library-clip:hover { background: var(--wb-wash); }
-.rsa-chat-pane { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-.rsa-chat-head { height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; font-size: 12px; }
-.rsa-agent-status { color: var(--wb-muted-fg); font-size: 11px; padding: 0 12px 7px; }
-.rsa-ambient { background: var(--wb-wash); padding: 7px 12px; font-size: 10px; color: var(--wb-muted-fg); }
-.rsa-ambient summary { cursor: pointer; }
-.rsa-chat-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--wb-card); }
-.rsa-chat-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; cursor: col-resize; z-index: 3; touch-action: none; }
-.rsa-chat-collapsed .rs-work { grid-template-columns: 232px minmax(300px, 1fr) 340px 36px; }
-.rsa-chat-collapsed .rsa-chat-pane > :not(.rsa-chat-head) { display: none; }
-.rsa-chat-collapsed .rsa-chat-head { padding: 4px; }
-.rsa-chat-collapsed .rsa-chat-head b { display: none; }
-.rsa-inspector-tools { display: flex; align-items: center; gap: 8px; justify-content: space-between; font-size: 11px; padding: 10px 0; }
-.rsa-inspector-tools .rs-tbtn { height: 23px; font-size: 10px; padding: 0 6px; }
-.rsa-cue { margin: 2px 0 6px; padding: 6px 8px; background: var(--wb-well); border-radius: 8px; }
-.rsa-cue[data-op="prop"] { background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-well)); }
-.rsa-v2 .rs-tabs { display: none; }
-.rsa-v2 .rs-insp-head { min-height: 32px; }
-.rsa-v2 .rs-insp-body { padding: 0 8px 10px; }
-.rsa-v2 #expoStrip { display: none; }
-.rsa-cue[data-op="at"] { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
-.rsa-cue[data-op="at"] .rsa-cue-title { padding: 0; }
-.rsa-cue-title { color: var(--wb-primary); font: 11px var(--wb-mono); padding: 3px 0 6px; text-align: left; }
-.rsa-chip-wrap { display: flex; gap: 5px 4px; flex-wrap: wrap; }
-.rsa-number { display: inline-flex; align-items: center; background: var(--wb-wash); border-radius: 5px; min-height: 24px; max-width: 100%; font: 10px var(--wb-mono); }
-.rsa-number-label { font-size: 9px; color: var(--wb-muted-fg); padding: 0 4px; max-width: 125px; overflow: hidden; text-overflow: ellipsis; }
-.rsa-chip { color: var(--wb-fg); padding: 2px 4px; cursor: ew-resize; touch-action: none; font-variant-numeric: tabular-nums; }
-.rsa-chip.modified { color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, transparent); border-radius: 4px; }
-.rsa-step { color: var(--wb-muted-fg); padding: 0 3px; min-width: 12px; }
-.rsa-step:hover { color: var(--wb-primary); }
-.rsa-number-input { width: 65px; border: 0; color: var(--wb-fg); background: var(--wb-muted); font: inherit; }
-.rsa-expression { font: 11px/1.8 var(--wb-mono); overflow-wrap: anywhere; }
-.rsa-expression .rsa-number { min-height: 18px; margin: 0 1px; vertical-align: middle; }
-.rsa-expression .rsa-number-label { display: none; }
-.rsa-expression .rsa-step { display: none; }
-.rsa-expression .rsa-number:hover .rsa-step, .rsa-expression .rsa-number:focus-within .rsa-step { display: inline; }
-.rsa-string { color: var(--wb-primary); }
-.rsa-punctuation { color: var(--wb-muted-fg); }
-.rsa-rows .rsa-chip-wrap { display: block; }
-.rsa-rows .rsa-number { display: flex; margin: 4px 0; }
-.rsa-rows .rsa-number-label { flex: 1; max-width: none; }
-.rsa-source { padding: 9px 0; color: var(--wb-muted-fg); font-size: 11px; }
-.rsa-source summary { cursor: pointer; }
-.rsa-json, .rsa-sim-json { display: block; width: 100%; min-height: 240px; margin: 8px 0; padding: 8px; border: 0; border-radius: 8px; resize: vertical; background: var(--wb-well); color: var(--wb-fg); font: 10px/1.5 var(--wb-mono); }
-.rsa-expose { display: flex; align-items: center; gap: 6px; padding: 8px 0; }
-.rsa-marker { min-width: 52px; padding: 2px 5px; height: 20px; transform: translateX(-50%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 10px var(--wb-mono); }
-/* Event Simulator: a floating tonal sheet over the right dock (both themes via --wb-* tokens). */
-.rs-tbtn[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); }
-.rsa-sim { position: fixed; z-index: 50; top: 58px; right: 14px; bottom: 14px; width: min(440px, calc(100vw - 28px)); display: flex; flex-direction: column; box-shadow: var(--wb-shadow-hi); overflow: hidden; font-size: 12px; }
-.rsa-sim-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 14px; }
-.rsa-sim-head b { flex: 1; font-size: 13px; }
-.rsa-sim-status { padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 650; background: var(--wb-muted); color: var(--wb-muted-fg); }
-.rsa-sim-status[data-status="active"] { background: color-mix(in srgb, var(--wb-ok) 16%, var(--wb-card)); color: var(--wb-ok); }
-.rsa-sim-status[data-status="loading"] { background: color-mix(in srgb, var(--wb-think) 16%, var(--wb-card)); color: var(--wb-think); }
-.rsa-sim-status[data-status="builtin"] { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
-.rsa-sim-status[data-status="fallback"] { background: color-mix(in srgb, var(--wb-fail) 16%, var(--wb-card)); color: var(--wb-fail); }
-.rsa-sim-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 14px; display: flex; flex-direction: column; gap: 12px; }
-.rsa-sim-engine { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--wb-well); color: var(--wb-muted-fg); }
-.rsa-sim-engine-text { flex: 1 1 180px; }
-.rsa-sim-engine .rs-tbtn, .rsa-sim-tools .rs-tbtn, .rsa-sim-custom .rs-tbtn { height: 26px; font-size: 11.5px; }
-.rsa-sim-title { margin: 0 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--wb-muted-fg); text-transform: uppercase; }
-.rsa-sim-group { display: grid; grid-template-columns: 64px 1fr; gap: 6px; align-items: start; margin-bottom: 6px; }
-.rsa-sim-group-label { padding-top: 5px; font-size: 10.5px; color: var(--wb-muted-fg); }
+.rsa-resize {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 6px;
+  cursor: col-resize; z-index: 12;
+}
+.rsa-resize:hover { background: rgba(122, 162, 255, .28); }
+.rsa-chat-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--rs-hair);
+}
+.rsa-chat-title { font-weight: 600; font-size: 12px; color: var(--rs-fg); }
+.rsa-status {
+  margin-left: auto; font: 600 10px/1 var(--rs-mono);
+  padding: 3px 7px; border-radius: 999px;
+  background: var(--rs-well); color: var(--rs-fg2);
+}
+.rsa-chat-restore { display: none; }
+.rs-app.rsa-chat-collapsed .rsa-chat-restore { display: inline-flex; }
+
+.rsa-ambient {
+  border-bottom: 1px solid var(--rs-hair);
+  background: var(--rs-well); font-size: 11px; color: var(--rs-fg2);
+}
+.rsa-ambient summary {
+  padding: 5px 12px; cursor: pointer; font-weight: 500; color: var(--rs-fg3);
+}
+.rsa-ambient-body {
+  padding: 0 12px 7px; font-family: var(--rs-mono); font-size: 10px;
+  color: var(--rs-fg2); word-break: break-word;
+}
+.rsa-chat-frame {
+  flex: 1 1 auto; width: 100%; border: 0; background: var(--rs-shell);
+}
+
+/* ── Floating Fork Banner & Std Library inside Explorer ── */
+.rsa-fork-banner {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 6px 10px; border-radius: 9px;
+  background: var(--rs-warn-bg); color: var(--rs-warn);
+  font-size: 12px;
+}
+.rsa-library { display: flex; flex-direction: column; gap: 4px; }
+.rsa-library-group {
+  border-radius: 6px; background: var(--rs-well); padding: 4px 6px;
+}
+.rsa-library-group summary {
+  cursor: pointer; font: 600 10px/1.4 var(--rs-mono); color: var(--rs-fg2);
+}
+.rsa-library-clip {
+  display: block; width: 100%; text-align: left;
+  padding: 3px 6px; margin-top: 2px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--rs-fg);
+  font: 11px/1.3 var(--rs-mono); cursor: pointer;
+}
+.rsa-library-clip:hover { background: var(--rs-muted); }
+
+/* ── Mode A: clip/v2 AST Numeric Chips Strip ── */
+.rsa-inspector-tools {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 11px; color: var(--rs-fg2);
+}
+.rsa-cues { display: flex; flex-direction: column; gap: 5px; }
+.rsa-cue {
+  display: flex; align-items: flex-start; gap: 6px; flex-wrap: wrap;
+  padding: 6px 8px; border-radius: var(--rs-radius-sm);
+  background: var(--rs-well);
+}
+.rsa-cue-title {
+  padding: 3px 7px; border-radius: 5px; border: 0;
+  background: var(--rs-accent-bg); color: var(--rs-accent);
+  font: 600 10px/1.2 var(--rs-mono); cursor: pointer; white-space: nowrap;
+}
+.rsa-cue-title:hover { background: var(--rs-accent); color: var(--wb-primary-fg, #ffffff); }
+.rsa-chip-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1 1 auto; }
+.rsa-rows .rsa-chip-wrap { flex-direction: column; align-items: stretch; gap: 3px; }
+.rsa-expression {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px;
+  font: 11px/1.4 var(--rs-mono); color: var(--rs-fg2);
+}
+.rsa-punctuation { color: var(--rs-fg3); }
+.rsa-string { color: var(--rs-ok); }
+.rsa-number {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 1px 3px; border-radius: 5px; background: var(--rs-panel);
+}
+.rsa-rows .rsa-number { justify-content: space-between; padding: 3px 6px; }
+.rsa-number-label { font: 500 10px/1 var(--rs-mono); color: var(--rs-fg3); margin-right: 3px; }
+.rsa-chip {
+  min-width: 42px; height: 20px; padding: 0 6px; border: 0; border-radius: 4px;
+  background: var(--rs-muted); color: var(--rs-fg);
+  font: 600 11px/1 var(--rs-mono); cursor: ew-resize;
+}
+.rsa-chip.rsa-modified { background: var(--rs-accent-bg); color: var(--rs-accent); }
+.rsa-step {
+  width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--rs-fg2); font: 600 11px/1 var(--rs-mono); cursor: pointer;
+}
+.rsa-step:hover:not(:disabled) { background: var(--rs-muted); color: var(--rs-fg); }
+.rsa-number-input {
+  width: 64px; height: 20px; padding: 0 4px; border-radius: 4px;
+  border: 1px solid var(--rs-accent); background: var(--rs-shell); color: var(--rs-fg);
+  font: 600 11px/1 var(--rs-mono);
+}
+.rsa-json {
+  width: 100%; min-height: 150px; padding: 8px; border-radius: var(--rs-radius-sm);
+  border: 1px solid var(--rs-hair); background: var(--rs-shell); color: var(--rs-fg);
+  font: 11px/1.45 var(--rs-mono); resize: vertical;
+}
+.rsa-source {
+  border-radius: var(--rs-radius-sm); background: var(--rs-well); padding: 6px 8px;
+}
+.rsa-source summary { cursor: pointer; font-size: 11px; font-weight: 600; color: var(--rs-fg2); }
+.rsa-expose { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--rs-fg2); margin-top: 6px; }
+.rsa-marker { font-weight: 600; }
+
+/* ── Mode C: Pack Calibration Strip ── */
+.rsa-cal-strip { display: flex; flex-direction: column; gap: 8px; }
+.rsa-cal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.rsa-cal-targets { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.rsa-cal-pill {
+  height: 26px; padding: 0 10px; border: 0; border-radius: 7px;
+  background: var(--rs-well); color: var(--rs-fg2);
+  font: 500 11px/1 var(--rs-sans); cursor: pointer;
+}
+.rsa-cal-pill:hover { color: var(--rs-fg); background: var(--rs-muted); }
+.rsa-cal-pill.rsa-active { background: var(--rs-ok-bg); color: var(--rs-ok); font-weight: 600; }
+.rsa-cal-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  gap: 8px;
+}
+.rsa-cal-group {
+  padding: 8px 10px; border-radius: var(--rs-radius-sm); background: var(--rs-well);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.rsa-cal-group-h {
+  display: flex; align-items: center; justify-content: space-between;
+  font: 600 10px/1 var(--rs-sans); letter-spacing: .05em; text-transform: uppercase;
+  color: var(--rs-fg3);
+}
+.rsa-cal-row {
+  display: grid; grid-template-columns: 36px 1fr 48px; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--rs-fg2);
+}
+.rsa-cal-row input[type="range"] { width: 100%; accent-color: var(--rs-ok); }
+.rsa-cal-val { text-align: right; font: 600 11px/1 var(--rs-mono); color: var(--rs-fg); }
+.rsa-cal-toggle {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--rs-fg); cursor: pointer;
+}
+.rsa-cal-note { font-size: 11px; color: var(--rs-fg3); margin: 0; }
+
+/* ── Mode D: Inline State Machine Simulator ── */
+.rsa-sim-inline { display: flex; flex-direction: column; gap: 8px; }
+.rsa-sim-top {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 8px; border-radius: var(--rs-radius-sm); background: var(--rs-well);
+}
+.rsa-sim-status {
+  padding: 2px 7px; border-radius: 999px;
+  font: 600 10px/1.2 var(--rs-mono);
+  background: var(--rs-muted); color: var(--rs-fg2);
+}
+.rsa-sim-status[data-status="active"] { background: var(--rs-ok-bg); color: var(--rs-ok); }
+.rsa-sim-status[data-status="fallback"] { background: var(--rs-err-bg); color: var(--rs-err); }
+.rsa-sim-status[data-status="builtin"] { background: var(--rs-sm-bg); color: var(--rs-sm); }
+.rsa-sim-engine-text { font-size: 11px; color: var(--rs-fg2); flex: 1 1 auto; min-width: 120px; }
+.rsa-sim-quick { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.rsa-sim-chip { height: 24px; padding: 0 8px; font-size: 11px; }
+.rsa-sim-chip.rsa-sim-focused { box-shadow: 0 0 0 1px var(--rs-sm); background: var(--rs-sm-bg); color: var(--rs-sm); }
+
+.rsa-sim-grid { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(240px, 1.2fr); gap: 8px; }
+@media (max-width: 980px) { .rsa-sim-grid { grid-template-columns: 1fr; } }
+.rsa-sim-section {
+  padding: 8px; border-radius: var(--rs-radius-sm); background: var(--rs-well);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.rsa-sim-title {
+  margin: 0; font: 600 10px/1 var(--rs-sans); letter-spacing: .05em;
+  text-transform: uppercase; color: var(--rs-fg3);
+}
+.rsa-sim-body { display: flex; flex-direction: column; gap: 6px; }
+.rsa-sim-group { display: flex; flex-direction: column; gap: 4px; }
+.rsa-sim-group-label { font: 600 10px/1 var(--rs-sans); color: var(--rs-fg3); }
 .rsa-sim-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.rs-tbtn.rsa-sim-chip { height: 24px; padding: 0 8px; font-size: 11px; font-weight: 550; box-shadow: none; background: var(--wb-muted); }
-.rs-tbtn.rsa-sim-chip:hover:not(:disabled) { background: var(--wb-hover); color: var(--wb-primary); }
-.rsa-sim button:disabled { opacity: .55; cursor: default; }
-.rsa-sim-json { min-height: 86px; margin: 0 0 6px; }
-.rsa-sim-reject { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); color: var(--wb-warn); font-size: 11px; }
-.rsa-sim-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; color: var(--wb-muted-fg); font: 11px var(--wb-mono); }
-.rsa-sim-source { color: var(--wb-primary); }
-.rsa-sim-flag { color: var(--wb-fail); }
-.rsa-sim-pre { margin: 0; padding: 8px; max-height: 180px; overflow: auto; border-radius: 8px; background: var(--wb-well); color: var(--wb-fg); font: 10.5px/1.5 var(--wb-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.rsa-sim-pre[data-empty="true"] { color: var(--wb-muted-fg); }
-.rsa-sim-warnings { margin: 4px 0 0; padding-left: 16px; color: var(--wb-warn); font-size: 11px; }
-.rsa-sim-ctx { margin-top: 6px; color: var(--wb-muted-fg); font-size: 11px; }
-.rsa-sim-ctx summary { cursor: pointer; padding: 2px 0 4px; }
-.rsa-sim-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.rsa-sim-verdict[data-ok="true"] { color: var(--wb-ok); }
-.rsa-sim-verdict[data-ok="false"] { color: var(--wb-fail); }
-.rsa-sim-table { width: 100%; border-collapse: collapse; font: 10.5px var(--wb-mono); }
-.rsa-sim-table th { text-align: left; font: 600 10px var(--wb-sans); color: var(--wb-muted-fg); padding: 3px 4px; }
-.rsa-sim-table td { padding: 3px 4px; vertical-align: top; overflow-wrap: anywhere; }
-.rsa-sim-table tbody tr:nth-child(odd) { background: var(--wb-wash); }
-.rsa-sim-table td:nth-child(2) { overflow-wrap: normal; white-space: nowrap; }
-.rsa-sim-table td:nth-child(4) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow-wrap: normal; }
-.rsa-sim-row-fallback td { color: var(--wb-fail); }
-.rsa-sim-table tbody tr[data-playable="true"] { cursor: pointer; }
-.rsa-sim-table tbody tr[data-playable="true"]:hover { background: var(--wb-hover); }
-.rsa-sim-table tbody tr[data-active="true"] { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); color: var(--wb-fg); font-weight: 600; }
-.rsa-sim-playing { color: var(--wb-primary); font-size: 11px; }
-.rsa-sim-summary { flex-basis: 100%; color: var(--wb-muted-fg); font-size: 11px; }
-.rsa-sim-log { margin: 0; padding: 6px 8px 6px 26px; max-height: 180px; overflow: auto; border-radius: 8px; background: var(--wb-well); font: 10.5px/1.55 var(--wb-mono); }
-.rsa-sim-log li { overflow-wrap: anywhere; }
-.rsa-sim-log-info { color: var(--wb-muted-fg); }
-.rsa-sim-log-intent { color: var(--wb-fg); }
-.rsa-sim-log-warning { color: var(--wb-warn); }
-.rsa-sim-log-error, .rsa-sim-log-fallback { color: var(--wb-fail); }
-@media (max-width: 1350px) {
-  .rs-work, .rsa-chat-collapsed .rs-work { grid-template-columns: 232px minmax(280px, 1fr) 368px; }
-  .rsa-right-dock { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-  .rsa-dock-controls { display: flex; flex: none; align-items: center; gap: 5px; background: var(--wb-card); border-radius: 8px; padding: 4px; }
-  .rsa-dock-controls button { padding: 4px 8px; border-radius: 5px; font-size: 11px; }
-  .rsa-dock-controls button:hover { background: var(--wb-muted); }
-  .rsa-right-dock .rs-insp { flex: 1 1 54%; min-height: 0; }
-  .rsa-chat-pane { flex: 1 1 46%; min-height: 0; }
-  .rsa-chat-resize { display: none; }
-  [data-right-layout="tabs"] .rsa-right-dock .rs-insp, [data-right-layout="tabs"] .rsa-chat-pane { flex: 1; }
-  [data-right-layout="tabs"][data-right-tab="inspector"] .rsa-chat-pane,
-  [data-right-layout="tabs"][data-right-tab="chat"] .rsa-right-dock .rs-insp { display: none; }
+.rsa-sim-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; color: var(--rs-fg2); }
+.rsa-sim-verdict[data-ok="true"] { color: var(--rs-ok); font-weight: 600; }
+.rsa-sim-verdict[data-ok="false"] { color: var(--rs-err); font-weight: 600; }
+.rsa-sim-flag { padding: 1px 6px; border-radius: 4px; background: var(--rs-warn-bg); color: var(--rs-warn); font: 600 10px/1.3 var(--rs-mono); }
+.rsa-sim-table { width: 100%; border-collapse: collapse; font: 11px/1.35 var(--rs-mono); }
+.rsa-sim-table th { text-align: left; color: var(--rs-fg3); padding: 3px 5px; border-bottom: 1px solid var(--rs-hair); }
+.rsa-sim-table td { padding: 4px 5px; border-bottom: 1px solid var(--rs-hair); }
+.rsa-sim-table tr[data-playable="true"] { cursor: pointer; }
+.rsa-sim-table tr[data-playable="true"]:hover { background: var(--rs-muted); }
+.rsa-sim-table tr[data-active="true"] { background: var(--rs-sm-bg); color: var(--rs-sm); }
+.rsa-sim-row-fallback { color: var(--rs-warn); }
+.rsa-sim-pre {
+  margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--rs-shell);
+  font: 10px/1.4 var(--rs-mono); max-height: 110px; overflow: auto; white-space: pre-wrap;
 }
-@media (max-width: 1000px) {
-  .rs-work, .rsa-chat-collapsed .rs-work { grid-template-columns: 160px minmax(220px, 1fr) 285px; }
-  .rs-brand b, .rs-kitchip { display: none; }
+.rsa-sim-json {
+  width: 100%; min-height: 64px; padding: 6px 8px; border-radius: 6px;
+  border: 1px solid var(--rs-hair); background: var(--rs-shell); color: var(--rs-fg);
+  font: 11px/1.4 var(--rs-mono); resize: vertical;
 }
+.rsa-sim-reject { margin: 0; font-size: 11px; color: var(--rs-err); }
+.rsa-sim-meta { display: flex; align-items: center; gap: 6px; font: 11px/1 var(--rs-mono); color: var(--rs-fg2); }
+.rsa-sim-source { color: var(--rs-sm); font-weight: 600; }
+.rsa-sim-warnings { margin: 0; padding-left: 18px; font-size: 11px; color: var(--rs-warn); }
+.rsa-sim-log {
+  margin: 0; padding-left: 18px; max-height: 110px; overflow-y: auto;
+  font: 10px/1.45 var(--rs-mono); color: var(--rs-fg2);
+}
+.rsa-sim-log-error, .rsa-sim-log-fallback { color: var(--rs-err); }
+.rsa-sim-log-ok { color: var(--rs-ok); }
+.rsa-sim-details { border-radius: var(--rs-radius-sm); background: var(--rs-well); padding: 6px 8px; }
+.rsa-sim-details summary { cursor: pointer; font: 600 11px/1.3 var(--rs-sans); color: var(--rs-fg2); }

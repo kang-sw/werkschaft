@@ -4,41 +4,13 @@
   // two leading spaces from each line the cursor or selection touches
   // instead. The selection follows the lines it covered.
   function indentLines(out) {
-    var v = ctext.value, a = ctext.selectionStart, b = ctext.selectionEnd;
-    var multi = v.slice(a, b).indexOf("\n") >= 0;
-    if (!out && !multi) {
-      if (a === b) {
-        var sls = a > 0 ? v.lastIndexOf("\n", a - 1) + 1 : 0;
-        var sle = v.indexOf("\n", a);
-        if (sle < 0) sle = v.length;
-        var sline = v.slice(sls, sle);
-        if (/^[ \t]*(?:[-*+] |\d+\. |> )/.test(sline) || /^[ \t]*$/.test(v.slice(sls, a))) {
-          editText(sls, sls, "  ");
-          ctext.setSelectionRange(a + 2, a + 2);
-          return;
-        }
-      }
-      editText(a, b, "  ");
-      return;
-    }
-    var last = b > a && v.charAt(b - 1) === "\n" ? b - 1 : b;
-    var ls = a > 0 ? v.lastIndexOf("\n", a - 1) + 1 : 0, le = v.indexOf("\n", last);
-    if (le < 0) le = v.length;
-    var first = 0, total = 0;
-    var lines = v.slice(ls, le).split("\n").map(function (line, i) {
-      var d = 0;
-      if (out) { d = -/^ {0,2}/.exec(line)[0].length; line = line.slice(-d); }
-      else if (line) { d = 2; line = "  " + line; }
-      if (i === 0) first = d;
-      total += d;
-      return line;
-    });
-    if (!total) return;
-    editText(ls, le, lines.join("\n"));
-    // A selection that starts at its line's start keeps starting there.
-    var na = a === ls ? ls : Math.max(ls, a + first);
-    ctext.setSelectionRange(na, a === b ? na : Math.max(na, b + total));
+    var change = listIndentEdit(ctext.value, ctext.selectionStart, ctext.selectionEnd, out, true);
+    if (change.start !== change.end || change.insert) editText(change.start, change.end, change.insert);
+    ctext.setSelectionRange(change.caret, change.selectionEnd);
   }
+  // The mention bundle loads WsInput before the composer fragments.
+  var canonicalListEdit = window.WsInput.canonicalListEdit;
+  var listIndentEdit = window.WsInput.listIndentEdit;
   // Session chords. Mod+Shift+Enter sends and steers from anywhere in this
   // session's own surfaces, and Mod+Enter sends from a whiteboard field, so
   // neither first needs focus in the composer. The messenger, open modals,
@@ -148,12 +120,19 @@
       var nmarker = "", nnext = "", nm;
       if ((nm = /^([-*+]) \[[ xX]\] /.exec(nrest))) { nmarker = nm[0]; nnext = nm[1] + " [ ] "; }
       else if ((nm = /^([-*+]) /.exec(nrest))) { nmarker = nm[0]; nnext = nm[0]; }
-      else if ((nm = /^(\d+)\. /.exec(nrest))) { nmarker = nm[0]; nnext = (parseInt(nm[1], 10) + 1) + ". "; }
+      else if ((nm = /^(\d+)([.)]) /.exec(nrest))) { nmarker = nm[0]; nnext = (parseInt(nm[1], 10) + 1) + nm[2] + " "; }
       else if ((nm = /^(?:>[ \t]?)+/.exec(nrest))) { nmarker = nm[0]; nnext = nm[0]; }
       if (na === nb && nmarker && /^[ \t]*$/.test(nline.slice(nindent.length + nmarker.length))) {
-        editText(nls, nle, "");
+        var exit = canonicalListEdit(nv, nls, nle, "", nls, nls);
+        editText(exit.start, exit.end, exit.insert);
+        ctext.setSelectionRange(exit.caret, exit.selectionEnd);
       } else {
-        editText(na, nb, "\n" + nindent + nnext);
+        var insertion = "\n" + nindent + nnext;
+        if (nmarker) {
+          var change = canonicalListEdit(nv, na, nb, insertion, na + insertion.length, na + insertion.length);
+          editText(change.start, change.end, change.insert);
+          ctext.setSelectionRange(change.caret, change.selectionEnd);
+        } else editText(na, nb, insertion);
       }
     });
     doc.addEventListener("keydown", sessionChord);

@@ -120,6 +120,7 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 // the same journal as every other prompt. A cut's continuation supersedes
 // the unfinished result atomically, leaving ordinary inputs queued.
 func (c *conv) compactDurableContinue() bool {
+	c.turnDaemonInternal = true
 	c.compactResume = false
 	if !c.compactCutResume && c.heldRes != nil && c.holdsReport() {
 		c.compactResume = true
@@ -134,7 +135,13 @@ func (c *conv) compactDurableContinue() bool {
 		text = c.appendAmbient(text, c.rec.WhiteboardOnly)
 	}
 	start := c.r.opts.Now()
+	c.markIdleCompactionContinuationTurn()
 	var committed bool
+	defer func() {
+		if !committed {
+			c.idleNudge.continuationTurn = false
+		}
+	}()
 	err := c.sendStandalonePrompt(true, func() error {
 		var err error
 		committed, err = c.admitDurableTurn(text, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), false, false, !c.compactCutResume, false)
@@ -169,6 +176,7 @@ func (c *conv) submitDurableTurn(input *durableTurnInput) error {
 	if !ok {
 		return errors.New("the backend does not accept durable turn input")
 	}
+	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
 	c.stopBgGrace()
 	c.turnMark, c.reply = c.rec.TurnMark, ""
@@ -239,6 +247,7 @@ func (c *conv) resumeDurableTurn() {
 		return
 	}
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart})
+	c.notifyLeadBusy()
 	c.started()
 }
 

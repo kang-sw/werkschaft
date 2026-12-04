@@ -3,6 +3,9 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
+const selectionSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../assets/dashboard-composer-selections.js'), 'utf8');
+const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf('  function selectionMentions('), selectionSource.indexOf('  // hostMention'));
+
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -19,6 +22,128 @@ const [base] = process.argv.slice(2);
     const frame = await frameHandle.contentFrame();
     await frame.locator('.doc-body').waitFor();
     const pop = page.locator('[data-wbmention-pop]');
+    await page.evaluate(() => {
+      window.diagramSelections = [];
+      window.addEventListener('message', e => {
+        if (e.data && e.data.wbDoc === 'sel') window.diagramSelections.push(e.data.text);
+      });
+    });
+    await frame.evaluate(() => {
+      const fixture = document.createElement('div');
+      fixture.id = 'diagram-selection-fixture';
+      fixture.innerHTML = '<p>First paragraph</p><p>Second<br>line</p><div class="wsv-cam-viewport"><svg><foreignObject><span>SVG LABEL</span></foreignObject></svg></div>';
+      document.querySelector('.doc-body').appendChild(fixture);
+      const range = document.createRange();
+      range.setStart(fixture.querySelector('p').firstChild, 0);
+      range.setEnd(fixture.querySelector('.wsv-cam-viewport span').firstChild, 9);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await page.waitForFunction(() => window.diagramSelections.includes('First paragraph\n\nSecond\nline'));
+    const filteredHostText = await frame.evaluate(source => {
+      const fixture = document.querySelector('#diagram-selection-fixture');
+      const topic = document.createElement('section');
+      topic.setAttribute('data-topic', 'test');
+      // Run the production no-entry path against real DOM ranges and fragments.
+      const mentions = new Function('doc', 'boardQ', 'mentionOf', 'itemIdAt',
+        source + '; return selectionMentions;')(document,
+        selector => Array.from(fixture.querySelectorAll(selector)),
+        (topic, start, end, text) => ({ topic, text: text.trim() }), () => '');
+      return mentions(getSelection().getRangeAt(0), topic, topic, 'ignored')[0].text;
+    }, selectionMentionsSource);
+    assert.equal(filteredHostText, ['First paragraph', '', 'Second', 'line'].join(String.fromCharCode(10)));
+    const hiddenHostText = await frame.evaluate(source => {
+      const fixture = document.querySelector('#diagram-selection-fixture');
+      const hidden = document.createElement('div');
+      hidden.innerHTML = '<span hidden>internal text</span><script type="application/json">embedded source</script><style>.selection-css-hidden { display: none } .selection-invisible { visibility: hidden }</style><template>template source</template><noscript>noscript source</noscript><p class="selection-css-hidden">CSS hidden paragraph</p><span class="selection-invisible">invisible text</span><span style="display:none">inline hidden</span>';
+      fixture.insertBefore(hidden, fixture.querySelector('.wsv-cam-viewport'));
+      const range = document.createRange();
+      range.setStart(fixture.querySelector('p').firstChild, 0);
+      range.setEnd(fixture.querySelector('.wsv-cam-viewport span').firstChild, 9);
+      const topic = document.createElement('section');
+      topic.setAttribute('data-topic', 'test');
+      const mentions = new Function('doc', 'boardQ', 'mentionOf', 'itemIdAt',
+        source + '; return selectionMentions;')(document,
+        selector => Array.from(fixture.querySelectorAll(selector)),
+        (topic, start, end, text) => ({ topic, text: text.trim() }), () => '');
+      const crossing = mentions(range, topic, topic, 'ignored')[0].text;
+      const first = fixture.querySelector('.wsv-cam-viewport');
+      const middle = document.createElement('p');
+      middle.textContent = 'Between diagrams';
+      const second = first.cloneNode(true);
+      fixture.append(middle, second);
+      range.setStart(first.querySelector('span').firstChild, 2);
+      range.setEnd(second.querySelector('span').firstChild, 4);
+      const sandwich = mentions(range, topic, topic, 'ignored')[0].text;
+      middle.remove();
+      second.remove();
+      return { crossing, sandwich };
+    }, selectionMentionsSource);
+    assert.equal(hiddenHostText.crossing, ['First paragraph', '', 'Second', 'line'].join(String.fromCharCode(10)), 'crossing mention contains only visible prose and retains paragraph/br boundaries');
+    assert.equal(hiddenHostText.sandwich, 'Between diagrams', 'selection between two diagrams retains only the intervening prose');
+    // Exercise the actual iframe selectionchange -> wbDoc message path too.
+    await page.evaluate(() => { window.diagramSelections = []; });
+    await frame.evaluate(() => {
+      const fixture = document.querySelector('#diagram-selection-fixture');
+      const tail = document.createElement('p');
+      tail.textContent = 'After diagram';
+      fixture.appendChild(tail);
+      const range = document.createRange();
+      range.setStart(fixture.querySelector('p').firstChild, 0);
+      range.setEnd(tail.firstChild, tail.textContent.length);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    const visibleCrossing = ['First paragraph', '', 'Second', 'line', '', 'After diagram'].join(String.fromCharCode(10));
+    await page.waitForFunction(() => window.diagramSelections.length > 0);
+    assert.equal(await page.evaluate(() => window.diagramSelections.at(-1)), visibleCrossing,
+      'actual frame selection report excludes hidden/source/CSS-hidden text across a diagram');
+    for (const open of [false, true]) {
+      await page.evaluate(() => { window.diagramSelections = []; });
+      const disclosureHostText = await frame.evaluate(({ source, open }) => {
+        const fixture = document.querySelector('#diagram-selection-fixture');
+        let details = fixture.querySelector('details');
+        if (!details) {
+          details = document.createElement('details');
+          details.innerHTML = '<summary>More</summary><p>HIDDEN BODY</p>';
+          fixture.insertBefore(details, fixture.querySelector('.wsv-cam-viewport'));
+        }
+        details.open = open;
+        const tail = fixture.lastChild;
+        const range = document.createRange();
+        range.setStart(fixture.querySelector('p').firstChild, 0);
+        range.setEnd(tail.firstChild, tail.textContent.length);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        const topic = document.createElement('section');
+        topic.setAttribute('data-topic', 'test');
+        const mentions = new Function('doc', 'boardQ', 'mentionOf', 'itemIdAt',
+          source + '; return selectionMentions;')(document,
+          selector => Array.from(fixture.querySelectorAll(selector)),
+          (topic, start, end, text) => ({ topic, text: text.trim() }), () => '');
+        return mentions(range, topic, topic, 'ignored')[0].text;
+      }, { source: selectionMentionsSource, open });
+      const lines = ['First paragraph', '', 'Second', 'line', '', 'More', ''];
+      if (open) lines.push('HIDDEN BODY', '');
+      lines.push('After diagram');
+      const expected = lines.join(String.fromCharCode(10));
+      assert.equal(disclosureHostText, expected, 'host respects disclosure open=' + open);
+      await page.waitForFunction(() => window.diagramSelections.length > 0);
+      assert.equal(await page.evaluate(() => window.diagramSelections.at(-1)), expected,
+        'actual frame report respects disclosure open=' + open);
+    }
+    await frame.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('#diagram-selection-fixture .wsv-cam-viewport span'));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await page.waitForFunction(() => window.diagramSelections.at(-1) === '');
+    await pop.waitFor({ state: 'hidden' });
+    await frame.evaluate(() => {
+      getSelection().removeAllRanges();
+      document.querySelector('#diagram-selection-fixture').remove();
+    });
     const cases = [
       ['mid paragraph plain', 'Second paragraph: alpha beta', 'p:nth-of-type(2)'],
       ['across inline markup', 'bold words** and', 'p:nth-of-type(1)'],

@@ -1,34 +1,26 @@
 package mcp
 
 import (
-	"context"
+	"bytes"
+	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
-type countingGitRunner struct {
-	calls int
-	inner wsgit.Runner
-}
-
-func (r *countingGitRunner) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
-	r.calls++
-	return r.inner.RunGit(ctx, root, args...)
-}
-
-func TestWhiteboardExcludeResolvesCommonDirOnce(t *testing.T) {
-	root := t.TempDir()
-	initGit(t, root)
-	runner := &countingGitRunner{inner: wsgit.ExecRunner{}}
-	dir := filepath.Join(root, "ai-docs", "whiteboards")
-	for i := 0; i < 3; i++ {
-		if err := registerWhiteboardExclude(runner, root, dir); err != nil {
-			t.Fatal(err)
-		}
+func TestWhiteboardRefreshSkipsCacheBoard(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	exclude := filepath.Join(f.root, ".git", "info", "exclude")
+	original, err := os.ReadFile(exclude)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if runner.calls != 1 || excludeEntries(t, root) != 1 {
-		t.Fatalf("git runs=%d exclude entries=%d, want 1 and 1", runner.calls, excludeEntries(t, root))
+	f.update(t, `<wb:topic name="t"><wb:log>cached</wb:log></wb:topic>`)
+	before := whiteboardTreeForTest(t, f.pageDir())
+	_ = f.servedPage(t)
+	f.call(t, "todo.add", map[string]any{"key": "fresh", "title": "refresh"})
+	_ = f.servedPage(t)
+	assertWhiteboardTreeForTest(t, f.pageDir(), before)
+	if after, err := os.ReadFile(exclude); err != nil || !bytes.Equal(original, after) {
+		t.Fatalf("refresh changed git exclude: %v", err)
 	}
 }

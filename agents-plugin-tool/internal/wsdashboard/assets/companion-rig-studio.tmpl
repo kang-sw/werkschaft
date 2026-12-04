@@ -6,220 +6,330 @@
 <title>{{.Title}} · Werkschaft</title>
 <style nonce="{{.Nonce}}">{{.CSS}}</style>
 </head>
-<body><header class="desktop-fallback"><a href="/" aria-label="Home">{{.TitlebarLogo}}</a><button type="button" id="desktop-menu" aria-label="Application menu">☰</button><span>Werkschaft</span></header><div class="desktop-caps" id="desktop-caps" aria-label="Window controls"><button type="button" class="desktop-cap min" tabindex="-1" data-cap="minimize" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button><button type="button" class="desktop-cap max" tabindex="-1" data-cap="toggle-maximize" aria-label="Maximize"><svg class="maximize" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9"/></svg><svg class="restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2"/><rect x=".5" y="2.5" width="7" height="7"/></svg></button><button type="button" class="desktop-cap desktop-cap-close" tabindex="-1" data-cap="close" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" shape-rendering="geometricPrecision"/></svg></button></div>
-<div class="rs-app" id="studioApp" data-right-layout="split" data-right-tab="inspector">
-  <header class="rs-topbar">
-    <div class="rs-brand">
-      <span class="rs-logo" aria-hidden="true">◈</span>
-      <b>{{t "js.companion.rig_studio.brand"}}</b>
-    </div>
-    <div class="rs-pack-wrap">
-      <button type="button" class="rs-pill rs-pack-pill" id="packPill" aria-haspopup="menu" aria-expanded="false">
-        <span class="rs-vdot" id="packDot"></span>
-        <span class="rs-pn" id="packName">{{t "js.companion.rig_studio.loading"}}</span>
-        <span class="rs-sw" aria-hidden="true">⇄</span>
-      </button>
-      <div class="rs-pack-menu" id="packMenu" role="menu" hidden></div>
-    </div>
-    <span class="rs-kitchip" id="kitChip" hidden></span>
-    <span class="rs-sumbadge" id="sumBadge" hidden></span>
-    <span class="rs-grow"></span>
-    <button type="button" class="rs-tbtn" id="studioSimToggle" aria-pressed="false" aria-controls="studioSim">{{t "js.companion.rig_studio.author.sim.toggle"}}</button>
-    <span class="rs-undo-grp" role="group" aria-label="{{t "js.companion.rig_studio.history_group"}}">
-      <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnUndo" title="{{t "js.companion.rig_studio.undo_title"}}" aria-label="{{t "js.companion.rig_studio.undo"}}" disabled>↶</button>
-      <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnRedo" title="{{t "js.companion.rig_studio.redo_title"}}" aria-label="{{t "js.companion.rig_studio.redo"}}" disabled>↷</button>
+<body><header class="desktop-fallback"><a href="/" aria-label="Home">{{.TitlebarLogo}}</a><button type="button" id="desktop-menu" aria-label="Application menu">☰</button><span>Werkschaft</span><div class="tb-drag" aria-hidden="true"></div><div class="tb-caption-inset" aria-hidden="true"></div></header><div class="desktop-caps" id="desktop-caps" aria-label="Window controls"><button type="button" class="desktop-cap min" tabindex="-1" data-cap="minimize" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button><button type="button" class="desktop-cap max" tabindex="-1" data-cap="toggle-maximize" aria-label="Maximize"><svg class="maximize" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9"/></svg><svg class="restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2"/><rect x=".5" y="2.5" width="7" height="7"/></svg></button><button type="button" class="desktop-cap desktop-cap-close" tabindex="-1" data-cap="close" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" shape-rendering="geometricPrecision"/></svg></button></div>
+<div class="rs-app" id="studioApp" data-theme="{{.Theme}}">
+  <!-- ══ Topbar (44px continuous shell chrome) ══ -->
+  <header class="rs-top">
+    <span class="rs-brand">
+      <span class="rs-brand-mark" aria-hidden="true">◈</span>
+      <span>{{t "js.companion.rig_studio.page_title"}}</span>
     </span>
-    <input type="file" id="vrmaFileInput" class="rs-sr-only" accept=".vrma" tabindex="-1">
-    <button type="button" class="rs-tbtn" id="btnImport" disabled>↥ {{t "js.companion.rig_studio.import_vrma"}}</button>
-    <button type="button" class="rs-tbtn" id="btnExport" disabled>↧ {{t "js.companion.rig_studio.export_json"}}</button>
-    <button type="button" class="rs-tbtn primary" id="btnSave" disabled>
-      <span id="saveLbl">{{t "js.companion.rig_studio.save_pack"}}</span>
-      <span class="rs-cnt rs-num" id="saveCnt" hidden>0</span>
+    <span class="rs-vsep" aria-hidden="true"></span>
+    <div class="rs-pack-anchor">
+      <button class="rs-pack-pill" id="packPill" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="{{t "js.companion.rig_studio.pack_switcher"}}">
+        <span class="rs-live-dot" id="packDot" aria-hidden="true"></span>
+        <span class="rs-pack-name" id="packName">—</span>
+        <span class="rs-pack-badge" id="packBadge">vrm</span>
+        <span class="rs-chev" aria-hidden="true">▾</span>
+      </button>
+      <div class="rs-pack-menu" id="packMenu" hidden role="menu">
+        <div class="rs-pack-menu-h">{{t "js.companion.rig_studio.installed_packs"}}</div>
+        <div class="rs-pack-menu-list" id="packMenuList"></div>
+        <div class="rs-pack-menu-sep" aria-hidden="true"></div>
+        <button class="rs-pack-menu-act" id="btnMenuSetLive" type="button" role="menuitem">
+          <span>{{t "js.companion.rig_studio.set_live_pack"}}</span>
+        </button>
+        <button class="rs-pack-menu-act" id="btnMenuImportVrm" type="button" role="menuitem">
+          <span>{{t "js.companion.rig_studio.import_vrm"}}</span>
+        </button>
+        <button class="rs-pack-menu-act" id="btnMenuExportPack" type="button" role="menuitem">
+          <span>{{t "js.companion.rig_studio.export_pack"}}</span>
+        </button>
+      </div>
+    </div>
+    <button class="rs-live-badge" id="topLiveBadge" type="button" hidden>
+      <span class="rs-live-dot" aria-hidden="true"></span>
+      <span id="topLiveLabel">{{t "js.companion.rig_studio.live_inactive"}}</span>
+    </button>
+
+    <div class="rs-grow"></div>
+
+    <div class="rs-hist-grp" role="group" aria-label="{{t "js.companion.rig_studio.history_group"}}">
+      <button class="rs-tbtn rs-tbtn-icon" id="btnUndo" type="button" disabled title="{{t "js.companion.rig_studio.undo_title"}}" aria-label="{{t "js.companion.rig_studio.undo"}}">↶</button>
+      <button class="rs-tbtn rs-tbtn-icon" id="btnRedo" type="button" disabled title="{{t "js.companion.rig_studio.redo_title"}}" aria-label="{{t "js.companion.rig_studio.redo"}}">↷</button>
+    </div>
+    <div class="rs-seg" id="segTheme" role="group" aria-label="{{t "js.companion.rig_studio.theme_preview"}}">
+      <button type="button" data-theme="dark" class="rs-on">{{t "js.companion.rig_studio.theme.dark"}}</button>
+      <button type="button" data-theme="light">{{t "js.companion.rig_studio.theme.light"}}</button>
+    </div>
+    <button class="rs-tbtn rs-primary" id="btnSave" type="button" disabled>
+      <span class="rs-save-pulse" id="savePulse" hidden aria-hidden="true"></span>
+      <span id="saveLabel">{{t "js.companion.rig_studio.save_pack"}}</span>
+      <span class="rs-cnt" id="saveCnt" hidden>0</span>
     </button>
   </header>
 
-  <div class="rs-banner" id="studioBanner" role="status" hidden>
-    <span class="rs-banner-msg" id="studioBannerMsg"></span>
-    <button type="button" class="rs-tbtn rs-banner-act" id="studioBannerReload" hidden>{{t "js.companion.rig_studio.reload_pack"}}</button>
-    <button type="button" class="rs-tbtn rs-banner-act" id="studioBannerDismiss">{{t "js.companion.rig_studio.dismiss"}}</button>
+  <div class="rs-banner" id="studioBanner" role="status" aria-live="polite" hidden>
+    <span id="studioBannerText"></span>
+    <button class="rs-tbtn" id="studioBannerReload" type="button" hidden>{{t "js.companion.rig_studio.reload_pack"}}</button>
+    <button class="rs-tbtn" id="studioBannerDismiss" type="button">×</button>
   </div>
 
-  <section class="rs-error-state" id="studioError" hidden>
-    <div class="rs-error-card">
-      <h1 id="studioErrorTitle">{{t "js.companion.rig_studio.error_title"}}</h1>
-      <p id="studioErrorBody"></p>
-      <div class="rs-error-packs" id="studioErrorPacks"></div>
-      <div class="rs-error-actions">
-        <a class="rs-tbtn primary" href="/settings">{{t "js.companion.rig_studio.open_settings"}}</a>
+  <div class="rs-err-box" id="studioError" hidden>
+    <div class="rs-err-card">
+      <h2 id="errTitle">{{t "js.companion.rig_studio.error_title"}}</h2>
+      <p id="errDesc"></p>
+      <div class="rs-err-list" id="errPackList"></div>
+      <div class="rs-err-actions">
+        <a class="rs-tbtn rs-primary" id="errSettingsLink" href="/#settings-companion">{{t "js.companion.rig_studio.open_settings"}}</a>
       </div>
     </div>
-  </section>
-
-  <div class="rs-banner" id="studioForkBanner" hidden>
-    <span>{{t "js.companion.rig_studio.author.fork_banner"}}</span>
-    <button type="button" class="rs-tbtn primary" id="studioFork">{{t "js.companion.rig_studio.author.fork"}}</button>
   </div>
-  <main class="rs-work" id="studioWork">
-    <aside class="rs-card rs-rail">
-      <div class="rs-rail-scroll" id="railScroll"></div>
-      <div class="rsa-library-head"><b>{{t "js.companion.rig_studio.author.std_library"}}</b><button type="button" class="rs-tbtn" id="studioUnpackAll">{{t "js.companion.rig_studio.author.unpack_all"}}</button></div>
-      <div class="rsa-library" id="studioLibrary"></div>
-      <button type="button" class="rs-tbtn" id="studioUnpack" hidden>{{t "js.companion.rig_studio.author.unpack"}}</button>
-      <div class="rs-rail-foot">
-        <span id="railFootL"></span>
-        <span class="rs-mono" id="railFootR"></span>
+
+  <!-- ══ 4-Pane Workbench ══ -->
+  <div class="rs-work" id="studioWork">
+    <!-- Pane ① Left AI Asset Deck -->
+    <aside class="rs-rail" id="studioRail" aria-label="{{t "js.companion.rig_studio.deck.aria"}}">
+      <div class="rs-rail-h">
+        <div class="rs-rail-htop">
+          <span class="rs-rail-title">{{t "js.companion.rig_studio.deck.title"}}</span>
+          <span class="rs-deck-pill" id="deckCountPill">0</span>
+          <span class="rs-deck-ctx" id="deckCtxPill" hidden></span>
+        </div>
+        <button class="rs-tbtn rs-primary rs-btn-full" id="btnNewV2Clip" type="button">{{t "js.companion.rig_studio.deck.new_v2"}}</button>
       </div>
+      <div class="rs-rail-scroll" id="railScroll"></div>
+      <details class="rs-explorer" id="studioExplorer">
+        <summary class="rs-explorer-sum">
+          <span>{{t "js.companion.rig_studio.explorer.title"}}</span>
+          <span class="rs-deck-pill" id="explorerSummaryCount">std</span>
+        </summary>
+        <div class="rs-explorer-body">
+          <div class="rs-explorer-meta" id="studioExplorerMeta"></div>
+          <div class="rsa-library" id="studioLibrary"></div>
+          <div class="rs-explorer-actions">
+            <button class="rs-tbtn" id="studioUnpack" type="button" hidden>{{t "js.companion.rig_studio.author.unpack_clip"}}</button>
+            <button class="rs-tbtn" id="studioUnpackAll" type="button">{{t "js.companion.rig_studio.author.unpack_all"}}</button>
+          </div>
+        </div>
+      </details>
+      <button class="rs-drop-zone" id="vrmDropZone" type="button">
+        <span class="rs-drop-title">{{t "js.companion.rig_studio.vrm_drop.title"}}</span>
+        <span class="rs-drop-sub">{{t "js.companion.rig_studio.vrm_drop.sub"}}</span>
+      </button>
     </aside>
 
-    <section class="rs-stage">
-      <div class="rs-viewport" id="vp" data-theme="dark" data-slot="280">
-        <canvas class="rs-canvas" id="studioCanvas"></canvas>
-        <svg class="rs-overlay" id="studioOverlay" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+    <!-- Center Column: Pane ② Viewport + Pane ③ Bottom Drawer -->
+    <main class="rs-center">
+      <!-- Pane ② 3D Viewport + Gizmos + Live PiP -->
+      <div class="rs-viewport" id="vp">
+        <canvas id="studioCanvas"></canvas>
+        <svg class="rs-overlay" id="studioOverlay" aria-hidden="true"></svg>
 
-        <div class="rs-float rs-f-tl">
-          <div class="rs-seg rs-modes" id="segModes" role="group" aria-label="{{t "js.companion.rig_studio.gizmo_modes"}}">
-            <button type="button" data-mode="ik" class="on"><span class="rs-sw-chip rs-sw-ik"></span>{{t "js.companion.rig_studio.mode.ik"}}</button>
-            <button type="button" data-mode="pole"><span class="rs-sw-chip rs-sw-pole"></span>{{t "js.companion.rig_studio.mode.pole"}}</button>
-            <button type="button" data-mode="look"><span class="rs-sw-chip rs-sw-look"></span>{{t "js.companion.rig_studio.mode.look"}}</button>
-            <button type="button" data-mode="prop"><span class="rs-sw-chip rs-sw-prop"></span>{{t "js.companion.rig_studio.mode.prop"}}</button>
+        <div class="rs-f-tl">
+          <div class="rs-focus-pill" id="vpFocusPill">
+            <span class="rs-focus-name" id="vpFocusName">—</span>
+            <span class="rs-fmt rs-fmt-v2" id="vpFocusBadge">clip/v2</span>
           </div>
-        </div>
-
-        <div class="rs-float rs-f-tr">
-          <div class="rs-seg" id="segSlot" role="group" aria-label="{{t "js.companion.rig_studio.slot_framing"}}">
-            <span class="rs-seg-lbl">{{t "js.companion.rig_studio.slot_label"}}</span>
-            <button type="button" data-slot="220">220px</button>
-            <button type="button" data-slot="280" class="on">280px</button>
-            <button type="button" data-slot="360">360px</button>
+          <div class="rs-seg" id="segModes" role="group" aria-label="{{t "js.companion.rig_studio.gizmo_modes"}}">
+            <button type="button" data-mode="ik" class="rs-on"><span class="rs-sw rs-sw-r"></span>{{t "js.companion.rig_studio.mode.ik"}}</button>
+            <button type="button" data-mode="pole"><span class="rs-sw rs-sw-pole"></span>{{t "js.companion.rig_studio.mode.pole"}}</button>
+            <button type="button" data-mode="look"><span class="rs-sw rs-sw-look"></span>{{t "js.companion.rig_studio.mode.look"}}</button>
+            <button type="button" data-mode="prop"><span class="rs-sw rs-sw-prop"></span>{{t "js.companion.rig_studio.mode.prop"}}</button>
           </div>
-          <button type="button" class="rs-seg-btn" id="btnCamReset" title="{{t "js.companion.rig_studio.reset_camera"}}">↺</button>
-        </div>
-
-        <div class="rs-pip" id="pipCard" data-collapsed="false">
-          <div class="rs-pip-head" id="pipHead">
-            <span class="rs-pip-dot" aria-hidden="true"></span>
-            <span class="rs-pip-title">{{t "js.companion.rig_studio.pip_title"}}</span>
-            <span class="rs-pip-badge rs-num" id="pipSlotBadge">280px</span>
-            <button type="button" class="rs-pip-toggle" id="btnPipToggle" aria-expanded="true" aria-label="{{t "js.companion.rig_studio.pip_collapse"}}" title="{{t "js.companion.rig_studio.pip_collapse"}}">−</button>
-          </div>
-          <div class="rs-pip-view" id="pipView" role="img" aria-label="{{t "js.companion.rig_studio.pip_view_aria"}}"></div>
-        </div>
-
-        <div class="rs-float rs-f-bl">
           <div class="rs-seg" id="segProp" role="group" aria-label="{{t "js.companion.rig_studio.prop_preview"}}">
-            <span class="rs-seg-lbl">{{t "js.companion.rig_studio.prop_label"}}</span>
-            <button type="button" data-prop="laptop">{{t "js.companion.rig_studio.prop.laptop"}}</button>
+            <button type="button" data-prop="none">{{t "js.companion.rig_studio.prop.none"}}</button>
+            <button type="button" data-prop="laptop" class="rs-on">{{t "js.companion.rig_studio.prop.laptop"}}</button>
             <button type="button" data-prop="smartphone">{{t "js.companion.rig_studio.prop.smartphone"}}</button>
-            <button type="button" data-prop="none" class="on">{{t "js.companion.rig_studio.prop.none"}}</button>
+            <button type="button" data-prop="both">{{t "js.companion.rig_studio.prop.both"}}</button>
           </div>
         </div>
 
-        <div class="rs-float rs-f-br">
-          <div class="rs-seg" id="segTheme" role="group" aria-label="{{t "js.companion.rig_studio.theme_preview"}}">
-            <span class="rs-seg-lbl">{{t "js.companion.rig_studio.preview_label"}}</span>
-            <button type="button" data-theme="dark" class="on">{{t "js.companion.rig_studio.theme.dark"}}</button>
-            <button type="button" data-theme="light">{{t "js.companion.rig_studio.theme.light"}}</button>
+        <div class="rs-f-tr">
+          <div class="rs-tr-row">
+            <div class="rs-seg" id="segSlot" role="group" aria-label="{{t "js.companion.rig_studio.slot_framing"}}">
+              <button type="button" data-slot="220">220</button>
+              <button type="button" data-slot="280" class="rs-on">280</button>
+              <button type="button" data-slot="360">360</button>
+            </div>
+            <button class="rs-seg-btn" id="btnCamReset" type="button" title="{{t "js.companion.rig_studio.reset_camera"}}" aria-label="{{t "js.companion.rig_studio.reset_camera"}}">⟲</button>
+            <button class="rs-tbtn rsa-chat-restore" id="studioChatExpand" type="button" title="{{t "js.companion.rig_studio.author.chat_expand"}}" aria-label="{{t "js.companion.rig_studio.author.chat_expand"}}">{{t "js.companion.rig_studio.author.agent"}} ◂</button>
+          </div>
+          <div class="rs-pip-card" id="pipCard">
+            <div class="rs-pip-h" id="pipHead">
+              <span class="rs-pip-title">{{t "js.companion.rig_studio.pip_title"}}</span>
+              <span class="rs-pip-meta" id="pipCaption">280×240</span>
+              <button class="rs-pip-btn" id="btnPipToggle" type="button" aria-expanded="true" aria-label="{{t "js.companion.rig_studio.pip_collapse"}}" title="{{t "js.companion.rig_studio.pip_collapse"}}">▾</button>
+            </div>
+            <div class="rs-pip-body" id="pipBody">
+              <div class="rs-pip-view" id="pipView" role="img" aria-label="{{t "js.companion.rig_studio.pip_view_aria"}}"></div>
+            </div>
           </div>
         </div>
 
-        <div class="rs-float rs-f-hint">
-          <span class="rs-hint" id="vpHint"></span>
-          <button type="button" class="rs-hint-btn" id="btnVpCreateOverride" hidden>{{t "js.companion.rig_studio.create_override"}}</button>
+        <div class="rs-f-b">
+          <div class="rsa-fork-banner" id="studioForkBanner" hidden>
+            <span>{{t "js.companion.rig_studio.author.fork_banner"}}</span>
+            <button class="rs-tbtn rs-primary" id="studioFork" type="button">{{t "js.companion.rig_studio.author.fork"}}</button>
+          </div>
+          <div class="rs-vp-banner" id="vpSentinelBanner" hidden>
+            <span id="vpSentinelBannerText"></span>
+            <button class="rs-tbtn rs-primary" id="btnVpCreateOverride" type="button">{{t "js.companion.rig_studio.create_override"}}</button>
+          </div>
+          <div class="rs-hint" id="vpHint">{{t "js.companion.rig_studio.hint.ik"}}</div>
         </div>
-        <div class="rs-vp-loading" id="vpLoading">{{t "js.companion.rig_studio.loading_vrm"}}</div>
+
+        <div class="rs-vp-loading" id="vpLoading">
+          <div class="rs-spinner"></div>
+          <span id="vpLoadingText">{{t "js.companion.rig_studio.loading_vrm"}}</span>
+        </div>
+
         <div class="rs-toast" id="toast" role="status" aria-live="polite"></div>
       </div>
 
-      <section class="rs-tl" id="tl">
-        <div class="rs-tl-bar">
-          <button type="button" class="rs-ibtn play" id="btnPlay" title="{{t "js.companion.rig_studio.play_pause"}}">▶</button>
-          <button type="button" class="rs-ibtn" id="btnLoop" title="{{t "js.companion.rig_studio.loop"}}">⟳</button>
-          <span class="rs-tl-time rs-num" id="tlTime"><b>0.00</b> / 1.40s</span>
-          <span class="rs-grow"></span>
-          <button type="button" class="rs-tpill" id="pSpeed"><i>SPEED</i><span class="rs-num" id="vSpeed">1.0x</span></button>
-          <button type="button" class="rs-tpill" id="pDur"><i>DUR</i><span class="rs-num" id="vDur">1.4s</span></button>
-          <button type="button" class="rs-tpill" id="pEase"><i>EASE</i><span id="vEase">ease_in_out</span></button>
-          <button type="button" class="rs-tl-add" id="btnSnap">+ {{t "js.companion.rig_studio.add_snapshot"}}</button>
+      <!-- Pane ③ Context-Aware Bottom Drawer -->
+      <section class="rs-drawer" id="studioDrawer" data-drawer-mode="timeline-v2" aria-label="{{t "js.companion.rig_studio.drawer.aria"}}">
+        <div class="rs-drawer-bar">
+          <div class="rs-seg rs-drawer-tabs" id="drawerTabs" role="tablist">
+            <button type="button" role="tab" data-drawer-tab="timeline" aria-selected="true" class="rs-on">{{t "js.companion.rig_studio.drawer.tab_timeline"}}</button>
+            <button type="button" role="tab" data-drawer-tab="calibration" aria-selected="false">{{t "js.companion.rig_studio.drawer.tab_calibration"}}</button>
+            <button type="button" role="tab" data-drawer-tab="sm" aria-selected="false">{{t "js.companion.rig_studio.drawer.tab_sm"}}</button>
+          </div>
+
+          <div class="rs-drawer-transport" id="drawerTransport">
+            <button class="rs-play" id="btnPlay" type="button" title="{{t "js.companion.rig_studio.play_pause"}}" aria-label="{{t "js.companion.rig_studio.play_pause"}}">▶</button>
+            <button class="rs-tbtn rs-tbtn-icon" id="btnLoop" type="button" title="{{t "js.companion.rig_studio.loop"}}" aria-label="{{t "js.companion.rig_studio.loop"}}">↻</button>
+            <span class="rs-tl-time" id="tlTime"><b>0.00</b> / 2.00s</span>
+            <label class="rs-speed-pill">
+              <span class="rs-speed-lbl">{{t "js.companion.rig_studio.drawer.speed"}}</span>
+              <input type="range" id="pSpeed" min="0.25" max="2.0" step="0.25" value="1">
+              <span class="rs-mono" id="vSpeed">1.0×</span>
+            </label>
+          </div>
+
+          <div class="rs-drawer-v2-tools" id="drawerV2Tools">
+            <button class="rs-tbtn rs-expose-pill" id="v2ExposeBtn" type="button" title="{{t "js.companion.rig_studio.author.expose"}}">{{t "js.companion.rig_studio.tag.private"}}</button>
+            <div class="rs-pop-anchor">
+              <button class="rs-tbtn" id="v2MetaBtn" type="button" aria-expanded="false">{{t "js.companion.rig_studio.author.metadata"}}</button>
+              <div class="rs-popover" id="v2MetaPop" hidden>
+                <label class="rs-pop-lbl" for="v2DescInp">{{t "js.companion.rig_studio.author.description"}}</label>
+                <input class="rs-inp" id="v2DescInp" type="text" maxlength="120">
+                <label class="rs-pop-chk"><input type="checkbox" id="v2ExposeChk"><span>{{t "js.companion.rig_studio.author.expose"}}</span></label>
+              </div>
+            </div>
+            <div class="rs-pop-anchor">
+              <button class="rs-tbtn" id="v2SourceBtn" type="button" aria-expanded="false">{{t "js.companion.rig_studio.author.json_source"}}</button>
+              <div class="rs-popover rs-popover-wide" id="v2SourcePop" hidden>
+                <textarea class="rsa-json" id="v2SourceArea" spellcheck="false" aria-label="{{t "js.companion.rig_studio.author.json_source"}}"></textarea>
+                <div class="rs-pop-foot">
+                  <button class="rs-tbtn rs-primary" id="v2SourceApply" type="button">{{t "js.companion.rig_studio.author.validate_apply"}}</button>
+                </div>
+              </div>
+            </div>
+            <button class="rs-tbtn" id="v2RowsToggle" type="button">{{t "js.companion.rig_studio.author.rows_chips"}}</button>
+            <button class="rs-tbtn rs-danger" id="v2DeleteBtn" type="button" hidden>{{t "js.companion.rig_studio.drawer.delete_clip"}}</button>
+          </div>
+
+          <div class="rs-grow"></div>
+          <button class="rs-tbtn rs-tbtn-icon" id="btnDrawerExpand" type="button" aria-pressed="false" title="{{t "js.companion.rig_studio.drawer.expand"}}" aria-label="{{t "js.companion.rig_studio.drawer.expand"}}">⤢</button>
         </div>
-        <div class="rs-track" id="track">
-          <div class="rs-ruler" id="ruler"></div>
-          <div class="rs-lane" id="lane"></div>
-          <div class="rs-playhead" id="playhead"></div>
+
+        <div class="rs-drawer-body">
+          <!-- Shared Timeline Track (Modes A & B) -->
+          <div class="rs-track-wrap" id="drawerTrackWrap">
+            <div class="rs-track" id="track">
+              <div class="rs-ruler" id="ruler"></div>
+              <div class="rs-lane" id="lane"></div>
+              <div class="rs-playhead" id="playhead"></div>
+            </div>
+          </div>
+
+          <!-- Mode A: clip/v2 AST Numeric Chips Strip -->
+          <div class="rs-drawer-panel rs-drawer-v2" id="drawerV2Body">
+            <div class="rs-v1-warn-box" id="v1ConvertWarnBox" hidden role="status" aria-live="polite">
+              <ul class="rs-v1-warnings" id="v1ConvertWarnings" hidden></ul>
+              <button class="rs-tbtn rs-tbtn-icon rs-v1-warn-dismiss" id="v1ConvertWarnDismiss" type="button" aria-label="{{t "js.companion.rig_studio.cancel"}}">×</button>
+            </div>
+            <div class="rs-v2-chips" id="inspBody"></div>
+          </div>
+
+          <!-- Mode B: Legacy v1 / .vrma Read-Only + Non-Destructive Conversion -->
+          <div class="rs-drawer-panel rs-drawer-v1" id="drawerV1Body" hidden>
+            <div class="rs-v1-card">
+              <div class="rs-v1-copy">
+                <span class="rs-fmt rs-fmt-v1" id="v1FormatBadge">v1</span>
+                <p class="rs-v1-notice" id="v1NoticeText">{{t "js.companion.rig_studio.v1_readonly_notice"}}</p>
+              </div>
+              <button class="rs-tbtn rs-primary" id="btnConvertV1" type="button">{{t "js.companion.rig_studio.convert_v1_btn"}}</button>
+            </div>
+          </div>
+
+          <!-- Mode C: Pack Prop & CI Badge Calibration Strip -->
+          <div class="rs-drawer-panel rs-drawer-cal" id="drawerCalBody" hidden>
+            <div class="rsa-cal-strip" id="calibrationStrip"></div>
+          </div>
+
+          <!-- Mode D: Inline State Machine Simulator -->
+          <div class="rs-drawer-panel rs-drawer-sm" id="drawerSmBody" hidden>
+            <div class="rsa-sim rsa-sim-inline" id="studioSim"></div>
+          </div>
         </div>
       </section>
-    </section>
+    </main>
 
-    <section class="rsa-right-dock">
-      <nav class="rsa-dock-controls" aria-label="{{t "js.companion.rig_studio.author.dock_layout"}}">
-        <button type="button" data-studio-layout="split">{{t "js.companion.rig_studio.author.layout_split"}}</button><button type="button" data-studio-layout="tabs">{{t "js.companion.rig_studio.author.layout_tabs"}}</button>
-        <button type="button" data-studio-tab="inspector">{{t "js.companion.rig_studio.author.tab_inspector"}}</button><button type="button" data-studio-tab="chat">{{t "js.companion.rig_studio.author.tab_chat"}}</button>
-      </nav>
-    <aside class="rs-card rs-insp">
-      <div class="rs-tabs" role="tablist">
-        <button type="button" class="rs-tab on" data-tab="rig" role="tab" aria-selected="true">{{t "js.companion.rig_studio.tab.rig"}}</button>
-        <button type="button" class="rs-tab" data-tab="agent" role="tab" aria-selected="false">{{t "js.companion.rig_studio.tab.agent"}} <span class="rs-bdg off" id="tabBadge">0</span></button>
+    <!-- Pane ④ Right Embedded Studio Agent Chat -->
+    <aside class="rsa-chat-pane" id="studioChatPane" aria-label="{{t "js.companion.rig_studio.author.agent"}}">
+      <div class="rsa-resize" id="studioChatResize" role="separator" aria-orientation="vertical" aria-label="{{t "js.companion.rig_studio.author.chat_resize"}}"></div>
+      <div class="rsa-chat-head">
+        <span class="rsa-chat-title">{{t "js.companion.rig_studio.author.agent"}}</span>
+        <span class="rsa-status" id="studioAgentStatus">{{t "js.companion.rig_studio.author.status_connecting"}}</span>
+        <button class="rs-tbtn rs-tbtn-icon" id="studioChatCollapse" type="button" title="{{t "js.companion.rig_studio.author.chat_collapse"}}" aria-label="{{t "js.companion.rig_studio.author.chat_collapse"}}">▸</button>
       </div>
-      <div class="rs-insp-head" id="inspHead"></div>
-      <div class="rs-insp-body" id="inspBody"></div>
-      <button type="button" class="rs-expo-strip" id="expoStrip"></button>
+      <details class="rsa-ambient">
+        <summary>{{t "js.companion.rig_studio.author.live_context"}}</summary>
+        <div class="rsa-ambient-body" id="studioAmbient">{{t "js.companion.rig_studio.author.no_clip"}}</div>
+      </details>
+      <iframe class="rsa-chat-frame" id="studioChat" title="{{t "js.companion.rig_studio.author.chat_frame"}}"></iframe>
     </aside>
-    <aside class="rs-card rsa-chat-pane">
-      <div class="rsa-chat-resize" id="studioChatResize" role="separator" aria-label="{{t "js.companion.rig_studio.author.chat_resize"}}"></div>
-      <header class="rsa-chat-head"><b>{{t "js.companion.rig_studio.author.agent"}}</b><button type="button" class="rs-tbtn" id="studioChatCollapse" aria-label="{{t "js.companion.rig_studio.author.chat_collapse"}}">⇥</button></header>
-      <span class="rsa-agent-status" id="studioAgentStatus">{{t "js.companion.rig_studio.author.status_connecting"}}</span>
-      <details class="rsa-ambient"><summary>{{t "js.companion.rig_studio.author.live_context"}}</summary><div id="studioAmbient">{{t "js.companion.rig_studio.author.no_clip"}}</div></details>
-      <iframe id="studioChat" title="{{t "js.companion.rig_studio.author.chat_frame"}}" class="rsa-chat-frame"></iframe>
-    </aside>
-    </section>
-  </main>
-  <aside class="rs-card rsa-sim" id="studioSim" aria-label="{{t "js.companion.rig_studio.author.sim.title"}}" hidden></aside>
-</div>
-
-<div class="rs-scrim" id="exportScrim" hidden>
-  <div class="rs-modal" role="dialog" aria-modal="true" aria-labelledby="mdTitle">
-    <header>
-      <span id="mdTitle">{{t "js.companion.rig_studio.export_json"}}</span>
-      <span class="rs-grow"></span>
-      <span class="rs-badge mut rs-mono">.clip.json</span>
-    </header>
-    <pre id="mdPre"></pre>
-    <footer>
-      <button type="button" class="rs-tbtn" id="mdDownload">{{t "js.companion.rig_studio.download"}}</button>
-      <button type="button" class="rs-tbtn" id="mdCopy">{{t "js.companion.rig_studio.copy"}}</button>
-      <button type="button" class="rs-tbtn primary" id="mdClose">{{t "js.companion.rig_studio.close"}}</button>
-    </footer>
   </div>
-</div>
 
-<div class="rs-scrim" id="importScrim" hidden>
-  <div class="rs-modal rs-modal-sm" role="dialog" aria-modal="true" aria-labelledby="impTitle">
-    <header>
-      <span id="impTitle">{{t "js.companion.rig_studio.import_vrma"}}</span>
-      <span class="rs-grow"></span>
-      <span class="rs-badge info rs-mono">.vrma</span>
-    </header>
-    <div class="rs-modal-body">
-      <div class="rs-field">
-        <div class="rs-fl"><span>{{t "js.companion.rig_studio.import_file"}}</span><em id="impFileName" class="rs-mono"></em></div>
-        <button type="button" class="rs-tbtn" id="impPickBtn">{{t "js.companion.rig_studio.choose_vrma"}}</button>
+  <!-- ══ Export Pack Modal (#exportModal) ══ -->
+  <div class="rs-modal-scrim" id="exportModal" hidden>
+    <div class="rs-modal-card" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+      <div class="rs-modal-h">
+        <h3 id="exportModalTitle">{{t "js.companion.rig_studio.export_modal.title"}}</h3>
+        <button class="rs-tbtn rs-tbtn-icon" id="exportModalClose" type="button" aria-label="{{t "js.companion.rig_studio.cancel"}}">×</button>
       </div>
-      <div class="rs-field">
-        <div class="rs-fl"><span>{{t "js.companion.rig_studio.action_key"}}</span></div>
-        <input type="text" class="rs-inp" id="impKeyInp" maxlength="32" spellcheck="false" autocomplete="off" placeholder="wave_hello">
-        <div class="rs-note" id="impKeyHint">{{t "js.companion.rig_studio.key_rules"}}</div>
+      <div class="rs-modal-body" id="exportCheckBody"></div>
+      <div class="rs-modal-foot">
+        <button class="rs-tbtn" id="exportModalCancel" type="button">{{t "js.companion.rig_studio.cancel"}}</button>
+        <button class="rs-tbtn rs-primary" id="exportZipBtn" type="button" disabled>{{t "js.companion.rig_studio.export_modal.download_zip"}}</button>
       </div>
-      <div class="rs-field rs-check-row" id="impSentinelRow" hidden>
-        <label class="rs-swt" id="impSentinelSwt"><input type="checkbox" id="impSentinelChk" class="rs-sr-only"><span class="rs-trk"></span>{{t "js.companion.rig_studio.override_sentinel"}}</label>
-      </div>
-      <div class="rs-field rs-check-row" id="impReplaceRow" hidden>
-        <label class="rs-swt" id="impReplaceSwt"><input type="checkbox" id="impReplaceChk" class="rs-sr-only"><span class="rs-trk"></span>{{t "js.companion.rig_studio.replace_existing"}}</label>
-      </div>
-      <div class="rs-field-err" id="impErr" hidden></div>
     </div>
-    <footer>
-      <button type="button" class="rs-tbtn" id="impCancel">{{t "js.companion.rig_studio.cancel"}}</button>
-      <button type="button" class="rs-tbtn primary" id="impSubmit" disabled>{{t "js.companion.rig_studio.import_confirm"}}</button>
-    </footer>
+  </div>
+
+  <!-- ══ Import .vrm Avatar Modal (#vrmModal) ══ -->
+  <div class="rs-modal-scrim" id="vrmModal" hidden>
+    <div class="rs-modal-card" role="dialog" aria-modal="true" aria-labelledby="vrmModalTitle">
+      <div class="rs-modal-h">
+        <h3 id="vrmModalTitle">{{t "js.companion.rig_studio.vrm_modal.title"}}</h3>
+        <button class="rs-tbtn rs-tbtn-icon" id="vrmModalClose" type="button" aria-label="{{t "js.companion.rig_studio.cancel"}}">×</button>
+      </div>
+      <div class="rs-modal-body">
+        <input type="file" id="vrmFileInput" accept=".vrm" hidden>
+        <div class="rs-vrm-drop" id="vrmModalDrop" role="button" tabindex="0">
+          <span class="rs-vrm-drop-main" id="vrmSelectedFile">{{t "js.companion.rig_studio.vrm_modal.drop_prompt"}}</span>
+          <span class="rs-vrm-drop-sub">{{t "js.companion.rig_studio.vrm_modal.drop_hint"}}</span>
+        </div>
+        <div class="rs-fld">
+          <label for="vrmPackIdInp">{{t "js.companion.rig_studio.vrm_modal.pack_id"}}</label>
+          <input class="rs-inp" id="vrmPackIdInp" type="text" maxlength="48" placeholder="my-avatar">
+        </div>
+        <div class="rs-fld">
+          <label for="vrmPackNameInp">{{t "js.companion.rig_studio.vrm_modal.pack_name"}}</label>
+          <input class="rs-inp" id="vrmPackNameInp" type="text" maxlength="64" placeholder="My Avatar">
+        </div>
+        <div class="rs-vrm-soon" id="vrmaComingSoonRow" aria-disabled="true">
+          <span class="rs-fmt rs-fmt-muted">{{t "js.companion.rig_studio.coming_soon"}}</span>
+          <span>{{t "js.companion.rig_studio.vrm_modal.vrma_soon"}}</span>
+        </div>
+        <p class="rs-modal-err" id="vrmModalErr" role="alert" hidden></p>
+      </div>
+      <div class="rs-modal-foot">
+        <button class="rs-tbtn" id="vrmModalCancel" type="button">{{t "js.companion.rig_studio.cancel"}}</button>
+        <button class="rs-tbtn rs-primary" id="vrmModalSubmit" type="button" disabled>{{t "js.companion.rig_studio.vrm_modal.submit"}}</button>
+      </div>
+    </div>
   </div>
 </div>
 

@@ -549,3 +549,69 @@ func TestExtensionPanelSecurityBoundariesAndZeroSecretLeakage(t *testing.T) {
 		t.Fatalf("after uninstall status = %d, want 404", afterUninstall.StatusCode)
 	}
 }
+
+func TestExtensionLocalDevReadPanelFilePinnedAndAuthoritative(t *testing.T) {
+	opts, home := extensionTestOpts(t)
+	dir, _ := localRegistryFixture(t, "local-panel")
+	localRegistryWrite(t, filepath.Join(dir, "ui", "index.html"), []byte("local panel"))
+	localRegistryWrite(t, filepath.Join(dir, "ui", "only-local.js"), []byte("local only"))
+	s := &ExtensionStore{}
+	ext := registerLocalDevFixture(t, s, opts, dir)
+	wantDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ext.Dir != wantDir {
+		t.Fatalf("registered dir %q, want canonical %q", ext.Dir, wantDir)
+	}
+	var opened []string
+	s.open = func(parent companionPackFile, name string, directory bool) (companionPackFile, error) {
+		opened = append(opened, name)
+		if name == "ui" && parent == nil {
+			t.Fatal("panel traversal lost root pin")
+		}
+		if name == "index.html" && parent == nil {
+			t.Fatal("file read lost directory pin")
+		}
+		return openCompanionPackEntry(parent, name, directory)
+	}
+	got, err := s.ReadPanelFile(opts, "local-panel", "ui/index.html", 100)
+	if err != nil || string(got) != "local panel" {
+		t.Fatalf("local read %q: %v", got, err)
+	}
+	if len(opened) < 3 || opened[len(opened)-3] != ext.Dir || opened[len(opened)-2] != "ui" || opened[len(opened)-1] != "index.html" {
+		t.Fatalf("unexpected pins: %v (want suffix [%s ui index.html])", opened, ext.Dir)
+	}
+	for _, rel := range []string{"", "/ui/index.html", "ui//index.html", "ui/./index.html", "ui/../index.html", `ui\index.html`, "ui/a:b.html"} {
+		if _, err := s.ReadPanelFile(opts, "local-panel", rel, 100); err == nil {
+			t.Errorf("accepted unsafe path %q", rel)
+		}
+	}
+	if _, err := s.ReadPanelFile(opts, "local-panel", "ui/index.html", 2); err == nil {
+		t.Fatal("ignored read limit")
+	}
+	outside := t.TempDir()
+	localRegistryWrite(t, filepath.Join(outside, "outside.html"), []byte("outside"))
+	for _, tc := range []struct{ target, link, rel string }{
+		{filepath.Join(outside, "outside.html"), filepath.Join(dir, "ui", "escape.html"), "ui/escape.html"},
+		{outside, filepath.Join(dir, "escape"), "escape/outside.html"},
+	} {
+		if err := os.Symlink(tc.target, tc.link); err != nil {
+			t.Logf("symlink unavailable: %v", err)
+			continue
+		}
+		if _, err := s.ReadPanelFile(opts, "local-panel", tc.rel, 100); err == nil {
+			t.Fatalf("symlink escape: %s", tc.rel)
+		}
+	}
+	// Case-folded managed paths remain authoritative, even when malformed or missing an asset.
+	managed := filepath.Join(home, extensionDirName, "LOCAL-PANEL")
+	localRegistryWrite(t, filepath.Join(managed, "ui", "index.html"), []byte("marketplace panel"))
+	got, err = s.ReadPanelFile(opts, "local-panel", "ui/index.html", 100)
+	if err != nil || string(got) != "marketplace panel" {
+		t.Fatalf("authority %q: %v", got, err)
+	}
+	if _, err := s.ReadPanelFile(opts, "local-panel", "ui/only-local.js", 100); err == nil {
+		t.Fatal("missing marketplace asset fell back to source_dir")
+	}
+}

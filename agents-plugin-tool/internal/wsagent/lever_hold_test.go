@@ -126,6 +126,10 @@ func TestLeverHoldWaitsForTheCompaction(t *testing.T) {
 	heldThrough(t, h, id, holder, "mail and a report during the hold")
 
 	h.holders.out(holder, ll.compacting)
+	// TurnStart is mapped before CompactStart. Running alone can become
+	// visible before CompactStart stops the cap timer, and quiesce can run
+	// between those two events. Drain the holder stream before asserting it.
+	h.sync(id, holder)
 	eventually(t, "the compaction's turn", func() bool { return h.state(id).Status == StatusRunning })
 	heldThrough(t, h, id, holder, "while the compaction runs")
 	if _, stopped := timers.counts(); stopped != 1 {

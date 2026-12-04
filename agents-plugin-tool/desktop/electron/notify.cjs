@@ -36,6 +36,15 @@ function parseNotice(payload) {
   const { title, body = '', tag } = payload;
   if (typeof title !== 'string' || typeof tag !== 'string' || typeof body !== 'string') return null;
   const notice = { title: clip(title, TITLE_MAX), body: clip(body, BODY_MAX), tag: clip(tag, TAG_MAX) };
+  if (payload.urgency !== undefined) {
+    if (typeof payload.urgency !== 'string') return null;
+    notice.urgency = payload.urgency === 'alarm' ? 'alarm' : 'normal';
+  }
+  for (const [key, limit] of [['sessionId', 128], ['topic', 256]]) {
+    if (payload[key] === undefined) continue;
+    if (typeof payload[key] !== 'string') return null;
+    notice[key] = clip(payload[key].replace(/\n/g, ''), limit);
+  }
   return notice.title && notice.tag ? notice : null;
 }
 
@@ -70,7 +79,7 @@ function createNotifier({ Notification, platform = process.platform, app, aumid,
   };
 
   // Shows one native notification; resolves whether it was shown.
-  function show(title, body, { onClick } = {}) {
+  function show(title, body, { onClick, urgency } = {}) {
     return new Promise((resolve) => {
       let settled = false;
       let timer = null;
@@ -87,7 +96,7 @@ function createNotifier({ Notification, platform = process.platform, app, aumid,
           settle(false);
           return;
         }
-        note = new Notification({ title, body });
+        note = new Notification({ title, body, ...(urgency === undefined ? {} : { urgency: urgency === 'alarm' ? 'critical' : 'normal' }) });
         keep(note);
         note.on('show', () => settle(true));
         note.on('failed', () => settle(false));
@@ -114,7 +123,7 @@ function createNotifier({ Notification, platform = process.platform, app, aumid,
     if (!showing.begin(notice.tag)) return true;
     let shown = false;
     try {
-      shown = await show(notice.title, notice.body, { onClick });
+      shown = await show(notice.title, notice.body, { urgency: notice.urgency, onClick: typeof onClick === 'function' ? () => onClick(notice) : undefined });
     } finally {
       showing.end(notice.tag);
     }

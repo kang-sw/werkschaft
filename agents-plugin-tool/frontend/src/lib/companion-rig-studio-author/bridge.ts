@@ -2,6 +2,26 @@ import type { StudioSaveScope } from "./save.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { GizmoBinding, GizmoEdit, GizmoTransform } from "./gizmo.ts";
+
+export type DrawerMode = "timeline-v2" | "timeline-v1" | "calibration" | "sm";
+
+export interface StudioSelectOptions {
+  fromSimulator?: boolean;
+  focusTimeline?: boolean;
+}
+
+export interface CalibrationProp {
+  offset?: [number, number, number];
+  rotation_deg?: [number, number, number];
+  scale?: number;
+}
+
+export interface StudioCalibration {
+  props?: Record<string, CalibrationProp>;
+  badge?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 export interface StudioItem {
   key: string;
   kind: string;
@@ -19,52 +39,128 @@ export interface StudioItem {
   dirty?: boolean;
   stdRef?: string;
 }
-export interface Pack { id: string; rev?: string; origin?: { kind?: string }; renderer?: string; name?: string }
+
+export interface Pack {
+  id: string;
+  rev?: string;
+  origin?: { kind?: string };
+  renderer?: string;
+  name?: string;
+  builtin?: boolean;
+}
+
 export interface StudioBridge {
   state: {
-    packInfo: Pack | null; manifest: Record<string, unknown>; rev: string; revEpoch?: number;
-    items: Map<string, StudioItem>; selectedKey: string; selectedKfIdx: number;
-    playTime: number; v2Total: number; playing: boolean; saving: boolean;
-    calibrationDirty: boolean; inspectorTab: string;
-    boot: { stdRefs?: string[]; packId?: string };
+    packInfo: Pack | null;
+    packs?: Pack[];
+    activePackId?: string;
+    manifest: Record<string, unknown>;
+    rev: string;
+    revEpoch?: number;
+    items: Map<string, StudioItem>;
+    selectedKey: string;
+    selectedKfIdx: number;
+    drawerMode?: DrawerMode;
+    calibrationTarget?: string;
+    calibration?: StudioCalibration;
+    mode?: string;
+    propId?: string;
+    playTime: number;
+    v2Total: number;
+    playing: boolean;
+    saving: boolean;
+    calibrationDirty: boolean;
+    inspectorTab?: string;
+    boot: {
+      stdRefs?: string[];
+      packId?: string;
+      initialTab?: string;
+      activePackId?: string;
+      authorURL?: string;
+      theme?: string;
+    };
     vrmMeta?: { name?: string; metaVersion?: string; bones?: string[]; expressions?: string[] } | null;
   };
-  ui: { inspBody: HTMLElement; inspHead: HTMLElement; lane: HTMLElement; railScroll: HTMLElement };
+  ui: {
+    inspBody: HTMLElement;
+    inspHead: HTMLElement;
+    lane: HTMLElement;
+    railScroll: HTMLElement;
+  };
   history: {
-    beginTx(meta: { kind: string; key: string }): void;
-    commitTx(): void; flushPendingTx(): void; cancelTx(): void;
-    runTx(meta: { kind: string; key: string }, fn: () => void): void;
+    beginTx(meta: { kind: string; key?: string }): void;
+    commitTx(): void;
+    flushPendingTx(): void;
+    cancelTx(): void;
+    runTx(meta: { kind: string; key?: string }, fn: () => void): void;
     syncItemDirty(item: StudioItem): void;
+    syncCalibrationDirty?(): boolean;
     recordSavedItem(item: StudioItem, acknowledged?: StudioItem): void;
+    recordSavedCalibration?(cal: StudioCalibration): void;
   };
   stage?: {
     setAuthorGizmo(binding: GizmoBinding | null, target?: unknown): void;
     getAuthorBasis(binding: GizmoBinding): GizmoTransform | undefined;
     getAuthorEdit(): GizmoEdit | undefined;
+    setCalibration?(cal: StudioCalibration): void;
+    setCalibrationProp?(propId: string): void;
+    getDebugState?(): { badge?: { attached?: boolean; fallback?: boolean; mode?: string }; [key: string]: unknown };
   };
   isPackAuthorable(pack: Pack | null): { ok: boolean };
   getSelectedItem(): StudioItem | null;
   showBanner(message: string, options?: { error?: boolean; reload?: boolean }): void;
   showToast(message: string): void;
-  syncTopBar(): void; renderRail(): void; renderTimeline(): void;
-  renderInspector(): void; renderExpoStrip(): void;
-  evaluateCurrentPose(): void; updateTimelineTimeReadout(duration: number): void;
+  syncTopBar(): void;
+  renderRail(): void;
+  renderTimeline(): void;
+  renderInspector(): void;
+  renderExpoStrip(): void;
+  evaluateCurrentPose(): void;
+  updateTimelineTimeReadout(duration: number): void;
   setPlaying(value: boolean): void;
-  selectClip(key: string): Promise<void>;
+  selectClip(key: string, opts?: StudioSelectOptions): Promise<void>;
   loadPackAndBoot(id: string): Promise<void>;
+  reloadPackCatalogOnly?(preferKey?: string, opts?: { preserveDirty?: boolean; replaceKey?: string }): Promise<void>;
   saveDirtyBatch(scope?: StudioSaveScope): Promise<void>;
+  deleteClipFromPack?(item: StudioItem): Promise<void>;
+  syncStageMode?(): void;
+  setPropMode?(propId: string): void;
+  setGizmoMode?(mode: string): void;
+  setActivePackId?(id: string): void;
+  notifyBroadcast?(): void;
   author?: StudioWorkspace;
 }
+
 export interface StudioWorkspace {
-  pack(): Promise<void>; selection(): void; time(): void; pose(): void;
-  timeline(): void; inspector(): void; restore(): void;
-  flush(scope?: StudioSaveScope): Promise<void>; release(): void;
-  gizmoState(dragging: boolean): void; gizmoMove(): void;
+  pack(): Promise<void>;
+  selection(): void;
+  time(): void;
+  pose(): void;
+  timeline(): void;
+  inspector(): void;
+  restore(): void;
+  flush(scope?: StudioSaveScope): Promise<void>;
+  release(): void;
+  gizmoState(dragging: boolean): void;
+  gizmoMove(): void;
   assertIdle(): void;
   saveSettled(item: StudioItem, rev?: string): void;
   saved(key: string): void;
   buildPayload(item: StudioItem): { clip: ClipV2Document; entry: Record<string, unknown> };
+  // Phase 2A & Phase 3A workbench hooks
+  setDrawerMode?(mode: DrawerMode): void;
+  focusClip?(key: string): Promise<void>;
+  selectGizmoTarget?(target: string): void;
+  focusSmEvent?(eventId?: string, stateLabel?: string): void;
+  openExportModal?(): void;
+  flashDeckItem?(key: string): void;
+  renderDeck?(): void;
+  syncCalibration?(): void;
+  syncChrome?(): void;
+  toggleLoop?(): void;
+  convertV1?(key: string): Promise<void>;
 }
+
 export interface StudioClipAPI {
   open(pack: { id: string; rev: string; manifest: unknown }, key: string): Promise<StudioAsset>;
 }

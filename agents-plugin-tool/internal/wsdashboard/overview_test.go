@@ -144,7 +144,7 @@ El.prototype.getBoundingClientRect=function(){var top=this.top||0;return {top:to
 function style(){return {overflowY:"visible",marginBottom:"0",scrollPaddingTop:"0",getPropertyValue:function(){return "";}};}
 var board=doc.body.appendChild(mk("div")), toolbar=board.appendChild(mk("div.board-toolbar",{},[mk("button.board-overview")]));
 toolbar.top=-80;toolbar.firstChild.top=-80;
-var rows=["a","b","c","d"].map(function(name,i){var n=board.appendChild(mk("section.topic",{"data-topic":name}));n.top=20+i*40;return n;});
+var rows=["a","b","c","d"].map(function(name,i){var n=board.appendChild(mk("section.topic",{"data-topic":name}));n.top=200+i*40;return n;});
 var a=rows[0],b=rows[1],c=rows[2],d=rows[3],button=toolbar.firstChild;
 a.setAttribute("data-state-filtered","");
 var session={getItem:function(k){return storage[k]||null;},setItem:function(k,v){storage[k]=v;},removeItem:function(k){delete storage[k];}};
@@ -169,7 +169,7 @@ api.exit(null);check("dismiss does not write board scroll and focuses toolbar",[
 check("board rows never got tabindex mutated",rows.map(function(n){return n.getAttribute("tabindex");}),[null,null,null,null]);
 // Restore the saved view even when the entry key is no longer eligible.
 storage["ws.dashboard.overview.fixture"]=JSON.stringify({on:true,key:{topic:"b"}});
-mount();drain();check("session restore never roves hidden entry",selected(),["a"]);
+mount();drain();check("session restore follows centerline instead of hidden saved entry",selected(),["c"]);
 api.filter(function(){a.setAttribute("data-state-filtered","");c.setAttribute("data-state-filtered","");d.setAttribute("data-state-filtered","");});
 check("zero eligibility has no roving target",selected(),[]);
 api.exit(null);check("zero eligibility exits to toolbar with no board scroll",[doc.activeElement===button,kept],[true,[]]);

@@ -62,6 +62,6 @@ test('session links leave badge overhang room while retaining their clipping bou
 test('rail stylesheets stay below 40,960 B and add no :has() selectors', () => {
   assert.ok(Buffer.byteLength(railCSS) < 40960, `dashboard-rail.css is ${Buffer.byteLength(railCSS)} B`);
   assert.ok(Buffer.byteLength(popCSS) < 40960, `dashboard-rail-popovers.css is ${Buffer.byteLength(popCSS)} B`);
-  assert.equal((railCSS.match(/:has\(/g) || []).length, 5);
+  assert.equal((railCSS.match(/:has\(/g) || []).length, 1);
   assert.equal((popCSS.match(/:has\(/g) || []).length, 0);
 });

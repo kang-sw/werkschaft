@@ -147,11 +147,13 @@ func extensionConsentMatches(prev ExtensionTrustConsent, m ExtensionManifest) bo
 // ExtensionInstallPlan describes one extension marketplace listing or install
 // operation over an already-fetched archive or cloned repository directory.
 type ExtensionInstallPlan struct {
-	Archive  *companionArchive
-	CloneDir string
-	Inflate  *companionInflate
-	Market   ExtensionMarketplace
-	Origin   extensionSourceOrigin
+	// sourceBundle owns one retained reference, consumed by Install even on error.
+	sourceBundle *extensionSourceBundle
+	Archive      *companionArchive
+	CloneDir     string
+	Inflate      *companionInflate
+	Market       ExtensionMarketplace
+	Origin       extensionSourceOrigin
 	// External fetches and verifies a url entry's zip archive; nil refuses url entries.
 	External func(entry ExtensionMarketplaceEntry, inflate *companionInflate) (*companionArchive, error)
 }
@@ -195,10 +197,12 @@ type ExtensionListingItem struct {
 // InstalledExtension represents one installed extension scanned from
 // <config-home>/extensions/<id>/.
 type InstalledExtension struct {
-	ID       string            `json:"id"`
-	Dir      string            `json:"dir"`
-	Manifest ExtensionManifest `json:"manifest"`
-	Receipt  *ExtensionReceipt `json:"receipt,omitempty"`
+	LocalDev   bool              `json:"local_dev,omitempty"`
+	LocalError string            `json:"local_error,omitempty"`
+	ID         string            `json:"id"`
+	Dir        string            `json:"dir"`
+	Manifest   ExtensionManifest `json:"manifest"`
+	Receipt    *ExtensionReceipt `json:"receipt,omitempty"`
 }
 
 // ExtensionInstallResult is returned by ExtensionStore.Install.
@@ -225,6 +229,7 @@ func extensionPaths(opts wsconfig.Options) (extensionInstallPaths, error) {
 // ExtensionStore manages installed extensions under <config-home>/extensions/
 // staged atomically through <config-home>/.extension-staging/.
 type ExtensionStore struct {
+	localReg  *localExtensionRegistry
 	mu        sync.Mutex
 	open      companionPackOpen
 	rename    func(oldPath, newPath string) error
@@ -386,99 +391,150 @@ func (s *ExtensionStore) readReceiptFromDisk(paths extensionInstallPaths, id str
 	return parseExtensionReceipt(raw)
 }
 
-// Scan reads all installed extensions under <config-home>/extensions/ using
-// pinned directory opens so symlinks or reparse points cannot escape.
+type extensionScanResult struct {
+	Installed     []InstalledExtension
+	ShadowedLocal []InstalledExtension
+	Errors        []companionPackError
+}
+
+// Scan reads installed extensions using pinned directory opens.
 func (s *ExtensionStore) Scan(opts wsconfig.Options) ([]InstalledExtension, []companionPackError) {
+	res := s.scanAll(opts)
+	return res.Installed, res.Errors
+}
+
+func (s *ExtensionStore) scanAll(opts wsconfig.Options) extensionScanResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.scanLocked(opts)
+	return s.scanAllLocked(opts)
 }
 
 func (s *ExtensionStore) scanLocked(opts wsconfig.Options) ([]InstalledExtension, []companionPackError) {
-	installed := []InstalledExtension{}
-	errs := []companionPackError{}
+	res := s.scanAllLocked(opts)
+	return res.Installed, res.Errors
+}
+
+func (s *ExtensionStore) scanAllLocked(opts wsconfig.Options) extensionScanResult {
+	res := extensionScanResult{Installed: []InstalledExtension{}, ShadowedLocal: []InstalledExtension{}, Errors: []companionPackError{}}
 	paths, err := extensionPaths(opts)
 	if err != nil {
-		errs = append(errs, companionPackError{Path: ".", Message: err.Error()})
-		return installed, errs
+		res.Errors = append(res.Errors, companionPackError{Path: ".", Message: err.Error()})
+		return res
 	}
 	open := s.open
 	if open == nil {
 		open = openCompanionPackEntry
 	}
+	seenFolded := map[string]bool{}
 	root, err := open(nil, paths.extensions, true)
-	if errors.Is(err, fs.ErrNotExist) {
-		return installed, errs
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		res.Errors = append(res.Errors, companionPackError{Path: ".", Message: "cannot open the extension directory"})
+		return res
 	}
+	if err == nil {
+		defer root.Close()
+		if !companionDirectory(root) {
+			res.Errors = append(res.Errors, companionPackError{Path: ".", Message: "extension directory must be a plain directory"})
+			return res
+		}
+		entries, err := root.ReadDir(-1)
+		if err != nil {
+			res.Errors = append(res.Errors, companionPackError{Path: ".", Message: "cannot list the extension directory"})
+			return res
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		visited := 0
+		for _, entry := range entries {
+			id := entry.Name()
+			seenFolded[strings.ToLower(id)] = true
+			if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+				res.Errors = append(res.Errors, companionPackError{ID: id, Path: id, Message: "extension directories must be plain directories"})
+				continue
+			}
+			if !entry.IsDir() {
+				continue
+			}
+			if err := validExtensionID(id); err != nil {
+				res.Errors = append(res.Errors, companionPackError{ID: id, Path: id, Message: err.Error()})
+				continue
+			}
+			if visited >= extensionMaxInstalled {
+				res.Errors = append(res.Errors, companionPackError{ID: id, Path: id, Message: "local extension directory limit exceeded"})
+				continue
+			}
+			visited++
+			dir, err := open(root, id, true)
+			if err != nil {
+				res.Errors = append(res.Errors, companionPackError{ID: id, Path: id, Message: "cannot open extension directory"})
+				continue
+			}
+			if !companionDirectory(dir) {
+				_ = dir.Close()
+				res.Errors = append(res.Errors, companionPackError{ID: id, Path: id, Message: "extension directory must be a plain directory"})
+				continue
+			}
+			rawManifest, err := readCompanionLocalFile(open, dir, extensionManifestName, extensionManifestCap)
+			if err != nil {
+				_ = dir.Close()
+				res.Errors = append(res.Errors, companionPackError{ID: id, Path: id + "/" + extensionManifestName, Message: err.Error()})
+				continue
+			}
+			manifest, err := validateExtensionManifest(rawManifest, id, nil)
+			if err != nil {
+				_ = dir.Close()
+				res.Errors = append(res.Errors, companionPackError{ID: id, Path: id + "/" + extensionManifestName, Message: err.Error()})
+				continue
+			}
+			var receipt *ExtensionReceipt
+			if rawReceipt, err := readCompanionLocalFile(open, dir, companionSidecarName, companionSidecarCap); err == nil {
+				receipt = parseExtensionReceipt(rawReceipt)
+			}
+			_ = dir.Close()
+			res.Installed = append(res.Installed, InstalledExtension{
+				ID:       id,
+				Dir:      filepath.Join(paths.extensions, id),
+				Manifest: manifest,
+				Receipt:  receipt,
+			})
+		}
+	}
+	r, err := s.loadLocalRegistryLocked(paths, false)
 	if err != nil {
-		errs = append(errs, companionPackError{Path: ".", Message: "cannot open the extension directory"})
-		return installed, errs
+		res.Errors = append(res.Errors, companionPackError{Path: localRegistryFileName, Message: err.Error()})
+		return res
 	}
-	defer root.Close()
-	if !companionDirectory(root) {
-		errs = append(errs, companionPackError{Path: ".", Message: "extension directory must be a plain directory"})
-		return installed, errs
+	ids := make([]string, 0, len(r.entries))
+	for id := range r.entries {
+		ids = append(ids, id)
 	}
-	entries, err := root.ReadDir(-1)
-	if err != nil {
-		errs = append(errs, companionPackError{Path: ".", Message: "cannot list the extension directory"})
-		return installed, errs
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	visited := 0
-	for _, entry := range entries {
-		id := entry.Name()
-		if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			errs = append(errs, companionPackError{ID: id, Path: id, Message: "extension directories must be plain directories"})
+	sort.Strings(ids)
+	for _, id := range ids {
+		reg, _ := r.registration(id)
+		ext := InstalledExtension{LocalDev: true, ID: reg.ID, Dir: reg.SourceDir, Manifest: ExtensionManifest{ID: reg.ID, Name: reg.ID}}
+		if seenFolded[strings.ToLower(id)] {
+			ext.LocalError = fmt.Sprintf("local development registration %q is shadowed by an extension directory with the same ID under extensions/; unregister this local entry or remove that directory", reg.ID)
+			res.ShadowedLocal = append(res.ShadowedLocal, ext)
 			continue
 		}
-		if !entry.IsDir() {
-			continue
+		dir, err := normalizeLocalExtensionDir(reg.SourceDir, paths)
+		if err == nil && dir != reg.SourceDir {
+			err = errors.New("registered local source resolves to a different directory; inspect and register it again")
 		}
-		if err := validExtensionID(id); err != nil {
-			errs = append(errs, companionPackError{ID: id, Path: id, Message: err.Error()})
-			continue
+		if err == nil {
+			var m ExtensionManifest
+			m, _, err = inspectLocalExtensionDir(open, dir, reg.ID)
+			if err == nil {
+				ext.Manifest = m
+				ext.Receipt = synthesizeLocalExtensionReceipt(reg, m)
+			}
 		}
-		if visited >= extensionMaxInstalled {
-			errs = append(errs, companionPackError{ID: id, Path: id, Message: "local extension directory limit exceeded"})
-			continue
-		}
-		visited++
-		dir, err := open(root, id, true)
 		if err != nil {
-			errs = append(errs, companionPackError{ID: id, Path: id, Message: "cannot open extension directory"})
-			continue
+			ext.LocalError = err.Error()
+			res.Errors = append(res.Errors, companionPackError{ID: reg.ID, Path: reg.SourceDir, Message: err.Error()})
 		}
-		if !companionDirectory(dir) {
-			_ = dir.Close()
-			errs = append(errs, companionPackError{ID: id, Path: id, Message: "extension directory must be a plain directory"})
-			continue
-		}
-		rawManifest, err := readCompanionLocalFile(open, dir, extensionManifestName, extensionManifestCap)
-		if err != nil {
-			_ = dir.Close()
-			errs = append(errs, companionPackError{ID: id, Path: id + "/" + extensionManifestName, Message: err.Error()})
-			continue
-		}
-		manifest, err := validateExtensionManifest(rawManifest, id, nil)
-		if err != nil {
-			_ = dir.Close()
-			errs = append(errs, companionPackError{ID: id, Path: id + "/" + extensionManifestName, Message: err.Error()})
-			continue
-		}
-		var receipt *ExtensionReceipt
-		if rawReceipt, err := readCompanionLocalFile(open, dir, companionSidecarName, companionSidecarCap); err == nil {
-			receipt = parseExtensionReceipt(rawReceipt)
-		}
-		_ = dir.Close()
-		installed = append(installed, InstalledExtension{
-			ID:       id,
-			Dir:      filepath.Join(paths.extensions, id),
-			Manifest: manifest,
-			Receipt:  receipt,
-		})
+		res.Installed = append(res.Installed, ext)
 	}
-	return installed, errs
+	return res
 }
 
 // Install validates the selected marketplace entries under the extension
@@ -487,6 +543,9 @@ func (s *ExtensionStore) scanLocked(opts wsconfig.Options) ([]InstalledExtension
 // stages each extension under <config-home>/.extension-staging/, and atomically
 // swaps it into <config-home>/extensions/<id>/.
 func (s *ExtensionStore) Install(opts wsconfig.Options, plan ExtensionInstallPlan, req ExtensionInstallOptions) (ExtensionInstallResult, error) {
+	if plan.sourceBundle != nil {
+		defer plan.sourceBundle.Release()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -520,14 +579,26 @@ func (s *ExtensionStore) Install(opts wsconfig.Options, plan ExtensionInstallPla
 			return result, err
 		}
 	}
+	localReg, err := s.loadLocalRegistryLocked(paths, false)
+	if err != nil {
+		return result, err
+	}
 	existingList, _ := s.scanLocked(opts)
 	existingByID := make(map[string]InstalledExtension, len(existingList))
 	for _, ext := range existingList {
-		existingByID[ext.ID] = ext
+		if !ext.LocalDev {
+			existingByID[ext.ID] = ext
+		}
 	}
 	dirs, err := s.localDirs(paths)
 	if err != nil {
 		return result, err
+	}
+
+	for id := range localReg.entries {
+		if _, shadowed := dirs.folded[strings.ToLower(id)]; !shadowed {
+			dirs.visited++
+		}
 	}
 
 	type stagedExtension struct {
@@ -581,7 +652,7 @@ func (s *ExtensionStore) Install(opts wsconfig.Options, plan ExtensionInstallPla
 			continue
 		}
 
-		tree, manifest, manifestSHA, fail := s.preparePlanEntry(plan, entry, paths, dirs, existingReceipt, policy)
+		tree, manifest, manifestSHA, fail := s.preparePlanEntry(plan, entry, paths, dirs, localReg, existingReceipt, policy)
 		if fail != nil {
 			item.Error = fail
 			listing.Extensions = append(listing.Extensions, item)
@@ -730,12 +801,18 @@ func (s *ExtensionStore) preparePlanEntry(
 	entry ExtensionMarketplaceEntry,
 	paths extensionInstallPaths,
 	dirs companionLocalDirs,
+	localReg *localExtensionRegistry,
 	existingReceipt *ExtensionReceipt,
 	policy marketplacePolicy,
 ) (*extensionFileTree, ExtensionManifest, string, *companionPackError) {
 	fail := func(err error) (*extensionFileTree, ExtensionManifest, string, *companionPackError) {
 		e := companionAsPackError(err, entry.ID)
 		return nil, ExtensionManifest{}, "", &e
+	}
+	if localReg != nil {
+		if _, isLocal := localReg.registration(entry.ID); isLocal {
+			return fail(errors.New("a local development extension already uses this extension ID; unregister it first"))
+		}
 	}
 	if spelled, clash := dirs.folded[strings.ToLower(entry.ID)]; clash && spelled != entry.ID {
 		return fail(errors.New("an extension directory whose name differs only by case already uses this extension ID; remove it yourself to install this one"))
@@ -896,12 +973,36 @@ func (s *ExtensionStore) Uninstall(opts wsconfig.Options, id string) error {
 	if err := s.recoverStaging(paths); err != nil {
 		return err
 	}
-	target := filepath.Join(paths.extensions, id)
+	dirs, err := s.localDirs(paths)
+	if err != nil {
+		return err
+	}
+	directoryID := id
+	if spelled, exists := dirs.folded[strings.ToLower(id)]; exists {
+		directoryID = spelled
+	} else {
+		r, err := s.loadLocalRegistryLocked(paths, false)
+		if err != nil {
+			return err
+		}
+		reg, exists := r.registration(id)
+		if !exists {
+			return companionRefuse(http.StatusNotFound, "extension not found")
+		}
+		if _, err := s.unregisterLocalLocked(paths, reg.ID); err != nil {
+			return err
+		}
+		if err := wsext.RemovePluginState(opts, reg.ID); err != nil {
+			return err
+		}
+		return s.removePluginCredentials(opts, reg.ID)
+	}
+	target := filepath.Join(paths.extensions, directoryID)
 	info, err := os.Lstat(extensionOSPath(target))
 	if err != nil || info.Mode().Type() != fs.ModeDir {
 		return companionRefuse(http.StatusNotFound, "extension not found")
 	}
-	if s.readReceiptFromDisk(paths, id) == nil {
+	if s.readReceiptFromDisk(paths, directoryID) == nil {
 		return companionRefuse(http.StatusConflict, "only installed extensions can be uninstalled; remove a hand-made extension yourself")
 	}
 	run, err := s.prepareStaging(paths)
@@ -911,7 +1012,7 @@ func (s *ExtensionStore) Uninstall(opts wsconfig.Options, id string) error {
 	defer func() {
 		_ = s.removeTree(run)
 	}()
-	if err := s.renameFile(target, filepath.Join(run, companionUninstallAside+id)); err != nil {
+	if err := s.renameFile(target, filepath.Join(run, companionUninstallAside+directoryID)); err != nil {
 		return companionRefuse(http.StatusInternalServerError, "cannot remove the extension directory")
 	}
 	// Drop the uninstalled plugin's extensions-state.json entry and wscred

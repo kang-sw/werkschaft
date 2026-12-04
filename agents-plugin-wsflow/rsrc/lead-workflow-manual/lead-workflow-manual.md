@@ -106,6 +106,18 @@ When direction or design is open:
 
 ### Explanations and writing
 
+<!-- ws:full-only:start -->
+For structured explanations, architecture walkthroughs, comparisons,
+diagnoses, and trade-offs in dashboard chat or whiteboard panels, author
+`<ws:view>` by default. Keep short 1–2 line confirmations plain.
+
+- Use `<v:article>` with `<v:beat num="01" title="...">` sections and
+  `<v:lead>` for the conclusion the reader should see first.
+- Use `<v:compare>` for alternatives and `<v:mermaid>` for diagrams.
+- Put derivations, schemas, and edge cases in `<v:deep>` so readers can
+  scan first and open details on demand; state each fact once.
+<!-- ws:full-only:end -->
+<!-- ws:wsflow-only:start -->
 When explaining concepts, architecture, diagnoses, or trade-offs (skip for
 short confirmations or single-line answers):
 
@@ -116,6 +128,7 @@ short confirmations or single-line answers):
 - Separate surface principles from deep details (derivations, schemas, edge
   cases) so the reader scans first and drills down on demand; state each fact
   once.
+<!-- ws:wsflow-only:end -->
 
 ### Spawning helpers
 
@@ -226,6 +239,21 @@ naming a model.
 - Not notes: repository facts (the source tree), commit rationale
   (`## AI Context`), ticket state (the ticket).
 - The ambient notes block lacks what you need → query notes.
+
+### User alerts and alarms
+
+- When the user needs attention while work continues or reaches a meaningful
+  outcome, a top-level lead may call
+  `{{.McpNamespace}}/session.call_user` with `urgency: "normal"` for ordinary
+  attention or `urgency: "alarm"` for an urgent condition. Add a concise
+  `title` and relevant `topic` when useful; include `alarm_id` only when
+  responding to that specific one-shot alarm.
+- For a `<ws:alarm-check>` turn, verify the condition against the full
+  conversation and workspace state. Call
+  `{{.McpNamespace}}/session.call_user` only when the condition is genuinely
+  satisfied, and pass the matching `alarm_id` (required for one-shot
+  disarm). If it is a false positive, reply briefly or stay quiet without
+  calling `call_user`.
 
 ### User commands
 

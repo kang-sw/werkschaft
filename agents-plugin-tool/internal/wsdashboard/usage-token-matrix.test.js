@@ -26,17 +26,19 @@ function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidt
       this.offsetWidth = 176;
       this.offsetHeight = 104;
     }
-    set textContent(value) { ops.texts++; this._text = value; this.children = []; }
+    set textContent(value) { ops.texts++; this._text = value; this.children.forEach(child => { child.parentNode = null; }); this.children = []; }
     get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
-    appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+    appendChild(child) { if (child.parentNode) child.parentNode.removeChild(child); child.parentNode = this; this.children.push(child); return child; }
     removeChild(child) { ops.removed++; this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; return child; }
     insertBefore(child, before) {
       ops.moves++;
       if (child.parentNode) child.parentNode.removeChild(child);
       child.parentNode = this;
-      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child);
+      this.children.splice(this.children.includes(before) ? this.children.indexOf(before) : this.children.length, 0, child);
       return child;
     }
+    get firstChild() { return this.children[0] || null; }
+    removeAttribute(name) { delete this.attributes[name]; }
     setAttribute(key, value) { this.attributes[key] = String(value); if (key === 'class') this.className = String(value); }
     getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attributes, key) ? this.attributes[key] : null; }
     addEventListener(key, fn) { (this.events[key] ||= []).push(fn); }
@@ -165,10 +167,11 @@ test('five exclusive header choices and rolling matrix values', async () => {
   assert.equal(kpis.length, 4);
   assert.equal(kpis[0].title, grand('35d').toLocaleString('en'));
   assert.equal(kpis[2].title, grand('3h').toLocaleString('en'));
-  assert.equal(nodes(pop.el, '.up-tv-a-models').length, 0);
-  row.emit('click');
   assert.equal(nodes(pop.el, '.up-tv-a-models').length, 1);
   assert.equal(nodes(pop.el, '.up-tv-a-bar').length, 5);
+  row.emit('click');
+  assert.equal(nodes(pop.el, '.up-tv-a-models').length, 0);
+  assert.equal(nodes(pop.el, '.up-tv-a-bar').length, 0);
   nodes(pop.el, '.up-tv-a-row').at(-1).emit('click');
   assert.match(pop.el.textContent, /No token usage in selected harness/);
   for (const name of ['timeline', 'progress']) {
@@ -185,7 +188,7 @@ test('token group visibility and return to the preceding group tab across layout
   const token = tokenFixture(now);
   for (const [viewport, entries, quotaLayout, initial] of [
     [1440, base, 'wide', true],
-    [1100, base, 'tabbed', true],
+    [1100, base, 'wide', true],
     [1100, [base[0]], 'single', true],
     [1100, [base[1]], 'werk-only', false],
     [1100, [], 'token', false]
@@ -194,24 +197,15 @@ test('token group visibility and return to the preceding group tab across layout
     assert.equal(pop.el.getAttribute('data-layout'), quotaLayout);
     assert.equal(hidden(pop, '.up-axis-seg'), !initial);
     assert.equal(hidden(pop, '.up-token-seg'), false);
-    if (quotaLayout === 'tabbed') {
-      nodes(pop.el, '.up-gtab')[1].emit('click');
-      assert.equal(hidden(pop, '.up-axis-seg'), true);
-      assert.deepEqual(selected(pop), []);
-    }
     modeButton(pop, 'matrix').emit('click');
     assert.deepEqual(selected(pop), ['matrix']);
-    assert.equal(hidden(pop, '.up-gtabs'), true);
+    assert.equal(pop.el.querySelector('.up-gtabs'), null);
     assert.equal(hidden(pop, '.up-axis-seg'), !entries.length);
     if (entries.length) {
       modeButton(pop, 'timeline').emit('click');
       assert.equal(pop.el.getAttribute('data-layout'), quotaLayout);
-      assert.equal(hidden(pop, '.up-axis-seg'), quotaLayout === 'werk-only' || quotaLayout === 'tabbed');
-      if (quotaLayout === 'tabbed') {
-        assert.equal(hidden(pop, '.up-col2'), false);
-        assert.equal(hidden(pop, '.up-col1'), true);
-        assert.deepEqual(selected(pop), []);
-      }
+      assert.equal(hidden(pop, '.up-axis-seg'), quotaLayout === 'werk-only');
+
     }
   }
   const pop = await open(makeEnv({ now }), [], undefined);
@@ -268,6 +262,14 @@ test('heatmap metric, click pin, deduplicated pointer frames, and rolling cards'
   const { el } = pop;
   modeButton(pop, 'heatmap').emit('click');
   assert.deepEqual(selected(pop), ['heatmap']);
+  const pinned = el.querySelector('.up-pinned'), host = el.querySelector('.up-token-view');
+  assert.equal(pinned.hidden, false);
+  assert.ok(pinned.querySelector('.up-tv-c-toolbar'));
+  assert.equal(nodes(pinned, '.up-tv-control').length, roster.length + 4);
+  assert.equal(nodes(pinned, '.up-tv-c-swatch').length, 5);
+  assert.deepEqual(nodes(pinned, '.up-tv-control').map(b => b.getAttribute('data-metric')).filter(Boolean), ['total', 'output', 'cacheRead']);
+  assert.equal(host.querySelector('.up-tv-c-toolbar'), null);
+  assert.ok(host.querySelector('.up-tv-c-grid'));
   const grid = el.querySelector('.up-tv-c-grid');
   const cells = nodes(grid, '.up-tv-c-cell');
   assert.equal(cells.length, 840);
@@ -433,10 +435,11 @@ for (const locale of ['en', 'ko']) {
       const pop = await open(env, [], payload);
       modeButton(pop, 'telemetry').emit('click');
       const host = pop.el.querySelector('.up-token-view');
-      const source = host.querySelector('.d-price-source');
+      const pinned = pop.el.querySelector('.up-pinned');
+      const source = pinned.querySelector('.d-price-source');
       const translated = key => env.window.wsT('js.usage.tm_d_' + key);
-      assert.match(host.textContent, new RegExp(translated('estimate').replace(/[.]/g, '\.')));
-      assert.ok(host.textContent.includes(translated('price_explanation')));
+      assert.match(pinned.textContent, new RegExp(translated('estimate').replace(/[.]/g, '\.')));
+      assert.ok(pinned.textContent.includes(translated('price_explanation')));
       assert.equal(source.textContent, variant === 'legacy' ? translated('price_unavailable') :
         variant === 'fallback' ? translated('price_fallback') : 'models.dev');
       if (variant !== 'legacy') {
@@ -444,7 +447,7 @@ for (const locale of ['en', 'ko']) {
         assert.match(source.title, /https:\/\/models.dev\/api.json/);
       }
       for (const range of ['3h', '24h', '7d', '35d']) {
-        nodes(host, '.up-tv-control').find(button => button.getAttribute('data-range') === range).emit('click');
+        nodes(pop.el.querySelector('.up-pinned'), '.up-tv-control').find(button => button.getAttribute('data-range') === range).emit('click');
         const windows = roster.map(id => payload.harnesses[id].rolling[range]);
         const totals = windows.reduce((sum, window) => {
           for (const key of ['pricedUSD', 'pricedTokens', 'unpricedTokens', 'unmatchedModelRows']) sum[key] += window.totals[key] || 0;
@@ -455,11 +458,11 @@ for (const locale of ['en', 'ko']) {
         const expectedPrice = !totals.pricedTokens || variant === 'legacy' ? '—' :
           variant === 'tiny' ? '<' + usd(locale, 0.01) : usd(locale, totals.pricedUSD);
         assert.equal(price.textContent, expectedPrice, variant + ' ' + range);
-        assert.equal(nodes(host, '.up-tv-d-stat')[4].querySelector('b').textContent, expectedPrice);
+        assert.equal(nodes(pop.el.querySelector('.up-pinned'), '.up-tv-d-stat')[4].querySelector('b').textContent, expectedPrice);
         const expectedCoverage = variant === 'legacy' || variant === 'empty' ? '—' : coverage(locale, totals);
         const footCoverage = foot.querySelector('.d-price-coverage');
         assert.ok(footCoverage.textContent.startsWith(expectedCoverage));
-        assert.equal(nodes(host, '.up-tv-d-stat')[5].querySelector('b').textContent, footCoverage.textContent);
+        assert.equal(nodes(pop.el.querySelector('.up-pinned'), '.up-tv-d-stat')[5].querySelector('b').textContent, footCoverage.textContent);
         assert.equal(nodes(foot, '.d-price-unmatched').length, totals.unmatchedModelRows ? 1 : 0);
         for (const row of nodes(host, '.up-tv-d-row')) {
           const window = payload.harnesses[row.getAttribute('data-harness')].rolling[range];
@@ -525,7 +528,7 @@ test('telemetry local controls reuse keyed rows with bounded DOM and layout work
   const prices = sorted.map(row => +row.querySelector('.d-price-value').textContent.replace(/[^0-9.]/g, ''));
   assert.deepEqual(prices, [...prices].sort((a, b) => b - a));
   const filteredBefore = { ...env.ops };
-  const zero = host.querySelector('.up-tv-d-showZero');
+  const zero = pop.el.querySelector('.up-pinned').querySelector('.up-tv-d-showZero');
   zero.checked = false; zero.emit('change');
   assert.equal(env.ops.created - filteredBefore.created, 0);
   assert.equal(env.ops.texts - filteredBefore.texts, 0);
@@ -577,5 +580,52 @@ test('telemetry retains one share meter across repeated range switches', async (
     }
     assert.equal(env.ops.created, before.created, 'range changes create no elements');
     assert.equal(env.ops.layouts, before.layouts, 'range changes read no layout');
+  }
+});
+
+for (const values of [[0, 0, 0], [10, 0, 0], [10, 30, 20], [20, 20, 20]]) {
+  test('matrix auto-expansion and lifetime persistence: ' + values, async () => {
+    const payload = tokenFixture(now);
+    roster.forEach((id, i) => {
+      const totals = payload.harnesses[id].rolling['7d'].totals;
+      for (const key of ['input', 'output', 'cacheRead', 'cacheWrite']) totals[key] = 0;
+      totals.input = values[i] || 0;
+      const active = payload.harnesses[id].rolling['35d'].totals;
+      for (const key of ['input', 'output', 'cacheRead', 'cacheWrite']) active[key] = 0;
+      active.input = values[i] || 0;
+    });
+    const pop = await open(makeEnv({ now }), quotaFixture(now), payload);
+    modeButton(pop, 'matrix').emit('click');
+    const expanded = () => nodes(pop.el, '.up-tv-a-row').filter(row => row.querySelector('button').getAttribute('aria-expanded') === 'true').map(row => row.getAttribute('data-harness'));
+    const expected = roster.filter((id, i) => values[i] > 0).sort((a, b) => values[roster.indexOf(b)] - values[roster.indexOf(a)]).slice(0, 1);
+    assert.deepEqual(expanded(), expected);
+    assert.equal(hidden(pop, '.up-pinned'), false);
+    assert.equal(nodes(pop.el.querySelector('.up-pinned'), '.up-tv-a-kpi').length, 4);
+    assert.equal(nodes(pop.el.querySelector('.up-token-view'), '.up-tv-a-kpi').length, 0);
+    if (expected.length) nodes(pop.el, '.up-tv-a-row').find(row => row.getAttribute('data-harness') === expected[0]).emit('click');
+    const retained = expanded();
+    modeButton(pop, 'progress').emit('click');
+    assert.equal(hidden(pop, '.up-pinned'), true);
+    modeButton(pop, 'matrix').emit('click');
+    assert.deepEqual(expanded(), retained);
+    pop.close(); pop.open(); pop.el.hidden = false; pop.focus(); await flush();
+    assert.deepEqual(expanded(), retained);
+  });
+}
+
+test('token view attributes follow active mode and clear on close', async () => {
+  const pop = await open(makeEnv({ now }), quotaFixture(now), tokenFixture(now));
+  const targets = ['.up-scroll', '.up-pinned'].map(cls => pop.el.querySelector(cls));
+  for (const view of ['matrix', 'heatmap', 'telemetry']) {
+    modeButton(pop, view).emit('click');
+    targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), view));
+    for (const mode of ['progress', 'timeline']) {
+      modeButton(pop, mode).emit('click');
+      targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), null));
+      modeButton(pop, view).emit('click');
+    }
+    pop.close();
+    targets.forEach(node => assert.equal(node.getAttribute('data-token-view'), null));
+    pop.open(); await flush();
   }
 });

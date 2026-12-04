@@ -47,7 +47,11 @@ E.prototype.getBoundingClientRect = function(){return {top:0,bottom:600,height:6
 function templates(n){n.querySelectorAll('template').reverse().forEach(t=>{t.content=new E('#fragment');t.children.slice().forEach(c=>t.content.appendChild(c));});return n;}
 document.createElement = function(tag){var n=new E(tag);if(tag==='template'){n.content=new E('#fragment');Object.defineProperty(n,'innerHTML',{set:function(html){n.content=templates(parse(html));}});}return n;};
 var watches=[], jumps=[];
-window.requestAnimationFrame = function(){};
+function CustomEvent(type,opt){this.type=type;Object.assign(this,opt||{});}
+E.prototype.dispatchEvent=function(e){e.target=this;for(var p=this;p;p=e.bubbles?p.parent:null)(p.on[e.type]||[]).slice().forEach(function(fn){fn(e);});};
+var rafId=0, rafs=new Map();
+window.requestAnimationFrame = function(fn){var id=++rafId;rafs.set(id,setImmediate(function(){rafs.delete(id);fn();}));return id;};
+window.cancelAnimationFrame = function(id){var h=rafs.get(id);if(h){rafs.delete(id);clearImmediate(h);}};
 window.getComputedStyle = function(){return {position:'static'};};
 window.historyKit = {
   keep:function(){return {apply:function(){},scroller:root};}, pin:function(){return {apply:function(){}};},
@@ -60,7 +64,7 @@ require('vm').runInThisContext(` + string(encoded) + `, {filename:'stream.js'});
 function gap(lazy, rows){return '<div class="history-gap" '+(lazy?'data-lazy ':'')+'data-count="3" data-from="a" data-to="b"><span class="gap-label"></span><span class="gap-range"></span><button data-load="down"></button><template data-history-gap>'+rows+'</template></div>';}
 function row(i){return '<div class="timeline-row" data-row="e'+i+'"><article class="wb-entry agent" data-entry="e'+i+'" id="e'+i+'"></article></div>';}
 function topic(lazy,rows){return '<section class="topic" data-topic="t"><div class="wb-history" data-history="t"><div class="history-live">'+gap(lazy,rows)+row(4)+'</div></div></section>';}
-async function drain(){for(var i=0;i<24;i++)await Promise.resolve();}
+async function drain(){for(var i=0;i<8;i++){await Promise.resolve();await new Promise(function(r){setImmediate(r);});}}
 var scriptDone=false;
 process.on('beforeExit',function(){if(!scriptDone){console.error('async history test did not complete');process.exitCode=1;}});
 ` + cases

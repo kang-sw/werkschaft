@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -218,10 +219,10 @@ func TestCompactionRatioDefaultsAcrossContextWindows(t *testing.T) {
 			hard   int64
 			m1, m2 int64
 		}{
-			{window: 128_000, soft: 76_800, hard: 102_400, m1: 85_333, m2: 93_867},
-			{window: 200_000, soft: 120_000, hard: 160_000, m1: 133_333, m2: 146_667},
-			{window: 500_000, soft: 180_000, hard: 230_000, m1: 196_667, m2: 213_333},
-			{window: 1_000_000, soft: 180_000, hard: 230_000, m1: 196_667, m2: 213_333},
+			{window: 128_000, soft: 89_600, hard: 102_400, m1: 93_867, m2: 98_133},
+			{window: 200_000, soft: 140_000, hard: 160_000, m1: 146_667, m2: 153_333},
+			{window: 500_000, soft: 180_000, hard: 250_000, m1: 203_333, m2: 226_667},
+			{window: 1_000_000, soft: 180_000, hard: 250_000, m1: 203_333, m2: 226_667},
 		}
 		workerCases := []struct {
 			window int64
@@ -229,8 +230,8 @@ func TestCompactionRatioDefaultsAcrossContextWindows(t *testing.T) {
 			hard   int64
 			m1, m2 int64
 		}{
-			{window: 128_000, soft: 64_000, hard: 102_400, m1: 76_800, m2: 89_600},
-			{window: 200_000, soft: 100_000, hard: 160_000, m1: 120_000, m2: 140_000},
+			{window: 128_000, soft: 89_600, hard: 102_400, m1: 93_867, m2: 98_133},
+			{window: 200_000, soft: 140_000, hard: 160_000, m1: 146_667, m2: 153_333},
 			{window: 500_000, soft: 200_000, hard: 400_000, m1: 266_667, m2: 333_333},
 			{window: 1_000_000, soft: 200_000, hard: 500_000, m1: 300_000, m2: 400_000},
 		}
@@ -307,7 +308,7 @@ func TestWorkerCompactionBandsGranularSpacing(t *testing.T) {
 	c := &conv{r: NewRunner(Options{}), rec: Record{Lead: false}}
 	c.loadCompaction()
 
-	// 1M window: default 50%|200k soft, 80%|500k hard -> step = min(50k, 100k) = 50k.
+	// 1M window: default 70%|200k soft, 80%|500k hard -> step = min(50k, 100k) = 50k.
 	got1M := c.workerCompactionBands(1_000_000)
 	want1M := []float64{200_000, 250_000, 300_000, 350_000, 400_000, 450_000}
 	if len(got1M) != len(want1M) {
@@ -319,9 +320,9 @@ func TestWorkerCompactionBandsGranularSpacing(t *testing.T) {
 		}
 	}
 
-	// 200k window: default 50%|200k -> 100k soft, 80%|500k -> 160k hard -> step = min(50k, 20k) = 20k.
+	// 200k window: default 70%|200k -> 140k soft, 80%|500k -> 160k hard -> step = min(50k, 6.667k) = 6.667k.
 	got200k := c.workerCompactionBands(200_000)
-	want200k := []float64{100_000, 120_000, 140_000}
+	want200k := []float64{140_000, 140_000 + 20_000.0/3, 140_000 + 2*(20_000.0/3)}
 	if len(got200k) != len(want200k) {
 		t.Fatalf("200k bands = %v, want %v", got200k, want200k)
 	}
@@ -456,7 +457,7 @@ func TestWorkerCompactionEscalatingSteersAndReset(t *testing.T) {
 		turn: true,
 	}
 	lead.loadCompaction()
-	lead.observeCompaction(usage1M(195_000)) // between lead soft 180k and lead hard 230k
+	lead.observeCompaction(usage1M(195_000)) // between lead soft 180k and lead hard 250k
 	lead.steerCompaction(false)
 	lead.steerCompaction(true)
 	if len(leadProc.steers) != 0 {
@@ -478,14 +479,14 @@ func TestWorkerCompactionCodexAsyncSteerAckAndRefusal(t *testing.T) {
 	}
 	c.loadCompaction()
 
-	tok := int64(110_000)
+	tok := int64(142_000)
 	c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 200_000}})
 	c.steerCompaction(true)
 	if len(p.steers) != 1 || c.compactWorkerBand != 0 || c.compactWorkerSteerID == "" {
 		t.Fatalf("async worker steer did not wait for ack: steers=%d band=%d id=%q", len(p.steers), c.compactWorkerBand, c.compactWorkerSteerID)
 	}
 	// A subsequent status update below hard must NOT drop the in-flight worker steer ID.
-	tok2 := int64(115_000)
+	tok2 := int64(145_000)
 	c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok2, Window: 200_000}})
 	if c.compactWorkerSteerID == "" {
 		t.Fatal("status update below hard cleared in-flight compactWorkerSteerID")
@@ -722,5 +723,40 @@ func TestDurableWerkWorkerCompactionGuidanceIncludesSummaryAndReread(t *testing.
 	c.stageCompactionNudge(500_000)
 	if !strings.Contains(c.compactNudge.text, "summary") || !strings.Contains(c.compactNudge.text, "reread") || strings.Contains(c.compactNudge.text, "lead_summary") || strings.Contains(c.compactNudge.text, "No summary prose is requested") {
 		t.Fatalf("Werk settle-time compaction nudge = %q, want summary/reread guidance", c.compactNudge.text)
+	}
+}
+
+func TestStageCompactionNudgePercentageBasis(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		lead                 bool
+		window, hard, tokens float64
+		usage, advisory      string
+	}{
+		{"lead hard point", true, 1000000, 250000, 200000, "(80%)", "(72%)"},
+		{"unresolved infinity", true, 1000000, math.Inf(1), 200000, "(20%)", "(18%)"},
+		{"unresolved zero", true, 1000000, 0, 200000, "(20%)", "(18%)"},
+		{"unresolved NaN", true, 1000000, math.NaN(), 200000, "(20%)", "(18%)"},
+		{"worker hard point", false, 1000000, 500000, 210000, "(42%)", "(40%)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &conv{r: NewRunner(Options{}), rec: Record{Lead: tc.lead}}
+			c.loadCompaction()
+			if !tc.lead && c.workerUsesMidTurnCompactionSteers() {
+				t.Fatal("fixture must use settle-time nudges")
+			}
+			c.compactWindow, c.compactTokens = tc.window, tc.tokens
+			c.stageCompactionNudge(tc.hard)
+			text := c.compactNudge.text
+			if !strings.Contains(text, tc.usage+"; advisory point") || !strings.Contains(text, tc.advisory+".") {
+				t.Fatalf("nudge = %q, want usage %s and advisory %s", text, tc.usage, tc.advisory)
+			}
+		})
+	}
+	// No known window or hard point must never format a division by zero.
+	c := &conv{r: NewRunner(Options{}), rec: Record{Lead: true}, compactAdvisoryEnabled: true, compactTokens: math.Inf(1)}
+	c.stageCompactionNudge(0)
+	if strings.Contains(c.compactNudge.text, "NaN%") || strings.Contains(c.compactNudge.text, "Inf%") {
+		t.Fatal(c.compactNudge.text)
 	}
 }

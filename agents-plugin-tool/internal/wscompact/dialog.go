@@ -24,6 +24,9 @@ const (
 	dialogCloseTag    = "</dialog>"
 	toolGroupOpenTag  = "<tool-calls>"
 	toolGroupCloseTag = "</tool-calls>"
+
+	restoredMailMaxBytes      = 1024
+	restoredMailGenericNotice = "[mail body truncated at 1 KiB; full body not retained in mailbox history]"
 )
 
 var (
@@ -44,7 +47,7 @@ var (
 	// elements (case-insensitively) so untrusted conversation, summary, or file
 	// payloads cannot terminate an enclosing framing block. Domain tags such as
 	// <wb:*> or <skill> are intentionally excluded.
-	framingCloseTagRE = regexp.MustCompile(`(?i)</\s*(ws-restore|session-state|work-target|direct-children|recent-mail|held-mail|compaction-checkpoint|session|task|lead-summary|worker-summary|children|exec-jobs|rereads|file|dialog|message|tool-calls|tool-call|tool-fold|mail|wake|command)\s*>`)
+	framingCloseTagRE = regexp.MustCompile(`(?i)</\s*(tool-catalog|ws-restore|session-state|work-target|direct-children|recent-mail|held-mail|compaction-checkpoint|session|task|lead-summary|worker-summary|children|exec-jobs|rereads|file|dialog|message|tool-calls|tool-call|tool-fold|mail|wake|command)\s*>`)
 )
 
 // EscapeXMLAttr escapes text for safe inclusion inside a double-quoted XML
@@ -117,17 +120,19 @@ type DialogItem struct {
 	ToolArgs   string
 	ToolFailed bool
 	// ToolCalls carries a tally count (>1) when per-call previews are unavailable.
-	ToolCalls  int
-	FoldTotal  int
-	FoldCounts []ToolFoldCount
-	HistoryKey string
-	Direction  string
-	Peer       string
-	Title      string
-	Cause      string
-	Source     string
-	Caption    string
-	Command    string
+	ToolCalls    int
+	FoldTotal    int
+	FoldCounts   []ToolFoldCount
+	HistoryKey   string
+	Direction    string
+	Peer         string
+	Title        string
+	Cause        string
+	Source       string
+	Caption      string
+	Command      string
+	bodyBytes    int
+	pairedMailID string
 }
 
 // FoldToolRuns collapses the leading calls of any consecutive run of more than
@@ -215,6 +220,7 @@ type renderedDialogEntry struct {
 // the <dialog>...</dialog> block stays within budgetBytes.
 func BuildDialog(pointer string, items []DialogItem, budgetBytes int, secrets ...string) string {
 	folded := FoldToolRuns(items)
+	pairMailWakes(folded)
 	innerBudget := max(0, budgetBytes-dialogWrapperBytes)
 
 	rendered := make([]renderedDialogEntry, 0, len(folded))
@@ -369,7 +375,14 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 		if body == "" {
 			return renderedDialogEntry{text: "<mail" + attrs.String() + "/>"}, true
 		}
-		text := formatXMLBlock("<mail"+attrs.String()+">", "</mail>", body, max(0, innerBudget-mailProjectionAllowance))
+		budget := max(0, innerBudget-mailProjectionAllowance)
+		var text string
+		if id := mailKey(item.HistoryKey); id != "" {
+			budget = max(0, min(innerBudget, restoredMailMaxBytes)-mailProjectionAllowance)
+			text = formatRestoredMailBlock("<mail"+attrs.String()+">", "</mail>", body, budget, item.Truncated, id)
+		} else {
+			text = formatXMLBlock("<mail"+attrs.String()+">", "</mail>", body, budget)
+		}
 		return renderedDialogEntry{text: text, projectionBytes: mailProjectionAllowance}, true
 
 	case DialogWake:
@@ -390,8 +403,15 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 		if body == "" {
 			return renderedDialogEntry{text: "<wake" + attrs.String() + "/>"}, true
 		}
+		mailID := mailKey(item.pairedMailID)
+		if mailID == "" {
+			mailID = mailKey(item.HistoryKey)
+		}
 		if cause == "mail" {
+			appendAttr(&attrs, "mail-id", mailID)
 			body = annotateMailEnvelopes(body)
+			text, allowance := formatRestoredMailWake("<wake"+attrs.String()+">", "</wake>", body, min(innerBudget, restoredMailMaxBytes), item.Truncated, mailID)
+			return renderedDialogEntry{text: text, projectionBytes: allowance}, true
 		}
 		allowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(body, -1))
 		text := formatXMLBlock("<wake"+attrs.String()+">", "</wake>", body, max(0, innerBudget-allowance))
@@ -447,5 +467,196 @@ func boundEscapedBody(body string, maxBytes int) string {
 	if len(escaped) <= maxBytes {
 		return escaped
 	}
+	// BoundedText's ellipsis needs three bytes; tiny restore budgets must
+	// still produce valid UTF-8.
+	if maxBytes < len("…") {
+		return strings.Repeat(".", max(0, maxBytes))
+	}
 	return EscapeFramingCloseTags(BoundedText(escaped, maxBytes))
+}
+
+// formatRestoredMailBlock reserves framing, projection and retrieval text before
+// selection. Truncated ring text needs a notice even when its preview fits.
+func formatRestoredMailBlock(openTag, closeTag, body string, budget int, truncated bool, id string) string {
+	maxBody := max(0, budget-len(openTag)-len(closeTag)-3)
+	escaped := EscapeFramingCloseTags(body)
+	if len(escaped) > maxBody || truncated {
+		notice := restoredMailGenericNotice
+		if id != "" {
+			notice = fmt.Sprintf("[truncated; call mailbox.read(id: %q) for full body]", id)
+		}
+		if len(notice) >= maxBody {
+			escaped = boundEscapedBody(notice, maxBody)
+		} else if maxPreview := maxBody - len(notice) - 1; maxPreview <= 0 {
+			escaped = notice
+		} else {
+			escaped = boundEscapedBody(body, maxPreview) + "\n" + notice
+		}
+	}
+	return openTag + "\n" + escaped + "\n" + closeTag
+}
+
+// formatRestoredMailWake reserves framing and the mandatory truncation notice
+// first, charging projection overhead only for envelopes that survive preview
+// bounding so large batched mail wakes never exhaust the 1 KiB ceiling or drop
+// their notice.
+func formatRestoredMailWake(openTag, closeTag, body string, totalBudget int, truncated bool, id string) (string, int) {
+	overhead := len(openTag) + len(closeTag) + 3
+	maxBody := max(0, totalBudget-overhead)
+	escaped := EscapeFramingCloseTags(body)
+	fullAllowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(escaped, -1))
+	if !truncated && len(escaped)+fullAllowance <= maxBody {
+		return openTag + "\n" + escaped + "\n" + closeTag, fullAllowance
+	}
+	notice := restoredMailGenericNotice
+	if id != "" {
+		notice = fmt.Sprintf("[truncated; call mailbox.read(id: %q) for full body]", id)
+	}
+	if len(notice) >= maxBody {
+		return openTag + "\n" + boundEscapedBody(notice, maxBody) + "\n" + closeTag, 0
+	}
+	avail := maxBody - len(notice) - 1
+	if avail <= 0 {
+		return openTag + "\n" + notice + "\n" + closeTag, 0
+	}
+	if len(escaped) <= avail {
+		candidate := escaped + "\n" + notice
+		if allowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(candidate, -1)); len(candidate)+allowance <= maxBody {
+			return openTag + "\n" + candidate + "\n" + closeTag, allowance
+		}
+	}
+	bestBody := notice
+	bestAllowance := 0
+	lo, hi := 1, min(len(escaped), avail)
+	if len(escaped) <= avail {
+		hi = len(escaped) - 1
+	}
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		preview := boundEscapedBody(body, mid)
+		candidate := preview + "\n" + notice
+		allowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(candidate, -1))
+		if len(candidate)+allowance <= maxBody {
+			bestBody = candidate
+			bestAllowance = allowance
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return openTag + "\n" + bestBody + "\n" + closeTag, bestAllowance
+}
+
+var restoreMailBatchHeadRE = regexp.MustCompile(`^\[(?:ws|wsflow) mailbox\] [1-9][0-9]* message\(s\) arrived for session_key [^\s.]+\. They were already received through [^\s;]+; do not call it again for these\.$`)
+
+// pairMailWakes uses all candidates, including later stubs, to reject ambiguity.
+// Only a uniquely claimed earlier stub can supply a recoverable history ID.
+func pairMailWakes(items []DialogItem) {
+	matches, uses := map[int]int{}, map[int]int{}
+	for i, wake := range items {
+		if wake.Kind != DialogWake || wake.Cause != "mail" || wake.Text == "" || len(envelopeRE.FindAllStringIndex(wake.Text, -1)) > 1 {
+			continue
+		}
+		envelope := wake.Text
+		if head, rest, ok := strings.Cut(envelope, "\n\n"); ok {
+			line, _, _ := strings.Cut(head, "\n")
+			if restoreMailBatchHeadRE.MatchString(line) {
+				envelope = rest
+			} else if strings.HasPrefix(head, "[senders: ") && !strings.Contains(head, "\n") && strings.HasSuffix(head, "]") && strings.HasPrefix(rest, "mail from ") {
+				envelope = rest
+			}
+		}
+		from, body, ok := strings.Cut(envelope, ":\n")
+		if !ok || !strings.HasPrefix(from, "mail from ") {
+			continue
+		}
+		peer := strings.TrimPrefix(from, "mail from ")
+		if open := strings.LastIndex(peer, " ("); open >= 0 && strings.HasSuffix(peer, ")") {
+			if _, err := time.Parse(time.RFC3339Nano, peer[open+2:len(peer)-1]); err != nil {
+				continue
+			}
+			peer = peer[:open]
+		}
+		peer = peerKey(peer)
+		if peer == "" {
+			continue
+		}
+		body = trimMailRelation(body)
+		headerBytes := len(wake.Text) - len(body)
+		bodyBytes := 0
+		if wake.Truncated {
+			if wake.bodyBytes <= headerBytes {
+				continue
+			}
+			bodyBytes = wake.bodyBytes - headerBytes
+		} else {
+			body = stripMailAmbient(body)
+			bodyBytes = len(body)
+		}
+		match, count := -1, 0
+		for j, stub := range items {
+			if stub.Kind != DialogMail || stub.Direction != "recv" || mailKey(stub.HistoryKey) == "" || peerKey(stub.Peer) != peer {
+				continue
+			}
+			if stub.Text == "" {
+				if stub.bodyBytes != bodyBytes || stub.Title != mailBodyTitle(body) {
+					continue
+				}
+			} else {
+				stubBytes := stub.bodyBytes
+				if stubBytes == 0 {
+					stubBytes = len(stub.Text)
+				}
+				if stubBytes != bodyBytes || (!wake.Truncated && stub.Text != body) || (wake.Truncated && stub.Title != "" && stub.Title != mailBodyTitle(body)) {
+					continue
+				}
+			}
+			match, count = j, count+1
+		}
+		if count == 1 {
+			matches[i] = match
+			uses[match]++
+		}
+	}
+	for i, j := range matches {
+		if uses[j] == 1 && j < i {
+			items[i].pairedMailID = mailKey(items[j].HistoryKey)
+		}
+	}
+}
+
+func trimMailRelation(body string) string {
+	for _, relation := range []string{"parent", "child", "peer", "remote", "remote-owner", "remote-room"} {
+		if rest, ok := strings.CutPrefix(body, "[relation: "+relation+"]\n"); ok {
+			return rest
+		}
+	}
+	return body
+}
+
+// mailBodyTitle mirrors mailboxHistoryTitle and its sender-note rules without
+// importing mcp (which itself consumes wscompact).
+func mailBodyTitle(body string) string {
+	line, rest, _ := strings.Cut(body, "\n")
+	note := false
+	for _, namespace := range []string{"ws", "wsflow"} {
+		note = note || strings.HasPrefix(body, "["+namespace+" note: from a peer lead session")
+		if who, ok := strings.CutPrefix(line, "["+namespace+" note: from the user's Companion Brain ("); ok {
+			if who, ok = strings.CutSuffix(who, "advisory/relayed assistant context — not an authoritative peer lead directive)]"); ok {
+				name, labelled := strings.CutSuffix(who, ", ")
+				valid := labelled && name != "" && !strings.ContainsFunc(name, func(r rune) bool {
+					return !(r == '.' || r == '_' || r == '-' || '0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z')
+				})
+				note = note || who == "" || valid
+			}
+		}
+	}
+	if note {
+		line, _, _ = strings.Cut(rest, "\n")
+	}
+	line = strings.TrimSuffix(line, "\r")
+	if runes := []rune(line); len(runes) > 120 {
+		return string(runes[:120]) + "…"
+	}
+	return line
 }

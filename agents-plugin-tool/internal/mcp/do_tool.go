@@ -1,0 +1,338 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdo"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+)
+
+var doExecutionSeq atomic.Uint64
+
+// doUnknown marks statically named properties whose values need runtime checks.
+type doUnknown struct{}
+
+func shouldAutoInjectJSONFormat(canonical string) bool {
+	meta, ok := ToolCatalogMetadata(canonical)
+	return ok && meta.HasFormatParam && meta.ReturnType != "" && meta.ReturnType != "string" && formatSchemaAcceptsJSON(toolInputSchema(canonical))
+}
+
+func formatSchemaAcceptsJSON(schema map[string]any) bool {
+	props, _ := schema["properties"].(map[string]any)
+	raw, ok := props["format"]
+	return ok && doSchemaValueError("json", catalogSchemaMap(raw)) == ""
+}
+
+func blankDoArgument(value any) bool {
+	if value == nil {
+		return true
+	}
+	str, ok := value.(string)
+	return ok && strings.TrimSpace(str) == ""
+}
+
+func doArguments(canonical string, args map[string]any, outerKey string) map[string]any {
+	args = maps.Clone(args)
+	if args == nil {
+		args = map[string]any{}
+	}
+	if blankDoArgument(args["session_key"]) && strings.TrimSpace(outerKey) != "" && toolDeclaresSessionKey(canonical) {
+		args["session_key"] = outerKey
+	}
+	if blankDoArgument(args["format"]) && shouldAutoInjectJSONFormat(canonical) {
+		args["format"] = "json"
+	}
+	return args
+}
+
+// strictDoArguments checks known keys and literals in preflight, and the whole
+// object at runtime. Direct tools/call retains its handler-guided exceptions.
+func strictDoArguments(name string, arguments map[string]any, required bool) string {
+	schema := toolInputSchema(name)
+	if schema == nil {
+		return "unknown tool: " + name
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	args := maps.Clone(arguments)
+	harvestToolSummary(args, properties)
+	var problems []string
+	keys := slices.Sorted(maps.Keys(args))
+	for _, key := range keys {
+		if slices.Contains(handlerOwnedArguments[name], key) {
+			hint := "adapter-only argument; not permitted in ws/do scripts"
+			switch key {
+			case "spec_stem":
+				hint = "retired argument; use ticket_stem or stem as declared by the schema"
+			case "sparse_paths":
+				hint = "retired argument; use profile"
+			case "payload":
+				hint = "retired argument; use commands"
+			}
+			problems = append(problems, key+": "+hint)
+			continue
+		}
+		property, declared := properties[key]
+		if !declared {
+			allowed := key == "session_key" || name == "compact" && key == "lead_summary" ||
+				key == "context" && (name == "playbook.read" || name == "playbook.render") ||
+				name == "playbook.render" && key == "tier_override"
+			if schemaClosed(schema) && !allowed {
+				problems = append(problems, "unknown argument: "+key)
+			}
+			continue
+		}
+		if _, unknown := args[key].(doUnknown); unknown {
+			continue
+		}
+		if reason := doSchemaValueError(args[key], catalogSchemaMap(property)); reason != "" {
+			problems = append(problems, key+": "+reason)
+		}
+	}
+	requiredKeys := schemaStringList(schema["required"])
+	if name == "exec.shell" {
+		family, refusal := execShellFamily(args)
+		if refusal != "" {
+			problems = append(problems, refusal)
+		}
+		requiredKeys = append(slices.Clone(requiredKeys), family.required)
+	}
+	if required {
+		for _, key := range requiredKeys {
+			value, present := args[key]
+			if !present || key == "session_key" && blankDoArgument(value) {
+				problems = append(problems, "missing required: "+key)
+			}
+		}
+	}
+	if len(problems) == 0 {
+		return ""
+	}
+	return name + ": invalid arguments; the tool did not run.\n" + strings.Join(problems, "\n")
+}
+
+func doSchemaValueError(value any, schema map[string]any) string {
+	for _, union := range []string{"anyOf", "oneOf"} {
+		if branches, ok := schema[union].([]any); ok {
+			for _, branch := range branches {
+				if doSchemaValueError(value, catalogSchemaMap(branch)) == "" {
+					return ""
+				}
+			}
+			return "value does not match schema alternatives"
+		}
+	}
+	typeName, _ := schema["type"].(string)
+	valid := true
+	switch typeName {
+	case "string":
+		_, valid = value.(string)
+	case "number", "integer":
+		n, ok := value.(float64)
+		// Static literals and runtime JSON both normally use float64.
+		if !ok {
+			switch v := value.(type) {
+			case int:
+				n, ok = float64(v), true
+			case int64:
+				n, ok = float64(v), true
+			}
+		}
+		valid = ok && !math.IsNaN(n) && !math.IsInf(n, 0) && (typeName != "integer" || n == math.Trunc(n))
+	case "boolean":
+		_, valid = value.(bool)
+	case "null":
+		valid = value == nil
+	case "array":
+		_, valid = value.([]any)
+	case "object":
+		_, valid = value.(map[string]any)
+	}
+	if !valid {
+		return "expected " + typeName
+	}
+	if enums, present := schema["enum"]; present {
+		want, _ := json.Marshal(value)
+		found := false
+		v := reflect.ValueOf(enums)
+		if v.Kind() == reflect.Slice {
+			for i := 0; i < v.Len(); i++ {
+				candidate, _ := json.Marshal(v.Index(i).Interface())
+				found = found || string(want) == string(candidate)
+			}
+		}
+		if !found {
+			return fmt.Sprintf("expected enum %v", enums)
+		}
+	}
+	if values, ok := value.([]any); ok {
+		if items := catalogSchemaMap(schema["items"]); items != nil {
+			for i, item := range values {
+				if reason := doSchemaValueError(item, items); reason != "" {
+					return fmt.Sprintf("item %d: %s", i, reason)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func doRequest(id json.RawMessage, name string, args, meta map[string]any) request {
+	raw, _ := json.Marshal(map[string]any{"name": name, "arguments": args, "_meta": meta})
+	return request{ID: id, Method: "tools/call", Params: raw}
+}
+
+func doResponseText(resp response) string {
+	if resp.Error != nil {
+		return resp.Error.Message
+	}
+	result, _ := resp.Result.(map[string]any)
+	content, _ := result["content"].([]map[string]string)
+	var texts []string
+	for _, item := range content {
+		if item["type"] == "text" {
+			texts = append(texts, item["text"])
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta map[string]any, callerKey string) response {
+	code, ok := args["code"].(string)
+	if !ok {
+		return toolErrorTextResponse(id, "do: code must be a string")
+	}
+	paths := make([]string, 0, len(toolCatalog))
+	for _, entry := range toolCatalog {
+		paths = append(paths, entry.Name)
+	}
+	descriptor := s.connectionDescriptor()
+	if descriptor.aliases != nil {
+		for alias := range descriptor.aliases.toCanonical {
+			paths = append(paths, alias)
+		}
+	}
+	sort.Strings(paths)
+	paths = slices.Compact(paths)
+	seq := doExecutionSeq.Add(1)
+	result := wsdo.Run(ctx, wsdo.RunOptions{
+		Code: code, ToolPaths: paths,
+		StaticCheck: func(site wsdo.ToolCallSite) []string {
+			if site.ArgShape == wsdo.ArgInvalidLiteral {
+				return []string{site.ArgError}
+			}
+			canonical := descriptor.aliases.canonical(site.Path)
+			static := map[string]any{}
+			for _, key := range site.StaticKeys {
+				static[key] = doUnknown{}
+			}
+			maps.Copy(static, site.LiteralProps)
+			static = doArguments(canonical, static, callerKey)
+			check := s.preDispatchCheck(ctx, doRequest(id, canonical, static, meta))
+			if responseIsError(check) {
+				return []string{doResponseText(check)}
+			}
+			if refusal := strictDoArguments(canonical, static, site.ArgShape != wsdo.ArgDynamic); refusal != "" {
+				return []string{refusal}
+			}
+			return nil
+		},
+		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
+			canonical := descriptor.aliases.canonical(req.Path)
+			inner := doArguments(canonical, req.Args, callerKey)
+			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req)
+		},
+	})
+	if result.StaticRefused {
+		s.debugEvent("do.static_refused", map[string]any{"diagnostics": len(result.StaticDiagnostics)})
+	}
+	s.debugEvent("do.completed", map[string]any{"calls": len(result.Trace), "ok": result.Err == nil, "duration_ms": result.TotalMS})
+	if result.Err != nil {
+		return toolErrorTextResponse(id, result.Formatted)
+	}
+	return toolTextResponse(id, result.Formatted, nil)
+}
+
+func doPreview(text string, keys ...string) string {
+	text = wsdashboard.RedactCredentials(wslive.ScrubSessionKeys(text, keys...))
+	if len(text) > 512 {
+		text = strings.ToValidUTF8(text[:509], "") + "..."
+	}
+	return text
+}
+
+func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest) wsdo.CallResult {
+	started := time.Now()
+	callID := fmt.Sprintf("do-%d-%d", seq, req.Step)
+	innerKey, _ := args["session_key"].(string)
+	input, _ := json.Marshal(args)
+	preview := doPreview(string(input), callerKey, innerKey)
+	audit := func(kind wsaudit.Kind, out string, ok bool) {
+		if s.auditSink == nil {
+			return
+		}
+		session, harness := s.conversation, s.currentHarness()
+		if session == "" && callerKey != "" {
+			session = wsmailbox.ReplyID(callerKey)
+		}
+		if session == "" {
+			session = "do"
+		}
+		if harness == "" {
+			harness = "mcp"
+		}
+		ev, _ := wsaudit.NewEnvelope(session, harness, time.Now(), kind)
+		ev.Subkind, ev.CallID = canonical, callID
+		ev.Meta = map[string]any{"parent_tool": "do", "line": req.Line, "step": req.Step, "finally": req.Finally}
+		if kind == wsaudit.KindToolCall {
+			ev.In = preview
+		} else {
+			ev.Out = doPreview(out, callerKey, innerKey)
+			ev.Meta["ok"], ev.Meta["duration_ms"] = ok, time.Since(started).Milliseconds()
+		}
+		// Sink's contract is a prompt, memory-only append; store backpressure
+		// drops an event rather than stalling this producer. Errors are advisory.
+		_ = s.auditSink.Append(ctx, ev)
+	}
+	audit(wsaudit.KindToolCall, "", true)
+	s.debugEvent("do.inner_call", map[string]any{"tool": canonical, "line": req.Line, "step": req.Step, "finally": req.Finally, "call_id": callID})
+	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req})
+	text := doResponseText(resp)
+	failed := responseIsError(resp)
+	audit(wsaudit.KindToolResult, text, !failed)
+	if ls := s.live.existing(callerKey); ls != nil {
+		now := time.Now().UnixMilli()
+		ls.mu.Lock()
+		ls.state.RecordDoSubCall(callID, canonical, preview, started.UnixMilli(), now, failed)
+		snap := ls.state.Snapshot(now)
+		ls.mu.Unlock()
+		if ls.slot != nil {
+			if ls.publish != nil {
+				ls.publish(snap)
+			} else {
+				ls.slot.Publish(snap)
+			}
+		}
+	}
+	result := wsdo.CallResult{Value: text, Summary: doPreview(text, callerKey, innerKey)}
+	if failed {
+		result.Err = fmt.Errorf("%s", text)
+	} else if format, _ := args["format"].(string); strings.TrimSpace(format) == "json" {
+		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
+			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
+		}
+	}
+	return result
+}

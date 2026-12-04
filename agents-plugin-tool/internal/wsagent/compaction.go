@@ -668,6 +668,8 @@ func (c *conv) loadCompactionThresholds() {
 			*slot.to = wsconfig.Threshold{}
 		}
 	}
+	c.loadIdleCompactionNudgeConfig(&r)
+	c.loadNativeFallbackPercent(&r)
 	c.loadCompactionSummary(gen)
 	c.compactGen = gen
 }
@@ -766,6 +768,7 @@ func (c *conv) usageCompaction(window int64) *wslive.UsageCompaction {
 }
 
 func (c *conv) disarmCompactionLatches() {
+	c.maybeResetIdleCompactionLatch(c.compactTokens)
 	if c.compactTokens < c.compactAdvisory.Point(c.compactWindow) {
 		c.compactAdvised = false
 	}
@@ -812,6 +815,7 @@ func (c *conv) refreshCompaction() {
 
 func (c *conv) observeCompaction(ev wslive.Event) {
 	if ev.Kind == wslive.KindReset {
+		c.resetIdleCompactionNudge()
 		c.compactNativeFallback = nil
 	}
 	if ev.Kind == wslive.KindTurnStart {
@@ -823,6 +827,7 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 		c.compactContinueAtIdle = false
 		c.compactHardInterrupt, c.compactHardAbort, c.compactHardBoundaries = false, false, 0
 		c.compactHardStepPending = false
+		c.resetZeroToolHardSteer()
 		c.clearCompactionSteerReplies()
 	}
 	if ev.Kind != wslive.KindStatus || ev.Context == nil || c.compactAwaitTurn {
@@ -838,12 +843,14 @@ func (c *conv) observeCompaction(ev wslive.Event) {
 	c.compactTokens, c.compactWindow = float64(*ctx.Tokens), float64(ctx.Window)
 	c.compactUsageFresh = true
 	c.refreshCompaction()
+	c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
 	if c.compactHardSteered {
 		// A fresh context-usage sample while steered indicates a new model
 		// step ran after the Stage 1 steer, allowing the next tool boundary to
 		// advance compactHardBoundaries once rather than counting queued
 		// pre-steer sequential tool completions.
 		c.compactHardStepPending = true
+		c.compactZeroToolStepPending = true
 	}
 	if c.compactPostRotationCheck {
 		c.compactPostRotationCheck = false
@@ -908,6 +915,7 @@ func (c *conv) checkUsageDropCompaction(ev wslive.Event) {
 	c.compactPrevTokens = used
 	c.compactAwaitTurn = false
 	c.compactTokens, c.compactWindow, c.compactUsageFresh = float64(used), float64(window), true
+	c.observeIdleCompactionUsage(c.compactTokens, c.compactWindow)
 	if fb := c.compactNativeFallback; fb != nil && fb.awaitingUsage {
 		c.compactNativeFallback = nil
 		if fb.hardAtStart && c.aboveCompactHard() && !c.replaying && !c.quitting && !c.closed &&
@@ -962,6 +970,13 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 
 // compactIdle precedes inbox reads. All crossing/lifecycle state is in memory.
 func (c *conv) compactIdle() bool {
+	defer func() {
+		if c.turnDaemonInternal && !c.turn && !c.compacting && !c.compactCommand {
+			c.finishAlarmCompactionBoundary()
+			c.armIdle()
+			c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
+		}
+	}()
 	defer c.publishCompaction(false)
 	if c.summaryPending != nil || c.compacting || c.compactCommand {
 		return true
@@ -1057,6 +1072,8 @@ func (c *conv) compactIdle() bool {
 			return false
 		}
 		c.compactPending = nil
+		c.notifyLeadBusy()
+		c.turnDaemonInternal = true
 		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled() {
 			req.stage1 = false
 			if req.lead == nil {
@@ -1068,6 +1085,12 @@ func (c *conv) compactIdle() bool {
 				if checkout, ok := releasedInput(err); ok {
 					req.err = err
 					c.dropReleasedInput("compaction stage 1", checkout)
+					c.releaseHeld()
+					return false
+				}
+				if c.suppressAutoNativeDispatchOnStage1SendError(req, pendingAccountSwitch, pinnedAccountSwitch) {
+					req.err = err
+					c.setStatus(func() { c.lastErr = "compaction stage 1: " + err.Error() })
 					c.releaseHeld()
 					return false
 				}
@@ -1324,9 +1347,11 @@ postCompact:
 		}
 		c.compactNote = ""
 		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal, false
+		c.turnDaemonInternal = true
 		if c.rec.PendingCompaction != nil {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
 		}
+		c.markIdleCompactionContinuationTurn()
 		c.beginTurn(false)
 		return true
 	}
@@ -1343,8 +1368,9 @@ func (c *conv) aboveCompactHard() bool {
 // stageHardCompaction runs before settlement so a worker's report can wait
 // through a compaction and its continuation. Dispatch still waits for idle.
 func (c *conv) stageHardCompaction(resume, internal bool) {
+	c.refreshCompaction()
 	if c.quitting || c.replaying || c.compacting || c.compactCommand || c.leverC != nil ||
-		!c.aboveCompactHard() || c.compactHardHandled || c.compactHardIssued {
+		!c.aboveCompactHard() || c.compactHardHandled {
 		return
 	}
 	if c.compactPending != nil {
@@ -1352,6 +1378,10 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 		if c.compactPending.promptRefresh && c.compactHardForce {
 			c.compactPending.resume = true
 		}
+		return
+	}
+	deferredFallback := c.shouldDispatchDeferredNativeFallback()
+	if c.compactHardIssued && !deferredFallback {
 		return
 	}
 	if c.compactTurnRotations >= compactTurnRotationCap {
@@ -1386,11 +1416,19 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 	// A legacy companion-body session has no ws/compact tool: the daemon
 	// rotates it from the ring dialog without a Stage 1 prose round trip.
 	// companion-work (Brain) is a Full Lead and uses standard Lead compaction.
-	companion := c.rec.CompanionRole == companionRoleBody
-	req := &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, stage1: c.wsManagedLeadCompaction() && !c.compactHardForce && !companion, triggerPath: triggerPath}
-	if c.wsManagedWorkerCompaction() || (c.compactHardForce || companion) && c.wsManagedLeadCompaction() {
-		// No Stage 1 prose round trip for a worker: rotate from the ring dialog.
-		req.lead = emptyWorkerSummary()
+	var req *compactRequest
+	if c.gatesAutoNativeFallback() {
+		req = c.stageLeadAutoHardCompaction(resume, internal, deferredFallback, triggerPath)
+		if req == nil {
+			return
+		}
+	} else {
+		companion := c.rec.CompanionRole == companionRoleBody
+		req = &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, stage1: c.wsManagedLeadCompaction() && !c.compactHardForce && !companion, triggerPath: triggerPath}
+		if c.wsManagedWorkerCompaction() || (c.compactHardForce || companion) && c.wsManagedLeadCompaction() {
+			// No Stage 1 prose round trip for a worker: rotate from the ring dialog.
+			req.lead = emptyWorkerSummary()
+		}
 	}
 	c.compactPending = req
 	c.publishCompaction(false)
@@ -1409,6 +1447,8 @@ const compactTurnRotationCap = 3
 // fell below hard, or a fresh session replaced the overflowed one. It never
 // resets compactTurnRotations, which spans rotations within a logical turn.
 func (c *conv) resetHardOverflow() {
+	c.resetZeroToolHardSteer()
+	c.clearNativeFallbackState()
 	c.compactHardIssued, c.compactHardSteered, c.compactHardHandled, c.compactHardAtStart = false, false, false, false
 	c.compactHardBoundaries, c.compactNoShrink = 0, 0
 	c.compactHardStepPending = false
@@ -1438,6 +1478,8 @@ func (c *conv) escalateHardOverflow() {
 	switch {
 	case pendingFallbackRotate:
 		trigger = true
+	case c.gatesAutoNativeFallback():
+		trigger = c.escalateLeadOverflowHard(over)
 	case c.compactHardSteered:
 		if c.compactHardStepPending {
 			c.compactHardStepPending = false
@@ -1450,31 +1492,7 @@ func (c *conv) escalateHardOverflow() {
 	if !trigger {
 		return
 	}
-	if !pendingFallbackRotate && c.compactTurnRotations >= compactTurnRotationCap {
-		c.compactHardHandled = true
-		c.compactHardBoundaries = 0
-		c.compactHardStepPending = false
-		if c.rec.Lead {
-			c.setStatus(func() {
-				c.lastErr = fmt.Sprintf("auto-compaction paused after %d automatic compactions in one turn; run /compact or split the task", compactTurnRotationCap)
-			})
-			c.changed(false)
-			return
-		}
-		c.compactHardAbort = true
-		c.disarmModelWait()
-		if err := c.proc.Interrupt(); err != nil {
-			c.compactHardAbort = false
-			fmt.Fprintf(c.r.opts.Log, "agent %s: hard-cap abort interrupt: %v\n", c.rec.ReplyID, err)
-		}
-		return
-	}
-	c.compactHardInterrupt, c.compactHardBoundaries, c.compactHardStepPending = true, 0, false
-	c.disarmModelWait()
-	if err := c.proc.Interrupt(); err != nil {
-		c.compactHardInterrupt = false
-		fmt.Fprintf(c.r.opts.Log, "agent %s: hard-cap interrupt: %v\n", c.rec.ReplyID, err)
-	}
+	c.executeHardOverflowEscalation(pendingFallbackRotate)
 }
 
 func stage1CompactionPrompt() string {
@@ -1850,7 +1868,7 @@ func (c *conv) allowsCompactionSteer() bool {
 
 func (c *conv) canSteerCompaction() bool {
 	return c.turn && c.proc != nil && !c.quitting && !c.replaying && !c.wrapHold && !c.closed && !c.hidden &&
-		!c.compacting && !c.compactCommand && (c.compactPending == nil || c.compactQueuedForIdle()) && !c.compactHardHandled && !c.compactHardIssued &&
+		!c.compacting && !c.compactCommand && (c.compactPending == nil || c.compactQueuedForIdle()) && !c.compactHardHandled && !c.compactHardIssued && !c.compactInterruptOwned() &&
 		c.compactCut.issued == nil && c.allowsCompactionSteer() &&
 		// A turn that outlived its checkout's release gets no guidance.
 		c.released() == ""
@@ -1878,7 +1896,8 @@ func (c *conv) steerCompaction(boundary bool) {
 		return
 	}
 	if c.compactHardSteerID != "" ||
-		(c.compactHardSteered && (!boundary || c.r.lifecycle(c.rec.Backend).SingleHardCompactionSteer)) {
+		(c.compactHardSteered && (c.r.lifecycle(c.rec.Backend).SingleHardCompactionSteer ||
+			!boundary && !c.canResendZeroToolHardSteer())) {
 		return
 	}
 	hard := c.compactHard.Point(c.compactWindow)
@@ -1902,9 +1921,16 @@ func (c *conv) steerCompaction(boundary bool) {
 	if refused || err != nil {
 		return
 	}
+	if c.compactHardSteered && !boundary {
+		c.compactHardSteerAt = c.r.opts.Now()
+		c.compactZeroToolSteers++
+		c.compactZeroToolStepPending = false
+	}
 	if id == "" {
 		if !c.compactHardSteered {
 			c.compactHardStepPending = false
+			c.compactZeroToolStepPending = false
+			c.compactHardSteerAt = c.r.opts.Now()
 		}
 		c.compactHardSteered = true
 	} else if !c.compactHardSteered {
@@ -2023,6 +2049,8 @@ func (c *conv) compactSteerAnswered(reply compactSteerReply) {
 		if reply.refusal == "" {
 			if !c.compactHardSteered {
 				c.compactHardStepPending = false
+				c.compactZeroToolStepPending = false
+				c.compactHardSteerAt = c.r.opts.Now()
 			}
 			c.compactHardSteered = true
 		} else {
@@ -2078,6 +2106,10 @@ func withoutNewestRingCompact(records []wslive.RingRecord) []wslive.RingRecord {
 // stageCompactionNudge prepares the note and the levels its delivery covers.
 // A jump from below soft still uses the first advisory's wording.
 func (c *conv) stageCompactionNudge(hard float64) {
+	if c.turnAlarmCheckOnly || c.alarmCheckPending || c.alarmNudgeSuppressed {
+		c.compactNudge = compactionNudge{}
+		return
+	}
 	if !c.rec.Lead && (c.compactWorkerBand > 0 || (c.workerUsesMidTurnCompactionSteers() && !c.r.durableProcess(c.rec.Backend))) {
 		// Steer-capable external workers receive mid-turn escalating milestone
 		// steers during active turns; avoid waking an idle worker with a
@@ -2113,11 +2145,19 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	}
 	supported := c.compactUnsupported() == ""
 	standalone := supported && !c.r.durableProcess(c.rec.Backend)
-	usage := fmt.Sprintf("Context usage is %.0f tokens (%.0f%%); ", c.compactTokens, c.compactTokens/c.compactWindow*100)
+	denom := hard
+	if !(denom > 0) || math.IsInf(denom, 0) || math.IsNaN(denom) {
+		denom = c.compactWindow
+	}
+	if !(denom > 0) {
+		c.compactNudge = compactionNudge{}
+		return
+	}
+	usage := fmt.Sprintf("Context usage is %.0f tokens (%.0f%%); ", c.compactTokens, c.compactTokens/denom*100)
 	if c.compactAdvised {
 		usage += fmt.Sprintf("compaction reminder %d/3 (%.0f tokens, hard point %.0f tokens). ", level-1, point, hard)
 	} else {
-		usage += fmt.Sprintf("advisory point %.0f tokens (%.0f%%). ", soft, soft/c.compactWindow*100)
+		usage += fmt.Sprintf("advisory point %.0f tokens (%.0f%%). ", soft, soft/denom*100)
 	}
 	action := "Write durable state to your agenda before compacting. No summary prose is requested."
 	switch {
@@ -2142,7 +2182,7 @@ func (c *conv) consumeCompactionNudge() {
 
 func (c *conv) compactionNudgeReady() bool {
 	// A worker may still be waiting for the harness to resume its held turn.
-	return c.compactNudge.standalone && c.compactUsageFresh && c.proc != nil &&
+	return !c.turnAlarmCheckOnly && !c.alarmCheckPending && !c.alarmNudgeSuppressed && c.compactNudge.standalone && c.compactUsageFresh && c.proc != nil &&
 		!c.compacting && !c.compactCommand && c.compactPending == nil && c.compactNote == "" &&
 		(c.rec.Lead || c.bgTasks == 0 && c.bgGraceTimer == nil)
 }
@@ -2166,6 +2206,7 @@ func (c *conv) sendCompactionNudge() bool {
 		c.stopProcess("")
 		return false
 	}
+	c.noteRegularSoftAdvisoryDelivered()
 	c.consumeCompactionNudge()
 	c.compactInternalTurn = true
 	c.beginTurn(false)
@@ -2219,6 +2260,17 @@ func (c *conv) compactEvent(ev wslive.Event) {
 	defer func() { c.publishCompaction(completed) }()
 	switch ev.Phase {
 	case wslive.CompactStart:
+		if !c.compacting {
+			c.notifyLeadBusy()
+		}
+		// Native auto-compaction may happen inside an ordinary model turn.
+		// That turn still owns real input; only a separate compaction turn
+		// carries daemon provenance through its eventual settlement.
+		if !c.turn || c.compactCommand || c.compactInternalTurn {
+			c.turnDaemonInternal = true
+		}
+		c.onIdleCompactionStart()
+		c.clearNativeFallbackState()
 		c.stopIdle()
 		if !c.compacting {
 			c.compactHardAtStart = c.aboveCompactHard() || c.compactHardSteered
@@ -2248,10 +2300,12 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.stageNativeFallbackRotation(fb, "native_fallback_error", false)
 		}
 	case wslive.CompactEnd:
+		c.clearNativeFallbackState()
 		// Duplicate ends carry neither a second note nor another continue turn.
 		if !c.compacting {
 			return
 		}
+		c.onIdleCompactionEnd()
 		c.compacting = false
 		if !c.compactRotated && c.compactNativeFallback != nil {
 			c.compactNativeFallback.awaitingUsage = true
@@ -2435,48 +2489,4 @@ func (c *conv) queueRestore(cause RestoreCause) {
 		return
 	}
 	c.compactNote = marker
-}
-
-const heldMailRestoreByteBudget = 4 * 1024
-
-func formatHeldMailRestore(mails []string) string {
-	if len(mails) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("<held-mail>\n## Held Undelivered Mail\n")
-	remaining := heldMailRestoreByteBudget - len("</held-mail>\n") - b.Len()
-	for i, raw := range mails {
-		if remaining <= 40 {
-			fmt.Fprintf(&b, "- ... %d more held message(s) will deliver with your next input turn.\n", len(mails)-i)
-			break
-		}
-		escaped := wscompact.EscapeFramingCloseTags(strings.TrimSpace(raw))
-		if escaped == "" {
-			escaped = "(empty)"
-		}
-		if len(escaped) > remaining-16 {
-			escaped = wscompact.EscapeFramingCloseTags(wscompact.BoundedText(escaped, max(32, remaining-16)))
-		}
-		line := fmt.Sprintf("- [%d] %s\n", i+1, escaped)
-		if len(line) > remaining && i > 0 {
-			fmt.Fprintf(&b, "- ... %d more held message(s) will deliver with your next input turn.\n", len(mails)-i)
-			break
-		}
-		b.WriteString(line)
-		remaining -= len(line)
-	}
-	b.WriteString("</held-mail>")
-	return b.String()
-}
-
-func insertBeforeRestoreClose(bundle, section string) string {
-	if section == "" {
-		return bundle
-	}
-	if idx := strings.LastIndex(bundle, "</ws-restore>"); idx >= 0 {
-		head := strings.TrimRight(bundle[:idx], "\n")
-		return head + "\n\n" + section + "\n" + bundle[idx:]
-	}
-	return strings.TrimSpace(bundle) + "\n\n" + section
 }

@@ -1,0 +1,236 @@
+/* Candidate production patch (v2, (1954)=a): scoped under .up-polish-after for live Before <-> After toggle */
+
+/* 1. Unified compact fixed popover frame across all 5 tabs (0px height/width jumping) */
+.up-polish-after.rpop.usage-pop,
+.up-polish-after.usage-pop {
+  width: min(1000px, calc(100vw - 16px));
+  height: min(620px, calc(100dvh - 84px));
+}
+
+/* 2. Unified 14px horizontal padding across .up-pinned and .up-scroll + crisp breathing room */
+.up-polish-after .up-pinned {
+  padding: 10px 14px 8px;
+}
+
+.up-polish-after .up-scroll {
+  padding: 10px 14px 12px;
+}
+
+@container usage-pop (max-width: 559px) {
+  .up-polish-after .up-pinned {
+    padding: 8px 10px 6px;
+  }
+  .up-polish-after .up-scroll {
+    padding: 8px 10px 10px;
+  }
+}
+
+@container usage-pop (max-width: 420px) {
+  .up-polish-after .up-pinned {
+    padding: 6px 8px 5px;
+  }
+  .up-polish-after .up-scroll {
+    padding: 6px 8px 8px;
+  }
+}
+
+/* 3. Crisp top charts (~230-245px) and natural-height bottom split (no artificial card stretching) */
+.up-polish-after .up-cpanel {
+  min-height: 0;
+  padding: 8px 10px 7px;
+  gap: 3px;
+}
+
+.up-polish-after .up-body-grid {
+  flex: 0 0 auto;
+  gap: 10px;
+}
+
+.up-polish-after .up-bottom-split {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@container usage-pop (max-width: 720px) {
+  .up-polish-after .up-bottom-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.up-polish-after .up-col1,
+.up-polish-after .up-col2 {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+/* Give 7D reset timestamp enough breathing room at 1000px width */
+.up-polish-after .up-hr {
+  grid-template-columns: minmax(0, 1.46fr) minmax(0, 0.96fr) minmax(0, 1.08fr);
+  column-gap: 6px;
+}
+
+@container usage-pop (max-width: 559px) {
+  .up-polish-after .up-hr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* 4. Reclaimed Column 2 for expanded active sessions when Werk is empty */
+.up-polish-after .up-col2 > .up-sess {
+  margin-top: 0;
+  border-radius: 10px;
+  background: var(--up-tone-a);
+}
+
+.up-polish-after .up-col2 > .up-sess .up-sess-hd {
+  border-radius: 10px;
+}
+
+.up-polish-after .up-col2 > .up-sess.open .up-sess-hd {
+  border-radius: 10px 10px 0 0;
+}
+
+.up-polish-after .up-col2 > .up-sess .up-sess-body {
+  padding: 0 8px 8px;
+  gap: 2px;
+}
+
+.up-polish-after .up-col2 > .up-sess .up-srow {
+  padding: 4px 6px 5px;
+  gap: 3px;
+}
+
+/* 5. Collapse empty Werk (unconnected .up-ph or zero-spend .up-w-empty) into a sleek 1-line bottom strip */
+.up-polish-after .up-grp2.is-werk-slim {
+  flex: none;
+  min-width: 0;
+}
+
+.up-polish-after .up-grp2.is-werk-slim > .up-grp-h,
+.up-polish-after .up-grp2.is-werk-slim > .up-ph,
+.up-polish-after .up-grp2.is-werk-slim > .up-w-root {
+  display: none;
+}
+
+.up-polish-after .up-w-slim {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: var(--wb-well, var(--wb-bg));
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--wb-muted-fg);
+}
+
+.up-polish-after .up-w-slim-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+
+.up-polish-after .up-w-slim-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.up-polish-after .up-w-slim .up-w-ghost {
+  flex: none;
+  white-space: nowrap;
+}
+
+@container usage-pop (max-width: 559px) {
+  .up-polish-after .up-w-slim {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+  .up-polish-after .up-w-slim-desc {
+    white-space: normal;
+  }
+}
+
+/* 6. Single vertical scroll on table-driven token tabs (matrix, telemetry) */
+.up-polish-after .up-scroll:has(.up-tv-table-wrap),
+.up-polish-after .up-scroll:has(.up-tv-d-table-wrap) {
+  overflow-y: hidden;
+}
+
+/* Matrix tuning so 4 KPIs + 5 harnesses + Codex 7D detail fill 620px without bottom void */
+.up-polish-after .up-pinned:has(.up-tv-a-kpis) {
+  gap: 7px;
+}
+
+.up-polish-after .up-tv-a-kpi {
+  padding: 8px 11px;
+}
+
+.up-polish-after .up-tv-kpi-value {
+  margin: 3px 0;
+  font-size: 19px;
+}
+
+/* Compact .up-pinned on telemetry so the model table gets generous vertical room inside 620px */
+.up-polish-after .up-pinned:has(.up-tv-d-ribbon) {
+  gap: 6px;
+  padding: 9px 14px 8px;
+}
+
+.up-polish-after .up-pinned .up-tv-d-ribbon {
+  padding: 6px 10px;
+}
+
+.up-polish-after .up-pinned .d-price-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  padding: 0 2px;
+  line-height: 1.35;
+}
+
+.up-polish-after .up-pinned .d-price-source {
+  margin-inline-start: 0;
+}
+
+/* Heatmap tuning so 35x24 grid + pinned strip + 5 harness cards fit cleanly inside 620px */
+.up-polish-after .up-tv-c-panel {
+  padding: 8px 11px;
+  gap: 6px;
+}
+
+.up-polish-after .up-tv-c-day,
+.up-polish-after .up-tv-c-axis {
+  grid-template-rows: 16px repeat(24, clamp(10px, 1.08cqi, 11px));
+  gap: 1.5px;
+}
+
+.up-polish-after .up-tv-c-axis {
+  font-size: 9px;
+  line-height: 11px;
+}
+
+.up-polish-after .up-tv-c-card {
+  padding: 7px 9px;
+  gap: 4px;
+}
+
+/* 7. Korean empty-state keep-all discipline (fallback when .up-w-empty appears) */
+.up-polish-after .up-w-empty {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+  line-height: 1.5;
+}

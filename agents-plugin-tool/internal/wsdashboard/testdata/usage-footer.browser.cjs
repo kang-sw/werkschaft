@@ -18,7 +18,7 @@ const css = [
   readAssetSource('wsdashboard', 'dashboard-ide-shell.css'),
   readAssetSource('wsdashboard', 'usage.css'),
 ].join('\n');
-const scripts = ['rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
+const scripts = ['ws-input.js', 'rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
 const at = Date.UTC(2026, 10, 15);
 function entries(variant) {
   const observed = variant === 'stale' ? at - 42 * 60000 : at;
@@ -46,7 +46,12 @@ function entries(variant) {
         </style></head><body><div class="dwrap"><div class="top"></div></div><aside class="rail" id="rail"><div id="r-rail"></div></aside><footer class="shell-bottom" id="shell-bottom" role="contentinfo"><div class="bot-left" id="slot-bot-left"></div><div class="bot-center" id="slot-bot-center"><span class="talert" id="talert" hidden></span></div><div class="bot-right" id="slot-bot-right"><button class="usage-toggle" type="button" aria-label="Plan usage" aria-expanded="false"></button></div></footer><button id="outside" style="position:fixed;top:10px;left:10px">Outside</button></body></html>`);
         await page.evaluate(({ at, entries }) => {
           Date.now = () => at;
-          window.wsI18n = { lang: 'en', t: {} }; window.wsT = key => key; window.wsTn = key => key;
+          window.WsTextFile = Object.fromEntries([
+          'isValidTextAttachmentName', 'textAttachmentBaseName', 'cleanTextFileName',
+          'countTextFileLines', 'decodeUtf8PrefixTrimmed', 'decodeUtf8Fatal',
+          'parseTextBlocks', 'stripTextBlocks', 'planSendTextBudget', 'skipTextFile'
+        ].map(name => [name, () => { throw new Error('Unexpected textfile call: ' + name); }]));
+        window.wsI18n = { lang: 'en', t: {} }; window.wsT = key => key; window.wsTn = key => key;
           // Disable the stream transport; only usage fetches may occur, and
           // these resolve locally. Load the real dashboard event handlers.
           window.WebSocket = undefined;
@@ -94,8 +99,8 @@ function entries(variant) {
           assert.notEqual(staleStyle.decorationStyle, 'dotted');
         }
         const prefix = `${theme}-${width}-${variant}`;
-        const refLocator = (await reference.locator('.usage-toggle').count())
-          ? reference.locator('.usage-toggle')
+        const refLocator = (await reference.locator('.usage-toggle:visible').count())
+          ? reference.locator('.usage-toggle:visible')
           : reference.locator('.sr4-h[data-a="usage"]');
         const expected = await refLocator.first().screenshot({ path: path.join(output, `${prefix}-mockup.png`) });
         const actual = await page.locator('.usage-toggle').screenshot({ path: path.join(output, `${prefix}-actual.png`) });
@@ -111,6 +116,8 @@ function entries(variant) {
         await dialog.waitFor({ state: 'visible' });
         const popBox = await dialog.boundingBox();
         const barBox = await page.locator('#shell-bottom').boundingBox();
+        assert.ok(Math.abs(popBox.width - Math.min(1000, width - 16)) <= 1);
+        assert.ok(Math.abs(popBox.height - 620) <= 1);
         assert.ok(popBox && barBox && popBox.y >= 0 && popBox.y + popBox.height <= barBox.y + 1, `${theme}/${width}/${variant}: usage popover opens upward above bottom bar`);
         assert.equal(await button.getAttribute('aria-expanded'), 'true');
         assert.ok((await dialog.textContent()).includes(variant === 'weekly' ? 'Codex' : 'Claude')); // harness names, never the source

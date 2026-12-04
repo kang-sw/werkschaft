@@ -537,10 +537,8 @@
         });
       });
       if (!hydrateScheduled) {
-        hydrateScheduled = 'micro';
-        Promise.resolve().then(function () {
-          if (hydrateScheduled === 'micro') runHydrateSlice();
-        });
+        hydrateScheduled = 'slice';
+        hydrateSliceHandle = scheduleSlice(runHydrateSlice);
       }
     });
   }

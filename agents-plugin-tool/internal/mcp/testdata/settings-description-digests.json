@@ -48,6 +48,7 @@
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.enabled": "c3124db07b520596",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.extension_sources": "20e8c8a1a9d768ce",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.lan_enabled": "cd05a6b51944142e",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.lang_seeded": "7ce4ae68cec4d2b9",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.mailbox_undelivered_minutes": "df012b3541664716",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.onboarding_completed": "3fdc5aad79e90ce2",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.port": "d2acc5be1e2d0838",

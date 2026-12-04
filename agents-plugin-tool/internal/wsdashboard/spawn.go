@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // appendLockWaitIfMissing appends "--lock-wait <wait>" to a copy of args unless
@@ -149,19 +151,31 @@ func stagedExecutableName(exe, sum string) string {
 }
 
 func stageExecutable(exe, binDir string) (string, string, error) {
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return "", "", err
+	}
+	preInfo, preErr := wsstate.Lstat(exe)
 	sum, err := fileSHA256(exe)
 	if err != nil {
 		return "", "", err
 	}
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		return "", "", err
-	}
-	name := stagedExecutableName(exe, sum)
-	target := filepath.Join(binDir, name)
-	if existing, err := fileSHA256(target); err != nil || existing != sum {
-		if err := copyExecutable(exe, target); err != nil {
-			return "", "", err
+	postInfo, postErr := wsstate.Lstat(exe)
+	target := filepath.Join(binDir, stagedExecutableName(exe, sum))
+	if preErr == nil && postErr == nil &&
+		preInfo.Mode().IsRegular() && postInfo.Mode().IsRegular() &&
+		os.SameFile(preInfo, postInfo) &&
+		preInfo.Size() == postInfo.Size() && preInfo.ModTime().Equal(postInfo.ModTime()) {
+		if targetInfo, err := wsstate.Lstat(target); err == nil && targetInfo.Mode().IsRegular() &&
+			os.SameFile(postInfo, targetInfo) &&
+			postInfo.Size() == targetInfo.Size() && postInfo.ModTime().Equal(targetInfo.ModTime()) {
+			return target, sum, nil
 		}
+	}
+	if existing, err := fileSHA256(target); err == nil && existing == sum {
+		return target, sum, nil
+	}
+	if err := copyExecutableVerified(exe, target, sum); err != nil {
+		return "", "", err
 	}
 	return target, sum, nil
 }
@@ -178,7 +192,7 @@ func ExecutableContentHash(path string) string {
 }
 
 func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := wsstate.Open(path)
 	if err != nil {
 		return "", err
 	}
@@ -193,36 +207,61 @@ func fileSHA256(path string) (string, error) {
 // copyExecutable writes src to a temp file beside dst and renames it into
 // place, so a concurrent spawner never runs a half-written copy.
 func copyExecutable(src, dst string) error {
-	in, err := os.Open(src)
+	return copyExecutableVerified(src, dst, "")
+}
+
+// copyExecutableVerified hashes the bytes actually copied, rejecting a changed
+// source before publishing it. An empty expected hash supports mutable launch
+// twins whose content identity is not supplied by the caller.
+func copyExecutableVerified(src, dst, expected string) error {
+	name, sum, err := copyExecutableTemp(src, filepath.Dir(dst))
 	if err != nil {
 		return err
+	}
+	defer os.Remove(name)
+	if expected != "" && sum != expected {
+		return fmt.Errorf("running executable %s changed on disk (got sha256 %s, want %s)", src, sum, expected)
+	}
+	return publishExecutableTemp(name, dst, sum)
+}
+
+// copyExecutableTemp returns a closed temporary file and the hash of its bytes.
+func copyExecutableTemp(src, dir string) (name, sum string, err error) {
+	in, err := wsstate.Open(src)
+	if err != nil {
+		return "", "", err
 	}
 	defer in.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.tmp")
+	tmp, err := wsstate.CreateTemp(dir, "ws-mcp-dashboard.*.tmp")
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	name := tmp.Name()
-	if _, err := io.Copy(tmp, in); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return fmt.Errorf("copy daemon binary: %w", err)
+	name = tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(name)
+		}
+	}()
+	h := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(tmp, h), in)
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		return name, "", fmt.Errorf("copy daemon binary: %w", copyErr)
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return err
+	if closeErr != nil {
+		return name, "", closeErr
 	}
+	return name, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func publishExecutableTemp(name, dst, sum string) error {
 	if err := os.Chmod(name, 0o755); err != nil {
-		_ = os.Remove(name)
 		return err
 	}
 	if err := os.Rename(name, dst); err != nil {
-		_ = os.Remove(name)
 		// A concurrent spawner that renamed the same content first wins.
-		if sum, sumErr := fileSHA256(dst); sumErr == nil {
-			if srcSum, _ := fileSHA256(src); srcSum == sum {
-				return nil
-			}
+		if existing, hashErr := fileSHA256(dst); hashErr == nil && existing == sum {
+			return nil
 		}
 		return err
 	}

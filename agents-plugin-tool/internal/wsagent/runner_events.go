@@ -108,6 +108,7 @@ func (c *conv) handle(ev Event) {
 		if !quiet && ev.Live.Kind == wslive.KindStatus {
 			c.checkUsageDropCompaction(*ev.Live)
 			if !ev.FinalUsage && !ev.LiveCoalescesTurnEnd {
+				c.escalateZeroToolOverflow()
 				c.steerCompaction(false)
 			}
 			// Pi can report usage after settlement. A released binding gets
@@ -124,10 +125,12 @@ func (c *conv) handle(ev Event) {
 			if !c.compactCommand {
 				c.stopCompactWatchdog()
 			}
+			c.finishAlarmCompactionBoundary()
 			c.kick()
 			c.releaseHeld()
 			if !c.turn && !c.compacting && !c.compactCommand {
 				c.armIdle()
+				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 			}
 		}
 	case ev.Card != nil:
@@ -366,6 +369,7 @@ func (c *conv) handle(ev Event) {
 			c.changed(quiet)
 			if !quiet {
 				if n > 0 {
+					c.stopIdleCompactionNudgeTimer()
 					c.stopBgGrace()
 				} else if n == 0 && !c.turn {
 					if prev > 0 && c.heldRes != nil {
@@ -375,6 +379,7 @@ func (c *conv) handle(ev Event) {
 						c.armIdle()
 						c.restartIfDue()
 						c.kickCompactionNudge()
+						c.maybeArmIdleCompactionNudge()
 					}
 				}
 				c.refreshShellHold()
@@ -457,6 +462,7 @@ func (c *conv) beginTurn(quiet bool) {
 		return
 	}
 	c.acpRecoveryRetried = false
+	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
 	c.stopBgGrace()
 	c.setStatus(func() {
@@ -473,6 +479,8 @@ func (c *conv) beginTurn(quiet bool) {
 		c.wbRev, c.wbRevOK = 0, false
 	}
 	if !quiet {
+		c.turnDaemonInternal = c.turnDaemonInternal || c.compactInternalTurn || c.compactCommand || c.compacting
+		c.notifyLeadBusy()
 		// There is no newly drained input, so the turn keeps the last mark.
 		if !c.compactCommand && !c.compactInternalTurn {
 			c.discardCollectionTurn()
@@ -578,6 +586,8 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 					// Quota exhausted during Stage 1 with no authenticated pending slot:
 					// suppress immediate Stage 2 native /compact so quota continuation
 					// can recover cleanly.
+				} else if c.suppressAutoStage1Fallback(auto) {
+					c.markAutoNativeFallbackDeferred()
 				} else if c.proc != nil {
 					c.compactPending = &compactRequest{resume: resume, internal: internal, auto: auto, crossing: auto, triggerPath: "stage1_fallback"}
 					c.publishCompaction(false)
@@ -632,6 +642,13 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 }
 
 func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
+	wasInternal := c.compactInternalTurn
+	wasAlarmCheckOnly := c.turnAlarmCheckOnly
+	wasDaemonInternal := !wasAlarmCheckOnly && (c.compactInternalTurn || compactCommand || wasCompacting || c.turnDaemonInternal)
+	c.turnAlarmCheckOnly, c.turnDaemonInternal = false, false
+	// Late usage samples belong to the completed alarm check too. Keep its
+	// advisory suppression until another real turn is admitted.
+	c.alarmNudgeSuppressed = wasAlarmCheckOnly
 	c.resumeFallbackRetried = false
 	c.resumeInputs = nil
 	// Observers must see the terminal diagnostic in the same emission as
@@ -659,7 +676,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 			c.retryDurableTurn()
 			return
 		}
-		if !wasCompacting {
+		if !wasCompacting && !wasAlarmCheckOnly {
 			c.stageWhiteboardNudge(turnErr, turnReply)
 		}
 		if c.r.lifecycle(c.rec.Backend).TurnActivity && c.r.opts.AgyActivity != nil {
@@ -668,6 +685,10 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	}
 	if c.replaying {
 		return
+	}
+	alarmSnap := c.leadTurnSnapshot(wasAlarmCheckOnly, wasDaemonInternal, turnReply)
+	if ran || wasDaemonInternal {
+		c.notifyLeadTurnSettled(alarmSnap)
 	}
 	if c.rec.Lead {
 		// Track hosted lead activity in memory only; persists when agent.json
@@ -679,6 +700,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	// goes as the next one (children.go).
 	c.unsteer(false)
 	c.applySettings()
+	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
 	if c.quotaFailoverSlot != "" && !c.turn {
 		c.executeQuotaSlotFailover(true)
 	}
@@ -692,6 +714,8 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	c.flushRecord()
 	if !c.turn && !c.compacting && !c.compactCommand {
 		c.armIdle()
+		c.notifyLeadIdle(alarmSnap)
+		c.maybeArmIdleCompactionNudge()
 	}
 }
 
@@ -878,6 +902,9 @@ func (c *conv) closeIf(done func() bool) bool {
 		c.wmu.Unlock()
 		return false
 	}
+	if done != nil {
+		clearTransientQueues(&c.rec)
+	}
 	c.rec.ClosedAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 	// The completion fence (AdmitCompletion): a notice admitted under an
 	// earlier generation never reaches the conversation again, revived or not.
@@ -907,7 +934,7 @@ func (c *conv) notifyCompanionActivity() {
 	}
 	parent := c.rec.Parent
 	for depth := 0; parent != nil && depth < 8; depth++ {
-		prec, ok := c.r.recordOf(parent.ReplyID)
+		prec, ok := c.r.memoryRecordOf(parent.ReplyID)
 		if !ok {
 			break
 		}
@@ -958,4 +985,25 @@ func (c *conv) harnessReported(report HarnessReport, quiet bool) {
 		}
 	}
 	c.changed(quiet)
+}
+
+// setExtChatAccess changes desired access without restarting the process.
+// The loop serializes settings; avoid update entirely for an unchanged grant.
+func (c *conv) setExtChatAccess(plugins []string) error {
+	plugins, err := normalizeExtChatAccess(plugins)
+	if err != nil {
+		return err
+	}
+	rec := c.record()
+	if !rec.Lead || rec.Parent != nil {
+		return &requestError{status: http.StatusForbidden, msg: "ext_chat_access applies to lead sessions only"}
+	}
+	if slices.Equal(rec.ExtChatAccess, plugins) {
+		return nil
+	}
+	if err := c.update(func(rec *Record) { rec.ExtChatAccess = slices.Clone(plugins) }); err != nil {
+		return err
+	}
+	c.r.notify(rec.ReplyID, rec.Root)
+	return nil
 }

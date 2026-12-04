@@ -11,7 +11,7 @@ import (
 // already read; healthy and unrelated rows cause no additional file touches.
 func (r *Runner) ReconcileClosedRegistration(reg wsdashboard.Registration) wsdashboard.Registration {
 	r.mu.Lock()
-	rec, closed := r.closed[reg.ReplyID]
+	rec, closed := r.closedRecordLocked(reg.ReplyID)
 	r.mu.Unlock()
 	if !closed || !closedRegistrationNeedsEnd(rec, reg) {
 		return reg
@@ -32,7 +32,7 @@ func (r *Runner) ReconcileClosedRegistration(reg wsdashboard.Registration) wsdas
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	latest, stillClosed := r.closed[reg.ReplyID]
+	latest, stillClosed := r.closedRecordLocked(reg.ReplyID)
 	if r.closing || !stillClosed || latest.OpenGen != rec.OpenGen || latest.ClosedAt != rec.ClosedAt ||
 		latest.HandedOffAt != rec.HandedOffAt || !closedRegistrationNeedsEnd(latest, current) {
 		return current

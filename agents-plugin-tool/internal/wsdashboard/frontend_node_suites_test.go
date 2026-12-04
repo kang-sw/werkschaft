@@ -42,6 +42,19 @@ func TestFrontendComposerSleepContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/composer-sleep.test.cjs")
 }
 
+func TestFrontendComposerAlarmContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "testdata/composer-alarm.test.cjs")
+}
+
 func TestFrontendDiagramSheetContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/diagram-sheet.test.cjs")
+}
+
+func TestFrontendLoafHotfixContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/loaf-hotfix.test.cjs")
+	runNodeTestSuite(t, "../wswhiteboard/testdata/loaf-hotfix.test.cjs")
 }

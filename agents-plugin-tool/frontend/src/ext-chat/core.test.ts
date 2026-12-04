@@ -1,0 +1,383 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
+import type { Conversation, Message, Plugin, Proposal, SendPayload } from './api.ts';
+import { available, drawerAccent, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
+import { eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
+import { parseAST, renderBody, safeURL, unescapeText } from './wsext-render.ts';
+import { Composer, ChatView, RoomPane } from './chat-view.ts';
+import { SearchView } from './search-view.ts';
+import { MailView } from './mail-view.ts';
+import { ProposalTray } from './proposal-tray.ts';
+import { hierarchy, profile } from './contacts-org-view.ts';
+
+// A deliberately small DOM with mutation counters. No HTML parser is present:
+// any accidental innerHTML use fails instead of making the test safe by accident.
+class Node {
+  tag: string; children: Node[]=[]; parent: Node|null=null; attributes=new Map<string,string>();
+  dataset:Record<string,string>={};
+  value=''; className=''; onclick:(()=>void)|null=null; href='';src='';loading='';rel='';target='';download='';alt='';text='';
+  style:Record<string,string>={};isConnected=true;
+  classList={add:(..._names:string[])=>{},remove:(..._names:string[])=>{}};
+  replaceChildren(...nodes:Node[]){for(const n of [...this.children])n.detach();this.text='';this.append(...nodes);}
+  querySelector(_selector:string):null{return null;}
+  contains(node:Node):boolean{return this.children.includes(node);}
+  focus(){}
+  static operations=0;
+  constructor(tag='text',text=''){this.tag=tag;this.text=text;}
+  set innerHTML(_:string){throw Error('unsafe HTML');}
+  set textContent(text:string){this.children=[];this.text=text;}
+  get textContent():string{return this.text+this.children.map(n=>n.textContent).join('');}
+  setAttribute(k:string,v:string){this.attributes.set(k,v);}
+  append(...nodes:Node[]){for(const n of nodes)this.insertBefore(n,null);}
+  insertBefore(n:Node,before:Node|null){Node.operations++;n.detach();n.parent=this;const i=before?this.children.indexOf(before):-1;if(i<0)this.children.push(n);else this.children.splice(i,0,n);}
+  detach(){if(this.parent){this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}}
+  remove(){Node.operations++;this.detach();}
+  replaceWith(n:Node){Node.operations++;const p=this.parent;if(!p)throw Error('missing parent');const i=p.children.indexOf(this);n.detach();p.children[i]=n;n.parent=p;this.parent=null;}
+  get firstElementChild():Node|null{return this.children[0] || null;}
+  get nextElementSibling():Node|null{if(!this.parent)return null;return this.parent.children[this.parent.children.indexOf(this)+1] || null;}
+}
+const dom={
+  getElementById:(_id:string)=>null,
+  createElement:(tag:string)=>new Node(tag),
+  createTextNode:(text:string)=>new Node('text',text),
+  createElementNS:(_ns:string,tag:string)=>new Node(tag),
+};
+Object.defineProperty(globalThis,'document',{value:dom,configurable:true});
+Object.defineProperty(globalThis,'window',{value:{wsT:(k:string)=>k,setTimeout,clearTimeout},configurable:true});
+const asElement=(n:Node)=>n as unknown as HTMLElement;
+const message=(id:string,client='',state='committed',ts=10):Message=>({ext_msg_id:id,client_msg_id:client,delivery_state:state,ts_ms:ts,sort_key:String(ts).padStart(20,'0'),text_md:'hello',plain_fallback:'hello',deleted_at_ms:0} as Message);
+const folder=(id:string,role='sent',extra:Partial<Conversation>={}):Conversation=>({conversation_ext_id:id,kind:'mail_folder',folder_role:role,is_archived:false,tombstone:false,...extra} as Conversation);
+
+test('capabilities select tabs independently of drawer domain and group stopped unknown plugins',()=>{
+  const caps=new Set(['chat','mail','user_directory','dm']);
+  assert.deepEqual(tabs(caps),['chat','contacts','org','mail','search']);
+  assert.deepEqual(tabs(new Set()),['search']);
+  const p=(id:string,known:boolean,domains:string[]):Plugin=>({plugin_id:id,capabilities_known:known,domains} as Plugin);
+  const plugins=[p('both',true,['chat','mail']),p('stopped',false,[]),p('mail',true,['mail'])];
+  assert.deepEqual(available(plugins,'chat').known.map(p=>p.plugin_id),['both']);
+  assert.deepEqual(available(plugins,'chat').unknown,available(plugins,'mail').unknown);
+  assert.equal(roomVisible({kind:'channel_public'} as Conversation,caps,false),false);
+  assert.equal(roomVisible({kind:'dm'} as Conversation,caps,false),true);
+});
+
+test('mail optimistic target uses live sent folder in bytewise order or selected fallback',()=>{
+  const rows=[folder('z'),folder('a'),folder('0','sent',{is_archived:true}),folder('1','sent',{tombstone:true}),folder('inbox','inbox')];
+  assert.equal(composeTarget(rows,'inbox'),'a');
+  assert.equal(composeTarget([folder('inbox','inbox')],'inbox'),'inbox');
+  // UTF-16 order differs from UTF-8 for supplementary and private-use code points.
+  assert.ok(byteCompare('\uE000','\u{10000}')<0);
+});
+
+test('preflight counts UTF-8 bytes, individual files, aggregate bytes and attachment count',()=>{
+  assert.equal(preflight('🙂',[],{max_text_bytes:3}),'text_limit');
+  assert.equal(preflight('🙂',[],{max_text_bytes:4}),null);
+  assert.equal(preflight(' ',[],{}),'empty');
+  assert.equal(preflight('',[{size:1}],{}),null);
+  assert.equal(preflight('x',[{size:6}],{max_attachment_bytes:5}),'file_limit');
+  assert.equal(preflight('x',[{size:25*1024*1024+1}],{}),'file_limit');
+  assert.equal(preflight('x',[{size:70*1024*1024},{size:70*1024*1024}],{}),'file_limit');
+  assert.equal(preflight('x',Array.from({length:3},()=>({size:1})),{max_attachments_per_msg:2}),'count_limit');
+});
+
+test('echo reconciliation preserves one authoritative row and local read cursor never regresses',()=>{
+  const optimistic=message('pending:c','c','sending');
+  const committed=message('server','c','committed',12);
+  assert.deepEqual(mergeMessages([optimistic],[committed]),[committed]);
+  assert.deepEqual(mergeMessages([committed],[{...optimistic,delivery_state:'failed'}]),[committed]);
+  const cursor=new ReadCursor(10,'b');
+  assert.equal(cursor.advance(message('a','', 'committed',10)),false);
+  assert.equal(cursor.advance(message('c','', 'committed',10)),true);
+  assert.equal(cursor.advance(message('z','', 'sending',99)),false);
+  assert.equal(cursor.advance(message('a','', 'committed',9)),false);
+  assert.equal(cursor.id,'c');
+  assert.deepEqual(mergeMessages([committed],[{...committed,tombstone:true}]),[]);
+});
+
+test('keyed updates preserve unaffected nodes and have zero idle DOM operations',()=>{
+  const host=new Node('div'),list=new KeyedList<{id:string,text:string}>(asElement(host));
+  const rows=Array.from({length:200},(_,i)=>({id:String(i),text:'message '+i}));
+  const render=(r:{text:string})=>asElement(new Node('article',r.text));
+  list.update(rows,r=>r.id,render);const stable=list.nodes.get('150')!.node;
+  Node.operations=0;list.update(structuredClone(rows),r=>r.id,render);assert.equal(Node.operations,0);
+  rows[100]!.text='edited';list.update(rows,r=>r.id,render);
+  assert.equal(Node.operations,1);assert.equal(list.nodes.get('150')!.node,stable);
+  Node.operations=0;list.update([...rows,{id:'last',text:'new'}],r=>r.id,render);
+  assert.equal(Node.operations,1);assert.equal(list.nodes.get('150')!.node,stable);
+  assert.equal(host.children.length,201);
+});
+
+test('safe AST renders all six tags as DOM data, daemon blobs and safe links',()=>{
+  const visits:string[]=[],ctx={plugin:'test',mention:(id:string)=>visits.push('mention:'+id),channel:(id:string)=>visits.push('channel:'+id),quote:(id:string)=>visits.push('quote:'+id)};
+  const raw=JSON.stringify({version:1,nodes:[
+    {kind:'text',text:'&lt;img src=x onerror=alert(1)&gt; **safe** [bad](javascript:alert)'},
+    {kind:'image',ref:'../../secret&amp;literal',alt:'&lt;unsafe&gt;'},
+    {kind:'file',ref:'C:\\secret',name:'&lt;file&gt;',size:2},
+    {kind:'mention',user:'u',label:'&lt;u&gt;'},
+    {kind:'channel',id:'room',label:'Room'},
+    {kind:'quote',msg:'m',author:'Author'},
+    {kind:'card',title:'&lt;title&gt;',url:'javascript:alert(1)',body:'<script>no</script>'},
+    {kind:'card',title:'safe',url:'https://example.com/?a=1&b=2'},
+  ]});
+  const body=renderBody('',raw,ctx) as unknown as Node;
+  const all=(n:Node):Node[]=>[n,...n.children.flatMap(all)];
+  const nodes=all(body);
+  assert.ok(body.textContent.includes('<img src=x onerror=alert(1)>'));
+  assert.equal(nodes.filter(n=>n.tag==='img').length,1);
+  const image=nodes.find(n=>n.tag==='img')!;assert.equal(image.loading,'lazy');assert.ok(image.src.startsWith('/api/ext/chat/plugins/test/blobs/resolve?'));
+  assert.ok(image.src.includes('ext_ref=..%2F..%2Fsecret%26amp%3Bliteral'));
+  for(const n of nodes.filter(n=>n.tag==='button'))n.onclick?.();
+  assert.deepEqual(visits,['mention:u','channel:room','quote:m']);
+  assert.equal(nodes.some(n=>n.tag==='script'),false);
+  assert.equal(nodes.filter(n=>n.tag==='a' && n.href.startsWith('javascript:')).length,0);
+  const link=nodes.find(n=>n.href.startsWith('https:'))!;assert.equal(link.href,'https://example.com/?a=1&b=2');assert.equal(link.rel,'noopener noreferrer');
+  assert.equal(safeURL('java\nscript:alert(1)'),null);assert.equal(safeURL('file:///etc/passwd'),null);
+  assert.equal(parseAST('{"version":2,"nodes":[]}'),null);
+  assert.equal(parseAST('x'.repeat(65537)),null);
+  assert.ok(blobURL('p','https://untrusted').startsWith('/api/ext/chat/'));
+});
+
+test('JSON and multipart send carry one payload and repeated browser File values without paths',async()=>{
+  const requests:{url:string;init:RequestInit}[]=[];
+  const request:typeof fetch=async(input,init)=>{requests.push({url:String(input),init:init!});return new Response(JSON.stringify({message:message('server','client')}),{status:200,headers:{'Content-Type':'application/json'}});};
+  const api=new ChatAPI(request),payload:SendPayload={workspace_id:'w',conversation_ext_id:'room/1',client_msg_id:'client',text_md:'text'};
+  await api.send('p',payload,[]);
+  assert.equal(requests[0]!.url,'/api/ext/chat/plugins/p/conversations/room%2F1/messages');
+  assert.deepEqual(JSON.parse(String(requests[0]!.init.body)),payload);
+  const files=[new File(['one'],'one.txt'),new File(['two'],'two.txt')];
+  await api.send('p',payload,files);
+  const form=requests[1]!.init.body as FormData;
+  assert.equal(form.getAll('payload').length,1);assert.deepEqual(JSON.parse(String(form.get('payload'))),payload);
+  assert.deepEqual(form.getAll('files').map(f=>(f as File).name),['one.txt','two.txt']);
+  assert.equal(requests[1]!.init.credentials,'same-origin');
+});
+
+test('failed send retries retain exact ID, payload and files and obey retry delay',async()=>{
+  const calls:{payload:SendPayload;files:readonly File[]}[]=[];const payload:SendPayload={workspace_id:'w',conversation_ext_id:'selected',client_msg_id:'same-id',text_md:'original'};
+  const files=[new File(['a'],'a.txt')],attempt={payload,files,retryAt:0,error:''};
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',api:{send:async(_p:string,p:SendPayload,f:readonly File[])=>{calls.push({payload:structuredClone(p),files:f});if(calls.length===1)throw new ApiError({message:'retry later',conversation_ext_id:'sent',retry_after_ms:60000});return {message:{...message('server','same-id'),conversation_ext_id:'sent'}};}}},rows:[],attempts:new Map([['same-id',attempt]]),render:()=>{},settle:()=>{}});
+  await pane.sendAttempt(attempt);assert.equal(pane.rows[0]!.delivery_state,'failed');assert.equal(payload.conversation_ext_id,'sent');
+  await pane.sendAttempt(attempt);assert.equal(calls.length,1);
+  attempt.retryAt=0;await pane.sendAttempt(attempt);assert.equal(calls.length,2);
+  assert.equal(calls[1]!.payload.client_msg_id,'same-id');assert.equal(calls[1]!.payload.text_md,'original');assert.equal(calls[1]!.files,files);
+  assert.equal(pane.rows.length,1);assert.equal(pane.rows[0]!.ext_msg_id,'server');assert.equal(pane.attempts.size,0);
+});
+
+test('folder and organization hierarchy tolerates cycles and missing parents',()=>{
+  const rows=[{id:'a',parent:'b'},{id:'b',parent:'a'},{id:'c',parent:'missing'}];
+  assert.deepEqual(hierarchy(rows,r=>r.id,r=>r.parent).map(r=>r.row.id),['c','a','b']);
+});
+
+test('all eleven locales have actual extension client translations and matching placeholders',async()=>{
+  const locales=['de','en','es','fr','it','ja','ko','pt-BR','ru','zh-Hans','zh-Hant'];
+  const tables=await Promise.all(locales.map(async locale=>JSON.parse(await readFile(new URL('../../../internal/wsi18n/tables/'+locale+'.json',import.meta.url),'utf8')) as Record<string,string>));
+  const english=tables[1]!,keys=Object.keys(english).filter(k=>k.startsWith('js.extchat.'));
+  assert.ok(keys.length>=80);
+  for(const [i,table] of tables.entries()){
+    assert.deepEqual(Object.keys(table).filter(k=>k.startsWith('js.extchat.')).sort(),[...keys].sort(),locales[i]);
+    for(const key of keys){assert.ok(table[key]?.trim(),locales[i]+': '+key);assert.deepEqual(table[key]!.match(/\{\d+\}/g) || [],english[key]!.match(/\{\d+\}/g) || [],locales[i]+': '+key);}
+    if(locales[i]!=='en')assert.notEqual(table['js.extchat.unknown_until_started'],english['js.extchat.unknown_until_started']);
+  }
+});
+
+test('SSE invalidations accept projector IDs, service targets and refetch markers without touching unrelated rooms',()=>{
+  const active={plugin:'p',workspace:'w',room:'c'};
+  assert.deepEqual(eventWork('message.upsert',{plugin_id:'p',payload:{workspace_ext_id:'w',conversation_ext_id:'c'}},active),{list:true,runtime:false,rooms:true,messages:true,proposals:false});
+  const other=eventWork('message.upsert',{plugin_id:'p',payload:{workspace_ext_id:'w',conversation_ext_id:'other'}},active);
+  assert.equal(other.messages,false);assert.equal(other.rooms,true);
+  assert.equal(eventWork('proposal.created',{plugin_id:'p',payload:{workspace_ext_id:'w',conversation_ext_id:'c'}},active).proposals,true);
+  assert.equal(eventWork('conversation.updated',{plugin_id:'p',payload:{workspace_id:'w',conversation_ext_id:'c'}},active).rooms,true);
+  assert.equal(eventWork('message.upsert',{plugin_id:'different',payload:{refetch:true}},active).runtime,false);
+  assert.deepEqual(eventWork('message.upsert',{plugin_id:'p',payload:{refetch:true}},active),{list:true,runtime:true,rooms:true,messages:true,proposals:true});
+});
+
+test('room metadata changes preserve the composer and rebuild preferences only on a preference change',()=>{
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  const room={...folder('r'),display_name:'Room',topic:'Topic',agent_read_opt_in:false,allow_approval_mode:false,pinned_local:false};
+  let rebuilds=0;
+  const composer={draft:'keep this draft'};
+  Object.assign(pane,{options:{room},composer,title:{textContent:'Room'},topic:{textContent:'Topic'},prefControls:()=>rebuilds++});
+  pane.updateRoom({...room,unread_count:2});
+  assert.equal(rebuilds,0);assert.equal(pane.composer,composer);
+  pane.updateRoom({...room,display_name:'Renamed',agent_read_opt_in:true});
+  assert.equal(rebuilds,1);assert.equal(pane.title.textContent,'Renamed');assert.equal(pane.composer,composer);
+});
+
+test('mail follows a newly returned server folder on failure and success while moving the same retry snapshot',async()=>{
+  const p:SendPayload={workspace_id:'w',conversation_ext_id:'new-sent',client_msg_id:'stable',text_md:'draft'};
+  const files=[new File(['attachment'],'a.txt')],attempt={payload:p,files,retryAt:500,error:'retry'};
+  const failed={...message('pending:stable','stable','failed'),conversation_ext_id:'new-sent'};
+  const source=Object.create(RoomPane.prototype) as RoomPane,target=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(source,{options:{room:folder('old')},rows:[failed],attempts:new Map([['stable',attempt]]),render:()=>{}});
+  Object.assign(target,{options:{room:folder('new-sent')},rows:[],attempts:new Map(),render:()=>{}});
+  const view=Object.create(MailView.prototype) as MailView;let fetched=0,picked='';
+  Object.assign(view,{rooms:[folder('old')],options:{plugin:'p',workspace:'w',api:{plugin:()=>'/plugins/p',call:async(path:string)=>{fetched++;assert.equal(path,'/plugins/p/conversations?workspace_id=w');return {conversations:[folder('old'),folder('new-sent')]};}}},update:(rooms:Conversation[])=>{view.rooms=rooms;},getPane:()=>target,pick:(id:string)=>{picked=id;}});
+  await view.relocate(source,failed,attempt);
+  assert.equal(fetched,1);assert.equal(picked,'new-sent');assert.equal(source.rows.length,0);assert.equal(source.attempts.size,0);
+  assert.equal(target.attempts.get('stable'),attempt);assert.equal(target.attempts.get('stable')!.files,files);
+  assert.equal(target.rows[0],failed);
+  const committed={...failed,ext_msg_id:'server',delivery_state:'committed'};
+  source.rows=[committed];target.attempts.delete('stable');
+  await view.relocate(source,committed);
+  assert.equal(fetched,1);assert.equal(target.rows.length,1);assert.equal(target.rows[0]!.ext_msg_id,'server');assert.equal(source.rows.length,0);
+});
+
+test('destructive controls invoke the shared hold contract instead of a click confirmation',()=>{
+  let confirmed:(()=>void)|undefined,calls=0;
+  const win=window as Window & {WsHoldConfirm?:{attach(el:HTMLElement,opts:{onConfirm():void}):void}};
+  win.WsHoldConfirm={attach(_el,opts){confirmed=opts.onConfirm;}};
+  const b=holdButton('delete',()=>calls++) as unknown as Node;
+  b.onclick?.();assert.equal(calls,0);confirmed!();assert.equal(calls,1);
+  delete win.WsHoldConfirm;
+  assert.equal(holdButton('delete',()=>calls++).disabled,true);
+});
+
+test('refresh revalidates loaded history beyond 200 rows including old edits and tombstones',async()=>{
+  const previous=Array.from({length:450},(_,i)=>message('m'+String(i).padStart(3,'0'),'', 'committed',i+1));
+  const server=previous.filter((_,i)=>i!==0 && i!==8).map((m,i)=>i===6?{...m,text_md:'edited old row'}:m);
+  server.push(message('new-450','','committed',451));
+  const pending=message('pending:retry','retry','failed',452);
+  const pane=Object.create(RoomPane.prototype) as RoomPane;let requests=0,renders=0;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',room:folder('r'),caps:new Set(),api:{room:()=>'/room',call:async(path:string)=>{
+    requests++;const q=new URL('http://localhost'+path).searchParams,before=q.get('before_sort_key');
+    const rows=server.filter(m=>!before || m.sort_key<before),limit=Number(q.get('limit'));
+    return {messages:rows.slice(-limit),has_more_older:rows.length>limit};
+  }}},rows:[...previous,pending],attempts:new Map([['retry',{}]]),generation:new Generation(),disposed:false,
+  timeline:{scrollHeight:100,scrollTop:5},list:{nodes:new Map([['existing',{}]])},older:{hidden:false},render:()=>renders++,settle:()=>{}});
+  await pane.load();
+  assert.equal(requests,3);assert.equal(renders,1);
+  assert.equal(pane.rows.some(m=>m.ext_msg_id==='m000' || m.ext_msg_id==='m008'),false);
+  assert.equal(pane.rows.find(m=>m.ext_msg_id==='m007')!.text_md,'edited old row');
+  assert.equal(pane.rows.at(-1),pending);assert.equal(pane.rows.length,450);
+});
+
+test('drawer accents use the daemon palette and reject arbitrary CSS or prototype keys',()=>{
+  assert.equal(drawerAccent('teal'),'#67d3dc');
+  for(const value of ['#ff0000','red;display:none','constructor','toString',''])assert.equal(drawerAccent(value),'var(--wb-primary)');
+});
+
+test('approval removes the current keyed row after a save event replaces the clicked row',{timeout:5000},async()=>{
+  let entered!:()=>void,release!:()=>void,removed!:()=>void;
+  const started=new Promise<void>(resolve=>{entered=resolve;}),gate=new Promise<void>(resolve=>{release=resolve;}),gone=new Promise<void>(resolve=>{removed=resolve;});
+  const api={call:async(path:string)=>{if(path.endsWith('/approve')){entered();await gate;}return {};}} as ChatAPI;
+  const tray=new ProposalTray(api),p:Proposal={proposal_id:'proposal',plugin_id:'p',workspace_ext_id:'w',conversation_ext_id:'r',status:'draft_saved',mode:'draft',kind:'message',payload:{text_md:'draft'},proposer_label:'Agent',error_text:''};
+  tray.update([p]);
+  const clicked=tray.list.nodes.get(p.proposal_id)!.node as unknown as Node;
+  clicked.children.find(n=>n.className==='ec-proposal-actions')!.children.find(n=>n.textContent==='js.extchat.approve')!.onclick!();
+  await started;
+  tray.update([{...p,payload:{text_md:'saved edit'}}]);
+  const current=tray.list.nodes.get(p.proposal_id)!.node as unknown as Node;
+  assert.notEqual(current,clicked);
+  const remove=current.remove.bind(current);current.remove=()=>{remove();removed();};
+  release();await gone;
+  assert.equal(tray.list.nodes.size,0);assert.equal((tray.host as unknown as Node).children.length,0);
+});
+
+test('a delayed proposal query cannot restore a stale pending item after a newer result',async()=>{
+  const answers:((value:{proposals:Proposal[]})=>void)[]=[],rendered:Proposal[][]=[];
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',room:folder('r'),api:{call:()=>new Promise(resolve=>answers.push(resolve))}},proposalGeneration:new Generation(),disposed:false,tray:{update:(rows:Proposal[])=>rendered.push(rows)}});
+  const old=pane.proposals(),latest=pane.proposals();
+  answers[1]!({proposals:[]});await latest;
+  answers[0]!({proposals:[{proposal_id:'stale',status:'draft_saved'} as Proposal]});await old;
+  assert.deepEqual(rendered,[[]]);
+});
+
+test('exhausting cached pages keeps older history available until the adapter exhausts its cursor',async()=>{
+  const pane=Object.create(RoomPane.prototype) as RoomPane;let pages=0,fetches=0;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',room:folder('r'),caps:new Set(['sync_backfill']),api:{room:()=>'/room',call:async(path:string)=>{
+    if(path.includes('/backfill')){fetches++;return {next_cursor:'',fetched:1};}
+    pages++;return {messages:pages===1?[message('cached','','committed',2)]:pages===2?[]:[message('remote','','committed',1)],has_more_older:false};
+  }}},rows:[message('latest','','committed',3)],attempts:new Map(),generation:new Generation(),disposed:false,backfillCursor:'',backfillExhausted:false,
+  timeline:{scrollHeight:100,scrollTop:5},list:{nodes:new Map([['existing',{}]])},older:{hidden:false},render:()=>{},settle:()=>{}});
+  await pane.load(true);assert.equal(pane.hasOlder,true);assert.equal(fetches,0);
+  await pane.load(true);assert.equal(fetches,1);assert.equal(pane.rows[0]!.ext_msg_id,'remote');assert.equal(pane.hasOlder,false);
+});
+
+
+test('unnamed senders stay text and cannot open an unrelated directory profile',()=>{
+  const visits:string[]=[],pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{caps:new Set(),limits:{},ctx:{plugin:'p',mention:(id:string)=>visits.push(id)}},attempts:new Map()});
+  for(const state of ['sending','failed','committed']){
+    const row=pane.message({...message('pending','client',state),sender_ext_id:''}) as unknown as Node;
+    const sender=row.children[0]!.children[0]!;
+    assert.equal(sender.tag,'span');assert.equal(sender.textContent,'js.extchat.you');assert.equal(sender.onclick,null);
+  }
+  const row=pane.message({...message('known'),sender_ext_id:'alice'}) as unknown as Node;
+  row.children[0]!.children[0]!.onclick!();assert.deepEqual(visits,['alice']);
+  let requests=0;
+  profile({call:()=>{requests++;}} as unknown as ChatAPI,'p','w','',new Set(['open_dm']),()=>{throw Error('unexpected DM');});
+  assert.equal(requests,0,'empty profile ids cannot become a directory listing');
+});
+
+
+test('persisted HTML entities decode once, including Go apostrophe and quote escapes',()=>{
+  assert.equal(unescapeText('&amp; &#39; &#34; &lt; &gt; &lt;wsext:mention user="u"&gt; &amp;lt;'),
+    `& ' " < > <wsext:mention user="u"> &lt;`);
+});
+
+test('edit saves the original markup and punctuation without entity corruption',async()=>{
+  const body=new Node('body');Object.assign(dom,{body});
+  const create=dom.createElement;
+  dom.createElement=(tag:string)=>Object.assign(new Node(tag),{showModal:()=>{},close:()=>{}});
+  try {
+    const pane=Object.create(RoomPane.prototype) as RoomPane;
+    let saved:unknown;
+    Object.assign(pane,{mutate:async(_m:Message,_s:string,method:string,payload:unknown)=>{assert.equal(method,'PATCH');saved=payload;}});
+    pane.edit({...message('edit'),text_md:'&amp; &#39; &#34; &lt; &gt; &lt;wsext:mention user="u"&gt; &amp;lt;'});
+    const dialog=body.children[0]!,input=dialog.children[0]!;
+    const original=`& ' " < > <wsext:mention user="u"> &lt;`;
+    assert.equal(input.value,original);dialog.children[1]!.onclick!();
+    await Promise.resolve();assert.deepEqual(saved,{text_md:original});
+  } finally {dom.createElement=create;}
+});
+
+const escapedPreview='&amp; &#39; &#34; &lt; &gt; &lt;wsext:mention user="u"&gt; &amp;lt;';
+const plainPreview=unescapeText(escapedPreview);
+
+test('chat quote decodes its preview while mail drafts preserve raw subjects',()=>{
+  const composer=new Composer(new Set(),{},async()=>{},true);
+  const m={...message('m'),plain_fallback:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}};
+  composer.quote(m);composer.mailReply(m);
+  assert.equal(composer.context.firstElementChild!.textContent,plainPreview);
+  assert.equal(composer.metaInputs.get('subject')!.value,escapedPreview);
+});
+
+test('mail rows decode previews and preserve raw subjects',()=>{
+  const load=RoomPane.prototype.load,proposals=RoomPane.prototype.proposals;
+  RoomPane.prototype.load=async()=>{};RoomPane.prototype.proposals=async()=>{};
+  try {
+    const view=new MailView({api:new ChatAPI(),plugin:'p',workspace:'w',caps:new Set(),limits:{},ctx:{plugin:'p',mention:()=>{},channel:()=>{},quote:()=>{}}});
+    view.rooms=[{...folder('r'),display_name:'Room',topic:'Topic'}];const pane=view.getPane('r')!;
+    pane.rows=[{...message('m'),plain_fallback:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}}];
+    pane.render();
+    const row=pane.mailList.children[0]!;
+    assert.equal(row.children[0]!.textContent,escapedPreview);
+    assert.equal(row.children[2]!.textContent,plainPreview);
+    assert.equal(pane.mailBody.firstElementChild!.firstElementChild!.textContent,escapedPreview);
+  } finally {RoomPane.prototype.load=load;RoomPane.prototype.proposals=proposals;}
+});
+
+test('search hits decode snippets and preserve raw subjects',async()=>{
+  let complete!:()=>void;const done=new Promise<void>(resolve=>{complete=resolve;});
+  const view=new SearchView({call:async()=>({hits:[{...message('m'),snippet:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}}]})} as unknown as ChatAPI,'p','w',new Set(),()=>{});
+  const host=view.host as unknown as Node,form=host.children[0]!,input=form.children[0]!.children[1]!;
+  input.value='query';
+  const results=host.children[2]!,insert=results.insertBefore.bind(results);
+  results.insertBefore=(node,before)=>{insert(node,before);complete();};
+  (form as unknown as HTMLFormElement).onsubmit!({preventDefault:()=>{}} as SubmitEvent);
+  await done;assert.equal(results.firstElementChild!.textContent,escapedPreview+' · '+plainPreview);
+});
+
+test('drawer quote context decodes the persisted snippet once',async()=>{
+  Object.assign(window,{addEventListener:()=>{}});
+  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
+  const {DrawerClient}=await import('../ext-chat-drawer.ts');
+  const drawer=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
+  Object.assign(drawer,{active:{plugin_id:'p'},runtime:{limits:{}},caps:new Set(['chat']),rooms:[],workspace:'w',views:new Map(),main:asElement(new Node()),viewSlot:asElement(new Node()),renderEphemeral:()=>{}});
+  drawer.showTab('chat');const view=drawer.views.get('chat') as ChatView;
+  Object.assign(view,{pane:{rows:[{...message('m'),plain_fallback:escapedPreview}]}});
+  assert.equal(view.options.ctx.snippet!('m'),plainPreview);
+});

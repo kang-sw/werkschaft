@@ -5,6 +5,9 @@
   --pdg-del: light-dark(#cf222e, #f85149);
 }
 .pdg-b, .pdg-gone { position: relative; isolation: isolate; }
+.pdg-b.pdg-new { --pdg-c: var(--pdg-new); }
+.pdg-b.pdg-mod { --pdg-c: var(--pdg-mod); }
+.pdg-gone { --pdg-c: var(--pdg-del); }
 .pdg-b::before, .pdg-gone::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; left: -12px; right: 0; border-radius: 0 4px 4px 0; background: var(--pdg-tint, transparent); transition: background .12s; }
 li.pdg-b::before, li.pdg-gone::before { left: -30px; }
 .pdg-ins { border-radius: 3px; text-decoration: none; transition: background .12s; }
@@ -25,6 +28,7 @@ del.pdg-w, .pdg-pop del { color: color-mix(in srgb, var(--pdg-del) 80%, var(--wb
 /* A zero-height sibling avoids the body's overflow-x:auto clipping marks. */
 .pdg-layer { position: relative; height: 0; }
 .pdg-hit { position: absolute; width: 14px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.pdg-hit[hidden] { display: none; }
 .pdg-hit:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; border-radius: 2px; }
 .pdg-bar { position: absolute; left: 5.5px; top: 1px; bottom: 1px; width: 3px; border-radius: 2px; background: var(--k); transition: transform .1s; pointer-events: none; }
 .pdg-hit.new { --k: var(--pdg-new); }

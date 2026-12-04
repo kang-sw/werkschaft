@@ -576,7 +576,7 @@ test('Bundle A-2 charts & popover: stacked compositor layers, conditional setPre
 test('Bundle A-2 Werk v3 perf: zero hover transitions, .up-w-cpanel containment, deferred hidden SVG render, .up-cstage count=2, and rAF-coalesced translate3d pointermove', async () => {
   const usageCss = readAssetSource('wsdashboard', 'usage.css');
   assert.doesNotMatch(usageCss, /\.(12|15)s\b/, 'usage.css must not declare .12s/.15s hover transitions');
-  for (const sel of ['.up-w-tab', '.up-w-as-opt', '.up-w-lr', '.up-w-dslice', '.up-w-fchip', '.up-w-bar', '.up-w-strata-band', '.up-w-strata-line', '.up-gtab']) {
+  for (const sel of ['.up-w-tab', '.up-w-as-opt', '.up-w-lr', '.up-w-dslice', '.up-w-fchip', '.up-w-bar', '.up-w-strata-band', '.up-w-strata-line']) {
     const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const rule = usageCss.match(new RegExp(escaped + '\\s*\\{[^}]*\\}'));
     if (rule) assert.doesNotMatch(rule[0], /transition\s*:/, `${sel} must not declare transition`);

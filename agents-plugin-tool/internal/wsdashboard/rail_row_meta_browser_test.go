@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsremote"
 )
 
 // TestRailRowMetaBrowser drives a rail row's badges and meta line in
@@ -65,7 +66,7 @@ func TestRailRowMetaBrowser(t *testing.T) {
 		{id: "idlethree", harness: "pi", label: "idle child three"},
 		{id: "idlefour", harness: "claude", label: "idle child four"},
 		{id: "idlefive", harness: "codex", label: "idle child five"},
-		{id: "agentsrow", harness: "codex", label: "dashboard i18n pass", msg: "Updating ko strings for the rail fold and the usage popover.", working: true, agents: 2},
+		{id: "agentsrow", harness: "codex", label: "dashboard i18n pass", msg: "Updating ko strings for the rail fold and the usage popover.", working: true, agents: 3},
 		{id: "plainrow", harness: "claude", label: "mailbox peer chat", msg: "ping me when the whiteboard topic settles.", user: true},
 		{id: "dotrow", harness: "claude", label: "ship notes draft", msg: "Release notes for the next patch: rail drag reorder, working-children count.", working: true, agents: 12, questions: 1},
 	}
@@ -122,6 +123,12 @@ func TestRailRowMetaBrowser(t *testing.T) {
 		layout(`{"op":"attach","rid":"` + k + `","parent":"idleparent"}`)
 	}
 	layout(`{"op":"star","rid":"metaparent"}`)
+	rf := remoteFixture(t, f.d, nil)
+	for _, id := range []string{"metaparent", "agentsrow"} {
+		if err := rf.mail.SetBinding(id, wsremote.RemoteBound); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/rail-row-meta.browser.cjs", f.base, shots)

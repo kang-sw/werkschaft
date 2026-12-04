@@ -20,6 +20,7 @@ var transferPortableKeys = map[string]string{
 	"workflow.whiteboard_log_emoji":              "workflow",
 	"workflow.tracker_enabled":                   "workflow",
 	"hosted.plugin_package":                      "workflow",
+	"hosted.lead_idle_timeout_seconds":           "workflow",
 	"bootstrap_alarm":                            "workflow",
 	"sage_review":                                "workflow",
 	"sage_review_design":                         "workflow",
@@ -36,6 +37,7 @@ var transferPortableKeys = map[string]string{
 	"agent.child_waiting_days":                   "agents",
 	"agent.keep_awake_during_turns":              "agents",
 	"agent.quota_continuation":                   "agents",
+	"mcp.code_mode":                              "agents",
 	"exec.native_tool_removal":                   "agents",
 	"agent.worker_supervisor":                    "agents",
 	"agent.worker_supervisor_cooldown_minutes":   "agents",
@@ -51,6 +53,9 @@ var transferPortableKeys = map[string]string{
 	"compaction.lead_advisory":                   "compaction",
 	"compaction.lead_hard":                       "compaction",
 	"compaction.worker_advisory":                 "compaction",
+	"compaction.native_fallback_percent":         "compaction",
+	"compaction.idle_nudge_tokens":               "compaction",
+	"compaction.idle_nudge_seconds":              "compaction",
 	"compaction.worker_hard":                     "compaction",
 	"worktree.nudge_stale_days":                  "compaction",
 	"worktree.nudge_preserved_gb":                "compaction",
@@ -149,6 +154,8 @@ func transferExcludedKey(key string) bool {
 		return true
 	case "dashboard.lan_enabled":
 		return true
+	case "dashboard.lang_seeded":
+		return true
 	case "dashboard.onboarding_completed":
 		return true
 	case "dashboard.voice_openrouter_shared_key":
@@ -170,7 +177,7 @@ func transferExcludedKey(key string) bool {
 		}
 	}
 	// The existing context-token budget is a count, not an authentication token.
-	if key != "claude.display_summary_context_tokens" && strings.Contains(normalized, "token") {
+	if key != "claude.display_summary_context_tokens" && key != "compaction.idle_nudge_tokens" && strings.Contains(normalized, "token") {
 		return true
 	}
 	for _, part := range strings.FieldsFunc(strings.ToLower(key), func(r rune) bool { return r == '.' || r == '_' || r == '-' }) {

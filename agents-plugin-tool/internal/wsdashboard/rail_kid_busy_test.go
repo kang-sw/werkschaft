@@ -32,71 +32,58 @@ func TestRailKidBusy(t *testing.T) {
 	}
 }
 
-// TestRailMarkupKidBusy pins the parent row's working count, a subscript
-// right after its toggle's child count on the second line: the layout sets
-// KidBusy from the attached children, the render titles it, and a parent
-// with no child at work renders none.
 func TestRailMarkupKidBusy(t *testing.T) {
 	view := railTreeView()
-	a1 := view.Workspaces[1].Worktrees[0].Sessions[0]
-	if a1.ReplyID != "a1" || a1.KidBusy != 1 {
-		t.Fatalf("a1 = %s KidBusy %d, want a1 with 1 (b1 works, a2 waits on approval)", a1.ReplyID, a1.KidBusy)
+	row := view.Workspaces[1].Worktrees[0].Sessions[0]
+	if row.KidRunning != 1 || row.KidIdle != 1 || row.KidSubagents != 2 {
+		t.Fatalf("tokens: %+v", row)
 	}
 	region, err := renderRailRegion(view, "en")
 	if err != nil {
 		t.Fatal(err)
 	}
 	html := string(region.HTML)
-	want := `<span class="kn">2</span></button><sub class="drkwork" title="1 session under this one at work">1</sub>`
-	if !strings.Contains(html, want) || strings.Count(html, `class="drkwork"`) != 1 {
-		t.Errorf("the rail lacks a1's single working count %s:\n%s", want, html)
+	for _, want := range []string{`class="b-tok run"`, `class="b-tok idle"`, `class="b-tok perm"`, `class="b-tok sub"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %s", want)
+		}
 	}
+	if strings.Contains(html, `class="drmsg"`) {
+		t.Fatal("rail message preview remains")
+	}
+}
 
-	// The child waiting on approval also runs a subagent: it now counts.
-	view = layoutTestView()
-	repo := &view.Workspaces[1]
-	repo.Worktrees[0].Sessions[1].Approval = &ApprovalWait{Tool: "Bash"}
-	repo.Worktrees[0].Sessions[1].Subagents = 1
-	repo.Worktrees[1].Sessions[0].Working = true
-	repo.Worktrees[1].Sessions[0].Subagents = 2
-	f := railFactsOf(view)
-	doc := emptyLayout()
-	doc.Workspaces["/w/repo"] = &railLayoutWS{Children: map[string][]string{"a1": {"b1", "a2"}}}
-	orderRailView(&view, doc, f)
-	if region, err = renderRailRegion(view, "en"); err != nil {
-		t.Fatal(err)
-	}
-	if html := string(region.HTML); !strings.Contains(html, `title="2 sessions under this one at work">2</sub>`) {
-		t.Errorf("the rail lacks a1's count of two:\n%s", html)
-	}
-
-	// No child at work: no working count at all.
-	view = layoutTestView()
-	f = railFactsOf(view)
-	doc = emptyLayout()
-	doc.Workspaces["/w/repo"] = &railLayoutWS{Children: map[string][]string{"a1": {"b1", "a2"}}}
-	orderRailView(&view, doc, f)
-	if region, err = renderRailRegion(view, "en"); err != nil {
-		t.Fatal(err)
-	}
-	if html := string(region.HTML); strings.Contains(html, "drkwork") || !strings.Contains(html, `<span class="kn">2</span></button>`) {
-		t.Errorf("an idle parent renders a working count or lost its toggle:\n%s", html)
+func TestRailKidTokens(t *testing.T) {
+	for _, c := range []struct {
+		rows             []RailRow
+		run, idle, total int
+	}{
+		{nil, 0, 0, 0},
+		{[]RailRow{{}, {Approval: &ApprovalWait{}}}, 0, 2, 2},
+		{[]RailRow{{Working: true, Subagents: 2}, {Children: []RailRow{{Subagents: 1}}}}, 1, 1, 6},
+	} {
+		r, i, n := railKidTokens(c.rows)
+		if r != c.run || i != c.idle || n != c.total {
+			t.Fatalf("got %d %d %d want %d %d %d", r, i, n, c.run, c.idle, c.total)
+		}
 	}
 }
 
 // TestRailMarkupAvatarBadges pins a row's line 1 and a parent's second
 // line: the harness icon in its wrap with the question dot (its count read
-// aloud) and the own-subagent robot icon (its count in title and aria-label),
-// nothing between the wrap and the name, no .bots badge or policy capsule; a
-// parent's toggle (chevron, person, count) opening its second line, an empty
-// message link after it when it has no message; and a child row with no second
+// aloud), the C1 subagent badge inside .rl immediately after .rid (with
+// data-digits, #i-robot, and ×N subscript), no .bots badge or policy capsule;
+// a parent's toggle (chevron, person, count) and micro-dot tokens on its
+// second line, without a message preview; and a child row with no second
 // line, badges or not.
 func TestRailMarkupAvatarBadges(t *testing.T) {
 	kid := RailRow{ReplyID: "kid", Harness: "pi", Live: true, Child: true, Group: "/w/folder", CountPolicy: 1, OpenAskIDs: "40", Subagents: 1, Message: "child text"}
 	par := RailRow{ReplyID: "par", Harness: "claude", Live: true, HasChildren: true, Children: []RailRow{kid}, KidBusy: 1}
 	q := RailRow{ReplyID: "q", Harness: "claude", Live: true, CountPolicy: 2, OpenAskIDs: "12 15", Subagents: 3, Message: "last reply"}
+	d2 := RailRow{ReplyID: "d2", Harness: "codex", Live: true, Subagents: 12}
+	d3 := RailRow{ReplyID: "d3", Harness: "codex", Live: true, Subagents: 100}
 	p := RailRow{ReplyID: "p", Harness: "codex", Live: true, Message: "plain"}
-	view := RailView{Workspaces: []RailWorkspace{{Name: "folder", Path: "/w/folder", Repo: true, Worktrees: []RailWorktree{{Path: "/w/folder", Sessions: []RailRow{par, q, p}}}}}}
+	view := RailView{Workspaces: []RailWorkspace{{Name: "folder", Path: "/w/folder", Repo: true, Worktrees: []RailWorktree{{Path: "/w/folder", Sessions: []RailRow{par, q, d2, d3, p}}}}}}
 	region, err := renderRailRegion(view, "en")
 	if err != nil {
 		t.Fatal(err)
@@ -109,22 +96,31 @@ func TestRailMarkupAvatarBadges(t *testing.T) {
 		return row
 	}
 	for _, want := range []string{
-		`></span><span class="qdot" role="img" aria-label="2 items to answer" title="2 items to answer"></span><span class="sbn" role="img" title="3 subagents running" aria-label="3 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg></span></span><span class="rid">q</span>`,
-		`<a class="drmsg" href="/s/q" tabindex="-1"><span class="s2">last reply</span></a>`,
+		`></span><span class="qdot" role="img" aria-label="2 items to answer" title="2 items to answer"></span></span><span class="rid">q</span><span class="sbn" role="img" data-digits="1" title="3 subagents running" aria-label="3 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×3</span></span>`,
 	} {
 		if !strings.Contains(rowOf("q"), want) {
 			t.Errorf("row q lacks %s:\n%s", want, rowOf("q"))
 		}
 	}
+	if row := rowOf("d2"); !strings.Contains(row, `<span class="rid">d2</span><span class="sbn" role="img" data-digits="2" title="12 subagents running" aria-label="12 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×12</span></span>`) {
+		t.Errorf("row d2 lacks two-digit C1 badge:\n%s", row)
+	}
+	if row := rowOf("d3"); !strings.Contains(row, `<span class="rid">d3</span><span class="sbn" role="img" data-digits="3" title="100 subagents running" aria-label="100 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×100</span></span>`) {
+		t.Errorf("row d3 lacks three-digit C1 badge:\n%s", row)
+	}
 	if row := rowOf("p"); !strings.Contains(row, `<span class="hiw"><span class="hb" data-h="codex"`) || !strings.Contains(row, `></span></span><span class="rid">p</span>`) || strings.Contains(row, `class="sbn"`) {
 		t.Errorf("a row without badges must keep the bare wrap before its name:\n%s", row)
 	}
-	if row := rowOf("par"); !strings.Contains(row, `<div class="drmeta"><button type="button" class="kidtog" aria-expanded="true"`) ||
-		!strings.Contains(row, `<use href="#i-chev"/></svg><svg class="i" aria-hidden="true"><use href="#i-person"/></svg><span class="kn">1</span></button><sub class="drkwork" title="1 session under this one at work">1</sub><a class="drmsg" href="/s/par" tabindex="-1"></a></div>`) {
-		t.Errorf("the parent's second line is not toggle, working count, empty message link:\n%s", row)
+	if row := rowOf("par"); !strings.Contains(row, `class="b-tokens"`) || strings.Contains(row, `class="drmsg"`) {
+		t.Errorf("parent metadata: %s", row)
 	}
-	if row := rowOf("kid"); strings.Contains(row, "drmeta") || strings.Contains(row, "drmsg") || !strings.Contains(row, `aria-label="1 item to answer"`) || !strings.Contains(row, `<span class="sbn" role="img" title="1 subagents running" aria-label="1 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg></span>`) {
-		t.Errorf("a child row is one line with its badges on the icon:\n%s", row)
+	for _, id := range []string{"q", "p"} {
+		if row := rowOf(id); strings.Contains(row, "drmeta") || strings.Contains(row, "drmsg") {
+			t.Errorf("root must be one row: %s", row)
+		}
+	}
+	if row := rowOf("kid"); strings.Contains(row, "drmeta") || strings.Contains(row, "drmsg") || !strings.Contains(row, `aria-label="1 item to answer"`) || !strings.Contains(row, `<span class="rid">kid</span><span class="sbn" role="img" data-digits="1" title="1 subagents running" aria-label="1 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×1</span></span>`) {
+		t.Errorf("a child row is one line with its qdot on the icon and C1 badge after .rid:\n%s", row)
 	}
 	for _, want := range []string{
 		`data-rid="q" data-asks="12 15"`,
@@ -143,19 +139,63 @@ func TestRailMarkupAvatarBadges(t *testing.T) {
 }
 
 func TestRailSubagentIconCSSContract(t *testing.T) {
-	cssBytes, err := dashboardTestAsset("dashboard.css")
+	leadsBytes, err := dashboardTestAsset("dashboard-rail-leads.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	css := string(cssBytes)
+	leads := string(leadsBytes)
 	for _, want := range []string{
-		`.rail .sbn { position: absolute;`,
-		`top: -4px; right: -4px;`,
-		`background: var(--rs-ground);`,
-		`.rail .hb.sm ~ .sbn {`,
+		`--sbn-accent:`,
+		`--sbn-glow:`,
+		`--sbn-num:`,
+		`@keyframes sbn-breathe-soft`,
+		`.rail .sbn {`,
+		`position: relative;`,
+		`.rail .sbn[data-digits="2"] { padding-right: 10px; }`,
+		`.rail .sbn[data-digits="3"] { padding-right: 14px; }`,
+		`.rail .sbn .i {`,
+		`animation: sbn-breathe-soft 2.8s ease-in-out infinite;`,
+		`.rail .sbn .d-sbn-sub {`,
+		`@container rail-s1 (max-width: 186px)`,
+		`:root[data-animation-paused] .rail .sbn .i,`,
+		`.rail .sbn.rpop-motion-paused .i { animation-play-state: paused; }`,
 	} {
-		if !strings.Contains(css, want) {
-			t.Errorf("dashboard.css lacks %q", want)
+		if !strings.Contains(leads, want) {
+			t.Errorf("dashboard-rail-leads.css lacks %q", want)
+		}
+	}
+	railBytes, err := dashboardTestAsset("dashboard-rail.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rail := string(railBytes)
+	for _, gone := range []string{`@keyframes rail-blink`, `.rail .sbn`, `.rail .hb.sm ~ .sbn`} {
+		if strings.Contains(rail, gone) {
+			t.Errorf("dashboard-rail.css still contains retired %q", gone)
+		}
+	}
+}
+
+// The inert notification source must survive SSR escaping for compact roots
+// and parents; neither shape gains a visible message row.
+func TestRailNotificationMessageSource(t *testing.T) {
+	for _, parent := range []bool{false, true} {
+		row := RailRow{ReplyID: "notify", Message: "<tag> & \"quoted\"", User: true, Live: true}
+		if parent {
+			row.HasChildren = true
+			row.Children = []RailRow{{ReplyID: "kid", Child: true}}
+		}
+		view := RailView{Workspaces: []RailWorkspace{{Name: "repo", Path: "/repo", Repo: true, Worktrees: []RailWorktree{{Path: "/repo", Sessions: []RailRow{row}}}}}}
+		region, err := renderRailRegion(view, "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := string(region.HTML)
+		if !strings.Contains(html, `data-notify-message="you · &lt;tag&gt; &amp; &#34;quoted&#34;"`) {
+			t.Fatalf("escaped message missing: %s", html)
+		}
+		if strings.Contains(html, `class="drmsg"`) {
+			t.Fatal("visible preview remains")
 		}
 	}
 }

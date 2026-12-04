@@ -364,3 +364,350 @@ test("sandboxed UI panel enforces allow-scripts, non-secret postMessage bridge, 
   assert.equal(panel._activeTimers.size, 0, "timers cleared on destroy");
   assert.equal(calls.filter(c => c.url === "/api/extensions/panel-ext/panels/status/revoke" && c.keepalive).length, revokeCountBefore + 1);
 });
+
+test("local-dev card: inspect -> trust-consent dialog -> register clears input and renders local-dev card + safe unregister", async () => {
+  const calls = [];
+  let registered = false;
+  const sha = "a".repeat(64);
+  const canonicalDir = "/home/dev/local-demo";
+  const localManifest = {
+    id: "local-demo",
+    name: "Local Demo",
+    version: "0.1.0",
+    runtime: "python",
+    entrypoint: "adapter.py"
+  };
+
+  const panel = loadExtensionsModule(async (url, opts) => {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    calls.push({url, body});
+    if (url === "/api/extensions") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          sources: [],
+          cache_enabled: true,
+          port: 4123,
+          extensions: registered ? [{
+            id: "local-demo",
+            local_dev: true,
+            local_dir: canonicalDir,
+            manifest: localManifest,
+            trust_valid: true,
+            state: {enabled: false, effective_run_mode: "background", config: {}},
+            auth: {plugin_id: "local-demo", config_secrets: []},
+            runtime: {plugin_id: "local-demo", enabled: false, running: false, status: "stopped"},
+            oauth_callback_url: "http://127.0.0.1:4123/api/ext/local-demo/oauth/callback"
+          }] : []
+        })
+      };
+    }
+    if (url === "/api/extensions/local/inspect") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          path: canonicalDir,
+          manifest: localManifest,
+          manifest_sha256: sha,
+          already_registered: false,
+          existing_source_dir: ""
+        })
+      };
+    }
+    if (url === "/api/extensions/local/register") {
+      registered = true;
+      return {ok: true, status: 200, json: async () => ({registered: true})};
+    }
+    if (url === "/api/extensions/local/unregister") {
+      registered = false;
+      return {ok: true, status: 200, json: async () => ({unregistered: true, id: body.id})};
+    }
+    return {ok: false, status: 404, json: async () => ({error: "not_found"})};
+  });
+
+  await panel.refresh();
+
+  const localCard = findAll(panel.element, n => n.attrs["data-ext-local-card"] !== undefined)[0];
+  assert.ok(localCard, "local-dev registration card rendered");
+  const pathInput = findAll(localCard, n => n.attrs["data-ext-local-path-input"] !== undefined)[0];
+  const inspectBtn = findAll(localCard, n => n.attrs["data-ext-local-inspect"] !== undefined)[0];
+  assert.ok(pathInput && inspectBtn);
+
+  // Set .value without dispatching an "input" event to verify stub compatibility.
+  pathInput.value = "  " + canonicalDir + "  ";
+  await inspectBtn.click();
+
+  const inspectCall = calls.find(c => c.url === "/api/extensions/local/inspect");
+  assert.deepEqual(inspectCall.body, {path: canonicalDir});
+
+  const dlg = findAll(panel.element, n => n.attrs["data-ext-local-consent-dialog"] === "local-demo")[0];
+  assert.ok(dlg, "trust-consent dialog rendered after inspect");
+  const dlgTexts = findAll(dlg, () => true).map(n => n.textContent);
+  assert.ok(dlgTexts.includes("local-demo"));
+  assert.ok(dlgTexts.includes(canonicalDir));
+  assert.ok(dlgTexts.includes("python"));
+  assert.ok(dlgTexts.includes("adapter.py"));
+  assert.ok(dlgTexts.includes("js.settings.extensions.local.unregister_safe_note"));
+
+  const confirmBtn = findAll(dlg, n => n.attrs["data-ext-local-consent-confirm"] === "local-demo")[0];
+  assert.ok(confirmBtn);
+  await confirmBtn.click();
+
+  const regCall = calls.find(c => c.url === "/api/extensions/local/register");
+  assert.deepEqual(regCall.body, {
+    path: canonicalDir,
+    trust_consent: true,
+    expected_manifest_sha256: sha
+  });
+
+  const updatedInput = findAll(panel.element, n => n.attrs["data-ext-local-path-input"] !== undefined)[0];
+  assert.equal(updatedInput.value, "", "localPath cleared on successful register");
+
+  const card = findAll(panel.element, n => n.attrs["data-ext-card"] === "local-demo")[0];
+  assert.ok(card, "registered local-dev card rendered");
+  assert.equal(card.attrs["data-ext-local-dev"], "true");
+  assert.ok(findAll(card, n => n.attrs["data-ext-local-badge"] !== undefined).length === 1);
+  const dirEl = findAll(card, n => n.attrs["data-ext-local-dir"] === "local-demo")[0];
+  assert.equal(dirEl.textContent, canonicalDir);
+
+  // Two-step Unregister renders safety hint and posts to /api/extensions/local/unregister.
+  assert.equal(findAll(card, n => n.attrs["data-ext-uninstall"] !== undefined).length, 0);
+  const unregBtn = findAll(card, n => n.attrs["data-ext-unregister"] === "local-demo")[0];
+  await unregBtn.click();
+
+  const cardArmed = findAll(panel.element, n => n.attrs["data-ext-card"] === "local-demo")[0];
+  const hint = findAll(cardArmed, n => n.attrs["data-ext-unregister-hint"] === "local-demo")[0];
+  assert.ok(hint && hint.textContent === "js.settings.extensions.local.unregister_hint");
+  const confirmUnreg = findAll(cardArmed, n => n.attrs["data-ext-unregister-confirm"] === "local-demo")[0];
+  await confirmUnreg.click();
+
+  const unregCall = calls.find(c => c.url === "/api/extensions/local/unregister");
+  assert.deepEqual(unregCall.body, {id: "local-demo"});
+  assert.equal(findAll(panel.element, n => n.attrs["data-ext-card"] === "local-demo").length, 0);
+});
+
+test("local-dev re-consent: failed Restart/Enable refreshes overview, shows banner, and re-approves exec command", async () => {
+  const calls = [];
+  let trustValid = true;
+  const localDir = "/home/dev/exec-demo";
+  const oldSha = "1".repeat(64);
+  const newSha = "2".repeat(64);
+  const execManifest = {
+    id: "exec-demo",
+    name: "Exec Demo",
+    version: "1.0.0",
+    runtime: "exec",
+    command: ["/usr/bin/env", "node", "bot.js"]
+  };
+
+  const panel = loadExtensionsModule(async (url, opts) => {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    calls.push({url, body});
+    if (url === "/api/extensions") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          sources: [],
+          cache_enabled: true,
+          port: 4123,
+          extensions: [{
+            id: "exec-demo",
+            local_dev: true,
+            local_dir: localDir,
+            manifest: execManifest,
+            trust_valid: trustValid,
+            state: {enabled: true, effective_run_mode: "background", config: {}},
+            auth: {plugin_id: "exec-demo", config_secrets: []},
+            runtime: {plugin_id: "exec-demo", enabled: true, running: trustValid, status: trustValid ? "connected" : "error"},
+            oauth_callback_url: "http://127.0.0.1:4123/api/ext/exec-demo/oauth/callback"
+          }]
+        })
+      };
+    }
+    if (url === "/api/extensions/exec-demo/restart") {
+      trustValid = false;
+      return {ok: false, status: 403, json: async () => ({error: "trust consent required after manifest change"})};
+    }
+    if (url === "/api/extensions/exec-demo/enable") {
+      trustValid = false;
+      return {ok: false, status: 403, json: async () => ({error: "trust consent required"})};
+    }
+    if (url === "/api/extensions/local/inspect") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          path: localDir,
+          manifest: execManifest,
+          manifest_sha256: newSha,
+          already_registered: true,
+          existing_source_dir: localDir
+        })
+      };
+    }
+    if (url === "/api/extensions/local/register") {
+      assert.equal(body.expected_manifest_sha256, newSha);
+      assert.notEqual(body.expected_manifest_sha256, oldSha);
+      trustValid = true;
+      return {ok: true, status: 200, json: async () => ({registered: true})};
+    }
+    return {ok: false, status: 404, json: async () => ({error: "not_found"})};
+  });
+
+  await panel.refresh();
+  const restartBtn = findAll(panel.element, n => n.attrs["data-ext-restart"] === "exec-demo")[0];
+  await restartBtn.click();
+
+  // Failed Restart refreshes overview and immediately surfaces the re-consent banner + error notice.
+  const notice = findAll(panel.element, n => n.attrs["data-ext-notice"] !== undefined)[0];
+  assert.equal(notice.textContent, "trust consent required after manifest change");
+  const card = findAll(panel.element, n => n.attrs["data-ext-card"] === "exec-demo")[0];
+  assert.ok(findAll(card, n => n.attrs["data-ext-reconsent-banner"] !== undefined).length === 1);
+
+  const reconsentBtn = findAll(card, n => n.attrs["data-ext-reconsent-btn"] === "exec-demo")[0];
+  await reconsentBtn.click();
+
+  const inspectCall = calls.find(c => c.url === "/api/extensions/local/inspect");
+  assert.deepEqual(inspectCall.body, {path: localDir});
+
+  const updatedCard = findAll(panel.element, n => n.attrs["data-ext-card"] === "exec-demo")[0];
+  const inlineDlg = findAll(updatedCard, n => n.attrs["data-ext-local-consent-dialog"] === "exec-demo")[0];
+  assert.ok(inlineDlg, "re-consent dialog renders inline inside the extension card");
+  const dlgTexts = findAll(inlineDlg, () => true).map(n => n.textContent);
+  assert.ok(dlgTexts.includes("/usr/bin/env node bot.js"), "exec command joined in consent dialog");
+
+  const confirmBtn = findAll(inlineDlg, n => n.attrs["data-ext-local-consent-confirm"] === "exec-demo")[0];
+  await confirmBtn.click();
+
+  const finalCard = findAll(panel.element, n => n.attrs["data-ext-card"] === "exec-demo")[0];
+  assert.equal(findAll(finalCard, n => n.attrs["data-ext-reconsent-banner"] !== undefined).length, 0);
+
+  // Verify failed Enable also triggers refresh.
+  const refreshCountBefore = calls.filter(c => c.url === "/api/extensions").length;
+  const enableBtn = findAll(finalCard, n => n.attrs["data-ext-enable"] === "exec-demo")[0];
+  await enableBtn.click();
+  assert.equal(calls.filter(c => c.url === "/api/extensions").length, refreshCountBefore + 1);
+  const afterFailCard = findAll(panel.element, n => n.attrs["data-ext-card"] === "exec-demo")[0];
+  assert.equal(findAll(afterFailCard, n => n.attrs["data-ext-reconsent-banner"] !== undefined).length, 1);
+});
+
+test("local_error degraded & shadowed collision card disables lifecycle controls, keeps Unregister active, and isolates marketplace card", async () => {
+  const calls = [];
+  let shadowedPresent = true;
+  const panel = loadExtensionsModule(async (url, opts) => {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    calls.push({url, body});
+    if (url === "/api/extensions") {
+      const extensions = [
+        {
+          id: "shared-id",
+          manifest: {
+            id: "shared-id",
+            name: "Marketplace Shared",
+            version: "2.0.0",
+            runtime: "python",
+            ui_panels: [{id: "main", title: "Main", entry: "panel.html"}]
+          },
+          trust_valid: true,
+          state: {enabled: true, effective_run_mode: "background", config: {}},
+          auth: {plugin_id: "shared-id", config_secrets: []},
+          runtime: {plugin_id: "shared-id", enabled: true, running: true, status: "connected"},
+          oauth_callback_url: "http://127.0.0.1:4123/api/ext/shared-id/oauth/callback"
+        }
+      ];
+      if (shadowedPresent) {
+        extensions.push({
+          id: "shared-id",
+          local_dev: true,
+          local_dir: "/home/dev/shadowed-shared",
+          local_error: "local extension ID \"shared-id\" is shadowed by an installed directory under extensions/",
+          manifest: {id: "shared-id", name: "shared-id"},
+          trust_valid: false,
+          state: {enabled: false, effective_run_mode: "background", config: {}},
+          auth: {plugin_id: "shared-id", config_secrets: []},
+          runtime: {plugin_id: "shared-id", enabled: false, running: false, status: ""},
+          oauth_callback_url: "http://127.0.0.1:4123/api/ext/shared-id/oauth/callback"
+        });
+      }
+      return {ok: true, status: 200, json: async () => ({sources: [], cache_enabled: true, port: 4123, extensions})};
+    }
+    if (url === "/api/extensions/shared-id/panels/main/session") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          cap: "cap-mkt",
+          channel: "chan-mkt",
+          frame_url: "/api/ext-panel/cap-mkt/panel.html",
+          panel: {id: "main", title: "Main", entry: "panel.html"}
+        })
+      };
+    }
+    if (url === "/api/extensions/shared-id/panels/main/revoke") {
+      return {ok: true, status: 200, json: async () => ({revoked: true})};
+    }
+    if (url === "/api/extensions/local/unregister") {
+      shadowedPresent = false;
+      return {ok: true, status: 200, json: async () => ({unregistered: true, id: body.id})};
+    }
+    return {ok: false, status: 404, json: async () => ({error: "not_found"})};
+  });
+
+  await panel.refresh();
+
+  const cards = findAll(panel.element, n => n.attrs["data-ext-card"] === "shared-id");
+  assert.equal(cards.length, 2);
+  const marketCard = cards.find(c => !c.attrs["data-ext-local-dev"]);
+  const shadowedCard = cards.find(c => c.attrs["data-ext-local-dev"] === "true");
+  assert.ok(marketCard && shadowedCard);
+
+  // Verify shadowed card shows local_error, disables all lifecycle controls, omits ingress, and keeps Unregister enabled.
+  const errBanner = findAll(shadowedCard, n => n.attrs["data-ext-local-error"] !== undefined)[0];
+  assert.ok(errBanner && errBanner.textContent.includes("shadowed"));
+  assert.equal(findAll(shadowedCard, n => n.attrs["data-ext-reconsent-banner"] !== undefined).length, 0);
+  assert.equal(findAll(shadowedCard, n => n.attrs["data-ext-ingress"] !== undefined).length, 0);
+  assert.equal(findAll(shadowedCard, n => n.attrs["data-ext-enable"] === "shared-id")[0].disabled, true);
+  assert.equal(findAll(shadowedCard, n => n.attrs["data-ext-test"] === "shared-id")[0].disabled, true);
+  assert.equal(findAll(shadowedCard, n => n.attrs["data-ext-restart"] === "shared-id")[0].disabled, true);
+  for (const modeBtn of findAll(shadowedCard, n => n.attrs["data-ext-runmode"] !== undefined)) {
+    assert.equal(modeBtn.disabled, true);
+  }
+  const unregBtn = findAll(shadowedCard, n => n.attrs["data-ext-unregister"] === "shared-id")[0];
+  assert.equal(unregBtn.disabled, false);
+
+  // Arming Unregister on shadowed card must NEVER arm Uninstall on the marketplace card with the same ID.
+  await unregBtn.click();
+  const cardsAfterArm = findAll(panel.element, n => n.attrs["data-ext-card"] === "shared-id");
+  const marketArmed = cardsAfterArm.find(c => !c.attrs["data-ext-local-dev"]);
+  const shadowedArmed = cardsAfterArm.find(c => c.attrs["data-ext-local-dev"] === "true");
+  assert.equal(findAll(marketArmed, n => n.attrs["data-ext-uninstall-confirm"] === "shared-id").length, 0, "marketplace Uninstall must stay un-armed");
+  assert.equal(findAll(marketArmed, n => n.attrs["data-ext-uninstall"] === "shared-id").length, 1);
+
+  // Confirming Unregister on shadowed card does not call panel revoke explicitly when no panel is open,
+  // and posts to /api/extensions/local/unregister leaving marketplace card intact.
+  const revokeCountBefore = calls.filter(c => c.url.includes("/revoke")).length;
+  const confirmUnreg = findAll(shadowedArmed, n => n.attrs["data-ext-unregister-confirm"] === "shared-id")[0];
+  await confirmUnreg.click();
+  assert.equal(calls.filter(c => c.url.includes("/revoke")).length, revokeCountBefore);
+  assert.deepEqual(calls.find(c => c.url === "/api/extensions/local/unregister").body, {id: "shared-id"});
+  const remaining = findAll(panel.element, n => n.attrs["data-ext-card"] === "shared-id");
+  assert.equal(remaining.length, 1);
+  assert.ok(!remaining[0].attrs["data-ext-local-dev"]);
+
+  // Also verify findOverviewItem skips shadowed local entries if a panel is open on the authoritative extension.
+  shadowedPresent = true;
+  await panel.refresh();
+  const marketCard2 = findAll(panel.element, n => n.attrs["data-ext-card"] === "shared-id" && !n.attrs["data-ext-local-dev"])[0];
+  const toggleBtn = findAll(marketCard2, n => n.attrs["data-ext-panel-toggle"] === "shared-id:main")[0];
+  await toggleBtn.click();
+  const iframe = findAll(marketCard2, n => n.attrs["data-ext-panel-frame"] === "shared-id:main")[0];
+  const posted = [];
+  iframe.contentWindow = {postMessage(msg) { posted.push(msg); }};
+  panel._win.dispatchMessage({source: iframe.contentWindow, origin: "null", data: {wsExtPanel: "v1", channel: "chan-mkt", id: "ctx1", type: "get_context"}});
+  assert.equal(posted[posted.length - 1].ok, true, "postMessage must resolve authoritative marketplace item, not shadowed local item");
+  assert.equal(posted[posted.length - 1].result.name, "Marketplace Shared");
+  panel.destroy();
+});

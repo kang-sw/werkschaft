@@ -69,6 +69,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	MetaHostedDescendantPath:   false,
 	MetaUnregisterCheckPath:    false,
 	MetaPrunePath:              false,
+	"/internal/user-alert":     false,
 	"/agents/by-token/":        false,
 	pwaPrefix:                  true,
 	"publicAsset":              true,
@@ -87,7 +88,20 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 	if allowed, classified := daemonCurlAccessExemptPolicy[lower]; classified && !allowed {
 		return true
 	}
+	// Extension credential management is browser-only, including write-only
+	// credential routes which must not be mutated through agent self-curl.
+	parts := strings.Split(strings.Trim(lower, "/"), "/")
+	if len(parts) >= 4 && parts[0] == "api" && parts[1] == "extensions" {
+		if parts[2] == "sources" && parts[3] == "token" ||
+			parts[3] == "webhook-secret" || parts[3] == "config" ||
+			parts[3] == "auth" {
+			return true
+		}
+	}
 	switch {
+	case lower == "/api/ext/chat" || strings.HasPrefix(lower, "/api/ext/chat/"):
+		// Chat reads require per-conversation agent opt-in through the chat tools.
+		return true
 	case isExtensionIngressPath(lower):
 		// Webhook secrets and OAuth callbacks stay outside agent self-curl.
 		return true
