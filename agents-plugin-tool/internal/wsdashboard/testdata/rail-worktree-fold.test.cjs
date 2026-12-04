@@ -64,4 +64,20 @@ test('rollup counts live parents and children, caches builds, and refreshes afte
   f.wt.classList.add('wtcur'); f.wt.classList.remove('wtcol'); rail.wtRollup(f.root); assert.equal(f.wt.classList.contains('wtcur'), false);
   f.wt.classList.add('wtcol'); rail.wtRollup(f.root);
   window.wsT = key => key; window.wsTn = (key,n) => key + n; add(b,'qdot'); rail.wtRollup(f.root); assert.equal(f.slot.getAttribute('role'),'img'); assert.equal(f.slot.getAttribute('aria-label'),'js.rail.wt.hidden4'); assert.deepEqual(f.slot.children.map(n => n.className), ['wt-rollup-cnt','wt-rollup-dot','wt-rollup-sbn']);
+  delete window.wsT; delete window.wsTn;
+});
+// The shell's pre-paint marks builds the roll-up before i18n loads; a later
+// pass with unchanged rows must still fill in the localized labels.
+test('rollup labels fill in once translators load after the pre-paint build', () => {
+  delete window.wsT; delete window.wsTn;
+  const f = fixture(), a = add(f.box, 'rs'); add(a, 'hbr');
+  f.wt.classList.add('wtcol'); rail.wtRollup(f.root);
+  assert.deepEqual(f.slot.children.map(n => n.className), ['wt-rollup-cnt','wt-rollup-run']);
+  assert.equal(f.slot.getAttribute('aria-label'), null); assert.equal(f.slot.children[1].title, undefined);
+  window.wsT = key => 'T:' + key; window.wsTn = (key,n) => 'N:' + key + n;
+  rail.wtRollup(f.root);
+  assert.equal(f.slot.getAttribute('role'), 'img'); assert.equal(f.slot.getAttribute('aria-label'), 'N:js.rail.wt.hidden1'); assert.equal(f.slot.getAttribute('title'), 'N:js.rail.wt.hidden1');
+  assert.equal(f.slot.children[1].className, 'wt-rollup-run'); assert.equal(f.slot.children[1].title, 'T:js.rail.wt.working');
+  const first = f.slot.children[0]; rail.wtRollup(f.root); assert.equal(f.slot.children[0], first);
+  delete window.wsT; delete window.wsTn;
 });

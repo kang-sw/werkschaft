@@ -336,6 +336,31 @@ async function captureRail(page, dir, filename) {
     await page.reload();
     await page.locator(alphaSel + '.wtcol > .wthd > .wt-rollup > .wt-rollup-cnt').waitFor({ state: 'visible', timeout: 5000 });
     await page.locator(workSel + '.wtcol > .wthd > .wt-rollup > .wt-rollup-run').waitFor({ state: 'visible', timeout: 5000 });
+    // The pre-paint marks builds the roll-up before i18n loads; after the
+    // page initializes, the localized labels must be present, not cached away.
+    await page.waitForFunction(([a, w]) => {
+      const ar = document.querySelector(a + ' > .wthd > .wt-rollup');
+      const wr = document.querySelector(w + ' > .wthd > .wt-rollup');
+      return !!ar && !!wr && ar.getAttribute('aria-label') && wr.getAttribute('aria-label');
+    }, [alphaSel, workSel], { timeout: 5000 }).catch(() => {});
+    const reloadLabels = await page.evaluate(([a, w]) => {
+      const ar = document.querySelector(a + ' > .wthd > .wt-rollup');
+      const wr = document.querySelector(w + ' > .wthd > .wt-rollup');
+      return {
+        alphaRole: ar.getAttribute('role'),
+        alphaLabel: ar.getAttribute('aria-label'),
+        alphaTitle: ar.getAttribute('title'),
+        workLabel: wr.getAttribute('aria-label'),
+        runTitle: wr.querySelector('.wt-rollup-run')?.getAttribute('title') ?? null,
+      };
+    }, [alphaSel, workSel]);
+    assert.deepEqual(reloadLabels, {
+      alphaRole: 'img',
+      alphaLabel: '2 hidden sessions',
+      alphaTitle: '2 hidden sessions',
+      workLabel: '1 hidden session',
+      runTitle: 'A hidden session is working',
+    }, 'roll-up labels must be localized after reload (pre-paint build precedes i18n)');
     await checkHeadingBoxes(page, alphaSel, false);
 
     // SSE / rail-rows swap persistence test: update attnsess change count ±3 -> ±4 via /swap.

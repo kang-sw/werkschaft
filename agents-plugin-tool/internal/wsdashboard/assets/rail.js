@@ -982,7 +982,10 @@
       wt.classList.toggle("wtcur", cur);
       var slot = wt.querySelector(":scope > .wthd > .wt-rollup");
       if (!slot) return;
-      var sig = [rows.length, attn, working, sub].join("|");
+      // The shell's pre-paint marks runs before i18n loads; translator
+      // readiness is part of the cache key so labels fill in once it does.
+      var i18n = (typeof window.wsT === "function" ? "t" : "") + (typeof window.wsTn === "function" ? "n" : "");
+      var sig = [rows.length, attn, working, sub, i18n].join("|");
       if (slot.getAttribute("data-sig") === sig) return;
       var doc = slot.ownerDocument;
       slot.textContent = "";
