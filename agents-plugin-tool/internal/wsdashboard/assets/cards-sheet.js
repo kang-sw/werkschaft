@@ -242,6 +242,7 @@
     }
     n.setAttribute("data-max", "");
     sizeSheetFrames(n, true);
+    syncHoldAll();
     } finally { if (scrollUpdate) { scrollOwner.applyGeometryDelta("sheet", { layout: true }); scrollOwner.commitUpdate(scrollUpdate); } }
   }
   function sizeSheetFrames(n, maximized) {
@@ -256,6 +257,7 @@
     t.el.style.removeProperty("--sheet-inset");
     t.el.removeAttribute("data-max");
     sizeSheetFrames(t.el, false);
+    syncHoldAll();
     if (t.panelHosts) {
       t.panelHosts.forEach(function (h) { if (h && h.removeAttribute) h.removeAttribute("data-has-panel-max"); });
       t.panelHosts = null;

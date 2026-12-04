@@ -299,8 +299,10 @@
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
       persist();
       releaseSessionHold();
+      syncHoldAll();
       if (!first) { fetchMissing(); return; }
       [board, galEl].forEach(function (box) {
+        box.addEventListener("toggle", syncHoldAll, true);
         box.addEventListener("pointerdown", function (e) { titlePressStart(e); dragStart(e); });
         box.addEventListener("click", function (e) {
           var pp = e.target.closest && e.target.closest(".ppin");
@@ -436,6 +438,7 @@
     decorate: function (scope) { if (board) decorate(scope); },
     unfoldTopic: unfoldTopic,
     revealTopic: revealTopic,
+    syncHoldAll: syncHoldAll,
     onFrameWheel: onFrameWheel,
     zoomSteps: ZOOM_STEPS,
     buildZoomGroup: buildZoomGroup,

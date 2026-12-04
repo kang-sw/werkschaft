@@ -240,3 +240,38 @@ test('org editor closure follows an accepted decision for that staged draft', as
   assert.equal(await result, true);
   assert.equal(h.dialog(), undefined);
 });
+
+test('wsConfirm supports primary tone and backdropClose without triggering on synthetic keyboard clicks', async () => {
+  const h = page();
+  // Default remains danger and keeps backdrop clicks disabled.
+  const def = h.confirm('Delete item?');
+  const defDialog = h.dialog();
+  defDialog.getBoundingClientRect = () => ({ left: 100, right: 300, top: 100, bottom: 260 });
+  assert.equal(actions(defDialog)[1].className, 'pbtn danger');
+  defDialog.dispatchEvent(Object.assign(new Event('click'), { detail: 1, clientX: 10, clientY: 10 }));
+  assert.equal(defDialog.open, true);
+  actions(defDialog)[0].click();
+  assert.equal(await def, false);
+
+  // Primary tone uses .pbtn.go and backdropClose ignores clicks inside, child clicks, and synthetic (0,0) clicks.
+  const prim = h.confirm('Hold asks?', { accept: 'Hold', tone: 'primary', backdropClose: true });
+  const primDialog = h.dialog();
+  const [no, yes] = actions(primDialog);
+  primDialog.getBoundingClientRect = () => ({ left: 100, right: 300, top: 100, bottom: 260 });
+  assert.equal(yes.className, 'pbtn go');
+
+  // Inside dialog rect -> stays open.
+  primDialog.dispatchEvent(Object.assign(new Event('click'), { detail: 1, clientX: 150, clientY: 150 }));
+  assert.equal(primDialog.open, true);
+  // Child click -> stays open until no/yes handles it.
+  const labelClick = new Event('click', { bubbles: true });
+  primDialog.children[0].dispatchEvent(labelClick);
+  assert.equal(primDialog.open, true);
+  // Synthetic keyboard click (detail=0, clientX=0, clientY=0) -> never dismisses via backdropClose.
+  primDialog.dispatchEvent(Object.assign(new Event('click'), { detail: 0, clientX: 0, clientY: 0 }));
+  assert.equal(primDialog.open, true);
+  // Outside dialog rect -> cancels cleanly.
+  primDialog.dispatchEvent(Object.assign(new Event('click'), { detail: 1, clientX: 20, clientY: 20 }));
+  assert.equal(primDialog.open, false);
+  assert.equal(await prim, false);
+});
