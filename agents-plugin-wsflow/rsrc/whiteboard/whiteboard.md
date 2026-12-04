@@ -224,6 +224,11 @@ it.
 
 ## Query
 
+Held open items show `[open] [held]` on item lines; topic lines show
+`items: open M (N held)` when any open items are held. Holds are explicit user
+deferrals: held items remain `open`, and `wb:close` behavior is unchanged.
+Do not nag or re-raise held items unless new blocking information requires it.
+
 ```text
 whiteboard.query payload: {topic?, text?, closed?, entries?, since?, last?, kind?, panel?, entry?, id?, ids?, status?, depth?, fields?}
 ```

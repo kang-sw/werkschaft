@@ -59,6 +59,7 @@ type BoardArchiveSource interface {
 // when the session has no board or holds are unsupported.
 type BoardHoldSource interface {
 	SetBoardHold(reg Registration, itemID int, held bool) (heldIDs []int, ok bool, err error)
+	SetBoardHolds(reg Registration, itemIDs []int, held bool) (changedIDs []int, heldIDs []int, ok bool, err error)
 }
 
 // BoardCloseSource directly closes a topic without inbox or wake side effects.

@@ -9,7 +9,7 @@
     if (pending.open) pending.close();
   }, true);
 
-  window.wsConfirm = async function (message, { accept, cancel, opener = document.activeElement } = {}) {
+  window.wsConfirm = async function (message, { accept, cancel, opener = document.activeElement, tone = "danger", backdropClose = false } = {}) {
     if (pending) return false;
     var dialog = document.createElement("dialog");
     if (typeof dialog.showModal !== "function") return false;
@@ -30,7 +30,7 @@
     no.textContent = cancel ?? wsT("js.confirm.cancel");
     var yes = actions.appendChild(document.createElement("button"));
     yes.type = "button";
-    yes.className = "pbtn danger";
+    yes.className = tone === "primary" ? "pbtn go" : "pbtn danger";
     yes.textContent = accept ?? wsT("js.confirm.accept");
 
     return new Promise(function (resolve) {
@@ -42,7 +42,16 @@
         resolve(accepted);
       }
       // Keep the underlying view's outside-click handlers from dismissing it.
-      dialog.addEventListener("click", function (e) { e.stopPropagation(); });
+      dialog.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (!backdropClose || !dialog.open || e.target !== dialog) return;
+        if (!e.detail && !e.clientX && !e.clientY) return;
+        if (typeof dialog.getBoundingClientRect !== "function") return;
+        var rect = dialog.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
+          dialog.close();
+        }
+      });
       dialog.addEventListener("cancel", function (e) { e.preventDefault(); if (dialog.open) dialog.close(); });
       no.addEventListener("click", function () { if (dialog.open) dialog.close(); });
       yes.addEventListener("click", function () {

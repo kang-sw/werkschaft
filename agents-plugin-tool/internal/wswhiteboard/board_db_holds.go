@@ -1,5 +1,5 @@
-// Board database item holds (daemon-persisted user deferral state, never sent
-// to the agent). Additive schema v1 table: older binaries ignore item_holds
+// Board database item holds (daemon-persisted user deferral state, visible
+// read-only in whiteboard.query without agent nudges). Older binaries ignore item_holds
 // and never overwrite it.
 package wswhiteboard
 
@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -216,4 +217,72 @@ func boardApplyHoldClears(tx *sql.Tx, clearAll bool, clearIDs []int) error {
 		}
 	}
 	return nil
+}
+
+// SetHolds applies a user batch in one delta-only WAL transaction, without nudges.
+func (b *BoardDB) SetHolds(itemIDs []int, held bool) (changedIDs []int, heldIDs []int, err error) {
+	if b == nil {
+		return nil, nil, fmt.Errorf("whiteboard board DB unavailable")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.db == nil || b.state == nil {
+		return nil, nil, fmt.Errorf("whiteboard board DB unavailable")
+	}
+	openByID := make(map[int]Item)
+	for _, item := range b.state.Items {
+		if item.Status == StatusOpen {
+			openByID[item.ID] = item
+		}
+	}
+	seen := make(map[int]bool)
+	for _, id := range itemIDs {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		item, ok := openByID[id]
+		if !ok {
+			continue
+		}
+		prev, exists := b.holds[id]
+		want := boardItemHold{LoadedAt: b.state.LoadedAt, Changed: item.Changed}
+		if held && (!exists || prev != want) || !held && exists {
+			changedIDs = append(changedIDs, id)
+		}
+	}
+	slices.Sort(changedIDs)
+	if len(changedIDs) == 0 {
+		return nil, b.heldIDsLocked(), nil
+	}
+	tx, err := b.db.Begin()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	for _, id := range changedIDs {
+		if held {
+			_, err = tx.Exec(`INSERT OR REPLACE INTO item_holds(item_id,loaded_at,item_changed) VALUES(?,?,?)`, id, b.state.LoadedAt, openByID[id].Changed)
+		} else {
+			_, err = tx.Exec(`DELETE FROM item_holds WHERE item_id=?`, id)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	if b.holds == nil {
+		b.holds = make(map[int]boardItemHold)
+	}
+	for _, id := range changedIDs {
+		if held {
+			b.holds[id] = boardItemHold{LoadedAt: b.state.LoadedAt, Changed: openByID[id].Changed}
+		} else {
+			delete(b.holds, id)
+		}
+	}
+	b.armCheckpointLocked()
+	return changedIDs, b.heldIDsLocked(), nil
 }

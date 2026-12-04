@@ -697,3 +697,10 @@ func (c *SnapshotCache) readLiveStoresClock(h io.Writer, stateDir, replyID strin
 	previous.known = AllLiveStores
 	return previous, updatedAt, staleAt
 }
+
+func (s agentSessions) SetBoardHolds(reg Registration, itemIDs []int, held bool) ([]int, []int, bool, error) {
+	if hs, ok := s.inner.(BoardHoldSource); ok && !reg.Agent {
+		return hs.SetBoardHolds(reg, itemIDs, held)
+	}
+	return nil, nil, false, nil
+}

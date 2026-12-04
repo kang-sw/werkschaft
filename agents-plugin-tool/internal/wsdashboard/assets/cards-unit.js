@@ -168,6 +168,7 @@
     }
     if (isCard(u.el)) { u.paint(); if (!on) u.sized(); }
     else { decorate(); tidy(u); }
+    syncHoldAll();
     persist();
   }
   function topicUnit(sec) {

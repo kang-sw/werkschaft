@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6368a3093769612a
 sage-review-completeness-reviewed: 6368a3093769612a
+completed: 2026-12-04
 ---
 
 # Whiteboard Bulk Hold Button, Single-Transaction Batch API, and Agent `[held]` Visibility
@@ -173,3 +174,32 @@ Implement all three coordinated surfaces:
   - Optimistic batch sync & rollback: single `POST /s/<rid>/board/holds` request, immediate chip/pill/title sync, clean rollback + error toast on HTTP failure, no clobbering of concurrent per-item hold toggle.
 - **Playwright browser test (on w5090 with `WS_PLAYWRIGHT_MODULE` and `PLAYWRIGHT_BROWSERS_PATH`, dark & light themes):**
   - Session board page with multiple topics (one filtered out, one folded `data-size="fold"`, one with a drafted ask, multiple visible open asks across `#r-board` and docked `#bgal`): clicking `.board-hold-all` opens `dialog.rdeldlg.ws-confirm` with the exact eligible count; Escape and backdrop clicks cancel cleanly without posting; confirming executes one `POST /s/<rid>/board/holds`, marks only eligible visible asks held, updates topic header chips (`미결`/`보류`), floating pill, and rail dot, disables the toolbar button once count reaches 0, and preserves the folded topic's asks and the drafted ask unheld; worktree page omits the button.
+
+### Result (22f17962c) - 2026-12-04
+
+Implemented all three Phase 1 surfaces on `impl/develop/yeast-guide-basil` (forward-only fast-forwarded from `8140700c2` to `develop` `d106595b2` before edits per parent lead approval) across commits `fccb75686`, `1d31fee20`, `afcd82279`, and `22f17962c`:
+
+- **Server single-transaction batch hold API (`fccb75686`):**
+  - Added `wswhiteboard.BoardDB.SetHolds(itemIDs []int, held bool)` in `agents-plugin-tool/internal/wswhiteboard/board_db_holds.go` (single `b.mu.Lock()`, deduplication, single `openByID` scan, skip missing/non-open IDs, full `boardItemHold{LoadedAt: b.state.LoadedAt, Changed: item.Changed}` diff, zero SQLite writes on empty delta, one WAL transaction + one `armCheckpointLocked()` on non-empty delta, `b.generation` untouched) and updated the stale header comment.
+  - Extended `wsdashboard.BoardHoldSource` (`page.go`, `agent_sessions.go`, `mcp/dashboard_page.go`, and test stubs) with `SetBoardHolds` and added `POST /s/<reply-id>/board/holds` (`page_routes.go`, `board_hold_route.go`) enforcing `POST`, `sameOrigin`, `ValidReplyID`, session check, `64 KiB` body limit, non-empty `ids` (max 1000 positive int/string), required bool `held`, conditional single `d.index.Reread(replyID)` only when `len(changed) > 0`, and `200 OK` (`Cache-Control: no-store`) `{"held": [...], "changed": [...]}` while keeping `/board/hold` intact.
+- **Read-only `[held]` visibility & shipped guidance (`fccb75686`):**
+  - Added `QueryTopic.HeldCount`, `QueryResult.Held`, and `wswhiteboard.QueryWithHolds` (`query.go`, `query_entries.go`) with `Query` delegating with `nil`, rendering `[open] [held]` on held open item lines and `items: open M (N held)` on topic lines without mutating `*State` or changing non-held output or direct `panel`/`entry` retrieval.
+  - Updated `handleWhiteboardQuery` (`mcp/whiteboard_tools.go`) to pass `rec.boardHeld`, updated `QueryBoard` doc comment (`mcp/dashboard_board_peek.go`), documented `[held]` / `(N held)` and read-only deferral guidance in `agents-plugin-wsflow/rsrc/whiteboard/whiteboard.md`, and updated `agents-plugin-wsflow/rsrc/manifest.json` plus local embedded package assets.
+- **Toolbar bulk-hold button, modal, optimistic batch sync, CSS, & 11-locale i18n (`1d31fee20`, `22f17962c`):**
+  - Added `wbPill.visibleOpenAsks`, `wbPill.holdVisibleOpenAsks`, and `wbPill.onBulkHoldState` in `agents-plugin-tool/internal/wswhiteboard/assets/pill.js` (hoisted `folded(el, topic)`, `#r-board` + `#bgal` scope including `data-wb-offwindow`, excluding hidden/filtered/folded unless `[data-max]`/`[data-overview-live]`/closed `<details>`/`answered`/`held`, single `POST /s/<rid>/board/holds`, seq-guarded rollback, and `st._holdItemSeq` + `st._holdAppliedSeq` out-of-order protection added from `code-review-lite`).
+  - Extended `window.wsConfirm` (`confirm.js`) backward-compatibly with `tone: "primary"` (`.pbtn.go`) and `backdropClose: true` (outside-rect pointer clicks only).
+  - Added `.board-action.board-hold-all` using `<use href="#i-pause"/>` beside `#board-audit-slot` (`cards-toolbar.js`, `cards-mount.js`, `cards-sheet.js`, `cards-unit.js`, `overview.js`, `dashboard-board-mount.js`, `dashboard-board.css`), omitted on worktree pages, hidden on empty boards, synced with zero layout reads across filters/folds/maximize/Overview/`<details>` toggle/pill updates, with mid-modal `visibleOpenAsks()` intersection and `WsToast` error feedback, plus 8 new i18n keys across all 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/`.
+- **Tests & verification:**
+  - Local Node DOM unit tests (`pill-hold.test.cjs`, `confirmation.test.cjs`, `board-hold-all.test.cjs`, `board-export-handoff.test.cjs`): **29/29 pass**.
+  - Local `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: **pass**; LF line-ending check across all modified/added files: **pass (0 CRLF)**.
+  - Remote `w5090` `GOOS=windows go vet ./...`: **pass**.
+  - Remote `w5090` `go test -race -count=1`:
+    - `./internal/wsrsrc/...` (including `TestShippedManifestUpToDate`): **pass** (`2.072s`).
+    - `./internal/wsi18n/... -skip TestEveryUsedKeyIsInTheEnglishTable`: **pass** (`62.757s`; `TestEveryUsedKeyIsInTheEnglishTable` fails on base solely on pre-existing `js.loading` in `overview.js`, 0 failures on new keys).
+    - `./internal/wswhiteboard/... -run "TestBoardDB.*Hold|TestQuery|TestPill|TestHold"`: **pass** (`5.041s`, and re-verified after `22f17962c` in `3.829s`).
+    - `./internal/wsdashboard/... -run "TestBoardHoldRoute|TestBoardHoldReload|TestBoardHolds|TestConfirmation|TestBoardBulkHoldBrowser|TestHold" -skip "TestBoardHoldPillBrowser|TestBoardHoldScrollBrowser"`: **pass** (`77.624s`, and `TestBoardBulkHoldBrowser` dark/light Playwright test re-verified `-race` after `22f17962c` in `20.097s`; `TestBoardHoldPillBrowser` `?document=1` scroll root and `TestBoardHoldScrollBrowser` stale `.n` selector are pre-existing failures on base).
+    - `./internal/mcp/... -run "TestDashboardBoardHold|TestWhiteboard"`: **pass** (`58.525s`).
+  - `code-review-lite` (1 pass, artifact `cc032f76-01-findings.md`): 0 Critical, 1 Important (`pill.js` stale batch snapshot overwriting a newer completed per-item toggle), 0 Minor. Fixed in `22f17962c` with regression test and re-verified.
+- **Adaptations:**
+  - `SetHolds` uses `b.state.LoadedAt` (mirroring `SetHold`, as `Item` has no `LoadedAt` field) and `DashboardSessionSource.SetBoardHolds` mirrors `SetBoardHold`'s `useDirectory` + legacy import fallback (no `resolveBoard` helper exists).
+  - `.board-hold-all` renders `<svg class="li" aria-hidden="true"><use href="#i-pause"/></svg>` directly rather than `licon("pause")` because `#i-pause` lives in `sprite.svg` rather than the `#l-` Lucide prefix.
