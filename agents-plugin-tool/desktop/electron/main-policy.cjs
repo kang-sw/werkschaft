@@ -64,11 +64,12 @@ function windowOptions({ main, platform = process.platform, preload, icon, ownTi
   return options;
 }
 
-function buildCaps({ shellVersion, apiVersion, speech = false, update = true, tray = false, platform = process.platform }) {
+function buildCaps({ shellVersion, apiVersion, speech = false, audioDuck = false, update = true, tray = false, platform = process.platform }) {
   // No configured updater (empty pubkey / unknown bundle): omit update.v1.
   const features = BASE_FEATURES.filter((f) => update || f !== 'update.v1');
   if (platform === 'win32' || platform === 'linux') features.push('titlebar.v1');
   if (speech) features.push('speech.v1');
+  if (audioDuck) features.push('audio-duck.v1');
   if (tray) features.push('tray.v1');
   return Object.freeze({
     shell: 'electron',

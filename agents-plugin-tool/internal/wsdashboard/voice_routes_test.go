@@ -782,6 +782,64 @@ func TestVoiceCapabilitiesOrderNativeAndOpenRouterSharedKeyRules(t *testing.T) {
 	}
 }
 
+func TestVoicePTTDuckVolumePercent(t *testing.T) {
+	if got := (voiceSettings{}).effectivePTTDuckVolumePercent(); got != 15 {
+		t.Fatalf("zero-valued settings default = %d, want 15", got)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want int
+		set  bool
+	}{
+		{"absent", 15, false}, {"", 15, false}, {"bad", 15, false}, {"0", 0, true}, {"1", 1, true}, {"55", 55, true},
+		{"99", 99, true}, {"100", 100, true}, {"-1", 0, true}, {"101", 100, true}, {" 25 ", 25, true},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			d := authFixture(t)
+			home := t.TempDir()
+			opts := wsconfig.Options{ConfigHome: home}
+			// Exercise the actual global file reader, including invalid and absent values.
+			if err := os.MkdirAll(home, 0755); err != nil {
+				t.Fatal(err)
+			}
+			overrides := map[string]string{}
+			if tc.raw != "absent" {
+				overrides[VoicePTTDuckVolumePercentKey] = tc.raw
+			}
+			cfg := map[string]any{"overrides": overrides}
+			raw, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(home, "config.json"), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			d.config = &ConfigBackend{Options: opts}
+			settings := d.readVoiceSettings()
+			if settings.PTTDuckVolumePercentSet != tc.set {
+				t.Fatalf("presence = %v", settings.PTTDuckVolumePercentSet)
+			}
+			w := httptest.NewRecorder()
+			d.handleVoiceCapabilities(w, httptest.NewRequest(http.MethodGet, voicePrefix+"capabilities", nil))
+			var body map[string]json.RawMessage
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			value, ok := body["ptt_duck_volume_percent"]
+			if !ok {
+				t.Fatal("duck volume missing from JSON")
+			}
+			var got int
+			if err := json.Unmarshal(value, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 // GET /api/voice/capabilities always carries the effective silence-chunking
 // settings read from the global config file: defaults when unset or
 // unparsable, an explicit false honored, and the threshold clamped to the
@@ -854,7 +912,7 @@ func TestVoiceCapabilitiesSilenceChunkingSettings(t *testing.T) {
 	w := authServe(d, bad)
 	var empty voiceCapabilitiesResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &empty); err != nil || w.Code != http.StatusForbidden ||
-		!empty.SilenceChunking || empty.SilenceThresholdMs != 500 {
+		!empty.SilenceChunking || empty.SilenceThresholdMs != 500 || empty.PTTDuckVolumePercent != 15 {
 		t.Fatalf("rejected capabilities = %d %+v (%v)", w.Code, empty, err)
 	}
 }

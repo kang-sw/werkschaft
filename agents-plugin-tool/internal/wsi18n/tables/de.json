@@ -3301,6 +3301,8 @@
   "js.settings.key.dashboard.voice_openrouter_model.label": "OpenRouter-Transkriptionsmodell",
   "js.settings.key.dashboard.voice_openrouter_shared_key.description": "Erlaubt der OpenRouter-Sprachtranskription, den Werk-OpenRouter-API-Schlüssel (Konto) wiederzuverwenden, statt einen eigenen OpenRouter-(Sprache-)Schlüssel zu verlangen.",
   "js.settings.key.dashboard.voice_openrouter_shared_key.label": "Werk-OpenRouter-Schlüssel für Sprache wiederverwenden",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.description": "Während der Aufnahme: 0 schaltet die Systemausgabe stumm; 1–99 ist ein Anteil der aktuellen Lautstärke; 100 deaktiviert die Absenkung.",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.label": "Ausgabelautstärke bei Aufnahme",
   "js.settings.key.exec.native_tool_removal.description": "Startet vom Dashboard gehostete Sitzungen dieses Harness ohne native Shell- und Hintergrundprozess-Werkzeuge; Befehle laufen stattdessen über die ws-exec-Werkzeuge. Gilt bei jedem neuen Prozessstart; ausschalten, um die nativen Werkzeuge zu behalten.",
   "js.settings.key.exec.native_tool_removal.label": "Native Shell-Werkzeuge ersetzen",
   "js.settings.key.git.merge_size_extensions.description": "Durch Leerzeichen getrennte Endungen für die Prüfung der Merge-Größe.",

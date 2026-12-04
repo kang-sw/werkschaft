@@ -368,3 +368,27 @@ test('notify accepts additive options and exposes removable click subscriptions 
   assert.equal(secondary.exposed.werkschaftSecondary, true);
   assert.equal(secondary.exposed.werkschaftNotify, undefined);
 });
+
+test('audio-duck.v1 independently exposes a frozen tokenized IPC bridge', async () => {
+  for (const speech of [false, true]) {
+    for (const audioDuck of [false, true]) {
+      const features = [...CAPS.features, ...(speech ? ['speech.v1'] : []), ...(audioDuck ? ['audio-duck.v1'] : [])];
+      const h = load({ init: { origin: ORIGIN, caps: { ...CAPS, features } },
+        invoke: (_channel, payload) => Promise.resolve({ ok: true, token: payload.token ?? 42 }) });
+      assert.equal(!!h.exposed.werkschaftSpeech, speech);
+      const bridge = h.exposed.werkschaftAudioDuck;
+      assert.equal(!!bridge, audioDuck);
+      if (!audioDuck) continue;
+      assert.ok(Object.isFrozen(bridge));
+      assert.deepEqual(Object.keys(bridge).sort(), ['duck', 'heartbeat', 'restore']);
+      assert.deepEqual(await bridge.duck(15), { ok: true, token: 42 });
+      assert.deepEqual(await bridge.heartbeat(42), { ok: true, token: 42 });
+      assert.deepEqual(await bridge.restore(42), { ok: true, token: 42 });
+      assert.deepEqual(plain(h.invoked), [
+        [DASHBOARD.AUDIO_DUCK, { op: 'duck', percent: 15 }],
+        [DASHBOARD.AUDIO_DUCK, { op: 'heartbeat', token: 42 }],
+        [DASHBOARD.AUDIO_DUCK, { op: 'restore', token: 42 }],
+      ]);
+    }
+  }
+});

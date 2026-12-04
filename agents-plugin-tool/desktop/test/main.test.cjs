@@ -149,6 +149,12 @@ test('caps: base features, speech only when loaded, frozen', () => {
   assert.ok(policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' }).features.includes('titlebar.v1'));
   assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
   assert.ok(!caps.features.includes('speech.v1'));
+  assert.ok(!caps.features.includes('audio-duck.v1'));
+  for (const speech of [false, true]) for (const audioDuck of [false, true]) {
+    const features = policy.buildCaps({ shellVersion: 1, apiVersion: 1, speech, audioDuck }).features;
+    assert.equal(features.includes('speech.v1'), speech);
+    assert.equal(features.includes('audio-duck.v1'), audioDuck);
+  }
   assert.ok(policy.buildCaps({ shellVersion: 1, apiVersion: 1, speech: true }).features.includes('speech.v1'));
   assert.ok(!policy.buildCaps({ shellVersion: 1, apiVersion: 1, update: false }).features.includes('update.v1'));
   assert.ok(policy.buildCaps({ shellVersion: 1, apiVersion: 1, tray: true }).features.includes('tray.v1'));
@@ -342,88 +348,112 @@ test('main.cjs: a second instance quits at once and creates nothing', () => {
   for (const name of ['before-quit', 'will-quit', 'activate', 'window-all-closed']) assert.ok(events.includes(name), name);
 });
 
-test('native main window hosts pages, Retry reloads, recovery preserves drafts, and no-tray close stays reachable', async () => {
+async function startApp({ platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
+  nativeBridges = false, clock = new (require('./e1-fakes.cjs').FakeClock)() } = {}) {
   const { EventEmitter } = require('node:events');
   const { FakeWindow, FakeWebContents, FakeIpcMain } = require('./e1-fakes.cjs');
+  const { installNativeBridges } = require('../electron/native-bridges.cjs');
   const { DASHBOARD } = require('../electron/ipc-channels.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
   const source = require('node:fs').readFileSync(file, 'utf8');
+  const windows = [], exits = [], logs = [];
+  let started, exitOptions, cardOptions, appMenu, bridgeOptions;
+  const loadCalls = [], restoreReasons = [];
+  powerMonitor = powerMonitor || new EventEmitter();
+  const hooks = {};
+  const app = new EventEmitter();
+  Object.assign(app, { setName() {}, setPath() {}, requestSingleInstanceLock: () => true,
+    whenReady: () => ({ then(fn) { started = Promise.resolve().then(fn); return started; } }),
+    isPackaged: true, getVersion: () => '1.0.0', exit: code => exits.push(code), isReady: () => true });
+  class Window extends FakeWindow {
+    constructor(options) {
+      const contents = new FakeWebContents(); super(contents); windows.push(this);
+      this.options = options;
+      this.loaded = [];
+      contents.setZoomFactor = value => { this.zoom = value; };
+      contents.getZoomFactor = () => this.zoom || 1;
+      contents.loadURL = async url => { this.loaded.push(url); contents.navigate(url); };
+      contents.setWindowOpenHandler = handler => { this.openHandler = handler; };
+    }
+    loadURL(url) { return this.webContents.loadURL(url); }
+    isFullScreen() { return false; }
+    hide() { this.calls.push(['hide']); }
+  }
+  class Runtime extends EventEmitter {
+    async connect() { return { url: PIN + '/', origin: PIN }; }
+    async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
+    startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
+  }
+  class Tray {
+    constructor() { if (!trayPresent) throw new Error('no tray host'); }
+    setToolTip() {} setContextMenu() {} on() {} destroy() {}
+  }
+  const ipcMain = new FakeIpcMain();
+  const views = [];
+  class View {
+    constructor(options) {
+      this.options = options;
+      this.webContents = new FakeWebContents();
+      this.webContents.loadFile = () => {};
+      views.push(this);
+    }
+    setBounds(bounds) { this.bounds = bounds; }
+  }
+  const electron = { app, powerMonitor, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
+    Menu: { buildFromTemplate: template => template, setApplicationMenu(menu) { appMenu = menu; } },
+    nativeImage: { createEmpty: () => ({}) },
+    session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
+  const identity = requireFromMain('./identity.cjs');
+  const stubs = {
+    electron,
+    './speech-loader.cjs': {
+      loadSpeech(options) { loadCalls.push(['speech', options]); return speech; },
+      loadAudioDuck(options) { loadCalls.push(['audioDuck', options]); return audioDuck; },
+    },
+    './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths('/test-data') },
+    './runtime-manager.cjs': { RuntimeManager: Runtime },
+    './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
+    './close.cjs': { createExitController: options => { exitOptions = options; return {}; } },
+    './browser-cards.cjs': { BrowserCards: class {
+      constructor(options) { cardOptions = options; }
+      setZoom(value) { this.zoom = value; }
+      closeAll() {}
+    } },
+    './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
+  };
+  if (nativeBridges) stubs['./native-bridges.cjs'] = {
+    installNativeBridges(options) {
+      bridgeOptions = options;
+      const api = installNativeBridges(options);
+      const restore = api.audioDuckRestore;
+      api.audioDuckRestore = reason => { restoreReasons.push(reason); return restore(reason); };
+      return api;
+    },
+  };
+  const core = new Set(['./frontend-dump-shortcut.cjs', './companion-shortcut.cjs', './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs', './window-chrome.cjs']);
+  require('node:vm').runInNewContext(source + `
+hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection = waitForConnection; hooks.finalize = finalize;`, {
+    hooks,
+    require(name) {
+      if (Object.hasOwn(stubs, name)) return stubs[name];
+      if (name.startsWith('node:') || core.has(name)) return requireFromMain(name);
+      throw Object.assign(new Error(`Missing ${name}`), { code: 'MODULE_NOT_FOUND' });
+    },
+    __dirname: path.dirname(file), process: { platform, resourcesPath: '/tmp/.mount/app/resources', stderr: { write() {} } },
+    setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+  }, { filename: file });
+  await started;
+  await hooks.waitForConnection();
+  assert.deepEqual(exits, [], logs.join('\n'));
+  assert.equal(windows.length, 1);
+  return { windows, Window, exits, logs, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
+    bridgeOptions, loadCalls, powerMonitor, restoreReasons, clock };
+}
+
+test('native main window hosts pages, Retry reloads, recovery preserves drafts, and no-tray close stays reachable', async () => {
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
   for (const platform of ['linux', 'win32', 'darwin']) for (const trayPresent of [false, true]) {
-    const windows = [], exits = [], logs = [];
-    let started, exitOptions, cardOptions, appMenu;
-    const hooks = {};
-    const app = new EventEmitter();
-    Object.assign(app, { setName() {}, setPath() {}, requestSingleInstanceLock: () => true,
-      whenReady: () => ({ then(fn) { started = Promise.resolve().then(fn); return started; } }),
-      isPackaged: true, getVersion: () => '1.0.0', exit: code => exits.push(code), isReady: () => true });
-    class Window extends FakeWindow {
-      constructor(options) {
-        const contents = new FakeWebContents(); super(contents); windows.push(this);
-        this.options = options;
-        this.loaded = [];
-        contents.setZoomFactor = value => { this.zoom = value; };
-        contents.getZoomFactor = () => this.zoom || 1;
-        contents.loadURL = async url => { this.loaded.push(url); contents.navigate(url); };
-        contents.setWindowOpenHandler = handler => { this.openHandler = handler; };
-      }
-      loadURL(url) { return this.webContents.loadURL(url); }
-      isFullScreen() { return false; }
-      hide() { this.calls.push(['hide']); }
-    }
-    class Runtime extends EventEmitter {
-      async connect() { return { url: PIN + '/', origin: PIN }; }
-      async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
-      startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
-    }
-    class Tray {
-      constructor() { if (!trayPresent) throw new Error('no tray host'); }
-      setToolTip() {} setContextMenu() {} on() {} destroy() {}
-    }
-    const ipcMain = new FakeIpcMain();
-    const views = [];
-    class View {
-      constructor(options) {
-        this.options = options;
-        this.webContents = new FakeWebContents();
-        this.webContents.loadFile = () => {};
-        views.push(this);
-      }
-      setBounds(bounds) { this.bounds = bounds; }
-    }
-    const electron = { app, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
-      Menu: { buildFromTemplate: template => template, setApplicationMenu(menu) { appMenu = menu; } },
-      nativeImage: { createEmpty: () => ({}) },
-      session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
-    const identity = requireFromMain('./identity.cjs');
-    const stubs = {
-      electron,
-      './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths('/test-data') },
-      './runtime-manager.cjs': { RuntimeManager: Runtime },
-      './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
-      './close.cjs': { createExitController: options => { exitOptions = options; return {}; } },
-      './browser-cards.cjs': { BrowserCards: class {
-        constructor(options) { cardOptions = options; }
-        setZoom(value) { this.zoom = value; }
-        closeAll() {}
-      } },
-      './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
-    };
-    const core = new Set(['./frontend-dump-shortcut.cjs', './companion-shortcut.cjs', './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs', './window-chrome.cjs']);
-    require('node:vm').runInNewContext(source + `
-hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection = waitForConnection;`, {
-      hooks,
-      require(name) {
-        if (Object.hasOwn(stubs, name)) return stubs[name];
-        if (name.startsWith('node:') || core.has(name)) return requireFromMain(name);
-        throw Object.assign(new Error(`Missing ${name}`), { code: 'MODULE_NOT_FOUND' });
-      },
-      __dirname: path.dirname(file), process: { platform, resourcesPath: '/tmp/.mount/app/resources', stderr: { write() {} } },
-      setTimeout, clearTimeout,
-    }, { filename: file });
-    await started;
-    await hooks.waitForConnection();
-    assert.deepEqual(exits, [], logs.join('\n'));
-    assert.equal(windows.length, 1);
+    const { windows, Window, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu } = await startApp({ platform, trayPresent });
     const window = windows[0], event = { sender: window.webContents, senderFrame: { url: PIN + '/', parent: null } };
     assert.equal(exitOptions.getMainWindow(), window);
     assert.equal(exitOptions.getWindows()[0], window);
@@ -542,4 +572,71 @@ test('local fonts checks stay pinned to the dashboard origin', () => {
   assert.equal(policy.permissionCheckAllowed({ permission: 'local-fonts', requestingOrigin: PIN, pin: PIN }), true);
   assert.equal(policy.permissionCheckAllowed({ permission: 'local-fonts', requestingOrigin: 'https://example.com', pin: PIN }), false);
   assert.equal(policy.permissionCheckAllowed({ permission: 'unknown', requestingOrigin: PIN, pin: PIN }), false);
+});
+
+test('audio duck teardown restores unconditionally at every main-process lifecycle boundary', async () => {
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+  const { senderEvent } = require('./e1-fakes.cjs');
+  const boundaries = [
+    ['navigation', s => s.windows[0].webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })],
+    ['minimized', s => s.windows[0].emit('minimize')],
+    ['tray', s => s.windows[0].emit('close', { preventDefault() {} })],
+    ['closed', s => s.windows[0].emit('closed')],
+    ['render-process-gone', s => s.windows[0].webContents.emit('render-process-gone', {}, { reason: 'crashed' })],
+    ['suspend', s => s.powerMonitor.emit('suspend')],
+    ['shutdown', s => s.app.emit('will-quit')],
+  ];
+  for (const platform of ['darwin', 'win32']) for (const [reason, trigger] of boundaries) {
+    const calls = [];
+    const audioDuck = {
+      duck: () => 42, restore: (...args) => { calls.push(['restore', ...args]); return true; },
+      shutdown: () => calls.push(['shutdown']),
+    };
+    const powerMonitor = new (require('node:events').EventEmitter)();
+    const s = await startApp({ platform, audioDuck, powerMonitor, nativeBridges: true });
+    try {
+      const event = senderEvent(s.windows[0].webContents);
+      const caps = s.ipcMain.sendSync(DASHBOARD.INIT, event).caps;
+      assert.equal(caps.features.includes('audio-duck.v1'), true);
+      assert.equal(caps.features.includes('speech.v1'), false);
+      assert.equal(s.bridgeOptions.audioDuck, audioDuck);
+      assert.deepEqual(s.loadCalls.map(([kind]) => kind), ['speech', 'audioDuck']);
+      assert.equal(powerMonitor.listenerCount('suspend'), 1);
+      assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, event, { op: 'duck', percent: 15 }), { ok: true, token: 42 });
+      assert.equal(s.clock.pending, 2);
+      s.windows[0].webContents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+      s.windows[0].webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+      assert.deepEqual(calls, [], 'iframe and same-document navigation keep the recording lease');
+      trigger(s);
+      assert.deepEqual(s.restoreReasons, [reason], platform + ': ' + reason);
+      assert.deepEqual(calls[0], ['restore'], reason + ' must omit the token');
+      assert.equal(s.clock.pending, 0, reason + ' must cancel both watchdogs');
+      s.clock.advance(300000);
+      if (reason !== 'shutdown') {
+        assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, event, { op: 'heartbeat', token: 42 }),
+          { ok: false, error: reason === 'closed' ? 'unauthorized' : 'stale_token' });
+      } else {
+        assert.deepEqual(calls, [['restore'], ['shutdown'], ['restore']], 'shutdown restores before native shutdown and bridge disposal');
+      }
+    } finally { s.hooks.finalize(); }
+    assert.equal(powerMonitor.listenerCount('suspend'), 0);
+    const count = calls.length;
+    powerMonitor.emit('suspend');
+    s.app.emit('will-quit');
+    s.hooks.finalize();
+    assert.equal(calls.length, count, 'finalize is idempotent and removes the suspend subscription');
+  }
+});
+
+test('audio duck lifecycle fallback survives missing bridges and throwing native cleanup', async () => {
+  const calls = [];
+  const s = await startApp({ audioDuck: {
+    duck: () => 1,
+    restore(...args) { calls.push(['restore', ...args]); throw new Error('device gone'); },
+    shutdown() { calls.push(['shutdown']); throw new Error('addon gone'); },
+  } });
+  assert.doesNotThrow(() => s.powerMonitor.emit('suspend'));
+  assert.doesNotThrow(() => s.hooks.finalize());
+  assert.deepEqual(calls, [['restore'], ['restore'], ['shutdown']]);
+  assert.equal(s.powerMonitor.listenerCount('suspend'), 0);
 });

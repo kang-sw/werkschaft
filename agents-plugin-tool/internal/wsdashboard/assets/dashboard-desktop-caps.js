@@ -24,6 +24,7 @@
     "capture.v1": function (win) { return !!(win.wsDaemonNativeCapture && typeof win.wsDaemonNativeCapture.capture === "function"); },
     "drag.v1": function (win) { return !!win.wsDaemonNativeDrag; },
     "notify.v1": function (win) { return !!win.werkschaftNotify; },
+    "audio-duck.v1": function (win) { return !!win.werkschaftAudioDuck; },
     "speech.v1": function (win) { return !!win.werkschaftSpeech; },
     "theme.v1": function (win) { return !!win.werkschaftThemeBridge; },
     "update.v1": function (win) { return !!(desktop(win) && desktop(win).update); },

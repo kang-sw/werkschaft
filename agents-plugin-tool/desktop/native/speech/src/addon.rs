@@ -16,7 +16,10 @@
 // sees these functions as unused.
 #![cfg_attr(test, allow(dead_code))]
 
-use std::sync::{Arc, OnceLock};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, OnceLock, PoisonError},
+};
 
 use napi::bindgen_prelude::Function;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
@@ -99,7 +102,50 @@ pub fn teardown(reason: String) {
 /// listener so nothing is queued into a JS environment that is going away.
 #[napi]
 pub fn shutdown() {
+    audio_restore(None);
     let controller = controller();
     controller.shutdown();
     controller.set_sink(None);
+}
+
+// An environment may call duck repeatedly. Remove its key at teardown so a
+// later Node environment can safely reuse the same napi_env address.
+static AUDIO_CLEANUP_ENVS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+
+#[napi]
+pub fn audio_duck(env: napi::Env, percent: u32) -> napi::Result<Option<u32>> {
+    let key = env.raw() as usize;
+    {
+        let mut envs = AUDIO_CLEANUP_ENVS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let envs = envs.get_or_insert_with(HashSet::new);
+        if !envs.contains(&key) {
+            env.add_env_cleanup_hook(key, |key| {
+                audio_restore(None);
+                if let Some(envs) = AUDIO_CLEANUP_ENVS
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_mut()
+                {
+                    envs.remove(&key);
+                }
+            })?;
+            envs.insert(key);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::install_lifecycle_observers(None);
+    Ok(crate::AUDIO_DUCK
+        .get_or_init(|| {
+            crate::audio_duck::AudioDuckController::new(crate::PlatformAudioDuckBackend)
+        })
+        .duck(percent))
+}
+
+#[napi]
+pub fn audio_restore(token: Option<u32>) -> bool {
+    crate::AUDIO_DUCK
+        .get()
+        .is_some_and(|controller| controller.restore(token))
 }

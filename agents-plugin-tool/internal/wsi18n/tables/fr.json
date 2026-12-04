@@ -3301,6 +3301,8 @@
   "js.settings.key.dashboard.voice_openrouter_model.label": "Modèle de transcription OpenRouter",
   "js.settings.key.dashboard.voice_openrouter_shared_key.description": "Permet à la transcription vocale OpenRouter de réutiliser la clé API Werk OpenRouter (Compte) au lieu d'exiger une clé OpenRouter (Voix) dédiée.",
   "js.settings.key.dashboard.voice_openrouter_shared_key.label": "Réutiliser la clé Werk OpenRouter pour la voix",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.description": "Pendant l’enregistrement : 0 coupe le son du système ; 1–99 est un pourcentage du volume actuel ; 100 désactive l’atténuation.",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.label": "Volume de sortie pendant l’enregistrement",
   "js.settings.key.exec.native_tool_removal.description": "Démarre les sessions hébergées par le tableau de bord pour ce harnais sans leurs outils natifs de shell et de processus en arrière-plan ; les commandes passent par les outils ws exec. S’applique à chaque nouveau démarrage de processus ; désactivez pour conserver les outils natifs.",
   "js.settings.key.exec.native_tool_removal.label": "Remplacer les outils shell natifs",
   "js.settings.key.git.merge_size_extensions.description": "Extensions séparées par des espaces soumises au contrôle de taille.",

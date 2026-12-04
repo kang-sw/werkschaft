@@ -3301,6 +3301,8 @@
   "js.settings.key.dashboard.voice_openrouter_model.label": "Модель транскрипции OpenRouter",
   "js.settings.key.dashboard.voice_openrouter_shared_key.description": "Разрешает голосовой транскрипции OpenRouter использовать API-ключ Werk OpenRouter (Аккаунт) вместо отдельного ключа OpenRouter (Голос).",
   "js.settings.key.dashboard.voice_openrouter_shared_key.label": "Использовать ключ Werk OpenRouter для голоса",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.description": "Во время записи: 0 отключает звук системы; 1–99 задаёт процент текущей громкости; 100 отключает приглушение.",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.label": "Громкость вывода при записи",
   "js.settings.key.exec.native_tool_removal.description": "Запускает сессии этого harness, размещённые в панели, без встроенных инструментов оболочки и фоновых процессов; команды выполняются через инструменты ws exec. Действует при каждом новом запуске процесса; выключите, чтобы сохранить встроенные инструменты.",
   "js.settings.key.exec.native_tool_removal.label": "Заменить встроенные инструменты оболочки",
   "js.settings.key.git.merge_size_extensions.description": "Расширения файлов, проверяемых при слиянии, через пробел.",

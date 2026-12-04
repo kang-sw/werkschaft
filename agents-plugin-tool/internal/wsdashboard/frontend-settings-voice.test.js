@@ -370,6 +370,7 @@ function mountVoiceSection(opts = {}) {
     request: async (url, body) => {
       if (url === "/api/config/set") {
         configWrites.push(body);
+        if (opts.configError) throw { code: opts.configError };
         return { ok: true };
       }
       if (url === "/api/config/reset") {
@@ -871,6 +872,45 @@ test("voice-model module loads before the voice section in the settings bundle a
     assert.doesNotMatch(m[2], /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/, `literal color in rule ${m[1].trim()}`);
   }
   assert.ok(checked >= 10, `expected the new picker/language rules to be checked, saw ${checked}`);
+});
+
+test("duck volume defaults, preserves zero, and clamps integer settings", () => {
+  const m = mountVoiceSection();
+  const compute = m.win.WsSettingsVoice.computeEffectiveVoiceConfig;
+  assert.equal(compute([]).pttDuckVolumePercent, 15);
+  for (const [value, want] of [[0, 0], ["0", 0], [45, 45], [-3, 0], [120, 100], ["bad", 15], ["", 15]]) {
+    assert.equal(compute([{key: "dashboard.voice_ptt_duck_volume_percent", value}]).pttDuckVolumePercent, want);
+  }
+});
+
+test("duck volume renders percent input and saves global numeric JSON", async () => {
+  const m = mountVoiceSection();
+  const input = m.section.element.querySelector("[data-voice-duck]");
+  assert.equal(input.type, "number");
+  assert.equal(input.min, "0");
+  assert.equal(input.max, "100");
+  assert.equal(input.step, "1");
+  assert.equal(input.value, "15");
+  assert.match(m.section.element.textContent, /%/);
+  input.value = "0";
+  input.dispatchEvent({type: "change"});
+  await flush();
+  assert.equal(m.configWrites[0].scope, "global");
+  assert.equal(m.configWrites[0].key, "dashboard.voice_ptt_duck_volume_percent");
+  assert.equal(m.configWrites[0].value, 0);
+  assert.equal(m.getChangeCount(), 1);
+});
+
+test("duck volume rolls back and reports save errors", async () => {
+  const m = mountVoiceSection({configError: "invalid_request"});
+  const input = m.section.element.querySelector("[data-voice-duck]");
+  input.value = "100";
+  input.dispatchEvent({type: "change"});
+  await flush();
+  assert.equal(input.value, "15");
+  assert.equal(input.disabled, false);
+  assert.equal(m.getChangeCount(), 0);
+  assert.match(m.section.element.textContent, /invalid_request/);
 });
 
 const CHUNK_ENTRY = v => ({ key: "dashboard.voice_silence_chunking", value: v, layers: [{ scope: "global", present: true, value: v }] });

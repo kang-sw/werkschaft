@@ -168,4 +168,38 @@ function loadSpeech({ resourcesDir, env = process.env, platform = process.platfo
   return null;
 }
 
-module.exports = { loadSpeech, sanitizeLocale, normalizeEvent, PACKAGE_NAME, ADDON_FILE };
+// Output ducking needs neither speech recognition support nor microphone
+// permission. Inspect the addon exports directly without starting its speech
+// controller (including a speech-only create()/available() probe).
+function loadAudioDuck({ resourcesDir, env = process.env, platform = process.platform, modulePath, require: load = require, log = () => {} } = {}) {
+  if (platform !== 'darwin' && platform !== 'win32') return null;
+  for (const candidate of candidates({ resourcesDir, env, modulePath })) {
+    let addon;
+    try { addon = load(candidate); }
+    catch (error) {
+      if (error && error.code !== 'MODULE_NOT_FOUND') log(`Native audio duck addon ${candidate} failed to load: ${error.message || error}`);
+      continue;
+    }
+    const duck = typeof addon?.audioDuck === 'function' ? addon.audioDuck : addon?.audio_duck;
+    const restore = typeof addon?.audioRestore === 'function' ? addon.audioRestore : addon?.audio_restore;
+    if (typeof duck !== 'function' || typeof restore !== 'function') continue;
+    return Object.freeze({
+      duck(percent) {
+        try {
+          const token = duck.call(addon, percent);
+          return Number.isInteger(token) && token > 0 ? token : null;
+        } catch { return null; }
+      },
+      restore(token) {
+        try { return Boolean(restore.call(addon, token == null ? null : token)); }
+        catch { return false; }
+      },
+      shutdown() {
+        try { restore.call(addon, null); } catch {}
+      },
+    });
+  }
+  return null;
+}
+
+module.exports = { loadSpeech, loadAudioDuck, sanitizeLocale, normalizeEvent, PACKAGE_NAME, ADDON_FILE };
