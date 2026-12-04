@@ -621,6 +621,7 @@
     btn.disabled = true;
     var heldBtns = doc.querySelectorAll ? Array.prototype.slice.call(doc.querySelectorAll("#r-convlive [data-steer]")) : [];
     heldBtns.forEach(function (b) { b.disabled = true; });
+    var heldOutbox = outbox.filter(function (m) { return m.acked && m.el && m.el.querySelector("[data-steer]"); });
     post("steer-all", {}, function (ok, res) {
       steeringAll = false;
       if (!ok) {
@@ -633,7 +634,7 @@
       if (res && res.remapped && typeof res.remapped === "object") {
         Object.keys(res.remapped).forEach(function (id) { outboxAdoptSteered(id, res.remapped[id]); });
       } else {
-        outbox.filter(function (m) { return m.acked && m.el && m.el.querySelector("[data-steer]"); }).forEach(outboxDrop);
+        heldOutbox.forEach(outboxDrop);
         outboxSync();
       }
       if (res && res.count > 0) noteOk(wsT("js.steer_all.ok"));

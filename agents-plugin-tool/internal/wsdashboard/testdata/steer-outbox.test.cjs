@@ -57,3 +57,21 @@ test("missing single-steer ID drops placeholder",()=>{
   ctx.request.done(true,{});
   assert.equal(root.children.length,0);
 });
+
+
+for (const count of [0, 1]) test("old daemon fallback preserves later acknowledgement, count=" + count, () => {
+  const {ctx, root} = fixture();
+  const laterEl = parse('<div class="held" data-entry="C"><button data-steer="C"></button><button data-cancel="C"></button></div>')[0];
+  const later = {acked:false, id:"C", el:laterEl, pics:[], user:"u", at:Date.now()};
+  ctx.outbox.push(later);
+  ctx.steerAllHeld({});
+  later.acked = true;
+  root.appendChild(laterEl);
+  ctx.request.done(true, {ok:true, count});
+  assert.equal(ctx.outbox.length, 1);
+  assert.equal(ctx.outbox[0], later);
+  assert.equal(root.children.length, 1);
+  assert.equal(root.children[0], laterEl);
+  assert.equal(laterEl.querySelector("[data-steer]").getAttribute("data-steer"), "C");
+  assert.equal(laterEl.querySelector("[data-cancel]").getAttribute("data-cancel"), "C");
+});
