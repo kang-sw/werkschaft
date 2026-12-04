@@ -263,6 +263,7 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		cfg.Lead = spec.Lead != nil
 		cfg.RigStudio = rigStudio
 		cfg.ClosedTurnID = spec.closedTurnID
+		cfg.SummarizeCompaction = spec.summarizeCompaction
 		if !rigStudio {
 			cfg.Skills = discoverWerkSkills(spec)
 		}

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -117,13 +118,14 @@ type StartSpec struct {
 	// RecoveredSteers are the unconsumed worker steers persisted before a
 	// holder reattach. A backend may use them to map replayed acknowledgements
 	// back to the runner without persisting backend request ids.
-	RecoveredSteers    []string
-	recoverExec        func(context.Context, string) (string, error)
-	restoredUsage      *wslive.Usage
-	closedTurnID       string
-	compactState       func(time.Time) compactionState
-	sessionSecret      string
-	modelContextWindow func(string) int64
+	RecoveredSteers     []string
+	recoverExec         func(context.Context, string) (string, error)
+	restoredUsage       *wslive.Usage
+	closedTurnID        string
+	compactState        func(time.Time) compactionState
+	summarizeCompaction func(context.Context, werk.CompactionSummaryRequest) ([]string, bool, error)
+	sessionSecret       string
+	modelContextWindow  func(string) int64
 	// compactAdvisory and compactHard are a worker's compaction.worker_*
 	// thresholds as loaded for this start (conv.loadCompaction). A backend
 	// whose harness compacts by itself maps them to its own automatic

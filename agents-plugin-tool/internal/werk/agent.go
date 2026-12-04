@@ -51,6 +51,24 @@ type correlatedWSTools interface {
 	CallCorrelated(context.Context, string, json.RawMessage, string) (CallResult, error)
 }
 
+// RequestProjection is a request snapshot. Input's slice header is cloned;
+// its element byte slices are read-only and must not be mutated.
+type RequestProjection struct {
+	Turn         int
+	Model        string
+	Instructions string
+	Input        []json.RawMessage
+}
+
+// TurnResult describes a completed, flushed turn.
+type TurnResult struct {
+	Turn          int
+	TurnID        string
+	Reason        string
+	Error         string
+	TranscriptLen int
+}
+
 // Config is what an Agent runs with.
 type Config struct {
 	// Dir is the session directory the conversation file lives under.
@@ -103,6 +121,15 @@ type Config struct {
 	// AfterToolBatch observes all results of one model response. A true result
 	// ends the turn at that boundary before any further model or tool work.
 	AfterToolBatch func(context.Context) bool
+	// SummarizeCompaction optionally supplies seven prose fields off the primary
+	// model. Unhandled, errored or invalid results fall back to self-summary.
+	SummarizeCompaction func(context.Context, CompactionSummaryRequest) ([]string, bool, error)
+	// TransformInput projects each outgoing request outside the agent lock.
+	// Its result never replaces the transcript or changes the recovery log.
+	TransformInput func(context.Context, RequestProjection) ([]json.RawMessage, error)
+	// AfterTurn observes a flushed turn after LineTurnEnd, outside the lock and
+	// before the next command. Its context follows the host, even after abort.
+	AfterTurn func(context.Context, TurnResult)
 
 	// Now is the clock (nil is time.Now). Sleep waits for d or the context
 	// (nil is a timer). Backoff is the delay before retry n, one-based (nil is
@@ -500,7 +527,7 @@ func (a *Agent) ServeCommands(ctx context.Context, cmds <-chan Command) error {
 				err = a.runDurableTurn(tctx, ctx, cmd)
 				return
 			}
-			a.runTurn(tctx, cmd.Text)
+			a.runTurn(tctx, ctx, cmd.Text)
 		}(done)
 	}
 	defer func() {
@@ -653,7 +680,7 @@ func (a *Agent) hasSteers() bool {
 }
 
 // runTurn runs one user turn to its end and reports it.
-func (a *Agent) runTurn(ctx context.Context, text string) {
+func (a *Agent) runTurn(ctx, host context.Context, text string) {
 	a.mu.Lock()
 	a.turn++
 	turn := a.turn
@@ -664,7 +691,7 @@ func (a *Agent) runTurn(ctx context.Context, text string) {
 		if recover() != nil {
 			result = durableEnd{Reason: ReasonError, Error: "the werk turn failed unexpectedly"}
 		}
-		a.endTurn(turn, result)
+		a.endTurn(host, turn, result)
 	}()
 	a.out.line(Line{T: LineTurnStart, Turn: turn})
 	a.out.line(Line{T: LineUser, Turn: turn, Text: text})
@@ -672,10 +699,10 @@ func (a *Agent) runTurn(ctx context.Context, text string) {
 	result, _ = a.loop(ctx, nil, turn, "", a.newTurnSearchBudget(0))
 }
 
-func (a *Agent) endTurn(turn int, result durableEnd) {
+func (a *Agent) endTurn(host context.Context, turn int, result durableEnd) {
 	// Complete the log before publishing the turn end, including after an
 	// interrupt. On a log failure the existing notice reports the cause.
-	a.log.Flush()
+	flushErr := a.log.Flush()
 	a.mu.Lock()
 	a.running, a.lastReason, a.lastError = false, result.Reason, result.Error
 	a.mu.Unlock()
@@ -689,6 +716,24 @@ func (a *Agent) endTurn(turn int, result durableEnd) {
 		UsageLimit: result.UsageLimit,
 		PlanPaused: result.PlanPaused,
 	})
+	if flushErr == nil {
+		a.afterTurn(host, turn, "", result)
+	}
+}
+
+// A hook cannot change the outcome of an already committed turn.
+func (a *Agent) afterTurn(host context.Context, turn int, turnID string, result durableEnd) {
+	if a.cfg.AfterTurn == nil {
+		return
+	}
+	if host == nil {
+		host = context.Background()
+	}
+	a.mu.Lock()
+	n := len(a.transcript)
+	a.mu.Unlock()
+	defer func() { _ = recover() }()
+	a.cfg.AfterTurn(host, TurnResult{Turn: turn, TurnID: turnID, Reason: result.Reason, Error: result.Error, TranscriptLen: n})
 }
 
 func classifyTurnError(err error) durableEnd {
@@ -887,14 +932,28 @@ func (a *Agent) request(ctx context.Context, turn int, budget *turnSearchBudget)
 		limit = DefaultMaxRetries
 	}
 	for attempt := 0; ; attempt++ {
-		wsReq, reserved := budget.reserve()
 		a.mu.Lock()
 		req := Request{
 			Model: a.model, Effort: a.effort, Instructions: a.instructions(),
 			Input: append([]json.RawMessage(nil), a.transcript...), Tools: a.defs,
-			WebSearch: wsReq,
 		}
 		a.mu.Unlock()
+		if a.cfg.TransformInput != nil {
+			projected, err := a.cfg.TransformInput(ctx, RequestProjection{Turn: turn, Model: req.Model, Instructions: req.Instructions, Input: req.Input})
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			switch {
+			case err != nil:
+				a.out.line(Line{T: LineNotice, Turn: turn, Text: "Input projection fell back to the transcript: " + Scrub(err.Error(), a.cfg.SummarySecrets...)})
+			case len(projected) == 0 && len(req.Input) > 0:
+				a.out.line(Line{T: LineNotice, Turn: turn, Text: "Input projection was empty; using the transcript"})
+			case len(projected) > 0:
+				req.Input = projected
+			}
+		}
+		wsReq, reserved := budget.reserve()
+		req.WebSearch = wsReq
 		resp, err := a.cfg.Endpoint.Respond(ctx, req, a.streamHandler(turn))
 		if err == nil {
 			if resp != nil {
