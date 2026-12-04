@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const {zip: writeZip} = require('./companion-zip-fixture.cjs');
+const {followupRegressions} = require('./companion-rig-studio-followups.browser.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, vrm0, vrm1, packs, downloads] = process.argv.slice(2);
 const shots = process.env.WS_STUDIO_CAPTURE_DIR;
@@ -134,6 +135,8 @@ async function checklist(page) {
     assert.equal((await save).status(),200);
     assert.deepEqual(fs.readFileSync(legacyFile),original);
     console.log('PASS v1 read-only -> v2 conversion + numeric chip save; backup SHA-256 '+sha(original));
+
+    await followupRegressions(context, {base, packId:vrm1, clipKey:key, ready});
 
     // Every drawer mode at both breakpoints; prop and badge schemas remain distinct.
     for (const [width,height] of [[1440,900],[1120,840]]) {

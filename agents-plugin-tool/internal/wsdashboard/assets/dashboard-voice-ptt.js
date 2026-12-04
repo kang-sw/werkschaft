@@ -630,6 +630,18 @@
       }
     }
 
+    // The recording lock can move focus outside the disabled composer.
+    // Leave the initial composer press (including capsules forwarded copies) alone.
+    function onDocKeyDown(e) {
+      // Recover before capture can hide a fresh press from the composer. A
+      // repeat also clears a failed hold, but cannot arm a new recording.
+      if (armed && active && controller && !isLiveState(controller.getState())) disarm();
+      if ((armed || active) && (isSpaceKey(e) || isImeKey(e)) &&
+          (e.repeat || active || !isComposerTarget(e.target))) {
+        e.preventDefault();
+      }
+    }
+
     function onDocKeyUp(e) {
       if (!armed && !active) return;
       if (!isSpaceKey(e) && !isImeKey(e)) return;
@@ -684,6 +696,9 @@
     boundTargets.forEach(function (target) {
       boundHandlers.forEach(function (h) { target.addEventListener(h[0], h[1]); });
     });
+    if (doc && doc.addEventListener) {
+      doc.addEventListener("keydown", onDocKeyDown, true);
+    }
     if (!opts.globalEvents && doc && doc.addEventListener) {
       doc.addEventListener("keyup", onDocKeyUp);
     }
@@ -705,6 +720,9 @@
           if (typeof target.removeEventListener !== "function") return;
           boundHandlers.forEach(function (h) { target.removeEventListener(h[0], h[1]); });
         });
+        if (doc && doc.removeEventListener) {
+          doc.removeEventListener("keydown", onDocKeyDown, true);
+        }
         if (!opts.globalEvents && doc && doc.removeEventListener) {
           doc.removeEventListener("keyup", onDocKeyUp);
         }

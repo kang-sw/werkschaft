@@ -1,0 +1,957 @@
+// Ground-agnostic Sky & Cloud Base GLSL contract and internal bake shaders.
+// Generalized from ocean-terrace-v3-layered/clouds.js: removes terrace/sea coupling,
+// exposes unified environment uniforms (uSunDir, uWindVec, uGroundFog, uSkyTint, uHaze,
+// uStyleWeights), and adds 0ms uniform-driven style grading (realistic / dramatic / painterly).
+
+export const CLOUD_TEX_WIDTH = 2048;
+export const CLOUD_TEX_HEIGHT = 512;
+export const SHADOW_TEX_SIZE = 256;
+export const SHADOW_EXTENT_M = 4000;
+export const LAYER_COUNT = 4;
+export const MAX_HEROES = 8;
+export const MAX_LOBES = 64;
+export const NOISE_SIZE = 64;
+
+const DEG = Math.PI / 180;
+
+export const LAYERS = [
+  { name: 'cirrus', w: 1024, h: 256, periodDeg: 200, el: [0.0, 1.30], sweep: 0.14, phaseGain: 0.45, texelRad: 0.0040 },
+  { name: 'hero', w: 2048, h: 512, periodDeg: 180, el: [-0.035, 0.84], sweep: 0.32, phaseGain: 1.0, texelRad: 0.0016 },
+  { name: 'bank', w: 2048, h: 512, periodDeg: 165, el: [-0.03, 0.50], sweep: 0.72, phaseGain: 1.0, texelRad: 0.0014 },
+  { name: 'near', w: 1024, h: 256, periodDeg: 150, el: [-0.03, 0.95], sweep: 1.22, phaseGain: 0.5, texelRad: 0.0030 },
+];
+for (const L of LAYERS) L.period = L.periodDeg * DEG;
+
+export const SHADOW_SCALES = [12000, SHADOW_EXTENT_M, 2000];
+export const SHADOW_FACTORS = [LAYERS[1].sweep, LAYERS[2].sweep, LAYERS[3].sweep];
+
+const glf = (x) => {
+  const v = Number(x);
+  return Number.isInteger(v) ? v.toFixed(1) : String(Number(v.toFixed(7)));
+};
+const vec4Of = (pick) => `vec4(${LAYERS.map(pick).map(glf).join(', ')})`;
+
+// ---------------------------------------------------------------------------
+// Public Ground-Agnostic GLSL Environment Contract
+// ---------------------------------------------------------------------------
+export const SKY_BASE_GLSL = `
+// ---- sky-base.js: ground-agnostic layered cloud sky, shadows, haze & style grade ----
+precision highp float;
+precision highp sampler2D;
+
+uniform sampler2D uCloudLayer0;   // far cirrus
+uniform sampler2D uCloudLayer1;   // hero cumulonimbus
+uniform sampler2D uCloudLayer2;   // mid-field cumulus bank
+uniform sampler2D uCloudLayer3;   // near puffs
+uniform sampler2D uCloudShadowMap;
+
+uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
+uniform vec3 uSunDir;             // normalized sun direction (+Y up, -Z forward)
+uniform vec4 uWindVec;            // xy: world XZ wind velocity (m/s), z: speed (m/s), w: sim time (s)
+uniform vec4 uGroundFog;          // rgb: linear fog/haze color, w: base aerial density
+uniform vec4 uSkyTint;            // rgb: sky ambient tint, w: exposure
+uniform float uHaze;              // atmospheric haze multiplier (0.2..2.2, default 1.0)
+uniform vec3 uStyleWeights;       // x: realistic, y: dramatic, z: painterly (sum = 1)
+uniform float uCloudsEnabled;     // 1.0 active, 0.0 hidden
+
+uniform vec3 uCloudZenith;
+uniform vec3 uCloudMid;
+uniform vec3 uCloudHorizon;
+uniform vec3 uCloudHaze;
+uniform vec3 uCloudSunColor;
+uniform vec3 uCloudAmbTop;
+uniform vec3 uCloudAmbBottom;
+uniform vec3 uCloudBounce;
+uniform vec3 uCloudSunGlow;
+uniform vec4 uCloudLook;          // silver lining, sun shafts, horizon mist, sun disk
+uniform vec2 uCloudShadowShift[3];
+
+const vec4 CLOUD_LAYER_PERIOD = ${vec4Of(L => L.period)};
+const vec4 CLOUD_LAYER_EL0 = ${vec4Of(L => L.el[0])};
+const vec4 CLOUD_LAYER_EL1 = ${vec4Of(L => L.el[1])};
+const vec4 CLOUD_LAYER_PHASE = ${vec4Of(L => L.phaseGain)};
+const vec3 SKY_LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+float cloudHg(float mu, float g) {
+  float g2 = g * g;
+  return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5);
+}
+
+float cloudShafts(vec3 d, float mu) {
+  vec3 a = normalize(cross(uSunDir, vec3(0.0, 1.0, 0.0)) + vec3(1e-5, 0.0, 0.0));
+  vec3 b = cross(a, uSunDir);
+  float ang = atan(dot(d, b), dot(d, a));
+  float r = 0.5 + 0.5 * (0.55 * sin(ang * 7.0 + 1.3) + 0.30 * sin(ang * 13.0 + 4.1)
+                       + 0.15 * sin(ang * 29.0 + 0.7));
+  float away = max(1.0 - mu, 0.0);
+  return smoothstep(0.50, 0.80, r) * exp(-away * 7.0) * (1.0 - exp(-away * 260.0)) * step(0.0, mu);
+}
+
+// Style-modulated Rayleigh/Mie analytic sky gradient (linear HDR).
+vec3 cloudSkyGradient(vec3 d, float mu) {
+  float y = max(d.y, 0.0);
+  float realW = uStyleWeights.x;
+  float dramW = uStyleWeights.y;
+  float paintW = uStyleWeights.z;
+
+  // Realistic: balanced Rayleigh gradient; Dramatic: deeper zenith & richer horizon contrast;
+  // Painterly: slightly lifted azure mid-band & luminous horizon glow.
+  float zenPow = mix(0.52, 0.46, dramW) + 0.06 * paintW;
+  vec3 zen = uCloudZenith * (1.0 - 0.24 * dramW + 0.08 * paintW);
+  vec3 hor = uCloudHorizon * (1.0 - 0.06 * dramW + 0.10 * paintW);
+  vec3 col = mix(hor, zen, pow(y, zenPow));
+
+  float b = (asin(min(y, 1.0)) - 0.40) / 0.25;
+  col = mix(col, uCloudMid * (1.0 - 0.12 * dramW + 0.10 * paintW), (0.48 + 0.10 * paintW) * exp(-b * b));
+
+  // Atmospheric haze band near horizon scales smoothly with uHaze.
+  float hazeBand = exp(-y * mix(34.0, 18.0, clamp((uHaze - 0.5) * 0.6, 0.0, 1.0)));
+  col += uCloudHaze * (0.18 * uHaze * hazeBand);
+  float mistAmt = clamp(uCloudLook.z * uHaze * (1.0 + 0.15 * realW), 0.0, 0.92);
+  col = mix(col, uCloudHaze, mistAmt * exp(-y * 44.0 / max(uHaze, 0.4)));
+
+  // Mie forward scattering aureole + crisp solar disk.
+  float mieGain = 0.0085 * (0.95 * realW + 1.25 * dramW + 1.15 * paintW) * mix(0.7, 1.35, clamp(uHaze * 0.7, 0.0, 1.0));
+  col += uCloudSunGlow * (mieGain * cloudHg(mu, 0.80) + 0.48 * exp((mu - 1.0) * 1600.0));
+
+  float shaftsGain = uCloudLook.y + 0.12 * dramW;
+  if (shaftsGain > 0.001) col += uCloudSunGlow * (cloudShafts(d, mu) * shaftsGain);
+
+  float ang = length(d - uSunDir);
+  col += uCloudSunGlow * (uCloudLook.w * (1.0 - smoothstep(0.0036, 0.0072, ang)));
+  return col;
+}
+
+vec4 cloudLayerFetch(int i, vec2 uv) {
+  if (i == 0) return textureLod(uCloudLayer0, uv, 0.0);
+  if (i == 1) return textureLod(uCloudLayer1, uv, 0.0);
+  if (i == 2) return textureLod(uCloudLayer2, uv, 0.0);
+  return textureLod(uCloudLayer3, uv, 0.0);
+}
+
+vec4 cloudLayerSample(int i, float az, float el) {
+  float el0 = CLOUD_LAYER_EL0[i];
+  float v = (el - el0) / (CLOUD_LAYER_EL1[i] - el0);
+  if (v <= 0.0 || v >= 1.0) return vec4(0.0);
+  float period = CLOUD_LAYER_PERIOD[i];
+  float u = fract(az / period + 0.5 + uLayerShift[i]);
+  vec4 s = cloudLayerFetch(i, vec2(u, v));
+  float back = abs(az) - 2.93;
+  if (back > 0.0) {
+    vec4 s2 = cloudLayerFetch(i, vec2(fract(u - sign(az) * (6.2831853 / period)), v));
+    s = mix(s, s2, 0.5 * smoothstep(0.0, 0.2115927, back));
+  }
+  return s;
+}
+
+vec3 cloudShade(vec4 s, float phase, float silver, float gain) {
+  float realW = uStyleWeights.x;
+  float dramW = uStyleWeights.y;
+  float paintW = uStyleWeights.z;
+
+  float g = clamp(s.g / max(s.a, 1e-4), 0.0, 1.0);
+  // Dramatic deepens cloud undersides and sharpens sunlit crests; Painterly lifts warm bounce & silver rims.
+  vec3 ambBot = uCloudAmbBottom * (0.95 * realW + 0.56 * dramW + 1.18 * paintW);
+  vec3 ambTop = uCloudAmbTop * (0.96 * realW + 0.88 * dramW + 1.12 * paintW);
+  vec3 amb = mix(ambBot, ambTop, g) * (0.62 + 0.38 * g)
+           + uCloudBounce * ((1.0 - g) * (1.0 - g)) * (0.9 * realW + 0.65 * dramW + 1.35 * paintW);
+
+  float ph = mix(0.42, phase, gain);
+  float sunBoost = 0.94 * realW + 1.24 * dramW + 1.08 * paintW;
+  float direct = s.r * (0.55 + 1.05 * ph) * sunBoost;
+  // Subtle realistic softness vs dramatic contrast curve on direct scattering.
+  direct = mix(direct, pow(max(direct, 0.0), 1.16) * 1.15, dramW);
+  float rimTerm = s.b * (silver * gain) * (0.75 * realW + 1.25 * dramW + 1.65 * paintW);
+  vec3 sunTint = mix(uCloudSunColor, uCloudSunColor * vec3(1.04, 1.00, 0.93), paintW);
+  return sunTint * (direct + rimTerm) + amb * s.a;
+}
+
+// Linear HDR sky radiance; .a is combined cloud opacity.
+vec4 sampleBakedSkyRGBA(vec3 dir) {
+  vec3 d = dir * inversesqrt(max(dot(dir, dir), 1e-12));
+  float mu = dot(d, uSunDir);
+  vec3 col = cloudSkyGradient(d, mu);
+  if (uCloudsEnabled < 0.5 || d.y <= -0.0299 || abs(d.y) > 0.9995) return vec4(col, 0.0);
+  float el = asin(clamp(d.y, -1.0, 1.0));
+  float az = atan(d.x, -d.z);
+  float phase = 0.72 * cloudHg(mu, 0.72) * uCloudLook.x + 0.28 * cloudHg(mu, -0.25);
+  float silver = 0.045 * uCloudLook.x * cloudHg(mu, 0.83);
+  float T = 1.0;
+  for (int i = 0; i < 4; ++i) {
+    vec4 s = cloudLayerSample(i, az, el);
+    if (s.a <= 1e-4) continue;
+    col = cloudShade(s, phase, silver, CLOUD_LAYER_PHASE[i]) + (1.0 - s.a) * col;
+    T *= 1.0 - s.a;
+  }
+  // Subtle extra horizon haze veil on very low clouds when uHaze > 1.
+  float lowHaze = clamp((uHaze - 0.85) * 0.45, 0.0, 0.55) * exp(-max(d.y, 0.0) * 18.0);
+  col = mix(col, uCloudHaze, lowHaze * (1.0 - T));
+  return vec4(col, 1.0 - T);
+}
+
+vec3 sampleBakedSky(vec3 dir) {
+  return sampleBakedSkyRGBA(dir).rgb;
+}
+
+// Sun transmittance in [floor, 1.0] at any world XZ point; 3 parallax scales drift with clouds.
+float sampleCloudShadow(vec2 worldXZ) {
+  if (uCloudsEnabled < 0.5) return 1.0;
+  float r = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[0])} + uCloudShadowShift[0]), 0.0).r;
+  float g = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[1])} + uCloudShadowShift[1]), 0.0).g;
+  float b = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[2])} + uCloudShadowShift[2]), 0.0).b;
+  float tr = clamp(r * g * b, 0.0, 1.0);
+  // Dramatic mode deepens sweeping ground cloud shadows; realistic keeps natural bounce floor.
+  float floorVal = 0.24 * uStyleWeights.x + 0.10 * uStyleWeights.y + 0.30 * uStyleWeights.z;
+  float gamma = 1.05 * uStyleWeights.x + 1.45 * uStyleWeights.y + 0.90 * uStyleWeights.z;
+  return mix(floorVal, 1.0, pow(tr, gamma));
+}
+
+// Unified Rayleigh/Mie aerial perspective & valley mist for all ground modules.
+vec3 applyAerialPerspective(vec3 col, vec3 worldPos, vec3 camPos) {
+  vec3 toP = worldPos - camPos;
+  float dist = length(toP);
+  vec3 viewDir = toP / max(dist, 1e-4);
+  float baseDensity = uGroundFog.w * uHaze;
+  // Exponential height falloff: thicker mist in valley basin, thinner on high alpine crests.
+  float hAvg = max(0.5 * (camPos.y + worldPos.y), 0.0);
+  float heightScale = exp(-hAvg * 0.00075);
+  float opticalDepth = dist * baseDensity * (0.48 + 0.52 * heightScale);
+  float fog = 1.0 - exp(-opticalDepth);
+
+  // Directional Mie in-scattering warms haze looking toward the sun, cools looking away.
+  float mu = max(dot(viewDir, uSunDir), 0.0);
+  vec3 fogCol = uGroundFog.rgb;
+  fogCol = mix(fogCol, uCloudHorizon * 0.92, clamp(dist / 9000.0, 0.0, 0.65));
+  fogCol += uCloudSunGlow * (0.14 * pow(mu, 5.0) * clamp(uHaze, 0.4, 1.8));
+  fogCol *= (1.0 - 0.12 * uStyleWeights.y + 0.08 * uStyleWeights.z);
+  return mix(col, fogCol, clamp(fog, 0.0, 0.95));
+}
+
+// 0ms uniform-driven style tone mapping & grading (linear HDR -> sRGB display).
+vec3 skyGrade(vec3 hdr) {
+  vec3 x = max(hdr * uSkyTint.w, vec3(0.0));
+  float realW = uStyleWeights.x;
+  float dramW = uStyleWeights.y;
+  float paintW = uStyleWeights.z;
+
+  // ACES Filmic (Narkowicz fit) for realistic & dramatic.
+  vec3 aces = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+
+  // Hue-preserving luminous grade for painterly (clean white cloud crowns, rich warm midtones).
+  float l = dot(x, SKY_LUMA);
+  float lm = (l * (2.51 * l + 0.03)) / (l * (2.43 * l + 0.59) + 0.14);
+  vec3 hue = x * (lm / max(l, 1e-5));
+  vec3 paintC = mix(hue, aces, smoothstep(0.45, 0.94, lm));
+  float over = max(max(paintC.r, paintC.g), paintC.b) - 1.0;
+  paintC += max(over, 0.0) * 0.40;
+
+  // Dramatic: gentle S-curve contrast push in linear-mapped space.
+  vec3 dramX = x * 1.12;
+  vec3 dramC = (dramX * (2.68 * dramX + 0.02)) / (dramX * (2.45 * dramX + 0.56) + 0.16);
+
+  vec3 c = aces * realW + dramC * dramW + paintC * paintW;
+  c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+
+  // Style saturation & subtle micro-contrast polish in display space.
+  float g = dot(c, SKY_LUMA);
+  float sat = 1.02 * realW + 1.08 * dramW + 1.15 * paintW;
+  c = mix(vec3(g), c, sat);
+  // Dramatic crispness (gentle S-curve in shadows/midtones).
+  vec3 sCurve = c * c * (3.0 - 2.0 * c);
+  c = mix(c, sCurve, 0.16 * dramW);
+  // Painterly warm lift.
+  c = mix(c, c * vec3(1.025, 1.005, 0.965), 0.55 * paintW);
+
+  // Subtle 8-bit blue-noise-free hash dither to eliminate sky banding.
+  float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+  return clamp(c + dither / 255.0, 0.0, 1.0);
+}
+// ---- end sky-base.js ----
+`;
+
+export const SNIPPET_UNIFORMS = [
+  'uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap',
+  'uLayerShift', 'uSunDir', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
+  'uStyleWeights', 'uCloudsEnabled',
+  'uCloudZenith', 'uCloudMid', 'uCloudHorizon', 'uCloudHaze', 'uCloudSunColor',
+  'uCloudAmbTop', 'uCloudAmbBottom', 'uCloudBounce', 'uCloudSunGlow', 'uCloudLook',
+  'uCloudShadowShift',
+];
+
+// ---------------------------------------------------------------------------
+// Internal Bake & Backdrop Shaders
+// ---------------------------------------------------------------------------
+
+export const FULLSCREEN_VERTEX = `#version 300 es
+precision highp float;
+out vec2 vNdc;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vNdc = p * 2.0 - 1.0;
+  gl_Position = vec4(vNdc, 0.0, 1.0);
+}`;
+
+// Sky backdrop rendered at far plane (z = 1.0) with depthFunc(LEQUAL) so occluded ground pixels skip shading.
+export const SKY_BACKDROP_VERTEX = `#version 300 es
+precision highp float;
+out vec2 vNdc;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vNdc = p * 2.0 - 1.0;
+  gl_Position = vec4(vNdc, 1.0, 1.0);
+}`;
+
+export const SKY_BACKDROP_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+${SKY_BASE_GLSL}
+in vec2 vNdc;
+out vec4 oFrag;
+
+uniform vec3 uCamForward;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+uniform vec2 uCamTan; // tanHalfX, tanHalfY
+
+void main() {
+  vec3 dir = normalize(uCamForward + uCamRight * (vNdc.x * uCamTan.x) + uCamUp * (vNdc.y * uCamTan.y));
+  vec3 hdr = sampleBakedSky(dir);
+  oFrag = vec4(skyGrade(hdr), 1.0);
+}`;
+
+// Periodic 64^3 3D Worley + gradient FBM volume.
+export const NOISE_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp int;
+uniform float uSlice;
+uniform float uSize;
+out vec4 outColor;
+
+uvec3 pcg3d(uvec3 v) {
+  v = v * 1664525u + 1013904223u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  v ^= v >> 16u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  return v;
+}
+vec3 rand3(vec3 cell, float period, uint seed) {
+  vec3 w = mod(cell, period);
+  uvec3 h = pcg3d(uvec3(ivec3(w + 0.5)) + uvec3(seed * 101u, seed * 7919u + 3u, seed * 3571u + 5u));
+  return vec3(h & uvec3(0xffffffu)) / 16777216.0;
+}
+float worley(vec3 p, float period, uint seed) {
+  vec3 x = p * period;
+  vec3 i = floor(x);
+  vec3 f = x - i;
+  float best = 8.0;
+  for (int dz = -1; dz <= 1; ++dz)
+  for (int dy = -1; dy <= 1; ++dy)
+  for (int dx = -1; dx <= 1; ++dx) {
+    vec3 o = vec3(float(dx), float(dy), float(dz));
+    vec3 v = o + 0.08 + rand3(i + o, period, seed) * 0.84 - f;
+    best = min(best, dot(v, v));
+  }
+  return sqrt(best);
+}
+float corner(vec3 i, vec3 f, vec3 o, float period, uint seed) {
+  vec3 g = rand3(i + o, period, seed) * 2.0 - 1.0;
+  return dot(normalize(g + vec3(1e-4)), f - o);
+}
+float gnoise(vec3 p, float period, uint seed) {
+  vec3 x = p * period;
+  vec3 i = floor(x);
+  vec3 f = x - i;
+  vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float a = corner(i, f, vec3(0, 0, 0), period, seed);
+  float b = corner(i, f, vec3(1, 0, 0), period, seed);
+  float c = corner(i, f, vec3(0, 1, 0), period, seed);
+  float d = corner(i, f, vec3(1, 1, 0), period, seed);
+  float e = corner(i, f, vec3(0, 0, 1), period, seed);
+  float g = corner(i, f, vec3(1, 0, 1), period, seed);
+  float h = corner(i, f, vec3(0, 1, 1), period, seed);
+  float k = corner(i, f, vec3(1, 1, 1), period, seed);
+  return mix(mix(mix(a, b, u.x), mix(c, d, u.x), u.y),
+             mix(mix(e, g, u.x), mix(h, k, u.x), u.y), u.z);
+}
+void main() {
+  vec3 p = vec3(gl_FragCoord.xy / uSize, uSlice);
+  float r = worley(p, 4.0, 1u);
+  float g = worley(p, 8.0, 2u);
+  float b = gnoise(p, 2.0, 5u) * 0.55 + gnoise(p, 4.0, 6u) * 0.30 + gnoise(p, 8.0, 7u) * 0.15;
+  float a = worley(p, 4.0, 3u);
+  outColor = vec4(clamp(r, 0.0, 1.0), clamp(g, 0.0, 1.0),
+                  clamp(0.5 + b * 0.95, 0.0, 1.0), clamp(a, 0.0, 1.0));
+}`;
+
+// Shared bake field (ground-agnostic: uses uRefAltitude instead of hardcoded ocean CAM_Y=18).
+const FIELD = `
+precision highp float;
+precision highp int;
+precision highp sampler3D;
+uniform sampler3D uNoise;
+uniform vec2 uRes;
+uniform float uScroll;
+uniform float uRefAltitude;
+uniform vec4 uLocal;     // condensation base (m), max puff radius (m), height/radius, coverage
+uniform vec4 uOptics;    // hero erosion (m), puff erosion (m), view extinction (/m), light extinction (/m)
+uniform ivec3 uQuality;  // primary steps, light steps, fine detail
+uniform float uPeriod;   // layer azimuth period (rad)
+uniform vec2 uElRange;   // layer elevation band (rad)
+uniform float uHazePerM;
+uniform float uAlphaScale;
+uniform float uTexelRad;
+out vec4 outColor;
+
+const float INV_2R = 7.848e-8;
+const float DOME_MID = 0.55;
+const vec4 LOCAL_W = vec4(0.50, 0.85, 0.42, 0.20);
+const float LOCAL_PUSH = 0.40 * 1.97;
+float gLocalScale = 1.0;
+
+float dome(float f) {
+  return sqrt(max(1.0 - 1.9 * f * f, 0.0) + 0.0025) - 0.05;
+}
+float smin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+float billow(vec3 np, vec4 w, float fp, bool fine, float sc, out float wisp) {
+  vec3 c = vec3(np.x, np.y - uScroll, np.z);
+  vec4 n0 = textureLod(uNoise, c * (0.00025 * sc), max(0.0, log2(fp * 0.016 * sc)));
+  float e = w.x * (dome(n0.r) - DOME_MID) + w.y * (dome(n0.g) - DOME_MID);
+  wisp = n0.b - 0.5;
+  if (fine) {
+    vec4 n1 = textureLod(uNoise, c * (0.001 * sc) + vec3(0.31, 0.17, 0.53),
+                         max(0.0, log2(fp * 0.064 * sc)));
+    e += w.z * (dome(n1.r) - DOME_MID) + w.w * (dome(n1.g) - DOME_MID);
+    wisp = (n1.b - 0.5) * 0.7 + wisp * 0.3;
+  }
+  return e;
+}
+float localSDF(vec3 pf, float fp, bool fine, float edge, out float hfrac) {
+  vec3 c = pf * 0.00025;
+  float F = textureLod(uNoise, vec3(c.x, 0.37, c.z), 0.0).a * 1000.0;
+  float wm = textureLod(uNoise, vec3(c.x, 0.61, c.z), 2.0).b;
+  float R = uLocal.y * gLocalScale * clamp((wm - 0.5) * 2.4 + uLocal.w * 1.25 - 0.18, 0.0, 1.0);
+  float h = (pf.y - uLocal.x) / uLocal.z;
+  float m = length(vec2(F, max(h, 0.0))) - R;
+  hfrac = clamp(h / max(R, 1.0), 0.0, 1.0);
+  float presence = clamp(R / 360.0, 0.0, 1.0);
+  float amp = uOptics.y * presence;
+  float base = uLocal.x - pf.y;
+  if (m - amp * LOCAL_PUSH > edge) return max(m - amp * LOCAL_PUSH, base);
+  float wisp;
+  float e = billow(pf, LOCAL_W, fp, fine, 1.0, wisp);
+  float d = m - amp * e * mix(0.55, 1.0, smoothstep(0.0, 0.3, hfrac)) + wisp * edge * 0.6 * presence;
+  return max(d, base);
+}
+float altitudeAt(float t, float dy) {
+  return uRefAltitude + t * dy + t * t * (1.0 - dy * dy) * INV_2R;
+}
+float tAtAltitude(float h, float dy) {
+  float k = (1.0 - dy * dy) * INV_2R;
+  float c = max(h - uRefAltitude, 1.0);
+  return 2.0 * c / (dy + sqrt(dy * dy + 4.0 * k * c));
+}
+float hazeOD(float t, float dy) {
+  float k = max(dy, 0.0) / 2600.0;
+  float path = k * t < 1e-3 ? t : (1.0 - exp(-k * t)) / k;
+  return uHazePerM * path;
+}
+vec3 rotAz(vec3 v, float a) {
+  float c = cos(a), s = sin(a);
+  return vec3(v.x * c - v.z * s, v.y, v.z * c + v.x * s);
+}
+float sunTerm(float od, float mu, float ndl) {
+  float beer = max(exp(-od), 0.28 * exp(-od * 0.25));
+  float powder = 1.0 - exp(-od * 2.0);
+  float powderMix = mix(1.0, 0.5 + 0.5 * powder, 0.55 * (0.5 - 0.5 * mu));
+  float form = mix(1.0, smoothstep(-0.35, 0.85, ndl), 0.68);
+  return beer * powderMix * form;
+}
+float topFade() {
+  return 1.0 - smoothstep(0.93, 0.995, gl_FragCoord.y / uRes.y);
+}
+`;
+
+export const HERO_FRAGMENT = `#version 300 es
+${FIELD}
+#define MAX_HEROES ${MAX_HEROES}
+#define MAX_LOBES ${MAX_LOBES}
+#define MAX_LOBES_PER_HERO 20
+#define MAX_STEPS 96
+uniform int uHeroCount;
+uniform vec4 uHeroA[MAX_HEROES];
+uniform vec4 uHeroB[MAX_HEROES];
+uniform vec4 uHeroC[MAX_HEROES];
+uniform vec3 uHeroSun[MAX_HEROES];
+uniform vec4 uLobes[MAX_LOBES];
+uniform vec4 uVeil;
+uniform float uVeilY;
+uniform float uBank;
+
+const vec4 HERO_W = vec4(0.62, 0.30, 0.16, 0.08);
+const float HERO_PUSH = 0.40 * 1.16;
+
+float heroRho(vec2 c, float az) {
+  float azi = atan(c.x, 1e-4 - c.y);
+  return uPeriod * floor((az - azi) / uPeriod + 0.5);
+}
+float heroMacro(int i, vec3 q) {
+  vec4 hb = uHeroB[i];
+  int first = int(hb.x + 0.5);
+  int count = int(hb.y + 0.5);
+  float d = 1e7;
+  for (int k = 0; k < MAX_LOBES_PER_HERO; ++k) {
+    if (k >= count) break;
+    vec4 L = uLobes[first + k];
+    d = smin(d, length(q - L.xyz) - L.w, 0.22 * L.w);
+  }
+  vec4 hc = uHeroC[i];
+  if (hc.w > 0.5) {
+    float e = length(vec2(length(q.xz) / hc.y, (q.y - hc.x) / hc.z));
+    d = smin(d, (e - 1.0) * hc.z, 0.9 * hc.z);
+  }
+  return d;
+}
+float heroSDF(int i, vec3 q, float fp, bool fine, float edge, out float hfrac) {
+  vec4 ha = uHeroA[i];
+  float amp = uHeroB[i].z;
+  vec4 hc = uHeroC[i];
+  if (hc.w > 0.5) amp *= 1.0 - 0.88 * smoothstep(hc.x - 2.4 * hc.z, hc.x - 0.3 * hc.z, q.y);
+  float m = heroMacro(i, q);
+  hfrac = clamp((q.y - uLocal.x) / max(ha.z - uLocal.x, 1.0), 0.0, 1.0);
+  float base = uLocal.x - q.y;
+  if (m - amp * HERO_PUSH > edge) return max(m - amp * HERO_PUSH, base);
+  float wisp;
+  float e = billow(q + vec3(ha.x, 0.0, ha.y), HERO_W, fp, fine, 0.5, wisp);
+  float d = m - amp * e * mix(0.5, 1.0, smoothstep(0.0, 0.2, hfrac)) + wisp * edge * 0.6;
+  return max(d, base);
+}
+vec3 heroNormal(int i, vec3 q, float fp, float edge) {
+  float e = max(40.0, fp * 1.5);
+  vec2 k = vec2(1.0, -1.0);
+  float hf;
+  vec3 n = k.xyy * heroSDF(i, q + k.xyy * e, fp, false, edge, hf)
+         + k.yyx * heroSDF(i, q + k.yyx * e, fp, false, edge, hf)
+         + k.yxy * heroSDF(i, q + k.yxy * e, fp, false, edge, hf)
+         + k.xxx * heroSDF(i, q + k.xxx * e, fp, false, edge, hf);
+  return normalize(n + vec3(0.0, 1e-5, 0.0));
+}
+float heroLight(int i, vec3 q, vec3 sH, float fp) {
+  float od = 0.0, dist = 0.0, st = 48.0, hf;
+  for (int j = 0; j < 8; ++j) {
+    if (j >= uQuality.y) break;
+    float le = max(60.0, st * 0.6);
+    float d = heroSDF(i, q + sH * (dist + st * 0.5), max(fp, st * 0.5), false, le, hf);
+    od += clamp(-d / le, 0.0, 1.0) * st;
+    dist += st;
+    st *= 1.72;
+  }
+  return od * uOptics.w;
+}
+vec4 horizonBank(float az, float el) {
+  if (uBank <= 0.0 || el > 0.05) return vec4(0.0);
+  float ang = az * (6.2831853 / uPeriod);
+  float rr = 0.85 * uPeriod / 6.2831853;
+  vec3 ring = vec3(cos(ang), sin(ang), 0.0);
+  vec4 nA = textureLod(uNoise, ring * rr + vec3(0.5, 0.5, 0.29), 0.0);
+  vec4 nB = textureLod(uNoise, ring * (rr * 3.4) + vec3(0.1, 0.4, 0.83), 0.0);
+  float presence = smoothstep(0.36, 0.62, nA.b);
+  float top = 0.0022 + presence * (0.010 * dome(nA.r) + 0.006 * dome(nA.g)
+            + 0.0035 * dome(nB.r) + 0.0018 * dome(nB.g));
+  float e = max(el, 0.0);
+  float inside = top - e;
+  float aa = 0.0026;
+  float a = smoothstep(-aa * 0.6, aa * 0.9, inside) * uBank * 0.78;
+  float h = clamp(e / max(top, 1e-4), 0.0, 1.0);
+  float rim = 1.0 - smoothstep(0.0, aa * 2.5, inside);
+  return vec4(0.08 + 0.16 * h, 0.24 + 0.5 * smoothstep(0.1, 1.0, h), 0.2 + 0.6 * rim, 1.0) * a;
+}
+vec4 veilSheet(vec3 dir, float az, float ce) {
+  if (uVeil.w <= 0.0 || dir.y < 0.025) return vec4(0.0);
+  float rho = heroRho(uVeil.xy, az);
+  vec2 dH = vec2(sin(az - rho) * ce, -cos(az - rho) * ce);
+  float tv = (uVeilY - uRefAltitude) / dir.y;
+  vec2 p = dH * tv;
+  float dv = length(p - uVeil.xy) / uVeil.z;
+  if (dv >= 1.0) return vec4(0.0);
+  float lod = clamp(log2(tv * uTexelRad / 90.0), 0.0, 5.0);
+  float n1 = textureLod(uNoise, vec3(p.x / 42000.0, 0.23, p.y / 7000.0), lod).b;
+  float n2 = textureLod(uNoise, vec3(p.x / 10500.0, 0.57, p.y / 1750.0), lod + 0.5).b;
+  float strands = n1 * 0.62 + n2 * 0.38;
+  float a = (1.0 - smoothstep(0.35, 1.0, dv)) * (0.35 + 0.65 * smoothstep(0.38, 0.72, strands)) * uVeil.w;
+  a = clamp(a * smoothstep(0.025, 0.16, dir.y), 0.0, 0.8);
+  return vec4(0.30, 0.88, 0.40, 1.0) * a;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float az = (uv.x - 0.5) * uPeriod;
+  float elRaw = mix(uElRange.x, uElRange.y, uv.y);
+  float el = max(elRaw, 0.0005);
+  float ce = cos(el);
+  vec3 dir = vec3(sin(az) * ce, sin(el), -cos(az) * ce);
+
+  vec2 hDir[MAX_HEROES];
+  for (int i = 0; i < MAX_HEROES; ++i) {
+    hDir[i] = vec2(0.0, -1.0);
+    if (i >= uHeroCount) continue;
+    float azH = az - heroRho(uHeroA[i].xy, az);
+    hDir[i] = vec2(sin(azH) * ce, -cos(azH) * ce);
+  }
+  vec4 vl = veilSheet(dir, az, ce);
+  vec4 bk = horizonBank(az, elRaw);
+  vec4 bg = vl + (1.0 - vl.a) * bk;
+
+  float tIn[MAX_HEROES];
+  float tOut[MAX_HEROES];
+  float tStart = 1e9, tStop = 0.0;
+  for (int i = 0; i < MAX_HEROES; ++i) {
+    tIn[i] = 1e9;
+    tOut[i] = -1.0;
+    if (i >= uHeroCount) continue;
+    vec4 ha = uHeroA[i];
+    vec2 d2 = hDir[i];
+    float a = dot(d2, d2);
+    float b = dot(d2, ha.xy);
+    float disc = b * b - a * (dot(ha.xy, ha.xy) - ha.w * ha.w);
+    if (disc <= 0.0) continue;
+    float s = sqrt(disc);
+    float t0 = max((b - s) / a, 0.0);
+    float t1 = (b + s) / a;
+    if (dir.y > 1e-4) t1 = min(t1, (ha.z - uRefAltitude) / dir.y);
+    if (t1 <= t0) continue;
+    tIn[i] = t0;
+    tOut[i] = t1;
+    tStart = min(tStart, t0);
+    tStop = max(tStop, t1);
+  }
+
+  vec4 acc = vec4(0.0);
+  float T = 1.0;
+  vec3 N = vec3(0.0, 1.0, 0.0);
+  bool haveN = false;
+  float rimF = 0.0;
+  bool fine = uQuality.z > 0;
+  float t = tStart;
+  float run = 0.0;
+  vec4 lastS = vec4(0.0);
+  bool inCloud = false;
+  for (int it = 0; it < MAX_STEPS; ++it) {
+    if (it >= uQuality.x || t > tStop || T < 0.015) break;
+    float fp = max(5.0, t * uTexelRad);
+    float edge = max(28.0, fp * 1.3);
+    float y = altitudeAt(t, dir.y);
+    float bound = 1e9;
+    float dens = 0.0;
+    int src = -1;
+    float hfrac = 0.0;
+    vec3 lp = vec3(0.0);
+    for (int i = 0; i < MAX_HEROES; ++i) {
+      if (i >= uHeroCount) break;
+      if (t < tIn[i]) { bound = min(bound, tIn[i] - t); continue; }
+      if (t > tOut[i]) continue;
+      vec3 q = vec3(hDir[i].x * t - uHeroA[i].x, y, hDir[i].y * t - uHeroA[i].y);
+      float hf;
+      float d = heroSDF(i, q, fp, fine, edge, hf);
+      bound = min(bound, d);
+      float de = clamp(-d / edge, 0.0, 1.0) * uHeroB[i].w;
+      if (de > dens) { dens = de; src = i; hfrac = hf; lp = q; }
+    }
+    if (dens > 0.003 && src >= 0) {
+      float ds = clamp(edge * 0.7 + run * 0.2, 18.0, 420.0);
+      vec3 sH = uHeroSun[src];
+      vec3 dH = vec3(hDir[src].x, dir.y, hDir[src].y);
+      if (!haveN && dens > 0.18) {
+        N = heroNormal(src, lp, fp, edge);
+        haveN = true;
+        rimF = pow(1.0 - clamp(dot(N, -dH), 0.0, 1.0), 2.0);
+      }
+      float od = heroLight(src, lp, sH, fp);
+      float sunT = sunTerm(od, dot(dH, sH), dot(N, sH));
+      float g = clamp(0.62 * smoothstep(0.0, 0.8, hfrac) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
+      float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);
+      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-hazeOD(t, dir.y));
+      float a = 1.0 - exp(-dens * uOptics.z * ds);
+      acc += T * a * S;
+      T *= 1.0 - a;
+      run += ds;
+      t += ds;
+      lastS = S;
+      inCloud = true;
+    } else {
+      run = 0.0;
+      inCloud = false;
+      t += max(bound * 0.6, max(fp * 0.5, 8.0));
+    }
+  }
+  if (inCloud && T > 0.015 && t <= tStop) {
+    acc += T * lastS;
+    T = 0.0;
+  }
+  vec4 o = (acc + T * bg) * (uAlphaScale * topFade());
+  outColor = clamp(o, 0.0, 1.0);
+}`;
+
+export const PUFF_FRAGMENT = `#version 300 es
+${FIELD}
+#define MAX_STEPS 96
+#define MAX_RINGS 3
+uniform vec4 uRings[MAX_RINGS];
+uniform int uRingCount;
+uniform vec4 uField;
+uniform vec3 uSunW;
+uniform float uTheta;
+uniform float uSunScale;
+
+vec3 localNormalF(vec3 p, float fp, float edge) {
+  float e = max(30.0, fp * 1.5);
+  vec2 k = vec2(1.0, -1.0);
+  float hf;
+  vec3 n = k.xyy * localSDF(p + k.xyy * e, fp, false, edge, hf)
+         + k.yyx * localSDF(p + k.yyx * e, fp, false, edge, hf)
+         + k.yxy * localSDF(p + k.yxy * e, fp, false, edge, hf)
+         + k.xxx * localSDF(p + k.xxx * e, fp, false, edge, hf);
+  return n + vec3(0.0, 1e-5, 0.0);
+}
+float localLightF(vec3 p, vec3 sF, float fp, float fs) {
+  float od = 0.0, dist = 0.0, st = 36.0, hf;
+  for (int j = 0; j < 8; ++j) {
+    if (j >= uQuality.y) break;
+    float le = max(45.0, st * 0.6) * fs;
+    float d = localSDF(p + sF * (dist + st * 0.5), max(fp, st * 0.5) * fs, false, le, hf);
+    od += clamp(-d / le, 0.0, 1.0) * st;
+    dist += st;
+    st *= 1.62;
+  }
+  return od * uOptics.w;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float az = (uv.x - 0.5) * uPeriod;
+  float el = max(mix(uElRange.x, uElRange.y, uv.y), 0.0005);
+  float ce = cos(el);
+  vec3 dir = vec3(sin(az) * ce, sin(el), -cos(az) * ce);
+  float fs = uField.x;
+
+  float sp = (az + uTheta) / uPeriod;
+  float kA = -floor(sp + 0.5);
+  float fr = sp + kA;
+  float wB = 0.5 * smoothstep(0.40, 0.5, abs(fr));
+  float kB = kA - (fr >= 0.0 ? 1.0 : -1.0);
+  vec3 sunA = rotAz(uSunW, -(uTheta + kA * uPeriod));
+  vec3 sunB = rotAz(uSunW, -(uTheta + kB * uPeriod));
+  vec3 tang = vec3(cos(az), 0.0, sin(az));
+  vec3 radl = vec3(sin(az), 0.0, -cos(az));
+  vec3 sLA = vec3(dot(sunA, tang), sunA.y, dot(sunA, radl));
+  vec3 sLB = vec3(dot(sunB, tang), sunB.y, dot(sunB, radl));
+  vec3 vL = vec3(0.0, dir.y, ce);
+  float muA = dot(dir, sunA), muB = dot(dir, sunB);
+
+  float rEnd = uRings[0].y;
+  for (int j = 1; j < MAX_RINGS; ++j) if (j < uRingCount) rEnd = uRings[j].y;
+  float slabTop = uLocal.x + (uLocal.y * uLocal.z + uOptics.y * 0.6) / fs;
+  float tIn = max(tAtAltitude(uLocal.x - 20.0, dir.y), uRings[0].x / ce);
+  float tOut = min(tAtAltitude(slabTop, dir.y), rEnd / ce);
+
+  vec4 acc = vec4(0.0);
+  float T = 1.0;
+  vec3 N = vec3(0.0, 1.0, 0.0);
+  bool haveN = false;
+  float rimF = 0.0;
+  bool fine = uQuality.z > 0;
+  float t = tIn;
+  float run = 0.0;
+  vec4 lastS = vec4(0.0);
+  bool inCloud = false;
+  for (int it = 0; it < MAX_STEPS; ++it) {
+    if (it >= uQuality.x || t > tOut || T < 0.015) break;
+    float fp = max(5.0, t * uTexelRad);
+    float edge = max(28.0, fp * 1.3);
+    float y = altitudeAt(t, dir.y);
+    float rh = t * ce;
+    int ring = -1;
+    float nextR = 1e9;
+    vec4 R = vec4(0.0);
+    for (int j = 0; j < MAX_RINGS; ++j) {
+      if (j >= uRingCount) break;
+      vec4 Rj = uRings[j];
+      if (rh < Rj.x) nextR = min(nextR, Rj.x);
+      else if (rh <= Rj.y && ring < 0) { ring = j; R = Rj; }
+    }
+    if (ring < 0) {
+      run = 0.0;
+      inCloud = false;
+      if (nextR > 1e8) break;
+      t = max(t + 8.0, nextR / ce);
+      continue;
+    }
+    float xPer = R.z * 4000.0 / uPeriod;
+    float axz = xPer / rh;
+    float wr = smoothstep(R.x, R.x + R.w, rh) * (1.0 - smoothstep(R.y - R.w, R.y, rh));
+    float jit = (textureLod(uNoise, vec3(az / uPeriod * 3.0 + 0.11, uField.w + 0.21, rh / 20000.0), 1.0).b - 0.5) * 2600.0;
+    float big = textureLod(uNoise, vec3(az / uPeriod * 2.0 + 0.37, uField.w, rh / 30000.0), 1.0).b;
+    gLocalScale = wr * mix(1.0, smoothstep(0.36, 0.62, big), 0.8);
+    vec3 pf = vec3(az * xPer + jit + uField.y, uLocal.x + (y - uLocal.x) * fs, rh * fs + uField.z);
+    float edgeF = edge * fs;
+    float hf;
+    float d = localSDF(pf, fp * fs, fine, edgeF, hf);
+    float dens = clamp(-d / edgeF, 0.0, 1.0);
+    if (dens > 0.003) {
+      float ds = clamp(edge * 0.7 + run * 0.2, 18.0 / fs, 420.0 / fs);
+      vec3 ax = vec3(axz, fs, fs);
+      if (!haveN && dens > 0.18) {
+        N = normalize(localNormalF(pf, fp * fs, edgeF) * ax);
+        haveN = true;
+        rimF = pow(1.0 - clamp(dot(N, -vL), 0.0, 1.0), 2.0);
+      }
+      float sunT = sunTerm(localLightF(pf, sLA * ax, fp, fs), muA, dot(N, sLA));
+      if (wB > 0.0) {
+        float sunTB = sunTerm(localLightF(pf, sLB * ax, fp, fs), muB, dot(N, sLB));
+        sunT = mix(sunT, sunTB, wB);
+      }
+      float g = clamp(0.62 * smoothstep(0.0, 0.8, hf) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
+      float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);
+      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-hazeOD(t, dir.y));
+      float a = 1.0 - exp(-dens * uOptics.z * ds);
+      acc += T * a * S;
+      T *= 1.0 - a;
+      run += ds;
+      t += ds;
+      lastS = S;
+      inCloud = true;
+    } else {
+      run = 0.0;
+      inCloud = false;
+      t += max(d / max(axz, fs) * 0.6, max(fp * 0.5, 8.0));
+    }
+  }
+  if (inCloud && T > 0.015 && t <= tOut) {
+    acc += T * lastS;
+    T = 0.0;
+  }
+  acc.r *= uSunScale;
+  outColor = clamp(acc * (uAlphaScale * topFade()), 0.0, 1.0);
+}`;
+
+export const CIRRUS_FRAGMENT = `#version 300 es
+${FIELD}
+uniform vec4 uCirrus;
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float az = (uv.x - 0.5) * uPeriod;
+  float el = mix(uElRange.x, uElRange.y, uv.y);
+  float sy = sin(el);
+  if (sy < 0.02) { outColor = vec4(0.0); return; }
+  float t = (9400.0 - uRefAltitude) / sy;
+  float r = t * cos(el);
+  float X = az / uPeriod;
+  float lod = clamp(log2(t * uTexelRad / 120.0), 0.0, 5.0);
+  float shear = r / 9000.0;
+  float n1 = textureLod(uNoise, vec3(X * 3.0 + shear * 0.35 + uCirrus.y, 0.23, r / 7000.0 + uCirrus.z), lod).b;
+  float n2 = textureLod(uNoise, vec3(X * 12.0 + shear * 1.4, 0.57, r / 1750.0), lod + 0.5).b;
+  float strands = n1 * 0.62 + n2 * 0.38;
+  float field = textureLod(uNoise, vec3(X + 0.3, 0.41, r / 60000.0), 2.0).b;
+  float a = smoothstep(0.55, 0.82, strands) * smoothstep(0.44, 0.62, field) * uCirrus.x;
+  a = clamp(a * smoothstep(0.025, 0.16, sy), 0.0, 0.8) * uAlphaScale * topFade();
+  outColor = vec4(0.30, 0.88, 0.45, 1.0) * a;
+}`;
+
+export const SHADOW_FRAGMENT = `#version 300 es
+${FIELD}
+uniform vec3 uSunW;
+uniform vec4 uShadowK;
+uniform vec4 uSeedG;
+uniform vec4 uSeedB;
+
+float slabDepth(vec2 f, vec4 seed, vec2 sdir, float run, float sy) {
+  float fs = seed.z;
+  float top = uLocal.x + (uLocal.y * uLocal.z + uOptics.y * 0.5) / fs;
+  const int N = 20;
+  float dy = (top - uLocal.x) / float(N);
+  float od = 0.0;
+  for (int i = 0; i < N; ++i) {
+    float y = uLocal.x + (float(i) + 0.5) * dy;
+    vec2 xz = f + seed.xy + sdir * (run * y * fs);
+    float hf;
+    float d = localSDF(vec3(xz.x, uLocal.x + (y - uLocal.x) * fs, xz.y), 48.0, false, 70.0, hf);
+    od += clamp(-d / 70.0, 0.0, 1.0) * dy / sy;
+  }
+  return od;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 s = normalize(uSunW);
+  float horiz = length(s.xz);
+  vec2 sdir = horiz > 1e-4 ? s.xz / horiz : vec2(0.0);
+  float sy = max(s.y, 0.47);
+  float run = sqrt(max(1.0 - sy * sy, 0.0)) / sy;
+  float w = textureLod(uNoise, vec3(uv.x, 0.19, uv.y), 1.0).a;
+  float fine = textureLod(uNoise, vec3(uv.x * 4.0, 0.47, uv.y * 4.0), 0.0).b;
+  float m = textureLod(uNoise, vec3(uv.x, 0.71, uv.y), 2.0).b;
+  float blob = smoothstep(0.50, 0.22, w + (fine - 0.5) * 0.30) * smoothstep(0.40, 0.60, m);
+  float tR = 1.0 - 0.80 * blob * uShadowK.x;
+  float tG = exp(-slabDepth(uv * 4000.0, uSeedG, sdir, run, sy) * uShadowK.y);
+  float tB = exp(-slabDepth(uv * 4000.0, uSeedB, sdir, run, sy) * uShadowK.z);
+  outColor = vec4(tR, tG, tB, 1.0);
+}`;
+
+export const MIX_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D uA;
+uniform sampler2D uB;
+uniform float uMix;
+out vec4 outColor;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  outColor = mix(texelFetch(uA, p, 0), texelFetch(uB, p, 0), uMix);
+}`;
+
+export const DEBUG_LAYER_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vNdc;
+out vec4 oFrag;
+uniform sampler2D uDTex;
+uniform int uDMode;          // 0 cloud layer, 1 shadow map
+uniform float uDCursor;      // sweep cursor u in [0, 1)
+uniform float uDActive;      // 1 when this layer is currently morph-baking
+uniform float uDProgress;    // bake progress 0..1
+uniform vec3 uDTint;         // layer accent
+uniform vec2 uDSize;         // strip size in device pixels
+uniform float uDTime;
+
+void main() {
+  vec2 uv = vNdc * 0.5 + 0.5;
+  vec2 px = uv * uDSize;
+  vec4 s = texture(uDTex, uv);
+  vec3 c;
+  if (uDMode == 0) {
+    float a = clamp(s.a, 0.0, 1.0);
+    vec3 bg = mix(vec3(0.05, 0.11, 0.22), vec3(0.18, 0.34, 0.58), uv.y);
+    vec3 cloud = mix(vec3(0.72, 0.78, 0.88), vec3(0.98), smoothstep(0.2, 0.9, a));
+    c = mix(bg, cloud, a);
+    float dx = abs(px.x - fract(uDCursor) * uDSize.x);
+    dx = min(dx, uDSize.x - dx);
+    float pulse = 0.8 + 0.2 * sin(uDTime * 5.0);
+    c = mix(c, uDTint, (1.0 - smoothstep(0.6, 1.6, dx)) * pulse);
+    c += uDTint * exp(-dx * 0.35) * 0.35;
+    if (uDActive > 0.5) {
+      float bar = step(px.y, 3.0) * step(px.x, uDProgress * uDSize.x);
+      c = mix(c, vec3(1.0, 0.86, 0.42), bar);
+    }
+  } else {
+    vec3 tr = clamp(s.rgb, 0.0, 1.0);
+    float prod = tr.r * tr.g * tr.b;
+    c = mix(vec3(0.03, 0.05, 0.15), vec3(0.86, 0.94, 0.98), prod);
+    c = mix(c, tr * vec3(0.95, 0.9, 1.0), 0.35);
+  }
+  float edgeD = min(min(px.x, px.y), min(uDSize.x - px.x, uDSize.y - px.y));
+  vec3 frame = uDMode == 0 && uDActive > 0.5 ? vec3(1.0, 0.86, 0.42) : vec3(0.55, 0.60, 0.70);
+  c = mix(c, frame, 1.0 - smoothstep(0.5, 1.5, edgeD));
+  oFrag = vec4(c, 1.0);
+}`;

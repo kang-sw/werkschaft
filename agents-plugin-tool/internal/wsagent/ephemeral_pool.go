@@ -1320,32 +1320,169 @@ func (p *EphemeralPool) Close() error {
 	return nil
 }
 
-// extractJSONReply trims whitespace and strips a single enclosing markdown
-// fenced code block (```json ... ``` or ``` ... ```) if present.
-func extractJSONReply(reply string) string {
+// decodeSingleJSON accepts exactly one complete JSON value.
+func decodeSingleJSON(s string) (any, bool) {
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	var value, trailing any
+	if dec.Decode(&value) != nil {
+		return nil, false
+	}
+	return value, dec.Decode(&trailing) == io.EOF
+}
+
+// extractJSONReply prefers direct JSON, then a unique valid fenced block,
+// then a unique balanced object or array in surrounding prose.
+func extractJSONReply(reply string) (string, error) {
 	s := strings.TrimSpace(reply)
-	if strings.HasPrefix(s, "```") {
-		if nl := strings.IndexByte(s, '\n'); nl >= 0 {
-			body := s[nl+1:]
-			if end := strings.LastIndex(body, "```"); end >= 0 {
-				s = strings.TrimSpace(body[:end])
+	if _, ok := decodeSingleJSON(s); ok {
+		return s, nil
+	}
+	var found string
+	count := 0
+	lines := strings.Split(s, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		n := len(line) - len(strings.TrimLeft(line, "`"))
+		if n < 3 || strings.Contains(line[n:], "`") {
+			continue
+		}
+		for j := i + 1; j < len(lines); j++ {
+			close := strings.TrimSpace(lines[j])
+			if len(close) < n || strings.Trim(close, "`") != "" {
+				continue
+			}
+			body := strings.TrimSpace(strings.Join(lines[i+1:j], "\n"))
+			if _, ok := decodeSingleJSON(body); ok {
+				found = body
+				count++
+				if count > 1 {
+					return "", ErrInvalidJSONResponse
+				}
+			}
+			i = j
+			break
+		}
+	}
+	if count == 1 {
+		return found, nil
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] == '"' {
+			if end, ok := findQuotedLiteralEnd(s, i); ok {
+				i = end
+				continue
+			}
+		}
+		if s[i] != '{' && s[i] != '[' {
+			continue
+		}
+		end, ok := findBalancedJSONSpan(s, i)
+		if !ok {
+			return "", ErrInvalidJSONResponse
+		}
+		candidate := s[i : end+1]
+		if _, ok := decodeSingleJSON(candidate); ok {
+			found = candidate
+			count++
+			if count > 1 {
+				return "", ErrInvalidJSONResponse
+			}
+		}
+		i = end
+	}
+	if count == 1 {
+		return found, nil
+	}
+	return "", ErrInvalidJSONResponse
+}
+
+// findBalancedJSONSpan scans one top-level balanced {...} or [...] span
+// starting at start while respecting JSON string literals and escapes.
+func findBalancedJSONSpan(s string, start int) (int, bool) {
+	var stack []byte
+	quoted, escaped := false, false
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if quoted {
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				quoted = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			quoted = true
+		case '{':
+			stack = append(stack, '}')
+		case '[':
+			stack = append(stack, ']')
+		case '}', ']':
+			if len(stack) == 0 || stack[len(stack)-1] != c {
+				return 0, false
+			}
+			stack = stack[:len(stack)-1]
+		}
+		if len(stack) == 0 {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// findQuotedLiteralEnd returns the inclusive closing quote index of a
+// single-line quoted literal starting at start, unless an unmatched prose
+// quote would swallow the start of a valid balanced JSON span extending past
+// that closing quote.
+func findQuotedLiteralEnd(s string, start int) (int, bool) {
+	escaped := false
+	end := -1
+	for j := start + 1; j < len(s); j++ {
+		c := s[j]
+		if c == '\n' || c == '\r' {
+			return 0, false
+		}
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			end = j
+			break
+		}
+	}
+	if end < 0 {
+		return 0, false
+	}
+	for k := start + 1; k < end; k++ {
+		if s[k] != '{' && s[k] != '[' {
+			continue
+		}
+		if spanEnd, ok := findBalancedJSONSpan(s, k); ok && spanEnd > end {
+			if _, valid := decodeSingleJSON(s[k : spanEnd+1]); valid {
+				return 0, false
 			}
 		}
 	}
-	return s
+	return end, true
 }
 
 func validateResponseJSON(reply string, schema map[string]any) (string, error) {
-	cleaned := extractJSONReply(reply)
-	var value any
-	dec := json.NewDecoder(strings.NewReader(cleaned))
-	dec.UseNumber()
-	if err := dec.Decode(&value); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidJSONResponse, err)
+	cleaned, err := extractJSONReply(reply)
+	if err != nil {
+		return "", err
 	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		return "", fmt.Errorf("%w: trailing content after JSON value", ErrInvalidJSONResponse)
+	value, ok := decodeSingleJSON(cleaned)
+	if !ok {
+		return "", ErrInvalidJSONResponse
 	}
 	if err := validateSchemaValue(value, schema, "$"); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrSchemaViolation, err)

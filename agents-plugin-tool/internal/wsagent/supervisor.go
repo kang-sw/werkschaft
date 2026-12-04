@@ -17,7 +17,7 @@ import (
 
 // The worker supervisor watches a long-running spawned worker turn and,
 // through a two-stage EphemeralPool funnel, alerts the worker's parent when
-// the turn looks stuck in over-verification or a polling loop. A clock-only
+// the turn looks stuck or is wasting its budget. A clock-only
 // gate decides when a check runs; Stage 1 (triage) answers OK or WATCH, and
 // only a WATCH escalates at once to Stage 2 (alert), the sole stage whose
 // INTERVENE sends anything. Checks are daemon-internal one-shot calls, never
@@ -27,17 +27,21 @@ import (
 // Fixed supervisor clock and stage constants. Only the alert cooldown and
 // the per-turn alert cap are tunable (SupervisorPolicy).
 const (
-	supervisorTick          = 5 * time.Minute
-	supervisorTurnThreshold = 10 * time.Minute
-	supervisorCheckSpacing  = 15 * time.Minute
-	supervisorRetryBackoff  = time.Minute
-	supervisorTriageTimeout = 60 * time.Second
-	supervisorAlertTimeout  = 120 * time.Second
-	supervisorDiffTimeout   = 10 * time.Second
-	supervisorDiffCap       = 4 << 10
-	supervisorRingTail      = 20
-	supervisorBriefCap      = 1200
-	supervisorArgsCap       = 160
+	supervisorTick           = 5 * time.Minute
+	supervisorTurnThreshold  = 10 * time.Minute
+	supervisorCheckSpacing   = 15 * time.Minute
+	supervisorRetryBackoff   = time.Minute
+	supervisorTriageTimeout  = 60 * time.Second
+	supervisorAlertTimeout   = 120 * time.Second
+	supervisorDiffTimeout    = 10 * time.Second
+	supervisorDiffCap        = 4 << 10
+	supervisorRingTail       = 20
+	supervisorBriefCap       = 1200
+	supervisorArgsCap        = 240
+	supervisorReasonCap      = 600
+	supervisorUntrackedMax   = 20
+	supervisorExecJobsMax    = 10
+	supervisorMaxConcurrency = 4
 
 	// DefaultSupervisorCooldown spaces a worker's alerts; it survives turns.
 	DefaultSupervisorCooldown = wsconfig.DefaultWorkerSupervisorCooldownMinutes * time.Minute
@@ -180,8 +184,8 @@ func (r *Runner) startSupervisor() {
 	}()
 }
 
-// superviseTick starts one serial batch. A batch still running at the next
-// tick owns dispatch until it drains, so checks never pile up behind a pool slot.
+// superviseTick starts one bounded batch, serial within each stage's slot key.
+// The batch owns dispatch across ticks until both stages' queues drain.
 func (r *Runner) superviseTick(now time.Time) *sync.WaitGroup {
 	var wg sync.WaitGroup
 	w := r.supervisorWiring()
@@ -209,6 +213,7 @@ func (r *Runner) superviseTick(now time.Time) *sync.WaitGroup {
 			r.supervisorRunning = false
 			r.mu.Unlock()
 		}()
+		var candidates []supervisorCandidate
 		for _, c := range convs {
 			select {
 			case <-r.quit:
@@ -221,15 +226,71 @@ func (r *Runner) superviseTick(now time.Time) *sync.WaitGroup {
 			}
 			resolver := c.rolloutResolver(rec)
 			pol := w.Policy(&resolver, rec.Backend, rec)
-			if !pol.Enabled {
-				continue
-			}
-			pol = pol.withDefaults()
-			turn, ok := c.superviseGate(now, pol)
-			if ok {
-				r.superviseCheck(c, w, pol, turn)
+			if pol.Enabled {
+				candidates = append(candidates, supervisorCandidate{c: c, rec: rec, pol: pol.withDefaults()})
 			}
 		}
+		if len(candidates) == 0 {
+			return
+		}
+		stages, err := w.Stages()
+		if err != nil {
+			for _, candidate := range candidates {
+				if turn, ok := candidate.c.superviseGate(r.supervisorGateNow(now), candidate.pol); ok {
+					r.logSupervisor(candidate.rec, "stage roles unavailable: %v", err)
+					candidate.c.superviseTriageFinished(turn, r.opts.Now(), false)
+					candidate.c.superviseFinished(turn, false)
+				}
+			}
+			return
+		}
+		queues := make(map[ephemeralSlotKey][]supervisorCandidate)
+		for _, candidate := range candidates {
+			candidate.cfg = r.supervisorConfig(candidate.rec)
+			candidate.caller = r.supervisorCallerHarness(candidate.rec, w)
+			candidate.spec, candidate.tier, err = r.supervisorTarget(candidate.cfg, w.Pool, stages.Triage,
+				candidate.caller, r.RootLeadHarness(AgentCaller{Parent: ParentRef{ReplyID: candidate.rec.ReplyID}, Harness: candidate.caller}))
+			if err != nil {
+				if turn, ok := candidate.c.superviseGate(r.supervisorGateNow(now), candidate.pol); ok {
+					r.logSupervisor(candidate.rec, "triage check failed: %v", err)
+					candidate.c.superviseTriageFinished(turn, r.opts.Now(), false)
+					candidate.c.superviseFinished(turn, false)
+				}
+				continue
+			}
+			key := slotKeyFor(candidate.spec)
+			queues[key] = append(queues[key], candidate)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			select {
+			case <-r.quit:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		batch := supervisorBatch{r: r, w: w, stages: stages, ctx: ctx,
+			sem:    make(chan struct{}, supervisorMaxConcurrency),
+			alerts: make(map[ephemeralSlotKey][]supervisorAlertJob)}
+		for _, queue := range queues {
+			batch.wg.Add(1)
+			go func() {
+				defer batch.wg.Done()
+				for _, candidate := range queue {
+					if !batch.acquire() {
+						return
+					}
+					turn, ok := candidate.c.superviseGate(r.supervisorGateNow(now), candidate.pol)
+					if !ok {
+						<-batch.sem
+						continue
+					}
+					batch.triage(candidate, turn)
+				}
+			}()
+		}
+		batch.wg.Wait()
 	}()
 	return &wg
 }
@@ -321,58 +382,117 @@ func (r *Runner) supervisorConfig(rec Record) wsconfig.Options {
 	return cfg
 }
 
-// supervisorSnapshot is a check's in-memory view of the worker turn.
-type supervisorSnapshot struct {
-	rec     Record
-	gap     *wslive.ToolSummary
-	ringDir string
-	cwd     string
+// supervisorGateNow refreshes admission after queue wait while retaining a
+// synthetic future tick if the runner clock has not caught up to it.
+func (r *Runner) supervisorGateNow(tick time.Time) time.Time {
+	now := r.opts.Now()
+	if tick.After(now) {
+		return tick
+	}
+	return now
 }
 
-// superviseCheck runs one check off every worker lock: snapshot, Stage 1,
-// and on WATCH Stage 2; an INTERVENE still current alerts the parent.
-func (r *Runner) superviseCheck(c *conv, w SupervisorWiring, pol SupervisorPolicy, turn int64) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
+type supervisorCandidate struct {
+	c      *conv
+	rec    Record
+	pol    SupervisorPolicy
+	cfg    wsconfig.Options
+	caller string
+	spec   AcquireSpec
+	tier   string
+}
+
+// supervisorSnapshot is a check's in-memory view of the worker turn.
+type supervisorSnapshot struct {
+	rec       Record
+	gap       *wslive.ToolSummary
+	telemetry wslive.TurnTelemetry
+	authority PermissionLevel
+	execJobs  []supervisorExecJob
+	ringDir   string
+	cwd       string
+}
+
+type supervisorExecJob struct {
+	id        string
+	command   string
+	startedAt int64
+}
+
+type supervisorAlertJob struct {
+	c      *conv
+	snap   supervisorSnapshot
+	pol    SupervisorPolicy
+	turn   int64
+	spec   AcquireSpec
+	tier   string
+	prompt string
+}
+
+// Stage 2 queues evaluate the Stage 1 snapshot captured before queue wait.
+// The settled-turn check still drops alerts whose turn ended while queued.
+type supervisorBatch struct {
+	r      *Runner
+	w      SupervisorWiring
+	stages SupervisorStages
+	ctx    context.Context
+	sem    chan struct{}
+	wg     sync.WaitGroup
+	mu     sync.Mutex
+	alerts map[ephemeralSlotKey][]supervisorAlertJob
+}
+
+func (b *supervisorBatch) acquire() bool {
+	select {
+	case b.sem <- struct{}{}:
+		// A ready semaphore must not win a select against an already closed quit.
 		select {
-		case <-r.quit:
-			cancel()
-		case <-ctx.Done():
+		case <-b.r.quit:
+			<-b.sem
+			return false
+		default:
+			return true
 		}
-	}()
-	alerted := false
-	triageSucceeded := false
+	case <-b.r.quit:
+		return false
+	}
+}
+
+func (c *conv) superviseFinished(turn int64, alerted bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sup.inFlight = false
+	if !alerted && c.sup.turn == turn {
+		c.sup.watch = false
+	}
+}
+
+func (b *supervisorBatch) triage(candidate supervisorCandidate, turn int64) {
+	r, c := b.r, candidate.c
+	ownsToken, handedOff, succeeded := true, false, false
 	defer func() {
-		if !triageSucceeded {
+		if ownsToken {
+			<-b.sem
+		}
+		if !succeeded {
 			c.superviseTriageFinished(turn, r.opts.Now(), false)
 		}
-		c.mu.Lock()
-		c.sup.inFlight = false
-		if !alerted && c.sup.turn == turn {
-			c.sup.watch = false
+		if !handedOff {
+			c.superviseFinished(turn, false)
 		}
-		c.mu.Unlock()
 	}()
 	snap, ok := c.superviseSnapshot(turn)
 	if !ok {
 		return
 	}
-	stages, err := w.Stages()
-	if err != nil {
-		r.logSupervisor(snap.rec, "stage roles unavailable: %v", err)
-		return
-	}
-	cfg := r.supervisorConfig(snap.rec)
-	prompt := r.supervisorPrompt(ctx, snap)
-	caller := r.supervisorCallerHarness(snap.rec, w)
-
-	triage, err := r.supervisorStage(ctx, w.Pool, cfg, stages.Triage, "supervisor-stage1", snap.rec.ReplyID, caller, prompt, supervisorTriageTimeout)
+	prompt := r.supervisorPrompt(b.ctx, snap)
+	triage, err := executeSupervisorStage(b.ctx, b.w.Pool, candidate.spec, candidate.tier, b.stages.Triage,
+		"supervisor-stage1", snap.rec.ReplyID, prompt, supervisorTriageTimeout)
 	if err != nil {
 		r.logSupervisor(snap.rec, "triage check failed: %v", err)
 		return
 	}
-	triageSucceeded = true
+	succeeded = true
 	c.superviseTriageFinished(turn, r.opts.Now(), true)
 	if triage.Verdict != supervisorWatch {
 		return
@@ -382,11 +502,72 @@ func (r *Runner) superviseCheck(c *conv, w SupervisorWiring, pol SupervisorPolic
 		c.sup.watch = true
 	}
 	c.mu.Unlock()
+	<-b.sem
+	ownsToken = false
 
-	alertPrompt := prompt + "\n\n## Triage note\n" + clipRunes(triage.Reason, supervisorBriefCap)
-	verdict, err := r.supervisorStage(ctx, w.Pool, cfg, stages.Alert, "supervisor-stage2", snap.rec.ReplyID, caller, alertPrompt, supervisorAlertTimeout)
+	select {
+	case <-r.quit:
+		return
+	default:
+	}
+	spec, tier, err := r.supervisorTarget(candidate.cfg, b.w.Pool, b.stages.Alert, candidate.caller,
+		r.RootLeadHarness(AgentCaller{Parent: ParentRef{ReplyID: snap.rec.ReplyID}, Harness: candidate.caller}))
 	if err != nil {
 		r.logSupervisor(snap.rec, "alert check failed: %v", err)
+		return
+	}
+	job := supervisorAlertJob{c: c, snap: snap, pol: candidate.pol, turn: turn, spec: spec, tier: tier,
+		prompt: prompt + "\n\n## Triage note\n" + clipRunes(triage.Reason, supervisorReasonCap)}
+	b.enqueue(job)
+	handedOff = true
+}
+
+func (b *supervisorBatch) enqueue(job supervisorAlertJob) {
+	key := slotKeyFor(job.spec)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, draining := b.alerts[key]
+	b.alerts[key] = append(b.alerts[key], job)
+	if !draining {
+		// The Stage 1 producer remains registered until after this Add, so
+		// Wait cannot see zero while another drain is being registered.
+		b.wg.Add(1)
+		go b.drainAlerts(key)
+	}
+}
+
+func (b *supervisorBatch) drainAlerts(key ephemeralSlotKey) {
+	defer b.wg.Done()
+	for {
+		b.mu.Lock()
+		queue := b.alerts[key]
+		if len(queue) == 0 {
+			delete(b.alerts, key)
+			b.mu.Unlock()
+			return
+		}
+		job := queue[0]
+		queue[0] = supervisorAlertJob{}
+		b.alerts[key] = queue[1:]
+		b.mu.Unlock()
+		if !b.acquire() {
+			// Keep popping after quit: every queued hand-off owns inFlight.
+			job.c.superviseFinished(job.turn, false)
+			continue
+		}
+		b.alert(job)
+		<-b.sem
+	}
+}
+
+func (b *supervisorBatch) alert(job supervisorAlertJob) {
+	r, c := b.r, job.c
+	alerted := false
+	defer func() { c.superviseFinished(job.turn, alerted) }()
+	verdict, err := executeSupervisorStage(b.ctx, b.w.Pool, job.spec, job.tier, b.stages.Alert,
+		"supervisor-stage2", job.snap.rec.ReplyID, job.prompt, supervisorAlertTimeout)
+	if err != nil {
+		r.logSupervisor(job.snap.rec, "alert check failed: %v", err)
 		return
 	}
 	if verdict.Verdict != supervisorIntervene {
@@ -394,25 +575,27 @@ func (r *Runner) superviseCheck(c *conv, w SupervisorWiring, pol SupervisorPolic
 	}
 	now := r.opts.Now()
 	c.mu.Lock()
-	current := !c.closed && c.turn && c.rec.TurnStartedAt == turn && c.sup.turn == turn
+	current := !c.closed && c.turn && c.rec.TurnStartedAt == job.turn && c.sup.turn == job.turn
 	if current {
 		c.sup.alerts++
-		c.sup.cooldownUntil = now.Add(pol.Cooldown)
+		c.sup.cooldownUntil = now.Add(job.pol.Cooldown)
 		c.sup.watch = false
 		alerted = true
 	}
 	c.mu.Unlock()
 	if !current {
-		r.logSupervisor(snap.rec, "dropped an alert for a turn that has settled")
+		r.logSupervisor(job.snap.rec, "dropped an alert for a turn that has settled")
 		return
 	}
-	r.deliverSupervisorAlert(*snap.rec.Parent, supervisorAlertText(snap.rec, now.Sub(time.UnixMilli(turn)), verdict.Evidence))
+	r.deliverSupervisorAlert(*job.snap.rec.Parent, supervisorAlertText(job.snap.rec, now.Sub(time.UnixMilli(job.turn)), verdict.Evidence))
 }
 
 // superviseSnapshot copies the worker's record and open tool gap in its loop
 // under inputMu -> mu; false when the turn it was gated for has settled.
 func (c *conv) superviseSnapshot(turn int64) (supervisorSnapshot, bool) {
 	var snap supervisorSnapshot
+	var dir string
+	var fallbackAuthority PermissionLevel
 	valid := false
 	c.do(func() {
 		c.inputMu.Lock()
@@ -423,11 +606,16 @@ func (c *conv) superviseSnapshot(turn int64) (supervisorSnapshot, bool) {
 			return
 		}
 		snap.rec = c.rec
+		dir = c.dir
+		if c.rec.ResolvedDefinition != nil {
+			fallbackAuthority = legacyWorkerPermission(*c.rec.ResolvedDefinition)
+		}
 		parent := *c.rec.Parent
 		snap.rec.Parent = &parent
 		if c.live != nil {
 			if c.live.st != nil {
 				snap.gap = c.live.st.ToolGap()
+				snap.telemetry = c.live.st.TurnTelemetry()
 			}
 			snap.ringDir = wslive.RingDir(c.live.dir)
 		}
@@ -437,6 +625,29 @@ func (c *conv) superviseSnapshot(turn int64) (supervisorSnapshot, bool) {
 		}
 		valid = true
 	})
+	if valid {
+		level, explicit, err := c.r.residentPermissionSelection(snap.rec.ReplyID, dir)
+		snap.authority = fallbackAuthority
+		if err == nil && explicit && level != "" {
+			snap.authority = level
+		}
+		if jobs, ok := c.r.execJobs().(compactionExecLister); ok {
+			views, _ := jobs.List(snap.rec.ReplyID)
+			for _, job := range views {
+				if job.Terminal() {
+					continue
+				}
+				command := strings.TrimSpace(job.Command)
+				if command == "" {
+					command = strings.Join(job.Argv, " ")
+				}
+				snap.execJobs = append(snap.execJobs, supervisorExecJob{id: job.ID, command: command, startedAt: job.StartedAt})
+				if len(snap.execJobs) == supervisorExecJobsMax {
+					break
+				}
+			}
+		}
+	}
 	return snap, valid
 }
 
@@ -472,6 +683,11 @@ func (r *Runner) supervisorStage(ctx context.Context, pool SupervisorPool, cfg w
 	if err != nil {
 		return supervisorReply{}, err
 	}
+	return executeSupervisorStage(ctx, pool, spec, routedTier, stage, role, sessionReplyID, prompt, timeout)
+}
+
+// executeSupervisorStage consumes a target resolved once before slot admission.
+func executeSupervisorStage(ctx context.Context, pool SupervisorPool, spec AcquireSpec, routedTier string, stage SupervisorStage, role, sessionReplyID, prompt string, timeout time.Duration) (supervisorReply, error) {
 	raw, err := pool.Execute(ctx, EphemeralRequest{
 		Acquire:        spec,
 		Prompt:         prompt,
@@ -573,7 +789,7 @@ func supervisorAlertText(rec Record, elapsed time.Duration, evidence string) str
 	if name == "" {
 		name = rec.ReplyID
 	}
-	fmt.Fprintf(&b, "Supervisor alert: worker %q (id:%s, %s) has been in its current turn for %s and may be stuck in over-verification or a loop.\n",
+	fmt.Fprintf(&b, "Supervisor alert: worker %q (id:%s, %s) has been in its current turn for %s and may be stuck or wasting turn budget.\n",
 		name, rec.ReplyID, rec.Backend, formatSupervisorElapsed(elapsed))
 	if evidence = strings.TrimSpace(evidence); evidence != "" {
 		fmt.Fprintf(&b, "Evidence: %s\n", clipRunes(evidence, supervisorBriefCap))
@@ -593,7 +809,24 @@ func (r *Runner) supervisorPrompt(ctx context.Context, snap supervisorSnapshot) 
 	start := time.UnixMilli(rec.TurnStartedAt)
 	elapsed := r.opts.Now().Sub(start)
 	var b strings.Builder
-	fmt.Fprintf(&b, "## Worker\nlabel: %s\nharness: %s\nturn elapsed: %s\n", rec.Label, rec.Backend, formatSupervisorElapsed(elapsed))
+	fmt.Fprintf(&b, "## Worker\nlabel: %s\nharness: %s\n", rec.Label, rec.Backend)
+	if snap.authority != "" {
+		fmt.Fprintf(&b, "authority: %s\n", snap.authority)
+	}
+	fmt.Fprintf(&b, "turn elapsed: %s\n", formatSupervisorElapsed(elapsed))
+	t := snap.telemetry
+	if t.HasContextTokens {
+		if t.ContextWindow > 0 {
+			fmt.Fprintf(&b, "context: %d/%d (%.1f%%)", t.ContextTokens, t.ContextWindow, t.ContextPercent)
+		} else {
+			fmt.Fprintf(&b, "context: %d tokens", t.ContextTokens)
+		}
+		if t.TurnAddedTokens > 0 {
+			fmt.Fprintf(&b, " (+%d this turn)", t.TurnAddedTokens)
+		}
+		b.WriteByte('\n')
+	}
+	fmt.Fprintf(&b, "turn tools: %d batches, %d calls (%d failed)\n", t.ToolBatches, t.ToolCallsDone+t.ToolCallsFailed, t.ToolCallsFailed)
 	fmt.Fprintf(&b, "\n## Initial brief\n%s\n", clipRunes(strings.TrimSpace(rec.InitialPrompt), supervisorBriefCap))
 	if latest := strings.TrimSpace(rec.LatestInstruction); latest != "" && latest != strings.TrimSpace(rec.InitialPrompt) {
 		fmt.Fprintf(&b, "\n## Latest instruction\n%s\n", clipRunes(latest, supervisorBriefCap))
@@ -604,32 +837,63 @@ func (r *Runner) supervisorPrompt(ctx context.Context, snap supervisorSnapshot) 
 	} else {
 		diff = defaultSupervisorDiff(ctx, snap.cwd)
 	}
+	hasDiff := strings.TrimSpace(diff) != ""
 	if diff = strings.TrimSpace(diff); diff == "" {
 		diff = "(no uncommitted changes, or unavailable)"
 	}
 	fmt.Fprintf(&b, "\n## Working tree (git diff --stat)\n%s\n", diff)
+	if snap.authority != PermissionReadOnly {
+		probe := r.supervisorUntracked
+		if probe == nil {
+			probe = defaultSupervisorUntracked
+		}
+		untracked := strings.TrimSpace(probe(ctx, snap.cwd))
+		if untracked != "" {
+			fmt.Fprintf(&b, "\n## Untracked files\n%s\n", untracked)
+		}
+		if !hasDiff && untracked == "" {
+			commits := r.supervisorCommits
+			if commits == nil {
+				commits = defaultSupervisorCommits
+			}
+			if text := strings.TrimSpace(commits(ctx, snap.cwd, rec.TurnStartedAt/1000)); text != "" {
+				fmt.Fprintf(&b, "\n## Commits this turn\n%s\n", text)
+			}
+		}
+	}
+	if len(snap.execJobs) > 0 {
+		b.WriteString("\n## Running background exec jobs\n")
+		for _, job := range snap.execJobs {
+			elapsed := "unknown"
+			if job.startedAt > 0 {
+				elapsed = max(time.Duration(0), r.opts.Now().Sub(time.UnixMilli(job.startedAt)).Round(time.Second)).String()
+			}
+			fmt.Fprintf(&b, "- %s (%s): %s\n", job.id, elapsed, clipRunes(oneLine(job.command), supervisorArgsCap))
+		}
+	}
+	var latestMail *wslive.RingRecord
 	if snap.ringDir != "" {
-		if ring, ok := wslive.ReadPinnedRingTail(snap.ringDir, supervisorRingTail); ok {
-			writeSupervisorTimeline(&b, ring, start)
+		if tail, mail, ok := wslive.ReadPinnedRingTailWithLatestMail(snap.ringDir, supervisorRingTail); ok {
+			writeSupervisorTimeline(&b, tail, start)
+			latestMail = mail
 		}
 	}
 	if snap.gap != nil && snap.gap.Calls > 0 {
 		b.WriteString("\n## Tool calls since the last timeline entry\n")
 		writeSupervisorTools(&b, *snap.gap, "")
 	}
+	if latestMail != nil {
+		fmt.Fprintf(&b, "\n## Latest mail\n%s %s: %s\n", latestMail.Direction, latestMail.Peer, clipRunes(oneLine(latestMail.Title), supervisorArgsCap))
+	}
 	return b.String()
 }
 
 // writeSupervisorTimeline writes the turn's ring entries with offsets from
-// the turn start, then the latest mail line seen.
+// the turn start; the latest mail is rendered after the open tool gap.
 func writeSupervisorTimeline(b *strings.Builder, ring []wslive.RingRecord, start time.Time) {
-	var latestMail *wslive.RingRecord
 	wrote := false
 	for i := range ring {
 		e := ring[i]
-		if e.Kind == wslive.RingMail {
-			latestMail = &ring[i]
-		}
 		if e.At.Before(start) {
 			continue
 		}
@@ -650,9 +914,6 @@ func writeSupervisorTimeline(b *strings.Builder, ring []wslive.RingRecord, start
 		case wslive.RingCompact:
 			fmt.Fprintf(b, "[%s] compaction\n", at)
 		}
-	}
-	if latestMail != nil {
-		fmt.Fprintf(b, "\n## Latest mail\n%s %s: %s\n", latestMail.Direction, latestMail.Peer, clipRunes(oneLine(latestMail.Title), supervisorArgsCap))
 	}
 }
 
@@ -705,6 +966,66 @@ func defaultSupervisorDiff(ctx context.Context, dir string) string {
 	text := out.buf.String()
 	if out.cut {
 		text += "\n(diff stat truncated)"
+	}
+	return text
+}
+
+// defaultSupervisorUntracked bounds both captured bytes and displayed paths.
+func defaultSupervisorUntracked(ctx context.Context, dir string) string {
+	if dir == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, supervisorDiffTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", dir, "status", "--porcelain", "--untracked-files=normal")
+	configureOneShotCmd(cmd)
+	cmd.WaitDelay = time.Second
+	out := &cappedBuffer{limit: supervisorDiffCap}
+	cmd.Stdout = out
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
+	var paths []string
+	for _, line := range strings.Split(out.buf.String(), "\n") {
+		if strings.HasPrefix(line, "?? ") {
+			paths = append(paths, strings.TrimPrefix(line, "?? "))
+		}
+	}
+	if len(paths) == 0 && !out.cut {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d untracked:\n", len(paths))
+	for _, path := range paths[:min(len(paths), supervisorUntrackedMax)] {
+		fmt.Fprintln(&b, path)
+	}
+	if len(paths) > supervisorUntrackedMax {
+		fmt.Fprintf(&b, "... (%d more)\n", len(paths)-supervisorUntrackedMax)
+	}
+	if out.cut {
+		b.WriteString("(untracked list truncated)\n")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// defaultSupervisorCommits finds progress already committed during this turn.
+func defaultSupervisorCommits(ctx context.Context, dir string, turnStartSec int64) string {
+	if dir == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, supervisorDiffTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", dir, "log", "--format=%h %s", fmt.Sprintf("--since=@%d", turnStartSec), "-n", "5")
+	configureOneShotCmd(cmd)
+	cmd.WaitDelay = time.Second
+	out := &cappedBuffer{limit: supervisorDiffCap}
+	cmd.Stdout = out
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
+	text := out.buf.String()
+	if out.cut {
+		text += "\n(commit list truncated)"
 	}
 	return text
 }

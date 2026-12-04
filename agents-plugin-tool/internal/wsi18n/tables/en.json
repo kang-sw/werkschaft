@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "Unread",
+  "js.cm.delivery.read": "Read",
   "js.settings.key.dashboard.companion_messenger_theme.label": "Messenger theme",
   "js.settings.key.dashboard.companion_messenger_theme.description": "Color preset for the messenger window and compact conversation frame. Only the global value applies.",
   "js.settings.key.dashboard.companion_messenger_theme.default": "Default",
@@ -5732,6 +5734,10 @@
   "js.wb.tag.policy": "Policy question — depends on your preferences, priorities, or product direction; pick an option.",
   "js.wb.tag.technical": "Technical decision — the agent's call on technical grounds, independent of your preferences; the reasoning is on the item; reply ok unless you object.",
   "js.wb.timeline.gap": "⋯ {0} history entries",
+  "js.wb.topic.hold": "Hold",
+  "js.wb.topic.resume": "Resume",
+  "js.wb.topic.hold.title": "Hold open asks in this topic",
+  "js.wb.topic.resume.title": "Resume held asks in this topic",
   "js.wb.topic.close.asks": "{0} open ask(s) will also be withdrawn.",
   "js.wb.topic.close.cancel": "Cancel",
   "js.wb.topic.close.confirm": "Close",

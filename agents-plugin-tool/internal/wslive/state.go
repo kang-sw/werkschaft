@@ -263,6 +263,7 @@ type State struct {
 	turnStartTokens    int64
 	hasTurnStartTokens bool
 	turnAddedTokens    int64
+	turnBatches        int
 	pendingWake        bool
 	turnWake           bool
 	previousTurnMs     int64
@@ -347,6 +348,7 @@ func (st *State) BatchesEnded() uint64 { return st.batchesEnded }
 // leaves the adapter's current batches and their deduplication map untouched.
 func (st *State) RecordDoSubCall(callID, tool, argsPreview string, startedAt, endedAt int64, failed bool) {
 	st.batchesEnded++
+	st.turnBatches++
 	failures := 0
 	if failed {
 		failures = 1
@@ -422,6 +424,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			st.turnStartTokens, st.hasTurnStartTokens = 0, false
 		}
 		st.lead.done, st.lead.failed, st.lead.permission = 0, 0, nil
+		st.turnBatches = 0
 		// No adapter starts a turn while a compaction runs, so one still
 		// marked running lost its end (the host failed under it): it stops
 		// showing, with no ring entry, since how it ended is unknown.
@@ -435,6 +438,7 @@ func (st *State) Apply(ev Event, now int64) (Result, error) {
 			res.Ring = append(res.Ring, st.finishReply(""))
 		}
 		fresh := closeBatches(&st.lead, at)
+		st.turnBatches += len(fresh)
 		st.batchesEnded += uint64(len(fresh))
 		st.gapAdd(fresh)
 		st.lead.permission = nil
@@ -982,6 +986,7 @@ func (st *State) setActivity(act *activityState, ev Event, batches []BatchView) 
 		fresh := act.setBatches(batches)
 		st.batchesEnded += uint64(len(fresh))
 		if act == &st.lead {
+			st.turnBatches += len(fresh)
 			st.gapAdd(fresh)
 		}
 	}
@@ -1809,6 +1814,37 @@ func normalizeCommands(in []SlashCommand) []SlashCommand {
 			c.Layer = ""
 		}
 		out = append(out, c)
+	}
+	return out
+}
+
+// TurnTelemetry is a value-only view of the current turn's in-memory counters.
+type TurnTelemetry struct {
+	ContextTokens     int64
+	HasContextTokens  bool
+	ContextWindow     int64
+	ContextPercent    float64
+	HasContextPercent bool
+	TurnAddedTokens   int64
+	ToolBatches       int
+	ToolCallsDone     int
+	ToolCallsFailed   int
+}
+
+// TurnTelemetry reads counters without serializing or changing live state.
+// Callers use the same synchronization as other State accessors.
+func (st *State) TurnTelemetry() TurnTelemetry {
+	done, failed := st.lead.totals()
+	out := TurnTelemetry{TurnAddedTokens: st.turnAddedTokens, ToolBatches: st.turnBatches, ToolCallsDone: done, ToolCallsFailed: failed}
+	if st.usage != nil && st.usage.Context != nil {
+		c := st.usage.Context
+		out.ContextWindow = c.Window
+		if c.Tokens != nil {
+			out.ContextTokens, out.HasContextTokens = *c.Tokens, true
+		}
+		if c.Percent != nil {
+			out.ContextPercent, out.HasContextPercent = *c.Percent, true
+		}
 	}
 	return out
 }

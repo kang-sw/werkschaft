@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>플랜 사용량 팝오버 — 멀티 계정 행 &amp; 0.75초 길게 눌러 전환 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mock-stage">
+    <!-- Top Mockup Control Bar (outside the 1000x620 popover frame) -->
+    <header class="mock-ctrl-bar" aria-label="목업 시뮬레이션 컨트롤">
+      <div class="mock-ctrl-brand">
+        <span class="mock-ctrl-badge">MOCKUP</span>
+        <span class="mock-ctrl-title">플랜 사용량 · 멀티 계정 행 레이아웃</span>
+      </div>
+
+      <div class="mock-ctrl-groups">
+        <div class="mock-ctrl-group">
+          <span class="mock-ctrl-lbl">뷰 모드</span>
+          <div class="mock-seg" role="group" aria-label="뷰 모드">
+            <button type="button" class="mock-seg-btn is-on" data-ctrl="view" data-val="after" aria-pressed="true">신규 레이아웃 (After)</button>
+            <button type="button" class="mock-seg-btn" data-ctrl="view" data-val="before" aria-pressed="false">현행 비교 (Before — 인라인 알약)</button>
+          </div>
+        </div>
+
+        <div class="mock-ctrl-group">
+          <span class="mock-ctrl-lbl">계정 시나리오</span>
+          <div class="mock-seg" role="group" aria-label="계정 시나리오">
+            <button type="button" class="mock-seg-btn is-on" data-ctrl="scenario" data-val="mixed" aria-pressed="true">혼합 기본 (Cl 2 · Cx 1 · Ag 2×2 · Pi 2)</button>
+            <button type="button" class="mock-seg-btn" data-ctrl="scenario" data-val="single" aria-pressed="false">단일 계정 (전부 1개 — 접힘 확인)</button>
+            <button type="button" class="mock-seg-btn" data-ctrl="scenario" data-val="expanded" aria-pressed="false">다계정 확장 (Cl 3 · Cx 2 · Ag 2×2 · Pi 2)</button>
+          </div>
+        </div>
+
+        <div class="mock-ctrl-group">
+          <span class="mock-ctrl-lbl">비활성 슬롯 데이터</span>
+          <div class="mock-seg" role="group" aria-label="비활성 슬롯 데이터">
+            <button type="button" class="mock-seg-btn is-on" data-ctrl="cache" data-val="full" aria-pressed="true">전체 사용량 표시 (목표 API)</button>
+            <button type="button" class="mock-seg-btn" data-ctrl="cache" data-val="partial" aria-pressed="false">비활성 캐시 일부 미조회 (현행 제약)</button>
+          </div>
+        </div>
+
+        <div class="mock-ctrl-group">
+          <span class="mock-ctrl-lbl">테마</span>
+          <div class="mock-seg" role="group" aria-label="테마">
+            <button type="button" class="mock-seg-btn is-on" data-ctrl="theme" data-val="dark" aria-pressed="true">다크</button>
+            <button type="button" class="mock-seg-btn" data-ctrl="theme" data-val="light" aria-pressed="false">라이트</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 1000x620 Compact Plan Usage Popover Frame -->
+    <main class="mock-popover-wrap">
+      <section class="rpop usage-pop" id="usage-popover" role="dialog" aria-label="플랜 사용량" tabindex="-1">
+        <!-- Popover Header -->
+        <div class="up-hd">
+          <span class="up-title">플랜 사용량</span>
+          <span class="up-sync" data-tone="ok" title="방금 동기화">
+            <span class="up-sdot" aria-hidden="true"></span>
+            <span class="up-sync-t">방금 동기화</span>
+          </span>
+
+          <nav class="up-tabs-unified" aria-label="차트 보기 모드">
+            <div class="up-axis-seg" role="tablist">
+              <button type="button" class="up-as-opt is-on" role="tab" data-mode="progress" aria-selected="true">진행률 %</button>
+              <button type="button" class="up-as-opt" role="tab" data-mode="timeline" aria-selected="false">타임라인 · 간트</button>
+            </div>
+          </nav>
+
+          <span class="up-rsp"></span>
+
+          <button type="button" class="up-ibtn up-refresh-btn" aria-label="새로고침" title="새로고침">
+            <svg class="up-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <path d="M21 3v6h-6"></path>
+            </svg>
+          </button>
+
+          <button type="button" class="up-ibtn up-legend-btn" aria-label="사용량 차트 범례" aria-expanded="false" aria-controls="usage-legend-1" title="사용량 차트 범례">
+            <svg class="up-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z"></path>
+              <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+              <path d="M12 17h.01"></path>
+            </svg>
+          </button>
+
+          <a class="usage-manage-link" href="#account-settings">계정 관리</a>
+
+          <button type="button" class="usage-close" aria-label="플랜 사용량 닫기" title="닫기">✕</button>
+        </div>
+
+        <!-- Inline Status Banner (used for switch feedback & mock notifications) -->
+        <div class="up-banner" id="up-banner" role="status" hidden></div>
+
+        <!-- Collapsible Legend -->
+        <div class="up-legend" id="usage-legend-1" hidden></div>
+
+        <!-- Scrollable Popover Body -->
+        <div class="up-scroll" id="up-scroll">
+          <div class="up-body-grid">
+            <!-- Live-Synced Mini Charts -->
+            <div class="up-charts" id="up-charts"></div>
+
+            <!-- Group 1: External CLI Harness Plans & Slots + Collapsible Sessions -->
+            <div class="up-bottom-split" data-split="1">
+              <div class="up-col1">
+                <div class="up-grp1" id="up-grp1"></div>
+                <div class="up-sess" id="up-sess"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom subtle mock API toast strip (inside popover shell) -->
+        <div class="up-mock-toast-layer" id="up-toast-layer" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <!-- Compact Interactive Status & API Log Footer (outside popover frame) -->
+    <footer class="mock-api-bar" aria-label="Mock API 호출 로그">
+      <div class="mock-api-hint">
+        <span class="mock-api-dot" aria-hidden="true"></span>
+        <span>비활성 계정 행(또는 Antigravity 2행 블록)을 <b>0.75초</b> 길게 누르면 활성 계정이 전환됩니다 · 짧은 클릭 시 안내 힌트 · 호버 시 그래프 강조</span>
+      </div>
+      <div class="mock-api-log" id="mock-api-log">
+        <span class="mock-api-empty">API 대기 중 — 계정을 0.75초 길게 눌러 POST /api/account/slots/switch 확인</span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

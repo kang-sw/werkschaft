@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Werkschaft · Sky Base + 고산 초원 v4</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="stage" id="stage" aria-label="동적 하늘 베이스 및 스와퍼블 그라운드 뷰포트">
+    <canvas id="scene-canvas" role="img" aria-label="광활한 구름 아래 고산 초원, 계곡 호수, 설산이 펼쳐진 3D 파노라마"></canvas>
+
+    <div class="fallback" id="fallback" role="status" hidden>
+      <div class="fallback-icon" aria-hidden="true">☁</div>
+      <h1>WebGL2 장면을 준비할 수 없어요</h1>
+      <p id="fallback-message">이 목업에는 WebGL2를 지원하는 브라우저와 하드웨어 가속이 필요합니다.</p>
+      <button id="retry" type="button">다시 시도</button>
+    </div>
+
+    <div class="layer-labels" id="layer-labels" hidden aria-hidden="true">
+      <span data-layer-label="0">L0 · 권운</span>
+      <span data-layer-label="1">L1 · 적란운</span>
+      <span data-layer-label="2">L2 · 중경 적운</span>
+      <span data-layer-label="3">L3 · 근경 조각운</span>
+      <span data-layer-label="shadow">그림자 256² · RGB 3채널</span>
+    </div>
+
+    <!-- Top-right compact floating controls & collapsible drawer (collapsed by default) -->
+    <div class="hud" id="hud">
+      <div class="hud-bar" aria-label="빠른 전환 컨트롤">
+        <div class="pill-group" role="group" aria-label="그라운드 시나리오">
+          <button class="seg-btn" type="button" data-ground="meadow" aria-pressed="true">고산 초원</button>
+          <button class="seg-btn" type="button" data-ground="neutral" aria-pressed="false">캘리브레이션</button>
+        </div>
+
+        <div class="pill-group" role="group" aria-label="하늘 스타일">
+          <button class="seg-btn" type="button" data-style="realistic" aria-pressed="true">실사</button>
+          <button class="seg-btn" type="button" data-style="dramatic" aria-pressed="false">드라마틱</button>
+          <button class="seg-btn" type="button" data-style="painterly" aria-pressed="false">회화풍</button>
+        </div>
+
+        <button class="icon-pill" id="reset-view-pill" type="button" title="시점 초기화 (R / 더블클릭)" aria-label="시점 초기화" hidden>↺</button>
+        <button class="drawer-toggle" id="settings-button" type="button" aria-expanded="false" aria-controls="settings-drawer" aria-haspopup="dialog" title="제어 패널 열기/닫기 (H)">
+          설정 <kbd>H</kbd>
+        </button>
+      </div>
+
+      <section class="drawer" id="settings-drawer" role="dialog" aria-label="하늘 및 그라운드 설정" hidden>
+        <header class="drawer-head">
+          <div>
+            <strong>Sky Base · Ground v4</strong>
+            <span id="drawer-subtitle">고산 초원 · 여름 뭉게구름</span>
+          </div>
+          <button class="close-btn" id="drawer-close" type="button" aria-label="설정 닫기" title="닫기 (Esc)">✕</button>
+        </header>
+
+        <div class="sec-label">그라운드 시나리오</div>
+        <div class="mini-seg wide" role="group" aria-label="그라운드 시나리오 선택">
+          <button type="button" data-ground="meadow" aria-pressed="true">고산 초원 · 호수</button>
+          <button type="button" data-ground="neutral" aria-pressed="false">구름 캘리브레이션</button>
+        </div>
+
+        <div class="sec-label">하늘 스타일 <small>0ms 유니폼 즉시 전환</small></div>
+        <div class="mini-seg wide" role="group" aria-label="하늘 스타일 선택">
+          <button type="button" data-style="realistic" aria-pressed="true">실사</button>
+          <button type="button" data-style="dramatic" aria-pressed="false">드라마틱</button>
+          <button type="button" data-style="painterly" aria-pressed="false">회화풍</button>
+        </div>
+
+        <div class="sec-label">날씨 프리셋</div>
+        <div class="preset-grid" role="group" aria-label="날씨 프리셋">
+          <button type="button" data-preset="summer" aria-pressed="true">여름 뭉게구름</button>
+          <button type="button" data-preset="sunset" aria-pressed="false">노을 석양</button>
+          <button type="button" data-preset="breeze" aria-pressed="false">오후 산들바람</button>
+          <button type="button" data-preset="storm" aria-pressed="false">소나기 전</button>
+          <button type="button" data-preset="alpine-dawn" aria-pressed="false">알프스 여명</button>
+        </div>
+
+        <div class="sec-label">대기 · 태양 · 바람</div>
+        <div class="sliders">
+          <label class="slider-label" for="sun-elevation">태양 고도<output id="sun-elevation-val">44°</output></label>
+          <input id="sun-elevation" type="range" min="2" max="75" step="1" value="44">
+
+          <label class="slider-label" for="sun-azimuth">태양 방위각<output id="sun-azimuth-val">-48°</output></label>
+          <input id="sun-azimuth" type="range" min="-180" max="180" step="1" value="-48">
+
+          <label class="slider-label" for="cloud-cover">구름량<output id="cloud-cover-val">34%</output></label>
+          <input id="cloud-cover" type="range" min="0" max="0.95" step="0.01" value="0.34">
+
+          <label class="slider-label" for="cloud-base">구름 고도<output id="cloud-base-val">1250 m</output></label>
+          <input id="cloud-base" type="range" min="700" max="2400" step="50" value="1250">
+
+          <label class="slider-label" for="wind-speed">바람 속도<output id="wind-speed-val">7.5 m/s</output></label>
+          <input id="wind-speed" type="range" min="0" max="20" step="0.5" value="7.5">
+
+          <label class="slider-label" for="wind-dir">바람 방향<output id="wind-dir-val">64°</output></label>
+          <input id="wind-dir" type="range" min="-180" max="180" step="2" value="64">
+
+          <label class="slider-label" for="atmos-haze">대기 연무<output id="atmos-haze-val">1.00×</output></label>
+          <input id="atmos-haze" type="range" min="0.2" max="2.2" step="0.05" value="1.0">
+        </div>
+
+        <div class="sec-label">레이어 토글</div>
+        <div class="switch-list">
+          <label class="row switch-row" for="layer-clouds"><span>구름 <small>4L UV 스윕 · 그림자 맵</small></span><input id="layer-clouds" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-terrain"><span>지형 · 설산 <small>고산 능선 · 원경 산맥 (1 DC)</small></span><input id="layer-terrain" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-grass"><span>초원 잔디 <small>3단계 불투명 인스턴싱 (2 DC)</small></span><input id="layer-grass" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-lake"><span>계곡 호수 <small>구름 · 산맥 반사 (1 DC)</small></span><input id="layer-lake" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-birds"><span>원경 새떼 <small>고산 활공 실루엣 (1 DC)</small></span><input id="layer-birds" type="checkbox" role="switch" checked></label>
+          <label class="row switch-row" for="layer-debug"><span>구름 레이어 맵 디버그 <small>L0–L3 알파 · 3채널 그림자</small></span><input id="layer-debug" type="checkbox" role="switch"></label>
+        </div>
+
+        <div class="sec-label">성능 · 품질</div>
+        <div class="row">
+          <span>초원 품질</span>
+          <div class="mini-seg" role="group" aria-label="초원 품질">
+            <button type="button" data-quality="lite" aria-pressed="false">라이트 12K</button>
+            <button type="button" data-quality="balanced" aria-pressed="true">균형 24K</button>
+            <button type="button" data-quality="high" aria-pressed="false">고품질 40K</button>
+          </div>
+        </div>
+        <div class="row">
+          <span>FPS 상한</span>
+          <div class="mini-seg" role="group" aria-label="FPS 상한">
+            <button type="button" data-fps-cap="60" aria-pressed="true">60 FPS</button>
+            <button type="button" data-fps-cap="30" aria-pressed="false">30 FPS</button>
+          </div>
+        </div>
+        <div class="row">
+          <span>구름 변형 틱</span>
+          <div class="mini-seg" role="group" aria-label="구름 변형 틱">
+            <button type="button" data-morph="slow" aria-pressed="true">느림</button>
+            <button type="button" data-morph="normal" aria-pressed="false">보통</button>
+            <button type="button" data-morph="off" aria-pressed="false">정지</button>
+          </div>
+        </div>
+
+        <div class="drawer-actions">
+          <button class="action-btn" id="reset-view-btn" type="button">↺ 시점 초기화 (R)</button>
+        </div>
+
+        <footer class="drawer-foot">드래그로 시선 이동 · 더블클릭/R 초기화 · 탭 숨김 시 0 FPS 절전</footer>
+      </section>
+    </div>
+
+    <!-- Bottom-left minimal telemetry pill -->
+    <aside class="telemetry-pill" id="telemetry-pill" data-state="active" aria-label="실시간 렌더링 텔레메트리">
+      <span class="tm-status"><i aria-hidden="true"></i><b id="tm-fps">0</b> FPS</span>
+      <span class="tm-sep" aria-hidden="true">·</span>
+      <span class="tm-item"><b id="tm-ms">0.0</b> ms</span>
+      <span class="tm-sep" aria-hidden="true">·</span>
+      <span class="tm-item"><b id="tm-dc">0</b> DC</span>
+      <span class="tm-sep" aria-hidden="true">·</span>
+      <span class="tm-item">잔디 <b id="tm-grass">24k</b></span>
+      <span class="tm-sep" aria-hidden="true">·</span>
+      <span class="tm-item" id="tm-res">0×0 @1.0×</span>
+      <span class="tm-mode" id="tm-ground">고산 초원</span>
+    </aside>
+
+    <div class="toast" id="toast" role="status" hidden></div>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

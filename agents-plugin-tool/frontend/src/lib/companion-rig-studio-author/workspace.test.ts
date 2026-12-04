@@ -492,3 +492,43 @@ test("host clip navigation seeks and export opens only the checklist request", a
   assert.equal(f.nodes.get("exportModal")!.hidden, false);
   assert.deepEqual(requests, ["/api/companion/packs/one/export-check"]);
 });
+
+test("Q1: pack refresh preserves standard preview read-only classification", async () => {
+  const f = await fixture();
+  const preview = { ...f.get(), key: "std:pose/test", stdRef: "std:pose/test", readOnly: true };
+  f.state.items.set(preview.key, preview);
+  await f.workspace.pack();
+  assert.equal(preview.readOnly, true);
+  assert.equal(f.get().readOnly, false);
+
+  // Defense-in-depth: flushQueue's dirty predicate must also exclude stdRef items
+  // so save.ts never loops against dirtyItems().
+  let saveCalls = 0;
+  f.S.saveDirtyBatch = async () => { saveCalls++; };
+  preview.readOnly = false;
+  preview.dirty = true;
+  await f.workspace.flush();
+  assert.equal(saveCalls, 0);
+});
+
+test("Q4: reconciliation and SSE clear sentinel classification and preserve omitted fields", async () => {
+  const f = await fixture();
+  f.get().isSentinel = true;
+  // Same clip bytes and entry metadata: classification alone must trigger refresh.
+  f.get().rawEntry = { key: "hips" };
+  f.manifest(async () => ({ clips_v2: { actions: [{ key: "hips" }] } }));
+  f.event().emit("open");
+  await f.workspace.flush();
+  assert.equal(f.get().isSentinel, false);
+
+  for (const [payload, expected] of [
+    [{ isSentinel: true }, true],
+    [{}, true],
+    [{ isSentinel: false }, false],
+    [{}, false],
+  ] as const) {
+    f.event().emit("clip-v2-updated", { pack_id: "one", key: "hips", clip: f.get().clip, ...payload });
+    await f.workspace.flush();
+    assert.equal(f.get().isSentinel, expected);
+  }
+});

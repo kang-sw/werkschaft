@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "未读",
+  "js.cm.delivery.read": "已读",
   "js.settings.key.dashboard.companion_messenger_theme.label": "消息主题",
   "js.settings.key.dashboard.companion_messenger_theme.description": "消息窗口和紧凑对话框的配色预设。仅应用全局值。",
   "js.settings.key.dashboard.companion_messenger_theme.default": "默认",
@@ -5732,6 +5734,10 @@
   "js.wb.tag.policy": "方针问题 — 取决于你的偏好、优先级或产品方向；请选择一个选项。",
   "js.wb.tag.technical": "技术决策 — 与你的偏好无关，由智能体基于技术理由做出；理由写在该项中；如无异议请回复 ok。",
   "js.wb.timeline.gap": "⋯ {0} 条历史记录",
+  "js.wb.topic.hold": "暂缓",
+  "js.wb.topic.resume": "恢复",
+  "js.wb.topic.hold.title": "暂缓此主题的待答问题",
+  "js.wb.topic.resume.title": "恢复此主题已暂缓的问题",
   "js.wb.topic.close.asks": "还将撤回 {0} 个待处理请求。",
   "js.wb.topic.close.cancel": "取消",
   "js.wb.topic.close.confirm": "关闭",

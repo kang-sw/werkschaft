@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "Sin leer",
+  "js.cm.delivery.read": "Leído",
   "js.settings.key.dashboard.companion_messenger_theme.label": "Tema de mensajes",
   "js.settings.key.dashboard.companion_messenger_theme.description": "Paleta de colores para la ventana de mensajes y la conversación compacta. Solo se aplica el valor global.",
   "js.settings.key.dashboard.companion_messenger_theme.default": "Predeterminado",
@@ -5732,6 +5734,10 @@
   "js.wb.tag.policy": "Pregunta de criterio — depende de tus preferencias, prioridades o dirección del producto; elige una opción.",
   "js.wb.tag.technical": "Decisión técnica — el agente la tomó por motivos técnicos, independientes de tus preferencias; el razonamiento está en el elemento; responde ok salvo que te opongas.",
   "js.wb.timeline.gap": "⋯ {0} entradas del historial",
+  "js.wb.topic.hold": "Pausar",
+  "js.wb.topic.resume": "Reanudar",
+  "js.wb.topic.hold.title": "Pausar preguntas abiertas de este tema",
+  "js.wb.topic.resume.title": "Reanudar preguntas pausadas de este tema",
   "js.wb.topic.close.asks": "También se retirarán {0} solicitudes abiertas.",
   "js.wb.topic.close.cancel": "Cancelar",
   "js.wb.topic.close.confirm": "Cerrar",

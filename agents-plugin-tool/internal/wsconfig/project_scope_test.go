@@ -3,6 +3,7 @@ package wsconfig
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func projectOptions(t *testing.T) Options {
@@ -261,5 +263,59 @@ func TestProjectMigrationErrorNamesBothPaths(t *testing.T) {
 	cfg, err := loadProjectConfig(opts)
 	if err != nil || cfg.Overrides["clone.test"] != "fixed" {
 		t.Fatalf("retry = %+v, %v", cfg, err)
+	}
+}
+
+func TestProjectConcurrentIndependentMemosPreserveWinner(t *testing.T) {
+	opts := projectOptions(t)
+	seedLegacy(t, opts, `{"overrides":{"clone.test":"legacy"}}`)
+	path, err := Path(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := acquireConfigLock(path + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
+	results := make(chan error, 2)
+	before := wsstate.FileIOCounters()["file_io_config_lock"]
+	writes := wsstate.FileIOCounters()["file_io_atomic_replace"]
+	for i := 0; i < 2; i++ {
+		// Independent memo entries model separate CLI/daemon address spaces.
+		projectMigrations.Delete(path)
+		wg.Add(1)
+		go func() { defer wg.Done(); results <- ensureProjectMigrated(opts, path) }()
+		want := before + int64(i) + 1
+		wstestutil.Wait(t, "migration reached file lock", func() (bool, string) {
+			n := wsstate.FileIOCounters()["file_io_config_lock"]
+			return n >= want, fmt.Sprintf("lock attempts %d, want %d", n, want)
+		})
+	}
+	// Both contenders passed the initial absence check before this clone edit.
+	winner := []byte(`{"overrides":{"clone.test":"winner-edit"}}`)
+	if err := os.WriteFile(path, winner, 0600); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	unlock = nil
+	wg.Wait()
+	for i := 0; i < 2; i++ {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || string(raw) != string(winner) {
+		t.Fatalf("winner overwritten: %s, %v", raw, err)
+	}
+	if n := wsstate.FileIOCounters()["file_io_atomic_replace"] - writes; n != 0 {
+		t.Fatalf("losers published %d times", n)
 	}
 }

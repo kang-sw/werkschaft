@@ -708,6 +708,45 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
   assert.equal(S.state.items.get("wave_hi").clip.keyframes[0].head.yaw_deg, 22);
   assert.equal(S.state.propId, "smartphone", "M5: undo re-syncs stage prop to restored clip prop");
 
+  // Q1: even an incorrectly marked editable std preview cannot reach saving.
+  S.state.items.set("std:pose/test", { key: "std:pose/test", kind: "clip-v2", stdRef: "std:pose/test", readOnly: false, dirty: true });
+  assert.equal(S.dirtyItems().some(it => it.stdRef), false);
+  S.state.items.delete("std:pose/test");
+
+  // Q3: closed modal markup must not block Space; focused controls and open modals must.
+  S.state.drawerMode = "timeline-v1";
+  const space = target => documentObj.dispatch("keydown", { key: " ", target });
+  assert.equal(space(byId.get("vp")), true);
+  const interactive = makeMockEl("button");
+  interactive.closest = () => interactive;
+  documentObj.activeElement = interactive;
+  assert.equal(space(interactive), false);
+  documentObj.activeElement = null;
+  documentObj.querySelector = selector => selector === ".rs-modal-scrim:not([hidden])" ? {} : null;
+  assert.equal(space(byId.get("vp")), false);
+  documentObj.querySelector = () => null;
+
+  // Q7: preview loop never alters saved metadata or creates a history transaction.
+  const vrma = { key: "preview", kind: "vrma", loop: true, saved: true, readOnly: true, vrmaBuffer: new ArrayBuffer(8), dirty: false };
+  S.state.items.set(vrma.key, vrma);
+  const loopCalls = [];
+  S.stage.setVrmaLoop = value => loopCalls.push(value);
+  await windowObj.WsRigStudio.selectClip(vrma.key);
+  const historyBefore = JSON.stringify(S.history.getDebugState());
+  const dirtyBefore = windowObj.WsRigStudio.getState().dirtyCount;
+  byId.get("btnLoop").click();
+  assert.equal(vrma.loop, true);
+  assert.equal(vrma.dirty, false);
+  assert.equal(S.state.vrmaPreviewLoop, false);
+  assert.deepEqual(loopCalls, [false]);
+  assert.equal(byId.get("btnLoop").classList._set.has("rs-on"), false);
+  assert.equal(windowObj.WsRigStudio.getState().dirtyCount, dirtyBefore);
+  assert.equal(JSON.stringify(S.history.getDebugState()), historyBefore);
+  await windowObj.WsRigStudio.selectClip("wave_hi");
+  await windowObj.WsRigStudio.selectClip(vrma.key);
+  assert.equal(S.state.vrmaPreviewLoop, true);
+  assert.equal(byId.get("btnLoop").classList._set.has("rs-on"), true);
+
   // M5: Rejected stage.loadVrmaBuffer during undo/redo is caught and shows banner (no unhandled rejection).
   const vrmaBuf = new ArrayBuffer(8);
   S.state.items.set("dance_vrma", {

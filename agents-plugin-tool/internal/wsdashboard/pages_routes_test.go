@@ -272,6 +272,10 @@ func TestSessionCompactFrameRoute(t *testing.T) {
 		t.Errorf("compact framed page stylesheet bundle missing dashboard-compact.css rules")
 	}
 
+	if !strings.Contains(frameDependencies(t, body), `var(--ws-cm-dl-unread, "")`) {
+		t.Error("compact stylesheet bundle missing delivery rules")
+	}
+
 	// Standard framed page must NOT carry data-compact="1" on <html>.
 	code, framed := get(t, f.base+"/s/livesession?frame=1")
 	if code != http.StatusOK {
