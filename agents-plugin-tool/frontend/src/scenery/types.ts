@@ -40,6 +40,7 @@ export interface WeatherStatePayload {
   visibilityKm?: number;
   precipitationIntensity?: number;
   precipIntensity?: number;
+  precipType?: PrecipType;
   wetness?: number;
   snowCover?: number;
   overcast?: number;

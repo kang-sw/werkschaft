@@ -1,0 +1,185 @@
+import {finite} from './math-utils.ts';
+import {LAYER_COUNT, SNIPPET_UNIFORMS, } from './sky-shaders.ts';
+
+import {seedOffsetsFor, archetypeTraits, PRESET_DATA, SHADOW_UNIT, LAYER_TINTS, PRECIP_COUNT} from './sky-presets.ts';
+
+import type {SkyCameraState} from './types.ts';
+import type {SkyDrawContext} from './sky-engine-types.ts';
+export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
+  function displayTexture(index: number): WebGLTexture | null {
+    if (!ctx.res || ctx.contextDirty || ctx.disposed) return null;
+    if (!ctx.ready) return index === SHADOW_UNIT ? ctx.res.fallbackShadow : ctx.res.fallbackLayer;
+    const unit = ctx.res.units[index]!;
+    return unit.fade < 1 ? unit.D.tex : unit.B.tex;
+  }
+
+  function bindSamplers(glArg: WebGL2RenderingContext, program: WebGLProgram | {program: WebGLProgram}, firstTextureUnit = 0) {
+    const g = glArg || gl;
+    const prog = 'program' in program ? program.program : program;
+    if (!prog || !g || g.isContextLost()) return 5;
+    const first = Math.max(0, Math.floor(finite(Number(firstTextureUnit), 0)));
+    let loc = ctx.locCache.get(prog);
+    if (!loc) {
+      loc = {};
+      for (const name of SNIPPET_UNIFORMS) loc[name] = g.getUniformLocation(prog, name);
+      ctx.locCache.set(prog, loc);
+    }
+    const active = g.getParameter(g.ACTIVE_TEXTURE);
+    g.useProgram(prog);
+    for (let k = 0; k < 5; k++) {
+      g.activeTexture(g.TEXTURE0 + first + k);
+      g.bindTexture(g.TEXTURE_2D, displayTexture(k));
+    }
+    g.activeTexture(active);
+    ['uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap'].forEach((name, k) => {
+      if (loc[name]! != null) g.uniform1i(loc[name]!, first + k);
+    });
+
+    const P = PRESET_DATA[ctx.params.preset]! || PRESET_DATA.summer!;
+    const pal = ctx.currentPalette();
+    const seasonObj = ctx.resolvedSeason();
+    const snowCov = ctx.effectiveSnowCover();
+    const rainInt = ctx.params.precipType === 1 ? ctx.params.precipIntensity : 0.0;
+    if (loc.uLayerShift! != null) g.uniform4f(loc.uLayerShift!, ctx.layerShift(0), ctx.layerShift(1), ctx.layerShift(2), ctx.layerShift(3));
+    if (loc.uSunDir! != null) g.uniform3fv(loc.uSunDir!, ctx.sunW);
+    if (loc.uWindVec! != null) g.uniform4f(loc.uWindVec!, ctx.windVec[0]!, ctx.windVec[1]!, ctx.effectiveWindSpeed(), ctx.simTime);
+    if (loc.uGroundFog! != null) g.uniform4f(loc.uGroundFog!, pal.hazeColor[0]!, pal.hazeColor[1]!, pal.hazeColor[2]!, pal.fogDensity);
+    if (loc.uSkyTint! != null) g.uniform4f(loc.uSkyTint!, pal.ambientSky[0]!, pal.ambientSky[1]!, pal.ambientSky[2]!, pal.exposure);
+    if (loc.uHaze! != null) g.uniform1f(loc.uHaze!, ctx.params.haze);
+    if (loc.uStyleWeights! != null) g.uniform3fv(loc.uStyleWeights!, ctx.styleWeights);
+    if (loc.uCloudsEnabled! != null) g.uniform1f(loc.uCloudsEnabled!, ctx.params.cloudsEnabled ? 1.0 : 0.0);
+    if (loc.uWeatherEnv! != null) g.uniform4f(loc.uWeatherEnv!, ctx.params.wetness, snowCov, rainInt, ctx.lightning);
+    if (loc.uAtmosphereExt! != null) g.uniform4f(loc.uAtmosphereExt!, ctx.params.fogBoost, ctx.params.overcast, ctx.params.nightFactor, ctx.params.precipType);
+    if (loc.uSeasonTint! != null) g.uniform4f(loc.uSeasonTint!, seasonObj.tint[0]!, seasonObj.tint[1]!, seasonObj.tint[2]!, seasonObj.numId);
+    if (loc.uCloudMacro! != null) {
+      const rArch = ctx.resolvedArchetype();
+      const tr = archetypeTraits(rArch, ctx.params.coverage, ctx.params.weather);
+      const sOff = seedOffsetsFor(ctx.params.seed);
+      g.uniform4f(loc.uCloudMacro!, ctx.params.coverage, tr.deckBoost, sOff.macroPhase[0]!, sOff.macroPhase[1]!);
+    }
+
+    for (const [name, value] of [
+      ['uCloudZenith', pal.zenith], ['uCloudMid', pal.mid], ['uCloudHorizon', pal.horizon],
+      ['uCloudHaze', pal.hazeColor], ['uCloudSunColor', pal.cloudSun], ['uCloudAmbTop', pal.ambTop],
+      ['uCloudAmbBottom', pal.ambBottom], ['uCloudBounce', pal.bounce], ['uCloudSunGlow', pal.sunGlow],
+    ] as const) {
+      if (loc[name]! != null) g.uniform3fv(loc[name]!, value);
+    }
+    if (loc.uCloudLook! != null) g.uniform4f(loc.uCloudLook!, P.silver, P.shafts, P.mist, pal.sunDisk);
+    if (loc.uCloudShadowShift! != null) {
+      g.uniform2fv(loc.uCloudShadowShift!, new Float32Array([
+        ctx.shadowShift[0]![0]!, ctx.shadowShift[0]![1]!,
+        ctx.shadowShift[1]![0]!, ctx.shadowShift[1]![1]!,
+        ctx.shadowShift[2]![0]!, ctx.shadowShift[2]![1]!,
+      ]));
+    }
+    return 5;
+  }
+
+  // Draws full-viewport sky backdrop at far depth (z = 1.0) with depthFunc(LEQUAL)
+  // so hardware Early-Z skips all foreground occluded pixels.
+  function drawSkyBackdrop(camera: SkyCameraState) {
+    if (!ctx.res || ctx.disposed || gl.isContextLost()) return 0;
+    const prog = ctx.res.backdrop;
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    gl.useProgram(prog.program);
+    gl.bindVertexArray(ctx.res.vao);
+    bindSamplers(gl, prog.program, 0);
+    gl.uniform3fv(prog.u.uCamForward!, camera.forward);
+    gl.uniform3fv(prog.u.uCamRight!, camera.right);
+    gl.uniform3fv(prog.u.uCamUp!, camera.up);
+    gl.uniform2f(prog.u.uCamTan!, camera.tanHalfX, camera.tanHalfY);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+    return 1;
+  }
+
+  // Ultra-lightweight instanced 3D rain/snow pass (1 DC when raining/snowing, 0 DC when dry or disabled).
+  function drawPrecipitation(camera: SkyCameraState, enabled = ctx.params.precipEnabled) {
+    if (!enabled || !ctx.res || ctx.disposed || gl.isContextLost()) return 0;
+    if (ctx.params.precipType < 0.5 || ctx.params.precipIntensity <= 0.01) return 0;
+    const prog = ctx.res.precip;
+    const u = prog.u;
+    const pal = ctx.currentPalette();
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(prog.program);
+    gl.bindVertexArray(ctx.res.precipVao);
+    if (u.uViewProj!) gl.uniformMatrix4fv(u.uViewProj!, false, camera.viewProj);
+    if (u.uCamPos!) gl.uniform3fv(u.uCamPos!, camera.eye);
+    if (u.uCamRight!) gl.uniform3fv(u.uCamRight!, camera.right);
+    if (u.uCamUp!) gl.uniform3fv(u.uCamUp!, camera.up);
+    if (u.uWindVec!) gl.uniform4f(u.uWindVec!, ctx.windVec[0]!, ctx.windVec[1]!, ctx.effectiveWindSpeed(), ctx.simTime);
+    if (u.uPrecipParams!) gl.uniform4f(u.uPrecipParams!, ctx.params.precipType, ctx.params.precipIntensity, ctx.lightning, ctx.params.nightFactor);
+    if (u.uSkyTintRGB!) gl.uniform3fv(u.uSkyTintRGB!, pal.ambientSky);
+    if (u.uSunColor!) gl.uniform3fv(u.uSunColor!, pal.sunColor);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, PRECIP_COUNT);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.bindVertexArray(null);
+    return 1;
+  }
+
+  // Draws the 4 cloud layer alpha strips + 3-channel parallax shadow map in screen space.
+  function drawLayerMapsDebug(layout: {layers: [number, number, number, number][]; shadow?: [number, number, number, number]}, timeSec = ctx.simTime) {
+    if (!ctx.res || ctx.disposed || gl.isContextLost() || !layout) return 0;
+    const prog = ctx.res.debug;
+    const du = prog.u;
+    const info = ctx.getDebugInfo();
+    const prevVp = gl.getParameter(gl.VIEWPORT);
+    let draws = 0;
+
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    gl.useProgram(prog.program);
+    gl.bindVertexArray(ctx.res.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(du.uDTex!, 0);
+    gl.uniform1f(du.uDTime!, timeSec);
+    const textures = info.layerTextures || [];
+    const shifts = info.layerShifts || [];
+    const progress = info.tileCount ? Math.min(1, (info.tilesDone || 0) / info.tileCount) : 0;
+
+    for (let i = 0; i < Math.min(LAYER_COUNT, layout.layers.length); i++) {
+      const tex = textures[i]!;
+      if (!tex) continue;
+      const [x, y, w, h] = layout.layers[i]!;
+      gl.viewport(x, y, w, h);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(du.uDMode!, 0);
+      gl.uniform2f(du.uDSize!, w, h);
+      gl.uniform1f(du.uDCursor!, Number(shifts[i]!) || 0);
+      gl.uniform1f(du.uDActive!, info.activeBakeLayer === i ? 1 : 0);
+      gl.uniform1f(du.uDProgress!, progress);
+      gl.uniform3fv(du.uDTint!, LAYER_TINTS[i % LAYER_TINTS.length]!);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      draws++;
+    }
+    if (info.shadowTexture && layout.shadow) {
+      const [x, y, w, h] = layout.shadow;
+      gl.viewport(x, y, w, h);
+      gl.bindTexture(gl.TEXTURE_2D, info.shadowTexture);
+      gl.uniform1i(du.uDMode!, 1);
+      gl.uniform2f(du.uDSize!, w, h);
+      gl.uniform1f(du.uDActive!, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      draws++;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    if (prevVp) gl.viewport(prevVp[0]!, prevVp[1]!, prevVp[2]!, prevVp[3]!);
+    return draws;
+  }
+
+
+return {displayTexture, bindSamplers, drawSkyBackdrop, drawPrecipitation, drawLayerMapsDebug};
+}
