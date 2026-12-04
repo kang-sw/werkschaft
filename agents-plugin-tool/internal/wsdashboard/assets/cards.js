@@ -94,7 +94,7 @@
   var openN = 0, openTick = null;
   var sepEl = null, sysGroupEl = null, sysPageEls = {}, sysActive = null, storedSys = null, galListeners = [];
   var pageEls = {}, paneEls = {}, splitEls = {}, divEls = {}, dotEls = {}, railWheel = new G.RailWheel(), rg = null, railMoved = false, resizeBound = false;
-  var bgalW = BGAL_W_DEF, bgalRaf = 0, convow = 0;
+  var bgalW = BGAL_W_DEF, bgalRaf = 0, convow = 0, convoWanted = 0, convoFreeze = 0, edgeDragging = false, pendingSyncPrefs = false;
   var toolbar = null, overviewOn = false;
   var stateFilter = "all", stateUI = null;
   var toolbarFit = { width: 0, actsWidth: 0, contentSig: "", probing: false, modes: ["", "compact", "dropdown", "tight"] };

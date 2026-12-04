@@ -284,17 +284,19 @@
     if (!opt || !galEl) return;
     var m = opt.mode ? opt.mode() : null, vw = m ? +m.width || 0 : 0, tabs = !!(m && m.tabs);
     var n = gal.pages.length, drag = !!(dg && dg.on);
-    applyBgalWidth(vw);
-    applyConvo();
     var s = G.layout({ width: vw, tabs: tabs, fourCol: canFitFourCol(vw, tabs), pages: n, dragging: drag });
     s.pages = n;
     s.dragging = drag;
-    if (lay && lay.narrow === s.narrow && lay.column === s.column && lay.overlay === s.overlay && lay.rail === s.rail && !lay.empty === !s.empty && !lay.pages === !n && lay.dragging === drag) return;
-    lay = s;
-    paintGallery();
-    if (opt.layout) opt.layout(s);
+    var changed = !(lay && lay.narrow === s.narrow && lay.column === s.column && lay.overlay === s.overlay && lay.rail === s.rail && !lay.empty === !s.empty && !lay.pages === !n && lay.dragging === drag);
+    applyBgalWidth(vw);
+    if (changed) {
+      lay = s;
+      paintGallery();
+      if (opt.layout) opt.layout(s);
+    }
     applyConvo();
-    notifyGalChange("layout");
+    if (lay && lay.narrow && opt.placeNarrow) opt.placeNarrow();
+    if (changed) notifyGalChange("layout");
   }
   // decorate gives every topic on the board a pin button in its title bar,
   // before the note pen, pressed while the topic is docked, and the

@@ -1056,8 +1056,8 @@ process.stdout.write(bad.join("\n"));
 // minimal DOM when node is installed: the page's grid gets one separator,
 // and dragging it sets the conversation's column live through --convow
 // (with data-convow) from the grid's resolved tracks; the width stops at
-// CONVW_MIN and where the board would drop below SPLITB_MIN, is saved with
-// the pins (cw) on release, even with nothing else to keep, and comes back
+// CONVW_MIN and where the board would drop below SPLITB_MIN, is saved globally
+// in ws.dashboard.convow on release (never into per-session cw), and comes back
 // after a reload; a one-column grid drags nothing; a double click goes
 // back to the stylesheet's split; a press of another button drags nothing.
 func TestConversationSplitWidth(t *testing.T) {
@@ -1080,18 +1080,18 @@ function start() { boot(store, served, { split: true }); page.gridCols = "840px 
 start();
 function convow() { return page.doc.documentElement.style.props["--convow"] || null; }
 function flagged() { return page.doc.documentElement.hasAttribute("data-convow"); }
-function savedW() { return store.cards ? JSON.parse(store.cards).cw : 0; }
+function savedW() { return store["ws.dashboard.convow"] !== undefined ? Number(store["ws.dashboard.convow"]) : null; }
 function ev(x, button) { return { button: button === undefined ? 0 : button, clientX: x, pointerId: 1, preventDefault: function () {} }; }
 function drag(e, by) { e.fire("pointerdown", ev(1000)); e.fire("pointermove", ev(1000 + by)); }
 function release(e) { e.fire("pointerup", ev(1000)); }
 var hs = page.split.querySelectorAll(".dcv-edge");
 check("the grid has one split handle, a separator", hs.map(function (e) { return e.getAttribute("role"); }), ["separator"]);
-check("no split is set before a drag", [convow(), flagged(), savedW()], [null, false, 0]);
+check("no split is set before a drag", [convow(), flagged(), savedW()], [null, false, null]);
 var e = hs[0];
 drag(e, 100);
-check("dragging right widens the conversation live", [convow(), flagged(), e.classList.contains("drag"), savedW()], ["940px", true, true, 0]);
+check("dragging right widens the conversation live", [convow(), flagged(), e.classList.contains("drag"), savedW()], ["940px", true, true, null]);
 release(e);
-check("the release saves the width with the pins", [savedW(), e.classList.contains("drag")], [940, false]);
+check("the release saves the width globally without writing per-session cw", [savedW(), e.classList.contains("drag"), JSON.parse(store.cards || "{}").cw], [940, false, undefined]);
 page.gridCols = "940px 936px";
 drag(e, -5000);
 release(e);
@@ -1122,8 +1122,8 @@ process.stdout.write(bad.join("\n"));
 // .bp-edge sizes the always-open gallery column (--bgal-w in ws.dashboard.bgal.w,
 // >= 350px up to dynamic avail) and holds the conversation track at its current width so #convo
 // does not jump, while .dcv-edge sizes the conversation column (--convow, saved
-// as cw, keeping SPLITB_MIN for the board) without ever writing retired
-// --boardw / data-boardw / bw / bb.
+// globally in ws.dashboard.convow, keeping SPLITB_MIN for the board) without ever writing retired
+// --boardw / data-boardw / bw / bb or per-session cw.
 func TestColumnGrabsPush(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -1148,7 +1148,7 @@ function start(pin) {
 }
 function prop(k) { return page.doc.documentElement.style.props[k] || null; }
 function widths() { return [prop("--convow"), prop("--bgal-w"), page.doc.documentElement.hasAttribute("data-boardw")]; }
-function saved() { var r = JSON.parse(store.cards || "{}"); return [r.cw, store["ws.dashboard.bgal.w"] || null, r.bw, r.bb]; }
+function saved() { var r = JSON.parse(store.cards || "{}"); return [store["ws.dashboard.convow"] || null, store["ws.dashboard.bgal.w"] || null, r.cw, r.bw, r.bb]; }
 function ev(x, button) { return { button: button === undefined ? 0 : button, clientX: x, pointerId: 1, preventDefault: function () {} }; }
 function drag(e, by) { e.fire("pointerdown", ev(1000)); e.fire("pointermove", ev(1000 + by)); e.fire("pointerup", ev(1000)); }
 start(true);
@@ -1156,17 +1156,17 @@ check("the always-open column shows", page.layouts[page.layouts.length - 1], tru
 var be = page.col.querySelector(".bp-edge"), ce = page.split.querySelector(".dcv-edge");
 page.gridCols = "600px 840px";
 drag(be, -100);
-check(".bp-edge widens the gallery and holds --convow without writing data-boardw", [widths(), saved()], [["600px", "640px", false], [600, "640", undefined, undefined]]);
+check(".bp-edge widens the gallery and holds --convow without writing data-boardw or per-session cw", [widths(), saved()], [["600px", "640px", false], ["600", "640", undefined, undefined, undefined]]);
 colW = 640;
 drag(ce, 50);
-check(".dcv-edge widens the conversation and preserves --bgal-w", [widths(), saved()], [["650px", "640px", false], [650, "640", undefined, undefined]]);
+check(".dcv-edge widens the conversation and preserves --bgal-w", [widths(), saved()], [["650px", "640px", false], ["650", "640", undefined, undefined, undefined]]);
 page.gridCols = "650px 790px";
 drag(ce, 5000);
 check(".dcv-edge stops where the board keeps SPLITB_MIN", widths(), ["1080px", "640px", false]);
 ce.fire("dblclick", {});
-check("a double click on .dcv-edge resets conversation alone while keeping --bgal-w", [widths(), saved()], [[null, "640px", false], [0, "640", undefined, undefined]]);
+check("a double click on .dcv-edge resets conversation alone while keeping --bgal-w", [widths(), saved()], [[null, "640px", false], ["0", "640", undefined, undefined, undefined]]);
 be.fire("dblclick", {});
-check("a double click on .bp-edge resets --bgal-w to 540px", [widths(), saved()], [[null, "540px", false], [0, "540", undefined, undefined]]);
+check("a double click on .bp-edge resets --bgal-w to 540px", [widths(), saved()], [[null, "540px", false], ["0", "540", undefined, undefined, undefined]]);
 store = { cards: JSON.stringify({ cards: [], topics: [], bw: 1200, bb: 900, cw: 0 }) };
 start(false);
 check("legacy bw/bb are ignored on load", [widths(), page.states[page.states.length - 1].column, page.states[page.states.length - 1].empty], [[null, "540px", false], true, false]);

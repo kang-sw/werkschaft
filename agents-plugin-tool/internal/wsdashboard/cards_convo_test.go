@@ -255,7 +255,7 @@ function setup(p) {
   check("conv unpinCloses card survives mount", [page.W.list("panel").length,page.closedPanels], [1,0]);
   check("conv flags and legacy ordinal", page.W.list().map(function(c){return [c.id,c.convo,c.pinned];}), [["board",false,0],["left",true,0],["right",true,0]]);
   var rec = JSON.parse(store.cards);
-  check("legacy outer record unchanged", Object.keys(rec).sort(), ["cards","cw","gallery","topics"]);
+  check("legacy outer record unchanged", Object.keys(rec).sort(), ["cards","gallery","topics"]);
   check("conv cards absent from legacy", rec.cards.map(function(c){return c.id;}), ["board"]);
   check("conv topics stored as p0 when folded/moved", [rec.topics[0].p,rec.topics[0].f], [0,true]);
   check("legacy gallery stays v1", rec.gallery.v, 1);
