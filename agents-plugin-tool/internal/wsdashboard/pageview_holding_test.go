@@ -2,7 +2,10 @@ package wsdashboard
 
 import (
 	"github.com/kang-sw/devenv/internal/wslive"
+	"io"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestHoldingActiveProjections(t *testing.T) {
@@ -72,5 +75,88 @@ func TestHoldingActiveProjections(t *testing.T) {
 				t.Fatal("holding must not inherit turn metrics")
 			}
 		})
+	}
+}
+
+func TestHoldingStampRefreshesCachedRailWithoutWake(t *testing.T) {
+	now := testNow
+	stats := &streamStats{}
+	d := &Daemon{dir: t.TempDir(), log: io.Discard, stats: stats, broker: newBroker(stats), railMsgs: newRailMessages(), snapshots: &SnapshotCache{}, workspaces: openWorkspaceStore(filepath.Join(t.TempDir(), "workspaces.json"))}
+	if _, err := d.workspaces.add("/rail-test", false); err != nil {
+		t.Fatal(err)
+	}
+	d.broker.after = func(time.Duration, func()) {}
+	d.index = NewIndex(IndexOptions{Now: func() time.Time { return now }})
+	reg := Registration{ReplyID: "lead0", Project: "/rail-test", Harness: "pi", Hosted: true, HeartbeatAt: stampFor(now)}
+	session := Session{Registration: reg, Rev: 1, SnapshotUpdatedAt: now}
+	d.index.sessions[reg.ReplyID] = &indexEntry{session: session}
+	pages := pageReader{dir: d.dir, index: d.index, snapshots: d.snapshots, now: func() time.Time { return now }}
+	src := d.railSource(pages, "en", "")
+	cache := newPageCache(d.broker, stats)
+	cache.now = func() time.Time { return now }
+	cache.wait = func(delay time.Duration) { now = now.Add(delay) }
+	page := cache.acquire(src.key)
+	defer cache.release(src.key, page)
+	var previousStamp string
+	var previousHash string
+	var initialStamp string
+	for step, holding := range []bool{false, true, false} {
+		// All snapshot fields except Holding stay fixed, including StatusDone and
+		// UpdatedAt. A nested child keeps the level-one stamp component at zero,
+		// isolating adapterStampOf's all-depth active count.
+		snap := wslive.Snapshot{SchemaVersion: 1, ReplyID: reg.ReplyID, Adapter: "pi", HeartbeatMs: 30000, UpdatedAt: testNow.UnixMilli(), Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}, Agents: []wslive.Agent{
+			{ID: "parent", Status: wslive.StatusDone},
+			{ID: "child", ParentID: "parent", Status: wslive.StatusDone, Holding: holding},
+		}}
+		d.snapshots.SetLive(d.dir, reg.ReplyID, snap) // Deliberately no broker wake or index revision.
+		present, stamp := pages.adapterStamp(reg.ReplyID, now)
+		if !present {
+			t.Fatal("resident adapter missing")
+		}
+		if step > 0 && stamp == previousStamp {
+			t.Fatalf("step %d Holding=%v did not advance adapter stamp", step, holding)
+		}
+		if step == 0 {
+			initialStamp = stamp
+		} else if step == 2 && stamp != initialStamp {
+			t.Fatal("settled stamp did not return to initial state")
+		}
+		previousStamp = stamp
+		before := stats.RailRenders.Load()
+		now = now.Add(pageStampInterval + time.Millisecond)
+		rendered, _ := cache.get(page, src, step > 0)
+		region := rendered.regions[regionRail]
+		if len(region.HTML) == 0 || stats.RailRenders.Load() != before+1 {
+			t.Fatalf("step %d did not render an updated nonempty rail", step)
+		}
+		if step > 0 && region.Hash == previousHash {
+			t.Fatalf("step %d reused stale rail HTML", step)
+		}
+		previousHash = region.Hash
+		view, ok := rendered.reads.(RailView)
+		if !ok || len(view.Workspaces) != 1 {
+			t.Fatalf("step %d missing rail observations: %+v", step, rendered.reads)
+		}
+		rows := view.Workspaces[0].AllSessions()
+		want := 0
+		if holding {
+			want = 1
+		}
+		if len(rows) != 1 || rows[0].Subagents != 0 || rows[0].runningAgents != want || rows[0].Busy != holding || rows[0].Active != holding || view.CountSleep != 1-want {
+			t.Fatalf("step %d rail=%+v rows=%+v", step, view, rows)
+		}
+		v := buildSessionView(pageInputs{Session: session, Snapshot: pages.snapshots.lastKnown(d.dir, reg.ReplyID), Now: now, Lookup: lookupOf(nil, nil)})
+		if v.Tree.Running != want || v.Tree.Finished != 2-want {
+			t.Fatalf("step %d running=%d finished=%d", step, v.Tree.Running, v.Tree.Finished)
+		}
+		if step == 0 {
+			cache.get(page, src, true) // Establish the stamp, then prove unchanged refresh reuses it.
+			now = now.Add(pageStampInterval + time.Millisecond)
+			skips := stats.RefreshSkips.Load()
+			cache.get(page, src, true)
+			if stats.RefreshSkips.Load() != skips+1 {
+				t.Fatal("unchanged resident snapshot did not reuse cached rail")
+			}
+		}
 	}
 }
