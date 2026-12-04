@@ -2078,6 +2078,7 @@
   "js.quota.title.exhausted": "Continuation retries exhausted",
   "js.quota.title.ready": "Usage limit reached",
   "js.quota.title.scheduled": "Continuation scheduled",
+  "js.rail.menu.openfolder": "Open in file manager",
   "js.rail.archive.busy": "Still checking the session, so it cannot be archived yet. Try again in a moment.",
   "js.rail.archive.failed": "Could not archive: the session did not stop, so it stays as it was.",
   "js.rail.attention": "New question",

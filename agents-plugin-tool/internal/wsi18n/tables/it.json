@@ -2078,6 +2078,7 @@
   "js.quota.title.exhausted": "Tentativi di continuazione esauriti",
   "js.quota.title.ready": "Limite di utilizzo raggiunto",
   "js.quota.title.scheduled": "Continuazione programmata",
+  "js.rail.menu.openfolder": "Apri nel gestore file",
   "js.rail.archive.busy": "La sessione è ancora in verifica e non può ancora essere archiviata. Riprova tra un momento.",
   "js.rail.archive.failed": "Impossibile archiviare: la sessione non si è fermata, quindi resta com'era.",
   "js.rail.attention": "Nuova domanda",

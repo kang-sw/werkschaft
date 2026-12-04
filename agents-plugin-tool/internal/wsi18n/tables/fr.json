@@ -2078,6 +2078,7 @@
   "js.quota.title.exhausted": "Tentatives de poursuite épuisées",
   "js.quota.title.ready": "Limite d'utilisation atteinte",
   "js.quota.title.scheduled": "Poursuite planifiée",
+  "js.rail.menu.openfolder": "Ouvrir dans le gestionnaire de fichiers",
   "js.rail.archive.busy": "La session est encore en cours de vérification et ne peut pas encore être archivée. Réessayez dans un instant.",
   "js.rail.archive.failed": "Archivage impossible : la session ne s'est pas arrêtée, elle reste telle quelle.",
   "js.rail.attention": "Nouvelle question",

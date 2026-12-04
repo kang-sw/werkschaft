@@ -2078,6 +2078,7 @@
   "js.quota.title.exhausted": "Wiederholungen für Fortsetzung erschöpft",
   "js.quota.title.ready": "Nutzungslimit erreicht",
   "js.quota.title.scheduled": "Fortsetzung geplant",
+  "js.rail.menu.openfolder": "Im Dateimanager öffnen",
   "js.rail.archive.busy": "Die Sitzung wird noch geprüft und kann noch nicht archiviert werden. Versuche es gleich noch einmal.",
   "js.rail.archive.failed": "Archivieren fehlgeschlagen: Die Sitzung hat nicht angehalten und bleibt unverändert.",
   "js.rail.attention": "Neue Frage",

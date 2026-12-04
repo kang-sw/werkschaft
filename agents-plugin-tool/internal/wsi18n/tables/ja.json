@@ -2078,6 +2078,7 @@
   "js.quota.title.exhausted": "続行の再試行上限に到達",
   "js.quota.title.ready": "使用量上限に到達",
   "js.quota.title.scheduled": "続行を予約済み",
+  "js.rail.menu.openfolder": "ファイルマネージャーで開く",
   "js.rail.archive.busy": "セッションを確認中のため、まだアーカイブできません。少ししてからもう一度お試しください。",
   "js.rail.archive.failed": "セッションを停止できなかったため、アーカイブできませんでした。セッションはそのままです。",
   "js.rail.attention": "新しい質問",

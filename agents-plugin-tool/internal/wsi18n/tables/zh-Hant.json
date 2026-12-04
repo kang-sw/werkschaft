@@ -2078,6 +2078,7 @@
   "js.quota.title.exhausted": "繼續執行重試已用盡",
   "js.quota.title.ready": "已達到使用限額",
   "js.quota.title.scheduled": "已預約繼續執行",
+  "js.rail.menu.openfolder": "在檔案管理員中開啟",
   "js.rail.archive.busy": "仍在檢查工作階段，暫時無法封存。請稍後再試。",
   "js.rail.archive.failed": "未能停止工作階段，因此無法封存。工作階段維持原樣。",
   "js.rail.attention": "新問題",

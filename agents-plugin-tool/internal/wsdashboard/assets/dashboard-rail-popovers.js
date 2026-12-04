@@ -391,7 +391,12 @@
     else if (rp.kind === "usage") found = (botBarEl && botBarEl.querySelector(".usage-toggle")) || (topEl && topEl.querySelector(".usage-toggle"));
     else if (rp.kind === "ephemeral") found = botBarEl && botBarEl.querySelector(".ep-trigger");
     else if (rp.kind === "holders") found = botBarEl && botBarEl.querySelector(".hd-trigger");
-    else if (rp.kind === "row" || rp.kind === "confirm") {
+    else if (rp.kind === "repoHeader" || rp.kind === "wtHeader") {
+      if (r) q(rp.kind === "repoHeader" ? ".wsbar" : ".wthd", r).forEach(function (h) {
+        var info = railHeaderInfo(h);
+        if (info && info.kind === rp.kind && info.path === rp.ws) found = h;
+      });
+    } else if (rp.kind === "row" || rp.kind === "confirm") {
       var row = r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: rp.ws });
       found = row && row.querySelector(rp.more ? ".rc-rail-more" : ".rl");
     } else if (rp.kind === "fold") {
@@ -443,7 +448,8 @@
       return;
     }
     var rail = rp.kind === "fold" ? railEl.getBoundingClientRect() : null;
-    var rr = rp.kind === "row" ? b.closest(".rs").getBoundingClientRect() : null;
+    var header = rp.kind === "repoHeader" || rp.kind === "wtHeader";
+    var rr = header ? b.getBoundingClientRect() : rp.kind === "row" ? b.closest(".rs").getBoundingClientRect() : null;
     if (rp.kind === "fold") {
       // Width changes can rewrap rows, and a larger viewport can release an
       // old height cap. Measure the actual constrained box in the next frame.
@@ -475,7 +481,7 @@
       return;
     }
     el.style.maxHeight = "";
-    if (rp.kind === "row") {
+    if (rp.kind === "row" || header) {
       var o = rp.at;
       a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + popW } : rp.more ? a : rr;
     } else if (rp.kind === "usage") {
@@ -500,7 +506,7 @@
     if (!rp.P) return;
     var prevBtn = rp.btn;
     var b = railPopBtn();
-    if (!b || ((rp.kind === "row" || rp.kind === "confirm" || rp.kind === "fold") && !b.getClientRects().length)) { railPopClose(false); return; }
+    if (!b || ((rp.kind === "row" || rp.kind === "confirm" || rp.kind === "fold" || rp.kind === "repoHeader" || rp.kind === "wtHeader") && !b.getClientRects().length)) { railPopClose(false); return; }
     var dirty = !rp.placeClean || b !== prevBtn;
     // A popup that lists rows (fold) redraws them from the new render and
     // may move to the button it now belongs to, or close (null).
@@ -509,7 +515,7 @@
       if (!b) { railPopClose(false); return; }
       dirty = true;
     }
-    if ((rp.more || (rp.kind !== "row" && rp.kind !== "confirm")) && b.getAttribute("aria-expanded") !== "true") {
+    if ((rp.more || (rp.kind !== "row" && rp.kind !== "confirm" && rp.kind !== "repoHeader" && rp.kind !== "wtHeader")) && b.getAttribute("aria-expanded") !== "true") {
       b.setAttribute("aria-expanded", "true");
     }
     if (!dirty && (rp.kind === "usage" || rp.kind === "settings" || rp.kind === "ephemeral" || rp.kind === "holders" || rp.kind === "lead")) return;
@@ -519,7 +525,7 @@
   function railPopClose(refocus) {
     if (!rp.P) return;
     if (window.WsHoldConfirm) window.WsHoldConfirm.cancelAll();
-    var P = rp.P, b = railPopBtn(), row = rp.kind === "row" || rp.kind === "confirm";
+    var P = rp.P, b = railPopBtn(), row = rp.kind === "row" || rp.kind === "confirm" || rp.kind === "repoHeader" || rp.kind === "wtHeader";
     railPopScrim(false);
     railPopRootState(false);
     P.close();
@@ -1130,6 +1136,61 @@
     rp.placeClean = true;
     P.focus();
   }
+  // Native paths stay opaque: fs/act and the clipboard need the original
+  // separators, including Windows drive and UNC paths.
+  function railHeaderInfo(t) {
+    if (!t || !t.closest || t.closest("input, textarea, .rfpop")) return null;
+    var h = t.closest(".wsbar, .wthd");
+    if (!h || h.closest(".rws-unreg")) return null;
+    var wt = h.classList.contains("wthd"), group = h.closest(wt ? ".rwt[data-g]" : ".rws[data-ws]");
+    var path = group && group.getAttribute(wt ? "data-g" : "data-ws");
+    return path && path.trim() ? { el: h, kind: wt ? "wtHeader" : "repoHeader", path: path } : null;
+  }
+  function railHeaderMenu(info, pt) {
+    var h = info.el, rr = h.getBoundingClientRect();
+    var at = pt ? { dx: pt.x - rr.left, dy: pt.y - rr.top } : null;
+    if (rp.P && rp.kind === info.kind && rp.ws === info.path) {
+      if (at) { rp.at = at; railPopPlace(); }
+      return;
+    }
+    railPopClose(false);
+    var el = mk("div", "rpop rmenu lmenu-pop");
+    var col = el.appendChild(mk("div", "lmenu-col-act"));
+    var identity = col.appendChild(mk("div", "lmenu-id"));
+    identity.appendChild(mk("div", "lmenu-id-title", info.path));
+    var list = col.appendChild(mk("div", "rmlist"));
+    list.setAttribute("role", "menu");
+    function item(icon, key, fn) {
+      var b = list.appendChild(rpBtn("rmi"));
+      b.setAttribute("role", "menuitem");
+      b.appendChild(gIcon(icon));
+      b.appendChild(mk("span", "rmt", wsT(key)));
+      b.addEventListener("click", function () { railPopClose(true); fn(); });
+    }
+    if (root.hasAttribute("data-sysopen")) item("folder", "js.rail.menu.openfolder", function () {
+      browsePost("fs/act", { path: "", action: "open", root: info.path }, function (ok, v) {
+        toast(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
+      });
+    });
+    item("copy", "js.menu.copyabs", function () { copyText(info.path); });
+    list.addEventListener("keydown", function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      var bs = list.children, i = Array.prototype.indexOf.call(bs, e.target), n;
+      if (e.key === "ArrowDown") n = (i + 1) % bs.length;
+      else if (e.key === "ArrowUp") n = (i + bs.length - 1) % bs.length;
+      else if (e.key === "Home") n = 0;
+      else if (e.key === "End") n = bs.length - 1;
+      else return;
+      e.preventDefault(); bs[n].focus();
+    });
+    var P = { el: el, close: function () { el.remove(); } };
+    doc.body.appendChild(el);
+    rp = { P: P, kind: info.kind, ws: info.path, btn: h, at: at, placeClean: false };
+    railPopRootState(true);
+    railPopPlace();
+    rp.placeClean = true;
+    list.firstChild.focus();
+  }
   function rmCancel(e) {
     if (!rmHold || (e && e.pointerId !== rmHold.id)) return;
     clearTimeout(rmHold.timer);
@@ -1142,22 +1203,39 @@
       e.preventDefault(); e.stopPropagation();
       railRowMenu(button.closest(".rs"), null, button);
     });
+    railEl.addEventListener("keydown", function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu")) return;
+      var info = railHeaderInfo(e.target);
+      if (!info || rdrag) return;
+      e.preventDefault(); e.stopPropagation();
+      railHeaderMenu(info, null);
+    });
     // A right click on a row opens its menu at the pointer (one the
     // keyboard sends, with no point in the row, under the row). A press on
     // a grip is the drag's (its long touch opens nothing).
     railEl.addEventListener("contextmenu", function (e) {
       var t = e.target, row = t.closest && !t.closest("input, textarea, .rfpop") ? t.closest(".rs") : null;
-      if (!row || rdrag) return;
+      var info = !row && railHeaderInfo(t);
+      if ((!row && !info) || rdrag) return;
       e.preventDefault();
-      var rr = row.getBoundingClientRect(), x = e.clientX, y = e.clientY;
+      var rr = (row || info.el).getBoundingClientRect(), x = e.clientX, y = e.clientY;
+      if (info) {
+        railHeaderMenu(info, x >= rr.left && x <= rr.right && y >= rr.top && y <= rr.bottom ? { x: x, y: y } : null);
+        return;
+      }
       railRowMenu(row, x >= rr.left && x <= rr.right && y >= rr.top && y <= rr.bottom ? { x: x, y: y } : null);
     });
     // A right click anywhere else closes a row menu (inside it, it opens
     // no browser menu over it).
     doc.addEventListener("contextmenu", function (e) {
       var t = e.target;
-      if (!rp.P || rp.kind !== "row" || !t || !t.closest) return;
+      if (!rp.P || (rp.kind !== "row" && rp.kind !== "repoHeader" && rp.kind !== "wtHeader") || !t || !t.closest) return;
       if (rp.P.el.contains(t)) { e.preventDefault(); return; }
+      if (rp.kind !== "row") {
+        var info = railHeaderInfo(t);
+        if (!info || !railEl.contains(info.el) || info.kind !== rp.kind || info.path !== rp.ws) railPopClose(false);
+        return;
+      }
       var row = t.closest(".rs");
       if (!row || !railEl.contains(row) || row.getAttribute("data-rid") !== rp.ws) railPopClose(false);
     }, true);
@@ -1170,14 +1248,17 @@
       rmCancel(null);
       if (e.pointerType !== "touch" || !e.isPrimary) return;
       var t = e.target, row = t.closest && !t.closest(".drgrip, button, input, textarea, .rfpop") ? t.closest(".rs") : null;
-      if (!row) return;
-      var id = row.getAttribute("data-rid") || "", h = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: 0 };
+      var button = t.closest && t.closest("button");
+      var info = !row && (!button || button.classList.contains("wstog")) && railHeaderInfo(t);
+      if (!row && !info) return;
+      var id = row ? row.getAttribute("data-rid") || "" : info.path, h = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: 0 };
       h.timer = setTimeout(function () {
-        var r = region("rail"), now = r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: id });
+        var r = region("rail"), now = info ? (info.el.isConnected && info.el) : r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: id });
         rmHold = null;
         if (!now || rdrag || railEditing()) return;
         rmHeld = true;
-        railRowMenu(now, { x: h.x, y: h.y });
+        if (info) railHeaderMenu(info, { x: h.x, y: h.y });
+        else railRowMenu(now, { x: h.x, y: h.y });
       }, RM_HOLD);
       rmHold = h;
     });
