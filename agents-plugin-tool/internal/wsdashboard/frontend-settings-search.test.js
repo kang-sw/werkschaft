@@ -921,6 +921,12 @@ test("appearance cards are searchable by font, terminal, theme, and Korean ê¸€ê¼
     ["appearance-font-ui", "appearance-font-chat", "appearance-font-code", "appearance-font-term", "appearance-font-messenger"]
   );
 
+  for (const query of ["companion_messenger_theme", "messenger theme"]) {
+    h.typeSearch(query);
+    assert.equal(h.content.querySelector("[data-search-hit-key='dashboard.companion_messenger_theme']"), null,
+      "Appearance catalog rows use dedicated renderer search entries");
+  }
+
   h.typeSearch("terminal");
   const termHit = h.content.querySelector("[data-search-hit-target='appearance-font-term']");
   assert.ok(termHit, "terminal query finds Terminal font card");
