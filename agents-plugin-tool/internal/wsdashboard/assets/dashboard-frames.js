@@ -677,7 +677,8 @@
     } else if (m.wbDoc === "sel") {
       if (cchips) frameMention(f, str(m.text), num(m.x), num(m.y));
     } else if (m.wbDoc === "frontend-dump") {
-      if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
+      var da = navigator.userActivation;
+      if ((!da || da.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
         doc.dispatchEvent(new KeyboardEvent("keydown", { key: "F12", ctrlKey: true, bubbles: true, cancelable: true }));
     } else if (m.wbDoc === "ctrl-space") {
       if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length) shCtrlSpace();
