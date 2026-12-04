@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -607,6 +608,8 @@ func TestDynamicTierRouterForwardingWorkerPath(t *testing.T) {
 		Harness:       wsagent.BackendClaude,
 		EphemeralPool: pool,
 		Env: []string{
+			"PATH=" + os.Getenv("PATH"),
+			"SystemRoot=" + os.Getenv("SystemRoot"),
 			wsagent.EnvPiToken + "=tok-worker",
 			wsagent.EnvPiEndpoint + "=" + daemon.URL,
 		},

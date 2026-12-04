@@ -26,7 +26,7 @@ func Path(opts Options) (string, error) {
 	if root == "" {
 		return "", ErrNoProjectAnchor
 	}
-	dir, err := wsstate.CloneProjectDir(wsstate.Options{CacheHome: opts.CacheHome}, root)
+	dir, err := wsstate.CloneProjectDir(wsstate.Options{CacheHome: opts.CacheHome, Env: opts.Env}, root)
 	if err != nil {
 		return "", err
 	}
@@ -35,7 +35,7 @@ func Path(opts Options) (string, error) {
 
 // LegacyPath names the former machine-wide project file, for migration only.
 func LegacyPath(opts Options) (string, error) {
-	root, err := wsstate.CacheRoot(wsstate.Options{CacheHome: opts.CacheHome})
+	root, err := wsstate.CacheRoot(wsstate.Options{CacheHome: opts.CacheHome, Env: opts.Env})
 	if err != nil {
 		return "", err
 	}

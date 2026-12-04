@@ -54,7 +54,7 @@ func (f *fakeStudioHost) CompanionStudioPreview(_ context.Context, replyID strin
 func hostedStudioServer(root, key, harness string, host StudioHost) *Server {
 	return NewServerWithOptions(ServerOptions{
 		Root: root, Version: "test", Harness: harness, Conversation: wsmailbox.ReplyID(key), Studio: host,
-		Env: []string{wsagent.EnvHostedSession + "=1", wsagent.EnvHostedSessionKey + "=" + key},
+		Env: []string{"PATH=" + os.Getenv("PATH"), "SystemRoot=" + os.Getenv("SystemRoot"), wsagent.EnvHostedSession + "=1", wsagent.EnvHostedSessionKey + "=" + key},
 	})
 }
 

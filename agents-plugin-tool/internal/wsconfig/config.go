@@ -17,6 +17,9 @@ import (
 const schemaVersion = 1
 
 type Options struct {
+	// Env is the process environment for clone-identity Git resolution.
+	// Nil uses the current process environment, as wsstate.Options.Env does.
+	Env       []string
 	CacheHome string
 	// ConfigHome overrides the global config directory. Resolution order:
 	// ConfigHome → $WS_CONFIG_HOME → ~/.ws/config.json (note: ~/.ws, not ~/.cache).
