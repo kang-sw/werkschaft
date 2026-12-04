@@ -801,6 +801,12 @@ func (s *planUsageStore) detectWithCodexMatch() (claudePlan string, codexLogin b
 	}
 	if readJSON(0, &claude) {
 		claudePlan = claude.OAuth.Plan
+	} else if stats[0].missing {
+		if plan, err := wscred.ClaudeSlotPlan(filepath.Dir(paths[0])); err != nil {
+			cacheable = false
+		} else {
+			claudePlan = plan
+		}
 	}
 	var codex struct {
 		Mode   string `json:"auth_mode"`

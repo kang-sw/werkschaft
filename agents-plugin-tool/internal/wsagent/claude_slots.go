@@ -1,7 +1,6 @@
 package wsagent
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wscred"
 )
 
 var _ accountSlotContinuity = ClaudeBackend{}
@@ -25,34 +26,25 @@ func (ClaudeBackend) isSlot2aTurnRejection(err error) bool {
 	return isClaude2aTurnRejection(err)
 }
 
-// claudeSlotAuthPreflight verifies that configDir holds a readable, valid
-// .credentials.json with non-empty OAuth tokens before attempting cross-slot
-// --resume (D2). Never returns or logs raw token material.
+// claudeSlotAuthPreflight verifies that configDir holds readable, valid
+// credentials (from .credentials.json or, on macOS, the slot-scoped Keychain
+// item) with non-empty OAuth tokens before attempting cross-slot --resume (D2).
+// Never returns or logs raw token material.
 func claudeSlotAuthPreflight(configDir string) error {
 	configDir = strings.TrimSpace(configDir)
 	if configDir == "" {
 		return errors.New("claude_slot_home_unresolved")
 	}
-	raw, err := os.ReadFile(filepath.Join(configDir, ".credentials.json"))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return errors.New("claude_slot_unauthenticated")
-		}
-		return errors.New("claude_slot_auth_unreadable")
-	}
-	var doc struct {
-		OAuth *struct {
-			AccessToken  string `json:"accessToken"`
-			RefreshToken string `json:"refreshToken"`
-		} `json:"claudeAiOauth"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return errors.New("claude_slot_auth_corrupt")
-	}
-	if doc.OAuth != nil && (strings.TrimSpace(doc.OAuth.AccessToken) != "" || strings.TrimSpace(doc.OAuth.RefreshToken) != "") {
+	switch wscred.InspectClaudeSlotCredentials(configDir).Status {
+	case wscred.ClaudeSlotAuthReady:
 		return nil
+	case wscred.ClaudeSlotAuthUnreadable:
+		return errors.New("claude_slot_auth_unreadable")
+	case wscred.ClaudeSlotAuthCorrupt:
+		return errors.New("claude_slot_auth_corrupt")
+	default:
+		return errors.New("claude_slot_unauthenticated")
 	}
-	return errors.New("claude_slot_unauthenticated")
 }
 
 // copyClaudeTranscript copies only the session transcript JSONL for sessionID
