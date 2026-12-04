@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1a7417bd645e7869
 sage-review-completeness-reviewed: 1a7417bd645e7869
+completed: 2026-12-04
 ---
 
 # Supervisor Hardening: Stage 1 Schema Drop Fix, Snapshot Telemetry Enrichment, and Rubric + Batch Concurrency Upgrade
@@ -235,3 +236,34 @@ Implement all three verified audit fixes across `internal/wsagent`, `internal/ws
      - `GOOS=windows go vet ./...`
      - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
      - `python3 -m unittest discover agents-plugin-wsflow/tests`
+
+### Result (4d97d3937) - 2026-12-04
+
+Landed across commits `3171ba555` (`wslive` telemetry + pinned ring latest-mail tail), `e3d966e2b` (`extractJSONReply` cascade, `residentPermissionSelection`, prompt/rubric updates + manifest/asset regen), `1119b59cc` (enriched supervisor snapshot/prompt/probes + per-slot-keyed bounded concurrent `superviseTick` + deterministic concurrency/telemetry tests), and `4d97d3937` (code-review-lite fix skipping complete quoted literals in surrounding prose during bare-span extraction):
+
+- **P0 — Stage 1 schema drop fix & JSON extraction (`e3d966e2b`, `1119b59cc`, `4d97d3937`):**
+  - Removed `"maxLength"` from `"reason"` in `agents-plugin-wsflow/rsrc/worker-supervisor-triage/worker-supervisor-triage.md` and from `"evidence"` in `agents-plugin-wsflow/rsrc/worker-supervisor-alert/worker-supervisor-alert.md`, adding explicit brevity guidance while preserving `"type"`, `"required"`, `"enum"`, and `"additionalProperties": false`, and preserving `validateSchemaValue`'s `maxLength` enforcement for other schemas.
+  - Added consumer-side rune clamping in `agents-plugin-tool/internal/wsagent/supervisor.go` (`supervisorReasonCap = 600` for Stage 2 `## Triage note`; retained `supervisorBriefCap = 1200` in `supervisorAlertText`).
+  - Hardened `extractJSONReply` (`agents-plugin-tool/internal/wsagent/ephemeral_pool.go`) with the three-step deterministic cascade (direct JSON -> single valid fenced block -> single top-level balanced `{...}`/`[...]` span outside quoted literals, tolerating unmatched prose quotes and rejecting ambiguous multi-JSON replies).
+- **P1 — Zero-disk-I/O snapshot telemetry enrichment (`3171ba555`, `e3d966e2b`, `1119b59cc`):**
+  - Added in-memory `turnBatches` tracking and `State.TurnTelemetry() TurnTelemetry` in `agents-plugin-tool/internal/wslive/state.go`, plus RAM-only `ReadPinnedRingTailWithLatestMail` in `agents-plugin-tool/internal/wslive/ring_store.go` (T0: no serialized schema changes).
+  - Added Load-only `Runner.residentPermissionSelection` in `agents-plugin-tool/internal/wsagent/permission_store.go` (zero disk reads, zero map-insertion side effects in both SQLite and legacy modes) with `legacyWorkerPermission(*rec.ResolvedDefinition)` fallback.
+  - Enriched `supervisorSnapshot` and `supervisorPrompt` (`supervisor.go`, `runner.go`) with `authority`, `context`, `turn tools`, bounded zero-lock `## Untracked files` (non-`read-only` only, `supervisorUntracked` seam), conditional `## Commits this turn` (clean non-`read-only` trees only, `supervisorCommits` seam), RAM-only `## Running background exec jobs` (filtering terminal jobs, cap 10), resilient `## Latest mail`, and `supervisorArgsCap = 240`.
+- **P1 — Rubric rebalancing & per-slot-keyed bounded concurrent `superviseTick` (`e3d966e2b`, `1119b59cc`):**
+  - Broadened both stage prompts (downstream-neutral, fresh-reader audited) across all four stall/waste patterns while preserving the precision-first `OK` default and `read-only` / mid-turn-commit / running-exec tolerances; updated `supervisorAlertText` to `"may be stuck or wasting turn budget."`; regenerated `agents-plugin-wsflow/rsrc/manifest.json` and package assets.
+  - Replaced serial tick dispatch in `superviseTick` with per-Stage-1-slot-key and per-Stage-2-slot-key serial queues sharing `supervisorMaxConcurrency = 4` execution tokens, single target resolution per stage, immediate Stage 1 token release on `WATCH` hand-off, monotonic `supervisorGateNow` clock refresh before `superviseGate`, and guaranteed `inFlight`/`watch` cleanup on `r.quit` / `Runner.Close()`.
+  - Migrated the pre-existing settled-turn polling sleep in `TestSupervisorDropsVerdictAfterTurnSettled` (`supervisor_test.go`) to event-driven synchronization and removed its row from `agents-plugin-tool/internal/wstestutil/testdata/testwait-baseline/internal-wsagent-01.tsv`.
+- **Review & verification:**
+  - Independent `code-review-lite` over `45c7166..1119b59` raised 1 Important finding (`extractJSONReply` bare-span outer loop scanning braces inside quoted prose literals), fixed in `4d97d3937` with regression tests.
+  - All post-fix uncached verification gates passed:
+    - `go test -race -count=1 ./internal/wslive ./internal/wsagent -run "Supervisor|Ephemeral|TurnTelemetry|PinnedRing"`: PASS (`wslive 1.566s`, `wsagent 29.701s`)
+    - `go test -count=1 ./internal/mcp ./internal/wsrsrc ./internal/wspackage -run "Supervisor|Manifest|TierRole"`: PASS (`mcp 3.079s`, `wsrsrc 0.522s`, `wspackage 0.841s`)
+    - `go test -count=1 ./internal/wstestutil -run TestTestwaitRatchet`: PASS (`1.218s`)
+    - `GOOS=windows go vet ./...`: PASS
+    - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: PASS
+    - `python3 -m unittest discover agents-plugin-wsflow/tests`: PASS (`206 tests in 25.521s`, `OK (skipped=3)`)
+
+
+## Resolution (2026-12-04)
+
+Completed Phase 1 across 3171ba555..4d97d3937 on impl/develop/nacho-zone-traps: removed prompt schema maxLength drops with consumer-side clamping, hardened extractJSONReply against prose and quoted literals, enriched supervisor snapshots/prompts with RAM-only telemetry/authority/exec jobs/resilient mail and bounded git probes, rebalanced both stage rubrics (fresh-reader audited and asset-synced), and upgraded superviseTick to per-slot-keyed bounded concurrency (cap 4). All uncached Go, Windows vet, TestTestwaitRatchet, asset-check, and Python verification gates passed after fixing the sole code-review-lite Important finding.
