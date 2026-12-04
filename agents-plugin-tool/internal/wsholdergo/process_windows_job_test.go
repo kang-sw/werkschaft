@@ -1,0 +1,229 @@
+//go:build windows
+
+package wsholdergo
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"unsafe"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
+	"golang.org/x/sys/windows"
+)
+
+const windowsHolderJobFixtureEnv = "WS_HOLDER_JOB_FIXTURE"
+
+// TestWindowsHolderJobBreakaway is a native fixture for the parent tests. It
+// deliberately has no behavior unless started with the private environment.
+func TestWindowsHolderJobBreakaway(t *testing.T) {
+	switch os.Getenv(windowsHolderJobFixtureEnv) {
+	case "":
+		return
+	case "root":
+		windowsHolderJobFixtureRoot(t)
+	case "leaf":
+		fmt.Fprintf(os.Stdout, "leaf-ready:%d\n", os.Getpid())
+		_, _ = io.Copy(io.Discard, os.Stdin)
+	case "probe":
+		return
+	default:
+		t.Fatalf("unknown Windows Job fixture mode %q", os.Getenv(windowsHolderJobFixtureEnv))
+	}
+}
+
+func windowsHolderJobFixtureRoot(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := os.Getenv("WS_HOLDER_JOB_FIXTURE_MODE")
+	cmd := exec.Command(exe, "-test.run=^TestWindowsHolderJobBreakaway$", "--", "leaf")
+	cmd.Env = append(os.Environ(), windowsHolderJobFixtureEnv+"=leaf")
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if mode == "breakaway" {
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
+	}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "grandchild start: %v\n", err)
+		os.Exit(2)
+	}
+	fmt.Fprintf(os.Stdout, "grandchild:%d\n", cmd.Process.Pid)
+	// Keep the root in the production Job until the parent closes it. The
+	// grandchild also blocks on this inherited, read-only control pipe.
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func TestWindowsHolderJobContainsNormalGrandchild(t *testing.T) {
+	windowsHolderJobBreakawayBaseline(t)
+	windowsHolderJobTree(t, "normal")
+}
+
+func TestWindowsHolderJobAllowsExplicitBreakawayGrandchild(t *testing.T) {
+	windowsHolderJobBreakawayBaseline(t)
+	windowsHolderJobTree(t, "breakaway")
+}
+
+func windowsHolderJobBreakawayBaseline(t *testing.T) {
+	t.Helper()
+	var inJob int32
+	ok, _, err := serviceKernel.NewProc("IsProcessInJob").Call(
+		uintptr(windows.CurrentProcess()), 0, uintptr(unsafe.Pointer(&inJob)),
+	)
+	if ok == 0 {
+		t.Fatal(err)
+	}
+	t.Logf("test process Job baseline: inJob=%t", inJob != 0)
+	if testing.Short() {
+		t.Skip("native Windows Job fixture skipped in short mode")
+	}
+	if inJob == 0 {
+		return
+	}
+	// A runner Job may forbid breakaway before our own child Job is created.
+	// Probe that environment boundary once, without changing the test process.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := exec.Command(exe, "-test.run=^TestWindowsHolderJobBreakaway$", "--", "probe")
+	probe.Env = append(os.Environ(), windowsHolderJobFixtureEnv+"=probe")
+	probe.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
+	if err := probe.Run(); err != nil {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			t.Skipf("environment Job forbids CREATE_BREAKAWAY_FROM_JOB: %v", err)
+		}
+		t.Fatalf("breakaway environment probe: %v", err)
+	}
+}
+
+func windowsHolderJobTree(t *testing.T, mode string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc, err := (nativeStarter{}).Start(context.Background(), SpawnSpec{
+		Argv: []string{exe, "-test.run=^TestWindowsHolderJobBreakaway$", "--", "root"},
+		Cwd:  cwd,
+		Env:  []string{windowsHolderJobFixtureEnv + "=root", "WS_HOLDER_JOB_FIXTURE_MODE=" + mode},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, ok := proc.(*windowsProcess)
+	if !ok {
+		t.Fatalf("native starter returned %T, want *windowsProcess", proc)
+	}
+	rootPID := root.PID()
+	rootHandle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(rootPID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(rootHandle)
+	closed := false
+	defer func() {
+		if !closed {
+			_ = root.SignalTree("KILL")
+			_ = root.Close()
+		}
+	}()
+
+	leafPID := windowsHolderJobReadGrandchild(t, root)
+	leafHandle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(leafPID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(leafHandle)
+	leafInJob := windowsHolderJobMembership(t, leafHandle, root.job)
+	if want := mode == "normal"; leafInJob != want {
+		t.Fatalf("grandchild Job membership=%t, want %t for mode=%s", leafInJob, want, mode)
+	}
+
+	if err := root.SignalTree("KILL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+	windowsHolderJobWait(t, rootHandle, "root process terminated")
+	if mode == "normal" {
+		windowsHolderJobWait(t, leafHandle, "contained grandchild terminated")
+		return
+	}
+	if state, err := windows.WaitForSingleObject(leafHandle, 0); err != nil || state != uint32(windows.WAIT_TIMEOUT) {
+		t.Fatalf("breakaway grandchild did not survive Job close: state=%d error=%v", state, err)
+	}
+	if err := windows.TerminateProcess(leafHandle, 1); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatal(err)
+	}
+	windowsHolderJobWait(t, leafHandle, "breakaway grandchild cleanup")
+}
+
+func windowsHolderJobReadGrandchild(t *testing.T, root *windowsProcess) int {
+	t.Helper()
+	reader := bufio.NewReader(root.Stdout())
+	type result struct {
+		line string
+		err  error
+	}
+	ready := make(chan result, 1)
+	go func() {
+		line, err := reader.ReadString('\n')
+		ready <- result{line: line, err: err}
+	}()
+	var got result
+	wstestutil.Wait(t, "grandchild readiness publication", func() (bool, string) {
+		select {
+		case got = <-ready:
+			return true, fmt.Sprintf("line=%q error=%v", got.line, got.err)
+		default:
+			return false, "waiting for grandchild-ready line"
+		}
+	})
+	if got.err != nil {
+		t.Fatalf("grandchild readiness: %v", got.err)
+	}
+	parts := strings.Split(strings.TrimSpace(got.line), ":")
+	if len(parts) != 2 || parts[0] != "grandchild" {
+		t.Fatalf("grandchild readiness line=%q", got.line)
+	}
+	pid, err := strconv.Atoi(parts[1])
+	if err != nil || pid <= 0 {
+		t.Fatalf("grandchild pid=%q error=%v", parts[1], err)
+	}
+	return pid
+}
+
+func windowsHolderJobMembership(t *testing.T, process, job windows.Handle) bool {
+	t.Helper()
+	var contained int32
+	ok, _, err := serviceKernel.NewProc("IsProcessInJob").Call(uintptr(process), uintptr(job), uintptr(unsafe.Pointer(&contained)))
+	if ok == 0 {
+		t.Fatal(err)
+	}
+	return contained != 0
+}
+
+func windowsHolderJobWait(t *testing.T, handle windows.Handle, label string) {
+	t.Helper()
+	wstestutil.Wait(t, label, func() (bool, string) {
+		state, err := windows.WaitForSingleObject(handle, 0)
+		return err == nil && state == windows.WAIT_OBJECT_0, fmt.Sprintf("state=%d error=%v", state, err)
+	})
+}
