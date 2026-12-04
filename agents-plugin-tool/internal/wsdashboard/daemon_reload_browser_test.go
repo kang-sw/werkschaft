@@ -26,7 +26,39 @@ func TestDaemonReloadToastBrowser(t *testing.T) {
 	stream := read("dashboard-stream.js")
 	helpers := stream[strings.Index(stream, "  var lastBootId"):strings.Index(stream, "  var mainStream")]
 	handler := stream[strings.Index(stream, "    function onAssets"):strings.Index(stream, "    // A WebSocket handshake")]
-	html := `<html data-assets="a"><body><div id="dash-banner" hidden></div><textarea id="draft"></textarea><style>` + read("dashboard-menus.css") + `</style><script>` + read("toast.js") + `
+	drafts := read("dashboard-drafts.js")
+	frameAPI := drafts[strings.Index(drafts, "    window.wsPrepareSessionLeave"):strings.Index(drafts, "    window.wsCanCacheSession")]
+	// The frame runs the production prepare/finish API against real IndexedDB
+	// transactions. Explicit gates control completion; no scheduler sleeps.
+	frameHTML := `<textarea id="frame-draft"></textarea><script>
+ var draftUnsaved=false,draftDetached=false,draftTimer=null;
+ var outboxInFlight=()=>false, behavior="", started=false, finished=false, releaseSave;
+ var db, input=document.querySelector("#frame-draft");
+ var draftReady=new Promise((resolve,reject)=>{
+   var req=indexedDB.open("reload-drafts",1);
+   req.onupgradeneeded=()=>req.result.createObjectStore("drafts");
+   req.onerror=()=>reject(req.error);
+   req.onsuccess=()=>{
+     db=req.result;
+     var get=db.transaction("drafts").objectStore("drafts").get("text");
+     get.onsuccess=()=>{input.value=get.result||"";resolve()};
+     get.onerror=()=>reject(get.error);
+   };
+ });
+ function saveDraft() {
+   started=true;
+   if(behavior==="throw"){finished=true;throw Error("synchronous persistence failure")}
+   if(behavior==="reject"){finished=true;return Promise.reject(Error("rejected persistence"))}
+   return (behavior==="delay"?new Promise(r=>releaseSave=r):Promise.resolve()).then(()=>new Promise(resolve=>{
+     var tx=db.transaction("drafts","readwrite");
+     tx.objectStore("drafts").put(input.value,"text");
+     tx.oncomplete=()=>{draftUnsaved=false;finished=true;resolve(true)};
+     tx.onabort=()=>{draftUnsaved=true;finished=true;resolve(false)};
+     if(behavior==="abort")tx.abort();
+   }));
+ }
+ ` + frameAPI + `</script>`
+	html := `<html data-assets="a"><body><div id="dash-banner" hidden></div><textarea id="draft"></textarea><iframe id="session-frame" src="/frame"></iframe><style>` + read("dashboard-menus.css") + `</style><script>` + read("toast.js") + `
  var root=document.documentElement, shell=false, shOn=null, draftDetached=false;
  var wsT=(key,v)=>key==="js.web.reload"?"Reload":"Daemon reloaded"+(v?" ("+v+")":"");
  var holdsDraft=()=>!!document.querySelector("#draft").value, shDrafts=()=>false;
@@ -39,6 +71,10 @@ func TestDaemonReloadToastBrowser(t *testing.T) {
  </script></body></html>`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/frame" {
+			w.Write([]byte(frameHTML))
+			return
+		}
 		w.Write([]byte(html))
 	}))
 	defer srv.Close()
@@ -82,6 +118,41 @@ func TestDaemonReloadToastBrowser(t *testing.T) {
  await page.evaluate(()=>sessionStorage.setItem("ws.dashboard.reloadedToast",JSON.stringify({timestamp:Date.now()-31000})));
  await page.reload();
  assert(await page.locator(".wstoast").count()===0,"stale marker silent");
+
+ // An actual same-origin frame persists its draft across shell navigation.
+ await page.evaluate(async()=>{
+   var frame=document.querySelector("#session-frame");
+   await frame.contentWindow.draftReady;
+   shell=true;shOn={el:frame};shDrafts=()=>true;
+   frame.contentWindow.input.value="framed precious draft";
+ });
+ for(const failure of ["throw","reject","abort","missing"]) {
+   await page.evaluate(failure=>{
+     var f=shOn.el.contentWindow;f.behavior=failure;f.started=false;f.finished=false;
+     if(failure==="missing") f.wsPrepareSessionLeave=null;
+     onAssets({id:"framed",bootId:failure});
+   },failure);
+   await page.click(".wst-act");
+   if(failure!=="missing") await page.waitForFunction(()=>shOn.el.contentWindow.finished);
+   assert(await page.evaluate(()=>!draftDetached&&!shOn.el.contentWindow.draftDetached),"preparation failure stays attached "+failure);
+   assert(await page.locator("#session-frame").contentFrame().locator("#frame-draft").inputValue()==="framed precious draft","frame draft retained "+failure);
+ }
+ // Restore the production API by reloading only the fixture frame, then gate
+ // an IndexedDB write so the shell must wait for successful completion.
+ await page.locator("#session-frame").evaluate(el=>el.contentWindow.location.reload());
+ await page.waitForFunction(()=>typeof document.querySelector("#session-frame").contentWindow.wsPrepareSessionLeave==="function");
+ await page.evaluate(async()=>{
+   var f=shOn.el.contentWindow;await f.draftReady;
+   f.input.value="framed precious draft";f.behavior="delay";
+   onAssets({id:"framed",bootId:"delayed"});
+ });
+ await page.click(".wst-act");
+ await page.waitForFunction(()=>shOn.el.contentWindow.started);
+ assert(await page.evaluate(()=>!draftDetached&&!shOn.el.contentWindow.draftDetached),"waits for frame persistence");
+ await Promise.all([page.waitForNavigation(),page.evaluate(()=>shOn.el.contentWindow.releaseSave())]);
+ await page.evaluate(()=>document.querySelector("#session-frame").contentWindow.draftReady);
+ assert(await page.locator("#session-frame").contentFrame().locator("#frame-draft").inputValue()==="framed precious draft","frame draft recovered after navigation");
+ console.log("PASS framed throw/reject/aborted transaction/missing API, delayed persistence, draft recovery after shell reload");
  console.log("PASS initial, same boot, restart, bottom-right, deduplication, auto-reload once, draft-held action, stale marker");
  }finally{await browser.close()}
  })().catch(e=>{console.error(e);process.exit(1)});

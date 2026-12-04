@@ -943,9 +943,9 @@
           if (shell && shOn) {
             try {
               var frame = shOn.el.contentWindow;
-              if (frame.wsPrepareSessionLeave && await frame.wsPrepareSessionLeave()) return;
+              if (typeof frame.wsPrepareSessionLeave !== "function" || await frame.wsPrepareSessionLeave()) return;
               if (frame.wsFinishSessionLeave) frame.wsFinishSessionLeave();
-            } catch (x) {}
+            } catch (x) { return; }
           }
           draftDetached = true;
           location.reload();
