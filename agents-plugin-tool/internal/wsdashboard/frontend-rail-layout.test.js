@@ -181,10 +181,10 @@ test('admission restoration coalesces and respects intervening user scroll and f
 });
 
 test('worktree exec rollup sums hidden rows and invalidates when only exec counts change', () => {
-  let counts = [2, 3], renders = 0;
+  let counts = [2, 3], renders = 0, descendants = "";
   const slot = {children: [], attrs: {}, getAttribute(k) { return this.attrs[k]; }, setAttribute(k,v) { this.attrs[k]=v; }, appendChild(n) {this.children.push(n);}, set textContent(v) { this.children=[]; renders++; }};
   slot.ownerDocument = { createElement() { return { appendChild() {} }; }, createTextNode(v) {return {textContent:v};} };
-  const rows = counts.map((_, i) => ({hasAttribute:()=>false, querySelector(sel) { if (sel === '.ebn') return { getAttribute: () => String(counts[i]) }; return null; }}));
+  const rows = counts.map((_, i) => ({getAttribute:()=>String(i), hasAttribute:()=>false, querySelector(sel) { if (sel === '.ebn') return { getAttribute: k => k === "data-bgexec" ? String(counts[i]) : (i === 0 ? descendants : "") }; return null; }}));
   const box = {children:[]};
   const wt = {classList:{toggle(){}}, querySelector(sel) {return sel.includes('rsessions') ? box : slot;} };
   const c = {window:{wsT:(k,n)=>k+':'+n,wsTn:(k,n)=>k+':'+n}, hasClass:()=>false, rowsIn:()=>rows};
@@ -194,7 +194,9 @@ test('worktree exec rollup sums hidden rows and invalidates when only exec count
   assert.ok(slot.children.some(n=>n.className==='wt-rollup-ebn'));
   assert.match(slot.attrs['data-sig'], /\|5\|/);
   const first=renders; c.wtRollup(rail); assert.equal(renders,first);
-  counts=[0,0]; c.wtRollup(rail);
-  assert.equal(renders,first+1);
+  descendants="1"; c.wtRollup(rail);
+  assert.match(slot.attrs['data-sig'], /\|2\|/, 'listed descendant is covered by its ancestor');
+  descendants=""; counts=[0,0]; c.wtRollup(rail);
+  assert.equal(renders,first+2);
   assert.ok(!slot.children.some(n=>n.className==='wt-rollup-ebn'));
 });

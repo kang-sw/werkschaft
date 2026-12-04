@@ -971,6 +971,12 @@
         if (hasClass(child, "rkids")) rows = rows.concat(rowsIn(child));
       });
       var attn = false, working = false, sub = 0, exec = 0, cur = false, svg = null, execSVG = null;
+      // Listed runner descendants are already included in their ancestor badge.
+      var covered = new Set();
+      rows.forEach(function (row) {
+        var badge = row.querySelector(".ebn");
+        if (badge) (badge.getAttribute("data-exec-descendants") || "").split(/\s+/).forEach(function (id) { if (id) covered.add(id); });
+      });
       rows.forEach(function (row) {
         attn = attn || !!row.querySelector(".qdot") || hasClass(row, "attn") || row.hasAttribute("data-ap");
         working = working || !!row.querySelector(".hbr");
@@ -979,7 +985,7 @@
         sub += n ? parseInt(n.textContent.replace(/[^0-9]/g, ""), 10) || 0 : 0;
         if (!svg) svg = row.querySelector(".sbn svg");
         var e = row.querySelector(".ebn");
-        exec += e ? parseInt(e.getAttribute("data-bgexec"), 10) || 0 : 0;
+        exec += e && !covered.has(row.getAttribute("data-rid")) ? parseInt(e.getAttribute("data-bgexec"), 10) || 0 : 0;
         if (!execSVG) execSVG = row.querySelector(".ebn svg");
       });
       wt.classList.toggle("wtcur", cur);

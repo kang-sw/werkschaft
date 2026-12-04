@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -143,7 +144,15 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		in.OwnExecJobs = owned[reg.ReplyID]
 		if svc := d.execHUD.Load(); svc != nil {
 			if tree, ok := (*svc).(interface{ Subtree(string) []ExecTreeNode }); ok {
-				in.DescendantExecJobs = railDescendantExecJobs(reg.ReplyID, tree.Subtree(reg.ReplyID), owned)
+				nodes := tree.Subtree(reg.ReplyID)
+				in.DescendantExecJobs = railDescendantExecJobs(reg.ReplyID, nodes, owned)
+				ids := []string{}
+				for _, node := range nodes {
+					if node.ID != "" && node.ID != reg.ReplyID {
+						ids = append(ids, node.ID)
+					}
+				}
+				in.ExecDescendantIDs = strings.Join(ids, " ")
 			}
 		}
 		if in.Repo != "" {

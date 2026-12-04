@@ -56,6 +56,8 @@ type RailRow struct {
 	DescendantExecJobs int
 	// SubtreeExecJobs is the rail badge total, excluding worktree-wide jobs.
 	SubtreeExecJobs int
+	// ExecDescendantIDs lets a folded worktree deduplicate listed runner descendants.
+	ExecDescendantIDs string
 	// Busy reports a live session not yet fully idle, rendered as
 	// data-busy="1": the lead works or waits on a permission (an approval
 	// or a terminal's prompt), or a ws-known activity remains: a running
@@ -287,6 +289,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		OwnExecJobs:        in.OwnExecJobs,
 		DescendantExecJobs: in.DescendantExecJobs,
 		SubtreeExecJobs:    in.OwnExecJobs + in.DescendantExecJobs,
+		ExecDescendantIDs:  in.ExecDescendantIDs,
 	}
 	row.Hover.OpenAsks = row.CountPolicy
 	if !live {

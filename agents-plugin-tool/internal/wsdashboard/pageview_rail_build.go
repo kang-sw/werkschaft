@@ -41,6 +41,7 @@ type railInput struct {
 	ExecJobs           int
 	OwnExecJobs        int
 	DescendantExecJobs int
+	ExecDescendantIDs  string
 }
 
 // railExecJobs sums the live exec jobs (DaemonOptions.ExecJobs, by root)
