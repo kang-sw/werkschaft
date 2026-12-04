@@ -1,10 +1,12 @@
 // End-to-end headless Chromium verification + side-by-side visual comparison of
-// the unified 2-chart usage popover (Mode A + Mode B), compact slot rows,
-// sessions drawer, Track 1 bottom-bar upward placement, and Phase 3 inactive-slot
-// hover preview across Dark & Light themes at unified desktop and viewport-clamped popover widths.
+// the unified 2-chart usage popover (Mode A + Mode B), the Group 1 multi-account
+// tree (one row per account, AgY account blocks, Pi rows), 0.75s hold-to-switch,
+// sessions drawer, Track 1 bottom-bar upward placement, and inactive-account
+// hover preview across Dark & Light themes at desktop and viewport-clamped widths.
 //
 // Usage:
 //   WS_PLAYWRIGHT_MODULE=/path/to/playwright node testdata/usage-popover.browser.cjs <mockup.html> <shots-dir>
+// <mockup.html> is ai-docs/assets/mockups/261204/usage-popover-multi-account-rows/index.html.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -26,6 +28,7 @@ const css = [
 ].join('\n');
 const scripts = ['ws-input.js', 'rail.js', 'usage.js', 'dashboard.js'].map(p => readAssetSource('wsdashboard', p));
 const koTable = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'wsi18n', 'tables', 'ko.json'), 'utf8'));
+const SWITCH = '/api/account/slots/switch';
 
 function buildHtml(theme) {
   return `<!doctype html><html data-theme="${theme}" data-mode="index" data-shell data-sysopen><head><style>${css}</style><style>
@@ -45,19 +48,19 @@ function buildHtml(theme) {
   </body></html>`;
 }
 
-async function mountScenarioPage(context, theme, viewportWidth, scenario) {
+async function mountScenarioPage(context, theme, viewportWidth, scenario, cache) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.setViewportSize({ width: viewportWidth, height: 900 });
-  const fx = createScenarioFixture(scenario);
+  const fx = createScenarioFixture(scenario, { cache });
 
   await page.exposeFunction('__fixtureFetch', (url, method, rawBody) => {
     const m = (method || 'GET').toUpperCase();
     const u = String(url);
     if (m === 'GET' && u.startsWith('/rail/usage')) return { ok: true, status: 200, body: fx.usagePayload() };
     if (m === 'GET' && u === '/api/account/status') return { ok: true, status: 200, body: fx.accountStatusPayload() };
-    if (m === 'POST' && u === '/api/account/slots/switch') return fx.switchSlot(JSON.parse(rawBody || '{}'));
+    if (m === 'POST' && u === SWITCH) return fx.switchSlot(JSON.parse(rawBody || '{}'));
     return { ok: false, status: 404, body: { error: 'unexpected ' + m + ' ' + u } };
   });
 
@@ -86,45 +89,131 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
   return { page, errors };
 }
 
+async function openPopover(page) {
+  await page.locator('.usage-toggle').click();
+  const pop = page.locator('.usage-pop');
+  await pop.waitFor({ state: 'visible' });
+  await pop.locator('.up-csvg').first().waitFor({ state: 'visible' });
+  await pop.locator('.up-grp1 .up-rows').waitFor({ state: 'visible' });
+  return pop;
+}
+
+const switchPosts = page => page.evaluate(url => window.__fetchLog.filter(x => x.url === url).map(x => JSON.parse(x.body)), SWITCH);
+
+// Press the primary button on a hold target and wait until the controller reports holding.
+async function pressOn(page, target) {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  assert.ok(box, 'hold target has a box');
+  await page.mouse.move(box.x + box.width * 0.6, box.y + Math.min(11, box.height / 2));
+  await page.mouse.down();
+  await page.waitForFunction(() => !!document.querySelector('.usage-pop [data-hold-state="holding"]'));
+}
+
+// Force the single-column (col2 hidden) layout the popover takes when Group 1 is alone.
+const forceSplit = (pop, n) => pop.evaluate((el, n) => {
+  const col2 = el.querySelector('.up-col2');
+  if (col2) col2.hidden = n === 1;
+  el.querySelector('.up-bottom-split').setAttribute('data-split', String(n));
+}, n);
+
+// Zero clipping: every account name and every 5H/7D reset label in Group 1 fits its box.
+const measureClipping = pop => pop.evaluate(el => {
+  const g = el.querySelector('.up-grp1');
+  const bad = [];
+  const names = [...g.querySelectorAll('.up-acct-name')].map(n => {
+    if (n.scrollWidth > n.clientWidth) bad.push(`name ${n.textContent} ${n.scrollWidth}>${n.clientWidth}`);
+    return n.textContent;
+  });
+  const resets = [...g.querySelectorAll('.up-nc .up-nc-r')];
+  for (const r of resets) {
+    if (r.scrollWidth > r.clientWidth) {
+      const row = r.closest('[data-slot-id], [data-k], [data-preview-group]');
+      bad.push(`reset ${row && (row.dataset.slotId || row.dataset.k || row.dataset.previewGroup)} "${r.textContent}" ${r.scrollWidth}>${r.clientWidth}`);
+    }
+  }
+  return { bad, names, resets: resets.length, split: el.querySelector('.up-bottom-split').getAttribute('data-split') };
+});
+
+async function sideBySide(context, theme, file, leftLabel, leftPng, rightLabel, rightPng) {
+  const cmp = await context.newPage();
+  await cmp.setViewportSize({ width: 2080, height: 720 });
+  await cmp.setContent(`<body style="margin:0;padding:12px;background:${theme === 'dark' ? '#121316' : '#f4f5f7'};color:${theme === 'dark' ? '#e7e7e4' : '#1e1f22'};font:12px system-ui"><div style="display:flex;gap:16px;align-items:flex-start"><div><b>${leftLabel}</b><br><img src="data:image/png;base64,${leftPng.toString('base64')}"></div><div><b>${rightLabel}</b><br><img src="data:image/png;base64,${rightPng.toString('base64')}"></div></div></body>`);
+  await cmp.screenshot({ path: path.join(outDir, file), fullPage: true });
+  await cmp.close();
+  console.log(`captured ${path.join(outDir, file)}`);
+}
+
+async function setMock(mockPage, ctrl, val) {
+  await mockPage.locator(`.mock-seg-btn[data-ctrl="${ctrl}"][data-val="${val}"]`).click();
+  await mockPage.waitForTimeout(150);
+}
+
+// Scroll Group 1 to the top of the scroll body so both shots frame the account tree.
+const showGroup1 = (target, sel) => target.evaluate((el, sel) => {
+  const g = el.querySelector(sel);
+  const sc = g.closest('.up-scroll');
+  sc.scrollTop += g.getBoundingClientRect().top - sc.getBoundingClientRect().top - 4;
+}, sel);
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   try {
-    // 1. Visual side-by-side comparison + geometry across Dark & Light at 1000 / 480 / 360 popover widths
     const widths = [
-      { label: '1000', viewport: 1280, mockW: 'auto', minW: 999, maxW: 1001 },
-      { label: '480', viewport: 496, mockW: 'compact', minW: 460, maxW: 482 },
-      { label: '360', viewport: 376, mockW: 'narrow', minW: 340, maxW: 362 },
+      { label: '1000', viewport: 1280, minW: 999, maxW: 1001 },
+      { label: '480', viewport: 496, minW: 460, maxW: 482 },
+      { label: '360', viewport: 376, minW: 340, maxW: 362 },
     ];
     for (const theme of ['dark', 'light']) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: theme, serviceWorkers: 'block' });
       const netRequests = [];
       await context.route(/^https?:/, route => { netRequests.push(route.request().url()); return route.abort(); });
 
-      // Load approved v2 mockup page for side-by-side capture
       const mockPage = await context.newPage();
       await mockPage.setViewportSize({ width: 1280, height: 960 });
       await mockPage.goto(pathToFileURL(path.resolve(mockupHtml)).href);
-      await mockPage.locator('#usage-pop .csvg').first().waitFor({ state: 'visible' });
-      if (theme === 'light') {
-        await mockPage.locator('#m-theme .m-opt[data-v="light"]').click();
-      }
+      const mockPop = mockPage.locator('#usage-popover');
+      await mockPop.locator('#up-grp1 .up-hg').first().waitFor({ state: 'visible' });
+      await setMock(mockPage, 'theme', theme);
 
+      // 1. Side-by-side captures: account scenarios x cache modes, natural split + forced split 1.
+      const states = [['single', 'full'], ['mixed', 'full'], ['expanded', 'full'], ['expanded', 'partial']];
+      for (const [scenario, cache] of states) {
+        await setMock(mockPage, 'scenario', scenario);
+        await setMock(mockPage, 'cache', cache);
+        await mockPop.locator('#up-grp1 .up-hg').first().waitFor({ state: 'visible' });
+        await showGroup1(mockPop, '#up-grp1');
+        const mockShot = await mockPop.screenshot();
+        const { page, errors } = await mountScenarioPage(context, theme, 1280, scenario, cache);
+        const pop = await openPopover(page);
+        const tag = `${theme}-${scenario}-${cache}`;
+        const splits = scenario === 'single' ? [null] : [null, 1];
+        for (const forced of splits) {
+          if (forced) await forceSplit(pop, forced);
+          await showGroup1(pop, '.up-grp1');
+          const split = await pop.locator('.up-bottom-split').getAttribute('data-split');
+          const implShot = await pop.screenshot({ path: path.join(outDir, `impl-${tag}-split${split}.png`) });
+          await sideBySide(context, theme, `cmp-${tag}-split${split}.png`,
+            `Approved mockup (${theme} ${scenario} ${cache}, split 1)`, mockShot,
+            `Implementation (${theme} ${scenario} ${cache}, split ${split})`, implShot);
+        }
+        assert.deepEqual(errors, [], `${tag}: zero page errors`);
+        await page.close();
+      }
+      await setMock(mockPage, 'scenario', 'expanded');
+      await setMock(mockPage, 'cache', 'full');
+
+      // 2. Geometry, hover preview and full interaction suite on the expanded account tree.
       for (const w of widths) {
-        const { page, errors } = await mountScenarioPage(context, theme, w.viewport, 'multi');
-        // Check Track 1 compact .usage-mini at 360px viewport
+        const { page, errors } = await mountScenarioPage(context, theme, w.viewport, 'expanded', 'full');
         if (w.label === '360') {
           const isCompact = await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu'));
           assert.equal(isCompact, true, `${theme}/360: bottom bar enters compact .bu mode`);
           assert.equal(await page.locator('.usage-mini').isVisible(), true, `${theme}/360: .usage-mini visible`);
         }
-        await page.locator('.usage-toggle').click();
-        const pop = page.locator('.usage-pop');
-        await pop.waitFor({ state: 'visible' });
-        await pop.locator('.up-csvg').first().waitFor({ state: 'visible' });
-        await pop.locator('.up-sp').first().waitFor({ state: 'visible' });
+        const pop = await openPopover(page);
 
-        // Upward placement above #shell-bottom
         const checkAboveBar = async tag => {
           const popBox = await pop.boundingBox();
           const barBox = await page.locator('#shell-bottom').boundingBox();
@@ -135,16 +224,39 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         };
         await checkAboveBar(`${theme}/${w.label}/modeA`);
 
-        // At 1000px verify Claude and Codex slot pills stay on a single line (no wrap).
+        // Tree shape: one row per Claude/Codex/Pi account, one block per AgY account; no slot pills in Group 1.
+        const shape = await pop.evaluate(el => {
+          const g = el.querySelector('.up-grp1');
+          const rows = h => [...g.querySelectorAll(`.up-hg[data-slot-harness="${h}"] .up-acct-row`)].map(r => r.dataset.slotId + ':' + r.dataset.active);
+          return {
+            claude: rows('claude'), codex: rows('codex'), pi: rows('pi-rpc'),
+            agy: [...g.querySelectorAll('.up-ag-acct-block')].map(b => b.dataset.slotId + ':' + b.dataset.active),
+            pills: g.querySelectorAll('.up-sp').length,
+            holdTargets: [...g.querySelectorAll('[data-hold-target="true"]')].every(n => n.dataset.active === 'false' && !n.hasAttribute('data-k') && n.firstElementChild.classList.contains('up-hold-wash')),
+            idKids: [...g.querySelectorAll('.up-acct-id, .up-ag-acct-hd')].every(n => [...n.children].every(c => /^up-acct-(dot|name|badge)/.test(c.className))),
+            piDataK: g.querySelectorAll('.up-hg[data-slot-harness="pi-rpc"] .up-acct-row[data-k]').length,
+          };
+        });
+        assert.deepEqual(shape.claude, ['default:true', 'work:false', 'alt:false']);
+        assert.deepEqual(shape.codex, ['default:true', 'team-a:false']);
+        assert.deepEqual(shape.pi, ['default:true', 'work-or:false']);
+        assert.deepEqual(shape.agy, ['default:true', 'work:false']);
+        assert.equal(shape.pills, 0, `${theme}/${w.label}: Group 1 has no slot pills`);
+        assert.equal(shape.holdTargets, true, `${theme}/${w.label}: only inactive accounts are hold targets`);
+        assert.equal(shape.idKids, true, `${theme}/${w.label}: label column holds only dot + name + badge`);
+        assert.equal(shape.piDataK, 0, `${theme}/${w.label}: Pi rows carry no data-k`);
+
         if (w.label === '1000') {
-          for (const k of ['claude', 'codex']) {
-            const wrapped = await pop.locator(`.up-hr[data-k="${k}"] .up-sp`).evaluateAll(btns => {
-              const tops = btns.map(b => Math.round(b.getBoundingClientRect().top));
-              return Math.max(...tops) - Math.min(...tops) > 2;
-            });
-            assert.equal(wrapped, false, `${theme}/1000: ${k} slot pills must not wrap`);
+          // Zero clipping of account names and reset labels in both split layouts at 1000x620.
+          for (const n of [2, 1]) {
+            if (n === 1) await forceSplit(pop, 1);
+            const clip = await measureClipping(pop);
+            assert.equal(clip.split, String(n), `${theme}: split ${n} layout`);
+            assert.ok(clip.names.includes('work@company.com') && clip.names.includes('alt-dev@gmail.com'), clip.names.join(','));
+            assert.ok(clip.resets >= 12, `${theme}/split${n}: reset labels rendered (${clip.resets})`);
+            assert.deepEqual(clip.bad, [], `${theme}/split${n}: zero clipping`);
           }
-          // Verify Light-theme Codex badge uses high-contrast dark background + white text.
+          await forceSplit(pop, 2);
           if (theme === 'light') {
             const cxColors = await pop.locator('.up-hb[data-k="codex"]').first().evaluate(el => ({
               bg: getComputedStyle(el).backgroundColor,
@@ -153,140 +265,165 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
             assert.equal(cxColors.fg, 'rgb(255, 255, 255)', 'Light-theme Codex badge uses white foreground');
             assert.notEqual(cxColors.bg, 'rgb(242, 242, 242)', 'Light-theme Codex badge uses dark charcoal bg, not pale gray');
           }
+          await setMock(mockPage, 'theme', theme);
+          await mockPage.locator('.up-as-opt[data-mode="progress"]').click();
+          await mockPop.locator('#up-scroll').evaluate(el => { el.scrollTop = 0; });
+          const mockShotA = await mockPop.screenshot();
+          await pop.locator('.up-scroll').evaluate(el => { el.scrollTop = 0; });
+          const implShotA = await pop.screenshot({ path: path.join(outDir, `impl-${theme}-1000-modeA.png`) });
+          await sideBySide(context, theme, `cmp-${theme}-1000-modeA.png`, `Approved mockup (${theme} Mode A)`, mockShotA, `Implementation (${theme} Mode A)`, implShotA);
         }
 
-        // Capture Mode A implementation + mockup side-by-side
-        await mockPage.locator(`#m-w .m-opt[data-v="${w.mockW}"]`).click();
-        await mockPage.locator('#axis-seg .as-opt[data-v="progress"]').click();
-        await mockPage.waitForTimeout(100);
-        const mockShotA = await mockPage.locator('#usage-pop').screenshot();
-        const implShotA = await pop.screenshot({ path: path.join(outDir, `impl-${theme}-${w.label}-modeA.png`) });
-        const cmpA = await context.newPage();
-        await cmpA.setViewportSize({ width: 1440, height: 920 });
-        await cmpA.setContent(`<body style="margin:0;padding:12px;background:${theme === 'dark' ? '#121316' : '#f4f5f7'};color:${theme === 'dark' ? '#e7e7e4' : '#1e1f22'};font:12px system-ui"><div style="display:flex;gap:16px;align-items:flex-start"><div><b>Approved Mockup (${theme} ${w.label}px Mode A)</b><br><img src="data:image/png;base64,${mockShotA.toString('base64')}"></div><div><b>Implementation (${theme} ${w.label}px Mode A)</b><br><img src="data:image/png;base64,${implShotA.toString('base64')}"></div></div></body>`);
-        await cmpA.screenshot({ path: path.join(outDir, `cmp-${theme}-${w.label}-modeA.png`), fullPage: true });
-        await cmpA.close();
-
-        // Switch to Mode B (Timeline · Gantt), assert date labels, Gantt lanes, upward placement
+        // Mode B (Timeline · Gantt): date labels, Gantt lanes, upward placement.
         await pop.locator('.up-as-opt[data-v="timeline"]').click();
         await checkAboveBar(`${theme}/${w.label}/modeB`);
         assert.equal(await pop.locator('.up-cpanel[data-kind="five_hour"] .up-gl').count(), 4);
         assert.ok((await pop.locator('.up-cpanel[data-kind="seven_day"] .usage-day-label').count()) >= 2);
         assert.equal(await pop.locator('.up-cpanel[data-kind="five_hour"] .up-bound-label').count(), 2);
+        if (w.label === '1000') {
+          await mockPage.locator('.up-as-opt[data-mode="timeline"]').click();
+          await mockPage.waitForTimeout(100);
+          const mockShotB = await mockPop.screenshot();
+          const implShotB = await pop.screenshot({ path: path.join(outDir, `impl-${theme}-1000-modeB.png`) });
+          await sideBySide(context, theme, `cmp-${theme}-1000-modeB.png`, `Approved mockup (${theme} Mode B)`, mockShotB, `Implementation (${theme} Mode B)`, implShotB);
+        }
 
-        await mockPage.locator('#axis-seg .as-opt[data-v="timeline"]').click();
-        await mockPage.waitForTimeout(100);
-        const mockShotB = await mockPage.locator('#usage-pop').screenshot();
-        const implShotB = await pop.screenshot({ path: path.join(outDir, `impl-${theme}-${w.label}-modeB.png`) });
-        const cmpB = await context.newPage();
-        await cmpB.setViewportSize({ width: 1440, height: 980 });
-        await cmpB.setContent(`<body style="margin:0;padding:12px;background:${theme === 'dark' ? '#121316' : '#f4f5f7'};color:${theme === 'dark' ? '#e7e7e4' : '#1e1f22'};font:12px system-ui"><div style="display:flex;gap:16px;align-items:flex-start"><div><b>Approved Mockup (${theme} ${w.label}px Mode B)</b><br><img src="data:image/png;base64,${mockShotB.toString('base64')}"></div><div><b>Implementation (${theme} ${w.label}px Mode B)</b><br><img src="data:image/png;base64,${implShotB.toString('base64')}"></div></div></body>`);
-        await cmpB.screenshot({ path: path.join(outDir, `cmp-${theme}-${w.label}-modeB.png`), fullPage: true });
-        await cmpB.close();
-
-        // Phase 3: Hover preview check at every width & theme (zero fetch, zero SVG re-render)
+        // Inactive cached account hover preview (zero fetch, zero SVG re-render).
         await pop.locator('.up-as-opt[data-v="progress"]').click();
         const beforeSnap = await page.evaluate(() => {
           window.__svgRefs = [...document.querySelectorAll('.usage-pop .up-csvg')];
           return window.__fetchLog.length;
         });
-        await pop.locator('.up-hr[data-k="claude"] .up-sp[data-slot-id="work"]').hover();
-        const workCheck = await page.evaluate(beforeCount => {
+        const previewSnap = () => page.evaluate(beforeCount => {
           const curSvgs = [...document.querySelectorAll('.usage-pop .up-csvg')];
-          const sameSvgs = curSvgs.length === window.__svgRefs.length && curSvgs.every((s, i) => s === window.__svgRefs[i]);
-          const pinTexts = [...document.querySelectorAll('.usage-pop .up-ppin.is-preview-on')].map(n => n.textContent);
-          const visibleCallouts = [...document.querySelectorAll('.usage-pop .up-pcallout')].filter(n => !n.hidden).map(n => n.textContent);
           return {
             fetchDelta: window.__fetchLog.length - beforeCount,
-            sameSvgs,
+            sameSvgs: curSvgs.length === window.__svgRefs.length && curSvgs.every((s, i) => s === window.__svgRefs[i]),
             previewCurves: document.querySelectorAll('.usage-pop .up-pser.is-preview-on').length,
-            pinTexts,
-            visibleCallouts,
-            rowPreviewVisible: [...document.querySelectorAll('.up-hr[data-k="claude"] .up-nc-prev[data-preview-slot="work"]')].every(n => !n.hidden),
+            pinTexts: [...document.querySelectorAll('.usage-pop .up-ppin.is-preview-on')].map(n => n.textContent),
+            noCacheCallouts: [...document.querySelectorAll('.usage-pop .up-nocache-callout')].filter(n => !n.hidden).map(n => n.textContent),
+            dimSeries: document.querySelectorAll('.usage-pop .up-ser.is-dim').length,
+            dimRows: document.querySelectorAll('.usage-pop .up-grp1 .is-dim').length,
+            previewing: [...document.querySelectorAll('.usage-pop .up-grp1 .is-previewing')].map(n => (n.dataset.slotHarness || 'agy') + ':' + (n.dataset.slotId || n.dataset.previewGroup)),
           };
         }, beforeSnap);
+        const workRow = pop.locator('.up-hg[data-slot-harness="claude"] .up-acct-row[data-slot-id="work"]');
+        await workRow.locator('.up-acct-name').hover();
+        const workCheck = await previewSnap();
         assert.equal(workCheck.fetchDelta, 0, `${theme}/${w.label}: zero fetch on Work hover`);
         assert.equal(workCheck.sameSvgs, true, `${theme}/${w.label}: zero SVG re-render on Work hover`);
         assert.equal(workCheck.previewCurves, 2);
-        assert.ok(workCheck.pinTexts[0].includes('Cl·Work · 12분 전'), workCheck.pinTexts[0]);
-        assert.equal(workCheck.rowPreviewVisible, true);
-        if (w.label === '1000') {
-          await pop.screenshot({ path: path.join(outDir, `preview-cached-${theme}-1000.png`) });
-        }
+        assert.ok(workCheck.pinTexts[0].includes('12분 전'), workCheck.pinTexts[0]);
+        assert.deepEqual(workCheck.previewing, ['claude:work']);
+        assert.equal(await workRow.locator('.up-nc-cached').count(), 2, 'inactive cached account shows cached 5H/7D at rest');
 
-        // Hover Personal (never visited -> no cache callout)
-        await pop.locator('.up-hr[data-k="claude"] .up-sp[data-slot-id="personal"]').hover();
-        const personalCheck = await page.evaluate(beforeCount => ({
-          fetchDelta: window.__fetchLog.length - beforeCount,
-          noCacheCallouts: [...document.querySelectorAll('.usage-pop .up-nocache-callout')].filter(n => !n.hidden).map(n => n.textContent),
-          noCacheRowText: document.querySelector('.up-hr[data-k="claude"] .up-hr-nocache[data-preview-slot="personal"]').textContent,
-          noCacheRowHidden: document.querySelector('.up-hr[data-k="claude"] .up-hr-nocache[data-preview-slot="personal"]').hidden,
-        }), beforeSnap);
-        assert.equal(personalCheck.fetchDelta, 0, `${theme}/${w.label}: zero fetch on Personal hover`);
-        assert.equal(personalCheck.noCacheCallouts.length, 2);
-        assert.ok(personalCheck.noCacheCallouts[0].includes('캐시 없음 · 클릭해 전환 후 조회'));
-        assert.equal(personalCheck.noCacheRowHidden, false);
-        if (w.label === '1000') {
-          await pop.screenshot({ path: path.join(outDir, `preview-nocache-${theme}-1000.png`) });
-        }
+        // AgY inactive cached account: block hover previews both buckets, a bucket sub-row previews its own.
+        const agyBlock = pop.locator('.up-ag-acct-block[data-slot-id="work"]');
+        await agyBlock.locator('.up-ag-acct-hd .up-acct-name').hover();
+        const agyBlockCheck = await previewSnap();
+        assert.equal(agyBlockCheck.fetchDelta, 0, `${theme}/${w.label}: zero fetch on AgY hover`);
+        assert.equal(agyBlockCheck.sameSvgs, true, `${theme}/${w.label}: zero SVG re-render on AgY hover`);
+        assert.equal(agyBlockCheck.previewCurves, 4, `${theme}/${w.label}: AgY block previews both bucket curves`);
+        assert.ok(agyBlockCheck.previewing.includes('agy:work'), agyBlockCheck.previewing.join(','));
+        await agyBlock.locator('.up-ag-subrow[data-preview-group="gemini"] .up-hr-name').hover();
+        const agySubCheck = await previewSnap();
+        assert.equal(agySubCheck.previewCurves, 2, `${theme}/${w.label}: AgY bucket sub-row previews its group only`);
+        assert.equal(agySubCheck.sameSvgs, true);
+        if (w.label === '1000') await pop.screenshot({ path: path.join(outDir, `preview-agy-cached-${theme}-1000.png`) });
 
-        // Leave to restore
+        // Pi rows never dim quota charts nor rows, and never preview.
         await page.mouse.move(10, 10);
-        const restored = await page.evaluate(() => ({
-          previewsOn: document.querySelectorAll('.usage-pop .up-pser.is-preview-on').length,
-          liveVisible: [...document.querySelectorAll('.up-hr[data-k="claude"] .up-nc-live')].every(n => !n.hidden),
-        }));
-        assert.equal(restored.previewsOn, 0);
-        assert.equal(restored.liveVisible, true);
+        for (const id of ['default', 'work-or']) {
+          await pop.locator(`.up-hg[data-slot-harness="pi-rpc"] .up-acct-row[data-slot-id="${id}"] .up-acct-name`).hover();
+          const piCheck = await previewSnap();
+          assert.equal(piCheck.dimSeries, 0, `${theme}/${w.label}: Pi ${id} hover leaves charts undimmed`);
+          assert.equal(piCheck.dimRows, 0, `${theme}/${w.label}: Pi ${id} hover leaves rows undimmed`);
+          assert.equal(piCheck.previewCurves, 0, `${theme}/${w.label}: Pi ${id} hover never previews`);
+        }
 
-        // Full interaction suite once per theme at 1000px
+        await page.mouse.move(10, 10);
+        const restored = await previewSnap();
+        assert.equal(restored.previewCurves, 0);
+        assert.deepEqual(restored.previewing, []);
+
         if (w.label === '1000') {
-          // Hover focus dims other harnesses to 0.18 with zero SVG re-render; click locks; Esc unlocks; second Esc closes.
-          await pop.locator('.up-hr[data-k="codex"] .up-hr-name').hover();
+          // Hover focus dims other harnesses with zero SVG re-render; click locks; Esc unlocks.
+          await pop.locator('.up-acct-row[data-k="codex"] .up-acct-name').hover();
           await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.up-ser[data-k="claude"]')).opacity) <= 0.22);
-          const focusCheck = await page.evaluate(() => {
-            const curSvgs = [...document.querySelectorAll('.usage-pop .up-csvg')];
-            const sameSvgs = curSvgs.every((s, i) => s === window.__svgRefs[i]);
-            const dimmed = document.querySelector('.up-ser[data-k="claude"]').classList.contains('is-dim');
-            const dimmedOpacity = parseFloat(getComputedStyle(document.querySelector('.up-ser[data-k="claude"]')).opacity);
-            return { sameSvgs, dimmed, dimmedOpacity };
-          });
+          const focusCheck = await previewSnap();
           assert.equal(focusCheck.sameSvgs, true, `${theme}: zero SVG re-render on focus hover`);
-          assert.equal(focusCheck.dimmed, true, `${theme}: dimmed class applied`);
-          assert.ok(focusCheck.dimmedOpacity <= 0.22, `${theme}: dimmed opacity ~0.18 (got ${focusCheck.dimmedOpacity})`);
-
-          await pop.locator('.up-hr[data-k="codex"] .up-hr-name').click();
+          await pop.locator('.up-acct-row[data-k="codex"] .up-acct-name').click();
           await page.mouse.move(10, 10);
-          assert.equal(await pop.locator('.up-hr[data-k="codex"].is-focus').count(), 1, `${theme}: click locks focus`);
+          assert.equal(await pop.locator('.up-acct-row[data-k="codex"].is-focus').count(), 1, `${theme}: click locks focus`);
           await page.keyboard.press('Escape');
           assert.equal(await pop.isVisible(), true, `${theme}: first Escape unlocks focus without closing popover`);
-          assert.equal(await pop.locator('.up-hr[data-k="codex"].is-focus').count(), 0);
+          assert.equal(await pop.locator('.up-acct-row[data-k="codex"].is-focus').count(), 0);
 
-          // Slot pill click posts exactly one /api/account/slots/switch and redraws
-          const postsBefore = await page.evaluate(() => window.__fetchLog.filter(x => x.url === '/api/account/slots/switch').length);
-          await pop.locator('.up-hr[data-k="claude"] .up-sp[data-slot-id="work"]').click();
+          // The hold controller times presses with Date.now; let the pinned fixture clock
+          // advance at real speed from here so 0.75s of wall time reaches completion.
+          await page.evaluate(() => { const base = Date.now(), t0 = performance.now(); Date.now = () => base + Math.round(performance.now() - t0); });
+
+          // A short tap (< 0.75s) does not switch; it shows the hold hint inside the row.
+          const posts0 = (await switchPosts(page)).length;
+          await pressOn(page, workRow);
+          await page.mouse.up();
+          const tip = workRow.locator('.up-hold-tip');
+          await tip.waitFor({ state: 'visible' });
+          assert.equal(await tip.textContent(), '0.75초 길게 눌러 계정 전환');
+          assert.equal(await workRow.locator('.up-acct-id .up-hold-tip').count(), 0, 'hint never enters the label column');
+          await page.waitForTimeout(900);
+          assert.equal((await switchPosts(page)).length, posts0, `${theme}: short tap posts nothing`);
+          if (theme === 'dark') await pop.screenshot({ path: path.join(outDir, `hold-hint-${theme}-1000.png`) });
+
+          // Escape during a hold cancels it without closing the popover or switching.
+          await pressOn(page, workRow);
+          await page.keyboard.press('Escape');
+          const afterEsc = await workRow.evaluate(n => ({ state: n.getAttribute('data-hold-state'), p: n.style.getPropertyValue('--hold-p') }));
+          assert.equal(afterEsc.state, null, `${theme}: Escape clears the hold state`);
+          assert.ok(!afterEsc.p || Number(afterEsc.p) === 0, `${theme}: Escape resets hold progress (${afterEsc.p})`);
+          assert.equal(await pop.isVisible(), true, `${theme}: Escape during a hold keeps the popover open`);
+          await page.waitForTimeout(900);
+          await page.mouse.up();
+          assert.equal((await switchPosts(page)).length, posts0, `${theme}: cancelled hold posts nothing`);
+
+          // A full 0.75s pointer hold switches with exactly one POST {harness, slot_id}.
+          await pressOn(page, workRow);
+          await page.waitForFunction(() => Number(document.querySelector('.usage-pop [data-hold-state="holding"]').style.getPropertyValue('--hold-p')) > 0.3);
+          if (theme === 'dark') await pop.screenshot({ path: path.join(outDir, `hold-progress-${theme}-1000.png`) });
+          await page.waitForFunction(n => window.__fetchLog.filter(x => x.url === '/api/account/slots/switch').length > n, posts0);
+          await page.mouse.up();
           await pop.locator('.up-rbanner').waitFor({ state: 'visible' });
-          const switchLogs = await page.evaluate(() => window.__fetchLog.filter(x => x.url === '/api/account/slots/switch'));
-          assert.equal(switchLogs.length - postsBefore, 1, `${theme}: slot pill posts exactly one switch`);
-          assert.deepEqual(JSON.parse(switchLogs.at(-1).body), { harness: 'claude', slot_id: 'work' });
-          assert.equal(await pop.locator('.up-hr[data-k="claude"] .up-sp[data-slot-id="work"]').getAttribute('aria-pressed'), 'true');
+          await page.waitForTimeout(300);
+          const posts1 = await switchPosts(page);
+          assert.equal(posts1.length - posts0, 1, `${theme}: hold posts exactly one switch`);
+          assert.deepEqual(posts1.at(-1), { harness: 'claude', slot_id: 'work' });
+          await pop.locator('.up-hg[data-slot-harness="claude"] .up-acct-row[data-slot-id="work"][data-active="true"]').waitFor();
 
-          // Expand sessions drawer, check upward placement above bottom bar, and verify queue + now confirm actions
-          assert.equal(await pop.locator('.up-col2 > .up-sess .up-sess-hd').getAttribute('aria-expanded'), 'true');
+          // AgY whole-block hold switches the AgY account.
+          await page.mouse.move(10, 10);
+          await pressOn(page, pop.locator('.up-ag-acct-block[data-slot-id="work"]'));
+          await page.waitForFunction(n => window.__fetchLog.filter(x => x.url === '/api/account/slots/switch').length > n, posts1.length);
+          await page.mouse.up();
+          await page.waitForTimeout(300);
+          const posts2 = await switchPosts(page);
+          assert.equal(posts2.length - posts1.length, 1, `${theme}: AgY block hold posts exactly one switch`);
+          assert.deepEqual(posts2.at(-1), { harness: 'agy', slot_id: 'work' });
+          await pop.locator('.up-ag-acct-block[data-slot-id="work"][data-active="true"]').waitFor();
+
+          // Sessions drawer: upward placement and queue confirm action.
+          assert.equal(await pop.locator('.up-bottom-split').getAttribute('data-split'), '2');
           assert.equal(await pop.locator('.up-w-slim').count(), 1);
-          await pop.locator('.up-sess-hd').click();
-          assert.equal(await pop.locator('.up-sess-hd').getAttribute('aria-expanded'), 'false');
-          await pop.locator('.up-sess-hd').click();
+          const hd = pop.locator('.up-sess-hd');
+          if ((await hd.getAttribute('aria-expanded')) !== 'true') await hd.click();
           await pop.locator('.up-sess-body').waitFor({ state: 'visible' });
           await checkAboveBar(`${theme}/1000/drawer-open`);
           await pop.locator('.up-srow[data-conv-id="x-201"] .up-sp[data-slot-id="team-a"]').click();
           await pop.locator('.up-confirm').waitFor({ state: 'visible' });
           await pop.locator('.up-confirm .up-cbtn[data-mode="queue"]').click();
-          await page.waitForFunction(() => window.__fetchLog.filter(x => x.url === '/api/account/slots/switch').length >= 2);
-          const lastSwitch = await page.evaluate(() => JSON.parse(window.__fetchLog.filter(x => x.url === '/api/account/slots/switch').at(-1).body));
-          assert.deepEqual(lastSwitch, { conversation_id: 'x-201', slot_id: 'team-a', mode: 'queue' });
+          await page.waitForFunction(n => window.__fetchLog.filter(x => x.url === '/api/account/slots/switch').length > n, posts2.length);
+          assert.deepEqual((await switchPosts(page)).at(-1), { conversation_id: 'x-201', slot_id: 'team-a', mode: 'queue' });
 
-          // Escape now closes popover since focus is not locked
+          // Escape now closes popover since neither focus nor a hold is active.
           await page.keyboard.press('Escape');
           await pop.waitFor({ state: 'hidden' });
         }
@@ -295,14 +432,22 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         await page.close();
       }
 
-      // Also smoke-check over-pace (stale) and unauth scenarios in Dark/Light at 1000px
-      for (const scn of ['over', 'unauth']) {
-        const { page, errors } = await mountScenarioPage(context, theme, 1280, scn);
-        await page.locator('.usage-toggle').click();
-        const pop = page.locator('.usage-pop');
-        await pop.waitFor({ state: 'visible' });
-        await pop.locator('.up-csvg').first().waitFor({ state: 'visible' });
-        if (scn === 'over') {
+      // 3. Partial cache, over-pace (stale) and unauth smoke checks at 1000px.
+      for (const [scn, cache] of [['expanded', 'partial'], ['over', 'full'], ['unauth', 'full']]) {
+        const { page, errors } = await mountScenarioPage(context, theme, 1280, scn, cache);
+        const pop = await openPopover(page);
+        if (cache === 'partial') {
+          const alt = pop.locator('.up-acct-row[data-slot-id="alt"]');
+          assert.equal(await alt.locator('.up-acct-nocache').textContent(), '미조회 · 전환 시 갱신');
+          const agyWork = pop.locator('.up-ag-acct-block[data-slot-id="work"]');
+          assert.equal(await agyWork.locator('.up-acct-nocache').count(), 1, 'unprobed AgY account collapses to one line');
+          assert.equal(await agyWork.locator('.up-ag-subrow').count(), 0);
+          await alt.locator('.up-acct-name').hover();
+          const nc = await page.evaluate(() => [...document.querySelectorAll('.usage-pop .up-nocache-callout')].filter(n => !n.hidden).map(n => n.textContent));
+          assert.ok(nc.length >= 1 && nc.every(t => t.includes('미조회')), nc.join('|'));
+          const clip = await measureClipping(pop);
+          assert.deepEqual(clip.bad, [], `${theme}/partial: zero clipping`);
+        } else if (scn === 'over') {
           assert.equal(await pop.locator('.up-sync').getAttribute('data-tone'), 'warn');
           await pop.locator('.up-as-opt[data-v="timeline"]').click();
           const staleDotLeft = await pop.evaluate(() => {
@@ -315,7 +460,7 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
         } else {
           assert.ok((await pop.locator('.up-pill.fail').count()) >= 1, `${theme}/unauth: sign-in CTA shown`);
         }
-        assert.deepEqual(errors, [], `${theme}/${scn}: zero page errors`);
+        assert.deepEqual(errors, [], `${theme}/${scn}/${cache}: zero page errors`);
         await page.close();
       }
 
@@ -323,7 +468,7 @@ async function mountScenarioPage(context, theme, viewportWidth, scenario) {
       await mockPage.close();
       await context.close();
     }
-    console.log('Usage popover unified 2-chart + hover preview browser checks passed; PNGs written to ' + path.resolve(outDir));
+    console.log('Usage popover account tree + hold switch + hover preview browser checks passed; PNGs written to ' + path.resolve(outDir));
   } finally {
     await browser.close();
   }
