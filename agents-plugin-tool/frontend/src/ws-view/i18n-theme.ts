@@ -66,7 +66,7 @@ export function toHex(v: readonly number[]): string {
 }
 
 export function mix(fg: string, bg: string, w: number): string {
-  var a = parseColor(fg), b = parseColor(bg);
+  const a = parseColor(fg), b = parseColor(bg);
   if (!a || !b) return fg;
   return toHex([0, 1, 2].map(function (i) { return a[i]! * w + b[i]! * (1 - w); }));
 }
