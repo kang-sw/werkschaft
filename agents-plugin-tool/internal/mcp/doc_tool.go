@@ -62,7 +62,7 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 		Namespace: s.runtimeNamespace(), RootIdent: s.runtimeNamespace(),
 		Aliases: s.connectionDescriptor().aliases.catalogAliases(),
 	}
-	visible := s.callDiscoveryTools(key, caller, found)
+	visible := s.codeModeDiscoveryTools(key, caller, found)
 	requested := strings.TrimSpace(textArg("tool"))
 	if requested != "" {
 		name := requested

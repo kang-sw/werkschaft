@@ -183,7 +183,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if isConvTool(name) && s.convAccessRefusal(name) != "" {
 			continue
 		}
-		if !s.toolAllowed(name) || s.permissionRefusal(name, nil) != "" || s.companionMarkerAllowsTool(entry, name) != "" {
+		if !s.toolAllowed(name) || s.permissionRefusal(name, nil) != "" || s.readOnlyChildSafeRefusal(name) != "" || s.companionMarkerAllowsTool(entry, name) != "" {
 			continue
 		}
 		workerByToken := (isPiTool(name) || isAgentTool(name)) && ck.WorkerForwards
@@ -285,7 +285,7 @@ func (s *Server) applyCodeModeSurfacePiggyback(resp response, tool, key string, 
 	// The dispatcher supplies the identity it already read. Never look it up
 	// again here, including on a fresh connection's first response.
 	if key == "" {
-		key = s.hostedSessionKey()
+		key = s.connectionSessionKey()
 	}
 	_, _, current := s.codeModeCatalog(key, caller, found)
 	s.lastSurfaceMu.Lock()
