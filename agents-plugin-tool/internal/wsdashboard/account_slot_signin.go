@@ -20,7 +20,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wscred"
-	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const (
@@ -387,60 +386,7 @@ func (d *Daemon) runSlotSignIn(
 		if !reauth || !preReady || len(backupBytes) == 0 || wscred.SlotAuthReady(harness, slotDir) {
 			return
 		}
-		restore := func() error {
-			parent := filepath.Dir(credPath)
-			if err := os.MkdirAll(parent, 0o700); err != nil {
-				return err
-			}
-			if err := wscred.RestrictPrivateDir(parent); err != nil {
-				return err
-			}
-			tmp, err := os.CreateTemp(parent, ".slot-auth-restore-*")
-			if err != nil {
-				return err
-			}
-			tmpName := tmp.Name()
-			defer os.Remove(tmpName)
-			defer tmp.Close()
-			if err := wscred.RestrictPrivateFile(tmpName); err != nil {
-				return err
-			}
-			if _, err := tmp.Write(backupBytes); err != nil {
-				return err
-			}
-			if err := tmp.Sync(); err != nil {
-				return err
-			}
-			if err := tmp.Close(); err != nil {
-				return err
-			}
-			for range 3 {
-				// A valid concurrent rotation must survive a failed login attempt.
-				if wscred.SlotAuthReady(harness, slotDir) {
-					return nil
-				}
-				if d.beforeSlotRestorePublish != nil {
-					d.beforeSlotRestorePublish()
-				}
-				if err := publishPrivateFileExclusive(tmpName, credPath); err == nil {
-					return nil
-				} else if !errors.Is(err, os.ErrExist) {
-					return err
-				}
-				if wscred.SlotAuthReady(harness, slotDir) {
-					return nil
-				}
-				preserved, err := quarantineSlotCredential(harness, slotDir, credPath)
-				if err != nil {
-					return err
-				}
-				if preserved {
-					return nil
-				}
-			}
-			return errors.New("concurrent credential write prevented restore")
-		}
-		if err := restore(); err != nil && d.log != nil {
+		if err := restoreSlotCredentialFile(harness, slotDir, credPath, backupBytes, d.slotRestoreHooks); err != nil && d.log != nil {
 			fmt.Fprintf(d.log, "dashboard: account slot credential restore failed harness=%s slot_id=%s\n", harness, slotID)
 		}
 	}
@@ -906,53 +852,161 @@ func publishPrivateFileExclusive(stagedPath, dstPath string) error {
 	return nil
 }
 
-// quarantineSlotCredential moves an existing credPath into a private sibling
-// probe directory, validates it via wscred.SlotAuthReady, and either restores
-// that concurrent winner (returning winnerPreserved=true) or discards the
-// confirmed-damaged file (returning winnerPreserved=false).
-func quarantineSlotCredential(harness, slotDir, credPath string) (winnerPreserved bool, err error) {
+type slotRestoreHooks struct {
+	beforePublish    func(attempt int, recoveringWinner bool)
+	beforeQuarantine func(attempt int, recoveringWinner bool)
+	publishExclusive func(stagedPath, dstPath string) error
+}
+
+// restoreSlotCredentialFile stages backupBytes into a private sibling temp file
+// and publishes it to credPath without ever unconditionally overwriting an
+// existing file. If a displaced file moved into a private sibling quarantine
+// directory validates as a concurrent rotation, it supersedes backupBytes as
+// the candidate to publish; if recovery then fails without confirming a valid
+// destination, that private quarantine directory is retained on disk so the
+// valid rotated credential is never destroyed.
+func restoreSlotCredentialFile(harness, slotDir, credPath string, backupBytes []byte, hooks slotRestoreHooks) error {
+	parent := filepath.Dir(credPath)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return err
+	}
+	if err := wscred.RestrictPrivateDir(parent); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(parent, ".slot-auth-restore-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	defer tmp.Close()
+	if err := wscred.RestrictPrivateFile(tmpName); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(backupBytes); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	publishFn := hooks.publishExclusive
+	if publishFn == nil {
+		publishFn = publishPrivateFileExclusive
+	}
+
+	type restoreCandidate struct {
+		path             string
+		probeDir         string
+		isExternalWinner bool
+	}
+	candidate := restoreCandidate{path: tmpName}
+	cleanupCandidate := func() {
+		if candidate.probeDir != "" {
+			_ = os.RemoveAll(candidate.probeDir)
+			candidate.probeDir = ""
+		}
+	}
+
+	const maxRestoreAttempts = 6
+	for attempt := 1; attempt <= maxRestoreAttempts; attempt++ {
+		// A valid concurrent rotation must survive a failed login attempt.
+		if wscred.SlotAuthReady(harness, slotDir) {
+			cleanupCandidate()
+			return nil
+		}
+		if hooks.beforePublish != nil {
+			hooks.beforePublish(attempt, candidate.isExternalWinner)
+		}
+		if err := publishFn(candidate.path, credPath); err == nil {
+			cleanupCandidate()
+			return nil
+		} else if !errors.Is(err, os.ErrExist) {
+			if wscred.SlotAuthReady(harness, slotDir) {
+				cleanupCandidate()
+				return nil
+			}
+			// Retain candidate.probeDir when candidate.isExternalWinner is true
+			// so a valid rotated credential moved to quarantine is never deleted.
+			return err
+		}
+		if wscred.SlotAuthReady(harness, slotDir) {
+			cleanupCandidate()
+			return nil
+		}
+		if hooks.beforeQuarantine != nil {
+			hooks.beforeQuarantine(attempt, candidate.isExternalWinner)
+		}
+		displacedDir, displacedPath, displacedValid, qErr := quarantineExistingSlotCredential(harness, credPath)
+		if qErr != nil {
+			if wscred.SlotAuthReady(harness, slotDir) {
+				cleanupCandidate()
+				return nil
+			}
+			return qErr
+		}
+		if displacedValid {
+			// The displaced file is a newer validated rotation; promote it over
+			// our previous candidate and drop any older quarantine directory.
+			cleanupCandidate()
+			candidate = restoreCandidate{
+				path:             displacedPath,
+				probeDir:         displacedDir,
+				isExternalWinner: true,
+			}
+		}
+	}
+	if wscred.SlotAuthReady(harness, slotDir) {
+		cleanupCandidate()
+		return nil
+	}
+	return errors.New("concurrent credential write prevented restore")
+}
+
+// quarantineExistingSlotCredential moves an existing credPath into a fresh
+// private sibling probe directory and validates it via wscred.SlotAuthReady.
+// When valid, it returns (probeRoot, quarantinePath, true, nil) and keeps
+// probeRoot on disk for the caller to republish or retain; otherwise it
+// removes probeRoot before returning.
+func quarantineExistingSlotCredential(harness, credPath string) (string, string, bool, error) {
 	parent := filepath.Dir(credPath)
 	probeRoot, err := os.MkdirTemp(parent, ".slot-auth-q-*")
 	if err != nil {
-		return false, err
+		return "", "", false, err
 	}
-	defer os.RemoveAll(probeRoot)
+	keepProbe := false
+	defer func() {
+		if !keepProbe {
+			_ = os.RemoveAll(probeRoot)
+		}
+	}()
 	if err := wscred.RestrictPrivateDir(probeRoot); err != nil {
-		return false, err
+		return "", "", false, err
 	}
 	quarantinePath := slotCredentialFilePath(harness, probeRoot)
 	if quarantinePath == "" {
-		return false, errors.New("unsupported harness credential path")
+		return "", "", false, errors.New("unsupported harness credential path")
 	}
 	if qParent := filepath.Dir(quarantinePath); qParent != probeRoot {
 		if err := os.MkdirAll(qParent, 0o700); err != nil {
-			return false, err
+			return "", "", false, err
 		}
 		if err := wscred.RestrictPrivateDir(qParent); err != nil {
-			return false, err
+			return "", "", false, err
 		}
 	}
 	if err := os.Rename(credPath, quarantinePath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+			return "", "", false, nil
 		}
-		return false, err
+		return "", "", false, err
 	}
 	if !wscred.SlotAuthReady(harness, probeRoot) {
-		return false, nil
+		return "", "", false, nil
 	}
-	// A concurrent harness published valid credentials right before quarantine.
-	// Restore that winner without clobbering any even-newer valid file.
-	if linkErr := publishPrivateFileExclusive(quarantinePath, credPath); linkErr == nil {
-		return true, nil
-	} else if !errors.Is(linkErr, os.ErrExist) {
-		return false, linkErr
-	}
-	if wscred.SlotAuthReady(harness, slotDir) {
-		return true, nil
-	}
-	if err := wsstate.AtomicReplaceFile(quarantinePath, credPath); err != nil {
-		return false, err
-	}
-	return true, nil
+	keepProbe = true
+	return probeRoot, quarantinePath, true, nil
 }

@@ -459,9 +459,9 @@ func TestAccountSlotReauthRestorePreservesLateConcurrentRotation(t *testing.T) {
 					return "/bin/sh", []string{script}, nil
 				}
 				hookCalls := 0
-				d.beforeSlotRestorePublish = func() {
-					hookCalls++
-					if hookCalls == tc.publishCall {
+				d.slotRestoreHooks.beforePublish = func(attempt int, _ bool) {
+					hookCalls = attempt
+					if attempt == tc.publishCall {
 						// Publish a fresh valid rotation right after the final SlotAuthReady
 						// check and before backup publication; recovery must not clobber it.
 						if err := os.WriteFile(path, rotated, 0o600); err != nil {
@@ -477,7 +477,7 @@ func TestAccountSlotReauthRestorePreservesLateConcurrentRotation(t *testing.T) {
 					t.Fatalf("status = %+v", st)
 				}
 				if hookCalls != tc.publishCall {
-					t.Fatalf("beforeSlotRestorePublish calls = %d, want %d", hookCalls, tc.publishCall)
+					t.Fatalf("beforePublish calls = %d, want %d", hookCalls, tc.publishCall)
 				}
 				assertSlotReauthBytes(t, path, rotated)
 				if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-*")); err != nil || len(matches) != 0 {
@@ -487,21 +487,198 @@ func TestAccountSlotReauthRestorePreservesLateConcurrentRotation(t *testing.T) {
 			})
 		}
 
-		t.Run(harness+"/quarantine_preserves_valid_winner", func(t *testing.T) {
+		t.Run(harness+"/winner_recovery_preserves_newer_rotation", func(t *testing.T) {
 			d := newSlotReauthDaemon(t)
 			slot, path, _ := addSlotReauthFixture(t, d, harness, "work")
-			_, rotated := slotReauthCredential(harness, "quarantine-race-winner-credential")
-			if err := os.WriteFile(path, rotated, 0o600); err != nil {
-				t.Fatal(err)
+			_, rotated1 := slotReauthCredential(harness, "quarantined-winner-rotation-1")
+			_, rotated2 := slotReauthCredential(harness, "newer-concurrent-rotation-2")
+			script := writeFakeSlotLoginScript(t, ": > "+shellQuote(path)+"\nexit 1")
+			d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+				return "/bin/sh", []string{script}, nil
 			}
-			preserved, err := quarantineSlotCredential(harness, slot.ConfigDir, path)
-			if err != nil || !preserved {
-				t.Fatalf("quarantineSlotCredential = (%v, %v), want (true, nil)", preserved, err)
+			winnerPublishAttempts := 0
+			d.slotRestoreHooks = slotRestoreHooks{
+				beforeQuarantine: func(attempt int, recoveringWinner bool) {
+					if attempt == 1 && !recoveringWinner {
+						// Writer 1 lands a valid rotation right before quarantine moves it.
+						if err := os.WriteFile(path, rotated1, 0o600); err != nil {
+							t.Errorf("publish rotated1: %v", err)
+						}
+					} else if attempt == 2 && recoveringWinner {
+						// Writer 2 finishes and publishes an even newer valid rotation
+						// after SlotAuthReady returned false on its incomplete write.
+						if err := os.WriteFile(path, rotated2, 0o600); err != nil {
+							t.Errorf("publish rotated2: %v", err)
+						}
+					}
+				},
+				beforePublish: func(attempt int, recoveringWinner bool) {
+					if recoveringWinner {
+						winnerPublishAttempts++
+					}
+					if attempt == 2 && recoveringWinner {
+						// Writer 2 starts an incomplete write so exclusive publish of rotated1
+						// hits ErrExist and SlotAuthReady sees false.
+						if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+							t.Errorf("write incomplete writer2 file: %v", err)
+						}
+					}
+				},
 			}
-			assertSlotReauthBytes(t, path, rotated)
+			startSlotReauth(t, d, harness, "browser", true)
+			st := waitSlotReauth(t, d, "winner recovery newer-rotation failed", func(s accountSlotSignInStatus) bool {
+				return s.State == "failed"
+			})
+			if st.Reason != "login_failed" || !st.Reauth {
+				t.Fatalf("status = %+v", st)
+			}
+			if winnerPublishAttempts < 2 {
+				t.Fatalf("winner publish attempts = %d, want >= 2", winnerPublishAttempts)
+			}
+			assertSlotReauthBytes(t, path, rotated2)
 			if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-*")); err != nil || len(matches) != 0 {
-				t.Fatalf("quarantine temp artifacts remain: %v err=%v", matches, err)
+				t.Fatalf("temp restore artifacts remain: %v err=%v", matches, err)
 			}
+			assertSlotReauthMetadata(t, d, slot, "default")
+		})
+
+		t.Run(harness+"/winner_recovery_discards_incomplete_and_restores_winner", func(t *testing.T) {
+			d := newSlotReauthDaemon(t)
+			slot, path, _ := addSlotReauthFixture(t, d, harness, "work")
+			_, rotated1 := slotReauthCredential(harness, "quarantined-winner-over-incomplete")
+			script := writeFakeSlotLoginScript(t, ": > "+shellQuote(path)+"\nexit 1")
+			d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+				return "/bin/sh", []string{script}, nil
+			}
+			d.slotRestoreHooks = slotRestoreHooks{
+				beforeQuarantine: func(attempt int, recoveringWinner bool) {
+					if attempt == 1 && !recoveringWinner {
+						if err := os.WriteFile(path, rotated1, 0o600); err != nil {
+							t.Errorf("publish rotated1: %v", err)
+						}
+					}
+				},
+				beforePublish: func(attempt int, recoveringWinner bool) {
+					if attempt == 2 && recoveringWinner {
+						// Leave a permanently incomplete file blocking rotated1's first publish.
+						if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+							t.Errorf("write incomplete file: %v", err)
+						}
+					}
+				},
+			}
+			startSlotReauth(t, d, harness, "browser", true)
+			st := waitSlotReauth(t, d, "winner recovery over incomplete failed", func(s accountSlotSignInStatus) bool {
+				return s.State == "failed"
+			})
+			if st.Reason != "login_failed" || !st.Reauth {
+				t.Fatalf("status = %+v", st)
+			}
+			assertSlotReauthBytes(t, path, rotated1)
+			if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-*")); err != nil || len(matches) != 0 {
+				t.Fatalf("temp restore artifacts remain: %v err=%v", matches, err)
+			}
+			assertSlotReauthMetadata(t, d, slot, "default")
+		})
+
+		t.Run(harness+"/winner_recovery_retains_quarantined_winner_on_publish_error", func(t *testing.T) {
+			d := newSlotReauthDaemon(t)
+			slot, path, _ := addSlotReauthFixture(t, d, harness, "work")
+			_, rotated1 := slotReauthCredential(harness, "retained-quarantined-winner-publish-err")
+			script := writeFakeSlotLoginScript(t, ": > "+shellQuote(path)+"\nexit 1")
+			d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+				return "/bin/sh", []string{script}, nil
+			}
+			inWinnerRecovery := false
+			d.slotRestoreHooks = slotRestoreHooks{
+				beforeQuarantine: func(attempt int, recoveringWinner bool) {
+					if attempt == 1 && !recoveringWinner {
+						if err := os.WriteFile(path, rotated1, 0o600); err != nil {
+							t.Errorf("publish rotated1: %v", err)
+						}
+					}
+				},
+				beforePublish: func(_ int, recoveringWinner bool) {
+					inWinnerRecovery = recoveringWinner
+				},
+				publishExclusive: func(stagedPath, dstPath string) error {
+					if inWinnerRecovery {
+						return os.ErrPermission
+					}
+					return publishPrivateFileExclusive(stagedPath, dstPath)
+				},
+			}
+			startSlotReauth(t, d, harness, "browser", true)
+			st := waitSlotReauth(t, d, "winner publish error failed", func(s accountSlotSignInStatus) bool {
+				return s.State == "failed"
+			})
+			if st.Reason != "login_failed" || !st.Reauth {
+				t.Fatalf("status = %+v", st)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expected absent destination after publish error, err=%v", err)
+			}
+			if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-restore-*")); err != nil || len(matches) != 0 {
+				t.Fatalf("stale restore backup files remain: %v err=%v", matches, err)
+			}
+			retained, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-q-*"))
+			if err != nil || len(retained) != 1 {
+				t.Fatalf("retained quarantine dirs = %v err=%v, want 1", retained, err)
+			}
+			if !wscred.SlotAuthReady(harness, retained[0]) {
+				t.Fatal("retained quarantine dir does not hold a ready credential")
+			}
+			assertSlotReauthBytes(t, slotCredentialFilePath(harness, retained[0]), rotated1)
+			if runtime.GOOS != "windows" {
+				info, statErr := os.Stat(retained[0])
+				if statErr != nil || info.Mode().Perm() != 0o700 {
+					t.Fatalf("retained quarantine dir mode = %v err=%v, want 0700", info, statErr)
+				}
+			}
+			assertSlotReauthMetadata(t, d, slot, "default")
+		})
+
+		t.Run(harness+"/winner_recovery_retains_quarantined_winner_on_exhausted_retries", func(t *testing.T) {
+			d := newSlotReauthDaemon(t)
+			slot, path, _ := addSlotReauthFixture(t, d, harness, "work")
+			_, rotated1 := slotReauthCredential(harness, "retained-quarantined-winner-retries")
+			script := writeFakeSlotLoginScript(t, ": > "+shellQuote(path)+"\nexit 1")
+			d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+				return "/bin/sh", []string{script}, nil
+			}
+			d.slotRestoreHooks = slotRestoreHooks{
+				beforeQuarantine: func(attempt int, recoveringWinner bool) {
+					if attempt == 1 && !recoveringWinner {
+						if err := os.WriteFile(path, rotated1, 0o600); err != nil {
+							t.Errorf("publish rotated1: %v", err)
+						}
+					}
+				},
+				beforePublish: func(_ int, recoveringWinner bool) {
+					if recoveringWinner {
+						// Repeatedly inject an incomplete blocker until maxRestoreAttempts exhausts.
+						if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+							t.Errorf("write incomplete blocker: %v", err)
+						}
+					}
+				},
+			}
+			startSlotReauth(t, d, harness, "browser", true)
+			st := waitSlotReauth(t, d, "winner exhausted retries failed", func(s accountSlotSignInStatus) bool {
+				return s.State == "failed"
+			})
+			if st.Reason != "login_failed" || !st.Reauth {
+				t.Fatalf("status = %+v", st)
+			}
+			retained, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-q-*"))
+			if err != nil || len(retained) != 1 {
+				t.Fatalf("retained quarantine dirs = %v err=%v, want 1", retained, err)
+			}
+			if !wscred.SlotAuthReady(harness, retained[0]) {
+				t.Fatal("retained quarantine dir does not hold a ready credential")
+			}
+			assertSlotReauthBytes(t, slotCredentialFilePath(harness, retained[0]), rotated1)
+			assertSlotReauthMetadata(t, d, slot, "default")
 		})
 	}
 }
