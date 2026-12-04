@@ -121,6 +121,7 @@ type cachedGlobalPanels struct {
 type globalPanelEventHub struct {
 	mu      sync.Mutex
 	seq     uint64
+	rev     uint64
 	payload []byte
 	wake    chan struct{}
 }
@@ -134,15 +135,20 @@ func (h *globalPanelEventHub) current() (uint64, []byte, <-chan struct{}) {
 	return h.seq, h.payload, h.wake
 }
 
-func (h *globalPanelEventHub) publish(payload []byte) {
+func (h *globalPanelEventHub) publish(rev uint64, payload []byte) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.payload != nil && rev <= h.rev {
+		return false
+	}
+	h.rev = rev
 	h.seq++
 	h.payload = payload
 	if h.wake != nil {
 		close(h.wake)
 	}
 	h.wake = make(chan struct{})
+	return true
 }
 
 func globalPanelsFile(dir string) string {
@@ -486,7 +492,7 @@ func (d *Daemon) notifyGlobalPanelsChanged(snap globalPanelsSnapshot) {
 		return
 	}
 	if payload, err := json.Marshal(snap); err == nil {
-		d.globalPanelsHub.publish(payload)
+		d.globalPanelsHub.publish(snap.Rev, payload)
 	}
 }
 

@@ -4,17 +4,12 @@
   // (/api/gallery/global-panels + SSE), warm-swap preservation, scratchpad
   // kind, host-anchored global adapters, .gal-plus wiring, and .lmenu actions.
   var BGAL_GLOBAL_KEY = "ws.dashboard.bgal.global", SCRATCHPAD_MAX_BYTES = 16384;
-  var MENU_ICON_SVG = '<svg class="li" viewBox="0 0 24 24" aria-hidden="true">' +
-    '<circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none"/>' +
-    '<circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>' +
-    '<circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none"/></svg>';
 
   var globalPanels = [], globalPresets = [], globalRev = 0, globalWritable = false;
   var globalLoaded = false, globalFetching = false, globalActive = null, storedGlobal = null;
   var userNavigatedGlobal = false, globalSseBound = false;
   var globalGroupEl = null, sepSysEl = null, globalDropEmptyEl = null;
   var globalPageEls = {}, globalMounts = {}, globalKinds = {};
-  var lmenuEl = null, lmenuCleanup = null, lmenuOpener = null;
 
   function globalCount() { return globalPanels.length; }
   function globalIndex(id) {
@@ -113,12 +108,19 @@
     }
     return "";
   }
+  function liveExplorerLocation(card) {
+    if (!card || !card.explorer || typeof card.explorer.location !== "function") return null;
+    try { return card.explorer.location(); } catch (e) { return null; }
+  }
   function isGlobalEligible(u) {
     if (!u || !u.el || !isCard(u.el)) return false;
     var k = u.kind, d = u.data || {};
     if (k === "terminal" || k === "panel") return false;
     if (k === "web") return !d.path && typeof d.url === "string" && /^https?:\/\/\S+/i.test(d.url.trim());
-    if (k === "explorer") return isAbsHostPath(d.root) || isAbsHostPath(currentProjectRoot());
+    if (k === "explorer") {
+      var loc = liveExplorerLocation(u);
+      return isAbsHostPath(loc && loc.root) || isAbsHostPath(d.root) || isAbsHostPath(currentProjectRoot());
+    }
     if (k === "preview") return !d.out && typeof d.path === "string" && !!d.path.trim() && (isAbsHostPath(d.root) || isAbsHostPath(currentProjectRoot()));
     if (k === "scratchpad") return true;
     var ad = globalKinds[k];
@@ -306,10 +308,7 @@
     el.setAttribute("data-global-card", panel.id); el.setAttribute("data-kind", panel.kind); el.setAttribute("data-docked", "");
     var inner = mk("div", "bc-in"), head = mk("div", "bc-hd"), body = mk("div", "bc-body");
     var icon = mk("span", "bc-ic"), name = mk("span", "bc-nm"), sub = mk("span", "bc-sub"), badge = mk("span", "bc-kind"), acts = mk("span", "bc-acts");
-    var menuBtn = mk("button", "ibtn bc-menu");
-    menuBtn.type = "button"; menuBtn.innerHTML = MENU_ICON_SVG;
-    menuBtn.title = wsT("js.card.menu"); menuBtn.setAttribute("aria-label", menuBtn.title);
-    menuBtn.setAttribute("aria-haspopup", "menu"); menuBtn.setAttribute("aria-expanded", "false");
+    var menuBtn = makeCardMenuButton(head, function () { return { kind: "global", panel: globalById(panel.id) || panel }; }, false);
     [icon, name, sub, badge, acts, menuBtn].forEach(function (n) { head.appendChild(n); });
     inner.appendChild(head); inner.appendChild(body); el.appendChild(inner); pg.appendChild(el);
 
@@ -324,15 +323,7 @@
         var bText = p.badge != null ? p.badge : wsT("js.pins.launch.target.global");
         badge.textContent = bText; badge.hidden = !bText;
       },
-      actions: function (list) {
-        acts.textContent = "";
-        return (list || []).map(function (a) {
-          if (a && a.nodeType === 1) { acts.appendChild(a); return a; }
-          var b = ibtn(a.cls || "", a.icon, a.title);
-          b.addEventListener("click", function () { a.run(card); });
-          acts.appendChild(b); return b;
-        });
-      },
+      actions: Card.prototype.actions,
       paint: function () {}, fold: function () {}, sized: function () {},
       toast: function (msg) { if (window.WsToast && window.WsToast.show) window.WsToast.show(msg); },
       save: function () {
@@ -355,16 +346,6 @@
     };
     card.title({ icon: globalIconName(panel.kind), name: globalPanelTitle(panel), sub: globalPanelSub(panel) });
     menuBtn.hidden = !canOpenCardMenu({ kind: "global", panel: panel });
-    menuBtn.addEventListener("click", function (e) {
-      e.stopPropagation();
-      var r = menuBtn.getBoundingClientRect();
-      openCardMenu({ kind: "global", panel: globalById(panel.id) || panel }, r.left, r.bottom + 4, menuBtn);
-    });
-    head.addEventListener("contextmenu", function (e) {
-      var pNow = globalById(panel.id) || panel;
-      if (!canOpenCardMenu({ kind: "global", panel: pNow })) return;
-      e.preventDefault(); openCardMenu({ kind: "global", panel: pNow }, e.clientX, e.clientY, head);
-    });
     return { page: pg, card: card };
   }
 
@@ -443,18 +424,23 @@
   }
   function applyGlobalSnapshot(snap, fromInitialFetch) {
     if (!snap || typeof snap !== "object") return;
-    if (typeof snap.rev === "number" && snap.rev < globalRev && !fromInitialFetch) return;
-    if (typeof snap.rev === "number") globalRev = snap.rev;
+    var stale = typeof snap.rev === "number" && snap.rev < globalRev;
+    if (stale && !fromInitialFetch) return;
+    var prevWritable = globalWritable, prevActive = globalActive;
+    if (!stale) {
+      if (typeof snap.rev === "number") globalRev = snap.rev;
+      if (Array.isArray(snap.panels)) globalPanels = snap.panels.slice();
+      if (Array.isArray(snap.presets)) globalPresets = snap.presets.slice();
+    }
     if (typeof snap.writable === "boolean") globalWritable = snap.writable;
     else if (!globalLoaded) globalWritable = isLocalViewer();
-    if (Array.isArray(snap.panels)) globalPanels = snap.panels.slice();
-    if (Array.isArray(snap.presets)) globalPresets = snap.presets.slice();
     globalLoaded = true;
     if (globalActive && globalIndex(globalActive) < 0) { globalActive = null; saveGlobalActive(null); }
     if (fromInitialFetch && !userNavigatedGlobal && !globalActive && storedGlobal &&
         gal && gal.active === null && !(lay && lay.narrow) && globalIndex(storedGlobal) >= 0) {
       globalActive = storedGlobal; sysActive = null;
     }
+    if (stale && globalWritable === prevWritable && globalActive === prevActive) return;
     reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
     if (gal && galEl) { paintGallery(0); if (globalActive) onGlobalActivated(globalActive); notifyGalChange("global"); }
   }
@@ -543,7 +529,11 @@
       return { action: "add", kind: "web", title: cardName || url, source_workspace: root, data: { url: url } };
     }
     if (k === "explorer") {
-      var expRoot = isAbsHostPath(d.root) ? d.root : root, dir = String(d.dir || "");
+      var loc = liveExplorerLocation(card);
+      var expRoot = loc
+        ? (isAbsHostPath(loc.root) ? loc.root : (isAbsHostPath(root) ? root : (isAbsHostPath(d.root) ? d.root : "")))
+        : (isAbsHostPath(d.root) ? d.root : root);
+      var dir = loc && typeof loc.dir === "string" ? loc.dir : String(d.dir || "");
       return { action: "add", kind: "explorer", title: pathBase(dir || expRoot) || expRoot, source_workspace: root, data: { root: expRoot, dir: dir } };
     }
     if (k === "preview") {
@@ -557,14 +547,31 @@
     var ad = globalKinds[k], custom = ad && typeof ad.fromCard === "function" ? ad.fromCard(card) : null;
     return { action: "add", kind: k, title: (custom && custom.title) || cardName || k, source_workspace: root, data: (custom && custom.data) || Object.assign({}, d) };
   }
+  var promotingCards = Object.create(null);
   function promoteCardToGlobal(card) {
-    if (!globalWritable || !isGlobalEligible(card)) return Promise.resolve(false);
+    if (!globalWritable || !isGlobalEligible(card) || card._promoting) return Promise.resolve(false);
+    var srcOpt = opt, srcKey = opt && opt.key, srcId = card.id, srcClear = card.clearExplorerState;
+    var pKey = (srcKey || "") + "\0" + srcId;
+    if (promotingCards[pKey]) return Promise.resolve(false);
+    card._promoting = true;
+    promotingCards[pKey] = true;
     return postGlobalPanels(buildPromotePayload(card)).then(function (res) {
+      card._promoting = false;
+      delete promotingCards[pKey];
       applyGlobalSnapshot(res, false);
-      if (!card.disposed) card.close();
+      if (!card.disposed) {
+        card.close();
+      } else if (opt && opt.key === srcKey) {
+        var live = null;
+        for (var i = 0; i < cards.length; i++) if (cards[i].id === srcId) { live = cards[i]; break; }
+        if (live) live.close();
+        else removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
+      } else {
+        removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
+      }
       if (res && res.panel && res.panel.id) showGlobal(res.panel.id);
       return true;
-    }, function (err) { toastWarn(err && err.message); return false; });
+    }, function (err) { card._promoting = false; delete promotingCards[pKey]; toastWarn(err && err.message); return false; });
   }
   function openSessionCardForKind(kind, data, title) {
     data = data || {};
@@ -681,53 +688,6 @@
     return items;
   }
   function canOpenCardMenu(target) { return cardMenuItems(target).length > 0; }
-  function closeCardMenu(refocus) {
-    if (lmenuCleanup) { lmenuCleanup(); lmenuCleanup = null; }
-    if (lmenuEl && lmenuEl.parentNode) lmenuEl.parentNode.removeChild(lmenuEl);
-    lmenuEl = null;
-    var op = lmenuOpener; lmenuOpener = null;
-    if (op) {
-      if (op.hasAttribute && op.hasAttribute("aria-expanded")) op.setAttribute("aria-expanded", "false");
-      if (refocus && op.focus && op.isConnected) op.focus();
-    }
-  }
-  function openCardMenu(target, x, y, opener) {
-    var wasSame = !!(lmenuEl && opener && lmenuOpener === opener);
-    closeCardMenu(false);
-    if (wasSame) return;
-    var items = cardMenuItems(target);
-    if (!items.length) return;
-    var menu = mk("div", "lmenu gal-card-menu");
-    menu.setAttribute("role", "menu");
-    if (target.kind === "global" && target.panel) menu.setAttribute("data-global", target.panel.id);
-    else if (target.kind === "session" && target.card) menu.setAttribute("data-card", target.card.id);
-    var btns = items.map(function (it) {
-      var b = mk("button", it.cls || "", it.label);
-      b.type = "button"; b.setAttribute("role", "menuitem"); b.setAttribute("data-act", it.act);
-      b.addEventListener("click", function (e) { e.stopPropagation(); closeCardMenu(false); it.run(); });
-      menu.appendChild(b); return b;
-    });
-    doc.body.appendChild(menu); lmenuEl = menu; lmenuOpener = opener || null;
-    if (opener && opener.hasAttribute && opener.hasAttribute("aria-expanded")) opener.setAttribute("aria-expanded", "true");
-    var r = menu.getBoundingClientRect(), vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
-    menu.style.left = Math.round(Math.max(8, Math.min(x, vw - r.width - 8))) + "px";
-    menu.style.top = Math.round(Math.max(8, Math.min(y, vh - r.height - 8))) + "px";
-    if (btns[0]) btns[0].focus();
-    function onDocPointer(e) { if (!menu.contains(e.target) && (!opener || !opener.contains(e.target))) closeCardMenu(false); }
-    function onKey(e) {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCardMenu(true); return; }
-      var dir = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-      if (!dir && e.key !== "Home" && e.key !== "End") return;
-      e.preventDefault();
-      var idx = btns.indexOf(doc.activeElement);
-      var next = e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1 : (idx + dir + btns.length) % btns.length;
-      if (btns[next]) btns[next].focus();
-    }
-    function onDismiss() { closeCardMenu(false); }
-    var evs = [[doc, "pointerdown", onDocPointer, true], [doc, "keydown", onKey, true], [window, "resize", onDismiss, false], [window, "scroll", onDismiss, true]];
-    evs.forEach(function (x) { x[0].addEventListener(x[1], x[2], x[3]); });
-    lmenuCleanup = function () { evs.forEach(function (x) { x[0].removeEventListener(x[1], x[2], x[3]); }); };
-  }
 
   // --- mount / unmount hooks for warm session swaps ---------------------------
   function onCardsMountGlobal(first) {

@@ -504,3 +504,140 @@ func TestGlobalPanelsConcurrentRaceAndLiveSSEBroadcast(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestGlobalPanelEventHubMonotonicRev(t *testing.T) {
+	var hub globalPanelEventHub
+
+	// 1. Publishing a newer rev advances seq, updates payload, and closes prior wake.
+	seq0, payload0, wake0 := hub.current()
+	if seq0 != 0 || payload0 != nil {
+		t.Fatalf("initial current = (%d, %q), want (0, nil)", seq0, payload0)
+	}
+	if !hub.publish(2, []byte(`{"rev":2}`)) {
+		t.Fatal("publish(2) = false, want true")
+	}
+	wstestutil.WaitSignal(t, "wake0 closed after rev 2", wake0)
+	seq1, payload1, wake1 := hub.current()
+	if seq1 != 1 || string(payload1) != `{"rev":2}` {
+		t.Fatalf("after rev 2 current = (%d, %q), want (1, {\"rev\":2})", seq1, payload1)
+	}
+
+	// 2. Out-of-order older rev (1) and duplicate rev (2) are ignored without overwriting
+	//    h.payload or waking waiting clients.
+	if hub.publish(1, []byte(`{"rev":1}`)) {
+		t.Fatal("publish(1) after rev 2 = true, want false")
+	}
+	if hub.publish(2, []byte(`{"rev":2,"dup":true}`)) {
+		t.Fatal("publish(2) duplicate = true, want false")
+	}
+	seqAfterStale, payloadAfterStale, wakeAfterStale := hub.current()
+	if seqAfterStale != seq1 || string(payloadAfterStale) != `{"rev":2}` {
+		t.Fatalf("stale publishes mutated hub: (%d, %q)", seqAfterStale, payloadAfterStale)
+	}
+	if wakeAfterStale != wake1 {
+		t.Fatal("stale publish replaced wake channel")
+	}
+	select {
+	case <-wake1:
+		t.Fatal("stale publish closed wake channel")
+	default:
+	}
+
+	// 3. Strictly newer rev (3) supersedes rev 2 and wakes listeners.
+	if !hub.publish(3, []byte(`{"rev":3}`)) {
+		t.Fatal("publish(3) = false, want true")
+	}
+	wstestutil.WaitSignal(t, "wake1 closed after rev 3", wake1)
+	seq2, payload2, _ := hub.current()
+	if seq2 != 2 || string(payload2) != `{"rev":3}` {
+		t.Fatalf("after rev 3 current = (%d, %q), want (2, {\"rev\":3})", seq2, payload2)
+	}
+
+	// 4. Concurrent scrambled-order publishers + readers under -race always settle on maxRev.
+	var raceHub globalPanelEventHub
+	const maxRev uint64 = 64
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for r := uint64(1); r <= maxRev; r++ {
+		wg.Add(1)
+		go func(rev uint64) {
+			defer wg.Done()
+			<-start
+			body := []byte(fmt.Sprintf(`{"rev":%d}`, rev))
+			raceHub.publish(rev, body)
+		}(r)
+	}
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			var lastRev uint64
+			for j := 0; j < 32; j++ {
+				_, raw, _ := raceHub.current()
+				if len(raw) == 0 {
+					continue
+				}
+				var p struct {
+					Rev uint64 `json:"rev"`
+				}
+				if err := json.Unmarshal(raw, &p); err != nil {
+					t.Errorf("unmarshal hub payload %q: %v", raw, err)
+					return
+				}
+				if p.Rev < lastRev {
+					t.Errorf("observed rev regression: %d -> %d", lastRev, p.Rev)
+					return
+				}
+				lastRev = p.Rev
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	_, finalRaw, _ := raceHub.current()
+	var finalSnap struct {
+		Rev uint64 `json:"rev"`
+	}
+	if err := json.Unmarshal(finalRaw, &finalSnap); err != nil {
+		t.Fatalf("unmarshal final hub payload %q: %v", finalRaw, err)
+	}
+	if finalSnap.Rev != maxRev {
+		t.Fatalf("final hub rev = %d, want %d (payload=%s)", finalSnap.Rev, maxRev, finalRaw)
+	}
+
+	// 5. Daemon notifyGlobalPanelsChanged ignores a delayed older snapshot so a third SSE
+	//    client never receives a rolled-back revision.
+	f := startPageFixture(t)
+	urlPath := f.base + globalPanelsRoute
+	code, _, out1 := postJSON(t, urlPath, f.base, `{"action":"add","kind":"scratchpad","title":"Rev1","data":{"text":"one"}}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST rev1 = %d: %s", code, out1)
+	}
+	var resp1 globalPanelsAPIResp
+	if err := json.Unmarshal([]byte(out1), &resp1); err != nil {
+		t.Fatal(err)
+	}
+	code, _, out2 := postJSON(t, urlPath, f.base, `{"action":"add","kind":"scratchpad","title":"Rev2","data":{"text":"two"}}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST rev2 = %d: %s", code, out2)
+	}
+	var resp2 globalPanelsAPIResp
+	if err := json.Unmarshal([]byte(out2), &resp2); err != nil {
+		t.Fatal(err)
+	}
+	if resp2.Rev <= resp1.Rev {
+		t.Fatalf("expected rev2 (%d) > rev1 (%d)", resp2.Rev, resp1.Rev)
+	}
+	// Simulate request 1 resuming after request 2 already published rev 2.
+	f.d.notifyGlobalPanelsChanged(globalPanelsSnapshot{Panels: resp1.Panels, Presets: resp1.Presets, Rev: resp1.Rev})
+	_, hubPayload, _ := f.d.globalPanelsHub.current()
+	var gotSnap globalPanelsSnapshot
+	if err := json.Unmarshal(hubPayload, &gotSnap); err != nil {
+		t.Fatalf("unmarshal daemon hub payload: %v", err)
+	}
+	if gotSnap.Rev != resp2.Rev || len(gotSnap.Panels) != 2 {
+		t.Fatalf("stale notifyGlobalPanelsChanged regressed hub: rev=%d panels=%d, want rev=%d panels=2", gotSnap.Rev, len(gotSnap.Panels), resp2.Rev)
+	}
+}
