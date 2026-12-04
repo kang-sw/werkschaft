@@ -27,7 +27,7 @@ func TestConversationPresentationStyleContract(t *testing.T) {
 		".mailline.child-report", ".mailline.child-report .mfirst { margin-left: 0; }",
 		"summary.conv-row::-webkit-details-marker { display: none; }",
 		"grid-template-columns: 28px minmax(0, 1fr) 44px 18px; column-gap: 8px;",
-		"font: 13px/1.5 system-ui", ".conv-row > .row-content",
+		"font: 13px/1.5 var(--wb-sans)", ".conv-row > .row-content",
 		".conv-row > .row-time { text-align: right;", "font-variant-numeric: tabular-nums;",
 		".conv-row > .row-chevron", "transform: rotate(-90deg)", "transform: rotate(0deg)",
 		".conv-row .row-avatar", ".row-details { margin: 0 62px 4px 36px;",
