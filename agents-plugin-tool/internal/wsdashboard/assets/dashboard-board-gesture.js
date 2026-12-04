@@ -34,7 +34,7 @@ const clearInput = () => { keysDown.clear(); pointersIn.clear(); pointersAll.cle
 const pointerId = e => e?.pointerId ?? "_";
 const keyOf = n => keyByNode.get(n) || anchorId(n);
 // A stub or a collapsed card shows a placeholder, never its height: the model keeps its last real one.
-const skipsMeasure = n => !n || vpHas(n, "data-max") || vpHas(n, "data-wb-offwindow") || vpHas(n, "data-wb-virtual") || vpHas(n, "data-wb-stub") || vpHas(n, "data-overview-live") || vpHas(n, "data-overview-placeholder");
+const skipsMeasure = n => !n || vpHas(n, "data-max") || vpHas(n, "data-wb-offwindow") || vpHas(n, "data-wb-virtual") || vpHas(n, "data-wb-stub") || (vpHas(n, "data-wb-pending-frame") && !(vpElH(n) > (parseFloat(n.style.minHeight) || 0) + 2)) || vpHas(n, "data-overview-live") || vpHas(n, "data-overview-placeholder");
 const originOf = () => BoardViewportDOM.origin(col);
 const offsetOf = n => { var top = vpTop(n); return top == null ? NaN : top - originOf(); };
 const domMax = () => (col.scrollHeight > col.clientHeight ? col.scrollHeight - col.clientHeight : NaN);
@@ -248,8 +248,9 @@ function isEcho(top) {
 }
 
 // The center anchor: the innermost element on the band's 50% line, at its card's model Y.
-function pickHeld() {
-  var a = freeBoard() && boardReadingCapture(col), i = a ? keyIndex(a.key) : -1;
+function pickHeld(at) {
+  if (!freeBoard() || !((isNum(at) ? at : col.scrollTop) > EPS)) return null;
+  var a = boardReadingCapture(col), i = a ? keyIndex(a.key) : -1;
   if (i < 0) return null;
   a.cardY = model.cardY(i);
   return a;
@@ -378,8 +379,8 @@ function frame() {
   // 4. PUBLISH
   top = frame.top;
   // The anchor re-picks after a move (scroll, landing) or a lost node; else it rebases on this frame.
-  if (jump || !(nextFree && isFree) || hidden) held = null;
-  else if (!held || !hold || !hold.found || hold.found.fallback || (flags & SCROLLED) || frame.clearJump) held = pickHeld();
+  if (jump || !(nextFree && isFree) || hidden || !(top > EPS)) held = null;
+  else if (!held || !hold || !hold.found || hold.found.fallback || (flags & SCROLLED) || frame.clearJump) held = pickHeld(top);
   else { held.cardY = m.cardY(hold.index); hold.found.entry.rel += hold.shift; }
   if (list[frame.topVisible]) {
     var landed = keyIndex(landedKey), at = landed >= frame.visible.start && landed <= frame.visible.end ? landed : frame.topVisible;
@@ -391,7 +392,7 @@ function frame() {
   // The dial is an optional later fragment, guarded like anchor.js's boardDialSync.
   if (typeof boardDialScroll === "function") boardDialScroll(m.fractionalIndex(top, inset));
   // An observer frame keeps its mount range: the next animation frame mounts and reconciles.
-  if (settled) { dirty |= GEOMETRY; return; }
+  if (settled) { dirty |= GEOMETRY; schedule(); return; }
   virtualReconcile({ nearSet: mounted, leaving: frame.leaving, full: !!(flags & ORDER) });
 }
 
@@ -478,7 +479,7 @@ function land(n, t, smooth, off) {
   intent++; held = landedKey = glideTail = null;
   if (smooth) forgetEcho();
   jump = { key, node: n, offset: (isNum(off) ? off : offsetOf(n)) + col.scrollTop - at, smooth: !!smooth, force: true, why: "jump" };
-  dirty |= NAV; navNow();
+  remeasure = true; dirty |= NAV | GEOMETRY; navNow();
   return true;
 }
 function clearRuntime() {

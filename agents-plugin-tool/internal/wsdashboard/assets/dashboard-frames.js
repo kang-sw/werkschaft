@@ -565,6 +565,10 @@
     batch.forEach(function (h, f) {
       var from = parseFloat(f.style.height) || 0, to = Math.ceil(h);
       f.style.height = to + "px";
+      if (typeof virtualSyncPendingFrame === "function") {
+        var pt = f.closest && f.closest("section.topic[data-wb-pending-frame]");
+        if (pt) virtualSyncPendingFrame(pt);
+      }
       var wbUnmounted = !!f.wbUnmounted;
       if (wbUnmounted) f.wbUnmounted = false;
       // A frame the bands mounted (wbFirst, mountFrame) resizes its topic

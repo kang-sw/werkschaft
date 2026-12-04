@@ -8,7 +8,7 @@
   function vpDelAttr(e, k) { if (e && e.hasAttribute && e.hasAttribute(k)) e.removeAttribute(k); }
   function vpSetStyle(e, k, v) { if (e && e.style && e.style[k] !== v) e.style[k] = v; }
   function vpPx(v) { return Math.round(v * 100) / 100 + "px"; }
-  function vpIsMaximized(e) { return !!(e && e.hasAttribute && e.hasAttribute("data-max")); }
+  function vpIsMaximized(e) { return !!(e && e.hasAttribute && (e.hasAttribute("data-max") || e.hasAttribute("data-has-panel-max"))); }
   // Exempt cards (live widgets, active edits) park instead of hiding; inert overview placeholders hide cleanly.
   function vpParks(card) { return !vpHas(card, "data-overview-placeholder") && (!card.hasAttribute("data-topic") || virtualIsItemExempt(virtualDescribeNode(card))); }
 

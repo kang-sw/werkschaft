@@ -221,6 +221,7 @@ function buildBootstrapScript(topicCount = 24) {
       var stubFetches = [];
       window.__stubGate = { resolvers: [], fetches: stubFetches };
       window.fetch = function (url) {
+        if (String(url).indexOf("/board/topics") < 0) return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ panels: [] }); } });
         stubFetches.push(String(url));
         var u = new URL(url, "http://localhost");
         var names = u.searchParams.getAll("name"), fail = !!window.__stubFail;
