@@ -95,6 +95,7 @@ function buildBootstrapScript(topicCount = 24) {
     readAssetSource('wsdashboard', 'dashboard-board-staging.js'),
   ].join('\n');
 
+  const resetJs = readAssetSource('wsdashboard', 'dashboard-session-reset.js');
   return [
     `window.wsT = function (k) { return k; };`,
     `window.wbForm = function () {};`,
@@ -113,6 +114,7 @@ function buildBootstrapScript(topicCount = 24) {
       var TL_REGIONS = {}, tlHeld = {}, LAYOUT_KEY = "ws.layout";
       var TAB = { board: "board", entries: "convo", convlive: "convo" };
       var filesTab = null, sheetInstance = null, filesSheet = null, filePreviewBack = null, fpane = null, chead = null, mode = "live";
+      function onSessionBoot() {}
       function visible() { return true; }
       function editing() { return false; }
       function $(id) { return doc.getElementById(id); }
@@ -216,12 +218,12 @@ function buildBootstrapScript(topicCount = 24) {
       window.fetch = function (url) {
         stubFetches.push(String(url));
         var u = new URL(url, "http://localhost");
-        var names = u.searchParams.getAll("name");
+        var names = u.searchParams.getAll("name"), fail = !!window.__stubFail;
         return new Promise(function (resolve) {
           var finish = function () {
             resolve({
-              ok: !window.__stubFail,
-              status: window.__stubFail ? 503 : 200,
+              ok: !fail,
+              status: fail ? 503 : 200,
               json: function () {
                 return Promise.resolve({
                   topics: names.map(function (name) {
@@ -242,12 +244,22 @@ function buildBootstrapScript(topicCount = 24) {
       };
       ${controllerJs}
       ${boardJs}
+      ${resetJs}
       mountBoardOverview();
       anchorInit();
       window.__testApi = {
         swapBoard: function (hash, html) { swap("board", hash, html, true); },
         resetOverview: function () { window.WsOverview.reset(); },
         loadStubs: boardStubLoadAll,
+        swapSession: function (html) {
+          window.WsOverview.reset();
+          resetSessionDoc();
+          BoardViewport.reset();
+          rid = cardIdentity = "ov-overlay-next";
+          $("r-board").innerHTML = html;
+          mountBoardOverview();
+          anchorInit();
+        },
         stubStatus: function () { var st = stubSt(); return { fails: st.fails, inflight: !!st.load }; },
         buildTopicHtml: ${buildTopicHtml.toString()},
         viewportState: function () {
@@ -360,6 +372,49 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       }
       assert.equal(await page.evaluate(() => window.__stubGate.fetches.length), 4);
       assert.equal(await page.evaluate(() => window.WsOverview.previewNode().hasAttribute('data-wb-stub')), true);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+
+  await t.test('Session A terminal rejection cannot clear Session B pending Quick Look loading', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2560, height: 960 }, { stubHold: true, stubFail: true });
+    try {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await page.waitForFunction(() => window.__stubGate.resolvers.length > 0);
+        await page.evaluate(() => window.__stubGate.resolvers.shift()());
+        await page.waitForFunction(n => window.__testApi.stubStatus().fails === n, attempt);
+        await page.evaluate(() => { window.__testApi.loadStubs(); });
+      }
+      await page.waitForFunction(() => window.__stubGate.resolvers.length > 0);
+      await page.evaluate(() => {
+        window.__oldFailure = window.__stubGate.resolvers.shift();
+        window.__oldRequest = window.__testApi.loadStubs();
+        const html = Array.from({ length: 24 }, (_, i) => window.__testApi.buildTopicHtml(i + 1, { stub: i === 22 })).join('');
+        window.__stubFail = false;
+        window.__testApi.swapSession(html);
+        window.WsBoardAnchor.select(document.getElementById('topic-6'), { smooth: false });
+      });
+      await waitFrames(page, 6);
+      await page.evaluate(() => {
+        window.WsOverview.toggle();
+        document.querySelector('.d-ov-card[data-ov-topic="topic-23"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+      });
+      await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-23' && window.__testApi.stubStatus().inflight);
+      await waitFrames(page, 6);
+      const top = await page.evaluate(() => document.getElementById('bcol').scrollTop);
+      await page.evaluate(async () => { window.__oldFailure(); await window.__oldRequest; });
+      const state = await page.evaluate(() => ({
+        ...window.__testApi.stubStatus(), loading: !document.querySelector('.d-ov-loading').hidden,
+        busy: document.querySelector('.overview-preview-stage').getAttribute('aria-busy'),
+        top: document.getElementById('bcol').scrollTop,
+      }));
+      assert.deepEqual(state, { fails: 0, inflight: true, loading: true, busy: 'true', top });
+      await page.waitForFunction(() => window.__stubGate.resolvers.length > 0);
+      await page.evaluate(() => window.__stubGate.resolvers.shift()());
+      await page.waitForFunction(() => !window.WsOverview.previewNode().hasAttribute('data-wb-stub'));
+      assert.equal(await page.locator('.overview-preview-stage').getAttribute('aria-busy'), null);
+      assert.equal(await page.locator('.d-ov-loading').isHidden(), true);
+      assert.equal(await page.evaluate(() => document.getElementById('bcol').scrollTop), top);
       assert.deepEqual(errors, []);
     } finally { await ctx.close(); }
   });

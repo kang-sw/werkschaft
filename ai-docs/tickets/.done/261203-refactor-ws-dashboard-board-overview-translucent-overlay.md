@@ -178,6 +178,15 @@ This ticket restructures Overview into a **standalone translucent overlay** that
 - w5090: `bash D:/sys_lock.sh remote w5090 parallel-run power-stark-drool-review 6 --sync 'D:/Workspace/Repos/.ws-worktrees/devenv/chowder-pectin-wince' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; export WS_PLAYWRIGHT_MODULE=$HOME/ws-build/devenv-playwright/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright; cd agents-plugin-tool && env -u CI -u WS_MCP_NAMESPACE go test -count=1 -v ./internal/wsdashboard/... -run "^TestBoardOverviewTranslucentOverlayBrowser$"'` — **PASS**, 7/7 TAP tests, Go package 6.742s, remote exit 0.
 - `git diff --check` passes; `overview.js` remains 40,548 bytes, below 40,960. This is a separate follow-up commit; the prior merge commit is preserved.
 
+#### Edition (ec85187eb) - 2026-12-04
+
+- Fixed Important review finding F1 from `74343609-01-findings.md`: successful and failed stub request completions now verify both the captured viewport generation and active `stubState` identity before changing loader state, scheduling a retry, installing data, or notifying Overview. A queued retry also verifies its captured state is still active. Session A's late fourth rejection cannot clear Session B's pending Quick Look loading or `aria-busy`.
+- Added six gated Node cases separating state identity and generation changes at early-retry and terminal thresholds, plus a discarded-state retry timer regression. They verify B's request, retry budget, loading and busy state survive A's rejection until B itself settles.
+- Added a Chromium regression using production `resetSessionDoc()` and `BoardViewport.reset()`: A's fourth request remains pending, B boots and opens a fetching stub preview, A rejects, B remains busy, and B's successful fill clears busy without moving the board. Scroll measurements bracket the stale completion after the new preview layout settles.
+- Local exact command: `node --test agents-plugin-tool/internal/wsdashboard/testdata/board-stub.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/overview-preview-shape.test.cjs` — **30/30 PASS**, 258.1773ms.
+- Targeted w5090 command uses the same `power-stark-drool-review 6 --sync` wrapper and Node/Go/Playwright environment as the preceding Edition: `cd agents-plugin-tool && env -u CI -u WS_MCP_NAMESPACE go test -count=1 -v ./internal/wsdashboard/... -run "^TestBoardOverviewTranslucentOverlayBrowser$"` — **PASS**, 8/8 TAP tests, Go package 9.799s, remote exit 0.
+- `git diff --check` passes. Separate follow-up commit; no amend, merge, push, or worktree release.
+
 ## Resolution (2026-12-03)
 
 Replaced the in-column board Overview folding mode with a standalone translucent fixed overlay decoupled from #bcol and BoardViewport, retired Overview suspension and full-board freeze coupling, kept 4-column Quick Look interactive with BoardViewport-keyed height-locked inert placeholders, added the 4-invariant Chromium regression suite, resolved the lite code review finding, and verified all affected Go/Node/Chromium suites plus go vet on w5090.
