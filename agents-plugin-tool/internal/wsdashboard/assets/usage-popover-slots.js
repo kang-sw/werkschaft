@@ -123,6 +123,8 @@
         if (!e.repeat) startHold(node, harness, slot.id, e, e.key);
       });
       node.addEventListener("keyup", function (e) { if (holdState && e && holdState.keyName === e.key) releaseHold(node); });
+      // Focus moving away (Tab, click elsewhere) sends the key release to another element.
+      node.addEventListener("blur", function () { if (holdState && holdState.el === node) cancelHold(); });
     }
     function buildAuthCta() {
       var a = el("a", "up-pill fail sm", t("signInRequired"));

@@ -201,6 +201,14 @@ test('pointermove outside, pointercancel, window blur, back(), redraw and close 
   s.winEvents.blur.forEach(fn => fn());
   assertIdle(team, s);
 
+  // Focus leaves a keyboard hold (Tab / click elsewhere): keyup lands on another element.
+  team.emit('keydown', { key: ' ', preventDefault() {} });
+  assert.equal(team.attributes['data-hold-state'], 'holding');
+  team.emit('blur', {});
+  assertIdle(team, s);
+  s.at(900); s.frame(); await flush();
+  assert.equal(s.posts.length, 0, 'a keyboard hold that lost focus never switches');
+
   // Escape: back() consumes it, cancels the hold, popover stays.
   down(team);
   assert.equal(s.pop.back(), true);
