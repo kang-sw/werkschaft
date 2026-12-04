@@ -1,6 +1,8 @@
 package wsdashboard
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -271,7 +273,9 @@ type regionEvent struct {
 
 // assetsEvent is an "event: assets" payload.
 type assetsEvent struct {
-	ID string `json:"id"`
+	ID      string `json:"id"`
+	BootID  string `json:"bootId,omitempty"`
+	Version string `json:"version,omitempty"`
 }
 
 // parseHeld reads the ?h= list of region hashes a page holds.
@@ -617,7 +621,7 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		// The assets identity goes first, before any region of a new
 		// daemon's markup reaches a page that may run an old script.
 		if a, err := loadDashboardAssets(); err == nil {
-			payload, _ := json.Marshal(assetsEvent{ID: a.data.ID})
+			payload, _ := json.Marshal(d.assetsEvent(a.data.ID))
 			if sink.event("assets", payload) != nil || sink.flush() != nil {
 				return
 			}
@@ -1197,4 +1201,17 @@ func sortedRegionNames(regions regionSet) []string {
 		}
 	}
 	return names
+}
+
+// newDaemonBootID uses the OS random source without files or subprocesses.
+func newDaemonBootID() string {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(nonce[:])
+}
+
+func (d *Daemon) assetsEvent(id string) assetsEvent {
+	return assetsEvent{ID: id, BootID: d.bootID, Version: d.endpoint.Version}
 }

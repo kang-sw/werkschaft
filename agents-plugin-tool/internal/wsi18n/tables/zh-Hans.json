@@ -5191,6 +5191,8 @@
   "js.tmap.view.b": "B · 泳道",
   "js.tmap.view.c": "C · 星座图",
   "js.tmap.view.group": "视图",
+  "js.toast.daemon_reloaded": "守护进程已重新加载",
+  "js.toast.daemon_reloaded_version": "守护进程已重新加载 ({0})",
   "js.toast.copied": "已复制 {0}",
   "js.toast.copydone": "已复制",
   "js.toast.copyfail": "无法复制：{0}",

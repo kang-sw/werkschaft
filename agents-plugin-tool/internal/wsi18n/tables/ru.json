@@ -5191,6 +5191,8 @@
   "js.tmap.view.b": "B · Дорожки",
   "js.tmap.view.c": "C · Созвездие",
   "js.tmap.view.group": "Вид",
+  "js.toast.daemon_reloaded": "Демон перезагружен",
+  "js.toast.daemon_reloaded_version": "Демон перезагружен ({0})",
   "js.toast.copied": "Скопировано: {0}",
   "js.toast.copydone": "Скопировано.",
   "js.toast.copyfail": "Не удалось скопировать: {0}",

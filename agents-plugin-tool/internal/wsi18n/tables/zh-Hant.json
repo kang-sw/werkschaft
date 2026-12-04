@@ -5191,6 +5191,8 @@
   "js.tmap.view.b": "B · 泳道",
   "js.tmap.view.c": "C · 星座圖",
   "js.tmap.view.group": "檢視",
+  "js.toast.daemon_reloaded": "守護程序已重新載入",
+  "js.toast.daemon_reloaded_version": "守護程序已重新載入 ({0})",
   "js.toast.copied": "已複製 {0}",
   "js.toast.copydone": "已複製",
   "js.toast.copyfail": "無法複製：{0}",

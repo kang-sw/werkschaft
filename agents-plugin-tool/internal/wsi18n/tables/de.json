@@ -5191,6 +5191,8 @@
   "js.tmap.view.b": "B · Swimlanes",
   "js.tmap.view.c": "C · Konstellation",
   "js.tmap.view.group": "Ansicht",
+  "js.toast.daemon_reloaded": "Daemon neu geladen",
+  "js.toast.daemon_reloaded_version": "Daemon neu geladen ({0})",
   "js.toast.copied": "{0} kopiert",
   "js.toast.copydone": "Kopiert.",
   "js.toast.copyfail": "Kopieren nicht möglich: {0}",

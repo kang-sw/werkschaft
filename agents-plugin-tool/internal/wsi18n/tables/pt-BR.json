@@ -5191,6 +5191,8 @@
   "js.tmap.view.b": "B · Raias",
   "js.tmap.view.c": "C · Constelação",
   "js.tmap.view.group": "Visualização",
+  "js.toast.daemon_reloaded": "Daemon recarregado",
+  "js.toast.daemon_reloaded_version": "Daemon recarregado ({0})",
   "js.toast.copied": "Copiado {0}",
   "js.toast.copydone": "Copiado.",
   "js.toast.copyfail": "Não foi possível copiar: {0}",
