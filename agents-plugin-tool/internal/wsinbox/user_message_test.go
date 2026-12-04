@@ -182,3 +182,136 @@ func TestUserMessageOffsetSurvivesInboxLifecycle(t *testing.T) {
 		}
 	}
 }
+
+func TestVoiceInputEnvelopeNormalizeAndCompat(t *testing.T) {
+	offset := 540
+	at := time.Date(2026, 12, 4, 13, 30, 0, 0, time.UTC)
+
+	// Entry.Text() emits VoiceInputTag as the strictly leading child line while
+	// keeping <ws:user at="..."> opening-tag grammar unchanged (T1 backward compat).
+	voice := Entry{
+		SentAt:           at.UnixMilli(),
+		UTCOffsetMinutes: &offset,
+		Parts:            []string{"dictated </ws:user> text"},
+		VoiceInput:       true,
+	}
+	got := voice.Text()
+	want := "<ws:user at=\"2026-12-04T22:30+09:00\">\n" + VoiceInputTag + "\ndictated &lt;/ws:user> text\n</ws:user>"
+	if got != want {
+		t.Fatalf("voice Text = %q, want %q", got, want)
+	}
+	if !userOpen.MatchString(got) {
+		t.Fatalf("voice envelope broke strict userOpen grammar: %q", got)
+	}
+	blocks, ok := ParseUserMessages(got)
+	if !ok || len(blocks) != 1 || blocks[0].At != "2026-12-04T22:30+09:00" {
+		t.Fatalf("ParseUserMessages(voice) = %+v, %v", blocks, ok)
+	}
+	wantBody := VoiceInputTag + "\ndictated </ws:user> text"
+	if blocks[0].Text != wantBody {
+		t.Fatalf("parsed voice body = %q, want %q", blocks[0].Text, wantBody)
+	}
+
+	// Non-voice, command, cron, exec notice, and empty entries never emit <ws:voice-input>.
+	for _, tc := range []struct {
+		name  string
+		entry Entry
+	}{
+		{"plain", Entry{SentAt: at.UnixMilli(), UTCOffsetMinutes: &offset, Parts: []string{"typed"}, VoiceInput: false}},
+		{"command", Entry{SentAt: at.UnixMilli(), Command: &Command{Name: "compact"}, VoiceInput: true}},
+		{"cron", Entry{SentAt: at.UnixMilli(), Cron: &Cron{ID: "c1", Name: "n", At: "2026-12-04T22:30:00+09:00"}, Parts: []string{"run"}, VoiceInput: true}},
+		{"exec", Entry{SentAt: at.UnixMilli(), EventID: "exec:job1:exit", Parts: []string{"done"}, VoiceInput: true}},
+		{"empty", Entry{SentAt: at.UnixMilli(), VoiceInput: true}},
+		{"interrupt", Entry{SentAt: at.UnixMilli(), Interrupt: true, VoiceInput: true}},
+	} {
+		if text := tc.entry.Text(); strings.Contains(text, "<ws:voice-input") {
+			t.Errorf("%s unexpectedly emitted voice-input tag: %q", tc.name, text)
+		}
+	}
+
+	// Normalize copies VoiceInput onto user entries and drops it on command/cron.
+	normUser, err := Normalize(Entry{Parts: []string{"hello"}, VoiceInput: true})
+	if err != nil || !normUser.VoiceInput {
+		t.Fatalf("Normalize(user) = %+v, %v", normUser, err)
+	}
+	normCmd, err := Normalize(Entry{Command: &Command{Name: "compact"}, VoiceInput: true})
+	if err != nil || normCmd.VoiceInput {
+		t.Fatalf("Normalize(command) = %+v, %v", normCmd, err)
+	}
+	normCron, err := Normalize(Entry{Cron: &Cron{ID: "c1", Name: "n", At: "2026-12-04T22:30:00+09:00"}, Parts: []string{"run"}, VoiceInput: true})
+	if err != nil || normCron.VoiceInput {
+		t.Fatalf("Normalize(cron) = %+v, %v", normCron, err)
+	}
+
+	// T0/T1 JSON compatibility: absent voiceInput unmarshals to false; false is omitted.
+	var old Entry
+	if err := json.Unmarshal([]byte(`{"schemaVersion":1,"parts":["legacy"]}`), &old); err != nil || old.VoiceInput {
+		t.Fatalf("legacy unmarshal = %+v, %v", old, err)
+	}
+	if raw, err := json.Marshal(old); err != nil || strings.Contains(string(raw), "voiceInput") {
+		t.Fatalf("false voiceInput marshaled: %s, %v", raw, err)
+	}
+	rawVoice, err := json.Marshal(normUser)
+	if err != nil || !strings.Contains(string(rawVoice), `"voiceInput":true`) {
+		t.Fatalf("true voiceInput marshaled: %s, %v", rawVoice, err)
+	}
+
+	// Inbox lifecycle (Send -> Steer -> Cancel -> Send -> Drain/Drained) preserves VoiceInput.
+	dir := Dir(t.TempDir())
+	name, _, err := Send(dir, Entry{Parts: []string{"voice"}, VoiceInput: true}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err = Steer(dir, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := Cancel(dir, name)
+	if err != nil || !cancelled.VoiceInput {
+		t.Fatalf("cancelled = %+v, %v", cancelled, err)
+	}
+	if _, _, err := Send(dir, cancelled, at); err != nil {
+		t.Fatal(err)
+	}
+	drained, err := Drain(dir)
+	if err != nil || len(drained) != 1 || !drained[0].Entry.VoiceInput {
+		t.Fatalf("drained = %+v, %v", drained, err)
+	}
+	saved, err := Drained(dir)
+	if err != nil || len(saved) != 1 || !saved[0].Entry.VoiceInput {
+		t.Fatalf("saved = %+v, %v", saved, err)
+	}
+}
+
+func TestParseVoiceInput(t *testing.T) {
+	cases := []struct {
+		name     string
+		in       string
+		wantOK   bool
+		wantRest string
+	}{
+		{"leading LF", VoiceInputTag + "\nhello world", true, "hello world"},
+		{"leading CRLF", VoiceInputTag + "\r\nhello world", true, "hello world"},
+		{"bare end of string", VoiceInputTag, true, ""},
+		{"no attributes", "<ws:voice-input/>\nhello", true, "hello"},
+		{"custom note", "<ws:voice-input note=\"custom\"/>\nline1\nline2", true, "line1\nline2"},
+		{"only first of two stripped", VoiceInputTag + "\n" + VoiceInputTag + "\nhello", true, VoiceInputTag + "\nhello"},
+		{"mid-body literal untouched", "hello\n" + VoiceInputTag, false, "hello\n" + VoiceInputTag},
+		{"leading space untouched", " " + VoiceInputTag + "\nhello", false, " " + VoiceInputTag + "\nhello"},
+		{"leading tab untouched", "\t" + VoiceInputTag + "\nhello", false, "\t" + VoiceInputTag + "\nhello"},
+		{"leading newline untouched", "\n" + VoiceInputTag + "\nhello", false, "\n" + VoiceInputTag + "\nhello"},
+		{"multiline tag untouched", "<ws:voice-input\nnote=\"x\"/>\nhello", false, "<ws:voice-input\nnote=\"x\"/>\nhello"},
+		{"trailing text on same line untouched", "<ws:voice-input/> hello", false, "<ws:voice-input/> hello"},
+		{"similar tag name untouched", "<ws:voice-input-extra/>\nhello", false, "<ws:voice-input-extra/>\nhello"},
+		{"plain text", "just typed text", false, "just typed text"},
+		{"empty", "", false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotOK, gotRest := ParseVoiceInput(tc.in)
+			if gotOK != tc.wantOK || gotRest != tc.wantRest {
+				t.Fatalf("ParseVoiceInput(%q) = (%v, %q), want (%v, %q)", tc.in, gotOK, gotRest, tc.wantOK, tc.wantRest)
+			}
+		})
+	}
+}

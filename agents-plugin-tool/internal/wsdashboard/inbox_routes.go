@@ -121,6 +121,7 @@ type messageRequest struct {
 	// appends a model-only <ws-ambient> directive when it delivers this
 	// message. T0: an older daemon ignores it, an older page omits it.
 	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
+	VoiceInput      bool `json:"voiceInput,omitempty"`
 }
 
 // imageUpload is one new image: the browser's file name, used only in
@@ -764,7 +765,7 @@ func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedIma
 			text = joined
 		}
 	}
-	entry := wsinbox.Entry{Operator: operator, User: true, Parts: []string{text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, Picks: req.Picks, Consoles: req.Consoles, Images: append(paths, writtenImgs...), ImageNums: nums, UTCOffsetMinutes: req.UTCOffsetMinutes, WhiteboardFirst: req.WhiteboardFirst}
+	entry := wsinbox.Entry{Operator: operator, User: true, Parts: []string{text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, Picks: req.Picks, Consoles: req.Consoles, Images: append(paths, writtenImgs...), ImageNums: nums, UTCOffsetMinutes: req.UTCOffsetMinutes, WhiteboardFirst: req.WhiteboardFirst, VoiceInput: req.VoiceInput}
 	var name string
 	var merged bool
 	if hasBoardAnswer(req) {
@@ -881,6 +882,9 @@ func heldAnswer(dir string, entry wsinbox.Entry) map[string]any {
 	out := map[string]any{"text": strings.Join(entry.Parts, "\n\n"), "chips": chips, "topics": topics, "mentions": mentions, "closeRequests": append([]wsinbox.CloseRequest{}, entry.CloseRequests...), "picks": picks, "consoles": consoles, "images": images, "nums": nums, "sentAt": entry.SentAt}
 	if entry.Command != nil {
 		out["command"] = *entry.Command
+	}
+	if entry.VoiceInput {
+		out["voiceInput"] = true
 	}
 	return out
 }
