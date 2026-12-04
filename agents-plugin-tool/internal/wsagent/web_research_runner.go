@@ -39,15 +39,24 @@ type WebResearchRequest struct {
 	SyncWindow   time.Duration
 	Ceiling      time.Duration
 	OnPromote    func(WebResearchResult) error
+	// DeferPublication holds completion until the transport acknowledges the ID.
+	DeferPublication bool
 }
 
 type WebResearchResult struct {
-	ID      string
-	Outcome WebResearchOutcome
-	Status  string
-	Text    string
-	Harness string
-	Model   string
+	// ReleasePublication is an idempotent acknowledgement on promoted results.
+	ReleasePublication func()
+	ID                 string
+	Outcome            WebResearchOutcome
+	Status             string
+	Text               string
+	Harness            string
+	Model              string
+}
+
+type webResearchInterruptFence struct {
+	turnGen uint64
+	active  bool
 }
 
 type webResearchBudget struct {
@@ -58,12 +67,13 @@ type webResearchBudget struct {
 // webResearchState owns only in-memory jobs and counters. It never registers
 // helper conversations or persists a job store.
 type webResearchState struct {
-	mu      sync.Mutex
-	jobs    map[string]*webResearchJob
-	budgets map[string]webResearchBudget
-	fenced  map[string]bool
-	closed  bool
-	changed func()
+	mu          sync.Mutex
+	jobs        map[string]*webResearchJob
+	budgets     map[string]webResearchBudget
+	fenced      map[string]bool
+	interrupted map[string]webResearchInterruptFence
+	closed      bool
+	changed     func()
 	// Set before use in tests; production uses the defaults and Options.Timer.
 	cap int
 }
@@ -71,6 +81,7 @@ type webResearchState struct {
 type webResearchJob struct {
 	id, owner                                  string
 	ownerGen                                   uint64
+	turnGen                                    uint64
 	ctx                                        context.Context
 	cancel                                     context.CancelFunc
 	done                                       chan struct{} // process closed and scratch/state directories removed
@@ -167,6 +178,13 @@ func (r *Runner) RunWebResearch(ctx context.Context, drain <-chan struct{}, req 
 	// Read under the admission lock: concurrent calls cannot restore an older
 	// generation's budget after a newer turn has already charged its first use.
 	gen := r.CurrentTurnGen(req.Owner)
+	if fence := s.interrupted[req.Owner]; fence.active {
+		if gen <= fence.turnGen {
+			s.mu.Unlock()
+			return WebResearchResult{}, badRequest("web research owner turn was interrupted; wait for the next turn before retrying")
+		}
+		delete(s.interrupted, req.Owner)
+	}
 	budget := s.budgets[req.Owner]
 	if budget.turnGen != gen {
 		budget = webResearchBudget{turnGen: gen}
@@ -192,7 +210,7 @@ func (r *Runner) RunWebResearch(ctx context.Context, drain <-chan struct{}, req 
 	// cancel jobs explicitly and join their cleanup before returning.
 	lifetime, cancel := context.WithCancel(context.Background())
 	id := "research_" + newReportID()
-	j := &webResearchJob{id: id, owner: req.Owner, ownerGen: owner.Gen, ctx: lifetime, cancel: cancel, done: make(chan struct{}), released: make(chan struct{}), result: WebResearchResult{ID: id}}
+	j := &webResearchJob{id: id, owner: req.Owner, ownerGen: owner.Gen, turnGen: gen, ctx: lifetime, cancel: cancel, done: make(chan struct{}), released: make(chan struct{}), result: WebResearchResult{ID: id}}
 	if s.jobs == nil {
 		s.jobs = map[string]*webResearchJob{}
 	}
@@ -239,6 +257,11 @@ func (r *Runner) webResearchResult(j *webResearchJob) (WebResearchResult, error)
 func (r *Runner) promoteWebResearch(j *webResearchJob, req WebResearchRequest) (WebResearchResult, error) {
 	s := &r.webResearch
 	s.mu.Lock()
+	if j.suppressed {
+		s.mu.Unlock()
+		<-j.done
+		return r.webResearchResult(j)
+	}
 	if j.terminal {
 		s.mu.Unlock()
 		return r.webResearchResult(j)
@@ -272,10 +295,20 @@ func (r *Runner) promoteWebResearch(j *webResearchJob, req WebResearchRequest) (
 			fmt.Fprintf(r.opts.Log, "web research %s: publish id: %v\n", j.id, err)
 		}
 	}
-	s.mu.Lock()
-	j.publishing = false
-	s.mu.Unlock()
-	r.finishWebResearchNotice(j)
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			s.mu.Lock()
+			j.publishing = false
+			s.mu.Unlock()
+			r.finishWebResearchNotice(j)
+		})
+	}
+	if req.DeferPublication {
+		res.ReleasePublication = release
+	} else {
+		release()
+	}
 	return res, nil
 }
 
@@ -386,20 +419,62 @@ func (r *Runner) fenceWebResearch(ids []string, fenced bool) {
 	}
 }
 
+// fenceWebResearchInterrupt shares the admission lock with job insertion.
+func (r *Runner) fenceWebResearchInterrupt(owner string, gen uint64) uint64 {
+	s := &r.webResearch
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.interrupted == nil {
+		s.interrupted = map[string]webResearchInterruptFence{}
+	}
+	fence := s.interrupted[owner]
+	if gen > fence.turnGen {
+		fence.turnGen = gen
+	}
+	fence.active = true
+	s.interrupted[owner] = fence
+	return fence.turnGen
+}
+
+func (r *Runner) clearWebResearchInterruptIfUnmatched(owner string) {
+	s := &r.webResearch
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fence := s.interrupted[owner]
+	gen := r.CurrentTurnGen(owner)
+	if gen == 0 || gen != fence.turnGen {
+		delete(s.interrupted, owner)
+	}
+}
+
+func (r *Runner) stopWebResearchUpTo(owner string, gen uint64) {
+	r.stopMatchingWebResearch(func(j *webResearchJob) bool { return j.owner == owner && j.turnGen <= gen })
+}
+
 func (r *Runner) stopWebResearch(owner string, all bool) {
 	s := &r.webResearch
 	s.mu.Lock()
 	if all {
 		s.closed = true
+		clear(s.interrupted)
+	} else {
+		delete(s.interrupted, owner)
 	}
+	s.mu.Unlock()
+	r.stopMatchingWebResearch(func(j *webResearchJob) bool { return all || j.owner == owner })
+}
+
+func (r *Runner) stopMatchingWebResearch(matches func(*webResearchJob) bool) {
+	s := &r.webResearch
+	s.mu.Lock()
 	var jobs []*webResearchJob
 	for _, j := range s.jobs {
-		if all || j.owner == owner {
+		if matches(j) {
 			jobs = append(jobs, j)
 		}
 	}
 	s.mu.Unlock()
-	// Cancel every helper before joining any of them.
+	// Cancel every helper before joining any of them; never join on the actor.
 	for _, j := range jobs {
 		j.noticeMu.Lock()
 		s.mu.Lock()

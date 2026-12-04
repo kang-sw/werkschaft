@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -412,7 +413,13 @@ func TestWebResearchCancellationLifecycle(t *testing.T) {
 				t.Fatalf("stale completion notice after %s: %v", action, rec.AcceptedEvents)
 			}
 			if action == "interrupt" {
-				// Interrupt suppresses this job without permanently fencing the owner.
+				// A genuinely new turn releases the interrupted generation fence.
+				f.ownerProc.reply("interrupted turn ended")
+				eventually(t, "interrupted turn settled", func() bool { return !f.h.record(f.owner).TurnOpen })
+				if _, err := f.h.runner.Send(f.owner, "new turn after interrupt"); err != nil {
+					t.Fatal(err)
+				}
+				f.ownerProc.nextSent(t)
 				next := startResearchTestCall(f, context.Background(), nil, f.req)
 				start2 := receiveResearch(t, "research after interrupt", f.backend.starts)
 				wstestutil.WaitSignal(t, "research send after interrupt", start2.proc.sent)
@@ -641,4 +648,106 @@ func TestWebResearchBudgetResetsAfterOwnerRehydration(t *testing.T) {
 		t.Fatal(reply.err)
 	}
 	assertResearchCleaned(t, start)
+}
+
+func TestWebResearchInterruptAdmissionFence(t *testing.T) {
+	for _, admitted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("admitted-before-interrupt=%t", admitted), func(t *testing.T) {
+			f := newResearchTestFixture(t, nil)
+			var start researchTestStart
+			if admitted {
+				drain := make(chan struct{})
+				call := startResearchTestCall(f, context.Background(), drain, f.req)
+				start = receiveResearch(t, "pre-interrupt helper", f.backend.starts)
+				wstestutil.WaitSignal(t, "pre-interrupt prompt", start.proc.sent)
+				close(drain)
+				if reply := receiveResearch(t, "promotion", call); reply.err != nil {
+					t.Fatal(reply.err)
+				}
+			}
+			// Hold the actor so Interrupt's early fence is observable before its
+			// actor callback; research admission runs independently of that actor.
+			entered, release, actorDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			defer unblock()
+			go func() { f.h.runner.resident(f.owner).do(func() { close(entered); <-release }); close(actorDone) }()
+			wstestutil.WaitSignal(t, "actor held", entered)
+			interrupted := make(chan error, 1)
+			go func() { _, _, err := f.h.runner.Interrupt(f.owner); interrupted <- err }()
+			eventually(t, "interrupt admission fence installed", func() bool {
+				s := &f.h.runner.webResearch
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return s.interrupted[f.owner].active
+			})
+			s := &f.h.runner.webResearch
+			s.mu.Lock()
+			before := s.budgets[f.owner]
+			s.mu.Unlock()
+			if _, err := f.h.runner.RunWebResearch(context.Background(), nil, f.req); err == nil || !strings.Contains(err.Error(), "turn was interrupted") {
+				t.Fatalf("fenced admission: %v", err)
+			}
+			s.mu.Lock()
+			after := s.budgets[f.owner]
+			s.mu.Unlock()
+			if before != after {
+				t.Fatalf("refusal charged budget: before=%+v after=%+v", before, after)
+			}
+			select {
+			case extra := <-f.backend.starts:
+				t.Fatalf("fenced admission started helper: %+v", extra)
+			default:
+			}
+			unblock()
+			wstestutil.WaitSignal(t, "actor released", actorDone)
+			if err := receiveResearch(t, "interrupt joined helpers", interrupted); err != nil {
+				t.Fatal(err)
+			}
+			if admitted {
+				assertResearchCleaned(t, start)
+				if start.ctx.Err() == nil {
+					t.Fatal("helper not cancelled")
+				}
+			}
+			if rec, ok := f.h.runner.memoryRecordOf(f.owner); ok && len(rec.AcceptedEvents) != 0 {
+				t.Fatalf("stale completion: %v", rec.AcceptedEvents)
+			}
+			f.ownerProc.reply("interrupted turn ended")
+			eventually(t, "interrupted turn settled", func() bool { return !f.h.record(f.owner).TurnOpen })
+			if _, err := f.h.runner.Send(f.owner, "new turn"); err != nil {
+				t.Fatal(err)
+			}
+			f.ownerProc.nextSent(t)
+			call := startResearchTestCall(f, context.Background(), nil, f.req)
+			next := receiveResearch(t, "new generation helper", f.backend.starts)
+			wstestutil.WaitSignal(t, "new generation prompt", next.proc.sent)
+			next.proc.reply(researchAnswer)
+			if reply := receiveResearch(t, "new generation result", call); reply.err != nil {
+				t.Fatal(reply.err)
+			}
+			assertResearchCleaned(t, next)
+		})
+	}
+}
+
+func TestWebResearchInterruptUnknownOwnerCleansFence(t *testing.T) {
+	f := newResearchTestFixture(t, nil)
+	if _, _, err := f.h.runner.Interrupt("unknown-owner"); err == nil {
+		t.Fatal("unknown owner accepted")
+	}
+	s := &f.h.runner.webResearch
+	s.mu.Lock()
+	_, retained := s.interrupted["unknown-owner"]
+	s.mu.Unlock()
+	if retained {
+		t.Fatal("unknown owner retained interrupt fence")
+	}
+	// Generation zero is a real fence value, distinguished by active.
+	c := f.h.runner.resident(f.owner)
+	c.turnGen.Store(0)
+	f.h.runner.fenceWebResearchInterrupt(f.owner, 0)
+	if _, err := f.h.runner.RunWebResearch(context.Background(), nil, f.req); err == nil || !strings.Contains(err.Error(), "turn was interrupted") {
+		t.Fatalf("zero generation fence: %v", err)
+	}
 }

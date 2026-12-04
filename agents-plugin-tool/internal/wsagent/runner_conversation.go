@@ -191,7 +191,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	// A rehydrated owner's next turn must not reuse its last charged
 	// generation. Counters remain memory-only across parking and revival.
 	r.webResearch.mu.Lock()
-	c.turnGen.Store(r.webResearch.budgets[rec.ReplyID].turnGen)
+	c.turnGen.Store(max(r.webResearch.budgets[rec.ReplyID].turnGen, r.webResearch.interrupted[rec.ReplyID].turnGen))
 	r.webResearch.mu.Unlock()
 	if rec.Lead && rec.CompanionRole == "" {
 		c.bumpWhiteboardOnlyRevLocked()

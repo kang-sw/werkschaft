@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -471,4 +473,74 @@ func TestWebResearchBudgetFailedCallsStayCharged(t *testing.T) {
 	if text := mcpResearchText(t, call.await(t), false); text != runnerResearchAnswer {
 		t.Fatalf("budget did not reset after failed attempts: %q", text)
 	}
+}
+
+// The writer exposes the transport boundary before any response bytes escape.
+type researchPublicationWriter struct {
+	io.Writer
+	entered, release, written chan struct{}
+}
+
+func (w *researchPublicationWriter) Write(p []byte) (int, error) {
+	close(w.entered)
+	<-w.release
+	n, err := w.Writer.Write(p)
+	close(w.written)
+	return n, err
+}
+
+func TestWebResearchRunnerTransportPublicationBeforeCompletion(t *testing.T) {
+	f := newMCPResearchRunnerFixture(t)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	writer := &researchPublicationWriter{Writer: outW, entered: make(chan struct{}), release: make(chan struct{}), written: make(chan struct{})}
+	var release sync.Once
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- f.s.ServeStdio(ctx, inR, writer) }()
+	t.Cleanup(func() {
+		release.Do(func() { close(writer.release) })
+		cancel()
+		inW.Close()
+		outR.Close()
+		receiveMCPResearch(t, "stdio stopped", served)
+	})
+	params, _ := json.Marshal(map[string]any{"name": "web.research", "arguments": map[string]any{"session_key": f.key, "prompt": "Find official evidence."}})
+	if err := json.NewEncoder(inW).Encode(request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/call", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	start := f.researchStarts(t, 1)[0]
+	f.clock.fire(t, time.Hour)
+	wstestutil.WaitSignal(t, "response entered transport writer", writer.entered)
+	ceiling := receiveMCPResearch(t, "promotion ceiling registered", f.clock.registered)
+	start.proc.reply(runnerResearchAnswer)
+	// Stopping the promotion ceiling is the runner's terminal-state boundary;
+	// it happens after process cleanup and before completion admission.
+	wstestutil.Wait(t, "helper reached terminal state while response blocked", func() (bool, string) {
+		f.clock.mu.Lock()
+		stopped := ceiling.stopped
+		f.clock.mu.Unlock()
+		return stopped, fmt.Sprintf("ceiling stopped=%v", stopped)
+	})
+	rec, _ := f.runner.RecordByReplyID(f.owner)
+	if len(rec.AcceptedEvents) != 0 || len(f.ownerProc.sent()) != 1 {
+		t.Fatalf("completion escaped before ID write: events=%v inputs=%q", rec.AcceptedEvents, f.ownerProc.sent())
+	}
+	decoded := make(chan response, 1)
+	go func() { var res response; _ = json.NewDecoder(outR).Decode(&res); decoded <- res }()
+	release.Do(func() { close(writer.release) })
+	res := receiveMCPResearch(t, "running response decoded", decoded)
+	wstestutil.WaitSignal(t, "response write completed", writer.written)
+	var running struct{ Status, ID string }
+	if err := json.Unmarshal([]byte(mcpResearchText(t, res, false)), &running); err != nil {
+		t.Fatal(err)
+	}
+	if running.Status != "running" || !strings.HasPrefix(running.ID, "research_") {
+		t.Fatalf("running response: %+v", running)
+	}
+	wstestutil.Wait(t, "completion admitted after transport write", func() (bool, string) {
+		rec, _ := f.runner.RecordByReplyID(f.owner)
+		ok := slices.Contains(rec.AcceptedEvents, wsinbox.ExecEventPrefix+running.ID+":exit")
+		return ok, fmt.Sprintf("accepted=%v", rec.AcceptedEvents)
+	})
 }

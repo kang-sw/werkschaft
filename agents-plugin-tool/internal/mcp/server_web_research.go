@@ -180,7 +180,8 @@ func (s *Server) callWebResearch(ctx context.Context, id json.RawMessage, args m
 	cfg := wsconfig.ResolveWerkWebResearch(&researchResolver, key)
 	res, err := s.webResearch.RunWebResearch(ctx, s.drainContext().Done(), wsagent.WebResearchRequest{
 		Owner: s.conversation, Caller: caller, Prompt: prompt, SystemPrompt: system,
-		MaxUses: cfg.MaxUses, SyncWindow: time.Duration(cfg.SyncWindowSeconds) * time.Second,
+		DeferPublication: hasPostWriteHook(ctx),
+		MaxUses:          cfg.MaxUses, SyncWindow: time.Duration(cfg.SyncWindowSeconds) * time.Second,
 	})
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("web.research: %w", err))
@@ -189,6 +190,9 @@ func (s *Server) callWebResearch(ctx context.Context, id json.RawMessage, args m
 	case wsagent.WebResearchOutcomeDone:
 		return toolTextResponse(id, res.Text, nil)
 	case wsagent.WebResearchOutcomePromoted:
+		if res.ReleasePublication != nil && !addPostWriteHook(ctx, res.ReleasePublication) {
+			res.ReleasePublication()
+		}
 		payload, err := json.Marshal(map[string]string{
 			"status": "running", "id": res.ID,
 			"message": "Web research is still running in the background and will wake this session automatically with the cited result. Do not poll or sleep; end your turn now.",

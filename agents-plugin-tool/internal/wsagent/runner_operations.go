@@ -269,7 +269,7 @@ func (r *Runner) sendWithSender(id, text string, operator, user bool, sender str
 // is not held: the inbox shows it received, so it stays and is sent after
 // the interrupted turn ends, as the page's interrupt leaves it too.
 func (r *Runner) Interrupt(id string) (State, []string, error) {
-	r.stopWebResearch(id, false)
+	fencedGen := r.fenceWebResearchInterrupt(id, r.CurrentTurnGen(id))
 	var returned []string
 	st, err := r.act(id, func(c *conv) error {
 		c.mu.Lock()
@@ -287,9 +287,14 @@ func (r *Runner) Interrupt(id string) (State, []string, error) {
 			returned = append(returned, rec.Entry.Text())
 		}
 		c.cancelQuotaContinuation(false)
+		fencedGen = r.fenceWebResearchInterrupt(id, c.turnGen.Load())
 		c.checkInterrupt()
 		return nil
 	})
+	r.stopWebResearchUpTo(id, fencedGen)
+	if err != nil {
+		r.clearWebResearchInterruptIfUnmatched(id)
+	}
 	return st, returned, err
 }
 

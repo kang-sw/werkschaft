@@ -383,6 +383,8 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 		}
 		op := intake.ingress(req)
 		reqCtx, cancel := context.WithCancel(ctx)
+		postWrite := &postWriteHooks{}
+		reqCtx = context.WithValue(reqCtx, postWriteHooksKey{}, postWrite)
 		requests.Store(id, cancel)
 		wg.Add(1)
 		go func() {
@@ -391,6 +393,7 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 			defer finish()
 			defer cancel()
 			defer requests.Delete(id)
+			defer postWrite.run()
 			// This defer is appended after the three above, so on unwind it
 			// runs FIRST (Go LIFO defer order): a panic inside s.handle is
 			// caught and converted into a visible JSON-RPC error before
@@ -421,6 +424,38 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 	stopPresenceTicker()
 	wg.Wait()
 	return readErr
+}
+
+// postWriteHooks holds publication acknowledgements until the transport finishes
+// writing this request's response, including its panic error response.
+type postWriteHooks struct {
+	mu    sync.Mutex
+	hooks []func()
+}
+type postWriteHooksKey struct{}
+
+func hasPostWriteHook(ctx context.Context) bool {
+	_, ok := ctx.Value(postWriteHooksKey{}).(*postWriteHooks)
+	return ok
+}
+func addPostWriteHook(ctx context.Context, fn func()) bool {
+	h, ok := ctx.Value(postWriteHooksKey{}).(*postWriteHooks)
+	if !ok {
+		return false
+	}
+	h.mu.Lock()
+	h.hooks = append(h.hooks, fn)
+	h.mu.Unlock()
+	return true
+}
+func (h *postWriteHooks) run() {
+	h.mu.Lock()
+	hooks := h.hooks
+	h.hooks = nil
+	h.mu.Unlock()
+	for _, fn := range hooks {
+		fn()
+	}
 }
 
 func (s *Server) handleNotification(req request, requests *sync.Map) {
