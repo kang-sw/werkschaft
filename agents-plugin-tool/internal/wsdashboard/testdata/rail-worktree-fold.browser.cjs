@@ -117,6 +117,35 @@ async function checkHeadingBoxes(page, wtSel, expectHover) {
   return info;
 }
 
+// Compare actual pixels with only the pill/ring hidden. Computed backgrounds
+// alone cannot detect a negative-z visual painting behind an opaque heading.
+async function checkPaintedToggle(page, wtSel, mode) {
+  const hd = page.locator(wtSel + ' > .wthd');
+  const toggle = hd.locator('.wthd-tog');
+  await hd.evaluate((el, selected) => el.classList.toggle('worktree-selected', selected), mode === 'selected hover');
+  if (mode === 'collapsed focus') {
+    await settleIdle(page);
+    await page.keyboard.press('Tab');
+    await toggle.focus();
+    assert.equal(await toggle.evaluate(el => el.matches(':focus-visible')), true);
+  } else {
+    await toggle.hover();
+  }
+  // Expanded reveal specificity currently holds hover at .82. Exercise full
+  // opacity too, where opacity itself no longer supplies a stacking context.
+  if (mode === 'selected hover') await toggle.evaluate(el => { el.style.opacity = '1'; });
+  await waitOpacity(page, wtSel + ' > .wthd > .wthd-tog', 1, mode);
+  const box = await toggle.boundingBox();
+  const clip = { x: box.x - 3, y: box.y + box.height / 2 - 12, width: 24, height: 24 };
+  const painted = await page.screenshot({ clip, animations: 'disabled' });
+  await toggle.evaluate(el => el.classList.add('wt-visual-probe-hidden'));
+  const hidden = await page.screenshot({ clip, animations: 'disabled' });
+  await toggle.evaluate(el => el.classList.remove('wt-visual-probe-hidden'));
+  assert.notDeepEqual(painted, hidden, mode + ': pill/focus pixels must paint above heading');
+  await toggle.evaluate(el => el.style.removeProperty('opacity'));
+  await hd.evaluate(el => el.classList.remove('worktree-selected'));
+}
+
 async function captureRail(page, dir, filename) {
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
@@ -165,6 +194,53 @@ async function captureRail(page, dir, filename) {
     await page.locator(emptySel + ' > .wthd').waitFor({ state: 'visible' });
     await settleIdle(page);
     await waitOpacity(page, alphaSel + ' > .wthd > .wthd-tog', 0, 'initial expanded idle');
+
+    // Probe both far-left corners: pseudo-element hits must resolve to the button.
+    const initialURL = page.url();
+    for (const edge of ['top', 'bottom']) {
+      const point = await page.evaluate(([sel, edge]) => {
+        const hd = document.querySelector(sel + ' > .wthd');
+        const r = hd.getBoundingClientRect();
+        const x = r.left + 0.5;
+        const y = edge === 'top' ? r.top + 0.5 : r.bottom - 0.5;
+        return { x, y, hit: document.elementFromPoint(x, y) === hd.querySelector('.wthd-tog') };
+      }, [alphaSel, edge]);
+      assert.equal(point.hit, true, edge + ' gutter must hit fold button');
+      await page.mouse.move(point.x, point.y);
+      assert.equal(await page.locator(alphaSel + ' .wthd-tog').evaluate(el => el.matches(':hover')), true);
+      await page.mouse.click(point.x, point.y);
+      assert.equal(await page.locator(alphaSel).evaluate(el => el.classList.contains('wtcol')), edge === 'top');
+      assert.equal(page.url(), initialURL, 'gutter click must suppress navigation');
+    }
+    const boundaries = await page.evaluate(sel => {
+      const hd = document.querySelector(sel + ' > .wthd');
+      const toggle = hd.querySelector('.wthd-tog');
+      const title = hd.querySelector('.wt-label');
+      const r = title.getBoundingClientRect();
+      const pin = hd.querySelector('.rpwt').getBoundingClientRect();
+      const visual = getComputedStyle(toggle, '::after');
+      const tr = toggle.getBoundingClientRect();
+      const hr = hd.getBoundingClientRect();
+      const ir = toggle.querySelector('.i').getBoundingClientRect();
+      return {
+        visual: [visual.width, visual.height, visual.borderTopLeftRadius],
+        icon: [ir.width, ir.height, ir.left - hr.left, ir.top + ir.height / 2 - (hr.top + hr.height / 2)],
+        target: [tr.left - hr.left, tr.right - hr.left, tr.height - hr.height],
+        titleHit: document.elementFromPoint(r.left + 1, r.top + r.height / 2)?.closest('.wthd-tog') === toggle,
+        pinHit: document.elementFromPoint(pin.left + pin.width / 2, pin.top + pin.height / 2)?.closest('.wthd-tog') === toggle,
+        overflow: [...document.querySelectorAll('#rail, #rlist, .wthd')].some(el => el.scrollWidth > el.clientWidth),
+      };
+    }, alphaSel);
+    assert.deepEqual(boundaries, { visual: ['18px', '18px', '5px'], icon: [12, 12, 10, 0], target: [7, 25, 0], titleHit: false, pinHit: false, overflow: false });
+    await settleIdle(page);
+
+    await page.addStyleTag({ content: '.wt-visual-probe-hidden::after { visibility: hidden !important; }' });
+    await checkPaintedToggle(page, alphaSel, 'selected hover');
+    await page.locator(alphaSel + ' .wthd-tog').click();
+    await checkPaintedToggle(page, alphaSel, 'collapsed hover');
+    await checkPaintedToggle(page, alphaSel, 'collapsed focus');
+    await page.locator(alphaSel + ' .wthd-tog').click();
+    await settleIdle(page);
 
     // Verify ~280px docked rail and zero toggle on empty worktree.
     const railGeometry = await page.evaluate(([aSel, eSel]) => {
@@ -282,7 +358,7 @@ async function captureRail(page, dir, filename) {
         chevronTransform: getComputedStyle(chev).transform,
         hdRadius: getComputedStyle(hd).borderTopLeftRadius,
         hdBg: getComputedStyle(hd).backgroundColor,
-        togBg: getComputedStyle(tog).backgroundColor,
+        togBg: getComputedStyle(tog, '::after').backgroundColor,
         sessDisplay: getComputedStyle(sess).display,
         iconX: icon.getBoundingClientRect().left,
         storage: localStorage.getItem('ws.dashboard.railwtcol'),
