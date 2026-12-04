@@ -83,7 +83,9 @@ async function until(check, message) {
       }
       async function showTab(name) {
         const pane = page.locator(name === 'board' ? '#bcol' : '#convo');
-        if (!(await pane.isVisible())) await page.locator(`[data-tab="${name}"]`).first().click();
+        // A saved page keeps its tab bar; a live page selects through the conversation gallery strip.
+        const live = name === 'board' ? '#conv-right-group [data-cv-right="board"]' : '#conv-sys-group [data-tab-id="main"]';
+        if (!(await pane.isVisible())) await page.locator(`#tabbar [data-tab="${name}"], ${live}`).first().click();
         await pane.waitFor({ state: 'visible' });
       }
       async function savedOnly() {
