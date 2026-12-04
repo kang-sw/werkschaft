@@ -3,12 +3,13 @@ import type { DrawerMode, StudioBridge, StudioClipAPI } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { StudioSaveScope } from "./save.ts";
 
-export async function jsonRequest(url: string, body?: unknown, headers?: Record<string, string>): Promise<Record<string, unknown>> {
+export async function jsonRequest(url: string, body?: unknown, headers?: Record<string, string>, method?: string): Promise<Record<string, unknown>> {
   const response = await fetch(url, {
     credentials: "same-origin",
     cache: "no-store",
+    ...(method ? { method } : {}),
     ...(body === undefined ? (headers ? { headers } : {}) : {
-      method: "POST",
+      method: method ?? "POST",
       headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(body),
     }),
@@ -104,7 +105,7 @@ export async function reconcilePackManifest(ctx: ReconcileContext): Promise<void
       cur.rawEntry = entry;
       cur.description = String(entry.description || "");
       cur.expose_to_agent = !!entry.expose;
-      if (isSentinel) cur.isSentinel = true;
+      cur.isSentinel = isSentinel;
       history.recordSavedItem(cur);
       changedAny = true;
       continue;
@@ -116,11 +117,11 @@ export async function reconcilePackManifest(ctx: ReconcileContext): Promise<void
       changedAny = true;
     }
     const item = state.items.get(key);
-    if (item && !item.dirty && (bytesChanged || JSON.stringify(item.rawEntry) !== JSON.stringify(entry) || (isSentinel && !item.isSentinel))) {
+    if (item && !item.dirty && (bytesChanged || JSON.stringify(item.rawEntry) !== JSON.stringify(entry) || (!!item.isSentinel !== isSentinel))) {
       item.rawEntry = entry;
       item.description = String(entry.description || "");
       item.expose_to_agent = !!entry.expose;
-      if (isSentinel) item.isSentinel = true;
+      item.isSentinel = isSentinel;
       history.recordSavedItem(item);
       changedAny = true;
     }
@@ -230,21 +231,19 @@ export async function createNewV2Clip(ctx: ClipMutationContext, key: string): Pr
     loop: [0, 2],
     steps: [["at", 0], ["mark", "start"], ["expr", "neutral", 0]],
   };
-  let resp: Response;
+  let data: Record<string, unknown>;
   try {
-    resp = await fetch(url + "/clips-v2/" + encodeURIComponent(key), {
-      method: "PUT",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "If-Match": '"' + rev + '"' },
-      body: JSON.stringify({ clip: starter, entry: { key, description: "", expose: false, loop: true, duration_s: 2 } }),
-    });
+    data = await jsonRequest(
+      url + "/clips-v2/" + encodeURIComponent(key),
+      { clip: starter, entry: { key, description: "", expose: false, loop: true, duration_s: 2 } },
+      { "If-Match": '"' + rev + '"' },
+      "PUT",
+    );
   } catch (err) {
     if (stale()) return;
     throw err;
   }
-  const data = await resp.json().catch(() => ({})) as Record<string, unknown>;
   if (stale()) return;
-  if (!resp.ok) throw new Error(String(data.error || "Create failed (" + resp.status + ")"));
   const nextRev = (data.pack as { rev?: string } | undefined)?.rev;
   if (nextRev && (state.revEpoch ?? 0) === epoch) {
     state.rev = nextRev;

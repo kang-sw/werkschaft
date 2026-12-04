@@ -551,3 +551,27 @@ test("F3: conversion warnings render visibly inside #drawerV2Body after timeline
   assert.equal(warnList.hidden, true);
   assert.equal(warnList.children.length, 0);
 });
+
+test("Q5: new v2 PUT conflicts preserve revision fencing and request reload", async () => {
+  const f = await workspaceFixture();
+  const requests: Array<{ url: string; init: RequestInit }> = [];
+  const ctx: ClipMutationContext = {
+    S: f.S, editable: () => true, packURL: () => "/api/companion/packs/pack-a",
+    getGeneration: () => 1, flush: async () => {}, reconcile: async () => { assert.fail("conflict must not reconcile"); },
+    setDrawerMode() { assert.fail("conflict must not change mode"); }, setConvertWarnings() {}, flashItem() {},
+  };
+  for (const status of [409, 412]) {
+    Object.assign(globalThis, { fetch: async (url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      return { ok: false, status, json: async () => ({ error: "revision conflict" }) };
+    } });
+    await assert.rejects(createNewV2Clip(ctx, "new_clip"), { message: "revision conflict", reload: true });
+    const request = requests.at(-1)!;
+    assert.equal(request.init.method, "PUT");
+    assert.equal((request.init.headers as Record<string, string>)["If-Match"], '"rev-a0"');
+    assert.equal(JSON.parse(request.init.body as string).clip.key, "new_clip");
+    assert.equal(f.state.rev, "rev-a0");
+    assert.deepEqual(f.selected, []);
+    assert.equal(f.getBroadcasts(), 0);
+  }
+});
