@@ -36,7 +36,7 @@ async function boot(ctx, opts) {
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   await page.setContent(pageHtml(opts));
   await page.evaluate(({ en }) => { window.wsI18n = { lang: 'en', t: en }; window.wsT = k => en[k] || k; window.wsTn = k => k; window.WebSocket = undefined; }, { en: ASSETS.en });
-  await page.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + ASSETS.dashJs });
+  await page.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + ASSETS.dashJs });
   return { page, errors };
 }
 

@@ -73,7 +73,7 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
         page.on('pageerror', e => errors.push(e.message));
         await page.setContent(composerHtml({ theme, width: vw, harness: 'claude', model: 'opus-4.6', effort: 'high', isChild: false, canEdit: true, hosted: true, meter: { cur: 51293, soft: 110000, hard: 180000, native: 1000000 } }));
         await page.evaluate(({ en }) => { window.wsI18n = { lang: 'en', t: en }; window.wsT = k => en[k] || k; window.wsTn = k => k; window.WebSocket = undefined; }, { en: ASSETS.en });
-        await page.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + ASSETS.dashJs });
+        await page.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + ASSETS.dashJs });
         assert.deepEqual(errors, []);
 
         const cfoot = page.locator('.cfoot');
@@ -116,7 +116,7 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
     </style></head><body>${ASSETS.sprite}<div class="glist">${states.map(([name, m]) =>
       `<div class="srow"><b style="font-size:12px">${name}</b><div class="r-ctx${m.narrow ? ' srow-narrow' : ''}">${meterMarkup(m)}</div></div>`
     ).join('')}</div>
-    <div class="shp" style="margin-top:12px;width:264px;padding:10px;background:var(--wb-card);border-radius:10px">${meterMarkup(states[2][1])}</div></body></html>`);
+    <div class="shp r-ctx" style="margin-top:12px;width:264px;padding:10px;background:var(--wb-card);border-radius:10px">${meterMarkup(states[2][1])}</div></body></html>`);
 
     const srows = gPage.locator('.glist .srow');
     for (let i = 0; i < states.length; i++) {
@@ -130,7 +130,7 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
       if (name === 'Overflow') assert.equal(await row.locator('.sb-pct').textContent(), '105%');
       if (name === 'Unknown') assert.equal(await row.locator('.sb-pct').textContent(), '?');
     }
-    assert.equal(await gPage.locator('.shp .sb-native').evaluate(e => getComputedStyle(e).display), 'none', 'rail-hover hides native');
+    assert.equal(await gPage.locator('.shp .sb-native').evaluate(e => getComputedStyle(e).display), 'none', 'narrow context container hides native');
     await gPage.locator('.srow').first().locator('.sb-ctx').hover();
     assert.equal(await gPage.locator('.srow').first().locator('.ctx-tip').evaluate(e => getComputedStyle(e).visibility), 'visible', 'hover reveals .ctx-tip');
     await gPage.mouse.move(0, 0);
@@ -199,14 +199,14 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
     }, { at: AT, en: ASSETS.en, choices: CHOICES, usage: usagePayload() });
     await iPage.addScriptTag({ content: ASSETS.railJs });
     await iPage.addScriptTag({ content: ASSETS.usageJs });
-    await iPage.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + ASSETS.dashJs });
+    await iPage.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + ASSETS.dashJs });
 
     // Codex 5h top-bar pace & history popover check
     await iPage.locator('.usage-toggle .usage-column').first().waitFor();
     assert.equal(await iPage.locator('.usage-toggle .usage-column').count(), 2, 'Codex 5h and 7d in top bar');
     await iPage.locator('.usage-toggle').click();
-    await iPage.locator('.usage-pop .usage-window-card').first().waitFor();
-    assert.equal(await iPage.locator('.usage-pop .usage-window-card').count(), 2, 'Codex 5h + 7d charts');
+    await iPage.locator('.usage-pop .up-cpanel').first().waitFor();
+    assert.equal(await iPage.locator('.usage-pop .up-cpanel').count(), 2, 'Codex 5h + 7d charts');
     await iPage.locator('.usage-pop').screenshot({ path: path.join(output, 'impl-codex-5h-usage-dark.png') });
     await iPage.keyboard.press('Escape');
 
