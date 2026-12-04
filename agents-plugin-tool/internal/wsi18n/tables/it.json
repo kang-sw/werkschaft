@@ -5753,8 +5753,6 @@
   "js.wb.tag.policy": "Questione di indirizzo — dipende dalle tue preferenze, priorità o dalla direzione del prodotto; scegli un'opzione.",
   "js.wb.tag.technical": "Decisione tecnica — scelta dall'agente per motivi tecnici, indipendenti dalle tue preferenze; la motivazione è nell'elemento; rispondi ok se non hai obiezioni.",
   "js.wb.timeline.gap": "⋯ {0} voci della cronologia",
-  "js.wb.topic.hold": "Sospendi",
-  "js.wb.topic.resume": "Riprendi",
   "js.wb.topic.hold.title": "Sospendi le domande aperte di questo argomento",
   "js.wb.topic.resume.title": "Riprendi le domande sospese di questo argomento",
   "js.wb.topic.close.asks": "Verranno ritirate anche le richieste aperte ({0}).",

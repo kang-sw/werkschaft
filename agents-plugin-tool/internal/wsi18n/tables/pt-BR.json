@@ -5753,8 +5753,6 @@
   "js.wb.tag.policy": "Pergunta de diretriz — depende das suas preferências, prioridades ou direção do produto; escolha uma opção.",
   "js.wb.tag.technical": "Decisão técnica — escolha do agente por motivos técnicos, independente das suas preferências; a justificativa está no item; responda ok, a menos que discorde.",
   "js.wb.timeline.gap": "⋯ {0} entradas do histórico",
-  "js.wb.topic.hold": "Pausar",
-  "js.wb.topic.resume": "Retomar",
   "js.wb.topic.hold.title": "Pausar perguntas abertas deste tópico",
   "js.wb.topic.resume.title": "Retomar perguntas pausadas deste tópico",
   "js.wb.topic.close.asks": "Também serão retiradas {0} solicitações abertas.",

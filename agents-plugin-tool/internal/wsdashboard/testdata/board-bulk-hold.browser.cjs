@@ -69,28 +69,24 @@ const [base, workBase, root] = process.argv.slice(2);
     assert.equal(await bar.locator('.wb-chip-ans').getAttribute('data-status-count'),String(answered));
    }
    const topicHold = page.locator('section.topic[data-topic="A"] .wb-topic-hold');
-   assert.equal(await topicHold.textContent(), 'Resume');
+   assert.equal(await topicHold.getAttribute('data-hold-action'), 'resume');
    async function assertTopicGeometry() {
-    for (const label of ['Hold', 'Resume', 'Fortsetzen', 'Возобновить', '보류', '재개']) {
-     const geometry = await topicHold.evaluate((el, label) => {
-      el.textContent = label;
+    const geometry = await topicHold.evaluate(el => {
       const r = el.getBoundingClientRect();
       const neighbors = Array.from(el.parentElement.querySelectorAll('.wb-topic-close, .tnote-toggle')).map(n => n.getBoundingClientRect());
-      return { width:r.width, clipped:el.scrollWidth > el.clientWidth + 1,
-       overlap:neighbors.some(n => r.left < n.right && r.right > n.left && r.top < n.bottom && r.bottom > n.top) };
-     }, label);
-     assert(geometry.width > 28, theme + ': crushed ' + label);
-     assert.equal(geometry.clipped, false, theme + ': clipped ' + label);
-     assert.equal(geometry.overlap, false, theme + ': overlapping ' + label);
-    }
-    await topicHold.evaluate(el => { el.textContent = 'Resume'; });
+      return { width:r.width, overlap:neighbors.some(n => r.left < n.right && r.right > n.left && r.top < n.bottom && r.bottom > n.top) };
+    });
+    assert.equal(geometry.width, 24);
+    assert.equal(geometry.overlap, false);
+    assert.equal(await topicHold.locator('.wb-hold-play').isVisible(), true);
+    assert.equal(await topicHold.locator('.wb-hold-pause').isVisible(), false);
    }
    await assertTopicGeometry();
 
    let topicResponse = tab.waitForResponse(r => r.url().endsWith('/board/holds') && r.request().method()==='POST');
    await topicHold.click();
    assert.equal((await topicResponse).status(), 200);
-   await page.waitForFunction(() => document.querySelector('section.topic[data-topic="A"] .wb-topic-hold').textContent === 'Hold');
+   await page.waitForFunction(() => document.querySelector('section.topic[data-topic="A"] .wb-topic-hold').getAttribute('data-hold-action') === 'hold');
    assert.deepEqual(posts.at(-1).body, {ids:['1','2'], held:false});
    assert(await page.locator('#item-4').evaluate(e => e.classList.contains('wb-held') || e.hasAttribute('data-wb-held')));
    assert.equal(await button.isEnabled(), true);
@@ -98,14 +94,31 @@ const [base, workBase, root] = process.argv.slice(2);
    const one = await context.request.post(base+'/s/'+theme+'/board/holds', {data:{ids:['1'],held:true},headers:{Origin:base}});
    assert.equal(one.status(), 200);
    await page.waitForFunction(() => document.querySelector('#item-1').classList.contains('wb-held'));
-   assert.equal(await topicHold.textContent(), 'Hold');
+   assert.equal(await topicHold.getAttribute('data-hold-action'), 'hold');
    topicResponse = tab.waitForResponse(r => r.url().endsWith('/board/holds') && r.request().method()==='POST');
    await topicHold.click();
    assert.equal((await topicResponse).status(), 200);
-   await page.waitForFunction(() => document.querySelector('section.topic[data-topic="A"] .wb-topic-hold').textContent === 'Resume');
+   await page.waitForFunction(() => document.querySelector('section.topic[data-topic="A"] .wb-topic-hold').getAttribute('data-hold-action') === 'resume');
    assert.deepEqual(posts.at(-1).body, {ids:['2'], held:true});
    assert(await page.locator('#item-4').evaluate(e => e.classList.contains('wb-held')));
    await page.waitForFunction(() => document.querySelector('.board-hold-all').disabled);
+   await topicHold.evaluate(el => {
+     for (const item of el.closest('section.topic').querySelectorAll('.card.policy')) {
+       const opt = item.querySelector('.opt');
+       if (opt) opt.setAttribute('aria-pressed', 'true');
+     }
+     for (const input of el.closest('section.topic').querySelectorAll('.ckrow input')) input.checked = true;
+     window.wbPill.syncTopicBars();
+   });
+   assert.equal(await topicHold.isVisible(), true);
+   assert.equal(await topicHold.isDisabled(), true);
+   assert.equal(await topicHold.locator('.wb-hold-pause').isVisible(), true);
+   assert.equal(await topicHold.evaluate(el => getComputedStyle(el).opacity), '0.45');
+   await topicHold.evaluate(el => {
+     for (const opt of el.closest('section.topic').querySelectorAll('#item-1 .opt')) opt.setAttribute('aria-pressed', 'false');
+     for (const input of el.closest('section.topic').querySelectorAll('.ckrow input')) input.checked = false;
+     window.wbPill.syncTopicBars();
+   });
    console.log(theme + ': per-topic resume/hold and sibling isolation passed');
    // Put A's asks below the viewport to exercise the real floating capsule.
    await page.evaluate(() => { document.getElementById('bcol').scrollTop = 0; window.wbPill.update(); });

@@ -5753,8 +5753,6 @@
   "js.wb.tag.policy": "정책 질문 — 사용자의 선호·우선순위·제품 방향에 달린 결정입니다. 선택지 중 하나를 골라 주세요.",
   "js.wb.tag.technical": "기술적 판단 — 사용자 선호와 무관해 에이전트가 기술적 근거로 고른 결정입니다. 근거는 항목에 적혀 있고, 이의가 없으면 ok.",
   "js.wb.timeline.gap": "⋯ {0}개 로그 항목",
-  "js.wb.topic.hold": "보류",
-  "js.wb.topic.resume": "재개",
   "js.wb.topic.hold.title": "이 토픽의 열린 질문 보류",
   "js.wb.topic.resume.title": "이 토픽의 보류된 질문 재개",
   "js.wb.topic.close.asks": "열린 질문 {0}건도 함께 철회됩니다.",
