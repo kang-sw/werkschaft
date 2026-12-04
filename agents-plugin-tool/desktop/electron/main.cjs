@@ -246,6 +246,7 @@ function wireContents(contents, isMainWindow) {
       devToolsShortcut.attach(contents.devToolsWebContents, { platform: PLATFORM, toggleContents: contents });
     });
     require('./companion-shortcut.cjs').attachCompanionShortcut(contents, contents);
+    require('./frontend-dump-shortcut.cjs').attachFrontendDumpShortcut(contents, contents);
   }
   const guardMain = (event, url) => {
     const target = event && typeof event.url === 'string' ? event.url : url;

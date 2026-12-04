@@ -1175,6 +1175,7 @@
   "js.fdump.open": "Frontend-Dump",
   "js.fdump.saved": "In Downloads gespeichert",
   "js.fdump.savedas": "Gespeichert: {0}",
+  "js.fdump.copied": "Pfad kopiert: {0}",
   "js.fdump.started": "Download gestartet",
   "js.fdump.sub": "Diagnose-ZIP in Downloads speichern",
   "js.files.back": "Zurück",

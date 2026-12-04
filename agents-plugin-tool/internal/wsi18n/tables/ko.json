@@ -1175,6 +1175,7 @@
   "js.fdump.open": "프론트엔드 덤프",
   "js.fdump.saved": "다운로드 폴더에 저장됨",
   "js.fdump.savedas": "저장됨: {0}",
+  "js.fdump.copied": "경로 복사됨: {0}",
   "js.fdump.started": "다운로드 시작됨",
   "js.fdump.sub": "진단 zip을 다운로드 폴더에 저장",
   "js.files.back": "뒤로",

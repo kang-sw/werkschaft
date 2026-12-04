@@ -115,6 +115,10 @@ function validate(files, label) {
     const errors = [];
     const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, locale: 'en-US', acceptDownloads: true });
     await ctx.addInitScript(() => { const orig = URL.createObjectURL; URL.createObjectURL = function () { window.__blobUsed = true; return orig.apply(this, arguments); }; });
+    await ctx.addInitScript(() => {
+      window.dumpCopies = [];
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => window.dumpCopies.push(text) }, configurable: true });
+    });
     const page = await ctx.newPage();
     const posts = [], downloadEvents = [];
     page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/api/frontend-dump')) posts.push(r.url()); });
@@ -140,10 +144,11 @@ function validate(files, label) {
     assert.match(saved.name, /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
     assert.equal(fs.realpathSync(path.dirname(saved.path)), fs.realpathSync(downloads), 'the daemon wrote into the (temp) Downloads folder, got ' + saved.path);
     const file = saved.path;
+    await page.waitForFunction((path) => window.dumpCopies.includes(path), saved.path);
     assert.deepEqual(fs.readdirSync(downloads), [saved.name], 'exactly one zip landed on disk');
     assert.equal(fs.statSync(file).size, saved.bytes, 'the file on disk is the byte count the daemon reported');
     // The toast names the real file: "Saved: <path tail>", not the blind "Download started".
-    await page.waitForFunction(() => /^Saved: /.test(document.querySelector('#fdump-open .gs').innerText), null, { timeout: 5000 });
+    await page.waitForFunction(() => /^Path copied: /.test(document.querySelector('#fdump-open .gs').innerText), null, { timeout: 5000 });
     const toast = (await page.locator('#fdump-open .gs').innerText()).replace(/\s+/g, ' ');
     assert.ok(toast.includes(saved.name), 'the toast names the saved file: ' + toast);
     assert.doesNotMatch(toast, /Download started|Saved to Downloads|failed/i);
@@ -164,6 +169,16 @@ function validate(files, label) {
     assert.equal(await page.evaluate(() => !!window.__blobUsed), false, 'a daemon save never creates a blob URL');
     assert.deepEqual(errors, [], 'no unexpected page errors: ' + errors);
     console.log('disk zip entries:', Object.keys(files).join(', '), '| bytes:', fs.statSync(file).size);
+    await page.evaluate(() => {
+      document.getElementById('gmenu').style.display = 'none';
+      window.dumpRuns = 0;
+      WsFrontendDump.run = async () => { window.dumpRuns++; return { via: 'disk', path: '/absolute/' + 'long/'.repeat(30) + 'dump.zip' }; };
+    });
+    for (const key of ['F12', 'Control+Shift+F12', 'Alt+F12']) await page.keyboard.press(key);
+    assert.equal(await page.evaluate(() => window.dumpRuns), 0);
+    await page.keyboard.press('Control+F12');
+    await page.waitForFunction(() => window.dumpCopies.some((p) => p.startsWith('/absolute/')));
+    assert.equal(await page.evaluate(() => window.dumpRuns), 1);
     await ctx.close();
 
     // ---- plain browser tab, save declined (404, a remote viewer): blob download, no echo ----

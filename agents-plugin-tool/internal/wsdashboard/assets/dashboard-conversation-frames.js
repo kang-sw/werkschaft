@@ -7,8 +7,8 @@
   }
   function convoFrameAllowed(m) {
     if (m.wbDoc === "act") return Boolean(navigator.userActivation && navigator.userActivation.isActive === true);
-    return /^(height|jump|link|img|companion|ctrl-space|rail|search|overview|git|ticketmap|files)$/.test(m.wbDoc)
-      && (!/^(companion|ctrl-space|rail|search|overview|git|ticketmap|files)$/.test(m.wbDoc)
+    return /^(height|jump|link|img|companion|frontend-dump|ctrl-space|rail|search|overview|git|ticketmap|files)$/.test(m.wbDoc)
+      && (!/^(companion|frontend-dump|ctrl-space|rail|search|overview|git|ticketmap|files)$/.test(m.wbDoc)
         || !navigator.userActivation || navigator.userActivation.isActive);
   }
   function convoBandDrop(f) {

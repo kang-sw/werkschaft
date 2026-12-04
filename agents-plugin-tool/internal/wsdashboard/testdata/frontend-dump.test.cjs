@@ -385,3 +385,34 @@ test('new frontend dump assets stay under the 40,960 byte file limit', () => {
     assert.ok(fs.statSync(path.join(assets, f)).size < 40960, f + ' is ' + fs.statSync(path.join(assets, f)).size + ' bytes');
   }
 });
+
+test('shared action copies full paths, guards overlap, gives visible feedback and isolates modifiers', async () => {
+  const listeners = {}, copies = [], notices = [], sub = {};
+  const win = { navigator: { clipboard: { writeText: async (text) => copies.push(text) } },
+    addEventListener: (key, cb) => { listeners[key] = cb; }, WsToast: { show: (text) => notices.push(text) } };
+  win.top = win;
+  const ctx = load('dashboard-frontend-dump.js', { window: win, root: { hasAttribute: () => true },
+    doc: { getElementById: () => ({ querySelector: () => sub }) }, wsT: (key, arg) => key + (arg || '') });
+  let finish, runs = 0;
+  ctx.WsFrontendDump.run = () => { runs++; return new Promise((resolve) => { finish = resolve; }); };
+  const first = ctx.frontendDumpTrigger();
+  assert.equal(ctx.frontendDumpTrigger(), first);
+  await Promise.resolve();
+  const path = '/Downloads/' + 'long/'.repeat(30) + 'dump.zip';
+  finish({ via: 'disk', path });
+  await first;
+  assert.deepEqual(copies, [path]);
+  assert.match(sub.textContent, /copied/);
+  assert.ok(notices.length >= 2);
+  ctx.WsFrontendDump.run = async () => { runs++; return { via: 'blob' }; };
+  await ctx.frontendDumpTrigger();
+  assert.deepEqual(copies, [path]);
+  const before = runs;
+  for (const extra of [{ctrlKey:false}, {shiftKey:true}, {altKey:true}, {metaKey:true}, {repeat:true}]) {
+    listeners.keydown({ key:'F12', ctrlKey:true, preventDefault() { throw Error('wrong shortcut'); }, ...extra });
+  }
+  assert.equal(runs, before);
+  listeners.keydown({key:'F12', ctrlKey:true, preventDefault() {}});
+  await ctx.frontendDumpPending;
+  assert.equal(runs, before + 1);
+});

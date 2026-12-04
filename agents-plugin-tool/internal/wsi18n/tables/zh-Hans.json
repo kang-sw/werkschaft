@@ -1175,6 +1175,7 @@
   "js.fdump.open": "前端转储",
   "js.fdump.saved": "已保存到下载文件夹",
   "js.fdump.savedas": "已保存：{0}",
+  "js.fdump.copied": "已复制路径：{0}",
   "js.fdump.started": "已开始下载",
   "js.fdump.sub": "将诊断 zip 保存到下载文件夹",
   "js.files.back": "后退",

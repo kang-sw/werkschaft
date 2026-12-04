@@ -1175,6 +1175,7 @@
   "js.fdump.open": "前端傾印",
   "js.fdump.saved": "已儲存至下載資料夾",
   "js.fdump.savedas": "已儲存：{0}",
+  "js.fdump.copied": "已複製路徑：{0}",
   "js.fdump.started": "已開始下載",
   "js.fdump.sub": "將診斷 zip 儲存至下載資料夾",
   "js.files.back": "上一頁",
