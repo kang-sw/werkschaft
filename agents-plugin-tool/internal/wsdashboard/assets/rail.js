@@ -949,7 +949,7 @@
     });
     all(".wthd-tog").forEach(function (tog) {
       var rwt = tog.closest(".rwt"), col = !!rwt && !!s.wtcol && s.wtcol.has(rwt.getAttribute("data-g") || "");
-      if (rwt) rwt.classList.toggle("wtcol", col);
+      if (rwt) { rwt.classList.toggle("wtcol", col); if (!col) rwt.classList.remove("wtcur"); }
       tog.setAttribute("aria-expanded", String(!col));
       var label = tog.getAttribute(col ? "data-label-col" : "data-label-exp");
       if (label) { tog.setAttribute("title", label); tog.setAttribute("aria-label", label); }
@@ -962,6 +962,9 @@
 
   // Summarize only live rows hidden by a worktree fold; ended lists are separate.
   function wtRollup(r) {
+    Array.prototype.forEach.call(r.querySelectorAll(".rwt.wtcur"), function (wt) {
+      if (!hasClass(wt, "wtcol")) wt.classList.remove("wtcur");
+    });
     Array.prototype.forEach.call(r.querySelectorAll(".rwt.wtcol"), function (wt) {
       var box = wt.querySelector(":scope > .rsessions"), rows = rowsIn(box);
       Array.prototype.forEach.call(box ? box.children : [], function (child) {

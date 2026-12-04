@@ -61,5 +61,7 @@ test('rollup counts live parents and children, caches builds, and refreshes afte
   for (const [row,text] of [[a,'×3'],[b,'×12'],[add(f.box,'rs'),'unknown']]) { const sb = add(row,'sbn'); add(sb,'d-sbn-sub').textContent = text; const svg = add(sb,''); svg.tag = 'svg'; }
   rail.wtRollup(f.root); assert.deepEqual(f.slot.children.map(n => n.className), ['wt-rollup-cnt','wt-rollup-sbn']); assert.equal(f.slot.children[1].textContent,'15'); assert.equal(f.slot.children[1].children[0].tag,'svg');
   f.wt.classList.remove('wtcol'); add(kids, 'rs'); rail.wtRollup(f.root); assert.equal(f.slot.children[0].textContent,'3'); f.wt.classList.add('wtcol'); rail.wtRollup(f.root); assert.equal(f.slot.children[0].textContent,'4');
+  f.wt.classList.add('wtcur'); f.wt.classList.remove('wtcol'); rail.wtRollup(f.root); assert.equal(f.wt.classList.contains('wtcur'), false);
+  f.wt.classList.add('wtcol'); rail.wtRollup(f.root);
   window.wsT = key => key; window.wsTn = (key,n) => key + n; add(b,'qdot'); rail.wtRollup(f.root); assert.equal(f.slot.getAttribute('role'),'img'); assert.equal(f.slot.getAttribute('aria-label'),'js.rail.wt.hidden4'); assert.deepEqual(f.slot.children.map(n => n.className), ['wt-rollup-cnt','wt-rollup-dot','wt-rollup-sbn']);
 });
