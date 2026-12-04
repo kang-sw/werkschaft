@@ -460,11 +460,13 @@ type Runner struct {
 	// and process start. Ordinary conversations still resolve on every start.
 	fixedProfile *ResolvedProfile
 	// supervisor is the worker supervisor wiring (SetSupervisor), under mu;
-	// supervisorDiff, when set, replaces the bounded git diff probe (tests).
-	compactionSummary CompactionSummaryWiring
-	supervisorRunning bool // under mu; one serial supervisor batch across ticks
-	supervisor        SupervisorWiring
-	supervisorDiff    func(ctx context.Context, dir string) string
+	// supervisorDiff/Untracked/Commits replace the bounded git probes (tests).
+	compactionSummary   CompactionSummaryWiring
+	supervisorRunning   bool // under mu; per-slot-keyed bounded supervisor batch across ticks
+	supervisor          SupervisorWiring
+	supervisorDiff      func(ctx context.Context, dir string) string
+	supervisorUntracked func(ctx context.Context, dir string) string
+	supervisorCommits   func(ctx context.Context, dir string, turnStartSec int64) string
 
 	mu                   sync.Mutex
 	convs                map[string]*conv
