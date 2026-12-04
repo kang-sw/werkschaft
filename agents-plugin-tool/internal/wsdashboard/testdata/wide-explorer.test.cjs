@@ -144,7 +144,7 @@ test('linked file cards reveal the board instead of remaining behind explorer pr
   c.setTab = tab => { assert.equal(tab, 'board'); boardTab = true; };
   // Use the exact hook passed to the production card framework.
   const mount = block('      window.WsCards.mount(cardBoard,', '      if (worktree) {');
-  const reveal = mount.match(/reveal: (function \(\) \{[\s\S]*?\}),\n        host:/);
+  const reveal = mount.match(/reveal: (function \(\w*\) \{[\s\S]*?\}),\n        host:/);
   assert.ok(reveal);
   const revealBoard = vm.runInContext('(' + reveal[1] + ')', c);
   Object.assign(c.window.WsCards, {
@@ -381,7 +381,7 @@ test('pane keep and toolbar durable intent close both surfaces before revealing 
     mountSheetFramework(c).fire('click');
     c.tabShown = () => true;
     const reveal = block('      window.WsCards.mount(cardBoard,', '      if (worktree) {')
-      .match(/reveal: (function \(\) \{[\s\S]*?\}),\n        host:/);
+      .match(/reveal: (function \(\w*\) \{[\s\S]*?\}),\n        host:/);
     const revealBoard = vm.runInContext('(' + reveal[1] + ')', c);
     let opened;
     c.window.WsPreview.open = (path, options) => { opened = { path, options }; revealBoard(); };

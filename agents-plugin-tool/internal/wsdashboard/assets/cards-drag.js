@@ -194,7 +194,7 @@
   // dragFrom presses unit u (element el) by handle head: a card or topic
   // header, or a conversation strip's user dot (tab, which drags its tab).
   function dragFrom(e, el, head, u, tab) {
-    if (!u || !opt || overviewOn || dg || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
+    if (!opt || overviewOn || dg || !u || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
     dg = { el: el, head: head, unit: u, tab: tab, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, touch: e.pointerType === "touch", timer: 0, to: null, edge: 0, scr: null };
     if (dg.touch) dg.timer = setTimeout(function () { if (dg && !dg.on) dragBegin(); }, HOLD);
   }
