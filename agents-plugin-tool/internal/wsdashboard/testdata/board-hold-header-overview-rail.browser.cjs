@@ -53,6 +53,35 @@ async function readTbar(frame, selector) {
   }, selector);
 }
 
+async function readOverviewBadges(frame, selector) {
+  return frame.evaluate(sel => {
+    const box = document.querySelector(sel);
+    if (!box) return null;
+    const badges = [...box.children];
+    return {
+      buttonCount: box.querySelectorAll('button').length,
+      tags: badges.map(el => el.tagName),
+      overflow: box.scrollWidth > box.clientWidth,
+      badges: badges.map(el => {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return {
+          key: el.getAttribute('data-tbar-ask'),
+          count: el.getAttribute('data-status-count'),
+          text: el.querySelector('.d-ov-badge-count')?.textContent || '',
+          title: el.title,
+          aria: el.getAttribute('aria-label'),
+          icon: el.querySelector('use')?.getAttribute('href') || '',
+          borderTopWidth: cs.borderTopWidth,
+          borderStyle: cs.borderStyle,
+          height: r.height,
+          overflow: el.scrollWidth > el.clientWidth + 1
+        };
+      })
+    };
+  }, selector);
+}
+
 async function runTheme(browser, theme) {
   const context = await browser.newContext({ viewport: { width: 2240, height: 960 }, colorScheme: theme, reducedMotion: 'reduce' });
   context.setDefaultTimeout(12000);
@@ -201,7 +230,24 @@ async function runTheme(browser, theme) {
   assert.equal(ovCard.open.n, '1', `${theme}: Overview summary card open=1`);
   assert.equal(ovCard.ans.n, '2', `${theme}: Overview summary card ans=2`);
   assert.equal(ovCard.held.n, '1', `${theme}: Overview summary card held=1`);
-  assert.equal(ovCard.ok.glyph, '!', `${theme}: Overview summary card preserves ack chip`);
+  assert.equal(ovCard.ok.n, '1', `${theme}: Overview summary card ack count=1`);
+  const ovBadges = await readOverviewBadges(frame, ovCardSel);
+  assert.equal(ovBadges.buttonCount, 0, `${theme}: Overview badges contain no nested buttons`);
+  assert.deepEqual(ovBadges.tags, ['SPAN', 'SPAN', 'SPAN', 'SPAN'], `${theme}: Overview badges are spans`);
+  assert.equal(ovBadges.overflow, false, `${theme}: Overview badges fit their card`);
+  assert.deepEqual(ovBadges.badges.map(b => [b.key, b.icon, b.count, b.text]), [
+    ['open', '#i-ask', '1', '1'],
+    ['ans', '#i-box-done', '2', '2'],
+    ['held', '#i-pause', '1', '1'],
+    ['ack', '#i-check', '1', '1']
+  ], `${theme}: Overview badges show semantic SVG icons and numeric counts`);
+  for (const badge of ovBadges.badges) {
+    assert.equal(badge.borderTopWidth, '0px', `${theme}: Overview badge has no UA border`);
+    assert.equal(badge.borderStyle, 'none', `${theme}: Overview badge border style is none`);
+    assert.equal(badge.height, 20, `${theme}: Overview badge height is 20px`);
+    assert.equal(badge.overflow, false, `${theme}: Overview badge contents do not overflow`);
+    assert.ok(badge.title && badge.aria, `${theme}: Overview badge tooltip attributes preserved`);
+  }
 
   const alreadyPreviewed = await frame.locator(phTbarSel).count();
   if (!alreadyPreviewed) {
