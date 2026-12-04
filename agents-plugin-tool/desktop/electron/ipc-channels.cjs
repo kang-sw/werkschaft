@@ -10,6 +10,7 @@ const DASHBOARD = Object.freeze({
   TITLEBAR_COMMAND: 'ws:titlebar:command',
   TITLEBAR_STATE: 'ws:titlebar:state',
 
+  DUMP_COPY: 'ws:dump:copy',
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
   INIT: 'ws:init', // sendSync -> null | { origin, caps, update: { channel, phase } }
   BROWSER: 'ws:browser', // send { op, ...fields }

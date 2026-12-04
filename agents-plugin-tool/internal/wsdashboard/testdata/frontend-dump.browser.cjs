@@ -115,6 +115,10 @@ function validate(files, label) {
     const errors = [];
     const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, locale: 'en-US', acceptDownloads: true });
     await ctx.addInitScript(() => { const orig = URL.createObjectURL; URL.createObjectURL = function () { window.__blobUsed = true; return orig.apply(this, arguments); }; });
+    await ctx.addInitScript(() => {
+      window.dumpCopies = [];
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => window.dumpCopies.push(text) }, configurable: true });
+    });
     const page = await ctx.newPage();
     const posts = [], downloadEvents = [];
     page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/api/frontend-dump')) posts.push(r.url()); });
@@ -140,10 +144,11 @@ function validate(files, label) {
     assert.match(saved.name, /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
     assert.equal(fs.realpathSync(path.dirname(saved.path)), fs.realpathSync(downloads), 'the daemon wrote into the (temp) Downloads folder, got ' + saved.path);
     const file = saved.path;
+    await page.waitForFunction((path) => window.dumpCopies.includes(path), saved.path);
     assert.deepEqual(fs.readdirSync(downloads), [saved.name], 'exactly one zip landed on disk');
     assert.equal(fs.statSync(file).size, saved.bytes, 'the file on disk is the byte count the daemon reported');
     // The toast names the real file: "Saved: <path tail>", not the blind "Download started".
-    await page.waitForFunction(() => /^Saved: /.test(document.querySelector('#fdump-open .gs').innerText), null, { timeout: 5000 });
+    await page.waitForFunction(() => /^Path copied: /.test(document.querySelector('#fdump-open .gs').innerText), null, { timeout: 5000 });
     const toast = (await page.locator('#fdump-open .gs').innerText()).replace(/\s+/g, ' ');
     assert.ok(toast.includes(saved.name), 'the toast names the saved file: ' + toast);
     assert.doesNotMatch(toast, /Download started|Saved to Downloads|failed/i);
@@ -164,6 +169,78 @@ function validate(files, label) {
     assert.equal(await page.evaluate(() => !!window.__blobUsed), false, 'a daemon save never creates a blob URL');
     assert.deepEqual(errors, [], 'no unexpected page errors: ' + errors);
     console.log('disk zip entries:', Object.keys(files).join(', '), '| bytes:', fs.statSync(file).size);
+    await page.evaluate(() => {
+      document.getElementById('gmenu').style.display = 'none';
+      window.dumpRuns = 0;
+      WsFrontendDump.run = async () => { window.dumpRuns++; return { via: 'disk', path: '/absolute/' + 'long/'.repeat(30) + 'dump.zip' }; };
+    });
+
+    async function shortcutIn(frame, label) {
+      // A real focused input establishes which document receives Chromium's keydown.
+      await frame.evaluate(() => {
+        let input = document.getElementById('dump-shortcut-input');
+        if (!input) {
+          input = document.createElement('input'); input.id = 'dump-shortcut-input';
+          input.style.cssText = 'position:fixed;top:20px;left:20px;z-index:2147483647';
+          document.body.appendChild(input);
+        }
+        input.focus();
+      });
+      assert.equal(await frame.evaluate(() => document.activeElement.id), 'dump-shortcut-input', label);
+      const before = await page.evaluate(() => window.dumpRuns);
+      for (const key of ['F12', 'Control+Shift+F12', 'Alt+F12', 'Meta+F12'])
+        await page.keyboard.press(key);
+      await frame.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'F12', ctrlKey: true, repeat: true, bubbles: true, cancelable: true
+      })));
+      // Drain posted-message tasks before judging the negative cases.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.evaluate(() => window.dumpRuns), before, label + ' ignores modifiers and repeat');
+      const copies = await page.evaluate(() => window.dumpCopies.length);
+      await page.keyboard.press('Control+F12');
+      await page.waitForFunction(({ runs, copies }) => window.dumpRuns === runs && window.dumpCopies.length === copies, { runs: before + 1, copies: copies + 1 });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.evaluate(() => window.dumpRuns), before + 1, label + ' runs exactly once');
+      const observed = await page.evaluate(() => window.dumpCopies);
+      assert.equal(observed.length, copies + 1, label + ' copies exactly once');
+      assert.equal(observed.at(-1), '/absolute/' + 'long/'.repeat(30) + 'dump.zip', label + ' copies the complete non-empty path');
+      assert.ok(await page.locator('#wstoasts').isVisible(), label + ' shows the existing toast with gear closed');
+    }
+    await shortcutIn(page.mainFrame(), 'shell');
+    const sessionFrame = page.frames().find(f => f !== page.mainFrame() && f.url().includes('/s/livesession'));
+    await shortcutIn(sessionFrame, 'session input');
+
+    // Use the actual sandbox document script inside an indexed conversation body.
+    // The host resolves the source iframe and docKey through its production relay.
+    const docScript = ['chg.js', 'doc-frame.js'].map(name => fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets', name), 'utf8')).join('\n');
+    await sessionFrame.evaluate((script) => {
+      const iframe = document.createElement('iframe');
+      iframe.className = 'doc-frame';
+      iframe.id = 'dump-nested-document';
+      iframe.setAttribute('data-doc', 'dump-test-doc');
+      iframe.setAttribute('data-doc-key', 'dump-test-doc');
+      iframe.setAttribute('sandbox', 'allow-scripts');
+      iframe.style.cssText = 'position:fixed;top:60px;left:30px;width:400px;height:160px;z-index:2147483646';
+      iframe.srcdoc = '<meta name="wb-doc-key" content="dump-test-doc"><body><div class="doc-body"><input id="nested-input"></div><script>' + script + '</scr' + 'ipt>';
+      document.querySelector('.centries').appendChild(iframe);
+    }, docScript);
+    const nestedElement = await sessionFrame.locator('#dump-nested-document').elementHandle();
+    const nestedFrame = await nestedElement.contentFrame();
+    await nestedFrame.waitForSelector('#nested-input');
+    await shortcutIn(nestedFrame, 'nested sandbox document');
+    assert.deepEqual(errors, [], 'shortcut fixtures have no unexpected page errors');
+
+    // Open the real settings modal through the shell navigation link.
+    await page.evaluate(() => {
+      const link = document.createElement('a');
+      link.href = '/settings'; link.textContent = 'settings';
+      document.body.appendChild(link); link.click(); link.remove();
+    });
+    await page.locator('#workflow-settings[open] iframe').waitFor();
+    const settingsElement = await page.locator('#workflow-settings[open] iframe').elementHandle();
+    const settingsFrame = await settingsElement.contentFrame();
+    await settingsFrame.waitForSelector('[data-settings-view]');
+    await shortcutIn(settingsFrame, 'settings input');
     await ctx.close();
 
     // ---- plain browser tab, save declined (404, a remote viewer): blob download, no echo ----

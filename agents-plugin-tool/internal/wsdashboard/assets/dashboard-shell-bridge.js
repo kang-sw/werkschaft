@@ -200,6 +200,7 @@
         if (m.wsShell === "press" || m.wsShell === "activity" || m.wsShell === "key") doc.dispatchEvent(new CustomEvent("ws-shell-activity"));
         if (m.wsShell === "press") window.WsCompanionMessenger?.settingsFocus?.();
         if (m.wsShell === "key" && m.key === "ctrl-space") shCtrlSpace();
+        else if (m.wsShell === "key" && m.key === "frontend-dump") frontendDumpTrigger();
         else if (m.wsShell === "key" && m.key === "companion") companionShortcut();
         else if (m.wsShell === "key" && m.key === "remote-chat") rcToggle();
         else if (m.wsShell === "settings-close") shCloseSettings();
@@ -256,6 +257,7 @@
         case "key":
           if (!on) break;
           if (m.key === "ctrl-space") shCtrlSpace();
+          else if (m.key === "frontend-dump") frontendDumpTrigger();
           else if (m.key === "companion") companionShortcut();
           else if (m.key === "remote-chat") rcToggle();
           else if (m.key === "rail") railKey();

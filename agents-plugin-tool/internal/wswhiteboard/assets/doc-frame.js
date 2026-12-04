@@ -499,6 +499,11 @@
     e.preventDefault();
     post({ wbDoc: "rail" });
   });
+  d.addEventListener("keydown", function (e) {
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key === "F12" && !e.repeat) {
+      e.preventDefault(); post({ wbDoc: "frontend-dump" });
+    }
+  });
   // Ctrl+K and Cmd+K (the host palette's keys, by tracker.js
   // qShortcut: only a terminal keeps them, and a body has none) open the
   // host's search palette ({wbDoc: "search"}).

@@ -1175,6 +1175,7 @@
   "js.fdump.open": "Volcado del frontend",
   "js.fdump.saved": "Guardado en Descargas",
   "js.fdump.savedas": "Guardado: {0}",
+  "js.fdump.copied": "Ruta copiada: {0}",
   "js.fdump.started": "Descarga iniciada",
   "js.fdump.sub": "Guardar un zip de diagnóstico en Descargas",
   "js.files.back": "Atrás",

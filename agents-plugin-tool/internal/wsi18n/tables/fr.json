@@ -1175,6 +1175,7 @@
   "js.fdump.open": "Export du frontend",
   "js.fdump.saved": "Enregistré dans Téléchargements",
   "js.fdump.savedas": "Enregistré : {0}",
+  "js.fdump.copied": "Chemin copié : {0}",
   "js.fdump.started": "Téléchargement lancé",
   "js.fdump.sub": "Enregistrer un zip de diagnostic dans Téléchargements",
   "js.files.back": "Précédent",
