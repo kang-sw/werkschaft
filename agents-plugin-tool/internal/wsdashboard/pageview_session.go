@@ -93,6 +93,8 @@ type ConvEntry struct {
 	// EnvelopeAt is the original offset-bearing timestamp of one such bubble.
 	UserBlocks []ConvEntry
 	EnvelopeAt string
+	// VoiceInput marks a user message that carried a leading <ws:voice-input .../> tag.
+	VoiceInput bool
 	// ReplySegments are the lead reply bubbles rendered on an entry-cache
 	// miss, with inline HTML sanitized.
 	ReplySegments []template.HTML

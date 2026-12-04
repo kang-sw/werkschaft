@@ -6198,6 +6198,7 @@
   "tree.group.bg": "バックグラウンドタスク · {0}",
   "tree.lead": "リード",
   "tree.running": "実行中 {0}",
+  "voice.input.badge": "音声入力",
   "wb.agents.active": "アクティブ（実行中 / 待機中）",
   "wb.agents.history": "完了 / 終了の履歴",
   "wb.agents.live": "稼働中の関連エージェント",

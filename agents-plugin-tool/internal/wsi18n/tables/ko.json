@@ -6198,6 +6198,7 @@
   "tree.group.bg": "백그라운드 작업 · {0}",
   "tree.lead": "리드",
   "tree.running": "실행 중 {0}",
+  "voice.input.badge": "음성 입력됨",
   "wb.agents.active": "활성 (실행 중 / 대기 중)",
   "wb.agents.history": "완료 / 종료 이력",
   "wb.agents.live": "실시간 관련 에이전트",

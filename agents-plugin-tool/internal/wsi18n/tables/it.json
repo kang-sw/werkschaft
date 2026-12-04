@@ -6198,6 +6198,7 @@
   "tree.group.bg": "Attività in background · {0}",
   "tree.lead": "lead",
   "tree.running": "in esecuzione {0}",
+  "voice.input.badge": "Input vocale",
   "wb.agents.active": "Attivi (in esecuzione / in attesa)",
   "wb.agents.history": "Cronologia degli agenti completati / chiusi",
   "wb.agents.live": "Agenti correlati in tempo reale",
