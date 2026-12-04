@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c18a5d348812aaa5
 sage-review-completeness-reviewed: c18a5d348812aaa5
+completed: 2026-12-04
 ---
 
 # Companion Rig Studio Follow-up Bug Fixes (`Q1` `stdRef` `readOnly` Clobber and `Q2`–`Q7`)
@@ -112,55 +113,29 @@ All 7 findings are self-contained frontend CSS/JS/TS fixes with zero wire, store
 - Frontend TypeScript typecheck/tests (`npm run verify`) and `generate-package-assets --check` (`frontend-typescript.md`).
 - Targeted JS/TS unit tests (`node --test` over `pack-sync.test.ts`, `frontend-companion-rig-studio.test.js`, `frontend-companion-rig-studio-history.test.js`) and portable Playwright Rig Studio browser suite (`WS_PLAYWRIGHT_MODULE=... go test ./internal/wsdashboard -run TestCompanionRigStudio4PaneBrowser` on macOS/Linux/Windows) covering `stdRef` preview read-only preservation across catalog reload, `#btnLoop.rs-on` visual state (Dark & Light), `Space` key focus and visible-modal guards (verifying `Space` still toggles playback when modals remain closed), sentinel-to-action reclassification (and preserving `isSentinel` on `applyEvent` payloads omitting the field), `createNewV2Clip` `PUT` `409`/`412` `{ reload: true }` reload-banner propagation from `+ New v2 Clip` (`deck.ts`), narrow-viewport `.rs-popover-wide` clamping, and ephemeral `.vrma` preview loop toggling (updates `stage.setVrmaLoop` and `#btnLoop.rs-on` without mutating catalog `item.loop`, `dirtyCount`, or undo/redo history, and resets cleanly on clip switch / pack reload).
 
-## Implementation Checkpoint - 2026-12-04
+### Result (b7cd1cb4) - 2026-12-04
 
-Phase 1 remains incomplete; no Result or closure is recorded. Q1-Q7 production
-changes and regression drafts are preserved on `impl/develop/mangy-uncut-opt`,
-based on `4b9ad5027`. The implementation keeps the settled T0 contract and
-Mode B read-only legacy playback. VRMA preview uses separate
-`state.vrmaPreviewLoop` state; catalog `item.loop` remains unchanged.
+Resolved all 7 Rig Studio follow-up defects (`Q1`–`Q7`) under the settled `T0` compatibility contract and Mode B read-only legacy playback posture:
 
-Verification completed:
+- **Q1 (`(2273)`):** Preserved `readOnly = true` for `stdRef` previews in `reloadPackCatalogOnly`, `loadPackAndBoot`, and `workspace.ts` `pack()`, and excluded `stdRef` items from both `dirtyItems()` and `workspace.ts` `flushQueue`'s dirty predicate.
+- **Q2:** Added borderless Material tonal active rules `.rs-tbtn.rs-on` and `.rs-tbtn.rs-on:hover:not(:disabled)` in `dashboard-companion-rig-studio.css` using `color-mix(in srgb, var(--rs-accent) 14%/20%, var(--wb-card))` and `var(--rs-accent)` for Dark and Light theme parity.
+- **Q3 (`(2277)`):** Scoped the bare `Space` keydown handler in `dashboard-companion-rig-studio.js` to ignore interactive controls (via both `active` and `ev.target` `.closest(...)`) and visible modals via `.rs-modal-scrim:not([hidden])`.
+- **Q4 (`(2278)`):** Updated `reconcilePackManifest` (`pack-sync.ts`) to sync `isSentinel` bidirectionally and trigger refresh on `!!item.isSentinel !== isSentinel`, and updated `applyEvent` (`workspace.ts`) to update existing/new/upgraded `clip-v2` items only when `typeof data.isSentinel === "boolean"`.
+- **Q5 (`(2272)`):** Added optional `method` parameter to `jsonRequest` (`pack-sync.ts`), routed `createNewV2Clip` through `jsonRequest(..., "PUT")` to preserve `PUT` + `If-Match` while annotating `409`/`412` with `{ reload: true }`, and forwarded `deck.ts` rejections to `actions.onError(error)` so `#studioBannerReload` renders.
+- **Q6:** Replaced hardcoded `280px` clamp in `drawer.ts` `positionPopover` with rendered `pop.offsetWidth` and a class-aware fallback (`440` for `.rs-popover-wide`, `280` otherwise, capped at `86%` viewport width) with `12px` edge margins.
+- **Q7 (`(2275)`):** Kept `.vrma` `#btnLoop` toggling strictly ephemeral via `state.vrmaPreviewLoop` (initialized from `!!item.loop` on select and reset on clip switch, undo/redo selection, and pack/catalog reload) without mutating catalog `item.loop`, `dirtyCount`, or undo/redo history; updated the source assertion in `frontend-companion-rig-studio.test.js`.
 
-- `node agents-plugin-tool/frontend/build.mjs --install`: built 25 bundles.
-- `npm run verify` in `agents-plugin-tool/frontend`: both TypeScript
-  configurations and 775/775 tests passed.
-- `node agents-plugin-tool/frontend/build.mjs --check`: 25 bundles checked.
-- `python3 scripts/generate-package-assets.py --check` in
-  `agents-plugin-tool`: passed after generating missing ignored package assets.
-  The first check diagnosed an unprepared checkout, not an implementation defect.
-- Targeted `node --test` over `pack-sync.test.ts`, `workspace.test.ts`,
-  `frontend-companion-rig-studio.test.js`, and
-  `frontend-companion-rig-studio-history.test.js`: 41/41 passed before the
-  final history regression additions; the history file alone subsequently
-  passed 4/4 with Q1/Q3/Q7 additions.
-- `node --check agents-plugin-tool/internal/wsdashboard/testdata/companion-rig-studio-followups.browser.cjs`:
-  passed.
-- Browser command (from `agents-plugin-tool`):
-  `WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/705bc6b22212b352/node_modules/playwright WS_STUDIO_CAPTURE_DIR=/tmp/rig-studio-followups-captures go test -count=1 -v ./internal/wsdashboard -run '^TestCompanionRigStudio4PaneBrowser$' -timeout 10m`:
-  **FAILED**, latest exec `exec_huff-tradition-decorator`.
-  Existing legacy conversion/backup checks passed; the new helper times out at
-  `companion-rig-studio-followups.browser.cjs:17` clicking the std `cheer`
-  button, which becomes hidden after its details group is opened.
-  Earlier exec `exec_reps-parched-stinging` hit the same fixture-visibility
-  root cause on `breath-calm`. An intervening distinct helper failure
-  (`exec_relock-cataract-unguarded`) called an unexported
-  `S.author.previewStd`; that draft call was replaced with library interaction.
+**Verification (post-final edit `b7cd1cb4`):**
+- `npm --prefix agents-plugin-tool/frontend run verify`: PASS (both TS configs + 775/775 unit tests).
+- `node agents-plugin-tool/frontend/build.mjs --install && node agents-plugin-tool/frontend/build.mjs --check`: PASS (25 bundles built and checked).
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: PASS.
+- `node --test agents-plugin-tool/internal/wsdashboard/frontend-companion-rig-studio.test.js agents-plugin-tool/internal/wsdashboard/frontend-companion-rig-studio-history.test.js`: PASS (14/14).
+- `GOOS=windows go vet ./...` (in `agents-plugin-tool`): PASS.
+- `WS_PLAYWRIGHT_MODULE=... WS_STUDIO_CAPTURE_DIR=/tmp/rig-studio-followups-captures go test -count=1 -v ./internal/wsdashboard -run '^TestCompanionRigStudio4PaneBrowser$' -timeout 5m`: PASS (37.64s, zero `console.error`/`pageerror`; verified Q1/Q2/Q3/Q5/Q6/Q7 plus full 4-pane acceptance).
+- `git diff --check 4b9ad5027`: PASS.
+- Independent static `code-review-lite` (`agy.medium`) over `4b9ad5027..72adfc24` (`31ad8c3d-01-findings.md`): 0 Critical, 0 Important, 1 Minor (`workspace.ts` `flushQueue` `!item.stdRef` guard), which was fixed and re-verified in `b7cd1cb4`.
 
-The worker stopped under the repeated-root-cause non-convergence rule
-(`blocked`, `next: retry`). The next worker must stabilize library selection
-against workspace/library re-renders, finish browser acceptance, run the
-allocated independent `code-review-lite`, record Phase 1 Result, close with
-`tickets.close`, and verify the closed ticket. Browser Q4 coverage is
-intentionally supplied by TypeScript workspace tests. Generated bundles/package
-assets remain ignored and unstaged. No approved visual reference is linked in
-this ticket, so no reference comparison applies.
 
-Delegate startup surprise: both Codex child launches initially reported
-`thread/start` timeout, yet later ran. The browser child wrote after the parent
-had received its failure notice, causing overlapping helper drafts. The child
-was explicitly stopped and acknowledged handing ownership back. The read-only
-contract-audit child performed no inspection; the worker instead completed a
-bounded local repo-wide caller/reader search before production edits.
-Independent review and ticket closure are omitted because browser acceptance
-has not converged.
+## Resolution (2026-12-04)
+
+All 7 Rig Studio follow-up issues (Q1-Q7) fixed under T0 compatibility and Mode B read-only legacy playback, verified by frontend TS verify (775/775), studio JS unit tests (14/14), Playwright 4-pane browser suite (TestCompanionRigStudio4PaneBrowser), Windows go vet, package asset checks, and an independent agy.medium code-review-lite (0 Critical, 0 Important; 1 Minor defense-in-depth finding fixed in b7cd1cb4).
