@@ -75,7 +75,7 @@
     var frames = Array.from(row.querySelectorAll('.entry-panel[open] .doc-frame'));
     if (frames.some(function (f) {
       for (var p = f.parentElement; p && p !== row; p = p.parentElement) if (p.tagName === 'DETAILS' && !p.open) return false;
-      return !parseFloat(f.style.height);
+      return !f.classList.contains('mockup-frame') && !parseFloat(f.style.height);
     })) return null;
     var height = row.getBoundingClientRect().height;
     if (height > 0) return height;
@@ -194,7 +194,7 @@
           }
           op.done = true;
           item.h._wbHistoryPending = item.h._wbHistoryPending.filter(function (p) { return p !== op; });
-          if (!op.loaded) {
+          if (!op.loaded || item.h._wbHistoryFilling) {
             if (op.height >= WINDOW_PX) {
               item.h._wbHistoryFilling = false;
             } else if (item.h._wbHistoryFilling) {
@@ -678,24 +678,30 @@
     var clearUnfilled = function () { if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key); };
     var liveH = histories(scope).find(function (n) { return n.getAttribute('data-history') === saved.key; });
     var target = (liveH && liveH.closest && liveH.closest('section.topic')) || (!liveH && deferredTemplates(scope, true, saved.key)[0]) || scope;
-    if (liveH) mountPlaceholder(liveH);
+    if (liveH) { liveH._wbFillPending = true; mountPlaceholder(liveH); }
     fetchNames([saved.key]).promise.then(function (topics) {
-      if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); if (liveH) clearPlaceholder(liveH, false); return; }
+      if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); } return; }
       enqueueHydrate(target, topics).then(function (filled) {
-        if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); if (liveH) clearPlaceholder(liveH, false); return; }
+        if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); } return; }
         var kept = liveH && liveH.isConnected !== false ? kit.keep(liveH) : null;
         // The first restore already ran this snapshot's pending loads.
         if (filled) restore(scope, [Object.assign({}, saved, { pending: [] })]);
         clearUnfilled();
-        if (liveH && !liveH._wbHistoryPending.length && !liveH._wbHistoryFilling) clearPlaceholder(liveH, !!kept);
+        // Fetch failures resolve as an empty response; release this attempt's
+        // overlay so the still-lazy topic can be retried on reveal.
+        if (!filled && liveH && liveH.querySelector('.history-gap[data-lazy]')) {
+          liveH._wbFillPending = false;
+          clearPlaceholder(liveH, !!kept);
+        }
+        if (liveH && !liveH._wbHistoryPending.length && !liveH._wbHistoryFilling) { liveH._wbFillPending = false; clearPlaceholder(liveH, !!kept); }
         if (kept) kept.apply();
       }, function () {
         clearUnfilled();
-        if (liveH) clearPlaceholder(liveH, false);
+        if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); }
       });
     }, function () {
       clearUnfilled();
-      if (liveH) clearPlaceholder(liveH, false);
+      if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); }
     });
   }
   function carried(record, h) {
