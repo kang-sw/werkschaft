@@ -63,12 +63,15 @@
 .conv-dot-close:hover, .conv-dot-close:focus-visible { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); }
 .conv-dot-close .li { width: 9px; height: 9px; stroke-width: 2.4; }
 .conv-dot-add { flex: none; }
-.conv-dot-add[aria-expanded="true"] { border-style: solid; border-color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-primary); }
+.conv-dot-add[aria-expanded="true"] { border-color: var(--wb-primary); color: var(--wb-primary); }
 
 /* Dots: 28px circles, user-tab capsules widen per card (data-multi). */
 .conv-strip .gal-dot { flex: none; position: relative; width: 28px; height: 28px; }
 .conv-strip .gal-dot.main { margin-bottom: 0; }
 .conv-strip .gal-dot > .i, .conv-strip .gal-dot .gal-dot-icon { width: 14px; height: 14px; }
+/* A card glyph's state class is "card": keep the page .card surface off it. */
+.conv-strip .gal-dot-icon.card { background: none; color: var(--wb-muted-fg); }
+.conv-strip .gal-dot.active .gal-dot-icon.card { color: var(--wb-primary); }
 .conv-strip .gal-dot > .tdot { position: absolute; top: -2px; right: -2px; box-shadow: 0 0 0 1.5px var(--wb-card); }
 .conv-strip .gal-dot.page { width: auto; min-width: 28px; min-height: 28px; padding: 0; border-radius: 999px; flex-direction: row; gap: 3px; }
 .conv-strip .gal-dot.page[data-multi="1"] { padding: 0 7px; border-radius: 14px; }
