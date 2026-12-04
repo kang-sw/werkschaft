@@ -294,6 +294,16 @@ var wsSettingsChoiceLabels = {
     reply(false, null, "invalid_request");
   }
 
+  // Appearance controls call set; the shell owns cookie persistence and fan-out.
+  window.WsAppearanceTheme = {
+    set: function (value) {
+      var theme = value === "light" ? "light" : "dark";
+      document.documentElement.dataset.theme = theme;
+      send("theme", {theme: theme});
+    },
+    get: function () { return document.documentElement.dataset.theme === "light" ? "light" : "dark"; }
+  };
+
   window.addEventListener("message", function (event) {
     if (event.source !== window.parent || event.origin !== location.origin) return;
     var message = window.WsShell.message(event.data);

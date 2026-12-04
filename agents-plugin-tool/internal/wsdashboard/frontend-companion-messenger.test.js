@@ -132,6 +132,7 @@ function loadCompanionWithMessenger(globals = {}) {
     addEventListener() {},
     ...(globals.window || {})
   };
+  require("./testdata/appearance-bootstrap.cjs")(win);
   const context = vm.createContext({
     window: win,
     URLSearchParams,

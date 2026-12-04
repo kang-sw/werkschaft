@@ -38,6 +38,7 @@ function fixture({ width = 1600, mounted = true, preopen = false, brain = false 
   if (brain) S.brainFrame = { contentWindow: { postMessage(m) { if (m.wsShell === 'companion-focus') counts.brainFocus++; } } };
   const win = { innerWidth: width, location: { origin: 'http://fixture' },
     addEventListener(k, f) { windowListeners[k] = f; } };
+  require("./appearance-bootstrap.cjs")(win);
   vm.runInNewContext(source, { window: win, AbortController, CustomEvent: class {} });
   const F = win.WsCompanionMessengerControl.install({ S, t: (_, s) => s,
     statusForSnapshot: () => ({}), docRef: () => doc, fetchImpl: () => () => response,

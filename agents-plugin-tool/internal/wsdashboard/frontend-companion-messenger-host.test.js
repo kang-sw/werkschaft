@@ -182,6 +182,8 @@ function loadHost({ width = 1280, height = 800, media = mediaFixture(), brain } 
   });
   context.globalThis = context;
   win.document = doc;
+  doc.documentElement.style = {setProperty() {}, removeProperty() {}};
+  require("./testdata/appearance-bootstrap.cjs")(win, doc);
   for (const name of ["builtins", "packs", "focus", "reflex", "messenger-md", "messenger-resize", "messenger-control", "messenger", "messenger-presence", "messenger-host"]) {
     vm.runInContext(assets(`dashboard-companion-${name}.js`), context);
   }

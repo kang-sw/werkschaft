@@ -1,3 +1,15 @@
+/* Host typography defaults mirror page.css. Never load in inner view documents. */
+:root {
+  --ws-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --ws-font-chat: var(--ws-font-ui);
+  --ws-font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ws-font-term: var(--ws-font-code);
+  --ws-font-messenger: var(--ws-font-ui);
+  --wb-sans: var(--ws-font-ui);
+  --wb-mono: var(--ws-font-code);
+}
+.convo { font-family: var(--ws-font-chat); }
+
 /* class prefix: d (new classes; legacy classes keep their names) */
 /* Dashboard pages. The whiteboard stylesheet is inlined before this one and
    owns the shared variables, the board, panels, chips, and buttons; this

@@ -224,6 +224,12 @@
       } catch (_) { /* iframe unloading */ }
     }
 
+    // Phase 2 adds cmTheme to this same host-to-Brain appearance message.
+    function syncAppearance() {
+      const fonts = global.WsAppearanceFonts;
+      postToBrainFrame({ wsShell: "appearance", fontMessenger: fonts.sanitize(fonts.read().messenger) });
+    }
+
     function syncTheme(theme) {
       const next = typeof theme === "string" ? (theme === "light" ? "light" : "dark") : currentTheme();
       if (!S.brainFrame) return;
@@ -236,7 +242,7 @@
         try { S.brainFrame.contentWindow.wsHideFrame(); } catch (_) { /* best effort */ }
       }
       postToBrainFrame({ wsShell: "shown", shown: !!shown });
-      if (shown) syncTheme(currentTheme());
+      if (shown) { syncTheme(currentTheme()); syncAppearance(); }
     }
 
     function mountBrainFrame(replyId) {
@@ -249,6 +255,7 @@
         S.brainFrame.setAttribute("title", t("js.companion.messenger.title", "Companion"));
         S.brainFrame.addEventListener("load", () => {
           syncTheme(currentTheme());
+          syncAppearance();
           syncBrainVisibility(S.openState);
           if (S.openState) focusComposer();
         }, S.cancel ? { signal: S.cancel.signal } : undefined);
@@ -547,6 +554,9 @@
         doc, getSide: () => S.caret?.dataset.side, onResize: reposition
       }) || null;
       global.addEventListener?.("resize", () => { S.resizer?.refit?.(); syncSettings(); reposition(); }, sig);
+      global.addEventListener?.("storage", event => {
+        if (event.key === "ws_dashboard_fonts" || event.key === null) syncAppearance();
+      }, sig);
       global.addEventListener?.("message", event => {
         if (!event || !S.brainFrame || !S.brainFrame.contentWindow) return;
         const origin = currentOrigin();
@@ -554,6 +564,7 @@
         if (event.source !== S.brainFrame.contentWindow) return;
         const data = event.data;
         if (!data || typeof data !== "object") return;
+        if (data.wsShell === "ready") syncAppearance();
         // The compact frame is outside the shell bridge's entry map: its press,
         // activity and key posts (and a send) count as presence for the away timer.
         if (data.wsShell === "press" || data.wsShell === "activity" || data.wsShell === "key" ||
@@ -583,7 +594,7 @@
     }
 
     return {
-      mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, onBrainChanged, sendMessage,
+      mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, onBrainChanged, sendMessage,
       beginSettings, endSettings, syncSettings, settingsShortcut, settingsFocus, releaseSettingsPopup
     };
   }

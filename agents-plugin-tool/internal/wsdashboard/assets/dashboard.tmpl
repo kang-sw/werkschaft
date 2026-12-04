@@ -1,6 +1,37 @@
+{{define "appearance-fonts"}}<script>
+(function () {
+  "use strict";
+  // Synchronous before CSS in host documents only. Keep the sanitizer in parity
+  // with appearance-fonts.ts; appearance-bootstrap.test.ts runs shared fixtures.
+  var areas = ["ui", "chat", "code", "term", "messenger"];
+  function sanitize(value) {
+    if (typeof value !== "string") return "";
+    var trimmed = value.trim();
+    return trimmed.length > 256 || /[;{}<]|url\(/i.test(trimmed) ? "" : trimmed;
+  }
+  function read() {
+    try {
+      var value = JSON.parse(window.localStorage.getItem("ws_dashboard_fonts"));
+      return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    } catch (_) { return {}; }
+  }
+  function apply(prefs) {
+    areas.forEach(function (area) {
+      var value = sanitize(prefs[area]), key = "--ws-font-" + area;
+      if (value) document.documentElement.style.setProperty(key, value);
+      else document.documentElement.style.removeProperty(key);
+    });
+  }
+  window.WsAppearanceFonts = { sanitize: sanitize, read: read, apply: apply };
+  apply(read());
+  window.addEventListener("storage", function (event) {
+    if (event.key === "ws_dashboard_fonts" || event.key === null) apply(read());
+  });
+})();
+</script>{{end}}
 {{define "capture"}}{{if .Frame}}<script src="/s/{{.Assets.FrameCaptureFile}}"></script>{{else}}<script>{{.Assets.CaptureScript}}</script>{{end}}{{end}}{{define "session"}}<!DOCTYPE html>
 <html data-mode="{{.Mode}}" data-rid="{{.ReplyID}}"{{if .Assets.BoardAuditFile}} data-board-audit-module="/s/{{.Assets.BoardAuditFile}}"{{end}}{{if .Assets.AlarmCommandFile}} data-alarm-command-module="/s/{{.Assets.AlarmCommandFile}}"{{end}}{{if .HasBoard}} data-board-incarnation="{{.BoardIncarnation}}"{{end}}{{with .Worktree}} data-worktree="{{.}}"{{end}} data-assets="{{.Assets.ID}}" data-wb-titlehost data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}{{if .Hosted}} data-hosted="1"{{end}}{{if .IsChild}} data-child="1"{{end}}{{if .CanEditSettings}} data-can-edit-settings="1"{{end}}{{if .HandedOff}} data-handed="1"{{end}}{{with .Terminal}} data-term="{{.}}"{{end}}{{if .Frame}} data-frame="1" data-kind="{{.Kind}}"{{end}}{{if .Compact}} data-compact="1"{{end}}>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "capture" .}}{{firstPaint}}{{pwa .Theme}}
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "capture" .}}{{template "appearance-fonts" .}}{{firstPaint}}{{pwa .Theme}}
 <title>{{if .Worktree}}{{.Workspace}} · {{.WorktreeBranch}} - Werkschaft (alpha){{else}}{{template "stitle" .}}{{end}}</title>
 {{if .Frame}}<link rel="stylesheet" href="/s/{{.Assets.FrameWhiteboardFile}}">{{if .Terminal}}
 <link rel="stylesheet" href="/s/{{.Assets.FrameXtermFile}}">{{end}}
@@ -84,7 +115,7 @@ Before first paint the inline rail.js marks pass restores state and removes
 data-premark to reveal the rows. */}}
 {{define "shell"}}<!DOCTYPE html>
 <html data-mode="shell" data-shell="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="ws-unified-titlebar" content="1"><script>{{.Assets.CaptureScript}}</script>{{firstPaint}}{{pwa .Theme}}
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="ws-unified-titlebar" content="1"><script>{{.Assets.CaptureScript}}</script>{{template "appearance-fonts" .}}{{firstPaint}}{{pwa .Theme}}
 <title>{{.Title}}</title>
 <style>{{.Assets.WhiteboardCSS}}</style>
 <style>{{.Assets.CSS}}</style>
@@ -491,7 +522,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 
 {{define "index"}}<!DOCTYPE html>
 <html data-mode="index" data-rid="" data-assets="{{.Assets.ID}}" data-wb-titlehost data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .Local}} data-sysopen="1" data-can-control="1"{{end}}{{if .Frame}} data-frame="1"{{end}}>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "capture" .}}{{firstPaint}}{{pwa .Theme}}
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "capture" .}}{{template "appearance-fonts" .}}{{firstPaint}}{{pwa .Theme}}
 <title>Werkschaft (alpha)</title>
 <style>{{.Assets.WhiteboardCSS}}</style>
 <style>{{.Assets.CSS}}</style>
@@ -705,7 +736,7 @@ live phase (a stale snapshot reads as waiting, never as working). */}}
 
 {{define "config-settings"}}<!DOCTYPE html>
 <html data-mode="settings" data-frame="1" data-lang="{{lang}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{with .XtermFile}} data-term="{{.}}"{{end}}>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{firstPaint}}
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "appearance-fonts" .}}{{firstPaint}}
 <title>{{t "js.settings.title"}}</title>
 <link rel="stylesheet" href="/s/{{.Assets.FrameWhiteboardFile}}">
 <link rel="stylesheet" href="/s/{{.Assets.FrameCSSFile}}">

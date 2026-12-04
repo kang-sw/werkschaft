@@ -6,6 +6,9 @@
    ========================================================================== */
 
 :root[data-compact="1"] {
+  --ws-font-chat: var(--ws-font-messenger) !important; /* compact feed always follows messenger, including stored chat */
+  --wb-sans: var(--ws-font-messenger);
+  font-family: var(--ws-font-messenger);
   --ws-compact-bg: #f6f5f1;
   --ws-compact-user-bg: #f6e4ad;
   --ws-compact-user-fg: #261e0f;
@@ -316,3 +319,6 @@
 :root[data-compact="1"] .composer .wbonly-btn {
   display: none;
 }
+
+/* Body owns a font shorthand, so root inheritance alone cannot select it. */
+:root[data-compact="1"] body { font-family: var(--ws-font-messenger); }

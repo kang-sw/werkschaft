@@ -61,6 +61,7 @@
   color: var(--wb-fg);
   box-shadow: var(--ws-cm-elev);
   font: 13px/1.48 var(--wb-sans, system-ui, sans-serif);
+  font-family: var(--ws-font-messenger);
   overflow: hidden;
   transform-origin: left bottom;
   transition: opacity .2s cubic-bezier(.22, 1, .36, 1), transform .22s cubic-bezier(.22, 1, .36, 1);
