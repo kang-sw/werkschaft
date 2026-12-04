@@ -292,6 +292,8 @@
   }
   function onStubFilled(sec) {
     if (!on || !preview || !preview.node || (sec && preview.node !== sec)) return;
+    // A null section means fetching exhausted its retries; keep the stub but settle busy state.
+    if (!sec) { setPreviewLoading(false); return; }
     setPreviewLoading(preview.node.hasAttribute("data-wb-stub"));
     syncPlaceholder(preview.node, true);
     if (o && o.onPreview) o.onPreview(preview.node);

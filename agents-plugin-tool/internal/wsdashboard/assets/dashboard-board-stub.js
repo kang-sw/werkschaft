@@ -55,7 +55,10 @@
   function boardStubLoadAll() {
     var st = stubSt();
     if (st.load) return st.load;
-    if (st.fails >= STUB_FAILS) return Promise.resolve(0);
+    if (st.fails >= STUB_FAILS) {
+      if (window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(null);
+      return Promise.resolve(0);
+    }
     var names = [];
     boardStubs().forEach(function (s) {
       var k = topicKey(s);

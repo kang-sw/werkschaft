@@ -220,8 +220,8 @@ function buildBootstrapScript(topicCount = 24) {
         return new Promise(function (resolve) {
           var finish = function () {
             resolve({
-              ok: true,
-              status: 200,
+              ok: !window.__stubFail,
+              status: window.__stubFail ? 503 : 200,
               json: function () {
                 return Promise.resolve({
                   topics: names.map(function (name) {
@@ -247,6 +247,8 @@ function buildBootstrapScript(topicCount = 24) {
       window.__testApi = {
         swapBoard: function (hash, html) { swap("board", hash, html, true); },
         resetOverview: function () { window.WsOverview.reset(); },
+        loadStubs: boardStubLoadAll,
+        stubStatus: function () { var st = stubSt(); return { fails: st.fails, inflight: !!st.load }; },
         buildTopicHtml: ${buildTopicHtml.toString()},
         viewportState: function () {
           return {
@@ -275,6 +277,7 @@ async function openHarness(browser, viewport = { width: 2560, height: 960 }, opt
   page.on('pageerror', e => errors.push(String(e)));
   await page.setContent(buildFixtureHtml(24), { waitUntil: 'domcontentloaded' });
   if (opts.stubHold) await page.evaluate(() => { window.__stubHold = true; });
+  if (opts.stubFail) await page.evaluate(() => { window.__stubFail = true; });
   await page.addScriptTag({ content: buildBootstrapScript(24) });
   await waitFrames(page, 6);
   assert.deepEqual(errors, [], 'bootstrap errors');
@@ -326,6 +329,39 @@ test('Overview translucent overlay regressions (4 required invariants and openin
         assert.deepEqual(errors, []);
       } finally { await ctx.close(); }
     }
+  });
+
+  await t.test('Terminal stub failure clears Quick Look loading and aria-busy without moving the board', async () => {
+    const { ctx, page, errors } = await openHarness(browser, { width: 2560, height: 960 }, { stubHold: true, stubFail: true });
+    try {
+      await page.evaluate(() => window.WsBoardAnchor.select(document.getElementById('topic-6'), { smooth: false }));
+      await waitFrames(page, 6);
+      const top = await page.evaluate(() => document.getElementById('bcol').scrollTop);
+      await page.evaluate(() => {
+        window.WsOverview.toggle();
+        document.querySelector('.d-ov-card[data-ov-topic="topic-23"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+      });
+      await page.waitForFunction(() => window.WsOverview.previewNode()?.dataset.topic === 'topic-23');
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        await page.waitForFunction(() => window.__stubGate.resolvers.length > 0);
+        assert.equal(await page.locator('.overview-preview-stage').getAttribute('aria-busy'), 'true');
+        await page.evaluate(() => window.__stubGate.resolvers.shift()());
+        await page.waitForFunction(n => {
+          const st = window.__testApi.stubStatus();
+          return st.fails === n && !st.inflight;
+        }, attempt);
+        const state = await page.evaluate(() => ({
+          loading: !document.querySelector('.d-ov-loading').hidden,
+          busy: document.querySelector('.overview-preview-stage').getAttribute('aria-busy'),
+          top: document.getElementById('bcol').scrollTop,
+        }));
+        assert.deepEqual(state, { loading: attempt < 4, busy: attempt < 4 ? 'true' : null, top });
+        if (attempt < 4) await page.evaluate(() => { window.__testApi.loadStubs(); });
+      }
+      assert.equal(await page.evaluate(() => window.__stubGate.fetches.length), 4);
+      assert.equal(await page.evaluate(() => window.WsOverview.previewNode().hasAttribute('data-wb-stub')), true);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
   });
 
   await t.test('1. Open -> scroll overlay up/down -> dismiss (Esc & backdrop click): 0px #bcol.scrollTop delta and BoardViewport never SUSPENDED', async () => {

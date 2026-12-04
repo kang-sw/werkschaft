@@ -599,3 +599,54 @@ test('synchronous near install spills to the paced queue at the slice budget', a
   assert.equal(w.calls.parsed[0], 't19', 'wanted target parses first');
   assert.equal(w.ctx.stubSt().queue.length, 14);
 });
+
+
+test('Quick Look settles loading and aria-busy after terminal stub failure without rehydrating', async () => {
+  const opts = { failures: 4 };
+  const w = world(names, 8, opts), c = w.ctx, sec = w.nodes[9];
+  const overview = readAssetSource('wsdashboard', 'overview.js');
+  const extract = (start, end) => overview.slice(overview.indexOf('  function ' + start), overview.indexOf('  function ' + end));
+  const stage = makeEl('div'), loadingEl = { hidden: true };
+  sec.setAttribute('data-overview-live', '');
+  w.ctx.$('bcol').scrollTop = 480;
+  let hydrated = 0;
+  c.preview = { node: sec, stage, loadingEl };
+  c.on = true;
+  c.o = { onPreview(node) { hydrated++; c.virtualHydrate(node); } };
+  c.syncPlaceholder = () => {};
+  vm.runInContext(extract('setPreviewLoading(', 'syncPreviewMark(') + extract('onStubFilled(', 'onPreviewRemoved('), c);
+  c.WsOverview = { onStubFilled: c.onStubFilled };
+  c.setPreviewLoading(true);
+  c.o.onPreview(sec);
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    w.runTimers();
+    await flush();
+    assert.equal(c.preview.loading, attempt < 4, 'loading tracks retry budget, attempt ' + attempt);
+    assert.equal(loadingEl.hidden, attempt === 4);
+    assert.equal(stage.getAttribute('aria-busy'), attempt < 4 ? 'true' : null);
+  }
+  assert.equal(w.calls.fetches.length, 4);
+  assert.equal(c.stubSt().load, null);
+  assert.equal(w.calls.timers.length, 0);
+  assert.equal(hydrated, 1, 'terminal callback does not request hydration again');
+  assert.equal(sec.hasAttribute('data-wb-stub'), true, 'failure retains the retryable stub');
+  assert.equal(w.ctx.$('bcol').scrollTop, 480);
+  // Switching away and back after exhaustion must also settle immediately.
+  c.setPreviewLoading(true);
+  c.o.onPreview(sec);
+  assert.equal(c.preview.loading, false);
+  assert.equal(stage.hasAttribute('aria-busy'), false);
+  assert.equal(w.calls.fetches.length, 4);
+  // A stream reopen permits successful loading and the ordinary fill callback.
+  c.connected(true);
+  c.setPreviewLoading(true);
+  w.runTimers();
+  await flush();
+  assert.equal(w.calls.fetches.length, 5);
+  assert.equal(sec.hasAttribute('data-wb-stub'), false);
+  assert.equal(c.preview.loading, false);
+  assert.equal(loadingEl.hidden, true);
+  assert.equal(stage.hasAttribute('aria-busy'), false);
+  assert.equal(hydrated, 3, 'successful fill still runs normal preview hydration');
+  assert.equal(w.ctx.$('bcol').scrollTop, 480);
+});
