@@ -528,17 +528,7 @@
       "registered_at": "2026-12-03T22:24:12Z"
     },
     "261204-feat-whiteboard-bulk-hold-button-api-and-agent-held-visibility": {
-      "registered_at": "2026-12-04T06:45:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T07:11:37Z",
-        "impl": {
-          "branch": "impl/develop/yeast-guide-basil"
-        }
-      }
+      "registered_at": "2026-12-04T06:45:19Z"
     },
     "261204-fix-windows-holder-job-breakaway-and-daemon-replace-guard": {
       "registered_at": "2026-12-04T04:30:33Z"
