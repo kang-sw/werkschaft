@@ -25,6 +25,9 @@ locally. --no-seed skips that.
 
 The daemon is started with WS_RSRC_ROOT/WS_SKILLS_ROOT pointing at this
 checkout's agents-plugin-wsflow package, as its launcher would set them.
+
+On Windows, daemon reloads can delegate the starter outside the current Job
+through WMI; WS_DEV_DAEMON_OUT_OF_JOB=0|1 overrides the automatic selection.
 """
 import argparse
 import base64
@@ -393,10 +396,11 @@ def _run_windows_out_of_job(argv: list[str], env: dict, timeout: float):
     temp_parent = "D:/Temp" if Path("D:/Temp").is_dir() else None
     with tempfile.TemporaryDirectory(prefix="ws-dev-reload-", dir=temp_parent) as directory, _WindowsLaunchJob(directory) as job:
         root = Path(directory)
-        # WMI does not inherit the caller's overlay. Carry ws configuration and
-        # changed keys only, never the entire shell environment or its secrets.
-        overlay = {k: v for k, v in env.items()
-                   if k.startswith("WS_") or os.environ.get(k) != v}
+        # WMI does not inherit the caller's environment. Carry it all through
+        # so shell PATH and harness-specific variables reach the daemon just as
+        # they do on the direct path. JSON serialization preserves values
+        # containing quotes, newlines, and empty strings without shell parsing.
+        overlay = dict(env)
         payload = {"argv": argv, "env": overlay, "cwd": os.getcwd(), "timeout": timeout, "job": job.name,
                    "deadline": time.time() + max(0, deadline - time.monotonic())}
         (root / "input.json").write_text(json.dumps(payload), encoding="utf-8")

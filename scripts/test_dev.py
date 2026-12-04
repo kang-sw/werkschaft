@@ -888,17 +888,47 @@ class OutOfJobTest(unittest.TestCase):
             payload = json.loads((root / 'input.json').read_text(encoding='utf-8'))
             self.assertEqual(payload['argv'], argv)
             self.assertEqual(payload['env']['WS_MCP_NAMESPACE'], "a'b & % !")
-            self.assertNotIn('UNRELATED_SECRET', payload['env'])
+            self.assertEqual(payload['env']['PATH'], 'C:/harness/bin;C:/Windows/System32')
+            self.assertEqual(payload['env']['CODEX_HOME'], 'C:/harness/codex\nprofile')
+            self.assertEqual(payload['env']['CLAUDE_CONFIG_DIR'], '')
             self.assertIn('runner.py', script)
             (root / 'stdout').write_bytes(b'out\xff')
             (root / 'stderr').write_bytes(b'err')
             (root / 'exit').write_text('7')
             return mock.Mock(returncode=0)
         with mock.patch.dict(os.environ, {'UNRELATED_SECRET': 'secret'}), mock.patch.object(dev.tempfile, 'TemporaryDirectory', side_effect=temp), mock.patch.object(dev.subprocess, 'run', side_effect=create):
-            result = dev._run_windows_out_of_job(argv, dict(os.environ, WS_MCP_NAMESPACE="a'b & % !"), 10)
+            result = dev._run_windows_out_of_job(argv, dict(os.environ,
+                WS_MCP_NAMESPACE="a'b & % !",
+                PATH='C:/harness/bin;C:/Windows/System32',
+                CODEX_HOME='C:/harness/codex\nprofile',
+                CLAUDE_CONFIG_DIR=''), 10)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (7, 'out\ufffd', 'err'))
         self.assertTrue(all(not root.exists() for root in roots))
         self.job_mock.return_value.__exit__.assert_called()
+
+    def test_full_environment_reaches_wmi_runner_payload(self):
+        roots = []
+        real_temp = tempfile.TemporaryDirectory
+        def temp(**kwargs):
+            result = real_temp(**kwargs)
+            roots.append(Path(result.name))
+            return result
+        caller_env = {
+            'PATH': 'C:/harness/bin;C:/Windows/System32',
+            'CODEX_HOME': 'C:/harness/codex',
+            'CLAUDE_CONFIG_DIR': 'C:/harness/claude',
+        }
+        def create(*args, **kwargs):
+            root = roots[-1]
+            payload = json.loads((root / 'input.json').read_text(encoding='utf-8'))
+            self.assertEqual(payload['env'], caller_env)
+            (root / 'stdout').write_bytes(b'')
+            (root / 'stderr').write_bytes(b'')
+            (root / 'exit').write_text('0')
+            return mock.Mock(returncode=0)
+        with mock.patch.object(dev.tempfile, 'TemporaryDirectory', side_effect=temp), mock.patch.object(dev.subprocess, 'run', side_effect=create):
+            result = dev._run_windows_out_of_job(['daemon-start'], caller_env, 10)
+        self.assertEqual(result.returncode, 0)
 
     def test_timeout_and_create_failure(self):
         for failure in (False, True):
