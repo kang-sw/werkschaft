@@ -36,10 +36,11 @@ const groupsOf = nodes => {
   return out;
 };
 
-test("the sidebar renders exactly five semantic groups in the approved order", () => {
+test("the sidebar renders exactly six semantic groups in the approved order", () => {
   const groups = groupsOf(render().nodes);
   assert.deepEqual(groups.map(g => [g.id, g.label, g.items.map(b => b.dataset.settingsSection)]), [
     ["workflow", "js.settings.nav.workflow", ["workflow", "execution", "compaction", "review", "prompts"]],
+    ["appearance", "js.settings.nav.appearance", ["appearance"]],
     ["agents-models", "js.settings.nav.agents_models", ["agents", "tier_routing"]],
     ["account-auth", "js.settings.nav.account_auth", ["account", "voice"]],
     ["companion", "js.settings.nav.companion", ["companion", "companion_avatars", "companion_soul"]],
@@ -47,14 +48,14 @@ test("the sidebar renders exactly five semantic groups in the approved order", (
   ]);
 });
 
-test("no section is ungrouped: the first node is a header and all 15 sections are covered once", () => {
+test("no section is ungrouped: the first node is a header and all 16 sections are covered once", () => {
   const {nodes} = render();
   assert.equal(nodes[0].cls, "snav-group-lbl");
   assert.ok(nodes.every(n => n.cls === "snav-group-lbl" || n.cls === "snav-btn"), "no separator or loose node kinds");
   const sections = nodes.filter(n => n.cls === "snav-btn").map(b => b.dataset.settingsSection);
-  assert.equal(sections.length, 15);
+  assert.equal(sections.length, 16);
   assert.deepEqual([...sections].sort(), [...nav.order].sort());
-  assert.equal(new Set(sections).size, 15);
+  assert.equal(new Set(sections).size, 16);
   const src = read("dashboard-settings.js");
   const list = src.match(/var sections = \[([^\]]*)\]/)[1].match(/"[a-z_]+"/g).map(s => s.slice(1, -1));
   assert.deepEqual(list, [...nav.order], "the page's section list matches the sidebar order");
@@ -81,7 +82,7 @@ test("hiding account and voice drops the whole group with no dangling header or 
   assert.ok(!nodes.some(n => n.dataset.settingsNavGroup === "account-auth"));
   assert.ok(!nodes.some(n => ["account", "voice"].includes(n.dataset.settingsSection)));
   const groups = groupsOf(nodes);
-  assert.deepEqual(groups.map(g => g.id), ["workflow", "agents-models", "companion", "system-adapters"]);
+  assert.deepEqual(groups.map(g => g.id), ["workflow", "appearance", "agents-models", "companion", "system-adapters"]);
   assert.ok(groups.every(g => g.items.length > 0), "no header without children");
   // Dividers are CSS-only: first label gets none, so nothing can double up or trail.
   const css = read("dashboard-settings.css");

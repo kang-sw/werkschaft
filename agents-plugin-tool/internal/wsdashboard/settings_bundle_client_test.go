@@ -52,7 +52,7 @@ func TestFrontendSettingsSearch(t *testing.T) {
 
 func TestOpenSettingsAllowsEverySidebarSection(t *testing.T) {
 	for _, name := range []string{"workflow", "prompts", "agents", "tier_routing", "execution", "review", "hosted", "extensions", "profiles", "account", "voice",
-		"companion", "companion_avatars", "companion_soul", "compaction", "adapters"} {
+		"appearance", "companion", "companion_avatars", "companion_soul", "compaction", "adapters"} {
 		if !allowedUISettingsSection[name] {
 			t.Errorf("open_settings section %q is not allowlisted", name)
 		}
