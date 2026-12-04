@@ -6,9 +6,13 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -25,7 +29,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/ws-view.js assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -136,9 +140,12 @@ const fallbackIcon = "list"
 // an edit shows on the next request and a failed build is never kept.
 func loadAssets() (*pageAssets, error) {
 	if root := devAssets.Load(); root != nil {
-		return buildAssets(func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) })
+		return buildAssets(
+			func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) },
+			func() ([]byte, error) { return root.ReadFile(devGeneratedViewScript) },
+		)
 	}
-	assetsOnce.Do(func() { loadedAssets, assetsErr = buildAssets(embeddedAsset) })
+	assetsOnce.Do(func() { loadedAssets, assetsErr = buildAssets(embeddedAsset, loadGeneratedViewScript) })
 	return loadedAssets, assetsErr
 }
 
@@ -161,13 +168,33 @@ func DevAssetsOn() bool { return devAssets.Load() != nil }
 // devAssetDir is where the whiteboard assets live under a dev source root.
 const devAssetDir = "internal/wswhiteboard/assets"
 
+const devGeneratedViewScript = "internal/wsdashboard/assets/generated/ws-view-classic.mjs"
+
+var generatedViewScript atomic.Pointer[func() ([]byte, error)]
+
+// RegisterGeneratedViewScript supplies the embedded classic view bundle from
+// the dashboard package without introducing an import cycle.
+func RegisterGeneratedViewScript(fn func() ([]byte, error)) {
+	generatedViewScript.Store(&fn)
+}
+
+func loadGeneratedViewScript() ([]byte, error) {
+	if provider := generatedViewScript.Load(); provider != nil {
+		return (*provider)()
+	}
+	// Test-only fallback for standalone package tests (go test ./internal/wswhiteboard),
+	// where wsdashboard is not linked. cmd/ws-mcp always links wsdashboard and
+	// registers its embedded provider; provider errors never fall back to disk.
+	return os.ReadFile(filepath.Join("..", "wsdashboard", "assets", "generated", "ws-view-classic.mjs"))
+}
+
 // frameKeyPrefix keeps the frame's copy and relative body-time strings local
 // to the opaque-origin document, without the rest of the dashboard table.
 const frameKeyPrefix = "js.wb."
 
 // buildAssets reads every asset by file name through read and parses the
 // template set.
-func buildAssets(read func(name string) ([]byte, error)) (*pageAssets, error) {
+func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]byte, error)) (*pageAssets, error) {
 	var err error
 	get := func(name string) string {
 		if err != nil {
@@ -247,9 +274,16 @@ func buildAssets(read func(name string) ([]byte, error)) (*pageAssets, error) {
 	a.frameCSSFile = newFrameFile("css", string(a.css)+"\n"+frameCSS)
 	a.frameJSFile = newFrameFile("js", a.docFrame)
 	a.viewCSSFile = newFrameFile("css", get("ws-view.css"))
-	a.viewJSFile = newFrameFile("js", get("ws-view.js"))
 	a.viewCSSFile.name = strings.Replace(a.viewCSSFile.name, "wb-frame-", "wb-ws-view-", 1)
-	a.viewJSFile.name = strings.Replace(a.viewJSFile.name, "wb-frame-", "wb-ws-view-", 1)
+	if err == nil {
+		viewJS, viewErr := readViewJS()
+		if viewErr == nil {
+			a.viewJSFile = newFrameFile("js", string(viewJS))
+			a.viewJSFile.name = strings.Replace(a.viewJSFile.name, "wb-frame-", "wb-ws-view-", 1)
+		} else if !errors.Is(viewErr, fs.ErrNotExist) {
+			err = viewErr
+		}
+	}
 	a.frameI18nFiles = map[string]frameFile{}
 	for _, lang := range wsi18n.Languages() {
 		a.frameI18nFiles[lang.Code] = newFrameFile("js", string(wsi18n.SubsetScript(lang.Code, frameKeyPrefix)))
@@ -710,6 +744,9 @@ func newFrameFile(ext, data string) frameFile {
 // on any session: each is the page stylesheet or the frame script, the same
 // for every viewer.
 func FrameAsset(name string) (data []byte, contentType string, ok bool) {
+	if name == "" {
+		return nil, "", false
+	}
 	a, err := loadAssets()
 	if err != nil {
 		return nil, "", false

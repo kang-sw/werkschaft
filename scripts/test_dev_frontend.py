@@ -48,7 +48,7 @@ class FrontendBuildTest(unittest.TestCase):
             names = ("companion-stage-window.mjs", "companion-clip-v2.mjs",
                      "companion-scene-engine.mjs", "companion-scene-colosseum.mjs",
                      "companion-scene-moraine.mjs", "companion-state-machine.mjs",
-                     "companion-state-machine-bridge.mjs")
+                     "companion-state-machine-bridge.mjs", "ws-view.mjs", "ws-view-classic.mjs")
             for name in names:
                 (generated / name).write_bytes(b"export {};")
             for name in names:
