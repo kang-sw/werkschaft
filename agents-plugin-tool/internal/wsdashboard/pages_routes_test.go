@@ -426,3 +426,45 @@ func TestWSViewAssetsArePublicExactNames(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactMessengerThemeFirstPaint(t *testing.T) {
+	f := startPageFixture(t)
+	for _, value := range []string{"mint", "future", ""} {
+		f.d.config = &ConfigBackend{LoadCompanion: func() (CompanionConfig, error) { return CompanionConfig{MessengerTheme: value}, nil }}
+		if err := f.d.refreshCompanion(); err != nil {
+			t.Fatal(err)
+		}
+		for _, compact := range []bool{true, false} {
+			url := f.base + "/s/livesession?frame=1"
+			if compact {
+				url += "&compact=1"
+			}
+			resp, err := testClient().Get(url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := string(raw)
+			start := strings.Index(doc, "<html")
+			if start < 0 {
+				t.Fatalf("missing html: status=%d body=%s", resp.StatusCode, doc)
+			}
+			tag := doc[start:]
+			tag = tag[:strings.Index(tag, ">")+1]
+			want := "default"
+			if value == "mint" {
+				want = value
+			}
+			if compact && !strings.Contains(tag, `data-cm-theme="`+want+`"`) {
+				t.Fatalf("html = %s", tag)
+			}
+			if !compact && strings.Contains(tag, "data-cm-theme") {
+				t.Fatalf("noncompact html = %s", tag)
+			}
+		}
+	}
+}

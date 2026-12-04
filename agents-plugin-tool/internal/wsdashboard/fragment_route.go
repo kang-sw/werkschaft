@@ -136,7 +136,7 @@ func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, p
 	view.Worktrees = d.worktrees != nil
 	view.Holders = d.holdersOffered()
 	view.CanEditSettings = view.Hosted && !view.IsChild && localViewer(r)
-	page := sessionPageData{SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: r.URL.Query().Get("compact") == "1"}
+	page := sessionPageData{SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: r.URL.Query().Get("compact") == "1", Companion: d.companion.current().config}
 	if d.offersTerminals(r) {
 		page.Terminal, _ = XtermAsset()
 	}

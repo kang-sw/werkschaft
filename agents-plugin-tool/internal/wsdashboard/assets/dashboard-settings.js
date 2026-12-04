@@ -1,4 +1,12 @@
 var wsSettingsChoiceLabels = {
+  "dashboard.companion_messenger_theme": {
+    "default": "js.settings.key.dashboard.companion_messenger_theme.default",
+    "butter": "js.settings.key.dashboard.companion_messenger_theme.butter",
+    "skyline": "js.settings.key.dashboard.companion_messenger_theme.skyline",
+    "channel": "js.settings.key.dashboard.companion_messenger_theme.channel",
+    "mint": "js.settings.key.dashboard.companion_messenger_theme.mint",
+    "forest": "js.settings.key.dashboard.companion_messenger_theme.forest"
+  },
   "dashboard.companion_level": {
     off: "js.settings.key.dashboard.companion_level.off",
     messenger: "js.settings.key.dashboard.companion_level.messenger",

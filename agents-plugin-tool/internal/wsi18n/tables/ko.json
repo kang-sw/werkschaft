@@ -1,4 +1,12 @@
 {
+  "js.settings.key.dashboard.companion_messenger_theme.label": "메신저 테마",
+  "js.settings.key.dashboard.companion_messenger_theme.description": "메신저 창과 간결한 대화 프레임의 색상 프리셋입니다. 전역 값만 적용됩니다.",
+  "js.settings.key.dashboard.companion_messenger_theme.default": "기본",
+  "js.settings.key.dashboard.companion_messenger_theme.butter": "버터",
+  "js.settings.key.dashboard.companion_messenger_theme.skyline": "스카이라인",
+  "js.settings.key.dashboard.companion_messenger_theme.channel": "채널",
+  "js.settings.key.dashboard.companion_messenger_theme.mint": "민트",
+  "js.settings.key.dashboard.companion_messenger_theme.forest": "숲",
   "agent.background": "백그라운드",
   "agent.context": "컨텍스트: {0} 토큰",
   "agent.deleted": "삭제됨",

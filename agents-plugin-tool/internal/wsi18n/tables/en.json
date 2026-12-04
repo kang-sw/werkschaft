@@ -1,4 +1,12 @@
 {
+  "js.settings.key.dashboard.companion_messenger_theme.label": "Messenger theme",
+  "js.settings.key.dashboard.companion_messenger_theme.description": "Color preset for the messenger window and compact conversation frame. Only the global value applies.",
+  "js.settings.key.dashboard.companion_messenger_theme.default": "Default",
+  "js.settings.key.dashboard.companion_messenger_theme.butter": "Butter",
+  "js.settings.key.dashboard.companion_messenger_theme.skyline": "Skyline",
+  "js.settings.key.dashboard.companion_messenger_theme.channel": "Channel",
+  "js.settings.key.dashboard.companion_messenger_theme.mint": "Mint",
+  "js.settings.key.dashboard.companion_messenger_theme.forest": "Forest",
   "agent.background": "background",
   "agent.context": "context: {0} tokens",
   "agent.deleted": "deleted",

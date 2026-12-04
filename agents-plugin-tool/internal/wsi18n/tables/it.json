@@ -1,4 +1,12 @@
 {
+  "js.settings.key.dashboard.companion_messenger_theme.label": "Tema dei messaggi",
+  "js.settings.key.dashboard.companion_messenger_theme.description": "Schema di colori per la finestra dei messaggi e la conversazione compatta. Si applica solo il valore globale.",
+  "js.settings.key.dashboard.companion_messenger_theme.default": "Predefinito",
+  "js.settings.key.dashboard.companion_messenger_theme.butter": "Burro",
+  "js.settings.key.dashboard.companion_messenger_theme.skyline": "Orizzonte",
+  "js.settings.key.dashboard.companion_messenger_theme.channel": "Canale",
+  "js.settings.key.dashboard.companion_messenger_theme.mint": "Menta",
+  "js.settings.key.dashboard.companion_messenger_theme.forest": "Foresta",
   "agent.background": "background",
   "agent.context": "contesto: {0} token",
   "agent.deleted": "eliminato",

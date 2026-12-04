@@ -1,4 +1,12 @@
 {
+  "js.settings.key.dashboard.companion_messenger_theme.label": "消息主题",
+  "js.settings.key.dashboard.companion_messenger_theme.description": "消息窗口和紧凑对话框的配色预设。仅应用全局值。",
+  "js.settings.key.dashboard.companion_messenger_theme.default": "默认",
+  "js.settings.key.dashboard.companion_messenger_theme.butter": "奶油",
+  "js.settings.key.dashboard.companion_messenger_theme.skyline": "天际线",
+  "js.settings.key.dashboard.companion_messenger_theme.channel": "频道",
+  "js.settings.key.dashboard.companion_messenger_theme.mint": "薄荷",
+  "js.settings.key.dashboard.companion_messenger_theme.forest": "森林",
   "agent.background": "后台",
   "agent.context": "上下文：{0} token",
   "agent.deleted": "已删除",

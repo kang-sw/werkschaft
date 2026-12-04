@@ -124,6 +124,21 @@
       "description": "Scenic window below the session list while the 3D avatar is active. Choose Off to hide the window. Only the global value applies."
     },
     {
+      "key": "dashboard.companion_messenger_theme",
+      "type": "enum",
+      "enum": [
+        "default",
+        "butter",
+        "skyline",
+        "channel",
+        "mint",
+        "forest"
+      ],
+      "default": "default",
+      "default_scope": "global",
+      "description": "Color preset for the companion messenger window and compact conversation frame. Only the global value applies."
+    },
+    {
       "key": "dashboard.companion_window_mode",
       "type": "enum",
       "enum": [

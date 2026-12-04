@@ -1,4 +1,12 @@
 {
+  "js.settings.key.dashboard.companion_messenger_theme.label": "Thème de messagerie",
+  "js.settings.key.dashboard.companion_messenger_theme.description": "Palette de couleurs pour la fenêtre de messagerie et la conversation compacte. Seule la valeur globale s’applique.",
+  "js.settings.key.dashboard.companion_messenger_theme.default": "Par défaut",
+  "js.settings.key.dashboard.companion_messenger_theme.butter": "Beurre",
+  "js.settings.key.dashboard.companion_messenger_theme.skyline": "Horizon",
+  "js.settings.key.dashboard.companion_messenger_theme.channel": "Canal",
+  "js.settings.key.dashboard.companion_messenger_theme.mint": "Menthe",
+  "js.settings.key.dashboard.companion_messenger_theme.forest": "Forêt",
   "agent.background": "arrière-plan",
   "agent.context": "contexte : {0} tokens",
   "agent.deleted": "supprimé",

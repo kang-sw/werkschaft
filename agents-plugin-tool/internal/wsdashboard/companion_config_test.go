@@ -163,3 +163,27 @@ func TestGlobalConfigNotificationReloadsTheAgentHost(t *testing.T) {
 		t.Error("agent.child_waiting_days is read once per start, not invalidated")
 	}
 }
+
+func TestCompanionConfigMessengerThemeRefresh(t *testing.T) {
+	d := authFixture(t)
+	value := "default"
+	d.config = &ConfigBackend{LoadCompanion: func() (CompanionConfig, error) {
+		return CompanionConfig{MessengerTheme: value}, nil
+	}}
+	if err := d.refreshCompanion(); err != nil {
+		t.Fatal(err)
+	}
+	old := d.companion.current()
+	value = "mint"
+	if err := d.refreshCompanion(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-old.wake:
+	default:
+		t.Fatal("theme change did not wake subscribers")
+	}
+	if got := d.companion.current().config.MessengerTheme; got != "mint" {
+		t.Fatal(got)
+	}
+}

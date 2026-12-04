@@ -1,4 +1,12 @@
 {
+  "js.settings.key.dashboard.companion_messenger_theme.label": "Тема сообщений",
+  "js.settings.key.dashboard.companion_messenger_theme.description": "Цветовая схема окна сообщений и компактного диалога. Применяется только глобальное значение.",
+  "js.settings.key.dashboard.companion_messenger_theme.default": "По умолчанию",
+  "js.settings.key.dashboard.companion_messenger_theme.butter": "Масло",
+  "js.settings.key.dashboard.companion_messenger_theme.skyline": "Горизонт",
+  "js.settings.key.dashboard.companion_messenger_theme.channel": "Канал",
+  "js.settings.key.dashboard.companion_messenger_theme.mint": "Мята",
+  "js.settings.key.dashboard.companion_messenger_theme.forest": "Лес",
   "agent.background": "фон",
   "agent.context": "контекст: {0} токенов",
   "agent.deleted": "удалён",

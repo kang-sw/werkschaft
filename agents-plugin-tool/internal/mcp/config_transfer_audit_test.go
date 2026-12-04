@@ -112,6 +112,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"dashboard.companion_mode":                   "companion/portable",
 		"dashboard.companion_director":               "companion/portable",
 		"dashboard.companion_window_mode":            "companion/portable",
+		"dashboard.companion_messenger_theme":            "companion/portable",
 		"dashboard.companion_stage_scene_view":       "companion/portable",
 		"dashboard.companion_stage_scene":            "companion/portable",
 		"dashboard.companion_stage_scene_tod":        "companion/portable",

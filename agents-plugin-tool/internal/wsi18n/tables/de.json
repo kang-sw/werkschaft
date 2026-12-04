@@ -1,4 +1,12 @@
 {
+  "js.settings.key.dashboard.companion_messenger_theme.label": "Messenger-Design",
+  "js.settings.key.dashboard.companion_messenger_theme.description": "Farbvorlage für das Nachrichtenfenster und die kompakte Unterhaltung. Es gilt nur der globale Wert.",
+  "js.settings.key.dashboard.companion_messenger_theme.default": "Standard",
+  "js.settings.key.dashboard.companion_messenger_theme.butter": "Butter",
+  "js.settings.key.dashboard.companion_messenger_theme.skyline": "Horizont",
+  "js.settings.key.dashboard.companion_messenger_theme.channel": "Kanal",
+  "js.settings.key.dashboard.companion_messenger_theme.mint": "Minze",
+  "js.settings.key.dashboard.companion_messenger_theme.forest": "Wald",
   "agent.background": "Hintergrund",
   "agent.context": "Kontext: {0} Tokens",
   "agent.deleted": "gelöscht",

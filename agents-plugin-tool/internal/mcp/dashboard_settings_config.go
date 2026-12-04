@@ -230,9 +230,9 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 		},
 		LoadSessionRetention:  func() time.Duration { return dashboardSessionRetention(opts) },
 		LoadBootstrapAlarmOff: func() bool { return dashboardBootstrapAlarmOff(opts) },
-		Session:              src.settingsSession,
-		IsLead:               src.settingsLead,
-		OrchestrateWarning:   orchestrateWhitelistWarning,
+		Session:               src.settingsSession,
+		IsLead:                src.settingsLead,
+		OrchestrateWarning:    orchestrateWhitelistWarning,
 		Changed: func(key string) {
 			notifyCompactionTune(key)
 			if key == wsconfig.ItemWorkflowLang && ambient != nil {
@@ -308,6 +308,7 @@ func dashboardCompanionConfig(catalog *wsconfigservice.Catalog, opts wsconfig.Op
 		StageScene:        text(wsdashboard.CompanionStageSceneKey),
 		StageSceneView:    text(wsdashboard.CompanionStageSceneViewKey),
 		WindowMode:        text(wsdashboard.CompanionWindowModeKey),
+		MessengerTheme:    text(wsdashboard.CompanionMessengerThemeKey),
 		StageSceneTod:     text(wsdashboard.CompanionStageSceneTodKey),
 		StageSceneQuality: text(wsdashboard.CompanionStageSceneQualityKey),
 		Outfit:            text(wsdashboard.CompanionOutfitKey), Hair: text(wsdashboard.CompanionHairKey), Eyes: text(wsdashboard.CompanionEyesKey),
