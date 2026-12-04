@@ -123,3 +123,37 @@ Owner-approved v2 mockup (commit `1cbc77bba`): `ai-docs/assets/mockups/261204/se
 - Isolation lock (Playwright): the full-page session view's `.msg.user` / `.msg.held` computed styles and pseudo-element `content` are identical before and after, for every `data-cm-theme`; `<ws:view>` frame documents carry no `--ws-cm-dl-*` property.
 - Brand-name grep over changed files, command and empty result recorded in the Result.
 - Side-by-side captures of `mint` and `forest` received-phase messages (Dark and Light) against the mockup, plus queued-phase captures of every preset.
+
+#### Execution Checkpoint (e967472fc) - 2026-12-04
+
+- Implementation is preserved on impl/develop/pang-java-rerun; this phase is
+  incomplete and has no Result. The prerequisite is satisfied by base
+  a050cabdb4b96b24224d212858d9e7e0f1ffe3b7.
+- Added scoped delivery CSS, compact boot localization, all 11 locale pairs,
+  bundle registration, static tests, and a browser acceptance fixture.
+  Both ::after slots are free in all presets; channel retains its
+  ::before avatar and header. Forest check colors are declared on its user
+  rows because the prerequisite compact palettes lack --cm-check-fg.
+  setLang reloads shell/frames, so labels require no extra live listener.
+- Verification passed: node --test internal/wsdashboard/frontend-compact-delivery.test.js
+  internal/wsdashboard/frontend-compact-composer.test.js (46 tests);
+  TestDashboardAssetSourceAssembly, TestSessionCompactFrameRoute, and
+  TestCompactMessengerThemeFirstPaint; git diff --check.
+- Non-convergence: TestCompactDeliveryBrowser exhausted its 240-second
+  subprocess budget twice. The diagnostic run logs successful full/compact
+  frame mounts, then "Delivery default dark posting", and never reaches
+  "POST entered". This locates the stall before the send interceptor; a
+  production root cause has not been established. Retry must inspect the
+  composer setup and ensure every fixture wait has a bounded failure.
+- The browser fixture uses a test-only adapter HTTP boundary to drain the real
+  inbox and append its user transcript. The production delivery path is unchanged.
+  Local cached Playwright replaces the historical remote-host requirement per
+  the execution instruction.
+- Remaining: diagnose browser fixture; complete 6x2 phase/geometry/isolation
+  acceptance, captures and visual comparison; package/frontend verification,
+  i18n suite, native/Windows vet; fresh lite review; Result; close and verify.
+- Inherited size exception: locale JSON tables are already about 400 KiB and
+  frontend-compact-composer.test.js about 42 KiB. Their required canonical
+  locations were retained; every new file is below 40 KiB. The lead was notified.
+- omitted: remaining verification, review, visual comparison, and closure
+  because the worker protocol requires a retry handoff after repeated failure.
