@@ -132,9 +132,14 @@ func TestSettingsLegacyCleanupBrowser(t *testing.T) {
 		// global-only case retains plain /settings with no registered workspace.
 		settingsPath := "/settings"
 		if project {
+			// The session source admits only minted lead keys, as in the sibling fixtures.
+			key, err := mcp.NewAgentKeyStore().MintLead(opts.ProjectRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
 			now := time.Now().UTC().Format(time.RFC3339)
 			if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{
-				ReplyID: "cleanupclone", Project: opts.ProjectRoot, Harness: "claude",
+				ReplyID: wsmailbox.ReplyID(key), Project: opts.ProjectRoot, Harness: "claude",
 				GitCommonDir: filepath.Join(opts.ProjectRoot, ".git"), RegisteredAt: now, HeartbeatAt: now,
 			}); err != nil {
 				t.Fatal(err)
