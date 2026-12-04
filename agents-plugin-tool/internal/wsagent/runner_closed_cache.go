@@ -404,6 +404,9 @@ func (r *Runner) retireExpiredAtStart(rec Record) bool {
 	now := r.opts.Now()
 	stampClosed(&rec, now)
 	clearTransientQueues(&rec)
+	if !rec.Lead && rec.HolderID == "" {
+		r.discardChildNativeSession(&rec, now)
+	}
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	if err := r.persistAgentRecord(dir, rec); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: expiry record write: %v\n", rec.ReplyID, err)
