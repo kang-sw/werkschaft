@@ -4,12 +4,14 @@ import { test } from "node:test";
 import { MAX_PENDING_BYTES, MAX_PENDING_CHUNKS, composeTranscript, createUploadQueue, isQueueCancelledError } from "./queue.ts";
 import type { QueueSnapshot, UploadChunkFn, UploadItem, UploadResult } from "./queue.ts";
 import {
+  DEFAULT_RMS_SPEECH_THRESHOLD,
   DEFAULT_SILENCE_THRESHOLD_MS,
   MAX_SILENCE_THRESHOLD_MS,
   MIN_SILENCE_THRESHOLD_MS,
   clampSilenceThresholdMs,
   computeRms,
   createSilenceSegmenter,
+  createSpeechBandFilter,
 } from "./segmenter.ts";
 import type { SealedAudioChunk, SilenceSegmenterOptions } from "./segmenter.ts";
 import { encodeWavPCM16 } from "./wav.ts";
@@ -17,7 +19,13 @@ import { encodeWavPCM16 } from "./wav.ts";
 // 16kHz, 1600-sample frames: every frame is exactly 100ms.
 const RATE = 16000;
 const FRAME = 1600;
-const speech = (amp = 0.1): Float32Array => new Float32Array(FRAME).fill(amp);
+const tone = (freqHz: number, rms: number, sampleRate = RATE, len = Math.round(sampleRate * 0.1), phaseOffset = 0): Float32Array => {
+  const out = new Float32Array(len);
+  const peak = rms * Math.SQRT2;
+  for (let i = 0; i < len; i++) out[i] = peak * Math.sin((2 * Math.PI * freqHz * (phaseOffset + i)) / sampleRate);
+  return out;
+};
+const speech = (amp = 0.1): Float32Array => tone(1000, amp);
 const silence = (): Float32Array => new Float32Array(FRAME);
 
 interface Deferred<T> {
@@ -101,6 +109,7 @@ test("clampSilenceThresholdMs clamps to 200..3000 and defaults invalid input", (
 test("computeRms measures frame energy", () => {
   assert.equal(computeRms(new Float32Array()), 0);
   assert.equal(computeRms(silence()), 0);
+  assert.ok(Math.abs(computeRms(new Float32Array(FRAME).fill(0.1)) - 0.1) < 1e-6);
   assert.ok(Math.abs(computeRms(speech(0.1)) - 0.1) < 1e-6);
   assert.ok(Math.abs(computeRms(new Float32Array([1, -1, 1, -1])) - 1) < 1e-9);
 });
@@ -267,6 +276,225 @@ test("reset clears sequence and buffers", () => {
   assert.equal(seg.getSeq(), 0);
   assert.equal(seg.flushTail(), null);
   assert.equal(sealed.length, 1);
+});
+
+test("speech-band filter rejects 60Hz/100Hz hum and high-frequency hiss at 16kHz and 48kHz while passing speech", () => {
+  for (const sampleRate of [16000, 48000]) {
+    const filter = createSpeechBandFilter(sampleRate);
+    // Warm up one frame so step transient settles, then measure steady-state attenuation.
+    const hum60 = tone(60, 0.2, sampleRate);
+    filter.computeRms(hum60, sampleRate);
+    assert.ok(filter.computeRms(hum60, sampleRate) < 0.012, `60Hz hum rejected at ${sampleRate}Hz`);
+
+    filter.reset();
+    const hum100 = tone(100, 0.1, sampleRate);
+    filter.computeRms(hum100, sampleRate);
+    assert.ok(filter.computeRms(hum100, sampleRate) < 0.013, `100Hz hum rejected at ${sampleRate}Hz`);
+
+    filter.reset();
+    const hissHz = sampleRate === 16000 ? 7000 : 12000;
+    const hiss = tone(hissHz, 0.12, sampleRate);
+    filter.computeRms(hiss, sampleRate);
+    assert.ok(filter.computeRms(hiss, sampleRate) < 0.013, `${hissHz}Hz hiss rejected at ${sampleRate}Hz`);
+
+    filter.reset();
+    const voice = tone(1000, 0.1, sampleRate);
+    const voiceBandRms = filter.computeRms(voice, sampleRate);
+    assert.ok(voiceBandRms > 0.09, `1kHz speech passes nearly unattenuated at ${sampleRate}Hz (got ${voiceBandRms})`);
+  }
+});
+
+test("low-frequency hum and high-frequency hiss do not trigger speech and raw PCM stays untouched", async () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500, preRollMs: 120 });
+
+  // Strong 60Hz hum + 100Hz rumble + 7kHz hiss without speech-band energy stay non-speech.
+  push(repeat(6, () => tone(60, 0.2)));
+  push(repeat(6, () => tone(100, 0.1)));
+  push(repeat(6, () => tone(7000, 0.12)));
+  assert.equal(sealed.length, 0);
+
+  // Mix 60Hz hum (0.15 RMS) with 1kHz speech (0.08 RMS) and snapshot exact raw PCM.
+  const mixedFrames: Float32Array[] = [];
+  const snapshots: Float32Array[] = [];
+  for (let n = 0; n < 4; n++) {
+    const hum = tone(60, 0.15);
+    const voice = tone(1000, 0.08);
+    const frame = new Float32Array(FRAME);
+    for (let i = 0; i < FRAME; i++) frame[i] = hum[i]! + voice[i]!;
+    mixedFrames.push(frame);
+    snapshots.push(new Float32Array(frame));
+  }
+  push(mixedFrames);
+  push(repeat(5, () => tone(60, 0.15)));
+  assert.equal(sealed.length, 1);
+
+  // Pre-roll kept 2 frames of 7kHz hiss, followed by 4 mixed frames and 5 hum frames.
+  const chunk = sealed[0]!;
+  assert.equal(chunk.chunks.length, 2 + 4 + 5);
+  for (let idx = 0; idx < 4; idx++) {
+    const emitted = chunk.chunks[2 + idx]!;
+    assert.equal(emitted, mixedFrames[idx], "frame reference is preserved without copying");
+    assert.deepEqual(Array.from(emitted), Array.from(snapshots[idx]!), "raw PCM samples are never mutated by sidechain DSP");
+  }
+  const wav = encodeWavPCM16(chunk.chunks, chunk.sampleRate);
+  assert.equal(wav.size, 44 + chunk.sampleCount * 2);
+  assert.equal(seg.flushTail(), null);
+});
+
+test("adaptive ambient noise floor rejects fan noise fluctuations while segmenting speech and recovers downward", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+
+  // Steady 0.011 speech-band fan noise for 1.5s adapts the EMA noise floor upward.
+  push(repeat(15, () => tone(1000, 0.011)));
+  // Noise spikes to 0.020 (above fixed 0.015 baseline!) are rejected by the adapted onset threshold.
+  push(repeat(4, () => tone(1000, 0.020)));
+  assert.equal(sealed.length, 0);
+
+  // Real speech at 0.08 segments cleanly and seals back into 0.011 fan noise without stalling.
+  push(repeat(4, () => tone(1000, 0.08)));
+  push(repeat(5, () => tone(1000, 0.011)));
+  assert.equal(sealed.length, 1);
+  assert.equal(sealed[0]!.reason, "silence");
+
+  // Long quiet period decays the noise floor back down so softer speech triggers again.
+  push(repeat(20, silence));
+  push(repeat(4, () => tone(1000, 0.018)));
+  push(repeat(5, silence));
+  assert.equal(sealed.length, 2);
+  assert.equal(seg.getSeq(), 2);
+});
+
+test("continuous loud speech never drags the noise floor up to swallow soft speech", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  // 4 seconds of continuous loud speech, then a dip into softer speech (0.022), then silence.
+  push(repeat(40, () => tone(1000, 0.25)));
+  push(repeat(6, () => tone(1000, 0.022)));
+  push(repeat(5, silence));
+  assert.equal(sealed.length, 1);
+  assert.equal(sealed[0]!.chunks.length, 40 + 6 + 5);
+  assert.equal(seg.flushTail(), null);
+});
+
+test("hysteresis holds soft speech endings and mid-sentence dips without premature splits", () => {
+  const { sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  // Speech onset at 0.08, then 600ms soft ending at 0.011 (below 0.015 onset, above 0.009 hold).
+  push(repeat(4, () => tone(1000, 0.08)));
+  push(repeat(6, () => tone(1000, 0.011)));
+  assert.equal(sealed.length, 0, "soft ending stays in speech past 500ms without splitting");
+
+  // True silence for 500ms seals the entire utterance as one chunk.
+  push(repeat(5, silence));
+  assert.equal(sealed.length, 1);
+  assert.equal(sealed[0]!.reason, "silence");
+  assert.equal(sealed[0]!.chunks.length, 4 + 6 + 5);
+});
+
+test("lenient PTT start captures immediate first-syllable speech on frame 0", () => {
+  const { sealed, push } = segmenter({ silenceThresholdMs: 500, minSpeechMs: 250 });
+  // Immediate moderately soft first syllable right after PTT press (no warmup silence).
+  push(repeat(3, () => tone(1000, DEFAULT_RMS_SPEECH_THRESHOLD + 0.003)));
+  push(repeat(5, silence));
+  assert.equal(sealed.length, 1);
+  assert.equal(sealed[0]!.chunks.length, 8, "all 3 immediate speech frames plus 5 silence frames are captured");
+});
+
+test("explicit rmsSpeechThreshold scales baseline onset/hold thresholds and reset clears filter/floor state", () => {
+  const high = segmenter({ rmsSpeechThreshold: 0.05, silenceThresholdMs: 500 });
+  high.push(repeat(4, () => tone(1000, 0.04)));
+  high.push(repeat(5, silence));
+  assert.equal(high.sealed.length, 0, "0.04 stays below explicit 0.05 baseline");
+
+  high.push(repeat(4, () => tone(1000, 0.07)));
+  high.push(repeat(4, () => tone(1000, 0.035))); // 0.035 >= 0.05 * 0.6 = 0.03 hold
+  assert.equal(high.sealed.length, 0, "hold threshold scales with rmsSpeechThreshold");
+  high.push(repeat(5, silence));
+  assert.equal(high.sealed.length, 1);
+
+  // Switching sampleRate mid-stream reconfigures the bandpass cleanly; reset restores clean state.
+  const dyn = createSilenceSegmenter({ sampleRate: 16000, preRollMs: 0, silenceThresholdMs: 500 });
+  dyn.pushFrame(tone(1000, 0.1, 48000), 48000);
+  dyn.pushFrame(tone(1000, 0.1, 48000), 48000);
+  dyn.pushFrame(tone(1000, 0.1, 48000), 48000);
+  dyn.reset();
+  assert.equal(dyn.getSeq(), 0);
+  assert.equal(dyn.flushTail(), null);
+});
+
+test("post-speech steady sub-onset background (0.011 RMS) does not lock hold threshold and seals cleanly", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  // Immediate PTT speech with zero prior calibration, followed by steady 0.011 RMS background.
+  push(repeat(4, () => tone(1000, 0.08)));
+  push(repeat(15, () => tone(1000, 0.011)));
+  assert.equal(sealed.length, 1, "seals cleanly on silence instead of stalling until max_duration");
+  assert.equal(sealed[0]!.reason, "silence");
+  // Continuing 0.011 background after sealing remains silent, and a second utterance seals in 500ms.
+  push(repeat(10, () => tone(1000, 0.011)));
+  assert.equal(sealed.length, 1);
+  push(repeat(4, () => tone(1000, 0.08)));
+  push(repeat(5, () => tone(1000, 0.011)));
+  assert.equal(sealed.length, 2);
+  assert.equal(sealed[1]!.reason, "silence");
+  assert.equal(seg.flushTail(), null);
+});
+
+test("cold-start steady elevated ambient noise (0.020 RMS) adapts floor while louder speech segments cleanly", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  // Cold-start steady 0.020 RMS fan noise with zero prior calibration.
+  push(repeat(25, () => tone(1000, 0.020)));
+  const countAfterWarmup = sealed.length;
+  // Continued 0.020 RMS ambient noise must not stay latched in continuous speech or emit further chunks.
+  push(repeat(30, () => tone(1000, 0.020)));
+  assert.equal(sealed.length, countAfterWarmup, "no phantom chunks once cold-start 0.020 floor adapts");
+
+  // Louder speech (0.08 RMS) on top of steady 0.020 RMS background still segments cleanly.
+  push(repeat(4, () => tone(1000, 0.08)));
+  push(repeat(5, () => tone(1000, 0.020)));
+  assert.equal(sealed.length, countAfterWarmup + 1);
+  assert.equal(sealed.at(-1)!.reason, "silence");
+  assert.equal(sealed.at(-1)!.chunks.length, 9);
+  assert.equal(seg.flushTail(), null);
+});
+
+test("cold-start steady ambient noise with +/-3% jitter (0.0194..0.0206 RMS) still adapts floor", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  const jitter = [0.0194, 0.0203, 0.0198, 0.0206, 0.0196, 0.0204];
+  for (let i = 0; i < 25; i++) seg.pushFrame(tone(1000, jitter[i % jitter.length]!), RATE);
+  const countAfterWarmup = sealed.length;
+  for (let i = 0; i < 30; i++) seg.pushFrame(tone(1000, jitter[i % jitter.length]!), RATE);
+  assert.equal(sealed.length, countAfterWarmup, "jittered 0.020 ambient floor stays silent once adapted");
+
+  push(repeat(4, () => tone(1000, 0.08)));
+  for (let i = 0; i < 5; i++) seg.pushFrame(tone(1000, jitter[i % jitter.length]!), RATE);
+  assert.equal(sealed.length, countAfterWarmup + 1);
+  assert.equal(sealed.at(-1)!.reason, "silence");
+  assert.equal(sealed.at(-1)!.chunks.length, 9);
+  assert.equal(seg.flushTail(), null);
+});
+
+test("dynamic alternating soft speech (0.018/0.024 RMS) is never swallowed as stationary noise", () => {
+  // Variant 1: immediate PTT start (no warmup).
+  const v1Sealed: SealedAudioChunk[] = [];
+  const v1 = createSilenceSegmenter({ minSpeechMs: 250, silenceThresholdMs: 500, onChunk: (c) => v1Sealed.push(c) });
+  for (let i = 0; i < 40; i++) v1.pushFrame(tone(1000, i % 2 === 0 ? 0.018 : 0.024), RATE);
+  for (let i = 0; i < 5; i++) v1.pushFrame(silence(), RATE);
+  assert.equal(v1Sealed.length, 1, "all 40 alternating frames stay in one chunk");
+  assert.equal(v1Sealed[0]!.reason, "silence");
+  assert.equal(v1Sealed[0]!.durationMs, 4500);
+  assert.equal(v1Sealed[0]!.sampleCount, 45 * FRAME);
+  assert.equal(v1.flushTail(), null);
+
+  // Variant 2: 1s silence warmup before alternating soft speech.
+  const v2Sealed: SealedAudioChunk[] = [];
+  const v2 = createSilenceSegmenter({ minSpeechMs: 250, silenceThresholdMs: 500, onChunk: (c) => v2Sealed.push(c) });
+  for (let i = 0; i < 10; i++) v2.pushFrame(silence(), RATE);
+  for (let i = 0; i < 40; i++) v2.pushFrame(tone(1000, i % 2 === 0 ? 0.018 : 0.024), RATE);
+  for (let i = 0; i < 5; i++) v2.pushFrame(silence(), RATE);
+  assert.equal(v2Sealed.length, 1, "all 40 alternating frames survive after silence warmup");
+  assert.equal(v2Sealed[0]!.reason, "silence");
+  // Default 120ms pre-roll keeps 200ms (2 frames) of warmup zeros + 40 speech + 5 trailing zeros.
+  assert.equal(v2Sealed[0]!.durationMs, 4700);
+  assert.equal(v2Sealed[0]!.sampleCount, 47 * FRAME);
+  assert.equal(v2.flushTail(), null);
 });
 
 // ---------------------------------------------------------------- queue

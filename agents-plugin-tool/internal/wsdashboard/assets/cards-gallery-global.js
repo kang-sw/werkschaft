@@ -595,17 +595,21 @@
     var beforeCount = cards.length, existing = cards.slice();
     var card = openSessionCardForKind(panel.kind, panel.data, panel.title);
     if (!card) { toastWarn(); return Promise.resolve(false); }
-    var createdNew = cards.length > beforeCount || existing.indexOf(card) < 0, wasPinned = !!card.pinned;
-    if (!wasPinned) card.pin(true);
+    var createdNew = cards.length > beforeCount || existing.indexOf(card) < 0, wasDocked = docked(card);
+    if (!wasDocked) card.pin(true);
     return postGlobalPanels({ action: "remove", id: panel.id }).then(function (res) {
       globalActive = null; saveGlobalActive(null);
       applyGlobalSnapshot(res, false);
       var p = G.pageOf(gal, refOf(card));
       if (p >= 0) show(p, 0);
+      else if (card.convo && cv) {
+        var tabId = G.cvTabOf(cv, refOf(card));
+        if (tabId) cvReveal(tabId);
+      }
       return true;
     }, function (err) {
       if (createdNew && !card.disposed) card.close();
-      else if (!wasPinned && !card.disposed) card.pin(false);
+      else if (!wasDocked && !card.disposed) card.pin(false);
       toastWarn(err && err.message); return false;
     });
   }

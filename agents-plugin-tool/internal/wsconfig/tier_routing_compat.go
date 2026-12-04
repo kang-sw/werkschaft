@@ -22,22 +22,26 @@ var tierGroupsAfterBundles = map[string]bool{"orchestrate": true, "critique": tr
 // tierRolesAfterBundles permits legacy bundles beside newly packaged roles.
 var tierRolesAfterBundles = map[string]bool{"playbook-web-research": true}
 
+func tierBuiltinCollisionKind(name string) (string, bool) {
+	switch {
+	case tierRolesAfterBundles[name]:
+		return "role", true
+	case tierGroupsAfterBundles[name]:
+		return "group", true
+	default:
+		return "", false
+	}
+}
+
 // validateBundleName refuses a bundle name taken by a tier spelling or a
 // node, except a legacy bundle named in tierGroupsAfterBundles or
 // tierRolesAfterBundles while the value stores no override for that node.
 func (g *TierGraph) validateBundleName(name string) error {
-	if tierRolesAfterBundles[name] {
+	if kind, legacy := tierBuiltinCollisionKind(name); legacy {
 		if _, stored := g.routing.Nodes[name]; !stored {
 			return nil
 		}
-		return fmt.Errorf("%s: bundle %q has the name of built-in role %q, which this value also overrides; rename the bundle before storing an override for the role", ItemAgentTierRouting, name, name)
-	}
-
-	if _, stored := g.routing.Nodes[name]; tierGroupsAfterBundles[name] {
-		if !stored {
-			return nil
-		}
-		return fmt.Errorf("%s: bundle %q has the name of built-in group %q, which this value also overrides; rename the bundle before storing an override for the group", ItemAgentTierRouting, name, name)
+		return fmt.Errorf("%s: bundle %q has the name of built-in %s %q, which this value also overrides; rename the bundle before storing an override for the %s", ItemAgentTierRouting, name, kind, name, kind)
 	}
 	if why, bad := g.reserved(name); bad {
 		return fmt.Errorf("%s: bundle %q is %s; pick another name", ItemAgentTierRouting, name, why)

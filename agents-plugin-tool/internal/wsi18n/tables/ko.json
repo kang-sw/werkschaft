@@ -115,7 +115,7 @@
   "cvgal.wheel.title": "이 아이콘 바 위에서 마우스 휠을 굴리면 이전 또는 다음 탭으로 이동합니다",
   "js.cvgal.add.menu": "새 탭",
   "js.cvgal.add.sub": "터미널 · 파일 · 웹",
-  "js.cvgal.main.sub": "Page 0 · 항상 열려 있으며 닫을 수 없음",
+  "js.cvgal.main.sub": "페이지 0 · 항상 열려 있으며 닫을 수 없음",
   "js.cvgal.split": "분할 탭",
   "js.cvgal.kind.terminal": "터미널",
   "js.cvgal.kind.explorer": "파일",

@@ -580,7 +580,7 @@
       doc.body.setAttribute("data-dashboard-layout", "auto");
     }
     if (live || worktree) revealPanes();
-    if (cardBoard) window.WsCards.relayout({ phased: swapBoot });
+    if (cardBoard) window.WsCards.relayout({ phased: swapBoot, syncPrefs: true });
   }
   // Input mode: which key sends. "enter" (the default) sends on Enter and
   // adds a line on Shift+Enter; "mod" sends on Ctrl/Cmd+Enter and Enter adds
@@ -693,7 +693,11 @@
     if (e.key === INPUT_KEY) setInput(e.newValue);
     if (e.key === STAGE_FILL_KEY || e.key === null) {
       setStageFill(parseStageFill(e.key === null ? load(STAGE_FILL_KEY) : e.newValue));
+      if (window.WsCards && window.WsCards.bound && window.WsCards.bound() && typeof window.WsCards.relayout === "function") window.WsCards.relayout();
       if (shell) shFrames.forEach(shSettings);
+    }
+    if (e.key === "ws.dashboard.bgal.w" || e.key === "ws.dashboard.convow" || e.key === null) {
+      if (window.WsCards && window.WsCards.bound && window.WsCards.bound() && typeof window.WsCards.relayout === "function") window.WsCards.relayout({ syncPrefs: true });
     }
     if (e.key === EXTRA_MOTION_KEY || e.key === null) {
       setExtraMotion(e.key === null ? load(EXTRA_MOTION_KEY) : e.newValue);

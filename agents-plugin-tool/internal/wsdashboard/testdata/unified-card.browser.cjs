@@ -105,7 +105,7 @@ const offOf = key => {
     await tab.goto(base + '/s/livesession');
     const host = tab.locator('iframe.sframe.on');
     await host.waitFor({ state: 'visible' });
-    const page = await (await host.elementHandle()).contentFrame();
+    let page = await (await host.elementHandle()).contentFrame();
     page.on('console', m => { if (bad(m)) errors.push('frame console: ' + m.text() + ' ' + m.location().url); });
     await page.locator('section.topic[data-topic="alpha"]').waitFor({ state: 'attached' });
     await page.waitForFunction(() => window.WsCards && window.WsCards.gallery && window.WsCards.gallery() && window.WsCards.convo);
@@ -326,9 +326,25 @@ const offOf = key => {
     assert.equal(cmp.strip.disp, 'none', 'compact: the strip is hidden');
     assert(cmp.shell.vis === 'visible' && cmp.convo.vis === 'visible' && cmp.composer.vis === 'visible', 'compact: Page 0 shows: ' + JSON.stringify(cmp));
     assert(cmp.shell.h >= cmp.vh * 0.8 && cmp.shell.w >= cmp.vw * 0.9, 'compact: Page 0 fills the frame: ' + JSON.stringify(cmp));
+    // F2: Brain compact mount must NOT overwrite stored .convo.activeTabId to "main".
+    const storedAfterCompact = await page.evaluate(() => JSON.parse(Object.keys(localStorage).filter(k => k.endsWith('.convo')).map(k => localStorage.getItem(k))[0] || '{}').activeTabId);
+    assert.equal(storedAfterCompact, userTab, 'compact mount preserves stored .convo.activeTabId');
     await brain.close();
+    // F2: Full reload must restore persisted .convo.activeTabId instead of wiping it in bootPanes.
+    await tab.reload();
+    await host.waitFor({ state: 'visible' });
+    page = await (await host.elementHandle()).contentFrame();
+    page.on('console', m => { if (bad(m)) errors.push('frame console: ' + m.text() + ' ' + m.location().url); });
+    await page.locator('section.topic[data-topic="alpha"]').waitFor({ state: 'attached' });
+    await page.waitForFunction(() => window.WsCards && window.WsCards.bound && window.WsCards.bound() && window.WsCards.convo);
+    const afterReload = await page.evaluate(() => ({
+      active: window.WsCards.convo.active(),
+      attr: document.getElementById('conv-gal').getAttribute('data-cv-active'),
+      stored: JSON.parse(Object.keys(localStorage).filter(k => k.endsWith('.convo')).map(k => localStorage.getItem(k))[0] || '{}').activeTabId,
+    }));
+    assert.deepEqual(afterReload, { active: userTab, attr: userTab, stored: userTab }, 'reload preserves persisted .convo.activeTabId');
     await page.locator(mainDot).click();
-    done.push('Brain compact: strip hidden, Page 0 fills whatever page was selected');
+    done.push('Brain compact + reload: strip hidden in compact, activeTabId preserved across compact mount and full reload');
 
     // WS_L5_SHOTS=<dir>: live and mockup captures at 1600x900 (Page 0, the
     // split user tab, the + popover, a dot preview) and 900x900 (Page 0, the

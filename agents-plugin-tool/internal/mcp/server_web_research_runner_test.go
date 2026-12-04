@@ -182,7 +182,8 @@ func newMCPResearchRunnerFixture(t *testing.T) *mcpResearchRunnerFixture {
 		t.Fatal(err)
 	}
 	runner := wsagent.NewRunner(wsagent.Options{
-		Dir: t.TempDir(), Backends: regs, Keys: keys, LeadKeys: keys, Config: cfg,
+		Dir: t.TempDir(), ExplicitHome: t.TempDir(), SlotAuthPreflight: func(string, string) error { return nil },
+		Backends: regs, Keys: keys, LeadKeys: keys, Config: cfg,
 		TierRoles: PackagedTierRoles, Timer: clock.timer,
 		WSMCP: func(root string) (wsagent.MCPCommand, error) {
 			return wsagent.MCPCommand{Command: "/fixture/ws-mcp", Args: []string{"serve", "--stdio", "--root", root}}, nil
@@ -514,14 +515,20 @@ func TestWebResearchRunnerTransportPublicationBeforeCompletion(t *testing.T) {
 	wstestutil.WaitSignal(t, "response entered transport writer", writer.entered)
 	ceiling := receiveMCPResearch(t, "promotion ceiling registered", f.clock.registered)
 	start.proc.reply(runnerResearchAnswer)
-	// Stopping the promotion ceiling is the runner's terminal-state boundary;
-	// it happens after process cleanup and before completion admission.
-	wstestutil.Wait(t, "helper reached terminal state while response blocked", func() (bool, string) {
-		f.clock.mu.Lock()
-		stopped := ceiling.stopped
-		f.clock.mu.Unlock()
-		return stopped, fmt.Sprintf("ceiling stopped=%v", stopped)
-	})
+	// Await j.done (closed strictly after finishWebResearchNotice exits its
+	// publication-deferral check), proving completion was held back while the
+	// transport response remained blocked rather than merely reaching stopCeiling.
+	waitCtx, waitCancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
+	defer waitCancel()
+	if err := f.runner.AwaitWebResearchDoneForTest(waitCtx, f.owner); err != nil {
+		t.Fatalf("awaiting terminal web research job: %v", err)
+	}
+	f.clock.mu.Lock()
+	stopped := ceiling.stopped
+	f.clock.mu.Unlock()
+	if !stopped {
+		t.Fatalf("expected promotion ceiling timer to be stopped")
+	}
 	rec, _ := f.runner.RecordByReplyID(f.owner)
 	if len(rec.AcceptedEvents) != 0 || len(f.ownerProc.sent()) != 1 {
 		t.Fatalf("completion escaped before ID write: events=%v inputs=%q", rec.AcceptedEvents, f.ownerProc.sent())

@@ -643,8 +643,8 @@
       m.id = id;
       m.steered = typeof steered === "boolean" ? steered : !!(m.body && m.body.steer && steered !== false);
       m.at = Date.now();
-      if (typeof composerFlush !== "undefined" && composerFlush && (typeof rid === "undefined" || composerFlush.rid === rid) && m.body && m.body.steer) {
-        if (m.steered) composerFlush.steerSent = true;
+      if (typeof composerFlush !== "undefined" && composerFlush && (typeof rid === "undefined" || composerFlush.rid === rid)) {
+        if (m.body && m.body.steer && m.steered) composerFlush.steerSent = true;
         else composerFlush.steerFallback = true;
       }
       outboxUnrow(m);
@@ -788,7 +788,12 @@
     if (!shown.length) return;
     var c = doc.querySelector("#r-convlive .clive"), kids = c ? Array.prototype.slice.call(c.children) : [];
     var user = lastUserEntry(), now = Date.now();
-    var held = function (m) { return m.id && kids.some(function (k) { return k !== m.el && k.classList.contains("held") && k.getAttribute("data-entry") === m.id; }); };
+    var held = function (m) {
+      return m.id && kids.some(function (k) {
+        return k !== m.el && k.classList.contains("held") &&
+          (k.getAttribute("data-entry") === m.id || k.getAttribute("data-steered-from") === m.id);
+      });
+    };
     shown = shown.filter(function (m) {
       if (user === m.user && now - m.at <= OUTBOX_LINGER && !held(m)) return true;
       outboxDrop(m);

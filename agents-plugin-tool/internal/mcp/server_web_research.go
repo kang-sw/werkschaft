@@ -110,12 +110,9 @@ func (s *Server) werkProviderSearchEligibleForRole(key string, entry sessionEntr
 			provider = rec.Provider
 		}
 	}
-	if wsconfig.IsLocalWerkProvider(provider) {
-		return false
-	}
 	resolver := s.webResearchResolver(entry, wsconfig.WerkWebSearchDefaults())
 	cfg := wsconfig.ResolveWerkWebSearch(&resolver, key)
-	return cfg.Enabled && cfg.MaxUses > 0 && (provider == wsconfig.WerkDefaultProvider || provider == "openai" && cfg.SIWC)
+	return wsconfig.WerkProviderSupportsWebSearch(provider, cfg)
 }
 
 func (s *Server) callWebResearch(ctx context.Context, id json.RawMessage, args map[string]any) response {

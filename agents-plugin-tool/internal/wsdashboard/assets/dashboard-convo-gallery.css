@@ -94,7 +94,7 @@
 :root[data-gal="narrow"] .dgrid.live[data-cv-unified] > .bcol { padding-left: 2px; }
 
 /* Add-tab popover under the strip's + dot. */
-.conv-add-pop { position: absolute; top: 42px; right: 8px; z-index: 60; width: 210px; padding: 6px; border-radius: 10px; background: var(--wb-card);
+.conv-add-pop { position: absolute; top: 42px; right: 8px; z-index: var(--z-popovers); width: 210px; padding: 6px; border-radius: 10px; background: var(--wb-card);
   box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); display: flex; flex-direction: column; gap: 2px; }
 .conv-add-pop[hidden] { display: none; }
 .conv-add-pop button { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: 7px; background: transparent;

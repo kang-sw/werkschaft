@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -980,6 +981,17 @@ func configKeyEntryForTool(toolName string) (configKeyEntry, bool) {
 // name), this is keyed by the config key itself, which is what config.tune's
 // generic dispatch receives. The dynamic prompt.* and worktree.profile.*
 // families resolve through their shared templates keyed by the trimmed suffix.
+func extraDeclaredConfigKeys() []declaredConfigKey {
+	return slices.Concat(
+		[]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey},
+		gitMergeSizeKeys,
+		reviewWatermarkKeys,
+		werkWebSearchKeys,
+		werkWebResearchKeys,
+		workerSupervisorKeys,
+	)
+}
+
 func resolveConfigEntryForKey(key string) (configKeyEntry, bool) {
 	for _, entry := range configRegistry {
 		if entry.Key == key {
@@ -998,7 +1010,7 @@ func resolveConfigEntryForKey(key string) (configKeyEntry, bool) {
 	if strings.HasPrefix(key, wsagent.ProfilePrefix) {
 		return agentProfileKnobEntry(strings.TrimPrefix(key, wsagent.ProfilePrefix)), true
 	}
-	for _, k := range append(append(append([]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey}, append(gitMergeSizeKeys, reviewWatermarkKeys...)...), append(werkWebSearchKeys, werkWebResearchKeys...)...), workerSupervisorKeys...) {
+	for _, k := range extraDeclaredConfigKeys() {
 		if k.Key == key {
 			return k.entry(), true
 		}

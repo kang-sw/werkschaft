@@ -246,7 +246,7 @@
     function appendPreviewLayers(stage, cache, item, W, H, map, x0, yMin, yMax, now, ganttGeom) {
       var ps = item.series;
       if (!ps) {
-        cache.callouts.push({ pH: item.slotInfo.harness, pS: item.slotInfo.slotId, k: item.slotInfo.def.k, el: buildNoCacheCallout(item.slotInfo) });
+        cache.callouts.push({ pH: item.slotInfo.harness, pS: item.slotInfo.slotId, k: item.slotInfo.def.k, noCache: true, el: buildNoCacheCallout(item.slotInfo) });
         return;
       }
       var geom = computeSeriesRuns(ps, map);
@@ -295,7 +295,7 @@
       }
 
       cache.callouts.push({
-        pH: ps.def.harness, pS: ps.slotId, k: ps.def.k,
+        pH: ps.def.harness, pS: ps.slotId, k: ps.def.k, noCache: false,
         el: buildCalloutNode(ps, geom.dot.x / W * 100, geom.dot.y / H * 100, now, {
           "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId
         })
@@ -672,12 +672,18 @@
         var shownPanels = new Set();
         chartCache.callouts.forEach(function (item) {
           if (item.pH) {
-            var show = !!pH && item.pH === pH && item.pS === pS && pKeys.has(item.k) && !shownPanels.has(item.panel);
+            var show = !item.noCache && !!pH && item.pH === pH && item.pS === pS && pKeys.has(item.k) && !shownPanels.has(item.panel);
             item.el.hidden = !show;
             if (show) shownPanels.add(item.panel);
           } else {
             item.el.hidden = !(!!f && item.k === f);
           }
+        });
+        chartCache.callouts.forEach(function (item) {
+          if (!item.pH || !item.noCache) return;
+          var show = !!pH && item.pH === pH && item.pS === pS && pKeys.has(item.k) && !shownPanels.has(item.panel);
+          item.el.hidden = !show;
+          if (show) shownPanels.add(item.panel);
         });
       }
       if (rowCache) {

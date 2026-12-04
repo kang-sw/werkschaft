@@ -297,6 +297,7 @@
           else if (live && !tabShown("board")) setTab("board");
         },
         host: dbody || doc.body, mode: galMode, split: grid && grid.classList.contains("live") ? grid : null,
+        placeNarrow: queueGallery,
         leading: function (c) { return worktree && c.preview && !(PIN_WIDE && PIN_WIDE.matches); },
         layout: function (s) {
           var col = !!s.column, mode = s.narrow ? "narrow" : (col ? "col" : null);
@@ -307,6 +308,14 @@
           if (mode) root.setAttribute("data-gal", mode); else root.removeAttribute("data-gal");
           galNarrow = mode === "narrow";
           if (galNarrow) queueGallery();
+          else {
+            if (galFrame) { cancelAnimationFrame(galFrame); galFrame = 0; }
+            var g = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
+            if (g) {
+              g.removeAttribute("data-away");
+              ["--gal-left", "--gal-top", "--gal-width", "--gal-height"].forEach(function (k) { g.style.removeProperty(k); });
+            }
+          }
           if (window.WsOverview && window.WsOverview.syncPreview) window.WsOverview.syncPreview();
         },
         closed: function (from, done) {

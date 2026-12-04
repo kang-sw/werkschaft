@@ -208,11 +208,24 @@ Before saving or posting any mockup panel (`wb:panel src="..."`):
 2. **Borderless Material tonal rules.** Apply every surface, shadow, pill, row,
    and anti-pattern rule from Sections 1–3 so mockups match the live Werkschaft
    dashboard without visual translation.
-3. **Self-contained fragment contract.**
-   - Pure HTML fragment: no `<!doctype>`, `<html>`, `<head>`, or `<body>`.
-   - Strictly scoped class prefix unique to the mockup so styles never leak.
-   - Zero external URLs, remote fonts, or `<script>` tags.
-   - Total size `<= 2 MiB`.
+3. **Self-contained fragment or mockup bundle contract.**
+   - **Inline HTML fragment** (raw fragment in a panel or standalone snippet):
+     - Pure HTML fragment: no `<!doctype>`, `<html>`, `<head>`, or `<body>`.
+     - Strictly scoped class prefix unique to the mockup so styles never leak.
+     - Zero external URLs, remote fonts, or `<script>` tags.
+     - Total size `<= 2 MiB`.
+   - **Full-HTML multi-file `wb:panel src="..."` mockup bundle** (supported by
+     `internal/wswhiteboard/mockup.go`, snapshotted into an immutable zip and
+     rendered in a sandboxed `.mockup-frame`):
+     - Entry root is a full `.html`/`.htm` document (`<!doctype>`/`<html>`)
+       inside a strict subdirectory of the project root (never the root itself);
+       the containing subfolder is captured together.
+     - Local relative CSS, JS (`.js`/`.mjs`), JSON, SVG/raster images, and
+       fonts on the static allowlist are permitted; zero external URLs or remote
+       fonts.
+     - No dot-named files or directories and no symlinks/non-regular files
+       inside the bundle folder.
+     - Caps: `<= 256` allowlisted files and `<= 8 MiB` total uncompressed size.
 4. **Canonical storage path.** Save under
    `ai-docs/assets/mockups/YYMMDD/<topic-name>/` and reference from the
    whiteboard via `wb:panel src="..."`.

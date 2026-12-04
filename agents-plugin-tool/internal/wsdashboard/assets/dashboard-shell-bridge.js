@@ -553,6 +553,9 @@
         syncPageVisibility();
         shUnstage();
         showRegions();
+        if (window.WsCards && window.WsCards.bound && window.WsCards.bound() && typeof window.WsCards.relayout === "function") {
+          window.WsCards.relayout({ syncPrefs: true });
+        }
         pauseDocFrames(false);
         mountFramesPaced(doc);
         // The shown frame (possibly with stale scroll/positions) and

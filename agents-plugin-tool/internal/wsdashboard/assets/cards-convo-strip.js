@@ -104,8 +104,8 @@
     return hit;
   }
   function cvMirrorClick(e) {
-    var b = e.target.closest && e.target.closest("[data-cv-right][data-pos]");
-    if (b && cvRight().contains(b)) cvGo({ zone: "board", pos: +b.getAttribute("data-pos") }, 0);
+    var right = cvRight(), b = e.target.closest && e.target.closest("[data-cv-right][data-pos]");
+    if (b && right && right.contains(b)) cvGo({ zone: "board", pos: +b.getAttribute("data-pos") }, 0);
   }
   // The strip's slots: one column, WsGallery.stripOrder (the conversation's
   // tabs, then the board side's); two columns, the conversation's tabs.
@@ -122,7 +122,8 @@
   }
   function cvDotOf(s) {
     if (s.zone === "convo") return s.id === G.CV_MAIN ? cvMain : cvDotEls[s.id] && cvDotEls[s.id].firstChild;
-    return s.pos < 0 ? cvRight().querySelector('[data-cv-right="board"]') : cvMirror[dotKey(s.pos)];
+    var right = cvRight();
+    return s.pos < 0 ? (right && right.querySelector('[data-cv-right="board"]')) : cvMirror[dotKey(s.pos)];
   }
   // cvGo shows slot s: a conversation tab, or a board side's position (the
   // host shows that side, opt.convo.show).
@@ -188,7 +189,7 @@
         if (stopped || c.disposed) return;
         return Promise.resolve(c.k.closing(c, opener)).then(function (go) {
           if (go === false) { stopped = true; return; }
-          if (!c.disposed) c.close();
+          if (go !== "pending" && !c.disposed) c.close();
         });
       });
     }, Promise.resolve());
@@ -219,7 +220,8 @@
     var target = e.target;
     if (!target || !target.closest || target.isContentEditable || target.closest("input, textarea, select, [contenteditable]")) return;
     var b = target.closest("button[data-tab-id], button[data-cv-right]");
-    if (!b || !(b === cvMain || cvDots.contains(b) || cvRight().contains(b))) return;
+    var right = cvRight();
+    if (!b || !(b === cvMain || cvDots.contains(b) || (right && right.contains(b)))) return;
     var slots = cvSlots(), i = cvSlotOf(slots, b), last = slots.length - 1, next;
     if (i < 0) return;
     if (e.key === "ArrowLeft") next = Math.max(0, i - 1);
