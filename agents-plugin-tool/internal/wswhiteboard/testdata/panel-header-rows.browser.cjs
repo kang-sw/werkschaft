@@ -96,6 +96,62 @@ async function assertTwoRowPanels(page, label, expectDashboardControls) {
   }
 }
 
+async function assertPanelMeasurementCost(page) {
+  const client = await page.context().newCDPSession(page);
+  await client.send('Performance.enable');
+  await page.evaluate(async () => {
+    const source = document.querySelector('#p1');
+    window.__costPanels = [];
+    for (let i = 0; i < 12; i++) {
+      const article = source.parentElement.cloneNode(false);
+      article.removeAttribute('id');
+      const panel = source.cloneNode(false);
+      panel.removeAttribute('id');
+      const sum = source.querySelector('summary').cloneNode(true);
+      sum.classList.remove('wb-panel-stuck');
+      sum.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+      const body = document.createElement('div');
+      body.className = 'entry-body doc-body'; body.style.height = '100px';
+      panel.append(sum, body); article.append(panel);
+      source.parentElement.parentElement.append(article);
+      window.__costPanels.push(article);
+    }
+    window.wbRail.refresh();
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    window.__probeCount = 0;
+    window.__probeObserver = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes)
+        if (node.nodeType === 1 && node.matches('details.entry-panel') && node.style.position === 'absolute') window.__probeCount++;
+    });
+    window.__probeObserver.observe(document.querySelector('#bcol'), { childList: true, subtree: true });
+  });
+  const layouts = async () => (await client.send('Performance.getMetrics')).metrics.find(m => m.name === 'LayoutCount').value;
+  const before = await layouts();
+  await page.evaluate(async () => {
+    for (const article of window.__costPanels)
+      article.querySelector('.entry-recap').textContent += ' refreshed';
+    window.wbRail.refresh();
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+  const delta = await layouts() - before;
+  assert(delta <= 6, 'twelve changed headers batch layout work: ' + delta);
+  assert.equal(await page.evaluate(() => window.__probeCount), 24, 'one resting/compact probe pair per changed header');
+  await page.evaluate(async () => {
+    window.__probeCount = 0;
+    window.__costPanels[0].querySelector('.entry-body').style.height = '120px';
+    window.wbRail.refresh();
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+  assert.equal(await page.evaluate(() => window.__probeCount), 0, 'body-only refresh reuses cached header sizes');
+  await page.evaluate(async () => {
+    window.__probeObserver.disconnect();
+    window.__costPanels.forEach(article => article.remove());
+    window.wbRail.refresh();
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+  await client.detach();
+}
+
 async function assertInvariantScroll(page, label) {
   const result = await page.evaluate(async () => {
     const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -356,6 +412,7 @@ async function assertStickyPanel(page, label) {
       }
       await assertStickyPanel(page, sc.name);
       await assertInvariantScroll(page, sc.name);
+      if (sc.name === 'wide-light-1280') await assertPanelMeasurementCost(page);
 
       if (shotsDir) {
         await page.mouse.move(0, 0);
