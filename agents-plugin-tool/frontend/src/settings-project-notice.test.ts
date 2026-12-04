@@ -36,7 +36,7 @@ class FakeEl {
   }
 
   getAttribute(k: string): string | null {
-    return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null;
+    return Object.prototype.hasOwnProperty.call(this.attrs, k) ? (this.attrs[k] ?? null) : null;
   }
 
   append(...nodes: FakeEl[]): void {

@@ -38,7 +38,7 @@ export function formatCopiedDate(copiedAt: string): string {
   const raw = String(copiedAt || "").trim();
   if (!raw) return "";
   const isoDate = /^(\d{4}-\d{2}-\d{2})(?:T|$)/.exec(raw);
-  if (isoDate) return isoDate[1];
+  if (isoDate && isoDate[1]) return isoDate[1];
   const parsed = Date.parse(raw);
   if (!Number.isNaN(parsed)) {
     return new Date(parsed).toISOString().slice(0, 10);

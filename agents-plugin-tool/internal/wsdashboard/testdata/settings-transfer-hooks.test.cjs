@@ -90,3 +90,23 @@ for (const draftControl of [".tg", ".settings-choice"]) {
     assert.deepEqual(f.calls.sort(), ["global", "project"]);
   });
 }
+
+test("transfer refresh skips project snapshot without workspace context and passes target when available", async () => {
+  const f = fixture();
+  f.sandbox.selection = {scope: "global", context: {}};
+  const urls = [];
+  f.sandbox.request = async url => { urls.push(url); return {scope: "global", entries: ["g"]}; };
+  assert.equal(await f.run(), false);
+  assert.deepEqual(urls, ["/api/config/snapshot?scope=global"], "no target-less project snapshot request");
+
+  urls.length = 0;
+  f.sandbox.transferProjectInfo = () => ({target: "ws-2", worktree: "wt-2"});
+  f.sandbox.request = async url => {
+    urls.push(url);
+    const sc = new URL("http://local" + url).searchParams.get("scope");
+    return {scope: sc, entries: [sc]};
+  };
+  assert.equal(await f.run(), false);
+  assert.ok(urls.some(u => u === "/api/config/snapshot?scope=global"));
+  assert.ok(urls.some(u => u.includes("scope=project") && u.includes("target=ws-2") && u.includes("worktree=wt-2")));
+});

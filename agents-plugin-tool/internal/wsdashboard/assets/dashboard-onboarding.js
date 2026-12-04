@@ -76,7 +76,7 @@
   function activeProjectInfo() {
     if (window.WsShell && typeof window.WsShell.railActiveWorkspace === "function") {
       try {
-        var parentDoc = window.parent && window.parent !== window ? window.parent.document : document;
+        var parentDoc = (window.parent && window.parent !== window && window.parent.document) || document;
         return window.WsShell.railActiveWorkspace(parentDoc);
       } catch (_) {}
     }

@@ -27,6 +27,7 @@
   const CALLER_KEY = "ws.settings.tierCaller";
   const LEAD_KEY = "ws.settings.tierLead";
   const NEW_GROUP_KEY = "ws.settings.tierNewGroup";
+  const EDIT_BUNDLE_KEY = "ws.settings.tierEditBundle";
 
   async function call(path, body) {
     const opts = { credentials: "same-origin", cache: "no-store" };
@@ -244,15 +245,15 @@
       S.harness = result.json.harness;
       return result.json;
     }
-    function consumePendingNewGroup() {
-      if (!editable) return false;
+    function consumePending(key, want) {
+      if (!editable) return "";
       try {
-        const pending = sessionStorage.getItem(NEW_GROUP_KEY);
-        if (!pending) return false;
-        sessionStorage.removeItem(NEW_GROUP_KEY);
-        return pending === S.scope;
+        const pending = sessionStorage.getItem(key);
+        if (!pending) return "";
+        sessionStorage.removeItem(key);
+        return want ? (pending === want ? pending : "") : pending;
       } catch (error) {
-        return false;
+        return "";
       }
     }
     async function init() {
@@ -262,7 +263,8 @@
         return;
       }
       // Claim once before I/O; a failed load or another writable scope expires it.
-      const pendingNewGroup = consumePendingNewGroup();
+      const pendingNewGroup = Boolean(consumePending(NEW_GROUP_KEY, S.scope));
+      const pendingBundle = S.scope === "global" ? consumePending(EDIT_BUNDLE_KEY) : "";
       S.loading = true;
       S.loadError = "";
       renderAll();
@@ -274,6 +276,8 @@
         await refresh();
         if (pendingNewGroup) {
           select({ type: "newgroup" });
+        } else if (pendingBundle && S.view && M.findGlobalBundle(S.view, pendingBundle)) {
+          select({ type: "bundle", name: pendingBundle });
         }
       } catch (error) {
         S.loadError = error.code || "config_error";
@@ -390,8 +394,12 @@
       groupControls: groupControls,
       S: S, root: card, editable: editable, edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
       newBundle: newBundle,
-      editGlobal: function () {
-        if (ctx.openScope && ctx.canOpenScope && ctx.canOpenScope("global")) ctx.openScope("global");
+      editGlobal: function (name) {
+        if (!ctx.openScope || !ctx.canOpenScope || !ctx.canOpenScope("global")) return;
+        if (name) { try { sessionStorage.setItem(EDIT_BUNDLE_KEY, name); } catch (error) { /* best effort */ } }
+        let ok = false;
+        try { ok = ctx.openScope("global") !== false; } catch (error) { ok = false; }
+        if (!ok && name) { try { sessionStorage.removeItem(EDIT_BUNDLE_KEY); } catch (error) { /* best effort */ } }
       },
       canEditGlobal: Boolean(ctx.openScope && ctx.canOpenScope && ctx.canOpenScope("global")),
       renameBundle: function (from, to) {

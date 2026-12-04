@@ -66,6 +66,10 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	if out, err := exec.Command("git", "init", "-q", "-b", "develop", root).CombinedOutput(); err != nil {
 		t.Fatalf("initialize session worktree: %v\n%s", err, out)
 	}
+	root2 := filepath.Join(base, "second-app")
+	if out, err := exec.Command("git", "init", "-q", "-b", "main", root2).CombinedOutput(); err != nil {
+		t.Fatalf("initialize second workspace: %v\n%s", err, out)
+	}
 	// The seed: review and explore move to codex, explore:small pins a
 	// claude slot, one playbook goes through a user node to a bundle, one to
 	// another bundle, and implement and an empty user node keep the caller
@@ -86,7 +90,11 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(seed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	projectPath, err := wsconfig.Path(wsconfig.Options{CacheHome: cache, ConfigHome: home})
+	projectPath, err := wsconfig.Path(wsconfig.Options{CacheHome: cache, ConfigHome: home, ProjectRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project2Path, err := wsconfig.Path(wsconfig.Options{CacheHome: cache, ConfigHome: home, ProjectRoot: root2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,16 +112,25 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(cache, "dashboard")
-	key, err := mcp.NewAgentKeyStore().MintLead(root)
+	keys := mcp.NewAgentKeyStore()
+	key, err := keys.MintLead(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{
-		ReplyID: wsmailbox.ReplyID(key), Project: root, Harness: "claude", GitCommonDir: filepath.Join(root, ".git"),
-		RegisteredAt: now, HeartbeatAt: now,
-	}); err != nil {
+	replyID1 := wsmailbox.ReplyID(key)
+	key2, err := keys.MintLead(root2)
+	if err != nil {
 		t.Fatal(err)
+	}
+	replyID2 := wsmailbox.ReplyID(key2)
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, reg := range []wsdashboard.Registration{
+		{ReplyID: replyID1, Project: root, Harness: "claude", GitCommonDir: filepath.Join(root, ".git"), RegisteredAt: now, HeartbeatAt: now},
+		{ReplyID: replyID2, Project: root2, Harness: "claude", GitCommonDir: filepath.Join(root2, ".git"), RegisteredAt: now, HeartbeatAt: now},
+	} {
+		if err := wsdashboard.WriteRegistration(dir, reg); err != nil {
+			t.Fatal(err)
+		}
 	}
 	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 		Dir: dir, Home: t.TempDir(), Sessions: source, Worktrees: tierUIWorktrees{}, Config: backend, Agents: tierUIAgents{},
@@ -123,16 +140,20 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	}
 	defer d.Close()
 	deadline := time.Now().Add(5 * time.Second)
-	for !d.Index().Loaded() && time.Now().Before(deadline) {
+	for (!d.Index().Loaded() || len(d.Index().Sessions()) < 2) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	login, err := d.LoginLink("/settings")
+	ws1ID := wsdashboard.RailWorkspace{Path: root}.SettingsID()
+	ws2ID := wsdashboard.RailWorkspace{Path: root2}.SettingsID()
+	wt1ID := wsdashboard.RailWorktree{Path: root}.SettingsID()
+	wt2ID := wsdashboard.RailWorktree{Path: root2}.SettingsID()
+	login, err := d.LoginLink("/settings?worktree=" + wt1ID + "&session=" + replyID1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing.browser.cjs", login, shots, projectPath)
+	cmd := exec.CommandContext(ctx, "node", "testdata/tier-routing.browser.cjs", login, shots, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID, replyID1)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))

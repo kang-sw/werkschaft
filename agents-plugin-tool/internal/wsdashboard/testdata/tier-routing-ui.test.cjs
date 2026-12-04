@@ -383,11 +383,12 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, openTransfer, failScope } = {}) {
+async function mountEditor({ descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller});
   const requests = [];
+  const requestUrls = [];
   const previews = [];
   const scopeRequests = [];
   const leadRequests = [];
@@ -410,6 +411,7 @@ async function mountEditor({ descriptions = {}, table = enTable, scope = 'global
     document: doc,
     localStorage,
     sessionStorage,
+    URLSearchParams,
     setTimeout: fn => { fn(); return 1; },
     clearTimeout() {},
     requestAnimationFrame(fn) { fn(); },
@@ -422,6 +424,7 @@ async function mountEditor({ descriptions = {}, table = enTable, scope = 'global
     CSS: { escape: s => s },
     fetch: async (url, opts) => {
       if (url.startsWith('/api/config/tier-routing?')) {
+        requestUrls.push(url);
         const u = new URL('http://localhost' + url);
         const sc = u.searchParams.get('scope') || 'global';
         scopeRequests.push(sc);
@@ -435,6 +438,8 @@ async function mountEditor({ descriptions = {}, table = enTable, scope = 'global
         const h = ['claude', 'codex', 'agy', 'werk'].includes(requested) ? requested : 'claude';
         const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
         const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h);
+        v.path = viewPath || (sc === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
+        if (sc === 'global') v.project_override = projectOverride !== undefined ? !!projectOverride : !!storedProject;
         v.nodes.forEach(n => { if (Object.hasOwn(descriptions, n.name)) n.description = descriptions[n.name]; });
         if (sc === 'project' && !storedProject) {
           v.stored = undefined;
@@ -445,7 +450,9 @@ async function mountEditor({ descriptions = {}, table = enTable, scope = 'global
       if (url === '/api/config/tier-routing/preview') {
         const body = JSON.parse(opts.body);
         previews.push(body);
-        return { ok: true, status: 200, json: async () => buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude') };
+        const v = buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude');
+        v.path = viewPath || (body.scope === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
+        return { ok: true, status: 200, json: async () => v };
       }
       throw new Error('unexpected fetch: ' + url);
     }
@@ -461,21 +468,29 @@ async function mountEditor({ descriptions = {}, table = enTable, scope = 'global
     vm.runInContext(fs.readFileSync(path.join(assetsDir, name), 'utf8'), sandbox, { filename: name });
   }
 
+  const effectiveSelection = selection || (scope === 'project'
+    ? { scope: 'project', target: 'ws-1', context: { worktree: 'wt-1' } }
+    : { scope, context: {} });
   const card = win.WsSettingsTierRouting.render({
     sessionHarness, callerState,
     entry: { key: 'agent.tier_routing' },
     editable,
     scope,
+    selection: effectiveSelection,
+    workspaceName: workspaceName || (scope === 'project' ? 'Alpha' : ''),
+    globalContextWorktree: globalContextWorktree || '',
+    snapshotPath: snapshotPath || '',
     label: 'Tier routing',
     description: 'desc',
     canOpenScope,
     openScope,
+    scopeHref,
     openTransfer
   });
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, sessionStorage, previews, requests, scopeRequests, leadRequests,
+  return { card, win, doc, sessionStorage, previews, requests, requestUrls, scopeRequests, leadRequests,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }
@@ -599,7 +614,7 @@ for (const scope of ['global', 'project']) {
     const revisit = await mountEditor({ scope, sessionStorageSeed: dest.sessionStorage.dump() });
     assert.equal(revisit.card.querySelector('.grp-form'), null);
   });
-  for (const failScope of ['global', 'project']) {
+  for (const failScope of scope === 'project' ? ['global', 'project'] : ['global']) {
     test(`${scope} handoff expires when ${failScope} API fetch rejects`, async () => {
       const dest = await mountEditor({ scope, failScope, sessionStorageSeed: { [key]: scope } });
       assert.equal(dest.sessionStorage.getItem(key), null);
@@ -960,13 +975,13 @@ test('transfer shortcut opens shared Export dialog with routing and fixed tiers'
   assert.equal(opened[0][2], shortcut);
 });
 
-test('transfer refresh rereads both graph scopes and preserves dirty edits with a conflict', async () => {
+test('transfer refresh rereads active global scope and preserves dirty edits with a conflict', async () => {
   const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
   f.card.querySelector('[data-tier-lead="codex"]').click();
   await new Promise(r => setImmediate(r));
   const baseline = f.scopeRequests.length;
   assert.equal(await f.card.wsRefreshAfterTransfer(), false);
-  assert.deepEqual(f.scopeRequests.slice(baseline).sort(), ['global', 'project']);
+  assert.deepEqual(f.scopeRequests.slice(baseline), ['global']);
   selectNode(f.card, 'review');
   const primary = f.card.querySelector('[data-tier-inspector] .prow select');
   primary.value = 'lead:@lead';
@@ -975,10 +990,24 @@ test('transfer refresh rereads both graph scopes and preserves dirty edits with 
   f.replaceStored('global', {nodes: {review: {'*': 'agy.*'}}});
   const count = f.scopeRequests.length;
   assert.equal(await f.card.wsRefreshAfterTransfer(), true);
-  assert.deepEqual(f.scopeRequests.slice(count).sort(), ['global', 'project']);
+  assert.deepEqual(f.scopeRequests.slice(count), ['global']);
   assert.equal(f.previews.at(-1).value.nodes.review['*'], '@lead.*', 'local draft survives imported stored graph');
   assert.equal(f.previews.at(-1).lead_harness, 'codex');
   assert.match(f.card.textContent, /draft_conflict|draft|Draft/);
+});
+
+test('transfer refresh at project scope rereads both global and targeted project scopes', async () => {
+  const f = await mountEditor({
+    scope: 'project',
+    selection: { scope: 'project', target: 'ws-alpha', context: { worktree: 'wt-alpha' } },
+    storedGlobal: { nodes: { review: { '*': 'codex.*' } } }
+  });
+  const baseline = f.scopeRequests.length;
+  const urlBase = f.requestUrls.length;
+  assert.equal(await f.card.wsRefreshAfterTransfer(), false);
+  assert.deepEqual(f.scopeRequests.slice(baseline).sort(), ['global', 'project']);
+  const projReq = f.requestUrls.slice(urlBase).find(u => u.includes('scope=project'));
+  assert.ok(projReq && projReq.includes('target=ws-alpha'), 'project refresh carries workspace target');
 });
 
 test('transfer refresh preserves unfinished inspector input before it becomes a graph edit', async () => {
@@ -991,7 +1020,7 @@ test('transfer refresh preserves unfinished inspector input before it becomes a 
   assert.equal(await f.card.wsRefreshAfterTransfer(true), true);
   assert.equal(f.card.querySelector('[data-tier-inspector] input'), name);
   assert.equal(name.value, 'unfinished-group');
-  assert.deepEqual(f.scopeRequests.slice(-2).sort(), ['global', 'project']);
+  assert.deepEqual(f.scopeRequests.slice(-1), ['global']);
 });
 
 test('transfer controls and dialog preserve the inspector and own their keyboard events', async () => {
@@ -1190,3 +1219,74 @@ test('click dismissal survives boundary events through empty graph until physica
   win.dispatchEvent({type: 'pagehide'});
   assert.equal(win.listeners.pointermove.length, 0, 'global movement listener is disposed');
 });
+
+test('page-scope unity: no per-card scope bar, header displays workspace/machine + save path, global sends context.worktree without target', async () => {
+  const g = await mountEditor({
+    scope: 'global',
+    workspaceName: 'Alpha',
+    globalContextWorktree: 'wt-alpha',
+    projectOverride: true,
+    viewPath: '/home/.config/ws/config.json'
+  });
+  assert.equal(g.card.querySelector('.scope-box'), null, 'per-card scope bar is removed');
+  assert.deepEqual(g.scopeRequests, ['global'], 'global scope fetches global only');
+  const gUrl = new URL('http://localhost' + g.requestUrls[0]);
+  assert.equal(gUrl.searchParams.get('scope'), 'global');
+  assert.equal(gUrl.searchParams.get('worktree'), 'wt-alpha', 'global sends active workspace worktree as context');
+  assert.equal(gUrl.searchParams.get('target'), null, 'global never sends target');
+  assert.match(g.card.querySelector('.tr-scope-ident').textContent, /Global \(machine\)/);
+  assert.equal(g.card.querySelector('[data-tier-save-path]').textContent, '/home/.config/ws/config.json');
+  assert.match(g.card.querySelector('[data-tier-shadowed="1"]').textContent, /Alpha overrides this graph/);
+
+  const p = await mountEditor({
+    scope: 'project',
+    selection: { scope: 'project', target: 'ws-beta', context: { worktree: 'wt-beta' } },
+    workspaceName: 'Beta',
+    viewPath: '/cache/ws/projects/ws-beta/config.json'
+  });
+  assert.equal(p.card.querySelector('.scope-box'), null, 'per-card scope bar is removed on project');
+  assert.deepEqual(p.scopeRequests.slice().sort(), ['global', 'project']);
+  const pReq = new URL('http://localhost' + p.requestUrls.find(u => u.includes('scope=project')));
+  const pGlobalReq = new URL('http://localhost' + p.requestUrls.find(u => u.includes('scope=global')));
+  assert.equal(pReq.searchParams.get('target'), 'ws-beta');
+  assert.equal(pReq.searchParams.get('worktree'), 'wt-beta');
+  assert.equal(pGlobalReq.searchParams.get('target'), null);
+  assert.match(p.card.querySelector('.tr-scope-ident').textContent, /Project.*Beta/);
+  assert.equal(p.card.querySelector('[data-tier-save-path]').textContent, '/cache/ws/projects/ws-beta/config.json');
+
+  selectNode(p.card, 'review');
+  const sel = p.card.querySelector('[data-tier-inspector] .prow select');
+  sel.value = 'harness:codex';
+  sel.dispatchEvent({ type: 'change', bubbles: true });
+  await tick();
+  assert.equal(p.previews.at(-1).scope, 'project');
+  assert.equal(p.previews.at(-1).target, 'ws-beta');
+  assert.equal(p.previews.at(-1).context.worktree, 'wt-beta');
+});
+
+for (const unsupportedScope of ['repo', 'session']) {
+  test(`${unsupportedScope} scope renders read-only unsupported banner with Global/Project links and zero tier-routing requests`, async () => {
+    const opened = [];
+    const res = await mountEditor({
+      scope: unsupportedScope,
+      editable: false,
+      workspaceName: 'Alpha',
+      canOpenScope: s => s === 'global' || s === 'project',
+      openScope: s => { opened.push(s); return true; },
+      scopeHref: s => (s === 'global' ? '/settings?scope=global&section=tier_routing' : '/settings?scope=project&target=ws-1&section=tier_routing')
+    });
+    assert.deepEqual(res.requestUrls, [], 'unsupported scope issues zero tier-routing API requests');
+    const banner = res.card.querySelector(`[data-tier-unsupported="${unsupportedScope}"]`);
+    assert.ok(banner, 'unsupported banner renders');
+    assert.equal(res.card.querySelector('.scope-bar').hidden, true);
+    assert.equal(res.card.querySelector('.tool-bar').hidden, true);
+    assert.equal(res.card.querySelector('.dock').hidden, true);
+    const globalLink = banner.querySelector('[data-tier-open-scope="global"]');
+    const projectLink = banner.querySelector('[data-tier-open-scope="project"]');
+    assert.ok(globalLink && globalLink.href.includes('scope=global'));
+    assert.ok(projectLink && projectLink.href.includes('scope=project&target=ws-1'));
+    globalLink.click();
+    projectLink.click();
+    assert.deepEqual(opened, ['global', 'project']);
+  });
+}

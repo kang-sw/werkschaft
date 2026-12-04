@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
-const [login, shots] = process.argv.slice(2);
+const [login, shots, wsID] = process.argv.slice(2);
 const origin = new URL(login).origin;
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
@@ -325,7 +325,7 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     await staleInput.fill('14');
     await staleInput.press('Enter');
     await home.locator('[data-wob-row="worktree.nudge_stale_days"] .wob-row-status[data-kind="ok"]').waitFor();
-    const projCh6 = await home.evaluate(() => fetch('/api/config/snapshot?scope=project', { credentials: 'same-origin' }).then(r => r.json()));
+    const projCh6 = await home.evaluate((id) => fetch('/api/config/snapshot?scope=project&target=' + encodeURIComponent(id), { credentials: 'same-origin' }).then(r => r.json()), wsID);
     assert.equal(Number(snapVal(projCh6, 'worktree.nudge_stale_days')), 14);
     await checkNoOverflow('ch6-worktree');
     await shot(page, 'live-ch6-wide.png', home);
@@ -347,7 +347,7 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     await mergesInput.fill('15');
     await mergesInput.press('Enter');
     await home.locator('[data-wob-row="review.watermark_merges"] .wob-row-status[data-kind="ok"]').waitFor();
-    const projCh7 = await home.evaluate(() => fetch('/api/config/snapshot?scope=project', { credentials: 'same-origin' }).then(r => r.json()));
+    const projCh7 = await home.evaluate((id) => fetch('/api/config/snapshot?scope=project&target=' + encodeURIComponent(id), { credentials: 'same-origin' }).then(r => r.json()), wsID);
     assert.equal(snapVal(projCh7, 'review.watermark_mode'), 'nudge');
     assert.equal(Number(snapVal(projCh7, 'review.watermark_merges')), 15);
     await checkNoOverflow('ch7-review-gates');
