@@ -470,6 +470,7 @@ type Daemon struct {
 	accountSignIn             accountSignIn
 	slotSignIn                accountSlotSignIn
 	slotAuthPreflight         func(harness, configDir string) error
+	beforeSlotRestorePublish  func()
 	slotLoginCmd              func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	setActiveSlotWithRevision func(harness, slotID string) (uint64, bool, error)
 	removeSlotWithRevision    func(harness, slotID string) (uint64, bool, error)

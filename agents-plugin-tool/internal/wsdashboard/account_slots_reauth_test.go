@@ -423,12 +423,86 @@ func TestAccountSlotReauthFailuresPreserveOrRestoreCredentials(t *testing.T) {
 				if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-restore-*")); err != nil || len(matches) != 0 {
 					t.Fatalf("restore temp files remain: %d err=%v", len(matches), err)
 				}
+				if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-q-*")); err != nil || len(matches) != 0 {
+					t.Fatalf("quarantine temp dirs remain: %d err=%v", len(matches), err)
+				}
 				assertSlotReauthMetadata(t, d, slot, "default")
 				if d.slotSignInBusyForSlot(harness, "work") {
 					t.Fatal("completed attempt still busy")
 				}
 			})
 		}
+	}
+}
+
+func TestAccountSlotReauthRestorePreservesLateConcurrentRotation(t *testing.T) {
+	for _, harness := range []string{"codex", "claude", "agy"} {
+		for _, tc := range []struct {
+			name        string
+			damageKind  string
+			publishCall int
+		}{
+			{"deleted", "deleted", 1},
+			{"truncated", "truncated", 1},
+			{"truncated_post_quarantine", "truncated", 2},
+		} {
+			t.Run(harness+"/"+tc.name, func(t *testing.T) {
+				d := newSlotReauthDaemon(t)
+				slot, path, _ := addSlotReauthFixture(t, d, harness, "work")
+				_, rotated := slotReauthCredential(harness, "late-concurrent-rotation-credential")
+				damage := "rm -f " + shellQuote(path)
+				if tc.damageKind == "truncated" {
+					damage = ": > " + shellQuote(path)
+				}
+				script := writeFakeSlotLoginScript(t, damage+"\nexit 1")
+				d.slotLoginCmd = func(string, wscred.SlotLoginMode) (string, []string, error) {
+					return "/bin/sh", []string{script}, nil
+				}
+				hookCalls := 0
+				d.beforeSlotRestorePublish = func() {
+					hookCalls++
+					if hookCalls == tc.publishCall {
+						// Publish a fresh valid rotation right after the final SlotAuthReady
+						// check and before backup publication; recovery must not clobber it.
+						if err := os.WriteFile(path, rotated, 0o600); err != nil {
+							t.Errorf("publish concurrent rotation: %v", err)
+						}
+					}
+				}
+				startSlotReauth(t, d, harness, "browser", true)
+				st := waitSlotReauth(t, d, "late-race reauth failed", func(s accountSlotSignInStatus) bool {
+					return s.State == "failed"
+				})
+				if st.Reason != "login_failed" || !st.Reauth {
+					t.Fatalf("status = %+v", st)
+				}
+				if hookCalls != tc.publishCall {
+					t.Fatalf("beforeSlotRestorePublish calls = %d, want %d", hookCalls, tc.publishCall)
+				}
+				assertSlotReauthBytes(t, path, rotated)
+				if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-*")); err != nil || len(matches) != 0 {
+					t.Fatalf("temp restore artifacts remain: %v err=%v", matches, err)
+				}
+				assertSlotReauthMetadata(t, d, slot, "default")
+			})
+		}
+
+		t.Run(harness+"/quarantine_preserves_valid_winner", func(t *testing.T) {
+			d := newSlotReauthDaemon(t)
+			slot, path, _ := addSlotReauthFixture(t, d, harness, "work")
+			_, rotated := slotReauthCredential(harness, "quarantine-race-winner-credential")
+			if err := os.WriteFile(path, rotated, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			preserved, err := quarantineSlotCredential(harness, slot.ConfigDir, path)
+			if err != nil || !preserved {
+				t.Fatalf("quarantineSlotCredential = (%v, %v), want (true, nil)", preserved, err)
+			}
+			assertSlotReauthBytes(t, path, rotated)
+			if matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".slot-auth-*")); err != nil || len(matches) != 0 {
+				t.Fatalf("quarantine temp artifacts remain: %v err=%v", matches, err)
+			}
+		})
 	}
 }
 

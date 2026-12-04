@@ -313,14 +313,7 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	var preHash [sha256.Size]byte
 	var backupBytes []byte
 	if body.Reauth {
-		switch harness {
-		case "codex":
-			credPath = filepath.Join(slotDir, "auth.json")
-		case "claude":
-			credPath = filepath.Join(slotDir, ".credentials.json")
-		case "agy":
-			credPath = filepath.Join(wscred.AgyCLIDir(slotDir), "antigravity-oauth-token")
-		}
+		credPath = slotCredentialFilePath(harness, slotDir)
 		if backupBytes, err = os.ReadFile(credPath); err == nil {
 			preExisted = true
 			preHash = sha256.Sum256(backupBytes)
@@ -421,11 +414,31 @@ func (d *Daemon) runSlotSignIn(
 			if err := tmp.Close(); err != nil {
 				return err
 			}
-			// A valid concurrent rotation must survive a failed login attempt.
-			if wscred.SlotAuthReady(harness, slotDir) {
-				return nil
+			for range 3 {
+				// A valid concurrent rotation must survive a failed login attempt.
+				if wscred.SlotAuthReady(harness, slotDir) {
+					return nil
+				}
+				if d.beforeSlotRestorePublish != nil {
+					d.beforeSlotRestorePublish()
+				}
+				if err := publishPrivateFileExclusive(tmpName, credPath); err == nil {
+					return nil
+				} else if !errors.Is(err, os.ErrExist) {
+					return err
+				}
+				if wscred.SlotAuthReady(harness, slotDir) {
+					return nil
+				}
+				preserved, err := quarantineSlotCredential(harness, slotDir, credPath)
+				if err != nil {
+					return err
+				}
+				if preserved {
+					return nil
+				}
 			}
-			return wsstate.AtomicReplaceFile(tmpName, credPath)
+			return errors.New("concurrent credential write prevented restore")
 		}
 		if err := restore(); err != nil && d.log != nil {
 			fmt.Fprintf(d.log, "dashboard: account slot credential restore failed harness=%s slot_id=%s\n", harness, slotID)
@@ -838,4 +851,108 @@ func (d *Daemon) completeAgySlotSignIn(w http.ResponseWriter, trimmed string, st
 		return
 	}
 	writeJSON(w, http.StatusAccepted, s.status())
+}
+
+func slotCredentialFilePath(harness, slotDir string) string {
+	switch harness {
+	case "codex":
+		return filepath.Join(slotDir, "auth.json")
+	case "claude":
+		return filepath.Join(slotDir, ".credentials.json")
+	case "agy":
+		return filepath.Join(wscred.AgyCLIDir(slotDir), "antigravity-oauth-token")
+	default:
+		return ""
+	}
+}
+
+// publishPrivateFileExclusive publishes stagedPath at dstPath without ever
+// overwriting an existing file. It prefers a hard link (atomic on POSIX and
+// Windows NTFS, preserving stagedPath's 0600 mode / owner-only DACL) and falls
+// back to O_CREATE|O_EXCL only when hard links are unsupported.
+func publishPrivateFileExclusive(stagedPath, dstPath string) error {
+	err := os.Link(stagedPath, dstPath)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return err
+	}
+	data, readErr := os.ReadFile(stagedPath)
+	if readErr != nil {
+		return readErr
+	}
+	defer clear(data)
+	f, openErr := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if openErr != nil {
+		return openErr
+	}
+	if rErr := wscred.RestrictPrivateFile(dstPath); rErr != nil {
+		_ = f.Close()
+		_ = os.Remove(dstPath)
+		return rErr
+	}
+	if _, wErr := f.Write(data); wErr != nil {
+		_ = f.Close()
+		_ = os.Remove(dstPath)
+		return wErr
+	}
+	if sErr := f.Sync(); sErr != nil {
+		_ = f.Close()
+		_ = os.Remove(dstPath)
+		return sErr
+	}
+	if cErr := f.Close(); cErr != nil {
+		_ = os.Remove(dstPath)
+		return cErr
+	}
+	return nil
+}
+
+// quarantineSlotCredential moves an existing credPath into a private sibling
+// probe directory, validates it via wscred.SlotAuthReady, and either restores
+// that concurrent winner (returning winnerPreserved=true) or discards the
+// confirmed-damaged file (returning winnerPreserved=false).
+func quarantineSlotCredential(harness, slotDir, credPath string) (winnerPreserved bool, err error) {
+	parent := filepath.Dir(credPath)
+	probeRoot, err := os.MkdirTemp(parent, ".slot-auth-q-*")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(probeRoot)
+	if err := wscred.RestrictPrivateDir(probeRoot); err != nil {
+		return false, err
+	}
+	quarantinePath := slotCredentialFilePath(harness, probeRoot)
+	if quarantinePath == "" {
+		return false, errors.New("unsupported harness credential path")
+	}
+	if qParent := filepath.Dir(quarantinePath); qParent != probeRoot {
+		if err := os.MkdirAll(qParent, 0o700); err != nil {
+			return false, err
+		}
+		if err := wscred.RestrictPrivateDir(qParent); err != nil {
+			return false, err
+		}
+	}
+	if err := os.Rename(credPath, quarantinePath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !wscred.SlotAuthReady(harness, probeRoot) {
+		return false, nil
+	}
+	// A concurrent harness published valid credentials right before quarantine.
+	// Restore that winner without clobbering any even-newer valid file.
+	if linkErr := publishPrivateFileExclusive(quarantinePath, credPath); linkErr == nil {
+		return true, nil
+	} else if !errors.Is(linkErr, os.ErrExist) {
+		return false, linkErr
+	}
+	if wscred.SlotAuthReady(harness, slotDir) {
+		return true, nil
+	}
+	if err := wsstate.AtomicReplaceFile(quarantinePath, credPath); err != nil {
+		return false, err
+	}
+	return true, nil
 }
