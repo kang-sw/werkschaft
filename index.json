@@ -527,6 +527,9 @@
     "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
       "registered_at": "2026-12-03T22:24:12Z"
     },
+    "261204-feat-werk-compactor-ephemeral-pool-and-memory-hooks": {
+      "registered_at": "2026-12-04T07:25:00Z"
+    },
     "261204-feat-werk-local-model-context-window-probe": {
       "registered_at": "2026-12-04T06:18:33Z",
       "lease": {
