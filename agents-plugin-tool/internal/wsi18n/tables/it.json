@@ -3260,6 +3260,8 @@
   "js.settings.key.dashboard.voice_openrouter_model.label": "Modello di trascrizione OpenRouter",
   "js.settings.key.dashboard.voice_openrouter_shared_key.description": "Consente alla trascrizione vocale di OpenRouter di riutilizzare la chiave API Werk OpenRouter (Account) invece di richiedere una chiave OpenRouter (Voce) dedicata.",
   "js.settings.key.dashboard.voice_openrouter_shared_key.label": "Riutilizza la chiave Werk OpenRouter per la voce",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.description": "Durante la registrazione: 0 silenzia l’uscita del sistema; 1–99 è una percentuale del volume attuale; 100 disattiva l’attenuazione.",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.label": "Volume di uscita durante la registrazione",
   "js.settings.key.exec.native_tool_removal.description": "Avvia le sessioni ospitate dalla dashboard per questo harness senza gli strumenti nativi di shell e di processi in background; i comandi passano dagli strumenti ws exec. Si applica a ogni nuovo avvio del processo; disattiva per mantenere gli strumenti nativi.",
   "js.settings.key.exec.native_tool_removal.label": "Sostituisci gli strumenti shell nativi",
   "js.settings.key.git.merge_size_extensions.description": "Estensioni separate da spazi sottoposte alla verifica della dimensione.",

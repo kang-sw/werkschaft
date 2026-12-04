@@ -32,6 +32,12 @@
     return false;
   }
 
+  function duckPercent(raw) {
+    var text = String(raw == null ? "" : raw).trim();
+    var n = Number(text);
+    return text && Number.isInteger(n) ? Math.max(0, Math.min(100, n)) : 15;
+  }
+
   function computeEffectiveVoiceConfig(entries) {
     var byKey = Object.create(null);
     (entries || []).forEach(function (e) { if (e && e.key) byKey[e.key] = e; });
@@ -58,6 +64,7 @@
       sharedEffective: sharedEffective,
       openrouterModel: str("dashboard.voice_openrouter_model"),
       voiceModel: str("dashboard.voice_model"),
+      pttDuckVolumePercent: duckPercent(byKey["dashboard.voice_ptt_duck_volume_percent"] && byKey["dashboard.voice_ptt_duck_volume_percent"].value),
       language: str("dashboard.voice_language")
     };
   }
@@ -131,6 +138,35 @@
     sectionEl.append(head, plWrap, hintEl, liveEl, noticeEl, rowsEl);
     if (vmod) sectionEl.append(vmod.languageEl);
 
+    var duckRow = el("label", "vduck");
+    var duckCopy = el("span", "vduck-copy");
+    var duckDesc = el("span", "vsec-sub", t("js.settings.key.dashboard.voice_ptt_duck_volume_percent.description"));
+    duckDesc.id = "voice-duck-description";
+    duckCopy.append(el("span", "", t("js.settings.key.dashboard.voice_ptt_duck_volume_percent.label")), duckDesc);
+    var duckInput = el("input", "vduck-input");
+    duckInput.type = "number";
+    duckInput.min = "0";
+    duckInput.max = "100";
+    duckInput.step = "1";
+    duckInput.setAttribute("aria-describedby", duckDesc.id);
+    duckInput.dataset.voiceDuck = "1";
+    duckRow.append(duckCopy, duckInput, el("span", "vsec-sub", t("js.settings.unit.percent")));
+    sectionEl.append(duckRow);
+    duckInput.addEventListener("change", function () {
+      var prev = voiceCfg.pttDuckVolumePercent;
+      var next = duckPercent(duckInput.value);
+      duckInput.value = String(next);
+      duckInput.disabled = true;
+      setNotice("");
+      saveGlobalConfig("dashboard.voice_ptt_duck_volume_percent", next).then(function () {
+        voiceCfg.pttDuckVolumePercent = next;
+        onChange();
+      }, function (err) {
+        duckInput.value = String(prev);
+        setNotice(errorText(err && err.code));
+      }).finally(function () { duckInput.disabled = false; });
+    });
+
     var voiceCfg = {
       order: ["native"],
       storedOrder: [],
@@ -139,6 +175,7 @@
       sharedEffective: false,
       openrouterModel: "",
       voiceModel: "",
+      pttDuckVolumePercent: 15,
       language: ""
     };
     var nativeStatus = readNativeStatus();
@@ -889,6 +926,7 @@
     }
 
     function render() {
+      if (!duckInput.disabled) duckInput.value = String(voiceCfg.pttDuckVolumePercent);
       renderPowerline();
       renderRows();
       if (modal.open) renderOpenRouterModal();

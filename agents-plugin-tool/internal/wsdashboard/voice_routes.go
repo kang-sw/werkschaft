@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,12 +25,14 @@ const (
 	voicePrefix = "/api/voice/"
 
 	// Global settings keys declared in dashboard-config-manifest.json.
-	VoiceBackendKey             = "dashboard.voice_backend"
-	VoiceBackendOrderKey        = "dashboard.voice_backend_order"
-	VoiceOpenRouterSharedKeyKey = "dashboard.voice_openrouter_shared_key"
-	VoiceModelKey               = "dashboard.voice_model"
-	VoiceOpenRouterModelKey     = "dashboard.voice_openrouter_model"
-	VoiceLanguageKey            = "dashboard.voice_language"
+	VoiceBackendKey                  = "dashboard.voice_backend"
+	VoiceBackendOrderKey             = "dashboard.voice_backend_order"
+	VoiceOpenRouterSharedKeyKey      = "dashboard.voice_openrouter_shared_key"
+	VoiceModelKey                    = "dashboard.voice_model"
+	VoiceOpenRouterModelKey          = "dashboard.voice_openrouter_model"
+	VoiceLanguageKey                 = "dashboard.voice_language"
+	VoicePTTDuckVolumePercentKey     = "dashboard.voice_ptt_duck_volume_percent"
+	DefaultVoicePTTDuckVolumePercent = 15
 
 	// VoiceBackendNative is the backend ID for OS-native desktop STT.
 	VoiceBackendNative = "native"
@@ -72,24 +75,34 @@ type VoiceSelection struct {
 }
 
 type voiceCapabilitiesResponse struct {
-	Backends            []VoiceBackendCapability `json:"backends"`
-	Order               []string                 `json:"order"`
-	Selected            *VoiceSelection          `json:"selected"`
-	OpenRouterSharedKey bool                     `json:"openrouter_shared_key"`
-	Language            string                   `json:"language,omitempty"`
-	LegacyBackend       string                   `json:"legacy_backend,omitempty"`
-	LegacyModel         string                   `json:"legacy_model,omitempty"`
-	Error               string                   `json:"error,omitempty"`
+	PTTDuckVolumePercent int                      `json:"ptt_duck_volume_percent"`
+	Backends             []VoiceBackendCapability `json:"backends"`
+	Order                []string                 `json:"order"`
+	Selected             *VoiceSelection          `json:"selected"`
+	OpenRouterSharedKey  bool                     `json:"openrouter_shared_key"`
+	Language             string                   `json:"language,omitempty"`
+	LegacyBackend        string                   `json:"legacy_backend,omitempty"`
+	LegacyModel          string                   `json:"legacy_model,omitempty"`
+	Error                string                   `json:"error,omitempty"`
 }
 
 type voiceSettings struct {
-	Backend             string
-	BackendOrder        string
-	Model               string
-	OpenRouterModel     string
-	Language            string
-	OpenRouterSharedKey bool
-	OpenRouterSharedSet bool
+	PTTDuckVolumePercent    int
+	PTTDuckVolumePercentSet bool
+	Backend                 string
+	BackendOrder            string
+	Model                   string
+	OpenRouterModel         string
+	Language                string
+	OpenRouterSharedKey     bool
+	OpenRouterSharedSet     bool
+}
+
+func (s voiceSettings) effectivePTTDuckVolumePercent() int {
+	if !s.PTTDuckVolumePercentSet {
+		return DefaultVoicePTTDuckVolumePercent
+	}
+	return max(0, min(100, s.PTTDuckVolumePercent))
 }
 
 func (s voiceSettings) effectiveOrder() []string {
@@ -264,14 +277,17 @@ func (d *Daemon) readVoiceSettings() voiceSettings {
 	}
 	global := layers[wsconfig.ScopeGlobal].Overrides
 	rawShared, sharedSet := global[VoiceOpenRouterSharedKeyKey]
+	duck, duckErr := strconv.Atoi(strings.TrimSpace(global[VoicePTTDuckVolumePercentKey]))
 	return voiceSettings{
-		Backend:             strings.TrimSpace(global[VoiceBackendKey]),
-		BackendOrder:        strings.TrimSpace(global[VoiceBackendOrderKey]),
-		Model:               strings.TrimSpace(global[VoiceModelKey]),
-		OpenRouterModel:     strings.TrimSpace(global[VoiceOpenRouterModelKey]),
-		Language:            strings.TrimSpace(global[VoiceLanguageKey]),
-		OpenRouterSharedKey: strings.EqualFold(strings.TrimSpace(rawShared), "true"),
-		OpenRouterSharedSet: sharedSet,
+		PTTDuckVolumePercent:    max(0, min(100, duck)),
+		PTTDuckVolumePercentSet: duckErr == nil,
+		Backend:                 strings.TrimSpace(global[VoiceBackendKey]),
+		BackendOrder:            strings.TrimSpace(global[VoiceBackendOrderKey]),
+		Model:                   strings.TrimSpace(global[VoiceModelKey]),
+		OpenRouterModel:         strings.TrimSpace(global[VoiceOpenRouterModelKey]),
+		Language:                strings.TrimSpace(global[VoiceLanguageKey]),
+		OpenRouterSharedKey:     strings.EqualFold(strings.TrimSpace(rawShared), "true"),
+		OpenRouterSharedSet:     sharedSet,
 	}
 }
 
@@ -368,13 +384,14 @@ func (d *Daemon) handleVoiceCapabilities(w http.ResponseWriter, _ *http.Request)
 		legacyModel = settings.OpenRouterModel
 	}
 	writeJSON(w, http.StatusOK, voiceCapabilitiesResponse{
-		Backends:            backends,
-		Order:               order,
-		Selected:            selected,
-		OpenRouterSharedKey: sharedEffective,
-		Language:            settings.Language,
-		LegacyBackend:       settings.Backend,
-		LegacyModel:         legacyModel,
+		Backends:             backends,
+		Order:                order,
+		Selected:             selected,
+		OpenRouterSharedKey:  sharedEffective,
+		PTTDuckVolumePercent: settings.effectivePTTDuckVolumePercent(),
+		Language:             settings.Language,
+		LegacyBackend:        settings.Backend,
+		LegacyModel:          legacyModel,
 	})
 }
 

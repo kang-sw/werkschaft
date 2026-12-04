@@ -3260,6 +3260,8 @@
   "js.settings.key.dashboard.voice_openrouter_model.label": "OpenRouter 转写模型",
   "js.settings.key.dashboard.voice_openrouter_shared_key.description": "开启后，OpenRouter 语音转写可复用账户中的 Werk OpenRouter API 密钥，而无需单独配置 OpenRouter（语音）密钥。",
   "js.settings.key.dashboard.voice_openrouter_shared_key.label": "语音复用 Werk OpenRouter 密钥",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.description": "录音期间：0 将系统输出静音；1–99 为当前音量的百分比；100 禁用音量降低。",
+  "js.settings.key.dashboard.voice_ptt_duck_volume_percent.label": "录音时的输出音量",
   "js.settings.key.exec.native_tool_removal.description": "以不含原生 Shell 和后台进程工具的方式启动此 harness 的仪表板托管会话，命令改由 ws exec 工具执行。每次启动新进程时生效；关闭则保留原生工具。",
   "js.settings.key.exec.native_tool_removal.label": "替换原生 Shell 工具",
   "js.settings.key.git.merge_size_extensions.description": "以空格分隔的文件扩展名，供合并大小检查使用。",
