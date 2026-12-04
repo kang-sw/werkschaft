@@ -200,6 +200,12 @@ function makeMiniDom() {
     scrollingElement: html,
     activeElement: null,
     createElement: tag => new El(tag),
+    createElementNS: (ns, tag) => {
+      assert.equal(ns, 'http://www.w3.org/2000/svg');
+      const el = new El(tag);
+      el.namespaceURI = ns;
+      return el;
+    },
     getElementById: id => html.querySelector('#' + id),
     querySelector: sel => html.querySelector(sel),
     querySelectorAll: sel => html.querySelectorAll(sel),
@@ -338,6 +344,28 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
   const ovCards = layer.querySelectorAll('.d-ov-card');
   assert.equal(ovCards.length, 2, 'overlay renders lightweight summary cards for topic and bcard');
   assert.equal(ovCards[0].getAttribute('data-ov-topic'), 'alpha');
+  const icon = ovCards[0].querySelector('svg');
+  assert.equal(icon.namespaceURI, 'http://www.w3.org/2000/svg');
+  assert.equal(icon.getAttribute('aria-hidden'), 'true');
+  const mapping = {
+    implementing: 'st-impl', researching: 'st-research', discussing: 'st-discuss',
+    waiting: 'st-wait', 'awaiting-confirmation': 'st-confirm', closed: 'check',
+    unknown: 'st-wait', '': 'st-wait',
+  };
+  for (const [state, glyph] of Object.entries(mapping)) {
+    topic.setAttribute('data-state', state);
+    win.WsOverview.refresh();
+    assert.equal(ovCards[0].querySelector('use').getAttribute('href'), '#i-' + glyph, state);
+  }
+  topic.removeAttribute('data-state');
+  topic.classList.add('closed');
+  win.WsOverview.refresh();
+  assert.equal(ovCards[0].querySelector('use').getAttribute('href'), '#i-check');
+  topic.classList.remove('closed');
+  topic.setAttribute('data-state', 'discussing');
+  win.WsOverview.refresh();
+  assert.equal(ovCards[1].querySelector('use').getAttribute('href'), '#i-board');
+
   assert.equal(ovCards[0].getAttribute('role'), 'button');
   assert.equal(ovCards[0].getAttribute('aria-label'), 'Alpha Topic');
   assert.equal(ovCards[0].querySelector('.d-ov-title').textContent, 'Alpha Topic');
@@ -408,6 +436,8 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
 });
 
 test('dashboard-overview.css and dashboard-board.css obey stacking, zero-folding, and zero-:has() contracts', () => {
+  assert.match(overviewCSS, /\.d-ov-dot > \.i\s*\{[^}]*width: 15px;[^}]*height: 15px;[^}]*flex-shrink: 0/);
+  assert.doesNotMatch(overviewCSS, /\.d-ov-dot[^}]*background:/, 'state indicator is an SVG glyph');
   assert.match(shellCSS, /--z-overview:\s*50;/, 'shell token defines --z-overview: 50 between panels (40) and popovers (60)');
   assert.match(overviewCSS, /\.d-ov-layer\s*\{[^}]*z-index:\s*var\(--z-overview,\s*50\)/, 'overlay layer stacks at --z-overview');
   assert.match(boardCSS, /\.board-state-pop\.tpop\s*\{[^}]*z-index:\s*var\(--z-popovers,\s*60\)/, 'board state popover stacks above overview at --z-popovers');
