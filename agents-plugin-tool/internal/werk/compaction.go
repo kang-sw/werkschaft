@@ -19,6 +19,7 @@ type CompactionSummaryRequest struct {
 	Evidence        string
 	Dialog          string
 	PreviousSummary string
+	PriorSummary    *wscompact.LeadSummary
 	Ticket          string
 	Phase           string
 	Playbook        string
@@ -29,11 +30,12 @@ type CompactionSummaryRequest struct {
 type CompactionState = wscompact.CompactionState
 
 type checkpointLine struct {
-	K        string `json:"k"`
-	ID       string `json:"id"`
-	At       int64  `json:"at"`
-	Sequence uint64 `json:"sequence"`
-	Summary  string `json:"summary"`
+	K                 string                     `json:"k"`
+	ID                string                     `json:"id"`
+	At                int64                      `json:"at"`
+	Sequence          uint64                     `json:"sequence"`
+	Summary           string                     `json:"summary"`
+	StructuredSummary *wscompact.SummarySnapshot `json:"structured_summary,omitempty"`
 }
 
 func (c *checkpointLine) next() uint64 {
@@ -44,10 +46,13 @@ func (c *checkpointLine) next() uint64 {
 }
 
 func (c *checkpointLine) event(replayed bool) Line {
-	return Line{T: LineCheckpoint, ID: c.ID, At: c.At, Checkpoint: c.Sequence, Text: c.Summary, Replayed: replayed}
+	return Line{
+		T: LineCheckpoint, ID: c.ID, At: c.At, Checkpoint: c.Sequence,
+		Text: c.Summary, CompactionSummary: c.StructuredSummary, Replayed: replayed,
+	}
 }
 
-func (a *Agent) reportCompaction(ctx context.Context, lead *wscompact.LeadSummary) {
+func (a *Agent) reportCompaction(ctx context.Context, draft *wscompact.LeadDraft) {
 	var err error
 	defer func() {
 		if recover() != nil {
@@ -57,12 +62,12 @@ func (a *Agent) reportCompaction(ctx context.Context, lead *wscompact.LeadSummar
 			a.out.line(Line{T: LineCompactFailed, Error: Scrub(err.Error())})
 		}
 	}()
-	err = a.compactWithSummary(ctx, lead)
+	err = a.compactWithSummary(ctx, draft)
 }
 
 func (a *Agent) compact(ctx context.Context) error { return a.compactWithSummary(ctx, nil) }
 
-func (a *Agent) compactWithSummary(ctx context.Context, lead *wscompact.LeadSummary) error {
+func (a *Agent) compactWithSummary(ctx context.Context, draft *wscompact.LeadDraft) error {
 	if a.journal.id != "" && a.journal.end == nil {
 		return errors.New("compaction requires a finished turn")
 	}
@@ -75,27 +80,74 @@ func (a *Agent) compactWithSummary(ctx context.Context, lead *wscompact.LeadSumm
 		return err
 	}
 	dialog := archive.dialog(reference)
-	var evidence, previousSummary string
+	postCutDialog := archive.postCutDialog(reference)
+	hasDelta := archive.hasPostCutDelta()
+
 	var since time.Time
+	var priorSummary *wscompact.LeadSummary
 	if prior != nil {
-		previousSummary = boundedText(Scrub(prior.Summary, a.cfg.SummarySecrets...), 16<<10)
-		evidence = "Previous checkpoint (background only):\n" + previousSummary + "\n\n"
 		since = time.UnixMilli(prior.At)
+		if prior.StructuredSummary != nil {
+			priorSummary = prior.StructuredSummary.Summary()
+		}
+		if priorSummary == nil {
+			priorSummary = wscompact.ParseCheckpointSummary(prior.Summary)
+		}
 	}
+	if priorSummary == nil && a.cfg.PriorSummary != nil {
+		priorSummary = a.cfg.PriorSummary(ctx)
+	}
+
 	var prose []string
+	var rereadPaths []string
 	var rereads string
-	if lead != nil {
-		prose = make([]string, len(lead.Prose))
-		for i, text := range lead.Prose {
+	switch {
+	case draft != nil:
+		var base *wscompact.LeadDraft
+		if !hasDelta {
+			base = wscompact.DraftFromSummary(priorSummary)
+		} else {
+			base = wscompact.ProseOnlyDraft(priorSummary)
+		}
+		merged := draft.Overlay(base).Summary()
+		prose = make([]string, len(merged.Prose))
+		for i, text := range merged.Prose {
 			// Caller-supplied prose is carried whole; only model-generated prose is bounded.
 			prose[i] = Scrub(text, a.cfg.SummarySecrets...)
 		}
-		rereads = a.compactRereads(lead.Paths)
-	} else {
+		rereadPaths = merged.Paths
+		rereads = a.compactRereads(rereadPaths)
+	case !hasDelta:
+		// Zero meaningful post-cut delta: skip LLM summarization and carry
+		// prior prose and reread paths verbatim while refreshing machine state
+		// and rolling dialog.
+		prose = make([]string, len(wscompact.ProseFields()))
+		if priorSummary != nil {
+			for i := range prose {
+				if i < len(priorSummary.Prose) {
+					prose[i] = Scrub(priorSummary.Prose[i], a.cfg.SummarySecrets...)
+				}
+			}
+			rereadPaths = append([]string(nil), priorSummary.Paths...)
+			rereads = a.compactRereads(rereadPaths)
+		}
+	default:
+		priorProseOnly := wscompact.ProseOnlyDraft(priorSummary).Summary()
+		if priorProseOnly.Empty() {
+			priorProseOnly = nil
+		}
+		previousSummary := formatPriorProseJSON(priorProseOnly, a.cfg.SummarySecrets)
+		evidence := postCutDialog
+		if previousSummary != "" {
+			evidence = "Previous structured summary (prose only):\n" + previousSummary + "\n\n" + postCutDialog
+		}
 		if a.cfg.SummarizeCompaction != nil {
 			candidate, handled, hookErr := a.cfg.SummarizeCompaction(ctx, CompactionSummaryRequest{
-				Lead: a.cfg.Lead, Evidence: evidence + dialog, Dialog: dialog, PreviousSummary: previousSummary,
-				Ticket: Scrub(archive.ticket, a.cfg.SummarySecrets...), Phase: Scrub(archive.phase, a.cfg.SummarySecrets...), Playbook: Scrub(archive.playbook, a.cfg.SummarySecrets...),
+				Lead: a.cfg.Lead, Evidence: evidence, Dialog: postCutDialog, PreviousSummary: previousSummary,
+				PriorSummary: priorProseOnly,
+				Ticket: Scrub(archive.effectiveTicket(), a.cfg.SummarySecrets...),
+				Phase:  Scrub(archive.effectivePhase(), a.cfg.SummarySecrets...),
+				Playbook: Scrub(archive.effectivePlaybook(), a.cfg.SummarySecrets...),
 			})
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -114,7 +166,7 @@ func (a *Agent) compactWithSummary(ctx context.Context, lead *wscompact.LeadSumm
 		}
 		if prose == nil {
 			var err error
-			prose, err = a.compactModelProse(ctx, evidence+dialog)
+			prose, err = a.compactModelProse(ctx, evidence)
 			if err != nil {
 				return err
 			}
@@ -127,9 +179,15 @@ func (a *Agent) compactWithSummary(ctx context.Context, lead *wscompact.LeadSumm
 	if a.cfg.CompactionState != nil {
 		state = a.cfg.CompactionState(since)
 	}
+	effective := &wscompact.LeadSummary{Prose: prose, Paths: rereadPaths}
+	var structured *wscompact.SummarySnapshot
+	if _, ok := wscompact.EncodeCompactionSummaryMeta(effective, a.cfg.SummarySecrets...); ok {
+		structured = wscompact.SnapshotFromSummary(effective, a.cfg.SummarySecrets...)
+	}
 	checkpoint := &checkpointLine{
 		K: "checkpoint", ID: NewSessionID(), At: a.now().UnixMilli(), Sequence: a.store.checkpointLine().next(),
-		Summary: archive.summary(state, prose, dialog, a.cfg.Lead, rereads),
+		Summary:           archive.summary(state, prose, dialog, a.cfg.Lead, rereads),
+		StructuredSummary: structured,
 	}
 	if err := a.log.commit(checkpoint); err != nil {
 		return fmt.Errorf("save the compaction checkpoint: %w", err)
@@ -141,6 +199,21 @@ func (a *Agent) compactWithSummary(ctx context.Context, lead *wscompact.LeadSumm
 	a.store.setCheckpoint(checkpoint)
 	a.out.line(checkpoint.event(false))
 	return nil
+}
+
+func formatPriorProseJSON(prior *wscompact.LeadSummary, secrets []string) string {
+	if prior == nil {
+		return ""
+	}
+	snap := wscompact.SnapshotFromSummary(&wscompact.LeadSummary{Prose: prior.Prose}, secrets...)
+	if snap == nil {
+		return ""
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return ""
+	}
+	return boundedText(string(raw), 16<<10)
 }
 
 func (a *Agent) compactModelProse(ctx context.Context, evidence string) ([]string, error) {
@@ -223,11 +296,55 @@ func readCompactProse(response *Response, secrets []string) ([]string, error) {
 }
 
 type compactArchive struct {
-	secrets  []string
-	items    []wscompact.DialogItem
-	ticket   string
-	phase    string
-	playbook string
+	secrets      []string
+	items        []wscompact.DialogItem
+	postCutStart int
+	preTicket    string
+	prePhase     string
+	prePlaybook  string
+	postTicket   string
+	postPhase    string
+	postPlaybook string
+}
+
+func (a *compactArchive) markCheckpoint() {
+	if a == nil {
+		return
+	}
+	if a.postTicket != "" {
+		a.preTicket, a.prePhase = a.postTicket, a.postPhase
+		a.postTicket, a.postPhase = "", ""
+	}
+	if a.postPlaybook != "" {
+		a.prePlaybook = a.postPlaybook
+		a.postPlaybook = ""
+	}
+	a.postCutStart = len(a.items)
+}
+
+func (a *compactArchive) hasPostCutDelta() bool {
+	return a != nil && len(a.items) > a.postCutStart
+}
+
+func (a *compactArchive) effectiveTicket() string {
+	if a.postTicket != "" {
+		return a.postTicket
+	}
+	return a.preTicket
+}
+
+func (a *compactArchive) effectivePhase() string {
+	if a.postTicket != "" {
+		return a.postPhase
+	}
+	return a.prePhase
+}
+
+func (a *compactArchive) effectivePlaybook() string {
+	if a.postPlaybook != "" {
+		return a.postPlaybook
+	}
+	return a.prePlaybook
 }
 
 var ticketRefRE = wscompact.TicketRefRE
@@ -312,11 +429,11 @@ func (a *compactArchive) observeCall(name, raw string) {
 				continue
 			}
 			if ticket := ticketRefRE.FindString(value); ticket != "" {
-				a.ticket, a.phase = ticket, ""
-				if json.Unmarshal(scope["phase"], &a.phase) != nil {
+				a.postTicket, a.postPhase = ticket, ""
+				if json.Unmarshal(scope["phase"], &a.postPhase) != nil {
 					var phase int
 					if json.Unmarshal(scope["phase"], &phase) == nil && phase > 0 {
-						a.phase = fmt.Sprint(phase)
+						a.postPhase = fmt.Sprint(phase)
 					}
 				}
 				break
@@ -333,7 +450,7 @@ func (a *compactArchive) observeCall(name, raw string) {
 
 func (a *compactArchive) notePlaybook(name string) {
 	if pb := wscompact.NormalizePlaybook(name); pb != "" {
-		a.playbook = pb
+		a.postPlaybook = pb
 	}
 }
 
@@ -341,12 +458,16 @@ func (a *compactArchive) dialog(path string) string {
 	return wscompact.BuildDialog("Raw conversation log (relative to the session directory): "+path, a.items, dialogBytes, a.secrets...)
 }
 
+func (a *compactArchive) postCutDialog(path string) string {
+	return wscompact.BuildDialog("Raw conversation log (relative to the session directory): "+path, a.items[a.postCutStart:], dialogBytes, a.secrets...)
+}
+
 func (a *compactArchive) summary(state CompactionState, prose []string, dialog string, lead bool, rereads string) string {
 	return wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:     lead,
-		Ticket:   a.ticket,
-		Phase:    a.phase,
-		Playbook: a.playbook,
+		Ticket:   a.effectiveTicket(),
+		Phase:    a.effectivePhase(),
+		Playbook: a.effectivePlaybook(),
 		State:    state,
 		Prose:    prose,
 		Rereads:  rereads,

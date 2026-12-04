@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsawake"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
@@ -137,6 +138,12 @@ const (
 // identity of its own; the attached ws-mcp gets them blank.
 var mailboxIdentityEnv = []string{"WS_MAILBOX", "WS_MAILBOX_AUTO"}
 
+// AuditViewReader reads a session's persisted audit events (implemented by
+// *wsauditstore.Store) at quiescent compaction and handoff boundaries.
+type AuditViewReader interface {
+	View(ctx context.Context, session string) (wsauditstore.View, error)
+}
+
 // Options configures a Runner.
 type Options struct {
 	// Lead lifecycle observers run on c.loop, only for hosted top-level leads
@@ -247,6 +254,10 @@ type Options struct {
 	// duplicates. The holder manager should offer its audit channel
 	// (wsholder.Options.AuditChannel) when this is set.
 	AuditSink wsaudit.Sink
+	// AuditViewer optionally supplies read access to persisted audit events
+	// for compaction summary carryover. When nil, the runner uses AuditSink
+	// if it implements AuditViewReader (as *wsauditstore.Store does).
+	AuditViewer AuditViewReader
 	// MailLegend places the sender legend on one submission of claimed mail
 	// (a steer, or a turn's held mail): texts are exactly the mail texts
 	// submitted together, in order, and senders the reply-ids Drain gave

@@ -15,6 +15,7 @@ import (
 
 	"github.com/gofrs/flock"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -224,11 +225,12 @@ func (s *Store) readSegment(archive *compactArchive) ([]json.RawMessage, int64, 
 				User     json.RawMessage `json:"user"`
 				End      *durableEnd     `json:"end"`
 				Item     json.RawMessage `json:"item"`
-				Response *Response       `json:"response"`
-				Summary  string          `json:"summary"`
-				ID       string          `json:"id"`
-				At       int64           `json:"at"`
-				Sequence uint64          `json:"sequence"`
+				Response          *Response                  `json:"response"`
+				Summary           string                     `json:"summary"`
+				StructuredSummary *wscompact.SummarySnapshot `json:"structured_summary"`
+				ID                string                     `json:"id"`
+				At                int64                      `json:"at"`
+				Sequence          uint64                     `json:"sequence"`
 			}
 			if err := json.Unmarshal(line, &l); err != nil {
 				break
@@ -277,7 +279,11 @@ func (s *Store) readSegment(archive *compactArchive) ([]json.RawMessage, int64, 
 				if !ValidSessionID(l.ID) || l.Summary == "" || l.Sequence != s.checkpoint.next() || (s.turnJournal.id != "" && s.turnJournal.end == nil) {
 					return nil, 0, errors.New("invalid conversation checkpoint")
 				}
-				s.checkpoint = &checkpointLine{K: l.K, ID: l.ID, At: l.At, Sequence: l.Sequence, Summary: l.Summary}
+				s.checkpoint = &checkpointLine{
+					K: l.K, ID: l.ID, At: l.At, Sequence: l.Sequence,
+					Summary: l.Summary, StructuredSummary: l.StructuredSummary,
+				}
+				archive.markCheckpoint()
 				items = []json.RawMessage{userItem(l.Summary)}
 				s.turnJournal.selectCheckpoint()
 				clear(s.fileIntents)

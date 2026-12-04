@@ -73,19 +73,27 @@ func TestSummarizeCompactionHook(t *testing.T) {
 				strings.Contains(cp.Summary, strings.Repeat("x", wscompact.ProseFieldBytes+1)) {
 				t.Fatal("invalid/sensitive/unbounded checkpoint")
 			}
+			// Zero-delta repeat compact skips the hook and reuses prior summary.
 			must(t, a.compact(context.Background()))
-			if len(requests) != 2 || requests[1].PreviousSummary == "" || !strings.Contains(requests[1].Evidence, "Previous checkpoint") {
-				t.Fatal("prior checkpoint was not passed to hook")
+			if len(requests) != 1 || len(model.requests()) != 0 {
+				t.Fatalf("zero-delta compact invoked summarizer: hooks=%d model=%d", len(requests), len(model.requests()))
+			}
+			// A new post-cut turn triggers the hook with structured prior summary and strictly post-cut dialog.
+			a.append(userItem("Follow up turn after first cut"))
+			must(t, a.compact(context.Background()))
+			if len(requests) != 2 || requests[1].PreviousSummary == "" || requests[1].PriorSummary == nil ||
+				!strings.Contains(requests[1].Dialog, "Follow up turn") || strings.Contains(requests[1].Dialog, "private") {
+				t.Fatalf("prior structured summary or post-cut delta missing on second hook call: %+v", requests[1])
 			}
 			a.cfg.SummarizeCompaction = func(context.Context, CompactionSummaryRequest) ([]string, bool, error) {
 				t.Error("explicit summary entered hook")
 				return nil, false, nil
 			}
-			must(t, a.compactWithSummary(context.Background(), &wscompact.LeadSummary{Prose: []string{strings.Repeat("verbatim", 500)}}))
+			must(t, a.compactWithSummary(context.Background(), wscompact.DraftFromSummary(&wscompact.LeadSummary{Prose: []string{strings.Repeat("verbatim", 500)}})))
 			if !strings.Contains(a.store.checkpointLine().Summary, strings.Repeat("verbatim", 500)) {
 				t.Fatal("explicit summary was bounded")
 			}
-			must(t, a.compactWithSummary(context.Background(), &wscompact.LeadSummary{}))
+			must(t, a.compactWithSummary(context.Background(), wscompact.NewLeadDraft()))
 			if len(model.requests()) != 0 {
 				t.Fatal("mechanical explicit checkpoint invoked model")
 			}

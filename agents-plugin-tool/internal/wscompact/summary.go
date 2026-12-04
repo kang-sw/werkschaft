@@ -59,6 +59,20 @@ func (s *LeadSummary) Empty() bool {
 	return true
 }
 
+// Clone returns a deep copy of s with a full-length Prose slice, or nil when s
+// is nil.
+func (s *LeadSummary) Clone() *LeadSummary {
+	if s == nil {
+		return nil
+	}
+	out := &LeadSummary{Prose: make([]string, len(ProseFields()))}
+	copy(out.Prose, s.Prose)
+	if len(s.Paths) > 0 {
+		out.Paths = append([]string(nil), s.Paths...)
+	}
+	return out
+}
+
 // LeadDraft is a leniently parsed lead_summary that remembers which fields the
 // caller actually supplied, so a retry can overlay only what changed.
 type LeadDraft struct {
@@ -72,6 +86,384 @@ type LeadDraft struct {
 func NewLeadDraft() *LeadDraft {
 	n := len(ProseFields())
 	return &LeadDraft{Prose: make([]string, n), Has: make([]bool, n)}
+}
+
+// DraftFromSummary converts s into a LeadDraft whose non-blank prose fields
+// and reread paths are marked present. A nil or empty summary returns an empty
+// draft.
+func DraftFromSummary(s *LeadSummary) *LeadDraft {
+	out := NewLeadDraft()
+	if s == nil {
+		return out
+	}
+	for i := range out.Prose {
+		if i < len(s.Prose) {
+			if text := strings.TrimSpace(s.Prose[i]); text != "" {
+				out.Prose[i] = text
+				out.Has[i] = true
+			}
+		}
+	}
+	if len(s.Paths) > 0 {
+		out.Paths = append([]string(nil), s.Paths...)
+		out.HasReread = true
+	}
+	return out
+}
+
+// ProseOnlyDraft converts s into a LeadDraft carrying only its non-blank prose
+// fields (dropping reread paths so single-shot delta merges never keep stale
+// reread paths sticky).
+func ProseOnlyDraft(s *LeadSummary) *LeadDraft {
+	out := DraftFromSummary(s)
+	out.Paths = nil
+	out.HasReread = false
+	return out
+}
+
+// SummarySnapshot is the T0 structured compaction summary shape persisted in
+// wsaudit.Envelope.Meta[wsaudit.MetaCompactionSummary] and werk checkpoint
+// records. Empty fields are omitted to keep JSONL records compact.
+type SummarySnapshot struct {
+	UserPreferences     string   `json:"user_preferences,omitempty"`
+	WorkingPractices    string   `json:"working_practices,omitempty"`
+	UnrecordedDecisions string   `json:"unrecorded_decisions,omitempty"`
+	CurrentWork         string   `json:"current_work,omitempty"`
+	NextStep            string   `json:"next_step,omitempty"`
+	MoodRapport         string   `json:"mood_rapport,omitempty"`
+	ResidualDetails     string   `json:"residual_details,omitempty"`
+	Reread              []string `json:"reread,omitempty"`
+}
+
+// Empty reports whether snap carries neither prose nor reread paths.
+func (snap *SummarySnapshot) Empty() bool {
+	if snap == nil {
+		return true
+	}
+	return snap.UserPreferences == "" &&
+		snap.WorkingPractices == "" &&
+		snap.UnrecordedDecisions == "" &&
+		snap.CurrentWork == "" &&
+		snap.NextStep == "" &&
+		snap.MoodRapport == "" &&
+		snap.ResidualDetails == "" &&
+		len(snap.Reread) == 0
+}
+
+// Summary converts snap into a fresh LeadSummary, validating and bounding
+// reread paths. Returns nil when snap is nil or empty.
+func (snap *SummarySnapshot) Summary() *LeadSummary {
+	if snap == nil {
+		return nil
+	}
+	out := &LeadSummary{Prose: []string{
+		strings.Clone(strings.TrimSpace(snap.UserPreferences)),
+		strings.Clone(strings.TrimSpace(snap.WorkingPractices)),
+		strings.Clone(strings.TrimSpace(snap.UnrecordedDecisions)),
+		strings.Clone(strings.TrimSpace(snap.CurrentWork)),
+		strings.Clone(strings.TrimSpace(snap.NextStep)),
+		strings.Clone(strings.TrimSpace(snap.MoodRapport)),
+		strings.Clone(strings.TrimSpace(snap.ResidualDetails)),
+	}}
+	out.Paths = sanitizeRereadPaths(snap.Reread)
+	if out.Empty() {
+		return nil
+	}
+	return out
+}
+
+// SnapshotFromSummary builds a scrubbed SummarySnapshot from s, or nil when s
+// carries no non-blank prose or valid reread paths.
+func SnapshotFromSummary(s *LeadSummary, secrets ...string) *SummarySnapshot {
+	if s == nil {
+		return nil
+	}
+	prose := make([]string, len(ProseFields()))
+	for i := range prose {
+		if i < len(s.Prose) {
+			if text := strings.TrimSpace(Scrub(s.Prose[i], secrets...)); text != "" {
+				prose[i] = strings.Clone(text)
+			}
+		}
+	}
+	var scrubbedPaths []string
+	if len(s.Paths) > 0 {
+		scrubbedPaths = make([]string, 0, len(s.Paths))
+		for _, p := range s.Paths {
+			scrubbedPaths = append(scrubbedPaths, Scrub(p, secrets...))
+		}
+	}
+	snap := &SummarySnapshot{
+		UserPreferences:     prose[0],
+		WorkingPractices:    prose[1],
+		UnrecordedDecisions: prose[2],
+		CurrentWork:         prose[3],
+		NextStep:            prose[4],
+		MoodRapport:         prose[5],
+		ResidualDetails:     prose[6],
+		Reread:              sanitizeRereadPaths(scrubbedPaths),
+	}
+	if snap.Empty() {
+		return nil
+	}
+	return snap
+}
+
+// EncodeCompactionSummaryMeta builds the bounded Meta["compaction_summary"] map
+// for a KindCompaction envelope. It scrubs all strings and returns (nil, false)
+// when the summary is empty or its JSON encoding exceeds MaxSummaryBytes so
+// callers omit the Meta entry and rely on Envelope.Out fallback without
+// triggering wsauditstore.boundMeta truncation of sibling Meta keys.
+func EncodeCompactionSummaryMeta(s *LeadSummary, secrets ...string) (map[string]any, bool) {
+	snap := SnapshotFromSummary(s, secrets...)
+	if snap == nil {
+		return nil, false
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil || len(raw) > MaxSummaryBytes {
+		return nil, false
+	}
+	out := make(map[string]any, len(ProseFields())+1)
+	fields := ProseFields()
+	values := [...]string{
+		snap.UserPreferences,
+		snap.WorkingPractices,
+		snap.UnrecordedDecisions,
+		snap.CurrentWork,
+		snap.NextStep,
+		snap.MoodRapport,
+		snap.ResidualDetails,
+	}
+	for i, field := range fields {
+		if values[i] != "" {
+			out[field.Key] = values[i]
+		}
+	}
+	if len(snap.Reread) > 0 {
+		out["reread"] = append([]string(nil), snap.Reread...)
+	}
+	return out, true
+}
+
+// DecodeCompactionSummaryMeta extracts a fresh LeadSummary from an immutable
+// wsaudit Meta["compaction_summary"] value without mutating raw.
+func DecodeCompactionSummaryMeta(raw any) (*LeadSummary, bool) {
+	if raw == nil {
+		return nil, false
+	}
+	switch v := raw.(type) {
+	case *SummarySnapshot:
+		s := v.Summary()
+		return s, !s.Empty()
+	case SummarySnapshot:
+		s := v.Summary()
+		return s, !s.Empty()
+	case map[string]any:
+		out := &LeadSummary{Prose: make([]string, len(ProseFields()))}
+		for i, field := range ProseFields() {
+			if str, ok := v[field.Key].(string); ok {
+				if trimmed := strings.TrimSpace(str); trimmed != "" {
+					out.Prose[i] = strings.Clone(trimmed)
+				}
+			}
+		}
+		switch paths := v["reread"].(type) {
+		case []string:
+			out.Paths = sanitizeRereadPaths(paths)
+		case []any:
+			rawPaths := make([]string, 0, len(paths))
+			for _, item := range paths {
+				if str, ok := item.(string); ok {
+					rawPaths = append(rawPaths, str)
+				}
+			}
+			out.Paths = sanitizeRereadPaths(rawPaths)
+		}
+		if out.Empty() {
+			return nil, false
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+var xmlAttrUnescaper = strings.NewReplacer(
+	"&quot;", `"`,
+	"&lt;", "<",
+	"&gt;", ">",
+	"&amp;", "&",
+)
+
+// ParseCheckpointSummary recovers carried prose (<lead-summary> or
+// <worker-summary>) and <rereads> paths from a rendered checkpoint XML string
+// (legacy Envelope.Out or oversized summaries omitted from Meta).
+func ParseCheckpointSummary(xml string) *LeadSummary {
+	if strings.TrimSpace(xml) == "" {
+		return nil
+	}
+	out := &LeadSummary{Prose: make([]string, len(ProseFields()))}
+
+	// Restrict summary extraction to before <exec-jobs> / <dialog> when present
+	// so quoted tags inside dialog cannot spoof a summary block.
+	proseSearch := xml
+	if afterSession := strings.Index(proseSearch, "</session>"); afterSession >= 0 {
+		proseSearch = proseSearch[afterSession+len("</session>"):]
+	}
+	for _, stop := range []string{"\n<children>", "\n<exec-jobs>", "\n<rereads>", "\n<dialog>"} {
+		if idx := strings.Index(proseSearch, stop); idx >= 0 {
+			proseSearch = proseSearch[:idx]
+		}
+	}
+	for _, tag := range []string{"lead-summary", "worker-summary"} {
+		openTag := "<" + tag + ">"
+		closeTag := "</" + tag + ">"
+		start := strings.Index(proseSearch, openTag)
+		if start < 0 {
+			continue
+		}
+		rest := proseSearch[start+len(openTag):]
+		end := strings.Index(rest, closeTag)
+		if end < 0 {
+			continue
+		}
+		parseCheckpointProseBlock(rest[:end], out.Prose)
+		break
+	}
+
+	// Restrict reread extraction to after </exec-jobs> when present (matching
+	// BuildCheckpoint layout) so file paths inside dialog or prose cannot spoof
+	// <rereads>.
+	rereadSearch := xml
+	if afterExec := strings.Index(rereadSearch, "</exec-jobs>"); afterExec >= 0 {
+		rereadSearch = rereadSearch[afterExec+len("</exec-jobs>"):]
+	}
+	if start := strings.Index(rereadSearch, "<rereads>"); start >= 0 {
+		rest := rereadSearch[start+len("<rereads>"):]
+		if end := strings.Index(rest, "</rereads>"); end >= 0 {
+			out.Paths = parseCheckpointRereadsBlock(rest[:end])
+		}
+	}
+
+	if out.Empty() {
+		return nil
+	}
+	return out
+}
+
+func parseCheckpointProseBlock(block string, prose []string) {
+	fields := ProseFields()
+	headingIndex := make(map[string]int, len(fields))
+	for i, field := range fields {
+		headingIndex[field.Heading] = i
+	}
+	lines := strings.Split(strings.ReplaceAll(block, "\r\n", "\n"), "\n")
+	current := -1
+	var buf []string
+	flush := func() {
+		if current >= 0 && current < len(prose) {
+			if body := strings.TrimSpace(strings.Join(buf, "\n")); body != "" {
+				prose[current] = strings.Clone(body)
+			}
+		}
+		buf = nil
+	}
+	for _, line := range lines {
+		if rest, ok := strings.CutPrefix(line, "### "); ok {
+			if idx, matched := headingIndex[strings.TrimSpace(rest)]; matched {
+				flush()
+				current = idx
+				continue
+			}
+		}
+		if current >= 0 {
+			buf = append(buf, line)
+		}
+	}
+	flush()
+}
+
+func parseCheckpointRereadsBlock(block string) []string {
+	block = strings.ReplaceAll(block, "\r\n", "\n")
+	var rawPaths []string
+
+	// Split inlined vs deferred subsections.
+	inlinedSection := ""
+	deferredSection := ""
+	inlinedIdx := strings.Index(block, "## Required re-reads (inlined)")
+	deferredIdx := strings.Index(block, "## Required re-reads (to read first)")
+	if inlinedIdx >= 0 {
+		start := inlinedIdx + len("## Required re-reads (inlined)")
+		if deferredIdx > inlinedIdx {
+			inlinedSection = block[start:deferredIdx]
+		} else {
+			inlinedSection = block[start:]
+		}
+	}
+	if deferredIdx >= 0 {
+		start := deferredIdx + len("## Required re-reads (to read first)")
+		if inlinedIdx > deferredIdx {
+			deferredSection = block[start:inlinedIdx]
+		} else {
+			deferredSection = block[start:]
+		}
+	}
+
+	// Parse inlined <file path="...">...</file> entries by stepping over each
+	// closed </file> body so file contents cannot spoof a <file path="..."> tag.
+	for rest := inlinedSection; len(rest) > 0; {
+		openIdx := strings.Index(rest, `<file path="`)
+		if openIdx < 0 {
+			break
+		}
+		afterOpen := rest[openIdx+len(`<file path="`):]
+		closeAttr := strings.Index(afterOpen, `">`)
+		if closeAttr < 0 {
+			break
+		}
+		if nl := strings.IndexByte(afterOpen[:closeAttr], '\n'); nl >= 0 {
+			rest = afterOpen[nl+1:]
+			continue
+		}
+		rawPaths = append(rawPaths, xmlAttrUnescaper.Replace(afterOpen[:closeAttr]))
+		body := afterOpen[closeAttr+len(`">`):]
+		if endFile := strings.Index(body, "</file>"); endFile >= 0 {
+			rest = body[endFile+len("</file>"):]
+		} else {
+			break
+		}
+	}
+
+	// Parse deferred "- <path>" list lines.
+	for _, line := range strings.Split(deferredSection, "\n") {
+		if p, ok := strings.CutPrefix(line, "- "); ok {
+			rawPaths = append(rawPaths, strings.TrimSpace(p))
+		}
+	}
+	return sanitizeRereadPaths(rawPaths)
+}
+
+func sanitizeRereadPaths(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(paths), maxRereads))
+	seen := make(map[string]bool, len(paths))
+	for _, raw := range paths {
+		p := strings.TrimSpace(raw)
+		if !validRereadPath(p) || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, strings.Clone(p))
+		if len(out) >= maxRereads {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // Empty reports whether no field was supplied.
@@ -131,7 +523,7 @@ func LeadSummarySchema() map[string]any {
 	properties := map[string]any{
 		"reread": map[string]any{
 			"type": "array", "maxItems": maxRereads, "items": map[string]any{"type": "string"},
-			"description": "Worktree text files to inline within the byte budget.",
+			"description": "Worktree text files to inline. Single-shot on delta compactions; kept on zero-delta reuse unless set ([] clears).",
 		},
 	}
 	for _, field := range ProseFields() {
@@ -139,7 +531,7 @@ func LeadSummarySchema() map[string]any {
 	}
 	return map[string]any{
 		"type": "object", "properties": properties, "additionalProperties": false,
-		"description": "Self-compaction prose and reread paths. Omitted or empty sections carry nothing forward.",
+		"description": "Self-compaction summary: omit/null keeps prior carried fields, \"\" clears a field, non-empty updates it; reread paths.",
 	}
 }
 

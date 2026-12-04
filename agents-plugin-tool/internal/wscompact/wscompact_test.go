@@ -95,11 +95,11 @@ func TestFormatRereadsBudgetAndEscaping(t *testing.T) {
 	}
 }
 
-func TestBuildRingDialogSlicesAfterLastSuccessfulCompact(t *testing.T) {
+func TestBuildRingDialogRollingAndPostCutSlices(t *testing.T) {
 	compactAt := time.Date(2026, 11, 25, 1, 30, 0, 0, time.UTC)
 	msgAt := time.Date(2026, 11, 25, 1, 31, 0, 0, time.UTC)
 	records := []wslive.RingRecord{
-		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "before compact 260101-feat-old"}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: `<skill name="ws:lead-discuss"> before compact 260101-feat-old`}},
 		{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: false}, At: compactAt},
 		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: `<skill name="ws:lead-run"> work on 261124-feat-ws-managed-compaction`, Truncated: true}, At: msgAt},
 		{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: true, Text: "failed attempt"}},
@@ -128,14 +128,14 @@ func TestBuildRingDialogSlicesAfterLastSuccessfulCompact(t *testing.T) {
 	if !res.LastCompactAt.Equal(compactAt) {
 		t.Fatalf("LastCompactAt = %v, want %v", res.LastCompactAt, compactAt)
 	}
-	if strings.Contains(res.Dialog, "before compact") {
-		t.Fatalf("dialog should slice strictly after newest successful RingCompact:\n%s", res.Dialog)
+	if !strings.Contains(res.Dialog, "before compact 260101-feat-old") {
+		t.Fatalf("rolling dialog should retain pre-cut turns within budget:\n%s", res.Dialog)
 	}
 	if res.Ticket != "261124-feat-ws-managed-compaction" {
-		t.Fatalf("ticket = %q, want 261124-feat-ws-managed-compaction", res.Ticket)
+		t.Fatalf("ticket = %q, want post-cut 261124-feat-ws-managed-compaction", res.Ticket)
 	}
 	if res.Playbook != "lead-run" {
-		t.Fatalf("playbook = %q, want lead-run", res.Playbook)
+		t.Fatalf("playbook = %q, want post-cut lead-run", res.Playbook)
 	}
 	for _, want := range []string{
 		"## Dialog\nConversation ring (relative to the session directory): ring\n<dialog>\n",
@@ -153,6 +153,102 @@ func TestBuildRingDialogSlicesAfterLastSuccessfulCompact(t *testing.T) {
 	}
 	if strings.Contains(res.Dialog, "failed attempt") || strings.Contains(res.Dialog, "wb") {
 		t.Fatalf("UI/lifecycle rows leaked into dialog:\n%s", res.Dialog)
+	}
+
+	post := BuildPostCutRingDialog(records, "ring", "secret-token-12345")
+	if !post.LastCompactAt.Equal(compactAt) {
+		t.Fatalf("post.LastCompactAt = %v, want %v", post.LastCompactAt, compactAt)
+	}
+	if strings.Contains(post.Dialog, "before compact") {
+		t.Fatalf("post-cut dialog should exclude pre-cut records:\n%s", post.Dialog)
+	}
+	if !strings.Contains(post.Dialog, "partial reply") {
+		t.Fatalf("post-cut dialog missing post-cut content:\n%s", post.Dialog)
+	}
+}
+
+func TestBuildRingDialogRollingAcrossMultipleCutsAndPreCutMetadataFallback(t *testing.T) {
+	t1 := time.Date(2026, 12, 5, 1, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Minute)
+	t3 := t2.Add(time.Minute)
+	records := []wslive.RingRecord{
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: `<skill name="ws:lead-ticket"> first turn on 261205-feat-rolling`}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Text: "first reply"}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: false, Text: "<compaction-checkpoint>c1</compaction-checkpoint>"}, At: t1},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "second turn"}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: false, Text: "<compaction-checkpoint>c2</compaction-checkpoint>"}, At: t2},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: false, Text: "<compaction-checkpoint>c3</compaction-checkpoint>"}, At: t3},
+	}
+
+	res := BuildRingDialog(records, "ring")
+	if !res.LastCompactAt.Equal(t3) {
+		t.Fatalf("LastCompactAt = %v, want %v", res.LastCompactAt, t3)
+	}
+	if res.Ticket != "261205-feat-rolling" {
+		t.Fatalf("Ticket = %q, want pre-cut fallback 261205-feat-rolling", res.Ticket)
+	}
+	if res.Playbook != "lead-ticket" {
+		t.Fatalf("Playbook = %q, want pre-cut fallback lead-ticket", res.Playbook)
+	}
+	for _, want := range []string{"first turn", "first reply", "second turn"} {
+		if !strings.Contains(res.Dialog, want) {
+			t.Fatalf("rolling dialog dropped %q across consecutive cuts:\n%s", want, res.Dialog)
+		}
+	}
+	if strings.Contains(res.Dialog, "compaction-checkpoint") {
+		t.Fatalf("rolling dialog nested RingCompact checkpoint text:\n%s", res.Dialog)
+	}
+	if HasPostCutDelta(records) {
+		t.Fatal("expected HasPostCutDelta=false after consecutive cut with no new turns")
+	}
+}
+
+func TestHasPostCutDeltaCases(t *testing.T) {
+	cut := wslive.RingRecord{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: false}}
+	failedCut := wslive.RingRecord{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: true}}
+
+	if HasPostCutDelta(nil) {
+		t.Fatal("empty records should have no delta")
+	}
+	noDelta := []wslive.RingRecord{
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "before cut"}},
+		cut,
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "   \n\t "}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Text: ""}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
+			Batches: []wslive.ToolBatch{{CallArgs: []wslive.ToolCallArgs{{Name: "tool_search", ArgsPreview: "x"}}}},
+		}}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingCommand, Command: "  ", Text: "  "}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingTurn, Done: 1}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingUI, UI: &wslive.UICommand{}}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingCard, Card: &wslive.CardRef{}}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingWhiteboardEffects, Text: "wb"}},
+		failedCut,
+	}
+	if HasPostCutDelta(noDelta) {
+		t.Fatal("UI/lifecycle/whitespace/filtered-tool records must not count as post-cut delta")
+	}
+
+	deltas := []struct {
+		name string
+		rec  wslive.RingRecord
+	}{
+		{"user", wslive.RingRecord{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "hi"}}},
+		{"reply", wslive.RingRecord{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Text: "ok"}}},
+		{"tool", wslive.RingRecord{RingEntry: wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
+			Batches: []wslive.ToolBatch{{CallArgs: []wslive.ToolCallArgs{{Name: "read_file", ArgsPreview: "a.go"}}}},
+		}}}},
+		{"mail", wslive.RingRecord{RingEntry: wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: "id:w1"}}},
+		{"wake", wslive.RingRecord{RingEntry: wslive.RingEntry{Kind: wslive.RingWake, Cause: "exec", Source: "exec_1"}}},
+		{"command", wslive.RingRecord{RingEntry: wslive.RingEntry{Kind: wslive.RingCommand, Command: "/status"}}},
+	}
+	for _, tc := range deltas {
+		t.Run(tc.name, func(t *testing.T) {
+			recs := []wslive.RingRecord{cut, tc.rec, failedCut}
+			if !HasPostCutDelta(recs) {
+				t.Fatalf("expected HasPostCutDelta=true for %s followed by failed compact", tc.name)
+			}
+		})
 	}
 }
 

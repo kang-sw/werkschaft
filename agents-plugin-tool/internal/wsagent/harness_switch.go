@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -162,14 +163,15 @@ func (c *conv) switchHarness(ctx context.Context, spec HarnessSwitchSpec, user b
 	}
 
 	queuedCompact := c.compactPending
-	summary := emptyWorkerSummary()
+	var queuedDraft *wscompact.LeadDraft
 	if queuedCompact != nil && queuedCompact.lead != nil {
-		summary = queuedCompact.lead
+		queuedDraft = queuedCompact.lead
 	}
 	req := &compactRequest{
 		resume:      false,
+		rotate:      true,
 		triggerPath: "harness_switch",
-		lead:        summary,
+		lead:        queuedDraft,
 		target: &harnessTarget{
 			profile:  rp.Name,
 			backend:  targetBackend,

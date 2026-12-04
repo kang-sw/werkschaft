@@ -165,8 +165,8 @@ func (r *Runner) RefreshAndRotateCompanionPrompt(target string) (rotated bool, e
 			req := c.compactPending
 			req.promptRefresh = true
 			req.forceRotate = true
-			if req.lead == nil && !req.stage1 {
-				req.lead = emptyWorkerSummary()
+			if !req.stage1 {
+				req.rotate = true
 			}
 			c.publishCompaction(false)
 			c.kick()
@@ -177,9 +177,9 @@ func (r *Runner) RefreshAndRotateCompanionPrompt(target string) (rotated bool, e
 			resume:        false,
 			stage1:        false,
 			forceRotate:   true,
+			rotate:        true,
 			promptRefresh: true,
 			triggerPath:   "companion_persona_refresh",
-			lead:          emptyWorkerSummary(),
 		}
 		c.compactPending = req
 		c.publishCompaction(false)

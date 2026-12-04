@@ -156,9 +156,9 @@ func TestPooledSummaryActionIODelta(t *testing.T) {
 			_, _, _, c := pooledTestRunner(t, pool)
 			var before, after map[string]int64
 			c.do(func() {
-				in := externalRotationInput{rec: c.record(), summary: emptyWorkerSummary()}
+				in := externalRotationInput{rec: c.record(), summary: emptyWorkerSummary(), hasDelta: true}
 				before = wsstate.FileIOCounters()
-				err := c.startPooledRotation(&compactRequest{lead: emptyWorkerSummary()}, "manual", in)
+				err := c.startPooledRotation(&compactRequest{rotate: true}, "manual", in)
 				if rotationPending(err) == nil {
 					t.Errorf("did not start: %v", err)
 					return

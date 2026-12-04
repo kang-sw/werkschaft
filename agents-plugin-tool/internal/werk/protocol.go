@@ -67,8 +67,8 @@ type Command struct {
 	Text        string                 `json:"text,omitempty"`
 	Model       string                 `json:"model,omitempty"`
 	Effort      *string                `json:"effort,omitempty"`
-	Steers      []Steer                `json:"-"`
-	LeadSummary *wscompact.LeadSummary `json:"-"`
+	Steers    []Steer              `json:"-"`
+	LeadDraft *wscompact.LeadDraft `json:"-"`
 	// Ack, when non-nil on CmdReset, receives the reset result once applied.
 	Ack chan<- error `json:"-"`
 }
@@ -109,6 +109,9 @@ type Line struct {
 	Replayed bool `json:"-"`
 	// Checkpoint is the ordinal of a committed compaction.
 	Checkpoint uint64 `json:"checkpoint,omitempty"`
+	// CompactionSummary carries the bounded structured summary snapshot for
+	// LineCheckpoint (T0 additive; nil when empty or omitted on oversize).
+	CompactionSummary *wscompact.SummarySnapshot `json:"compaction_summary,omitempty"`
 	// At is the line's wall time, epoch milliseconds.
 	At int64 `json:"at,omitempty"`
 

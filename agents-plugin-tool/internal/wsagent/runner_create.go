@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -626,6 +627,10 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.recoverExec = c.r.recoverModelExec(c.rec.ReplyID, c.rec.OpenGen)
 		spec.compactState = c.r.compactionState(c.rec.ReplyID)
 		spec.summarizeCompaction = c.werkCompactionSummarizer()
+		replyID := c.rec.ReplyID
+		spec.priorSummary = func(ctx context.Context) *wscompact.LeadSummary {
+			return c.r.loadPriorCompactionSummary(ctx, replyID)
+		}
 		spec.sessionSecret = c.rec.WSKey
 		spec.sessionConfig = c.sessionConfigProvider()
 	}

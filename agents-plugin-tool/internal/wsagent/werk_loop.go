@@ -272,6 +272,7 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		cfg.RigStudio = rigStudio
 		cfg.ClosedTurnID = spec.closedTurnID
 		cfg.SummarizeCompaction = spec.summarizeCompaction
+		cfg.PriorSummary = spec.priorSummary
 		if !rigStudio && !spec.WebResearchOnly {
 			cfg.Skills = discoverWerkSkills(spec)
 		}
@@ -516,11 +517,11 @@ func (p *werkLoop) Send(text string) error {
 }
 
 type leadSummaryCompactor interface {
-	compactWithSummary(*wscompact.LeadSummary) error
+	compactWithSummary(*wscompact.LeadDraft) error
 }
 
-func (p *werkLoop) compactWithSummary(summary *wscompact.LeadSummary) error {
-	return p.command(werk.Command{Type: werk.CmdCompact, LeadSummary: summary})
+func (p *werkLoop) compactWithSummary(draft *wscompact.LeadDraft) error {
+	return p.command(werk.Command{Type: werk.CmdCompact, LeadDraft: draft})
 }
 
 func (p *werkLoop) RunCommand(cmd wsinbox.Command) error {

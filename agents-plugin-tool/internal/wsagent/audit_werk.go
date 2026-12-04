@@ -6,6 +6,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wscompact"
 )
 
 // werkAudit maps the builtin harness's output lines (werk.Line) to audit
@@ -54,6 +55,11 @@ func (a *werkAudit) checkpoint(l werk.Line) wsaudit.Envelope {
 	ev := a.env(wsaudit.KindCompaction, time.UnixMilli(l.At))
 	ev.Out = l.Text
 	setMeta(&ev, "checkpoint_id", l.ID)
+	if l.CompactionSummary != nil {
+		if meta, ok := wscompact.EncodeCompactionSummaryMeta(l.CompactionSummary.Summary()); ok {
+			setMeta(&ev, wsaudit.MetaCompactionSummary, meta)
+		}
+	}
 	return ev
 }
 

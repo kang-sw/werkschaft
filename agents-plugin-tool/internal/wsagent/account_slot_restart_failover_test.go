@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -592,7 +593,7 @@ func TestProcessRestartAutoAppliesPendingAccountSlot(t *testing.T) {
 
 		// Now trigger ws compaction: MUST also refuse switching to unauthenticated slot!
 		wsKey := runner.conv(st.ID).record().WSKey
-		if res := runner.CompactWithSummary(wsKey, "", nil, emptyWorkerSummary()); res.Status != "queued" {
+		if res := runner.CompactWithSummary(wsKey, "", nil, wscompact.NewLeadDraft()); res.Status != "queued" {
 			t.Fatalf("CompactWithSummary = %+v", res)
 		}
 		waitWSCompact(t, "compaction stayed on default", func() bool {

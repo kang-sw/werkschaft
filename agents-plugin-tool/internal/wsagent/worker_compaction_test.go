@@ -247,7 +247,7 @@ func TestWSModeWorkerCompactWithSummaryAndRereads(t *testing.T) {
 		Prose: prose,
 		Paths: []string{"notes.txt"},
 	}
-	if res := h.runner.CompactWithSummary(key, "", nil, summary); res.Status != "queued" {
+	if res := h.runner.CompactWithSummary(key, "", nil, wscompact.DraftFromSummary(summary)); res.Status != "queued" {
 		t.Fatalf("CompactWithSummary() = %+v, want queued", res)
 	}
 	h.holders.out(holder, resultLine())

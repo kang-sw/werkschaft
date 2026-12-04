@@ -270,8 +270,8 @@ func TestCompactIdleRotateFailureEmitsSingleCompactFailed(t *testing.T) {
 	c := runner.conv(id)
 	req := &compactRequest{
 		resume:      false,
+		rotate:      true,
 		triggerPath: "test_compact_idle_fail",
-		lead:        emptyWorkerSummary(),
 	}
 	c.do(func() {
 		c.compactPending = req

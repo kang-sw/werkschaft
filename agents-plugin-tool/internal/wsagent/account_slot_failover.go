@@ -265,8 +265,8 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 	if mode == "" {
 		req := &compactRequest{
 			resume:          false,
+			rotate:          true,
 			triggerPath:     "quota_slot_failover_2b",
-			lead:            emptyWorkerSummary(),
 			targetSlotID:    target,
 			slotOverrideRev: admitCur.rev,
 		}

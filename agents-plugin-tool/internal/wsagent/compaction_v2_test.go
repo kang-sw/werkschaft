@@ -303,7 +303,7 @@ func TestNativeFirstFallbackVoluntarySummaryStillRotatesDirectly(t *testing.T) {
 	prose := make([]string, len(wscompact.ProseFields()))
 	prose[3] = "Voluntary worker summary."
 	prose[4] = "Continue directly after rotation."
-	if res := h.runner.CompactWithSummary(key, "", nil, &wscompact.LeadSummary{Prose: prose}); res.Status != "queued" {
+	if res := h.runner.CompactWithSummary(key, "", nil, wscompact.DraftFromSummary(&wscompact.LeadSummary{Prose: prose})); res.Status != "queued" {
 		t.Fatalf("CompactWithSummary() = %+v, want queued", res)
 	}
 	h.holders.out(holder, resultLine())

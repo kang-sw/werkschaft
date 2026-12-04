@@ -195,7 +195,8 @@ type compactRequest struct {
 	fromNativeNoShrink bool
 	triggerPath        string
 	err                error
-	lead               *wscompact.LeadSummary
+	lead               *wscompact.LeadDraft
+	rotate             bool
 	target             *harnessTarget
 	slotOverrideRev    uint64
 	targetSlotID       string
@@ -286,7 +287,11 @@ func (r *Runner) Compact(callerKey, target string, resume *bool) CompactResult {
 const LeadSummaryRefusalPrefix = "summary is only available"
 
 // CompactWithSummary queues a checkpoint with prose supplied by its own lead.
-func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead *wscompact.LeadSummary) CompactResult {
+func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead *wscompact.LeadDraft) CompactResult {
+	return r.compactSession(callerKey, target, resume, lead, false)
+}
+
+func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *wscompact.LeadDraft, forceRotate bool) CompactResult {
 	target = strings.TrimSpace(target)
 	var own, dest *conv
 	if target != "" {
@@ -349,7 +354,7 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 			out = CompactResult{"queued", "compaction already pending" + dest.compactQueuedGuidance(dest == own)}
 			return
 		}
-		if lead != nil && !lead.Empty() {
+		if lead != nil {
 			dest.compactNativeFallback = nil
 		}
 		internal := dest.compactInternalTurn
@@ -370,13 +375,15 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 			internal:    internal,
 			auto:        dest.compactStage1Active && dest.compactStage1Auto,
 			crossing:    crossing,
+			forceRotate: forceRotate,
+			rotate:      forceRotate,
 			triggerPath: triggerPath,
 			lead:        lead,
 		}
 		dest.compactPending, dest.compactCutResume = req, false
 		dest.armCompactBoundary(req.selfQueued)
 		dest.publishCompaction(false)
-		usesRotation := (lead != nil && !lead.Empty()) || (wsWorker && !dest.canNativeCompact())
+		usesRotation := lead != nil || forceRotate || (wsWorker && !dest.canNativeCompact())
 		if usesRotation {
 			out = CompactResult{"queued", "ws-managed compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
 		} else {
@@ -507,7 +514,7 @@ func (c *conv) buildFallbackRotationRequest(fb *nativeCompactFallback, triggerPa
 		auto:               fb.auto,
 		crossing:           fb.crossing,
 		triggerPath:        triggerPath,
-		lead:               emptyWorkerSummary(),
+		rotate:             true,
 		forceRotate:        true,
 		fromNativeNoShrink: fromNoShrink,
 	}
@@ -1032,7 +1039,7 @@ func (c *conv) compactIdle() bool {
 			// instructions.md and loads the refreshed persona into
 			// werk.Config.Instructions with zero LLM calls and full transcript
 			// continuity.
-			if !req.crossing && !req.resume && req.lead.Empty() {
+			if !req.crossing && !req.resume && req.lead == nil {
 				c.compactPending = nil
 				if err := c.restartProcess(); err != nil {
 					req.err = err
@@ -1070,13 +1077,32 @@ func (c *conv) compactIdle() bool {
 			c.releaseHeld()
 			return false
 		}
+		hasDelta := true
+		if req.lead == nil {
+			_, _, hasDelta = c.ringPostCutState(req.fromNativeNoShrink)
+		}
+		if req.lead == nil && req.auto && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
+			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta {
+			c.compactPending = nil
+			c.compactCommand = false
+			c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
+			c.compactNativeFallback = nil
+			c.publishCompaction(false)
+			c.releaseHeld()
+			return false
+		}
 		c.compactPending = nil
 		c.notifyLeadBusy()
 		c.turnDaemonInternal = true
+		zeroDelta := req.lead == nil && !hasDelta
+		if zeroDelta && !c.r.durableProcess(c.rec.Backend) && req.stage1 {
+			req.stage1 = false
+			req.rotate = true
+		}
 		if c.wsManagedLeadCompaction() && c.pooledSummaryEnabled(req) {
 			req.stage1 = false
 			if req.lead == nil {
-				req.lead = emptyWorkerSummary()
+				req.rotate = true
 			}
 		}
 		if req.stage1 && c.proc != nil && !pinnedAccountSwitch {
@@ -1120,9 +1146,7 @@ func (c *conv) compactIdle() bool {
 			}
 			// Block c.proc reuse even in native compaction mode by routing
 			// through rotateExternalSession (retire -> commit slot -> respawn).
-			if req.lead == nil {
-				req.lead = emptyWorkerSummary()
-			}
+			req.rotate = true
 		}
 		c.compactResume, c.compactCommand = req.resume, true
 		c.compactResumeInternal = req.resume && req.internal
@@ -1134,20 +1158,21 @@ func (c *conv) compactIdle() bool {
 		_, acceptsSummary := c.proc.(leadSummaryCompactor)
 		useNativeFirst := false
 		if !acceptsSummary && req.target == nil && !req.forceRotate && !pendingAccountSwitch && !pinnedAccountSwitch &&
-			c.wsManagedCompaction() && req.lead.Empty() {
+			c.wsManagedCompaction() && req.lead == nil {
 			wantsNativeFirst := c.wsManagedWorkerCompaction() || (c.wsManagedLeadCompaction() && req.auto)
-			if wantsNativeFirst && c.canNativeCompact() {
+			if wantsNativeFirst && c.canNativeCompact() && !zeroDelta {
 				// Stage 1 fallback: try native compaction first while keeping
 				// the session alive; failure, timeout, exit, or no-shrink
 				// escalates to Stage 2 rotateExternalSession.
 				useNativeFirst = true
-				req.lead = nil
-			} else if !c.canNativeCompact() && req.lead == nil {
-				// Bypass gate: backend lacks native compaction for this role.
-				req.lead = emptyWorkerSummary()
+				req.rotate = false
+			} else if !c.canNativeCompact() || (wantsNativeFirst && zeroDelta) {
+				// Bypass gate: backend lacks native compaction for this role,
+				// or zero post-cut delta skips native-first to rotate with carryover.
+				req.rotate = true
 			}
 		}
-		if req.lead != nil && (!acceptsSummary || pendingAccountSwitch || pinnedAccountSwitch) {
+		if (req.lead != nil || req.rotate) && (!acceptsSummary || pendingAccountSwitch || pinnedAccountSwitch) {
 			rotated, err := c.rotateExternalSession(req, trigger)
 			if c.deferCompactRotation(req, err) {
 				return true
@@ -1430,7 +1455,7 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 		req = &compactRequest{resume: resume, internal: internal, auto: true, crossing: true, stage1: c.wsManagedLeadCompaction() && !c.compactHardForce && !companion, triggerPath: triggerPath}
 		if c.wsManagedWorkerCompaction() || (c.compactHardForce || companion) && c.wsManagedLeadCompaction() {
 			// No Stage 1 prose round trip for a worker: rotate from the ring dialog.
-			req.lead = emptyWorkerSummary()
+			req.rotate = true
 		}
 	}
 	c.compactPending = req
@@ -1503,9 +1528,9 @@ func stage1CompactionPrompt() string {
 	for _, f := range wscompact.ProseFields() {
 		fields = append(fields, f.Key)
 	}
-	return "Compaction is requested. Call ws/compact directly with summary containing all seven string fields (" +
+	return "Compaction is requested. Call ws/compact directly with summary using any of the seven string fields (" +
 		strings.Join(fields, ", ") +
-		"; use empty strings for sections with nothing to carry forward), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. End your turn after calling ws/compact."
+		"; omit or pass null to preserve a field's prior carried value, pass \"\" to explicitly clear it, or provide updated text), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. End your turn after calling ws/compact."
 }
 
 // rotateExternalSession executes ws-managed compaction for an external hosted
@@ -1528,16 +1553,17 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	}
 	var records []wslive.RingRecord
 	if c.dir != "" {
-		if page, err := wslive.ReadRingPage(filepath.Join(c.dir, "ring"), "", wslive.RingHistoryCap); err == nil {
-			records = page.Records
-		}
+		records = c.readRingRecords()
 	}
 	if req.fromNativeNoShrink {
 		// A native cut without a useful checkpoint cannot hide prior dialog,
 		// metadata, or file activity from the recovery checkpoint.
 		records = withoutNewestRingCompact(records)
 	}
+	hasDelta := c.dir == "" || wscompact.HasPostCutDelta(records)
+	priorSummary := c.r.loadPriorCompactionSummary(context.Background(), rec.ReplyID)
 	dialogRes := wscompact.BuildRingDialog(records, "ring")
+	postCutDialog := wscompact.BuildPostCutRingDialog(records, "ring")
 	initialPrompt, latestInstruction := "", ""
 	ticket := dialogRes.Ticket
 	if !rec.Lead {
@@ -1557,18 +1583,47 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			}
 		}
 	}
-	summary := req.lead
+	var summary *wscompact.LeadSummary
+	var priorProseSummary *wscompact.LeadSummary
 	rereadBudget := wscompact.RereadBytes
 	autoFallback := false
-	if !rec.Lead && summary.Empty() {
-		summary = wscompact.BuildWorkerFallbackSummary(records, rec.Root)
-		rereadBudget = wscompact.FallbackRereadBytes
-		autoFallback = true
+	switch {
+	case req.lead != nil:
+		var base *wscompact.LeadDraft
+		if !hasDelta {
+			base = wscompact.DraftFromSummary(priorSummary)
+		} else {
+			base = wscompact.ProseOnlyDraft(priorSummary)
+		}
+		summary = req.lead.Overlay(base).Summary()
+	case !hasDelta:
+		if priorSummary != nil {
+			summary = priorSummary.Clone()
+		} else {
+			summary = emptyWorkerSummary()
+		}
+	default:
+		priorProse := wscompact.ProseOnlyDraft(priorSummary)
+		priorProseSummary = priorProse.Summary()
+		if !rec.Lead {
+			fb := wscompact.BuildWorkerFallbackSummary(records, rec.Root)
+			summary = wscompact.DraftFromSummary(fb).Overlay(priorProse).Summary()
+			rereadBudget = wscompact.FallbackRereadBytes
+			autoFallback = len(fb.Paths) > 0
+		} else {
+			summary = priorProseSummary.Clone()
+		}
 	}
 	if summary == nil {
 		summary = emptyWorkerSummary()
 	}
-	in := externalRotationInput{rec: rec, rp: rp, dialog: dialogRes, initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket, summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback, state: c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt)}
+	in := externalRotationInput{
+		rec: rec, rp: rp, dialog: dialogRes, postCutDialog: postCutDialog,
+		priorSummary: priorProseSummary, hasDelta: hasDelta,
+		initialPrompt: initialPrompt, latestInstruction: latestInstruction, ticket: ticket,
+		summary: summary, rereadBudget: rereadBudget, autoFallback: autoFallback,
+		state: c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
+	}
 	if err := c.startPooledRotation(req, trigger, in); err != nil {
 		return false, err
 	}
@@ -1585,6 +1640,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		prose[i] = wscompact.Scrub(text)
 	}
 	var rereads string
+	effectivePaths := summary.Paths
 	if len(summary.Paths) > 0 {
 		files := wsdashboard.ReadWorktreeTextFiles(rec.Root, summary.Paths, int64(rereadBudget))
 		paths := summary.Paths
@@ -1600,6 +1656,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			}
 			paths = readable
 		}
+		effectivePaths = paths
 		if len(paths) > 0 {
 			rereads = wscompact.FormatRereadsWithBudget(paths, files, rereadBudget)
 		}
@@ -1642,6 +1699,9 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	}
 	if trigger == wslive.TriggerAuto {
 		cutMeta["turn_rotations"] = c.compactTurnRotations + 1
+	}
+	if snapMeta, ok := wscompact.EncodeCompactionSummaryMeta(&wscompact.LeadSummary{Prose: prose, Paths: effectivePaths}); ok {
+		cutMeta[wsaudit.MetaCompactionSummary] = snapMeta
 	}
 	cut.Meta = cutMeta
 

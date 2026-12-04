@@ -309,6 +309,9 @@ type externalRotationInput struct {
 	rec                                      Record
 	rp                                       ResolvedProfile
 	dialog                                   wscompact.RingDialogResult
+	postCutDialog                            wscompact.RingDialogResult
+	priorSummary                             *wscompact.LeadSummary
+	hasDelta                                 bool
 	initialPrompt, latestInstruction, ticket string
 	summary                                  *wscompact.LeadSummary
 	rereadBudget                             int
@@ -317,10 +320,10 @@ type externalRotationInput struct {
 }
 
 // startPooledRotation returns a pendingRotation only when an off-loop call was
-// started. Unsupported/disabled/explicit-summary paths keep the synchronous
-// mechanical rotation. The old holder stays live and held until valid reentry.
+// started. Unsupported/disabled/explicit-summary/zero-delta paths keep the
+// synchronous rotation. The old holder stays live and held until valid reentry.
 func (c *conv) startPooledRotation(req *compactRequest, trigger string, in externalRotationInput) error {
-	if !c.pooledSummaryEnabled(req) || !req.lead.Empty() {
+	if !c.pooledSummaryEnabled(req) || req.lead != nil || !in.hasDelta {
 		return nil
 	}
 	harness := in.rec.Backend
