@@ -554,53 +554,17 @@
     "261203-research-ws-code-review-graph-go-port-and-roi": {
       "registered_at": "2026-12-02T21:20:01Z"
     },
-    "261204-chore-raise-lead-compaction-defaults-200k-300k": {
-      "registered_at": "2026-12-04T02:55:00Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T03:30:37Z"
-      }
-    },
     "261204-feat-companion-brain-popup-3phase-preset-indicators": {
       "registered_at": "2026-12-04T02:27:23Z"
     },
     "261204-feat-convo-left-edge-subagent-activity-badges": {
       "registered_at": "2026-12-03T22:24:31Z"
     },
-    "261204-feat-managed-slot-relogin-oauth-refresh": {
-      "registered_at": "2026-12-03T22:24:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T01:12:54Z",
-        "impl": {
-          "branch": "impl/develop/sulk-fade-flap"
-        }
-      }
-    },
     "261204-feat-pinned-gallery-new-panel-and-3-section-rail": {
       "registered_at": "2026-12-03T22:23:58Z"
     },
     "261204-feat-pooled-compaction-self-fallback-2phase-timeout-and-default": {
       "registered_at": "2026-12-04T03:11:18Z"
-    },
-    "261204-feat-session-rail-middle-activity-slot": {
-      "registered_at": "2026-12-04T01:23:57Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T01:39:24Z",
-        "impl": {
-          "branch": "impl/develop/quail-late-santa"
-        }
-      }
     },
     "261204-feat-tier-routing-triage-group-split": {
       "registered_at": "2026-12-04T02:08:35Z",
