@@ -129,6 +129,9 @@ var wsSettingsChoiceLabels = {
     })
     : null;
   if (!extensionsPanel && activeSection === "extensions") activeSection = "workflow";
+  var appearancePanel = window.WsSettingsAppearance && typeof window.WsSettingsAppearance.create === "function"
+    ? window.WsSettingsAppearance.create({el, button, append, tr, view})
+    : null;
   window.WsShell.settingsSelect(selection, activeSection, send);
 
   function el(tag, cls, text) {
@@ -359,6 +362,11 @@ var wsSettingsChoiceLabels = {
       event.stopPropagation();
       return;
     }
+    if (appearancePanel && appearancePanel.closeDropdowns && appearancePanel.closeDropdowns()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (document.querySelector("dialog[open]")) return;
     if (event.target === search && search.value) {
       event.preventDefault();
@@ -445,6 +453,7 @@ var wsSettingsChoiceLabels = {
     var display = view.querySelector("[data-settings-target-display]");
     var machineActive = isMachineSection(activeSection);
     view.classList.toggle("account-active", machineActive);
+    view.classList.toggle("appearance-active", activeSection === "appearance");
     display.className = "scope-target-pill" + (machineActive ? " scope-machine" : scopes.includes(scope) ? " scope-" + scope : "");
     var label = display.querySelector("span");
     var machine = display.querySelector(".i");
@@ -547,6 +556,11 @@ var wsSettingsChoiceLabels = {
     shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries, isCompanionSection,
     renderCounts, renderContent, syncAccountRemedy, openTransfer, specFor, selectSection,
     visible: sectionVisible, callerState: {},
+    extraSearchEntries: function () {
+      return window.WsSettingsAppearance && typeof window.WsSettingsAppearance.searchEntries === "function"
+        ? window.WsSettingsAppearance.searchEntries(tr)
+        : [];
+    },
     view, search, catalog, content, buckets, warnings, openLayers, extension, preferences,
     adapters, scopes, filterLabels, sectionNotes,
     getScope: () => scope, getSelection: () => selection, getSnapshot: () => snapshot,
@@ -577,8 +591,10 @@ var wsSettingsChoiceLabels = {
     var goingToAuth = goingToAccount || goingToVoice, goingToMachine = isMachineSection(name);
     if (wasAccount && !goingToAccount && account) account.closeEditors();
     if (wasVoice && !goingToVoice && voice) voice.closeEditors();
+    if (activeSection === "appearance" && name !== "appearance" && appearancePanel) appearancePanel.closeDropdowns();
     if (!wasAuth && goingToAuth && account) { account.refreshStatus(); account.ensureEndpoints(true); }
     activeSection = name;
+    view.classList.toggle("appearance-active", name === "appearance");
     window.WsShell.settingsSelect(selection, name, send);
     if (name !== "agents") focusedTierProvider = "";
     view.querySelectorAll("[data-settings-section]").forEach(function (item) {
@@ -721,12 +737,25 @@ var wsSettingsChoiceLabels = {
     if (activeSection !== "extensions" && extensionsPanel && typeof extensionsPanel.teardownPanels === "function") {
       extensionsPanel.teardownPanels();
     }
+    if (activeSection !== "appearance" && appearancePanel && typeof appearancePanel.closeDropdowns === "function") {
+      appearancePanel.closeDropdowns();
+    }
     if (searchUI.query()) {
       preferenceEditor = null;
       searchUI.renderResults();
       return;
     }
     searchUI.syncNav();
+    if (activeSection === "appearance" && appearancePanel) {
+      if (!appearancePanel.element.isConnected) {
+        preferenceEditor = null;
+        content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("appearance")),
+          el("p", "", tr(sectionNotes.appearance))), appearancePanel.element);
+      }
+      appearancePanel.sync();
+      searchUI.reapplyJump();
+      return;
+    }
     if (activeSection === "account") {
       if (!account.panel.isConnected) {
         preferenceEditor = null;
@@ -1091,6 +1120,11 @@ var wsSettingsChoiceLabels = {
     if (extensionsPanel && typeof extensionsPanel.destroy === "function") {
       window.addEventListener("pagehide", function () {
         extensionsPanel.destroy();
+      });
+    }
+    if (appearancePanel && typeof appearancePanel.destroy === "function") {
+      window.addEventListener("pagehide", function () {
+        appearancePanel.destroy();
       });
     }
     if (account) {

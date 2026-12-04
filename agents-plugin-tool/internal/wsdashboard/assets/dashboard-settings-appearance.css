@@ -1,0 +1,632 @@
+/* Appearance settings section: per-device theme control and 5-area font cards.
+ * Follows dashboard-style.md borderless Material tonal surfaces and canonical tokens. */
+
+[data-settings-view].appearance-active .smain {
+  background: var(--d-stage-bg, var(--wb-bg));
+}
+
+.appearance-view {
+  --ap-well: #16181c;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 12px;
+}
+
+:root[data-theme="light"] .appearance-view {
+  --ap-well: #eeede8;
+}
+
+.appearance-view .ap-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.appearance-view .ap-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+
+.appearance-view .ap-section-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.appearance-view .ap-section-title-wrap > .i {
+  color: var(--wb-primary);
+}
+
+.appearance-view .ap-section-title-wrap h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  color: var(--wb-fg);
+}
+
+.appearance-view .ap-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.appearance-view .scope-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.appearance-view .scope-badge .i {
+  width: 11px;
+  height: 11px;
+}
+
+.appearance-view .scope-badge.scope-local {
+  background: color-mix(in srgb, var(--wb-ok) 14%, var(--wb-card));
+  color: var(--wb-ok);
+}
+
+.appearance-view .btn-subtle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--wb-wash);
+  color: var(--wb-muted-fg);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s, color .12s;
+}
+
+.appearance-view .btn-subtle:hover:not(:disabled) {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+
+.appearance-view .btn-subtle:disabled {
+  opacity: .42;
+  cursor: default;
+}
+
+.appearance-view .btn-subtle .i {
+  width: 12px;
+  height: 12px;
+}
+
+/* Theme card */
+.appearance-view .ap-theme-group {
+  border: 0;
+  border-radius: 10px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+  overflow: hidden;
+}
+
+.appearance-view .ap-theme-group:focus {
+  outline: none;
+}
+
+.appearance-view .ap-theme-group:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+
+.appearance-view .ap-theme-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 18px;
+  align-items: center;
+  padding: 12px 16px;
+  background: var(--wb-card);
+}
+
+.appearance-view .ap-theme-row:hover {
+  background: var(--wb-card);
+}
+
+.appearance-view .ap-theme-row .sctl-rail {
+  width: auto;
+}
+
+.appearance-view .theme-seg {
+  height: 32px;
+  padding: 3px;
+}
+
+.appearance-view .theme-seg button {
+  height: 26px;
+  padding: 0 11px;
+  gap: 5px;
+}
+
+.appearance-view .theme-seg button .i {
+  width: 13px;
+  height: 13px;
+}
+
+.appearance-view .theme-seg button[aria-pressed="true"] {
+  box-shadow: 0 1px 2px rgb(0 0 0 / .22);
+}
+
+/* 5-Area Font Cards */
+.appearance-view .font-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.appearance-view .font-card {
+  position: relative;
+  background: var(--wb-card);
+  border-radius: 10px;
+  box-shadow: var(--wb-shadow);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  transition: background .12s;
+}
+
+.appearance-view .font-card:focus {
+  outline: none;
+}
+
+.appearance-view .font-card:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+
+.appearance-view .font-card.is-dropdown-open {
+  z-index: 30;
+}
+
+.appearance-view .font-card.is-custom {
+  box-shadow: var(--wb-shadow), inset 3px 0 0 var(--wb-primary);
+}
+
+.appearance-view .font-card.is-invalid {
+  box-shadow: var(--wb-shadow), inset 3px 0 0 var(--wb-fail);
+}
+
+.appearance-view .font-card-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 440px);
+  gap: 10px 18px;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .appearance-view .font-card-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.appearance-view .font-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.appearance-view .font-card-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.appearance-view .font-area-ico {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+  color: var(--wb-primary);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.appearance-view .font-area-ico .i {
+  width: 13px;
+  height: 13px;
+}
+
+.appearance-view .font-card-title strong {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--wb-fg);
+}
+
+.appearance-view .nerd-badge {
+  font-family: var(--wb-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-card));
+  color: var(--wb-ok);
+}
+
+.appearance-view .font-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.appearance-view .font-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.appearance-view .fpill {
+  height: 23px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wb-wash);
+  color: var(--wb-muted-fg);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .1s, color .1s;
+}
+
+.appearance-view .fpill:hover {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+
+.appearance-view .fpill[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: var(--wb-primary);
+}
+
+.appearance-view .font-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Fuzzy Combobox */
+.appearance-view .font-combobox {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.appearance-view .font-input {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 30px;
+  padding: 0 28px 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--ap-well);
+  color: var(--wb-fg);
+  font-family: var(--wb-mono);
+  font-size: 11.5px;
+  min-width: 0;
+}
+
+.appearance-view .font-combobox.no-local-fonts .font-input {
+  padding-right: 10px;
+}
+
+.appearance-view .font-input[aria-invalid="true"] {
+  outline: 1.5px solid var(--wb-fail);
+  outline-offset: -1px;
+}
+
+.appearance-view .font-input:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: -1px;
+}
+
+.appearance-view .font-input[aria-invalid="true"]:focus-visible {
+  outline: 1.5px solid var(--wb-fail);
+  outline-offset: -1px;
+}
+
+.appearance-view .combo-toggle {
+  position: absolute;
+  right: 3px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.appearance-view .combo-toggle:hover {
+  background: var(--wb-wash);
+  color: var(--wb-fg);
+}
+
+.appearance-view .combo-toggle[hidden] {
+  display: none;
+}
+
+.appearance-view .combo-toggle .i {
+  width: 13px;
+  height: 13px;
+}
+
+.appearance-view .font-dropdown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 60;
+  max-height: 232px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+}
+
+.appearance-view .font-dropdown[hidden] {
+  display: none;
+}
+
+.appearance-view .font-dd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 8px 4px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--wb-muted-fg);
+}
+
+.appearance-view .font-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-fg);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.appearance-view .font-opt:hover,
+.appearance-view .font-opt.is-highlighted {
+  background: var(--wb-muted);
+}
+
+.appearance-view .font-opt.is-selected {
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+  color: var(--wb-primary);
+}
+
+.appearance-view .font-opt-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.appearance-view .font-opt-name mark {
+  background: color-mix(in srgb, var(--wb-primary) 26%, transparent);
+  color: var(--wb-fg);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.appearance-view .font-dd-empty {
+  padding: 10px 8px;
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+  text-align: center;
+}
+
+.appearance-view .font-error {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--wb-fail);
+}
+
+.appearance-view .font-error[hidden] {
+  display: none;
+}
+
+.appearance-view .reset-icon-btn {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: var(--wb-wash);
+  color: var(--wb-muted-fg);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background .1s, color .1s;
+}
+
+.appearance-view .reset-icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  color: var(--wb-primary);
+}
+
+.appearance-view .reset-icon-btn:disabled {
+  opacity: .38;
+  cursor: default;
+  pointer-events: none;
+}
+
+.appearance-view .reset-icon-btn .i {
+  width: 13px;
+  height: 13px;
+}
+
+/* Inline Typography Sample Wells */
+.appearance-view .font-sample-well {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: var(--ap-well);
+  color: var(--wb-fg);
+}
+
+.appearance-view .sample-tag {
+  flex: none;
+  font-family: var(--wb-sans);
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--wb-muted-fg);
+  background: var(--wb-wash);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.appearance-view .font-sample-ui {
+  font-family: var(--ws-font-ui);
+  font-size: 12.5px;
+}
+
+.appearance-view .sample-ui-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-card));
+  color: var(--wb-primary);
+}
+
+.appearance-view .font-sample-chat {
+  font-family: var(--ws-font-chat);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.appearance-view .sample-chat-line {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.appearance-view .sample-chat-role {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+
+.appearance-view .font-sample-code {
+  font-family: var(--ws-font-code);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.appearance-view .sample-code-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.appearance-view .diff-del {
+  color: var(--wb-fail);
+}
+
+.appearance-view .diff-add {
+  color: var(--wb-ok);
+}
+
+.appearance-view .font-sample-term {
+  font-family: var(--ws-font-term);
+  font-size: 12px;
+}
+
+.appearance-view .sample-term-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.appearance-view .term-prompt {
+  color: var(--wb-primary);
+  font-weight: 700;
+}
+
+.appearance-view .term-branch {
+  color: var(--wb-ok);
+}
+
+.appearance-view .term-cmd {
+  color: var(--wb-fg);
+}
+
+.appearance-view .font-sample-messenger {
+  font-family: var(--ws-font-messenger);
+  font-size: 12.8px;
+}
+
+/* Reserved container for Phase 2 companion messenger theme presets below font cards. */
+.appearance-view .ap-messenger-slot[hidden] {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .appearance-view .ap-theme-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+}
