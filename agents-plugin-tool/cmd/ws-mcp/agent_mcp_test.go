@@ -594,3 +594,38 @@ func TestWorkerPlaybookColdCloneEnvironment(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerPlaybookEnvRejectsCaseVariantOverrides(t *testing.T) {
+	overrides := map[string]string{
+		"WS_MCP_NAMESPACE": "wsflow", "WS_MCP_NO_AGENT": "0",
+		wsagent.EnvAllowedTools: "playbook.render", "WS_CACHE_HOME": "cache",
+		"WS_CONFIG_HOME": "config", "WS_MAILBOX": "", "WS_MAILBOX_AUTO": "",
+	}
+	base := []string{"PATH=caller-path", "SystemRoot=caller-windows", "GIT_DIR=caller-git"}
+	for key := range overrides {
+		base = append(base, key+"=inherited", strings.ToLower(key)+"=lowercase", "Ws_"+strings.TrimPrefix(key, "WS_")+"=mixed")
+	}
+	env := workerPlaybookEnv(base, overrides)
+	// Simulate Windows newProcEnv's case folding and last-value-wins behavior
+	// after EnvFromMap sorting, even when this test runs on a Unix host.
+	folded := map[string]string{}
+	for _, kv := range mcp.EnvFromMap(env) {
+		key, value, _ := strings.Cut(kv, "=")
+		folded[strings.ToUpper(key)] = value
+		for owned := range overrides {
+			if strings.EqualFold(key, owned) && key != owned {
+				t.Errorf("inherited alias survived: %q", key)
+			}
+		}
+	}
+	for key, want := range overrides {
+		if got := folded[key]; got != want {
+			t.Errorf("%s=%q, want %q", key, got, want)
+		}
+	}
+	for key, want := range map[string]string{"PATH": "caller-path", "SYSTEMROOT": "caller-windows", "GIT_DIR": "caller-git"} {
+		if got := folded[key]; got != want {
+			t.Errorf("caller %s=%q, want %q", key, got, want)
+		}
+	}
+}
