@@ -576,6 +576,9 @@
     "261204-feat-pinned-gallery-new-panel-and-3-section-rail": {
       "registered_at": "2026-12-03T22:23:58Z"
     },
+    "261204-feat-pooled-compaction-self-fallback-2phase-timeout-and-default": {
+      "registered_at": "2026-12-04T03:11:18Z"
+    },
     "261204-feat-session-rail-middle-activity-slot": {
       "registered_at": "2026-12-04T01:23:57Z",
       "lease": {
