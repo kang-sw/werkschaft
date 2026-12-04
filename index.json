@@ -481,7 +481,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T01:20:50Z"
+        "touched_at": "2026-12-04T01:47:13Z",
+        "impl": {
+          "branch": "impl/develop/rope-pupil-mouth"
+        }
       }
     },
     "261203-feat-harness-native-session-discard-and-slot-cleanup": {
