@@ -69,17 +69,24 @@ func TestTopicUserCloseLocalizedAssets(t *testing.T) {
 
 func TestTopicHoldHeaderStates(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		items []ItemView
-		state string
+		name   string
+		items  []ItemView
+		state  string
+		closed bool
 	}{
-		{"empty", nil, `aria-pressed="false" hidden`},
-		{"open", []ItemView{{}}, `>Hold</button><button type="button" class="btn mini wb-topic-close"`},
-		{"held", []ItemView{{Held: true}}, `>Resume</button><button type="button" class="btn mini wb-topic-close"`},
+		{"empty", nil, `aria-pressed="false" hidden`, false},
+		{"open", []ItemView{{}}, `>Hold</button><button type="button" class="btn mini wb-topic-close"`, false},
+		{"held", []ItemView{{Held: true}}, `>Resume</button><button type="button" class="btn mini wb-topic-close"`, false},
+		{"mixed", []ItemView{{Held: true}, {}}, `aria-pressed="false"`, false},
+		{"closed", []ItemView{{Held: true}}, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := render(t, View{Layout: LayoutFull, Lang: "en", Topics: []TopicView{{Name: "topic", Label: "Topic", Policy: tc.items}}})
-			wantAll(t, out, `class="btn mini wb-topic-hold"`, tc.state)
+			out := render(t, View{Layout: LayoutFull, Lang: "en", Topics: []TopicView{{Name: "topic", Label: "Topic", Policy: tc.items, Closed: tc.closed}}})
+			if tc.closed {
+				wantNone(t, out, `class="btn wb-topic-hold"`)
+			} else {
+				wantAll(t, out, `class="btn wb-topic-hold"`, tc.state)
+			}
 		})
 	}
 }

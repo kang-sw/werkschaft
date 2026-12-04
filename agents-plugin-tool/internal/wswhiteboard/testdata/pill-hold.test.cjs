@@ -440,7 +440,7 @@ function renderedTopic(held, opts = {}) {
   const chip = (kind, count) => tree('button', Object.assign({ type: 'button', class: 'chip', 'data-tbar-ask': kind, 'data-status-label': kind, 'data-status-count': String(count), title: kind + ' · ' + count, 'aria-label': kind + ' · ' + count }, count ? {} : { hidden: '' }), {open:'?', held:'..'}[kind]);
   return tree('section', { class: 'topic', id: 'topic-a', 'data-topic': 'a', 'data-th': 'th-' + held.join('-') },
     tree('div', { class: 'tophead' }, tree('div', { class: 'tbar' }, chip('open', 2 - held.length), chip('held', held.length),
-      tree('button', { class: 'btn mini wb-topic-hold', 'aria-pressed': String(held.length === 2), title: held.length === 2 ? 'Resume topic' : 'Hold topic', 'aria-label': held.length === 2 ? 'Resume topic' : 'Hold topic' }, held.length === 2 ? 'Resume' : 'Hold'),
+      tree('button', { class: 'btn wb-topic-hold', 'aria-pressed': String(held.length === 2), title: held.length === 2 ? 'Resume topic' : 'Hold topic', 'aria-label': held.length === 2 ? 'Resume topic' : 'Hold topic' }, held.length === 2 ? 'Resume' : 'Hold'),
       tree('span', { class: 'n' }, opts.count || '7'))),
     tree('div', { class: 'tdoc' }, opts.body || 'Body'),
     item(1), item(2));
@@ -1154,7 +1154,8 @@ function makeBulkHarness(opts = {}) {
       chip('policy', 'open', 'Open', extra.open || 0),
       chip('wb-chip-ans', 'ans', 'Answered', 0),
       chip('wb-chip-held', 'held', 'Held', extra.held || 0),
-      chip('ok', 'ack', 'Ack', extra.ack || 0)
+      chip('ok', 'ack', 'Ack', extra.ack || 0),
+      new NodeEl('button', { class: 'btn wb-topic-hold' })
     ]);
     return new NodeEl('section', Object.assign({ class: 'topic', 'data-topic': name, 'data-size': 'base' }, extra.attrs || {}), [
       new NodeEl('div', { class: 'tophead' }, [tbar]),
@@ -1376,4 +1377,52 @@ test('older batch hold response does not overwrite newer completed per-item togg
   assert.equal(a3.classList.contains('wb-held'), true, 'older batch snapshot must not unhold newer unrelated item 3');
   assert.equal(a1.classList.contains('wb-held'), false, 'scoped batch item 1 still reconciles against server skip');
   assert.equal(a2.classList.contains('wb-held'), true, 'item 2 remains held');
+});
+
+
+test('topic hold synchronizes mixed, held and answered states and gates pending failure clicks', async () => {
+  const h = makeBulkHarness();
+  const a = h.makePolicy(1, true), b = h.makePolicy(2);
+  const topic = h.makeTopic('alpha', [a, b]);
+  h.board.appendChild(topic);
+  const toast = [];
+  h.win.WsToast = { show: (...args) => toast.push(args) };
+  const pill = h.boot();
+  const button = topic.querySelector('.wb-topic-hold');
+  assert.equal(button.textContent, 'js.wb.topic.hold');
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  b.classList.toggle('wb-held', true);
+  pill.syncTopicBars();
+  assert.equal(button.textContent, 'js.wb.topic.resume');
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  button.dispatch('click');
+  assert.equal(button.disabled, true);
+  assert.deepEqual(h.fetches[0].body, { ids: ['1', '2'], held: false });
+  assert.equal(a.classList.contains('wb-held'), false);
+  button.dispatch('click');
+  assert.equal(h.fetches.length, 1, 'second click cannot submit while pending');
+  h.fetches[0].resolve({ ok: false, status: 500 });
+  await drainMicrotasks();
+  assert.equal(a.classList.contains('wb-held'), true);
+  assert.equal(b.classList.contains('wb-held'), true);
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, 'js.wb.topic.resume');
+  assert.equal(toast.length, 1);
+  assert.equal(toast[0][0], 'js.board.hold_all.error');
+  assert.equal(toast[0][1].kind, 'warn');
+  for (const item of [a, b]) item.querySelector('.opt').setAttribute('aria-pressed', 'true');
+  pill.syncTopicBars();
+  assert.equal(button.hidden, true);
+});
+
+test('failed bulk resume restores held items', async () => {
+  const h = makeBulkHarness();
+  const a = h.makePolicy(1, true);
+  h.board.appendChild(h.makeTopic('alpha', [a]));
+  const pill = h.boot();
+  const pending = pill.holdVisibleOpenAsks(['1'], { held: false });
+  assert.equal(a.classList.contains('wb-held'), false);
+  h.fetches[0].resolve({ ok: false, status: 500 });
+  assert.equal((await pending).ok, false);
+  assert.equal(a.classList.contains('wb-held'), true);
 });
