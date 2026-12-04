@@ -317,26 +317,65 @@ async function assertStickyPanel(page, label) {
   await page.locator('#p1 > summary .pflink').click();
   const menu = await page.locator('.pfmenu').boundingBox();
   assert(menu && menu.y >= 0 && menu.y + menu.height <= page.viewportSize().height, `${label}: stuck link menu remains in view`);
+  const heading = await page.locator('.pfmenu .pfmh').boundingBox();
+  await page.mouse.click(heading.x + heading.width / 2, heading.y + heading.height / 2);
+  await page.mouse.click(menu.x + 2, menu.y + 2);
+  assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: menu header and padding preserve panel`);
   await page.keyboard.press('Escape');
-  for (const target of ['.entry-recap', '.ptime', ':scope']) {
-  const alignment = await page.locator('#p1 > summary').evaluate((sum, target) => {
-    const title = target === ':scope' ? sum : sum.querySelector(target);
-    const panel = sum.parentElement;
-    const scroller = document.scrollingElement, calls = [];
-    const elementScrollTo = scroller.scrollTo, windowScrollTo = window.scrollTo;
-    scroller.scrollTo = function (opts) { calls.push(opts); return elementScrollTo.call(this, opts); };
-    window.scrollTo = function (opts) { calls.push(opts); return windowScrollTo.call(this, opts); };
-    try { title.click(); } finally {
-      scroller.scrollTo = elementScrollTo;
-      window.scrollTo = windowScrollTo;
+  const stickyActionPoints = await page.locator('#p1 > summary').evaluate(sum => {
+    const controls = ['.ppin', '.d-max', '.pfmention', '.pflink']
+      .map(selector => ({ selector, rect: sum.querySelector(selector)?.getBoundingClientRect() }))
+      .filter(({ rect }) => rect && rect.width > 0 && rect.height > 0)
+      .sort((a, b) => a.rect.left - b.rect.left);
+    const points = [];
+    if (controls.length) {
+      const first = controls[0].rect;
+      points.push({ x: first.left - 4, y: first.top + first.height / 2, name: 'buffer' });
+      for (let i = 1; i < controls.length; i++) {
+        const previous = controls[i - 1].rect;
+        const current = controls[i].rect;
+        if (current.left > previous.right) {
+          points.push({ x: (previous.right + current.left) / 2, y: current.top + current.height / 2, name: `${controls[i - 1].selector}/${controls[i].selector} gap` });
+        }
+      }
     }
-    const css = getComputedStyle(sum);
-    return { calls, open: panel.open, top: panel.parentElement.getBoundingClientRect().top,
-      clear: (parseFloat(css.getPropertyValue('--wb-rail-top')) || 0) + (parseFloat(css.getPropertyValue('--wb-topic-head-h')) || 0) };
-  }, target);
-  assert.equal(alignment.open, true, `${label}: alignment keeps body open`);
-  assert(alignment.calls.length > 0 && alignment.calls.every(c => c.behavior === 'instant'), `${label}: instant alignment`);
-  assert(Math.abs(alignment.top - alignment.clear) <= 2, `${label}: synchronous alignment below topic head: ${JSON.stringify(alignment)}`);
+    return points;
+  });
+  for (const point of stickyActionPoints) {
+    await page.mouse.click(point.x, point.y);
+    assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: sticky action ${point.name} preserves panel`);
+  }
+  const visibleTitlePoint = await page.locator('#p1 > summary .entry-recap').evaluate(recap => {
+    const box = recap.getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(recap);
+    for (const r of range.getClientRects()) {
+      const left = Math.max(r.left, box.left);
+      const right = Math.min(r.right, box.right);
+      const top = Math.max(r.top, box.top);
+      const bottom = Math.min(r.bottom, box.bottom);
+      if (right > left && bottom > top) return { x: left + Math.min(2, (right - left) / 2), y: top + (bottom - top) / 2 };
+    }
+    throw new Error('sticky title has no visible clipped text rect');
+  });
+  await page.mouse.click(visibleTitlePoint.x, visibleTitlePoint.y);
+  assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: visible clipped sticky title folds`);
+  await page.locator('#p1 > summary .pchev').click();
+  for (const target of ['.entry-recap', '.ptime', ':scope']) {
+    const sum = page.locator('#p1 > summary');
+    const point = await sum.evaluate((sum, target) => {
+      const node = target === ':scope' ? sum : sum.querySelector(target);
+      const r = node.getBoundingClientRect();
+      if (target === '.entry-recap') {
+        const range = document.createRange(); range.selectNodeContents(node);
+        const text = range.getClientRects()[0];
+        return { x: text.left + 2, y: text.top + text.height / 2 };
+      }
+      return { x: r.left + r.width / 2, y: target === ':scope' ? r.bottom - 2 : r.top + r.height / 2 };
+    }, target);
+    await page.mouse.click(point.x, point.y);
+    assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: sticky ${target} folds`);
+    await sum.locator('.pchev').click();
+    assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: chevron reopens`);
   }
   const bodyClick = await page.locator('#p1 > .entry-body').evaluate(body => {
     const before = window.scrollY, panel = body.parentElement;
@@ -347,6 +386,60 @@ async function assertStickyPanel(page, label) {
   assert.equal(bodyClick.open, true, `${label}: body click leaves panel open`);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.waitForFunction(() => !document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+}
+
+// Controlled geometry exercises the production capture handler with real pointer events.
+async function assertPointerGeometry(page) {
+  for (const rtl of [false, true]) {
+    await page.evaluate(rtl => {
+      const p = document.createElement('details'); p.id = 'pointer-probe'; p.className = 'entry-panel'; p.open = true;
+      p.style.cssText = 'position:fixed;top:100px;left:0;width:300px;z-index:9999;background:var(--wb-card)';
+      p.innerHTML = `<summary dir="${rtl ? 'rtl' : 'ltr'}" style="display:block;position:relative;height:150px;padding:0">
+        <span class="entry-recap" style="position:absolute;top:4px;${rtl ? 'right' : 'left'}:8px;width:110px;white-space:normal">Short</span>
+        <span class="pmeta-info" style="position:absolute;top:110px;${rtl ? 'right' : 'left'}:8px"><a class="mref" href="#probe">ref</a><button class="pdg-chip">chip</button></span>
+        <span class="d-zoom-grp" style="position:absolute;top:45px;${rtl ? 'left' : 'right'}:24px;width:40px;height:24px"><button class="d-min">−</button></span>
+        <button class="d-max" style="display:none">hidden</button>
+      </summary>`;
+      document.body.append(p);
+      p.querySelector('summary').addEventListener('click', e => {
+        window.probePrevented = e.defaultPrevented;
+        if (e.target.closest('a')) e.preventDefault();
+      });
+    }, rtl);
+    const flipX = x => rtl ? 300 - x : x;
+    for (const x of [220, 282, 270]) {
+      await page.mouse.click(flipX(x), 158);
+      assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), true, 'action buffers and wrapper preserve panel');
+    }
+    await page.mouse.click(150, 220);
+    assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), false, 'middle space with left controls folds');
+    await page.locator('#pointer-probe').evaluate(p => { p.open = true; });
+    for (const selector of ['.mref', '.pdg-chip', '.d-min']) {
+      const r = await page.locator('#pointer-probe ' + selector).boundingBox();
+      await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+      assert.equal(await page.evaluate(() => window.probePrevented), false, 'native control arrives uncancelled');
+      assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), true);
+    }
+    await page.locator('#pointer-probe .entry-recap').evaluate(n => { n.innerHTML = '<a class="pfexact" href="#probe">exact</a> <a class="inline-recap" href="#probe">inline</a>'; });
+    for (const selector of ['.pfexact', '.inline-recap']) {
+      const r = await page.locator('#pointer-probe ' + selector).boundingBox();
+      await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+      assert.equal(await page.evaluate(() => window.probePrevented), false, 'recap link arrives uncancelled');
+      assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), true);
+    }
+    await page.locator('#pointer-probe .entry-recap').evaluate(n => { n.textContent = 'Wrapped title words on several lines'; });
+    const lines = await page.locator('#pointer-probe .entry-recap').evaluate(n => {
+      const range = document.createRange(); range.selectNodeContents(n);
+      return [...range.getClientRects()].map(r => ({ x: r.left + 2, y: r.top + r.height / 2 }));
+    });
+    assert(lines.length > 1, 'title wraps');
+    for (const point of lines) {
+      await page.mouse.click(point.x, point.y);
+      assert.equal(await page.locator('#pointer-probe').evaluate(p => p.open), false, 'each title line folds');
+      await page.locator('#pointer-probe').evaluate(p => { p.open = true; });
+    }
+    await page.locator('#pointer-probe').evaluate(p => p.remove());
+  }
 }
 
 (async () => {
@@ -368,6 +461,7 @@ async function assertStickyPanel(page, label) {
       page.on('pageerror', e => errors.push(`${sc.name}: ${e.message}`));
       await page.goto(baseURL + sc.route);
       await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), sc.theme);
+      await assertPointerGeometry(page);
       await mountFramesAndFoldSecondPanel(page);
       await assertTwoRowPanels(page, sc.name, sc.dash);
       if (sc.dash) {
@@ -382,8 +476,60 @@ async function assertStickyPanel(page, label) {
         assert(actions.linkLeft >= actions.citeRight - 1 && actions.metaRight - actions.linkRight <= 2, `${sc.name}: actions must remain together at the right edge: ${JSON.stringify(actions)}`);
       }
 
+      // Use a short title so the generous buffer can be measured independently of text.
+      const originalTitle = await page.locator('#p2 .entry-recap').innerHTML();
+      await page.locator('#p2 .entry-recap').evaluate(el => { el.textContent = 'Title'; });
+      const sum2 = page.locator('#p2 > summary');
+      const zone = await sum2.evaluate(sum => {
+        const r = sum.querySelector('.pmeta-actions').getBoundingClientRect();
+        return { x: r.left - 16, y: r.top + r.height / 2 };
+      });
+      await page.mouse.click(zone.x, zone.y);
+      assert.equal(await page.locator('#p2').evaluate(p => p.open), false, `${sc.name}: action left buffer absorbs click`);
+      const gap = await sum2.evaluate(sum => {
+        const r = sum.querySelector('.pfmention').getBoundingClientRect();
+        const l = sum.querySelector('.pflink').getBoundingClientRect();
+        return { x: (r.right + l.left) / 2, y: r.top + r.height / 2 };
+      });
+      await page.mouse.click(gap.x, gap.y);
+      assert.equal(await page.locator('#p2').evaluate(p => p.open), false, `${sc.name}: action gap absorbs click`);
+      if (sc.dash) {
+        await sum2.evaluate(sum => {
+          const pin = document.createElement('button');
+          pin.className = 'ppin'; pin.textContent = 'Pin';
+          sum.appendChild(pin);
+          window.__actionHits = [];
+          for (const selector of ['.ppin', '.d-max']) sum.querySelector(selector).addEventListener('click', () => window.__actionHits.push(selector));
+        });
+        for (const selector of ['.ppin', '.d-max']) {
+          const r = await sum2.locator(selector).boundingBox();
+          await page.mouse.click(r.x - 16, r.y + r.height / 2);
+          assert.equal(await page.locator('#p2').evaluate(p => p.open), false, `${sc.name}: ${selector} left buffer`);
+          await sum2.locator(selector).click();
+          assert.equal(await page.locator('#p2').evaluate(p => p.open), false, `${sc.name}: ${selector} does not fold`);
+        }
+        // A buffered point may hit an adjacent control; it must still deliver that action.
+        const hits = await page.evaluate(() => window.__actionHits);
+        assert(hits.includes('.ppin') && hits.includes('.d-max'), 'action handlers still receive clicks');
+        const between = await sum2.evaluate(sum => {
+          const pin = sum.querySelector('.ppin').getBoundingClientRect();
+          const max = sum.querySelector('.d-max').getBoundingClientRect();
+          const meta = sum.querySelector('.pmeta-actions').getBoundingClientRect();
+          return [
+            { x: (pin.right + max.left) / 2, y: pin.top + pin.height / 2 },
+            { x: meta.left + 2, y: (max.bottom + meta.top) / 2 }
+          ];
+        });
+        for (const pt of between) {
+          await page.mouse.click(pt.x, pt.y);
+          assert.equal(await page.locator('#p2').evaluate(p => p.open), false, `${sc.name}: cluster gap absorbs click`);
+        }
+        await sum2.locator('.ppin').evaluate(el => el.remove());
+      }
+      await page.locator('#p2 .entry-recap').evaluate((el, html) => { el.innerHTML = html; }, originalTitle);
+
       // Verify click targets: .pfmention and .pflink do not toggle panel open/close;
-      // recap aligns; only dedicated controls fold.
+      // titles and dedicated controls fold; actions remain independent.
       const p2 = page.locator('#p2');
       assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: p2 starts collapsed`);
       await page.locator('#p2 .pflink').click();
@@ -393,7 +539,9 @@ async function assertStickyPanel(page, label) {
       await page.locator('#p2 .pfmention').click({ force: true });
       assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: mention button does not toggle p2`);
       await page.locator('#p2 .entry-recap').click();
-      assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: recap alignment preserves collapsed state`);
+      assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: recap opens collapsed panel`);
+      await page.locator('#p2 .entry-recap').click();
+      assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: recap closes panel`);
       await page.mouse.move(0, 0);
       assert.equal(await page.locator('#p2 .pfmention').evaluate(el => getComputedStyle(el).opacity), '1', `${sc.name}: mention visible without hover`);
       for (const control of ['.pmark', '.pchev']) {
