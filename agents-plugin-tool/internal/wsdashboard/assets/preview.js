@@ -24,8 +24,29 @@
   // is no longer available.
   var doc = document, root = doc.documentElement, cards = window.WsCards;
   if (!cards) return;
-  var KIND = "preview", hooks = {}, sessionEpoch = 0, sessionActive = true, panes = [];
+  var KIND = "preview", hooks = {}, lastRenderDiff = null, sessionEpoch = 0, sessionActive = true, panes = [], globalPreviews = [];
   function rid() { return root.hasAttribute("data-worktree") ? "host0" : hooks.rid || root.getAttribute("data-rid"); }
+  function ridFor(card) { return card && card._global ? "host0" : rid(); }
+  function isActive(card) { return card && !card._previewClosed && (card._global ? true : sessionActive); }
+  function epochOf(card) { return card && card._global ? (card._globalEpoch || 0) : sessionEpoch; }
+  function epochOk(card, epoch) {
+    if (!card || card._previewClosed) return false;
+    return card._global ? epoch === (card._globalEpoch || 0) : (sessionActive && epoch === sessionEpoch);
+  }
+  function hostPost(route, body, done) {
+    if (typeof fetch !== "function") { done(false, wsT("js.post.nobrowser")); return; }
+    fetch("/s/host0/" + route, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.text().then(function (s) {
+        if (!r.ok) { done(false, (s || "").trim() || "HTTP " + r.status); return; }
+        var v = {};
+        try { v = JSON.parse(s); } catch (e) { v = {}; }
+        done(true, v);
+      }, function () { done(false, wsT("js.post.unreachable")); });
+    }, function () { done(false, wsT("js.post.unreachable")); });
+  }
   // Explorer preflight answers are one-shot, never part of a saved card record.
   var answers = new WeakMap();
   // LINE is the text view's line height in px (the stylesheet's .pv-txt), which
@@ -83,11 +104,14 @@
   }
 
   function openExternal(card) {
-    if (!sessionActive || card._previewClosed || !hooks.post) return;
-    var epoch = sessionEpoch;
+    if (!isActive(card)) return;
+    var postFn = card._global ? (card.post || hostPost) : hooks.post;
+    if (!postFn) return;
+    var epoch = epochOf(card);
     var d = card.data, at = d.out ? place(d.path) : { root: d.root || "", path: d.path };
-    hooks.post("fs/act", { path: at.path, action: "open", root: at.root }, function (ok, v) {
-      if (sessionActive && epoch === sessionEpoch && !card._previewClosed && hooks.toast) hooks.toast(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
+    postFn("fs/act", { path: at.path, action: "open", root: at.root }, function (ok, v) {
+      var toastFn = card._global ? (card.toast || hooks.toast) : hooks.toast;
+      if (epochOk(card, epoch) && toastFn) toastFn(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
     });
   }
   // The header's own action, open in the default app, runs a host command:
@@ -99,25 +123,28 @@
   // An HTML file also opens in a web card (webcard.js, which a page offers
   // a browser on the daemon's machine only), where its scripts run on a
   // proxy origin of its own; the registration route decides whether the
-  // file is under the session root.
+  // file is under the session root. Global previews omit session-bound openWeb.
   function actions(card) {
     var a = local() ? [{ icon: "external-link", title: wsT("js.preview.openext"), run: openExternal }] : [];
-    if (window.WsWeb && /^html?$/.test(ext(card.data.path))) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });
+    if (!card._global) {
+      if (window.WsWeb && /^html?$/.test(ext(card.data.path))) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });
+    }
     a.push({ icon: "refresh-cw", title: wsT("js.preview.reload"), run: load });
     return a;
   }
   // openWeb opens the card's file in a web card, by the path the
   // registration route takes: relative to the session root, or absolute.
   function openWeb(card) {
-    if (!sessionActive || card._previewClosed) return;
+    if (!sessionActive || card._previewClosed || card._global) return;
     var d = card.data, p = d.path;
     if (!d.out && d.root) p = d.root.replace(/[\\/]+$/, "") + "/" + d.path;
     window.WsWeb.open({ path: p });
   }
   function head(card, icon, text) {
     var d = card.data;
-    card.title({ icon: icon, name: baseName(d.path), sub: d.path, badge: text });
-    card.actions(actions(card));
+    if (typeof card.title === "function") card.title({ icon: icon, name: baseName(d.path), sub: d.path, badge: text });
+    else if (typeof card.setTitle === "function") card.setTitle(baseName(d.path));
+    if (typeof card.actions === "function") card.actions(actions(card));
   }
   function fill(card, node) {
     card.body.textContent = "";
@@ -315,8 +342,8 @@
     clearPreviewFrame(card);
     // Monospace text views are code, regardless of the HTML/SVG source flag;
     // rendered Markdown is prose. Use renderer kinds, not extensions or MIME.
-    card.el.setAttribute("data-preview-kind", v.kind === "text" ? "code" : v.kind);
-    card.paint();
+    if (card.el && card.el.setAttribute) card.el.setAttribute("data-preview-kind", v.kind === "text" ? "code" : v.kind);
+    if (typeof card.paint === "function") card.paint();
     head(card, ICON[v.kind] || "file", badge(v));
     if (v.kind === "image") {
       box = mk("div", "pv-img");
@@ -389,10 +416,11 @@
       box.innerHTML = v.html;
     } else if (v.kind === "diff") {
       box = mk("div", "pv-diff");
+      var renderDiff = (card._global && card.renderDiff) || hooks.renderDiff || lastRenderDiff;
       (v.diff || []).forEach(function (f) {
         var sec = mk("section", "pv-dfile");
         if (f.path) sec.appendChild(mk("div", "pv-dpath", f.path));
-        if (hooks.renderDiff) hooks.renderDiff(sec, f);
+        if (renderDiff) renderDiff(sec, f);
         box.appendChild(sec);
       });
     } else if (v.kind === "text") {
@@ -413,9 +441,10 @@
   // ask requests what the card shows: the preview route, or for an outside
   // card a POST of its path to the outside-link route, whose answer has the
   // same shape.
-  function ask(d) {
-    if (!d.out) return fetch("/s/" + rid() + "/fs/preview" + query(d), { credentials: "same-origin", cache: "no-store" });
-    return fetch("/s/" + rid() + "/fs/outside", {
+  function ask(d, card) {
+    var r = card ? ridFor(card) : rid();
+    if (!d.out) return fetch("/s/" + r + "/fs/preview" + query(d), { credentials: "same-origin", cache: "no-store" });
+    return fetch("/s/" + r + "/fs/outside", {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: d.path })
     });
@@ -424,21 +453,21 @@
   // it shows until the answer is here; a later load cancels an earlier
   // one's answer.
   function load(card) {
-    if (!sessionActive || card._previewClosed) return;
-    var epoch = sessionEpoch, d = card.data, turn = card.turn = (card.turn || 0) + 1;
-    card.el.removeAttribute("data-preview-kind");
-    card.paint();
+    if (!isActive(card)) return;
+    var epoch = epochOf(card), d = card.data, turn = card.turn = (card.turn || 0) + 1;
+    if (card.el && card.el.removeAttribute) card.el.removeAttribute("data-preview-kind");
+    if (typeof card.paint === "function") card.paint();
     head(card, guess(d.path), "");
     var answer = answers.get(d);
     answers.delete(d);
-    var request = answer ? Promise.resolve(answer) : ask(d).then(function (r) {
+    var request = answer ? Promise.resolve(answer) : ask(d, card).then(function (r) {
       if (!r.ok) throw r.status;
       return r.json();
     });
     request.then(function (v) {
-      if (sessionActive && epoch === sessionEpoch && card.turn === turn) draw(card, v);
+      if (epochOk(card, epoch) && card.turn === turn) draw(card, v);
     }, function (status) {
-      if (!sessionActive || epoch !== sessionEpoch || card.turn !== turn) return;
+      if (!epochOk(card, epoch) || card.turn !== turn) return;
       head(card, "file", "");
       note(card, status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });
@@ -500,20 +529,81 @@
     pinned: function (card) { card.preview = false; changed(card); }
   });
 
+  function findGlobalPreview(cardOrId) {
+    if (!cardOrId) return -1;
+    for (var i = 0; i < globalPreviews.length; i++) {
+      if (globalPreviews[i] === cardOrId || (typeof cardOrId === "string" && globalPreviews[i].id === cardOrId)) return i;
+    }
+    return -1;
+  }
+  function normGlobalData(d) {
+    var out = { root: String(d && d.root || ""), path: String(d && d.path || "") };
+    if (d && +d.line > 0) out.line = Math.floor(+d.line);
+    return out;
+  }
+  function unmountGlobal(cardOrId) {
+    var i = findGlobalPreview(cardOrId);
+    if (i < 0) return false;
+    var card = globalPreviews.splice(i, 1)[0];
+    card._globalEpoch = (card._globalEpoch || 0) + 1;
+    stop(card);
+    if (card._unbindGlobalWheel) { card._unbindGlobalWheel(); card._unbindGlobalWheel = null; }
+    return true;
+  }
+  function updateGlobal(cardOrId, data) {
+    var i = findGlobalPreview(cardOrId);
+    if (i < 0) return false;
+    var card = globalPreviews[i], next = normGlobalData(data);
+    if (!next.path || (next.root === (card.data.root || "") && next.path === card.data.path && (next.line || 0) === (card.data.line || 0))) return false;
+    card.data = next;
+    card._globalEpoch = (card._globalEpoch || 0) + 1;
+    load(card);
+    return true;
+  }
+  function mountGlobal(card) {
+    if (!card || !card.body) return null;
+    if (card.id) unmountGlobal(card.id);
+    card._global = true;
+    card._previewClosed = false;
+    card._globalEpoch = (card._globalEpoch || 0) + 1;
+    card.el = card.el || card.body;
+    card.data = normGlobalData(card.data);
+    if (card.data.zoom > 0) {
+      card._previewZoomKey = previewKey(card.data);
+      card._previewZoom = normPreviewZoom(card.data.zoom);
+    }
+    card._unbindGlobalWheel = bindPreviewHostWheel(card.el, card);
+    globalPreviews.push(card);
+    load(card);
+    return {
+      card: card,
+      reload: function () { load(card); },
+      update: function (data) { return updateGlobal(card, data); },
+      unmount: function () { return unmountGlobal(card); }
+    };
+  }
+
   window.WsPreview = {
     // setup hands the kind the page's own pieces: renderDiff (the commit
     // window's file diff renderer), post (a session write route), toast.
-    setup: function (h) { hooks = h || {}; sessionActive = true; },
+    setup: function (h) {
+      hooks = h || {};
+      if (hooks.renderDiff) lastRenderDiff = hooks.renderDiff;
+      sessionActive = true;
+    },
     unmount: function () {
       sessionActive = false;
       sessionEpoch++;
       cards.list(KIND).forEach(stop);
       panes.forEach(function (pane) { pane.close(true); });
       panes = [];
-      previewFrames = [];
+      previewFrames = previewFrames.filter(function (item) { return !!(item && item.owner && item.owner._global); });
       answers = new WeakMap();
       hooks = {};
     },
+    mountGlobal: mountGlobal,
+    unmountGlobal: unmountGlobal,
+    updateGlobal: updateGlobal,
     takes: takes,
     // A memory-only surface using the very same loaders and renderers as cards.
     // It never enters WsCards, so existing durable/pinned cards stay untouched.

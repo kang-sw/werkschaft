@@ -403,3 +403,54 @@ test('unmount drops old registrations and frame messages after rebinding the ses
   assert.equal(fresh.w.frame.src, 'about:blank');
   assert.equal(b.posts.length, 0, 'disposal sends no remote close request');
 });
+
+test('global web card uses host0 URL-only registry and survives WsWeb.unmount()', () => {
+  const b = boot();
+  const sCard = openCard(b, { url: 'http://localhost:5173/' }, DEV);
+  ready(b, sCard, '/session');
+
+  const gPosts = [], navs = [], updates = [], titles = [];
+  const gBody = el('div');
+  const gHandle = b.api.mountGlobal({
+    id: 'gp1',
+    body: gBody,
+    data: { url: 'http://localhost:5173/global' },
+    post: (route, body, done) => gPosts.push({ route, body: JSON.parse(JSON.stringify(body)), done }),
+    setTitle: t => titles.push(t),
+    onNavigate: u => navs.push(u),
+    onUpdate: p => updates.push(p)
+  });
+  assert.ok(gHandle);
+  assert.equal(gPosts.length, 1);
+  assert.equal(gPosts[0].route, 'web');
+  assert.deepEqual(gPosts[0].body, { url: 'http://localhost:5173/global' });
+  const gFrame = gHandle.card.w.frame;
+  gFrame.contentWindow = { postMessage() {} };
+  gPosts.shift().done(true, { id: 'abc', kind: 'dev', base: 'http://localhost:5173', path: '/global' });
+  assert.equal(gFrame.src, '/s/host0/web/abc?p=%2Fglobal');
+
+  // Unmount session web cards: session card tears down, global card stays alive and keeps postMessage routing.
+  b.api.unmount();
+  assert.equal(sCard.c.w.dead, true);
+  assert.ok(!gHandle.card.w.dead);
+
+  b.message(gFrame.contentWindow, HOST, { wsWeb: 'frame', proxy: PROXY });
+  b.message(gFrame.contentWindow, HOST, { wsWeb: 'ready', path: '/after-swap?x=1' });
+  assert.deepEqual(navs, ['http://localhost:5173/after-swap?x=1']);
+  assert.deepEqual(JSON.parse(JSON.stringify(updates)), [{ url: 'http://localhost:5173/after-swap?x=1' }]);
+
+  // Global web card rejects non-URL paths without calling /s/host0/web.
+  gHandle.card.w.bar.value = 'docs/local.html';
+  gHandle.card.w.bar.fire('keydown', { key: 'Enter', preventDefault() {} });
+  assert.equal(gPosts.length, 0);
+  assert.equal(gHandle.card.w.note.textContent, 'js.web.failed:js.pins.launch.web.url_only');
+
+  // updateGlobal re-registers when URL changes; unmountGlobal tears it down cleanly.
+  b.api.updateGlobal('gp1', { url: 'http://localhost:3000/' });
+  assert.equal(gPosts.length, 1);
+  assert.deepEqual(gPosts[0].body, { url: 'http://localhost:3000/' });
+
+  b.api.unmountGlobal('gp1');
+  assert.equal(gHandle.card.w.dead, true);
+  assert.equal(gFrame.src, 'about:blank');
+});
