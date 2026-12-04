@@ -475,3 +475,32 @@ for (const scenario of [
   assert.ok(!sub.textContent.includes(path), 'long path truncation is display only');
   if (order.includes('textarea')) { assert.ok(removed); assert.ok(restored); }
 });
+
+test('board dump relay requires active user activation and a visible current frame', () => {
+  const source = read('dashboard-frames.js');
+  const start = source.indexOf('  window.addEventListener("message",');
+  const end = source.indexOf('\n  // A swap', start);
+  assert.ok(start >= 0 && end > start);
+  for (const activation of [true, false, undefined]) {
+    for (const visibility of ['visible', 'hidden', 'next', 'unlaid', 'shell-hidden']) {
+      const events = [];
+      let handler;
+      const frame = {
+        hidden: visibility === 'hidden', wbNext: visibility === 'next',
+        getAttribute: () => 'key', getClientRects: () => visibility === 'unlaid' ? [] : [{}]
+      };
+      vm.runInNewContext(source.slice(start, end), {
+        window: { addEventListener: (name, fn) => { handler = fn; } },
+        navigator: { userActivation: activation === undefined ? undefined : { isActive: activation } },
+        docFrame: () => frame, convoFrame: () => false,
+        shHidden: visibility === 'shell-hidden',
+        doc: { dispatchEvent: e => events.push(e) },
+        KeyboardEvent: function (type, options) { Object.assign(this, { type }, options); }
+      });
+      handler({ source: {}, data: { wbDoc: 'frontend-dump', docKey: 'key' } });
+      assert.equal(events.length, activation !== false && visibility === 'visible' ? 1 : 0,
+        String(activation) + '/' + visibility);
+      if (events.length) assert.equal(events[0].key, 'F12');
+    }
+  }
+});
