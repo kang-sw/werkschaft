@@ -1615,6 +1615,7 @@ test('WebSocket state messages leave pending region applies on their scheduled f
   vm.runInContext(fn, c);
   const state = ['tracker','execjobs','usercmd','board-audit','memos','ephemeral-calls','companion','daemon-grant-state'];
   const dom = ['conv-reveal','account-changed','openai-consent','wb-items'];
+  assert.match(fn, /\^\(conv-reveal\|account-changed\|openai-consent\|wb-items\)\$/);
   const events = Object.fromEntries([...state,...dom].map(e => [e, () => handled++]));
   c.openStream('/events', {events});
   state.forEach(event => socket.onmessage({data: JSON.stringify({event})}));
@@ -1640,7 +1641,7 @@ test('inserted inert templates skip all board decoration and restoration passes'
   const start = source.indexOf('ins.forEach(function (n) {', source.indexOf('ins = morphBoard'));
   const end = source.indexOf('// The morph retains unchanged', start);
   const calls = [];
-  const c = vm.createContext({ ins: [], window: { wbHistory: { init: n => calls.push(n) } } });
+  const c = vm.createContext({ ins: [], stageJank: null, window: { wbHistory: { init: n => calls.push(n) } } });
   const lazy = {tagName: 'TEMPLATE', hasAttribute: () => true};
   const inert = {tagName: 'TEMPLATE', hasAttribute: () => false};
   c.ins = [lazy, inert];
