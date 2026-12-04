@@ -305,8 +305,17 @@ function makeAccountEnv(opts = {}) {
     if (t) t.cleared = true;
   };
 
+  const storageMap = new Map();
+  const localStorageStub = opts.localStorage !== undefined ? opts.localStorage : {
+    getItem(k) { return storageMap.has(String(k)) ? storageMap.get(String(k)) : null; },
+    setItem(k, v) { storageMap.set(String(k), String(v)); },
+    removeItem(k) { storageMap.delete(String(k)); },
+    clear() { storageMap.clear(); }
+  };
+
   const win = {
     document: doc,
+    localStorage: localStorageStub,
     setTimeout: opts.fakeTimers ? setTimeoutStub : setTimeout,
     clearTimeout: opts.fakeTimers ? clearTimeoutStub : clearTimeout,
     wsT(key, ...args) {
@@ -337,6 +346,7 @@ function makeAccountEnv(opts = {}) {
   const ctx = vm.createContext({
     window: win,
     document: doc,
+    localStorage: localStorageStub,
     fetch: fetchImpl,
     URL,
     Date,
@@ -373,7 +383,7 @@ function makeAccountEnv(opts = {}) {
   function append(parent, ...items) { parent.append(...items); return parent; }
   function svgIcon(name) { const s = el("span", "svg-icon"); s.dataset.icon = name; return s; }
 
-  return { doc, win, el, button, append, svgIcon, fetchCalls, timers };
+  return { doc, win, el, button, append, svgIcon, fetchCalls, timers, localStorage: localStorageStub };
 }
 
 test("split account and voice modules stay well under 1,000 lines and pages.go loads them in dependency order", () => {
@@ -1324,4 +1334,276 @@ test("agy slot i18n keys exist with parity in all eleven locales", () => {
     }
   }
   assert.ok(readAsset("dashboard-settings-account-harness.js").length < 40960);
+});
+
+test("Managed harness slot re-auth: Refresh login visibility, single/multi-mode dispatch, localStorage memory, active drawer/guards, errorText, and 11-locale parity", async () => {
+  const newKeys = [
+    "js.settings.account.slot_refresh_login",
+    "js.settings.account.slot_reauth_picker_title",
+    "js.settings.account.slot_reauth_picker_help",
+    "js.settings.account.slot_reauth_in_progress",
+    "js.settings.account.slot_reauth_started",
+    "js.settings.account.slot_reauth_running_note",
+    "js.settings.account.slot_reauth_succeeded",
+    "js.settings.account.slot_unmanaged_unsupported",
+    "js.settings.account.slot_sign_in_in_progress"
+  ];
+  const en = readLocale("en");
+  for (const name of ["de", "en", "es", "fr", "it", "ja", "ko", "pt-BR", "ru", "zh-Hans", "zh-Hant"]) {
+    const table = readLocale(name);
+    for (const key of newKeys) {
+      assert.ok(typeof table[key] === "string" && table[key].trim(), name + " missing " + key);
+      assert.equal((table[key].match(/\{\d+\}/g) || []).length, (en[key].match(/\{\d+\}/g) || []).length, name + " placeholder parity " + key);
+    }
+  }
+
+  let statusPayload = {
+    loopback_peer: true,
+    openrouter: { configured: false },
+    openai: null,
+    openai_ready: false,
+    sign_in: { state: "idle" },
+    consent_prompt: 0,
+    local_keys: [],
+    slots: {
+      claude: [
+        { id: "default", label: "Default", kind: "default", active: true, config_dir: "/home/u/.claude" },
+        { id: "work-c", label: "Claude Work", kind: "managed", managed: true, active: false, config_dir: "/slots/claude/work-c" },
+        { id: "custom-c", label: "Custom Claude", kind: "custom", managed: false, active: false, config_dir: "/custom/claude" }
+      ],
+      codex: [
+        { id: "default", label: "Default", kind: "default", active: true, config_dir: "/home/u/.codex" },
+        { id: "work-x", label: "Codex Work", kind: "managed", managed: true, active: false, config_dir: "/slots/codex/work-x" }
+      ],
+      agy: [
+        { id: "default", label: "Default", kind: "default", active: true, config_dir: "/home/u/.gemini" },
+        { id: "work-a", label: "Agy Work", kind: "managed", managed: true, active: false, config_dir: "/slots/agy/work-a" }
+      ]
+    },
+    slot_login_modes: {
+      claude: ["browser"],
+      codex: ["browser", "device_auth"],
+      agy: ["browser"]
+    },
+    slot_sign_in: { state: "idle" },
+    harness_auth: [{ harness: "agy", label: "Antigravity", available: true, probed: true, auth_required: false }],
+    voice_keys: {}
+  };
+
+  let nextStartOverride = null;
+  let nextCompleteOverride = null;
+  const env = makeAccountEnv({
+    fakeTimers: true,
+    onFetch: async (url, _opts, body) => {
+      if (url === "/api/account/status") {
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(statusPayload)) };
+      }
+      if (url === "/api/account/slots/sign-in/start") {
+        if (nextStartOverride) {
+          const fn = nextStartOverride;
+          nextStartOverride = null;
+          return fn(body);
+        }
+        statusPayload.slot_sign_in = {
+          reauth: !!body.reauth,
+          state: "waiting",
+          attempt: "att-" + body.harness + "-" + body.mode,
+          harness: body.harness,
+          slot_id: body.slot_id,
+          label: statusPayload.slots[body.harness].find(s => s.id === body.slot_id)?.label || body.slot_id,
+          mode: body.mode,
+          authorize_url: body.mode === "browser" ? "https://auth.example/authorize" : undefined,
+          verify_url: body.mode === "device_auth" ? "https://auth.example/device" : undefined,
+          user_code: body.mode === "device_auth" ? "ABCD-1234" : undefined,
+          callback_ready: body.mode === "browser",
+          stdin_ready: body.harness === "agy"
+        };
+        return { ok: true, status: 202, json: async () => JSON.parse(JSON.stringify(statusPayload.slot_sign_in)) };
+      }
+      if (url === "/api/account/slots/sign-in/complete") {
+        if (nextCompleteOverride) {
+          const fn = nextCompleteOverride;
+          nextCompleteOverride = null;
+          return fn(body);
+        }
+        statusPayload.slot_sign_in = Object.assign({}, statusPayload.slot_sign_in, { state: "succeeded" });
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(statusPayload.slot_sign_in)) };
+      }
+      if (url === "/api/account/slots/sign-in/status") {
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(statusPayload.slot_sign_in)) };
+      }
+      if (url === "/api/account/slots/sign-in/cancel") {
+        statusPayload.slot_sign_in = { state: "cancelled", harness: statusPayload.slot_sign_in.harness, reauth: statusPayload.slot_sign_in.reauth };
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(statusPayload.slot_sign_in)) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+  });
+
+  // errorText mappings
+  const h = env.win.WsSettingsAccountShared.createHelpers({
+    el: env.el, button: env.button, append: env.append, svgIcon: env.svgIcon, t: env.win.wsT
+  });
+  assert.equal(h.errorText("unmanaged_slot_unsupported"), en["js.settings.account.slot_unmanaged_unsupported"]);
+  assert.equal(h.errorText("sign_in_in_progress"), en["js.settings.account.slot_sign_in_in_progress"]);
+
+  const controller = env.win.WsSettingsAccount.create({
+    el: env.el,
+    button: env.button,
+    append: env.append,
+    svgIcon: env.svgIcon,
+    request: async () => ({ entries: [{ key: "agent.werk_endpoints", value: "{}" }] }),
+    showTiers: () => {},
+    onChange: () => {},
+    endpointSpec: { label: "l", description: "d" }
+  });
+  env.doc.body.append(controller.panel);
+  await controller.refreshStatus();
+
+  const card = name => controller.panel.querySelector('[data-account-row="slots-' + name + '"]');
+
+  // 1. Visibility: present on managed non-default slots, absent on default and custom unmanaged slots
+  for (const [harness, id] of [["claude", "work-c"], ["codex", "work-x"], ["agy", "work-a"]]) {
+    const btn = card(harness).querySelector('[data-slot-refresh="' + id + '"]');
+    assert.ok(btn, "Refresh login button must appear on managed " + harness + " slot");
+    assert.equal(btn.textContent, "Refresh login");
+    assert.equal(btn.disabled, false);
+    assert.equal(card(harness).querySelector('[data-slot-id="default"] [data-slot-refresh]'), null, "absent on default");
+  }
+  assert.equal(card("claude").querySelector('[data-slot-id="custom-c"] [data-slot-refresh]'), null, "absent on custom unmanaged slot");
+
+  // Disabled when !loopback_peer
+  statusPayload.loopback_peer = false;
+  await controller.refreshStatus();
+  assert.equal(card("claude").querySelector('[data-slot-refresh="work-c"]').disabled, true, "disabled when not loopback_peer");
+  statusPayload.loopback_peer = true;
+  await controller.refreshStatus();
+
+  // 2. Single-mode claude direct click: cancels open rename editor on that slot and starts reauth
+  card("claude").querySelector('[data-slot-rename="work-c"]').click();
+  assert.ok(card("claude").querySelector("[data-slot-rename-input]"), "rename editor opened");
+  card("claude").querySelector('[data-slot-refresh="work-c"]').click();
+  await new Promise(r => setImmediate(r));
+  const claudeStart = env.fetchCalls.filter(c => c.url === "/api/account/slots/sign-in/start").at(-1);
+  assert.deepEqual(claudeStart.body, { harness: "claude", slot_id: "work-c", mode: "browser", reauth: true });
+  assert.equal(card("claude").querySelector("[data-slot-rename-input]"), null, "open rename editor closed when reauth started");
+
+  // 4. Active reauth drawer copy, running-session note, busy pill, and disabled Rename/Remove
+  assert.match(card("claude").querySelector(".acc-prov-act").textContent, /Refreshing login…/);
+  const drawer = card("claude").querySelector(".account-signin-drawer");
+  assert.ok(drawer, "reauth drawer visible");
+  assert.match(drawer.textContent, /Finish signing in to refresh credentials for Claude Work\./);
+  assert.match(drawer.textContent, /Already-running sessions stay active/);
+  assert.equal(card("claude").querySelector('[data-slot-rename="work-c"]').disabled, true, "Rename disabled during active reauth");
+  assert.equal(card("claude").querySelector('[data-slot-remove="work-c"]').disabled, true, "Remove disabled during active reauth");
+  // Other harness refresh buttons also disabled while anySignActive
+  assert.equal(card("codex").querySelector('[data-slot-refresh="work-x"]').disabled, true, "other refresh disabled during active sign-in");
+
+  // Complete directly via callback form -> triggers refreshStatus and renders ok notice
+  const paste = card("claude").querySelector("[data-slot-paste]");
+  paste.value = "http://127.0.0.1:9999/cb?code=ok";
+  paste.closest("form").dispatchEvent({ type: "submit" });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const okNotice = card("claude").querySelector(".acc-prov-notice .account-message.ok");
+  assert.ok(okNotice, "ok notice shown on reauth success");
+  assert.match(okNotice.textContent, /Login refreshed for Claude Work\./);
+  assert.equal(card("claude").querySelector('[data-slot-rename="work-c"]').disabled, false, "Rename re-enabled after completion");
+  assert.equal(card("claude").querySelector('[data-slot-remove="work-c"]').disabled, false, "Remove re-enabled after completion");
+
+  // Single-mode agy direct click + polling completion
+  statusPayload.slot_sign_in = { state: "idle" };
+  await controller.refreshStatus();
+  card("agy").querySelector('[data-slot-refresh="work-a"]').click();
+  await new Promise(r => setImmediate(r));
+  const agyStart = env.fetchCalls.filter(c => c.url === "/api/account/slots/sign-in/start").at(-1);
+  assert.deepEqual(agyStart.body, { harness: "agy", slot_id: "work-a", mode: "browser", reauth: true });
+  statusPayload.slot_sign_in = Object.assign({}, statusPayload.slot_sign_in, { state: "succeeded" });
+  const pollTimer = env.timers.filter(t => !t.cleared && t.ms === 900).at(-1);
+  assert.ok(pollTimer, "slot poll scheduled");
+  await pollTimer.fn();
+  await new Promise(r => setImmediate(r));
+  assert.match(card("agy").querySelector(".acc-prov-notice .account-message.ok").textContent, /Login refreshed for Agy Work\./);
+
+  // 3. Multi-mode codex picker: default preferred=browser, Escape/Cancel/closeEditors/addForm/slot removal dismissal, localStorage memory
+  statusPayload.slot_sign_in = { state: "idle" };
+  await controller.refreshStatus();
+  card("codex").querySelector('[data-slot-refresh="work-x"]').click();
+  let picker = card("codex").querySelector('[data-slot-reauth-picker="work-x"]');
+  assert.ok(picker, "codex opens inline reauth mode picker");
+  assert.match(picker.textContent, /Refresh login for Codex Work/);
+  assert.match(picker.textContent, /Choose how to re-authenticate/);
+  const brBtn = picker.querySelector('[data-reauth-mode="browser"]');
+  const dvBtn = picker.querySelector('[data-reauth-mode="device_auth"]');
+  assert.equal(brBtn.dataset.preferred, "1");
+  assert.equal(brBtn.classList.contains("solid"), true);
+  assert.equal(dvBtn.dataset.preferred, undefined);
+  assert.equal(dvBtn.classList.contains("pri"), true);
+
+  // Escape inside picker dismisses and restores focus to Refresh login button
+  picker.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(card("codex").querySelector("[data-slot-reauth-picker]"), null, "Escape closes picker");
+  assert.equal(env.doc.activeElement, card("codex").querySelector('[data-slot-refresh="work-x"]'), "Escape restores focus");
+
+  // Reopen and dismiss via Cancel
+  card("codex").querySelector('[data-slot-refresh="work-x"]').click();
+  picker = card("codex").querySelector('[data-slot-reauth-picker="work-x"]');
+  picker.querySelectorAll("button").find(b => b.textContent === "Cancel").click();
+  assert.equal(card("codex").querySelector("[data-slot-reauth-picker]"), null, "Cancel closes picker");
+  assert.equal(env.doc.activeElement, card("codex").querySelector('[data-slot-refresh="work-x"]'), "Cancel restores focus");
+
+  // Reopen and dismiss via closeEditors()
+  card("codex").querySelector('[data-slot-refresh="work-x"]').click();
+  assert.ok(card("codex").querySelector("[data-slot-reauth-picker]"));
+  controller.closeEditors();
+  assert.equal(card("codex").querySelector("[data-slot-reauth-picker]"), null, "closeEditors closes picker");
+
+  // Reopen and dismiss via opening slotAddForm
+  card("codex").querySelector('[data-slot-refresh="work-x"]').click();
+  assert.ok(card("codex").querySelector("[data-slot-reauth-picker]"));
+  card("codex").querySelectorAll(".acc-prov-act button").find(b => b.textContent === "Add existing folder").click();
+  assert.equal(card("codex").querySelector("[data-slot-reauth-picker]"), null, "opening Add existing folder closes picker");
+  controller.closeEditors();
+
+  // Select device_auth -> persists in localStorage, cancels rename, starts reauth
+  card("codex").querySelector('[data-slot-rename="work-x"]').click();
+  card("codex").querySelector('[data-slot-refresh="work-x"]').click();
+  picker = card("codex").querySelector('[data-slot-reauth-picker="work-x"]');
+  picker.querySelector('[data-reauth-mode="device_auth"]').click();
+  await new Promise(r => setImmediate(r));
+  assert.equal(env.localStorage.getItem("ws.account.codexReauthMode"), "device_auth");
+  assert.equal(card("codex").querySelector("[data-slot-reauth-picker]"), null);
+  assert.equal(card("codex").querySelector("[data-slot-rename-input]"), null, "choosing mode closes open rename");
+  const codexStart = env.fetchCalls.filter(c => c.url === "/api/account/slots/sign-in/start").at(-1);
+  assert.deepEqual(codexStart.body, { harness: "codex", slot_id: "work-x", mode: "device_auth", reauth: true });
+  assert.match(card("codex").querySelector(".account-signin-drawer").textContent, /ABCD-1234/);
+
+  // Cancel active codex reauth
+  card("codex").querySelectorAll(".acc-prov-act button").find(b => b.textContent === "Cancel").click();
+  await new Promise(r => setImmediate(r));
+  assert.match(card("codex").querySelector(".acc-prov-notice").textContent, /Sign-in cancelled\./);
+
+  // Reopen codex picker -> device_auth is now preferred from localStorage
+  statusPayload.slot_sign_in = { state: "idle" };
+  await controller.refreshStatus();
+  card("codex").querySelector('[data-slot-refresh="work-x"]').click();
+  picker = card("codex").querySelector('[data-slot-reauth-picker="work-x"]');
+  assert.equal(picker.querySelector('[data-reauth-mode="device_auth"]').dataset.preferred, "1");
+  assert.equal(picker.querySelector('[data-reauth-mode="device_auth"]').classList.contains("solid"), true);
+  assert.equal(picker.querySelector('[data-reauth-mode="browser"]').dataset.preferred, undefined);
+
+  // Slot becoming unmanaged on re-render dismisses picker
+  statusPayload.slots.codex[1].managed = false;
+  await controller.refreshStatus();
+  assert.equal(card("codex").querySelector("[data-slot-reauth-picker]"), null, "unmanaged transition dismisses picker");
+
+  // Error surfaced on 400 unmanaged_slot_unsupported
+  statusPayload.slots.codex[1].managed = true;
+  await controller.refreshStatus();
+  nextStartOverride = async () => ({ ok: false, status: 400, json: async () => ({ error: "unmanaged_slot_unsupported" }) });
+  card("claude").querySelector('[data-slot-refresh="work-c"]').click();
+  await new Promise(r => setImmediate(r));
+  assert.match(card("claude").querySelector(".acc-prov-notice .account-message.fail").textContent, /managed account slots/);
+
+  controller.destroy();
 });

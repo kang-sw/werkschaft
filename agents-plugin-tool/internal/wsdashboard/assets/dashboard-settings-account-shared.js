@@ -147,7 +147,9 @@
         runtime_busy: "js.settings.account.pi_runtime_busy",
         pty_unavailable: "js.settings.account.pi_pty_unavailable",
         login_in_progress: "js.settings.account.pi_login_in_progress",
-        invalid_provider: "js.settings.account.pi_invalid_provider"
+        invalid_provider: "js.settings.account.pi_invalid_provider",
+        unmanaged_slot_unsupported: "js.settings.account.slot_unmanaged_unsupported",
+        sign_in_in_progress: "js.settings.account.slot_sign_in_in_progress"
       };
       return t(Object.hasOwn(errors, code) ? errors[code] : fallback);
     }
