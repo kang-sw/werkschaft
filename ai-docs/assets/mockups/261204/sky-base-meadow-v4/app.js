@@ -6,6 +6,7 @@
 import { clamp, DEG, buildCamera } from './math-utils.js';
 import {
   createSkyBase, SKY_PRESETS, SKY_STYLES,
+  WEATHER_MODES, SEASONS, TOD_MODES, wmoToWeatherState,
   CLOUD_TEX_WIDTH, CLOUD_TEX_HEIGHT, LAYER_COUNT,
 } from './sky-base.js';
 import { createMeadowGround, GRASS_COUNTS } from './ground-meadow.js';
@@ -25,7 +26,9 @@ const canvas = $('scene-canvas');
 const layerLabels = [...document.querySelectorAll('[data-layer-label]')];
 const groundButtons = [...document.querySelectorAll('button[data-ground]')];
 const styleButtons = [...document.querySelectorAll('button[data-style]')];
-const presetButtons = [...document.querySelectorAll('button[data-preset]')];
+const weatherButtons = [...document.querySelectorAll('button[data-weather]')];
+const seasonButtons = [...document.querySelectorAll('button[data-season]')];
+const todButtons = [...document.querySelectorAll('button[data-tod]')];
 const qualityButtons = [...document.querySelectorAll('button[data-quality]')];
 const fpsButtons = [...document.querySelectorAll('button[data-fps-cap]')];
 const morphButtons = [...document.querySelectorAll('button[data-morph]')];
@@ -44,7 +47,7 @@ const state = {
   grassInstances: 0,
   heroInstances: 0,
   ribbonInstances: 0,
-  treeInstances: 0,
+  precipDrawCalls: 0,
   frames: 0,
   errors: [],
 };
@@ -53,9 +56,12 @@ const params = {
   ground: 'meadow',
   style: 'realistic',
   preset: 'summer',
+  weather: 'partly_cloudy',
+  season: 'summer',
+  tod: 'day',
   sunElevationDeg: 44,
   sunAzimuthDeg: -48,
-  coverage: 0.34,
+  coverage: 0.38,
   cloudBaseM: 1250,
   windSpeed: 7.5,
   windAngleDeg: 64,
@@ -66,10 +72,10 @@ const params = {
   showLayerMaps: false,
   layers: {
     clouds: true,
+    precip: true,
     terrain: true,
     grass: true,
     ribbons: true,
-    treeline: true,
     lake: true,
     birds: true,
   },
@@ -130,11 +136,13 @@ function markSkyDirty() {
 }
 
 function syncSubtitle() {
-  const gLabel = params.ground === 'meadow' ? '고산 초원' : '구름 캘리브레이션';
-  const pLabel = SKY_PRESETS[params.preset]?.label || params.preset;
+  const gLabel = params.ground === 'meadow' ? '고산 초원' : '캘리브레이션';
+  const wLabel = WEATHER_MODES[params.weather]?.label || params.weather;
+  const snLabel = SEASONS[params.season]?.label || params.season;
+  const tLabel = TOD_MODES[params.tod]?.label || params.tod;
   const sLabel = SKY_STYLES[params.style]?.label || params.style;
-  $('drawer-subtitle').textContent = `${gLabel} · ${pLabel} · ${sLabel}`;
-  $('tm-ground').textContent = gLabel;
+  $('drawer-subtitle').textContent = `${gLabel} · ${wLabel} · ${snLabel} · ${tLabel} · ${sLabel}`;
+  $('tm-ground').textContent = `${gLabel} · ${wLabel}`;
 }
 
 function syncSliders() {
@@ -272,7 +280,6 @@ function layoutLayerMaps() {
 function applySkyParams() {
   if (!skyBase) return;
   skyBase.setParams({
-    preset: params.preset,
     style: params.style,
     sunElevationDeg: params.sunElevationDeg,
     sunAzimuthDeg: params.sunAzimuthDeg,
@@ -284,6 +291,7 @@ function applySkyParams() {
     quality: params.quality,
     morphTickMode: params.morphTickMode,
     cloudsEnabled: params.layers.clouds,
+    precipEnabled: params.layers.precip,
   });
   skyDirty = false;
 }
@@ -325,7 +333,11 @@ function renderOneFrame(dt) {
   // 2. Sky & 4-layer dynamic cloud backdrop (far-plane Early-Z pass).
   drawCalls += skyBase.drawSkyBackdrop(camera);
 
-  // 3. Optional debug layer map strips + 3-channel shadow map.
+  // 3. Instanced 3D rain/snow pass (1 DC only when raining/snowing; 0 DC when dry).
+  const precipDC = skyBase.drawPrecipitation(camera, params.layers.precip);
+  drawCalls += precipDC;
+
+  // 4. Optional debug layer map strips + 3-channel shadow map.
   if (params.showLayerMaps) {
     drawCalls += skyBase.drawLayerMapsDebug(debugLayout, params.time);
   }
@@ -337,7 +349,7 @@ function renderOneFrame(dt) {
   state.grassInstances = groundStats.grassInstances || 0;
   state.heroInstances = groundStats.heroInstances || 0;
   state.ribbonInstances = groundStats.ribbonInstances || 0;
-  state.treeInstances = groundStats.treeInstances || 0;
+  state.precipDrawCalls = precipDC;
 }
 
 function frame(timestamp) {
@@ -457,17 +469,21 @@ function initialize() {
 
     disposeGLObjects();
     skyBase = createSkyBase(gl, {
-      preset: params.preset,
+      weather: params.weather,
+      season: params.season,
+      tod: params.tod,
       style: params.style,
       quality: params.quality,
       morphTickMode: params.morphTickMode,
       cloudsEnabled: params.layers.clouds,
+      precipEnabled: params.layers.precip,
     });
     grounds.meadow = createMeadowGround(gl, { quality: params.quality });
     grounds.neutral = createNeutralGround(gl);
     activeGround = grounds[params.ground] || grounds.meadow;
 
-    skyDirty = true;
+    syncFromSkyEnv(skyBase.getEnvironmentState());
+    skyDirty = false;
     settleFrames = 0;
     state.failed = false;
     $('fallback').hidden = true;
@@ -505,21 +521,91 @@ function setStyle(styleId) {
   markSkyDirty();
 }
 
+function syncFromSkyEnv(env) {
+  if (!env) return;
+  params.preset = env.preset;
+  params.weather = env.weather;
+  params.season = env.season;
+  params.tod = env.tod;
+  params.style = env.style;
+  params.coverage = env.coverage;
+  params.cloudBaseM = env.cloudBaseM;
+  params.windSpeed = env.windSpeed;
+  params.windAngleDeg = env.windAngleDeg;
+  params.haze = env.haze;
+  const sun = env.sunDir;
+  if (sun) {
+    params.sunElevationDeg = Math.round(Math.asin(clamp(sun[1], -1, 1)) / DEG);
+    params.sunAzimuthDeg = Math.round(Math.atan2(sun[0], -sun[2]) / DEG);
+  }
+  pressOnly(weatherButtons, 'weather', params.weather);
+  pressOnly(seasonButtons, 'season', params.season);
+  pressOnly(todButtons, 'tod', params.tod);
+  pressOnly(styleButtons, 'style', params.style);
+  syncSubtitle();
+  syncSliders();
+}
+
+function applyWeatherState(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  if (skyBase) {
+    const env = skyBase.applyWeatherState(payload);
+    syncFromSkyEnv(env);
+    skyDirty = false;
+    settleFrames = 0;
+    wake();
+    return env;
+  }
+  const src = payload.wmoCode !== undefined ? wmoToWeatherState(payload.wmoCode, payload) : payload;
+  if (src.weather && WEATHER_MODES[src.weather]) params.weather = src.weather;
+  if (src.season && SEASONS[src.season]) params.season = src.season;
+  if (src.tod && TOD_MODES[src.tod]) params.tod = src.tod;
+  if (src.style && SKY_STYLES[src.style]) params.style = src.style;
+  pressOnly(weatherButtons, 'weather', params.weather);
+  pressOnly(seasonButtons, 'season', params.season);
+  pressOnly(todButtons, 'tod', params.tod);
+  pressOnly(styleButtons, 'style', params.style);
+  syncSubtitle();
+  return null;
+}
+
+function setWeather(weatherId) {
+  if (!WEATHER_MODES[weatherId]) return;
+  applyWeatherState({ weather: weatherId });
+}
+
+function setSeason(seasonId) {
+  if (!SEASONS[seasonId]) return;
+  applyWeatherState({ season: seasonId });
+}
+
+function setTod(todId) {
+  if (!TOD_MODES[todId]) return;
+  applyWeatherState({ tod: todId });
+}
+
 function setPreset(presetId) {
   const P = SKY_PRESETS[presetId];
   if (!P) return;
-  params.preset = P.id;
-  params.sunElevationDeg = P.sunElevationDeg;
-  params.sunAzimuthDeg = P.sunAzimuthDeg;
-  params.coverage = P.coverage;
-  params.cloudBaseM = P.cloudBaseM;
-  params.windSpeed = P.windSpeed;
-  params.windAngleDeg = P.windAngleDeg;
-  params.haze = P.haze;
-  pressOnly(presetButtons, 'preset', P.id);
-  syncSubtitle();
-  syncSliders();
-  markSkyDirty();
+  if (skyBase) {
+    skyBase.setParams({ preset: P.id });
+    syncFromSkyEnv(skyBase.getEnvironmentState());
+    skyDirty = false;
+    settleFrames = 0;
+    wake();
+  } else {
+    params.preset = P.id;
+    params.sunElevationDeg = P.sunElevationDeg;
+    params.sunAzimuthDeg = P.sunAzimuthDeg;
+    params.coverage = P.coverage;
+    params.cloudBaseM = P.cloudBaseM;
+    params.windSpeed = P.windSpeed;
+    params.windAngleDeg = P.windAngleDeg;
+    params.haze = P.haze;
+    syncSubtitle();
+    syncSliders();
+    markSkyDirty();
+  }
 }
 
 function setQuality(q) {
@@ -550,7 +636,7 @@ function setLayer(name, on) {
   params.layers[name] = !!on;
   const el = $(`layer-${name}`);
   if (el) el.checked = params.layers[name];
-  if (name === 'clouds') markSkyDirty();
+  if (name === 'clouds' || name === 'precip') markSkyDirty();
   else { settleFrames = 0; wake(); }
 }
 
@@ -581,7 +667,9 @@ function resetView({ silent = false } = {}) {
 /* ---------- Event Wiring ---------- */
 groundButtons.forEach(b => b.addEventListener('click', () => setGround(b.dataset.ground)));
 styleButtons.forEach(b => b.addEventListener('click', () => setStyle(b.dataset.style)));
-presetButtons.forEach(b => b.addEventListener('click', () => setPreset(b.dataset.preset)));
+weatherButtons.forEach(b => b.addEventListener('click', () => setWeather(b.dataset.weather)));
+seasonButtons.forEach(b => b.addEventListener('click', () => setSeason(b.dataset.season)));
+todButtons.forEach(b => b.addEventListener('click', () => setTod(b.dataset.tod)));
 qualityButtons.forEach(b => b.addEventListener('click', () => setQuality(b.dataset.quality)));
 fpsButtons.forEach(b => b.addEventListener('click', () => setFpsCap(Number(b.dataset.fpsCap))));
 morphButtons.forEach(b => b.addEventListener('click', () => setMorph(b.dataset.morph)));
@@ -599,7 +687,7 @@ $('wind-speed').addEventListener('input', e => { params.windSpeed = Number(e.tar
 $('wind-dir').addEventListener('input', e => { params.windAngleDeg = Number(e.target.value); syncSliders(); markSkyDirty(); });
 $('atmos-haze').addEventListener('input', e => { params.haze = Number(e.target.value); syncSliders(); markSkyDirty(); });
 
-for (const name of ['clouds', 'terrain', 'grass', 'ribbons', 'treeline', 'lake', 'birds']) {
+for (const name of ['clouds', 'precip', 'terrain', 'grass', 'ribbons', 'lake', 'birds']) {
   $(`layer-${name}`).addEventListener('change', e => setLayer(name, e.target.checked));
 }
 $('layer-debug').addEventListener('change', e => setLayerMaps(e.target.checked));
@@ -611,7 +699,7 @@ document.addEventListener('pointerdown', e => {
   }
 });
 
-// Keyboard shortcuts: H drawer, R reset view, G switch ground, 1-5 presets, Esc close drawer.
+// Keyboard shortcuts: H drawer, R reset view, G switch ground, 1-7 weather modes, Esc close drawer.
 document.addEventListener('keydown', e => {
   if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
   const k = e.key.toLowerCase();
@@ -619,9 +707,9 @@ document.addEventListener('keydown', e => {
   else if (k === 'h') setDrawer($('settings-drawer').hidden);
   else if (k === 'r') resetView();
   else if (k === 'g') setGround(params.ground === 'meadow' ? 'neutral' : 'meadow');
-  else if (['1', '2', '3', '4', '5'].includes(k)) {
-    const ids = Object.keys(SKY_PRESETS);
-    if (ids[Number(k) - 1]) setPreset(ids[Number(k) - 1]);
+  else if (['1', '2', '3', '4', '5', '6', '7'].includes(k)) {
+    const ids = Object.keys(WEATHER_MODES);
+    if (ids[Number(k) - 1]) setWeather(ids[Number(k) - 1]);
   }
 });
 
@@ -718,6 +806,11 @@ window.__skyMeadow = {
   gl: () => gl,
   skyBase: () => skyBase,
   ground: () => activeGround,
+  wmoToWeatherState,
+  applyWeatherState,
+  setWeather,
+  setSeason,
+  setTod,
   setGround,
   setStyle,
   setPreset,
@@ -731,21 +824,23 @@ window.__skyMeadow = {
     fps: state.fps,
     frameMs: state.frameMs,
     drawCalls: state.drawCalls,
+    precipDrawCalls: state.precipDrawCalls,
     grassInstances: state.grassInstances,
     heroInstances: state.heroInstances,
     ribbonInstances: state.ribbonInstances,
-    treeInstances: state.treeInstances,
     resolution: [deviceWidth, deviceHeight],
     dpr,
     ground: params.ground,
     style: params.style,
+    weather: params.weather,
+    season: params.season,
+    tod: params.tod,
     preset: params.preset,
     glError: gl ? gl.getError() : -1,
     errors: state.errors.slice(),
   }),
 };
 
-setPreset('summer');
 setStyle('realistic');
 setQuality('balanced');
 setFpsCap(60);

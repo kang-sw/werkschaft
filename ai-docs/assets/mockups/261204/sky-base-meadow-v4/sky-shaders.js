@@ -65,6 +65,9 @@ uniform vec3 uCloudBounce;
 uniform vec3 uCloudSunGlow;
 uniform vec4 uCloudLook;          // silver lining, sun shafts, horizon mist, sun disk
 uniform vec2 uCloudShadowShift[3];
+uniform vec4 uWeatherEnv;         // x: wetness, y: snowCover, z: rainIntensity, w: lightning
+uniform vec4 uAtmosphereExt;      // x: fogBoost, y: overcast, z: nightFactor, w: precipType (0 dry, 1 rain, 2 snow)
+uniform vec4 uSeasonTint;         // rgb: seasonal meadow tint, w: seasonId (0 spring, 1 summer, 2 autumn, 3 winter)
 
 const vec4 CLOUD_LAYER_PERIOD = ${vec4Of(L => L.period)};
 const vec4 CLOUD_LAYER_EL0 = ${vec4Of(L => L.el[0])};
@@ -119,7 +122,46 @@ vec3 cloudSkyGradient(vec3 d, float mu) {
 
   float ang = length(d - uSunDir);
   col += uCloudSunGlow * (uCloudLook.w * (1.0 - smoothstep(0.0036, 0.0072, ang)));
+
+  // Subtle pinpoint starfield during blue-hour / night (occluded naturally by clouds & horizon mist).
+  if (uAtmosphereExt.z > 0.02 && y > 0.03) {
+    vec2 sUv = vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, asin(clamp(y, 0.0, 1.0)) / 1.5707963);
+    vec2 cell = floor(sUv * vec2(260.0, 95.0));
+    vec2 f = fract(sUv * vec2(260.0, 95.0)) - 0.5;
+    float h1 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+    float h2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
+    if (h1 > 0.962) {
+      vec2 jitter = (vec2(h2, fract(h1 * 37.3)) - 0.5) * 0.55;
+      float r = length(f - jitter);
+      float twinkle = 0.72 + 0.28 * sin(uWindVec.w * (1.8 + h2 * 2.5) + h1 * 90.0);
+      float star = exp(-r * r * 145.0) * smoothstep(0.04, 0.24, y) * twinkle;
+      vec3 starTint = mix(vec3(0.80, 0.88, 1.0), vec3(1.0, 0.92, 0.78), h2);
+      col += starTint * (star * uAtmosphereExt.z * (1.0 - uAtmosphereExt.y * 0.92) * 1.15);
+    }
+  }
   return col;
+}
+
+float skyHash2(vec2 p) {
+  uvec2 q = uvec2(ivec2(floor(p)) + ivec2(16777216)) * uvec2(1597334673u, 3812015801u);
+  uint n = (q.x ^ q.y) * 1597334673u;
+  return float(n >> 8u) * (1.0 / 16777216.0);
+}
+float skyNoise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(skyHash2(i), skyHash2(i + vec2(1.0, 0.0)), u.x),
+             mix(skyHash2(i + vec2(0.0, 1.0)), skyHash2(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float skyFbm2(vec2 p) {
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 3; ++i) {
+    s += a * skyNoise2(p);
+    p = mat2(0.80, -0.60, 0.60, 0.80) * p * 2.04 + vec2(13.7, 29.1);
+    a *= 0.5;
+  }
+  return s;
 }
 
 vec4 cloudLayerFetch(int i, vec2 uv) {
@@ -159,10 +201,10 @@ vec3 cloudShade(vec4 s, float phase, float silver, float gain) {
   float ph = mix(0.42, phase, gain);
   // Soft-compress extreme forward-scattering spikes near the sun so sunset clouds keep sculpted golden relief instead of clipping flat white.
   ph = ph / (1.0 + 0.28 * max(ph, 0.0));
-  float sunBoost = 0.90 * realW + 1.16 * dramW + 1.04 * paintW;
+  float sunBoost = (0.90 * realW + 1.16 * dramW + 1.04 * paintW) * mix(1.0, 0.36, uAtmosphereExt.y);
   float direct = s.r * (0.52 + 0.96 * ph) * sunBoost;
   direct = mix(direct, pow(max(direct, 0.0), 1.14) * 1.10, dramW);
-  float rimTerm = s.b * (silver * gain) * (0.68 * realW + 1.08 * dramW + 1.45 * paintW);
+  float rimTerm = s.b * (silver * gain) * (0.68 * realW + 1.08 * dramW + 1.45 * paintW) * mix(1.0, 0.32, uAtmosphereExt.y);
   rimTerm = rimTerm / (1.0 + 0.45 * max(rimTerm, 0.0));
   vec3 sunTint = mix(uCloudSunColor, uCloudSunColor * vec3(1.04, 1.00, 0.93), paintW);
   return sunTint * (direct + rimTerm) + amb * s.a;
@@ -179,15 +221,47 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
   float phase = 0.72 * cloudHg(mu, 0.72) * uCloudLook.x + 0.28 * cloudHg(mu, -0.25);
   float silver = 0.045 * uCloudLook.x * cloudHg(mu, 0.83);
   float T = 1.0;
+  // Continuous moody stratocumulus / nimbostratus ceiling for overcast, fog, rain, thunderstorm & snow.
+  float ovc = uAtmosphereExt.y;
+  if (ovc > 0.01 && d.y > -0.02) {
+    float dy = max(d.y, 0.035);
+    vec2 domeP = d.xz / (dy + 0.14) * 1.45 - uWindVec.xy * (uWindVec.w * 0.0016);
+    float deck1 = skyFbm2(domeP * 1.15 + vec2(3.4, -2.1));
+    float deck2 = skyFbm2(domeP * 2.85 + vec2(-7.2, 5.8));
+    float billow = clamp(deck1 * 0.68 + deck2 * 0.32, 0.0, 1.0);
+    float deckAlpha = clamp(ovc * (0.76 + 0.24 * smoothstep(0.20, 0.80, billow)) * smoothstep(-0.02, 0.06, d.y), 0.0, 0.96);
+    vec3 deckCol = mix(uCloudAmbBottom * 1.05, uCloudAmbTop * 1.18, smoothstep(0.24, 0.82, billow));
+    // Soft diffused sun patch peeking subtly through thinner cloud strata + horizon mist blend.
+    float sunGlowPatch = pow(max(mu, 0.0), 4.0) * (1.0 - ovc * 0.65) * 0.38;
+    deckCol += uCloudSunColor * (sunGlowPatch * (0.4 + 0.6 * billow));
+    // Sheet-lightning glow illuminating storm cloud bellies from within!
+    float flash = uWeatherEnv.w;
+    if (flash > 0.001) {
+      float flashFocus = exp(-length(d.xz - vec2(0.18, -0.88)) * 2.4) * smoothstep(0.02, 0.32, d.y);
+      deckCol += vec3(0.75, 0.86, 1.15) * (flash * (0.55 + 1.45 * flashFocus) * (0.45 + 0.55 * billow));
+    }
+    deckCol = mix(deckCol, uCloudHaze, exp(-max(d.y, 0.0) * 11.0) * 0.72);
+    col = mix(col, deckCol, deckAlpha);
+    T *= (1.0 - deckAlpha * 0.85);
+  }
+
   for (int i = 0; i < 4; ++i) {
     vec4 s = cloudLayerSample(i, az, el);
     if (s.a <= 1e-4) continue;
-    col = cloudShade(s, phase, silver, CLOUD_LAYER_PHASE[i]) + (1.0 - s.a) * col;
+    // Soften discrete cumulus lobes into the continuous stratocumulus ceiling during heavy overcast/rain/snow.
+    float layerFade = mix(1.0, i == 0 ? 0.25 : 0.56, ovc);
+    s *= layerFade;
+    vec3 cs = cloudShade(s, phase, silver, CLOUD_LAYER_PHASE[i]);
+    if (uWeatherEnv.w > 0.001) {
+      cs += vec3(0.55, 0.68, 0.95) * (uWeatherEnv.w * (0.35 + 0.65 * s.b) * s.a);
+    }
+    col = cs + (1.0 - s.a) * col;
     T *= 1.0 - s.a;
   }
-  // Subtle extra horizon haze veil on very low clouds when uHaze > 1.
-  float lowHaze = clamp((uHaze - 0.85) * 0.45, 0.0, 0.55) * exp(-max(d.y, 0.0) * 18.0);
-  col = mix(col, uCloudHaze, lowHaze * (1.0 - T));
+  // Harmonize low-elevation sky haze with valley fog so misty mountains merge smoothly into the horizon (no paper cutout!).
+  float lowHaze = clamp((uHaze - 0.85) * 0.35 + uAtmosphereExt.x * 0.92, 0.0, 0.96)
+                * exp(-max(d.y, 0.0) * mix(16.0, 3.2, uAtmosphereExt.x));
+  col = mix(col, uGroundFog.rgb, lowHaze);
   return vec4(col, 1.0 - T);
 }
 
@@ -202,31 +276,42 @@ float sampleCloudShadow(vec2 worldXZ) {
   float g = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[1])} + uCloudShadowShift[1]), 0.0).g;
   float b = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[2])} + uCloudShadowShift[2]), 0.0).b;
   float tr = clamp(r * g * b, 0.0, 1.0);
-  // Dramatic mode deepens sweeping ground cloud shadows; realistic keeps natural bounce floor.
+  // Dramatic mode deepens sweeping ground cloud shadows; overcast softens shadow contrast naturally.
   float floorVal = 0.24 * uStyleWeights.x + 0.10 * uStyleWeights.y + 0.30 * uStyleWeights.z;
+  floorVal = mix(floorVal, 0.72, uAtmosphereExt.y * 0.85);
   float gamma = 1.05 * uStyleWeights.x + 1.45 * uStyleWeights.y + 0.90 * uStyleWeights.z;
   return mix(floorVal, 1.0, pow(tr, gamma));
 }
 
-// Unified Rayleigh/Mie aerial perspective & valley mist for all ground modules.
+// Unified Rayleigh/Mie aerial perspective & height-stratified valley mist for all ground modules.
 vec3 applyAerialPerspective(vec3 col, vec3 worldPos, vec3 camPos) {
   vec3 toP = worldPos - camPos;
   float dist = length(toP);
   vec3 viewDir = toP / max(dist, 1e-4);
-  float baseDensity = uGroundFog.w * uHaze;
-  // Exponential height falloff: thicker mist in valley basin, thinner on high alpine crests.
+  float fogBoost = uAtmosphereExt.x;
+  float baseDensity = uGroundFog.w * mix(uHaze, 1.0 + (uHaze - 1.0) * 0.45, uAtmosphereExt.y);
+  // Exponential height falloff: thicker mist in valley basin, thinner on high alpine crests so peaks stay sculpted!
   float hAvg = max(0.5 * (camPos.y + worldPos.y), 0.0);
-  float heightScale = exp(-hAvg * 0.00075);
-  float opticalDepth = dist * baseDensity * (0.48 + 0.52 * heightScale);
+  float heightScale = exp(-hAvg * mix(0.00075, 0.0022, fogBoost));
+  float opticalDepth = dist * baseDensity * (0.42 + 0.58 * heightScale);
+  // Dense height-stratified valley fog bank: blankets lake & lower slopes while letting mountain peaks loom softly through mist.
+  if (fogBoost > 0.01) {
+    float denseFog = smoothstep(0.35, 0.95, fogBoost);
+    float valleyBand = mix(0.18, 0.42, denseFog) + mix(0.82, 0.58, denseFog) * exp(-max(worldPos.y, 0.0) * mix(0.0052, 0.0030, denseFog));
+    float rate = mix(0.00028, 0.00145, denseFog) * fogBoost;
+    opticalDepth += max(dist - 16.0, 0.0) * rate * valleyBand;
+  }
   float fog = 1.0 - exp(-opticalDepth);
 
   // Directional Mie in-scattering warms haze looking toward the sun, cools looking away.
   float mu = max(dot(viewDir, uSunDir), 0.0);
   vec3 fogCol = uGroundFog.rgb;
-  fogCol = mix(fogCol, uCloudHorizon * 0.92, clamp(dist / 9000.0, 0.0, 0.65));
-  fogCol += uCloudSunGlow * (0.14 * pow(mu, 5.0) * clamp(uHaze, 0.4, 1.8));
+  fogCol = mix(fogCol, uCloudHorizon * 0.92, clamp(dist / 9000.0, 0.0, 0.55) * (1.0 - fogBoost * 0.75));
+  fogCol += uCloudSunGlow * (0.14 * pow(mu, 5.0) * clamp(uHaze, 0.4, 1.8) * (1.0 - uAtmosphereExt.y * 0.78));
+  fogCol += vec3(0.42, 0.52, 0.76) * (uWeatherEnv.w * 0.55);
   fogCol *= (1.0 - 0.12 * uStyleWeights.y + 0.08 * uStyleWeights.z);
-  return mix(col, fogCol, clamp(fog, 0.0, 0.95));
+  float maxFog = mix(0.86, 0.95, smoothstep(0.45, 0.95, fogBoost));
+  return mix(col, fogCol, clamp(fog, 0.0, maxFog));
 }
 
 // 0ms uniform-driven style tone mapping & grading (linear HDR -> sRGB display).
@@ -284,7 +369,7 @@ export const SNIPPET_UNIFORMS = [
   'uStyleWeights', 'uCloudsEnabled',
   'uCloudZenith', 'uCloudMid', 'uCloudHorizon', 'uCloudHaze', 'uCloudSunColor',
   'uCloudAmbTop', 'uCloudAmbBottom', 'uCloudBounce', 'uCloudSunGlow', 'uCloudLook',
-  'uCloudShadowShift',
+  'uCloudShadowShift', 'uWeatherEnv', 'uAtmosphereExt', 'uSeasonTint',
 ];
 
 // ---------------------------------------------------------------------------
@@ -963,4 +1048,142 @@ void main() {
   vec3 frame = uDMode == 0 && uDActive > 0.5 ? vec3(1.0, 0.86, 0.42) : vec3(0.55, 0.60, 0.70);
   c = mix(c, frame, 1.0 - smoothstep(0.5, 1.5, edgeD));
   oFrag = vec4(c, 1.0);
+}`;
+
+// ---------------------------------------------------------------------------
+// Instanced 3D Weather Precipitation Pass (1 DC when raining/snowing, 0 DC when dry)
+// ---------------------------------------------------------------------------
+export const PRECIP_VERTEX = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aCorner; // (-1..1, -1..1) quad corners
+layout(location = 1) in vec4 aDrop;   // xyz: base [0..1] box coords, w: seed (0..1)
+
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+uniform vec4 uWindVec;       // xy: wind m/s, z: speed, w: time
+uniform vec4 uPrecipParams;  // x: type (1 rain, 2 snow), y: intensity (0..1), z: lightning (0..1), w: night (0..1)
+
+out vec2 vUv;
+out float vFade;
+out float vSeed;
+out float vType;
+
+void main() {
+  float pType = uPrecipParams.x;
+  float intensity = uPrecipParams.y;
+  float seed = aDrop.w;
+
+  // Stochastic intensity culling so lighter rain/snow uses fewer visible particles seamlessly.
+  if (pType < 0.5 || seed > max(intensity, 0.01)) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vUv = vec2(0.0);
+    vFade = 0.0;
+    vSeed = seed;
+    vType = 0.0;
+    return;
+  }
+
+  float t = uWindVec.w;
+  bool isSnow = pType > 1.5;
+
+  // Camera-centered 3D seamless wrapping volume sized for dense cinematic rain sheets & swirling snowfall.
+  vec3 box = isSnow ? vec3(30.0, 17.0, 30.0) : vec3(32.0, 19.0, 32.0);
+  vec3 halfBox = box * 0.5;
+  vec3 basePos = aDrop.xyz * box;
+
+  vec3 vel;
+  vec3 flutter = vec3(0.0);
+  if (isSnow) {
+    float fallSpd = 1.45 + 1.35 * fract(seed * 13.37);
+    vec2 windDrift = uWindVec.xy * (0.28 + 0.22 * fract(seed * 7.91));
+    vel = vec3(windDrift.x, -fallSpd, windDrift.y);
+    flutter = vec3(
+      sin(t * (1.2 + fract(seed * 5.1) * 0.9) + seed * 47.0) * 0.75,
+      cos(t * 0.9 + seed * 31.0) * 0.18,
+      cos(t * (1.1 + fract(seed * 8.3) * 0.8) + seed * 29.0) * 0.75
+    );
+  } else {
+    float fallSpd = 16.5 + 9.5 * fract(seed * 11.73);
+    vec2 windDrift = uWindVec.xy * (0.58 + 0.34 * fract(seed * 6.41));
+    vel = vec3(windDrift.x, -fallSpd, windDrift.y);
+  }
+
+  vec3 pos = basePos + vel * t + flutter;
+  vec3 rel = mod(pos - uCamPos + halfBox, box) - halfBox;
+  vec3 worldCenter = uCamPos + rel;
+
+  vec3 toCam = uCamPos - worldCenter;
+  float dist = length(toCam);
+  vec3 viewDir = toCam / max(dist, 1e-4);
+
+  // Smooth fade near camera lens (< 1.4m) and near box boundary.
+  float nearFade = smoothstep(1.3, 3.4, dist);
+  float farFade = 1.0 - smoothstep(isSnow ? 10.5 : 11.5, isSnow ? 15.0 : 16.0, dist);
+  float topFade = 1.0 - smoothstep(halfBox.y * 0.70, halfBox.y * 0.96, abs(rel.y));
+  vFade = nearFade * farFade * topFade * clamp(0.55 + 0.45 * intensity, 0.0, 1.0);
+
+  vec3 worldPos;
+  if (isSnow) {
+    float sz = (0.032 + 0.052 * fract(seed * 19.13)) * mix(0.85, 1.35, smoothstep(3.5, 14.0, dist));
+    float ang = t * (0.6 + fract(seed * 3.7)) + seed * 6.28318;
+    float ca = cos(ang), sa = sin(ang);
+    vec2 rCorner = vec2(aCorner.x * ca - aCorner.y * sa, aCorner.x * sa + aCorner.y * ca);
+    worldPos = worldCenter + (uCamRight * rCorner.x + uCamUp * rCorner.y) * sz;
+  } else {
+    // Crisp fine wind-slanted velocity-aligned rain streak billboard.
+    vec3 streakAxis = normalize(-vel);
+    vec3 sideAxis = cross(streakAxis, viewDir);
+    float sLen = length(sideAxis);
+    sideAxis = sLen > 1e-4 ? sideAxis / sLen : uCamRight;
+    float halfW = max(0.0072 + 0.0045 * fract(seed * 9.3), dist * 0.00105);
+    float halfL = (0.30 + 0.34 * fract(seed * 17.1)) * (0.85 + 0.35 * intensity) * mix(0.85, 1.25, smoothstep(4.0, 15.0, dist));
+    worldPos = worldCenter + sideAxis * (aCorner.x * halfW) + streakAxis * (aCorner.y * halfL);
+  }
+
+  vUv = aCorner;
+  vSeed = seed;
+  vType = pType;
+  gl_Position = uViewProj * vec4(worldPos, 1.0);
+}`;
+
+export const PRECIP_FRAGMENT = `#version 300 es
+precision highp float;
+
+uniform vec3 uSkyTintRGB;
+uniform vec3 uSunColor;
+uniform vec4 uPrecipParams; // x: type, y: intensity, z: lightning, w: night
+
+in vec2 vUv;
+in float vFade;
+in float vSeed;
+in float vType;
+out vec4 oFrag;
+
+void main() {
+  if (vFade <= 0.002) discard;
+
+  if (vType > 1.5) {
+    // Soft fluffy circular snowflake sprite.
+    float r2 = dot(vUv, vUv);
+    if (r2 > 1.0) discard;
+    float soft = exp(-r2 * 4.2) * (1.0 - r2);
+    float core = smoothstep(0.55, 0.0, sqrt(r2)) * 0.45;
+    float alpha = clamp((soft + core) * vFade * (0.68 + 0.28 * fract(vSeed * 23.1)), 0.0, 0.92);
+    vec3 tint = mix(vec3(0.88, 0.93, 0.99), vec3(0.98, 0.99, 1.0), 0.62);
+    tint *= mix(1.0, 0.52, uPrecipParams.w);
+    oFrag = vec4(tint, alpha);
+  } else {
+    // Crisp slanted rain streak: brighter droplet head at bottom (vUv.y = -1), soft tapered tail at top (+1).
+    float xProf = 1.0 - smoothstep(0.15, 1.0, abs(vUv.x));
+    float yProf = smoothstep(1.0, -0.35, vUv.y) * smoothstep(-1.0, -0.65, vUv.y);
+    float alpha = xProf * yProf * vFade * (0.30 + 0.24 * fract(vSeed * 31.7) + 0.14 * uPrecipParams.y);
+    if (alpha <= 0.004) discard;
+    vec3 baseCol = mix(vec3(0.72, 0.80, 0.88), vec3(0.90, 0.94, 0.98), clamp(length(uSkyTintRGB) * 0.7, 0.0, 1.0));
+    baseCol *= mix(1.0, 0.48, uPrecipParams.w);
+    baseCol += vec3(0.45, 0.55, 0.75) * (uPrecipParams.z * 0.85);
+    oFrag = vec4(clamp(baseCol, 0.0, 1.0), clamp(alpha, 0.0, 0.72));
+  }
 }`;
