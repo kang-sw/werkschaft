@@ -37,7 +37,7 @@
 //! might re-enter the result handler.
 #![allow(unused_unsafe)]
 
-use std::{cell::RefCell, ptr::NonNull, sync::Arc, time::Duration};
+use std::{cell::RefCell, ptr::NonNull, sync::{Arc, Mutex, PoisonError, Weak}, time::Duration};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -94,6 +94,8 @@ impl ActiveCapture {
         }
     }
 }
+
+static LIFECYCLE_SPEECH: Mutex<Weak<Controller>> = Mutex::new(Weak::new());
 
 thread_local! {
     static ACTIVE: RefCell<Option<ActiveCapture>> = const { RefCell::new(None) };
@@ -420,13 +422,16 @@ fn begin_capture(controller: Arc<Controller>, id: u64, locale: Option<&str>) {
 }
 
 /// Installs app-hide and system-sleep observers so they immediately tear
-/// down native speech recognition and release mic handles (Tauri parity).
+/// down initialized speech and output ducking without initializing either.
 /// Window minimize, close-to-tray and navigation are torn down by main.cjs
 /// (`speechTeardown`), so no `NSWindowWillMiniaturizeNotification` observer
 /// is installed here. Must run on the main thread; elsewhere it is skipped.
-pub(crate) fn install_lifecycle_observers(controller: Arc<Controller>) {
+pub(crate) fn install_lifecycle_observers(controller: Option<Arc<Controller>>) {
     if MainThreadMarker::new().is_none() {
         return;
+    }
+    if let Some(controller) = controller {
+        *LIFECYCLE_SPEECH.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&controller);
     }
     LIFECYCLE_OBSERVERS.with(|slot| {
         if !slot.borrow().is_empty() {
@@ -442,9 +447,20 @@ pub(crate) fn install_lifecycle_observers(controller: Arc<Controller>) {
             .as_deref()
             .and_then(|ws| unsafe { msg_send![ws, notificationCenter] });
 
-        let add = |center: &AnyObject, name: &NSString, reason: &'static str| -> Option<Retained<AnyObject>> {
-            let ctrl = controller.clone();
-            let block = RcBlock::new(move |_: *mut AnyObject| ctrl.teardown(reason));
+        let add = |center: &AnyObject,
+                   name: &NSString,
+                   reason: &'static str|
+         -> Option<Retained<AnyObject>> {
+            let block = RcBlock::new(move |_: *mut AnyObject| {
+                let controller = LIFECYCLE_SPEECH.lock().unwrap_or_else(PoisonError::into_inner).upgrade();
+                if let Some(controller) = controller {
+                    controller.teardown(reason);
+                }
+                #[cfg(feature = "napi")]
+                if let Some(controller) = crate::AUDIO_DUCK.get() {
+                    controller.restore(None);
+                }
+            });
             unsafe {
                 msg_send![
                     center,
@@ -457,11 +473,19 @@ pub(crate) fn install_lifecycle_observers(controller: Arc<Controller>) {
         };
 
         let mut tokens = Vec::new();
-        if let Some(tok) = add(&default_center, ns_string!("NSApplicationWillHideNotification"), "hidden") {
+        if let Some(tok) = add(
+            &default_center,
+            ns_string!("NSApplicationWillHideNotification"),
+            "hidden",
+        ) {
             tokens.push(tok);
         }
         if let Some(ws_center) = workspace_center.as_deref() {
-            if let Some(tok) = add(ws_center, ns_string!("NSWorkspaceWillSleepNotification"), "suspend") {
+            if let Some(tok) = add(
+                ws_center,
+                ns_string!("NSWorkspaceWillSleepNotification"),
+                "suspend",
+            ) {
                 tokens.push(tok);
             }
         }
