@@ -297,7 +297,7 @@ func TestDoStateAuthorityMatrix(t *testing.T) {
 						t.Fatal(err)
 					}
 					if known {
-						doValue(t, runDo(t, s, key, "return ws."+scope+".keys();"))
+						doValue(t, runDo(t, s, key, "return [ws."+scope+".get(\"direct\") === undefined || ws."+scope+".get(\"direct\") === 2, ws."+scope+".keys()];"))
 					}
 				}
 				if writable {
@@ -307,6 +307,12 @@ func TestDoStateAuthorityMatrix(t *testing.T) {
 					if _, err := bridge.Clear(context.Background(), scope); err != nil {
 						t.Fatal(err)
 					}
+				}
+			}
+			if !tc.localWrite && !tc.globalWrite {
+				assertNoDoStateDB(t, s)
+				if diskAfterReads := doStateDiskSnapshot(t, s); !reflect.DeepEqual(diskBefore, diskAfterReads) {
+					t.Fatal("read-only companion state reads changed persistent files")
 				}
 			}
 		})
@@ -331,12 +337,20 @@ func TestDoStateKeylessUnknownAndUnusedHaveNoDatabase(t *testing.T) {
 		t.Fatal(got)
 	}
 	assertNoDoStateDB(t, s)
+	if got := doValue(t, runDo(t, s, key, `return [ws.local.get("missing") === undefined, ws.global.keys().length];`)); !reflect.DeepEqual(got, []any{true, float64(0)}) {
+		t.Fatalf("read-only probe on absent DB: %v", got)
+	}
+	assertNoDoStateDB(t, s)
 	// Construction itself must not resolve a root or allocate any registry.
 	bridge := &doStateBridge{server: s, callerKey: key, caller: sessionEntry{scope: roleLead}}
 	if _, err := bridge.Set(context.Background(), "global", "x", "1", nil); err == nil {
 		t.Fatal("empty root permitted")
 	}
 	assertNoDoStateDB(t, s)
+	// A read on an absent DB followed by a write in the same script must succeed.
+	if got := doValue(t, runDo(t, s, key, `const before = ws.local.get("later") === undefined; ws.local.set("later", 9); return [before, ws.local.get("later")];`)); !reflect.DeepEqual(got, []any{true, float64(9)}) {
+		t.Fatalf("read-then-write transition: %v", got)
+	}
 }
 
 func TestDoStateCallerRootIsolation(t *testing.T) {

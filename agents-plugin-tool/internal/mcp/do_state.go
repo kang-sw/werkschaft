@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -43,14 +46,17 @@ func (s *Server) doStateAuthority(caller sessionEntry) wsdo.StateAuthority {
 }
 
 // Resolution is delayed until an authorized operation, including clone identity
-// lookup: rejected calls and scripts without state access never touch the store.
+// lookup: rejected calls, scripts without state access, and reads against an
+// uninitialized project never create do-state.db or allocate a fallback store.
 type doStateBridge struct {
-	server    *Server
-	callerKey string
-	caller    sessionEntry
-	once      sync.Once
-	store     *wsdostate.Store
-	err       error
+	server     *Server
+	callerKey  string
+	caller     sessionEntry
+	mu         sync.Mutex
+	dirDone    bool
+	projectDir string
+	dirErr     error
+	store      *wsdostate.Store
 }
 
 var _ wsdo.StateBridge = (*doStateBridge)(nil)
@@ -80,14 +86,38 @@ func (b *doStateBridge) resolve(scope string, write bool) (*wsdostate.Store, str
 	if !allowed || strings.TrimSpace(b.callerKey) == "" || strings.TrimSpace(b.caller.root) == "" {
 		return nil, "", "", errors.New("state authority does not permit this operation")
 	}
-	b.once.Do(func() {
-		var projectDir string
-		projectDir, b.err = wsstate.CloneProjectDir(b.server.stateOptions(), b.caller.root)
-		if b.err == nil {
-			b.store, b.err = b.server.doStateStores().GetOrOpen(projectDir)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.dirDone {
+		b.projectDir, b.dirErr = wsstate.CloneProjectDir(b.server.stateOptions(), b.caller.root)
+		b.dirDone = true
+	}
+	if b.dirErr != nil {
+		return nil, "", "", b.dirErr
+	}
+	if b.store != nil {
+		return b.store, dbScope, scopeID, nil
+	}
+	if !write {
+		if registry := b.server.existingDoStateStores(); registry != nil {
+			if existing := registry.Existing(b.projectDir); existing != nil {
+				b.store = existing
+				return existing, dbScope, scopeID, nil
+			}
 		}
-	})
-	return b.store, dbScope, scopeID, b.err
+		if _, err := os.Stat(filepath.Join(b.projectDir, wsdostate.DBName)); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, dbScope, scopeID, nil
+			}
+			return nil, "", "", err
+		}
+	}
+	store, err := b.server.doStateStores().GetOrOpen(b.projectDir)
+	if err != nil {
+		return nil, "", "", err
+	}
+	b.store = store
+	return b.store, dbScope, scopeID, nil
 }
 
 func doStateError(err error) error {
@@ -101,6 +131,12 @@ func (b *doStateBridge) Get(ctx context.Context, scope, key string) (string, int
 	store, scope, id, err := b.resolve(scope, false)
 	if err != nil {
 		return "", 0, false, err
+	}
+	if store == nil {
+		if err := wsdostate.ValidateKey(key); err != nil {
+			return "", 0, false, err
+		}
+		return "", 0, false, ctx.Err()
 	}
 	return store.Get(ctx, scope, id, key)
 }
@@ -127,6 +163,12 @@ func (b *doStateBridge) Keys(ctx context.Context, scope, prefix string) ([]strin
 	store, scope, id, err := b.resolve(scope, false)
 	if err != nil {
 		return nil, err
+	}
+	if store == nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return []string{}, nil
 	}
 	return store.Keys(ctx, scope, id, prefix)
 }
