@@ -6308,5 +6308,7 @@
   "wt.cleanup": "请求清理",
   "wt.cleanup.noadapter": "此会话没有可询问的在线宿主适配器",
   "wt.cleanup.title": "请会话清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.rail.exec.count": "运行中的后台任务：{0}",
+  "hover.exec.breakdown": "直接 {0} · 子代理 {1}"
 }

@@ -467,3 +467,55 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 }
 
 
+
+/* Hosted background exec counts share the compact badge geometry. */
+.rail { --ebn-accent: #e8b45e; --ebn-glow: rgb(232 180 94 / .35); --ebn-num: var(--wb-fg); }
+:root[data-theme="light"] .rail { --ebn-accent: #986008; --ebn-glow: rgb(152 96 8 / .25); }
+.rail .ebn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  vertical-align: middle;
+  user-select: none;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  height: 18px;
+  padding: 1px 6px 0 0;
+  cursor: default;
+}
+.rail .ebn[data-digits="2"] { padding-right: 10px; }
+.rail .ebn[data-digits="3"] { padding-right: 14px; }
+.rail .ebn .i {
+  display: block;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.45;
+  overflow: visible;
+  color: var(--ebn-accent);
+  filter: drop-shadow(0 0 2px var(--ebn-glow));
+}
+.rail .ebn .d-ebn-sub {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  font-family: var(--wb-sans);
+  font-size: 8.5px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -.03em;
+  color: var(--ebn-num);
+  text-shadow:
+    0 0 2px var(--rs-ground),
+    1px 0 0 var(--rs-ground),
+    -1px 0 0 var(--rs-ground),
+    0 1px 0 var(--rs-ground),
+    0 -1px 0 var(--rs-ground);
+}
+
+.rail .wt-rollup-ebn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; color: var(--wb-fg); }
+.rail .wthd .wt-rollup-ebn .i { width: 11px; height: 11px; color: var(--ebn-accent); }
+@media (hover: hover) { .rail .rs:hover .ebn { display: none; } }
+.rail .rs:focus-within .ebn, .rail .rs.d-holding .ebn, .rail .rs.d-rfocus .ebn { display: none; }

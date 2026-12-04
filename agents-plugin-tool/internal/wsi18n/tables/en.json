@@ -6308,5 +6308,7 @@
   "wt.cleanup": "Request cleanup",
   "wt.cleanup.noadapter": "this session has no live host adapter to ask",
   "wt.cleanup.title": "ask the session to clean up unused worktrees",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.rail.exec.count": "Running background jobs: {0}",
+  "hover.exec.breakdown": "direct {0} · subagents {1}"
 }

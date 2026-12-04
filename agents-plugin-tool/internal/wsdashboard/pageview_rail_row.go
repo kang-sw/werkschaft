@@ -52,6 +52,10 @@ type RailRow struct {
 	// run. Unlike ExecJobs they are known by their owning conversation, so
 	// they count on this row alone.
 	OwnExecJobs int
+	// DescendantExecJobs counts recursively owned hosted jobs, including user jobs.
+	DescendantExecJobs int
+	// SubtreeExecJobs is the rail badge total, excluding worktree-wide jobs.
+	SubtreeExecJobs int
 	// Busy reports a live session not yet fully idle, rendered as
 	// data-busy="1": the lead works or waits on a permission (an approval
 	// or a terminal's prompt), or a ws-known activity remains: a running
@@ -265,22 +269,24 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	archived := lifecycle == SessionArchived
 	live = live && !archived && lifecycle != SessionPendingDeletion
 	row := RailRow{
-		ReplyID:     reg.ReplyID,
-		Label:       in.Session.Label,
-		Project:     reg.Project,
-		Harness:     reg.Harness,
-		Live:        live,
-		Lifecycle:   lifecycle,
-		Archived:    archived,
-		CountPolicy: in.Session.CountPolicy,
-		OpenAskIDs:  in.Session.OpenAskIDs,
-		Message:     in.Message.Text,
-		User:        in.Message.User,
-		Hosted:      reg.Hosted,
-		Exit:        hostExit(reg),
-		Hover:       sessionHover(reg, in.Snapshot, live, now),
-		ExecJobs:    in.ExecJobs,
-		OwnExecJobs: in.OwnExecJobs,
+		ReplyID:            reg.ReplyID,
+		Label:              in.Session.Label,
+		Project:            reg.Project,
+		Harness:            reg.Harness,
+		Live:               live,
+		Lifecycle:          lifecycle,
+		Archived:           archived,
+		CountPolicy:        in.Session.CountPolicy,
+		OpenAskIDs:         in.Session.OpenAskIDs,
+		Message:            in.Message.Text,
+		User:               in.Message.User,
+		Hosted:             reg.Hosted,
+		Exit:               hostExit(reg),
+		Hover:              sessionHover(reg, in.Snapshot, live, now),
+		ExecJobs:           in.ExecJobs,
+		OwnExecJobs:        in.OwnExecJobs,
+		DescendantExecJobs: in.DescendantExecJobs,
+		SubtreeExecJobs:    in.OwnExecJobs + in.DescendantExecJobs,
 	}
 	row.Hover.OpenAsks = row.CountPolicy
 	if !live {
@@ -395,9 +401,11 @@ func railActStage(row RailRow, snap *wslive.Snapshot) string {
 // (AgentSessionMeta), a display fallback only.
 func railRowHover(row *RailRow, in railInput, snap *wslive.Snapshot, cfgModel, cfgEffort string, now time.Time) {
 	h := &row.Hover
+	h.Execs = row.SubtreeExecJobs
+	h.OwnExecJobs, h.DescendantExecJobs = row.OwnExecJobs, row.DescendantExecJobs
 	h.Model, h.ModelSource, h.Effort, h.EffortConfigured = hoverModel(snap, cfgModel, cfgEffort)
 	if !h.Stale && snap != nil && row.Exit == nil && row.Lifecycle != SessionStopped && adapterPresent(snap, now) {
-		h.Children, h.Execs = row.Subagents, row.OwnExecJobs
+		h.Children = row.Subagents
 		h.Act = hoverActivity(snap, row.OwnExecJobs)
 	}
 	h.hoverExchange(in.Message, snap)
