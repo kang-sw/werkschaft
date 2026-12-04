@@ -531,7 +531,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T01:11:19Z"
+        "touched_at": "2026-12-04T01:12:54Z",
+        "impl": {
+          "branch": "impl/develop/sulk-fade-flap"
+        }
       }
     },
     "261204-feat-pinned-gallery-new-panel-and-3-section-rail": {
