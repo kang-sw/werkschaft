@@ -29,7 +29,8 @@ export function mount(options: HostOptions): SceneryHostHandle {
   const now = options.now ?? (() => new Date());
   const raf = options.raf ?? win?.requestAnimationFrame?.bind(win);
   const cancel = options.cancelRaf ?? win?.cancelAnimationFrame?.bind(win);
-  const reduced = options.reduced ?? win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+  const mql = win?.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
+  let reduced = options.reduced ?? mql?.matches ?? false;
   let active = true, disposed = false, lost = false, pending: number | null = null;
   let override = retained === null ? null : { ...retained }, userSeed: number | undefined;
   let weatherDirty = true, appliedSeed: number | undefined;
@@ -59,11 +60,18 @@ export function mount(options: HostOptions): SceneryHostHandle {
     canvas.setAttribute('data-scenery-archetype', resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'));
     canvas.setAttribute('data-scenery-frames', String(frames));
   }
-  function initialize() {
-    if (!gl) return;
+  function initialize(): boolean {
+    if (!gl) return false;
     weatherDirty = true;
-    sky = createSkyBase(gl); ground = (options.registry ?? defaultGroundRegistry).create(options.groundId ?? DEFAULT_GROUND_ID, gl);
-    ground.setQuality('balanced');
+    try {
+      sky = createSkyBase(gl); ground = (options.registry ?? defaultGroundRegistry).create(options.groundId ?? DEFAULT_GROUND_ID, gl);
+      ground.setQuality('balanced');
+      return true;
+    } catch {
+      ground?.dispose(); ground = undefined; sky?.dispose(); sky = undefined;
+      handle.dispose(); options.onFallback?.('webgl2-init-failed');
+      return false;
+    }
   }
   function render(dt: number) {
     if (!gl || !sky || !ground) return;
@@ -94,14 +102,14 @@ export function mount(options: HostOptions): SceneryHostHandle {
   }
   function tick(time: number) {
     pending = null;
-    if (!visible()) { visibleBefore = false; stop(); return; }
+    if (!visible() || reduced) { visibleBefore = visible(); stop(); return; }
     const dt = previous === null ? 0 : Math.min(.1, Math.max(0, (time - previous) / 1000)); previous = time;
     render(dt); pending = raf?.(tick) ?? null;
   }
   function wake(force = false) {
     const v = visible();
     if (!v) stop();
-    else if (reduced) { if (!visibleBefore || force) render(0); }
+    else if (reduced) { stop(); if (!visibleBefore || force || frames === 0) render(0); }
     else if (pending === null) pending = raf?.(tick) ?? null;
     visibleBefore = v;
   }
@@ -119,16 +127,28 @@ export function mount(options: HostOptions): SceneryHostHandle {
     applyWeatherState(payload) { if (disposed) return; override = payload === null ? null : { ...payload }; weatherDirty = true; attributes(); wake(true); },
     dispose() {
       if (disposed) return; disposed = true; mounts.delete(handle); stop();
-      for (const fn of cleanup) fn(); ground?.dispose(); sky?.dispose();
-      gl?.getExtension('WEBGL_lose_context')?.loseContext(); if (created) canvas.remove();
+      for (const fn of cleanup) fn(); cleanup.length = 0;
+      ground?.dispose(); ground = undefined; sky?.dispose(); sky = undefined;
+      gl?.getExtension('WEBGL_lose_context')?.loseContext(); gl = null; if (created) canvas.remove();
     },
   };
   if (!gl) { options.onFallback?.('webgl2-unavailable'); return handle; }
-  initialize(); mounts.add(handle);
+  if (!initialize()) return handle;
+  mounts.add(handle);
   function listen(target: EventTarget, name: string, fn: EventListener) { target.addEventListener(name, fn); cleanup.push(() => target.removeEventListener(name, fn)); }
   listen(doc, 'visibilitychange', () => wake()); listen(doc, 'ws-page-visibility', () => wake());
   listen(canvas, 'webglcontextlost', e => { e.preventDefault(); lost = true; stop(); ground?.onContextLost?.(); options.onFallback?.('webglcontextlost'); });
-  listen(canvas, 'webglcontextrestored', () => { if (disposed) return; ground?.dispose(); sky?.dispose(); lost = false; initialize(); visibleBefore = false; wake(); });
+  listen(canvas, 'webglcontextrestored', () => {
+    if (disposed) return;
+    ground?.dispose(); ground = undefined; sky?.dispose(); sky = undefined; lost = false;
+    if (!initialize()) return;
+    visibleBefore = false; wake();
+  });
+  if (mql) {
+    const onMotion = (e?: MediaQueryListEvent) => { reduced = e ? !!e.matches : !!mql.matches; wake(); };
+    if (typeof mql.addEventListener === 'function') { mql.addEventListener('change', onMotion); cleanup.push(() => mql.removeEventListener('change', onMotion)); }
+    else if (typeof mql.addListener === 'function') { mql.addListener(onMotion); cleanup.push(() => mql.removeListener(onMotion)); }
+  }
   if (typeof MutationObserver !== 'undefined') {
     const observer = new MutationObserver(() => wake());
     observer.observe(page, { attributes: true, attributeFilter: ['data-active', 'inert', 'style'] });

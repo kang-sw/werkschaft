@@ -159,3 +159,61 @@ test('observers gate intersection, wake on mutation/resize and disconnect on dis
   h.dispose(); assert.equal(disconnected, 3); assert.equal(f.pending.size, 0);
   mutation(); resize(); report(true); assert.equal(f.pending.size, 0);
 });
+
+test('init failures dispose partial resources, lose context, trigger fallback and leak no rAF', () => {
+  const f = fixture();
+  const brokenRegistry = createGroundRegistry({ meadow: () => { throw new Error('ground boom'); } });
+  const h = mount({ ...f.options, registry: brokenRegistry });
+  assert.deepEqual(f.reasons, ['webgl2-init-failed']);
+  assert.equal(f.losses, 1);
+  assert.equal(f.pending.size, 0);
+  f.notify();
+  assert.equal(f.pending.size, 0);
+  h.dispose();
+  assert.equal(f.losses, 1);
+
+  const f2 = fixture();
+  let shaders = 0;
+  const badShaderGl = new Proxy(f2.options.glFactory(), {
+    get(target, key) {
+      if (key === 'getShaderParameter') return () => (++shaders === 1 ? false : true);
+      if (key === 'getShaderInfoLog') return () => 'compile error';
+      return Reflect.get(target, key);
+    },
+  });
+  const h2 = mount({ ...f2.options, glFactory: () => badShaderGl });
+  assert.deepEqual(f2.reasons, ['webgl2-init-failed']);
+  assert.equal(f2.losses, 1);
+  assert.equal(f2.pending.size, 0);
+  h2.dispose();
+});
+
+test('live prefers-reduced-motion changes stop continuous rAF, resume when cleared and clean up listener', () => {
+  const f = fixture(false);
+  const mqlListeners = new Set<(e: MediaQueryListEvent) => void>();
+  const mql = {
+    matches: false,
+    addEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.add(fn); },
+    removeEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.delete(fn); },
+  };
+  (f.doc as unknown as { defaultView: unknown }).defaultView = { matchMedia: () => mql };
+  const h = mount(f.options);
+  assert.equal(mqlListeners.size, 1);
+  assert.equal(f.pending.size, 1);
+  f.frame();
+  assert.equal(f.draws, 1);
+  assert.equal(f.pending.size, 1);
+  mql.matches = true;
+  for (const fn of mqlListeners) fn({ matches: true } as MediaQueryListEvent);
+  assert.equal(f.pending.size, 0);
+  f.notify();
+  assert.equal(f.pending.size, 0);
+  assert.equal(f.draws, 1);
+  mql.matches = false;
+  for (const fn of mqlListeners) fn({ matches: false } as MediaQueryListEvent);
+  assert.equal(f.pending.size, 1);
+  f.frame();
+  assert.equal(f.draws, 2);
+  h.dispose();
+  assert.equal(mqlListeners.size, 0);
+});

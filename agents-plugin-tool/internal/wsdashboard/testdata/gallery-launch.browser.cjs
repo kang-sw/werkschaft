@@ -390,6 +390,12 @@ async function sceneryAcceptance(browser, done) {
         await set(true); await ticks(page); const n=await frames(); await ticks(page); assert.equal(await frames(),n,gate+': zero FPS');
         await set(false); await page.waitForFunction(n=>+document.querySelector('.gal-plus canvas').dataset.sceneryFrames>+n,n);
       }
+      if(mode==='dark') {
+        await tab.emulateMedia({reducedMotion:'reduce'});
+        await ticks(page); const nr=await frames(); await ticks(page); assert.equal(await frames(),nr,'live reduced-motion: zero FPS');
+        await tab.emulateMedia({reducedMotion:'no-preference'});
+        await page.waitForFunction(n=>+document.querySelector('.gal-plus canvas').dataset.sceneryFrames>+n,nr);
+      }
     }
     await toggle.click(); assert.equal(await canvas.count(),0);
     assert.deepEqual(await page.evaluate(()=>window.__gl),{active:0,lost:1});
