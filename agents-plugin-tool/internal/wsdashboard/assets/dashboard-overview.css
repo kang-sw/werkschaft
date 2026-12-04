@@ -17,14 +17,13 @@
 .d-ov-card.d-ov-here.d-ov-previewing { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); box-shadow: inset 4px 0 0 var(--wb-primary), inset 0 0 0 1.5px var(--wb-primary), var(--wb-shadow); }
 .d-ov-card.d-ov-closed:not(.d-ov-quiet) .d-ov-title { opacity: .7; }
 .d-ov-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.d-ov-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-muted-fg); }
-.d-ov-dot[data-ov-state="researching"] { background: light-dark(#7544ac, #c6a5f7); }
-.d-ov-dot[data-ov-state="discussing"] { background: light-dark(#b25000, #e0a36c); }
-.d-ov-dot[data-ov-state="implementing"] { background: light-dark(#2457c5, #7aa2ff); }
-.d-ov-dot[data-ov-state="awaiting-confirmation"] { background: light-dark(#1d7348, #6cc39a); }
-.d-ov-dot[data-ov-state="waiting"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--wb-muted-fg); }
-.d-ov-dot[data-ov-state="closed"] { border-radius: 2px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--wb-muted-fg); }
-.d-ov-dot[data-ov-kind] { border-radius: 2px; background: light-dark(#4f5d75, #9eb4d6); }
+.d-ov-dot { display: inline-flex; align-items: center; flex-shrink: 0; width: 15px; height: 15px; color: var(--ov-state-ink); --ov-state-ink: light-dark(#484f5c, #b9bdc6); }
+.d-ov-dot > .i { width: 15px; height: 15px; flex-shrink: 0; stroke-width: 1.9; }
+.d-ov-dot[data-ov-state="researching"] { --ov-state-ink: light-dark(#633598, #c6a5f7); }
+.d-ov-dot[data-ov-state="discussing"] { --ov-state-ink: light-dark(#8f3e00, #ffb36b); }
+.d-ov-dot[data-ov-state="implementing"] { --ov-state-ink: light-dark(#1d46a8, #8db8ff); }
+.d-ov-dot[data-ov-state="awaiting-confirmation"] { --ov-state-ink: light-dark(#145d38, #7fd6a8); }
+.d-ov-card.d-ov-quiet .d-ov-dot { color: color-mix(in srgb, var(--ov-state-ink) 55%, var(--wb-fg)); }
 .d-ov-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 700; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .d-ov-badges { flex: none; display: inline-flex; align-items: center; gap: 4px; }
 .d-ov-badges .chip { pointer-events: none; }

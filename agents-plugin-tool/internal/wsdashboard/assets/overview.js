@@ -341,6 +341,10 @@
       card._dot.removeAttribute("data-ov-state");
       card._dot.setAttribute("data-ov-kind", srcNode.getAttribute("data-kind") || "card");
     }
+    var icons = { implementing: "st-impl", researching: "st-research", discussing: "st-discuss",
+      waiting: "st-wait", "awaiting-confirmation": "st-confirm", closed: "check" };
+    var icon = isTopic ? (icons[state] || "st-wait") : "board";
+    card._iconUse.setAttribute("href", "#i-" + icon);
     var title = nodeTitle(srcNode, isTopic);
     if (card._title.textContent !== title) card._title.textContent = title;
     card.setAttribute("aria-label", title);
@@ -355,12 +359,16 @@
     card.setAttribute("tabindex", "-1");
     var head = doc.createElement("div"); head.className = "d-ov-head";
     var dot = doc.createElement("span"); dot.className = "d-ov-dot"; dot.setAttribute("aria-hidden", "true");
+    var svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "i"); svg.setAttribute("aria-hidden", "true");
+    var use = doc.createElementNS("http://www.w3.org/2000/svg", "use");
+    svg.appendChild(use); dot.appendChild(svg);
     var title = doc.createElement("span"); title.className = "d-ov-title";
     var badges = doc.createElement("span"); badges.className = "d-ov-badges";
     head.appendChild(dot); head.appendChild(title); head.appendChild(badges);
     var recap = doc.createElement("div"); recap.className = "d-ov-recap";
     card.appendChild(head); card.appendChild(recap);
-    card._dot = dot; card._title = title; card._badges = badges; card._recap = recap;
+    card._iconUse = use; card._dot = dot; card._title = title; card._badges = badges; card._recap = recap;
     syncCardEl(card, srcNode, key, ks);
     return card;
   }
