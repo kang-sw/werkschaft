@@ -2132,6 +2132,9 @@ func TestEphemeralJSONExtractionCascade(t *testing.T) {
 		{"initial fence", "\x60\x60\x60json\n{}\n\x60\x60\x60\nDone", "{}"},
 		{"mixed fences", "\x60\x60\x60text\nnot json\n\x60\x60\x60\n\x60\x60\x60json\n{}\n\x60\x60\x60", "{}"},
 		{"prose quotes", `An unmatched "quote: ` + object + " done", object},
+		{"quoted placeholder object before verdict", `The placeholder "{}" is illustrative. Final: {"verdict":"WATCH","reason":"repeated failures"}`, `{"verdict":"WATCH","reason":"repeated failures"}`},
+		{"quoted array and escaped json before verdict", `Examples "[1, 2]" and "{\"verdict\":\"OK\"}" ignored. {"verdict":"WATCH","reason":"loop"}`, `{"verdict":"WATCH","reason":"loop"}`},
+		{"quoted open brace before verdict", `Avoid raw "{" prefix. {"verdict":"OK","reason":"progress"}`, `{"verdict":"OK","reason":"progress"}`},
 		{"postamble", "{} done", "{}"},
 		{"invalid outer skipped", "{bad: {}} then []", "[]"},
 	} {
@@ -2149,6 +2152,8 @@ func TestEphemeralJSONExtractionCascade(t *testing.T) {
 	for _, reply := range []string{
 		"no JSON here", `{"x":`, `{"x":[]`, `{[}]`, `{"bad": {}`,
 		"{} {}", "\x60\x60\x60json\n{}\n\x60\x60\x60\n\x60\x60\x60\n[]\n\x60\x60\x60",
+		`The literal "{}" alone`,
+		`Only quoted "[1, 2]" and "{\"verdict\":\"OK\"}" in prose`,
 	} {
 		if _, err := validateResponseJSON(reply, nil); !errors.Is(err, ErrInvalidJSONResponse) {
 			t.Errorf("accepted %q: %v", reply, err)

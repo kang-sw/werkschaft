@@ -1368,57 +1368,111 @@ func extractJSONReply(reply string) (string, error) {
 		return found, nil
 	}
 	for i := 0; i < len(s); i++ {
+		if s[i] == '"' {
+			if end, ok := findQuotedLiteralEnd(s, i); ok {
+				i = end
+				continue
+			}
+		}
 		if s[i] != '{' && s[i] != '[' {
 			continue
 		}
-		start := i
-		var stack []byte
-		quoted, escaped := false, false
-		for ; i < len(s); i++ {
-			c := s[i]
-			if quoted {
-				if escaped {
-					escaped = false
-				} else if c == '\\' {
-					escaped = true
-				} else if c == '"' {
-					quoted = false
-				}
-				continue
-			}
-			switch c {
-			case '"':
-				quoted = true
-			case '{':
-				stack = append(stack, '}')
-			case '[':
-				stack = append(stack, ']')
-			case '}', ']':
-				if len(stack) == 0 || stack[len(stack)-1] != c {
-					return "", ErrInvalidJSONResponse
-				}
-				stack = stack[:len(stack)-1]
-			}
-			if len(stack) == 0 {
-				candidate := s[start : i+1]
-				if _, ok := decodeSingleJSON(candidate); ok {
-					found = candidate
-					count++
-					if count > 1 {
-						return "", ErrInvalidJSONResponse
-					}
-				}
-				break
-			}
-		}
-		if len(stack) != 0 {
+		end, ok := findBalancedJSONSpan(s, i)
+		if !ok {
 			return "", ErrInvalidJSONResponse
 		}
+		candidate := s[i : end+1]
+		if _, ok := decodeSingleJSON(candidate); ok {
+			found = candidate
+			count++
+			if count > 1 {
+				return "", ErrInvalidJSONResponse
+			}
+		}
+		i = end
 	}
 	if count == 1 {
 		return found, nil
 	}
 	return "", ErrInvalidJSONResponse
+}
+
+// findBalancedJSONSpan scans one top-level balanced {...} or [...] span
+// starting at start while respecting JSON string literals and escapes.
+func findBalancedJSONSpan(s string, start int) (int, bool) {
+	var stack []byte
+	quoted, escaped := false, false
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if quoted {
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				quoted = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			quoted = true
+		case '{':
+			stack = append(stack, '}')
+		case '[':
+			stack = append(stack, ']')
+		case '}', ']':
+			if len(stack) == 0 || stack[len(stack)-1] != c {
+				return 0, false
+			}
+			stack = stack[:len(stack)-1]
+		}
+		if len(stack) == 0 {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// findQuotedLiteralEnd returns the inclusive closing quote index of a
+// single-line quoted literal starting at start, unless an unmatched prose
+// quote would swallow the start of a valid balanced JSON span extending past
+// that closing quote.
+func findQuotedLiteralEnd(s string, start int) (int, bool) {
+	escaped := false
+	end := -1
+	for j := start + 1; j < len(s); j++ {
+		c := s[j]
+		if c == '\n' || c == '\r' {
+			return 0, false
+		}
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			end = j
+			break
+		}
+	}
+	if end < 0 {
+		return 0, false
+	}
+	for k := start + 1; k < end; k++ {
+		if s[k] != '{' && s[k] != '[' {
+			continue
+		}
+		if spanEnd, ok := findBalancedJSONSpan(s, k); ok && spanEnd > end {
+			if _, valid := decodeSingleJSON(s[k : spanEnd+1]); valid {
+				return 0, false
+			}
+		}
+	}
+	return end, true
 }
 
 func validateResponseJSON(reply string, schema map[string]any) (string, error) {
