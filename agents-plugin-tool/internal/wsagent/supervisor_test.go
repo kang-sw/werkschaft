@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const (
@@ -161,6 +162,8 @@ func newSupervisorEnv(t *testing.T, pol SupervisorPolicy, opts func(o *Options))
 	hop.h.runner.Close()
 	hop.h.start()
 	hop.h.runner.supervisorDiff = func(context.Context, string) string { return supDiffStat }
+	hop.h.runner.supervisorUntracked = func(context.Context, string) string { return "" }
+	hop.h.runner.supervisorCommits = func(context.Context, string, int64) string { return "" }
 	hop.h.runner.SetSupervisor(SupervisorWiring{Pool: env.pool, Policy: env.policy, Stages: testSupervisorStages})
 	return env
 }
@@ -596,32 +599,21 @@ func TestSupervisorDropsVerdictAfterTurnSettled(t *testing.T) {
 	env.pool.script("claude-medium", supervisorPoolReply{text: supIntervene})
 	w, fp, start := env.worker(t, extLead, "settling-worker")
 	c := env.h.runner.conv(w.ID)
-	settled := make(chan bool, 1)
 	env.pool.mu.Lock()
 	env.pool.onCall = func(req EphemeralRequest) {
 		if req.Acquire.Model != "claude-medium" {
 			return
 		}
 		env.endTurn(fp)
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
+		wstestutil.Wait(t, "worker turn settled before alert verdict", func() (bool, string) {
 			c.mu.Lock()
-			running := c.turn
-			c.mu.Unlock()
-			if !running {
-				settled <- true
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		settled <- false
+			defer c.mu.Unlock()
+			return !c.turn, "worker turn still running"
+		})
 	}
 	env.pool.mu.Unlock()
 
 	env.tick(t, start.Add(11*time.Minute))
-	if !<-settled {
-		t.Fatal("the worker turn did not settle")
-	}
 	if a := env.alerts.texts(); len(a) != 0 {
 		t.Fatalf("an alert for a settled turn was sent: %q", a)
 	}
@@ -707,6 +699,8 @@ func TestSupervisorWatchesOnlyEnabledParentedWorkers(t *testing.T) {
 func TestSupervisorPromptReadsOnlyPinnedRing(t *testing.T) {
 	r := &Runner{opts: Options{Now: time.Now}}
 	r.supervisorDiff = func(context.Context, string) string { return supDiffStat }
+	r.supervisorUntracked = func(context.Context, string) string { return "" }
+	r.supervisorCommits = func(context.Context, string, int64) string { return "" }
 	dir := t.TempDir()
 	start := time.Now().Add(-time.Minute)
 	if err := wslive.AppendRing(dir, []wslive.RingEntry{

@@ -115,7 +115,6 @@ internal/wsagent/spawn_test.go	TestCloseReportsNothingAndEndsWaits	time.Sleep(50
 internal/wsagent/spawn_test.go	TestDaemonExitReportsTheCutTurnAsInterrupted	time.Sleep(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/spawn_test.go	TestCommandTurnDoesNotAnswerAWaitForTheTextBehindIt	time.After(100 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/stream_test.go	TestStreamBlockingChild	time.Sleep(30 * time.Second)	1	fixture	Phase 2	Child process deliberately remains alive so cancellation/stream teardown must stop it.
-internal/wsagent/supervisor_test.go	TestSupervisorDropsVerdictAfterTurnSettled	time.Sleep(5 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/werk_lead_test.go	TestWerkLeadSteersAndInterrupts	time.After(10 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/werk_loop_test.go	TestWerkLoopCloseWaitsForAuditDrain	time.After(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/werk_models_test.go	choicesWithPickers	time.Sleep(5 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
