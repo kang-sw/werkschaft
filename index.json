@@ -525,14 +525,7 @@
       "registered_at": "2026-12-04T04:30:33Z"
     },
     "261204-refactor-retire-legacy-companion-phone-mode": {
-      "registered_at": "2026-12-04T02:46:37Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T12:20:53Z"
-      }
+      "registered_at": "2026-12-04T02:46:37Z"
     },
     "261204-research-repo-level-whiteboard": {
       "registered_at": "2026-12-03T22:24:05Z"
