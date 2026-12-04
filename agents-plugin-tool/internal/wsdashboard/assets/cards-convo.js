@@ -123,10 +123,11 @@
     cvNotify();
     return true;
   }
-  function cvLeave(u, saveDestination) {
-    if (!cv || !u.convo) return;
+  function cvLeave(u) {
+    if (!cv || !u || !u.convo) return false;
     cv = G.cvRemove(cv, refOf(u)); u.convo = false;
-    saveDestination(); cvPersist(); cvNotify();
+    // galSet persists its legacy destination before the companion source.
+    return true;
   }
   function cvClose(id) {
     if (!cv || cvGuard(id)) return false;

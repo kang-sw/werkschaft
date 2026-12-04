@@ -121,7 +121,8 @@ function setup(p) {
   page.win.cvTest.gate(shell.querySelector("#convo"),1000,0,0,false,function(){blocked++;});
   check("Page0 wheel bypasses gallery gate",blocked,0);
 
-  var c = page.W.list("k")[0];
+  var c = page.W.list("k")[0], pinHooks=[];
+  c.k.pinned=function(unit){pinHooks.push(unit.convo || unit.pinned>0);};
   page.writes=[]; moveConvo(c);
   check("board to conv destination saved first",page.writes.filter(function(k){return k==="cards" || k==="cards.convo";}).slice(0,2),["cards.convo","cards"]);
   check("moved card absent from legacy",JSON.parse(store.cards).cards.length,0);
@@ -132,6 +133,8 @@ function setup(p) {
   page.writes=[]; page.W.move(c.el,{after:null,before:null});
   check("conv to board destination saved first",page.writes.filter(function(k){return k==="cards" || k==="cards.convo";}).slice(0,2),["cards","cards.convo"]);
   check("flow return clears convo", [c.convo,c.pinned,page.board.contains(c.el)], [false,0,true]);
+
+  check("kind pin lifecycle follows docking across both zones",pinHooks,[true,false,true,false]);
 
   // Close uses the ordinary Card.close lifecycle and returns topic leaves.
   var aClose=page.cvDots.children[0].querySelector(".conv-dot-close");

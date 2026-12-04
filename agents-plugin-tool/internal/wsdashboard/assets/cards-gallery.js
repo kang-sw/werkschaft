@@ -476,8 +476,7 @@
   // card whose docking changed tells its kind (a preview's transient state
   // ends).
   function galSet(g, moved) {
-    if (moved && moved.convo) { cvLeave(moved, function () { galSet(g, moved); }); return; }
-    var was = cards.map(function (c) { return !!c.pinned; });
+    var was = cards.map(docked), leftConvo = cvLeave(moved);
     gal = g;
     if (gal.active !== null) {
       sysActive = null;
@@ -490,7 +489,8 @@
     list.forEach(function (c) { c.paint(); });
     arrange(moved || null);
     persist();
-    list.forEach(function (c, i) { if (was[i] !== !!c.pinned && c.k.pinned && cards.indexOf(c) >= 0) c.k.pinned(c); });
+    list.forEach(function (c, i) { if (was[i] !== docked(c) && c.k.pinned && cards.indexOf(c) >= 0) c.k.pinned(c); });
+    if (leftConvo) cvNotify();
     notifyGalChange("model");
   }
   // show switches the gallery to position pos (WsGallery.position: -1 the
