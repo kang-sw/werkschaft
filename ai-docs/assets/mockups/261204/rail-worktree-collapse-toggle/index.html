@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>좌측 세션 레일 워크트리 접기/펼치기 거터 토글 디자인 비교</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Inline SVG sprite matching agents-plugin-tool/internal/wsdashboard/assets/sprite.svg -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
+    <symbol id="i-repo" viewBox="0 0 16 16"><path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/><path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/><path d="M6 5h4"/></symbol>
+    <symbol id="i-robot" viewBox="0 0 16 16"><path d="M8 2.2v2"/><circle cx="8" cy="1.8" r=".9" fill="currentColor" stroke="none"/><rect x="2.8" y="4.6" width="10.4" height="8.4" rx="2.4"/><circle cx="6" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><circle cx="10" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><path d="M1.2 8v2.2M14.8 8v2.2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.1"/><circle cx="8" cy="8" r="4.6"/><path d="M8 1.5v1.9M8 12.6v1.9M1.5 8h1.9M12.6 8h1.9M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"/></symbol>
+    <symbol id="i-parallel" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M8 11V8.5c0-1.2-3.5-1.2-3.5-2.5V5M8 8.5c0-1.2 3.5-1.2 3.5-2.5V5"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 16 16"><circle cx="5.8" cy="3.6" r=".5"/><circle cx="10.2" cy="3.6" r=".5"/><circle cx="5.8" cy="8" r=".5"/><circle cx="10.2" cy="8" r=".5"/><circle cx="5.8" cy="12.4" r=".5"/><circle cx="10.2" cy="12.4" r=".5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.7h-2.7"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 16 16"><rect x="1.9" y="2.6" width="12.2" height="3.4" rx="1"/><path d="M3.1 6v6.2a1.3 1.3 0 0 0 1.3 1.3h7.2a1.3 1.3 0 0 0 1.3-1.3V6"/><path d="M6.4 8.9h3.2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.8 4.3h10.4M6.3 4.3V2.8h3.4v1.5"/><path d="M4.2 4.3l.6 8.4a1 1 0 0 0 1 .9h4.4a1 1 0 0 0 1-.9l.6-8.4"/><path d="M6.7 7v4M9.3 7v4"/></symbol>
+  </svg>
+
+  <div class="page">
+    <header class="hero">
+      <div class="hero-top">
+        <div>
+          <p class="eyebrow">Werkschaft · 좌측 세션 레일 UX 비교 목업</p>
+          <h1>워크트리 헤더(<code>.wthd</code>) 좌측 거터 접기/펼치기 토글 4안</h1>
+        </div>
+        <div class="spec-pills" aria-label="핵심 레이아웃 규격">
+          <span class="spec-pill">레일 너비 <code>280px</code></span>
+          <span class="spec-pill">아이콘 정렬 <code>x=28px</code> 유지</span>
+          <span class="spec-pill">트리선 <code>x=33px</code></span>
+          <span class="spec-pill">빈 워크트리(<code>.empty</code>) 토글 제외</span>
+        </div>
+      </div>
+      <p class="hero-desc">
+        기존 <code>.wthd</code>의 <code>padding-left: 28px</code> 좌측 거터에 접기/펼치기 토글을 배치해 <code>#i-branch</code> 아이콘의 가로 정렬(<code>x=28px</code>)을 전혀 흔들지 않으면서, 펼침 상태에서는 평상시 숨김(호버·포커스 시 노출), 접힘 상태에서는 항상 표시하는 4가지 변형을 비교합니다.
+      </p>
+
+      <div class="controls-bar" role="region" aria-label="인터랙티브 데모 제어">
+        <div class="ctrl-group" role="group" aria-label="호버 상태 모드">
+          <button type="button" class="ctrl-btn is-active" id="btn-mode-real" aria-pressed="true">실제 호버/클릭 모드</button>
+          <button type="button" class="ctrl-btn" id="btn-mode-hover-lock" aria-pressed="false">호버 상태 고정 비교</button>
+        </div>
+
+        <div class="ctrl-group" role="group" aria-label="일괄 접기/펼치기">
+          <button type="button" class="ctrl-btn" id="btn-collapse-all">모두 접기</button>
+          <button type="button" class="ctrl-btn" id="btn-expand-all">모두 펼치기</button>
+          <button type="button" class="ctrl-btn subtle" id="btn-reset">초기화</button>
+        </div>
+
+        <div class="ctrl-switches" role="group" aria-label="엣지 케이스 시뮬레이션">
+          <label class="switch-pill">
+            <input type="checkbox" id="chk-cur-in-collapsed">
+            <span class="sw-track" aria-hidden="true"><span class="sw-thumb"></span></span>
+            <span>접힌 브랜치에 현재 세션(<code>.cur</code>) 포함</span>
+          </label>
+          <label class="switch-pill">
+            <input type="checkbox" id="chk-attn-in-collapsed" checked>
+            <span class="sw-track" aria-hidden="true"><span class="sw-thumb"></span></span>
+            <span>접힌 브랜치에 대기 알림(<code>?</code>) 포함</span>
+          </label>
+        </div>
+      </div>
+    </header>
+
+    <main class="options-grid" id="options-grid" aria-label="4개 디자인 옵션 비교"></main>
+
+    <section class="compare-section" aria-labelledby="compare-heading">
+      <div class="compare-head">
+        <div>
+          <h2 id="compare-heading">옵션 A · B · C · D 비교 요약</h2>
+          <p class="compare-sub">네 가지 접근법은 상호 배타적이지 않으며, 접힘 롤업(B)과 트리선 연동(C)은 기본 시각 톤(A 또는 D) 위에 조합할 수 있습니다.</p>
+        </div>
+        <div class="combo-note">
+          <strong>추천 조합 팁</strong>
+          <span><b>Option B</b>의 접힘 상태 롤업(현재 세션 <code>.cur</code> 파란 바·대기 알림 점·서브에이전트 배지)과 <b>Option C</b>의 세로 트리선 호버·클릭 연동은 <b>Option A</b>(절제형) 또는 <b>Option D</b>(톤 캡슐)와 그대로 결합할 수 있습니다.</span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>옵션</th>
+              <th>거터 토글 형태</th>
+              <th>접힘 상태 표시</th>
+              <th>현재 세션(<code>.cur</code>) · 알림 인지</th>
+              <th>세로 트리선 연동</th>
+              <th>적합한 상황</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="opt-tag">Option A</span> <b>절제형 거터 셰브런</b></td>
+              <td><code>16×16</code> 고스트 버튼(<code>left: 8px</code>), 직접 호버 시에만 연한 톤 채움</td>
+              <td>우측 회전(<code>-90deg</code>) 셰브런 상시 노출 + 라벨 뒤 숫자(<code>4</code>/<code>2</code>)</td>
+              <td>접힘 시 숨겨진 <code>.cur</code> 및 대기 알림 미표시(최소 노이즈)</td>
+              <td>없음 (헤더 거터 버튼만 클릭)</td>
+              <td>시각적 밀도를 최소로 유지하고 기존 레일 톤을 가장 순수하게 보존할 때</td>
+            </tr>
+            <tr>
+              <td><span class="opt-tag">Option B</span> <b>거터 셰브런 + 접힘 롤업</b></td>
+              <td>Option A와 동일한 <code>16×16</code> 고스트 셰브런</td>
+              <td>우측 회전 셰브런 + 우측 롤업 클러스터(개수·주황 점·시안 <code>🤖1</code>)</td>
+              <td><b>접힌 브랜치에 <code>.cur</code>가 있으면 헤더가 파란 좌측 바+틴트 승계</b>, 알림/활동 즉시 노출</td>
+              <td>없음 (헤더 거터 버튼 클릭)</td>
+              <td>브랜치를 접어 두어도 현재 보고 있는 세션 위치와 대기 알림을 절대 놓치면 안 될 때</td>
+            </tr>
+            <tr>
+              <td><span class="opt-tag">Option C</span> <b>트리선 연동 접기</b></td>
+              <td>Option A와 동일한 <code>16×16</code> 고스트 셰브런</td>
+              <td>우측 회전 셰브런 + 라벨 뒤 숫자(<code>4</code>/<code>2</code>)</td>
+              <td>접힘 시 최소 숫자만 표시 (B 롤업 추가 가능)</td>
+              <td><b><code>x=33px</code> 세로선 <code>10px</code> 히트존 호버 시 파란 강조 + 거터 동기 노출, 클릭 시 즉시 접힘</b></td>
+              <td>세션이 많은 긴 워크트리 목록 하단에서 위로 스크롤하지 않고 바로 접고 싶을 때</td>
+            </tr>
+            <tr>
+              <td><span class="opt-tag">Option D</span> <b>톤 캡슐 거터 배지</b></td>
+              <td>펼침 호버는 고스트 셰브런(<code>18×18</code>), 접힘 시 <code>rgba(122,162,255,.15)</code> 캡슐</td>
+              <td>파란 톤 캡슐 셰브런 + <b><code>.wthd</code> 표면 리프트</b> + 알약형 카운트 배지(<code>2</code>)</td>
+              <td>접힌 행과 빈 워크트리(<code>.empty</code>)의 시각적 구분이 가장 명확</td>
+              <td>없음 (C 트리선 연동 추가 가능)</td>
+              <td>접힌 브랜치가 여러 개일 때 빈 워크트리와 혼동 없이 접힘 상태를 한눈에 구분할 때</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
