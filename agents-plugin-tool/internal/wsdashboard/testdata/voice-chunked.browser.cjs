@@ -57,7 +57,13 @@ function fakeMicrophone() {
   vox.feed = (amp, ms) => {
     for (let t = 0; t < ms; t += 100) {
       if (!vox.live()) return false;
-      const data = new Float32Array(1600).fill(amp);
+      const data = new Float32Array(1600);
+      if (amp !== 0) {
+        const peak = amp * Math.SQRT2;
+        for (let i = 0; i < data.length; i++) {
+          data[i] = peak * Math.sin((2 * Math.PI * 1000 * i) / 16000);
+        }
+      }
       vox.contexts[vox.contexts.length - 1].processor.onaudioprocess({ inputBuffer: { getChannelData: () => data } });
     }
     return true;
