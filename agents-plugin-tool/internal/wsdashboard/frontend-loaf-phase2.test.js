@@ -1648,3 +1648,74 @@ test('inserted inert templates skip all board decoration and restoration passes'
   vm.runInContext(source.slice(start, end), c);
   assert.deepEqual(calls, [lazy]);
 });
+
+test('offscreen restore rehydrate clears loading overlay after reveal', async () => {
+  const h = createHarness();
+  const board = h.setDocument('<div>' + topicHtml('restore-spinner', {lazy: true, gapCount: 2, anchor: 3}) + '</div>');
+  const sec = board.querySelector('section.topic'), history = sec.querySelector('.wb-history');
+  h.visibleMap.set(sec, false); h.seenMap.set(sec, {visible: false});
+  h.window.wbHistory.restore(board, [{key: 'restore-spinner', shown: true, rows: ['e1','e2','e3'], loaded: [], pending: []}]);
+  await h.drainMicrotasks();
+  assert.ok(history.querySelector('[data-wb-history-placeholder]'));
+  h.requests[0].resolve([{name: 'restore-spinner', html: topicHtml('restore-spinner', {gapRows: makeRowsRange(1,2), gapCount: 2, anchor: 3})}]);
+  await h.drainMicrotasks();
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  h.visibleMap.set(sec, true); h.seenMap.set(sec, {visible: true});
+  const watch = h.watches.find(w => !w.unwatched && w.node === sec && w.opt.margin === '800px');
+  assert.ok(watch);
+  watch.opt.onChange({visible: true});
+  while (await h.stepIdle()) await h.drainMicrotasks();
+  assert.equal(history.querySelector('.history-gap[data-lazy]'), null);
+  assert.equal(history.querySelector('[data-wb-history-placeholder]'), null);
+  assert.equal(history.hasAttribute('data-loading'), false);
+  assert.equal(history._wbHistoryFilling, false);
+});
+
+for (const mockup of [true, false]) test('hydrated frame readiness clears overlay, mockup=' + mockup, () => {
+  const h = createHarness();
+  const board = h.setDocument('<div>' + topicHtml('frame-spinner', {noGap: true}) + '</div>');
+  const sec = board.querySelector('section.topic'), history = sec.querySelector('.wb-history');
+  const row = history.querySelector('.timeline-row');
+  row.appendChild(h.parse('<details class="entry-panel" open><iframe class="doc-frame' + (mockup ? ' mockup-frame' : '') + '"></iframe></details>').querySelector('details'));
+  history.setAttribute('data-loading', '1');
+  history.appendChild(h.parse('<div data-wb-history-placeholder="1"></div>').querySelector('div'));
+  const live = history.querySelector('.history-live');
+  live.style.minHeight = '500px'; live.setAttribute('data-wb-reserved-h', '500');
+  h.visibleMap.set(sec, true); h.seenMap.set(sec, {visible: true});
+  h.window.wbHistory.init(board);
+  assert.equal(history.querySelector('[data-wb-history-placeholder]'), null);
+  assert.equal(history.hasAttribute('data-loading'), false);
+  assert.equal(history._wbHistoryFilling, !mockup, 'ordinary document keeps resize-driven sizing');
+  if (!mockup) assert.equal(live.style.minHeight, '500px', 'reservation stays until frame sizing');
+});
+
+test('restored owner-loaded pending operation finishes initial fill and clears overlay', async () => {
+  const h = createHarness();
+  const board = h.setDocument('<div>' + topicHtml('loaded-spinner', {gapRows: makeRowsRange(1,2), gapCount: 2, anchor: 3}) + '</div>');
+  const sec = board.querySelector('section.topic'), history = sec.querySelector('.wb-history');
+  h.visibleMap.set(sec, false); h.seenMap.set(sec, {visible: false});
+  history.setAttribute('data-loading', '1');
+  history.appendChild(h.parse('<div data-wb-history-placeholder="1"></div>').querySelector('div'));
+  h.window.wbHistory.restore(board, [{key: 'loaded-spinner', rows: ['e3'], loaded: [], pending: [{row: 'e3', next: 'e2', direction: 'up', height: 0, loaded: true}]}]);
+  await h.drainMicrotasks();
+  assert.equal(history._wbHistoryPending.length, 0);
+  assert.equal(history._wbHistoryFilling, false);
+  assert.equal(history.querySelector('[data-wb-history-placeholder]'), null);
+  assert.equal(history.hasAttribute('data-loading'), false);
+});
+
+test('empty rehydrate response releases overlay and pending marker for retry', async () => {
+  const h = createHarness();
+  const board = h.setDocument('<div>' + topicHtml('retry-spinner', {lazy: true, anchor: 3}) + '</div>');
+  const sec = board.querySelector('section.topic'), history = sec.querySelector('.wb-history');
+  h.visibleMap.set(sec, false); h.seenMap.set(sec, {visible: false});
+  h.window.wbHistory.restore(board, [{key: 'retry-spinner', shown: true, rows: ['e1','e3'], loaded: [], pending: []}]);
+  await h.drainMicrotasks();
+  assert.ok(history.querySelector('[data-wb-history-placeholder]'));
+  h.requests[0].resolve([]);
+  await h.drainMicrotasks();
+  assert.equal(history._wbFillPending, false);
+  assert.equal(history.querySelector('[data-wb-history-placeholder]'), null);
+  assert.equal(history.hasAttribute('data-loading'), false);
+  assert.ok(history.querySelector('.history-gap[data-lazy]'), 'lazy content remains eligible for retry');
+});
