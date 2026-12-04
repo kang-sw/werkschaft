@@ -83,11 +83,17 @@ func TestGallerySceneryAsset(t *testing.T) {
 		if err := assets.templateFor("").ExecuteTemplate(&out, "session", sessionPageData{Assets: data}); err != nil {
 			t.Fatal(err)
 		}
+		htmlTag := out.String()
+		if start := strings.Index(htmlTag, "<html"); start >= 0 {
+			if end := strings.IndexByte(htmlTag[start:], '>'); end >= 0 {
+				htmlTag = htmlTag[start : start+end+1]
+			}
+		}
 		attr := `data-gallery-scenery-module="/s/` + expected + `"`
-		if strings.Contains(out.String(), attr) != present {
+		if strings.Contains(htmlTag, attr) != present {
 			t.Fatalf("present=%v missing/unexpected module attribute", present)
 		}
-		if !present && strings.Contains(out.String(), "data-gallery-scenery-module") {
+		if !present && strings.Contains(htmlTag, "data-gallery-scenery-module") {
 			t.Fatal("absent module emitted an attribute")
 		}
 	}
