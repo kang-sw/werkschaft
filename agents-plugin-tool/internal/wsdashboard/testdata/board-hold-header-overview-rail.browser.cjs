@@ -75,7 +75,7 @@ async function readOverviewBadges(frame, selector) {
           borderTopWidth: cs.borderTopWidth,
           borderStyle: cs.borderStyle,
           height: r.height,
-          overflow: r.width > el.clientWidth
+          overflow: el.scrollWidth > el.clientWidth + 1
         };
       })
     };
