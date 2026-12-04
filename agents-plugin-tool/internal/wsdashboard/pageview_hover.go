@@ -36,8 +36,10 @@ type railHover struct {
 	// while it is idle, stale, or ended.
 	Act *railActivity
 	// Children and Execs count the session's running level-one subagents
-	// and its own running hosted exec jobs (live only).
-	Children, Execs int
+	// and all running hosted exec jobs in its subtree, respectively.
+	// Exec ownership comes from RAM even when the adapter snapshot is stale.
+	Children, Execs                 int
+	OwnExecJobs, DescendantExecJobs int
 	// OpenAsks is the board's held-excluded open policy/check count.
 	OpenAsks int
 	// UserMsg and AgentMsg are the last user message and the last agent

@@ -6329,5 +6329,7 @@
   "wt.cleanup": "Aufräumen anfordern",
   "wt.cleanup.noadapter": "diese Sitzung hat keinen aktiven Host-Adapter, den sie fragen könnte",
   "wt.cleanup.title": "die Sitzung bitten, unbenutzte Worktrees aufzuräumen",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.rail.exec.count": "Laufende Hintergrundjobs: {0}",
+  "hover.exec.breakdown": "direkt {0} · Unteragenten {1}"
 }

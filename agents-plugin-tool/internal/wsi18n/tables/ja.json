@@ -6329,5 +6329,7 @@
   "wt.cleanup": "クリーンアップを依頼",
   "wt.cleanup.noadapter": "このセッションには依頼できるホストアダプターがありません",
   "wt.cleanup.title": "未使用の worktree のクリーンアップをセッションに依頼",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.rail.exec.count": "実行中のバックグラウンドジョブ: {0}",
+  "hover.exec.breakdown": "直接 {0} · サブエージェント {1}"
 }

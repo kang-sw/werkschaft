@@ -6329,5 +6329,7 @@
   "wt.cleanup": "Solicitar limpieza",
   "wt.cleanup.noadapter": "esta sesión no tiene un adaptador de host activo al que preguntar",
   "wt.cleanup.title": "pedir a la sesión que limpie los worktrees sin usar",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.rail.exec.count": "Tareas en segundo plano activas: {0}",
+  "hover.exec.breakdown": "directas {0} · subagentes {1}"
 }
