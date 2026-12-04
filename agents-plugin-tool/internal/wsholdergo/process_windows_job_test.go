@@ -20,7 +20,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const windowsHolderJobFixtureEnv = "WS_HOLDER_JOB_FIXTURE"
+const (
+	windowsHolderJobFixtureEnv = "WS_HOLDER_JOB_FIXTURE"
+	// windowsHolderJobOwnerEnv names the test process whose exit ends every
+	// fixture process, so an escaped leaf can never outlive its test run even
+	// when a failure abandons it before its explicit cleanup is registered.
+	windowsHolderJobOwnerEnv = "WS_HOLDER_JOB_FIXTURE_OWNER"
+)
 
 // TestWindowsHolderJobBreakaway is a native fixture for the parent tests. It
 // deliberately has no behavior unless started with the private environment.
@@ -31,7 +37,8 @@ func TestWindowsHolderJobBreakaway(t *testing.T) {
 	case "root":
 		windowsHolderJobFixtureRoot(t)
 	case "leaf":
-		fmt.Fprintf(os.Stdout, "leaf-ready:%d\n", os.Getpid())
+		// The leaf publishes nothing: its stdio is the null device, so the
+		// root's "grandchild:<pid>" line is the only readiness publication.
 		windowsHolderJobBlock()
 	case "probe":
 		return
@@ -48,9 +55,8 @@ func windowsHolderJobFixtureRoot(t *testing.T) {
 	mode := os.Getenv("WS_HOLDER_JOB_FIXTURE_MODE")
 	cmd := exec.Command(exe, "-test.run=^TestWindowsHolderJobBreakaway$", "--", "leaf")
 	cmd.Env = append(os.Environ(), windowsHolderJobFixtureEnv+"=leaf")
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	// Nil stdio is the null device: the leaf shares no pipe with the root,
+	// so it cannot interleave output with, or hold open, the root's stdout.
 	if mode == "breakaway" {
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
 	}
@@ -59,18 +65,24 @@ func windowsHolderJobFixtureRoot(t *testing.T) {
 		os.Exit(2)
 	}
 	fmt.Fprintf(os.Stdout, "grandchild:%d\n", cmd.Process.Pid)
-	// Keep the root in the production Job until the parent closes it. This
-	// private event is independent of the root's inherited pipe handles.
+	// Keep the root in the production Job until the parent closes it.
 	windowsHolderJobBlock()
 }
 
+// windowsHolderJobBlock parks a fixture process until it is killed or the
+// owning test process exits. The wait is independent of the root's pipe
+// handles and of Job membership.
 func windowsHolderJobBlock() {
-	event, err := windows.CreateEvent(nil, 0, 0, nil)
+	pid, err := strconv.Atoi(os.Getenv(windowsHolderJobOwnerEnv))
+	if err != nil || pid <= 0 {
+		os.Exit(3)
+	}
+	owner, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		os.Exit(3)
 	}
-	defer windows.CloseHandle(event)
-	_, _ = windows.WaitForSingleObject(event, windows.INFINITE)
+	_, _ = windows.WaitForSingleObject(owner, windows.INFINITE)
+	os.Exit(0)
 }
 
 func TestWindowsHolderJobContainsNormalGrandchild(t *testing.T) {
@@ -129,7 +141,10 @@ func windowsHolderJobTree(t *testing.T, mode string) {
 	proc, err := (nativeStarter{}).Start(context.Background(), SpawnSpec{
 		Argv: []string{exe, "-test.run=^TestWindowsHolderJobBreakaway$", "--", "root"},
 		Cwd:  cwd,
-		Env:  []string{windowsHolderJobFixtureEnv + "=root", "WS_HOLDER_JOB_FIXTURE_MODE=" + mode},
+		Env: []string{
+			windowsHolderJobFixtureEnv + "=root", "WS_HOLDER_JOB_FIXTURE_MODE=" + mode,
+			windowsHolderJobOwnerEnv + "=" + strconv.Itoa(os.Getpid()),
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -198,8 +213,15 @@ func windowsHolderJobReadGrandchild(t *testing.T, root *windowsProcess) int {
 	}
 	ready := make(chan result, 1)
 	go func() {
-		line, err := reader.ReadString('\n')
-		ready <- result{line: line, err: err}
+		// Skip any unrelated output (test framework noise) rather than
+		// assuming the publication is the first line.
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil || strings.HasPrefix(line, "grandchild:") {
+				ready <- result{line: line, err: err}
+				return
+			}
+		}
 	}()
 	var got result
 	wstestutil.Wait(t, "grandchild readiness publication", func() (bool, string) {
