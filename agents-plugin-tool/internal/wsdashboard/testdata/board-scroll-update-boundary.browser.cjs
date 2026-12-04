@@ -418,15 +418,16 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await frames(page,8);close(await top(page),outer,'dock/undock keeps outer offset');
     await page.evaluate(()=>{
       const t=WsBoardScroll.beginUpdate('Overview-enter');document.documentElement.setAttribute('data-overview','');
-      WsBoardAnchor.suspendForOverview();WsBoardScroll.commitUpdate(t);
+      WsBoardScroll.commitUpdate(t);
       document.querySelector('#topic-0 .spacer').style.height='190px';
     });
     await frames(page,4);
+    assert.equal(await page.evaluate(()=>WsBoardAnchor.free()&&WsBoardScroll.ready()),true,'Overview overlay keeps BoardViewport in READY(free)');
     await page.evaluate(()=>{
-      document.documentElement.removeAttribute('data-overview');WsBoardAnchor.resumeFromOverview();__fixture.settle();
+      document.documentElement.removeAttribute('data-overview');__fixture.settle();
     });
     await frames(page,8);
-    assert.equal(await page.evaluate(()=>WsBoardAnchor.free()&&WsBoardScroll.ready()),true,'Overview resumes measured free canvas');
+    assert.equal(await page.evaluate(()=>WsBoardAnchor.free()&&WsBoardScroll.ready()),true,'Overview dismiss keeps measured free canvas');
     await page.evaluate(()=>{
       const n=document.createElement('div');n.id='isolated';n.wbScrollOwner=true;n.style.cssText='height:90px;overflow:auto';
       n.innerHTML='<div style="height:400px"></div><p id="inner-target">Inner reading target</p><div style="height:300px"></div>';

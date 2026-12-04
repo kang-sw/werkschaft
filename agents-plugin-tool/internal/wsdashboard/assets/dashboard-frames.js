@@ -528,23 +528,13 @@
   // board's worth of frames rather than one per message. The height it
   // eases from is its set height (style.height), 0 when it has none, as the
   // stylesheet's iframe.doc-frame starts it, so nothing reads layout.
-  var frameSizes = new Map(), frameSizeFrame = 0, frameOverviewWait = false;
+  var frameSizes = new Map(), frameSizeFrame = 0;
   function frameInOverviewPreview(f) {
     return !!(f && window.WsOverview && window.WsOverview.inPreview && window.WsOverview.inPreview(f));
   }
   function queueFrameHeight(f, h) {
     if (shHidden) return;
     frameSizes.set(f, h);
-    if (window.WsOverview && window.WsOverview.holding()) {
-      if (!frameOverviewWait && window.WsOverview.onRelease) {
-        frameOverviewWait = true;
-        window.WsOverview.onRelease(function () {
-          frameOverviewWait = false;
-          if (!shHidden && frameSizes.size && !frameSizeFrame) frameSizeFrame = requestAnimationFrame(applyFrameHeights);
-        });
-      }
-      if (!frameInOverviewPreview(f)) return;
-    }
     if (!frameSizeFrame) frameSizeFrame = requestAnimationFrame(applyFrameHeights);
   }
   function applyFrameHeights() {
@@ -552,34 +542,9 @@
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "applyFrameHeights") : null;
     var jCount = 0, update = null, kept = null;
     try {
-    // While overview is active or transitioning, off-preview board frames are
-    // inside display:none containers and report collapsed heights; defer them
-    // with a one-shot release listener while sizing Quick Look preview frames
-    // immediately.
-    var holding = !!(window.WsOverview && window.WsOverview.holding());
-    var batch;
-    if (holding) {
-      batch = new Map();
-      frameSizes.forEach(function (h, f) {
-        if (frameInOverviewPreview(f)) {
-          batch.set(f, h);
-          frameSizes.delete(f);
-        }
-      });
-      frameSizeFrame = 0;
-      if (frameSizes.size && !frameOverviewWait && window.WsOverview.onRelease) {
-        frameOverviewWait = true;
-        window.WsOverview.onRelease(function () {
-          frameOverviewWait = false;
-          if (!shHidden && frameSizes.size && !frameSizeFrame) frameSizeFrame = requestAnimationFrame(applyFrameHeights);
-        });
-      }
-      if (!batch.size) return;
-    } else {
-      batch = frameSizes;
-      frameSizes = new Map();
-      frameSizeFrame = 0;
-    }
+    var batch = frameSizes;
+    frameSizes = new Map();
+    frameSizeFrame = 0;
     // Every height applies at once, under one capture per actual scroller,
     // including old frames and independent pinned columns. A frame's srcdoc
     // never changes, so its height reports are the rendering of content the

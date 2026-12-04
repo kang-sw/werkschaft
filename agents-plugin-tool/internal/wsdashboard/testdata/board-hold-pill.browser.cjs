@@ -49,7 +49,7 @@ const report = {cases: [], screenshots: [], errors: []};
       if (!(await page.locator('#bcol').isVisible())) await page.locator('[data-tab="board"]').first().click();
       await page.evaluate(() => {window.__holdScroller = () => window.wbHistory.keep(document.querySelector('section.topic'), {capture: false}).scroller;});
       assert.equal(await page.evaluate(() => window.__holdScroller() === document.scrollingElement), documentMode, 'fixture uses the intended real scroll root');
-      const pill = page.locator('.wb-oq-top .oq-pill');
+      const pill = page.locator('.wb-oq-top .oq-pill:not([inert])');
       const label = page.locator('.wb-oq-top .oq-updates');
       assert.equal(await page.locator('.board-viewed-pending').count(), 0, 'removed bottom bar never mounts');
       // One genuinely answered and one open item above the reading window.

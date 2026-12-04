@@ -298,6 +298,13 @@ function buildBootstrapScript(opts = {}) {
       function sweepOutImgs() {}
       function syncSpinnerPhases() {}
       function mermaid() {}
+      function math() {}
+      function convoFrame() { return false; }
+      function convoFrameSwap() {}
+      function convoFrameHeights() {}
+      function convoFramesSync() {}
+      function convoFrameNear() { return false; }
+      function convoFrameAllowed() { return false; }
       function syncChips() {}
       function applySent() {}
       function outboxSync() {}
@@ -741,24 +748,25 @@ test('Phase 4: O(1) ±2 topic virtualization, stashed SSE reconciliation, preser
     await page.waitForTimeout(280);
     await waitFrames(page, 4);
 
-    // Verify topic-15 is collapsed in Overview tile list with intact .tophead/.trecap, then Quick Look it
+    // Verify topic-15 stays collapsed in #bcol while its overlay summary card shows title+recap, then Quick Look it
     const ovBefore = await page.evaluate(() => {
       const t15 = document.getElementById('topic-15');
-      t15.scrollIntoView({ block: 'center' });
+      const card = document.querySelector('.d-ov-card[data-ov-topic="topic-15"]');
+      if (card) card.scrollIntoView({ block: 'center' });
       return {
         collapsed: t15.hasAttribute('data-wb-virtual'),
-        title: t15.querySelector('.tname').textContent,
-        recap: t15.querySelector('.trecap .rtext').textContent,
+        title: card ? card.querySelector('.d-ov-title').textContent : '',
+        recap: card ? card.querySelector('.d-ov-recap').textContent : '',
       };
     });
-    assert.equal(ovBefore.collapsed, true, 'far topic-15 stays collapsed in Overview tile grid');
-    assert.ok(ovBefore.title.includes('Topic 15'), 'collapsed far topic Overview tile title intact');
-    assert.ok(ovBefore.recap.length > 0, 'collapsed far topic Overview tile recap intact');
+    assert.equal(ovBefore.collapsed, true, 'far topic-15 stays collapsed in #bcol when Overview opens');
+    assert.ok(ovBefore.title.includes('Topic 15'), 'collapsed far topic overlay summary card title intact');
+    assert.ok(ovBefore.recap.length > 0, 'collapsed far topic overlay summary card recap intact');
 
-    // Hover topic-15 in Overview to trigger Quick Look preview (120ms debounce)
+    // Hover topic-15 overlay card to trigger Quick Look preview (120ms debounce)
     await waitFrames(page, 2);
-    const t15Box = await page.locator('#topic-15').boundingBox();
-    assert.ok(t15Box && t15Box.height > 20, 'collapsed far topic-15 has visible Overview tile box');
+    const t15Box = await page.locator('.d-ov-card[data-ov-topic="topic-15"]').boundingBox();
+    assert.ok(t15Box && t15Box.height > 20, 'collapsed far topic-15 has visible overlay summary card box');
     const hx = t15Box.x + Math.min(60, t15Box.width / 2);
     const hy = t15Box.y + Math.min(20, t15Box.height / 2);
     await page.mouse.move(hx - 10, hy);
@@ -1101,9 +1109,12 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
     await waitFrames(page, 6);
     await page.evaluate(() => { window.WsOverview.toggle(); });
     await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview'));
-    await page.evaluate(() => { document.getElementById('topic-15').scrollIntoView({ block: 'center' }); });
+    await page.evaluate(() => {
+      const card = document.querySelector('.d-ov-card[data-ov-topic="topic-15"]');
+      if (card) card.scrollIntoView({ block: 'center' });
+    });
     await waitFrames(page, 2);
-    const t15Box = await page.locator('#topic-15').boundingBox();
+    const t15Box = await page.locator('.d-ov-card[data-ov-topic="topic-15"]').boundingBox();
     const hx = t15Box.x + Math.min(60, t15Box.width / 2);
     const hy = t15Box.y + Math.min(20, t15Box.height / 2);
     await page.mouse.move(hx - 10, hy);
@@ -1111,7 +1122,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
     await page.waitForFunction(() => document.querySelector('.overview-preview-stage > section.topic')?.getAttribute('data-topic') === 'topic-15');
     await waitFrames(page, 4);
 
-    // Stamp identity on the live previewed .tbody and iframe.doc-frame, then click placeholder to commit exit!
+    // Stamp identity on the live previewed .tbody and iframe.doc-frame, then click overlay card to commit exit!
     const preStamp = await page.evaluate(() => {
       const live = document.querySelector('.overview-preview-stage > section.topic[data-topic="topic-15"]');
       live.querySelector('.tbody').__noThrashBody = 'same-body-node';
@@ -1120,7 +1131,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
       return { hasFrameBefore: !!f };
     });
     assert.equal(preStamp.hasFrameBefore, true, '(f) previewed topic-15 had mounted iframe.doc-frame before click');
-    await page.locator('.overview-placeholder[data-overview-target-topic="topic-15"]').click();
+    await page.locator('.d-ov-card[data-ov-topic="topic-15"]').click();
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview'));
     await waitFrames(page, 6);
 
@@ -1219,7 +1230,7 @@ test('Vertical card resize handle (.bc-grip): visibility states, pointer/keyboar
     assert.equal(vis.tabIndex, 0);
     assert.equal(vis.foldedDisplay, 'none', '.bc-grip is hidden when folded');
     assert.equal(vis.maxDisplay, 'none', '.bc-grip is hidden when maximized');
-    assert.equal(vis.overviewDisplay, 'none', '.bc-grip is hidden in Overview mode');
+    assert.notEqual(vis.overviewDisplay, 'none', 'translucent Overview overlay leaves #bcol .bc-grip untouched');
     assert.equal(vis.previewStageDisplay, 'none', '.bc-grip is hidden in Overview preview stage');
     assert.equal(vis.dockedDisplay, 'none', '.bc-grip is hidden when docked in #bgal');
 

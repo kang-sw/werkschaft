@@ -225,11 +225,10 @@
     var w = window.wbHistory, handles = [], scrollers = new Set(), resolved = new Map(), firsts = [];
     if (!w || !w.keep) return null;
     var cur = anchorCurrent(), main = region("board");
-    var inOverview = !nodes && typeof root !== "undefined" && root && root.hasAttribute && root.hasAttribute("data-overview");
-    var mainItems = inOverview ? [] : (cur ? [cur.firstElementChild || cur] : main && !nodes && main.firstElementChild ? [main.firstElementChild] : []);
+    var mainItems = cur ? [cur.firstElementChild || cur] : main && !nodes && main.firstElementChild ? [main.firstElementChild] : [];
     var list = nodes || boardBoxes().filter(function (b) { return b !== main; }).map(function (b) { return b.firstElementChild || b; })
       .concat(mainItems);
-    var fallback = !inOverview && !cur && main && !nodes ? main.firstElementChild || null : null;
+    var fallback = !cur && main && !nodes ? main.firstElementChild || null : null;
     var lookup = w.snapshot && w.snapshot();
     list.forEach(function (n) {
       if (main && main.contains(n) && n !== fallback && anchorOwner(n) !== cur) return;
@@ -415,7 +414,7 @@
     pill.apply = boardApplyPending;
     if (pill.update) pill.update();
   }
-  function boardHeldNow() { return !!(deferred || boardDragHeld || boardOverviewHeld); }
+  function boardHeldNow() { return !!(deferred || boardDragHeld); }
   // An explicit apply reports completion only once the pending revision is on
   // the board: while a protected interaction holds the swap, retry waits for it.
   function boardApplyPending(retry) {

@@ -1,165 +1,184 @@
 (function () {
-  // Overview is a view, never a card fold or a saved card arrangement. The
-  // page owns swaps and the shell bridge; this module owns the picker and
-  // its one scroll writer, wbHistory.place (passed as o.keep). It covers
-  // the board region only: docked units stay in the docking gallery
-  // (cards.js) as they stand.
-  var doc = document, root = doc.documentElement, o = null, on = false, busy = false;
-  var entry = null, spacer = null, tabs = new Map(), callbacks = [], releaseCallbacks = [];
-  var preview = null, previewTimer = 0, previewHoverTarget = null, previewLocked = false;
-  var previewLeaveCleanup = null, previewSyncPending = false, previewSyncing = false;
-  var pendingLandKey = null, pendingLandNode = null;
-  var midHandled = false, midTimer = 0, motionFrame = 0, restoreFrame = 0, motionCleanup = null;
+  // Overview is a standalone translucent overlay over the live board. It never
+  // folds #bcol, suspends BoardViewport, or writes #bcol.scrollTop while open.
+  // In 4-column mode, Quick Look hosts one live card in #bgal while an inert,
+  // BoardViewport-keyed placeholder locks its cached slot height in #bcol.
+  var doc = document, root = doc.documentElement, o = null, on = false;
+  var entry = null, rovedKey = null, callbacks = [], releaseCallbacks = [];
+  var overlay = null, overlayRO = null, overlayResizeBound = false, docBound = false;
+  var preview = null, previewTimer = 0, previewHoverKey = null, previewLocked = false;
+  var previewLeaveCleanup = null, previewSyncing = false;
+  var midHandled = false, midTimer = 0, restoreFrame = 0;
   var PREVIEW_DELAY = 120;
   var ITEM = "section.topic[data-topic], .bcard[data-card]";
-  var SLOT = ITEM + ", .overview-placeholder";
+  var CHIP_SELS = [".chip.policy", ".chip.wb-chip-ans", ".chip.wb-chip-held", ".chip.ok"];
+
   function all(sel, box) { return Array.prototype.slice.call((box || doc).querySelectorAll(sel)); }
-  function identity(n) { return n && (n.hasAttribute("data-card") ? { card: n.getAttribute("data-card") } : { topic: n.getAttribute("data-topic") }); }
-  function matchesKey(n, key) {
-    if (!n || !key) return false;
-    return key.card ? n.getAttribute("data-card") === key.card : n.getAttribute("data-topic") === key.topic;
+  function tLabel(k, fb) { return window.wsT ? window.wsT(k) : fb; }
+  function keyOf(n) {
+    if (!n || !n.hasAttribute) return null;
+    if (n.hasAttribute("data-overview-placeholder")) {
+      var pt = n.getAttribute("data-overview-target-topic");
+      if (pt !== null) return { topic: pt };
+      var pc = n.getAttribute("data-overview-target-card");
+      return pc !== null ? { card: pc } : null;
+    }
+    if (n.hasAttribute("data-ov-topic")) return { topic: n.getAttribute("data-ov-topic") };
+    if (n.hasAttribute("data-ov-card")) return { card: n.getAttribute("data-ov-card") };
+    if (n.hasAttribute("data-card")) return { card: n.getAttribute("data-card") };
+    if (n.hasAttribute("data-topic")) return { topic: n.getAttribute("data-topic") };
+    return null;
   }
-  function find(key) {
+  function keyStr(k) { return !k ? "" : k.card ? "c:" + k.card : k.topic !== undefined ? "t:" + k.topic : ""; }
+  function matchesKey(n, key) { var nk = keyOf(n); return !!(nk && key && keyStr(nk) === keyStr(key)); }
+  function boardItems() {
+    if (!o || !o.board) return [];
+    var out = [];
+    (function walk(box) {
+      var kids = box.children || [];
+      for (var i = 0; i < kids.length; i++) {
+        var c = kids[i];
+        if (c.classList && c.classList.contains("closed-page")) walk(c);
+        else if (!c.hidden && !c.hasAttribute("data-state-filtered") && keyOf(c)) out.push(c);
+      }
+    })(o.board);
+    return out;
+  }
+  function findBoardNode(key) {
     if (!key) return null;
     if (preview && preview.node && matchesKey(preview.node, key)) return preview.node;
+    var list = boardItems();
+    for (var i = 0; i < list.length; i++) {
+      if (matchesKey(list[i], key)) {
+        return list[i].hasAttribute("data-overview-placeholder") && preview && preview.node ? preview.node : list[i];
+      }
+    }
     return all(ITEM, o.board).filter(function (n) { return matchesKey(n, key); })[0] || null;
   }
   function resolveTarget(el) {
-    if (!el || !el.closest) return null;
+    if (!el) return null;
+    if (el.hasAttribute && (el.hasAttribute("data-ov-topic") || el.hasAttribute("data-ov-card"))) return findBoardNode(keyOf(el));
+    if (!el.closest) return findBoardNode(keyOf(el));
+    var card = el.closest(".d-ov-card");
+    if (card) return findBoardNode(keyOf(card));
     if (preview && preview.placeholder && (el === preview.placeholder || preview.placeholder.contains(el))) return preview.node;
     return el.closest(ITEM);
   }
   function moveNode(parent, node, before) {
     if (!parent || !node) return;
-    if (typeof parent.moveBefore === "function") {
-      try { parent.moveBefore(node, before || null); return; } catch (e) {}
-    }
+    if (parent.moveBefore) { try { parent.moveBefore(node, before || null); return; } catch (e) {} }
     parent.insertBefore(node, before || null);
   }
-  function clearPreviewTimer() {
-    if (previewTimer) { clearTimeout(previewTimer); previewTimer = 0; }
-  }
-  function cancelHoverPreview() {
-    clearPreviewTimer();
-    previewHoverTarget = null;
-  }
-  function unbindPreviewCancel() {
-    if (previewLeaveCleanup) previewLeaveCleanup();
-  }
+  function clearPreviewTimer() { if (previewTimer) { clearTimeout(previewTimer); previewTimer = 0; } }
+  function cancelHoverPreview() { clearPreviewTimer(); previewHoverKey = null; }
+  function unbindPreviewCancel() { if (previewLeaveCleanup) previewLeaveCleanup(); }
   function bindPreviewCancel() {
     unbindPreviewCancel();
-    if (o && o.board && o.board.addEventListener) o.board.addEventListener("pointerleave", cancelHoverPreview);
+    var target = overlay && overlay.panel;
+    if (target && target.addEventListener) target.addEventListener("pointerleave", cancelHoverPreview);
     if (window.addEventListener) window.addEventListener("blur", cancelHoverPreview);
     previewLeaveCleanup = function () {
-      if (o && o.board && o.board.removeEventListener) o.board.removeEventListener("pointerleave", cancelHoverPreview);
+      if (target && target.removeEventListener) target.removeEventListener("pointerleave", cancelHoverPreview);
       if (window.removeEventListener) window.removeEventListener("blur", cancelHoverPreview);
       previewLeaveCleanup = null;
     };
   }
   function canPreview() {
-    if (!o || !o.board) return false;
-    if (!(window.WsCards && typeof window.WsCards.isFourCol === "function" && window.WsCards.isFourCol())) return false;
+    if (!o || !o.board || !(window.WsCards && window.WsCards.isFourCol && window.WsCards.isFourCol())) return false;
     var grid = doc.querySelector(".dgrid");
-    if (grid && grid.getAttribute("data-layout") === "tabs") return false;
-    return !!doc.getElementById("bgal");
+    return !(grid && grid.getAttribute("data-layout") === "tabs") && !!doc.getElementById("bgal");
   }
   function stripIds(el) {
     if (!el) return el;
     if (el.removeAttribute) el.removeAttribute("id");
-    var kids = el.children;
-    if (kids) {
-      for (var i = 0; i < kids.length; i++) stripIds(kids[i]);
-    }
+    for (var i = 0, kids = el.children; kids && i < kids.length; i++) stripIds(kids[i]);
     return el;
   }
   function copyAttrs(from, to, names) {
-    for (var i = 0; i < names.length; i++) {
-      var k = names[i];
-      if (from.hasAttribute(k)) to.setAttribute(k, from.getAttribute(k));
-    }
+    for (var i = 0; i < names.length; i++) if (from.hasAttribute(names[i])) to.setAttribute(names[i], from.getAttribute(names[i]));
   }
-  function placeholderLabel(node, isTopic) {
-    var el = isTopic
-      ? (node.querySelector(":scope > .tophead > .tbar .tname") || node.querySelector(".tname"))
-      : (node.querySelector(":scope > .bc-in > .bc-hd .bc-nm") || node.querySelector(".bc-nm"));
+  function nodeTitle(node, isTopic) {
+    var head = isTopic ? (node.querySelector(":scope > .tophead") || node) : (node.querySelector(".bc-hd") || node);
+    var el = head.querySelector(isTopic ? ".tname" : ".bc-nm");
     var txt = el && el.textContent ? el.textContent.trim().replace(/\s+/g, " ") : "";
-    if (txt) return txt;
-    return (node.getAttribute("aria-label") || node.getAttribute(isTopic ? "data-topic" : "data-card") || "").trim();
+    return txt || (node.getAttribute("aria-label") || node.getAttribute(isTopic ? "data-topic" : "data-card") || "").trim();
   }
+  function nodeRecap(node, isTopic) {
+    var el;
+    if (isTopic) {
+      var head = node.querySelector(":scope > .tophead") || node;
+      var rec = head.querySelector(".trecap");
+      el = rec ? (rec.querySelector(".rtext") || rec) : null;
+    } else {
+      el = node.querySelector(".bc-sub") || node.querySelector(".bc-folded");
+    }
+    return el && el.textContent ? el.textContent.trim().replace(/\s+/g, " ") : "";
+  }
+  // Lock placeholder height from BoardViewport's committed height cache so we
+  // never read a hidden or off-window DOM node; folded in-band nodes prefer
+  // their live folded rect so a synchronous fold-then-Overview never locks a
+  // stale pre-fold height.
+  function lockedHeight(node) {
+    var rectH = node && !node.hasAttribute("data-wb-offwindow") && node.getBoundingClientRect ? Math.round(node.getBoundingClientRect().height * 100) / 100 : 0;
+    if (node && node.getAttribute("data-size") === "fold" && rectH > 0) return rectH;
+    var wi = window.WsBoardAnchor && window.WsBoardAnchor.windowInfo && window.WsBoardAnchor.windowInfo();
+    if (wi && wi.indexOf && wi.heightOf && wi.indexOf(node) >= 0) {
+      var cached = wi.heightOf(node);
+      if (cached > 0 && isFinite(cached)) return Math.round(cached * 100) / 100;
+    }
+    return rectH > 0 ? rectH : 320;
+  }
+  function makeInert(el) { el.inert = true; el.setAttribute("aria-hidden", "true"); return el; }
   function buildPlaceholder(node, height) {
     var isTopic = node.hasAttribute("data-topic");
     var ph = doc.createElement(isTopic ? "section" : "div");
-    var cls = "overview-placeholder overview-previewing" + (isTopic ? " topic" : " bcard");
-    if (isTopic && node.classList.contains("quiet")) cls += " quiet";
-    if (isTopic && node.classList.contains("closed")) cls += " closed";
-    if (node.classList.contains("overview-here")) cls += " overview-here";
-    ph.className = cls;
+    ph.className = "overview-placeholder overview-previewing" + (isTopic ? " topic" : " bcard") +
+      (isTopic && node.classList.contains("quiet") ? " quiet" : "") +
+      (isTopic && node.classList.contains("closed") ? " closed" : "");
     ph.setAttribute("data-overview-placeholder", "");
     if (isTopic) ph.setAttribute("data-overview-target-topic", node.getAttribute("data-topic"));
     if (node.hasAttribute("data-card")) ph.setAttribute("data-overview-target-card", node.getAttribute("data-card"));
     if (height > 0) ph.style.height = height + "px";
-    ph.setAttribute("tabindex", node.getAttribute("tabindex") === "0" ? "0" : "-1");
-    ph.setAttribute("role", "button");
-    var label = placeholderLabel(node, isTopic);
-    if (label) ph.setAttribute("aria-label", label);
+    ph.setAttribute("inert", "");
+    makeInert(ph);
     if (isTopic) {
       copyAttrs(node, ph, ["data-state", "data-size", "data-board-held"]);
       var head = node.querySelector(":scope > .tophead");
-      if (head && head.cloneNode) {
-        var headClone = stripIds(head.cloneNode(true));
-        headClone.inert = true;
-        headClone.setAttribute("aria-hidden", "true");
-        ph.appendChild(headClone);
-      }
+      if (head && head.cloneNode) ph.appendChild(makeInert(stripIds(head.cloneNode(true))));
     } else {
       copyAttrs(node, ph, ["data-kind", "data-file-state", "data-exited", "data-size"]);
       var hd = node.querySelector(":scope > .bc-in > .bc-hd") || node.querySelector(".bc-hd");
       if (hd && hd.cloneNode) {
-        var bcIn = doc.createElement("div");
+        var bcIn = makeInert(doc.createElement("div"));
         bcIn.className = "bc-in";
-        bcIn.inert = true;
-        bcIn.setAttribute("aria-hidden", "true");
-        var hdClone = stripIds(hd.cloneNode(true));
-        hdClone.inert = true;
-        hdClone.setAttribute("aria-hidden", "true");
-        bcIn.appendChild(hdClone);
+        bcIn.appendChild(makeInert(stripIds(hd.cloneNode(true))));
         ph.appendChild(bcIn);
       }
     }
     return ph;
   }
   function syncPlaceholder(node, full) {
-    if (!preview || !preview.placeholder || !preview.node) return;
-    if (node && preview.node !== node) return;
+    if (node && on) updateCardForNode(node);
+    if (!preview || !preview.placeholder || !preview.node || (node && preview.node !== node)) return;
     var src = preview.node, ph = preview.placeholder;
     if (!src.hasAttribute || !src.hasAttribute("data-topic")) return;
     if (full) {
-      if (src.classList.contains("quiet")) ph.classList.add("quiet"); else ph.classList.remove("quiet");
-      if (src.classList.contains("closed")) ph.classList.add("closed"); else ph.classList.remove("closed");
+      ph.classList.toggle("quiet", src.classList.contains("quiet"));
+      ph.classList.toggle("closed", src.classList.contains("closed"));
       copyAttrs(src, ph, ["data-state", "data-size", "data-board-held"]);
-      var srcHead = src.querySelector(":scope > .tophead");
-      var oldHead = ph.querySelector(":scope > .tophead");
+      var srcHead = src.querySelector(":scope > .tophead"), oldHead = ph.querySelector(":scope > .tophead");
       if (srcHead && srcHead.cloneNode) {
-        var headClone = stripIds(srcHead.cloneNode(true));
-        headClone.inert = true;
-        headClone.setAttribute("aria-hidden", "true");
-        if (oldHead && oldHead.parentNode) {
-          oldHead.parentNode.insertBefore(headClone, oldHead);
-          oldHead.parentNode.removeChild(oldHead);
-        } else {
-          ph.appendChild(headClone);
-        }
+        var headClone = makeInert(stripIds(srcHead.cloneNode(true)));
+        if (oldHead && oldHead.parentNode) { oldHead.parentNode.insertBefore(headClone, oldHead); oldHead.parentNode.removeChild(oldHead); }
+        else ph.appendChild(headClone);
       }
       return;
     }
-    var srcBar = src.querySelector(":scope > .tophead > .tbar");
-    var phBar = ph.querySelector(":scope > .tophead > .tbar");
+    var srcBar = src.querySelector(":scope > .tophead > .tbar"), phBar = ph.querySelector(":scope > .tophead > .tbar");
     if (!srcBar || !phBar) return;
-    var sels = [".chip.policy", ".chip.wb-chip-ans", ".chip.wb-chip-held", ".chip.ok"];
-    var structural = false;
-    for (var i = 0; i < sels.length; i++) {
-      var s = srcBar.querySelector(sels[i]), p = phBar.querySelector(sels[i]);
-      if (!!s !== !!p) { structural = true; break; }
+    for (var i = 0; i < CHIP_SELS.length; i++) {
+      var s = srcBar.querySelector(CHIP_SELS[i]), p = phBar.querySelector(CHIP_SELS[i]);
+      if (!!s !== !!p) { syncPlaceholder(src, true); return; }
       if (!s) continue;
       if (p.hidden !== s.hidden) p.hidden = s.hidden;
       ["title", "aria-label", "data-status-count"].forEach(function (attr) {
@@ -167,7 +186,18 @@
         if (p.getAttribute(attr) !== value) p.setAttribute(attr, value);
       });
     }
-    if (structural) syncPlaceholder(src, true);
+  }
+  function setPreviewLoading(loading) {
+    if (!preview || !preview.loadingEl) return;
+    preview.loading = !!loading;
+    preview.loadingEl.hidden = !loading;
+    if (loading) preview.stage.setAttribute("aria-busy", "true");
+    else preview.stage.removeAttribute("aria-busy");
+  }
+  function syncPreviewMark() {
+    if (!overlay) return;
+    var pk = preview && preview.key ? keyStr(preview.key) : "";
+    overlay.cards.forEach(function (card, k) { card.classList.toggle("d-ov-previewing", k === pk); });
   }
   function ensurePreviewHost() {
     if (preview && preview.host && preview.host.isConnected) return preview;
@@ -176,103 +206,297 @@
     var host = doc.createElement("div");
     host.className = "overview-preview";
     host.setAttribute("role", "region");
-    host.setAttribute("aria-label", typeof wsT === "function" ? wsT("js.board.toolbar.overview") : "Overview");
+    host.setAttribute("aria-label", tLabel("js.board.toolbar.overview", "Overview"));
     var stage = doc.createElement("div");
     stage.className = "overview-preview-stage";
+    var loadingEl = doc.createElement("div");
+    loadingEl.className = "d-ov-loading";
+    loadingEl.hidden = true;
+    loadingEl.setAttribute("role", "status");
+    loadingEl.textContent = tLabel("js.loading", "Loading...");
+    stage.appendChild(loadingEl);
     host.appendChild(stage);
-    host.addEventListener("pointerenter", function () {
-      previewLocked = true;
-      clearPreviewTimer();
-      previewHoverTarget = null;
-    });
+    host.addEventListener("pointerenter", function () { previewLocked = true; cancelHoverPreview(); });
     var galWasHidden = gal.hidden;
     gal.hidden = false;
-    var vp = gal.querySelector(":scope > .gal-viewport");
-    var rail = gal.querySelector(":scope > .gal-rail");
-    if (vp) { vp.inert = true; vp.setAttribute("aria-hidden", "true"); }
-    if (rail) { rail.inert = true; rail.setAttribute("aria-hidden", "true"); }
+    var vp = gal.querySelector(":scope > .gal-viewport"), rail = gal.querySelector(":scope > .gal-rail");
+    if (vp) makeInert(vp);
+    if (rail) makeInert(rail);
     gal.appendChild(host);
     root.setAttribute("data-overview-preview", "");
     preview = {
-      node: null, placeholder: null, host: host, stage: stage,
-      gal: gal, galWasHidden: galWasHidden, dockedViewport: vp, dockedRail: rail
+      node: null, placeholder: null, key: null, host: host, stage: stage,
+      loadingEl: loadingEl, loading: false, gal: gal, galWasHidden: galWasHidden,
+      dockedViewport: vp, dockedRail: rail
     };
     return preview;
   }
   function restorePreviewNode(opts) {
-    if (!preview || !preview.node) return;
+    if (!preview || !preview.node) return false;
     var node = preview.node, ph = preview.placeholder;
-    // Capture scrollTop BEFORE any DOM mutation so virtualCollapse never
-    // triggers a post-mutation forced layout reflow during reconcile.
     var preScrollTop = opts && opts.discard ? 0 : node.scrollTop || 0;
     if (!(opts && opts.keepLiveAttr)) node.removeAttribute("data-overview-live");
+    if (doc.activeElement && node.contains && node.contains(doc.activeElement) && doc.activeElement.blur) doc.activeElement.blur();
     if (ph && ph.parentNode) {
-      var wasFocused = doc.activeElement === ph;
-      var phTab = ph.getAttribute("tabindex");
+      if (ph.style && ph.style.top) node.style.top = ph.style.top;
       moveNode(ph.parentNode, node, ph);
       ph.remove();
-      if (on && phTab !== null) node.setAttribute("tabindex", phTab);
-      if (on && wasFocused) node.focus({ preventScroll: true });
     }
-    preview.node = null;
-    preview.placeholder = null;
+    else if (node.parentNode === preview.stage) node.remove();
+    preview.node = preview.placeholder = preview.key = null;
+    setPreviewLoading(false);
+    syncPreviewMark();
     if (window.WsBoardVirtual && window.WsBoardVirtual.markExemptDirty) window.WsBoardVirtual.markExemptDirty(node);
-    if (!(opts && opts.skipReconcile) && window.WsBoardAnchor && window.WsBoardAnchor.reconcile) {
-      var preScrollTops = typeof Map === "function" ? new Map([[node, preScrollTop]]) : null;
-      window.WsBoardAnchor.reconcile(preScrollTops ? { preScrollTops: preScrollTops } : undefined);
+    if (!(opts && opts.skipReconcile) && window.WsBoardAnchor) {
+      if (window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
+      else if (window.WsBoardAnchor.reconcile) window.WsBoardAnchor.reconcile({ preScrollTops: new Map([[node, preScrollTop]]) });
     }
+    return true;
   }
   function teardownPreview(opts) {
     clearPreviewTimer();
     previewLocked = false;
-    previewHoverTarget = null;
-    if (!preview) {
-      root.removeAttribute("data-overview-preview");
-      return;
-    }
-    restorePreviewNode(opts);
-    if (preview.dockedViewport) {
-      preview.dockedViewport.inert = false;
-      preview.dockedViewport.removeAttribute("aria-hidden");
-    }
-    if (preview.dockedRail) {
-      preview.dockedRail.inert = false;
-      preview.dockedRail.removeAttribute("aria-hidden");
-    }
+    previewHoverKey = null;
+    if (!preview) { root.removeAttribute("data-overview-preview"); return false; }
+    var restored = restorePreviewNode(opts);
+    [preview.dockedViewport, preview.dockedRail].forEach(function (el) {
+      if (el) { el.inert = false; el.removeAttribute("aria-hidden"); }
+    });
     if (preview.host && preview.host.parentNode) preview.host.remove();
     var gal = preview.gal, galWasHidden = preview.galWasHidden;
     root.removeAttribute("data-overview-preview");
     preview = null;
+    syncPreviewMark();
     if (!(opts && opts.skipRelayout) && window.WsCards && window.WsCards.relayout) window.WsCards.relayout();
     else if (gal) gal.hidden = galWasHidden;
+    if (on) positionOverlay();
+    return restored;
   }
-  function showPreview(slot) {
-    if (!on || !slot || !canPreview()) return;
-    if (preview && (slot === preview.placeholder || slot === preview.node)) return;
-    var node = resolveTarget(slot);
+  function showPreview(target) {
+    if (!on || !target || !canPreview()) return;
+    var node = resolveTarget(target);
     if (!node || !node.parentNode || node.hasAttribute("data-state-filtered")) return;
+    if (preview && preview.node === node) { syncPreviewMark(); return; }
     if (!ensurePreviewHost()) return;
-    restorePreviewNode();
-    if (window.WsBoardAnchor && window.WsBoardAnchor.releaseNode) window.WsBoardAnchor.releaseNode(node);
-    var h = Math.round(node.getBoundingClientRect().height);
-    var wasFocused = doc.activeElement === node;
-    var ph = buildPlaceholder(node, h);
+    restorePreviewNode({ skipReconcile: true });
+    var ph = buildPlaceholder(node, lockedHeight(node));
     node.parentNode.insertBefore(ph, node);
-    moveNode(preview.stage, node, null);
+    if (window.WsBoardAnchor && window.WsBoardAnchor.releaseNode) window.WsBoardAnchor.releaseNode(node, { keepCoords: true });
+    moveNode(preview.stage, node, preview.loadingEl);
     node.setAttribute("data-overview-live", "");
-    preview.node = node;
-    preview.placeholder = ph;
-    if (wasFocused) ph.focus({ preventScroll: true });
+    preview.node = node; preview.placeholder = ph; preview.key = keyOf(node);
+    syncPreviewMark();
+    if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle({ skipVirtual: true });
+    setPreviewLoading(node.hasAttribute("data-wb-stub"));
     if (o.onPreview) o.onPreview(node);
   }
+  function onStubFilled(sec) {
+    if (!on || !preview || !preview.node || (sec && preview.node !== sec)) return;
+    // A null section means fetching exhausted its retries; keep the stub but settle busy state.
+    if (!sec) { setPreviewLoading(false); return; }
+    setPreviewLoading(preview.node.hasAttribute("data-wb-stub"));
+    syncPlaceholder(preview.node, true);
+    if (o && o.onPreview) o.onPreview(preview.node);
+  }
+  function onPreviewRemoved() {
+    if (!preview) return;
+    if (preview.node && preview.node.parentNode === preview.stage) preview.node.remove();
+    if (preview.placeholder && preview.placeholder.parentNode) preview.placeholder.remove();
+    preview.node = preview.placeholder = preview.key = null;
+    setPreviewLoading(false);
+    syncPreviewMark();
+    if (!on) { teardownPreview(); return; }
+    var cards = overlayCards();
+    if (cards.length && canPreview()) showPreview((rovedKey && overlay && overlay.cards.get(rovedKey)) || cards[0]);
+    else teardownPreview();
+  }
+  // --- standalone translucent overlay DOM & head-only summary cards ----------
+  function populateChips(box, srcNode, isTopic) {
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!isTopic) return;
+    var tbar = srcNode.querySelector(":scope > .tophead > .tbar") || srcNode.querySelector(".tbar");
+    if (!tbar) return;
+    for (var i = 0; i < CHIP_SELS.length; i++) {
+      var chip = tbar.querySelector(CHIP_SELS[i]);
+      if (!chip || !chip.cloneNode) continue;
+      var clone = stripIds(chip.cloneNode(true));
+      clone.hidden = !!chip.hidden;
+      box.appendChild(clone);
+    }
+  }
+  function syncCardEl(card, srcNode, key, ks) {
+    var isTopic = srcNode.hasAttribute("data-topic");
+    card.setAttribute("data-ov-key", ks);
+    if (isTopic) { card.setAttribute("data-ov-topic", key.topic); card.removeAttribute("data-ov-card"); }
+    else { card.setAttribute("data-ov-card", key.card); card.removeAttribute("data-ov-topic"); }
+    var state = isTopic ? (srcNode.getAttribute("data-state") || (srcNode.classList.contains("closed") ? "closed" : "")) : "";
+    card.classList.toggle("d-ov-closed", !!(isTopic && srcNode.classList.contains("closed")));
+    card.classList.toggle("d-ov-quiet", !!(isTopic && srcNode.classList.contains("quiet")));
+    card.classList.toggle("d-ov-here", !!(entry && entry.key && keyStr(entry.key) === ks));
+    card.classList.toggle("d-ov-previewing", !!(preview && preview.key && keyStr(preview.key) === ks));
+    if (isTopic) {
+      if (state) card._dot.setAttribute("data-ov-state", state); else card._dot.removeAttribute("data-ov-state");
+      card._dot.removeAttribute("data-ov-kind");
+    } else {
+      card._dot.removeAttribute("data-ov-state");
+      card._dot.setAttribute("data-ov-kind", srcNode.getAttribute("data-kind") || "card");
+    }
+    var title = nodeTitle(srcNode, isTopic);
+    if (card._title.textContent !== title) card._title.textContent = title;
+    card.setAttribute("aria-label", title);
+    populateChips(card._badges, srcNode, isTopic);
+    var recap = nodeRecap(srcNode, isTopic);
+    if (card._recap.textContent !== recap) card._recap.textContent = recap;
+  }
+  function createCardEl(srcNode, key, ks) {
+    var card = doc.createElement("div");
+    card.className = "d-ov-card";
+    card.setAttribute("role", "button");
+    card.setAttribute("tabindex", "-1");
+    var head = doc.createElement("div"); head.className = "d-ov-head";
+    var dot = doc.createElement("span"); dot.className = "d-ov-dot"; dot.setAttribute("aria-hidden", "true");
+    var title = doc.createElement("span"); title.className = "d-ov-title";
+    var badges = doc.createElement("span"); badges.className = "d-ov-badges";
+    head.appendChild(dot); head.appendChild(title); head.appendChild(badges);
+    var recap = doc.createElement("div"); recap.className = "d-ov-recap";
+    card.appendChild(head); card.appendChild(recap);
+    card._dot = dot; card._title = title; card._badges = badges; card._recap = recap;
+    syncCardEl(card, srcNode, key, ks);
+    return card;
+  }
+  function updateCardForNode(srcNode) {
+    if (!overlay || !srcNode) return;
+    var key = keyOf(srcNode), ks = keyStr(key), card = ks ? overlay.cards.get(ks) : null;
+    if (card) syncCardEl(card, srcNode, key, ks);
+  }
+  function overlayCards() { return overlay && overlay.list ? all(".d-ov-card", overlay.list) : []; }
+  function positionOverlay() {
+    if (!overlay || !overlay.panel || !o || !o.board) return;
+    var col = doc.getElementById("bcol") || o.board;
+    var cr = col.getBoundingClientRect ? col.getBoundingClientRect() : { left: 16, top: 0, width: 520, bottom: 600 };
+    var face = o.toolbar && (o.toolbar.firstElementChild || o.toolbar);
+    var fr = face && face.getBoundingClientRect ? face.getBoundingClientRect() : null;
+    var vw = window.innerWidth || 1280, vh = window.innerHeight || 900;
+    var left = Math.max(8, Math.round(cr.left));
+    var width = Math.max(240, Math.min(Math.round(cr.width || 520), vw - left - 8));
+    var colTop = Math.max(8, Math.round(cr.top));
+    var barBottom = fr && fr.bottom > colTop && fr.bottom < vh - 80 ? Math.round(fr.bottom) + 6 : colTop;
+    var top = Math.max(colTop, barBottom);
+    var colBottom = cr.bottom > top + 80 ? Math.min(Math.round(cr.bottom), vh - 8) : vh - 8;
+    var st = overlay.panel.style;
+    if (st.setProperty) {
+      st.setProperty("--ov-left", left + "px");
+      st.setProperty("--ov-top", top + "px");
+      st.setProperty("--ov-width", width + "px");
+      st.setProperty("--ov-height", Math.max(120, colBottom - top) + "px");
+    }
+  }
+  function revealOverlayCard(card, center) {
+    if (!overlay || !overlay.scroll || !card || !card.getBoundingClientRect || !overlay.scroll.getBoundingClientRect) return;
+    var sr = overlay.scroll.getBoundingClientRect(), cr = card.getBoundingClientRect(), pad = 8;
+    if (center) overlay.scroll.scrollTop += (cr.top + cr.bottom - sr.top - sr.bottom) / 2;
+    else if (cr.top < sr.top + pad) overlay.scroll.scrollTop += cr.top - sr.top - pad;
+    else if (cr.bottom > sr.bottom - pad) overlay.scroll.scrollTop += cr.bottom - sr.bottom + pad;
+  }
+  function rove(card, focus, scrollIntoPanel) {
+    var list = overlayCards();
+    rovedKey = card ? card.getAttribute("data-ov-key") : null;
+    for (var i = 0; i < list.length; i++) list[i].setAttribute("tabindex", list[i] === card ? "0" : "-1");
+    if (card && scrollIntoPanel !== false) revealOverlayCard(card);
+    if (card && focus !== false && card.focus) card.focus({ preventScroll: true });
+  }
+  function refresh(opts) {
+    if (!on || !overlay || !o || !o.board) return;
+    var prevScroll = overlay.scroll ? overlay.scroll.scrollTop : 0;
+    var prevOrder = overlayCards().map(function (c) { return c.getAttribute("data-ov-key"); });
+    var prevIdx = rovedKey ? prevOrder.indexOf(rovedKey) : -1;
+    var hadCardFocus = !!(overlay.list && doc.activeElement && overlay.list.contains(doc.activeElement));
+    var itemsList = boardItems(), nextKeys = new Set(), nextCards = [];
+    for (var i = 0; i < itemsList.length; i++) {
+      var raw = itemsList[i];
+      var src = raw.hasAttribute("data-overview-placeholder") && preview && preview.node ? preview.node : raw;
+      var key = keyOf(src), ks = keyStr(key);
+      if (!ks || nextKeys.has(ks)) continue;
+      nextKeys.add(ks);
+      var card = overlay.cards.get(ks);
+      if (card) syncCardEl(card, src, key, ks);
+      else { card = createCardEl(src, key, ks); overlay.cards.set(ks, card); }
+      nextCards.push(card);
+    }
+    overlay.cards.forEach(function (card, ks) {
+      if (!nextKeys.has(ks)) { if (card.parentNode) card.remove(); overlay.cards.delete(ks); }
+    });
+    if (overlay.empty) overlay.empty.hidden = nextCards.length > 0;
+    var cur = overlay.list.firstChild;
+    for (var j = 0; j < nextCards.length; j++) {
+      if (nextCards[j] !== cur) overlay.list.insertBefore(nextCards[j], cur || null);
+      else cur = cur.nextSibling;
+    }
+    var nextRoved = (rovedKey && overlay.cards.get(rovedKey)) || null;
+    if (!nextRoved && nextCards.length) {
+      if (prevIdx >= 0) for (var p = prevIdx; p < prevOrder.length && !nextRoved; p++) nextRoved = overlay.cards.get(prevOrder[p]) || null;
+      nextRoved = nextRoved || nextCards[nextCards.length - 1];
+    }
+    rove(nextRoved, opts && opts.focus !== undefined ? opts.focus : hadCardFocus, !!(opts && opts.reveal));
+    if (overlay.scroll && !(opts && opts.reveal)) overlay.scroll.scrollTop = prevScroll;
+    positionOverlay();
+  }
+  function overlayPointerMove(e) {
+    if (!on || !canPreview()) return;
+    previewLocked = false;
+    var card = e.target && e.target.closest && e.target.closest(".d-ov-card");
+    if (!card || !overlay || !overlay.list.contains(card)) { cancelHoverPreview(); return; }
+    var ks = card.getAttribute("data-ov-key");
+    if (preview && preview.key && keyStr(preview.key) === ks) { cancelHoverPreview(); return; }
+    if (ks === previewHoverKey) return;
+    previewHoverKey = ks;
+    clearPreviewTimer();
+    previewTimer = setTimeout(function () {
+      previewTimer = 0;
+      if (!on || previewLocked || previewHoverKey !== ks) return;
+      var liveCard = overlay && overlay.cards.get(ks);
+      if (liveCard) showPreview(liveCard);
+    }, PREVIEW_DELAY);
+  }
+  function mountOverlay() {
+    unmountOverlay();
+    var layerEl = doc.createElement("div"); layerEl.className = "d-ov-layer"; layerEl.setAttribute("role", "presentation");
+    var scrim = doc.createElement("div"); scrim.className = "d-ov-scrim"; scrim.setAttribute("aria-hidden", "true");
+    var panel = doc.createElement("div"); panel.className = "d-ov-panel"; panel.setAttribute("role", "region");
+    panel.setAttribute("aria-label", tLabel("js.board.toolbar.overview", "Overview"));
+    var scroll = doc.createElement("div"); scroll.className = "d-ov-scroll";
+    var list = doc.createElement("div"); list.className = "d-ov-list"; list.setAttribute("role", "list");
+    var empty = doc.createElement("div"); empty.className = "d-ov-empty"; empty.hidden = true;
+    scroll.appendChild(list); scroll.appendChild(empty); panel.appendChild(scroll);
+    layerEl.appendChild(scrim); layerEl.appendChild(panel);
+    list.addEventListener("pointermove", overlayPointerMove, { passive: true });
+    doc.body.appendChild(layerEl);
+    overlay = { layer: layerEl, scrim: scrim, panel: panel, scroll: scroll, list: list, empty: empty, cards: new Map() };
+    positionOverlay();
+    if (window.ResizeObserver) {
+      overlayRO = new window.ResizeObserver(positionOverlay);
+      var col = doc.getElementById("bcol") || o.board;
+      if (col) overlayRO.observe(col);
+      if (o.toolbar) overlayRO.observe(o.toolbar);
+    }
+    if (!overlayResizeBound && window.addEventListener) {
+      overlayResizeBound = true;
+      window.addEventListener("resize", positionOverlay);
+    }
+  }
+  function unmountOverlay() {
+    if (overlayRO) { overlayRO.disconnect(); overlayRO = null; }
+    if (overlay && overlay.layer && overlay.layer.parentNode) overlay.layer.remove();
+    overlay = null;
+    rovedKey = null;
+  }
   function canMiddleToggle(t) {
-    if (!o || !o.board || busy || !t || !t.closest) return false;
+    if (!o || !o.board || !t || !t.closest) return false;
     var col = doc.getElementById("bcol") || o.board.parentElement;
-    if (!col || !col.contains(t)) return false;
+    var inArea = (col && col.contains(t)) || (overlay && overlay.panel && overlay.panel.contains(t));
+    if (!inArea || root.hasAttribute("data-board-max")) return false;
     if (t.closest("a[href], .xterm, .tm-host, .tpop, [popover]:popover-open, dialog[open], [data-max], .board-toolbar")) return false;
-    if (root.hasAttribute("data-board-max")) return false;
-    if (doc.querySelector("#tkqpop[open], dialog[open], .tpop:not([hidden]), [popover]:popover-open, .bcard[data-max], section.topic[data-max], details.entry-panel[data-max]")) return false;
-    return true;
+    return !doc.querySelector("#tkqpop[open], dialog[open], .tpop:not([hidden]), [popover]:popover-open, .bcard[data-max], section.topic[data-max], details.entry-panel[data-max]");
   }
   function scroller(n) {
     for (var p = n.parentElement; p && p !== doc.body && p !== root; p = p.parentElement) {
@@ -281,22 +505,18 @@
     return doc.scrollingElement || root;
   }
   function view(s) {
-    return s === doc.scrollingElement || s === root ? { top: 0, bottom: innerHeight, height: innerHeight } :
-      { top: s.getBoundingClientRect().top + s.clientTop, bottom: s.getBoundingClientRect().top + s.clientTop + s.clientHeight, height: s.clientHeight };
+    if (s === doc.scrollingElement || s === root) return { top: 0, bottom: innerHeight, height: innerHeight };
+    var r = s.getBoundingClientRect();
+    return { top: r.top + s.clientTop, bottom: r.top + s.clientTop + s.clientHeight, height: s.clientHeight };
   }
-  // Native scroll padding includes the live face and any fixed host controls.
-  // Overview uses the same exposed viewport through its existing keep writer.
   function clearance(n) {
     var s = scroller(n), style = getComputedStyle(s), pad = parseFloat(style.scrollPaddingTop) || 0;
     var head = n.querySelector(n.hasAttribute("data-topic") ? ":scope > .tophead" : "[data-rail-bar]");
     if (!head) return pad;
-    // The rail still publishes the capsule floor when Overview makes heads static.
     var rail = parseFloat(getComputedStyle(head).getPropertyValue("--wb-rail-top"));
     if (!isFinite(rail)) return pad;
-    var padding = s === doc.scrollingElement || s === root ? 0 : parseFloat(style.paddingTop) || 0;
-    return Math.max(pad, rail + padding);
+    return Math.max(pad, rail + (s === doc.scrollingElement || s === root ? 0 : parseFloat(style.paddingTop) || 0));
   }
-  function items() { return all(typeof SLOT !== "undefined" ? SLOT : ITEM, o.board).filter(function (n) { return !n.hasAttribute("data-state-filtered"); }); }
   function anchor(list, toolbar, bounds, floating) {
     if (!floating && toolbar.bottom > bounds.top && toolbar.top < bounds.bottom) return null;
     var top = floating ? Math.max(bounds.top, toolbar.bottom) : bounds.top;
@@ -304,11 +524,12 @@
   }
   function classify(t) {
     if (!t || !t.closest) return "outside";
-    if (typeof preview !== "undefined" && preview && preview.host && preview.host.contains(t)) return "preview";
+    if (preview && preview.host && preview.host.contains(t)) return "preview";
     if (t.closest(".board-toolbar")) return "toolbar";
     if (t.closest(".tpop:not([hidden]), [popover]:popover-open")) return "popover";
     if (t.closest("#tkqpop, #tkqs, #shandle, dialog[open], .tk-iwin-back:not([hidden]), .d-tm-back")) return "palette";
-    if (t.closest(typeof SLOT !== "undefined" ? SLOT : ITEM) && o.board.contains(t)) return "item";
+    if (overlay && overlay.list && overlay.list.contains(t) && t.closest(".d-ov-card")) return "item";
+    if (overlay && overlay.panel && overlay.panel.contains(t)) return "panel";
     return "outside";
   }
   function layer() {
@@ -319,416 +540,193 @@
   function readState(raw) {
     try {
       var v = JSON.parse(raw);
-      if (v && v.on === true && isFinite(v.offset) && (!v.key || typeof v.key.card === "string" || typeof v.key.topic === "string")) return v;
+      if (v && v.on === true && (!v.key || typeof v.key.card === "string" || typeof v.key.topic === "string")) return v;
     } catch (e) { /* storage is optional */ }
     return null;
   }
   function stored() { try { return readState(sessionStorage.getItem("ws.dashboard.overview." + o.rid)); } catch (e) { return null; } }
   function save() {
     try {
-      var key = "ws.dashboard.overview." + o.rid;
-      if (on) sessionStorage.setItem(key, JSON.stringify({ on: true, key: entry.key, offset: entry.offset }));
-      else sessionStorage.removeItem(key);
+      var k = "ws.dashboard.overview." + o.rid;
+      if (on) sessionStorage.setItem(k, JSON.stringify({ on: true, key: entry && entry.key || null }));
+      else sessionStorage.removeItem(k);
     } catch (e) { /* denied storage must not disable the view */ }
   }
-  // The card the reader lands on is the board's current card (anchor).
   function select(n) { if (window.WsBoardAnchor && n) window.WsBoardAnchor.select(n.closest ? n.closest(ITEM) || n : n); }
   function keep(n, offset) { return o.keep(n, { offset: offset, observe: [o.board] }); }
   function flash(n) {
-    n.classList.remove("overview-flash");
-    void n.offsetWidth;
-    n.classList.add("overview-flash");
+    n.classList.remove("overview-flash"); void n.offsetWidth; n.classList.add("overview-flash");
     setTimeout(function () { n.classList.remove("overview-flash"); }, 1200);
-  }
-  function rove(n, focus) {
-    tabs.forEach(function (v, x) { if (x.hasAttribute("data-state-filtered")) x.setAttribute("tabindex", "-1"); });
-    items().forEach(function (x) {
-      if (!tabs.has(x)) tabs.set(x, x.getAttribute("tabindex"));
-      x.setAttribute("tabindex", x === n ? "0" : "-1");
-    });
-    if (n && focus !== false) n.focus({ preventScroll: true });
-  }
-  function unrove() {
-    tabs.forEach(function (v, n) { if (v === null) n.removeAttribute("tabindex"); else n.setAttribute("tabindex", v); });
-    tabs.clear();
   }
   function hint() {
     try {
       if (sessionStorage.getItem("ws.dashboard.overview.hint")) return;
       sessionStorage.setItem("ws.dashboard.overview.hint", "1");
     } catch (e) { /* show the hint if storage is denied */ }
-    if (o.toast) o.toast(wsT("js.board.overview.hint"));
+    if (o.toast && window.wsT) o.toast(window.wsT("js.board.overview.hint"));
   }
   function changed() { if (o.changed) o.changed(); }
-  function finish() {
-    busy = false;
-    if (!on && o.release) o.release();
-    if (previewSyncPending) {
-      previewSyncPending = false;
-      if (on) syncPreview();
-    }
-    var c = callbacks.splice(0);
-    c.forEach(function (fn) { fn(); });
-    if (!on && releaseCallbacks.length) {
-      var r = releaseCallbacks.splice(0);
-      r.forEach(function (fn) { fn(); });
-    }
+  function notifyDone() {
+    callbacks.splice(0).forEach(function (fn) { fn(); });
+    if (!on && releaseCallbacks.length) releaseCallbacks.splice(0).forEach(function (fn) { fn(); });
   }
-  // Unlike after(), a filter waits for motion without requesting an exit.
+  function currentBoardKey() {
+    var a = window.WsBoardAnchor, wi = a && a.free() && a.windowInfo();
+    var s = scroller(o.board), v = view(s), mid = (v.top + v.bottom) / 2;
+    var list = wi ? wi.list : boardItems(), n = null;
+    for (var i = 0; i < list.length; i++) {
+      n = list[i];
+      var bottom = wi ? v.top + wi.posOf(n) + wi.heightOf(n) - s.scrollTop : n.getBoundingClientRect().bottom;
+      if (bottom > mid) break;
+    }
+    return keyOf(n);
+  }
   function filter(run) {
-    if (busy) { callbacks.push(function () { filter(run); }); return; }
     if (!on) { run(); return; }
     var hadPreview = !!preview;
-    teardownPreview({ skipRelayout: true });
-    var before = all(ITEM, o.board), list = items(), current = list.filter(function (n) { return n.getAttribute("tabindex") === "0"; })[0];
-    var index = before.indexOf(current), v = view(scroller(o.toolbar)), face = o.toolbar.firstChild.getBoundingClientRect();
-    var top = o.toolbar.hasAttribute("data-floating") ? Math.max(v.top, face.bottom) : v.top;
-    var rows = list.map(function (n) { return { n: n, r: n.getBoundingClientRect() }; }).filter(function (a) { return a.r.bottom > top && a.r.top < v.bottom; });
-    var toolbarOffset = o.toolbar.getBoundingClientRect().top - v.top;
     run();
-    list = items();
-    var next = list.indexOf(current) >= 0 ? current : list.filter(function (n) { return before.indexOf(n) >= index; })[0] || list[list.length - 1];
-    rove(next, false);
-    var row = rows.filter(function (a) { return list.indexOf(a.n) >= 0; })[0];
-    if (row) keep(row.n, row.r.top - v.top);
-    else if (list.length) keep(list[0], clearance(list[0]));
-    else keep(o.toolbar, Math.max(0, toolbarOffset));
-    if (next && canPreview()) showPreview(next);
-    else if (hadPreview && window.WsCards && window.WsCards.relayout) window.WsCards.relayout();
+    if (preview && preview.node && preview.node.hasAttribute("data-state-filtered")) restorePreviewNode();
+    refresh({ focus: false });
+    var cards = overlayCards();
+    var active = (rovedKey && overlay && overlay.cards.get(rovedKey)) || cards[0] || null;
+    if (active && canPreview()) showPreview(active);
+    else if (hadPreview && !active) teardownPreview();
     save();
   }
-  function calm() { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
-  // The one cubic-bezier(.2,.8,.2,1) clock drives heights, the slot, scroll
-  // compensation and flights. Exit traverses that same timeline backwards.
-  function ease(p) {
-    var lo = 0, hi = 1, t = p;
-    for (var i = 0; i < 16; i++) {
-      t = (lo + hi) / 2;
-      var x = 0.6 * t * (1 - t) + t * t * t;
-      if (x < p) lo = t; else hi = t;
-    }
-    return p <= 0 ? 0 : p >= 1 ? 1 : 2.4 * t * (1 - t) * (1 - t) + 3 * t * t * (1 - t) + t * t * t;
-  }
-  function snapshot() {
-    var list = items(), seen = new Set();
-    return list.filter(function (n) { if (seen.has(n) || n.hasAttribute("data-state-filtered")) return false; seen.add(n); return true; }).map(function (n) {
-      var r = n.getBoundingClientRect(), text = n.querySelector(".trecap .rtext");
-      return { n: n, r: r, height: r.height, margin: parseFloat(getComputedStyle(n).marginBottom) || 0,
-        text: text, recap: text ? text.getBoundingClientRect().height : 0 };
-    });
-  }
-  function motion(before, entering, node, from, to, done) {
-    var end = snapshot(), v = view(scroller(node)), rows = [];
-    before.forEach(function (a) {
-      var b = end.filter(function (x) { return x.n === a.n; })[0];
-      if (!b || a.r.bottom < v.top - v.height || a.r.top > v.bottom + v.height) return;
-      var n = a.n;
-      var old = { height: n.style.height, overflow: n.style.overflow, boxSizing: n.style.boxSizing, marginBottom: n.style.marginBottom };
-      rows.push({ a: a, b: b, old: old, textHeight: a.text && a.text.style.maxHeight });
-      n.setAttribute("data-overview-motion", "");
-      n.style.boxSizing = "border-box";
-      n.style.overflow = "hidden";
-      n.style.height = a.height + "px";
-      n.style.marginBottom = a.margin + "px";
-      if (a.text) a.text.style.maxHeight = a.recap + "px";
-    });
-    function cleanup() {
-      rows.forEach(function (r) {
-        r.a.n.removeAttribute("data-overview-motion");
-        Object.keys(r.old).forEach(function (k) { r.a.n.style[k] = r.old[k]; });
-        if (r.a.text) r.a.text.style.maxHeight = r.textHeight;
-      });
-    }
-    motionCleanup = cleanup;
-    var started = performance.now();
-    function frame(now) {
-      var p = Math.min(1, Math.max(0, (now - started) / 240)), e = entering ? ease(p) : 1 - ease(1 - p);
-      rows.forEach(function (r) {
-        r.a.n.style.height = (r.a.height + (r.b.height - r.a.height) * e) + "px";
-        r.a.n.style.marginBottom = (r.a.margin + (r.b.margin - r.a.margin) * e) + "px";
-        if (r.a.text) r.a.text.style.maxHeight = (r.a.recap + (r.b.recap - r.a.recap) * e) + "px";
-      });
-      keep(node, from + (to - from) * e);
-      if (p < 1) { motionFrame = requestAnimationFrame(frame); return; }
-      motionFrame = 0; motionCleanup = null; cleanup();
-      keep(node, to);
-      done();
-    }
-    frame(started);
-  }
-  // The instant path is also the reduced-motion end-state contract. Motion
-  // interpolates around it without inventing a second set of states.
   function enter(state) {
-    if (!o || on || busy || doc.querySelector(".bcard[data-max], section.topic[data-max], details.entry-panel[data-max]")) return;
-    var s = scroller(o.toolbar), v = view(s), n = anchor(items(), o.toolbar.firstChild.getBoundingClientRect(), v, o.toolbar.hasAttribute("data-floating"));
-    if (!n && window.WsBoardAnchor && window.WsBoardAnchor.bounded && window.WsBoardAnchor.bounded()) {
-      n = o.board.querySelector("section.topic[data-current], .bcard[data-current]");
-    }
-    entry = state || { key: identity(n), offset: (n || o.toolbar).getBoundingClientRect().top - v.top };
-    if (state && entry.key && !find(entry.key)) entry = { key: null, offset: 0 };
-    n = find(entry.key);
-    if (n && n.hasAttribute("data-state-filtered")) { n = items()[0] || null; entry = { key: identity(n), offset: 0 }; }
-    var shown = n ? Math.max(entry.offset, clearance(n)) : entry.offset;
-    var freeBoard = !!(window.WsBoardAnchor && window.WsBoardAnchor.bounded && window.WsBoardAnchor.bounded());
-    var h = o.frames ? o.frames() : null, before = !state && !calm() && !freeBoard ? snapshot() : null;
-    // Capture inner-scroller keep handles BEFORE toggling :root[data-overview]
-    // so checkVisibility() does not force a full-document style recalc on a
-    // freshly invalidated tree.
-    var kept = h && Object.keys(h).length && o.keepFrames ? o.keepFrames() : null;
-    busy = !!before;
-    if (window.WsBoardAnchor && window.WsBoardAnchor.suspendForOverview) window.WsBoardAnchor.suspendForOverview();
-    // Keep enough tail to reach even a partly-visible last topic's negative
-    // offset. Added before folding, removed only after unfolding inside keep.
-    spacer = doc.createElement("div");
-    spacer.className = "overview-spacer";
-    spacer.setAttribute("aria-hidden", "true");
-    spacer.style.height = Math.max(v.height, v.height - entry.offset) + "px";
-    o.board.appendChild(spacer);
+    if (!o || on || doc.querySelector(".bcard[data-max], section.topic[data-max], details.entry-panel[data-max]")) return;
+    var initKey = currentBoardKey() || (state && state.key && findBoardNode(state.key) ? state.key : null);
+    var initNode = initKey ? findBoardNode(initKey) : null;
+    if (initNode && initNode.hasAttribute("data-state-filtered")) { initNode = boardItems()[0] || null; initKey = keyOf(initNode); }
+    entry = { key: initKey };
     on = true;
     root.setAttribute("data-overview", "");
-    bindPreviewCancel();
-    if (n) n.classList.add("overview-here");
     o.place(true);
-    if (o.restoreFrames) o.restoreFrames(h, kept);
-    o.toolbar.querySelector(".board-overview").setAttribute("aria-pressed", "true");
-    save(); changed();
-    var complete = function () {
-      var initial = n || items()[0];
-      rove(initial);
-      if (initial && canPreview()) showPreview(initial);
-      finish();
-      if (!state) hint();
-    };
-    if (before) motion(before, true, n || o.toolbar, entry.offset, shown, complete);
-    else { keep(n || o.toolbar, shown); complete(); }
+    var btn = o.toolbar && o.toolbar.querySelector(".board-overview");
+    if (btn) btn.setAttribute("aria-pressed", "true");
+    mountOverlay();
+    rovedKey = initKey ? keyStr(initKey) : null;
+    bindPreviewCancel();
+    refresh({ focus: true });
+    var cards = overlayCards();
+    var initial = (rovedKey && overlay && overlay.cards.get(rovedKey)) || cards[0] || null;
+    if (initial && canPreview()) { showPreview(initial); positionOverlay(); }
+    revealOverlayCard(initial, true);
+    save(); changed(); notifyDone();
+    if (!state) hint();
+  }
+  function commitLand(key, done, options, liveKeep) {
+    var live = findBoardNode(key);
+    if (live && live.isConnected && !live.hasAttribute("data-state-filtered")) {
+      var anc = window.WsBoardAnchor;
+      if (anc && ((anc.free && anc.free()) || (anc.bounded && anc.bounded())) && anc.select) {
+        anc.select(live, { still: false, smooth: false, force: true });
+      } else {
+        keep(live, clearance(live));
+        select(live);
+      }
+      if (liveKeep) liveKeep.removeAttribute("data-overview-live");
+      flash(live);
+      if (!(options && options.keep)) {
+        if (live.getAttribute("tabindex") === null) live.setAttribute("tabindex", "-1");
+        live.focus({ preventScroll: true });
+      }
+    } else {
+      if (liveKeep) liveKeep.removeAttribute("data-overview-live");
+      if (!(options && options.keep)) {
+        var btn = o && o.toolbar && o.toolbar.querySelector(".board-overview");
+        if (btn) btn.focus({ preventScroll: true });
+      }
+    }
+    if (done) done();
   }
   function exit(target, done, options) {
     if (!o || !on) { if (done) done(); return; }
-    if (busy) { if (done) callbacks.push(done); return; }
     var resolved = target ? resolveTarget(target) : null;
-    if (resolved && window.wbPill && window.wbPill.apply) {
-      // Leave the holding view before explicit apply, then resolve the live
-      // target. Without pending updates the ordinary exit motion is unchanged.
-      var key = identity(resolved);
-      var land = function () {
-        if (!window.wbPill.apply(land)) return;
-        var live = find(key);
-        if (live) {
-          keep(live, clearance(live)); select(live); flash(live);
-          if (!(options && options.keep)) { live.setAttribute("tabindex", "-1"); live.focus({ preventScroll: true }); }
-        }
-        if (pendingLandNode) {
-          pendingLandNode.removeAttribute("data-overview-live");
-          pendingLandNode = null;
-        }
-        pendingLandKey = null;
-        if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
-        if (done) done();
-      };
-      pendingLandKey = key;
-      if (!window.wbPill.apply(land)) return;
-      pendingLandKey = null;
-      pendingLandNode = null;
-    }
+    var selKey = resolved && !resolved.hasAttribute("data-state-filtered") ? keyOf(resolved) : null;
+    var samePreview = !!(selKey && preview && preview.node && matchesKey(preview.node, selKey));
+    var liveKeep = samePreview ? preview.node : null;
     unbindPreviewCancel();
-    var exitingPreviewNode = preview && preview.node || null;
-    teardownPreview({ skipReconcile: true, keepLiveAttr: !!exitingPreviewNode });
-    var n = resolved;
-    if (n && n.hasAttribute("data-state-filtered")) n = null;
-    var h = o.frames ? o.frames() : null;
-    var kept = h && Object.keys(h).length && o.keepFrames ? o.keepFrames() : null;
-    var restore = find(entry.key);
-    if (restore && restore.hasAttribute("data-state-filtered")) { restore = null; if (!n) n = items()[0] || null; }
-    var fastSnap = !!(window.WsBoardAnchor && window.WsBoardAnchor.bounded && window.WsBoardAnchor.bounded());
-    if (fastSnap) {
-      on = false;
-      root.removeAttribute("data-overview");
-      unrove();
-      o.place(false);
-      if (o.restoreFrames) o.restoreFrames(h, kept);
-      if (spacer) { spacer.remove(); spacer = null; }
-      var landedFast = n && n.isConnected ? n : null;
-      var targetFast = landedFast || restore || items()[0] || null;
-      o.toolbar.querySelector(".board-overview").setAttribute("aria-pressed", "false");
-      save(); changed();
-      if (window.WsBoardAnchor && window.WsBoardAnchor.resumeFromOverview) window.WsBoardAnchor.resumeFromOverview();
-      if (targetFast && window.WsBoardAnchor && window.WsBoardAnchor.select) {
-        window.WsBoardAnchor.select(targetFast, { keep: true, still: false, smooth: false });
-      }
-      if (pendingLandKey) {
-        pendingLandNode = exitingPreviewNode;
-      } else {
-        if (exitingPreviewNode) exitingPreviewNode.removeAttribute("data-overview-live");
-        if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
-      }
-      if (!targetFast) keep(o.toolbar, entry.offset);
-      if (targetFast && !calm() && targetFast.animate) {
-        try {
-          targetFast.animate(
-            [{ opacity: 0.86 }, { opacity: 1 }],
-            { duration: 160, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "none" }
-          );
-        } catch (e) {}
-      }
-      if (landedFast) {
-        flash(landedFast);
-        if (!(options && options.keep)) { landedFast.setAttribute("tabindex", "-1"); landedFast.focus({ preventScroll: true }); }
-      } else if (!(options && options.keep)) o.toolbar.querySelector(".board-overview").focus({ preventScroll: true });
-      all(".overview-here", o.board).forEach(function (x) { x.classList.remove("overview-here"); });
-      var colEl = doc.getElementById("bcol");
-      if (colEl) colEl.dispatchEvent(new Event("scroll"));
-      finish();
+    teardownPreview(samePreview ? { skipReconcile: true, keepLiveAttr: true } : undefined);
+    unmountOverlay();
+    on = false;
+    root.removeAttribute("data-overview");
+    o.place(false);
+    var btn = o.toolbar && o.toolbar.querySelector(".board-overview");
+    if (btn) btn.setAttribute("aria-pressed", "false");
+    save(); changed(); notifyDone();
+    if (!selKey) {
+      if (!(options && options.keep) && btn) btn.focus({ preventScroll: true });
       if (done) done();
       return;
     }
-    var before = !calm() ? snapshot() : null;
-    var planned = n || restore;
-    var from = (planned || o.toolbar).getBoundingClientRect().top - view(scroller(planned || o.toolbar)).top;
-    busy = !!before;
-    on = false;
-    root.removeAttribute("data-overview");
-    unrove();
-    o.place(false);
-    if (o.restoreFrames) o.restoreFrames(h, kept);
-    var landed = n && n.isConnected ? n : null;
-    var boardTarget = landed || restore;
-    var arrival = clearance(boardTarget || o.toolbar);
-    var offset = landed && boardTarget === landed ? arrival : boardTarget && restore === boardTarget ? entry.offset : entry.key ? arrival : entry.offset;
-    o.toolbar.querySelector(".board-overview").setAttribute("aria-pressed", "false");
-    save(); changed();
-    if (window.WsBoardAnchor && window.WsBoardAnchor.resumeFromOverview) window.WsBoardAnchor.resumeFromOverview();
-    var complete = function () {
-      if (spacer) { spacer.remove(); spacer = null; }
-      keep(boardTarget || o.toolbar, offset);
-      if (boardTarget) select(boardTarget);
-      if (landed) {
-        flash(landed);
-        if (!(options && options.keep)) { landed.setAttribute("tabindex", "-1"); landed.focus({ preventScroll: true }); }
-      } else if (!(options && options.keep)) o.toolbar.querySelector(".board-overview").focus({ preventScroll: true });
-      all(".overview-here", o.board).forEach(function (x) { x.classList.remove("overview-here"); });
-      if (pendingLandKey) {
-        pendingLandNode = exitingPreviewNode;
-      } else {
-        if (exitingPreviewNode) exitingPreviewNode.removeAttribute("data-overview-live");
-        if (window.WsBoardAnchor && window.WsBoardAnchor.reconcile) window.WsBoardAnchor.reconcile();
-      }
-      finish();
-      if (done) done();
-    };
-    if (before) motion(before, false, boardTarget || o.toolbar, from, offset, complete);
-    else { keep(boardTarget || o.toolbar, offset); complete(); }
+    if (window.wbPill && window.wbPill.apply) {
+      var land = function () { if (window.wbPill.apply(land)) commitLand(selKey, done, options, liveKeep); };
+      if (!window.wbPill.apply(land)) return;
+    }
+    commitLand(selKey, done, options, liveKeep);
   }
   function swallow(e) { e.preventDefault(); e.stopImmediatePropagation(); }
   function click(e) {
-    if (!on && !busy) return;
-    if (busy) { swallow(e); return; }
+    if (!on) return;
     var c = classify(e.target);
     if (c === "toolbar" || c === "popover" || c === "palette" || c === "preview") return;
     swallow(e);
-    exit(c === "item" ? e.target : null);
+    if (c !== "panel") exit(c === "item" ? e.target : null);
   }
   function previewKeepsKey(e) {
     var t = e.target;
     if (!t) return false;
     if (t.isContentEditable) return true;
     if (t.closest && t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm, .tm-host')) return true;
-    if (e.key === "Enter" && t.closest && t.closest("button, a[href], summary, label")) return true;
-    return false;
+    return e.key === "Enter" && !!(t.closest && t.closest("button, a[href], summary, label"));
   }
   function key(e) {
-    if (!on && !busy) return;
-    if (e.isComposing) return;
-    if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
-      swallow(e); exit(null, o.rail); return;
-    }
+    if (!on || e.isComposing) return;
+    if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) { swallow(e); exit(null, o.rail); return; }
     if (layer() !== "overview") return;
-    if (e.key === "Escape") { swallow(e); if (!busy) exit(null); return; }
-    if (busy) { if (e.key === "Enter") swallow(e); return; }
+    if (e.key === "Escape") { swallow(e); exit(null); return; }
     var cls = classify(e.target);
-    if (cls === "toolbar") return;
-    if (cls === "preview" && typeof previewKeepsKey === "function" && previewKeepsKey(e)) return;
-    var list = items(), i = list.indexOf(doc.activeElement);
-    if (i < 0 && typeof preview !== "undefined" && preview && preview.placeholder) i = list.indexOf(preview.placeholder);
-    if (i < 0) {
-      for (var k = 0; k < list.length; k++) {
-        if (list[k].getAttribute("tabindex") === "0") { i = k; break; }
-      }
-    }
+    if (cls === "toolbar" || (cls === "preview" && previewKeepsKey(e))) return;
+    var list = overlayCards(), i = list.indexOf(doc.activeElement);
+    if (i < 0 && rovedKey && overlay) i = list.indexOf(overlay.cards.get(rovedKey));
+    if (i < 0) for (var k = 0; k < list.length; k++) if (list[k].getAttribute("tabindex") === "0") { i = k; break; }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       swallow(e);
+      if (!list.length) return;
       var next = list[Math.max(0, Math.min(list.length - 1, i < 0 ? 0 : i + (e.key === "ArrowDown" ? 1 : -1)))];
-      rove(next);
-      if (next) {
-        var r = next.getBoundingClientRect(), v = view(scroller(next)), pad = clearance(next);
-        if (r.top < v.top + pad || r.bottom > v.bottom) keep(next, r.top < v.top + pad ? pad : Math.max(pad, v.height - r.height));
-        if (typeof canPreview === "function" && canPreview()) { previewLocked = false; clearPreviewTimer(); showPreview(next); }
-      }
-    } else if (e.key === "Enter" && i >= 0) { swallow(e); exit(list[i]); }
-  }
-  function boardPointerMove(e) {
-    if (!on || busy || !canPreview()) return;
-    previewLocked = false;
-    var slot = e.target && e.target.closest && e.target.closest(SLOT);
-    if (!slot || !o.board.contains(slot)) {
-      clearPreviewTimer();
-      previewHoverTarget = null;
-      return;
+      rove(next, true, true);
+      if (next && canPreview()) { previewLocked = false; clearPreviewTimer(); showPreview(next); }
+    } else if (e.key === "Enter" && i >= 0) {
+      swallow(e);
+      exit(list[i]);
     }
-    if (preview && (slot === preview.placeholder || slot === preview.node)) {
-      clearPreviewTimer();
-      previewHoverTarget = null;
-      return;
-    }
-    if (slot === previewHoverTarget) return;
-    previewHoverTarget = slot;
-    clearPreviewTimer();
-    previewTimer = setTimeout(function () {
-      previewTimer = 0;
-      if (!on || busy || previewLocked || previewHoverTarget !== slot) return;
-      showPreview(slot);
-    }, PREVIEW_DELAY);
   }
   function syncPreview() {
-    if (!on) { previewSyncPending = false; return; }
-    if (busy) { previewSyncPending = true; return; }
-    if (previewSyncing) return;
-    previewSyncPending = false;
+    if (!on || previewSyncing) return;
     previewSyncing = true;
     try {
-      if (preview && !canPreview()) {
-        teardownPreview();
-      } else if (!preview && canPreview()) {
-        var list = items();
-        var target = list.filter(function (n) { return n.getAttribute("tabindex") === "0"; })[0]
-          || (o && o.board && o.board.querySelector(".overview-here"))
-          || list[0];
+      positionOverlay();
+      if (preview && !canPreview()) teardownPreview();
+      else if (!preview && canPreview()) {
+        var cards = overlayCards();
+        var target = (rovedKey && overlay && overlay.cards.get(rovedKey)) || cards[0] || null;
         if (target) showPreview(target);
       }
-    } finally {
-      previewSyncing = false;
-    }
+    } finally { previewSyncing = false; }
   }
-  var docBound = false;
   function mountState() {
-    if (o.board && o.board.addEventListener) o.board.addEventListener("pointermove", boardPointerMove, { passive: true });
     var state = stored();
-    if (state) restoreFrame = requestAnimationFrame(function () { restoreFrame = 0; if (o.reveal) o.reveal(); enter(state); });
+    if (state) restoreFrame = requestAnimationFrame(function () { restoreFrame = 0; if (o && o.reveal) o.reveal(); enter(state); });
   }
   function reset() {
     clearTimeout(midTimer); midTimer = 0; midHandled = false;
-    if (motionFrame) cancelAnimationFrame(motionFrame);
-    if (restoreFrame) cancelAnimationFrame(restoreFrame);
-    motionFrame = restoreFrame = 0;
-    if (motionCleanup) motionCleanup(); motionCleanup = null;
+    if (restoreFrame) { cancelAnimationFrame(restoreFrame); restoreFrame = 0; }
     unbindPreviewCancel();
     teardownPreview({ skipReconcile: true, skipRelayout: true, discard: true });
-    unrove();
-    if (spacer) { spacer.remove(); spacer = null; }
-    if (pendingLandNode) pendingLandNode.removeAttribute("data-overview-live");
-    if (o && o.board) all(".overview-here", o.board).forEach(function (n) { n.classList.remove("overview-here"); });
-    if (o && o.toolbar) o.toolbar.querySelector(".board-overview").setAttribute("aria-pressed", "false");
-    on = busy = previewSyncPending = previewSyncing = false;
-    entry = pendingLandKey = pendingLandNode = previewHoverTarget = null;
+    unmountOverlay();
+    if (o && o.toolbar) { var btn = o.toolbar.querySelector(".board-overview"); if (btn) btn.setAttribute("aria-pressed", "false"); }
+    on = previewSyncing = false; entry = rovedKey = previewHoverKey = null;
     callbacks = []; releaseCallbacks = [];
     root.removeAttribute("data-overview");
     if (o) o.place(false);
@@ -739,37 +737,24 @@
     mount: function (options) {
       o = options;
       doc.addEventListener("click", click, true);
-      // A session swapped in mounts again (bootSession): the document's own
-      // listeners below are added once per page.
       if (docBound) return mountState();
       docBound = true;
-      // Middle-click toggles Overview in #bcol (suppressing autoscroll on both
-      // mousedown and auxclick). Left-click mousedown during Overview prevents
-      // focusing dimmed controls before click is captured; preview stays native.
       doc.addEventListener("mousedown", function (e) {
         if (e.button === 1) {
           if (canMiddleToggle(e.target)) {
-            e.preventDefault();
-            midHandled = true;
-            clearTimeout(midTimer);
-            midTimer = setTimeout(function () { midHandled = false; }, 600);
-            if (on) exit(null); else enter(null);
+            e.preventDefault(); midHandled = true;
+            clearTimeout(midTimer); midTimer = setTimeout(function () { midHandled = false; }, 600);
           }
           return;
         }
-        if ((on || busy) && (busy || classify(e.target) === "outside" || classify(e.target) === "item")) e.preventDefault();
+        if (on && (classify(e.target) === "outside" || classify(e.target) === "item")) e.preventDefault();
       }, true);
       doc.addEventListener("auxclick", function (e) {
         if (e.button !== 1) return;
-        if (e.target && e.target.closest && e.target.closest("a[href], .xterm, .tm-host")) {
-          midHandled = false;
-          clearTimeout(midTimer);
-          return;
-        }
+        if (e.target && e.target.closest && e.target.closest("a[href], .xterm, .tm-host")) { midHandled = false; clearTimeout(midTimer); return; }
         if (midHandled) {
-          e.preventDefault();
-          midHandled = false;
-          clearTimeout(midTimer);
+          e.preventDefault(); midHandled = false; clearTimeout(midTimer);
+          if (on) exit(null); else enter(null);
           return;
         }
         if (canMiddleToggle(e.target)) e.preventDefault();
@@ -779,27 +764,25 @@
       mountState();
     },
     active: function () { return on; },
-    holding: function () { return on || busy; },
+    holding: function () { return on; },
     inPreview: function (el) { return !!(preview && preview.host && el && preview.host.contains(el)); },
     previewNode: function () { return preview ? preview.node : null; },
+    placeholderNode: function () { return preview ? preview.placeholder : null; },
     syncPlaceholder: syncPlaceholder,
     syncPreview: syncPreview,
+    onStubFilled: onStubFilled,
+    onPreviewRemoved: onPreviewRemoved,
+    refresh: refresh,
     replacePreviewNode: function (oldNode, newNode) {
       if (!preview || preview.node !== oldNode || !newNode) return;
-      oldNode.removeAttribute("data-overview-live");
-      newNode.setAttribute("data-overview-live", "");
-      if (oldNode.classList.contains("overview-here")) newNode.classList.add("overview-here");
-      if (tabs.has(oldNode)) {
-        tabs.set(newNode, tabs.get(oldNode));
-        tabs.delete(oldNode);
-      }
-      preview.node = newNode;
+      oldNode.removeAttribute("data-overview-live"); newNode.setAttribute("data-overview-live", "");
+      preview.node = newNode; preview.key = keyOf(newNode);
       syncPlaceholder(newNode, true);
     },
     toggle: function () { if (on) exit(null); else enter(null); },
     exit: exit,
-    after: function (fn) { if (on) exit(null, fn); else if (busy) callbacks.push(fn); else fn(); },
-    onRelease: function (fn) { if (!on && !busy) fn(); else releaseCallbacks.push(fn); },
+    after: function (fn) { if (on) exit(null, fn); else fn(); },
+    onRelease: function (fn) { if (!on) fn(); else releaseCallbacks.push(fn); },
     filter: filter,
     pick: function (n, options) { if (!on) return false; exit(n, null, options); return true; }
   };

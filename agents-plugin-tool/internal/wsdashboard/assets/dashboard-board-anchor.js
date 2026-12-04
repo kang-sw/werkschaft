@@ -16,7 +16,7 @@ function boardFreezeReading(r, o, t) {
   function boardReadingEligible(n, col, card, pr) {
     if (!n || n.isConnected === false || n.hidden || !col.contains(n)) return false;
     for (var p = n; p && p !== col; p = p.parentElement) {
-      if (p.hidden || (p.hasAttribute && (p.hasAttribute("data-state-filtered") || p.hasAttribute("data-max") || p.hasAttribute("data-wb-offwindow") || p.hasAttribute("inert")))) return false;
+      if (p.hidden || (p.hasAttribute && (p.hasAttribute("data-state-filtered") || p.hasAttribute("data-max") || p.hasAttribute("data-wb-offwindow") || (p.hasAttribute("inert") && !(p.hasAttribute("data-overview-placeholder") && (!card || p === card)))))) return false;
       if (p !== n && p.tagName === "DETAILS" && !p.open && !(n.closest?.("summary") && p.contains(n.closest("summary")))) return false;
       if (typeof getComputedStyle === "function") {
         var cs = pr ? pr.style(p) : getComputedStyle(p);
@@ -139,8 +139,15 @@ function freeFlushScrolledOutHeld() {
   for (var k of ks) { var n = anchorNode("t:" + k); if (!n || !vis.has(n)) { if (typeof boardFlushViewed === AF) boardFlushViewed(false); return; } }
 }
 function anchorId(n) {
-  var k = n?.nodeType === 1 ? topicKey(n) : null;
-  return k !== null ? "t:" + k : (n?.nodeType === 1 && n.hasAttribute("data-card") ? "c:" + n.getAttribute("data-card") : null);
+  if (!n || n.nodeType !== 1) return null;
+  if (n.hasAttribute("data-overview-placeholder")) {
+    var pt = n.getAttribute("data-overview-target-topic");
+    if (pt !== null) return "t:" + pt;
+    var pc = n.getAttribute("data-overview-target-card");
+    return pc !== null ? "c:" + pc : null;
+  }
+  var k = topicKey(n);
+  return k !== null ? "t:" + k : (n.hasAttribute("data-card") ? "c:" + n.getAttribute("data-card") : null);
 }
 // Board mutations: mark exempt-state changes; report card order/visibility changes.
 function anchorRecordsChanged(recs) {
@@ -188,8 +195,8 @@ function anchorCurrent() {
   return (k && anchorNode(k)) || null;
 }
 function anchorSlotCaps(list) {
-  // Rail cards are topics and docked rails; Slot 0 is the first card, rail0/1 the first two rail cards after it.
-  const isRail = n => vpHas(n, "data-topic") || vpHas(n, "data-rail");
+  // Rail cards are topics (including overview placeholders) and docked rails; Slot 0 is the first card, rail0/1 the first two rail cards after it.
+  const isRail = n => vpHas(n, "data-topic") || vpHas(n, "data-rail") || vpHas(n, "data-overview-target-topic");
   var f0 = list[0] || null, fr = null, f1 = null, seen = 0, lst = list[list.length - 1] || null;
   for (var c of list) { if (!isRail(c)) continue; if (c !== f0 && !seen) fr = c; else if (seen === 1) { f1 = c; break; } seen++; }
   [anchorCap0, anchorCapR0, anchorCap1].forEach(n => { if (n && n !== f0 && n !== fr && n !== f1) vpDelAttr(n, "data-anchor-cap"); });
@@ -299,7 +306,7 @@ function anchorInit() {
   window.WsBoardAnchor = {
     restore: bv.restore, disposeGesture: boardGestureDispose, select: anchorSelect, land: freeLandTarget, pinning: bv.pinning, disposePin: bv.endPin,
     step: anchorStep, owner: anchorOwner, cards: anchorCards, bounded: bv.bounded, free: bv.free, windowInfo: bv.windowInfo,
-    visibleCards: anchorVisibleCards, releaseNode: bv.releaseNode, suspendForOverview: bv.suspendForOverview, resumeFromOverview: bv.resumeFromOverview,
+    visibleCards: anchorVisibleCards, releaseNode: bv.releaseNode,
     key: () => bv.selectedKey() || bv.reading()?.key || null,
     settle: o => { anchorSettle(); if (!bv.free() && !o?.skipVirtual) fr({ full: true }); if (typeof boardDialSync === AF) boardDialSync(); },
     reveal: typeof boardRevealSchedule === AF ? boardRevealSchedule : null, scrubbing: () => typeof dialScrubbing !== "undefined" && !!dialScrubbing,

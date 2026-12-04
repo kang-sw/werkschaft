@@ -119,8 +119,8 @@ function vpSyncObserved(set, gen) {
   if (!set?.size) { vpCardRO?.disconnect(); vpObserved.clear(); return; }
   if (typeof ResizeObserver !== "function") return;
   if (!vpCardRO || vpCardROGen !== gen) { vpCardRO?.disconnect(); vpObserved.clear(); vpCardROGen = gen; var g = gen; vpCardRO = new ResizeObserver(es => BoardViewport.recordCardSizes(es, g)); }
-  vpObserved.forEach(n => { if (!set.has(n) || !n.isConnected) { vpRO("unobserve", n); vpObserved.delete(n); } });
-  set.forEach(n => { if (n?.isConnected && !vpObserved.has(n) && !vpHas(n, "data-max")) { vpRO("observe", n); vpObserved.add(n); } });
+  vpObserved.forEach(n => { if (!set.has(n) || !n.isConnected || vpHas(n, "data-overview-placeholder") || vpHas(n, "data-overview-live")) { vpRO("unobserve", n); vpObserved.delete(n); } });
+  set.forEach(n => { if (n?.isConnected && !vpObserved.has(n) && !vpHas(n, "data-max") && !vpHas(n, "data-overview-placeholder") && !vpHas(n, "data-overview-live")) { vpRO("observe", n); vpObserved.add(n); } });
 }
 function vpUnobserveNode(n) { if (n && vpObserved.has(n)) { vpRO("unobserve", n); vpObserved.delete(n); } }
 function vpAttachColObserver(col) {

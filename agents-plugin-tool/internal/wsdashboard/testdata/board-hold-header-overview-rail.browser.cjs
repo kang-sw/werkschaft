@@ -188,24 +188,26 @@ async function runTheme(browser, theme) {
   await frame.locator('#item-3 .opt[data-opt="b"]').click();
   await frame.waitForFunction(sel => document.querySelector(sel + ' [data-tbar-ask="ans"]')?.dataset.statusCount === '2', designTbarSel);
 
-  // 5) Open Overview -> verify Overview tile / Quick Look placeholder mirrors open=1, ans=2, held=1, ack=1,
-  // and updates live when unholding inside the Quick Look preview!
+  // 5) Open Overview -> verify translucent overlay summary card AND Quick Look placeholder
+  // mirror open=1, ans=2, held=1, ack=1, and update live when unholding inside Quick Look!
   await frame.locator('.board-overview').click();
   await frame.waitForFunction(() => document.documentElement.hasAttribute('data-overview'));
   await settle(frame, 180);
 
+  const ovCardSel = '.d-ov-card[data-ov-topic="design"] .d-ov-badges';
   const phTbarSel = '#bcol .overview-placeholder[data-overview-target-topic="design"] > .tophead > .tbar';
+  let ovCard = await readTbar(frame, ovCardSel);
+  assert.ok(ovCard, `${theme}: Overview overlay summary card rendered for design`);
+  assert.equal(ovCard.open.n, '1', `${theme}: Overview summary card open=1`);
+  assert.equal(ovCard.ans.n, '2', `${theme}: Overview summary card ans=2`);
+  assert.equal(ovCard.held.n, '1', `${theme}: Overview summary card held=1`);
+  assert.equal(ovCard.ok.glyph, '!', `${theme}: Overview summary card preserves ack chip`);
+
   const alreadyPreviewed = await frame.locator(phTbarSel).count();
   if (!alreadyPreviewed) {
-    let ovTile = await readTbar(frame, designTbarSel);
-    assert.ok(ovTile, `${theme}: Overview tile rendered for design`);
-    assert.equal(ovTile.open.n, '1', `${theme}: Overview tile open=1`);
-    assert.equal(ovTile.ans.n, '2', `${theme}: Overview tile ans=2`);
-    assert.equal(ovTile.held.n, '1', `${theme}: Overview tile held=1`);
-    assert.equal(ovTile.ok.glyph, '!', `${theme}: Overview tile preserves ack chip`);
-    await frame.locator('#bcol .topic[data-topic="design"]').hover();
+    await frame.locator('.d-ov-card[data-ov-topic="design"]').hover();
   }
-  await frame.waitForSelector(phTbarSel, { state: 'visible' });
+  await frame.waitForSelector(phTbarSel, { state: 'attached' });
   await frame.waitForSelector('#bgal .overview-preview #item-1 .wb-hold-toggle', { state: 'visible' });
   await settle(frame, 120);
 
@@ -223,13 +225,15 @@ async function runTheme(browser, theme) {
     await tab.screenshot({ path: path.join(shots, `overview-placeholder-${theme}.png`) });
   }
 
-  // Unhold item-1 inside Quick Look preview -> both preview and Overview placeholder update live!
+  // Unhold item-1 inside Quick Look preview -> preview, overlay summary card, and placeholder update live!
   await frame.locator('#bgal .overview-preview #item-1 .wb-hold-toggle').click();
-  await frame.waitForFunction(sel => {
-    const o = document.querySelector(`${sel} [data-tbar-ask="open"]`);
-    const h = document.querySelector(`${sel} [data-tbar-ask="held"]`);
-    return o?.getAttribute('data-status-count') === '2' && h && h.hidden;
-  }, phTbarSel);
+  await frame.waitForFunction(({ phSel, cardSel }) => {
+    const o = document.querySelector(`${phSel} [data-tbar-ask="open"]`);
+    const h = document.querySelector(`${phSel} [data-tbar-ask="held"]`);
+    const co = document.querySelector(`${cardSel} [data-tbar-ask="open"]`);
+    const ch = document.querySelector(`${cardSel} [data-tbar-ask="held"]`);
+    return o?.dataset.statusCount === '2' && h && h.hidden && co?.dataset.statusCount === '2' && ch && ch.hidden;
+  }, { phSel: phTbarSel, cardSel: ovCardSel });
   await settle(frame, 120);
 
   // Close Overview.
