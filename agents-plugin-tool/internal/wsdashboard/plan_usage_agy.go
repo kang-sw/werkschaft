@@ -972,3 +972,53 @@ func agyModelGroupKey(model string) string {
 	}
 	return "gemini"
 }
+
+// agySlotPreviewsLocked projects cached inactive accounts without consulting
+// the slot registry: registry access under mu would invert the slot lock order.
+func (s *planUsageStore) agySlotPreviewsLocked(now int64) map[string]planUsageSlotPreview {
+	active := s.agySlotKeyLocked()
+	if active == "" {
+		active = "default"
+	}
+	var pruned []planUsageHistoryRecord
+	if s.agyHist.ok && s.agyHist.err == nil {
+		pruned = prunePlanUsageHistory(s.agyHist.file.Records, now)
+	}
+	var out map[string]planUsageSlotPreview
+	for slotID, groups := range s.agySlotGroups {
+		if slotID == "" {
+			slotID = "default"
+		}
+		if slotID == active {
+			continue
+		}
+		preview := planUsageSlotPreview{}
+		for _, g := range groups {
+			if _, known := agyGroupByKey[g.Group]; !known {
+				continue
+			}
+			cur := currentUsage(g, now)
+			if len(cur.Windows) == 0 {
+				continue
+			}
+			if preview.Groups == nil {
+				preview.Groups = map[string]planUsageSlotPreview{}
+			}
+			preview.Groups[cur.Group] = planUsageSlotPreview{
+				AsOf:    cur.AsOf,
+				Windows: cur.Windows,
+				Samples: projectPlanUsageHistoryForSlots(pruned, []planUsageEntry{cur}, map[string]string{"agy": slotID}, false),
+			}
+			if cur.AsOf > preview.AsOf {
+				preview.AsOf = cur.AsOf
+			}
+		}
+		if len(preview.Groups) > 0 {
+			if out == nil {
+				out = map[string]planUsageSlotPreview{}
+			}
+			out[slotID] = preview
+		}
+	}
+	return out
+}

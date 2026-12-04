@@ -93,12 +93,13 @@
       if (!w) return null;
       return buildSeriesFromWindow(def, e, w, entryHistory(e, kind), now, null);
     }
-    function previewRecord(harness, slotId) {
+    function previewRecord(harness, slotId, group) {
       var map = data.slotPreviews && data.slotPreviews[harness];
-      return (map && map[slotId]) || null;
+      var rec = map && map[slotId];
+      return (group ? rec && rec.groups && rec.groups[group] : rec) || null;
     }
     function previewSeries(def, slotId, kind, now) {
-      var rec = previewRecord(def.harness, slotId);
+      var rec = previewRecord(def.harness, slotId, def.group);
       if (!rec || !Array.isArray(rec.windows)) return null;
       var w = rec.windows.filter(function (v) { return v.kind === kind && (!v.resetsAt || v.resetsAt > now); })[0];
       if (!w) return null;
@@ -113,8 +114,8 @@
     function inactiveSlotsList() {
       var out = [];
       DEFS.forEach(function (def) {
-        if (def.group) return;
         slotsOf(def.harness).forEach(function (slot) {
+          if (def.group === "claude_gpt" && !previewRecord("agy", slot.id)) return;
           if (!slot.active) out.push({ def: def, harness: def.harness, slotId: slot.id, slotLabel: slot.id === "default" ? t("defaultSlot") : (slot.label || slot.id) });
         });
       });
@@ -245,7 +246,7 @@
     function appendPreviewLayers(stage, cache, item, W, H, map, x0, yMin, yMax, now, ganttGeom) {
       var ps = item.series;
       if (!ps) {
-        cache.callouts.push({ pH: item.slotInfo.harness, pS: item.slotInfo.slotId, k: null, el: buildNoCacheCallout(item.slotInfo) });
+        cache.callouts.push({ pH: item.slotInfo.harness, pS: item.slotInfo.slotId, k: item.slotInfo.def.k, el: buildNoCacheCallout(item.slotInfo) });
         return;
       }
       var geom = computeSeriesRuns(ps, map);
@@ -254,7 +255,7 @@
       });
       appendCurveAndDot(pserSvg, ps, geom, true);
       stage.appendChild(pserSvg);
-      cache.previewLayers.push({ h: ps.def.harness, slot: ps.slotId, el: pserSvg });
+      cache.previewLayers.push({ k: ps.def.k, h: ps.def.harness, slot: ps.slotId, el: pserSvg });
 
       var pText = ps.def.short + "·" + ps.slotLabel + " · " + previewAgeText(ps.at, now);
       var pw = pinWidth(pText);
@@ -271,7 +272,7 @@
       }));
       ppinSvg.appendChild(pinGroup(ps.def, px, Math.max(yMin, Math.min(yMax, geom.dot.y)), pw, pText, pText, { tabindex: "-1" }));
       stage.appendChild(ppinSvg);
-      cache.previewLayers.push({ h: ps.def.harness, slot: ps.slotId, el: ppinSvg });
+      cache.previewLayers.push({ k: ps.def.k, h: ps.def.harness, slot: ps.slotId, el: ppinSvg });
 
       if (ganttGeom && ps.knownReset && ganttGeom.laneYByK[ps.def.k] !== undefined) {
         var py = ganttGeom.laneYByK[ps.def.k], lh = ganttGeom.lh;
@@ -290,11 +291,11 @@
           fill: "var(--k-" + ps.def.k + ")", opacity: "0.75"
         }));
         stage.appendChild(pglSvg);
-        cache.previewLayers.push({ h: ps.def.harness, slot: ps.slotId, el: pglSvg });
+        cache.previewLayers.push({ k: ps.def.k, h: ps.def.harness, slot: ps.slotId, el: pglSvg });
       }
 
       cache.callouts.push({
-        pH: ps.def.harness, pS: ps.slotId, k: null,
+        pH: ps.def.harness, pS: ps.slotId, k: ps.def.k,
         el: buildCalloutNode(ps, geom.dot.x / W * 100, geom.dot.y / H * 100, now, {
           "data-preview-h": ps.def.harness, "data-preview-slot": ps.slotId
         })
@@ -617,7 +618,7 @@
             ? drawModeA(kind, W, list, previewItems, now)
             : drawModeB(kind, W, list, previewItems, activeDefs, now);
           body.appendChild(res.stage);
-          res.cache.callouts.forEach(function (c) { body.appendChild(c.el); });
+          res.cache.callouts.forEach(function (c) { c.panel = body; body.appendChild(c.el); });
           chartCache.focusLayers = chartCache.focusLayers.concat(res.cache.focusLayers);
           chartCache.seriesLayers = chartCache.seriesLayers.concat(res.cache.seriesLayers);
           chartCache.pinLayers = chartCache.pinLayers.concat(res.cache.pinLayers);
@@ -641,10 +642,13 @@
         pS = null;
         pDef = null;
       }
-      var pK = pDef ? pDef.k : null;
+      var pG = pH && previewState.group || null;
+      var pKeys = new Set(DEFS.filter(function (d) {
+        return d.harness === pH && (!pG || d.group === pG);
+      }).map(function (d) { return d.k; }));
       var fNoQuota = focusKey && NON_QUOTA_DEFS.some(function (d) { return d.k === focusKey; });
-      var f = (pK || fNoQuota) ? null : focusKey;
-      var sig = (f || "") + "\x1f" + (pH || "") + "\x1f" + (pS || "");
+      var f = (pH || fNoQuota) ? null : focusKey;
+      var sig = (f || "") + "\x1f" + (pH || "") + "\x1f" + (pS || "") + "\x1f" + (pG || "");
       if (sig === lastAppliedVisSig) return;
       lastAppliedVisSig = sig;
 
@@ -654,20 +658,23 @@
         });
         chartCache.seriesLayers.forEach(function (item) {
           toggleCls(item.el, "is-focus", !!f && item.k === f);
-          toggleCls(item.el, "is-preview-base", !!pK && item.k === pK);
-          toggleCls(item.el, "is-dim", (!!f && item.k !== f) || (!!pK && item.k !== pK));
+          toggleCls(item.el, "is-preview-base", pKeys.has(item.k));
+          toggleCls(item.el, "is-dim", (!!f && item.k !== f) || (!!pH && !pKeys.has(item.k)));
         });
         chartCache.pinLayers.forEach(function (item) {
           toggleCls(item.el, "is-focus", !!f && item.k === f);
-          toggleCls(item.el, "is-preview-base", !!pK && item.k === pK);
-          toggleCls(item.el, "is-dim", (!!f && item.k !== f) || (!!pK && item.k !== pK));
+          toggleCls(item.el, "is-preview-base", pKeys.has(item.k));
+          toggleCls(item.el, "is-dim", (!!f && item.k !== f) || (!!pH && !pKeys.has(item.k)));
         });
         chartCache.previewLayers.forEach(function (item) {
-          toggleCls(item.el, "is-preview-on", !!pH && item.h === pH && item.slot === pS);
+          toggleCls(item.el, "is-preview-on", !!pH && item.h === pH && item.slot === pS && pKeys.has(item.k));
         });
+        var shownPanels = new Set();
         chartCache.callouts.forEach(function (item) {
           if (item.pH) {
-            item.el.hidden = !(!!pH && item.pH === pH && item.pS === pS);
+            var show = !!pH && item.pH === pH && item.pS === pS && pKeys.has(item.k) && !shownPanels.has(item.panel);
+            item.el.hidden = !show;
+            if (show) shownPanels.add(item.panel);
           } else {
             item.el.hidden = !(!!f && item.k === f);
           }
@@ -675,14 +682,10 @@
       }
       if (rowCache) {
         rowCache.forEach(function (row) {
-          var isPrevRow = !!pK && row.k === pK;
-          toggleCls(row.el, "is-focus", (!!f && row.k === f) || isPrevRow);
-          toggleCls(row.el, "is-dim", (!!f && row.k !== f) || (!!pK && row.k !== pK));
-          toggleCls(row.el, "is-previewing", isPrevRow);
-          row.liveCells.forEach(function (cell) { cell.hidden = isPrevRow; });
-          row.liveStatus.forEach(function (st) { st.hidden = isPrevRow; });
-          row.prevCells.forEach(function (item) { item.el.hidden = !(isPrevRow && item.slot === pS); });
-          row.nocacheEls.forEach(function (item) { item.el.hidden = !(isPrevRow && item.slot === pS); });
+          var match = !!row.h && pH === row.h && pS === row.slot && (!pG || !row.g || row.g === pG);
+          toggleCls(row.el, "is-focus", row.h ? match : !!f && row.k === f);
+          toggleCls(row.el, "is-dim", row.h ? !!f || (!!pH && !match) : (!!f && row.k !== f) || !!pH);
+          toggleCls(row.el, "is-previewing", match);
         });
       }
     }
@@ -705,12 +708,12 @@
       lastHoverTarget = null;
       applyVisualState();
     }
-    function setPreview(harness, slotId) {
-      var nextH = harness || null, nextS = slotId || null;
+    function setPreview(harness, slotId, group) {
+      var nextH = harness || null, nextS = slotId || null, nextG = group || null;
       var curH = previewState && previewState.harness || null;
       var curS = previewState && previewState.slotId || null;
-      if (nextH === curH && nextS === curS) return;
-      previewState = nextH && nextS ? { harness: nextH, slotId: nextS } : null;
+      if (nextH === curH && nextS === curS && nextG === (previewState && previewState.group || null)) return;
+      previewState = nextH && nextS ? { harness: nextH, slotId: nextS, group: nextG } : null;
       if (!previewState) lastHoverTarget = null;
       applyVisualState();
       if (popover) {
