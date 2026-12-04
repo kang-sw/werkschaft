@@ -67,8 +67,10 @@ func TestRailRowMetaBrowser(t *testing.T) {
 		{id: "idlefour", harness: "claude", label: "idle child four"},
 		{id: "idlefive", harness: "codex", label: "idle child five"},
 		{id: "agentsrow", harness: "codex", label: "dashboard i18n pass", msg: "Updating ko strings for the rail fold and the usage popover.", working: true, agents: 3},
+		{id: "fourrow", harness: "codex", label: "four", agents: 4},
 		{id: "plainrow", harness: "claude", label: "mailbox peer chat", msg: "ping me when the whiteboard topic settles.", user: true},
 		{id: "dotrow", harness: "claude", label: "ship notes draft", msg: "Release notes for the next patch: rail drag reorder, working-children count.", working: true, agents: 12, questions: 1},
+		{id: "hundredrow", harness: "codex", label: "hundred", agents: 100},
 	}
 	now := time.Now()
 	for _, s := range specs {
@@ -115,7 +117,7 @@ func TestRailRowMetaBrowser(t *testing.T) {
 			t.Fatalf("POST %s = %d %s", body, code, raw)
 		}
 	}
-	layout(`{"op":"import","order":["metaparent","kidone","kidtwo","kidthree","kidfour","kidfive","idleparent","idleone","idletwo","idlethree","idlefour","idlefive","agentsrow","plainrow","dotrow","livesession","boardsession"]}`)
+	layout(`{"op":"import","order":["metaparent","kidone","kidtwo","kidthree","kidfour","kidfive","idleparent","idleone","idletwo","idlethree","idlefour","idlefive","agentsrow","fourrow","plainrow","dotrow","hundredrow","livesession","boardsession"]}`)
 	for _, k := range []string{"kidone", "kidtwo", "kidthree", "kidfour", "kidfive"} {
 		layout(`{"op":"attach","rid":"` + k + `","parent":"metaparent"}`)
 	}

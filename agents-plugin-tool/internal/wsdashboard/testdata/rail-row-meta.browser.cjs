@@ -179,8 +179,11 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
               rhoverDisplay: getComputedStyle(rhover).display,
               rhoverW: rhover.getBoundingClientRect().width,
               sbnDisplay: sbn ? getComputedStyle(sbn).display : null,
+              sbnRect: sbn ? sbn.getBoundingClientRect().toJSON() : null,
               sbnRight: sbn ? sbn.getBoundingClientRect().right : null,
               sbnText: sbn ? sbn.querySelector('.d-sbn-sub').textContent : null,
+              iconRect: sbn ? sbn.querySelector('.i').getBoundingClientRect().toJSON() : null,
+              subRect: sbn ? sbn.querySelector('.d-sbn-sub').getBoundingClientRect().toJSON() : null,
               s1Rect: { left: s1r.left, top: s1r.top, right: s1r.right, bottom: s1r.bottom },
               hiwRect: hiw.getBoundingClientRect().toJSON(),
               qdot: badgeBox('.qdot'),
@@ -193,7 +196,9 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
             clientWidth: rl.clientWidth,
             metaparent: inspectRow('metaparent'),
             agentsrow: inspectRow('agentsrow'),
+            fourrow: inspectRow('fourrow'),
             dotrow: inspectRow('dotrow'),
+            hundredrow: inspectRow('hundredrow'),
             kidone: inspectRow('kidone'),
             plainrow: inspectRow('plainrow'),
           };
@@ -227,11 +232,14 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         }
         assert.equal(restMetrics.plainrow.remoteDot, null, `${scheme}@${railW}px: plainrow has no .remote-dot`);
         // Resting C1 badge visible and unclipped inside .rl.
-        for (const [id, wantTxt] of [['metaparent', '×1'], ['agentsrow', '×3'], ['dotrow', '×12']]) {
+        for (const [id, wantTxt] of [['fourrow', '×4'], ['dotrow', '×12'], ['hundredrow', '×100']]) {
           const m = restMetrics[id];
           assert.ok(m.sbnDisplay === 'inline-flex' || m.sbnDisplay === 'flex', `${scheme}@${railW}px ${id}: C1 .sbn visible at rest (got ${m.sbnDisplay})`);
           assert.equal(m.sbnText, wantTxt, `${scheme}@${railW}px ${id}: C1 text ${wantTxt}`);
-          assert.ok(m.sbnRight <= m.rlRight + 0.5, `${scheme}@${railW}px ${id}: C1 .sbn right (${m.sbnRight}) <= .rl right (${m.rlRight})`);
+          assert.ok(m.iconRect && m.subRect && m.subRect.width > 0, `${scheme}@${railW}px ${id}: icon and count have geometry`);
+          assert.ok(m.subRect.left >= m.iconRect.right - 0.5, `${scheme}@${railW}px ${id}: count does not overlap robot icon (${JSON.stringify(m.iconRect)} vs ${JSON.stringify(m.subRect)})`);
+          assert.ok(m.sbnRect.right <= m.rlRect.right, `${scheme}@${railW}px ${id}: .sbn fits inside .rl (${m.sbnRect.right} <= ${m.rlRect.right})`);
+          assert.ok(m.subRect.right <= m.rlRect.right, `${scheme}@${railW}px ${id}: count fits inside .rl (${m.subRect.right} <= ${m.rlRect.right})`);
         }
         // Hover & focus-within behavior: right-slot swap, resting title width gain, and clickable .drtail on non-overflowing row.
         await page.locator(row('kidone')).hover();
