@@ -486,24 +486,8 @@
     "261204-bug-go-test-orphan-holders-and-tmpdir-leak": {
       "registered_at": "2026-12-04T12:26:46Z"
     },
-    "261204-feat-convo-left-edge-subagent-activity-badges": {
-      "registered_at": "2026-12-03T22:24:31Z"
-    },
     "261204-feat-daemon-review-patrol-two-stage-escalation": {
       "registered_at": "2026-12-04T10:10:27Z"
-    },
-    "261204-feat-pinned-gallery-new-page-3d-terrace-window": {
-      "registered_at": "2026-12-04T05:36:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T21:54:51Z",
-        "impl": {
-          "branch": "impl/develop/silt-dish-fling"
-        }
-      }
     },
     "261204-fix-windows-holder-job-breakaway-and-daemon-replace-guard": {
       "registered_at": "2026-12-04T04:30:33Z"
