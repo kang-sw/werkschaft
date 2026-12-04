@@ -512,7 +512,7 @@ test('1. Pinned gallery (#bgal / .gal-pane): .tbar scrolls .gal-pbody and .bc-hd
 
   // Click .tbar inside docked topic.
   clickTitle(topic.tname);
-  assert.deepEqual(pbody.scrollCalls, [{ top: 0, behavior: 'smooth' }]);
+  assert.deepEqual(pbody.scrollCalls, [{ top: 0, behavior: 'instant' }]);
   assert.equal(pbody.scrollTop, 0);
   assert.equal(topic.sec.scrollCalls.length, 0);
   assert.equal(selectCalls.length, 0, 'WsBoardAnchor.select must never be called for #bgal');
@@ -521,7 +521,7 @@ test('1. Pinned gallery (#bgal / .gal-pane): .tbar scrolls .gal-pbody and .bc-hd
   const bcard = makeBcard(makeEl, 'term-1', { kind: 'panel', bodyScrollTop: 310 });
   pbody.appendChild(bcard.card);
   clickTitle(bcard.bcTitle);
-  assert.deepEqual(bcard.bcBody.scrollCalls, [{ top: 0, behavior: 'smooth' }]);
+  assert.deepEqual(bcard.bcBody.scrollCalls, [{ top: 0, behavior: 'instant' }]);
   assert.equal(bcard.bcBody.scrollTop, 0);
   assert.equal(pbody.scrollCalls.length, 1, 'docked .bcard click scrolls .bc-body, not .gal-pbody');
   assert.equal(selectCalls.length, 0);
@@ -541,7 +541,7 @@ test('2. Maximized sheets ([data-max]): .tbar scrolls section.topic, .bc-hd scro
 
   // Jitter <= 5px still triggers scroll-to-top.
   clickTitle(topic.tname, { dx: 3, dy: 2 });
-  assert.deepEqual(topic.sec.scrollCalls, [{ top: 0, behavior: 'smooth' }]);
+  assert.deepEqual(topic.sec.scrollCalls, [{ top: 0, behavior: 'instant' }]);
   assert.equal(topic.sec.scrollTop, 0);
   assert.equal(selectCalls.length, 0);
   assert.equal(bcol.scrollCalls.length, 0);
@@ -551,7 +551,7 @@ test('2. Maximized sheets ([data-max]): .tbar scrolls section.topic, .bc-hd scro
   bcard.card.setAttribute('data-max', '1');
   board.appendChild(bcard.card);
   clickTitle(bcard.bcTitle);
-  assert.deepEqual(bcard.bcBody.scrollCalls, [{ top: 0, behavior: 'smooth' }]);
+  assert.deepEqual(bcard.bcBody.scrollCalls, [{ top: 0, behavior: 'instant' }]);
   assert.equal(bcard.bcBody.scrollTop, 0);
   assert.equal(selectCalls.length, 0);
 });
@@ -582,18 +582,18 @@ test('3. Overview Quick Look (.overview-preview-stage): scrolls stage card while
   galEl.appendChild(pane);
 
   clickTitle(stageTopic.tname);
-  assert.deepEqual(stageTopic.sec.scrollCalls, [{ top: 0, behavior: 'smooth' }]);
+  assert.deepEqual(stageTopic.sec.scrollCalls, [{ top: 0, behavior: 'instant' }]);
   assert.equal(stageTopic.sec.scrollTop, 0);
   assert.equal(pbody.scrollCalls.length, 0);
   assert.equal(selectCalls.length, 0);
 
   clickTitle(stageCard.bcTitle);
-  assert.deepEqual(stageCard.bcBody.scrollCalls, [{ top: 0, behavior: 'smooth' }]);
+  assert.deepEqual(stageCard.bcBody.scrollCalls, [{ top: 0, behavior: 'instant' }]);
   assert.equal(stageCard.bcBody.scrollTop, 0);
   assert.equal(selectCalls.length, 0);
 });
 
-test('4. Free-canvas #bcol[data-board-free]: calls WsBoardAnchor.select with { smooth: !calm, alignTop: true }', () => {
+test('4. Free-canvas #bcol[data-board-free]: calls WsBoardAnchor.select with { smooth: false, alignTop: true }', () => {
   const { makeEl, board, selectCalls, state, clickTitle } = bootCards({ freeCanvas: true, reduced: false });
   const topic = makeTopic(makeEl, 'free-alpha');
   const bcard = makeBcard(makeEl, 'free-card');
@@ -603,7 +603,7 @@ test('4. Free-canvas #bcol[data-board-free]: calls WsBoardAnchor.select with { s
   clickTitle(topic.tname);
   assert.equal(selectCalls.length, 1);
   assert.equal(selectCalls[0].el, topic.sec);
-  assert.deepEqual(selectCalls[0].opts, { smooth: true, alignTop: true });
+  assert.deepEqual(selectCalls[0].opts, { smooth: false, alignTop: true });
 
   state.reduced = true;
   clickTitle(bcard.bcTitle);
@@ -623,7 +623,7 @@ test('5. Standalone / non-free-canvas (?document=1) fallback: scrolls page/board
   });
   board.appendChild(topic.sec);
   clickTitle(topic.tname);
-  assert.deepEqual(sc.scrollCalls, [{ top: 1236, behavior: 'smooth' }]);
+  assert.deepEqual(sc.scrollCalls, [{ top: 1236, behavior: 'instant' }]);
   assert.equal(sc.scrollTop, 1236);
 
   // A [data-rail] card sticks at the same line as a topic: no capsule stack adds clearance.
@@ -634,13 +634,13 @@ test('5. Standalone / non-free-canvas (?document=1) fallback: scrolls page/board
   board.appendChild(bcard.card);
   clickTitle(bcard.bcTitle);
   // 1236 + (200 - (0 + 0 + 24)) = 1412
-  assert.deepEqual(sc.scrollCalls[1], { top: 1412, behavior: 'smooth' });
+  assert.deepEqual(sc.scrollCalls[1], { top: 1412, behavior: 'instant' });
 
-  // data-anchor-cap="0" resets scroller to 0 with reduced-motion -> behavior: 'auto'.
+  // data-anchor-cap="0" resets scroller to 0 with reduced-motion -> behavior: 'instant'.
   state.reduced = true;
   topic.sec.setAttribute('data-anchor-cap', '0');
   clickTitle(topic.tname);
-  assert.deepEqual(sc.scrollCalls[2], { top: 0, behavior: 'auto' });
+  assert.deepEqual(sc.scrollCalls[2], { top: 0, behavior: 'instant' });
 
   // Non-window #bcol scroller when bcol itself overflows (includes bcol paddingTop 12px + railInset 24px).
   bcol.overflowY = 'auto';
@@ -649,7 +649,7 @@ test('5. Standalone / non-free-canvas (?document=1) fallback: scrolls page/board
   t1Top = 180;
   clickTitle(topic.tname);
   // 500 + (180 - (0 + 12 + 24)) = 644
-  assert.deepEqual(bcol.scrollCalls[0], { top: 644, behavior: 'auto' });
+  assert.deepEqual(bcol.scrollCalls[0], { top: 644, behavior: 'instant' });
 });
 
 test('6. Guards: ignores non-title siblings, details>summary, prevented/non-primary/modifier/multi-click, interactive children, drags, and non-collapsed selections', () => {
@@ -826,14 +826,14 @@ test('7. Free-canvas E2E with real dashboard-board-anchor.js: already-anchored s
   const vpm = ctx.BoardViewport.model(), topClear = vpm.railInset + vpm.viewPad; // sticky head line: inset below the column padding
   assert.equal(bcol.scrollTop, Math.max(0, Math.round(topAfterReduced - topClear)), 'reduced-motion click aligns already-anchored card top below topClear');
 
-  // Smooth animation: pointerdown cancels nav, click launches smooth jump back to card top.
+  // Normal-motion clicks align immediately too; no animation frames are needed for navigation.
   state.reduced = false;
   bcol.scrollTop = topAfterReduced + 500;
   ctx.BoardViewport.invalidate(4, true);
   while (rafs.length) rafs.shift()();
   fireClickGesture(document, tall.tname, { flush: flushZero });
-  let safety = 0;
-  while (rafs.length && safety++ < 200) rafs.shift()(safety * 50);
+  assert.equal(bcol.scrollTop, Math.max(0, Math.round(ctx.WsBoardAnchor.windowInfo().posOf(tall.sec) - topClear)), 'title navigation completes in the click handler');
+  while (rafs.length) rafs.shift()();
   const topAfterSmooth = ctx.WsBoardAnchor.windowInfo().posOf(tall.sec);
-  assert.equal(bcol.scrollTop, Math.max(0, Math.round(topAfterSmooth - topClear)), 'smooth click animation aligns already-anchored card top below topClear');
+  assert.equal(bcol.scrollTop, Math.max(0, Math.round(topAfterSmooth - topClear)), 'normal-motion click instantly aligns already-anchored card top below topClear');
 });

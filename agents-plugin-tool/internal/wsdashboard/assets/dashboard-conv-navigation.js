@@ -60,15 +60,15 @@
         // A target on a docked page not shown (or, in the narrow view, on
         // the Main Board while a docked page shows) has its page shown first.
         for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS") p.open = true;
-        if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target);
+        if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
         else if (!loaded && cards && cards.activate) cards.activate(target);
         // loadTarget owns lazy-history positioning, including version folds.
         if (!target.closest(".wb-history")) {
           if (!loaded && (!window.wbHistory || !window.wbHistory.navigate)) {
             var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(target);
-            if (card) anchor.select(card, { smooth: target === card });
+            if (card) anchor.select(card, { smooth: false });
             if (target !== card) {
-              target.scrollIntoView({ block: "start" });
+              target.scrollIntoView({ block: "start", behavior: "instant" });
               if (card && anchor.land) anchor.land(target);
             }
           }

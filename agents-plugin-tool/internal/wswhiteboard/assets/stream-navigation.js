@@ -90,8 +90,7 @@
     if (window.WsCards && window.WsCards.activate) window.WsCards.activate(node);
     var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(node);
     if (card) {
-      var calm = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
-      var smooth = (!options || options.behavior !== "auto") && !calm;
+      var smooth = !!(options && options.behavior === "smooth") && !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
       if (node === card) {
         anchor.select(card, { smooth: smooth });
         return node;
@@ -117,7 +116,7 @@
       }
       return offset;
     }
-    kit.jump(node, { centerVisible: true, clearance: clearance, behavior: options && options.behavior });
+    kit.jump(node, { centerVisible: true, clearance: clearance, behavior: options && options.behavior || "instant" });
     return node;
   }
   function capture(root) {

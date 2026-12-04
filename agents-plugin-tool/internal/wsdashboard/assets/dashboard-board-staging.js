@@ -478,7 +478,7 @@
     var names = boardPendingNames(), generation = anchorUserScroll;
     function go() {
       var first = anchorCards().filter(function (n) { return topicKey(n) !== null; })[0];
-      if (first && generation === anchorUserScroll) anchorSelect(first, { smooth: true });
+      if (first && generation === anchorUserScroll) anchorSelect(first, { smooth: false });
       boardFlash(names, false);
     }
     if (boardApplyPending(go)) go();

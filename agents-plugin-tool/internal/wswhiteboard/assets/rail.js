@@ -54,11 +54,54 @@
   function stickOf(t) { return t.querySelector(isTopic(t) ? ":scope > .tophead" : "[data-rail-bar]"); }
   function keyOf(t) { return isTopic(t) ? t.getAttribute("data-topic") : "\u0001" + t.getAttribute("data-rail"); }
 
+
+  var panelRows = [], panelDirty = true, panelStuck = null;
+  function readPanels() {
+    if (!panelDirty) return;
+    panelDirty = false;
+    var scroll = root ? root.scrollTop : window.scrollY;
+    var origin = root ? root.getBoundingClientRect().top : 0;
+    panelRows = Array.prototype.map.call(host.querySelectorAll('details.entry-panel[open]:not([data-max])'), function (p) {
+      var sum = p.querySelector(':scope > summary'), topic = p.closest('section.topic');
+      var head = topic && topic.querySelector(':scope > .tophead');
+      if (ro) { ro.observe(p); if (head) ro.observe(head); }
+      var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
+      return { panel: p, sum: sum, start: a.top - origin + scroll,
+        end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 };
+    }).filter(function (r) { return r.sum && r.end > r.start; });
+    panelRows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
+  }
+  function drawPanels() {
+    var publishOffsets = panelDirty;
+    readPanels();
+    var line = (root ? root.scrollTop : window.scrollY) + padTop + inset;
+    var lo = 0, hi = panelRows.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >>> 1;
+      if (panelRows[mid].start - panelRows[mid].headH <= line) lo = mid + 1;
+      else hi = mid;
+    }
+    var row = panelRows[lo - 1];
+    var next = row && row.panel.open && row.start < line + row.headH - .5 && row.end > line + row.headH ? row.sum : null;
+    (window.wsWritePhase || function (f) { f(); })(function () {
+      if (stopped) return;
+      if (publishOffsets) panelRows.forEach(function (r) {
+        put(r.sum, '--wb-rail-top', inset + 'px');
+        put(r.sum, '--wb-topic-head-h', r.headH + 'px');
+      });
+      if (panelStuck !== next) {
+        if (panelStuck) panelStuck.classList.remove('wb-panel-stuck');
+        if (next) next.classList.add('wb-panel-stuck');
+        panelStuck = next;
+      }
+    });
+  }
   var freeWinKey = "", freeWinChanged = false;
   function run() {
     raf = 0;
     if (stopped) return;
     readInset();
+    drawPanels();
     var freeInfo = (host.hasAttribute && host.hasAttribute("data-board-free") && window.WsBoardAnchor && window.WsBoardAnchor.windowInfo) ? window.WsBoardAnchor.windowInfo() : null;
     if (freeInfo && !freeInfo.active) freeInfo = null;
     if (freeInfo) {
@@ -211,7 +254,7 @@
   // opened, closed topics fetched in) can change the topic list and every
   // position; the box's own size changes when its tab shows or the window
   // resizes.
-  function reflow() { dirty = true; insetDirty = true; kick(); }
+  function reflow() { panelDirty = true; dirty = true; insetDirty = true; kick(); }
   // The dashboard writes --wb-rail-inset on the host as its toolbar changes.
   // Observe only host inputs, not the offset writes below it.
   var mo = window.MutationObserver ? new window.MutationObserver(reflow) : null;
@@ -237,12 +280,14 @@
   var ro = window.ResizeObserver ? new ResizeObserver(onResize) : null;
   if (ro) {
     ro.observe(box);
+    host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
     Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) ro.observe(c); });
   }
 
+  host.addEventListener('toggle', reflow, true);
   kick();
 
-  st.refresh = function () { last = null; kick(); };
+  st.refresh = function () { last = null; reflow(); };
   st.off = function () {
     if (stopped) return;
     stopped = true;
@@ -251,6 +296,8 @@
     raf = 0;
     if (ro) ro.disconnect();
     if (mo) mo.disconnect();
+    host.removeEventListener("toggle", reflow, true);
+    if (panelStuck) panelStuck.classList.remove("wb-panel-stuck");
     scroller.removeEventListener("scroll", kick);
     window.removeEventListener("resize", reflow);
     if (stuck) stuck.classList.remove("wb-stuck");

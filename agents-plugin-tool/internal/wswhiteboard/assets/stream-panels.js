@@ -120,14 +120,48 @@
         });
       }
     }
-    doc.addEventListener('click', function (e) {
+
+    function panelHeader(e) {
       var summary = e.target.closest && e.target.closest('summary'), panel = summary && summary.parentElement;
-      var i = info(panel);
-      if (!i || (e.target.closest && e.target.closest('a,button,input,textarea'))) return;
-      panel._wbPanelIntent = { entry: i.entry, open: !panel.open };
-      // Record a fold before the next observer/host restore can see the
-      // native default action. An open still waits for actual open DOM.
-      if (panel.open) { var r = record(i); r.folded = true; put(r); }
+      if (!panel || !panel.matches('details.entry-panel')) return;
+      var fold = e.target.closest('.pmark, .pchev');
+      if (e.type === 'keydown' && ((e.key !== 'Enter' && e.key !== ' ') || (!fold && e.target !== summary))) return;
+      if (!fold && e.target.closest('a,button,input,textarea,select,[role="button"]')) return;
+      e.preventDefault();
+      if (fold) {
+        if (panel.classList.contains('msg') || panel.hasAttribute('data-max')) return;
+        var i = info(panel);
+        if (i) {
+          panel._wbPanelIntent = { entry: i.entry, open: !panel.open };
+          if (panel.open) { var r = record(i); r.folded = true; put(r); }
+        }
+        panel.open = !panel.open;
+        summary.querySelectorAll('.pmark, .pchev').forEach(function (b) { b.setAttribute('aria-expanded', String(panel.open)); });
+        return;
+      }
+      var sel = window.getSelection && window.getSelection();
+      if (sel && !sel.isCollapsed) return;
+      if (panel.hasAttribute('data-max')) {
+        panel.scrollTo({ top: 0, behavior: 'instant' });
+        return;
+      }
+      var sc = panel.parentElement;
+      while (sc && !/auto|scroll/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
+      sc = sc || doc.scrollingElement || doc.documentElement;
+      var main = sc === doc.scrollingElement || sc === doc.documentElement;
+      var topic = panel.closest('section.topic'), head = topic && topic.querySelector(':scope > .tophead');
+      var clear = head ? (parseFloat(getComputedStyle(head).getPropertyValue('--wb-rail-top')) || 0) + head.offsetHeight : 0;
+      var origin = main ? 0 : sc.getBoundingClientRect().top + (parseFloat(getComputedStyle(sc).paddingTop) || 0);
+      // Use the natural article top: the summary itself may already be sticky.
+      var top = sc.scrollTop + panel.parentElement.getBoundingClientRect().top - origin - clear;
+      if (window.WsBoardScroll && window.WsBoardScroll.owns(sc)) window.WsBoardScroll.jump(top, { behavior: 'instant', knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
+      else sc.scrollTo({ top: top, behavior: 'instant' });
+    }
+    doc.addEventListener('click', panelHeader, true);
+    doc.addEventListener('keydown', panelHeader, true);
+    doc.addEventListener('toggle', function (e) {
+      var p = e.target;
+      if (p.matches && p.matches('details.entry-panel')) p.querySelectorAll(':scope > summary > .pmark, :scope > summary > .pchev').forEach(function (b) { b.setAttribute('aria-expanded', String(p.open)); });
     }, true);
     // The dashboard already owns the toggle listener and calls this kit.
     // Standalone pages have no host listener, so bind the same policy here.
@@ -190,7 +224,7 @@
       b.addEventListener('mouseenter', function () { b.focus(); });
       menu.appendChild(b);
     });
-    article.appendChild(menu);
+    btn.closest('summary').appendChild(menu);
     btn.classList.add('on'); btn.setAttribute('aria-expanded', 'true');
     menu.querySelector('.pfmi').focus();
   }
