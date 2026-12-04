@@ -96,6 +96,65 @@ async function assertTwoRowPanels(page, label, expectDashboardControls) {
   }
 }
 
+async function assertInvariantScroll(page, label) {
+  const result = await page.evaluate(async () => {
+    const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const settle = async () => { for (let i = 0; i < 4; i++) await tick(); };
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    await settle();
+    const p = document.querySelector('#p1'), sum = p.querySelector('summary');
+    const body = p.querySelector(':scope > .entry-body');
+    const head = p.closest('.topic').querySelector('.tophead').offsetHeight;
+    const start = p.parentElement.getBoundingClientRect().top + scrollY - head;
+    const entryRange = Math.max(60, Math.ceil(sum.getBoundingClientRect().height) + 2);
+    const end = p.getBoundingClientRect().bottom + scrollY - head;
+    // Ensure the bottom-exit range is reachable even in short fixtures.
+    const spacer = document.createElement('div');
+    spacer.style.height = '2000px';
+    document.body.append(spacer);
+    await settle();
+    const height = document.scrollingElement.scrollHeight;
+    const failures = [];
+    let entered = false;
+    let previous = false;
+    const offsets = [];
+    for (let x = start; x <= start + entryRange; x++) offsets.push(x);
+    for (let x = end - 60; x <= end + 40; x++) offsets.push(x);
+    // Also exercise reverse re-entry and exit.
+    offsets.push(...offsets.slice().reverse());
+    for (const top of offsets) {
+      window.scrollTo({ top, behavior: 'instant' });
+      await settle();
+      const stuck = sum.classList.contains('wb-panel-stuck');
+      if (Math.abs(document.scrollingElement.scrollHeight - height) > 1) failures.push(JSON.stringify({top, delta: document.scrollingElement.scrollHeight-height, h:sum.getBoundingClientRect().height, comp:p.style.getPropertyValue('--wb-stuck-comp'), margin:getComputedStyle(body).marginTop, panel:p.getBoundingClientRect().height}));
+      if (stuck && !previous && top <= start + entryRange) {
+        entered = true;
+        if (body.getBoundingClientRect().top - sum.getBoundingClientRect().bottom > 1) failures.push('entry gap');
+      }
+      previous = stuck;
+      if (failures.length) break;
+    }
+    for (let top = failures.length ? end + 6 : end - 15; top <= end + 5; top++) {
+      window.scrollTo({ top, behavior: 'instant' });
+      await settle();
+      const y = scrollY, state = sum.classList.contains('wb-panel-stuck');
+      // Observe twelve consecutive paints at each formerly unstable position.
+      for (let i = 0; i < 12; i++) {
+        await tick();
+        if (sum.classList.contains('wb-panel-stuck') !== state) failures.push('class toggle at ' + top);
+        if (scrollY !== y) failures.push('scroll drift at ' + top);
+        if (Math.abs(document.scrollingElement.scrollHeight - height) > 1) failures.push('held scrollHeight');
+      }
+    }
+    spacer.remove();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    await settle();
+    return { failures, entered };
+  });
+  assert(result.entered, label + ': entry range reaches compact header');
+  assert.deepEqual(result.failures, [], label + ': invariant scroll geometry');
+}
+
 async function assertStickyPanel(page, label) {
   await page.evaluate(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -296,6 +355,7 @@ async function assertStickyPanel(page, label) {
         }
       }
       await assertStickyPanel(page, sc.name);
+      await assertInvariantScroll(page, sc.name);
 
       if (shotsDir) {
         await page.mouse.move(0, 0);

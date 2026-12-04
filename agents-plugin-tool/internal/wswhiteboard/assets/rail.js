@@ -56,6 +56,26 @@
 
 
   var panelRows = [], panelDirty = true, panelStuck = null;
+  // Measure both layouts outside flow: toggling the live summary for a read
+  // would disturb scroll anchoring and feed the panel ResizeObserver.
+  function panelSizes(p, sum) {
+    var probe = p.cloneNode(false), copy = sum.cloneNode(true);
+    probe.removeAttribute('id');
+    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;box-sizing:border-box;margin:0;width:' + p.getBoundingClientRect().width + 'px';
+    probe.appendChild(copy);
+    p.parentElement.appendChild(probe);
+    copy.classList.remove('wb-panel-stuck');
+    var resting = copy.getBoundingClientRect().height;
+    copy.classList.add('wb-panel-stuck');
+    var compact = copy.getBoundingClientRect().height;
+    probe.remove();
+    return { comp: Math.max(0, resting - compact), compact: compact };
+  }
+  function clearPanel(sum) {
+    if (!sum) return;
+    sum.classList.remove('wb-panel-stuck');
+    sum.parentElement.style.removeProperty('--wb-stuck-comp');
+  }
   function readPanels() {
     if (!panelDirty) return;
     panelDirty = false;
@@ -65,9 +85,10 @@
       var sum = p.querySelector(':scope > summary'), topic = p.closest('section.topic');
       var head = topic && topic.querySelector(':scope > .tophead');
       if (ro) { ro.observe(p); if (head) ro.observe(head); }
+      var sizes = sum ? panelSizes(p, sum) : { comp: 0, compact: 0 };
       var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
       return { panel: p, sum: sum, start: a.top - origin + scroll,
-        end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 };
+        comp: sizes.comp, compact: sizes.compact, end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 };
     }).filter(function (r) { return r.sum && r.end > r.start; });
     panelRows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
   }
@@ -82,15 +103,16 @@
       else hi = mid;
     }
     var row = panelRows[lo - 1];
-    var next = row && row.panel.open && row.start < line + row.headH - .5 && row.end > line + row.headH ? row.sum : null;
+    var next = row && row.panel.open && row.start + row.comp <= line + row.headH && row.end > row.start + row.comp + row.compact && row.end > line + row.headH ? row.sum : null;
     (window.wsWritePhase || function (f) { f(); })(function () {
       if (stopped) return;
       if (publishOffsets) panelRows.forEach(function (r) {
         put(r.sum, '--wb-rail-top', inset + 'px');
         put(r.sum, '--wb-topic-head-h', r.headH + 'px');
       });
+      if (next) next.parentElement.style.setProperty('--wb-stuck-comp', row.comp + 'px');
       if (panelStuck !== next) {
-        if (panelStuck) panelStuck.classList.remove('wb-panel-stuck');
+        clearPanel(panelStuck);
         if (next) next.classList.add('wb-panel-stuck');
         panelStuck = next;
       }
@@ -297,7 +319,7 @@
     if (ro) ro.disconnect();
     if (mo) mo.disconnect();
     host.removeEventListener("toggle", reflow, true);
-    if (panelStuck) panelStuck.classList.remove("wb-panel-stuck");
+    clearPanel(panelStuck);
     scroller.removeEventListener("scroll", kick);
     window.removeEventListener("resize", reflow);
     if (stuck) stuck.classList.remove("wb-stuck");
