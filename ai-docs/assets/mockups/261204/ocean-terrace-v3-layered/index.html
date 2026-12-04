@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Werkschaft · 3D 테라스 v3 · 레이어 구름</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <section class="bgal" id="bgal" aria-label="고정됨 갤러리">
+    <nav class="gal-rail" aria-label="고정됨 페이지">
+      <button class="gal-rzone" data-step="-1" title="이전 페이지" aria-label="이전 페이지">⌃</button>
+      <div class="gal-dots" role="tablist" aria-orientation="vertical" aria-label="페이지 선택">
+        <button class="gal-dot page" role="tab" id="tab-page1" aria-label="Page 1 · 터미널" aria-controls="page-1" aria-selected="false" tabindex="-1" data-page="0" title="Page 1 · 터미널">
+          <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 0h4"/></svg>
+        </button>
+        <button class="gal-dot page active" role="tab" id="tab-terrace" aria-label="Page 2 · 3D 테라스" aria-controls="page-terrace" aria-selected="true" data-page="1" title="Page 2 · 3D 테라스">
+          <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5c2 0 2-1.5 4.5-1.5S9.5 9.5 12 9.5s2-1.5 4.5-1.5 2.5 1.5 4.5 1.5M3 14.5c2 0 2-1.5 4.5-1.5s2 1.5 4.5 1.5 2-1.5 4.5-1.5 2.5 1.5 4.5 1.5M3 19.5c2 0 2-1.5 4.5-1.5s2 1.5 4.5 1.5 2-1.5 4.5-1.5 2.5 1.5 4.5 1.5M8 5.5a4 4 0 0 1 8 0"/></svg>
+        </button>
+      </div>
+      <button class="gal-rzone" data-step="1" title="다음 페이지" aria-label="다음 페이지">⌄</button>
+    </nav>
+
+    <div class="gal-viewport" id="viewport">
+      <article class="gal-page demo-page" id="page-1" role="tabpanel" aria-labelledby="tab-page1" aria-hidden="true" inert style="--gal-off: -1">
+        <header class="demo-head"><span class="demo-icon">›_</span>터미널 <span class="muted">~/workspace</span><span class="demo-badge">연결됨</span></header>
+        <div class="demo-body"><pre><span class="muted">$</span> git status -sb
+<span class="blue">## develop...origin/develop</span>
+
+작업 트리가 깨끗합니다.
+<span class="muted">$</span> <span class="caret">▏</span></pre><div class="sleep-note"><span class="status-dot"></span><div><strong>3D 테라스는 잠시 쉬고 있어요</strong><p>Page 1에 있는 동안 구름 레이어 스윕 · 변형 베이킹 · 바다 렌더링이 모두 0 FPS로 멈춥니다. 돌아오면 멈춘 자리에서 이어집니다.</p><button data-return>Page 2 · 3D 테라스로 돌아가기</button></div></div></div>
+      </article>
+
+      <main class="gal-page gal-terrace" id="page-terrace" role="tabpanel" aria-labelledby="tab-terrace" data-active style="--gal-off: 0">
+        <canvas id="ocean-canvas" role="img" aria-label="여름 뭉게구름 아래 반짝이는 바다가 내려다보이는 3D 테라스 창"></canvas>
+        <div class="fallback" id="fallback" role="status" hidden><div class="fallback-icon">≈</div><h1>3D 테라스를 준비할 수 없어요</h1><p id="fallback-message">이 장면에는 WebGL2를 지원하는 브라우저가 필요합니다.</p><button id="retry">다시 시도</button></div>
+
+        <div class="layer-labels" id="layer-labels" hidden aria-hidden="true">
+          <span data-layer-label="0">L0</span>
+          <span data-layer-label="1">L1</span>
+          <span data-layer-label="2">L2</span>
+          <span data-layer-label="3">L3</span>
+          <span data-layer-label="shadow">그림자 · RGB 3채널 시차</span>
+        </div>
+
+        <div class="hud" id="hud">
+          <div class="hud-bar" aria-label="3D 테라스 장면">
+            <div class="pill-group preset-group" role="group" aria-label="날씨 프리셋">
+              <button class="seg-btn" data-preset="summer" aria-pressed="true">여름 뭉게구름</button>
+              <button class="seg-btn" data-preset="sunset" aria-pressed="false">노을 석양</button>
+              <button class="seg-btn" data-preset="breeze" aria-pressed="false">오후 산들바람</button>
+              <button class="seg-btn" data-preset="storm" aria-pressed="false">소나기 전</button>
+            </div>
+            <span class="hud-badge" id="hud-badge" data-state="active" title="실시간 FPS · 4개 구름 레이어 UV 스윕"><i aria-hidden="true"></i><b id="badge-fps">0</b>&nbsp;FPS · <span id="badge-mode">4L 스윕</span></span>
+            <button class="gear" id="settings-button" aria-expanded="false" aria-controls="settings-drawer" aria-haspopup="dialog">설정 <span aria-hidden="true">▾</span></button>
+          </div>
+
+          <section class="drawer" id="settings-drawer" role="dialog" aria-label="3D 테라스 설정" hidden>
+            <header><strong>3D 테라스</strong><span id="preset-name">여름 뭉게구름</span></header>
+
+            <div class="row"><span id="fps-cap-label">FPS 상한</span>
+              <div class="mini-seg" role="group" aria-labelledby="fps-cap-label">
+                <button data-fps-cap="60" aria-pressed="true">60 FPS (기본)</button>
+                <button data-fps-cap="30" aria-pressed="false">30 FPS</button>
+              </div>
+            </div>
+
+            <div class="row stack"><span id="morph-label">구름 변형 틱</span>
+              <div class="mini-seg wide two-line" role="group" aria-labelledby="morph-label">
+                <button data-morph="slow" aria-pressed="true" aria-label="느림 (저부하)" title="느림 (저부하)"><b>느림</b><small>저부하</small></button>
+                <button data-morph="normal" aria-pressed="false" aria-label="보통" title="보통"><b>보통</b><small>기본 틱</small></button>
+                <button data-morph="off" aria-pressed="false" aria-label="정지 (순수 2D 스윕 · 0 px/f)" title="정지 (순수 2D 스윕 · 0 px/f)"><b>정지</b><small>2D 스윕 · 0 px/f</small></button>
+              </div>
+            </div>
+
+            <div class="row"><span id="quality-label">품질</span>
+              <div class="mini-seg" role="group" aria-labelledby="quality-label">
+                <button data-quality="balanced" aria-pressed="true">균형</button>
+                <button data-quality="high" aria-pressed="false">고품질</button>
+                <button data-quality="lite" aria-pressed="false">라이트</button>
+              </div>
+            </div>
+
+            <label class="slider-label" for="sun-elevation">태양 고도<output id="sun-elevation-value">50°</output></label>
+            <input id="sun-elevation" type="range" min="0" max="75" step="1" value="50">
+            <label class="slider-label" for="wind-speed">바람 속도<output id="wind-speed-value">7 m/s</output></label>
+            <input id="wind-speed" type="range" min="0" max="20" step="0.5" value="7">
+            <label class="slider-label" for="cloud-cover">구름량<output id="cloud-cover-value">30%</output></label>
+            <input id="cloud-cover" type="range" min="0.15" max="0.9" step="0.01" value="0.3">
+
+            <label class="row switch-row" for="layer-maps"><span>레이어 맵 보기 <small>L0–L3 알파 · 스윕 커서 · 3채널 그림자</small></span><input id="layer-maps" type="checkbox" role="switch"></label>
+
+            <div class="tm-grid" aria-label="실시간 상태">
+              <div class="tm-cell"><span>FPS</span><b id="tm-fps">0</b></div>
+              <div class="tm-cell"><span>굽기</span><b id="tm-bake">0</b><small>px/f</small></div>
+              <div class="tm-cell"><span>레이어</span><b id="tm-layers">4L</b></div>
+              <div class="tm-cell" title="거리 LOD로 줄어든 바다 셰이더 연산 추정치 (v2 경로 대비)"><span>바다 LOD</span><b id="tm-lod">—</b></div>
+            </div>
+            <footer>Page 1로 이동하거나 탭을 숨기면 즉시 0 FPS 절전</footer>
+          </section>
+        </div>
+
+        <div class="toast" id="toast" role="status" hidden></div>
+      </main>
+
+      <nav class="page-switch" id="page-switch" aria-label="페이지 전환">
+        <button data-goto="0" aria-pressed="false">Page 1</button>
+        <button data-goto="1" aria-pressed="true">Page 2 · 3D 테라스</button>
+        <span class="ps-power" id="power-state" data-state="active" role="status"><i aria-hidden="true"></i><span id="power-label">ACTIVE</span></span>
+      </nav>
+    </div>
+  </section>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
