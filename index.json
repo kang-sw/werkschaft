@@ -472,7 +472,14 @@
       "registered_at": "2026-12-03T05:41:54Z"
     },
     "261203-feat-companion-weather-season-backdrop": {
-      "registered_at": "2026-12-03T03:04:19Z"
+      "registered_at": "2026-12-03T03:04:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T23:51:17Z"
+      }
     },
     "261203-research-gotto-hando-computer-use": {
       "registered_at": "2026-12-03T07:42:48Z"
