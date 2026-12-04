@@ -1324,3 +1324,54 @@ test('holdVisibleOpenAsks batches one POST /board/holds, preserves newer per-ite
   assert.equal(a2.classList.contains('wb-held'), false, 'failed batch rolls back optimistic hold');
   assert.ok(notifyCount > callsBeforeErr);
 });
+
+test('older batch hold response does not overwrite newer completed per-item toggle or newer unrelated snapshot', async () => {
+  const h = makeBulkHarness();
+  const a1 = h.makePolicy(1);
+  const a2 = h.makePolicy(2);
+  const a3 = h.makePolicy(3);
+  const t = h.makeTopic('alpha', [a1, a2, a3], { open: 3, held: 0 });
+  h.board.appendChild(t);
+
+  const pill = h.boot();
+
+  // Case 1: batch hold [1, 2] starts; newer single-item unhold on #1 completes FIRST;
+  // older batch response arrives afterwards with stale held: ['1', '2'].
+  const batch1 = pill.holdVisibleOpenAsks(['1', '2']);
+  assert.equal(h.fetches.length, 1);
+  assert.equal(a1.classList.contains('wb-held'), true);
+  assert.equal(a2.classList.contains('wb-held'), true);
+
+  pill.toggleHold(a1);
+  assert.equal(h.fetches.length, 2);
+  assert.equal(a1.classList.contains('wb-held'), false);
+
+  h.fetches[1].resolve({ ok: true, status: 200, async json() { return { held: ['2'] }; } });
+  await drainMicrotasks();
+  assert.equal(a1.classList.contains('wb-held'), false, 'after newer unhold completes: item 1 is unheld');
+
+  h.fetches[0].resolve({ ok: true, status: 200, async json() { return { held: ['1', '2'], changed: ['1', '2'] }; } });
+  const res1 = await batch1;
+  assert.equal(res1.ok, true);
+  assert.equal(a1.classList.contains('wb-held'), false, 'stale batch response must not re-hold item 1');
+  assert.equal(a2.classList.contains('wb-held'), true, 'item 2 remains held');
+  assert.equal(pill.visibleOpenAsks().some(x => x.id === '1'), true, 'item 1 stays eligible for bulk hold');
+
+  // Case 2: batch hold [1] starts; newer single-item hold on unrelated #3 completes FIRST
+  // with held: ['1', '2', '3']; older batch response arrives without #3 and with server-skipped #1.
+  const batch2 = pill.holdVisibleOpenAsks(['1']);
+  assert.equal(h.fetches.length, 3);
+  pill.toggleHold(a3);
+  assert.equal(h.fetches.length, 4);
+
+  h.fetches[3].resolve({ ok: true, status: 200, async json() { return { held: ['1', '2', '3'] }; } });
+  await drainMicrotasks();
+  assert.equal(a3.classList.contains('wb-held'), true, 'item 3 held by newer completed single toggle');
+
+  h.fetches[2].resolve({ ok: true, status: 200, async json() { return { held: ['2'], changed: [] }; } });
+  const res2 = await batch2;
+  assert.equal(res2.ok, true);
+  assert.equal(a3.classList.contains('wb-held'), true, 'older batch snapshot must not unhold newer unrelated item 3');
+  assert.equal(a1.classList.contains('wb-held'), false, 'scoped batch item 1 still reconciles against server skip');
+  assert.equal(a2.classList.contains('wb-held'), true, 'item 2 remains held');
+});
