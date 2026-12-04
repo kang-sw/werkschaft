@@ -61,6 +61,8 @@ const raf = page => page.evaluate(() => new Promise(r => requestAnimationFrame((
 
       // Production-rendered meter keeps bucket colors through every threshold.
       await page.locator('#r-ctx').evaluate((e, html) => { e.innerHTML = html; }, FIX.meter);
+      const segClasses = await page.locator('.sb-segment').evaluateAll(es => es.map(e => Array.from(e.classList).find(c => c.startsWith('cbd-k-'))));
+      assert.deepEqual(segClasses, ['cbd-k-base', 'cbd-k-ws', 'cbd-k-file', 'cbd-k-exec', 'cbd-k-agent', 'cbd-k-mailbox', 'cbd-k-other'], `${label}: gray base segment renders first`);
       const baseline = await page.locator('.sb-segment').evaluateAll(es => es.map(e => getComputedStyle(e).backgroundColor));
       assert.equal(baseline.length, 7);
       assert.equal(new Set(baseline).size, 7);
@@ -100,8 +102,8 @@ const raf = page => page.evaluate(() => new Promise(r => requestAnimationFrame((
       assert.equal(await page.locator('.ctx-bd .cbd-arc').count(), 6, `${label}: 6 slices (no empty other)`);
       assert.equal(await page.locator('.ctx-bd .cbd-row').count(), 6);
       const rows = await page.locator('.ctx-bd .cbd-lbl').allTextContents();
-      assert.deepEqual(rows, ['ws tool I/O', 'File inputs', 'Exec / shell outputs', 'Agent messages', 'Mailbox', 'Base / unattributed']);
-      assert.match(await page.locator('.ctx-bd .cbd-tok').first().textContent(), /^~52\.0K$/);
+      assert.deepEqual(rows, ['Base / unattributed', 'ws tool I/O', 'File inputs', 'Exec / shell outputs', 'Agent messages', 'Mailbox']);
+      assert.match(await page.locator('.ctx-bd .cbd-tok').first().textContent(), /^~31\.9K$/);
       assert.equal(await page.locator('.ctx-bd .cbd-note:not(.cbd-na)').count(), 1, `${label}: footnote present`);
       assert.ok((await page.locator('.ctx-bd .cbd-grid').textContent()).includes('Hard compact') || (await page.locator('.ctx-bd .cbd-grid').textContent()).length > 20, `${label}: numeric summary present`);
       assert.equal(await page.locator('.ctx-tip').evaluate(e => getComputedStyle(e).display), 'none', `${label}: tip hidden while open`);
