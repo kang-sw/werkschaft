@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-rail-popovers.js'), 'utf8');
-function harness(sys = true) {
+function harness(sys = true, dragFirst = false) {
   const copied = [], posted = [], toasts = [], timers = [];
   let ctx;
   class El {
@@ -24,7 +24,7 @@ function harness(sys = true) {
   }
   const railEl = new El('rail'), doc = new El(), win = new El();
   doc.body = new El();
-  ctx = vm.createContext({ railEl, doc, window:win, WsRail:{}, root:{hasAttribute:()=>sys}, rp:{P:null},
+  ctx = vm.createContext({ railEl, doc, window:win, WsRail:{itemKey:()=> "group"}, shell:false, rcRailPayload:()=>null, rdPeers:()=>[{},{}], root:{hasAttribute:()=>sys}, rp:{P:null},
     rdrag:false, rdragged:false, RM_HOLD:500, RD_SLOP:5, rmHold:null, rmHeld:false,
     mk:(tag,cls,text) => Object.assign(new El(cls),{textContent:text}),
     rpBtn:(cls,text)=>Object.assign(new El(cls),{textContent:text}), gIcon:()=>new El('i'),
@@ -34,7 +34,11 @@ function harness(sys = true) {
     railPopPlace:()=>{}, railPopRootState:()=>{}, railEditing:()=>false, region:()=>railEl,
     setTimeout:fn=>{timers.push(fn);return timers.length;}, clearTimeout:()=>{}
   });
+  const interactions = fs.readFileSync(path.join(__dirname, '../assets/dashboard-rail-interactions.js'), 'utf8');
+  vm.runInContext(interactions.slice(interactions.indexOf('  function rdStart(e)'), interactions.indexOf('  function rdBegin()')),ctx);
+  if (dragFirst) railEl.addEventListener('pointerdown',ctx.rdStart);
   vm.runInContext(source.slice(source.indexOf('  function railHeaderInfo'),source.indexOf('  // --- plain-folder git init')),ctx);
+  if (!dragFirst) railEl.addEventListener('pointerdown',ctx.rdStart);
   function header(cls, raw, groupCls = cls === 'wsbar' ? 'rws' : 'rwt') {
     const group = railEl.appendChild(new El(groupCls)); group.setAttribute(cls === 'wsbar'?'data-ws':'data-g',raw);
     return group.appendChild(new El(cls));
@@ -97,5 +101,23 @@ test('host helper and shared dismissal/placement retain transport and interactio
   const tables=path.join(__dirname,'../../wsi18n/tables');
   for(const file of fs.readdirSync(tables).filter(f=>f.endsWith('.json'))) {
     assert.ok(JSON.parse(fs.readFileSync(path.join(tables,file),'utf8'))['js.rail.menu.openfolder'],file);
+  }
+});
+
+test('real repo toggle and peer worktree touch holds belong to menu in either listener order',()=>{
+  for (const dragFirst of [false,true]) for (const cls of ['wsbar','wthd']) {
+    const h=harness(true,dragFirst), el=h.header(cls,'D:\repo');
+    const target = cls === 'wsbar' ? el.appendChild(new h.El('wstog')) : el;
+    h.fire(target,'pointerdown',{pointerType:'touch',isPrimary:true,pointerId:1,button:0});
+    assert.equal(h.ctx.rdrag,false,'drag handler must not claim header touch');
+    assert.equal(h.timers.length,1,'only menu timer starts');
+    h.timers.pop()();
+    assert.equal(h.ctx.rp.ws,'D:\repo');
+    assert.equal(h.ctx.rmHeld,true);
+    const click = h.ctx.window.fire('click',{target,detail:1});
+    assert.equal(click.defaultPrevented,true,'held touch cannot toggle or navigate');
+    h.fire(target,'pointerdown',{pointerType:'mouse',isPrimary:true,pointerId:2,button:0});
+    assert.ok(h.ctx.rdrag,'mouse header reorder remains available with peers');
+    assert.equal(h.ctx.rdrag.touch,false);
   }
 });

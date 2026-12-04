@@ -1248,7 +1248,8 @@
       rmCancel(null);
       if (e.pointerType !== "touch" || !e.isPrimary) return;
       var t = e.target, row = t.closest && !t.closest(".drgrip, button, input, textarea, .rfpop") ? t.closest(".rs") : null;
-      var info = !row && !t.closest("button, input, textarea, .rfpop") && railHeaderInfo(t);
+      var button = t.closest && t.closest("button");
+      var info = !row && (!button || button.classList.contains("wstog")) && railHeaderInfo(t);
       if (!row && !info) return;
       var id = row ? row.getAttribute("data-rid") || "" : info.path, h = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: 0 };
       h.timer = setTimeout(function () {
