@@ -176,6 +176,8 @@
       if (!popover || !shown) return;
       cancelHoverRaf();
       cancelWerkRaf();
+      cancelHold();
+      clearHoldTip();
       lastHoverTarget = null;
       var now = Date.now();
       var scroll = popover.querySelector(".up-scroll");
@@ -243,8 +245,8 @@
       }
       if (legendBtn) legendBtn.hidden = !g1Visible;
       if (legendBox) legendBox.hidden = !g1Visible || !legendOpen;
-      // Pill DOM nodes are rebuilt in drawGroup1, so mouseleave/blur on a replaced
-      // pill will never fire and the previewed slot may have become active or gone.
+      // Account rows are rebuilt in drawGroup1, so mouseleave/blur on a replaced
+      // row will never fire and the previewed slot may have become active or gone.
       previewState = null;
       var deferCharts = !view && hasResizeObserver && (popover.hidden || !(popover.clientWidth > 0));
       var isWerkSlim = g1Visible && g2Visible && !hasGroup2Data();
@@ -587,10 +589,12 @@
       box.appendChild(scroll);
 
       // Hover, focus, lock, and Esc delegation (zero SVG re-render, rAF-coalesced mouseover)
+      // Only live rows carry data-k; inactive account rows/blocks preview via their own listeners.
+      var FOCUS_CLS = ["up-pin", "up-gl", "up-hr", "up-acct-row", "up-ag-subrow"];
       function applyHoverTarget(targetEl) {
         if (focusLocked || previewState) return;
         var target = closestEl(targetEl, function (n) {
-          return hasAnyClass(n, ["up-pin", "up-gl", "up-hr"]) && !!getAttr(n, "data-k") && getAttr(n, "tabindex") !== "-1";
+          return hasAnyClass(n, FOCUS_CLS) && !!getAttr(n, "data-k") && getAttr(n, "tabindex") !== "-1";
         });
         var k = target ? getAttr(target, "data-k") : null;
         if (k !== focusKey) setFocus(k);
@@ -645,9 +649,10 @@
           var tag = n && n.tagName ? String(n.tagName).toLowerCase() : "";
           return tag === "button" || tag === "a";
         });
-        if (interactive) return;
+        // A short tap on a hold target only shows the hold hint; it never toggles or unlocks focus.
+        if (interactive || closestEl(e && e.target, function (n) { return getAttr(n, "data-hold-target") === "true"; })) return;
         var target = closestEl(e && e.target, function (n) {
-          return hasAnyClass(n, ["up-pin", "up-gl", "up-hr"]) && !!getAttr(n, "data-k") && getAttr(n, "tabindex") !== "-1";
+          return hasAnyClass(n, FOCUS_CLS) && !!getAttr(n, "data-k") && getAttr(n, "tabindex") !== "-1";
         });
         if (target) toggleLock(getAttr(target, "data-k"));
         else if (focusLocked) unlockFocus();
@@ -723,6 +728,8 @@
           shown = false;
           cancelHoverRaf();
           cancelWerkRaf();
+          cancelHold();
+          clearHoldTip();
           clearTokenView();
           if (pinnedBox) { pinnedBox.hidden = true; pinnedBox.textContent = ""; }
           werkPendingDraw = null;
@@ -748,6 +755,8 @@
           box.focus();
         },
         back: function () {
+          // The rail host closes on Escape unless back() consumes it; an active hold is cancelled first.
+          if (cancelHold()) return true;
           if (!col1.hidden && focusLocked) return unlockFocus();
           return false;
         }

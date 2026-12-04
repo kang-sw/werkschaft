@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
 const { environment, flush, nodes, USAGE_SOURCE, groups } = require('./testdata/usage-quota-fixture.cjs');
 
-test('inline slot pills, collapsible sessions drawer, Group 2 Werk view + CLI-only setup row, and Manage accounts link work end to end', async () => {
+test('account rows hold-to-switch, collapsible sessions drawer, Group 2 Werk view + CLI-only setup row, and Manage accounts link work end to end', async () => {
   const at = Date.UTC(2026, 10, 28, 9, 0), reset5h = at + 3 * 3600000, reset7d = at + 4 * 86400000;
   const env = environment(at, 'en');
   let accountStatus = {
@@ -108,13 +108,16 @@ test('inline slot pills, collapsible sessions drawer, Group 2 Werk view + CLI-on
   assert.equal(prevented, true);
   assert.equal(openedSettingsHref, '/settings?section=account');
 
-  // Inline Claude slot pill click posts /api/account/slots/switch once.
-  const claudeRow = nodes(pop.el, '.up-hr').find(r => r.attributes['data-k'] === 'claude');
-  const claudePills = nodes(claudeRow, '.up-sp');
-  assert.equal(claudePills.length, 3);
-  assert.equal(claudePills[0].attributes['aria-pressed'], 'true');
-  claudePills[1].emit('click');
+  // Holding an inactive Claude account row for 0.75s posts /api/account/slots/switch once.
+  const claudeGroup = nodes(pop.el, '.up-hg').find(g => g.attributes['data-slot-harness'] === 'claude');
+  const claudeRows = nodes(claudeGroup, '.up-acct-row');
+  assert.equal(claudeRows.length, 3);
+  assert.deepEqual(claudeRows.map(r => r.attributes['data-active']), ['true', 'false', 'false']);
+  claudeRows[1].emit('pointerdown', { button: 0, pointerId: 1, target: claudeRows[1] });
+  env.now(at + 750);
+  claudeRows[1].emit('pointerup', { pointerId: 1 });
   await flush();
+  assert.equal(posts.length, 1);
   assert.deepEqual(posts[0], { url: '/api/account/slots/switch', body: { harness: 'claude', slot_id: 'work' } });
   assert.ok(pop.el.querySelector('.up-rbanner'));
 
@@ -208,10 +211,17 @@ test('Phase 3 inactive-slot hover preview renders cached age, dims active baseli
 
   const svgsBefore = nodes(pop.el, '.usage-chart');
   const fetchCountBefore = env.calls.length;
-  const claudeRow = nodes(pop.el, '.up-hr').find(r => r.attributes['data-k'] === 'claude');
-  const workPill = nodes(claudeRow, '.up-sp').find(b => b.attributes['data-slot-id'] === 'work');
-  const personalPill = nodes(claudeRow, '.up-sp').find(b => b.attributes['data-slot-id'] === 'personal');
-  assert.ok(workPill && personalPill);
+  const acctRows = nodes(pop.el, '.up-acct-row');
+  const claudeRow = acctRows.find(r => r.attributes['data-k'] === 'claude');
+  const workPill = acctRows.find(b => b.attributes['data-slot-id'] === 'work');
+  const personalPill = acctRows.find(b => b.attributes['data-slot-id'] === 'personal');
+  assert.ok(claudeRow && workPill && personalPill);
+  // Cached account rows render their own cells; an unprobed account renders one quiet line.
+  assert.deepEqual(nodes(workPill, '.up-nc-cached').map(c => c.querySelector('.up-nc-n').textContent), ['71%', '33%']);
+  assert.ok(workPill.querySelector('.up-nc-age'), 'cached cells carry their age');
+  assert.equal(nodes(workPill, '.up-acct-nocache').length, 0);
+  assert.equal(nodes(personalPill, '.up-nc-cached').length, 0);
+  assert.equal(personalPill.querySelector('.up-acct-nocache').textContent, '미조회 · 전환 시 갱신');
 
   // Hover Work (cached 12m ago)
   workPill.emit('mouseenter');
@@ -225,15 +235,14 @@ test('Phase 3 inactive-slot hover preview renders cached age, dims active baseli
   assert.ok(previewPins[0].textContent.includes('Cl·Work · 12분 전'), previewPins[0].textContent);
   assert.ok(nodes(pop.el, '.up-ser').every(n => n.className.includes('is-preview-base')), 'active series dimmed to faint baseline');
   const liveCells = nodes(claudeRow, '.up-nc-live');
-  const workCells = nodes(claudeRow, '.up-nc-prev').filter(n => n.attributes['data-preview-slot'] === 'work');
+  assert.equal(liveCells.length, 2);
   assert.ok(liveCells.every(c => !c.hidden), 'S2 live cells remain visible during preview');
-  assert.equal(workCells.length, 0, 'retired hidden preview cells are not built');
+  assert.equal(nodes(pop.el, '.up-nc-prev').length, 0, 'retired hidden preview cells are not built');
 
   // Leave Work -> restores active view cleanly
   workPill.emit('mouseleave');
   assert.equal(env.calls.length, fetchCountBefore);
   assert.ok(liveCells.every(c => !c.hidden));
-  assert.ok(workCells.every(c => c.hidden));
   assert.equal(nodes(pop.el, '.up-pser').filter(n => n.className.includes('is-preview-on')).length, 0);
 
   // Keyboard focus on Personal (never visited -> no cache)
@@ -242,8 +251,8 @@ test('Phase 3 inactive-slot hover preview renders cached age, dims active baseli
   assert.deepEqual(nodes(pop.el, '.usage-chart'), svgsBefore);
   const noCacheCallouts = nodes(pop.el, '.up-nocache-callout').filter(c => !c.hidden);
   assert.equal(noCacheCallouts.length, 2);
-  assert.ok(noCacheCallouts[0].textContent.includes('캐시 없음 · 클릭해 전환 후 조회'));
-  assert.equal(nodes(claudeRow, '.up-hr-nocache').length, 0);
+  assert.ok(noCacheCallouts[0].textContent.includes('미조회 · 전환 시 갱신'));
+  assert.equal(nodes(pop.el, '.up-hr-nocache').length, 0);
   personalPill.emit('blur');
   assert.ok(liveCells.every(c => !c.hidden));
 
@@ -265,7 +274,7 @@ test('Phase 3 inactive-slot hover preview renders cached age, dims active baseli
   pop.close();
 });
 
-test('pi-rpc renders compact multi-slot switcher and session rows without No curve notices or dimming quota charts', async () => {
+test('pi-rpc renders an account group with hold-to-switch rows and session rows without No curve notices or dimming quota charts', async () => {
   const now = Date.UTC(2026, 10, 28, 12, 0);
   const reset5h = now + 2 * 3600000, reset7d = now + 3 * 86400000;
   const env = environment(now, 'en');
@@ -322,29 +331,35 @@ test('pi-rpc renders compact multi-slot switcher and session rows without No cur
   const notes = nodes(pop.el, '.up-cp-note').map(n => n.textContent);
   assert.ok(notes.every(txt => !txt.includes('Pi')), 'must not emit No curve note for pi-rpc: ' + JSON.stringify(notes));
 
-  // Pi row exists without data-k and carries Pi badge + multi-slot pills.
-  const piRow = nodes(pop.el, '.up-hr-noquota').find(r => r.attributes['data-slot-harness'] === 'pi-rpc');
-  assert.ok(piRow, 'expected compact pi-rpc switcher row in Group 1');
-  assert.equal(piRow.attributes['data-k'], undefined, 'pi-rpc row must omit data-k so hover/click never locks focus');
-  const piBadge = piRow.querySelector('.up-hb');
+  // Pi account group: header badge + one row per account, none carrying data-k.
+  const piGroup = nodes(pop.el, '.up-hg').find(r => r.attributes['data-slot-harness'] === 'pi-rpc');
+  assert.ok(piGroup, 'expected pi-rpc account group in Group 1');
+  assert.equal(piGroup.attributes['data-k'], undefined);
+  const piBadge = piGroup.querySelector('.up-hb');
   assert.equal(piBadge.attributes['data-k'], 'pi-rpc');
   assert.equal(piBadge.textContent, 'Pi');
+  const piRows = nodes(piGroup, '.up-acct-row');
+  assert.deepEqual(piRows.map(r => r.attributes['data-slot-id']), ['default', 'work-pi']);
+  assert.ok(piRows.every(r => r.attributes['data-k'] === undefined), 'pi-rpc rows must omit data-k so hover/click never locks focus');
+  const piRow = piRows[0];
+  const workPiPill = piRows[1];
 
-  const workPiPill = nodes(piRow, '.up-sp').find(b => b.attributes['data-slot-id'] === 'work-pi');
-  assert.ok(workPiPill, 'expected Work Pi slot pill');
-
-  // Hovering/focusing inactive Pi pill or hovering/clicking Pi row must not dim Claude charts/rows.
+  // Hovering/focusing an inactive Pi account or hovering/clicking a Pi row must not dim Claude charts/rows.
   const claudeRow = nodes(pop.el, '.up-hr').find(r => r.attributes['data-k'] === 'claude');
   workPiPill.emit('mouseenter');
   workPiPill.emit('focus');
   pop.el.emit('mouseover', { target: piRow });
   pop.el.emit('click', { target: piRow });
+  pop.el.emit('click', { target: workPiPill });
   assert.ok(!claudeRow.className.includes('is-dim'), 'Pi hover/focus must not dim Claude row');
   assert.ok(nodes(pop.el, '.up-ser').every(n => !n.className.includes('is-dim') && !n.className.includes('is-preview-base')),
     'Pi hover/focus must not dim Claude chart series');
 
-  // Clicking Work Pi switches the pi-rpc slot via POST /api/account/slots/switch.
-  workPiPill.emit('click', { stopPropagation() {} }); await flush();
+  // Holding Work Pi switches the pi-rpc slot via POST /api/account/slots/switch.
+  assert.equal(switchCalls.length, 0, 'a click never switches');
+  workPiPill.emit('pointerdown', { button: 0, pointerId: 3, target: workPiPill });
+  env.now(now + 800);
+  workPiPill.emit('pointerup', { pointerId: 3 }); await flush();
   assert.equal(switchCalls.length, 1);
   assert.deepEqual(switchCalls[0], { harness: 'pi-rpc', slot_id: 'work-pi' });
 
@@ -368,12 +383,13 @@ test('usage popover helpers live in usage-popover-slots.js, both popover fragmen
     const size = fs.statSync(__dirname + '/assets/' + name).size;
     assert.ok(size < 40960, name + ' is ' + size + ' bytes');
   }
-  assert.match(USAGE_SOURCE, /function buildSlotPills\(harness\)/);
+  assert.doesNotMatch(USAGE_SOURCE, /function buildSlotPills\(/, 'Group 1 slot pills are retired');
   assert.match(USAGE_SOURCE, /function drawGroup1\(now\)/);
+  assert.match(USAGE_SOURCE, /HOLD_DURATION_MS = 750\b/);
   assert.ok(!fs.readFileSync(__dirname + '/assets/usage-popover.js', 'utf8').includes('function buildSlotPills'), 'slot helpers must have moved out of usage-popover.js');
 });
 
-test('agy multi-slot popover renders clickable slot pills, switches via the API, lists agy sessions, and keeps single-slot agy read-only', async () => {
+test('agy multi-slot popover renders account blocks, switches by whole-block hold via the API, lists agy sessions, and keeps single-slot agy read-only', async () => {
   const at = Date.UTC(2026, 10, 29, 9, 0), observed = at - 5 * 60000;
   const reset5h = observed + 3 * 3600000, resetWk = observed + 4 * 86400000;
   const env = environment(at, 'en');
@@ -419,21 +435,30 @@ test('agy multi-slot popover renders clickable slot pills, switches via the API,
   assert.equal(agyGroup.attributes['data-readonly-slot'], undefined, 'multi-slot agy must not be read-only');
   assert.equal(agyGroup.attributes['data-slot-harness'], 'agy');
   assert.equal(nodes(agyGroup, '.up-pill').filter(n => n.textContent === 'Single account').length, 0);
-  const pills = nodes(agyGroup, '.up-sp');
-  assert.deepEqual(pills.map(p => p.attributes['data-slot-id']), ['default', 'work']);
-  assert.deepEqual(pills.map(p => p.attributes['aria-pressed']), ['true', 'false']);
-  assert.ok(pills.every(p => p.attributes['data-slot-harness'] === 'agy'));
+  assert.equal(nodes(agyGroup, '.up-sp').length, 0, 'Group 1 renders no slot pills');
+  assert.equal(agyGroup.querySelector('.up-hg-count').textContent, '2 accounts · 2 buckets');
+  const blocks = nodes(agyGroup, '.up-ag-acct-block');
+  assert.deepEqual(blocks.map(p => p.attributes['data-slot-id']), ['default', 'work']);
+  assert.deepEqual(blocks.map(p => p.attributes['data-active']), ['true', 'false']);
+  assert.ok(blocks.every(p => p.attributes['data-slot-harness'] === 'agy'));
+  assert.equal(nodes(blocks[0], '.up-ag-subrow').length, 1, 'active account renders its live bucket rows');
+  assert.equal(nodes(blocks[0], '.up-nc-live').length, 2);
 
-  // agy keeps one probed quota set: hovering an inactive pill shows no preview cells.
-  pills[1].emit('mouseenter');
+  // An unprobed inactive account collapses to one line; hovering it fetches nothing.
+  const fetchBefore = env.calls.length;
+  assert.equal(nodes(blocks[1], '.up-ag-subrow').length, 0);
+  assert.equal(nodes(blocks[1], '.up-acct-nocache').length, 1);
+  blocks[1].emit('mouseenter');
   assert.equal(nodes(pop.el, '.up-nc-prev').length, 0);
-  assert.equal(nodes(pop.el, '.up-hr-nocache').filter(n => !n.hidden).length, 0);
-  pills[1].emit('mouseleave');
+  assert.equal(env.calls.length, fetchBefore);
+  blocks[1].emit('mouseleave');
 
-  pills[1].emit('click', { stopPropagation() {} }); await flush();
-  assert.deepEqual(switchCalls[0], { harness: 'agy', slot_id: 'work' });
-  const after = nodes(pop.el.querySelector('.up-hg'), '.up-sp');
-  assert.deepEqual(after.map(p => p.attributes['aria-pressed']), ['false', 'true']);
+  blocks[1].emit('pointerdown', { button: 0, pointerId: 2, target: blocks[1] });
+  env.now(at + 750);
+  blocks[1].emit('pointerup', { pointerId: 2 }); await flush();
+  assert.deepEqual(switchCalls, [{ harness: 'agy', slot_id: 'work' }]);
+  const after = nodes(pop.el.querySelector('.up-hg'), '.up-ag-acct-block');
+  assert.deepEqual(after.map(p => p.attributes['data-active']), ['false', 'true']);
 
   // agy conversations appear in the sessions drawer with slot pills.
   assert.equal(pop.el.querySelector('.up-sess-hd').getAttribute('aria-expanded'), 'true');
@@ -452,7 +477,7 @@ test('agy multi-slot popover renders clickable slot pills, switches via the API,
   const m2 = env2.window.WsUsage.mount(env2.doc, env2.top, { accountSwitcher: true }); await flush();
   const p2 = m2.makePopover(() => {}, () => {}); p2.open(); await flush();
   assert.notEqual(p2.el.attributes['data-layout'], 'empty');
-  assert.equal(nodes(p2.el.querySelector('.up-hg'), '.up-sp').length, 2);
+  assert.equal(nodes(p2.el.querySelector('.up-hg'), '.up-ag-acct-block').length, 2);
   p2.close();
 });
 
