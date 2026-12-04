@@ -157,11 +157,17 @@ const probe = () => {
       assert.equal(await frame.evaluate(() => window.__inlineObserved.size), 1);
       assert.equal(await frame.locator('.d-exp-preview:visible').count(), 0);
       await frame.evaluate(() => window.WsCards.list('explorer').forEach(c => c.close()));
-      // Existing sidebar route still uses its independent overlay pane.
-      await frame.locator('#ctabs [data-ctab="files"]').click();
-      await frame.locator('#files .fentry[data-entry="file000.txt"]').click();
-      await frame.locator('.dgrid > .file-preview-pane .pv-txt').waitFor({ state: 'visible' });
-      assert.equal(await frame.locator('.dgrid > .file-preview-pane .pv-txt').textContent(), 'x');
+      // The Files access beside the conversation (the retired sidebar's
+      // successor) is an explorer on its own conversation-gallery page; a file
+      // it opens previews inline there, on that page.
+      const tabId = await frame.evaluate(() => window.WsCards.convo.focusKind('explorer', true));
+      assert.ok(tabId && tabId !== 'main', 'Files opens a conversation-gallery tab');
+      assert.equal(await frame.locator('#conv-gal').getAttribute('data-cv-active'), tabId);
+      const cvCard = frame.locator('#conv-pages .bcard[data-kind="explorer"]');
+      await cvCard.locator('.fentry[data-entry="file000.txt"]').click();
+      await cvCard.locator('.d-exp-preview .pv-txt').waitFor({ state: 'visible' });
+      assert.equal(await cvCard.locator('.d-exp-preview .pv-txt').textContent(), 'x');
+      assert.equal(await frame.locator('#conv-gal').getAttribute('data-cv-active'), tabId, 'the preview keeps the gallery page');
       assert.deepEqual(errors, []);
       console.log(`${width}px: inline content/page retention, responsive/manual split, drag/clamps/reset, Escape/focus, detach/undock, warm swap and sidebar PASS`);
       await context.close();

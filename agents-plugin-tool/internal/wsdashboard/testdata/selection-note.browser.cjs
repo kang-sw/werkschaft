@@ -33,7 +33,7 @@ async function select(page, start, end = start) {
       await goSession('livesession');
       await page.locator('#quote-first').waitFor({ state: 'attached' });
       // Use the existing board tab control at narrow widths.
-      if (!(await page.locator('#quote-first').isVisible())) await page.locator('[data-tab="board"]').first().click();
+      if (!(await page.locator('#quote-first').isVisible())) await page.locator('#conv-right-group [data-cv-right="board"]').click();
       const pop = view.locator('[data-wbmention-pop]'), input = view.getByRole('textbox', { name: 'Note about this selection (optional)' });
       const val = l => l.evaluate(e => ('value' in e) ? e.value : e.textContent);
       const bundles = view.locator('#ctext + .wsc-editor .wsc-mention');

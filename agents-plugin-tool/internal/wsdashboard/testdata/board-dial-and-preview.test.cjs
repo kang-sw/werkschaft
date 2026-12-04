@@ -634,6 +634,57 @@ test('gal-rail-preview hover, drag-hover, spring WAAPI, Escape, and 0-write unch
   assert.equal(dom.stats.rafs, 0, 'zero idle rAF in gal-rail-preview');
 });
 
+test('gal-rail-preview below placement centers under a strip dot and keeps right/left callers', () => {
+  const dom = makeFakeDom();
+  const ctx = vm.createContext({ console, Math, Object, Array, String, Number, JSON, parseInt, isNaN, document: dom.doc, window: { innerWidth: 1200, innerHeight: 800 } });
+  vm.runInContext(previewSrc, ctx);
+  const P = ctx.window.WsGalPreview;
+  const dot = { top: 8, bottom: 36, left: 100, right: 128, width: 28, height: 28 };
+  // Default (4 args) is unchanged: right of the dot, vertically centered.
+  const right = P.computePosition(dot, { width: 200, height: 60 }, 1200, 800);
+  assert.equal(right.side, 'right');
+  assert.equal(right.x, 138);
+  const below = P.computePosition(dot, { width: 200, height: 60 }, 1200, 800, 'below');
+  assert.deepEqual(JSON.parse(JSON.stringify(below)), { x: 14, y: 44, caretX: 100, side: 'below' });
+  // Clamped to the viewport's left pad; the caret still points at the dot.
+  const edge = P.computePosition({ top: 8, bottom: 36, left: 4, right: 32, width: 28, height: 28 }, { width: 200, height: 60 }, 1200, 800, 'below');
+  assert.equal(edge.x, 8);
+  assert.equal(edge.caretX, 10);
+  // Never left of the strip's own left (a frame's left lies under the shell's rail).
+  const inStrip = P.computePosition({ top: 8, bottom: 36, left: 300, right: 328, width: 28, height: 28 }, { width: 260, height: 60 }, 1200, 800, 'below', 288);
+  assert.deepEqual([inStrip.x, inStrip.caretX], [288, 26]);
+  // Never past the viewport bottom.
+  assert.equal(P.computePosition({ top: 770, bottom: 798, left: 600, right: 628, width: 28, height: 28 }, { width: 200, height: 60 }, 1200, 800, 'below').y, 732);
+
+  // A describing host renders title, sub, and split chips below its dot.
+  const ctrl = P.createController();
+  const strip = new dom.El('div', ['conv-strip']);
+  dom.body.appendChild(strip);
+  const page = new dom.El('button', ['gal-dot', 'page']);
+  page._rect = dot;
+  strip.appendChild(page);
+  ctrl.attach({
+    railEl: strip, dotsEl: strip, placement: 'below',
+    describe: el => el === page ? { iconHref: '#l-globe', iconState: 'card', title: 'Docs', sub: '2-split page',
+      chips: [{ iconHref: '#l-globe', iconState: 'card', title: 'Docs' }, { iconHref: '#l-square-terminal', iconState: 'card', title: 'zsh' }] } : null
+  });
+  strip.dispatch('pointerover', { target: page });
+  const pop = dom.body.children.find(ch => ch.cls.has('gal-pop'));
+  assert.ok(pop);
+  assert.equal(pop.hidden, false);
+  assert.equal(pop.getAttribute('data-mode'), 'strip');
+  assert.equal(pop.getAttribute('data-side'), 'below');
+  assert.equal(pop.querySelector('.gal-pop-strip-t').textContent, 'Docs');
+  assert.equal(pop.querySelector('.gal-pop-strip-sub').textContent, '2-split page');
+  assert.equal(pop.querySelector('.gal-pop-chips').children.length, 2);
+  // Unchanged hover performs no writes.
+  dom.stats.writes = 0;
+  strip.dispatch('pointerover', { target: page });
+  assert.equal(dom.stats.writes, 0);
+  ctrl.hide();
+  assert.equal(pop.hidden, true);
+});
+
 test('dial resting scrim is a hit-test-free tonal gradient that yields to the bloom', () => {
   const css = readAssetSource('wsdashboard', 'dashboard-gallery.css');
   const rule = (sel) => {

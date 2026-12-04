@@ -9,9 +9,9 @@
   // undocks a topic.
   function fetchMissing() {
     var epoch = mountEpoch, owner = opt;
-    function missing() { return Object.keys(topics).filter(function (k) { return topics[k].pinned && !topics[k].el; }); }
+    function missing() { return Object.keys(topics).filter(function (k) { return docked(topics[k]) && !topics[k].el; }); }
     function gone(list) {
-      list.forEach(function (k) { gal = G.undock(gal, "t:" + k); delete topics[k]; });
+      list.forEach(function (k) { gal = G.undock(gal, "t:" + k); if (cv) cv = G.cvRemove(cv, "t:" + k); delete topics[k]; });
       sync();
       arrange(null);
       persist();
@@ -26,7 +26,7 @@
         var got = [];
         Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), function (t) {
           var r = topics[t.getAttribute("data-topic")];
-          if (r && r.pinned && !r.el) { r.el = t; got.push(t); }
+          if (r && docked(r) && !r.el) { r.el = t; got.push(t); }
         });
         if (got.length) {
           arrange(null);
@@ -219,8 +219,9 @@
     });
     Object.keys(topics).forEach(function (k) {
       var n = topics[k].el;
-      if (n && galEl.contains(n) && n.parentNode) n.parentNode.removeChild(n);
+      if (n && (galEl.contains(n) || (cvPages && cvPages.contains(n))) && n.parentNode) n.parentNode.removeChild(n);
     });
+    cvUnmount();
     topics = {};
     [pageEls, paneEls, splitEls, divEls].forEach(function (map) {
       Object.keys(map).forEach(function (k) { var n = map[k]; if (n.parentNode) n.parentNode.removeChild(n); });
@@ -250,6 +251,7 @@
 
   window.WsCards = {
     icon: licon,
+    convo: convoAPI,
     register: function (name, kind) { kinds[name] = kind; },
     // mount starts the framework on the board region el and restores the
     // stored cards, topics and gallery. o: key (the storage key), load and
@@ -283,6 +285,7 @@
         if (filterValues.indexOf(stateFilter) < 0) stateFilter = "all";
       }
       auditStart();
+      cvLoading = !!o.convo;
       var s = stored();
       var hadStoredRecord = raw() !== null;
       storedSys = loadSysActive();
@@ -294,8 +297,10 @@
       gal = G.load(raw(), function (c) { return typeof c.kind === "string" && !!kinds[c.kind]; });
       s.topics.forEach(function (r) { topics[r.n] = { name: r.n, pinned: +r.p || 0, at: +r.a || 0, bar: r.b === null ? null : +r.b || 0, folded: !!r.f, rank: r.rank, el: null }; });
       s.cards.forEach(function (r) { add(r.kind, r); });
+      cvMount();
       sync();
-      cards.slice().forEach(function (c) { if (c.k.unpinCloses && !c.pinned) c.close(); });
+      cvLoading = false;
+      cards.slice().forEach(function (c) { if (c.k.unpinCloses && !docked(c)) c.close(); });
       cards.forEach(function (c) { c.paint(); });
       onCardsMountGlobal(first);
       board.insertBefore(toolbar, board.firstChild);
@@ -304,7 +309,7 @@
       releaseSessionHold();
       syncHoldAll();
       if (!first) { fetchMissing(); return; }
-      [board, galEl].forEach(function (box) {
+      [board, galEl, cvPages].filter(Boolean).forEach(function (box) {
         box.addEventListener("toggle", syncHoldAll, true);
         box.addEventListener("pointerdown", function (e) { titlePressStart(e); dragStart(e); });
         box.addEventListener("click", function (e) {
@@ -417,7 +422,7 @@
     onGalleryChange: function (fn) { if (typeof fn === "function") galListeners.push(fn); },
     galleryWidth: function () { return bgalW; },
     docked: function () { return pinned().map(function (u) { return u.el; }); },
-    isDocked: function (n) { return !!(n && galEl && n.parentNode && n.parentNode.classList && n.parentNode.classList.contains("gal-pane") && galEl.contains(n)); },
+    isDocked: function (n) { return !!(n && galEl && n.parentNode && n.parentNode.classList && n.parentNode.classList.contains("gal-pane") && (galEl.contains(n) || (cvPages && cvPages.contains(n)))); },
     wrap: function (sec) { return topicName(sec) === null ? null : wrapTopic(sec); },
     activate: activate,
     toolbar: function () { return toolbar; },
@@ -430,7 +435,7 @@
     },
     // pinnedTopic tells whether a topic name is docked on this page (its
     // node stands in a pane).
-    pinnedTopic: function (name) { var r = topics[name]; return !!(r && r.pinned && r.el); },
+    pinnedTopic: function (name) { var r = topics[name]; return !!(r && docked(r) && r.el); },
     // isFourCol tells whether Band 4 (true 4-column mode) is active now.
     isFourCol: isFourCol,
     // relayout places everything again after the page's layout changed

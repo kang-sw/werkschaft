@@ -21,7 +21,7 @@ const screenshots = process.env.MODEL_HISTORY_SCREENSHOTS || '';
       await host.waitFor({ state: 'visible' });
       const page = await (await host.elementHandle()).contentFrame();
       await page.locator('#r-entries .centries [data-entry]').first().waitFor({ state: 'attached' });
-      if (!(await page.locator('#convo').isVisible())) await page.locator('[data-tab="convo"]').first().click();
+      if (!(await page.locator('#convo').isVisible())) await page.locator('#tabbar [data-tab="convo"], #conv-sys-group [data-tab-id="main"]').first().click();
       // The initial stream sends mode; entries already match the page's held hash.
       const deadline = Date.now() + 15000;
       while (!events.some(e => e.event === 'region' && e.data.name === 'mode')) {

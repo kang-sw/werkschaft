@@ -24,8 +24,10 @@
     var out = [];
     var b = doc.getElementById("r-board");
     var g = doc.getElementById("bgal");
+    var c = doc.getElementById("conv-pages");
     if (b) out.push(b);
     if (g) out.push(g);
+    if (c) out.push(c);
     return out;
   }
 

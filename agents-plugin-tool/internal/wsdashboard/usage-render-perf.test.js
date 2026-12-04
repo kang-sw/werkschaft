@@ -548,9 +548,10 @@ test('Bundle A-2 charts & popover: stacked compositor layers, conditional setPre
   assert.equal(env.rafs[1].cancelled, true);
   assert.equal(focusLayers.some(n => hasClass(n, 'is-focus')), false);
 
-  // setPreview() via inactive slot pill mouseenter does NOT call place() when popover dimensions stay unchanged.
-  const workPill = collectNodes(pop.el, n => hasClass(n, 'up-sp') && n.getAttribute('data-slot-id') === 'work')[0];
+  // setPreview() via inactive account row mouseenter does NOT call place() when popover dimensions stay unchanged.
+  const workPill = collectNodes(pop.el, n => hasClass(n, 'up-acct-row') && n.getAttribute('data-slot-id') === 'work')[0];
   assert.ok(workPill);
+  assert.equal(env.rafs.length, 2, 'building hold targets schedules no animation frame');
   const placesBeforePreview = placeCount;
   workPill.emit('mouseenter', {});
   assert.equal(placeCount, placesBeforePreview, 'setPreview skips place() when popover size is unchanged');

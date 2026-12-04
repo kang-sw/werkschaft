@@ -454,7 +454,7 @@
     toggle.type = "button";
     var destroyed = false, manual = null, orient = "row", ratios = { row: 0.40, col: 0.42 };
     var width = 0, height = 0, raf = null, drag = null, listeners = [];
-    function docked() { return cards.isDocked ? cards.isDocked(c.el) : !!c.pinned; }
+    function docked() { return cards.isDocked ? cards.isDocked(c.el) : !!(c.pinned || c.convo); }
     function listen(el, type, fn) {
       el.addEventListener(type, fn);
       listeners.push(function () { el.removeEventListener(type, fn); });

@@ -135,7 +135,7 @@ async function setExactToolbarWidth(page, target) {
   for (let i = 0; i < 16; i++) {
     await settle(page);
     if (!(await page.locator('#bcol').isVisible())) {
-      await page.locator('[data-tab="board"]').first().click();
+      await page.locator('#conv-right-group [data-cv-right="board"]').click();
       await settle(page);
     }
     const actual = (await page.locator('.board-toolbar').boundingBox()).width;
@@ -185,7 +185,7 @@ function assertSingleRow(m, label) {
       await page.goto(`${base}/s/tbcollapse?lang=${lang}&theme=light`, { waitUntil: 'domcontentloaded' });
       await page.locator('.board-toolbar').waitFor({ state: 'attached', timeout: 10000 });
       if (!(await page.locator('#bcol').isVisible())) {
-        await page.locator('[data-tab="board"]').first().click();
+        await page.locator('#conv-right-group [data-cv-right="board"]').click();
       }
       // Allow the exact-width sweep to reach full mode past the 1600px
       // docked-rail stage cap (--pbw); adding the 9th filter button ("Tickets")
@@ -351,7 +351,7 @@ function assertSingleRow(m, label) {
         await page.setViewportSize({ width: vw, height: 800 });
         await settle(page);
         if (!(await page.locator('#bcol').isVisible())) {
-          await page.locator('[data-tab="board"]').first().click();
+          await page.locator('#conv-right-group [data-cv-right="board"]').click();
           await settle(page);
         }
         const m = await measureToolbar(page);

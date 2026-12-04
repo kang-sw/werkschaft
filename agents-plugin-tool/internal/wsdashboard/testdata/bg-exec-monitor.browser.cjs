@@ -200,9 +200,73 @@ async function main() {
       await page.screenshot({ path: path.join(shotsDir, 'after-dark-narrow-480.png') });
     }
 
-    // Restore desktop viewport for light theme + hold-to-stop + readonly tests.
+    // 6b. 1600x900 docked-rail + narrow split conversation column:
+    //     #bgpop must clear #rail on the left, stay within viewport on the right,
+    //     reposition when rail width changes while open, and toggle shell data-fpopover.
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.evaluate(() => {
+      if (window.WsIdeShell) {
+        window.WsIdeShell.setCollapsed(false);
+        window.WsIdeShell.setWidth(280);
+      }
+    });
+    await view.evaluate(() => {
+      const grid = document.querySelector('.dgrid.live');
+      if (grid) grid.setAttribute('data-layout', 'split');
+      document.documentElement.setAttribute('data-convow', '');
+      document.documentElement.style.setProperty('--convow', '320px');
+    });
+    await page.waitForFunction(() => {
+      const rail = document.getElementById('rail');
+      return !!rail && rail.getBoundingClientRect().width >= 200 && document.documentElement.hasAttribute('data-fpopover');
+    }, null, { timeout: 5000 });
+    await view.waitForFunction(() => {
+      const pop = document.getElementById('bgpop');
+      return !!pop && pop.getBoundingClientRect().left >= 280;
+    }, null, { timeout: 5000 });
+    const railRect = await page.locator('#rail').boundingBox();
+    const dockedGeom = await view.evaluate(() => {
+      const pop = document.getElementById('bgpop').getBoundingClientRect();
+      return { left: pop.left, right: pop.right, width: pop.width, innerWidth: window.innerWidth };
+    });
+    assert.ok(railRect && railRect.width >= 200, `expected docked rail at 1600x900: ${JSON.stringify(railRect)}`);
+    assert.ok(dockedGeom.left >= (railRect.x + railRect.width) - 0.5, `popover occluded by docked rail: pop=${JSON.stringify(dockedGeom)} rail=${JSON.stringify(railRect)}`);
+    assert.ok(dockedGeom.right <= dockedGeom.innerWidth + 0.5, `popover right overflow at 1600x900: ${JSON.stringify(dockedGeom)}`);
+
+    // Widening the docked rail while #bgpop is open must reposition #bgpop clear of the rail.
+    await page.evaluate(() => { window.WsIdeShell?.setWidth?.(340); });
+    await view.waitForFunction(() => {
+      const pop = document.getElementById('bgpop');
+      return !!pop && pop.getBoundingClientRect().left >= 340;
+    }, null, { timeout: 5000 });
+    const wideRailRect = await page.locator('#rail').boundingBox();
+    const widePopRect = await view.evaluate(() => document.getElementById('bgpop').getBoundingClientRect().toJSON());
+    assert.ok(widePopRect.left >= (wideRailRect.x + wideRailRect.width) - 0.5, `popover must reposition past widened rail: pop=${JSON.stringify(widePopRect)} rail=${JSON.stringify(wideRailRect)}`);
+
+    // Closing #bgpop clears shell data-fpopover; reopening sets it again and preserves rail clearance.
+    await view.locator('#bgpop .bgp-row[data-bg-id="exec_l1_run"]').focus();
+    await page.keyboard.press('Escape');
+    await view.waitForFunction(() => document.getElementById('bgpop')?.hidden === true, null, { timeout: 3000 });
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-fpopover'), null, { timeout: 3000 });
+    await view.locator('#bgbadge').click();
+    await view.waitForSelector('#bgpop:not([hidden])', { timeout: 5000 });
+    await view.waitForSelector('#bgpop .bgp-row', { timeout: 5000 });
+    await view.waitForSelector('#bgpop .bgp-tail .bgp-line', { timeout: 5000 });
+    await page.waitForFunction(() => document.documentElement.hasAttribute('data-fpopover'), null, { timeout: 3000 });
+    const reopenPopRect = await view.evaluate(() => document.getElementById('bgpop').getBoundingClientRect().toJSON());
+    assert.ok(reopenPopRect.left >= (wideRailRect.x + wideRailRect.width) - 0.5, `reopened popover occluded by rail: pop=${JSON.stringify(reopenPopRect)} rail=${JSON.stringify(wideRailRect)}`);
+
+    // Restore default split/rail/viewport before light theme + hold-to-stop + readonly tests.
+    await page.evaluate(() => { window.WsIdeShell?.setWidth?.(280); });
+    await view.evaluate(() => {
+      const grid = document.querySelector('.dgrid.live');
+      if (grid) grid.removeAttribute('data-layout');
+      document.documentElement.removeAttribute('data-convow');
+      document.documentElement.style.removeProperty('--convow');
+    });
     await page.setViewportSize({ width: 1280, height: 860 });
-    await sleep(200);
+    await view.waitForFunction(() => window.innerWidth === 1280, null, { timeout: 3000 });
+    await sleep(150);
 
     // 7. Light theme parity screenshot.
     await page.emulateMedia({ colorScheme: 'light' });

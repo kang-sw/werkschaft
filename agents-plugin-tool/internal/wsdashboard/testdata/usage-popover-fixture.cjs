@@ -1,6 +1,7 @@
-// Fixture builder mirroring ai-docs/assets/mockups/261128/usage-popup-rework/mock-api.js
-// scenarios (multi, over, unauth) extended with Phase 1 slotPreviews (visited + never-visited
-// inactive slots) and real /api/account/status conversations shape.
+// Fixture builder mirroring ai-docs/assets/mockups/261204/usage-popover-multi-account-rows/mock-api.js
+// account scenarios (single, mixed, expanded) x inactive-cache modes (full, partial), plus the
+// over-pace (over) and sign-in (unauth) smoke scenarios, with Phase 1 slotPreviews (Claude/Codex
+// flat records, AgY per-group records) and the real /api/account/status conversations shape.
 'use strict';
 
 const H = 3600000;
@@ -62,33 +63,60 @@ function windowFor(now, kind, spec, key, slotId) {
   return { win: { kind, percent: spec.pct, resetsAt, asOf }, samples };
 }
 
+// Keys are harness:slot[:group]; AgY quota is per bucket group.
 const BASE = {
   'claude:default': { five_hour: { f: 0.62, pct: 38 }, seven_day: { f: 0.57, pct: 54 } },
   'claude:work': { five_hour: { f: 0.62, pct: 71, gaps: [[0.30, 0.42]] }, seven_day: { f: 0.57, pct: 33 } },
-  'claude:personal': { five_hour: { f: 0.62, pct: 12 }, seven_day: { f: 0.57, pct: 20, gaps: [[0.2, 0.3]] } },
+  'claude:alt': { five_hour: { f: 0.62, pct: 12 }, seven_day: { f: 0.57, pct: 20, gaps: [[0.2, 0.3]] } },
   'codex:default': { five_hour: { f: 0.46, pct: 27 }, seven_day: { f: 0.41, pct: 61 } },
   'codex:team-a': { five_hour: { f: 0.46, pct: 64 }, seven_day: { f: 0.41, pct: 22, gaps: [[0.5, 0.62]] } },
-  'agy:gemini': { five_hour: { f: 0.30, pct: 22 }, seven_day: { f: 0.33, pct: 40 } },
-  'agy:claude_gpt': { five_hour: { f: 0.84, pct: 55 }, seven_day: { f: 0.72, pct: 28 } },
+  'agy:default:gemini': { five_hour: { f: 0.30, pct: 22 }, seven_day: { f: 0.33, pct: 40 } },
+  'agy:default:claude_gpt': { five_hour: { f: 0.84, pct: 55 }, seven_day: { f: 0.72, pct: 28 } },
+  'agy:work:gemini': { five_hour: { f: 0.30, pct: 47 }, seven_day: { f: 0.33, pct: 18 } },
+  'agy:work:claude_gpt': { five_hour: { f: 0.84, pct: 9 }, seven_day: { f: 0.72, pct: 63 } },
 };
 
 const OVER = {
   'claude:default': { five_hour: { f: 0.55, pct: 84, gaps: [[0.30, 0.46]] }, seven_day: { f: 0.50, pct: 71 } },
   'codex:default': { five_hour: { f: 0.40, pct: 66 }, seven_day: { f: 0.74, pct: 88, gaps: [[0.40, 0.55]] } },
-  'agy:gemini': { five_hour: { f: 0.30, pct: 49 }, seven_day: { f: 0.33, pct: 61 } },
-  'agy:claude_gpt': { five_hour: { f: 0.84, pct: 93 }, seven_day: { f: 0.72, pct: 46 } },
+  'agy:default:gemini': { five_hour: { f: 0.30, pct: 49 }, seven_day: { f: 0.33, pct: 61 } },
+  'agy:default:claude_gpt': { five_hour: { f: 0.84, pct: 93 }, seven_day: { f: 0.72, pct: 46 } },
 };
 
-function createScenarioFixture(scenario = 'multi', now = Date.UTC(2026, 10, 28, 12, 30)) {
-  const slots = {
-    claude: { list: [{ id: 'default', label: 'Default' }, { id: 'work', label: 'Work' }, { id: 'personal', label: 'Personal' }], active: 'default' },
-    codex: { list: [{ id: 'default', label: 'Default' }, { id: 'team-a', label: 'Team-A' }], active: 'default' },
-  };
+// Slot lists per account scenario (labels follow the mockup's email-style account names).
+// partialMiss marks inactive accounts whose cache is absent in the "partial" mode.
+function slotLists(scenario) {
+  const def = { id: 'default', label: 'Default' };
+  if (scenario === 'single') {
+    return { claude: [def], codex: [def], agy: [def], 'pi-rpc': [def] };
+  }
+  const piList = [def, { id: 'work-or', label: 'work-openrouter' }];
+  const agyList = [def, { id: 'work', label: 'work@company.com', partialMiss: true }];
+  if (scenario === 'expanded') {
+    return {
+      claude: [def, { id: 'work', label: 'work@company.com' }, { id: 'alt', label: 'alt-dev@gmail.com', partialMiss: true }],
+      codex: [def, { id: 'team-a', label: 'team-a@company.com', partialMiss: true }],
+      agy: agyList,
+      'pi-rpc': piList,
+    };
+  }
+  // mixed (default), over and unauth share the mockup's mixed account layout.
+  return { claude: [def, { id: 'work', label: 'work@company.com' }], codex: [def], agy: agyList, 'pi-rpc': piList };
+}
+
+function createScenarioFixture(scenario = 'mixed', options = {}) {
+  const now = options.now || Date.UTC(2026, 10, 28, 12, 30);
+  const cache = options.cache === 'partial' ? 'partial' : 'full';
+  const lists = slotLists(scenario);
+  const slots = {};
+  for (const h of Object.keys(lists)) slots[h] = { list: lists[h], active: 'default' };
   const conversations = [
     { id: 'c-101', backend: 'claude', label: 'usage popover rework · 목업 정리', account_slot_id: 'default' },
-    { id: 'c-102', backend: 'claude', label: 'ticket 리뷰 라운드 2', account_slot_id: 'default', pending_account_slot: 'work' },
     { id: 'x-201', backend: 'codex', label: 'dispatch 리팩터링', account_slot_id: 'default' },
   ];
+  if (slots.claude.list.length > 1) {
+    conversations.splice(1, 0, { id: 'c-102', backend: 'claude', label: 'ticket 리뷰 라운드 2', account_slot_id: 'default', pending_account_slot: 'work' });
+  }
   const claudeStaleMin = scenario === 'over' ? 42 : 0;
   const unauth = scenario === 'unauth';
   const specFor = key => (scenario === 'over' && OVER[key]) || BASE[key];
@@ -109,10 +137,18 @@ function createScenarioFixture(scenario = 'multi', now = Date.UTC(2026, 10, 28, 
     };
   }
 
+  // Cache age per inactive account: Claude 12m, Codex 25m, AgY 8m; partial mode drops partialMiss slots.
+  const AGE = { claude: 12, codex: 25, agy: 8 };
+  function cachedInactive(harness) {
+    const s = slots[harness];
+    return s.list.filter(x => x.id !== s.active && !(cache === 'partial' && x.partialMiss));
+  }
+
   function usagePayload() {
     const entries = [];
     let samples = [];
     const push = r => { entries.push(r.entry); samples = samples.concat(r.samples); };
+    const agyActive = slots.agy.active;
     push(buildEntry('claude', '', 'claude:' + slots.claude.active, claudeStaleMin, slots.claude.active));
     if (unauth) {
       entries.push({ harness: 'codex', group: '', status: 'sign-in required', windows: [] });
@@ -120,22 +156,25 @@ function createScenarioFixture(scenario = 'multi', now = Date.UTC(2026, 10, 28, 
       entries.push({ harness: 'agy', group: 'claude_gpt', status: 'sign-in required', windows: [] });
     } else {
       push(buildEntry('codex', '', 'codex:' + slots.codex.active, 0, slots.codex.active));
-      push(buildEntry('agy', 'gemini', 'agy:gemini', 0, ''));
-      push(buildEntry('agy', 'claude_gpt', 'agy:claude_gpt', 0, ''));
+      push(buildEntry('agy', 'gemini', 'agy:' + agyActive + ':gemini', 0, ''));
+      push(buildEntry('agy', 'claude_gpt', 'agy:' + agyActive + ':claude_gpt', 0, ''));
     }
-    // slotPreviews: claude:work cached 12m ago, codex:team-a cached 25m ago; claude:personal never visited (omitted).
     const slotPreviews = {};
-    if (slots.claude.active !== 'work') {
-      const w = buildEntry('claude', '', 'claude:work', 12, 'work');
-      slotPreviews.claude = { work: { asOf: w.entry.asOf, windows: w.entry.windows, samples: w.samples } };
-    } else {
-      const d = buildEntry('claude', '', 'claude:default', 2, 'default');
-      slotPreviews.claude = { default: { asOf: d.entry.asOf, windows: d.entry.windows, samples: d.samples } };
+    for (const h of unauth ? ['claude'] : ['claude', 'codex']) {
+      for (const x of cachedInactive(h)) {
+        const e = buildEntry(h, '', h + ':' + x.id, AGE[h], x.id);
+        (slotPreviews[h] = slotPreviews[h] || {})[x.id] = { asOf: e.entry.asOf, windows: e.entry.windows, samples: e.samples };
+      }
     }
     if (!unauth) {
-      const otherCx = slots.codex.active === 'default' ? 'team-a' : 'default';
-      const cx = buildEntry('codex', '', 'codex:' + otherCx, 25, otherCx);
-      slotPreviews.codex = { [otherCx]: { asOf: cx.entry.asOf, windows: cx.entry.windows, samples: cx.samples } };
+      for (const x of cachedInactive('agy')) {
+        const groups = {};
+        for (const g of ['gemini', 'claude_gpt']) {
+          const e = buildEntry('agy', g, 'agy:' + x.id + ':' + g, AGE.agy, x.id);
+          groups[g] = { asOf: e.entry.asOf, windows: e.entry.windows, samples: e.samples };
+        }
+        (slotPreviews.agy = slotPreviews.agy || {})[x.id] = { asOf: groups.gemini.asOf, groups };
+      }
     }
     return {
       warnPercent: 80,
@@ -147,15 +186,18 @@ function createScenarioFixture(scenario = 'multi', now = Date.UTC(2026, 10, 28, 
   }
 
   function accountStatusPayload() {
+    const slotMap = {};
+    for (const h of Object.keys(slots)) {
+      slotMap[h] = slots[h].list.map(x => ({ id: x.id, harness: h, label: x.label, active: x.id === slots[h].active }));
+    }
+    const harnessAuth = slots.agy.list.length > 1 ? [] : [
+      { harness: 'agy', label: 'Antigravity', single_slot: true, available: true, probed: true, auth_required: unauth },
+    ];
     return {
       loopback_peer: true,
-      slots: {
-        claude: slots.claude.list.map(x => ({ id: x.id, harness: 'claude', label: x.label, active: x.id === slots.claude.active })),
-        codex: slots.codex.list.map(x => ({ id: x.id, harness: 'codex', label: x.label, active: x.id === slots.codex.active })),
-      },
-      harness_auth: [
-        { harness: 'agy', label: 'Antigravity', single_slot: true, available: true, probed: true, auth_required: unauth },
-      ],
+      slots: slotMap,
+      harness_auth: harnessAuth,
+      pi_runtime: { installed: true },
       conversations: conversations.map(c => ({ process: true, status: 'idle', lifecycle: 'active_on', ...c })),
     };
   }

@@ -43,7 +43,7 @@ async function measure(target, rid) {
   return target.evaluate(sessionId => {
     const root = document.documentElement;
     const bgal = document.getElementById('bgal');
-    const convo = document.querySelector('.dgrid.live > .convo');
+    const convo = document.getElementById('conv-gal') || document.querySelector('.dgrid.live > .convo');
     const bcol = document.getElementById('bcol');
     const grid = document.querySelector('.dgrid.live');
     const r = k => localStorage.getItem(k);
@@ -90,7 +90,7 @@ async function dragEdge(shellPage, frame, edgeSelector, dx) {
   const mid = await frame.evaluate(() => ({
     bgal: localStorage.getItem('ws.dashboard.bgal.w'),
     convow: localStorage.getItem('ws.dashboard.convow'),
-    convoWidth: document.querySelector('.dgrid.live > .convo').getBoundingClientRect().width,
+    convoWidth: (document.getElementById('conv-gal') || document.querySelector('.dgrid.live > .convo')).getBoundingClientRect().width,
     bgalWidth: document.getElementById('bgal').getBoundingClientRect().width
   }));
   await shellPage.mouse.up();

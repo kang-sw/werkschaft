@@ -54,8 +54,6 @@
     if (!live) return;
     b = t.closest("#tabbar [data-tab]");
     if (b) { setTab(b.getAttribute("data-tab")); return; }
-    b = t.closest("#ctabs [data-ctab]");
-    if (b) { setCtab(b.getAttribute("data-ctab")); return; }
   });
 
   // --- link actions: the menu a served page's marked links open ------------

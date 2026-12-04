@@ -17,7 +17,7 @@ const [base, out] = process.argv.slice(2);
      const host=page.locator('iframe.sframe.on'); await host.waitFor();
      const frame=await (await host.elementHandle()).contentFrame();
      await frame.locator('#r-entries').waitFor();
-     if (!(await frame.locator('#convo').isVisible())) await frame.locator('[data-tab="convo"]').first().click();
+     if (!(await frame.locator('#convo').isVisible())) await frame.locator('#tabbar [data-tab="convo"], #conv-sys-group [data-tab-id="main"]').first().click();
      const history=frame.locator('.modelhistory-trigger').first();
      assert.equal(await history.count(),1,'retained model history trigger');
      await history.click();

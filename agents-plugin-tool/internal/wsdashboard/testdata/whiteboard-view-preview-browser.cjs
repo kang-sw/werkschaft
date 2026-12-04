@@ -38,7 +38,7 @@ async function activeSessionFrame(tab) {
       await tab.goto(base + '/s/boardsession');
       const page = await activeSessionFrame(tab);
       const convo = page.locator('#convo');
-      if (!(await convo.isVisible())) await page.locator('[data-tab="convo"]').first().click();
+      if (!(await convo.isVisible())) await page.locator('#tabbar [data-tab="convo"], #conv-sys-group [data-tab-id="main"]').first().click();
       await convo.waitFor({ state: 'visible' });
       const previews = page.locator('.wbupdate-panel-body');
       await previews.nth(3).waitFor({ state: 'attached' });
