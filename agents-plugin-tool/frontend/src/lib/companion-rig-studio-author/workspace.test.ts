@@ -500,6 +500,15 @@ test("Q1: pack refresh preserves standard preview read-only classification", asy
   await f.workspace.pack();
   assert.equal(preview.readOnly, true);
   assert.equal(f.get().readOnly, false);
+
+  // Defense-in-depth: flushQueue's dirty predicate must also exclude stdRef items
+  // so save.ts never loops against dirtyItems().
+  let saveCalls = 0;
+  f.S.saveDirtyBatch = async () => { saveCalls++; };
+  preview.readOnly = false;
+  preview.dirty = true;
+  await f.workspace.flush();
+  assert.equal(saveCalls, 0);
 });
 
 test("Q4: reconciliation and SSE clear sentinel classification and preserve omitted fields", async () => {

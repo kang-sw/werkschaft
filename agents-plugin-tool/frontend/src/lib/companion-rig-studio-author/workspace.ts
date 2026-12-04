@@ -72,7 +72,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   });
   const assertIdle = () => { if (gesture) throw new Error("Finish the active Studio edit before sending"); };
   const flushQueue = createStudioSaveQueue(scope => { assertIdle(); return S.saveDirtyBatch(scope); }, scope =>
-    [...state.items.values()].some(item => item.dirty && !item.readOnly && (scope === "all" || item.kind === "clip-v2")) || (scope === "all" && state.calibrationDirty));
+    [...state.items.values()].some(item => item.dirty && !item.readOnly && !item.stdRef && (scope === "all" || item.kind === "clip-v2")) || (scope === "all" && state.calibrationDirty));
 
   const modals = mountPackModals(S, showError);
   const calibrationStrip = mountCalibrationStrip(S);
