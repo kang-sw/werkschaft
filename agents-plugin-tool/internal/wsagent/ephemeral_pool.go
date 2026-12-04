@@ -49,6 +49,21 @@ var (
 	ErrInvalidJSONResponse = errors.New("ephemeral reply is not valid JSON")
 	// ErrSchemaViolation reports a JSON reply that failed ResponseSchema validation.
 	ErrSchemaViolation = errors.New("ephemeral reply violated response schema")
+	// ErrResponseStartTimeout reports a two-phase call (see
+	// EphemeralRequest.ResponseStartTimeout) whose backend emitted no
+	// turn-activity event before the phase-1 budget, counted from the moment
+	// Send was invoked. It matches context.DeadlineExceeded, so the call log
+	// records it as timed_out/timeout.
+	ErrResponseStartTimeout = fmt.Errorf("ephemeral pool: response start timeout (phase 1): %w", context.DeadlineExceeded)
+	// ErrInferenceTimeout reports a two-phase call whose turn did not end
+	// within EphemeralRequest.InferenceTimeout after its first turn-activity
+	// event (phase 2). It matches context.DeadlineExceeded.
+	ErrInferenceTimeout = fmt.Errorf("ephemeral pool: inference timeout (phase 2): %w", context.DeadlineExceeded)
+	// ErrEphemeralStartFailed matches (errors.Is) every Execute failure that
+	// happens before the prompt is sent: an invalid request schema, an unknown
+	// harness, a closed pool, or a queue/reset/startup failure or timeout. The
+	// returned error keeps its own text and its own errors.Is chain.
+	ErrEphemeralStartFailed = errors.New("ephemeral pool: start failed")
 )
 
 // AcquireSpec identifies an exact warm slot and its rotation/idle policy.
@@ -72,6 +87,28 @@ type EphemeralRequest struct {
 	ResponseSchema json.RawMessage      // optional structured JSON output contract
 	Timeout        time.Duration        // inference budget once ready (0 -> DefaultEphemeralTimeout)
 	Attribution    EphemeralAttribution // optional caller attribution for the in-memory call log
+
+	// ResponseStartTimeout and InferenceTimeout opt one call into a two-phase
+	// turn budget. When either is positive, Timeout and the pool's default
+	// timeout do not apply to the turn; queueing, reset and startup stay under
+	// the pool's StartupTimeout either way.
+	//
+	// Phase 1 (ResponseStartTimeout) runs from the moment Send is invoked until
+	// the first turn-activity event: TurnStart, ModelContent, Retry, a Live
+	// event of any kind other than wslive.KindStatus, TurnEnd, or Fatal.
+	// Metadata-only events (Harness, SessionID, bare TokenUsages, LineEnd) and
+	// KindStatus Live events do not end it. Send itself is selected against
+	// the phase-1 budget, so a blocked Send is cut there too. Expiry returns
+	// ErrResponseStartTimeout.
+	//
+	// Phase 2 (InferenceTimeout) starts when phase 1 is satisfied and bounds
+	// the rest of the turn. Expiry returns ErrInferenceTimeout.
+	//
+	// A zero field inside an opted-in call leaves that phase bounded only by
+	// the caller's context. Both zero keeps today's single Timeout behavior,
+	// including a synchronous Send.
+	ResponseStartTimeout time.Duration
+	InferenceTimeout     time.Duration
 }
 
 // EphemeralPoolOptions configures an EphemeralPool. Zero values use package
