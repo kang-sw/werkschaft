@@ -105,3 +105,30 @@ check("reopening Files has one fresh width control", page.W.toolbar().querySelec
 page.W.unmount();
 check("repeated Files teardown leaves no width control", page.W.toolbar().querySelectorAll(".sheet-width").length, 0);
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
+
+// The global preference crosses session/worktree keys, including empty records.
+boot({}, function () { return []; }, { wide: true, split: true });
+W = page.W; store = page.store;
+function width() { return page.doc.documentElement.style.getPropertyValue("--convow"); }
+W.unmount(); mount("width-source"); page.gridCols = "840px 1036px";
+var widthEdge = page.split.querySelector(".dcv-edge");
+widthEdge.fire("pointerdown", pointer(1000)); widthEdge.fire("pointermove", pointer(1100)); widthEdge.fire("pointerup", pointer(1100));
+check("drag saves globally", store["ws.dashboard.convow"], "940");
+W.unmount(); mount("other-worktree/no-record");
+check("empty destination keeps global width", width(), "940px");
+W.unmount(); store.legacy = JSON.stringify({ cw: 600 }); mount("legacy");
+check("global overrides legacy", width(), "940px");
+page.split.querySelector(".dcv-edge").fire("dblclick", {});
+check("reset stores zero", store["ws.dashboard.convow"], "0");
+W.unmount(); store.legacy = JSON.stringify({ cw: 600 }); mount("legacy");
+check("reset suppresses legacy", width(), "");
+for (var invalid of [null, "invalid", "-4", "Infinity", ""]) {
+  W.unmount();
+  if (invalid === null) delete store["ws.dashboard.convow"]; else store["ws.dashboard.convow"] = invalid;
+  store.legacy = JSON.stringify({ cw: 600 }); mount("legacy");
+  check("legacy fallback: " + invalid, width(), "600px");
+}
+store["ws.dashboard.convow"] = "940";
+boot(store, function () { return []; }, { split: true });
+check("fresh page restores global", width(), "940px");
+if (bad.length) { console.error(bad.join("\n")); process.exit(1); }

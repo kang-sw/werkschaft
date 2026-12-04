@@ -340,7 +340,7 @@
   // The split handle stands in the gap between the conversation and the
   // board of the page's grid (opt.split; the stylesheet shows it where the
   // two stand side by side) and sizes the conversation's column (--convow,
-  // with data-convow, on the root, kept in the record; double click goes
+  // with data-convow, on the root, stored globally; double click goes
   // back to the stylesheet's split): at least CONVW_MIN, and at most what
   // leaves the board SPLITB_MIN.
   function setConvo(w) {
@@ -356,13 +356,23 @@
     var t = (getComputedStyle(opt.split).gridTemplateColumns.match(/[\d.]+(?=px)/g) || []).map(Number);
     return t.length === 2 && t[0] > 0 ? t : null;
   }
+  var CONVO_W_KEY = "ws.dashboard.convow";
+  function loadConvoWidth(legacy) {
+    var raw = null;
+    try { raw = opt && opt.load ? opt.load(CONVO_W_KEY) : null; } catch (e) { /* storage unavailable */ }
+    var n = Number(raw);
+    return raw !== null && raw !== "" && isFinite(n) && n >= 0 ? n : legacy;
+  }
+  function saveConvoWidth() {
+    try { if (opt && opt.save) opt.save(CONVO_W_KEY, String(convow)); } catch (e) { /* storage unavailable */ }
+  }
   function splitHandle(grid) {
     grab("dcv-edge", grid, function () {
       var t = tracks();
       return t ? { w: t[0], max: t[0] + t[1] - SPLITB_MIN } : null;
     }, function (from, dx) {
       setConvo(Math.min(from.w + dx, Math.max(from.max, CONVW_MIN)));
-    }, function () { setConvo(0); });
+    }, function () { setConvo(0); saveConvoWidth(); }, saveConvoWidth);
   }
   // grab makes a width handle (class cls) in host: a press of the main
   // button starts a drag where start() gives its state (null: nothing to
