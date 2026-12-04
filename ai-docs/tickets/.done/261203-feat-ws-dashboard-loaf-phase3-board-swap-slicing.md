@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 97c9a20dfe5dc6ea
 sage-review-completeness-reviewed: 97c9a20dfe5dc6ea
+completed: 2026-12-04
 ---
 
 # Dashboard LoAF Phase 3: time-slice synchronous board region swaps and block unnecessary non-region WS flushes
@@ -81,6 +82,16 @@ Verification:
 - Confirm the existing `cbcdcf6af` Node regression (`frontend-loaf-phase2.test.js#L1599-L1618`) continues to pass without regression (non-region events that do not read board DOM, including `execjobs`, leave pending board swaps coalesced while `mode` and DOM-reading events still flush first).
 - Node regression tests confirming `applyRegions` sub-span breadcrumbs emit stage attribution without adding forced layouts or mutating existing swap semantics.
 
+### Result (87e87c11f) - 2026-12-04
+
+- Landed `WsJank.stage(kind, meta, startPerf, durMs)` and `WsJank.now()` in `dashboard-jank.js`: one accumulated, sanitized breadcrumb per call, never a span stall (the enclosing `board` swap span keeps stall ownership). The board apply in `prepareSwap`/`applyRegions` (`dashboard-board.js`) emits one `kind:"board", op:"apply", region:"board"` crumb per stage — `capture`, `morph`, `history`, `disclosure`, `frames`, `answers`, `decoration`, `post`, `settle` — with per-node stages accumulated across inserted nodes (`count`). No call reordered, no geometry read added, no timing calls when `WsJank` is absent.
+- `cbcdcf6af` pinned: the exact selective-flush set (`conv-reveal|account-changed|openai-consent|wb-items`) is asserted, `execjobs` stays coalesced, `mode` still flushes in `onRegion`. `frontend-loaf-phase1.test.js` is now registered in `frontend_node_suites_test.go`.
+- Measurement harness (274583842, afb808af7): `TestBoardSwapStageProfileBrowser` + `testdata/board-swap-profile.browser.cjs` — 80 topics × (24 markdown/table/code blocks + 96 history entries), 11,030,741 B initial HTML, 8 changed topics × 8 HTTP-acknowledged swaps, real host iframe + `shown` message + WebSocket (a direct `?frame=1` load redirects to the shell, `dashboard.js:70-71`).
+- Pre-fix profile on w5090 (median/max ms): capture 28.7/50.0, morph 9.7/24.2, history 24.3/46.9, settle 21.1/25.0, post 5.5/6.4, others ≤1.1 median; swap 63.3/98.5; LoAF 168.4/294.4, forced 60.5/240.5. The historical ~500 ms pure-JS swap was **not reproduced**; the large LoAFs were deferred `IntersectionObserverCallback` history fills (`stream-view.js:35` → fill/progressBatch → `readyHeight`/keeper `offsetOf`), not `Response.json.then`.
+- `Response.json.then` call-site audit (dashboard assets): rail admission toast (`dashboard-rail.js`), workspace admission toast, companion unread animation restart (intentional), Exec HUD single flush (intentional), daemon-confirm placement, lead-menu placement; plus the live lazy history chain `wbHistoryFetch` (`dashboard-board.js`) → `stream.js`/`stream-navigation.js` hydrate continuations.
+- Verification (w5090): phase1 21/21, phase2 26/26, jank recorder 23/23 (×2), `go vet` and `GOOS=windows go vet` for `./internal/wsdashboard` pass.
+- Decision: the new `WsJank.stage`/`now` helpers make the Route Facts' "no new public symbol" stale; they are internal dashboard recorder API (T0). `boardOverviewHeld` stays retired.
+
 ### Phase 2: Time-slice or reduce dominant board-apply JS cost and audit Response.json.then layout
 
 Using the Phase 1 sub-span profile, bound, time-slice, or optimize the measured pure-JS bottleneck inside `applyRegions` while preserving region update ordering, `BoardViewport` invariants, the no-partial-paint invariant, and session cancellation on reset.
@@ -91,3 +102,15 @@ Verification:
 
 - Deterministic Node counting tests proving the identified `applyRegions` hotspot is bounded/sliced and `Response.json.then` paths perform no read-after-write forced layouts.
 - Playwright browser regression suite and a controlled 15-minute `wsdashboard.jank.v1` live capture confirming elimination of the ~500ms `board` swap LoAF pairs.
+
+### Result (85e7a92f1) - 2026-12-04
+
+- **Decision — reduce, not time-slice:** `applyRegions` stays synchronous. The measured swap (63/99 ms median/max) is far below the 400 ms stall threshold, and slicing would add partial-paint and reset-cancellation risk for no measured gain.
+- **History geometry handoff (wswhiteboard `stream.js`, `stream-navigation.js`):** history init queues fills for a later frame (never the swap's own frame); IntersectionObserver reveals join the shared `resume()` rAF round (one admission read phase across all revealed histories); lazy reveal, target navigation, owner load and rehydrate `restore`/`keep` continuations of the `wbHistoryFetch` → `r.json()` chain only write and hand geometry to epoch-cancelled rAF work (owner loads: next rAF, not idle). Paused/hidden work resumes on visibility; session reset settles queued navigation promises.
+- **Swap-span reductions:** history `restore` builds history/template indexes once per changed subtree (including histories materialized during the pass); capture reuses its row enumeration.
+- **Dashboard JSON handlers:** rail and workspace admission toasts now read anchor geometry before toast writes; the companion `offsetWidth` animation restart and the Exec HUD's designed single flush are intentionally unchanged; daemon-confirm and lead-menu placement remain unmeasured candidates.
+- **Tests:** VM counting tests prove hydration promise tasks perform zero geometry reads, the scheduled frame performs the reads, cancellation performs none, shared IO fill has one admission read phase, swap init admits no history in its own frame, and restore scans are bounded (two history scans + one deferred-template scan over 80 unmatched snapshots). Existing whole-row `WINDOW_PX`, chronological order, anchor, frame readiness and `BoardViewport` tests pass. Review fix b72af56e9 keeps the browser profile's LoAF attribution diagnostic (logged, not asserted) so the browser test is not timing-dependent.
+- **After profile on w5090 (median/max ms):** swap 48.5/81.8, 61.7/84.9, 61.6/77.5, 57.2/73.6 over four runs; LoAF 104.9/143.0, 103.5/176.6, 110.9/173.9, 106.6/151.7 (baseline 168.4/294.4); LoAF forced 41.5/60.8, 43.6/69.3, 44.2/60.1, 41.6/59.5 (baseline 60.5/240.5). Former IO-callback forced layout (144.8–240.5 ms) now lands in the scheduled `stream.js` frame at ~37–69 ms.
+- **Verification (w5090):** `TestBoardSwapStageProfileBrowser` (×4), phase1/phase2 (40)/recorder Node suites, history/history-cache/stream-message Node (11/11), board wiring (`TestBoardFramesMountAtEveryInsert`, `TestBoardKeepWiring`), update-boundary/stability/P3/anchor browser suites, wswhiteboard history script/ready-height/lazy-target/image-refresh/initial-window/load-anchor/auto-fold suites pass; `go vet` and `GOOS=windows go vet` for `./internal/wsdashboard ./internal/wswhiteboard` pass. Pre-existing on base 97b99d4f5 (identical failures on base and branch, untouched): `TestBoardSnapDeck0512Browser` (7 subtests), `TestBoardSnapDeckP4Browser` freePin, dashboard `loaf-hotfix` `sec.hasAttribute` stub.
+- **Limits:** the synthetic fixture uses inline history payloads, so it does not exercise the lazy JSON route (covered by the VM tests only); the live ~500 ms swap was not reproduced.
+- **Owner check after reload:** the controlled 15-minute live desktop `wsdashboard.jank.v1` capture could not be run by a worker; it remains an explicit post-reload owner check to confirm elimination of the ~500 ms `board` swap LoAF pairs on the real board.
