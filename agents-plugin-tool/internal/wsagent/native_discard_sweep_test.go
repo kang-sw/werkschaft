@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type sweepDiscardBackend struct {
@@ -211,6 +213,132 @@ func TestSweepClosedNativeDiscardsReopenRecovery(t *testing.T) {
 			h.holders.out(h.holder(id), turnLines("native-new", "u2", "done")...)
 			h.idle(id)
 		})
+	}
+}
+
+type gatedSweepDiscardBackend struct {
+	ClaudeBackend
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *gatedSweepDiscardBackend) DiscardNativeSession(ctx context.Context, spec DiscardSpec) error {
+	err := b.ClaudeBackend.DiscardNativeSession(ctx, spec)
+	b.once.Do(func() { close(b.entered) })
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return err
+}
+
+func TestSweepClosedNativeDiscardsReopenRace(t *testing.T) {
+	h := newLeadHarness(t)
+	reg := h.opts.Backends[BackendClaude]
+	b := &gatedSweepDiscardBackend{
+		ClaudeBackend: reg.Backend.(ClaudeBackend),
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	reg.Backend = b
+	h.opts.Backends[BackendClaude] = reg
+	h.start()
+
+	id, holder := h.runLead("one")
+	h.holders.out(holder, turnLines("native-old", "u1", "done")...)
+	h.idle(id)
+	if _, err := h.runner.CloseConversation(id); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := h.runner.loadClosedRecord(id)
+	if !ok {
+		t.Fatal("missing closed record")
+	}
+	rec.ClosedAt = h.opts.Now().Add(-24 * time.Hour).Format(time.RFC3339)
+	seedNativeSweepClosed(t, h.runner, rec)
+	nativeFile := sweepClaudeFile(h.runner, rec.SessionID)
+	writeDiscardFile(t, nativeFile)
+	if err := wslive.AppendRing(filepath.Join(wsdashboard.SessionDir(h.dir, id), "ring"), []wslive.RingEntry{{Kind: wslive.RingUser, Text: "retained race sweep evidence"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	releaseOnce := sync.OnceFunc(func() { close(b.release) })
+	sweepDone := make(chan struct{})
+	reopenDone := make(chan struct{})
+	reopenStarted := false
+	t.Cleanup(func() {
+		releaseOnce()
+		<-sweepDone
+		if reopenStarted {
+			<-reopenDone
+		}
+	})
+
+	var sweepN int
+	go func() {
+		defer close(sweepDone)
+		sweepN = h.runner.SweepClosedNativeDiscards(context.Background())
+	}()
+	wstestutil.WaitSignal(t, "sweep holds registration lock inside discard", b.entered)
+
+	// Evict the resident cache entry so Reopen's pre-lock loadClosedRecord must
+	// rehydrate the stale pre-sweep record back into r.closed, proving Reopen
+	// captured the pre-lock record before blocking on LockRegistration.
+	h.runner.mu.Lock()
+	delete(h.runner.closed, id)
+	h.runner.mu.Unlock()
+
+	var reopenErr error
+	reopenStarted = true
+	go func() {
+		defer close(reopenDone)
+		_, reopenErr = h.runner.Reopen(id)
+	}()
+	eventually(t, "reopen loaded pre-lock closed record", func() bool {
+		h.runner.mu.Lock()
+		_, resident := h.runner.closed[id]
+		h.runner.mu.Unlock()
+		return resident
+	})
+
+	releaseOnce()
+	wstestutil.WaitSignal(t, "sweep completes", sweepDone)
+	wstestutil.WaitSignal(t, "reopen completes", reopenDone)
+
+	if sweepN != 1 {
+		t.Fatalf("sweepN = %d, want 1", sweepN)
+	}
+	if reopenErr != nil {
+		t.Fatalf("Reopen: %v", reopenErr)
+	}
+	assertDiscardMissing(t, nativeFile)
+
+	diskRec, err := readRecord(wsdashboard.SessionDir(h.dir, id))
+	if err != nil {
+		t.Fatalf("readRecord: %v", err)
+	}
+	if diskRec.NativeDiscardedAt == "" || diskRec.SessionID != "" {
+		t.Fatalf("persisted reopened record lost discard stamp or kept deleted SessionID: %+v", diskRec)
+	}
+	c := h.runner.conv(id)
+	c.do(func() {
+		got := c.record()
+		if got.NativeDiscardedAt == "" || got.SessionID != "" || !strings.Contains(c.compactNote, "retained race sweep evidence") {
+			t.Errorf("reopened conv missing recovery after concurrent sweep: rec=%+v note=%q", got, c.compactNote)
+		}
+	})
+	h.send(id, "two")
+	eventually(t, "reopen holder", func() bool { return h.record(id).HolderID != "" })
+	resume, _ := flagValue(h.holders.spawned(h.holder(id)).Argv, "--resume")
+	if resume != "" {
+		t.Fatalf("reopened process attempted --resume %q after concurrent sweep", resume)
+	}
+	h.holders.out(h.holder(id), turnLines("native-new", "u2", "done")...)
+	h.idle(id)
+	if got := h.record(id); got.SessionID != "native-new" || got.NativeDiscardedAt != "" {
+		t.Fatalf("post-recovery record = %+v, want native-new with cleared marker", got)
 	}
 }
 

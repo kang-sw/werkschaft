@@ -41,6 +41,11 @@ func (r *Runner) hasOtherBackendSessionRef(excludeID, backend, sessionID string,
 			cold = append(cold, id)
 		}
 	}
+	for id, binding := range r.deadBindings {
+		if id != excludeID {
+			records = append(records, binding.rec)
+		}
+	}
 	r.mu.Unlock()
 	matches := func(rec Record) bool {
 		return rec.ReplyID != excludeID && rec.Backend == backend && rec.SessionID == sessionID

@@ -328,7 +328,7 @@ func TestNativeDiscardMigrationFallbackSlot2aTo2bCallbackCleansTargetCopy(t *tes
 
 func TestNativeDiscardMigrationSharedSourcePreserved(t *testing.T) {
 	for _, harness := range []string{BackendClaude, BackendCodex} {
-		for _, mode := range []string{"open", "parked", "closed lead"} {
+		for _, mode := range []string{"open", "parked", "closed lead", "failed-stop child", "draining child"} {
 			t.Run(harness+"/"+mode, func(t *testing.T) {
 				f := newNativeDiscardMigrationFixture(t, harness)
 				if mode == "open" {
@@ -344,6 +344,9 @@ func TestNativeDiscardMigrationSharedSourcePreserved(t *testing.T) {
 					if mode == "parked" {
 						rec.ClosedAt = ""
 					}
+					if mode == "failed-stop child" {
+						rec.HolderID = "holder-alive"
+					}
 					f.runner.mu.Lock()
 					f.runner.storeClosedLocked(rec, closedState(rec))
 					if mode == "parked" {
@@ -351,6 +354,9 @@ func TestNativeDiscardMigrationSharedSourcePreserved(t *testing.T) {
 							f.runner.parked = map[string]bool{}
 						}
 						f.runner.parked[rec.ReplyID] = true
+					}
+					if mode == "draining child" {
+						f.runner.rememberDeadOccupancyLocked(deadBindingOccupancy{rec: rec})
 					}
 					f.runner.mu.Unlock()
 				}

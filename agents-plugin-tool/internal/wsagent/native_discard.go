@@ -24,11 +24,13 @@ func (r *Runner) hasOtherSlotSessionRef(excludeID, backend, slotID, sessionID st
 			convs = append(convs, c)
 		}
 	}
+	records = append(records, r.nativeDiscardStartup...)
 	for id, s := range r.closedIndex {
 		if id == excludeID || s.state.Backend != backend || wscred.NormalizeAccountSlotID(s.state.AccountSlotID) != normSlot {
 			continue
 		}
-		if !r.parked[id] && !(s.state.ClosedAt == "" && s.state.HandedOffAt != "") &&
+		_, draining := r.deadBindings[id]
+		if !r.parked[id] && s.holderID == "" && !draining && !(s.state.ClosedAt == "" && s.state.HandedOffAt != "") &&
 			!(s.state.Lead && !s.record().nativeDiscardedForClose() && (s.retiredAt.IsZero() || now.Sub(s.retiredAt) < nativeDiscardLeadGrace)) {
 			continue
 		}
@@ -38,23 +40,31 @@ func (r *Runner) hasOtherSlotSessionRef(excludeID, backend, slotID, sessionID st
 			coldIDs = append(coldIDs, id)
 		}
 	}
+	for id, binding := range r.deadBindings {
+		if id != excludeID {
+			records = append(records, binding.rec)
+		}
+	}
 	r.mu.Unlock()
+	matches := func(rec Record) bool {
+		return rec.ReplyID != excludeID && rec.Backend == backend && rec.SessionID == sessionID &&
+			wscred.NormalizeAccountSlotID(rec.AccountSlotID) == normSlot
+	}
 	// c.record takes c.mu; never nest it under the runner lock.
 	for _, c := range convs {
-		rec := c.record()
-		if rec.ReplyID != excludeID && rec.Backend == backend && rec.SessionID == sessionID && wscred.NormalizeAccountSlotID(rec.AccountSlotID) == normSlot {
+		if matches(c.record()) {
 			return true
 		}
 	}
 	for _, rec := range records {
-		if rec.SessionID == sessionID {
+		if matches(rec) {
 			return true
 		}
 	}
 	for _, id := range coldIDs {
 		rec, ok := r.loadClosedRecord(id)
 		// An unreadable protected record cannot prove the source unshared.
-		if !ok || rec.SessionID == sessionID {
+		if !ok || matches(rec) {
 			return true
 		}
 	}
