@@ -18,6 +18,195 @@ func TestCardsConversationRuntime(t *testing.T) {
 	runNode(t, "conversation runtime", "var CARDS = "+string(src)+";\n"+cardsDOM+cardsConvoCases)
 }
 
+// Cross-zone drops between the board gallery and the conversation strip and
+// pages, conversation reveal, and the one-column strip's mirror of the rail.
+func TestCardsConversationCrossZone(t *testing.T) {
+	raw, err := dashboardTestAsset("assets/cards.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := json.Marshal(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runNode(t, "conversation cross-zone", "var CARDS = "+string(src)+";\n"+cardsDOM+cardsConvoDropCases)
+}
+
+const cardsConvoDropCases = `
+CARDS = CARDS.replace(/\}\)\(\);\s*$/, 'window.cvX = {' +
+  ' at: function (u, x, y, tab) { return cvDropAt(x, y, { unit: u, tab: tab || null }); },' +
+  ' over: function (u, x, y, tab) { dg = { unit: u, el: u.el, tab: tab || null }; over(x, y); var to = dg.to; dg = null; return to; },' +
+  ' drop: function (u, x, y, tab, head) { dg = { unit: u, el: u.el, head: head || u.el, tab: tab || null, id: 1, on: true, timer: 0 }; over(x, y); dragEnd({ type: "pointerup", pointerId: 1 }); }' +
+  ' };\n})();');
+function pick(o, keys) { if (!o) return o; var r = {}; keys.forEach(function (k) { if (k in o) r[k] = o[k]; }); return r; }
+function box(el, l, t, r, b) {
+  el.getClientRects = function () { return [{}]; };
+  el.getBoundingClientRect = function () { return { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t }; };
+}
+function card(id) { return page.W.list().filter(function (c) { return c.id === id; })[0]; }
+function cvRec() { return JSON.parse(page.store["cards.convo"]); }
+function tabIds() { return cvRec().tabs.map(function (t) { return t.id; }); }
+function leavesOf(id) { var t = cvRec().tabs.filter(function (t) { return t.id === id; })[0]; return t ? page.G.leaves(t.root) : null; }
+function cardWrites() { return page.writes.filter(function (k) { return k === "cards" || k === "cards.convo"; }); }
+function key(b, name) { page.cvStrip.fire("keydown", { target: b, key: name, preventDefault: function () {} }); }
+function mirrors() { return page.cvRight.children; }
+function activeMirror() { return mirrors().filter(function (b) { return b.classList.contains("active"); }).map(function (b) { return b.getAttribute("data-pos"); }); }
+// The strip: Page 0's group at 0..40, user dot wraps 40px apart from 50,
+// the right group at 300..380; the pages below, the shown tab split in two.
+function layout() {
+  box(page.cvStrip, 0, 0, 400, 30);
+  box(page.cvMain.parentNode, 0, 0, 40, 30);
+  box(page.cvDots.parentNode, 40, 0, 300, 30);
+  page.cvDots.children.forEach(function (w, i) { box(w, 50 + i * 40, 0, 80 + i * 40, 30); });
+  box(page.cvRight, 300, 0, 380, 30);
+  mirrors().forEach(function (b, i) { box(b, 300 + i * 15, 0, 312 + i * 15, 30); });
+  box(page.cvPages, 0, 30, 400, 400);
+  page.cvPages.children.forEach(function (pg) {
+    var panes = pg.querySelectorAll(".gal-pane[data-ref]"), w = 400 / (panes.length || 1);
+    panes.forEach(function (p, i) { box(p, i * w, 30, (i + 1) * w, 400); });
+  });
+}
+(async function () {
+  var store = {
+    cards: JSON.stringify({ cards: ["bg", "bg2", "bg3", "bg4"].map(function (id) { return { id: id, kind: "k", data: { name: id } }; }), topics: [], cw: 0, gallery: { v: 1, active: null, pages: [], rev: 0 } }),
+    "cards.convo": JSON.stringify({ v: 2, activeTabId: "a", rev: 1, tabs: [{ id: "main", main: true }, { id: "a", root: { axis: "row", ratio: 0.5, a: { card: "l" }, b: { card: "r" } } }, { id: "b", root: { card: "s" } }],
+      cards: [{ id: "l", kind: "k", data: { name: "L" } }, { id: "r", kind: "k", data: { name: "R" } }, { id: "s", kind: "k", data: { name: "S" } }] })
+  };
+  var shows = [], reveals = [];
+  boot(store, function () { return [reply()]; }, { convo: true, setup: function (p) { p.toasts = []; p.win.WsToast = { show: function (m) { p.toasts.push(m); } }; } });
+  page.mountOptions.convo.show = function (t) { shows.push(t); if (page.dbody.hasAttribute("data-cv-unified")) page.dbody.setAttribute("data-tab", t); };
+  page.mountOptions.reveal = function (w) { reveals.push(w); };
+  ["bg", "bg2", "bg3", "bg4"].forEach(function (id) { card(id).pin(true); });
+  check("four board gallery pages", JSON.parse(store.cards).gallery.pages.length, 4);
+  layout();
+  var bg = card("bg"), l = card("l"), r = card("r"), s = card("s");
+
+  // Strip reads: Page 0 refused, insert index and line, a dot's middle docks.
+  var K = ["refuse", "convo", "idx", "line", "tab", "target", "zone"];
+  check("Page 0 group refuses", pick(page.win.cvX.at(bg, 20, 10), K), { refuse: true });
+  check("before the first dot", pick(page.win.cvX.at(bg, 45, 10), K), { convo: true, idx: 0, line: 48 });
+  check("between the dots", pick(page.win.cvX.at(bg, 85, 10), K), { convo: true, idx: 1, line: 88 });
+  check("after the last dot", pick(page.win.cvX.at(bg, 150, 10), K), { convo: true, idx: 2, line: 122 });
+  var dock = page.win.cvX.at(bg, 65, 10);
+  check("dot middle docks below its last pane", [pick(dock, K), dock.light === page.cvDots.children[0].firstChild], [{ convo: true, tab: "a", target: "c:r", zone: "bottom" }, true]);
+  check("right group left to the rail", String(page.win.cvX.at(bg, 320, 10)), "undefined");
+  check("own lone tab dot is no drop", page.win.cvX.at(s, 105, 10), null);
+  check("own lone tab neighbors are no drop", [page.win.cvX.at(s, 85, 10), page.win.cvX.at(s, 150, 10)], [null, null]);
+  check("own split tab leaves for a new tab", pick(page.win.cvX.at(l, 150, 10), K), { convo: true, idx: 2, line: 122 });
+
+  // Pane zones of the user page shown: edges split; the center only for a
+  // unit already in the conversation; never its own pane.
+  var Z = ["convo", "tab", "target", "zone"];
+  var pz = page.win.cvX.at(bg, 380, 215);
+  check("board card on a pane edge splits", [pick(pz, Z), pz.host === page.cvPages], [{ convo: true, tab: "a", target: "c:r", zone: "right" }, true]);
+  check("board card never swaps", pick(page.win.cvX.at(bg, 300, 215), Z).zone, "left");
+  check("conv card swaps in the center", pick(page.win.cvX.at(s, 300, 215), Z), { convo: true, tab: "a", target: "c:r", zone: "center" });
+  check("own pane is no drop", page.win.cvX.at(l, 100, 215), null);
+  page.W.convo.activate("main");
+  box(page.cvShell, 0, 30, 400, 400);
+  check("Page 0 shell refuses", page.win.cvX.at(bg, 100, 215), { refuse: true });
+  page.W.convo.activate("a");
+
+  // Over draws the insert line; a drop hides it.
+  page.win.cvX.over(bg, 85, 10);
+  var line = page.cvStrip.querySelector(".conv-tab-drop-line");
+  check("insert line drawn", [!!line, line && line.style.display, line && line.style.left], [true, "block", "88px"]);
+  page.win.cvX.over(bg, 380, 215);
+  check("pane zone hides the line and marks the pane", [line.style.display, page.cvPages.querySelector('.gal-pane[data-ref="c:r"]').getAttribute("data-dz")], ["", "right"]);
+
+  // Drops: bgal card to a new tab between the dots, destination first.
+  page.writes = [];
+  page.win.cvX.drop(bg, 85, 10);
+  check("bgal to strip saves conv then board", cardWrites().slice(0, 2), ["cards.convo", "cards"]);
+  var bgTab = page.W.convo.active();
+  check("new tab inserted and shown", [tabIds().indexOf(bgTab), leavesOf(bgTab), bg.convo, bg.pinned], [2, ["c:bg"], true, 0]);
+  check("both keys agree", [JSON.parse(store.cards).cards.some(function (c) { return c.id === "bg"; }), cvRec().cards.some(function (c) { return c.id === "bg"; })], [false, true]);
+  check("drop hides the line", line.style.display, "");
+  layout();
+  // A dot's middle docks below that tab's last pane.
+  page.win.cvX.drop(card("bg2"), 145, 10);
+  check("dot dock splits below", [leavesOf("b"), cvRec().tabs.filter(function (t) { return t.id === "b"; })[0].root.axis], [["c:s", "c:bg2"], "col"]);
+  // A pane edge splits that pane.
+  page.W.convo.activate("a"); layout();
+  page.win.cvX.drop(card("bg3"), 380, 215);
+  check("pane edge drop splits", leavesOf("a"), ["c:l", "c:r", "c:bg3"]);
+  // Page 0 refuses with the toast and nothing moves.
+  var before = store["cards.convo"], toasts = page.toasts.length;
+  page.win.cvX.drop(card("bg4"), 20, 10);
+  check("refused drop toasts and keeps both keys", [page.toasts.slice(toasts), store["cards.convo"] === before, card("bg4").pinned > 0], [["js.convo.main.fixed"], true, true]);
+
+  // A dragged dot moves its tab; at its own place it is no drop.
+  layout();
+  var aDot = page.cvDots.children[0].firstChild;
+  check("dot at its own place", [page.win.cvX.at(l, 45, 10, "a"), page.win.cvX.at(l, 85, 10, "a")], [null, null]);
+  check("dot middle is no dock for a dot", pick(page.win.cvX.at(l, 105, 10, "a"), K), { convo: "move", idx: 1, line: 128 });
+  page.writes = [];
+  page.win.cvX.drop(l, 200, 10, "a", aDot);
+  check("dot drag moves the tab last", [tabIds(), aDot.parentNode.classList.contains("is-dragging"), cardWrites()], [["main", bgTab, "b", "a"], false, ["cards.convo"]]);
+
+  // One column: the right group mirrors the rail's pages and system pages in stripOrder.
+  page.dbody.setAttribute("data-cv-unified", ""); page.dbody.setAttribute("data-tab", "convo");
+  page.W.convo.mirror(); layout();
+  var want = page.G.stripOrder({ gal: JSON.parse(store.cards).gallery }).filter(function (x) { return x.zone === "board"; }).map(function (x) { return String(x.pos); });
+  check("mirror order is stripOrder", mirrors().map(function (b) { return b.getAttribute("data-pos"); }), want);
+  check("mirror kinds", mirrors().map(function (b) { return b.getAttribute("data-cv-right"); }), ["board", "page", "sys", "sys", "sys"]);
+  check("no mirror dot selected on the conversation side", activeMirror(), []);
+
+  // A conv card dropped on a mirror page dot appends to that page, board key first.
+  var pageDot = mirrors()[1];
+  page.writes = [];
+  page.win.cvX.drop(s, 316, 10);
+  check("conv to mirror page saves board then conv", cardWrites().slice(0, 2), ["cards", "cards.convo"]);
+  check("conv to mirror page lands on that page", [s.convo, s.pinned > 0, page.G.leaves(JSON.parse(store.cards).gallery.pages[0].root).indexOf("c:s") >= 0, cvRec().cards.some(function (c) { return c.id === "s"; })], [false, true, true, false]);
+  check("mirror never takes drop marks", pageDot.classList.contains("drop"), false);
+
+  // Clicking a mirror sys dot shows it on the board side.
+  var sys = mirrors().filter(function (b) { return b.getAttribute("data-cv-right") === "sys"; })[1];
+  shows = [];
+  page.cvRight.fire("click", { target: sys });
+  check("sys dot shows the board side", [shows, page.dbody.getAttribute("data-tab"), activeMirror(), sys.getAttribute("aria-selected")], [["board"], "board", [sys.getAttribute("data-pos")], "true"]);
+  check("conversation dots read unselected", [page.cvMain.classList.contains("active"), page.cvDots.querySelectorAll(".gal-dot.active").length], [false, 0]);
+  // Keys step over the whole order.
+  key(sys, "ArrowLeft");
+  check("ArrowLeft steps to the previous sys page", activeMirror(), [mirrors()[2].getAttribute("data-pos")]);
+  key(mirrors()[2], "ArrowLeft"); key(mirrors()[1], "ArrowLeft");
+  check("ArrowLeft reaches Main Board", activeMirror(), ["-1"]);
+  key(mirrors()[0], "ArrowLeft");
+  check("ArrowLeft crosses to the last conv tab", [page.W.convo.active(), page.dbody.getAttribute("data-tab"), activeMirror()], ["a", "convo", []]);
+  key(cvDot("a"), "End");
+  check("End reaches the last sys page", [activeMirror(), page.doc.activeElement === mirrors()[4]], [[mirrors()[4].getAttribute("data-pos")], true]);
+  key(mirrors()[4], "Home");
+  check("Home reaches Page 0", [page.W.convo.active(), page.dbody.getAttribute("data-tab")], ["main", "convo"]);
+  // The wheel steps the same order.
+  page.W.convo.activate("a");
+  now += 10000;
+  page.cvStrip.fire("wheel", { deltaY: 100, deltaMode: 0, preventDefault: function () {} });
+  check("wheel past the last conv tab shows Main Board", [page.dbody.getAttribute("data-tab"), activeMirror()], ["board", ["-1"]]);
+  now += 10000;
+  page.cvStrip.fire("wheel", { deltaY: -100, deltaMode: 0, preventDefault: function () {} });
+  check("wheel back reaches the conv tab", [page.dbody.getAttribute("data-tab"), page.W.convo.active()], ["convo", "a"]);
+
+  // Two columns: the right group holds the board dot alone; steps stay in the conversation.
+  page.dbody.removeAttribute("data-cv-unified");
+  page.W.convo.mirror();
+  check("two columns drop the mirror", mirrors().length, 1);
+  key(cvDot("a"), "ArrowRight");
+  check("two-column ArrowRight clamps at the last conv tab", page.W.convo.active(), "a");
+  key(cvDot("a"), "Home");
+  check("two-column Home", page.W.convo.active(), "main");
+
+  // Reveal: a conv card shown activates its tab and the conversation side.
+  page.dbody.setAttribute("data-cv-unified", ""); page.dbody.setAttribute("data-tab", "board");
+  shows = []; reveals = [];
+  r.show();
+  check("card reveal activates its conv tab", [page.W.convo.active(), reveals, shows.indexOf("convo") >= 0, page.dbody.getAttribute("data-tab")], ["a", ["convo"], true, "convo"]);
+  card("bg4").show();
+  check("board card reveal keeps the board reveal", reveals, ["convo", undefined]);
+  if (bad.length) { console.error(bad.join("\n")); process.exitCode = 1; }
+})().catch(function (e) { console.error(e.stack); process.exitCode = 1; });
+function cvDot(id) { return page.cvDots.querySelector('[data-tab-id="' + id + '"]'); }
+`
+
 const cardsConvoCases = `
 CARDS = CARDS.replace(/\}\)\(\);\s*$/, 'window.cvTest = { close: cvClose, gate: gateWheelInput, dragOver: function (u, x, y) { dg = { unit: u, el: u.el }; over(x, y); var to = dg.to; dg = null; return to; } };\n})();');
 function convRecord(tabs, records, active) {

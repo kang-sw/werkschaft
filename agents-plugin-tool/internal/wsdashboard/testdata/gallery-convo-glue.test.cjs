@@ -122,6 +122,23 @@ test('a page switch (data-cv-active) re-reads the panes and the dots', () => {
   assert.deepEqual(plain(p.calls), [], 'an unchanged page is not a switch');
 });
 
+test('cvShowTab switches the side only in one column; the dots repaint the runtime strip', () => {
+  const p = page();
+  let mirrored = 0;
+  p.window.WsCards.convo.mirror = () => { mirrored++; };
+  p.grid.setAttribute('data-tab', 'board');
+  p.cvShowTab('convo');
+  assert.deepEqual(plain(p.calls), [], 'two columns show both sides');
+  p.grid.setAttribute('data-cv-unified', '');
+  p.cvShowTab('board');
+  assert.deepEqual(plain(p.calls), [], 'the side already shown is left alone');
+  p.cvShowTab('convo');
+  assert.deepEqual(plain(p.calls), [['tab', 'convo']]);
+  p.cvSyncDots();
+  assert.equal(mirrored, 1, 'the runtime repaints its dots and the rail mirror');
+  assert.equal(p.board.classes.has('active'), true, 'the board dot reads as selected on the board side');
+});
+
 test('dcSelectPanelInFrame: files and terminals focus gallery cards; Worktree files keep the global shortcut', () => {
   const p = page();
   assert.equal(p.dcSelectPanelInFrame('files'), true);
