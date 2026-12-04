@@ -96,6 +96,97 @@ async function assertTwoRowPanels(page, label, expectDashboardControls) {
   }
 }
 
+async function assertStickyPanel(page, label) {
+  await page.evaluate(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    const panel = document.querySelector('#p1');
+    panel.open = true;
+    // The fixture supplies dashboard CSS without mounting the cards controller.
+    // Supply its pin control so compact geometry covers the complete action row.
+    if (document.body.classList.contains('dash') && !panel.querySelector('.ppin')) {
+      const pin = document.createElement('button');
+      pin.type = 'button'; pin.className = 'ibtn ppin'; pin.textContent = 'Pin';
+      panel.querySelector('.pmeta-actions').prepend(pin);
+    }
+    window.__panelBody = panel.querySelector(':scope > .entry-body');
+    window.__panelBodyHTML = window.__panelBody.innerHTML;
+    window.__panelBodyHeight = window.__panelBody.getBoundingClientRect().height;
+    window.scrollTo({ top: window.scrollY + panel.parentElement.getBoundingClientRect().top + 180, behavior: 'instant' });
+  });
+  try {
+    await page.waitForFunction(() => document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+  } catch (error) {
+    console.error(label, await page.evaluate(() => {
+      const rect = el => el && { top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom, height: el.getBoundingClientRect().height };
+      const panel = document.querySelector('#p1'), host = document.querySelector('#bcol');
+      return { scrollY, innerHeight, scrollHeight: document.scrollingElement.scrollHeight,
+        panel: rect(panel), article: rect(panel.parentElement), body: rect(panel.querySelector('.entry-body')),
+        summary: rect(panel.querySelector('summary')), head: rect(panel.closest('.topic').querySelector('.tophead')),
+        open: panel.open, rail: !!window.wbRail, hostClass: host.className,
+        hostOverflow: getComputedStyle(host).overflowY, hostScroll: host.scrollTop, hostHeight: host.clientHeight,
+        summaryStyle: getComputedStyle(panel.querySelector('summary')).position };
+    }));
+    throw error;
+  }
+  const m = await page.locator('#p1 > summary').evaluate(sum => {
+    const title = sum.querySelector('.entry-recap'), mention = sum.querySelector('.pfmention');
+    return { height: sum.getBoundingClientRect().height, titleHeight: title.getBoundingClientRect().height,
+      stickyTop: sum.getBoundingClientRect().top,
+      headBottom: sum.closest('.topic').querySelector('.tophead').getBoundingClientRect().bottom,
+      ellipsis: getComputedStyle(title).textOverflow, nowrap: getComputedStyle(title).whiteSpace,
+      hiddenMeta: [...sum.querySelectorAll('.pfname, .mref, .pfver, .pdg-chip')].every(el => !el.getClientRects().length),
+      controls: ['.pmark', '.pchev', '.pfmention', '.pflink'].concat(document.body.classList.contains('dash') ? ['.ppin', '.d-max'] : []).map(sel => [sel, sum.querySelector(sel).getBoundingClientRect().width]),
+      line: parseFloat(getComputedStyle(title).lineHeight), mentionOpacity: getComputedStyle(mention).opacity,
+      mentionWidth: mention.getBoundingClientRect().width, bodySame: window.__panelBody === sum.parentElement.querySelector(':scope > .entry-body'),
+      bodyHTML: window.__panelBody.innerHTML === window.__panelBodyHTML,
+      bodyHeight: window.__panelBody.getBoundingClientRect().height, originalHeight: window.__panelBodyHeight };
+  });
+  assert(Math.abs(m.stickyTop - m.headBottom) <= 2, `${label}: summary sticks directly below topic head: ${JSON.stringify(m)}`);
+  assert(m.hiddenMeta, `${label}: compact header hides secondary metadata`);
+  assert.equal(m.ellipsis, 'ellipsis');
+  assert.equal(m.nowrap, 'nowrap');
+  assert(m.controls.every(([, width]) => width > 0), `${label}: compact controls remain visible`);
+  assert(m.titleHeight <= m.line + 2, `${label}: stuck title is one line: ${JSON.stringify(m)}`);
+  assert(m.height <= m.line + 26, `${label}: compact summary: ${JSON.stringify(m)}`);
+  assert.equal(m.mentionOpacity, '1', `${label}: stuck mention always visible`);
+  assert(m.mentionWidth > 0);
+  assert(m.bodySame && m.bodyHTML, `${label}: compact header preserves body nodes/content`);
+  assert(Math.abs(m.bodyHeight - m.originalHeight) <= 1, `${label}: body height unchanged`);
+  await page.locator('#p1 > summary .pflink').click();
+  const menu = await page.locator('.pfmenu').boundingBox();
+  assert(menu && menu.y >= 0 && menu.y + menu.height <= page.viewportSize().height, `${label}: stuck link menu remains in view`);
+  await page.keyboard.press('Escape');
+  for (const target of ['.entry-recap', '.ptime', ':scope']) {
+  const alignment = await page.locator('#p1 > summary').evaluate((sum, target) => {
+    const title = target === ':scope' ? sum : sum.querySelector(target);
+    const panel = sum.parentElement;
+    const scroller = document.scrollingElement, calls = [];
+    const elementScrollTo = scroller.scrollTo, windowScrollTo = window.scrollTo;
+    scroller.scrollTo = function (opts) { calls.push(opts); return elementScrollTo.call(this, opts); };
+    window.scrollTo = function (opts) { calls.push(opts); return windowScrollTo.call(this, opts); };
+    try { title.click(); } finally {
+      scroller.scrollTo = elementScrollTo;
+      window.scrollTo = windowScrollTo;
+    }
+    const css = getComputedStyle(sum);
+    return { calls, open: panel.open, top: panel.parentElement.getBoundingClientRect().top,
+      clear: (parseFloat(css.getPropertyValue('--wb-rail-top')) || 0) + (parseFloat(css.getPropertyValue('--wb-topic-head-h')) || 0) };
+  }, target);
+  assert.equal(alignment.open, true, `${label}: alignment keeps body open`);
+  assert(alignment.calls.length > 0 && alignment.calls.every(c => c.behavior === 'instant'), `${label}: instant alignment`);
+  assert(Math.abs(alignment.top - alignment.clear) <= 2, `${label}: synchronous alignment below topic head: ${JSON.stringify(alignment)}`);
+  }
+  const bodyClick = await page.locator('#p1 > .entry-body').evaluate(body => {
+    const before = window.scrollY, panel = body.parentElement;
+    body.click();
+    return { before, after: window.scrollY, open: panel.open };
+  });
+  assert.equal(bodyClick.after, bodyClick.before, `${label}: body click leaves scrolling untouched`);
+  assert.equal(bodyClick.open, true, `${label}: body click leaves panel open`);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await page.waitForFunction(() => !document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
+}
+
 (async () => {
   const browser = await chromium.launch();
   const errors = [];
@@ -130,7 +221,7 @@ async function assertTwoRowPanels(page, label, expectDashboardControls) {
       }
 
       // Verify click targets: .pfmention and .pflink do not toggle panel open/close;
-      // clicking .entry-recap toggles collapsed panel p2 open and back closed.
+      // recap aligns; only dedicated controls fold.
       const p2 = page.locator('#p2');
       assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: p2 starts collapsed`);
       await page.locator('#p2 .pflink').click();
@@ -140,9 +231,24 @@ async function assertTwoRowPanels(page, label, expectDashboardControls) {
       await page.locator('#p2 .pfmention').click({ force: true });
       assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: mention button does not toggle p2`);
       await page.locator('#p2 .entry-recap').click();
-      assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: clicking recap opens p2`);
-      await page.locator('#p2 .entry-recap').click();
-      assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: clicking recap closes p2`);
+      assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: recap alignment preserves collapsed state`);
+      await page.mouse.move(0, 0);
+      assert.equal(await page.locator('#p2 .pfmention').evaluate(el => getComputedStyle(el).opacity), '1', `${sc.name}: mention visible without hover`);
+      for (const control of ['.pmark', '.pchev']) {
+        const button = page.locator('#p2 > summary ' + control);
+        await button.click();
+        assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: ${control} click opens`);
+        await button.click();
+        assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: ${control} click closes`);
+        for (const key of ['Enter', 'Space']) {
+          await button.focus();
+          await page.keyboard.press(key);
+          assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: ${control} ${key} opens once`);
+          await page.keyboard.press(key);
+          assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: ${control} ${key} closes once`);
+        }
+      }
+      await assertStickyPanel(page, sc.name);
 
       if (shotsDir) {
         await page.mouse.move(0, 0);

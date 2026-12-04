@@ -25,6 +25,7 @@ func TestPanelIdentityFoldAndUnreadBadgeUnderNode(t *testing.T) {
 		t.Fatal("shared panel state factory missing")
 	}
 	script := `var BOARD = '';` + formPrelude + `
+E.prototype.matches=function(s){var self=this;return s.split(',').some(function(p){return one(self,p.trim());});};
 Object.defineProperty(E.prototype,'parentElement',{get:function(){return this.parent;}});
 Object.defineProperty(E.prototype,'open',{get:function(){return this.hasAttribute('open');},set:function(v){if(v)this.setAttribute('open','');else this.removeAttribute('open');}});
 var storage={};
@@ -34,11 +35,11 @@ document.documentElement.setAttribute('data-wb-reply','session-a');
 document.on={};document.addEventListener=function(k,fn){(document.on[k]||(document.on[k]=[])).push(fn);};
 function fixture(panel,entry,older){
   // An earlier version is a sibling row written before the latest one.
-  root=parse('<div class="wb-history">'+(older?'<article class="wb-entry panel historical" data-panel="'+panel+'" data-entry="'+older+'"><details class="entry-panel" data-key="entry:'+older+':history"><summary>old recap</summary></details></article><div class="wb-entry system" data-entry="e99"></div>':'')+'<article class="wb-entry panel" data-panel="'+panel+'" data-entry="'+entry+'"><details class="entry-panel" id="'+panel+'" data-key="entry:'+entry+'" open><summary>recap<span class="wb-panel-updated" hidden>UPDATED</span></summary></details></article></div>');
+  root=parse('<div class="wb-history">'+(older?'<article class="wb-entry panel historical" data-panel="'+panel+'" data-entry="'+older+'"><details class="entry-panel" data-key="entry:'+older+':history"><summary>old recap</summary></details></article><div class="wb-entry system" data-entry="e99"></div>':'')+'<article class="wb-entry panel" data-panel="'+panel+'" data-entry="'+entry+'"><details class="entry-panel" id="'+panel+'" data-key="entry:'+entry+'" open><summary><span class="pmark" role="button" tabindex="0">fold</span>recap<span class="wb-panel-updated" hidden>UPDATED</span></summary></details></article></div>');
   return root.querySelector('.entry-panel[id]');
 }
 function pending(p){return !p.querySelector('.wb-panel-updated').hidden;}
-function userOpen(kit,p){document.on.click.at(-1)({target:p.querySelector('summary')});p.open=true;return kit.toggle(p);}
+function userOpen(kit,p){document.on.click.at(-1)({type:'click',target:p.querySelector('.pmark'),preventDefault:function(){}});return kit.toggle(p);}
 ` + source[start:end] + `
 var kit=panelStateKit(window), p=fixture('p1','e1');
 check('new pN retains default open',kit.restore(p)&&p.open&&!pending(p),true);
@@ -56,7 +57,7 @@ kit=panelStateKit(window);p=fixture('p1','e2','e1');kit.restore(p);
 check('reload preserves pending fold and badge',[p.open,pending(p)],[false,true]);
 p=fixture('p1','e3','e2');kit.restore(p);
 check('repeated republish remains pending until actual open',[p.open,pending(p)],[false,true]);
-check('actual summary open is accepted',userOpen(kit,p),true);
+check('dedicated fold control open is accepted',userOpen(kit,p),true);
 check('actual open clears badge exactly once',[p.open,pending(p)],[true,false]);
 kit=panelStateKit(window);p=fixture('p1','e3','e2');kit.restore(p);
 check('acknowledgement survives reload',[p.open,pending(p)],[true,false]);

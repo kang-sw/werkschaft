@@ -627,8 +627,8 @@
       }
       if (edge === "top" && e.target.closest && e.target.closest(".oq-arr, .oq-updates")) {
         if (st.home) st.home();
-        else if (window.wbHistory && window.wbHistory.jump) window.wbHistory.jump(pills.top, { top: 0, behavior: "smooth" });
-        else (root || window).scrollTo({ top: 0, behavior: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+        else if (window.wbHistory && window.wbHistory.jump) window.wbHistory.jump(pills.top, { top: 0, behavior: "instant" });
+        else (root || window).scrollTo({ top: 0, behavior: "instant" });
         return;
       }
       var b = e.target.closest && e.target.closest(".oq-seg");
@@ -645,13 +645,12 @@
         if (!el) return;
       }
       var w = window.wbHistory;
-      if (w && w.navigate) w.navigate(el, { behavior: "smooth" });
+      if (w && w.navigate) w.navigate(el, { behavior: "instant" });
       else {
         if (window.WsCards && window.WsCards.activate) window.WsCards.activate(el);
         var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(el);
-        var calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-        if (card) { anchor.select(card, { smooth: el === card && !calm }); if (el === card) return; }
-        el.scrollIntoView({ block: "center", behavior: calm ? "instant" : "smooth" });
+        if (card) { anchor.select(card, { smooth: false }); if (el === card) return; }
+        el.scrollIntoView({ block: "center", behavior: "instant" });
       }
     };
   }

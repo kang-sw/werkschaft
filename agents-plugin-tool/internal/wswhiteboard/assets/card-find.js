@@ -365,7 +365,7 @@
         }
         var r = cur.el.getBoundingClientRect(), sr = sc === doc.scrollingElement || sc === doc.documentElement ? {top:0} : sc.getBoundingClientRect();
         var dest = sc.scrollTop + r.top + r.height / 2 - (sr.top + sc.clientHeight / 2);
-        if (owner && owner.owns(sc)) owner.jump(dest, { knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
+        if (owner && owner.owns(sc)) owner.jump(dest, { behavior: "instant", knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
         else sc.scrollTop = dest;
       }
     } else if (cur.kind === "frame") {
@@ -382,7 +382,7 @@
     }
     var fr = frame.getBoundingClientRect(), sr = s === doc.scrollingElement || s === doc.documentElement ? {top:0} : s.getBoundingClientRect();
     var dest = s.scrollTop + fr.top + top + (height || 0) / 2 - (sr.top + s.clientHeight / 2);
-    if (owner && owner.owns(s)) owner.jump(dest, { knownTop: s.scrollTop, max: s.scrollHeight - s.clientHeight });
+    if (owner && owner.owns(s)) owner.jump(dest, { behavior: "instant", knownTop: s.scrollTop, max: s.scrollHeight - s.clientHeight });
     else s.scrollTop = dest;
   }
   function findScroller(node) {

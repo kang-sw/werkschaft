@@ -407,17 +407,17 @@
       for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS") p.open = true;
       var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
       // loadTarget has already navigated to an exact history target.
-      if (!loaded && card === target) { anchor.select(card, { smooth: true }); return; }
-      if (!loaded && w && w.navigate) w.navigate(target);
+      if (!loaded && card === target) { anchor.select(card, { smooth: false }); return; }
+      if (!loaded && w && w.navigate) w.navigate(target, { behavior: "instant" });
       else if (!loaded && window.WsCards && window.WsCards.activate) window.WsCards.activate(target);
       // History targets were anchored by the loader; never scroll their clip.
       if (!target.closest(".wb-history")) {
         if (!loaded && (!w || !w.navigate)) {
-          if (card) anchor.select(card);
+          if (card) anchor.select(card, { smooth: false });
           if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
             var navCol = $("bcol");
-            window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { knownTop: navCol.scrollTop });
-          } else target.scrollIntoView({ block: "start" });
+            window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { behavior: "instant", knownTop: navCol.scrollTop });
+          } else target.scrollIntoView({ block: "start", behavior: "instant" });
           if (card && anchor.land) anchor.land(target);
         }
       }
