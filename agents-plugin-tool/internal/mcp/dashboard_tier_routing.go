@@ -307,8 +307,8 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	for _, info := range nodes {
 		knownNodes[info.Name] = true
 	}
-	// A legacy bundle may share a built-in group's name (wsconfig
-	// tierGroupsAfterBundles), so node and bundle inbound references are kept
+	// A legacy bundle may share a built-in group or role name (wsconfig
+	// tierGroupsAfterBundles and tierRolesAfterBundles), so node and bundle inbound references are kept
 	// apart: a packaged parent edge reaches the group, a stored pointer the
 	// bundle.
 	inbound, bundleInbound := map[string][]string{}, map[string][]string{}

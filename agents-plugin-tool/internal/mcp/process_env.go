@@ -94,6 +94,9 @@ type ServerOptions struct {
 	// Agents is the dashboard daemon's runner for spawning and reading
 	// conversations. It is nil on the direct path.
 	Agents AgentHost
+	// WebResearch runs isolated research for leads and workers independently
+	// of the delegation handle.
+	WebResearch WebResearchHost
 	// Companion is the dashboard daemon's in-memory companion embodiment and
 	// phone messenger host. When nil and Live implements CompanionHost,
 	// NewServerWithOptions binds Live automatically.
@@ -305,6 +308,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		s.observeHarness("hello", opts.Harness)
 	}
 	s.agents = opts.Agents
+	s.webResearch = opts.WebResearch
 	s.companion = opts.Companion
 	if s.companion == nil && opts.Live != nil {
 		if host, ok := opts.Live.(CompanionHost); ok {

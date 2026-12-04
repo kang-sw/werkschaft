@@ -29,7 +29,7 @@ func (c *conv) clearWorkerRejoin() {
 // An absent or stale HTTP route waits for a safe idle restart, just as leads do.
 func (c *conv) restoreWorkerMCP() {
 	rec := c.record()
-	if !c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
+	if rec.WebResearchOnly || !c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
 		return
 	}
 	logOutcome := func(outcome string) {

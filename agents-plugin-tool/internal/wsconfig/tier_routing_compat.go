@@ -13,16 +13,26 @@ import (
 // valid in the one shared validator, so every save surface (config.tune and
 // the dashboard, global or project, with or without inherited global bundles)
 // accepts a value that keeps the bundle, and an unrelated save never breaks
-// it. The original groups (explore, implement, review), the roles, the tier
+// it. The original groups (explore, implement, review), the original roles, the tier
 // spellings, and a stored node override of the same name keep refusing.
 // Every group added to TierGroups must join this map and
 // legacyTierGroupParent in the same change.
 var tierGroupsAfterBundles = map[string]bool{"orchestrate": true, "critique": true, "design": true, "triage": true}
 
+// tierRolesAfterBundles permits legacy bundles beside newly packaged roles.
+var tierRolesAfterBundles = map[string]bool{"playbook-web-research": true}
+
 // validateBundleName refuses a bundle name taken by a tier spelling or a
-// node, except a pre-existing bundle that keeps the name of a group in
-// tierGroupsAfterBundles while the value stores no override for that group.
+// node, except a legacy bundle named in tierGroupsAfterBundles or
+// tierRolesAfterBundles while the value stores no override for that node.
 func (g *TierGraph) validateBundleName(name string) error {
+	if tierRolesAfterBundles[name] {
+		if _, stored := g.routing.Nodes[name]; !stored {
+			return nil
+		}
+		return fmt.Errorf("%s: bundle %q has the name of built-in role %q, which this value also overrides; rename the bundle before storing an override for the role", ItemAgentTierRouting, name, name)
+	}
+
 	if _, stored := g.routing.Nodes[name]; tierGroupsAfterBundles[name] {
 		if !stored {
 			return nil
@@ -171,7 +181,7 @@ func (g *TierGraph) validateTarget(target tierTarget, bare, packaged bool) error
 	// existed. Keep a dangling Project reference isolated; changed pointers
 	// are checked strictly by checkChangedPointers before a save.
 	if _, overridden := g.routing.Nodes[target.name]; g.project && !overridden &&
-		target.kind == tierTargetBundle && tierGroupsAfterBundles[target.name] {
+		target.kind == tierTargetBundle && (tierGroupsAfterBundles[target.name] || tierRolesAfterBundles[target.name]) {
 		return nil
 	}
 	if _, ok := g.nodes[target.name]; ok {

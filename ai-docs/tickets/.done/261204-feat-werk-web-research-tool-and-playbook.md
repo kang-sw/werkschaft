@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c411a5ce1504c33e
 sage-review-completeness-reviewed: c411a5ce1504c33e
+completed: 2026-12-05
 ---
 
 # Add Werk-Only `web.research(prompt)` MCP Tool and Dual-Exposed `playbook-web-research`
@@ -151,6 +152,25 @@ Deliver the standalone `web-research` playbook, tier-role routing, strict search
 - **Verification:**
   - Unit tests for `TierRoles` discovery of `web-research` (unparented, `small`), `tier_routing_compat_test.go` legacy bundle collision guard for `"playbook-web-research"`, wsflow package/mirror contract tests, `wsi18n` table completeness tests, tiered sandbox args/config across all 4 harnesses (Claude `--tools`/`--allowedTools`, Codex `web_search: "live"` + no MCP + scratch `cwd`, AGY narrow web-search permission allowlist + scratch `cwd`, Werk `WebResearchOnly`), direct `agent.spawn_playbook` authority clamping + WS-tool stripping + scratch `cwd`, zero-config fallback precedence (lead -> `claude` -> `codex` -> `agy` -> OpenRouter/SIWC `werk`) vs fail-fast on explicit local-Werk overrides (including `<group>` overrides), and isolation confirming compaction ephemeral sessions remain search-disabled.
 
+### Result (bb472be) - 2026-12-05
+
+- **Landed commits:** `85fc1d1` (bundled `rsrc/web-research/web-research.md`, regenerated manifest/embedded assets, `tier_routing_compat.go` legacy bundle collision guard, built-in Go `agent.werk_web_research*` config keys, Settings UI catalog, all 11 `wsi18n` locales), `5d25a6e` (tiered 4-harness web-only sandbox across Claude/Codex/AGY/Werk, direct `agent.spawn_playbook` clamping/WS-tool stripping/scratch `cwd`, T0 `Record.WebResearchOnly` + `PlaybookWebResearchOnlyMarker`, shared `ResolveWebResearchTarget` zero-config fallback & anti-recursion guard), `868fa65` (concurrent ephemeral `web_research_runner.go` with atomic per-turn budgets, sync-to-async promotion, 5m post-promotion ceiling, leaf liveness/`BgExecCounts`/`AdmitCompletion`/parent cancellation), plus `d87b6e5` (3 missing `agent.werk_web_research*` entries in `wsconfigservice/transfer_portability.go`) and `bb472be` (lite-review fixes: `DeferPublication`/`ReleasePublication` runner hook and atomic `turnGen` interrupt admission fence).
+- **Decisions & deviations:**
+  - Unconfigured `werk` fallback checks the configured `werk` size slot before sorted configured bundles and never invents a cloud model or repurposes a local model ID.
+  - Added an additive T0 `web_research_only` field plus system-prompt marker so newer runners recover the sandbox across unknown-field-stripping writers without a store-version bump.
+  - Because `agents-plugin-wsflow/rsrc/web-research/web-research.md` does not declare a `WorkflowLang` template placeholder, the caller appends canonical `wsagent.WorkflowLanguageInstruction` when absent.
+  - AGY native web tool permission names are covered by deterministic synthetic ACP permission-gate tests because no real AGY web permission transcript fixture exists in the repo.
+- **Verification:**
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` -> pass (re-verified on `bb472be`).
+  - `python3 -m unittest discover agents-plugin-wsflow/tests` -> pass (206 tests, 3 skipped; unchanged since `d87b6e5`).
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsi18n ./internal/wsconfigservice` -> pass (`4.707s`, `0.777s`; unchanged since `d87b6e5`).
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsrsrc ./internal/wsconfig ./internal/wspackage` -> pass (`5.683s`, `30.036s`, `3.188s`; unchanged since `d87b6e5`).
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsagent -run 'Test.*(WebResearch|Interrupt|CloseConversation|ExecLifecycle|BgExec|AdmitCompletion|Playbook|Werk|Claude|Codex|Agy|ACP)' -skip '^TestOrphanNativeCodexAgeAndSuffixProtection$'` -> pass (`128.947s` on `bb472be`; excluded test is a confirmed pre-existing baseline failure on `3bd59d9`).
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -short ./internal/wstestutil` -> pass (`2.481s` on `bb472be`; zero `time.Sleep` added).
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...` -> pass (exit 0 on `bb472be`).
+  - `TestCommonCodeHasNoHarnessNameBranch` carries the exact 5 pre-existing baseline violations in unchanged `wsagent/backend.go` and `wsdashboard/account_slot_signin.go` (0 new violations).
+- **Unresolved / deferred:** None.
+
 ### Phase 2: Werk-only `web.research(prompt)` MCP tool, invocation budget, and 90s sync-to-async promotion
 
 Expose `ws/web.research(prompt)` to eligible Werk workers backed by Phase 1's ephemeral `web-research` runtime, with per-turn invocation caps and `exec.shell`-grade sync-to-async promotion and leaf liveness.
@@ -177,3 +197,29 @@ Expose `ws/web.research(prompt)` to eligible Werk workers backed by Phase 1's ep
     - Leaf worker report holding & wake-up delivery after promotion; parent interrupt/close cancels in-flight helper cleanly.
     - Ephemeral helper remains hidden from rail/agent popup listings.
     - `go test` across touched packages (`mcp`, `wsagent`, `werk`, `wsconfig`, `wsrsrc`, `wsi18n`, `wspackage`), `GOOS=windows go vet`, and `git diff --check`.
+
+### Result (bb472be) - 2026-12-05
+
+- **Landed commits:** `d87b6e5` (`@tier 0` `web.research(prompt)` in `toolsot/02_execution.d.ts` + byte-idempotent `go generate` for `tools_generated.go`/`tools_golden.json`, `LifecyclePolicy.WebResearchTool` + Werk `WSTools` while leaving `ChildSafeWSTools` untouched, `server_web_research.go` caller-aware admission & zero-I/O atomic Code Mode snapshot & worker config inheritance via `connectionSessionKey`/`rec.WSKey`, `werk.Agent` `parallelMCP` + per-turn `loadTools` refresh, `cmd/ws-mcp` lead/worker proxy and merged dashboard rail counts) and `bb472be` (lite-review fixes).
+- **Review & fixes (`code-review-lite`, 1 pass):**
+  - Reviewed `3bd59d9..d87b6e5`: 0 Critical, 2 Important, 0 Minor.
+  - Fixed both Important findings in `bb472be`: (1) wired `ServeStdio` request-scoped `postWriteHooks` + `DeferPublication`/`ReleasePublication` so promoted completion notices wait until transport response bytes finish writing (covered by deterministic `TestWebResearchRunnerTransportPublicationBeforeCompletion`), and (2) fenced concurrent `RunWebResearch` admission atomically against `Interrupt`'s turn generation with pre-fence, in-actor monotonic re-fence, and post-actor `stopWebResearchUpTo` join (covered by deterministic `TestWebResearchInterruptAdmissionFence` and `TestWebResearchInterruptUnknownOwnerCleansFence`).
+- **Decisions & deviations:**
+  - Kept native `ChildSafeWSTools` unchanged and granted a registration-scoped allowlist for eligible Werk read-only workers so Code Mode (`ws/do`) and direct discovery stay aligned without exposing `web.research` to non-Werk or search-capable default sessions.
+  - Resolved worker config/policy/budget/language identity through `connectionSessionKey` falling back to `rec.WSKey`, letting spawned Werk workers inherit parent session-scoped settings without elevating authority.
+- **Verification:**
+  - `env -u WS_MCP_NAMESPACE go generate ./internal/mcp/... && git diff --exit-code` -> pass (byte-idempotent; unchanged since `d87b6e5`).
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/werk` -> pass (`9.159s`; unchanged since `d87b6e5`).
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/mcp -run 'Test.*(Web|Playbook|Settings|Config|Manifest|TransferPortability|TierRouting|CodeMode|ToolCatalog|ToolGolden|ToolsGolden|Inventory|Schema|RigStudio)|TestPackagedTier' -skip '^TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance$'` -> pass (`59.777s` on `d87b6e5`; excluded test is a confirmed pre-existing baseline failure on `3bd59d9`).
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/mcp -run 'TestWebResearch|TestCodeModeCatalog|TestServeStdio|TestTransferPortability'` -> pass (`50.838s` on `bb472be`).
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./cmd/ws-mcp -run 'Test.*(Proxy|WebResearch|Exec)'` -> pass (`40.681s` on `bb472be`).
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsagent -run 'Test.*(WebResearch|Interrupt|CloseConversation|ExecLifecycle|BgExec|AdmitCompletion|Playbook|Werk|Claude|Codex|Agy|ACP)' -skip '^TestOrphanNativeCodexAgeAndSuffixProtection$'` -> pass (`128.947s` on `bb472be`).
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -short ./internal/wstestutil` -> pass (`2.481s` on `bb472be`).
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...` -> pass (exit 0 on `bb472be`).
+  - `git diff --check 3bd59d9afb6b6452f494767b00ecef6cc46a31e8..HEAD` -> pass (clean on `bb472be`).
+- **Unresolved / deferred:** None.
+
+
+## Resolution (2026-12-05)
+
+Completed Phases 1 and 2 on impl/develop/gout-send-coma: bundled web-research playbook, tiered 4-harness web-only sandbox, zero-config fallback and anti-recursion routing, built-in config/Settings/i18n/portability registration, concurrent ephemeral research runner with sync-to-async promotion and atomic turn budgets, and Werk-only web.research(prompt) MCP tool plus daemon wiring. Independent lite review completed and both Important findings fixed and verified in bb472be.

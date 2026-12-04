@@ -428,8 +428,9 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
-	opts   Options
-	notify func(replyID, project string)
+	webResearch webResearchState
+	opts        Options
+	notify      func(replyID, project string)
 	// Opened during daemon startup under the dashboard lock, then held
 	// until all conversations have drained.
 	// meta and metaSnap bind the shared daemon SQLite metadata store when

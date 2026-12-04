@@ -274,6 +274,9 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 			if reader, ok := h.agents.(mcp.AgentRecordReader); ok {
 				opts.RecordReader = reader
 			}
+			if host, ok := h.agents.(mcp.WebResearchHost); ok {
+				opts.WebResearch = host
+			}
 			// A worker now connects through the launcher too. Its capability
 			// token, not a lead runner handle, scopes its nested pi.* calls.
 			if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" {

@@ -51,7 +51,7 @@ func TestPackagedTierRolesUseTheSevenGroups(t *testing.T) {
 	}
 	for name, parent := range parents {
 		if parent == "" {
-			if !slices.Contains([]string{"compaction-summary", "worker-supervisor-alert", "worker-supervisor-triage"}, name) {
+			if !slices.Contains([]string{"compaction-summary", "worker-supervisor-alert", "worker-supervisor-triage", "playbook-web-research"}, name) {
 				t.Errorf("%s has no parent", name)
 			}
 			routed++

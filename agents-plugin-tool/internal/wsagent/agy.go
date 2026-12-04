@@ -56,6 +56,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 	// that removes its tools or MCP servers; --mode and --sandbox restrict or
 	// gate them without disabling them, so no one-shot mode is verifiable.
 	return BackendAgy, BackendRegistration{
+		WebResearch:     WebResearchPolicy{Priority: 3},
 		Backend:         b,
 		LeadProfile:     LeadProfileAgy,
 		PermissionModes: AgyPermissionModes,
@@ -261,11 +262,16 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 		spec.audit = nil
 		spec.ExecCutover = false
 	}
+	if spec.WebResearchOnly {
+		spec.PermissionLevel = PermissionReadOnly
+		spec.MCPSession, spec.WSMCP = nil, nil
+		spec.Lead = nil
+	}
 	if spec.Lead != nil && spec.Holder == nil {
 		return nil, errors.New("agy backend: a hosted lead requires a session holder")
 	}
 	attach := spec.Holder != nil && spec.Holder.id != ""
-	if !attach && !spec.Ephemeral && spec.MCPSession == nil {
+	if !attach && !spec.Ephemeral && !spec.WebResearchOnly && spec.MCPSession == nil {
 		return nil, errors.New("agy backend: agy reaches ws tools only over the daemon's HTTP MCP route, and none is available; no process was started without ws tools")
 	}
 	command, pre, err := harnessCommand(b.Command, "agy")
@@ -294,6 +300,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	// Set before startChild: a rejoin's holder replay maps through m too.
 	m.lead = spec.Lead != nil
 	m.ephemeral = spec.Ephemeral
+	m.webResearchOnly = spec.WebResearchOnly
 	m.cutover = spec.ExecCutover
 	m.warnNativeSubagent = spec.ExecCutover && (spec.Lead == nil || !spec.Lead.PreferNativeSubagent)
 	m.recoveredSteers = slices.Clone(spec.RecoveredSteers)

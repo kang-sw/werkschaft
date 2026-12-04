@@ -373,6 +373,9 @@ func init() {
 	// preference for the builtin harness's search behavior) while resolving
 	// through session > project > repo > global > builtin so a project or
 	// session can tighten or turn off search spend.
+	RegisterDefaultScope(ItemWerkWebResearch, ScopeGlobal)
+	RegisterDefaultScope(ItemWerkWebResearchMaxUses, ScopeGlobal)
+	RegisterDefaultScope(ItemWerkWebResearchSyncWindowSeconds, ScopeGlobal)
 	RegisterDefaultScope(ItemWerkWebSearch, ScopeGlobal)
 	RegisterDefaultScope(ItemWerkWebSearchMaxUses, ScopeGlobal)
 	RegisterDefaultScope(ItemWerkWebSearchMaxResults, ScopeGlobal)

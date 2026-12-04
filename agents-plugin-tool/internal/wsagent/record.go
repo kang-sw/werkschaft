@@ -226,7 +226,8 @@ type Record struct {
 	// its text is in the session directory's system_prompt.md, written
 	// once at spawn and appended to the harness's system prompt at every
 	// process start (agent_tools.go).
-	SystemPrompt bool `json:"system_prompt,omitempty"`
+	SystemPrompt    bool `json:"system_prompt,omitempty"`
+	WebResearchOnly bool `json:"web_research_only,omitempty"`
 	// LastActiveAt (RFC 3339) is a spawned conversation's last send or
 	// settled turn: the start of its child-agent-waiting expiry
 	// (agent_tools.go). Empty is CreatedAt.

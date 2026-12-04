@@ -29,4 +29,20 @@ func (c *conv) lifecycle(kind string) {
 	c.r.emit(st)
 }
 
-func (c *conv) started() { c.lifecycle("started") }
+// prepareTurnGen runs at admission, before a backend can invoke tools.
+func (c *conv) prepareTurnGen() {
+	c.mu.Lock()
+	c.turnGen.Add(1)
+	c.turnGenPrepared = true
+	c.mu.Unlock()
+}
+
+func (c *conv) started() {
+	c.mu.Lock()
+	if !c.turnGenPrepared {
+		c.turnGen.Add(1)
+		c.turnGenPrepared = true
+	}
+	c.mu.Unlock()
+	c.lifecycle("started")
+}

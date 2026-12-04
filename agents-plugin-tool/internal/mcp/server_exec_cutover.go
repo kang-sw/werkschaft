@@ -141,6 +141,8 @@ func (s *Server) cutoverListedForRole(name string, entry sessionEntry) bool {
 		return s.fsReadToolsForRole(entry)
 	case isWebFetchTool(name):
 		return s.webFetchTools()
+	case isWebResearchTool(name):
+		return s.webResearchToolsForRole(entry)
 	case slices.Contains(cutoverExecTools, name):
 		return s.execToolsListed() && !s.refuseBoundReadOnlyExec(name)
 	}
