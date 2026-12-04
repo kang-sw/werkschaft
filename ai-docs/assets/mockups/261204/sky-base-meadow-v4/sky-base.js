@@ -28,6 +28,133 @@ export const SKY_STYLES = Object.freeze({
   painterly: { id: 'painterly', label: '회화풍', weights: [0, 0, 1] },
 });
 
+export const SKY_ARCHETYPES = Object.freeze({
+  auto: { id: 'auto', label: '자동(시드)' },
+  mega_anvil: { id: 'mega_anvil', label: '거대 모루운' },
+  cumulus_street: { id: 'cumulus_street', label: '중앙 구름길' },
+  billowing_wall: { id: 'billowing_wall', label: '광폭 뭉게벽' },
+  sky_sea_deck: { id: 'sky_sea_deck', label: '구름 바다' },
+  flanking_drama: { id: 'flanking_drama', label: '비대칭 적란운' },
+  high_cirrus_scattered: { id: 'high_cirrus_scattered', label: '상층 권운' },
+  alpine_lenticular: { id: 'alpine_lenticular', label: '산악 렌즈운' },
+});
+
+const CONCRETE_ARCHETYPES = Object.freeze([
+  'mega_anvil',
+  'cumulus_street',
+  'billowing_wall',
+  'sky_sea_deck',
+  'flanking_drama',
+  'high_cirrus_scattered',
+  'alpine_lenticular',
+]);
+
+const WEATHER_ARCHETYPE_POOLS = Object.freeze({
+  clear: ['high_cirrus_scattered', 'alpine_lenticular', 'cumulus_street', 'flanking_drama'],
+  partly_cloudy: CONCRETE_ARCHETYPES,
+  overcast: ['sky_sea_deck', 'billowing_wall', 'mega_anvil', 'cumulus_street'],
+  fog: ['sky_sea_deck', 'high_cirrus_scattered', 'alpine_lenticular', 'billowing_wall'],
+  rain: ['billowing_wall', 'sky_sea_deck', 'mega_anvil', 'flanking_drama'],
+  thunderstorm: ['mega_anvil', 'billowing_wall', 'flanking_drama'],
+  snow: ['sky_sea_deck', 'billowing_wall', 'alpine_lenticular', 'cumulus_street'],
+});
+
+export function defaultDailySeed(date = new Date()) {
+  const y = date.getFullYear();
+  const m = date.getMonth() + 1;
+  const d = date.getDate();
+  return y * 10000 + m * 100 + d;
+}
+
+function normalizeSeed(value) {
+  const n = Math.trunc(Number(value));
+  if (!Number.isFinite(n)) return defaultDailySeed();
+  const u = (Math.abs(n) >>> 0) % 2147483647;
+  return u === 0 ? 1 : u;
+}
+
+function hashSeed(seed, salt = 0) {
+  let h = ((seed >>> 0) ^ (salt >>> 0) ^ 0x9e3779b9) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function weatherSalt(weather) {
+  let h = 2166136261 >>> 0;
+  const s = String(weather || 'partly_cloudy');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+function resolveArchetype(seed, archetype, weather) {
+  if (typeof archetype === 'string' && archetype !== 'auto' && SKY_ARCHETYPES[archetype]) {
+    return archetype;
+  }
+  const pool = WEATHER_ARCHETYPE_POOLS[weather] || CONCRETE_ARCHETYPES;
+  const idx = hashSeed(seed, weatherSalt(weather)) % pool.length;
+  return pool[idx];
+}
+
+function seedOffsetsFor(seed) {
+  const rng = mulberry32(hashSeed(seed, 0x51f15e));
+  return {
+    uv: [rng(), rng(), rng()],
+    azPhase: rng() * TAU,
+    macroPhase: [rng() * 14.0 - 7.0, rng() * 14.0 - 7.0],
+    puff2: [Math.round((rng() - 0.5) * 9000), Math.round((rng() - 0.5) * 9000)],
+    puff3: [Math.round((rng() - 0.5) * 9000), Math.round((rng() - 0.5) * 9000)],
+  };
+}
+
+function archetypeTraits(resolvedArch, coverage, weather) {
+  const cov = clamp(coverage, 0, 1);
+  let coalesce = smoothstep(0.40, 0.94, cov);
+  let deckBoost = 0.0;
+  let cirrusBoost = 1.0;
+  let bankScale = 1.0;
+  if (resolvedArch === 'sky_sea_deck') {
+    deckBoost = 0.72;
+    coalesce = clamp(coalesce + 0.24, 0, 1);
+    bankScale = 1.25;
+  } else if (resolvedArch === 'billowing_wall') {
+    deckBoost = 0.34;
+    coalesce = clamp(coalesce + 0.16, 0, 1);
+    bankScale = 1.20;
+  } else if (resolvedArch === 'mega_anvil') {
+    deckBoost = 0.14;
+    cirrusBoost = 1.15;
+    bankScale = 0.92;
+  } else if (resolvedArch === 'cumulus_street') {
+    deckBoost = 0.12;
+    cirrusBoost = 0.95;
+    bankScale = 0.85;
+  } else if (resolvedArch === 'flanking_drama') {
+    deckBoost = 0.08;
+    cirrusBoost = 1.05;
+    bankScale = 0.78;
+  } else if (resolvedArch === 'high_cirrus_scattered') {
+    deckBoost = 0.0;
+    cirrusBoost = 2.15;
+    bankScale = 0.48;
+  } else if (resolvedArch === 'alpine_lenticular') {
+    deckBoost = 0.06;
+    cirrusBoost = 1.32;
+    bankScale = 0.58;
+  }
+  if (weather === 'overcast' || weather === 'rain' || weather === 'thunderstorm') {
+    coalesce = clamp(coalesce + 0.22, 0, 1);
+    deckBoost = Math.max(deckBoost, 0.42);
+  } else if (weather === 'snow') {
+    coalesce = clamp(coalesce + 0.18, 0, 1);
+    deckBoost = Math.max(deckBoost, 0.38);
+  }
+  return { deckBoost, coalesce, cirrusBoost, bankScale };
+}
+
 export const WEATHER_MODES = Object.freeze({
   clear: {
     id: 'clear', label: '맑음', preset: 'summer',
@@ -122,36 +249,8 @@ export function wmoToWeatherState(wmoCode, overrides = {}) {
   return out;
 }
 
-// Hero cloud lobe templates in km: [lateral, altitude, depth, radius] (authored for 1.2 km base).
-const NYUDO = [
-  [0.0, 2.1, 0.0, 2.35], [-2.15, 1.95, 0.45, 1.65], [2.25, 2.0, -0.35, 1.75],
-  [0.75, 2.3, 1.55, 1.55], [-0.95, 2.2, -1.45, 1.55],
-  [-0.3, 3.75, 0.3, 1.95], [1.95, 3.45, 0.55, 1.4], [2.65, 4.5, 0.15, 1.1],
-  [-1.85, 3.4, 0.0, 1.3],
-  [-0.2, 5.2, 0.1, 1.7], [-1.35, 5.6, 0.45, 1.1], [1.0, 5.75, 0.3, 1.15],
-  [-0.35, 6.6, 0.2, 1.3], [-1.1, 7.05, 0.3, 0.92], [0.65, 7.1, 0.2, 0.95],
-  [-0.2, 7.55, 0.4, 0.8], [0.2, 6.9, 1.05, 0.85],
-];
-const CONGESTUS = [
-  [0.0, 1.95, 0.0, 1.35], [-1.35, 1.85, 0.3, 1.0], [1.3, 1.95, -0.2, 1.05],
-  [2.25, 1.75, 0.35, 0.72], [-0.4, 2.95, 0.2, 1.05], [0.75, 3.15, 0.1, 0.85],
-  [-1.2, 2.75, 0.0, 0.72], [0.1, 3.75, 0.15, 0.62],
-];
-const TOWER = [
-  [0.0, 2.0, 0.0, 1.75], [1.55, 2.3, 0.0, 1.0], [-1.65, 2.15, 0.2, 1.1],
-  [-0.25, 3.5, 0.0, 1.35], [0.35, 4.65, 0.0, 1.05], [-0.45, 5.45, 0.2, 0.82],
-  [0.25, 5.95, 0.1, 0.66],
-];
-const CUMULUS = [
-  [0.0, 1.75, 0.0, 0.95], [-0.95, 1.62, 0.25, 0.7], [0.9, 1.68, -0.2, 0.75],
-  [-0.3, 2.35, 0.15, 0.7], [0.45, 2.5, 0.05, 0.6], [0.05, 2.92, 0.1, 0.45],
-];
-const CUMULUS_B = [
-  [0.0, 1.7, 0.0, 0.85], [-0.8, 1.6, 0.2, 0.65], [0.75, 1.75, 0.0, 0.7],
-  [1.5, 1.55, 0.3, 0.5], [0.2, 2.3, 0.1, 0.6], [-0.45, 2.15, -0.1, 0.5],
-];
-
-// Ground-agnostic atmospheric presets (linear HDR palettes + cloud formations).
+// Ground-agnostic atmospheric presets (linear HDR palettes + optical coefficients).
+// Cloud hero formations are generated dynamically by buildSeededComposition() from (seed, archetype, coverage).
 const PRESET_DATA = {
   summer: {
     label: '여름 뭉게구름',
@@ -165,14 +264,6 @@ const PRESET_DATA = {
     bounce: [0.07, 0.14, 0.18], sunGlow: [1.55, 1.45, 1.25], sunDisk: 24,
     silver: 0.95, shafts: 0.0, cirrus: 0.48, bank: 0.78, mist: 0.16, veil: 0.26, nearSun: 0.85,
     sunColor: [5.4, 5.1, 4.6], ambientSky: [0.34, 0.49, 0.82],
-    heroes: [
-      { t: NYUDO, az: 22, dist: 16000, sx: 1.12, sy: 1.08, amp: 950, veil: true },
-      { t: CONGESTUS, az: -28, dist: 13000, sx: 1.15, sy: 1.1, amp: 600 },
-      { t: TOWER, az: -50, dist: 30000, amp: 700 },
-      { t: CUMULUS, az: 48, dist: 17500, sx: 1.4, amp: 450 },
-      { t: CUMULUS_B, az: -6, dist: 34000, sx: 1.6, sy: 1.1, amp: 450 },
-      { t: TOWER, az: 78, dist: 26000, sx: 0.95, sy: 0.9, mirror: true, amp: 650 },
-    ],
   },
   sunset: {
     label: '노을 석양',
@@ -186,14 +277,6 @@ const PRESET_DATA = {
     bounce: [0.16, 0.11, 0.16], sunGlow: [2.5, 1.25, 0.44], sunDisk: 22,
     silver: 1.25, shafts: 0.16, cirrus: 0.58, bank: 0.92, mist: 0.26, veil: 0.22, nearSun: 0.44,
     sunColor: [6.8, 3.3, 1.35], ambientSky: [0.34, 0.25, 0.40],
-    heroes: [
-      { t: NYUDO, az: 22, dist: 20500, sx: 1.2, sy: 0.92, amp: 900, veil: true },
-      { t: CONGESTUS, az: -32, dist: 19000, amp: 560 },
-      { t: TOWER, az: 48, dist: 40000, sy: 0.85, amp: 650 },
-      { t: CUMULUS_B, az: -3, dist: 36000, sx: 1.5, amp: 450 },
-      { t: CUMULUS, az: -52, dist: 30000, sx: 1.3, amp: 450 },
-      { t: CONGESTUS, az: 80, dist: 26000, mirror: true, amp: 520 },
-    ],
   },
   breeze: {
     label: '오후 산들바람',
@@ -207,15 +290,6 @@ const PRESET_DATA = {
     bounce: [0.08, 0.15, 0.22], sunGlow: [1.45, 1.40, 1.30], sunDisk: 24,
     silver: 0.90, shafts: 0.0, cirrus: 0.36, bank: 0.55, mist: 0.14, veil: 0.0, nearSun: 0.95,
     sunColor: [5.5, 5.3, 4.9], ambientSky: [0.38, 0.55, 0.86],
-    heroes: [
-      { t: CUMULUS, az: -30, dist: 13500, sx: 1.25, sy: 1.1, amp: 420 },
-      { t: CUMULUS_B, az: 6, dist: 21000, sx: 1.3, amp: 420 },
-      { t: CUMULUS, az: 30, dist: 11500, mirror: true, amp: 380 },
-      { t: CUMULUS_B, az: -10, dist: 33000, sx: 1.4, mirror: true, amp: 420 },
-      { t: CONGESTUS, az: 50, dist: 28000, sx: 0.9, sy: 0.85, amp: 480 },
-      { t: CUMULUS, az: -52, dist: 24000, amp: 400 },
-      { t: CUMULUS, az: 78, dist: 19000, sx: 1.2, mirror: true, amp: 400 },
-    ],
   },
   storm: {
     label: '소나기 전',
@@ -229,14 +303,6 @@ const PRESET_DATA = {
     bounce: [0.03, 0.05, 0.09], sunGlow: [1.55, 1.48, 1.40], sunDisk: 16,
     silver: 0.78, shafts: 0.22, cirrus: 0.22, bank: 0.95, mist: 0.32, veil: 0.0, nearSun: 0.40,
     sunColor: [4.2, 4.1, 3.9], ambientSky: [0.19, 0.24, 0.38],
-    heroes: [
-      { t: NYUDO, az: 8, dist: 24000, sx: 1.35, sy: 1.2, amp: 1100,
-        anvil: { y: 10.2, r: 10.5, half: 1.1 } },
-      { t: CONGESTUS, az: -33, dist: 11000, sx: 1.1, sy: 1.25, amp: 600 },
-      { t: TOWER, az: -52, dist: 36000, amp: 700 },
-      { t: CUMULUS_B, az: 42, dist: 22000, sx: 1.5, amp: 480 },
-      { t: CONGESTUS, az: 76, dist: 18000, sx: 1.2, mirror: true, amp: 650 },
-    ],
   },
   'alpine-dawn': {
     label: '알프스 여명',
@@ -250,13 +316,6 @@ const PRESET_DATA = {
     bounce: [0.11, 0.10, 0.16], sunGlow: [2.25, 1.48, 0.92], sunDisk: 20,
     silver: 1.15, shafts: 0.12, cirrus: 0.72, bank: 0.62, mist: 0.24, veil: 0.34, nearSun: 0.55,
     sunColor: [6.2, 4.1, 2.65], ambientSky: [0.28, 0.33, 0.54],
-    heroes: [
-      { t: CONGESTUS, az: -22, dist: 21000, sx: 1.25, sy: 0.95, amp: 620, veil: true },
-      { t: TOWER, az: 34, dist: 29000, sx: 1.15, sy: 0.88, amp: 640 },
-      { t: CUMULUS, az: 4, dist: 26000, sx: 1.45, amp: 440 },
-      { t: CUMULUS_B, az: -56, dist: 25000, sx: 1.4, amp: 420 },
-      { t: CUMULUS, az: 68, dist: 23000, mirror: true, amp: 430 },
-    ],
   },
   blue: {
     label: '블루아워 · 밤',
@@ -270,13 +329,6 @@ const PRESET_DATA = {
     bounce: [0.012, 0.022, 0.042], sunGlow: [0.24, 0.34, 0.58], sunDisk: 3.2,
     silver: 0.68, shafts: 0.0, cirrus: 0.42, bank: 0.58, mist: 0.24, veil: 0.18, nearSun: 0.55,
     sunColor: [0.68, 0.92, 1.48], ambientSky: [0.075, 0.125, 0.255],
-    heroes: [
-      { t: CONGESTUS, az: -24, dist: 20000, sx: 1.2, sy: 0.95, amp: 600, veil: true },
-      { t: TOWER, az: 28, dist: 28000, sx: 1.1, sy: 0.88, amp: 620 },
-      { t: CUMULUS, az: 4, dist: 25000, sx: 1.4, amp: 440 },
-      { t: CUMULUS_B, az: -52, dist: 24000, sx: 1.35, amp: 420 },
-      { t: CUMULUS, az: 64, dist: 22000, mirror: true, amp: 420 },
-    ],
   },
 };
 
@@ -292,11 +344,11 @@ export const SKY_PRESETS = Object.fromEntries(Object.entries(PRESET_DATA)
 const PUFF_LAYERS = {
   2: {
     fs: 1, seed: [0, 0], slice: 0.83, cov: 1.05,
-    rings: [[5600, 10500, 8000, 1500], [11000, 17500, 14000, 1800], [18000, 26000, 21500, 2200]],
+    rings: [[4400, 11000, 8000, 2200], [11000, 18000, 14000, 2400], [18000, 29000, 21500, 6200]],
   },
   3: {
     fs: 2, seed: [1700, 2900], slice: 0.29, cov: 0.72,
-    rings: [[1600, 3500, 2500, 700], [3800, 6400, 5000, 1000]],
+    rings: [[1600, 3800, 2500, 900], [3800, 7400, 5000, 1800]],
   },
 };
 for (const [index, cfg] of Object.entries(PUFF_LAYERS)) {
@@ -338,7 +390,301 @@ export function computeSunDirection(elevationDeg, azimuthDeg) {
   return [ce * Math.sin(az), Math.sin(el), -ce * Math.cos(az)];
 }
 
-function composition(preset, baseM) {
+// Procedural hero cloud lobe builders in km: [lateral, altitude, depth, radius] (authored for 1.2 km base).
+function rngRange(rng, a, b) {
+  return a + (b - a) * rng();
+}
+
+function makeAnvilMonolithLobes(rng) {
+  const lean = rngRange(rng, -0.55, 0.55);
+  const spread = rngRange(rng, 0.88, 1.22);
+  const topH = rngRange(rng, 6.8, 8.1);
+  const lobes = [
+    [0.0, 2.05, 0.0, rngRange(rng, 2.15, 2.55)],
+    [-2.15 * spread, 1.92, rngRange(rng, -0.5, 0.6), rngRange(rng, 1.55, 1.88)],
+    [2.20 * spread, 1.96, rngRange(rng, -0.6, 0.5), rngRange(rng, 1.55, 1.92)],
+    [rngRange(rng, 0.4, 1.1), 2.25, rngRange(rng, 1.1, 1.7), rngRange(rng, 1.4, 1.7)],
+    [rngRange(rng, -1.2, -0.5), 2.15, rngRange(rng, -1.7, -1.0), rngRange(rng, 1.35, 1.65)],
+    [lean * 0.4, 3.65, rngRange(rng, -0.3, 0.4), rngRange(rng, 1.78, 2.15)],
+    [1.85 * spread + lean * 0.3, 3.45, rngRange(rng, -0.3, 0.6), rngRange(rng, 1.25, 1.55)],
+    [-1.80 * spread + lean * 0.3, 3.35, rngRange(rng, -0.4, 0.4), rngRange(rng, 1.20, 1.48)],
+    [lean * 0.75, 5.15, rngRange(rng, -0.2, 0.35), rngRange(rng, 1.50, 1.85)],
+    [lean * 0.9 - 1.25 * spread, 5.45, rngRange(rng, -0.2, 0.5), rngRange(rng, 1.02, 1.28)],
+    [lean * 0.9 + 1.18 * spread, 5.55, rngRange(rng, -0.3, 0.4), rngRange(rng, 1.00, 1.25)],
+    [lean * 1.15, topH - 1.05, rngRange(rng, -0.2, 0.3), rngRange(rng, 1.18, 1.45)],
+    [lean * 1.25 - 0.95, topH - 0.45, rngRange(rng, -0.2, 0.3), rngRange(rng, 0.88, 1.08)],
+    [lean * 1.25 + 0.88, topH - 0.38, rngRange(rng, -0.2, 0.3), rngRange(rng, 0.85, 1.05)],
+    [lean * 1.35, topH, rngRange(rng, -0.1, 0.4), rngRange(rng, 0.78, 0.98)],
+  ];
+  return lobes;
+}
+
+function makeTowerLobes(rng) {
+  const lean = rngRange(rng, -0.75, 0.75);
+  const w = rngRange(rng, 0.85, 1.22);
+  const h = rngRange(rng, 0.88, 1.18);
+  return [
+    [0.0, 1.92, 0.0, rngRange(rng, 1.45, 1.85)],
+    [-1.55 * w, 1.88, rngRange(rng, -0.35, 0.4), rngRange(rng, 1.02, 1.28)],
+    [1.52 * w, 1.94, rngRange(rng, -0.4, 0.35), rngRange(rng, 1.02, 1.25)],
+    [lean * 0.35, 3.18 * h, rngRange(rng, -0.25, 0.3), rngRange(rng, 1.18, 1.46)],
+    [lean * 0.5 + 1.05 * w, 2.95 * h, rngRange(rng, -0.2, 0.35), rngRange(rng, 0.82, 1.05)],
+    [lean * 0.55 - 0.95 * w, 2.85 * h, rngRange(rng, -0.3, 0.2), rngRange(rng, 0.78, 0.98)],
+    [lean * 0.85, 4.35 * h, rngRange(rng, -0.2, 0.25), rngRange(rng, 0.95, 1.18)],
+    [lean * 1.15 + rngRange(rng, -0.45, 0.45), 5.30 * h, rngRange(rng, -0.15, 0.25), rngRange(rng, 0.70, 0.90)],
+    [lean * 1.30 + rngRange(rng, -0.3, 0.3), 5.95 * h, rngRange(rng, -0.1, 0.2), rngRange(rng, 0.54, 0.72)],
+  ];
+}
+
+function makeBroadBankLobes(rng) {
+  const w = rngRange(rng, 0.95, 1.32);
+  const peakShift = rngRange(rng, -1.2, 1.2);
+  return [
+    [0.0, 1.85, 0.0, rngRange(rng, 1.55, 1.95)],
+    [-2.05 * w, 1.78, rngRange(rng, -0.4, 0.45), rngRange(rng, 1.32, 1.65)],
+    [2.05 * w, 1.82, rngRange(rng, -0.45, 0.4), rngRange(rng, 1.32, 1.68)],
+    [-3.55 * w, 1.68, rngRange(rng, -0.3, 0.5), rngRange(rng, 1.02, 1.32)],
+    [3.55 * w, 1.70, rngRange(rng, -0.5, 0.3), rngRange(rng, 1.02, 1.32)],
+    [peakShift - 0.85 * w, rngRange(rng, 2.85, 3.45), rngRange(rng, -0.25, 0.35), rngRange(rng, 1.12, 1.42)],
+    [peakShift + 1.05 * w, rngRange(rng, 2.75, 3.35), rngRange(rng, -0.3, 0.25), rngRange(rng, 1.08, 1.36)],
+    [peakShift, rngRange(rng, 3.55, 4.35), rngRange(rng, -0.2, 0.25), rngRange(rng, 0.88, 1.16)],
+  ];
+}
+
+function makeCumulusLobes(rng) {
+  const w = rngRange(rng, 0.88, 1.25);
+  const lean = rngRange(rng, -0.4, 0.4);
+  return [
+    [0.0, 1.72, 0.0, rngRange(rng, 0.95, 1.22)],
+    [-1.02 * w, 1.64, rngRange(rng, -0.25, 0.3), rngRange(rng, 0.72, 0.92)],
+    [1.04 * w, 1.68, rngRange(rng, -0.3, 0.25), rngRange(rng, 0.74, 0.95)],
+    [lean - 0.38 * w, rngRange(rng, 2.28, 2.68), rngRange(rng, -0.2, 0.2), rngRange(rng, 0.68, 0.86)],
+    [lean + 0.44 * w, rngRange(rng, 2.35, 2.78), rngRange(rng, -0.2, 0.2), rngRange(rng, 0.60, 0.78)],
+    [lean, rngRange(rng, 2.82, 3.35), rngRange(rng, -0.1, 0.15), rngRange(rng, 0.46, 0.64)],
+  ];
+}
+
+function makeLenticularLobes(rng, altBaseKm) {
+  // Subtle compact crown lobes embedded inside the smooth horizontal lenticular ellipsoid (never dangling spheres!).
+  const alt = altBaseKm;
+  return [
+    [0.0, alt + 0.14, 0.0, rngRange(rng, 0.42, 0.56)],
+    [rngRange(rng, -0.9, -0.5), alt + 0.04, 0.0, rngRange(rng, 0.34, 0.46)],
+    [rngRange(rng, 0.5, 0.9), alt + 0.04, 0.0, rngRange(rng, 0.34, 0.46)],
+  ];
+}
+
+function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
+  const rng = mulberry32(hashSeed(seed, weatherSalt(resolvedArch) ^ 0x243f6a88));
+  const cov = clamp(coverage, 0, 1);
+  const coalesce = smoothstep(0.42, 0.96, cov);
+  const lowSparse = smoothstep(0.08, 0.36, cov);
+  const side = rng() < 0.5 ? -1 : 1;
+  const specs = [];
+
+  if (resolvedArch === 'mega_anvil') {
+    // Colossal sculptural cumulonimbus monolith placed across the central valley arc + volumetric anvil.
+    const mainAz = rngRange(rng, -24, 24);
+    const mainDist = rngRange(rng, 18500, 25500);
+    const anvilY = rngRange(rng, 8.0, 9.4);
+    specs.push({
+      t: makeAnvilMonolithLobes(rng),
+      az: mainAz,
+      dist: mainDist,
+      sx: rngRange(rng, 1.18, 1.46),
+      sy: rngRange(rng, 1.02, 1.22),
+      amp: rngRange(rng, 880, 1080),
+      veil: true,
+      anvil: cov >= 0.28
+        ? { y: anvilY, r: rngRange(rng, 6.8, 9.4), half: rngRange(rng, 1.15, 1.48) }
+        : undefined,
+    });
+    const oppSign = mainAz >= 0 ? -1 : 1;
+    specs.push({
+      t: makeTowerLobes(rng),
+      az: oppSign * rngRange(rng, 34, 62),
+      dist: rngRange(rng, 22000, 35000),
+      sx: rngRange(rng, 1.05, 1.38),
+      sy: rngRange(rng, 0.85, 1.08),
+      amp: rngRange(rng, 580, 740),
+    });
+    specs.push({
+      t: makeBroadBankLobes(rng),
+      az: -oppSign * rngRange(rng, 44, 76),
+      dist: rngRange(rng, 26000, 42000),
+      sx: rngRange(rng, 1.25, 1.60),
+      sy: rngRange(rng, 0.78, 1.02),
+      amp: rngRange(rng, 460, 620),
+    });
+    specs.push({
+      t: makeCumulusLobes(rng),
+      az: oppSign * rngRange(rng, 68, 92),
+      dist: rngRange(rng, 28000, 44000),
+      sx: rngRange(rng, 1.25, 1.55),
+      sy: rngRange(rng, 0.82, 1.02),
+      amp: 440,
+    });
+  } else if (resolvedArch === 'cumulus_street') {
+    // Diagonal receding avenue of graduated cumulus marching from foreground flank across center to far peaks!
+    const count = cov < 0.24 ? 4 : 6;
+    const azStart = side * rngRange(rng, 40, 56);
+    const azEnd = -side * rngRange(rng, 32, 52);
+    for (let i = 0; i < count; i++) {
+      const f = count > 1 ? i / (count - 1) : 0.5;
+      const az = lerp(azStart, azEnd, f) + rngRange(rng, -5.5, 5.5);
+      const dist = lerp(13500, 44000, Math.pow(f, 0.92)) + rngRange(rng, -1500, 1500);
+      const isLead = i === 1 || i === 2;
+      specs.push({
+        t: isLead ? makeTowerLobes(rng) : makeCumulusLobes(rng),
+        az,
+        dist: clamp(dist, 12500, 48000),
+        sx: rngRange(rng, 1.08, 1.48) * lerp(1.18, 0.94, f),
+        sy: rngRange(rng, 0.88, 1.15) * lerp(1.06, 0.86, f),
+        amp: isLead ? rngRange(rng, 560, 740) : rngRange(rng, 400, 540),
+        veil: i === 2 && rng() < 0.45,
+      });
+    }
+    specs.push({
+      t: makeCumulusLobes(rng),
+      az: side * rngRange(rng, 72, 92),
+      dist: rngRange(rng, 22000, 34000),
+      sx: rngRange(rng, 1.25, 1.55),
+      sy: rngRange(rng, 0.82, 1.0),
+      amp: 460,
+    });
+  } else if (resolvedArch === 'billowing_wall') {
+    // Interlocking panoramic rampart of sweeping cloud walls & towering turrets spanning center + flanks.
+    const slots = [-66, -38, -11, 16, 44, 72];
+    const tallSlot = 1 + Math.floor(rng() * 4);
+    for (let i = 0; i < slots.length; i++) {
+      const az = slots[i] + rngRange(rng, -8, 8);
+      const isTall = i === tallSlot || (i === (tallSlot + 2) % slots.length && rng() < 0.6);
+      const dist = isTall ? rngRange(rng, 17000, 26000) : rngRange(rng, 15000, 33000);
+      specs.push({
+        t: isTall ? makeTowerLobes(rng) : makeBroadBankLobes(rng),
+        az,
+        dist,
+        sx: isTall ? rngRange(rng, 1.24, 1.56) : rngRange(rng, 1.38, 1.78),
+        sy: isTall ? rngRange(rng, 1.02, 1.28) : rngRange(rng, 0.84, 1.12),
+        amp: isTall ? rngRange(rng, 760, 960) : rngRange(rng, 520, 680),
+        veil: i === tallSlot,
+      });
+    }
+  } else if (resolvedArch === 'sky_sea_deck') {
+    // Broad flat-bottomed interlocking stratocumulus / cumulus continents filling the entire panorama.
+    const slots = [-74, -44, -14, 14, 46, 76];
+    for (let i = 0; i < slots.length; i++) {
+      const az = slots[i] + rngRange(rng, -9, 9);
+      const dist = rngRange(rng, 14500, 34000);
+      specs.push({
+        t: i % 2 === 0 ? makeBroadBankLobes(rng) : makeCumulusLobes(rng),
+        az,
+        dist,
+        sx: rngRange(rng, 1.58, 2.15),
+        sy: rngRange(rng, 0.68, 0.96),
+        amp: rngRange(rng, 480, 660),
+      });
+    }
+  } else if (resolvedArch === 'flanking_drama') {
+    // Strongly asymmetric one-sided powerhouse (never symmetric twins!): massive tower on `side`, vast open azure opposite.
+    const mainAz = side * rngRange(rng, 16, 36);
+    specs.push({
+      t: makeAnvilMonolithLobes(rng),
+      az: mainAz,
+      dist: rngRange(rng, 16500, 23500),
+      sx: rngRange(rng, 1.12, 1.42),
+      sy: rngRange(rng, 1.02, 1.20),
+      amp: rngRange(rng, 840, 1040),
+      veil: true,
+      anvil: (cov >= 0.30 && rng() < 0.60)
+        ? { y: rngRange(rng, 8.0, 9.3), r: rngRange(rng, 6.4, 8.8), half: rngRange(rng, 1.1, 1.38) }
+        : undefined,
+    });
+    specs.push({
+      t: makeTowerLobes(rng),
+      az: side * rngRange(rng, 50, 74),
+      dist: rngRange(rng, 21000, 32000),
+      sx: rngRange(rng, 1.05, 1.34),
+      sy: rngRange(rng, 0.88, 1.12),
+      amp: rngRange(rng, 580, 740),
+    });
+    // Opposite half stays dramatically open with only a low, very distant mountain-rim cloud bank.
+    specs.push({
+      t: makeBroadBankLobes(rng),
+      az: -side * rngRange(rng, 42, 72),
+      dist: rngRange(rng, 36000, 48000),
+      sx: rngRange(rng, 1.35, 1.72),
+      sy: rngRange(rng, 0.56, 0.74),
+      amp: 420,
+    });
+    specs.push({
+      t: makeCumulusLobes(rng),
+      az: -side * rngRange(rng, 12, 34),
+      dist: rngRange(rng, 38000, 48000),
+      sx: rngRange(rng, 1.15, 1.45),
+      sy: rngRange(rng, 0.58, 0.76),
+      amp: 380,
+    });
+  } else if (resolvedArch === 'high_cirrus_scattered') {
+    // Open airy azure sky with boosted high cirrus and a few compact low distant cumulus.
+    const count = cov < 0.30 ? 3 : 4;
+    const baseAz = rngRange(rng, -55, -22);
+    for (let i = 0; i < count; i++) {
+      specs.push({
+        t: makeCumulusLobes(rng),
+        az: baseAz + i * rngRange(rng, 30, 44) + rngRange(rng, -8, 8),
+        dist: rngRange(rng, 26000, 46000),
+        sx: rngRange(rng, 1.05, 1.48),
+        sy: rngRange(rng, 0.62, 0.88),
+        amp: rngRange(rng, 360, 480),
+      });
+    }
+  } else {
+    // alpine_lenticular: sleek wind-sculpted high-altitude alpine wave/lens saucers hovering over the snow peaks!
+    const slots = [rngRange(rng, -48, -28), rngRange(rng, -12, 14), rngRange(rng, 26, 52), rngRange(rng, -80, -58)];
+    for (let i = 0; i < slots.length; i++) {
+      const altKm = rngRange(rng, 3.6, 5.4);
+      const rKm = rngRange(rng, 4.6, 7.6);
+      specs.push({
+        t: makeLenticularLobes(rng, altKm),
+        az: slots[i],
+        dist: rngRange(rng, 19000, 34000),
+        sx: 1.0,
+        sy: 1.0,
+        amp: rngRange(rng, 240, 340),
+        anvil: { y: altKm, r: rKm, half: rngRange(rng, 0.46, 0.72) },
+      });
+    }
+    specs.push({
+      t: makeCumulusLobes(rng),
+      az: rngRange(rng, 60, 86),
+      dist: rngRange(rng, 34000, 46000),
+      sx: rngRange(rng, 1.2, 1.5),
+      sy: 0.72,
+      amp: 400,
+    });
+  }
+
+  // Coverage-responsive central bridging: when coverage rises above 0.55, add 1-2 sweeping mid-sky cloud banks
+  // so high coverage truly fills the sky wall-to-wall instead of leaving gaps!
+  if (cov > 0.55) {
+    const bridgeCount = cov > 0.80 ? 2 : 1;
+    for (let b = 0; b < bridgeCount && specs.length < MAX_HEROES; b++) {
+      const bAz = (b === 0 ? rngRange(rng, -18, 18) : side * rngRange(rng, 22, 46));
+      specs.push({
+        t: makeBroadBankLobes(rng),
+        az: bAz,
+        dist: rngRange(rng, 14500, 23500),
+        sx: rngRange(rng, 1.55, 2.05),
+        sy: rngRange(rng, 0.92, 1.18),
+        amp: rngRange(rng, 580, 760),
+      });
+    }
+  }
+
+  // At very low coverage (< 0.24), trim to the first 3 primary clouds so clear days stay crisp & airy.
+  const activeSpecs = cov < 0.24 ? specs.slice(0, Math.min(3, specs.length)) : specs;
+
   const heroA = new Float32Array(MAX_HEROES * 4);
   const heroB = new Float32Array(MAX_HEROES * 4);
   const heroC = new Float32Array(MAX_HEROES * 4);
@@ -347,12 +693,19 @@ function composition(preset, baseM) {
   const veil = [0, 0, 1, 0];
   let veilY = 9800;
   let heroCount = 0, lobeCount = 0;
-  for (const h of preset.heroes) {
+
+  const breadthGain = lerp(0.76, 1.0, lowSparse) * lerp(1.0, 1.46, coalesce);
+  const heightGain = lerp(0.84, 1.0, lowSparse) * lerp(1.0, 1.16, coalesce);
+  const radiusGain = lerp(0.82, 1.0, lowSparse) * lerp(1.0, 1.28, coalesce);
+
+  for (const h of activeSpecs) {
     if (heroCount >= MAX_HEROES || lobeCount + h.t.length > MAX_LOBES) break;
     const az = h.az * DEG;
     const fwd = [Math.sin(az), -Math.cos(az)];
     const right = [Math.cos(az), Math.sin(az)];
-    const sx = h.sx ?? 1, sy = h.sy ?? 1, sr = (sx + sy) / 2;
+    const sx = (h.sx ?? 1) * breadthGain;
+    const sy = (h.sy ?? 1) * heightGain;
+    const sr = ((sx + sy) * 0.5) * radiusGain / Math.max(0.5, (breadthGain + heightGain) * 0.5);
     const first = lobeCount;
     let bound = 0, top = baseM;
     for (const [lat0, alt, depth, r0] of h.t) {
@@ -370,17 +723,19 @@ function composition(preset, baseM) {
     const push = h.amp * 0.47 + 250;
     let anvil = [0, 1, 1, 0];
     if (h.anvil) {
-      const ay = baseM + (h.anvil.y - 1.2) * 1000;
-      anvil = [ay, h.anvil.r * 1000, h.anvil.half * 1000, 1];
-      bound = Math.max(bound, h.anvil.r * 1000);
-      top = Math.max(top, ay + h.anvil.half * 1000);
+      const ay = baseM + (h.anvil.y - 1.2) * 1000 * lerp(1.0, 1.08, coalesce);
+      const ar = h.anvil.r * 1000 * lerp(1.0, 1.22, coalesce);
+      const ah = h.anvil.half * 1000;
+      anvil = [ay, ar, ah, 1];
+      bound = Math.max(bound, ar);
+      top = Math.max(top, ay + ah);
     }
     const cx = fwd[0] * h.dist, cz = fwd[1] * h.dist;
     heroA.set([cx, cz, top + push, bound + push], heroCount * 4);
     heroB.set([first, h.t.length, h.amp, h.density ?? 1], heroCount * 4);
     heroC.set(anvil, heroCount * 4);
     heroAz.push(Math.atan2(cx, -cz));
-    if (h.veil && preset.veil > 0) {
+    if (h.veil && preset.veil > 0 && veil[3] === 0) {
       veil[0] = cx; veil[1] = cz; veil[2] = bound * 1.9; veil[3] = preset.veil;
       veilY = top + 900;
     }
@@ -666,6 +1021,8 @@ export function createSkyBase(gl, options = {}) {
     season: 'summer',
     tod: 'day',
     style: 'realistic',
+    seed: defaultDailySeed(),
+    archetype: 'auto',
     sunElevationDeg: 44,
     sunAzimuthDeg: -48,
     windSpeed: 7.5,
@@ -689,6 +1046,7 @@ export function createSkyBase(gl, options = {}) {
   };
 
   let presetChanged = true;
+  let compositionDirty = true;
   let sunW = computeSunDirection(params.sunElevationDeg, params.sunAzimuthDeg);
   let palette = null;
 
@@ -849,10 +1207,41 @@ export function createSkyBase(gl, options = {}) {
     return clamp(Math.max(params.snowCover, S.baseSnow) + (params.season === 'winter' && params.weather === 'snow' ? 0.12 : 0), 0, 1);
   }
 
+  function resolvedArchetype() {
+    return resolveArchetype(params.seed, params.archetype, params.weather);
+  }
+
+  function setSeed(nextSeed) {
+    const s = normalizeSeed(nextSeed);
+    if (s !== params.seed) {
+      params.seed = s;
+      compositionDirty = true;
+    }
+    return params.seed;
+  }
+
+  function randomizeSeed() {
+    // Mix wall clock + current seed via hash so repeated clicks always jump to a fresh sky & archetype.
+    const prevArch = resolvedArchetype();
+    const raw = (Math.floor(Date.now() % 100000000) ^ Math.imul(params.seed, 1664525) ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
+    let next = normalizeSeed(hashSeed(raw, params.seed));
+    if (params.archetype === 'auto') {
+      // Ensure auto mode lands on a noticeably different archetype whenever pool has >1 entries.
+      for (let attempt = 0; attempt < 6; attempt++) {
+        if (resolveArchetype(next, 'auto', params.weather) !== prevArch) break;
+        next = normalizeSeed(hashSeed(next, attempt + 17));
+      }
+    }
+    params.seed = next;
+    compositionDirty = true;
+    return params.seed;
+  }
+
   function applyWeatherState(payload) {
     if (!payload || typeof payload !== 'object') return getEnvironmentState();
     const src = payload.wmoCode !== undefined ? wmoToWeatherState(payload.wmoCode, payload) : payload;
     const patch = {};
+    const prevArch = resolvedArchetype();
 
     if (typeof src.weather === 'string') {
       const wid = src.weather.trim().toLowerCase();
@@ -903,6 +1292,8 @@ export function createSkyBase(gl, options = {}) {
 
     if (typeof src.style === 'string') patch.style = src.style;
     if (src.instantStyle) patch.instantStyle = true;
+    if (src.seed !== undefined) patch.seed = src.seed;
+    if (typeof src.archetype === 'string') patch.archetype = src.archetype;
 
     // Optional explicit telemetry/API overrides (e.g. from Open-Meteo / user sliders).
     const vis = num(src.visibilityKm);
@@ -927,6 +1318,7 @@ export function createSkyBase(gl, options = {}) {
     }
 
     setParams(patch);
+    if (resolvedArchetype() !== prevArch) compositionDirty = true;
     return getEnvironmentState();
   }
 
@@ -981,6 +1373,20 @@ export function createSkyBase(gl, options = {}) {
           styleWeights[1] = targetStyleWeights[1];
           styleWeights[2] = targetStyleWeights[2];
         }
+      }
+    }
+    if (p.seed !== undefined && p.seed !== null && p.seed !== '') {
+      const nextSeed = normalizeSeed(p.seed);
+      if (nextSeed !== params.seed) {
+        params.seed = nextSeed;
+        compositionDirty = true;
+      }
+    }
+    if (typeof p.archetype === 'string') {
+      const aid = p.archetype.trim().toLowerCase();
+      if (SKY_ARCHETYPES[aid] && aid !== params.archetype) {
+        params.archetype = aid;
+        compositionDirty = true;
       }
     }
     const el = num(p.sunElevationDeg);
@@ -1099,26 +1505,43 @@ export function createSkyBase(gl, options = {}) {
 
   const layerShift = (i) => mod(-theta[i] / LAYERS[i].period, 1);
 
-  function compFor(name, base) {
-    const key = `${name}|${Math.round(base)}`;
+  function compFor(snap) {
+    const covBucket = Math.round(clamp(snap.coverage, 0, 1) * 12);
+    const key = `${snap.seed}|${snap.resolvedArchetype}|${Math.round(snap.base / 50)}|${covBucket}|${snap.preset}`;
     let c = compCache.get(key);
     if (!c) {
-      c = composition(PRESET_DATA[name], base);
+      c = buildSeededComposition(snap.seed, snap.resolvedArchetype, snap.base, snap.coverage, PRESET_DATA[snap.preset] || PRESET_DATA.summer);
       compCache.set(key, c);
+      if (compCache.size > 48) {
+        const oldest = compCache.keys().next().value;
+        compCache.delete(oldest);
+      }
     }
     return c;
   }
 
   function makeSnap(index, quality, lead) {
     const thetaAt = index < LAYER_COUNT ? mod(theta[index] + omega[index] * lead, LAYERS[index].period) : 0;
+    const rArch = resolvedArchetype();
     return {
-      preset: params.preset, sunW: sunW.slice(), coverage: params.coverage, base: params.cloudBaseM,
-      quality, scroll: mod((evo + lead) * RISE_SPEED, 8000), theta: thetaAt,
+      preset: params.preset,
+      weather: params.weather,
+      seed: params.seed,
+      archetype: params.archetype,
+      resolvedArchetype: rArch,
+      seedOff: seedOffsetsFor(params.seed),
+      traits: archetypeTraits(rArch, params.coverage, params.weather),
+      sunW: sunW.slice(),
+      coverage: params.coverage,
+      base: params.cloudBaseM,
+      quality,
+      scroll: mod((evo + lead) * RISE_SPEED, 8000),
+      theta: thetaAt,
     };
   }
 
   function setCommon(prog, unit, snap, q) {
-    const u = prog.u, P = PRESET_DATA[snap.preset];
+    const u = prog.u, P = PRESET_DATA[snap.preset] || PRESET_DATA.summer;
     const L = unit.index < LAYER_COUNT ? LAYERS[unit.index] : null;
     gl.useProgram(prog.program);
     if (u.uNoise) gl.uniform1i(u.uNoise, 0);
@@ -1128,6 +1551,14 @@ export function createSkyBase(gl, options = {}) {
     if (u.uOptics) gl.uniform4f(u.uOptics, P.heroAmp, P.localAmp, P.viewSigma, P.lightSigma);
     if (u.uQuality) gl.uniform3i(u.uQuality, q[0], q[1], q[2]);
     if (u.uHazePerM) gl.uniform1f(u.uHazePerM, P.hazePerM);
+    if (u.uSeedOffset) {
+      const sOff = snap.seedOff;
+      gl.uniform4f(u.uSeedOffset, sOff.uv[0], sOff.uv[1], sOff.uv[2], sOff.azPhase);
+    }
+    if (u.uMacroParams) {
+      const tr = snap.traits;
+      gl.uniform4f(u.uMacroParams, snap.coverage, tr.deckBoost, tr.coalesce, tr.cirrusBoost);
+    }
     if (L) {
       if (u.uPeriod) gl.uniform1f(u.uPeriod, L.period);
       if (u.uElRange) gl.uniform2f(u.uElRange, L.el[0], L.el[1]);
@@ -1138,10 +1569,12 @@ export function createSkyBase(gl, options = {}) {
 
   function setupUnit(unit, snap, q) {
     const i = unit.index;
+    const sOff = snap.seedOff;
+    const tr = snap.traits;
     if (i === 1) {
       const prog = res.hero, u = prog.u;
       const P = setCommon(prog, unit, snap, q);
-      const c = compFor(snap.preset, snap.base);
+      const c = compFor(snap);
       if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, snap.coverage);
       if (u.uAlphaScale) gl.uniform1f(u.uAlphaScale, smoothstep(0.0, 0.12, snap.coverage));
       if (u.uHeroCount) gl.uniform1i(u.uHeroCount, c.heroCount);
@@ -1158,16 +1591,18 @@ export function createSkyBase(gl, options = {}) {
       if (u.uHeroSun) gl.uniform3fv(u.uHeroSun, suns);
       if (u.uVeil) gl.uniform4fv(u.uVeil, c.veil);
       if (u.uVeilY) gl.uniform1f(u.uVeilY, c.veilY);
-      if (u.uBank) gl.uniform1f(u.uBank, P.bank);
+      if (u.uBank) gl.uniform1f(u.uBank, P.bank * tr.bankScale * lerp(0.55, 1.35, smoothstep(0.15, 0.90, snap.coverage)));
     } else if (i === 2 || i === 3) {
       const cfg = PUFF_LAYERS[i];
       const prog = res.puff, u = prog.u;
       const P = setCommon(prog, unit, snap, q);
-      if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, clamp(snap.coverage * cfg.cov, 0, 1));
+      const pOff = i === 2 ? sOff.puff2 : sOff.puff3;
+      const effCov = clamp(snap.coverage * cfg.cov * lerp(0.88, 1.30, tr.coalesce), 0, 1);
+      if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, effCov);
       if (u.uAlphaScale) gl.uniform1f(u.uAlphaScale, 1);
       if (u.uRings) gl.uniform4fv(u.uRings, cfg.ringData);
       if (u.uRingCount) gl.uniform1i(u.uRingCount, cfg.rings.length);
-      if (u.uField) gl.uniform4f(u.uField, cfg.fs, cfg.seed[0], cfg.seed[1], cfg.slice);
+      if (u.uField) gl.uniform4f(u.uField, cfg.fs, cfg.seed[0] + pOff[0], cfg.seed[1] + pOff[1], cfg.slice);
       if (u.uSunW) gl.uniform3fv(u.uSunW, snap.sunW);
       if (u.uTheta) gl.uniform1f(u.uTheta, snap.theta);
       if (u.uSunScale) gl.uniform1f(u.uSunScale, i === 3 ? P.nearSun : 1);
@@ -1175,7 +1610,7 @@ export function createSkyBase(gl, options = {}) {
       const prog = res.cirrus, u = prog.u;
       const P = setCommon(prog, unit, snap, q);
       if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, snap.coverage);
-      if (u.uAlphaScale) gl.uniform1f(u.uAlphaScale, lerp(0.55, 1.15, clamp(snap.coverage / 0.6, 0, 1)));
+      if (u.uAlphaScale) gl.uniform1f(u.uAlphaScale, lerp(0.58, 1.15, clamp(snap.coverage / 0.6, 0, 1)));
       if (u.uCirrus) gl.uniform4f(u.uCirrus, P.cirrus, 0.13, 0.71, 0);
     } else {
       const prog = res.shadow, u = prog.u;
@@ -1183,8 +1618,8 @@ export function createSkyBase(gl, options = {}) {
       if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, snap.coverage);
       if (u.uSunW) gl.uniform3fv(u.uSunW, snap.sunW);
       if (u.uShadowK) gl.uniform4f(u.uShadowK, clamp(snap.coverage * 2.2, 0, 1), P.shadowSigma, P.shadowSigma, 0);
-      if (u.uSeedG) gl.uniform4f(u.uSeedG, PUFF_LAYERS[2].seed[0], PUFF_LAYERS[2].seed[1], PUFF_LAYERS[2].fs, 0);
-      if (u.uSeedB) gl.uniform4f(u.uSeedB, PUFF_LAYERS[3].seed[0], PUFF_LAYERS[3].seed[1], PUFF_LAYERS[3].fs, 0);
+      if (u.uSeedG) gl.uniform4f(u.uSeedG, PUFF_LAYERS[2].seed[0] + sOff.puff2[0], PUFF_LAYERS[2].seed[1] + sOff.puff2[1], PUFF_LAYERS[2].fs, 0);
+      if (u.uSeedB) gl.uniform4f(u.uSeedB, PUFF_LAYERS[3].seed[0] + sOff.puff3[0], PUFF_LAYERS[3].seed[1] + sOff.puff3[1], PUFF_LAYERS[3].fs, 0);
     }
   }
 
@@ -1263,6 +1698,7 @@ export function createSkyBase(gl, options = {}) {
 
   function differs(unit, snap) {
     if (snap.preset !== params.preset || snap.quality !== params.quality) return true;
+    if (snap.seed !== params.seed || snap.resolvedArchetype !== resolvedArchetype()) return true;
     if (Math.abs(snap.coverage - params.coverage) > 0.02) return true;
     if (Math.abs(snap.base - params.cloudBaseM) > 25) return true;
     return unit.index !== 0 && angleBetween(snap.sunW, sunW) > SUN_REBAKE_RAD;
@@ -1376,10 +1812,14 @@ export function createSkyBase(gl, options = {}) {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, null);
       bindNoise();
-      if (cold || presetChanged) {
+      if (cold || presetChanged || compositionDirty) {
+        if (compositionDirty) {
+          theta[0] = 0; theta[1] = 0; theta[2] = 0; theta[3] = 0;
+        }
         previewAll();
         cold = false;
         presetChanged = false;
+        compositionDirty = false;
       } else {
         scheduleChanges();
         runBakes();
@@ -1438,6 +1878,12 @@ export function createSkyBase(gl, options = {}) {
     if (loc.uWeatherEnv != null) g.uniform4f(loc.uWeatherEnv, params.wetness, snowCov, rainInt, lightning);
     if (loc.uAtmosphereExt != null) g.uniform4f(loc.uAtmosphereExt, params.fogBoost, params.overcast, params.nightFactor, params.precipType);
     if (loc.uSeasonTint != null) g.uniform4f(loc.uSeasonTint, seasonObj.tint[0], seasonObj.tint[1], seasonObj.tint[2], seasonObj.numId);
+    if (loc.uCloudMacro != null) {
+      const rArch = resolvedArchetype();
+      const tr = archetypeTraits(rArch, params.coverage, params.weather);
+      const sOff = seedOffsetsFor(params.seed);
+      g.uniform4f(loc.uCloudMacro, params.coverage, tr.deckBoost, sOff.macroPhase[0], sOff.macroPhase[1]);
+    }
 
     for (const [name, value] of [
       ['uCloudZenith', pal.zenith], ['uCloudMid', pal.mid], ['uCloudHorizon', pal.horizon],
@@ -1591,6 +2037,9 @@ export function createSkyBase(gl, options = {}) {
       season: params.season,
       tod: params.tod,
       style: params.style,
+      seed: params.seed,
+      archetype: params.archetype,
+      resolvedArchetype: resolvedArchetype(),
       styleWeights: styleWeights.slice(),
       sunDir: sunW.slice(),
       sunColor: pal.sunColor.slice(),
@@ -1624,7 +2073,7 @@ export function createSkyBase(gl, options = {}) {
 
   function getDebugInfo() {
     const unit = res ? res.units[activeBakeLayer >= 0 ? activeBakeLayer : ROUND_ROBIN[rr]] : null;
-    const warming = cold || presetChanged || (!!res && res.units.some(u => u.stage && u.stage.burst));
+    const warming = cold || presetChanged || compositionDirty || (!!res && res.units.some(u => u.stage && u.stage.burst));
     return {
       layerTextures: [0, 1, 2, 3].map(displayTexture),
       shadowTexture: displayTexture(SHADOW_UNIT),
@@ -1640,6 +2089,9 @@ export function createSkyBase(gl, options = {}) {
       quality: params.quality,
       style: params.style,
       preset: params.preset,
+      seed: params.seed,
+      archetype: params.archetype,
+      resolvedArchetype: resolvedArchetype(),
       skySize: [CLOUD_TEX_WIDTH, CLOUD_TEX_HEIGHT],
       shadowSize: SHADOW_TEX_SIZE,
       compositePxThisFrame,
@@ -1659,6 +2111,8 @@ export function createSkyBase(gl, options = {}) {
   return {
     setParams,
     applyWeatherState,
+    setSeed,
+    randomizeSeed,
     stepBake,
     bindSamplers,
     drawSkyBackdrop,

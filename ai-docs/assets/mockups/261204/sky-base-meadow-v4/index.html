@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Werkschaft · Sky Base + 고산 초원 v4.2</title>
+  <title>Werkschaft · Sky Base + 고산 초원 v4.3</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -51,6 +51,10 @@
           <button class="seg-btn" type="button" data-style="painterly" aria-pressed="false">회화풍</button>
         </div>
 
+        <button class="sky-seed-pill" id="new-sky-btn" type="button" title="새 하늘 구도 및 시드 생성 (N)" aria-label="새 하늘 생성">
+          🎲 새 하늘
+        </button>
+
         <button class="icon-pill" id="reset-view-pill" type="button" title="시점 초기화 (R / 더블클릭)" aria-label="시점 초기화" hidden>↺</button>
         <button class="drawer-toggle" id="settings-button" type="button" aria-expanded="false" aria-controls="settings-drawer" aria-haspopup="dialog" title="제어 패널 열기/닫기 (H)">
           설정 <kbd>H</kbd>
@@ -60,7 +64,7 @@
       <section class="drawer" id="settings-drawer" role="dialog" aria-label="하늘 및 그라운드 설정" hidden>
         <header class="drawer-head">
           <div>
-            <strong>Sky Base · Weather v4.2</strong>
+            <strong>Sky Base · Seeded Clouds v4.3</strong>
             <span id="drawer-subtitle">고산 초원 · 구름 조금 · 여름 · 낮</span>
           </div>
           <button class="close-btn" id="drawer-close" type="button" aria-label="설정 닫기" title="닫기 (Esc)">✕</button>
@@ -106,6 +110,25 @@
           <button type="button" data-style="painterly" aria-pressed="false">회화풍</button>
         </div>
 
+        <div class="sec-label">하늘 구도 <small id="archetype-resolved">자동(시드)</small></div>
+        <div class="archetype-grid" role="group" aria-label="하늘 구도 선택">
+          <button type="button" data-archetype="auto" aria-pressed="true">자동(시드)</button>
+          <button type="button" data-archetype="mega_anvil" aria-pressed="false">거대 모루운</button>
+          <button type="button" data-archetype="cumulus_street" aria-pressed="false">중앙 구름길</button>
+          <button type="button" data-archetype="billowing_wall" aria-pressed="false">광폭 뭉게벽</button>
+          <button type="button" data-archetype="sky_sea_deck" aria-pressed="false">구름 바다</button>
+          <button type="button" data-archetype="flanking_drama" aria-pressed="false">비대칭 적란운</button>
+          <button type="button" data-archetype="high_cirrus_scattered" aria-pressed="false">상층 권운</button>
+          <button type="button" data-archetype="alpine_lenticular" aria-pressed="false">산악 렌즈운</button>
+        </div>
+
+        <div class="sec-label">하늘 시드 <small>매일 다른 하늘</small></div>
+        <div class="seed-bar">
+          <output class="seed-readout" id="sky-seed-val">#20261204</output>
+          <button class="seed-btn" id="today-seed-btn" type="button" title="오늘 날짜 시드로 복원">오늘 시드</button>
+          <button class="seed-btn accent" id="drawer-new-sky-btn" type="button" title="무작위 새 하늘 생성 (N)">🎲 새 하늘</button>
+        </div>
+
         <div class="sec-label">대기 · 태양 · 바람</div>
         <div class="sliders">
           <label class="slider-label" for="sun-elevation">태양 고도<output id="sun-elevation-val">44°</output></label>
@@ -115,7 +138,7 @@
           <input id="sun-azimuth" type="range" min="-180" max="180" step="1" value="-48">
 
           <label class="slider-label" for="cloud-cover">구름량<output id="cloud-cover-val">38%</output></label>
-          <input id="cloud-cover" type="range" min="0" max="0.98" step="0.01" value="0.38">
+          <input id="cloud-cover" type="range" min="0" max="1" step="0.01" value="0.38">
 
           <label class="slider-label" for="cloud-base">구름 고도<output id="cloud-base-val">1250 m</output></label>
           <input id="cloud-base" type="range" min="700" max="2400" step="50" value="1250">
@@ -171,7 +194,7 @@
           <button class="action-btn" id="reset-view-btn" type="button">↺ 시점 초기화 (R)</button>
         </div>
 
-        <footer class="drawer-foot">드래그로 시선 이동 · 더블클릭/R 초기화 · 탭 숨김 시 0 FPS 절전</footer>
+        <footer class="drawer-foot">드래그로 시선 이동 · N 새 하늘 · R 초기화 · 탭 숨김 시 0 FPS 절전</footer>
       </section>
     </div>
 

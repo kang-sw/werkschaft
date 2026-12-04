@@ -82,6 +82,7 @@ button:focus-visible, input:focus-visible { outline: 1.5px solid var(--wb-primar
 
 .pill-group,
 .drawer-toggle,
+.sky-seed-pill,
 .icon-pill,
 .drawer,
 .telemetry-pill {
@@ -91,6 +92,7 @@ button:focus-visible, input:focus-visible { outline: 1.5px solid var(--wb-primar
 
 .pill-group,
 .drawer-toggle,
+.sky-seed-pill,
 .icon-pill {
   pointer-events: auto;
   border-radius: 999px;
@@ -131,6 +133,26 @@ button:focus-visible, input:focus-visible { outline: 1.5px solid var(--wb-primar
   transition: background .15s;
 }
 .icon-pill:hover { background: var(--wb-muted); }
+
+.sky-seed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--wb-on-now);
+  background: color-mix(in srgb, var(--wb-now) 74%, var(--hud-glass));
+  white-space: nowrap;
+  transition: background .15s, transform .1s;
+}
+.sky-seed-pill:hover {
+  background: color-mix(in srgb, var(--wb-primary) 26%, var(--wb-now));
+}
+.sky-seed-pill:active {
+  transform: scale(0.97);
+}
 
 .drawer-toggle {
   display: inline-flex;
@@ -252,6 +274,66 @@ button:focus-visible, input:focus-visible { outline: 1.5px solid var(--wb-primar
 .weather-grid button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
   color: var(--wb-on-now);
+}
+
+.archetype-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.archetype-grid button {
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--wb-well);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--wb-muted-fg);
+  text-align: center;
+  white-space: nowrap;
+  transition: background .15s, color .15s;
+}
+.archetype-grid button:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.archetype-grid button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  color: var(--wb-on-now);
+}
+
+.seed-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.seed-readout {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--wb-well);
+  font: 600 11px/1.3 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.seed-btn {
+  flex: none;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--wb-muted);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wb-fg);
+  white-space: nowrap;
+  transition: background .15s;
+}
+.seed-btn:hover { background: color-mix(in srgb, var(--wb-fg) 14%, var(--wb-muted)); }
+.seed-btn.accent {
+  background: var(--wb-now);
+  color: var(--wb-on-now);
+}
+.seed-btn.accent:hover {
+  background: color-mix(in srgb, var(--wb-primary) 28%, var(--wb-now));
 }
 
 .sliders { display: flex; flex-direction: column; gap: 2px; }
