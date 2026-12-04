@@ -7,11 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/childenv"
 )
 
 // Cause is why the daemon is not attached to a holder.
@@ -137,7 +142,8 @@ const AuditVersion = 1
 
 // SpawnSpec is the child a holder starts. Env, when not nil, is the child's
 // whole environment. Mode is "pipe" or "pty"; Rows and Cols are a PTY's
-// initial size.
+// initial size. Nil Env uses the daemon environment; daemon-only lifetime
+// permissions are removed before handing any environment to the holder.
 type SpawnSpec struct {
 	Argv []string          `json:"argv"`
 	Cwd  string            `json:"cwd,omitempty"`
@@ -428,9 +434,21 @@ func (c *Client) Spawn(spec SpawnSpec) (ChildStatus, error) {
 	if spec.Cwd != "" {
 		fields["cwd"] = spec.Cwd
 	}
+	env := os.Environ()
 	if spec.Env != nil {
-		fields["env"] = spec.Env
+		env = make([]string, 0, len(spec.Env))
+		for key, value := range spec.Env {
+			env = append(env, key+"="+value)
+		}
 	}
+	explicit := make(map[string]string)
+	for _, entry := range childenv.Scrub(env, runtime.GOOS == "windows") {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok {
+			explicit[key] = value
+		}
+	}
+	fields["env"] = explicit
 	if spec.Rows > 0 || spec.Cols > 0 {
 		fields["rows"], fields["cols"] = spec.Rows, spec.Cols
 	}

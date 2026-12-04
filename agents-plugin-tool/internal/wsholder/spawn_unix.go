@@ -3,8 +3,12 @@
 package wsholder
 
 import (
+	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
+
+	"github.com/kang-sw/devenv/internal/childenv"
 )
 
 // breakawayApplies reports whether a holder start first asks to leave the
@@ -17,6 +21,7 @@ const breakawayApplies = false
 func startDetached(exe string, args []string, dir string, _ bool) (*exec.Cmd, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
+	cmd.Env = childenv.Scrub(os.Environ(), runtime.GOOS == "windows")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd, cmd.Start()
 }
