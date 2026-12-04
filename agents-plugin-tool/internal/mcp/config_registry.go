@@ -998,7 +998,7 @@ func resolveConfigEntryForKey(key string) (configKeyEntry, bool) {
 	if strings.HasPrefix(key, wsagent.ProfilePrefix) {
 		return agentProfileKnobEntry(strings.TrimPrefix(key, wsagent.ProfilePrefix)), true
 	}
-	for _, k := range append(append(append([]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey}, append(gitMergeSizeKeys, reviewWatermarkKeys...)...), werkWebSearchKeys...), workerSupervisorKeys...) {
+	for _, k := range append(append(append([]declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey}, append(gitMergeSizeKeys, reviewWatermarkKeys...)...), append(werkWebSearchKeys, werkWebResearchKeys...)...), workerSupervisorKeys...) {
 		if k.Key == key {
 			return k.entry(), true
 		}

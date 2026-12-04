@@ -228,3 +228,53 @@ func TestProjectDanglingLegacyGroupBundleIsolation(t *testing.T) {
 		}
 	}
 }
+
+// Adding a packaged role must not make previously valid stored bundles unreadable.
+func TestLegacyBundleNamedAfterWebResearchRole(t *testing.T) {
+	const role = "playbook-web-research"
+	roles := []TierRole{{Name: role, Size: "small"}}
+	for shape, bundle := range legacyBundleShapes {
+		t.Run(shape, func(t *testing.T) {
+			raw := `{"bundles":{"playbook-web-research":` + bundle + `},"nodes":{"mine":{"*":"playbook-web-research:*"}}}`
+			opts := Options{ProjectRoot: t.TempDir(), ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+			r := NewResolver(opts, nil, nil, nil)
+			if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(raw), ScopeGlobal); err != nil {
+				t.Fatal(err)
+			}
+			g, err := LoadTierGraph(opts, roles, testHarnesses)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := g.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if direct := mustResolve(t, g, role+":small", "codex"); direct.Bundle != role {
+				t.Fatalf("direct token = %+v", direct)
+			}
+			res, err := g.ResolveNode(role, "small", "codex")
+			if err != nil || res.Bundle != "" || !res.CallerFallthrough {
+				t.Fatalf("role = %+v, %v", res, err)
+			}
+			if res := mustResolve(t, g, "mine:small", "codex"); res.Bundle != role {
+				t.Fatalf("stored pointer = %+v", res)
+			}
+			// Saving the loaded graph remains valid.
+			routing := mustRouting(t, raw)
+			if err := NewTierGraph(roles, routing, nil, testHarnesses).Err(); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := json.Marshal(routing)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(saved), ScopeGlobal); err != nil {
+				t.Fatal(err)
+			}
+			routing.Nodes[role] = map[string]string{"*": "codex.*"}
+			err = NewTierGraph(roles, routing, nil, testHarnesses).Err()
+			if err == nil || !strings.Contains(err.Error(), `built-in role "playbook-web-research"`) {
+				t.Fatalf("collision = %v", err)
+			}
+		})
+	}
+}

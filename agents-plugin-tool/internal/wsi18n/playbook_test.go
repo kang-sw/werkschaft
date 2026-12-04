@@ -13,8 +13,8 @@ func TestPlaybookDescriptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(roles) != 26 {
-		t.Fatalf("roles = %d, want 26", len(roles))
+	if len(roles) != 27 {
+		t.Fatalf("roles = %d, want 27", len(roles))
 	}
 	en, ko := Table("en"), Table("ko")
 	expected := map[string]bool{}

@@ -86,6 +86,7 @@ func TestShippedPackagesTierRolesScan(t *testing.T) {
 // primary work: role -> parent and the playbook's unchanged size. A playbook
 // that declares tier: must be listed here, and the retained tree must carry it.
 var shippedTierRoleInventory = map[string][2]string{
+	"playbook-web-research":        {"", "small"},
 	"playbook-explore":             {"explore:*", "small"},
 	"reference-discovery":          {"explore:*", "small"},
 	"ticket-selector":              {"triage:*", "small"},
