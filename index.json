@@ -35,7 +35,14 @@
       "registered_at": "2026-09-24T10:38:33Z"
     },
     "260924-bug-ws-config-project-scope-is-machine-wide": {
-      "registered_at": "2026-12-04T03:23:50Z"
+      "registered_at": "2026-12-04T03:23:50Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-04T04:04:10Z"
+      }
     },
     "260925-bug-windows-remote-timeout-leaves-child-processes": {
       "registered_at": "2026-09-25T02:03:47Z"
