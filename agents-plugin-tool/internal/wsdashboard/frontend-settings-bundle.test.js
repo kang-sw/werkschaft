@@ -34,10 +34,12 @@ test("every dashboard-settings-*.css asset ships in the settings stylesheet", ()
     assert.ok(bundled.has(name), `${name} is not in pages.go SettingsCSS`);
   }
   const baseIdx = files.indexOf("dashboard-companion-messenger.css");
+  const previewIdx = files.indexOf("dashboard-companion-messenger-preview.css");
   const themesIdx = files.indexOf("dashboard-companion-messenger-themes.css");
   const appearIdx = files.indexOf("dashboard-settings-appearance.css");
   assert.ok(baseIdx >= 0, "dashboard-companion-messenger.css is in pages.go SettingsCSS");
-  assert.ok(themesIdx > baseIdx, "dashboard-companion-messenger-themes.css follows dashboard-companion-messenger.css in SettingsCSS");
+  assert.ok(previewIdx > baseIdx, "dashboard-companion-messenger-preview.css follows dashboard-companion-messenger.css in SettingsCSS");
+  assert.ok(themesIdx > previewIdx, "dashboard-companion-messenger-themes.css follows dashboard-companion-messenger-preview.css in SettingsCSS");
   assert.ok(appearIdx > themesIdx, "dashboard-settings-appearance.css follows messenger preset CSS in SettingsCSS");
 });
 
