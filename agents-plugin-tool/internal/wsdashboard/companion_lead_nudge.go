@@ -100,7 +100,11 @@ func companionLeadUserProse(text string) string {
 		return to
 	}
 	for _, b := range blocks {
-		body := strings.TrimSpace(b.Text)
+		raw := b.Text
+		if b.At != "" {
+			_, raw = wsinbox.ParseVoiceInput(raw)
+		}
+		body := strings.TrimSpace(raw)
 		if body == "" {
 			continue
 		}

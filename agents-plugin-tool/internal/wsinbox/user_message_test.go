@@ -2,6 +2,7 @@ package wsinbox
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -241,6 +242,9 @@ func TestVoiceInputEnvelopeNormalizeAndCompat(t *testing.T) {
 	normCron, err := Normalize(Entry{Cron: &Cron{ID: "c1", Name: "n", At: "2026-12-04T22:30:00+09:00"}, Parts: []string{"run"}, VoiceInput: true})
 	if err != nil || normCron.VoiceInput {
 		t.Fatalf("Normalize(cron) = %+v, %v", normCron, err)
+	}
+	if _, err := Normalize(Entry{VoiceInput: true}); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("Normalize(empty voice) = %v, want ErrEmpty", err)
 	}
 
 	// T0/T1 JSON compatibility: absent voiceInput unmarshals to false; false is omitted.

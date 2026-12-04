@@ -68,7 +68,7 @@
       voiceModel: str("dashboard.voice_model"),
       pttDuckVolumePercent: duckPercent(byKey["dashboard.voice_ptt_duck_volume_percent"] && byKey["dashboard.voice_ptt_duck_volume_percent"].value),
       language: str("dashboard.voice_language"),
-      silenceChunking: !(chunkEntry && (chunkEntry.value === false || chunkEntry.value === "false")),
+      silenceChunking: !(chunkEntry && (chunkEntry.value === false || String(chunkEntry.value || "").trim().toLowerCase() === "false")),
       silenceThresholdMs: ms > 0 ? Math.min(3000, Math.max(200, ms)) : 500
     };
   }

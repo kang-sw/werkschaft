@@ -1078,7 +1078,10 @@ func hasUserEnvelope(blocks []wsinbox.UserMessage) bool {
 // entry text route answers it, so a bubble's index in its batch picks its text.
 func userBlockTexts(text string) []string {
 	blocks, ok := wsinbox.ParseUserMessages(text)
-	if !ok || !hasUserEnvelope(blocks) {
+	if !ok {
+		return []string{text}
+	}
+	if !hasUserEnvelope(blocks) {
 		if _, ok := parseExecNoticeEntry(text); ok {
 			return nil
 		}
@@ -1090,8 +1093,11 @@ func userBlockTexts(text string) []string {
 		if _, ok := parseExecNoticeEntry(b.Text); ok {
 			continue
 		}
-		_, clean := wsinbox.ParseVoiceInput(b.Text)
-		out = append(out, clean)
+		seg := b.Text
+		if b.At != "" {
+			_, seg = wsinbox.ParseVoiceInput(seg)
+		}
+		out = append(out, seg)
 	}
 	return out
 }
