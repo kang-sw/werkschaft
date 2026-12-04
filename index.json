@@ -523,7 +523,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T01:19:17Z"
+        "touched_at": "2026-12-04T01:21:21Z",
+        "impl": {
+          "branch": "impl/develop/runt-worry-clump"
+        }
       }
     },
     "261203-research-gotto-hando-computer-use": {
