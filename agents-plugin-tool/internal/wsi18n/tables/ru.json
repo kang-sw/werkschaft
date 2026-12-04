@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "Не прочитано",
+  "js.cm.delivery.read": "Прочитано",
   "js.settings.key.dashboard.companion_messenger_theme.label": "Тема сообщений",
   "js.settings.key.dashboard.companion_messenger_theme.description": "Цветовая схема окна сообщений и компактного диалога. Применяется только глобальное значение.",
   "js.settings.key.dashboard.companion_messenger_theme.default": "По умолчанию",

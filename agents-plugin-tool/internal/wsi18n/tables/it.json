@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "Non letto",
+  "js.cm.delivery.read": "Letto",
   "js.settings.key.dashboard.companion_messenger_theme.label": "Tema dei messaggi",
   "js.settings.key.dashboard.companion_messenger_theme.description": "Schema di colori per la finestra dei messaggi e la conversazione compatta. Si applica solo il valore globale.",
   "js.settings.key.dashboard.companion_messenger_theme.default": "Predefinito",

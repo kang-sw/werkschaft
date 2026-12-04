@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "Ungelesen",
+  "js.cm.delivery.read": "Gelesen",
   "js.settings.key.dashboard.companion_messenger_theme.label": "Messenger-Design",
   "js.settings.key.dashboard.companion_messenger_theme.description": "Farbvorlage für das Nachrichtenfenster und die kompakte Unterhaltung. Es gilt nur der globale Wert.",
   "js.settings.key.dashboard.companion_messenger_theme.default": "Standard",

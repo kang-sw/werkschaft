@@ -842,7 +842,7 @@ test("every source file this feature touches stays under 40960 bytes", () => {
     "dashboard-companion-messenger.js", "dashboard-companion-messenger-control.js", "dashboard-companion-messenger.css",
     "dashboard-companion-messenger-cards.css", "dashboard-companion-messenger-themes.css", "dashboard-tracker.js",
     "dashboard-tracker-palette.js", "dashboard-tracker-support.js", "dashboard-menus.css", "dashboard-compact.css",
-    "dashboard-compact-themes.css", "dashboard-voice-field.js", "dashboard-selection.js", "dashboard-lifecycle.js"].forEach(f => {
+    "dashboard-compact-themes.css", "dashboard-compact-delivery.css", "dashboard-voice-field.js", "dashboard-selection.js", "dashboard-lifecycle.js"].forEach(f => {
     assert.ok(fs.statSync(path.join(ASSETS, f)).size < 40960, f);
   });
 });

@@ -285,6 +285,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-compact.css",
 	"dashboard-compact-composer.css",
 	"dashboard-compact-themes.css",
+	"dashboard-compact-delivery.css",
 	"dashboard-compaction-widget.css",
 	"dashboard-onboarding.css",
 	"dashboard-onboarding-hub.css",

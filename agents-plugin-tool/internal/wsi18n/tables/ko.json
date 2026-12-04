@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "안 읽음",
+  "js.cm.delivery.read": "읽음",
   "js.settings.key.dashboard.companion_messenger_theme.label": "메신저 테마",
   "js.settings.key.dashboard.companion_messenger_theme.description": "메신저 창과 간결한 대화 프레임의 색상 프리셋입니다. 전역 값만 적용됩니다.",
   "js.settings.key.dashboard.companion_messenger_theme.default": "기본",

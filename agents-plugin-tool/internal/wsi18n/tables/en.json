@@ -1,4 +1,6 @@
 {
+  "js.cm.delivery.unread": "Unread",
+  "js.cm.delivery.read": "Read",
   "js.settings.key.dashboard.companion_messenger_theme.label": "Messenger theme",
   "js.settings.key.dashboard.companion_messenger_theme.description": "Color preset for the messenger window and compact conversation frame. Only the global value applies.",
   "js.settings.key.dashboard.companion_messenger_theme.default": "Default",

@@ -357,6 +357,18 @@
   function shCompactHostClosed() {
     return typeof compact !== "undefined" && compact && window.parent.WsCompanionMessenger?.isOpen?.() === false;
   }
+  // Locale changes reload the shell and its frames (setLang), including these labels.
+  if (compact) {
+    [
+      ["--ws-cm-dl-unread", wsT("js.cm.delivery.unread")],
+      ["--ws-cm-dl-read", wsT("js.cm.delivery.read")]
+    ].forEach(function (pair) {
+      var value = String(pair[1]).replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
+        .replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      root.style.setProperty(pair[0], '"' + value + '"');
+    });
+  }
+
   // shFrameInit wires a framed page to its shell: the header, the layout,
   // the scroll, and hash routes go up as they change, and the shell's
   // messages come down.
