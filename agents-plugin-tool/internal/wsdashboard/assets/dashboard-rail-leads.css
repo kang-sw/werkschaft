@@ -223,7 +223,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 @media (prefers-reduced-motion: reduce) {
   .rail, .rail-open .rail, .rscrim { transition: none; }
   .bgbadge { animation: none; }
-  .rail .sbn { animation: none; }
+  .rail :is(.sbn, .ebn) { animation: none; }
   .hb .hbr, .rail .hb.perm { animation: none; }
   .hb .hbr::before { animation: none; }
   .rail .kidtog .i { transition: none; }
@@ -231,7 +231,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   .rail .rs.conv-reveal-pulse::after { animation: none; opacity: 0; }
 }
 
-/* Session rail compact inner .s1 row layout, hover action swap, .remote-dot, .ract, and C1 .sbn badge */
+/* Session rail compact inner .s1 row layout, hover action swap, .remote-dot, .ract, and compact count badges */
 :root:not([data-theme="light"]) {
   --rc-remote-green: #56d364;
   --sbn-accent: #67c7d6;
@@ -360,18 +360,18 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 
 @container rail-s1 (max-width: 186px) {
   @media (hover: hover) {
-    .rail .rs:hover .sbn { display: none; }
+    .rail .rs:hover :is(.sbn, .ebn) { display: none; }
   }
-  .rail .rs:focus-within .sbn,
-  .rail .rs.d-holding .sbn,
-  .rail .rs.d-rfocus .sbn { display: none; }
+  .rail .rs:focus-within :is(.sbn, .ebn),
+  .rail .rs.d-holding :is(.sbn, .ebn),
+  .rail .rs.d-rfocus :is(.sbn, .ebn) { display: none; }
 }
 
 @keyframes sbn-breathe-soft {
   0%, 100% { opacity: .72; }
   50% { opacity: 1; }
 }
-.rail .sbn {
+.rail :is(.sbn, .ebn) {
   position: relative;
   flex: none;
   display: inline-flex;
@@ -379,15 +379,16 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   justify-content: flex-start;
   vertical-align: middle;
   user-select: none;
+  white-space: nowrap;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   height: 18px;
   padding: 1px 6px 0 0;
   cursor: default;
 }
-.rail .sbn[data-digits="2"] { padding-right: 10px; }
-.rail .sbn[data-digits="3"] { padding-right: 14px; }
-.rail .sbn .i {
+.rail :is(.sbn, .ebn)[data-digits="2"] { padding-right: 10px; }
+.rail :is(.sbn, .ebn)[data-digits="3"] { padding-right: 14px; }
+.rail :is(.sbn, .ebn) .i {
   display: block;
   flex: none;
   width: 13px;
@@ -398,7 +399,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   filter: drop-shadow(0 0 2px var(--sbn-glow));
   animation: sbn-breathe-soft 2.8s ease-in-out infinite;
 }
-.rail .sbn .d-sbn-sub {
+.rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {
   position: absolute;
   right: 0;
   bottom: 0;
@@ -415,11 +416,11 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
     0 1px 0 var(--rs-ground),
     0 -1px 0 var(--rs-ground);
 }
-:root[data-animation-paused] .rail .sbn .i,
-.rail .sbn.rpop-motion-paused .i { animation-play-state: paused; }
+:root[data-animation-paused] .rail :is(.sbn, .ebn) .i,
+.rail :is(.sbn, .ebn).rpop-motion-paused .i { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .rail .sbn,
-  .rail .sbn .i { animation: none; }
+  .rail :is(.sbn, .ebn),
+  .rail :is(.sbn, .ebn) .i { animation: none; }
 }
 
 /* Worktree gutter fold toggle & collapsed status roll-up (Options D + B; hosted here to keep dashboard-rail.css under 40,960 B). */
@@ -468,54 +469,9 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 
 
 
-/* Hosted background exec counts share the compact badge geometry. */
-.rail { --ebn-accent: #e8b45e; --ebn-glow: rgb(232 180 94 / .35); --ebn-num: var(--wb-fg); }
+/* Exec badges share robot geometry; only their ink differs. */
+.rail { --ebn-accent: #e8b45e; --ebn-glow: rgb(232 180 94 / .35); }
 :root[data-theme="light"] .rail { --ebn-accent: #986008; --ebn-glow: rgb(152 96 8 / .25); }
-.rail .ebn {
-  position: relative;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  vertical-align: middle;
-  user-select: none;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  height: 18px;
-  padding: 1px 6px 0 0;
-  cursor: default;
-}
-.rail .ebn[data-digits="2"] { padding-right: 10px; }
-.rail .ebn[data-digits="3"] { padding-right: 14px; }
-.rail .ebn .i {
-  display: block;
-  flex: none;
-  width: 13px;
-  height: 13px;
-  stroke-width: 1.45;
-  overflow: visible;
-  color: var(--ebn-accent);
-  filter: drop-shadow(0 0 2px var(--ebn-glow));
-}
-.rail .ebn .d-ebn-sub {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  font-family: var(--wb-sans);
-  font-size: 8.5px;
-  font-weight: 750;
-  line-height: 1;
-  letter-spacing: -.03em;
-  color: var(--ebn-num);
-  text-shadow:
-    0 0 2px var(--rs-ground),
-    1px 0 0 var(--rs-ground),
-    -1px 0 0 var(--rs-ground),
-    0 1px 0 var(--rs-ground),
-    0 -1px 0 var(--rs-ground);
-}
-
+.rail .ebn .i { color: var(--ebn-accent); filter: drop-shadow(0 0 2px var(--ebn-glow)); }
 .rail .wt-rollup-ebn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; color: var(--wb-fg); }
-.rail .wthd .wt-rollup-ebn .i { width: 11px; height: 11px; color: var(--ebn-accent); }
-@media (hover: hover) { .rail .rs:hover .ebn { display: none; } }
-.rail .rs:focus-within .ebn, .rail .rs.d-holding .ebn, .rail .rs.d-rfocus .ebn { display: none; }
+.rail .wthd .wt-rollup-ebn .i { width: 11px; height: 11px; color: var(--ebn-accent); filter: drop-shadow(0 0 2px var(--ebn-glow)); }

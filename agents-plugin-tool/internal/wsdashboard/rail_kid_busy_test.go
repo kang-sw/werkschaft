@@ -149,14 +149,14 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`--sbn-glow:`,
 		`--sbn-num:`,
 		`@keyframes sbn-breathe-soft`,
-		`.rail .sbn {`,
+		`.rail :is(.sbn, .ebn) {`,
 		`position: relative;`,
 		`padding: 1px 6px 0 0;`,
-		`.rail .sbn[data-digits="2"] { padding-right: 10px; }`,
-		`.rail .sbn[data-digits="3"] { padding-right: 14px; }`,
-		`.rail .sbn .i {`,
+		`.rail :is(.sbn, .ebn)[data-digits="2"] { padding-right: 10px; }`,
+		`.rail :is(.sbn, .ebn)[data-digits="3"] { padding-right: 14px; }`,
+		`.rail :is(.sbn, .ebn) .i {`,
 		`animation: sbn-breathe-soft 2.8s ease-in-out infinite;`,
-		`.rail .sbn .d-sbn-sub {`,
+		`.rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {`,
 		`position: absolute;`,
 		`right: 0;`,
 		`bottom: 0;`,
@@ -166,8 +166,8 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`0 1px 0 var(--rs-ground),`,
 		`0 -1px 0 var(--rs-ground);`,
 		`@container rail-s1 (max-width: 186px)`,
-		`:root[data-animation-paused] .rail .sbn .i,`,
-		`.rail .sbn.rpop-motion-paused .i { animation-play-state: paused; }`,
+		`:root[data-animation-paused] .rail :is(.sbn, .ebn) .i,`,
+		`.rail :is(.sbn, .ebn).rpop-motion-paused .i { animation-play-state: paused; }`,
 	} {
 		if !strings.Contains(leads, want) {
 			t.Errorf("dashboard-rail-leads.css lacks %q", want)
@@ -186,7 +186,7 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 	if !strings.Contains(rail, `.rail .rl { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0 5px 5px;`) {
 		t.Error("dashboard-rail.css lost the .rl left-gutter padding")
 	}
-	subscript := strings.Split(strings.Split(leads, ".rail .sbn .d-sbn-sub {")[1], "}")[0]
+	subscript := strings.Split(strings.Split(leads, ".rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {")[1], "}")[0]
 	for _, gone := range []string{`position: static;`, `flex: 0 0 auto;`, `text-shadow: none;`} {
 		if strings.Contains(subscript, gone) {
 			t.Errorf("dashboard-rail-leads.css still contains retired badge layout %q", gone)
