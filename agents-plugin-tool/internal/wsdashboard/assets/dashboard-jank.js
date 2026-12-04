@@ -1288,6 +1288,14 @@ var WsJank = (function () {
 
         btn.appendChild(top);
         btn.appendChild(meta);
+        var age = el(doc, "time", "d-jank-relative", t("js.relago.now", "just now"));
+        age.setAttribute("data-ms", String(st.wallTs));
+        age.setAttribute("data-f", "relago");
+        age.title = formatWallTime(st.wallTs);
+        btn.appendChild(age);
+        if (typeof window !== "undefined" && typeof window.wsFmtTimes === "function") {
+          window.wsFmtTimes(btn);
+        }
         btn.addEventListener("click", function () {
           selectedId = st.id;
           renderModal();
