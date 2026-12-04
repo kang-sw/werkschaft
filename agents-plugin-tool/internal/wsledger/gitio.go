@@ -36,19 +36,19 @@ func (g *gitRepo) run(ctx context.Context, args ...string) ([]byte, error) {
 		}
 	}
 	started := time.Now()
-	budget := phaseBudgets(ctx).network
+	budget, stage := phaseBudgets(ctx).local, "sync/local-command"
 	if network {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, budget)
-		defer cancel()
+		budget, stage = phaseBudgets(ctx).network, "sync/network"
 	}
+	// Local commands between network calls (notably filter cleanup) run
+	// outside stepper too. Bound them without consuming the next local step.
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	out, err := g.runner.RunGit(ctx, g.dir, args...)
 	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
 		err = fmt.Errorf("%w (%w)", err, ctx.Err())
 	}
-	if network {
-		err = stageError("sync/network", started, budget, err)
-	}
+	err = stageError(stage, started, budget, err)
 	if err == nil {
 		if refs, ok := ctx.Value(refSnapshotKey{}).(map[string]string); ok && len(args) > 0 && args[0] == "update-ref" {
 			a := args[1:]
