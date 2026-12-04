@@ -521,7 +521,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-04T11:49:34Z"
+        "touched_at": "2026-12-04T11:51:00Z",
+        "impl": {
+          "branch": "impl/develop/nacho-zone-traps"
+        }
       }
     },
     "261204-feat-unified-card-dashboard-and-gallery-scroll-conversation": {
