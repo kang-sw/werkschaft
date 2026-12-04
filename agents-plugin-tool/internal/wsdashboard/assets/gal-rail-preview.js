@@ -10,13 +10,15 @@
     return v < lo ? lo : v > hi ? hi : v;
   }
 
-  // placement "below" centers the popover under a horizontal strip's dot;
-  // otherwise it sits right of the dot, or left when the right overflows.
-  function computePosition(dotRect, popRect, vw, vh, placement) {
+  // placement "below" centers the popover under a horizontal strip's dot,
+  // never left of minX (the strip's own left: a frame's left edge lies under
+  // the shell's rail); otherwise it sits right of the dot, or left when the
+  // right overflows.
+  function computePosition(dotRect, popRect, vw, vh, placement, minX) {
     var gap = 10, pad = 8;
     if (placement === "below") {
-      var cx = dotRect.left + dotRect.width / 2;
-      var bx = clamp(cx - popRect.width / 2, pad, Math.max(pad, vw - popRect.width - pad));
+      var cx = dotRect.left + dotRect.width / 2, lo = Math.max(pad, minX || 0);
+      var bx = clamp(cx - popRect.width / 2, lo, Math.max(lo, vw - popRect.width - pad));
       var by = Math.max(pad, Math.min(vh - popRect.height - pad, dotRect.bottom + 8));
       return { x: Math.round(bx), y: Math.round(by), caretX: Math.round(clamp(cx - bx, 10, Math.max(10, popRect.width - 10))), side: "below" };
     }
@@ -216,7 +218,7 @@
       if (!p) return;
       var key = JSON.stringify(info);
       if (shownDot === dotEl && shownKey === key && !p.hidden) return;
-      var dotRect = dotEl.getBoundingClientRect();
+      var dotRect = dotEl.getBoundingClientRect(), minX = cfg.railEl.getBoundingClientRect().left;
       var vw = window.innerWidth || 1200;
       var vh = window.innerHeight || 800;
       bodyEl.textContent = "";
@@ -241,7 +243,7 @@
       if (p.hidden) p.hidden = false;
       shownDot = dotEl;
       shownKey = key;
-      var geom = computePosition(dotRect, p.getBoundingClientRect(), vw, vh, cfg.placement);
+      var geom = computePosition(dotRect, p.getBoundingClientRect(), vw, vh, cfg.placement, minX);
       p.setAttribute("data-side", geom.side);
       p.style.transform = "translate3d(" + geom.x + "px, " + geom.y + "px, 0)";
       if (geom.side === "below") p.style.setProperty("--caret-x", geom.caretX + "px");

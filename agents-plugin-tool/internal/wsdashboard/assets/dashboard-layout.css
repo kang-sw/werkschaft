@@ -175,22 +175,6 @@ body[data-files-docked] .board-toolbar .sheet-width { display: none; }
 .dgrid .convo-shell > .convo .r-entries > .thead { display: none; }
 .thead .fsum .froot { flex: 0 1 auto; font-size: 11.5px; color: var(--wb-muted-fg); }
 .thead .fsum .froot.alt { color: var(--wb-primary); }
-.ctabs { display: flex; gap: 2px; align-items: stretch; align-self: stretch; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-.ctabs button { border: 0; background: transparent; height: 30px; padding: 0 8px; font: inherit; font-size: 13px; font-weight: 700; color: var(--wb-muted-fg); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; border-bottom: 2px solid transparent; flex: none; white-space: nowrap; }
-.ctabs button:hover { color: var(--wb-fg); }
-.ctabs button[aria-pressed="true"] { color: var(--wb-fg); border-bottom-color: var(--wb-primary); }
-.ctabs button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -2px; }
-.d-ctab-term { display: inline-flex; align-items: center; flex: none; height: 30px; box-sizing: border-box; border-bottom: 2px solid transparent; }
-.d-ctab-term[data-active] { border-bottom-color: var(--wb-primary); }
-.ctabs .d-ctab-btn { height: 100%; padding: 0 4px 0 8px; border-bottom: 0; gap: 5px; }
-.ctabs .d-ctab-btn[aria-pressed="true"] { color: var(--wb-fg); border-bottom-color: transparent; }
-.ctabs .d-ctab-close { width: 18px; height: 18px; padding: 0; margin-right: 4px; border-bottom: 0; border-radius: 4px; justify-content: center; gap: 0; }
-.ctabs .d-ctab-close:hover { background: color-mix(in srgb, var(--wb-fg) 10%, transparent); color: var(--wb-fg); }
-.ctabs .d-ctab-close .li { width: 12px; height: 12px; }
-.ctabs .d-ctab-add { padding: 0 7px; gap: 2px; }
-.ctabs .d-ctab-add:disabled { opacity: .5; cursor: wait; }
-.d-tpane { display: none; flex: 1 1 0; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
-.d-tpane[data-active] { display: flex; }
 .fpane { position: relative; flex-direction: column; min-height: 0; background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); overflow: hidden; font-size: 12.5px; }
 /* The independent toolbar explorer shares the card sheet's scrim.
    Keep its toggle and row menu reachable. */

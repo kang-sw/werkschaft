@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,8 @@ import (
 // toolbar Files sheet covers the conversation column and an explicit "tabs"
 // layout is one column. Brain compact shows Page 0 alone whatever page the
 // full layout selected, and a saved conversation keeps its tab bar.
+// WS_L5_SHOTS=<dir> also writes the live and mockup captures for the visual
+// comparison (1600x900 and 900x900, both themes).
 func TestUnifiedCardPageZeroBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium Page 0 acceptance")
@@ -119,6 +122,12 @@ func TestUnifiedCardPageZeroBrowser(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/unified-card.browser.cjs")
 	cmd.Env = append(os.Environ(), "UC_BASE="+f.base, "UC_UPDATES="+updates.URL, "UC_SAVED="+savedSrv.URL)
+	if os.Getenv("WS_L5_SHOTS") != "" {
+		mockup, _ := filepath.Abs("../../../ai-docs/assets/mockups/261204/unified-card-dashboard/index.html")
+		if _, err := os.Stat(mockup); err == nil {
+			cmd.Env = append(cmd.Env, "UC_MOCKUP="+mockup)
+		}
+	}
 	cmd.WaitDelay = 5 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out

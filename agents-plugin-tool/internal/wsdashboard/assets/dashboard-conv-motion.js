@@ -601,8 +601,6 @@
         if (!convoEl || (convoEl.closest && convoEl.closest("[data-cv-off]"))) return false;
         if (gridEl && gridEl.getAttribute) {
           var tab = gridEl.getAttribute("data-tab");
-          var ctab = gridEl.getAttribute("data-ctab");
-          if (ctab === "files" || ctab === "term") return false;
           if (tab === "board") {
             // In narrow/tabbed view, convo is hidden when data-tab="board".
             if (typeof convoVisible === "function") return !!convoVisible();

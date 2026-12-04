@@ -10,6 +10,7 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const base = process.env.UC_BASE, updates = process.env.UC_UPDATES, savedURL = process.env.UC_SAVED;
+const shots = process.env.WS_L5_SHOTS, mockup = process.env.UC_MOCKUP;
 
 async function until(fn, what, ms = 8000) {
   const limit = Date.now() + ms;
@@ -328,6 +329,82 @@ const offOf = key => {
     await brain.close();
     await page.locator(mainDot).click();
     done.push('Brain compact: strip hidden, Page 0 fills whatever page was selected');
+
+    // WS_L5_SHOTS=<dir>: live and mockup captures at 1600x900 (Page 0, the
+    // split user tab, the + popover, a dot preview) and 900x900 (Page 0, the
+    // board, a system page) in both themes, for the visual comparison.
+    if (shots) {
+      const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => sleep(300));
+      const snap = async n => { await settle(); await tab.screenshot({ path: shots + '/live-' + n + '.png' }); };
+      const popShown = () => page.evaluate(() => [...document.querySelectorAll('.gal-pop')].some(p => !p.hidden && p.getBoundingClientRect().width > 0));
+      const userDot = page.locator(`#conv-user-dots [data-tab-id="${userTab}"]`);
+      for (const theme of ['dark', 'light']) {
+        await tab.evaluate(t => document.querySelector('[data-theme-set="' + t + '"]').click(), theme);
+        await until(() => page.evaluate(t => document.documentElement.getAttribute('data-theme') === t, theme), theme + ' theme');
+        await tab.setViewportSize({ width: 1600, height: 900 });
+        await until(async () => !(await unified(page)), 'shots: two columns');
+        await page.locator(mainDot).click();
+        await snap(theme + '-wide-page0');
+        await userDot.click();
+        await snap(theme + '-wide-split');
+        await page.locator('#conv-tab-add').click();
+        await until(() => visible(page, '#conv-add-pop'), 'shots: the + popover');
+        await snap(theme + '-wide-add');
+        await tab.keyboard.press('Escape');
+        await until(async () => !(await visible(page, '#conv-add-pop')), 'shots: the + popover closes');
+        await userDot.hover();
+        await until(popShown, 'shots: the dot preview');
+        await snap(theme + '-wide-preview');
+        await tab.mouse.move(800, 700);
+        await tab.setViewportSize({ width: 900, height: 900 });
+        await until(() => unified(page), 'shots: one column');
+        await page.locator(mainDot).click();
+        await snap(theme + '-narrow-convo');
+        await page.locator('#conv-right-group [data-cv-right="board"]').click();
+        await snap(theme + '-narrow-board');
+        await page.locator('#conv-right-group [data-cv-right="sys"][data-sys="git"]').click();
+        await snap(theme + '-narrow-sys');
+        await page.locator(mainDot).click();
+      }
+      if (mockup) {
+        const ref = await context.newPage();
+        await ref.setViewportSize({ width: 1600, height: 900 });
+        await ref.goto('file://' + mockup);
+        // A split user tab as the live one has: Files beside Term #1.
+        await ref.evaluate(() => {
+          const k = 'ws.dashboard.cards.mock-rid-261204', s = JSON.parse(localStorage.getItem(k));
+          s.convoPane.tabs.find(t => t.id === 'tab-files').root = { axis: 'row', ratio: 0.5, a: { card: 'c-files-1' }, b: { card: 'c-term-1' } };
+          s.convoPane.tabs = s.convoPane.tabs.filter(t => t.id !== 'tab-term-1');
+          localStorage.setItem(k, JSON.stringify(s));
+        });
+        await ref.reload();
+        const rsnap = async n => { await sleep(300); await ref.screenshot({ path: shots + '/mockup-' + n + '.png' }); };
+        for (const theme of ['dark', 'light']) {
+          await ref.locator(`[data-theme-btn="${theme}"]`).click();
+          await ref.locator('[data-vp="wide"]').click();
+          await ref.locator('#conv-sys-group [data-tab-id]').first().click();
+          await rsnap(theme + '-wide-page0');
+          await ref.locator('#conv-tabs-scroll .gal-dot[data-tab-id="tab-files"]').click();
+          await rsnap(theme + '-wide-split');
+          await ref.locator('#conv-tab-add').click();
+          await rsnap(theme + '-wide-add');
+          await ref.locator('#conv-tab-add').click();
+          await ref.locator('#conv-tabs-scroll .gal-dot[data-tab-id="tab-files"]').hover();
+          await rsnap(theme + '-wide-preview');
+          await ref.mouse.move(800, 700);
+          await ref.setViewportSize({ width: 900, height: 900 });
+          await ref.locator('[data-vp="narrow"]').click();
+          await ref.locator('#conv-sys-group [data-tab-id]').first().click();
+          await rsnap(theme + '-narrow-convo');
+          await ref.locator('[data-narrow-id="right:board"]').click();
+          await rsnap(theme + '-narrow-board');
+          await ref.locator('[data-narrow-id*="git"]').first().click();
+          await rsnap(theme + '-narrow-sys');
+          await ref.setViewportSize({ width: 1600, height: 900 });
+        }
+        await ref.close();
+      }
+    }
 
     assert.deepEqual(errors, [], 'no page or console errors');
     await context.close();

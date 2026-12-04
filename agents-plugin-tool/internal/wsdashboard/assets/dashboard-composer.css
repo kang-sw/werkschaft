@@ -38,9 +38,9 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 /* The island overlays the conversation grid cell, not its scrolling content. */
 .dgrid .convo-shell > .agisland { grid-area: convo; position: relative; z-index: calc(var(--z-panels, 40) - 5); align-self: start; justify-self: end; margin: 8px; min-width: 0; max-width: calc(100% - 16px); overflow: hidden; box-sizing: border-box; background: var(--wb-card); color: var(--wb-fg); border-radius: 16px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); transition: width .2s ease, height .2s ease, border-radius .2s ease; }
 .dgrid .convo-shell > .agisland[hidden] { display: none !important; }
-.dgrid[data-tab="board"] .convo-shell > .agisland, .dgrid[data-ctab="files"] .convo-shell > .agisland, .dgrid[data-ctab="term"] .convo-shell > .agisland { display: none; }
-@media (min-width: 760px) { .dgrid[data-layout="split"][data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) .convo-shell > .agisland { display: block; } }
-@media (min-width: 1100px) { .dgrid:not([data-layout="tabs"])[data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) .convo-shell > .agisland { display: block; } }
+.dgrid[data-tab="board"] .convo-shell > .agisland { display: none; }
+@media (min-width: 760px) { .dgrid[data-layout="split"][data-tab="board"] .convo-shell > .agisland { display: block; } }
+@media (min-width: 1100px) { .dgrid:not([data-layout="tabs"])[data-tab="board"] .convo-shell > .agisland { display: block; } }
 /* Floating bottom-center jump-to-bottom capsule overlays the conversation grid cell, outside #convo's scroll flow. */
 .dgrid .convo-shell > .d-convo-bottom { grid-area: convo; position: relative; z-index: calc(var(--z-panels, 40) - 6); align-self: end; justify-self: center; margin-bottom: 18px; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 30px; padding: 0; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); cursor: pointer; opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(10px) scale(.86); transition: opacity 160ms ease, transform 180ms cubic-bezier(.4, 0, 1, 1), visibility 0s linear 180ms, background-color 140ms ease, color 140ms ease; }
 .dgrid .convo-shell > .d-convo-bottom.is-shown { opacity: 1; visibility: visible; pointer-events: auto; transform: translateY(0) scale(1); transition: opacity 180ms ease, transform 220ms cubic-bezier(.34, 1.56, .64, 1), visibility 0s, background-color 140ms ease, color 140ms ease; }
@@ -48,7 +48,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .dgrid .convo-shell > .d-convo-bottom:active { transform: translateY(1px) scale(.95); }
 .dgrid .convo-shell > .d-convo-bottom:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
 .d-convo-bottom-ico { width: 15px; height: 15px; display: block; }
-.dgrid[data-tab="board"] .convo-shell > .d-convo-bottom, .dgrid[data-ctab="files"] .convo-shell > .d-convo-bottom, .dgrid[data-ctab="term"] .convo-shell > .d-convo-bottom { display: none; }
+.dgrid[data-tab="board"] .convo-shell > .d-convo-bottom { display: none; }
 /* Floating bottom-left steer-all pill overlays the conversation grid cell, clear of .cbadges and #convo-bottom-btn. */
 .dgrid .convo-shell > .d-convo-steer-all { grid-area: convo; position: relative; z-index: calc(var(--z-panels, 40) - 6); align-self: end; justify-self: start; margin: 0 0 18px 10px; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 34%, var(--wb-line)); font: 600 12px/1 var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, transform 140ms ease, opacity 140ms ease; }
 .dgrid .convo-shell > .d-convo-steer-all[hidden] { display: none !important; }
@@ -58,9 +58,9 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .dgrid .convo-shell > .d-convo-steer-all:disabled { opacity: .55; cursor: default; }
 .d-convo-steer-all-kbd { font: 500 10px/1 var(--wb-mono); color: var(--wb-muted-fg); white-space: nowrap; }
 .d-convo-steer-all .i { width: 12px; height: 12px; flex: none; color: var(--wb-primary); }
-.dgrid[data-tab="board"] .convo-shell > .d-convo-steer-all, .dgrid[data-ctab="files"] .convo-shell > .d-convo-steer-all, .dgrid[data-ctab="term"] .convo-shell > .d-convo-steer-all { display: none; }
-@media (min-width: 760px) { .dgrid[data-layout="split"][data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) .convo-shell > :is(.d-convo-bottom, .d-convo-steer-all) { display: inline-flex; } }
-@media (min-width: 1100px) { .dgrid:not([data-layout="tabs"])[data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) .convo-shell > :is(.d-convo-bottom, .d-convo-steer-all) { display: inline-flex; } }
+.dgrid[data-tab="board"] .convo-shell > .d-convo-steer-all { display: none; }
+@media (min-width: 760px) { .dgrid[data-layout="split"][data-tab="board"] .convo-shell > :is(.d-convo-bottom, .d-convo-steer-all) { display: inline-flex; } }
+@media (min-width: 1100px) { .dgrid:not([data-layout="tabs"])[data-tab="board"] .convo-shell > :is(.d-convo-bottom, .d-convo-steer-all) { display: inline-flex; } }
 @media (prefers-reduced-motion: reduce) {
   .dgrid .convo-shell > .d-convo-bottom, .dgrid .convo-shell > .d-convo-bottom.is-shown, .dgrid .convo-shell > .d-convo-bottom:active, .dgrid .convo-shell > .d-convo-steer-all, .dgrid .convo-shell > .d-convo-steer-all:active { transition: none; transform: none; }
 }

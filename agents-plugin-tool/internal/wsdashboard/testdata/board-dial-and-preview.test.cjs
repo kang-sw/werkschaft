@@ -650,6 +650,9 @@ test('gal-rail-preview below placement centers under a strip dot and keeps right
   const edge = P.computePosition({ top: 8, bottom: 36, left: 4, right: 32, width: 28, height: 28 }, { width: 200, height: 60 }, 1200, 800, 'below');
   assert.equal(edge.x, 8);
   assert.equal(edge.caretX, 10);
+  // Never left of the strip's own left (a frame's left lies under the shell's rail).
+  const inStrip = P.computePosition({ top: 8, bottom: 36, left: 300, right: 328, width: 28, height: 28 }, { width: 260, height: 60 }, 1200, 800, 'below', 288);
+  assert.deepEqual([inStrip.x, inStrip.caretX], [288, 26]);
   // Never past the viewport bottom.
   assert.equal(P.computePosition({ top: 770, bottom: 798, left: 600, right: 628, width: 28, height: 28 }, { width: 200, height: 60 }, 1200, 800, 'below').y, 732);
 

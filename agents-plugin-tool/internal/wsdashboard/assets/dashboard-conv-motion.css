@@ -12,18 +12,12 @@
   display: block;
 }
 .dgrid .convo-shell > .d-conv-motion-overlay[hidden],
-.dgrid[data-tab="board"] .convo-shell > .d-conv-motion-overlay,
-.dgrid[data-ctab="files"] .convo-shell > .d-conv-motion-overlay,
-.dgrid[data-ctab="term"] .convo-shell > .d-conv-motion-overlay {
+.dgrid[data-tab="board"] .convo-shell > .d-conv-motion-overlay {
   display: none;
 }
 @media (min-width: 1100px) {
   .dgrid:not([data-layout="tabs"]) .convo-shell > .d-conv-motion-overlay:not([hidden]) {
     display: block;
-  }
-  .dgrid:not([data-layout="tabs"])[data-ctab="files"] .convo-shell > .d-conv-motion-overlay,
-  .dgrid:not([data-layout="tabs"])[data-ctab="term"] .convo-shell > .d-conv-motion-overlay {
-    display: none;
   }
 }
 .d-conv-motion-canvas {

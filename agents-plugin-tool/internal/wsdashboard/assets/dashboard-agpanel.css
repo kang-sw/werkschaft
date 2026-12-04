@@ -14,9 +14,9 @@
 /* The full column's display: flex must not outrank the tab rules that hide
    the island with its conversation cell (dashboard-composer.css), nor the
    split layouts that show it beside the board. */
-.dgrid[data-tab="board"] .convo-shell > .agisland[data-mode="full"], .dgrid[data-ctab="files"] .convo-shell > .agisland[data-mode="full"], .dgrid[data-ctab="term"] .convo-shell > .agisland[data-mode="full"] { display: none; }
-@media (min-width: 760px) { .dgrid[data-layout="split"][data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) .convo-shell > .agisland[data-mode="full"] { display: flex; } }
-@media (min-width: 1100px) { .dgrid:not([data-layout="tabs"])[data-tab="board"]:not([data-ctab="files"]):not([data-ctab="term"]) .convo-shell > .agisland[data-mode="full"] { display: flex; } }
+.dgrid[data-tab="board"] .convo-shell > .agisland[data-mode="full"] { display: none; }
+@media (min-width: 760px) { .dgrid[data-layout="split"][data-tab="board"] .convo-shell > .agisland[data-mode="full"] { display: flex; } }
+@media (min-width: 1100px) { .dgrid:not([data-layout="tabs"])[data-tab="board"] .convo-shell > .agisland[data-mode="full"] { display: flex; } }
 @media (max-width: 720px) {
   .dgrid .convo-shell > .agisland[data-mode="full"] { width: calc(100% - 16px); }
   .agp-grip { display: none; }
