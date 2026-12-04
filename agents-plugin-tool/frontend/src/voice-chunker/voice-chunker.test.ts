@@ -455,6 +455,48 @@ test("cold-start steady elevated ambient noise (0.020 RMS) adapts floor while lo
   assert.equal(seg.flushTail(), null);
 });
 
+test("cold-start steady ambient noise with +/-3% jitter (0.0194..0.0206 RMS) still adapts floor", () => {
+  const { seg, sealed, push } = segmenter({ silenceThresholdMs: 500 });
+  const jitter = [0.0194, 0.0203, 0.0198, 0.0206, 0.0196, 0.0204];
+  for (let i = 0; i < 25; i++) seg.pushFrame(tone(1000, jitter[i % jitter.length]!), RATE);
+  const countAfterWarmup = sealed.length;
+  for (let i = 0; i < 30; i++) seg.pushFrame(tone(1000, jitter[i % jitter.length]!), RATE);
+  assert.equal(sealed.length, countAfterWarmup, "jittered 0.020 ambient floor stays silent once adapted");
+
+  push(repeat(4, () => tone(1000, 0.08)));
+  for (let i = 0; i < 5; i++) seg.pushFrame(tone(1000, jitter[i % jitter.length]!), RATE);
+  assert.equal(sealed.length, countAfterWarmup + 1);
+  assert.equal(sealed.at(-1)!.reason, "silence");
+  assert.equal(sealed.at(-1)!.chunks.length, 9);
+  assert.equal(seg.flushTail(), null);
+});
+
+test("dynamic alternating soft speech (0.018/0.024 RMS) is never swallowed as stationary noise", () => {
+  // Variant 1: immediate PTT start (no warmup).
+  const v1Sealed: SealedAudioChunk[] = [];
+  const v1 = createSilenceSegmenter({ minSpeechMs: 250, silenceThresholdMs: 500, onChunk: (c) => v1Sealed.push(c) });
+  for (let i = 0; i < 40; i++) v1.pushFrame(tone(1000, i % 2 === 0 ? 0.018 : 0.024), RATE);
+  for (let i = 0; i < 5; i++) v1.pushFrame(silence(), RATE);
+  assert.equal(v1Sealed.length, 1, "all 40 alternating frames stay in one chunk");
+  assert.equal(v1Sealed[0]!.reason, "silence");
+  assert.equal(v1Sealed[0]!.durationMs, 4500);
+  assert.equal(v1Sealed[0]!.sampleCount, 45 * FRAME);
+  assert.equal(v1.flushTail(), null);
+
+  // Variant 2: 1s silence warmup before alternating soft speech.
+  const v2Sealed: SealedAudioChunk[] = [];
+  const v2 = createSilenceSegmenter({ minSpeechMs: 250, silenceThresholdMs: 500, onChunk: (c) => v2Sealed.push(c) });
+  for (let i = 0; i < 10; i++) v2.pushFrame(silence(), RATE);
+  for (let i = 0; i < 40; i++) v2.pushFrame(tone(1000, i % 2 === 0 ? 0.018 : 0.024), RATE);
+  for (let i = 0; i < 5; i++) v2.pushFrame(silence(), RATE);
+  assert.equal(v2Sealed.length, 1, "all 40 alternating frames survive after silence warmup");
+  assert.equal(v2Sealed[0]!.reason, "silence");
+  // Default 120ms pre-roll keeps 200ms (2 frames) of warmup zeros + 40 speech + 5 trailing zeros.
+  assert.equal(v2Sealed[0]!.durationMs, 4700);
+  assert.equal(v2Sealed[0]!.sampleCount, 47 * FRAME);
+  assert.equal(v2.flushTail(), null);
+});
+
 // ---------------------------------------------------------------- queue
 
 interface UploadCall {

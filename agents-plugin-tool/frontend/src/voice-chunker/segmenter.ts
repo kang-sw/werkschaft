@@ -27,6 +27,10 @@ export const DEFAULT_HOLD_RATIO = 0.6;
 export const DEFAULT_FLOOR_MARGIN = 0.003;
 export const DEFAULT_MAX_HOLD_MS = 600;
 export const DEFAULT_STATIONARY_NOISE_HOLD_MS = 800;
+export const DEFAULT_STATIONARY_STEP_RATIO = 0.08;
+export const DEFAULT_STATIONARY_SPREAD_RATIO = 0.12;
+export const DEFAULT_STATIONARY_MIN_STEP = 0.0005;
+export const DEFAULT_STATIONARY_MIN_SPREAD = 0.001;
 
 const DEFAULT_SAMPLE_RATE = 16000;
 
@@ -267,6 +271,8 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
   // never dropped while non-speech EMA adapts upward to steady background noise.
   let noiseFloor = 0;
   let stationaryMean = 0;
+  let stationaryMin = 0;
+  let stationaryMax = 0;
   let stationaryMs = 0;
 
   const msToSamples = (ms: number): number => Math.ceil((ms * sampleRate) / 1000);
@@ -278,18 +284,33 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
     noiseFloor = Math.min(maxNoiseFloor, Math.max(0, noiseFloor + alpha * (target - noiseFloor)));
   }
 
+  function resetStationaryNoise(bandRms: number, ms: number): void {
+    stationaryMean = bandRms;
+    stationaryMin = bandRms;
+    stationaryMax = bandRms;
+    stationaryMs = ms;
+  }
+
   function updateStationaryNoise(bandRms: number, frameMs: number): void {
     if (bandRms > maxNoiseFloor) {
-      stationaryMean = 0;
-      stationaryMs = 0;
+      resetStationaryNoise(0, 0);
       return;
     }
-    const tol = Math.max(floorMargin, stationaryMean * 0.35);
-    if (stationaryMs === 0 || Math.abs(bandRms - stationaryMean) > tol) {
-      stationaryMean = bandRms;
-      stationaryMs = frameMs;
+    if (stationaryMs === 0) {
+      resetStationaryNoise(bandRms, frameMs);
       return;
     }
+    const nextMin = Math.min(stationaryMin, bandRms);
+    const nextMax = Math.max(stationaryMax, bandRms);
+    const maxSpread = Math.max(DEFAULT_STATIONARY_MIN_SPREAD, stationaryMean * DEFAULT_STATIONARY_SPREAD_RATIO);
+    const maxStep = Math.max(DEFAULT_STATIONARY_MIN_STEP, stationaryMean * DEFAULT_STATIONARY_STEP_RATIO);
+    if (nextMax - nextMin > maxSpread || Math.abs(bandRms - stationaryMean) > maxStep) {
+      // Dynamic soft speech varies across syllables; reset the stationary window.
+      resetStationaryNoise(bandRms, frameMs);
+      return;
+    }
+    stationaryMin = nextMin;
+    stationaryMax = nextMax;
     stationaryMs += frameMs;
     const alpha = 1 - Math.exp(-frameMs / 300);
     stationaryMean += alpha * (bandRms - stationaryMean);
@@ -409,8 +430,7 @@ export function createSilenceSegmenter(opts: SilenceSegmenterOptions = {}): Sile
   function reset(): void {
     seq = 0;
     noiseFloor = 0;
-    stationaryMean = 0;
-    stationaryMs = 0;
+    resetStationaryNoise(0, 0);
     bandFilter.reset();
     clearActive();
     preRoll = { frames: [], samples: 0 };
