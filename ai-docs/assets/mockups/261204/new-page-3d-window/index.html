@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Werkschaft · 고정됨(Pinned Gallery) 새 페이지 3D 창문 프로토타입</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Compact Top Control Bar -->
+    <header class="ctrl-bar" id="ctrl-bar" data-collapsed="false" aria-label="3D 창문 프로토타입 제어">
+      <div class="ctrl-brand">
+        <span class="ctrl-dot" aria-hidden="true"></span>
+        <span class="ctrl-title">고정됨 · 새 페이지 3D 창문</span>
+        <span class="ctrl-sub">WebGL2 1-패스 · 가시성 절전 검증</span>
+      </div>
+
+      <div class="ctrl-groups">
+        <div class="ctrl-group" role="group" aria-label="창밖 장면 프리셋">
+          <span class="ctrl-lbl">장면</span>
+          <div class="seg-group">
+            <button type="button" class="seg-btn" data-seg="scene" data-val="rainy-night" aria-pressed="true">비 오는 야경</button>
+            <button type="button" class="seg-btn" data-seg="scene" data-val="alpine-dawn" aria-pressed="false">여명 구름바다</button>
+            <button type="button" class="seg-btn" data-seg="scene" data-val="observatory" aria-pressed="false">관측창 오로라</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group" role="group" aria-label="렌더 품질 및 비용 등급">
+          <span class="ctrl-lbl">비용</span>
+          <div class="seg-group">
+            <button type="button" class="seg-btn" data-seg="tier" data-val="lite" aria-pressed="false" title="0.65× · DPR 1.0 · 24fps / 유휴 4fps">초경량</button>
+            <button type="button" class="seg-btn" data-seg="tier" data-val="balanced" aria-pressed="true" title="1.0× · DPR 1.25 · 30fps / 유휴 6fps">권장 균형</button>
+            <button type="button" class="seg-btn" data-seg="tier" data-val="heavy" aria-pressed="false" title="1.0× · DPR 2.0 · 60fps · 고디테일 비교">고부하 비교</button>
+          </div>
+          <button type="button" class="pill-toggle" id="toggle-idle" aria-pressed="true" title="포인터 정지 2.5초 후 저주파 유휴 전환, 다른 페이지·숨김 시 0 FPS">유휴 절전 ON</button>
+        </div>
+
+        <div class="ctrl-group" role="group" aria-label="실행 카드 오버레이 스타일">
+          <span class="ctrl-lbl">카드</span>
+          <div class="seg-group">
+            <button type="button" class="seg-btn" data-seg="card-style" data-val="tint" aria-pressed="true" title="블러 패스 없는 저비용 반투명 틴트">반투명 틴트 (권장)</button>
+            <button type="button" class="seg-btn" data-seg="card-style" data-val="glass" aria-pressed="false" title="backdrop-filter 블러 적용">글래스 블러</button>
+            <button type="button" class="seg-btn" data-seg="card-style" data-val="hidden" aria-pressed="false" title="빠른 실행 카드를 숨기고 창문 전체 감상">창문만 보기</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group" role="group" aria-label="창틀 및 시간대 분위기">
+          <button type="button" class="pill-toggle" id="toggle-frame" data-kind="frame" aria-pressed="true">창틀 있음</button>
+          <button type="button" class="pill-toggle" id="toggle-width" aria-pressed="false" title="고정됨 우측 컬럼 기본 폭(580px)과 전체 폭 전환">넓게 보기</button>
+          <label class="mood-wrap" for="mood-slider">
+            <span class="ctrl-lbl">시간</span>
+            <input class="mood-slider" id="mood-slider" type="range" min="0" max="1" step="0.01" value="0.82" aria-label="시간대 분위기 (새벽에서 밤까지)" />
+            <span class="mood-tag" id="mood-tag">밤</span>
+          </label>
+        </div>
+      </div>
+
+      <button type="button" class="ctrl-collapse" id="ctrl-collapse" aria-expanded="true">접기</button>
+    </header>
+
+    <!-- Werkschaft Pinned Gallery Shell -->
+    <main class="stage-well">
+      <section class="bgal" id="bgal" data-width="wide" aria-label="고정됨">
+        <!-- Left Vertical Rail -->
+        <nav class="gal-rail" aria-label="고정됨 페이지 레일">
+          <button type="button" class="gal-rzone" data-rail-step="-1" title="이전 페이지" aria-label="이전 페이지">▲</button>
+
+          <div class="gal-dots" role="tablist" aria-label="고정됨 페이지 목록">
+            <button type="button" class="gal-dot page" role="tab" data-page-idx="0" aria-selected="false" title="터미널 (비가시 절전 테스트)">
+              <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m7 11 2-2-2-2" />
+                <path d="M11 13h4" />
+                <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+              </svg>
+              <span class="gal-dot-more">1</span>
+            </button>
+
+            <button type="button" class="gal-dot page" role="tab" data-page-idx="1" aria-selected="false" title="파일 탐색기 (비가시 절전 테스트)">
+              <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+              </svg>
+              <span class="gal-dot-more">1</span>
+            </button>
+
+            <button type="button" class="gal-dot empty active" role="tab" data-page-idx="2" aria-selected="true" title="새 페이지 (3D 창문)">+</button>
+          </div>
+
+          <button type="button" class="gal-rzone" data-rail-step="1" title="다음 페이지" aria-label="다음 페이지">▼</button>
+        </nav>
+
+        <!-- Sliding Gallery Viewport -->
+        <div class="gal-viewport">
+          <!-- Page 0: Mock Terminal Card -->
+          <div class="gal-page" data-page="term" style="--gal-off: -2;" aria-hidden="true">
+            <div class="gal-pane">
+              <article class="bcard">
+                <div class="bc-in">
+                  <header class="bc-hd">
+                    <div class="bc-title-row">
+                      <span class="bc-ic" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m7 11 2-2-2-2" />
+                          <path d="M11 13h4" />
+                          <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+                        </svg>
+                      </span>
+                      <span class="bc-name">터미널</span>
+                      <span class="bc-sub">D:\Workspace\Repos\devenv</span>
+                    </div>
+                    <span class="bc-badge">연결됨</span>
+                  </header>
+                  <div class="bc-body">
+                    <pre class="term-pre"><span class="term-dim">$</span> <span class="term-pri">git status -sb</span>
+## develop...origin/develop
+<span class="term-ok">✓</span> 3D 창문 페이지가 화면 밖으로 슬라이드되면 WebGL2 루프가 즉시 0 FPS로 정지합니다.
+
+<span class="term-dim">우측 하단 성능 HUD에서 SLEEP (0 fps · 비가시 절전) 상태를 확인하세요.</span></pre>
+                    <div class="sleep-banner">
+                      <span>현재 다른 고정 페이지를 보고 있어 3D 창문 렌더러가 <strong>0 FPS 절전</strong> 중입니다.</span>
+                      <button type="button" class="sleep-banner-btn" data-jump-plus>+ 새 페이지로 돌아가기</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <!-- Page 1: Mock File Explorer Card -->
+          <div class="gal-page" data-page="files" style="--gal-off: -1;" aria-hidden="true">
+            <div class="gal-pane">
+              <article class="bcard">
+                <div class="bc-in">
+                  <header class="bc-hd">
+                    <div class="bc-title-row">
+                      <span class="bc-ic" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+                        </svg>
+                      </span>
+                      <span class="bc-name">파일 탐색기</span>
+                      <span class="bc-sub">agents-plugin-tool/internal/wsdashboard/</span>
+                    </div>
+                    <span class="bc-badge">읽기 전용</span>
+                  </header>
+                  <div class="bc-body">
+                    <div class="file-list">
+                      <div class="file-row"><span class="file-name">assets/cards-gallery.js</span><span class="file-meta">28.4 KB</span></div>
+                      <div class="file-row"><span class="file-name">assets/gal-launch.js</span><span class="file-meta">7.2 KB</span></div>
+                      <div class="file-row"><span class="file-name">assets/dashboard-gallery.css</span><span class="file-meta">19.8 KB</span></div>
+                      <div class="file-row"><span class="file-name">assets/dashboard-gallery-launch.css</span><span class="file-meta">2.9 KB</span></div>
+                    </div>
+                    <div class="sleep-banner">
+                      <span>비가시 상태에서는 requestAnimationFrame과 GPU 제출이 완전히 중단됩니다.</span>
+                      <button type="button" class="sleep-banner-btn" data-jump-plus>+ 새 페이지로 돌아가기</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <!-- Page 2: Empty '+' Page Turned Into 3D Window -->
+          <div class="gal-page gal-plus" id="page-plus" data-page="plus" data-active="" data-card-style="tint" data-frame="on" style="--gal-off: 0;" aria-hidden="false">
+            <canvas class="win-canvas" id="win-canvas" aria-hidden="true"></canvas>
+            <div class="win-fallback" id="win-fallback" hidden aria-hidden="true"></div>
+
+            <!-- Subtle Recessed Architectural Window Frame -->
+            <div class="win-frame" aria-hidden="true">
+              <div class="win-frame-glare"></div>
+              <div class="win-frame-bevel"></div>
+              <div class="win-frame-sill"></div>
+            </div>
+
+            <!-- Canonical Quick-Launch Cards -->
+            <div class="gl-wrap">
+              <div class="gl-cards" role="group" aria-label="빠른 실행">
+                <button type="button" class="gl-card" id="launch-term" data-launch="term">
+                  <span class="gl-ic" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m7 11 2-2-2-2" />
+                      <path d="M11 13h4" />
+                      <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+                    </svg>
+                  </span>
+                  <span class="gl-t">새 터미널</span>
+                  <span class="gl-d">셸을 열어 여기에 고정</span>
+                </button>
+
+                <button type="button" class="gl-card" id="launch-files" data-launch="files">
+                  <span class="gl-ic" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+                    </svg>
+                  </span>
+                  <span class="gl-t">새 파일 탐색기</span>
+                  <span class="gl-d">파일을 탐색하고 여기에 고정</span>
+                </button>
+
+                <button type="button" class="gl-card" id="launch-web" data-launch="web" aria-controls="gal-launch-form" aria-expanded="false">
+                  <span class="gl-ic" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+                      <path d="M2 12h20" />
+                    </svg>
+                  </span>
+                  <span class="gl-t">새 웹 카드</span>
+                  <span class="gl-d">웹 페이지를 카드로 열어 여기에 고정</span>
+                </button>
+              </div>
+
+              <div class="gl-form" id="gal-launch-form" hidden>
+                <input class="gl-in" id="gal-web-input" type="text" spellcheck="false" autocomplete="off" placeholder="https://example.com 또는 localhost:3000" aria-label="웹 카드 주소 입력" />
+                <button class="gl-go" id="gal-web-go" type="button">열기</button>
+              </div>
+
+              <div class="gl-hint">또는 패널이나 카드를 여기로 끌어 고정하세요</div>
+            </div>
+
+            <button type="button" class="cards-restore-btn" id="cards-restore-btn">실행 카드 다시 보기</button>
+            <div class="demo-toast" id="demo-toast" role="status" aria-live="polite"></div>
+          </div>
+
+          <!-- Live Performance Telemetry HUD -->
+          <aside class="perf-hud" aria-label="렌더링 성능 원격 계측">
+            <div class="perf-hud-head">
+              <span class="perf-state" id="hud-state" data-state="active">
+                <span class="perf-state-dot" aria-hidden="true"></span>
+                <span id="hud-state-text">ACTIVE</span>
+              </span>
+              <span class="perf-pass" id="hud-pass">1-pass WebGL2</span>
+            </div>
+            <div class="perf-grid">
+              <span class="perf-k">실제 프레임률</span>
+              <span class="perf-v" id="hud-fps">30.0 fps</span>
+              <span class="perf-k">JS/GL 제출 시간</span>
+              <span class="perf-v" id="hud-ms">0.00 ms</span>
+              <span class="perf-k">내부 해상도</span>
+              <span class="perf-v" id="hud-res">0×0 · DPR 1.00 · 1.00×</span>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./window-shader.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
