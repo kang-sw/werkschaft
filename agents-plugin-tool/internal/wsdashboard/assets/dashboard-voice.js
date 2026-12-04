@@ -3,211 +3,135 @@
 // OS native bridge adapter & frame relay live in dashboard-voice-native.js.
 (function () {
   "use strict";
-  var MIME_PREFERENCES = [
-    { mime: "audio/webm;codecs=opus", ext: "webm" },
-    { mime: "audio/webm", ext: "webm" },
-    { mime: "audio/mp4", ext: "m4a" },
-    { mime: "audio/ogg;codecs=opus", ext: "ogg" }
-  ];
-  function translate(key) {
-    if (typeof window.wsT === "function") return window.wsT(key);
-    return key;
-  }
+  var MIME_PREFERENCES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+  var MIME_EXT = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/m4a": "m4a", "audio/x-m4a": "m4a", "audio/ogg": "ogg",
+    "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav" };
+  function noop() {}
   function extensionForMime(mime) {
     var base = String(mime || "").split(";")[0].trim().toLowerCase();
-    switch (base) {
-      case "audio/webm": return "webm";
-      case "audio/mp4":
-      case "audio/m4a":
-      case "audio/x-m4a": return "m4a";
-      case "audio/ogg": return "ogg";
-      case "audio/mpeg":
-      case "audio/mp3": return "mp3";
-      case "audio/wav":
-      case "audio/x-wav":
-      case "audio/wave": return "wav";
-      default: return "webm";
-    }
+    return Object.prototype.hasOwnProperty.call(MIME_EXT, base) ? MIME_EXT[base] : "webm";
   }
-  function selectRecorderCodec(MediaRecorderCtor) {
-    if (!MediaRecorderCtor) return { mode: "pcm", mime: "audio/wav", ext: "wav" };
-    if (typeof MediaRecorderCtor.isTypeSupported !== "function") {
-      return { mode: "recorder", mime: "", ext: "webm" };
-    }
-    for (var i = 0; i < MIME_PREFERENCES.length; i++) {
-      var pref = MIME_PREFERENCES[i];
-      try {
-        if (MediaRecorderCtor.isTypeSupported(pref.mime)) {
-          return { mode: "recorder", mime: pref.mime, ext: pref.ext };
-        }
-      } catch (e) {}
+  // window.WsVoiceChunker (voice-chunker-classic.mjs) is looked up per call, so
+  // load order does not matter and a page without it keeps single-shot upload.
+  function chunkerApi() { return window.WsVoiceChunker || null; }
+  function clampSilenceThresholdMs(v) {
+    var c = chunkerApi();
+    if (c && typeof c.clampSilenceThresholdMs === "function") return c.clampSilenceThresholdMs(v);
+    var n = typeof v === "number" ? v : (typeof v === "string" && v.trim() ? Number(v) : NaN);
+    return isFinite(n) ? Math.min(3000, Math.max(200, Math.round(n))) : 500;
+  }
+  function selectRecorderCodec(MR) {
+    if (MR && typeof MR.isTypeSupported !== "function") return { mode: "recorder", mime: "", ext: "webm" };
+    for (var i = 0; MR && i < MIME_PREFERENCES.length; i++) {
+      var m = MIME_PREFERENCES[i];
+      try { if (MR.isTypeSupported(m)) return { mode: "recorder", mime: m, ext: extensionForMime(m) }; } catch (e) {}
     }
     return { mode: "pcm", mime: "audio/wav", ext: "wav" };
   }
+  // Mono PCM16 WAV; the chunker's encoder shares this exact header layout.
   function encodeWavPCM16(chunks, sampleRate) {
-    var total = 0;
-    for (var i = 0; i < chunks.length; i++) total += chunks[i].length;
-    var buffer = new ArrayBuffer(44 + total * 2);
-    var view = new DataView(buffer);
-    function writeStr(off, s) {
-      for (var k = 0; k < s.length; k++) view.setUint8(off + k, s.charCodeAt(k));
-    }
-    writeStr(0, "RIFF");
-    view.setUint32(4, 36 + total * 2, true);
-    writeStr(8, "WAVE");
-    writeStr(12, "fmt ");
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true);
-    view.setUint16(22, 1, true);
-    view.setUint32(24, sampleRate || 16000, true);
-    view.setUint32(28, (sampleRate || 16000) * 2, true);
-    view.setUint16(32, 2, true);
-    view.setUint16(34, 16, true);
-    writeStr(36, "data");
-    view.setUint32(40, total * 2, true);
-    var offset = 44;
-    for (var c = 0; c < chunks.length; c++) {
-      var data = chunks[c];
-      for (var j = 0; j < data.length; j++) {
-        var sample = Math.max(-1, Math.min(1, data[j]));
-        view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
-        offset += 2;
+    var c = chunkerApi();
+    if (c && typeof c.encodeWavPCM16 === "function") return c.encodeWavPCM16(chunks, sampleRate);
+    var total = 0, rate = sampleRate || 16000, i, j;
+    for (i = 0; i < chunks.length; i++) total += chunks[i].length;
+    var view = new DataView(new ArrayBuffer(44 + total * 2)), off = 44;
+    [[0, "RIFF"], [8, "WAVE"], [12, "fmt "], [36, "data"]].forEach(function (t) {
+      for (var k = 0; k < 4; k++) view.setUint8(t[0] + k, t[1].charCodeAt(k));
+    });
+    // Little-endian [offset, value, 32-bit?] header fields.
+    [[4, 36 + total * 2, 4], [16, 16, 4], [20, 1], [22, 1], [24, rate, 4], [28, rate * 2, 4], [32, 2], [34, 16], [40, total * 2, 4]].forEach(function (h) {
+      view[h[2] ? "setUint32" : "setUint16"](h[0], h[1], true);
+    });
+    for (i = 0; i < chunks.length; i++) {
+      for (j = 0; j < chunks[i].length; j++, off += 2) {
+        var s = Math.max(-1, Math.min(1, chunks[i][j]));
+        view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
       }
     }
-    return new Blob([buffer], { type: "audio/wav" });
+    return new Blob([view.buffer], { type: "audio/wav" });
   }
   function stopStreamTracks(stream) {
     if (!stream || typeof stream.getTracks !== "function") return;
-    try {
-      var tracks = stream.getTracks();
-      for (var i = 0; i < tracks.length; i++) {
-        try { tracks[i].stop(); } catch (e) {}
-      }
-    } catch (e) {}
+    try { stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); } catch (e) {}
   }
   // Single active recorder lock across top-level and same-origin ?frame=1 composers.
-  var fallbackLockHost = {};
   function lockHost() {
-    try {
-      if (window.top && window.top.document) return window.top;
-    } catch (e) {}
-    return window || fallbackLockHost;
+    try { if (window.top && window.top.document) return window.top; } catch (e) {}
+    return window;
   }
   function acquireRecorderLock(owner) {
-    var host = lockHost();
-    if (host.__wsVoiceActiveOwner && host.__wsVoiceActiveOwner !== owner) return false;
-    host.__wsVoiceActiveOwner = owner;
-    return true;
+    var host = lockHost(), cur = host.__wsVoiceActiveOwner;
+    return (!cur || cur === owner) && !!(host.__wsVoiceActiveOwner = owner);
   }
   function releaseRecorderLock(owner) {
     var host = lockHost();
-    if (host.__wsVoiceActiveOwner === owner) {
-      host.__wsVoiceActiveOwner = null;
-    }
+    if (host.__wsVoiceActiveOwner === owner) host.__wsVoiceActiveOwner = null;
   }
-  function hasActiveRecorderLock() {
-    var host = lockHost();
-    return !!host.__wsVoiceActiveOwner;
-  }
+  function hasActiveRecorderLock() { return !!lockHost().__wsVoiceActiveOwner; }
   function voiceError(code, message) {
     var err = new Error(message || code || "upstream_error");
     err.code = code || "upstream_error";
     return err;
   }
   function parseSSEFrames(buffer, onEvent) {
-    var normalized = buffer.replace(/\r\n/g, "\n");
-    var idx;
-    while ((idx = normalized.indexOf("\n\n")) !== -1) {
-      var block = normalized.slice(0, idx);
-      normalized = normalized.slice(idx + 2);
-      if (!block.trim()) continue;
-      var eventName = "";
-      var dataLines = [];
-      var lines = block.split("\n");
-      for (var i = 0; i < lines.length; i++) {
-        var line = lines[i];
-        if (!line || line.charAt(0) === ":") continue;
-        if (line.indexOf("event:") === 0) eventName = line.slice(6).trim();
-        else if (line.indexOf("data:") === 0) dataLines.push(line.slice(5).trim());
-      }
-      var data = dataLines.join("\n").trim();
-      if (!data || data === "[DONE]") continue;
-      onEvent(eventName, data);
+    var rest = buffer.replace(/\r\n/g, "\n"), idx;
+    while ((idx = rest.indexOf("\n\n")) !== -1) {
+      var name = "", data = [];
+      rest.slice(0, idx).split("\n").forEach(function (line) {
+        if (line.indexOf("event:") === 0) name = line.slice(6).trim();
+        else if (line.indexOf("data:") === 0) data.push(line.slice(5).trim());
+      });
+      rest = rest.slice(idx + 2);
+      data = data.join("\n").trim();
+      if (data && data !== "[DONE]") onEvent(name, data);
     }
-    return normalized;
+    return rest;
   }
   function readTranscribeResponse(response, onPartial) {
     var ctype = "";
-    try {
-      ctype = response.headers && typeof response.headers.get === "function"
-        ? String(response.headers.get("content-type") || "")
-        : "";
-    } catch (e) {}
-    var isSSE = ctype.toLowerCase().indexOf("text/event-stream") !== -1;
+    try { ctype = String(response.headers.get("content-type") || ""); } catch (e) {}
     if (!response.ok) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         var code = (body && (body.code || body.error)) || (response.status === 504 ? "upstream_timeout" : response.status === 413 ? "audio_too_large" : "upstream_error");
         throw voiceError(code, (body && body.message) || code);
       });
     }
-    if (!isSSE) {
-      return response.json().then(function (body) {
-        return { text: String((body && body.text) || "") };
-      });
+    if (ctype.toLowerCase().indexOf("text/event-stream") === -1) {
+      return response.json().then(function (body) { return { text: String((body && body.text) || "") }; });
     }
-    var accumulated = "";
-    var finalText = null;
-    var streamErr = null;
+    var accumulated = "", finalText = null, streamErr = null;
     function handleEvent(eventName, raw) {
-      var payload = null;
-      try { payload = JSON.parse(raw); } catch (e) { return; }
-      var kind = (eventName && eventName !== "message") ? eventName : ((payload && payload.type) || "");
-      if (kind === "transcript.text.delta") {
-        var delta = typeof payload.delta === "string" ? payload.delta : "";
-        if (delta) {
-          accumulated += delta;
-          if (typeof onPartial === "function") onPartial(accumulated);
-        }
-      } else if (kind === "transcript.text.done") {
-        finalText = typeof payload.text === "string" ? payload.text : accumulated;
-      } else if (kind === "error") {
-        streamErr = voiceError((payload && payload.code) || "upstream_error", payload && payload.message);
-      }
+      var p;
+      try { p = JSON.parse(raw); } catch (e) { return; }
+      var kind = (eventName && eventName !== "message") ? eventName : ((p && p.type) || "");
+      if (kind === "transcript.text.delta" && typeof p.delta === "string" && p.delta) {
+        accumulated += p.delta;
+        if (typeof onPartial === "function") onPartial(accumulated);
+      } else if (kind === "transcript.text.done") finalText = typeof p.text === "string" ? p.text : accumulated;
+      else if (kind === "error") streamErr = voiceError((p && p.code) || "upstream_error", p && p.message);
     }
-    if (response.body && typeof response.body.getReader === "function") {
-      var reader = response.body.getReader();
-      var decoder = typeof TextDecoder === "function" ? new TextDecoder("utf-8") : null;
-      var pending = "";
-      function pump() {
-        return reader.read().then(function (chunk) {
-          if (chunk.done) {
-            if (decoder) pending += decoder.decode();
-            pending = parseSSEFrames(pending + "\n\n", handleEvent);
-            if (streamErr) throw streamErr;
-            if (finalText === null) throw voiceError("stream_incomplete", "Transcription stream closed before completion");
-            return { text: finalText };
-          }
-          var text = typeof chunk.value === "string"
-            ? chunk.value
-            : decoder
-              ? decoder.decode(chunk.value, { stream: true })
-              : String(chunk.value || "");
-          pending = parseSSEFrames(pending + text, handleEvent);
-          if (streamErr) {
-            try { reader.cancel(); } catch (e) {}
-            throw streamErr;
-          }
-          return pump();
-        });
-      }
-      return pump();
-    }
-    return response.text().then(function (full) {
-      parseSSEFrames(full + "\n\n", handleEvent);
+    function settle(tail) {
+      parseSSEFrames(tail + "\n\n", handleEvent);
       if (streamErr) throw streamErr;
       if (finalText === null) throw voiceError("stream_incomplete", "Transcription stream closed before completion");
       return { text: finalText };
-    });
+    }
+    if (!response.body || typeof response.body.getReader !== "function") return response.text().then(settle);
+    var reader = response.body.getReader(), pending = "";
+    var decoder = typeof TextDecoder === "function" ? new TextDecoder("utf-8") : null;
+    function pump() {
+      return reader.read().then(function (chunk) {
+        if (chunk.done) return settle(decoder ? pending + decoder.decode() : pending);
+        var v = chunk.value;
+        pending = parseSSEFrames(pending + (typeof v === "string" ? v : decoder ? decoder.decode(v, { stream: true }) : String(v || "")), handleEvent);
+        if (streamErr) {
+          try { reader.cancel(); } catch (e) {}
+          throw streamErr;
+        }
+        return pump();
+      });
+    }
+    return pump();
   }
   function createExternalBackend(descriptor, deps) {
     deps = deps || {};
@@ -215,65 +139,72 @@
     var getMediaDevices = function () { return deps.mediaDevices || (window.navigator && window.navigator.mediaDevices); };
     var getMediaRecorder = function () { return deps.MediaRecorder !== undefined ? deps.MediaRecorder : window.MediaRecorder; };
     var getAudioContext = function () { return deps.AudioContext || window.AudioContext || window.webkitAudioContext; };
-    var partialCb = null;
-    var activeStream = null;
-    var activeRecorder = null;
-    var activePCM = null;
-    var activeAbort = null;
-    var recordedChunks = [];
-    var chosenCodec = null;
-    var startPromise = null;
-    var cancelled = false;
-    var captureGeneration = 0;
+    var partialCb = null, saturatedCb = null, activeStream = null, activeRecorder = null, activePCM = null, activeAbort = null;
+    var recordedChunks = [], chosenCodec = null, startPromise = null, cancelled = false, captureGeneration = 0, activeCtx = null;
     var lastAudio = null; // Memory-only; never written to storage or disk.
-    var activeCtx = null;
+    // Silence-chunked utterance: activeSession while capturing or uploading;
+    // lastSession survives a failure so retry/keepSettled can reach it.
+    var activeSession = null, lastSession = null;
     function pickModel(ctx) {
-      if (ctx && ctx.model) return ctx.model;
-      if (descriptor.models && descriptor.models.length) return descriptor.models[0].id;
-      return "";
+      return (ctx && ctx.model) || (descriptor.models && descriptor.models.length ? descriptor.models[0].id : "");
     }
     function cleanupCapture() {
       if (activePCM) {
-        try { activePCM.processor.disconnect(); } catch (e) {}
-        try { activePCM.source.disconnect(); } catch (e) {}
+        [activePCM.processor, activePCM.source].forEach(function (n) { try { n.disconnect(); } catch (e) {} });
         try { activePCM.ctx.close(); } catch (e) {}
-        activePCM = null;
       }
-      activeRecorder = null;
-      if (activeStream) {
-        stopStreamTracks(activeStream);
-        activeStream = null;
-      }
+      stopStreamTracks(activeStream);
+      activePCM = activeRecorder = activeStream = null;
     }
-    function uploadBlob(entry, gen) {
+    // reqOpts carries a chunk's own abort signal and partial sink (the queue
+    // composes its SSE delta onto the settled prefix).
+    function uploadBlob(entry, gen, reqOpts) {
       var fetchFn = getFetch();
       if (typeof fetchFn !== "function") return Promise.reject(voiceError("no_fetch"));
-      var form = new FormData();
-      var uploadFile = entry.blob;
-      if (typeof File === "function" && !(uploadFile instanceof File)) {
-        try { uploadFile = new File([entry.blob], entry.filename, { type: entry.contentType }); } catch (e) {}
+      var form = new FormData(), file = entry.blob;
+      if (typeof File === "function" && !(file instanceof File)) {
+        try { file = new File([entry.blob], entry.filename, { type: entry.contentType }); } catch (e) {}
       }
-      form.append("audio", uploadFile, entry.filename);
+      form.append("audio", file, entry.filename);
       form.append("backend", descriptor.id);
       if (entry.model) form.append("model", entry.model);
       if (entry.language) form.append("language", entry.language);
-      var controller = typeof AbortController === "function" ? new AbortController() : null;
-      activeAbort = controller;
-      var init = {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        body: form
-      };
-      if (controller) init.signal = controller.signal;
+      var sink = reqOpts && reqOpts.onPartial, controller = null, signal = reqOpts && reqOpts.signal;
+      if (!signal) {
+        controller = activeAbort = typeof AbortController === "function" ? new AbortController() : null;
+        signal = controller && controller.signal;
+      }
+      var init = { method: "POST", credentials: "same-origin", cache: "no-store", body: form };
+      if (signal) init.signal = signal;
       return fetchFn("/api/voice/transcribe", init).then(function (res) {
         return readTranscribeResponse(res, function (partial) {
-          if (gen !== captureGeneration) return;
-          if (typeof partialCb === "function") partialCb(partial);
+          if (sink) sink(partial);
+          else if (gen === captureGeneration && partialCb) partialCb(partial);
         });
       }).finally(function () {
-        if (activeAbort === controller) activeAbort = null;
+        if (controller && activeAbort === controller) activeAbort = null;
       });
+    }
+    function dropSession() {
+      var s = lastSession || activeSession;
+      lastSession = activeSession = null;
+      if (s) s.cancel();
+    }
+    // Callbacks check session identity, not captureGeneration: retry() resumes
+    // the same session, so its previews must still reach partialCb.
+    function startChunked(chunker, stream) {
+      var model = pickModel(activeCtx), language = activeCtx.language || "", session;
+      var live = function () { return session === lastSession && !cancelled; };
+      session = chunker.createChunkedExternalSession(Object.assign({
+        stream: stream, silenceThresholdMs: activeCtx.silenceThresholdMs, AudioContext: getAudioContext(), stopStreamTracks: stopStreamTracks,
+        uploadChunk: function (blob, signal, onPartial) {
+          return uploadBlob({ blob: blob, contentType: "audio/wav", filename: "recording.wav", model: model, language: language }, 0, { signal: signal, onPartial: onPartial });
+        },
+        onPreview: function (text) { if (live() && partialCb) partialCb(text); },
+        onSaturated: function (drain) { if (live() && saturatedCb) saturatedCb(drain); else drain.catch(noop); }
+      }, deps.chunkTuning));
+      activeSession = lastSession = session;
+      return session.ready;
     }
     return {
       id: descriptor.id,
@@ -282,40 +213,42 @@
       models: descriptor.models || [],
       available: function () { return !!descriptor.available; },
       onPartial: function (cb) { partialCb = cb; },
-      hasLastAudio: function () { return !!lastAudio; },
-      discardLast: function () { lastAudio = null; },
+      onSaturated: function (cb) { saturatedCb = cb; },
+      hasLastAudio: function () { return !!(lastAudio || (lastSession && lastSession.hasPending())); },
+      hasSettledText: function () { return !!(lastSession && lastSession.hasSettled()); },
+      getSettledText: function () { return (lastSession && lastSession.getSettledText()) || ""; },
+      keepSettled: function () { var s = lastSession; lastSession = activeSession = null; return s ? s.keepSettled() : { text: "" }; },
+      discardLast: function () { lastAudio = null; dropSession(); },
       start: function (ctx) {
         var gen = ++captureGeneration;
         lastAudio = null;
         cancelled = false;
         recordedChunks = [];
+        dropSession();
         activeCtx = ctx || {};
+        var chunker = deps.voiceChunker !== undefined ? deps.voiceChunker : chunkerApi();
+        var chunked = activeCtx.silenceChunking !== false && !!chunker &&
+          typeof chunker.createChunkedExternalSession === "function" && !!getAudioContext();
         var md = getMediaDevices();
-        if (!md || typeof md.getUserMedia !== "function") {
-          return Promise.reject(voiceError("mic_unavailable"));
-        }
+        if (!md || typeof md.getUserMedia !== "function") return Promise.reject(voiceError("mic_unavailable"));
         // Invoke getUserMedia synchronously inside the user gesture call stack
         // before any async await/fetch so WebView2 IsUserInitiated stays true.
         var gumPromise;
-        try {
-          gumPromise = md.getUserMedia({ audio: true });
-        } catch (err) {
-          return Promise.reject(voiceError("mic_denied", err && err.message));
-        }
+        try { gumPromise = md.getUserMedia({ audio: true }); } catch (err) { return Promise.reject(voiceError("mic_denied", err && err.message)); }
         startPromise = Promise.resolve(gumPromise).then(function (stream) {
           if (cancelled || gen !== captureGeneration) {
             stopStreamTracks(stream);
             throw voiceError("cancelled");
           }
+          // The session owns the stream and stops its tracks on stop/cancel.
+          if (chunked) return startChunked(chunker, stream);
           activeStream = stream;
           var MRCtor = getMediaRecorder();
           chosenCodec = selectRecorderCodec(MRCtor);
-          if (chosenCodec.mode === "recorder" && MRCtor) {
-            var opts = chosenCodec.mime ? { mimeType: chosenCodec.mime } : undefined;
-            var rec = opts ? new MRCtor(stream, opts) : new MRCtor(stream);
+          if (chosenCodec.mode === "recorder") {
+            var rec = chosenCodec.mime ? new MRCtor(stream, { mimeType: chosenCodec.mime }) : new MRCtor(stream);
             rec.ondataavailable = function (ev) {
-              if (gen !== captureGeneration) return;
-              if (ev && ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
+              if (gen === captureGeneration && ev && ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
             };
             activeRecorder = rec;
             rec.start();
@@ -326,18 +259,11 @@
             cleanupCapture();
             throw voiceError("recorder_unsupported");
           }
-          var audioCtx = new AudioCtx();
-          var source = audioCtx.createMediaStreamSource(stream);
-          var processor = audioCtx.createScriptProcessor(4096, 1, 1);
-          var pcmChunks = [];
-          processor.onaudioprocess = function (ev) {
-            if (!ev || !ev.inputBuffer) return;
-            var channel = ev.inputBuffer.getChannelData(0);
-            pcmChunks.push(new Float32Array(channel));
-          };
+          var ac = new AudioCtx(), source = ac.createMediaStreamSource(stream), processor = ac.createScriptProcessor(4096, 1, 1), pcm = [];
+          processor.onaudioprocess = function (ev) { if (ev && ev.inputBuffer) pcm.push(new Float32Array(ev.inputBuffer.getChannelData(0))); };
           source.connect(processor);
-          processor.connect(audioCtx.destination);
-          activePCM = { ctx: audioCtx, source: source, processor: processor, chunks: pcmChunks, sampleRate: audioCtx.sampleRate || 16000 };
+          processor.connect(ac.destination);
+          activePCM = { ctx: ac, source: source, processor: processor, chunks: pcm, sampleRate: ac.sampleRate || 16000 };
         }, function (err) {
           if (gen === captureGeneration) cleanupCapture();
           throw voiceError("mic_denied", err && err.message);
@@ -350,12 +276,14 @@
         startPromise = null;
         return ready.then(function () {
           if (cancelled || gen !== captureGeneration) throw voiceError("cancelled");
+          // Flushes the speech tail and resolves once every queued chunk settled.
+          if (activeSession) return activeSession.stop();
           return new Promise(function (resolve, reject) {
-            if (activeRecorder) {
-              var rec = activeRecorder;
+            var rec = activeRecorder, pcm = activePCM;
+            if (rec) {
               var mime = rec.mimeType || (chosenCodec && chosenCodec.mime) || "audio/webm";
               var done = function () {
-                if (gen !== captureGeneration) { reject(voiceError("cancelled")); return; }
+                if (gen !== captureGeneration) return reject(voiceError("cancelled"));
                 var blob = new Blob(recordedChunks, { type: mime });
                 cleanupCapture();
                 resolve({ blob: blob, contentType: mime, ext: extensionForMime(mime) });
@@ -365,54 +293,42 @@
                 if (gen === captureGeneration) cleanupCapture();
                 reject(voiceError("recorder_error", ev && ev.error && ev.error.message));
               };
-              if (rec.state === "inactive") done();
-              else {
-                try { rec.stop(); } catch (e) { cleanupCapture(); reject(voiceError("recorder_error", e.message)); }
-              }
-              return;
-            }
-            if (activePCM) {
-              var pcm = activePCM;
-              var wavBlob = encodeWavPCM16(pcm.chunks, pcm.sampleRate);
-              cleanupCapture();
-              resolve({ blob: wavBlob, contentType: "audio/wav", ext: "wav" });
+              if (rec.state === "inactive") return done();
+              try { rec.stop(); } catch (e) { cleanupCapture(); reject(voiceError("recorder_error", e.message)); }
               return;
             }
             cleanupCapture();
-            reject(voiceError("not_recording"));
+            if (pcm) resolve({ blob: encodeWavPCM16(pcm.chunks, pcm.sampleRate), contentType: "audio/wav", ext: "wav" });
+            else reject(voiceError("not_recording"));
+          }).then(function (captured) {
+            if (cancelled || gen !== captureGeneration) throw voiceError("cancelled");
+            var entry = { blob: captured.blob, contentType: captured.contentType, filename: "recording." + captured.ext,
+              model: pickModel(activeCtx), language: (activeCtx && activeCtx.language) || "" };
+            lastAudio = entry;
+            return uploadBlob(entry, gen);
           });
-        }).then(function (captured) {
-          if (cancelled || gen !== captureGeneration) throw voiceError("cancelled");
-          var entry = {
-            blob: captured.blob,
-            contentType: captured.contentType,
-            filename: "recording." + captured.ext,
-            model: pickModel(activeCtx),
-            language: (activeCtx && activeCtx.language) || ""
-          };
-          lastAudio = entry;
-          return uploadBlob(entry, gen);
         });
       },
+      // A failed chunked utterance resumes from its earliest failed chunk;
+      // settled chunks are never uploaded again.
       retry: function () {
-        if (!lastAudio) return Promise.reject(voiceError("no_recording"));
         cancelled = false;
-        return uploadBlob(lastAudio, ++captureGeneration);
+        if (lastSession && lastSession.hasPending()) return (activeSession = lastSession).retry();
+        return lastAudio ? uploadBlob(lastAudio, ++captureGeneration) : Promise.reject(voiceError("no_recording"));
       },
       cancel: function () {
         captureGeneration++;
         cancelled = true;
         startPromise = null;
-        if (activeAbort) {
-          try { activeAbort.abort(); } catch (e) {}
-          activeAbort = null;
-        }
+        try { if (activeAbort) activeAbort.abort(); } catch (e) {}
+        activeAbort = null;
         if (activeRecorder && activeRecorder.state !== "inactive") {
-          activeRecorder.onstop = null;
-          activeRecorder.onerror = null;
+          activeRecorder.onstop = activeRecorder.onerror = null;
           try { activeRecorder.stop(); } catch (e) {}
         }
         cleanupCapture();
+        // Aborts the in-flight chunk, drops queued audio and stops the mic.
+        if (activeSession) { activeSession.cancel(); activeSession = null; }
       }
     };
   }
@@ -420,499 +336,341 @@
   var registry = Object.create(null);
   var globalPostProcess = null;
   function registerBackend(backend) {
-    if (!backend || typeof backend.id !== "string" || !backend.id) {
-      throw new Error("Voice backend must have a non-empty id");
-    }
+    if (!backend || typeof backend.id !== "string" || !backend.id) throw new Error("Voice backend must have a non-empty id");
     registry[backend.id] = backend;
     return backend;
   }
-  function unregisterBackend(id) {
-    delete registry[id];
-  }
-  function getBackend(id) {
-    return id && registry[id] ? registry[id] : null;
-  }
-  function listBackends() {
-    return Object.keys(registry).map(function (k) { return registry[k]; });
-  }
-  function setPostProcess(fn) {
-    globalPostProcess = typeof fn === "function" ? fn : null;
-  }
-  function getPostProcess() {
-    return globalPostProcess;
-  }
-  // Walk the effective order left-to-right and pick the first backend available
-  // in the current environment; fall back to legacy selected ID when order is empty.
+  function unregisterBackend(id) { delete registry[id]; }
+  function getBackend(id) { return id && registry[id] ? registry[id] : null; }
+  function listBackends() { return Object.keys(registry).map(function (k) { return registry[k]; }); }
+  function setPostProcess(fn) { globalPostProcess = typeof fn === "function" ? fn : null; }
+  function getPostProcess() { return globalPostProcess; }
+  // First available backend in order; the legacy selected id when order is empty.
+  function isAvailable(b) { return !!(b && typeof b.available === "function" && b.available()); }
   function resolveOrder(order, fallbackId) {
     if (Array.isArray(order) && order.length) {
-      for (var i = 0; i < order.length; i++) {
-        var b = getBackend(order[i]);
-        if (b && typeof b.available === "function" && b.available()) return b;
-      }
+      for (var i = 0; i < order.length; i++) if (isAvailable(getBackend(order[i]))) return getBackend(order[i]);
       return null;
     }
-    if (fallbackId) {
-      var legacy = getBackend(fallbackId);
-      if (legacy && typeof legacy.available === "function" && legacy.available()) return legacy;
-    }
-    return null;
+    return fallbackId && isAvailable(getBackend(fallbackId)) ? getBackend(fallbackId) : null;
+  }
+  function str(v) { return typeof v === "string" ? v : ""; }
+  function parseSelection(sel) {
+    var obj = sel && typeof sel === "object";
+    return { id: obj ? str(sel.backend) : str(sel), model: obj ? str(sel.model) : "", language: obj ? str(sel.language) : "" };
+  }
+  function cleanOrder(order, selId) {
+    return Array.isArray(order) ? order.filter(function (id) { return typeof id === "string" && id.length > 0; }) : (selId ? [selId] : []);
   }
   function normalizeCapabilities(data, eligible) {
-    var list = Array.isArray(data && data.backends) ? data.backends : [];
-    var rawSelected = data && data.selected ? data.selected : null;
-    var selectedId = "";
-    var model = "";
-    var language = "";
-    if (rawSelected && typeof rawSelected === "object") {
-      if (typeof rawSelected.backend === "string") selectedId = rawSelected.backend;
-      if (typeof rawSelected.model === "string") model = rawSelected.model;
-      if (typeof rawSelected.language === "string") language = rawSelected.language;
-    } else if (typeof rawSelected === "string") {
-      selectedId = rawSelected;
-      if (data && typeof data.model === "string") model = data.model;
-      if (data && typeof data.language === "string") language = data.language;
-    }
-    if (data && typeof data.language === "string" && data.language) language = data.language;
-    var legacyBackend = (data && typeof data.legacy_backend === "string" && data.legacy_backend) || selectedId || "";
-    var legacyModel = (data && typeof data.legacy_model === "string" && data.legacy_model) || model || "";
-    var order = Array.isArray(data && data.order)
-      ? data.order.filter(function (id) { return typeof id === "string" && id.length > 0; })
-      : (selectedId ? [selectedId] : []);
-    var resolved = resolveOrder(order, selectedId);
+    data = data || {};
+    var rawSelected = data.selected || null, sel = parseSelection(rawSelected);
+    var model = sel.model || (typeof rawSelected === "string" ? str(data.model) : ""), language = str(data.language) || sel.language;
+    var order = cleanOrder(data.order, sel.id), resolved = resolveOrder(order, sel.id);
     return {
-      eligible: !!eligible,
-      backends: list,
-      order: order,
-      selected: resolved ? resolved.id : null,
-      rawSelected: rawSelected,
-      legacyBackend: legacyBackend,
-      legacyModel: legacyModel,
-      model: model,
-      language: language,
-      openrouterSharedKey: !!(data && data.openrouter_shared_key)
+      eligible: !!eligible, backends: Array.isArray(data.backends) ? data.backends : [], order: order,
+      selected: resolved ? resolved.id : null, rawSelected: rawSelected,
+      legacyBackend: str(data.legacy_backend) || sel.id, legacyModel: str(data.legacy_model) || model,
+      model: model, language: language, openrouterSharedKey: !!data.openrouter_shared_key,
+      // Silence chunking is on unless the server says otherwise (older daemons omit both fields).
+      silenceChunking: typeof data.silence_chunking === "boolean" ? data.silence_chunking : true,
+      silenceThresholdMs: clampSilenceThresholdMs(data.silence_threshold_ms)
     };
   }
   function discoverCapabilities(opts) {
     opts = opts || {};
     var fetchFn = opts.fetch || window.fetch;
-    if (typeof fetchFn !== "function") {
-      return Promise.resolve(normalizeCapabilities(null, false));
-    }
-    return fetchFn("/api/voice/capabilities", {
-      method: "GET",
-      credentials: "same-origin",
-      cache: "no-store"
-    }).then(function (res) {
+    if (typeof fetchFn !== "function") return Promise.resolve(normalizeCapabilities(null, false));
+    return fetchFn("/api/voice/capabilities", { method: "GET", credentials: "same-origin", cache: "no-store" }).then(function (res) {
       if (!res || !res.ok) return { ok: false, data: null };
-      return res.json().then(function (data) {
-        return { ok: true, data: data };
-      }, function () {
-        return { ok: true, data: {} };
-      });
+      return res.json().then(function (data) { return { ok: true, data: data }; }, function () { return { ok: true, data: {} }; });
     }, function () {
       return { ok: false, data: null };
     }).then(function (res) {
       if (!res.ok) return normalizeCapabilities(null, false);
-      var data = res.data || {};
-      var list = Array.isArray(data.backends) ? data.backends : [];
-      var externalIDs = Object.create(null);
-      for (var i = 0; i < list.length; i++) {
-        var b = list[i];
-        if (!b || !b.id) continue;
-        if (b.kind === "external") {
-          externalIDs[b.id] = true;
-          registerBackend(createExternalBackend(b, opts));
-        }
-      }
-      listBackends().forEach(function (existing) {
-        if (existing.kind === "external" && !externalIDs[existing.id]) {
-          unregisterBackend(existing.id);
-        }
+      var data = res.data || {}, ext = Object.create(null);
+      (Array.isArray(data.backends) ? data.backends : []).forEach(function (b) {
+        if (b && b.id && b.kind === "external") registerBackend(createExternalBackend(b, opts)), ext[b.id] = true;
       });
+      listBackends().forEach(function (b) { if (b.kind === "external" && !ext[b.id]) unregisterBackend(b.id); });
       return normalizeCapabilities(data, true);
     });
   }
   function createController(opts) {
     opts = opts || {};
-    var owner = {};
-    var state = "idle";
-    var eligible = false;
-    var order = [];
-    var fallbackSelectedId = null;
-    var legacyBackend = "";
-    var legacyModel = "";
-    var configuredLanguage = "";
-    var lastCaps = null;
-    var activeBackend = null;
-    var lastBackend = null;
-    var generation = 0;
-
+    var owner = {}, state = "idle", eligible = false, order = [], fallbackSelectedId = null;
+    var legacyBackend = "", legacyModel = "", configuredLanguage = "", lastCaps = null;
+    var silenceChunking = true, silenceThresholdMs = 500;
+    var activeBackend = null, lastBackend = null, generation = 0;
     function setState(next, detail) {
       state = next;
       if (typeof opts.onStateChange === "function") opts.onStateChange(state, detail || {});
     }
-
-    function resolvedBackend() {
-      return resolveOrder(order, fallbackSelectedId);
-    }
-
+    function resolvedBackend() { return resolveOrder(order, fallbackSelectedId); }
     function modelForBackend(backend) {
-      if (!backend) return "";
-      if (legacyBackend && backend.id === legacyBackend) return legacyModel || "";
-      return "";
+      return backend && legacyBackend && backend.id === legacyBackend ? legacyModel || "" : "";
     }
-
     function setCapabilities(caps) {
-      var hasExplicitEligible = !!(caps && typeof caps.eligible === "boolean");
-      var sel = caps && caps.selected ? caps.selected : null;
-      var selId = "";
-      var selModel = "";
-      var selLang = "";
-      if (sel && typeof sel === "object") {
-        if (typeof sel.backend === "string") selId = sel.backend;
-        if (typeof sel.model === "string") selModel = sel.model;
-        if (typeof sel.language === "string") selLang = sel.language;
-      } else if (typeof sel === "string") {
-        selId = sel;
-      }
-      order = Array.isArray(caps && caps.order)
-        ? caps.order.filter(function (id) { return typeof id === "string" && id.length > 0; })
-        : (selId ? [selId] : []);
-      fallbackSelectedId = selId || null;
-      legacyBackend = (caps && typeof caps.legacyBackend === "string" && caps.legacyBackend) ||
-        (caps && typeof caps.legacy_backend === "string" && caps.legacy_backend) || selId || "";
-      legacyModel = (caps && typeof caps.legacyModel === "string" && caps.legacyModel) ||
-        (caps && typeof caps.legacy_model === "string" && caps.legacy_model) ||
-        selModel || (caps && caps.model) || "";
-      configuredLanguage = selLang || (caps && caps.language) || "";
-      eligible = hasExplicitEligible ? !!caps.eligible : !!(selId || order.length);
+      var c = caps || {}, sel = parseSelection(c.selected);
+      var chunking = typeof c.silenceChunking === "boolean" ? c.silenceChunking : c.silence_chunking;
+      silenceChunking = typeof chunking === "boolean" ? chunking : true;
+      silenceThresholdMs = clampSilenceThresholdMs(c.silenceThresholdMs !== undefined ? c.silenceThresholdMs : c.silence_threshold_ms);
+      order = cleanOrder(c.order, sel.id);
+      fallbackSelectedId = sel.id || null;
+      legacyBackend = str(c.legacyBackend) || str(c.legacy_backend) || sel.id;
+      legacyModel = str(c.legacyModel) || str(c.legacy_model) || sel.model || c.model || "";
+      configuredLanguage = sel.language || c.language || "";
+      eligible = typeof c.eligible === "boolean" ? c.eligible : !!(sel.id || order.length);
       lastCaps = caps || null;
       if (typeof opts.onCapabilities === "function") opts.onCapabilities(caps, resolvedBackend(), eligible);
     }
-
     function refreshCapabilities() {
-      return discoverCapabilities(opts).then(function (caps) {
-        setCapabilities(caps);
-        return caps;
-      });
+      return discoverCapabilities(opts).then(function (caps) { setCapabilities(caps); return caps; });
     }
-
     function discardLast() {
-      if (lastBackend && typeof lastBackend.discardLast === "function") {
-        lastBackend.discardLast();
-      }
+      if (lastBackend && typeof lastBackend.discardLast === "function") lastBackend.discardLast();
       lastBackend = null;
     }
-
+    function release() { releaseRecorderLock(owner); activeBackend = null; }
     function finishResult(gen, backend, result) {
       if (gen !== generation) return null;
       var rawText = result && typeof result.text === "string" ? result.text : "";
       var pp = typeof opts.postProcess === "function" ? opts.postProcess : globalPostProcess;
       function commit(finalText) {
         if (gen !== generation) return null;
-        releaseRecorderLock(owner);
-        activeBackend = null;
+        release();
         discardLast();
         setState("idle");
         if (typeof opts.onFinal === "function") opts.onFinal(finalText);
         return { text: finalText };
       }
-      if (pp && rawText) {
-        setState("refining", { backend: backend.id });
-        return Promise.resolve().then(function () {
-          if (gen !== generation) return;
-          return pp(rawText, { backend: backend.id });
-        }).then(function (refined) {
-          return commit(typeof refined === "string" ? refined : rawText);
-        }, function () {
-          return commit(rawText);
-        });
-      }
-      return commit(rawText);
+      if (!pp || !rawText) return commit(rawText);
+      setState("refining", { backend: backend.id });
+      return Promise.resolve().then(function () {
+        if (gen === generation) return pp(rawText, { backend: backend.id });
+      }).then(function (refined) { return commit(typeof refined === "string" ? refined : rawText); }, function () { return commit(rawText); });
     }
-
+    function showFailure(err) {
+      setState("error", { error: err });
+      if (typeof opts.onError === "function") opts.onError(err);
+    }
     // fail ends the attempt in error (or idle for a user cancel); null for chaining.
     function fail(gen, err) {
       if (gen !== generation) return null;
-      releaseRecorderLock(owner);
-      activeBackend = null;
-      if (err && err.code === "cancelled") { setState("idle"); return null; }
-      setState("error", { error: err });
-      if (typeof opts.onError === "function") opts.onError(err);
+      release();
+      var c = chunkerApi();
+      if ((err && err.code === "cancelled") || (c && c.isQueueCancelledError && c.isQueueCancelledError(err))) setState("idle");
+      else showFailure(err);
       return null;
     }
-
-    // OS Native alone falls back, and only while the gesture is still held
-    // (state "recording") and nothing was transcribed: when it is unavailable
-    // (not mic-denied, which any recorder would hit), the next available backend
-    // in order takes over. Fallbacks are never native, so each gesture falls back once.
+    // Only an unavailable OS Native (not mic-denied) falls back, while the gesture
+    // is held and nothing was transcribed; the next available backend takes over once.
     var partialSeen = false, startCtx;
     var UNAVAILABLE = /^(recognizer_unavailable|unavailable|privacy_disabled|language_unavailable|bridge_error)$/;
     function fallback(backend, gen, err) {
       if (gen !== generation || backend.id !== "native" || state !== "recording" || partialSeen || !err || !UNAVAILABLE.test(err.code)) return null;
       for (var i = order.indexOf("native") + 1; i > 0 && i < order.length; i++) {
         var next = getBackend(order[i]);
-        if (!next || typeof next.available !== "function" || !next.available()) continue;
+        if (!isAvailable(next)) continue;
         generation++;
         try { if (backend.cancel) backend.cancel(); } catch (e) {}
         return begin(next, startCtx, false);
       }
       return null;
     }
-
     function wireBackendCallbacks(backend, gen) {
-      if (typeof backend.onPartial === "function") {
-        backend.onPartial(function (text) {
-          if (gen === generation) partialSeen = true;
-          if (gen !== generation || (state !== "recording" && state !== "transcribing")) return;
-          if (typeof opts.onPartial === "function") opts.onPartial(text);
-        });
-      }
-      if (typeof backend.onError === "function") {
-        backend.onError(function (err) {
-          if (gen !== generation || fallback(backend, gen, err)) return;
-          releaseRecorderLock(owner);
-          activeBackend = null;
-          setState("error", { error: err });
-          if (typeof opts.onError === "function") opts.onError(err);
-        });
-      }
+      if (typeof backend.onPartial === "function") backend.onPartial(function (text) {
+        if (gen !== generation) return;
+        partialSeen = true;
+        if ((state === "recording" || state === "transcribing") && typeof opts.onPartial === "function") opts.onPartial(text);
+      });
+      if (typeof backend.onError === "function") backend.onError(function (err) {
+        if (gen !== generation || fallback(backend, gen, err)) return;
+        release();
+        showFailure(err);
+      });
       if (typeof backend.onAutoFinal === "function") backend.onAutoFinal(function (text) {
         if (gen === generation && state === "recording") finishResult(gen, backend, { text: text });
       });
-      if (typeof backend.onHidden === "function") {
-        backend.onHidden(function () {
-          if (gen !== generation) return;
-          generation++;
-          releaseRecorderLock(owner);
-          activeBackend = null;
-          discardLast();
-          if (state !== "idle") setState("idle", { cancelled: true, hidden: true });
-        });
-      }
+      // The chunk queue filled while the mic was live: capture already stopped,
+      // so commit once the queued uploads drain (or fail into the error banner).
+      if (typeof backend.onSaturated === "function") backend.onSaturated(function (drain) {
+        if (gen !== generation || state !== "recording") return;
+        setState("transcribing", { backend: backend.id, saturated: true });
+        settle(gen, backend, function () { return drain; });
+      });
+      if (typeof backend.onHidden === "function") backend.onHidden(function () {
+        if (gen !== generation) return;
+        generation++;
+        release();
+        discardLast();
+        if (state !== "idle") setState("idle", { cancelled: true, hidden: true });
+      });
     }
-
+    function busy() { return state === "recording" || state === "transcribing" || state === "refining"; }
+    function lockBusy() {
+      if (acquireRecorderLock(owner)) return null;
+      var err = voiceError("recorder_busy");
+      if (typeof opts.onError === "function") opts.onError(err);
+      return err;
+    }
     function start(ctx) {
-      if (state === "recording" || state === "transcribing" || state === "refining") {
-        return Promise.reject(voiceError("recorder_busy"));
-      }
+      if (busy()) return Promise.reject(voiceError("recorder_busy"));
       var backend = resolvedBackend();
-      if (!backend) {
-        return Promise.reject(voiceError("backend_unavailable"));
-      }
-      if (!acquireRecorderLock(owner)) {
-        var busyErr = voiceError("recorder_busy");
-        if (typeof opts.onError === "function") opts.onError(busyErr);
-        return Promise.reject(busyErr);
-      }
+      if (!backend) return Promise.reject(voiceError("backend_unavailable"));
+      var err = lockBusy();
+      if (err) return Promise.reject(err);
       discardLast();
       startCtx = ctx;
       return begin(backend, ctx, true);
     }
-
-    // begin starts one backend attempt under a new generation; fresh enters
-    // "recording", a fallback is already there.
+    function settle(gen, backend, call) {
+      var p;
+      try { p = Promise.resolve(call()); } catch (err) { p = Promise.reject(err); }
+      return p.then(function (result) { return finishResult(gen, backend, result); }, function (err) { return fail(gen, err); });
+    }
+    // begin runs one attempt under a new generation; a fallback is already "recording".
     function begin(backend, ctx, fresh) {
       var gen = ++generation;
       partialSeen = false;
-      activeBackend = backend;
-      lastBackend = backend;
+      activeBackend = lastBackend = backend;
       wireBackendCallbacks(backend, gen);
       var p;
       try {
         // In the try so a throwing onStateChange cannot leave the lock held in "recording".
         if (fresh) setState("recording", { backend: backend.id });
-        p = Promise.resolve(backend.start(Object.assign({ model: modelForBackend(backend), language: configuredLanguage }, ctx || {})));
+        p = Promise.resolve(backend.start(Object.assign({ model: modelForBackend(backend), language: configuredLanguage,
+          silenceChunking: silenceChunking, silenceThresholdMs: silenceThresholdMs }, ctx || {})));
       } catch (err) {
         var next = fallback(backend, gen, err);
         if (next) return next;
-        releaseRecorderLock(owner);
-        activeBackend = null;
+        release();
         state = "error";
-        try { setState("error", { error: err }); if (typeof opts.onError === "function") opts.onError(err); } catch (e) {}
+        try { showFailure(err); } catch (e) {}
         return Promise.reject(err);
       }
       return p.catch(function (err) { return fallback(backend, gen, err) || fail(gen, err); });
     }
-
     function stop() {
       if (state !== "recording" || !activeBackend) return Promise.resolve(null);
       var backend = activeBackend;
-      var gen = generation;
       setState("transcribing", { backend: backend.id });
-      var p;
-      try { p = Promise.resolve(backend.stop()); } catch (err) { p = Promise.reject(err); }
-      return p.then(function (result) {
-        return finishResult(gen, backend, result);
-      }, function (err) { return fail(gen, err); });
+      return settle(generation, backend, function () { return backend.stop(); });
     }
-
-    function retry() {
-      if (state === "recording" || state === "transcribing" || state === "refining") return Promise.resolve(null);
-      var backend = lastBackend;
-      if (!backend || typeof backend.retry !== "function" || (typeof backend.hasLastAudio === "function" && !backend.hasLastAudio())) {
-        return Promise.resolve(null);
-      }
-      if (!acquireRecorderLock(owner)) {
-        var busyErr = voiceError("recorder_busy");
-        if (typeof opts.onError === "function") opts.onError(busyErr);
-        return Promise.resolve(null);
-      }
-      var gen = ++generation;
-      activeBackend = backend;
-      wireBackendCallbacks(backend, gen);
-      setState("transcribing", { backend: backend.id, retry: true });
-      var p;
-      try { p = Promise.resolve(backend.retry()); } catch (err) { p = Promise.reject(err); }
-      return p.then(function (result) {
-        return finishResult(gen, backend, result);
-      }, function (err) { return fail(gen, err); });
-    }
-
-    function cancel(options) {
-      options = options || {};
-      generation++;
-      var backend = activeBackend;
-      activeBackend = null;
-      if (backend && typeof backend.cancel === "function") {
-        try { backend.cancel(); } catch (e) {}
-      }
-      releaseRecorderLock(owner);
-      if (options.discardLast) discardLast();
-      if (state !== "idle") setState("idle", { cancelled: true });
-    }
-
     function canRetry() {
       return !!(lastBackend && typeof lastBackend.retry === "function" &&
         (typeof lastBackend.hasLastAudio !== "function" || lastBackend.hasLastAudio()));
     }
-
+    function retry() {
+      if (busy() || !canRetry() || lockBusy()) return Promise.resolve(null);
+      var backend = lastBackend, gen = ++generation;
+      activeBackend = backend;
+      wireBackendCallbacks(backend, gen);
+      setState("transcribing", { backend: backend.id, retry: true });
+      return settle(gen, backend, function () { return backend.retry(); });
+    }
+    function cancel(options) {
+      generation++;
+      var backend = activeBackend;
+      release();
+      try { if (backend && backend.cancel) backend.cancel(); } catch (e) {}
+      if (options && options.discardLast) discardLast();
+      if (state !== "idle") setState("idle", { cancelled: true });
+    }
+    function canKeepSettled() {
+      return !!(lastBackend && lastBackend.hasSettledText && lastBackend.keepSettled && lastBackend.hasSettledText());
+    }
+    function getSettledText() { return (lastBackend && lastBackend.getSettledText && lastBackend.getSettledText()) || ""; }
+    // Commits the transcribed chunks, drops the failed tail; a late drain is stale.
+    function keepSettled() {
+      if (busy() || !canKeepSettled()) return Promise.resolve(null);
+      var gen = ++generation;
+      return Promise.resolve(finishResult(gen, lastBackend, lastBackend.keepSettled()));
+    }
     return {
       getState: function () { return state; },
       isEligible: function () { return !!eligible; },
-      getResolvedBackend: resolvedBackend,
-      getSelectedBackend: resolvedBackend,
+      getResolvedBackend: resolvedBackend, getSelectedBackend: resolvedBackend,
       getCapabilities: function () { return lastCaps; },
       getOrder: function () { return order.slice(); },
-      setCapabilities: setCapabilities,
-      refreshCapabilities: refreshCapabilities,
-      start: start,
-      stop: stop,
-      retry: retry,
-      cancel: cancel,
-      discardLast: discardLast,
-      canRetry: canRetry,
+      setCapabilities: setCapabilities, refreshCapabilities: refreshCapabilities,
+      start: start, stop: stop, retry: retry, cancel: cancel, discardLast: discardLast,
+      canRetry: canRetry, canKeepSettled: canKeepSettled, getSettledText: getSettledText, keepSettled: keepSettled,
       destroy: function () { cancel({ discardLast: true }); }
     };
   }
-
   function attachComposer(opts) {
     opts = opts || {};
-    var doc = opts.document || document;
-    var win = opts.window || window;
-    var root = doc.documentElement;
-    var composer = opts.composer || doc.getElementById("composer");
-    var ctext = opts.ctext || doc.getElementById("ctext");
-    var csend = opts.csend || doc.getElementById("csend");
-    var btn = opts.button || doc.getElementById("cvox");
-    var cap = opts.capsule || doc.getElementById("cvox-cap");
+    var doc = opts.document || document, win = opts.window || window, root = doc.documentElement;
+    var byId = function (id) { return doc.getElementById(id); };
+    var composer = opts.composer || byId("composer"), ctext = opts.ctext || byId("ctext"), csend = opts.csend || byId("csend");
+    var btn = opts.button || byId("cvox"), cap = opts.capsule || byId("cvox-cap");
     if (!composer || !ctext || !btn || !cap) return null;
-
-    var pttMod = win.WsVoicePTT || null;
-    var pttHandle = null;
-    var showWhenEligible = opts.showWhenEligible !== false;
-    var setComposerLock = (pttMod && typeof pttMod.createComposerLock === "function")
-      ? pttMod.createComposerLock(composer, ctext, csend, function () { return pttHandle; })
-      : function () {};
+    var pttMod = win.WsVoicePTT || null, pttHandle = null, showWhenEligible = opts.showWhenEligible !== false;
+    var has = function (name) { return !!(pttMod && typeof pttMod[name] === "function"); };
+    var setComposerLock = has("createComposerLock") ? pttMod.createComposerLock(composer, ctext, csend, function () { return pttHandle; }) : noop;
     var syncButton = function (state, backend, isEligible) {
-      if (pttMod && typeof pttMod.syncMicButton === "function") {
-        pttMod.syncMicButton(btn, state, backend, isEligible, showWhenEligible);
-      } else {
-        btn.hidden = !(showWhenEligible ? !!isEligible : !!backend);
-      }
+      if (has("syncMicButton")) pttMod.syncMicButton(btn, state, backend, isEligible, showWhenEligible);
+      else btn.hidden = !(showWhenEligible ? !!isEligible : !!backend);
     };
-    var spanCtrl = (pttMod && typeof pttMod.createSpanController === "function")
-      ? pttMod.createSpanController({
-        document: doc,
-        ctext: ctext,
-        capsule: cap,
-        errorLabel: pttMod.errorLabel,
-        onCancel: function () { controller.cancel({ discardLast: true }); },
-        onRetry: function () { controller.retry(); },
-        onDismiss: function () { controller.cancel({ discardLast: true }); },
-        canRetry: function () { return controller.canRetry(); }
-      })
-      : null;
-
+    var dismiss = function () { controller.cancel({ discardLast: true }); };
+    var spanCtrl = has("createSpanController") ? pttMod.createSpanController({
+      document: doc, ctext: ctext, capsule: cap, errorLabel: pttMod.errorLabel, onCancel: dismiss, onDismiss: dismiss,
+      onRetry: function () { controller.retry(); }, onKeepSettled: function () { controller.keepSettled(); },
+      canRetry: function () { return controller.canRetry(); }, canKeepSettled: function () { return controller.canKeepSettled(); },
+      getSettledText: function () { return controller.getSettledText(); }
+    }) : null;
     var controller = createController(Object.assign({}, opts, {
-      onCapabilities: function (caps, backend, isEligible) {
-        syncButton(controller.getState(), backend, isEligible);
-      },
+      onCapabilities: function (caps, backend, isEligible) { syncButton(controller.getState(), backend, isEligible); },
       onStateChange: function (next, detail) {
-        var active = next === "recording" || next === "transcribing" || next === "refining";
-        setComposerLock(active);
+        setComposerLock(next === "recording" || next === "transcribing" || next === "refining");
         syncButton(next, controller.getResolvedBackend(), controller.isEligible());
         if (!spanCtrl) return;
         if (next === "recording") spanCtrl.beginListening();
-        else if (next === "transcribing" || next === "refining") spanCtrl.setRefining();
+        else if (next === "transcribing" || next === "refining") spanCtrl.setRefining(detail);
         else if (next === "error") spanCtrl.showError(detail && detail.error);
         else spanCtrl.reset();
       },
-      onPartial: function (partialText) {
-        if (spanCtrl) spanCtrl.setPartial(partialText);
-      },
+      onPartial: function (partialText) { if (spanCtrl) spanCtrl.setPartial(partialText); },
       onFinal: function (finalText) {
         setComposerLock(false);
         if (spanCtrl) spanCtrl.commitFinal(finalText);
-        if (String(finalText || "").trim()) { if (typeof opts.onVoiceCommitted === "function") opts.onVoiceCommitted(finalText); else if (win.WsComposer && win.WsComposer.setVoiceInput) win.WsComposer.setVoiceInput(true); }
+        if (!String(finalText || "").trim()) return;
+        if (typeof opts.onVoiceCommitted === "function") opts.onVoiceCommitted(finalText);
+        else if (win.WsComposer && win.WsComposer.setVoiceInput) win.WsComposer.setVoiceInput(true);
       },
       onError: function (err) {
         setComposerLock(false);
-        if (spanCtrl) spanCtrl.showError(err);
+        // A failed attempt already showed its error through onStateChange.
+        if (spanCtrl && controller.getState() !== "error") spanCtrl.showError(err);
       }
     }));
-
     function startDictation() {
       if (spanCtrl) spanCtrl.captureCaret();
-      controller.start().catch(function () {});
+      controller.start().catch(noop);
     }
-
     var micPTT = null, staleMicClick = false;
     function onMicPointerDown() { staleMicClick = false; }
     function onMicClick(e) {
       if (staleMicClick && e && e.detail !== 0) { staleMicClick = false; return; }
       if (micPTT && micPTT.consumeClick(e)) return;
       var st = controller.getState();
-      if (st === "recording") {
-        controller.stop();
-        return;
-      }
-      if (st === "transcribing" || st === "refining") {
-        controller.cancel({ discardLast: false });
-        return;
-      }
-      if (!controller.getResolvedBackend()) {
-        if (typeof opts.onUnconfiguredClick === "function") opts.onUnconfiguredClick();
-        else if (pttMod && typeof pttMod.openVoiceSettings === "function") pttMod.openVoiceSettings(win, btn);
-        return;
-      }
-      startDictation();
+      if (st === "recording") controller.stop();
+      else if (st === "transcribing" || st === "refining") controller.cancel({ discardLast: false });
+      else if (controller.getResolvedBackend()) startDictation();
+      else if (typeof opts.onUnconfiguredClick === "function") opts.onUnconfiguredClick();
+      else if (pttMod && typeof pttMod.openVoiceSettings === "function") pttMod.openVoiceSettings(win, btn);
     }
-
     function onKeyDown(e) {
-      if (!e || e.key !== "Escape") return;
       var st = controller.getState();
-      if (st === "recording" || st === "transcribing" || st === "refining") {
-        if (typeof e.preventDefault === "function") e.preventDefault();
-        if (pttHandle) pttHandle.disarm();
-        controller.cancel({ discardLast: true });
-      }
+      if (!e || e.key !== "Escape" || !(st === "recording" || st === "transcribing" || st === "refining")) return;
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      if (pttHandle) pttHandle.disarm();
+      dismiss();
     }
-
-    function isPageHidden() {
-      return !!(doc.hidden || (root && typeof root.hasAttribute === "function" && root.hasAttribute("data-animation-paused")));
+    function onPageVisibility() {
+      if (doc.hidden || (root && typeof root.hasAttribute === "function" && root.hasAttribute("data-animation-paused"))) teardownActive();
     }
-
     function teardownActive() {
       if (pttHandle) pttHandle.disarm();
       controller.cancel({ discardLast: true });
@@ -925,33 +683,17 @@
       setComposerLock(false);
       if (spanCtrl) spanCtrl.reset();
     }
-
-    function onPageVisibility() {
-      if (isPageHidden()) teardownActive();
-    }
-
-    function onNativeStatusChange() {
-      syncButton(controller.getState(), controller.getResolvedBackend(), controller.isEligible());
-    }
-
+    function onNativeStatusChange() { syncButton(controller.getState(), controller.getResolvedBackend(), controller.isEligible()); }
     if (win.WsVoicePTT && typeof win.WsVoicePTT.attachSpacebarPTT === "function") {
       pttHandle = win.WsVoicePTT.attachSpacebarPTT({
-        document: doc,
-        window: win,
-        ctext: ctext,
-        controller: controller,
-        holdMs: opts.holdMs,
-        setTimeout: opts.setTimeout,
-        clearTimeout: opts.clearTimeout,
-        onStartPTT: startDictation,
-        onStopPTT: function () { controller.stop(); },
-        onHoldingChange: opts.onHoldingChange
+        document: doc, window: win, ctext: ctext, controller: controller, holdMs: opts.holdMs,
+        setTimeout: opts.setTimeout, clearTimeout: opts.clearTimeout, onStartPTT: startDictation,
+        onStopPTT: function () { controller.stop(); }, onHoldingChange: opts.onHoldingChange
       });
     }
-
     // Pointer press-and-hold on the mic button; click stays for keyboard and the non-idle states.
     function bindMicPTT() {
-      if (!pttMod || typeof pttMod.attachMicPointerPTT !== "function" || !win.addEventListener) return;
+      if (!has("attachMicPointerPTT") || !win.addEventListener) return;
       micPTT = pttMod.attachMicPointerPTT({
         button: btn, window: win, setTimeout: opts.setTimeout, clearTimeout: opts.clearTimeout,
         canStart: function () { var st = controller.getState(); return (st === "idle" || st === "error") && !!controller.getResolvedBackend(); },
@@ -959,17 +701,13 @@
       });
     }
     bindMicPTT();
-
     function onCapabilitiesRefresh() { controller.refreshCapabilities(); }
-
     var wired = [[btn, "click", onMicClick], [btn, "pointerdown", onMicPointerDown], [doc, "keydown", onKeyDown], [doc, "ws-page-visibility", onPageVisibility],
       [doc, "visibilitychange", onPageVisibility], [doc, "ws-native-speech-hidden", teardownActive], [doc, "ws-account-changed", onCapabilitiesRefresh]];
     if (win.addEventListener) wired.push([win, "ws-native-speech-status", onNativeStatusChange], [win, "ws-voice-capabilities-refresh", onCapabilitiesRefresh],
       [win, "pagehide", teardownActive], [win, "beforeunload", teardownActive]);
     wired.forEach(function (w) { w[0].addEventListener(w[1], w[2]); });
-
     if (opts.autoDiscover !== false) controller.refreshCapabilities();
-
     return {
       controller: controller, span: spanCtrl, ptt: pttHandle,
       reset: teardownActive,
@@ -981,25 +719,13 @@
       }
     };
   }
-
   window.WsVoiceInput = {
-    registerBackend: registerBackend,
-    unregisterBackend: unregisterBackend,
-    getBackend: getBackend,
-    listBackends: listBackends,
-    discoverCapabilities: discoverCapabilities,
-    resolveOrder: resolveOrder,
-    createController: createController,
-    createExternalBackend: createExternalBackend,
-    attachComposer: attachComposer,
-    selectRecorderCodec: selectRecorderCodec,
-    extensionForMime: extensionForMime,
-    encodeWavPCM16: encodeWavPCM16,
-    hasActiveRecorderLock: hasActiveRecorderLock,
-    setPostProcess: setPostProcess,
-    getPostProcess: getPostProcess
+    registerBackend: registerBackend, unregisterBackend: unregisterBackend, getBackend: getBackend, listBackends: listBackends,
+    discoverCapabilities: discoverCapabilities, resolveOrder: resolveOrder, createController: createController,
+    createExternalBackend: createExternalBackend, attachComposer: attachComposer, selectRecorderCodec: selectRecorderCodec,
+    extensionForMime: extensionForMime, encodeWavPCM16: encodeWavPCM16, hasActiveRecorderLock: hasActiveRecorderLock,
+    setPostProcess: setPostProcess, getPostProcess: getPostProcess
   };
-
   var composerAttachment = null;
   window.WsVoiceInput.resetSession = function () {
     if (composerAttachment) composerAttachment.reset();

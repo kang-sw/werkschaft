@@ -33,6 +33,9 @@ textarea[data-voice-locked="1"] + .wsc-editor { opacity: .72; pointer-events: no
 [data-voice-span]::before { content: attr(data-label); display: inline-block; vertical-align: 1px; margin-right: 6px; padding: 0 7px 0 15px; height: 17px; line-height: 17px; border-radius: 999px; font: 700 10.5px/17px var(--wb-sans); letter-spacing: .01em; background: radial-gradient(circle at 8px 50%, var(--wb-fail) 0 2.6px, transparent 3.2px) no-repeat, color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); will-change: opacity; animation: cvox-span-pulse 1.2s ease-in-out infinite; }
 [data-voice-span="refining"] { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-muted-fg); }
 [data-voice-span="refining"]::before { background: radial-gradient(circle at 8px 50%, var(--wb-primary) 0 2.6px, transparent 3.2px) no-repeat, color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); }
+/* A partially failed chunked take keeps its settled text in a still, fail-tinted span. */
+[data-voice-span="error"] { background: color-mix(in srgb, var(--wb-fail) 10%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-fail) 22%, transparent); }
+[data-voice-span="error"]::before { background: radial-gradient(circle at 8px 50%, var(--wb-fail) 0 2.6px, transparent 3.2px) no-repeat, color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); animation: none; }
 
 /* Multi-line fallback capsule when WsCapsules is absent, and error notice capsule */
 .cvox-cap { position: absolute; z-index: 6; left: 8px; top: 4px; display: inline-flex; align-items: flex-start; gap: 6px; max-width: min(360px, calc(100% - 16px)); min-height: 26px; padding: 5px 10px; border: 0; border-radius: 12px; box-sizing: border-box; background: color-mix(in srgb, var(--wb-card) 94%, var(--wb-muted)); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); font: 500 12px/1.4 var(--wb-sans); pointer-events: auto; }
@@ -42,6 +45,9 @@ textarea[data-voice-locked="1"] + .wsc-editor { opacity: .72; pointer-events: no
 .cvox-cap[data-state="recording"] .cvox-dot { background: var(--wb-fail); animation: cvox-pulse 1.5s ease-in-out infinite; }
 .cvox-cap[data-state="transcribing"] .cvox-dot { background: var(--wb-primary); animation: cvox-pulse 1.5s ease-in-out infinite; }
 .cvox-cap[data-state="error"] .cvox-dot { background: var(--wb-fail); opacity: .9; }
+.cvox-cap[data-state="saturated"] { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); }
+.cvox-cap[data-state="saturated"] .cvox-dot { background: var(--wb-warn); animation: cvox-pulse 1.5s ease-in-out infinite; }
+.cvox-cap[data-state="saturated"] .cvox-text { color: var(--wb-fg); }
 .cvox-text { min-width: 0; flex: 0 1 auto; max-height: 76px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--wb-muted-fg); }
 .cvox-cap[data-state="error"] .cvox-text { color: var(--wb-fg); }
 .cvox-acts { flex: none; display: inline-flex; align-items: center; gap: 4px; }
