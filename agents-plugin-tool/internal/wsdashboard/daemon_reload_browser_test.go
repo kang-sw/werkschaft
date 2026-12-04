@@ -401,8 +401,27 @@ func TestDaemonReloadShellBannerAndSkewGuardBrowser(t *testing.T) {
  assert(await page.locator("#dash-banner").isHidden(),"banner hidden after deferred reload");
  assert(await page.evaluate(()=>!document.documentElement.hasAttribute("data-dash-banner")),"data-dash-banner cleared after reload");
  await page.locator(".wstoast").waitFor({state:"visible"});
+
+ // Staged shell-owned window.wsSettingsRepoDrafts must also defer daemon swap with #dash-banner and auto-reload when cleared.
+ await page.evaluate(()=>{
+   window.wsSettingsRepoDrafts=new Map([["wt-1",new Map([['["workflow.lang",[]]',{action:"set",key:"workflow.lang",value:"ko"}]])]]);
+ });
+ await page.evaluate(()=>fetch("/test/swap?boot=boot-3&version=0.55.2"));
+ await page.locator("#dash-banner").waitFor({state:"visible"});
+ await page.locator("#dash-banner .dash-banner-btn").waitFor({state:"visible"});
+ await Promise.all([
+   page.waitForNavigation(),
+   page.evaluate(()=>{
+     window.wsSettingsRepoDrafts.get("wt-1").clear();
+     document.dispatchEvent(new Event("ws-draft-changed"));
+   })
+ ]);
+ await page.waitForFunction(()=>window.__sentinels.includes("boot-ready:boot-3"));
+ assert(await page.locator("#dash-banner").isHidden(),"banner hidden after repo-draft reload");
+ assert(await page.evaluate(()=>!document.documentElement.hasAttribute("data-dash-banner")),"data-dash-banner cleared after repo-draft reload");
+ await page.locator(".wstoast").waitFor({state:"visible"});
  assert(pageErrors.length===0,"unexpected page errors: "+pageErrors.join("; "));
- console.log("PASS shell #dash-banner visibility/layout (dark+light, wide+narrow), #rail skew guard, and deferred auto-reload on framed draft clear");
+ console.log("PASS shell #dash-banner visibility/layout (dark+light, wide+narrow), #rail skew guard, deferred auto-reload on framed draft and wsSettingsRepoDrafts clear");
  }finally{await browser.close()}
  })().catch(e=>{console.error(e);process.exit(1)});
  `, srv.URL)
