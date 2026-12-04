@@ -484,17 +484,7 @@
       "registered_at": "2026-12-02T21:20:01Z"
     },
     "261204-bug-companion-rig-studio-qwen4-caught-followups": {
-      "registered_at": "2026-12-04T10:18:00Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T12:37:19Z",
-        "impl": {
-          "branch": "impl/develop/mangy-uncut-opt"
-        }
-      }
+      "registered_at": "2026-12-04T10:18:00Z"
     },
     "261204-bug-go-test-orphan-holders-and-tmpdir-leak": {
       "registered_at": "2026-12-04T12:26:46Z"
