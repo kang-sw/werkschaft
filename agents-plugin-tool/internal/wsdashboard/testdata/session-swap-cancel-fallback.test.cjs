@@ -150,6 +150,7 @@ function page(state, rid = 'A') {
     '\nvar railStore = { load: load, save: save };');
   for (const name of ['rail', 'dashboard-bundles', 'dashboard-composer-references', 'dashboard-composer-restore', 'dashboard-cancel-journal', 'dashboard-drafts']) run(source(name));
   const swap = source('dashboard-session-swap');
+  run(fn(swap, 'swapStepBegin') + String.fromCharCode(10) + fn(swap, 'swapStep'));
   run(fn(swap, 'swapCapable') + '\n' + swap.slice(swap.indexOf('  function prepareCancelLeave('), swap.indexOf('  function applySwap(')));
   run(fn(source('dashboard-composer-input'), 'post') + '\n' + fn(source('dashboard-composer-delivery'), 'cancelEntry'));
   c.composerInputEpoch = 0;

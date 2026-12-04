@@ -200,7 +200,7 @@
   // A plain click on a link the page would load goes through go, but a
   // link to the page's own document (a hash route) and one that opens
   // elsewhere (a target, a download, a modified click).
-  if (shell || framed) window.addEventListener("click", function (e) {
+  if (shell || framed) window.addEventListener("click", function shellNavigationClick(e) {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var a = e.target && e.target.closest && e.target.closest("a[href]");
     if (!a || (a.target && a.target !== "_self" && a.target !== "_top") || a.hasAttribute("download")) return;
@@ -211,6 +211,7 @@
     if (shell && shOpenSettings(u, a)) { e.preventDefault(); return; }
     if (shell && !window.WsShell.framed(u, location.origin)) return;
     e.preventDefault();
+    if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "click");
     go(u.href);
   });
 
@@ -358,6 +359,7 @@
     try { return !!(ent.el.contentWindow.wsCanSwapSession && ent.el.contentWindow.wsCanSwapSession()); } catch (e) { return false; }
   }
   function shSwap(ent, f, push) {
+    if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "dispatch");
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();
     var anchor = (window.WsShell.srcAnchor && window.WsShell.srcAnchor(f)) || "", token = ent.swapToken = (ent.swapToken || 0) + 1;

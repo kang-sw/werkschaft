@@ -73,6 +73,8 @@
   function swapSession(m, resync) {
     if (!m.rid && !swapping) return;
     var gen = ++swapGen;
+    var fetchTok = null;
+    if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "start");
     function leave(navigate) {
       return prepareCancelLeave().then(function () {
         if (gen !== swapGen) return;
@@ -90,6 +92,7 @@
     }
     var src = window.WsShell.src({ path: m.path, hash: m.hash }, m.anchor);
     function fail() {
+      if (fetchTok) { WsJank.end(fetchTok, { event: "failed" }); fetchTok = null; }
       if (gen !== swapGen) return;
       if (typeof agClearLoading === "function") agClearLoading();
       shPost("swapped", { ok: false, rid: m.rid });
@@ -105,18 +108,20 @@
     // The draft's write reads rid when it runs: the old session ends once it
     // has (or after a bound, so a stuck store never holds the swap).
     var url = "/s/" + encodeURIComponent(m.rid) + "/fragment?frame=1" + (m.anchor ? "&anchor=" + encodeURIComponent(m.anchor) : "") + "&kind=" + encodeURIComponent(root.getAttribute("data-kind") || "");
-    Promise.race([Promise.resolve(saved).catch(function () {}), new Promise(function (r) { setTimeout(r, 1500); })]).then(function () {
+    Promise.race([Promise.resolve(saved).catch(function () {}), new Promise(function (r) { setTimeout(r, 1500); })]).then(function fetchSwapFragment() {
       if (gen !== swapGen) return null;
       swapReset = true;
-      resetSession();
+      swapStep("resetSession", resetSession);
       live = sessionCurrent();
       var ctl = typeof sessionAbort === "function" ? sessionAbort() : null;
+      fetchTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("session-swap", "fetch", true) : null;
       return fetch(url, ctl ? { credentials: "same-origin", cache: "no-store", signal: ctl.signal } : { credentials: "same-origin", cache: "no-store" });
-    }).then(function (r) {
+    }).then(function readSwapFragment(r) {
       if (!r || gen !== swapGen || !live || !live()) return null;
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
-    }).then(function (a) {
+    }).then(function applySessionFragment(a) {
+      if (fetchTok) { WsJank.end(fetchTok); fetchTok = null; }
       if (gen !== swapGen) return;
       if (!live || !live()) {
         if (window.WsCards) window.WsCards.releaseSessionHold();
@@ -130,12 +135,15 @@
       swapReset = false;
       swapping = false;
       shPost("swapped", { ok: true, rid: m.rid });
-      swapShown();
+      // Let boot geometry settle before revealing/mounting topic frames.
+      sessionAfterPaint(function postSwapShown() {
+        if (gen === swapGen && live()) swapShown();
+      });
     }).catch(fail);
   }
   // applySwap writes fragment a over the page and boots it.
   function applySwap(a, beforeFlush) {
-    var jTok = swapStepBegin("applySwap");
+    var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("session-swap", "applySwapContent", true) : null;
     try { applySwapContent(a, beforeFlush); } finally { if (jTok) WsJank.end(jTok); }
   }
   // WsJank spans use performance.now() differences and write only to its
@@ -151,10 +159,11 @@
     var boot = a.boot, attrs = boot.root || {}, boardSeedInput;
     swapStep("fragmentWrites", function () {
       SWAP_ROOT.forEach(function (k) {
-        if (Object.prototype.hasOwnProperty.call(attrs, k)) root.setAttribute(k, attrs[k]);
-        else root.removeAttribute(k);
+        if (Object.prototype.hasOwnProperty.call(attrs, k)) {
+          if (root.getAttribute(k) !== String(attrs[k])) root.setAttribute(k, attrs[k]);
+        } else if (root.hasAttribute(k)) root.removeAttribute(k);
       });
-      if (typeof boot.title === "string") doc.title = boot.title;
+      if (typeof boot.title === "string" && doc.title !== boot.title) doc.title = boot.title;
       Object.keys(a.regions || {}).forEach(function (name) {
         var el = region(name), r = a.regions[name];
         if (!el || !r || typeof r.html !== "string") return;
@@ -164,7 +173,7 @@
           // Canonical nodes never become live nodes: boot may format or move them.
           el.replaceChildren(parsed.cloneNode(true));
         } else el.innerHTML = r.html;
-        el.setAttribute("data-h", r.h);
+        if (el.getAttribute("data-h") !== r.h) el.setAttribute("data-h", r.h);
       });
       Object.keys(a.slots || {}).forEach(function (id) { swapSlot($(id), a.slots[id]); });
       // The counts a page load moves out of the entries region (syncChead).
@@ -182,7 +191,11 @@
     // The new title and header are now bound. Queue the shell's fresh header
     // snapshot with these boot reads, before any of their final writes.
     if (beforeFlush) beforeFlush();
-    swapStep("layoutFlush", function () { wsLayoutFlush(true); });
+    // The shared frame already drains all boot reads before writes. Flushing
+    // here forced style/layout inside Response.json.then after fragment writes.
+    // A final write records time to the first layout commit without probing DOM.
+    var postTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("session-swap", "postSwap", true) : null;
+    wsWritePhase(function postSwap() { if (postTok) WsJank.end(postTok); });
     connect();
   }
   // swapSlot syncs a slot element in place to html, its markup as served:

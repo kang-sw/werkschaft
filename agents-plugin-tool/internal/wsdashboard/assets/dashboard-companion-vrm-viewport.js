@@ -72,6 +72,7 @@
     let prevScissorRect = null;
     let needsFullClear = true;
     let viewportResizeCount = 0, anchorUpdateCount = 0, shrinkClearCount = 0;
+    let sizedRenderer = null, sizedWidth = 0, sizedHeight = 0, sizedDpr = 0;
     let lastBotbarH = 0, lastTopbarH = 0;
     let cachedChromeBounds = null;
     let ssTarget = null;
@@ -125,6 +126,12 @@
       const left = Number.isFinite(rect?.left) ? rect.left : 0;
       const top = Number.isFinite(rect?.top) ? rect.top : 0;
       return { left, top, width: w, height: h, right: left + w, bottom: top + h };
+    }
+
+    function slowPhase(op, start) {
+      const end = performance.now();
+      if (end - start > 16 && typeof WsJank !== "undefined" && WsJank) WsJank.stage?.("companion", op, start, end - start);
+      return end;
     }
 
     function refreshChromeBounds() {
@@ -265,7 +272,11 @@
       S.renderer.setScissor?.(R.left, rvy, R.width, R.height);
       S.renderer.setViewport?.(R.left, rvy, R.width, R.height);
       applyAsymmetricProjection(R);
-      prevScissorRect = { left: R.left, top: R.top, width: R.width, height: R.height };
+      if (!prevScissorRect) prevScissorRect = {};
+      prevScissorRect.left = R.left;
+      prevScissorRect.top = R.top;
+      prevScissorRect.width = R.width;
+      prevScissorRect.height = R.height;
     }
 
     function disposeSupersampleResources() {
@@ -292,6 +303,7 @@
       ssScaleApplied = 1;
     }
 
+    const supersampleSpec = {};
     function resolveSupersampleSpec(R) {
       const activeDpr = clampDpr(overlayMode ? viewport.dpr : dpr);
       if (renderMode !== "docked" || !(activeDpr < SS_DPR_THRESHOLD)) return null;
@@ -317,7 +329,11 @@
       const rtH = Math.min(capDim, Math.max(1, Math.round(R.height * activeDpr * ssScale)));
       const maxSamples = Number.isFinite(caps.maxSamples) && caps.maxSamples > 0 ? caps.maxSamples : 0;
       const samples = maxSamples > 0 ? Math.min(SS_MAX_SAMPLES, maxSamples) : 0;
-      return { rtW, rtH, samples, ssScale, activeDpr };
+      supersampleSpec.rtW = rtW;
+      supersampleSpec.rtH = rtH;
+      supersampleSpec.samples = samples;
+      supersampleSpec.ssScale = ssScale;
+      return supersampleSpec;
     }
 
     function ensureSupersampleResources(spec) {
@@ -413,21 +429,36 @@
     }
 
     function applyViewportResize(force = false) {
-      if (S.fxCanvas && !S.fxCanvas.hidden) syncFxCanvasSize();
-      syncSlotStyleVars();
+      const started = performance.now();
+      // Read chrome before writing canvas/slot styles: they share the same rail.
       refreshChromeBounds();
-      if (!S.renderer || !S.camera) return;
+      if (S.fxCanvas && !S.fxCanvas.hidden) syncFxCanvasSize();
       const clampedDpr = clampDpr(overlayMode ? viewport.dpr : dpr);
       const w = Math.max(64, Math.round(overlayMode ? viewport.width : width));
       const h = Math.max(64, Math.round(overlayMode ? viewport.height : height));
-      S.renderer.setPixelRatio(clampedDpr);
-      S.renderer.setSize(w, h, false);
-      syncCanvasCssSize(w, h, clampedDpr);
-      if (ssTarget && !(clampedDpr < SS_DPR_THRESHOLD)) disposeSupersampleResources();
-      viewportResizeCount++;
-      prevScissorRect = null;
-      needsFullClear = true;
-      applyCanonicalSlotProjection();
+      if (S.renderer && S.camera && (force || S.renderer !== sizedRenderer ||
+          w !== sizedWidth || h !== sizedHeight || clampedDpr !== sizedDpr)) {
+        // setPixelRatio calls setSize internally in Three.js. The atomic setter
+        // avoids resetting the backing buffer twice when size and DPR change.
+        if (typeof S.renderer.setDrawingBufferSize === "function") {
+          S.renderer.setDrawingBufferSize(w, h, clampedDpr);
+        } else {
+          if (S.renderer !== sizedRenderer || clampedDpr !== sizedDpr) S.renderer.setPixelRatio(clampedDpr);
+          S.renderer.setSize(w, h, false);
+        }
+        sizedRenderer = S.renderer;
+        sizedWidth = w;
+        sizedHeight = h;
+        sizedDpr = clampedDpr;
+        if (ssTarget && !(clampedDpr < SS_DPR_THRESHOLD)) disposeSupersampleResources();
+        viewportResizeCount++;
+        prevScissorRect = null;
+        needsFullClear = true;
+        applyCanonicalSlotProjection();
+      }
+      // CSS dimensions must follow the final backing size, including fractional DPR.
+      syncSlotStyleVars();
+      slowPhase("viewport.resize", started);
     }
 
     function applyBreakoutWorldOffset(wo) {
@@ -472,6 +503,8 @@
     }
 
     function resetOnRendererDispose(forceLoss) {
+      sizedRenderer = null;
+      sizedWidth = sizedHeight = sizedDpr = 0;
       disposeSupersampleResources();
       if (forceLoss) {
         manualRenderMode = "docked";
@@ -551,8 +584,11 @@
       const nextH = Number.isFinite(vh) && vh > 0 ? Math.max(64, Math.round(vh)) : viewport.height;
       const clampedDpr = Number.isFinite(nextDpr) && nextDpr > 0 ? clampDpr(nextDpr) : viewport.dpr;
       const changed = !overlayMode || nextW !== viewport.width || nextH !== viewport.height || clampedDpr !== viewport.dpr;
+      if (!changed) return false;
       overlayMode = true;
-      viewport = { width: nextW, height: nextH, dpr: clampedDpr };
+      viewport.width = nextW;
+      viewport.height = nextH;
+      viewport.dpr = clampedDpr;
       dpr = clampedDpr;
       if (changed) {
         applyViewportResize();
@@ -565,6 +601,9 @@
       if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) {
         return false;
       }
+      if (rect.width === anchorRect.width && rect.height === anchorRect.height &&
+          (Number.isFinite(rect.left) ? rect.left : 0) === anchorRect.left &&
+          (Number.isFinite(rect.top) ? rect.top : 0) === anchorRect.top) return false;
       const prevAspect = anchorRect.width / Math.max(1, anchorRect.height);
       const next = normalizeAnchorRect(rect);
       const changed = Math.abs(next.left - anchorRect.left) > 0.5 ||
@@ -574,8 +613,8 @@
       anchorRect = next;
       width = next.width;
       height = next.height;
-      syncSlotStyleVars();
       refreshChromeBounds();
+      syncSlotStyleVars();
       if (changed) {
         anchorUpdateCount++;
         const nextAspect = anchorRect.width / Math.max(1, anchorRect.height);

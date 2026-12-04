@@ -65,3 +65,12 @@ func TestFrontendLoafHotfixContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/loaf-hotfix.test.cjs")
 	runNodeTestSuite(t, "../wswhiteboard/testdata/loaf-hotfix.test.cjs")
 }
+
+func TestFrontendRailLayoutContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-rail-layout.test.js")
+}
+
+func TestFrontendCompanionFrameCostContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-companion-frame-cost.test.js")
+	runNodeTestSuite(t, "frontend-companion-pass-through.test.js")
+}
