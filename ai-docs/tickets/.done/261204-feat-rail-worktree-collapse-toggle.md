@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 85b3f3655017e3a9
 sage-review-design-reviewed: 85b3f3655017e3a9
+completed: 2026-12-04
 ---
 
 # Rail worktree header gutter collapse toggle with collapsed status roll-up
@@ -338,3 +339,36 @@ Verification:
   `./internal/wsi18n/...`) and Playwright through
   `D:/sys_lock.sh remote w5090 parallel-run ...`; only small targeted
   `node --test` runs locally; never local `go test`.
+
+### Result (2864db8) - 2026-12-04
+
+Landed in 6df5386c8..2864db8: `bf474bb`, `a7ee008`, `2864db8`.
+
+What landed:
+
+- **Template:** `dashboard.tmpl` renders the `.wthd-tog` gutter button (chevron, localized `title` / `aria-label`, and `data-label-exp` / `data-label-col`). It also renders an empty `<span class="wt-rollup">` slot right after `.rpwt` and before `.rdel` / `.gs`. Both appear only for admitted worktrees with live sessions, and the existing heading DOM-order assertions are unchanged.
+- **`rail.js`:** adds `wtCollapsed` (`ws.dashboard.railwtcol`), `state().wtcol` and `wtRollup`, all exported. `marks` sets `wtcol`, `aria-expanded` and the label, clears a stale `wtcol` / `wtcur` on a `.rwt` without a toggle, and runs `wtRollup` last. `wtRollup` reads direct rows plus `.rkids` children. It shows the count, the attention dot (`.qdot` / `.attn` / `[data-ap]`), and the subagent total with the session robot icon. The working dot shows only when nothing louder does. It sets `wtcur` for a hidden `.cur` and skips rebuilds through a `data-sig` signature.
+- **Page scripts:** `dashboard-rail.js` runs `wtRollup` after `railAttention.mark`, and `railRevealExpand` expands a collapsed ancestor worktree. `dashboard-rail-interactions.js` handles `.wthd-tog` clicks.
+- **CSS (Options D + B):** the rules live in `dashboard-rail-leads.css`; `dashboard-rail.css` only adds `position: relative`, the radius and the transition to `.wthd`. They cover the gutter toggle, the collapsed tint, the has-cur bar and tint, and the roll-up. The roll-up is ordered ahead of the controls with CSS `order`. On idle hover-capable devices it replaces `.rnew` and a non-current gear, and hover or focus-within swaps them back. The `(hover: none)` fallback is included.
+- **i18n:** 8 keys in all 11 tables: `rail.wt.collapse`, `rail.wt.expand`, `js.rail.wt.{attention,working}`, and `js.rail.wt.{hidden,subagents}.{one,other}`.
+- **Tests:** `testdata/rail-worktree-fold.test.cjs`, a template-matrix test in `rail_test.go`, and the Chromium acceptance test `rail_worktree_fold_browser_test.go` with `testdata/rail-worktree-fold.browser.cjs`.
+
+Verification:
+
+- `node --test` on the rail-worktree-header, toggle, horizontal-scroll and fold tests: 10/10 pass. Leaf A's earlier run, which also included rail-attention and rail-hold-dot: 9/9 pass.
+- On w5090 (`parallel-run`):
+  - `go test -run "^TestRailWorktreeFoldBrowser$" ./internal/wsdashboard/`: ok. This covers the 280px rail, zero shift of the branch icon at x=28, toggle opacity 0 / .82 / 1 and focus-visible, click without navigation or drag, the fold surviving reload and SSE swap, the roll-up count, attention, working and subagent indicators, the has-cur bar, disjoint hover boxes, and the conversation-reveal expand.
+  - `go test -short -run "^TestRail|Locale|Plural"` on wsdashboard and wsi18n: pass.
+  - `GOOS=windows go vet ./internal/wsdashboard/... ./internal/wsi18n/...`: clean.
+  - Full `go test -short ./internal/wsdashboard/... ./internal/wsi18n/...` fails only on three failures already on develop, in files this ticket does not touch: `TestBoardTopicSkipKeepsHeadsAndSheets`, `TestSessionOverlayLayerScale`, and `TestEveryUsedKeyIsInTheEnglishTable`. The last one is `js.loading`, used by `overview.js` but missing from `en.json` on develop.
+- Visual comparison (captures are gitignored by `ai-docs/assets/mockups/**/*.png` and kept locally under `ai-docs/assets/mockups/261204/rail-worktree-collapse-toggle/captures/`):
+  - compared `rail-expanded-idle.png`, `rail-expanded-hover.png`, `rail-collapsed-idle-rollup.png` and `rail-collapsed-hover.png` vs `mockup-opt-d.png`: match.
+  - compared `rail-collapsed-idle-rollup.png` and `rail-collapsed-has-cur.png` vs `mockup-opt-b.png`: match.
+- `code-review-lite`: clean, with no findings.
+
+Decisions:
+
+- The impl branch was fast-forwarded to develop before any work started (`a4c97c724` to `6df5386c8`, a forward move only), because the route refused a branch that was behind with no commits of its own.
+- The new CSS is hosted in `dashboard-rail-leads.css` to keep `dashboard-rail.css` under the 40,960 B budget enforced by `rail-horizontal-scroll.test.cjs`.
+- The browser test exposed a stale `wtcur` after expanding a worktree that held `.cur`. `a7ee008` now clears it on expand and covers it in the node test.
+- Not exercised: the `(hover: none)` opacity fallback has no touch-emulation browser test; it is covered by static CSS review only.
