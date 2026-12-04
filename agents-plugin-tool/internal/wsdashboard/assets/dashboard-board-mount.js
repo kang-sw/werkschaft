@@ -238,6 +238,11 @@
       if (window.WsWeb) window.WsWeb.setup($("cchips") ? { post: post, toast: toast, rid: rid, addPick: addWebPick, addConsole: addWebConsole } : { post: post, toast: toast, rid: rid });
       window.WsCards.mount(cardBoard, {
         key: "ws.dashboard.cards." + cardIdentity, load: load, save: save,
+        convo: $("conv-gal") ? {
+          root: $("conv-gal"), key: "ws.dashboard.cards." + cardIdentity + ".convo",
+          ctermKey: "ws.dashboard.cterm." + cardIdentity,
+          revealed: function () { ConvoScroll.revealed(); }
+        } : undefined,
         projectRoot: function () { return worktree || root.getAttribute("data-project") || ""; },
         history: function () { return root.getAttribute("data-mode") === "history"; },
         local: function () { return root.hasAttribute("data-sysopen"); },

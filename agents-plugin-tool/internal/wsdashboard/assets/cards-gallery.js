@@ -11,7 +11,18 @@
   // Element.moveBefore where the browser has it (its frames keep their
   // documents), never through a detached element: a split that takes a
   // pane, a collapse that lifts one, a move across pages.
-  function buildGallery(nodes) {
+  function boardGalleryView() {
+    return {
+      pages: function () { return gal.pages; }, pageEls: pageEls, paneEls: paneEls,
+      splitEls: splitEls, divEls: divEls, viewEl: viewEl, before: plusEl,
+      pageClass: "gal-page", pageAttr: "data-page",
+      root: function (id) { var i = G.pageIndex(gal, id); return i < 0 ? null : gal.pages[i].root; },
+      ratio: function (id, path, r) { gal = G.setRatio(gal, id, path, r); },
+      save: persist
+    };
+  }
+  function buildGallery(nodes, ctx) {
+    ctx = ctx || boardGalleryView();
     var by = {}, want = new Map(), used = { panes: {}, splits: {}, pages: {} };
     nodes.forEach(function (n) { by[nodeRef(n)] = n; });
     function hold(el, list) {
@@ -26,7 +37,7 @@
     // root) and fill, which puts its children in it once it stands.
     function tree(pid, n, path) {
       if (G.isSplit(n)) {
-        var key = pid + "/" + path, s = splitEls[key] || (splitEls[key] = mk("div")), v = divEls[key] || (divEls[key] = divider());
+        var key = pid + "/" + path, s = ctx.splitEls[key] || (ctx.splitEls[key] = mk("div")), v = ctx.divEls[key] || (ctx.divEls[key] = divider(ctx));
         s.className = "gal-split " + n.axis;
         s.setAttribute("data-path", path);
         used.splits[key] = true;
@@ -34,20 +45,20 @@
         sizeSplit(s, a.el, v, b.el, n.axis, n.ratio);
         return { el: s, fill: function () { hold(s, [a.el, v, b.el]); a.fill(); b.fill(); } };
       }
-      var ref = G.refOf(n), p = paneEls[ref];
+      var ref = G.refOf(n), p = ctx.paneEls[ref];
       if (!p) {
-        p = paneEls[ref] = mk("div", "gal-pane");
+        p = ctx.paneEls[ref] = mk("div", "gal-pane");
         p.setAttribute("data-ref", ref);
       }
       used.panes[ref] = true;
       return { el: p, fill: function () { hold(p, by[ref] ? [by[ref]] : []); } };
     }
-    gal.pages.forEach(function (pg) {
-      var el = pageEls[pg.id];
+    ctx.pages().forEach(function (pg) {
+      var el = ctx.pageEls[pg.id];
       if (!el) {
-        el = pageEls[pg.id] = mk("div", "gal-page");
-        el.setAttribute("data-page", pg.id);
-        viewEl.insertBefore(el, plusEl);
+        el = ctx.pageEls[pg.id] = mk("div", ctx.pageClass);
+        el.setAttribute(ctx.pageAttr, pg.id);
+        ctx.viewEl.insertBefore(el, ctx.before);
       }
       used.pages[pg.id] = true;
       var root = tree(pg.id, pg.root, "");
@@ -55,7 +66,7 @@
       hold(el, [root.el]);
       root.fill();
     });
-    return { want: want, used: used };
+    return { want: want, used: used, ctx: ctx };
   }
   // sizeSplit gives a split's two children their shares (ratio is a's)
   // and its divider the axis and value it reports.
@@ -70,7 +81,7 @@
   // saves on release; a double click goes back to half and half; focused,
   // the arrow keys along its axis nudge it by RATIO_STEP.
   var RATIO_STEP = 0.05;
-  function divider() {
+  function divider(ctx) {
     var v = mk("div", "gal-div"), from = null;
     v.setAttribute("role", "separator");
     v.setAttribute("aria-valuemin", String(Math.round(G.C.RATIO_MIN * 100)));
@@ -80,15 +91,15 @@
     v.tabIndex = 0;
     // at is the split v divides: its page id, path and model node.
     function at() {
-      var s = v.parentNode, pg = s && s.closest && s.closest(".gal-page[data-page]");
+      var s = v.parentNode, pg = s && s.closest && s.closest("." + ctx.pageClass + "[" + ctx.pageAttr + "]");
       if (!pg) return null;
-      var id = pg.getAttribute("data-page"), path = s.getAttribute("data-path") || "", i = G.pageIndex(gal, id);
-      var n = i < 0 ? null : G.nodeAt(gal.pages[i].root, path);
+      var id = pg.getAttribute(ctx.pageAttr), path = s.getAttribute("data-path") || "";
+      var n = G.nodeAt(ctx.root(id), path);
       return G.isSplit(n) ? { id: id, path: path, node: n, s: s } : null;
     }
     function set(t, r) {
-      gal = G.setRatio(gal, t.id, t.path, Math.round(r * 1000) / 1000);
-      var n = G.nodeAt(gal.pages[G.pageIndex(gal, t.id)].root, t.path);
+      ctx.ratio(t.id, t.path, Math.round(r * 1000) / 1000);
+      var n = G.nodeAt(ctx.root(t.id), t.path);
       sizeSplit(t.s, t.s.children[0], v, t.s.children[2], n.axis, n.ratio);
     }
     v.addEventListener("pointerdown", function (e) {
@@ -107,10 +118,10 @@
       if (span <= 0) return;
       set(f.t, ((f.row ? e.clientX - f.r.left : e.clientY - f.r.top) - f.thick / 2) / span);
     });
-    function end() { if (!from) return; from = null; v.classList.remove("drag"); persist(); }
+    function end() { if (!from) return; from = null; v.classList.remove("drag"); ctx.save(); }
     v.addEventListener("pointerup", end);
     v.addEventListener("pointercancel", end);
-    v.addEventListener("dblclick", function () { var t = at(); if (t) { set(t, 0.5); persist(); } });
+    v.addEventListener("dblclick", function () { var t = at(); if (t) { set(t, 0.5); ctx.save(); } });
     v.addEventListener("keydown", function (e) {
       var t = at();
       if (!t) return;
@@ -118,15 +129,16 @@
       if (!d) return;
       e.preventDefault();
       set(t, t.node.ratio + d * RATIO_STEP);
-      persist();
+      ctx.save();
     });
     return v;
   }
   function sweepGallery(b) {
+    var ctx = b.ctx;
     b.want.forEach(function (list, el) {
       Array.prototype.slice.call(el.childNodes).forEach(function (c) { if (list.indexOf(c) < 0) el.removeChild(c); });
     });
-    [[paneEls, b.used.panes], [splitEls, b.used.splits], [divEls, b.used.splits], [pageEls, b.used.pages]].forEach(function (m) {
+    [[ctx.paneEls, b.used.panes], [ctx.splitEls, b.used.splits], [ctx.divEls, b.used.splits], [ctx.pageEls, b.used.pages]].forEach(function (m) {
       Object.keys(m[0]).forEach(function (k) {
         if (m[1][k]) return;
         var el = m[0][k];
@@ -464,6 +476,7 @@
   // card whose docking changed tells its kind (a preview's transient state
   // ends).
   function galSet(g, moved) {
+    if (moved && moved.convo) { cvLeave(moved, function () { galSet(g, moved); }); return; }
     var was = cards.map(function (c) { return !!c.pinned; });
     gal = g;
     if (gal.active !== null) {
@@ -522,6 +535,7 @@
   // the Main Board shows Page 0) and tells whether it switched; a caller
   // scrolls the node into view after it.
   function activate(node) {
+    if (cvPages && node && cvPages.contains(node)) return cvActivate(node.closest("[data-cv-tab]").getAttribute("data-cv-tab"));
     if (!node || !board || !galEl || !node.closest) return false;
     var narrow = !!(lay && lay.narrow), pane = node.closest(".gal-pane[data-ref]"), want;
     if (pane && galEl.contains(pane)) {

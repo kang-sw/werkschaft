@@ -90,6 +90,7 @@
   // events inside OWN widgets, or anything while the overview runs never
   // charge.
   function gateWheelInput(target, rawDy, rawDx, deltaMode, home, prevent) {
+    if (target && target.closest && target.closest("#convo-shell, #convo")) return;
     if (overviewOn || !lay || !target || !target.closest) return;
     var narrow = !!lay.narrow, pos = curPos();
     if (home ? pos >= 0 || (galEl && galEl.contains(target)) : pos < 0) return;

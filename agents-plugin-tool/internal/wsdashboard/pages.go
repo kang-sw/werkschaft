@@ -352,7 +352,7 @@ var cardsScriptFiles = []string{
 	"cards-unit.js",
 	"cards-sheet.js",
 	"cards-drag.js",
-	"cards-mount.js",
+	"cards-convo.js", "cards-convo-strip.js", "cards-mount.js",
 }
 
 var filesScriptFiles = []string{

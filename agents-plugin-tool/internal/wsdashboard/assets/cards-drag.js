@@ -3,13 +3,14 @@
   // topic's time, another open topic's bar time; null for anything else.
   function eff(n) {
     var u = unitOf(n);
-    return u && !u.loose && !u.pinned && (u.at || isCard(n)) ? u.at : topicAt(n);
+    return u && !u.loose && !docked(u) && (u.at || isCard(n)) ? u.at : topicAt(n);
   }
   // drop places unit u: to.pin docks it on a new page (shown); otherwise
   // it undocks and stands in the board's open flow between to.after and
   // to.before (either null at an end), or, a closed topic, back in the
   // closed section.
   function drop(u, to) {
+    if (to.convo) { cvDock(u, to.tab, to.target, to.zone); return; }
     var topic = !isCard(u.el), g;
     delete u.rank;
     if (topic && u.loose) { var el = u.el; u = topicRec(u.name); u.el = el; }
@@ -88,7 +89,7 @@
     var p = Array.prototype.filter.call(el.querySelectorAll(".gal-pane[data-ref]"), function (n) { return inside(rectOf(n), x, y); })[0];
     var ref = p && p.getAttribute("data-ref");
     if (!p || ref === refOf(d.unit)) return null;
-    return { gal: "place", target: ref, zone: G.zone(rectOf(p), x, y, !!d.unit.pinned), pane: p };
+    return { gal: "place", target: ref, zone: G.zone(rectOf(p), x, y, docked(d.unit)), pane: p };
   }
   // drawZone shows the preview of a zone drop over its pane (null hides
   // it): the half on the zone's side, the whole pane for the center. The
@@ -126,7 +127,8 @@
     var d = dg;
     d.x = x; d.y = y;
     var to = null, scr = null, lightEl = null, hit = dotAt(x, y) || globalDropHit(x, y) || pageAt(x, y);
-    if (hit && (hit.globalGroup || (hit.el && hit.el.classList.contains("global")))) {
+    if (cvShell && !cvShell.hasAttribute('data-cv-off') && inside(rectOf(cvShell), x, y)) { /* Page 0 is permanent. */ }
+    else if (hit && (hit.globalGroup || (hit.el && hit.el.classList.contains("global")))) {
       if (d.globalOk) { to = { gal: "global" }; lightEl = globalGroupEl; }
     } else if (hit && hit.el !== plusEl && hit.el.classList.contains("gal-page")) {
       if (hit.el.classList.contains("gal-sys-page")) { to = { gal: "dock" }; lightEl = hit.el; }
@@ -136,7 +138,7 @@
     } else if (hit) {
       var cur = G.pageOf(gal, refOf(d.unit));
       if (hit.el && hit.el.classList.contains("sys")) to = null;
-      else if (hit.pos < 0) to = d.unit.pinned ? { gal: "home" } : null;
+      else if (hit.pos < 0) to = docked(d.unit) ? { gal: "home" } : null;
       else if (hit.pos === gal.pages.length) to = { gal: "dock" };
       else if (hit.pos >= 0 && hit.pos < gal.pages.length) to = hit.pos === cur ? null : { gal: "append", pos: hit.pos };
       if (to) lightEl = hit.el;
@@ -145,7 +147,7 @@
       scr = scroller(board);
       // Flow reordering inside the snap deck is retired; dragging back over
       // #bcol only undocks a docked unit or cancels cleanly.
-      to = d.unit.pinned ? { gal: "unpin" } : null;
+      to = docked(d.unit) ? { gal: "unpin" } : null;
     }
     d.to = to;
     var hitDot = hit && hit.el && hit.el.classList.contains("gal-dot") ? hit : null;
@@ -234,7 +236,7 @@
     var to = d.to;
     if (e && e.type === "pointerup" && to && d.el.isConnected) {
       if (to.gal) galDrop(d.unit, to);
-      else if (d.unit.pinned) { to.el = d.el; drop(d.unit, to); }
+      else if (docked(d.unit)) { to.el = d.el; drop(d.unit, to); }
     }
     relayout();
     if (opt.drag) opt.drag(false);

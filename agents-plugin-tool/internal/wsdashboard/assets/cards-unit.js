@@ -2,7 +2,7 @@
     function decorateTopic(sec, inGallery) {
       var head = child(sec, "tophead"), bar = head && child(head, "tbar");
       if (!bar) return;
-      var r = topics[sec.getAttribute("data-topic")], on = !!(r && r.pinned && r.el === sec);
+      var r = topics[sec.getAttribute("data-topic")], on = !!(r && docked(r) && r.el === sec);
       var b = child(bar, "tpin");
       if (!b) {
         b = ibtn("tpin", "pin", wsT("js.card.pin"));
@@ -66,7 +66,7 @@
       });
     }
     if (scope && scope.nodeType === 1) {
-      var inGal = !!(galEl && (scope === galEl || galEl.contains(scope)));
+      var inGal = !!(galEl && (scope === galEl || galEl.contains(scope) || (cvPages && cvPages.contains(scope))));
       if (scope.matches && scope.matches("section.topic[data-topic]")) {
         decorateTopic(scope, inGal);
         if (maxed && !maxed.files && !(maxed instanceof Card) && maxed.el === scope) follow(maxed);
@@ -87,10 +87,10 @@
       }
       return;
     }
-    [board, galEl].forEach(function (box) {
+    [board, galEl, cvPages].forEach(function (box) {
       if (!box) return;
       Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), function (sec) {
-        decorateTopic(sec, box === galEl);
+        decorateTopic(sec, box !== board);
       });
     });
     if (maxed && !maxed.files && !(maxed instanceof Card)) follow(maxed);
@@ -177,6 +177,7 @@
   // raise puts an unpinned unit at the head of the flow, and a docked
   // unit's page first in the gallery (shown).
   function raise(u) {
+    if (u.convo) { cvActivate(G.cvTabOf(cv, refOf(u))); return; }
     if (u.pinned) {
       var g = G.movePage(gal, G.pageOf(gal, refOf(u)), 0);
       galSet(G.activate(g, 0, !!(lay && lay.narrow), globalCount()), null);
@@ -216,7 +217,7 @@
   function openBefore(c, origin) {
     var n = originTopic(origin), u = n && unitOf(n);
     delete c.rank;
-    if (!n || u.pinned) { c.at = headTime(); return; }
+    if (!n || docked(u)) { c.at = headTime(); return; }
     // Fetched closed topics may be nested in a closed-page. Adopt just the
     // origin into the same ordinary flow, leaving its pagination slot intact.
     if (n.parentNode !== board) {
@@ -256,16 +257,17 @@
   // its first split-page load. Both modes share a key, so each save
   // preserves the other mode's width.
   function persist() {
-    if (!opt || !gal) return;
+    if (!opt || !gal || cvLoading) return;
     var ts = Object.keys(topics).map(function (k) { return topics[k]; }).filter(function (r) { return r.pinned || r.at || r.folded; }).map(function (r) {
-      return { n: r.name, p: r.pinned, a: r.at, b: r.bar, f: !!r.folded, rank: r.rank };
+      return { n: r.name, p: r.convo ? 0 : r.pinned, a: r.at, b: r.bar, f: !!r.folded, rank: r.rank };
     });
-    var rec = { cards: cards.map(function (c) {
+    var rec = { cards: cards.filter(function (c) { return !c.convo; }).map(function (c) {
       return { id: c.id, kind: c.kind, pinned: c.pinned, at: c.at, rank: c.rank, fold: c.folded, h: c.h, data: c.data };
     }), topics: ts };
     rec.cw = convow;
     rec.gallery = G.record(gal);
-    opt.save(opt.key, cards.length || ts.length || convow || gal.pages.length ? JSON.stringify(rec) : null);
+    opt.save(opt.key, rec.cards.length || ts.length || convow || gal.pages.length ? JSON.stringify(rec) : null);
+    cvPersist();
   }
   function raw() {
     try { return JSON.parse(opt.load(opt.key) || "null"); } catch (e) { return null; }
@@ -286,7 +288,8 @@
     this.kind = kind;
     this.k = kinds[kind];
     this.id = rec.id || "c" + Date.now().toString(36) + (seq++).toString(36);
-    this.pinned = +rec.pinned || 0;
+    this.convo = rec.convo === true;
+    this.pinned = this.convo ? 0 : +rec.pinned || 0;
     this.at = typeof rec.at === "number" && isFinite(rec.at) ? rec.at : headTime();
     if (typeof rec.rank === "number" && isFinite(rec.rank)) this.rank = rec.rank;
     this.folded = !!rec.fold;
@@ -346,7 +349,7 @@
       e.preventDefault();
       openCardMenu({ kind: "session", card: c }, e.clientX, e.clientY, head);
     });
-    c.pinBtn.addEventListener("click", function () { c.pin(!c.pinned); });
+    c.pinBtn.addEventListener("click", function () { c.pin(!docked(c)); });
     c.foldBtn.addEventListener("click", function () { c.fold(!c.folded); });
     c.raiseBtn.addEventListener("click", function () { raise(c); });
     c.maxBtn.addEventListener("click", function () { maximize(c); });
@@ -362,8 +365,8 @@
     var c = this;
     if (c.disposed) return;
     c.el.setAttribute("data-size", c.folded ? "fold" : "base");
-    if (c.pinned) c.el.setAttribute("data-docked", ""); else c.el.removeAttribute("data-docked");
-    c.pinBtn.setAttribute("aria-pressed", String(!!c.pinned));
+    if (docked(c)) c.el.setAttribute("data-docked", ""); else c.el.removeAttribute("data-docked");
+    c.pinBtn.setAttribute("aria-pressed", String(docked(c)));
     c.foldBtn.setAttribute("aria-expanded", String(!c.folded));
     if (c.menuBtn) c.menuBtn.hidden = !canOpenCardMenu({ kind: "session", card: c });
     c.body.style.height = (c.h || (typeof c.k.base === "function" ? c.k.base(c) : c.k.base) || BASE) + "px";
@@ -417,7 +420,7 @@
   // flow. A pinned card stays where it is.
   Card.prototype.bump = function (origin) {
     if (this.disposed) return;
-    if (this.pinned) return;
+    if (docked(this)) return;
     openBefore(this, origin);
     arrange(this);
     persist();
@@ -446,7 +449,8 @@
     this.disposed = true;
     if (this.k.close) this.k.close(this);
     if (this.el.parentNode) this.el.parentNode.removeChild(this.el);
-    if (this.pinned) { gal = G.undock(gal, refOf(this)); sync(); arrange(null); }
+    if (this.convo) { cv = G.cvRemove(cv, refOf(this)); cvSync(); sync(); arrange(null); }
+    else if (this.pinned) { gal = G.undock(gal, refOf(this)); sync(); arrange(null); }
     else { countTopics(); if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle(); }
     persist();
   };

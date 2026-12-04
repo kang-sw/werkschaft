@@ -6349,5 +6349,6 @@
   "wt.cleanup": "Solicitar limpieza",
   "wt.cleanup.noadapter": "esta sesión no tiene un adaptador de host activo al que preguntar",
   "wt.cleanup.title": "pedir a la sesión que limpie los worktrees sin usar",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.convo.main.fixed": "La conversación principal debe permanecer en la página 0."
 }
