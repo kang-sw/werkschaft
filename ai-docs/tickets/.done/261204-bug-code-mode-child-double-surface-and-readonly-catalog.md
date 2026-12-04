@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4b21ccf14e114683
 sage-review-completeness-reviewed: 4b21ccf14e114683
+completed: 2026-12-04
 ---
 
 # Fix code-mode child double-surface, read-only catalog over-advertisement, and ws/do error/doc drift
@@ -363,3 +364,121 @@ Implement all three T0 fixes and regression tests as one cohesive change:
   - `go generate ./internal/mcp/...` followed by `git diff --exit-code agents-plugin-tool/internal/mcp/tools_generated.go` (after committing or inspecting generated diff) and running the TS SoT drift test in `./internal/mcp/...`.
 - Final gate on `w5090`:
   - `go test -race ./internal/wsdo/... ./internal/mcp/... ./cmd/ws-mcp/...`
+
+
+### Result (f1ed8ab8e) - 2026-12-04
+
+Phase 1 completed on `impl/develop/growl-ended-cold`, based on
+`6087d8db13d29d46b410c0badb0bc909cc605ad3`. Implementation:
+`f1ed8ab8e1e11a143dd2ce4107df7aa6cc035b5e`; catalog-budget correction:
+`81be3771615a1f376483c9902297fe1329ece3e8`.
+
+- Added configuration/discovery-only `connectionSessionKey()` at all three
+  specified sites. Hosted lead authority helpers remain unchanged.
+- Shared `readOnlyChildSafeRefusal` across ws/do, the live catalog, and ws/doc,
+  with canonical-name filtering in `codeModeDiscoveryTools`.
+  `callDiscoveryTools` and `ChildSafeWSTools` membership remain unchanged.
+- Scrubbed all three ambient worker variables at both render and daemon
+  startup boundaries.
+- Preserved original static errors and direct formatter behavior while
+  emitting each static diagnostic once. Corrected and regenerated the
+  `config.tune` brief.
+- Tests cover both child mint paths, session/repo scopes across agy, claude,
+  codex, and werk, Tier-0 pruning/alwaysLoad metadata, prompt/live catalog and
+  surface hashes, own-key latching, read-only runtime/discovery parity with
+  ambient forwarding credentials, safe-tool preservation, and diagnostic
+  deduplication.
+
+Decisions:
+- Kept the ticket's T0 boundaries and opt-in posture; no schema or persisted
+  shape changed. No structural deviations.
+- Shortened the corrected brief from 132 to 119 bytes after the final race
+  gate found a 28806-byte full-lead catalog against its existing 28800-byte
+  budget. Kept all required guidance and the unchanged budget/test contract.
+  The corrected full-lead catalog is 28793 bytes.
+- Diagnosed and removed two unused imports left by the gate extraction
+  before the implementation commit. The later catalog-budget failure had a
+  distinct root cause and was corrected once.
+
+Verification (all Go tests and Windows vet ran on w5090 through
+`D:/sys_lock.sh remote w5090 parallel-run` with the worktree synchronized
+inside the slot; `WS_MCP_NAMESPACE` unset):
+
+1. Targeted batch, exec `exec_daylight-valley-putt`; exact command/output
+   summaries below. Each of these gates exited 0:
+
+   ```text
+   go test -count=1 ./internal/mcp/... -run "TestCodeMode|TestWorkerToolCatalog|TestConfigTune|TestDo|TestDoc|TestDropHarnessSessionEnv|TestToolsGeneratedFreshness"
+   ok  github.com/kang-sw/devenv/internal/mcp 7.215s
+   ok  github.com/kang-sw/devenv/internal/mcp/toolgen 0.004s [no tests to run]
+
+   go test -count=1 ./internal/wsdo/...
+   ok  github.com/kang-sw/devenv/internal/wsdo 1.982s
+
+   go test -count=1 ./cmd/ws-mcp/... -run "TestWorkerToolCatalog"
+   ok  github.com/kang-sw/devenv/cmd/ws-mcp 0.126s
+
+   go test -count=1 ./internal/wsagent/... -run "TestAgentChildGetsATokenAndItsAuthority|TestAgy|TestCodex"
+   ok  github.com/kang-sw/devenv/internal/wsagent 19.528s
+
+   go test -short -count=1 ./internal/wstestutil
+   ok  github.com/kang-sw/devenv/internal/wstestutil 4.061s
+   ```
+
+2. Final corrected-input batch, exec `exec_nimbly-affront-rubbing`, remote
+   job `c656dd28b0e84f7da276323526260965`; complete batch exit 0:
+
+   ```text
+   go test -race -count=1 ./internal/mcp/... -run "TestToolCatalog|TestToolsGeneratedFreshness|TestCodeMode|TestConfigTune"
+   ok  github.com/kang-sw/devenv/internal/mcp 16.105s
+   ok  github.com/kang-sw/devenv/internal/mcp/toolgen 1.015s [no tests to run]
+
+   go test -race -count=1 ./internal/wsdo/... ./internal/mcp/... ./cmd/ws-mcp/... -skip "^TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance$"
+   ok  github.com/kang-sw/devenv/internal/wsdo 5.018s
+   ok  github.com/kang-sw/devenv/internal/mcp 526.948s
+   ok  github.com/kang-sw/devenv/internal/mcp/toolgen 1.268s
+   ok  github.com/kang-sw/devenv/cmd/ws-mcp 366.041s
+
+   GOOS=windows CGO_ENABLED=0 go vet ./...
+   [no output; exit 0]
+   ```
+
+3. Local source generation only (no local Go tests):
+   `go generate ./internal/mcp/...` under the local sys-lock succeeded.
+   Before the brief-budget correction, regeneration followed by
+   `git diff --exit-code -- agents-plugin-tool/internal/mcp/tools_generated.go`
+   produced no diff. Regeneration of the corrected brief succeeded; the
+   final `TestToolsGeneratedFreshness` passed on those committed bytes.
+   `git diff --check` passed. All 16 implementation files passed a byte-level
+   LF check: `LF check: 16 files; CR-containing: []`.
+   Remote frontend/package embed preparation succeeded.
+
+Independent review:
+- Fresh `code-review-lite` delegate `id:mondaywrigglyblatancychowtime`
+  computed and reviewed
+  `6087d8db13d29d46b410c0badb0bc909cc605ad3..f1ed8ab8e1e11a143dd2ce4107df7aa6cc035b5e`.
+- Read its complete artifact:
+  `C:/Users/user/.cache/ws@kang-sw-devenv/proj/de04b4ac@bea3fc17/review-paths/b056eb98-01-findings.md`.
+  No Critical or Important findings; remaining: none.
+- Per the one-pass lite allocation, no second review followed the two-file,
+  13-byte brief correction. Its generated freshness, catalog budget, affected
+  race suites, and Windows vet all passed afterward.
+
+Unresolved / baseline:
+- Confirmed the owner-identified pre-existing
+  `TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance` failure separately
+  in exec `exec_darkening-paddling-anemia`:
+  `playbook_render_test.go:243: prefer-subagent off: wsflow playbook output contains bare ws namespace notation`.
+  It was the only failure in that MCP selector. Its unrelated playbook source
+  was untouched; the final full race gate explicitly skips only that test.
+- Ticket acquisition was recorded pending because origin was unreachable;
+  no ownership override was used.
+- The read-only contract auditor reported that ws `git_status` said clean
+  while native porcelain showed the worker's owned changes. The lead was
+  notified; this tool-reporting surprise was not diagnosed in this code-mode
+  fix. Native porcelain was authoritative.
+
+Omitted: local Go tests (owner prohibition); second independent review
+(one-pass lite allocation); the confirmed baseline test in the final race gate;
+visual comparison (no linked approved visual reference); merge, push, and release
+(explicitly retained for the lead). No in-scope work remains.
