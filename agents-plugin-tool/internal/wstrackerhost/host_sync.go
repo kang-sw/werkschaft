@@ -4,6 +4,7 @@ package wstrackerhost
 import (
 	"context"
 	"github.com/kang-sw/devenv/internal/wsledger"
+	"log"
 	"path/filepath"
 	"strings"
 	"time"
@@ -22,9 +23,9 @@ func (h *Host) Check(ctx context.Context, id string) (wsledger.SyncReport, error
 				return err
 			})
 		}
-		return h.attempt(ctx, st, networkTimeout, func(ctx context.Context) (wsledger.SyncReport, error) {
+		return h.attempt(ctx, st, "check", networkTimeout, func(ctx context.Context) (wsledger.SyncReport, error) {
 			var err error
-			rep, err = l.Fetch(ctx)
+			rep, err = l.FetchWithTimeout(ctx, networkTimeout, localTimeout)
 			return rep, err
 		})
 	})
@@ -40,12 +41,12 @@ func (h *Host) Sync(ctx context.Context, id string) (wsledger.SyncReport, error)
 	err := h.withNet(ctx, id, func(ctx context.Context, st *store, e StoreEntry, l *wsledger.Ledger) error {
 		if e.Remote == "" {
 			var err error
-			rep, err = l.Sync(ctx)
+			rep, err = l.SyncWithTimeout(ctx, networkTimeout, localTimeout)
 			return err
 		}
-		return h.attempt(ctx, st, networkTimeout, func(ctx context.Context) (wsledger.SyncReport, error) {
+		return h.attempt(ctx, st, "sync", networkTimeout, func(ctx context.Context) (wsledger.SyncReport, error) {
 			var err error
-			rep, err = l.Sync(ctx)
+			rep, err = l.SyncWithTimeout(ctx, networkTimeout, localTimeout)
 			return rep, err
 		})
 	})
@@ -89,16 +90,18 @@ func readSyncState(dir string) syncState {
 	return s
 }
 
-// attempt runs one network call on st within timeout and records its
+// attempt records one phase-budgeted call on st and its
 // outcome for every process. Callers hold st's network mutex and not
 // st.mu (withNet): the call takes st.mu for its local steps (applyGate),
 // and the outcome is recorded under it, unless the store was unregistered
 // while the call was on the network, whose directory is no longer st's to
 // write.
-func (h *Host) attempt(ctx context.Context, st *store, timeout time.Duration, call func(context.Context) (wsledger.SyncReport, error)) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+func (h *Host) attempt(ctx context.Context, st *store, route string, timeout time.Duration, call func(context.Context) (wsledger.SyncReport, error)) error {
+	started := time.Now()
 	rep, err := call(ctx)
+	if err != nil {
+		h.logSyncFailure(route, st.id, "ledger", started, timeout, err)
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.retired || h.checkRegistered(st) != nil {
@@ -112,6 +115,18 @@ func (h *Host) attempt(ctx context.Context, st *store, timeout time.Duration, ca
 	} else {
 		s.SyncedAt, s.Error = s.AttemptedAt, ""
 	}
-	_ = writeJSON(filepath.Join(st.entry.Dir, syncStateFile), s)
+	if writeErr := writeJSON(filepath.Join(st.entry.Dir, syncStateFile), s); writeErr != nil {
+		h.logSyncFailure(route, st.id, "record-outcome", started, localTimeout, writeErr)
+	}
 	return err
+}
+
+// logSyncFailure uses the configured logger, including for best-effort routes
+// whose callers intentionally serve local state after a remote failure.
+func (h *Host) logSyncFailure(route, id, stage string, started time.Time, budget time.Duration, err error) {
+	logger := h.logger
+	if logger == nil {
+		logger = log.Default()
+	}
+	logger.Printf("tracker route=%s store=%q stage=%s elapsed=%s budget=%s local_budget=%s error=%v", route, id, stage, time.Since(started), budget, localTimeout, RedactCredentials(err.Error()))
 }

@@ -9,6 +9,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsledger"
 	"github.com/kang-sw/devenv/internal/wstracker"
+	"io"
+	"log"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -23,14 +25,18 @@ const (
 	// last attempt by any process, so an offline remote costs one timeout
 	// per interval rather than one per read.
 	DefaultCheckInterval = 30 * time.Second
-	// networkTimeout bounds one check or sync.
+	// networkTimeout bounds each network phase of a check or sync.
 	networkTimeout = 60 * time.Second
-	// preReadTimeout bounds the check a read waits for.
-	preReadTimeout = 15 * time.Second
+	// localTimeout bounds each local phase independently of the network.
+	localTimeout = 60 * time.Second
+	// preReadTimeout bounds each network phase of the check before a read.
+	preReadTimeout = 45 * time.Second
 )
 
 // Options configures a Host. The zero value is the real machine.
 type Options struct {
+	// Log receives diagnostics; nil uses the process logger.
+	Log io.Writer
 	// Root is the tracker root; empty means Root(wsconfig.Options{}).
 	Root string
 	// Runner runs git for every store; nil means the non-interactive
@@ -52,6 +58,7 @@ type Options struct {
 
 // Host is one process's handle on the machine's tracker stores.
 type Host struct {
+	logger *log.Logger
 	root   string
 	runner wsgit.Runner
 	// environ is Options.Environ: the environment the stores' ssh-keygen
@@ -154,6 +161,9 @@ func New(opts Options) (*Host, error) {
 	}
 	h := &Host{root: root, runner: opts.Runner, environ: opts.Environ, clock: opts.Clock, pushDelay: opts.PushDelay,
 		checkInterval: opts.CheckInterval, stores: map[string]*store{}}
+	if opts.Log != nil {
+		h.logger = log.New(opts.Log, "", 0)
+	}
 	h.ctx, h.cancel = context.WithCancel(context.Background())
 	if h.runner == nil {
 		h.runner = batchRunner{environ: opts.Environ}

@@ -102,7 +102,7 @@ func dashboardCommand(args []string) {
 	// One tracker host per daemon, shared by the poll and the tracker
 	// routes; a host that cannot be created still goes in, so the page
 	// shows why.
-	tracker, trackerErr := wstrackerhost.New(wstrackerhost.Options{})
+	tracker, trackerErr := wstrackerhost.New(wstrackerhost.Options{Log: logw})
 	closeTracker := func() {
 		if tracker != nil {
 			_ = tracker.Close()

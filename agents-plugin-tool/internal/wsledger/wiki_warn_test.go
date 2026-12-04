@@ -67,10 +67,10 @@ func TestWikiFetchFailureReportedOnce(t *testing.T) {
 	fr.set("", true)
 	ctx := context.Background()
 	if err := bo.withLock(ctx, func() error {
-		if err := bo.fetchRemote(ctx, held, nil); err != nil {
+		if err := bo.fetchRemote(ctx, heldAt(ctx), nil); err != nil {
 			return err
 		}
-		return bo.fetchRemote(ctx, held, nil)
+		return bo.fetchRemote(ctx, heldAt(ctx), nil)
 	}); err != nil {
 		t.Fatal(err)
 	}

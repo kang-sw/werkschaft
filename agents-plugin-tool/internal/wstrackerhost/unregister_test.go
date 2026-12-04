@@ -312,7 +312,7 @@ func TestUnregisterSeenByAnotherProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Calls that had passed the registration check when the store went.
-	if err := other.attempt(ctx, st, time.Second, ledger.Fetch); err == nil {
+	if err := other.attempt(ctx, st, "check", time.Second, ledger.Fetch); err == nil {
 		t.Fatal("a late fetch of a removed store must fail")
 	}
 	if _, err := ledger.Sync(ctx); err == nil {

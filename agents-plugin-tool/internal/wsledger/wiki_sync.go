@@ -153,7 +153,7 @@ func (l *Ledger) pushLocalWikis(ctx context.Context, step stepFn) (failed map[st
 	// them and the step that records what landed.
 	var local, snap map[string]string
 	var refs []string
-	if err := step(func() error {
+	if err := step(func(ctx context.Context) error {
 		var known map[string]string
 		var err error
 		if local, snap, known, err = l.wikiRefs(ctx); err != nil {
@@ -187,7 +187,7 @@ func (l *Ledger) pushLocalWikis(ctx context.Context, step stepFn) (failed map[st
 			landed = append(landed, ref)
 		}
 	}
-	return failed, step(func() error {
+	return failed, step(func(ctx context.Context) error {
 		for _, ref := range landed {
 			if err := l.setKnown(ctx, ref, local[ref]); err != nil {
 				return err

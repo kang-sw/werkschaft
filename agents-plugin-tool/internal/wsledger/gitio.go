@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -26,9 +27,42 @@ type gitRepo struct {
 }
 
 func (g *gitRepo) run(ctx context.Context, args ...string) ([]byte, error) {
+	// Fetch and push execute outside the local steps' contexts.
+	network := false
+	for _, arg := range args {
+		if arg == "fetch" || arg == "push" {
+			network = true
+			break
+		}
+	}
+	started := time.Now()
+	budget := phaseBudgets(ctx).network
+	if network {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
 	out, err := g.runner.RunGit(ctx, g.dir, args...)
 	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
 		err = fmt.Errorf("%w (%w)", err, ctx.Err())
+	}
+	if network {
+		err = stageError("sync/network", started, budget, err)
+	}
+	if err == nil {
+		if refs, ok := ctx.Value(refSnapshotKey{}).(map[string]string); ok && len(args) > 0 && args[0] == "update-ref" {
+			a := args[1:]
+			if len(a) >= 2 && a[0] == "-m" {
+				a = a[2:]
+			}
+			if len(a) >= 2 {
+				if a[0] == "-d" {
+					delete(refs, a[1])
+				} else {
+					refs[a[0]] = a[1]
+				}
+			}
+		}
 	}
 	return out, err
 }
@@ -83,6 +117,15 @@ func lastOID(out []byte) (string, error) {
 
 // listRefs returns ref name -> object id for refs under prefix.
 func (g *gitRepo) listRefs(ctx context.Context, prefix string) (map[string]string, error) {
+	if snapshot, ok := ctx.Value(refSnapshotKey{}).(map[string]string); ok {
+		refs := map[string]string{}
+		for name, oid := range snapshot {
+			if strings.HasPrefix(name, prefix) {
+				refs[name] = oid
+			}
+		}
+		return refs, nil
+	}
 	out, err := g.run(ctx, "for-each-ref", "--format=%(objectname) %(refname)", prefix)
 	if err != nil {
 		return nil, err

@@ -42,7 +42,13 @@ func (h *Host) PollerRunning() bool {
 // attempted a check or sync of it within the check interval. Only a store
 // that cannot be opened, or a lock held past the caller's bound
 // (WithLockWait), is an error; a failed fetch is recorded.
-func (h *Host) checkThrottled(ctx context.Context, id string, timeout time.Duration) error {
+func (h *Host) checkThrottled(ctx context.Context, id string, route string, timeout time.Duration) (err error) {
+	started := time.Now()
+	defer func() {
+		if err != nil {
+			h.logSyncFailure(route, id, "prepare", started, timeout, err)
+		}
+	}()
 	due := func(e StoreEntry) bool {
 		if e.Remote == "" {
 			return false
@@ -68,7 +74,9 @@ func (h *Host) checkThrottled(ctx context.Context, id string, timeout time.Durat
 		// Asked again: the call this one waited behind may have been the
 		// attempt.
 		if due(e) {
-			_ = h.attempt(ctx, st, timeout, l.Fetch)
+			_ = h.attempt(ctx, st, route, timeout, func(ctx context.Context) (wsledger.SyncReport, error) {
+				return l.FetchWithTimeout(ctx, timeout, localTimeout)
+			})
 		}
 		return nil
 	})
@@ -84,14 +92,14 @@ func (h *Host) PreRead(ctx context.Context, id string) error {
 	if h.PollerRunning() {
 		return nil
 	}
-	return h.checkThrottled(ctx, id, preReadTimeout)
+	return h.checkThrottled(ctx, id, "preread", preReadTimeout)
 }
 
 // CheckAll is the lead-session-start check: a throttled fetch of every
 // registered store, whether or not a daemon polls and whatever the tracker
 // knob says. It reports nothing; a store that fails stays as it was.
 func (h *Host) CheckAll(ctx context.Context) {
-	h.forEachStore(ctx, func(id string) { _ = h.checkThrottled(ctx, id, networkTimeout) })
+	h.forEachStore(ctx, func(id string) { _ = h.checkThrottled(ctx, id, "check-all", networkTimeout) })
 }
 
 // PollOnce is one round of the background poll: an unthrottled fetch of
@@ -100,20 +108,26 @@ func (h *Host) CheckAll(ctx context.Context) {
 // kept every store's sync standing changed nothing.
 func (h *Host) PollOnce(ctx context.Context) (changed bool) {
 	h.forEachStore(ctx, func(id string) {
-		_ = h.withNet(ctx, id, func(ctx context.Context, st *store, e StoreEntry, l *wsledger.Ledger) error {
+		started := time.Now()
+		err := h.withNet(ctx, id, func(ctx context.Context, st *store, e StoreEntry, l *wsledger.Ledger) error {
 			before := pollStamp(e.Dir)
 			_ = h.locked(st, func() error {
 				h.trySweep(st)
 				return nil
 			})
 			if e.Remote != "" {
-				_ = h.attempt(ctx, st, networkTimeout, l.Fetch)
+				_ = h.attempt(ctx, st, "poll", networkTimeout, func(ctx context.Context) (wsledger.SyncReport, error) {
+					return l.FetchWithTimeout(ctx, networkTimeout, localTimeout)
+				})
 			}
 			if pollStamp(e.Dir) != before {
 				changed = true
 			}
 			return nil
 		})
+		if err != nil {
+			h.logSyncFailure("poll", id, "prepare", started, networkTimeout, err)
+		}
 	})
 	return changed
 }

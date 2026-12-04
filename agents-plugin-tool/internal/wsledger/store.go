@@ -396,7 +396,20 @@ func (l *Ledger) CloneID() string { return l.clone }
 // withLock serializes against this instance and, through a file lock in
 // the store directory, against every other process using the directory.
 func (l *Ledger) withLock(ctx context.Context, fn func() error) error {
-	l.mu.Lock()
+	if !l.mu.TryLock() {
+		retry := time.NewTicker(20 * time.Millisecond)
+		defer retry.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-retry.C:
+			}
+			if l.mu.TryLock() {
+				break
+			}
+		}
+	}
 	defer l.mu.Unlock()
 	locked, err := l.lock.TryLockContext(ctx, 20*time.Millisecond)
 	if err != nil {
@@ -474,11 +487,13 @@ func (l *Ledger) withNetAndLock(ctx context.Context, fn func() error) error {
 
 // stepFn runs one local step of a call that talks to the remote: the part
 // that reads or changes the store directory, between two network phases.
-type stepFn func(fn func() error) error
+type stepFn func(fn func(context.Context) error) error
 
 // held is the stepFn of a caller that holds the store lock across its
 // whole call, network included (Register, Restore, WikiSave).
-func held(fn func() error) error { return fn() }
+func heldAt(ctx context.Context) stepFn {
+	return func(fn func(context.Context) error) error { return fn(ctx) }
+}
 
 // gated runs fn through Options.ApplyGate.
 func (l *Ledger) gated(fn func() error) error {
@@ -493,14 +508,23 @@ func (l *Ledger) gated(fn func() error) error {
 // the store lock, and what it received is counted into rep. Between two
 // steps any process may append, reload, or close a batch, so a step that
 // writes from this instance's view refreshes first.
-func (l *Ledger) stepper(ctx context.Context, rep *SyncReport) stepFn {
-	return func(fn func() error) error {
-		return l.gated(func() error {
+func (l *Ledger) stepper(parent context.Context, rep *SyncReport) stepFn {
+	return func(fn func(context.Context) error) error {
+		budget := phaseBudgets(parent).local
+		ctx, cancel := context.WithTimeout(parent, budget)
+		defer cancel()
+		started := time.Now()
+		err := l.gated(func() error {
 			return l.withLock(ctx, func() error {
 				defer func() { rep.Received += l.received }()
-				return fn()
+				ctx, err := l.refSnapshot(ctx)
+				if err != nil {
+					return err
+				}
+				return fn(ctx)
 			})
 		})
+		return stageError("sync/local", started, budget, err)
 	}
 }
 
@@ -1198,7 +1222,7 @@ func (l *Ledger) Sync(ctx context.Context) (SyncReport, error) {
 		step := l.stepper(ctx, &rep)
 		defer l.noteUnpublishedStep(ctx, step)
 		remote := false
-		if err := step(func() error {
+		if err := step(func(ctx context.Context) error {
 			if err := l.refresh(ctx); err != nil {
 				return err
 			}
@@ -1234,7 +1258,7 @@ func (l *Ledger) Sync(ctx context.Context) (SyncReport, error) {
 				return err
 			}
 			again := false
-			if err := l.fetchRemote(ctx, step, func() error {
+			if err := l.fetchRemote(ctx, step, func(ctx context.Context) error {
 				if err := l.refresh(ctx); err != nil {
 					return err
 				}
@@ -1269,33 +1293,61 @@ func (l *Ledger) Sync(ctx context.Context) (SyncReport, error) {
 // into a local commit when new events arrived. With no remote it verifies
 // local refs. Like Sync, it holds the store lock only for its local steps.
 func (l *Ledger) Fetch(ctx context.Context) (SyncReport, error) {
+	return l.FetchWithTimeout(ctx, time.Minute, time.Minute)
+}
+
+// FetchWithTimeout gives network and local work independent budgets, both
+// bounded by the caller's cancellation and deadline.
+func (l *Ledger) FetchWithTimeout(parent context.Context, networkBudget, localBudget time.Duration) (SyncReport, error) {
+	parent = context.WithValue(parent, phaseBudgetKey{}, budgets{networkBudget, localBudget})
 	var rep SyncReport
-	err := l.withNet(ctx, func() error {
-		step := l.stepper(ctx, &rep)
-		defer l.noteUnpublishedStep(ctx, step)
-		receive := func() error {
-			closed, err := l.receiveClose(ctx)
-			rep.Closed = closed
-			return err
-		}
+	err := l.withNet(parent, func() error {
 		remote := false
-		if err := step(func() error {
-			if err := l.refresh(ctx); err != nil {
-				return err
-			}
-			if remote = l.hasRemote(ctx); remote {
-				return nil
-			}
-			return receive()
-		}); err != nil || !remote {
+		local := func(stage string, f *fetched) error {
+			ctx, cancel := context.WithTimeout(parent, localBudget)
+			defer cancel()
+			started := time.Now()
+			err := l.gated(func() error {
+				return l.withLock(ctx, func() error {
+					defer func() { rep.Received += l.received }()
+					var err error
+					ctx, err = l.refSnapshot(ctx)
+					if err != nil {
+						return err
+					}
+					if f != nil {
+						if err := l.absorbFetched(ctx, *f); err != nil {
+							return err
+						}
+					}
+					if err := l.refresh(ctx); err != nil {
+						return err
+					}
+					remote = l.hasRemote(ctx)
+					if f != nil || !remote {
+						closed, err := l.receiveClose(ctx)
+						rep.Closed = rep.Closed || closed
+						if err != nil {
+							return err
+						}
+					}
+					l.noteUnpublished(ctx)
+					return nil
+				})
+			})
+			return stageError(stage, started, localBudget, err)
+		}
+		if err := local("fetch/prepare", nil); err != nil || !remote {
 			return err
 		}
-		return l.fetchRemote(ctx, step, func() error {
-			if err := l.refresh(ctx); err != nil {
-				return err
-			}
-			return receive()
-		})
+		ctx, cancel := context.WithTimeout(parent, networkBudget)
+		started := time.Now()
+		f, err := l.fetchNetwork(ctx)
+		cancel()
+		if err != nil {
+			return stageError("fetch/network", started, networkBudget, err)
+		}
+		return local("fetch/absorb", &f)
 	})
 	l.finishReport(&rep)
 	return rep, err
@@ -1305,7 +1357,7 @@ func (l *Ledger) Fetch(ctx context.Context) (SyncReport, error) {
 // Sync, whatever the call's outcome. A step that cannot run (the gate
 // refuses, ctx is over) leaves the warnings as they were.
 func (l *Ledger) noteUnpublishedStep(ctx context.Context, step stepFn) {
-	_ = step(func() error {
+	_ = step(func(ctx context.Context) error {
 		l.noteUnpublished(ctx)
 		return nil
 	})
