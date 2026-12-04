@@ -1890,6 +1890,8 @@
   "js.onboarding.vrm.official_title": "Werkschaft 公式アバター",
   "js.onboarding.vrm.open_messenger": "メッセンジャーを開く →",
   "js.onboarding.vrm.packs": "インストール済みのアバター",
+  "js.onboarding.vrm.agents_default_hint": "自動ではハーネスの既定モデルを使用します。エージェント設定でティアの上書きを定義できます。",
+  "js.onboarding.vrm.persona_note": "3D VRM パックの既定ペルソナとは独立して、ソウルのペルソナをカスタマイズできます。",
   "js.onboarding.vrm.pick_persona": "話し方 (ペルソナ) を選ぶ →",
   "js.onboarding.vrm.ready": "完了 — これで {0} があなたの 3D コンパニオンです。",
   "js.onboarding.vrm.save_failed": "コンパニオンの設定を保存できませんでした。",

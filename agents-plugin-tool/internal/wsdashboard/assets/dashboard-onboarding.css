@@ -291,3 +291,19 @@
   .wob-pulse, .wob-attempt-text::before, .wob-loading::before { animation: none; }
   .wob-btn, .wob-toc-item, .wob-toc-n, .wob-seg-btn, .wob-tier, .wob-card, .wob-link-pill, .wob-ht-tab { transition: none; }
 }
+
+/* Companion launch bindings use the same tonal controls in either theme. */
+.wob-agent { min-width: 0; margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--wob-wash); overflow-wrap: anywhere; }
+.wob-agent-label { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 13px; font-weight: 650; }
+.wob-agent-select { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; border: 0; border-radius: 8px; padding: 9px 10px;
+  background: var(--wb-muted); color: var(--wb-fg); font: 12px/1.4 var(--wb-mono); text-overflow: ellipsis; }
+.wob-agent-select:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.wob-agent-select:disabled { opacity: .6; }
+.wob-agent-readback { display: inline-block; max-width: 100%; box-sizing: border-box; margin-top: 8px; padding: 5px 9px; border-radius: 10px;
+  background: var(--wb-card); color: var(--wb-muted-fg); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.wob-agent-readback.ok { color: var(--wb-ok); background: color-mix(in srgb, var(--wb-ok) 12%, transparent); }
+.wob-agent-readback.warn { color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, transparent); }
+.wob-agent-readback.fail { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 12%, transparent); }
+.wob-agent .wob-link { margin-inline-start: 6px; }
+.wob-persona { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
+.wob-persona .wob-link-pill { height: auto; min-height: 27px; max-width: 100%; white-space: normal; line-height: 1.4; padding-block: 6px; }

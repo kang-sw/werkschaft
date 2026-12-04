@@ -287,3 +287,224 @@ test("installed packs offer a quick pick", async () => {
   assert.equal(q(p, ".wob-pack[data-pack=b]").getAttribute("data-active"), "1");
   assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "b" }, { scope: "global", key: LEVEL, value: "avatar" }]);
 });
+
+const WORK = "dashboard.companion_work_tier", BODY = "dashboard.companion_body_tier";
+const AGENTS = "/api/companion/agents";
+const agentSelect = (p, id = "work") => q(p, `[data-onboarding-agent=${id}]`);
+const readback = (p, id = "work") => q(p, `[data-companion-agent-readback=${id}]`);
+const resolution = (extra) => Object.assign({ configured: "auto", harness: "claude", model: "sonnet", effort: "high", available: true }, extra);
+const agentData = (extra) => ({ resolved_agents: Object.assign({
+  work: resolution(), body: resolution({ model: "haiku", effort: "" }),
+  options: [{ value: "auto", kind: "auto" }, { value: "codex.large", kind: "harness", harness: "codex", model: "gpt-5", effort: "high" },
+    { value: "agy.small", kind: "harness", harness: "agy", model: "gemini" }]
+}, extra) });
+function agentPage({ level = "messenger", work = "auto", body = "auto", pack = "", data = agentData(), overrides = {} } = {}) {
+  let opened = "";
+  const p = open({ routes: Object.assign({
+    "GET /api/config/snapshot": snap([{ key: LEVEL, value: level }, { key: WORK, value: work }, { key: BODY, value: body }, { key: PACK, value: pack }]),
+    [AGENTS]: data
+  }, overrides), build: (_doc, win) => { win.wsOpenSettings = (href) => { opened = href; }; } });
+  p.opened = () => opened;
+  return p;
+}
+async function changeAgent(p, value, id = "work") {
+  const select = agentSelect(p, id);
+  select.value = value;
+  select.dispatchEvent({ type: "change" });
+  await flush();
+}
+function deferred() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+}
+function noBrainOrSoul(p) {
+  assert.equal(p.log.some(c => /brain|warm|\/api\/companion\/soul/.test(c.url)), false);
+}
+
+test("Step 3 shows live Brain binding, saves explicit global tier and resets auto without losing selection", async () => {
+  let value = "auto", gets = 0;
+  const p = agentPage({ overrides: {
+    [AGENTS]: () => { gets++; return agentData({ work: resolution({ configured: value, harness: value === "auto" ? "claude" : "codex" }) }); },
+    "POST /api/config/set": (_url, opts) => { value = JSON.parse(opts.body).value; return { ok: true }; },
+    "POST /api/config/reset": () => { value = "auto"; return { ok: true }; }
+  } });
+  await flush();
+  assert.ok(agentSelect(p));
+  assert.equal(agentSelect(p, "body"), null);
+  assert.match(readback(p).text(), /claude · sonnet · high/);
+  assert.equal(readback(p).classList.contains("ok"), true);
+  assert.equal(agentSelect(p).value, "");
+  await changeAgent(p, "codex.large");
+  assert.deepEqual(sets(p).at(-1), { scope: "global", key: WORK, value: "codex.large" });
+  assert.equal(agentSelect(p).value, "codex.large");
+  assert.equal(gets, 2);
+  assert.match(readback(p).text(), /codex/);
+  assert.equal(NS(p).controller().state.snapshot.entries.find(e => e.key === WORK).value, "codex.large");
+  await changeAgent(p, "");
+  assert.deepEqual(fetches(p, "/api/config/reset").at(-1), { scope: "global", key: WORK });
+  assert.equal(agentSelect(p).value, "");
+  assert.equal(gets, 3);
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
+  q(p, "[data-onboarding-persona]").click();
+  assert.equal(p.opened(), "/settings?section=companion_soul");
+  noBrainOrSoul(p);
+});
+
+test("stale initial and post-save readbacks cannot revert a selection or publish over a later save", async () => {
+  const old = deferred(), refresh = deferred(), write = deferred();
+  let gets = 0;
+  const p = agentPage({ overrides: {
+    [AGENTS]: () => { gets++; return gets === 1 ? old.promise : gets === 2 ? refresh.promise : agentData({ work: resolution({ configured: "agy.small", harness: "agy" }) }); },
+    "POST /api/config/set": () => write.promise
+  } });
+  await flush();
+  // No options have loaded; the current explicit config is still editable.
+  const select = agentSelect(p);
+  const option = p.doc.createElement("option"); option.value = "codex.large"; select.appendChild(option);
+  await changeAgent(p, "codex.large");
+  assert.equal(agentSelect(p).disabled, true);
+  old.resolve(agentData()); await flush();
+  assert.equal(agentSelect(p).value, "codex.large");
+  assert.equal(readback(p).text(), "js.settings.companion.agents.loading", "stale initial GET was ignored");
+  write.resolve({ ok: true }); await flush();
+  assert.equal(agentSelect(p).value, "codex.large", "refresh in flight preserves saved choice");
+  const agy = p.doc.createElement("option"); agy.value = "agy.small"; agentSelect(p).appendChild(agy);
+  await changeAgent(p, "agy.small");
+  assert.equal(agentSelect(p).value, "agy.small");
+  assert.match(readback(p).text(), /agy/);
+  refresh.resolve(agentData({ work: resolution({ configured: "auto", harness: "stale" }) })); await flush();
+  assert.equal(agentSelect(p).value, "agy.small");
+  assert.doesNotMatch(readback(p).text(), /stale/);
+  assert.equal(sets(p).length, 2);
+  noBrainOrSoul(p);
+});
+
+test("a failed global binding save rolls back and keeps the existing readback usable", async () => {
+  const p = agentPage({ work: "codex.large", overrides: { "POST /api/config/set": { status: 500, body: { error: "disk" } } } });
+  await flush();
+  await changeAgent(p, "agy.small");
+  assert.equal(agentSelect(p).value, "codex.large");
+  assert.equal(agentSelect(p).disabled, false);
+  assert.match(q(p, ".wob-feedback").text(), /save_failed/);
+  assert.equal(p.log.filter(c => c.url === AGENTS).length, 1, "a failed write does not pretend to refresh");
+  noBrainOrSoul(p);
+});
+
+test("missing bindings remain selectable with unavailable and fallback readbacks; completion stays non-blocking", async () => {
+  const p = agentPage({ work: "missing.large", data: agentData({
+    work: resolution({ configured: "missing.large", available: false, fallback_reason: "missing slot" })
+  }) });
+  await flush();
+  assert.equal(agentSelect(p).value, "missing.large");
+  assert.match(agentSelect(p).options.find(o => o.value === "missing.large").text(), /custom/);
+  assert.equal(readback(p).classList.contains("fail"), true);
+  assert.match(readback(p).text(), /unavailable/);
+  assert.match(q(p, "[data-companion-agent-fallback=work]").text(), /missing slot/);
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
+  assert.equal(q(p, "[data-onboarding-agent-default]"), null);
+  noBrainOrSoul(p);
+});
+
+test("auto-only default-model guidance follows role availability and links Agents settings", async () => {
+  for (const available of [true, false]) {
+    const p = agentPage({ data: agentData({ work: resolution({ available, model: "", fallback_reason: available ? "" : "not authenticated" }), options: [{ value: "auto", kind: "auto" }] }) });
+    await flush();
+    const hint = q(p, "[data-onboarding-agent-default=work]");
+    assert.equal(!!hint, available);
+    if (available) {
+      assert.match(readback(p).text(), /claude · js.settings.companion.agents.default_model/);
+      q(p, "[data-onboarding-agent-settings]").click();
+      assert.equal(p.opened(), "/settings?section=agents");
+    } else {
+      assert.equal(readback(p).classList.contains("fail"), true);
+      assert.match(q(p, "[data-companion-agent-fallback]").text(), /not authenticated/);
+    }
+    noBrainOrSoul(p);
+  }
+  const mixed = agentPage({ level: "avatar", data: agentData({
+    work: resolution({ available: false }), body: resolution({ model: "" }), options: [{ value: "auto", kind: "auto" }]
+  }) });
+  await flush();
+  assert.equal(q(mixed, "[data-onboarding-agent-default=work]"), null);
+  assert.ok(q(mixed, "[data-onboarding-agent-default=body]"));
+});
+
+test("agy terms show once for visible explicit harness, alias or bundle bindings, never auto", async () => {
+  for (const opts of [
+    { work: "agy.small", body: "agy.small", level: "avatar" },
+    { work: "custom-alias", data: agentData({ options: [{ value: "custom-alias", kind: "alias", target: "agy.small", harness: "agy" }] }) },
+    { work: "smart-bundle", data: agentData({ options: [{ value: "smart-bundle", kind: "bundle", harness: "agy" }] }) },
+    { work: "agy.missing", data: agentData({ options: [{ value: "auto", kind: "auto" }] }) }
+  ]) {
+    const p = agentPage(opts); await flush();
+    assert.equal(qa(p, "[data-companion-agent-terms]").length, 1);
+    assert.equal(q(p, "[data-companion-agent-terms]").text(), "js.lead.agy.terms");
+  }
+  for (const opts of [
+    { body: "agy.small" }, // hidden body is irrelevant in messenger mode
+    { data: agentData({ work: resolution({ harness: "agy" }) }) }, // auto is not explicit consent
+    { level: "off", work: "agy.small" }
+  ]) {
+    const p = agentPage(opts); await flush();
+    assert.equal(q(p, "[data-companion-agent-terms]"), null);
+  }
+});
+
+test("avatar has both roles between choice and cards, independent persona guidance with or without a pack", async () => {
+  for (const pack of ["", "alice"]) {
+    const p = agentPage({ level: "avatar", pack, work: "auto", body: "agy.small", data: agentData({
+      work: resolution({ available: false, fallback_reason: "offline" })
+    }) });
+    await flush();
+    assert.ok(agentSelect(p, "work")); assert.ok(agentSelect(p, "body"));
+    const tiers = q(p, ".wob-vrm").children.filter(n => n.classList.contains("wob-tier")).map(n => n.dataset.tier);
+    assert.deepEqual(tiers.slice(0, 4), ["about", "enable", "agents", "official"]);
+    assert.equal(agentSelect(p, "body").value, "agy.small");
+    assert.ok(readback(p, "body"));
+    assert.equal(qa(p, "[data-onboarding-persona]").length, 1);
+    assert.match(q(p, "[data-onboarding-persona-note]").text(), /vrm.persona_note/);
+    q(p, "[data-onboarding-persona]").click();
+    assert.equal(p.opened(), "/settings?section=companion_soul");
+    assert.equal(item(p, "vrm").getAttribute("data-status"), pack ? "done" : "todo");
+    await changeAgent(p, "codex.large", "body");
+    assert.deepEqual(sets(p).at(-1), { scope: "global", key: BODY, value: "codex.large" });
+    noBrainOrSoul(p);
+  }
+});
+
+test("older-daemon 404 degrades to load_failed and preserves custom selections, persona and VRM import", async () => {
+  const p = agentPage({ level: "avatar", work: "custom.large", data: { status: 404, body: { error: "upgrade_required" } }, overrides: {
+    "POST /api/companion/packs/import-vrm": { id: "alice", name: "Alice" }
+  } });
+  await flush();
+  assert.equal(agentSelect(p).value, "custom.large");
+  assert.equal(readback(p).classList.contains("warn"), true);
+  assert.equal(readback(p).text(), "js.settings.companion.agents.load_failed");
+  assert.ok(q(p, "[data-onboarding-persona]"));
+  await NS(p).controller().stepApi.handleFile({ name: "alice.vrm", size: 2048 }); await flush();
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
+  assert.ok(q(p, "[data-onboarding-persona-note]"));
+  noBrainOrSoul(p);
+});
+
+test("disposing Step 3 ignores a pending companion readback", async () => {
+  const pending = deferred();
+  const p = agentPage({ overrides: { [AGENTS]: () => pending.promise } });
+  await flush();
+  NS(p).open("workflow"); await flush();
+  pending.resolve(agentData()); await flush();
+  assert.equal(chapter(p), "workflow");
+  assert.equal(agentSelect(p), null);
+});
+
+test("off does not load launch bindings or persona, and Companion sources stay below the byte cap", async () => {
+  const p = agentPage({ level: "off" }); await flush();
+  assert.equal(agentSelect(p), null);
+  assert.equal(q(p, "[data-onboarding-persona]"), null);
+  assert.equal(p.log.some(c => c.url === AGENTS), false);
+  noBrainOrSoul(p);
+  const fs = require("node:fs"), path = require("node:path");
+  for (const file of [__filename, path.join(__dirname, "../assets/dashboard-onboarding-vrm.js")])
+    assert.ok(fs.statSync(file).size < 40960, file);
+});
