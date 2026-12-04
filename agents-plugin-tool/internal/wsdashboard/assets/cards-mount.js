@@ -194,6 +194,7 @@
     markDrop(null); drawZone(null);
     if (window.WsGalPreview) { window.WsGalPreview.dragEnd(); window.WsGalPreview.springStop(); window.WsGalPreview.hide(); }
     if (launchUI && launchUI.reset) launchUI.reset();
+    onCardsUnmountGlobal();
     if (maxed) {
       clearSheetWidth(maxed);
       if (maxed.files) {
@@ -225,7 +226,7 @@
     });
     pageEls = {}; paneEls = {}; splitEls = {}; divEls = {};
     Object.keys(dotEls).forEach(function (k) {
-      if (k === "main" || k === G.PLUS || k.indexOf("sys:") === 0) return;
+      if (k === "main" || k === G.PLUS || k.indexOf("sys:") === 0 || k.indexOf("global:") === 0) return;
       var n = dotEls[k]; if (n.parentNode) n.parentNode.removeChild(n); delete dotEls[k];
     });
     zoomByKey.clear(); openN = 0; openTick = null;
@@ -295,6 +296,7 @@
       sync();
       cards.slice().forEach(function (c) { if (c.k.unpinCloses && !c.pinned) c.close(); });
       cards.forEach(function (c) { c.paint(); });
+      onCardsMountGlobal(first);
       board.insertBefore(toolbar, board.firstChild);
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
       persist();
@@ -402,7 +404,15 @@
     refreshLaunch: function () { if (launchUI) launchUI.refresh(); },
     showSys: showSys,
     sysPageEl: function (id) { return sysPageEls[id] || null; },
-    activeSys: function () { return gal ? G.sysAt(gal, curPos()) : null; },
+    activeSys: function () { return gal ? G.sysAt(gal, curPos(), globalCount()) : null; },
+    registerGlobalKind: registerGlobalKind,
+    showGlobal: showGlobal,
+    globalPanels: function () { return globalPanels.slice(); },
+    activeGlobal: function () {
+      if (!gal) return null;
+      var gi = G.globalAt(gal, curPos(), globalCount());
+      return gi >= 0 ? globalPanels[gi].id : null;
+    },
     onGalleryChange: function (fn) { if (typeof fn === "function") galListeners.push(fn); },
     galleryWidth: function () { return bgalW; },
     docked: function () { return pinned().map(function (u) { return u.el; }); },
