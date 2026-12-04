@@ -45,6 +45,8 @@
     var legacyEntry = byKey["dashboard.voice_backend"];
     var sharedEntry = byKey["dashboard.voice_openrouter_shared_key"];
     var str = function (k) { return byKey[k] ? String(byKey[k].value || "").trim() : ""; };
+    var chunkEntry = byKey["dashboard.voice_silence_chunking"];
+    var ms = parseInt(str("dashboard.voice_silence_threshold_ms"), 10);
 
     var storedOrder = parseOrderString(orderEntry ? String(orderEntry.value || "") : "");
     var legacyBackend = legacyEntry ? String(legacyEntry.value || "").trim() : "";
@@ -65,7 +67,9 @@
       openrouterModel: str("dashboard.voice_openrouter_model"),
       voiceModel: str("dashboard.voice_model"),
       pttDuckVolumePercent: duckPercent(byKey["dashboard.voice_ptt_duck_volume_percent"] && byKey["dashboard.voice_ptt_duck_volume_percent"].value),
-      language: str("dashboard.voice_language")
+      language: str("dashboard.voice_language"),
+      silenceChunking: !(chunkEntry && (chunkEntry.value === false || chunkEntry.value === "false")),
+      silenceThresholdMs: ms > 0 ? Math.min(3000, Math.max(200, ms)) : 500
     };
   }
 
@@ -137,6 +141,7 @@
       : null;
     sectionEl.append(head, plWrap, hintEl, liveEl, noticeEl, rowsEl);
     if (vmod) sectionEl.append(vmod.languageEl);
+    if (vmod && vmod.chunkingEl) sectionEl.append(vmod.chunkingEl);
 
     var duckRow = el("label", "vduck");
     var duckCopy = el("span", "vduck-copy");
@@ -176,7 +181,9 @@
       openrouterModel: "",
       voiceModel: "",
       pttDuckVolumePercent: 15,
-      language: ""
+      language: "",
+      silenceChunking: true,
+      silenceThresholdMs: 500
     };
     var nativeStatus = readNativeStatus();
     var nativeUnsub = null;

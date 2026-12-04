@@ -223,7 +223,7 @@ func TestSlashCommandRestoresAsSelection(t *testing.T) {
 	restore := composerFunc(t, dash, "restoreHeld") + composerFunc(t, dash, "restoreHeldNow") + composerFunc(t, dash, "validCloseRequests") + composerFunc(t, dash, "validPicks") + composerFunc(t, dash, "validConsoles")
 	send := composerSendSource(t, dash)
 	runNode(t, "slash restore", selectionCodecSource(t)+`var bselections = [], mpend = null;`+slashDOM+mention+slashPrelude+`
-var imgSeq = 0, chips = {}, bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], holdSync = false, MARKER = "\\[Image #([1-9][0-9]{0,5})\\]";
+var imgSeq = 0, chips = {}, bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false, holdSync = false, MARKER = "\\[Image #([1-9][0-9]{0,5})\\]";
 function allNums() { return markerNums(ctext.value); } function syncMarkers() {}
 function markerNums(text) { var out = {}, re = new RegExp(MARKER, "g"), m; while ((m = re.exec(text))) out[+m[1]] = true; return out; }
 function marker(n) { return "[Image #" + n + "]"; }

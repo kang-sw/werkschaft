@@ -222,7 +222,7 @@
   function shHolds(x) {
     try { return !!(x.el.contentWindow.wsHoldsDraft && x.el.contentWindow.wsHoldsDraft()); } catch (e) { return false; }
   }
-  function shDrafts() { return shFrames.some(shHolds); }
+  function shDrafts() { return shFrames.some(shHolds) || !!(shSettingsEntry && shHolds(shSettingsEntry)) || hasRepoSettingsDrafts(); }
   function shSend(ent, kind, m) {
     m = m || {};
     m.wsShell = kind;

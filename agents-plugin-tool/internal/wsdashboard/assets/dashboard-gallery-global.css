@@ -1,0 +1,247 @@
+/* 3-section pinned gallery rail (Global section), host-anchored global panel
+   cards, unavailable-capability placeholders, Scratchpad notes, and card menu.
+   Borderless Material tonal surfaces using canonical --wb-* tokens; no
+   will-change or parent-relational pseudo-class selectors. */
+
+/* --- Global rail section --------------------------------------------------- */
+.gal-group-global {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 2px 0;
+  border-radius: 8px;
+  transition: background .12s ease;
+}
+.gal-group-global.drop {
+  background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 62%, transparent);
+}
+.gal-dot.global {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--wb-muted-fg);
+  background: transparent;
+}
+.gal-dot.global:hover {
+  color: var(--wb-fg);
+  background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-muted));
+}
+.gal-dot.global.active,
+.gal-dot.global.on {
+  color: var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+}
+.gal-dot.global .gal-dot-icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* Empty global drop slot: subtle placeholder when 0 global panels exist;
+   expands and highlights during an eligible card drag. */
+.gal-global-drop-empty {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: color-mix(in srgb, var(--wb-muted-fg) 58%, transparent);
+  background: color-mix(in srgb, var(--wb-muted) 45%, transparent);
+  transition: background .12s ease, color .12s ease, transform .12s ease;
+}
+.gal-global-drop-empty .li {
+  width: 12px;
+  height: 12px;
+}
+#bgal.gal-drag-global-ok .gal-global-drop-empty {
+  width: 26px;
+  height: 30px;
+  color: var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 52%, transparent);
+}
+#bgal.gal-drag-global-ok .gal-group-global.drop .gal-global-drop-empty {
+  background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card));
+}
+
+/* --- Global panel slide & full-fill card shell ----------------------------- */
+.gal-global-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+.gal-global-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--wb-card);
+}
+.gal-global-card > .bc-in {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.gal-global-card > .bc-in > .bc-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.gal-global-card > .bc-in > .bc-body > .fpane {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* --- Unavailable-capability placeholder (history / remote LAN) ------------- */
+.gal-global-unavail {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 24px;
+  text-align: center;
+  background: var(--wb-surface-low, color-mix(in srgb, var(--wb-muted) 55%, var(--wb-card)));
+  color: var(--wb-fg);
+}
+.gal-global-unavail-ic {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--wb-muted) 80%, var(--wb-card));
+  color: var(--wb-muted-fg);
+}
+.gal-global-unavail-ic .li {
+  width: 18px;
+  height: 18px;
+}
+.gal-global-unavail-t {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--wb-fg);
+}
+.gal-global-unavail-d {
+  margin: 0;
+  max-width: 320px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--wb-muted-fg);
+}
+.gal-global-unavail-meta {
+  max-width: 340px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--wb-muted) 75%, var(--wb-card));
+  color: var(--wb-muted-fg);
+  font-family: var(--wb-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+/* --- Scratchpad card body (Session & Global) ------------------------------- */
+.sp-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  background: var(--wb-card);
+}
+.sp-title {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--wb-fg);
+  background: color-mix(in srgb, var(--wb-muted) 70%, var(--wb-card));
+}
+.sp-title:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--wb-primary) 55%, transparent);
+  outline-offset: -1px;
+}
+.sp-title[readonly],
+.sp-body[readonly] {
+  background: color-mix(in srgb, var(--wb-muted) 45%, var(--wb-card));
+  color: var(--wb-muted-fg);
+}
+.sp-body {
+  flex: 1 1 auto;
+  min-height: 120px;
+  width: 100%;
+  resize: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-family: var(--wb-sans);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--wb-fg);
+  background: color-mix(in srgb, var(--wb-muted) 58%, var(--wb-card));
+}
+.sp-body:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--wb-primary) 55%, transparent);
+  outline-offset: -1px;
+}
+.sp-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+  padding: 0 2px;
+}
+.sp-count {
+  font-variant-numeric: tabular-nums;
+}
+.sp-count.warn {
+  color: var(--wb-fail);
+  font-weight: 600;
+}
+.sp-status {
+  color: var(--wb-muted-fg);
+}
+.sp-fold-line {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* --- Card header menu button & .lmenu danger tone -------------------------- */
+.bc-menu[hidden] {
+  display: none;
+}
+.gal-card-menu button.danger {
+  color: var(--wb-fail);
+}
+.gal-card-menu button.danger:hover,
+.gal-card-menu button.danger:focus-visible {
+  background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card));
+}

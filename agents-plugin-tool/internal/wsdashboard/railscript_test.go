@@ -616,7 +616,7 @@ var WsRail = window.WsRail, rid = "sess1", live = true, railStore = memStore();
 var shell = false, framed = false, mode = "live";
 var grid = new El("grid", { "data-tab": "convo" });
 var ctext = { value: "", selectionStart: 0, selectionEnd: 0, setSelectionRange: function (a, b) { this.selectionStart = a; this.selectionEnd = b; } };
-var mentions = [], mentionWas = "", imgs = [], imgSeq = 0, chips = {}, cchips = {}, items = {}, openState = {}, boardAnswers = {}, notes = [], bmentions = [], closeRequests = [], wpicks = [], wconsoles = [];
+var mentions = [], mentionWas = "", imgs = [], imgSeq = 0, chips = {}, cchips = {}, items = {}, openState = {}, boardAnswers = {}, notes = [], bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false;
 var ccmd = {}, cmdSel = null, bselections = [];
 function outboxUnsent() { return false; }
 function marker(n) { return "[Image #" + n + "]"; }
@@ -691,7 +691,7 @@ check("the saved web picks", [saved.wpicks, saved.wconsoles], [[{ url: "http://l
 check("the guard asks while a pasted image is held", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
 
 // a reload of the page: empty composer and state, then the restore
-ctext.value = ""; mentions = []; imgs = []; chips = {}; items = {}; openState = {}; boardAnswers = {}; bmentions = []; closeRequests = []; wpicks = []; wconsoles = []; grid.setAttribute("data-tab", "convo");
+ctext.value = ""; mentions = []; imgs = []; chips = {}; items = {}; openState = {}; boardAnswers = {}; bmentions = []; closeRequests = []; wpicks = []; wconsoles = []; voiceInput = false; grid.setAttribute("data-tab", "convo");
 restoreDraft(draftStore.load(rid));
 check("the board mentions come back", bmentions, [{ topic: "plan", id: "3", entry: "e7", text: "picked text" }]);
 check("close requests survive reload without needing their topics", closeRequests, [{ topic: "gone", reason: "" }, { topic: "plan", reason: "done" }]);
@@ -712,7 +712,7 @@ check("a non-empty composer keeps its text", ctext.value, "typed");
 
 // a slash command selection alone is a draft, kept with its arguments
 closeRequests = [];
-ctext.value = ""; imgs = []; chips = {}; boardAnswers = {}; openState = {}; bmentions = []; wpicks = []; wconsoles = []; grid.setAttribute("data-tab", "convo");
+ctext.value = ""; imgs = []; chips = {}; boardAnswers = {}; openState = {}; bmentions = []; wpicks = []; wconsoles = []; voiceInput = false; grid.setAttribute("data-tab", "convo");
 cmdSel = { name: "compact", args: "keep the plan" };
 listeners.input(); advance(400);
 check("the saved command", JSON.parse(railStore.load("ws.dashboard.draft.sess1")).cmd, { name: "compact", args: "keep the plan" });
@@ -736,7 +736,7 @@ ctext.value = ""; imgs = []; chips = {}; items = {}; boardAnswers = {};
 
 // a send clears the draft; what is left is saved again as the next draft
 closeRequests = [];
-ctext.value = ""; imgs = []; chips = {}; boardAnswers = {}; openState = {}; bmentions = []; wpicks = []; wconsoles = []; grid.setAttribute("data-tab", "convo");
+ctext.value = ""; imgs = []; chips = {}; boardAnswers = {}; openState = {}; bmentions = []; wpicks = []; wconsoles = []; voiceInput = false; grid.setAttribute("data-tab", "convo");
 saveDraft();
 check("cleared at once", railStore.load("ws.dashboard.draft.sess1"), null);
 advance(400);

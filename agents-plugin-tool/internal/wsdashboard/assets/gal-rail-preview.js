@@ -203,14 +203,16 @@
       if (cfg.isOverview && cfg.isOverview()) { hide(); return; }
       var st = cfg.getState ? cfg.getState() : null;
       if (!st || !st.gal) { hide(); return; }
+      var isGlobalDrop = !!(dotEl.hasAttribute("data-global-drop") || dotEl.classList.contains("gal-group-global"));
+      var globalId = dotEl.getAttribute("data-global") || "";
       var pos = parseInt(dotEl.getAttribute("data-pos"), 10);
-      if (isNaN(pos)) { hide(); return; }
+      if (!isGlobalDrop && isNaN(pos)) { hide(); return; }
       var n = st.gal.pages ? st.gal.pages.length : 0;
       var toKey = isDrag ? dropActionKey(to) : "";
       var sysId = dotEl.getAttribute("data-sys") || "";
-      var kind = sysId ? "sys" : pos < 0 ? "home" : pos >= n ? "plus" : "page";
+      var kind = isGlobalDrop ? "global-drop" : globalId ? "global" : sysId ? "sys" : pos < 0 ? "home" : pos >= n ? "plus" : "page";
       var pg = kind === "page" ? st.gal.pages[pos] : null;
-      var renderKey = kind + "|" + (sysId || pos) + "|" + (pg ? pg.id : "") + "|" + (isDrag ? "d" : "h") + "|" + toKey;
+      var renderKey = kind + "|" + (globalId || sysId || (isGlobalDrop ? "drop" : pos)) + "|" + (pg ? pg.id : "") + "|" + (isDrag ? "d" : "h") + "|" + toKey;
 
       var p = ensurePop();
       if (!p) return;
@@ -225,7 +227,27 @@
       var vh = window.innerHeight || 800;
 
       bodyEl.textContent = "";
-      if (kind === "sys") {
+      if (kind === "global-drop") {
+        p.setAttribute("data-mode", "pill");
+        var pillGD = mk("div", "gal-pop-pill gal-pop-global");
+        pillGD.appendChild(mk("span", "gal-pop-pill-text", t("js.gal.global.drop", "Drop to pin globally")));
+        pillGD.setAttribute("data-gal-drop", "1");
+        bodyEl.appendChild(pillGD);
+        dropEl.hidden = true;
+      } else if (kind === "global") {
+        var ginfo = cfg.getGlobalInfo ? (cfg.getGlobalInfo(globalId) || {}) : {};
+        p.setAttribute("data-mode", "pill");
+        var pillG = mk("div", "gal-pop-pill gal-pop-global");
+        if (isDrag && to && to.gal === "global") {
+          pillG.appendChild(mk("span", "gal-pop-pill-text", t("js.gal.global.drop", "Drop to pin globally")));
+          pillG.setAttribute("data-gal-drop", "1");
+        } else {
+          pillG.appendChild(mk("span", "gal-pop-pill-text", ginfo.title || dotEl.getAttribute("aria-label") || globalId));
+          if (ginfo.sub) pillG.appendChild(mk("span", "gal-pop-sys-sub", ginfo.sub));
+        }
+        bodyEl.appendChild(pillG);
+        dropEl.hidden = true;
+      } else if (kind === "sys") {
         var sinfo = cfg.getSysInfo ? (cfg.getSysInfo(sysId) || {}) : {};
         p.setAttribute("data-mode", "pill");
         var pillS = mk("div", "gal-pop-pill gal-pop-sys");

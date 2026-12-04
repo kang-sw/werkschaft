@@ -111,11 +111,11 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         await plusDot(page).click();
         await until(() => page.evaluate(() => document.querySelector('#bgal .gal-plus').hasAttribute('data-active')), 'the + page shows');
         await until(() => launch(page, 'term').isVisible(), 'terminal card renders');
-        for (const id of ['term', 'files', 'web']) assert.equal(await launch(page, id).isVisible(), true, id + ' card visible');
+        for (const id of ['term', 'files', 'web', 'scratchpad']) assert.equal(await launch(page, id).isVisible(), true, id + ' card visible');
         const plusText = await page.locator('#bgal .gal-plus').innerText();
         assert.match(plusText, /drag a panel or card here/i, 'the drag hint shows');
         assert.doesNotMatch(plusText, /Drop here to pin/, 'one drag hint at rest: the drop line is hidden');
-        assert.equal(await page.locator('#bgal .gal-plus [data-launch]:visible').count(), 3, 'exactly the three kinds');
+        assert.equal(await page.locator('#bgal .gal-plus [data-launch]:visible').count(), 4, 'exactly the four built-in kinds');
 
         if (process.env.WS_GALLERY_SHOTS) await tab.screenshot({ path: process.env.WS_GALLERY_SHOTS + '/launch-' + theme + '.png' });
         // Borderless tonal surface, a lift on hover, a focus ring from the keyboard.
@@ -154,16 +154,16 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
 
         await plusDot(page).click();
         await until(() => launch(page, 'web').isVisible(), 'web card after two pins');
-        assert.equal(await page.locator('#bgal .gal-plus .gl-form').isVisible(), false, 'form closed at rest');
+        assert.equal(await page.locator('#bgal .gal-plus #gal-launch-form').isVisible(), false, 'form closed at rest');
         await launch(page, 'web').click();
-        await until(() => page.locator('#bgal .gal-plus .gl-in').isVisible(), 'inline URL form');
-        await page.locator('#bgal .gal-plus .gl-in').fill('');
+        await until(() => page.locator('#bgal .gal-plus #gal-launch-form .gl-in').isVisible(), 'inline URL form');
+        await page.locator('#bgal .gal-plus #gal-launch-form .gl-in').fill('');
         await tab.keyboard.press('Enter');
         assert.equal((await leaves(page)).length, 2, 'an empty target opens nothing');
         await tab.keyboard.press('Escape');
-        assert.equal(await page.locator('#bgal .gal-plus .gl-form').isVisible(), false, 'Escape closes the form');
+        assert.equal(await page.locator('#bgal .gal-plus #gal-launch-form').isVisible(), false, 'Escape closes the form');
         await launch(page, 'web').click();
-        await page.locator('#bgal .gal-plus .gl-in').fill('http://localhost:1/launch.html');
+        await page.locator('#bgal .gal-plus #gal-launch-form .gl-in').fill('http://localhost:1/launch.html');
         await tab.keyboard.press('Enter');
         await until(async () => (await leaves(page)).length === 3, theme + ': web card pinned');
         assert.ok((await rec(page)).cards.some(c => c.kind === 'web' && c.pinned), 'web card stored pinned');
@@ -249,10 +249,10 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
             plusWidth: Math.round(pr.width)
           };
         });
-        assert.equal(fit.count, 3, 'three cards');
+        assert.equal(fit.count, 4, 'four cards');
         assert.equal(fit.inside, true, theme + ' ' + vp.width + ': every card lies inside the page and keeps a usable width');
         assert.equal(fit.hOverflow, false, 'no horizontal overflow');
-        if (vp.width < 600) assert.ok(fit.columns < 3, 'the auto-fit grid folds to fewer columns on a phone, got ' + fit.columns);
+        if (vp.width < 600) assert.ok(fit.columns < 4, 'the auto-fit grid folds to fewer columns on a phone, got ' + fit.columns);
         const hint = await page.locator('#bgal .gal-plus .gl-hint').isVisible();
         assert.equal(hint, true, 'the drag hint shows in the narrow view too');
         if (vp.mobile) await launch(page, 'files').tap(); else await launch(page, 'files').click();

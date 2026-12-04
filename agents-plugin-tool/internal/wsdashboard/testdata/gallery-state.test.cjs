@@ -273,3 +273,61 @@ test('layout mode mapping: always-open narrow (<1600 or tabs) vs 4-column (>=160
   // explicit fourCol: false falls back to narrow with rail visible
   assert.deepEqual(L({ width: 2000, fourCol: false }), { narrow: true, column: false, overlay: false, rail: true, empty: false });
 });
+
+test('3-section slot math: Session + Global + System with globalCount', () => {
+  let g = G.dock(G.dock(G.empty(), 'c:a'), 'c:b'); // n = 2, plus = 2
+  // Without globalCount (default 0): unchanged layout.
+  assert.equal(G.maxPos(g), 5);
+  assert.equal(G.globalAt(g, 3), -1);
+  assert.equal(G.sysPos(g, 'workpanel'), 3);
+
+  // With gc = 2 global panels:
+  // -1: Home(narrow), 0..1: Session, 2: +, 3..4: Global[0..1], 5..7: System[workpanel, ticketmap, git]
+  assert.equal(G.maxPos(g, 2), 7);
+  assert.equal(G.globalPos(g, 0), 3);
+  assert.equal(G.globalPos(g, 1), 4);
+  assert.equal(G.globalPos(g, -1), -1);
+  assert.equal(G.globalAt(g, 2, 2), -1);
+  assert.equal(G.globalAt(g, 3, 2), 0);
+  assert.equal(G.globalAt(g, 4, 2), 1);
+  assert.equal(G.globalAt(g, 5, 2), -1);
+  assert.equal(G.sysPos(g, 'workpanel', 2), 5);
+  assert.equal(G.sysPos(g, 'ticketmap', 2), 6);
+  assert.equal(G.sysPos(g, 'git', 2), 7);
+  assert.equal(G.sysAt(g, 4, 2), null);
+  assert.equal(G.sysAt(g, 5, 2), 'workpanel');
+  assert.equal(G.sysAt(g, 6, 2), 'ticketmap');
+  assert.equal(G.sysAt(g, 7, 2), 'git');
+  assert.equal(G.sysAt(g, 8, 2), null);
+
+  // resolveSlot classifies every slot cleanly.
+  assert.deepEqual(G.resolveSlot(g, -1, true, 2), { pos: -1, home: true, page: -1, plus: false, global: -1, sys: null });
+  assert.deepEqual(G.resolveSlot(g, 0, false, 2), { pos: 0, home: false, page: 0, plus: false, global: -1, sys: null });
+  assert.deepEqual(G.resolveSlot(g, 2, false, 2), { pos: 2, home: false, page: -1, plus: true, global: -1, sys: null });
+  assert.deepEqual(G.resolveSlot(g, 3, false, 2), { pos: 3, home: false, page: -1, plus: false, global: 0, sys: null });
+  assert.deepEqual(G.resolveSlot(g, 4, false, 2), { pos: 4, home: false, page: -1, plus: false, global: 1, sys: null });
+  assert.deepEqual(G.resolveSlot(g, 6, false, 2), { pos: 6, home: false, page: -1, plus: false, global: -1, sys: 'ticketmap' });
+
+  // position precedence: active session page / PLUS wins over globalIdx; else valid globalIdx wins over sysActive.
+  assert.equal(G.position(g, false, 'git', 2, 1), 1, 'active session page wins over globalIdx and sysActive');
+  g = G.activate(g, 2, false, 2); // PLUS
+  assert.equal(g.active, G.PLUS);
+  assert.equal(G.position(g, false, 'git', 2, 0), 2, 'active PLUS wins over globalIdx');
+
+  // Activating a Global slot clears g.active (v1 record stays untouched) and clamps by maxPos(g, gc).
+  g = G.activate(g, 4, false, 2);
+  assert.equal(g.active, null);
+  assert.equal(g.v, 1);
+  assert.equal(G.position(g, false, 'git', 2, 1), 4, 'valid globalIdx selects global slot');
+  assert.equal(G.position(g, true, 'git', 2, 0), 3, 'valid globalIdx works in narrow mode too');
+  assert.equal(G.position(g, false, 'git', 2, -1), 7, 'invalid globalIdx falls back to sysActive');
+  assert.equal(G.position(g, false, 'git', 2, 2), 7, 'out-of-range globalIdx falls back to sysActive');
+  assert.equal(G.position(g, false, null, 2, null), 6, 'wide default falls back to DEFAULT_SYS shifted by gc');
+  assert.equal(G.position(g, true, null, 2, null), -1, 'narrow default falls back to Home');
+
+  // neighbors respects globalCount upper bound.
+  assert.deepEqual(G.neighbors(g, 5, false, 2), { prev: true, next: true });
+  assert.deepEqual(G.neighbors(g, 7, false, 2), { prev: true, next: false });
+  assert.deepEqual(G.neighbors(g, 0, false, 2), { prev: false, next: true });
+  assert.deepEqual(G.neighbors(g, -1, true, 2), { prev: false, next: true });
+});

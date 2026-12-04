@@ -179,6 +179,10 @@
     list.forEach(function (res) { if (!res.inline) { hp = hp.concat(validPicks(res.picks)); hc = hc.concat(validConsoles(res.consoles)); } });
     wpicks = hp.concat(wpicks);
     wconsoles = hc.concat(wconsoles);
+    // Any restored voice-dictated message marks the merged draft; a restored
+    // command (never voice-marked) leaves no marker behind.
+    if (cmd) voiceInput = false;
+    else if (list.some(function (res) { return !!res.voiceInput; })) voiceInput = true;
     renderChips();
     if (cmd) {
       if (ctext.value.trim()) setCommand(cmd.name, cmd.args || "");

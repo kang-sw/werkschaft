@@ -210,7 +210,7 @@
     return el.hasAttribute("data-wb-hold") && (name === "aria-pressed" || name === "title" || name === "aria-label");
   }
   function holdClass(el) {
-    return (el.getAttribute("class") || "").split(/\s+/).filter(function (c) { return c && c !== "wb-held" && !(el.classList.contains("wb-topic-hold") && (c === "is-held" || c === "is-empty")); }).join(" ");
+    return (el.getAttribute("class") || "").split(/\s+/).filter(function (c) { return c && c !== "wb-held" && !(el.classList.contains("wb-topic-hold") && (c === "wb-hold-held" || c === "wb-hold-empty")); }).join(" ");
   }
   function holdSame(a, b) {
     if (a.nodeType !== b.nodeType) return false;
@@ -371,8 +371,8 @@
         var resume = c.open === 0 && c.held > 0;
         var key = resume ? "js.wb.topic.resume.title" : "js.wb.topic.hold.title";
         var empty = c.open + c.held === 0;
-        toggle.classList.toggle("is-held", resume);
-        toggle.classList.toggle("is-empty", empty);
+        toggle.classList.toggle("wb-hold-held", resume);
+        toggle.classList.toggle("wb-hold-empty", empty);
         toggle.setAttribute("data-hold-action", empty ? "empty" : resume ? "resume" : "hold");
         toggle.disabled = empty || !!toggle._wbHoldPending;
         if (toggle.title !== wsT(key)) toggle.title = wsT(key);

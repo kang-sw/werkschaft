@@ -79,6 +79,7 @@ function setup(opts = {}) {
     mpend: null,
     wpicks: [],
     wconsoles: [],
+    voiceInput: false,
     closeRequests: [],
     boardOwn: {},
     closeTopicNotes: () => {},

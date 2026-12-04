@@ -60,5 +60,7 @@
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_model": "03ab49926821bb7b",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_openrouter_model": "bab75286246cae19",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_openrouter_shared_key": "2668b8a31ee1aa0a",
-  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_ptt_duck_volume_percent": "f8f6c11a76cd8bd8"
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_ptt_duck_volume_percent": "f8f6c11a76cd8bd8",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_silence_chunking": "39df2a8e775051a5",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_silence_threshold_ms": "7caa549e05f2279f"
 }

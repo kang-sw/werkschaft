@@ -437,10 +437,10 @@ a { color: var(--wb-primary); }
 
 /* Per-topic one-shot hold/resume, beside the close control. */
 .tbar .wb-topic-hold { flex: none; width: 24px; min-width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; cursor: pointer; border: 0; border-radius: 7px; background: var(--wb-wash); color: inherit; white-space: nowrap; }
-.wb-topic-hold .wb-hold-play, .wb-topic-hold.is-held .wb-hold-pause { display: none; }
-.wb-topic-hold.is-held .wb-hold-play { display: inline-flex; }
+.wb-topic-hold .wb-hold-play, .wb-topic-hold.wb-hold-held .wb-hold-pause { display: none; }
+.wb-topic-hold.wb-hold-held .wb-hold-play { display: inline-flex; }
 .tbar .wb-topic-hold:enabled:hover { background: var(--wb-muted); }
 .tbar .wb-topic-hold[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-warn, #e8b95b) 16%, transparent); color: var(--wb-warn-ink, #a57620); }
-.tbar .wb-topic-hold.is-empty { color: var(--wb-dim, #8a8e95); }
+.tbar .wb-topic-hold.wb-hold-empty { color: var(--wb-dim, #8a8e95); }
 .wb-topic-hold:disabled { cursor: default; opacity: .45; }
 .wb-topic-hold:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }

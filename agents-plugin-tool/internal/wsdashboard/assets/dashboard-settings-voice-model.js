@@ -1,12 +1,18 @@
 /* Voice settings helpers: the OpenRouter transcription model picker shown in the
- * OpenRouter (Voice) modal and the Language hint row of the Voice section.
- * Loaded before dashboard-settings-voice.js, which treats this module as optional. */
+ * OpenRouter (Voice) modal, and the Language hint and silence-chunking rows of the
+ * Voice section. Loaded before dashboard-settings-voice.js, which treats this
+ * module as optional. */
 (function () {
   "use strict";
 
   var MODEL_KEY = "dashboard.voice_openrouter_model";
   var LEGACY_MODEL_KEY = "dashboard.voice_model";
   var LANG_KEY = "dashboard.voice_language";
+  var CHUNK_KEY = "dashboard.voice_silence_chunking";
+  var THRESHOLD_KEY = "dashboard.voice_silence_threshold_ms";
+  var THRESHOLD_MIN = 200;
+  var THRESHOLD_MAX = 3000;
+  var THRESHOLD_DEFAULT = 500;
   var DEFAULT_MODEL = "openai/gpt-4o-transcribe";
   var MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:\/-]{0,127}$/;
   var LANG_CODE = "[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*";
@@ -33,10 +39,11 @@
     var onChange = deps.onChange || function () {};
     var rerender = deps.rerender || function () {};
 
-    var cfg = { model: "", legacyModel: "", language: "" };
+    var cfg = { model: "", legacyModel: "", language: "", silenceChunking: true, silenceThresholdMs: THRESHOLD_DEFAULT };
     var cat = { state: "idle", source: "", defaultModel: DEFAULT_MODEL, models: [] };
     var draft = { model: "", start: "" };
     var lang = { busy: false, customOpen: false, error: "" };
+    var chunk = { busy: false, error: "", draft: null };
     var modelRows = [];
     var customInput = null;
 
@@ -128,6 +135,92 @@
         lang.busy = false;
         renderLanguage();
       });
+    }
+
+    // --- Silence-chunking row ---
+    var chunkingEl = el("div", "vchunk");
+    chunkingEl.dataset.voiceChunking = "1";
+
+    function chunkText(key) {
+      var head = el("div", "vlang-text");
+      head.append(el("b", "", t(key + ".label")), el("span", "", t(key + ".description")));
+      return head;
+    }
+
+    function renderChunking() {
+      chunkingEl.replaceChildren();
+      var on = cfg.silenceChunking;
+      var sw = el("button", "vsw");
+      sw.type = "button";
+      sw.dataset.voiceSilenceChunking = "1";
+      sw.setAttribute("role", "switch");
+      sw.setAttribute("aria-checked", String(on));
+      sw.setAttribute("aria-label", t("js.settings.key." + CHUNK_KEY + ".label"));
+      sw.disabled = chunk.busy;
+      sw.addEventListener("click", function () { saveChunking(!cfg.silenceChunking); });
+
+      var thHead = chunkText("js.settings.key." + THRESHOLD_KEY);
+      thHead.classList.toggle("off", !on);
+      var input = el("input", "vmodal-fin vchunk-in");
+      input.type = "number";
+      input.setAttribute("min", String(THRESHOLD_MIN));
+      input.setAttribute("max", String(THRESHOLD_MAX));
+      input.setAttribute("step", "50");
+      input.dataset.voiceSilenceThreshold = "1";
+      input.setAttribute("aria-label", t("js.settings.key." + THRESHOLD_KEY + ".label"));
+      input.disabled = chunk.busy || !on;
+      input.value = chunk.error && chunk.draft !== null ? chunk.draft : String(cfg.silenceThresholdMs);
+      input.addEventListener("change", function () { saveThreshold(input.value); });
+      var ctl = el("div", "vlang-ctl");
+      ctl.append(input, el("span", "vchunk-unit", t("js.settings.unit.ms")));
+
+      chunkingEl.append(chunkText("js.settings.key." + CHUNK_KEY), sw, thHead, ctl);
+      if (chunk.error) {
+        var err = el("p", "vmodal-err vlang-err vchunk-err", chunk.error);
+        err.setAttribute("role", "alert");
+        chunkingEl.append(err);
+      }
+    }
+
+    function persistChunking(key, value) {
+      chunk.busy = true;
+      chunk.error = "";
+      chunk.draft = null;
+      renderChunking();
+      // Always a set, never a reset: an explicit false must be stored because a
+      // reset would restore the default (on).
+      return request("/api/config/set", { scope: "global", key: key, value: value, selectors: {} }).then(function () {
+        if (key === CHUNK_KEY) cfg.silenceChunking = value; else cfg.silenceThresholdMs = value;
+        onChange();
+      }, function (err) {
+        chunk.error = errorText(err && err.code);
+      }).finally(function () {
+        chunk.busy = false;
+        renderChunking();
+      });
+    }
+
+    function saveChunking(next) {
+      if (!chunk.busy) persistChunking(CHUNK_KEY, !!next);
+    }
+
+    function saveThreshold(raw) {
+      if (chunk.busy) return;
+      var text = String(raw == null ? "" : raw).trim();
+      var ms = /^\d+$/.test(text) ? Number(text) : NaN;
+      if (!(ms >= THRESHOLD_MIN && ms <= THRESHOLD_MAX)) {
+        chunk.error = t("js.settings.voice.threshold_invalid");
+        chunk.draft = text;
+        renderChunking();
+        return;
+      }
+      if (ms === cfg.silenceThresholdMs) {
+        chunk.error = "";
+        chunk.draft = null;
+        renderChunking();
+        return;
+      }
+      persistChunking(THRESHOLD_KEY, ms);
     }
 
     // --- OpenRouter model picker ---
@@ -234,14 +327,19 @@
     }
 
     renderLanguage();
+    renderChunking();
 
     return {
       languageEl: languageEl,
+      chunkingEl: chunkingEl,
       setConfig: function (c) {
         cfg.model = (c && c.openrouterModel) || "";
         cfg.legacyModel = c && c.legacyBackend === "openrouter" ? (c.voiceModel || "") : "";
         cfg.language = (c && c.language) || "";
+        cfg.silenceChunking = !(c && c.silenceChunking === false);
+        cfg.silenceThresholdMs = c && typeof c.silenceThresholdMs === "number" ? c.silenceThresholdMs : THRESHOLD_DEFAULT;
         if (!lang.busy) renderLanguage();
+        if (!chunk.busy) renderChunking();
       },
       effectiveModel: function () {
         return cfg.model || cfg.legacyModel || cat.defaultModel;

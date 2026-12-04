@@ -472,6 +472,24 @@ except OSError:
 def run_daemon_start(launcher, staged: Path, build_time: int, plugin_dir: Path = DAEMON_PACKAGE,
                      *, timeout: float = START_TIMEOUT_SECONDS) -> dict:
     env = dict(os.environ)
+    # A daemon restart may be initiated from a worker shell. Never let that
+    # worker's session identity, authority, or dashboard choice reach the
+    # detached daemon or its launchd plist.
+    for name in (
+        "WS_HOSTED_SESSION",
+        "WS_HOSTED_SESSION_KEY",
+        "WS_HOSTED_SESSION_ROW",
+        "WS_MCP_HARNESS_PID",
+        "WS_MCP_SESSION_URL",
+        "WS_MCP_SESSION_TOKEN",
+        "WS_MCP_PERMISSION_LEVEL",
+        "WS_MCP_ALLOWED_TOOLS",
+        "WS_MCP_NO_DASHBOARD",
+        "WS_MCP_PI_TOKEN",
+        "WS_MCP_PI_ENDPOINT",
+        "WS_MCP_AGENT_SESSION_KEY",
+    ):
+        env.pop(name, None)
     # restart_daemon retains the starter lock through start and rollback.
     env["WS_MCP_LAUNCHER_START_LOCK_HELD"] = "1"
     # Set, not defaulted: a shell inside a harness session can inherit a

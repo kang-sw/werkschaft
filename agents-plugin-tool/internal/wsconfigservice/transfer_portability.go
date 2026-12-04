@@ -92,6 +92,8 @@ var transferPortableKeys = map[string]string{
 	"dashboard.voice_openrouter_model":           "adapters",
 	"dashboard.voice_language":                   "adapters",
 	"dashboard.voice_ptt_duck_volume_percent":    "adapters",
+	"dashboard.voice_silence_chunking":           "adapters",
+	"dashboard.voice_silence_threshold_ms":       "adapters",
 	"dashboard.companion_level":                  "companion",
 	"dashboard.companion_enabled":                "companion",
 	"dashboard.companion_mode":                   "companion",

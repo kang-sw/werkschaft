@@ -106,7 +106,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const rubber = pct => 26 * (1 - Math.exp(-2.3 * pct));
 // AVOID is what a wheel spot must not stand on: what takes its own wheel or
 // is no pane body (a frame, a card body, the rail, a head, a control).
-const AVOID = 'iframe, .bc-body, .gal-rail, .tophead, button, a, .gal-pullpill';
+const AVOID = 'iframe, .doc-frame, .bc-body, .gal-rail, .tophead, button, a, .gal-pullpill';
 // spotIn finds, in the page, a point on sel's element (within the window)
 // whose topmost element is inside it and not in avoid.
 const spotIn = ([sel, avoid]) => {
@@ -217,7 +217,9 @@ async function routeTerminal(context) {
       assert.deepEqual(await page.evaluate(() => window.__gal.dots()), ['⌂*', '+', 'workpanel', 'ticketmap', 'git'], 'exact .gal-rail top-to-bottom order');
       const railOrder = await page.evaluate(() => [...document.querySelector('#bgal .gal-dots').children].map(el => el.className));
       assert.equal(railOrder.indexOf('gal-sep'), railOrder.indexOf('gal-dot empty') + 1, '.gal-sep sits directly below +');
-      assert.equal(railOrder.indexOf('gal-group-sys'), railOrder.indexOf('gal-sep') + 1, '.gal-group-sys sits directly below .gal-sep');
+      assert.equal(railOrder.indexOf('gal-group-global'), railOrder.indexOf('gal-sep') + 1, '.gal-group-global sits directly below .gal-sep');
+      assert.equal(railOrder.indexOf('gal-sep gal-sep-sys'), railOrder.indexOf('gal-group-global') + 1, '.gal-sep-sys sits directly below .gal-group-global');
+      assert.equal(railOrder.indexOf('gal-group-sys'), railOrder.indexOf('gal-sep gal-sep-sys') + 1, '.gal-group-sys sits directly below .gal-sep-sys');
 
       // System pages switch cleanly in narrow mode and Home returns to the Main Board.
       await page.locator('#bgal .gal-dot.sys[data-sys="ticketmap"]').click();
@@ -369,7 +371,7 @@ async function routeTerminal(context) {
       assert(before.bottom > 100 && !before.shown, 'deep\'s pane scrolled to its end, item 1 out of its view: ' + JSON.stringify(before));
       const bottom = before.bottom;
       await dot(page, -1).click();
-      const ref = topic(page, 'epsilon').locator('a[href="#item-1"]').last();
+      const ref = topic(page, 'epsilon').locator('[data-wb-nav="item-1"]').last();
       await ref.scrollIntoViewIfNeeded();
       await ref.click();
       await until(async () => await pos(page) === di, 'navigate shows deep\'s page');
@@ -520,7 +522,10 @@ async function routeTerminal(context) {
       for (const i of [1, 2, 0]) {
         await dot(page, i).click();
         await until(async () => await pos(page) === i, 'visit ' + i);
-        await until(() => page.evaluate(() => [...document.querySelectorAll('#bgal .gal-page[data-active] section.topic')].every(s => s.getAttribute('data-topic') === 'deep' || s.querySelector('iframe.doc-frame:not(.doc-frame-next)'))), 'page ' + i + ' frames', 15000);
+        await until(() => page.evaluate(() => {
+          const secs = [...document.querySelectorAll('#bgal .gal-page[data-active] section.topic')];
+          return secs.length > 0 && secs.every(s => s.getAttribute('data-topic') === 'deep' || (s.querySelector('iframe.doc-frame:not(.doc-frame-next)') && !s.querySelector('div.doc-frame[data-srcdoc]')));
+        }), 'page ' + i + ' frames', 15000);
       }
       await until(framed, 'docked frames mounted', 15000);
       let k = await keep();
@@ -1528,6 +1533,7 @@ async function routeTerminal(context) {
       if (pillsShots) fs.mkdirSync(pillsShots, { recursive: true });
       for (const theme of ['dark', 'light']) for (const width of [1280, 1640, 1920, 2560]) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, locale: 'en-US', reducedMotion: 'reduce' });
+        await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);
         await routeTerminal(context);
         await context.addInitScript(({ key, value }) => {
           try {

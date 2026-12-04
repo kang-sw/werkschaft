@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,7 +58,7 @@ Frame identity sentinel for %s.</wb:body><wb:panel recap="%s panel">Panel payloa
 		}
 		apply(fmt.Sprintf(`<wb:topic name="%s"><wb:state value="%s"%s/></wb:topic>`, row[0], row[1], attrs))
 	}
-	apply(`<wb:topic name="epsilon"><wb:log>the deep policy {{1}} decides this</wb:log></wb:topic>`)
+	apply(`<wb:topic name="epsilon"><wb:log>the deep policy <ws:wref q="1"/> decides this</wb:log></wb:topic>`)
 	if closed {
 		apply(`<wb:topic name="gamma"><wb:close result="Done"/></wb:topic>`)
 	}
@@ -66,13 +68,22 @@ Frame identity sentinel for %s.</wb:body><wb:panel recap="%s panel">Panel payloa
 // startGalleryFixture serves the gallery acceptance daemon: galleryBoardState
 // on two sessions, a project whose files fill a docked explorer's list past
 // its height, and a control server that closes "gamma" on /close-gamma.
-func startGalleryFixture(t *testing.T) (f *pageFixture, controlURL string) {
+func startGalleryFixture(t *testing.T, extra ...func(*DaemonOptions)) (f *pageFixture, controlURL string) {
 	t.Helper()
+	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" && runtime.GOOS == "darwin" {
+		if origHome := os.Getenv("HOME"); origHome != "" {
+			cached := filepath.Join(origHome, "Library", "Caches", "ms-playwright")
+			if info, err := os.Stat(cached); err == nil && info.IsDir() {
+				t.Setenv("PLAYWRIGHT_BROWSERS_PATH", cached)
+			}
+		}
+	}
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
-	f = startPageFixture(t, func(o *DaemonOptions) { o.Holders = &stateFilterTerminalHost{newFakeHolders()} })
+	opts := append([]func(*DaemonOptions){func(o *DaemonOptions) { o.Holders = &stateFilterTerminalHost{newFakeHolders()} }}, extra...)
+	f = startPageFixture(t, opts...)
 	// The project's files fill a docked explorer's list past its height, so
 	// the wheel over it scrolls natively before the gate engages.
 	for i := 0; i < 120; i++ {
@@ -225,5 +236,91 @@ func TestGalleryInlinePreviewBrowser(t *testing.T) {
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium inline explorer preview: %v", err)
+	}
+}
+
+// TestGalleryGlobalPanelsBrowser verifies the 3-section gallery rail, global
+// pinned panels, warm-swap preservation, history/remote placeholders, multi-tab
+// SSE sync, drag-to-pin eligibility, Symmetric Move (.lmenu Promote/Demote),
+// .gal-plus launcher/preset extensions, and < 1100px narrow transitions.
+// Set WS_GALLERY_GLOBAL_CAPTURES=<dir> to also capture wide/narrow screenshots.
+func TestGalleryGlobalPanelsBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium global panels acceptance")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := startGalleryFixture(t, lanMode)
+	addLivePeer(t, f)
+
+	// Add an offline history session (!live, !worktree -> data-mode="history").
+	histTime := time.Now().Add(-time.Hour)
+	register(t, f.dir, "histsession", f.project, histTime)
+	f.src.setPage("histsession", PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "archived history board")})
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "histsession")), []wslive.RingEntry{
+		{Kind: wslive.RingUser, Origin: wslive.OriginTerminal, Text: "saved history prompt"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.d.Index().Refresh()
+	waitFor(t, "histsession in the index", func() bool { _, ok := f.d.Index().Session("histsession"); return ok })
+
+	// Create fixture files/folder for explorer, preview, preset, and static web checks.
+	if err := os.WriteFile(filepath.Join(f.project, "hello.txt"), []byte("Global panel preview hello sentinel\nline two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.project, "subdir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.project, "subdir", "nested.txt"), []byte("Nested folder sentinel\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.project, "static-page.html"), []byte("<!doctype html><html><body><h1>Static webcard</h1></body></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Local web target with atomic hit counter for iframe survival verification.
+	var webHits atomic.Int64
+	webTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/hits":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			fmt.Fprintf(w, `{"hits":%d}`, webHits.Load())
+		case "/reset":
+			webHits.Store(0)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			n := webHits.Add(1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			fmt.Fprintf(w, `<!doctype html><html><head><title>Global Web Target</title></head><body><main id="web-sentinel">Global Web Target</main><span id="hit-count">%d</span><script>window.__webSentinel="alive-%d";</script></body></html>`, n, n)
+		}
+	}))
+	t.Cleanup(webTarget.Close)
+
+	// Remote/LAN viewer proxy against the same daemon: non-loopback peer + LAN
+	// cookie => SysOpen == false and GET /api/gallery/global-panels writable == false.
+	lanTok, err := f.d.lanToken()
+	if err != nil {
+		t.Fatalf("lanToken: %v", err)
+	}
+	lanSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r2 := r.Clone(r.Context())
+		r2.RemoteAddr = "198.51.100.10:54321"
+		r2.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: lanTok})
+		f.d.Handler().ServeHTTP(w, r2)
+	}))
+	t.Cleanup(lanSrv.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, "testdata/gallery-global-panels.browser.cjs", f.base, lanSrv.URL, webTarget.URL, filepath.Clean(f.project))
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium gallery global panels: %v", err)
 	}
 }

@@ -912,3 +912,100 @@ test("duck volume rolls back and reports save errors", async () => {
   assert.equal(m.getChangeCount(), 0);
   assert.match(m.section.element.textContent, /invalid_request/);
 });
+
+const CHUNK_ENTRY = v => ({ key: "dashboard.voice_silence_chunking", value: v, layers: [{ scope: "global", present: true, value: v }] });
+const THRESHOLD_ENTRY = v => ({ key: "dashboard.voice_silence_threshold_ms", value: v, layers: [{ scope: "global", present: true, value: v }] });
+
+test("computeEffectiveVoiceConfig defaults silence chunking on at 500ms and clamps the threshold", () => {
+  const win = {};
+  vm.runInNewContext(readAsset("dashboard-settings-voice.js"), { window: win });
+  const compute = win.WsSettingsVoice.computeEffectiveVoiceConfig;
+  const fresh = compute([]);
+  assert.equal(fresh.silenceChunking, true);
+  assert.equal(fresh.silenceThresholdMs, 500);
+  assert.equal(compute([CHUNK_ENTRY(false)]).silenceChunking, false);
+  assert.equal(compute([CHUNK_ENTRY("false")]).silenceChunking, false);
+  assert.equal(compute([CHUNK_ENTRY(true)]).silenceChunking, true);
+  assert.equal(compute([CHUNK_ENTRY("")]).silenceChunking, true, "an unset value keeps the default");
+  assert.equal(compute([THRESHOLD_ENTRY(750)]).silenceThresholdMs, 750);
+  assert.equal(compute([THRESHOLD_ENTRY("900")]).silenceThresholdMs, 900);
+  assert.equal(compute([THRESHOLD_ENTRY(50)]).silenceThresholdMs, 200);
+  assert.equal(compute([THRESHOLD_ENTRY(9000)]).silenceThresholdMs, 3000);
+  assert.equal(compute([THRESHOLD_ENTRY("soon")]).silenceThresholdMs, 500);
+  assert.equal(compute([THRESHOLD_ENTRY(0)]).silenceThresholdMs, 500);
+});
+
+test("silence-chunking switch stores an explicit false, disables the threshold, and turns back on", async () => {
+  const m = mountVoiceSection({ entries: [] });
+  const row = () => m.section.element.querySelector("[data-voice-chunking]");
+  const sw = () => row().querySelector("[data-voice-silence-chunking]");
+  const input = () => row().querySelector("[data-voice-silence-threshold]");
+  assert.ok(row(), "chunking row rendered in the Voice section");
+  assert.equal(sw().getAttribute("role"), "switch");
+  assert.equal(sw().getAttribute("aria-checked"), "true", "default is on");
+  assert.equal(input().disabled, false);
+  assert.equal(input().value, "500");
+  assert.equal(input().getAttribute("min"), "200");
+  assert.equal(input().getAttribute("max"), "3000");
+  assert.match(row().textContent, /ms/);
+
+  const changesBefore = m.getChangeCount();
+  sw().click();
+  await flush();
+  const off = m.configWrites.filter(c => c.key === "dashboard.voice_silence_chunking");
+  assert.equal(off.length, 1);
+  assert.equal(off[0].value, false, "false is written, not reset to the default");
+  assert.equal(off[0].scope, "global");
+  assert.deepEqual(Object.keys(off[0].selectors), []);
+  assert.equal(m.resetWrites.filter(r => r.key === "dashboard.voice_silence_chunking").length, 0);
+  assert.equal(sw().getAttribute("aria-checked"), "false");
+  assert.equal(input().disabled, true, "threshold is disabled while chunking is off");
+  assert.ok(m.getChangeCount() > changesBefore, "onChange refreshes after a save");
+
+  // A snapshot carrying the stored false keeps the row off.
+  m.section.applyConfigSnapshot({ entries: [CHUNK_ENTRY(false)] });
+  assert.equal(sw().getAttribute("aria-checked"), "false");
+  assert.equal(input().disabled, true);
+
+  sw().click();
+  await flush();
+  const writes = m.configWrites.filter(c => c.key === "dashboard.voice_silence_chunking").map(c => c.value);
+  assert.deepEqual(writes, [false, true]);
+  assert.equal(input().disabled, false);
+});
+
+test("silence threshold saves a valid integer and rejects out-of-range input with an alert", async () => {
+  const m = mountVoiceSection({ entries: [THRESHOLD_ENTRY(600)] });
+  const row = () => m.section.element.querySelector("[data-voice-chunking]");
+  const input = () => row().querySelector("[data-voice-silence-threshold]");
+  assert.equal(input().value, "600");
+
+  input().value = "750";
+  input().dispatchEvent({ type: "change" });
+  await flush();
+  const w = m.configWrites.filter(c => c.key === "dashboard.voice_silence_threshold_ms");
+  assert.equal(w.length, 1);
+  assert.equal(w[0].value, 750);
+  assert.equal(typeof w[0].value, "number");
+  assert.equal(w[0].scope, "global");
+  assert.equal(input().value, "750");
+
+  for (const bad of ["150", "3500", "abc", "500.5", ""]) {
+    const before = m.configWrites.length;
+    input().value = bad;
+    input().dispatchEvent({ type: "change" });
+    await flush();
+    assert.equal(m.configWrites.length, before, `${JSON.stringify(bad)} must not be written`);
+    const err = row().querySelector(".vchunk-err");
+    assert.ok(err, `${JSON.stringify(bad)} shows an alert`);
+    assert.equal(err.getAttribute("role"), "alert");
+    assert.match(err.textContent, /200 to 3000/);
+    assert.equal(input().value, bad, "the rejected draft stays visible");
+  }
+
+  input().value = "1200";
+  input().dispatchEvent({ type: "change" });
+  await flush();
+  assert.equal(m.configWrites.at(-1).value, 1200);
+  assert.equal(row().querySelector(".vchunk-err"), null, "a valid save clears the alert");
+});

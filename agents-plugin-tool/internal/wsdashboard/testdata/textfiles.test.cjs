@@ -387,6 +387,7 @@ function buildFullFixture(opts) {
     closeRequests: [],
     wpicks: [],
     wconsoles: [],
+    voiceInput: false,
     chips: {},
     chipOrder: [],
     boardOwn: {},

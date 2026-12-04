@@ -917,10 +917,12 @@
     };
   }
 
-  function createDuckGuard(opts) {
+  function createDuckGuard(opts, getPercent, isRecording) {
     opts = opts || {};
-    var win = opts.win || window, doc = opts.doc || win.document;
-    var transport = opts.bridge || win.WsVoiceAudioDuck;
+    var win = opts.win || opts.window || window, doc = opts.doc || opts.document || win.document;
+    var transport = opts.bridge || opts.audioDuck || win.WsVoiceAudioDuck;
+    var readPercent = getPercent || opts.getPercent;
+    var checkRecording = isRecording || opts.isRecording;
     var setI = opts.setInterval || function (fn, ms) { return win.setInterval(fn, ms); };
     var clearI = opts.clearInterval || function (id) { win.clearInterval(id); };
     var duckGen = 0, activeToken = null, hbTimer = null, destroyed = false;
@@ -937,20 +939,20 @@
       duckCall(transport, "restore", token);
     }
     function engage() {
-      var percent = normalizePercent(opts.getPercent());
-      if (destroyed || percent >= 100 || !opts.isRecording()) return;
+      var percent = normalizePercent(readPercent());
+      if (destroyed || percent >= 100 || !checkRecording()) return;
       var myGen = ++duckGen;
       clearHeartbeat();
       duckCall(transport, "duck", percent).then(function (result) {
         var token = duckToken(result);
         if (token === null) return;
-        if (destroyed || myGen !== duckGen || !opts.isRecording()) {
+        if (destroyed || myGen !== duckGen || !checkRecording()) {
           duckCall(transport, "restore", token);
           return;
         }
         activeToken = token;
         hbTimer = setI(function () {
-          if (myGen === duckGen && opts.isRecording() && activeToken === token) duckCall(transport, "heartbeat", token);
+          if (myGen === duckGen && checkRecording() && activeToken === token) duckCall(transport, "heartbeat", token);
         }, opts.heartbeatMs || 5000);
       });
     }
