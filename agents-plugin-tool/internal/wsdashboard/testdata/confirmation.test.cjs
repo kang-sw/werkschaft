@@ -95,20 +95,20 @@ test('terminal card closes a captured target only after acceptance', async () =>
   let decision = close();
   assert.equal(h.document.activeElement, actions(h.dialog())[0]);
   actions(h.dialog())[0].click();
-  await decision;
+  assert.equal(await decision, false);
   assert.equal(posts.length, 0);
   decision = close();
   h.escape();
-  await decision;
+  assert.equal(await decision, false);
   assert.equal(posts.length, 0);
 
   decision = close();
-  await close();
+  assert.equal(await close(), false);
   actions(h.dialog())[1].click();
-  await decision;
+  assert.equal(await decision, 'pending');
   assert.equal(posts.length, 1);
   assert.equal(posts[0].route, 'terminals/a%2Fb/close');
-  await close();
+  assert.equal(await close(), 'pending');
   assert.equal(posts.length, 1);
   assert.equal(gone.length, 0);
   posts.pop().done(true);
@@ -118,12 +118,12 @@ test('terminal card closes a captured target only after acceptance', async () =>
   decision = close();
   term.data.tid = 'other';
   actions(h.dialog())[1].click();
-  await decision;
+  assert.equal(await decision, false);
   assert.equal(posts.length, 0);
 
   term.data.tid = 'a/b';
   term.t.exited = true;
-  await close();
+  assert.equal(await close(), 'pending');
   assert.equal(h.dialog(), undefined);
   assert.equal(posts.pop().route, 'terminals/a%2Fb/close');
 });
@@ -142,6 +142,10 @@ test('card framework preserves the close veto while the hook is pending', async 
   button.click();
   assert.equal(removed, 0);
   answer(false);
+  await settled();
+  assert.equal(removed, 0);
+  button.click();
+  answer('pending');
   await settled();
   assert.equal(removed, 0);
   button.click();

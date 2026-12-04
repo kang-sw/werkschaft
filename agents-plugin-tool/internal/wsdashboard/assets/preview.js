@@ -472,8 +472,9 @@
       note(card, status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });
   }
-  function slots() { return cards.list(KIND).filter(function (c) { return c.preview && !c.pinned; }); }
-  function state(card) { return card.pinned ? "pinned" : card.preview ? "preview" : "open"; }
+  function isDocked(card) { return !!(card.pinned || card.convo); }
+  function slots() { return cards.list(KIND).filter(function (c) { return c.preview && !isDocked(c); }); }
+  function state(card) { return isDocked(card) ? "pinned" : card.preview ? "preview" : "open"; }
   function changed(card) {
     card.el.setAttribute("data-file-state", state(card));
     var label = card.fileState;
@@ -740,7 +741,7 @@
         if (o.keep) promote(card);
         card.data = data;
         card.save();
-        if (card.preview && !card.pinned) card.bump(o.origin);
+        if (card.preview && !isDocked(card)) card.bump(o.origin);
         load(card);
       } else if (!o.keep && (card = slots()[0])) {
         card.data = data;

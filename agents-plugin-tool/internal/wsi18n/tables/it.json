@@ -115,7 +115,7 @@
   "cvgal.wheel.title": "Ruota la rotella del mouse su questa barra per passare alla scheda precedente o successiva",
   "js.cvgal.add.menu": "Nuova scheda",
   "js.cvgal.add.sub": "Terminale · File · Web",
-  "js.cvgal.main.sub": "Page 0 · sempre aperta, non si può chiudere",
+  "js.cvgal.main.sub": "Pagina 0 · sempre aperta, non si può chiudere",
   "js.cvgal.split": "Scheda divisa",
   "js.cvgal.kind.terminal": "Terminale",
   "js.cvgal.kind.explorer": "File",

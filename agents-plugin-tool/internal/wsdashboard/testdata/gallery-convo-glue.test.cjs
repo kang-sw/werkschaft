@@ -75,6 +75,95 @@ test('setCtab maps the former column tabs onto the gallery runtime', () => {
   ]);
 });
 
+test('setCtab during bootingPanes preserves restored activeTabId instead of resetting to main', () => {
+  const p = page();
+  p.ids['conv-gal'].setAttribute('data-cv-active', 'tab-restored');
+  p.bootingPanes = true;
+  p.setCtab('convo');
+  p.bootingPanes = false;
+  assert.deepEqual(plain(p.calls), [['reveal']]);
+  assert.equal(p.ids['conv-gal'].getAttribute('data-cv-active'), 'tab-restored');
+  assert.equal(p.main.classes.has('active'), false);
+  p.setCtab('convo');
+  assert.deepEqual(plain(p.calls), [['reveal'], ['activate', 'main'], ['reveal']]);
+});
+
+test('preview.js treats Conversation Gallery cards (convo=true, pinned=0) as docked', () => {
+  const previewSrc = readAssetSource('wsdashboard', 'preview.js');
+  const cardsList = [];
+  let registered = null, relayouts = 0, events = 0;
+  function makeEl() {
+    const attrs = {};
+    return {
+      attrs, children: [], style: {},
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return k in attrs ? attrs[k] : null; },
+      hasAttribute(k) { return k in attrs; },
+      removeAttribute(k) { delete attrs[k]; },
+      addEventListener() {},
+      removeEventListener() {},
+      insertBefore(n) { this.children.push(n); n.parentNode = this; return n; },
+      appendChild(n) { this.children.push(n); n.parentNode = this; return n; },
+      querySelectorAll() { return []; },
+      get textContent() { return ''; }, set textContent(_) {},
+    };
+  }
+  function makeCard(id, data, opts = {}) {
+    const el = makeEl(), name = makeEl(), body = makeEl();
+    name.parentNode = makeEl();
+    const c = {
+      id, kind: 'preview', data, el, name, body,
+      convo: !!opts.convo, pinned: opts.pinned || 0, preview: !!opts.preview,
+      bumps: 0, saves: 0, folds: 0, shows: 0,
+      title() {}, paint() {}, save() { this.saves++; }, bump() { this.bumps++; },
+      fold() { this.folds++; }, show() { this.shows++; },
+    };
+    cardsList.push(c);
+    if (registered && registered.open) registered.open(c);
+    return c;
+  }
+  const win = {
+    WsCards: {
+      register(kind, spec) { if (kind === 'preview') registered = spec; },
+      list(kind) { return kind === 'preview' ? cardsList.slice() : []; },
+      open(kind, data) { return makeCard('c' + (cardsList.length + 1), data); },
+      relayout() { relayouts++; },
+    },
+    wsT: k => k,
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ kind: 'text', text: 'ok' }) }),
+    addEventListener() {},
+  };
+  const doc = {
+    body: makeEl(),
+    documentElement: makeEl(),
+    createElement: () => makeEl(),
+    dispatchEvent() { events++; },
+    addEventListener() {},
+  };
+  const ctx = { window: win, document: doc, wsT: k => k, fetch: win.fetch, Event: class { constructor(t) { this.type = t; } }, URLSearchParams, encodeURIComponent, Math, Promise, Object, Array, Number, String, Boolean, isFinite };
+  vm.createContext(ctx);
+  vm.runInContext(previewSrc, ctx);
+  win.WsPreview.setup({ url: () => '/preview' });
+
+  // A preview card docked in #conv-strip has convo=true, pinned=0.
+  const convoCard = makeCard('cv1', { path: 'a.txt' }, { convo: true, pinned: 0 });
+  convoCard.preview = true; // even if preview flag were still set, convo docking must exclude it from slots()
+  assert.equal(win.WsPreview.state('a.txt'), 'pinned');
+  assert.equal(convoCard.el.getAttribute('data-file-state'), 'pinned');
+
+  // Opening a different file must NOT reuse the convo-docked card via slots().
+  const other = win.WsPreview.open('b.txt', {});
+  assert.notEqual(other, convoCard);
+  assert.equal(convoCard.data.path, 'a.txt');
+  assert.equal(win.WsPreview.state('b.txt'), 'preview');
+
+  // Re-opening a.txt must NOT bump the convo-docked card.
+  const reopened = win.WsPreview.open('a.txt', {});
+  assert.equal(reopened, convoCard);
+  assert.equal(convoCard.bumps, 0);
+  assert.equal(convoCard.el.getAttribute('data-file-state'), 'pinned');
+});
+
 test('without the gallery runtime setCtab shows Page 0; a page without #conv-gal reaches nothing', () => {
   const p = page({ convo: false });
   p.ids['conv-gal'].setAttribute('data-cv-active', 't1');
