@@ -60,6 +60,8 @@
   background: var(--ws-cm-bg);
   color: var(--wb-fg);
   box-shadow: var(--ws-cm-elev);
+  /* Popup sans text (incl. the shared compact composer input/editor) follows the messenger font; code keeps --wb-mono. */
+  --wb-sans: var(--ws-font-messenger);
   font: 13px/1.48 var(--wb-sans, system-ui, sans-serif);
   font-family: var(--ws-font-messenger);
   overflow: hidden;

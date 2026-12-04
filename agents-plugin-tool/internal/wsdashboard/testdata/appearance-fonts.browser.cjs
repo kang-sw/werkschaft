@@ -75,8 +75,12 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
       [page,'body','ui'], [page,'.rail .rs','ui'], [session,'#ctext','ui'],
       [settings,'.krow','ui'], [session,'.toolsline .tool','code'],
       [session,'.convo','chat'], [session,'.convo code','code'],
-      [page,'.ws-cm-popup','messenger'], [brain,'.bub','messenger'], [brain,'#ctext','messenger']
+      [page,'.ws-cm-popup','messenger'], [page,'.ws-cm-popup .ws-cm-cc .cc-input','messenger'],
+      [brain,'.bub','messenger'], [brain,'#ctext','messenger']
     ];
+    // The shared compact composer may upgrade its textarea to a contenteditable editor; sample it too.
+    if (await page.locator('.ws-cm-popup .ws-cm-cc .cc-well .wsc-editor').count()) samples.push([page,'.ws-cm-popup .ws-cm-cc .cc-well .wsc-editor','messenger']);
+    const hostMessenger = samples.filter(([frame,,area]) => frame === page && area === 'messenger').map(([,selector]) => selector);
     for (const [frame, selector, area] of samples) assert.equal(await font(frame,selector), area === 'code' ? mono : sans, 'default '+selector);
     assert.equal(await session.evaluate(() => window.__appearanceTerms[0].options.fontFamily), mono + ', "WsNerdSymbols"');
     const viewFonts = () => view.evaluate(areas => ({
@@ -114,6 +118,12 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     }
     await write({...prefs,messenger:'Verdana'});
     await brain.waitForFunction(() => getComputedStyle(document.querySelector('.bub')).fontFamily === 'Verdana');
+    // Host popup root and composer input/editor follow messenger (not UI 'serif') under a non-default and the default preset.
+    for (const preset of ['forest','default']) {
+      await page.evaluate(p => window.WsCompanionMessenger.syncMessengerTheme(p), preset);
+      await page.waitForFunction(({selectors,preset}) => document.querySelector('.ws-cm-popup')?.getAttribute('data-cm-theme') === preset
+        && selectors.every(s => getComputedStyle(document.querySelector(s)).fontFamily === 'Verdana'), {selectors:hostMessenger,preset});
+    }
     await settings.evaluate(() => window.WsAppearanceTheme.set('light'));
     for (const frame of [page,session,settings,brain]) await frame.waitForFunction(() => document.documentElement.dataset.theme === 'light');
     await page.locator('[data-theme-set=dark]').first().evaluate(b => b.click());
