@@ -637,6 +637,28 @@
   background: var(--csend-hold-armed-bg);
   box-shadow: inset 0 0 0 1.5px var(--csend-hold-ring);
 }
+:is(
+  .ws-cm-popup[data-cm-theme="butter"],
+  .ws-cm-popup[data-cm-theme="skyline"],
+  .ws-cm-popup[data-cm-theme="channel"],
+  .ws-cm-popup[data-cm-theme="mint"],
+  .ws-cm-popup[data-cm-theme="forest"]
+) :is(.ws-cm-cc .cc-send.ws-csend-hold-active.ws-csend-hold-armed, .ws-cm-send-btn.ws-csend-hold-active.ws-csend-hold-armed)::before {
+  background: var(--csend-hold-armed-bg);
+  animation: none;
+  transform: scaleX(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .ws-cm-popup[data-cm-theme="butter"],
+    .ws-cm-popup[data-cm-theme="skyline"],
+    .ws-cm-popup[data-cm-theme="channel"],
+    .ws-cm-popup[data-cm-theme="mint"],
+    .ws-cm-popup[data-cm-theme="forest"]
+  ) :is(.ws-cm-cc .cc-send.ws-csend-hold-active, .ws-cm-send-btn.ws-csend-hold-active)::before {
+    animation-duration: 1ms;
+  }
+}
 
 /* ---- Skyline & Forest: in-bubble timestamps + bottom pill bar + circular FAB ---- */
 .ws-cm-popup[data-cm-theme="skyline"] .ws-cm-date-divider span {

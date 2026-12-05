@@ -687,3 +687,14 @@
   background: var(--csend-hold-armed-bg);
   box-shadow: inset 0 0 0 1.5px var(--csend-hold-ring);
 }
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer :is(.csend, .cc-send).ws-csend-hold-active.ws-csend-hold-armed::before {
+  background: var(--csend-hold-armed-bg);
+  animation: none;
+  transform: scaleX(1);
+}

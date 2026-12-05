@@ -52,7 +52,7 @@ function pageHTML(scheme, theme, bang) {
   </body></html>`;
 }
 
-async function sample(page, selector, expected, label) {
+async function sample(page, selector, expected, label, options = {}) {
   const values = await page.locator(selector).evaluate(el => {
     el.style.transition = 'none';
     const read = () => {
@@ -62,16 +62,19 @@ async function sample(page, selector, expected, label) {
       el.append(probe);
       const fill = getComputedStyle(probe).color;
       probe.remove();
+      const before = getComputedStyle(el, '::before');
       return {
         fill,
         activeInk: style.color,
         activeSurface: style.backgroundColor,
-        before: getComputedStyle(el, '::before').backgroundColor,
+        before: before.backgroundColor,
+        beforeOpacity: before.opacity,
+        beforeDisplay: before.display,
+        beforeAnimationDuration: before.animationDuration,
         armedBg: style.backgroundColor,
         armedInk: style.color,
         ring: style.boxShadow,
         armedToken: style.getPropertyValue('--csend-hold-armed-bg').trim(),
-        base: style.backgroundColor,
       };
     };
     el.classList.add('ws-csend-hold-active');
@@ -87,9 +90,19 @@ async function sample(page, selector, expected, label) {
   assert.equal(values.active.activeInk, `rgb(${rgb(expected.activeInk).join(', ')})`, `${label}: active ink`);
   assert.equal(values.armed.armedBg, `rgb(${rgb(expected.armedBg).join(', ')})`, `${label}: armed background (${values.armed.armedToken})`);
   assert.equal(values.armed.armedInk, `rgb(${rgb(expected.armedInk).join(', ')})`, `${label}: armed ink`);
+  assert.notEqual(values.armed.beforeDisplay, 'none', `${label}: armed layer remains rendered`);
+  assert.notEqual(values.armed.beforeOpacity, '0', `${label}: armed layer remains visible`);
+  assert.equal(values.armed.before, `rgb(${rgb(expected.armedBg).join(', ')})`, `${label}: armed visible layer`);
   assert.match(values.armed.ring, new RegExp(rgb(expected.ring).join('\\D+')), `${label}: crisp ring`);
   assert.ok(contrast(parseColor(values.active.activeInk), rgb(expected.fill)) >= 1.8, `${label}: active ink contrasts sweep fill`);
   assert.ok(contrast(parseColor(values.active.activeInk), parseColor(values.active.activeSurface)) >= 1.8, `${label}: active ink contrasts base`);
+  assert.ok(contrast(parseColor(values.armed.armedInk), rgb(expected.armedBg)) >= 1.8, `${label}: armed ink contrasts visible layer`);
+  if (options.reducedMotion) {
+    const duration = values.active.beforeAnimationDuration.endsWith('ms')
+      ? Number.parseFloat(values.active.beforeAnimationDuration)
+      : Number.parseFloat(values.active.beforeAnimationDuration) * 1000;
+    assert.ok(duration <= 1.1, `${label}: reduced-motion duration (${values.active.beforeAnimationDuration})`);
+  }
 }
 
 const expected = {
@@ -119,7 +132,10 @@ async function main() {
   try {
     for (const scheme of ['dark', 'light']) {
       for (const [kind, theme] of [['default', null], ['butter', 'butter'], ['skyline', 'skyline'], ['channel', 'channel'], ['mint', 'mint'], ['forest', 'forest']]) {
-        const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+        const page = await browser.newPage({
+          viewport: { width: 900, height: 700 },
+          reducedMotion: theme ? 'reduce' : 'no-preference',
+        });
         await page.setContent(pageHTML(scheme, theme, false));
         if (!theme) {
           await sample(page, '#default-send', expected.default[scheme], `${scheme} default composer`);
@@ -128,7 +144,7 @@ async function main() {
         } else {
           const preset = expected[theme][scheme] || expected[theme];
           await sample(page, '#compact-send', preset, `${scheme} ${kind} compact composer`);
-          await sample(page, '#messenger-send', preset, `${scheme} ${kind} messenger composer`);
+          await sample(page, '#messenger-send', preset, `${scheme} ${kind} messenger composer`, { reducedMotion: true });
         }
         await page.close();
       }
