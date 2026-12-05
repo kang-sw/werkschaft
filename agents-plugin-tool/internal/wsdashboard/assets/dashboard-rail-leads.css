@@ -272,6 +272,12 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   flex: none;
   margin-left: 6px;
 }
+.rail .drtail > .qbn {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: 6px;
+}
 .rail .ract {
   flex: 1 1 0;
   min-width: 0;
