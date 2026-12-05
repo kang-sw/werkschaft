@@ -479,19 +479,6 @@
     "261204-research-werk-cost-efficient-multitier-memory-architecture": {
       "registered_at": "2026-12-04T07:25:08Z"
     },
-    "261205-feat-retention-180d-usage-rollup-and-compaction-native-discard": {
-      "registered_at": "2026-12-05T10:27:38Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T13:25:49Z",
-        "impl": {
-          "branch": "impl/develop/morse-jiffy-trace"
-        }
-      }
-    },
     "261205-feat-ws-insights-two-layer-and-personal-report": {
       "registered_at": "2026-12-05T10:29:13Z",
       "lease": {
