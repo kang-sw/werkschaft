@@ -587,6 +587,9 @@
           "branch": "impl/develop/growl-salsa-alibi"
         }
       }
+    },
+    "261205-research-exec-resource-governor-and-remote-sys-lock": {
+      "registered_at": "2026-12-05T13:44:13Z"
     }
   }
 }
