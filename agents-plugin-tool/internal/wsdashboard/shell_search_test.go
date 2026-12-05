@@ -13,7 +13,7 @@ import (
 func TestSessionOverlayLayerScale(t *testing.T) {
 	css := mustAsset(t, "dashboard.css")
 	for _, rule := range []string{
-		"--z-cards: 1; --z-panels: 40; --z-popovers: 60; --z-modal: 70;",
+		"--z-cards: 1; --z-panels: 40; --z-overview: 50; --z-popovers: 60; --z-modal: 70;",
 		".doc-body.framed { position: relative; z-index: var(--z-cards); }",
 		":root[data-shell][data-fpopover] .frames { z-index: var(--z-popovers); }",
 		":root[data-shell][data-fdim] .frames { z-index: var(--z-modal); }",

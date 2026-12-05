@@ -158,7 +158,7 @@ var root = {
 var grid = { getAttribute: function () { return layoutKey; } }, live = true, LAYOUT_KEY = "layout";
 var CONVW_MIN = 320, SPLITB_MIN = 360, boardw = 0, convow = 0, board = null, opt = { split: {} };
 function load() { return layoutKey; }
-var galNarrow = false;
+var galFrame = 0, galNarrow = false;
 var window = { get innerWidth() { return width; } };
 function railOpen() { rails++; }
 function placeGallery() { placed++; }

@@ -115,8 +115,12 @@ func TestSettingsProjectClearKeep(t *testing.T) {
 			if err := os.WriteFile(legacy, []byte(original), 0600); err != nil {
 				t.Fatal(err)
 			}
+			canonicalLegacy, err := filepath.EvalSymlinks(legacy)
+			if err != nil {
+				t.Fatal(err)
+			}
 			view := settingsProjectSnapshot(t, d, root)
-			if view.LegacyCopy == nil || view.LegacyCopy.Source != legacy || view.LegacyCopy.CopiedAt == "" {
+			if view.LegacyCopy == nil || view.LegacyCopy.Source != canonicalLegacy || view.LegacyCopy.CopiedAt == "" {
 				t.Fatalf("missing migration provenance: %+v", view.LegacyCopy)
 			}
 			global := settingsRequest(t, d, http.MethodGet, "/api/config/snapshot?worktree="+settingsID("worktree", root), "", "")

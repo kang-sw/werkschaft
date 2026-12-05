@@ -44,7 +44,7 @@ Object.assign(context, {
   setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, child: (n, cls) => n.children.find(c => c.classList.contains(cls)) || null,
   countTopics: noop, wrapTopic: noop, unwrapTopic: noop, chipList: () => [], topicNotes: () => [], inlineEditor: () => null, queueDraft: () => context.draftSaves++,
   sendText: () => ctext.value, followConvo: noop, boardFlushViewed: noop, clearTrash: noop, clearMentions: noop,
-  grow: noop, renderImgs: noop, closeTopicNotes: noop, clearDraft: noop, saveDraft: noop,
+  commitOpenMention: noop, syncVoicePin: () => false, recomputeVoiceInput: noop, noteVoiceInputCommitted: noop, grow: noop, renderImgs: noop, closeTopicNotes: noop, clearDraft: noop, saveDraft: noop,
   noteWarn: s => context.warns.push(s), post: (route, body, done) => { context.posted.push({ route, body }); context.done = done; },
   inBoard: n => { for (; n; n = n.parentNode) if (n === board || n === pins) return true; return false; },
   syncChips: () => context.renderChips(),
@@ -54,7 +54,7 @@ Object.assign(context, {
 vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-bundles.js'), 'utf8'), context);
 const docked = cards.match(/\n  function docked\(u\) \{[^\n]+\}/);
 assert.ok(docked, 'docked sibling for decorate');
-vm.runInContext(docked[0] + ['mk', 'licon', 'ibtn', 'decorate'].map(n => fn(cards, n)).join('\n') + ['validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'sendMessageNow', 'sendMessage', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
+vm.runInContext(docked[0] + ['mk', 'licon', 'ibtn', 'filtered', 'decorate'].map(n => fn(cards, n)).join('\n') + ['animationSpinBlocks', 'validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'sendMessageNow', 'sendMessage', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
 context.persistOutbox = done => done(true);
 // Only the production delegated click block: the rest owns unrelated menus.
 vm.runInContext(dash.slice(dash.indexOf('  doc.addEventListener("click", function (e) {', dash.indexOf('// --- clicks:')), dash.indexOf('  // --- link actions:')), context);
@@ -109,7 +109,7 @@ assert.equal(context.closeRequests.length, 0);
 // Cancel/interrupt restore dedupes held topics, newest held reason wins, draft wins over held.
 context.addCloseRequest('draft'); context.closeRequests[0].reason = 'mine';
 context.restoreHeld([{ sentAt: 2, closeRequests: [{ topic: 'held', reason: 'newest' }, { topic: 'draft', reason: 'old' }] }, { sentAt: 1, closeRequests: [{ topic: 'held', reason: 'older' }] }]);
-assert.deepEqual(JSON.parse(JSON.stringify(context.closeRequests)), [{ topic: 'held', reason: 'newest' }, { topic: 'draft', reason: 'mine' }]);
+assert.deepEqual(JSON.parse(JSON.stringify(context.closeRequests)), [{ topic: 'held', reason: 'newest', voiceInput: false }, { topic: 'draft', reason: 'mine' }]);
 assert.deepEqual(JSON.parse(JSON.stringify(context.validCloseRequests([null, { topic: 'bad\n', reason: '' }, { topic: 'x' }]))), []);
 const css = readAssetSource('wsdashboard', 'dashboard.css');
 assert.doesNotMatch(css, /\.t-close-request/);

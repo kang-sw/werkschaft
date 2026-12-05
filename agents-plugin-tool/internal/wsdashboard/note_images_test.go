@@ -101,6 +101,7 @@ var cmdSel = null, bmentions = [], closeRequests = [], wpicks = [], wconsoles = 
 var bselections = [], mpend = null, mnote = null, mimgs = null;
 var popupField = new El("textarea", "bpc-input"), popupImages = new El("div", "bpc-imgs"), popupEl = new El("div", "bpc-pop"), popupKey = "";
 var boardPopup = {
+  syncContent: function () {},
   isOpen: function () { return !!popupKey; },
   currentTarget: function () { return { key: popupKey }; },
   getValue: function () { return popupField.value; },
