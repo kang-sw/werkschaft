@@ -63,7 +63,8 @@
     clearTimeout(opening);
     clearTimeout(leaving);
     leaving = setTimeout(function () {
-      if (active === w && !pinned && !w.contains(d.activeElement)) close(false);
+      var focus = d.activeElement;
+      if (active === w && !pinned && (!w.contains(focus) || (focus && focus.closest && focus.closest('.topic-state')))) close(false);
     }, 160);
   }
   d.addEventListener('mouseover', function (e) {
@@ -81,6 +82,10 @@
   d.addEventListener('focusin', function (e) {
     if (restoring) return;
     var w = wrapper(e.target);
+    if (e.target.closest && e.target.closest('.topic-state')) {
+      close(false);
+      return;
+    }
     if (w) open(w);
   });
   d.addEventListener('focusout', function (e) {
@@ -89,12 +94,17 @@
   });
   d.addEventListener('click', function (e) {
     var w = wrapper(e.target), b = e.target.closest && e.target.closest('.dw .dbtn');
-    if (b) {
+    if (e.target.closest && e.target.closest('.topic-state')) {
+      close(false);
+    } else if (b) {
       e.preventDefault();
       e.stopPropagation();
       if (active === w && pinned && isOpen(w.querySelector('.pop'))) close(false);
       else { open(w); pinned = true; }
     } else if (!w || (e.target.closest && e.target.closest('a'))) close(false);
+  }, true);
+  d.addEventListener('pointerdown', function (e) {
+    if (e.target.closest && e.target.closest('.topic-state')) close(false);
   }, true);
   // Reparenting can close a native popover without changing hidden. Toggle
   // does not bubble; capture it and release the stale active wrapper and pin.
