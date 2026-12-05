@@ -128,7 +128,15 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       hold.setAttribute("role", "switch"); hold.setAttribute("aria-checked", String(!room.auto_flush)); hold.hidden = room.conv_kind !== "group";
       const forward = view.action(t("전달하기"), () => broker.flushPendingGroupReplies(convId));
       forward.disabled = !room.pending_flush_event_ids.length;
-      view.card.append(add, hold, forward);
+      const mute = view.action(t(room.muted ? "음소거 해제" : "음소거"), async () => {
+        const current = broker.getConversation(convId); if (!current) return;
+        await broker.setMuted(convId, !current.muted);
+        const muted = broker.getConversation(convId)?.muted ?? false;
+        setText(mute, t(muted ? "음소거 해제" : "음소거"));
+        mute.setAttribute("aria-pressed", String(muted));
+      });
+      mute.setAttribute("aria-pressed", String(room.muted));
+      view.card.append(add, mute, hold, forward);
       async function clear(removeRoom: boolean) {
         // Settle forwarding before deleting records so an outstanding wave cannot
         // resurrect a cleared message. Reload publishes the store snapshot.

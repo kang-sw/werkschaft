@@ -193,27 +193,6 @@ export const serveCSS = `
   color: var(--wb-fail);
 }
 
-/* Dismissible Retention Gap Inline Banner */
-.rc-gap-banner {
-  flex: none;
-  margin: 10px 14px 0;
-  padding: 9px 12px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--wb-warn) 13%, var(--wb-surface-1));
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--wb-fg);
-}
-
-.rc-gap-icon {
-  color: var(--wb-warn);
-  flex: none;
-  margin-top: 1px;
-}
-
 /* Message Timeline */
 .rc-msg {
   max-width: 82%;
@@ -298,131 +277,6 @@ export const serveCSS = `
   background: var(--wb-surface-2);
   color: var(--wb-muted-fg);
   font-size: 11px;
-}
-
-/* Composer */
-.rc-composer {
-  flex: none;
-  padding: 10px 14px 12px;
-  background: var(--wb-bg);
-}
-
-.rc-composer-well {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 6px 6px 6px 12px;
-  border-radius: 12px;
-  background: var(--wb-surface-1);
-  box-shadow: var(--wb-shadow);
-}
-
-.rc-composer-well:focus-within {
-  box-shadow: var(--wb-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent);
-}
-
-.rc-composer-input {
-  flex: 1;
-  border: 0;
-  background: transparent;
-  resize: none;
-  min-height: 24px;
-  max-height: 108px;
-  padding: 4px 0;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--wb-fg);
-}
-
-.rc-composer-input:focus-visible {
-  outline: none;
-}
-
-.rc-composer-input::placeholder {
-  color: var(--wb-subtle-fg);
-}
-
-.rc-send-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  background: var(--wb-primary);
-  color: var(--wb-primary-fg);
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  transition: filter 0.14s ease, opacity 0.14s ease;
-}
-
-.rc-send-btn:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-/* Centered Empty State Onboarding Card (critical requirement) */
-.rc-empty-wrap {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  overflow-y: auto;
-}
-
-.rc-empty-card {
-  width: min(380px, 100%);
-  padding: 26px 24px;
-  border-radius: 16px;
-  background: var(--wb-surface-1);
-  box-shadow: var(--wb-shadow);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 12px;
-}
-
-.rc-empty-emblem {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-surface-2));
-  color: var(--wb-primary);
-  display: inline-grid;
-  place-items: center;
-}
-
-.rc-empty-card h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 800;
-  color: var(--wb-fg);
-}
-
-.rc-empty-card p {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--wb-muted-fg);
-}
-
-.rc-empty-actions {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  margin-top: 4px;
-}
-
-.rc-empty-actions .rc-pill-btn {
-  width: 100%;
-  padding: 9px 14px;
-  border-radius: 10px;
-}
-
-.rc-empty-footnote {
-  font-size: 11px;
-  color: var(--wb-subtle-fg);
-  margin-top: 2px;
 }
 
 /* ==========================================================================
@@ -625,7 +479,6 @@ export const serveCSS = `
   font-family: var(--wb-mono);
   color: var(--wb-muted-fg);
 }
-
 
 .rc-serve-main {display:flex;flex-direction:column;overflow:hidden;min-height:0;background:var(--wb-bg)}
 .rc-serve-sidebar {display:flex;flex-direction:column;gap:8px}

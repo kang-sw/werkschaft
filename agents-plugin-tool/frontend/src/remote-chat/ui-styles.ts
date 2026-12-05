@@ -2,7 +2,7 @@ import { serveCSS } from "./ui-styles-serve.ts";
 import { mobileCSS } from "./ui-styles-mobile.ts";
 
 export const css = `
-:root,.rc-root,[data-theme="dark"] .rc-root,.rc-root[data-theme="dark"] {
+.rc-root,[data-theme="dark"] .rc-root,.rc-root[data-theme="dark"] {
  --wb-bg:#141518;--wb-surface-0:#111216;--wb-surface-1:#1e2024;--wb-surface-2:#24262b;--wb-surface-3:#2b2d32;--wb-surface-4:#32353d;
  --wb-fg:#e7e7e4;--wb-muted-fg:#a2a6ad;--wb-subtle-fg:#767b84;--wb-accent:#7aa2ff;--wb-accent-fg:#0c1424;--wb-danger:#f0797e;--wb-success:#6cc39a;--wb-primary:#7aa2ff;--wb-primary-fg:#0c1424;--wb-ok:#6cc39a;--wb-fail:#f0797e;--wb-warn:#e0a36c;
  --wb-well:#16181c;

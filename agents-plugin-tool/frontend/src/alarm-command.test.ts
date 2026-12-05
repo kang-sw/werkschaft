@@ -230,6 +230,8 @@ class FakeDocument {
     return new FakeElement(tag, this);
   }
 
+  querySelector(selector: string): FakeElement | null { return this.documentElement.querySelector(selector); }
+
   getElementById(id: string): FakeElement | null {
     return this.documentElement.querySelector("#" + id);
   }
@@ -254,7 +256,7 @@ class FakeDocument {
   }
 }
 
-function setupDom(opts?: { withSbwrap?: boolean }) {
+function setupDom(opts?: { withSbwrap?: boolean; sibling?: boolean }) {
   const doc = new FakeDocument();
   doc.documentElement.setAttribute("data-rid", "sess-1");
   doc.documentElement.setAttribute("data-hosted", "1");
@@ -264,7 +266,8 @@ function setupDom(opts?: { withSbwrap?: boolean }) {
   composer.id = "composer";
   const cbadges = doc.createElement("div");
   cbadges.className = "cbadges";
-  composer.appendChild(cbadges);
+  if (opts?.sibling) doc.body.appendChild(cbadges);
+  else composer.appendChild(cbadges);
   if (opts?.withSbwrap) {
     const sbwrap = doc.createElement("span");
     sbwrap.className = "sbwrap";
@@ -351,7 +354,7 @@ test("parseAlarmCommand enforces /alarm word boundary and passthroughs", () => {
 });
 
 test("mountUserAlarms handles GET/POST/DELETE lifecycle, chip visibility, and XSS-safe condition text", async () => {
-  const { doc, composer, ctext } = setupDom({ withSbwrap: true });
+  const { doc, composer, ctext } = setupDom({ withSbwrap: true, sibling: true });
   const calls: Array<{ method: string; url: string; body?: string }> = [];
   const okNotes: string[] = [];
   const warnNotes: string[] = [];
@@ -405,7 +408,7 @@ test("mountUserAlarms handles GET/POST/DELETE lifecycle, chip visibility, and XS
   handle.boot();
   await flushMicrotasks();
 
-  const chip = composer.querySelector(".cbadges .sbwrap .d-ualarm-chip")!;
+  const chip = doc.querySelector(".cbadges .sbwrap .d-ualarm-chip")!;
   assert.ok(chip, "chip mounted inside .sbwrap");
   assert.equal(chip.hidden, true, "chip hidden when 0 alarms");
 
