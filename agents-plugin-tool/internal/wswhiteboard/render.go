@@ -29,7 +29,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -41,6 +41,7 @@ var pageStyleFiles = []string{
 	"page-panel-diff.css",
 	"page-panels.css",
 	"page-sticky.css",
+	"viewer.css",
 	"page-bpc.css",
 }
 
@@ -1237,3 +1238,22 @@ type clockView struct {
 
 // ReferenceHTML renders an attributed entry without changing its stored text.
 func (e entryData) ReferenceHTML() template.HTML { return e.Page.Inline(EntryReferenceSource(e.Entry)) }
+
+// ImageViewerAssets supplies only overlay styles and the shared viewer script.
+// Standalone hosts avoid importing whiteboard page layout styles.
+func ImageViewerAssets() (SharedAssets, error) {
+	css, err := embeddedAsset("viewer.css")
+	if err != nil {
+		return SharedAssets{}, err
+	}
+	svg, err := embeddedAsset("svg-view.js")
+	if err != nil {
+		return SharedAssets{}, err
+	}
+	viewer, err := embeddedAsset("viewer.js")
+	if err != nil {
+		return SharedAssets{}, err
+	}
+	sprite, err := embeddedAsset("sprite.svg")
+	return SharedAssets{CSS: template.CSS(css), ViewerScript: template.JS(string(svg) + "\n" + string(viewer)), Sprite: template.HTML(strings.Replace(string(sprite), `style="position:absolute"`, `class="wbv-sprite"`, 1))}, err
+}
