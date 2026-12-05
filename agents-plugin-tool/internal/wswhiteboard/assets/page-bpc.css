@@ -298,7 +298,6 @@
   opacity: 1;
   background: var(--wb-fail, var(--wb-ck-no));
   color: #fff;
-  animation: bpc-mic-pulse 1.25s ease-in-out infinite;
 }
 
 :root:not([data-theme="light"]) .bpc-mic[data-state="recording"] {
@@ -320,7 +319,7 @@
   opacity: 1;
   background: color-mix(in srgb, var(--wb-primary) 20%, transparent);
   color: var(--wb-primary);
-  animation: bpc-mic-pulse 1.25s ease-in-out infinite;
+  animation: none;
 }
 
 .bpc-mic[data-state="transcribing"]::after,
@@ -331,7 +330,7 @@
   border-radius: 50%;
   border: 1.5px solid var(--wb-primary);
   pointer-events: none;
-  animation: bpc-mic-ring 1.3s ease-out infinite;
+  animation: none;
 }
 
 .bpc-mic[data-state="unconfigured"] {
@@ -478,7 +477,15 @@
   height: 7px;
   border-radius: 50%;
   background: currentColor;
+}
+
+.bpc-voice-pill[data-state="recording"] .bpc-vdot {
   animation: bpc-mic-pulse 1s ease-in-out infinite;
+}
+
+.bpc-voice-pill[data-state="transcribing"] .bpc-vdot,
+.bpc-voice-pill[data-state="refining"] .bpc-vdot {
+  animation: none;
 }
 
 .bpc-ptt-hint {
@@ -700,7 +707,9 @@
   .bpc-pop,
   .bpc-mic,
   .bpc-mic::after,
+  .bpc-mic[data-state="recording"]::after,
   .bpc-vdot,
+  .bpc-voice-pill[data-state="recording"] .bpc-vdot,
   .bpc-icon-btn,
   .bpc-trash,
   .bpc-close.is-nudge,

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Werkschaft 8fps 디지털 인디케이터 워크벤치 v2</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="ctl" role="toolbar" aria-label="미리보기 설정">
+  <div class="ctl-r1">
+    <div class="ctl-title">8fps 디지털 인디케이터<small>v2 · steps() only · rAF 0</small></div>
+    <div class="ctl-grp"><span class="ctl-lbl">테마</span>
+      <div class="seg" id="seg-theme" role="radiogroup" aria-label="테마">
+        <button type="button" role="radio" data-theme="dark" aria-checked="true">다크</button>
+        <button type="button" role="radio" data-theme="light" aria-checked="false">라이트</button>
+      </div>
+    </div>
+    <div class="ctl-grp"><span class="ctl-lbl">케이던스</span>
+      <div class="seg" id="seg-fps" role="radiogroup" aria-label="케이던스">
+        <button type="button" role="radio" data-fps="6" aria-checked="false">6 fps</button>
+        <button type="button" role="radio" data-fps="8" aria-checked="true">8 fps (권장)</button>
+        <button type="button" role="radio" data-fps="12" aria-checked="false">12 fps</button>
+        <button type="button" role="radio" data-fps="0" aria-checked="false">정지 (reduced-motion)</button>
+      </div>
+    </div>
+  </div>
+  <div class="ctl-r2">
+    <nav class="anc" aria-label="섹션 이동">
+      <a data-go="s1">① 에이전트 트리·HUD</a><a data-go="s2">② 세션 레일</a><a data-go="s3">③ 인라인 스피너</a><a data-go="s4">④ 나머지 토큰</a><a data-go="s5">⑤ 통합 미리보기</a>
+    </nav>
+    <div class="sum" id="sum" aria-live="off"></div>
+  </div>
+</header>
+
+<main class="page">
+  <section class="card" id="s1" aria-labelledby="s1h">
+    <div class="sec-hd"><h2 id="s1h"><span class="num">1</span>에이전트 트리 · Exec HUD · 리드 배지 라운드 스퀘어 링</h2><span class="sub">24×24 (r7) 타일 · 18×18 (r4.5) 엠블럼 · 24×15 <code>.hb</code> — 카드를 눌러 선택</span></div>
+    <div class="opts g5" id="s1-body"></div>
+    <p class="note">기존 링은 64×64 conic + XOR 마스크 레이어 회전(<code>hud-spin</code>/<code>xh-spin</code>) — 노드마다 64×64 합성 레이어가 생겨 GPU 비용 1위. 1A–1C 는 24×24 SVG 하나(마스크·conic 없음), 1D 는 테두리 자체가 정적입니다. <code>holding</code>=정적 글로우, <code>permission</code>=2Hz 점멸, <code>idle</code>=점선 정적, <code>failed</code>=정적 적색은 모든 안에서 동일.</p>
+  </section>
+
+  <section class="card" id="s2" aria-labelledby="s2h">
+    <div class="sec-hd"><h2 id="s2h"><span class="num">2</span>세션 레일 활성 배지 (<code>🤖 ×10</code> · <code>&gt;_ ×4</code> · 리드 링 · 주의 아웃라인)</h2><span class="sub"><code>.sbn</code> / <code>.ebn</code> / <code>.hb .hbr</code> / <code>.rs.attn</code> / <code>.qdot</code> — 카드를 눌러 선택</span></div>
+    <div class="opts g4" id="s2-body"></div>
+    <p class="note">레일의 리드 링(<code>.hb</code>)은 ① 에서 선택한 링 안을 그대로 사용합니다 (현재 <b id="s2-ring"></b>). 2C 는 레일 배지 자체 애니메이션이 0 입니다.</p>
+  </section>
+
+  <section class="card" id="s3" aria-labelledby="s3h">
+    <div class="sec-hd"><h2 id="s3h"><span class="num">3</span>인라인 스피너 4안</h2><span class="sub">9 · 11 · 14 · 18 · 24px × accent · muted · amber · green — 카드를 눌러 선택</span></div>
+    <div class="opts g2" id="s3-body"></div>
+    <p class="note">dim 틱/도트 최저 불투명도 <code>.24</code> 이상으로 상향 (v1: .12–.14). 아래 첫 줄은 기존 <code>.spin</code>(연속 링) 비교입니다.</p>
+  </section>
+
+  <section class="card" id="s4" aria-labelledby="s4h">
+    <div class="sec-hd"><h2 id="s4h"><span class="num">4</span>나머지 활성 인디케이터 통합 토큰</h2><span class="sub">도트 · 커서 · 보이스 · 스캔 바 · 그래프 엣지 · 보드 필</span></div>
+    <div id="s4-body"></div>
+  </section>
+
+  <section class="card" id="s5" aria-labelledby="s5h">
+    <div class="sec-hd"><h2 id="s5h"><span class="num">5</span>인터랙티브 통합 미리보기</h2><span class="badge-combo" id="combo"></span><span class="sub">①–③ 선택이 즉시 반영됩니다</span></div>
+    <div id="s5-body"></div>
+  </section>
+
+  <section class="card foot">
+    <h2>구현 메모 — 63개 사이트 매핑</h2>
+    <ul>
+      <li><b>토큰</b>: <code>--fps</code> 8 · <code>--fps-half</code> (브래킷 4fps) · <code>--fps-slow</code> (2Hz 점멸) · <code>--fps-edge</code> (엣지 ≈5fps). 모든 키프레임은 <code>steps(N,end)</code> / <code>step-end</code>, rAF·JS 타이머 0.</li>
+      <li><b>링(hud-ring · xring · hbr · hud 노드 계열)</b> → ① 선택안. 64×64 conic·mask 레이어 제거.</li>
+      <li><b>레일 배지(sbn · ebn · attn · qdot · b-dot)</b> → ② 선택안. 라이트 모드에서도 동일.</li>
+      <li><b>인라인 스피너(.spin · lg-spin · wb-history-spin · agp-act · tk-qspin)</b> → ③ 선택안 (9–24px).</li>
+      <li><b>점/커서/보이스/스캔/엣지/보드 필</b> → ④ 토큰. <code>board-updated</code> sway 는 정적 강조로 대체.</li>
+      <li><b>정지</b> = <code>animation-play-state: paused</code> (reduced-motion 자동 적용).</li>
+    </ul>
+  </section>
+</main>
+<script src="./app.js"></script>
+</body>
+</html>

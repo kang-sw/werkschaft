@@ -81,6 +81,7 @@ const (
 // global-only through wsconfig. The manifest namespace check treats a
 // registered key as ws-mcp's own, so it skips these.
 var manifestGlobalOnlyKeys = map[string]struct{}{
+	wsdashboard.ConfigKeyWeatherEnabled: {}, wsdashboard.ConfigKeyWeatherLocationMode: {}, wsdashboard.ConfigKeyWeatherCity: {}, wsdashboard.ConfigKeyWeatherCoords: {}, wsdashboard.ConfigKeyWeatherProvider: {},
 	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {}, DashboardLangSeededKey: {},
 	wsdashboard.CompanionLevelKey: {}, wsdashboard.CompanionEnabledKey: {}, wsdashboard.CompanionModeKey: {}, wsdashboard.CompanionDirectorKey: {},
 	wsdashboard.CompanionPackKey: {}, wsdashboard.CompanionPresetKey: {}, wsdashboard.CompanionStageSceneKey: {}, wsdashboard.CompanionStageSceneViewKey: {}, wsdashboard.CompanionMessengerThemeKey: {}, wsdashboard.CompanionWindowModeKey: {}, wsdashboard.CompanionStageSceneTodKey: {}, wsdashboard.CompanionStageSceneQualityKey: {},

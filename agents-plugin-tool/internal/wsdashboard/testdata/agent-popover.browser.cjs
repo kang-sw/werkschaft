@@ -13,12 +13,16 @@ async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true 
     ctx = await b.newContext({ viewport: { width, height }, colorScheme: scheme, locale: 'ko-KR' });
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
   }
-  await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+  await ctx.addCookies([
+    { name: 'ws_dashboard_lang', value: 'ko', url: base },
+    { name: 'ws_dashboard_theme', value: scheme, url: base }
+  ]);
   const tab = await ctx.newPage(), errors = [];
   tab.on('pageerror', e => errors.push(e.message));
   await tab.goto(base + '/s/livesession');
   const frame = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
   await frame.locator('#sbadge:not([hidden])').waitFor();
+  assert.equal(await frame.getAttribute('html', 'data-theme'), scheme, `${scheme}: dashboard theme cookie applied`);
   // First paint serves the agents region as its lazy stub (frame_window.go
   // lazyTree): the island reads its .ag-source, the list comes on open (a
   // pinned island opens at once, so it materializes the list on load).
@@ -73,6 +77,63 @@ const fits = (s, what) => {
   assert(i.left >= c.left - 1 && i.right <= c.right + 1 && i.top >= c.top - 1, `${what}: island leaves the conversation cell ${JSON.stringify(s)}`);
   assert(c.right - i.right <= 12 && i.top - c.top <= 12, `${what}: island sits away from the cell's top-right corner ${JSON.stringify(s)}`);
 };
+const alpha = (color) => {
+  const slash = color.match(/\/\s*([0-9.]+)\s*\)?$/);
+  if (slash) return Number(slash[1]);
+  const rgba = color.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)$/);
+  return rgba ? Number(rgba[1]) : 1;
+};
+const assertGlass = async (frame, scheme, stage) => {
+  const surfaces = await frame.evaluate(stageName => {
+    const read = selector => {
+      const el = document.querySelector(selector);
+      if (!el) return null;
+      const style = getComputedStyle(el);
+      return { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter || style.webkitBackdropFilter };
+    };
+    const island = document.getElementById('agisland');
+    const surfaces = { island: read('#agisland') };
+    if (stageName === 'expanded') {
+      const strip = island.classList.contains('agp-has-run') ? '#agcompact' : '#agidle';
+      Object.assign(surfaces, { parent: surfaces.island, strip: read(strip), pop: read('#agpop'), header: read('#agpop .agp-hd'), footer: read('#agpop .agfoot') });
+      delete surfaces.island;
+    } else if (stageName === 'idle') {
+      Object.assign(surfaces, { idle: read('#agidle'), observation: read('#agidle .hud-obs') });
+    }
+    return surfaces;
+  }, stage);
+  for (const [name, surface] of Object.entries(surfaces)) {
+    assert(surface, `${scheme} ${stage}: missing ${name} glass surface`);
+    assert(alpha(surface.backgroundColor) < 1, `${scheme} ${stage}: ${name} is opaque: ${surface.backgroundColor}`);
+    if (name === 'island' || name === 'strip' || name === 'pop') assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: ${name} lacks blur: ${surface.backdropFilter}`);
+    if (name === 'parent') assert.doesNotMatch(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: full parent blurs the conversation column: ${surface.backdropFilter}`);
+  }
+};
+const assertModeGlass = async (frame, scheme, mode) => {
+  const surface = await frame.evaluate(modeName => {
+    const island = document.getElementById('agisland'), previous = island.getAttribute('data-mode');
+    island.setAttribute('data-mode', modeName);
+    const style = getComputedStyle(island);
+    const result = { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter || style.webkitBackdropFilter };
+    island.setAttribute('data-mode', previous);
+    return result;
+  }, mode);
+  assert(alpha(surface.backgroundColor) < 1, `${scheme} ${mode}: island is opaque: ${surface.backgroundColor}`);
+  assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${mode}: island lacks blur: ${surface.backdropFilter}`);
+};
+const assertObservationGlass = async (frame, scheme) => {
+  const surface = await frame.evaluate(() => {
+    const island = document.getElementById('agisland'), marker = document.createElement('span');
+    marker.className = 'hud-obs';
+    document.getElementById('agcompact').appendChild(marker);
+    const style = getComputedStyle(island);
+    const result = { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter || style.webkitBackdropFilter };
+    marker.remove();
+    return result;
+  });
+  assert(alpha(surface.backgroundColor) < 1, `${scheme} observation: island is opaque: ${surface.backgroundColor}`);
+  assert.match(surface.backdropFilter, /blur\(/, `${scheme} observation: island lacks blur: ${surface.backdropFilter}`);
+};
 
 (async () => {
   const b = await chromium.launch();
@@ -94,10 +155,15 @@ const fits = (s, what) => {
         return { count: nodes.length, hasPath: svgPath.includes('M') };
       });
       assert.deepEqual(compactHud, { count: 4, hasPath: true }, 'compact HUD renders visible forest, 완료 count, and SVG connectors');
+      await assertGlass(frame, scheme, 'compact');
+      await assertModeGlass(frame, scheme, 'loading');
+      await assertModeGlass(frame, scheme, 'idle');
+      await assertObservationGlass(frame, scheme);
       // Clicking the compact background opens the full popover. The left edge
       // at mid height: the (2,2) corner lies outside the island's rounded clip.
       await frame.click('#agcompact', { position: { x: 3, y: 20 } });
       await frame.locator('#agpop .agp-hd').waitFor(); // the first open brings the list in
+      await assertGlass(frame, scheme, 'expanded');
       assert.equal((await state(frame)).open, true);
       assert.equal(await frame.getAttribute('#agcompact', 'aria-expanded'), 'true');
       await frame.click('#agclose');
@@ -317,11 +383,12 @@ const fits = (s, what) => {
         assert.equal(idle.color, idle.muted, `${what}: badge uses the muted color`);
         assert.equal((await state(frame)).open, false, `${what}: starts closed`);
         assert.equal((await state(frame)).mode, 'idle', `${what}: empty HUD forest drops to idle pill`);
-        assert.equal(await frame.locator('#agidle .agidle-label').count(), 0);
+        await frame.waitForFunction(() => document.querySelector('#agidle .hud-obs'));
+        await assertGlass(frame, 'dark', 'idle');
         await frame.click('#sbadge');
         const s = await state(frame);
         assert(s.open && s.expanded === 'true', `${what}: zero badge opens the island`);
-        assert(await frame.isVisible('#agpop details[data-key="agent-ended"]'), `${what}: ended agent is accessible`);
+        assert(await frame.isVisible('#agpop details[data-key*="ended"]'), `${what}: ended agent is accessible`);
         fits(s, what);
         await shot(tab, `${what}-1440`);
         await frame.click('#agclose');

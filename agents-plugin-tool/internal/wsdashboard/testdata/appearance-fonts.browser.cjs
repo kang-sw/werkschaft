@@ -37,17 +37,18 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     await page.goto(base + '/s/livesession');
     const session = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
     await session.locator('#ctext').waitFor({state:'attached'});
+    // The conversation gallery's + launcher opens the terminal on its own page.
+    await session.locator('#conv-tab-add').click();
+    await session.locator('#conv-plus .gl-card[data-launch="term"]').click();
+    await session.waitForFunction(() => window.__appearanceTerms?.length > 0);
+    await session.locator('#conv-sys-group [data-tab-id="main"]').click();
     await page.waitForFunction(() => window.WsCompanionMessenger?.isMounted());
     await page.evaluate(() => window.WsCompanionMessenger.open());
     await page.locator('iframe.ws-cm-frame').waitFor();
     const brain = await (await page.locator('iframe.ws-cm-frame').elementHandle()).contentFrame();
     await brain.locator('.bub').first().waitFor();
     await brain.locator('#ctext').waitFor({state:'attached'});
-    // The conversation gallery's + launcher opens the terminal on its own page.
-    await session.locator('#conv-tab-add').click();
-    await session.locator('#conv-add-pop .gl-card[data-launch="term"]').click();
-    await session.waitForFunction(() => window.__appearanceTerms?.length > 0);
-    await session.locator('#conv-sys-group [data-tab-id="main"]').click();
+
     const docEl = session.locator('iframe.doc-frame').first();
     await docEl.waitFor({state:'attached'});
     const view = await (await docEl.elementHandle()).contentFrame();
@@ -77,7 +78,8 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
       [page,'body','ui'], [page,'.rail .rs','ui'], [session,'#ctext','ui'],
       [settings,'.krow','ui'], [session,'.toolsline .tool','code'],
       [session,'.convo','chat'], [session,'.convo code','code'],
-      [page,'.ws-cm-popup','messenger'], [page,'.ws-cm-popup .ws-cm-cc .cc-input','messenger'],
+      // Brain mode owns its composer in the iframe; #ctext below covers it.
+      [page,'.ws-cm-popup','messenger'],
       [brain,'.bub','messenger'], [brain,'#ctext','messenger']
     ];
     // The shared compact composer may upgrade its textarea to a contenteditable editor; sample it too.

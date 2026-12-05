@@ -5,7 +5,7 @@ import { projection, type WindowMode } from "./companion-stage/window-geometry.t
 
 // Drives the real mount() frame loop on virtual time. rAF fires on rounded 60 Hz
 // boundaries like a browser; a Proxy GL context counts draws through uTime.
-function harness(idle: boolean) {
+function harness(idle: boolean, hz = 60) {
   let now = 1000, id = 0;
   const tasks = new Map<number, { at: number; run: (timestamp?: number) => void }>();
   const frames = new Set<number>();
@@ -42,7 +42,7 @@ function harness(idle: boolean) {
     IntersectionObserver: class { observe() {} disconnect() {} },
     devicePixelRatio: 1,
     requestAnimationFrame: (cb: (t: number) => void) => {
-      const key = enqueue((Math.floor(now / (1000 / 60) + 1e-7) + 1) * (1000 / 60),
+      const key = enqueue((Math.floor(now / (1000 / hz) + 1e-7) + 1) * (1000 / hz),
         timestamp => cb(timestamp ?? Math.round(now * 10) / 10));
       frames.add(key);
       return key;
@@ -90,6 +90,9 @@ function harness(idle: boolean) {
   }
   return {
     advance,
+    pending: () => ({ timers: tasks.size - frames.size, frames: frames.size }),
+    stop: () => stage.bind(null),
+    refresh: () => stage.refresh(true),
     draws: () => uniformCalls / passes,
     // uTime of the first pass of each draw.
     frameTimes: () => times.filter((_, i) => i % passes === 0),
@@ -108,20 +111,22 @@ function harness(idle: boolean) {
     },
     stall(milliseconds: number) { now += milliseconds; },
     dispose() {
-      try { stage.dispose(); } finally { restore(); }
+      if (saved.size) try { stage.dispose(); } finally { restore(); }
     },
   };
 }
 
-test("stage window holds ~30 fps active and ~6 fps idle on rounded 60Hz timestamps", (t) => {
-  const active = harness(false);
-  t.after(active.dispose);
-  active.advance(10000);
-  assert.ok(active.draws() >= 299 && active.draws() <= 302, `active ${active.draws()}`);
-  const idle = harness(true);
-  t.after(idle.dispose);
-  idle.advance(10000);
-  assert.ok(idle.draws() >= 59 && idle.draws() <= 62, `idle ${idle.draws()}`);
+test("stage window holds ~30 fps active and ~6 fps idle on rounded 60/120Hz timestamps", () => {
+  for (const hz of [60, 120]) {
+    for (const idle of [false, true]) {
+      const h = harness(idle, hz);
+      try {
+        h.advance(10000);
+        const expected = idle ? 60 : 300;
+        assert.ok(Math.abs(h.draws() - expected) <= 2, `${hz}Hz idle=${idle}: ${h.draws()}`);
+      } finally { h.dispose(); }
+    }
+  }
 });
 
 test("stage window ignores non-finite and backward timestamps and keeps drawing afterwards", (t) => {
@@ -354,4 +359,35 @@ test("mode changes before bind or after dispose are safe", () => {
     h.stage.setOptions({ mode: "bottom" });
     assert.equal(h.observers.length, 1);
   });
+});
+
+
+test("stage sleeps until the remaining interval then queues one frame and cancels either phase", () => {
+  for (const phase of ["timer", "frame"]) {
+    const h = harness(false);
+    try {
+      assert.deepEqual(h.pending(), { timers: 1, frames: 0 });
+      h.advance(30);
+      assert.equal(h.draws(), 1);
+      assert.deepEqual(h.pending(), { timers: 1, frames: 0 });
+      if (phase === "frame") { h.waitForFrame(); assert.deepEqual(h.pending(), { timers: 0, frames: 1 }); }
+      h.stop();
+      assert.deepEqual(h.pending(), { timers: 0, frames: 0 });
+      h.advance(1000);
+      assert.equal(h.draws(), 1);
+    } finally { h.dispose(); }
+  }
+});
+
+test("stage disposal cancels timer and frame and blocks later refresh", () => {
+  for (const phase of ["timer", "frame"]) {
+    const h = harness(false);
+    if (phase === "frame") h.waitForFrame();
+    h.dispose();
+    assert.deepEqual(h.pending(), { timers: 0, frames: 0 });
+    h.refresh();
+    h.advance(1000);
+    assert.equal(h.draws(), 1);
+    assert.deepEqual(h.pending(), { timers: 0, frames: 0 });
+  }
 });

@@ -177,8 +177,6 @@
         if (el.getAttribute("data-h") !== r.h) el.setAttribute("data-h", r.h);
       });
       Object.keys(a.slots || {}).forEach(function (id) { swapSlot($(id), a.slots[id]); });
-      // The counts a page load moves out of the entries region (syncChead).
-      if (typeof syncChead === "function") syncChead();
       bindSession(boot, boardSeedInput);
     });
     swapBoot = true;

@@ -357,7 +357,9 @@
     if (!inlineEditor() || !s.mentions.length) return;
     if (!s.key) s.key = "selection-" + Date.now() + "-" + Math.random().toString(36).slice(2);
     var first = s.mentions[0], label = (first.entry || first.id || first.topic) + " · " + first.text.replace(/\s+/g, " ").slice(0, 38);
+    var nav = typeof mentionNav === "function" ? mentionNav(first) : null;
     var payload = { label: label, anchor: "[mention:" + (first.entry || first.topic) + "]", plain: s.mentions.map(function (m) { return "[" + m.topic + "] " + m.text; }).join(" "), selectionKey: s.key, selection: { mentions: s.mentions, comment: s.comment, images: s.images } };
+    if (nav) { payload.wbTopic = nav.topic; payload.wbNav = nav.nav; }
     if (update) inlineEditor().upsert("mention", s.key, payload);
     else inlineEditor().insertCapsule("mention", payload, { key: s.key, preserveCaret: !!keepFocus, at: ctext.value.length });
   }
@@ -408,10 +410,24 @@
     if (!mpend || mpend.locked || e.target.closest && e.target.closest(".wbsel-chip")) return;
     hideMention();
   }
-  if (inlineEditor()) inlineEditor().editor.addEventListener("click", function (e) {
-    var cap = e.target.closest && e.target.closest(".wsc-capsule");
-    if (!cap) return;
-    if (cap.getAttribute("data-wsc-kind") === "topic-note") { focusTopicNote(cap.getAttribute("data-wsc-key")); return; }
+  var capDownPoint = null;
+  doc.addEventListener("mousedown", function (e) {
+    capDownPoint = e.button === 0 && typeof e.clientX === "number" && typeof e.clientY === "number" ? { x: e.clientX, y: e.clientY } : null;
+  }, true);
+  doc.addEventListener("click", function (e) {
+    var down = capDownPoint; capDownPoint = null;
+    var edit = inlineEditor();
+    if (!edit || !edit.editor || !e.target || !e.target.closest) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var cap = e.target.closest(".wsc-capsule");
+    if (!cap || !edit.editor.contains(cap)) return;
+    var selection = window.getSelection && window.getSelection();
+    if (selection && !selection.isCollapsed) return;
+    if (down && (Math.abs(e.clientX - down.x) > 5 || Math.abs(e.clientY - down.y) > 5)) return;
+    if (cap.getAttribute("data-wsc-kind") === "topic-note") {
+      if (!cap.hasAttribute("data-wb-nav")) focusTopicNote(cap.getAttribute("data-wsc-key"));
+      return;
+    }
     if (cap.getAttribute("data-wsc-kind") !== "mention") return;
     var key = cap.getAttribute("data-wsc-key"), at = bselections.findIndex(function (s) { return s.key === key; });
     if (at >= 0) editSelection(at);

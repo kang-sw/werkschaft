@@ -13,6 +13,9 @@
 .wsc-mention, .wsc-selection, .wsc-pick { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); }
 .wsc-console { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-warn), inset 0 0 0 1px var(--wb-line); }
 .wsc-mailbox { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); font-weight: 600; }
+.wsc-editor .wsc-capsule[data-wb-nav] { cursor: pointer; }
+.wsc-editor .wsc-capsule[data-wb-nav]:hover { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 45%, transparent); }
+.wsc-editor .wsc-console[data-wb-nav]:hover { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); box-shadow: inset 3px 0 0 var(--wb-warn), inset 0 0 0 1px color-mix(in srgb, var(--wb-warn) 45%, transparent); }
 .composer textarea, .composer textarea + .wsc-editor { font: 13.5px/1.45 var(--wb-sans); color: inherit; background: var(--wb-muted); border: 0; border-radius: 10px; padding: 8px 10px; resize: none; min-height: 38px; max-height: 160px; width: 100%; display: block; }
 /* Contenteditable blocks already size to their content; JS must not fix height. */
 .composer textarea + .wsc-editor { box-sizing: border-box; overflow: auto; }
@@ -104,6 +107,10 @@
 .achip.mchip .anote::before { content: none; }
 .mchip-open { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .mchip-open:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; border-radius: 999px; }
+.cchips .achip[data-wb-nav] { cursor: pointer; }
+.cchips .achip[data-wb-nav]:hover, .cchips .achip[data-wb-nav]:focus-visible { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 45%, transparent); }
+.cchips .achip[data-wb-nav]:has(.unchip:hover) { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
+.cchips .mchip-open[data-wb-nav]:hover, .cchips .mchip-open[data-wb-nav]:focus-visible { color: var(--wb-primary); }
 /* a picked page element and a console block: mention capsules whose bold
    part is a selector (clipped, monospace) or the error count */
 .achip.pchip b { font-family: var(--wb-mono); font-weight: 600; min-width: 0; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

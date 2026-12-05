@@ -261,6 +261,9 @@
     if (window.WsSettingsAppearanceMessenger && typeof window.WsSettingsAppearanceMessenger.searchEntry === "function") {
       entries.push(window.WsSettingsAppearanceMessenger.searchEntry(tr));
     }
+    if (window.WsSettingsAppearanceWeather) {
+      entries = entries.concat(window.WsSettingsAppearanceWeather.searchEntries(tr));
+    }
     return entries;
   }
 
@@ -930,7 +933,9 @@
       messengerSlot.hidden = true;
     }
 
+    var weather = window.WsSettingsAppearanceWeather ? window.WsSettingsAppearanceWeather.create(ctx) : null;
     root.append(localSection, messengerSlot);
+    if (weather) root.append(weather.element);
 
     function onDocumentPointerDown(ev) {
       if (!openArea) return;
@@ -963,6 +968,7 @@
     }
 
     function sync() {
+      if (weather) weather.sync();
       syncTheme();
       syncFonts();
       syncLocalAvailability();
@@ -972,6 +978,7 @@
     }
 
     function destroy() {
+      if (weather) weather.destroy();
       destroyed = true;
       closeDropdowns();
       document.removeEventListener("mousedown", onDocumentPointerDown);

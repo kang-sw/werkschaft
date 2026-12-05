@@ -155,4 +155,3 @@ export function restoreGL(gl: WebGL2RenderingContext, s: ReturnType<typeof saveG
   gl.depthFunc(s.depthFunc);
   SAVE_CAPS.forEach((c, i) => (s.caps[i]! ? gl.enable(gl[c]!) : gl.disable(gl[c]!)));
 }
-

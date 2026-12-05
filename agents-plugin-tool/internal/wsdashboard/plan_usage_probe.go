@@ -35,6 +35,13 @@ func usageQueryInterval(force bool) time.Duration {
 // queues behind queryMu. Only a store with nothing to show (no cached and no
 // persisted GPT entry) probes inline, so a first page still gets a value.
 func (s *planUsageStore) refresh(ctx context.Context, force bool) {
+	if force {
+		// A forced viewer refresh is the explicit boundary for external account
+		// changes. Keychain-backed Claude slots have no file stat to invalidate
+		// their memo, so refresh detection in the background and keep the
+		// interactive response on its last known value.
+		s.scheduleDetectionRefresh()
+	}
 	// Popover refreshes (force) and agy activity both reach refreshAgy. Neither
 	// runs the agy probe inline or from ordinary page polls or visibility changes.
 	if force {
@@ -72,13 +79,62 @@ func (s *planUsageStore) refresh(ctx context.Context, force bool) {
 	}()
 }
 
+func (s *planUsageStore) scheduleDetectionRefresh() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.detectGeneration++
+	if s.detectionRefreshPending {
+		s.mu.Unlock()
+		return
+	}
+	s.detectionRefreshPending = true
+	s.probes.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.probes.Done()
+		for {
+			s.mu.Lock()
+			generation := s.detectGeneration
+			s.mu.Unlock()
+			s.detectWithCodexMatchFresh(generation)
+			s.mu.Lock()
+			if generation == s.detectGeneration || s.closed {
+				current := !s.closed
+				s.detectionRefreshPending = false
+				s.mu.Unlock()
+				if current {
+					// Detection must publish before OpenAI matching decides
+					// whether its fallback probe is needed.
+					s.refreshWerkOpenAI()
+					// A login may appear while detection is pending. queryMu and
+					// the cadence check suppress duplicates when a cached query is
+					// already in flight, while this guarantees the fresh login is
+					// probed when the cache was stale.
+					s.query(context.Background(), true)
+				}
+				return
+			}
+			s.mu.Unlock()
+		}
+	}()
+}
+
 func (s *planUsageStore) query(ctx context.Context, force bool) {
 	s.queryMu.Lock()
 	defer s.queryMu.Unlock()
 	if time.Since(s.lastQuery) < usageQueryInterval(force) {
 		return
 	}
-	_, codex := s.detect()
+	s.mu.Lock()
+	detectionPending := s.detectionRefreshPending
+	s.mu.Unlock()
+	var codex bool
+	if !detectionPending {
+		_, codex = s.detect()
+	}
 	if !codex {
 		return
 	}

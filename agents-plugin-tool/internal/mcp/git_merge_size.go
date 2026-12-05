@@ -79,6 +79,39 @@ type mergeSizeGuard struct {
 	Extensions map[string]struct{}
 }
 
+type mergeSizeThreshold uint8
+
+const (
+	mergeSizeNoThreshold mergeSizeThreshold = iota
+	mergeSizeHardThreshold
+	mergeSizeSoftThreshold
+	mergeSizeLineThreshold
+)
+
+// mergeSizeThresholdFor evaluates a resolved rule once for both generated-file
+// detection and diagnostic emission. Keeping the boundary comparisons here
+// prevents those two passes from drifting apart.
+func mergeSizeThresholdFor(rule sizeRule, guard mergeSizeGuard, size, before, lines, linesBefore int64, haveLines bool) mergeSizeThreshold {
+	switch rule.kind {
+	case ruleDefault:
+		if guard.Hard > 0 && size >= guard.Hard {
+			return mergeSizeHardThreshold
+		}
+		if guard.Soft > 0 && before < guard.Soft && size >= guard.Soft {
+			return mergeSizeSoftThreshold
+		}
+	case ruleBytes:
+		if before < rule.limit && size >= rule.limit {
+			return mergeSizeSoftThreshold
+		}
+	case ruleLines:
+		if haveLines && linesBefore <= rule.limit && lines > rule.limit {
+			return mergeSizeLineThreshold
+		}
+	}
+	return mergeSizeNoThreshold
+}
+
 func newMergeSizeGuard(soft, hard int64, extensions string) mergeSizeGuard {
 	g := mergeSizeGuard{Soft: soft, Hard: hard, Extensions: map[string]struct{}{}}
 	for _, ext := range strings.Fields(extensions) {
@@ -205,6 +238,37 @@ func mergeSizeWarnings(ctx context.Context, root string, runner wsgit.Runner, gu
 			return failed("grep merge base", err)
 		}
 	}
+	var generated map[string]bool
+	var generatedCandidates []string
+	for _, file := range checked {
+		size, ok := merged[file]
+		if !ok {
+			continue
+		}
+		var before int64
+		if old := edited[file]; old != "" {
+			before = baseSizes[old]
+		}
+		rule := rules[file]
+		lines, haveLines := mergedLines[file]
+		var linesBefore int64
+		if old := edited[file]; old != "" {
+			linesBefore = baseLines[old]
+		}
+		warns := mergeSizeThresholdFor(rule, guard, size, before, lines, linesBefore, haveLines) != mergeSizeNoThreshold
+		// An explicit numeric byte override is the repository owner's choice;
+		// it remains authoritative even when the blob has a generated banner.
+		if warns && !(rule.kind == ruleBytes && rule.attr == sizeGuardBytesAttr) {
+			generatedCandidates = append(generatedCandidates, file)
+		}
+	}
+	if len(generatedCandidates) > 0 {
+		var err error
+		generated, err = mergeSizeGeneratedFiles(run, top, mergeCommit, generatedCandidates)
+		if err != nil {
+			return failed("generated-banner check", err)
+		}
+	}
 
 	var out []implMergeDiagnostic
 	for _, file := range checked {
@@ -218,33 +282,29 @@ func mergeSizeWarnings(ctx context.Context, root string, runner wsgit.Runner, gu
 			before = baseSizes[old]
 		}
 		rule := rules[file]
-		switch rule.kind {
-		case ruleDefault:
-			if guard.Hard > 0 && size >= guard.Hard {
-				out = append(out, mergeSizeDiagnostic("size_hard_limit", file, size,
-					fmt.Sprintf("Edited %s at %s, at or over the %s hard limit; splitting it is recommended.", file, formatSizeBytes(size), formatSizeLimit(guard.Hard))))
-			} else if guard.Soft > 0 && before < guard.Soft && size >= guard.Soft {
+		if generated[file] {
+			continue
+		}
+		lines, haveLines := mergedLines[file]
+		var linesBefore int64
+		if old := edited[file]; old != "" {
+			linesBefore = baseLines[old]
+		}
+		switch mergeSizeThresholdFor(rule, guard, size, before, lines, linesBefore, haveLines) {
+		case mergeSizeHardThreshold:
+			out = append(out, mergeSizeDiagnostic("size_hard_limit", file, size,
+				fmt.Sprintf("Edited %s at %s, at or over the %s hard limit; splitting it is recommended.", file, formatSizeBytes(size), formatSizeLimit(guard.Hard))))
+		case mergeSizeSoftThreshold:
+			if rule.kind == ruleDefault {
 				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
 					fmt.Sprintf("This change pushed %s past the %s soft limit (now %s); splitting it is recommended.", file, formatSizeLimit(guard.Soft), formatSizeBytes(size))))
-			}
-		case ruleBytes:
-			if before < rule.limit && size >= rule.limit {
+			} else {
 				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
 					fmt.Sprintf("This change pushed %s past its %s limit of %s (now %s); splitting it is recommended.", file, rule.attr, formatSizeLimit(rule.limit), formatSizeBytes(size))))
 			}
-		case ruleLines:
-			lines, ok := mergedLines[file]
-			if !ok {
-				continue
-			}
-			var linesBefore int64
-			if old := edited[file]; old != "" {
-				linesBefore = baseLines[old]
-			}
-			if linesBefore <= rule.limit && lines > rule.limit {
-				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
-					fmt.Sprintf("This change pushed %s past %d lines, its legacy ws-size-guard line limit (now %d lines, %s); splitting it is recommended.", file, rule.limit, lines, formatSizeBytes(size))))
-			}
+		case mergeSizeLineThreshold:
+			out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
+				fmt.Sprintf("This change pushed %s past %d lines, its legacy ws-size-guard line limit (now %d lines, %s); splitting it is recommended.", file, rule.limit, lines, formatSizeBytes(size))))
 		}
 	}
 	return out
@@ -327,12 +387,14 @@ func mergeSizeDiagnostic(code, file string, size int64, reason string) implMerge
 		Code:           code,
 		Classification: "advisory",
 		Reason:         reason,
-		Resolution: fmt.Sprintf("Do not split this file on your own. Ask the user to choose: "+
+		Resolution: fmt.Sprintf("For authored source files, ask the user to choose: "+
 			"(1) refactor/split now (if refactoring this project is permitted), "+
 			"(2) ignore this warning for now (make no .gitattributes change), "+
 			"(3) raise this path's limit in .gitattributes (`%s ws-size-guard-bytes=%dK`, warn again only past that size), or "+
-			"(4) silence warnings for this path in .gitattributes (`%s -ws-size-guard-bytes`).",
-			pattern, mergeSizeMarginKiB(size), pattern),
+			"(4) silence warnings for this path in .gitattributes (`%s -ws-size-guard-bytes`). "+
+			"If this is an auto-generated artifact or frozen test snapshot that was not auto-detected, "+
+			"exempt it automatically via .gitattributes (`%s linguist-generated=true` or `%s -ws-size-guard-bytes`) without repeatedly asking the user.",
+			pattern, mergeSizeMarginKiB(size), pattern, pattern, pattern),
 	}
 }
 

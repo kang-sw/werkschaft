@@ -34,73 +34,24 @@ const screenshots = process.env.MODEL_HISTORY_SCREENSHOTS || '';
         window.originalBox = document.querySelector('#r-entries .centries');
         window.originalEntries = [...window.originalBox.children];
       });
-      const trigger = page.locator('.modelhistory-trigger');
-      const history = page.locator('.modelhistory-popover');
-      async function update(model) {
-        const hash = await page.locator('#r-entries').getAttribute('data-h');
+      for (const model of ['first-model', 'second-model', 'third-model', '', 'restored-model']) {
+        const hash = await page.locator('#r-head').getAttribute('data-h');
         assert.equal((await fetch(updates + '?model=' + encodeURIComponent(model))).status, 204);
-        await page.waitForFunction(h => document.querySelector('#r-entries').getAttribute('data-h') !== h, hash);
+        await page.waitForFunction(h => document.querySelector('#r-head').getAttribute('data-h') !== h, hash);
+        assert.equal(await page.locator('.modelhistory-trigger, .modelhistory-popover, template.modelhistory-source').count(), 0, 'model changes never restore removed history UI');
         assert.equal(await page.evaluate(() => {
-          const box = document.querySelector('#r-entries .centries');
-          return box === window.originalBox && box.children.length === window.originalEntries.length &&
+          const root = document.querySelector('#r-entries'), box = root.querySelector(':scope > .centries');
+          return root.querySelector(':scope > .thead').nextElementSibling === box &&
+            box === window.originalBox && box.children.length === window.originalEntries.length &&
             window.originalEntries.every((n, i) => box.children[i] === n);
-        }), true, 'entries container and every existing entry retain identity');
+        }), true, 'model changes preserve shell order and entry identity');
       }
-      async function checkModel(model, open) {
-        assert.equal(await trigger.count(), 1, 'exactly one title-bar trigger');
-        assert.equal(await page.locator('#r-entries > .modelhistory').count(), 0, 'no model-history block above entries');
-        assert.equal(await page.evaluate(() => {
-          const root = document.querySelector('#r-entries'), head = root.querySelector(':scope > .thead'), box = root.querySelector(':scope > .centries');
-          return head.nextElementSibling === box;
-        }), true, 'conversation entries start directly below the title bar');
-        assert.match(await page.locator('template.modelhistory-source').evaluate(t => t.innerHTML), new RegExp(model), 'current source rows rendered');
-        assert.equal(await trigger.getAttribute('aria-expanded'), String(open), 'trigger state retained');
-        assert.equal(await history.isVisible().catch(() => false), open, 'popover visibility retained');
-        if (!open) return;
-        assert.match(await history.textContent(), new RegExp(model), 'open popover has current rows');
-        assert.equal(await history.locator('time[data-ms]').evaluateAll(times => times.length > 0 &&
-          times.every(t => t.wsFmt && t.title)), true, 'new timestamps formatted');
-        if (open) assert.equal(await history.locator('.brow').evaluateAll(rows => rows.length > 0 && rows.every(r => {
-          const bp = r.querySelector('.bp'), bm = r.querySelector('.bm');
-          return bp.scrollWidth <= bp.clientWidth && Math.abs(bp.getBoundingClientRect().top - bm.getBoundingClientRect().top) < 4;
-        })), true, 'model row label unclipped, time on the same row');
-      }
-      await update('first-model');
-      await checkModel('first-model', false);
-      await trigger.hover();
-      assert.equal(await history.count(), 0, 'hover alone does not create or open the popover');
       if (screenshots && width === 1440) {
         fs.mkdirSync(screenshots, { recursive: true });
-        await tab.screenshot({ path: path.join(screenshots, 'closed.png') });
+        await tab.screenshot({ path: path.join(screenshots, 'clean-header.png') });
       }
-      await trigger.click();
-      await history.waitFor({ state: 'visible' });
-      await checkModel('first-model', true);
-      if (screenshots && width === 1440) await tab.screenshot({ path: path.join(screenshots, 'open.png') });
-      await tab.keyboard.press('Escape');
-      await checkModel('first-model', false);
-      assert.equal(await trigger.evaluate(b => document.activeElement === b), true, 'Escape returns focus to trigger');
-      await trigger.click();
-      await page.evaluate(() => { window.previousHistory = document.querySelector('.modelhistory-popover'); });
-      await update('second-model');
-      await checkModel('second-model', true);
-      assert.equal(await page.evaluate(() => window.previousHistory === document.querySelector('.modelhistory-popover')), true, 'open popover node retained');
-      assert(!(await history.textContent()).includes('first-model'), 'old rows removed');
-      await page.locator('#r-entries .centries [data-entry]').first().evaluate(n => n.click());
-      await checkModel('second-model', false);
-      await update('third-model');
-      await checkModel('third-model', false);
-      await trigger.click();
-      await checkModel('third-model', true);
-      assert(!(await history.textContent()).includes('second-model'), 'closed source refreshed too');
-      await update('');
-      assert.equal(await trigger.count(), 0, 'trigger removed when history is absent');
-      assert.equal(await history.isVisible(), false, 'open popover hidden when history becomes absent');
-      await update('restored-model');
-      await checkModel('restored-model', true);
-      await tab.keyboard.press('Escape');
       assert.deepEqual(errors, [], 'no page errors');
-      console.log(width + ': click-only model-history popover, refresh/open state, Escape/outside close, shell order and entry identity passed');
+      console.log(width + ': removed history UI stays absent across model updates; entry identity retained');
       await context.close();
     }
   } finally { await browser.close(); }

@@ -35,6 +35,8 @@ assert(listener.includes('e.detail.removed'));
       WsCapsules.attach(ctext);
       ${fn('topicNotes')}
       ${fn('syncBoardNote')}
+      ${fn('wbTopicTarget')}
+      ${fn('answerNav')}
       ${fn('answerCapsule')}
       ${fn('topicNoteCapsule')}
       ${fn('syncInlineTopics')}

@@ -1644,13 +1644,14 @@ test("tier routing is its own settings page with the graph editor above the expo
     ["agent.tier_routing", "tier_routing", ""],
     ["agent.tier_routing_expose", "toggle", ""],
     ["agent.tier_routing_guidance", "textarea", ""],
+    ["agent.reject_bare_spawn_tier", "toggle", ""],
     ["agent.tier_routing_dynamic", "toggle", "unimplemented"],
     ["agent.tier_routing_dynamic_classifier", "text", "unimplemented"],
     ["agent.tier_aliases", "text", "deprecated"]
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
   const source = read("dashboard-settings.js");
-  assert.match(source, /var sections = \["workflow", "execution", "compaction", "review", "prompts", "agents", "tier_routing", "account",/);
+  assert.match(source, /var sections = \["workflow", "execution", "compaction", "review", "prompts", "appearance", "agents", "tier_routing", "account",/);
   const keys = [
     "js.settings.section.tier_routing",
     "js.settings.section_note.tier_routing",
@@ -1658,6 +1659,8 @@ test("tier routing is its own settings page with the graph editor above the expo
     "js.settings.key.agent.tier_routing_expose.description",
     "js.settings.key.agent.tier_routing_guidance.label",
     "js.settings.key.agent.tier_routing_guidance.description",
+    "js.settings.key.agent.reject_bare_spawn_tier.label",
+    "js.settings.key.agent.reject_bare_spawn_tier.description",
     "js.settings.key.agent.tier_routing_dynamic.label",
     "js.settings.key.agent.tier_routing_dynamic.description",
     "js.settings.key.agent.tier_routing_dynamic_classifier.label",
@@ -1752,6 +1755,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
     const entries = [
       entry("agent.tier_routing_expose", "off", { enum: ["on", "off"] }),
       entry("agent.tier_routing_guidance", ""),
+      entry("agent.reject_bare_spawn_tier", false, {type: "boolean"}),
       entry("agent.tier_routing_dynamic", false, { type: "boolean" }),
       entry("agent.tier_routing_dynamic_classifier", ""),
       entry("agent.tier_routing", {}, { type: "object" }),
@@ -1799,7 +1803,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
   const order = unset.sectionsNav.querySelectorAll("[data-settings-section]").map(b => b.dataset.settingsSection);
   assert.equal(order[order.indexOf("agents") + 1], "tier_routing");
   unset.open("tier_routing");
-  assert.deepEqual(unset.rowKeys(), ["agent.tier_routing_expose", "agent.tier_routing_guidance"]);
+  assert.deepEqual(unset.rowKeys(), ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.reject_bare_spawn_tier"]);
   assert.ok(unset.content.querySelector("[data-tier-routing-editor]"), "the graph editor renders above the knobs");
   assert.equal(unset.banner(), null);
   unset.open("agents");

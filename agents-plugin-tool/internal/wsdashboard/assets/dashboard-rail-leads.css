@@ -397,7 +397,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   overflow: visible;
   color: var(--sbn-accent);
   filter: drop-shadow(0 0 2px var(--sbn-glow));
-  animation: sbn-breathe-soft 2.8s ease-in-out infinite;
+  animation: none;
 }
 .rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {
   position: absolute;

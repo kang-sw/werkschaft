@@ -667,7 +667,10 @@ func TestTopicRailHasNoCapsules(t *testing.T) {
 	for _, want := range []string{
 		`put(host.querySelector(".oq-wrap.wb-oq-top"), "--wb-rail-h", vals.h);`,
 		`put(host.querySelector(".oq-wrap.wb-oq-bot"), "--wb-rail-bot", vals.bot);`,
-		`st.refresh = function () { last = null; kick(); };`,
+		`st.refresh = function () {`,
+		`found = [];`,
+		`panelRows = [];`,
+		`reflow();`,
 		`st.off = function () {`,
 	} {
 		if !strings.Contains(js, want) {

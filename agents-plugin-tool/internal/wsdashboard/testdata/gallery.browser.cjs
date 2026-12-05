@@ -176,6 +176,18 @@ const oneColumn = page => until(() => page.evaluate(() => document.getElementByI
   && getComputedStyle(document.querySelector('#bgal > .gal-rail')).display === 'none' && !document.getElementById('bgal').hidden), 'one column: the rail hidden, the gallery shown');
 const topic = (page, name) => page.locator(`section.topic[data-topic="${name}"]`);
 const bar = (page, name) => topic(page, name).locator(':scope > .tophead > .tbar');
+// Topic actions expand on header hover before they accept pointer input.
+async function clickPin(page, name) {
+  const pin = bar(page, name).locator('.tpin');
+  await topic(page, name).locator(':scope > .tophead').hover();
+  await until(() => pin.evaluate(el => {
+    const r = el.getBoundingClientRect(), wrap = el.closest('.wb-tbar-actions');
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return (!wrap || +getComputedStyle(wrap).opacity === 1) && !!hit && el.contains(hit);
+  }), name + ' pin actions expanded and clickable');
+  await pin.click();
+}
+
 async function plus(page) { return center(page.locator('#bgal .gal-dot.empty')); }
 async function shot(tab, name) { if (shots) await tab.screenshot({ path: path.join(shots, name + '.png') }); }
 async function seed(context, id, record, layout) {
@@ -278,11 +290,15 @@ async function routeTerminal(context) {
 
       // The pin button path: a new page before +, shown; unpin drops the
       // emptied page.
-      await bar(page, 'beta').locator('.tpin').click();
+      // The previous case restores epsilon; stage-fill needs beta selected
+      // before its pin can receive a real pointer click.
+      await page.evaluate(() => window.WsBoardAnchor.select(document.querySelector('section.topic[data-topic="beta"]'), { smooth: false }));
+      await page.evaluate(() => window.__gal.frames());
+      await clickPin(page, 'beta');
       await until(async () => JSON.stringify(await pages(page)) === '[["alpha"],["beta"]]', 'pin appends beta');
       assert.equal(await active(page), 1, 'the pinned page shows');
       assert.equal(await bar(page, 'beta').locator('.tpin').getAttribute('aria-pressed'), 'true');
-      await bar(page, 'beta').locator('.tpin').click();
+      await clickPin(page, 'beta');
       await until(async () => JSON.stringify(await pages(page)) === '[["alpha"]]', 'unpin drops the emptied page');
       assert.equal(await topic(page, 'beta').evaluate(n => n.parentNode.id), 'r-board', 'unpinned beta is back on the Main Board');
       done.push('pin button appends+activates a page; unpin drops the emptied page');
@@ -349,7 +365,7 @@ async function routeTerminal(context) {
 
       // beta docks; the conversation's update card for beta shows its page.
       await dot(page, -1).click();
-      await bar(page, 'beta').locator('.tpin').click();
+      await clickPin(page, 'beta');
       await until(async () => (await pages(page)).some(p => p[0] === 'beta'), 'beta docked');
       const bi = (await pages(page)).findIndex(p => p[0] === 'beta');
       await dot(page, 0).click();
@@ -362,7 +378,7 @@ async function routeTerminal(context) {
       // navigate + (12)=a: deep docks; an item reference on the Main Board
       // shows deep's page and scrolls the item into view below its head.
       await dot(page, -1).click();
-      await bar(page, 'deep').locator('.tpin').click();
+      await clickPin(page, 'deep');
       await until(async () => (await pages(page)).some(p => p[0] === 'deep'), 'deep docked');
       const di = (await pages(page)).findIndex(p => p[0] === 'deep');
       // The answered item stands in deep's history far above its log's end,
@@ -698,10 +714,10 @@ async function routeTerminal(context) {
 
       // The pin button unpins the rest one by one; the last pane's page
       // goes.
-      await bar(page, 'beta').locator('.tpin').click();
+      await clickPin(page, 'beta');
       await until(async () => JSON.stringify(await pages(page)) === '[["alpha","epsilon"]]', 'beta unpinned by its button');
       assert.deepEqual(await domTree(), { col: ['alpha', 'epsilon'] });
-      await bar(page, 'alpha').locator('.tpin').click();
+      await clickPin(page, 'alpha');
       await until(async () => JSON.stringify(await pages(page)) === '[["epsilon"]]', 'alpha unpinned by its button');
       assert.deepEqual(await domTree(), 'epsilon', 'a single pane fills the page');
       await forget(['beta', 'alpha']);
@@ -1043,8 +1059,8 @@ async function routeTerminal(context) {
 
       // Zero user-docked pages: the always-open narrow gallery stays mounted
       // on Page 0 (Home) and its bottom gate pulls toward + (pos 0).
-      await bar(page, 'alpha').locator('.tpin').click();
-      await bar(page, 'beta').locator('.tpin').click();
+      await clickPin(page, 'alpha');
+      await clickPin(page, 'beta');
       await until(async () => JSON.stringify(await pages(page)) === '[]', 'no user docked page');
       assert.equal(await page.locator('#bgal').isHidden(), false, 'narrow gallery stays open with 0 user pages');
       assert.equal(await pos(page), -1, 'narrow zero-pin rests on Page 0 (Home)');
@@ -1425,11 +1441,11 @@ async function routeTerminal(context) {
       assert.equal(minned.bgalWVar, '350px', '--bgal-w clamps at 350px min');
 
       // Pinning and unpinning preserves --bgal-w.
-      await bar(page, 'beta').locator('.tpin').click();
+      await clickPin(page, 'beta');
       await until(async () => JSON.stringify(await pages(page)) === '[["beta"]]', 'pinning beta');
       const pinned = await measure(page);
       assert.equal(pinned.bgalWVar, '350px', 'pinning preserves --bgal-w');
-      await bar(page, 'beta').locator('.tpin').click();
+      await clickPin(page, 'beta');
       await until(async () => JSON.stringify(await pages(page)) === '[]', 'unpinning beta');
       const unpinned = await measure(page);
       assert.equal(unpinned.bgalWVar, '350px', 'unpinning back to 0 pins preserves --bgal-w');
@@ -1497,6 +1513,9 @@ async function routeTerminal(context) {
       await until(async () => await pos(page) === 1, 'tap shows page 2');
       await mdot(page, -1).tap();
       await until(async () => await pos(page) === -1, 'tap shows the Main Board');
+      const actionsToggle = bar(page, 'beta').locator('.wb-tbar-toggle');
+      await actionsToggle.tap();
+      await until(() => actionsToggle.getAttribute('aria-expanded').then(v => v === 'true'), 'touch opens topic actions');
       await bar(page, 'beta').locator('.tpin').tap();
       await until(async () => JSON.stringify(await pages(page)) === '[["alpha"],["gamma"],["beta"]]', 'tap on pin docks beta');
       assert.equal(await pos(page), 2, 'the tapped pin shows its page');

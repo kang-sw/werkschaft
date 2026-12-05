@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mount, applyWeatherState } from './scenery-host.ts';
+import { mount, applyWeatherState } from '../gallery-scenery.ts';
+import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import { createGroundRegistry } from './ground-registry.ts';
-import type { GroundAdapter } from './types.ts';
+import type { EnvironmentState, GroundAdapter } from './types.ts';
 function fakeGL() {
   const enums = new Map<string, number>();
   const listeners = new Map<string, EventListener>();
@@ -54,7 +55,16 @@ class Element extends EventTarget {
 function fixture(reduced = false) {
   const root = new Element(), canvas = new Element(), gallery = new Element();
   canvas.parent = gallery; canvas.setAttribute('data-active', '');
-  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: null, documentElement: root });
+  const timers = new Map<number, () => void>();
+  let timerSerial = 0;
+  const view = {
+    setTimeout(fn: () => void, delay: number) {
+      assert.ok(delay >= 30 && delay <= 1000 / 30);
+      timers.set(++timerSerial, fn); return timerSerial;
+    },
+    clearTimeout(id: number) { timers.delete(id); },
+  };
+  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: view, documentElement: root });
   canvas.ownerDocument = doc as unknown as Document;
   const pending = new Map<number, FrameRequestCallback>(); let serial = 0, losses = 0, draws = 0, disposed = 0;
   const { gl } = fakeGL();
@@ -63,19 +73,22 @@ function fixture(reduced = false) {
     if (k === 'getExtension') return () => ({ loseContext() { losses++; } });
     return Reflect.get(t, k);
   } });
+  let environment: EnvironmentState | undefined;
   const registry = createGroundRegistry({ meadow: () => ({
     id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0,
-    render() { draws++; return { drawCalls: 0, grassInstances: 0 }; }, dispose() { disposed++; },
+    render(_camera, sky) { environment = sky.getEnvironmentState(); draws++; return { drawCalls: 0, grassInstances: 0 }; }, dispose() { disposed++; },
   } as GroundAdapter) });
   const reasons: string[] = [];
   const options = { host: canvas as unknown as HTMLElement, reduced, registry,
     glFactory: () => wrapped, now: () => new Date(2024, 6, 15, 12),
     raf(fn: FrameRequestCallback) { pending.set(++serial, fn); return serial; },
     cancelRaf(id: number) { pending.delete(id); }, onFallback: (s: string) => reasons.push(s) };
-  return { canvas, gallery, root, doc, options, pending, reasons,
+  return { canvas, gallery, root, doc, options, pending: { get size() { return pending.size + timers.size; } }, rafs: pending, timers, reasons,
+    get environment() { return environment!; },
+    timeout() { const entries = [...timers]; timers.clear(); for (const [, fn] of entries) fn(); },
     get draws() { return draws; }, get losses() { return losses; }, get disposed() { return disposed; },
-    frame() { const entries = [...pending]; pending.clear(); for (const [, fn] of entries) fn(100); },
+    frame(time = 100) { const waiting = [...timers]; timers.clear(); for (const [, fn] of waiting) fn(); const entries = [...pending]; pending.clear(); for (const [, fn] of entries) fn(time); },
     notify() { doc.dispatchEvent(new Event('ws-page-visibility')); } };
 }
 test('visibility gates stop scheduling and resume only when every condition holds', () => {
@@ -196,7 +209,7 @@ test('live prefers-reduced-motion changes stop continuous rAF, resume when clear
     addEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.add(fn); },
     removeEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.delete(fn); },
   };
-  (f.doc as unknown as { defaultView: unknown }).defaultView = { matchMedia: () => mql };
+  (f.doc as unknown as { defaultView: unknown }).defaultView = { ...f.doc.defaultView, matchMedia: () => mql };
   const h = mount(f.options);
   assert.equal(mqlListeners.size, 1);
   assert.equal(f.pending.size, 1);
@@ -216,4 +229,50 @@ test('live prefers-reduced-motion changes stop continuous rAF, resume when clear
   assert.equal(f.draws, 2);
   h.dispose();
   assert.equal(mqlListeners.size, 0);
+});
+test('gallery exports propagate astronomical state before mount, live fan-out and null reset', () => {
+  const window = { sunriseHour: 11.5, sunsetHour: 12.5 };
+  applyWeatherState(window);
+  const a = fixture(true), b = fixture(true);
+  const morning = new Date(2024, 6, 15, 8, 30);
+  const ha = mount({ ...a.options, now: () => morning }), hb = mount({ ...b.options, now: () => morning });
+  try {
+    const expected = evaluateRuntimeBlend(morning, 0, window);
+    for (const f of [a, b]) assert.equal(f.environment.nightFactor, expected.nightFactor);
+    applyWeatherState({ sunriseHour: 4.5, sunsetHour: 21 });
+    for (const f of [a, b]) assert.equal(f.environment.nightFactor, 0);
+    ha.applyWeatherState(window);
+    assert.equal(a.environment.nightFactor, expected.nightFactor);
+    ha.applyWeatherState(null);
+    assert.equal(a.environment.nightFactor, evaluateRuntimeBlend(morning, 0).nightFactor);
+    applyWeatherState(null);
+    for (const f of [a, b]) assert.equal(f.environment.nightFactor, evaluateRuntimeBlend(morning, 0).nightFactor);
+  } finally { ha.dispose(); hb.dispose(); applyWeatherState(null); }
+  const c = fixture(true), hc = mount({ ...c.options, now: () => morning });
+  assert.equal(c.environment.nightFactor, evaluateRuntimeBlend(morning, 0).nightFactor);
+  hc.dispose();
+});
+
+test('cadence waits on a timer between draws and cancels either stage through visibility hooks', () => {
+  const f = fixture(), h = mount(f.options);
+  f.frame(0);
+  assert.equal(f.draws, 1);
+  assert.equal(f.rafs.size, 0);
+  assert.equal(f.timers.size, 1);
+  f.notify(); f.notify();
+  assert.equal(f.timers.size, 1);
+  f.timeout();
+  assert.equal(f.rafs.size, 1);
+  assert.equal(f.timers.size, 0);
+  f.doc.hidden = true; f.notify();
+  assert.equal(f.pending.size, 0);
+  f.doc.hidden = false; f.notify(); f.frame(40);
+  assert.equal(f.draws, 2);
+  assert.equal(f.timers.size, 1);
+  f.gallery.inert = true; f.notify();
+  assert.equal(f.pending.size, 0);
+  f.gallery.inert = false; f.notify(); f.frame(80);
+  assert.equal(f.draws, 3);
+  h.dispose();
+  assert.equal(f.pending.size, 0);
 });

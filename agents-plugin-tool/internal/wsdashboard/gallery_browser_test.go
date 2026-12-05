@@ -201,7 +201,9 @@ func TestGalleryLaunchBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _ := startGalleryFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	// Both launchers exercise real WebGL setup and rendering; software Chromium
+	// also runs the Center dark/light/reduced/unavailable matrix in this suite.
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, node, "testdata/gallery-launch.browser.cjs", f.base).CombinedOutput()
 	t.Log(string(out))

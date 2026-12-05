@@ -629,7 +629,7 @@ func TestAccountSlotReauthRestorePreservesLateConcurrentRotation(t *testing.T) {
 			if !wscred.SlotAuthReady(harness, retained[0]) {
 				t.Fatal("retained quarantine dir does not hold a ready credential")
 			}
-			assertSlotReauthBytes(t, slotCredentialFilePath(harness, retained[0]), rotated1)
+			assertSlotReauthBytes(t, wscred.SlotCredentialFilePath(harness, retained[0]), rotated1)
 			if runtime.GOOS != "windows" {
 				info, statErr := os.Stat(retained[0])
 				if statErr != nil || info.Mode().Perm() != 0o700 {
@@ -678,7 +678,7 @@ func TestAccountSlotReauthRestorePreservesLateConcurrentRotation(t *testing.T) {
 			if !wscred.SlotAuthReady(harness, retained[0]) {
 				t.Fatal("retained quarantine dir does not hold a ready credential")
 			}
-			assertSlotReauthBytes(t, slotCredentialFilePath(harness, retained[0]), rotated1)
+			assertSlotReauthBytes(t, wscred.SlotCredentialFilePath(harness, retained[0]), rotated1)
 			assertSlotReauthMetadata(t, d, slot, "default")
 		})
 	}
@@ -885,7 +885,7 @@ func TestAccountSlotReauthCopyFallbackErrorPreservesConcurrentReplacement(t *tes
 			if !wscred.SlotAuthReady(harness, retained[0]) {
 				t.Fatal("retained quarantine dir does not hold a ready credential")
 			}
-			assertSlotReauthBytes(t, slotCredentialFilePath(harness, retained[0]), rotated1)
+			assertSlotReauthBytes(t, wscred.SlotCredentialFilePath(harness, retained[0]), rotated1)
 			assertSlotReauthMetadata(t, d, slot, "default")
 		})
 	}

@@ -106,7 +106,7 @@
 .tk .tk-qtab.on { color: var(--wb-fg); border-bottom-color: var(--wb-primary); font-weight: 700; }
 .tk .tk-qtab.tk-qzero { opacity: .45; }
 .tk .tk-qcnt { font-size: 10px; font-variant-numeric: tabular-nums; min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--wb-muted); text-align: center; }
-.tk .tk-qspin { width: 9px; height: 9px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--wb-primary) 30%, transparent); border-top-color: var(--wb-primary); animation: tk-qspin .7s linear infinite; }
+.tk .tk-qspin { width: 9px; height: 9px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--wb-primary) 30%, transparent); border-top-color: var(--wb-primary); animation: tk-qspin .7s steps(6,end) infinite; }
 @keyframes tk-qspin { to { transform: rotate(360deg); } }
 /* the slots: one tabbed list (narrow), two columns (medium), five panes (wide) */
 .tk .tk-qgrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; flex: 1 1 auto; min-height: 0; }
@@ -336,3 +336,9 @@ body.tk-paged .tk-drawer { display: none; }
 :root[data-frame] .tk .tk-dr-clip { right: calc(var(--dpad, 16px) + var(--desktop-caption-inset, 0px)); }
 
 :root[data-frame] { --tk-handle-top: 5px; --tk-handle-gap: 5px; }
+
+
+/* Active indicators settle under the system motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  .tk .tk-qspin { animation: none !important; }
+}

@@ -370,6 +370,15 @@
       window.WsOverview.mount({
       rid: rid, board: cardBoard, toolbar: window.WsCards.toolbar(),
       keep: window.wbHistory.place, place: window.WsCards.overview, toast: toast, rail: railKey,
+      openSession: function (id) { go("/s/" + encodeURIComponent(id)); },
+      canControl: function () { return root.hasAttribute("data-can-control"); },
+      interruptAgent: function (id) {
+        return fetch("/s/" + encodeURIComponent(id) + "/interrupt", { method: "POST", credentials: "same-origin", cache: "no-store" }).then(function (r) {
+          if (!r.ok) return r.text().then(function (t) { throw new Error((t || "").trim() || ("HTTP " + r.status)); });
+          return r;
+        });
+      },
+      closeAgent: function (id, label, state, trigger) { subagentClose(id, label, state, trigger); },
       reveal: function () { if (live && !tabShown("board")) setTab("board"); },
       frames: function () { return boardRead(frameHeights); },
       keepFrames: function () { return boardKeep(); },

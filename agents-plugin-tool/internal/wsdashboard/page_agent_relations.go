@@ -1,6 +1,25 @@
 package wsdashboard
 
-import "github.com/kang-sw/devenv/internal/wslive"
+import (
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
+)
+
+// BoardTopicAgentSource projects explicit topic links from resident boards.
+type BoardTopicAgentSource interface {
+	BoardTopicAgents(owner string) map[string][]wswhiteboard.TopicAgentLink
+}
+
+func boardTopicAgents(src SessionSource, owner string) map[string][]wswhiteboard.TopicAgentLink {
+	if source, ok := src.(BoardTopicAgentSource); ok {
+		return source.BoardTopicAgents(owner)
+	}
+	return nil
+}
+
+func (a agentSessions) BoardTopicAgents(owner string) map[string][]wswhiteboard.TopicAgentLink {
+	return boardTopicAgents(a.inner, owner)
+}
 
 // boardAgentSource projects badge evidence from the runner and snapshot cache.
 // Both lookups are resident reads, including while processing live-only wakes.

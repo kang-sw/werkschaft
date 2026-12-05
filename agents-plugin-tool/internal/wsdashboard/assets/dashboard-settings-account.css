@@ -507,7 +507,8 @@
 }
 .acc-pi-prog-bar.is-indeterminate {
   transition: none;
-  animation: acc-pi-indet 1.2s ease-in-out infinite;
+  transform: scaleX(.5);
+  animation: none;
 }
 @keyframes acc-pi-indet {
   0% { transform: translateX(-35%) scaleX(.35); }

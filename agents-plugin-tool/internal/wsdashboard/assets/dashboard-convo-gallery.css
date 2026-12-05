@@ -34,6 +34,8 @@
 .conv-pages { position: absolute; inset: 0; pointer-events: none; }
 .conv-page-panel { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; pointer-events: auto; }
 .conv-page-panel[hidden] { display: none; }
+/* The launcher stays mounted alongside user pages and owns its scrolling. */
+.conv-pages > .gal-plus { overflow-y: auto; overscroll-behavior: contain; }
 /* Descendants that set their own visibility (shown overlays, island views,
    hold-ready controls) must not leak through an inactive page. Brain compact
    keeps Page 0 whatever page the full layout selected. */
@@ -42,79 +44,49 @@
 
 /* Strip: the card's header (it takes the former conversation header's
    place), a horizontal adaptation of the gallery rail (.gal-rail). */
-.conv-strip { flex: none; display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 8px; min-width: 0; position: relative;
+.conv-strip { flex: none; display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 8px; min-width: 0; position: relative;
   -webkit-user-select: none; user-select: none; background: color-mix(in srgb, var(--wb-bg) 70%, var(--wb-card));
   border-radius: var(--wb-radius) var(--wb-radius) 0 0;
   box-shadow: var(--wb-shadow), inset 0 -1px 0 color-mix(in srgb, var(--wb-fg) 7%, transparent); }
-.conv-sys-group { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 4px; border-radius: 999px;
+.conv-sys-group { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 2px 4px; border-radius: 999px;
   background: color-mix(in srgb, var(--wb-muted) 68%, transparent); }
 .conv-strip-sep { flex: none; width: 1px; height: 18px; margin: 0 1px; background: var(--wb-line); border-radius: 999px; }
 .conv-tabs-scroll { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 7px; overflow-x: auto; overflow-y: hidden;
-  scrollbar-width: none; padding: 6px 4px; }
+  scrollbar-width: none; padding: 4px; }
 .conv-tabs-scroll::-webkit-scrollbar { display: none; }
 .conv-user-dots, .conv-right-group { flex: none; display: inline-flex; align-items: center; gap: 7px; }
 .conv-user-dots:empty, .conv-right-group[hidden] { display: none; }
-.conv-dot-wrap { position: relative; flex: none; display: inline-flex; align-items: center; }
-.conv-dot-wrap.is-dragging { opacity: .4; }
-.conv-dot-close { position: absolute; top: -4px; right: -4px; z-index: 4; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%;
-  background: var(--wb-card); color: var(--wb-muted-fg); box-shadow: 0 0 0 1px var(--wb-line); display: inline-flex; align-items: center;
-  justify-content: center; cursor: pointer; opacity: 0; transition: opacity .12s ease, color .12s ease, background .12s ease; }
-.conv-dot-wrap:hover .conv-dot-close, .conv-dot-wrap:focus-within .conv-dot-close { opacity: 1; }
-.conv-dot-close:hover, .conv-dot-close:focus-visible { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); }
-.conv-dot-close .li { width: 9px; height: 9px; stroke-width: 2.4; }
 .conv-dot-add { flex: none; }
-.conv-dot-add[aria-expanded="true"] { border-color: var(--wb-primary); color: var(--wb-primary); }
 
-/* Dots: 28px circles, user-tab capsules widen per card (data-multi). */
-.conv-strip .gal-dot { flex: none; position: relative; width: 28px; height: 28px; }
+/* Dots mirror the pinned rail: 22px circles, user-tab capsules widen per
+   card (data-multi), with 24px system/global buttons. */
+.conv-strip .gal-dot { flex: none; position: relative; width: 22px; height: 22px; }
 .conv-strip .gal-dot.main { margin-bottom: 0; }
 .conv-strip .gal-dot > .i, .conv-strip .gal-dot .gal-dot-icon { width: 14px; height: 14px; }
+.conv-strip .gal-dot.sys, .conv-strip .gal-dot.global { width: 24px; height: 24px; }
 /* A card glyph's state class is "card": keep the page .card surface off it. */
 .conv-strip .gal-dot-icon.card { background: none; color: var(--wb-muted-fg); }
 .conv-strip .gal-dot.active .gal-dot-icon.card { color: var(--wb-primary); }
 .conv-strip .gal-dot > .tdot { position: absolute; top: -2px; right: -2px; box-shadow: 0 0 0 1.5px var(--wb-card); }
-.conv-strip .gal-dot.page { width: auto; min-width: 28px; min-height: 28px; padding: 0; border-radius: 999px; flex-direction: row; gap: 3px; }
+.conv-strip .gal-dot.page { width: auto; min-width: 22px; min-height: 22px; padding: 0; border-radius: 999px; flex-direction: row; gap: 3px; }
 .conv-strip .gal-dot.page[data-multi="1"] { padding: 0 7px; border-radius: 14px; }
-.conv-strip .gal-dot.empty { width: 26px; height: 26px; }
-.conv-strip .csum { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; overflow: hidden; }
-.conv-strip .csum:empty { display: none; }
-.conv-strip .csum > .sum { margin-left: 0; display: flex; gap: 4px; flex-wrap: nowrap; }
-
-.conv-wheel-hint { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px;
-  background: color-mix(in srgb, var(--wb-card) 75%, transparent); color: var(--wb-muted-fg); font: 600 10px/1.2 var(--wb-mono);
-  white-space: nowrap; transition: color .15s, background .15s; }
-.conv-strip:hover .conv-wheel-hint { color: var(--wb-primary); background: var(--wb-card); }
-.conv-wheel-hint[data-step="left"], .conv-wheel-hint[data-step="right"] { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); }
+.conv-strip .gal-dot.empty { width: 22px; height: 22px; }
+.conv-strip .gal-dot.empty.active { width: 22px; height: 24px; }
+.conv-dot-wrap > .conv-dot-close { right: -2px; }
 .conv-tab-drop-line { position: absolute; top: 6px; bottom: 6px; width: 2.5px; border-radius: 999px; background: var(--wb-primary); pointer-events: none; z-index: 12; display: none; }
+
+/* The conversation launcher is a page panel, but its launcher skin is not a
+   .gal-page. Keep its host, content wrapper, and scenery backdrop full-height
+   so the border card does not collapse to its intrinsic content height. */
+#conv-plus.gal-plus,
+#conv-plus.gal-plus > .gl-wrap,
+#conv-plus.gal-plus > .gl-scenery-bg { height: 100%; min-height: 0; }
 
 /* One column (#grid[data-cv-unified], the cards runtime's strip mirror in
    #conv-right-group) the strip stands for the gallery rail: the rail and
    the board column's room for it go. */
 .dgrid.live[data-cv-unified] ~ .bgal > .gal-rail { display: none; }
 :root[data-gal="narrow"] .dgrid.live[data-cv-unified] > .bcol { padding-left: 2px; }
-
-/* Add-tab popover under the strip's + dot. */
-.conv-add-pop { position: absolute; top: 42px; right: 8px; z-index: var(--z-popovers); width: 210px; padding: 6px; border-radius: 10px; background: var(--wb-card);
-  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); display: flex; flex-direction: column; gap: 2px; }
-.conv-add-pop[hidden] { display: none; }
-.conv-add-pop button { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: 7px; background: transparent;
-  color: var(--wb-fg); font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer; }
-.conv-add-pop button:hover, .conv-add-pop button:focus-visible { background: var(--wb-muted); }
-/* Its rows are the board launcher's cards (gal-launch.js) as menu items:
-   icon and title only, the web kind's URL form inline under them. */
-.conv-add-pop [hidden], .conv-add-pop .gl-drop, .conv-add-pop .gl-hint, .conv-add-pop .gl-d { display: none; }
-.conv-add-pop .gl-wrap, .conv-add-pop .gl-cards { display: flex; flex-direction: column; gap: 2px; }
-.conv-add-pop .gl-card:disabled { cursor: progress; opacity: .6; }
-.conv-add-pop .gl-ic { flex: none; display: inline-flex; color: var(--wb-muted-fg); }
-.conv-add-pop .gl-ic .li { width: 15px; height: 15px; }
-.conv-add-pop .gl-form { display: flex; gap: 6px; padding: 4px 2px 2px; }
-.conv-add-pop .gl-in { flex: 1 1 auto; min-width: 0; box-sizing: border-box; height: 28px; padding: 0 8px; border: 0; border-radius: 7px;
-  background: var(--wb-muted); color: var(--wb-fg); font: 400 12px/1 var(--wb-sans); -webkit-user-select: text; user-select: text; }
-.conv-add-pop .gl-in:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 0; }
-.conv-add-pop .gl-form .gl-go { flex: none; padding: 0 10px; background: var(--wb-primary); color: var(--wb-primary-fg); }
-.conv-add-pop .gl-form .gl-go:hover { background: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg)); }
-.conv-add-pop .gl-err { padding: 5px 8px; border-radius: 7px; background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); color: var(--wb-fail);
-  font: 500 11.5px/1.35 var(--wb-sans); overflow-wrap: anywhere; }
 
 /* Strip dot preview (gal-rail-preview.js placement "below", mode strip). */
 .gal-pop[data-side="below"]::before { top: -5px; left: var(--caret-x, 50%); transform: translateX(-50%) rotate(45deg); border-right: 0; border-bottom: 0; }
@@ -126,7 +98,3 @@
 .gal-pop-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px; border-radius: 5px; background: var(--wb-muted);
   font: 600 10.5px/1.2 var(--wb-sans); color: var(--wb-fg); }
 .gal-pop-chip > .gal-dot-icon { width: 12px; height: 12px; }
-
-@media (prefers-reduced-motion: reduce) {
-  .conv-dot-close, .conv-wheel-hint { transition: none; }
-}

@@ -192,6 +192,36 @@
   width: auto;
 }
 
+/* A view or sandboxed document is mounted after the reply bubble is laid out.
+   Its intrinsic width is otherwise allowed to shrink the flex item, so keep
+   document-bearing lead messages stretched while retaining shrink-to-fit
+   sizing for plain text lead bubbles. */
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount),
+:root[data-compact="1"] .msg.fromlead:has(.wsv-view),
+:root[data-compact="1"] .msg.fromlead:has(.doc-frame) {
+  align-self: stretch;
+  width: auto;
+  max-width: 100%;
+}
+
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) > .bub,
+:root[data-compact="1"] .msg.fromlead:has(.wsv-view) > .bub,
+:root[data-compact="1"] .msg.fromlead:has(.doc-frame) > .bub {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-mount,
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view,
+:root[data-compact="1"] .msg.fromlead:has(.wsv-view) .wsv-view,
+:root[data-compact="1"] .msg.fromlead:has(.doc-frame) .doc-frame {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
 :root[data-compact="1"] .msg.fromlead .mh.conv-row {
   grid-template-columns: 18px minmax(0, 1fr) auto;
   column-gap: 5px;

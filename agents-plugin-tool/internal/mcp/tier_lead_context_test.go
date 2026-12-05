@@ -35,7 +35,7 @@ func TestResolveAgentTierDynamicLeadContext(t *testing.T) {
 			t.Fatalf("%+v: %+v %v", tc, got, err)
 		}
 	}
-	for _, token := range []string{"@caller.large", "@lead.large"} {
+	for _, token := range []string{"@caller.large", "@lead.*", "@lead.haiku", "@lead"} {
 		if _, err := f.s.resolveAgentTier(token, "codex", ""); err == nil || !strings.Contains(err.Error(), "pointer targets") {
 			t.Fatalf("%s: %v", token, err)
 		}
@@ -96,8 +96,8 @@ func TestDynamicTierClassifierUsesRootLeadHarness(t *testing.T) {
 	if !f.server.validateDynamicTierChoice("explore:large", "codex", f.cfg) {
 		t.Fatal("root route choice refused")
 	}
-	if f.server.validateDynamicTierChoice("@lead.large", "codex", f.cfg) {
-		t.Fatal("direct @ target accepted")
+	if !f.server.validateDynamicTierChoice("@lead.large", "codex", f.cfg) {
+		t.Fatal("concrete direct lead target refused")
 	}
 }
 

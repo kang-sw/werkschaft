@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
 	"net"
 	"net/http"
@@ -100,6 +101,8 @@ type DaemonOptions struct {
 	// runs the daemon without one (no polling, and /nudge answers 404).
 	Sessions SessionSource
 	Config   *ConfigBackend
+	// WeatherOptions injects weather providers and clocks; nil uses production defaults.
+	WeatherOptions *wsweather.ServiceOptions
 	// PollInterval is the polling backstop period; zero means
 	// DefaultPollInterval.
 	PollInterval time.Duration
@@ -353,20 +356,22 @@ type Daemon struct {
 
 	initialRefreshDone chan struct{}
 
-	dir       string
-	home      string
-	lock      *flock.Flock
-	server    *http.Server
-	listener  net.Listener
-	endpoint  Endpoint
-	log       io.Writer
-	index     *Index
-	source    SessionSource
-	mockupMu  sync.Once
-	mockupLRU *mockupLRU
-	config    *ConfigBackend
-	audit     *auditState
-	companion companionState
+	dir            string
+	home           string
+	lock           *flock.Flock
+	server         *http.Server
+	listener       net.Listener
+	endpoint       Endpoint
+	log            io.Writer
+	index          *Index
+	source         SessionSource
+	mockupMu       sync.Once
+	mockupLRU      *mockupLRU
+	config         *ConfigBackend
+	weather        *wsweather.Service
+	weatherEnabled atomic.Bool
+	audit          *auditState
+	companion      companionState
 
 	registryRetention time.Duration
 
@@ -389,11 +394,11 @@ type Daemon struct {
 	// globalPanelsHub broadcasts global pinned panel/preset mutations as
 	// "global-panels" events to all live streams (including framed iframes).
 	globalPanelsHub globalPanelEventHub
-	userAlertsOnce sync.Once
-	userAlerts     *UserAlertRouter
-	localAlertSink *LocalDashboardSink
-	alarmDisarmer  atomic.Pointer[AlarmDisarmer]
-	userAlarms     atomic.Pointer[UserAlarmService]
+	userAlertsOnce  sync.Once
+	userAlerts      *UserAlertRouter
+	localAlertSink  *LocalDashboardSink
+	alarmDisarmer   atomic.Pointer[AlarmDisarmer]
+	userAlarms      atomic.Pointer[UserAlarmService]
 	// convIdx is the daemon's held Type 4 SQLite FTS5 conversation index
 	// (conv_host.go), opened under dashboard.lock and closed before unlock.
 	convIdx                 *wsconvidx.Store
@@ -565,8 +570,8 @@ type Daemon struct {
 	secretSharing   func(error) bool
 	secretRetryWait time.Duration
 	// auth holds bounded, ephemeral login codes and the exchange rate window.
-	auth        localhostAuth
-	clipboard   clipboardWriter
+	auth           localhostAuth
+	clipboard      clipboardWriter
 	memoMu         sync.Mutex          // serializes machine-global memo read/modify/write
 	globalMemos    *cachedGlobalMemos  // memoMu; in-memory machine-global memo cache (0 disk reads)
 	globalPanelsMu sync.Mutex          // serializes machine-global pinned panels and launch presets

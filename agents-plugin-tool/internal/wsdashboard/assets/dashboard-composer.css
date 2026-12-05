@@ -16,7 +16,7 @@
 .ibadge:focus-visible { outline: 1.5px solid var(--wb-fail); outline-offset: 2px; }
 .ibadge .istop { width: 8px; height: 8px; border-radius: 2px; background: currentColor; flex: none; }
 .ibadge.busy { cursor: default; color: color-mix(in srgb, var(--wb-fail) 60%, var(--wb-muted-fg)); }
-.ibadge.busy .istop { width: 9px; height: 9px; border-radius: 50%; background: transparent; border: 2px solid currentColor; border-right-color: transparent; animation: dash-spin .8s steps(12) infinite; }
+.ibadge.busy .istop { width: 9px; height: 9px; border-radius: 50%; background: transparent; border: 2px solid currentColor; border-right-color: transparent; animation: dash-spin .8s steps(6,end) infinite; }
 /* subagent badge: the running-agent look of the peer rows (spinner, robot) */
 .sbadge { grid-column: 2; justify-self: end; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 11px 0 9px; border-radius: 999px; white-space: nowrap; overflow: hidden; font-size: 11.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--wb-primary); background: var(--wb-card); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 45%, transparent), var(--wb-shadow-hi); animation: ibadge-rise .16s ease-out; }
 .sbadge[hidden] { display: none; }
@@ -36,7 +36,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .sbadge.idle:hover, .sbadge.idle:focus-visible, .sbadge.idle[aria-expanded="true"] { opacity: 1; }
 .sbadge.idle .spin, .sbadge.idle .sword { display: none; }
 /* The island overlays the conversation grid cell, not its scrolling content. */
-.dgrid .convo-shell > .agisland { grid-area: convo; position: relative; z-index: calc(var(--z-panels, 40) - 5); align-self: start; justify-self: end; margin: 8px; min-width: 0; max-width: calc(100% - 16px); overflow: hidden; box-sizing: border-box; background: var(--wb-card); color: var(--wb-fg); border-radius: 16px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); transition: width .2s ease, height .2s ease, border-radius .2s ease; }
+.dgrid .convo-shell > .agisland { grid-area: convo; position: relative; z-index: calc(var(--z-panels, 40) - 5); align-self: start; justify-self: end; margin: 8px; min-width: 0; max-width: calc(100% - 16px); overflow: hidden; box-sizing: border-box; background: var(--hud-glass); -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); color: var(--wb-fg); border-radius: 16px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); transition: width .2s ease, height .2s ease, border-radius .2s ease; }
 .dgrid .convo-shell > .agisland[hidden] { display: none !important; }
 .dgrid[data-tab="board"] .convo-shell > .agisland { display: none; }
 @media (min-width: 760px) { .dgrid[data-layout="split"][data-tab="board"] .convo-shell > .agisland { display: block; } }
@@ -66,8 +66,8 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 }
 .agisland[data-mode="idle"] { width: 48px; height: 30px; border-radius: 999px; }
 .agisland[data-mode="loading"] { width: 48px; height: 30px; border-radius: 999px; }
-.dgrid .convo-shell > .agisland[data-mode="compact"], .dgrid .convo-shell > .agisland[data-mode="idle"] { background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); box-shadow: none; }
-.dgrid .convo-shell > .agisland[data-mode="loading"] { background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); box-shadow: none; }
+.dgrid .convo-shell > .agisland[data-mode="compact"], .dgrid .convo-shell > .agisland[data-mode="idle"] { background: var(--hud-glass); box-shadow: none; }
+.dgrid .convo-shell > .agisland[data-mode="loading"] { background: var(--hud-glass); box-shadow: none; }
 .dgrid .convo-shell > .agisland[data-mode="compact"] { border-radius: 12px; transition: width 160ms cubic-bezier(0.2, 0.8, 0.2, 1), height 160ms cubic-bezier(0.2, 0.8, 0.2, 1), border-radius .2s ease; }
 /* The full island (the strip above the panel) is laid out in dashboard-agpanel.css. */
 .agview { position: absolute; top: 0; right: 0; box-sizing: border-box; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s ease, visibility 0s linear .12s; }
@@ -128,18 +128,18 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
    .hb .hbr in dashboard.css); the host keeps the static track and transitions
    track/arc colors via typed <color> custom properties. */
 .hud-node:is([data-state="thinking"], [data-state="tool"]) .hud-ring { padding: 1.5px; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); contain: paint; }
-.hud-node:is([data-state="thinking"], [data-state="tool"]) .hud-ring::before { content: ""; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; background: conic-gradient(from 145deg, var(--d-hud-ring-tip) 0deg 20deg, var(--d-hud-ring-arc) 20deg 120deg, transparent 132deg 360deg); animation: hud-spin 1s linear infinite; animation-delay: inherit; }
+.hud-node:is([data-state="thinking"], [data-state="tool"]) .hud-ring::before { content: ""; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; background: conic-gradient(from 145deg, var(--d-hud-ring-tip) 0deg 20deg, var(--d-hud-ring-arc) 20deg 120deg, transparent 132deg 360deg); animation: none; animation-delay: inherit; }
 @keyframes hud-spin { to { transform: rotate(360deg); } }
 .hud-node[data-state="thinking"] .hud-ring { background-color: color-mix(in srgb, var(--ring-think) 24%, transparent); --d-hud-ring-arc: var(--ring-think); --d-hud-ring-tip: var(--ring-think); }
 .hud-node[data-state="tool"] .hud-ring { background-color: color-mix(in srgb, var(--ring-tool) 24%, transparent); --d-hud-ring-arc: var(--ring-tool); --d-hud-ring-tip: var(--d-hud-ring-tool-tip); }
-.hud-node[data-state="holding"] .hud-ring { border: 1.5px solid var(--ring-hold); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ring-hold) 20%, transparent); animation: hud-hold-breathe 1.8s ease-in-out infinite; }
+.hud-node[data-state="holding"] .hud-ring { border: 1.5px solid var(--ring-hold); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ring-hold) 20%, transparent); animation: none; }
 @keyframes hud-hold-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .34; } }
 .hud-node[data-state="idle"] { opacity: .42; }
 .hud-node[data-state="idle"]:hover, .hud-node[data-state="idle"]:focus-visible, .hud-node[data-state="idle"].is-hovered { opacity: .8; }
 .hud-node[data-state="idle"] .hud-ring { border: 1.5px solid color-mix(in srgb, var(--wb-muted-fg) 42%, transparent); }
-/* the halo is a static shadow on ::after whose opacity pulses (compositor-only) */
+/* Static permission halo preserves the approval affordance. */
 .hud-node[data-state="permission"] .hud-ring { border: 1.5px solid var(--ring-perm); }
-.hud-node[data-state="permission"] .hud-ring::after { content: ""; position: absolute; inset: -1.5px; border-radius: inherit; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring-perm) 26%, transparent); animation: hud-perm-pulse 1.15s ease-in-out infinite; animation-delay: inherit; }
+.hud-node[data-state="permission"] .hud-ring::after { content: ""; position: absolute; inset: -1.5px; border-radius: inherit; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring-perm) 26%, transparent); animation: none; animation-delay: inherit; }
 @keyframes hud-perm-pulse { 0%, 100% { opacity: .7; } 50% { opacity: 1; } }
 .hud-node[data-state="failed"] .hud-ring { border: 1.5px solid var(--ring-fail); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
 .hud-badge { position: absolute; top: -3px; right: -3px; z-index: 4; width: 11px; height: 11px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font: 900 8px/1 var(--wb-sans); color: #fff; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
@@ -181,7 +181,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .tt-cmp { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 10.5px; color: var(--wb-muted-fg); }
 .tt-ctx .tt-cmp-inline { flex: none; margin-left: 4px; padding-left: 7px; border-left: 1px solid var(--wb-line); }
 .tt-cmp .d-now { flex: none; height: 16px; padding: 0 6px; border-radius: 999px; line-height: 16px; font-weight: 800; background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); }
-.tt-cmp .d-now::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: tt-cmp-pulse 1.2s ease-in-out infinite; }
+.tt-cmp .d-now::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: none; }
 @keyframes tt-cmp-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .tt-cmp .d-now::before { animation: none; } }
 :root[data-animation-paused] .tt-cmp .d-now::before { animation-play-state: paused; }
@@ -203,7 +203,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .agidle:has(> .hud-obs) { width: auto; padding: 0 9px; }
 .agidle .hud-obs { display: inline; margin: 0 0 0 5px; }
 /* The label sits in the island, so chat text behind the translucent glass must not read through it. */
-.dgrid .convo-shell > .agisland:is([data-mode="compact"], [data-mode="idle"]):has(.hud-obs) { background: var(--wb-card); }
+.dgrid .convo-shell > .agisland:is([data-mode="compact"], [data-mode="idle"]):has(.hud-obs) { background: var(--hud-glass); }
 @media (prefers-reduced-motion: reduce) { .agisland, .agview, .agpop, .agcompact::before, .hud-node, .hud-ring, .hud-ring::before, .hud-folded, .hud-close, .aclose { transition: none !important; } .hud-node[data-state] .hud-ring { animation: none; } }
 .tbg { display: flex; align-items: center; gap: 8px; padding: 3px 0 3px 4px; font-size: 12px; }
 .tbg .i { width: 12px; height: 12px; color: var(--wb-primary); }
@@ -219,3 +219,17 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .composer-sleep-dialog button { border: 0; border-radius: 999px; padding: 10px 18px; background: var(--wb-muted); color: var(--wb-fg); font: inherit; cursor: pointer; }
 .composer-sleep-dialog button.sleep-confirm { background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card)); color: var(--wb-warn-ink); }
 .composer-sleep-dialog button:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 3px; }
+
+/* Retained hidden surfaces must not keep compositor animations alive. */
+:is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow], [data-wb-folded="1"]) *,
+:is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow], [data-wb-folded="1"]) *::before,
+:is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow], [data-wb-folded="1"]) *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .hud-ring::before, .hud-ring::after, .spin, .istop { animation: none !important; }
+}
+
+
+/* Active indicators settle under the system motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  .ibadge.busy .istop { animation: none !important; }
+}

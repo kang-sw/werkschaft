@@ -371,32 +371,53 @@
       }
     }
 
+    var detachListeners = null;
+    function detach() {
+      if (detachListeners) detachListeners();
+      detachListeners = null;
+      dragEnd();
+      if (pop && pop.parentNode) pop.parentNode.removeChild(pop);
+      pop = bodyEl = dropEl = springWrap = springBar = null;
+      cfg = null;
+    }
+
     function attach(options) {
+      detach();
       cfg = options || null;
       if (!cfg || !cfg.railEl || !cfg.dotsEl || !doc) return;
       var railEl = cfg.railEl, dotsEl = cfg.dotsEl;
-      dotsEl.addEventListener("pointerover", function (e) {
+      function over(e) {
         if (dragMode || (cfg.isDragging && cfg.isDragging())) return;
         var dot = e.target && e.target.closest && e.target.closest(".gal-dot");
         if (!dot) return;
         renderForDot(dot, false, null);
-      });
-      dotsEl.addEventListener("focusin", function (e) {
+      }
+      function focus(e) {
         if (dragMode || (cfg.isDragging && cfg.isDragging())) return;
         var dot = e.target && e.target.closest && e.target.closest(".gal-dot");
         if (!dot) return;
         renderForDot(dot, false, null);
-      });
-      railEl.addEventListener("pointerleave", function () {
+      }
+      function leave() {
         if (!dragMode) hide();
-      });
-      dotsEl.addEventListener("focusout", function (e) {
+      }
+      function blur(e) {
         if (!dragMode && !dotsEl.contains(e.relatedTarget)) hide();
-      });
-      dotsEl.addEventListener("scroll", function () {
-        hide();
-      }, { passive: true });
+      }
+      dotsEl.addEventListener("pointerover", over);
+      dotsEl.addEventListener("focusin", focus);
+      railEl.addEventListener("pointerleave", leave);
+      dotsEl.addEventListener("focusout", blur);
+      dotsEl.addEventListener("scroll", hide, { passive: true });
       doc.addEventListener("keydown", onEscape);
+      detachListeners = function () {
+        dotsEl.removeEventListener("pointerover", over);
+        dotsEl.removeEventListener("focusin", focus);
+        railEl.removeEventListener("pointerleave", leave);
+        dotsEl.removeEventListener("focusout", blur);
+        dotsEl.removeEventListener("scroll", hide);
+        doc.removeEventListener("keydown", onEscape);
+      };
     }
 
     function dragOver(hitDot, to) {
@@ -464,6 +485,7 @@
 
     return {
       attach: attach,
+      detach: detach,
       dragOver: dragOver,
       dragEnd: dragEnd,
       springStart: springStart,

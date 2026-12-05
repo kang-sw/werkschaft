@@ -1,3 +1,165 @@
+  // --- shared gallery strip/rail navigation controller -----------------------
+  // Parameterized by axis ("horizontal" for #conv-strip, "vertical" for #bgal
+  // .gal-rail): provides identical active-item auto-reveal inside overflow
+  // containers, dominant-axis wheel stepping via G.RailWheel, keyboard
+  // navigation (ArrowLeft/Right or ArrowUp/Down, Home, End, Enter), preview
+  // hiding, and insertion-line drawing across both galleries.
+  function createStripNav(cfg) {
+    var horiz = cfg.axis === "horizontal";
+    var wheel = new G.RailWheel(), revealSeq = 0, lineEl = null, bound = false;
+    var prevKey = horiz ? "ArrowLeft" : "ArrowUp";
+    var nextKey = horiz ? "ArrowRight" : "ArrowDown";
+
+    function hidePreview() {
+      if (cfg.hidePreview) cfg.hidePreview();
+    }
+    function reveal(dotEl) {
+      var scrollEl = cfg.getScrollEl ? cfg.getScrollEl() : cfg.scrollEl;
+      if (!scrollEl || !dotEl) return;
+      if (cfg.canReveal && !cfg.canReveal()) return;
+      var seq = ++revealSeq, epoch = mountEpoch;
+      (window.wsReadPhase || function (f) { f(); })(function () {
+        if (seq !== revealSeq || epoch !== mountEpoch || !opt) return;
+        if (cfg.canReveal && !cfg.canReveal()) return;
+        if (!dotEl.isConnected || !scrollEl.contains(dotEl)) return;
+        var over = horiz ? (scrollEl.scrollWidth > scrollEl.clientWidth) : (scrollEl.scrollHeight > scrollEl.clientHeight);
+        if (!over) return;
+        var listBox = scrollEl.getBoundingClientRect(), dotBox = dotEl.getBoundingClientRect();
+        if (!listBox || !dotBox || (horiz ? !dotBox.width : !dotBox.height)) return;
+        var cur = horiz ? scrollEl.scrollLeft : scrollEl.scrollTop, next = cur;
+        if (horiz) {
+          if (dotBox.left < listBox.left) next += dotBox.left - listBox.left;
+          else if (dotBox.right > listBox.right) next += dotBox.right - listBox.right;
+        } else {
+          if (dotBox.top < listBox.top) next += dotBox.top - listBox.top;
+          else if (dotBox.bottom > listBox.bottom) next += dotBox.bottom - listBox.bottom;
+        }
+        if (next !== cur) (window.wsWritePhase || function (f) { f(); })(function () {
+          if (seq !== revealSeq || epoch !== mountEpoch || !opt) return;
+          if (horiz) scrollEl.scrollLeft = next; else scrollEl.scrollTop = next;
+        });
+      });
+    }
+    function onWheel(e) {
+      // Wheel paging remains available during a drag so a held page/card can
+      // reach another page; keyboard and automatic reveal keep their guards.
+      var blocked = cfg.isWheelBlocked || cfg.isBlocked;
+      if (blocked && blocked()) return;
+      if (e.preventDefault) e.preventDefault();
+      hidePreview();
+      var dir = wheel.wheel({ dx: +e.deltaX || 0, dy: +e.deltaY || 0, deltaMode: e.deltaMode || 0, now: clock() });
+      if (!dir) return;
+      var slots = cfg.getSlots();
+      if (!slots.length) return;
+      var cur = cfg.getActiveIndex(slots);
+      if (cur < 0) return;
+      var next = Math.max(0, Math.min(slots.length - 1, cur + dir));
+      if (next !== cur) cfg.onActivate(slots[next], dir);
+      if (cfg.onWheelStep) cfg.onWheelStep(dir);
+    }
+    function onKeyDown(e) {
+      if (cfg.isBlocked && cfg.isBlocked()) return;
+      var target = e.target;
+      if (!target || !target.closest || target.isContentEditable || target.closest("input, textarea, select, [contenteditable]")) return;
+      var dot = cfg.matchDot ? cfg.matchDot(target) : null;
+      if (!dot) return;
+      if (e.key === "Enter") {
+        if (cfg.onEnter) {
+          e.preventDefault();
+          hidePreview();
+          cfg.onEnter(dot);
+        }
+        return;
+      }
+      var slots = cfg.getSlots(), last = slots.length - 1;
+      if (last < 0) return;
+      var i = cfg.getDotIndex(slots, dot);
+      if (i < 0) {
+        if (cfg.onExtraKey) cfg.onExtraKey(e, dot, slots);
+        return;
+      }
+      var next;
+      if (e.key === prevKey) next = Math.max(0, i - 1);
+      else if (e.key === nextKey) next = Math.min(last, i + 1);
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = last;
+      else return;
+      e.preventDefault();
+      hidePreview();
+      cfg.onActivate(slots[next], next < i ? -1 : 1);
+      var nextDot = cfg.getDotEl(slots[next]);
+      if (nextDot) {
+        if (nextDot.focus) nextDot.focus({ preventScroll: true });
+        reveal(nextDot);
+      }
+    }
+    function setDropLine(px) {
+      var railEl = cfg.getRailEl ? cfg.getRailEl() : cfg.railEl;
+      if (typeof px !== "number" || !railEl) {
+        if (lineEl) lineEl.style.display = "";
+        return;
+      }
+      if (!lineEl) {
+        lineEl = mk("span", cfg.lineClass || "gal-rail-drop-line");
+        lineEl.setAttribute("aria-hidden", "true");
+      }
+      if (lineEl.parentNode !== railEl) railEl.appendChild(lineEl);
+      if (horiz) lineEl.style.left = px + "px"; else lineEl.style.top = px + "px";
+      lineEl.style.display = "block";
+    }
+    function bind() {
+      var railEl = cfg.getRailEl ? cfg.getRailEl() : cfg.railEl;
+      if (bound || !railEl) return;
+      railEl.addEventListener("keydown", onKeyDown);
+      railEl.addEventListener("wheel", onWheel, { passive: false });
+      bound = true;
+    }
+    function unbind() {
+      var railEl = cfg.getRailEl ? cfg.getRailEl() : cfg.railEl;
+      if (bound && railEl) {
+        railEl.removeEventListener("keydown", onKeyDown);
+        railEl.removeEventListener("wheel", onWheel);
+      }
+      bound = false;
+      revealSeq++;
+      if (lineEl && lineEl.parentNode) lineEl.parentNode.removeChild(lineEl);
+      lineEl = null;
+      wheel = new G.RailWheel();
+    }
+    function reset() {
+      wheel = new G.RailWheel();
+      revealSeq++;
+      setDropLine(null);
+    }
+    return { bind: bind, unbind: unbind, reset: reset, reveal: reveal, setDropLine: setDropLine };
+  }
+
+  // closePageWithConfirm closes a whole page/tab across either strip: cards
+  // with async closing hooks (e.g. running terminals) confirm sequentially so
+  // single-slot wsConfirm never drops the second prompt; cancelling stops, and
+  // once every confirmation succeeds any remaining non-asking leaves close/unpin.
+  function closePageWithConfirm(refs, opener, closeImmediate, closeRemainder) {
+    var epoch = mountEpoch, owner = opt;
+    var ask = cards.filter(function (c) { return c.k.closing && refs.indexOf(refOf(c)) >= 0; });
+    if (!ask.length) { closeImmediate(); return; }
+    var askRefs = Object.create(null);
+    ask.forEach(function (c) { askRefs[refOf(c)] = true; });
+    var rest = refs.filter(function (r) { return !askRefs[r]; });
+    var stopped = false;
+    return ask.reduce(function (chain, c) {
+      return chain.then(function () {
+        if (stopped || c.disposed || epoch !== mountEpoch || owner !== opt) return;
+        return Promise.resolve(c.k.closing(c, opener)).then(function (go) {
+          if (epoch !== mountEpoch || owner !== opt || c.disposed) { stopped = true; return; }
+          if (go === false) { stopped = true; return; }
+          if (go !== "pending" && !c.disposed) c.close();
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      if (!stopped && epoch === mountEpoch && owner === opt && rest.length && closeRemainder) closeRemainder(rest);
+    });
+  }
+
   // --- spring-loaded rail dots -----------------------------------------------
   // While a drag runs, a rail dot hovered SPRING_MS (WsGallery.Hover) shows
   // its page, so the drag can go on to a pane's zone or into +; the dot
@@ -89,8 +251,13 @@
   // within the board's scroller (canScroll). Predominantly horizontal swipes,
   // events inside OWN widgets, or anything while the overview runs never
   // charge.
-  function gateWheelInput(target, rawDy, rawDx, deltaMode, home, prevent) {
+  // Zone owners may disable boundary paging while retaining strip navigation.
+  // Conversation history always owns its wheel input, independent of policy.
+  var contentWheelPolicy = { board: true, conversation: false };
+  function gateWheelInput(target, rawDy, rawDx, deltaMode, home, prevent, policy) {
     if (target && target.closest && target.closest("#convo-shell, #convo")) return;
+    var zone = target && target.closest && target.closest("#conv-gal") ? "conversation" : "board";
+    if ((policy || contentWheelPolicy)[zone] === false) return;
     if (overviewOn || !lay || !target || !target.closest) return;
     var narrow = !!lay.narrow, pos = curPos();
     if (home ? pos >= 0 || (galEl && galEl.contains(target)) : pos < 0) return;

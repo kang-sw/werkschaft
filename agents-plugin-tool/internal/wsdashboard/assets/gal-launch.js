@@ -1,9 +1,3 @@
-// Quick-launch cards on the empty pinned page (.gal-plus, window.WsGalLaunch).
-// Supports Session and Global pin targets, built-in tools (terminal, files,
-// web, scratchpad), runtime panel-type registration (WsGalLaunch.register),
-// and saved url/file/folder presets. Legacy callers passing {host, t, icon,
-// pin, toast, tools} keep the exact original session-only behavior; the drop
-// hint stays whatever is ready and dropping on the page is untouched.
 (function () {
   var doc = typeof document !== "undefined" ? document : null;
   var registered = [], instances = [];
@@ -26,7 +20,8 @@
       var s=host.style,f=s&&(s.getPropertyValue?s.getPropertyValue("--gal-off"):s["--gal-off"]),b=bgal();
       return !!(!doc.hidden&&!has(R(),"data-animation-paused")&&has(host,"data-active")&&!host.inert&&!has(host,"inert")&&(!f||/^\s*(0|0px|0%)\s*$/.test(f))&&!(b&&(b.inert||GA.some(a=>has(b,a))))&&see);
     };
-    var sync=()=>{if(h&&!dead){if(!gal&&mo)ob(gal=bgal(),GA);h.setActive(vis());}};
+    var weather=win("WsGalLaunchWeather"),bridge=weather&&weather.attach({host,bar,t});
+    var sync=()=>{if(bridge)bridge.sync(!!on&&!dead&&vis(),h);if(h&&!dead){if(!gal&&mo)ob(gal=bgal(),GA);h.setActive(vis());}};
     function watch(v){
       if(!obs!==v)return;obs=v;
       var m=v?"addEventListener":"removeEventListener",ev=(x,n,f)=>x&&x[m]&&x[m](n,f);
@@ -37,7 +32,7 @@
       if(IO){see=0;(io=new IO(es=>{var e=es.find(x=>x.target===host);if(e)see=!!e.isIntersecting;sync();})).observe(host);}
     }
     function clear(u){
-      watch(false);if(h){try{h.dispose&&h.dispose();}catch(e){}h=null;}
+      bridge&&bridge.sync(false,null);watch(false);if(h){try{h.dispose&&h.dispose();}catch(e){}h=null;}
       if(bg){bg.remove?bg.remove():host.children&&host.children.splice(host.children.indexOf(bg),1);bg=null;}
       host.removeAttribute("data-scenery");if(u){on=0;ui(0);}
     }
@@ -56,7 +51,7 @@
       });
     }
     ui(0);tog.addEventListener("click",()=>set(!on,1));rsd.addEventListener("click",()=>{h&&h.reseed&&h.reseed();});
-    return{init:()=>{ls(null)&&set(1,0);},sync,drop:()=>{if(!dead){dead=1;ep++;clear();}}};
+    return{init:()=>{ls(null)&&set(1,0);},sync,drop:()=>{if(!dead){dead=1;ep++;clear();bridge&&bridge.dispose();}}};
   }
   function mk(tag, cls, text, attrs) {
     var e = doc.createElement(tag);

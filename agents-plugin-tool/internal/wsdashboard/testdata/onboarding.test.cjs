@@ -1,6 +1,7 @@
 "use strict";
 // Unit tests for the Home tutorial hub (dashboard-onboarding*.js).
-// Tour: onboarding-tour.test.cjs; release notes: onboarding-release-notes.test.cjs; browser: onboarding*.browser.cjs.
+// Tour/release notes have separate suites; browser: onboarding*.browser.cjs.
+require("./onboarding-weather.test.cjs");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

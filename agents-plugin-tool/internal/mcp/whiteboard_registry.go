@@ -140,6 +140,28 @@ func (s *WhiteboardStores) peekHeld(root, key string, fn func(*wswhiteboard.Boar
 	return board != nil
 }
 
+// peekHeldByReplyID inspects an already-held board without resolving a
+// session key, opening SQLite, or renewing the board's idle lease.
+func (s *WhiteboardStores) peekHeldByReplyID(replyID string, fn func(*wswhiteboard.BoardDB)) bool {
+	dir := s.boardDirForReplyID(replyID)
+	s.mu.Lock()
+	slot := s.slots[dir]
+	if s.closed || slot == nil {
+		s.mu.Unlock()
+		return false
+	}
+	slot.users++
+	s.mu.Unlock()
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	defer s.release(dir, slot, false)
+	if slot.board == nil {
+		return false
+	}
+	fn(slot.board)
+	return true
+}
+
 func (s *WhiteboardStores) use(root, key string, legacy *wswhiteboard.State, activity bool, fn func(*whiteboardSlot) error) error {
 	return s.useLegacy(root, key, func() (*wswhiteboard.State, error) { return legacy, nil }, activity, fn)
 }

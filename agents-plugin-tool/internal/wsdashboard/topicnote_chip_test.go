@@ -28,7 +28,9 @@ check("store projection preserves text and voice", topicNotes(), [
   {topic:'Plan "x"',value:"  first note  ",voiceInput:true},
   {topic:"Later",value:"closed text",voiceInput:false}
 ]);
-check("one chip per nonempty topic", document.querySelectorAll("[data-tchip]").map(function(el){return el.getAttribute("data-tchip");}), ['Plan "x"',"Later"]);
+var tchips = document.querySelectorAll("[data-tchip]");
+check("one chip per nonempty topic", tchips.map(function(el){return el.getAttribute("data-tchip");}), ['Plan "x"',"Later"]);
+check("topic chip carries wb navigation target", [tchips[0].getAttribute("data-wb-topic"), tchips[0].getAttribute("data-wb-nav")], ["topic-506c616e20227822", "topic-506c616e20227822"]);
 window.WsBoardNotes.set('topic:Plan "x"', {note:"edited"}); renderChips();
 check("render reads the current stored note", document.querySelectorAll("[data-tchip]")[0].querySelector(".anote").textContent,"edited");
 clearTopicNote('Plan "x"'); renderChips();
@@ -60,7 +62,7 @@ func TestComposerSendCommitsPopupBeforeReadingTopics(t *testing.T) {
 			runSelectionRuntime(t, "send commits popup topic", `
 liveMode = false;
 var popup=ensureBoardPopup(), applied=0;
-popup.open({key:"topic:Plan",kind:"topic",value:"",voiceInput:true,onApply:function(state){
+popup.open({key:"topic:Plan",kind:"topic",value:"dictated",voiceInput:true,onApply:function(state){
  applied++; window.WsBoardNotes.set("topic:Plan",{note:state.text,voiceInput:state.voiceInput});
 }});
 popup.getTextarea().value="unsynced note";

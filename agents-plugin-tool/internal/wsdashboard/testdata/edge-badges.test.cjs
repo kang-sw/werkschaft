@@ -416,11 +416,12 @@ test("degraded pending spawn, ended agent, and SavedConversation (no #agisland/#
   assert.equal(pendingEmblem.textContent, "…");
   assert.equal(pendingEmblem.getAttribute("data-pending"), "1");
 
-  // Ended agent without harness degrades to "??" emblem and opens popover without crashing when clicked in SavedConversation.
+  // Mail-only ended agent uses counts and opens a degraded SavedConversation popover.
   const mailTrack = mailEnded.querySelector("[data-edge-track]");
   assert.ok(mailTrack, "article.mail-block gets sticky track");
   const mailEmblem = mailTrack.querySelector(".d-edge-badge");
-  assert.equal(mailEmblem.textContent, "??");
+  assert.equal(mailEmblem, null);
+  assert.ok(mailTrack.querySelector(".d-edge-mail-pill"));
   const mailBtn = mailTrack.querySelector("button.d-edge-cluster");
   mailBtn.click();
   const pop = h.body.querySelector("#edge-badge-popover");
@@ -471,7 +472,7 @@ test("subagent-owned #apbox included via a.agent_id; lead-owned #apbox excluded"
   const ansAnchor = h.centries.querySelector("[data-edge-anchor]");
   assert.ok(ansAnchor, "answered subagent trace still gets an edge badge");
   assert.equal(ansAnchor.querySelector("button.d-edge-cluster.d-edge-has-perm"), null, "answered subagent trace must not keep permission highlight");
-  assert.notEqual(ansAnchor.querySelector(".d-edge-badge").getAttribute("data-state"), "permission");
+  assert.notEqual(ansAnchor.querySelector(".d-edge-cluster").getAttribute("data-state"), "permission");
 });
 
 test(":root[data-compact='1'] suppresses all edge badges, tracks, and Option B strips", () => {
@@ -488,4 +489,68 @@ test(":root[data-compact='1'] suppresses all edge badges, tracks, and Option B s
   assert.equal(h.centries.querySelectorAll("[data-edge-anchor], [data-edge-track]").length, 0);
   const strip = t1.querySelector(".d-optb-inline-strip");
   if (strip) assert.equal(strip.hidden, true);
+});
+
+test("agent sender prefix resolves harness and popover label", () => {
+  const h = loadHarness({withAgPanel: false, hudRegistry: {child: {data: {id: "child", replyId: "rid-child", harness: "codex", label: "Child Worker"}}}});
+  const turn = makeTurn("alias", [{id: "c-alias", action: "recv", agentId: "agent:rid-child", tool: "mailbox.recv"}]);
+  h.centries.appendChild(turn);
+  h.ctx.testApi.edgeBadgesSync();
+  const badge = h.convo.querySelector('.d-edge-badge');
+  assert.equal(badge, null);
+  assert.ok(h.convo.querySelector('.d-edge-mail-count'));
+  const btn = h.convo.querySelector('.d-edge-cluster');
+  btn.dispatchEvent({type: "mouseenter"});
+  assert.ok(h.body.textContent.includes("Child Worker"));
+  });
+
+test("spawn lifecycle and mail-only counts remain separate across closed/open toolgroups", () => {
+  const h = loadHarness({hudRegistry: {live: {data: {id: "live", harness: "codex", state: "thinking"}}}});
+  const mail = makeTurn("mail-counts", [
+    {id: "m1", action: "send", agentId: "a"},
+    {id: "m2", action: "send", agentId: "b"},
+    {id: "m3", action: "recv", agentId: "c"},
+  ]);
+  const live = makeTurn("live-spawn", [{id: "s1", action: "spawn", agentId: "live", harness: "codex"}]);
+  const ended = makeTurn("ended-spawn", [{id: "s2", action: "spawn", agentId: "ended", harness: "claude"}]);
+  [mail, live, ended].forEach(el => h.centries.appendChild(el));
+  h.ctx.testApi.edgeBadgesSync();
+  const anchor = mail.previousElementSibling;
+  assert.equal(anchor.querySelector(".d-edge-badge"), null);
+  assert.equal(anchor.querySelector('[data-act="send"]').textContent, "↗2");
+  assert.equal(anchor.querySelector('[data-act="recv"]').textContent, "↙1");
+  assert.equal(live.previousElementSibling.querySelector(".d-edge-badge").getAttribute("data-lifecycle"), "spawn");
+  assert.equal(ended.previousElementSibling.querySelector(".d-edge-badge").getAttribute("data-lifecycle"), "idle-report");
+  for (const open of [true, false]) {
+    mail.open = open;
+    h.ctx.testApi.edgeBadgesSync();
+    assert.equal(mail.previousElementSibling, anchor);
+    assert.equal(anchor.querySelector(".d-edge-badge"), null);
+  }
+});
+
+test("completion reports render muted harness emblems while ordinary receive stays mail-only", () => {
+  const h = loadHarness({hudRegistry: {worker: {data: {id: "worker", harness: "codex", state: "thinking"}}}});
+  const spawn = makeTurn("transition", [{id: "spawn-transition", action: "spawn", agentId: "worker", harness: "codex"}]);
+  const reports = [
+    makeTurn("child-report", [{id: "report-child", action: "recv", agentId: "ended", harness: "claude"}]),
+    makeTurn("agent-note", [{id: "report-note", action: "recv", agentId: "worker", harness: "codex"}]),
+  ];
+  reports[0].querySelector("[data-conv-turn-drawer]").classList.add("child-report");
+  const note = reports[1].querySelector("[data-conv-turn-drawer]");
+  note.classList.add("agent-note");
+  note.setAttribute("data-wake-cause", "subagent_done");
+  const mail = makeTurn("ordinary", [{id: "ordinary-recv", action: "recv", agentId: "ended", harness: "claude"}]);
+  [spawn, ...reports, mail].forEach(el => h.centries.appendChild(el));
+  h.ctx.testApi.edgeBadgesSync();
+  const cluster = el => el.previousElementSibling.querySelector(".d-edge-cluster");
+  assert.equal(cluster(spawn).querySelector(".d-edge-badge").getAttribute("data-lifecycle"), "spawn");
+  reports.forEach(el => {
+    assert.equal(cluster(el).querySelector(".d-edge-badge").getAttribute("data-lifecycle"), "idle-report");
+    assert.equal(cluster(el).querySelector('[data-act="recv"]').textContent, "↙1");
+  });
+  assert.equal(cluster(mail).querySelector(".d-edge-badge"), null);
+  h.ctx.hudRegistry.worker.data.state = "idle";
+  h.ctx.testApi.edgeBadgesSync();
+  assert.equal(cluster(spawn).querySelector(".d-edge-badge").getAttribute("data-lifecycle"), "idle-report");
 });

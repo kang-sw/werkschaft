@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>티어 라우팅 그래프 — 안 A: 이름 우선 순수 비주얼</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="mk-bar" aria-label="목업 미리보기 제어">
+    <div class="mk-grp">
+      <span class="mk-lbl">보기</span>
+      <div class="mk-seg" data-ctl="mode" role="group" aria-label="보기 모드">
+        <button type="button" data-v="a" aria-pressed="true">안 A: 순수 비주얼 (확정안)</button>
+        <button type="button" data-v="before" aria-pressed="false">비교: 현재 UI (Before)</button>
+        <button type="button" data-v="chip" aria-pressed="false">참고: 안 A + 초소형 칩</button>
+      </div>
+    </div>
+    <div class="mk-grp">
+      <span class="mk-lbl">시나리오</span>
+      <div class="mk-seg" data-ctl="scenario" role="group" aria-label="밀도 시나리오">
+        <button type="button" data-v="standard" aria-pressed="true">표준 (3단계)</button>
+        <button type="button" data-v="expanded" aria-pressed="false">그룹 확장 (4단계 · 22노드)</button>
+      </div>
+    </div>
+    <div class="mk-grp">
+      <span class="mk-lbl">테마</span>
+      <div class="mk-seg" data-ctl="theme" role="group" aria-label="테마">
+        <button type="button" data-v="dark" aria-pressed="true">다크</button>
+        <button type="button" data-v="light" aria-pressed="false">라이트</button>
+      </div>
+    </div>
+    <div class="mk-grp">
+      <span class="mk-lbl">패널 폭</span>
+      <div class="mk-seg" data-ctl="width" role="group" aria-label="패널 폭">
+        <button type="button" data-v="full" aria-pressed="true">기본 (100%)</button>
+        <button type="button" data-v="narrow" aria-pressed="false">좁은 창 (780px)</button>
+      </div>
+    </div>
+    <span class="mk-meter" id="mk-trunc" title="이름이 말줄임(…)으로 잘린 노드 수">잘린 이름 –</span>
+  </header>
+
+  <main class="stage">
+    <div class="panel" id="panel">
+      <section class="tr-card" id="card" aria-label="티어 라우팅"></section>
+    </div>
+  </main>
+
+  <div class="tr-tip" id="tip" role="tooltip" hidden></div>
+  <div class="tr-insp" id="insp" role="dialog" aria-label="노드 대상 편집" hidden></div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

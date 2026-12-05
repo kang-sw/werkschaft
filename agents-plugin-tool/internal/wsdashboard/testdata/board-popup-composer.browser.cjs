@@ -60,6 +60,15 @@ const [base, standalone] = process.argv.slice(2);
       const row = page.locator('.ckrow[data-id="03"]'), no = row.locator('.no-toggle');
       const pill = page.locator('.bpc-pending-pill');
       async function open(selector) {
+        if (selector === topic) {
+          const head = page.locator('.tophead').first();
+          await head.hover();
+          await page.waitForFunction(() => {
+            const actions = document.querySelector('.wb-tbar-actions');
+            return !actions || actions.getBoundingClientRect().width > 30;
+          });
+          await head.locator('.wb-tbar-actions').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished))).catch(() => {});
+        }
         await page.locator(selector).first().click();
         await pop.waitFor({state:'visible'});
         assert.equal(await pop.count(), 1, 'one shared popup');

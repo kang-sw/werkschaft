@@ -108,7 +108,7 @@ test("stageFill: hydration, toggle persistence, storage sync, and frame/shell he
   const shEntrySendFn = extractFunction(lifeJS, "shCompanionEntrySend");
   const shHeadFn = extractFunction(lifeJS, "shHead");
 
-  const store = new Map([["ws.dashboard.stageFill", "1"]]);
+  const store = new Map();
   const root = makeRoot();
   const btn = makeButton();
   const events = [];
@@ -170,16 +170,21 @@ test("stageFill: hydration, toggle persistence, storage sync, and frame/shell he
     ${shHeadFn}
   `, sandbox);
 
-  // Hydrated from localStorage before mount.
+  // Unset localStorage hydrates to the new default-on state before mount.
   assert.equal(sandbox.stageFill, true);
   assert.equal(root.hasAttribute("data-stage-fill"), true);
+  assert.deepEqual(
+    [null, undefined, true, "1", "true", false, "0", "false"].map(sandbox.parseStageFill),
+    [true, true, true, true, true, false, false, false]
+  );
 
-  // User toggle off: clears storage, attribute, aria-pressed, dispatches ws-stage-fill, posts settings.
+  // User toggle off: persists explicit OFF, updates the attribute/aria state,
+  // dispatches ws-stage-fill, and posts settings.
   sandbox.toggleStageFill();
   assert.equal(sandbox.stageFill, false);
   assert.equal(root.hasAttribute("data-stage-fill"), false);
   assert.equal(btn.getAttribute("aria-pressed"), "false");
-  assert.equal(store.has("ws.dashboard.stageFill"), false);
+  assert.equal(store.get("ws.dashboard.stageFill"), "0");
   assert.equal(events.length, 1);
   assert.equal(events[0].type, "ws-stage-fill");
   assert.equal(galleryQueued, 1);
@@ -192,13 +197,22 @@ test("stageFill: hydration, toggle persistence, storage sync, and frame/shell he
   sandbox.shHead({ head: { html: "", qs: "", pad: 0, top: 44, side: 120 } });
   assert.equal(topProps.get("--sh-stage-side"), "120px");
 
-  // Cross-tab storage / shell settings sync turns stageFill back on without rewriting storage.
-  sandbox.setStageFill(true);
+  // Cross-tab storage sync handles explicit "0" without rewriting this tab's
+  // storage value. A user toggle back ON persists the compatibility value "1".
+  sandbox.setStageFill(sandbox.parseStageFill("0"));
+  assert.equal(sandbox.stageFill, false);
+  assert.equal(root.hasAttribute("data-stage-fill"), false);
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  assert.equal(store.get("ws.dashboard.stageFill"), "0");
+  sandbox.toggleStageFill();
   assert.equal(sandbox.stageFill, true);
   assert.equal(root.hasAttribute("data-stage-fill"), true);
   assert.equal(btn.getAttribute("aria-pressed"), "true");
-  assert.equal(store.has("ws.dashboard.stageFill"), false);
+  assert.equal(store.get("ws.dashboard.stageFill"), "1");
   assert.equal(events.length, 2);
+  // A cross-tab "1" event leaves the local value untouched.
+  sandbox.setStageFill(sandbox.parseStageFill("1"));
+  assert.equal(store.get("ws.dashboard.stageFill"), "1");
 
   // Shell forwards stageFill in shSettings and clears --sh-stage-side when head.side becomes 0.
   const frameA = { id: "A" };

@@ -16,7 +16,7 @@ declare namespace ws {
        */
       prompt: string;
       /**
-       * Tier or alias; see agent.tiers.
+       * Role tier (explore:*, triage:*, implement:*, orchestrate:*, review:*, critique:*, design:*), playbook role/bundle from agent.tiers, or explicit <harness>.<size> / @lead.<size>. Bare sizes may be rejected by agent.reject_bare_spawn_tier.
        */
       tier: string;
       /**
@@ -146,9 +146,9 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * List tiers agent.spawn accepts now: native bare tiers on your harness, ext harness.tier names, and user aliases. Unavailable harnesses and aliases say why they cannot spawn. Text by default; format=json for structured output.
+     * Discover role tiers, bundles, aliases, bare tiers, and explicit <harness>.<size> / @lead.<size> for agent.spawn. Bare sizes may be rejected by agent.reject_bare_spawn_tier. Unavailable routes say why. Text by default; format=json for structured output.
      * @tier 2
-     * @brief List tiers agent.spawn accepts now: native bare tiers on your harness, ext harness.tier names, and user aliases.
+     * @brief Discover role tiers, bundles, bare tiers, and explicit <harness>.<size> / @lead.<size>.
      */
     function tiers(args: {
       /**

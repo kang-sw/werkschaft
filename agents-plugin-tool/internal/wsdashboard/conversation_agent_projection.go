@@ -93,6 +93,9 @@ func newAgentIdentityIndex(agents []wslive.Agent, contacts []Contact, lookup ses
 
 func stripReplyIDPrefix(s string) string {
 	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "agent:") {
+		s = "id:" + strings.TrimPrefix(s, "agent:")
+	}
 	if hasReplyIDPrefix(s) {
 		return s[len(wsmailbox.ReplyIDPrefix):]
 	}
@@ -101,6 +104,9 @@ func stripReplyIDPrefix(s string) string {
 
 func (idx *agentIdentityIndex) resolveReplyOrAddress(raw string) (agentIdentity, bool) {
 	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "agent:") {
+		raw = "id:" + strings.TrimPrefix(raw, "agent:")
+	}
 	if raw == "" {
 		return agentIdentity{}, false
 	}
@@ -170,7 +176,7 @@ func canonicalAgentToolAction(name string) string {
 }
 
 var (
-	edgeReplyIDRe  = regexp.MustCompile(`\bid:([A-Za-z0-9._-]+)`)
+	edgeReplyIDRe   = regexp.MustCompile(`\b(?:id|agent):([A-Za-z0-9._-]+)`)
 	edgeAddrScopeRe = regexp.MustCompile(`\b([A-Za-z0-9._-]+@(?:machine|worktree|clone))\b`)
 )
 
