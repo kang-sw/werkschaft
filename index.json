@@ -495,7 +495,17 @@
       "registered_at": "2026-12-05T10:27:38Z"
     },
     "261205-feat-rig-studio-multiframe-sequence-capture": {
-      "registered_at": "2026-12-05T11:48:08Z"
+      "registered_at": "2026-12-05T11:48:08Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T12:05:30Z",
+        "impl": {
+          "branch": "impl/develop/ozone-spew-tarot"
+        }
+      }
     },
     "261205-feat-scenery-persistent-cache-and-json-loaf-slicing": {
       "registered_at": "2026-12-05T08:44:59Z",
