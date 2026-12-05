@@ -56,8 +56,36 @@ const tables = path.resolve(__dirname, '../../wsi18n/tables');
       await page.locator('.fmkdir input').fill(name);
       await page.locator('.fmkdir input').press('Enter');
     }
+    async function assertNewFolderButton() {
+      const button = page.locator('.fnew-folder');
+      const expected = await page.evaluate(() => labels['js.files.mkdir']);
+      assert.equal(await button.getAttribute('aria-label'), expected);
+      assert.equal(await button.getAttribute('title'), expected);
+      assert.equal(await button.locator('span:visible').count(), 0);
+      assert.equal((await button.textContent()).trim(), '');
+      assert.equal(await button.locator('svg').count(), 1);
+      const geometry = await button.evaluate(node => {
+        const row = node.closest('.fsrow');
+        const buttonRect = node.getBoundingClientRect();
+        const rowRect = row.getBoundingClientRect();
+        const rowStyle = getComputedStyle(row);
+        return {
+          buttonTop: buttonRect.top,
+          buttonBottom: buttonRect.bottom,
+          rowTop: rowRect.top,
+          rowBottom: rowRect.bottom,
+          buttonRight: buttonRect.right,
+          rowContentRight: rowRect.right - parseFloat(rowStyle.paddingRight) - parseFloat(rowStyle.borderRightWidth)
+        };
+      });
+      assert(geometry.buttonTop >= geometry.rowTop && geometry.buttonBottom <= geometry.rowBottom,
+        'new-folder button is vertically clipped: ' + JSON.stringify(geometry));
+      assert(Math.abs(geometry.buttonRight - geometry.rowContentRight) <= 1,
+        'new-folder button is not flush with the fsrow content edge: ' + JSON.stringify(geometry));
+    }
     for (const [view, index] of [['details', 0], ['list', 1], ['icon', 2], ['column', 4]]) {
       await mount({ root: '/alternate', dir: 'src' });
+      await assertNewFolderButton();
       await page.locator('.fview-modes button').nth(index).click();
       await create('new-' + view);
       const row = page.locator('.fdirectory [data-entry="src/new-' + view + '"]');
@@ -70,6 +98,7 @@ const tables = path.resolve(__dirname, '../../wsi18n/tables');
     }
     console.log('PASS: details/list/grid/Miller refresh, selection, focus, alternate root and nested dir');
     await mount({ picker: true, root: '/home', noPost: true });
+    await assertNewFolderButton();
     await create('picked');
     await page.waitForFunction(() => document.querySelector('.picker-select').textContent === '/home/picked');
     assert.equal(await page.locator('.picker-select').isDisabled(), false);
@@ -117,7 +146,10 @@ const tables = path.resolve(__dirname, '../../wsi18n/tables');
     }
     await mount({ lang: 'ko' });
     assert.equal(await page.locator('.fnew-folder').getAttribute('aria-label'), '새 폴더');
-    assert.equal(await page.locator('.fnew-folder span').textContent(), '새 폴더');
+    assert.equal(await page.locator('.fnew-folder').getAttribute('title'), '새 폴더');
+    assert.equal(await page.locator('.fnew-folder span:visible').count(), 0);
+    assert.equal((await page.locator('.fnew-folder').textContent()).trim(), '');
+    assert.equal(await page.locator('.fnew-folder svg').count(), 1);
     assert(await page.locator('.fnew-folder').evaluate(n => n.previousElementSibling.classList.contains('fview-modes')));
     assert.deepEqual(errors, []);
     console.log('PASS: remote/read-only gates, all 11 locale keys and Korean toolbar label; no page errors');
