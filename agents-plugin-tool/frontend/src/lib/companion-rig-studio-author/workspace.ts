@@ -438,7 +438,11 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
 
   const reconcile = async () => {
-    await reconcilePackManifest({ S, api, packURL, getGeneration: () => packGeneration, applyEvent, refresh });
+    await reconcilePackManifest({
+      S, api, packURL, getGeneration: () => packGeneration, applyEvent, refresh,
+      onReload: key => rememberedLoops.delete(key),
+      onDelete: key => rememberedLoops.delete(key),
+    });
     for (const key of rememberedLoops.keys()) if (!state.items.has(key)) rememberedLoops.delete(key);
   };
   const mutationCtx = () => ({
