@@ -98,7 +98,7 @@ func selectionProductionRuntime(t *testing.T) string {
 	base := read("dashboard.js")
 	// Follow pages.go's fragment order, including the real initialization
 	// bindings that the former function-only harnesses accidentally omitted.
-	source := selectionActualSource(t, base, []string{"doc =", "mode =", "rid =", "shell =", "store =", "openState =", "PEER_KEY =", "SHUT_KEY =", "paneScroll =", "convo =", "ConvoScroll =", "grid ="}, []string{"q", "$", "load", "save", "region", "boardBoxes", "boardQ", "inBoard", "boardRead", "visible", "isPanel", "shutList", "shutHas", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "postDoc", "pickKey", "readAnswers", "openNote", "setCheckNo", "writeAnswers"}, false)
+	source := selectionActualSource(t, base, []string{"doc =", "mode =", "rid =", "shell =", "store =", "openState =", "PEER_KEY =", "SHUT_KEY =", "paneScroll =", "deferred =", "PANE =", "convo =", "ConvoScroll =", "grid ="}, []string{"q", "$", "load", "save", "region", "boardBoxes", "boardQ", "inBoard", "boardRead", "visible", "isPanel", "shutList", "shutHas", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "postDoc", "pickKey", "readAnswers", "paneShown", "tabShown", "setCheckNo", "writeAnswers"}, false)
 	// Keep the actual guarded browser storage initialization too.
 	storageInit := regexp.MustCompile(`(?m)^  try \{ store = window\.localStorage;[^\n]*\n`).FindString(base)
 	if storageInit == "" {
@@ -106,7 +106,7 @@ func selectionProductionRuntime(t *testing.T) string {
 	}
 	source += storageInit
 	// The grid binding reads cvLive from the next fragment (hoisted there).
-	source += selectionActualSource(t, read("dashboard-convo-glue.js"), nil, []string{"cvLive"}, false)
+	source += selectionActualSource(t, read("dashboard-convo-glue.js"), nil, []string{"cvLive", "cvOff"}, false)
 	// #convo's scroll position is owned by ConvoScroll (dashboard-convo-scroll.js):
 	// the real controller and its convoVisible/atBottom/pinConvo/followConvo
 	// wrappers load as shipped (with no #convo in the fixture it returns its
@@ -288,11 +288,11 @@ placeMention({ms:[{topic:"plan",entry:"e8",text:"pending"}],x:1,y:1}); openSelec
 addFiles([file("popup-only")],mnote);
 check("attachment alone has no network action",sent,0);
 sendMessage(); await new Promise(setImmediate);
-check("explicit send excludes popup-only image", [bodies[0].images.map(function(p){return p.n;}),splitSelectionText(bodies[0].text).groups], [[1],[first]]);
+check("explicit send commits the open popup and its image", [bodies[0].images.map(function(p){return p.n;}),splitSelectionText(bodies[0].text).groups.map(function(s){return [s.mentions,s.comment,s.images];})], [[1,2],[[first.mentions,first.comment,[1]],[[{topic:"plan",entry:"e8",text:"pending"}],"",[2]]]]);
 await respond(false,"refused");
-check("failure gives back the group and every local image", [bselections.map(function(s){return [s.mentions,s.comment,s.images];}),imgs.map(function(p){return p.n;})], [[[first.mentions,first.comment,first.images]],[1,2]]);
+check("failure gives back the group and every local image", [bselections.map(function(s){return [s.mentions,s.comment,s.images];}),imgs.map(function(p){return p.n;})], [[[first.mentions,first.comment,[1]],[[{topic:"plan",entry:"e8",text:"pending"}],"",[2]]],[1,2]]);
 sendMessage(); await new Promise(setImmediate);
-check("a send leaves the composer before the daemon answers; the popup keeps its image", [bselections.length,imgs.map(function(p){return p.n;})], [0,[2]]);
+check("a send leaves the composer before the daemon answers", [bselections.length,imgs.map(function(p){return p.n;})], [0,[]]);
 hideMention(); placeMention({ms:[{topic:"plan",entry:"e9",text:"new push"}],x:1,y:1}); openSelectionMemo();
 mnote.value = "later"; addFiles([file("later")],mnote); addMention();
 await respond(true,{});

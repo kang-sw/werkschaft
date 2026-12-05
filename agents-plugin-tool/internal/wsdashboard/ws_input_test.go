@@ -55,7 +55,7 @@ func TestWsInputMigratedSurfaces(t *testing.T) {
 		needle string
 	}{
 		{"main composer attach", "window.WsInput.attach(ctext"},
-		{"board note attach", "window.WsInput.attach(note"},
+		{"board popup initialization", "if (window.BoardPopupComposer) ensureBoardPopup();"},
 		{"unified popup editor adapter", "attachEditor: function (ta, target, api)"},
 		{"unified popup input attach", "window.WsInput.attach(ta, {"},
 		{"close-request reason attach", "WsInput.attach(input"},

@@ -36,7 +36,7 @@ process.stdout.write(bad.join("\n"));
 `)
 }
 
-// Session chords: Mod+Shift+Enter anywhere in the session, Mod+Enter in board fields.
+// Session chords submit only Mod+Shift+Enter; popup Mod+Enter stages locally.
 func TestSelectionSessionSendChords(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -101,16 +101,16 @@ var overlay = element("div", "prompt"); overlay.setAttribute("aria-modal", "true
 press(radio, {shiftKey:true});
 check("an aria-modal overlay blocks the chord", steered, 7);
 overlay.setAttribute("aria-hidden", "true");
-press(tnote, {});
-check("an aria-hidden aria-modal element does not block", plain, 1);
+press(tnote, {shiftKey:true});
+check("an aria-hidden aria-modal element does not block", steered, 8);
 overlay.removeAttribute("aria-hidden");
 overlay.style.display = "none";
 getComputedStyle = function(el){ return {display: el.style.display || "block", visibility: "visible"}; };
-press(tnote, {});
-check("a CSS-hidden aria-modal element does not block", plain, 2);
+press(tnote, {shiftKey:true});
+check("a CSS-hidden aria-modal element does not block", steered, 9);
 overlay.style.display = "block";
-press(tnote, {});
-check("the same element shown blocks again", plain, 2);
+press(tnote, {shiftKey:true});
+check("the same element shown blocks again", steered, 9);
 overlay.parentNode.removeChild(overlay);
 plain = 0;
 
@@ -125,21 +125,21 @@ dropSelection(0);
 steered = 7;
 
 e = press(tnote, {});
-check("Mod+Enter from a topic note sends normally", [plain,steered,e.defaultPrevented], [1,7,true]);
+check("Mod+Enter from a topic field does not submit", [plain,steered,e.defaultPrevented], [0,7,false]);
 press(note, {ctrlKey:false, metaKey:true});
 placeMention({ms:[{topic:"plan",entry:"e9",text:"third"}],x:1,y:1}); openSelectionMemo();
 mnote.value = "memo three"; mnote.dispatchEvent(new Event("input"));
 press(mnote.wsc.editor, {});
-check("Mod+Enter sends from answer note but only stages the popup memo", [plain,bselections.length,mpend], [2,1,null]);
+check("Mod+Enter leaves board fields alone and stages the popup memo", [plain,bselections.length,mpend], [0,1,null]);
 dropSelection(0);
 e = press(radio, {});
 press(ctext, {});
-check("Mod+Enter elsewhere, including #ctext, is not handled", [plain,e.defaultPrevented], [2,false]);
+check("Mod+Enter elsewhere, including #ctext, is not handled", [plain,e.defaultPrevented], [0,false]);
 e = press(note, {ctrlKey:false});
 var s = press(note, {shiftKey:true, ctrlKey:false});
-check("plain and Shift+Enter keep their newline", [plain,e.defaultPrevented,s.defaultPrevented], [2,false,false]);
+check("plain and Shift+Enter keep their newline", [plain,e.defaultPrevented,s.defaultPrevented], [0,false,false]);
 e = press(tnote, {isComposing:true});
-check("IME confirmation never sends", [plain,e.defaultPrevented], [2,false]);
+check("IME confirmation never sends", [plain,e.defaultPrevented], [0,false]);
 process.stdout.write(bad.join("\n"));
 `)
 }

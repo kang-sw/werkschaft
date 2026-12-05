@@ -167,18 +167,6 @@ section.selection-bundle > .thumbs { margin: 0; padding: 0 10px 8px; }
 .txtfile-meta { font-size: 10.5px; line-height: 1.2; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inum, .thumbs .tnum { position: absolute; left: 2px; bottom: 2px; font-size: 10px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--wb-card) 85%, transparent); color: var(--wb-fg); pointer-events: none; }
 .composer.drop { outline: 2px dashed var(--wb-primary); outline-offset: -4px; }
-/* A board note's image chips: a row right after its note, aligned with it,
-   hidden while the note is closed. */
-.nimgs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.note + .wsc-editor { width: 100%; box-sizing: border-box; margin-top: 8px; font: inherit; line-height: 1.4; color: inherit; background: var(--wb-card); border: 0; border-bottom: 2px solid var(--wb-muted-fg); border-radius: 6px 6px 0 0; padding: 6px 9px; }
-.note + .wsc-editor:focus { outline: none; border-bottom-color: var(--wb-primary); }
-.arow > .note + .wsc-editor, .ckrow > .note + .wsc-editor { flex-basis: 100%; width: auto; margin: 0 10px 8px 34px; }
-.srow .note + .wsc-editor { flex-basis: 100%; margin-top: 4px; }
-.note[hidden] + .nimgs, .note[hidden] + .wsc-editor + .nimgs { display: none; }
-.arow > .nimgs, .ckrow > .nimgs { flex-basis: 100%; margin: 0 10px 8px 34px; }
-.srow > .nimgs { flex-basis: 100%; margin-top: 4px; }
-.tophead > .nimgs { margin: 0 10px 6px; }
-.topic.quiet > .tophead > .nimgs { margin: 0 6px 4px; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
 .thumbs .thumb { position: relative; display: block; }
 .thumbs .thumb img { display: block; width: 160px; height: 120px; max-width: 100%; border-radius: 6px; object-fit: contain; background: var(--wb-muted); }

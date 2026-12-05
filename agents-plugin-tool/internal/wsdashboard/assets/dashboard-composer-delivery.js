@@ -4,9 +4,9 @@
   // the item answers; they are no item's answer, so they are no answer
   // chip, and renderChips shows each as a topic-note chip.
   function topicNotes() {
-    return boardQ(".tnote[data-topic]").map(function (el) {
-      return { el: el, topic: el.getAttribute("data-topic"), value: el.value };
-    }).filter(function (n) { return n.value.trim(); });
+    return window.WsBoardNotes ? window.WsBoardNotes.topics().map(function (entry) {
+      return { topic: entry.topic, value: entry.note, voiceInput: !!entry.voiceInput };
+    }) : [];
   }
   function inlineSend() {
     var win = typeof window !== "undefined" ? window : null;
@@ -15,7 +15,8 @@
       return s && strip && s.commentMentions && s.commentMentions.length ? Object.assign({}, s, { comment: strip(s.comment, s.commentMentions) }) : s;
     }
     var edit = inlineEditor(), rows = edit.ordered(), raw = ctext.value, notes = rows.filter(function (r) { return r.kind === "topic-note"; }).map(function (r) {
-      return { el: topicNote(r.key), topic: r.key, value: r.payload.note };
+      var entry = topicNote(r.key);
+      return { topic: r.key, value: r.payload.note, voiceInput: !!(entry && entry.voiceInput) };
     }), said = [], picks = [], consoles = [], usedSelections = {}, at = 0, text = "";
     var hasProse = false;
     rows.forEach(function (r) { if (raw.slice(at, r.start).trim()) hasProse = true; at = r.end; });
@@ -53,6 +54,7 @@
   }
   function sendAndSteerAll() {
     if (composerFlush) return;
+    commitOpenMention();
     var draft = composerHasDraft();
     if (!liveMode) { if (draft) sendMessage(); return; }
     if (!draft && !outboxUnsent()) {
@@ -121,6 +123,7 @@
     if (restoring || draftStore && !draftLoaded) return;
     var comp = (typeof $ === "function" ? $("composer") : (typeof doc !== "undefined" && doc && typeof doc.getElementById === "function" ? doc.getElementById("composer") : null));
     if (comp && comp.hasAttribute && comp.hasAttribute("data-voice-locked")) return;
+    commitOpenMention();
     var sleepInline = !cmdSel && window.WsCapsules && window.WsCapsules.command(ctext);
     if ((!cmdSel && ctext.value.trim() === "/sleep") ||
         (cmdSel && cmdSel.name === "sleep" && !(cmdSel.args || ctext.value).trim()) ||
@@ -245,9 +248,7 @@
     });
     if (sentIds.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(sentIds, sentHints);
     bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = []; composerVoiceInput = voiceInputDismissed = voiceInput = false;
-    notes.forEach(function (n) {
-      if (n.el) { n.el.value = ""; n.el.dispatchEvent(new Event("input", { bubbles: true })); }
-    });
+    notes.forEach(function (n) { clearTopicNote(n.topic); });
     closeTopicNotes();
     clearTrash();
     renderChips();

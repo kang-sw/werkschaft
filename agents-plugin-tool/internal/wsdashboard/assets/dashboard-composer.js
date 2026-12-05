@@ -141,11 +141,14 @@
   function syncInlineTopics() {
     var edit = inlineEditor(); if (!edit) return;
     if (restoringInlineBack) return;
-    var notes = boardQ(".tnote[data-topic]");
+    var notes = topicNotes();
     var was = syncingInline; syncingInline = true;
     try {
-      notes.forEach(function (el) {
-        var n = { topic: el.getAttribute("data-topic"), value: el.value }, exists = inlineRows("topic-note").some(function (r) { return r.key === n.topic; });
+      inlineRows("topic-note").forEach(function (r) {
+        if (!notes.some(function (n) { return n.topic === r.key; })) edit.remove("topic-note", r.key);
+      });
+      notes.forEach(function (n) {
+        var exists = inlineRows("topic-note").some(function (r) { return r.key === n.topic; });
         if (!n.value.trim()) { if (exists) edit.remove("topic-note", n.topic); return; }
         if (exists) edit.upsert("topic-note", n.topic, topicNoteCapsule(n));
         else edit.insertCapsule("topic-note", topicNoteCapsule(n), { key: n.topic, preserveCaret: true });
@@ -178,8 +181,10 @@
           }
         }
         if (r.kind === "topic-note" && r.payload && r.payload.note) {
-          var note = topicNote(r.key);
-          if (note) { note.value = r.payload.note; note.dispatchEvent(new Event("input", { bubbles: true })); }
+          if (window.WsBoardNotes) {
+            window.WsBoardNotes.set("topic:" + r.key, { note: r.payload.note });
+            syncBoardNote();
+          }
         }
         if (r.kind === "mention" && r.payload && r.payload.selection && !bselections.some(function (s) { return s.key === r.key; })) {
           bselections.push(Object.assign({ key: r.key }, r.payload.selection));
@@ -213,8 +218,9 @@
   // readItem is a board item's answer as a chip; null when it has none.
   function readItem(item) {
     var pick = item.querySelector('.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"]');
-    var box = item.querySelector("label.ack > input, label.ck > input"), note = item.querySelector("textarea.note");
-    var c = { id: item.getAttribute("data-id"), answer: "", note: note ? note.value.trim() : "" };
+    var box = item.querySelector("label.ack > input, label.ck > input");
+    var id = item.getAttribute("data-id"), note = window.WsBoardNotes && window.WsBoardNotes.get("item:" + id);
+    var c = { id: id, answer: "", note: note ? note.text.trim() : "" };
     if (pick) c.answer = pick.getAttribute("data-opt") || pick.getAttribute("data-v");
     else if (item.hasAttribute("data-no")) c.answer = "no";
     else if (box && box.checked) c.answer = "ok";
@@ -224,20 +230,19 @@
   // board's form script rebuild its reply line.
   function setItem(id, c) {
     var item = boardItem(id);
-    if (!item) return null;
+    if (window.WsBoardNotes) {
+      if (c && c.note) window.WsBoardNotes.set("item:" + id, { note: c.note });
+      else window.WsBoardNotes.delete("item:" + id);
+    }
+    if (!item) { syncBoardNote(); return null; }
     q(".opt[data-opt], .btn[data-v]", item).forEach(function (b) {
       var v = b.getAttribute("data-opt") || b.getAttribute("data-v");
       b.setAttribute("aria-pressed", String(!!c && v === c.answer));
     });
-    var box = item.querySelector("label.ack > input, label.ck > input"), note = item.querySelector("textarea.note");
+    var box = item.querySelector("label.ack > input, label.ck > input");
     if (box) box.checked = !!c && c.answer === "ok";
     setCheckNo(item, !!c && c.answer === "no");
-    if (note) {
-      note.value = c && c.note ? c.note : "";
-      if (note.value) note.hidden = false;
-    }
-    var fire = note || box;
-    if (fire) fire.dispatchEvent(new Event("change", { bubbles: true }));
+    syncBoardNote(item);
     return item;
   }
   // syncChips takes the answers of the items on the board into the chips.
@@ -249,7 +254,7 @@
       if (one) items = [one];
       else if (target.id === "ack-all") items = boardQ(".arow[data-id]");
       else if (target.closest("[data-tbar-ask]")) items = [];
-      else if (target.classList && target.classList.contains("tnote")) items = [];
+      else if (target.closest("section.topic[data-topic]")) items = [];
       else items = boardQ(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
     } else {
       items = boardQ(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
@@ -326,7 +331,7 @@
       cchips.appendChild(el);
     });
     // A topic note is no item's answer, but a send carries it, so it shows
-    // here too: "[topic] text", read from the board on every render.
+    // here too: "[topic] text", read from the draft store on every render.
     if (!inlineEditor()) topicNotes().forEach(function (n) {
       var el = doc.createElement("span"), b = doc.createElement("b"), t = doc.createElement("span"), x = doc.createElement("button");
       el.className = "achip tchip";

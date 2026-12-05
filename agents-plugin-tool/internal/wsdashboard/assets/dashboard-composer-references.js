@@ -57,49 +57,45 @@
       return { url: c.url, lines: c.lines.filter(function (l) { return typeof l === "string" && l.trim(); }) };
     }).filter(function (c) { return c.lines.length; });
   }
-  // topicNote is the board's note for a topic, matched by attribute value so
-  // a topic name needs no selector escaping.
+  // Topic identity stays in the store even while its board card is unmounted.
   function topicNote(name) {
-    return boardQ(".tnote[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === name; })[0] || null;
+    return window.WsBoardNotes ? window.WsBoardNotes.get("topic:" + name) : null;
   }
-  // clearTopicNote empties a topic's note through the input path a typed
-  // edit takes, so the reply line, the chips, and holdsDraft follow.
+  function syncBoardNote(target) {
+    var board = region("board");
+    if (window.WsBoardNotes) window.WsBoardNotes.syncPills(board);
+    var fire = target || board;
+    if (fire) fire.dispatchEvent(new Event("wb:note-change", { bubbles: true }));
+    if (window.wbBuildReply) window.wbBuildReply();
+  }
   function clearTopicNote(name) {
-    var n = topicNote(name);
-    if (!n) return;
-    n.value = "";
-    n.dispatchEvent(new Event("input", { bubbles: true }));
+    var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
+    var target = popup && popup.currentTarget();
+    if (target && target.key === "topic:" + name) popup.close("removed");
+    if (window.WsBoardNotes) window.WsBoardNotes.delete("topic:" + name);
+    syncBoardNote();
   }
-  // closeTopicNotes closes every open topic note, as its pen does: the text
-  // stays, and the note's chip or pen opens it again. A focused note is
-  // blurred first, so a board swap deferred while it was edited lands.
+  // Closing preserves the topic draft and releases deferred board replacement.
   function closeTopicNotes() {
-    boardQ(".tnote[data-topic]").forEach(function (el) {
-      if (el.hidden) return;
-      if (doc.activeElement === el || el.wsc && doc.activeElement === el.wsc.editor) el.blur();
-      el.hidden = true;
-    });
+    var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
+    var target = popup && popup.currentTarget();
+    if (target && target.kind === "topic") popup.close("topic-notes");
+    if (window.WsBoardNotes) window.WsBoardNotes.syncPills(region("board"));
   }
-  // focusTopicNote brings a topic's note into view on the board, opening it
-  // through the topic's pen when it is closed.
   function focusTopicNote(name) {
     if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { focusTopicNote(name); })) return;
-    var n = topicNote(name), topic = n ? n.closest(".topic") : boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === name; })[0] || null;
-    if (!n && !topic) return;
+    var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === name; })[0] || null;
+    if (!topic) return;
     if (live && !tabShown("board")) setTab("board");
-    if (window.WsCards && window.WsCards.activate) window.WsCards.activate(topic || n);
-    if (window.WsCards && window.WsCards.unfoldTopic && topic) window.WsCards.unfoldTopic(topic);
-    var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic || n);
+    if (window.WsCards && window.WsCards.activate) window.WsCards.activate(topic);
+    if (window.WsCards && window.WsCards.unfoldTopic) window.WsCards.unfoldTopic(topic);
+    var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
     if (card) anchor.select(card, { smooth: false });
-    else if (topic) topic.scrollIntoView({ block: "nearest", behavior: "instant" });
-    if (n) {
-      var pen = topic && topic.querySelector(".tnote-toggle");
-      if (n.hidden && pen) pen.click();
-      else n.focus();
-    } else if (topic) {
-      topic.setAttribute("tabindex", "-1");
-      topic.focus({ preventScroll: true });
-    }
+    else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
+    if (window.BoardPopupComposer) ensureBoardPopup();
+    var pen = topic.querySelector(".tnote-toggle");
+    if (pen) pen.click();
+    else { topic.setAttribute("tabindex", "-1"); topic.focus({ preventScroll: true }); }
   }
   function parseTopicHash(h) {
     var raw = typeof h === "string" ? h : location.hash;

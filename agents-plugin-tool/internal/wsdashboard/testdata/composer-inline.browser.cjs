@@ -16,20 +16,23 @@ assert(listener.includes('e.detail.removed'));
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<div class="composer"><textarea id="ctext"></textarea><button id="other">other</button><div id="board"><div class="card" data-id="51"><button class="opt" data-opt="a" aria-pressed="false">a</button><button class="opt" data-opt="b" aria-pressed="false">b</button></div><textarea class="tnote" data-topic="topic-a"></textarea></div></div>');
+    await page.setContent('<div class="composer"><textarea id="ctext"></textarea><button id="other">other</button><div id="board"><div class="card" data-id="51"><button class="opt" data-opt="a" aria-pressed="false">a</button><button class="opt" data-opt="b" aria-pressed="false">b</button></div><section class="topic" data-topic="topic-a"></section></div></div>');
     await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
+    await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'board-popup-composer.js') });
     const setup = `
       var ctext = document.getElementById('ctext'), chips = {}, chipOrder = [], bselections = [], syncingInline = false, restoringInlineBack = false;
       var q = (s, root) => Array.from(root.querySelectorAll(s));
       var boardItem = id => document.querySelector('.card[data-id="' + id + '"]');
-      var topicNote = name => document.querySelector('.tnote[data-topic="' + name + '"]');
+      var topicNote = name => WsBoardNotes.get('topic:' + name);
       var boardQ = s => Array.from(document.querySelectorAll('#board ' + s));
-      var topicNotes = () => boardQ('.tnote[data-topic]').map(el => ({el, topic:el.getAttribute('data-topic'), value:el.value})).filter(n => n.value.trim());
+      var region = () => document.getElementById('board');
       var queueDraft = () => {}, renderChips = () => {}, setCheckNo = () => {}, dropSelection = () => {};
       var inlineEditor = () => ctext.wsc;
       var inlineRows = kind => ctext.wsc.ordered().filter(r => r.kind === kind);
       var windowComposer = window.WsComposer || {};
       WsCapsules.attach(ctext);
+      ${fn('topicNotes')}
+      ${fn('syncBoardNote')}
       ${fn('answerCapsule')}
       ${fn('topicNoteCapsule')}
       ${fn('syncInlineTopics')}
@@ -83,7 +86,7 @@ assert(listener.includes('e.detail.removed'));
       const at = ctext.value.indexOf('after');
       ctext.focus(); ctext.setSelectionRange(at, at);
       document.getElementById('other').focus();
-      topicNote('topic-a').value = 'note text'; syncInlineTopics();
+      WsBoardNotes.set('topic:topic-a', {note:'note text'}); syncInlineTopics();
     });
     state = await page.evaluate(() => ({ text: ctext.value, note: ctext.wsc.ordered().find(r => r.kind === 'topic-note'), focus: document.activeElement.id }));
     assert(state.text.includes('[note:topic-a] after'));
@@ -91,7 +94,7 @@ assert(listener.includes('e.detail.removed'));
     assert.equal(state.focus, 'other', 'board note editing does not steal focus');
     await page.evaluate(() => { ctext.focus(); ctext.setSelectionRange(stateNote().end, stateNote().end); function stateNote() { return ctext.wsc.ordered().find(r => r.kind === 'topic-note'); } });
     await page.keyboard.press('Backspace');
-    assert.equal(await page.evaluate(() => topicNote('topic-a').value), '', 'atomic deletion clears the board topic note');
+    assert.equal(await page.evaluate(() => topicNote('topic-a')), null, 'atomic deletion clears the board topic note');
     await page.evaluate(() => { const ticket = ctext.wsc.ordered().find(r => r.kind === 'ticket'); ctext.focus(); ctext.setSelectionRange(ticket.start, ticket.start); });
     await page.keyboard.press('Delete');
     assert.equal(await page.evaluate(() => ctext.wsc.ordered().some(r => r.kind === 'ticket')), false, 'forward Delete removes a ticket atomically');
