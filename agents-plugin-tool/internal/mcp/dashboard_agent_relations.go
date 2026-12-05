@@ -50,7 +50,7 @@ func (r *dashboardBoardAgents) AgentStatus(id string) (wswhiteboard.AgentBadge, 
 	if r.sources.records != nil {
 		if rec, ok := r.sources.records.RecordByReplyID(id); ok {
 			b.Label, b.Model, b.Tier = rec.Label, rec.Model, rec.Tier
-			if rec.ClosedAt != "" || rec.HandedOffAt != "" {
+			if rec.ClosedAt != "" || (rec.HandedOffAt != "" && !wsdashboard.HeldAgentWorker(rec.Lead, rec.HolderID, rec.HandedOffAt)) {
 				b.Status = "closed"
 			}
 		}

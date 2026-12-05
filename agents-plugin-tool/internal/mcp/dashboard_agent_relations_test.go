@@ -72,6 +72,11 @@ func TestDashboardAgentBadgeProjection(t *testing.T) {
 	if b := project(); b.Status != "closed" {
 		t.Fatalf("handoff closure: %+v", b)
 	}
+	host.records["child"] = wsagent.Record{Label: "held", HolderID: "holder", HandedOffAt: "2026-12-01T00:00:00Z"}
+	snap.Agents = []wslive.Agent{{ID: "pi:child", Status: "running", Alive: true}}
+	if b := project(); b.Status != "running" || !b.Alive || b.Label != "held" {
+		t.Fatalf("held worker downgrade fence: %+v", b)
+	}
 	host.records["child"] = wsagent.Record{Label: "retained"}
 	snap.Agents = nil
 	if b := project(); b.StateLabel() != "unavailable" || b.Label != "retained" {
