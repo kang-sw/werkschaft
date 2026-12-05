@@ -128,6 +128,9 @@ func studioRenamePinned(from int, source string, to int, target string, overwrit
 		return os.ErrExist
 	}
 	cleanup := func() error {
+		if beforeCleanup != nil {
+			beforeCleanup()
+		}
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return err
@@ -201,9 +204,6 @@ func studioRenamePinned(from int, source string, to int, target string, overwrit
 	}
 	if err != nil {
 		return err
-	}
-	if beforeCleanup != nil {
-		beforeCleanup()
 	}
 	return cleanup()
 }
