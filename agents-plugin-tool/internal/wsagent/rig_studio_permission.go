@@ -117,7 +117,7 @@ func rigStudioConvention(tool string) bool {
 	return ok && canonical == "convention.read"
 }
 
-func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequest) bool {
+func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequest, extraReadRoots ...string) bool {
 	if isShellRequest(a) || !filepath.IsAbs(rec.Root) {
 		return false
 	}
@@ -165,11 +165,30 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 	if !ok || len(paths) == 0 || !rigStudioPatternsConfined(toolName, obj) {
 		return false
 	}
-	root, err := filepath.EvalSymlinks(rec.Root)
+	root, err := resolvePathWithMissingLeaf(rec.Root)
 	if err != nil {
 		return false
 	}
+	readRoots := []string{root}
+	if !write {
+		for _, extra := range extraReadRoots {
+			if !filepath.IsAbs(extra) {
+				continue
+			}
+			resolved, err := resolvePathWithMissingLeaf(extra)
+			if err == nil {
+				readRoots = append(readRoots, resolved)
+			}
+		}
+	}
 	for _, target := range paths {
+		// Resolve no path containing a parent component: filepath.Clean (used by
+		// resolvePathWithMissingLeaf) must not erase `link/..` before the OS has
+		// a chance to resolve link. This conservative refusal prevents a symlink
+		// followed by `..` from escaping an allowed root, including missing leaves.
+		if rigStudioHasParentSegment(target) {
+			return false
+		}
 		if !filepath.IsAbs(target) {
 			// Root-relative, UNC and drive-relative forms are not pack-relative on
 			// Windows (and not valid anywhere): joining would falsely confine them.
@@ -179,7 +198,17 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 			target = filepath.Join(rec.Root, target)
 		}
 		resolved, err := resolvePathWithMissingLeaf(target)
-		if err != nil || !pathWithinRootOS(root, resolved, runtime.GOOS == "windows") {
+		if err != nil {
+			return false
+		}
+		contained := false
+		for _, readRoot := range readRoots {
+			if pathWithinRootOS(readRoot, resolved, runtime.GOOS == "windows") {
+				contained = true
+				break
+			}
+		}
+		if !contained {
 			return false
 		}
 		// Reads may list or search the pack root; writes need a file inside it.
@@ -188,6 +217,15 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 		}
 	}
 	return true
+}
+
+func rigStudioHasParentSegment(p string) bool {
+	for _, segment := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // rigStudioRootedOrVolume reports a non-absolute path that is root-relative
