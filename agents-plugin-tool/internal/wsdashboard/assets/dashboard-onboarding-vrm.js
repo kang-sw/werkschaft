@@ -103,6 +103,79 @@
     root.setAttribute("data-onboarding-step", "vrm");
     host.appendChild(root);
 
+    // Weather is optional and never contributes to the chapter facts.
+    var weather = { loading: true, available: false, enabled: false, city: "", saving: false, error: "" };
+    var weatherHost = el("section", "wob-tier wob-weather");
+    weatherHost.setAttribute("data-onboarding-weather", "1");
+    function notifyWeather() {
+      if (window.WsWeatherNotify && typeof window.WsWeatherNotify.emit === "function") {
+        window.WsWeatherNotify.emit();
+        return;
+      }
+      try {
+        var ch = new window.BroadcastChannel("ws-weather-config");
+        ch.postMessage({ type: "weather-config-changed" });
+        ch.close();
+      } catch (_) {}
+      try { window.localStorage.setItem("ws.weather.config.changed.v1", String(Date.now())); } catch (_) {}
+    }
+    function loadWeather() {
+      var tz = "";
+      try { tz = window.Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) {}
+      return ctx.api("/api/weather/state" + (tz ? "?tz=" + encodeURIComponent(tz) : "")).then(function (res) {
+        if (st.disposed) return;
+        weather.loading = false;
+        weather.available = !!(res.ok && res.data && typeof res.data.enabled === "boolean");
+        if (weather.available) {
+          weather.enabled = res.data.enabled;
+          weather.city = res.data.cityLabel || "";
+        }
+        renderWeather();
+      });
+    }
+    function renderWeather() {
+      if (st.disposed) return;
+      weatherHost.textContent = "";
+      weatherHost.appendChild(el("h4", "wob-sub", t("js.weather.onboarding_title")));
+      weatherHost.appendChild(el("p", "wob-note", t("js.weather.onboarding_hint")));
+      weatherHost.appendChild(el("p", "wob-note", weather.city || t("js.weather.onboarding_city_unset")));
+      var toggle = button("wob-btn wob-ghost", t("js.weather.onboarding_enable"), function () {
+        if (!weather.available || weather.saving) return;
+        var enabled = !weather.enabled;
+        weather.saving = true;
+        weather.error = "";
+        renderWeather();
+        ctx.setConfig("dashboard.weather_enabled", enabled).then(function (res) {
+          if (res.ok) notifyWeather();
+          if (st.disposed) return;
+          weather.saving = false;
+          if (res.ok) {
+            weather.enabled = enabled;
+            renderWeather();
+            loadWeather();
+          } else {
+            weather.error = t("js.weather.onboarding_save_failed");
+            renderWeather();
+          }
+        });
+      });
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", String(weather.enabled));
+      toggle.setAttribute("data-onboarding-weather-toggle", "1");
+      toggle.disabled = weather.loading || !weather.available || weather.saving;
+      weatherHost.appendChild(toggle);
+      var link = button("wob-link", t("js.weather.onboarding_settings"), function () {
+        ctx.openSettings("/settings?section=appearance");
+      });
+      link.setAttribute("data-onboarding-weather-settings", "1");
+      weatherHost.appendChild(link);
+      if (weather.error || (!weather.loading && !weather.available)) {
+        var note = el("p", "wob-note wob-weather-feedback", weather.error || t("js.weather.onboarding_unavailable"));
+        note.setAttribute("role", weather.error ? "alert" : "status");
+        weatherHost.appendChild(note);
+      }
+    }
+
     function load() {
       return Promise.all([ctx.api("/api/companion/packs"), ctx.config(PACK_KEY), ctx.config(LEVEL_KEY), ctx.config(ENABLED_KEY), ctx.config("dashboard.companion_work_tier"), ctx.config("dashboard.companion_body_tier")]).then(function (r) {
         if (st.disposed) return;
@@ -649,6 +722,7 @@
       } else {
         root.appendChild(optIn());
       }
+      root.appendChild(weatherHost);
       if (st.feedback) {
         var f = el("p", "wob-feedback", st.feedback.text);
         f.setAttribute("data-kind", st.feedback.kind);
@@ -657,8 +731,10 @@
       }
     }
 
+    renderWeather();
     render();
     load();
+    loadWeather();
     return {
       dispose: function () { st.disposed = true; agents.seq++; root.remove(); },
       handleFile: handleFile,
