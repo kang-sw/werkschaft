@@ -218,34 +218,38 @@ func mergeSizeGeneratedFiles(run func(string, ...string) (string, error), top, r
 	if len(paths) == 0 {
 		return generated, nil
 	}
-	args := []string{"--literal-pathspecs", "grep", "--no-color", "-I", "-n", "-m", strconv.Itoa(mergeSizeGeneratedBannerLines), "-e", "^", rev, "--"}
-	args = append(args, paths...)
-	out, err := run(top, args...)
-	if err != nil {
-		// git grep exits 1 when no candidate has a matching line (for example,
-		// when every candidate is binary); that is a clean no-banner result.
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-			return nil, err
-		}
-	}
 	lines := map[string][]string{}
-	for _, record := range strings.Split(out, "\n") {
-		for _, file := range paths {
-			prefix := rev + ":" + file + ":"
-			if !strings.HasPrefix(record, prefix) {
-				continue
+	for start := 0; start < len(paths); start += mergeSizeGrepChunk {
+		end := min(start+mergeSizeGrepChunk, len(paths))
+		chunk := paths[start:end]
+		args := []string{"--literal-pathspecs", "grep", "--no-color", "-I", "-n", "-m", strconv.Itoa(mergeSizeGeneratedBannerLines), "-e", "^", rev, "--"}
+		args = append(args, chunk...)
+		out, err := run(top, args...)
+		if err != nil {
+			// git grep exits 1 when no candidate has a matching line (for
+			// example, when every candidate is binary); that chunk is clean.
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+				return nil, err
 			}
-			rest := strings.TrimPrefix(record, prefix)
-			sep := strings.IndexByte(rest, ':')
-			if sep < 1 {
+		}
+		for _, record := range strings.Split(out, "\n") {
+			for _, file := range chunk {
+				prefix := rev + ":" + file + ":"
+				if !strings.HasPrefix(record, prefix) {
+					continue
+				}
+				rest := strings.TrimPrefix(record, prefix)
+				sep := strings.IndexByte(rest, ':')
+				if sep < 1 {
+					break
+				}
+				lineNumber, parseErr := strconv.Atoi(rest[:sep])
+				if parseErr == nil && lineNumber <= mergeSizeGeneratedBannerLines {
+					lines[file] = append(lines[file], rest[sep+1:])
+				}
 				break
 			}
-			lineNumber, parseErr := strconv.Atoi(rest[:sep])
-			if parseErr == nil && lineNumber <= mergeSizeGeneratedBannerLines {
-				lines[file] = append(lines[file], rest[sep+1:])
-			}
-			break
 		}
 	}
 	for file, prefix := range lines {
@@ -259,9 +263,15 @@ func mergeSizeGeneratedFiles(run func(string, ...string) (string, error), top, r
 func generatedBanner(lines []string) bool {
 	marker, doNotEdit := false, false
 	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
 		body, comment := generatedCommentBody(line)
 		if !comment {
-			continue
+			// A generated banner must be in the leading comment header. Once
+			// authored source begins, later generated-looking comments are not
+			// evidence that the file itself is generated.
+			return marker && doNotEdit
 		}
 		upper := strings.ToUpper(body)
 		if strings.Contains(upper, "DO NOT EDIT") {
@@ -273,8 +283,11 @@ func generatedBanner(lines []string) bool {
 				break
 			}
 		}
+		if marker && doNotEdit {
+			return true
+		}
 	}
-	return marker && doNotEdit
+	return false
 }
 
 func generatedCommentBody(line string) (string, bool) {
