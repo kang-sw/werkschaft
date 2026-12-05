@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b2c405e9b54e841a
 sage-review-completeness-reviewed: b2c405e9b54e841a
+completed: 2026-12-06
 ---
 
 # Rig Studio 4-View Snapshot Pencil Markup & Zoom
@@ -97,3 +98,29 @@ Port the approved mockup onto live Rig Studio.
    - Go gates: `go test ./internal/wsi18n/...`, `go test -race ./internal/wsdashboard -run 'TestCompanionRigStudio|TestCompanionStudioCapture'`, `GOOS=windows go vet ./...`.
    - Real Chromium E2E (new or extended Rig Studio browser test): enter markup, draw red and erase with `E`, zoom with `ctrlKey` wheel to 200%, pan with `Space`+drag, assert the badge reads `200% ↺` and `0` returns to 100%, draw while zoomed and assert the committed pixel lands at the pointer's canvas position, attach with `Enter`, and assert exactly one `POST /api/companion/studio/capture` with a 1024x1024 PNG whose pixels contain the ink color, a composer thumbnail appears and is removable, and the stage is unchanged. Also assert a pack change mid-session exits without uploading, a collapsed chat is expanded on entry, Cancel uploads nothing, and an upload failure keeps ink and zoom.
    - Capture the live markup mode (Dark and Light) and compare side by side against the mockup at 1280x800; record captures and justified differences in the Result.
+
+### Result (65223568e) - 2026-12-06
+
+Implemented frozen 4-View markup through the existing serial capture queue and upload/attach-ref bridge. The entry expands collapsed chat, freezes the same offscreen quad as manual capture, and stages a removable PNG composer attachment without sending a chat turn. Added separate ink/zoom/shortcut modules, bounded 20-entry undo, four colors, ink-only erasing, smooth anchored zoom and clamped pan, busy-input and pack/reply guards, retry-preserving upload failures, and exit cleanup/focus restoration. The toolbar remains one row; follow-up commits c2c6a6290 and 8a92c7193 fix narrow-width clipping and preserve readable compact E/W labels.
+
+Verification completed:
+
+- Frontend: temporary bundles built before browser tests; npm run verify passed 1,193 tests, with 2 existing skips, plus strict browser/test TypeScript checks.
+- Go: go test ./internal/wsi18n/... passed, including key usage and 11-locale parity. go test -race ./internal/wsdashboard -run 'TestCompanionRigStudio|TestCompanionStudioCapture' passed, including a rerun after the toolbar repair. GOOS=windows go vet ./... passed.
+- Chromium: Markup passed twice, including real red/green/blue pixels, ink-only erasure, undo/clear, cursor mapping at 200% after pan, reset, document bubble shortcut isolation, gated busy attach, retry after HTTP 500, decoded 1024x1024 upload pixels, removable composer card, unchanged stage, collapsed chat expansion, Cancel/Escape, and pack invalidation. Existing base Studio and PhoneParity browser suites passed. 4Pane and Layout passed after the repair, including all six viewport/theme states, unclipped controls and rendered E/W labels.
+- Independent code-review-lite used exact fork base 9107d01a68cff051def7ec2e4443f08186828d27 through final code head 8a92c7193052804c7dc72b921cdc93254f89f680. Initial report 0fb6467c-01-findings.md was clean. Repair re-review 4e374a0e-01-findings.md found one Important compact-label issue, resolved in 8a92c7193; final report 25c1e86a-01-findings.md is clean with no findings. Artifacts are under /Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@4798766c/review-paths/.
+
+Broader verification limitations, reproduced independently on the unchanged fork base:
+
+- Full go test -count=1 ./internal/wsdashboard ran and failed 12 existing test groups: TestLucideIconsAreVendoredWithTheirLicense, TestCompanionClickOnlyGesturesNeverDirected, TestCompanionPackForRendererAndPersona, TestCompanionStudioUnpackAllPrecedenceAndDefaults, TestCompanionPhoneParityNodeSuite, TestRigStudioClassicNodeSuites/frontend-companion-phone-grip.test.js, TestConversationSendRearmsBottomFollow, TestRailHarnessIcon, TestSessionPagesCarryScriptHooks, TestTopicUserCloseUnderNode, TestOutboxBubbleHydratesUserCommandCard, and TestWhiteboardOnlyClientContracts. The same failures reproduce at the exact fork base in a separate clean checkout. They cover existing icon/phone asset expectations and unrelated client-test harness drift; no corresponding source was changed here.
+- TestCompanionRigStudioCoauthorBrowser also fails on the fork base: its phone_check chip boundingBox is null. The implementation run reached a later assertion after Invalid AST path, so a fully green coauthor result is not claimed. The test and phone asset/authoring sources are unchanged.
+- Retained local logs: /tmp/markup-dashboard.log (full package), /tmp/markup-rig-studio-chromium.log (all Studio browsers), /tmp/markup-windows-vet.log (successful empty vet output), and /tmp/markup-fork-baseline.log (exact-base reproduction). Baseline issues were reported to the parent for next-cycle triage; they were not expanded into this feature.
+
+Visual comparison: captured live Dark and Light markup at 1280x800 and inspected them side by side against the approved mockup. Text comparison: ../assets/261205-feat-rig-studio-snapshot-pencil-markup-and-zoom/comparison.html. Local captures remain in /tmp/rig-studio-markup-shots/: markup-1280x800-{dark,light}.png, mockup-1280x800-{dark,light}.png, and comparison.png. Justified differences: the live sheet uses the actual existing quad renderer and test VRM/props instead of a drawn mannequin, current English locale labels instead of mockup Korean, and the landed toolbar/deck/chat proportions. The left palette, four swatches, floating actions, fitted sheet, and help line follow the approved interactions. PNGs are excluded from the final Git tree per parent instruction; the comparison HTML explicitly points to local evidence.
+
+Hygiene: LF-only authored files, all touched authored sources strictly below 40,960 bytes (locale tables exempt; largest source is the 33,788-byte template), zero added time.Sleep calls, go.mod remains go 1.23.0, workspace.ts untouched. Removed all 30 temporary generated .mjs bundles and frontend/node_modules before closure; tracked PLACEHOLDER preserved. Compatibility remains T0: no route, multipart grammar, MCP/SSE, manifest or store change. No push, merge, or release.
+
+
+## Resolution (2026-12-06)
+
+Implemented snapshot pencil/eraser markup, zoom/pan and guarded chat attachment; affected gates pass and exact-base review is clean. Broad dashboard/coauthor baseline failures reproduced separately and recorded in Phase Result.
