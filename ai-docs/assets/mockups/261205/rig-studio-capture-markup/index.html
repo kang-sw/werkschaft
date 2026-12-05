@@ -55,7 +55,7 @@
           </div>
           <div class="stage-wrap" id="stageWrap">
             <div id="markup" hidden>
-              <div class="markup-actions"><span>마킹 모드 · 4-View 고정</span><button class="btn" data-act="cancelMarkup">취소</button><button class="btn accent" data-act="attachMarkup" id="attachMarkup">첨부 ↵</button></div>
+              <div class="markup-actions"><span>마킹 모드 · 4-View 고정</span><button class="ib" data-act="zoomOut" title="축소 (-)" aria-label="축소">−</button><button class="ib" data-act="zoomIn" title="확대 (+)" aria-label="확대">+</button><button class="btn accent zoom-reset" id="zoomReset" data-act="zoomReset" title="원래 줌(100%)으로 돌아가기 · 단축키 0" hidden>100% ↺</button><button class="btn" data-act="cancelMarkup">취소</button><button class="btn accent" data-act="attachMarkup" id="attachMarkup">첨부 ↵</button></div>
               <div class="markup-tools" role="toolbar" aria-label="마킹 도구">
                 <button class="ib on" data-act="inkTool" data-v="pencil" title="연필 (P / B)" aria-pressed="true">✎</button>
                 <div class="swatches" aria-label="펜 색상">
@@ -68,8 +68,8 @@
                 <button class="ib" data-act="inkUndo" title="실행 취소 (Ctrl/Cmd+Z)">↶</button>
                 <button class="ib" data-act="inkClear" title="모든 마킹 지우기" aria-label="전체 지우기">⌫</button>
               </div>
-              <div class="sheet"><canvas id="snapshot" width="1024" height="1024"></canvas><canvas id="ink" width="1024" height="1024" aria-label="고정 캡처 위에 그리기"></canvas></div>
-              <div class="markup-help" id="markupHelp" role="status">P 연필 · E 지우개 · ⌘/Ctrl Z 취소 · Enter 첨부 · Esc 닫기</div>
+              <div id="markupStage"><div class="sheet"><canvas id="snapshot" width="1024" height="1024"></canvas><canvas id="ink" width="1024" height="1024" aria-label="고정 캡처 위에 그리기"></canvas></div></div>
+              <div class="markup-help" id="markupHelp" role="status">P 연필 · E 지우개 · ⌘/Ctrl Z 취소 · Enter 첨부 · Esc 닫기 · 휠/핀치 확대 · Space+드래그 이동 · 0 원래 크기</div>
             </div>
             <svg id="stage"  viewBox="0 0 600 400" preserveAspectRatio="xMidYMid meet"></svg>
             <div class="frame" id="frame"></div>
