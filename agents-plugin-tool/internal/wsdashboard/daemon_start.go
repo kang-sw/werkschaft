@@ -298,7 +298,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.planUsage.accountSlots = d.accountSlots
 		d.planUsage.credentials = d.credentials
 		d.planUsage.resolveAgy = opts.AgyCommand
-		d.planUsage.onAgyChange = d.accountChanged
+		d.planUsage.onAgyChange = d.refreshAccountView
 		d.planUsage.harnesses = opts.Harnesses
 		d.planUsage.seedSlots()
 		d.planUsage.startPricing()

@@ -264,6 +264,7 @@
 
 /* Viewport-local Inspector: the Timeline remains a full-width sibling. */
 .rs-vp-row {
+  position: relative; container: rs-viewport-row / inline-size;
   display: flex; flex: 1 1 0; gap: 8px; min-width: 0; min-height: 220px;
 }
 .rs-vp-row > .rs-viewport { min-width: 0; flex-basis: 0; }
@@ -271,6 +272,14 @@
   display: flex; flex-direction: column; flex: 0 0 260px; width: 260px;
   min-width: 0; min-height: 0; overflow: hidden;
   border-radius: var(--wb-radius); background: var(--wb-card); color: var(--wb-fg);
+}
+/* Keep the complete toolbar available with chat restored. The sheet starts
+ * below its 40px row and scrolls independently of the viewport and timeline. */
+@container rs-viewport-row (max-width: 700px) {
+  .rs-inspector-pane {
+    position: absolute; top: 48px; right: 0; bottom: 0; z-index: 11;
+    width: min(300px, 100%); box-shadow: var(--wb-shadow-hi);
+  }
 }
 .rs-inspector-pane[hidden], .rs-inspector-pane [hidden] { display: none; }
 .rs-inspector-header {
