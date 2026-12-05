@@ -3120,6 +3120,8 @@
   "js.settings.key.agent.profile.*.label": "Agent profile",
   "js.settings.key.agent.quota_continuation.description": "Control whether hosted lead sessions automatically schedule a continuation turn after hitting a usage limit (off: manual per session, auto: schedule automatically).",
   "js.settings.key.agent.quota_continuation.label": "Quota continuation",
+  "js.settings.key.agent.reject_bare_spawn_tier.description": "When enabled, agent.spawn and plain agent.spawn_batch items reject bare small/medium/large/xlarge tiers. Use role tiers or explicit harness prefixes, including @lead.<size>. Default: off.",
+  "js.settings.key.agent.reject_bare_spawn_tier.label": "Reject bare spawn tiers",
   "js.settings.key.agent.tier_aliases.description": "Deprecated: use tier routing nodes and bundles instead. Space-separated name=<harness>.<tier> aliases for agent spawning.",
   "js.settings.key.agent.tier_aliases.label": "Custom tier aliases",
   "js.settings.key.agent.tier_routing.description": "Pointer graph that routes tier names (playbook roles, groups, your own nodes, bundles) to a harness, model, and effort when agent.spawn launches a child. One global graph; edits are validated by the daemon before they are saved.",

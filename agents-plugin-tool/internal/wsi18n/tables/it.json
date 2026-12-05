@@ -3120,6 +3120,8 @@
   "js.settings.key.agent.profile.*.label": "Profilo dell’agente",
   "js.settings.key.agent.quota_continuation.description": "Controlla se le sessioni lead ospitate pianificano automaticamente un turno di continuazione dopo un limite di utilizzo (off: manuale per sessione, auto: pianificazione automatica).",
   "js.settings.key.agent.quota_continuation.label": "Continuazione dopo limite di quota",
+  "js.settings.key.agent.reject_bare_spawn_tier.description": "Se attivo, agent.spawn e gli elementi semplici di agent.spawn_batch rifiutano small/medium/large/xlarge senza prefisso. Usa livelli di ruolo o prefissi harness espliciti, incluso @lead.<size>. Predefinito: disattivato.",
+  "js.settings.key.agent.reject_bare_spawn_tier.label": "Rifiuta livelli di avvio senza prefisso",
   "js.settings.key.agent.tier_aliases.description": "Deprecato: usa invece nodi e pacchetti dell'instradamento dei livelli. Alias name=<harness>.<tier> separati da spazi per avviare gli agenti.",
   "js.settings.key.agent.tier_aliases.label": "Alias personalizzati dei livelli",
   "js.settings.key.agent.tier_routing.description": "Grafo di puntatori che instrada i nomi dei livelli (ruoli dei playbook, gruppi, nodi propri, bundle) verso harness, modello e impegno all'avvio degli agenti. Un solo grafo globale; il daemon convalida le modifiche prima di salvarle.",

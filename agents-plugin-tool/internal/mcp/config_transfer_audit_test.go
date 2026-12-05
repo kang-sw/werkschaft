@@ -33,6 +33,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"ticket_review_auto_ack":                      "workflow/portable",
 		"review_phase":                                "workflow/portable",
 		"agents.tier":                                 "fixed_tiers/portable",
+		"agent.reject_bare_spawn_tier":                "tier_routing/portable",
 		"agent.tier_routing_expose":                   "tier_routing/portable",
 		"agent.tier_routing_guidance":                 "tier_routing/portable",
 		"agent.tier_routing_dynamic":                  "tier_routing/portable",

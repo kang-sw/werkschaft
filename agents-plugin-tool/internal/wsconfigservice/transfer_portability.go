@@ -28,6 +28,7 @@ var transferPortableKeys = map[string]string{
 	"review_phase":                               "workflow",
 	"agents.tier":                                "fixed_tiers",
 	"agents.model_aliases":                       "fixed_tiers",
+	"agent.reject_bare_spawn_tier":               "tier_routing",
 	"agent.tier_routing_expose":                  "tier_routing",
 	"agent.tier_routing_guidance":                "tier_routing",
 	"agent.tier_routing_dynamic":                 "tier_routing",

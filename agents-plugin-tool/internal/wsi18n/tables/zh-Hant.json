@@ -3120,6 +3120,8 @@
   "js.settings.key.agent.profile.*.label": "代理程式設定檔",
   "js.settings.key.agent.quota_continuation.description": "控制託管主工作階段在達到使用量上限後是否自動預約續行回合（off：依工作階段手動預約，auto：自動預約）。",
   "js.settings.key.agent.quota_continuation.label": "配額耗盡後續行",
+  "js.settings.key.agent.reject_bare_spawn_tier.description": "啟用後，agent.spawn 和 agent.spawn_batch 的一般項目將拒絕無前綴的 small/medium/large/xlarge。請使用角色層級或明確的 harness 前綴，包括 @lead.<size>。預設關閉。",
+  "js.settings.key.agent.reject_bare_spawn_tier.label": "拒絕無前綴的啟動層級",
   "js.settings.key.agent.tier_aliases.description": "已淘汰：請改用層級路由的節點和套組。啟動代理程式用的 name=<harness>.<tier> 別名，以空格分隔。",
   "js.settings.key.agent.tier_aliases.label": "自訂等級別名",
   "js.settings.key.agent.tier_routing.description": "指標圖：在 agent.spawn 啟動子代理程式時，將層級名稱（劇本角色、群組、自訂節點、套組）路由到 harness、模型與強度。全域只有一張圖，編輯內容儲存前由常駐程式驗證。",
