@@ -84,7 +84,7 @@ func (f *fakePiAgents) AgentTiers(caller wsagent.AgentCaller) (wsagent.AgentTier
 	return f.agent.tiers, f.agent.err
 }
 
-var agentToolNames = []string{"agent.collection_release", "agent.interrupt", "agent.list", "agent.spawn", "agent.spawn_batch", "agent.spawn_playbook", "agent.tiers"}
+var agentToolNames = []string{"agent.collection_release", "agent.grant", "agent.interrupt", "agent.list", "agent.revoke", "agent.spawn", "agent.spawn_batch", "agent.spawn_playbook", "agent.tiers"}
 
 func listedAgentTools(s *Server) []string {
 	var out []string
@@ -751,4 +751,13 @@ func TestAgentWakeRefusedMailsTheSender(t *testing.T) {
 	if strings.Count(out, "The wake of agent") != 1 {
 		t.Fatalf("one mail per refusal: %q", out)
 	}
+}
+
+func (f *fakePiAgents) AgentGrant(c wsagent.AgentCaller, r wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error) {
+	f.record(c)
+	return wsagent.AgentGrantResult{Address: r.Address, Grant: wsagent.AgentGrantView{ID: "g1", Paths: r.ExtraPaths, Commands: r.ExtraCommands, Authority: r.Authority}, Native: "applied"}, f.agent.err
+}
+func (f *fakePiAgents) AgentRevoke(c wsagent.AgentCaller, r wsagent.AgentRevokeRequest) (wsagent.AgentRevokeResult, error) {
+	f.record(c)
+	return wsagent.AgentRevokeResult{Address: r.Address, Revoked: []string{r.GrantID}, Native: "applied"}, f.agent.err
 }

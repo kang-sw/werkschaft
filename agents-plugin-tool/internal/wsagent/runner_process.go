@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -90,6 +91,10 @@ func (c *conv) startProcess() error {
 }
 
 func (c *conv) startProcessOnce() error {
+	c.rearmGrantLaunch()
+	if err := c.applyGrantLaunch(); err != nil {
+		return err
+	}
 	if c.hidden {
 		return conflict("the session is archived; unhide it before starting")
 	}
@@ -288,6 +293,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		// The child's authority, which a backend that sandboxes its worker
 		// maps itself (codexWorkerMode).
 		PermissionLevel: level,
+		CapabilityGrants: func() wsfs.CapabilityGrants {
+			return c.r.liveCapabilityGrants(rec.ReplyID, c.dir)
+		},
 		// A Claude worker reports its session state and background tasks,
 		// so a task it still runs keeps it from idling (idleNow).
 		SessionState: c.r.lifecycle(rec.Backend).WorkerSessionState && isAgentWorkerProfile(rec.Profile),

@@ -55,7 +55,7 @@ func summarizeAgentChildrenWithLimit(children []wsagent.AgentChild, inactiveLimi
 			activity, _ = time.Parse(time.RFC3339, c.Activity.LastActiveAt)
 		}
 		if c.State == wsagent.AgentRunning || c.State == wsagent.AgentStarting || c.State == wsagent.AgentBackground ||
-			c.Held > 0 || awaitingReport || c.Error != "" && !settledInterruptError {
+			len(c.Grants) > 0 || len(c.SubtreeGrants) > 0 || c.SubtreeGrantsMore > 0 || c.Held > 0 || awaitingReport || c.Error != "" && !settledInterruptError {
 			c.Activity = nil
 			view.Active = append(view.Active, c)
 			continue

@@ -126,7 +126,7 @@ const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.m
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 163 || len(entries) != len(defs) {
+	if len(defs) != 165 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -256,9 +256,9 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			max     int
 		}{
 			{"standard lead", lead, nil, 28000},
-			// The flat whiteboard.query aliases are intentionally lossless in
-			// the generated signature, so the full opt-in catalog grew slightly.
-			{"full lead", fullLead, nil, 29400},
+			// The two on-demand grant tools add signatures to the full catalog;
+			// core catalog budgets stay unchanged.
+			{"full lead", fullLead, nil, 29800},
 			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, 12000},
 			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 7000},
 		} {

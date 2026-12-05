@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -100,7 +101,7 @@ func TestAgentListCompactAndFull(t *testing.T) {
 	var compact compactAgentList
 	compactText := call(map[string]any{"format": "json", "full": false})
 	if err := json.Unmarshal([]byte(compactText), &compact); err != nil || len(compact.Active) != 5 || len(compact.RecentInactive) != 10 ||
-		compact.Active[0] != legacy[0] || compact.RecentInactive[0].Address != "id:child-005" ||
+		!reflect.DeepEqual(compact.Active[0], legacy[0]) || compact.RecentInactive[0].Address != "id:child-005" ||
 		compact.OmittedByState[wsagent.AgentClosed] != 2 || compact.OmittedByState[wsagent.AgentWaiting] != 1 || compact.UnknownActivity != 1 {
 		t.Errorf("compact JSON = %s (%v)", compactText, err)
 	}

@@ -13,6 +13,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f5a38ed30b00f742
 sage-review-completeness-reviewed: f5a38ed30b00f742
+completed: 2026-12-06
 ---
 
 # Parent-granted narrowed capability exceptions for descendants (ws/agent.grant)
@@ -657,6 +658,41 @@ add):
   and an old-daemon 404 mapped to an explicit refusal.
 - Existing anchors stay green: `go test ./internal/wsagent ./internal/mcp ./internal/execjob ./internal/wsfs -count=1`.
 
+### Result (2f37c1805) - 2026-12-06
+
+Landed in c945b7125..2f37c1805:
+- 2481f1665: contract spine. It holds the `capability_grant_types.go` arguments, answers and views; `AgentChild.grants`/`subtree_grants`/`subtree_grants_more`; `State.capability_grants`; `wsfs.CapabilityGrants` with the `FileWriteSession.Grants` live view; `wsfs.Files.ExtraWriteRoots`; and `execjob.Reach` with `HostedLaunch.ExtraRoots`. The same commit records the D3 exception in 261115-feat-ws-permission-profile: Decision 3, plus Phase 5 verification.
+- 77fa0cd1e: Layer 1 reach. It adds `ResolveWorkingDirRoots`, the `*Reach` read-only launch variants, granted bare programs behind every existing guard, and workdir-write admission into granted write roots.
+- 9fb335499 and 476ea4c6c: grant model.
+  - `AgentGrant`/`AgentRevoke` with D2 ownership and the D3 subset checks under admission locks.
+  - D5 storage as one permission-body write; history capped at 32; unknown members preserved.
+  - D8 audit line, plus the notice through `Runner.Deliver`.
+  - Exposure through `agent.list` and `State`.
+  - Native state comes from the `LifecyclePolicy.DaemonOnlyTools` registration trait (werk), not a harness-name branch.
+- f00944c48: MCP surface.
+  - Tier-2 `agent.grant`/`agent.revoke` in `19_agent.d.ts`, with the generated catalog and golden.
+  - Lead dispatch and worker forward. An old-daemon 404 maps to an explicit "daemon does not support" refusal.
+  - Read-only refusal; compact text plus `format=json`; `grants:`/`subtree grants:` lines in `agent.list`.
+  - Live exec and fs-write enforcement read from the memory grant view per call.
+- 2f37c1805: elevation lifecycle.
+  - Idle apply re-checks both D3 bounds. It runs at turn end, before kick or start, on an idle grant, and at background, exec and hold release.
+  - Pending elevations re-arm on load and on holder reattach.
+  - Non-grant level writers rebase `base_level` and supersede authority grants in the same write. On load, the stored level wins.
+  - D4 cascades (granter lowered, revoked or closed; direct parent lowered) are posted to each target loop after the origin locks release.
+
+Verification (from `agents-plugin-tool/`, final branch head):
+- Pass: `go build ./...`, `go vet` of the touched packages, `GOOS=windows go vet ./...`.
+- Pass: `go test ./internal/execjob ./internal/wsfs -count=1`.
+- Pass: full `go test ./internal/wsagent -count=1 -timeout=20m`, 323.983s.
+- Pass: `go test -race ./internal/wsagent -run TestCapabilityGrant -count=1`.
+- Full `go test ./internal/mcp -count=1 -timeout=25m`: see the lead verification in the Phase 2 Result. The embedded package assets are generated beforehand and removed afterward.
+- Pass: `TestTestwaitRatchet`.
+
+Decisions:
+- Commit 4670e33b0 removes three stale wsawake testwait baseline rows that already made the ratchet fail on the base.
+- Cascades use the tracked off-loop posting pattern rather than synchronous cross-conv calls.
+- Superseding an authority grant keeps its path and command dimensions.
+
 ### Phase 2: Native path widening (Claude `--add-dir`, probe-gated Codex `writableRoots`)
 
 Builds on Phase 1's `dirtyGrantLaunch` deferral and grant view.
@@ -680,3 +716,51 @@ Verification:
   when the gate is set; the native state reported per harness.
 - The probe evidence (CLI version, command, observed allow/deny) appears in
   the Phase 2 Result.
+
+### Result (5242c92f2) - 2026-12-06
+
+Landed in 2f37c1805..5242c92f2:
+- d15efd80b: Codex per-turn `writableRoots`.
+  - A workspace-write worker turn carries `sandboxPolicy {"type":"workspaceWrite","writableRoots":[...]}` from the memory-only live grant view. No roots are sent for lead, read-only or full modes, and the field is absent without write grants.
+  - The fixture-pinned `LifecyclePolicy.PerTurnWriteGrants` registration trait selects this (Codex). Native state for Codex write grants is `applied` with no restart.
+  - Widening never arms a restart. A revoked or cascaded native-held write root arms `dirtyPermission` even at unchanged authority, so the next turn boundary retires it.
+- 35dff6a6e: scrubbed host-local paths from the probe notes.
+- c631d21ad: the new mcp test uses `wstestutil.CanonicalTempDir`, per the Windows static guard.
+- Claude stays daemon-only. agy, pi-rpc and werk are unchanged.
+- 5242c92f2: fixes for the lite review (c945b7125..c631d21ad, 2 Important, 0 Critical).
+  - Per-program read-only checks dispatch on `ReadOnlyProgramIdentity`: lower case, with an `.exe`/`.com`/`.cmd`/`.bat` suffix removed. A granted `git.exe` or `Git` therefore keeps git's checks.
+  - `agent.grant` refuses an alias of an allowlisted program.
+  - `wsfs` compares targets against the stored canonical extra write roots without re-resolving them, so replacing a granted directory with a symlink cannot move the boundary.
+  - Tests: `TestReadOnlyExtraProgramAliasKeepsChecks`, the `TestCapabilityGrant` alias refusals, and `TestExtraWriteRootsReplacedRoot`.
+  - These pass: `go build ./...`; `go vet` and `GOOS=windows go vet` on execjob, wsfs, wsagent and mcp; `go test ./internal/execjob ./internal/wsfs`; the wsagent `TestCapabilityGrant` and harness-guard tests; and mcp `TestAgentGrant`.
+
+Probe evidence. Details are in `agents-plugin-tool/internal/wsagent/testdata/native-grant-probes.md`, and the Codex wire fixture is `testdata/codex-0.170.0-writable-roots.jsonl`.
+- Claude Code 2.1.337, gate unproven.
+  - Command: `claude -p --output-format stream-json --verbose --setting-sources '' --settings '{"enabledPlugins":{}}' --strict-mcp-config --mcp-config '{"mcpServers":{}}' --tools Read,Edit,Write --permission-mode dontAsk --model haiku --max-turns 5 [--add-dir B] --allowedTools Read Edit Write`, with the stdin prompt asking for Read and Write in B (added) and C (outside).
+  - Both runs, with and without `--add-dir`, returned HTTP 429 `usage_limit_reached` (weekly quota) before any tool call. That gave zero tool invocations, so allow and deny were not observed.
+  - This is not a negative sandbox result. Per D7's fallback, no `--add-dir` is emitted, and Claude path grants report `daemon-only (claude)`.
+  - Because of that, `TestClaudeArgsAddDir` asserts the fallback (no `--add-dir` with grants present). `TestClaudeArgsAllOffByDefault` holds the existing default.
+- codex-cli 0.170.0, gate passes.
+  - Schema: `codex app-server generate-json-schema` shows `TurnStartParams` workspaceWrite `writableRoots: AbsolutePathBuf[]`, defaulting to `[]`.
+  - A real app-server turn ran with `TMPDIR=A`, approvalPolicy never, and `sandboxPolicy {"type":"workspaceWrite","writableRoots":[B]}`.
+  - One shell command wrote to B and to C, giving `B=0 C=1` and `operation not permitted` for C. The host confirmed B's file exists and C's does not.
+
+Verification (from `agents-plugin-tool/` at the branch head):
+- Pass: `go build ./...`, `go vet ./internal/wsagent ./internal/mcp ./internal/execjob ./internal/wsfs`, `GOOS=windows go vet ./...`.
+- Pass: `go test ./internal/wsagent -count=1 -run '^(TestClaudeArgs|TestCodexWritableRoots|TestCapabilityGrant|TestCommonCodeHasNoHarnessNameBranch)'`.
+- Pass: full `go test ./internal/wsagent -count=1 -timeout=20m`, 323.983s.
+- Pass: `go test -race ./internal/wsagent -run TestCapabilityGrant -count=1`.
+- Pass: `go test ./internal/execjob ./internal/wsfs -count=1`.
+- Pass: full `go test ./internal/mcp -count=1 -timeout=25m`, 835.178s, with package assets generated by `scripts/generate-package-assets.py` and removed afterward.
+- `go test ./internal/wstestutil -count=1`:
+  - Pass: `TestTestwaitRatchet`.
+  - Fail: `TestWindowsTestStaticGuards`, but only on `wsagent/native_discard_fs_test.go` and `wsdashboard/fs_mkdir_root_test.go`. Both violations already exist on base c945b7125, outside this ticket.
+
+Decisions:
+- The Claude native widening rule from D7 is not implemented. It waits on a probe that can actually run the positive and negative controls. Re-running the documented probe once quota allows is the follow-up.
+- Codex narrowing follows D7's narrowing rule (`dirtyPermission`). Only widening is per-turn with no restart.
+
+
+## Resolution (2026-12-06)
+
+agent.grant/agent.revoke with daemon Layer 1 enforcement, idle-safe authority elevation, D4 cascades, and Codex per-turn writableRoots; Claude native --add-dir deferred (probe blocked by quota, daemon-only fallback).

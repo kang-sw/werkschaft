@@ -37,6 +37,8 @@ type AgentRunner interface {
 	AgentSpawnBatch(wsagent.AgentCaller, wsagent.AgentBatchRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentBatchResult, error)
 	AgentCollectionRelease(wsagent.AgentCaller, string) error
 	AgentInterrupt(wsagent.AgentCaller, string) (wsagent.AgentInterruptResult, error)
+	AgentGrant(wsagent.AgentCaller, wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error)
+	AgentRevoke(wsagent.AgentCaller, wsagent.AgentRevokeRequest) (wsagent.AgentRevokeResult, error)
 	AgentList(wsagent.AgentCaller) []wsagent.AgentChild
 	AgentTiers(wsagent.AgentCaller) (wsagent.AgentTiers, error)
 	// Deliver is the wake seam: Send, plus the sender's notice when a
@@ -46,7 +48,7 @@ type AgentRunner interface {
 
 func isAgentTool(name string) bool {
 	switch name {
-	case "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
+	case "agent.grant", "agent.revoke", "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
 		return true
 	}
 	return false
@@ -85,6 +87,8 @@ func (s *Server) handleAgentTool(ctx context.Context, id json.RawMessage, tool s
 	caller.PolicyKey = key
 	runner := s.agents
 	switch tool {
+	case "agent.grant", "agent.revoke":
+		return s.handleAgentGrant(ctx, id, tool, args, &caller)
 	case spawnBatchTool:
 		return s.handleAgentBatch(ctx, id, key, caller, args)
 	case collectionReleaseTool:
@@ -174,6 +178,8 @@ func (s *Server) handleAgentForward(ctx context.Context, id json.RawMessage, too
 		return toolTextResponse(id, "", fmt.Errorf("%s: unknown_session: session key not found", tool))
 	}
 	switch tool {
+	case "agent.grant", "agent.revoke":
+		return s.handleAgentGrant(ctx, id, tool, args, nil)
 	case spawnBatchTool:
 		return s.forwardAgentBatch(ctx, id, strings.TrimSpace(key), args)
 	case collectionReleaseTool:
@@ -332,6 +338,19 @@ func formatAgentList(children []wsagent.AgentChild) string {
 			fmt.Fprintf(&b, "  error: %s", oneLine(c.Error))
 		}
 		b.WriteString("\n")
+		if len(c.Grants) > 0 {
+			fmt.Fprintf(&b, "  grants: %s\n", grantViewsText(c.Grants))
+		}
+		if len(c.SubtreeGrants) > 0 || c.SubtreeGrantsMore > 0 {
+			b.WriteString("  subtree grants:")
+			for _, g := range c.SubtreeGrants {
+				fmt.Fprintf(&b, " %s %q %s by %s %s;", g.Address, oneLine(g.Label), g.GrantID, g.By, oneLine(g.Summary))
+			}
+			if c.SubtreeGrantsMore > 0 {
+				fmt.Fprintf(&b, " +%d more", c.SubtreeGrantsMore)
+			}
+			b.WriteString("\n")
+		}
 		if c.LastReport != "" {
 			fmt.Fprintf(&b, "  last report: %s\n", c.LastReport)
 		}

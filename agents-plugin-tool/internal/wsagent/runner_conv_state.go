@@ -143,6 +143,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.Capabilities = &caps
 	}
 	if !c.rec.Lead {
+		st.CapabilityGrants = c.r.grantViews(c.rec, c.dir)
 		st.PermissionLevel = c.workerPermissionLevel
 		st.PermissionSource = c.workerPermissionSource
 		if st.PermissionLevel != "" {

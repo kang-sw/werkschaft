@@ -56,7 +56,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	if err != nil {
 		return HostedView{}, err
 	}
-	if req.ReadOnly && !within(realRoot, realCwd) {
+	if req.ReadOnly && !withinLaunchRoots(realRoot, realCwd, req.ExtraRoots) {
 		return HostedView{}, refuse("the resolved working directory %q is outside the worktree root %q", realCwd, realRoot)
 	}
 	// The program resolves before the approval, so the prompt names the
@@ -694,7 +694,12 @@ func environMap(environ []string) map[string]string {
 // environment are one decision. The caller sets what is its own (Async,
 // Stdin, Window, approval).
 func ShellLaunch(owner, tool, root, cwdArg, line string, environ []string, overlay map[string]string) (HostedLaunch, error) {
-	cwd, err := ResolveWorkingDir(root, cwdArg)
+	return ShellLaunchReach(owner, tool, root, cwdArg, line, environ, overlay, Reach{})
+}
+
+// ShellLaunchReach prepares a shell launch with parent-granted cwd roots.
+func ShellLaunchReach(owner, tool, root, cwdArg, line string, environ []string, overlay map[string]string, reach Reach) (HostedLaunch, error) {
+	cwd, err := ResolveWorkingDirRoots(root, reach.Roots, cwdArg)
 	if err != nil {
 		return HostedLaunch{}, err
 	}
@@ -706,7 +711,7 @@ func ShellLaunch(owner, tool, root, cwdArg, line string, environ []string, overl
 	if err != nil {
 		return HostedLaunch{}, err
 	}
-	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, Environ: environ, Env: overlay, Argv: argv, Display: line, Command: line, Shell: argv[0]}, nil
+	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, ExtraRoots: reach.Roots, Environ: environ, Env: overlay, Argv: argv, Display: line, Command: line, Shell: argv[0]}, nil
 }
 
 // ShellArgv is the new exec.shell form's argv for line: Bash on the job's

@@ -41,7 +41,7 @@ func TestClaudeArgsAllOffByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, banned := range []string{"--bare", "--system-prompt", "--system-prompt-file", "--no-session-persistence", "--dangerously-skip-permissions", "--disable-slash-commands"} {
+	for _, banned := range []string{"--add-dir", "--bare", "--system-prompt", "--system-prompt-file", "--no-session-persistence", "--dangerously-skip-permissions", "--disable-slash-commands"} {
 		if slices.Contains(args, banned) {
 			t.Fatalf("args must never carry %s: %v", banned, args)
 		}
