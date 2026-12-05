@@ -104,13 +104,13 @@ func TestRegistryClosedCachedStoreAndEmptyPath(t *testing.T) {
 }
 
 func TestRegistryConcurrentGetOrOpen(t *testing.T) {
+	dir := t.TempDir()
 	r := NewDoStateStores(Options{})
 	t.Cleanup(func() {
 		if err := r.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	dir := t.TempDir()
 	const workers = 12
 	start := make(chan struct{})
 	done := make(chan struct{})

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -280,8 +281,34 @@ func startServe(t *testing.T, bin string, env []string, stderr io.Writer) (*exec
 	}()
 	select {
 	case line := <-answered:
-		if !strings.Contains(line, `"project_tree"`) {
-			t.Fatalf("tools/list answer lacks tools: %.300s", line)
+		var answer struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      int             `json:"id"`
+			Error   json.RawMessage `json:"error"`
+			Result  struct {
+				Tools []struct {
+					Name        string `json:"name"`
+					InputSchema struct {
+						Type string `json:"type"`
+					} `json:"inputSchema"`
+				} `json:"tools"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(line), &answer); err != nil {
+			t.Fatalf("decode tools/list: %v: %.300s", err, line)
+		}
+		if answer.JSONRPC != "2.0" || answer.ID != 2 || len(answer.Error) != 0 || len(answer.Result.Tools) == 0 {
+			t.Fatalf("invalid tools/list response: %.300s", line)
+		}
+		foundDoc := false
+		for _, tool := range answer.Result.Tools {
+			if tool.Name == "" || tool.InputSchema.Type != "object" {
+				t.Fatalf("invalid tools/list entry: %+v", tool)
+			}
+			foundDoc = foundDoc || tool.Name == "doc"
+		}
+		if !foundDoc {
+			t.Fatalf("tools/list lacks doc: %.300s", line)
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("serve did not answer tools/list")
