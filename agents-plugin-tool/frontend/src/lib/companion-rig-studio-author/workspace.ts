@@ -1,3 +1,4 @@
+import { studioImageViewer } from "./image-viewer.ts";
 import { createStudioHostActions } from "./host-actions.ts";
 import { createStudioAgentControls, requestStudioAgent } from "./agent-controls.ts";
 import type { StudioAgentDisplayState } from "./agent-controls.ts";
@@ -750,6 +751,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== frame?.contentWindow) return;
+    if (studioImageViewer(event, frame?.contentWindow, location.origin, (window as Window & { WsWhiteboardViewer?: { open(image: unknown): boolean } }).WsWhiteboardViewer)) return;
     if (hostAction(event.data, ack => frame?.contentWindow?.postMessage(ack, location.origin))) return;
     const data = event.data as Record<string, unknown> | null; if (!data) return;
     if (data.wsCompanionCompact === "before-send" && typeof data.reqId === "string") {

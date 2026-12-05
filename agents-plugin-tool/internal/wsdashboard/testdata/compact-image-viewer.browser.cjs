@@ -12,7 +12,7 @@ const begin = bridgeSource.indexOf('if (e.origin !== location.origin) return;');
 const end = bridgeSource.indexOf('var m = window.WsShell.message', begin);
 const bridge = '<script>function shEnt(source) { return [...document.querySelectorAll(".sframe")].find(f => f.contentWindow === source); } window.addEventListener("message", function(e) {' + bridgeSource.slice(begin, end) + '});</script>';
 const body = '<div class="bub"><img id="sent" src="' + img + '"></div><span class="ichip" data-icapsule tabindex="0"><img src="' + img + '"><button id="remove" onclick="this.parentNode.remove()">×</button></span><img class="icapsule-pop-img" src="' + img + '">';
-function html(content) { return '<!doctype html><meta charset="utf-8"><style>img { width:64px;height:64px; } ' + wb('page-sticky.css') + '</style><body>' + content + scripts; }
+function html(content) { return '<!doctype html><meta charset="utf-8"><style>img { width:64px;height:64px; } ' + wb('page-sticky.css') + wb('viewer.css') + '</style><body>' + content + scripts; }
 (async () => {
  const browser = await chromium.launch({headless:true});
  try {
@@ -68,6 +68,22 @@ function html(content) { return '<!doctype html><meta charset="utf-8"><style>img
  await page.locator('.wbv:not([hidden])').waitFor();
  await page.keyboard.press('Escape');
  await page.locator('.wbv[hidden]').waitFor({state:'attached'});
+ await page.evaluate(() => {
+   const dialog = document.createElement('dialog');
+   dialog.innerHTML = '<button id="modal-opener">Open image</button>';
+   document.body.append(dialog); dialog.showModal();
+   document.querySelector('#modal-opener').focus();
+ });
+ await page.evaluate(src => window.WsWhiteboardViewer.open({src}), img);
+ await page.locator('dialog:modal .wbv:not([hidden])').waitFor();
+ assert.equal(await page.evaluate(() => document.querySelector('.wbv').contains(document.activeElement)), true);
+ await page.keyboard.press('Escape');
+ assert.equal(await page.locator('dialog:modal').count(), 1, 'Escape leaves Settings open');
+ assert.equal(await page.evaluate(() => document.activeElement.id), 'modal-opener');
+ await page.evaluate(() => document.querySelector('dialog').close());
+ await page.evaluate(src => window.WsWhiteboardViewer.open({src}), img);
+ assert.equal(await page.locator('body > .wbv:not([hidden])').count(), 1, 'next open returns to body');
+ console.log('PASS modal dialog image viewer layering, focus, Escape and reparenting');
  console.log('PASS compact sent/attached/popover images: top viewport, close/backdrop/Escape, remove, trust/scheme checks, standalone');
  } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode=1; });
