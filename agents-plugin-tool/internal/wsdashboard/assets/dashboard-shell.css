@@ -78,3 +78,10 @@ body.tk-paged .ixmain { display: none; }
   overflow: visible;
 }
 #workflow-settings[data-settings-chat] #workflow-settings-card { min-width: 840px; max-width: 1280px; box-shadow: var(--wb-shadow-hi); }
+
+/* The bottom bar's Insights entry beside the usage meter: an icon link the
+   shell frames (shell.js framed), styled as the sibling compact triggers. */
+.shell-bottom .d-ins-entry { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 20px; flex: none; border-radius: 5px; color: var(--wb-muted-fg); background: color-mix(in srgb, var(--wb-fg) 4%, transparent); text-decoration: none; transition: background .12s, color .12s; }
+.shell-bottom .d-ins-entry:hover { background: color-mix(in srgb, var(--wb-fg) 10%, transparent); color: var(--wb-fg); }
+.shell-bottom .d-ins-entry:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+.shell-bottom .d-ins-entry .i { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }

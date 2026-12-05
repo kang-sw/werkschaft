@@ -285,6 +285,7 @@ check("the index", [S.framed(U("/#/team"), O), S.framed(U("/?frame=1"), O)], [{ 
 check("Unix worktree has no session identity", S.framed(U("/w/Users/me/work%20tree?frame=1"), O), { path: "/w/Users/me/work%20tree", hash: "", rid: "" });
 check("Windows worktree preserves its drive", S.framed(U("/w/C:/work/repo#file"), O), { path: "/w/C:/work/repo", hash: "#file", rid: "" });
 check("worktrees keep the shell origin and query guards", [S.framed(new URL("http://evil:1/w/home/me"), O), S.framed(U("/w/home/me?root=other"), O), S.framed(U("/w/"), O)], [null, null, null]);
+check("the insights page", [S.framed(U("/insights"), O), S.framed(U("/insights?frame=1"), O), S.framed(U("/insights?x=1"), O), S.framed(U("/insights/x"), O)], [{ path: "/insights", hash: "", rid: "" }, { path: "/insights", hash: "", rid: "" }, null, null]);
 check("a route the shell does not frame", S.framed(U("/tracker/stores/x/view"), O), null);
 check("src", S.src({ path: "/s/abc123", hash: "#files" }), "/s/abc123?frame=1#files");
 check("no hidden-session cache helpers", ["touch" in S, "LIMIT" in S], [false, false]);
