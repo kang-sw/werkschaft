@@ -6,17 +6,24 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-composer-keyboard.js'), 'utf8');
 const start = source.indexOf('function attachComposerSendHold');
-const end = source.indexOf('\n\n  if (ctext)', start);
+const helperBoundary = '\n\n  if (ctext)';
+const end = source.indexOf(helperBoundary, start);
 assert(start >= 0 && end > start, 'send hold helper is present');
 
 class Target extends EventTarget {
   constructor() {
     super();
-    this.disabled = false;
+    this._disabled = false;
+    this.mutationObservers = new Set();
     this.ownerDocument = null;
     this.style = { values: {}, setProperty: (key, value) => { this.style.values[key] = value; } };
     this.classes = new Set();
     this.attributes = new Map();
+  }
+  get disabled() { return this._disabled; }
+  set disabled(value) {
+    this._disabled = !!value;
+    for (const observer of this.mutationObservers) observer.callback([{ attributeName: 'disabled' }]);
   }
   get classList() {
     return {
@@ -32,6 +39,15 @@ class Target extends EventTarget {
   getBoundingClientRect() { return { left: 10, top: 10, right: 110, bottom: 50 }; }
 }
 
+class FakeMutationObserver {
+  constructor(callback) { this.callback = callback; this.target = null; }
+  observe(target) { this.target = target; target.mutationObservers.add(this); }
+  disconnect() {
+    if (this.target) this.target.mutationObservers.delete(this);
+    this.target = null;
+  }
+}
+
 function makeHarness(busy = true) {
   let clock = 1000;
   let nextTimer = 1;
@@ -45,6 +61,7 @@ function makeHarness(busy = true) {
     Date: { now: () => clock },
     setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, due: clock + ms }); return id; },
     clearTimeout: (id) => timers.delete(id),
+    MutationObserver: FakeMutationObserver,
     document,
     window,
   });
@@ -111,6 +128,42 @@ test('pointer leave, outside release, pointercancel, blur, and disabled hold can
     assert.deepEqual(h.counts(), { followUps: 0, steers: 0 }, cancelAction);
     assert.equal(h.button.classList.contains('ws-csend-hold-active'), false, cancelAction);
   }
+});
+
+test('disabling an armed hold cancels it irreversibly, even after re-enable', () => {
+  const h = makeHarness();
+  h.fire(h.button, 'pointerdown', { button: 0, isPrimary: true, pointerId: 5 });
+  h.advance(750);
+  assert.equal(h.button.classList.contains('ws-csend-hold-armed'), true);
+  h.button.disabled = true;
+  assert.equal(h.button.classList.contains('ws-csend-hold-active'), false);
+  assert.equal(h.button.classList.contains('ws-csend-hold-armed'), false);
+  h.button.disabled = false;
+  h.fire(h.document, 'pointerup', { pointerId: 5, clientX: 50, clientY: 30 });
+  assert.deepEqual(h.counts(), { followUps: 0, steers: 0 });
+});
+
+test('cancelled pointer gestures suppress delayed pointer clicks but not keyboard activation', () => {
+  const delayed = makeHarness();
+  let delayedClicks = 0;
+  delayed.button.addEventListener('click', () => delayedClicks++);
+  delayed.fire(delayed.button, 'pointerdown', { button: 0, isPrimary: true, pointerId: 6 });
+  delayed.fire(delayed.button, 'pointerleave');
+  delayed.advance(1000);
+  delayed.fire(delayed.document, 'pointerup', { pointerId: 6, clientX: 50, clientY: 30 });
+  const delayedClick = delayed.fire(delayed.button, 'click', { detail: 1, pointerType: 'mouse' });
+  assert.equal(delayedClick.defaultPrevented, true);
+  assert.equal(delayedClicks, 0);
+
+  const keyboard = makeHarness();
+  let keyboardClicks = 0;
+  keyboard.button.addEventListener('click', () => keyboardClicks++);
+  keyboard.fire(keyboard.button, 'pointerdown', { button: 0, isPrimary: true, pointerId: 7 });
+  keyboard.fire(keyboard.button, 'pointerleave');
+  const keyboardClick = keyboard.fire(keyboard.button, 'click', { detail: 0, pointerType: '' });
+  assert.equal(keyboardClick.defaultPrevented, false);
+  assert.equal(keyboardClicks, 1);
+  keyboard.fire(keyboard.document, 'pointerup', { pointerId: 7, clientX: 500, clientY: 500 });
 });
 
 test('idle pointer click is immediate and keyboard Space/Enter click activation remains ordinary', () => {
