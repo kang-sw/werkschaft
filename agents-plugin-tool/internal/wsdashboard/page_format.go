@@ -83,8 +83,7 @@ func pageFuncs(lang string, icons map[string]bool) template.FuncMap {
 		"batchArgs":         batchArgs,
 		"argsList":          batchArgsList,
 		"toolsHasCallIDs":   toolsHasCallIDs,
-		"auditCallRows":     func(s *wslive.ToolSummary) []auditCallRow { return buildAuditCallRows(lang, s, nil) },
-		"auditCallRowsFor":  func(s *wslive.ToolSummary, agents map[string]agentActivityMeta) []auditCallRow { return buildAuditCallRows(lang, s, agents) },
+		"auditCallRows":     func(s *wslive.ToolSummary) []auditCallRow { return buildAuditCallRows(lang, s) },
 		"auditTools":        makeAuditToolsCtx,
 		"atRFC":             formatAtRFC,
 		"phaseWord":         func(phase string) string { return phaseWord(lang, phase) },
@@ -433,17 +432,12 @@ type auditCallRow struct {
 	TokText       string
 	TokTitle      string
 	IsSummary     bool
-	AgentID       string
-	AgentHarness  string
-	AgentRole     string
-	AgentAction   string
 }
 
 type auditToolsCtx struct {
-	Entry      string
-	AtUTC      string
-	Tools      *wslive.ToolSummary
-	ToolAgents map[string]agentActivityMeta
+	Entry string
+	AtUTC string
+	Tools *wslive.ToolSummary
 }
 
 func formatAtRFC(ms int64, rfc string) string {
@@ -456,12 +450,8 @@ func formatAtRFC(ms int64, rfc string) string {
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)
 }
 
-func makeAuditToolsCtx(entry string, at int64, atRFC string, tools *wslive.ToolSummary, agents ...map[string]agentActivityMeta) auditToolsCtx {
-	var ta map[string]agentActivityMeta
-	if len(agents) > 0 {
-		ta = agents[0]
-	}
-	return auditToolsCtx{Entry: entry, AtUTC: formatAtRFC(at, atRFC), Tools: tools, ToolAgents: ta}
+func makeAuditToolsCtx(entry string, at int64, atRFC string, tools *wslive.ToolSummary) auditToolsCtx {
+	return auditToolsCtx{Entry: entry, AtUTC: formatAtRFC(at, atRFC), Tools: tools}
 }
 
 // toolsHasCallIDs reports whether any carried call carries an audit call ID.
@@ -483,13 +473,13 @@ func toolsHasCallIDs(s *wslive.ToolSummary) bool {
 // buildAuditCallRows flattens the summary into one row per call. Every row is
 // always shown; there is no group frame or fold. Rows with a call ID open the
 // per-command popup, the rest are static summary rows.
-func buildAuditCallRows(lang string, s *wslive.ToolSummary, agents map[string]agentActivityMeta) []auditCallRow {
+func buildAuditCallRows(lang string, s *wslive.ToolSummary) []auditCallRow {
 	var rows []auditCallRow
 	if s == nil {
 		return rows
 	}
 	var shownFailed, shownIn, shownOut int
-	for bi, b := range s.Batches {
+	for _, b := range s.Batches {
 		shownFailed += b.Failed
 		shownIn += max(b.InBytes, 0)
 		shownOut += max(b.OutBytes, 0)
@@ -500,7 +490,7 @@ func buildAuditCallRows(lang string, s *wslive.ToolSummary, agents map[string]ag
 				singleDur = b.DurationMs
 			}
 			var argsFailed, argsIn, argsOut int
-			for ci, c := range b.CallArgs {
+			for _, c := range b.CallArgs {
 				failed := c.Failed || allFailed
 				if failed {
 					argsFailed++
@@ -516,12 +506,6 @@ func buildAuditCallRows(lang string, s *wslive.ToolSummary, agents map[string]ag
 					Failed:      failed,
 					TokText:     estContextText(c.InBytes, c.OutBytes),
 					TokTitle:    estContextTitle(c.InBytes, c.OutBytes),
-				}
-				if meta, ok := agents[auditCallAgentKey(bi, ci, c.ID)]; ok {
-					row.AgentID = meta.ID
-					row.AgentHarness = meta.Harness
-					row.AgentRole = meta.Role
-					row.AgentAction = meta.Action
 				}
 				if singleDur > 0 {
 					row.DurationMs = singleDur

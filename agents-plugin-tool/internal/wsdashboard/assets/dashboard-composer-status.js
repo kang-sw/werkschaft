@@ -378,7 +378,6 @@
     if (firstSeen && agPinned() && !agDismissed && agpop.hidden) agOpen(true);
     else if (agpop.hidden) agOpen(false);
     else { agClearLoading(); agSize(); }
-    if (typeof edgeBadgesSchedule === "function") edgeBadgesSchedule();
   }
   // agRunCards are the running section's direct cards, which the section's
   // expand-all button opens and closes together.

@@ -17,18 +17,6 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
     for (const withBadges of [false, true]) {
      await page.evaluate(shown => {
-      document.getElementById('layout-agent-turn')?.remove();
-      if (shown) {
-       const turn = document.createElement('details');
-       turn.id = 'layout-agent-turn'; turn.className = 'd-turn';
-       turn.setAttribute('data-conv-turn', '1');
-       turn.innerHTML = '<summary class="d-turn-sum"><span class="d-turn-head">Layout worker</span></summary><div data-conv-turn-drawer><span data-agent-action="spawn" data-agent-id="layout-worker" data-agent-harness="codex" data-agent-role="Layout worker"></span><span data-agent-action="send" data-agent-id="layout-worker"></span></div>';
-       document.querySelector('#convo .centries').appendChild(turn);
-      }
-     }, withBadges);
-     if (withBadges) await page.waitForFunction(() => !!document.querySelector('#layout-agent-turn > summary').edgeBadge);
-
-     await page.evaluate(shown => {
       const row = document.querySelector('#convo-shell > .cbadges');
       for (const child of row.children) child.hidden = true;
       row.querySelectorAll('.sbwrap > *').forEach(n => n.hidden = true);
@@ -74,14 +62,6 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
      assert.ok(p.interrupt.bottom <= p.meter.top, label);
      assert.equal(p.ticks, 0, label);
      assert.equal(p.soft, 1, label);
-     if (withBadges) {
-      await page.locator('#layout-agent-turn > summary').scrollIntoViewIfNeeded();
-      await page.evaluate(() => { WsEdgeBadges.sync(); document.querySelector('#layout-agent-turn > summary').edgeBadge.dataset.layoutBadge = '1'; });
-      const badge = page.locator('.d-edge-overlay [data-layout-badge]');
-      const b = await badge.boundingBox();
-      const cv = await page.locator('#convo').boundingBox();
-      assert.ok(b.x >= cv.x && b.x + b.width <= cv.x + cv.width, label);
-     }
      if (!withBadges) assert.equal(p.badges.height, 0, label);
     }
    }
