@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsagent"
 )
 
 // server_exec_cutover.go decides what a connection whose bound conversation
@@ -43,15 +44,7 @@ func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName str
 }
 
 func rigStudioAllowsTool(name string) bool {
-	switch name {
-	case "convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
-		"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients":
-		return true
-	}
-	if name == "compact" {
-		return true
-	}
-	return isStudioTool(name)
+	return slices.Contains(wsagent.RigStudioToolset, name)
 }
 
 // hostedSessionEntry resolves the trusted connection binding's session, never
