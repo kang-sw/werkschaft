@@ -162,6 +162,12 @@ type AgentChild struct {
 	CreatedAt  string `json:"created_at"`
 	// Activity carries the runner's compact-list inputs across the token route.
 	Activity *AgentChildActivity `json:"activity,omitempty"`
+	// Grants are the child's active capability grants.
+	Grants []AgentGrantView `json:"grants,omitempty"`
+	// SubtreeGrants are the active grants on the child's descendants, at
+	// most maxSubtreeGrantRows; SubtreeGrantsMore counts the rest.
+	SubtreeGrants     []AgentSubtreeGrant `json:"subtree_grants,omitempty"`
+	SubtreeGrantsMore int                 `json:"subtree_grants_more,omitempty"`
 }
 
 type AgentChildActivity struct {

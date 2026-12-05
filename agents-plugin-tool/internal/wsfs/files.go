@@ -39,6 +39,10 @@ type Files struct {
 	// Cwd is the directory a relative path resolves against.
 	Cwd       string
 	Authority Authority
+	// ExtraWriteRoots are canonical directories outside Root that a parent
+	// granted this session write access to; workdir-write accepts a target
+	// inside any of them as it does one inside Root.
+	ExtraWriteRoots []string
 	// Protection gives the caller a fresh path and handle policy for each
 	// inspection and again immediately before mutation.
 	Protection func() FileProtection
