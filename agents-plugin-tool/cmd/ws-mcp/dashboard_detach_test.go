@@ -70,7 +70,7 @@ func TestDashboardReplacementLifetimeWiring(t *testing.T) {
 			var intents []string
 			prepareDashboardSuccessor = func(_ context.Context, exe string, args []string, gotDir string, strict bool) (func(bool) error, error) {
 				strictModes = append(strictModes, strict)
-				if exe == "" || gotDir != dir {
+				if exe == "" || filepath.Clean(gotDir) != filepath.Clean(dir) && !sameTestDirectory(gotDir, dir) {
 					return nil, errors.New("wrong successor executable or directory")
 				}
 				if at := slices.Index(args, "--start-intent"); at >= 0 && at+1 < len(args) {
@@ -150,4 +150,10 @@ func TestDashboardReplacementLifetimeWiring(t *testing.T) {
 			}
 		})
 	}
+}
+
+func sameTestDirectory(a, b string) bool {
+	x, e := filepath.EvalSymlinks(a)
+	y, f := filepath.EvalSymlinks(b)
+	return e == nil && f == nil && x == y
 }

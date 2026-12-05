@@ -283,6 +283,7 @@ func TestTrackerShowCardsOwnStoreOnly(t *testing.T) {
 // a call there; an allowlist naming them lists them.
 func TestHiddenToolsListedOnlyWhenAllowlisted(t *testing.T) {
 	f := newTrackerSupportFixture(t)
+	ordinaryToolInventory(t, f.s)
 	hidden := []string{trackerShowTool, trackerUITool, gitSearchTool}
 	list := callToolsList(t, f.s)
 	for _, name := range hidden {

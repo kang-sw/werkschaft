@@ -141,6 +141,7 @@ func TestHostedDirectToolDiscovery(t *testing.T) {
 	regs := descriptorRegistrations()
 	for _, backend := range []string{wsagent.BackendAgy, wsagent.BackendClaude} {
 		s, _ := hostedBackendConnection(t, backend, regs)
+		ordinaryToolInventory(t, s)
 		var resp struct {
 			Result struct {
 				Tools []struct {
@@ -185,6 +186,7 @@ func TestHostedDirectToolDiscovery(t *testing.T) {
 func TestHostedDirectToolDiscoveryCutoverExec(t *testing.T) {
 	regs := descriptorRegistrations()
 	s, _ := hostedBackendConnection(t, wsagent.BackendAgy, regs)
+	ordinaryToolInventory(t, s)
 	defer s.Close()
 	hosted := &execjob.Hosted{}
 	s.execCutover = wsagent.BackendAgy

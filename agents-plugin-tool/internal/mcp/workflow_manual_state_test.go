@@ -525,6 +525,7 @@ func TestWorkflowStateReturnsSessionStateOnly(t *testing.T) {
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5500, root, nil))
 
 	// Enter implement mode to populate agenda+todos.
@@ -580,6 +581,7 @@ func TestWorkflowStateByteIdenticalToWorkflowManualWhenNotesPresent(t *testing.T
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5505, root, nil))
 
 	callToolWithKey(t, server, 5506, key, "note.write", map[string]any{
@@ -743,6 +745,7 @@ func TestWorkflowStateFreshSentinelIsFailLoudNotFresh(t *testing.T) {
 func TestWorkflowStateToolSchema(t *testing.T) {
 	useLeadProfile(t)
 	server := NewServer(t.TempDir(), "test")
+	ordinaryToolInventory(t, server)
 	properties := toolPropertiesByName(t, callToolsList(t, server), "workflow_state")
 	if _, ok := properties["session_key"]; !ok {
 		t.Fatalf("workflow_state schema missing session_key property: %#v", properties)

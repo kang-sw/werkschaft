@@ -133,6 +133,7 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 				f.server.execCutover = tc.cutover
 				f.server.exec = func() *execjob.Hosted { return hosted }
 			}
+			ordinaryToolInventory(t, f.server)
 			sizes := listedToolSizes(t, f.server)
 			var over []string
 			seenExec := map[string]int{}

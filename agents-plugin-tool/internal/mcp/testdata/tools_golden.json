@@ -1,63 +1,63 @@
 [
   {
-    "name": "doc",
-    "description": "Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool.",
+    "description": "Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool. Example: ws.doc({ tool: \"ws/path.generate\" }).",
     "inputSchema": {
-      "type": "object",
       "additionalProperties": false,
       "properties": {
-        "tool": {
-          "type": "string",
-          "description": "Exact tool name (canonical or advertised alias) to inspect in full."
-        },
-        "query": {
-          "type": "string",
-          "description": "Case-insensitive keyword search across visible tool names, briefs, and descriptions."
+        "format": {
+          "description": "\"json\" for structured output; compact text by default.",
+          "type": "string"
         },
         "namespace": {
-          "type": "string",
-          "description": "Filter visible tools by namespace prefix (e.g. \"git\", \"tickets\", \"daemon\", \"conv\")."
+          "description": "Filter visible tools by namespace prefix (e.g. \"git\", \"tickets\", \"daemon\", \"conv\").",
+          "type": "string"
+        },
+        "query": {
+          "description": "Case-insensitive keyword search across visible tool names, briefs, and descriptions.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller ws session key for visibility and authority filtering.",
+          "type": "string"
         },
         "tier": {
-          "type": "integer",
+          "description": "Optional catalog tier filter: 0 (direct), 1 (core catalog), or 2 (on-demand).",
           "enum": [
             0,
             1,
             2
           ],
-          "description": "Optional catalog tier filter: 0 (direct), 1 (core catalog), or 2 (on-demand)."
+          "type": "integer"
         },
-        "session_key": {
-          "type": "string",
-          "description": "Caller ws session key for visibility and authority filtering."
-        },
-        "format": {
-          "type": "string",
-          "description": "\"json\" for structured output; compact text by default."
+        "tool": {
+          "description": "Exact tool name (canonical or advertised alias) to inspect in full.",
+          "type": "string"
         }
-      }
-    }
+      },
+      "type": "object"
+    },
+    "name": "doc"
   },
   {
-    "name": "do",
     "description": "Execute a plain ES6+ JS script calling ws tools in one turn. Write plain ES6+ JS (no TypeScript type annotations, as, or interface); ws.* signatures follow the TS catalog. Pre-validates syntax, security rules, tool visibility, and literal arguments before step 1; returns result and line-indexed trace.",
     "inputSchema": {
-      "type": "object",
       "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "Plain ES6+ JS script calling ws.* tools (top-level return and await supported; no TS type annotations).",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key (auto-filled for hosted lead connections).",
+          "type": "string"
+        }
+      },
       "required": [
         "code"
       ],
-      "properties": {
-        "code": {
-          "type": "string",
-          "description": "Plain ES6+ JS script calling ws.* tools (top-level return and await supported; no TS type annotations)."
-        },
-        "session_key": {
-          "type": "string",
-          "description": "Your ws session key (auto-filled for hosted lead connections)."
-        }
-      }
-    }
+      "type": "object"
+    },
+    "name": "do"
   },
   {
     "description": "Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.",
@@ -650,7 +650,7 @@
     "name": "exec.spawn"
   },
   {
-    "description": "Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only). Returns output within the execution window, otherwise an exec id; async returns immediately. For async jobs, do not call sleep or poll; end your turn immediately so the daemon sleeps this session and wakes it on completion. Legacy: command, working_dir, shell; do not mix forms.",
+    "description": "Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only). Returns output or an exec id; async returns immediately. Async: do not call sleep or poll; end your turn immediately. The daemon wakes on completion. Legacy: command, working_dir, shell; do not mix forms.",
     "inputSchema": {
       "properties": {
         "async": {
@@ -675,6 +675,10 @@
           },
           "description": "Environment variable overlay.",
           "type": "object"
+        },
+        "max_bytes": {
+          "description": "Trailing output byte limit for synchronous completion: default 4096, maximum 65536.",
+          "type": "integer"
         },
         "session_key": {
           "description": "Your ws session key.",
@@ -705,11 +709,11 @@
     "name": "exec.shell"
   },
   {
-    "description": "Run a program and argv without a shell (read-only workers: allowlisted read commands only). Returns output within the execution window, otherwise an exec id; async returns the id immediately. For async jobs, do not call sleep or poll; end your turn immediately so the daemon sleeps this session and wakes it on completion.",
+    "description": "Run a program and argv without a shell (read-only workers: allowlisted read commands only). Returns output or an exec id; async returns immediately. Async: do not call sleep or poll; end your turn immediately. The daemon wakes on completion.",
     "inputSchema": {
       "properties": {
         "args": {
-          "description": "Arguments passed to the program as given, without shell parsing.",
+          "description": "Literal argv; no shell parsing.",
           "items": {
             "type": "string"
           },
@@ -731,8 +735,12 @@
           "type": "object"
         },
         "exe": {
-          "description": "The program to run: a name looked up on PATH, or a path. Not a shell line; use exec.shell for one.",
+          "description": "Program name on PATH or path. For shell lines use exec.shell.",
           "type": "string"
+        },
+        "max_bytes": {
+          "description": "Trailing output byte limit for synchronous completion: default 4096, maximum 65536.",
+          "type": "integer"
         },
         "session_key": {
           "description": "Your ws session key.",
@@ -1261,6 +1269,10 @@
           "description": "Std clip ref from studio.std_list.",
           "type": "string"
         },
+        "sentinel": {
+          "description": "Optional sentinel override key (for example laptop_work or idle); seeds and binds clips_v2.sentinels from its matching std ref instead of actions. With overwrite:true, adopts or replaces an existing orphan clips-v2/\u003ckey\u003e.clip2.json.",
+          "type": "string"
+        },
         "target_key": {
           "description": "Optional local clip key; defaults to the template's own key.",
           "type": "string"
@@ -1324,6 +1336,47 @@
       "type": "object"
     },
     "name": "studio.preview"
+  },
+  {
+    "description": "Delete one regular file inside the bound pack. Refuses directories and symlinks. Requires user approval.",
+    "inputSchema": {
+      "properties": {
+        "path": {
+          "description": "Pack-relative file path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "studio.file_delete"
+  },
+  {
+    "description": "Rename one regular file inside the bound pack. Both parent directories must already exist. Refuses directories and symlinks. Requires user approval.",
+    "inputSchema": {
+      "properties": {
+        "from": {
+          "description": "Pack-relative source file path.",
+          "type": "string"
+        },
+        "overwrite": {
+          "description": "Replace an existing regular file. Defaults to false.",
+          "type": "boolean"
+        },
+        "to": {
+          "description": "Pack-relative destination file path; parent must exist.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "name": "studio.file_rename"
   },
   {
     "description": "Return the current ws configuration in one read-only view: the resolved config path and per-scope override resolution (session, project, global, builtin) plus the full tuning-knob catalog (each knob's writer, schema-derived field options, allowed/default scope, harness applicability, and current value). Use this to discover every supported config.tune key and its exact write contract. When session_key is supplied, session-scope overrides are included and annotated.",
@@ -2344,6 +2397,60 @@
     "description": "Lead-only, read-only. Read the `whiteboard` playbook (ws/playbook.read) before first use; it defines the payload.",
     "inputSchema": {
       "properties": {
+        "body": {
+          "type": "boolean"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "depth": {
+          "enum": [
+            "topics",
+            "items",
+            "summary",
+            "full"
+          ],
+          "type": "string"
+        },
+        "entries": {
+          "enum": [
+            "log",
+            "panel",
+            "all"
+          ],
+          "type": "string"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "agent",
+            "system"
+          ],
+          "type": "string"
+        },
+        "last": {
+          "type": "integer"
+        },
+        "panel": {
+          "type": "string"
+        },
         "payload": {
           "description": "Defined by the whiteboard playbook.",
           "type": "object"
@@ -2351,6 +2458,39 @@
         "session_key": {
           "description": "Your ws session key.",
           "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "topic": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Optional flat query fields; when payload is present, payload wins."
         }
       },
       "required": [
@@ -5434,7 +5574,7 @@
     "name": "ext.chat.propose_reaction"
   },
   {
-    "description": "Spawn a child. Unusable tiers are refused. Read-only blocks ws commits and ticket changes. Each ended or failed turn mails you a report; end your turn and let it arrive. Mail steers running turns if supported, else waits; it wakes idle children.",
+    "description": "Spawn a child. Read-only blocks commits and ticket changes. Turn reports arrive by mail; end your turn to receive them. Mail steers running turns where supported; wakes idle children.",
     "inputSchema": {
       "properties": {
         "authority": {
@@ -5470,7 +5610,7 @@
           "type": "string"
         },
         "tier": {
-          "description": "Role tier (explore:*, triage:*, implement:*, orchestrate:*, review:*, critique:*, design:*), playbook role/bundle from agent.tiers, or explicit <harness>.<size> / @lead.<size>. Bare sizes may be rejected by agent.reject_bare_spawn_tier.",
+          "description": "Tier from agent.tiers: role:size, bundle, \u003charness\u003e.\u003csize\u003e or @lead.\u003csize\u003e. Bare sizes may be refused.",
           "type": "string"
         },
         "worktree": {
@@ -5584,7 +5724,7 @@
     "name": "agent.list"
   },
   {
-    "description": "Discover role tiers, bundles, aliases, bare tiers, and explicit <harness>.<size> / @lead.<size> for agent.spawn. Bare sizes may be rejected by agent.reject_bare_spawn_tier. Unavailable routes say why. Text by default; format=json for structured output.",
+    "description": "Discover role tiers, bundles, aliases, bare tiers, and explicit \u003charness\u003e.\u003csize\u003e / @lead.\u003csize\u003e for agent.spawn. Bare sizes may be rejected by agent.reject_bare_spawn_tier. Unavailable routes say why. Text by default; format=json for structured output.",
     "inputSchema": {
       "properties": {
         "format": {

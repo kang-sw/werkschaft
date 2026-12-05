@@ -318,6 +318,7 @@ func TestWorktreeListSchemaRequiresSessionKey(t *testing.T) {
 		t.Fatal("toolSchemaRequiresSessionKey(\"worktree.list\") = false, want true")
 	}
 	s, _, _, _ := worktreeListServer(t)
+	ordinaryToolInventory(t, s)
 	listResp := callToolsList(t, s)
 	if !toolNameListed(t, listResp, "worktree.list") {
 		t.Fatalf("tools/list missing worktree.list: %s", listResp)
