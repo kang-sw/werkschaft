@@ -846,3 +846,78 @@ test("every source file this feature touches stays under 40960 bytes", () => {
     assert.ok(fs.statSync(path.join(ASSETS, f)).size < 40960, f);
   });
 });
+
+
+test("compact Send shares hold, exit cancellation, keyboard and fallback behavior", () => {
+  let now = 0, next = 0;
+  const timers = new Map();
+  const win = load(["dashboard-compact-composer.js"], {
+    setTimeout(fn, ms) { const id = ++next; timers.set(id, { fn, due: now + ms }); return id; },
+    clearTimeout(id) { timers.delete(id); }
+  });
+  const doc = makeDoc({});
+  let sends = 0, followUps = 0, steers = 0;
+  const inst = win.WsCompactComposer.create(doc, {
+    raf() {}, onSend() { sends++; }, onFollowUp() { followUps++; }, onSteer() { steers++; }
+  });
+  const button = inst.sendBtn;
+  button.getBoundingClientRect = () => ({ left: 10, top: 10, right: 110, bottom: 50 });
+  function advance(ms) {
+    now += ms;
+    for (const [id, timer] of [...timers]) if (timer.due <= now) { timers.delete(id); timer.fn(); }
+  }
+  const down = () => button.fire("pointerdown", { button: 0, isPrimary: true, pointerId: 1 });
+  const up = () => doc.fire("pointerup", { pointerId: 1, clientX: 50, clientY: 30 });
+  inst.setRunning(true);
+  assert.match(button.title, /hold 0.75s/);
+  down(); advance(749); up();
+  assert.equal(followUps, 1);
+  down(); advance(750); up();
+  assert.equal(steers, 1);
+  for (const type of ["pointermove", "pointerleave"]) {
+    down();
+    if (type === "pointermove") doc.fire(type, { pointerId: 1, clientX: 500, clientY: 500 });
+    else button.fire(type);
+    assert.equal(button.classList.contains("ws-csend-hold-active"), false);
+    advance(800); up();
+  }
+  assert.equal(steers, 1);
+  button.fire("click", { detail: 0, pointerType: "" });
+  assert.equal(followUps, 2, "keyboard activation stays Follow-up");
+  inst.setRunning(false);
+  button.fire("click", { detail: 0, pointerType: "" });
+  assert.equal(sends, 1);
+  inst.setRunning(true); down(); inst.destroy();
+  assert.equal((doc.listeners.pointermove || []).length, 0);
+  advance(1000); up();
+  assert.equal(steers, 1);
+
+  const fallback = win.WsCompactComposer.create(doc, { raf() {}, onSend() { sends++; } });
+  fallback.setRunning(true);
+  fallback.sendBtn.fire("pointerdown", { button: 0, isPrimary: true, pointerId: 2 });
+  assert.equal(fallback.sendBtn.classList.contains("ws-csend-hold-active"), false);
+  fallback.sendBtn.fire("click", { detail: 0 });
+  assert.equal(sends, 2, "host without steer keeps its ordinary send");
+  fallback.destroy();
+});
+
+test("compact iframe adopts presentation while retaining the real Send controller", () => {
+  const win = load(["dashboard-compact-composer.js"]);
+  const doc = makeDoc({});
+  const composer = makeNode("div", doc);
+  composer.setAttribute("id", "composer");
+  const send = makeNode("button", doc);
+  send.setAttribute("id", "csend");
+  send.disabled = false;
+  let clicks = 0;
+  send.addEventListener("click", () => clicks++);
+  composer.append(send); doc.body.append(composer);
+  const adopted = win.WsCompactComposer.adoptReal(doc);
+  assert.equal(send.disabled, false);
+  send.fire("click");
+  assert.equal(clicks, 1);
+  assert.equal((send.listeners.pointerdown || []).length, 0, "adoption adds no competing gesture");
+  assert.match(read("dashboard-composer-keyboard.js"), /WsCompactComposer.attachSendHold\(csend/);
+  assert.match(read("dashboard-composer-keyboard.js"), /isBusy: function \(\) \{ return typeof leadWorking/);
+  adopted.destroy();
+});
