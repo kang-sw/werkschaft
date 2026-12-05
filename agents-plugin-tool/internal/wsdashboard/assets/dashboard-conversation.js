@@ -237,6 +237,13 @@
       cur.parentNode.replaceChild(fresh, cur); return;
     }
     if (cur.nodeType !== 1) { cur.textContent = fresh.textContent; return; }
+    // A cached tool-call node keeps its identity even after its live turn ends.
+    // Positional reconciliation must not turn it into a different keyed call.
+    if (cur.hasAttribute("data-key") && fresh.hasAttribute("data-key") &&
+        cur.getAttribute("data-key") !== fresh.getAttribute("data-key") &&
+        !(cur.hasAttribute("data-conv-turn") && fresh.hasAttribute("data-conv-turn"))) {
+      cur.parentNode.replaceChild(fresh, cur); return;
+    }
     Array.from(cur.attributes).forEach(function (a) {
       if (!fresh.hasAttribute(a.name)) cur.removeAttribute(a.name);
     });

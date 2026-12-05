@@ -62,6 +62,8 @@ class El {
   }
   get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
   set textContent(v) { this.children.forEach((c) => { c.parentNode = null; }); this.children = []; this.text = String(v); }
+  get childNodes() { return this.children; }
+  get nodeName() { return this.tagName; }
   get firstElementChild() { return this.children[0] || null; }
   get firstChild() { return this.children[0] || null; }
   get lastElementChild() { return this.children[this.children.length - 1] || null; }
