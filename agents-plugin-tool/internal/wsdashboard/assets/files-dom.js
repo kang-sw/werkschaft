@@ -57,7 +57,6 @@
     ui.newFolder = iconBtn("folder-plus", wsT("js.files.mkdir"));
     ui.newFolder.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2Z"/><path d="M12 10v6m-3-3h6"/></svg>';
     ui.newFolder.classList.add("fnew-folder");
-    ui.newFolder.appendChild(mk("span", "", wsT("js.files.mkdir")));
     ui.newFolder.addEventListener("click", beginFolder);
 
     if (directoriesOnly && h.roots) {
