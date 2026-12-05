@@ -66,7 +66,7 @@
     }
 
     function propObject(id) {
-      if (id === "coffee") return cup;
+      if (id === "coffee") return cup || (replaying ? replayCup : undefined);
       const label = id === "phone" || id === "smartphone" ? "phone" : id;
       return propObjects?.find(obj => obj.name === "ws-colead-" + label);
     }
@@ -217,12 +217,13 @@
     }
 
     function prop(target, weight, owners) {
-      const object = target.name === "coffee" && owners ? cupModel() : propObject(target.name);
+      const object = target.name === "coffee" && owners
+        ? (replaying ? cup || replayCup : cupModel()) : propObject(target.name);
       if (!object) return;
       const phone = target.name === "phone" || target.name === "smartphone";
       stagedProps.add(object);
       if (phone) clipOwnsPhone ||= owners > 0;
-      if (!propBaselines.has(object)) propBaselines.set(object, {
+      if (!replaying && !propBaselines.has(object)) propBaselines.set(object, {
         position: object.position.clone(), quaternion: object.quaternion.clone(),
         scale: object.scale.clone(), visible: object.visible
       });
@@ -295,7 +296,8 @@
       camera: () => transform(camera)?.position,
       signal: name => signalValues?.[name],
       clock: name => phases?.[name === "idle" ? "idleRoll" : name] ?? time.total * clockRates[name],
-      arm: (target, weight, state) => solvers.arm(target, weight, target.solver === "phone_tap" ? anchor("phone#screen") : undefined, state),
+      arm: (target, weight, state) => solvers.arm(target, weight, target.solver === "phone_tap" ? anchor("phone#screen") : undefined,
+        state || frameStates[target.effector]),
       head: (target, weight) => solvers.head(target, weight),
       expressions: (amounts, reflexes) => options.expressions?.(amounts, reflexes, time),
       spring: step => options.spring?.(step),
@@ -304,6 +306,141 @@
       eyeSmile: () => options.eyeSmile?.()
     };
     const mixer = engine.createMixer(host);
+
+    // Checkpoints contain only canonical, unbiased solver state. Final samples
+    // use a deep copy so neither sampling cadence nor seek direction enters it.
+    const step = 1 / 30, checkpointEvery = 15, checkpointLimit = 128, tau = 2 * Math.PI;
+    const effectors = ["hand_l", "hand_r"];
+    const pair = () => ({ hand_l: solvers.createArmState(), hand_r: solvers.createArmState() });
+    function copyPair(dst, src) {
+      for (const name of effectors) solvers.copyArmState(dst[name], src[name]);
+    }
+    const fresh = pair(), head = pair(), peek = pair(), carry = pair(), loopStart = pair(), loopEnd = pair();
+    let frameStates = peek, replaying = false, headStep = -1, spacing = checkpointEvery;
+    let trajectoryKey, trajectoryTargets, trajectoryRest, trajectoryVersion, windingReady = false;
+    const winding = { hand_l: 0, hand_r: 0 }, checkpoints = new Map();
+    const replayTime = { total: 0, dt: step, scrub: true };
+    const noop = () => {};
+    const replayHost = { ...host,
+      pose(result) {
+        for (const [name, value] of result.bones) bones.get(name)?.quaternion.fromArray(value);
+        if (hipsRest && result.hips) hips.position.copy(hips.parent.worldToLocal(v.fromArray(result.hips)));
+        vrm.scene.updateMatrixWorld(true);
+      },
+      expressions: noop, spring: noop, eyes: noop, baseEyes: noop,
+      convergence: noop, eyeSmile: noop, releaseProp: noop
+    };
+    const replayMixer = engine.createMixer(replayHost);
+    // An invisible transform stand-in gives replay the same coffee anchors
+    // without constructing or attaching a render model during a seek.
+    const replayCup = new THREE.Object3D();
+    replayCup.parent = scene;
+    const boneSnapshots = Array.from(bones.values(), object => ({ object, position: [], rotation: [] }));
+    const propSnapshots = new Map();
+    function saveObject(object) {
+      let saved = propSnapshots.get(object);
+      if (!saved) propSnapshots.set(object, saved = { position: [], rotation: [], scale: [] });
+      object.position.toArray(saved.position); object.quaternion.toArray(saved.rotation); object.scale.toArray(saved.scale);
+      saved.visible = object.visible;
+    }
+    function replayBatch(run) {
+      const savedTime = time, savedGrip = gripped, savedScale = restScale;
+      const savedPhone = clipOwnsPhone, savedLook = headLook, savedStaged = Array.from(stagedProps);
+      for (const object of propObjects) saveObject(object);
+      if (cup) saveObject(cup);
+      else saveObject(replayCup);
+      for (const saved of boneSnapshots) {
+        saved.object.position.toArray(saved.position); saved.object.quaternion.toArray(saved.rotation);
+      }
+      replaying = true;
+      try { run(); } finally {
+        replaying = false;
+        for (const object of propObjects) restoreObject(object);
+        restoreObject(cup || replayCup);
+        for (const saved of boneSnapshots) {
+          saved.object.position.fromArray(saved.position); saved.object.quaternion.fromArray(saved.rotation);
+        }
+        vrm.scene.updateMatrixWorld(true);
+        time = savedTime; gripped = savedGrip; restScale = savedScale;
+        clipOwnsPhone = savedPhone; headLook = savedLook;
+        stagedProps.clear(); for (const object of savedStaged) stagedProps.add(object);
+      }
+    }
+    function restoreObject(object) {
+      const saved = propSnapshots.get(object);
+      object.position.fromArray(saved.position); object.quaternion.fromArray(saved.rotation); object.scale.fromArray(saved.scale);
+      object.visible = saved.visible; object.updateWorldMatrix(false, true);
+    }
+    function solveAt(descriptor, total, states) {
+      frameStates = states;
+      time = replayTime; replayTime.total = total;
+      stagedProps.clear(); clipOwnsPhone = false; headLook = undefined;
+      replayMixer.frame(descriptor.at(total, replayHost), replayTime);
+    }
+    function preceding(total) {
+      // Strict inequality at grid points: the final solve reproduces S_k,
+      // rather than applying the same grid sample twice.
+      let k = Math.ceil(total / step) - 1;
+      while (k >= 0 && k * step >= total) k--;
+      while ((k + 1) * step < total) k++;
+      return k;
+    }
+    function advance(descriptor, k) {
+      let best = headStep <= k ? headStep : -1, saved;
+      for (const [index, state] of checkpoints) if (index <= k && index > best) { best = index; saved = state; }
+      if (best !== headStep) { copyPair(head, saved || fresh); headStep = best; }
+      for (let index = headStep + 1; index <= k; index++) {
+        for (const name of effectors) head[name].twistBias = 0;
+        solveAt(descriptor, index * step, head);
+        headStep = index;
+        if (index % spacing === 0 && !checkpoints.has(index)) {
+          const state = pair(); copyPair(state, head); checkpoints.set(index, state);
+          if (checkpoints.size > checkpointLimit) {
+            spacing *= 2;
+            for (const key of checkpoints.keys()) if (key % spacing !== 0) checkpoints.delete(key);
+          }
+        }
+      }
+    }
+    function canonical(descriptor, config) {
+      if (trajectoryKey !== descriptor.key || trajectoryTargets !== config.targets ||
+          trajectoryRest !== solvers.restSignature || trajectoryVersion !== C.clipSolverVersion) {
+        trajectoryKey = descriptor.key; trajectoryTargets = config.targets;
+        trajectoryRest = solvers.restSignature; trajectoryVersion = C.clipSolverVersion;
+        headStep = -1; spacing = checkpointEvery; checkpoints.clear(); copyPair(head, fresh); windingReady = false;
+      }
+      const total = Math.max(0, descriptor.time), loop = descriptor.loop;
+      let local = Math.min(total, descriptor.duration), cycles = 0;
+      replayBatch(() => {
+        if (loop) {
+          const [a, b] = loop, period = b - a;
+          local = total;
+          if (total >= a && !windingReady) {
+            advance(descriptor, preceding(a)); copyPair(loopStart, head); solveAt(descriptor, a, loopStart);
+            advance(descriptor, preceding(b)); copyPair(loopEnd, head); solveAt(descriptor, b, loopEnd);
+            for (const name of effectors) winding[name] = loopStart[name].hasTwist && loopEnd[name].hasTwist
+              ? tau * Math.round((loopEnd[name].twist - loopStart[name].twist) / tau) : 0;
+            windingReady = true;
+          }
+          if (total >= b) { cycles = Math.floor((total - a) / period); local = total - cycles * period; }
+        }
+        advance(descriptor, preceding(local)); copyPair(peek, head);
+      });
+      for (const name of effectors) {
+        const w = windingReady && loop ? winding[name] : 0;
+        // At a zero-time loop start the preceding state is fresh. Seed its
+        // known start lift before adding winding, otherwise hasTwist=false
+        // would discard the lift on the exact repeated seam sample.
+        if (cycles && !peek[name].hasTwist && loopStart[name].hasTwist) {
+          peek[name].hasTwist = true; peek[name].twist = loopStart[name].twist;
+          peek[name].twistBranch = loopStart[name].twistBranch;
+        }
+        peek[name].twist += cycles * w;
+        const error = w / 2 - tau * Math.round(w / (2 * tau));
+        peek[name].twistBias = loop ? 2 * error * Math.max(0, (total - loop[0]) / (loop[1] - loop[0])) : 0;
+      }
+      frameStates = peek;
+    }
 
     return {
       authorFrame() { return { host, total: time?.total || 0 }; },
@@ -317,7 +454,13 @@
         clipOwnsPhone = false;
         headLook = undefined;
         worldHips = hipsRest ? hips.parent.localToWorld(v.copy(hipsRest)).toArray() : undefined;
-        return mixer.frame(evaluate(host), config);
+        const sources = evaluate(host);
+        if (config.continuity) canonical(config.continuity, config);
+        else if (config.scrub) { copyPair(peek, fresh); frameStates = peek; }
+        else frameStates = carry;
+        const result = mixer.frame(sources, config);
+        if (config.continuity && !config.scrub) copyPair(carry, peek);
+        return result;
       },
       dispose() {
         for (const object of propBaselines.keys()) restoreProp(object);
