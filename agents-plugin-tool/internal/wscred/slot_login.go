@@ -171,8 +171,7 @@ func PiAuthEntryHasCredential(entry map[string]any) bool {
 // valid authentication credential file for harness. Never returns or logs raw
 // token material.
 func SlotAuthReady(harness, configDir string) bool {
-	configDir = strings.TrimSpace(configDir)
-	if configDir == "" {
+	if strings.TrimSpace(configDir) == "" {
 		return false
 	}
 	switch harness {

@@ -31,8 +31,7 @@ func (ClaudeBackend) isSlot2aTurnRejection(err error) bool {
 // item) with non-empty OAuth tokens before attempting cross-slot --resume (D2).
 // Never returns or logs raw token material.
 func claudeSlotAuthPreflight(configDir string) error {
-	configDir = strings.TrimSpace(configDir)
-	if configDir == "" {
+	if strings.TrimSpace(configDir) == "" {
 		return errors.New("claude_slot_home_unresolved")
 	}
 	switch wscred.InspectClaudeSlotCredentials(configDir).Status {

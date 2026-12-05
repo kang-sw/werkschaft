@@ -5,7 +5,6 @@ package wscred
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -20,7 +19,6 @@ import (
 const (
 	claudeKeychainErrItemNotFound = 44
 	claudeKeychainCommandTimeout  = 5 * time.Second
-	claudeKeychainStdinLimit      = 3800
 )
 
 var claudeKeychainAccountRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
@@ -98,18 +96,15 @@ func (darwinClaudeKeychain) Write(service string, payload []byte) error {
 		return errClaudeKeychainUnavailable
 	}
 	acct := claudeKeychainAccount()
-	hexPayload := hex.EncodeToString(payload)
-	line := fmt.Sprintf("add-generic-password -U -a %q -s %q -X %q\n", acct, service, hexPayload)
+	args, stdin, err := buildClaudeKeychainWriteCommand(acct, service, payload)
+	if err != nil {
+		return err
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), claudeKeychainCommandTimeout)
 	defer cancel()
-	var cmd *exec.Cmd
-	if len(line) <= claudeKeychainStdinLimit {
-		cmd = exec.CommandContext(ctx, "security", "-i")
-		cmd.Stdin = strings.NewReader(line)
-	} else {
-		cmd = exec.CommandContext(ctx, "security", "add-generic-password", "-U", "-a", acct, "-s", service, "-X", hexPayload)
-	}
+	cmd := exec.CommandContext(ctx, "security", args...)
+	cmd.Stdin = bytes.NewReader(stdin)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%w: write failed", errClaudeKeychainUnreadable)
 	}

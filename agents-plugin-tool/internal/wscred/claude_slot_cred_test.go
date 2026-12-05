@@ -1,12 +1,14 @@
 package wscred
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -135,6 +137,91 @@ func TestClaudeKeychainServiceNameDerivationAndSlotIsolation(t *testing.T) {
 	if _, ok := fk.items[svcSlotA]; !ok {
 		t.Fatal("CleanupSlotCredentials(slotB) deleted slotA entry")
 	}
+}
+
+func TestClaudeKeychainServiceNamePreservesLiteralWhitespace(t *testing.T) {
+	const configDir = "/tmp/claude-work "
+	const want = "Claude Code-credentials-b2221adb"
+	if got := ClaudeKeychainServiceName(configDir); got != want {
+		t.Fatalf("ClaudeKeychainServiceName(%q) = %q, want %q", configDir, got, want)
+	}
+}
+
+func TestClaudeTrailingWhitespaceConfigDirLookupBackupAndCleanup(t *testing.T) {
+	fk := newFakeClaudeKeychain()
+	SetClaudeKeychainForTest(t, fk)
+
+	slotDir := filepath.Join(t.TempDir(), "claude-work") + " "
+	if err := os.MkdirAll(slotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(`{"claudeAiOauth":{"accessToken":"trailing-space-token","subscriptionType":"max"}}`)
+	service := ClaudeKeychainServiceName(slotDir)
+	fk.items[service] = payload
+
+	if !SlotAuthReady("claude", slotDir) {
+		t.Fatal("trailing-whitespace configDir should be Keychain-authenticated")
+	}
+	info := InspectClaudeSlotCredentials(slotDir)
+	if info.Status != ClaudeSlotAuthReady || info.Source != ClaudeSlotSourceKeychain || info.KeychainService != service {
+		t.Fatalf("Inspect(%q) = %+v, want Keychain/Ready/%q", slotDir, info, service)
+	}
+	backup := CaptureSlotCredentialBackup("claude", slotDir)
+	if !backup.Ready || backup.KeychainService != service || !bytes.Equal(backup.keychainBytes, payload) {
+		t.Fatalf("CaptureSlotCredentialBackup(%q) = %+v, want ready backup for %q", slotDir, backup, service)
+	}
+	backup.Clear()
+
+	if err := CleanupSlotCredentials("claude", slotDir); err != nil {
+		t.Fatalf("CleanupSlotCredentials(%q): %v", slotDir, err)
+	}
+	if _, ok := fk.items[service]; ok {
+		t.Fatalf("CleanupSlotCredentials(%q) left service %q", slotDir, service)
+	}
+}
+
+func TestClaudeKeychainWriteCommandUsesPrivateStdin(t *testing.T) {
+	payload := []byte(`{"claudeAiOauth":{"accessToken":"raw-secret-access","refreshToken":"raw-secret-refresh"}}`)
+	args, stdin, err := buildClaudeKeychainWriteCommand("test-user", "Claude Code-credentials-b2221adb", payload)
+	if err != nil {
+		t.Fatalf("buildClaudeKeychainWriteCommand() error = %v", err)
+	}
+	if got, want := args, []string{"-i"}; !equalStrings(got, want) {
+		t.Fatalf("command args = %q, want %q", got, want)
+	}
+	if !bytes.Contains(stdin, []byte(hex.EncodeToString(payload))) {
+		t.Fatal("stdin does not contain the hex-encoded credential payload")
+	}
+	argBytes := []byte(strings.Join(args, "\x00"))
+	if bytes.Contains(argBytes, payload) || bytes.Contains(argBytes, []byte(hex.EncodeToString(payload))) {
+		t.Fatal("credential payload appeared in command arguments")
+	}
+}
+
+func TestClaudeKeychainWriteCommandRejectsOversizeWithoutSecretExposure(t *testing.T) {
+	payload := append([]byte("raw-secret-over-limit-"), bytes.Repeat([]byte("x"), claudeKeychainStdinLimit)...)
+	args, stdin, err := buildClaudeKeychainWriteCommand("test-user", "Claude Code-credentials-b2221adb", payload)
+	if !errors.Is(err, errClaudeKeychainPayloadTooLarge) {
+		t.Fatalf("buildClaudeKeychainWriteCommand() error = %v, want %v", err, errClaudeKeychainPayloadTooLarge)
+	}
+	if len(args) != 0 || len(stdin) != 0 {
+		t.Fatalf("oversize command = args %q, stdin %d bytes; want no command data", args, len(stdin))
+	}
+	if strings.Contains(err.Error(), string(payload)) || strings.Contains(err.Error(), hex.EncodeToString(payload)) {
+		t.Fatal("oversize error exposed credential payload")
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func TestClaudeKeychainReadinessFileFallbackAndPathAliases(t *testing.T) {

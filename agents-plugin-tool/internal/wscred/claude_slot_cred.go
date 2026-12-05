@@ -120,23 +120,22 @@ func (r *ClaudeSlotResolver) keychain() ClaudeKeychain {
 // Returns "" when configDir is empty and never returns the unsuffixed default
 // service name ("Claude Code-credentials").
 func ClaudeKeychainServiceName(configDir string) string {
-	trimmed := strings.TrimSpace(configDir)
-	if trimmed == "" {
+	if strings.TrimSpace(configDir) == "" {
 		return ""
 	}
-	normalized := norm.NFC.String(trimmed)
+	normalized := norm.NFC.String(configDir)
 	sum := sha256.Sum256([]byte(normalized))
 	return ClaudeKeychainServicePrefix + "-" + hex.EncodeToString(sum[:4])
 }
 
 // ClaudeKeychainServiceNames returns ordered, deduplicated Keychain service
-// names for configDir, covering cleaned, raw-trimmed, symlink-resolved, and
+// names for configDir, covering cleaned, literal, symlink-resolved, and
 // macOS /private/<dir> symlink-alias paths. Returns nil if configDir is empty.
 func ClaudeKeychainServiceNames(configDir string) []string {
-	raw := strings.TrimSpace(configDir)
-	if raw == "" {
+	if strings.TrimSpace(configDir) == "" {
 		return nil
 	}
+	raw := configDir
 	clean := filepath.Clean(raw)
 	candidates := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
@@ -205,8 +204,7 @@ func (r *ClaudeSlotResolver) Inspect(configDir string) ClaudeSlotCredentialInfo 
 }
 
 func (r *ClaudeSlotResolver) inspectRaw(configDir string) (ClaudeSlotCredentialInfo, []byte) {
-	configDir = strings.TrimSpace(configDir)
-	if configDir == "" {
+	if strings.TrimSpace(configDir) == "" {
 		return ClaudeSlotCredentialInfo{Status: ClaudeSlotAuthUnauthenticated}, nil
 	}
 
