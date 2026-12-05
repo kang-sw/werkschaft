@@ -185,8 +185,8 @@ test("step merging and the flat durationMs override follow the runner", () => {
   assert.deepEqual(engine.selectClassic("session.celebrate", 0, ctx)!.steps,
     [{ ms: 900, pose: "stand", gesture: "point", expression: "happy", fx: "sparkle", stage: "double-hop" }]);
   assert.deepEqual(engine.selectClassic("session.error", 0, ctx)!.steps, [
-    { ms: 200, pose: "stand", gesture: "headrub", expression: "oo", gaze: "down" },
-    { ms: 300, pose: "stand", gesture: "headrub", expression: "cry", gaze: "down" },
+    { ms: 200, pose: "stand", expression: "oo", gaze: "down" },
+    { ms: 300, pose: "stand", expression: "cry", gaze: "down" },
   ]);
   assert.equal(engine.selectClassic("session.replying", 0, ctx)!.steps![0]!.ms, 2500);
   // A flat duration override drops starter steps.
