@@ -286,9 +286,16 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			getenv = func(string) string { return "" }
 		}
 		if d.meta != nil {
-			d.planUsage = newPlanUsageStoreFromMeta(opts.Dir, home, getenv, d.meta, d.metaSnap)
+			d.planUsage, err = newPlanUsageStoreFromMeta(opts.Dir, home, getenv, d.meta, d.metaSnap, planUsageStoreOptions{
+				retention: d.sessionRetention, workspace: d.usageProjectWorkspace,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("reconcile daily usage: %w", err)
+			}
 		} else {
 			d.planUsage = newPlanUsageStore(opts.Dir, home, getenv)
+			d.planUsage.effectiveRetention = d.sessionRetention
+			d.planUsage.resolveUsageWorkspace = d.usageProjectWorkspace
 		}
 		d.planUsage.explicitHome = opts.Home
 		d.planUsage.accountSlots = d.accountSlots

@@ -194,7 +194,7 @@ func TestTokenUsagePiRPCAndWerkAndRunnerHook(t *testing.T) {
 	}}
 	c := &conv{
 		r:   r,
-		rec: Record{ReplyID: "w1", Backend: "claude", AccountSlotID: "slot-work", Model: "claude-sonnet-4-6"},
+		rec: Record{Root: "/session/root", ReplyID: "w1", Backend: "claude", AccountSlotID: "slot-work", Model: "claude-sonnet-4-6"},
 	}
 	c.handle(Event{Replay: true, TokenUsages: []TokenUsageDelta{{Model: "claude-sonnet-4-6", Input: 50}}})
 	if len(recorded) != 0 {
@@ -204,7 +204,7 @@ func TestTokenUsagePiRPCAndWerkAndRunnerHook(t *testing.T) {
 	if len(recorded) != 1 {
 		t.Fatalf("expected 1 recorded delta, got %d", len(recorded))
 	}
-	if recorded[0].Harness != "claude" || recorded[0].AccountKey != "slot-work" || recorded[0].Model != "claude-sonnet-4-6" || !recorded[0].At.Equal(fixedNow) {
+	if recorded[0].ProjectRoot != c.rec.Root || recorded[0].Harness != "claude" || recorded[0].AccountKey != "slot-work" || recorded[0].Model != "claude-sonnet-4-6" || !recorded[0].At.Equal(fixedNow) {
 		t.Fatalf("runner enriched delta mismatch: %+v", recorded[0])
 	}
 }

@@ -24,6 +24,7 @@ const (
 // figures into the daemon's batched per-model usage store. AccountKey is
 // optional: empty for OpenRouter and the non-secret ClientID for OpenAI SIWC.
 type WerkUsageDelta struct {
+	ProjectRoot      string
 	Provider         string
 	AccountKey       string
 	Model            string
@@ -198,6 +199,7 @@ func (s *planUsageStore) recordWerkUsage(d WerkUsageDelta) {
 	if s == nil {
 		return
 	}
+	d.ProjectRoot = normalizeUsageProjectRoot(d.ProjectRoot)
 	delta, ok := sanitizeWerkUsageDelta(d)
 	if !ok {
 		return
@@ -244,9 +246,23 @@ func (s *planUsageStore) recordWerkUsage(d WerkUsageDelta) {
 		s.werkBuckets[bk] = bCur
 	}
 
+	daily := werkDailyFromBucket(bDelta, d.ProjectRoot)
+	if daily.DayStart > 0 {
+		if s.werkDaily == nil {
+			s.werkDaily = map[wsmeta.WerkModelUsageDailyKey]wsmeta.WerkModelUsageDaily{}
+		}
+		addWerkDaily(s.werkDaily, daily)
+	}
 	if s.meta == nil {
 		return
 	}
+	if daily.DayStart > 0 {
+		if s.werkDailyPending == nil {
+			s.werkDailyPending = map[wsmeta.WerkModelUsageDailyKey]wsmeta.WerkModelUsageDaily{}
+		}
+		addWerkDaily(s.werkDailyPending, daily)
+	}
+
 	if s.werkPending == nil {
 		s.werkPending = map[wsmeta.WerkModelUsageKey]wsmeta.WerkModelUsage{}
 	}
@@ -308,6 +324,8 @@ func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	s.usageFlushMu.Lock()
+	defer s.usageFlushMu.Unlock()
 	s.mu.Lock()
 	s.stopWerkFlushLocked()
 	meta := s.meta
@@ -325,14 +343,24 @@ func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 		bucketBatch = append(bucketBatch, v)
 	}
 	s.werkBucketPending = nil
-	pruneBefore := werkRetentionCutoffMs(s.nowTime().UnixMilli())
+	dailyBatch := make([]wsmeta.WerkModelUsageDaily, 0, len(s.werkDailyPending))
+	roots := map[string]bool{}
+	for _, v := range s.werkDailyPending {
+		dailyBatch = append(dailyBatch, v)
+		roots[v.ProjectRoot] = true
+	}
+	s.werkDailyPending = nil
+	now := s.nowTime()
+	pruneBefore := werkRetentionCutoffMs(now.UnixMilli())
+	dailyPruneBefore := s.dailyRetentionCutoffMs(now)
+	workspaces := s.usageWorkspaceBatchLocked(roots, now.UnixMilli())
 	s.mu.Unlock()
 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := meta.AddWerkModelUsageAndBucketDeltas(ctx, batch, bucketBatch, pruneBefore, nil, 0, nil)
-	if err != nil && !errors.Is(err, wsmeta.ErrClosed) {
+	err := meta.AddWerkModelUsageAndBucketDeltas(ctx, batch, bucketBatch, pruneBefore, dailyBatch, dailyPruneBefore, workspaces)
+	if err != nil {
 		s.mu.Lock()
 		if len(batch) > 0 {
 			if s.werkPending == nil {
@@ -356,14 +384,29 @@ func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 				s.werkBucketPending[k] = cur
 			}
 		}
-		if !s.closed && s.werkFlushTimer == nil {
+		if len(dailyBatch) > 0 {
+			if s.werkDailyPending == nil {
+				s.werkDailyPending = map[wsmeta.WerkModelUsageDailyKey]wsmeta.WerkModelUsageDaily{}
+			}
+			for _, v := range dailyBatch {
+				addWerkDaily(s.werkDailyPending, v)
+			}
+		}
+		if !s.closed && !errors.Is(err, wsmeta.ErrClosed) && s.werkFlushTimer == nil {
 			s.werkFlushTimer = time.AfterFunc(s.werkDebounce(), s.flushWerkUsageFromTimer)
 		}
 		s.mu.Unlock()
 		return err
 	}
-	if err == nil && pruneBefore > 0 {
+	if err == nil {
 		s.mu.Lock()
+		s.applyUsageWorkspacesLocked(workspaces)
+		for k := range s.werkDaily {
+			if k.DayStart < dailyPruneBefore {
+				delete(s.werkDaily, k)
+			}
+		}
+		s.pruneUsageWorkspacesLocked()
 		for k := range s.werkBuckets {
 			if k.BucketStart < pruneBefore {
 				delete(s.werkBuckets, k)

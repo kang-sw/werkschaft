@@ -411,6 +411,7 @@ func (c *conv) emitTokenUsages(deltas []TokenUsageDelta) {
 		now = c.r.opts.Now
 	}
 	for _, d := range deltas {
+		d.ProjectRoot = c.rec.Root
 		if d.Harness == "" {
 			d.Harness = c.rec.Backend
 		}

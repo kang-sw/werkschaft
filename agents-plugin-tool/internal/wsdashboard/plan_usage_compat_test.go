@@ -572,7 +572,10 @@ func TestPlanUsageSlotSnapshotsT0CompatibilityAndOldReaderLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newPlanUsageStoreFromMeta(metaDir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(metaDir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.harnesses = testHarnessTraits()
 	s.accountSlots = slots
 	s.seedSlots() // active claude slot is "work"
@@ -691,7 +694,10 @@ func TestPlanUsageAgySlotPreviewsT0Compatibility(t *testing.T) {
 func TestPlanUsageAgySlotPreviewsT0MetaUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	meta, snap := openMetaForUsageSlotsTest(t, dir)
-	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := int64(1796385600000)
 	g := planUsageEntry{Harness: "agy", Group: "gemini", Source: agyUsageSource, AsOf: now,
 		Windows: []planUsageWindow{{Kind: "five_hour", Percent: 30, ResetsAt: now + 3600000}}}

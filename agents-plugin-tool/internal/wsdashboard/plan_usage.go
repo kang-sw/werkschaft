@@ -158,6 +158,16 @@ type planUsageStore struct {
 	tokenPending       map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket
 	tokenFlushTimer    *time.Timer
 	tokenFlushDebounce time.Duration
+	// Daily history and workspace attribution are guarded by mu. Callbacks are
+	// configured before use; flushes serialize commits and cache publication.
+	usageFlushMu          sync.Mutex
+	effectiveRetention    func() time.Duration
+	resolveUsageWorkspace func(string) string
+	harnessDaily          map[wsmeta.HarnessTokenUsageDailyKey]wsmeta.HarnessTokenUsageDaily
+	harnessDailyPending   map[wsmeta.HarnessTokenUsageDailyKey]wsmeta.HarnessTokenUsageDaily
+	werkDaily             map[wsmeta.WerkModelUsageDailyKey]wsmeta.WerkModelUsageDaily
+	werkDailyPending      map[wsmeta.WerkModelUsageDailyKey]wsmeta.WerkModelUsageDaily
+	usageWorkspaces       map[string]wsmeta.UsageProjectWorkspace
 	// Optional credential store (*wscred.Store in production; fake in tests) for
 	// OpenRouter and OpenAI SIWC usage probes. Set before use, read-only.
 	credentials any
@@ -464,11 +474,20 @@ func newPlanUsageStoreBase(dir, home string, getenv func(string) string) *planUs
 
 // newPlanUsageStoreFromMeta initializes the usage store from the startup
 // SQLite snapshot without reading legacy plan-usage*.json files.
-func newPlanUsageStoreFromMeta(dir, home string, getenv func(string) string, store *wsmeta.Store, snap *wsmeta.Snapshot) *planUsageStore {
+func newPlanUsageStoreFromMeta(dir, home string, getenv func(string) string, store *wsmeta.Store, snap *wsmeta.Snapshot, options ...planUsageStoreOptions) (*planUsageStore, error) {
 	s := newPlanUsageStoreBase(dir, home, getenv)
 	s.meta = store
+	if len(options) > 0 {
+		s.effectiveRetention = options[0].retention
+		s.resolveUsageWorkspace = options[0].workspace
+		s.now = options[0].now
+	}
 	s.loadFromMetaLocked(snap)
-	return s
+	if err := s.reconcileUsageDaily(snap); err != nil {
+		s.lifetimeCancel()
+		return nil, err
+	}
+	return s, nil
 }
 
 func (s *planUsageStore) loadFromMetaLocked(snap *wsmeta.Snapshot) {
@@ -533,6 +552,7 @@ func (s *planUsageStore) loadFromMetaLocked(snap *wsmeta.Snapshot) {
 	s.loadHistoryFromMetaLocked(&s.agyHist, agyHistorySpec, snap)
 	s.loadWerkUsageFromMetaLocked(snap)
 	s.loadTokenUsageFromMetaLocked(snap)
+	s.loadUsageDailyFromMetaLocked(snap)
 }
 
 // beginClose marks the store closed and cancels its daemon-lifetime context so

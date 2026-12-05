@@ -44,6 +44,7 @@ type werkLoop struct {
 	audit           *auditCapture
 	steer           uint64
 	agent           *werk.Agent
+	projectRoot     string
 	provider        string
 	onUsage         func(wsdashboard.WerkUsageDelta)
 	accountMu       sync.Mutex
@@ -226,10 +227,11 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		cmds: make(chan werk.Command, 32), events: make(chan Event, 256),
 		mapper: newWerkMapper(spec.SessionID), lead: !spec.Ephemeral && spec.Lead != nil,
-		ephemeral: spec.Ephemeral,
-		secrets:   secrets,
-		provider:  providerName,
-		onUsage:   onUsage,
+		ephemeral:   spec.Ephemeral,
+		secrets:     secrets,
+		provider:    providerName,
+		onUsage:     onUsage,
+		projectRoot: spec.Root,
 	}
 	if activeAccount != nil {
 		prevWrap := wrapTurn
@@ -439,6 +441,7 @@ func (p *werkLoop) emit(line werk.Line) {
 			cost = *line.CostUSD
 		}
 		p.onUsage(wsdashboard.WerkUsageDelta{
+			ProjectRoot:      p.projectRoot,
 			Provider:         p.provider,
 			AccountKey:       p.currentTurnAccount(),
 			Model:            line.Model,
