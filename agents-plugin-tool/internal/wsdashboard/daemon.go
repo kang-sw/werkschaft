@@ -318,13 +318,15 @@ type NudgeBody struct {
 // endpoint file.
 type Daemon struct {
 	// bootID is immutable after startup; package tests may supply a fixed identity.
-	bootID                 string
-	gitReads               gitReadCache
-	remoteBridge           atomic.Pointer[wsremote.Bridge]
-	remoteConnID           atomic.Uint64
-	companionPacks         CompanionPackStore
-	companionStudio        companionStudioState
-	companionStudioSession atomic.Pointer[func(string, string) (CompanionStudioSession, error)]
+	bootID                  string
+	gitReads                gitReadCache
+	remoteBridge            atomic.Pointer[wsremote.Bridge]
+	remoteConnID            atomic.Uint64
+	companionPacks          CompanionPackStore
+	companionStudio         companionStudioState
+	companionStudioStopHook atomic.Pointer[func(replyID string)]
+	studioStopGrace         time.Duration
+	companionStudioSession  atomic.Pointer[func(string, string) (CompanionStudioSession, error)]
 	// companionFetch downloads pack sources, only on a user's click.
 	companionFetch companionFetcher
 	// companionSources holds the last fetched source zip for its install.
@@ -459,7 +461,8 @@ type Daemon struct {
 	// companionPersonaHook is notified (non-blocking) whenever a Soul
 	// persona/preset/import write, persona approval, or companion config change
 	// may alter the Brain's resolved persona head (SetCompanionPersonaChanged).
-	companionPersonaHook atomic.Pointer[func()]
+	companionPersonaHook  atomic.Pointer[func()]
+	companionLevelOffHook atomic.Pointer[func()]
 	// companionPuppeteerTier, when bound by cmd/ws-mcp, resolves Puppeteer's
 	// harness/model/effort/provider from dashboard.companion_body_tier.
 	companionPuppeteerTier atomic.Pointer[func() (CompanionPuppeteerTier, error)]

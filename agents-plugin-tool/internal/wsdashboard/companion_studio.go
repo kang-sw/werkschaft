@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const companionStudioRoute = "/api/companion/studio"
@@ -46,6 +47,26 @@ func (d *Daemon) SetCompanionStudioSession(fn func(packID, root string) (Compani
 	} else {
 		d.companionStudioSession.Store(&fn)
 	}
+}
+
+// SetCompanionStudioStop installs the non-blocking history-preserving stop hook.
+// Nil removes it.
+func (d *Daemon) SetCompanionStudioStop(fn func(replyID string)) {
+	if d == nil {
+		return
+	}
+	if fn == nil {
+		d.companionStudioStopHook.Store(nil)
+	} else {
+		d.companionStudioStopHook.Store(&fn)
+	}
+}
+
+func (d *Daemon) companionStudioStopGrace() time.Duration {
+	if d.studioStopGrace > 0 {
+		return d.studioStopGrace
+	}
+	return 5 * time.Second
 }
 
 func (d *Daemon) registerCompanionStudioRoutes(mux *http.ServeMux) {

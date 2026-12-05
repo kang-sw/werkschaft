@@ -157,6 +157,25 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 	}
 }
 
+// ClearCompanionBrainReplyIDIf clears only the closed Brain, leaving a newer
+// session registered by a concurrent launch untouched.
+func (d *Daemon) ClearCompanionBrainReplyIDIf(expected string) bool {
+	if d == nil || expected == "" {
+		return false
+	}
+	for {
+		cur := d.companionBrainReplyID.Load()
+		if cur == nil || *cur != expected {
+			return false
+		}
+		if d.companionBrainReplyID.CompareAndSwap(cur, nil) {
+			d.director.resetBrainFor("")
+			d.companionBrainUnread.reset(d.companionEpoch(), "")
+			return true
+		}
+	}
+}
+
 // CompanionBrainReplyID returns the currently registered Companion Brain
 // replyID, or "" when none is active.
 func (d *Daemon) CompanionBrainReplyID() string {

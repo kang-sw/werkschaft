@@ -174,15 +174,16 @@ func extractWSKeyFromInstructions(text string) string {
 }
 
 type companionFixture struct {
-	t          *testing.T
-	dir        string
-	root       string
-	backend    *companionTestBackend
-	agents     *wsagent.Runner
-	daemon     *wsdashboard.Daemon
-	rt         *companionRuntime
-	now        atomic.Pointer[time.Time]
-	authCookie *http.Cookie
+	t            *testing.T
+	dir          string
+	root         string
+	backend      *companionTestBackend
+	agents       *wsagent.Runner
+	daemon       *wsdashboard.Daemon
+	rt           *companionRuntime
+	now          atomic.Pointer[time.Time]
+	authCookie   *http.Cookie
+	configSource atomic.Pointer[wsdashboard.CompanionConfig]
 }
 
 func newCompanionFixture(t *testing.T, directorMode string) *companionFixture {
@@ -230,6 +231,7 @@ func newCompanionFixtureWithConfig(t *testing.T, cfg wsdashboard.CompanionConfig
 		backend: &companionTestBackend{},
 	}
 	f.now.Store(&nowVal)
+	f.configSource.Store(&cfg)
 
 	var rtPtr atomic.Pointer[companionRuntime]
 	var daemonPtr atomic.Pointer[wsdashboard.Daemon]
@@ -290,7 +292,7 @@ func newCompanionFixtureWithConfig(t *testing.T, cfg wsdashboard.CompanionConfig
 		Sessions: mcp.NewDashboardSessionSource(nil),
 		Config: &wsdashboard.ConfigBackend{
 			LoadCompanion: func() (wsdashboard.CompanionConfig, error) {
-				return cfg, nil
+				return *f.configSource.Load(), nil
 			},
 		},
 	})
@@ -350,6 +352,8 @@ func (f *companionFixture) callMCP(hostedKey, method string, params any) rpcWire
 	envMap := map[string]string{
 		"WS_CACHE_HOME":  os.Getenv("WS_CACHE_HOME"),
 		"WS_CONFIG_HOME": os.Getenv("WS_CONFIG_HOME"),
+		"PATH":           os.Getenv("PATH"),
+		"SystemRoot":     os.Getenv("SystemRoot"),
 	}
 	convID := ""
 	if hostedKey != "" {

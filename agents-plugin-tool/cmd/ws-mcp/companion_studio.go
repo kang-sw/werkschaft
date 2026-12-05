@@ -146,3 +146,16 @@ func (r *companionRuntime) OnCompanionFilesWritten(role, replyID, wsKey string) 
 		}
 	}()
 }
+
+// StopStudioSession reclaims a disconnected Studio's process, retaining its
+// conversation so reopening the pack can resume it.
+func (r *companionRuntime) StopStudioSession(replyID string) {
+	if replyID == "" || r.agents == nil {
+		return
+	}
+	r.spawn(func() {
+		if _, err := r.agents.Stop(replyID); err != nil {
+			fmt.Fprintf(r.logw, "companion runtime: stop rig-studio %s: %v\n", replyID, err)
+		}
+	})
+}

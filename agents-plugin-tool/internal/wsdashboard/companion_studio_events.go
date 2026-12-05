@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 )
 
 const companionStudioEventCap = 24
@@ -43,11 +44,13 @@ type companionStudioEventRecord struct {
 	data []byte
 }
 type companionStudioEventHub struct {
-	mu      sync.Mutex
-	seq     int64
-	ring    []companionStudioEventRecord
-	wake    chan struct{}
-	clients int
+	mu            sync.Mutex
+	seq           int64
+	ring          []companionStudioEventRecord
+	wake          chan struct{}
+	clients       int
+	disconnectGen uint64
+	stopTimer     *time.Timer
 }
 
 func (d *Daemon) companionStudioHub(id string) *companionStudioEventHub {
@@ -182,9 +185,14 @@ func (d *Daemon) handleCompanionStudioEvents(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	h.clients++
+	h.disconnectGen++
+	if h.stopTimer != nil {
+		h.stopTimer.Stop()
+		h.stopTimer = nil
+	}
 	seq := h.seq
 	h.mu.Unlock()
-	defer func() { h.mu.Lock(); h.clients--; h.mu.Unlock() }()
+	defer d.companionStudioDisconnected(id, h)
 	if last, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64); err == nil && last >= 0 && last <= seq {
 		seq = last
 	}
@@ -206,9 +214,80 @@ func (d *Daemon) handleCompanionStudioEvents(w http.ResponseWriter, r *http.Requ
 		}
 		seq = next
 		select {
+		case <-d.stop:
+			return
 		case <-r.Context().Done():
 			return
 		case <-wake:
 		}
+	}
+}
+
+// companionStudioDisconnected owns only the bounded last-viewer grace timer.
+func (d *Daemon) companionStudioDisconnected(id string, h *companionStudioEventHub) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.clients--
+	if h.clients != 0 {
+		return
+	}
+	h.disconnectGen++
+	gen := h.disconnectGen
+	if h.stopTimer != nil {
+		h.stopTimer.Stop()
+		h.stopTimer = nil
+	}
+	select {
+	case <-d.stop:
+		return
+	default:
+	}
+	h.stopTimer = time.AfterFunc(d.companionStudioStopGrace(), func() {
+		d.stopDisconnectedCompanionStudio(id, h, gen)
+	})
+}
+
+func (d *Daemon) stopDisconnectedCompanionStudio(id string, h *companionStudioEventHub, gen uint64) {
+	select {
+	case <-d.stop:
+		return
+	default:
+	}
+	// Lock order is always studio state before the per-pack event hub.
+	d.companionStudio.mu.Lock()
+	h.mu.Lock()
+	if h.clients != 0 || h.disconnectGen != gen {
+		h.mu.Unlock()
+		d.companionStudio.mu.Unlock()
+		return
+	}
+	h.stopTimer = nil
+	replyID := ""
+	if binding := d.companionStudio.byPack[id]; binding != nil {
+		replyID = binding.session.ReplyID
+	}
+	h.mu.Unlock()
+	d.companionStudio.mu.Unlock()
+	select {
+	case <-d.stop:
+		return
+	default:
+	}
+	if hook := d.companionStudioStopHook.Load(); hook != nil && *hook != nil && replyID != "" {
+		(*hook)(replyID)
+	}
+}
+
+func (d *Daemon) cancelCompanionStudioStops() {
+	d.companionStudio.mu.Lock()
+	defer d.companionStudio.mu.Unlock()
+	for _, h := range d.companionStudio.events {
+		h.mu.Lock()
+		h.disconnectGen++
+		if h.stopTimer != nil {
+			h.stopTimer.Stop()
+			h.stopTimer = nil
+		}
+		h.mu.Unlock()
 	}
 }

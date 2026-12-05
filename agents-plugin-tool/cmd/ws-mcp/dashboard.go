@@ -518,6 +518,8 @@ func dashboardCommand(args []string) {
 	daemon.SetCompanionStudioSession(companion.StudioSession)
 	daemon.SetCompanionPuppeteerTier(companion.PuppeteerTier)
 	daemon.SetCompanionPersonaChanged(companion.OnPersonaChanged)
+	daemon.SetCompanionLevelOff(companion.OnCompanionDisabled)
+	daemon.SetCompanionStudioStop(companion.StopStudioSession)
 	companion.Start()
 	execJobsChanged := func() {
 		if d := host.live.Load(); d != nil {

@@ -49,7 +49,7 @@ func useBrainModel(f *companionFixture, model string) {
 }
 
 // TestCompanionHandoffCarriesChatHistory drives A -(spec change)-> B
-// -(close, crash recovery)-> C through the real runtime and daemon: each new
+// -(crash recovery)-> C through the real runtime and daemon: each new
 // Brain's ring, and so its /s/<id> history, opens on the earlier
 // conversation; a chained hop writes no duplicate; and no carried row is
 // ever sent to a Brain process (each has only the checkpoint in its prompt).
@@ -96,17 +96,9 @@ func TestCompanionHandoffCarriesChatHistory(t *testing.T) {
 		t.Fatalf("B history status %d lacks carried row: %s", resp.StatusCode, hist.HTML)
 	}
 
-	// B talks on, then closes; the next ensure recovers onto C from B's
-	// now-unpinned ring.
+	// B talks on, then crashes; the next ensure recovers onto C from B's ring.
 	brainChat(t, f, b.ReplyID, "b", 2)
-	if _, err := f.agents.CloseConversation(b.ReplyID); err != nil {
-		t.Fatal(err)
-	}
-	waitCompanionUntil(t, 5*time.Second, "B close observed", func() bool {
-		f.rt.mu.Lock()
-		defer f.rt.mu.Unlock()
-		return f.rt.workPrevID == b.ReplyID
-	})
+	f.rt.OnCompanionClose(mcp.CompanionRoleWork, b.ReplyID, b.WSKey, "crash")
 	c, err := f.rt.EnsureBrainSession(f.daemon)
 	if err != nil || c.ReplyID == b.ReplyID || c.ReplyID == a.ReplyID {
 		t.Fatalf("recovery to C = %+v, %v", c, err)
@@ -177,5 +169,51 @@ func TestCompanionRestartWithUnchangedSpecReattaches(t *testing.T) {
 	}
 	if n := len(brainRecords(t, f, a.ReplyID)); n != 2 {
 		t.Fatalf("reattached ring holds %d rows, want 2 (nothing reseeded)", n)
+	}
+}
+
+func TestCompanionBrainExplicitCloseStartsFresh(t *testing.T) {
+	f := newCompanionFixture(t, "rules")
+	if _, _, err := f.daemon.CompanionPhone().EnqueueUserMessage("legacy crimson kite"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.rt.EnsureBrainSession(f.daemon)
+	if err != nil || !a.SeededFromLegacy {
+		t.Fatalf("initial legacy seed: %+v %v", a, err)
+	}
+	brainChat(t, f, a.ReplyID, "closed-history", 4)
+	if _, err := f.agents.CloseConversation(a.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	// No async wait: CloseConversation must publish the fresh-session state
+	// before a following Brain handshake can run.
+	if got := f.daemon.CompanionBrainReplyID(); got != "" {
+		t.Fatalf("closed Brain still registered: %q", got)
+	}
+	b, err := f.rt.EnsureBrainSession(f.daemon)
+	if err != nil || b.ReplyID == a.ReplyID || b.SeededFromLegacy {
+		t.Fatalf("fresh Brain: %+v %v", b, err)
+	}
+	if rows := brainRecords(t, f, b.ReplyID); len(rows) != 0 {
+		t.Fatalf("fresh Brain inherited ring: %+v", rows)
+	}
+	rec, _ := f.agents.CompanionRecord(b.ReplyID)
+	if strings.Contains(rec.CompanionSystemPrompt, companionHandoffPreamble) || strings.Contains(rec.CompanionSystemPrompt, "closed-history") || strings.Contains(rec.CompanionSystemPrompt, "legacy crimson kite") {
+		t.Fatalf("fresh Brain inherited prompt: %s", rec.CompanionSystemPrompt)
+	}
+	f.rt.mu.Lock()
+	skip, seeded := f.rt.workSkipLegacySeed, f.rt.workSeededFromLegacy
+	f.rt.mu.Unlock()
+	if skip || seeded {
+		t.Fatalf("launch did not consume reset: skip=%v seeded=%v", skip, seeded)
+	}
+	brainChat(t, f, b.ReplyID, "fresh", 2)
+	f.rt.OnCompanionClose(mcp.CompanionRoleWork, b.ReplyID, b.WSKey, "crash")
+	c, err := f.rt.EnsureBrainSession(f.daemon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := brainRecords(t, f, c.ReplyID); len(rows) != 2 || rows[0].Text != "fresh-000" {
+		t.Fatalf("post-reset crash carry: %+v", rows)
 	}
 }
