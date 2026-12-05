@@ -423,7 +423,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.callFS(req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.edit", "fs.write":
 		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta)
-	case studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool:
+	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool:
 		return s.callStudio(ctx, req.ID, params.Name, params.Arguments)
 	case "web.fetch":
 		return s.callWebFetch(ctx, req.ID, params.Arguments)

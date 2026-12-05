@@ -37,7 +37,7 @@ var _ StudioHost = (*wsdashboard.Daemon)(nil)
 
 func isStudioTool(name string) bool {
 	switch name {
-	case studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool:
+	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool:
 		return true
 	}
 	return false
@@ -55,6 +55,9 @@ func (s *Server) studioReplyID() (string, error) {
 }
 
 func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string, args map[string]any) response {
+	if name == studioFileDeleteTool || name == studioFileRenameTool {
+		return s.callStudioFile(id, name, args)
+	}
 	replyID, err := s.studioReplyID()
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))

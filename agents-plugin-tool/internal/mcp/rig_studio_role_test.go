@@ -90,7 +90,7 @@ func TestRigStudioDiscoveryHasStudioToolSet(t *testing.T) {
 	entry, _ := s.lookupSession(key)
 	names := discoveryToolNames(s.callDiscoveryTools(key, entry, true))
 	want := []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
-		"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact"}
+		"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview", "studio.file_delete", "studio.file_rename", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact"}
 	if len(names) != len(want) {
 		t.Fatalf("Studio inventory = %v, want %v", names, want)
 	}

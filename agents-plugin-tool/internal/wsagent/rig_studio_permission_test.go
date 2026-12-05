@@ -448,3 +448,29 @@ func TestRigStudioWriteCompletionBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestRigStudioStateAndMutationApproval(t *testing.T) {
+	rec := Record{Root: t.TempDir(), CompanionRole: companionRoleRigStudio}
+	tools := append([]string(nil), RigStudioPreapprovedTools...)
+	tools = append(tools, "studio.file_delete", "studio.file_rename")
+	for _, canonical := range tools {
+		mutation := canonical == "studio.file_delete" || canonical == "studio.file_rename"
+		for _, tool := range []string{canonical, "ws/" + canonical, "wsflow/" + canonical, "mcp__ws__" + strings.ReplaceAll(canonical, ".", "_"), "mcp_wsflow_" + strings.ReplaceAll(canonical, ".", "_")} {
+			got, write, ok := rigStudioWSMCPTool(tool)
+			if !ok || got != canonical || write != mutation {
+				t.Fatalf("%s: canonical=%s write=%v recognized=%v", tool, got, write, ok)
+			}
+			if allowed := companionApprovalAllows(rec, ApprovalRequest{Tool: tool, Input: json.RawMessage(`{"path":"clips-v2/a.clip2.json","new_path":"clips-v2/b.clip2.json"}`)}); allowed == mutation {
+				t.Fatalf("%s: auto-approved=%v", tool, allowed)
+			}
+		}
+		input, _ := json.Marshal(map[string]any{
+			"serverName": "ws", "message": "Allow the ws MCP server to run tool \"" + canonical + "\"?",
+			"_meta": map[string]any{"codex_approval_kind": "mcp_tool_call", "tool_params": map[string]any{}},
+		})
+		rec.Backend = BackendCodex
+		if allowed := companionApprovalAllows(rec, ApprovalRequest{Tool: "mcpServer/elicitation/request", Input: input}); allowed == mutation {
+			t.Fatalf("Codex %s: auto-approved=%v", canonical, allowed)
+		}
+	}
+}
