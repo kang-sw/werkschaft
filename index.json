@@ -497,19 +497,6 @@
     "261205-feat-rig-studio-code-mode-ws-do-exposure": {
       "registered_at": "2026-12-05T12:43:31Z"
     },
-    "261205-feat-rig-studio-multiframe-sequence-capture": {
-      "registered_at": "2026-12-05T11:48:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T12:05:30Z",
-        "impl": {
-          "branch": "impl/develop/ozone-spew-tarot"
-        }
-      }
-    },
     "261205-feat-scenery-persistent-cache-and-json-loaf-slicing": {
       "registered_at": "2026-12-05T08:44:59Z",
       "lease": {
@@ -546,7 +533,17 @@
       "registered_at": "2026-12-05T10:29:13Z"
     },
     "261205-refactor-rig-studio-single-row-toolbar-and-popover-layout": {
-      "registered_at": "2026-12-05T12:35:13Z"
+      "registered_at": "2026-12-05T12:35:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T13:04:34Z",
+        "impl": {
+          "branch": "impl/develop/growl-salsa-alibi"
+        }
+      }
     }
   }
 }
