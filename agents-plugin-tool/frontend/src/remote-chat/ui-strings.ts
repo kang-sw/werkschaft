@@ -1,5 +1,5 @@
 import { RemoteRequestError } from "./adapters.ts";
-import type { ContactSession, ConversationRecord, HostRecord, MemberRef, MountOptions, SessionDirectoryEntry } from "./types.ts";
+import type { BootstrapErrorKind, ContactSession, ConversationRecord, HostRecord, MemberRef, MountOptions, SessionDirectoryEntry } from "./types.ts";
 
 const english: Record<string, string> = {
   "채팅": "Chats", "주소록": "Address book", "PC 추가": "Add PC", "이 PC": "This PC", "새 단톡방": "New group",
@@ -79,9 +79,59 @@ const english: Record<string, string> = {
   "Cloudflare Worker 삭제": "Delete Cloudflare Worker",
   "이 Cloudflare Worker가 삭제되고 페어링된 모바일 기기 연결이 모두 해제됩니다. 이 PC의 로컬 에이전트 세션 기록은 그대로 유지됩니다.": "This Cloudflare Worker will be deleted and all paired mobile devices will be revoked. Local agent session history on this PC will remain untouched.",
   "Worker 삭제 확인": "Confirm Worker deletion",
+  "HTTPS URL 또는 루프백 IP의 HTTP URL을 입력하세요. 쿼리와 프래그먼트는 사용할 수 없습니다.": "Enter an HTTPS URL or a loopback IP HTTP URL without a query or fragment.",
+  "PC 페어링 확인": "Confirm PC pairing",
+  "PC를 페어링하거나 주소록에서 세션을 선택해 첫 대화를 여세요.": "Pair a PC or choose a session from the address book to start chatting.",
+  "Serve에서 발급한 HTTPS 페어링 링크 또는 ws-pair://v1 URI를 붙여넣으세요. 루프백 HTTP 링크도 지원합니다.": "Paste an HTTPS pairing link or ws-pair://v1 URI from Serve. Loopback HTTP links also work.",
+  "Service Worker 알림": "Service Worker notice",
+  "Web Push 및 Service Worker 진단": "Web Push and Service Worker diagnostics",
+  "권한": "Permission",
+  "기본값 복원": "Reset to default",
+  "길게 눌러 대화 비우기 (1.5s)": "Hold to clear messages (1.5s)",
+  "길게 눌러 채팅방 삭제 (1.5s)": "Hold to delete chat (1.5s)",
+  "다시 동기화": "Sync again",
+  "다크": "Dark",
+  "대화 옵션": "Chat options",
+  "데이터 백업 (Zero-Secret)": "Data backup (Zero-Secret)",
+  "등록 실패": "Registration failed",
+  "라이트": "Light",
+  "레거시 URI 복사": "Copy legacy URI",
+  "릴레이 보관 기간이 지나 일부 메시지가 만료되었습니다. 다시 동기화하거나 백업을 확인하세요.": "Some messages expired from relay retention. Sync again or check your backup.",
+  "모바일 연결 (Serve)": "Connect mobile (Serve)",
+  "사용자 지정 PWA Host URL": "Custom PWA host URL",
+  "사용할 수 없음": "Unavailable",
+  "상태 새로고침": "Refresh status",
+  "설정": "Settings",
+  "설치된 앱용 페어링 링크 복사": "Copy pairing link for installed app",
+  "승인": "Approve",
+  "알림 꺼짐": "Notifications off",
+  "알림 켜짐": "Notifications on",
+  "에이전트와 대화를 시작해 보세요": "Start a conversation with your agents",
+  "여기서 페어링하거나, 설치된 홈 화면 앱의 PC 추가에 링크를 붙여넣으세요. iOS에서는 앱과 브라우저의 저장소가 분리되며 Web Push는 설치된 앱에서 지원됩니다.": "Pair here, or paste the link into Add PC in your installed home-screen app. On iOS, app and browser storage are separate, and Web Push requires the installed app.",
+  "왼쪽 세션 레일에서 세션을 끌어와 대화를 열 수 있습니다.": "Drag a session from the left session rail to start a chat.",
+  "원격 연결 (Serve)": "Remote connection (Serve)",
+  "응답 보류": "Hold replies",
+  "이 Cloudflare Worker가 삭제되고 페어링된 모바일 기기 연결이 모두 해제됩니다. 이 PC의 에이전트 세션 기록은 그대로 유지됩니다.": "This Cloudflare Worker will be deleted and all paired mobile devices will be revoked. Agent session history on this PC will remain untouched.",
+  "이 PC에 연결할까요? 승인하기 전에는 연결되지 않습니다.": "Connect to this PC? No connection is made until you approve.",
+  "이 브라우저 환경에서는 오프라인 캐시와 Web Push를 사용할 수 없습니다. 설치된 앱 또는 보안 연결에서 다시 시도하세요.": "Offline cache and Web Push are unavailable in this browser context. Try the installed app or a secure connection.",
+  "이력 누락": "History gap",
+  "이력 누락 배너 닫기": "Dismiss history gap",
+  "적용": "Apply",
+  "주소록에서 세션 선택": "Choose a session from the address book",
+  "주소록에서 세션을 선택하거나 PC를 추가하세요.": "Choose a session from the address book or add a PC.",
+  "준비됨": "Ready",
+  "진행 중인 대화가 없습니다": "No active conversations",
+  "카메라로 QR을 스캔하면 PWA가 열립니다. 연결할 PC를 확인하고 승인하세요.": "Scan the QR with your camera to open the PWA. Check the PC and approve pairing.",
+  "페어링 링크 또는 URI": "Pairing link or URI",
+  "페어링 링크가 올바르지 않습니다. PC의 Serve에서 새 링크를 발급하세요.": "Invalid pairing link. Generate a new link in Serve on your PC.",
+  "페어링된 PC": "Paired PCs",
+  "페어링됨": "Paired",
+  "하단 탭": "Bottom tabs",
+  "현재 PWA 주소": "Effective PWA URL",
+  "화면 테마": "Appearance",
 };
 export function translator(options: Pick<MountOptions, "locale" | "strings">): (key: string) => string {
-  return (key) => options.strings?.[key] ?? (options.locale?.startsWith("en") ? english[key] : undefined) ?? key;
+  return (key) => options.strings?.[key] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? english[key] : undefined) ?? key;
 }
 export type Translate = ReturnType<typeof translator>;
 export function formatRemoteError(cause: unknown, t: Translate): string {
@@ -120,4 +170,13 @@ export function stopped(entry: SessionDirectoryEntry): boolean {
 }
 export function harnessShort(harness: string): string {
   return ({ codex: "Co", claude: "Cl", "pi-rpc": "Pi", agy: "Ag", werk: "Wk" } as Record<string, string>)[harness] ?? "Ws";
+}
+
+
+export function classifyBootstrapError(cause: unknown, options?: { offline?: boolean }): BootstrapErrorKind {
+  const error = cause && typeof cause === "object" ? cause as { name?: unknown; message?: unknown } : undefined;
+  const text = [error?.name, error?.message, typeof cause === "string" ? cause : ""].filter((value) => typeof value === "string").join(" ");
+  if (/indexeddb|quotaexceedederror|securityerror|invalidstateerror|storage|database/i.test(text)) return "storage";
+  if (options?.offline || /network|offline|fetch|dynamic(?:ally)?[ -]import|dynamically imported module|timeout|timed out|ERR_INTERNET_DISCONNECTED/i.test(text)) return "network";
+  return "init";
 }

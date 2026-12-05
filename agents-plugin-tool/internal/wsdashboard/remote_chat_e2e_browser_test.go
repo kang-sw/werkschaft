@@ -319,7 +319,7 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		if e != nil || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 			t.Fatal("visual captures must be outside the repository")
 		}
-		mock := httptest.NewServer(http.FileServer(http.Dir(filepath.Join(repo, "ai-docs/assets/mockups/261202/remote-chat"))))
+		mock := httptest.NewServer(http.FileServer(http.Dir(filepath.Join(repo, "ai-docs/assets/mockups/261205/remote-chat-tablet-mobile"))))
 		t.Cleanup(mock.Close)
 		mockURL = mock.URL
 	}

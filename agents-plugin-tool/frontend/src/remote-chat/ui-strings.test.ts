@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { RemoteRequestError } from "./adapters.ts";
-import { formatRemoteError, translator } from "./ui-strings.ts";
+import { classifyBootstrapError, formatRemoteError, translator } from "./ui-strings.ts";
 
 test("every UI translation key has a nonempty English fallback, including conditional keys", () => {
   const keys = new Set<string>();
@@ -23,7 +23,7 @@ test("every UI translation key has a nonempty English fallback, including condit
   }
 });
 
-test("caller overrides take precedence and untranslated locales retain source keys", () => {
+test("caller overrides take precedence and Korean locales retain source keys", () => {
   assert.equal(translator({ locale: "en", strings: { "채팅": "Rooms" } })("채팅"), "Rooms");
   assert.equal(translator({ locale: "en", strings: { "채팅": "" } })("채팅"), "");
   assert.equal(translator({ locale: "ko" })("채팅"), "채팅");
@@ -54,4 +54,31 @@ test("formatRemoteError maps known codes to localized strings and respects trust
   const untrustedUnknown = new RemoteRequestError(410, "expired");
   assert.equal(formatRemoteError(untrustedUnknown, en), "Remote request failed (HTTP 410)");
   assert.equal(formatRemoteError(new Error("boom"), en), "boom");
+});
+
+test("all non-Korean locales use English and overrides include empty strings", () => {
+  for (const locale of ["en", "en-US", "ja", "fr", "de", "zh-Hans"]) {
+    assert.equal(translator({ locale })("채팅"), "Chats");
+    assert.equal(translator({ locale, strings: { "채팅": "" } })("채팅"), "");
+    assert.equal(translator({ locale, strings: { "채팅": "Rooms" } })("채팅"), "Rooms");
+  }
+  for (const locale of [undefined, "ko", "ko-KR", "KO"]) assert.equal(translator({ locale })("채팅"), "채팅");
+});
+
+test("bootstrap failures distinguish storage, network and initialization", () => {
+  for (const name of ["QuotaExceededError", "SecurityError", "InvalidStateError"]) {
+    assert.equal(classifyBootstrapError(new DOMException("failure", name)), "storage");
+  }
+  for (const text of ["IndexedDB unavailable", "storage denied", "database failed"]) {
+    assert.equal(classifyBootstrapError(new Error(text), { offline: true }), "storage");
+  }
+  for (const text of ["Failed to fetch", "dynamically imported module failed", "ERR_NETWORK",
+    "ERR_INTERNET_DISCONNECTED", "offline", "timeout", "dynamic-import failure"]) {
+    assert.equal(classifyBootstrapError(new TypeError(text)), "network");
+  }
+  assert.equal(classifyBootstrapError(new DOMException("failure", "NetworkError")), "network");
+  assert.equal(classifyBootstrapError(null, { offline: true }), "network");
+  for (const cause of [undefined, null, {}, 7, new Error("boom"), new TypeError("bad argument")]) {
+    assert.equal(classifyBootstrapError(cause), "init");
+  }
 });

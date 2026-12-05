@@ -38,7 +38,7 @@ function worker() {
   let online = false;
   runInNewContext(read("sw.js"), { URL, Response,
     fetch: async () => { if (!online) throw Error("offline"); return new Response("fresh"); },
-    caches: { open: async () => cache, keys: async () => ["ws-remote-shell-v0", "ws-remote-shell-v1", "other"], delete: async (name: string) => { deleted.push(name); } },
+    caches: { open: async () => cache, keys: async () => ["ws-remote-shell-v0", "ws-remote-shell-v1", "ws-remote-shell-v2", "other"], delete: async (name: string) => { deleted.push(name); } },
     self: { addEventListener: (type: string, handler: any) => { handlers[type] = handler; },
       skipWaiting: async () => { skipped = true; }, registration: { scope, showNotification: async (...args: unknown[]) => { notices.push(args); } },
       clients: { claim: async () => { claimed = true; }, matchAll: async (options: any) => { assert.equal(options.type, "window"); assert.equal(options.includeUncontrolled, true); return windows; }, openWindow: async (url: string) => { opened.push(url); } },
@@ -54,7 +54,7 @@ function worker() {
 test("worker precaches, prunes only stale shells, serves offline navigation and refreshes network cache", async () => {
   const w = worker(); await w.dispatch("install"); assert.ok(w.skipped());
   assert.deepEqual([...w.entries.keys()].map((url) => url.replace(w.scope, "./")), ["./", "./index.html", "./manifest.webmanifest", "./app.mjs", "./icon.svg", "./icon-192.png", "./icon-512.png"]);
-  await w.dispatch("activate"); assert.ok(w.claimed()); assert.deepEqual(w.deleted, ["ws-remote-shell-v0"]);
+  await w.dispatch("activate"); assert.ok(w.claimed()); assert.deepEqual(w.deleted, ["ws-remote-shell-v0", "ws-remote-shell-v1"]);
   for (const [path, mode, expected] of [["app.mjs", "cors", "./app.mjs"], ["room", "navigate", "./index.html"]]) {
     const response = await w.dispatch("fetch", { request: { url: w.scope + path, method: "GET", mode } }); assert.equal(await response.text(), expected);
   }
@@ -74,7 +74,7 @@ test("push payload never reaches lock screen and click focuses or opens scoped a
   assert.ok(focused); assert.equal(closed, 1); assert.equal(JSON.stringify(messages), '[{"type":"remote_focus_latest"}]'); assert.equal(w.opened.length, 0);
   w.setWindows([]); await w.dispatch("notificationclick", { notification: { close() {} } }); assert.deepEqual(w.opened, [new URL("./?focus=latest", w.scope).href]);
 });
-test("mobile bootstrap reconnects and focuses on URL and worker message, reconnects on visibility, and cleans up", async () => {
+test("mobile bootstrap clears loading content before mounting, reconnects on focus/visibility, and cleans up", async () => {
   const source = readFileSync(new URL("../remote-chat.ts", import.meta.url), "utf8");
   const code = transformSync(source, { loader: "ts", format: "esm", target: "es2022" }).code.replace(/^export \*.*$/gm, "").replace(/^import .*?;$/gms, "").replace(/export \{[^}]*\};?/gs, "").replace(/export /g, "");
   let connects = 0, focuses = 0, disconnects = 0;
@@ -92,11 +92,15 @@ test("mobile bootstrap reconnects and focuses on URL and worker message, reconne
     async connect() { connects++; }
     close() {}
   }
+  const container = { ownerDocument: document, textContent: "Loading Werkschaft Remote…" };
   const context = { URL, navigator: {}, RemoteChatBroker: Broker,
-    mountRemoteChat: () => ({ focusLatestUnread() { focuses++; }, destroy() {} }),
+    mountRemoteChat: (element: typeof container) => {
+      assert.equal(element, container); assert.equal(element.textContent, "", "the mounted shell replaces the loading text");
+      return { focusLatestUnread() { focuses++; }, destroy() {} };
+    },
   };
   const boot = runInNewContext(code + "\nbootstrapMobileRemoteChat", context);
-  const view = await boot({ ownerDocument: document }, { store: { listHosts: async () => [] } });
+  const view = await boot(container, { store: { listHosts: async () => [] } });
   assert.equal(connects, 1); assert.equal(focuses, 1);
   subscribers.forEach((fn) => fn({ type: "adapter", hostId: "remote", event: { type: "state", state: "reconnecting" } }));
   listeners.get("message")!({ data: { type: "remote_focus_latest" } });
@@ -104,4 +108,23 @@ test("mobile bootstrap reconnects and focuses on URL and worker message, reconne
   listeners.get("visibilitychange")!({}); assert.equal(connects, 3);
   document.visibilityState = "hidden"; listeners.get("visibilitychange")!({}); assert.equal(connects, 3);
   view.destroy(); assert.equal(listeners.size, 0);
+});
+
+test("shell scrubs pairing before network work and preserves it for localized retries", () => {
+  const html = read("index.html");
+  const headEnd = html.indexOf("</head>");
+  const syncScript = html.indexOf("<script>");
+  const capture = html.indexOf("window.__wsInitialPairPayload = location.origin + location.pathname + location.hash;");
+  const scrub = html.indexOf("history.replaceState");
+  assert.ok(syncScript > 0 && capture > syncScript && scrub > capture && scrub < headEnd);
+  for (const resource of ['rel="apple-touch-icon"', 'rel="icon"', 'rel="manifest"', "import('./app.mjs')", "navigator.serviceWorker.register"]) {
+    assert.ok(scrub < html.indexOf(resource), "scrub must precede " + resource);
+  }
+  assert.ok(html.includes("delete window.__wsInitialPairPayload;"));
+  assert.match(html, /bootstrapMobileRemoteChat\(root, \{ registration, initialPairPayload, swRegistrationError, locale: navigator.language/);
+  assert.doesNotMatch(html, /localStorage\.setItem\([^;]*initialPairPayload/);
+  for (const key of ["en:", "ko:", "storage:", "network:", "init:", "retry:", "loading:"]) assert.ok(html.includes(key), key);
+  assert.ok(html.includes("meta.removeAttribute('media')"));
+  assert.ok(html.includes("metas.forEach((extra) => extra.remove())"));
+  assert.ok(html.includes("meta.content = theme === 'dark' ? '#111216' : '#e7e7e2'"));
 });

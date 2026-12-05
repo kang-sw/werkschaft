@@ -1,11 +1,8 @@
 // Real Go daemon + bridge + relay. Only the external agent/CLI and OAuth process
 // are driven through the Go fixture's control seam; production requests are never intercepted.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const cfg = JSON.parse(process.argv[2]);
-const visual = process.env.WS_REMOTE_VISUAL_DIR;
 const row = id => `#r-rail .rs[data-rid="${id}"]`;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(label, predicate) {
@@ -29,24 +26,19 @@ function monitor(page) {
   page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error('BROWSER:', m.text()); } });
   return errors;
 }
-async function shot(page, name) {
-  if (!visual) return;
-  fs.mkdirSync(visual, { recursive: true });
-  await page.screenshot({ path: path.join(visual, name + '.png') });
-}
-async function healthy(page) {
-  const sizes = await page.evaluate(() => [...document.querySelectorAll('.rc-root,.rc-shell,.rc-mid-col,.rc-chat-col')].filter(e => e.getClientRects().length).map(e => ({
-    name: e.className, scroll: e.scrollWidth, client: e.clientWidth
-  })));
-  for (const size of sizes) assert.ok(size.scroll <= size.client, JSON.stringify(size));
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
-  const text = await page.locator('.rc-root').innerText();
-  for (const jargon of ['1:1', '1:N', 'Host #0', '(Hosted)', '(수동 폴링)', '원격 노출 ON']) assert.ok(!text.includes(jargon), jargon);
-  assert.ok(!/(^|\s)로컬($|\s)/m.test(text));
-}
+const redesign = require('./remote-chat-redesign.browser.cjs');
+const { shot, healthy } = redesign;
 async function tab(page, name) {
   if (await page.locator('#rc-drawer').count() && !await page.locator('#rc-drawer').isVisible()) await page.locator('#rc-trigger-btn').click();
-  await page.locator('.rc-icon-rail').getByRole('button', { name, exact: true }).click(); }
+  const mobile = await page.locator('.rc-root').getAttribute('data-layout') === 'mobile';
+  if (mobile && await page.locator('.rc-mobile-back').isVisible()) await page.locator('.rc-mobile-back').click();
+  if (mobile && ['PC 추가', '백업/가져오기'].includes(name)) {
+    await page.locator('[data-rc-tab="settings"]').click();
+    await page.locator('.rc-settings').getByRole('button', { name, exact: true }).click();
+  } else if (!mobile && name === '백업/가져오기') {
+    await tab(page, '주소록');
+    await page.locator('.rc-mid-header').getByRole('button', { name, exact: true }).click();
+  } else await page.locator(mobile ? '.rc-mob-tabbar' : '.rc-icon-rail').getByRole('button', { name, exact: true }).click(); }
 async function api(page, method, route, data) {
   return page.evaluate(async ({ method, route, data }) => {
     const response = await fetch('/api/remote/' + route, { method, headers: { 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data) });
@@ -56,8 +48,10 @@ async function api(page, method, route, data) {
 }
 async function address(page, name) {
   await tab(page, '주소록');
-  const local = page.locator('.rc-ab-toggle').filter({ hasText: '이 PC' });
-  if (await local.count() && await local.getAttribute('aria-expanded') === 'false') await local.click();
+  const group = page.locator('.rc-ab-host').filter({ has: page.locator('.rc-ab-label', { hasText: name }) }).first();
+  const toggle = group.locator('.rc-ab-toggle');
+  await toggle.waitFor();
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
   await page.locator('.rc-ab-session-row').filter({ has: page.locator('.rc-ab-label', { hasText: name }) }).first().click();
   await page.waitForFunction(name => document.querySelector('.rc-chat-title')?.textContent === name, name);
 }
@@ -66,34 +60,7 @@ async function send(page, text) {
   await page.locator('.rc-send-btn').click();
   await page.locator('.rc-msg-human').filter({ hasText: text }).waitFor();
 }
-async function issue(page) {
-  await tab(page, 'Serve');
-  const response = page.waitForResponse(r => r.url().endsWith('/api/remote/pair/create') && r.request().method() === 'POST');
-  await page.getByRole('button', { name: 'QR 발급 / 재발급', exact: true }).click();
-  const issued = await (await response).json();
-  await page.waitForFunction(uri => document.querySelector('.rc-serve-uri')?.value === uri, issued.pair_uri);
-  await page.locator('.rc-serve-qr svg').waitFor();
-  const uri = await page.locator('.rc-serve-uri').inputValue();
-  assert.ok(uri.startsWith('ws-pair://v1'));
-  assert.match(await page.locator('.rc-serve-card').filter({ hasText: '1회용 기기 페어링' }).innerText(), /0[45]:[0-5][0-9]/);
-  // Render the actual inline Go SVG at a decodable size, without a native QR API.
-  const png = await page.locator('.rc-serve-qr svg').evaluate(async svg => {
-    // A viewBox-only SVG has a default 300x150 intrinsic image box. Give the
-    // rasterizer an explicit square at an integer module scale, retaining the
-    // actual Go paths/colors and quiet zone without distortion or interpolation.
-    const source = svg.cloneNode(true);
-    const side = svg.viewBox.baseVal.width * 8;
-    source.setAttribute('width', String(side)); source.setAttribute('height', String(side));
-    const image = new Image();
-    image.src = 'data:image/svg+xml;base64,' + btoa(new XMLSerializer().serializeToString(source));
-    await image.decode();
-    const canvas = document.createElement('canvas'); canvas.width = canvas.height = side;
-    const context = canvas.getContext('2d'); context.imageSmoothingEnabled = false;
-    context.drawImage(image, 0, 0);
-    return canvas.toDataURL('image/png').split(',')[1];
-  });
-  return { uri, png: Buffer.from(png, 'base64') };
-}
+const issue = page => redesign.issue(page, tab);
 async function pair(page, pairing, label, image = false) {
   await tab(page, 'PC 추가');
   const dialog = page.locator('.rc-modal-card');
@@ -102,49 +69,21 @@ async function pair(page, pairing, label, image = false) {
     await dialog.getByLabel('QR 이미지 업로드', { exact: true }).setInputFiles({ name: 'pair.png', mimeType: 'image/png', buffer: pairing.png });
     await page.waitForFunction(uri => document.querySelector('.rc-modal-card textarea')?.value === uri || !!document.querySelector('.rc-modal-card .rc-modal-error')?.textContent, pairing.uri);
     assert.equal(await dialog.locator('.rc-modal-error').innerText(), '', 'Go QR upload decodes in pure JavaScript');
-    assert.equal(await dialog.getByRole('textbox', { name: 'ws-pair://v1 URI', exact: true }).inputValue(), pairing.uri);
-  } else await dialog.getByRole('textbox', { name: 'ws-pair://v1 URI', exact: true }).fill(pairing.uri);
+    assert.equal(await dialog.getByRole('textbox', { name: '페어링 링크 또는 URI', exact: true }).inputValue(), pairing.uri);
+  } else await dialog.getByRole('textbox', { name: '페어링 링크 또는 URI', exact: true }).fill(pairing.uri);
   await dialog.getByRole('button', { name: '페어링 연결', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.rc-modal-card') || !!document.querySelector('.rc-modal-card .rc-modal-error')?.textContent);
   if (await dialog.count()) throw new Error('Pairing: ' + await dialog.locator('.rc-modal-error').innerText());
   await dialog.waitFor({ state: 'detached' });
   await tab(page, '주소록');
-  await page.locator('.rc-ab-session-row').filter({ hasText: '설계' }).first().waitFor();
+  const group = page.locator('.rc-ab-host').filter({ has: page.locator('.rc-ab-label', { hasText: '설계' }) }).first();
+  const toggle = group.locator('.rc-ab-toggle'); await toggle.waitFor();
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  await group.locator('.rc-ab-session-row').filter({ hasText: '설계' }).first().waitFor();
 }
-async function drag(page, selector, kind, target) {
-  await tab(page, '주소록');
-  const data = await page.locator(selector).first().evaluate(source => {
-    const dt = new DataTransfer();
-    source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    return dt.getData('application/x-ws-drag');
-  });
-  const payload = JSON.parse(data);
-  assert.equal(payload.kind, kind);
-  assert.ok(payload.sessionIds.length > 0);
-  await page.locator('.rc-root').evaluate((root, data) => {
-    const dt = new DataTransfer(); dt.setData('application/x-ws-drag', data);
-    root.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-  }, data);
-  await page.locator('.rc-new-room-dropzone').waitFor();
-  assert.equal(await page.locator('.rc-mid-title').innerText(), '채팅');
-  assert.equal(await page.locator('.rc-new-room-dropzone').evaluate(e => getComputedStyle(e).borderStyle), 'dashed');
-  const dest = page.locator(target).first();
-  await dest.evaluate((el, data) => {
-    const dt = new DataTransfer(); dt.setData('application/x-ws-drag', data);
-    el.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-  }, data);
-  assert.ok(await dest.evaluate(e => e.classList.contains('rc-drop-hover')));
-  if (target.includes('rc-conv-item')) await dest.locator('.rc-conv-drop-cue').waitFor();
-  await dest.evaluate((el, data) => {
-    const dt = new DataTransfer(); dt.setData('application/x-ws-drag', data);
-    el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-  }, data);
-  await page.locator(selector).first().dispatchEvent('dragend');
-  await page.locator('.rc-new-room-dropzone').waitFor({ state: 'hidden' });
-}
+const drag = (page, selector, kind, target) => redesign.drag(page, selector, kind, target, tab);
 async function backup(page) {
-  await tab(page, '주소록');
-  await page.getByRole('button', { name: '백업/가져오기', exact: true }).click();
+  await tab(page, '백업/가져오기');
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="백업 JSON"]')?.value.startsWith('{'));
   const raw = await page.getByRole('textbox', { name: '백업 JSON', exact: true }).inputValue();
   for (const forbidden of ['slotToken', 'slot_token', 'device_private_key', 'vapid_private_jwk', 'privateKey']) assert.ok(!raw.includes(forbidden), forbidden);
@@ -182,7 +121,7 @@ async function backup(page) {
       window.dispatchEvent(new CustomEvent('ws-titlebar-change', { detail: { inset: 138 } }));
       document.querySelector('.dwrap > .top').style.setProperty('--sh-right-w', '140px');
       const slot = document.querySelector('#slot-top-right'), btn = document.querySelector('#rc-trigger-btn');
-      return { slot: getComputedStyle(slot).pointerEvents, trigger: getComputedStyle(btn).pointerEvents,
+      return { frameInset: getComputedStyle(document.querySelector('.tb-frame-inset')).pointerEvents, slot: getComputedStyle(slot).pointerEvents, trigger: getComputedStyle(btn).pointerEvents,
         captionClearance: innerWidth - btn.getBoundingClientRect().right,
         drag: getComputedStyle(btn).webkitAppRegion, clearance: slot.getBoundingClientRect().right - btn.getBoundingClientRect().right };
     });
@@ -202,13 +141,12 @@ async function backup(page) {
     }
     assert.ok(handlesChecked > 0, 'real iframe tracker handles were checked');
     assert.ok(geometry.captionClearance >= 138, 'trigger clears native caption controls');
-    assert.equal(geometry.slot, 'none'); assert.equal(geometry.trigger, 'auto'); assert.equal(geometry.drag, 'no-drag'); assert.ok(Math.abs(geometry.clearance) < 1);
+    assert.equal(geometry.frameInset, 'none'); assert.equal(geometry.slot, 'auto'); assert.equal(geometry.trigger, 'auto'); assert.equal(geometry.drag, 'none'); assert.ok(Math.abs(geometry.clearance) < 1);
     await pc.locator('#rc-trigger-btn').click(); assert.equal(await pc.locator('#rc-drawer').isVisible(), false);
     await pc.locator('#rc-trigger-btn').click();
     await tab(pc, '주소록');
-    assert.equal(await pc.locator('.rc-ab-toggle').first().getAttribute('aria-expanded'), 'false');
-    assert.ok((await pc.locator('.rc-ab-toggle').first().innerText()).endsWith('▸'));
-    await pc.locator('.rc-ab-toggle').first().click();
+    assert.equal(await pc.locator('.rc-ab-toggle').first().getAttribute('aria-expanded'), 'true');
+
     assert.ok((await pc.locator('.rc-ab-toggle').first().innerText()).endsWith('▾'));
     await pc.waitForFunction(() => [...document.querySelectorAll('.rc-ab-line2')].some(e => e.title === 'Project · topic'));
     await address(pc, '지난 작업');
@@ -309,7 +247,7 @@ async function backup(page) {
     for (const icon of manifest.icons) assert.equal((await mobileContext.request.get(cfg.mobile + '/' + icon.src.replace(/^\.\//, ''))).status(), 200);
     await phone.waitForFunction(async () => {
       const reg = await navigator.serviceWorker.ready;
-      return reg.scope === location.origin + '/' && (await (await caches.open('ws-remote-shell-v1')).keys()).length >= 7;
+      return reg.scope === location.origin + '/' && (await (await caches.open('ws-remote-shell-v2')).keys()).length >= 7;
     });
     assert.equal(await phone.locator('[data-rc-tab="serve"]').count(), 0);
     await mobileContext.grantPermissions(['notifications']);
@@ -426,7 +364,7 @@ async function backup(page) {
     const exported = await backup(phone);
     assert.ok(exported.messages.some(m => m.text === 'manual queued hello'));
     await address(phone, '설계'); await send(phone, 'newer local message');
-    await tab(phone, '주소록'); await phone.getByRole('button', { name: '백업/가져오기', exact: true }).click();
+    await tab(phone, '백업/가져오기');
     await phone.getByRole('textbox', { name: '가져올 JSON', exact: true }).fill(JSON.stringify(exported));
     await phone.getByRole('dialog').getByRole('button', { name: '가져오기', exact: true }).click();
     await phone.getByRole('dialog').getByRole('status').waitFor();
@@ -517,12 +455,13 @@ async function backup(page) {
     if (await local.getAttribute('aria-expanded') === 'true') await local.click();
     await shot(pc, 'real-desktop-addressbook-dark');
     assert.deepEqual(desktopErrors, []); assert.deepEqual(mobileErrors, []);
+    await redesign.run({ browser, pc, phone, cfg, tab, api, address, send, delivery, control, until, monitor });
     await mobileContext.close();
     await pc.setViewportSize({ width: 1680, height: 900 });
     await pc.bringToFront(); await tab(pc, 'Serve');
     await pc.getByRole('button', { name: 'Cloudflare로 로그인 & 자동 연결', exact: true }).click();
-    await pc.locator('.rc-serve-link').waitFor();
-    assert.match(await pc.locator('.rc-serve-link').getAttribute('href'), /^https:\/\/dash.cloudflare.com/);
+    await pc.locator('.rc-serve-link:not(.rc-serve-worker-link)').waitFor();
+    assert.match(await pc.locator('.rc-serve-link:not(.rc-serve-worker-link)').getAttribute('href'), /^https:\/\/dash.cloudflare.com/);
     await pc.getByRole('button', { name: '취소', exact: true }).click();
     await pc.waitForFunction(() => document.querySelector('.rc-serve-progress')?.textContent.includes('cancelled'));
     await pc.getByRole('button', { name: '다시 시도', exact: true }).click();
@@ -543,25 +482,6 @@ async function backup(page) {
 
     assert.deepEqual(allErrors, []);
 
-    if (cfg.mockup) {
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-      const mock = await context.newPage(); await mock.goto(cfg.mockup);
-      for (const theme of ['dark', 'light']) {
-        await mock.locator('[data-theme-val="' + theme + '"]').click();
-        await shot(mock, 'mockup-desktop-' + theme);
-      }
-      await mock.locator('[data-viewport="mobile"]').click();
-      await mock.setViewportSize({ width: 390, height: 1100 });
-      await mock.locator('#mobile-phone-bezel').evaluate(e => { e.style.height = '844px'; e.style.maxHeight = 'none'; e.style.flexShrink = '0'; });
-      for (const theme of ['dark', 'light']) {
-        await mock.locator('[data-theme-val="' + theme + '"]').click();
-        const bezel = mock.locator('#mobile-phone-bezel');
-        await bezel.scrollIntoViewIfNeeded();
-        const box = await bezel.boundingBox();
-        await mock.screenshot({ path: path.join(visual, 'mockup-mobile-' + theme + '.png'), clip: { x: Math.round(box.x), y: Math.round(box.y), width: 390, height: 844 } });
-      }
-      await context.close();
-    }
     console.log('PASS live acceptance and dark/light desktop/mobile visual captures');
     await desktop.close();
   } finally { await browser.close(); }

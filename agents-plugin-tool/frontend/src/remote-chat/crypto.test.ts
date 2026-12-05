@@ -7,7 +7,7 @@ import {
   encodeBase64URL, encodeWsAuthProtocol, envelopeAAD, generateVapidKeyPair,
   generateX25519KeyPair, normalizeWireEnvelopeId, openEnvelope, openPairingHostReply,
   openWire, parsePairURI, sealEnvelope, sealWire, sha256Hex, validateRelayURL,
-  x25519SharedSecret,
+  x25519SharedSecret, validatePWAOrigin, formatPWAPairURL, decodePairHash, DEFAULT_PWA_ORIGIN,
 } from "./crypto.ts";
 import type { Direction } from "./crypto.ts";
 
@@ -145,7 +145,7 @@ test("randomized keypairs and envelopes roundtrip with distinct nonces", async (
 
 test("pair URI requires exact origin and exactly five single-valued fields", () => {
   assert.deepEqual(parsePairURI(pairURI), { relayURL: "https://relay.example/base", hostID: v.host_id, hostPublicKey: bytes(v.host_public_key), pairingCode: pair.pairing_code, hostName: "Work PC" });
-  assert.throws(() => parsePairURI(pairURI + "\n"));
+  assert.deepEqual(parsePairURI(pairURI + "\n"), parsePairURI(pairURI));
   for (const raw of [pairURI.replace("ws-pair", "WS-PAIR"), pairURI.replace("v1?", "v1/?"), pairURI.replace("v1?", "v1:1?"), pairURI.replace("v1?", "user@v1?"), pairURI + "#fragment", pairURI + "#", pairURI + "&extra=x", pairURI + "&name=other", pairURI.replace("name=Work+PC", "other=Work"), pairURI.replace("name=Work+PC", "name=%ff"), pairURI.replace("name=Work+PC", "name=%"), pairURI + ";x=1", pairURI.replace(v.host_public_key, encodeBase64URL(new Uint8Array(32))), pairURI.replace(v.host_id, "bad%3Aid"), pairURI.replace(v.host_public_key, v.host_public_key + "%3D")]) assert.throws(() => parsePairURI(raw), raw);
 });
 
@@ -196,4 +196,57 @@ test("WebSocket protocol auth encodes the UTF-8 bearer string, and VAPID keys ar
   const publicKey = await crypto.subtle.importKey("raw", new Uint8Array(raw), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
   const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, enc.encode("VAPID test"));
   assert.ok(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, publicKey, signature, enc.encode("VAPID test")));
+});
+
+
+test("PWA origins normalize paths and restrict plaintext authorities", () => {
+  for (const [raw, expected] of [
+    ["  ", ""], [" HTTPS://example.com ", "https://example.com/"],
+    ["https://example.com/remote///", "https://example.com/remote/"],
+    ["http://127.0.0.1:8080", "http://127.0.0.1:8080/"],
+    ["http://127.0.0.2:8080", "http://127.0.0.2:8080/"],
+    ["http://127.255.255.254/app", "http://127.255.255.254/app/"],
+    ["http://[::1]:8080/", "http://[::1]:8080/"],
+    ["http://[0:0:0:0:0:0:0:1]:8080/", "http://[::1]:8080/"],
+    ["http://[::ffff:127.0.0.2]:8080/", "http://[::ffff:7f00:2]:8080/"],
+  ]) assert.equal(validatePWAOrigin(raw!), expected);
+  for (const raw of [
+    "http://localhost", "http://example.com", "http://127.1", "http://2130706433",
+    "http://0x7f000001", "http://0177.0.0.1", "http://127.01.0.1", "http://127.0.0.256",
+    "http://[::ffff:192.168.1.1]:8080", "http://[::2]:8080", "ws://127.0.0.1", "ftp://example.com",
+    "https:example.com", "https:///example.com", "https://user:pass@example.com",
+    "https://@example.com", "https://example.com?", "https://example.com#",
+    "https://example.com/a b", "https://example.com/\\x", "https://exa\nmple.com",
+    "https://example.com/\u0000", "https://example.com:99999",
+  ]) assert.throws(() => validatePWAOrigin(raw), raw);
+});
+
+test("Scan-to-Open round trips raw pairing URIs and rejects hostile wrappers", () => {
+  const key = encodeBase64URL(generateX25519KeyPair().publicKey);
+  const raw = "ws-pair://v1?" + new URLSearchParams({ relay: "https://relay.example", host: "host", pk: key, code: "code", name: "Work PC" });
+  const payload = encodeBase64URL(new TextEncoder().encode(raw));
+  assert.equal(formatPWAPairURL("", "  " + raw + "  "), DEFAULT_PWA_ORIGIN + "#pair=" + payload);
+  assert.equal(formatPWAPairURL("https://example.com/remote///", raw), "https://example.com/remote/#pair=" + payload);
+  for (const origin of ["https://example.com/", "http://127.0.0.1:8080/", "http://127.0.0.2:8080/", "http://[::1]:8080/"]) {
+    assert.equal(formatPWAPairURL(origin, raw), origin + "#pair=" + payload);
+    assert.deepEqual(parsePairURI(" \n" + origin + "#pair=" + payload + " \n"), parsePairURI(raw));
+  }
+  assert.deepEqual(parsePairURI(" " + raw + " "), parsePairURI(raw));
+  assert.equal(decodePairHash(" #pair=" + payload + " "), raw);
+  assert.equal(decodePairHash("pair=" + payload), raw);
+  for (const hash of ["", "#pair=", "#other=" + payload, "#pair=" + payload + "=", "#pair=" + payload + "&x=1",
+    "#pair=%61", "#pair=a b", "#pair=a\nb", "#pair=A", "#pair=_w",
+    "#pair=" + encodeBase64URL(new TextEncoder().encode("https://example.com/#pair=" + payload)),
+    "#pair=" + encodeBase64URL(new TextEncoder().encode("ws-pair://v1?bad=1"))]) {
+    assert.throws(() => decodePairHash(hash), hash);
+  }
+  for (const url of ["https://example.com", "https://example.com/#pair=", "https://example.com/?x=1#pair=" + payload,
+    "http://localhost/#pair=" + payload, "http://127.1/#pair=" + payload,
+    "https://user@example.com/#pair=" + payload, "https://example.com/ #pair=" + payload,
+    "https://example.com/\\#pair=" + payload, "https://example.com/\n#pair=" + payload,
+    "https://example.com/#pair=" + payload + "&x", "https://example.com/#pair=" + payload + "=",
+    "https://example.com/#pair=%61", raw + "#bad"]) assert.throws(() => parsePairURI(url), url);
+  assert.throws(() => formatPWAPairURL("", "https://example.com/#pair=" + payload));
+  assert.throws(() => formatPWAPairURL("", "ws-pair://v1?bad=1"));
+  assert.throws(() => formatPWAPairURL("http://localhost", raw));
 });

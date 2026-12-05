@@ -111,7 +111,7 @@ for (const [attribute, value] of [
   });
 }
 
-function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = {}) {
+function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = {}, pwaPairURL?: string) {
   const doc = documentFixture();
   const root = node("div"); root.ownerDocument = doc;
   let listener: (change: unknown) => void = () => {};
@@ -153,7 +153,7 @@ function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = 
     serveStatus: async () => { reads++; return status; },
     listDevices: async () => ({ devices: [] }),
     listSessions: async () => ({ entries: [] }),
-    createPairing: async () => { pairingCalls++; return { pair_uri: "ws-pair://v1?code=one-time", qr_svg: "QR fixture", expires_at: new Date(Date.now() + 300_000).toISOString() }; },
+    createPairing: async () => { pairingCalls++; return { pair_uri: "ws-pair://v1?code=one-time", pwa_pair_url: pwaPairURL, qr_svg: "QR fixture", expires_at: new Date(Date.now() + 300_000).toISOString() }; },
   };
   const options = { localAdapter: { hostId: "desk", api }, broker: {
     subscribe: (fn: typeof listener) => { listener = fn; return () => {}; },
@@ -380,7 +380,7 @@ test("Cloudflare Worker teardown modal confirms, handles auth/failure/multi-acco
   assert.equal(dialog.getAttribute("role"), "dialog");
   assert.equal(dialog.getAttribute("aria-modal"), "true");
   assert.equal(f.find(".rc-serve-worker-pill", dialog).textContent, "ws-remote-relay-1234abcd");
-  assert.match(f.find(".rc-modal-notice", dialog).textContent, /로컬 에이전트 세션 기록은 그대로 유지/);
+  assert.match(f.find(".rc-modal-notice", dialog).textContent, /에이전트 세션 기록은 그대로 유지/);
   dialog.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
   assert.equal(f.root.querySelectorAll(".rc-modal-backdrop").length, 0);
   assert.deepEqual(f.teardownCalls, []);
@@ -426,4 +426,22 @@ test("Cloudflare Worker teardown modal confirms, handles auth/failure/multi-acco
   assert.equal(f.button("원격 연결 끊기 (Worker 유지)").hidden, true);
   assert.equal(f.button("QR 발급 / 재발급").disabled, true);
   assert.ok(f.reads() > readsBefore, "teardown success must refresh serve status and devices");
+});
+
+test("Scan-to-Open is the primary copy URI while legacy copy expires alongside it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-01T00:00:00Z") });
+  installParser(t, validQR);
+  const pwa = "https://pwa.example/remote/#pair=opaque";
+  const f = serveFixture(t, {}, pwa);
+  const copied: string[] = [];
+  Object.assign(f.doc, { defaultView: { navigator: { clipboard: { writeText: async (value: string) => { copied.push(value); } } } } });
+  await f.serve.refresh(); f.serve.setVisible(true);
+  f.button("QR 발급 / 재발급").click(); await f.flush();
+  assert.equal(f.find(".rc-serve-uri").value, pwa);
+  f.button("URI 복사").click(); await f.flush();
+  f.button("레거시 URI 복사").click(); await f.flush();
+  assert.deepEqual(copied, [pwa, "ws-pair://v1?code=one-time"]);
+  t.mock.timers.tick(300_000);
+  assert.equal(f.button("URI 복사").hidden, true);
+  assert.equal(f.button("레거시 URI 복사").hidden, true);
 });

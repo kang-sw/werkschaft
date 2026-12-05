@@ -489,6 +489,9 @@ export class LocalRemoteAPI {
     return this.request(`sessions/${encodeURIComponent(id)}/binding`, "PUT", { binding_mode }, signal);
   }
   serveStatus(signal?: AbortSignal): Promise<ServeStatusView> { return this.request("serve/status", "GET", undefined, signal); }
+  updatePWAOrigin(pwa_origin: string, signal?: AbortSignal): Promise<ServeStatusView> {
+    return this.request("serve/pwa-origin", "PUT", { pwa_origin }, signal);
+  }
   configureServe(input: ServeConfigInput, signal?: AbortSignal): Promise<ServeStatusView> { return this.request("serve/config", "PUT", input, signal); }
   checkHealth(relay_url: string, host_token = "", signal?: AbortSignal): Promise<ServeHealthResult> {
     return this.request("serve/health", "POST", { relay_url, host_token }, signal);
