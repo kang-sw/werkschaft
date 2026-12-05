@@ -165,6 +165,7 @@
       }
       S.brainInterruptBtn = brainButton("interrupt-brain", "interrupt", "js.companion.messenger.interrupt", "Interrupt turn");
       S.brainStopBtn = brainButton("stop-brain", "stopProcess", "js.companion.messenger.stop_process", "Stop process");
+      S.brainStopBtn.className += " ws-cm-process-stop";
       S.brainCloseBtn = brainButton("close-brain", "resetSession", "js.companion.messenger.reset_session", "Reset / close session");
       S.brainCloseBtn.className += " ws-cm-brain-danger";
 

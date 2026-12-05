@@ -10,6 +10,7 @@ export type StudioAgentDisplayState = "connecting" | "running" | "idle" | "stopp
 export interface StudioAgentVisibility {
   showInterrupt: boolean;
   showStop: boolean;
+  stopDisabled: boolean;
   showClose: boolean;
   disabled: boolean;
   armed: boolean;
@@ -47,7 +48,8 @@ export function studioAgentVisibility(state: StudioAgentState | null, editable: 
   const active = editable && !!rid && !!state && !studioAgentGone(state);
   return {
     showInterrupt: active && !!state?.running,
-    showStop: active && !!state?.canControl && !!state?.process,
+    showStop: active && !!state?.canControl,
+    stopDisabled: busy || !state?.process,
     showClose: active && !!state?.canControl,
     disabled: busy, armed,
   };
@@ -112,7 +114,7 @@ export function createStudioAgentControls(deps: StudioAgentDeps) {
   }
   async function action(kind: "interrupt" | "stop" | "close") {
     const v = visibility();
-    if (v.disabled || !(kind === "interrupt" ? v.showInterrupt : kind === "stop" ? v.showStop : v.showClose)) return;
+    if (v.disabled || (kind === "stop" && v.stopDisabled) || !(kind === "interrupt" ? v.showInterrupt : kind === "stop" ? v.showStop : v.showClose)) return;
     if (kind === "close" && !armed) {
       armed = true; cancelArm = deps.schedule(3500, resetCloseArm); render(); return;
     }

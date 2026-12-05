@@ -1869,7 +1869,7 @@ test("Messenger process badge stays separate from persona presence and gates eve
   for (const [status, process, running, canControl, label, actions] of [
     ["running", true, true, true, "running", [false, false, false]],
     ["idle", true, false, true, "idle", [true, false, false]],
-    ["idle", false, false, true, "stopped", [true, true, false]],
+    ["idle", false, false, true, "stopped", [true, false, false]],
     ["running", true, true, false, "running", [false, true, true]],
     ["closed", true, true, true, "closed", [true, true, true]],
     ["handed_off", true, true, true, "handed-off", [true, true, true]]
@@ -1878,6 +1878,11 @@ test("Messenger process badge stays separate from persona presence and gates eve
     assert.equal(h.find("ws-cm-proc-badge").dataset.procState, label);
     assert.equal(h.find("ws-cm-proc-badge").hidden, false);
     assert.deepEqual(["interrupt-brain", "stop-brain", "close-brain"].map(a => h.button(a).hidden), actions);
+    if (canControl && !process) {
+      assert.equal(h.button("stop-brain").disabled, true);
+      assert.equal(h.button("stop-brain").title, "Process stopped (asleep)");
+      assert.equal(h.button("stop-brain").getAttribute("aria-label"), "Process stopped (asleep)");
+    }
     assert.equal(persona.dataset.state, "phone", "process updates never write persona presence");
   }
   h.M.dispose();

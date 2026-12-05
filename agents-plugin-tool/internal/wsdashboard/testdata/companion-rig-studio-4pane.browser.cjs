@@ -72,6 +72,21 @@ async function capture(page, name) {
   await page.screenshot({ path: path.join(shots, name + '.png'), animations: 'disabled' });
 }
 async function layout(page) {
+  for (const [process, canControl] of [[false, true], [true, true], [true, false]]) {
+    await page.evaluate(({ process, canControl }) => {
+      const frame = document.querySelector('#studioChat');
+      const rid = new URL(frame.src).pathname.split('/').pop();
+      dispatchEvent(new MessageEvent('message', { origin: location.origin, source: frame.contentWindow, data: { wsCompanionCompact: 'agent-state', rid, status: 'idle', process, running: false, canControl } }));
+    }, { process, canControl });
+    const b = page.locator('#studioAgentStop');
+    assert.equal(await b.evaluate(b => b.hidden), !canControl);
+    if (canControl) assert.equal(await b.isDisabled(), !process);
+    if (!process) {
+      assert.equal(await b.getAttribute('title'), 'Process stopped (asleep)');
+      assert.equal(await b.getAttribute('aria-label'), 'Process stopped (asleep)');
+    }
+  }
+
   const result = await page.evaluate(() => {
     const selectors = ['#studioRail', '#vp', '#studioDrawer', '#studioChatPane'];
     const panes = selectors.map(s => {

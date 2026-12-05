@@ -48,7 +48,7 @@ test("state parsing, display precedence, and legacy studio-state fallback", () =
 
 test("authority gating permits LAN interrupt and hides terminal, fork, and unbound controls", () => {
   const running = state({ running: true });
-  assert.deepEqual(studioAgentVisibility(running, true, "s1"), { showInterrupt: true, showStop: true, showClose: true, disabled: false, armed: false });
+  assert.deepEqual(studioAgentVisibility(running, true, "s1"), { showInterrupt: true, showStop: true, stopDisabled: false, showClose: true, disabled: false, armed: false });
   const lan = studioAgentVisibility({ ...running, canControl: false }, true, "s1");
   assert.equal(lan.showInterrupt, true); assert.equal(lan.showStop, false); assert.equal(lan.showClose, false);
   for (const [s, editable, rid] of [[state({ status: "closed", running: true }), true, "s1"], [state({ status: "handed_off" }), true, "s1"], [running, false, "s1"], [running, true, ""], [null, true, "s1"]] as const) {
@@ -178,4 +178,11 @@ test("disabled hydration skips initial GET and action error recovery", async () 
   await f.controls.action("stop");
   assert.deepEqual(f.requests.map(r => r.url), ["/agents/s1/stop"]);
   assert.equal(f.closed, 0);
+});
+
+test("sleeping process retains a disabled Stop and rejects stop requests", async () => {
+  const f = fixture(); f.live({ process: false, running: false, status: "idle" });
+  assert.equal(f.view.showStop, true); assert.equal(f.view.stopDisabled, true);
+  assert.equal(f.view.showClose, true);
+  await f.controls.action("stop"); assert.equal(f.requests.length, 0);
 });

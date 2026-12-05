@@ -6602,5 +6602,7 @@
   "wt.cleanup": "クリーンアップを依頼",
   "wt.cleanup.noadapter": "このセッションには依頼できるホストアダプターがありません",
   "wt.cleanup.title": "未使用の worktree のクリーンアップをセッションに依頼",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.companion.messenger.process_stopped_asleep": "プロセス停止中（スリープ）",
+  "js.companion.rig_studio.author.process_stopped_asleep": "プロセス停止中（スリープ）"
 }

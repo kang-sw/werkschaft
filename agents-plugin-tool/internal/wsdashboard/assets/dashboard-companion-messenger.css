@@ -350,3 +350,8 @@
 .ws-cm-popup[data-mode="brain"] .ws-cm-header { gap: 5px; }
 .ws-cm-popup[data-mode="brain"] .ws-cm-avatar { width: 26px; height: 26px; }
 .ws-cm-popup[data-mode="brain"] .ws-cm-detail-row .ws-cm-subtitle { display: none; }
+
+.ws-cm-process-stop { background: var(--wb-muted); color: var(--wb-warn); }
+.ws-cm-process-stop:disabled { color: var(--wb-muted-fg); opacity: .65; }
+.ws-cm-process-stop:disabled:hover { background: var(--wb-muted); color: var(--wb-muted-fg); }
+.ws-cm-brain-danger { margin-inline-end: 4px; }

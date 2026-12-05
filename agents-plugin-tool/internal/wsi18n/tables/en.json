@@ -6602,5 +6602,7 @@
   "wt.cleanup": "Request cleanup",
   "wt.cleanup.noadapter": "this session has no live host adapter to ask",
   "wt.cleanup.title": "ask the session to clean up unused worktrees",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.companion.messenger.process_stopped_asleep": "Process stopped (asleep)",
+  "js.companion.rig_studio.author.process_stopped_asleep": "Process stopped (asleep)"
 }

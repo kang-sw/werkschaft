@@ -6602,5 +6602,7 @@
   "wt.cleanup": "请求清理",
   "wt.cleanup.noadapter": "此会话没有可询问的在线宿主适配器",
   "wt.cleanup.title": "请会话清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.companion.messenger.process_stopped_asleep": "进程已停止（休眠）",
+  "js.companion.rig_studio.author.process_stopped_asleep": "进程已停止（休眠）"
 }
