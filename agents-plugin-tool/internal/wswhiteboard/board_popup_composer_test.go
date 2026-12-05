@@ -411,6 +411,15 @@ const boardPopupNodeCases = `
   assert("shared returns same instance", a === b);
   assertEq("mounted on body", a.getElement().parentNode === doc.body, true);
 
+  window.WsBoardNotes.set("topic:Deploy", {text: "pending"});
+  a.open({key: "topic:Deploy", anchorEl: trg1, placeholder: "Custom hint"});
+  assertEq("open hides the active target pill", slot1.children.length, 0);
+  assertEq("open honors the placeholder", a.getTextarea().getAttribute("placeholder"), "Custom hint");
+  a.open({key: "item:none", anchorEl: trgEmpty});
+  assertEq("switch restores the previous target pill", slot1.children.length, 1);
+  a.close();
+  window.WsBoardNotes.delete("topic:Deploy");
+
   trg1._rect = { left: 900, top: 700, right: 940, bottom: 724, width: 40, height: 24 };
   var closedLog = [];
   var appliedLog = [];
@@ -596,6 +605,33 @@ const boardPopupNodeCases = `
   a.open({ key: "selection:mentions", kind: "selection", onApply: function (st) { mentionsAtClose = st.commentMentions; } });
   a.apply();
   assertEq("mentions survive editor teardown", mentionsAtClose, [{ path: "src/main.go", text: "main" }]);
+
+  var restoredCapsules, restoredMentions, inputState;
+  window.WsBoardNotes.set("item:metadata", {
+    text: "src/main.go", voiceInput: true,
+    capsules: [{path: "src/main.go", text: "src/main.go"}],
+    mentions: [{path: "src/main.go", text: "main"}]
+  });
+  a.setHooks({
+    attachEditor: function (ta) {
+      return {
+        getValue: function () { return ta.value; }, setValue: function (v) { ta.value = v; },
+        restoreCapsules: function (v) { restoredCapsules = v; },
+        setMentions: function (v) { restoredMentions = v; },
+        getMentions: function () { return restoredMentions; }
+      };
+    }
+  });
+  a.open({key: "item:metadata", hasAttachments: function () { return true; }, onInput: function (st) { inputState = st; }});
+  assertEq("open restores capsules from the store", restoredCapsules, [{path: "src/main.go", text: "src/main.go"}]);
+  assertEq("open restores mentions from the store", restoredMentions, [{path: "src/main.go", text: "main"}]);
+  assertEq("open restores voice provenance", a.getVoiceInput(), true);
+  a.setValue("");
+  assertEq("attachment-only draft keeps trash available", a.getElement().getAttribute("data-has-text"), "1");
+  a.setVoiceInput(false);
+  voiceCallbacks.onTranscript({text: "dictated"});
+  assertEq("committed voice reaches the input callback", inputState.voiceInput, true);
+  a.reset();
 
   process.stdout.write(errors.join("\n"));
 })();

@@ -334,7 +334,7 @@ func TestTopicHeadHoldsTheSummaryLine(t *testing.T) {
 	// The full page carries no check-answer chip: open checks stack at the
 	// card bottom, answered ones stay in the history.
 	wantNone(t, section, `class="ckpill"`, `answered 3 / 4`)
-	for _, frag := range []string{`<div class="tophead"><div class="tbar">`, `<textarea class="note tnote"`, `<div class="tsub"><div class="trecap" data-entry=`, `agent line`} {
+	for _, frag := range []string{`<div class="tophead"><div class="tbar">`, `<div class="bpc-pill-slot"`, `<div class="tsub"><div class="trecap" data-entry=`, `agent line`} {
 		if !strings.Contains(head, frag) {
 			t.Errorf("head lacks %q:\n%s", frag, head)
 		}
@@ -365,7 +365,7 @@ func TestTopicHeadHoldsTheSummaryLine(t *testing.T) {
 
 	legacy := &State{Topics: []TopicDoc{{Name: "l", Recap: "old recap", Changed: 1}}}
 	page = render(t, BuildView(legacy, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
-	if !strings.Contains(page, `</textarea></div><div class="trecap">`) {
+	if !strings.Contains(page, `</div></div><div class="trecap">`) {
 		t.Error("a legacy recap is not a card under the head")
 	}
 }

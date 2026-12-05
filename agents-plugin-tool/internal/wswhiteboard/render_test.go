@@ -287,7 +287,7 @@ func TestRenderRegionsPolicyOptionsAndPicks(t *testing.T) {
 	}
 	// one note button per waiting item, (77), (78), (73), (80), (79), and one
 	// on the assumed settled row (76)
-	if got := strings.Count(out, `<button class="btn mini note-toggle" title="note">`); got != 6 {
+	if got := strings.Count(out, `<button type="button" class="btn mini note-toggle"`); got != 6 {
 		t.Errorf("%d note buttons, want one per waiting item and assumed row (6)", got)
 	}
 }
@@ -317,7 +317,7 @@ func TestRenderRegionsAssumedItemIsASettledRow(t *testing.T) {
 	full := render(t, sampleView(LayoutFull))
 	assumed := regexpHistoryArticle(full, "item-76")
 	wantAll(t, assumed, `data-history-item="76"`, `data-id="76"`, `data-key="item:76"`, "assumed", "71-76 look good", "star and recommendation line",
-		`</details><button class="btn mini note-toggle"`, `title="correction"`)
+		`</details><button type="button" class="btn mini note-toggle"`, `title="correction"`)
 	wantNone(t, assumed, `class="card`, `class="chip`, `data-opt=`, `type="checkbox"`)
 	wantNone(t, regexpHistoryArticle(full, "item-72"), "note-toggle", "wb-hassumed")
 

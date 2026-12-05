@@ -407,6 +407,9 @@
       if (!root || typeof root.querySelectorAll !== "function") return;
       opts = opts || {};
 
+      var popup = sharedByDoc ? sharedByDoc.get(doc) : doc.__wsBoardPopupComposer;
+      var active = popup && popup.isOpen() && popup.currentTarget();
+      var activeKey = hasOwn(opts, "activeKey") ? opts.activeKey : active ? active.key : "";
       var maxLen = opts.maxPreviewLen || 84;
       var tFn = typeof opts.t === "function"
         ? opts.t
@@ -422,6 +425,10 @@
         var tKey = resolveTriggerKey(trg);
         if (!tKey) continue;
         var hasNote = has(tKey);
+        if (trg.hasAttribute("data-bpc-trigger")) {
+          var expanded = tKey === activeKey ? "true" : "false";
+          if (trg.getAttribute("aria-expanded") !== expanded) trg.setAttribute("aria-expanded", expanded);
+        }
         var curAttr = typeof trg.getAttribute === "function" ? trg.getAttribute("data-bpc-has-note") : null;
         if (hasNote && curAttr !== "1") {
           trigUpdates.push({ el: trg, val: "1" });
@@ -440,7 +447,7 @@
         var trimmed = rawText.trim();
         var existingBtn = slot.firstElementChild || (slot.children && slot.children[0]) || null;
 
-        if (!trimmed) {
+        if (!trimmed || sKey === activeKey) {
           if (existingBtn || (slot.children && slot.children.length > 0) || slot.textContent) {
             slotUpdates.push({ slot: slot, clear: true });
           }
@@ -1151,7 +1158,7 @@
     return prevTarget;
   };
 
-  BoardPopupComposer.prototype._populateTarget = function (target) {
+  BoardPopupComposer.prototype._populateHeader = function (target) {
     var kind = target.kind ? String(target.kind) : "note";
     this._el.setAttribute("data-kind", kind);
 
@@ -1175,6 +1182,10 @@
     var applyText = target.applyLabel || target.stageLabel || this._t("js.bpc.apply");
     this._applyLabelEl.textContent = String(applyText);
 
+  };
+
+  BoardPopupComposer.prototype._populateTarget = function (target) {
+    this._populateHeader(target);
     var initialVal = "";
     if (target.value !== undefined) {
       initialVal = target.value == null ? "" : String(target.value);
@@ -1189,6 +1200,12 @@
       : (this._store && typeof this._store.get === "function" && this._store.get(target.key)
         ? this._store.get(target.key).capsules
         : []);
+
+    target.capsules = cloneCapsules(initialCapsules);
+    if (target.commentMentions === undefined) {
+      var stored = this._store && this._store.get(target.key);
+      target.commentMentions = cloneMentions(target.mentions !== undefined ? target.mentions : stored && stored.mentions);
+    }
 
     if (target.voiceInput !== undefined) {
       this._voiceInput = !!target.voiceInput;
@@ -1223,6 +1240,9 @@
         if (typeof this._editorHandle.setValue === "function") {
           this._editorHandle.setValue(initialVal);
         }
+        if (typeof this._editorHandle.setMentions === "function") {
+          this._editorHandle.setMentions(cloneMentions(target.commentMentions));
+        }
         if (initialCapsules && initialCapsules.length && typeof this._editorHandle.restoreCapsules === "function") {
           this._editorHandle.restoreCapsules(cloneCapsules(initialCapsules));
         }
@@ -1253,7 +1273,7 @@
         if (info && String(info.text || "").trim()) {
           self._voiceInput = true;
         }
-        self._syncTextAndGrow();
+        self._onInput();
       },
       onError: function () {
         if (!self._isOpen || self._target !== target) return;
@@ -1297,6 +1317,10 @@
       if (normalized.anchorEl) this._target.anchorEl = normalized.anchorEl;
       if (normalized.anchorSelector) this._target.anchorSelector = normalized.anchorSelector;
       if (normalized.anchorRect) this._target.anchorRect = normalized.anchorRect;
+      if (normalized.kind !== undefined) this._target.kind = normalized.kind;
+      if (normalized.title !== undefined) this._target.title = normalized.title;
+      this._populateHeader(this._target);
+      this._store.syncPills(this._doc);
       this.reposition();
       if (!normalized.preventFocus) this._focusEditor(true);
       return this;
@@ -1313,6 +1337,7 @@
     this._populateTarget(normalized);
     this._isOpen = true;
     this._el.hidden = false;
+    this._store.syncPills(this._doc);
     this._bindOpenListeners();
     this.reposition();
 
@@ -1349,6 +1374,7 @@
     if (typeof this._hooks.onClose === "function") {
       this._hooks.onClose(closeReason, closedTarget);
     }
+    this._store.syncPills(this._doc);
     this._restoreAnchorFocus(closedTarget);
   };
 
@@ -1375,6 +1401,7 @@
     if (typeof this._hooks.onClose === "function") {
       this._hooks.onClose("apply", appliedTarget);
     }
+    this._store.syncPills(this._doc);
     this._restoreAnchorFocus(appliedTarget);
     return true;
   };
@@ -1401,6 +1428,7 @@
     if (typeof this._hooks.onClose === "function") {
       this._hooks.onClose("discard", discardedTarget);
     }
+    this._store.syncPills(this._doc);
     this._restoreAnchorFocus(discardedTarget);
   };
 
@@ -1417,6 +1445,7 @@
     this._el.setAttribute("data-has-text", "0");
     this._el.setAttribute("data-no-voice", "1");
     this._setVoiceUi("idle");
+    this._store.syncPills(this._doc);
   };
 
   BoardPopupComposer.prototype.isOpen = function () {

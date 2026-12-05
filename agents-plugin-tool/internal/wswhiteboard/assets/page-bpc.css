@@ -572,6 +572,16 @@
   margin-top: 4px;
 }
 
+.tophead > .bpc-pill-slot {
+  padding: 0 10px 6px;
+}
+
+.arow > .bpc-pill-slot,
+.ckrow > .bpc-pill-slot {
+  margin: 0 2px 8px 34px;
+  width: calc(100% - 36px);
+}
+
 .cbody > .bpc-pill-slot {
   margin-top: 6px;
 }
