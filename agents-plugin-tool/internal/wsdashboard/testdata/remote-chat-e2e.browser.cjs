@@ -208,7 +208,7 @@ async function backup(page) {
     await pc.locator('#rc-trigger-btn').click();
     await tab(pc, '주소록');
     assert.equal(await pc.locator('.rc-ab-toggle').first().getAttribute('aria-expanded'), 'true');
-    
+
     assert.ok((await pc.locator('.rc-ab-toggle').first().innerText()).endsWith('▾'));
     await pc.waitForFunction(() => [...document.querySelectorAll('.rc-ab-line2')].some(e => e.title === 'Project · topic'));
     await address(pc, '지난 작업');
