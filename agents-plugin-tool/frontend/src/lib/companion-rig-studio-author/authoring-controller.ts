@@ -175,7 +175,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
         bone, bones: Object.keys(pose), rotation: bone ? pose[bone] ?? [0, 0, 0] : [0, 0, 0],
         position: bone === "hips" ? S.stage?.getAuthorHipsPosition?.() : undefined,
         dirty: draft.getDraftPoseState().dirty, autoKey: draft.getDraftPoseState().auto_key,
-        locked: !!selected?.locked, selectedKeyId: selected?.id ?? null,
+        locked: !!selected?.locked, poseLocked: !!locks?.list().find(key => key.atS === at())?.locked, selectedKeyId: selected?.id ?? null,
         easing: opts && typeof opts === "object" && "ease" in opts ? String(opts.ease) : "linear",
         readOnly: !writable(), atS: selected?.atS ?? at(), duration: item()?.v2Asset?.duration,
       };
