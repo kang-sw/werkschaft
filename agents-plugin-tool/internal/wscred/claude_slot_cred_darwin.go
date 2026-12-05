@@ -13,7 +13,6 @@ import (
 	"os/user"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -25,8 +24,6 @@ const (
 var claudeKeychainAccountRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 type darwinClaudeKeychain struct{}
-
-var claudeKeychainWriteMu sync.Mutex
 
 func platformClaudeKeychain() ClaudeKeychain {
 	return darwinClaudeKeychain{}
@@ -103,16 +100,10 @@ func (darwinClaudeKeychain) WriteIfMissing(service string, payload []byte) error
 }
 
 func (darwinClaudeKeychain) WriteIfUnchanged(service string, expected, payload []byte) error {
-	claudeKeychainWriteMu.Lock()
-	defer claudeKeychainWriteMu.Unlock()
-	current, err := darwinClaudeKeychain{}.Read(service)
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(current, expected) {
-		return errClaudeKeychainChanged
-	}
-	return darwinClaudeKeychain{}.write(service, payload, true)
+	// The security CLI has no compare-and-swap operation. A Read followed by
+	// `add-generic-password -U` would be unsafe across Claude processes, so
+	// fail closed rather than overwrite a value that may have rotated.
+	return errClaudeKeychainChanged
 }
 
 func (darwinClaudeKeychain) write(service string, payload []byte, overwrite bool) error {

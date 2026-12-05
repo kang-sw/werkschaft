@@ -85,7 +85,6 @@ func (s *planUsageStore) scheduleDetectionRefresh() {
 		s.mu.Unlock()
 		return
 	}
-	probeAfterDetection := s.gpt.AsOf == 0 && s.gpt.Status == "" && len(s.gpt.Windows) == 0
 	s.detectGeneration++
 	if s.detectionRefreshPending {
 		s.mu.Unlock()
@@ -110,11 +109,11 @@ func (s *planUsageStore) scheduleDetectionRefresh() {
 					// Detection must publish before OpenAI matching decides
 					// whether its fallback probe is needed.
 					s.refreshWerkOpenAI()
-					if probeAfterDetection {
-						// A forced refresh with no cached Codex value still needs
-						// its first upstream probe after fresh auth detection.
-						s.query(context.Background(), true)
-					}
+					// A login may appear while detection is pending. queryMu and
+					// the cadence check suppress duplicates when a cached query is
+					// already in flight, while this guarantees the fresh login is
+					// probed when the cache was stale.
+					s.query(context.Background(), true)
 				}
 				return
 			}

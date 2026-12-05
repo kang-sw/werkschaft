@@ -124,11 +124,12 @@ func TestPlanUsageForcedRefreshRejectsInFlightStaleDetection(t *testing.T) {
 
 	readCaptured := make(chan struct{})
 	releaseRead := make(chan struct{})
+	var captured sync.Once
 	fk.afterRead = func(serviceName string) {
 		if serviceName != service {
 			return
 		}
-		close(readCaptured)
+		captured.Do(func() { close(readCaptured) })
 		<-releaseRead
 	}
 	done := make(chan struct{})
@@ -180,5 +181,34 @@ func TestPlanUsageForcedRefreshProbesCodexAfterPendingDetection(t *testing.T) {
 	s.probes.Wait()
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("Codex probe calls after fresh detection = %d, want 1", got)
+	}
+}
+
+func TestPlanUsageForcedRefreshProbesCodexLoginAppearingWithCachedValue(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	s.gpt = planUsageEntry{Harness: "codex", Windows: []planUsageWindow{{Kind: "seven_day", Percent: 12}}}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(weeklyUsageBody))
+	}))
+	defer server.Close()
+	s.usageURL = server.URL
+
+	readCaptured := make(chan struct{})
+	releaseRead := make(chan struct{})
+	var once sync.Once
+	fk.afterRead = func(string) {
+		once.Do(func() { close(readCaptured) })
+		<-releaseRead
+	}
+	s.refresh(context.Background(), true)
+	<-readCaptured
+	setCodexUsageAuth(t, s, fixtureCodexLogin)
+	close(releaseRead)
+	s.probes.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("Codex probe calls after login appeared = %d, want 1", got)
 	}
 }
