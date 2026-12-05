@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
 // Companion sessions (companion-body, companion-work) are daemon-managed
@@ -72,19 +74,30 @@ func companionApprovalAllows(rec Record, a ApprovalRequest) bool {
 	return companionApprovalAllowsWithPolicy(policy, rec, a)
 }
 
-func companionApprovalAllowsWithPolicy(policy PermissionPolicy, rec Record, a ApprovalRequest) bool {
+func companionApprovalAllowsWithPolicy(policy PermissionPolicy, rec Record, a ApprovalRequest, extraReadRoots ...string) bool {
 	if isShellRequest(a) {
 		return false
 	}
 	switch rec.CompanionRole {
 	case companionRoleRigStudio:
-		return rigStudioApprovalAllows(policy, rec, a)
+		return rigStudioApprovalAllows(policy, rec, a, extraReadRoots...)
 	case companionRoleBody:
 		return isWSMCPTool(a.Tool) || slices.Contains(companionReadOnlyKinds, strings.ToLower(strings.TrimSpace(a.Kind)))
 	case companionRoleWork:
 		return true
 	}
 	return false
+}
+
+// companionApprovalReadRoots returns the conversation's inbox attachments as
+// an additional read-only root for Rig Studio. The pack root remains the only
+// write root; this is intentionally derived from the live conversation rather
+// than persisted in the companion record.
+func companionApprovalReadRoots(c *conv) []string {
+	if c == nil || strings.TrimSpace(c.dir) == "" {
+		return nil
+	}
+	return []string{wsinbox.AttachmentsDir(wsinbox.Dir(c.dir))}
 }
 
 // settleCompanionApproval answers a hidden companion session's permission
@@ -97,7 +110,7 @@ func companionApprovalAllowsWithPolicy(policy PermissionPolicy, rec Record, a Ap
 // overwriting it with errNoApprovalAnswer.
 func (c *conv) settleCompanionApproval(a ApprovalRequest) error {
 	rec := c.record()
-	allow := companionApprovalAllowsWithPolicy(c.r.permissionPolicy(rec.Backend), rec, a)
+	allow := companionApprovalAllowsWithPolicy(c.r.permissionPolicy(rec.Backend), rec, a, companionApprovalReadRoots(c)...)
 	answerer := controlsFor(c.proc).approval
 	if answerer == nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: companion permission request %s (%s) has no answerer; dropped\n", rec.ReplyID, a.ID, a.Tool)

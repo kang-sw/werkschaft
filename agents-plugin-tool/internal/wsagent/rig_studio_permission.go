@@ -117,7 +117,7 @@ func rigStudioConvention(tool string) bool {
 	return ok && canonical == "convention.read"
 }
 
-func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequest) bool {
+func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequest, extraReadRoots ...string) bool {
 	if isShellRequest(a) || !filepath.IsAbs(rec.Root) {
 		return false
 	}
@@ -165,9 +165,21 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 	if !ok || len(paths) == 0 || !rigStudioPatternsConfined(toolName, obj) {
 		return false
 	}
-	root, err := filepath.EvalSymlinks(rec.Root)
+	root, err := resolvePathWithMissingLeaf(rec.Root)
 	if err != nil {
 		return false
+	}
+	readRoots := []string{root}
+	if !write {
+		for _, extra := range extraReadRoots {
+			if !filepath.IsAbs(extra) {
+				continue
+			}
+			resolved, err := resolvePathWithMissingLeaf(extra)
+			if err == nil {
+				readRoots = append(readRoots, resolved)
+			}
+		}
 	}
 	for _, target := range paths {
 		if !filepath.IsAbs(target) {
@@ -179,7 +191,17 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 			target = filepath.Join(rec.Root, target)
 		}
 		resolved, err := resolvePathWithMissingLeaf(target)
-		if err != nil || !pathWithinRootOS(root, resolved, runtime.GOOS == "windows") {
+		if err != nil {
+			return false
+		}
+		contained := false
+		for _, readRoot := range readRoots {
+			if pathWithinRootOS(readRoot, resolved, runtime.GOOS == "windows") {
+				contained = true
+				break
+			}
+		}
+		if !contained {
 			return false
 		}
 		// Reads may list or search the pack root; writes need a file inside it.
