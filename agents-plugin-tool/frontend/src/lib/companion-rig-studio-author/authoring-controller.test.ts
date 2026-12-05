@@ -9,6 +9,7 @@ import { AUTHORING_TEXT } from "./authoring-panel.ts";
 import { recompileStudioAsset, type StudioAsset } from "./asset.ts";
 import type { StudioBridge, StudioItem } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
+import { extractNumericLiterals } from "./numbers.ts";
 import { insertKeyframe, readKeyframes } from "./timeline-ops.ts";
 
 class PanelNode {
@@ -407,4 +408,45 @@ test("pose copy/paste, mirror and selected/full reset preserve normalized hips v
   assert.ok(Object.values(reset).every(angles => angles.every(value => value === 0)));
   assert.equal(f.history.getDebugState().undoCount, 5);
   assert.deepEqual(f.get().clip!.loop, [.75, 2.75]);
+});
+
+test("rebased spatial helper previews are instantaneous while duration chips remain direct timeline history edits", async () => {
+  const f = await controllerFixture();
+  const baseline = insertKeyframe(f.get().clip!, 0, [["hips", [.1, .2, .3], { dur: .5, ease: "linear" }]]);
+  f.install(f.get(), baseline); f.history.recordSavedItem(f.get());
+  const before = JSON.stringify(f.get().clip);
+  const sourceIndex = f.get().clip!.steps.findIndex(step => step[0] === "hips");
+  const helperDocument = structuredClone(f.get().clip!);
+  helperDocument.steps[sourceIndex]![1] = [.7, .8, .9];
+  f.state.playTime = 1.5; f.controller.sync();
+  f.controller.previewCueDocument(helperDocument, sourceIndex);
+  const frame = (doc: ClipV2Document, time: number) => readKeyframes(doc).find(key => key.atS === time)!;
+  const hips = (doc: ClipV2Document, time: number) => frame(doc, time).steps.find(step => step[0] === "hips")!;
+  const preview = f.controller.getPreviewAsset(f.get())!;
+  assert.ok(preview.program);
+  assert.deepEqual(json(hips(preview.document, 1.5)), ["hips", [.7, .8, .9], { dur: 0, ease: "linear" }],
+    "the rebased helper reaches its target immediately at draft time");
+  assert.deepEqual(json(hips(preview.document, 0)), ["hips", [.1, .2, .3], { dur: .5, ease: "linear" }],
+    "preview leaves the earlier authored duration and target intact");
+  assert.equal(JSON.stringify(f.get().clip), before);
+  assert.equal(f.controller.getDraftPoseState().dirty, true);
+  assert.equal(f.history.getDebugState().undoCount, 0);
+  f.actions.key();
+  assert.equal(f.history.getDebugState().undoCount, 1);
+  assert.equal(f.controller.getDraftPoseState().dirty, false);
+  const duration = extractNumericLiterals(f.get().clip!).find(chip =>
+    chip.opcode === "hips" && chip.atS === 0 && chip.path.at(-1) === "dur")!;
+  assert.ok(duration);
+  f.controller.number(duration, .35);
+  assert.deepEqual(json(hips(f.get().clip!, 0)), ["hips", [.1, .2, .3], { dur: .35, ease: "linear" }],
+    "duration editing keeps the requested value on its original timeline cue");
+  assert.deepEqual(json(hips(f.get().clip!, 1.5)), ["hips", [.7, .8, .9], { dur: 0, ease: "linear" }]);
+  assert.deepEqual(f.get().clip!.loop, [.75, 2.75]);
+  engine.validateClipV2(JSON.stringify(f.get().clip));
+  assert.equal(f.controller.getDraftPoseState().dirty, false);
+  assert.equal(f.history.getDebugState().undoCount, 2, "Key and numeric timeline edit use the same classic stack");
+  f.undo();
+  assert.equal((hips(f.get().clip!, 0).at(-1) as { dur: number }).dur, .5);
+  assert.equal(frame(f.get().clip!, 1.5).atS, 1.5);
+  f.undo(); assert.equal(JSON.stringify(f.get().clip), before);
 });
