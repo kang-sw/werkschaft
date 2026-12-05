@@ -173,6 +173,7 @@ window.wbMath = function () {
 {{.Assets.MathInit}}};
 window.wbKatexFile = "/s/{{.Assets.KaTeXFile}}";</script>
 <script>{{.Assets.CompanionScript}}</script>
+<script>{{.Assets.ViewerScript}}</script>
 <script>{{.Assets.ShellScript}}</script>{{if .SysOpen}}
 <script>{{.Assets.CardsScript}}</script>
 <script>{{.Assets.FilesScript}}</script>{{end}}
@@ -546,6 +547,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.RailScript}}</script>
 <script>{{.Assets.MemoScript}}</script>
 <script>{{.Assets.UsageScript}}</script>
+<script>{{.Assets.ViewerScript}}</script>
 <script>{{.Assets.ShellScript}}</script>
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};{{if and (not .Frame) .Assets.UserAlertFile}}window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}window.wsI18nLanguages = {{langsJSON}};window.wsTierRoutingAssets = {css:"/s/{{.Assets.TierRoutingCSSFile}}",js:"/s/{{.Assets.TierRoutingScriptFile}}",i18n:"/s/{{index .Assets.TierRoutingI18nFiles lang}}"};</script>
