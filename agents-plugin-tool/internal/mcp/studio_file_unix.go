@@ -3,7 +3,11 @@
 package mcp
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,14 +80,82 @@ func studioFileRename(root, fromRel, toRel string, overwrite bool) error {
 		return err
 	}
 	defer unix.Close(to)
-	if err := studioRegularAt(from, source, false); err != nil {
+	// Pin the source inode, not just its parent: a checked basename can be
+	// replaced with a directory or symlink before a name-based rename.
+	fd, err := unix.Openat(from, source, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
 		return err
+	}
+	file := os.NewFile(uintptr(fd), source)
+	defer file.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return os.ErrInvalid
+	}
+	return studioRenamePinned(from, source, to, target, overwrite, file, &st)
+}
+
+// Publish only bytes from the pinned regular file. The staging name is random
+// and exclusively created in the pinned destination directory. This is a
+// copy-and-unlink rename: inode identity and hard links are not preserved.
+func studioRenamePinned(from int, source string, to int, target string, overwrite bool, file io.Reader, st *unix.Stat_t) error {
+	matches := func() bool {
+		var current unix.Stat_t
+		return unix.Fstatat(from, source, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+			current.Mode&unix.S_IFMT == unix.S_IFREG && current.Dev == st.Dev && current.Ino == st.Ino
+	}
+	if !matches() {
+		return fmt.Errorf("source changed before rename")
 	}
 	if err := studioRegularAt(to, target, true); err != nil {
 		return err
 	}
-	if overwrite {
-		return unix.Renameat(from, source, to, target)
+	var fromDir, toDir unix.Stat_t
+	if source == target && unix.Fstat(from, &fromDir) == nil && unix.Fstat(to, &toDir) == nil && fromDir.Dev == toDir.Dev && fromDir.Ino == toDir.Ino {
+		if overwrite {
+			return nil
+		}
+		return os.ErrExist
 	}
-	return studioRenameNoReplace(from, source, to, target)
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	temp := ".studio-rename-" + hex.EncodeToString(nonce[:])
+	fd, err := unix.Openat(to, temp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	if err != nil {
+		return err
+	}
+	defer unix.Unlinkat(to, temp, 0)
+	stage := os.NewFile(uintptr(fd), temp)
+	_, copyErr := io.CopyN(stage, file, st.Size)
+	if copyErr == nil {
+		copyErr = stage.Chmod(os.FileMode(st.Mode & 0777))
+	}
+	closeErr := stage.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if !matches() {
+		return fmt.Errorf("source changed before rename")
+	}
+	if overwrite {
+		err = unix.Renameat(to, temp, to, target)
+	} else {
+		err = studioRenameNoReplace(to, temp, to, target)
+	}
+	if err != nil {
+		return err
+	}
+	if !matches() {
+		return fmt.Errorf("destination published; source changed and was retained")
+	}
+	// Unlinkat without AT_REMOVEDIR can never remove a swapped directory.
+	return unix.Unlinkat(from, source, 0)
 }
