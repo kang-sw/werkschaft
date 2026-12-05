@@ -13,8 +13,6 @@
   var d = document, ov = null, stage, content, pct, orig, btns = {};
   var st = { w: 0, h: 0, s: 1, x: 0, y: 0, fit: 1, min: .1, max: 8, svg: false };
   var opener = null, prevFocus = null, urls = [], token = 0, ptrs = {}, drag = null, pinch = null, lastMoved = false;
-  // Frame messages are accepted for an image source of these shapes only.
-  var okImg = /^(https?:|data:image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)[;,])/i;
   var diagramModal = null;
   function viewerClosed() { d.dispatchEvent(new Event("wbviewerclose")); }
 
@@ -271,6 +269,27 @@
   }
   function toFit() { limits(); st.s = st.fit; st.x = st.y = 0; apply(); }
 
+  // Shared by direct clicks and trusted host bridges; validate again at every hop.
+  function safeImage(src) {
+    if (typeof src !== "string" || !src.trim() || /[\x00-\x20]/.test(src)) return "";
+    try {
+      var url = new URL(src, location.href);
+      return /^(https?:|blob:)$/.test(url.protocol) || /^data:image\//i.test(src) ? url.href : "";
+    } catch (_) { return ""; }
+  }
+  function requestImage(spec) {
+    var src = spec && safeImage(spec.src);
+    if (!src) return false;
+    var image = { src: src, alt: typeof spec.alt === "string" ? spec.alt.slice(0, 500) : "" };
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ wsImageViewer: "open", image: image }, location.origin);
+    } else {
+      image.opener = spec.opener;
+      image.href = spec.href;
+      open(image);
+    }
+    return true;
+  }
   function open(spec) {
     closeDiagram(false);
     build();
@@ -338,10 +357,10 @@
     // The live page holds a board change that arrived meanwhile until now.
     if (wasOpen) viewerClosed();
   }
-  window.WsWhiteboardViewer = { reset: function () { closeDiagram(false); close(false); }, close: function () { closeDiagram(); close(); } };
+  window.WsWhiteboardViewer = { open: requestImage, reset: function () { closeDiagram(false); close(false); }, close: function () { closeDiagram(); close(); } };
   if (typeof onSessionReset === "function") onSessionReset(window.WsWhiteboardViewer.reset);
 
-  var IMG = ".md img, .doc-body img, .thumbs img, .bub img";
+  var IMG = ".md img, .doc-body img, .thumbs img, .bub img, .icapsule-pop-img";
   // viewable reads a click: an image or diagram of the page's content, never one
   // in a marked link (data-wl: the link menu) or an in-page anchor.
   function viewable(e) {
@@ -364,12 +383,19 @@
   d.addEventListener("click", function (e) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     if (ov && ov.contains(e.target)) return;
+    var chip = e.target.closest && e.target.closest(".ichip[data-icapsule]");
+    if (chip && window.parent && window.parent !== window && !e.target.closest("button")) {
+      var preview = chip.querySelector("img");
+      if (preview && requestImage({ src: preview.src, alt: preview.alt, opener: chip })) {
+        e.preventDefault(); e.stopPropagation(); return;
+      }
+    }
     var v = viewable(e);
     if (!v) return;
     // Ahead of the click behavior of whatever holds the image: a link
     // follows, an option picks, a card confirms.
     e.preventDefault(); e.stopPropagation();
-    open(v);
+    if (v.svg) open(v); else requestImage(v);
   }, true);
 
   window.addEventListener("message", function (e) {
@@ -391,8 +417,8 @@
     }
     var s = function (v) { return typeof v === "string" ? v : ""; };
     if (m.kind === "img") {
-      if (!okImg.test(s(m.src))) return;
-      open({ src: s(m.src), alt: s(m.alt).slice(0, 500), href: /^https?:\/\//i.test(s(m.href)) ? s(m.href) : "", opener: f });
+      if (!safeImage(s(m.src))) return;
+      requestImage({ src: s(m.src), alt: s(m.alt).slice(0, 500), href: /^https?:\/\//i.test(s(m.href)) ? s(m.href) : "", opener: f });
     } else if (m.kind === "svg") {
       if (!/^<svg[\s>]/.test(s(m.svg)) || s(m.svg).length > 30000000) return;
       open({ svg: s(m.svg), opener: f });
