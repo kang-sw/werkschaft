@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -420,22 +421,44 @@ func TestClaudeKeychainRestorePreservesConcurrentRotation(t *testing.T) {
 	rotationReached := make(chan struct{})
 	allowInsertAttempt := make(chan struct{})
 	rotationDone := make(chan struct{})
+	stopRotation := make(chan struct{})
+	var rotationReachedOnce, allowInsertOnce, rotationDoneOnce sync.Once
+	var stopRotationOnce sync.Once
+	reachRotation := func() { rotationReachedOnce.Do(func() { close(rotationReached) }) }
+	allowInsert := func() { allowInsertOnce.Do(func() { close(allowInsertAttempt) }) }
+	finishRotation := func() { rotationDoneOnce.Do(func() { close(rotationDone) }) }
+	stop := func() { stopRotationOnce.Do(func() { close(stopRotation) }) }
 	go func() {
-		<-rotationReached
+		select {
+		case <-rotationReached:
+		case <-stopRotation:
+			finishRotation()
+			return
+		}
 		if err := fk.Write(service, v2); err != nil {
 			t.Errorf("concurrent rotation: %v", err)
 		}
-		close(allowInsertAttempt)
-		close(rotationDone)
+		allowInsert()
+		finishRotation()
 	}()
+	t.Cleanup(func() {
+		reachRotation()
+		allowInsert()
+		stop()
+		wstestutil.WaitSignal(t, "concurrent credential rotation joined", rotationDone)
+		fk.beforeWriteIfMissing = nil
+	})
 	fk.beforeWriteIfMissing = func() {
-		close(rotationReached)
-		<-allowInsertAttempt
+		reachRotation()
+		select {
+		case <-allowInsertAttempt:
+		case <-stopRotation:
+		}
 	}
 	if err := backup.RestoreKeychain(); err != nil {
 		t.Fatalf("RestoreKeychain: %v", err)
 	}
-	<-rotationDone
+	wstestutil.WaitSignal(t, "concurrent credential rotation joined", rotationDone)
 	if raw, err := fk.Read(service); err != nil || !bytes.Equal(raw, v2) {
 		t.Fatalf("concurrent rotated credential was overwritten: got=%q err=%v", raw, err)
 	}
