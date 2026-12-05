@@ -402,7 +402,17 @@
       "registered_at": "2026-11-25T14:00:10Z"
     },
     "261125-feat-ws-meeting-minutes-voice-mode": {
-      "registered_at": "2026-11-25T12:38:19Z"
+      "registered_at": "2026-11-25T12:38:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T13:25:54Z",
+        "impl": {
+          "branch": "impl/develop/claw-jawed-brim"
+        }
+      }
     },
     "261125-refactor-ws-split-runner-conv": {
       "registered_at": "2026-11-25T03:48:27Z"
