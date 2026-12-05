@@ -57,10 +57,18 @@
 //                        be empty: a store on this machine only). It creates the
 //                        store (no remote, or an empty repository) or joins the one
 //                        the remote holds, and saves the profile as the one used
-//                        last. done({ok: true, store: <id>, creator: <bool>} | {ok:
-//                        false, error}); creator: this registration created the
-//                        store (false: it joined). done comes after stores() holds
-//                        the new store, which the renderer then opens
+//                        last. Async admission: done({ok: true, job}) immediately;
+//                        jobs() supplies progress handles, without opening a store.
+//                        A synchronous adapter can instead return {ok: true,
+//                        store: <id>, creator: <bool>} once stores() holds it.
+//                        Failures use {ok: false, error}.
+//   jobs()            -> optional registration descriptors: job_id, store_id, label,
+//                        state, stage, started_at, updated_at, error, cancellable.
+//                        Jobs stay separate from stores(); omit succeeded jobs once
+//                        their ready store is listed.
+//   jobAction(id, action, done)
+//                        optional cancel/retry/dismiss; done({ok: true} | {ok:
+//                        false, error}). Update jobs() and notify onChange.
 //   render(id, req, done)
 //                        optional, for the editors' preview: renders markdown req.text
 //                        the way the view's html renders an item body or comment text,
@@ -124,7 +132,7 @@
 //                        host is unavailable), or null; the "+ store" dialog shows it
 //                        and offers nothing else
 //   onChange(fn)         the renderer subscribes once; the adapter calls fn()
-//                        whenever stores(), a view(), or seen() changed; fn(true)
+//                        whenever stores(), jobs(), a view(), or seen() changed; fn(true)
 //                        marks a change more of which follows shortly (one store's
 //                        view of a read of several), which the renderer holds back
 //                        briefly to draw with the rest

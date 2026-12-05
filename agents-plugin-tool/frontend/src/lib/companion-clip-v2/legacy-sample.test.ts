@@ -15,6 +15,7 @@ function reference(withIK: boolean) {
   const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
   const load = (name: string) => runInContext(readFileSync(new URL(name, assets), "utf8"), context);
   if (withIK) load("dashboard-companion-vrm-ik.js");
+  load("dashboard-companion-vrm-variants.js");
   load("dashboard-companion-vrm-clip.js");
   return { sample: companion.vrmClip!.sampleClip, resolveFingers: companion.vrmIk?.resolveFingerSpec };
 }

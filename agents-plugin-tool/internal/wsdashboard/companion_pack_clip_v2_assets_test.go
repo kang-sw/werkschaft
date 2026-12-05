@@ -4,6 +4,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -30,6 +31,13 @@ func TestCompanionClipV2BundledAssets(t *testing.T) {
 		"std:motion/wave",
 		"std:pose/idle-relaxed",
 	}
+	for _, key := range companionSentinelKeys {
+		ref := "std:motion/" + key
+		if !slices.Contains(want, ref) {
+			want = append(want, ref)
+		}
+	}
+	sort.Strings(want)
 	std := companionClipV2Std()
 	if got := sortedCompanionKeys(std); !slices.Equal(got, want) {
 		t.Fatalf("embedded index keys = %v, want %v", got, want)

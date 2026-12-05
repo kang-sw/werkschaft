@@ -700,6 +700,9 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	// A child's report steered into the turn that the turn did not take
 	// goes as the next one (children.go).
 	c.unsteer(false)
+	if err := c.applyGrantLaunch(); err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
+	}
 	c.applySettings()
 	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
 	if c.quotaFailoverSlot != "" && !c.turn {
@@ -896,11 +899,14 @@ func (c *conv) closeIfPermitted(done func() bool) (bool, error) {
 // that marks the conversation closed, and reports whether it closed. It
 // runs in the loop.
 func (c *conv) closeIf(done func() bool) bool {
+	selection := c.r.permissionSlot(c.rec.ReplyID, c.dir)
+	selection.admission.Lock()
 	c.wmu.Lock()
 	c.mu.Lock()
 	if done != nil && !done() {
 		c.mu.Unlock()
 		c.wmu.Unlock()
+		selection.admission.Unlock()
 		return false
 	}
 	if done != nil {
@@ -920,6 +926,7 @@ func (c *conv) closeIf(done func() bool) bool {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
 	}
 	c.wmu.Unlock()
+	selection.admission.Unlock()
 	c.finishClose()
 	return true
 }

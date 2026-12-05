@@ -1,6 +1,6 @@
   // A shared clock keeps newly mounted spinners at the phase their predecessors
   // would have reached. Reading CSS duration here would force style resolution.
-  var ANIMATION_PERIOD_MS = { thinking: 1000, tool: 1000, hbr: 1000, xring: 1000, spin: 750 };
+  var ANIMATION_PERIOD_MS = { thinking: 1000, tool: 1000, hbr: 1000, xring: 1000, spin: 750, tracker: 1000 };
   function animationPhaseOffset(seedKey, periodMs) {
     if (!seedKey) return 0;
     var hash = 2166136261;
@@ -71,6 +71,10 @@
     visit(".xring", function (el) {
       var owner = el.closest(".xnode");
       if (owner && owner.getAttribute("data-st") === "running") animationPhaseDelay(el, ANIMATION_PERIOD_MS.xring, animationSeed(el, "[data-xid]"), "xring");
+    });
+    visit(".tk .tk-job-spin", function (el) {
+      var owner = el.closest('[data-job-id]');
+      animationPhaseDelay(el, ANIMATION_PERIOD_MS.tracker, owner ? owner.getAttribute('data-job-id') : '', 'tracker');
     });
     visit(".spin", function (el) {
       animationPhaseDelay(el, ANIMATION_PERIOD_MS.spin, animationSeed(el, "[data-key], [data-sid], [data-rid], [data-id], a[href]"), "spin");

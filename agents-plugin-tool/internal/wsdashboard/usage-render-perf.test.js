@@ -199,7 +199,7 @@ test('Bundle A Item 2: popover open/close pauses decorative animation owners', (
   assert.match(motion, /html\.rpop-open :is\(\.ws-ring-head, \.ws-ring-tail,/);
   assert.doesNotMatch(motion, /html\.rpop-open[^}]*animation-play-state: running/);
 
-  const popJs = readAsset('dashboard-rail-popovers.js');
+  const popJs = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
   const syncBlock = popJs.match(/\n  function railPopSync\([\s\S]*?\n  function railPopRootState\([\s\S]*?\n  \}/)[0];
   const openBlock = popJs.match(/\n  function railConfirmOpen\([\s\S]*?\n  function railPopOpen\([\s\S]*?\n  \}/)[0];
   const rowMenuBlock = popJs.match(/\n  function railRowMenu\([\s\S]*?\n  \}/)[0];
@@ -379,7 +379,7 @@ test('Bundle A Item 4a: drawFooter skips DOM rebuild when signature is unchanged
 });
 
 test('Bundle A Item 4b: railPopSync skips forced layout for stable usage/settings popovers and repositions when dirty or anchor changes', () => {
-  const popJs = readAsset('dashboard-rail-popovers.js');
+  const popJs = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
   const placeFn = popJs.match(/\n  function railPopPlace\([\s\S]*?\n  \}/)[0];
   const syncFn = popJs.match(/\n  function railPopSync\([\s\S]*?\n  \}/)[0] + popJs.match(/\n  function railPopSyncApply\([\s\S]*?\n  \}/)[0];
   const scrollSetup = popJs.match(/doc\.addEventListener\("scroll", function \(e\) \{[\s\S]*?\}, true\);/)[0];

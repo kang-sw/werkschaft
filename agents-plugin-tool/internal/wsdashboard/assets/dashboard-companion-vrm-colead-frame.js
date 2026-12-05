@@ -240,9 +240,10 @@
         };
       }
 
+      const merongDuration = S.sentinelDurations.phone_facedown_merong || PHONE_MERONG_DURATION;
       const phoneIsFacedownNow = forcedPhoneMerong
         ? true
-        : (activePhoneStage === "facedown-merong" && S.phoneAnimElapsed >= PHONE_MERONG_DURATION * 0.48) ||
+        : (activePhoneStage === "facedown-merong" && S.phoneAnimElapsed >= merongDuration * 0.48) ||
           (activePhoneStage === "desk" && S.phoneFaceDown);
       const { phoneTarget, targetPhoneGlow, targetBuzzRingAlpha } = evalPhonePropTarget({
         activePhoneStage, wantPhoneHold, wantPhoneTyping, phoneIsFacedownNow,
@@ -356,13 +357,20 @@
                         : wantWorking ? (wantTyping ? "working" : "working-read")
                           : (wantTyping ? "typing" : "reading");
 
-      const activeSentinel = activeKnockKind === "knock-startle" ? "knock_startle"
-        : activeKnockKind === "wakeup-jolt" ? "wakeup_jolt"
-          : activePhoneStage === "typing" ? "phone_typing"
-            : activePhoneStage === "putdown" ? "phone_putdown"
-              : activePhoneStage === "pickup" ? "phone_hold"
-                : (!inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && wantWorking) ? "laptop_work"
-                  : (!inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !wantSleepy && !wantReaction) ? "idle" : "";
+      const activeSentinel = inDizzySway ? "dizzy"
+        : inDizzyShake ? "dizzy_shake"
+          : inDizzyRecover ? "dizzy_recover"
+            : inAnyKnock ? (activeKnockKind === "knock-startle" ? "knock_startle"
+              : activeKnockKind === "wakeup-jolt" ? "wakeup_jolt" : "annoyed_tap")
+              : inPhoneAction ? (activePhoneStage === "facedown-merong" ? "phone_facedown_merong"
+                : activePhoneStage === "typing" ? "phone_typing"
+                  : activePhoneStage === "putdown" ? "phone_putdown"
+                    : activePhoneStage === "pickup" ? "phone_hold"
+                      : activePhoneStage === "browse" ? "phone_browse" : "")
+                : inSwap ? ""
+                  : wantSleepy ? "sleepy"
+                    : wantReaction ? "reaction"
+                      : wantWorking ? "laptop_work" : "idle";
 
       const phoneHoldW = S.phoneHoldWeight * (1 - S.phoneMerongWeight);
       return {

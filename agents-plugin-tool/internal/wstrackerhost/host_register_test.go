@@ -300,9 +300,9 @@ func (r *registrationDeadlineProbe) RunGit(ctx context.Context, _ string, _ ...s
 	return nil, errors.New("stop after capturing deadline")
 }
 
-func TestRegisterBoundsRemoteContext(t *testing.T) {
+func TestRegisterRetainsCallerDeadlineWithoutHostCeiling(t *testing.T) {
 	for _, shorter := range []bool{false, true} {
-		t.Run(map[bool]string{false: "host cap", true: "caller cap"}[shorter], func(t *testing.T) {
+		t.Run(map[bool]string{false: "unlimited progress", true: "caller cap"}[shorter], func(t *testing.T) {
 			probe := &registrationDeadlineProbe{}
 			h, err := New(Options{Root: t.TempDir(), Runner: probe})
 			if err != nil {
@@ -315,9 +315,7 @@ func TestRegisterBoundsRemoteContext(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, time.Minute)
 				defer cancel()
 			}
-			start := time.Now()
 			_, err = h.Register(ctx, RegisterRequest{ID: "team", Member: "ada", Remote: "unused", Profile: &wstracker.Profile{Given: "Ada"}})
-			end := time.Now()
 			if err == nil || !strings.Contains(err.Error(), "stop after capturing deadline") {
 				t.Fatalf("registration returned %v", err)
 			}
@@ -325,8 +323,8 @@ func TestRegisterBoundsRemoteContext(t *testing.T) {
 				if !probe.deadline.Equal(expected) {
 					t.Fatalf("deadline = %v, want caller deadline %v", probe.deadline, expected)
 				}
-			} else if probe.deadline.Before(start.Add(3*time.Minute)) || probe.deadline.After(end.Add(3*time.Minute)) {
-				t.Fatalf("deadline = %v, want three-minute host ceiling", probe.deadline)
+			} else if !probe.deadline.IsZero() {
+				t.Fatalf("deadline = %v, want no cumulative host ceiling", probe.deadline)
 			}
 		})
 	}

@@ -105,6 +105,8 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 		return false, fmt.Errorf("%w: acknowledge input: %w", errDurableClose, err)
 	}
 	now := c.r.opts.Now()
+	selection := c.r.permissionSlot(c.rec.ReplyID, c.dir)
+	selection.admission.Lock()
 	closed, err := c.commitDurableRecordIf(done, func(rec *Record) {
 		if done != nil {
 			clearTransientQueues(rec)
@@ -124,6 +126,7 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 	}, func() {
 		c.closed = true
 	})
+	selection.admission.Unlock()
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", errDurableClose, err)
 	}

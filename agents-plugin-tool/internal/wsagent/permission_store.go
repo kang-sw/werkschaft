@@ -31,7 +31,10 @@ type permissionSelection struct {
 	delegatedSet bool
 	// rawBody preserves unknown JSON members across SQLite permission updates.
 	rawBody []byte
-	err     error
+	grants  capabilityGrants
+	// grantLaunchLevel is the immutable authority of the durable MCP binding.
+	grantLaunchLevel PermissionLevel
+	err              error
 	// info is permission.json's stat taken before the last read, infoAt the
 	// clock before that stat, and absent that neither the file nor a link
 	// existed then; revalidatePermissionSelection compares them.
@@ -57,8 +60,7 @@ func cachedPermissionSelection(dir string) (PermissionLevel, bool, error) {
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if !slot.loaded {
-		slot.level, slot.explicit, slot.delegated, slot.delegatedSet, slot.err = readPermissionSelectionState(dir)
-		slot.loaded = true
+		slot.loadLocked(dir)
 	}
 	return slot.level, slot.explicit, slot.err
 }
@@ -101,7 +103,23 @@ func revalidatePermissionSelection(dir string) {
 func (slot *permissionSelection) loadLocked(dir string) {
 	slot.infoAt = time.Now()
 	slot.info, slot.absent = statPermissionSelection(dir)
-	slot.level, slot.explicit, slot.delegated, slot.delegatedSet, slot.err = readPermissionSelectionState(dir)
+	members, level, explicit, err := readPermissionMembers(dir)
+	slot.level, slot.explicit, slot.err = level, explicit, err
+	slot.delegated, slot.delegatedSet = false, false
+	slot.grants, slot.rawBody = capabilityGrants{}, nil
+	if err == nil && explicit {
+		slot.rawBody, _ = json.Marshal(members)
+		if raw, ok := members["delegated_authority"]; ok {
+			slot.delegatedSet = true
+			if json.Unmarshal(raw, &slot.delegated) != nil {
+				slot.err = fmt.Errorf("invalid delegated_authority in %s", filepath.Join(dir, wsdashboard.SessionPermissionFileName))
+			}
+		}
+		if slot.err == nil {
+			slot.grants, slot.err = parseCapabilityGrants(slot.rawBody)
+		}
+	}
+	slot.reconcileStoredLevel()
 	slot.loaded = true
 }
 
@@ -205,6 +223,10 @@ func writeGenericPermissionSelection(dir string, level PermissionLevel) error {
 }
 
 func writePermissionSelectionAs(dir string, level PermissionLevel, delegated, setDelegated bool) error {
+	return writePermissionSelectionBody(dir, level, delegated, setDelegated, nil)
+}
+
+func writePermissionSelectionBody(dir string, level PermissionLevel, delegated, setDelegated bool, grants *capabilityGrants) error {
 	slot := permissionSlot(dir)
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
@@ -231,13 +253,31 @@ func writePermissionSelectionAs(dir string, level PermissionLevel, delegated, se
 		members["delegated_authority"], _ = json.Marshal(delegated)
 		storedDelegated, storedDelegatedSet = delegated, true
 	}
+	if grants == nil {
+		if raw, ok := members["capability_grants"]; ok {
+			var rebased capabilityGrants
+			if err := json.Unmarshal(raw, &rebased); err != nil {
+				return fmt.Errorf("invalid capability_grants: %w", err)
+			}
+			rebased.rebase(level, time.Now().UTC().Format(time.RFC3339Nano))
+			grants = &rebased
+		}
+	}
+	if grants != nil {
+		members["capability_grants"], _ = json.Marshal(grants)
+	}
 	raw, err := json.MarshalIndent(members, "", "  ")
+	if err != nil {
+		return err
+	}
+	parsed, err := parseCapabilityGrants(raw)
 	if err != nil {
 		return err
 	}
 	if err := writeFileAtomic(filepath.Join(dir, wsdashboard.SessionPermissionFileName), append(raw, '\n'), 0o600); err != nil {
 		return err
 	}
+	slot.grants, slot.rawBody = parsed, bytes.Clone(raw)
 	slot.delegated = storedDelegated
 	slot.delegatedSet = storedDelegatedSet
 	slot.level, slot.explicit, slot.err, slot.loaded = level, true, nil, true
@@ -341,8 +381,21 @@ func (r *Runner) writeGenericPermissionSelection(id, dir string, level Permissio
 }
 
 func (r *Runner) writePermissionSelectionAs(id, dir string, level PermissionLevel, delegated, setDelegated bool) error {
+	return r.writePermissionSelectionBody(id, dir, level, delegated, setDelegated, nil)
+}
+
+// writePermissionGrants atomically stores the level and grant body in one
+// permission commit. The target loop and admission lock serialize its callers.
+func (r *Runner) writePermissionGrants(id, dir string, level PermissionLevel, grants capabilityGrants) error {
+	if len(grants.History) > maxGrantHistory {
+		grants.History = grants.History[len(grants.History)-maxGrantHistory:]
+	}
+	return r.writePermissionSelectionBody(id, dir, level, false, false, &grants)
+}
+
+func (r *Runner) writePermissionSelectionBody(id, dir string, level PermissionLevel, delegated, setDelegated bool, grants *capabilityGrants) error {
 	if r == nil || r.meta == nil {
-		return writePermissionSelectionAs(dir, level, delegated, setDelegated)
+		return writePermissionSelectionBody(dir, level, delegated, setDelegated, grants)
 	}
 	slot := r.permissionSlot(id, dir)
 	slot.mu.Lock()
@@ -372,7 +425,24 @@ func (r *Runner) writePermissionSelectionAs(id, dir string, level PermissionLeve
 			members["delegated_authority"], _ = json.Marshal(storedDelegated)
 		}
 	}
+	if grants == nil {
+		if raw, ok := members["capability_grants"]; ok {
+			var rebased capabilityGrants
+			if err := json.Unmarshal(raw, &rebased); err != nil {
+				return fmt.Errorf("invalid capability_grants: %w", err)
+			}
+			rebased.rebase(level, time.Now().UTC().Format(time.RFC3339Nano))
+			grants = &rebased
+		}
+	}
+	if grants != nil {
+		members["capability_grants"], _ = json.Marshal(grants)
+	}
 	raw, err := json.Marshal(members)
+	if err != nil {
+		return err
+	}
+	parsed, err := parseCapabilityGrants(raw)
 	if err != nil {
 		return err
 	}
@@ -387,6 +457,7 @@ func (r *Runner) writePermissionSelectionAs(id, dir string, level PermissionLeve
 	}
 	slot.delegated = storedDelegated
 	slot.delegatedSet = storedDelegatedSet
+	slot.grants = parsed
 	slot.rawBody = bytes.Clone(raw)
 	slot.level, slot.explicit, slot.err, slot.loaded = level, true, nil, true
 	return nil

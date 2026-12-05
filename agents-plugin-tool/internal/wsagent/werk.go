@@ -87,6 +87,7 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 			WebFetchTool:             true,
 			WebResearchTool:          true,
 			ReadOnlyNoExec:           true,
+			DaemonOnlyTools:          true,
 			LeadCompactionWSOnly:     true,
 			WorkerCompactionWSOnly:   true,
 			EphemeralNoScratchCwd:    true,

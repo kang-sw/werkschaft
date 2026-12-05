@@ -1,0 +1,60 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "knock_startle",
+  "mask": "touched",
+  "dur": 1.75,
+  "fade": [0.14, 0.32],
+  "steps": [
+    ["at", 0],
+    ["blend", "std:fx/breath-calm", {"id": "breath", "mode": "add"}],
+    ["reflex", "blink", "auto"],
+    ["reflex", "saccade", "auto"],
+    ["reflex", "spring", "auto"],
+    ["pose", {
+      "spine": [0, 0, 0],
+      "chest": [0, 0, 0],
+      "neck": [0, 0, 0],
+      "head": [0, 0, 0],
+      "leftShoulder": [0, 0, 0],
+      "rightShoulder": [0, 0, 0]
+    }],
+    ["look", ["dir", 0, 0], {"w": 0}],
+    ["expr", "surprised", 0],
+    ["expr", "relaxed", 0],
+    ["at", 0.04],
+    ["pose", {
+      "spine": [-2.0, 2.5, -1.0],
+      "chest": [-2.5, 4.0, -1.5],
+      "neck": [1.5, 4.0, -0.8],
+      "head": [5.0, 13.0, -2.0],
+      "leftShoulder": [0, 0, 3.0],
+      "rightShoulder": [0, 0, -3.0]
+    }, {"dur": 0.16, "ease": "ease_out"}],
+    ["look", ["dir", 7, -4], {"w": 0.9, "dur": 0.14, "ease": "ease_out"}],
+    ["expr", "surprised", 0.55, {"dur": 0.12, "ease": "ease_out"}],
+    ["at", 0.42],
+    ["pose", {
+      "spine": [-0.5, 1.5, -0.5],
+      "chest": [-0.5, 2.5, -0.8],
+      "neck": [1.0, 2.5, -0.4],
+      "head": [2.5, 8.5, -1.0],
+      "leftShoulder": [0, 0, 0.8],
+      "rightShoulder": [0, 0, -0.8]
+    }, {"dur": 0.36, "ease": "ease_in_out"}],
+    ["look", ["dir", 5, -2], {"w": 0.75, "dur": 0.36, "ease": "ease_in_out"}],
+    ["expr", "surprised", 0.12, {"dur": 0.34, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0.24, {"dur": 0.34, "ease": "ease_in_out"}],
+    ["at", 1.15],
+    ["pose", {
+      "spine": [0, 0, 0],
+      "chest": [0, 0, 0],
+      "neck": [0, 0, 0],
+      "head": [0, 0, 0],
+      "leftShoulder": [0, 0, 0],
+      "rightShoulder": [0, 0, 0]
+    }, {"dur": 0.56, "ease": "ease_in_out"}],
+    ["look", ["dir", 0, 0], {"w": 0, "dur": 0.54, "ease": "ease_in_out"}],
+    ["expr", "surprised", 0, {"dur": 0.5, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0, {"dur": 0.54, "ease": "ease_in_out"}]
+  ]
+}

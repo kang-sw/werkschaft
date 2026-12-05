@@ -856,6 +856,8 @@
       getSelectedAuthorBone: gizmoCtrl.getSelectedAuthorBone,
       setAuthorBoneEditable: gizmoCtrl.setAuthorBoneEditable,
       setAuthorTransform: gizmoCtrl.setAuthorTransform,
+      setJointDotsVisible: gizmoCtrl.setJointDotsVisible,
+      isJointDotsVisible: gizmoCtrl.isJointDotsVisible,
       getHumanoidPose: gizmoCtrl.getHumanoidPose,
       getAuthorHipsPosition: gizmoCtrl.getAuthorHipsPosition,
       getAuthorBoneEdit: gizmoCtrl.getAuthorBoneEdit,

@@ -4,6 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+// View-popover controls live in #studioPopLayer: open 보기 ▾, pick, then dismiss.
+const viewPick = async (page, selector) => {
+  const anchor = page.locator('#btnViewMenu');
+  if (await anchor.getAttribute('aria-expanded') !== 'true') await anchor.click();
+  await page.locator(selector).click();
+  await page.keyboard.press('Escape');
+};
 
 const [base, shots, vrm0ID, vrm1ID, vrmaPath] = process.argv.slice(2);
 
@@ -124,7 +131,8 @@ async function saveShot(page, name) {
     }, vrm1ID, { timeout: 25000 });
 
     // Check Settings modal has enabled Open Studio button pointing at /companion/studio?pack=<vrm1ID>
-    await dashPage.locator('.ws-companion-gear').click({ force: true });
+    // The remote-chat toggle shares the gear's base class; target the settings gear.
+    await dashPage.locator('.ws-companion-gear:not(.ws-companion-remote)').click({ force: true });
     await dashPage.locator('#workflow-settings[open]').waitFor();
     const settingsFrame = dashPage.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     await settingsFrame.locator('[data-settings-section="companion_avatars"]').click();
@@ -190,17 +198,19 @@ async function saveShot(page, name) {
     await studioPage.locator('#railScroll input.rs-inp').fill('wave_qa');
     await studioPage.locator('#railScroll input.rs-inp').press('Enter');
     await studioPage.waitForFunction(() => window.WsRigStudio.getState().selectedKey === 'wave_qa');
+    await studioPage.locator('#btnDrawerMore').click();
     await studioPage.locator('#v2SourceBtn').click();
     await studioPage.locator('#v2SourceArea').fill(JSON.stringify({
       schema: 'ws-companion-clip/v2', key: 'wave_qa', dur: 2,
       steps: [['at', 0], ['expr', 'happy', 0.7], ['at', 1], ['expr', 'happy', 0.2]]
     }));
     await studioPage.locator('#v2SourceApply').click();
+    await studioPage.locator('#btnDrawerMore').click();
     await studioPage.locator('#v2MetaBtn').click();
     await studioPage.locator('#v2DescInp').fill('Cheerful wave QA');
     await studioPage.locator('#v2DescInp').dispatchEvent('change');
     await studioPage.locator('#v2ExposeChk').check();
-    await studioPage.locator('#v2MetaBtn').click();
+    await studioPage.keyboard.press('Escape');
     await studioPage.evaluate(() => window.WsRigStudio.saveAllDirty());
     assert.equal(await studioPage.evaluate(() => window.WsRigStudio.getState().dirtyCount), 0);
     const saved = await studioPage.evaluate(async () => {
@@ -273,9 +283,10 @@ async function saveShot(page, name) {
       assert.equal(pipStyles.bodyBorderLeft, chrome);
       assert.equal(pipStyles.bodyBorderRight, chrome);
       assert.equal(pipStyles.bodyBorderBottom, chrome);
-      assert.equal(pipStyles.viewWidth, '160px');
+      // 174px borderless card minus the 6px chrome rails (the 1px card hairline was retired).
+      assert.equal(pipStyles.viewWidth, '162px');
       const [aspectW, aspectH] = pipStyles.viewAspectRatio.split('/').map(Number);
-      assert.ok(Math.abs(parseFloat(pipStyles.viewHeight) - 160 * aspectH / aspectW) < 1, 'PiP keeps the selected slot aspect ratio');
+      assert.ok(Math.abs(parseFloat(pipStyles.viewHeight) - 162 * aspectH / aspectW) < 1, 'PiP keeps the selected slot aspect ratio');
       assert.equal(pipStyles.viewRadius, '0px');
       assert.equal(pipStyles.viewRect.left, pipStyles.bodyRect.left + pipStyles.bodyRect.clientLeft);
       assert.equal(pipStyles.viewRect.top, pipStyles.bodyRect.top);
@@ -284,7 +295,7 @@ async function saveShot(page, name) {
       assert.equal(pipStyles.bodyBoxSizing, 'border-box');
       assert.equal(pipStyles.cardOverflow, 'hidden');
       for (const slot of ['220', '240', '360']) {
-        await studioPage.locator('#segSlot button[data-slot="' + slot + '"]').click();
+        await viewPick(studioPage, '#segSlot button[data-slot="' + slot + '"]');
         await studioPage.waitForFunction(px => {
           const p = window.WsRigStudio.getStageDebug()?.pip;
           return p && p.slotPx === Number(px) && !p.rectDirty && p.rect?.w > 0;

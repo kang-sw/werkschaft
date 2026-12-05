@@ -142,7 +142,7 @@ func (d *Daemon) handleTracker(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			method = http.MethodPost
 		}
-	case rest == "register":
+	case rest == "register" || strings.HasPrefix(rest, "register/jobs/"):
 		method = http.MethodPost
 	case strings.HasPrefix(rest, "stores/"):
 		id, sub, ok := strings.Cut(strings.TrimPrefix(rest, "stores/"), "/")
@@ -227,7 +227,7 @@ func (d *Daemon) handleTracker(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
 	switch {
 	case rest == "stores":
-		body, err := json.Marshal(map[string]any{"stores": nonNil(stores), "rev": rev, "support": d.support != nil})
+		body, err := json.Marshal(map[string]any{"stores": nonNil(stores), "jobs": nonNil(d.tracker.RegistrationJobs()), "rev": rev, "support": d.support != nil})
 		if err != nil {
 			trackerError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -248,18 +248,20 @@ func (d *Daemon) handleTracker(w http.ResponseWriter, r *http.Request) {
 		// No store list or view shows a profile.
 		d.trackerSignal()
 		d.trackerProfiles(w)
+	case strings.HasPrefix(rest, "register/jobs/"):
+		d.trackerRegistrationAction(w, r, rest)
 	case rest == "register":
 		var req TrackerRegisterRequest
 		if !decodeTrackerBody(w, r, &req) {
 			return
 		}
-		res, err := d.tracker.Register(ctx, req)
+		res, err := d.tracker.StartRegistration(ctx, req)
 		if err != nil {
-			trackerError(w, http.StatusUnprocessableEntity, err.Error())
+			trackerRegistrationError(w, err)
 			return
 		}
 		d.TrackerChanged()
-		writeJSON(w, http.StatusOK, res)
+		writeJSON(w, http.StatusAccepted, res)
 	case op == "summary" || op == "delta" || op == "detail":
 		d.trackerProjectionRead(w, r, storeID, op, data, now)
 	case op == "view":

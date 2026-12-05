@@ -105,10 +105,21 @@ class SkillDispatchContractsTest(unittest.TestCase):
         for banned in ("config.resolve_agent", "hard core", "runs direct", "work stays with you"):
             self.assertNotIn(banned, elevated)
         lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
-        mutation = lead.split("- Repository mutation", 1)[1].split("- Anything else", 1)[0]
+        mutation = lead.split("- Hand edits of source, tests, docs, or configuration", 1)[1].split("- Anything else", 1)[0]
         for anchor in ("delegate-implementer:<size>", "delegate-implementer:design:<size>", "`recommended-tier:` passed as returned",
                        "`recommended-model:` / `recommended-reasoning-effort:`"):
             self.assertIn(anchor, mutation)
+
+    def test_command_delegation_routes_before_hand_edits_with_write_authority(self):
+        lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
+        commands, edits = lead.split("- Command execution", 1)[1].split("- Hand edits", 1)
+        self.assertIn('playbook: "ops-runner[:<size>]"', commands)
+        self.assertIn('name: "ops-runner[:<size>]"', commands)
+        self.assertEqual(commands.count('authority: "workdir-write"'), 2)
+        self.assertIn("host's write-capable permissions", commands)
+        self.assertIn("non-force pushing command-produced output", commands)
+        self.assertNotIn("delegate-implementer", commands)
+        self.assertIn("delegate-implementer:<size>", edits)
 
     def test_hosted_playbook_dispatch_is_discovery_guarded(self):
         stems = (

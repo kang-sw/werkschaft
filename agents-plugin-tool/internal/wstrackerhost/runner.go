@@ -1,6 +1,7 @@
 package wstrackerhost
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -32,12 +33,18 @@ func (r batchRunner) env() []string {
 }
 
 func (r batchRunner) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	return r.RunGitInput(ctx, root, nil, args...)
+}
+
+// RunGitInput feeds batch plumbing through stdin without temporary files.
+func (r batchRunner) RunGitInput(ctx context.Context, root string, input []byte, args ...string) ([]byte, error) {
 	remote := isRemoteCommand(args)
 	if remote {
 		args = gitbatch.RemoteArgs(args...)
 	}
 	env := r.env()
 	cmd := gitCommand(ctx, env, root, args...)
+	cmd.Stdin = bytes.NewReader(input)
 	// wsledger.GitEnv on every run: a store clone is a partial clone, and
 	// only the ledger's explicit attachment read may fetch a missing blob.
 	cmd.Env = append(append([]string(nil), env...), wsledger.GitEnv...)

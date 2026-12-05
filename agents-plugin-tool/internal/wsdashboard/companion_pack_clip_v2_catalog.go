@@ -132,7 +132,7 @@ func parseCompanionClipV2Catalog(manifest companionObject, warn *companionClipWa
 			switch {
 			case err != nil:
 				warn.add("clips_v2.actions[%d]: %s; dropped", i, err)
-			case companionSentinelKey(entry.Key):
+			case companionReservedSentinelKey(entry.Key):
 				warn.add("clips_v2.actions.%s: sentinel keys belong in sentinels; dropped", entry.Key)
 			case alreadyDeclared:
 				warn.add("clips_v2.actions.%s: duplicate key; dropped", entry.Key)

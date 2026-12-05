@@ -64,7 +64,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * <stem>[:<group>][:<size>]; group explore|triage|implement|orchestrate|review|critique|design, size small|medium|large|xlarge. Tier-less playbooks need a size.
+       * <stem>[:<group>][:<size>]; group explore|triage|implement|orchestrate|review|critique|design|ops, size small|medium|large|xlarge. Tier-less playbooks need a size.
        */
       playbook: string;
       /**
@@ -217,3 +217,44 @@ declare namespace ws {
   }
 }
 
+
+declare namespace ws {
+  namespace agent {
+    /**
+     * Give an owned descendant an exception within your reach. Paths and commands apply to ws tools immediately; authority and native widening apply at its next idle restart. Text by default; format=json for structured output.
+     * @tier 2
+     * @brief Grant a descendant extra paths, read-only commands or authority within your reach.
+     */
+    function grant(args: {
+      session_key: string;
+      /** Descendant address from agent.spawn or agent.list, including subtree rows. */
+      address: string;
+      /** Absolute existing paths with read or write access.
+       * @maxItems 16
+       */
+      extra_paths?: Array<{ path: string; access: "read" | "write" }>;
+      /** Bare program names for a read-only descendant's ws exec.
+       * @maxItems 16
+       */
+      extra_commands?: Array<string>;
+      /** workdir-write or full; capped at your level and its parent's. */
+      authority?: string;
+      /** Reason shown to the descendant and kept in audit history. */
+      note?: string;
+      format?: string;
+    }): Record<string, unknown>;
+    /**
+     * Revoke a grant you or a session below you made on a descendant. Ws tools narrow immediately; native narrowing restarts at its next turn boundary. Text by default; format=json for structured output.
+     * @tier 2
+     * @brief Revoke one grant by id, or all grants, from a descendant.
+     */
+    function revoke(args: {
+      session_key: string;
+      address: string;
+      /** Grant id from agent.grant or agent.list. Exactly one of grant_id or all. */
+      grant_id?: string;
+      all?: boolean;
+      format?: string;
+    }): Record<string, unknown>;
+  }
+}

@@ -36,6 +36,11 @@ test('unified 5H and 7D charts draw Mode A progress and switch to Mode B timelin
   assert.equal(nodes(chart5, '.up-pin')[0].textContent, 'Cl');
   const chart7 = panels[1].querySelector('.usage-chart');
   assert.equal(nodes(chart7, '.usage-pace-corridor').length, 1);
+  const wash = nodes(chart7, '.up-wash');
+  assert.equal(wash.length, 1);
+  const X = day => 30 + day / 8 * (300 - 46 - 30);
+  const Y = percent => 186 - percent / 100 * (186 - 14);
+  assert.equal(wash[0].attributes.points, `${X(0)},${Y(0)} ${X(7)},${Y(100)} ${X(0)},${Y(100)}`);
   assert.equal(nodes(chart7, '.usage-day-grid').length, 7);
   assert.deepEqual(nodes(chart7, '.usage-day-label').map(label => label.textContent), ['1D', '2D', '3D', '4D', '5D', '6D', '7D', '8D']);
   assert.equal(nodes(chart7, '.usage-ideal').length, 0);

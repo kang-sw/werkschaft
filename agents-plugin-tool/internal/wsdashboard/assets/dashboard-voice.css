@@ -103,3 +103,34 @@ textarea[data-voice-locked="1"] + .wsc-editor { opacity: .72; pointer-events: no
 :root[data-animation-paused] .cvox[data-state]::after,
 :root[data-animation-paused] .cvox-cap[data-state] .cvox-dot,
 :root[data-animation-paused] [data-voice-span]::after { animation-play-state: paused !important; }
+
+/* Meeting snapshots update these still tonal surfaces; no independent UI clock. */
+.composer[data-ws-meeting-active] { min-height: 130px; position: relative; }
+.voice-meeting { position: absolute; inset: 0; z-index: 12; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 10px 16px; padding: 16px; border-radius: var(--wb-radius, 12px); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); contain: layout style; font: 500 13px/1.4 var(--wb-sans); }
+.voice-meeting-stats { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
+.voice-meeting-stat { display: inline-flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; }
+.voice-meeting-label { color: var(--wb-muted-fg); font-size: 11.5px; }
+.voice-meeting-stat b { font-weight: 700; }
+.voice-meeting-stat:first-child::before { content: ""; width: 7px; height: 7px; border-radius: 50%; align-self: center; background: var(--wb-fail); }
+.voice-meeting[data-state="paused"] .voice-meeting-stat:first-child::before,
+.voice-meeting[data-state="saturated"] .voice-meeting-stat:first-child::before { background: var(--wb-warn); }
+.voice-meeting-preview { min-width: 0; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--wb-muted-fg); }
+.voice-meeting-actions { grid-column: 2; grid-row: 2; display: flex; gap: 6px; }
+.voice-meeting-button { border: 0; border-radius: 8px; padding: 6px 10px; font: 600 12px/1.4 var(--wb-sans); white-space: nowrap; cursor: pointer; background: var(--wb-muted); color: var(--wb-fg); }
+.voice-meeting-stop { background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); color: var(--wb-fail); }
+.voice-meeting-button:hover { background: color-mix(in srgb, var(--wb-fg) 10%, var(--wb-muted)); }
+.voice-meeting-button:disabled { opacity: .5; cursor: default; }
+.voice-meeting-button:focus-visible,
+.voice-meeting-menu button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
+.voice-meeting-error { grid-column: 1 / -1; color: var(--wb-warn); font-size: 11.5px; }
+.voice-meeting-error[hidden] { display: none; }
+.voice-meeting-notice { padding: 4px 8px; color: var(--wb-muted-fg); font: 500 12px/1.4 var(--wb-sans); }
+.voice-meeting-menu { position: fixed; z-index: var(--z-popovers, 60); box-sizing: border-box; max-width: calc(100vw - 8px); padding: 5px; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); }
+.voice-meeting-menu button { display: block; width: 100%; border: 0; border-radius: 7px; padding: 8px 12px; text-align: left; font: 500 13px/1.4 var(--wb-sans); background: transparent; color: inherit; cursor: pointer; }
+.voice-meeting-menu button:hover,
+.voice-meeting-menu button:focus-visible { background: var(--wb-muted); }
+@media (max-width: 420px) {
+ .voice-meeting { gap: 8px; padding: 12px; }
+ .voice-meeting-stats { gap: 6px 12px; }
+ .voice-meeting-stat { gap: 5px; }
+}

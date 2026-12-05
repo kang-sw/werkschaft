@@ -238,11 +238,11 @@ func TestBatchSSHCommandPreservesConfiguredCommand(t *testing.T) {
 	h := newHarness(t)
 	c := h.clone("x", "x@example.com")
 	cl := c.client()
-	if got := cl.batchSSHCommand(bg); got != "ssh -o BatchMode=yes -o ConnectTimeout=5" {
+	if got := cl.batchSSHCommand(bg); got != "ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" {
 		t.Fatalf("default = %q", got)
 	}
 	gitT(t, c.root, "config", "core.sshCommand", "ssh -i /k/id")
-	if got := cl.batchSSHCommand(bg); got != "ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5" {
+	if got := cl.batchSSHCommand(bg); got != "ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" {
 		t.Fatalf("core.sshCommand = %q", got)
 	}
 	cl.getenv = func(k string) string {
@@ -251,7 +251,7 @@ func TestBatchSSHCommandPreservesConfiguredCommand(t *testing.T) {
 		}
 		return ""
 	}
-	if got := cl.batchSSHCommand(bg); got != "myssh -p 22 -o BatchMode=yes -o ConnectTimeout=5" {
+	if got := cl.batchSSHCommand(bg); got != "myssh -p 22 -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" {
 		t.Fatalf("GIT_SSH_COMMAND = %q", got)
 	}
 	cl.getenv = func(k string) string {

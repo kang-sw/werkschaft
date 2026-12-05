@@ -20,10 +20,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-// dashboardRegisterTimeout bounds a registration from the dashboard: the
-// same bound a tk:register gets for a clone of the remote.
-const dashboardRegisterTimeout = 3 * time.Minute
-
 // dashboardUnregisterTimeout bounds an unregister from the dashboard: the
 // host refuses within seconds when the store is busy, so the rest is the
 // deletion of the local clone, which a large store can stretch.
@@ -561,8 +557,6 @@ func (t *dashboardTracker) Register(ctx context.Context, req wsdashboard.Tracker
 	if t.err != nil {
 		return wsdashboard.TrackerRegisterResult{}, redacted(t.err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, dashboardRegisterTimeout)
-	defer cancel()
 	var profile *wstracker.Profile
 	if req.Profile != nil {
 		p := wstracker.Profile(*req.Profile)

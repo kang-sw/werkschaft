@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
+const asset = name => name === 'dashboard-rail-popovers.js' ? require('./asset-source.cjs').readAssetSource('wsdashboard', name) : fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
 function fn(src, name) {
   const start = src.indexOf('  function ' + name + '(');
   const end = src.indexOf('\n  function ', start + 1);

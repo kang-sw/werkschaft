@@ -35,7 +35,26 @@ Apply before dispatch, and again when scope changes.
   authorization, verification, and the boundary at which to return.
 - Give settled constraints; keep this conversation's decisions with you.
 - Size: the workflow manual's tier rule.
-- Repository mutation → explicitly render `delegate-implementer` using
+- Command execution → `ops-runner`: builds, tests, linters, generated
+  assets, named service or environment restarts, and git inspection. This
+  includes committing or non-force pushing command-produced output when
+  the assignment asks.
+
+  <!-- ws:hosted-only:start -->
+  For hosted command delegation when current discovery advertises the tool,
+  call `{{.McpNamespace}}/agent.spawn_playbook(playbook: "ops-runner[:<size>]",
+  session_key: <your key>, authority: "workdir-write", prompt: <assignment>)`.
+  On a capability miss use the workflow manual's bundled launch fallback,
+  passing `authority: "workdir-write"` explicitly on `agent.spawn`.
+  <!-- ws:hosted-only:end -->
+
+  For native command delegation or the hosted fallback, call
+  `{{.McpNamespace}}/playbook.render(name: "ops-runner[:<size>]",
+  session_key: <your key>)` and use the manual's explicit render launch
+  path. Launch a native subagent with the host's write-capable permissions
+  for the checkout.
+- Hand edits of source, tests, docs, or configuration → explicitly render
+  `delegate-implementer` using
   `{{.McpNamespace}}/playbook.render(name: "delegate-implementer:<size>")`
   with your `session_key` and hidden
   `context: {plan_stem: <short kebab-case task name>}`. For a leaf whose
