@@ -260,7 +260,7 @@ func TestCodeModeCompanionBypass(t *testing.T) {
 			if !fresh.codeModeEnabled() {
 				t.Fatal("code mode not enabled")
 			}
-			bypass := role != CompanionRoleWork
+			bypass := role == CompanionRoleBody
 			if fresh.codeModeBypassConnection() != bypass {
 				t.Fatal("wrong bypass role")
 			}
