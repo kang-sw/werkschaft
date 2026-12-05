@@ -261,16 +261,7 @@ func (l *Ledger) hasRemote(ctx context.Context) bool {
 }
 
 func (l *Ledger) setKnown(ctx context.Context, ref, oid string) error {
-	if err := l.git.updateRef(ctx, knownRef(ref), oid, ""); err != nil {
-		// update-ref with an empty old value refuses an existing ref; move it.
-		if _, err := l.git.run(ctx, "update-ref", "-m", "ledger", knownRef(ref), oid); err != nil {
-			return err
-		}
-	}
-	if ref == l.ownRef() {
-		l.knownOwn = oid
-	}
-	return nil
+	return l.setKnownBatch(ctx, map[string]string{ref: oid})
 }
 
 // loadKnownOwn reads the own ref's known-on-the-remote value; at is the
@@ -333,6 +324,13 @@ func (l *Ledger) fetchRemote(ctx context.Context, step stepFn, then func(context
 		return err
 	}
 	return step(func(ctx context.Context) error {
+		if ctx.Value(refSnapshotKey{}) != nil {
+			var err error
+			ctx, err = l.refSnapshot(ctx)
+			if err != nil {
+				return err
+			}
+		}
 		if err := l.absorbFetched(ctx, f); err != nil || then == nil {
 			return err
 		}
@@ -386,11 +384,12 @@ func (l *Ledger) absorbRemote(ctx context.Context) error {
 	warn := func(ref, kind, detail string) {
 		l.remoteWarns = append(l.remoteWarns, Warning{Ref: ref, Kind: kind, Detail: detail})
 	}
+	var updates []refUpdate
+	knownValues := map[string]string{}
 	take := func(ref, s, old string) error {
-		if err := l.git.updateRef(ctx, ref, s, old); err != nil {
-			return err
-		}
-		return l.setKnown(ctx, ref, s)
+		updates = append(updates, refUpdate{ref: ref, oid: s, old: old, check: true})
+		knownValues[ref] = s
+		return nil
 	}
 	own, ownAttach := l.ownRef(), l.ownAttachRef()
 	for _, name := range sorted {
@@ -419,9 +418,7 @@ func (l *Ledger) absorbRemote(ctx context.Context) error {
 			}
 		case L == S:
 			if K != S {
-				if err := l.setKnown(ctx, name, S); err != nil {
-					return err
-				}
+				knownValues[name] = S
 			}
 		case isOwn && l.git.isAncestor(ctx, S, L):
 			// The remote is behind this clone: ordinary unpushed commits,
@@ -433,9 +430,7 @@ func (l *Ledger) absorbRemote(ctx context.Context) error {
 				// The remote holds more of this clone's ref than recorded (a
 				// push whose record was lost); the push lease needs the
 				// actual value.
-				if err := l.setKnown(ctx, name, S); err != nil {
-					return err
-				}
+				knownValues[name] = S
 			}
 		case isOwn:
 			warn(name, WarnForeignAdvance, "the remote copy of this clone's ref holds commits this clone did not write; not taken. MoveToFreshClone moves the unpushed events to a fresh clone id")
@@ -455,6 +450,15 @@ func (l *Ledger) absorbRemote(ctx context.Context) error {
 		default:
 			warn(name, WarnRewound, "moved on the remote to a non-descendant of the local copy; the local copy is kept, and Restore pushes it back")
 		}
+	}
+	for _, ref := range sortedKeys(knownValues) {
+		updates = append(updates, refUpdate{ref: knownRef(ref), oid: knownValues[ref]})
+	}
+	if err := l.git.updateRefs(ctx, updates); err != nil {
+		return err
+	}
+	if oid, ok := knownValues[l.ownRef()]; ok {
+		l.knownOwn = oid
 	}
 	return nil
 }
@@ -590,12 +594,11 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 		return false, nil
 	}
 	return true, step(func(ctx context.Context) error {
+		values := map[string]string{}
 		for _, spec := range specs {
-			if err := l.setKnown(ctx, spec.Ref, spec.Src); err != nil {
-				return err
-			}
+			values[spec.Ref] = spec.Src
 		}
-		return nil
+		return l.setKnownBatch(ctx, values)
 	})
 }
 
@@ -724,10 +727,36 @@ func (l *Ledger) onDeadline() {
 // and no claim. ErrIDTaken means another join claimed the member id first;
 // any other failure after the push landed is a *PushedError.
 func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
+	r := &registration{}
+	r.progress, _ = ctx.Value(registrationProgressKey{}).(func(context.Context, string) (context.Context, error))
+	r.observe, _ = ctx.Value(registrationObserverKey{}).(func(RegistrationMetric))
+	ctx = context.WithValue(ctx, registrationKey{}, r)
+	defer r.flush()
+	var err error
+	ctx, err = registrationStage(ctx, "init")
+	if err != nil {
+		return nil, err
+	}
+	opts, err = opts.normalize()
+	if err != nil {
+		return nil, err
+	}
+	originalRunner := opts.Runner
+	counted := registrationRunner{inner: originalRunner, state: r}
+	if _, ok := originalRunner.(inputRunner); ok {
+		opts.Runner = registrationInputRunner{counted}
+	} else {
+		opts.Runner = counted
+	}
+	ctx, err = registrationStage(ctx, "tool_key_prep")
+	if err != nil {
+		return nil, err
+	}
 	l, err := newLedger(ctx, opts, true)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { l.git.runner = originalRunner; l.opts.Runner = originalRunner }()
 	// pushed is the store's genesis once the push landed, nil before.
 	var pushed json.RawMessage
 	// A registration keeps the store lock across its network calls: the
@@ -748,7 +777,23 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 		if err := l.initClone(); err != nil {
 			return err
 		}
-		if err := l.fetchRemote(ctx, heldAt(ctx), nil); err != nil {
+		ctx, err = registrationStage(ctx, "fetch")
+		if err != nil {
+			return err
+		}
+		f, err := l.fetchNetwork(ctx)
+		if err != nil {
+			return err
+		}
+		ctx, err = l.refSnapshot(ctx)
+		if err != nil {
+			return err
+		}
+		ctx, err = registrationStage(ctx, "ref_absorb")
+		if err != nil {
+			return err
+		}
+		if err := l.absorbFetched(ctx, f); err != nil {
 			return err
 		}
 		refs, err := l.git.listRefs(ctx, genesisRef)
@@ -772,6 +817,12 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 				return err
 			}
 			return fmt.Errorf("ledger: prepare registration: %w", err)
+		}
+		// This callback is the serialized cancellation/publication boundary.
+		// Its replacement context governs every push and reconciliation step.
+		ctx, err = registrationStage(ctx, "publish")
+		if err != nil {
+			return err
 		}
 		landed, err := l.pushAll(ctx, heldAt(ctx))
 		if !landed && err != nil {
@@ -804,6 +855,10 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 		}
 		if l.pendingLocked().IDTaken {
 			return ErrIDTaken
+		}
+		ctx, err = registrationStage(ctx, "replay")
+		if err != nil {
+			return err
 		}
 		return l.afterOpen(ctx)
 	})

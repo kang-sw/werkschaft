@@ -243,3 +243,5 @@ func millionSummaryResponse(b *testing.B, rec *httptest.ResponseRecorder) millio
 	}
 	return answer
 }
+
+func (h *millionTrackerHost) RegistrationJobs() []wsdashboard.TrackerRegistrationJob { return nil }

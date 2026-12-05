@@ -14,11 +14,11 @@ func TestSSHCommandPrecedenceAndVariant(t *testing.T) {
 		core string
 		want string
 	}{
-		{"default ssh", nil, "", "ssh -o BatchMode=yes -o ConnectTimeout=5"},
-		{"GIT_SSH_COMMAND wins over all", map[string]string{"GIT_SSH_COMMAND": "myssh -p 22", "GIT_SSH": "/bin/other"}, "ssh -i /k/id", "myssh -p 22 -o BatchMode=yes -o ConnectTimeout=5"},
-		{"core.sshCommand over GIT_SSH", map[string]string{"GIT_SSH": "/bin/other"}, "ssh -i /k/id\n", "ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5"},
-		{"GIT_SSH quoted", map[string]string{"GIT_SSH": "/opt/my ssh/it's"}, "", `'/opt/my ssh/it'\''s' -o BatchMode=yes -o ConnectTimeout=5`},
-		{"blank values fall through", map[string]string{"GIT_SSH_COMMAND": "  ", "GIT_SSH": " "}, " ", "ssh -o BatchMode=yes -o ConnectTimeout=5"},
+		{"default ssh", nil, "", "ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"},
+		{"GIT_SSH_COMMAND wins over all", map[string]string{"GIT_SSH_COMMAND": "myssh -p 22", "GIT_SSH": "/bin/other"}, "ssh -i /k/id", "myssh -p 22 -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"},
+		{"core.sshCommand over GIT_SSH", map[string]string{"GIT_SSH": "/bin/other"}, "ssh -i /k/id\n", "ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"},
+		{"GIT_SSH quoted", map[string]string{"GIT_SSH": "/opt/my ssh/it's"}, "", `'/opt/my ssh/it'\''s' -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4`},
+		{"blank values fall through", map[string]string{"GIT_SSH_COMMAND": "  ", "GIT_SSH": " "}, " ", "ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"},
 		{"plink through GIT_SSH", map[string]string{"GIT_SSH": `C:\tools\plink.exe`}, "", `'C:\tools\plink.exe' -batch`},
 		{"plink through GIT_SSH_COMMAND", map[string]string{"GIT_SSH_COMMAND": `"C:/PuTTY/PLINK.EXE" -P 22`}, "", `"C:/PuTTY/PLINK.EXE" -P 22 -batch`},
 		{"plink through core.sshCommand", nil, "/usr/bin/plink -v", "/usr/bin/plink -v -batch"},
@@ -27,9 +27,9 @@ func TestSSHCommandPrecedenceAndVariant(t *testing.T) {
 		{"plink with spaces through double-quoted GIT_SSH_COMMAND", map[string]string{"GIT_SSH_COMMAND": `"C:\Program Files\PuTTY\plink.exe" -v`}, "", `"C:\Program Files\PuTTY\plink.exe" -v -batch`},
 		{"plink with spaces through single-quoted core.sshCommand", nil, `'C:\Program Files\PuTTY\plink.exe'`, `'C:\Program Files\PuTTY\plink.exe' -batch`},
 		{"plink with an escaped space through GIT_SSH_COMMAND", map[string]string{"GIT_SSH_COMMAND": `C:/Program\ Files/PuTTY/plink.exe -v`}, "", `C:/Program\ Files/PuTTY/plink.exe -v -batch`},
-		{"ssh after an escaped space in a plink directory is not plink", map[string]string{"GIT_SSH_COMMAND": `/opt/plink\ tools/ssh -v`}, "", `/opt/plink\ tools/ssh -v -o BatchMode=yes -o ConnectTimeout=5`},
-		{"ssh with spaces in a plink directory is not plink", map[string]string{"GIT_SSH": `C:\plink tools\ssh.exe`}, "", `'C:\plink tools\ssh.exe' -o BatchMode=yes -o ConnectTimeout=5`},
-		{"plink only as an argument is not plink", map[string]string{"GIT_SSH_COMMAND": "ssh -F plink.conf"}, "", "ssh -F plink.conf -o BatchMode=yes -o ConnectTimeout=5"},
+		{"ssh after an escaped space in a plink directory is not plink", map[string]string{"GIT_SSH_COMMAND": `/opt/plink\ tools/ssh -v`}, "", `/opt/plink\ tools/ssh -v -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4`},
+		{"ssh with spaces in a plink directory is not plink", map[string]string{"GIT_SSH": `C:\plink tools\ssh.exe`}, "", `'C:\plink tools\ssh.exe' -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4`},
+		{"plink only as an argument is not plink", map[string]string{"GIT_SSH_COMMAND": "ssh -F plink.conf"}, "", "ssh -F plink.conf -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

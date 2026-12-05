@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-rail-popovers.js'), 'utf8');
+const source = require('./asset-source.cjs').readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
 function harness(sys = true, dragFirst = false) {
   const copied = [], posted = [], toasts = [], timers = [];
   let ctx;
