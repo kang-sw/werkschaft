@@ -513,6 +513,61 @@ async function run() {
       assert.deepEqual(blocked.after,blocked.before,"blocked-seam fallback keeps layout delta 0.00px");
     }
     await blockedPage.close();
+
+    // Multiple traces sharing a blocked seam must reserve each other (and an
+    // ordinary bubble chip) so pointer hit-testing reaches every popover.
+    const multiBlockedPage = await context.newPage();
+    multiBlockedPage.on("pageerror", e => pageErrors.push("multi-blocked: " + e.message));
+    await multiBlockedPage.goto(base + "/", {waitUntil:"domcontentloaded"});
+    const multiBlocked = await multiBlockedPage.evaluate(() => {
+      document.documentElement.removeAttribute("data-wb-only");
+      document.documentElement.dataset.theme = "dark";
+      document.getElementById("convo-frame").style.width = "760px";
+      const convo = document.getElementById("convo"), entries = convo.querySelector(".centries");
+      convo.querySelector(".clive").replaceChildren();
+      const apbox = document.getElementById("apbox");
+      apbox.replaceChildren();
+      apbox.style.cssText = "position:absolute;left:0;top:80px;width:100%;height:28px";
+      entries.style.cssText = "position:relative;height:180px";
+      entries.innerHTML = '<div style="position:absolute;left:0;top:48px;width:100%;height:20px;line-height:20px;white-space:nowrap;overflow:hidden">' +
+        "Blocked dense seam ".repeat(80) +
+        '</div>' +
+        '<details class="mailline" style="position:absolute;left:0;top:80px;width:100%">' +
+          '<summary class="conv-row"><span class="row-icon">›</span><span class="row-content">Dense trace one</span></summary>' +
+          '<div data-conv-turn-drawer><span data-agent-id="ag-codex" data-agent-action="spawn" data-agent-harness="codex"></span><span data-agent-id="ag-claude" data-agent-action="recv" data-agent-harness="claude"></span></div>' +
+        '</details>' +
+        '<details class="mailline" style="position:absolute;left:0;top:80px;width:100%">' +
+          '<summary class="conv-row"><span class="row-icon">›</span><span class="row-content">Dense trace two</span></summary>' +
+          '<div data-conv-turn-drawer><span data-agent-id="ag-claude" data-agent-action="recv" data-agent-harness="claude"></span><span data-agent-id="ag-codex" data-agent-action="spawn" data-agent-harness="codex"></span></div>' +
+        '</details>';
+      apbox.innerHTML = '<div class="apcard msg fromlead" data-agent-id="ag-bubble" data-agent-action="recv" data-agent-harness="agy"><div class="mh">Ordinary bubble</div></div>';
+      WsEdgeBadges.sync();
+      const layer = document.querySelector(".d-edge-overlay");
+      const buttons = [...layer.querySelectorAll(".d-edge-cluster")];
+      const rects = buttons.map(button => {
+        const r = button.getBoundingClientRect();
+        return {left:r.left, right:r.right, top:r.top, bottom:r.bottom};
+      });
+      const intersects = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      const pairs = [];
+      for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+        if (intersects(rects[i], rects[j])) pairs.push([i,j]);
+      }
+      const anchors = buttons.map(button => button.edgeAnchor && button.edgeAnchor.textContent.trim());
+      return {count:buttons.length, rects, pairs, anchors};
+    });
+    assert.equal(multiBlocked.count, 3, "multi-summary fixture renders two traces and one bubble badge");
+    assert.deepEqual(multiBlocked.pairs, [], "blocked trace and bubble badges never intersect");
+    assert.ok(multiBlocked.anchors.some(anchor => anchor.includes("Dense trace one")));
+    assert.ok(multiBlocked.anchors.some(anchor => anchor.includes("Dense trace two")));
+    const multiButtons = multiBlockedPage.locator(".d-edge-overlay .d-edge-cluster");
+    for (let i = 0; i < multiBlocked.count; i++) {
+      const button = multiButtons.nth(i);
+      await button.click();
+      assert.equal(await button.getAttribute("aria-expanded"), "true", "each overlay badge remains pointer-accessible");
+      assert.equal(await multiBlockedPage.locator("#edge-badge-popover").isVisible(), true, "each overlay badge opens its popover");
+    }
+    await multiBlockedPage.close();
     await page.evaluate(() => { document.getElementById("convo-frame").style.width = "500px"; });
 
     if (shotsDir) {

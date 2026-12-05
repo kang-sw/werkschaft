@@ -94,6 +94,7 @@ class El {
     this.listeners = {};
     this.style = {};
     this.classList = makeClassList(this);
+    this._rect = null;
     children.forEach((c) => this.appendChild(c));
   }
   get parentElement() { return this.parentNode; }
@@ -166,7 +167,11 @@ class El {
     const ev = { type: "click", preventDefault() {}, stopPropagation() {} };
     (this.listeners.click || []).forEach((f) => f(ev));
   }
-  getBoundingClientRect() { return { left: 10, right: 48, top: 100, bottom: 124, width: 38, height: 24 }; }
+  get offsetWidth() { return 38; }
+  get offsetHeight() { return 20; }
+  getBoundingClientRect() {
+    return this._rect || { left: 10, right: 48, top: 100, bottom: 124, width: 38, height: 24 };
+  }
   scrollIntoView() {}
   focus() {}
   cloneNode(deep) {
@@ -321,7 +326,7 @@ function loadHarness({ wbOnly = false, compact = false, withAgPanel = true, hudR
     },
   };
   vm.createContext(ctx);
-  vm.runInContext(wbSrc + "\n" + popSrc + "\n" + edgeSrc + "\nthis.testApi = { wbFoldSync, wbClusterSync, edgeBadgesSync, edgeSummarizeEvents };", ctx);
+  vm.runInContext(wbSrc + "\n" + popSrc + "\n" + edgeSrc + "\nthis.testApi = { wbFoldSync, wbClusterSync, edgeBadgesSync, edgeSummarizeEvents, edgeTraceSlot };", ctx);
   return { ctx, root, body, convo, centries, clive, apbox, agisland, agpop, hudFocusCalls, agOpenCalls };
 }
 
@@ -402,6 +407,60 @@ test("2-3 emblem cap, +N overflow, and action priority (fail > spawn > recv > se
   assert.equal(s5.overflow, 3);
   assert.equal(s5.dominantAction, "fail");
   assert.equal(s5.hasFail, true);
+});
+
+test("blocked trace summaries reserve trace and bubble badges, preserving both popover targets", () => {
+  const h = loadHarness();
+  const traces = [
+    makeTurn("dense-1", [{ id: "dense-1-call", action: "spawn", agentId: "ag-1", harness: "codex" }]),
+    makeTurn("dense-2", [{ id: "dense-2-call", action: "recv", agentId: "ag-2", harness: "claude" }]),
+  ];
+  traces.forEach((turn) => {
+    turn.className = "mailline";
+    turn.removeAttribute("data-conv-turn");
+    const summary = turn.querySelector("summary");
+    summary._rect = { left: 0, right: 300, top: 100, bottom: 124, width: 300, height: 24 };
+    h.centries.appendChild(turn);
+  });
+  const bubble = new El("div", { class: "apcard", "data-agent-id": "ag-bubble", "data-agent-action": "recv", "data-agent-harness": "agy" }, [
+    new El("div", { class: "mh", text: "Ordinary bubble" }),
+  ]);
+  bubble.querySelector(".mh")._rect = { left: 0, right: 300, top: 100, bottom: 124, width: 300, height: 24 };
+  h.apbox.appendChild(bubble);
+  h.ctx.testApi.edgeBadgesSync();
+
+  const buttons = [...h.body.querySelectorAll(".d-edge-overlay > .d-edge-cluster")];
+  assert.equal(buttons.length, 3, "two traces and one ordinary bubble receive overlay badges");
+  const rects = buttons.map((button) => {
+    const left = Number.parseFloat(button.style.left);
+    const top = Number.parseFloat(button.style.top);
+    return { left, top, right: left + button.offsetWidth, bottom: top + button.offsetHeight };
+  });
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      assert.equal(rects[i].left < rects[j].right && rects[i].right > rects[j].left &&
+        rects[i].top < rects[j].bottom && rects[i].bottom > rects[j].top, false,
+      `overlay badges ${i} and ${j} must not intersect`);
+    }
+  }
+
+  const blocked = [{ left: 0, right: 300, top: 84, bottom: 104 }];
+  const anchor = { left: 0, right: 300, top: 100, bottom: 124 };
+  const bounds = { top: 0, bottom: 300 };
+  const first = h.ctx.testApi.edgeTraceSlot(anchor, 38, blocked, bounds, 20, 96);
+  const second = h.ctx.testApi.edgeTraceSlot(anchor, 38, blocked.concat({
+    left: first.left, top: first.top, right: first.left + 38, bottom: first.top + 20,
+  }), bounds, 20, 96);
+  assert.ok(first && second, "blocked traces retain bounded fallback slots");
+  assert.equal(first.left < second.left + 38 && first.left + 38 > second.left &&
+    first.top < second.top + 20 && first.top + 20 > second.top, false,
+  "the second blocked trace must reserve the first trace slot");
+
+  buttons.forEach((button) => {
+    button.click();
+    assert.equal(button.getAttribute("aria-expanded"), "true", "each badge remains individually clickable");
+    assert.equal(h.body.querySelector("#edge-badge-popover").hidden, false, "each badge opens its popover");
+  });
 });
 
 test("degraded pending spawn, ended agent, and SavedConversation (no #agisland/#agpop)", () => {

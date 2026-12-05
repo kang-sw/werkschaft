@@ -435,10 +435,13 @@
     return boxes;
   }
 
-  function edgeTraceSlot(rect, width, boxes, bounds) {
-    var height = 20, preferredTop = rect.top - 16;
-    var preferredLeft = rect.right - 96 - width;
-    // Dense traces always reserve the rightmost 96px for metadata.
+  function edgeTraceSlot(rect, width, boxes, bounds, height, reservedRight) {
+    height = height || 20;
+    reservedRight = reservedRight === undefined ? 96 : reservedRight;
+    var preferredTop = rect.top - 16;
+    var preferredLeft = rect.right - reservedRight - width;
+    // Trace slots reserve the rightmost 96px for metadata; ordinary fallback
+    // slots pass their normal 12px edge inset.
     var minLeft = rect.left, maxLeft = preferredLeft;
     function at(top) {
       var blocked = boxes.filter(function (b) { return b.top < top + height && b.bottom > top; });
@@ -478,18 +481,38 @@
     var shell = edgeLayer.getBoundingClientRect();
     var clip = "inset(" + Math.max(0, frame.top - shell.top) + "px 0 " + Math.max(0, shell.bottom - frame.bottom) + "px 0)";
     var traceRects = edgeTraceObstacles(convo);
+    var placedRects = [];
     var positions = Array.prototype.map.call(edgeLayer.querySelectorAll(".d-edge-cluster"), function (btn) {
       var anchor = btn.edgeAnchor;
       if (!anchor || !anchor.isConnected) return null;
       var r = anchor.getBoundingClientRect();
+      var width = btn.offsetWidth || 0;
+      var height = btn.offsetHeight || 20;
       var contentTop = frame.top + convo.clientTop - convo.scrollTop;
       var bounds = {top:contentTop, bottom:contentTop + convo.scrollHeight};
       if (r.bottom > frame.top && r.top < frame.bottom) {
         bounds.top = Math.max(bounds.top, frame.top);
         bounds.bottom = Math.min(bounds.bottom, frame.bottom);
       }
-      var slot = anchor.matches("summary.conv-row") ? edgeTraceSlot(r, btn.offsetWidth, traceRects, bounds) :
-        {left:Math.min(r.right, frame.right) - 12 - btn.offsetWidth, top:r.top - 16};
+      var isTrace = anchor.matches("summary.conv-row");
+      var preferred = {
+        left:Math.min(r.right, frame.right) - 12 - width,
+        top:r.top - 16,
+        right:Math.min(r.right, frame.right) - 12,
+        bottom:r.top - 16 + height
+      };
+      var boxes = traceRects.concat(placedRects);
+      var badgeCollision = placedRects.some(function (box) {
+        return preferred.left < box.right && preferred.right > box.left &&
+          preferred.top < box.bottom && preferred.bottom > box.top;
+      });
+      var slot = isTrace ? edgeTraceSlot(r, width, boxes, bounds, height, 96) :
+        (badgeCollision ? edgeTraceSlot(r, width, boxes, bounds, height, 12) :
+          {left:preferred.left, top:preferred.top});
+      if (slot && r.width && r.height) {
+        placedRects.push({left:slot.left, top:slot.top,
+          right:slot.left + width, bottom:slot.top + height});
+      }
       return {btn:btn, top:((slot ? slot.top : r.top - 16) - shell.top) + "px",
         left:((slot ? slot.left : r.left) - shell.left) + "px",
         visibility:slot && r.width && r.height ? "" : "hidden"};
