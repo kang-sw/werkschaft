@@ -59,7 +59,7 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
     assert.equal(payload.selected_bone, 'head');
     assert.equal(payload.draft_pose.dirty, true);
     assert.equal(payload.draft_pose.auto_key, false);
-    assert.deepEqual(payload.camera, before.camera);
+    assert.deepEqual(payload.camera, JSON.parse(JSON.stringify(before.camera)));
     assert.ok(Array.isArray(payload.locked_keyframes));
     assert.ok(Object.hasOwn(payload, 'selected_key_id'));
     assert.ok(Object.hasOwn(payload, 'selected_prop'));
