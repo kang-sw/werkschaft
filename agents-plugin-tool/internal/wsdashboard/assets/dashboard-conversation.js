@@ -250,9 +250,7 @@
     Array.from(fresh.attributes).forEach(function (a) {
       if (cur.getAttribute(a.name) !== a.value) cur.setAttribute(a.name, a.value);
     });
-    // Edge decorations belong to the client, not the incoming snapshot.
-    function decoration(n) { return n.nodeType === 1 && n.classList.contains("d-edge-cluster"); }
-    var old = Array.from(cur.childNodes).filter(function (n) { return !decoration(n); }), next = Array.from(fresh.childNodes);
+    var old = Array.from(cur.childNodes), next = Array.from(fresh.childNodes);
     var unused = new Set(old), cursor = old[0] || null;
     var reserved = new Set(old.filter(function (o) { return next.some(function (n) { return o.isEqualNode(n); }); }));
     next.forEach(function (n, i) {
@@ -263,7 +261,6 @@
       if (match !== cursor) cur.insertBefore(match, cursor);
       patchHeldNode(match, n);
       cursor = (match.parentNode === cur ? match : n).nextSibling;
-      while (cursor && decoration(cursor)) cursor = cursor.nextSibling;
     });
     unused.forEach(function (n) { n.remove(); });
   }

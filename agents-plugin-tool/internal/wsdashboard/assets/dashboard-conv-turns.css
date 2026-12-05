@@ -357,3 +357,21 @@
 @media (prefers-reduced-motion: reduce) {
   .conv-entry-flash::after { animation: none; opacity: .7; }
 }
+
+.wbc-toggle {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wbc-toggle:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; border-radius: 5px; }
+.wbc-toggle > .wbc-main { flex: 1 1 auto; }
+.wbc-toggle > .wbc-time, .wbc-toggle > .wbc-chev { flex: none; }
