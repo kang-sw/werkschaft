@@ -324,3 +324,87 @@ test("legacy v1 keyframes remain read-only across controller sync, panel state a
   assert.equal(f.counters().releases, 0);
   assert.equal(f.history.getDebugState().undoCount, 0);
 });
+
+test("repeated hips bone-drag updates replace spatial cues and commit exactly one hips cue and one bone cue", async () => {
+  const f = await controllerFixture();
+  f.pose({ hips: [1, 2, 3], head: [10, 20, 30] });
+  f.actions.selectBone("hips"); f.actions.autoKey(true);
+  let rotation: [number, number, number] = [1, 2, 3];
+  let position: [number, number, number] = [.1, .2, .3];
+  f.bridge.stage!.getAuthorBoneEdit = () => ({ bone: "hips", rotation, position });
+  f.bridge.stage!.getAuthorHipsPosition = () => position;
+  const before = JSON.stringify(f.get().clip);
+  f.history.beginTx({ kind: "item", key: "wave" }); f.controller.beginEdit();
+  assert.equal(f.controller.boneDrag(true), true);
+  for (let update = 1; update <= 3; update++) {
+    rotation = [update * 10, 20, 30]; position = [update / 10, .2, .3];
+    assert.equal(f.controller.boneMove(), true);
+    const steps = readKeyframes(f.controller.getDocument()!).find(frame => frame.atS === 0)!.steps;
+    assert.equal(steps.filter(step => step[0] === "hips").length, 1);
+    assert.equal(steps.filter(step => step[0] === "bone" && step[1] === "hips").length, 1);
+    engine.validateClipV2(JSON.stringify(f.controller.getDocument()));
+    assert.equal(JSON.stringify(f.get().clip), before, "pointer previews leave committed bytes intact");
+  }
+  f.controller.endEdit(); f.controller.boneDrag(false); f.history.commitTx();
+  const steps = readKeyframes(f.get().clip!).find(frame => frame.atS === 0)!.steps;
+  assert.equal(steps.filter(step => step[0] === "hips").length, 1);
+  assert.equal(steps.filter(step => step[0] === "bone").length, 1);
+  assert.deepEqual(json(steps.find(step => step[0] === "hips")), ["hips", [.3, .2, .3], { dur: 0 }]);
+  assert.deepEqual(json(steps.find(step => step[0] === "bone")), ["bone", "hips", 30, 20, 30, { dur: 0 }]);
+  engine.validateClipV2(JSON.stringify(f.get().clip));
+  assert.equal(f.history.getDebugState().undoCount, 1);
+  assert.equal(f.counters().installs, 1);
+  assert.deepEqual(f.get().clip!.loop, [.75, 2.75]);
+  f.undo(); assert.equal(JSON.stringify(f.get().clip), before);
+});
+
+test("pose copy/paste, mirror and selected/full reset preserve normalized hips values with one history entry per Auto-Key action", async () => {
+  const f = await controllerFixture();
+  const copiedPose: HumanoidPose = {
+    hips: [5, 6, 7], head: [10, 20, 30], leftHand: [1, 2, 3], rightHand: [4, 5, 6],
+  };
+  let hips: [number, number, number] = [.2, .3, .4];
+  f.pose(copiedPose); f.bridge.stage!.getAuthorHipsPosition = () => hips;
+  f.controller.poseAction("copy");
+  assert.equal(f.history.getDebugState().undoCount, 0, "copy is an authoring clipboard read");
+  hips[0] = 9; hips = [9, 8, 7];
+  f.pose({ hips: [50, 60, 70], head: [80, 90, 100], leftHand: [7, 8, 9], rightHand: [3, 2, 1] });
+  f.actions.autoKey(true);
+  const steps = () => readKeyframes(f.get().clip!).find(frame => frame.atS === 0)!.steps;
+  const offset = () => json(steps().find(step => step[0] === "hips")?.[1]);
+  function action(name: "paste" | "mirror" | "reset") {
+    const before = f.history.getDebugState().undoCount;
+    f.controller.poseAction(name);
+    assert.equal(f.history.getDebugState().undoCount, before + 1, name + " is one classic transaction");
+    assert.equal(f.controller.getDraftPoseState().dirty, false);
+    engine.validateClipV2(JSON.stringify(f.get().clip));
+    assert.equal(steps().filter(step => step[0] === "hips").length, 1);
+  }
+  action("paste");
+  assert.deepEqual(offset(), [.2, .3, .4], "paste restores a detached normalized offset snapshot");
+  assert.deepEqual(json(steps().find(step => step[0] === "pose")?.[1]), copiedPose);
+  f.pose(copiedPose); hips = [.2, .3, .4];
+  action("mirror");
+  assert.deepEqual(offset(), [-.2, .3, .4], "mirror reflects only translation X");
+  const mirrored = steps().find(step => step[0] === "pose")![1] as HumanoidPose;
+  assert.deepEqual(mirrored.hips, [5, -6, -7]);
+  assert.deepEqual(mirrored.rightHand, [1, -2, -3]);
+  f.pose(mirrored); hips = [-.2, .3, .4];
+  f.actions.selectBone("head"); action("reset");
+  assert.deepEqual(offset(), [-.2, .3, .4], "resetting a non-hips bone preserves translation");
+  assert.deepEqual(json(steps().find(step => step[0] === "bone" && step[1] === "head")),
+    ["bone", "head", 0, 0, 0, { dur: 0 }]);
+  const remainingPose = steps().find(step => step[0] === "pose")![1] as HumanoidPose;
+  assert.deepEqual(remainingPose.hips, [5, -6, -7], "non-hips reset preserves other rotations");
+  f.actions.selectBone("hips"); action("reset");
+  assert.deepEqual(offset(), [0, 0, 0], "selected hips reset clears translation");
+  assert.deepEqual(json(steps().find(step => step[0] === "bone" && step[1] === "hips")),
+    ["bone", "hips", 0, 0, 0, { dur: 0 }]);
+  f.pose(copiedPose); hips = [.5, .6, .7]; f.actions.selectBone(null);
+  action("reset");
+  assert.deepEqual(offset(), [0, 0, 0], "full reset clears translation");
+  const reset = steps().find(step => step[0] === "pose")![1] as HumanoidPose;
+  assert.ok(Object.values(reset).every(angles => angles.every(value => value === 0)));
+  assert.equal(f.history.getDebugState().undoCount, 5);
+  assert.deepEqual(f.get().clip!.loop, [.75, 2.75]);
+});
