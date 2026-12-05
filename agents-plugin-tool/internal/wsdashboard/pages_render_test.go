@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/html"
 )
 
 func TestSessionPageRendersLiveRegions(t *testing.T) {
@@ -137,8 +139,50 @@ func TestSessionPagesCarryScriptHooks(t *testing.T) {
 			t.Errorf("live session page still carries %q", gone)
 		}
 	}
-	if i, j, k := strings.Index(live, `<div class="agpop" id="agpop" role="dialog" aria-label="Agents" hidden><div class="agp-grip" id="agpgrip" role="separator"`), strings.Index(live, `<div id="r-tree" class="region r-tree" data-region="tree"`), strings.Index(live, `<div id="composer" class="composer">`); i < 0 || j < i || k < j || strings.Index(live, `id="sbadge"`) < j || strings.Index(live, `id="sbadge"`) > k {
-		t.Errorf("the agents tree is not in the island above the composer badge")
+	root, err := html.Parse(strings.NewReader(live))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]*html.Node{}
+	var visit func(*html.Node)
+	visit = func(n *html.Node) {
+		for _, attr := range n.Attr {
+			if attr.Key == "id" {
+				ids[attr.Val] = n
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			visit(child)
+		}
+	}
+	visit(root)
+	within := func(child, parent *html.Node) bool {
+		if parent == nil {
+			return false
+		}
+		for n := child; n != nil; n = n.Parent {
+			if n == parent {
+				return true
+			}
+		}
+		return false
+	}
+	if !within(ids["agpop"], ids["agisland"]) || !within(ids["r-tree"], ids["agpop"]) ||
+		!within(ids["sbadge"], ids["composer"]) || !within(ids["agpgrip"], ids["agpop"]) {
+		t.Error("the island must contain the agents popover and tree, and the composer its subagent badge")
+	}
+	island, composer := ids["agisland"], ids["composer"]
+	above := false
+	if island != nil && composer != nil {
+		for n := island.NextSibling; n != nil; n = n.NextSibling {
+			if n == composer {
+				above = true
+				break
+			}
+		}
+	}
+	if !above {
+		t.Error("the agents island must precede the composer as a sibling")
 	}
 	for _, want := range []string{
 		`<div id="agcompact" class="agview agcompact" role="button" tabindex="0" aria-label="Open full agent tree" title="Open full agent tree" aria-controls="agpop" aria-expanded="false">`,
