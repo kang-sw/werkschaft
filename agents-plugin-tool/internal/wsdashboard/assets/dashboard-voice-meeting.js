@@ -3,6 +3,7 @@
   "use strict";
   var labels = {
     start: "js.voice.meeting.start",
+    settings: "js.settings.title",
     end: "js.voice.meeting.end",
     title: "js.voice.meeting.title",
     elapsed: "js.voice.meeting.elapsed",
@@ -268,13 +269,36 @@
         menu = doc.createElement("div"); menu.className = "voice-meeting-menu"; menu.setAttribute("role", "menu");
         var action = element("button", "", t(session ? "end" : "start"), menu); action.type = "button"; action.setAttribute("role", "menuitem");
         action.addEventListener("click", session ? stop : start);
+        var settings = element("button", "", t("settings"), menu); settings.type = "button"; settings.setAttribute("role", "menuitem");
+        settings.addEventListener("click", function () {
+          closeMenu();
+          if (win.WsVoicePTT && win.WsVoicePTT.openVoiceSettings) win.WsVoicePTT.openVoiceSettings(win, mic);
+          else if (typeof win.wsOpenSettings === "function") win.wsOpenSettings("/settings?section=voice", mic);
+        });
         menu.style.left = Math.max(4, Math.min(e.clientX, win.innerWidth - 240)) + "px";
         menu.style.bottom = Math.max(4, win.innerHeight - e.clientY) + "px";
         doc.body.appendChild(menu); action.focus();
       }).catch(function () {});
     }
     function outside(e) { if (menu && !menu.contains(e.target)) closeMenu(); }
-    function key(e) { if (e.key === "Escape" && menu) { closeMenu(); mic.focus(); } }
+    function key(e) {
+      if (!menu) return;
+      if (e.key === "Escape") {
+        e.preventDefault(); closeMenu();
+        (overlay ? parts.pause : mic).focus();
+        return;
+      }
+      if (!menu.contains(e.target)) return;
+      var items = Array.prototype.slice.call(menu.querySelectorAll('[role="menuitem"]'));
+      var index = items.indexOf(doc.activeElement);
+      if (e.key === "ArrowDown") index = (index + 1) % items.length;
+      else if (e.key === "ArrowUp") index = (index + items.length - 1) % items.length;
+      else if (e.key === "Home") index = 0;
+      else if (e.key === "End") index = items.length - 1;
+      else if (e.key === "Tab") { closeMenu(); return; }
+      else return;
+      e.preventDefault(); items[index].focus();
+    }
     function pagehide() {
       sessionGeneration++;
       closeMenu();
