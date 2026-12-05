@@ -794,8 +794,8 @@
       if (S.characterHidden || S.frame || S.idleTimer || !isVrm() || S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.() || !S.vrmRailVisible) return;
       const fps = S.vrmBreakoutActive ? VRM_BREAKOUT_FPS : (S.vrmIdleMode ? VRM_IDLE_FPS : VRM_ACTIVE_FPS);
       const remaining = 1000 / fps - (performance.now() - (S.lastVrmRenderAt > -Infinity ? frameSlot : -Infinity));
-      if (remaining <= 0) { S.frame = requestAnimationFrame(animate); return; }
-      S.idleTimer = setTimeout(function wakeCompanion() {
+      if (fps >= 60 || remaining <= 0) { S.frame = requestAnimationFrame(animate); return; }
+      S.idleTimer = setTimeout(function() {
         S.idleTimer = 0;
         if (!S.characterHidden && !S.frame && isVrm() && !S.doc.hidden && !cancel.signal.aborted &&
             !S.rig?.isContextLost?.() && S.vrmRailVisible) S.frame = requestAnimationFrame(animate);
