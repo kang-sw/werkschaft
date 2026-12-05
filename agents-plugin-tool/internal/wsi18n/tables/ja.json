@@ -3120,6 +3120,8 @@
   "js.settings.key.agent.profile.*.label": "エージェントプロファイル",
   "js.settings.key.agent.quota_continuation.description": "ホストされたリードセッションが使用量上限に達した際、続行ターンを自動予約するかを制御します（off: セッションごとに手動、auto: 自動予約）。",
   "js.settings.key.agent.quota_continuation.label": "クォータ制限後の自動再開",
+  "js.settings.key.agent.reject_bare_spawn_tier.description": "有効にすると、agent.spawn と agent.spawn_batch の通常項目は接頭辞のない small/medium/large/xlarge を拒否します。ロールティアまたは @lead.<size> を含む明示的なハーネス接頭辞を使用してください。既定はオフです。",
+  "js.settings.key.agent.reject_bare_spawn_tier.label": "接頭辞のない起動ティアを拒否",
   "js.settings.key.agent.tier_aliases.description": "非推奨: 代わりにティアルーティングのノードとバンドルを使ってください。エージェントを起動するための name=<harness>.<tier> の空白区切りリストです。",
   "js.settings.key.agent.tier_aliases.label": "カスタムティア別名",
   "js.settings.key.agent.tier_routing.description": "agent.spawn で子エージェントを起動する際に、ティア名（プレイブックのロール、グループ、独自ノード、バンドル）をハーネス・モデル・エフォートへ導くポインタグラフ。グラフはグローバルで 1 つだけで、編集内容は保存前にデーモンが検証します。",

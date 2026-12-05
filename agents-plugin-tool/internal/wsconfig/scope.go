@@ -164,6 +164,9 @@ const (
 	// settings page offers only a clear banner for a stored value.
 	ItemAgentTierAliases = "agent.tier_aliases"
 
+	// ItemAgentRejectBareSpawnTier controls opt-in bare spawn tier rejection.
+	ItemAgentRejectBareSpawnTier = "agent.reject_bare_spawn_tier"
+
 	// ItemAgentTierRoutingExpose lists the user's own agent.tier_routing
 	// nodes and bundles, with their targets, in the lead workflow manual's
 	// "Choosing a tier" section. Values: "on" or "off" (builtin default:
@@ -365,6 +368,7 @@ func init() {
 	// workflow.lang, so a write naming no scope lands in global; they still
 	// resolve through session > project > repo > global > builtin so a
 	// project can carry its own routing guidance.
+	RegisterDefaultScope(ItemAgentRejectBareSpawnTier, ScopeGlobal)
 	RegisterDefaultScope(ItemAgentTierRoutingExpose, ScopeGlobal)
 	RegisterDefaultScope(ItemAgentTierRoutingGuidance, ScopeGlobal)
 	RegisterDefaultScope(ItemAgentTierRoutingDynamic, ScopeGlobal)

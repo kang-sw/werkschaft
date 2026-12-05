@@ -28,6 +28,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemExecNativeToolRemoval:                "on",
 		wsconfig.ItemAgentQuotaContinuation:               "off",
 		wsconfig.ItemAgentTierRoutingExpose:               "off",
+		wsconfig.ItemAgentRejectBareSpawnTier:             "false",
 		wsconfig.ItemAgentTierRoutingDynamic:              tierRoutingDynamicKey.Default,
 		wsconfig.ItemWorkflowProfile:                      "direct",
 		wsconfig.ItemSageReview:                           "auto",
@@ -518,6 +519,21 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		SelectorFields: guidanceEntry.SelectorFields,
 		ValueFields:    guidanceEntry.ValueFields,
 		Current:        currentWorkflowPreference(resolver, sessionKey, guidanceEntry.Key),
+	})
+
+	rejectEntry := registryEntryByKey(wsconfig.ItemAgentRejectBareSpawnTier)
+	appendKnob(rejectEntry, tuningKnob{
+		ID:          rejectEntry.Key,
+		Kind:        "workflow_preference",
+		Description: rejectBareSpawnTierKey.Description,
+		Writer:      tuningWriter{Tool: rejectEntry.WriterTool, FixedArguments: map[string]string{"key": rejectEntry.Key}},
+		Reset: &tuningWriter{
+			Tool:           rejectEntry.ResetTool,
+			FixedArguments: map[string]string{"key": rejectEntry.Key, "reset": "true"},
+		},
+		SelectorFields: rejectEntry.SelectorFields,
+		ValueFields:    rejectEntry.ValueFields,
+		Current:        currentWorkflowPreference(resolver, sessionKey, rejectEntry.Key),
 	})
 
 	dynamicEntry := registryEntryByKey(wsconfig.ItemAgentTierRoutingDynamic)

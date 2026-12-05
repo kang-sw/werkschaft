@@ -3120,6 +3120,8 @@
   "js.settings.key.agent.profile.*.label": "Perfil de agente",
   "js.settings.key.agent.quota_continuation.description": "Controla si las sesiones principales alojadas programan automáticamente un turno de continuación al alcanzar un límite de uso (off: manual por sesión, auto: programación automática).",
   "js.settings.key.agent.quota_continuation.label": "Continuación tras límite de cuota",
+  "js.settings.key.agent.reject_bare_spawn_tier.description": "Si se activa, agent.spawn y los elementos simples de agent.spawn_batch rechazan small/medium/large/xlarge sin prefijo. Use niveles de rol o prefijos de harness explícitos, incluido @lead.<size>. Predeterminado: desactivado.",
+  "js.settings.key.agent.reject_bare_spawn_tier.label": "Rechazar niveles de creación sin prefijo",
   "js.settings.key.agent.tier_aliases.description": "Obsoleto: usa en su lugar nodos y paquetes del enrutamiento de niveles. Alias name=<harness>.<tier> separados por espacios para iniciar agentes.",
   "js.settings.key.agent.tier_aliases.label": "Alias de nivel personalizados",
   "js.settings.key.agent.tier_routing.description": "Grafo de punteros que enruta los nombres de nivel (roles de playbook, grupos, nodos propios, paquetes) a un arnés, modelo y esfuerzo al lanzar agentes. Un único grafo global; el daemon valida los cambios antes de guardarlos.",

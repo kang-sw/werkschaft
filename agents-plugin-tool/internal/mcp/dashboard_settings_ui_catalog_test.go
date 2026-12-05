@@ -142,6 +142,7 @@ func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
 		wsconfig.ItemAgentTierRouting + "/tier_routing/",
 		wsconfig.ItemAgentTierRoutingExpose + "/toggle/",
 		wsconfig.ItemAgentTierRoutingGuidance + "/textarea/",
+		wsconfig.ItemAgentRejectBareSpawnTier + "/toggle/",
 		wsconfig.ItemAgentTierRoutingDynamic + "/toggle/unimplemented",
 		wsconfig.ItemAgentTierRoutingDynamicClassifier + "/text/unimplemented",
 		wsconfig.ItemAgentTierAliases + "/text/deprecated",

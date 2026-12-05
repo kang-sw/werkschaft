@@ -3120,6 +3120,8 @@
   "js.settings.key.agent.profile.*.label": "Agentenprofil",
   "js.settings.key.agent.quota_continuation.description": "Steuert, ob gehostete Lead-Sitzungen nach einem Nutzungslimit automatisch einen Fortsetzungsdurchlauf planen (off: manuell je Sitzung, auto: automatisch planen).",
   "js.settings.key.agent.quota_continuation.label": "Kontingent-Fortsetzung",
+  "js.settings.key.agent.reject_bare_spawn_tier.description": "Wenn aktiviert, lehnen agent.spawn und einfache agent.spawn_batch-Einträge bloße small/medium/large/xlarge-Tiers ab. Rollen-Tiers oder explizite Harness-Präfixe einschließlich @lead.<size> verwenden. Standard: aus.",
+  "js.settings.key.agent.reject_bare_spawn_tier.label": "Bloße Spawn-Tiers ablehnen",
   "js.settings.key.agent.tier_aliases.description": "Veraltet: Verwenden Sie stattdessen Knoten und Bündel des Tier-Routings. Durch Leerzeichen getrennte name=<harness>.<tier>-Aliasse für Agentenstarts.",
   "js.settings.key.agent.tier_aliases.label": "Eigene Stufen-Aliasse",
   "js.settings.key.agent.tier_routing.description": "Zeigergraph, der Tier-Namen (Playbook-Rollen, Gruppen, eigene Knoten, Bundles) beim Agent-Start auf Harness, Modell und Aufwand abbildet. Ein globaler Graph; Änderungen prüft der Daemon, bevor sie gespeichert werden.",

@@ -68,7 +68,7 @@ func (s *Server) tierGraph(configOpts wsconfig.Options) (*wsconfig.TierGraph, er
 // fallthrough, the spawn could not launch it.
 func (s *Server) renderTierBinding(walkHarness, bareHarness, tier string, configOpts wsconfig.Options) (model, effort string, ok bool) {
 	resolver := wsagent.NewTierBindingResolver(configOpts, s.agentBackends()...)
-	model, effort, _, ok = s.renderTierBindingCompat(walkHarness, bareHarness, tier, configOpts, resolver)
+	model, effort, _, ok = s.renderTierBindingCompat(walkHarness, bareHarness, tier, configOpts, resolver, "")
 	return model, effort, ok
 }
 
@@ -94,9 +94,11 @@ func isProviderTier(tier string, resolver *wsagent.TierBindingResolver) bool {
 // slot TierBindingResolver.Routed reads; it refuses a role tier. So a walk whose
 // terminal is a slot has an equivalent old-readable form: the bare size when
 // the walk fell through to the caller's harness, else <harness>.<size>. A
-// bundle terminal (its own model and effort) has none, and compat is "" for
+// strict spawn policy preserves a caller-fallthrough role token instead of
+// recommending a bare size. A bundle terminal (its own model and effort) has
+// none, and compat is "" for
 // it, for a token that is not routed, and when the binding does not resolve.
-func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver, leadHarnesses ...string) (model, effort, compat string, ok bool) {
+func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver, sessionKey string, leadHarnesses ...string) (model, effort, compat string, ok bool) {
 	tier = strings.TrimSpace(tier)
 	if err := refuseDirectDynamicTier(configOpts, tier); err != nil {
 		return "", "", "", false
@@ -108,14 +110,19 @@ func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, 
 	if size := wsconfig.NormalizedTier(tier); size != "" && !bare && resolver.RequiresOwnBinding(bareHarness) {
 		tier = bareHarness + "." + size
 	}
-	if !bare && !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) {
+	_, directLead := wsconfig.ParseDirectLeadTier(tier)
+	if !bare && !directLead && !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) {
 		_, model, effort, err := wsconfig.ResolveAgentForHarnessConfig(configOpts, tier, "", "", bareHarness)
 		return model, effort, "", err == nil
 	}
 	res, binding, err := s.routedBinding(tier, walkHarness, configOpts, resolver, leadHarnesses...)
 	if res.CallerFallthrough && !res.CallerSink && !resolver.RequiresOwnBinding(res.Harness) && !errors.Is(err, errCallerRefused) {
 		_, model, effort, err := wsconfig.ResolveAgentForHarnessConfig(configOpts, res.Size, "", "", bareHarness)
-		return model, effort, res.Size, err == nil
+		compat = res.Size
+		if wsconfig.IsRoutedTierToken(tier) && s.agentListed() && s.rejectBareSpawnTier(sessionKey) {
+			compat = tier
+		}
+		return model, effort, compat, err == nil
 	}
 	if err != nil {
 		return "", "", "", false
@@ -210,21 +217,38 @@ func (s *Server) routedBinding(tier, harness string, configOpts wsconfig.Options
 // falls through to the bare size resolves it as a bare recommendation for
 // harness would. A slot terminal is recommended as the bare size or
 // <harness>.<size> that a v0.51.0 spawn also accepts.
-func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, configOpts wsconfig.Options, leadHarnesses ...string) string {
+func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, configOpts wsconfig.Options, sessionKey string, leadHarnesses ...string) string {
 	resolver := wsagent.NewTierBindingResolver(configOpts, s.agentBackends()...)
-	if !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) && !resolver.RequiresOwnBinding(harness) && !bareRouted(tier, configOpts) {
+	recommended := ""
+	if s.agentListed() && s.rejectBareSpawnTier(sessionKey) {
+		if size := wsconfig.NormalizedTier(tier); size != "" {
+			target := wsagent.TierRuntimeHarness(s.playbookHarness())
+			if target == "" {
+				target = "@lead"
+			}
+			recommended = target + "." + size
+		}
+	}
+	_, directLead := wsconfig.ParseDirectLeadTier(tier)
+	if recommended == "" && !directLead && !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) && !resolver.RequiresOwnBinding(harness) && !bareRouted(tier, configOpts) {
 		return withRecommendedRenderBinding(payload, harness, tier, configOpts)
 	}
-	model, effort, compat, ok := s.renderTierBindingCompat(s.playbookHarness(), harness, tier, configOpts, resolver, leadHarnesses...)
+	model, effort, compat, ok := s.renderTierBindingCompat(s.playbookHarness(), harness, tier, configOpts, resolver, sessionKey, leadHarnesses...)
 	if !ok {
+		if recommended != "" {
+			tier = recommended
+		}
 		return withRecommendedTier(payload, tier)
 	}
 	// The render's caller is told to pass the tier as returned, and a daemon
 	// replaced by v0.51.0 before that spawn refuses a role tier (it reads
 	// only a bare size, <harness>.<size>, or an alias). A slot terminal is
-	// recommended in the form both daemons resolve to the same slot; only a
-	// bundle terminal keeps the role form (see renderTierBindingCompat).
-	if compat != "" {
+	// recommended in the form both daemons resolve to the same slot. Strict
+	// spawn policy preserves role tiers and prefixes roleless bare sizes.
+	// Bundle terminals also keep their role form (see renderTierBindingCompat).
+	if recommended != "" {
+		tier = recommended
+	} else if compat != "" {
 		tier = compat
 	}
 	payload = withRecommendedTier(payload, tier)

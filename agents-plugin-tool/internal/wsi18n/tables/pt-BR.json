@@ -3120,6 +3120,8 @@
   "js.settings.key.agent.profile.*.label": "Perfil do agente",
   "js.settings.key.agent.quota_continuation.description": "Controla se sessões principais hospedadas agendam automaticamente um turno de continuação após atingir um limite de uso (off: manual por sessão, auto: agendamento automático).",
   "js.settings.key.agent.quota_continuation.label": "Continuação após limite de cota",
+  "js.settings.key.agent.reject_bare_spawn_tier.description": "Quando ativado, agent.spawn e itens simples de agent.spawn_batch rejeitam small/medium/large/xlarge sem prefixo. Use níveis de função ou prefixos explícitos de harness, incluindo @lead.<size>. Padrão: desativado.",
+  "js.settings.key.agent.reject_bare_spawn_tier.label": "Rejeitar níveis de criação sem prefixo",
   "js.settings.key.agent.tier_aliases.description": "Obsoleto: use os nós e pacotes do roteamento de níveis. Apelidos name=<harness>.<tier> separados por espaços para iniciar agentes.",
   "js.settings.key.agent.tier_aliases.label": "Apelidos de níveis personalizados",
   "js.settings.key.agent.tier_routing.description": "Grafo de ponteiros que roteia nomes de nível (papéis de playbook, grupos, nós próprios, pacotes) para um harness, modelo e esforço ao iniciar agentes. Um único grafo global; o daemon valida as edições antes de salvá-las.",

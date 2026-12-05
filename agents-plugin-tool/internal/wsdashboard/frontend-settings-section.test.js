@@ -20,7 +20,7 @@ function loadShell(location, history) {
 test("the Tier Routing graph row precedes every other tier_routing row in the catalog", () => {
   const keys = JSON.parse(read("dashboard-settings-catalog.json")).filter(spec => spec.section === "tier_routing").map(spec => spec.key);
   assert.equal(keys[0], "agent.tier_routing");
-  for (const key of ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.tier_routing_dynamic", "agent.tier_routing_dynamic_classifier"]) {
+  for (const key of ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.reject_bare_spawn_tier", "agent.tier_routing_dynamic", "agent.tier_routing_dynamic_classifier"]) {
     assert.ok(keys.indexOf(key) > 0, key);
   }
 });
@@ -42,6 +42,7 @@ test("the Tier Routing page renders the sgroup tr-card graph editor first, then 
   const entries = [
     entry("agent.tier_routing_expose", "off", {enum: ["on", "off"]}),
     entry("agent.tier_routing_guidance", ""),
+    entry("agent.reject_bare_spawn_tier", false, {type: "boolean"}),
     entry("agent.tier_routing_dynamic", false, {type: "boolean"}),
     entry("agent.tier_routing_dynamic_classifier", ""),
     entry("agent.tier_routing", {}, {type: "object"})
@@ -83,7 +84,7 @@ test("the Tier Routing page renders the sgroup tr-card graph editor first, then 
   assert.ok(card.classList.contains("sgroup") && card.classList.contains("tr-card"), "the graph editor is klist's first child");
   assert.ok(knobs.classList.contains("sgroup"), "the knob rows follow in an sgroup");
   assert.deepEqual(knobs.querySelectorAll(".krow").map(row => row.dataset.configKey),
-    ["agent.tier_routing_expose", "agent.tier_routing_guidance"]);
+    ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.reject_bare_spawn_tier"]);
 });
 
 test("settingsHref names the section tab only when it is not the workflow default", () => {

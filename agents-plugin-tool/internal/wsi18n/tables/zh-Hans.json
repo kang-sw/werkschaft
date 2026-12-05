@@ -3120,6 +3120,8 @@
   "js.settings.key.agent.profile.*.label": "智能体配置档案",
   "js.settings.key.agent.quota_continuation.description": "控制托管主会话在触发使用量上限后是否自动预约续行回合（off：按会话手动预约，auto：自动预约）。",
   "js.settings.key.agent.quota_continuation.label": "配额耗尽后续行",
+  "js.settings.key.agent.reject_bare_spawn_tier.description": "启用后，agent.spawn 和 agent.spawn_batch 的普通项将拒绝无前缀的 small/medium/large/xlarge。请使用角色层级或明确的 harness 前缀，包括 @lead.<size>。默认关闭。",
+  "js.settings.key.agent.reject_bare_spawn_tier.label": "拒绝无前缀的启动层级",
   "js.settings.key.agent.tier_aliases.description": "已弃用：请改用层级路由的节点和套组。启动智能体时使用的 name=<harness>.<tier> 别名，以空格分隔。",
   "js.settings.key.agent.tier_aliases.label": "自定义档位别名",
   "js.settings.key.agent.tier_routing.description": "指针图：在 agent.spawn 启动子代理时，将层级名称（剧本角色、分组、自定义节点、捆绑包）路由到 harness、模型和强度。全局只有一张图，编辑内容保存前由守护进程校验。",

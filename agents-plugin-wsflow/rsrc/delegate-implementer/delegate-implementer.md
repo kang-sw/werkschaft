@@ -59,7 +59,9 @@ known files and you can spawn, delegate it before editing to a bounded read-only
 `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small",
 authority: "read-only")`; on a capability miss, render
 `{{.McpNamespace}}/playbook.render(name: "explore")` and start it with
-`{{.McpNamespace}}/agent.spawn(authority: "read-only")` when advertised)
+`{{.McpNamespace}}/agent.spawn(system_prompt_path: <rendered path>, tier: <returned tier>,
+authority: "read-only")` when advertised, using the returned role tier
+or explicit `<harness>.<size>` / `@lead.<size>`)
 <!-- ws:hosted-only:end -->
 naming the symbol and paths. When you cannot spawn, report the open scope
 instead of guessing. Do a trivial single-file local edit yourself. When a test

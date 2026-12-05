@@ -11,16 +11,17 @@ delegation, use its native exploration worker for broader evidence gathering.
 Give the worker a scoped English question, checkout or search boundaries,
 and a read-only task. Collect the answer, cited evidence, gaps, and follow-ups.
 
-For hosted exploration through the workflow `agent.spawn` tool, use the
-packaged `explore` prompt and read-only authority. Select `explore` inline
-when the spawn schema supports it. Otherwise call the workflow
-`playbook.render` tool for `explore` in the worker's checkout and pass the
-returned path to spawn. If the exploration route calls for an external
-harness, explicitly select its fixed tier in either form. Otherwise pass the
-returned tier or leave the inline tier unset to adopt the configured small
-recommendation. For broader work, request a medium render override or
-explicitly select `explore:medium`. Use the same arguments per item when
-batch collection is available, or spawn each worker individually.
+For hosted exploration, use the workflow
+`agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only")`
+tool when advertised; `explore` defaults to `explore:small`.
+Otherwise call `playbook.render(name: "explore")` in the worker's checkout
+and pass its rendered path as `system_prompt_path` and its returned tier as
+`tier` to `agent.spawn`, with `authority: "read-only"`.
+`agent.spawn` always requires `tier`: use the returned role tier or an
+explicit `<harness>.<size>` / `@lead.<size>`.
+For broader work, request `explore:medium`.
+Use the same arguments per item when batch collection is available, or spawn
+each worker individually.
 
 ## Branches
 
