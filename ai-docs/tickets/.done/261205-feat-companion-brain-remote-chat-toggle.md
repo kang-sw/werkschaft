@@ -186,3 +186,9 @@ Implemented across checkpoint `0b076cad8` and follow-up fix `31b3a28a7`:
    - `npm --prefix agents-plugin-tool/frontend ci && npm --prefix agents-plugin-tool/frontend run build && npm --prefix agents-plugin-tool/frontend test` — PASS (933 pass, 0 fail, 2 skipped).
    - `WS_PLAYWRIGHT_MODULE=... WS_REQUIRE_FRONTEND_BUILD=1 env -u WS_MCP_NAMESPACE go -C agents-plugin-tool test -v -count=1 ./internal/wsdashboard -run 'TestCompanionRemoteToggleBrowser|TestCSSInfiniteAnimationBudget'` — PASS (dark & light Chromium acceptance + CSS animation budget).
    - Removed generated `.mjs` bundles (preserving `PLACEHOLDER`) and `frontend/node_modules`; verified `git diff --check`, LF-only line endings, and < 40 KiB cap on all non-exempt source files.
+
+#### Edition (9451b25f6) - 2026-12-05
+
+- Fixed review finding (`d3155dc4-01-findings.md`): reload hydration with Messenger unopened now passively restores active Brain identity and `remote_bound` state (including post-reset carry-over) without launching Brain via RAM-only `Daemon.CompanionRemoteInit()` (`window.wsCompanionRemoteInit` on local shell render), `ws-companion-brain-unread`, and deduplicated `wsRemoteBinding.refresh()`.
+- Moved toggle action planning (`companionRemotePlanAction` in `frontend/src/lib/companion-remote-state.ts`) strictly after resolving `replyId` and synchronizing authoritative binding state so an already-`remote_bound` Brain always performs immediate, confirmation-free ON→OFF disable.
+- Verified with `npm run verify` (`tsc` + `node:test`, including new `companion-remote-state.test.ts`), `npm run build`, dark+light Chromium reload coverage in `TestCompanionRemoteToggleBrowser` (`passive-sse`, `shell-init`, `click-before-sse`), `TestCompanionRemoteInitAndShellHydration`, `TestCSSInfiniteAnimationBudget`, Go race suites (`cmd/ws-mcp`, `internal/wsdashboard`, `internal/wsi18n`), and `GOOS=windows go vet ./...`.
