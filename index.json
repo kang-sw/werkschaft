@@ -506,17 +506,7 @@
       }
     },
     "261205-feat-companion-full-body-sentinel-clip-v2-hooks": {
-      "registered_at": "2026-12-05T13:42:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T15:02:09Z",
-        "impl": {
-          "branch": "impl/develop/squad-aging-speak"
-        }
-      }
+      "registered_at": "2026-12-05T13:42:18Z"
     },
     "261205-feat-retention-180d-usage-rollup-and-compaction-native-discard": {
       "registered_at": "2026-12-05T10:27:38Z",
