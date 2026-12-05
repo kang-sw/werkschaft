@@ -488,19 +488,6 @@
     "261205-feat-async-tracker-registration-and-drawer-spinner": {
       "registered_at": "2026-12-05T08:46:55Z"
     },
-    "261205-feat-companion-brain-remote-chat-toggle": {
-      "registered_at": "2026-12-05T05:11:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T09:17:48Z",
-        "impl": {
-          "branch": "impl/develop/thumb-swell-drab"
-        }
-      }
-    },
     "261205-feat-ops-role-group-and-ops-runner-playbook": {
       "registered_at": "2026-12-05T11:05:11Z"
     },
