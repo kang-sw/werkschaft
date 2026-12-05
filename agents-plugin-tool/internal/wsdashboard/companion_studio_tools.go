@@ -154,16 +154,27 @@ func (d *Daemon) companionStudioPack(id string) (*companionPack, error) {
 }
 
 // CompanionStudioUnpack copies one std template into the bound pack only.
-func (d *Daemon) CompanionStudioUnpack(replyID, ref, targetKey string, overwrite bool) (CompanionStudioUnpackResult, error) {
+func (d *Daemon) CompanionStudioUnpack(replyID, ref, targetKey, sentinel string, overwrite bool) (CompanionStudioUnpackResult, error) {
 	session, _, _, err := d.companionStudioBinding(replyID)
 	if err != nil {
 		return CompanionStudioUnpackResult{}, err
+	}
+	targetKey = strings.TrimSpace(targetKey)
+	sentinel = strings.TrimSpace(sentinel)
+	if sentinel != "" {
+		if targetKey != "" {
+			return CompanionStudioUnpackResult{}, errors.New("target_key cannot be combined with sentinel")
+		}
+		if !companionSentinelSeedValid(sentinel, ref) {
+			return CompanionStudioUnpackResult{}, errors.New(companionSentinelSeedError)
+		}
+		targetKey = sentinel
 	}
 	data, err := d.CompanionStudioStdRead(ref)
 	if err != nil {
 		return CompanionStudioUnpackResult{}, err
 	}
-	if targetKey != "" && (!validCompanionClipKey(targetKey) || companionSentinelKey(targetKey)) {
+	if sentinel == "" && targetKey != "" && (!validCompanionClipKey(targetKey) || companionSentinelKey(targetKey)) {
 		return CompanionStudioUnpackResult{}, errors.New("target_key must be a plain lowercase clip key (not a sentinel)")
 	}
 	pack, err := d.companionStudioPack(session.PackID)
@@ -177,7 +188,7 @@ func (d *Daemon) CompanionStudioUnpack(replyID, ref, targetKey string, overwrite
 		want = doc.Key
 	}
 	existed := pack.catalog != nil && pack.catalog.v2.owns(want)
-	key, reason, gone := d.companionStudioUnpackRef(session.PackID, ref, targetKey, overwrite, map[string]bool{})
+	key, reason, gone := d.companionStudioUnpackRefAs(session.PackID, ref, targetKey, overwrite, map[string]bool{}, sentinel != "")
 	switch {
 	case gone:
 		return CompanionStudioUnpackResult{}, errors.New("pack disappeared during unpack")

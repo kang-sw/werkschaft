@@ -55,6 +55,10 @@ declare namespace ws {
        * Optional local clip key; defaults to the template's own key.
        */
       target_key?: string;
+      /**
+       * Optional sentinel override key (for example laptop_work or idle); seeds and binds clips_v2.sentinels from its matching std ref instead of actions. With overwrite:true, adopts or replaces an existing orphan clips-v2/<key>.clip2.json.
+       */
+      sentinel?: string;
     }): Record<string, unknown>;
   }
 }

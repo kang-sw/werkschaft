@@ -15,7 +15,7 @@ import (
 
 type fakeStudioHost struct {
 	replyIDs []string
-	unpack   [3]string
+	unpack   [4]string
 	overw    bool
 	preview  wsdashboard.CompanionStudioPreviewCommand
 }
@@ -31,13 +31,17 @@ func (f *fakeStudioHost) CompanionStudioStdRead(ref string) ([]byte, error) {
 	return []byte(`{"key":"nod"}`), nil
 }
 
-func (f *fakeStudioHost) CompanionStudioUnpack(replyID, ref, targetKey string, overwrite bool) (wsdashboard.CompanionStudioUnpackResult, error) {
+func (f *fakeStudioHost) CompanionStudioUnpack(replyID, ref, targetKey, sentinel string, overwrite bool) (wsdashboard.CompanionStudioUnpackResult, error) {
 	f.replyIDs = append(f.replyIDs, replyID)
-	f.unpack, f.overw = [3]string{replyID, ref, targetKey}, overwrite
+	f.unpack, f.overw = [4]string{replyID, ref, targetKey, sentinel}, overwrite
 	if targetKey == "taken" && !overwrite {
 		return wsdashboard.CompanionStudioUnpackResult{}, errors.New("already exists")
 	}
-	return wsdashboard.CompanionStudioUnpackResult{Ref: ref, Key: targetKey, Path: "clips-v2/" + targetKey + ".clip2.json"}, nil
+	key := targetKey
+	if key == "" {
+		key = sentinel
+	}
+	return wsdashboard.CompanionStudioUnpackResult{Ref: ref, Key: key, Path: "clips-v2/" + key + ".clip2.json"}, nil
 }
 
 func (f *fakeStudioHost) CompanionStudioInspect(replyID string) (wsdashboard.CompanionStudioInspect, error) {
@@ -83,8 +87,14 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "mine", "overwrite": true, "format": "json"}); failed || !strings.Contains(text, `"key":"mine"`) {
 			t.Fatalf("%s unpack json = %v %s", harness, failed, text)
 		}
-		if host.unpack != [3]string{wsmailbox.ReplyID(key), "std:motion/nod", "mine"} || !host.overw {
+		if host.unpack != [4]string{wsmailbox.ReplyID(key), "std:motion/nod", "mine", ""} || !host.overw {
 			t.Fatalf("%s unpack args = %v %v", harness, host.unpack, host.overw)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/laptop_work", "sentinel": "laptop_work", "format": "json"}); failed || !strings.Contains(text, `"key":"laptop_work"`) || !strings.Contains(text, `"path":"clips-v2/laptop_work.clip2.json"`) {
+			t.Fatalf("%s sentinel unpack = %v %s", harness, failed, text)
+		}
+		if host.unpack != [4]string{wsmailbox.ReplyID(key), "std:motion/laptop_work", "", "laptop_work"} {
+			t.Fatalf("%s sentinel unpack args = %v", harness, host.unpack)
 		}
 		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "taken"}); !failed || !strings.Contains(text, "already exists") {
 			t.Fatalf("%s unpack collision = %v %s", harness, failed, text)
