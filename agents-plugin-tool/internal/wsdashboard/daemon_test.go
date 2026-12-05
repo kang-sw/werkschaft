@@ -17,6 +17,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func testClient() *http.Client {
@@ -38,11 +39,7 @@ func startTestDaemon(t *testing.T, dir, version string) *Daemon {
 
 func waitDone(t *testing.T, d *Daemon) {
 	t.Helper()
-	select {
-	case <-d.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("daemon did not stop")
-	}
+	wstestutil.WaitSignal(t, "daemon stopped and released its lock", d.Done())
 }
 
 func TestSecondDaemonIsRefusedByTheLock(t *testing.T) {

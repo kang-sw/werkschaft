@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -148,6 +149,10 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 // tools at once, asks the older daemon to stop, and starts a detached daemon
 // that writes its endpoint file and keeps serving after the serve exits.
 func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// This isolated fixture accepts the CI job lifetime when breakaway is denied.
+		t.Setenv("WS_MCP_DAEMON_JOB_LIFETIME", "1")
+	}
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -191,6 +196,10 @@ func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
 // and an older or equal-mtime binary with a different hash keeps the newer
 // build running without ping-pong.
 func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// This isolated fixture accepts the CI job lifetime when breakaway is denied.
+		t.Setenv("WS_MCP_DAEMON_JOB_LIFETIME", "1")
+	}
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
