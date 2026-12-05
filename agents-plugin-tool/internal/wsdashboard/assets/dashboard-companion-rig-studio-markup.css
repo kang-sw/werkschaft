@@ -3,6 +3,18 @@
  * left vertical pencil/eraser/color palette, clipped zoom/pan stage, and
  * centered square sheet holding #studioMarkupSnapshot and #studioMarkupInk. */
 
+/* The extra entry shares the existing row. Collapse labels before the expanded
+ * row fills, and compact its children when chat and Inspector narrow the well. */
+@container (max-width: 820px) {
+  #studioViewportToolbar .rs-lbl, #studioViewportToolbar kbd { display: none; }
+}
+@container (max-width: 440px) {
+  #studioViewportToolbar .rs-btn { padding: 0 4px; }
+  #studioViewportToolbar > .rs-btn .rs-chev { display: none; }
+  #studioViewportToolbar .rs-seg button { padding: 0 4px; }
+  #studioViewportToolbar .rsa-capture-split > .rs-chev-btn { width: 16px; padding: 0; }
+}
+
 #studioMarkup {
   --wb-bg: #141518;
   position: absolute;
