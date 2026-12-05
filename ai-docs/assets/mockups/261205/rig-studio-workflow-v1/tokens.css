@@ -1,0 +1,64 @@
+:root {
+  --rs-tb-h: 0px;
+  --d-shell-bg: #111216;
+  --wb-card: #1e2024;
+  --wb-well: #16181c;
+  --wb-muted: #2b2d32;
+  --rs-shell: var(--d-shell-bg);
+  --rs-panel: var(--wb-card);
+  --rs-well: var(--wb-well);
+  --rs-muted: var(--wb-muted);
+  --rs-hair: rgba(255, 255, 255, .06);
+  --rs-fg: #e7e7e4;
+  --rs-fg2: #a0a3ad;
+  --rs-fg3: #6c707d;
+  --rs-accent: #7aa2ff;
+  --wb-primary-fg: #0c1424;
+  --rs-accent-bg: rgba(122, 162, 255, .14);
+  --rs-ok: #78e0a0;
+  --rs-ok-bg: rgba(120, 224, 160, .14);
+  --rs-warn: #f0b868;
+  --rs-warn-bg: rgba(240, 184, 104, .14);
+  --rs-err: #f07b7b;
+  --rs-err-bg: rgba(240, 123, 123, .14);
+  --rs-sm: #c89eff;
+  --rs-sm-bg: rgba(200, 158, 255, .14);
+  --rs-c-r: #6ee7b7;
+  --rs-c-l: #60a5fa;
+  --rs-c-pole: #f0b868;
+  --rs-c-look: #c084fc;
+  --rs-c-prop: #f472b6;
+  --rs-stage-bg: radial-gradient(ellipse at 50% 42%, #232732 0%, #16181f 62%, #111216 100%);
+  --rs-radius: 12px;
+  --rs-radius-sm: 8px;
+  --rs-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --rs-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+}
+
+html[data-theme="light"], .rs-app[data-theme="light"] {
+  --d-shell-bg: #e7e7e2;
+  --wb-card: #f4f4f0;
+  --wb-well: #eaeae5;
+  --wb-muted: #deded8;
+  --rs-shell: var(--d-shell-bg);
+  --rs-panel: var(--wb-card);
+  --rs-well: var(--wb-well);
+  --rs-muted: var(--wb-muted);
+  --rs-hair: rgba(20, 22, 28, .08);
+  --rs-fg: #1b1d22;
+  --rs-fg2: #545863;
+  --rs-fg3: #7f838f;
+  --rs-accent: #2f5fd0;
+  --wb-primary-fg: #ffffff;
+  --rs-accent-bg: rgba(47, 95, 208, .12);
+  --rs-ok: #1d8a4e;
+  --rs-ok-bg: rgba(29, 138, 78, .12);
+  --rs-warn: #b26b14;
+  --rs-warn-bg: rgba(178, 107, 20, .12);
+  --rs-err: #c93737;
+  --rs-err-bg: rgba(201, 55, 55, .12);
+  --rs-sm: #6f46c9;
+  --rs-sm-bg: rgba(111, 70, 201, .12);
+  --rs-stage-bg: radial-gradient(ellipse at 50% 42%, #f4f4ef 0%, #e4e5e0 68%, #dadbd5 100%);
+}
+
