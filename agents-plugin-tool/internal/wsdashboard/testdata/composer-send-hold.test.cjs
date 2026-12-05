@@ -4,9 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-composer-keyboard.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-compact-composer.js'), 'utf8');
 const start = source.indexOf('function attachComposerSendHold');
-const helperBoundary = '\n\n  if (ctext)';
+const helperBoundary = '\n\n  // --- pure helpers';
 const end = source.indexOf(helperBoundary, start);
 assert(start >= 0 && end > start, 'send hold helper is present');
 
@@ -187,4 +187,21 @@ test('idle pointer click is immediate and keyboard Space/Enter click activation 
   assert.equal(h.button.classList.contains('ws-csend-hold-active'), false);
   assert.equal(clicks, 3);
   assert.deepEqual(h.counts(), { followUps: 0, steers: 0 });
+});
+
+test('captured pointermove exit cancels immediately and cannot re-arm on return', () => {
+  const h = makeHarness();
+  h.fire(h.button, 'pointerdown', { button: 0, isPrimary: true, pointerId: 8 });
+  h.advance(300);
+  h.fire(h.document, 'pointermove', { pointerId: 9, clientX: 500, clientY: 500 });
+  assert.equal(h.button.classList.contains('ws-csend-hold-active'), true);
+  h.fire(h.document, 'pointermove', { pointerId: 8, clientX: 500, clientY: 500 });
+  assert.equal(h.button.classList.contains('ws-csend-hold-active'), false);
+  assert.equal(h.button.getAttribute('data-ws-csend-hold'), null);
+  h.advance(750);
+  h.fire(h.document, 'pointermove', { pointerId: 8, clientX: 50, clientY: 30 });
+  assert.equal(h.button.classList.contains('ws-csend-hold-armed'), false);
+  h.fire(h.document, 'pointerup', { pointerId: 8, clientX: 50, clientY: 30 });
+  assert.deepEqual(h.counts(), { followUps: 0, steers: 0 });
+  h.detach();
 });
