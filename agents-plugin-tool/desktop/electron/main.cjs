@@ -467,6 +467,22 @@ function menuAction(id, focused) {
   const { MENU } = trayMenu;
   switch (id) {
     case MENU.CHECK_UPDATES: menuCheck(); break;
+    case MENU.RELOAD:
+    case MENU.FORCE_RELOAD: {
+      const window = focused || BrowserWindow.getFocusedWindow?.();
+      if (window && !alive(window)) break;
+      const secondary = window && window !== state.main?.window;
+      // Use the menu accelerator for cards too: a second before-input-event
+      // reload handler would also need to suppress this native menu action.
+      const card = !secondary && state.main?.cards?.focusedContents();
+      const contents = secondary ? window.webContents : card || mainContents();
+      if (!contents || contents.isDestroyed()) break;
+      if (!secondary && !card && navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard) {
+        connect('connect', { reload: true });
+      } else if (id === MENU.FORCE_RELOAD) contents.reloadIgnoringCache();
+      else contents.reload();
+      break;
+    }
     case MENU.RETRY: connect('connect', { reload: true }); break;
     case MENU.REPLACE_DAEMON: connect('replace'); break;
     case MENU.COPY_LOGIN: copyLoginLink(); break;
