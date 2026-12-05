@@ -177,6 +177,40 @@ func TestRegistrationJobShutdownCleansBeforeReopen(t *testing.T) {
 	waitRegistration(t, again, accepted.ID, "succeeded")
 }
 
+// Pause the legacy protocol at its Mkdir boundary, before remote work and
+// registry persistence. A second host must not modify anything in that claim.
+func TestRegistrationClaimPreservesLegacyDirectory(t *testing.T) {
+	w := newWorld(t)
+	h := w.machine("legacy")
+	if err := os.MkdirAll(h.root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	req := jobRequest(w.remote)
+	dir := filepath.Join(h.root, req.ID)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(dir, "legacy-work")
+	if err := os.WriteFile(payload, []byte("in progress"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other, err := New(Options{Root: h.root, Log: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := other.Register(context.Background(), req); err == nil {
+		t.Fatal("accepted legacy directory")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "legacy-work" {
+		t.Fatalf("legacy directory changed: %v, %v", entries, err)
+	}
+	if got, err := os.ReadFile(payload); err != nil || string(got) != "in progress" {
+		t.Fatalf("legacy data changed: %q, %v", got, err)
+	}
+}
+
 func TestRegistrationClaimReclaimsOnlyInterruptedDirectory(t *testing.T) {
 	w := newWorld(t)
 	h := w.machine("claim")
@@ -184,6 +218,9 @@ func TestRegistrationClaimReclaimsOnlyInterruptedDirectory(t *testing.T) {
 	entry := StoreEntry{ID: req.ID, Dir: filepath.Join(h.root, req.ID)}
 	claim, err := h.claimRegistration(context.Background(), entry)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(entry.Dir, registrationClaimFile)); err != nil {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(entry.Dir, "live")
@@ -204,9 +241,12 @@ func TestRegistrationClaimReclaimsOnlyInterruptedDirectory(t *testing.T) {
 	if err := claim.Unlock(); err != nil {
 		t.Fatal(err)
 	}
-	// A daemon crash leaves this exact state: no registry entry and a free lock.
+	// A crash leaves the protocol marker, no registry entry and a free lock.
 	if _, err := other.Register(context.Background(), req); err != nil {
 		t.Fatalf("restart reclaim: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(entry.Dir, registrationClaimFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("completed claim marker retained: %v", err)
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("leftover marker was retained: %v", err)

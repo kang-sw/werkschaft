@@ -10,6 +10,8 @@ import (
 	"github.com/gofrs/flock"
 )
 
+const registrationClaimFile = ".ws-register-claim"
+
 // claimRegistration holds the store write lock for the complete registration.
 // Mkdir, reclaim and acquiring that lock share the registry root lock, so a
 // second process cannot mistake a newly made directory for a crashed writer.
@@ -29,8 +31,17 @@ func (h *Host) claimRegistration(ctx context.Context, entry StoreEntry) (*flock.
 			if !errors.Is(err, os.ErrExist) {
 				return err
 			}
-			// A free write lock plus no registry entry proves an interrupted
-			// registration. The root lock excludes every new claimant.
+			// T0: legacy writers claim with Mkdir alone and hold neither lock
+			// during remote registration. Never reclaim their unmarked directory,
+			// even when write.lock is free: their error cleanup can delete ours.
+			if _, err := os.Stat(filepath.Join(entry.Dir, registrationClaimFile)); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("tracker: %s already exists; remove it or register under another id", entry.Dir)
+				}
+				return err
+			}
+			// Only a marked claim with a free lock proves an interrupted new
+			// writer. The root lock serializes marker publication and reclaim.
 			old := flock.New(filepath.Join(entry.Dir, writeLockFile))
 			locked, err := old.TryLock()
 			if err != nil {
@@ -59,6 +70,14 @@ func (h *Host) claimRegistration(ctx context.Context, entry StoreEntry) (*flock.
 		if !locked {
 			return ErrRegistrationConflict
 		}
+		// This sidecar is outside Dir/repo.git (wsledger.Options.normalize),
+		// so neither git init nor ledger history reads or commits it. Legacy
+		// Register refuses at Mkdir before inspecting any directory contents.
+		if err := os.WriteFile(filepath.Join(entry.Dir, registrationClaimFile), nil, 0o600); err != nil {
+			_ = claim.Unlock()
+			_ = os.RemoveAll(entry.Dir)
+			return err
+		}
 		return nil
 	})
 	return claim, err
@@ -68,7 +87,8 @@ func (h *Host) claimRegistration(ctx context.Context, entry StoreEntry) (*flock.
 // root lock as reclaim. Successful stores keep their directory and lock file.
 func (h *Host) releaseRegistrationClaim(claim *flock.Flock, dir string, remove bool) error {
 	if !remove {
-		return claim.Unlock()
+		defer claim.Unlock() //nolint:errcheck
+		return os.Remove(filepath.Join(dir, registrationClaimFile))
 	}
 	// A contended root lock must never leave a dead writer lock held.
 	defer claim.Unlock() //nolint:errcheck
