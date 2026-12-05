@@ -230,7 +230,7 @@ func TestMeetingOverlapTrimOffsetAndSpeakerRemap(t *testing.T) {
 		}
 	}
 	for _, shared := range []float64{.49, .5} {
-		m := &voiceMeeting{diarizer: openRouterDiarizer{}, speakers: 1, tail: []meetingSegment{{Speaker: "speaker_1", End: shared}}}
+		m := &voiceMeeting{diarizer: openRouterDiarizer{}, speakers: 1, previousChunkEndMS: 1000, tail: []meetingSegment{{Speaker: "speaker_1", End: shared}}}
 		out := m.canonicalize([]meetingSegment{{Speaker: "A", End: 2.5, Text: "whole"}}, voiceUpload{chunkStartMS: 1000, chunkEndMS: 3000, overlapMS: 1000}, true)
 		want := "speaker_2"
 		if shared == .5 {
@@ -242,9 +242,58 @@ func TestMeetingOverlapTrimOffsetAndSpeakerRemap(t *testing.T) {
 	}
 }
 
+func TestMeetingOverlapAcrossVADGap(t *testing.T) {
+	d, _ := meetingFixture(t, []wscred.ProviderID{wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api"})
+	calls := 0
+	d.voiceHTTPClient.Transport = meetingTestTransport(func(*http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return meetingHTTPResponse(200, `{"segments":[{"speaker":"A","start":0,"end":2,"text":"first"}]}`), nil
+		}
+		return meetingHTTPResponse(200, `{"segments":[{"speaker":"B","start":0,"end":2,"text":"duplicate"},{"speaker":"B","start":2,"end":4,"text":"old new","words":[{"start":2,"end":3,"word":"old"},{"start":3,"end":4,"word":"new"}]},{"speaker":"B","start":4,"end":5,"text":"continues"}]}`), nil
+	})
+	id := startTestMeeting(t, d)
+	// The first seal includes 1 s silence. The next VAD chunk starts at 10 s,
+	// carrying the actual 0-3 s tail rather than the discarded 7-10 s silence.
+	first := decodeTestMeeting(t, uploadTestMeeting(t, d, id, 0, 3000, 0, []byte("avoid references")))
+	if len(first.Segments) != 1 || first.Segments[0].Speaker != "speaker_1" {
+		t.Fatal(first)
+	}
+	out := decodeTestMeeting(t, uploadTestMeeting(t, d, id, 10000, 12000, 3000, []byte("wav")))
+	want := []meetingSegment{{Speaker: "speaker_1", Start: 10, End: 11, Text: "new"}, {Speaker: "speaker_1", Start: 11, End: 12, Text: "continues"}}
+	if !reflect.DeepEqual(out.Segments, want) || out.Meeting.Speakers != 1 || out.Text != "new continues" {
+		t.Fatalf("gap overlap: %+v want %+v", out, want)
+	}
+	if d.meetings[id].previousChunkEndMS != 12000 {
+		t.Fatal("previous chunk end did not advance")
+	}
+}
+
+func TestMeetingOverlapInconsistentPreviousEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		previousMS float64
+		want       string
+	}{{"missing", 0, "speaker_2"}, {"after_start", 12000, "speaker_1"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &voiceMeeting{diarizer: openRouterDiarizer{}, speakers: 1, previousChunkEndMS: tc.previousMS, tail: []meetingSegment{{Speaker: "speaker_1", Start: 7, End: 10}}}
+			out := m.canonicalize([]meetingSegment{{Speaker: "B", End: 7, Text: "whole"}}, voiceUpload{chunkStartMS: 10000, chunkEndMS: 14000, overlapMS: 3000}, true)
+			if len(out) != 1 || out[0].Speaker != tc.want || out[0].Start != 10 || out[0].End != 14 {
+				t.Fatalf("bounded previous end: %+v", out)
+			}
+		})
+	}
+}
+
 func TestMeetingTargetGoneAndUploadActivity(t *testing.T) {
 	d, c := meetingFixture(t, []wscred.ProviderID{wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api"})
-	d.meetingDeliver = func(string, string) error { return wsmeeting.ErrTargetGone }
+	gone := false
+	d.meetingDeliver = func(string, string) error {
+		if gone {
+			return wsmeeting.ErrTargetGone
+		}
+		return wsmeeting.ErrLeadBusy
+	}
 	id := startTestMeeting(t, d)
 	m := d.meetings[id]
 	d.voiceHTTPClient.Transport = meetingTestTransport(func(*http.Request) (*http.Response, error) {
@@ -256,8 +305,11 @@ func TestMeetingTargetGoneAndUploadActivity(t *testing.T) {
 	if d.meetings[id] == nil {
 		t.Fatal("upload did not extend inactivity")
 	}
-	// Silence closes the batch and the delivery refuses a handed-off target.
+	// Automatic silence closure queued a batch while the lead was busy. The
+	// next idle retries it and refuses the now handed-off target.
+	gone = true
 	decodeTestMeeting(t, uploadTestMeeting(t, d, id, 4000, 10000, 0, meetingTestWAV(6)))
+	d.MeetingLeadIdle("lead")
 	c.advance(0)
 	if d.meetings[id] != nil || len(m.references) != 0 || len(m.tail) != 0 {
 		t.Fatal("target gone did not wipe")

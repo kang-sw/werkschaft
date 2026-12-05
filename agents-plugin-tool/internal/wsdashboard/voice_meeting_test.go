@@ -321,6 +321,41 @@ func TestMeetingRoutesLifecycleAndNoFiles(t *testing.T) {
 	}
 }
 
+func TestMeetingShortSpeechDeliversAfterContinuedSilence(t *testing.T) {
+	d, c := meetingFixture(t, []wscred.ProviderID{wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api"})
+	var delivered []string
+	d.meetingDeliver = func(_ string, text string) error {
+		// Delivery re-enters the hub and daemon to prove both locks are released.
+		d.MeetingLeadIdle("unrelated")
+		delivered = append(delivered, text)
+		return nil
+	}
+	requests := 0
+	d.voiceHTTPClient.Transport = meetingTestTransport(func(*http.Request) (*http.Response, error) {
+		requests++
+		return meetingHTTPResponse(200, `{"segments":[{"speaker":"A","start":0,"end":0.5,"text":"short utterance"}]}`), nil
+	})
+	id := startTestMeeting(t, d)
+	// meeting.ts seals after 1 s of silence and sends no more uploads until
+	// speech resumes. These are the capture clock fields for that single seal.
+	out := decodeTestMeeting(t, uploadTestMeeting(t, d, id, 0, 1500, 0, meetingTestWAV(2)))
+	if len(out.Segments) != 1 || out.Segments[0].Text != "short utterance" {
+		t.Fatal(out)
+	}
+	c.advance(1500*time.Millisecond - time.Nanosecond)
+	if len(delivered) != 0 {
+		t.Fatal("early silence delivery")
+	}
+	c.advance(time.Nanosecond)
+	if len(delivered) != 1 || !strings.Contains(delivered[0], "speaker_1: short utterance") {
+		t.Fatalf("silence delivery: %v", delivered)
+	}
+	c.advance(time.Minute)
+	if len(delivered) != 1 || requests != 1 || d.meetings[id] == nil {
+		t.Fatalf("delivery required upload or stop: deliveries=%d requests=%d active=%v", len(delivered), requests, d.meetings[id] != nil)
+	}
+}
+
 func TestMeetingRoutesGate(t *testing.T) {
 	d, _ := meetingFixture(t, nil, voiceSettings{})
 	for _, action := range []string{"start", "stop", "keepalive"} {

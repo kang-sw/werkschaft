@@ -22,18 +22,19 @@ type AgentMeetingHost interface {
 }
 
 type voiceMeeting struct {
-	uploadMu         sync.Mutex // only uploads serialize; stop never waits on HTTP
-	id, conversation string
-	target           resolvedVoiceTarget
-	diarizer         voiceDiarizer
-	unsupported      bool
-	speakers         int
-	tail             []meetingSegment
-	references       []meetingReference
-	lastActivity     time.Time
-	timerSeq         uint64
-	stopTimer        func()
-	cancelUpload     context.CancelFunc
+	uploadMu           sync.Mutex // only uploads serialize; stop never waits on HTTP
+	id, conversation   string
+	target             resolvedVoiceTarget
+	diarizer           voiceDiarizer
+	unsupported        bool
+	speakers           int
+	tail               []meetingSegment
+	previousChunkEndMS float64
+	references         []meetingReference
+	lastActivity       time.Time
+	timerSeq           uint64
+	stopTimer          func()
+	cancelUpload       context.CancelFunc
 }
 
 func (d *Daemon) meetingClock() time.Time {
@@ -94,6 +95,7 @@ func (d *Daemon) wipeMeetingLocked(m *voiceMeeting) {
 	}
 	m.references = nil
 	m.tail = nil
+	m.previousChunkEndMS = 0
 	m.target.apiKey = wscred.Secret{}
 }
 

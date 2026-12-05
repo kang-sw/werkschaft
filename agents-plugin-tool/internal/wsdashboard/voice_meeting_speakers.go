@@ -11,7 +11,14 @@ func overlapSeconds(a, b, c, d float64) float64 { return math.Max(0, math.Min(b,
 
 func (m *voiceMeeting) canonicalize(segs []meetingSegment, up voiceUpload, diarized bool) []meetingSegment {
 	overlap := up.overlapMS / 1000
-	offset := (up.chunkStartMS - up.overlapMS) / 1000
+	chunkStart := up.chunkStartMS / 1000
+	// meeting.ts prefixes the previous sealed chunk's tail, while its capture
+	// clock advances across VAD-discarded silence. Provider t < overlap maps
+	// to prevEnd-overlap+t; t >= overlap maps to chunkStart+(t-overlap).
+	// Bound an inconsistent previous end to [0, chunkStart], and never match
+	// a prefix before meeting time zero or without a previous chunk.
+	prefixEnd := math.Max(0, math.Min(m.previousChunkEndMS/1000, chunkStart))
+	prefixOffset := prefixEnd - overlap
 	labels := make(map[string]string)
 	used := make(map[string]bool)
 	// A reference name is already a canonical identity, even outside overlap.
@@ -38,7 +45,7 @@ func (m *voiceMeeting) canonicalize(segs []meetingSegment, up voiceUpload, diari
 			order = append(order, s.Speaker)
 		}
 		for _, old := range m.tail {
-			scores[s.Speaker][old.Speaker] += overlapSeconds(s.Start+offset, math.Min(s.End, overlap)+offset, old.Start, old.End)
+			scores[s.Speaker][old.Speaker] += overlapSeconds(math.Max(0, s.Start+prefixOffset), math.Min(s.End, overlap)+prefixOffset, old.Start, old.End)
 		}
 	}
 	for _, label := range order {
@@ -100,8 +107,10 @@ func (m *voiceMeeting) canonicalize(segs []meetingSegment, up voiceUpload, diari
 			}
 			s.Speaker = canonical
 		}
-		s.Start += offset
-		s.End += offset
+		// A retained whole-text straddler still starts at the new-audio boundary;
+		// a VAD gap is not part of this upload's new speech.
+		s.Start = chunkStart + math.Max(0, s.Start-overlap)
+		s.End = chunkStart + math.Max(0, s.End-overlap)
 		s.words = nil
 		out = append(out, s)
 	}
@@ -112,6 +121,7 @@ func (m *voiceMeeting) canonicalize(segs []meetingSegment, up voiceUpload, diari
 			m.tail = append(m.tail, s)
 		}
 	}
+	m.previousChunkEndMS = up.chunkEndMS
 	return out
 }
 

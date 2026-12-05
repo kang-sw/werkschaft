@@ -57,6 +57,8 @@ type record struct {
 	duration          float64
 	ended             bool
 	reason            string
+	stopBoundary      func()
+	boundarySeq       uint64
 }
 type conversation struct {
 	records        []*record
@@ -122,6 +124,7 @@ func (h *Hub) Append(meetingID string, segs []Segment, chunkEnd float64, diarize
 	if r.ended {
 		return r.utterances
 	}
+	cancelBoundary(r)
 	s := h.conversations[r.replyID]
 	if chunkEnd > r.duration {
 		r.duration = chunkEnd
@@ -166,11 +169,41 @@ func (h *Hub) Append(meetingID string, segs []Segment, chunkEnd float64, diarize
 	if r.open != nil && (chunkEnd-r.open.end >= SilenceGap.Seconds() || chunkEnd-r.open.start >= BatchWindow.Seconds()) {
 		closeBatch(r)
 	}
+	if r.open != nil {
+		// Capture seals at 1 s silence and sends nothing during continued
+		// silence. Finish the unobserved silence budget on the wall clock.
+		trailing := chunkEnd - r.open.end
+		if trailing < 0 {
+			trailing = 0
+		}
+		delay := SilenceGap - time.Duration(trailing*float64(time.Second))
+		seq := r.boundarySeq
+		r.stopBoundary = h.opts.AfterFunc(delay, func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.closed || h.meetings[meetingID] != r || r.ended || r.boundarySeq != seq {
+				return
+			}
+			r.stopBoundary = nil
+			closeBatch(r)
+			// Keep delivery deferred and subject to idle/cooldown/alarm gates.
+			h.schedule(r.replyID, s, 0)
+		})
+	}
 	h.schedule(r.replyID, s, 0)
 	return r.utterances
 }
 
+func cancelBoundary(r *record) {
+	r.boundarySeq++
+	if r.stopBoundary != nil {
+		r.stopBoundary()
+		r.stopBoundary = nil
+	}
+}
+
 func closeBatch(r *record) {
+	cancelBoundary(r)
 	if r.open == nil {
 		return
 	}
@@ -329,6 +362,7 @@ func (h *Hub) discard(id string, s *conversation, reason string) {
 		s.stop = nil
 	}
 	for _, r := range s.records {
+		cancelBoundary(r)
 		delete(h.meetings, r.id)
 	}
 	delete(h.conversations, id)
@@ -363,6 +397,9 @@ func (h *Hub) Close() {
 	for _, s := range h.conversations {
 		if s.stop != nil {
 			s.stop()
+		}
+		for _, r := range s.records {
+			cancelBoundary(r)
 		}
 	}
 	for _, stop := range h.notifications {

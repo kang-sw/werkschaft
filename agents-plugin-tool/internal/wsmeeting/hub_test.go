@@ -154,6 +154,82 @@ func TestBoundariesAndUtteranceMerge(t *testing.T) {
 	}
 }
 
+func TestSilenceBoundaryWithoutAnotherAppend(t *testing.T) {
+	f := newFixture(t)
+	f.hub.Append("m", []Segment{{"speaker_1", 0, .5, "short utterance"}}, 1.5, true)
+	if f.clock.active() != 1 {
+		t.Fatal("open batch must arm one boundary timer")
+	}
+	f.clock.advance(1500*time.Millisecond - time.Nanosecond)
+	if f.calls != 0 {
+		t.Fatal("closed before the remaining silence budget")
+	}
+	f.clock.advance(time.Nanosecond)
+	if f.calls != 1 || len(f.messages) != 1 {
+		t.Fatalf("silence deliveries=%d calls=%d", len(f.messages), f.calls)
+	}
+	requireContains(t, f.messages[0], "speaker_1: short utterance", `batch="1"`)
+	f.clock.advance(time.Minute)
+	if f.calls != 1 || f.clock.active() != 0 {
+		t.Fatal("boundary repeated after delivery")
+	}
+}
+
+func TestSilenceBoundaryRearmsAndIgnoresCancelledCallback(t *testing.T) {
+	f := newFixture(t)
+	f.hub.Append("m", []Segment{{"speaker_1", 0, .5, "one"}}, 1.5, true)
+	old := f.clock.timers[len(f.clock.timers)-1]
+	f.clock.advance(time.Second)
+	f.hub.Append("m", []Segment{{"speaker_1", 1.5, 2, "two"}}, 2.5, true)
+	if !old.stopped || f.clock.active() != 1 {
+		t.Fatal("append did not replace the boundary timer")
+	}
+	// A real timer may already have entered its callback when Stop runs.
+	old.fn()
+	f.clock.advance(500 * time.Millisecond)
+	if f.calls != 0 {
+		t.Fatal("cancelled boundary closed the newer batch")
+	}
+	f.clock.advance(1500 * time.Millisecond)
+	if f.calls != 1 || len(f.messages) != 1 {
+		t.Fatal("rearmed boundary did not deliver", f.calls)
+	}
+	requireContains(t, f.messages[0], "speaker_1: one two")
+}
+
+func TestSilenceBoundaryStopsOnLifecycleEnd(t *testing.T) {
+	for _, kind := range []string{"end", "close", "discard"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFixture(t)
+			f.hub.Append("m", []Segment{{"speaker_1", 0, .5, "final"}}, 1.5, true)
+			boundary := f.clock.timers[len(f.clock.timers)-1]
+			switch kind {
+			case "end":
+				f.hub.End("m", "stop")
+			case "close":
+				f.hub.Close()
+			case "discard":
+				f.hub.OnLeadClosed("lead")
+			}
+			if !boundary.stopped {
+				t.Fatal("lifecycle left boundary timer armed")
+			}
+			boundary.fn()
+			f.clock.advance(time.Minute)
+			want := 0
+			if kind == "end" {
+				want = 1
+			}
+			if f.calls != want || f.clock.active() != 0 {
+				t.Fatalf("calls=%d timers=%d", f.calls, f.clock.active())
+			}
+			if kind == "end" {
+				requireContains(t, f.messages[0], "final", "ws:meeting-transcript-end")
+			}
+		})
+	}
+}
+
 func TestBusyCoalescesAndStopFlushesFIFO(t *testing.T) {
 	f := newFixture(t)
 	f.busy = true
