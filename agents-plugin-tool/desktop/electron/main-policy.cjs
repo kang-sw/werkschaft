@@ -82,6 +82,10 @@ function buildCaps({ shellVersion, apiVersion, speech = false, audioDuck = false
 
 // The pinned dashboard's top frame in the main window: the one page every
 // bridge serves (close::checks_draft + destination == Dashboard).
+function isAudioDuckFrame({ isMainWindow, isSecondaryWindow, isMainFrame, frameUrl, pin }) {
+  return isDashboardFrame({ isMainWindow: isMainWindow || isSecondaryWindow, isMainFrame, frameUrl, pin });
+}
+
 function isDashboardFrame({ isMainWindow, isMainFrame, frameUrl, pin }) {
   if (!isMainWindow || !isMainFrame || !pin) return false;
   return navigation.destination(frameUrl, pin) === Destination.Dashboard;
@@ -90,8 +94,8 @@ function isDashboardFrame({ isMainWindow, isMainFrame, frameUrl, pin }) {
 /**
  * The ws:init sendSync answer. The main window's pinned dashboard top frame
  * gets { origin, caps, update }; a secondary window's dashboard top frame
- * gets { origin, secondary: true } (notify.rs mark_secondary parity: the page
- * only learns it is a secondary); everything else gets null.
+ * gets { origin, secondary: true, audioDuck } with only the narrow audio
+ * capability; everything else gets null.
  */
 function initAnswer({ isMainWindow, isSecondaryWindow, isMainFrame, frameUrl, pin, caps, update }) {
   if (!pin || !isMainFrame) return null;
@@ -105,7 +109,7 @@ function initAnswer({ isMainWindow, isSecondaryWindow, isMainFrame, frameUrl, pi
       update: update ? { channel: update.channel ?? null, phase: update.phase ?? { phase: 'unchecked' } } : null,
     };
   }
-  if (isSecondaryWindow) return { origin, secondary: true };
+  if (isSecondaryWindow) return { origin, secondary: true, audioDuck: caps?.features?.includes('audio-duck.v1') === true };
   return null;
 }
 
@@ -265,7 +269,7 @@ function cookieDetails({ url, name, value, maxAge }, now = Date.now()) {
 
 module.exports = {
   MAIN_TITLE_CONNECTING, TITLE, BASE_FEATURES,
-  devToolsAllowed, webPreferences, windowOptions, buildCaps, isDashboardFrame, initAnswer, updatePhase,
+  devToolsAllowed, webPreferences, windowOptions, buildCaps, isDashboardFrame, isAudioDuckFrame, initAnswer, updatePhase,
   permissionAllowed, permissionCheckAllowed, fallbackTitle, noticeTitle, fallbackText, localTitle,
   connectNotice, failurePage, attachTarget, closeStep, navigationVerdict, loadFailureRecovers, cookieDetails,
 };

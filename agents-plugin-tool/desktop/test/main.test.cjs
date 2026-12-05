@@ -181,7 +181,7 @@ test('initAnswer: only the pinned dashboard top frame, secondaries get the marke
   assert.equal(policy.initAnswer({ ...base, frameUrl: 'http://127.0.0.1:39418/' }), null);
   assert.equal(policy.initAnswer({ ...base, frameUrl: `${FILE_BASE}/index.html` }), null);
   assert.equal(policy.initAnswer({ ...base, frameUrl: 'http://user@127.0.0.1:39417/' }), null);
-  assert.deepEqual(policy.initAnswer({ ...base, isMainWindow: false, isSecondaryWindow: true }), { origin: PIN, secondary: true });
+  assert.deepEqual(policy.initAnswer({ ...base, isMainWindow: false, isSecondaryWindow: true }), { origin: PIN, secondary: true, audioDuck: false });
   assert.equal(policy.initAnswer({ ...base, isMainWindow: false }), null, 'a card or unknown webContents');
 });
 
@@ -602,21 +602,21 @@ test('audio duck teardown restores unconditionally at every main-process lifecyc
       assert.equal(s.bridgeOptions.audioDuck, audioDuck);
       assert.deepEqual(s.loadCalls.map(([kind]) => kind), ['speech', 'audioDuck']);
       assert.equal(powerMonitor.listenerCount('suspend'), 1);
-      assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, event, { op: 'duck', percent: 15 }), { ok: true, token: 42 });
+      assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, event, { op: 'duck', percent: 15 }), { ok: true, token: 1 });
       assert.equal(s.clock.pending, 2);
       s.windows[0].webContents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
       s.windows[0].webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
       assert.deepEqual(calls, [], 'iframe and same-document navigation keep the recording lease');
       trigger(s);
       assert.deepEqual(s.restoreReasons, [reason], platform + ': ' + reason);
-      assert.deepEqual(calls[0], ['restore'], reason + ' must omit the token');
+      assert.deepEqual(calls[0], ['restore', 42], reason + ' restores the native lease');
       assert.equal(s.clock.pending, 0, reason + ' must cancel both watchdogs');
       s.clock.advance(300000);
       if (reason !== 'shutdown') {
         assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, event, { op: 'heartbeat', token: 42 }),
           { ok: false, error: reason === 'closed' ? 'unauthorized' : 'stale_token' });
       } else {
-        assert.deepEqual(calls, [['restore'], ['shutdown'], ['restore']], 'shutdown restores before native shutdown and bridge disposal');
+        assert.deepEqual(calls, [['restore', 42], ['shutdown']], 'shutdown restores before native shutdown and bridge disposal');
       }
     } finally { s.hooks.finalize(); }
     assert.equal(powerMonitor.listenerCount('suspend'), 0);
@@ -639,4 +639,15 @@ test('audio duck lifecycle fallback survives missing bridges and throwing native
   assert.doesNotThrow(() => s.hooks.finalize());
   assert.deepEqual(calls, [['restore'], ['restore'], ['shutdown']]);
   assert.equal(s.powerMonitor.listenerCount('suspend'), 0);
+});
+
+
+test('audio duck frame policy admits tracked secondary top frames at the pin only', () => {
+  const base = { isMainWindow: false, isSecondaryWindow: true, isMainFrame: true, frameUrl: `${PIN}/s/x`, pin: PIN };
+  assert.equal(policy.isAudioDuckFrame(base), true);
+  for (const change of [{ isSecondaryWindow: false }, { isMainFrame: false }, { pin: null }, { frameUrl: 'https://evil.test/' }, { frameUrl: `${PIN.replace('39417', '39418')}/s/x` }]) {
+    assert.equal(policy.isAudioDuckFrame({ ...base, ...change }), false);
+  }
+  const caps = policy.buildCaps({ shellVersion: '1', apiVersion: 1, audioDuck: true });
+  assert.deepEqual(policy.initAnswer({ ...base, caps }), { origin: PIN, secondary: true, audioDuck: true });
 });

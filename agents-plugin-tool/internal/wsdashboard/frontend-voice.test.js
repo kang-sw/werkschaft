@@ -1043,3 +1043,38 @@ test('native fallback preserves a single duck lease, including synchronous unava
     f.controller.destroy();
   }
 });
+
+test('compact attachField click and held microphone PTT acquire and restore ducking', async () => {
+  for (const held of [false, true]) {
+    const env = createEnv(), clock = duckClock(), calls = [];
+    env.doc.defaultView = env.window;
+    env.ctext.ownerDocument = env.doc;
+    env.window.setInterval = clock.setInterval;
+    env.window.clearInterval = clock.clearInterval;
+    env.ctx.setTimeout = clock.setInterval;
+    env.ctx.clearTimeout = clock.clearInterval;
+    Object.assign(env.window.WsVoiceAudioDuck, {
+      duck(p) { calls.push(['duck', p]); return 51; },
+      heartbeat() {}, restore(t) { calls.push(['restore', t]); }
+    });
+    env.window.WsVoiceInput.registerBackend({
+      id: 'compact-test', available: () => true,
+      start() { return Promise.resolve(); }, stop() { return Promise.resolve({ text: '' }); }, cancel() {}
+    });
+    vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-voice-field.js'), 'utf8'), env.ctx);
+    const h = env.window.WsVoiceInput.attachField(env.ctext, { button: env.btn });
+    await flush();
+    env.doc.__wsVoiceFieldHub.controller.setCapabilities({ selected: 'compact-test', ptt_duck_volume_percent: 13 });
+    if (held) {
+      env.btn.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 1, preventDefault() {} });
+      clock.tick();
+    } else h.toggle();
+    await flush();
+    assert.deepEqual(calls, [['duck', 13]]);
+    if (held) env.window.dispatchEvent({ type: 'pointerup', pointerId: 1, preventDefault() {} });
+    else h.toggle();
+    await flush();
+    assert.deepEqual(calls.at(-1), ['restore', 51]);
+    h.destroy();
+  }
+});

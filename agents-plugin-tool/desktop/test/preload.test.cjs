@@ -392,3 +392,13 @@ test('audio-duck.v1 independently exposes a frozen tokenized IPC bridge', async 
     }
   }
 });
+
+test('secondary exposes only audio duck after the origin, top-frame and login gates', () => {
+  const init = { origin: ORIGIN, secondary: true, audioDuck: true };
+  const h = load({ init });
+  assert.deepEqual(Object.keys(h.exposed).sort(), ['werkschaftAudioDuck', 'werkschaftSecondary']);
+  for (const options of [{ top: false }, { origin: 'https://evil.test' }, { html: element({ 'data-login-gate': '' }) }]) {
+    assert.equal(load({ init, ...options }).exposed.werkschaftAudioDuck, undefined);
+  }
+  assert.equal(load({ init: { ...init, audioDuck: false } }).exposed.werkschaftAudioDuck, undefined);
+});

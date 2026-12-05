@@ -1,8 +1,8 @@
 'use strict';
 // The main-process side of every dashboard page bridge (DASHBOARD channels of
 // ipc-channels.cjs, all but ws:init which main.cjs answers). Each handler
-// re-checks `isDashboardSender(event)` (the main window's pinned-origin top
-// frame) before doing anything, and validates the payload's shape and size
+// re-checks the main pinned-origin top frame before doing anything (audio
+// duck alone uses the dedicated tracked-shell-frame predicate), and validates the payload's shape and size
 // as the Rust bridges did. User activation for apply/replace is enforced by
 // the preload; this side only validates.
 //
@@ -18,7 +18,7 @@ const { parseNotice, createNotifier } = require('./notify.cjs');
 const { createCapturer } = require('./capture.cjs');
 const { createDragger } = require('./drag.cjs');
 const { createSpeechForwarder } = require('./speech-forward.cjs');
-const { createAudioDuckBridge } = require('./audio-duck-bridge.cjs');
+const { createAudioDuckLeases } = require('./audio-duck-leases.cjs');
 
 const BROWSER_MAX = 4096;
 const THEME_MAX = 32;
@@ -64,7 +64,7 @@ function isMainWindowFocusedAndVisible(win) {
 
 function installNativeBridges(options = {}) {
   const {
-    ipcMain, isDashboardSender, getMainWindow, runtime, updater, cards, speech, audioDuck,
+    ipcMain, isDashboardSender, isAudioDuckSender = isDashboardSender, getMainWindow, runtime, updater, cards, speech, audioDuck,
     Notification, clipboard, app, dock = app?.dock, platform = process.platform, aumid, log, timers,
     nativeImage, onTheme, replaceDaemon, now, fs, iconPath,
   } = options;
@@ -74,7 +74,7 @@ function installNativeBridges(options = {}) {
   const capturer = createCapturer({ log });
   const dragger = createDragger({ runtime, nativeImage, app, now, fs, iconPath, log });
   const speaker = createSpeechForwarder({ speech, log });
-  const ducker = createAudioDuckBridge({ audioDuck, timers, log });
+  const ducker = createAudioDuckLeases({ audioDuck, timers, log });
   const handled = [];
   const listened = [];
   const unsubscribe = [];
@@ -82,9 +82,9 @@ function installNativeBridges(options = {}) {
   const allowed = (event) => {
     try { return isDashboardSender(event) === true; } catch { return false; }
   };
-  const handle = (channel, refusal, fn) => {
+  const handle = (channel, refusal, fn, predicate = allowed) => {
     ipcMain.handle(channel, async (event, payload) => {
-      if (!allowed(event)) return typeof refusal === 'function' ? refusal() : refusal;
+      if (!predicate(event)) return typeof refusal === 'function' ? refusal() : refusal;
       return fn(event, payload);
     });
     handled.push(channel);
@@ -192,7 +192,9 @@ function installNativeBridges(options = {}) {
   });
   handle(DASHBOARD.CAPTURE, () => ({ ok: false, error: 'screenshot_unavailable' }), (event, payload) => capturer.capture(event.sender, payload));
   handle(DASHBOARD.DRAG, () => ({ ok: false, error: 'drag_unavailable' }), (event, payload) => dragger.start(event.sender, payload, epochOf(event.sender)));
-  handle(DASHBOARD.AUDIO_DUCK, () => ({ ok: false, error: 'unauthorized' }), (_event, payload) => ducker.handle(payload));
+  handle(DASHBOARD.AUDIO_DUCK, () => ({ ok: false, error: 'unauthorized' }), (event, payload) => ducker.handle(event.sender, payload), (event) => {
+    try { return isAudioDuckSender(event) === true; } catch { return false; }
+  });
   handle(DASHBOARD.SPEECH, () => ({ ok: false, error: 'speech_unavailable' }), (_event, payload) => speaker.handle(payload));
   handle(DASHBOARD.RUNTIME_STATE, null, () => {
     try { return runtime && typeof runtime.runtimeUpdateState === 'function' ? runtime.runtimeUpdateState() : null; } catch { return null; }
@@ -273,6 +275,34 @@ function installNativeBridges(options = {}) {
     if (typeof off === 'function') unsubscribe.push(off);
   }
 
+  function attachAudioDuck(win) {
+    const sender = win.webContents;
+    const hooks = [];
+    function listen(emitter, name, fn) {
+      emitter.on(name, fn);
+      hooks.push(() => emitter.removeListener(name, fn));
+    }
+    function detach() {
+      for (const off of hooks.splice(0)) off();
+      const index = unsubscribe.indexOf(detach);
+      if (index >= 0) unsubscribe.splice(index, 1);
+    }
+    unsubscribe.push(detach);
+    const restore = () => ducker.restore(sender, 'window');
+    listen(win, 'closed', () => { ducker.forget(sender); detach(); });
+    listen(win, 'blur', restore);
+    listen(win, 'minimize', restore);
+    listen(sender, 'will-navigate', (event) => {
+      if (event?.isMainFrame !== false) restore();
+    });
+    listen(sender, 'did-start-navigation', (details, _url, inPlace, mainFrame) => {
+      const main = typeof details?.isMainFrame === 'boolean' ? details.isMainFrame : mainFrame;
+      const same = typeof details?.isSameDocument === 'boolean' ? details.isSameDocument : inPlace;
+      if (main && !same) restore();
+    });
+    listen(sender, 'render-process-gone', restore);
+  }
+
   let disposed = false;
   function dispose() {
     if (disposed) return;
@@ -284,12 +314,12 @@ function installNativeBridges(options = {}) {
     for (const [channel, listener] of listened) {
       try { ipcMain.removeListener(channel, listener); } catch {}
     }
-    for (const off of unsubscribe) {
+    for (const off of unsubscribe.splice(0)) {
       try { off(); } catch {}
     }
   }
 
-  return { dispose, clearAttention, attachAttention, speechTeardown: (reason) => speaker.teardown(reason), audioDuckRestore: (reason) => ducker.forceRestore(reason), notifier, capturer, dragger };
+  return { dispose, clearAttention, attachAttention, attachAudioDuck, speechTeardown: (reason) => speaker.teardown(reason), audioDuckRestore: (reason) => ['suspend', 'shutdown'].includes(reason) ? ducker.restoreAll(reason) : ducker.restore(mainWindow()?.webContents, reason), notifier, capturer, dragger };
 }
 
 module.exports = {
