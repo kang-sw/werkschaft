@@ -35,6 +35,9 @@ func TestCodeModeCatalogManualAndState(t *testing.T) {
 		for _, on := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%v", backend, on), func(t *testing.T) {
 				s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
+				if !on {
+					ordinaryToolInventory(t, s)
+				}
 				if on {
 					enableCatalogMode(t, s, f.hosted)
 				}
@@ -81,6 +84,7 @@ func TestCodeModeCatalogHostedRenderAndRestore(t *testing.T) {
 			s := newCallTestServer(root)
 			defer s.Close()
 			render := HostedRender{Harness: "agy", CallFallback: true}
+			ordinaryToolInventory(t, s)
 			offManual, err := RenderLeadManual(os.Environ(), root, render, key)
 			if err != nil || strings.Contains(offManual, "<tool-catalog ") || !strings.Contains(offManual, "## Callable "+ns+" tools") {
 				t.Fatalf("off manual: %v\n%s", err, offManual)
@@ -134,12 +138,13 @@ func TestCodeModeCatalogWorkerRendering(t *testing.T) {
 	}
 	render := HostedRender{Harness: "claude"}
 	env := append(os.Environ(), envAllowedTools+"=doc,do,git.diff,git.commit,workflow_manual", wsagent.EnvPermissionLevel+"=read-only")
+	s := newCallTestServer(root)
+	defer s.Close()
+	ordinaryToolInventory(t, s)
 	off, err := RenderWorkerToolCatalog(env, root, render, key)
 	if err != nil || off != "" {
 		t.Fatalf("%q %v", off, err)
 	}
-	s := newCallTestServer(root)
-	defer s.Close()
 	enableCatalogMode(t, s, key)
 	block, err := RenderWorkerToolCatalog(env, root, render, key)
 	if err != nil {
@@ -281,6 +286,7 @@ func TestCodeModeCatalogDaemonSurfaceAndSuppression(t *testing.T) {
 		})
 	}
 	s, key := doTestServer(t)
+	ordinaryToolInventory(t, s)
 	entry, _ := s.lookupSession(key)
 	s.setLastSurfaceHash(key, "stale")
 	off := s.applyCodeModeSurfacePiggyback(toolTextResponse(nil, "ok", nil), "runtime.read", key, entry, true, false)

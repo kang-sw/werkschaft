@@ -19,6 +19,7 @@ func TestRationaleQueryListedAndSessionKeyed(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	listResp := callToolsList(t, server)
 	if !toolNameListed(t, listResp, "rationale.query") {
 		t.Fatalf("tools/list missing rationale.query: %s", listResp)

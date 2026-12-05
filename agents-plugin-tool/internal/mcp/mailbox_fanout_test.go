@@ -587,7 +587,9 @@ func TestMailboxSendAdvertisesFanOutArguments(t *testing.T) {
 	setupMailboxTestEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
-	list := callToolsList(t, NewServer(root, "test"))
+	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
+	list := callToolsList(t, server)
 	props := toolPropertiesByName(t, list, "mailbox.send")
 
 	var names []string

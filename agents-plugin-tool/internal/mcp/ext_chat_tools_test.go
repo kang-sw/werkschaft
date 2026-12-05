@@ -83,6 +83,7 @@ func TestExtChatDiscoverySnapshotLiveEnableAndRevoke(t *testing.T) {
 	host := extChatTestHost(t)
 	host.setAccess()
 	s := extChatTestServer(t, host, nil, wsagent.Record{Lead: true})
+	ordinaryToolInventory(t, s)
 	for _, name := range extChatTestNames {
 		if listToolNames(t, s)[name] {
 			t.Fatalf("empty snapshot listed %s", name)
@@ -104,6 +105,7 @@ func TestExtChatDiscoverySnapshotLiveEnableAndRevoke(t *testing.T) {
 	}
 	listed := []string{"chat-test", "chat-test"}
 	restarted := extChatTestServer(t, host, listed, wsagent.Record{Lead: true})
+	ordinaryToolInventory(t, restarted)
 	listed[0] = "mutated"
 	for _, name := range extChatTestNames {
 		if !listToolNames(t, restarted)[name] {
@@ -130,6 +132,7 @@ func TestExtChatDiscoverySnapshotLiveEnableAndRevoke(t *testing.T) {
 		t.Fatal("revocation rewrote start snapshot")
 	}
 	agy, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
+	ordinaryToolInventory(t, agy)
 	defer agy.Close()
 	agy.extChat = host
 	agy.extChatListed = []string{"chat-test"}

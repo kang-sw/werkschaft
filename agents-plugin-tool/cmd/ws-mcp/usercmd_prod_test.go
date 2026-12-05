@@ -132,6 +132,7 @@ func (a *tokenAgents) ResolveMCPTokenContext(_ context.Context, token string) (w
 // establishment (the HTTP route builds a session under a daemon-wide lock).
 func TestHostedLeadsFirstToolListWaitsForTheUserCommandsAlone(t *testing.T) {
 	f := newCallerBindingFixture(t)
+	ordinaryCLIInventory(t, f.hello.Env["WS_CONFIG_HOME"])
 	ready := make(chan struct{})
 	f.host.userCmdsReady = ready
 	hello := func(conversation string) wsdashboard.ProxyHello {

@@ -1023,6 +1023,7 @@ func parseSessionKeyLine(t *testing.T, text string) string {
 }
 
 func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
+	ordinaryCLIInventory(t, os.Getenv("WS_CONFIG_HOME"))
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -1096,6 +1097,7 @@ func TestToolsCommandBareListMatchesToolsList(t *testing.T) {
 }
 
 func TestToolsCommandShowMatchesInputSchema(t *testing.T) {
+	ordinaryCLIInventory(t, os.Getenv("WS_CONFIG_HOME"))
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}

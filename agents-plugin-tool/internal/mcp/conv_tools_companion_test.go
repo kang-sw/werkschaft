@@ -53,6 +53,7 @@ func companionPeekServer(t *testing.T, host *fakePeekHost, rec wsagent.Record, r
 func TestConvPeekToolsListedForCompanionWorkOnly(t *testing.T) {
 	host := &fakePeekHost{fakeConvHost: &fakeConvHost{}, target: wsdashboard.ConvPeekTarget{SessionID: "lead-a", Status: "active"}}
 	s, key := companionPeekServer(t, host, wsagent.Record{Lead: true, CompanionRole: CompanionRoleWork}, CompanionRoleWork)
+	ordinaryToolInventory(t, s)
 	listed := listToolNames(t, s)
 	entry, _ := s.lookupSession(key)
 	disc := discoveryToolNames(s.callDiscoveryTools(key, entry, true))
@@ -78,6 +79,7 @@ func TestConvPeekToolsListedForCompanionWorkOnly(t *testing.T) {
 	// An opted-in lead keeps its five conv tools but never peeks.
 	host.setAccess("lead-op", true)
 	lead := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead-op", Conv: host, RecordReader: newTestRecordReader(wsagent.Record{ReplyID: "lead-op", Lead: true}), ConvHistoryAccess: true})
+	ordinaryToolInventory(t, lead)
 	lead.descriptorResolved = true
 	lead.descriptor = connectionDescriptor{callFallback: true}
 	listed = listToolNames(t, lead)
@@ -115,6 +117,7 @@ func TestConvToolSchemasFitCapPerNamespace(t *testing.T) {
 			brain, _ := companionPeekServer(t, host, wsagent.Record{Lead: true, CompanionRole: CompanionRoleWork}, CompanionRoleWork)
 			host.setAccess("lead-op", true)
 			lead := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead-op", Conv: host, RecordReader: newTestRecordReader(wsagent.Record{ReplyID: "lead-op", Lead: true}), ConvHistoryAccess: true})
+			ordinaryToolInventory(t, lead)
 			lead.descriptorResolved = true
 			lead.descriptor = connectionDescriptor{callFallback: true}
 			for _, surface := range []struct {

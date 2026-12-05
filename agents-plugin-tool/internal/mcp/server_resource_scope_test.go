@@ -27,6 +27,7 @@ func TestServeStdioNoAgentModeHidesAgentBackedTools(t *testing.T) {
 
 	var out bytes.Buffer
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	if err := serveStdioWithSession(t, server, root, input, &out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
 	}
@@ -77,6 +78,7 @@ func TestWsflowModePlaybookRenderAbsorbsPromptRenderContext(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"playbook.render","arguments":{"name":"code-reviewer","context":{"reviewer_scope":"correctness only","note":"see ws/tickets.query for details"}}}}`,
 	}, "\n") + "\n"
 
+	ordinaryToolInventory(t, NewServer(root, "test"))
 	var out bytes.Buffer
 	if err := serveStdioWithSession(t, NewServer(root, "test"), root, input, &out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
@@ -241,6 +243,7 @@ func TestAgentBackedAPIToolsRemovedFromMCP(t *testing.T) {
 	root := t.TempDir()
 	initGit(t, root)
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"api.ask","arguments":{"prompt":"How do modules work?"}}}`,

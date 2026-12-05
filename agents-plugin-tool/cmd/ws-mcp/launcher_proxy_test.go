@@ -296,7 +296,7 @@ func TestLauncherServesThroughTheDaemonItStartsFromTheStagedCopy(t *testing.T) {
 	for _, tool := range tools {
 		names[tool.(map[string]any)["name"].(string)] = true
 	}
-	if !names["runtime.read"] || !names["todo.list"] {
+	if !names["doc"] || !names["do"] || names["runtime.read"] || names["todo.list"] {
 		t.Fatalf("tools/list = %v", list)
 	}
 	read := client.call("tools/call", map[string]any{"name": "runtime.read", "arguments": map[string]any{"format": "json"}})
