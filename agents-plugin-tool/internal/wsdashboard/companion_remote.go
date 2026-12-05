@@ -129,3 +129,26 @@ func (d *Daemon) notifyRemoteDirectory() {
 		b.NotifyDirectoryChanged()
 	}
 }
+
+// remoteClosedBrainOff permits revoking a retained Reset carry-over without
+// making the closed Brain visible or eligible for inbound mail. Caller holds
+// companionRemoteMu through this check and the binding write.
+func (d *Daemon) remoteClosedBrainOff(id string, mode wsremote.BindingMode) bool {
+	if mode != wsremote.Unbound {
+		return false
+	}
+	host, ok := d.agents.(AgentMetadataHost)
+	if !ok {
+		return false
+	}
+	rec, found := host.AgentRecord(id)
+	if !found || !rec.Lead || rec.Parent != nil || rec.CompanionRole != "companion-work" || rec.ClosedAt == "" {
+		return false
+	}
+	s := d.companionRemoteBindings.Load()
+	if s == nil {
+		return false
+	}
+	binding, err := s.GetBinding(id)
+	return err == nil && binding == wsremote.RemoteBound
+}

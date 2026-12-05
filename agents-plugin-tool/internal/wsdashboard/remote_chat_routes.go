@@ -578,6 +578,17 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			defer d.companionRemoteMu.Unlock()
 			id = d.remoteBindingTarget(id, req.Mode)
 			if _, ok := d.RemoteSessionDirectory(nil).GetSession(id); !ok {
+				if d.remoteClosedBrainOff(id, req.Mode) {
+					// Bridge.SetSessionBinding intentionally requires directory
+					// visibility; this revocation must never grant that visibility.
+					if err := d.companionRemoteBindings.Load().SetBinding(id, wsremote.Unbound); err != nil {
+						remoteChatError(w, 400, "invalid_request", "session binding could not be updated")
+						return
+					}
+					b.NotifyDirectoryChanged()
+					writeJSON(w, 200, map[string]any{"entry": wsremote.SessionDirectoryEntry{SessionReplyID: id, BindingMode: wsremote.Unbound, UpdatedAt: time.Now().UTC()}})
+					return
+				}
 				remoteChatError(w, 404, "unknown_session", "unknown session")
 				return
 			}
