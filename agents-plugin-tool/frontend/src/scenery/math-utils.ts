@@ -1,3 +1,5 @@
+import { runInitSync } from './init-tasks.ts';
+import type { ParallelCompile } from './init-tasks.ts';
 import type { Vec3, SkyCameraParams, SkyCameraState } from './types.ts';
 
 // Shared lightweight 3D math, deterministic procedural noise, and WebGL2 program helpers.
@@ -171,24 +173,35 @@ export function ridged2D(noise: (x: number, z: number) => number, x: number, z: 
 }
 
 // Compile and link a WebGL2 program, caching active uniform locations.
-export function compileProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string, label: string): { program: WebGLProgram; u: Record<string, WebGLUniformLocation | null> } {
+export function compileProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string, label: string) {
+  return runInitSync(compileProgramSteps(gl, vsSrc, fsSrc, label));
+}
+
+export function* compileProgramSteps(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string, label: string, parallel?: ParallelCompile | null): Generator<string, { program: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }, void> {
   const program = gl.createProgram()!;
   const shaders: WebGLShader[] = [];
+  let complete = false;
   try {
-    for (const [type, src] of [[gl.VERTEX_SHADER, vsSrc], [gl.FRAGMENT_SHADER, fsSrc]] as [number, string][]) {
+    for (const [type, src] of [[gl.VERTEX_SHADER, vsSrc], [gl.FRAGMENT_SHADER, fsSrc]] as const) {
       const sh = gl.createShader(type)!;
       shaders.push(sh);
       gl.shaderSource(sh, src);
       gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS) && !gl.isContextLost()) {
-        const log = gl.getShaderInfoLog(sh);
-        throw new Error(`${label} ${type === gl.VERTEX_SHADER ? 'VS' : 'FS'} compile error: ${log}`);
-      }
       gl.attachShader(program, sh);
     }
     gl.linkProgram(program);
+    yield label + ' compile';
+    if (parallel) {
+      while (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) yield label + ' wait';
+    }
+    // Status and uniform queries can block until the driver finishes linking.
+    for (const sh of shaders) {
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+        throw new Error(label + ' compile error: ' + gl.getShaderInfoLog(sh));
+      }
+    }
     if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-      throw new Error(`${label} link error: ${gl.getProgramInfoLog(program)}`);
+      throw new Error(label + ' link error: ' + gl.getProgramInfoLog(program));
     }
     const u: Record<string, WebGLUniformLocation | null> = {};
     const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) || 0;
@@ -198,11 +211,11 @@ export function compileProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc:
       const name = info.name.replace(/\[0\]$/, '');
       u[name] = gl.getUniformLocation(program, name);
     }
+    yield label + ' uniforms';
+    complete = true;
     return { program, u };
-  } catch (err) {
-    gl.deleteProgram(program);
-    throw err;
   } finally {
+    if (!complete) gl.deleteProgram(program);
     for (const sh of shaders) gl.deleteShader(sh);
   }
 }
