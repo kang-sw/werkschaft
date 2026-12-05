@@ -519,7 +519,7 @@
   background: radial-gradient(circle, rgba(253, 224, 71, .56) 0%, rgba(250, 204, 21, .2) 70%, transparent 100%);
   box-shadow: 0 0 0 2.5px #facc15, 0 0 16px 4px rgba(250, 204, 21, .82);
   will-change: opacity;
-  animation: d-edge-hud-blink .68s ease-in-out infinite;
+  animation: none;
 }
 
 .agp-card.d-edge-agp-flash > details {

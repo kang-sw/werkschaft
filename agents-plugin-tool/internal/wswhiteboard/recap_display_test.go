@@ -36,10 +36,15 @@ func TestRecapDisplayPanelTitleIsNotClipped(t *testing.T) {
 	wantAll(t, css,
 		`.entry-recap { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 700; line-height: 22px; word-break: keep-all; overflow-wrap: break-word; }`,
 		`.entry-panel > summary > .entry-recap { grid-column: 2; grid-row: 1; }`,
+		`.wb-panel-stuck > .entry-recap { order: 2; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }`,
 	)
 	rules := regexp.MustCompile(`(?m)^([^{}\n]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1)
 	clipping := regexp.MustCompile(`(?:^|;)\s*(?:(?:-webkit-)?line-clamp\s*:\s*[1-9]|overflow(?:-x|-y)?\s*:\s*(?:hidden|clip)|text-overflow\s*:\s*ellipsis|(?:max-)?height\s*:)`)
 	for _, rule := range rules {
+		// Sticky summaries use a single-line title; ordinary panel titles stay full.
+		if strings.TrimSpace(rule[1]) == ".wb-panel-stuck > .entry-recap" {
+			continue
+		}
 		if strings.Contains(rule[1], ".entry-recap") && clipping.MatchString(rule[2]) {
 			t.Fatalf("panel title selector clips its full text: %s{%s}", rule[1], rule[2])
 		}

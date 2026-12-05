@@ -60,7 +60,7 @@ test('topic status buttons navigate to the first match without mutating answers 
     assert.equal(buttons[i].on.click.length, 1);
     buttons[i].on.click[0]({preventDefault() {}, stopPropagation() {}});
     assert.equal(visits[i][0], target);
-    assert.equal(visits[i][1], 'smooth');
+    assert.equal(visits[i][1], 'instant');
     assert.equal(target.attrs.tabindex, '-1');
     assert.equal(target.focused.preventScroll, true);
     assert.equal(snapshot(), before, 'navigation preserves checks, picks, notes, held and no state');

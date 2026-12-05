@@ -34,8 +34,8 @@
 .xring { position: absolute; inset: 0; border-radius: 7px; pointer-events: none; }
 /* the conic arcs rotate on a pseudo-element under the ring's static mask (see .hb .hbr in dashboard.css) */
 [data-st="running"] .xring { padding: 1.5px; background: linear-gradient(color-mix(in srgb, var(--ring-tool) 24%, transparent), color-mix(in srgb, var(--ring-tool) 24%, transparent)); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); contain: paint; }
-[data-st="running"] .xring::before { content: ""; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; background: conic-gradient(from 145deg, #7dd3fc 0deg 20deg, var(--ring-tool) 20deg 114deg, transparent 124deg 360deg); animation: xh-spin .9s linear infinite; }
-[data-st="stopping"] .xring { border: 1.5px solid var(--ring-fail); animation: xh-breathe .9s ease-in-out infinite; }
+[data-st="running"] .xring::before { content: ""; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; background: conic-gradient(from 145deg, #7dd3fc 0deg 20deg, var(--ring-tool) 20deg 114deg, transparent 124deg 360deg); animation: none; }
+[data-st="stopping"] .xring { border: 1.5px solid var(--ring-fail); animation: none; }
 [data-st="ok"] .xring { border: 1.5px solid var(--wb-ok); }
 [data-st="failed"] .xring { border: 1.5px solid var(--ring-fail); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
 [data-st="stopped"] .xring { border: 1.5px dashed color-mix(in srgb, var(--wb-muted-fg) 70%, transparent); }
@@ -88,7 +88,7 @@
 .xpeek .xp-tab[aria-selected="true"] { background: var(--wb-muted); color: var(--wb-fg); }
 .xpeek .xp-tab:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .xp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ring-tool); }
-.xp-dot[data-st="running"] { animation: xh-pulse 1.2s ease-in-out infinite; }
+.xp-dot[data-st="running"] { animation: none; }
 .xp-dot[data-st="ok"] { background: var(--wb-ok); } .xp-dot[data-st="failed"] { background: var(--wb-fail); }
 .xp-dot[data-st="stopped"], .xp-dot[data-st="stopping"] { background: var(--wb-muted-fg); }
 .xp-dot[data-st="lost"], .xp-dot[data-st="nostart"] { background: var(--wb-warn-ink); }
@@ -114,7 +114,7 @@
 .xbtn.danger { color: #fff; background: var(--wb-fail); }
 .xbtn.danger:hover { background: color-mix(in srgb, var(--wb-fail) 86%, #000); }
 .xbtn:disabled { opacity: .55; cursor: default; }
-.xbtn .xspinr { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: xh-spinr .8s steps(12) infinite; }
+.xbtn .xspinr { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: xh-spinr .8s steps(6,end) infinite; }
 @keyframes xh-spinr { to { transform: rotate(360deg); } }
 .xp-cmd { display: grid; gap: 3px; min-width: 0; }
 .xp-cmd code.xp-cl { display: block; padding: 6px 9px; border-radius: 7px; background: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-card)); font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-all; max-height: 2.9em; overflow: hidden; cursor: pointer; position: relative; }
@@ -132,14 +132,14 @@
 .xout .l.e { color: var(--wb-fail); box-shadow: inset 2px 0 0 var(--wb-fail); padding-left: 7px; margin-left: -3px; }
 .xout .l.cut::before { content: "\2026"; color: var(--wb-muted-fg); }
 .xout .l.xp-sys { color: var(--wb-muted-fg); font-style: italic; }
-.xout.live::after { content: "\258D"; color: var(--wb-muted-fg); animation: xh-blink 1s steps(2) infinite; }
+.xout.live::after { content: "\258D"; color: var(--wb-muted-fg); animation: none; }
 .xout.nowrap { white-space: pre; word-break: normal; }
 .xout .xempty { color: var(--wb-muted-fg); }
 .xnew { position: absolute; right: 10px; bottom: 8px; height: 22px; padding: 0 9px; border: 0; border-radius: 999px; background: var(--wb-primary); color: var(--wb-card); font-size: 11px; font-weight: 800; cursor: pointer; box-shadow: var(--wb-shadow-hi); }
 .xnew:focus-visible { outline: 2px solid var(--wb-fg); outline-offset: 2px; }
 .xp-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 10.5px; color: var(--wb-muted-fg); }
 .xp-foot .xlive { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
-.xp-foot .xlive::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ok); animation: xh-pulse 1.2s ease-in-out infinite; }
+.xp-foot .xlive::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ok); animation: none; }
 .xp-foot .xlive.off::before { background: var(--wb-muted-fg); animation: none; }
 .xp-foot .xp-sp { margin-left: auto; }
 .xnotice { display: grid; gap: 5px; padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, var(--wb-ok) 8%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-ok) 32%, transparent); font-size: 11.5px; }
@@ -164,3 +164,9 @@
 :root[data-animation-paused] .xring::before,
 :root[data-animation-paused] :is(.xring, .xspinr, .xp-dot, .xp-foot .xlive::before, .xout.live::after) { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .xgroup *, .xpeek, .xpeek *, .xtoast, .xchip { animation: none !important; transition: none !important; } [data-st="running"] .xring, [data-st="running"] .xring::before { animation: none !important; } }
+
+
+/* Active indicators settle under the system motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  .xbtn .xspinr { animation: none !important; }
+}

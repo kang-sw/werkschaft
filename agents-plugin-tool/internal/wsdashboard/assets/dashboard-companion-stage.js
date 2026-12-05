@@ -680,7 +680,7 @@
 
     function packsChanged() { requestPack(true); }
 
-    let compositeBase, compositePatch, compositeBeat;
+    let compositeBase, compositePatch, compositeBeat, frameSlot = -Infinity;
     function animate(stamp) {
       S.frame = 0;
       if (S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.()) {
@@ -699,15 +699,11 @@
       const co = S.rig?.getCoLeadState?.();
       const mode = layoutCtrl.activeVrmRenderMode();
       const breakoutActive = !!(co?.breakoutActive || (mode && mode !== "docked"));
-      // Browsing the phone on an inactive session is a calm idle loop: only
-      // its scroll flicks and yawns need the full frame rate.
       const browsing = co?.phoneMode === "browse";
       const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive ||
         (co.phoneMode && co.phoneMode !== "desk" && !browsing) || co.browseMotionActive)));
       const clipOneShot = !!S.rig?.isClipOneShotActive?.();
       const speaking = !!S.rig?.isSpeaking?.();
-      // The user away dozes the companion (rule-based, no call) unless an
-      // alert posture waits for them; a dozing busy posture is not activity.
       const phoneBusy = Boolean(co?.phoneMode && co.phoneMode !== "desk" && co.phoneMode !== "browse");
       const awayDoze = !phoneBusy && S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error" && S.now >= S.dozeWakeUntil;
       const urgent = S.posture.activity === "permission" || S.posture.activity === "error" || S.now < S.alertUntil;
@@ -725,9 +721,12 @@
       const jitterSlack = targetFps >= 60 ? 2 : (targetFps >= 30 ? 5.5 : 4);
       if (S.lastVrmRenderAt > -Infinity && stamp - S.lastVrmRenderAt < minInterval - jitterSlack) {
         slowPhase("animate.state", phaseAt);
-        schedule(stamp);
+        schedule();
         return;
       }
+      // Keep cadence phase across display-frame quantization.
+      frameSlot = Number.isFinite(frameSlot) && S.lastVrmRenderAt > -Infinity
+        ? frameSlot + Math.max(1, Math.floor((stamp - frameSlot + 0.01) / minInterval)) * minInterval : stamp;
       S.lastVrmRenderAt = stamp;
       const dt = S.last ? clamp(stamp - S.last, 0, S.vrmIdleMode ? 200 : 50) : 16;
       S.now += dt;
@@ -787,31 +786,22 @@
       const fxProgress = fxOverride ? clamp((S.now - playing.start) / (playing.until - playing.start), 0, 1) : progress;
       signals.effects(fxOverride ? playing : basePlaying, fxProgress, age);
       slowPhase("animate.effects", phaseAt);
-      schedule(stamp);
+      schedule();
     }
 
-    function schedule(stamp) {
+    function schedule() {
+      if (S.lastVrmRenderAt === -Infinity && S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
       if (S.characterHidden || S.frame || S.idleTimer || !isVrm() || S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.() || !S.vrmRailVisible) return;
-      if (S.vrmIdleMode) {
-        const nowMs = typeof stamp === "number" ? stamp : performance.now();
-        const elapsedSinceRender = S.lastVrmRenderAt > -Infinity ? Math.max(0, nowMs - S.lastVrmRenderAt) : 1000 / VRM_IDLE_FPS;
-        const remaining = (1000 / VRM_IDLE_FPS) - elapsedSinceRender;
-        if (remaining <= 20) {
-          S.frame = requestAnimationFrame(animate);
-          return;
-        }
-        const delay = Math.max(16, Math.round(remaining - 10));
-        S.idleTimer = setTimeout(function wakeIdleCompanion() {
-          S.idleTimer = 0;
-          if (!S.frame && isVrm() && !S.doc.hidden && !cancel.signal.aborted && S.vrmRailVisible) S.frame = requestAnimationFrame(animate);
-        }, delay);
-        return;
-      }
-      S.frame = requestAnimationFrame(animate);
+      const fps = S.vrmBreakoutActive ? VRM_BREAKOUT_FPS : (S.vrmIdleMode ? VRM_IDLE_FPS : VRM_ACTIVE_FPS);
+      const remaining = 1000 / fps - (performance.now() - (S.lastVrmRenderAt > -Infinity ? frameSlot : -Infinity));
+      if (remaining <= 0) { S.frame = requestAnimationFrame(animate); return; }
+      S.idleTimer = setTimeout(function wakeCompanion() {
+        S.idleTimer = 0;
+        if (!S.characterHidden && !S.frame && isVrm() && !S.doc.hidden && !cancel.signal.aborted &&
+            !S.rig?.isContextLost?.() && S.vrmRailVisible) S.frame = requestAnimationFrame(animate);
+      }, remaining);
     }
 
-    // Away edges from the focus reporter's detector: doze at once, and on the
-    // first input back restart the idle stretch so she wakes, not re-dozes.
     const stopAway = C.focus?.subscribe?.(away => {
       S.userAway = !!away;
       if (!away) { S.lastBusy = S.now; S.nextIdle = S.now + 45000; }

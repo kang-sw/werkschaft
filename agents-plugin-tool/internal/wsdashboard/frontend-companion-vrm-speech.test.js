@@ -436,6 +436,7 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
   let fakeNow = 1000;
   let rafQueue = [];
   let rafId = 0;
+  const timers = new Map();
   let innerWidth = 1720;
   let docHidden = false;
   const docListeners = {};
@@ -481,6 +482,8 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
       wsT: k => k,
       WsShell: { companionContext: () => ({ routeKind: "session", activity: "idle", landmarks: {}, events: [] }) }
     },
+    setTimeout: (fn, ms) => { const id = ++rafId; timers.set(id, { fn, at: fakeNow + ms }); return id; },
+    clearTimeout: id => timers.delete(id),
     performance: { now: () => fakeNow },
     requestAnimationFrame: fn => { rafQueue.push(fn); return ++rafId; },
     cancelAnimationFrame: () => { rafQueue = []; },
@@ -520,6 +523,9 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
 
   const stepFrame = (ms = 34) => {
     fakeNow += ms;
+    for (const [id, timer] of [...timers]) {
+      if (timer.at <= fakeNow) { timers.delete(id); timer.fn(); }
+    }
     const batch = rafQueue.splice(0);
     for (const fn of batch) fn(fakeNow);
   };
@@ -555,6 +561,7 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
 
   innerWidth = 1400;
   for (const fn of winListeners.resize || []) fn();
+  stepFrame(34); // Resize invalidation is applied by the next scheduled frame.
   assert.equal(mountedRig.isSpeaking(), false, "viewport < 1600px must call stopSpeech");
 
   // 3. Standalone startSpeech wakes to 30fps and drops immediately to 6fps when speech finishes.
@@ -567,7 +574,7 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
   assert.equal(stage.debugState().vrmTargetFps, 6);
 
   mountedRig.startSpeech("아", { durationMs: 250 });
-  stepFrame(34);
+  stepFrame(170);
   assert.equal(stage.debugState().vrmTargetFps, 30);
   assert.equal(stage.debugState().vrmIdleMode, false);
 

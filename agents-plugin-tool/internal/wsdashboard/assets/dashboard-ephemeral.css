@@ -59,7 +59,7 @@
   background: var(--wb-warn);
   opacity: 1;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-warn) 25%, transparent);
-  animation: ep-pulse 1.3s ease-in-out infinite;
+  animation: none;
 }
 .shell-bottom .ep-trigger[aria-expanded="true"] {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 42%, transparent);
@@ -127,7 +127,7 @@
 }
 .ep-ibtn:hover { background: var(--wb-muted); color: var(--wb-fg); }
 .ep-ibtn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.ep-ibtn.ep-spin .i { animation: ep-spin .8s linear infinite; }
+.ep-ibtn.ep-spin .i { animation: ep-spin .8s steps(6,end) infinite; }
 @keyframes ep-spin { to { transform: rotate(360deg); } }
 
 .ep-strip {
@@ -264,7 +264,7 @@
   height: 5px;
   border-radius: 50%;
   background: currentColor;
-  animation: ep-pulse 1.2s ease-in-out infinite;
+  animation: none;
 }
 .ep-st.ep-st-ok {
   background: color-mix(in srgb, var(--wb-ok) 15%, transparent);
@@ -397,4 +397,10 @@
   .ep-pop .ep-ibtn.ep-spin .i {
     animation: none !important;
   }
+}
+
+
+/* Active indicators settle under the system motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  .ep-ibtn.ep-spin .i { animation: none !important; }
 }
