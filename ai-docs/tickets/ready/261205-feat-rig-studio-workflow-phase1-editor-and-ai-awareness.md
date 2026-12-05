@@ -192,6 +192,21 @@ Build modular TS authoring engines integrated with the existing classic history 
 4. **Phase 2 Verification:**
    - Run `npm run verify` & frontend build (`agents-plugin-tool/frontend/`) including unit tests for 55-bone mirror/pose commit dedupe, Draft Pose lifecycle (Auto-Key OFF vs ON, scrub/clip-switch/reload discard, single classic history stack), timeline CRUD/easing/seam with partial `loop: [a, b]` preservation, and keyframe lock enforcement & external-reload drift restoration; verify all edited non-exempt files remain `< 40,960B` with LF endings.
 
+### Result (c2f1e7beb) - 2026-12-05
+
+- **Landed:**
+  - `d1bffb754..c2f1e7beb` (18 commits):
+    - **55-Bone Normalized Humanoid FK Picking & Gizmos (`bone-gizmo.ts`, `dashboard-companion-rig-studio-stage.js`, `dashboard-companion-rig-studio-stage-gizmos.js`, `stage.ts`, `bridge.ts`):** Expanded bone discovery/selection to all 55 VRM normalized humanoid bones accepted by clip-v2 (skipping absent optional bones), attached `TransformControls` (Rotate `E` default for bones, Translate `W` for `hips`/IK/pole/look/props, `Local`/`World` space), synced bidirectionally with the collapsible Inspector (`authoring-panel.ts`), and wired `Reset`, `Mirror L↔R`, `Copy Pose`, `Paste Pose`, and keyboard shortcuts (`shortcuts.ts`, preserving Q3 interactive-focus handling).
+    - **Explicit Draft Pose & Auto-Key OFF (`pose-draft.ts`, `authoring-controller.ts`):** Auto-Key defaults to OFF; edits update a live draft overlay anchored at `draft_at_s` without mutating clip JSON until `K`/Key commit (or Auto-Key ON); scrub/playback/clip-switch/external-reload clears uncommitted drafts (with non-destructive reload notice); commits write strict deduplicated `ws-companion-clip/v2` cues via the single existing classic history manager (`dashboard-companion-rig-studio-history.js`).
+    - **Timeline CRUD, Easing, Seam Match & Keyframe Locks (`timeline-ops.ts`, `locks.ts`, `authoring-timeline.ts`, `dashboard-companion-rig-studio-timeline.js`):** Added Insert (`K`), Duplicate, Delete, Drag-retime, Prev/Next, all 7 valid v2 easings, and Seam Match preserving remembered partial `loop: [a, b]` ranges; implemented `sessionStorage`-persisted Keyframe Locks keyed by `(pack_id, clip_key)` with stable key IDs across retimes, commit-before-lock in one history entry, mutation blocking with inline feedback, and external-reload drift banner with one-click **"Restore locked keyframe"** (zero non-v2 fields written to clip JSON; zero compound handoff button or auto-send).
+    - **Toolbar wrap polish & 11-locale i18n:** Fixed responsive toolbar wrapping when `#studioInspectorPane` is expanded and translated all new Phase 2 strings across all 11 locale tables (`en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt-BR`, `ru`, `it`).
+- **Verification:**
+  - `cd agents-plugin-tool/frontend && npm run verify && node build.mjs`: 1,008 pass, 2 skip, 0 fail; 29 bundles built.
+  - `cd agents-plugin-tool && go test ./internal/wsi18n/... ./internal/wsdashboard/... -run 'TestRigStudio|TestCompanionRigStudio|TestCSSInfiniteAnimationBudget|TestEvery|TestLocale|TestI18n'`: PASS (`internal/wsi18n` 2.414s, `internal/wsdashboard` 3.419s).
+  - `node --test agents-plugin-tool/internal/wsdashboard/frontend-companion-rig-studio-pip.test.js agents-plugin-tool/internal/wsdashboard/frontend-companion-rig-studio-history.test.js`: 9/9 pass.
+  - Real Chromium `TestCompanionRigStudio4PaneBrowser`: PASS (50.76s) covering Phase 2 draft/commit/undo/redo/lock/seek/easing/retime, responsive Dark/Light 1440/1120 layouts, and all existing Phase 1 / Q1–Q7 suites with zero console/page errors.
+  - All 41 changed files are LF-only and every non-exempt file is `< 40,960B` (`workspace.ts` 40,606B, `workspace.test.ts` 39,990B, `stage.js` 39,452B).
+
 ### Phase 3: AI Studio Awareness Packet & `studio.capture` 4-View Offscreen Quad Capture
 
 Wire end-to-end human↔AI spatial and pose awareness across browser, daemon, and MCP:
