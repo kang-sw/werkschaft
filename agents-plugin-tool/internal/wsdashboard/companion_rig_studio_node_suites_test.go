@@ -17,8 +17,11 @@ func TestRigStudioClassicNodeSuites(t *testing.T) {
 		"frontend-companion-rig-studio-save.test.js",
 		"frontend-companion-rig-studio-v2.test.js",
 		"frontend-companion-rig-studio-sentinel.test.js",
+		"frontend-companion-rig-studio-joint-dots.test.js",
 		"frontend-companion-phone-grip.test.js",
 		"frontend-companion-vrm-lifecycle.test.js",
+		// The Studio capture hand-off into the compact chat composer (4-View card).
+		"testdata/composer-attach-ref.test.cjs",
 	} {
 		t.Run(script, func(t *testing.T) { runNodeTestSuite(t, script) })
 	}

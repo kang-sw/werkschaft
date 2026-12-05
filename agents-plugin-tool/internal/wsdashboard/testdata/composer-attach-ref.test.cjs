@@ -74,6 +74,25 @@ test('same-origin relative attachment URL accepted and shared attachment maximum
   const full = fixture({ shared: 8 }); full.message();
   assert.equal(full.ctx.imgs.length, 0); assert.equal(full.drafts, 0);
 });
+test('Studio 4-View captions render a four-tile card in compositor order; malformed views stay a plain chip', () => {
+  const views = ['Current Perspective', 'Front', 'Side', 'Top'];
+  const h = fixture(); h.message({ views });
+  const chip = h.row.children[0];
+  assert.equal(chip.className, 'ichip iquad');
+  const tiles = chip.children.filter(child => child.className === 'iq');
+  assert.deepEqual(tiles.map(tile => tile.children[1].textContent), views);
+  assert.deepEqual(tiles.map(tile => tile.title), views);
+  tiles.forEach((tile, i) => {
+    assert.equal(tile.children[0].className, 'iq-im iq-' + i);
+    assert.equal(tile.children[0].style.getPropertyValue('background-image'), 'url("' + url + '")');
+  });
+  assert.equal(chip.children.filter(child => child.tagName === 'IMG').length, 1, 'the original thumbnail stays for preview and alt text');
+  for (const bad of [['a', 'b', 'c'], ['a', 'b', 'c', 1], ['a', '', 'c', 'd'], ['a', 'b', 'c', 'x'.repeat(65)], 'abcd']) {
+    const plain = fixture(); plain.message({ views: bad });
+    assert.equal(plain.ctx.imgs.length, 1, JSON.stringify(bad));
+    assert.equal(plain.row.children[0].className, 'ichip', JSON.stringify(bad));
+  }
+});
 test('edited source remains LF and below 40 KiB', () => {
   assert.ok(Buffer.byteLength(source) < 40960); assert.ok(!source.includes('\r'));
 });

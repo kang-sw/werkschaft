@@ -373,7 +373,7 @@ func (d *Daemon) handleFSCapability(w http.ResponseWriter, r *http.Request, repl
 	d.serveCapabilityFile(w, r, f, rel, info, "http://"+r.Host+"/s/"+replyID+part+capability+"/", view)
 }
 
-const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener("wheel",function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();if(e.deltaY)parent.postMessage({wsPreviewZoom:e.deltaY<0?1:-1},"*");}},{passive:false,capture:true});window.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&(e.key==="0"||e.code==="Digit0")&&!e.altKey){e.preventDefault();parent.postMessage({wsPreviewZoom:0},"*");}},{capture:true});}catch(_){}})();</script>`
+const previewZoomBridgeScript = `<script>(function(){try{window.addEventListener("wheel",function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();if(e.deltaY)parent.postMessage({wsPreviewZoom:e.deltaY<0?1:-1,deltaY:e.deltaY,deltaMode:e.deltaMode},"*");}},{passive:false,capture:true});window.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&(e.key==="0"||e.code==="Digit0")&&!e.altKey){e.preventDefault();parent.postMessage({wsPreviewZoom:0},"*");}},{capture:true});}catch(_){}})();</script>`
 
 func isHTMLCapExt(ext string) bool {
 	return strings.EqualFold(ext, ".html") || strings.EqualFold(ext, ".htm")
@@ -408,7 +408,7 @@ func lastASCIIFoldIndex(data []byte, lowerNeedle string) int {
 }
 
 // injectPreviewZoomBridge returns a newly allocated copy of an HTML document
-// with a passive-false wheel / Ctrl-0 listener posting zoom steps to parent.
+// with a passive-false wheel / Ctrl-0 listener posting zoom deltas and reset to parent.
 // Never mutates data in place; runs only under CSP inline script rules without
 // weakening sandbox isolation.
 func injectPreviewZoomBridge(data []byte) []byte {

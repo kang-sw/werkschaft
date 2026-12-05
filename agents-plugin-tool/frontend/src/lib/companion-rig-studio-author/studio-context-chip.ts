@@ -57,7 +57,9 @@ export function mountStudioContextChip(read: () => StudioContextPayload | undefi
   const button = doc.getElementById("studioAmbient"), popover = doc.getElementById("studioContextPopover");
   let capture: StudioCaptureMetadata | undefined;
   if (!button || !popover) return { sync() {}, captured(_value: StudioCaptureMetadata) {}, reset() {} };
-  button.textContent = "🧠 " + studioText(CONTEXT_TEXT.title);
+  // The template owns the monochrome icon; only the label text is localized here.
+  const label = button.querySelector?.<HTMLElement>(".rsa-context-label");
+  if (label) label.textContent = studioText(CONTEXT_TEXT.title); else button.textContent = studioText(CONTEXT_TEXT.title);
   button.setAttribute("aria-controls", popover.id);
   button.setAttribute("aria-expanded", "false");
   popover.hidden = true;

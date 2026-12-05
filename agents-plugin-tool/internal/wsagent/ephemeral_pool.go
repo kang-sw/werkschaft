@@ -126,7 +126,9 @@ type EphemeralPoolOptions struct {
 	// backends with credentials or Command overrides, or fakes in tests).
 	// Missing harnesses fall back to builtinRegistration(harness).Backend.
 	Backends map[string]Backend
-	// ResolveAccountSlot authenticates an explicit slot at process startup.
+	// ActiveAccountSlotID supplies the default slot for slot-less requests.
+	ActiveAccountSlotID func(harness string) string
+	// ResolveAccountSlot authenticates a resolved slot at process startup.
 	// Empty slots preserve the backend's existing default environment.
 	ResolveAccountSlot func(harness, slot string) (configDir string, err error)
 	// ScratchRoot is the parent directory for pool-owned empty scratch cwds
@@ -277,16 +279,17 @@ type ephemeralSlot struct {
 // FIFO per-slot serialization, bounded rotation or per-call reset, idle TTL
 // eviction, and bounded cleanup of isolated harness state directories.
 type EphemeralPool struct {
-	resolveAccountSlot func(harness, slot string) (string, error)
-	backends           map[string]Backend
-	scratchRoot        string
-	defaultIdleTTL     time.Duration
-	defaultTimeout     time.Duration
-	startupTimeout     time.Duration
-	recoveryTimeout    time.Duration
-	maxStateSessions   int
-	now                func() time.Time
-	newPhaseTimer      func(time.Duration) ephemeralPhaseTimer
+	activeAccountSlotID func(harness string) string
+	resolveAccountSlot  func(harness, slot string) (string, error)
+	backends            map[string]Backend
+	scratchRoot         string
+	defaultIdleTTL      time.Duration
+	defaultTimeout      time.Duration
+	startupTimeout      time.Duration
+	recoveryTimeout     time.Duration
+	maxStateSessions    int
+	now                 func() time.Time
+	newPhaseTimer       func(time.Duration) ephemeralPhaseTimer
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -334,15 +337,16 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &EphemeralPool{
-		resolveAccountSlot: opts.ResolveAccountSlot,
-		backends:           backends,
-		scratchRoot:        opts.ScratchRoot,
-		defaultIdleTTL:     idleTTL,
-		defaultTimeout:     defaultTimeout,
-		startupTimeout:     startupTimeout,
-		recoveryTimeout:    ephemeralRecoveryTimeout,
-		maxStateSessions:   maxState,
-		now:                nowFn,
+		activeAccountSlotID: opts.ActiveAccountSlotID,
+		resolveAccountSlot:  opts.ResolveAccountSlot,
+		backends:            backends,
+		scratchRoot:         opts.ScratchRoot,
+		defaultIdleTTL:      idleTTL,
+		defaultTimeout:      defaultTimeout,
+		startupTimeout:      startupTimeout,
+		recoveryTimeout:     ephemeralRecoveryTimeout,
+		maxStateSessions:    maxState,
+		now:                 nowFn,
 		newPhaseTimer: func(d time.Duration) ephemeralPhaseTimer {
 			return realEphemeralPhaseTimer{time.NewTimer(d)}
 		},
@@ -380,30 +384,6 @@ func (p *EphemeralPool) sweepLoop(interval time.Duration) {
 	}
 }
 
-func (p *EphemeralPool) backendFor(harness string) (Backend, error) {
-	if b, ok := p.backends[harness]; ok && b != nil {
-		return b, nil
-	}
-	if reg := builtinRegistration(harness); reg.Backend != nil {
-		return reg.Backend, nil
-	}
-	return nil, fmt.Errorf("ephemeral pool: unknown harness %q", harness)
-}
-
-// SupportsHarness reports from memory whether harness has a backend registered
-// in this pool or the built-in registrations.
-func (p *EphemeralPool) SupportsHarness(harness string) bool {
-	if p == nil {
-		return false
-	}
-	harness = strings.TrimSpace(harness)
-	if harness == "" {
-		return false
-	}
-	_, err := p.backendFor(harness)
-	return err == nil
-}
-
 func (p *EphemeralPool) ensureScratchCwd() (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -422,7 +402,7 @@ func (p *EphemeralPool) ensureScratchCwd() (string, error) {
 }
 
 func (p *EphemeralPool) acquireSlotRef(spec AcquireSpec) (*ephemeralSlot, error) {
-	key := slotKeyFor(spec)
+	key := p.resolveSlotKey(spec)
 	if key.harness == "" {
 		return nil, errors.New("ephemeral pool: harness is required")
 	}
@@ -725,7 +705,7 @@ func (p *EphemeralPool) Reset(ctx context.Context, spec AcquireSpec) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	key := slotKeyFor(spec)
+	key := p.resolveSlotKey(spec)
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -764,61 +744,6 @@ func (p *EphemeralPool) Reset(ctx context.Context, spec AcquireSpec) error {
 		return nil
 	}
 	return slot.resetOrRestart(callCtx, p.maxStateSessions)
-}
-
-// currentEpochLocked is the invalidation epoch a proc of harness must have
-// been started under; it only ever grows. p.mu must be held.
-func (p *EphemeralPool) currentEpochLocked(harness string) uint64 {
-	return p.epochAll + p.epochs[harness]
-}
-
-func (p *EphemeralPool) currentEpoch(harness string) uint64 {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.currentEpochLocked(harness)
-}
-
-func (p *EphemeralPool) slotStale(slot *ephemeralSlot) bool {
-	return slot.epoch != p.currentEpoch(slot.key.harness)
-}
-
-// InvalidateHarness drops every warm process of harness, or of all harnesses
-// when harness is empty, because something its processes bound at start (an
-// account slot, a credential home, the runtime binary) changed. Idle slots are
-// evicted and closed now and the count is returned. A busy slot finishes its
-// in-flight call but is never reused afterward: the next call on it, queued or
-// new, closes the stale process and starts a fresh one.
-func (p *EphemeralPool) InvalidateHarness(harness string) int {
-	if p == nil {
-		return 0
-	}
-	harness = strings.TrimSpace(harness)
-	var evicted []*ephemeralSlot
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return 0
-	}
-	if harness == "" {
-		p.epochAll++
-	} else {
-		if p.epochs == nil {
-			p.epochs = map[string]uint64{}
-		}
-		p.epochs[harness]++
-	}
-	for key, slot := range p.slots {
-		if slot.inUse == 0 && (harness == "" || key.harness == harness) {
-			delete(p.slots, key)
-			evicted = append(evicted, slot)
-		}
-	}
-	p.mu.Unlock()
-
-	for _, slot := range evicted {
-		slot.closeProcess()
-	}
-	return len(evicted)
 }
 
 func (p *EphemeralPool) deriveTurnContext(ctx context.Context, req EphemeralRequest) (context.Context, context.CancelFunc) {
@@ -998,129 +923,6 @@ func (s *ephemeralSlot) closeProcess() {
 	if s.stateDir != "" {
 		_ = os.RemoveAll(s.stateDir)
 		s.stateDir = ""
-	}
-}
-
-func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, backend Backend) error {
-	// Captured before Start binds anything: an InvalidateHarness that lands
-	// while the process starts leaves it stale rather than silently current.
-	epoch := p.currentEpoch(slot.key.harness)
-	reg := builtinRegistration(slot.key.harness)
-	lifecycle := reg.Lifecycle
-	slot.lifecycle = lifecycle
-	if pruner, ok := backend.(ephemeralStatePruner); ok {
-		slot.statePruner = pruner
-	} else if pruner, ok := reg.Backend.(ephemeralStatePruner); ok {
-		slot.statePruner = pruner
-	} else {
-		slot.statePruner = nil
-	}
-	spec := StartSpec{
-		Ephemeral:       true,
-		Model:           slot.key.model,
-		Effort:          slot.key.effort,
-		Provider:        slot.key.provider,
-		PermissionLevel: PermissionReadOnly,
-		SystemPrompt:    slot.key.systemPrompt,
-		Env:             environ(),
-	}
-	if lifecycle.EphemeralNoScratchCwd {
-		// Keep in-process ephemeral slots completely off disk (no scratch mkdir).
-		spec.Root = os.TempDir()
-		spec.Cwd = spec.Root
-	} else {
-		cwd, err := p.ensureScratchCwd()
-		if err != nil {
-			return err
-		}
-		spec.Root = cwd
-		spec.Cwd = cwd
-	}
-	if lifecycle.EphemeralIsolatedStateDir {
-		stateDir, err := os.MkdirTemp(p.scratchRoot, "ws-ephemeral-state-*")
-		if err != nil {
-			return fmt.Errorf("ephemeral pool: create isolated state dir: %w", err)
-		}
-		slot.stateDir = stateDir
-		spec.ephemeralStateDir = stateDir
-	}
-	// Start the long-lived process with the pool's lifetime context (p.ctx), not
-	// the per-call ctx, because in-process backends bind their event loop
-	// lifetime to the context passed to Start. Still honor call ctx
-	// cancellation/timeout while Start is in progress.
-	type startResult struct {
-		proc Process
-		err  error
-	}
-	started := make(chan startResult, 1)
-	go func() {
-		if slot.key.accountSlotID != "" {
-			if !wscred.SupportedSlotHarness(slot.key.harness) {
-				started <- startResult{err: errors.New("ephemeral pool: account_slot_unsupported")}
-				return
-			}
-			if p.resolveAccountSlot == nil {
-				started <- startResult{err: errors.New("ephemeral pool: account slot resolver is unavailable")}
-				return
-			}
-			configDir, err := p.resolveAccountSlot(slot.key.harness, slot.key.accountSlotID)
-			if err != nil {
-				started <- startResult{err: err}
-				return
-			}
-			if slot.key.accountSlotID != wscred.DefaultAccountSlotID && strings.TrimSpace(configDir) == "" {
-				started <- startResult{err: errors.New("ephemeral pool: account slot config directory is empty")}
-				return
-			}
-			spec.AccountSlotID = slot.key.accountSlotID
-			spec.AccountConfigDir = configDir
-		}
-		if err := ctx.Err(); err != nil {
-			started <- startResult{err: err}
-			return
-		}
-		proc, err := backend.Start(p.ctx, spec)
-		started <- startResult{proc: proc, err: err}
-	}()
-	select {
-	case res := <-started:
-		if res.err != nil {
-			if slot.stateDir != "" {
-				_ = os.RemoveAll(slot.stateDir)
-				slot.stateDir = ""
-			}
-			return res.err
-		}
-		if ctx.Err() != nil {
-			_ = res.proc.Close()
-			if slot.stateDir != "" {
-				_ = os.RemoveAll(slot.stateDir)
-				slot.stateDir = ""
-			}
-			return ctx.Err()
-		}
-		slot.proc = res.proc
-		slot.epoch = epoch
-		slot.controls = controlsFor(res.proc)
-		slot.turns = 0
-		slot.tokens = 0
-		slot.resets = 0
-		return nil
-	case <-ctx.Done():
-		stateDir := slot.stateDir
-		slot.stateDir = ""
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
-			res := <-started
-			if res.proc != nil {
-				_ = res.proc.Close()
-			}
-			if stateDir != "" {
-				_ = os.RemoveAll(stateDir)
-			}
-		}()
-		return ctx.Err()
 	}
 }
 

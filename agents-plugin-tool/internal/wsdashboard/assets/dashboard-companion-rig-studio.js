@@ -47,7 +47,7 @@
     topLiveLabel: byId("topLiveLabel"),
     btnUndo: byId("btnUndo"),
     btnRedo: byId("btnRedo"),
-    segTheme: byId("segTheme"),
+    btnThemeToggle: byId("btnThemeToggle"),
     btnSave: byId("btnSave"),
     savePulse: byId("savePulse"),
     saveCnt: byId("saveCnt"),
@@ -85,8 +85,6 @@
     btnPlay: byId("btnPlay"),
     btnLoop: byId("btnLoop"),
     tlTime: byId("tlTime"),
-    pSpeed: byId("pSpeed"),
-    vSpeed: byId("vSpeed"),
     track: byId("track"),
     ruler: byId("ruler"),
     lane: byId("lane"),
@@ -288,11 +286,7 @@
     state.theme = theme === "light" ? "light" : "dark";
     document.documentElement.dataset.theme = state.theme;
     if (ui.app) ui.app.dataset.theme = state.theme;
-    if (ui.segTheme) {
-      for (const b of ui.segTheme.querySelectorAll("button[data-theme]")) {
-        b.classList.toggle("rs-on", b.dataset.theme === state.theme);
-      }
-    }
+    ui.btnThemeToggle?.setAttribute("aria-pressed", String(state.theme === "light"));
     stage?.setTheme?.(state.theme);
   }
 
@@ -793,10 +787,7 @@
     if (item && S.seedSentinelFromStd) void S.seedSentinelFromStd(item);
   });
 
-  ui.segTheme?.addEventListener("click", ev => {
-    const btn = ev.target.closest?.("button[data-theme]");
-    if (btn) setTheme(btn.dataset.theme);
-  });
+  ui.btnThemeToggle?.addEventListener("click", () => setTheme(state.theme === "light" ? "dark" : "light"));
   ui.segModes?.addEventListener("click", ev => {
     const btn = ev.target.closest?.("button[data-mode]");
     if (btn && !btn.disabled) setGizmoMode(btn.dataset.mode);
@@ -844,14 +835,12 @@
     }
   });
 
-  ui.pSpeed?.addEventListener("input", () => {
-    state.speed = clamp(Number(ui.pSpeed.value) || 1, 0.25, 2.0);
-    if (ui.vSpeed) ui.vSpeed.textContent = state.speed.toFixed(2).replace(/0$/, "") + "×";
-  });
-
+  // The lane is inset inside the track so endpoint markers never clip; seek maps
+  // against the lane, the same box ticks, markers, and the playhead use.
   function scrubToClientX(clientX) {
-    if (!ui.track) return;
-    const rect = ui.track.getBoundingClientRect();
+    const box = ui.lane || ui.track;
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
     const ratio = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
     const dur = getItemDuration(getSelectedItem());
     state.playTime = ratio * dur;

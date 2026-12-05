@@ -10,53 +10,6 @@
     var NON_QUOTA_DEFS = [
       { k: "pi-rpc", short: "Pi", name: "Pi", harness: "pi-rpc", group: "", noQuota: true }
     ];
-    function hbadge(def, sm, textOverride) {
-      var n = el("span", "up-hb" + (sm ? " sm" : ""), textOverride || def.short);
-      n.setAttribute("data-k", def.k);
-      return n;
-    }
-    function entryOf(def) {
-      var entries = data.entries || [];
-      for (var i = 0; i < entries.length; i++) {
-        var e = entries[i];
-        var hMatch = def.harness === "codex" ? (e.harness === "codex" || e.harness === "codex_openai") : (e.harness === def.harness);
-        if (hMatch && (e.group || "") === def.group) return e;
-      }
-      return null;
-    }
-    function defForHarness(harness, group) {
-      var norm = harness === "codex_openai" ? "codex" : harness;
-      var g = group || "";
-      for (var i = 0; i < DEFS.length; i++) {
-        if (DEFS[i].harness === norm && DEFS[i].group === g) return DEFS[i];
-      }
-      for (var j = 0; j < NON_QUOTA_DEFS.length; j++) {
-        if (NON_QUOTA_DEFS[j].harness === norm && NON_QUOTA_DEFS[j].group === g) return NON_QUOTA_DEFS[j];
-      }
-      return null;
-    }
-    function slotsOf(harness) {
-      var map = accountData && accountData.slots;
-      return (map && Array.isArray(map[harness])) ? map[harness] : [];
-    }
-    function slotDisplayLabel(harness, slotId) {
-      if (!slotId || slotId === "default") return t("defaultSlot");
-      var list = slotsOf(harness);
-      for (var i = 0; i < list.length; i++) {
-        if (list[i].id === slotId) return list[i].label || list[i].id;
-      }
-      return slotId;
-    }
-    function entryHistory(entry, kind) {
-      if (entry.harness === "agy") return data.agyHistory || data.history;
-      if ((entry.harness === "codex" || entry.harness === "codex_openai") && kind === "five_hour") return data.codexFiveHourHistory || data.history;
-      return data.history;
-    }
-    function shortResetText(w, now) {
-      if (!w || !w.resetsAt) return t("unknown");
-      if (w.kind === "five_hour") return remainText(w.resetsAt - now);
-      return new Intl.DateTimeFormat(locale(), { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(w.resetsAt));
-    }
     function buildSeriesFromWindow(def, entry, w, history, now, extra) {
       var geom = trend(entry, w, history);
       var progressAxis = w.kind === "seven_day" && geom.knownReset ? sevenDayProgressAxis(geom.start, geom.reset) : null;
@@ -352,6 +305,7 @@
 
       var baseSvg = layerSvg(W, H, "up-clayer-base", { "aria-hidden": "true" });
       if (hasKnown && isSevenDay) {
+        baseSvg.appendChild(svgNode("polygon", { "class": "up-wash", points: X(0) + "," + Y(0) + " " + X(7) + "," + Y(100) + " " + X(0) + "," + Y(100) }));
         baseSvg.appendChild(svgNode("polygon", {
           "class": "usage-pace-corridor",
           points: X(0) + "," + Y(0) + " " + X(1) + "," + Y(0) + " " + X(8) + "," + Y(100) + " " + X(7) + "," + Y(100)

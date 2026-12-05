@@ -2315,3 +2315,24 @@ test('nested audio duck relay retains tokens and restores on ancestor detach and
     relay.destroy(); host.destroy();
   }
 });
+
+test('meeting attribute blocks Spacebar before arming and at the hold-timer recheck', () => {
+  const env = makeVoiceEnv(), timers = makeFakeTimers();
+  let starts = 0;
+  const handle = env.window.WsVoicePTT.attachSpacebarPTT({
+    document: env.doc, window: env.window, ctext: env.ctext,
+    controller: { getState: () => 'idle', getResolvedBackend: () => ({ id: 'native' }) },
+    onStartPTT: () => starts++, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout
+  });
+  env.composer.setAttribute('data-ws-meeting-active', '1');
+  env.editor.dispatchEvent(new FakeEvent('keydown', { key: ' ', code: 'Space', target: env.editor }));
+  timers.advance(1000);
+  assert.equal(starts, 0);
+  env.composer.removeAttribute('data-ws-meeting-active');
+  env.editor.dispatchEvent(new FakeEvent('keydown', { key: ' ', code: 'Space', target: env.editor }));
+  env.composer.setAttribute('data-ws-meeting-active', '1');
+  timers.advance(1000);
+  assert.equal(starts, 0, 'a meeting begun during the hold also blocks capture');
+  env.doc.dispatchEvent(new FakeEvent('keyup', { key: ' ', code: 'Space' }));
+  handle.destroy();
+});

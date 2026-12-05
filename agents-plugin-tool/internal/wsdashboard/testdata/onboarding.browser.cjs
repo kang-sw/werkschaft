@@ -225,11 +225,14 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=tier_routing');
     await home.locator('[data-wob-rt-diagram]').waitFor();
     const scenarioPills = home.locator("[data-wob-scenario]");
-    assert.deepEqual(await scenarioPills.evaluateAll(els => els.map(el => el.getAttribute("data-wob-scenario"))), ["explore", "triage", "implement", "orchestrate", "review", "critique", "design"]);
+    assert.deepEqual(await scenarioPills.evaluateAll(els => els.map(el => el.getAttribute("data-wob-scenario"))), ["explore", "triage", "implement", "orchestrate", "review", "critique", "design", "ops"]);
     for (let i = 0; i < 7; i++) {
       await scenarioPills.nth(i).click();
       assert.doesNotMatch(await home.locator(".wob-rt-flow").textContent(), /@lead/);
     }
+    await home.locator('[data-wob-scenario="ops"]').click();
+    assert.match(await home.locator(".wob-rt-flow").textContent(), /ops-runner:small/);
+    assert.match(await home.locator(".wob-rt-flow").textContent(), /ops:\*/);
     await home.locator('[data-wob-scenario="triage"]').click();
     assert.match(await home.locator(".wob-rt-flow").textContent(), /ticket-selector:small/);
     assert.match(await home.locator(".wob-rt-flow").textContent(), /triage:\*/);

@@ -37,6 +37,7 @@ func TestConfigTuneKeepsALegacyGroupBundleThroughUnrelatedSaves(t *testing.T) {
 	for _, tc := range []struct{ group, role, size string }{
 		{"design", "mockup-writer", "medium"},
 		{"triage", "ticket-selector", "small"},
+		{"ops", "ops-runner", "small"},
 	} {
 		t.Run(tc.group, func(t *testing.T) {
 			playbook := "---\nkind: render\nrole: worker\ntier: " + tc.size + "\ntier-role: " + tc.role + "\ntier-parent: " + tc.group + ":*\n---\nWork.\n"

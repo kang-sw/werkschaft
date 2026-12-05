@@ -16,7 +16,7 @@ test("context chip displays selection, locks, dirty draft and server upload prov
     createElement: (tag: string) => new Element(tag),
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener) };
   const chip = mountStudioContextChip(() => payload, doc as unknown as Document);
-  assert.equal(button.textContent, "🧠 " + CONTEXT_TEXT.title);
+  assert.equal(button.textContent, CONTEXT_TEXT.title, "no emoji; the template supplies the SVG icon");
   assert.equal(popover.hidden, true);
   button.listeners.get("click")!({});
   assert.equal(popover.hidden, false);
