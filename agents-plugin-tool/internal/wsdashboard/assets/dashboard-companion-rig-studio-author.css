@@ -15,16 +15,50 @@
 }
 .rsa-resize:hover { background: rgba(122, 162, 255, .28); }
 .rsa-chat-head {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 4px; min-width: 0;
   padding: 8px 10px 8px 12px;
   border-bottom: 1px solid var(--rs-hair);
 }
-.rsa-chat-title { font-weight: 600; font-size: 12px; color: var(--rs-fg); }
+.rsa-chat-title {
+  font-weight: 600; font-size: 12px; color: var(--rs-fg);
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .rsa-status {
   margin-left: auto; font: 600 10px/1 var(--rs-mono);
   padding: 3px 7px; border-radius: 999px;
   background: var(--rs-well); color: var(--rs-fg2);
+  flex: 0 1 auto; min-width: 0; max-width: 40%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.rsa-status[data-state="connecting"], .rsa-status[data-state="stopped"] { background: var(--rs-warn-bg); color: var(--rs-warn); }
+.rsa-status[data-state="running"] { background: var(--rs-accent-bg); color: var(--rs-accent); }
+.rsa-status[data-state="idle"] { background: var(--rs-ok-bg); color: var(--rs-ok); }
+.rsa-status[data-state="closed"] { background: var(--rs-err-bg); color: var(--rs-err); }
+.rsa-status[data-state="handed-off"], .rsa-status[data-state="fork"] { background: var(--rs-muted); color: var(--rs-fg2); }
+.rsa-chat-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.rsa-agent-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 4px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--rs-fg2); cursor: pointer;
+}
+.rsa-agent-btn[hidden], .rsa-agent-armed[hidden], .rsa-agent-closed[hidden] { display: none; }
+.rsa-agent-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.rsa-agent-btn:hover:not(:disabled), .rsa-agent-btn:focus-visible { background: var(--rs-muted); color: var(--rs-fg); }
+.rsa-agent-btn:focus-visible { outline: 1.5px solid var(--rs-accent); outline-offset: 1px; }
+.rsa-agent-btn:disabled { opacity: .5; cursor: default; }
+.rsa-agent-danger:hover:not(:disabled), .rsa-agent-danger:focus-visible, .rsa-agent-danger.is-armed {
+  background: var(--rs-err-bg); color: var(--rs-err);
+}
+.rsa-agent-armed {
+  position: absolute; top: -2px; right: -1px; padding: 0 3px; border-radius: 4px;
+  background: var(--rs-err); color: var(--rs-panel); font: 700 10px/13px var(--rs-sans);
+}
+.rsa-agent-closed {
+  flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: 16px; background: var(--rs-well); color: var(--rs-fg2); text-align: center; font-size: 12px;
+}
+.rsa-agent-closed p { margin: 0; }
+.rsa-chat-head > button { flex: 0 0 auto; }
 .rsa-chat-restore { display: none; }
 .rs-app.rsa-chat-collapsed .rsa-chat-restore { display: inline-flex; }
 

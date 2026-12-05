@@ -9,21 +9,22 @@ import type { StudioAsset } from "./asset.ts";
 import type { StudioBridge, StudioItem } from "./bridge.ts";
 
 class Element {
-  children: Element[] = []; hidden = false; textContent = ""; value = ""; className = ""; disabled = false;
+  children: Element[] = []; hidden = false; textContent = ""; value = ""; className = ""; disabled = false; src = "";
   dataset = {}; style = { setProperty() {} }; classList = { toggle() {}, add() {}, remove() {}, contains() { return false; } };
   listeners = new Map<string, (event: unknown) => void>();
   contentWindow = { postMessage: (data: unknown) => { this.messages.push(data); } }; messages: unknown[] = [];
   append(...nodes: Element[]) { this.children.push(...nodes); }
   replaceChildren(...nodes: Element[]) { this.children = nodes; }
-  setAttribute() {} removeAttribute() {} addEventListener(name: string, fn: (event: unknown) => void) { this.listeners.set(name, fn); }
+  setAttribute() {} removeAttribute(name: string) { if (name === "src") this.src = ""; } addEventListener(name: string, fn: (event: unknown) => void) { this.listeners.set(name, fn); }
 }
 class Events {
   static all: Events[] = [];
+  closed = false;
   listeners = new Map<string, (event: { data: string }) => void>();
   constructor() { Events.all.push(this); }
   addEventListener(name: string, fn: (event: { data: string }) => void) { this.listeners.set(name, fn); }
   emit(name: string, data = {}) { this.listeners.get(name)?.({ data: JSON.stringify(data) }); }
-  close() {}
+  close() { this.closed = true; }
 }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
@@ -54,9 +55,12 @@ async function fixture() {
   const get = () => state.items.get(state.selectedKey)!;
   let catalog: () => Promise<unknown> = async () => ({ packs: [{ id: state.packInfo!.id, rev: state.rev }] });
   let manifest: () => Promise<unknown> = async () => ({ clips_v2: { actions: [] } });
+  const requests: string[] = [];
   Object.assign(globalThis, { fetch: async (url: string, options?: { body?: string }) => {
+    requests.push(url);
     if (url === "/api/companion/packs") return { ok: true, json: catalog };
-    if (url.endsWith("/session")) return { ok: true, json: async () => ({ frame_url: "/s/session?studio=1" }) };
+    if (url === "/api/companion/studio/session") return { ok: true, json: async () => ({ reply_id: "session", frame_url: "/s/session?studio=1" }) };
+    if (url.startsWith("/agents/")) return { ok: true, json: async () => ({ id: "session", status: "idle", process: !url.endsWith("/stop"), can_control: true, safe_stop: true }) };
     if (url.endsWith("/context")) contexts.push(JSON.parse(options!.body!) as Record<string, unknown>);
     return { ok: true, json: manifest };
   } });
@@ -74,7 +78,7 @@ async function fixture() {
   const workspace = mountStudioWorkspace(S, { open: (pack, key) => open(pack, key) }); S.author = workspace;
   history.recordSavedItem(get());
   await workspace.pack(); workspace.selection();
-  return { S, workspace, history, state, get, banners, bannerOptions, contexts, nodes, messages,
+  return { S, workspace, history, state, get, banners, bannerOptions, contexts, nodes, messages, requests,
     async timers() { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); await tick(); },
     event: () => Events.all.at(-1)!, catalog(fn: typeof catalog) { catalog = fn; }, manifest(fn: typeof manifest) { manifest = fn; }, open(fn: typeof open) { open = fn; } };
 }
@@ -531,4 +535,107 @@ test("Q4: reconciliation and SSE clear sentinel classification and preserve omit
     await f.workspace.flush();
     assert.equal(f.get().isSentinel, expected);
   }
+});
+
+test("Pane 4 binds reply_id, hydrates authority, preserves legacy state, and validates compact origin/source/rid", async () => {
+  const f = await fixture(), frame = f.nodes.get("studioChat")!, badge = f.nodes.get("studioAgentStatus")!;
+  const send = (data: object, origin = "http://studio.test", source: unknown = frame.contentWindow) =>
+    f.messages.get("message")!({ origin, source, data });
+  assert.ok(f.requests.includes("/agents/session"));
+  assert.equal((badge.dataset as { state: string }).state, "idle");
+  assert.equal(f.nodes.get("studioAgentStop")!.hidden, false);
+  const running = { wsCompanionCompact: "agent-state", rid: "session", status: "running", running: true, process: true, canControl: false };
+  send(running, "https://wrong.test"); send(running, "http://studio.test", {}); send({ ...running, rid: "other" });
+  assert.equal((badge.dataset as { state: string }).state, "idle");
+  send(running);
+  assert.equal((badge.dataset as { state: string }).state, "running");
+  assert.equal(f.nodes.get("studioAgentInterrupt")!.hidden, false);
+  assert.equal(f.nodes.get("studioAgentStop")!.hidden, true);
+  assert.equal(f.nodes.get("studioAgentClose")!.hidden, true);
+  send({ ...running, status: "idle", running: false, process: false });
+  send({ wsCompanionCompact: "studio-state", busy: true });
+  assert.equal((badge.dataset as { state: string }).state, "stopped", "legacy editing never overwrites stopped");
+  send({ ...running, status: "handed_off" });
+  assert.equal((badge.dataset as { state: string }).state, "handed-off");
+  for (const id of ["studioAgentInterrupt", "studioAgentStop", "studioAgentClose"]) assert.equal(f.nodes.get(id)!.hidden, true);
+  // An older frame/server that has not supplied agent state still drives the badge.
+  const base = globalThis.fetch;
+  Object.assign(globalThis, { fetch: (url: string, options?: RequestInit) => url.startsWith("/agents/")
+    ? Promise.resolve({ ok: true, json: async () => ({}) }) : base(url, options) });
+  await f.workspace.pack();
+  send({ wsCompanionCompact: "studio-state", busy: true }); assert.equal((badge.dataset as { state: string }).state, "running");
+  send({ wsCompanionCompact: "studio-state", busy: false }); assert.equal((badge.dataset as { state: string }).state, "idle");
+});
+
+test("Pane 4 Interrupt, Stop, armed Close, and explicit restart keep the expected chat lifetime", async () => {
+  const f = await fixture(), frame = f.nodes.get("studioChat")!, badge = f.nodes.get("studioAgentStatus")!;
+  const click = (id: string) => f.nodes.get(id)!.listeners.get("click")!({});
+  const send = (data: object) => f.messages.get("message")!({ origin: "http://studio.test", source: frame.contentWindow, data });
+  send({ wsCompanionCompact: "agent-state", rid: "session", status: "running", running: true, process: true, canControl: true });
+  click("studioAgentInterrupt");
+  assert.deepEqual(frame.messages.at(-1), { wsCompanionCompact: "interrupt" });
+  assert.equal(f.nodes.get("studioAgentInterrupt")!.disabled, true);
+  send({ wsCompanionCompact: "interrupt-result", rid: "session", ok: true });
+  assert.equal(f.nodes.get("studioAgentInterrupt")!.disabled, false);
+  click("studioAgentStop"); await tick();
+  assert.equal(f.requests.at(-1), "/agents/session/stop");
+  assert.equal((badge.dataset as { state: string }).state, "stopped");
+  assert.equal(frame.src, "/s/session?studio=1"); assert.equal(frame.hidden, false);
+  click("studioAgentClose");
+  assert.equal(f.nodes.get("studioAgentCloseArmed")!.hidden, false);
+  f.messages.get("blur")!({}); assert.equal(f.nodes.get("studioAgentCloseArmed")!.hidden, true);
+  click("studioAgentClose"); f.nodes.get("studioAgentClose")!.listeners.get("blur")!({});
+  assert.equal(f.nodes.get("studioAgentCloseArmed")!.hidden, true);
+  click("studioAgentClose"); await f.timers(); assert.equal(f.nodes.get("studioAgentCloseArmed")!.hidden, true);
+  const sessionsBefore = f.requests.filter(url => url === "/api/companion/studio/session").length;
+  click("studioAgentClose"); click("studioAgentClose"); await tick();
+  assert.equal(frame.src, ""); assert.equal(frame.hidden, true);
+  assert.equal(f.nodes.get("studioAgentClosed")!.hidden, false);
+  assert.equal((badge.dataset as { state: string }).state, "closed");
+  assert.equal(f.requests.filter(url => url === "/api/companion/studio/session").length, sessionsBefore, "close never auto-spawns");
+  for (const id of ["studioAgentInterrupt", "studioAgentStop", "studioAgentClose"]) assert.equal(f.nodes.get(id)!.hidden, true);
+  click("studioAgentRestart"); await tick();
+  assert.equal(f.requests.filter(url => url === "/api/companion/studio/session").length, sessionsBefore + 1);
+  assert.equal(f.requests.at(-1), "/agents/session");
+  assert.equal(frame.hidden, false); assert.equal(frame.src, "/s/session?studio=1");
+  assert.equal(f.nodes.get("studioAgentClosed")!.hidden, true);
+});
+
+test("pagehide clears context and closes SSE; persisted and missing-stream pageshow reopen and hydrate without spawning", async () => {
+  const f = await fixture();
+  for (const persisted of [true, false]) {
+    const stream = f.event(), before = Events.all.length, gets = f.requests.filter(url => url === "/agents/session").length;
+    f.messages.get("pagehide")!({}); await tick();
+    assert.equal(stream.closed, true);
+    assert.equal(f.contexts.at(-1)?.selection_state, "none");
+    f.messages.get("pageshow")!({ persisted }); await tick();
+    assert.equal(Events.all.length, before + 1);
+    assert.equal(f.requests.filter(url => url === "/agents/session").length, gets + 1);
+  }
+  const count = Events.all.length;
+  f.messages.get("pageshow")!({ persisted: false });
+  assert.equal(Events.all.length, count, "an active stream needs no second subscription");
+  const active = f.event(); f.messages.get("pageshow")!({ persisted: true }); await tick();
+  assert.equal(active.closed, true); assert.equal(Events.all.length, count + 1, "persisted restore replaces a retained stream");
+  assert.equal(f.requests.filter(url => url === "/api/companion/studio/session").length, 1);
+  f.messages.get("pagehide")!({}); f.S.isPackAuthorable = () => ({ ok: false });
+  f.messages.get("pageshow")!({ persisted: true });
+  assert.equal(Events.all.length, count + 1, "read-only packs never reopen streams");
+});
+
+test("lifecycle failures preserve the chat and resync; late close responses cannot close a switched pack", async () => {
+  const f = await fixture(), base = globalThis.fetch, frame = f.nodes.get("studioChat")!;
+  Object.assign(globalThis, { fetch: (url: string, options?: RequestInit) => url.endsWith("/stop")
+    ? Promise.resolve(new Response(JSON.stringify({ error: "busy" }), { status: 409 })) : base(url, options) });
+  f.nodes.get("studioAgentStop")!.listeners.get("click")!({}); await tick();
+  assert.match(f.banners.at(-1)!, /busy/); assert.equal(frame.src, "/s/session?studio=1"); assert.equal(frame.hidden, false);
+  assert.equal(f.requests.at(-1), "/agents/session");
+  const response = deferred<Response>();
+  Object.assign(globalThis, { fetch: (url: string, options?: RequestInit) => url.endsWith("/close") ? response.promise : base(url, options) });
+  const close = f.nodes.get("studioAgentClose")!;
+  close.listeners.get("click")!({}); close.listeners.get("click")!({});
+  f.state.packInfo = { id: "two", renderer: "vrm" }; await f.workspace.pack();
+  response.resolve(new Response(JSON.stringify({ id: "session", status: "closed" }))); await tick();
+  assert.equal(frame.hidden, false); assert.equal(f.nodes.get("studioAgentClosed")!.hidden, true);
+  assert.equal((f.nodes.get("studioAgentStatus")!.dataset as { state: string }).state, "idle");
 });

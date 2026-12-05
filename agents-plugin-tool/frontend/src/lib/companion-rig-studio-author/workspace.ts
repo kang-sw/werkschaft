@@ -1,4 +1,6 @@
 import { createStudioHostActions } from "./host-actions.ts";
+import { createStudioAgentControls, requestStudioAgent } from "./agent-controls.ts";
+import type { StudioAgentDisplayState } from "./agent-controls.ts";
 import { recompileStudioAsset } from "./asset.ts";
 import { createStudioEchoGuard } from "./sync.ts";
 import type { StudioSaveScope } from "./save.ts";
@@ -25,12 +27,26 @@ import { convertV1Clip, createNewV2Clip, jsonRequest, reconcilePackManifest, res
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const etag = (value: string) => value.replace(/^"|"$/g, "");
+const agentStatusLabels: Record<StudioAgentDisplayState, string> = {
+  connecting: "js.companion.rig_studio.author.status_connecting",
+  running: "js.companion.rig_studio.author.status_running",
+  idle: "js.companion.rig_studio.author.status_idle",
+  stopped: "js.companion.rig_studio.author.status_stopped",
+  closed: "js.companion.rig_studio.author.status_closed",
+  "handed-off": "js.companion.rig_studio.author.status_handed_off",
+  fork: "js.companion.rig_studio.author.status_fork",
+};
 
 export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): StudioWorkspace {
   const { state, history } = S;
   const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
   const frame = byId<HTMLIFrameElement>("studioChat");
   const status = byId("studioAgentStatus");
+  const interruptButton = byId<HTMLButtonElement>("studioAgentInterrupt");
+  const stopButton = byId<HTMLButtonElement>("studioAgentStop");
+  const closeButton = byId<HTMLButtonElement>("studioAgentClose");
+  const closedPanel = byId("studioAgentClosed");
+  const restartButton = byId<HTMLButtonElement>("studioAgentRestart");
   const ambient = byId("studioAmbient");
   const library = byId("studioLibrary");
 
@@ -69,6 +85,40 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const current = () => S.getSelectedItem();
   const showError = (error: unknown) => S.showBanner(message(error), {
     error: true, reload: !!(error && typeof error === "object" && "reload" in error && error.reload),
+  });
+  let studioReplyId = "", sessionGeneration = 0;
+  const agentControls = createStudioAgentControls({
+    editable, origin: location.origin, frameWindow: () => frame?.contentWindow ?? null,
+    request: requestStudioAgent,
+    schedule(ms, fn) { const timer = window.setTimeout(fn, ms); return () => clearTimeout(timer); },
+    failure: studioText("js.companion.rig_studio.author.action_error"),
+    timeout: studioText("js.companion.rig_studio.author.interrupt_timeout"),
+    error: error => showError(studioText("js.companion.rig_studio.author.action_error") + ": " + message(error)),
+    closed() {
+      studioReplyId = "";
+      frame?.removeAttribute("src");
+      if (frame) frame.hidden = true;
+      if (closedPanel) closedPanel.hidden = false;
+    },
+    render(view) {
+      if (status) {
+        status.dataset.state = view.display;
+        const key = view.legacy && view.display === "running" ? "js.companion.rig_studio.author.status_editing"
+          : view.legacy && view.display === "idle" ? "js.companion.rig_studio.author.status_ready" : agentStatusLabels[view.display];
+        status.textContent = studioText(key);
+        status.title = status.textContent;
+      }
+      for (const [button, visible] of [[interruptButton, view.showInterrupt], [stopButton, view.showStop], [closeButton, view.showClose]] as const) {
+        if (button) { button.hidden = !visible; button.disabled = view.disabled; }
+      }
+      if (closeButton) {
+        closeButton.classList.toggle("is-armed", view.armed);
+        const label = studioText(view.armed ? "js.companion.rig_studio.author.close_armed" : "js.companion.rig_studio.author.close_session");
+        closeButton.title = label; closeButton.setAttribute("aria-label", label);
+      }
+      const indicator = byId("studioAgentCloseArmed");
+      if (indicator) indicator.hidden = !view.armed;
+    },
   });
   const assertIdle = () => { if (gesture) throw new Error("Finish the active Studio edit before sending"); };
   const flushQueue = createStudioSaveQueue(scope => { assertIdle(); return S.saveDirtyBatch(scope); }, scope =>
@@ -304,7 +354,18 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     } catch { /* best effort */ }
   }
   let boundPack = "";
-  window.addEventListener("pagehide", () => { if (boundPack) clearContext(boundPack); });
+  window.addEventListener("pagehide", () => {
+    if (boundPack) clearContext(boundPack);
+    events?.close(); events = undefined;
+    agentControls.resetCloseArm();
+  });
+  window.addEventListener("pageshow", event => {
+    if ((event.persisted || !events) && boundPack && editable() && state.packInfo?.id === boundPack) {
+      openEvents(boundPack, packGeneration);
+      if (studioReplyId) void agentControls.hydrate();
+    }
+  });
+  window.addEventListener("blur", () => agentControls.resetCloseArm());
 
   function pose() {
     if (state.drawerMode === "calibration") { S.stage?.setAuthorGizmo(null); return; }
@@ -447,6 +508,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (boundPack && boundPack !== state.packInfo?.id) clearContext(boundPack);
     boundPack = "";
     const gen = ++packGeneration; events?.close(); events = undefined;
+    sessionGeneration++;
+    studioReplyId = ""; agentControls.reset();
+    if (closedPanel) closedPanel.hidden = true;
+    if (restartButton) restartButton.disabled = false;
     gesture = false; gestureItem = undefined; gestureBase = undefined; gestureWaiters.splice(0).forEach(resolve => resolve());
     clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
     drawerUi.setConvertWarnings([]);
@@ -454,7 +519,6 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     const forkBanner = byId("studioForkBanner");
     if (forkBanner) forkBanner.hidden = editable();
     frame?.removeAttribute("src");
-    if (status) status.textContent = studioText(editable() ? "js.companion.rig_studio.author.status_connecting" : "js.companion.rig_studio.author.status_fork");
     if (library) {
       library.replaceChildren();
       for (const group of ["motion", "pose", "hand", "fx"]) {
@@ -481,6 +545,12 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
     if (!editable()) return;
     const id = state.packInfo!.id;
+    openEvents(id, gen);
+    await startSession(id, gen);
+  }
+
+  function openEvents(id: string, gen: number) {
+    events?.close();
     events = new EventSource("/api/companion/studio/events?pack_id=" + encodeURIComponent(id));
     events.addEventListener("open", () => {
       eventWork = eventWork.then(async () => { if (gen === packGeneration) await reconcile(); }).catch(showError);
@@ -519,13 +589,26 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         if (gen === packGeneration) await context(applied ? command.id : undefined);
       }).catch(showError);
     });
+  }
+
+  async function startSession(id: string, gen: number) {
+    const session = ++sessionGeneration;
+    studioReplyId = ""; agentControls.reset();
+    if (restartButton) restartButton.disabled = true;
     try {
       const data = await jsonRequest("/api/companion/studio/session", { pack_id: id });
-      if (gen !== packGeneration) return;
+      if (gen !== packGeneration || session !== sessionGeneration || state.packInfo?.id !== id) return;
       boundPack = id;
-      if (frame) frame.src = String(data.frame_url);
-      if (status) status.textContent = studioText("js.companion.rig_studio.author.status_ready");
-    } catch (error) { if (gen === packGeneration) { if (status) status.textContent = message(error); showError(error); } }
+      studioReplyId = String(data.reply_id || "");
+      agentControls.reset(studioReplyId); agentControls.ready();
+      if (closedPanel) closedPanel.hidden = true;
+      if (frame) { frame.hidden = false; frame.src = String(data.frame_url); }
+      if (studioReplyId) await agentControls.hydrate();
+    } catch (error) {
+      if (gen === packGeneration && session === sessionGeneration) showError(error);
+    } finally {
+      if (gen === packGeneration && session === sessionGeneration && restartButton) restartButton.disabled = false;
+    }
   }
 
   async function previewStd(ref: string, opts?: StudioSelectOptions) {
@@ -631,9 +714,19 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       };
       void flush().then(async () => { clearTimeout(contextTimer); contextTimer = 0; await context(); }).then(() => reply(true), error => { showError(error); reply(false, message(error)); });
     } else if (data.wsCompanionCompact === "save-error") showError(data.error);
-    else if (data.wsCompanionCompact === "studio-state" && status) {
-      status.textContent = studioText(data.busy ? "js.companion.rig_studio.author.status_editing" : "js.companion.rig_studio.author.status_ready");
+    else if (data.wsCompanionCompact === "studio-state") {
+      agentControls.studioState(!!data.busy);
+    } else if (data.wsCompanionCompact === "agent-state" || data.wsCompanionCompact === "interrupt-result") {
+      agentControls.compact(data);
     }
+  });
+
+  interruptButton?.addEventListener("click", () => { void agentControls.action("interrupt"); });
+  stopButton?.addEventListener("click", () => { void agentControls.action("stop"); });
+  closeButton?.addEventListener("click", () => { void agentControls.action("close"); });
+  closeButton?.addEventListener("blur", () => agentControls.resetCloseArm());
+  restartButton?.addEventListener("click", () => {
+    if (boundPack && editable() && !restartButton.disabled) void startSession(boundPack, packGeneration);
   });
 
   const toggleChat = () => byId("studioApp")?.classList.toggle("rsa-chat-collapsed");
