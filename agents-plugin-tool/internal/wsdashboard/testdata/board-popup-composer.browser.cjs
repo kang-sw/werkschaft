@@ -1,71 +1,300 @@
+// Opt-in real Chromium coverage; all sessions and board storage are disposable.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, standalone] = process.argv.slice(2);
+
 (async () => {
- const browser = await chromium.launch({headless:true});
- try {
-  for (const live of [true, false]) {
-   const tab = await browser.newPage({viewport:{width:1440,height:1000}});
-   const errors=[]; tab.on('pageerror',e=>errors.push(e.message));
-   await tab.goto(live ? base+'/s/livesession' : standalone);
-   let page=tab;
-   if(live) {
-    const iframe=tab.locator('iframe.sframe.on'); await iframe.waitFor();
-    page=await (await iframe.elementHandle()).contentFrame();
-    await page.locator('#ctext + .wsc-editor').waitFor();
-    if(!await page.locator('.tnote-toggle').first().isVisible()) await page.locator('#conv-right-group [data-cv-right="board"]').click();
-   }
-   if(live) await page.evaluate(()=>{const attach=WsVoiceInput.attachField;WsVoiceInput.attachField=function(el,opts){window.bpcVoiceCommit=opts.onVoiceCommitted;return attach(el,opts);};});
-   const pop=page.locator('.bpc-pop'), editor=page.locator('.bpc-flow .wsc-editor, .bpc-flow textarea:visible').first();
-   const close=()=>page.locator('.bpc-close').click();
-   async function open(selector){await page.locator(selector).first().click(); await pop.waitFor({state:'visible'});assert.equal(await pop.count(),1);}
-   async function shot(name){if(!live || !process.env.WS_BPC_SCREENSHOT_DIR)return;await fs.mkdir(process.env.WS_BPC_SCREENSHOT_DIR,{recursive:true});await tab.screenshot({path:path.join(process.env.WS_BPC_SCREENSHOT_DIR,name+'.png')});}
-   await open('.tnote-toggle');
-   assert.equal(await pop.getAttribute('data-has-text'),'0');
-   if(!live)assert.equal(await pop.getAttribute('data-no-voice'),'1');
-   await shot('live-empty');
-   await editor.fill('preserved topic draft'); await shot('live-nonempty');
-   await open('.card.policy[data-id] .note-toggle');
-   assert.equal(await editor.inputValue().catch(()=>editor.textContent()),'');
-   assert.match(await page.locator('.bpc-pending-pill').first().textContent(),/preserved topic draft/);
-   await close(); await page.locator('.bpc-pending-pill').first().click();
-   assert.match(await editor.inputValue().catch(()=>editor.textContent()),/preserved topic draft/);
-   await close(); await shot('live-pending-pill');
-   for(const selector of ['.arow[data-id] .note-toggle','.ckrow[data-id]:not([data-assumed]) .note-toggle','.ckrow[data-assumed] .note-toggle']){await open(selector);await close();}
-   const row=page.locator('.ckrow[data-id="03"]'), no=row.locator('.no-toggle');
-   await no.click(); await pop.waitFor({state:'visible'});assert.equal(await pop.getAttribute('data-kind'),'reject');
-   await editor.fill('reason');await close();assert.equal(await row.locator('.bpc-pending-pill').count(),1);
-   await row.locator('.bpc-pending-pill').click();await page.locator('.bpc-trash').click();
-   assert.equal(await no.getAttribute('aria-pressed'),'true');assert.equal(await row.locator('.bpc-pending-pill').count(),0);
-   await open('.ckrow[data-id="03"] .note-toggle');await editor.fill('plain check note');await no.click();
-   assert.equal(await no.getAttribute('aria-pressed'),'false');await close();
-   await open('.tnote-toggle');
-   await page.locator('body').click({position:{x:2,y:2},force:true});assert.equal(await pop.isVisible(),true);
-   assert.equal(await page.locator('.bpc-close.is-nudge').count(),1);
-   if(live){
-    assert.equal(await page.locator('.bpc-scroll > .bpc-flow .bpc-mic').isVisible(),true);
-    await editor.fill(Array.from({length:24},(_,i)=>`Line ${i} long note`).join('\n'));
-    await page.locator('.bpc-scroll').evaluate(e=>{e.scrollTop=0;});
-    const before=await page.locator('.bpc-mic').evaluate(e=>e.getBoundingClientRect().top);
-    await page.locator('.bpc-scroll').evaluate(e=>{e.scrollTop=e.scrollHeight;});
-    const after=await page.locator('.bpc-mic').evaluate(e=>e.getBoundingClientRect().top);
-    assert.ok(after<before-10); await shot('live-scroll');
-    await editor.fill('dictated board note');
-    await page.evaluate(()=>{window.bpcVoiceCommit('dictated board note');});
-    await page.waitForFunction(()=>window.WsComposer.getVoiceInput());
-    const sent=tab.waitForResponse(r=>r.url().endsWith('/s/livesession/message') && r.request().method()==='POST');
-    await editor.press('Control+Shift+Enter');const response=await sent;
-    assert.equal(response.request().postDataJSON().voiceInput,true);assert.equal(response.ok(),true, `${response.status()}: ${await response.text()}`);
-    await page.locator('.vox-badge').first().waitFor();
-    await tab.reload();const iframe=tab.locator('iframe.sframe.on');await iframe.waitFor();page=await(await iframe.elementHandle()).contentFrame();await page.locator('.vox-badge').first().waitFor();
-   } else {
-    await editor.fill('topic note');await close();
-    const reply=await page.locator('#reply-text').inputValue();assert.match(reply,/<wb:answers>/);assert.match(reply,/3=\^plain check note/);assert.match(reply,/topic note/);
-   }
-   assert.deepEqual(errors,[]);await tab.close();
-  }
-  console.log('PASS board popup live and standalone acceptance');
- } finally {await browser.close();}
+  const browser = await chromium.launch({headless:true});
+  try {
+    for (const live of [true, false]) {
+      const tab = await browser.newPage({viewport:{width:1440,height:1000}, reducedMotion:'reduce'});
+      const errors = [], sends = [];
+      tab.on('pageerror', e => errors.push(e.message));
+      tab.on('request', r => {
+        if (r.method() === 'POST' && r.url().endsWith('/s/livesession/message')) sends.push(r.postDataJSON());
+      });
+      // The fixture has no machine credentials or speech service. Supply an
+      // eligible, unconfigured voice capability response for stable mic UI.
+      if (live) await tab.route('**/api/voice/capabilities', route => route.fulfill({
+        status:200, contentType:'application/json', body:JSON.stringify({backends:[],selected:null})
+      }));
+      await tab.goto(live ? base+'/s/livesession' : standalone);
+      let page = tab;
+      if (live) {
+        const iframe = tab.locator('iframe.sframe.on');
+        await iframe.waitFor();
+        page = await (await iframe.elementHandle()).contentFrame();
+        await page.locator('#ctext + .wsc-editor').waitFor();
+        if (!await page.locator('.tnote-toggle').first().isVisible()) {
+          await page.locator('#conv-right-group [data-cv-right="board"]').click();
+        }
+        // Mock the transcript boundary, retaining real editor, field lifecycle and
+        // onVoiceCommitted -> noteVoiceInputCommitted -> renderChips behavior.
+        await page.evaluate(() => {
+          const attach = WsVoiceInput.attachField;
+          WsVoiceInput.attachField = function (el, opts) {
+            const handle = attach(el, opts), cancel = handle.cancel;
+            window.bpcVoice = {
+              commit: text => opts.onVoiceCommitted(text),
+              record: () => opts.onStateChange('recording'),
+              cancelled: 0
+            };
+            handle.cancel = function (options) {
+              window.bpcVoice.cancelled++;
+              cancel(options);
+              opts.onStateChange('idle');
+            };
+            return handle;
+          };
+        });
+      }
+      const pop = page.locator('.bpc-pop');
+      const editor = page.locator('.bpc-flow .wsc-editor, .bpc-flow textarea:visible').first();
+      const topic = '.tnote-toggle';
+      const policy = '.card.policy[data-id] .note-toggle';
+      const ack = '.arow[data-id] .note-toggle';
+      const check = '.ckrow[data-id="03"] .note-toggle';
+      const assumed = '.ckrow[data-assumed] .note-toggle, .srow[data-id] .note-toggle';
+      const row = page.locator('.ckrow[data-id="03"]'), no = row.locator('.no-toggle');
+      const pill = page.locator('.bpc-pending-pill');
+      async function open(selector) {
+        await page.locator(selector).first().click();
+        await pop.waitFor({state:'visible'});
+        assert.equal(await pop.count(), 1, 'one shared popup');
+      }
+      async function close() {
+        await page.locator('.bpc-close').click();
+        await pop.waitFor({state:'hidden'});
+      }
+      async function trash() {
+        await page.locator('.bpc-trash').click();
+        await pop.waitFor({state:'hidden'});
+      }
+      async function text() {
+        return editor.inputValue().catch(() => editor.textContent());
+      }
+      async function outside() {
+        await page.locator('body').click({position:{x:2,y:2},force:true});
+        assert.equal(await pop.isVisible(), true);
+        assert.equal(await page.locator('.bpc-close.is-nudge').count(), 1);
+      }
+      async function shot(name, target = pop) {
+        if (!live || !process.env.WS_BPC_SCREENSHOT_DIR) return;
+        await fs.mkdir(process.env.WS_BPC_SCREENSHOT_DIR,{recursive:true});
+        const box = await target.boundingBox();
+        assert.ok(box, name+' visible');
+        const viewport = tab.viewportSize();
+        const x = Math.max(0,box.x-24), y = Math.max(0,box.y-24);
+        await tab.screenshot({path:path.join(process.env.WS_BPC_SCREENSHOT_DIR,name+'.png'),
+          clip:{x,y,width:Math.min(viewport.width-x,box.width+48),height:Math.min(viewport.height-y,box.height+48)}});
+      }
+      async function voiceBadge(on) {
+        await page.waitForFunction(value => window.WsComposer.getVoiceInput() === value, on);
+        assert.equal(await page.locator('.vox-input-chip').count(), on ? 1 : 0);
+        const plain = await page.locator('#ctext + .wsc-editor').evaluate(el => {
+          const copy=el.cloneNode(true);
+          copy.querySelectorAll('.wsc-capsule, .wsc-voice-pin').forEach(e=>e.remove());
+          return copy.textContent.replace(/\u200b/g,'').trim();
+        });
+        assert.equal(plain, '', 'main composer contains no typed text');
+      }
+      async function dictate(value) {
+        await editor.fill(value);
+        await page.evaluate(value => window.bpcVoice.commit(value), value);
+        await voiceBadge(true);
+      }
+
+      // Five triggers, Option C controls, direct switching and pending previews.
+      await open(topic);
+      assert.equal(await pop.getAttribute('data-has-text'),'0');
+      assert.equal(await page.locator('.bpc-close').isVisible(),true);
+      assert.equal(await page.locator('.bpc-trash').evaluate(e=>getComputedStyle(e).pointerEvents),'none');
+      await shot('live-empty');
+      await editor.fill('preserved topic draft');
+      assert.equal(await pop.getAttribute('data-has-text'),'1');
+      assert.equal(await page.locator('.bpc-trash').evaluate(e=>getComputedStyle(e).pointerEvents),'auto');
+      await shot('live-nonempty');
+      await open(policy);
+      assert.equal(await text(),'');
+      assert.match(await pill.first().textContent(),/preserved topic draft/);
+      await close(); await pill.first().click();
+      assert.equal(await text(),'preserved topic draft');
+      await close();
+      await shot('live-pending-pill', page.locator('.bpc-pill-slot[data-bpc-key="topic:review"]'));
+      for (const selector of [ack, check, assumed]) { await open(selector); await close(); }
+      await open(topic); await trash();
+      assert.equal(await pill.count(),0,'trash removes topic draft');
+      await open(topic); assert.equal(await text(),''); await close();
+
+      // Reject/note share one slot; trash keeps no staged, unpress keeps text.
+      await no.click(); await pop.waitFor({state:'visible'});
+      assert.equal(await pop.getAttribute('data-kind'),'reject');
+      assert.equal(await row.evaluate(e=>e.hasAttribute('data-no')),true);
+      await editor.fill('reason');
+      if (live) {
+        await dictate('reason');
+        await page.locator('.bpc-input').evaluate(async el => {
+          const canvas=document.createElement('canvas');canvas.width=canvas.height=2;
+          const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+          const data=new DataTransfer();data.items.add(new File([blob],'reason.png',{type:'image/png'}));
+          el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+        });
+        await pop.locator('.ichip').waitFor({state:'visible'});
+      }
+      await close();
+      assert.equal(await row.locator('.bpc-pending-pill').count(),1);
+      await row.locator('.bpc-pending-pill').click(); await trash();
+      assert.equal(await no.getAttribute('aria-pressed'),'true');
+      assert.equal(await row.locator('.bpc-pending-pill').count(),0);
+      if (live) {
+        assert.equal(await page.evaluate(()=>WsBoardNotes.getVoiceInput('item:03')),false);
+        await voiceBadge(false);
+      }
+      await open(check); assert.equal(await text(),'');
+      assert.equal(await pop.locator('.ichip').count(),0,'trash cleared attachments');
+      await editor.fill('plain check note'); await no.click();
+      assert.equal(await no.getAttribute('aria-pressed'),'false');
+      await close(); await open(check);
+      assert.equal(await pop.getAttribute('data-kind'),'check');
+      assert.equal(await text(),'plain check note'); await close();
+
+      await open(topic); await outside();
+      if (live) {
+        // Native text range gives the first glyph's actual optical position.
+        await editor.fill('First line');
+        const optical = await editor.evaluate(el => {
+          const walker = document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+          const node = walker.nextNode(), range = document.createRange();
+          range.setStart(node,0); range.setEnd(node,1);
+          const mic = document.querySelector('.bpc-mic');
+          return {indent:parseFloat(getComputedStyle(el).textIndent),
+            left:range.getBoundingClientRect().left, right:mic.getBoundingClientRect().right,
+            circle:getComputedStyle(mic).borderRadius};
+        });
+        assert.ok(optical.indent>20); assert.ok(optical.left>=optical.right-2);
+        assert.equal(optical.circle,'50%');
+        assert.equal(await page.locator('.bpc-scroll > .bpc-flow .bpc-mic').isVisible(),true);
+        await editor.evaluate(el => {
+          el.focus(); const r=document.createRange();r.selectNodeContents(el);r.collapse(true);
+          getSelection().removeAllRanges();getSelection().addRange(r);
+        });
+        for (let i=0;i<4;i++) await editor.press('Backspace');
+        assert.equal(await page.locator('.bpc-mic').evaluate(e=>e.isConnected),true);
+        assert.equal(await text(),'First line');
+        await editor.fill(Array.from({length:24},(_,i)=>`Line ${i}: long wrapped board note with more text`).join('\n'));
+        const scroll = page.locator('.bpc-scroll');
+        assert.equal(await scroll.evaluate(e=>e.scrollHeight>e.clientHeight),true);
+        await scroll.evaluate(e=>{e.scrollTop=0;});
+        const before = await page.locator('.bpc-mic').evaluate(e=>e.getBoundingClientRect().top);
+        await scroll.evaluate(e=>{e.scrollTop=e.scrollHeight;});
+        assert.ok(await scroll.evaluate(e=>e.scrollTop)>0);
+        assert.ok(await page.locator('.bpc-mic').evaluate(e=>e.getBoundingClientRect().top)<before-10);
+        await shot('live-scroll'); await trash();
+
+        // Picker popovers and floating voice capsules are children of the
+        // interaction even when portalled outside the popup DOM subtree.
+        await open(topic);
+        await page.locator('.bpc-close.is-nudge').waitFor({state:'detached'});
+        await editor.fill('#');
+        const picker = page.locator('.wsm-pop:not([hidden])');
+        await picker.waitFor({state:'visible'});
+        await picker.click({position:{x:4,y:4}});
+        assert.equal(await pop.isVisible(),true);
+        assert.equal(await page.locator('.bpc-close.is-nudge').count(),0);
+        await editor.fill('child exemptions');
+        await page.evaluate(() => {
+          const cap=document.createElement('div');cap.className='cvox-cap';cap.dataset.floating='1';
+          cap.id='bpc-floating-fixture';cap.textContent='Voice capsule';
+          Object.assign(cap.style,{position:'fixed',top:'80px',left:'10px',zIndex:99999,padding:'10px'});
+          document.body.append(cap);
+        });
+        await page.locator('#bpc-floating-fixture').click();
+        assert.equal(await pop.isVisible(),true);
+        assert.equal(await page.locator('.bpc-close.is-nudge').count(),0);
+        await page.locator('#bpc-floating-fixture').evaluate(e=>e.remove());
+        await trash();
+
+        // Control+Enter stages only. Escape first cancels simulated recording,
+        // then closes and preserves the same draft.
+        await open(ack); await editor.fill('staged without send');
+        await editor.press('Control+Enter'); await pop.waitFor({state:'hidden'});
+        assert.equal(sends.length,0);
+        await open(ack); assert.equal(await text(),'staged without send');
+        await editor.focus();
+        await page.evaluate(()=>window.bpcVoice.record());
+        assert.equal(await pop.getAttribute('data-voice'),'recording');
+        await tab.keyboard.press('Escape');
+        assert.equal(await pop.isVisible(),true);
+        assert.equal(await page.evaluate(()=>window.bpcVoice.cancelled),1);
+        await tab.keyboard.press('Escape'); await pop.waitFor({state:'hidden'});
+        await open(ack); assert.equal(await text(),'staged without send'); await trash();
+
+        // Two-step selection keeps native copying intact. The first selection
+        // is an actual pointer drag; subsequent selections use native Ranges.
+        const quote=row.locator('.title');
+        const bundles=page.locator('#ctext + .wsc-editor .wsc-mention');
+        async function select(drag=false) {
+          await page.locator('body').click({position:{x:2,y:2},force:true});
+          await quote.scrollIntoViewIfNeeded();
+          if (drag) {
+            const b=await quote.boundingBox();
+            await tab.mouse.move(b.x+2,b.y+b.height/2);await tab.mouse.down();
+            await tab.mouse.move(b.x+b.width-2,b.y+b.height/2,{steps:12});await tab.mouse.up();
+          } else {
+            await quote.evaluate(el=>{const r=document.createRange();r.selectNodeContents(el);getSelection().removeAllRanges();getSelection().addRange(r);});
+          }
+          await page.locator('.wbsel-chip').waitFor({state:'visible'});
+        }
+        await select(true);
+        assert.equal(await pop.isVisible(),false);
+        const selected=await page.evaluate(()=>getSelection().toString());assert.ok(selected.length>3);
+        await tab.keyboard.press('Control+c');
+        assert.equal(await page.evaluate(()=>getSelection().toString()),selected);
+        assert.equal(await bundles.count(),0);
+        await page.locator('body').click({position:{x:2,y:2},force:true});
+        await page.locator('.wbsel-chip').waitFor({state:'hidden'});
+        await select();await page.locator('[data-wbsel-quote]').click();
+        assert.equal(await bundles.count(),1);
+        await select();await page.locator('[data-wbsel-memo]').click();
+        await pop.waitFor({state:'visible'});await outside();await close();
+        assert.equal(await bundles.count(),1,'untouched close attaches nothing');
+        await select();await page.locator('[data-wbsel-memo]').click();
+        await page.locator('.bpc-apply').click();await pop.waitFor({state:'hidden'});
+        assert.equal(await bundles.count(),2,'empty Apply attaches quote-only');
+        const payload=JSON.parse(await bundles.last().getAttribute('data-wsc-payload'));
+        assert.equal(payload.selection.comment,'');
+        await select();await page.locator('[data-wbsel-memo]').click();
+        await dictate('dictated selection comment');await trash();await voiceBadge(false);
+
+        // Explicit dismissal suppresses the derived union until a fresh take.
+        await open(topic);await dictate('dictated board note');await close();
+        await page.locator('[data-unvoice-input]').click();await voiceBadge(false);
+        await open(topic);await close();await voiceBadge(false);
+        await open(topic);await dictate('dictated board note again');
+        const responsePromise=tab.waitForResponse(r=>r.url().endsWith('/s/livesession/message') && r.request().method()==='POST');
+        await editor.press('Control+Shift+Enter');const response=await responsePromise;
+        assert.equal(response.ok(),true,`${response.status()}: ${await response.text()}`);
+        assert.equal(sends.length,1);assert.equal(sends[0].voiceInput,true);assert.equal(sends[0].steer,true);
+        assert.ok(sends[0].topics.some(t=>t.topic==='review' && t.note==='dictated board note again'));
+        await page.locator('.msg.user.held .vox-badge').first().waitFor();
+        await tab.reload();const iframe=tab.locator('iframe.sframe.on');await iframe.waitFor();
+        page=await(await iframe.elementHandle()).contentFrame();await page.locator('.msg.user.held .vox-badge').first().waitFor();
+      } else {
+        // The standalone fixture includes only wswhiteboard shared assets.
+        assert.equal(await page.evaluate(()=>typeof window.WsComposer),'undefined');
+        assert.equal(await pop.getAttribute('data-no-voice'),'1');
+        assert.equal(await page.locator('.bpc-mic').isVisible(),false);
+        assert.equal(await page.locator('.bpc-ptt-hint').isVisible(),false);
+        await editor.fill('topic note');await close();
+        assert.equal(await page.locator('#reply-text').inputValue(),'<wb:answers>\n03=^plain check note\n[review]^topic note\n</wb:answers>');
+        await no.click();await editor.fill('rejection reason');await close();
+        assert.equal(await page.locator('#reply-text').inputValue(),'<wb:answers>\n03=no^rejection reason\n[review]^topic note\n</wb:answers>');
+      }
+      assert.deepEqual(errors,[],`${live?'live':'standalone'} page errors`);
+      console.log(`PASS ${live?'live':'standalone'} board popup acceptance`);
+      await tab.close();
+    }
+  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
