@@ -225,6 +225,27 @@ export interface Report {
   schema_version: number;
 }
 
+// GET /api/insights/llm/options: the harnesses whose medium slot the daemon
+// can call, its default pick, and a planning estimate for the scope.
+export interface LLMHarness {
+  id: string;
+  label: string;
+  model: string;
+  effort: string;
+}
+
+export interface LLMEstimate {
+  input_tokens: number;
+  output_cap_tokens: number;
+  seconds: number;
+}
+
+export interface LLMOptions {
+  harnesses: LLMHarness[];
+  default: string;
+  estimate: LLMEstimate;
+}
+
 export type JobStatus = "queued" | "running" | "failed" | "done";
 
 export interface Job {

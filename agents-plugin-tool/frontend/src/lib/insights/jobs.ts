@@ -1,12 +1,15 @@
 // Polling one generation job (GET /api/insights/jobs/{id}). The poll is
 // bounded and event-shaped: one timer at a time, none while the document is
 // hidden (it resumes on the next visible), and it ends for good on done,
-// failed, or after POLL_MAX answers. Timers and fetch are injected so tests
-// drive it without a clock.
+// failed, or after its answer budget (POLL_MAX for a static report,
+// LLM_POLL_MAX for an LLM one, whose single call may take the daemon's whole
+// three-minute limit). Timers and fetch are injected so tests drive it
+// without a clock.
 
 import type { Job } from "./types.ts";
 
 export const POLL_MAX = 120;
+export const LLM_POLL_MAX = 330;
 const FAST_TRIES = 5;
 const FAST_MS = 400;
 const SLOW_MS = 1000;
@@ -26,11 +29,11 @@ export function pollDelay(tries: number): number {
 
 // nextPoll decides what follows an answer. job is null when the daemon no
 // longer knows the id (a restart drops RAM-only jobs): that is a failure.
-export function nextPoll(job: Job | null, tries: number, visible: boolean): PollStep {
+export function nextPoll(job: Job | null, tries: number, visible: boolean, max = POLL_MAX): PollStep {
   if (job === null) return { kind: "failed", reason: "" };
   if (job.status === "done" && job.report_id) return { kind: "done", reportId: job.report_id };
   if (job.status === "failed" || job.status === "done") return { kind: "failed", reason: job.reason ?? "" };
-  if (tries >= POLL_MAX) return { kind: "timeout" };
+  if (tries >= max) return { kind: "timeout" };
   if (!visible) return { kind: "pause" };
   return { kind: "wait", delay: pollDelay(tries) };
 }
@@ -51,7 +54,7 @@ export interface Poller {
   readonly active: boolean;
 }
 
-export function startPoll(id: string, deps: PollDeps, onEnd: (end: PollEnd) => void): Poller {
+export function startPoll(id: string, deps: PollDeps, onEnd: (end: PollEnd) => void, max = POLL_MAX): Poller {
   let tries = 0;
   let timer = 0;
   let paused = false;
@@ -84,14 +87,14 @@ export function startPoll(id: string, deps: PollDeps, onEnd: (end: PollEnd) => v
       inflight = false;
       if (stopped) return;
       tries++;
-      if (tries >= POLL_MAX) finish({ kind: "timeout" });
+      if (tries >= max) finish({ kind: "timeout" });
       else schedule(pollDelay(tries));
       return;
     }
     inflight = false;
     if (stopped) return;
     tries++;
-    const step = nextPoll(job, tries, deps.visible());
+    const step = nextPoll(job, tries, deps.visible(), max);
     if (step.kind === "wait") schedule(step.delay);
     else if (step.kind === "pause") paused = true;
     else finish(step);

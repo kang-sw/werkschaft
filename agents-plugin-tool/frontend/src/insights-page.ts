@@ -2,7 +2,9 @@
 // from the daemon's RAM-only /api/insights/overview and report index, and
 // patches the page by key (lib/insights/vdom.ts), so changing the range,
 // role or workspace rewrites only what moved. It runs no timer or animation
-// frame while idle: work happens on a user action, a fetch answer, one
+// frame while idle: work happens on a user action, a fetch answer (the
+// drawer's LLM routing and estimate are fetched when it opens and when its
+// range or scope changes; reading them never starts a call), one
 // bounded re-fetch while the daemon reports project data still refreshing,
 // a bounded job poll while a report generates (paused while hidden), the
 // delete hold, and a re-fetch when the tab returns after a long absence. In
@@ -16,14 +18,14 @@ import type { ViewState } from "./lib/insights/view.ts";
 import { createFormat, makeTranslate } from "./lib/insights/format.ts";
 import { nextQuery, parseControl, shellMessage } from "./lib/insights/controller.ts";
 import type { Change } from "./lib/insights/controller.ts";
-import { canGenerate, closedDrawer, jobRequest, openDrawer, setPreset, toggleSection } from "./lib/insights/drawer.ts";
-import { startPoll } from "./lib/insights/jobs.ts";
+import { canGenerate, closedDrawer, jobRequest, needsOptions, openDrawer, optionsKey, optionsQuery, setLLM, setPreset, toggleSection, withOptions } from "./lib/insights/drawer.ts";
+import { LLM_POLL_MAX, POLL_MAX, startPoll } from "./lib/insights/jobs.ts";
 import type { PollEnd, Poller } from "./lib/insights/jobs.ts";
 import { bindHold, createHold } from "./lib/insights/hold.ts";
-import { variantOf } from "./lib/insights/reports-view.ts";
+import { routing, variantOf } from "./lib/insights/reports-view.ts";
 import { formatUrlState, parseUrlState, stripUrlState } from "./lib/insights/urlstate.ts";
 import type { UrlState } from "./lib/insights/urlstate.ts";
-import type { Job, Overview, Report, Variant } from "./lib/insights/types.ts";
+import type { Job, LLMOptions, Overview, Report, Variant } from "./lib/insights/types.ts";
 
 declare global {
   interface Window {
@@ -61,6 +63,8 @@ function start(root: HTMLElement): void {
   let poller: Poller | null = null;
   // The report id whose preset already chose the viewer's variant.
   let variantFor = "";
+  let optionsCtl: AbortController | null = null;
+  let optionsWant = "";
 
   root.textContent = "";
   const draw = (): void => {
@@ -208,9 +212,38 @@ function start(root: HTMLElement): void {
     return (await res.json()) as Job;
   };
 
+  // loadOptions reads the LLM routing and token/time estimate for the
+  // drawer's range and scope (RAM-only on the daemon). An answer for a scope
+  // the drawer has since left is dropped (withOptions).
+  const loadOptions = async (): Promise<void> => {
+    if (!needsOptions(state.drawer)) return;
+    const key = optionsKey(state.drawer);
+    if (optionsCtl && optionsWant === key) return;
+    optionsCtl?.abort();
+    const ctrl = new AbortController();
+    optionsCtl = ctrl;
+    optionsWant = key;
+    let options: LLMOptions | null = null;
+    let error = "";
+    try {
+      const res = await fetch("/api/insights/llm/options?" + optionsQuery(state.drawer), { signal: ctrl.signal, credentials: "same-origin", headers: JSON_HEADERS });
+      const body = (await res.json().catch(() => null)) as (LLMOptions & { error?: string }) | null;
+      if (res.ok && body && Array.isArray(body.harnesses) && body.estimate) options = body;
+      else error = body?.error || t("js.insights.drawer.llm_options_error");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      error = t("js.insights.drawer.llm_options_error");
+    }
+    if (optionsCtl !== ctrl) return;
+    optionsCtl = null;
+    optionsWant = "";
+    state.drawer = withOptions(state.drawer, key, options, error);
+    draw();
+  };
+
   const failGenerate = (reason: string): void => {
     poller = null;
-    state.drawer = { ...state.drawer, submitting: false, error: reason || t("js.insights.report.failed") };
+    state.drawer = { ...state.drawer, submitting: false, running: "", error: reason || t("js.insights.report.failed") };
     draw();
   };
 
@@ -227,7 +260,7 @@ function start(root: HTMLElement): void {
     if (end.kind === "timeout") return failGenerate(t("js.insights.drawer.timeout"));
     poller = null;
     const preset = state.drawer.preset;
-    state.drawer = { ...state.drawer, open: false, submitting: false, error: "" };
+    state.drawer = { ...state.drawer, open: false, submitting: false, running: "", error: "" };
     variantFor = end.reportId;
     openReport(end.reportId, preset === "shareable" ? "shareable" : "full");
     void loadReports();
@@ -235,13 +268,16 @@ function start(root: HTMLElement): void {
 
   const generate = async (): Promise<void> => {
     if (!canGenerate(state.drawer) || poller) return;
-    state.drawer = { ...state.drawer, submitting: true, error: "" };
+    // This press is the user's explicit consent: only a request built here
+    // can carry llm:true, and it spends tokens once.
+    const req = jobRequest(state.drawer);
+    state.drawer = { ...state.drawer, submitting: true, running: req.llm ? routing(state.drawer) : "", error: "" };
     draw();
     try {
       const res = await fetch("/api/insights/jobs", {
         method: "POST", credentials: "same-origin",
         headers: { ...JSON_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify(jobRequest(state.drawer)),
+        body: JSON.stringify(req),
       });
       const body = (await res.json().catch(() => null)) as { job_id?: string; error?: string } | null;
       if (res.status !== 202 || !body?.job_id) return failGenerate(body?.error ?? "");
@@ -250,7 +286,7 @@ function start(root: HTMLElement): void {
         setTimer: (fn, ms) => window.setTimeout(fn, ms),
         clearTimer: (id) => clearTimeout(id),
         visible: () => document.visibilityState === "visible",
-      }, onPollEnd);
+      }, onPollEnd, req.llm ? LLM_POLL_MAX : POLL_MAX);
     } catch {
       failGenerate("");
     }
@@ -296,6 +332,7 @@ function start(root: HTMLElement): void {
     draw();
     writeUrl();
     void loadReports();
+    void loadOptions();
   };
 
   const apply = (change: Change): void => {
@@ -339,9 +376,20 @@ function start(root: HTMLElement): void {
         return;
       case "d-range":
         state.drawer = { ...state.drawer, range: change.range };
-        break;
+        draw();
+        void loadOptions();
+        return;
       case "d-ws":
         state.drawer = { ...state.drawer, workspace: change.workspace };
+        draw();
+        void loadOptions();
+        return;
+      case "d-llm":
+        if (state.drawer.submitting) return;
+        state.drawer = setLLM(state.drawer, change.on);
+        break;
+      case "d-harness":
+        state.drawer = { ...state.drawer, harness: change.harness };
         break;
       case "d-preset":
         state.drawer = setPreset(state.drawer, change.preset);
@@ -391,6 +439,7 @@ function start(root: HTMLElement): void {
       draw();
       if (state.tab !== "insights") void loadReports();
       resolveVariant();
+      void loadOptions();
     }
     writeUrl();
   };
@@ -402,7 +451,7 @@ function start(root: HTMLElement): void {
   });
   root.addEventListener("keydown", (e) => {
     const el = e.target as Element | null;
-    if (!el || (e.key !== "Enter" && e.key !== " ") || el.tagName !== "TR") return;
+    if (!el || (e.key !== "Enter" && e.key !== " ") || (el.tagName !== "TR" && el.getAttribute("role") !== "switch")) return;
     e.preventDefault();
     act(el.getAttribute("data-act") ?? "", el.getAttribute("data-v") ?? "");
   });
@@ -410,7 +459,7 @@ function start(root: HTMLElement): void {
     const el = e.target as HTMLInputElement | HTMLSelectElement | null;
     const name = el?.getAttribute("data-act") ?? "";
     if (!el) return;
-    if (el.tagName === "SELECT" && (name === "ws" || name === "d-ws")) act(name, el.value);
+    if (el.tagName === "SELECT" && (name === "ws" || name === "d-ws" || name === "d-harness")) act(name, el.value);
     else if (el instanceof HTMLInputElement && el.type === "checkbox" && name === "d-sec") act(name, (el.getAttribute("data-v") ?? "") + ":" + (el.checked ? "1" : "0"));
   });
   // A (re)loaded report frame starts from its own default; tell it the
@@ -445,4 +494,5 @@ function start(root: HTMLElement): void {
   announce();
   void load();
   if (state.tab !== "insights") void loadReports();
+  void loadOptions();
 }

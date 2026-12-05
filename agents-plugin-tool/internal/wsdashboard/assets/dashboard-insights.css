@@ -236,10 +236,16 @@
 .d-ins-chk[aria-disabled="true"]:hover { background: transparent; }
 .d-ins-sn { font-family: var(--wb-mono); font-size: 11px; font-weight: 700; color: var(--wb-muted-fg); }
 .d-ins-t2 { margin-left: auto; font-size: 11px; color: var(--wb-muted-fg); white-space: nowrap; }
-.d-ins-tgl { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--wb-muted); cursor: not-allowed; }
+.d-ins-tgl { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--wb-muted); cursor: pointer; }
+.d-ins-tgl[aria-disabled="true"] { cursor: not-allowed; }
 .d-ins-tgl:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.d-ins-tg { flex: none; position: relative; width: 34px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--wb-fg) 22%, var(--wb-card)); opacity: .6; }
-.d-ins-tg::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--wb-card); }
+.d-ins-tg { flex: none; position: relative; width: 34px; height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--wb-fg) 22%, var(--wb-card)); transition: background .15s; }
+.d-ins-tg::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--wb-card); transition: transform .15s; }
+.d-ins-tgl[aria-disabled="true"] > .d-ins-tg { opacity: .6; }
+.d-ins-tgl[aria-checked="true"] > .d-ins-tg { background: var(--wb-primary); }
+.d-ins-tgl[aria-checked="true"] > .d-ins-tg::after { transform: translateX(14px); background: var(--wb-primary-fg); }
+.d-ins-hpick { display: block; margin-top: 8px; }
+.d-ins-hpick > .d-ins-lbl { display: block; margin-bottom: 6px; }
 .d-ins-tx { font-size: 12.5px; font-weight: 700; }
 .d-ins-tx > small { display: block; font-weight: 500; font-size: 11px; color: var(--wb-muted-fg); }
 .d-ins-size { font-size: 11.5px; color: var(--wb-muted-fg); background: var(--d-ins-well); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; overflow-wrap: anywhere; }
@@ -263,6 +269,7 @@
 @media (prefers-reduced-motion: reduce) {
   .d-ins-ghost.d-ins-dng[data-hold-state="holding"]::before { animation: none; transform: scaleX(1); opacity: .45; }
   .d-ins-ghost.d-ins-dng[data-hold-state="ready"]::before { opacity: 1; }
+  .d-ins-tg, .d-ins-tg::after { transition: none; }
 }
 @media print {
   .d-ins-hdr, .d-ins-dtools { display: none; }

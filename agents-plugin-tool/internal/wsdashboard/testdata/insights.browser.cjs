@@ -5,8 +5,12 @@
 // Gallery and Viewer start empty, a deep link opens the generate drawer, a
 // static report generates end to end against the test daemon and opens in the
 // sandboxed Viewer frame, the variant toggle reaches it, the Gallery lists it,
-// and a 1.5 s hold deletes it (a short press and Escape cancel). With a shots
-// directory it also writes Tab 1, Tab 2 (drawer open) and Tab 3 in both themes
+// and a 1.5 s hold deletes it (a short press and Escape cancel). Phase 3, with
+// the LLM routing stubbed: the switch stays disabled with a reason when no
+// harness is offered, turns on with its estimate and harness picker when two
+// are, and an LLM Generate shows its running line and the failure reason
+// without reaching the daemon. With a shots
+// directory it also writes Tab 1, Tab 2 (drawer open, LLM on) and Tab 3 in both themes
 // at 1280px and 760px, and the stored report opened standalone from file://.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -194,8 +198,41 @@ async function insightsFrame(page) {
 
 const hashIs = (want) => (u) => u.pathname === '/insights' && u.search === '' && u.hash === want;
 
+// The LLM routing answers are stubbed: no test run ever spends a token.
+const EST = { input_tokens: 38000, output_cap_tokens: 8000, seconds: 90 };
+const NO_ROUTE = { harnesses: [], default: '', estimate: EST };
+const TWO_ROUTES = {
+  harnesses: [
+    { id: 'claude', label: 'Claude', model: 'opus', effort: 'high' },
+    { id: 'codex', label: 'Codex', model: 'gpt-5', effort: 'medium' },
+  ],
+  default: 'codex',
+  estimate: EST,
+};
+const LLM_JOB = 'f'.repeat(32);
+
 async function phase2(page, { width, theme, shot }) {
   const name = (kind) => path.join(shots, `${kind}-${theme}-${width}.png`);
+  let offer = NO_ROUTE;
+  const optionQueries = [];
+  const jobBodies = [];
+  await page.route('**/api/insights/llm/options?*', async (route) => {
+    optionQueries.push(new URL(route.request().url()).searchParams.toString());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(offer) });
+  });
+  // A static job reaches the daemon; an LLM one is answered here.
+  await page.route('**/api/insights/jobs', async (route) => {
+    const body = route.request().postDataJSON();
+    jobBodies.push(body);
+    if (!body.llm) return route.continue();
+    await route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ job_id: LLM_JOB }) });
+  });
+  let releaseJob;
+  const jobGate = new Promise((resolve) => { releaseJob = resolve; });
+  await page.route(`**/api/insights/jobs/${LLM_JOB}`, async (route) => {
+    await jobGate;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ job_id: LLM_JOB, status: 'failed', reason: 'stub: harness exited 1' }) });
+  });
 
   // A top-level deep link reaches the frame, which moves its state to the hash.
   await page.goto(origin + '/insights?tab=gallery&drawer=1');
@@ -203,12 +240,21 @@ async function phase2(page, { width, theme, shot }) {
   await frame.waitForSelector('#d-ins-p-gallery:not([hidden]) #d-ins-drawer');
   await page.waitForURL(hashIs('#tab=gallery&drawer=1'));
   assert.equal(await frame.getAttribute('.d-ins-hdr [data-act="new"]', 'aria-expanded'), 'true');
+  // No routing offered: the switch stays off and says why; a static report
+  // can still be generated once the answer is in.
+  await frame.waitForSelector('#d-ins-drawer [data-act="generate"]:not([disabled])');
   const toggle = frame.locator('#d-ins-drawer [role="switch"]');
   assert.equal(await toggle.getAttribute('aria-checked'), 'false', 'the LLM switch is off');
   assert.equal(await toggle.getAttribute('aria-disabled'), 'true', 'the LLM switch is unavailable');
   assert.ok(await toggle.getAttribute('title'), 'the unavailable LLM switch says why');
-  assert.deepEqual(await frame.$$eval('#d-ins-drawer [data-act="d-sec"]', (els) => els.map((e) => e.checked)), [true, true, true, true]);
+  assert.deepEqual(optionQueries, ['range=7d'], 'one options read for the drawer scope');
+  assert.deepEqual(await frame.$$eval('#d-ins-drawer [data-act="d-sec"]', (els) => els.map((e) => e.checked)), [true, true, true, true, false]);
+  assert.equal(await frame.locator('[data-act="d-sec"][data-v="narrative"]').isDisabled(), true);
   assert.match(await frame.textContent('#d-ins-drawer .d-ins-size'), /insights-\d{4}-\d{2}-\d{2}-.*-full\.html/);
+  // The estimate follows the drawer's range.
+  await frame.click('#d-ins-drawer [data-act="d-range"][data-v="30d"]');
+  await frame.waitForSelector('#d-ins-drawer [data-act="generate"]:not([disabled])');
+  assert.deepEqual(optionQueries, ['range=7d', 'range=30d']);
 
   // Shareable drops the snapshot section; Personal Full restores it.
   await frame.click('[data-act="d-preset"][data-v="shareable"]');
@@ -221,6 +267,7 @@ async function phase2(page, { width, theme, shot }) {
   await frame.waitForSelector('#d-ins-p-viewer:not([hidden]) iframe.d-ins-frame', { timeout: 20000 });
   await page.waitForURL((u) => /^#tab=viewer&report=[0-9a-f]{32}$/.test(u.hash));
   const id = new URL(page.url()).hash.slice('#tab=viewer&report='.length);
+  assert.deepEqual(jobBodies, [{ range: '30d', workspace: '', preset: 'personal_full', sections: ['01', '03', '05', 'snapshot'], llm: false }]);
   const ifr = frame.locator('iframe.d-ins-frame');
   assert.equal(await ifr.getAttribute('src'), `/api/insights/reports/${id}/frame`);
   assert.equal(await ifr.getAttribute('sandbox'), 'allow-scripts', 'the report frame runs scripts only, with no same-origin');
@@ -280,11 +327,45 @@ async function phase2(page, { width, theme, shot }) {
   await frame.click('#d-ins-p-viewer [data-act="tab"][data-v="gallery"]');
   await card.waitFor();
 
-  // The header CTA opens the drawer beside the gallery; its close button shuts it.
+  // The header CTA opens the drawer beside the gallery. With routing offered,
+  // Personal Full turns the LLM on and shows the estimate before any spend.
+  offer = TWO_ROUTES;
   await frame.click('.d-ins-hdr [data-act="new"]');
-  await frame.waitForSelector('#d-ins-drawer');
+  await frame.waitForSelector('#d-ins-drawer [role="switch"][aria-checked="true"]');
   await page.waitForURL(hashIs('#tab=gallery&drawer=1'));
+  assert.equal(await toggle.getAttribute('aria-disabled'), null);
+  assert.equal(await toggle.getAttribute('title'), null);
+  assert.match(await toggle.locator('small').textContent(), /38(\.0)?K.*8(\.0)?K/,'the estimate shows before Generate');
+  const pick = frame.locator('#d-ins-drawer select[data-act="d-harness"]');
+  assert.equal(await pick.inputValue(), 'codex', 'the default harness is selected');
+  assert.match(await frame.textContent('#d-ins-drawer'), /Codex · gpt-5 · medium/);
+  assert.equal(await frame.locator('[data-act="d-sec"][data-v="narrative"]:checked').isEnabled(), true);
+  assert.equal(jobBodies.length, 1, 'opening the drawer spends nothing');
   if (shot) await page.screenshot({ path: name('tab2') });
+  await pick.selectOption('claude');
+  await frame.waitForFunction(() => /Claude · opus · high/.test(document.getElementById('d-ins-drawer').textContent));
+  // The switch flips by keyboard; off drops the narrative, on restores it.
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  await frame.waitForSelector('#d-ins-drawer [role="switch"][aria-checked="false"]');
+  assert.equal(await pick.count(), 0);
+  await toggle.click();
+  await frame.waitForSelector('#d-ins-drawer [role="switch"][aria-checked="true"]');
+  // Generate: the running line names the routing; the failure reads out.
+  await frame.click('#d-ins-drawer [data-act="generate"]');
+  await frame.waitForSelector('#d-ins-drawer[aria-busy="true"] [role="status"]');
+  assert.match(await frame.textContent('#d-ins-drawer [role="status"]'), /Claude · opus · high/);
+  assert.equal(await toggle.getAttribute('aria-disabled'), 'true', 'the switch locks while the job runs');
+  releaseJob();
+  await frame.waitForSelector('#d-ins-drawer [role="alert"]');
+  assert.match(await frame.textContent('#d-ins-drawer [role="alert"]'), /stub: harness exited 1/);
+  assert.equal(await frame.locator('#d-ins-drawer [role="status"]').count(), 0);
+  assert.deepEqual(jobBodies.at(-1), {
+    range: '7d', workspace: '', preset: 'personal_full', sections: ['01', '02', '03', '04', '05', '06', '07', '08', 'snapshot'], llm: true, harness: 'claude',
+  });
+  // Shareable turns the LLM off.
+  await frame.click('[data-act="d-preset"][data-v="shareable"]');
+  await frame.waitForSelector('#d-ins-drawer [role="switch"][aria-checked="false"]:not([aria-disabled])');
   await frame.click('[data-act="drawer-close"]');
   await frame.waitForSelector('#d-ins-drawer', { state: 'detached' });
   await page.waitForURL(hashIs('#tab=gallery'));

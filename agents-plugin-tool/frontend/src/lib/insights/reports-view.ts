@@ -7,8 +7,8 @@
 import { h } from "./vdom.ts";
 import type { VNode } from "./vdom.ts";
 import { formatBytes } from "../../format-bytes.ts";
-import { PRESETS, PRESET_SECTIONS, canGenerate, estimateSize, fileName } from "./drawer.ts";
-import type { Drawer, Section } from "./drawer.ts";
+import { PRESETS, canGenerate, estimateSize, fileName, harnessOf, hasToggle, llmAvailable, llmOn, optionsReady, requestSections } from "./drawer.ts";
+import type { Drawer, Toggle } from "./drawer.ts";
 import type { Fmt } from "./format.ts";
 import type { Preset, Range, Report, Translate, Variant, Workspace } from "./types.ts";
 
@@ -85,7 +85,7 @@ export function galleryPanel(s: ReportsState, workspaces: Workspace[], t: Transl
         h("span", null, t("js.insights.gallery.new")),
         h("span", { class: "d-ins-muted d-ins-newsub" }, t("js.insights.gallery.new_sub"))));
   }
-  const drawer = s.drawer.open ? drawerCard(s, list ?? [], workspaces, t) : null;
+  const drawer = s.drawer.open ? drawerCard(s, list ?? [], workspaces, t, f) : null;
   return [
     bar,
     h("div", { key: "gwrap", class: "d-ins-gwrap", "data-open": s.drawer.open ? "true" : null }, body, drawer),
@@ -130,17 +130,58 @@ function drawerSeg(act: string, label: string, values: string[], current: string
     values.map((v) => h("button", { key: v, type: "button", class: "d-ins-btn", "aria-pressed": String(v === current), "data-act": act, "data-v": v }, text(v))));
 }
 
-const SECTION_LABEL: Record<Section, string> = {
+const STATIC_TOGGLES: Exclude<Toggle, "narrative">[] = ["01", "03", "05", "snapshot"];
+const SECTION_LABEL: Record<Exclude<Toggle, "narrative">, string> = {
   "01": "js.insights.report.glance",
   "03": "js.insights.report.work",
   "05": "js.insights.friction.title",
   snapshot: "js.insights.report.snapshot",
 };
 
-function drawerCard(s: ReportsState, reports: Report[], workspaces: Workspace[], t: Translate): VNode {
+// routing is the harness · model · effort line of the harness a job would use.
+export function routing(d: Drawer): string {
+  const id = harnessOf(d);
+  const x = d.options?.harnesses.find((o) => o.id === id);
+  return x ? [x.label || x.id, x.model, x.effort].filter(Boolean).join(" · ") : "";
+}
+
+// llmFields: the switch with its estimate (shown before Generate, for the
+// drawer's current range and scope) and, while it is on, the routing a job
+// would use, a picker when more than one harness is offered. Unavailable
+// routing leaves the switch disabled with the reason as its tooltip.
+function llmFields(d: Drawer, t: Translate, f: Fmt): VNode {
+  const avail = llmAvailable(d);
+  const on = llmOn(d);
+  const live = avail && !d.submitting;
+  const ready = optionsReady(d);
+  const reason = ready ? d.optionsError || t("js.insights.report.llm_unavailable") : t("js.insights.drawer.llm_estimating");
+  const est = d.options?.estimate;
+  let sub = t("js.insights.drawer.llm_sub");
+  if (on && est) sub = t("js.insights.drawer.llm_on_sub", f.compactText(est.input_tokens), f.compactText(est.output_cap_tokens), f.durText(est.seconds * 1000));
+  else if (d.llm && !ready) sub = t("js.insights.drawer.llm_estimating");
+  const offered = d.options?.harnesses ?? [];
+  const current = harnessOf(d);
+  return h("div", { key: "llm", class: "d-ins-fld" },
+    h("div", {
+      class: "d-ins-tgl", role: "switch", "aria-checked": String(on), "aria-disabled": live ? null : "true", tabindex: "0",
+      title: avail ? null : reason, "data-act": live ? "d-llm" : null, "data-v": on ? "0" : "1",
+    },
+    h("span", { class: "d-ins-tg" }),
+    h("span", { class: "d-ins-tx" }, t("js.insights.drawer.llm"), h("small", { "aria-live": "polite" }, sub))),
+    on && offered.length > 1
+      ? h("label", { key: "pick", class: "d-ins-hpick" },
+        h("span", { class: "d-ins-lbl" }, t("js.insights.drawer.harness")),
+        h("select", { class: "d-ins-select d-ins-wide", "data-act": "d-harness", ".value": current, disabled: d.submitting },
+          offered.map((x) => h("option", { key: x.id, value: x.id }, [x.label || x.id, x.model].filter(Boolean).join(" · ")))))
+      : null,
+    on ? h("div", { key: "route", class: "d-ins-note" }, t("js.insights.drawer.routing", routing(d))) : null);
+}
+
+function drawerCard(s: ReportsState, reports: Report[], workspaces: Workspace[], t: Translate, f: Fmt): VNode {
   const d = s.drawer;
   const list = workspaces.filter((w) => w.key !== "").slice().sort((a, b) => a.label.localeCompare(b.label));
   const busy = d.submitting;
+  const on = llmOn(d);
   return h("aside", { key: "drawer", class: "d-ins-card d-ins-drawer", id: "d-ins-drawer", "aria-label": t("js.insights.drawer.title"), "aria-busy": busy ? "true" : null },
     h("h3", null, t("js.insights.drawer.title"),
       h("button", { type: "button", class: "d-ins-btn d-ins-ibtn", "data-act": "drawer-close", title: t("js.insights.drawer.close"), "aria-label": t("js.insights.drawer.close") }, "✕")),
@@ -158,24 +199,22 @@ function drawerCard(s: ReportsState, reports: Report[], workspaces: Workspace[],
       h("div", { class: "d-ins-note" }, d.preset === "shareable" ? t("js.insights.drawer.note.shareable") : t("js.insights.drawer.note.full"))),
     h("div", { key: "sections", class: "d-ins-fld", role: "group", "aria-label": t("js.insights.drawer.sections") },
       h("span", { class: "d-ins-lbl" }, t("js.insights.drawer.sections")),
-      PRESET_SECTIONS.personal_full.map((sec) => h("label", { key: sec, class: "d-ins-chk" },
-        h("input", { type: "checkbox", "data-act": "d-sec", "data-v": sec, ".checked": d.sections.includes(sec) }),
+      STATIC_TOGGLES.map((sec) => h("label", { key: sec, class: "d-ins-chk" },
+        h("input", { type: "checkbox", "data-act": "d-sec", "data-v": sec, ".checked": hasToggle(d, sec) }),
         sec === "snapshot" ? null : h("span", { class: "d-ins-sn" }, sec),
         t(SECTION_LABEL[sec]))),
-      h("label", { key: "llm", class: "d-ins-chk", "aria-disabled": "true", title: t("js.insights.report.llm_unavailable") },
-        h("input", { type: "checkbox", disabled: true }),
+      h("label", { key: "narrative", class: "d-ins-chk", "aria-disabled": on ? null : "true", title: on ? null : t("js.insights.drawer.llm_only") },
+        h("input", { type: "checkbox", "data-act": "d-sec", "data-v": "narrative", disabled: !on, ".checked": on && hasToggle(d, "narrative") }),
         h("span", { class: "d-ins-sn" }, "02·04·06·07·08"),
         t("js.insights.drawer.narrative"),
-        h("span", { class: "d-ins-t2" }, t("js.insights.drawer.llm_only")))),
-    h("div", { key: "llm", class: "d-ins-fld" },
-      h("div", { class: "d-ins-tgl", role: "switch", "aria-checked": "false", "aria-disabled": "true", tabindex: "0", title: t("js.insights.report.llm_unavailable") },
-        h("span", { class: "d-ins-tg" }),
-        h("span", { class: "d-ins-tx" }, t("js.insights.drawer.llm"), h("small", null, t("js.insights.drawer.llm_sub"))))),
+        on ? null : h("span", { class: "d-ins-t2" }, t("js.insights.drawer.llm_only")))),
+    llmFields(d, t, f),
     h("div", { key: "size", class: "d-ins-size" },
       t("js.insights.drawer.size"), " ", h("b", null, "~" + formatBytes(estimateSize(d, reports))),
       " · ", t("js.insights.drawer.file"), " ", h("span", { class: "d-ins-mono" }, fileName(d, s.now))),
+    busy && d.running ? h("div", { key: "run", class: "d-ins-note", role: "status" }, t("js.insights.drawer.llm_running", d.running)) : null,
     d.error ? h("div", { key: "err", class: "d-ins-alert", role: "alert" }, d.error) : null,
-    d.sections.length === 0 ? h("div", { key: "nosec", class: "d-ins-note" }, t("js.insights.drawer.no_sections")) : null,
+    requestSections(d).length === 0 ? h("div", { key: "nosec", class: "d-ins-note" }, t("js.insights.drawer.no_sections")) : null,
     h("div", { key: "act", class: "d-ins-dact" },
       h("button", { type: "button", class: "d-ins-btn d-ins-cta", "data-act": "generate", disabled: !canGenerate(d) },
         busy ? t("js.insights.drawer.generating") : t("js.insights.drawer.generate")),

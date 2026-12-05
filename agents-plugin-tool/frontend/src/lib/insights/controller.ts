@@ -3,8 +3,8 @@
 // change, and a shell message the page acts on.
 
 import { RANGES, ROLES, TABS } from "./view.ts";
-import { PRESETS, SECTIONS } from "./drawer.ts";
-import type { Section } from "./drawer.ts";
+import { PRESETS, TOGGLES } from "./drawer.ts";
+import type { Toggle } from "./drawer.ts";
 import { REPORT_ID } from "./urlstate.ts";
 import type { Preset, Range, Role, Tab, Variant } from "./types.ts";
 
@@ -26,13 +26,16 @@ export type Change =
   | { kind: "d-range"; range: Range }
   | { kind: "d-ws"; workspace: string }
   | { kind: "d-preset"; preset: Preset }
-  | { kind: "d-sec"; section: Section; on: boolean }
+  | { kind: "d-sec"; section: Toggle; on: boolean }
+  | { kind: "d-llm"; on: boolean }
+  | { kind: "d-harness"; harness: string }
   | { kind: "generate" }
   | { kind: "open"; id: string }
   | { kind: "variant"; variant: Variant };
 
 // parseControl maps a data-act / data-v pair to a change, or null for a value
-// the page does not offer. A section checkbox sends "<section>:1" or ":0".
+// the page does not offer. A section checkbox sends "<section>:1" or ":0";
+// the LLM switch sends the state it turns to, "1" or "0".
 export function parseControl(act: string, value: string): Change | null {
   switch (act) {
     case "reports":
@@ -51,8 +54,12 @@ export function parseControl(act: string, value: string): Change | null {
       return (PRESETS as string[]).includes(value) ? { kind: "d-preset", preset: value as Preset } : null;
     case "d-sec": {
       const [section = "", on = ""] = value.split(":");
-      return (SECTIONS as string[]).includes(section) && (on === "1" || on === "0") ? { kind: "d-sec", section: section as Section, on: on === "1" } : null;
+      return (TOGGLES as string[]).includes(section) && (on === "1" || on === "0") ? { kind: "d-sec", section: section as Toggle, on: on === "1" } : null;
     }
+    case "d-llm":
+      return value === "1" || value === "0" ? { kind: "d-llm", on: value === "1" } : null;
+    case "d-harness":
+      return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value) ? { kind: "d-harness", harness: value } : null;
     case "open":
       return REPORT_ID.test(value) ? { kind: "open", id: value } : null;
     case "variant":

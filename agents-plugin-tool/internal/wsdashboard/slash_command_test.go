@@ -125,8 +125,8 @@ func pageScripts(t *testing.T) (mention, dashboard string) {
 // command section under node: / in an empty box opens the session's
 // commands (name, description, source), grouped under user-layer and
 // agent-layer headings where the listing tells and as one list where it
-// cannot, filtered by the typed prefix; a session with no list gets no
-// picker and / stays text; a pick, by Enter or by a space after an exact
+// cannot, filtered by the typed prefix, after the dashboard-local /insights;
+// a session with no host list offers only that and / stays text; a pick, by Enter or by a space after an exact
 // name, makes the command the selection and empties the box; a send posts
 // {command, args}; Backspace in an empty box removes the selection; a send
 // with images attached is refused; the @ file mention still inserts paths.
@@ -143,16 +143,16 @@ func TestSlashPickerListsAndPicks(t *testing.T) {
 var pop = pops()[0];
 check("the picker is attached", !!slash, true);
 
-// no list: no picker, / is text
+// no host list: only the dashboard-local /insights, / is text
 setCommands([]);
 type("/");
-check("no list opens no picker", pop.hidden, true);
+check("no host list offers only /insights", popRows(pop), ["/insights|js.insights.command.description"]);
 check("no list keeps / as text", [ctext.value, cmdSel], ["/", null]);
 
 // a list without layers is one list, in the host's order
 setCommands([["compact", "Free up context", "builtin"], ["review", "Review a branch", "plugin"], ["context", "", ""]]);
 type("/");
-check("one list", popRows(pop), ["/compact|Free up context|builtin", "/review|Review a branch|plugin", "/context|"]);
+check("one list", popRows(pop), ["/insights|js.insights.command.description", "/compact|Free up context|builtin", "/review|Review a branch|plugin", "/context|"]);
 type("/co");
 check("filtered by prefix", popRows(pop), ["/compact|Free up context|builtin", "/context|"]);
 type("/co x");
@@ -161,7 +161,7 @@ check("whitespace closes the picker", pop.hidden, true);
 // layers group the rows
 setCommands([["deploy", "Ship it", "skill", "agent"], ["compact", "Free up context", "builtin", "user"], ["misc", "", "mcp"], ["clear", "", "builtin", "user"]]);
 type("/");
-check("grouped by layer", popRows(pop), ["# js.cmd.group.user", "/compact|Free up context|builtin", "/clear||builtin", "# js.cmd.group.agent", "/deploy|Ship it|skill", "# js.cmd.group.rest", "/misc||mcp"]);
+check("grouped by layer", popRows(pop), ["# js.cmd.group.user", "/compact|Free up context|builtin", "/clear||builtin", "# js.cmd.group.agent", "/deploy|Ship it|skill", "# js.cmd.group.rest", "/insights|js.insights.command.description", "/misc||mcp"]);
 type("/c");
 check("a filtered group keeps its heading", popRows(pop), ["# js.cmd.group.user", "/compact|Free up context|builtin", "/clear||builtin"]);
 
@@ -209,6 +209,60 @@ key(files, "Enter");
 check("a file pick inserts the mention", [ctext.value, picked], ["see @src/a.go ", ["@src/a.go"]]);
 process.stdout.write(bad.join("\n"));
 `)
+}
+
+// TestInsightsComposerCommand runs the composer's slash section and send
+// path under node (T15): /insights is listed on a session page whatever the
+// host lists, a host command of the same name is dropped (dashboard-local
+// precedence), and sending it, picked or typed with or without trailing
+// text, opens the Insights Gallery with the generate drawer (machine-wide
+// scope, no workspace in the address), clears the composer, and posts
+// nothing to the session.
+func TestInsightsComposerCommand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	mention, dash := pageScripts(t)
+	runNode(t, "insights command", selectionCodecSource(t)+slashDOM+mention+slashPrelude+`var bselections = [], mpend = null, navigated = [];
+var bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], chips = {};
+var boardPopup = null, composerVoiceInput = false, voiceInputDismissed = false;
+function allNums() { return {}; }
+function recomputeVoiceInput() {}
+function dropImg() {} function clearTopicNote() {} function closeTopicNotes() {} function clearTrash() {} function renderChips() {} function renderImgs() {} function boardFlushViewed() {}
+function go(href) { navigated.push(href); }
+`+slashSection(t, dash)+composerSendSource(t, dash)+`
+var pop = pops()[0];
+var DRAWER = "/insights#tab=gallery&drawer=1";
+setCommands([["insights", "The host's own report", "builtin"], ["compact", "", "builtin"]]);
+type("/");
+check("listed once; the host's same-named command is dropped", popRows(pop), ["/insights|js.insights.command.description", "/compact||builtin"]);
+type("/ins");
+check("a prefix finds it", popRows(pop), ["/insights|js.insights.command.description"]);
+check("Enter picks it", key(slash, "Enter"), true);
+check("the pick is the selection", cmdSel && cmdSel.name, "insights");
+sendMessage();
+check("a picked /insights posts nothing", posted, []);
+check("a picked /insights opens the drawer", navigated, [DRAWER]);
+check("the composer clears", [cmdSel, ctext.value, ccmd.hidden], [null, "", true]);
+
+type("/insights");
+sendMessage();
+type("  /INSIGHTS last month ");
+sendMessage();
+check("typed forms post nothing", posted, []);
+check("typed forms open the drawer", navigated, [DRAWER, DRAWER, DRAWER]);
+check("the box clears after a typed send", ctext.value, "");
+
+// another word that starts with it is ordinary text
+type("/insightsful idea");
+sendMessage();
+check("a longer word is not the command", [navigated.length, posted.length], [3, 1]);
+process.stdout.write(bad.join("\n"));
+`)
+	if strings.Contains(dash, "/insights") && !strings.Contains(dash, `go("/insights#tab=gallery&drawer=1")`) {
+		t.Error("the composer's /insights does not open the Gallery drawer")
+	}
 }
 
 // TestSlashCommandRestoresAsSelection runs restoreHeld under node: a

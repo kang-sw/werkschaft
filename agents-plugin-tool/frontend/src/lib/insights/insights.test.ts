@@ -7,13 +7,18 @@ import { createFormat, makeTranslate, ratio, tone } from "./format.ts";
 import { nextQuery, parseControl, shellMessage } from "./controller.ts";
 import { view } from "./view.ts";
 import type { ViewState } from "./view.ts";
-import { PRESET_SECTIONS, canGenerate, closedDrawer, estimateSize, fileName, jobRequest, openDrawer, setPreset, toggleSection } from "./drawer.ts";
-import { POLL_MAX, nextPoll, pollDelay, startPoll } from "./jobs.ts";
+import {
+  PRESET_SECTIONS, canGenerate, closedDrawer, estimateSize, fileName, hasToggle, jobRequest, llmAvailable, llmOn, needsOptions, openDrawer,
+  optionsKey, optionsQuery, optionsReady, setLLM, setPreset, toggleSection, withOptions,
+} from "./drawer.ts";
+import type { Drawer } from "./drawer.ts";
+import { routing } from "./reports-view.ts";
+import { LLM_POLL_MAX, POLL_MAX, nextPoll, pollDelay, startPoll } from "./jobs.ts";
 import type { PollEnd } from "./jobs.ts";
 import { HOLD_MS, createHold } from "./hold.ts";
 import type { Holding } from "./hold.ts";
 import { formatUrlState, parseUrlState, stripUrlState } from "./urlstate.ts";
-import type { Job, Metrics, Overview, Report, Translate, Usage } from "./types.ts";
+import type { Job, LLMOptions, Metrics, Overview, Report, Translate, Usage } from "./types.ts";
 
 // ---------- a counting fake DOM ----------
 // Just wide enough for render(): every write the patcher can issue bumps a
@@ -629,7 +634,19 @@ test("an empty gallery offers generation; a failed list offers retry", () => {
   assert.ok(find(gallery, (e) => e.getAttribute("data-act") === "reports"));
 });
 
-test("the open drawer sits beside the gallery with the LLM switch disabled", () => {
+const EST = { input_tokens: 38000, output_cap_tokens: 8000, seconds: 90 };
+const TWO: LLMOptions = {
+  harnesses: [
+    { id: "claude", label: "Claude", model: "opus", effort: "high" },
+    { id: "codex", label: "Codex", model: "gpt-5", effort: "medium" },
+  ],
+  default: "codex",
+  estimate: EST,
+};
+const NONE: LLMOptions = { harnesses: [], default: "", estimate: EST };
+const answered = (d: Drawer, o: LLMOptions | null, error = ""): Drawer => withOptions(d, optionsKey(d), o, error);
+
+test("the open drawer sits beside the gallery; the LLM switch waits for the options answer", () => {
   const { doc, root, draw } = setup();
   const reports = [report(1)];
   draw(view(state({ tab: "gallery", reports }), t, f));
@@ -643,27 +660,39 @@ test("the open drawer sits beside the gallery with the LLM switch disabled", () 
   assert.equal(find(root, (e) => (e.getAttribute("class") ?? "").includes("d-ins-cta") && e.getAttribute("data-act") === "new")!.getAttribute("aria-expanded"), "true");
   const pressed = findAll(drawer, (e) => e.getAttribute("aria-pressed") === "true").map((e) => e.getAttribute("data-v"));
   assert.deepEqual(pressed, ["30d", "personal_full"]);
+  // Personal Full wants the LLM; until the estimate for this scope arrives the
+  // switch is inert and Generate waits, so no token is spent unseen
   const llm = find(drawer, (e) => e.getAttribute("role") === "switch")!;
   assert.equal(llm.getAttribute("aria-checked"), "false");
   assert.equal(llm.getAttribute("aria-disabled"), "true");
+  assert.equal(llm.getAttribute("data-act"), null);
+  assert.equal(llm.getAttribute("title"), "js.insights.drawer.llm_estimating");
+  const go = find(drawer, (e) => e.getAttribute("data-act") === "generate")!;
+  assert.equal(go.getAttribute("disabled"), "");
+  // no routing: the switch stays off with the reason as its tooltip and a
+  // static report can still be generated
+  draw(view(state({ tab: "gallery", reports, drawer: answered(openDrawer("30d"), NONE) }), t, f));
+  assert.equal(llm.getAttribute("aria-checked"), "false");
+  assert.equal(llm.getAttribute("aria-disabled"), "true");
   assert.equal(llm.getAttribute("title"), "js.insights.report.llm_unavailable");
+  assert.equal(find(llm, (e) => e.nodeName === "SMALL")!.textContent, "js.insights.drawer.llm_sub");
   const boxes = findAll(drawer, (e) => e.getAttribute("data-act") === "d-sec");
-  assert.deepEqual(boxes.map((e) => e.getAttribute("data-v")), ["01", "03", "05", "snapshot"]);
-  assert.ok(find(drawer, (e) => e.nodeName === "INPUT" && e.getAttribute("disabled") === ""));
+  assert.deepEqual(boxes.map((e) => e.getAttribute("data-v")), ["01", "03", "05", "snapshot", "narrative"]);
+  assert.equal(boxes[4]!.getAttribute("disabled"), "");
+  assert.equal((boxes[4] as unknown as { checked: boolean }).checked, false);
   assert.match(drawer.textContent, /insights-2026-12-05-…-full\.html/);
   assert.match(drawer.textContent, /~14 KiB/);
-  const go = find(drawer, (e) => e.getAttribute("data-act") === "generate")!;
   assert.equal(go.getAttribute("disabled"), null);
   // switching to Shareable unchecks only the snapshot box, one property write
   const snap = boxes[3] as unknown as { checked: boolean };
   assert.equal(snap.checked, true);
   doc.ops.reset();
-  draw(view(state({ tab: "gallery", reports, drawer: setPreset(openDrawer("30d"), "shareable") }), t, f));
+  draw(view(state({ tab: "gallery", reports, drawer: setPreset(answered(openDrawer("30d"), NONE), "shareable") }), t, f));
   assert.equal(snap.checked, false);
   assert.equal(doc.ops.counts.prop, 1);
   assert.equal((boxes[0] as unknown as { checked: boolean }).checked, true);
   // with no section the generate button disables and says why
-  draw(view(state({ tab: "gallery", reports, drawer: { ...openDrawer("30d"), sections: [] } }), t, f));
+  draw(view(state({ tab: "gallery", reports, drawer: { ...setPreset(openDrawer("30d"), "shareable"), sections: [] } }), t, f));
   assert.equal(go.getAttribute("disabled"), "");
   assert.ok(find(drawer, (e) => e.textContent === "js.insights.drawer.no_sections"));
   // a failure reads out as an alert
@@ -671,25 +700,120 @@ test("the open drawer sits beside the gallery with the LLM switch disabled", () 
   assert.equal(find(drawer, (e) => e.getAttribute("role") === "alert")!.textContent, "busy");
 });
 
-test("presets pick sections, toggles keep report order, requests never ask for LLM", () => {
+test("presets pick sections and the LLM switch, toggles keep report order", () => {
   const d = openDrawer("30d");
-  assert.deepEqual(d, { open: true, range: "30d", workspace: "", preset: "personal_full", sections: ["01", "03", "05", "snapshot"], submitting: false, error: "" });
+  assert.deepEqual(d, {
+    open: true, range: "30d", workspace: "", preset: "personal_full", sections: ["01", "02", "03", "04", "05", "06", "07", "08", "snapshot"],
+    llm: true, harness: "", options: null, optionsFor: "", optionsError: "", submitting: false, running: "", error: "",
+  });
   const share = setPreset(d, "shareable");
   assert.deepEqual(share.sections, ["01", "03", "05"]);
-  assert.deepEqual(setPreset(share, "personal_full").sections, PRESET_SECTIONS.personal_full);
+  assert.equal(share.llm, false);
+  const full = setPreset(share, "personal_full");
+  assert.deepEqual(full.sections, PRESET_SECTIONS.personal_full);
+  assert.equal(full.llm, true);
   const off = toggleSection(toggleSection(d, "01", false), "03", false);
-  assert.deepEqual(off.sections, ["05", "snapshot"]);
-  assert.deepEqual(toggleSection(off, "01", true).sections, ["01", "05", "snapshot"]);
-  assert.equal(canGenerate(d), true);
-  assert.equal(canGenerate({ ...d, sections: [] }), false);
-  assert.equal(canGenerate({ ...d, submitting: true }), false);
+  assert.deepEqual(off.sections, ["02", "04", "05", "06", "07", "08", "snapshot"]);
+  assert.deepEqual(toggleSection(off, "01", true).sections, ["01", "02", "04", "05", "06", "07", "08", "snapshot"]);
+  assert.deepEqual(toggleSection(d, "narrative", false).sections, ["01", "03", "05", "snapshot"]);
+  assert.equal(hasToggle(toggleSection(d, "narrative", false), "narrative"), false);
+  // turning the LLM on with no narrative selects the narrative group
+  assert.deepEqual(setLLM(share, true).sections, ["01", "02", "03", "04", "05", "06", "07", "08"]);
+  assert.deepEqual(setLLM(d, false).sections, d.sections);
+  assert.equal(canGenerate(d), false); // LLM wanted, estimate not yet in
+  assert.equal(canGenerate(share), true);
+  assert.equal(canGenerate({ ...share, sections: [] }), false);
+  assert.equal(canGenerate({ ...share, submitting: true }), false);
   assert.equal(canGenerate(closedDrawer("7d")), false);
   assert.deepEqual(jobRequest({ ...share, workspace: "/w/a" }), { range: "30d", workspace: "/w/a", preset: "shareable", sections: ["01", "03", "05"], llm: false });
-  // the size estimate prefers a stored static report of the same preset
-  assert.equal(estimateSize(d, []), 7000 + 1500 + 2500 + 1200 + 2000);
-  assert.equal(estimateSize(d, [report(1, { preset: "shareable" }), report(2)]), report(2).size);
-  assert.equal(estimateSize(toggleSection(d, "snapshot", false), [report(2)]), 7000 + 1500 + 2500 + 1200);
+  // without the LLM the narrative never reaches the request or the size
+  const plain = setLLM(d, false);
+  assert.deepEqual(jobRequest(plain).sections, ["01", "03", "05", "snapshot"]);
+  assert.equal(estimateSize(plain, []), 7000 + 1500 + 2500 + 1200 + 2000);
+  assert.equal(estimateSize(plain, [report(1, { preset: "shareable" }), report(2, { llm: true }), report(3)]), report(3).size);
+  assert.equal(estimateSize(toggleSection(plain, "snapshot", false), [report(2)]), 7000 + 1500 + 2500 + 1200);
+  const llmD = answered(d, TWO);
+  assert.equal(estimateSize(llmD, []), 7000 + 1500 + 1800 + 2500 + 2200 + 1200 + 2600 + 1200 + 700 + 2000);
+  assert.equal(estimateSize(llmD, [report(3), report(2, { llm: true })]), report(2).size);
   assert.equal(fileName(share, Date.UTC(2026, 0, 2, 23, 30)), "insights-2026-01-02-…-shareable.html");
+});
+
+test("the LLM switch shows the estimate, offers the harnesses and requests the chosen routing", () => {
+  const { root, draw } = setup();
+  const d = answered(openDrawer("30d"), TWO);
+  draw(view(state({ tab: "gallery", reports: [], drawer: d }), t, f));
+  const drawer = find(root, (e) => e.getAttribute("id") === "d-ins-drawer")!;
+  const llm = find(drawer, (e) => e.getAttribute("role") === "switch")!;
+  assert.equal(llm.getAttribute("aria-checked"), "true");
+  assert.equal(llm.getAttribute("aria-disabled"), null);
+  assert.equal(llm.getAttribute("title"), null);
+  assert.equal(llm.getAttribute("data-act"), "d-llm");
+  assert.equal(llm.getAttribute("data-v"), "0");
+  assert.equal(find(llm, (e) => e.nodeName === "SMALL")!.textContent, t("js.insights.drawer.llm_on_sub", f.compactText(38000), f.compactText(8000), f.durText(90000)));
+  const pick = find(drawer, (e) => e.getAttribute("data-act") === "d-harness")!;
+  assert.equal((pick as unknown as { value: string }).value, "codex");
+  assert.deepEqual(findAll(pick, (e) => e.nodeName === "OPTION").map((e) => e.textContent), ["Claude · opus", "Codex · gpt-5"]);
+  assert.ok(find(drawer, (e) => e.textContent === "js.insights.drawer.routing(Codex · gpt-5 · medium)"));
+  const narrative = find(drawer, (e) => e.getAttribute("data-v") === "narrative")!;
+  assert.equal(narrative.getAttribute("disabled"), null);
+  assert.equal((narrative as unknown as { checked: boolean }).checked, true);
+  const go = find(drawer, (e) => e.getAttribute("data-act") === "generate")!;
+  assert.equal(go.getAttribute("disabled"), null);
+  assert.deepEqual(jobRequest(d), { range: "30d", workspace: "", preset: "personal_full", sections: PRESET_SECTIONS.personal_full, llm: true, harness: "codex" });
+  // a pick wins while it is offered; a withdrawn one falls back to the default
+  assert.equal(jobRequest({ ...d, harness: "claude" }).harness, "claude");
+  assert.equal(routing({ ...d, harness: "claude" }), "Claude · opus · high");
+  assert.equal(jobRequest({ ...d, harness: "gone" }).harness, "codex");
+  // one harness needs no picker
+  draw(view(state({ tab: "gallery", reports: [], drawer: answered(openDrawer("30d"), { ...TWO, harnesses: [TWO.harnesses[0]!], default: "claude" }) }), t, f));
+  assert.equal(find(drawer, (e) => e.getAttribute("data-act") === "d-harness"), null);
+  assert.ok(find(drawer, (e) => e.textContent === "js.insights.drawer.routing(Claude · opus · high)"));
+  // running: the routing reads out as a status, the switch and picker lock
+  draw(view(state({ tab: "gallery", reports: [], drawer: { ...d, submitting: true, running: routing(d) } }), t, f));
+  assert.equal(find(drawer, (e) => e.getAttribute("role") === "status")!.textContent, "js.insights.drawer.llm_running(Codex · gpt-5 · medium)");
+  assert.equal(llm.getAttribute("aria-disabled"), "true");
+  assert.equal(llm.getAttribute("data-act"), null);
+  assert.equal(find(drawer, (e) => e.getAttribute("data-act") === "d-harness")!.getAttribute("disabled"), "");
+  assert.equal(go.getAttribute("disabled"), "");
+  // Shareable turns the LLM off: no narrative, no harness, no tokens
+  const share = setPreset(d, "shareable");
+  draw(view(state({ tab: "gallery", reports: [], drawer: share }), t, f));
+  assert.equal(llm.getAttribute("aria-checked"), "false");
+  assert.equal(llm.getAttribute("data-v"), "1");
+  assert.equal(find(drawer, (e) => e.getAttribute("data-act") === "d-harness"), null);
+  assert.deepEqual(jobRequest(share), { range: "30d", workspace: "", preset: "shareable", sections: ["01", "03", "05"], llm: false });
+});
+
+test("options follow the drawer's scope; a stale or failed answer never enables a spend", () => {
+  const d0 = openDrawer("30d");
+  assert.equal(needsOptions(d0), true);
+  assert.equal(needsOptions(closedDrawer("30d")), false);
+  assert.equal(optionsQuery({ range: "30d", workspace: "" }), "range=30d");
+  assert.equal(optionsQuery({ range: "all", workspace: "/w/a b" }), "range=all&workspace=%2Fw%2Fa+b");
+  const k30 = optionsKey(d0);
+  const d1 = withOptions(d0, k30, TWO, "");
+  assert.equal(needsOptions(d1), false);
+  assert.equal(llmOn(d1), true);
+  // the range moves: the old estimate no longer counts and Generate waits
+  const d2 = { ...d1, range: "7d" as const };
+  assert.equal(needsOptions(d2), true);
+  assert.equal(optionsReady(d2), false);
+  assert.equal(llmOn(d2), false);
+  assert.equal(canGenerate(d2), false);
+  assert.equal(withOptions(d2, k30, TWO, ""), d2); // a late answer for 30d is dropped
+  const d3 = { ...d1, workspace: "/w/a" };
+  assert.equal(needsOptions(d3), true);
+  // a failed answer: static fallback, the reason as the switch's tooltip
+  const failed = answered(d2, null, "evidence limit");
+  assert.equal(optionsReady(failed), true);
+  assert.equal(llmAvailable(failed), false);
+  assert.equal(canGenerate(failed), true);
+  assert.deepEqual(jobRequest(failed), { range: "7d", workspace: "", preset: "personal_full", sections: ["01", "03", "05", "snapshot"], llm: false });
+  const { root, draw } = setup();
+  draw(view(state({ tab: "gallery", reports: [], drawer: failed }), t, f));
+  assert.equal(find(root, (e) => e.getAttribute("role") === "switch")!.getAttribute("title"), "evidence limit");
+  // an answer that clears the failure
+  assert.equal(answered(failed, TWO).optionsError, "");
 });
 
 function fakeClock(): { setTimer: (fn: () => void, ms: number) => number; clearTimer: (id: number) => void; timers: Map<number, { fn: () => void; ms: number }>; fire: () => void } {
@@ -720,6 +844,10 @@ test("nextPoll stops on done, failed, a vanished job and the try cap; pauses whi
   assert.deepEqual(nextPoll(job("done"), 1, true), { kind: "failed", reason: "" });
   assert.deepEqual(nextPoll(null, 1, true), { kind: "failed", reason: "" });
   assert.deepEqual(nextPoll(job("running"), POLL_MAX, true), { kind: "timeout" });
+  // an LLM job outlives the static budget: the server allows it 3 minutes
+  assert.equal(nextPoll(job("running"), POLL_MAX, true, LLM_POLL_MAX).kind, "wait");
+  assert.deepEqual(nextPoll(job("running"), LLM_POLL_MAX, true, LLM_POLL_MAX), { kind: "timeout" });
+  assert.ok(LLM_POLL_MAX > POLL_MAX);
   assert.deepEqual(nextPoll(job("running"), 3, false), { kind: "pause" });
   assert.deepEqual(nextPoll(job("queued"), 1, true), { kind: "wait", delay: 400 });
   assert.equal(pollDelay(4), 400);
@@ -888,6 +1016,13 @@ test("report controls parse to validated changes", () => {
   assert.equal(parseControl("d-preset", "llm"), null);
   assert.deepEqual(parseControl("d-sec", "05:0"), { kind: "d-sec", section: "05", on: false });
   assert.equal(parseControl("d-sec", "02:1"), null);
+  assert.deepEqual(parseControl("d-sec", "narrative:1"), { kind: "d-sec", section: "narrative", on: true });
+  assert.deepEqual(parseControl("d-llm", "1"), { kind: "d-llm", on: true });
+  assert.deepEqual(parseControl("d-llm", "0"), { kind: "d-llm", on: false });
+  assert.equal(parseControl("d-llm", "yes"), null);
+  assert.deepEqual(parseControl("d-harness", "codex"), { kind: "d-harness", harness: "codex" });
+  assert.equal(parseControl("d-harness", "../x"), null);
+  assert.equal(parseControl("d-harness", ""), null);
   assert.deepEqual(parseControl("open", rid(4)), { kind: "open", id: rid(4) });
   assert.equal(parseControl("open", "../etc"), null);
   assert.deepEqual(parseControl("variant", "shareable"), { kind: "variant", variant: "shareable" });
