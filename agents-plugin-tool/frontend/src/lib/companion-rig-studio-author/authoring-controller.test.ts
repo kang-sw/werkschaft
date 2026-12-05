@@ -50,7 +50,7 @@ async function controllerFixture() {
   const first: StudioAsset = { engine, document: engine.validateClipV2(raw).document,
     program: engine.compileClosure(closure), duration: 4, loop: [750, 2750] };
   const state: StudioBridge["state"] = {
-    packInfo: { id: "pack", renderer: "vrm" }, manifest: {}, rev: "r0", items: new Map(),
+    packInfo: { id: "pack", renderer: "vrm", origin: { kind: "local" } }, manifest: {}, rev: "r0", items: new Map(),
     selectedKey: "wave", selectedKfIdx: 0, drawerMode: "timeline-v2", playTime: 0, v2Total: 0,
     playing: false, saving: false, calibrationDirty: false, boot: {},
   };
@@ -73,6 +73,7 @@ async function controllerFixture() {
   };
   const bridge = {
     state, history, getSelectedItem: get, evaluateCurrentPose() { previews++; },
+    isPackAuthorable: (pack: StudioBridge["state"]["packInfo"]) => ({ ok: pack?.origin?.kind === "local" }),
     stage: {
       getHumanoidPose: () => stagePose,
       getSelectedAuthorBone: () => selectedBone,
@@ -449,4 +450,28 @@ test("rebased spatial helper previews are instantaneous while duration chips rem
   assert.equal((hips(f.get().clip!, 0).at(-1) as { dur: number }).dur, .5);
   assert.equal(frame(f.get().clip!, 1.5).atS, 1.5);
   f.undo(); assert.equal(JSON.stringify(f.get().clip), before);
+});
+
+test("pack authorability blocks local controller mutations even when the selected v2 item is writable", async () => {
+  const f = await controllerFixture();
+  assert.equal(f.get().readOnly, undefined);
+  assert.equal(f.get().kind, "clip-v2");
+  f.bridge.isPackAuthorable = () => ({ ok: false });
+  f.controller.sync();
+  assert.equal(f.actions.state().readOnly, true);
+  const before = JSON.stringify(f.get().clip);
+  f.actions.rotation(0, 90); f.actions.key(); f.actions.lock();
+  f.actions.easing("spring"); f.actions.delete(); f.actions.retime(.5);
+  f.controller.poseAction("reset");
+  assert.equal(JSON.stringify(f.get().clip), before);
+  assert.equal(f.controller.getDraftPoseState().dirty, false);
+  assert.equal(f.counters().installs, 0); assert.equal(f.counters().releases, 0);
+  assert.equal(f.history.getDebugState().undoCount, 0);
+  assert.deepEqual(f.controller.getLockedKeyframesSummary(), []);
+  assert.deepEqual(f.seeks, []);
+  for (const action of ["key", "lock", "delete", "seam"]) {
+    const controls = f.nodes.filter(node => node.dataset.action === action);
+    assert.ok(controls.length > 0);
+    assert.ok(controls.every(node => node.disabled), action + " must honor pack authorability");
+  }
 });
