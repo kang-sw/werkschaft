@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDaemonStartStartsUnderLegacyLauncherLock(t *testing.T) {
@@ -33,7 +34,7 @@ func TestDaemonStartStartsUnderLegacyLauncherLock(t *testing.T) {
 
 	// The v0.51.1 launcher waits for daemon-start with the lock still held
 	// and passes no ownership marker.
-	ctx, cancel := context.WithTimeout(context.Background(), wsdashboard.DefaultStartWait)
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, wsdashboard.DefaultStartWait))
 	defer cancel()
 	start := exec.CommandContext(ctx, bin, "daemon-start", "--build-time", "123")
 	start.Env = env
@@ -64,7 +65,7 @@ func TestDaemonStartBinaryMinorFloorRefusalAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), wsdashboard.DefaultStartWait)
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, wsdashboard.DefaultStartWait))
 	defer cancel()
 
 	// Without --below-floor: refused, names update path, floor stays 99.0.
