@@ -241,7 +241,7 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
 
   const popoverId = "d-ualarm-pop";
 
-  // Chip element rendered inside #composer .cbadges (prefer .sbwrap when present).
+  // Chip element rendered in the composer badge row (prefer .sbwrap when present).
   const chip = doc.createElement("button") as HTMLButtonElement;
   chip.type = "button";
   chip.className = "d-ualarm-chip";
@@ -321,7 +321,7 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
     if (destroyed) return false;
     const composer = resolveComposer();
     if (!composer) return false;
-    const badgeHost = composer.querySelector(".cbadges .sbwrap") ?? composer.querySelector(".cbadges");
+    const badgeHost = doc.querySelector(".cbadges .sbwrap") ?? doc.querySelector(".cbadges");
     if (!badgeHost) return false;
     if (chip.parentNode !== badgeHost) {
       badgeHost.appendChild(chip);

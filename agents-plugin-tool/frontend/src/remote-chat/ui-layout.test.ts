@@ -340,6 +340,13 @@ test("mobile chat options expose hold and forwarding; clear and delete require a
   f.view.focusLatestUnread(); labeled(f.element, "대화 옵션").click();
   let dialog = find(f.element, ".rc-modal-card");
   assert.ok(labeled(dialog, "+ 멤버 추가")); assert.equal(labeled(dialog, "전달하기").disabled, true);
+  const mute = labeled(dialog, "음소거");
+  mute.click(); await drain(f.broker);
+  assert.equal(f.broker.getConversation("room")?.muted, true);
+  assert.equal(mute.getAttribute("aria-pressed"), "true");
+  labeled(dialog, "음소거 해제").click(); await drain(f.broker);
+  assert.equal(f.broker.getConversation("room")?.muted, false);
+  assert.equal(mute.getAttribute("aria-pressed"), "false");
   const clear = labeled(dialog, "길게 눌러 대화 비우기 (1.5s)");
   clear.click(); await drain(f.broker); assert.equal((await f.store.listMessages("room")).length, 1);
   clear.dispatchEvent(Object.assign(new Event("keydown"), { key: "Enter", repeat: false }));
