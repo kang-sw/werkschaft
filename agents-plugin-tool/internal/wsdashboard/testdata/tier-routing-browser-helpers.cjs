@@ -4,9 +4,12 @@ const assert = require('node:assert/strict');
 
 function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
   const settle = ms => page.waitForTimeout(ms || 250);
-  const badge = () => card.locator('.scope-badge').first().getAttribute('data-state');
-  const view = async (sc = 'global', h = 'claude', lh = '') => (await page.request.get(
-    `${origin}/api/config/tier-routing?scope=${sc}&harness=${h}&lead_harness=${lh}&worktree=${wt1ID}${sc === 'project' ? '&target=' + ws1ID : ''}`
+  const badge = async () => {
+    const attention = card.locator('[data-tier-attention]').first();
+    return await attention.count() ? attention.getAttribute('data-tier-attention') : null;
+  };
+  const view = async (sc = 'global', h = '', lh = '') => (await page.request.get(
+    `${origin}/api/config/tier-routing?scope=${sc}${h ? '&harness=' + h : ''}${lh ? '&lead_harness=' + lh : ''}&worktree=${wt1ID}${sc === 'project' ? '&target=' + ws1ID : ''}`
   )).json();
 
   async function setScope(scope) {
@@ -53,4 +56,505 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
   return { view, settle, badge, setScope, drag, save };
 }
 
-module.exports = { createTierRoutingHelpers };
+async function checkFloatingInspectors(ctx) {
+  const { page, frame, card, panel, slot, settle, openEditor, openSettings, theme, shot } = ctx;
+    // 7. Every editor/creator floats below its trigger without resizing the
+    // graph. Coordinates are measured within the Settings iframe viewport.
+    const insp = card.locator('[data-tier-inspector]');
+    await frame.locator('body').evaluate(() => {
+      const tracked = [];
+      window.__tierListenerTrack = tracked;
+      for (const target of [window, document]) {
+        const add = target.addEventListener, remove = target.removeEventListener;
+        const capture = options => options === true || !!options?.capture;
+        target.addEventListener = function(type, fn, options) {
+          if (['resize','scroll','pointerdown','keydown','pagehide'].includes(type) &&
+              !tracked.some(x => x.target === target && x.type === type && x.fn === fn && x.capture === capture(options))) {
+            tracked.push({target,type,fn,capture:capture(options)});
+          }
+          return add.call(this,type,fn,options);
+        };
+        target.removeEventListener = function(type, fn, options) {
+          const i = tracked.findIndex(x => x.target === target && x.type === type && x.fn === fn && x.capture === capture(options));
+          if (i >= 0) tracked.splice(i,1);
+          return remove.call(this,type,fn,options);
+        };
+      }
+    });
+    const surfaces = ['[data-node=implementer]', '[data-node=review]',
+      '[data-node=lead-explore]', '.term[data-bundle=deep-design]', '.tr-add-group', '.addb'];
+    async function metrics(selector) {
+      return card.evaluate((el, selector) => {
+        const r = n => { const b = n.getBoundingClientRect(); return {left:b.left, right:b.right, top:b.top, bottom:b.bottom, width:b.width, height:b.height}; };
+        const pop = el.querySelector('[data-tier-inspector]');
+        return {anchor:r(el.querySelector(selector)), pop:pop && r(pop),
+          stage:r(el.querySelector('.stage-wrap')), canvas:r(el.querySelector('.gscroll')),
+          graph:r(el.querySelector('.graph')), vw:innerWidth, vh:innerHeight,
+          parent:pop && pop.parentElement === el, position:pop && getComputedStyle(pop).position,
+          z:pop && getComputedStyle(pop).zIndex, maxHeight:pop && parseFloat(getComputedStyle(pop).maxHeight)};
+      }, selector);
+    }
+    function near(actual, expected, label) {
+      assert.ok(Math.abs(actual - expected) <= 2, label + ': ' + actual + ' vs ' + expected);
+    }
+    const park = sel => card.locator(sel).evaluate(el => {
+      const box = el.closest('.scontent');
+      box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 80;
+    });
+    for (const width of [1440, 800]) {
+      await page.setViewportSize({width, height:1800});
+      await settle(250);
+      for (const selector of surfaces) {
+        if (await insp.count()) await insp.locator('.close').click();
+        await card.locator(selector).scrollIntoViewIfNeeded();
+        await park(selector);
+        await settle(60);
+        const before = await metrics(selector);
+        await card.locator(selector).click();
+        await insp.waitFor();
+        await settle(100);
+        const m = await metrics(selector);
+        near(m.canvas.width, before.canvas.width, width + ' canvas width ' + selector);
+        near(m.graph.width, before.graph.width, width + ' graph width ' + selector);
+        near(m.stage.width, before.stage.width, width + ' stage width ' + selector);
+        near(m.pop.top, m.anchor.bottom + 6, 'below trigger ' + selector + ' ' + JSON.stringify(m));
+        near(m.pop.left, Math.max(8, Math.min(m.anchor.left, m.vw - m.pop.width - 8)), 'horizontal clamp');
+        assert.equal(m.parent, true, 'popover stays inside card');
+        assert.equal(m.position, 'fixed');
+        assert.equal(m.z, '3500');
+        assert.ok(m.pop.bottom <= m.vh - 7 && m.pop.left >= 7 && m.pop.right <= m.vw - 7);
+        if (selector === '.tr-add-group') {
+          assert.equal(await card.locator('.tool-bar .grp-form').count(), 0);
+          await insp.locator('input').fill('unsubmitted-draft');
+          await frame.locator('.scontent').evaluate(el => { el.scrollTop += 12; });
+          await settle(60);
+          assert.equal(await insp.locator('input').inputValue(), 'unsubmitted-draft', 'scroll patches position only');
+          const scrolled = await metrics(selector);
+          near(scrolled.pop.top, scrolled.anchor.bottom + 6, 'follows vertical scroll');
+          await card.locator('.gscroll').evaluate(el => { el.scrollLeft = el.scrollLeft ? 0 : el.scrollWidth - el.clientWidth; });
+          await settle(60);
+          const panned = await metrics(selector);
+          near(panned.pop.left, Math.max(8, Math.min(panned.anchor.left, panned.vw - panned.pop.width - 8)), 'follows horizontal graph pan');
+          assert.equal(await insp.locator('input').inputValue(), 'unsubmitted-draft', 'horizontal pan patches position only');
+        }
+        await insp.locator('.close').click();
+      }
+      console.log('floating: full canvas width and below-anchor alignment for six surfaces at ' + width);
+    }
+
+    // A real viewport resize leaves only a little room below a tall inspector.
+    await frame.locator('.scontent').evaluate(el => { el.scrollTop = 0; });
+    await card.locator('[data-node=review]').scrollIntoViewIfNeeded();
+    await openEditor('[data-node=review]');
+    const tall = await metrics('[data-node=review]');
+    await page.setViewportSize({width:800, height:Math.round(tall.anchor.bottom + 120)});
+    await settle(200);
+    const flipped = await metrics('[data-node=review]');
+    near(flipped.pop.bottom, flipped.anchor.top - 6, 'flips directly above');
+    assert.ok(flipped.pop.top >= 7 && flipped.pop.bottom <= flipped.vh - 7, 'tall inspector is constrained inside viewport');
+    assert.ok(flipped.pop.height <= flipped.maxHeight + 1);
+    await insp.locator('.close').click();
+    await page.setViewportSize({width:1440, height:1800});
+
+    // Nested menus are fixed siblings of the panel at z-index 4000. Pointer
+    // selection and Escape each operate on only one layer.
+    await openEditor('.addb');
+    await slot('small').getByRole('button', { name: '+ Assign', exact: true }).click();
+    await insp.locator('.tr-bundle-model').fill('sonnet');
+    const menu = frame.locator('.scb-pop:not([hidden])');
+    await menu.locator('.scb-opt').first().waitFor();
+    assert.equal(await menu.evaluate(el => getComputedStyle(el).zIndex), '4000');
+    await menu.locator('.scb-opt').first().click();
+    assert.equal(await insp.count(), 1, 'model suggestion keeps bundle popover open');
+    assert.equal(await insp.locator('.tr-bundle-model').inputValue(), 'claude-sonnet-4-6');
+    await insp.locator('.tr-bundle-effort').selectOption('high');
+    assert.equal(await insp.count(), 1, 'effort selection keeps bundle popover open');
+    await insp.locator('.tr-bundle-model').fill('sonnet');
+    await menu.waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await menu.count(), 0);
+    assert.equal(await insp.count(), 1, 'first Escape closes only combobox');
+    await page.keyboard.press('Escape');
+    assert.equal(await insp.count(), 0, 'second Escape closes popover');
+    assert.equal(await page.locator('#workflow-settings[open]').count(), 1, 'Escape preserves Settings');
+    await openEditor('.tr-add-group');
+    await card.locator('.title-line').click();
+    assert.equal(await insp.count(), 0, 'outside pointer closes creator');
+    // Re-acquire a horizontally panned bundle anchor after an async preview.
+    // Anchor high: a low one makes the panel flip above.
+    await park('.term[data-bundle=deep-design]');
+    await openEditor('.term[data-bundle=deep-design]');
+    const bundleBefore = await metrics('.term[data-bundle=deep-design]');
+    await insp.locator('.tr-bundle-effort').selectOption('max');
+    await settle(250);
+    const bundleAfter = await metrics('.term[data-bundle=deep-design]');
+    near(bundleAfter.pop.top, bundleAfter.anchor.bottom + 6, 'preview anchor reacquired');
+    near(bundleAfter.canvas.width, bundleBefore.canvas.width, 'preview preserves canvas');
+    await card.screenshot({path:shot('inspector-floating-light.png')});
+    console.log('floating: flip, height clamp, nested menus, Escape, outside dismissal and preview anchors');
+
+    await insp.locator('.close').click();
+    // Exercise the production Settings chat dock, including the resulting
+    // iframe resize. The fixture mounts the regular messenger without a runner.
+    await page.evaluate(() => {
+      window.WsCompanionMessenger.mount({reflex:false});
+      window.WsCompanionMessenger.syncSettings();
+    });
+    await page.locator('#workflow-settings[data-settings-chat]').waitFor();
+    const chatBefore = await metrics('[data-node=review]');
+    await openEditor('[data-node=review]');
+    await settle(100);
+    const chatAfter = await metrics('[data-node=review]');
+    near(chatAfter.canvas.width, chatBefore.canvas.width, 'side chat canvas stays full width');
+    near(chatAfter.pop.top, chatAfter.anchor.bottom + 6, 'side chat anchor');
+    assert.ok(chatAfter.pop.left >= 7 && chatAfter.pop.right <= chatAfter.vw - 7);
+    await page.locator('#workflow-settings').screenshot({path:shot('inspector-floating-side-chat-light.png')});
+    await theme('dark');
+    await page.locator('#workflow-settings').screenshot({path:shot('inspector-floating-side-chat-dark.png')});
+    await theme('light');
+    await insp.locator('.close').click();
+    await page.evaluate(() => window.WsCompanionMessenger.dispose());
+    await page.waitForFunction(() => !document.querySelector('#workflow-settings').hasAttribute('data-settings-chat'));
+    console.log('floating: Settings side chat alignment, unchanged canvas width, dark/light themes');
+
+    // Remount once under the listener probe, then remove an open inspector
+    // through actual Settings navigation. All lifetime and popup hooks leave.
+    await frame.locator('[data-settings-section=workflow]').click();
+    await openSettings();
+    await openEditor('.tr-add-group');
+    await frame.locator('[data-settings-section=workflow]').click();
+    await settle(80);
+    assert.deepEqual(await frame.locator('body').evaluate(() =>
+      window.__tierListenerTrack.map(x => x.type + ':' + x.fn.name)), [], 'section unmount releases all Tier Routing global listeners');
+    await openSettings();
+}
+
+
+async function checkVisualGraph(ctx) {
+  const { page, frame, card, origin, view, theme, openSettings, openEditor, closePanel, captureComparison, shot } = ctx;
+  const initial = await view();
+  const fixture = JSON.parse(JSON.stringify(initial.stored));
+  // Four depth columns, several user groups, explicit lead/caller routes and
+  // an independently draggable exception. Keep the packaged nodes present.
+  Object.assign(fixture.nodes, {
+    humanic: { '*': '@lead.*' },
+    critique: { '*': 'humanic:*' },
+    review: { '*': 'critique:*', xlarge: '@caller.medium' },
+    'fresh-reader-audit': { '*': 'review:*' },
+    'caller-bypass': { '*': '@caller.small' },
+    'caller-fallthrough': {},
+    'lead-pinned': { '*': '@lead.large' }
+  });
+  const write = async value => {
+    const current = await view();
+    const response = await page.request.post(origin + '/api/config/set', {
+      headers: { Origin: origin },
+      data: { scope: 'global', key: 'agent.tier_routing', selectors: {}, revision: current.revision, value }
+    });
+    assert.equal(response.status(), 200, await response.text());
+  };
+  const uiRequests = [];
+  const observe = req => {
+    const u = new URL(req.url());
+    if (!u.pathname.startsWith('/api/config/tier-routing')) return;
+    uiRequests.push({ query: Object.fromEntries(u.searchParams), body: req.postDataJSON() });
+  };
+  await write(fixture);
+  await page.evaluate(() => {
+    localStorage.setItem('ws.settings.tierCaller', 'pi');
+    localStorage.setItem('ws.settings.tierLead', 'claude');
+  });
+  page.on('request', observe);
+  try {
+    await page.reload();
+    await openSettings();
+    assert.equal(await card.locator('.tr-head').count(), 1, 'one slim header');
+    assert.equal(await card.locator('.scope-bar, .prec, .scope-badge.glob, [data-tier-caller], [data-tier-lead]').count(), 0);
+    assert.equal(await card.locator('.status').textContent(), '', 'valid unshadowed graph has no status pill');
+    assert.equal(await card.locator('[data-tier-attention]').count(), 0);
+    assert.match(await card.locator('[data-tier-scope-ident]').getAttribute('title'), /Project.*Global.*Package defaults/);
+    assert.equal(await card.locator('[data-tier-save-path]').getAttribute('title'), initial.path);
+    assert.equal(await card.locator('.term[data-id=caller]').count(), 1);
+    assert.equal(await card.locator('.term[data-id="@caller"]').count(), 0, 'caller has a single palette card');
+    assert.match(await card.locator('.term[data-id=caller] .tsub').textContent(), /dynamic/i);
+    assert.match(await card.locator('.term[data-id="@lead"] .tsub').textContent(), /dynamic/i);
+    assert.equal(await card.locator('.kindkey .kk').count(), 4);
+    assert.equal(await card.locator('.node .bdg, .node .tag.mine, .node .caller-pill').count(), 0);
+    assert.equal(await card.locator('[data-node=review] .pin[data-selector=xlarge]').count(), 1);
+    assert.match(await card.locator('[data-node=review] .pin').getAttribute('title'), /XL.*@caller/);
+    assert.ok(await card.locator('.wire.exc.d-caller').count());
+    assert.ok(await card.locator('.wire.d-lead.dash').count());
+    assert.equal(await card.locator('[data-node=caller-fallthrough].unavail, [data-node=caller-bypass].unavail, [data-node=lead-pinned].unavail').count(), 0);
+    assert.equal(await card.locator('[data-node=ticket-selector].unavail').count(), 1, 'real concrete AGY unavailability remains visible');
+    assert.equal(await card.locator('.term[data-id="h:agy"][data-tier-unavailable=agy] .unavail-mark').count(), 1, 'concrete unavailable terminal retains its warning');
+
+    const truncatedNames = [];
+    // Measure the actual name elements at both viewport sizes, including
+    // off-screen columns: horizontal scrolling must preserve full label width.
+    for (const width of [1440, 780]) {
+      await page.setViewportSize({ width, height: 1800 });
+      for (const mode of ['dark', 'light']) {
+        await theme(mode);
+        await card.locator('.wire').first().waitFor();
+        const metrics = await card.evaluate(el => {
+          const names = Array.from(el.querySelectorAll('.node .nm'));
+          const levels = new Set(names.map(n => Math.round(n.closest('.node').getBoundingClientRect().left)));
+          const content = el.closest('.scontent');
+          return {
+            count: names.length, levels: levels.size,
+            truncated: names.filter(n => n.scrollWidth > n.clientWidth + 0.5).map(n => ({ name: n.textContent, scroll: n.scrollWidth, width: n.clientWidth })),
+            overflow: content.scrollWidth - content.clientWidth,
+            scrolls: el.querySelector('.gscroll').scrollWidth > el.querySelector('.gscroll').clientWidth,
+            minColumn: Math.min(...names.map(n => n.closest('.node').getBoundingClientRect().width))
+          };
+        });
+        assert.ok(metrics.count >= initial.nodes.length, JSON.stringify(metrics));
+        assert.ok(metrics.levels >= 4, 'expanded four-level fixture: ' + JSON.stringify(metrics));
+        if (metrics.truncated.length) truncatedNames.push({ width, mode, names: metrics.truncated });
+        assert.ok(metrics.minColumn >= 232, JSON.stringify(metrics));
+        assert.ok(metrics.overflow <= 1, 'overflow stays inside graph: ' + JSON.stringify(metrics));
+        if (width === 780) assert.equal(metrics.scrolls, true);
+        await page.mouse.move(0, 0);
+        await captureComparison(width === 1440 ? 'live-global-' + mode + '.png' : 'live-global-narrow-780-' + mode + '.png');
+        console.log('visual: ' + width + ' ' + mode + ' ' + metrics.truncated.length + ' / ' + metrics.count + ' truncated names across ' + metrics.levels + ' levels');
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 1800 });
+    await theme('dark');
+    const neutral = async locator => {
+      const text = await locator.textContent();
+      assert.match(text, /dynamic|@caller|@lead/i, text);
+      assert.doesNotMatch(text, /(?:codex|claude|agy|pi-rpc|werk)\.(?:\*|small|medium|large|xlarge)|gpt-|gemini-|sonnet|opus|haiku/i);
+    };
+    await card.locator('[data-node=humanic]').hover();
+    const tip = card.locator('.tr-tip.on');
+    await tip.waitFor();
+    await neutral(tip);
+    assert.match(await tip.locator('.tt-route').textContent(), /humanic.*Root lead/i);
+    assert.match(await tip.textContent(), /Direct target|Children/i);
+    assert.match(await tip.locator('.tt-path').textContent(), /@lead/);
+    const bounds = await card.locator('[data-node=humanic]').evaluate(el => {
+      const n = el.getBoundingClientRect(), t = el.closest('.tr-card').querySelector('.tr-tip').getBoundingClientRect();
+      return { node: { left:n.left, right:n.right, bottom:n.bottom }, tip: { left:t.left, top:t.top, width:t.width }, vw:innerWidth, pointer:getComputedStyle(el.closest('.tr-card').querySelector('.tr-tip')).pointerEvents };
+    });
+    assert.ok(Math.abs(bounds.tip.left - Math.max(8, Math.min(bounds.node.left + 14, bounds.vw - bounds.tip.width - 8))) <= 1, JSON.stringify(bounds));
+    assert.ok(Math.abs(bounds.tip.top - bounds.node.bottom - 6) <= 1, JSON.stringify(bounds));
+    assert.equal(bounds.pointer, 'none');
+    await neutral(card.locator('.dock .trace'));
+    assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1, 'node hover includes full upstream chain');
+    assert.equal(await card.locator('.term[data-id="@lead"].lit').count(), 1, 'node hover includes downstream terminal');
+    await page.locator('#workflow-settings').screenshot({ path: shot('live-hover-tip-dark.png') });
+
+    const legend = card.locator('.dlg[data-dest=lead]');
+    await legend.hover();
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), true);
+    assert.equal(await card.locator('.wire.d-lead:not(.lit)').count(), 0, 'destination hover includes every matching chain');
+    assert.ok(await card.locator('.node:not(.lit)').count(), 'unrelated chains stay dim');
+    await legend.click();
+    await card.locator('.skey').hover();
+    assert.equal(await legend.getAttribute('aria-pressed'), 'true');
+    assert.equal(await card.locator('.term[data-id="@lead"].pinned').count(), 1);
+    await page.locator('#workflow-settings').screenshot({ path: shot('live-pinned-legend-dark.png') });
+    await openEditor('[data-node=caller-bypass]');
+    await page.keyboard.press('Escape');
+    assert.equal(await card.locator('[data-tier-inspector]').count(), 0, 'first Escape closes inspector');
+    assert.equal(await legend.getAttribute('aria-pressed'), 'true', 'inspector Escape preserves the pin');
+    await card.locator('.skey').hover();
+    await page.keyboard.press('Escape');
+    assert.equal(await legend.getAttribute('aria-pressed'), 'false');
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false);
+    assert.equal(await page.locator('#workflow-settings[open]').count(), 1);
+
+    // Terminal and wire pinning use the same chain state and Escape contract.
+    await card.locator('.term[data-id="@lead"]').click();
+    await card.locator('.skey').hover();
+    assert.equal(await legend.getAttribute('aria-pressed'), 'true');
+    await page.keyboard.press('Escape');
+    const wire = card.locator('.whit[data-key="critique>n:humanic>*"]');
+    const point = await wire.evaluate(el => {
+      for (const ratio of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+        const p = el.getPointAtLength(el.getTotalLength() * ratio);
+        const screen = new DOMPoint(p.x, p.y).matrixTransform(el.getScreenCTM());
+        if (document.elementFromPoint(screen.x, screen.y) === el) return { x:screen.x, y:screen.y };
+      }
+      throw new Error('wire has no visible hit point');
+    });
+    const iframe = await page.locator('#workflow-settings-card > iframe').boundingBox();
+    await page.mouse.move(iframe.x + point.x, iframe.y + point.y);
+    assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1);
+    await page.mouse.click(iframe.x + point.x, iframe.y + point.y);
+    await card.locator('.skey').hover();
+    assert.equal(await card.locator('.wire[data-key="critique>n:humanic>*"].lit').count(), 1);
+    await page.keyboard.press('Escape');
+    assert.equal(await card.evaluate(el => el.classList.contains('focusing')), false);
+
+    await openEditor('[data-node=caller-bypass]');
+    await neutral(card.locator('[data-tier-inspector] .tlines'));
+    const bypass = card.locator('.tr-bare-bypass-chk');
+    assert.equal(await bypass.isChecked(), true);
+    assert.equal(await bypass.isEnabled(), true);
+    await page.locator('#workflow-settings').screenshot({ path: shot('live-inspector-caller-toggle-dark.png') });
+    await closePanel();
+    assert.ok(uiRequests.some(x => x.query.scope === 'global'));
+    for (const req of uiRequests) {
+      assert.equal(Object.hasOwn(req.query, 'harness'), false, JSON.stringify(req));
+      assert.equal(Object.hasOwn(req.query, 'lead_harness'), false, JSON.stringify(req));
+      assert.equal(Object.hasOwn(req.body || {}, 'harness'), false, JSON.stringify(req));
+      assert.equal(Object.hasOwn(req.body || {}, 'lead_harness'), false, JSON.stringify(req));
+    }
+    assert.deepEqual(await page.evaluate(() => [
+      localStorage.getItem('ws.settings.tierCaller'), localStorage.getItem('ws.settings.tierLead')
+    ]), ['pi', 'claude'], 'obsolete simulation storage is ignored');
+    return truncatedNames;
+  } finally {
+    page.off('request', observe);
+    await write(initial.stored);
+    await page.reload();
+    await openSettings();
+    await theme('light');
+  }
+}
+
+async function checkDynamicRouting(ctx) {
+  const { page, card, origin, view, row, drag, save, openEditor, panel, settle, closePanel, openSettings, setScope, ws1ID, wt1ID } = ctx;
+  const SIZES = ['small', 'medium', 'large', 'xlarge'];
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const traceOf = (v, name, size) => v.nodes.find(n => n.name === name).routes.find(r => r.size === size).trace;
+  let proj;
+    // UI requests are harness-neutral. Explicit optional contexts still
+    // work for older API callers (T0) through GET and preview POST.
+    const neutralRequests = [];
+    const recordNeutral = req => {
+      const url = new URL(req.url());
+      if (url.pathname.startsWith('/api/config/tier-routing')) neutralRequests.push({
+        query: Object.fromEntries(url.searchParams), body: req.postDataJSON()
+      });
+    };
+    page.on('request', recordNeutral);
+    assert.equal(await card.locator('[data-tier-caller], [data-tier-lead]').count(), 0);
+    assert.match(await card.locator('[data-id=caller] .tsub').textContent(), /dynamic/i);
+    assert.match(await card.locator('[data-id="@lead"] .tsub').textContent(), /dynamic/i);
+    assert.match(await row('small').locator('option[value=""]').textContent(), /caller/i);
+    assert.doesNotMatch(await row('small').locator('option[value=""]').textContent(), /codex|claude|agy/i);
+
+    // A user node's primary caller drop clears the explicit pointer.
+    await openEditor('[data-node=lead-explore]');
+    await panel.locator('.prow select').first().selectOption('harness:claude');
+    await settle(250);
+    await drag(card.locator('[data-node=lead-explore]'), card.locator('[data-id=caller]'), {
+      hold: async () => {
+        assert.match(await card.locator('.dragtip').textContent(), /caller/i);
+        assert.doesNotMatch(await card.locator('.dragtip').textContent(), /codex|claude|agy/i);
+      }
+    });
+    await openEditor('[data-node=lead-explore]');
+    const bypass = () => panel.locator('.tr-bare-bypass-chk');
+    assert.equal(await bypass().isChecked(), false);
+    assert.equal(await bypass().isEnabled(), true);
+    await bypass().check();
+    await settle(250);
+    assert.equal(await bypass().isChecked(), true);
+    await panel.locator('.prow .sizesel').first().selectOption('medium');
+    await settle(250);
+    await save();
+    proj = await view('project');
+    assert.equal(proj.stored.nodes['lead-explore']['*'], '@caller.medium', 'toggle and size pin persist explicitly');
+    await openEditor('[data-node=lead-explore]');
+    await bypass().uncheck();
+    await settle(250);
+    await save();
+    proj = await view('project');
+    assert.equal(proj.stored.nodes['lead-explore']['*'], undefined, 'toggle OFF omits the pointer');
+
+    const noDefault = proj.nodes.find(n => n.kind !== 'user' && !(n.defaults && n.defaults['*']));
+    assert.ok(noDefault, 'fixture includes a builtin with no packaged primary pointer');
+    await drag(card.locator('[data-node="' + noDefault.name + '"]'), card.locator('[data-id=caller]'));
+    await openEditor('[data-node="' + noDefault.name + '"]');
+    assert.equal(await bypass().isChecked(), false, 'builtin without packaged default falls through');
+    assert.equal(await bypass().isEnabled(), true);
+
+    // A defaulted role must keep an explicit pointer or omission would
+    // restore its packaged default; the bypass toggle therefore locks ON.
+    await drag(card.locator('[data-node=implementer]'), card.locator('[data-id=caller]'));
+    await save();
+    proj = await view('project', 'codex', 'claude');
+    assert.equal(proj.stored.nodes.implementer['*'], '@caller.*');
+    await openEditor('[data-node=implementer]');
+    assert.equal(await panel.locator('.prow select').first().inputValue(), 'caller:');
+    assert.equal(await bypass().isChecked(), true);
+    assert.equal(await bypass().isDisabled(), true);
+    assert.match(await panel.locator('.tr-bare-bypass-hint').textContent(), /packaged|default/i);
+    assert.match(await panel.locator('[data-via="@caller"]').first().textContent(), /@caller/);
+    assert.doesNotMatch(await panel.locator('.tlines').textContent(), /codex\.|claude\.|gpt-|sonnet/);
+
+    const defaultTarget = () => panel.locator('.prow select').first();
+    await defaultTarget().selectOption('lead:@lead');
+    await settle(250);
+    await panel.locator('.prow .sizesel').first().selectOption('large');
+    await settle(250);
+    await panel.locator('[data-exception=small] select').first().selectOption('caller:@caller');
+    await settle(250);
+    assert.equal(await card.locator('[data-node=implementer] .pin[data-selector=small]').count(), 1);
+    assert.match(await panel.locator('[data-via="@lead"]').first().textContent(), /@lead/);
+    assert.ok(await card.locator('.wire.explicit-lead').count());
+    assert.ok(await card.locator('.wire.explicit-caller').count());
+    await closePanel();
+    for (const kind of ['caller', 'lead']) for (const size of ['*', ...SIZES]) {
+      assert.equal(await row('small').locator('option[value="@' + kind + '.' + size + '"]').count(), 1);
+    }
+    await row('small').locator('select').selectOption('@caller.medium');
+    await settle(250);
+    await drag(row('large').locator('[data-port]'), card.locator('[data-id="@lead"]'));
+    await save();
+    proj = await view('project', 'codex', 'claude');
+    assert.equal(proj.stored.nodes.implementer['*'], '@lead.large');
+    assert.equal(proj.stored.nodes.implementer.small, '@caller.*');
+    assert.equal(proj.stored.bare.small, '@caller.medium');
+    assert.equal(proj.stored.bare.large, '@lead.*');
+    assert.match(traceOf(proj, 'implementer', 'large'), /claude.large \[@lead\]/);
+    assert.match(traceOf(proj, 'implementer', 'small'), /codex.small \[@caller\]/);
+
+    const exception = () => card.locator('[data-node=implementer] .pin[data-selector=small]');
+    await drag(exception(), card.locator('[data-id="@lead"]'));
+    await save();
+    assert.equal((await view('project')).stored.nodes.implementer.small, '@lead.*', 'ring drag retains its selector');
+    await drag(exception(), card.locator('[data-id=caller]'));
+    await save();
+    proj = await view('project');
+    assert.equal(proj.stored.nodes.implementer.small, '@caller.*', 'caller exception drop stays explicit');
+    assert.equal(proj.stored.nodes.implementer['*'], '@lead.large', 'exception drops leave the primary pointer intact');
+
+    const exact = plain(proj.stored);
+    await page.reload();
+    await openSettings();
+    await setScope('project');
+    await openEditor('[data-node=lead-explore]');
+    await panel.locator('[data-exception=xlarge] select').first().selectOption('lead:@lead');
+    await settle(250);
+    await save();
+    const roundTrip = (await view('project')).stored;
+    assert.deepEqual(plain(roundTrip.nodes.implementer), exact.nodes.implementer);
+    assert.deepEqual(plain(roundTrip.bare), exact.bare);
+    assert.equal(roundTrip.nodes['lead-explore']['*'], undefined, 'unrelated save preserves omission');
+
+    assert.ok(neutralRequests.some(x => x.query.scope));
+    assert.ok(neutralRequests.some(x => x.body && Object.hasOwn(x.body, 'value')), 'real edits sent previews');
+    for (const req of neutralRequests) for (const field of ['harness', 'lead_harness']) {
+      assert.equal(Object.hasOwn(req.query, field), false, JSON.stringify(req));
+      assert.equal(Object.hasOwn(req.body || {}, field), false, JSON.stringify(req));
+    }
+    page.off('request', recordNeutral);
+    const t0 = await page.request.post(origin + '/api/config/tier-routing/preview', {
+      headers: { Origin: origin }, data: {
+        scope: 'project', target: ws1ID, context: { worktree: wt1ID, session: '' },
+        harness: 'codex', lead_harness: 'claude', value: roundTrip
+      }
+    });
+    assert.equal(t0.status(), 200, await t0.text());
+    const explicitPreview = await t0.json();
+    assert.match(traceOf(explicitPreview, 'implementer', 'small'), /codex.small \[@caller\]/);
+    assert.match(traceOf(explicitPreview, 'implementer', 'large'), /claude.large \[@lead\]/);
+    console.log('dynamic: unified caller drops, bypass toggle/lock, ring drags, exact persistence, neutral UI requests and optional T0 contexts');
+}
+
+module.exports = { createTierRoutingHelpers, checkFloatingInspectors, checkVisualGraph, checkDynamicRouting };
