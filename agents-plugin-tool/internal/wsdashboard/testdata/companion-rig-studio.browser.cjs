@@ -131,7 +131,8 @@ async function saveShot(page, name) {
     }, vrm1ID, { timeout: 25000 });
 
     // Check Settings modal has enabled Open Studio button pointing at /companion/studio?pack=<vrm1ID>
-    await dashPage.locator('.ws-companion-gear').click({ force: true });
+    // The remote-chat toggle shares the gear's base class; target the settings gear.
+    await dashPage.locator('.ws-companion-gear:not(.ws-companion-remote)').click({ force: true });
     await dashPage.locator('#workflow-settings[open]').waitFor();
     const settingsFrame = dashPage.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     await settingsFrame.locator('[data-settings-section="companion_avatars"]').click();
@@ -272,7 +273,8 @@ async function saveShot(page, name) {
       assert.equal(pipStyles.bodyBorderLeft, chrome);
       assert.equal(pipStyles.bodyBorderRight, chrome);
       assert.equal(pipStyles.bodyBorderBottom, chrome);
-      assert.equal(pipStyles.viewWidth, '160px');
+      // 174px borderless card minus the 6px chrome rails (the 1px card hairline was retired).
+      assert.equal(pipStyles.viewWidth, '162px');
       assert.equal(pipStyles.viewHeight, '138px');
       assert.equal(pipStyles.viewRadius, '0px');
       assert.equal(pipStyles.viewRect.left, pipStyles.bodyRect.left + pipStyles.bodyRect.clientLeft);
