@@ -455,9 +455,16 @@ type Daemon struct {
 	// companionBrain, when bound by cmd/ws-mcp, lazily ensures/attaches the
 	// Mobile Full Lead Brain session (companion_brain_route.go).
 	companionBrain atomic.Pointer[func() (CompanionBrainInfo, error)]
+	// companionBrainReplyMu serializes SetCompanionBrainReplyID and
+	// ClearCompanionBrainReplyIDIf across pointer publication, director reset,
+	// and unread reset so an interleaved clear cannot clobber a newer Brain.
+	companionBrainReplyMu sync.Mutex
 	// companionBrainReplyID holds the active Brain replyID atomically for
 	// lock-free Puppeteer direct observation (companion_director.go).
 	companionBrainReplyID atomic.Pointer[string]
+	// companionBrainReplyAfterStore is a nil-in-production test hook invoked
+	// under companionBrainReplyMu right after updating companionBrainReplyID.
+	companionBrainReplyAfterStore func(next string)
 	// companionPersonaHook is notified (non-blocking) whenever a Soul
 	// persona/preset/import write, persona approval, or companion config change
 	// may alter the Brain's resolved persona head (SetCompanionPersonaChanged).

@@ -1,9 +1,11 @@
 package wsdashboard
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -44,6 +46,166 @@ func TestClearCompanionBrainReplyIDIf(t *testing.T) {
 	if watchID != "new" || unread.ReplyID != "new" {
 		t.Fatalf("late close reset replacement state: %q %+v", watchID, unread)
 	}
+}
+
+func TestClearCompanionBrainReplyIDIfSerializesReplacement(t *testing.T) {
+	t.Run("clear_then_concurrent_set", func(t *testing.T) {
+		d := &Daemon{}
+		d.SetCompanionBrainReplyID("old")
+		d.director.mu.Lock()
+		d.director.brainPending = &companionBrainPending{sessionID: "old"}
+		d.director.mu.Unlock()
+		d.companionBrainUnread.mu.Lock()
+		d.companionBrainUnread.unread = 2
+		d.companionBrainUnread.mu.Unlock()
+
+		clearPaused := make(chan struct{})
+		releaseClear := make(chan struct{})
+		lockHeld := make(chan bool, 1)
+		d.companionBrainReplyAfterStore = func(next string) {
+			if next != "" {
+				return
+			}
+			held := !d.companionBrainReplyMu.TryLock()
+			if !held {
+				d.companionBrainReplyMu.Unlock()
+			}
+			lockHeld <- held
+			close(clearPaused)
+			<-releaseClear
+		}
+
+		cleared := make(chan bool, 1)
+		go func() { cleared <- d.ClearCompanionBrainReplyIDIf("old") }()
+		<-clearPaused
+		if !<-lockHeld {
+			t.Fatal("ClearCompanionBrainReplyIDIf ran reset side effects without companionBrainReplyMu")
+		}
+		if got := d.CompanionBrainReplyID(); got != "" {
+			t.Fatalf("lock-free CompanionBrainReplyID during clear = %q, want empty", got)
+		}
+
+		setDone := make(chan struct{})
+		go func() {
+			d.SetCompanionBrainReplyID("new")
+			close(setDone)
+		}()
+		select {
+		case <-setDone:
+			t.Fatal("SetCompanionBrainReplyID bypassed active ClearCompanionBrainReplyIDIf")
+		default:
+		}
+
+		close(releaseClear)
+		if !<-cleared {
+			t.Fatal("matching clear returned false")
+		}
+		<-setDone
+
+		if got := d.CompanionBrainReplyID(); got != "new" {
+			t.Fatalf("CompanionBrainReplyID = %q, want new", got)
+		}
+		d.director.mu.Lock()
+		watchID, pending := d.director.brainWatch.sessionID, d.director.brainPending != nil
+		d.director.mu.Unlock()
+		_, unread := unreadPayload(t, &d.companionBrainUnread)
+		if watchID != "new" || pending || unread.ReplyID != "new" || unread.Unread != 0 {
+			t.Fatalf("interleaved clear clobbered replacement: director=%q pending=%v unread=%+v", watchID, pending, unread)
+		}
+	})
+
+	t.Run("set_then_concurrent_clear", func(t *testing.T) {
+		d := &Daemon{}
+		d.SetCompanionBrainReplyID("old")
+
+		setPaused := make(chan struct{})
+		releaseSet := make(chan struct{})
+		lockHeld := make(chan bool, 1)
+		d.companionBrainReplyAfterStore = func(next string) {
+			if next != "new" {
+				return
+			}
+			held := !d.companionBrainReplyMu.TryLock()
+			if !held {
+				d.companionBrainReplyMu.Unlock()
+			}
+			lockHeld <- held
+			close(setPaused)
+			<-releaseSet
+		}
+
+		setDone := make(chan struct{})
+		go func() {
+			d.SetCompanionBrainReplyID("new")
+			close(setDone)
+		}()
+		<-setPaused
+		if !<-lockHeld {
+			t.Fatal("SetCompanionBrainReplyID ran reset side effects without companionBrainReplyMu")
+		}
+		if got := d.CompanionBrainReplyID(); got != "new" {
+			t.Fatalf("lock-free CompanionBrainReplyID during set = %q, want new", got)
+		}
+
+		cleared := make(chan bool, 1)
+		go func() { cleared <- d.ClearCompanionBrainReplyIDIf("old") }()
+		select {
+		case got := <-cleared:
+			t.Fatalf("ClearCompanionBrainReplyIDIf bypassed active SetCompanionBrainReplyID with %v", got)
+		default:
+		}
+
+		close(releaseSet)
+		<-setDone
+		if <-cleared {
+			t.Fatal("stale clear succeeded after replacement set")
+		}
+		if got := d.CompanionBrainReplyID(); got != "new" {
+			t.Fatalf("CompanionBrainReplyID = %q, want new", got)
+		}
+		d.director.mu.Lock()
+		watchID := d.director.brainWatch.sessionID
+		d.director.mu.Unlock()
+		_, unread := unreadPayload(t, &d.companionBrainUnread)
+		if watchID != "new" || unread.ReplyID != "new" {
+			t.Fatalf("replacement state diverged: director=%q unread=%+v", watchID, unread)
+		}
+	})
+
+	t.Run("concurrent_race_consistency", func(t *testing.T) {
+		d := &Daemon{}
+		var wg sync.WaitGroup
+		const iterations = 40
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for i := range iterations {
+				d.SetCompanionBrainReplyID(fmt.Sprintf("brain-%d", i))
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := range iterations {
+				d.ClearCompanionBrainReplyIDIf(fmt.Sprintf("brain-%d", i))
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range iterations * 2 {
+				_ = d.CompanionBrainReplyID()
+			}
+		}()
+		wg.Wait()
+
+		want := d.CompanionBrainReplyID()
+		d.director.mu.Lock()
+		watchID := d.director.brainWatch.sessionID
+		d.director.mu.Unlock()
+		_, unread := unreadPayload(t, &d.companionBrainUnread)
+		if watchID != want || unread.ReplyID != want {
+			t.Fatalf("final state diverged: replyID=%q director=%q unread=%q", want, watchID, unread.ReplyID)
+		}
+	})
 }
 
 func TestRefreshCompanionLevelOff(t *testing.T) {

@@ -143,15 +143,20 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 	if rid != "" {
 		nextPtr = &rid
 	}
+	d.companionBrainReplyMu.Lock()
 	prevPtr := d.companionBrainReplyID.Swap(nextPtr)
 	prev := ""
 	if prevPtr != nil {
 		prev = *prevPtr
 	}
 	if rid != prev {
+		if fn := d.companionBrainReplyAfterStore; fn != nil {
+			fn(rid)
+		}
 		d.director.resetBrainFor(rid)
 		d.companionBrainUnread.reset(d.companionEpoch(), rid)
 	}
+	d.companionBrainReplyMu.Unlock()
 	if rid != "" && rid != prev {
 		d.PublishCompanionBrainState("handoff", rid)
 	}
@@ -160,20 +165,26 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 // ClearCompanionBrainReplyIDIf clears only the closed Brain, leaving a newer
 // session registered by a concurrent launch untouched.
 func (d *Daemon) ClearCompanionBrainReplyIDIf(expected string) bool {
-	if d == nil || expected == "" {
+	if d == nil {
 		return false
 	}
-	for {
-		cur := d.companionBrainReplyID.Load()
-		if cur == nil || *cur != expected {
-			return false
-		}
-		if d.companionBrainReplyID.CompareAndSwap(cur, nil) {
-			d.director.resetBrainFor("")
-			d.companionBrainUnread.reset(d.companionEpoch(), "")
-			return true
-		}
+	expected = strings.TrimSpace(expected)
+	if expected == "" {
+		return false
 	}
+	d.companionBrainReplyMu.Lock()
+	defer d.companionBrainReplyMu.Unlock()
+	cur := d.companionBrainReplyID.Load()
+	if cur == nil || *cur != expected {
+		return false
+	}
+	d.companionBrainReplyID.Store(nil)
+	if fn := d.companionBrainReplyAfterStore; fn != nil {
+		fn("")
+	}
+	d.director.resetBrainFor("")
+	d.companionBrainUnread.reset(d.companionEpoch(), "")
+	return true
 }
 
 // CompanionBrainReplyID returns the currently registered Companion Brain

@@ -32,14 +32,16 @@ function fixture({ width = 1600, mounted = true, preopen = false, brain = false 
     addEventListener(k, f) { listeners[k] = f; }, dispatchEvent() {} };
   const S = { mounted, popup, openState: preopen, pinned: false,
     snapshot: { messages: [], tier1Summary: [] }, opts: {}, brainMode: brain,
-    brainInfo: brain ? { replyId: 'brain' } : null };
-  for (const key of ['popoutBtn', 'brainRetryBtn', 'pinBtn',
+    brainInfo: brain ? { replyId: 'brain' } : null,
+    brainCloseArmTimer: null, brainInterruptTimer: null, brainStateVersion: 0, brainGeneration: 0 };
+  for (const key of ['brainInterruptBtn', 'brainStopBtn', 'brainCloseBtn', 'brainActionErrorEl',
+    'brainProcBadge', 'brainProcLabel', 'popoutBtn', 'brainRetryBtn', 'pinBtn',
     'settingsBtn', 'closeBtn']) S[key] = node();
   if (brain) S.brainFrame = { contentWindow: { postMessage(m) { if (m.wsShell === 'companion-focus') counts.brainFocus++; } } };
   const win = { innerWidth: width, location: { origin: 'http://fixture' },
     addEventListener(k, f) { windowListeners[k] = f; } };
   require("./appearance-bootstrap.cjs")(win);
-  vm.runInNewContext(source, { window: win, AbortController, CustomEvent: class {} });
+  vm.runInNewContext(source, { window: win, AbortController, CustomEvent: class {}, setTimeout, clearTimeout });
   const F = win.WsCompanionMessengerControl.install({ S, t: (_, s) => s,
     statusForSnapshot: () => ({}), docRef: () => doc, fetchImpl: () => () => response,
     render() {}, reposition() { counts.layouts++; },
