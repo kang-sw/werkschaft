@@ -483,14 +483,7 @@
       "registered_at": "2026-12-04T07:25:08Z"
     },
     "261205-feat-8fps-digital-spinner-and-motion-system": {
-      "registered_at": "2026-12-05T02:04:47Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T02:21:43Z"
-      }
+      "registered_at": "2026-12-05T02:04:47Z"
     },
     "261205-feat-compact-agent-shutdown-and-auto-stop": {
       "registered_at": "2026-12-05T03:58:50Z"
