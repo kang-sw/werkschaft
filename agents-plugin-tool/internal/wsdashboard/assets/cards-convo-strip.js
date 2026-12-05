@@ -3,6 +3,107 @@
   var cvAdd = null, cvPlus = null, cvLaunch = null;
   var cvPrev = null;
   var CV_KIND = { terminal: "js.cvgal.kind.terminal", explorer: "js.cvgal.kind.explorer", web: "js.cvgal.kind.web" };
+  var unheldPillBound = false;
+  function topicHasUnheldAsks(sec) {
+    if (!sec || (sec.classList && sec.classList.contains("closed"))) return false;
+    var chip = sec.querySelector ? sec.querySelector('[data-tbar-ask="open"][data-status-count]') : null;
+    if (!chip || chip.hidden || (chip.hasAttribute && chip.hasAttribute("hidden"))) return false;
+    var n = parseInt(chip.getAttribute("data-status-count"), 10);
+    return !isNaN(n) && n > 0;
+  }
+  function collectUnheldAsks() {
+    var topicMap = Object.create(null);
+    var boardOn = false;
+    var seen = [];
+    function scanNode(sec) {
+      if (!sec || seen.indexOf(sec) >= 0) return;
+      seen.push(sec);
+      if (topicHasUnheldAsks(sec)) {
+        boardOn = true;
+        var name = sec.getAttribute("data-topic");
+        if (name) topicMap[name] = true;
+      }
+    }
+    [board, galEl, cvPages].forEach(function (box) {
+      if (!box || !box.querySelectorAll) return;
+      Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), scanNode);
+    });
+    if (topics) {
+      Object.keys(topics).forEach(function (k) {
+        if (topics[k] && topics[k].el) scanNode(topics[k].el);
+      });
+    }
+    return { board: boardOn, topics: topicMap };
+  }
+  function pageHasUnheldAsks(refs, topicMap) {
+    if (!refs || !refs.length || !topicMap) return false;
+    return refs.some(function (r) {
+      return typeof r === "string" && r.indexOf("t:") === 0 && !!topicMap[r.slice(2)];
+    });
+  }
+  function applyUnheldDotState(el, on, baseLabel, opts) {
+    if (!el || !el.classList) return;
+    var next = !!on;
+    if (el.classList.contains("has-unheld-asks") !== next) {
+      el.classList.toggle("has-unheld-asks", next);
+    }
+    var base = baseLabel !== undefined && baseLabel !== null ? String(baseLabel) : el.__wsUnheldBase;
+    if (base === undefined || base === null) {
+      base = el.getAttribute("aria-label") || "";
+    }
+    el.__wsUnheldBase = base;
+    if (!base) return;
+    var suffix = wsT("js.board.dial.asks") || "Open asks";
+    var wantLabel = next ? base + " \u00b7 " + suffix : base;
+    if (el.getAttribute("aria-label") !== wantLabel) {
+      el.setAttribute("aria-label", wantLabel);
+    }
+    var useTitle = opts && opts.title !== undefined ? opts.title : (el.hasAttribute && el.hasAttribute("title"));
+    if (useTitle && !window.WsGalPreview) {
+      if (el.title !== wantLabel) el.title = wantLabel;
+    }
+  }
+  function bindUnheldPill() {
+    if (unheldPillBound) return;
+    var p = typeof window !== "undefined" && window.wbPill;
+    if (!p || !p.onBulkHoldState) return;
+    unheldPillBound = true;
+    p.onBulkHoldState(syncUnheldAsks);
+  }
+  function syncUnheldAsks() {
+    var state = collectUnheldAsks();
+    if (dotEls && dotEls.main) {
+      applyUnheldDotState(dotEls.main, state.board, undefined, { title: !window.WsGalPreview });
+    }
+    if (gal && gal.pages && dotEls) {
+      gal.pages.forEach(function (page) {
+        var b = page && dotEls[page.id];
+        if (!b || !b.classList || !b.classList.contains("page")) return;
+        applyUnheldDotState(b, pageHasUnheldAsks(G.leaves(page.root), state.topics), undefined, { title: !window.WsGalPreview });
+      });
+    }
+    if (cv && cv.tabs && cvDotEls) {
+      cv.tabs.forEach(function (tab) {
+        if (!tab || tab.id === G.CV_MAIN) return;
+        var wrap = cvDotEls[tab.id];
+        var b = wrap && wrap.firstChild;
+        if (!b || !b.classList || !b.classList.contains("page")) return;
+        applyUnheldDotState(b, pageHasUnheldAsks(G.leaves(tab.root), state.topics));
+      });
+    }
+    var right = cvRight();
+    var boardBtn = right && right.querySelector ? right.querySelector('[data-cv-right="board"]') : null;
+    if (boardBtn) applyUnheldDotState(boardBtn, state.board);
+    if (right && right.querySelectorAll && gal && gal.pages) {
+      Array.prototype.forEach.call(right.querySelectorAll('[data-cv-right="page"]'), function (b) {
+        var pos = parseInt(b.getAttribute("data-pos"), 10);
+        var page = !isNaN(pos) && pos >= 0 ? gal.pages[pos] : null;
+        var on = page ? pageHasUnheldAsks(G.leaves(page.root), state.topics) : false;
+        var src = page && dotEls && dotEls[page.id];
+        applyUnheldDotState(b, on, src ? src.__wsUnheldBase : undefined);
+      });
+    }
+  }
   // One column (#grid[data-cv-unified]) the strip also selects the board
   // side (#grid[data-tab="board"]): its dots then read as unselected.
   function cvUnifiedOn() { var g = cvRoot && cvRoot.parentNode; return !!(g && g.hasAttribute && g.hasAttribute("data-cv-unified")); }
@@ -19,6 +120,7 @@
       cvAdd.classList.toggle("active", plusOn);
       cvAdd.setAttribute("aria-selected", String(plusOn)); cvAdd.tabIndex = plusOn ? 0 : -1;
     }
+    var unheld = collectUnheldAsks();
     var seen = Object.create(null);
     cv.tabs.slice(1).forEach(function (tab, i) {
       var wrap = cvDotEls[tab.id];
@@ -36,7 +138,7 @@
       if (b.getAttribute("data-icon") !== sig) { b.setAttribute("data-icon", sig); pageCapsule(b, refs); }
       b.classList.toggle("active", on);
       b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
-      b.setAttribute("aria-label", refs.map(refName).join(", "));
+      applyUnheldDotState(b, pageHasUnheldAsks(refs, unheld.topics), refs.map(refName).join(", "));
       if (refs.length > 1) b.setAttribute("data-multi", "1"); else b.removeAttribute("data-multi");
       if (cvDots.children[i] !== wrap) cvDots.insertBefore(wrap, cvDots.children[i] || null);
     });
@@ -65,23 +167,39 @@
   function cvPaintMirror(board) {
     var right = cvRight(), home = right && right.querySelector('[data-cv-right="board"]');
     if (!home || !cv) return;
-    var seen = Object.create(null), at = home, pos = galEl ? curPos() : -1;
+    var seen = Object.create(null), at = home, pos = galEl ? curPos() : -1, unheld = collectUnheldAsks();
     home.setAttribute("data-pos", "-1");
     [home].concat(cvUnifiedOn() && galEl ? G.stripOrder({ cv: cv, gal: gal, globalCount: globalCount() }) : []).forEach(function (s) {
-      if (s === home) { cvMirrorState(home, board && pos < 0); return; }
+      if (s === home) { cvMirrorState(home, board && pos < 0); applyUnheldDotState(home, unheld.board); return; }
       var k = s.zone === "board" && s.pos >= 0 ? dotKey(s.pos) : "", src = dotEls[k];
       if (!src) return;
       var b = cvMirror[k] || (cvMirror[k] = mk("button"));
       if (!b.hasAttribute("data-cv-right")) b.addEventListener("pointerdown", function (e) { cvMirrorPress(e, b); });
       seen[k] = true;
       b.type = "button"; b.setAttribute("role", "tab");
-      b.className = src.className;
-      b.classList.remove("on", "drop", "spring");
+      var rightKind = src.hasAttribute("data-sys") ? "sys" : src.hasAttribute("data-global") ? "global" : "page";
+      var page = rightKind === "page" && gal && gal.pages ? gal.pages[s.pos] : null;
+      var hasUnheld = page ? pageHasUnheldAsks(G.leaves(page.root), unheld.topics) : false;
+      var clsParts = String(src.className || "").split(/\s+/).filter(function (c) {
+        return c && c !== "on" && c !== "drop" && c !== "spring" && c !== "has-unheld-asks";
+      });
+      if (hasUnheld) clsParts.push("has-unheld-asks");
+      var wantCls = clsParts.join(" ");
+      if (b.className !== wantCls) b.className = wantCls;
       if (b.innerHTML !== src.innerHTML) b.innerHTML = src.innerHTML;
       ["data-pos", "data-sys", "data-global", "data-kind", "data-count", "aria-label"].forEach(function (a) {
-        if (src.hasAttribute(a)) b.setAttribute(a, src.getAttribute(a)); else b.removeAttribute(a);
+        if (src.hasAttribute(a)) {
+          var sv = src.getAttribute(a);
+          if (b.getAttribute(a) !== sv) b.setAttribute(a, sv);
+        } else if (b.hasAttribute(a)) {
+          b.removeAttribute(a);
+        }
       });
-      b.setAttribute("data-cv-right", src.hasAttribute("data-sys") ? "sys" : src.hasAttribute("data-global") ? "global" : "page");
+      if (rightKind === "page") {
+        if (src.__wsUnheldBase) b.__wsUnheldBase = src.__wsUnheldBase;
+        applyUnheldDotState(b, hasUnheld, src.__wsUnheldBase);
+      }
+      b.setAttribute("data-cv-right", rightKind);
       if (+b.getAttribute("data-count") > 1) b.setAttribute("data-multi", "1"); else b.removeAttribute("data-multi");
       cvMirrorState(b, board && s.pos === pos);
       var holder = b;
