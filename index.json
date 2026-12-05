@@ -401,9 +401,6 @@
     "261125-feat-ws-daemon-prompt-injection-mcp-output-budget": {
       "registered_at": "2026-11-25T14:00:10Z"
     },
-    "261125-feat-ws-meeting-minutes-voice-mode": {
-      "registered_at": "2026-11-25T12:38:19Z"
-    },
     "261125-refactor-ws-split-runner-conv": {
       "registered_at": "2026-11-25T03:48:27Z"
     },
@@ -521,9 +518,6 @@
         }
       }
     },
-    "261205-feat-ops-role-group-and-ops-runner-playbook": {
-      "registered_at": "2026-12-05T11:05:11Z"
-    },
     "261205-feat-retention-180d-usage-rollup-and-compaction-native-discard": {
       "registered_at": "2026-12-05T10:27:38Z",
       "lease": {
@@ -576,19 +570,6 @@
         "touched_at": "2026-12-05T13:35:03Z",
         "impl": {
           "branch": "impl/develop/empty-worst-sedan"
-        }
-      }
-    },
-    "261205-refactor-rig-studio-single-row-toolbar-and-popover-layout": {
-      "registered_at": "2026-12-05T12:35:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T13:04:34Z",
-        "impl": {
-          "branch": "impl/develop/growl-salsa-alibi"
         }
       }
     },
