@@ -24,7 +24,7 @@ func TestPureOverlayBadgeContracts(t *testing.T) {
 			t.Errorf("badge CSS still changes header flow: %q", forbidden)
 		}
 	}
-	for _, want := range []string{"convo.parentElement.appendChild(edgeLayer)", `edgeEl("i", "spin")`, "r.top - shell.top - 16"} {
+	for _, want := range []string{"convo.parentElement.appendChild(edgeLayer)", `edgeEl("i", "spin")`, "top:r.top - 16"} {
 		if !strings.Contains(string(js), want) {
 			t.Errorf("missing overlay/shared digital spinner contract %q", want)
 		}

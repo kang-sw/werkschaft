@@ -414,7 +414,7 @@
 
   // Trace metadata can extend across the seam from the preceding row. Read
   // painted text once per placement pass; ordinary bubble chips keep right:12px.
-  function edgeTraceTextRects(convo) {
+  function edgeTraceObstacles(convo) {
     var boxes = [];
     if (!doc.createTreeWalker || !doc.createRange) return boxes;
     var walker = doc.createTreeWalker(convo, 4), node;
@@ -427,26 +427,47 @@
       range.selectNodeContents(node);
       Array.prototype.forEach.call(range.getClientRects(), function (rect) { boxes.push(rect); });
     }
+    convo.querySelectorAll("svg, .row-icon, .arr, input, select, textarea, button:not(.wbc-toggle)").forEach(function (control) {
+      if (!control.getClientRects || !control.getClientRects().length ||
+          (control.checkVisibility && !control.checkVisibility())) return;
+      boxes.push(control.getBoundingClientRect());
+    });
     return boxes;
   }
 
-  function edgeTraceLeft(rect, width, boxes) {
-    var left = rect.right - 96 - width;
-    // Begin immediately before the rightmost metadata, then move only when
-    // adjacent trace text occupies that slot. This also handles wrapped reports.
-    var top = rect.top - 16, bottom = top + 20;
-    var blocked = boxes.filter(function (b) { return b.top < bottom && b.bottom > top; });
-    var moved = true;
-    while (moved) {
-      moved = false;
-      blocked.forEach(function (b) {
-        if (left < b.right && left + width > b.left) {
-          left = b.left - width;
-          moved = true;
-        }
-      });
+  function edgeTraceSlot(rect, width, boxes, bounds) {
+    var height = 20, preferredTop = rect.top - 16;
+    var preferredLeft = rect.right - 96 - width;
+    var minLeft = rect.left, maxLeft = rect.right - width;
+    function at(top) {
+      var blocked = boxes.filter(function (b) { return b.top < top + height && b.bottom > top; });
+      // Every free horizontal interval has an endpoint at the row boundary or
+      // an obstacle edge. Test those endpoints, never clamp a colliding result.
+      var candidates = [Math.max(minLeft, Math.min(maxLeft, preferredLeft)), minLeft, maxLeft];
+      blocked.forEach(function (b) { candidates.push(b.left - width, b.right); });
+      candidates.sort(function (a, b) { return Math.abs(a - preferredLeft) - Math.abs(b - preferredLeft); });
+      for (var i = 0; i < candidates.length; i++) {
+        var left = candidates[i];
+        if (left < minLeft || left > maxLeft) continue;
+        if (!blocked.some(function (b) { return left < b.right && left + width > b.left; })) return {left:left, top:top};
+      }
+      return null;
     }
-    return Math.max(rect.left, left);
+    var slot = at(preferredTop);
+    if (slot) return slot;
+    // A wrapped report may occupy the entire preferred seam. Search obstacle
+    // boundaries vertically, re-solving horizontal clearance at each height.
+    var tops = [bounds.top, bounds.bottom - height, rect.bottom];
+    boxes.forEach(function (b) { tops.push(b.top - height - 1, b.bottom + 1); });
+    tops.sort(function (a, b) { return Math.abs(a - preferredTop) - Math.abs(b - preferredTop); });
+    for (var i = 0; i < tops.length; i++) {
+      if (tops[i] < bounds.top || tops[i] + height > bounds.bottom) continue;
+      slot = at(tops[i]);
+      if (slot) return slot;
+    }
+    // No paint is safer than placing a control over content if the entire
+    // bounded region is occupied. A later content/scroll/resize event retries.
+    return null;
   }
 
   function edgePositionChips() {
@@ -455,15 +476,22 @@
     var frame = convo.getBoundingClientRect();
     var shell = edgeLayer.getBoundingClientRect();
     var clip = "inset(" + Math.max(0, frame.top - shell.top) + "px 0 " + Math.max(0, shell.bottom - frame.bottom) + "px 0)";
-    var traceRects = edgeTraceTextRects(convo);
+    var traceRects = edgeTraceObstacles(convo);
     var positions = Array.prototype.map.call(edgeLayer.querySelectorAll(".d-edge-cluster"), function (btn) {
       var anchor = btn.edgeAnchor;
       if (!anchor || !anchor.isConnected) return null;
       var r = anchor.getBoundingClientRect();
-      var left = anchor.matches("summary.conv-row") ? edgeTraceLeft(r, btn.offsetWidth, traceRects) : Math.min(r.right, frame.right) - 12 - btn.offsetWidth;
-      return {btn:btn, top:(r.top - shell.top - 16) + "px",
-        left:(left - shell.left) + "px",
-        visibility:r.width && r.height ? "" : "hidden"};
+      var contentTop = frame.top + convo.clientTop - convo.scrollTop;
+      var bounds = {top:contentTop, bottom:contentTop + convo.scrollHeight};
+      if (r.bottom > frame.top && r.top < frame.bottom) {
+        bounds.top = Math.max(bounds.top, frame.top);
+        bounds.bottom = Math.min(bounds.bottom, frame.bottom);
+      }
+      var slot = anchor.matches("summary.conv-row") ? edgeTraceSlot(r, btn.offsetWidth, traceRects, bounds) :
+        {left:Math.min(r.right, frame.right) - 12 - btn.offsetWidth, top:r.top - 16};
+      return {btn:btn, top:((slot ? slot.top : r.top - 16) - shell.top) + "px",
+        left:((slot ? slot.left : r.left) - shell.left) + "px",
+        visibility:slot && r.width && r.height ? "" : "hidden"};
     });
     if (edgeLayer.style.clipPath !== clip) edgeLayer.style.clipPath = clip;
     positions.forEach(function (p) {

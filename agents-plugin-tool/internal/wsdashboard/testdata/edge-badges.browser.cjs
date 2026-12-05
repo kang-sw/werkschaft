@@ -444,6 +444,63 @@ async function run() {
       assert.deepEqual(result.overlaps, [], width + "px/" + theme + " chips never cover text");
       assert.deepEqual(result.after, result.before, width + "px/" + theme + " layout delta 0.00px");
     }
+    // A fully blocked top seam must move vertically, never clamp back onto text.
+    const blockedPage = await context.newPage();
+    blockedPage.on("pageerror", e => pageErrors.push("blocked: " + e.message));
+    await blockedPage.goto(base + "/", {waitUntil:"domcontentloaded"});
+    for (const width of [520,1100]) for (const theme of ["dark","light"]) {
+      const blocked = await blockedPage.evaluate(({width,theme}) => {
+        document.documentElement.removeAttribute("data-wb-only");
+        document.documentElement.dataset.theme = theme;
+        document.getElementById("convo-frame").style.width = width + "px";
+        const convo = document.getElementById("convo"), entries = convo.querySelector(".centries");
+        convo.querySelector(".clive").replaceChildren();
+        document.getElementById("apbox").replaceChildren();
+        entries.innerHTML = '<div class="blocked-wrapped-report" style="line-height:20px"><div style="overflow:hidden">' +
+          'Wrapped report paragraph. '.repeat(25) +
+          '<span id="blocked-last-line" style="display:block;white-space:nowrap">' + 'W'.repeat(180) + '</span></div></div>' +
+          '<details class="d-turn" data-conv-turn="1"><summary class="conv-row d-turn-sum"><span class="row-icon">›</span><span class="row-content">Trace after wrapped report</span></summary>' +
+          '<div data-conv-turn-drawer><span data-agent-id="ag-codex" data-agent-action="spawn" data-agent-harness="codex"></span></div></details>';
+        convo.scrollTop = 0;
+        WsEdgeBadges.sync();
+        const summary = entries.querySelector("summary"), chip = summary.edgeBadge;
+        const anchor = summary.getBoundingClientRect(), r = chip.getBoundingClientRect(), frame = convo.getBoundingClientRect();
+        const range = document.createRange(); range.selectNodeContents(document.getElementById("blocked-last-line"));
+        const obstacle = range.getBoundingClientRect();
+        const preferredTop = anchor.top - 16;
+        const fullyBlocked = obstacle.top < preferredTop + 20 && obstacle.bottom > preferredTop &&
+          obstacle.left - anchor.left < r.width && anchor.right - obstacle.right < r.width;
+        const geometry = () => [convo,...convo.querySelectorAll("*")].map(el => {
+          const b = el.getBoundingClientRect(); return [b.x,b.y,b.width,b.height];
+        });
+        const before = geometry(), layer = chip.parentElement;
+        layer.style.display = "none";
+        const after = geometry();
+        layer.style.display = "";
+        const intersects = b => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top;
+        const overlaps = [];
+        const walker = document.createTreeWalker(convo,NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node=walker.nextNode())) {
+          if (!node.textContent.trim() || !node.parentElement.checkVisibility()) continue;
+          range.selectNodeContents(node);
+          if ([...range.getClientRects()].some(intersects)) overlaps.push(node.textContent.slice(0,60));
+        }
+        for (const el of convo.querySelectorAll("svg,.row-icon,.arr,input,button:not(.wbc-toggle)")) {
+          if (el.checkVisibility() && intersects(el.getBoundingClientRect())) overlaps.push(el.tagName);
+        }
+        return {before,after,fullyBlocked,overlaps,anchor:anchor.toJSON(),obstacle:obstacle.toJSON(),chip:r.toJSON(),shift:r.top-preferredTop,
+          visible:chip.checkVisibility() && getComputedStyle(chip).visibility !== "hidden",
+          within:r.left>=frame.left && r.right<=frame.right && r.top>=frame.top && r.bottom<=frame.bottom};
+      }, {width,theme});
+      assert.equal(blocked.fullyBlocked,true,"fixture fills the entire preferred seam: " + JSON.stringify({anchor:blocked.anchor,obstacle:blocked.obstacle,chip:blocked.chip}));
+      assert.equal(blocked.visible,true,"blocked-seam chip stays visible");
+      assert.equal(blocked.within,true,"fallback stays within conversation bounds");
+      assert.notEqual(blocked.shift,0,"fully blocked seam requires vertical clearance");
+      assert.deepEqual(blocked.overlaps,[],"fallback avoids all painted text and controls");
+      assert.deepEqual(blocked.after,blocked.before,"blocked-seam fallback keeps layout delta 0.00px");
+    }
+    await blockedPage.close();
     await page.evaluate(() => { document.getElementById("convo-frame").style.width = "500px"; });
 
     if (shotsDir) {
