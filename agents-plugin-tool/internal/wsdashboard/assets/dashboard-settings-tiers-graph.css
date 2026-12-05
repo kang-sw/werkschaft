@@ -80,8 +80,8 @@
 .tr-card .tr-add-group:hover { background: color-mix(in srgb, var(--wb-primary) 15%, transparent) !important; color: var(--wb-primary) !important; }
 
 .tr-card .graph { gap: 0 34px; }
-.tr-card .node { gap: 6px; padding: 3px 14px 3px 11px; transition: background .12s, opacity .18s, box-shadow .12s; }
-.tr-card .node .nm { font-size: 12.5px; }
+.tr-card .node { gap: 5px; padding: 3px 10px 3px 9px; transition: background .12s, opacity .18s, box-shadow .12s; }
+.tr-card .node .nm { font-size: 12px; }
 /* leaf role: compact dot in its destination hue */
 .tr-card .node.kind-role .dot { background: var(--h); box-shadow: 0 0 0 2px color-mix(in srgb, var(--h) 18%, transparent); }
 /* built-in group: solid 3px left bar, hue-tinted body */
@@ -93,7 +93,7 @@
 .tr-card .node.kind-user .dot { width: 7px; height: 7px; border-radius: 1.5px; transform: rotate(45deg); background: transparent; box-shadow: inset 0 0 0 1.5px var(--h); margin: 0 1px 0 0; }
 /* trailing micro-indicators */
 .tr-card .node .cnt { font-size: 10px; color: var(--tr-dim); min-width: 10px; text-align: right; }
-.tr-card .node .szl { flex: none; font: 700 9.5px var(--wb-mono); color: var(--tr-dim); min-width: 14px; text-align: right; }
+.tr-card .node .szl { flex: none; font: 700 9.5px var(--wb-mono); color: var(--tr-dim); min-width: 10px; text-align: right; }
 .tr-card .node .pin { flex: none; width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, var(--h) 20%, transparent); box-shadow: inset 0 0 0 1.5px var(--h); cursor: grab; transition: transform .12s; }
 .tr-card .port { background: color-mix(in srgb, var(--h) 42%, var(--wb-muted)); }
 .tr-card .node:hover .port, .tr-card .node.lit .port { background: var(--h); }

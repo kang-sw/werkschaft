@@ -130,7 +130,10 @@
     card.setAttribute("role", "button");
     const title = roleTitle(node);
     card.setAttribute("aria-label", title);
-    const unavail = (node.routes || []).find(function (r) { return !(M.isDynamicRoute && M.isDynamicRoute(r)) && r.unavailable; });
+    const activeRoutes = node.size
+      ? (node.routes || []).filter(function (r) { return r.size === node.size; })
+      : (node.routes || []);
+    const unavail = activeRoutes.find(function (r) { return !(M.isDynamicRoute && M.isDynamicRoute(r)) && r.unavailable; });
     card.title = unavail ? unavail.unavailable : node.name;
     if (unavail) {
       card.classList.add("unavail");
