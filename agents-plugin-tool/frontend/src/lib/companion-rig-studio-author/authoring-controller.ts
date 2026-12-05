@@ -25,7 +25,7 @@ interface AuthoringOptions {
 /** Owns only authoring state. Persisted mutations all use the classic history manager. */
 export function createStudioAuthoringController(S: StudioBridge, options: AuthoringOptions) {
   let previewAsset: StudioAsset | undefined;
-  let clipboard: HumanoidPose | undefined;
+  let clipboard: HumanoidPose | undefined, clipboardHips: [number, number, number] | undefined;
   let locks: KeyframeLocks | undefined, identity = "";
   let editing = false, autoAfterEdit = false;
   let draggingBone = false;
@@ -84,31 +84,38 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       return draft.edit(next, at());
     } catch (error) { notify(error); return false; }
   }
-  function cue(step: readonly unknown[], base = document()) {
-    if (!base) return false;
-    // Spatial channel writes replace only their matching channel at this time.
-    // Bone/pose channel merging is performed by insertKeyframe's per-bone deduper.
+  function writeCues(base: ClipV2Document, cues: readonly (readonly unknown[])[]) {
+    // Preserve expressions for untouched channels and replace spatial writes at this time.
     const channel = (s: readonly unknown[]) => String(s[0]) + ":" + (["ik", "ik_off", "prop", "expr"].includes(String(s[0])) ? String(s[1]) : "");
-    const spatial = !["bone", "pose"].includes(String(step[0]));
-    const frames = readKeyframes(base).map(frame => ({ ...frame, steps: frame.atS === at() && spatial
-      ? frame.steps.filter(s => channel(s) !== channel(step)) : frame.steps }));
-    const cleaned = { ...base, steps: frames.flatMap(frame => [["at", frame.atS], ...frame.steps.map(s => [...s])]) };
-    return edit(insertKeyframe(cleaned, at(), [step]));
+    const channels = new Set(cues.filter(step => !["bone", "pose"].includes(String(step[0]))).map(channel));
+    const frames = readKeyframes(base).map(frame => ({ ...frame, steps: frame.atS === at()
+      ? frame.steps.filter(step => !channels.has(channel(step))) : frame.steps }));
+    const cleaned = { ...base, steps: frames.flatMap(frame => [["at", frame.atS], ...frame.steps.map(step => [...step])]) };
+    return insertKeyframe(cleaned, at(), cues);
+  }
+  function cue(step: readonly unknown[], base = document()) {
+    return !!base && edit(writeCues(base, [step]));
   }
   function poseAction(action: PoseAction) {
     const pose = S.stage?.getHumanoidPose?.() ?? {};
-    if (action === "copy") { clipboard = copyPose(pose); return; }
+    const hips = S.stage?.getAuthorHipsPosition?.();
+    if (action === "copy") {
+      clipboard = copyPose(pose); clipboardHips = hips ? [...hips] : undefined; return;
+    }
     const base = document();
     if (!base || !writable()) return;
     const selected = S.stage?.getSelectedAuthorBone?.();
     const next = action === "reset" ? resetPose(pose, selected ?? undefined)
       : action === "mirror" ? mirrorPose(pose) : clipboard ? pastePose(pose, clipboard, Object.keys(pose)) : undefined;
-    if (next) {
-      if (action === "reset" && selected) cue(["bone", selected, ...next[selected]!, { dur: 0 }]);
-      else cue(["pose", next, { dur: 0 }]);
-    }
-    panel?.sync();
+    if (!next) return;
+    const cues: unknown[][] = [action === "reset" && selected
+      ? ["bone", selected, ...next[selected]!, { dur: 0 }] : ["pose", next, { dur: 0 }]];
+    const nextHips = action === "reset" && (!selected || selected === "hips") ? [0, 0, 0]
+      : action === "mirror" && hips ? [-hips[0], hips[1], hips[2]] : action === "paste" ? clipboardHips : undefined;
+    if (nextHips) cues.push(["hips", nextHips, { dur: 0 }]);
+    edit(writeCues(base, cues)); panel?.sync();
   }
+
   function key() {
     if (!writable()) return;
     if (!draft.commit()) {
@@ -279,9 +286,9 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       const change = S.stage?.getAuthorBoneEdit?.();
       if (!change) return false;
       const base = document(); if (!base) return false;
-      let next = insertKeyframe(base, at(), [["bone", change.bone, ...change.rotation, { dur: 0 }]]);
-      if (change.position) next = insertKeyframe(next, at(), [["hips", change.position, { dur: 0 }]]);
-      edit(next); panel?.sync(); return true;
+      const cues: unknown[][] = [["bone", change.bone, ...change.rotation, { dur: 0 }]];
+      if (change.position) cues.push(["hips", change.position, { dur: 0 }]);
+      edit(writeCues(base, cues)); panel?.sync(); return true;
     },
     retime, syncPanel: () => panel?.sync(),
   };

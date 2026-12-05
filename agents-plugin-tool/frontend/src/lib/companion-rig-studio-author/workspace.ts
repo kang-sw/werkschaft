@@ -234,7 +234,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       item.diskInvalid = false; history.syncItemDirty(item);
     });
     const range = partialLoop(checked.document.loop);
-    if (range) rememberedLoops.set(item.key, range); else rememberedLoops.delete(item.key);
+    if (range) rememberedLoops.set(item.key, range); else if (checked.document.loop !== false) rememberedLoops.delete(item.key);
     drawerUi.closePopovers();
     refresh(); release();
   }
