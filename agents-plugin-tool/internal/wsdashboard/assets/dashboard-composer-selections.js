@@ -309,6 +309,7 @@
     var popup = ensureBoardPopup();
     // A board target closes through its own adapter before this selection takes ownership.
     if (popup.isOpen()) popup.close("switch");
+    p.voiceInput = !!(p.voiceInput || p.edit && p.edit.voiceInput);
     lockMention(); mbtn.hidden = true;
     popup.open({
       key: "mention:" + (p.edit ? p.edit.key : Date.now()), kind: "selection",
@@ -319,7 +320,11 @@
       anchorRect: { left: p.screenX, right: p.screenX, top: p.screenY, bottom: p.screenY, width: 0, height: 0 },
       hasAttachments: function () { return p.images.length > 0; },
       onInput: function (state) {
-        if (mpend === p) mpend.voiceInput = state.voiceInput;
+        if (mpend === p) {
+          p.comment = state.text; p.commentMentions = state.commentMentions || [];
+          p.voiceInput = state.voiceInput;
+          queueDraft();
+        }
         recomputeVoiceInput();
       },
       onApply: function (state) { finishSelection(state, true); },
@@ -345,6 +350,16 @@
       saveMention(p, true); renderChips(); queueDraft();
     }
     hideMention(true); recomputeVoiceInput();
+  }
+  // Snapshot the protected editor before departure without attaching a quote
+  // that has never received a memo. Reuse its bundle on repeated autosaves.
+  function snapshotSelectionMemo() {
+    var p = mpend;
+    if (!p || !p.locked || p.rid !== rid || !mnote) return;
+    p.comment = mnote.value;
+    if (!p.edit && !p.comment.trim() && !p.images.length) return;
+    p.edit = saveMention(p, true).s;
+    recomputeVoiceInput();
   }
   function syncHostMention() {
     mraf = 0;

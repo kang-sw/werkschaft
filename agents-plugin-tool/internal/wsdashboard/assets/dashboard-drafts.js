@@ -165,6 +165,7 @@
     });
   }
   function readDraft() {
+    if (typeof snapshotSelectionMemo === "function") snapshotSelectionMemo();
     var b = region("board"), open = draftOpenOut(openState);
     var prefix = inlineEditor() ? "" : selectionPrefix(bselections);
     var shift = function (r) { return Object.assign({}, r, { start: r.start + prefix.length, end: r.end + prefix.length }); };
