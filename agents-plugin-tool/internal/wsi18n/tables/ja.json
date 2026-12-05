@@ -111,8 +111,6 @@
   "cvgal.add": "タブを追加",
   "cvgal.label": "会話ギャラリー",
   "cvgal.strip": "会話タブ",
-  "cvgal.wheel": "ホイール ↑← ↓→",
-  "cvgal.wheel.title": "このバーの上でマウスホイールを回すと前後のタブへ移動します",
   "drawer.panels": "サイドパネル",
   "drawer.settings": "UI 設定",
   "entry.act.copied": "コピーしました",
@@ -287,7 +285,6 @@
   "hover.ctx": "コンテキストウィンドウ",
   "hover.effort": "記録された推論強度: {0}",
   "hover.exec.breakdown": "直接 {0} · サブエージェント {1}",
-  "hover.history": "観測モデルの履歴",
   "hover.lastobserved": "最終観測",
   "hover.lastturn": "前のターン",
   "hover.metric.children": "サブエージェント",
@@ -957,8 +954,6 @@
   "js.cvgal.kind.web": "Web",
   "js.cvgal.main.sub": "ページ0 · 常に開いており閉じられません",
   "js.cvgal.split": "分割タブ",
-  "js.cvgal.wheel.next": "次のタブ ▶",
-  "js.cvgal.wheel.prev": "◀ 前のタブ",
   "js.dc.confirm.approve": "承認",
   "js.dc.confirm.bundle_approve": "{0}分間一括承認",
   "js.dc.confirm.bundle_duration": "{0}分間",
@@ -6407,5 +6402,6 @@
   "wt.cleanup": "クリーンアップを依頼",
   "wt.cleanup.noadapter": "このセッションには依頼できるホストアダプターがありません",
   "wt.cleanup.title": "未使用の worktree のクリーンアップをセッションに依頼",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "wb.topic.actions": "トピックの操作"
 }

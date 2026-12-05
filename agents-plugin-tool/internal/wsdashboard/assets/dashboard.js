@@ -207,7 +207,7 @@
     } catch (e) { return false; /* full or denied */ }
   }
   var STAGE_FILL_KEY = "ws.dashboard.stageFill";
-  function parseStageFill(v) { return v === true || v === "1" || v === "true"; }
+  function parseStageFill(v) { return v === null || typeof v === "undefined" || v === true || v === "1" || v === "true"; }
   var stageFill = parseStageFill(load(STAGE_FILL_KEY));
   if (stageFill) root.setAttribute("data-stage-fill", "");
   var EXTRA_MOTION_KEY = "ws.dashboard.extraMotion";
@@ -512,7 +512,6 @@
   var TAB = { entries: "convo", convlive: "convo", board: "board" };
   var PANE = { convo: "convo", board: "bcol" };
   var fpane = $("files"), chead = $("chead"), filesSeen = false, filesTab = null, filesSheet = null;
-  syncChead();
   function paneShown(id) {
     var el = $(id);
     if (!el || cvOff(id)) return false;
@@ -661,7 +660,7 @@
     stageFill = next;
     if (root.hasAttribute("data-stage-fill") !== next) root.toggleAttribute("data-stage-fill", next);
     q(".board-stage-fill").forEach(function (b) { b.setAttribute("aria-pressed", String(next)); });
-    if (user) save(STAGE_FILL_KEY, next ? "1" : null);
+    if (user) save(STAGE_FILL_KEY, next ? "1" : "0");
     if (!changed && !user) return;
     doc.dispatchEvent(new CustomEvent("ws-stage-fill", { detail: { fill: next } }));
     if (typeof galNarrow !== "undefined" && galNarrow && typeof queueGallery === "function") queueGallery();

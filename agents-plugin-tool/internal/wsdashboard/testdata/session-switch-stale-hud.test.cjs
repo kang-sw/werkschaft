@@ -20,7 +20,6 @@ const statusSrc = readAssetSource('wsdashboard', 'dashboard-composer-status.js')
 const resetSrc = readAssetSource('wsdashboard', 'dashboard-session-reset.js');
 const swapSrc = readAssetSource('wsdashboard', 'dashboard-session-swap.js');
 const lifeSrc = readAssetSource('wsdashboard', 'dashboard-lifecycle.js');
-const convSrc = readAssetSource('wsdashboard', 'dashboard-conversation.js');
 const leadsSrc = readAssetSource('wsdashboard', 'dashboard-leads.js');
 const wpSrc = readAssetSource('wsdashboard', 'dashboard-workpanel.js');
 const gitSrc = readAssetSource('wsdashboard', 'dashboard-git.js');
@@ -602,7 +601,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   assert.equal(roots.querySelector('.hud-node').getAttribute('data-id'), 'f2');
 });
 
-test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory-popover, Workpanel, and Git page cleanly without extra idle fetches', async () => {
+test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, and Git page cleanly without extra idle fetches', async () => {
   const root = makeEl('html');
   root.setAttribute('data-rid', 'A');
   root.setAttribute('data-hosted', '1');
@@ -615,9 +614,6 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory
   const apbox = makeEl('div', 'apbox'); apbox.id = 'apbox'; apbox.hidden = false; apbox.appendChild(makeEl('div', 'apcard'));
   const rHead = makeEl('div', 'r-head'); rHead.id = 'r-head';
   const rEntries = makeEl('div', 'r-entries'); rEntries.id = 'r-entries';
-  const mhBtn = makeEl('button', 'chip modelhistory-trigger'); mhBtn.setAttribute('aria-expanded', 'true');
-  const mhTpl = makeEl('template', 'shp-source modelhistory-source'); mhTpl.innerHTML = '<div>A history</div>';
-  rEntries.appendChild(mhBtn); rEntries.appendChild(mhTpl);
   const rConvlive = makeEl('div', 'r-convlive'); rConvlive.id = 'r-convlive';
   const rTree = makeEl('div', 'r-tree'); rTree.id = 'r-tree';
   const composerPills = makeEl('div', 'composer-pills'); composerPills.id = 'composer-pills';
@@ -727,8 +723,6 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory
   };
   ctx.window.fetch = ctx.fetch;
 
-  const mhStart = convSrc.indexOf('  var modelHistoryPop = null, modelHistoryOpen = false;');
-  assert.ok(mhStart > 0);
   ctx._makeEl = makeEl;
   const resetStub =
     'var lead = { st: null, busy: false, again: false, gone: false, key: "", cards: {}, answered: {}, need: null, approvalChanged: false };\n' +
@@ -736,14 +730,13 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory
   vm.createContext(ctx);
   vm.runInContext(
     scopeSrc + '\n' + resetStub +
-    convSrc.slice(mhStart) + '\n' +
     leadsSrc + '\n' +
     wpSrc + '\n' +
     gitSrc + '\n' +
     gpSrc + '\n' +
     wtSrc + '\n' +
     'function _testState() {\n' +
-    '  return { modelHistoryOpen, modelHistoryPop, composerPop, quotaState, handedEl, lead, wpNotes, wpManuals, wpOpenNotes, gpRefData, gpLedger, gl, gw };\n' +
+    '  return { composerPop, quotaState, handedEl, lead, wpNotes, wpManuals, wpOpenNotes, gpRefData, gpLedger, gl, gw };\n' +
     '}\n',
     ctx
   );
@@ -751,7 +744,6 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory
   fetches.length = 0;
 
   // Open popovers + commit window + set stale handedEl & in-flight leadFetch in session A
-  vm.runInContext('modelHistoryToggle(doc.querySelector(".modelhistory-trigger"))', ctx);
   vm.runInContext('composerPop.slot = "model"; composerDrawPop(); composerPop.busy = true;', ctx);
   vm.runInContext('lead.st = { id: "A", lead: true, status: "handed_off", handed: "ws resume A" }; handedDraw({ handed: "ws resume A" }); lead.approvalChanged = true;', ctx);
   vm.runInContext('quotaState.busy = true; quotaState.sig = "ready";', ctx);
@@ -761,8 +753,6 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory
   assert.equal(tkCalls.length, 1);
 
   let st = ctx._testState();
-  assert.equal(st.modelHistoryOpen, true);
-  assert.equal(st.modelHistoryPop.hidden, false);
   assert.equal(st.composerPop.portal.hidden, false);
   assert.ok(st.handedEl && st.handedEl.isConnected);
   assert.equal(st.gw.back.hidden, false);
@@ -775,9 +765,6 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory
   tkCalls.shift().cb(200, { id: 'A', lead: true, status: 'running', approvals: [{ id: 'stale-ap', tool: 'bash' }] });
 
   st = ctx._testState();
-  assert.equal(st.modelHistoryOpen, false, '#modelhistory-popover closes on reset');
-  assert.equal(st.modelHistoryPop.hidden, true);
-  assert.equal(mhBtn.getAttribute('aria-expanded'), 'false');
 
   assert.equal(st.composerPop.slot, '', 'composerPop closes on reset');
   assert.equal(st.composerPop.busy, false);

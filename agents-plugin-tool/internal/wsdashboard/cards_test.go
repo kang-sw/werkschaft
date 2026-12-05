@@ -263,6 +263,79 @@ process.stdout.write(bad.join("\n"));
 `)
 }
 
+// Both server-rendered toolbar layouts must route actions through the topic
+// header. Similar controls inside document content must remain inert.
+func TestTopicHeaderActions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	data, err := dashboardTestAsset("assets/cards.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := json.Marshal(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runNode(t, "topic header actions", "var CARDS = "+string(src)+";\n"+cardsDOM+`
+[false, true].forEach(function (wrapped) {
+  var A, B, store = {}, mode = wrapped ? "wrapped" : "direct";
+  boot(store, function () {
+    A = topic("a", 300); B = topic("b", 200);
+    if (wrapped) [A, B].forEach(function (sec) {
+      var bar = sec.querySelector(".tbar"), actions = mk("span.wb-tbar-actions");
+      // The server renders these controls before cards.js decorates the topic.
+      ["tpin", "t-fold", "t-raise", "d-max", "d-min"].forEach(function (cls) {
+        actions.appendChild(mk("button.ibtn." + cls));
+      });
+      actions.appendChild(bar.querySelector(".tnote-toggle"));
+      bar.appendChild(actions);
+    });
+    return [A, B, reply()];
+  });
+  function click(button) {
+    var root = page.W.gallery().contains(button) ? page.W.gallery() : page.board;
+    root.fire("click", {target: button, preventDefault: function () {}});
+  }
+  function action(sec, cls) { click(sec.querySelector(".tophead ." + cls)); }
+  page.W.decorate(); page.W.decorate();
+  ["tpin", "t-fold", "t-raise", "d-max", "d-min"].forEach(function (cls) {
+    check(mode + " repeated decoration keeps one " + cls, B.querySelectorAll(".tophead ." + cls).length, 1);
+  });
+  action(B, "t-fold");
+  check(mode + " fold changes the whole topic", B.getAttribute("data-size"), "fold");
+  action(B, "t-fold");
+  check(mode + " unfold restores the topic", B.getAttribute("data-size"), "base");
+  now += 1000;
+  action(B, "t-raise");
+  check(mode + " raise moves the topic to the ordinary head", names(page.board).slice(1, 3), ["b", "a"]);
+  action(B, "d-max");
+  check(mode + " maximize uses the topic sheet", B.hasAttribute("data-max"), true);
+  action(B, "d-min");
+  check(mode + " back leaves the topic sheet", B.hasAttribute("data-max"), false);
+  action(B, "tpin");
+  check(mode + " pin docks the original topic", [pinsOf(), page.W.gallery().contains(B)], [["b"], true]);
+  action(B, "tpin");
+  check(mode + " unpin returns the original topic", [pinsOf(), page.board.contains(B)], [[], true]);
+
+  // A document can contain toolbar-looking markup; delegation must not treat
+  // these body buttons as owner controls.
+  var fake = mk("div.tbar"), body = mk("div.doc-body", {}, [fake]);
+  A.appendChild(body);
+  var order = names(page.board);
+  ["tpin", "t-fold", "t-raise", "d-max", "d-min"].forEach(function (cls) {
+    var button = mk("button." + cls);
+    fake.appendChild(button);
+    click(button);
+    check(mode + " body " + cls + " cannot mutate its topic",
+      [pinsOf(), A.getAttribute("data-size"), A.hasAttribute("data-max"), names(page.board)],
+      [[], "base", false, order]);
+  });
+});
+process.stdout.write(bad.join("\n"));
+`)
+}
+
 func TestBoardTopicRevealUsesFoldOwner(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

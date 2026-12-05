@@ -111,8 +111,6 @@
   "cvgal.add": "Add tab",
   "cvgal.label": "Conversation gallery",
   "cvgal.strip": "Conversation tabs",
-  "cvgal.wheel": "Wheel ↑← ↓→",
-  "cvgal.wheel.title": "Scroll the mouse wheel over this strip to move to the previous or next tab",
   "drawer.panels": "side panels",
   "drawer.settings": "UI settings",
   "entry.act.copied": "Copied",
@@ -287,7 +285,6 @@
   "hover.ctx": "Context window",
   "hover.effort": "Recorded effort: {0}",
   "hover.exec.breakdown": "direct {0} · subagents {1}",
-  "hover.history": "Observed model history",
   "hover.lastobserved": "Last observed",
   "hover.lastturn": "Last turn",
   "hover.metric.children": "subagents",
@@ -957,8 +954,6 @@
   "js.cvgal.kind.web": "Web",
   "js.cvgal.main.sub": "Page 0 · always open, cannot be closed",
   "js.cvgal.split": "Split tab",
-  "js.cvgal.wheel.next": "Next tab ▶",
-  "js.cvgal.wheel.prev": "◀ Previous tab",
   "js.dc.confirm.approve": "Approve",
   "js.dc.confirm.bundle_approve": "Approve {0}m",
   "js.dc.confirm.bundle_duration": "{0}m",
@@ -6407,5 +6402,6 @@
   "wt.cleanup": "Request cleanup",
   "wt.cleanup.noadapter": "this session has no live host adapter to ask",
   "wt.cleanup.title": "ask the session to clean up unused worktrees",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "wb.topic.actions": "Topic actions"
 }

@@ -1,6 +1,6 @@
   // User dots own only #conv-user-dots. The right group belongs to the host.
   var cvStrip = null, cvDots = null, cvMain = null, cvDotEls = Object.create(null), cvNav = null;
-  var cvAdd = null, cvPlus = null, cvLaunch = null, cvHint = null, cvHintText = "", cvHintTimer = 0;
+  var cvAdd = null, cvPlus = null, cvLaunch = null;
   var cvPrev = null;
   var CV_KIND = { terminal: "js.cvgal.kind.terminal", explorer: "js.cvgal.kind.explorer", web: "js.cvgal.kind.web" };
   // One column (#grid[data-cv-unified]) the strip also selects the board
@@ -228,14 +228,6 @@
     return { iconHref: chips[0].iconHref, iconState: chips[0].iconState, title: refs.length > 1 ? chips.map(function (c) { return c.title; }).join(" + ") : chips[0].title,
       sub: refs.length > 1 ? wsT("js.cvgal.split") : first && CV_KIND[first.kind] ? wsT(CV_KIND[first.kind]) : "", chips: chips };
   }
-  function cvHintReset() { cvHintTimer = 0; if (!cvHint) return; cvHint.removeAttribute("data-step"); cvHint.textContent = cvHintText; }
-  function cvHintStep(dir) {
-    if (!cvHint) return;
-    cvHint.setAttribute("data-step", dir < 0 ? "left" : "right");
-    cvHint.textContent = wsT(dir < 0 ? "js.cvgal.wheel.prev" : "js.cvgal.wheel.next");
-    clearTimeout(cvHintTimer);
-    cvHintTimer = setTimeout(cvHintReset, 380);
-  }
   function cvMainClick() { cvReveal(G.CV_MAIN); }
   function cvAddClick() { cvReveal(G.PLUS); }
   function cvBindAdd() {
@@ -262,8 +254,6 @@
     cvStrip = cvRoot.querySelector('[id="conv-strip"]');
     cvDots = cvRoot.querySelector('[id="conv-user-dots"]');
     cvMain = cvRoot.querySelector('[id="conv-sys-group"] button[data-tab-id="main"]');
-    cvHint = cvRoot.querySelector('[id="conv-wheel-hint"]');
-    cvHintText = cvHint ? cvHint.textContent : "";
     cvMain.addEventListener("click", cvMainClick);
     if (cvRight()) cvRight().addEventListener("click", cvMirrorClick);
     cvBindAdd();
@@ -283,8 +273,7 @@
       hidePreview: function () { if (cvPrev) cvPrev.hide(); },
       isBlocked: function () { return !cv || overviewOn || !!(dg && dg.on); },
       isWheelBlocked: function () { return !cv || overviewOn; },
-      canReveal: function () { return !!cv && !(dg && dg.on); },
-      onWheelStep: cvHintStep
+      canReveal: function () { return !!cv && !(dg && dg.on); }
     });
     cvNav.bind();
     if (window.WsGalPreview && window.WsGalPreview.createController) {
@@ -313,7 +302,6 @@
     }
     if (cvLaunch) { cvLaunch.reset(); cvLaunch.destroy(); }
     if (cvPlus && cvPlus.parentNode) cvPlus.parentNode.removeChild(cvPlus);
-    clearTimeout(cvHintTimer); cvHintReset();
-    cvStrip = cvDots = cvMain = cvNav = cvAdd = cvPlus = cvLaunch = cvHint = cvPrev = null;
+    cvStrip = cvDots = cvMain = cvNav = cvAdd = cvPlus = cvLaunch = cvPrev = null;
     cvDotEls = Object.create(null); cvMirror = Object.create(null);
   }

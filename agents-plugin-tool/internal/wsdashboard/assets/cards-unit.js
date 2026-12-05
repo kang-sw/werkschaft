@@ -2,21 +2,22 @@
     function decorateTopic(sec, inGallery) {
       var head = child(sec, "tophead"), bar = head && child(head, "tbar");
       if (!bar) return;
+      var actions = child(bar, "wb-tbar-actions") || bar;
       var r = topics[sec.getAttribute("data-topic")], on = !!(r && docked(r) && r.el === sec);
-      var b = child(bar, "tpin");
+      var b = child(actions, "tpin");
       if (!b) {
         b = ibtn("tpin", "pin", wsT("js.card.pin"));
-        bar.insertBefore(b, child(bar, "tnote-toggle"));
+        actions.insertBefore(b, child(actions, "tnote-toggle"));
       }
       [["t-fold", "chevron-down", "js.card.fold"], ["t-raise", "arrow-up-to-line", "js.card.raise"], ["d-max", "maximize-2", "js.card.max"], ["d-min", "minimize-2", "js.card.back"]].forEach(function (a) {
-        if (!child(bar, a[0])) bar.insertBefore(ibtn(a[0], a[1], wsT(a[2])), child(bar, "tnote-toggle"));
+        if (!child(actions, a[0])) actions.insertBefore(ibtn(a[0], a[1], wsT(a[2])), child(actions, "tnote-toggle"));
       });
       // Keep the audit refresh immediately left of the pencil after decoration.
-      var audit = child(bar, "wb-topic-audit"), pencil = child(bar, "tnote-toggle");
-      if (audit && pencil && audit.nextElementSibling !== pencil) bar.insertBefore(audit, pencil);
+      var audit = child(actions, "wb-topic-audit"), pencil = child(actions, "tnote-toggle");
+      if (audit && pencil && audit.nextElementSibling !== pencil) actions.insertBefore(audit, pencil);
       if (auditUI) auditUI.decorate(sec);
       sec.setAttribute("data-size", r && r.folded ? "fold" : "base");
-      child(bar, "t-fold").setAttribute("aria-expanded", String(!(r && r.folded)));
+      child(actions, "t-fold").setAttribute("aria-expanded", String(!(r && r.folded)));
       b.setAttribute("aria-pressed", String(on));
       if (on) sec.setAttribute("data-docked", ""); else sec.removeAttribute("data-docked");
       if (inGallery) filtered(sec, false);
@@ -144,7 +145,17 @@
   }
   function child(el, cls) {
     for (var n = el.firstElementChild; n; n = n.nextElementSibling) if (n.classList.contains(cls)) return n;
-    return null;
+    var actions = el.classList.contains("tbar") && el.querySelector(".wb-tbar-actions");
+    return actions ? child(actions, cls) : null;
+  }
+  // Native and decorated topic headers share actions, either directly on the
+  // toolbar or inside its hover-expanding group. Ignore buttons in topic bodies.
+  function topicActionBar(btn) {
+    var bar = btn && btn.parentNode;
+    if (bar && bar.classList && bar.classList.contains("wb-tbar-actions")) bar = bar.parentNode;
+    if (!bar || !bar.classList || !bar.classList.contains("tbar")) return null;
+    var head = bar.parentNode, sec = head && head.parentNode;
+    return head && head.classList && head.classList.contains("tophead") && sec && sec.matches && sec.matches("section.topic[data-topic]") ? bar : null;
   }
   // pinTopic docks a topic on a new page (shown) or undocks it back to the
   // board, as a card's pin button does.

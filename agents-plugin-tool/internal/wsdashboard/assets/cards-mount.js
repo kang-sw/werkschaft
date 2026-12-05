@@ -329,9 +329,9 @@
             return;
           }
           var b = e.target.closest && e.target.closest(".tpin");
-          if (b && b.parentNode.classList.contains("tbar")) pinTopic(b.parentNode.closest("section.topic"), b.getAttribute("aria-pressed") !== "true");
+          if (topicActionBar(b)) pinTopic(b.closest("section.topic"), b.getAttribute("aria-pressed") !== "true");
           var action = e.target.closest && e.target.closest(".t-fold, .t-raise");
-          if (action && action.parentNode.classList.contains("tbar")) {
+          if (topicActionBar(action)) {
             var u = topicUnit(action.closest("section.topic"));
             if (action.classList.contains("t-fold")) foldUnit(u, !u.folded); else raise(u);
           }

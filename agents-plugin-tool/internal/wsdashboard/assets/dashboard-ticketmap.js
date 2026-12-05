@@ -1030,7 +1030,6 @@
       if (rp && rp.P) railPopClose(false);
       [rgit, rdel, rsleep].forEach(function (m) { if (m && m.el && m.el.open) m.close(); });
       if (gw && gw.back && !gw.back.hidden) gwClose();
-      if (modelHistoryOpen) modelHistoryClose(false);
       if (drawer && drOpen) drSetOpen(false);
       if (window.WsCards && window.WsCards.dismissFiles) window.WsCards.dismissFiles();
     }

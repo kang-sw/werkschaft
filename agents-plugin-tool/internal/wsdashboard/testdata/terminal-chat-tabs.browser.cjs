@@ -5,7 +5,7 @@ const [base, controlURL] = process.argv.slice(2);
 const shots = process.env.WS_CHAT_TERM_SHOTS;
 
 // Terminals beside the conversation live in the conversation gallery: the
-// strip's + popover opens one in a new tab (a terminal card on its own page),
+// strip's persistent + page opens one in a new tab (a terminal card on its own page),
 // the strip's dots switch pages and their x closes a tab.
 const CONV_TERM = '#conv-pages .bcard[data-kind="terminal"]';
 const ACTIVE_TERM = '#conv-pages .conv-page-panel:not([data-cv-off]) .bcard[data-kind="terminal"]';
@@ -81,7 +81,11 @@ async function addTerm(p) {
     assert.equal(await page.locator(MAIN_DOT).getAttribute('aria-selected'), 'true');
     assert.equal(await page.evaluate(() => window.wsCanCacheSession()), true);
     assert.equal(await page.locator('#agisland').isVisible(), true);
-    assert.equal(await page.locator('#conv-strip .csum').isVisible(), true);
+    assert.equal(await page.locator('#conv-strip .csum, #conv-wheel-hint, .modelhistory-trigger').count(), 0);
+    for (const id of ['conv-tab-strip-meta', 'conv-tab-strip-prev', 'conv-tab-strip-next', 'conv-tab-strip-dots']) {
+      assert.equal(await page.locator('#' + id).count(), 0, 'retired header element is absent: ' + id);
+    }
+    assert.equal(await page.locator('#conv-tab-add').count(), 1, 'header cleanup preserves the launcher');
     assert.equal(await page.locator('.bcard[data-kind="terminal"]').count(), 0);
     await capture('default-ctabs.png');
     await setTheme('light');
@@ -92,12 +96,13 @@ async function addTerm(p) {
     await addTerm(page);
     await page.locator(DOTS).waitFor({ state: 'visible' });
     assert.equal(await page.locator('#conv-plus').isHidden(), true, 'the launcher page yields to the new terminal');
+    assert.equal(await page.locator('#conv-plus').count(), 1, 'launcher stays mounted after creation');
+    assert.equal(await page.locator('#conv-tab-add').isVisible(), true, 'launcher remains available after terminal creation');
     assert.equal(termPosts.length, 1);
     assert.equal(termPosts[0].folder, 'worktree');
     const tabId1 = await page.evaluate(() => window.WsCards.convo.active());
     assert.notEqual(tabId1, 'main');
     assert.equal(await page.locator('#conv-gal').getAttribute('data-cv-active'), tabId1);
-    assert.equal(await page.locator('#conv-strip .csum').isVisible(), true, 'the strip summary stays with the strip');
     assert.equal(await page.locator('#agisland').isVisible(), false);
     assert.equal(await page.locator('#convo').isVisible(), false);
     assert.equal(await page.evaluate(() => window.wsCanCacheSession()), false);

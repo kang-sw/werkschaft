@@ -111,8 +111,6 @@
   "cvgal.add": "Añadir pestaña",
   "cvgal.label": "Galería de conversación",
   "cvgal.strip": "Pestañas de conversación",
-  "cvgal.wheel": "Rueda ↑← ↓→",
-  "cvgal.wheel.title": "Gira la rueda del ratón sobre esta barra para ir a la pestaña anterior o siguiente",
   "drawer.panels": "paneles laterales",
   "drawer.settings": "Ajustes de UI",
   "entry.act.copied": "Copiado",
@@ -287,7 +285,6 @@
   "hover.ctx": "Ventana de contexto",
   "hover.effort": "Esfuerzo registrado: {0}",
   "hover.exec.breakdown": "directas {0} · subagentes {1}",
-  "hover.history": "Historial de modelos observados",
   "hover.lastobserved": "Última observación",
   "hover.lastturn": "Último turno",
   "hover.metric.children": "subagentes",
@@ -957,8 +954,6 @@
   "js.cvgal.kind.web": "Web",
   "js.cvgal.main.sub": "Página 0 · siempre abierta, no se puede cerrar",
   "js.cvgal.split": "Pestaña dividida",
-  "js.cvgal.wheel.next": "Pestaña siguiente ▶",
-  "js.cvgal.wheel.prev": "◀ Pestaña anterior",
   "js.dc.confirm.approve": "Aprobar",
   "js.dc.confirm.bundle_approve": "Aprobar {0} min",
   "js.dc.confirm.bundle_duration": "{0} min",
@@ -6407,5 +6402,6 @@
   "wt.cleanup": "Solicitar limpieza",
   "wt.cleanup.noadapter": "esta sesión no tiene un adaptador de host activo al que preguntar",
   "wt.cleanup.title": "pedir a la sesión que limpie los worktrees sin usar",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "wb.topic.actions": "Acciones del tema"
 }

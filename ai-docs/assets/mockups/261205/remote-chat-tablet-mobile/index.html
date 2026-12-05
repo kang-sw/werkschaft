@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Werkschaft Companion Remote Chat — Tablet &amp; Mobile Redesign Mockup</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="mock-page">
+    <header class="preview-bar" id="preview-bar" aria-label="목업 프리뷰 컨트롤">
+      <div class="preview-brand">
+        <span class="preview-brand-dot" aria-hidden="true"></span>
+        <span>Companion Remote Chat Mockup</span>
+      </div>
+
+      <div class="preview-controls">
+        <div class="seg-group" role="group" aria-label="뷰포트 모드">
+          <button type="button" class="seg-btn" data-set-viewport="desktop-drawer" aria-pressed="true">데스크톱 드로어 (태블릿 + Serve/드래그)</button>
+          <button type="button" class="seg-btn" data-set-viewport="tablet-pwa" aria-pressed="false">태블릿 PWA (Serve 없음)</button>
+          <button type="button" class="seg-btn" data-set-viewport="mobile-pwa" aria-pressed="false">모바일 PWA (390×844)</button>
+        </div>
+
+        <div class="seg-group" role="group" aria-label="데이터 상태">
+          <button type="button" class="seg-btn" data-set-preset="empty" aria-pressed="false">빈 화면 (Empty)</button>
+          <button type="button" class="seg-btn" data-set-preset="active" aria-pressed="true">대화 있음 (Active)</button>
+          <button type="button" class="seg-btn" data-set-preset="retention-gap" aria-pressed="false">이력 누락 배너</button>
+        </div>
+
+        <div class="seg-group" role="group" aria-label="테마">
+          <button type="button" class="seg-btn" data-set-theme="dark" aria-pressed="true">다크</button>
+          <button type="button" class="seg-btn" data-set-theme="light" aria-pressed="false">라이트</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="preview-stage" id="preview-stage" data-viewport="desktop-drawer" aria-live="polite"></main>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
