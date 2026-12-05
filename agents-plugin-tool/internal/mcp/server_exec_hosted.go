@@ -119,9 +119,11 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	cwdArg, _ := args["cwd"].(string)
 	overlay := stringMapArgument(args["env"])
 	readOnly := s.readOnlyAuthority()
+	grants := s.fileWrites.CurrentGrants()
+	reach := execjob.Reach{Roots: grants.ReadRoots, Programs: grants.Programs}
 	var req execjob.HostedLaunch
 	if name == "exec.run" {
-		cwd, err := execjob.ResolveWorkingDir(root, cwdArg)
+		cwd, err := execjob.ResolveWorkingDirRoots(root, reach.Roots, cwdArg)
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
@@ -133,7 +135,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		if readOnly {
 			// A read-only worker's launch is checked and rebuilt, never
 			// passed through (execjob.ReadOnlyArgvLaunch).
-			req, err = execjob.ReadOnlyArgvLaunch(owner, name, root, cwd, argv, s.environ(), overlay)
+			req, err = execjob.ReadOnlyArgvLaunchReach(owner, name, root, cwd, argv, s.environ(), overlay, reach)
 			var refusal *execjob.ErrReadOnlyLaunch
 			if errors.As(err, &refusal) {
 				err = fmt.Errorf("%s: %w", name, err)
@@ -149,18 +151,19 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		// The dashboard composer prepares its launch the same way.
 		line, _ := args["cmd"].(string)
 		if readOnly {
-			req, err = execjob.ReadOnlyShellLaunch(owner, name, root, cwdArg, line, s.environ(), overlay)
+			req, err = execjob.ReadOnlyShellLaunchReach(owner, name, root, cwdArg, line, s.environ(), overlay, reach)
 			var refusal *execjob.ErrReadOnlyLaunch
 			if errors.As(err, &refusal) {
 				err = fmt.Errorf("%s: %w", name, err)
 			}
 		} else {
-			req, err = execjob.ShellLaunch(owner, name, root, cwdArg, line, s.environ(), overlay)
+			req, err = execjob.ShellLaunchReach(owner, name, root, cwdArg, line, s.environ(), overlay, reach)
 		}
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
 	}
+	req.ExtraRoots = reach.Roots
 	req.Async = boolArgument(args["async"])
 	req.StdinOpen = boolArgument(args["stdin_open"])
 	if stdin, ok := args["stdin"].(string); ok {

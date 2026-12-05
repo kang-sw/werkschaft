@@ -175,6 +175,8 @@ func generatedToolDefs() []map[string]any {
 		generatedTool160(),
 		generatedTool161(),
 		generatedTool162(),
+		generatedTool163(),
+		generatedTool164(),
 	}
 }
 func generatedTool0() map[string]any {
@@ -666,6 +668,12 @@ func generatedTool161() map[string]any {
 func generatedTool162() map[string]any {
 	return map[string]any{"description": "Release your active collection and deliver held messages together.", "inputSchema": map[string]any{"properties": map[string]any{"id": stringProperty("Collection id returned by agent.spawn_batch."), "session_key": stringProperty("Your ws session key.")}, "required": []string{"session_key", "id"}, "type": "object"}, "name": "agent.collection_release"}
 }
+func generatedTool163() map[string]any {
+	return map[string]any{"description": "Give an owned descendant an exception within your reach. Paths and commands apply to ws tools immediately; authority and native widening apply at its next idle restart. Text by default; format=json for structured output.", "inputSchema": map[string]any{"properties": map[string]any{"address": stringProperty("Descendant address from agent.spawn or agent.list, including subtree rows."), "authority": stringProperty("workdir-write or full; capped at your level and its parent's."), "extra_commands": map[string]any{"description": "Bare program names for a read-only descendant's ws exec.", "items": map[string]string{"type": "string"}, "maxItems": 16, "type": "array"}, "extra_paths": map[string]any{"description": "Absolute existing paths with read or write access.", "items": map[string]any{"properties": map[string]any{"access": map[string]any{"enum": []string{"read", "write"}, "type": "string"}, "path": map[string]string{"type": "string"}}, "required": []string{"path", "access"}, "type": "object"}, "maxItems": 16, "type": "array"}, "format": map[string]string{"type": "string"}, "note": stringProperty("Reason shown to the descendant and kept in audit history."), "session_key": map[string]string{"type": "string"}}, "required": []string{"session_key", "address"}, "type": "object"}, "name": "agent.grant"}
+}
+func generatedTool164() map[string]any {
+	return map[string]any{"description": "Revoke a grant you or a session below you made on a descendant. Ws tools narrow immediately; native narrowing restarts at its next turn boundary. Text by default; format=json for structured output.", "inputSchema": map[string]any{"properties": map[string]any{"address": map[string]string{"type": "string"}, "all": map[string]string{"type": "boolean"}, "format": map[string]string{"type": "string"}, "grant_id": stringProperty("Grant id from agent.grant or agent.list. Exactly one of grant_id or all."), "session_key": map[string]string{"type": "string"}}, "required": []string{"session_key", "address"}, "type": "object"}, "name": "agent.revoke"}
+}
 func generatedToolDefByName(name string) (map[string]any, bool) {
 	switch name {
 	case "doc":
@@ -994,6 +1002,10 @@ func generatedToolDefByName(name string) (map[string]any, bool) {
 		return generatedTool161(), true
 	case "agent.collection_release":
 		return generatedTool162(), true
+	case "agent.grant":
+		return generatedTool163(), true
+	case "agent.revoke":
+		return generatedTool164(), true
 	}
 	return nil, false
 }
@@ -1171,5 +1183,7 @@ func generatedToolCatalogEntries() []ToolCatalogEntry {
 		{Name: "agent.tiers", TSPath: "ws.agent.tiers", Tier: 2, Brief: "Discover role tiers, bundles, bare tiers, and explicit <harness>.<size> / @lead.<size>.", ReturnType: "Record<string, unknown>", HasFormatParam: true, Params: []ToolCatalogParam{{Name: "session_key", TSType: "string", Optional: false, Description: "Your ws session key."}, {Name: "format", TSType: "string", Optional: true, Description: "\"json\" for structured output."}}},
 		{Name: "agent.spawn_batch", TSPath: "ws.agent.spawn_batch", Tier: 1, Brief: "Launch an ordered batch; collect holds reports. Use any_mail or a timeout for interactive children.", ReturnType: "Record<string, unknown>", HasFormatParam: false, Params: []ToolCatalogParam{{Name: "session_key", TSType: "string", Optional: false, Description: "Your ws session key."}, {Name: "agents", TSType: "Array<object>", Optional: false, Description: ""}, {Name: "collect", TSType: "boolean", Optional: true, Description: "Enable collection. Defaults to false."}, {Name: "mode", TSType: "\"turn_done\" | \"any_mail\"", Optional: true, Description: "Wait for each turn and its notice (default), or for one mail or notice per member."}, {Name: "timeout_sec", TSType: "int", Optional: true, Description: "Optional release timeout starting after admission."}}},
 		{Name: "agent.collection_release", TSPath: "ws.agent.collection_release", Tier: 1, Brief: "Release a collection's held reports using the id returned by agent.spawn_batch.", ReturnType: "Record<string, unknown>", HasFormatParam: false, Params: []ToolCatalogParam{{Name: "session_key", TSType: "string", Optional: false, Description: "Your ws session key."}, {Name: "id", TSType: "string", Optional: false, Description: "Collection id returned by agent.spawn_batch."}}},
+		{Name: "agent.grant", TSPath: "ws.agent.grant", Tier: 2, Brief: "Grant a descendant extra paths, read-only commands or authority within your reach.", ReturnType: "Record<string, unknown>", HasFormatParam: true, Params: []ToolCatalogParam{{Name: "session_key", TSType: "string", Optional: false, Description: ""}, {Name: "address", TSType: "string", Optional: false, Description: "Descendant address from agent.spawn or agent.list, including subtree rows."}, {Name: "extra_paths", TSType: "Array<{ path: string; access: \"read\" | \"write\" }>", Optional: true, Description: "Absolute existing paths with read or write access."}, {Name: "extra_commands", TSType: "Array<string>", Optional: true, Description: "Bare program names for a read-only descendant's ws exec."}, {Name: "authority", TSType: "string", Optional: true, Description: "workdir-write or full; capped at your level and its parent's."}, {Name: "note", TSType: "string", Optional: true, Description: "Reason shown to the descendant and kept in audit history."}, {Name: "format", TSType: "string", Optional: true, Description: ""}}},
+		{Name: "agent.revoke", TSPath: "ws.agent.revoke", Tier: 2, Brief: "Revoke one grant by id, or all grants, from a descendant.", ReturnType: "Record<string, unknown>", HasFormatParam: true, Params: []ToolCatalogParam{{Name: "session_key", TSType: "string", Optional: false, Description: ""}, {Name: "address", TSType: "string", Optional: false, Description: ""}, {Name: "grant_id", TSType: "string", Optional: true, Description: "Grant id from agent.grant or agent.list. Exactly one of grant_id or all."}, {Name: "all", TSType: "boolean", Optional: true, Description: ""}, {Name: "format", TSType: "string", Optional: true, Description: ""}}},
 	}
 }

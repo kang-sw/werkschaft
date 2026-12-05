@@ -1379,6 +1379,54 @@
     "name": "studio.file_rename"
   },
   {
+    "description": "Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.",
+    "inputSchema": {
+      "properties": {
+        "end_sec": {
+          "description": "Range end, greater than start_sec and at most 600; requires frames.",
+          "type": "number"
+        },
+        "format": {
+          "description": "\"json\" for structured output.",
+          "type": "string"
+        },
+        "frames": {
+          "description": "Uniform sample count, 2..12 capped by view; excludes times_sec.",
+          "type": "number"
+        },
+        "hide_props": {
+          "description": "Hide props for unobstructed pose inspection. Defaults to false.",
+          "type": "boolean"
+        },
+        "start_sec": {
+          "description": "Range start, 0..600 seconds; requires frames.",
+          "type": "number"
+        },
+        "times_sec": {
+          "description": "Explicit timestamps, 2..12 capped by view, each 0..600; preserves order.",
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "view": {
+          "description": "Default quad for single capture, front_side for sequences.",
+          "enum": [
+            "quad",
+            "front_side",
+            "current",
+            "front",
+            "side",
+            "top"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "studio.capture"
+  },
+  {
     "description": "Return the current ws configuration in one read-only view: the resolved config path and per-scope override resolution (session, project, global, builtin) plus the full tuning-knob catalog (each knob's writer, schema-derived field options, allowed/default scope, harness applicability, and current value). Use this to discover every supported config.tune key and its exact write contract. When session_key is supplied, session-scope overrides are included and annotated.",
     "inputSchema": {
       "properties": {
@@ -5805,5 +5853,97 @@
       "type": "object"
     },
     "name": "agent.collection_release"
+  },
+  {
+    "description": "Give an owned descendant an exception within your reach. Paths and commands apply to ws tools immediately; authority and native widening apply at its next idle restart. Text by default; format=json for structured output.",
+    "inputSchema": {
+      "properties": {
+        "address": {
+          "description": "Descendant address from agent.spawn or agent.list, including subtree rows.",
+          "type": "string"
+        },
+        "authority": {
+          "description": "workdir-write or full; capped at your level and its parent's.",
+          "type": "string"
+        },
+        "extra_commands": {
+          "description": "Bare program names for a read-only descendant's ws exec.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "extra_paths": {
+          "description": "Absolute existing paths with read or write access.",
+          "items": {
+            "properties": {
+              "access": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "access"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "format": {
+          "type": "string"
+        },
+        "note": {
+          "description": "Reason shown to the descendant and kept in audit history.",
+          "type": "string"
+        },
+        "session_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "address"
+      ],
+      "type": "object"
+    },
+    "name": "agent.grant"
+  },
+  {
+    "description": "Revoke a grant you or a session below you made on a descendant. Ws tools narrow immediately; native narrowing restarts at its next turn boundary. Text by default; format=json for structured output.",
+    "inputSchema": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "all": {
+          "type": "boolean"
+        },
+        "format": {
+          "type": "string"
+        },
+        "grant_id": {
+          "description": "Grant id from agent.grant or agent.list. Exactly one of grant_id or all.",
+          "type": "string"
+        },
+        "session_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "address"
+      ],
+      "type": "object"
+    },
+    "name": "agent.revoke"
   }
 ]
