@@ -2,6 +2,10 @@
 const assert = require("node:assert/strict");
 
 async function phase1Regressions(page, {capture}) {
+  // Toolbar menus open through the shared #studioPopLayer; choosing an item closes them.
+  const openPop = async anchor => {
+    if (await page.locator(anchor).getAttribute("aria-expanded") !== "true") await page.locator(anchor).click();
+  };
   const overlays = async () => {
     const result = await page.evaluate(() => {
       const vp=document.getElementById("vp").getBoundingClientRect(), cross=document.getElementById("studioViewportCrosshair");
@@ -42,7 +46,8 @@ async function phase1Regressions(page, {capture}) {
     assert.ok(after.overflow <= 1, JSON.stringify(after));
     assert.equal(await page.locator("#btnInspectorToggle").getAttribute("aria-expanded"),"true");
     assert.equal(await page.locator("#studioInspectorProperties #inspBody").count(),1);
-    assert.equal(await page.locator("#btnPhase2Tools").isDisabled(),true);
+    assert.equal(await page.locator("#btnPhase2Tools").count(),0);
+    await openPop("#btnViewMenu");
     for (const slot of ["220","240","360"]) {
       await page.locator('[data-slot="'+slot+'"]').click();
       await page.waitForFunction(slot=>window.WsRigStudio.getStageDebug().pip.slotPx===Number(slot),slot);
@@ -54,7 +59,9 @@ async function phase1Regressions(page, {capture}) {
     await page.waitForFunction(old => document.querySelector("#studioCanvas").width === old, before.canvas[0]);
   }
   for (const preset of ["full","upper","face","lhand","rhand"]) {
+    await openPop("#btnCamMenu");
     const button = page.locator('[data-cam-preset="'+preset+'"]'); await button.click();
+    assert.equal(await page.locator("#popCamera").isHidden(),true,"choosing a preset closes the camera popover");
     assert.equal(await button.getAttribute("aria-pressed"),"true");
     const camera = await page.evaluate(()=>window.WsCompanion._rigStudio.stage.getCameraState());
     assert.equal(camera.preset,preset); assert.ok([...camera.position,...camera.target].every(Number.isFinite));
@@ -62,7 +69,7 @@ async function phase1Regressions(page, {capture}) {
     if (preset === "full") {
       const fit = await page.evaluate(() => {
         const S=window.WsCompanion._rigStudio, p=S.stage.getHumanoidFramingPoints(), c=S.stage.getCameraState();
-        const vp=document.getElementById("vp").getBoundingClientRect(), bottom=document.getElementById("segProp").getBoundingClientRect().bottom;
+        const vp=document.getElementById("vp").getBoundingClientRect(), bottom=document.getElementById("studioViewportToolbar").getBoundingClientRect().bottom;
         const top=vp.y+vp.height*(1-(p.max[1]-c.target[1])/((c.position[2]-p.max[2])*Math.tan(26*Math.PI/360)))/2;
         return {top, chromeBottom:bottom};
       });
@@ -70,25 +77,28 @@ async function phase1Regressions(page, {capture}) {
       await capture(page,"phase1-full-body");
     }
   }
+  await openPop("#btnCamMenu");
   await page.locator("#btnCamReset").click();
   assert.equal(await page.evaluate(()=>window.WsCompanion._rigStudio.stage.getCameraState().preset),"reset");
+  await openPop("#btnViewMenu");
   await page.locator("#btnGridToggle").click();
-  assert.equal(await page.locator("#btnGridToggle").getAttribute("aria-pressed"),"false");
+  assert.equal(await page.locator("#btnGridToggle").getAttribute("aria-checked"),"false");
   assert.equal(await page.evaluate(()=>window.WsCompanion._rigStudio.stage.isGridVisible()),false);
   await page.locator("#btnGridToggle").click();
   await page.locator('[data-xform-mode="translate"]').click();
-  await page.locator('[data-xform-space="world"]').click();
-  assert.equal(await page.locator('[data-xform-space="world"]').getAttribute("aria-pressed"),"true");
-  await page.locator("#btnGridToggle").focus(); await page.keyboard.press("e");
+  await page.locator("#btnXformSpace").click();
+  assert.equal(await page.locator("#btnXformSpace").getAttribute("data-xform-space"),"world");
+  await page.locator("#btnXformSpace").focus(); await page.keyboard.press("e");
   assert.equal(await page.locator('[data-xform-mode="translate"]').getAttribute("aria-pressed"),"true", "E on an interactive button preserves transform mode");
-  await page.locator("#btnGridToggle").evaluate(button => button.blur());
+  await page.locator("#btnXformSpace").evaluate(button => button.blur());
   await page.keyboard.press("e");
   assert.equal(await page.locator('[data-xform-mode="rotate"]').getAttribute("aria-pressed"),"true");
-  await page.locator('[data-xform-space="local"]').click();
+  await page.locator("#btnXformSpace").click();
+  assert.equal(await page.locator("#btnXformSpace").getAttribute("data-xform-space"),"local");
   // Pose actions are separate reserved callbacks; they must never send AI turns.
   const posts = []; const watch = request => { if (request.method()==="POST") posts.push(request.url()); };
   page.on("request",watch);
-  for (const id of ["btnPoseReset","btnPoseMirror","btnPoseCopy","btnPosePaste"]) await page.locator("#"+id).click();
+  for (const id of ["btnPoseReset","btnPoseMirror","btnPoseCopy","btnPosePaste"]) { await openPop("#btnPoseMenu"); await page.locator("#"+id).click(); }
   page.off("request",watch);
   assert.ok(posts.every(url=>new URL(url).pathname === "/api/companion/studio/context"),JSON.stringify(posts));
   await page.evaluate(()=>{document.documentElement.dataset.theme="dark";window.WsCompanion._rigStudio.stage.setTheme("dark");});

@@ -37,6 +37,7 @@ var WsJank = (function () {
   var minorSamples = new Array(MINOR_SAMPLE_CAP);
   var minorSampleHead = 0;
   var minorSampleCount = 0;
+  var minorDetails = []; // Last 16 attributed minor frames; separate from the major-stall FIFO.
 
   var started = false;
   var observerMode = "none"; // "loaf" | "longtask" | "none"
@@ -342,9 +343,19 @@ var WsJank = (function () {
       if (typeof meta.region === "string") rec.region = scrubString(meta.region);
       if (typeof meta.bytes === "number" && isFinite(meta.bytes)) rec.bytes = Math.max(0, Math.floor(meta.bytes));
       if (typeof meta.count === "number" && isFinite(meta.count)) rec.count = Math.max(0, Math.floor(meta.count));
+      copyStageMeta(meta, rec);
     }
     if (!rec.op) rec.op = rec.kind;
     return rec;
+  }
+
+  // Structural attribution only; callers supply static reasons and numeric counters.
+  function copyStageMeta(meta, rec) {
+    ["reason", "site"].forEach(function (key) { if (typeof meta[key] === "string") rec[key] = scrubString(meta[key]); });
+    ["slice", "remaining", "generation", "contextCount"].forEach(function (key) {
+      if (typeof meta[key] === "number" && isFinite(meta[key])) rec[key] = Math.max(0, Math.floor(meta[key]));
+    });
+    ["cancelled", "deferred"].forEach(function (key) { if (typeof meta[key] === "boolean") rec[key] = meta[key]; });
   }
 
   function crumb(kind, meta) {
@@ -434,6 +445,7 @@ var WsJank = (function () {
     if (c.region) out.region = scrubString(c.region);
     if (typeof c.bytes === "number" && isFinite(c.bytes)) out.bytes = Math.max(0, Math.floor(c.bytes));
     if (typeof c.count === "number" && isFinite(c.count)) out.count = Math.max(0, Math.floor(c.count));
+    copyStageMeta(c, out);
     return out;
   }
 
@@ -741,16 +753,27 @@ var WsJank = (function () {
     var top = extractMinorTop(entry);
     var rec = applyMinorLoaf(entry.duration, top.label, top.forcedMs);
     if (!rec) return;
+    var endPerf = (typeof entry.startTime === "number" ? entry.startTime : nowPerf()) + entry.duration;
+    rec.crumbs = collectTailCrumbs(entry.startTime, endPerf).filter(function (c) { return c.ts + c.durMs >= entry.startTime; });
+    retainMinorDetails(rec);
     if (minorRelayFn) {
       try { minorRelayFn(rec); } catch (x) {}
     }
     if (modalOpen && modalEls) syncModalSubtitle(modalEls, stalls.length);
   }
 
+  function retainMinorDetails(rec) {
+    if (!rec.crumbs || !rec.crumbs.length) return;
+    minorDetails.push({ durMs: rec.durMs, topInvoker: rec.topInvoker, forcedStyleMs: rec.forcedStyleMs,
+      crumbs: rec.crumbs.slice(-STALL_CRUMB_TAIL).filter(function (c) { return c && typeof c === "object"; }).map(copyWhitelistedCrumb) });
+    if (minorDetails.length > 16) minorDetails.shift();
+  }
+
   function ingestMinor(raw) {
     if (!raw || typeof raw !== "object") return false;
     var rec = applyMinorLoaf(raw.durMs, raw.topInvoker, raw.forcedStyleMs);
     if (!rec) return false;
+    if (Array.isArray(raw.crumbs)) { rec.crumbs = raw.crumbs; retainMinorDetails(rec); }
     if (modalOpen && modalEls) syncModalSubtitle(modalEls, stalls.length);
     return true;
   }
@@ -903,7 +926,9 @@ var WsJank = (function () {
       invokerWindowCount: minorSampleCount, invokerWindowCapacity: MINOR_SAMPLE_CAP,
       invokerSamplesDropped: minorCount - minorSampleCount,
       invokerPolicy: "top-16-plus-other; recent window; one dominant invoker per frame; durations are frame durations; maxForcedStyleMs is dominant-script forced layout",
-      invokers: invokers };
+      invokers: invokers, recent: minorDetails.map(function (rec) {
+        return { durMs: rec.durMs, topInvoker: rec.topInvoker, forcedStyleMs: rec.forcedStyleMs, crumbs: rec.crumbs.map(copyWhitelistedCrumb) };
+      }) };
   }
 
   function clear() {
@@ -915,6 +940,7 @@ var WsJank = (function () {
     minorSamples = new Array(MINOR_SAMPLE_CAP);
     minorSampleHead = 0;
     minorSampleCount = 0;
+    minorDetails = [];
     crumbRing = new Array(CRUMB_CAP);
     crumbHead = 0;
     crumbCount = 0;
@@ -1009,6 +1035,9 @@ var WsJank = (function () {
     if (c.region) parts.push("reg=" + c.region);
     if (typeof c.bytes === "number") parts.push(c.bytes + "B");
     if (typeof c.count === "number") parts.push("n=" + c.count);
+    ["reason", "site", "slice", "remaining", "generation", "contextCount", "cancelled", "deferred"].forEach(function (key) {
+      if (c[key] !== undefined) parts.push(key + "=" + c[key]);
+    });
     if (c.durMs > 0) parts.push(c.durMs + "ms");
     return "[" + c.frameKind + "] " + parts.join(" ");
   }
@@ -1048,6 +1077,11 @@ var WsJank = (function () {
       "- **Bundle / inline / map IDs**: `" + ((bundleIdentity() || {}).id || "unknown") + "` / `" + ((bundleIdentity() || {}).inlineId || "unknown") + "` / `" + ((bundleIdentity() || {}).mapId || "unknown") + "`",
       ""
     ];
+    minor.recent.forEach(function (rec) {
+      lines.push("### Minor LoAF · " + rec.durMs + "ms");
+      rec.crumbs.forEach(function (c) { lines.push("- " + formatCrumbSummary(c)); });
+      lines.push("");
+    });
     if (rev.length === 0) {
       lines.push("_No UI stalls recorded._");
       return lines.join("\n");

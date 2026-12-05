@@ -5,6 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+// View-popover controls live in #studioPopLayer: open 보기 ▾, pick, then dismiss.
+const viewPick = async (page, selector) => {
+  const anchor = page.locator('#btnViewMenu');
+  if (await anchor.getAttribute('aria-expanded') !== 'true') await anchor.click();
+  await page.locator(selector).click();
+  await page.keyboard.press('Escape');
+};
 
 const [base, shots, ...ids] = process.argv.slice(2);
 const key = 'phone_parity_qa';
@@ -78,7 +85,7 @@ async function stage(page, id, clipDocument = clip) {
           await studio.locator('#studioCanvas').screenshot({ path: path.join(dir, id + '-' + time.toFixed(2) + 's.png') });
         }
       }
-      await studio.locator('#segProp button[data-prop="laptop"]').click();
+      await viewPick(studio,'#segProp button[data-prop="laptop"]');
       await studio.locator('[data-deck-key="idle_parity_qa"]').click();
       await studio.waitForFunction(() => !!window.WsCompanion._rigStudio.getSelectedItem()?.v2Asset);
       await studio.evaluate(() => {
@@ -95,13 +102,13 @@ async function stage(page, id, clipDocument = clip) {
       assert.ok(Math.abs(debug.pip.camera.y - debug.framing.targetY) < 0.0001);
       // Reframe the same stationary avatar both visibly and while collapsed.
       // The hidden interval must consume no alpha probes or calibration budget.
-      await studio.locator('#segSlot button[data-slot="240"]').click();
+      await viewPick(studio,'#segSlot button[data-slot="240"]');
       await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
       const reference = await studio.evaluate(() => window.WsRigStudio.getStageDebug().framing);
       await studio.locator('#btnPipToggle').click();
-      await studio.locator('#segSlot button[data-slot="220"]').click();
+      await viewPick(studio,'#segSlot button[data-slot="220"]');
       await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
-      await studio.locator('#segSlot button[data-slot="240"]').click();
+      await viewPick(studio,'#segSlot button[data-slot="240"]');
       await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
       const suspended = await studio.evaluate(() => window.WsRigStudio.getStageDebug());
       assert.equal(suspended.calibration.framesPending, 6);

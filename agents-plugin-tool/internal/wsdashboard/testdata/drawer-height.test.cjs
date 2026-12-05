@@ -10,7 +10,7 @@ const { createRequire } = require('node:module');
 process.chdir(path.resolve(__dirname, '..'));
 const go = fs.readFileSync('drawer_height_test.go', 'utf8');
 const dashboard = fs.readFileSync('assets/dashboard-drawer.js', 'utf8');
-const tracker = fs.readFileSync('assets/tracker-render.js', 'utf8');
+const tracker = require('./asset-source.cjs').readAssetSource('wsdashboard', 'tracker-render.js');
 const requireFixture = createRequire(path.resolve('drawer_height_test.go'));
 const tick = String.fromCharCode(96);
 

@@ -23,6 +23,13 @@ func (l *Ledger) refSnapshot(ctx context.Context) (context.Context, error) {
 			refs[name] = oid
 		}
 	}
+	if held, ok := ctx.Value(refSnapshotKey{}).(map[string]string); ok {
+		clear(held)
+		for name, oid := range refs {
+			held[name] = oid
+		}
+		return ctx, nil
+	}
 	return context.WithValue(ctx, refSnapshotKey{}, refs), nil
 }
 

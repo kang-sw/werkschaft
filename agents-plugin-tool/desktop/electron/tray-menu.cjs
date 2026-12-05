@@ -152,6 +152,7 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
   let label = initialLabel || CHECK_LABEL;
   let tray = null;
   let destroyed = false;
+  let idleImage = null;
   const click = (id, window) => {
     try {
       onAction(id, window);
@@ -171,6 +172,7 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
   if (Tray) {
     try {
       const image = trayImage({ nativeImage, iconPath, platform }) || (nativeImage ? nativeImage.createEmpty() : undefined);
+      idleImage = image;
       tray = new Tray(image);
       tray.setToolTip('Werkschaft');
       buildTrayMenu();
@@ -188,6 +190,12 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
 
   return {
     get tray() { return tray; },
+    setRecording(active, image) {
+      if (destroyed || !tray) return;
+      tray.setToolTip(active ? 'Werkschaft — Meeting recording' : 'Werkschaft');
+      const next = active ? image : idleImage;
+      if (next) tray.setImage(next);
+    },
     // Native menus do not repaint a changed label everywhere; rebuild both.
     relabelUpdate(next) {
       const text = typeof next === 'string' && next ? next : CHECK_LABEL;

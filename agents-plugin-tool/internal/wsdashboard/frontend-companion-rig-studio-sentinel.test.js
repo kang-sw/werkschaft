@@ -20,14 +20,15 @@ function load(extra = {}) {
 
 test("sentinel std seeds map only real std clips and every key is a sentinel", () => {
   const rs = load().window.WsCompanion.rigStudio;
-  assert.deepEqual({ ...rs.SENTINEL_STD_SEED }, { idle: "std:pose/idle-relaxed", laptop_work: "std:motion/laptop_work" });
+  assert.deepEqual(Object.keys(rs.SENTINEL_STD_SEED), [...rs.SENTINEL_KEYS]);
+  for (const key of rs.SENTINEL_KEYS) assert.equal(rs.SENTINEL_STD_SEED[key], "std:motion/" + key);
   for (const key of Object.keys(rs.SENTINEL_STD_SEED)) assert.ok(rs.SENTINEL_KEYS.includes(key));
   for (const ref of Object.values(rs.SENTINEL_STD_SEED)) {
     assert.ok(fs.existsSync(path.join(__dirname, "assets/companion/clip-std", ref.slice(4) + ".clip2.json")), ref);
   }
 });
 
-test("unmapped sentinels seed the default procedural v1 skeleton", () => {
+test("legacy v1 sentinel skeleton remains available for conversion", () => {
   const rs = load().window.WsCompanion.rigStudio;
   assert.equal(rs.makeSentinelSeedClip, undefined);
   const clip = rs.makeDefaultClip("phone_hold");
@@ -99,9 +100,9 @@ test("a refused seed keeps the built-in placeholder and reports the daemon error
   assert.deepEqual(h.selected, []);
 });
 
-test("unmapped sentinels never call the daemon seed", async () => {
+test("unknown sentinel keys never call the daemon seed", async () => {
   const h = seedHarness({ id: "demo", renderer: "vrm" }, async () => ok({}));
-  assert.equal(await h.S.seedSentinelFromStd({ key: "phone_hold", isSentinel: true, kind: "builtin" }), false);
+  assert.equal(await h.S.seedSentinelFromStd({ key: "unknown", isSentinel: true, kind: "builtin" }), false);
   assert.equal(h.calls.length, 0);
 });
 

@@ -10,6 +10,7 @@ import (
 // existed with a packaged role now parented under that group.
 var legacyGroupBundles = []struct{ group, role, size string }{
 	{"triage", "ticket-selector", "small"},
+	{"ops", "ops-runner", "small"},
 	{"orchestrate", "ticket-handler", "large"},
 	{"critique", "code-review-fit", "medium"},
 	{"design", "mockup-writer", "medium"},
@@ -73,9 +74,14 @@ func TestLegacyBundleNamedAfterANewGroupKeepsLoading(t *testing.T) {
 			if res := mustResolve(t, g, roleToken, "codex"); res.Bundle != c.group || res.Harness != "claude" {
 				t.Errorf("%s: stored role override = %+v, want the bundle", name, res)
 			}
-			// A per-size override leaves the packaged "*" parent in place.
+			// Original roles retain their parent; newly added roles preserve
+			// the stored user node's unspecified-size fallthrough.
 			g = groupGraph(t, `{"nodes":{"`+c.role+`":{"xlarge":"codex.xlarge"}},"bundles":{"`+c.group+`":`+bundle+`}}`)
-			if res := mustResolve(t, g, roleToken, "pi"); res.Bundle != "" || res.Trace() != roleToken+" -> "+c.group+":"+c.size+" -> "+c.size+" -> pi."+c.size {
+			wantTrace := roleToken + " -> " + c.group + ":" + c.size + " -> " + c.size + " -> pi." + c.size
+			if tierRolesAfterBundles[c.role] {
+				wantTrace = roleToken + " -> " + c.size + " -> pi." + c.size
+			}
+			if res := mustResolve(t, g, roleToken, "pi"); res.Bundle != "" || res.Trace() != wantTrace {
 				t.Errorf("%s: per-size override moved the packaged parent: %q %+v", name, res.Trace(), res)
 			}
 		}
@@ -230,51 +236,59 @@ func TestProjectDanglingLegacyGroupBundleIsolation(t *testing.T) {
 }
 
 // Adding a packaged role must not make previously valid stored bundles unreadable.
-func TestLegacyBundleNamedAfterWebResearchRole(t *testing.T) {
-	const role = "playbook-web-research"
-	roles := []TierRole{{Name: role, Size: "small"}}
-	for shape, bundle := range legacyBundleShapes {
-		t.Run(shape, func(t *testing.T) {
-			raw := `{"bundles":{"playbook-web-research":` + bundle + `},"nodes":{"mine":{"*":"playbook-web-research:*"}}}`
-			opts := Options{ProjectRoot: t.TempDir(), ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
-			r := NewResolver(opts, nil, nil, nil)
-			if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(raw), ScopeGlobal); err != nil {
-				t.Fatal(err)
-			}
-			g, err := LoadTierGraph(opts, roles, testHarnesses)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := g.Err(); err != nil {
-				t.Fatal(err)
-			}
-			if direct := mustResolve(t, g, role+":small", "codex"); direct.Bundle != role {
-				t.Fatalf("direct token = %+v", direct)
-			}
-			res, err := g.ResolveNode(role, "small", "codex")
-			if err != nil || res.Bundle != "" || !res.CallerFallthrough {
-				t.Fatalf("role = %+v, %v", res, err)
-			}
-			if res := mustResolve(t, g, "mine:small", "codex"); res.Bundle != role {
-				t.Fatalf("stored pointer = %+v", res)
-			}
-			// Saving the loaded graph remains valid.
-			routing := mustRouting(t, raw)
-			if err := NewTierGraph(roles, routing, nil, testHarnesses).Err(); err != nil {
-				t.Fatal(err)
-			}
-			saved, err := json.Marshal(routing)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(saved), ScopeGlobal); err != nil {
-				t.Fatal(err)
-			}
-			routing.Nodes[role] = map[string]string{"*": "codex.*"}
-			err = NewTierGraph(roles, routing, nil, testHarnesses).Err()
-			if err == nil || !strings.Contains(err.Error(), `built-in role "playbook-web-research"`) {
-				t.Fatalf("collision = %v", err)
-			}
-		})
+func TestLegacyBundleNamedAfterNewRole(t *testing.T) {
+	for _, role := range []string{"playbook-web-research", "ops-runner"} {
+		parent := ""
+		if role == "ops-runner" {
+			parent = "ops:*"
+		}
+		roles := []TierRole{{Name: role, Parent: parent, Size: "small"}}
+		for shape, bundle := range legacyBundleShapes {
+			t.Run(role+"/"+shape, func(t *testing.T) {
+				raw := `{"bundles":{"` + role + `":` + bundle + `},"nodes":{"mine":{"*":"` + role + `:*"}}}`
+				opts := Options{ProjectRoot: t.TempDir(), ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+				r := NewResolver(opts, nil, nil, nil)
+				if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(raw), ScopeGlobal); err != nil {
+					t.Fatal(err)
+				}
+				g, err := LoadTierGraph(opts, roles, testHarnesses)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := g.Err(); err != nil {
+					t.Fatal(err)
+				}
+				if direct := mustResolve(t, g, role+":small", "codex"); direct.Bundle != role {
+					t.Fatalf("direct token = %+v", direct)
+				}
+				res, err := g.ResolveNode(role, "small", "codex")
+				if err != nil || res.Bundle != "" || !res.CallerFallthrough {
+					t.Fatalf("role = %+v, %v", res, err)
+				}
+				if role == "ops-runner" && res.Trace() != "ops-runner:small -> ops:small -> small -> codex.small" {
+					t.Fatalf("packaged ops parent = %q", res.Trace())
+				}
+				if res := mustResolve(t, g, "mine:small", "codex"); res.Bundle != role {
+					t.Fatalf("stored pointer = %+v", res)
+				}
+				// Saving the loaded graph remains valid.
+				routing := mustRouting(t, raw)
+				if err := NewTierGraph(roles, routing, nil, testHarnesses).Err(); err != nil {
+					t.Fatal(err)
+				}
+				saved, err := json.Marshal(routing)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(saved), ScopeGlobal); err != nil {
+					t.Fatal(err)
+				}
+				routing.Nodes[role] = map[string]string{"*": "codex.*"}
+				err = NewTierGraph(roles, routing, nil, testHarnesses).Err()
+				if err == nil || !strings.Contains(err.Error(), `built-in role "`+role+`"`) {
+					t.Fatalf("collision = %v", err)
+				}
+			})
+		}
 	}
 }

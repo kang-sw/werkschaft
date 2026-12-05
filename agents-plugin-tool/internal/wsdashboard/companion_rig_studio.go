@@ -133,6 +133,19 @@ func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, 
 	}
 	cssBytes = append(append(cssBytes, '\n'), authorCSS...)
 
+	// The clean-v2 shell layer (topbar, viewport toolbar, popover layer) wins over both.
+	layoutCSS, err := readCompanionRigStudioAsset("dashboard-companion-rig-studio-layout.css")
+	if err != nil {
+		return "", "", fmt.Errorf("read studio layout css: %w", err)
+	}
+	cssBytes = append(append(cssBytes, '\n'), layoutCSS...)
+
+	markupCSS, err := readCompanionRigStudioAsset("dashboard-companion-rig-studio-markup.css")
+	if err != nil {
+		return "", "", fmt.Errorf("read studio markup css: %w", err)
+	}
+	cssBytes = append(append(cssBytes, '\n'), markupCSS...)
+
 	titlebarCSS, err := readCompanionRigStudioAsset("dashboard-titlebar.css")
 	if err != nil {
 		return "", "", fmt.Errorf("read studio titlebar css: %w", err)

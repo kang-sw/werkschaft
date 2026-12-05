@@ -18,6 +18,12 @@ class PanelNode {
   value = ""; checked = false; type = ""; min = ""; max = ""; step = "";
   dataset: Record<string, string> = {};
   listeners = new Map<string, () => void>();
+  classes = new Set<string>();
+  classList = { toggle: (name: string, on?: boolean) => {
+    const next = on ?? !this.classes.has(name);
+    if (next) this.classes.add(name); else this.classes.delete(name);
+    return next;
+  } };
   append(...nodes: PanelNode[]) { this.children.push(...nodes); }
   prepend(...nodes: PanelNode[]) { this.children.unshift(...nodes); }
   querySelector() { return null; }
@@ -34,11 +40,12 @@ const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
 
 async function controllerFixture() {
   const nodes: PanelNode[] = [];
-  const roots = new Map(["studioInspectorPane", "studioDrawer", "studioInspectorProperties"].map(id => {
+  const roots = new Map(["studioInspectorPane", "studioDrawer", "studioInspectorProperties", "btnAddKey", "btnLockKey"].map(id => {
     const node = new PanelNode(); node.id = id; nodes.push(node); return [id, node] as const;
   }));
   const doc = { getElementById: (id: string) => roots.get(id) ?? null, activeElement: null,
-    createElement() { const node = new PanelNode(); nodes.push(node); return node; } };
+    createElement() { const node = new PanelNode(); nodes.push(node); return node; },
+    createElementNS() { const node = new PanelNode(); nodes.push(node); return node; } };
   const stored = new Map<string, string>();
   Object.assign(globalThis, { document: doc, window: {}, sessionStorage: {
     getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value),
@@ -358,7 +365,7 @@ test("legacy v1 keyframes remain read-only across controller sync, panel state a
   assert.equal(f.controller.selected_prop, null);
   assert.equal(f.controller.getDocument(), null);
   assert.deepEqual(f.controller.getLockedKeyframesSummary(), []);
-  for (const id of ["studioAuthoringInspector", "studioAuthoringTimeline"]) {
+  for (const id of ["studioAuthoringInspector", "btnAddKey", "btnLockKey"]) {
     const root = f.nodes.find(node => node.id === id);
     assert.ok(root?.hidden, id + " must hide editable v2 controls for legacy playback");
   }

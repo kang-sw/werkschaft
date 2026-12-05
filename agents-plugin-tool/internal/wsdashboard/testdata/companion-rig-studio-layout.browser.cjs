@@ -1,0 +1,249 @@
+'use strict';
+// Run by TestCompanionRigStudioLayoutBrowser: layout invariants of the clean-v2
+// Studio across three viewports in Dark and Light. Optional shots dir (absolute)
+// receives one PNG per viewport/theme plus the 960x720 popover and card states.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+
+const [base, vrm1, shots] = process.argv.slice(2);
+const key = 'layout_probe';
+const clip = { schema: 'ws-companion-clip/v2', key, dur: 2,
+  steps: [['at', 0], ['blend', 'std:pose/idle-relaxed', { dur: 0.5 }], ['at', 1], ['blend', 'std:pose/idle-relaxed', { dur: 0.5 }]] };
+const viewports = [[1440, 900], [1280, 800], [960, 720]];
+const captions = ['Current Perspective', 'Front', 'Side', 'Top'];
+const problems = [];
+let phase = 'load';
+
+// Every response status is checked. Chromium also reports net::ERR_ABORTED when a
+// response that already arrived has its body dropped (an unread ok-checked body,
+// an SSE stream), and the test's own reload cancels in-flight requests by design.
+// Only those ERR_ABORTED cases are exempt; any other failure (a body that breaks
+// after headers, e.g. ERR_CONTENT_LENGTH_MISMATCH or a reset) always counts.
+function requestFailureCounts(errorText, answered, during) {
+  if (errorText !== 'net::ERR_ABORTED') return true;
+  return !answered && during !== 'reload';
+}
+assert.equal(requestFailureCounts('net::ERR_CONTENT_LENGTH_MISMATCH', true, 'load'), true, 'body failure after headers counts');
+assert.equal(requestFailureCounts('net::ERR_CONNECTION_RESET', true, 'reload'), true, 'reset during reload counts');
+assert.equal(requestFailureCounts('net::ERR_ABORTED', true, 'load'), false, 'dropped answered body is exempt');
+assert.equal(requestFailureCounts('net::ERR_ABORTED', false, 'reload'), false, 'reload cancellation is exempt');
+assert.equal(requestFailureCounts('net::ERR_ABORTED', false, 'load'), true, 'unanswered abort counts');
+function observe(page) {
+  const answered = new WeakSet();
+  page.on('pageerror', e => problems.push('pageerror: ' + e.message + ' @' + phase));
+  page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text() + ' @' + phase); });
+  page.on('response', r => {
+    answered.add(r.request());
+    if (r.status() >= 400) problems.push('http ' + r.status() + ': ' + r.request().method() + ' ' + r.url() + ' @' + phase);
+  });
+  page.on('requestfailed', r => {
+    if (requestFailureCounts(r.failure()?.errorText || '', answered.has(r), phase)) problems.push('requestfailed: ' + r.method() + ' ' + r.url() + ' ' + (r.failure()?.errorText || '') + ' @' + phase);
+  });
+}
+async function ready(page) {
+  await page.waitForFunction(id => window.WsRigStudio?.getState().packId === id &&
+    window.WsRigStudio.getStageDebug()?.ready && document.querySelector('#vpLoading').hidden &&
+    document.querySelector('#studioChat').getAttribute('src'), vrm1, { timeout: 60000 });
+}
+// A fresh load at the current size: the chat auto-collapse below 1100px applies only at load.
+async function open(page) {
+  const was = phase;
+  phase = 'reload';
+  await page.reload();
+  phase = was + ' reloaded';
+  await ready(page);
+  await page.locator('[data-deck-key="' + key + '"]').click({ timeout: 30000 });
+  await page.waitForFunction(() => window.WsCompanion._rigStudio.getSelectedItem()?.v2Asset && document.querySelector('#lane [data-at]'));
+}
+// Rotation numbers fit "-180.000"; a longer probe proves the overflow measure is live.
+async function rotationFits(page, label) {
+  const bone = await page.evaluate(() => [...document.querySelectorAll('#studioAuthoringBone option')]
+    .find(o => o.value && !o.disabled && (o.value === 'head' || !document.querySelector('#studioAuthoringBone option[value="head"]:not(:disabled)')))?.value);
+  assert.ok(bone, label + ' an authorable bone');
+  await page.locator('#studioAuthoringBone').selectOption(bone);
+  await page.locator('#studioAuthoring-rotation-0').waitFor({ state: 'visible' });
+  const fits = await page.evaluate(() => [...document.querySelectorAll('.rsa-authoring-axis input[type="number"]')].filter(i => i.offsetWidth)
+    .map(input => { const old = input.value, out = [];
+      for (const value of ['-180.000', '-180.000000000']) { input.value = value; out.push(input.scrollWidth <= input.clientWidth); }
+      input.value = old; return out; }));
+  assert.ok(fits.length >= 3, label + ' rotation inputs visible');
+  for (const [short, long] of fits) { assert.equal(short, true, label + ' "-180.000" clipped'); assert.equal(long, false, label + ' overflow probe'); }
+}
+async function settle(page) {
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
+async function shot(page, name) {
+  if (!shots) return;
+  await settle(page);
+  fs.mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: path.join(shots, 'impl-' + name + '.png'), animations: 'disabled' });
+}
+async function theme(page, value) {
+  if (await page.evaluate(() => document.documentElement.dataset.theme) !== value) await page.locator('#btnThemeToggle').click();
+  await page.waitForFunction(v => document.documentElement.dataset.theme === v, value);
+  // The embedded composer follows the dashboard theme, not the Studio toggle; mirror it for the card check.
+  await page.evaluate(v => { document.querySelector('#studioChat').contentDocument.documentElement.dataset.theme = v; }, value);
+}
+// Bars are <=44px and every visible control sits inside the bar on one shared row.
+async function bars(page, label) {
+  const result = await page.evaluate(() => ['.rs-top', '#studioViewportToolbar', '#studioDrawer .rs-drawer-bar'].map(selector => {
+    const bar = document.querySelector(selector), b = bar.getBoundingClientRect();
+    const controls = [...bar.querySelectorAll('button, input, select, [role="tab"], .rs-tl-time')].map(node => {
+      const r = node.getBoundingClientRect();
+      return { id: node.id || node.className, x: r.x, y: r.y, w: r.width, h: r.height, shown: r.width > 0 && r.height > 0 && getComputedStyle(node).visibility !== 'hidden' };
+    }).filter(c => c.shown);
+    return { selector, x: b.x, y: b.y, w: b.width, h: b.height, controls };
+  }));
+  for (const bar of result) {
+    const where = label + ' ' + bar.selector;
+    assert.ok(bar.h > 0 && bar.h <= 44, where + ' height ' + bar.h);
+    assert.ok(bar.controls.length > 0, where + ' has controls');
+    for (const c of bar.controls) {
+      assert.ok(c.x >= bar.x - 1 && c.x + c.w <= bar.x + bar.w + 1 && c.y >= bar.y - 1 && c.y + c.h <= bar.y + bar.h + 1,
+        where + ' control outside bar: ' + JSON.stringify({ c, bar: { x: bar.x, y: bar.y, w: bar.w, h: bar.h } }));
+    }
+    const top = Math.max(...bar.controls.map(c => c.y)), bottom = Math.min(...bar.controls.map(c => c.y + c.h));
+    assert.ok(top < bottom, where + ' controls wrap to a second row: ' + JSON.stringify(bar.controls));
+  }
+  const compact = await page.evaluate(() => {
+    const bar = document.querySelector('#studioViewportToolbar');
+    if (bar.clientWidth > 440) return null;
+    return [...bar.querySelectorAll('[data-xform-mode] kbd')].map(kbd => {
+      const r = kbd.getBoundingClientRect(), style = getComputedStyle(kbd);
+      return { text: kbd.textContent, visible: r.width > 0 && r.height > 0 && style.display !== 'none' && parseFloat(style.fontSize) > 0 };
+    });
+  });
+  if (compact) assert.deepEqual(compact, [{ text: 'E', visible: true }, { text: 'W', visible: true }], label + ' compact transform labels readable');
+}
+async function popover(page, anchor, pop, label) {
+  await page.locator(anchor).click();
+  await page.locator(pop).waitFor({ state: 'visible' });
+  await settle(page);
+  const r = await page.locator(pop).evaluate(node => {
+    const b = node.getBoundingClientRect();
+    return { x: b.x, y: b.y, r: b.right, b: b.bottom, vw: innerWidth, vh: innerHeight, scroll: node.scrollHeight - node.clientHeight };
+  });
+  assert.ok(r.x >= 0 && r.y >= 0 && r.r <= r.vw && r.b <= r.vh, label + ' ' + pop + ' clipped: ' + JSON.stringify(r));
+  return r;
+}
+async function closePopover(page, pop) {
+  await page.keyboard.press('Escape');
+  await page.locator(pop).waitFor({ state: 'hidden' });
+}
+async function inspectorClosed(page) {
+  if (await page.locator('#btnInspectorToggle').getAttribute('aria-expanded') === 'true') await page.locator('#btnInspectorToggle').click();
+  await page.waitForFunction(() => document.querySelector('#studioInspectorPane').hidden);
+}
+async function card(page, value, label) {
+  await page.waitForFunction(() => document.querySelector('#studioChat').contentDocument.querySelector('#cimgs .ichip.iquad'));
+  const r = await page.evaluate(() => {
+    const doc = document.querySelector('#studioChat').contentDocument, chip = doc.querySelector('#cimgs .ichip.iquad');
+    const rect = node => { const b = node.getBoundingClientRect(); return { x: b.x, y: b.y, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
+    const tiles = [...chip.querySelectorAll('.iq')].map(tile => {
+      const cap = tile.querySelector('.iq-cap'), range = doc.createRange(); range.selectNodeContents(cap);
+      return { tile: rect(tile), image: rect(tile.querySelector('.iq-im')), cap: rect(cap), text: rect(range), label: cap.textContent,
+        bg: getComputedStyle(tile).backgroundColor, color: getComputedStyle(cap).color };
+    });
+    return { chip: rect(chip), tiles, theme: doc.documentElement.dataset.theme, row: rect(doc.querySelector('#cimgs')) };
+  });
+  const where = label + ' card';
+  assert.equal(r.theme, value, where);
+  assert.deepEqual(r.tiles.map(t => t.label), captions, where + ' caption order');
+  assert.ok(r.chip.w > 0 && r.chip.r <= r.row.r + 1, where + ' fits its row: ' + JSON.stringify(r.chip));
+  r.tiles.forEach((t, i) => {
+    assert.ok(t.image.w > 20 && t.image.h > 15, where + ' tile image ' + i);
+    assert.ok(t.cap.y >= t.image.b - 0.5, where + ' caption below image ' + i);
+    assert.ok(t.text.x >= t.tile.x - 0.5 && t.text.r <= t.tile.r + 0.5 && t.text.b <= t.tile.b + 0.5, where + ' caption inside tile ' + i + ': ' + JSON.stringify(t));
+    const next = r.tiles[i + 1];
+    if (next) assert.ok(t.tile.r <= next.tile.x + 0.5 && t.text.r <= next.text.x, where + ' captions overlap ' + i);
+    assert.notEqual(t.bg, 'rgba(0, 0, 0, 0)', where + ' tonal tile');
+  });
+  return r;
+}
+
+(async () => {
+  const browser = await chromium.launch({ headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  const page = await context.newPage();
+  observe(page);
+  try {
+    await page.goto(base + '/companion/studio?pack=' + vrm1);
+    await ready(page);
+    await page.evaluate(async ({ id, clip }) => {
+      const { packs } = await (await fetch('/api/companion/packs')).json();
+      const rev = packs.find(p => p.id === id).rev;
+      const res = await fetch('/api/companion/packs/' + id + '/clips-v2/' + clip.key, { method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'If-Match': '"' + rev + '"' },
+        body: JSON.stringify({ clip, entry: { key: clip.key, expose: true } }) });
+      if (!res.ok) throw new Error(res.status + ' ' + await res.text());
+    }, { id: vrm1, clip });
+    await open(page);
+    assert.equal(await page.locator('#btnPhase2Tools').count(), 0, 'retired Phase 2 tools button is absent');
+
+    // Joint dots default OFF and toggle ON live through 보기 ▾.
+    const dots = () => page.evaluate(() => ({ stage: window.WsCompanion._rigStudio.stage.isJointDotsVisible(),
+      aria: document.querySelector('#btnJointDots').getAttribute('aria-checked') }));
+    assert.deepEqual(await dots(), { stage: false, aria: 'false' }, 'joint dots default off');
+    await page.locator('#btnViewMenu').click();
+    await page.locator('#btnJointDots').click();
+    assert.deepEqual(await dots(), { stage: true, aria: 'true' }, 'joint dots toggle on');
+    await page.locator('#btnJointDots').click();
+    await closePopover(page, '#popView');
+    assert.deepEqual(await dots(), { stage: false, aria: 'false' }, 'joint dots toggle back off');
+
+    // A single 4-View capture reaches the embedded composer as a captioned card.
+    const childFrame = await (await page.locator('#studioChat').elementHandle()).contentFrame();
+    await childFrame.locator('#ctext').waitFor({ state: 'attached', timeout: 30000 });
+    await childFrame.evaluate(() => parent.postMessage({ wsCompanionCompact: 'agent-state',
+      rid: location.pathname.split('/').pop(), status: 'idle', process: true, running: false, canControl: true }, location.origin));
+    await page.waitForFunction(() => document.querySelector('#studioAgentStatus').dataset.state === 'idle' && !document.querySelector('#btnQuadCapture').disabled);
+    const upload = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/studio/capture') && r.request().method() === 'POST');
+    await page.locator('#btnQuadCapture').click();
+    assert.equal((await upload).status(), 200);
+
+    for (const [width, height] of viewports) {
+      await page.setViewportSize({ width, height });
+      if (width < 1100) {
+        await open(page);
+        assert.equal(await page.locator('#studioApp').evaluate(n => n.classList.contains('rsa-chat-collapsed')), true, width + ' loads with the chat collapsed');
+      }
+      for (const value of ['dark', 'light']) {
+        const label = width + 'x' + height + '-' + value;
+        phase = label;
+        await theme(page, value);
+        await inspectorClosed(page);
+        await settle(page);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        assert.ok(overflow <= 0, label + ' horizontal overflow ' + overflow);
+        await bars(page, label);
+        const drawer = () => page.locator('#studioDrawer').evaluate(n => { const b = n.getBoundingClientRect(); return { w: b.width, h: b.height }; });
+        const before = await drawer();
+        await page.locator('#lane [data-at]').first().click();
+        await page.waitForFunction(() => !document.querySelector('#studioInspectorPane').hidden &&
+          document.querySelector('#btnInspectorToggle').getAttribute('aria-expanded') === 'true');
+        await settle(page);
+        assert.deepEqual(await drawer(), before, label + ' keyframe opens the Inspector without shrinking the drawer');
+        await rotationFits(page, label);
+        await shot(page, label);
+        await bars(page, label + ' inspector');
+        for (const [anchor, pop] of [['#btnViewMenu', '#popView'], ['#btnQuadCaptureMenu', '#studioCaptureMenu'],
+          ['#btnSpeed', '#popSpeed'], ['#btnDrawerMore', '#popTimelineMore']]) {
+          await popover(page, anchor, pop, label);
+          if (width === 960 && pop !== '#studioCaptureMenu') await shot(page, label + '-' + pop.slice(1));
+          await closePopover(page, pop);
+        }
+        if (width >= 1100) {
+          await card(page, value, label);
+          if (shots) await page.frameLocator('#studioChat').locator('#cimgs .ichip.iquad').screenshot({ path: path.join(shots, 'impl-card-' + label + '.png') });
+        }
+      }
+    }
+    assert.deepEqual(problems, [], 'console errors, page errors, or failed requests');
+    console.log('Rig Studio layout invariants held across ' + viewports.length * 2 + ' viewport/theme states');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

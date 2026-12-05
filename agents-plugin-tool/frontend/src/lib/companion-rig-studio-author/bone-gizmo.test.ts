@@ -111,6 +111,7 @@ interface Controller {
   selectAuthorBone(name: string | null): boolean;
   getSelectedAuthorBone(): string | null;
   setAuthorBoneEditable(flag: boolean): void;
+  setJointDotsVisible(flag: boolean): void;
   setAuthorTransform(mode: string, space: string): void;
   setAuthorGizmo(binding: GizmoBinding | null): void;
   getHumanoidPose(): HumanoidPose;
@@ -221,6 +222,9 @@ test("controller selects normalized markers, keeps selected proxy on resample, a
   f.controller.setAuthorBoneEditable(true);
   const markers = f.controller.getGroup().children.filter(node => node.userData.bone);
   assert.equal(markers.length, 55);
+  // Joint dots are a View overlay that defaults off; enable them to pick markers.
+  assert.equal(markers.filter(node => node.visible).length, 0);
+  f.controller.setJointDotsVisible(true);
   assert.deepEqual([...markers].filter(node => node.visible).map(node => node.userData.bone).sort(), [...f.nodes.keys()].sort());
   assert.equal(f.controller.selectAuthorBone("leftToes"), false);
   assert.equal(f.controller.selectAuthorBone("leftIndexDistal"), true);

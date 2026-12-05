@@ -2,44 +2,109 @@
   "schema": "ws-companion-clip/v2",
   "key": "cheer",
   "mask": "touched",
-  "dur": 1.44,
+  "dur": 2.72,
   "fade": [
-    0.15,
-    0.22
+    0.22,
+    0.32
   ],
   "steps": [
     ["at", 0],
+    ["blend", "std:fx/breath-calm", {"id": "breath", "mode": "add"}],
+    ["blend", "std:hand/fist", {"id": "cheer_l", "side": "left", "dur": 0.34, "ease": "ease_in_out"}],
+    ["blend", "std:hand/fist", {"id": "cheer_r", "side": "right", "dur": 0.34, "ease": "ease_in_out"}],
+    ["reflex", "blink", "auto"],
+    ["reflex", "saccade", "off"],
+    ["reflex", "spring", "auto"],
+    ["look", ["dir", 0, 0], {"w": 1, "dur": 0.38, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0.52, {"dur": 0.42, "ease": "ease_in_out"}],
+    ["at", 0.04],
     ["pose", {
-      "leftUpperArm": [0, -24, -32],
-      "rightUpperArm": [0, 24, 32],
-      "leftLowerArm": [0, -18, 68],
-      "rightLowerArm": [0, 18, -68]
-    }, {"dur": 0.11, "ease": "ease_out"}],
-    ["at", 0.11],
-    ["pose", {
-      "leftUpperArm": [0, -12, 64],
-      "rightUpperArm": [0, 12, -64],
-      "leftLowerArm": [0, -8, 21],
-      "rightLowerArm": [0, 8, -21]
-    }, {"dur": 0.22, "ease": "ease_out_back"}],
-    ["blend", "std:hand/fist", {"dur": 0.14}],
-    ["expr", "happy", 0.9, {"dur": 0.22}],
+      "spine": [-2, 0, 0],
+      "chest": [-2.5, 0, 0],
+      "neck": [0, 0, 0],
+      "head": [-3, 0, -2.5],
+      "leftShoulder": [0, 2, 3],
+      "rightShoulder": [0, -2, -3]
+    }, {"dur": 0.46, "ease": "ease_in_out"}],
+    ["at", 0.06],
+    ["ik", "hand_l", ["rel", "shoulder_l", 0.23, 0.05, 0.35], {
+      "rot_of": "chest",
+      "rot": [-78, -82, 8],
+      "pole": ["rel", "shoulder_l", 0.34, -0.34, 0.2],
+      "avoid": false,
+      "arc": [0.04, 0.03, 0.05],
+      "dur": 0.46,
+      "ease": "ease_in_out"
+    }],
+    ["ik", "hand_r", ["rel", "shoulder_r", -0.23, 0.05, 0.35], {
+      "rot_of": "chest",
+      "rot": [-78, 82, -8],
+      "pole": ["rel", "shoulder_r", -0.34, -0.34, 0.2],
+      "avoid": false,
+      "arc": [-0.04, 0.03, 0.05],
+      "dur": 0.46,
+      "ease": "ease_in_out"
+    }],
     ["at", 0.5],
+    ["mark", "cheer"],
+    ["ik", "hand_l", [
+      "rel",
+      "shoulder_l",
+      ["add", 0.23, ["osc", 0.015, 1.45, 0.2]],
+      ["add", 0.05, ["osc", 0.04, 1.45, 0.2]],
+      ["add", 0.35, ["osc", 0.015, 1.45, 0.2]]
+    ], {
+      "rot_of": "chest",
+      "rot": [-78, -82, 8],
+      "pole": ["rel", "shoulder_l", 0.34, -0.34, 0.2],
+      "avoid": false,
+      "dur": 0.24,
+      "ease": "ease_in_out"
+    }],
+    ["ik", "hand_r", [
+      "rel",
+      "shoulder_r",
+      ["add", -0.23, ["osc", -0.015, 1.45, 0.2]],
+      ["add", 0.05, ["osc", 0.04, 1.45, 0.2]],
+      ["add", 0.35, ["osc", 0.015, 1.45, 0.2]]
+    ], {
+      "rot_of": "chest",
+      "rot": [-78, 82, -8],
+      "pole": ["rel", "shoulder_r", -0.34, -0.34, 0.2],
+      "avoid": false,
+      "dur": 0.24,
+      "ease": "ease_in_out"
+    }],
+    ["at", 0.96],
+    ["blend", "std:hand/peace", {"id": "cheer_peace", "side": "right", "dur": 0.32, "ease": "ease_in_out"}],
+    ["blend_off", "cheer_r", {"dur": 0.28, "ease": "ease_in_out"}],
     ["pose", {
-      "leftUpperArm": [0, -10, 32],
-      "rightUpperArm": [0, 10, -32],
-      "leftLowerArm": [0, -12, 42],
-      "rightLowerArm": [0, 12, -42]
-    }, {"dur": 0.14}],
-    ["at", 0.64],
+      "head": [-2.5, 0, 3]
+    }, {"dur": 0.48, "ease": "ease_in_out"}],
+    ["ik", "hand_r", ["rel", "shoulder_r", -0.25, 0.09, 0.36], {
+      "rot_of": "chest",
+      "rot": [-74, 86, -6],
+      "pole": ["rel", "shoulder_r", -0.34, -0.34, 0.2],
+      "avoid": false,
+      "dur": 0.44,
+      "ease": "ease_in_out"
+    }],
+    ["at", 1.92],
+    ["mark", "return"],
+    ["ik_off", "hand_l", {"dur": 0.72, "ease": "ease_in_out"}],
+    ["ik_off", "hand_r", {"dur": 0.72, "ease": "ease_in_out"}],
+    ["blend_off", "cheer_l", {"dur": 0.52, "ease": "ease_in_out"}],
+    ["blend_off", "cheer_peace", {"dur": 0.52, "ease": "ease_in_out"}],
     ["pose", {
-      "leftUpperArm": [0, -9, 57],
-      "rightUpperArm": [0, 9, -57],
-      "leftLowerArm": [0, -10, 26],
-      "rightLowerArm": [0, 10, -26]
-    }, {"dur": 0.2, "ease": "ease_out"}],
-    ["at", 0.88],
-    ["blend", "std:hand/peace", {"side": "right", "dur": 0.18}],
-    ["blend_off", "std:hand/fist", {"dur": 0.18}]
+      "spine": [0, 0, 0],
+      "chest": [0, 0, 0],
+      "neck": [0, 0, 0],
+      "head": [0, 0, 0],
+      "leftShoulder": [0, 0, 0],
+      "rightShoulder": [0, 0, 0]
+    }, {"dur": 0.72, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0, {"dur": 0.6, "ease": "ease_in_out"}],
+    ["look", ["dir", 0, 0], {"w": 0, "dur": 0.6, "ease": "ease_in_out"}],
+    ["reflex", "saccade", "auto"]
   ]
 }

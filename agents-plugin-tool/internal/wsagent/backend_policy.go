@@ -168,6 +168,14 @@ type LifecyclePolicy struct {
 	// WebResearchTool admits isolated external research for hosted sessions
 	// when their provider search and activation policy allow it.
 	WebResearchTool bool
+	// DaemonOnlyTools marks a backend whose sessions have no native process
+	// or file tools: the daemon's ws tools are their whole reach, so a
+	// capability grant that daemon enforcement serves is fully applied.
+	DaemonOnlyTools bool
+	// PerTurnWriteGrants marks a backend with whole-filesystem native reads
+	// and fixture-verified write roots refreshed on every worker turn.
+	// Revoked write reach still retires the current native sandbox.
+	PerTurnWriteGrants bool
 	// ReadOnlyNoExec denies exec launch and stdin writes to a bound read-only
 	// lead with live authority, including calls made outside the cutover.
 	// Immutable read-only workers use the daemon's read-only exec allowlist.
@@ -549,4 +557,24 @@ func (r *Runner) nativeOrphanSweepers() []namedOrphanSweeper {
 		}
 	}
 	return out
+}
+
+// grantNativeState computes native reach from registration traits. bound is
+// the immutable launch level of a durable file/exec binding, or empty.
+func grantNativeState(rec Record, g capabilityGrant, current, bound PermissionLevel, policy LifecyclePolicy) string {
+	if g.Authority != "" && !g.Applied {
+		return GrantNativePending
+	}
+	for _, p := range g.Paths {
+		if p.Access == GrantAccessWrite && current.rank() < PermissionWorkdirWrite.rank() {
+			return GrantNativePending
+		}
+	}
+	if len(g.Commands) > 0 && current == PermissionReadOnly && bound.rank() > PermissionReadOnly.rank() {
+		return GrantNativePending
+	}
+	if policy.DaemonOnlyTools || policy.PerTurnWriteGrants && len(g.Commands) == 0 {
+		return GrantNativeApplied
+	}
+	return grantNativeDaemonOnly(rec.Backend)
 }

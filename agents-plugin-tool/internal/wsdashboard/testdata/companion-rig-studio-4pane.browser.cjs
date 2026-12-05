@@ -10,6 +10,13 @@ const {phase3Regressions} = require('./companion-rig-studio-phase3.browser.cjs')
 const {phase2Regressions} = require('./companion-rig-studio-phase2.browser.cjs');
 const {followupRegressions} = require('./companion-rig-studio-followups.browser.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+// View-popover controls live in #studioPopLayer: open 보기 ▾, pick, then dismiss.
+const viewPick = async (page, selector) => {
+  const anchor = page.locator('#btnViewMenu');
+  if (await anchor.getAttribute('aria-expanded') !== 'true') await anchor.click();
+  await page.locator(selector).click();
+  await page.keyboard.press('Escape');
+};
 const [base, vrm0, vrm1, packs, downloads, bridge] = process.argv.slice(2);
 const shots = process.env.WS_STUDIO_CAPTURE_DIR;
 const key = 'legacy_wave';
@@ -170,7 +177,7 @@ async function checklist(page) {
       await tab(page,'timeline'); await layout(page);
       await capture(page,'live-'+width+'-timeline');
       for (const prop of ['none','laptop','smartphone','both']) {
-        await page.locator('#segProp [data-prop="'+prop+'"]').click();
+        await viewPick(page,'#segProp [data-prop="'+prop+'"]');
         await page.waitForFunction(prop => {
           const d=window.WsRigStudio.getStageDebug(),v=d.propsVisible;
           return window.WsRigStudio.getState().propId===prop && v['ws-colead-laptop']===(prop!=='none') &&
@@ -288,7 +295,8 @@ async function checklist(page) {
     assert.ok((await page.locator('#studioChatPane').boundingBox()).width>chatBefore);
     await page.locator('#studioChatCollapse').click();
     assert.equal(await page.locator('#studioChat').isVisible(),false);
-    await page.locator('#studioChatExpand').click(); await layout(page);
+    await page.locator('#studioChatToggle').click(); await layout(page);
+    assert.equal(await page.locator('#studioChatToggle').getAttribute('aria-pressed'),'true');
     console.log('PASS 4 panes: 1440/1120 timeline, calibration laptop/phone/badge, SM; resize/collapse/prop preview');
 
     // Trusted clicks in the real conversation frame traverse the generic action bridge.
@@ -334,7 +342,7 @@ async function checklist(page) {
     }
     await action('studio.bone.select','Select head');
     await page.waitForFunction(() => window.WsRigStudio.getState().mode==='look');
-    await page.locator('#segProp [data-prop="none"]').click();
+    await viewPick(page,'#segProp [data-prop="none"]');
     await page.waitForFunction(() => window.WsRigStudio.getState().propId==='none' && !window.WsRigStudio.getStageDebug().rafActive);
     await action('studio.bone.select','Select phone target'); await mode(page,'calibration');
     await page.waitForFunction(() => {

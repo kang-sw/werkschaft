@@ -1,0 +1,19 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "reaction",
+  "mask": "touched",
+  "dur": 2.4,
+  "fade": [
+    0.18,
+    0.18
+  ],
+  "loop": true,
+  "steps": [
+    ["at",0],
+    ["mark","enter"],
+    ["blend","std:fx/breath-calm",{"mode":"add","w":0.4}],
+    ["pose",{"spine":[1.134,0,0],"chest":[0.882,0,0],"upperChest":[0.441,0,0],"neck":[0,0,0],"head":[0,0,0],"leftShoulder":[0.688,-2.75,-2.636],"rightShoulder":[0.688,2.75,2.636],"leftUpperArm":[-9.74,-6.875,-69.901],"rightUpperArm":[-9.74,6.875,69.901],"leftLowerArm":[9.167,-84.798,-16.043],"rightLowerArm":[9.167,84.798,16.043],"leftHand":[4.584,2.865,5.73],"rightHand":[4.584,-2.865,-5.73]},{"dur":0}],
+    ["at",0.001],
+    ["pose",{"spine":[1.134,0,0],"chest":[0.882,0,0],"upperChest":[0.441,0,0],"neck":[0,0,0],"head":[0,0,0],"leftShoulder":[0.688,-2.75,-2.636],"rightShoulder":[0.688,2.75,2.636],"leftUpperArm":[-9.74,-6.875,-69.901],"rightUpperArm":[-9.74,6.875,69.901],"leftLowerArm":[9.167,-84.798,-16.043],"rightLowerArm":[9.167,84.798,16.043],"leftHand":[4.584,2.865,5.73],"rightHand":[4.584,-2.865,-5.73]},{"dur":2.399}]
+  ]
+}

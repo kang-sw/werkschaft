@@ -351,6 +351,7 @@ func TestShippedPlaybookFrontmatterRecommendations(t *testing.T) {
 		"ticket-reviewer-design": "large",
 		"ticket-worker-elevated": "large",
 		"explore":                "small",
+		"ops-runner":             "small",
 		"ticket-selector":        "small",
 		"ticket-batch-selector":  "medium",
 		"ticket-classifier":      "medium",
@@ -362,6 +363,18 @@ func TestShippedPlaybookFrontmatterRecommendations(t *testing.T) {
 			t.Fatalf("native %s = %q, want bare %q", name, got, bare)
 		}
 	}
+
+	if got := tier(codexInitDaemon, "ops-runner:large"); got != "recommended-tier: large" {
+		t.Fatalf("ops-runner size override = %q", got)
+	}
+	setRouting(t, f.s, `{"nodes":{"ops":{"*":"claude.*"}}}`)
+	if got := tier(codexInitDaemon, "ops-runner"); got != "recommended-tier: claude.small" {
+		t.Fatalf("mapped ops = %q", got)
+	}
+	if got := tier(codexInitDaemon, "delegate-implementer"); got != "recommended-tier: medium" {
+		t.Fatalf("ops moved implement = %q", got)
+	}
+	setRouting(t, f.s, `{}`)
 
 	nativeBefore := metadata(renderResponse(t, f.s, f.leadKey, "ticket-reviewer-design", codexInitNative, nil))
 	daemon := metadata(renderResponse(t, f.s, f.leadKey, "ticket-reviewer-design", codexInitDaemon, nil))

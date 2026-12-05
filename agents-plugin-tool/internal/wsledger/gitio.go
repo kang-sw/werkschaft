@@ -49,6 +49,9 @@ func (g *gitRepo) run(ctx context.Context, args ...string) ([]byte, error) {
 		ctx, cancel = context.WithTimeout(ctx, budget)
 		defer cancel()
 	}
+	if network && ctx.Value(registrationKey{}) != nil {
+		args = append([]string{"-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=600"}, args...)
+	}
 	out, err := g.runner.RunGit(ctx, g.dir, args...)
 	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
 		err = fmt.Errorf("%w (%w)", err, ctx.Err())
@@ -62,7 +65,7 @@ func (g *gitRepo) run(ctx context.Context, args ...string) ([]byte, error) {
 			if len(a) >= 2 && a[0] == "-m" {
 				a = a[2:]
 			}
-			if len(a) >= 2 {
+			if len(a) >= 2 && a[0] != "--stdin" && a[0] != "-z" {
 				if a[0] == "-d" {
 					delete(refs, a[1])
 				} else {
@@ -658,6 +661,10 @@ func (g *gitRepo) attachCommits(ctx context.Context, tip, exclude string) ([]*at
 	if err != nil {
 		return nil, err
 	}
+	return parseAttachLog(out, n), nil
+}
+
+func parseAttachLog(out []byte, n string) []*attachCommit {
 	var commits []*attachCommit
 	for _, rec := range strings.Split(string(out), "\x00"+n+" ")[1:] {
 		head, rest, _ := strings.Cut(rec, "\n")
@@ -698,7 +705,7 @@ func (g *gitRepo) attachCommits(ctx context.Context, tip, exclude string) ([]*at
 	for i, j := 0, len(commits)-1; i < j; i, j = i+1, j-1 {
 		commits[i], commits[j] = commits[j], commits[i]
 	}
-	return commits, nil
+	return commits
 }
 
 // missingObjects reports whether an object reachable from tip but not from

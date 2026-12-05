@@ -3,6 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
+// View-popover controls live in #studioPopLayer: open 보기 ▾, pick, then dismiss.
+const viewPick = async (page, selector) => {
+  const anchor = page.locator('#btnViewMenu');
+  if (await anchor.getAttribute('aria-expanded') !== 'true') await anchor.click();
+  await page.locator(selector).click();
+  await page.keyboard.press('Escape');
+};
 
 async function phase3Regressions(page, {capture, bridge, context, shots}) {
   const frame = page.frameLocator('#studioChat');
@@ -32,7 +39,7 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
   try {
     assert.equal(await page.locator('#studioAutoKey').count(), 0, 'reserved AutoKey placeholder retired');
     assert.equal(await page.locator('#studioBoneTarget').count(), 0, 'reserved Bone placeholder retired');
-    await page.locator('#segProp [data-prop="both"]').click();
+    await viewPick(page,'#segProp [data-prop="both"]');
     await page.waitForFunction(()=>Object.values(window.WsRigStudio.getStageDebug().propsVisible).filter(Boolean).length>=2);
     await page.locator('#btnInspectorToggle').click();
     assert.equal(await page.locator('#studioAuthoringAutoKey').count(), 1);

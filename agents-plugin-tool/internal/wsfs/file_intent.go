@@ -38,6 +38,26 @@ type FileWriteSession struct {
 	// Call it outside HoldAuthority before retrying admission.
 	Approve func(context.Context, FileCall) error
 	Record  func(context.Context, FileCall) error
+	// Grants returns the session's current parent-granted reach, read from
+	// daemon memory only; nil is none.
+	Grants func() CapabilityGrants
+}
+
+// CapabilityGrants is a session's live parent-granted reach. Roots are
+// canonical (symlinks resolved) absolute paths; Programs are bare program
+// names a read-only session's exec allowlist admits beside its own.
+type CapabilityGrants struct {
+	ReadRoots  []string
+	WriteRoots []string
+	Programs   []string
+}
+
+// CurrentGrants is s.Grants(), or none when s or its view is nil.
+func (s *FileWriteSession) CurrentGrants() CapabilityGrants {
+	if s == nil || s.Grants == nil {
+		return CapabilityGrants{}
+	}
+	return s.Grants()
 }
 
 // AuthorityForCall snapshots the permission level to pin for one file operation.

@@ -211,7 +211,8 @@
             const kf = item.clip.keyframes[i];
             const kbtn = el("button", "rs-kfc" + (i === state.selectedKfIdx ? " rs-sel" : ""), (kf.label || ("kf " + (i + 1))) + " · " + Number(kf.t || 0).toFixed(2) + "s");
             kbtn.type = "button";
-            kbtn.style.left = clamp((Number(kf.t) || 0) / dur * 100, 3, 97).toFixed(2) + "%";
+            // True position: the lane's CSS inset leaves room for endpoint labels.
+            kbtn.style.left = clamp((Number(kf.t) || 0) / dur * 100, 0, 100).toFixed(2) + "%";
             kbtn.addEventListener("click", ev => {
               ev.stopPropagation();
               state.selectedKfIdx = i;

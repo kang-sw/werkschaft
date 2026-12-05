@@ -39,6 +39,10 @@ type Files struct {
 	// Cwd is the directory a relative path resolves against.
 	Cwd       string
 	Authority Authority
+	// ExtraWriteRoots are canonical directories outside Root that a parent
+	// granted this session write access to; workdir-write accepts a target
+	// whose resolved path lies inside any of them, compared as stored.
+	ExtraWriteRoots []string
 	// Protection gives the caller a fresh path and handle policy for each
 	// inspection and again immediately before mutation.
 	Protection func() FileProtection
@@ -147,6 +151,20 @@ func (f *Files) writable(path string, protection FileProtection) (string, error)
 	realRoot, err := realPath(root)
 	if err != nil {
 		return "", fmt.Errorf("resolve the worktree root: %v", err)
+	}
+	if within(realRoot, realTarget) {
+		return realTarget, nil
+	}
+	// Extra roots are the canonical boundaries stored at grant time; they are
+	// compared as stored, never re-resolved, so replacing a granted directory
+	// with a link cannot move the boundary.
+	for _, root := range f.ExtraWriteRoots {
+		if filepath.IsAbs(root) && within(filepath.Clean(root), realTarget) {
+			return realTarget, nil
+		}
+	}
+	if len(f.ExtraWriteRoots) > 0 {
+		return "", fmt.Errorf("%s is outside the session worktree and granted write roots", path)
 	}
 	if !within(realRoot, realTarget) {
 		return "", fmt.Errorf("%s is outside the session's worktree; workdir-write may write inside it only", path)

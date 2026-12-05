@@ -36,7 +36,7 @@
     };
     const clockRates = { typing: 6.2, breath: 1.42, idle: 0.48 };
     let cup, baseTargets, worldHips, signalValues, time, phases, propObjects;
-    let clipOwnsPhone = false, headLook;
+    let clipOwnsPhone = false, headLook, posed;
 
     function toVrm1(quaternion) {
       return isVrm0 ? [-quaternion[0], quaternion[1], -quaternion[2], quaternion[3]] : quaternion;
@@ -172,7 +172,7 @@
       if (options.pose) options.pose(result.bones, time.dt);
       else for (const [name, value] of result.bones) bones.get(name)?.quaternion.fromArray(value);
       if (hipsRest && result.hips) hips.position.copy(hips.parent.worldToLocal(v.fromArray(result.hips)));
-      options.afterPose?.(result);
+      posed = result;
       vrm.scene.updateMatrixWorld(true);
     }
 
@@ -213,6 +213,7 @@
       object.scale.copy(saved.scale);
       object.visible = saved.visible;
       object.updateWorldMatrix(false, true);
+      object.userData.wsClipOwned = false;
       propBaselines.delete(object);
     }
 
@@ -222,6 +223,8 @@
       if (!object) return;
       const phone = target.name === "phone" || target.name === "smartphone";
       stagedProps.add(object);
+      // Explicit hidden channels also own placement until release.
+      if (!replaying) object.userData.wsClipOwned = true;
       if (phone) clipOwnsPhone ||= owners > 0;
       if (!replaying && !propBaselines.has(object)) propBaselines.set(object, {
         position: object.position.clone(), quaternion: object.quaternion.clone(),
@@ -299,7 +302,13 @@
       arm: (target, weight, state) => solvers.arm(target, weight, target.solver === "phone_tap" ? anchor("phone#screen") : undefined,
         state || frameStates[target.effector]),
       head: (target, weight) => solvers.head(target, weight),
-      expressions: (amounts, reflexes) => options.expressions?.(amounts, reflexes, time),
+      expressions(amounts, reflexes) {
+        // IK staging validates its samples and completes touched before the
+        // procedural gates run. Replay overrides this presentation hook.
+        options.afterPose?.(posed);
+        vrm.scene.updateMatrixWorld(true);
+        options.expressions?.(amounts, reflexes, time);
+      },
       spring: step => options.spring?.(step),
       eyes,
       convergence: () => options.convergence?.(headLook, clipOwnsPhone, time),
@@ -409,8 +418,8 @@
         trajectoryRest = solvers.restSignature; trajectoryVersion = C.clipSolverVersion;
         headStep = -1; spacing = checkpointEvery; checkpoints.clear(); copyPair(head, fresh); windingReady = false;
       }
-      const total = Math.max(0, descriptor.time), loop = descriptor.loop;
-      let local = Math.min(total, descriptor.duration), cycles = 0;
+      const total = Math.max(0, descriptor.time), loop = descriptor.periodic === false ? null : descriptor.loop;
+      let local = descriptor.loop && !loop ? total : Math.min(total, descriptor.duration);
       replayBatch(() => {
         if (loop) {
           const [a, b] = loop, period = b - a;
@@ -422,22 +431,15 @@
               ? tau * Math.round((loopEnd[name].twist - loopStart[name].twist) / tau) : 0;
             windingReady = true;
           }
-          if (total >= b) { cycles = Math.floor((total - a) / period); local = total - cycles * period; }
+          if (total >= b) local = a + (total - a) % period;
         }
         advance(descriptor, preceding(local)); copyPair(peek, head);
       });
       for (const name of effectors) {
         const w = windingReady && loop ? winding[name] : 0;
-        // At a zero-time loop start the preceding state is fresh. Seed its
-        // known start lift before adding winding, otherwise hasTwist=false
-        // would discard the lift on the exact repeated seam sample.
-        if (cycles && !peek[name].hasTwist && loopStart[name].hasTwist) {
-          peek[name].hasTwist = true; peek[name].twist = loopStart[name].twist;
-          peek[name].twistBranch = loopStart[name].twistBranch;
-        }
-        peek[name].twist += cycles * w;
-        const error = w / 2 - tau * Math.round(w / (2 * tau));
-        peek[name].twistBias = loop ? 2 * error * Math.max(0, (total - loop[0]) / (loop[1] - loop[0])) : 0;
+        // Remove the entire lifted winding within the canonical cycle before
+        // conditioning. Equal phases then share an angle for every gain.
+        peek[name].twistBias = loop ? w * Math.max(0, (local - loop[0]) / (loop[1] - loop[0])) : 0;
       }
       frameStates = peek;
     }

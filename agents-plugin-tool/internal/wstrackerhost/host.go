@@ -77,6 +77,10 @@ type Host struct {
 	mu     sync.Mutex
 	stores map[string]*store
 	closed bool
+	jobsMu sync.Mutex
+	jobs   map[string]*registrationJob
+	jobsWG sync.WaitGroup
+	tools  wsledger.ToolCache
 	// onChange is the change callback StartWatch sets; a late ViewWithin
 	// reload calls it too. nil when no watch runs.
 	onChange func()
@@ -160,7 +164,7 @@ func New(opts Options) (*Host, error) {
 		}
 	}
 	h := &Host{root: root, runner: opts.Runner, environ: opts.Environ, clock: opts.Clock, pushDelay: opts.PushDelay,
-		checkInterval: opts.CheckInterval, stores: map[string]*store{}}
+		checkInterval: opts.CheckInterval, stores: map[string]*store{}, logger: log.Default()}
 	if opts.Log != nil {
 		h.logger = log.New(opts.Log, "", 0)
 	}
@@ -194,7 +198,7 @@ func (h *Host) ledgerOptions(st *store, name string) wsledger.Options {
 	}
 	e := st.entry
 	return wsledger.Options{Dir: e.Dir, Member: e.Member, Name: name, KeyDir: filepath.Join(h.root, keysDir),
-		Clock: h.clock, PushDelay: h.pushDelay, Runner: h.runner, Env: env, ApplyGate: h.applyGate(st)}
+		Tools: &h.tools, Clock: h.clock, PushDelay: h.pushDelay, Runner: h.runner, Env: env, ApplyGate: h.applyGate(st)}
 }
 
 // applyGate is the wsledger.Options.ApplyGate of st's ledger. The ledger
@@ -227,16 +231,27 @@ func (h *Host) applyGate(st *store) func(step func() error) error {
 // it unopened.
 func (h *Host) store(id string) (*store, error) {
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return nil, errors.New("tracker: host closed")
+	}
+	if st := h.stores[id]; st != nil {
+		h.mu.Unlock()
+		return st, nil
+	}
+	h.mu.Unlock()
+	// Registry refresh may touch disk. Other stores stay available while it runs.
+	e, err := h.Entry(id)
+	if err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return nil, errors.New("tracker: host closed")
 	}
 	if st := h.stores[id]; st != nil {
 		return st, nil
-	}
-	e, err := h.Entry(id)
-	if err != nil {
-		return nil, err
 	}
 	st := &store{id: e.ID, nonce: e.Nonce, entry: e}
 	h.stores[id] = st

@@ -153,7 +153,7 @@ var AgentWSTools = agentWSTools()
 
 func agentWSTools() []string {
 	out := slices.Clone(workerWorkflowTools)
-	extra := append([]string{"agent.spawn", AgentSpawnPlaybookTool, AgentSpawnBatchTool, AgentCollectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release"}, CodexReadWSTools...)
+	extra := append([]string{"agent.spawn", AgentSpawnPlaybookTool, AgentSpawnBatchTool, AgentCollectionReleaseTool, "agent.interrupt", "agent.grant", "agent.revoke", "agent.list", "agent.tiers", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release"}, CodexReadWSTools...)
 	for _, name := range append(extra, ChildSafeWSTools...) {
 		if !slices.Contains(out, name) {
 			out = append(out, name)

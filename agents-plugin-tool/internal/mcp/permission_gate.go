@@ -24,7 +24,7 @@ import (
 // review.marker reads stay allowed.
 func readOnlyRefusedTool(name string, args map[string]any) bool {
 	switch name {
-	case "git.commit", "tickets.create_empty", "tickets.acquire", "tickets.release", "tickets.close", "tickets.move", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release":
+	case "agent.grant", "agent.revoke", "git.commit", "tickets.create_empty", "tickets.acquire", "tickets.release", "tickets.close", "tickets.move", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release":
 		return true
 	case "review.marker":
 		return boolArgument(args["bootstrap"])

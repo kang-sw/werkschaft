@@ -177,8 +177,8 @@ func (d *Daemon) CompanionStudioUnpack(replyID, ref, targetKey, sentinel string,
 	if err != nil {
 		return CompanionStudioUnpackResult{}, err
 	}
-	if sentinel == "" && targetKey != "" && (!validCompanionClipKey(targetKey) || companionSentinelKey(targetKey)) {
-		return CompanionStudioUnpackResult{}, errors.New("target_key must be a plain lowercase clip key (not a sentinel)")
+	if sentinel == "" && targetKey != "" && !validCompanionClipKey(targetKey) {
+		return CompanionStudioUnpackResult{}, errors.New("target_key must be a plain lowercase clip key")
 	}
 	pack, err := d.companionStudioPack(session.PackID)
 	if err != nil {

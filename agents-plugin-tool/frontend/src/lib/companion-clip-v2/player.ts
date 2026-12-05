@@ -82,7 +82,7 @@ export function createPlayer() {
       const loop: readonly [number, number] | null = Array.isArray(info.loop)
         ? [info.loop[0] / 1000, info.loop[1] / 1000] : null;
       return {
-        key: slot.playback, time: slot.elapsed, duration, loop,
+        key: slot.playback, time: slot.elapsed, duration, loop, periodic: slot.playback.periodic,
         at(total: number, inputs: ValueInputs, legacy?: EvaluateOptions["legacy"]): FrameSource[] {
           return slot.playback.eval(total, inputs, {
             scrub: true, weight: 1,

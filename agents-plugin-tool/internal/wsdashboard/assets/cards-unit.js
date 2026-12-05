@@ -100,6 +100,7 @@
     });
     if (maxed && !maxed.files && !(maxed instanceof Card)) follow(maxed);
     countTopics();
+    syncUnheldAsks();
   }
   // wrapTopic separates a docked topic's head from its body: the parts
   // after .tophead go into one scroller (.gal-pbody) that fills the pane
@@ -562,7 +563,7 @@
     if (this.el.parentNode) this.el.parentNode.removeChild(this.el);
     if (this.convo) { cv = G.cvRemove(cv, refOf(this)); cvSync(); sync(); arrange(null); cvNotify(); }
     else if (this.pinned) { gal = G.undock(gal, refOf(this)); sync(); arrange(null); }
-    else { countTopics(); if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle(); }
+    else { countTopics(); syncUnheldAsks(); if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle(); }
     persist();
   };
   // The handle under the body drags its height; the pointer is captured, so

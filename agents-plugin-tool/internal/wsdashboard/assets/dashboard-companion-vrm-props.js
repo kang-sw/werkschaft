@@ -213,11 +213,11 @@
       if (lastFraming) recomputeDirDxMax();
       if (laptopGroup) {
         const ls = baseScale * calibration.laptop.scale;
-        laptopGroup.scale.set(ls, ls, ls);
+        if (!laptopGroup.userData.wsClipOwned) laptopGroup.scale.set(ls, ls, ls);
         applyLaptopTransform();
       }
       // The next palm sync applies calibration to the held transform.
-      if (phoneGroup && palmGrip.mode !== "palm") {
+      if (phoneGroup && !phoneGroup.userData.wsClipOwned && palmGrip.mode !== "palm") {
         const ps = baseScale * calibration.smartphone.scale;
         phoneGroup.scale.set(ps, ps, ps);
         applyPhoneTransform();
@@ -240,7 +240,7 @@
     }
 
     function applyLaptopTransform() {
-      if (!laptopGroup) return;
+      if (!laptopGroup || laptopGroup.userData.wsClipOwned) return;
       const cal = calibration.laptop;
       laptopGroup.position.set(
         basePos.x + liveLaptopOffset.dx + cal.offset[0],
@@ -256,7 +256,7 @@
     }
 
     function applyPhoneTransform() {
-      if (!phoneGroup) return;
+      if (!phoneGroup || phoneGroup.userData.wsClipOwned) return;
       const cal = calibration.smartphone;
       phoneGroup.position.set(
         livePhonePose.x + cal.offset[0],
@@ -324,11 +324,12 @@
     }
 
     function offsetHeldPhone(y) {
-      if (phoneGroup && palmGrip.mode !== "none") phoneGroup.position.y += y * easeInOutCubic(palmGrip.weight);
+      if (phoneGroup && !phoneGroup.userData.wsClipOwned && palmGrip.mode !== "none") phoneGroup.position.y += y * easeInOutCubic(palmGrip.weight);
     }
 
     // Incomplete rigs use the knuckle anchor.
     function syncPhoneToHand(input, phoneHoldWeight) {
+      if (phoneGroup?.userData.wsClipOwned) return;
       const w = clamp(Number.isFinite(phoneHoldWeight) ? phoneHoldWeight : 0, 0, 1);
       palmGrip.weight = w;
       if (!phoneGroup) return;
@@ -454,7 +455,7 @@
       laptopDropY = 0;
       if (laptopGroup) {
         const ls = lidScale * calibration.laptop.scale;
-        laptopGroup.scale.set(ls, ls, ls);
+        if (!laptopGroup.userData.wsClipOwned) laptopGroup.scale.set(ls, ls, ls);
         // Seat the chassis on the slot's bottom edge: fits that cannot reach the
         // canonical 98% deck line (wide hair, width-limited slots) would
         // otherwise leave the torso visible under the laptop.
@@ -470,7 +471,7 @@
         }
         applyLaptopTransform();
       }
-      if (phoneGroup && palmGrip.mode !== "palm") {
+      if (phoneGroup && !phoneGroup.userData.wsClipOwned && palmGrip.mode !== "palm") {
         const ps = lidScale * calibration.smartphone.scale;
         phoneGroup.scale.set(ps, ps, ps);
         if (!phonePoseInitialized) {
@@ -569,7 +570,7 @@
         for (let i = 0; i < 6; i++) { const k = POSE_KEYS[i]; livePhonePose[k] += (phoneTarget[k] - livePhonePose[k]) * phoneA; }
       }
       applyPhoneTransform();
-      syncPhoneRestVisibility(phoneTarget);
+      if (!phoneGroup?.userData.wsClipOwned) syncPhoneRestVisibility(phoneTarget);
       if (phoneShadowMesh?.material) {
         const baseOpacity = phoneShadowMesh.material.userData?.studioOpacity ?? 0.3;
         // Face-down the decal flips to the camera-facing side so the desk contact stays grounded.

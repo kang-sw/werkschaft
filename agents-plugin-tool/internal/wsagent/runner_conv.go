@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -354,14 +355,15 @@ type conv struct {
 	onPersistRecord func(Record) error
 
 	// loop-owned, except registration timing below.
-	events          <-chan Event
-	idle            *time.Timer
-	idleAfter       time.Duration
-	bgGraceTimer    *time.Timer
-	dirtyModel      bool
-	dirtyEffort     bool
-	dirtyMode       bool
-	dirtyPermission bool
+	events           <-chan Event
+	idle             *time.Timer
+	idleAfter        time.Duration
+	bgGraceTimer     *time.Timer
+	dirtyModel       bool
+	dirtyEffort      bool
+	dirtyMode        bool
+	dirtyPermission  bool
+	dirtyGrantLaunch bool
 	// reconcileMode marks replay-reconstructed intent, not a new user setting.
 	// Failed reconciliation is advisory; it must not kill an unenforceable lead.
 	reconcileMode bool
@@ -755,6 +757,9 @@ func (c *conv) loop() {
 		c.watched()
 	}
 	for {
+		if err := c.applyGrantLaunch(); err != nil {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
+		}
 		c.syncLoopBusy()
 		c.syncModelWaitFallback()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time

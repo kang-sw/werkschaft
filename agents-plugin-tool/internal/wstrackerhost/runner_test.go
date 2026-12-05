@@ -44,7 +44,7 @@ func TestBatchSSHCommandPrecedence(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("GIT_SSH_COMMAND", "")
 	t.Setenv("GIT_SSH", "")
-	if got := batchSSHCommand(ctx, os.Environ(), root); got != "ssh -o BatchMode=yes -o ConnectTimeout=5" {
+	if got := batchSSHCommand(ctx, os.Environ(), root); got != "ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" {
 		t.Fatalf("default = %q", got)
 	}
 	t.Setenv("GIT_SSH", `C:\tools\plink.exe`)
@@ -54,11 +54,11 @@ func TestBatchSSHCommandPrecedence(t *testing.T) {
 	if out, err := exec.Command("git", "-C", root, "config", "core.sshCommand", "ssh -i /k/id").CombinedOutput(); err != nil {
 		t.Fatalf("git config: %v: %s", err, out)
 	}
-	if got := batchSSHCommand(ctx, os.Environ(), root); got != "ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5" {
+	if got := batchSSHCommand(ctx, os.Environ(), root); got != "ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" {
 		t.Fatalf("core.sshCommand over GIT_SSH = %q", got)
 	}
 	t.Setenv("GIT_SSH_COMMAND", "myssh -p 22")
-	if got := batchSSHCommand(ctx, os.Environ(), root); got != "myssh -p 22 -o BatchMode=yes -o ConnectTimeout=5" {
+	if got := batchSSHCommand(ctx, os.Environ(), root); got != "myssh -p 22 -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" {
 		t.Fatalf("GIT_SSH_COMMAND over all = %q", got)
 	}
 }
@@ -118,11 +118,11 @@ func TestBatchSSHCommandReadsTheGivenEnvironment(t *testing.T) {
 	root := t.TempDir()
 
 	env := []string{"PATH=" + fakeDir, "SSH_FROM=hosted"}
-	if got := batchSSHCommand(ctx, env, root); got != "ssh-from-hosted -o BatchMode=yes -o ConnectTimeout=5" {
+	if got := batchSSHCommand(ctx, env, root); got != "ssh-from-hosted -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" {
 		t.Fatalf("core.sshCommand probe = %q, want the answer from the given environment", got)
 	}
 	env = append(env, "GIT_SSH_COMMAND=hosted-ssh")
-	if got := batchSSHCommand(ctx, env, root); got != "hosted-ssh -o BatchMode=yes -o ConnectTimeout=5" {
+	if got := batchSSHCommand(ctx, env, root); got != "hosted-ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" {
 		t.Fatalf("GIT_SSH_COMMAND from the given environment = %q", got)
 	}
 	if got := batchSSHCommand(ctx, []string{"PATH=" + fakeDir, "GIT_SSH=plink"}, root); got != "'plink' -batch" {

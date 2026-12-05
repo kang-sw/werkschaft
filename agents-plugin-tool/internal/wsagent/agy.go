@@ -68,7 +68,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 			"doc",
 			"workflow_manual", "workflow_state", "agenda.set", "agenda.list", "agenda.clear",
 			"whiteboard.update", "whiteboard.query", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.recipients",
-			"agent.spawn", AgentSpawnPlaybookTool, AgentSpawnBatchTool, AgentCollectionReleaseTool, "agent.interrupt", "agent.list", "playbook.read", "playbook.render",
+			"agent.spawn", AgentSpawnPlaybookTool, AgentSpawnBatchTool, AgentCollectionReleaseTool, "agent.interrupt", "agent.grant", "agent.revoke", "agent.list", "playbook.read", "playbook.render",
 			"tickets.query", "tickets.move", "git.status", "git.log", "git.commit", "git.merge",
 			"worktree.acquire", "worktree.release", "note.query", "note.write",
 			"config.resolve_agent", "todo.list", "todo.check", "compact",

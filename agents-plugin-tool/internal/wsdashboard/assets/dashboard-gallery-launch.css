@@ -72,3 +72,14 @@
 @media (prefers-reduced-motion: reduce) {
   .gal-plus .gl-card, .gal-plus .gl-d > span, .gal-plus .gl-plusb, .gal-plus .gl-dock, .gal-plus .gl-scenery-bg, .gal-plus .gl-scenery-bar { transition: none; }
 }
+
+/* Same-document glass above the frame; frame overlays lift above this layer. */
+#ws-scenery-portal { position: fixed; z-index: 0; overflow: hidden; pointer-events: none; contain: layout paint; }
+#ws-scenery-portal[hidden] { display: none; }
+#ws-scenery-portal .ws-scenery-surface { position: absolute; pointer-events: none; }
+#ws-scenery-portal, #ws-scenery-portal .gl-wrap, #ws-scenery-portal .gl-scenery-bg, #ws-scenery-portal .gl-scenery-canvas, #ws-scenery-portal .gl-drop { pointer-events: none; }
+#ws-scenery-portal .gl-dock, #ws-scenery-portal .gl-scenery-bar { pointer-events: auto; }
+#ws-scenery-portal[data-bdrag] .gl-dock, #ws-scenery-portal[data-bdrag] .gl-scenery-bar, #ws-scenery-portal.drop .gl-dock, #ws-scenery-portal.drop .gl-scenery-bar { pointer-events: none; opacity: .45; }
+#ws-scenery-portal[data-bdrag] .gl-drop { display: grid; }
+#ws-scenery-portal[data-bdrag] .gl-scenery-bg { opacity: .35; }
+.gal-plus[data-scenery-portal] > .gl-wrap > .gl-dock, .gal-plus[data-scenery-portal] > .gl-wrap > .gl-scenery-bar { visibility: hidden; pointer-events: none; }

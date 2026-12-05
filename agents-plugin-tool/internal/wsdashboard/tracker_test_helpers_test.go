@@ -468,3 +468,13 @@ func openStream(t *testing.T, url string) <-chan sseEvent {
 	go readEvents(t, bufio.NewReader(resp.Body), events)
 	return events
 }
+
+func (f *fakeTracker) StartRegistration(ctx context.Context, req TrackerRegisterRequest) (TrackerRegistrationJob, error) {
+	_, err := f.Register(ctx, req)
+	return TrackerRegistrationJob{ID: "job-" + req.ID, StoreID: req.ID, Label: req.Label, State: "running", Stage: "init", Cancellable: true}, err
+}
+func (f *fakeTracker) RegistrationJobs() []TrackerRegistrationJob { return []TrackerRegistrationJob{} }
+func (f *fakeTracker) RegistrationAction(id, action string) (TrackerRegistrationJob, error) {
+	f.record("job " + id + " " + action)
+	return TrackerRegistrationJob{ID: id, State: "running", Stage: "fetch", Cancellable: true}, nil
+}

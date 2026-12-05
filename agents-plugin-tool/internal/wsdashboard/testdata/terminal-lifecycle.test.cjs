@@ -50,9 +50,10 @@ test('terminal unmount disposes viewers, never touches saved chat-tab keys, and 
     createElement: element, getElementById: id => nodes[id] || null,
     addEventListener(k, fn) { (docListeners[k] ||= []).push(fn); },
   };
-  const liveCards = [];
+  const liveCards = [], tasks = [];
+  const drain = () => { while (tasks.length) tasks.shift()(); };
   const ctx = {
-    document, wsT: k => k, setTimeout: () => 1, clearTimeout() {},
+    document, wsT: k => k, setTimeout: fn => { tasks.push(fn); return tasks.length; }, clearTimeout() {},
     location: { protocol: 'http:', host: 'localhost:4242' },
     MutationObserver: class { observe() { observed++; } },
     ResizeObserver: class { observe() { observed++; } disconnect() {} },
@@ -74,6 +75,8 @@ test('terminal unmount disposes viewers, never touches saved chat-tab keys, and 
   setup(); api.mount(element());
   assert.equal(requests[0].url, '/s/A/terminals');
   requests[0].resolve({ ok: true, json: () => ({ terminals: [{ id: 'ta' }] }) }); await settle();
+  assert.deepEqual(opened, [], 'JSON reconciliation defers terminal opens');
+  drain();
   assert.deepEqual(opened, ['ta'], 'a listed terminal opens as a card');
   api.list(() => { throw new Error('retired list callback ran'); });
   api.create({}, () => { throw new Error('retired create callback ran'); });
@@ -89,7 +92,7 @@ test('terminal unmount disposes viewers, never touches saved chat-tab keys, and 
   posts[0].done(true, { id: 'late-a' }); await settle();
   assert.equal(api.cacheSafe(), false, 'stale list cannot finish the current list');
   assert.deepEqual(opened, ['ta'], 'stale list and create results open nothing');
-  requests[2].resolve({ ok: true, json: () => ({ terminals: [{ id: 'tb' }] }) }); await settle();
+  requests[2].resolve({ ok: true, json: () => ({ terminals: [{ id: 'tb' }] }) }); await settle(); drain();
   assert.deepEqual(opened, ['ta', 'tb']);
   assert.equal(api.cacheSafe(), true);
   assert.equal(slot.children.length, 2, 'retained toolbar has one button and one popover');
@@ -99,7 +102,7 @@ test('terminal unmount disposes viewers, never touches saved chat-tab keys, and 
   api.unmount();
   root.setAttribute('data-rid', 'A'); setup(); api.mount(element());
   assert.equal(requests[3].url, '/s/A/terminals');
-  requests[3].resolve({ ok: true, json: () => ({ terminals: [{ id: 'ta' }] }) }); await settle();
+  requests[3].resolve({ ok: true, json: () => ({ terminals: [{ id: 'ta' }] }) }); await settle(); drain();
   assert.deepEqual(opened, ['ta', 'tb', 'ta']);
   assert.equal(slot.children.length, 2);
   assert.equal(docListeners.visibilitychange.length, 1);
@@ -242,4 +245,57 @@ test('disposal cancels viewport refresh and guards delayed viewport and resize c
   for (const fn of frames.values()) fn();
   pendingRefresh(); pendingFit(); observers[0].callback();
   assert.deepEqual([syncs, refreshes, fits], [1, 1, fitsBefore], 'disposed callbacks never reach renderer or fit addon');
+});
+
+function missingWorld() {
+  const root = element('html'); root.setAttribute('data-rid', 'A'); root.setAttribute('data-term', 'xterm.js');
+  const tasks = [], requests = [], opened = [], spans = [], live = [];
+  const ctx = {
+    document: { documentElement: root, createElement: element, addEventListener() {}, getElementById: () => null },
+    wsT: k => k, MutationObserver: class { observe() {} },
+    setTimeout: f => { tasks.push(f); return tasks.length; }, clearTimeout() {},
+    fetch: () => new Promise(resolve => requests.push(resolve)),
+    WsJank: { begin(kind, op) { return { op }; }, end(tok, meta) { spans.push({ op: tok.op, ...meta }); } },
+    WsCards: { register() {}, list: () => live, open(kind, data) {
+      opened.push(data.tid);
+      const c = { data, t: {}, close() { ctx.__handlers.stop(c); live.splice(live.indexOf(c), 1); } };
+      live.push(c); return c;
+    } },
+  };
+  ctx.window = ctx; vm.createContext(ctx);
+  vm.runInContext(source.replace('  window.WsTerm =', '  window.__handlers = { reconcile, stop };\n  window.WsTerm ='), ctx);
+  ctx.WsTerm.setup({});
+  const reply = async ids => { requests.shift()({ ok: true, json: async () => ({ terminals: ids.map(id => ({ id })) }) }); await settle(); };
+  return { ctx, tasks, opened, spans, live, reply, reconcile: ctx.__handlers.reconcile };
+}
+test('missing terminal cards open one per yielded task and skip cards opened or closed meanwhile', async () => {
+  const w = missingWorld();
+  w.reconcile(); await w.reply(['one', 'two', 'three', 'four']);
+  assert.deepEqual(w.opened, []);
+  assert.equal(w.ctx.WsTerm.cacheSafe(), false, 'restoration stays uncached until all opens settle');
+  w.tasks.shift()();
+  assert.deepEqual(w.opened, ['one']);
+  // An explicit open and close after JSON must not resurrect a pending card.
+  const closed = w.ctx.WsCards.open('term', { tid: 'two' }); closed.close();
+  w.ctx.WsCards.open('term', { tid: 'three' });
+  while (w.tasks.length) w.tasks.shift()();
+  assert.deepEqual(w.opened, ['one', 'two', 'three', 'four']);
+  assert.equal(w.ctx.WsTerm.cacheSafe(), true);
+  const slices = w.spans.filter(s => s.op === 'terminal:open-missing');
+  assert.deepEqual(slices.map(s => [s.slice, s.count, s.remaining]), [[0, 1, 3], [1, 0, 2], [2, 0, 1], [3, 1, 0]]);
+  assert.ok(slices.every(s => s.deferred && !s.cancelled));
+  assert.equal(w.spans[0].op, 'terminal:reconcile');
+});
+for (const owner of ['sessionEpoch', 'listSeq']) test('missing opens discard stale tasks after ' + owner + ' changes', async () => {
+  const w = missingWorld();
+  w.reconcile(); await w.reply(['old-one', 'old-two']);
+  if (owner === 'sessionEpoch') { w.ctx.WsTerm.unmount(); w.ctx.WsTerm.setup({}); }
+  else w.reconcile();
+  w.tasks.shift()();
+  assert.deepEqual(w.opened, []);
+  assert.equal(w.spans.find(s => s.op === 'terminal:open-missing').cancelled, true);
+  w.reconcile(); await w.reply(['fresh']);
+  // listSeq case shares the new pending list between both reconcile callers.
+  while (w.tasks.length) w.tasks.shift()();
+  assert.deepEqual(w.opened, ['fresh']);
 });
