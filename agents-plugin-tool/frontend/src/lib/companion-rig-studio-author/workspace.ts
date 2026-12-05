@@ -214,6 +214,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     gestureItem = undefined; gestureBase = undefined; gestureStep = undefined; gestureAtS = 0;
     gesture = false; history.commitTx();
     gestureWaiters.splice(0).forEach(resolve => resolve()); S.syncTopBar();
+    if (!displayedGroup) inspector();
     S.renderTimeline(); release();
   }
 
@@ -256,6 +257,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     inspectorPanel.sync();
     authoring.sync();
     const item = current(); if (!item?.clip || item.kind !== "clip-v2") return;
+    // Rebuilding mid-drag detaches the pointer-captured chip, so its pointerup never ends the gesture; end() re-renders.
+    if (gesture) { displayedGroup = ""; return; }
     const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
     renderStudioInspector(S.ui.inspBody, authoring.getDocument() ?? item.clip, group, !!item.readOnly,
       baselines.get(item.key) ?? item.clip, item.description ?? "", !!item.expose_to_agent, {

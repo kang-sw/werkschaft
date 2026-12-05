@@ -89,6 +89,9 @@ export class Element {
     return this.attributes.get(name) ?? null;
   }
   removeAttribute(name: string) { this.attributes.delete(name); if (name === "src") this.src = ""; }
+  // Like a browser, a detached capture target receives no lostpointercapture of its own.
+  setPointerCapture() {} releasePointerCapture() {}
+  inside(root: Element) { for (let node: Element | null = this; node; node = node.parentNode) if (node === root) return true; return false; }
   addEventListener(name: string, fn: (event: unknown) => void) {
     if (!this.handlers.has(name)) this.handlers.set(name, new Set());
     this.handlers.get(name)!.add(fn);
