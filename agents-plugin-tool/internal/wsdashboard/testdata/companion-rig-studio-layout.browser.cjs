@@ -18,8 +18,18 @@ let phase = 'load';
 
 // Every response status is checked. Chromium also reports net::ERR_ABORTED when a
 // response that already arrived has its body dropped (an unread ok-checked body,
-// an SSE stream), so only requests that never got a response count as failed; the
-// test's own reload cancels in-flight requests by design.
+// an SSE stream), and the test's own reload cancels in-flight requests by design.
+// Only those ERR_ABORTED cases are exempt; any other failure (a body that breaks
+// after headers, e.g. ERR_CONTENT_LENGTH_MISMATCH or a reset) always counts.
+function requestFailureCounts(errorText, answered, during) {
+  if (errorText !== 'net::ERR_ABORTED') return true;
+  return !answered && during !== 'reload';
+}
+assert.equal(requestFailureCounts('net::ERR_CONTENT_LENGTH_MISMATCH', true, 'load'), true, 'body failure after headers counts');
+assert.equal(requestFailureCounts('net::ERR_CONNECTION_RESET', true, 'reload'), true, 'reset during reload counts');
+assert.equal(requestFailureCounts('net::ERR_ABORTED', true, 'load'), false, 'dropped answered body is exempt');
+assert.equal(requestFailureCounts('net::ERR_ABORTED', false, 'reload'), false, 'reload cancellation is exempt');
+assert.equal(requestFailureCounts('net::ERR_ABORTED', false, 'load'), true, 'unanswered abort counts');
 function observe(page) {
   const answered = new WeakSet();
   page.on('pageerror', e => problems.push('pageerror: ' + e.message + ' @' + phase));
@@ -29,8 +39,7 @@ function observe(page) {
     if (r.status() >= 400) problems.push('http ' + r.status() + ': ' + r.request().method() + ' ' + r.url() + ' @' + phase);
   });
   page.on('requestfailed', r => {
-    if (phase === 'reload' && r.failure()?.errorText === 'net::ERR_ABORTED') return;
-    if (!answered.has(r)) problems.push('requestfailed: ' + r.method() + ' ' + r.url() + ' ' + (r.failure()?.errorText || '') + ' @' + phase);
+    if (requestFailureCounts(r.failure()?.errorText || '', answered.has(r), phase)) problems.push('requestfailed: ' + r.method() + ' ' + r.url() + ' ' + (r.failure()?.errorText || '') + ' @' + phase);
   });
 }
 async function ready(page) {
