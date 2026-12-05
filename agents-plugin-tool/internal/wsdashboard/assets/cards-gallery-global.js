@@ -295,7 +295,10 @@
     cards.forEach(function (c) { if (c.menuBtn) c.menuBtn.hidden = !canOpenCardMenu({ kind: "session", card: c }); });
     Object.keys(globalMounts).forEach(function (id) {
       var m = globalMounts[id];
-      if (m && m.card && m.card.menuBtn) m.card.menuBtn.hidden = !canOpenCardMenu({ kind: "global", panel: m.panel });
+      if (m && m.card) {
+        if (m.card.menuBtn) m.card.menuBtn.hidden = !canOpenCardMenu({ kind: "global", panel: m.panel });
+        if (m.card.closeBtn) m.card.closeBtn.hidden = !globalWritable;
+      }
     });
   }
 
@@ -309,11 +312,16 @@
     var inner = mk("div", "bc-in"), head = mk("div", "bc-hd"), body = mk("div", "bc-body");
     var icon = mk("span", "bc-ic"), name = mk("span", "bc-nm"), sub = mk("span", "bc-sub"), badge = mk("span", "bc-kind"), acts = mk("span", "bc-acts");
     var menuBtn = makeCardMenuButton(head, function () { return { kind: "global", panel: globalById(panel.id) || panel }; }, false);
-    [icon, name, sub, badge, acts, menuBtn].forEach(function (n) { head.appendChild(n); });
+    var closeBtn = ibtn("bc-close", "x", wsT("js.gal.global.remove"));
+    closeBtn.hidden = !globalWritable;
+    closeBtn.addEventListener("click", function () {
+      removeGlobalPanel(globalById(panel.id) || panel);
+    });
+    [icon, name, sub, badge, acts, menuBtn, closeBtn].forEach(function (n) { head.appendChild(n); });
     inner.appendChild(head); inner.appendChild(body); el.appendChild(inner); pg.appendChild(el);
 
     var card = {
-      id: panel.id, kind: panel.kind, el: el, body: body, icon: icon, name: name, sub: sub, badge: badge, acts: acts, menuBtn: menuBtn,
+      id: panel.id, kind: panel.kind, el: el, body: body, icon: icon, name: name, sub: sub, badge: badge, acts: acts, menuBtn: menuBtn, closeBtn: closeBtn,
       pinned: 1, folded: false, disposed: false, _global: true, data: Object.assign({}, panel.data || {}),
       title: function (p) {
         p = p || {};
@@ -398,6 +406,7 @@
     }
     m.panel = panel;
     if (m.card.menuBtn) m.card.menuBtn.hidden = !canOpenCardMenu({ kind: "global", panel: panel });
+    if (m.card.closeBtn) m.card.closeBtn.hidden = !globalWritable;
     if (unavail !== m.unavail) {
       if (m.handle && ad && typeof ad.unmount === "function") { try { ad.unmount(m.handle, m.card); } catch (e) {} }
       m.handle = null; m.unavail = unavail;
@@ -491,15 +500,7 @@
           e.preventDefault(); openCardMenu({ kind: "global", panel: pNow }, e.clientX, e.clientY, b);
         });
         wrap = dotWrapEls[k] = mk("span", "gal-dot-wrap gal-dot-wrap-global");
-        var close = ibtn("gal-dot-close", "x", wsT("js.gal.global.remove"));
-        close.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
-        close.addEventListener("click", function (e) {
-          e.stopPropagation();
-          if (window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide();
-          removeGlobalPanel(globalById(panel.id) || panel);
-        });
         wrap.appendChild(b);
-        wrap.appendChild(close);
       }
       seen[k] = true;
       var active = p === pos;
@@ -517,8 +518,6 @@
       b.setAttribute("aria-selected", active ? "true" : "false");
       b.tabIndex = active ? 0 : -1;
       if (active) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-      var closeBtn = wrap && wrap.children[1];
-      if (closeBtn) closeBtn.hidden = !globalWritable;
       if (globalGroupEl.children[gi] !== wrap) globalGroupEl.insertBefore(wrap, globalGroupEl.children[gi] || null);
     });
     while (globalGroupEl.children.length > globalPanels.length) globalGroupEl.removeChild(globalGroupEl.lastChild);

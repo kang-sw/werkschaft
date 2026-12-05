@@ -78,6 +78,58 @@ func TestLucideIconsAreVendoredWithTheirLicense(t *testing.T) {
 	}
 }
 
+func TestGalleryCloseControls(t *testing.T) {
+	gallery, err := dashboardTestAsset("assets/cards-gallery.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, err := dashboardTestAsset("assets/cards-gallery-global.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css, err := dashboardTestAsset("assets/dashboard-gallery.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := dashboardTestAsset("assets/cards-convo-strip.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drag, err := dashboardTestAsset("assets/cards-drag.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(gallery), "gal-dot-close") || strings.Contains(string(global), "gal-dot-close") || strings.Contains(string(css), "gal-dot-close") {
+		t.Error("the pinned gallery strip must not render or style gal-dot-close")
+	}
+	if !strings.Contains(string(gallery), `gal-dot-wrap`) {
+		t.Error("the pinned gallery must retain its dot wrapper for layout")
+	}
+	if !strings.Contains(string(conversation), `ibtn("conv-dot-close", "x", wsT("js.card.close"))`) || !strings.Contains(string(css), `.conv-dot-close`) {
+		t.Error("the conversation strip must retain conv-dot-close")
+	}
+	if strings.Contains(string(drag), "gal-dot-close") || !strings.Contains(string(drag), "conv-dot-close") {
+		t.Error("drag guards must retain only conv-dot-close after removing gallery strip close")
+	}
+	for _, want := range []string{
+		`ibtn("bc-close", "x", wsT("js.gal.global.remove"))`,
+		`removeGlobalPanel(globalById(panel.id) || panel)`,
+		`closeBtn.hidden = !globalWritable`,
+		`makeCardMenuButton(head`,
+	} {
+		if !strings.Contains(string(global), want) {
+			t.Errorf("global pinned card source lacks %q", want)
+		}
+	}
+	unit, err := dashboardTestAsset("assets/cards-unit.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(unit), `ibtn("bc-close", "x", wsT("js.card.close"))`) {
+		t.Error("regular cards must retain their js.card.close button")
+	}
+}
+
 // TestBoardCardPlacement pins the card framework's placement (cards.js
 // order and settle), executed under node when it is installed: pinned
 // cards first in pin order; an unpinned card below every open topic

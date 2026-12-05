@@ -325,13 +325,14 @@ const convo = page => page.evaluate(() => {
     await rail.locator('.gal-dot:focus').press('Home');
     await until(() => visibleInside('#bgal .gal-dot:focus', '#bgal .gal-dots'), 'vertical Home auto-revealed');
     await rail.locator('.gal-dots').evaluate(el => el.removeAttribute('style'));
-    // Both strips expose the x on keyboard focus and pointer hover.
-    for (const [dot, close] of [[userDot, page.locator('#conv-user-dots .conv-dot-close')], [boardDot, rail.locator('.gal-dot-wrap:has(.gal-dot[data-pos="0"]) .gal-dot-close')]]) {
-      await dot.focus();
-      assert.equal(await close.evaluate(el => +getComputedStyle(el).opacity), 1, 'focus exposes close');
-      await dot.hover();
-      assert.equal(await close.evaluate(el => +getComputedStyle(el).opacity), 1, 'hover exposes close');
-    }
+    // The conversation strip retains its x; the pinned board strip no longer
+    // renders a second, misclick-prone close control.
+    const userClose = page.locator('#conv-user-dots .conv-dot-close');
+    await userDot.focus();
+    assert.equal(await userClose.evaluate(el => +getComputedStyle(el).opacity), 1, 'conversation focus exposes close');
+    await userDot.hover();
+    assert.equal(await userClose.evaluate(el => +getComputedStyle(el).opacity), 1, 'conversation hover exposes close');
+    assert.equal(await rail.locator('.gal-dot-close').count(), 0, 'pinned board strip has no close control');
     await userDot.click();
     done.push('both strips: dominant-axis wheel, orientation keys, Home/End/Enter and hover/focus close');
 
@@ -416,14 +417,12 @@ const convo = page => page.evaluate(() => {
     await until(async () => (await convo(page)).tabs.length === 1, 'Conversation x removes user page');
     assert.equal(await page.locator('#bcol section.topic[data-topic="beta"]').count(), 1);
     assert.equal(await page.locator('#bcol section.topic[data-topic="beta"]').evaluate(el => !!el.closest('#bgal')), false);
-    await tab.setViewportSize({ width: 1440, height: 900 });
-    const alphaDot = page.locator('#bgal .gal-dot[data-pos="0"]');
-    await alphaDot.hover();
-    await page.locator('#bgal .gal-dot-wrap:has(.gal-dot[data-pos="0"]) .gal-dot-close').click();
+    const mirroredAlphaClose = page.locator('#conv-right-group .conv-dot-wrap:has(.gal-dot[data-pos="0"]) .conv-dot-close');
+    await mirroredAlphaClose.click();
     await until(async () => (await galLeaves(page)).length === 0, 'board x removes user page');
     assert.equal(await page.locator('#bcol section.topic[data-topic="alpha"]').count(), 1);
     assert.equal(await page.locator('#bcol section.topic[data-topic="alpha"]').evaluate(el => !!el.closest('#bgal')), false);
-    done.push('hover x closes/unpins user pages and returns their topics to the Main Board');
+    done.push('mirrored conversation x closes/unpins a nonempty board page and returns its topic to the Main Board');
     assert.deepEqual(errors, [], 'no page or console errors');
     await context.close();
   } finally {

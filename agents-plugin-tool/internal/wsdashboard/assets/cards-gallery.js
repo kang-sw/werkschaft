@@ -378,15 +378,7 @@
         b.type = "button";
         if (isPage) {
           wrap = dotWrapEls[k] = mk("span", "gal-dot-wrap");
-          var close = ibtn("gal-dot-close", "x", wsT("js.card.close"));
-          close.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
-          close.addEventListener("click", function (e) {
-            e.stopPropagation();
-            if (window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide();
-            closeBoardPageDot(k, close);
-          });
           wrap.appendChild(b);
-          wrap.appendChild(close);
         }
       }
       seen[k] = true;
@@ -622,7 +614,6 @@
     edgeHandle();
     host.appendChild(galEl);
     dotsEl.addEventListener("click", function (e) {
-      if (e.target.closest && e.target.closest(".gal-dot-close")) return;
       var b = e.target.closest && e.target.closest(".gal-dot");
       if (b && !railMoved) show(+b.getAttribute("data-pos"));
     });
@@ -646,7 +637,6 @@
     viewEl.addEventListener("wheel", function (e) { gateWheel(e, false); }, { passive: false });
     railEl.addEventListener("pointerdown", function (e) {
       if (rg || dg || (e.button !== undefined && e.button !== 0)) return;
-      if (e.target.closest && e.target.closest(".gal-dot-close")) return;
       var b = e.target.closest && e.target.closest(".gal-dot"), p = b ? +b.getAttribute("data-pos") : NaN;
       var gid = b ? b.getAttribute("data-global") : null;
       if (gid) {
