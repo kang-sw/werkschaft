@@ -331,7 +331,7 @@ func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := meta.AddWerkModelUsageAndBucketDeltas(ctx, batch, bucketBatch, pruneBefore)
+	err := meta.AddWerkModelUsageAndBucketDeltas(ctx, batch, bucketBatch, pruneBefore, nil, 0, nil)
 	if err != nil && !errors.Is(err, wsmeta.ErrClosed) {
 		s.mu.Lock()
 		if len(batch) > 0 {

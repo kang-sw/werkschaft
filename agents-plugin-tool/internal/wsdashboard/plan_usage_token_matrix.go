@@ -335,7 +335,7 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := meta.AddHarnessTokenUsageBuckets(ctx, batch, pruneBefore)
+	err := meta.AddHarnessTokenUsageBuckets(ctx, batch, pruneBefore, nil, 0, nil)
 	if err != nil && !errors.Is(err, wsmeta.ErrClosed) {
 		s.mu.Lock()
 		if len(batch) > 0 {

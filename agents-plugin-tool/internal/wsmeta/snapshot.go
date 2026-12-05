@@ -10,27 +10,30 @@ import (
 // startup: owners serve their reads from memory afterwards (performance.md
 // Rule 1). Raw JSON fields keep every member the documents carried.
 type Snapshot struct {
-	SessionIndex             map[string]SessionIndexEntry
-	SessionIndexSeeded       bool
-	RetiredPiArchives        map[string]RetiredPiArchiveStamp
-	RetiredPiPurges          map[string]string
-	Records                  map[string]AgentRecord
-	Permissions              map[string]Permission
-	Labels                   map[string]string
-	AckChecks                map[string]json.RawMessage
-	Hiring                   map[string]Hiring
-	Support                  Support
-	PiProbes                 map[PiProbeKey]PiProbe
-	RailLayout               *RailLayout // nil when no layout was imported
-	LatestUsage              map[string]LatestUsage
-	UsageHistory             map[string]UsageHistory
-	Memos                    map[string]MemoDoc
-	TrackerHooks             map[TrackerHookKey]TrackerHookState
+	SessionIndex       map[string]SessionIndexEntry
+	SessionIndexSeeded bool
+	RetiredPiArchives  map[string]RetiredPiArchiveStamp
+	RetiredPiPurges    map[string]string
+	Records            map[string]AgentRecord
+	Permissions        map[string]Permission
+	Labels             map[string]string
+	AckChecks          map[string]json.RawMessage
+	Hiring             map[string]Hiring
+	Support            Support
+	PiProbes           map[PiProbeKey]PiProbe
+	RailLayout         *RailLayout // nil when no layout was imported
+	LatestUsage        map[string]LatestUsage
+	UsageHistory       map[string]UsageHistory
+	Memos              map[string]MemoDoc
+	TrackerHooks       map[TrackerHookKey]TrackerHookState
 	// WerkEfforts holds learned support: absent is unknown; nil or empty is unsupported.
 	WerkEfforts              map[WerkEffortKey][]string
 	WerkModelUsage           map[WerkModelUsageKey]WerkModelUsage
 	WerkModelUsageBuckets    map[WerkModelUsageBucketKey]WerkModelUsageBucket
 	HarnessTokenUsageBuckets map[HarnessTokenUsageKey]HarnessTokenUsageBucket
+	HarnessTokenUsageDaily   map[HarnessTokenUsageDailyKey]HarnessTokenUsageDaily
+	WerkModelUsageDaily      map[WerkModelUsageDailyKey]WerkModelUsageDaily
+	UsageProjectWorkspaces   map[string]UsageProjectWorkspace
 	OpenRouterBalanceBuckets map[int64]OpenRouterBalanceBucket
 	// BootstrapDismissals maps a canonical repo key to the epoch-millisecond
 	// time the owner dismissed the bootstrap prompt for it.
@@ -213,6 +216,9 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		WerkModelUsage:           map[WerkModelUsageKey]WerkModelUsage{},
 		WerkModelUsageBuckets:    map[WerkModelUsageBucketKey]WerkModelUsageBucket{},
 		HarnessTokenUsageBuckets: map[HarnessTokenUsageKey]HarnessTokenUsageBucket{},
+		HarnessTokenUsageDaily:   map[HarnessTokenUsageDailyKey]HarnessTokenUsageDaily{},
+		WerkModelUsageDaily:      map[WerkModelUsageDailyKey]WerkModelUsageDaily{},
+		UsageProjectWorkspaces:   map[string]UsageProjectWorkspace{},
 		OpenRouterBalanceBuckets: map[int64]OpenRouterBalanceBucket{},
 		BootstrapDismissals:      map[string]int64{},
 		BootstrapStaleDismissals: map[BootstrapStaleDismissalKey]int64{},
@@ -248,6 +254,9 @@ func each(ctx context.Context, q querier, query string, scan func(row interface{
 type scanner = interface{ Scan(...any) error }
 
 func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
+	if err := loadUsageDailySnapshot(ctx, q, snap); err != nil {
+		return err
+	}
 	if err := loadWerkEfforts(ctx, q, snap); err != nil {
 		return err
 	}
