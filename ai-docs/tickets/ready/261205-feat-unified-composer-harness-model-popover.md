@@ -459,6 +459,37 @@ retirement.
   card (same header, pills, model field, effort track, footer), dark and
   light.
 
+### Result (967e31b3) - 2026-12-06
+
+- Landed the adapter-driven hero, shared stylesheet/body portal, single hosted
+  composer trigger, rail adapter, busy confirmation gate and effort contract.
+  Removed the split composer picker, duplicate compact emblem and unused icons.
+- Verification: harness/compact/approval Node cases passed (68 cases in the
+  combined run); compact-agent relay passed separately (9 cases). The portal
+  Chromium fixture passed Main 1280x800, Compact 360x640 and Companion iframe
+  320x640, including actual wire requests, focus, scrolling, role gates and
+  zero real-DOM mutations on an unchanged redraw. The existing composer and
+  Companion Chromium fixtures and affected Go source/fragment/band checks
+  passed within the focused race run; its sole failure was live-polish's
+  unrelated wbonly toggle, reproduced at exact fork base.
+- Compared /private/tmp/harness-popover-shots/comparison-dark.png and
+  comparison-light.png vs
+  ai-docs/assets/mockups/261201/rail-context-menu-redesign/index.html:
+  match in header, pills, stacked model/effort fields, reset and footer.
+  The reference is dark-only; light uses the project's canonical light tokens.
+  Choices, text language and the added default effort stop differ as designed.
+- Full race command attempted: i18n passed; dashboard has exact-base failures
+  in the missing folder-plus icon, companion gesture catalogs and obsolete
+  send-wiring assertion, then a 10-minute timeout in whiteboard sanitization.
+  The unrelated warm-session loading/compact assertion also reproduces at
+  the exact base. These baseline findings remain for the parent.
+- Decisions: retained template name composerpills to preserve render callers;
+  fragment slot now targets composer-harness. Added missing fixture siblings
+  rather than production defensive guards. T0 routes/payloads remain unchanged.
+- Independent review and Windows vet cover both phases after Phase 2.
+- omitted: none from Phase 1 implementation; full-suite green is blocked by
+  the baseline findings above.
+
 ### Phase 2: Tracker adapter and retirement of the Tracker selector
 
 Depends on Phase 1's adapter card and popover host. Deliver decisions (2514)
