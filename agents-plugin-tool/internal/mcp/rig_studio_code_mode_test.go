@@ -30,7 +30,13 @@ func newRigStudioCodeModeFixture(t *testing.T, harness string) (*Server, string,
 	if harness == wsagent.BackendAgy {
 		runner := wsagent.NewRunner(wsagent.Options{Backends: descriptorRegistrations()})
 		s.agents = runner
+		s.recordReader = newTestRecordReader(wsagent.Record{
+			ReplyID: wsmailbox.ReplyID(key), WSKey: key, Root: pack, Backend: harness, Lead: true,
+		})
 		s.callerBinding = boundCallers{Runner: runner, backends: map[string]string{wsmailbox.ReplyID(key): harness}}
+		if got := s.connectionDescriptor().aliases.advertised(studioFileDeleteTool); got != "studio_file_delete" {
+			t.Fatalf("Agy delete alias = %q", got)
+		}
 	}
 	t.Cleanup(s.Close)
 	return s, key, host
@@ -99,9 +105,11 @@ func TestRigStudioCodeModeDeleteRequiresDirectCall(t *testing.T) {
 		}
 	}
 	// Exercise the runtime gate independently of the static validator.
-	resp := s.callToolInternal(context.Background(), doRequest(json.RawMessage("1"), studioFileDeleteTool, map[string]any{"path": "keep"}, nil), dispatchOptions{doInner: true})
-	if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "direct") {
-		t.Fatal("runtime delete gate", doResponseText(resp))
+	for _, name := range []string{studioFileDeleteTool, "studio_file_delete"} {
+		resp := s.callToolInternal(context.Background(), doRequest(json.RawMessage("1"), name, map[string]any{"path": "keep"}, nil), dispatchOptions{doInner: true})
+		if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "direct") {
+			t.Fatal("runtime delete gate", name, doResponseText(resp))
+		}
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "safe" {
 		t.Fatalf("inner delete mutated target %q %v", data, err)
