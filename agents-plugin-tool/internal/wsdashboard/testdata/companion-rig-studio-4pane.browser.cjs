@@ -6,10 +6,11 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const {zip: writeZip} = require('./companion-zip-fixture.cjs');
 const {phase1Regressions} = require('./companion-rig-studio-phase1.browser.cjs');
+const {phase3Regressions} = require('./companion-rig-studio-phase3.browser.cjs');
 const {phase2Regressions} = require('./companion-rig-studio-phase2.browser.cjs');
 const {followupRegressions} = require('./companion-rig-studio-followups.browser.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, vrm0, vrm1, packs, downloads] = process.argv.slice(2);
+const [base, vrm0, vrm1, packs, downloads, bridge] = process.argv.slice(2);
 const shots = process.env.WS_STUDIO_CAPTURE_DIR;
 const key = 'legacy_wave';
 const legacyFile = path.join(packs, vrm1, 'clips', key + '.clip.json');
@@ -143,6 +144,7 @@ async function checklist(page) {
     assert.ok(fs.existsSync(path.join(packs,vrm1,'clips-v2',key+'.clip2.json')));
     await phase2Regressions(page, {capture});
     await phase1Regressions(page, {capture});
+    await phase3Regressions(page, {capture, bridge, context, shots});
     await page.locator('#btnInspectorToggle').click();
     // Numeric-chip autosave is explicit now that authoring defaults to drafts.
     await page.locator('#studioAuthoringAutoKey').check();

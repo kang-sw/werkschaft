@@ -85,10 +85,10 @@ async function phase1Regressions(page, {capture}) {
   await page.keyboard.press("e");
   assert.equal(await page.locator('[data-xform-mode="rotate"]').getAttribute("aria-pressed"),"true");
   await page.locator('[data-xform-space="local"]').click();
-  // Pose and capture are separate reserved callbacks; they must never send AI turns.
+  // Pose actions are separate reserved callbacks; they must never send AI turns.
   const posts = []; const watch = request => { if (request.method()==="POST") posts.push(request.url()); };
   page.on("request",watch);
-  for (const id of ["btnPoseReset","btnPoseMirror","btnPoseCopy","btnPosePaste","btnQuadCapture"]) await page.locator("#"+id).click();
+  for (const id of ["btnPoseReset","btnPoseMirror","btnPoseCopy","btnPosePaste"]) await page.locator("#"+id).click();
   page.off("request",watch);
   assert.ok(posts.every(url=>url.endsWith("/api/companion/studio/context")),JSON.stringify(posts));
   await page.evaluate(()=>{document.documentElement.dataset.theme="dark";window.WsCompanion._rigStudio.stage.setTheme("dark");});
