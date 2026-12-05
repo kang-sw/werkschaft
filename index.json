@@ -505,7 +505,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-05T09:17:07Z"
+        "touched_at": "2026-12-05T09:17:57Z",
+        "impl": {
+          "branch": "impl/develop/limes-bonus-crumb"
+        }
       }
     },
     "261205-feat-scenery-persistent-cache-and-json-loaf-slicing": {
