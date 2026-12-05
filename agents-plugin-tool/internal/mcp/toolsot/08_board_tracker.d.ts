@@ -38,6 +38,7 @@ declare namespace ws {
       /** Optional flat query fields; when payload is present, payload wins. */
       topic?: string | Array<string>;
       text?: string;
+      body?: boolean;
       closed?: boolean;
       entries?: "log" | "panel" | "all";
       since?: string;

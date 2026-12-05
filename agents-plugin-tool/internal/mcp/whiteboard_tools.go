@@ -365,7 +365,7 @@ func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, 
 	payload := args["payload"]
 	if _, explicit := args["payload"]; !explicit {
 		flat := make(map[string]any)
-		for _, field := range []string{"topic", "text", "closed", "entries", "since", "last", "kind", "panel", "entry", "id", "ids", "status", "depth", "fields"} {
+		for _, field := range []string{"topic", "text", "body", "closed", "entries", "since", "last", "kind", "panel", "entry", "id", "ids", "status", "depth", "fields"} {
 			if value, present := args[field]; present {
 				flat[field] = value
 			}
