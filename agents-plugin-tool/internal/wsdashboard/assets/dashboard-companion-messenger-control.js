@@ -275,9 +275,10 @@
       syncBrainControls();
     }
 
+    function hasAgentRoutes() { return docRef()?.documentElement?.getAttribute?.("data-agents") !== "0"; }
     async function refreshBrainAgentState(rid) {
       const f = fetchImpl(), cancel = S.cancel, version = S.brainStateVersion;
-      if (!f || !rid) return;
+      if (!f || !rid || !hasAgentRoutes()) return;
       try {
         const res = await f("/agents/" + encodeURIComponent(rid), { credentials: "same-origin" });
         const data = res.status === 404 ? { id: rid, status: "closed" } : await res.json();

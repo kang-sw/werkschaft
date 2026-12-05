@@ -93,6 +93,7 @@ func (p sessionPageData) Mode() string {
 // from the frames. Settings and its local-only LAN block are outside those
 // regions, so no shared stream ever discloses the token.
 type shellPageData struct {
+	Agents                bool
 	Lang, LangPref, Theme string
 	Assets                pageAssetsData
 	SysOpen, OwnHead      bool

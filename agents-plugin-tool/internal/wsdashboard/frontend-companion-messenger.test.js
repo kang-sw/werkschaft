@@ -1808,10 +1808,11 @@ test('queued compact shown and focus messages cannot revive a closed messenger',
 
 const settleMessenger = () => new Promise(resolve => setImmediate(resolve));
 
-function lifecycleHarness({ iframe = true, confirm, state = {}, request } = {}) {
+function lifecycleHarness({ iframe = true, confirm, state = {}, request, agents } = {}) {
   const listeners = {}, timers = new Map(), posted = [], calls = [];
   let nextTimer = 0, nextRid = "brain-one";
   const doc = {
+    documentElement: { getAttribute: () => agents ?? null },
     body: null,
     createElement(tag) {
       const el = makeFakeElement(tag, doc);
@@ -2032,4 +2033,13 @@ test("Messenger invalidates a pending Brain handshake on explicit close before s
   oldHandshake({ ready: true, replyId: "brain-one" }); await settleMessenger();
   assert.equal(h.frame().getAttribute("src"), "/s/brain-two?frame=1&compact=1");
   h.M.dispose();
+});
+
+
+test("agent route capability gates attach and SSE handoff with legacy fallback", async () => {
+  for (const agents of ["0", "1", undefined]) {
+    const h = lifecycleHarness({ agents }); h.M.open(); await settleMessenger();
+    h.setRid("brain-two"); h.M.onBrainChanged({ replyId: "brain-two" }); await settleMessenger();
+    assert.equal(h.calls.filter(c => c.url.startsWith("/agents/")).length, agents === "0" ? 0 : 2);
+  }
 });

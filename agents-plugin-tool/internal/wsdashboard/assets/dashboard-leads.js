@@ -2,6 +2,7 @@
   // Both head and convlive swaps feed this relay; no timer or DOM observer.
   function compactRelayAgentState() {
     if (!(typeof compact !== "undefined" && compact && window.parent && window.parent !== window)) return;
+    if (typeof hostedPage !== "undefined" && !hostedPage && !(typeof handedPage !== "undefined" && handedPage)) return;
     var st = typeof lead !== "undefined" && lead ? lead.st : null;
     var gone = !!(typeof lead !== "undefined" && lead && lead.gone);
     var running = !!((st && st.status === "running") || (typeof leadWorking === "function" && leadWorking()));

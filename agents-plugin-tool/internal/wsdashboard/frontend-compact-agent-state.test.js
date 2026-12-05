@@ -116,3 +116,11 @@ test("existing compact composer continues emitting deduplicated studio-state", (
     { wsCompanionCompact: "studio-state", busy: false, origin: "http://localhost:1234" }
   ]);
 });
+
+test("watched frames suppress relay while hosted and handed frames relay", () => {
+  for (const [hosted, handed, expected] of [[false, false, 0], [true, false, 1], [false, true, 1]]) {
+    const h = compactHarness(); h.c.hostedPage = hosted; h.c.handedPage = handed;
+    h.c.compactRelayAgentState();
+    assert.equal(h.posted.length, expected);
+  }
+});

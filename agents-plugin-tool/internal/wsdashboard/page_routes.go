@@ -454,7 +454,8 @@ func (d *Daemon) serveShell(w http.ResponseWriter, r *http.Request, view *Sessio
 func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *SessionView, src string, status int) {
 	lang, pref := requestLang(r)
 	page := shellPageData{
-		Lang: lang, LangPref: pref, Theme: requestTheme(r), SysOpen: localViewer(r), Src: src,
+		Agents: d.agents != nil,
+		Lang:   lang, LangPref: pref, Theme: requestTheme(r), SysOpen: localViewer(r), Src: src,
 		Title: "Werkschaft (alpha)", Version: d.endpoint.Version, LAN: d.lanAccessFor(r),
 		Companion: d.companion.current().config, Holders: d.holdersOffered(),
 		EphemeralCalls: d.ephemeralCallsOffered() && localViewer(r),

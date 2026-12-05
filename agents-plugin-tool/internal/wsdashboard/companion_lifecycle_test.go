@@ -1,6 +1,11 @@
 package wsdashboard
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
 
 func TestClearCompanionBrainReplyIDIf(t *testing.T) {
 	var absent *Daemon
@@ -91,5 +96,57 @@ func TestRefreshCompanionLevelOff(t *testing.T) {
 				t.Fatal("removed hook fired")
 			}
 		})
+	}
+}
+
+func TestCompanionStudioAgentRouteCapability(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		shell, err := renderShellPage(shellPageData{Lang: "en", Agents: enabled}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attr := `data-agents="0"`
+		json := `"agents":false`
+		if enabled {
+			attr = `data-agents="1"`
+			json = `"agents":true`
+		}
+		if !strings.Contains(shell, attr) {
+			t.Fatalf("shell missing %s", attr)
+		}
+		studio, _, err := renderCompanionRigStudioPage(companionRigStudioBoot{Lang: "en", Agents: enabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(studio, json) {
+			t.Fatalf("studio missing %s", json)
+		}
+	}
+}
+
+// Only presence is consulted by these rendering paths.
+type lifecycleAgentRoutes struct{ AgentHost }
+
+func TestCompanionStudioDaemonAgentRouteCapability(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		d := authFixture(t)
+		if enabled {
+			d.agents = lifecycleAgentRoutes{}
+		}
+		attr, json := `data-agents="0"`, `"agents":false`
+		if enabled {
+			attr, json = `data-agents="1"`, `"agents":true`
+		}
+		req := authRequest(http.MethodGet, "/", "")
+		shell := httptest.NewRecorder()
+		d.serveShellStatus(shell, req, nil, "/?frame=1", http.StatusOK)
+		if shell.Code != http.StatusOK || !strings.Contains(shell.Body.String(), attr) {
+			t.Fatalf("shell enabled=%v status=%d missing %s", enabled, shell.Code, attr)
+		}
+		studio := httptest.NewRecorder()
+		d.handleCompanionRigStudio(studio, req)
+		if studio.Code != http.StatusOK || !strings.Contains(studio.Body.String(), json) {
+			t.Fatalf("studio enabled=%v status=%d missing %s", enabled, studio.Code, json)
+		}
 	}
 }

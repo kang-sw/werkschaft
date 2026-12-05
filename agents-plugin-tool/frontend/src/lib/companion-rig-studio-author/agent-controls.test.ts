@@ -8,12 +8,12 @@ const state = (overrides: Partial<StudioAgentState> = {}): StudioAgentState => (
 });
 const wire = (overrides: Record<string, unknown> = {}) => ({ id: "s1", status: "idle", process: true, can_control: true, safe_stop: true, ...overrides });
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
-function fixture() {
+function fixture(canHydrate?: () => boolean) {
   let view!: StudioAgentView, closed = 0, editable = true, mounted = true;
   const timers = new Map<() => void, number>(), errors: unknown[] = [], posted: unknown[][] = [], requests: { url: string; body?: object }[] = [];
   let request: (url: string, body?: object) => Promise<unknown> = async url => wire({ process: !url.endsWith("/stop") });
   const controls = createStudioAgentControls({
-    editable: () => editable, origin: "http://studio.test",
+    canHydrate, editable: () => editable, origin: "http://studio.test",
     frameWindow: () => mounted ? { postMessage: (...args: unknown[]) => { posted.push(args); } } : null,
     request: async (url, body) => { requests.push({ url, body }); return request(url, body); },
     schedule(ms, fn) { timers.set(fn, ms); return () => { timers.delete(fn); }; },
@@ -139,7 +139,8 @@ test("404/409 errors re-sync; a missing agent closes cleanly while other errors 
     assert.equal(f.errors.length, 1); assert.equal(f.view.disabled, false);
     assert.equal(f.requests.length, status === 500 ? 2 : 3);
     assert.equal(f.view.display, status === 404 ? "closed" : status === 409 ? "handed-off" : "idle");
-    assert.equal(f.closed, status === 404 ? 1 : 0);
+    assert.equal(f.closed, 0);
+    if (status === 404) assert.equal(f.view.showInterrupt || f.view.showStop || f.view.showClose, false);
   }
 });
 
@@ -166,4 +167,15 @@ test("agent HTTP helper preserves status for recovery and uses JSON POST with sa
     assert.equal(requests[0]?.options?.body, "{}"); assert.equal(requests[0]?.options?.credentials, "same-origin");
     assert.equal(requests[0]?.options?.method, "POST");
   } finally { globalThis.fetch = original; }
+});
+
+test("disabled hydration skips initial GET and action error recovery", async () => {
+  const f = fixture(() => false);
+  await f.controls.hydrate();
+  assert.equal(f.requests.length, 0);
+  f.live();
+  f.request(async () => { throw Object.assign(new Error("missing"), { status: 404 }); });
+  await f.controls.action("stop");
+  assert.deepEqual(f.requests.map(r => r.url), ["/agents/s1/stop"]);
+  assert.equal(f.closed, 0);
 });

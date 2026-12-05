@@ -54,6 +54,7 @@ export function studioAgentVisibility(state: StudioAgentState | null, editable: 
 }
 export interface StudioAgentView extends StudioAgentVisibility { display: StudioAgentDisplayState; legacy: boolean }
 interface StudioAgentDeps {
+  canHydrate?: () => boolean;
   editable(): boolean;
   frameWindow(): Pick<Window, "postMessage"> | null;
   origin: string;
@@ -98,14 +99,14 @@ export function createStudioAgentControls(deps: StudioAgentDeps) {
     deps.closed(); render();
   }
   async function hydrate() {
-    if (!rid || !deps.editable()) return;
+    if (!rid || !deps.editable() || deps.canHydrate?.() === false) return;
     const current = rid, gen = epoch, rev = revision;
     try {
       const value = await deps.request("/agents/" + encodeURIComponent(current));
       if (gen === epoch && current === rid && rev === revision) apply(parseStudioAgentState(value, current));
     } catch (error) {
       if (gen !== epoch || current !== rid || rev !== revision) return;
-      if (record(error)?.status === 404) markClosed();
+      if (record(error)?.status === 404) apply({ rid: current, status: "closed", process: false, running: false, canControl: false, safeStop: false });
       else deps.error(error);
     }
   }

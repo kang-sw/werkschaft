@@ -58,6 +58,7 @@ var companionRigStudioScriptFiles = []string{
 }
 
 type companionRigStudioBoot struct {
+	Agents       bool     `json:"agents"`
 	InitialTab   string   `json:"initialTab,omitempty"`
 	ActivePackID string   `json:"activePackId,omitempty"`
 	PackID       string   `json:"packId"`
@@ -221,7 +222,8 @@ func (d *Daemon) handleCompanionRigStudio(w http.ResponseWriter, r *http.Request
 		activePackID = ""
 	}
 	html, nonce, err := renderCompanionRigStudioPage(companionRigStudioBoot{
-		Lang: lang, Theme: theme, PackID: packID, Version: d.endpoint.Version,
+		Agents: d.agents != nil,
+		Lang:   lang, Theme: theme, PackID: packID, Version: d.endpoint.Version,
 		InitialTab: initialTab, ActivePackID: activePackID,
 	})
 	if err != nil {

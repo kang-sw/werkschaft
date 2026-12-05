@@ -639,3 +639,12 @@ test("lifecycle failures preserve the chat and resync; late close responses cann
   assert.equal(frame.hidden, false); assert.equal(f.nodes.get("studioAgentClosed")!.hidden, true);
   assert.equal((f.nodes.get("studioAgentStatus")!.dataset as { state: string }).state, "idle");
 });
+
+test("agentless boot skips hydration on pack and persisted pageshow", async () => {
+  const f = await fixture();
+  f.state.boot.agents = false;
+  f.requests.length = 0;
+  await f.workspace.pack();
+  f.messages.get("pageshow")!({ persisted: true }); await tick();
+  assert.equal(f.requests.filter(url => url.startsWith("/agents/")).length, 0);
+});

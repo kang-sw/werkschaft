@@ -89,6 +89,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   let studioReplyId = "", sessionGeneration = 0;
   const agentControls = createStudioAgentControls({
     editable, origin: location.origin, frameWindow: () => frame?.contentWindow ?? null,
+    canHydrate: () => state.boot.agents !== false,
     request: requestStudioAgent,
     schedule(ms, fn) { const timer = window.setTimeout(fn, ms); return () => clearTimeout(timer); },
     failure: studioText("js.companion.rig_studio.author.action_error"),
