@@ -71,6 +71,10 @@ test('hidden history spinner and HUD pseudo-elements have effective pause select
   assert.match(hud, /:is\(:root\[data-animation-paused\][^)]*\) \*::after/);
 });
 
+test('page-hide mockup suspension preserves only in-flight replacement frames', () => {
+  assert.match(source, /if \(paused && !f\.wbNext && !f\.wbOut\) unmountFrame\(f\);/);
+});
+
 test('suspension destroys author runtime and remount preserves source, sandbox and height', () => {
   let callback, current, serial = 0, mutations;
   const observed = new Set();
