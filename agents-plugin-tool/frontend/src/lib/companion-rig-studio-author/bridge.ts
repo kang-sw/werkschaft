@@ -1,3 +1,4 @@
+import type { QuadCaptureInputs } from "./quad-capture.ts";
 import type { PoseDraftState } from "./pose-draft.ts";
 import type { HumanoidPose, BoneGizmoEdit } from "./bone-gizmo.ts";
 import type { CameraView, CameraState, HumanoidFramingPoints } from "./camera-presets.ts";
@@ -103,6 +104,7 @@ export interface StudioBridge {
     recordSavedCalibration?(cal: StudioCalibration): void;
   };
   stage?: {
+    getCaptureInputs?(): QuadCaptureInputs | undefined;
     getHumanoidPose?(): HumanoidPose;
     selectAuthorBone?(name: string | null): boolean;
     getSelectedAuthorBone?(): string | null;

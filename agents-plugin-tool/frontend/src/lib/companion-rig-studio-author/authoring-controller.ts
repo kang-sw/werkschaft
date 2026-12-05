@@ -21,6 +21,7 @@ interface AuthoringOptions {
   refresh(): void;
   release(): void;
   seek(atS: number): void;
+  changed?(): void;
 }
 /** Owns only authoring state. Persisted mutations all use the classic history manager. */
 export function createStudioAuthoringController(S: StudioBridge, options: AuthoringOptions) {
@@ -72,7 +73,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     preview(next) {
       const asset = item()?.v2Asset;
       previewAsset = next && asset ? recompileStudioAsset(asset, next) : undefined;
-      S.evaluateCurrentPose(); panel?.sync();
+      S.evaluateCurrentPose(); panel?.sync(); options.changed?.();
     },
     notice: () => panel?.notice(studioText(AUTHORING_TEXT.draft_discarded)),
   });
@@ -155,7 +156,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     const selected = selectedKey();
     if (!selected) return;
     locks?.setLocked(item()!.clip!, selected.id, !selected.locked);
-    panel?.sync(); options.refresh();
+    panel?.sync(); options.refresh(); options.changed?.();
   }
   function restoreLocks() {
     const clip = item()?.clip;
@@ -180,7 +181,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
         readOnly: !writable(), atS: selected?.atS ?? at(), duration: item()?.v2Asset?.duration,
       };
     },
-    selectBone(name: string | null) { S.stage?.selectAuthorBone?.(name); panel?.sync(); },
+    selectBone(name: string | null) { S.stage?.selectAuthorBone?.(name); panel?.sync(); options.changed?.(); },
     rotation(axis: 0 | 1 | 2, value: number) {
       const bone = S.stage?.getSelectedAuthorBone?.();
       if (!bone || !Number.isFinite(value)) return;
@@ -192,7 +193,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       const position = [...(S.stage?.getAuthorHipsPosition?.() ?? [0, 0, 0])];
       position[axis] = value; cue(["hips", position, { dur: 0 }]); panel?.sync();
     },
-    autoKey(on: boolean) { draft.setAutoKey(on); panel?.sync(); },
+    autoKey(on: boolean) { draft.setAutoKey(on); panel?.sync(); options.changed?.(); },
     key, lock,
     duplicate() {
       const current = item()?.clip, selected = selectedKey();

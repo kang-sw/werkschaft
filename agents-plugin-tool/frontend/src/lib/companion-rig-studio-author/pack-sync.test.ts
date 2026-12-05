@@ -66,6 +66,7 @@ function setupDOM() {
   drawerV1Body.hidden = true;
 
   const doc = {
+    body: new Element("body"),
     activeElement: null as WorkspaceElement | null,
     getElementById: node,
     createElement: (tag: string) => new Element(tag),

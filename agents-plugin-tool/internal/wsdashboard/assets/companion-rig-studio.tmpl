@@ -147,7 +147,14 @@
             </div>
           </div>
           <div class="rs-toolbar-row">
-            <button type="button" id="btnQuadCapture" title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.quad"}}</button>
+            <span class="rsa-capture-split">
+              <button type="button" id="btnQuadCapture" title="{{t "js.companion.rig_studio.capture.with_props"}}">{{t "js.companion.rig_studio.toolbar.quad"}}</button>
+              <button type="button" id="btnQuadCaptureMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="studioCaptureMenu" aria-label="{{t "js.companion.rig_studio.capture.preview"}}">▾</button>
+              <span id="studioCaptureMenu" class="rsa-capture-menu" role="menu" hidden>
+                <button type="button" id="btnQuadCaptureWithProps" role="menuitem">{{t "js.companion.rig_studio.capture.with_props"}}</button>
+                <button type="button" id="btnQuadCaptureNoProps" role="menuitem">{{t "js.companion.rig_studio.capture.avatar_only"}}</button>
+              </span>
+            </span>
             <button type="button" id="btnInspectorToggle" aria-expanded="false" aria-controls="studioInspectorPane">{{t "js.companion.rig_studio.toolbar.inspector"}}</button>
             <button type="button" id="btnPhase2Tools" disabled title="{{t "js.companion.rig_studio.toolbar.phase2_hint"}}">{{t "js.companion.rig_studio.toolbar.phase2"}}</button>
           </div>
@@ -221,17 +228,8 @@
           <button class="rs-tbtn" id="btnInspectorClose" type="button" aria-label="{{t "js.companion.rig_studio.toolbar.inspector_close"}}">×</button>
         </header>
         <div class="rs-inspector-scroll">
-          <div class="rs-inspector-status">
-            <label><input type="checkbox" id="studioAutoKey" disabled title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.auto_key"}}</label>
-            <span class="rs-inspector-badge" id="studioDraftPose" role="status">{{t "js.companion.rig_studio.toolbar.draft_pose"}}</span>
-          </div>
-          <label class="rs-inspector-label" for="studioBoneTarget">{{t "js.companion.rig_studio.toolbar.target"}}</label>
-          <select id="studioBoneTarget" disabled title="{{t "js.companion.rig_studio.toolbar.reserved"}}"><option>{{t "js.companion.rig_studio.toolbar.target_none"}}</option></select>
           <div id="studioSkeletonPicker" aria-label="{{t "js.companion.rig_studio.toolbar.skeleton"}}"></div>
           <section class="rs-inspector-properties" id="studioInspectorProperties" aria-label="{{t "js.companion.rig_studio.toolbar.properties"}}"></section>
-          <div id="studioKeyframeLockSlot">
-            <label><input type="checkbox" id="studioKeyframeLock" disabled title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.lock"}}</label>
-          </div>
         </div>
       </aside>
       </div>
@@ -339,10 +337,10 @@
         </div>
         <button class="rs-tbtn rs-tbtn-icon" id="studioChatCollapse" type="button" title="{{t "js.companion.rig_studio.author.chat_collapse"}}" aria-label="{{t "js.companion.rig_studio.author.chat_collapse"}}">▸</button>
       </div>
-      <details class="rsa-ambient">
-        <summary>{{t "js.companion.rig_studio.author.live_context"}}</summary>
-        <div class="rsa-ambient-body" id="studioAmbient">{{t "js.companion.rig_studio.author.no_clip"}}</div>
-      </details>
+      <div class="rsa-context">
+        <button type="button" class="rsa-context-chip" id="studioAmbient" aria-expanded="false" aria-controls="studioContextPopover">🧠 {{t "js.companion.rig_studio.context.title"}}</button>
+        <dl class="rsa-context-popover" id="studioContextPopover" aria-label="{{t "js.companion.rig_studio.context.title"}}" hidden></dl>
+      </div>
       <div class="rsa-agent-closed" id="studioAgentClosed" hidden>
         <p>{{t "js.companion.rig_studio.author.closed_notice"}}</p>
         <button class="rs-tbtn rs-primary" id="studioAgentRestart" type="button">{{t "js.companion.rig_studio.author.start_session"}}</button>

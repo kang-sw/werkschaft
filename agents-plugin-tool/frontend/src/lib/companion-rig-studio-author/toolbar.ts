@@ -51,7 +51,7 @@ export function mountStudioToolbar(S: StudioBridge, callbacks: StudioToolbarCall
   }));
   const poseButtons: [string, PoseAction][] = [["btnPoseReset", "reset"], ["btnPoseMirror", "mirror"], ["btnPoseCopy", "copy"], ["btnPosePaste", "paste"]];
   poseButtons.forEach(([id, action]) => doc.getElementById(id)?.addEventListener("click", () => callbacks.pose ? callbacks.pose(action) : reserved()));
-  doc.getElementById("btnQuadCapture")?.addEventListener("click", () => callbacks.quadCapture ? callbacks.quadCapture() : reserved());
+  if (callbacks.quadCapture) doc.getElementById("btnQuadCapture")?.addEventListener("click", callbacks.quadCapture);
   // Do not intercept typing in the editor, chat, or browser shortcuts.
   doc.addEventListener("keydown", event => {
     if (!canUseStudioShortcut(event, doc)) return;
