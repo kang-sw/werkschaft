@@ -28,6 +28,7 @@ func TestCompactDeliveryBrowser(t *testing.T) {
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv("WS_COMPACT_DELIVERY_WIDTHS", "360,540")
 	f := startPageFixture(t)
 	f.withCommands(t, wslive.SlashCommand{Name: "compact", Source: "builtin"})
 	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "livesession")), []wslive.RingEntry{

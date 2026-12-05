@@ -192,30 +192,34 @@
   width: auto;
 }
 
-/* A view is mounted after the reply bubble is laid out. Its inline-size
-   containment hides the view's intrinsic width from an auto-sized flex item,
-   so give only view-bearing lead messages a definite available width. Plain
-   text lead bubbles retain the shrink-to-fit width above. */
+/* A view or sandboxed document is mounted after the reply bubble is laid out.
+   Its intrinsic width is otherwise allowed to shrink the flex item, so keep
+   document-bearing lead messages stretched while retaining shrink-to-fit
+   sizing for plain text lead bubbles. */
 :root[data-compact="1"] .msg.fromlead:has(.wsv-mount),
-:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) > .bub,
-:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-mount,
-:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view {
-  min-width: 0;
-}
-
-:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) {
-  width: 100%;
-}
-
-:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) > .bub {
-  /* Keep theme gutters (Channel's 37px avatar margin) in the block's
-     auto-width calculation instead of adding 100% on top of the margin. */
+:root[data-compact="1"] .msg.fromlead:has(.wsv-view),
+:root[data-compact="1"] .msg.fromlead:has(.doc-frame) {
+  align-self: stretch;
   width: auto;
+  max-width: 100%;
+}
+
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) > .bub,
+:root[data-compact="1"] .msg.fromlead:has(.wsv-view) > .bub,
+:root[data-compact="1"] .msg.fromlead:has(.doc-frame) > .bub {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-mount,
-:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view {
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view,
+:root[data-compact="1"] .msg.fromlead:has(.wsv-view) .wsv-view,
+:root[data-compact="1"] .msg.fromlead:has(.doc-frame) .doc-frame {
+  display: block;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 :root[data-compact="1"] .msg.fromlead .mh.conv-row {

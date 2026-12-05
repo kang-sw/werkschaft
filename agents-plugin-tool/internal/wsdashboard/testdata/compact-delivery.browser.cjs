@@ -9,7 +9,7 @@ const presets = ['default', 'butter', 'skyline', 'channel', 'mint', 'forest'];
 const deliveryCSS = fs.readFileSync(path.join(__dirname, '../assets/dashboard-compact-delivery.css'), 'utf8');
 const wsViewClassic = fs.readFileSync(path.join(__dirname, '../assets/generated/ws-view-classic.mjs'), 'utf8');
 
-async function mount(context, compact, studio = false) {
+async function mount(context, compact, studio = false, frameWidth = 360) {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   page.setDefaultNavigationTimeout(15000);
@@ -17,7 +17,7 @@ async function mount(context, compact, studio = false) {
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/delivery-host', route => route.fulfill({
     contentType: 'text/html',
-    body: '<!doctype html><body style="margin:0"><iframe id="frame" style="border:0;width:360px;height:600px" src="/s/livesession?frame=1' +
+    body: '<!doctype html><body style="margin:0"><iframe id="frame" style="border:0;width:' + frameWidth + 'px;height:600px" src="/s/livesession?frame=1' +
       (compact ? '&compact=1' : '') + (studio ? '&studio=1' : '') + '"></iframe></body>'
   }));
   await page.goto(base + '/delivery-host');
@@ -191,6 +191,58 @@ async function mountWidthProbe(frame) {
     window.WsView.mount('<ws:view><v:article><v:beat><v:card title="Width probe">Document isolation sample</v:card></v:beat></v:article></ws:view>', mount);
   }, wsViewClassic);
 }
+async function mountDocFrameWidthProbe(frame) {
+  await frame.evaluate(() => {
+    const conv = document.querySelector('.conv');
+    if (!conv) throw new Error('compact document width probe conversation missing');
+    const addRow = (probe, parent) => {
+      const row = document.createElement('div');
+      row.className = 'msg fromlead';
+      row.dataset.compactDocFrameProbe = probe;
+      const bubble = document.createElement('div');
+      bubble.className = 'bub';
+      const docFrame = document.createElement('iframe');
+      docFrame.className = 'doc-frame';
+      // Leave width unset: Chromium's 300px iframe intrinsic width is the
+      // production failure mode this probe must catch.
+      bubble.appendChild(docFrame);
+      row.appendChild(bubble);
+      parent.appendChild(row);
+    };
+    addRow('standalone', conv);
+    const batch = document.createElement('div');
+    batch.className = 'reply-batch';
+    batch.dataset.compactDocFrameProbe = 'batch';
+    addRow('batched', batch);
+    conv.appendChild(batch);
+  });
+}
+async function measureDocFrameWidths(frame) {
+  return frame.evaluate(() => {
+    const conv = document.querySelector('.conv');
+    const convRect = conv.getBoundingClientRect();
+    const convStyle = getComputedStyle(conv);
+    const trackWidth = convRect.width - parseFloat(convStyle.paddingLeft) - parseFloat(convStyle.paddingRight);
+    const rect = el => {
+      const b = el.getBoundingClientRect();
+      return {width: b.width, left: b.left, right: b.right};
+    };
+    const probes = ['standalone', 'batched'].map(probe => {
+      const row = document.querySelector('[data-compact-doc-frame-probe="' + probe + '"]');
+      const bubble = row.querySelector('.bub');
+      const docFrame = row.querySelector('.doc-frame');
+      const rowRect = rect(row);
+      const bubbleStyle = getComputedStyle(bubble);
+      const rowStyle = getComputedStyle(row);
+      const available = rowRect.width - parseFloat(rowStyle.paddingLeft) - parseFloat(rowStyle.paddingRight) -
+        parseFloat(bubbleStyle.marginLeft) - parseFloat(bubbleStyle.marginRight);
+      const bubbleRect = rect(bubble);
+      const docAvailable = bubbleRect.width - parseFloat(bubbleStyle.paddingLeft) - parseFloat(bubbleStyle.paddingRight);
+      return {probe, row: rowRect, bubble: bubbleRect, docFrame: rect(docFrame), available, docAvailable};
+    });
+    return {feed: rect(conv), trackWidth, probes};
+  });
+}
 async function measureViewWidths(frame) {
   return frame.evaluate(() => {
     const viewRow = document.querySelector('.msg.fromlead[data-compact-width-probe="view"]');
@@ -224,9 +276,16 @@ async function measureViewWidthsWithoutContainmentFix(frame) {
     style.id = 'compact-ws-view-width-baseline';
     style.textContent = `
       :root[data-compact="1"] .msg.fromlead:has(.wsv-mount),
+      :root[data-compact="1"] .msg.fromlead:has(.wsv-view) {
+        align-self: flex-start !important;
+        width: auto !important;
+        max-width: 94% !important;
+      }
       :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) > .bub,
+      :root[data-compact="1"] .msg.fromlead:has(.wsv-view) > .bub,
       :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-mount,
-      :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view {
+      :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view,
+      :root[data-compact="1"] .msg.fromlead:has(.wsv-view) .wsv-view {
         width: auto !important;
       }`;
     document.head.appendChild(style);
@@ -265,8 +324,8 @@ async function measureViewWidthsWithoutContainmentFix(frame) {
               'without the width fix, the contained view bubble remains collapsed: ' + JSON.stringify(before));
           }
           if (preset === 'default') {
-            assert.ok(after.viewRow.width >= after.trackWidth * 0.90 && after.viewRow.width <= after.trackWidth * 0.95 + 1,
-              'default view row fills the compact message track up to max-width: ' + JSON.stringify(after));
+            assert.ok(after.viewRow.width >= after.trackWidth * 0.99 && after.viewRow.width <= after.trackWidth + 1,
+              'default view row fills the compact message track: ' + JSON.stringify(after));
             assert.ok(after.plainBubble.width < after.trackWidth * 0.7,
               'default plain lead bubble remains shrink-to-fit: ' + JSON.stringify(after));
           } else {
@@ -389,6 +448,38 @@ async function measureViewWidthsWithoutContainmentFix(frame) {
         assert.equal(await frame.locator('html').getAttribute('data-cm-theme'), 'default');
         assert.deepEqual(errors, []);
         await page.close();
+      }
+      const widthProbes = (process.env.WS_COMPACT_DELIVERY_WIDTHS || '360,540')
+        .split(',').map(value => Number(value.trim())).filter(Number.isFinite);
+      for (const width of widthProbes) {
+        for (const preset of presets) {
+          const {page, frame, errors} = await mount(context, true, false, width);
+          await appearance(page, frame, preset, scheme);
+          await mountDocFrameWidthProbe(frame);
+          const geometry = await measureDocFrameWidths(frame);
+          for (const probe of geometry.probes) {
+            assert.ok(probe.row.width >= geometry.trackWidth * 0.99,
+              'production doc-frame row fills the compact track: ' + JSON.stringify({width, scheme, preset, geometry}));
+            assert.ok(probe.bubble.width >= probe.available - 0.5 && probe.bubble.width <= probe.available + 0.5,
+              'production doc-frame bubble fills its gutter-adjusted row: ' + JSON.stringify({width, scheme, preset, geometry}));
+            assert.ok(probe.docFrame.width >= probe.docAvailable - 0.5 && probe.docFrame.width <= probe.docAvailable + 0.5,
+              'production doc-frame fills its bubble: ' + JSON.stringify({width, scheme, preset, geometry}));
+            if (width >= 540) {
+              assert.ok(probe.bubble.width >= geometry.trackWidth * 0.85,
+                'doc-frame bubble fills the wide compact track: ' + JSON.stringify({width, scheme, preset, geometry}));
+              assert.ok(probe.docFrame.width >= geometry.trackWidth * 0.85,
+                'doc-frame fills the wide compact track: ' + JSON.stringify({width, scheme, preset, geometry}));
+            }
+            if (preset === 'channel') {
+              assert.ok(probe.bubble.right <= geometry.feed.right + 0.01,
+                'channel doc-frame bubble does not overflow the feed: ' + JSON.stringify({width, scheme, probe, geometry}));
+              assert.ok(probe.docFrame.right <= geometry.feed.right + 0.01,
+                'channel doc-frame does not overflow the feed: ' + JSON.stringify({width, scheme, probe, geometry}));
+            }
+          }
+          assert.deepEqual(errors, []);
+          await page.close();
+        }
       }
       assert.deepEqual(fullErrors, []);
       await context.close();
