@@ -5,6 +5,64 @@ const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, standalone] = process.argv.slice(2);
 
+async function verifyVoiceGeometry(page) {
+  const states = await page.evaluate(() => {
+    const specs = [
+      { selector: '.bpc-mic', container: '.bpc-pop', label: 'board popup mic', tolerance: 1 },
+      { selector: '#cvox.cvox', container: '.composer > .cfoot', label: 'compact composer cvox', tolerance: 0.01 },
+    ];
+    return specs.flatMap(spec => {
+      const button = document.querySelector(spec.selector), container = document.querySelector(spec.container);
+      if (!button || !container) throw new Error(spec.label + ' geometry fixture');
+      const root = document.documentElement;
+      const originalCompact = root.getAttribute('data-compact');
+      root.setAttribute('data-compact', '1');
+      const slot = button.id === 'cvox' ? document.querySelector('#cvox-slot') : null;
+      const original = { hidden: button.hidden, slotHidden: slot && slot.hidden, state: button.getAttribute('data-state') };
+      if (button.id === 'cvox') {
+        button.hidden = false;
+        if (slot) slot.hidden = false;
+      }
+      const results = ['recording', 'transcribing'].map(state => {
+        button.dataset.state = state;
+        const br = button.getBoundingClientRect(), cr = container.getBoundingClientRect();
+        const s = getComputedStyle(button, '::after');
+        const left = br.left + parseFloat(s.left) + parseFloat(s.marginLeft);
+        const top = br.top + parseFloat(s.top) + parseFloat(s.marginTop);
+        const right = left + parseFloat(s.width), bottom = top + parseFloat(s.height);
+        return {
+          label: spec.label, state, tolerance: spec.tolerance,
+          button: { left: br.left, top: br.top, right: br.right, bottom: br.bottom, width: br.width, height: br.height },
+          container: { left: cr.left, top: cr.top, right: cr.right, bottom: cr.bottom },
+          pseudo: { left, top, right, bottom, inset: s.inset },
+          centerDelta: { x: Math.abs((left + right) / 2 - (br.left + br.right) / 2), y: Math.abs((top + bottom) / 2 - (br.top + br.bottom) / 2) },
+          overflow: getComputedStyle(container).overflow,
+        };
+      });
+      if (original.state === null) button.removeAttribute('data-state');
+      else button.setAttribute('data-state', original.state);
+      button.hidden = original.hidden;
+      if (slot) slot.hidden = original.slotHidden;
+      if (originalCompact === null) root.removeAttribute('data-compact');
+      else root.setAttribute('data-compact', originalCompact);
+      return results;
+    });
+  });
+  for (const r of states) {
+    const expected = r.label === 'board popup mic' ? 22 : 24;
+    assert.equal(r.button.width, expected, r.label + ' ' + r.state + ' width');
+    assert.equal(r.button.height, expected, r.label + ' ' + r.state + ' height');
+    assert.equal(r.pseudo.inset, '0px', r.label + ' ' + r.state + ' pseudo inset');
+    assert.ok(r.centerDelta.x <= r.tolerance && r.centerDelta.y <= r.tolerance, r.label + ' ' + r.state + ' centered');
+    for (const edge of ['left', 'top']) assert.ok(r.pseudo[edge] > r.button[edge] && r.pseudo[edge] > r.container[edge], r.label + ' ' + r.state + ' starts inside ' + edge);
+    for (const edge of ['right', 'bottom']) assert.ok(r.pseudo[edge] < r.button[edge] && r.pseudo[edge] < r.container[edge], r.label + ' ' + r.state + ' ends inside ' + edge);
+    if (r.label === 'compact composer cvox') {
+      assert.equal(r.container.bottom - r.container.top, 24, r.label + ' cfoot height');
+      assert.equal(r.overflow, 'hidden', r.label + ' cfoot clipping');
+    }
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({headless:true});
   try {
@@ -117,6 +175,7 @@ const [base, standalone] = process.argv.slice(2);
 
       // Five triggers, Option C controls, direct switching and pending previews.
       await open(topic);
+      if (live) await verifyVoiceGeometry(page);
       assert.equal(await pop.getAttribute('data-has-text'),'0');
       assert.equal(await page.locator('.bpc-close').isVisible(),true);
       assert.equal(await page.locator('.bpc-trash').evaluate(e=>getComputedStyle(e).pointerEvents),'none');

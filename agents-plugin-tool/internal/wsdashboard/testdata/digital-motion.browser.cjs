@@ -39,6 +39,62 @@ async function animation(page, selector, name, duration, pseudo) {
   assert.equal(s.animationPlayState, 'running', selector);
   return s;
 }
+async function verifyCompactVoiceGeometry(page) {
+  const states = await page.evaluate(() => {
+    const foot = document.querySelector('.composer > .cfoot');
+    const slot = document.querySelector('#cvox-slot');
+    const button = document.querySelector('#cvox.cvox');
+    if (!foot || !slot || !button) throw new Error('compact composer voice geometry fixture');
+    const root = document.documentElement;
+    const originalCompact = root.getAttribute('data-compact');
+    root.setAttribute('data-compact', '1');
+    const original = {
+      footHidden: foot.hidden,
+      slotHidden: slot.hidden,
+      buttonHidden: button.hidden,
+      state: button.getAttribute('data-state'),
+    };
+    foot.hidden = false;
+    slot.hidden = false;
+    button.hidden = false;
+    const result = ['recording', 'transcribing'].map(state => {
+      button.dataset.state = state;
+      const br = button.getBoundingClientRect();
+      const fr = foot.getBoundingClientRect();
+      const s = getComputedStyle(button, '::after');
+      const left = br.left + parseFloat(s.left) + parseFloat(s.marginLeft);
+      const top = br.top + parseFloat(s.top) + parseFloat(s.marginTop);
+      const right = left + parseFloat(s.width);
+      const bottom = top + parseFloat(s.height);
+      return {
+        state,
+        button: { left: br.left, top: br.top, right: br.right, bottom: br.bottom, width: br.width, height: br.height },
+        foot: { left: fr.left, top: fr.top, right: fr.right, bottom: fr.bottom, height: fr.height },
+        pseudo: { left, top, right, bottom, width: parseFloat(s.width), height: parseFloat(s.height), inset: s.inset },
+        centerDelta: { x: Math.abs((left + right) / 2 - (br.left + br.right) / 2), y: Math.abs((top + bottom) / 2 - (br.top + br.bottom) / 2) },
+        overflow: getComputedStyle(foot).overflow,
+      };
+    });
+    foot.hidden = original.footHidden;
+    slot.hidden = original.slotHidden;
+    button.hidden = original.buttonHidden;
+    if (original.state === null) button.removeAttribute('data-state');
+    else button.setAttribute('data-state', original.state);
+    if (originalCompact === null) root.removeAttribute('data-compact');
+    else root.setAttribute('data-compact', originalCompact);
+    return result;
+  });
+  for (const r of states) {
+    assert.equal(r.button.width, 24, r.state + ' compact cvox width');
+    assert.equal(r.button.height, 24, r.state + ' compact cvox height');
+    assert.equal(r.foot.height, 24, r.state + ' compact cfoot height');
+    assert.equal(r.overflow, 'hidden', r.state + ' compact cfoot clipping');
+    assert.equal(r.pseudo.inset, '0px', r.state + ' compact cvox pseudo inset');
+    assert.ok(r.centerDelta.x <= 0.01 && r.centerDelta.y <= 0.01, r.state + ' compact cvox centered');
+    for (const edge of ['left', 'top']) assert.ok(r.pseudo[edge] > r.button[edge] && r.pseudo[edge] > r.foot[edge], r.state + ' pseudo starts inside ' + edge);
+    for (const edge of ['right', 'bottom']) assert.ok(r.pseudo[edge] < r.button[edge] && r.pseudo[edge] < r.foot[edge], r.state + ' pseudo ends inside ' + edge);
+  }
+}
 async function staticIndicator(page, selector, pseudo) {
   const s = await styles(page, selector, pseudo);
   assert.equal(s.animationName, 'none', selector);
@@ -635,6 +691,7 @@ async function references(context, theme) {
       await page.locator('#agisland .hud-node[data-state="thinking"]').waitFor({ state: 'attached' });
       await page.locator('.xnode[data-st="running"]').waitFor({ state: 'attached' });
       await page.waitForFunction(() => !document.querySelector('#r-tree [data-lazy-tree]'));
+      await verifyCompactVoiceGeometry(page);
       console.log('HUD states ' + JSON.stringify(await page.locator('#agisland .hud-node').evaluateAll(es => es.map(e => e.dataset.state))));
       await tab.locator('.rail .hb .hbr').first().waitFor({ state: 'attached' });
       const railHTML = await tab.locator('.rail').first().innerHTML();

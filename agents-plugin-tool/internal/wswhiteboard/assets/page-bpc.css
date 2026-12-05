@@ -307,7 +307,8 @@
 .bpc-mic[data-state="recording"]::after {
   content: "";
   position: absolute;
-  inset: 8px;
+  inset: 0;
+  margin: auto;
   border-radius: 50%;
   border: 1.5px solid var(--wb-fail, var(--wb-ck-no));
   pointer-events: none;
@@ -326,7 +327,8 @@
 .bpc-mic[data-state="refining"]::after {
   content: "";
   position: absolute;
-  inset: 8px;
+  inset: 0;
+  margin: auto;
   border-radius: 50%;
   border: 1.5px solid var(--wb-primary);
   pointer-events: none;
