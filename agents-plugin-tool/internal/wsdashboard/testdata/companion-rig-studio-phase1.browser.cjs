@@ -90,7 +90,7 @@ async function phase1Regressions(page, {capture}) {
   page.on("request",watch);
   for (const id of ["btnPoseReset","btnPoseMirror","btnPoseCopy","btnPosePaste"]) await page.locator("#"+id).click();
   page.off("request",watch);
-  assert.ok(posts.every(url=>url.endsWith("/api/companion/studio/context")),JSON.stringify(posts));
+  assert.ok(posts.every(url=>new URL(url).pathname === "/api/companion/studio/context"),JSON.stringify(posts));
   await page.evaluate(()=>{document.documentElement.dataset.theme="dark";window.WsCompanion._rigStudio.stage.setTheme("dark");});
   console.log("PASS Phase 1: Dark/Light collapsed+expanded Inspector, full-width Timeline, ResizeObserver, cameras/grid, centered non-interactive crosshair, no safe frame, independent reserved actions");
 }

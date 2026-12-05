@@ -89,19 +89,43 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
       await page.waitForFunction(() => document.querySelector('#studioChat').contentDocument.querySelector('#ctext').value.includes('[Image #'));
       await page.waitForFunction(n => (document.querySelector('#studioChat').contentDocument.querySelector('#ctext').value.match(/\[Image #\d+\]/g) || []).length === n+1, tokenCount);
       assert.match(await composer.inputValue(), /Review this pose without sending\.[\s\S]*\[Image #\d+\]/);
-      await page.locator('#studioCapturePreview').waitFor();
-      const href=await page.locator('#studioCaptureDownload').getAttribute('href');
-      assert.ok(href);
-      const download=page.waitForEvent('download');
-      await page.locator('#studioCaptureDownload').click();
-      const file=await download;
-      assert.equal(await file.failure(), null);
-      const downloaded=fs.readFileSync(await file.path());
-      assert.ok(downloaded.length>100);
-      assert.equal(downloaded.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-      await page.keyboard.press('Escape');
-      assert.equal(await page.locator('#studioCapturePreview').isVisible(), false);
+      await page.waitForFunction(()=>!document.querySelector('#btnQuadCapture').disabled);
+      assert.equal(await page.locator('#studioCapturePreview').isVisible(), false, 'available chat stages capture without fallback preview');
       assert.deepEqual(await snapshot(), before, 'capture restores props and camera and preserves draft');
+    }
+    // A hidden real chat frame is unavailable to the capture controller. Keep
+    // its composer mounted and restore the exact hidden state after fallback.
+    const wasHidden=await page.locator('#studioChat').evaluate(frame=>frame.hidden);
+    const staged=await composer.inputValue();
+    try {
+      await page.locator('#studioChat').evaluate(frame=>{frame.hidden=true;});
+      for (const hide of [false,true]) {
+        const count=posts.filter(url=>new URL(url).pathname.endsWith('/studio/capture')).length;
+        if (hide) {
+          await page.locator('#btnQuadCaptureMenu').click();
+          await page.locator('#btnQuadCaptureNoProps').click();
+        } else await page.locator('#btnQuadCapture').click();
+        await page.locator('#studioCapturePreview').waitFor();
+        assert.equal(posts.filter(url=>new URL(url).pathname.endsWith('/studio/capture')).length,count,'unavailable chat previews locally without uploading');
+        assert.equal(await composer.inputValue(),staged,'fallback leaves composer unchanged');
+        const href=await page.locator('#studioCaptureDownload').getAttribute('href');
+        assert.ok(href?.startsWith('blob:'));
+        const download=page.waitForEvent('download');
+        await page.locator('#studioCaptureDownload').click();
+        const file=await download;
+        assert.equal(await file.failure(), null);
+        assert.equal(file.suggestedFilename(),hide?'studio-4-view-no-props.png':'studio-4-view.png');
+        const downloaded=fs.readFileSync(await file.path());
+        assert.ok(downloaded.length>100);
+        assert.equal(downloaded.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+        assert.equal(downloaded.readUInt32BE(16),1024);
+        assert.equal(downloaded.readUInt32BE(20),1024);
+        await page.keyboard.press('Escape');
+        await page.locator('#studioCapturePreview').waitFor({state:'detached'});
+        assert.deepEqual(await snapshot(),before,'fallback restores props and camera and preserves draft');
+      }
+    } finally {
+      await page.locator('#studioChat').evaluate((frame,hidden)=>{frame.hidden=hidden;},wasHidden);
     }
     for (const hide of [false,true]) {
       const response=await page.request.get(bridge+'/?hide_props='+hide, {timeout:60000});
@@ -118,7 +142,7 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
       assert.equal(barrier.status(),200); assert.equal((await barrier.json()).captured,true);
       assert.equal(posts.filter(url=>url.includes('/studio/capture')).length,count+1,'stale/duplicate commands never upload again');
     }
-    assert.ok(posts.every(url=>/\/studio\/(context|capture)$/.test(url)), JSON.stringify(posts));
+    assert.ok(posts.every(url=>/\/studio\/(context|capture)$/.test(new URL(url).pathname)), JSON.stringify(posts));
     await page.keyboard.press('Escape');
     await composer.fill('');
     await page.locator('#studioAuthoringBone').selectOption('');
