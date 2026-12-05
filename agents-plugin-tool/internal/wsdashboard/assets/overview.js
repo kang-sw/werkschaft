@@ -120,6 +120,16 @@
     }
     return el && el.textContent ? el.textContent.trim().replace(/\s+/g, " ") : "";
   }
+  function nodeContext(node, isTopic) {
+    if (!isTopic || !node) return [];
+    var entries = all(".wb-history .wb-entry", node), out = [];
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i], source = entry.querySelector(".entry-recap") || entry.querySelector(".entry-text");
+      var text = source && source.textContent ? source.textContent.trim().replace(/\s+/g, " ") : "";
+      if (text) out.push(text);
+    }
+    return out.slice(Math.max(0, out.length - 16));
+  }
   // Lock placeholder height from BoardViewport's committed height cache so we
   // never read a hidden or off-window DOM node; folded in-band nodes prefer
   // their live folded rect so a synchronous fold-then-Overview never locks a
@@ -386,6 +396,13 @@
     populateChips(card._badges, srcNode, isTopic);
     var recap = nodeRecap(srcNode, isTopic);
     if (card._recap.textContent !== recap) card._recap.textContent = recap;
+    var context = nodeContext(srcNode, isTopic);
+    card._contextList.textContent = "";
+    for (var i = 0; i < context.length; i++) {
+      var item = doc.createElement("div"); item.className = "d-ov-context-item"; item.textContent = context[i];
+      card._contextList.appendChild(item);
+    }
+    card._contextSlot.hidden = context.length === 0;
   }
   function createCardEl(srcNode, key, ks) {
     var card = doc.createElement("div");
@@ -402,8 +419,12 @@
     var badges = doc.createElement("span"); badges.className = "d-ov-badges";
     head.appendChild(dot); head.appendChild(title); head.appendChild(badges);
     var recap = doc.createElement("div"); recap.className = "d-ov-recap";
-    card.appendChild(head); card.appendChild(recap);
+    var contextSlot = doc.createElement("div"); contextSlot.className = "d-ov-context-slot";
+    var contextList = doc.createElement("div"); contextList.className = "d-ov-context-list";
+    contextSlot.appendChild(contextList);
+    card.appendChild(head); card.appendChild(recap); card.appendChild(contextSlot);
     card._iconUse = use; card._dot = dot; card._title = title; card._badges = badges; card._recap = recap;
+    card._contextSlot = contextSlot; card._contextList = contextList;
     syncCardEl(card, srcNode, key, ks);
     return card;
   }

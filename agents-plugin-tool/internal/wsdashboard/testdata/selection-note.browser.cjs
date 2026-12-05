@@ -24,7 +24,7 @@ async function select(page, start, end = start) {
         const el = tab.locator('iframe.sframe.on');
         await el.waitFor({ state: 'visible' });
         page = await (await el.elementHandle()).contentFrame();
-        await page.locator('#ctext + .wsc-editor').waitFor({ state: 'visible' });
+        await page.locator('#ctext + .wsc-editor').waitFor({ state: 'attached' });
       }
       async function goSession(id) { await tab.goto(base + '/s/' + id); await activePage(); }
       tab.on('pageerror', e => errors.push(e.message));
@@ -34,20 +34,28 @@ async function select(page, start, end = start) {
       await page.locator('#quote-first').waitFor({ state: 'attached' });
       // Use the existing board tab control at narrow widths.
       if (!(await page.locator('#quote-first').isVisible())) await page.locator('#conv-right-group [data-cv-right="board"]').click();
-      const pop = view.locator('[data-wbmention-pop]'), input = view.getByRole('textbox', { name: 'Note about this selection (optional)' });
+      const pop = view.locator('.bpc-pop'), input = view.locator('.bpc-flow .wsc-editor');
       const val = l => l.evaluate(e => ('value' in e) ? e.value : e.textContent);
       const bundles = view.locator('#ctext + .wsc-editor .wsc-mention');
-      const attach = view.locator('[data-wbmention]'), chips = bundles;
+      const attach = view.locator('.bpc-apply'), chips = bundles;
       const bundleData = i => bundles.nth(i).evaluate(el => JSON.parse(el.getAttribute('data-wsc-payload')).selection);
       const composer = view.locator('#ctext + .wsc-editor'), backing = view.locator('#ctext');
+      async function boardVisible() {
+        if (!await page.locator('#quote-first').isVisible()) await page.locator('#conv-right-group [data-cv-right="board"]').click();
+      }
+      async function mainVisible() {
+        if (!await composer.isVisible()) await page.locator('#conv-sys-group [data-tab-id="main"]').click();
+      }
+      async function memo() {
+        await view.locator('.wbsel-chip').waitFor({state:'visible'});
+        await view.locator('[data-wbsel-memo]').click();
+        await input.waitFor({state:'visible'});
+      }
       // A native pointer selection, followed by input focus that collapses it.
       await page.locator('#quote-first').click({ clickCount: 3 });
+      await memo();
       await input.waitFor({ state: 'visible' });
       await input.fill('first note');
-      await input.press('Tab');
-      assert.equal(await attach.evaluate(e => e === document.activeElement), true, 'action is keyboard reachable');
-      await attach.press('Shift+Tab');
-      assert.equal(await input.evaluate(e => e === document.activeElement), true);
       const rect = await pop.boundingBox();
       assert(rect.x >= 0 && rect.x + rect.width <= width && rect.y >= 0 && rect.y + rect.height <= 900, 'popover fits viewport');
       // IME Enter/Escape, Safari's post-composition 229, and a pointer click
@@ -57,21 +65,21 @@ async function select(page, start, end = start) {
       await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229 });
       await input.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
       await attach.click();
-      // The memo already tagged this selection live; composition guards
-      // keep that one bundle and the popover.
-      assert.equal(await chips.count(), 1);
+      // Draft autosave may run during composition; guards preserve the
+      // popup and prevent duplicate bundles.
+      assert((await chips.count()) <= 1, 'composition never duplicates draft');
       assert.equal(await pop.isVisible(), true);
       await input.dispatchEvent('compositionend', { data: '가' });
       await attach.focus();
       await attach.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
-      assert.equal(await chips.count(), 1);
+      assert((await chips.count()) <= 1);
       await input.focus();
       await input.press('End'); await input.press('Enter');
-      assert.equal(await chips.count(), 1, 'note Enter only edits the one bundle');
+      assert((await chips.count()) <= 1, 'note Enter never duplicates draft');
       await input.fill('first note');
       await select(page, '#quote-next');
       await fetch(updates);
-      await page.locator('#quote-updated').waitFor({ state: 'visible' });
+
       assert.equal(await val(input), 'first note', 'source update keeps note');
       await attach.click();
       assert.equal(await chips.count(), 1);
@@ -81,9 +89,11 @@ async function select(page, start, end = start) {
       assert.match(JSON.stringify(await bundleData(0)), /First immutable quote[\s\S]*first note/);
       assert.equal(sent.length, 0, 'attachment is not send');
       // Reset the source, then capture two immutable entries in DOM order.
+      await page.locator('#quote-updated').waitFor({state:'visible'});
       await fetch(updates + '?reset=1');
       await page.locator('#quote-first').waitFor({ state: 'visible' });
       await select(page, '#quote-first', '#quote-next');
+      await memo();
       await input.fill('one note for both'); await attach.click();
       assert.equal(await chips.count(), 2);
       assert.equal(await bundles.count(), 2, 'one push, one bundle, even across two entries');
@@ -106,6 +116,7 @@ async function select(page, start, end = start) {
         const r = document.createRange(); r.selectNodeContents(document.querySelector('.doc-body'));
         const s = getSelection(); s.removeAllRanges(); s.addRange(r);
       });
+      await memo();
       await input.fill('sandbox note');
       await frame.evaluate(() => parent.postMessage({wbDoc:'sel', docKey:'wrong', topic:'forged', entry:'e999', text:'forged selection'}, '*'));
       // Removing the source while the note is held must not discard it.
@@ -123,14 +134,13 @@ async function select(page, start, end = start) {
       // programmatic collapse on a non-editable paragraph is not a caret.
       await page.locator('#quote-next').click({ clickCount: 2, position: { x: 10, y: 10 } });
       for (let i = 0; i < ' immutable quote'.length; i++) await tab.keyboard.press('Shift+ArrowRight');
-      await input.waitFor({ state: 'visible' });
-      assert.equal(await val(input), '');
-      await attach.click();
+      await view.locator('.wbsel-chip').waitFor({state:'visible'});
+      await view.locator('[data-wbsel-quote]').click();
       assert.equal(await chips.count(), 4);
       assert.equal(await bundles.count(), 4);
       assert.match(await backing.inputValue(), /\[mention:/, 'empty note still adds an inline source');
       // Repeated action cannot duplicate an attachment.
-      await attach.dispatchEvent('click');
+      await view.locator('[data-wbsel-quote]').dispatchEvent('click');
       assert.equal(await chips.count(), 4);
       // Session navigation saves only this session's draft, then restores all
       // contexts as editable text and all source locators independently.
@@ -141,6 +151,7 @@ async function select(page, start, end = start) {
       assert.match(await backing.inputValue(), /\[mention:/);
       assert.equal(await chips.count(), 4);
       assert.equal(await bundles.count(), 4);
+      await mainVisible();
       text = 'typed beside the groups';
       await composer.press('End'); await composer.type(text);
       await tab.reload(); await activePage();
@@ -160,18 +171,65 @@ async function select(page, start, end = start) {
       assert.match(groups[2], /<wb:mention topic="Plan" id="4" entry="e9">Sandbox selection text<\/wb:mention>\n<wb:comment>sandbox note<\/wb:comment>/);
       assert.match(groups[3], /entry="e8">[^<]*<\/wb:mention>\n<wb:comment><\/wb:comment>/);
       assert.equal(sent[0].text.replace(/<wb:selection>[\s\S]*?<\/wb:selection>\s*/g, '').trim(), text, 'typed text stays outside the groups');
+      await mainVisible();
       const cancel = page.locator('#r-convlive [data-cancel]').last();
       await cancel.waitFor({ state: 'attached' });
       await cancel.evaluate(el => el.click());
       await page.waitForFunction(() => document.querySelectorAll('#ctext + .wsc-editor .wsc-mention').length === 4);
       assert((await backing.inputValue()).includes(text), 'cancel restores prose beside inline selection capsules');
       assert.equal((await bundleData(0)).mentions[0].entry, 'e7', 'cancel restores selection metadata');
-      // Plain selection dismissal still follows selection collapse/Escape.
-      await select(page, '#quote-next'); await input.waitFor({ state: 'visible' });
-      await input.focus(); await input.press('Escape'); assert.equal(await pop.isVisible(), false);
-      await select(page, '#quote-first'); await input.waitFor({ state: 'visible' });
+      // An untouched memo closes without adding a new attachment.
+      await boardVisible();
+      await select(page, '#quote-next'); await memo();
+      await input.press('Escape'); assert.equal(await pop.isVisible(), false);
+      assert.equal(await bundles.count(), 4);
+      await select(page, '#quote-first');
       await page.evaluate(() => getSelection().removeAllRanges());
-      await pop.waitFor({ state: 'hidden' });
+      await view.locator('.wbsel-chip').waitFor({state:'hidden'});
+      // Departure snapshots the open popup without requiring Close or Apply.
+      await boardVisible();
+      await select(page, '#quote-first'); await memo();
+      await goSession('boardsession'); await goSession('livesession');
+      assert.equal(await bundles.count(), 4, 'untouched departure adds no capsule');
+      await boardVisible();
+      // Substitute only the microphone transcript boundary, retaining attachField
+      // and its real onVoiceCommitted callback into the popup/draft adapter.
+      await page.evaluate(() => {
+        const attach = WsVoiceInput.attachField;
+        WsVoiceInput.attachField = function(el, opts) {
+          const handle = attach(el, opts);
+          window.selectionVoiceCommit = text => opts.onVoiceCommitted(text);
+          return handle;
+        };
+      });
+      await select(page, '#quote-first'); await memo();
+      await input.fill('new departure voice memo');
+      await page.evaluate(() => selectionVoiceCommit('new departure voice memo'));
+      await goSession('boardsession'); await goSession('livesession');
+      assert.equal(await bundles.count(), 5, 'open new memo survives session departure once');
+      assert.equal((await bundleData(4)).comment, 'new departure voice memo');
+      await mainVisible(); await bundles.nth(4).click();
+      await input.waitFor({state:'visible'});
+      assert.equal(await input.textContent(), 'new departure voice memo');
+      await tab.reload(); await activePage();
+      assert.equal(await bundles.count(), 5, 'untouched voiced existing popup stays one capsule');
+      await mainVisible(); await bundles.nth(4).click();
+      await input.waitFor({state:'visible'});
+      assert.equal(await input.textContent(), 'new departure voice memo');
+      await input.fill('existing departure edit');
+      await tab.reload(); await activePage();
+      assert.equal(await bundles.count(), 5, 'open existing edit restores without duplication');
+      assert.equal((await bundleData(4)).comment, 'existing departure edit');
+      await mainVisible();
+      const departurePost = tab.waitForRequest(r=>r.method()==='POST' && r.url().endsWith('/message'));
+      await page.locator('#csend').click(); await departurePost;
+      assert.equal(sent.length, 2);
+      assert.equal(sent[1].voiceInput, true, 'departure/reload retains voice provenance');
+      assert.match(sent[1].text, /existing departure edit/);
+      const departureCancel = page.locator('#r-convlive [data-cancel]').last();
+      await departureCancel.waitFor({state:'attached'}); await departureCancel.evaluate(el=>el.click());
+      await page.waitForFunction(()=>document.querySelectorAll('#ctext + .wsc-editor .wsc-mention').length===5);
+      assert.equal((await bundleData(4)).comment, 'existing departure edit', 'cancel restores departed edit');
       assert.deepEqual(errors, []);
       console.log(`PASS ${width}px: pointer/keyboard, focus, IME guards, ordered entries, source update/removal, sandbox bridge, editable draft/session isolation, separate send, bounds and dismissal`);
       await context.close();

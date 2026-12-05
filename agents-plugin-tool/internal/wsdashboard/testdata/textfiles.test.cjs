@@ -359,7 +359,7 @@ function buildFullFixture(opts) {
     WsRail: null,
   };
 
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; },
     window: windowObj,
     document: doc,
     doc,

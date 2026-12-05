@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -26,6 +27,46 @@ func queryPayloadForTest(t *testing.T, text string) string {
 		t.Fatalf("missing direct payload header: %q", text)
 	}
 	return parts[1]
+}
+
+func TestWhiteboardQueryFlatArgumentsAndPayloadPrecedence(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	f.update(t, `<wb:topic name="flat-topic"><wb:body>flat body</wb:body></wb:topic><wb:topic name="payload-topic"><wb:body>payload body</wb:body></wb:topic>`)
+
+	direct := f.call(t, "whiteboard.query", map[string]any{"topic": "flat-topic", "body": true})
+	if isToolError(direct) || !strings.Contains(toolText(t, direct), "flat body") {
+		t.Fatalf("direct flat query failed: %s", direct)
+	}
+	legacy := f.call(t, "whiteboard.query", map[string]any{"payload": map[string]any{"topic": "payload-topic", "body": true}})
+	if isToolError(legacy) || !strings.Contains(toolText(t, legacy), "payload body") {
+		t.Fatalf("direct payload query failed: %s", legacy)
+	}
+	precedence := f.call(t, "whiteboard.query", map[string]any{
+		"payload": map[string]any{"topic": "payload-topic", "body": true},
+		"topic":   "flat-topic",
+		"body":    false,
+	})
+	if isToolError(precedence) || !strings.Contains(toolText(t, precedence), "payload body") || strings.Contains(toolText(t, precedence), "flat body") {
+		t.Fatalf("explicit payload did not win over flat fields: %s", precedence)
+	}
+
+	r := f.s.sessionResolver(f.key, builtinConfigDefaults())
+	if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	flatDo := runDo(t, f.s, f.key, `return ws.whiteboard.query({topic:"flat-topic",body:true});`)
+	if responseIsError(flatDo) || !strings.Contains(doResponseText(flatDo), "flat body") {
+		t.Fatalf("ws/do flat query failed: %s", doResponseText(flatDo))
+	}
+	legacyDo := runDo(t, f.s, f.key, `return ws.whiteboard.query({payload:{topic:"payload-topic",body:true}});`)
+	if responseIsError(legacyDo) || !strings.Contains(doResponseText(legacyDo), "payload body") {
+		t.Fatalf("ws/do payload query failed: %s", doResponseText(legacyDo))
+	}
+	precedenceDo := runDo(t, f.s, f.key, `return ws.whiteboard.query({payload:{topic:"payload-topic",body:true},topic:"flat-topic",body:false});`)
+	if responseIsError(precedenceDo) || !strings.Contains(doResponseText(precedenceDo), "payload body") || strings.Contains(doResponseText(precedenceDo), "flat body") {
+		t.Fatalf("ws/do payload precedence failed: %s", doResponseText(precedenceDo))
+	}
 }
 
 func TestWhiteboardQueryFreshSessionConversionAndRecoverySmoke(t *testing.T) {

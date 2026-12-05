@@ -41,8 +41,7 @@
   // cannot carry (a data-* attribute, a textarea or label element), as
   // form.js does.
   function noted(el) {
-    var n = el.querySelector("textarea.note");
-    return !!(n && n.value.trim());
+    return !!(window.WsBoardNotes && window.WsBoardNotes.has("item:" + el.getAttribute("data-id")));
   }
   function responded(el) {
     var box = el.querySelector("label.ack > input, label.ck > input");
@@ -216,6 +215,8 @@
   // and the free canvas keeps its layout) and adoptHolds takes the item
   // markers; the re-run of this script then redraws the chips.
   function holdAttrSkip(el, name) {
+    if (el.classList.contains("bpc-pill-slot") && name === "data-bpc-kind") return true;
+    if (el.hasAttribute("data-bpc-trigger") && (name === "data-bpc-has-note" || name === "aria-expanded")) return true;
     if (name === "data-th") return el.matches("section.topic");
     if (el.classList.contains("wb-topic-hold") && (name === "disabled" || name === "data-hold-action" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
     if (el.hasAttribute("data-tbar-ask") && (name === "hidden" || name === "title" || name === "aria-label" || name === "data-status-count")) return true;
@@ -239,6 +240,7 @@
       if (holdAttrSkip(a, name)) continue;
       if (name === "class" ? holdClass(a) !== holdClass(b) : a.getAttribute(name) !== b.getAttribute(name)) return false;
     }
+    if (a.classList.contains("bpc-pill-slot")) return true;
     var ac = a.childNodes, bc = b.childNodes;
     if (ac.length !== bc.length) return false;
     for (i = 0; i < ac.length; i++) if (!holdSame(ac[i], bc[i])) return false;
@@ -868,6 +870,10 @@
   // Listen on both #bcol and #bgal (docked gallery + Overview Quick Look stage)
   // so hold toggles, picks, notes, and bulk picks inside previewed or docked
   // topics update .tbar chips and Overview placeholders live.
+  var offNotes = window.WsBoardNotes ? window.WsBoardNotes.subscribe(function () {
+    redrawSoon();
+    notifyBulkHold();
+  }) : function () {};
   function listen(target) {
     if (!target || !target.addEventListener) return;
     if (target === host) {
@@ -1007,6 +1013,7 @@
   st.off = function () {
     if (stopped) return;
     stopped = true;
+    offNotes();
     st.update = st.syncTopicBars = st.isHeld = st.toggleHold = st.visibleOpenAsks = st.holdVisibleOpenAsks = st.onBulkHoldState = null;
     io.disconnect();
     if (ro) ro.disconnect();

@@ -219,6 +219,59 @@ async function saveShot(page, name) {
     await studioPage.bringToFront();
     for (const theme of ['dark', 'light']) {
       await studioPage.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme);
+      const pipStyles = await studioPage.evaluate(() => {
+        const styles = id => getComputedStyle(document.getElementById(id));
+        const card = styles('pipCard');
+        const body = styles('pipBody');
+        const view = styles('pipView');
+        const header = styles('pipHead');
+        const bodyRect = document.getElementById('pipBody').getBoundingClientRect();
+        const viewRect = document.getElementById('pipView').getBoundingClientRect();
+        return {
+          cardBackground: card.backgroundColor,
+          bodyBackground: body.backgroundColor,
+          viewBackground: view.backgroundColor,
+          headerBackground: header.backgroundColor,
+          bodyBorderLeft: body.borderLeftColor,
+          bodyBorderRight: body.borderRightColor,
+          bodyBorderBottom: body.borderBottomColor,
+          viewWidth: view.width,
+          viewHeight: view.height,
+          viewRadius: view.borderRadius,
+          viewRect: {
+            left: viewRect.left,
+            top: viewRect.top,
+            width: viewRect.width,
+            height: viewRect.height,
+          },
+          bodyRect: {
+            left: bodyRect.left,
+            top: bodyRect.top,
+            clientLeft: document.getElementById('pipBody').clientLeft,
+            clientWidth: document.getElementById('pipBody').clientWidth,
+            clientHeight: document.getElementById('pipBody').clientHeight,
+          },
+          bodyBoxSizing: body.boxSizing,
+          cardOverflow: card.overflow,
+        };
+      });
+      const chrome = theme === 'dark' ? 'rgba(22, 24, 28, 0.92)' : 'rgba(244, 244, 240, 0.9)';
+      assert.equal(pipStyles.cardBackground, 'rgba(0, 0, 0, 0)');
+      assert.equal(pipStyles.bodyBackground, 'rgba(0, 0, 0, 0)');
+      assert.equal(pipStyles.viewBackground, 'rgba(0, 0, 0, 0)');
+      assert.equal(pipStyles.headerBackground, chrome);
+      assert.equal(pipStyles.bodyBorderLeft, chrome);
+      assert.equal(pipStyles.bodyBorderRight, chrome);
+      assert.equal(pipStyles.bodyBorderBottom, chrome);
+      assert.equal(pipStyles.viewWidth, '160px');
+      assert.equal(pipStyles.viewHeight, '138px');
+      assert.equal(pipStyles.viewRadius, '0px');
+      assert.equal(pipStyles.viewRect.left, pipStyles.bodyRect.left + pipStyles.bodyRect.clientLeft);
+      assert.equal(pipStyles.viewRect.top, pipStyles.bodyRect.top);
+      assert.equal(pipStyles.viewRect.width, pipStyles.bodyRect.clientWidth);
+      assert.equal(pipStyles.viewRect.height, pipStyles.bodyRect.clientHeight);
+      assert.equal(pipStyles.bodyBoxSizing, 'border-box');
+      assert.equal(pipStyles.cardOverflow, 'hidden');
       for (const slot of ['220', '280', '360']) {
         await studioPage.locator('#segSlot button[data-slot="' + slot + '"]').click();
         await studioPage.waitForFunction(px => {

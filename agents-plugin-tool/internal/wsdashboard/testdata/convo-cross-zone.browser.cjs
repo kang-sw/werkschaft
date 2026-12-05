@@ -145,8 +145,22 @@ const convo = page => page.evaluate(() => {
       'conversation scenery backdrop spans the conversation viewport: ' + JSON.stringify(launchAndDots));
     assert.ok(launchAndDots.convPlus.height >= 23.5 && launchAndDots.convPlus.height <= 24.5,
       'active conversation + keeps the rail active height: ' + JSON.stringify(launchAndDots));
-    await page.locator('#conv-sys-group [data-tab-id="main"]').click();
     await page.locator('#bgal .gal-dot.main').click();
+    await tab.setViewportSize({ width: 460, height: 900 });
+    await until(() => page.evaluate(() => {
+      const plus = document.querySelector('#conv-plus'), wrap = plus.querySelector('.gl-wrap');
+      const viewport = document.querySelector('#conv-viewport').getBoundingClientRect();
+      const cards = [...plus.querySelectorAll('.gl-card')].filter(el => !el.hidden).map(el => el.getBoundingClientRect());
+      return plus.getBoundingClientRect().width < 520 &&
+        plus.getBoundingClientRect().height >= viewport.height * 0.95 &&
+        wrap.getBoundingClientRect().height >= viewport.height * 0.95 &&
+        cards.length === 4 && Math.abs(cards[0].top - cards[1].top) < 1 &&
+        Math.abs(cards[2].top - cards[3].top) < 1 && cards[2].top > cards[0].bottom &&
+        cards[1].left > cards[0].left;
+    }), 'narrow conversation launcher fills viewport with a 2x2 dock');
+    if (shots) await tab.screenshot({ path: shots + '/live-dark-convo-launcher-460.png' });
+    await tab.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('#conv-sys-group [data-tab-id="main"]').click();
     await until(() => page.evaluate(() => document.querySelector('#conv-tab-add').getBoundingClientRect().height <= 22.1), 'conversation + inactive height settles');
     const inactivePlus = await page.evaluate(() => {
       const railPlus = document.querySelector('#bgal .gal-dot.empty');

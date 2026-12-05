@@ -12,16 +12,31 @@
       var f = entry.target;
       if (!f.isConnected) { mockupObserver.unobserve(f); return; }
       f.wbMockupVisible = entry.isIntersecting;
-      if (!entry.isIntersecting && f.tagName === "IFRAME") unmountFrame(f);
+      if (!entry.isIntersecting && f.tagName === "IFRAME" && !f.wbNext && !f.wbOut) unmountFrame(f);
       else if (entry.isIntersecting && f.tagName !== "IFRAME" && frameShown(f) && !doc.hidden && !shHidden) mountFrame(f);
     });
   });
   function trackMockup(f) {
     if (mockupObserver) mockupObserver.observe(f);
   }
+  function isMockupFrame(f) {
+    return !!(f && ((f.hasAttribute && f.hasAttribute("data-mockup-src")) || (f.matches && f.matches(".mockup-frame"))));
+  }
+  function observeMockupTree(node) {
+    if (!mockupObserver || !node || node.nodeType !== 1 || !node.isConnected) return;
+    var observe = function (f) {
+      if (f.wbMockupDetached) {
+        delete f.wbMockupDetached;
+        if (f.wbMockupVisible === false) delete f.wbMockupVisible;
+      }
+      trackMockup(f);
+    };
+    if (isMockupFrame(node)) observe(node);
+    q(".mockup-frame, [data-mockup-src]", node).forEach(observe);
+  }
   function syncMockupFrames() {
-    q("[data-mockup-src]").forEach(function (f) {
-      if (f.tagName === "IFRAME" && (doc.hidden || shHidden || !frameShown(f))) unmountFrame(f);
+    q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(function (f) {
+      if (f.tagName === "IFRAME" && (doc.hidden || shHidden || !frameShown(f)) && !f.wbNext && !f.wbOut) unmountFrame(f);
       else if (f.tagName !== "IFRAME" && !doc.hidden && !shHidden && frameShown(f) && f.wbMockupVisible !== false && frameNear(f)) mountFrame(f);
     });
   }
@@ -35,15 +50,18 @@
         // A move within the document keeps its observation; a removed tree
         // releases both frame and placeholder targets even without an IO edge.
         if (node.isConnected || node.nodeType !== 1 || !mockupObserver) return;
-        if (node.matches("[data-mockup-src]")) mockupObserver.unobserve(node);
-        q("[data-mockup-src]", node).forEach(function (f) { mockupObserver.unobserve(f); });
+        var detach = function (f) { f.wbMockupDetached = true; mockupObserver.unobserve(f); };
+        if (isMockupFrame(node)) detach(node);
+        q(".mockup-frame, [data-mockup-src]", node).forEach(detach);
       });
+      Array.prototype.forEach.call(record.addedNodes || [], observeMockupTree);
     });
     if (changed) syncMockupFrames();
   }
   if (window.MutationObserver) new window.MutationObserver(mockupMutations).observe(root, {
     subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "open", "data-wb-folded"]
   });
+  if (mockupObserver) q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(trackMockup);
   // mountFrame replaces placeholder p with its iframe and returns the
   // iframe. sandbox and srcdoc are set before the iframe is connected: a
   // sandbox set later applies only to the next navigation, and an iframe
@@ -52,7 +70,16 @@
   var mountTimer = 0, mountGen = 0;
   function mountFrame(p) {
     if (shHidden || doc.hidden || (typeof shStaged !== "undefined" && shStaged)) return p;
-    if (p.hasAttribute("data-mockup-src") && p.wbMockupVisible === false) return p;
+    if (p.hasAttribute("data-mockup-src") && p.wbMockupVisible === false) {
+      if (p.isConnected) {
+        if (p.wbMockupDetached) {
+          delete p.wbMockupDetached;
+          delete p.wbMockupVisible;
+        }
+        trackMockup(p);
+      }
+      return p;
+    }
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "mountFrame") : null;
     try {
       var f = doc.createElement("iframe");
@@ -265,7 +292,7 @@
   // frame, one holding the user's selection (wbHoldSelection), and the one
   // a mention button stands over (mpend).
   function unmountFrames(t) {
-    q("iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src]", t).forEach(function (f) {
+    q("iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame", t).forEach(function (f) {
       if (f.wbNext || f.wbOut || f.wbHoldSelection || f === doc.activeElement || (mpend && mpend.frame === f)) return;
       unmountFrame(f);
     });
@@ -282,7 +309,9 @@
   // throttles its timers. A hide also drops what is pending for the page:
   // paced mounts and height batches (nothing mounts or sizes while hidden).
   function pauseDocFrames(paused) {
-    q("iframe.doc-frame[data-mockup-src]").forEach(function (f) { if (paused) unmountFrame(f); });
+    q("iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(function (f) {
+      if (paused && !f.wbNext && !f.wbOut) unmountFrame(f);
+    });
     if (!paused) syncMockupFrames();
     if (paused) {
       clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
@@ -326,13 +355,15 @@
   function unmountFrame(f) {
     var conversation = convoFrame(f), tok = conversation ? ConvoScroll.captureAnchor() : null;
     var w = window.wbHistory, kept = !conversation && frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
-    if (mockupObserver && f.hasAttribute("data-mockup-src")) mockupObserver.unobserve(f);
+    var isMockup = f.hasAttribute("data-mockup-src") || f.classList && f.classList.contains("mockup-frame");
+    if (mockupObserver && isMockup) mockupObserver.unobserve(f);
     var p = doc.createElement("div");
     p.wbMockupVisible = f.wbMockupVisible;
     p.wbUnmounted = true;
     if (f.wbKeep) p.wbKeep = true;
     if (f.wbGrow) p.wbGrow = true;
     Array.prototype.forEach.call(f.attributes, function (a) { if (a.name !== "srcdoc" && a.name !== "src" && a.name !== "sandbox") p.setAttribute(a.name, a.value); });
+    if (isMockup && !p.hasAttribute("data-mockup-src") && f.getAttribute("src") != null) p.setAttribute("data-mockup-src", f.getAttribute("src"));
     p.setAttribute("data-sandbox", f.getAttribute("sandbox") || "");
     if (frameSizes.has(f)) { p.style.height = Math.ceil(frameSizes.get(f)) + "px"; frameSizes.delete(f); }
     if (f.contentWindow) frameWins.delete(f.contentWindow);

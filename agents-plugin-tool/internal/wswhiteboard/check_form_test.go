@@ -21,7 +21,23 @@ function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(wan
 function E(tag, attrs) { var me = this; this.tag = tag; this.children = []; this.parent = null; this.attrs = attrs || {}; this.on = {};
   this.hidden = "hidden" in this.attrs; this.checked = "checked" in this.attrs; this.value = ""; this.textContent = ""; this.style = {}; this.scrollHeight = 20;
   this.classList = { contains: function (c) { return me.cls().indexOf(c) >= 0; },
-    toggle: function (c, on) { var l = me.cls().filter(function (x) { return x !== c; }); if (on) l.push(c); me.attrs["class"] = l.join(" "); } }; }
+    toggle: function (c, on) { var l = me.cls().filter(function (x) { return x !== c; }); if (on) l.push(c); me.attrs["class"] = l.join(" "); },
+    add: function (c) { this.toggle(c, true); }, remove: function (c) { this.toggle(c, false); } }; }
+Object.defineProperties(E.prototype, {
+  className: { configurable: true, get: function () { return this.attrs["class"] || ""; }, set: function (v) { this.attrs["class"] = v; } },
+  textContent: { configurable: true, get: function () { return this._text || ""; }, set: function (v) { this._text = v; this.children = []; } },
+  tagName: { configurable: true, get: function () { return this.tag.toUpperCase(); } },
+  ownerDocument: { configurable: true, get: function () { return document; } },
+  parentNode: { configurable: true, get: function () { return this.parent; } },
+  parentElement: { configurable: true, get: function () { return this.parent; } },
+  firstElementChild: { configurable: true, get: function () { return this.children[0] || null; } },
+  childNodes: { configurable: true, get: function () { return this.children; } }
+});
+E.prototype.appendChild = function (e) { e.parent = this; this.children.push(e); return e; };
+E.prototype.removeChild = function (e) { this.children.splice(this.children.indexOf(e), 1); e.parent = null; };
+E.prototype.removeEventListener = function (type, fn) { this.on[type] = (this.on[type] || []).filter(function (f) { return f !== fn; }); };
+E.prototype.dispatchEvent = function (ev) { fire(this, ev.type, ev); };
+E.prototype.getBoundingClientRect = function () { return { top: 100, bottom: 120, left: 40, right: 60, width: 20, height: 20 }; };
 E.prototype.cls = function () { return (this.attrs["class"] || "").split(/\s+/).filter(Boolean); };
 E.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
 E.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
@@ -34,7 +50,13 @@ var rafs = {}, rafSeq = 0;
 function requestAnimationFrame(fn) { rafs[++rafSeq] = fn; return rafSeq; }
 function cancelAnimationFrame(id) { delete rafs[id]; }
 function frame() { var f = rafs; rafs = {}; Object.keys(f).forEach(function (k) { f[k](); }); }
-function fire(e, type) { (e.on[type] || []).forEach(function (fn) { fn.call(e, { target: e, key: "" }); }); }
+function fire(e, type, ev) {
+  ev = ev || { target: e, key: "", bubbles: true, preventDefault: function () {}, stopPropagation: function () {} };
+  if (!ev.target) ev.target = e;
+  (e.on[type] || []).slice().forEach(function (fn) { fn.call(e, ev); });
+  if (ev.bubbles) { if (e.parent) fire(e.parent, type, ev); else if (e !== document) fire(document, type, ev); }
+}
+function CustomEvent(type, opts) { this.type = type; this.bubbles = opts.bubbles; this.detail = opts.detail; }
 function one(e, p) { var not = /^(.*):not\((.*)\)$/.exec(p); if (not) return one(e, not[1]) && !one(e, not[2]);
   var m = /^([a-z]*)((?:\.[\w-]+|\[[\w-]+(?:\^?="[^"]*")?\])*)$/.exec(p); if (!m) throw new Error("selector " + p);
   if (m[1] && e.tag !== m[1]) return false; var ok = true, cls = e.cls();
@@ -55,7 +77,7 @@ E.prototype.closest = function (s) { for (var e = this; e; e = e.parent) if (s.s
 var VOID = { input: 1, br: 1, img: 1, meta: 1, hr: 1, link: 1 };
 function parse(html) { var root = new E("#root"), cur = root;
   html.replace(/<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w-]*)((?:[^>"]|"[^"]*")*?)(\/?)>|[^<]+/g, function (m, close, tag, rest, self) {
-    if (!tag) { if (m[0] !== "<") cur.textContent += m; return ""; }
+    if (!tag) { if (m[0] !== "<") cur._text = (cur._text || "") + m; return ""; }
     tag = tag.toLowerCase();
     if (close) { for (var e = cur; e && e !== root; e = e.parent) if (e.tag === tag) { cur = e.parent; break; } return ""; }
     var attrs = {}; rest.replace(/([\w:-]+)(?:="([^"]*)")?/g, function (_, k, v) { attrs[k] = v === undefined ? "" : v.replace(/&#34;/g, '"').replace(/&amp;/g, "&"); return ""; });
@@ -66,22 +88,38 @@ if (typeof BODY_CLASS === "undefined") var BODY_CLASS = "full";
 var root = parse(BOARD);
 var document = { getElementById: function (id) { return sel(root, "[id]").filter(function (e) { return e.attrs.id === id; })[0] || null; },
   querySelectorAll: function (s) { return sel(root, s); }, querySelector: function (s) { return sel(root, s)[0] || null; },
-  addEventListener: function () {}, execCommand: function () { return true; },
+  on: {}, addEventListener: E.prototype.addEventListener, removeEventListener: E.prototype.removeEventListener,
+  dispatchEvent: E.prototype.dispatchEvent, execCommand: function () { return true; },
+  createElement: function (tag) { return new E(tag); }, createElementNS: function (_, tag) { return new E(tag); },
+  createTextNode: function (text) { var n = new E("text"); n.textContent = text; return n; },
   documentElement: new E("html"), body: new E("body", BODY_CLASS ? { "class": BODY_CLASS } : {}) };
-var window = {};
+var window = { document: document, innerWidth: 1024, innerHeight: 768, requestAnimationFrame: requestAnimationFrame, cancelAnimationFrame: cancelAnimationFrame };
+document.body.appendChild(root);
 function byId(id) { return document.getElementById(id); }
 function reply() { return byId("reply-text").value.replace(/^<wb:answers>\n|\n<\/wb:answers>$/g, ""); }
 function click(e) { fire(e, "click"); }
 function tick(box, on) { box.checked = on; fire(box, "input"); fire(box, "change"); }
-function type(note, text) { note.value = text; fire(note, "input"); fire(note, "change"); }
-function key(note, text) { note.value = text; fire(note, "input"); }
+function type(note, text) { key(note, text); window.wbFlushReply(); }
+function key(trigger, text) {
+  var popup = window.wbOpenBoardNote(trigger);
+  popup.setValue(text); fire(popup.getTextarea(), "input");
+}
 `
+
+func mustPopupAsset(t *testing.T) []byte {
+	t.Helper()
+	data, err := embeddedAsset("board-popup-composer.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
 
 // TestCheckRowsStageAnswersInTheReplyBar runs answers.js and form.js over a
 // rendered dashboard board (bulk chips on) holding a policy item, an ack, an
 // open check (03), and an assumed check (06), and pins the check staging:
 // the box stages ok, the x stages no (clearing the box and opening the
-// note), the two release each other, an assumed check sends a note alone,
+// popup), the two release each other, an assumed check sends a note alone,
 // and neither the all-ok box nor the topic bar's bulk buttons tick a check.
 // The cases execute under node when it is installed.
 func TestCheckRowsStageAnswersInTheReplyBar(t *testing.T) {
@@ -106,20 +144,42 @@ func TestCheckRowsStageAnswersInTheReplyBar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := "var BOARD = " + string(board) + ";\n" + formPrelude + "(function () {\n" + string(answers) + string(form) + "})();\n" + `
-var row = byId("item-3"), box = row.querySelector("label.ck > input"), x = row.querySelector("button.no-toggle"), note = row.querySelector("textarea.note");
+	script := "var BOARD = " + string(board) + ";\n" + formPrelude + string(mustPopupAsset(t)) + "(function () {\n" + string(answers) + string(form) + "})();\n" + `
+var changes = [];
+document.addEventListener("wb:note-change", function (e) { changes.push(e.detail); });
+check("inline note editors are retired", document.querySelectorAll("textarea.note, textarea.tnote").length, 0);
+var row = byId("item-3"), box = row.querySelector("label.ck > input"), x = row.querySelector("button.no-toggle"), note = row.querySelector("button.note-toggle");
 check("nothing staged", reply(), "");
 tick(box, true);
 check("box stages ok", reply(), "03=ok");
 check("a staged row is marked", row.classList.contains("staged"), true);
 click(x);
-check("x stages no", [reply(), box.checked, x.getAttribute("aria-pressed"), row.hasAttribute("data-no"), note.hidden], ["03=no", false, "true", true, false]);
+check("x stages no", [reply(), box.checked, x.getAttribute("aria-pressed"), row.hasAttribute("data-no"), window.BoardPopupComposer.shared().isOpen()], ["03=no", false, "true", true, true]);
 type(note, "not yet");
 check("no with a note", reply(), "03=no^not yet");
+var popup = window.BoardPopupComposer.shared();
+check("rejection uses the item slot and title", [popup.currentTarget().key, popup.currentTarget().title], ["item:03", "Rejection reason"]);
+check("change bubbles with target identity", changes[changes.length - 1], { key: "item:03", topic: row.closest("section.topic").getAttribute("data-topic"), itemId: "03", reason: "input" });
+check("active target pill is hidden", row.querySelector(".bpc-pill-slot").children.length, 0);
+popup.setVoiceInput(true);
+popup.close("close-button");
+check("close retains voice and renders a single pill", [window.WsBoardNotes.getVoiceInput("item:03"), row.querySelector(".bpc-pill-slot").children.length], [true, 1]);
+click(row.querySelector(".bpc-pending-pill"));
+check("pill reopens the same draft", [popup.getValue(), popup.getVoiceInput()], ["not yet", true]);
+popup.discard();
+check("trash preserves a bare rejection", [reply(), row.hasAttribute("data-no"), window.WsBoardNotes.get("item:03"), row.querySelector(".bpc-pill-slot").children.length], ["03=no", true, null, 0]);
+type(note, "not yet");
 tick(box, true);
 check("the box releases the x", [reply(), x.getAttribute("aria-pressed"), row.hasAttribute("data-no")], ["03=ok^not yet", "false", false]);
 click(x); click(x);
 check("a second x press releases it", [reply(), row.hasAttribute("data-no")], ["03=^not yet", false]);
+check("unpress preserves the editor and retitles it", [popup.getValue(), popup.currentTarget().title, row.querySelector(".bpc-pill-slot").getAttribute("data-bpc-kind"), window.WsBoardNotes.get("item:03").kind], ["not yet", "Check note", "check", "check"]);
+popup.close();
+click(x);
+check("closed note changes to rejection metadata", [window.WsBoardNotes.get("item:03").kind, row.querySelector(".bpc-pill-slot").getAttribute("data-bpc-kind")], ["reject", "reject"]);
+popup.close();
+click(x);
+check("unpress with a closed popup preserves plain note", [window.WsBoardNotes.getText("item:03"), window.WsBoardNotes.get("item:03").kind, row.querySelector(".bpc-pill-slot").getAttribute("data-bpc-kind")], ["not yet", "check", "check"]);
 type(note, "");
 check("nothing left staged", [reply(), row.classList.contains("staged")], ["", false]);
 var all = byId("ack-all");
@@ -131,8 +191,19 @@ check("status buttons preserve answers", [reply(), box.checked], ["", false]);
 var as = byId("check-6");
 check("the assumed check has a pen and no box", [!!as.querySelector("button.note-toggle"), as.querySelector("label.ck > input")], [true, null]);
 click(as.querySelector("button.note-toggle"));
-type(as.querySelector("textarea.note"), "wait, no");
+type(as.querySelector("button.note-toggle"), "wait, no");
 check("the assumed check sends a note alone in board order", reply(), "06=^wait, no");
+var kinds = document.querySelectorAll("button[data-bpc-trigger]").map(function (t) { return t.getAttribute("data-bpc-kind"); });
+check("all five note kinds render triggers", ["topic", "policy", "ack", "check", "assumed"].every(function (k) { return kinds.indexOf(k) >= 0; }), true);
+type(byId("item-1").querySelector("button.note-toggle"), "policy");
+popup.apply();
+type(byId("item-2").querySelector("button.note-toggle"), "ack");
+popup.close("close-button");
+var topicPen = row.closest("section.topic").querySelector("button.tnote-toggle");
+type(topicPen, "topic");
+popup.apply();
+check("reply reads note store in board order", reply().split("\n").slice(0, 3), ["06=^wait, no", "01=^policy", "02=^ack"]);
+check("topic notes reach the reply", reply().indexOf("]^topic") >= 0, true);
 check("answered checks carry no answer control", [byId("item-4").getAttribute("data-id"), byId("item-5").getAttribute("data-id")], [null, null]);
 process.stdout.write(bad.join("\n"));`
 	out, err := nodeScript(node, script).CombinedOutput()
@@ -170,7 +241,7 @@ func TestFullPageOmitsCheckHideToggleUnderNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := func(body string) string {
-		return "var BOARD = " + string(board) + ";\nvar BODY_CLASS = \"full\";\n" + formPrelude + `
+		return "var BOARD = " + string(board) + ";\nvar BODY_CLASS = \"full\";\n" + formPrelude + string(mustPopupAsset(t)) + `
 function run() {
 ` + string(answers) + string(form) + `
 }
@@ -231,11 +302,11 @@ func TestTypingBuildsTheReplyOnceAFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := "var BOARD = " + string(board) + ";\n" + formPrelude + "(function () {\n" + string(answers) + string(form) + "})();\n" + `
+	script := "var BOARD = " + string(board) + ";\n" + formPrelude + string(mustPopupAsset(t)) + "(function () {\n" + string(answers) + string(form) + "})();\n" + `
 var builds = 0, block = window.wbAnswers.block;
 window.wbAnswers.block = function (a, b) { builds++; return block(a, b); };
-var ra = byId("item-1"), rb = byId("item-2"), na = ra.querySelector("textarea.note"), boxA = ra.querySelector("label.ck > input");
-var tb = document.querySelector('section.topic[data-topic="b"] textarea.tnote');
+var ra = byId("item-1"), rb = byId("item-2"), na = ra.querySelector("button.note-toggle"), boxA = ra.querySelector("label.ck > input");
+var tb = document.querySelector('section.topic[data-topic="b"] button.tnote-toggle');
 key(na, "h"); key(na, "hi");
 check("a keystroke waits for its frame", [reply(), builds], ["", 0]);
 frame();
@@ -271,8 +342,7 @@ process.stdout.write(bad.join("\n"));`
 }
 
 // TestFormGrowSkipsWscBackingTextarea pins that form.js's grow() skips hidden
-// .wsc-backing textareas (avoiding forced style/layout flushes on capsule-backed
-// board notes) while still auto-growing plain visible textarea.note fields.
+// .wsc-backing reply textareas while auto-growing the visible reply output.
 func TestFormGrowSkipsWscBackingTextarea(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -298,19 +368,15 @@ func TestFormGrowSkipsWscBackingTextarea(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := "var BOARD = " + string(board) + ";\n" + formPrelude + "(function () {\n" + string(answers) + string(form) + "})();\n" + `
-var plain = byId("item-1").querySelector("textarea.note");
-var backing = byId("item-2").querySelector("textarea.note");
-backing.classList.toggle("wsc-backing", true);
-var plainReads = 0, backingReads = 0;
-Object.defineProperty(plain, "scrollHeight", { get: function () { plainReads++; return 44; } });
-Object.defineProperty(backing, "scrollHeight", { get: function () { backingReads++; return 44; } });
-key(plain, "hello");
-check("plain textarea auto-grows on input", [plain.style.height, plainReads], ["44px", 2]);
-key(backing, "hello");
-check("wsc-backing textarea skips grow on input", [backing.style.height || "", backingReads], ["", 0]);
-click(byId("item-2").querySelector("button.note-toggle"));
-check("wsc-backing textarea skips grow on note-toggle open", [backing.style.height || "", backingReads], ["", 0]);
+	script := "var BOARD = " + string(board) + ";\n" + formPrelude + string(mustPopupAsset(t)) + "(function () {\n" + string(answers) + string(form) + "})();\n" + `
+var replyEl = byId("reply-text"), reads = 0;
+Object.defineProperty(replyEl, "scrollHeight", { get: function () { reads++; return 44; } });
+var trigger = byId("item-1").querySelector("button.note-toggle");
+type(trigger, "hello");
+check("reply auto-grows for the answer block", [replyEl.style.height, reads > 0], ["44px", true]);
+replyEl.classList.add("wsc-backing"); reads = 0;
+type(trigger, "more");
+check("hidden backing reply skips layout reads", reads, 0);
 process.stdout.write(bad.join("\n"));`
 	out, err := nodeScript(node, script).CombinedOutput()
 	if err != nil {

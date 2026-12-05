@@ -218,6 +218,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	for _, entry := range toolCatalog {
 		paths = append(paths, entry.Name)
 	}
+	paths = append(paths, "whiteboard_update")
 	descriptor := s.connectionDescriptor()
 	if descriptor.aliases != nil {
 		for alias := range descriptor.aliases.toCanonical {
@@ -237,7 +238,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			if site.ArgShape == wsdo.ArgInvalidLiteral {
 				return []string{site.ArgError}
 			}
-			canonical := descriptor.aliases.canonical(site.Path)
+			canonical := canonicalCodeModeToolName(descriptor.aliases.canonical(site.Path))
 			static := map[string]any{}
 			for _, key := range site.StaticKeys {
 				static[key] = doUnknown{}
@@ -254,7 +255,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			return nil
 		},
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
-			canonical := descriptor.aliases.canonical(req.Path)
+			canonical := canonicalCodeModeToolName(descriptor.aliases.canonical(req.Path))
 			inner := doArguments(canonical, req.Args, callerKey)
 			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req)
 		},
@@ -267,6 +268,13 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		return toolErrorTextResponse(id, result.Formatted)
 	}
 	return toolTextResponse(id, result.Formatted, nil)
+}
+
+func canonicalCodeModeToolName(name string) string {
+	if name == "whiteboard_update" {
+		return "whiteboard.update"
+	}
+	return name
 }
 
 func doPreview(text string, keys ...string) string {

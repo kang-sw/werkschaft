@@ -5,7 +5,7 @@
    of the strip. The interrupt badge and the subagent, background and monitor
    badges keep their natural width (flex: none); the exec group takes what is
    left, measured by dashboard-exec-hud.js, never by a fixed breakpoint. */
-.composer { --xh-line: color-mix(in srgb, var(--wb-fg) 16%, transparent); }
+.composer, .convo-shell > .cbadges { --xh-line: color-mix(in srgb, var(--wb-fg) 16%, transparent); }
 .sbwrap > .sbadge { flex: none; max-width: none; }
 .xgroup[hidden], .xgroup [hidden] { display: none !important; }
 /* ---------- exec badges (new) ---------- */

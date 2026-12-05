@@ -37,11 +37,14 @@
         }
       }
     }
+    function notifyFields() { hub.fields.slice().forEach(function (field) { field.notify(); }); }
     hub.controller = voice.createController({
+      onCapabilities: function () { notifyFields(); },
       onStateChange: function (state, detail) {
         var field = hub.active, span = activeSpan();
         if (!field) return;
         setLock(field, live(state));
+        field.notify(detail);
         if (!span) return;
         if (state === "recording") span.beginListening();
         else if (state === "transcribing" || state === "refining") span.setRefining(detail);
@@ -49,7 +52,14 @@
         else span.reset();
       },
       onPartial: function (text) { var span = activeSpan(); if (span) span.setPartial(text); },
-      onFinal: function (text) { var field = hub.active, span = activeSpan(); if (field) setLock(field, false); if (span) span.commitFinal(text); },
+      onFinal: function (text) {
+        var field = hub.active, span = activeSpan();
+        if (field) {
+          setLock(field, false);
+          if (String(text || "").trim()) field.committed(text);
+        }
+        if (span) span.commitFinal(text);
+      },
       onError: function (err) {
         var field = hub.active, span = activeSpan();
         if (field) setLock(field, false);
@@ -111,6 +121,7 @@
       [win, "keydown", onEscape, true],
       [win, "blur", onBlur],
       [win, "ws-voice-capabilities-refresh", onCapabilitiesRefresh],
+      [win, "ws-native-speech-status", notifyFields],
       [win, "pagehide", teardownActive],
       [win, "beforeunload", teardownActive]
     ];
@@ -129,11 +140,38 @@
     return hub;
   }
 
-  function attachField(el) {
+  function attachField(el, opts) {
+    opts = opts || {};
     var doc = el && el.ownerDocument;
     var hub = doc && hubFor(doc);
     if (!hub || !el || !hub.win.WsVoicePTT) return null;
     var field = { el: el, hub: hub, ptt: null, span: null, cap: null, locked: false, wasDisabled: false };
+    function callback(name, args) {
+      if (typeof opts[name] === "function") {
+        try { opts[name].apply(null, args); } catch (e) { /* host callbacks must not break voice */ }
+      }
+    }
+    function isEligible() { return !!hub.controller.isEligible(); }
+    function getState() {
+      return hub.active === field ? hub.controller.getState() :
+        (isEligible() && !hub.controller.getResolvedBackend() ? "unconfigured" : "idle");
+    }
+    function syncButton() {
+      if (opts.button) hub.win.WsVoicePTT.syncMicButton(opts.button, getState(), hub.controller.getResolvedBackend(), isEligible(), true);
+    }
+    field.notify = function (detail) {
+      syncButton();
+      callback("onStateChange", [getState(), detail]);
+      callback("onEligibilityChange", [isEligible(), getState()]);
+    };
+    field.committed = function (text) { callback("onVoiceCommitted", [text]); };
+    function cancel(options) {
+      if (hub.active !== field) return;
+      if (field.ptt) field.ptt.disarm();
+      hub.controller.cancel(options || { discardLast: true });
+      hub.setLock(field, false);
+      if (field.span) field.span.reset();
+    }
     function ensureSpan() {
       if (field.span) return field.span;
       var cap = doc.createElement("div");
@@ -173,6 +211,7 @@
         hub.setLock(prev, false);
       }
       hub.active = field;
+      if (prev && prev !== field) prev.notify();
       ensureSpan().captureCaret();
       hub.controller.start().catch(function () {});
     }
@@ -181,13 +220,33 @@
       onStartPTT: startField,
       onStopPTT: function () { if (hub.active === field) hub.controller.stop(); }
     });
+    if (opts.button && typeof hub.win.WsVoicePTT.attachMicPointerPTT === "function") {
+      field.micPTT = hub.win.WsVoicePTT.attachMicPointerPTT({
+        button: opts.button, document: doc, window: hub.win,
+        canStart: function () {
+          var state = hub.controller.getState();
+          return (state === "idle" || state === "error") && !!hub.controller.getResolvedBackend();
+        },
+        onStart: startField,
+        onStop: function () {
+          if (hub.active === field && hub.controller.getState() === "recording") hub.controller.stop();
+        }
+      });
+    }
     hub.fields.push(field);
+    field.notify();
     return {
+      cancel: cancel, getState: getState, isEligible: isEligible, syncButton: syncButton,
+      consumeClick: function (e) { return !!(field.micPTT && field.micPTT.consumeClick && field.micPTT.consumeClick(e)); },
+      isPointerHeld: function () { return !!(field.micPTT && field.micPTT.isHeld && field.micPTT.isHeld()); },
       // toggle is the mic button's click: it starts a take on this field, or
       // stops the take this field is recording (a click is not a spacebar hold).
       toggle: function () {
-        if (hub.active === field && live(hub.controller.getState())) hub.controller.stop();
-        else startField();
+        var state = getState();
+        if (state === "recording") hub.controller.stop();
+        else if (state === "transcribing" || state === "refining") cancel({ discardLast: false });
+        else if (hub.controller.getResolvedBackend()) startField();
+        else if (isEligible() && hub.win.WsVoicePTT.openVoiceSettings) hub.win.WsVoicePTT.openVoiceSettings(hub.win, opts.button || el);
       },
       isLive: function () { return hub.active === field && live(hub.controller.getState()); },
       // onLive(cb) calls cb(true|false) as this field's take starts and ends; it
@@ -204,6 +263,7 @@
         }
         hub.setLock(field, false);
         if (field.ptt) field.ptt.destroy();
+        if (field.micPTT) field.micPTT.destroy();
         if (field.span) field.span.destroy();
         if (field.cap && field.cap.parentNode) field.cap.parentNode.removeChild(field.cap);
         field.cap = null;

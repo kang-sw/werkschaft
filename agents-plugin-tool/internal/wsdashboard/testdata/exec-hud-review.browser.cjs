@@ -24,6 +24,17 @@ const note = (k, v) => { report.push(k + ' = ' + v); console.log('MEASURE ' + k 
 async function openPage(browser, { lang, scheme, width = 1280 }) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === 'ko' ? 'ko-KR' : 'en-US', colorScheme: scheme, permissions: ['clipboard-read', 'clipboard-write'] });
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
+  // Layout scenarios own synthetic badge neighbors. Keep the real HUD observers
+  // on their stand-ins while live status code continues updating its cached nodes.
+  await ctx.addInitScript(() => {
+    window.__hudBadgeObservers = [];
+    const observe = ResizeObserver.prototype.observe;
+    ResizeObserver.prototype.observe = function (target, options) {
+      if (['ibadge', 'sbadge', 'bgbadge'].includes(target.id))
+        window.__hudBadgeObservers.push({ observer: this, target });
+      return observe.call(this, target, options);
+    };
+  });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => { errors.push('pageerror: ' + e.message); console.error('PAGE ERROR:', e.message); });
@@ -39,14 +50,30 @@ async function openPage(browser, { lang, scheme, width = 1280 }) {
 }
 async function setJobs(jobs) { await post('/jobs', jobs); await post('/bump'); }
 async function fakeBadges(view, o = {}) {
-  await view.evaluate(o => {
-    const sb = document.getElementById('sbadge'), ib = document.getElementById('ibadge'), bg = document.getElementById('bgbadge');
-    sb.hidden = !o.sub; if (o.sub) { sb.classList.remove('idle'); sb.querySelector('.slabel').textContent = o.sub; }
+  await view.evaluate(async o => {
+    const fixtureBadge = id => {
+      let el = document.getElementById(id);
+      if (!el.hasAttribute('data-hud-fixture')) {
+        const clone = el.cloneNode(true);
+        clone.setAttribute('data-hud-fixture', '1');
+        el.replaceWith(clone);
+        for (const entry of window.__hudBadgeObservers)
+          if (entry.target === el) entry.observer.observe(clone);
+        el = clone;
+      }
+      return el;
+    };
+    const sb = fixtureBadge('sbadge'), ib = fixtureBadge('ibadge'), bg = fixtureBadge('bgbadge');
+    sb.hidden = !o.sub;
+    if (o.sub) { sb.classList.remove('idle'); sb.querySelector('.slabel').textContent = o.sub; }
     ib.hidden = !o.ib;
-    bg.hidden = !o.bg; if (o.bg) bg.querySelector('.blabel').textContent = o.bg;
+    bg.hidden = !o.bg;
+    if (o.bg) bg.querySelector('.blabel').textContent = o.bg;
+    // ResizeObserver invokes the production fitter before the following paint.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }, o);
-  await sleep(140);
 }
+
 async function snap(page, view, name, extra = 0) {
   if (!shots) return;
   const box = await view.evaluate(() => { const c = document.getElementById('composer').getBoundingClientRect(); return { top: c.top, bottom: c.bottom, right: c.right }; });
@@ -259,7 +286,10 @@ async function run(browser, { lang, scheme }) {
     await view.waitForSelector('.xchip[data-xid="exec_e1"]');
     await openChip(view, 'exec_e1');
     await view.click('.xpeek [data-xact="pin"]');
-    await page.click('#tkqs');
+    // A pinned frame popover sits above shell pointer targets. Activate the
+    // real search control by keyboard to exercise drawer Escape independently.
+    await page.locator('#tkqs').focus();
+    await page.keyboard.press('Enter');
     await view.waitForSelector('.drawer.open', { state: 'attached' });
     await view.locator('.xp-tab[aria-selected="true"]').focus();
     await page.keyboard.press('Escape');

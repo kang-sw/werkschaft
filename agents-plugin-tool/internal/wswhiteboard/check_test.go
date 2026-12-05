@@ -152,7 +152,7 @@ func TestCheckRowsRenderTheirStates(t *testing.T) {
 		// An open check row owns its item anchor on both layouts (on the full
 		// page it is the card stacked after the history).
 		open := regexp.MustCompile(`<div class="ckrow[^"]*" id="item-3".*?</div>`).FindString(page)
-		for _, want := range []string{`class="ckrow" id="item-3" data-id="03"`, `<label class="ck"><input type="checkbox" data-id="03">`, `class="btn mini no-toggle" aria-pressed="false"`, `<span class="why">the second section</span>`, "draft.md"} {
+		for _, want := range []string{`class="ckrow" id="item-3" data-id="03"`, `<label class="ck"><input type="checkbox" data-id="03">`, `class="btn mini no-toggle" data-bpc-trigger="check-reject"`, `<span class="why">the second section</span>`, "draft.md"} {
 			if !strings.Contains(open, want) {
 				t.Fatalf("open check row missing %q:\n%s", want, open)
 			}

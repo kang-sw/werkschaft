@@ -1,7 +1,7 @@
 // Full wire descriptions and schema metadata; edit here, then run go generate.
 declare namespace ws {
   /**
-   * Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool.
+   * Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool. Example: ws.doc({ tool: "ws/path.generate" }).
    * @tier 0
    * @brief Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool.
    * @additionalProperties false

@@ -72,6 +72,8 @@ async function idle(frame) {
     // networkidle is unreachable. DOM readiness plus the bounded idle probe
     // below is the relevant settled point for this weather-off assertion.
     await launcherPage.waitForLoadState('domcontentloaded');
+    // Flush the dashboard's startup layout frames before observing idle work.
+    await launcher.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     weatherReads=moduleReads=0;
     await idle(launcher);
     assert.equal(await launcher.evaluate(()=>localStorage.getItem('ws.gallery.scenery.v1')),null);
@@ -101,6 +103,8 @@ async function idle(frame) {
     await hint.waitFor();
     assert.equal(new URL(await hint.getAttribute('href'),origin).pathname,'/settings');
     assert.equal(new URL(await hint.getAttribute('href'),origin).searchParams.get('section'),'appearance');
+    assert.equal(await launcher.locator('.gl-cards').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),1,'custom single-card caller gets one track');
+    assert(await hint.getAttribute('aria-label'),'Appearance icon retains its accessible hint');
     await launcher.locator('[data-launch=probe]').click();
     assert.equal(await launcher.evaluate(()=>window.cardClicks),1);
     await launcher.evaluate(()=>document.documentElement.setAttribute('data-bdrag',''));

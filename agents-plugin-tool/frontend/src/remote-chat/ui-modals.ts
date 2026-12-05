@@ -1,3 +1,5 @@
+import { parsePairURI } from "./crypto.ts";
+import { attachHoldConfirm } from "./ui-hold.ts";
 import { redeemPairingURI, RemoteRelayHostAdapter } from "./adapters.ts";
 import { decodeQRFromImageBlob, startCameraQRScanner } from "./qr.ts";
 import { exportZeroSecretBackup, importZeroSecretBackup } from "./storage.ts";
@@ -12,7 +14,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
   function close() { dispose?.(); dispose = undefined; }
   function modal(title: string) {
     close();
-    const previous = doc.activeElement;
+    const previous = doc.activeElement as HTMLElement | null;
     const controller = new AbortController();
     const backdrop = el(doc, "div", "rc-modal-backdrop");
     const card = el(doc, "section", "rc-modal-card");
@@ -24,7 +26,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
     const cleanups: (() => void)[] = [];
     dispose = () => {
       controller.abort(); cleanups.forEach((fn) => fn()); backdrop.remove();
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      if (previous?.isConnected && typeof previous.focus === "function") previous.focus();
     };
     backdrop.addEventListener("click", (event) => { if (event.target === backdrop) close(); });
     card.addEventListener("keydown", (event) => {
@@ -51,11 +53,12 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
     }
     return { card, signal: controller.signal, cleanups, run, action, error };
   }
-  return {
+  const result = {
     close,
     pair() {
       const view = modal(t("PC 추가"));
-      const uri = field(doc, "ws-pair://v1 URI", true);
+      const uri = field(doc, t("페어링 링크 또는 URI"), true);
+      uri.placeholder = "https://…/#pair=… / ws-pair://v1?…";
       const label = field(doc, t("기기 이름 (선택)"));
       const video = el(doc, "video"); video.hidden = true;
       let stopCamera: (() => void) | undefined;
@@ -74,14 +77,84 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         } finally { file.value = ""; }
       }); });
       const connect = view.action(t("페어링 연결"), async () => {
-        const host = await redeemPairingURI(uri.value.trim(), { deviceLabel: label.value.trim(), deviceKind: mode === "mobile" ? "pwa" : "desktop", signal: view.signal });
+        const host = await redeemPairingURI(uri.value.trim(), { deviceLabel: label.value.trim(), deviceKind: options.capabilities?.deviceKind ?? (mode === "mobile" ? "pwa" : "desktop"), signal: view.signal });
         view.signal.throwIfAborted();
         const adapter = new RemoteRelayHostAdapter(host, { persistHost: (record) => broker.store.putHost(record) });
         await broker.registerPairedHost(host, adapter);
         options.onPairSuccess?.(host); close();
       }, "rc-primary");
-      view.card.append(el(doc, "p", "rc-modal-notice", t("원격 PC의 Serve에서 발급한 일회용 QR 또는 URI로 연결하세요")), uri, label, video, scan, file, connect);
+      view.card.append(el(doc, "p", "rc-modal-notice", t("Serve에서 발급한 HTTPS 페어링 링크 또는 ws-pair://v1 URI를 붙여넣으세요. 루프백 HTTP 링크도 지원합니다.")), uri, label, video, scan, file, connect);
       uri.focus();
+    },
+    confirmPair(payload: string) {
+      let pair: ReturnType<typeof parsePairURI>;
+      try { pair = parsePairURI(payload); }
+      catch { const view = modal(t("PC 페어링 확인")); setText(view.error, t("페어링 링크가 올바르지 않습니다. PC의 Serve에서 새 링크를 발급하세요.")); return; }
+      const view = modal(t("PC 페어링 확인"));
+      const host = el(doc, "strong", "rc-pair-host", pair.hostName || pair.hostID);
+      const relay = el(doc, "p", "rc-modal-notice", new URL(pair.relayURL).origin);
+      view.card.append(host, relay, el(doc, "p", "rc-modal-notice", t("이 PC에 연결할까요? 승인하기 전에는 연결되지 않습니다.")));
+      const win = doc.defaultView;
+      const standalone = !!win?.matchMedia?.("(display-mode: standalone)").matches || !!(win?.navigator as (Navigator & { standalone?: boolean }) | undefined)?.standalone;
+      if (!standalone) {
+        const guidance = el(doc, "div", "rc-guidance");
+        guidance.append(el(doc, "p", "", t("여기서 페어링하거나, 설치된 홈 화면 앱의 PC 추가에 링크를 붙여넣으세요. iOS에서는 앱과 브라우저의 저장소가 분리되며 Web Push는 설치된 앱에서 지원됩니다.")),
+          view.action(t("설치된 앱용 페어링 링크 복사"), () => doc.defaultView!.navigator.clipboard.writeText(payload)));
+        view.card.append(guidance);
+      }
+      const actions = el(doc, "div", "rc-modal-actions");
+      actions.append(view.action(t("승인"), async () => {
+        const record = await redeemPairingURI(payload, { deviceLabel: "", deviceKind: options.capabilities?.deviceKind ?? (mode === "mobile" ? "pwa" : "desktop"), signal: view.signal });
+        view.signal.throwIfAborted();
+        const adapter = new RemoteRelayHostAdapter(record, { persistHost: (value) => broker.store.putHost(value) });
+        await broker.registerPairedHost(record, adapter);
+        options.onPairSuccess?.(record); close();
+      }, "rc-primary"), button(doc, t("취소"), close));
+      view.card.append(actions);
+    },
+    notice(title: string, text: string) {
+      const view = modal(title); view.card.append(el(doc, "p", "rc-sw-notice", text));
+    },
+    chatOptions(convId: string) {
+      const room = broker.getConversation(convId); if (!room) return;
+      const view = modal(t("대화 옵션"));
+      const add = button(doc, t("+ 멤버 추가"), () => { close(); result.picker(convId); }, "rc-primary");
+      add.disabled = broker.listConversations().find((c) => c.conv_id === convId)?.read_only ?? true;
+      const hold = view.action(t("응답 보류"), async () => {
+        const current = broker.getConversation(convId); if (!current) return;
+        await broker.setAutoFlush(convId, !current.auto_flush);
+        hold.setAttribute("aria-checked", String(!broker.getConversation(convId)?.auto_flush));
+      });
+      hold.setAttribute("role", "switch"); hold.setAttribute("aria-checked", String(!room.auto_flush)); hold.hidden = room.conv_kind !== "group";
+      const forward = view.action(t("전달하기"), () => broker.flushPendingGroupReplies(convId));
+      forward.disabled = !room.pending_flush_event_ids.length;
+      const mute = view.action(t(room.muted ? "음소거 해제" : "음소거"), async () => {
+        const current = broker.getConversation(convId); if (!current) return;
+        await broker.setMuted(convId, !current.muted);
+        const muted = broker.getConversation(convId)?.muted ?? false;
+        setText(mute, t(muted ? "음소거 해제" : "음소거"));
+        mute.setAttribute("aria-pressed", String(muted));
+      });
+      mute.setAttribute("aria-pressed", String(room.muted));
+      view.card.append(add, mute, hold, forward);
+      async function clear(removeRoom: boolean) {
+        // Settle forwarding before deleting records so an outstanding wave cannot
+        // resurrect a cleared message. Reload publishes the store snapshot.
+        const current = broker.getConversation(convId); if (!current) return;
+        await broker.setMuted(convId, true);
+        await broker.skipPendingGroupReplies(convId);
+        await broker.idle();
+        for (const message of await broker.store.listMessages(convId)) await broker.store.deleteMessage(message.event_id);
+        if (removeRoom) await broker.store.deleteConversation(convId);
+        else await broker.setMuted(convId, current.muted);
+        await broker.reloadFromStore();
+        close();
+      }
+      for (const [label, remove] of [[t("길게 눌러 대화 비우기 (1.5s)"), false], [t("길게 눌러 채팅방 삭제 (1.5s)"), true]] as const) {
+        const btn = button(doc, label, () => {}, "rc-hold-btn");
+        view.cleanups.push(attachHoldConfirm(btn, () => { void view.run(() => clear(remove)); }));
+        view.card.append(btn);
+      }
     },
     picker(convId?: string) {
       const view = modal(t(convId ? "+ 멤버 추가" : "+ 새 단톡방"));
@@ -94,7 +167,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         const entries = broker.listContacts().filter((c) => c.host_id === host.host_id && !stopped(c) && c.delivery_mode !== "ineligible"
           && !existing.has(memberKey(c)) && (host.is_local || c.binding_mode === "remote_bound"));
         if (!entries.length) continue;
-        const group = el(doc, "fieldset", "rc-serve-card"); group.style.border = "0";
+        const group = el(doc, "fieldset", "rc-serve-card");
         group.append(el(doc, "legend", "rc-section-label", host.is_local ? t("이 PC") : host.host_name));
         for (const contact of entries) {
           const row = el(doc, "label", "rc-modal-pick");
@@ -142,4 +215,5 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       });
     },
   };
+  return result;
 }

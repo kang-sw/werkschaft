@@ -32,15 +32,21 @@ const strip = new El('div'), note = { value: 'first' }, topic = { value: 'topic 
 let answer = '';
 const item = {
   getAttribute() { return '7'; }, hasAttribute() { return false; },
-  querySelector(s) { return s === 'textarea.note' ? note : s.startsWith('.opt') && answer ? { getAttribute() { return answer; } } : null; }
+  querySelector(s) { return s.startsWith('.opt') && answer ? { getAttribute() { return answer; } } : null; }
 };
 const doc = { createElement: tag => new El(tag), createTextNode: text, activeElement: null };
 const context = vm.createContext({ doc, TextEncoder, wsT: k => k, cimgs: null, window: {},
   $: id => id === 'cchips' ? strip : null,
   q: (s, el) => el.querySelectorAll(s), region: () => true,
-  boardQ: s => s === '.tnote[data-topic]' ? [topic] : [item],
+  boardQ: () => [item],
   queueDraft() {}, effectJump() {}
 });
+vm.runInContext(readAssetSource('wswhiteboard', 'board-popup-composer.js'), context);
+function syncNotes() {
+  context.window.WsBoardNotes.set('item:7', { note: note.value });
+  context.window.WsBoardNotes.set('topic:topic-1', { note: topic.value });
+}
+syncNotes();
 // Use the real state owners, reader, synchronization and complete renderer.
 const composer = source.slice(source.indexOf('  // --- composer:'), source.indexOf('  function selectionNote('));
 vm.runInContext(composer + func('topicNotes') + '\nfunction selectionNote() {}', context);
@@ -52,7 +58,7 @@ const reason = strip.querySelector('[data-close-reason]');
 reason.focus(); reason.setSelectionRange(2, 4);
 const before = rebuilds;
 for (let i = 0; i < 50; i++) {
-  note.value += '가'; topic.value += '한';
+  note.value += '가'; topic.value += '한'; syncNotes();
   context.syncChips();
   assert.deepEqual(strip.children, original, 'all chip nodes survive note input');
 }
@@ -66,11 +72,11 @@ context.syncChips(); assert.equal(rebuilds, before, 'input/change with identical
 answer = 'ok'; context.syncChips();
 assert.equal(original[0].childNodes[1].nodeValue, ' ok', 'answer changes remain visible');
 assert.equal(rebuilds, before);
-note.value = ''; topic.value = '  '; answer = ''; context.syncChips();
+note.value = ''; topic.value = '  '; answer = ''; syncNotes(); context.syncChips();
 assert.equal(strip.querySelector('[data-unchip]'), null, 'clearing a note removes its chip');
 assert.equal(strip.querySelector('[data-tchip]'), null, 'whitespace-only topic notes have no chip');
 assert.equal(context.bmentions.length, 1, 'references remain held');
-note.value = 'new'; topic.value = 'new topic'; context.syncChips();
+note.value = 'new'; topic.value = 'new topic'; syncNotes(); context.syncChips();
 assert.equal(strip.querySelector('[data-unchip]').getAttribute('data-unchip'), '7');
 assert.equal(strip.querySelector('[data-tchip]').getAttribute('data-tchip'), 'topic-1');
 assert.equal(context.chipList()[0].note, 'new', 'send/draft state stays synchronous');

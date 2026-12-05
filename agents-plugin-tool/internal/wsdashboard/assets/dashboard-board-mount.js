@@ -429,13 +429,13 @@
     var act = doc.activeElement;
     if (!act || !root || !root.contains || !root.contains(act)) return null;
     var info = null;
-    if (act.matches && act.matches(".tnote[data-topic]")) {
-      info = { kind: "tnote", topic: act.getAttribute("data-topic") };
+    if (act.matches && act.matches(".bpc-pending-pill[data-bpc-key], .tnote-toggle[data-bpc-key], .tnote-toggle[data-topic], .note-toggle[data-bpc-key]")) {
+      info = { kind: "board-note", key: act.getAttribute("data-bpc-key") || "topic:" + act.getAttribute("data-topic"), pill: act.matches(".bpc-pending-pill") };
     } else {
       var item = act.closest && act.closest(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
       if (item) {
         var itemId = item.getAttribute("data-id");
-        if (act.matches && act.matches("textarea.note")) info = { kind: "note", itemId: itemId };
+        if (act.matches && act.matches(".note-toggle")) info = { kind: "board-note", key: "item:" + itemId, pill: false };
         else if (act.matches && act.matches("label.ack > input, label.ck > input")) info = { kind: "check", itemId: itemId };
         else if (act.matches && act.matches(".opt[data-opt], .btn[data-v]")) info = { kind: "pick", itemId: itemId, pick: pickKey(act) };
         else if (act.matches && act.matches("button.no-toggle")) info = { kind: "no", itemId: itemId };
@@ -460,13 +460,15 @@
   function restorePreviewFocus(root, info) {
     if (!root || !info) return;
     var el = null;
-    if (info.kind === "tnote") {
-      el = q(".tnote[data-topic]", root).filter(function (n) { return n.getAttribute("data-topic") === info.topic; })[0] || null;
-    } else if (info.kind === "note" || info.kind === "check" || info.kind === "pick" || info.kind === "no") {
+    if (info.kind === "board-note") {
+      var candidates = q(".bpc-pending-pill[data-bpc-key], .tnote-toggle[data-bpc-key], .tnote-toggle[data-topic], .note-toggle[data-bpc-key]", root).filter(function (n) {
+        return (n.getAttribute("data-bpc-key") || "topic:" + n.getAttribute("data-topic")) === info.key;
+      });
+      el = candidates.filter(function (n) { return n.matches(".bpc-pending-pill") === info.pill; })[0] || candidates[0] || null;
+    } else if (info.kind === "check" || info.kind === "pick" || info.kind === "no") {
       var item = q(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]", root).filter(function (n) { return n.getAttribute("data-id") === info.itemId; })[0] || null;
       if (item) {
-        if (info.kind === "note") el = item.querySelector("textarea.note");
-        else if (info.kind === "check") el = item.querySelector("label.ack > input, label.ck > input");
+        if (info.kind === "check") el = item.querySelector("label.ack > input, label.ck > input");
         else if (info.kind === "pick") el = q(".opt[data-opt], .btn[data-v]", item).filter(function (b) { return pickKey(b) === info.pick; })[0] || null;
         else if (info.kind === "no") el = item.querySelector("button.no-toggle");
       }
@@ -542,6 +544,8 @@
     setFrameHeights(target, frameH);
     mountFrames(target);
     writeAnswers(target, answers);
+    if (window.WsBoardNotes) window.WsBoardNotes.syncPills(target);
+    if (window.BoardPopupComposer) window.BoardPopupComposer.shared().reanchor(target);
     q(".doc-frame", target).forEach(function (f) { f.wbKeep = true; });
     if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate();
     if (hadOverviewLive) target.setAttribute("data-overview-live", "");

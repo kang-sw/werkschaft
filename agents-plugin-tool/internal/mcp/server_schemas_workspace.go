@@ -10,5 +10,5 @@ func execFSWebTools() []map[string]any {
 // per call.
 var (
 	execShellLegacyOnly = []string{"command", "working_dir", "shell"}
-	execShellNewOnly    = []string{"cmd", "cwd", "async", "stdin_open"}
+	execShellNewOnly    = []string{"cmd", "cwd", "async", "stdin_open", "max_bytes"}
 )

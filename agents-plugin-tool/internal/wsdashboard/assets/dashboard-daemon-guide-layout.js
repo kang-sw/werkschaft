@@ -107,8 +107,8 @@
         for (var i = 0; i < list.length; i++) {
           var el = list[i], r = I.ownLayer(el) ? null : rectOf(el, sc);
           if (!r) continue;
-          // The badge rail straddles the card's top edge.
-          var rail = el.querySelector(".cbadges"), rr = rail && rectOf(rail, sc);
+          // The session status row sits immediately above the composer.
+          var rail = el.querySelector(".cbadges") || (el.parentNode && el.parentNode.querySelector(".cbadges")), rr = rail && rectOf(rail, sc);
           out.push({ el: el, box: r, top: rr && rr.y < r.y ? rr.y : r.y });
         }
       });

@@ -57,16 +57,24 @@ func TestRigStudioRoleInventoryAndExactRoot(t *testing.T) {
 		t.Fatalf("incorrect marker/root: %+v", entry)
 	}
 	allowed := map[string]bool{
-		"convention.read": true,
-		"fs.read":         true,
-		"fs.list":         true,
-		"fs.grep":         true,
-		"fs.edit":         true,
-		"fs.write":        true,
-		"studio.inspect":  true,
-		"studio.unpack":   true,
+		"convention.read":         true,
+		"mailbox.send":            true,
+		"mailbox.recv":            true,
+		"mailbox.history":         true,
+		"mailbox.read":            true,
+		"mailbox.lookup_peers":    true,
+		"mailbox.workspace_peers": true,
+		"mailbox.recipients":      true,
+
+		"fs.read":        true,
+		"fs.list":        true,
+		"fs.grep":        true,
+		"fs.edit":        true,
+		"fs.write":       true,
+		"studio.inspect": true,
+		"studio.unpack":  true,
 	}
-	for _, name := range []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write", "studio.inspect", "studio.unpack", "whiteboard.update", "whiteboard.query", "exec.list", "worktree.acquire", "call", "workflow_manual", "agent.spawn", "exec.shell", "exec.run", "mailbox.send", "tickets.query", "companion.act", "git.status", "git.commit", "config.get"} {
+	for _, name := range []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write", "studio.inspect", "studio.unpack", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "whiteboard.update", "whiteboard.query", "exec.list", "worktree.acquire", "call", "workflow_manual", "agent.spawn", "exec.shell", "exec.run", "tickets.query", "companion.act", "git.status", "git.commit", "config.get"} {
 		refusal := s.companionMarkerAllowsTool(entry, name)
 		if (refusal == "") != allowed[name] {
 			t.Fatalf("%s: %q", name, refusal)
@@ -82,7 +90,7 @@ func TestRigStudioDiscoveryHasStudioToolSet(t *testing.T) {
 	entry, _ := s.lookupSession(key)
 	names := discoveryToolNames(s.callDiscoveryTools(key, entry, true))
 	want := []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
-		"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview"}
+		"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients"}
 	if len(names) != len(want) {
 		t.Fatalf("Studio inventory = %v, want %v", names, want)
 	}
@@ -272,7 +280,7 @@ func TestRigStudioFSConfinementAndNonAllowlistedTools(t *testing.T) {
 	}
 
 	// Non-allowlisted MCP tools must fail closed.
-	for _, tool := range []string{"exec.shell", "exec.run", "git.status", "git.commit", "agent.spawn", "mailbox.send", "tickets.query", "call"} {
+	for _, tool := range []string{"exec.shell", "exec.run", "git.status", "git.commit", "agent.spawn", "tickets.query", "call"} {
 		if text, failed := rigStudioCallTool(t, s, tool, map[string]any{"session_key": key}); !failed {
 			t.Fatalf("non-allowlisted tool %s unexpectedly succeeded: %s", tool, text)
 		}

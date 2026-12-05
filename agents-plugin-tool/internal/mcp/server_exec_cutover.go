@@ -44,7 +44,8 @@ func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName str
 
 func rigStudioAllowsTool(name string) bool {
 	switch name {
-	case "convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write":
+	case "convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
+		"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients":
 		return true
 	}
 	return isStudioTool(name)

@@ -190,6 +190,9 @@ func TestComposerBoardIncarnation(t *testing.T) {
 	runNode(t, "composer incarnation", selectionCodecSource(t)+composerToastPrelude+composerSendSource(t, src)+composerFunc(t, src, "boardDraft")+outboxDOM+`
 var sending = false, boardIncarnation = "rendered-old", rid = "session", draftTimer = null;
 function inlineEditor() { return null; }
+// This fixture has no popup or voice-provenance source.
+function commitOpenMention() {}
+function recomputeVoiceInput() {}
 var saves = 0, reloads = 0, postedBody;
 saveDraft = function () { saves++; return Promise.resolve(true); };
 window.location = { reload: function () { reloads++; } };
@@ -252,6 +255,8 @@ function validMentions(v) { return v || []; }
 function validCloseRequests(v) { return v || []; }
 function validPicks(v) { return v || []; }
 function validConsoles(v) { return v || []; }
+// Restored answers in this fixture carry no voice provenance.
+function recomputeVoiceInput() {}
 function putChip(c) { chips[c.id] = c; }
 restoreHeldNow([{ sentAt: Date.parse(boardIncarnation) - 1, chips: [{ id: "01", answer: "old" }] }]);
 check("cancelled pre-load answer cannot attach to reused ID", chips["01"], undefined);

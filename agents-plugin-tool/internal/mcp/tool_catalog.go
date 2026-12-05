@@ -45,6 +45,9 @@ type BriefCatalogOptions struct {
 	Namespace string
 	RootIdent string
 	Aliases   map[string]string
+	// Include allows a caller to include a specifically selected tool outside
+	// the requested tiers without broadening the catalog surface.
+	Include map[string]bool
 }
 
 // ToolCatalogParameterDetail includes the complete visible schema: descriptions,
@@ -317,7 +320,7 @@ func RenderBriefCatalog(visibleTools []map[string]any, opts BriefCatalogOptions)
 	seen := map[string]bool{}
 	for _, visible := range visibleTools {
 		detail, ok := ToolCatalogDetailForTool(visible, opts)
-		if !ok || seen[detail.CanonicalName] || len(opts.Tiers) > 0 && !slices.Contains(opts.Tiers, detail.Tier) {
+		if !ok || seen[detail.CanonicalName] || len(opts.Tiers) > 0 && !slices.Contains(opts.Tiers, detail.Tier) && !opts.Include[detail.CanonicalName] {
 			continue
 		}
 		seen[detail.CanonicalName] = true
@@ -372,9 +375,18 @@ func RenderBriefCatalog(visibleTools []map[string]any, opts BriefCatalogOptions)
 }
 
 func (s *Server) renderBriefCatalogForTools(visibleTools []map[string]any, tiers ...ToolTier) string {
+	// Code mode keeps a flat alias for this high-frequency lead-only write so
+	// scripts can chain it without nesting another namespace. The direct MCP
+	// name and the visible-tool authority gate remain canonical.
+	aliases := map[string]string{}
+	for canonical, alias := range s.connectionDescriptor().aliases.catalogAliases() {
+		aliases[canonical] = alias
+	}
+	aliases["whiteboard.update"] = "whiteboard_update"
 	return RenderBriefCatalog(visibleTools, BriefCatalogOptions{
 		Tiers: tiers, Namespace: s.runtimeNamespace(),
-		Aliases: s.connectionDescriptor().aliases.catalogAliases(),
+		Aliases: aliases,
+		Include: map[string]bool{"whiteboard.update": true},
 	})
 }
 

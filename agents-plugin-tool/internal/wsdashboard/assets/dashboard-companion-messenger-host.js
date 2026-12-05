@@ -84,7 +84,6 @@
     const signal = o.signal;
     const listen = signal ? { signal } : undefined;
     const wideMq = mq(win, "(min-width: 1600px)");
-    const narrowMq = mq(win, "(max-width: 1099.98px)");
     let place = "", open = false, disposed = false, claimed = null;
 
     const box = doc.createElement("div");
@@ -141,8 +140,7 @@
       return rail && slot ? { rail, slot } : null;
     }
 
-    // railDocked mirrors the stage's rail-slot rule: Home docks the rail at
-    // every width; elsewhere from 1600px unless the rail is collapsed.
+    // Use the persistent rail column; overlay drawers use the top entry.
     function railDocked() {
       if (root?.hasAttribute?.("data-home-rail")) return true;
       const wide = wideMq ? wideMq.matches : (win.innerWidth || 0) >= 1600;
@@ -153,8 +151,7 @@
       if (disposed) return "hidden";
       if (vrmDocked()) return "hidden";
       if (railDocked() && allowDock() && railEls()) return "rail";
-      const narrow = narrowMq ? narrowMq.matches : (win.innerWidth || 0) < 1100;
-      return narrow ? "top" : "float";
+      return "top";
     }
 
     function claim(els) {
@@ -199,7 +196,6 @@
       if (open) window.WsCompanionMessenger?.reposition?.();
     }
     wideMq?.addEventListener?.("change", onChange, listen);
-    narrowMq?.addEventListener?.("change", onChange, listen);
     let observer = null;
     if (typeof MutationObserver === "function" && root) {
       observer = new MutationObserver(onChange);

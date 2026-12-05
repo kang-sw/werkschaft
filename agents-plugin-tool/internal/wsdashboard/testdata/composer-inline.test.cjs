@@ -16,7 +16,7 @@ const edit = {
 };
 field.wsc = edit;
 const topic = { value: 'review topic', dispatchEvent() {} };
-const context = vm.createContext({
+const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { context.voiceInput = !context.voiceInputDismissed && !!context.composerVoiceInput; },
   cexecSend: () => false,
   window: { WsCapsules: { command: () => null } }, ctext: field, cchips: {},
   bselections: [], bmentions: [], wpicks: [], wconsoles: [], voiceInput: false, closeRequests: [], imgs: [], mpend: null,

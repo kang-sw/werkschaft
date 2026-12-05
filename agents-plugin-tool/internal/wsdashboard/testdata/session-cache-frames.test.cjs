@@ -16,20 +16,21 @@ test('hide completes an in-flight docframe replacement, keeps both frames mounte
     get isConnected() { return this.parentNode===root; }
     get attributes() { return Object.entries({...this.attrs,...(this.style.height ? {style:'height:'+this.style.height} : {})}).map(([name,value])=>({name,value})); }
     getAttribute(k) { return this.attrs[k] ?? null; }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
     setAttribute(k,v) { this.attrs[k]=v; if(k==='style')this.style.height=v.split(':')[1]; }
     removeAttribute(k) { delete this.attrs[k]; }
     addEventListener(k,fn) { this.listeners[k]=fn; }
   }
   const old=new Element('iframe','OLD'), next=new Element('iframe','NEW');
   old.style.height=next.style.height='400px'; root.children=[old,next]; old.parentNode=next.parentNode=root;
-  const timers=[], posts=[], cancelled=[], context={ convoFrame:()=>false, convoFrameSwap(){}, shHidden:false, frameSizes:new Map([[old,400]]), frameSizeFrame:7, mountTimer:1, mountGen:0, mountList:[old,next], mountTask:true, frameRevealMs:2000,
+  const timers=[], posts=[], cancelled=[], context={ convoFrame:()=>false, convoFrameSwap(){}, mockupObserver:null, shHidden:false, frameSizes:new Map([[old,400]]), frameSizeFrame:7, mountTimer:1, mountGen:0, mountList:[old,next], mountTask:true, frameRevealMs:2000,
     window:{wbHistory:{keep(){return {apply(){}};}}}, doc:{createElement:tag=>new Element(tag)},
-    q:()=>root.children.filter(n=>n.tagName==='IFRAME'), postDoc(f,m){posts.push([f.getAttribute('data-srcdoc'),m.wbDoc,m.paused]);},
+    q:(sel)=>root.children.filter(n=>n.tagName==='IFRAME' && (!sel.includes('data-mockup-src') || n.hasAttribute('data-mockup-src'))), postDoc(f,m){posts.push([f.getAttribute('data-srcdoc'),m.wbDoc,m.paused]);},
     setTimeout(fn){timers.push(fn);return timers.length;}, clearTimeout(){}, cancelAnimationFrame(id){cancelled.push(id);}, requestAnimationFrame(fn){return 1;}
   };
   vm.createContext(context);
   const board=readAssetSource('wsdashboard','dashboard-board-staging.js'), frames=readAssetSource('wsdashboard','dashboard-frames.js');
-  vm.runInContext(['frameNext','frameReveal'].map(n=>func(board,n)).join('')+['boardBands','frameNear','mountFrame','unmountFrame','pauseDocFrames'].map(n=>func(frames,n)).join(''),context);
+  vm.runInContext(['frameNext','frameReveal'].map(n=>func(board,n)).join('')+['boardBands','frameNear','syncMockupFrames','mountFrame','unmountFrame','pauseDocFrames'].map(n=>func(frames,n)).join(''),context);
   assert.ok(!/function suspendDocFrames/.test(frames), 'no all-frame unmount on session hide');
   context.frameNext(next,old); context.shHidden=true; context.pauseDocFrames(true);
   assert.equal(root.children.length,1,'the finished replacement leaves one live frame'); const live=root.children[0];

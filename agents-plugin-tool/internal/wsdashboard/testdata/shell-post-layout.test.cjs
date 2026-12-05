@@ -137,6 +137,8 @@ for (const mode of ['absent', false, true]) {
     function region() { return header; }
     function $() { return null; }
     function q() { return []; }
+    function shFrameEscape() {}
+    function shCompactHostClosed() { return false; }
     function syncPageVisibility() {}
     function shUnstage() {}
     function showRegions() {}
@@ -182,8 +184,8 @@ for (const mode of ['absent', false, true]) {
       winListeners.message.forEach(function (fn) { fn({ source: window.parent, origin: location.origin, data: { wsShell: "companion-entry", float: ${float} } }); });
       root.hasAttribute("data-companion-entry-float");
     `, ctx);
-    assert.equal(entry(true), true, `compact=${String(mode)}: companion-entry float sets the composer inset attribute`);
-    assert.equal(entry(true), true, 'a repeated float keeps it');
+    assert.equal(entry(true), false, `compact=${String(mode)}: obsolete companion-entry message leaves composer geometry untouched`);
+    assert.equal(entry(true), false, 'a repeated obsolete message has no effect');
     assert.equal(entry(false), false, 'float false clears it');
   }
 }

@@ -161,27 +161,27 @@ async function run(browser, theme, counters) {
   await page.mouse.move(900, 300);
   await toggleRail(true);
   p = await probe();
-  assert.equal(p.place, 'float', `${theme} 1680 collapsed: bottom-left float`);
-  near(p.entry.left, 12, 1, 'float left: 12px');
-  near(p.vh - p.entry.bottom, 40, 1, 'float bottom: 40px above the viewport foot (over the 26px #shell-bottom)');
+  assert.equal(p.place, 'top', `${theme} 1680 collapsed: top chrome`);
+  near(p.vw - p.entry.right, 12, 1, 'collapsed top-right inset');
+  near(p.entry.top, p.toph + 8, 1, 'collapsed entry below topbar');
   await shot('collapsed-closed');
   await toggleRail(false);
 
-  // Mid 1100-1599px: the rail is a drawer, the entry floats bottom-left.
+  // Mid 1100-1599px: the rail is a drawer; use the top entry.
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.waitForTimeout(400);
   p = await probe();
-  assert.equal(p.place, 'float', `${theme} 1280: bottom-left float`);
-  near(p.entry.left, 12, 1, 'mid float left');
-  near(p.vh - p.entry.bottom, 40, 1, 'mid float bottom');
+  assert.equal(p.place, 'top', `${theme} 1280: top chrome`);
+  near(p.vw - p.entry.right, 12, 1, 'mid top-right inset');
+  near(p.entry.top, p.toph + 8, 1, 'mid entry below topbar');
   assert.equal(p.gearDisplay, 'none', 'the gear rides only the rail footer');
   out.mid = p;
   await shot('mid-closed');
   await shot('mid-closed-crop', { x: 0, y: p.vh - 140, width: 300, height: 140 });
   p = await toggle(true);
   assert.equal(p.open, true);
-  assert.ok(p.popup.bottom <= p.entry.top - 9, `${theme} mid: the popup opens above the entry (${p.popup.bottom} <= ${p.entry.top - 10})`);
-  near(p.popup.left, p.entry.left + 4, 1, 'mid popup left-aligned with the entry');
+  near(p.popup.top, p.entry.bottom + 8, 1, 'mid popup starts below the entry');
+  near(p.vw - p.popup.right, 12, 1, 'mid popup right inset');
   inside(p, p.popup, `${theme} mid popup`);
   await page.mouse.move(900, 200);
   await page.waitForTimeout(250);

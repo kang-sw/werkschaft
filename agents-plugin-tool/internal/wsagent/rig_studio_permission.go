@@ -21,15 +21,16 @@ func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 	return "", fmt.Errorf("rig-studio requires native per-write approval and file tools; %s is unsupported; choose claude, agy, codex, or werk", backend)
 }
 
-// RigStudioPreapprovedTools are the read-only ws tools a Rig Studio harness
+// RigStudioPreapprovedTools are the ws tools a Rig Studio harness
 // runs without a per-call approval prompt.
-var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect"}
+var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients"}
 
 // RigStudioToolset names the ws tools a Rig Studio session lists. A held
 // process whose MCP binding predates this list is recycled at attach.
 var RigStudioToolset = []string{
 	"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
 	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview",
+	"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients",
 }
 
 func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
@@ -55,6 +56,11 @@ func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
 		name = strings.TrimPrefix(name, "mcp_"+ReservedMCPServer+"_")
 	case strings.HasPrefix(name, "mcp_wsflow_"):
 		name = strings.TrimPrefix(name, "mcp_wsflow_")
+	}
+	for _, tool := range RigStudioPreapprovedTools {
+		if strings.HasPrefix(tool, "mailbox.") && (name == tool || name == strings.ReplaceAll(tool, ".", "_")) {
+			return tool, false, true
+		}
 	}
 	switch name {
 	case "convention.read", "convention_read":
@@ -111,7 +117,7 @@ func rigStudioConvention(tool string) bool {
 	return ok && canonical == "convention.read"
 }
 
-func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequest) bool {
+func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequest, extraReadRoots ...string) bool {
 	if isShellRequest(a) || !filepath.IsAbs(rec.Root) {
 		return false
 	}
@@ -126,6 +132,9 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 			toolName = canonical
 			rawInput = parsedInput
 		}
+	}
+	if canonical, _, ok := rigStudioWSMCPTool(toolName); ok && strings.HasPrefix(canonical, "mailbox.") {
+		return true
 	}
 	if rigStudioConvention(toolName) || rigStudioPackBound(toolName) {
 		return true
@@ -156,11 +165,30 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 	if !ok || len(paths) == 0 || !rigStudioPatternsConfined(toolName, obj) {
 		return false
 	}
-	root, err := filepath.EvalSymlinks(rec.Root)
+	root, err := resolvePathWithMissingLeaf(rec.Root)
 	if err != nil {
 		return false
 	}
+	readRoots := []string{root}
+	if !write {
+		for _, extra := range extraReadRoots {
+			if !filepath.IsAbs(extra) {
+				continue
+			}
+			resolved, err := resolvePathWithMissingLeaf(extra)
+			if err == nil {
+				readRoots = append(readRoots, resolved)
+			}
+		}
+	}
 	for _, target := range paths {
+		// Resolve no path containing a parent component: filepath.Clean (used by
+		// resolvePathWithMissingLeaf) must not erase `link/..` before the OS has
+		// a chance to resolve link. This conservative refusal prevents a symlink
+		// followed by `..` from escaping an allowed root, including missing leaves.
+		if rigStudioHasParentSegment(target) {
+			return false
+		}
 		if !filepath.IsAbs(target) {
 			// Root-relative, UNC and drive-relative forms are not pack-relative on
 			// Windows (and not valid anywhere): joining would falsely confine them.
@@ -170,7 +198,17 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 			target = filepath.Join(rec.Root, target)
 		}
 		resolved, err := resolvePathWithMissingLeaf(target)
-		if err != nil || !pathWithinRootOS(root, resolved, runtime.GOOS == "windows") {
+		if err != nil {
+			return false
+		}
+		contained := false
+		for _, readRoot := range readRoots {
+			if pathWithinRootOS(readRoot, resolved, runtime.GOOS == "windows") {
+				contained = true
+				break
+			}
+		}
+		if !contained {
 			return false
 		}
 		// Reads may list or search the pack root; writes need a file inside it.
@@ -179,6 +217,15 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 		}
 	}
 	return true
+}
+
+func rigStudioHasParentSegment(p string) bool {
+	for _, segment := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // rigStudioRootedOrVolume reports a non-absolute path that is root-relative

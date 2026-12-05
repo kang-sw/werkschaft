@@ -1,6 +1,5 @@
-// Left-edge subagent activity badges, Option B whiteboard-only inline hints,
-// fixed body-portal summary popover, and compositor-only #agisland sync.
-// Anchoring uses pure CSS position: sticky inside #convo (zero scroll listeners).
+// Inline header activity badges and fixed body-portal details.
+// Decorations remain keyed header children across disclosure and live updates.
   var EDGE_HARNESS_CODE = { claude: "Cl", codex: "Co", agy: "Ag", werk: "Wk", pi: "Pi", "pi-rpc": "Pi" };
   var EDGE_HARNESS_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", werk: "werk", pi: "Pi", "pi-rpc": "Pi" };
   var EDGE_ACT_PRI = { fail: 4, spawn: 3, recv: 2, send: 1 };
@@ -376,12 +375,21 @@
     var btn = edgeEl("button", "d-edge-cluster");
     btn.type = "button";
     btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-controls", "edge-badge-popover");
     btn.addEventListener("mouseenter", function () { edgeOnEnter(btn); });
     btn.addEventListener("mouseleave", function () { edgeOnLeave(btn); });
     btn.addEventListener("focus", function () { edgeOnEnter(btn); });
     btn.addEventListener("blur", function (e) {
       if (edgePop && e.relatedTarget && edgePop.contains(e.relatedTarget)) return;
       if (!edgePopPinned) edgeScheduleHide();
+    });
+    btn.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowDown") return;
+      e.preventDefault();
+      e.stopPropagation();
+      edgePopShow(btn, true);
+      var first = edgePop && edgePop.querySelector(".d-edge-pop-item");
+      if (first) first.focus();
     });
     btn.addEventListener("click", function (e) {
       e.preventDefault();
@@ -391,229 +399,108 @@
     return btn;
   }
 
-  // Attach/update a pure-CSS sticky .d-edge-track inside a tall non-<details> host
-  // (or an open <details> host).
-  function edgeEnsureTrack(host, kind, sum, targetEl, activeTracks) {
-    if (!host.classList.contains("d-edge-host")) host.classList.add("d-edge-host");
-    var track = null;
-    for (var i = 0; i < host.children.length; i++) {
-      if (host.children[i].classList && host.children[i].classList.contains("d-edge-track")) {
-        track = host.children[i];
-        break;
-      }
+  // Header controls occupy normal flow, including inside closed <details>.
+  function edgeHeaderFor(host) {
+    if (!host) return null;
+    var summary = host.querySelector(":scope > summary");
+    var header = summary || host.querySelector(".conv-row, .mh, .apmeta, header, .d-edge-header");
+    if (!header) {
+      header = edgeEl("span", "d-edge-header");
+      host.insertBefore(header, host.firstChild);
     }
-    if (!track) {
-      track = edgeEl("div", "d-edge-track");
-      track.setAttribute("data-edge-track", "1");
-      var sticky = edgeEl("div", "d-edge-sticky");
-      sticky.appendChild(edgeCreateClusterBtn());
-      track.appendChild(sticky);
-      host.insertBefore(track, host.firstChild);
-    }
-    var btn = track.querySelector(".d-edge-cluster");
-    edgeBuildClusterBtn(btn, kind, sum, targetEl || host);
-    activeTracks.add(track);
+    var content = header.querySelector(":scope > .row-content");
+    return content || header;
   }
 
-  // Attach/update a zero-height preceding sibling anchor before a collapsed
-  // single-row element (.wb-turn-cluster, closed .d-turn, closed .mailline).
-  function edgeEnsureSibling(refEl, kind, sum, targetEl, activeSiblings) {
-    var parent = refEl && refEl.parentNode;
-    if (!parent) return;
-    var sib = refEl.previousElementSibling;
-    if (!sib || !sib.hasAttribute || !sib.hasAttribute("data-edge-anchor")) {
-      sib = edgeEl("div", "d-edge-anchor d-edge-sibling");
-      sib.setAttribute("data-edge-anchor", "1");
-      var pin = edgeEl("div", "d-edge-sibling-pin");
-      pin.appendChild(edgeCreateClusterBtn());
-      sib.appendChild(pin);
-      parent.insertBefore(sib, refEl);
+  function edgeEnsureHeader(header, kind, sum, targetEl, active) {
+    if (!header) return;
+    if (!header.classList.contains("d-edge-header")) header.classList.add("d-edge-header");
+    var btn = header.querySelector(":scope > .d-edge-cluster");
+    if (!btn) {
+      btn = edgeCreateClusterBtn();
+      header.appendChild(btn);
     }
-    var btn = sib.querySelector(".d-edge-cluster");
-    edgeBuildClusterBtn(btn, kind, sum, targetEl || refEl);
-    activeSiblings.add(sib);
+    edgeBuildClusterBtn(btn, kind, sum, targetEl);
+    active.add(btn);
   }
 
-  // Option B inline agent count hint inside collapsed .wb-turn-cluster or closed .d-turn.
-  // CSS hides .d-optb-inline-strip everywhere outside :root[data-wb-only]:not([data-compact="1"]).
-  function edgeSyncOptBStrip(container, sum) {
-    if (!container) return;
-    var strip = container.querySelector(":scope > .d-optb-inline-strip");
-    if (!sum || !sum.distinct.length) {
-      if (strip) strip.hidden = true;
-      return;
-    }
-    if (!strip) {
-      strip = edgeEl("span", "d-optb-inline-strip");
-      strip.appendChild(edgeEl("span", "d-optb-pill-hint"));
-      container.appendChild(strip);
-    }
-    strip.hidden = false;
-    var hint = strip.firstElementChild;
-    var text = typeof wsTn === "function" ? wsTn("js.edge.optb.agents", sum.distinct.length) : (sum.distinct.length + " agents");
-    if (hint && hint.textContent !== text) hint.textContent = text;
-  }
-
-  // ===== Main DOM sync pass =====
-  function edgeSyncTurn(detailsEl, siblingRef, lookup, activeTracks, activeSiblings) {
-    if (!detailsEl) return;
-    if (edgeRowHidden(detailsEl) || edgeRowHidden(siblingRef)) {
-      edgeSyncOptBStrip(detailsEl.querySelector("summary .d-turn-head"), null);
-      return;
-    }
-    var drawer = detailsEl.querySelector(":scope > [data-conv-turn-drawer]");
-    var head = detailsEl.querySelector("summary .d-turn-head");
+  function edgeSyncTurn(turn, host, lookup, active) {
+    if (edgeRowHidden(turn) || edgeRowHidden(host)) return;
+    var drawer = turn.querySelector(":scope > [data-conv-turn-drawer]");
     var events = drawer ? edgeCollectCarriers(drawer, lookup) : [];
-    var sum = events.length ? edgeSummarizeEvents(events) : null;
-    if (sum) edgeEnsureSibling(siblingRef, "turn", sum, detailsEl, activeSiblings);
-    edgeSyncOptBStrip(head, detailsEl.open ? null : sum);
+    if (events.length) edgeEnsureHeader(edgeHeaderFor(turn), "turn", edgeSummarizeEvents(events), turn, active);
   }
 
-  function edgeSyncContainer(box, lookup, activeTracks, activeSiblings) {
+  function edgeSyncContainer(box, lookup, active) {
     if (!box || !box.children) return;
     var kids = Array.prototype.slice.call(box.children);
     var byKey = Object.create(null);
     kids.forEach(function (c) {
-      if (!c || c.nodeType !== 1 || c.hasAttribute("data-edge-anchor")) return;
-      if (c.hasAttribute("data-turn-absorbed") || c.hasAttribute("data-turn-live-absorbed") || c.hasAttribute("data-absorbed")) return;
-      var tk = c.hasAttribute("data-conv-turn") ? c.getAttribute("data-turn-key") : "";
-      if (!tk && c.matches && c.matches(".turn-plain-host")) {
-        var pt = c.querySelector("[data-conv-turn-plain]");
-        if (pt) tk = pt.getAttribute("data-turn-key") || "";
-      }
-      var ek = c.getAttribute("data-entry") || "";
-      if (tk) byKey[tk] = c;
-      if (ek && !byKey[ek]) byKey[ek] = c;
+      if (!c || c.nodeType !== 1 || c.hasAttribute("data-turn-absorbed") ||
+          c.hasAttribute("data-turn-live-absorbed") || c.hasAttribute("data-absorbed")) return;
+      var turn = c.hasAttribute("data-conv-turn") ? c : c.matches(".turn-plain-host") ? c.querySelector("[data-conv-turn-plain]") : null;
+      var key = turn ? turn.getAttribute("data-turn-key") : "";
+      if (key) byKey[key] = c;
+      var entry = c.getAttribute("data-entry");
+      if (entry && !byKey[entry]) byKey[entry] = c;
     });
-
     kids.forEach(function (c) {
-      if (!c || c.nodeType !== 1) return;
-      if (c.hasAttribute("data-edge-anchor") || c.hasAttribute("data-wb-merged-card")) return;
-      if (c.matches && c.matches(".wbupdate")) return;
-
-      // 1. Whiteboard-only turn cluster header button.
-      if (c.matches && c.matches(".wb-turn-cluster")) {
-        var expanded = c.getAttribute("aria-expanded") === "true";
-        var main = c.querySelector(".wbc-main");
-        if (expanded) {
-          edgeSyncOptBStrip(main, null);
-          return;
-        }
-        var keys = Array.isArray(c.wbKeys) ? c.wbKeys : [];
+      if (!c || c.nodeType !== 1 || c.hasAttribute("data-wb-merged-card") || c.matches(".wbupdate")) return;
+      if (c.matches(".wb-turn-cluster")) {
         var events = [];
-        keys.forEach(function (k) {
-          var member = byKey[k];
-          if (!member) return;
-          edgeCollectCarriers(member, lookup).forEach(function (ev) { events.push(ev); });
+        (c.wbKeys || []).forEach(function (key) {
+          edgeCollectCarriers(byKey[key], lookup).forEach(function (ev) { events.push(ev); });
         });
-        if (events.length) {
-          var sum = edgeSummarizeEvents(events);
-          edgeEnsureSibling(c, "cluster", sum, c, activeSiblings);
-          edgeSyncOptBStrip(main, sum);
-        } else {
-          edgeSyncOptBStrip(main, null);
-        }
+        if (events.length) edgeEnsureHeader(c, "cluster", edgeSummarizeEvents(events), c, active);
         return;
       }
-
       if (edgeRowHidden(c)) return;
-
-      // 2. Turn summary (<details class="d-turn">) or plain-turn wrapper (.turn-plain-host).
       if (c.hasAttribute("data-conv-turn")) {
-        edgeSyncTurn(c, c, lookup, activeTracks, activeSiblings);
+        edgeSyncTurn(c, c, lookup, active);
         return;
       }
-      if (c.matches && c.matches(".turn-plain-host")) {
-        var plainTurn = c.querySelector("[data-conv-turn-plain]");
-        if (plainTurn && !plainTurn.hidden) edgeSyncTurn(plainTurn, c, lookup, activeTracks, activeSiblings);
+      if (c.matches(".turn-plain-host")) {
+        var turn = c.querySelector("[data-conv-turn-plain]");
+        if (turn) edgeSyncTurn(turn, c, lookup, active);
         return;
       }
-
-      // 3. Standalone mail-block / mailline / apanswered / orphan au-tools.
-      if (c.matches && c.matches("article.mail-block, div.mailline")) {
-        var mEvs = edgeCollectCarriers(c, lookup);
-        if (mEvs.length) edgeEnsureTrack(c, "row", edgeSummarizeEvents(mEvs), c, activeTracks);
+      if (c.matches("article.mail-block, div.mailline, details.mailline, details.apanswered, details.au-tools")) {
+        var rowEvents = edgeCollectCarriers(c, lookup);
+        if (rowEvents.length) edgeEnsureHeader(edgeHeaderFor(c), "row", edgeSummarizeEvents(rowEvents), c, active);
         return;
       }
-      if (c.matches && c.matches("details.mailline, details.apanswered")) {
-        var dEvs = edgeCollectCarriers(c, lookup);
-        if (!dEvs.length) return;
-        var dSum = edgeSummarizeEvents(dEvs);
-        if (c.open) edgeEnsureTrack(c, "row", dSum, c, activeTracks);
-        else edgeEnsureSibling(c, "row", dSum, c, activeSiblings);
-        return;
-      }
-      if (c.matches && c.matches(".d-edge-row-wrap")) c = c.querySelector(".au-tools");
-      if (c && c.matches && c.matches("details.au-tools")) {
-        var toolEvents = edgeCollectCarriers(c, lookup);
-        if (toolEvents.length) {
-          if (!c.parentNode.classList.contains("d-edge-row-wrap")) {
-            var wrap = edgeEl("div", "d-edge-row-wrap");
-            c.parentNode.insertBefore(wrap, c);
-            wrap.appendChild(c);
-          }
-          edgeEnsureSibling(c, "row", edgeSummarizeEvents(toolEvents), c, activeSiblings);
-        }
-        return;
-      }
-      if (c && c.matches && c.matches(".au-tools")) {
+      if (c.matches(".au-tools")) {
         c.querySelectorAll("li").forEach(function (li) {
           var call = li.querySelector(":scope > details.au-call-details[data-agent-action]");
-          if (!call) return;
-          var ev = edgeEventFromCarrier(call, lookup);
-          if (ev) edgeEnsureTrack(li, "row", edgeSummarizeEvents([ev]), li, activeTracks);
+          var ev = call ? edgeEventFromCarrier(call, lookup) : null;
+          if (ev) edgeEnsureHeader(edgeHeaderFor(call), "row", edgeSummarizeEvents([ev]), call, active);
         });
       }
-    });
-  }
-
-  function edgeSyncApprovals(apbox, lookup, activeTracks) {
-    if (!apbox || apbox.hidden) return;
-    apbox.querySelectorAll(".apcard[data-agent-id]").forEach(function (card) {
-      if (card.hidden) return;
-      var ev = edgeEventFromCarrier(card, lookup);
-      if (ev) edgeEnsureTrack(card, "row", edgeSummarizeEvents([ev]), card, activeTracks);
     });
   }
 
   function edgeBadgesSync() {
     edgeCancelSchedule();
     var convo = edgeConvo();
-    if (!convo) return;
-    if (edgeSyncing) return;
+    if (!convo || edgeSyncing) return;
     edgeSyncing = true;
     try {
-      if (edgeIsCompact()) {
-        edgePopHide();
-        convo.querySelectorAll("[data-edge-anchor], [data-edge-track]").forEach(function (n) { n.remove(); });
-        convo.querySelectorAll(".d-edge-host").forEach(function (n) { n.classList.remove("d-edge-host"); });
-        convo.querySelectorAll(".d-optb-inline-strip").forEach(function (n) { n.hidden = true; });
-        return;
-      }
-      var lookup = edgeBuildAgentLookup();
-      var activeTracks = typeof Set === "function" ? new Set() : null;
-      var activeSiblings = typeof Set === "function" ? new Set() : null;
-      var centries = convo.querySelector(".centries");
-      var clive = convo.querySelector(".clive");
-      var apbox = convo.querySelector("#apbox");
-
-      edgeSyncContainer(centries, lookup, activeTracks, activeSiblings);
-      edgeSyncContainer(clive, lookup, activeTracks, activeSiblings);
-      edgeSyncApprovals(apbox, lookup, activeTracks);
-
-      // Prune stale tracks and sibling anchors not touched in this pass.
-      convo.querySelectorAll("[data-edge-track]").forEach(function (t) {
-        if (!activeTracks || !activeTracks.has(t)) {
-          var p = t.parentNode;
-          if (edgePopOwner && t.contains(edgePopOwner)) edgePopHide();
-          t.remove();
-          if (p && p.classList) p.classList.remove("d-edge-host");
-        }
-      });
-      convo.querySelectorAll("[data-edge-anchor]").forEach(function (s) {
-        if (!activeSiblings || !activeSiblings.has(s)) {
-          if (edgePopOwner && s.contains(edgePopOwner)) edgePopHide();
-          s.remove();
+      var active = new Set();
+      if (!edgeIsCompact()) {
+        var lookup = edgeBuildAgentLookup();
+        edgeSyncContainer(convo.querySelector(".centries"), lookup, active);
+        edgeSyncContainer(convo.querySelector(".clive"), lookup, active);
+        var apbox = convo.querySelector("#apbox");
+        if (apbox && !apbox.hidden) apbox.querySelectorAll(".apcard[data-agent-id]").forEach(function (card) {
+          if (card.hidden) return;
+          var ev = edgeEventFromCarrier(card, lookup);
+          if (ev) edgeEnsureHeader(edgeHeaderFor(card), "row", edgeSummarizeEvents([ev]), card, active);
+        });
+      } else edgePopHide();
+      convo.querySelectorAll(".d-edge-cluster").forEach(function (btn) {
+        if (!active.has(btn)) {
+          if (btn === edgePopOwner) edgePopHide();
+          btn.remove();
         }
       });
       if (edgePopOwner && !convo.contains(edgePopOwner)) edgePopHide();
@@ -655,8 +542,7 @@
         for (var j = 0; j < nodes.length; j++) {
           var n = nodes[j];
           if (!n || n.nodeType !== 1) continue;
-          if (n.hasAttribute && (n.hasAttribute("data-edge-anchor") || n.hasAttribute("data-edge-track"))) continue;
-          if (n.classList && n.classList.contains("d-optb-inline-strip")) continue;
+          if (n.classList && n.classList.contains("d-edge-cluster")) continue;
           return true;
         }
       }
@@ -696,7 +582,11 @@
       edgePopHide();
     });
     doc.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && edgePop && !edgePop.hidden) edgePopHide();
+      if (e.key === "Escape" && edgePop && !edgePop.hidden) {
+        var owner = edgePopOwner;
+        if (owner && owner.focus) owner.focus();
+        edgePopHide();
+      }
     });
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("resize", function () {

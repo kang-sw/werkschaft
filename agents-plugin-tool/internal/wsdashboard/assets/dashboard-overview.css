@@ -35,6 +35,10 @@
 .d-ov-badge-ack { background: var(--wb-technical); color: var(--wb-on-technical); }
 .d-ov-recap { font-size: 12px; line-height: 1.45; color: var(--wb-muted-fg); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .d-ov-recap:empty { display: none; }
+.d-ov-context-slot { flex: 1 1 0; min-height: 0; position: relative; overflow: hidden; margin-top: -4px; }
+.d-ov-context-slot[hidden] { display: none; }
+.d-ov-context-list { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 5px; min-height: 0; overflow: hidden; padding: 6px 0 4px; color: var(--wb-muted-fg); -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 86%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 86%, transparent 100%); }
+.d-ov-context-item { flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; font-size: 11.5px; line-height: 1.4; }
 /* Keep toolbar and 4-column Quick Look gallery above the translucent scrim, below popovers/modals. */
 :root[data-overview] .board-toolbar { z-index: calc(var(--z-overview, 50) + 1); }
 :root[data-overview-preview] .bgal:not([hidden]) { position: relative; z-index: calc(var(--z-overview, 50) + 1); }

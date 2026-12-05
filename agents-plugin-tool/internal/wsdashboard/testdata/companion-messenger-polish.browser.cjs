@@ -16,7 +16,7 @@ const SIZE_KEY = 'ws.companion.messenger.size';
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+    const context = await browser.newContext({ viewport: { width: 1680, height: 900 }, colorScheme: 'dark' });
     await context.addInitScript(() => {
       if (self !== top) return;
       const workers = navigator.serviceWorker;
@@ -89,9 +89,10 @@ const SIZE_KEY = 'ws.companion.messenger.size';
       // sample the first rows (the first message / tool-call row): the element
       // on top at each point must be the row itself or one of its descendants
       const cb = convo.getBoundingClientRect();
-      const inView = rows.filter(row => { const b = row.getBoundingClientRect(); return b.top >= cb.top - 1 && b.bottom <= cb.bottom + 1; });
+      const inView = rows.filter(row => { const b = row.getBoundingClientRect(); return b.bottom > cb.top + 1 && b.top < cb.bottom - 1; });
       const rowsHit = inView.length > 0 && inView.slice(0, 2).every(row => {
-        const b = row.getBoundingClientRect();
+        const raw = row.getBoundingClientRect();
+        const b = { left: raw.left, width: raw.width, top: Math.max(raw.top, cb.top), height: Math.min(raw.bottom, cb.bottom) - Math.max(raw.top, cb.top) };
         return [0.1, 0.5, 0.9].every(fx => [0.2, 0.8].every(fy => {
           const el = document.elementFromPoint(b.left + b.width * fx, b.top + b.height * fy);
           return !!el && (row.contains(el) || el.contains(row));
@@ -110,6 +111,12 @@ const SIZE_KEY = 'ws.companion.messenger.size';
         convo: r(convo), first,
         convPad: { l: parseFloat(cs.paddingLeft), r: parseFloat(cs.paddingRight), t: parseFloat(cs.paddingTop), b: parseFloat(cs.paddingBottom) },
         gapAboveComposer: r(comp).top - r(convo).bottom,
+        statusRowSpace: (() => {
+          const row = document.querySelector('.convo-shell > .cbadges');
+          if (!row || !shown(row)) return 0;
+          const style = getComputedStyle(row);
+          return row.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+        })(),
         tk: document.querySelectorAll('.tk, .tk-handles, .tk-handle, #tkhandles').length,
         shandle: !!document.querySelector('#shandle') && shown(document.querySelector('#shandle')),
         drawerShown: !!document.querySelector('#drawer') && shown(document.querySelector('#drawer')),
@@ -137,7 +144,7 @@ const SIZE_KEY = 'ws.companion.messenger.size';
       assert.equal(p.rowsHit, true, label + ': nothing covers the first feed rows');
       assert.ok(p.convPad.l <= 8 && p.convPad.r <= 8, label + ': tight feed side padding ' + JSON.stringify(p.convPad));
       assert.ok(p.comp.left <= 8 && p.vw - p.comp.right <= 8, label + ': the composer card hugs the frame edge');
-      assert.ok(p.gapAboveComposer >= 0 && p.gapAboveComposer <= 10, label + ': no dead band above the composer, got ' + p.gapAboveComposer);
+      assert.ok(p.gapAboveComposer >= p.statusRowSpace && p.gapAboveComposer - p.statusRowSpace <= 10, label + ': only the visible status row separates feed and composer, got ' + JSON.stringify({ gap: p.gapAboveComposer, row: p.statusRowSpace }));
       assert.ok(p.rowCount > 0 && (!p.atTop || p.first.top <= 20), label + ': the feed starts at the top, got ' + (p.first && p.first.top));
       return p;
     };
@@ -238,7 +245,7 @@ const SIZE_KEY = 'ws.companion.messenger.size';
     assert.ok(b.width <= 676 + 1 && b.height <= 510 + 1, '700x600 clamps the popup to the viewport ' + JSON.stringify(b));
     await assertFrame('700x600');
     await shot('messenger-700x600');
-    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.setViewportSize({ width: 1680, height: 900 });
     await page.waitForTimeout(250);
     b = await popBox();
     assert.ok(b.width > 676 + 1, 'the preferred size returns when the viewport grows back: ' + JSON.stringify(b));
@@ -319,7 +326,7 @@ const SIZE_KEY = 'ws.companion.messenger.size';
     await assertSheet('390x844');
     await assertFrame('390');
     await shot('messenger-390x844');
-    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.setViewportSize({ width: 1680, height: 900 });
     await page.waitForTimeout(300);
     b = await popBox();
     near(b.width, 440, 2, 'leaving the sheet restores the desktop size');

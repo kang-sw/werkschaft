@@ -64,7 +64,7 @@ func TestComposerChipHandoffFixture(t *testing.T) {
 	if remove == "" {
 		t.Fatal("missing production mention removal action")
 	}
-	functions := dashboardFuncs(t, "region", "boardBoxes", "boardQ", "inBoard", "effectTopic", "effectJump", "renderChips", "renderSelectionChips", "selectionNote", "editSelection", "dropSelection", "validMentions", "hideMention", "placeMention", "lockMention", "saveMention", "refreshSelectionChip", "releaseSelection", "autoMention", "dropAutoMention", "addMention")
+	functions := dashboardFuncs(t, "region", "boardBoxes", "boardQ", "inBoard", "effectTopic", "effectJump", "renderChips", "renderSelectionChips", "selectionNote", "editSelection", "dropSelection", "validMentions", "hideMention", "placeMention", "lockMention", "saveMention", "refreshSelectionChip", "releaseSelection", "ensureBoardPopup", "openSelectionMemo", "finishSelection", "putSelectionCapsule", "addMention")
 	page := `<!doctype html><html lang="en" data-theme="light" data-rid="chip-fixture"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">
@@ -83,16 +83,25 @@ body { margin: 0; padding: 24px; background: var(--wb-bg); color: var(--wb-fg); 
 <main class="handoff"><h1>Composer chips · source-built offline fixture</h1>
 <p>The first three mention chips reveal and briefly highlight their item, immutable entry, or topic on the left. Selection bundles below open their memo instead. Only a small right-hand × removes a chip. Reload resets the fixture.</p>
 <div class="handoff-grid"><section><h2>Selected session board</h2><div id="bcol" class="bcol"><div id="r-board">` + string(board.Board) + `</div></div></section>
-<section><h2>Composer mentions and selection bundles</h2><p>The first three chips navigate. Each selection bundle is one compact chip: its body opens a memo popover; Escape or blur saves. Only × deletes. A pen marks a nonempty memo. Reopen a saved memo: the caret starts at its end and the editor sits below the chip's left edge (clamped to the viewport). Try clearing a memo or switching between chips.</p><div id="cchips" class="cchips"></div>
+<section><h2>Composer mentions and selection bundles</h2><p>The first three chips navigate. Each selection bundle is one compact chip: its body opens a memo popover; Apply or Escape saves. Only × deletes. A pen marks a nonempty memo. Reopen a saved memo: the caret starts at its end and the editor sits below the chip's left edge (clamped to the viewport). Try clearing a memo or switching between chips.</p><div id="cchips" class="cchips"></div>
 <textarea id="ctext" class="handoff-composer" rows="2" aria-label="Fixture composer">Ordinary composer text stays unchanged by bundle edits.</textarea>
 <div class="handoff-history"><h2>Compact history answer chips</h2><p>Hover the bold ID/topic or the clipped note: each whole chip has the same full original multiline title. Inspect its title attribute to compare the complete text (native tooltip display is browser-owned).</p>` + history + `</div>
-<p><small>Real renderer, CSS, chip controls, ID navigation, card disclosure and history loader. No session transport, draft persistence, network access or shared runtime. Unrelated controls are outside this fixture's acceptance scope.</small></p></section></div></main>
+<p><small>Real renderer, CSS, chip controls, ID navigation, card disclosure and history loader. No session transport, draft persistence or network access. Unrelated controls are outside this fixture's acceptance scope.</small></p></section></div></main>
 <script>` + string(wsi18n.Script(wsi18n.Default)) + `</script><script>` + string(d.MentionScript) + `</script><script>` + string(d.AnswersScript) + `</script><script>(function () {` + string(d.FormScript) + `})();</script><script>` + string(d.CardsScript) + `</script>
 <script>(function () {
 var doc=document,root=doc.documentElement,grid=null,tkApi=null,effectJumpEpoch=0;
 function q(s,el){return Array.prototype.slice.call((el||doc).querySelectorAll(s));}
 function $(id){return doc.getElementById(id);}
 var cchips=$('cchips'),ctext=$('ctext'),closeRequests=[],wpicks=[],wconsoles=[],voiceInput=false,bmentions=` + string(mentions) + `;
+var boardPopup=null,cimgs=null,imgs=[],deferred=null,imgRenderSignature='';
+function inlineEditor(){return null;}
+function syncVoicePin(){return false;}
+function recomputeVoiceInput(){voiceInput=bselections.some(function(s){return !!s.voiceInput;});}
+function renderImgs(){}
+function pasteImages(){}
+function commandRow(){}
+function fileCandidates(q,done){done([]);}
+function noteVoiceInputCommitted(){recomputeVoiceInput();}
 var rid='chip-fixture',mbtn=null,mnote=null,mimgs=null,mpend=null,mcomposing=false;
 var bselections=[
 {mentions:[{topic:'handoff',id:'1089',entry:'e7',text:'Selection with no memo yet'}],comment:'',images:[]},

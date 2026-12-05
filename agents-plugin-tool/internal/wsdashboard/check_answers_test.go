@@ -1,9 +1,21 @@
 package wsdashboard
 
 import (
+	"os"
 	"regexp"
 	"testing"
 )
+
+// boardNotesTestSource loads the production store so answer tests exercise its
+// persistence contract instead of emulating the retired inline textarea state.
+func boardNotesTestSource(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile("../wswhiteboard/assets/board-popup-composer.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
 
 // TestBoardSwapCarriesACheckRowsAnswer pins dashboard.js's answer carry-over
 // for a check row: readAnswers records a ticked box and a staged "no" (the
@@ -24,6 +36,8 @@ func TestBoardSwapCarriesACheckRowsAnswer(t *testing.T) {
 		t.Fatal("dashboard.js holds no pickKey ... writeAnswers block")
 	}
 	runNode(t, "check carry-over", `
+var window = {};
+`+boardNotesTestSource(t)+`
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 function N(attrs, sel) { this.attrs = attrs || {}; this.sel = sel || {}; this.checked = false; this.hidden = true; this.value = ""; this.style = {}; }
@@ -33,6 +47,7 @@ N.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k]
 N.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
 N.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
 N.prototype.hasAttribute = function (k) { return k in this.attrs; };
+N.prototype.closest = function () { return this.section || null; };
 function q(s, el) { return el.querySelectorAll(s); }
 var ITEMS = ".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]", BOX = "label.ack > input, label.ck > input";
 function checkRow(id) {
@@ -40,7 +55,7 @@ function checkRow(id) {
   s[BOX] = [box]; s["button.no-toggle"] = [x]; s["textarea.note"] = [note];
   var row = new N({ "data-id": id }, s); row.box = box; row.x = x; return row;
 }
-function board(rows) { var s = {}; s[ITEMS] = rows; return new N({}, s); }
+function board(rows) { var s = {}; s[ITEMS] = rows; s[".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]"] = [new N({"data-topic":"topic-a", "data-bpc-key":"topic:topic-a"})]; var b = new N({"data-topic":"topic-a"}, s); rows.forEach(function(r){r.section=b;}); return b; }
 `+block+`
 var no = checkRow("03"), ok = checkRow("04"), idle = checkRow("05");
 no.setAttribute("data-no", ""); no.x.setAttribute("aria-pressed", "true"); ok.box.checked = true;
@@ -51,5 +66,19 @@ writeAnswers(board([no2, ok2, idle2]), saved);
 check("the no carries over", [no2.hasAttribute("data-no"), no2.x.getAttribute("aria-pressed"), no2.box.checked], [true, "true", false]);
 check("the tick carries over", [ok2.box.checked, ok2.hasAttribute("data-no")], [true, false]);
 check("an unanswered row stays", [idle2.box.checked, idle2.hasAttribute("data-no")], [false, false]);
+// Notes preserve the historical answer map while the live editor is off-DOM.
+var cap = [{ start: 0, end: 4, kind: "topic", ref: "topic-a" }];
+window.WsBoardNotes.set("item:03", {text:"note", capsules:cap, voiceInput:true, topic:"topic-a"});
+window.WsBoardNotes.set("topic:topic-a", {text:"topic note", capsules:cap, voiceInput:true});
+var withNotes = readAnswers(board([no, ok, idle]));
+check("off-DOM item snapshot", withNotes["03"], {note:"note", capsules:cap, voiceInput:true, no:true});
+check("off-DOM topic snapshot", withNotes["t:topic-a"], {note:"topic note", capsules:cap, voiceInput:true});
+window.WsBoardNotes.clear();
+writeAnswers(board([no2, ok2, idle2]), withNotes);
+check("store round trip", readAnswers(board([no2, ok2, idle2])), withNotes);
+window.WsBoardNotes.clear();
+writeAnswers(board([no2]), {"03":{note:"legacy",noteOpen:true}, "t:topic-a":{note:"legacy topic"}});
+check("legacy note restores without new metadata", readAnswers(board([no2]))["03"], {note:"legacy",no:true});
+check("legacy topic restores", window.WsBoardNotes.getText("topic:topic-a"), "legacy topic");
 process.stdout.write(bad.join("\n"));`)
 }

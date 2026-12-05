@@ -261,7 +261,9 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 	rec, hasRec := p.record(id)
 	row, hasRow := p.rows[id]
 	snap := p.snapshot(id)
-	closed := hasRec && (rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.Status == "closed" || rec.Status == "handed_off")
+	heldWorker := hasRec && HeldAgentWorker(rec.Lead, rec.HolderID, rec.HandedOffAt)
+	handedOff := hasRec && !heldWorker && (rec.HandedOffAt != "" || rec.Status == "handed_off")
+	closed := hasRec && (rec.ClosedAt != "" || handedOff || rec.Status == "closed")
 	failed := (hasRec && rec.Status == "failed") || (hasRow && row.Status == "failed")
 	running := (hasRec && rec.Status == "running") || (hasRow && row.Status == "running")
 	alive := !closed && !failed && ((hasRec && rec.Alive) || (hasRow && (row.Alive || row.Holding)))
@@ -350,15 +352,17 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 		switch {
 		case failed:
 			item.Status = "failed"
-		case rec.HandedOffAt != "" || rec.Status == "handed_off":
+		case handedOff:
 			item.Status = "handed_off"
 		case rec.ClosedAt != "" || rec.Status == "closed":
 			item.Status = "closed"
 		default:
 			item.Status = "done"
 		}
-		if at := overviewStamp(rec.HandedOffAt); at != 0 {
-			item.EndedAtMs = at
+		if handedOff {
+			if at := overviewStamp(rec.HandedOffAt); at != 0 {
+				item.EndedAtMs = at
+			}
 		}
 		if at := overviewStamp(rec.ClosedAt); at != 0 {
 			item.EndedAtMs = at

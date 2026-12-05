@@ -11,12 +11,12 @@ func TestInlineCapsulesPageAndDraftOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"window.WsCapsules.attach(ctext)", "bindCapsuleNotes();", "s.capsules = note.wsc.snapshot()",
+		"window.WsCapsules.attach(ctext)", "bindCapsuleNotes();", "window.WsBoardNotes.syncPills(scope || region(\"board\"))",
 		"capsules: ctext && ctext.wsc ? ctext.wsc.snapshot().map(shift) : []",
 		"var capStripped0 = window.WsCapsules.stripMarkers(d.text, d.capsules, lost).ranges;",
 		"ctext.wsc.restore(stripLostTxtCap(imgStripped0, capStripped0, lostTF));",
-		"window.WsCapsules.attach(note).restore(s.capsules)", "a.isContentEditable",
-		"after.parentNode.insertBefore(rows[h], after.nextSibling)",
+		"a.isContentEditable",
+		"mimgs = container;",
 	} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("missing capsule owner hook %q", want)

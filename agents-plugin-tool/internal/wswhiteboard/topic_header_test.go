@@ -57,7 +57,7 @@ func TestTopicBarShowsItsLatestChange(t *testing.T) {
 }
 
 // TestTopicBarCarriesANotePen pins the topic note's markup: every topic bar
-// on both layouts carries a pen, the topic holds a hidden note box keyed by
+// on both layouts carries a popup pen and preview slot keyed by
 // its name, the reply bar renders (hidden) even on a board with nothing to
 // answer, and the form script hands it to the answer block (answers.js,
 // inlined on both layouts) as a topic note.
@@ -66,10 +66,10 @@ func TestTopicBarCarriesANotePen(t *testing.T) {
 	mustApply(t, st, `<wb:topic name='say "hi"'><wb:body>body</wb:body></wb:topic>`+addXML(ClassTechnical, "asks", "x"))
 	for name, layout := range layouts() {
 		out := render(t, BuildView(st, ViewInput{Layout: layout, ReplyID: "r"}))
-		pen := `<button class="btn mini tnote-toggle" title="note on this topic"><svg class="i" aria-hidden="true"><use href="#i-pen"/></svg></button>`
+		pen := `<button type="button" class="btn mini tnote-toggle" data-bpc-trigger="topic-note"`
 		wantAll(t, out, pen,
-			`<textarea class="note tnote" data-topic="say &#34;hi&#34;" rows="1" placeholder="✎" title="note on this topic" hidden></textarea>`,
-			`<textarea class="note tnote" data-topic="asks"`)
+			`<div class="bpc-pill-slot" data-bpc-key="topic:say &#34;hi&#34;" data-bpc-kind="topic"></div>`,
+			`<div class="bpc-pill-slot" data-bpc-key="topic:asks"`)
 		if strings.Count(out, pen) != 2 {
 			t.Errorf("%s: %d topic pens, want 2", name, strings.Count(out, pen))
 		}
@@ -79,7 +79,7 @@ func TestTopicBarCarriesANotePen(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantAll(t, string(assets.FormScript)+string(assets.AnswersScript),
-		`topic: n.getAttribute("data-topic"), note: n.value`, `window.wbAnswers = (function () {`)
+		`note: window.WsBoardNotes.getText("topic:" + name)`, `window.wbAnswers = (function () {`)
 	quiet := &State{}
 	mustApply(t, quiet, topicXML("only", "body"))
 	out := render(t, BuildView(quiet, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
@@ -220,7 +220,7 @@ func TestStemmedTopicPageNamesItsKey(t *testing.T) {
 		wantAll(t, out,
 			`<section class="topic" id="`+topicAnchor("ship-gate")+`" data-topic="ship-gate" data-open-asks="true" data-state="discussing"`,
 			`</span><span class="tlead"><span class="tname" title="출시 게이트">출시 게이트</span>`,
-			`<textarea class="note tnote" data-topic="ship-gate"`,
+			`<div class="bpc-pill-slot" data-bpc-key="topic:ship-gate"`,
 			`<section class="topic" id="`+topicAnchor("Plain title")+`" data-topic="Plain title" data-open-asks="true" data-state="discussing"`,
 			`</span><span class="tlead"><span class="tname" title="Plain title">Plain title</span>`)
 	}
@@ -229,7 +229,7 @@ func TestStemmedTopicPageNamesItsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(formJS), `topic: n.getAttribute("data-topic")`) {
+	if !strings.Contains(string(formJS), `name = topic.getAttribute("data-topic")`) {
 		t.Fatalf("form.js no longer builds topic-note lines from data-topic")
 	}
 }

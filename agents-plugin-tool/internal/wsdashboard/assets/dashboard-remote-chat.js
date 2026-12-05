@@ -1,6 +1,7 @@
   // Shell-owned state stays mounted while session frames swap.
   var mountedRemoteChat = null, remoteChatMount = null, remoteRailDrag = null;
   var remoteBindingByRid = new Map(), remoteBindingRevision = 0, remoteBindingBusy = new Set();
+  var rcScrim = shell && $("rc-scrim");
   var rcDrawer = shell && $("rc-drawer"), rcHost = shell && $("rc-drawer-host");
   var rcTrigger = shell && $("rc-trigger-btn"), rcBadge = shell && $("rc-trigger-badge");
   function applyRailRemoteMarks() {
@@ -41,7 +42,9 @@
     if (remoteChatMount) return remoteChatMount;
     rcHost.setAttribute("aria-busy", "true");
     rcHost.textContent = wsT("js.remote.loading");
+    var loadedModule;
     remoteChatMount = import(window.wsRemoteChatModule).then(function (module) {
+      loadedModule = module;
       var strings = {}, prefix = "js.remote.text.";
       Object.keys(window.wsI18n.t).forEach(function (key) {
         if (key.indexOf(prefix) === 0) strings[key.slice(prefix.length)] = window.wsI18n.t[key];
@@ -61,7 +64,22 @@
     }).catch(function (error) {
       remoteChatMount = null;
       rcHost.removeAttribute("aria-busy");
-      rcHost.textContent = wsT("js.remote.error");
+      var text = [error && error.name, error && error.message, typeof error === "string" ? error : ""].join(" ");
+      var offline = navigator.onLine === false;
+      var kind = loadedModule && loadedModule.classifyBootstrapError
+        ? loadedModule.classifyBootstrapError(error, { offline: offline })
+        : /indexeddb|quotaexceedederror|securityerror|invalidstateerror|storage|database/i.test(text) ? "storage"
+        : offline || /network|offline|fetch|dynamic(?:ally)?[ -]import|dynamically imported module|timeout|timed out|ERR_INTERNET_DISCONNECTED/i.test(text) ? "network" : "init";
+      var message = wsT(kind === "storage" ? "js.remote.error.storage" : kind === "network" ? "js.remote.error.network" : "js.remote.error.init");
+      rcHost.textContent = "";
+      var panel = doc.createElement("div"), label = doc.createElement("p"), retry = doc.createElement("button");
+      panel.className = "rc-drawer-error";
+      label.textContent = message;
+      retry.type = "button";
+      retry.textContent = wsT("js.remote.text.다시 시도");
+      retry.addEventListener("click", function () { rcLoad().catch(function () {}); });
+      panel.appendChild(label); panel.appendChild(retry); rcHost.appendChild(panel);
+      toast(message);
       throw error;
     });
     return remoteChatMount;
@@ -70,11 +88,12 @@
     if (!rcDrawer || !rcTrigger) return;
     var hadFocus = rcDrawer.contains(doc.activeElement);
     rcDrawer.hidden = !open;
+    if (rcScrim) rcScrim.hidden = !open;
     rcTrigger.setAttribute("aria-expanded", String(!!open));
     if (mountedRemoteChat) mountedRemoteChat.setVisible(!!open);
     if (open) rcLoad().then(function () {
       if (!rcDrawer.hidden) { var first = rcHost.querySelector("button"); if (first) first.focus(); }
-    }).catch(rcReport);
+    }).catch(function () {});
     else if (hadFocus) rcTrigger.focus();
   }
   function rcToggle() { if (shell && rcDrawer) rcSetOpen(rcDrawer.hidden); }
@@ -97,7 +116,7 @@
   function rcStartRailDrag(payload) {
     remoteRailDrag = payload;
     if (mountedRemoteChat) mountedRemoteChat.setRailDragState(payload);
-    else rcLoad().catch(rcReport);
+    else rcLoad().catch(function () {});
   }
   function rcEndRailDrag() {
     remoteRailDrag = null;
@@ -153,6 +172,7 @@
     return !!target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable
       || (target.closest && target.closest('[contenteditable="true"], [contenteditable=""]')));
   }
+  if (rcScrim) rcScrim.addEventListener("click", function () { rcSetOpen(false); });
   if (shell && rcTrigger) {
     rcTrigger.addEventListener("click", rcToggle);
     doc.addEventListener("keydown", function (event) {

@@ -53,3 +53,41 @@ func TestAgentRecordResidentOverviewFields(t *testing.T) {
 		t.Fatalf("handoff=%+v", snap)
 	}
 }
+
+func TestAgentRecordHeldWorkerDowngradeFencePreservesLifecycle(t *testing.T) {
+	fence := "2026-12-05T01:00:00Z"
+	ended := "2026-12-05T01:05:00Z"
+	r := &Runner{
+		closed: map[string]Record{
+			"held-running": {ReplyID: "held-running", HolderID: "holder", HandedOffAt: fence},
+			"held-done":    {ReplyID: "held-done", HolderID: "holder", HandedOffAt: fence, LastTurn: &PendingReport{Result: TurnResult{Status: "done"}}},
+			"held-closed":  {ReplyID: "held-closed", HolderID: "holder", HandedOffAt: fence, ClosedAt: ended},
+			"lead-handed":  {ReplyID: "lead-handed", Lead: true, HandedOffAt: fence},
+		},
+		convs: map[string]*conv{
+			"held-running": {
+				rec:  Record{ReplyID: "held-running", HolderID: "holder", HandedOffAt: fence},
+				proc: &fakeProc{events: make(chan Event)},
+				turn: true,
+			},
+		},
+	}
+
+	if snap, ok := r.AgentRecord("held-running"); !ok || snap.Status != StatusRunning || !snap.Alive {
+		t.Fatalf("held running snapshot=%+v (ok=%v)", snap, ok)
+	}
+	r.convs["held-running"].turn = false
+	r.convs["held-running"].holding = true
+	if snap, ok := r.AgentRecord("held-running"); !ok || snap.Status != StatusIdle || !snap.Alive || !snap.Holding || snap.HolderID != "holder" || snap.HandedOffAt != fence {
+		t.Fatalf("held idle snapshot=%+v (ok=%v)", snap, ok)
+	}
+	if snap, ok := r.AgentRecord("held-done"); !ok || snap.Status != "done" || snap.Alive {
+		t.Fatalf("held done snapshot=%+v (ok=%v)", snap, ok)
+	}
+	if snap, ok := r.AgentRecord("held-closed"); !ok || snap.Status != StatusClosed || snap.Alive {
+		t.Fatalf("held closed snapshot=%+v (ok=%v)", snap, ok)
+	}
+	if snap, ok := r.AgentRecord("lead-handed"); !ok || snap.Status != StatusHandedOff || snap.Alive {
+		t.Fatalf("lead handoff snapshot=%+v (ok=%v)", snap, ok)
+	}
+}

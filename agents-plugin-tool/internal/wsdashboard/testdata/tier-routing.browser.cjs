@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { createTierRoutingHelpers } = require('./tier-routing-browser-helpers.cjs');
+const { createTierRoutingHelpers, checkFloatingInspectors, checkVisualGraph, checkDynamicRouting } = require('./tier-routing-browser-helpers.cjs');
 const [login, shots, projectPath, ws1ID, wt1ID] = process.argv.slice(2);
 const shot = name => shots ? path.join(shots, name) : undefined;
 const SIZES = ['small', 'medium', 'large', 'xlarge'];
@@ -77,21 +77,22 @@ const plain = value => JSON.parse(JSON.stringify(value));
       { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }], efforts: ['medium'] }
     ] } }));
     await openSettings();
+    const visualTruncations = await checkVisualGraph({ page, frame, card, origin, view, theme, openSettings, openEditor, closePanel, captureComparison, shot });
     const roleHelp = card.locator('.node.kind-role').first();
-    const roleTip = card.locator('.playbook-tip');
+    const roleTip = card.locator('.tr-tip');
     await roleHelp.hover();
     await roleTip.waitFor({state: 'visible'});
     const geometry = await roleHelp.evaluate(el => {
-      const tip = el.closest('.tr-card').querySelector('.playbook-tip');
+      const tip = el.closest('.tr-card').querySelector('.tr-tip');
       const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
       return {left: t.left, anchorLeft: r.left, top: t.top, bottom: t.bottom,
-        anchorTop: r.top, anchorBottom: r.bottom, pointerEvents: getComputedStyle(tip).pointerEvents};
+        anchorTop: r.top, anchorBottom: r.bottom, tipWidth:t.width, vw:innerWidth, pointerEvents: getComputedStyle(tip).pointerEvents};
     });
-    assert.ok(Math.abs(geometry.left - geometry.anchorLeft - 8) < 1);
-    assert.ok(Math.abs(geometry.top - geometry.anchorBottom - 8) < 1 ||
-      Math.abs(geometry.anchorTop - geometry.bottom - 8) < 1);
+    assert.ok(Math.abs(geometry.left - Math.max(8, Math.min(geometry.anchorLeft + 14, geometry.vw - geometry.tipWidth - 8))) < 1);
+    assert.ok(Math.abs(geometry.top - geometry.anchorBottom - 6) < 1 ||
+      Math.abs(geometry.anchorTop - geometry.bottom - 6) < 1);
     assert.equal(geometry.pointerEvents, 'none');
-    const helpText = await roleTip.locator('p').textContent();
+    const helpText = await roleTip.locator('.tt-desc').textContent();
     assert.ok(helpText.trim());
     await roleHelp.locator('[data-port]').first().hover();
     assert.equal(await roleTip.isVisible(), false);
@@ -132,31 +133,38 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
     // 1. Layout: the cards are one line each and nothing overflows sideways,
     // on desktop and a narrow viewport; retired pi stays hidden.
+    const overflowCases = [];
     for (const [width, height] of [[1440, 1800], [820, 1400], [420, 1400]]) {
       await page.setViewportSize({ width, height });
       await settle(300);
       const metrics = await card.evaluate(el => {
         const content = el.closest('.scontent') || document.documentElement;
-        const heights = Array.from(el.querySelectorAll('.node')).filter(n => !n.querySelector('.ovs .ov:nth-child(2)')).map(n => Math.round(n.getBoundingClientRect().height));
+        const heights = Array.from(el.querySelectorAll('.node')).map(n => Math.round(n.getBoundingClientRect().height));
         return {
           overflow: content.scrollWidth - content.clientWidth,
           docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           cardOverflow: el.scrollWidth - el.clientWidth,
-          max: Math.max(...heights), count: heights.length
+          max: Math.max(...heights), count: heights.length,
+          offenders: Array.from(el.querySelectorAll('*')).filter(n => {
+            if (n.closest('.gscroll, .bm-scroll')) return false;
+            const box = n.getBoundingClientRect(), parent = el.getBoundingClientRect();
+            return box.right > parent.right + 1 && getComputedStyle(n).position !== 'fixed';
+          }).slice(0, 12).map(n => ({ cls:n.className, text:n.textContent.slice(0,80), right:n.getBoundingClientRect().right, cardRight:el.getBoundingClientRect().right }))
+
         };
       });
       assert.ok(metrics.count > 5, `nodes render: ${JSON.stringify(metrics)}`);
       assert.ok(metrics.max <= 44, `a one-line card is taller than 44px at ${width}: ${JSON.stringify(metrics)}`);
-      assert.ok(metrics.overflow <= 1 && metrics.docOverflow <= 1 && metrics.cardOverflow <= 1, `horizontal overflow at ${width}: ${JSON.stringify(metrics)}`);
+      if (metrics.overflow > 1 || metrics.docOverflow > 1 || metrics.cardOverflow > 1) overflowCases.push({ width, ...metrics });
     }
     await page.setViewportSize({ width: 1440, height: 1800 });
     await settle(300);
     assert.equal(await card.locator('[data-id="h:pi"]').count(), 0, 'retired pi has no terminal');
     assert.equal(await card.locator('[data-tier-caller=pi]').count(), 0, 'retired pi is no caller');
-    assert.equal(await card.locator('[data-tier-caller=pi-rpc]').count(), 1, 'pi-rpc stays a caller');
+    assert.equal(await card.locator('[data-tier-caller], [data-tier-lead]').count(), 0, 'simulation selectors are removed');
     assert.equal(await card.locator('[data-id="h:pi-rpc"]').count(), 1, 'pi-rpc always appears in the palette');
-    assert.equal(await card.locator('[data-node=lead-explore] .tag.mine').textContent(), 'custom group', 'custom L1 group is labelled custom group');
-    assert.equal(await card.locator('[data-node=lead-explore] .tag.caller-pill').textContent(), '→ Caller', 'empty custom L1 group shows Caller pill');
+    assert.equal(await card.locator('[data-node=lead-explore].kind-user .dot').count(), 1, 'custom group uses its kind glyph');
+    assert.equal(await card.locator('.node .tag.mine, .node .caller-pill, .node .bdg').count(), 0, 'resting nodes omit redundant text badges');
     assert.equal(await card.locator('[data-node=review] .tag.caller-pill').count(), 0, 'pointed group omits Caller pill');
     // Role per-size override dropdown uses "Inherit default (*)" and never "Caller (no pointer)".
     await openEditor('[data-node=ticket-reviewer-design]');
@@ -168,24 +176,25 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // Empty custom group keeps Caller wording on its * and per-size slots + caller hint.
     await openEditor('[data-node=lead-explore]');
     await card.locator('[data-tier-inspector] .tr-caller-hint').waitFor();
-    assert.match(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="none:"]').textContent(), /Caller \(no pointer\)/);
+    assert.match(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="caller:"]').textContent(), /Caller/);
     assert.equal(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="harness:pi-rpc"]').count(), 1, 'pi-rpc is offered in pointer-target dropdowns');
     assert.equal(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="harness:pi"]').count(), 0, 'retired pi is hidden from pointer-target dropdowns');
     assert.equal(await card.locator('[data-tier-inspector] [data-exception=small] select').first().locator('option[value="inherit:"]').textContent(), 'Caller (no pointer)');
     await card.locator('[data-tier-inspector] .close').click();
-    console.log('layout: one-line cards, no horizontal overflow at 1440/820/420, pi hidden');
+    if (overflowCases.length) console.log('layout overflow evidence: ' + JSON.stringify(overflowCases));
+    console.log('layout: one-line cards at 1440/820/420, pi hidden');
 
     // 2. Scope model: global shows no bare card; project inherits and shows it.
     let v = await view('global');
-    assert.equal(await badge(), 'global');
+    assert.equal(await badge(), null);
     assert.equal(await card.locator('[data-tier-bare]').count(), 0, 'bare is project-only');
     assert.equal(await card.locator('[data-tier-reset]').getAttribute('data-tier-reset'), 'global');
     assert.equal(await card.locator('.node').count(), v.nodes.length, 'one card per daemon node');
     await setScope('project');
-    assert.equal(await badge(), 'inherit');
+    assert.equal(await badge(), null);
     assert.equal(await card.locator('[data-tier-bare]').count(), 1, 'project scope shows the bare card');
     assert.equal(await card.locator('[data-bare]').count(), 4, 'four bare rows');
-    assert.match(await card.locator('.prec').textContent(), /devenv.*Global.*Package defaults/s);
+    assert.match(await card.locator('[data-tier-scope-ident]').getAttribute('title'), /Project.*Global.*Package defaults/);
     assert.equal(await card.locator('[data-tier-reset=project]').isDisabled(), true, 'nothing to reset while inheriting');
     const pv = await view('project');
     assert.equal(pv.scope, 'project');
@@ -200,7 +209,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await captureComparison('project-read-only.png');
     await panel.locator('.bm-jump').click();
     await panel.locator('.bm-mode').waitFor();
-    assert.equal(await badge(), 'global');
+    assert.equal(await badge(), null);
     const model = slot('small').locator('.tr-bundle-model');
     const options = frame.locator('.scb-pop:visible .scb-opt-id');
     await model.fill('clson46');
@@ -218,7 +227,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await panel.locator('.bm-preview-cell').first().locator('.is-sink').textContent(), 'caller.small');
     await card.locator('.tr-discard').click();
     await setScope('project');
-    console.log('scope: global has no bare card; project inherits and shows it with the precedence chain');
+    console.log('scope: global has no bare card; project inherits and shows it with the precedence tooltip');
 
     // 3. Silent copy-on-first-edit: one drag in the inheriting project
     // overrides it, undo returns to inheriting, and the second edit saves.
@@ -228,7 +237,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await dirtyOn().waitFor();
     await card.locator('.tr-undo').click();
     await settle(200);
-    assert.equal(await badge(), 'inherit', 'undo of the first edit returns to inheriting');
+    assert.equal(await badge(), null, 'undo of the first edit returns to inheriting');
     assert.equal(await dirtyOn().count(), 0);
     await drag(review, card.locator('[data-drop="harness:claude:*"]'));
     assert.equal(await badge(), 'override');
@@ -258,74 +267,12 @@ const plain = value => JSON.parse(JSON.stringify(value));
     console.log('bare: inline select, port drag onto a chip, x reset, saved');
 
 
-    // Explicit dynamic pointers are saved through the real Project backend,
-    // with caller and root-lead simulation travelling over both transports.
-    const simulationRequests = [];
-    const recordSimulation = req => {
-      const url = new URL(req.url());
-      if (url.pathname === '/api/config/tier-routing') simulationRequests.push({get:url.searchParams.get('lead_harness')});
-      if (url.pathname === '/api/config/tier-routing/preview') simulationRequests.push({post:req.postDataJSON()});
-    };
-    page.on('request', recordSimulation);
-    await card.locator('[data-tier-caller=codex]').click();
-    await settle(250);
-    await card.locator('[data-tier-lead=claude]').click();
-    await settle(250);
-    assert.equal(await card.locator('[data-id="@caller"] .tsub').textContent(), 'codex.*');
-    assert.equal(await card.locator('[data-id="@lead"] .tsub').textContent(), 'claude.*');
-    // A defaulted role dragged onto Caller now stores an explicit pointer.
-    await drag(card.locator('[data-node=implementer]'), card.locator('[data-id=caller]'));
-    await save();
-    proj = await view('project', 'codex', 'claude');
-    assert.equal(proj.stored.nodes['implementer']['*'], '@caller.*');
-    await openEditor('[data-node=implementer]');
-    assert.equal(await panel.locator('.prow select').first().inputValue(), 'caller:@caller');
-    assert.match(await panel.locator('.tr-explicit-hint').textContent(), /skip project bare/);
-    assert.match(await panel.locator('[data-via="@caller"]').first().textContent(), /codex/);
-    const defaultTarget = () => panel.locator('.prow select').first();
-    await defaultTarget().selectOption('lead:@lead');
-    await settle(250);
-    await panel.locator('.prow .sizesel').first().selectOption('large');
-    await settle(250);
-    await panel.locator('[data-exception=small] select').first().selectOption('caller:@caller');
-    await settle(250);
-    assert.match(await card.locator('[data-node=implementer] .ovs').textContent(), /@caller/);
-    assert.match(await panel.locator('[data-via="@lead"]').first().textContent(), /claude/);
-    assert.ok(await card.locator('.wire.explicit-lead').count());
-    assert.ok(await card.locator('.wire.explicit-caller').count());
-    await closePanel();
-    for (const kind of ['caller','lead']) for (const size of ['*',...SIZES]) {
-      assert.equal(await row('small').locator('option[value="@' + kind + '.' + size + '"]').count(), 1);
-    }
-    await row('small').locator('select').selectOption('@caller.medium');
-    await settle(250);
-    await drag(row('large').locator('[data-port]'), card.locator('[data-id="@lead"]'));
-    await save();
-    proj = await view('project', 'codex', 'claude');
-    assert.equal(proj.stored.nodes['implementer']['*'], '@lead.large');
-    assert.equal(proj.stored.nodes['implementer'].small, '@caller.*');
-    assert.equal(proj.stored.bare.small, '@caller.medium');
-    assert.equal(proj.stored.bare.large, '@lead.*');
-    assert.match(traceOf(proj, 'implementer', 'large'), /claude.large \[@lead\]/);
-    assert.match(traceOf(proj, 'implementer', 'small'), /codex.small \[@caller\]/);
-    await drag(card.locator('[data-node=implementer] .ov').first(), card.locator('[data-id="@lead"]'));
-    await save();
-    proj = await view('project', 'codex', 'claude');
-    assert.equal(proj.stored.nodes.implementer.small, '@lead.*', 'exception chip drop preserves its selector');
-    assert.equal(proj.stored.nodes.implementer['*'], '@lead.large', 'exception drop leaves default pointer intact');
-    assert.ok(simulationRequests.some(x => x.get === 'claude'));
-    assert.ok(simulationRequests.some(x => x.post?.lead_harness === 'claude' && x.post.harness === 'codex'));
-    page.off('request', recordSimulation);
-    await card.locator('[data-tier-lead=""]').click();
-    await settle(250);
-    await card.locator('[data-tier-caller=claude]').click();
-    await settle(250);
-    console.log('dynamic: caller/root-lead simulator GET and preview POST, role drops, exceptions, bare pointers, and real project saves passed');
+    await checkDynamicRouting({ page, card, origin, view, row, drag, save, openEditor, panel, settle, closePanel, openSettings, setScope, ws1ID, wt1ID });
 
     // 5. Staged reset to global: undoable, committed by Save.
     await card.locator('[data-tier-reset=project]').click();
     await settle(200);
-    assert.equal(await badge(), 'inherit', 'reset stages inheriting');
+    assert.equal(await badge(), null, 'reset stages inheriting');
     assert.equal(await dirtyOn().count(), 1, 'the reset is an unsaved draft');
     assert.ok(!(await view('project')).inherits, 'nothing is written before Save');
     await card.locator('.tr-undo').click();
@@ -334,7 +281,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await card.locator('[data-tier-reset=project]').click();
     await settle(200);
     await save();
-    assert.equal(await badge(), 'inherit');
+    assert.equal(await badge(), null);
     proj = await view('project');
     assert.ok(!proj.stored);
     assert.equal(proj.inherits, true);
@@ -345,7 +292,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await setScope('global');
     await drag(card.locator('[data-node=explore]'), card.locator('[data-drop="harness:claude:*"]'));
     await drag(card.locator('[data-node=review]'), card.locator('[data-drop="harness:claude:medium"]'));
-    assert.equal(await badge(), 'global');
+    assert.equal(await badge(), null);
     await dirtyOn().waitFor();
     await save();
     v = await view('global');
@@ -386,7 +333,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // 6b. A save in one scope refreshes the other scope's inherited base: the
     // Project view reads the global graph saved above without a reload.
     await setScope('project');
-    assert.equal(await badge(), 'inherit');
+    assert.equal(await badge(), null);
     await openEditor('[data-node=explore]');
     await card.locator('[data-tier-inspector] .tlines').waitFor();
     const inherited = await card.locator('[data-tier-inspector] .tlines').textContent();
@@ -396,175 +343,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await setScope('global');
     console.log('cross-scope: a global save shows in the inheriting project view at once');
 
-    // 7. Every editor/creator floats below its trigger without resizing the
-    // graph. Coordinates are measured within the Settings iframe viewport.
-    const insp = card.locator('[data-tier-inspector]');
-    await frame.locator('body').evaluate(() => {
-      const tracked = [];
-      window.__tierListenerTrack = tracked;
-      for (const target of [window, document]) {
-        const add = target.addEventListener, remove = target.removeEventListener;
-        const capture = options => options === true || !!options?.capture;
-        target.addEventListener = function(type, fn, options) {
-          if (['resize','scroll','pointerdown','keydown','pagehide'].includes(type) &&
-              !tracked.some(x => x.target === target && x.type === type && x.fn === fn && x.capture === capture(options))) {
-            tracked.push({target,type,fn,capture:capture(options)});
-          }
-          return add.call(this,type,fn,options);
-        };
-        target.removeEventListener = function(type, fn, options) {
-          const i = tracked.findIndex(x => x.target === target && x.type === type && x.fn === fn && x.capture === capture(options));
-          if (i >= 0) tracked.splice(i,1);
-          return remove.call(this,type,fn,options);
-        };
-      }
-    });
-    const surfaces = ['[data-node=implementer]', '[data-node=review]',
-      '[data-node=lead-explore]', '.term[data-bundle=deep-design]', '.tr-add-group', '.addb'];
-    async function metrics(selector) {
-      return card.evaluate((el, selector) => {
-        const r = n => { const b = n.getBoundingClientRect(); return {left:b.left, right:b.right, top:b.top, bottom:b.bottom, width:b.width, height:b.height}; };
-        const pop = el.querySelector('[data-tier-inspector]');
-        return {anchor:r(el.querySelector(selector)), pop:pop && r(pop),
-          stage:r(el.querySelector('.stage-wrap')), canvas:r(el.querySelector('.gscroll')),
-          graph:r(el.querySelector('.graph')), vw:innerWidth, vh:innerHeight,
-          parent:pop && pop.parentElement === el, position:pop && getComputedStyle(pop).position,
-          z:pop && getComputedStyle(pop).zIndex, maxHeight:pop && parseFloat(getComputedStyle(pop).maxHeight)};
-      }, selector);
-    }
-    function near(actual, expected, label) {
-      assert.ok(Math.abs(actual - expected) <= 2, label + ': ' + actual + ' vs ' + expected);
-    }
-    const park = sel => card.locator(sel).evaluate(el => {
-      const box = el.closest('.scontent');
-      box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 80;
-    });
-    for (const width of [1440, 800]) {
-      await page.setViewportSize({width, height:1800});
-      await settle(250);
-      for (const selector of surfaces) {
-        if (await insp.count()) await insp.locator('.close').click();
-        await card.locator(selector).scrollIntoViewIfNeeded();
-        await park(selector);
-        await settle(60);
-        const before = await metrics(selector);
-        await card.locator(selector).click();
-        await insp.waitFor();
-        await settle(100);
-        const m = await metrics(selector);
-        near(m.canvas.width, before.canvas.width, width + ' canvas width ' + selector);
-        near(m.graph.width, before.graph.width, width + ' graph width ' + selector);
-        near(m.stage.width, before.stage.width, width + ' stage width ' + selector);
-        near(m.pop.top, m.anchor.bottom + 6, 'below trigger ' + selector + ' ' + JSON.stringify(m));
-        near(m.pop.left, Math.max(8, Math.min(m.anchor.left, m.vw - m.pop.width - 8)), 'horizontal clamp');
-        assert.equal(m.parent, true, 'popover stays inside card');
-        assert.equal(m.position, 'fixed');
-        assert.equal(m.z, '3500');
-        assert.ok(m.pop.bottom <= m.vh - 7 && m.pop.left >= 7 && m.pop.right <= m.vw - 7);
-        if (selector === '.tr-add-group') {
-          assert.equal(await card.locator('.tool-bar .grp-form').count(), 0);
-          await insp.locator('input').fill('unsubmitted-draft');
-          await frame.locator('.scontent').evaluate(el => { el.scrollTop += 12; });
-          await settle(60);
-          assert.equal(await insp.locator('input').inputValue(), 'unsubmitted-draft', 'scroll patches position only');
-          const scrolled = await metrics(selector);
-          near(scrolled.pop.top, scrolled.anchor.bottom + 6, 'follows vertical scroll');
-          await card.locator('.gscroll').evaluate(el => { el.scrollLeft = el.scrollLeft ? 0 : el.scrollWidth - el.clientWidth; });
-          await settle(60);
-          const panned = await metrics(selector);
-          near(panned.pop.left, Math.max(8, Math.min(panned.anchor.left, panned.vw - panned.pop.width - 8)), 'follows horizontal graph pan');
-          assert.equal(await insp.locator('input').inputValue(), 'unsubmitted-draft', 'horizontal pan patches position only');
-        }
-        await insp.locator('.close').click();
-      }
-      console.log('floating: full canvas width and below-anchor alignment for six surfaces at ' + width);
-    }
-
-    // A real viewport resize leaves only a little room below a tall inspector.
-    await frame.locator('.scontent').evaluate(el => { el.scrollTop = 0; });
-    await card.locator('[data-node=review]').scrollIntoViewIfNeeded();
-    await openEditor('[data-node=review]');
-    const tall = await metrics('[data-node=review]');
-    await page.setViewportSize({width:800, height:Math.round(tall.anchor.bottom + 120)});
-    await settle(200);
-    const flipped = await metrics('[data-node=review]');
-    near(flipped.pop.bottom, flipped.anchor.top - 6, 'flips directly above');
-    assert.ok(flipped.pop.top >= 7 && flipped.pop.bottom <= flipped.vh - 7, 'tall inspector is constrained inside viewport');
-    assert.ok(flipped.pop.height <= flipped.maxHeight + 1);
-    await insp.locator('.close').click();
-    await page.setViewportSize({width:1440, height:1800});
-
-    // Nested menus are fixed siblings of the panel at z-index 4000. Pointer
-    // selection and Escape each operate on only one layer.
-    await openEditor('.addb');
-    await slot('small').getByRole('button', { name: '+ Assign', exact: true }).click();
-    await insp.locator('.tr-bundle-model').fill('sonnet');
-    const menu = frame.locator('.scb-pop:not([hidden])');
-    await menu.locator('.scb-opt').first().waitFor();
-    assert.equal(await menu.evaluate(el => getComputedStyle(el).zIndex), '4000');
-    await menu.locator('.scb-opt').first().click();
-    assert.equal(await insp.count(), 1, 'model suggestion keeps bundle popover open');
-    assert.equal(await insp.locator('.tr-bundle-model').inputValue(), 'claude-sonnet-4-6');
-    await insp.locator('.tr-bundle-effort').selectOption('high');
-    assert.equal(await insp.count(), 1, 'effort selection keeps bundle popover open');
-    await insp.locator('.tr-bundle-model').fill('sonnet');
-    await menu.waitFor();
-    await page.keyboard.press('Escape');
-    assert.equal(await menu.count(), 0);
-    assert.equal(await insp.count(), 1, 'first Escape closes only combobox');
-    await page.keyboard.press('Escape');
-    assert.equal(await insp.count(), 0, 'second Escape closes popover');
-    assert.equal(await page.locator('#workflow-settings[open]').count(), 1, 'Escape preserves Settings');
-    await openEditor('.tr-add-group');
-    await card.locator('.title-line').click();
-    assert.equal(await insp.count(), 0, 'outside pointer closes creator');
-    // Re-acquire a horizontally panned bundle anchor after an async preview.
-    // Anchor high: a low one makes the panel flip above.
-    await park('.term[data-bundle=deep-design]');
-    await openEditor('.term[data-bundle=deep-design]');
-    const bundleBefore = await metrics('.term[data-bundle=deep-design]');
-    await insp.locator('.tr-bundle-effort').selectOption('max');
-    await settle(250);
-    const bundleAfter = await metrics('.term[data-bundle=deep-design]');
-    near(bundleAfter.pop.top, bundleAfter.anchor.bottom + 6, 'preview anchor reacquired');
-    near(bundleAfter.canvas.width, bundleBefore.canvas.width, 'preview preserves canvas');
-    await card.screenshot({path:shot('inspector-floating-light.png')});
-    console.log('floating: flip, height clamp, nested menus, Escape, outside dismissal and preview anchors');
-
-    await insp.locator('.close').click();
-    // Exercise the production Settings chat dock, including the resulting
-    // iframe resize. The fixture mounts the regular messenger without a runner.
-    await page.evaluate(() => {
-      window.WsCompanionMessenger.mount({reflex:false});
-      window.WsCompanionMessenger.syncSettings();
-    });
-    await page.locator('#workflow-settings[data-settings-chat]').waitFor();
-    const chatBefore = await metrics('[data-node=review]');
-    await openEditor('[data-node=review]');
-    await settle(100);
-    const chatAfter = await metrics('[data-node=review]');
-    near(chatAfter.canvas.width, chatBefore.canvas.width, 'side chat canvas stays full width');
-    near(chatAfter.pop.top, chatAfter.anchor.bottom + 6, 'side chat anchor');
-    assert.ok(chatAfter.pop.left >= 7 && chatAfter.pop.right <= chatAfter.vw - 7);
-    await page.locator('#workflow-settings').screenshot({path:shot('inspector-floating-side-chat-light.png')});
-    await theme('dark');
-    await page.locator('#workflow-settings').screenshot({path:shot('inspector-floating-side-chat-dark.png')});
-    await theme('light');
-    await insp.locator('.close').click();
-    await page.evaluate(() => window.WsCompanionMessenger.dispose());
-    await page.waitForFunction(() => !document.querySelector('#workflow-settings').hasAttribute('data-settings-chat'));
-    console.log('floating: Settings side chat alignment, unchanged canvas width, dark/light themes');
-
-    // Remount once under the listener probe, then remove an open inspector
-    // through actual Settings navigation. All lifetime and popup hooks leave.
-    await frame.locator('[data-settings-section=workflow]').click();
-    await openSettings();
-    await openEditor('.tr-add-group');
-    await frame.locator('[data-settings-section=workflow]').click();
-    await settle(80);
-    assert.deepEqual(await frame.locator('body').evaluate(() =>
-      window.__tierListenerTrack.map(x => x.type + ':' + x.fn.name)), [], 'section unmount releases all Tier Routing global listeners');
-    await openSettings();
+    await checkFloatingInspectors({ page, frame, card, panel, slot, settle, openEditor, openSettings, theme, shot });
 
     // 8. Dark theme: both scopes render without console errors.
     await theme('dark');
@@ -599,7 +378,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await card.locator('[data-tier-caller=pi]').count(), 0, 'a stale pi caller is not offered');
     const shownCaller = (await view('project', 'pi')).harness;
     assert.notEqual(shownCaller, 'pi', 'the daemon resets a retired caller');
-    assert.equal(await card.locator(`[data-tier-caller=${shownCaller}]`).getAttribute('aria-pressed'), 'true', 'the shown caller is the daemon-reset one');
+    assert.equal(await card.locator('[data-tier-caller], [data-tier-lead]').count(), 0, 'stale caller storage never restores simulation controls');
     assert.equal(await card.locator('[data-id="h:pi"]').count(), 0, 'global stores no pi route');
     await setScope('project');
     assert.equal(await badge(), 'override');
@@ -608,6 +387,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.match(await card.locator('[data-bundle-matrix=legacy]').textContent(), /legacy/i);
     assert.match(await matrixRow('opus-max').locator('.tr-warning').textContent(), /shadow/i);
     assert.match(await card.locator('[data-node=opus-max] .tr-warning').textContent(), /shadow/i);
+    assert.equal(await card.locator('[data-node=dangling] .unavail-mark').count(), 1, 'dangling edge warning stays on the resting node');
     await openEditor('[data-node=dangling]');
     assert.match(await panel.locator('.tr-dangling select').first().getAttribute('title'), /missing-bundle/);
     await openEditor('[data-node=project-budget]');
@@ -719,7 +499,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await card.locator('[data-tier-reset=project]').click();
     await settle(200);
     await save();
-    assert.equal(await badge(), 'inherit');
+    assert.equal(await badge(), null);
     await setScope('global');
     assert.equal(await card.locator('[data-tier-shadowed]').count(), 0, 'resetting the project clears the global override note');
     assert.equal((await view('global')).project_override, undefined);
@@ -812,6 +592,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(JSON.stringify(posts[0].body).includes(pick.name), false, 'the launch carries concrete fields, no tier name');
     console.log('picker: saved bundles fill harness/model/effort; launch stays concrete');
 
+    assert.deepEqual(overflowCases, [], 'horizontal overflow stays in graph scroller');
+    assert.deepEqual(visualTruncations, [], 'zero truncated names in every width and theme');
     assert.deepEqual(errors, []);
     console.log('tier routing UI cases passed');
   } finally {

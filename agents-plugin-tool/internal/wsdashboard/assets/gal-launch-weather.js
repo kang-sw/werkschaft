@@ -48,7 +48,7 @@
     function showHint(value) {
       if (value && !hint) {
         hint = D.createElement("a"); hint.className = "gl-weather-hint";
-        hint.setAttribute("href", "/settings?section=appearance#settings-weather-card"); hint.textContent = o.t("js.weather.hint");
+        hint.setAttribute("href", "/settings?section=appearance#settings-weather-card"); hint.textContent = "☀"; hint.title = o.t("js.weather.hint"); hint.setAttribute("aria-label", hint.title);
         o.bar.appendChild(hint);
       }
       if (hint) hint.hidden = !value;

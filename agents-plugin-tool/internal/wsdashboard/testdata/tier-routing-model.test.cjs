@@ -68,13 +68,16 @@ test('a bare size may point at a harness or bundle but never at a node', () => {
   assert.equal(M.evalDrop(v, { type: 'bare', name: 'small' }, 'harness:codex:*', 'claude').ok, true);
 });
 
-test('dropping a built-in on caller explicitly overrides its packaged default', () => {
+test('dropping a built-in on caller explicitly overrides its packaged default and size-exception drops always store @caller.*', () => {
   const v = view();
-  const refused = M.evalDrop(v, { type: 'node', name: 'review' }, 'caller', 'claude');
+  const refused = M.evalDrop(v, { type: 'node', name: 'review' }, 'caller');
   assert.equal(refused.ok, true);
   assert.equal(refused.ptr, '@caller.*');
-  assert.equal(M.evalDrop(v, {type: 'node', name: 'c'}, 'caller', 'claude').ptr, '');
-  assert.equal(M.evalDrop(v, { type: 'node', name: 'c' }, 'caller', 'claude').ok, true);
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'c' }, 'caller').ptr, '');
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'c' }, 'caller').ok, true);
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'c', selector: 'large' }, 'caller').ptr, '@caller.*');
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'review', selector: 'small' }, 'caller').ptr, '@caller.*');
+  assert.equal(M.evalDrop(v, { type: 'bare', name: 'small' }, 'caller').ptr, '');
 });
 
 test('setPtr never stores an empty pointer', () => {
@@ -129,10 +132,10 @@ test('RESERVED_TIERS covers legacy tier spellings and evalDrop onto an empty cal
       node('ticket-impl', [edge('my-caller', 'node')], { kind: 'role', defaults: { '*': 'implement:*' } })
     ]
   };
-  const drop = M.evalDrop(v, { type: 'node', name: 'ticket-impl' }, 'node:my-caller', 'claude');
+  const drop = M.evalDrop(v, { type: 'node', name: 'ticket-impl' }, 'node:my-caller');
   assert.equal(drop.ok, true);
   assert.equal(drop.ptr, 'my-caller:*');
-  assert.match(drop.text, /drop\.node_caller:my-caller:\*\|claude\.\*/);
+  assert.equal(drop.text, 'js.settings.tier_routing.drop.node_caller:my-caller:*');
 });
 
 for (const terminal of ['caller', 'h:codex', 'b:deep']) {
@@ -146,9 +149,9 @@ for (const terminal of ['caller', 'h:codex', 'b:deep']) {
       node('unrelated', [edge('agy', 'harness')], { routes: [] })
     ] };
     for (const [focus, ids, keys] of [
-      [{ type: 'node', name: 'role' }, ['n:role', 'n:group', terminal], ['role>n:group', 'group>' + terminal]],
-      [{ type: 'node', name: 'group' }, ['n:role', 'n:sibling', 'n:group', terminal], ['role>n:group', 'sibling>n:group', 'group>' + terminal]],
-      [{ type: 'terminal', id: terminal }, ['n:role', 'n:sibling', 'n:group', terminal], ['role>n:group', 'sibling>n:group', 'group>' + terminal]]
+      [{ type: 'node', name: 'role' }, ['n:role', 'n:group', terminal], ['role>n:group>*', 'group>' + terminal + '>*']],
+      [{ type: 'node', name: 'group' }, ['n:role', 'n:sibling', 'n:group', terminal], ['role>n:group>*', 'sibling>n:group>*', 'group>' + terminal + '>*']],
+      [{ type: 'terminal', id: terminal }, ['n:role', 'n:sibling', 'n:group', terminal], ['role>n:group>*', 'sibling>n:group>*', 'group>' + terminal + '>*']]
     ]) {
       const lit = M.litFor(v, focus);
       assert.deepEqual(Object.keys(lit.ids).sort(), ids.sort());
@@ -161,7 +164,7 @@ test('hover walks terminate on cycles and keep disconnected nodes dark', () => {
     node('b', [edge('a')], { routes: [] }), node('other', [], { routes: [] })] };
   const lit = M.litFor(v, { type: 'node', name: 'a' });
   assert.deepEqual(Object.keys(lit.ids).sort(), ['n:a', 'n:b']);
-  assert.deepEqual(Object.keys(lit.keys).sort(), ['a>n:b', 'b>n:a']);
+  assert.deepEqual(Object.keys(lit.keys).sort(), ['a>n:b>*', 'b>n:a>*']);
 });
 test('multi-tier bundle pointers keep or pin the requested size', () => {
   const v = { bundles: [{ name: 'cost-saver', slots: { small: { harness: 'claude', model: 'haiku' } } }] };
@@ -191,7 +194,7 @@ test('a group:size hop is a node unless the source edge selects the same-named l
     const lit = M.litFor(v, focus);
     assert.ok(lit.ids[id], kind + ' lit ' + id);
     assert.ok(!lit.ids[kind === 'node' ? 'b:design' : 'n:design'], 'the other target stays dark');
-    assert.ok(lit.keys['mockup-writer>' + id]);
+    assert.ok(lit.keys['mockup-writer>' + id + '>*']);
   }
 });
 
@@ -218,23 +221,136 @@ test('dynamic targets round-trip without reserving ordinary caller and lead name
     assert.ok(M.SLUG.test(kind));
     assert.ok(!M.SLUG.test('@' + kind));
     assert.ok(!M.RESERVED_TIERS.includes(kind));
-    assert.equal(M.edgeTargetId({kind: '@' + kind, to: 'codex'}), '@' + kind);
+    assert.equal(M.edgeTargetId({kind: '@' + kind, to: 'codex'}), kind === 'caller' ? 'caller' : '@lead');
   }
   const v = view();
   for (const src of [{type:'node',name:'review'}, {type:'node',name:'c',selector:'small'}, {type:'bare',size:'large'}]) {
-    assert.equal(M.evalDrop(v, src, '@lead', 'codex').ptr, '@lead.*');
-    assert.equal(M.evalDrop(v, src, '@caller', 'codex').ptr, '@caller.*');
+    assert.equal(M.evalDrop(v, src, '@lead').ptr, '@lead.*');
+    assert.equal(M.evalDrop(v, src, '@caller').ptr, '@caller.*');
   }
 });
-test('dynamic routes focus their own terminals and usage, separately from implicit caller', () => {
-  const v = {nodes: [node('caller', [{kind:'@lead',to:'claude',selector:'*'}], {
-    routes:[{size:'large',harness:'claude',hops:[{from:'caller:large',to:'claude.large',via:'@lead'}]}]
-  })], bare: [{pointer:'@caller.small'}]};
+test('unified caller terminal joins implicit and explicit @caller while @lead stays distinct', () => {
+  const v = {nodes: [
+    node('lead-node', [{kind:'@lead',to:'claude',selector:'*'}], {
+      routes:[{size:'large',harness:'claude',hops:[{from:'lead-node:large',to:'claude.large',via:'@lead'}]}]
+    }),
+    node('caller-explicit', [{kind:'@caller',to:'claude',selector:'*'}], {
+      routes:[{size:'medium',harness:'claude',hops:[{from:'caller-explicit:medium',to:'claude.medium',via:'@caller'}]}]
+    }),
+    node('caller-implicit', [{kind:'caller',to:'caller',selector:'*'}], {
+      routes:[{size:'medium',harness:'claude',caller_fallthrough:true,hops:[{from:'caller-implicit:medium',to:'medium',via:'fallthrough'},{from:'medium',to:'claude.medium',via:'caller'}]}]
+    })
+  ], bare: [{pointer:'@caller.small'}]};
   assert.equal(M.termId(v.nodes[0].routes[0]), '@lead');
-  const lit = M.litFor(v, {type:'node',name:'caller'});
+  assert.equal(M.termId(v.nodes[1].routes[0]), 'caller');
+  assert.equal(M.termId(v.nodes[2].routes[0]), 'caller');
+  assert.equal(M.dynamicKind(v.nodes[0].routes[0]), '@lead');
+  assert.equal(M.dynamicKind(v.nodes[1].routes[0]), '@caller');
+  assert.equal(M.dynamicKind(v.nodes[2].routes[0]), 'caller');
+  assert.equal(M.layout(v).terms.includes('@caller'), false);
+  assert.deepEqual(plain(M.layout(v).terms.slice(0, 2)), ['caller', '@lead']);
+  const lit = M.litFor(v, {type:'node',name:'lead-node'});
   assert.ok(lit.ids['@lead']);
-  assert.ok(lit.keys['caller>@lead']);
+  assert.ok(lit.keys['lead-node>@lead>*']);
   assert.ok(!lit.ids.caller);
   assert.equal(M.usage(v)['@lead'], 1);
-  assert.equal(M.usage(v)['@caller'], 1);
+  assert.equal(M.usage(v)['@caller'], 2);
+  assert.equal(M.usage(v).caller, 3);
+});
+
+test('per-route dynamic classification keeps project bare-remapped concrete routes concrete', () => {
+  const v = {
+    harnesses: ['claude', 'codex', 'agy', 'werk'],
+    nodes: [
+      node('explore', [edge('caller', 'caller')], {
+        kind: 'group',
+        routes: ['small', 'medium', 'large', 'xlarge'].map(s => ({
+          size: s, harness: 'codex', model: 'gpt-5.4', caller_fallthrough: false,
+          hops: [{ from: 'explore:' + s, to: s, via: 'fallthrough' }, { from: s, to: 'codex.' + s, via: 'bare' }]
+        }))
+      }),
+      node('triage', [edge('caller', 'caller')], {
+        kind: 'group',
+        routes: ['small', 'medium', 'large', 'xlarge'].map(s => ({
+          size: s, harness: 'claude', model: 'sonnet', caller_fallthrough: true,
+          hops: [{ from: 'triage:' + s, to: s, via: 'fallthrough' }, { from: s, to: 'claude.' + s, via: 'caller' }]
+        }))
+      })
+    ],
+    bare: [{ size: 'medium', pointer: 'codex.medium', effective: 'codex.medium', route: { size: 'medium', harness: 'codex', model: 'gpt-5.4', hops: [{ from: 'medium', to: 'codex.medium', via: 'bare' }] } }]
+  };
+  assert.equal(M.isDynamicRoute(v.nodes[0].routes[1]), false);
+  assert.equal(M.isDynamicRoute(v.nodes[1].routes[1]), true);
+  assert.equal(M.destOfNode(v, v.nodes[0]), 'codex');
+  assert.equal(M.destOfNode(v, v.nodes[1]), 'caller');
+  const fams = M.destFamilies(v);
+  assert.equal(fams.find(f => f.key === 'codex').count, 1);
+  assert.equal(fams.find(f => f.key === 'caller').count, 1);
+  const codexLit = M.litFor(v, { type: 'dest', dest: 'codex' });
+  assert.ok(codexLit.ids['n:explore']);
+  assert.ok(!codexLit.ids['n:triage']);
+  assert.ok(codexLit.ids['bare:medium']);
+  const callerLit = M.litFor(v, { type: 'dest', dest: 'caller' });
+  assert.ok(callerLit.ids['n:triage']);
+  assert.ok(!callerLit.ids['n:explore']);
+});
+
+test('dest focus excludes unrelated size-exception branches from other destinations', () => {
+  const v = {
+    harnesses: ['claude', 'codex'],
+    nodes: [
+      node('design', [edge('caller', 'caller')], {
+        kind: 'group',
+        routes: ['small', 'medium', 'large', 'xlarge'].map(s => ({
+          size: s, caller_fallthrough: true,
+          hops: [{ from: 'design:' + s, to: s, via: 'fallthrough' }, { from: s, to: 'codex.' + s, via: 'caller' }]
+        }))
+      }),
+      node('critique', [edge('@lead', '@lead')], {
+        kind: 'group',
+        routes: ['small', 'medium', 'large', 'xlarge'].map(s => ({
+          size: s, hops: [{ from: 'critique:' + s, to: 'codex.' + s, via: '@lead' }]
+        }))
+      }),
+      node('review', [edge('critique', 'node'), edge('design', 'node', 'xlarge')], {
+        kind: 'group',
+        routes: ['small', 'medium', 'large'].map(s => ({
+          size: s, hops: [{ from: 'review:' + s, to: 'critique:' + s, via: 'node' }, { from: 'critique:' + s, to: 'codex.' + s, via: '@lead' }]
+        })).concat([{
+          size: 'xlarge', caller_fallthrough: true,
+          hops: [{ from: 'review:xlarge', to: 'design:xlarge', via: 'node' }, { from: 'design:xlarge', to: 'xlarge', via: 'fallthrough' }, { from: 'xlarge', to: 'codex.xlarge', via: 'caller' }]
+        }])
+      }),
+      node('outer', [edge('review', 'node')], {
+        kind: 'user',
+        routes: ['small', 'medium', 'large'].map(s => ({
+          size: s, hops: [{ from: 'outer:' + s, to: 'review:' + s, via: 'node' }, { from: 'review:' + s, to: 'critique:' + s, via: 'node' }, { from: 'critique:' + s, to: 'codex.' + s, via: '@lead' }]
+        })).concat([{
+          size: 'xlarge', caller_fallthrough: true,
+          hops: [{ from: 'outer:xlarge', to: 'review:xlarge', via: 'node' }, { from: 'review:xlarge', to: 'design:xlarge', via: 'node' }, { from: 'design:xlarge', to: 'xlarge', via: 'fallthrough' }, { from: 'xlarge', to: 'codex.xlarge', via: 'caller' }]
+        }])
+      }),
+      node('xl-role', [edge('outer', 'node')], {
+        kind: 'role', size: 'xlarge',
+        routes: [{ size: 'xlarge', caller_fallthrough: true, hops: [{ from: 'xl-role:xlarge', to: 'outer:xlarge', via: 'node' }, { from: 'outer:xlarge', to: 'review:xlarge', via: 'node' }, { from: 'review:xlarge', to: 'design:xlarge', via: 'node' }, { from: 'design:xlarge', to: 'xlarge', via: 'fallthrough' }, { from: 'xlarge', to: 'codex.xlarge', via: 'caller' }] }]
+      }),
+      node('reviewer', [edge('review', 'node')], {
+        kind: 'role', size: 'large',
+        routes: [{ size: 'large', hops: [{ from: 'reviewer:large', to: 'review:large', via: 'node' }, { from: 'review:large', to: 'critique:large', via: 'node' }, { from: 'critique:large', to: 'codex.large', via: '@lead' }] }]
+      })
+    ]
+  };
+  const leadLit = M.litFor(v, { type: 'dest', dest: 'lead' });
+  assert.ok(leadLit.ids['n:reviewer'] && leadLit.ids['n:outer'] && leadLit.ids['n:review'] && leadLit.ids['n:critique'] && leadLit.ids['@lead']);
+  assert.ok(leadLit.keys['outer>n:review>*'], 'lead pin lights upstream group chain reaching lead');
+  assert.ok(!leadLit.ids['n:design'], 'lead pin must not light unrelated caller exception target');
+  assert.ok(!leadLit.keys['review>n:design>xlarge'], 'lead pin must not light caller exception wire');
+  assert.ok(!leadLit.ids['n:xl-role'], 'lead pin must not light xlarge role routed to caller');
+  const callerLit = M.litFor(v, { type: 'dest', dest: 'caller' });
+  assert.ok(callerLit.ids['n:outer'] && callerLit.ids['n:xl-role'] && callerLit.ids['n:review'] && callerLit.ids['n:design'] && callerLit.ids.caller);
+  assert.ok(callerLit.keys['outer>n:review>*'], 'caller pin must light upstream group inheriting downstream xlarge exception');
+  assert.ok(callerLit.keys['xl-role>n:outer>*'], 'caller pin must light xlarge role routed through outer and review exception');
+  assert.ok(callerLit.keys['review>n:design>xlarge'], 'caller pin must light caller exception wire');
+  assert.ok(!callerLit.ids['n:reviewer'], 'caller pin must not light large role routed to lead');
+  assert.ok(!callerLit.ids['n:critique'], 'caller pin must not light lead-only critique group');
 });

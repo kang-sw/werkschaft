@@ -248,11 +248,13 @@
             if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
             if (window.wbForm) window.wbForm();
             bindCapsuleNotes();
+            if (window.WsBoardNotes) window.WsBoardNotes.syncPills(el);
+            if (window.BoardPopupComposer) window.BoardPopupComposer.shared().reanchor(el);
             mermaid(ins);
             math(ins);
             syncChips();
-            // The notes came back with their markers (writeAnswers); their image
-            // rows go back after them, and a note the swap took drops its images.
+            // Keyed note markers retain their image homes in the shared popup
+            // or composer row; reconcile attachments after restoring the store.
             if (ctext) { syncMarkers(); renderImgs(); }
             // An input-held selection is already a value snapshot, even when its
             // source frame leaves the board during an update.

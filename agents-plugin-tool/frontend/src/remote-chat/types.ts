@@ -124,6 +124,8 @@ export interface RemoteAPIError {
 }
 
 export interface ServeStatusView {
+  pwa_origin?: string;
+  pwa_origin_override?: string;
   transport_kind: TransportKind;
   host_id: string;
   host_name: string;
@@ -170,6 +172,8 @@ export interface CFDeployStatus {
 }
 
 export interface PairCreateResult {
+  pwa_pair_url?: string;
+  pwa_origin?: string;
   pairing_code: string;
   pair_uri: string;
   qr_svg: string;
@@ -280,6 +284,10 @@ export interface PushController {
 }
 
 export interface MountOptions {
+  capabilities?: Partial<RemoteHostCapabilities>;
+  layout?: RemoteLayoutMode;
+  initialPairPayload?: string | null;
+  swRegistrationError?: string | null;
   broker: RemoteChatBroker;
   localAdapter?: LocalDaemonHostAdapter;
   onClose?: () => void;
@@ -293,6 +301,7 @@ export interface MountOptions {
 
 export interface MountedRemoteChat {
   readonly mode: "desktop" | "mobile";
+  readonly layout?: RemoteLayoutMode;
   readonly element: HTMLElement;
   readonly broker: RemoteChatBroker;
   setRailDragState(payload: DragPayload | null): void;
@@ -300,7 +309,21 @@ export interface MountedRemoteChat {
   dropRailPointer(x: number, y: number): boolean;
   setVisible(visible: boolean): void;
   focusLatestUnread(): void;
-  openTab(tab: "chats" | "addressbook" | "serve"): void;
+  openTab(tab: "chats" | "addressbook" | "serve" | "settings"): void;
   refreshServe(): Promise<void>;
   destroy(): void;
+}
+
+
+export type RemoteLayoutMode = "tablet" | "mobile";
+export type BootstrapErrorKind = "storage" | "network" | "init";
+export interface RemoteHostCapabilities {
+  serve: boolean;
+  railDragDrop: boolean;
+  closeDrawer: boolean;
+  pwaOriginOverride: boolean;
+  pushNotifications: boolean;
+  themeToggle: boolean;
+  localDaemon: boolean;
+  deviceKind: "desktop" | "pwa";
 }

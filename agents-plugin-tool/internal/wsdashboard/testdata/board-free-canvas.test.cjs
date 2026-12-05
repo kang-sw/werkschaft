@@ -422,15 +422,20 @@ function makeFreeCanvasWorld(spec, opts = {}) {
 test('releasing a composer mention lets the next scroll evict its parked topic', () => {
   const spec = Array.from({ length: 30 }, (_, i) => ({ topic: `t${i}`, height: 450 }));
   const { ctx, nodes, bcol } = makeFreeCanvasWorld(spec);
-  vm.runInContext(selectionsSrc.match(/^  function hideMention\(keep, keepImages\) \{[\s\S]*?^  \}/m)[0], ctx);
+  vm.runInContext(selectionsSrc.match(/^  function hideMention\(keep\) \{[\s\S]*?^  \}/m)[0], ctx);
   const source = nodes[4];
   const frame = makeEl('iframe', { cls: ['doc-frame'] });
   ctx.WsBoardAnchor.select(source, { smooth: false });
   source.querySelector('.tdoc').appendChild(frame);
-  Object.assign(ctx, { mpend: { frame }, mnote: null, mbtn: null, cimgs: null });
+  let popupOpen = true;
+  Object.assign(ctx, {
+    mpend: { frame }, mnote: null, mimgs: null, mbtn: null, cimgs: null, mcomposing: false,
+    boardPopup: { isOpen: () => popupOpen, currentTarget: () => ({ kind: 'selection' }), reset: () => { popupOpen = false; } },
+  });
   ctx.WsBoardAnchor.select(nodes[16], { smooth: false });
   assert.equal(source.getAttribute('data-wb-offwindow'), 'parked');
   ctx.hideMention();
+  assert.equal(popupOpen, false, 'releasing the selection resets its popup');
   bcol.scrollTop += 12;
   ctx.BoardViewport.invalidate(4, true);
   assert.equal(source.getAttribute('data-wb-offwindow'), 'hidden');

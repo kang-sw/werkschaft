@@ -173,7 +173,14 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 	}
-	_, tail, _ := jobs.Tail(owner, v.ID, 0)
+	previewBytes := 0
+	if v.Outcome == execjob.OutcomeDone {
+		// Match exec.tail's bytes argument: omitted, invalid, and non-positive
+		// values use the 4 KiB default, while Hosted.Tail applies the 64 KiB
+		// ceiling. Async launches have no completion preview yet.
+		previewBytes = intFromArgument(args["max_bytes"], 0)
+	}
+	_, tail, _ := jobs.Tail(owner, v.ID, previewBytes)
 	return toolTextResponse(id, formatHostedView(v, tail, launchHeader(v)), nil)
 }
 

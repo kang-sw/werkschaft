@@ -61,11 +61,11 @@
 .cattach .li { width: 16px; height: 16px; stroke-width: 1.9; }
 .cfile[hidden] { display: none; }
 .csend-wrap { position: relative; display: inline-flex; align-items: stretch; }
-.csend, .wbmention button { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 10px; cursor: pointer; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
+.csend { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 10px; cursor: pointer; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
 .csend { width: 34px; padding: 0; box-sizing: border-box; }
-.csend:hover, .wbmention button:hover { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); }
-.csend:focus-visible, .wbmention button:focus-visible { outline: 1.5px solid var(--wb-primary); }
-.csend .i, .wbmention button .i { width: 17px; height: 17px; }
+.csend:hover:hover { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); }
+.csend:focus-visible:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.csend .i .i { width: 17px; height: 17px; }
 /* Variant B temporary multiline send button: 2-row stack + sibling corner revert */
 .csend.is-multiline { width: 48px; padding: 3px 3px; flex-direction: column; gap: 2px; background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 48%, transparent); }
 .csend.is-multiline:hover { background: color-mix(in srgb, var(--wb-primary) 30%, var(--wb-card)); }
@@ -144,17 +144,11 @@ section.selection-bundle > .thumbs { margin: 0; padding: 0 10px 8px; }
 .selection-chip > .selection-images { flex-basis: 100%; }
 .selection-images { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin-top: 6px; }
 .selection-images:empty { display: none; }
-/* The selection note stays next to its attach action, within the viewport. */
-.wbmention { position: fixed; z-index: var(--z-popovers, 60); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; box-sizing: border-box; width: 320px; max-width: calc(100vw - 8px); padding: 6px; border: 1px solid var(--wb-line); border-radius: 12px; color: var(--wb-fg); background: var(--wb-card); box-shadow: var(--wb-shadow-hi); }
-.wbmention-note { flex: 1 1 180px; min-width: 0; width: 0; box-sizing: border-box; resize: none; max-height: 30vh; padding: 5px 7px; border: 1px solid var(--wb-line); border-radius: 7px; font: inherit; font-size: 12px; color: var(--wb-fg); background: var(--wb-bg); }
-.wbmention button { flex: none; align-self: stretch; gap: 5px; padding: 5px 10px; font: inherit; font-size: 12px; font-weight: 600; }
-.wbmention button .i { pointer-events: none; }
-.wbmention-note + .wsc-editor { flex: 1 1 180px; min-width: 0; max-height: 30vh; overflow: auto; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--wb-line); border-radius: 7px; font-size: 12px; color: var(--wb-fg); background: var(--wb-bg); white-space: pre-wrap; overflow-wrap: anywhere; }
-.wbmention > .selection-images { flex-basis: 100%; order: 1; margin-top: 0; }
-.wbmention .unimg { padding: 0; border-radius: 999px; align-self: auto; font-size: 13px; }
-.wbmention :focus-visible { outline-offset: 2px; }
-.wbmention-note:focus-visible { outline: 1.5px solid var(--wb-fg); }
-.wbmention[hidden], .wbmention [data-wbmention][hidden] { display: none; }
+/* Selection actions leave copying and normal board focus untouched. */
+.wbsel-chip { position: fixed; z-index: var(--z-popovers, 60); display: flex; gap: 4px; max-width: calc(100vw - 8px); padding: 4px; border-radius: 999px; color: var(--wb-fg); background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); }
+.wbsel-chip[hidden] { display: none; }
+.wbsel-chip button { border: 0; border-radius: 999px; background: transparent; color: inherit; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.wbsel-chip button:hover { background: var(--wb-wash); }
 .unchip { border: 0; background: transparent; color: var(--wb-muted-fg); cursor: pointer; font-size: 13px; line-height: 1; padding: 0 5px; border-radius: 999px; }
 .unchip:hover { background: var(--wb-muted); color: var(--wb-fg); }
 /* composer image chips and message thumbnails */
@@ -180,18 +174,6 @@ section.selection-bundle > .thumbs { margin: 0; padding: 0 10px 8px; }
 .txtfile-meta { font-size: 10.5px; line-height: 1.2; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inum, .thumbs .tnum { position: absolute; left: 2px; bottom: 2px; font-size: 10px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--wb-card) 85%, transparent); color: var(--wb-fg); pointer-events: none; }
 .composer.drop { outline: 2px dashed var(--wb-primary); outline-offset: -4px; }
-/* A board note's image chips: a row right after its note, aligned with it,
-   hidden while the note is closed. */
-.nimgs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.note + .wsc-editor { width: 100%; box-sizing: border-box; margin-top: 8px; font: inherit; line-height: 1.4; color: inherit; background: var(--wb-card); border: 0; border-bottom: 2px solid var(--wb-muted-fg); border-radius: 6px 6px 0 0; padding: 6px 9px; }
-.note + .wsc-editor:focus { outline: none; border-bottom-color: var(--wb-primary); }
-.arow > .note + .wsc-editor, .ckrow > .note + .wsc-editor { flex-basis: 100%; width: auto; margin: 0 10px 8px 34px; }
-.srow .note + .wsc-editor { flex-basis: 100%; margin-top: 4px; }
-.note[hidden] + .nimgs, .note[hidden] + .wsc-editor + .nimgs { display: none; }
-.arow > .nimgs, .ckrow > .nimgs { flex-basis: 100%; margin: 0 10px 8px 34px; }
-.srow > .nimgs { flex-basis: 100%; margin-top: 4px; }
-.tophead > .nimgs { margin: 0 10px 6px; }
-.topic.quiet > .tophead > .nimgs { margin: 0 6px 4px; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
 .thumbs .thumb { position: relative; display: block; }
 .thumbs .thumb img { display: block; width: 160px; height: 120px; max-width: 100%; border-radius: 6px; object-fit: contain; background: var(--wb-muted); }

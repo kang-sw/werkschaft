@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8596c15474161194
 sage-review-completeness-reviewed: 8596c15474161194
+completed: 2026-12-05
 ---
 
 # Remote Chat Tablet (PC Shared) & Mobile Two-Layout Redesign, Scan-to-Open QR Onboarding, and UX Hardening
@@ -172,6 +173,20 @@ Implement the additive T0 backend contract for official + custom PWA origin reso
   - Unit tests covering default vs custom `pwa_origin` persistence & reset, URL validation rejections (including `http://localhost`, query/fragment, userinfo, non-HTTPS), `FormatPWAPairURL` + `ParsePairURI` round-trip for both `#pair=...` and legacy `ws-pair://v1?...`, QR payload verification, and T0 downgrade/reopen regression (legacy positional `INSERT INTO bridge_serve VALUES(1,?,?,?,?,?)` succeeds under `PRAGMA user_version = 1` and preserves `bridge_pwa_config.pwa_origin`).
   - `GOOS=windows go vet ./...` inside `agents-plugin-tool/`.
 
+### Result (c56dd615b) - 2026-12-05
+
+- **Landed:** Implemented the additive T0 backend contract across `agents-plugin-tool/internal/wsremote/{pwa_origin.go,bridge_store.go,bridge.go,pairing.go,pwa_origin_test.go}` and `agents-plugin-tool/internal/wsdashboard/{remote_chat_routes.go,remote_pwa_origin_test.go}` (`c56dd615b`, with bare `?`/`#` & scheme-case polish in `0e96ab54d` and Go/TS loopback parity coverage in `68667a98b`):
+  - Added `DefaultPWAOrigin = "https://kang-sw.github.io/werkschaft/remote/"`, `ValidatePWAOrigin`, and `FormatPWAPairURL` enforcing `https://` or literal loopback `http://` via `netip.ParseAddr(...).IsLoopback()` (rejecting `http://localhost`, userinfo, queries, fragments, and opaque URLs).
+  - Persisted optional overrides in singleton table `bridge_pwa_config` (`PRAGMA user_version = 1` and 6-column `bridge_serve` preserved untouched) with RAM-cached `PWAOrigin()` / `PWAOriginOverride()` / `SetPWAOrigin(raw)` and additive `pwa_origin` / `pwa_origin_override` on `ServeStatusView`.
+  - Exposed `PUT /api/remote/serve/pwa-origin` returning updated `ServeStatusView` without disturbing active relay connections.
+  - Extended `ParsePairURI` to unwrap both `#pair=<base64url>` HTTPS/loopback URLs and legacy `ws-pair://v1?...`, kept `PairingCreateResult.PairURI` unchanged, added `PWAPairURL` and `PWAOrigin`, and encoded `pwa_pair_url` into the generated QR SVG.
+- **Verification:**
+  - `cd agents-plugin-tool && go test -race -count=1 ./internal/wsremote/...` — PASS (`ok 37.439s`; targeted PWA tests after `68667a98b`: `ok 1.668s`).
+  - `cd agents-plugin-tool && go test -race -count=1 ./internal/wsdashboard -run '^(TestRemote|TestPairing|TestBridgeStore)'` — PASS (`ok 6.994s`).
+  - `cd agents-plugin-tool && GOOS=windows go vet ./...` — PASS (exit 0).
+- **Decisions / Deviations:**
+  - Confirmed `netip.Addr.IsLoopback()` accepts IPv4 `127.0.0.0/8`, IPv6 `::1`, and IPv4-mapped IPv6 loopback (`::ffff:127.0.0.0/104`), and mirrored that exact boundary in Phase 2 TypeScript validation so daemon-accepted custom origins always round-trip cleanly in the PWA.
+
 ### Phase 2: Two-Layout (`tablet` | `mobile`) UI Redesign, Desktop Drawer Geometry, PWA Hardening & Visual Verification
 
 Rebuild the shared Remote Chat frontend (`agents-plugin-tool/frontend/src/remote-chat/`), desktop drawer shell (`dashboard-remote-chat.css/.js`), and static PWA bootstrap (`site/remote/index.html`, `remote-chat.ts`) to match the approved mockup (`ai-docs/assets/mockups/261205/remote-chat-tablet-mobile/index.html`) and close all four Phase 1 UX gaps.
@@ -194,3 +209,25 @@ Rebuild the shared Remote Chat frontend (`agents-plugin-tool/frontend/src/remote
   - `go test -race ./internal/wsi18n/... ./internal/wsdashboard -run '^(TestRemoteChat|TestRemoteSessionDirectory|TestRemoteLifecycle|TestRemoteTeardown|TestRemoteVerify|TestRemotePair)'`
   - Headless Chromium browser acceptance (`TestRemoteChatShellBrowser` (agents-plugin-tool/internal/wsdashboard/remote_chat_browser_test.go#L11-L11), `TestRemoteChatE2EBrowser`, `TestRemoteChatShortcut`) covering Desktop Drawer (rail unobstructed & draggable, scrim dismiss, split Serve + custom PWA URL override), Tablet PWA (`>= 768px`), Mobile PWA (`< 768px` push/pop, theme persistence across reload, `#pair=` auto-ingest + hash cleared, `gap_detected` banner), and Dark/Light themes — with side-by-side visual verification screenshots compared against `ai-docs/assets/mockups/261205/remote-chat-tablet-mobile/index.html`.
   - `GOOS=windows go vet ./...` inside `agents-plugin-tool/`.
+
+### Result (68667a98b) - 2026-12-05
+
+- **Landed:** Delivered the shared two-layout (`tablet` | `mobile`) Remote Chat redesign, desktop drawer scrim & responsive geometry, static PWA hardening, 11-locale i18n coverage, Chromium E2E acceptance, visual parity polish, and lite-review fixes (`17cd45198`, `65cffeb3f`, `0e96ab54d`, `754c89c7b`, `45974d718`, `b2978f075`, `0ac6538df`, `792bd00b5`, `68667a98b`):
+  - **Shared frontend (`agents-plugin-tool/frontend/src/remote-chat*`):** Introduced `RemoteLayoutMode` and orthogonal `RemoteHostCapabilities` preserving `MountedRemoteChat.mode` / `dataset.remoteChatMode` and adding `dataset.remoteChatLayout`; wired live `matchMedia('(min-width: 768px)')` switching preserving active chat and mapping `settings` to `chats`; built the split Serve pane with custom PWA Host URL override/reset, global top-right `.rc-drawer-close`, Mobile 3-tier push/pop messenger + Settings tab, Scan-to-Open confirmation modal with non-standalone home-screen guidance and one-tap link copy, dual-format `parsePairURI` with Go-parity loopback validation, dismissible `gap_detected` retention-gap banner, standalone theme persistence (`localStorage` `'theme'` + deduplicated `<meta name="theme-color">` `#111216`/`#e7e7e2`), non-blocking SW failure notice, non-`ko` fallback to `english`, and cleared mount-container loading text before mounting `.rc-root`.
+  - **Desktop drawer & static PWA (`dashboard.tmpl`, `dashboard-remote-chat.{css,js}`, `site/remote/{index.html,sw.js}`, `internal/wsi18n/tables/*.json`):** Added `#rc-scrim` positioned right of the Session Rail (`>= 1600px` and `:root.rail-open` `< 1600px`), responsive `.rc-drawer` width `min(820px, calc(100vw - var(--rail-w, 248px) - 24px))`, scrim-click dismiss, and typed localized bootstrap errors across all 11 locale tables (`js.remote.error.{storage,network,init}` and new `js.remote.text.*` keys). Placed `#pair=` capture + `history.replaceState` in a synchronous `<head>` script before `<link>` tags (retaining `initialPairPayload` in module closure across retries and deleting the temporary window handoff slot) and bumped `site/remote/sw.js` cache to `ws-remote-shell-v2`. Rebuilt dashboard (27) and static site (1) bundles cleanly without tracking generated `.mjs`.
+  - **Browser acceptance & review:** Updated `remote-chat.browser.cjs`, `remote-chat-e2e.browser.cjs`, `remote-chat-shortcut.test.cjs` (including `shFrameEscape` VM helper), and `remote_chat_e2e_browser_test.go` (`261205/remote-chat-tablet-mobile`), and added `remote-chat-redesign.browser.cjs` covering split Serve, custom/reset origin without relay disconnect, pre-network `#pair=` scrub + encrypted roundtrip, live `768px` resize, theme persistence, real relay stale-cursor `gap_detected` banner, and 14 paired live-vs-mockup visual captures.
+- **Verification:**
+  - `cd agents-plugin-tool/frontend && npm run verify && node build.mjs && node build.mjs --target=site` — PASS (875/875 tests, 27 dashboard bundles + 1 site bundle built).
+  - `cd agents-plugin-tool && go test -race -count=1 ./internal/wsi18n/... ./internal/wsremote/... && go test -race -count=1 ./internal/wsdashboard -run '^(TestRemote|TestPairing|TestBridgeStore)' && GOOS=windows go vet ./...` — PASS (`wsi18n` 74.468s, `wsremote` 37.439s, `wsdashboard` 6.994s; post-fix `wsremote` PWA race + Windows vet PASS).
+  - `cd agents-plugin-tool && WS_PLAYWRIGHT_MODULE=... go test -v -count=1 ./internal/wsdashboard -run '^(TestRemoteChatShellBrowser|TestRemoteChatE2EBrowser)$'` — PASS (`TestRemoteChatShellBrowser` 8.51s, `TestRemoteChatE2EBrowser` 17.77s).
+  - Visual parity comparison against `ai-docs/assets/mockups/261205/remote-chat-tablet-mobile/index.html` across all 14 paired captures (28 PNGs: Desktop Drawer `1440x900` active dark/light, empty dark, serve dark, gap dark; Tablet PWA `1024x768` active dark/light, empty dark, gap dark; Mobile PWA `390x844` list dark, chat dark/light, settings dark, gap dark) — 14/14 match after fixing the PWA boot loading-text leak (`0ac6538df`) and 6 CSS polish gaps (`792bd00b5`).
+  - Independent lite review (`0c20f33c-01-findings.md`): 0 Critical, 2 Important (head `#pair=` scrub ordering before `<link>` tags; Go/TS literal loopback parity) — both resolved and re-verified in `68667a98b`.
+  - Hygiene: `git diff --check` clean, LF-only, zero added `time.Sleep` in Go diff, all 37 non-exempt modified/new files `< 40,960 B` (`dashboard.tmpl` and 11 `internal/wsi18n/tables/*.json` tables use baseline size exemptions), zero tracked generated `.mjs` or `.plans/` files.
+- **Decisions / Deviations:**
+  - Widened `.rc-shell` icon rail from `52px` to `58px` (`792bd00b5`) to prevent awkward mid-syllable Korean label wrapping (`백업/가져오기`) on Tablet PWA while preserving `248px` middle pane and responsive drawer clearance.
+  - Preserved single-element `<article class="rc-msg-row">` keyed reconciliation and guarded optional DOM methods (`createElementNS`/`classList`) in `ui-icons.ts` for compatibility with lightweight DOM unit-test stubs.
+
+
+## Resolution (2026-12-05)
+
+Completed both phases on `impl/develop/zap-zen-rage` (`a4893ea93..68667a98b`): T0 additive custom PWA origin override and Scan-to-Open `#pair=` pairing contract, shared two-layout (`tablet` | `mobile`) Remote Chat UI redesign with orthogonal host capabilities, unobstructed desktop drawer scrim & responsive geometry, static PWA hardening (synchronous `<head>` `#pair=` scrub before resource links, `ws-remote-shell-v2`, typed localized errors across all 11 locales), and all 4 Phase 1 UX gaps. Verified across frontend (`875/875`), Go `-race` (`wsi18n`, `wsremote`, `wsdashboard`), `GOOS=windows go vet ./...`, Chromium shell/E2E acceptance, 14/14 side-by-side live-vs-mockup visual comparisons, and independent lite review with all findings resolved.

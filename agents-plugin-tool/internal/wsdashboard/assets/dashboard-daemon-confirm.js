@@ -2,7 +2,7 @@
   // Mutating ws/daemon.* single and bundle confirmations render in a top-level
   // shell slot ([data-daemon-confirm]) clear of the OpenAI consent banner, or
   // dock in a visible Companion Messenger / conversation pane. Timed grants
-  // render as the pane's .composer > .cbadges pill, the messenger's slim strip
+  // render as the pane's .convo-shell > .cbadges pill, the messenger's slim strip
   // or the shell fallback dock. Anti-self-approval: every surface carries
   // data-ws-dom-exclude="1"; every decision/revoke needs event.isTrusted.
   var dcBanner = doc.querySelector("section[data-daemon-confirm]");
@@ -82,14 +82,14 @@
     try {
       var fd = frame && frame.contentDocument;
       if (fd && typeof fd.querySelector === "function") {
-        var fcb = fd.querySelector(".composer > .cbadges") || fd.querySelector(".cbadges");
+        var fcb = fd.querySelector(".convo-shell > .cbadges") || fd.querySelector(".cbadges");
         if (fcb && !fcb.hidden) {
           var fhost = (typeof fcb.querySelector === "function" && fcb.querySelector(".sbwrap")) || fcb;
           return { cbadges: fcb, host: fhost, targetDoc: fcb.ownerDocument || fd };
         }
       }
     } catch (e) {}
-    var cb = doc.querySelector(".composer > .cbadges") || doc.querySelector(".cbadges");
+    var cb = doc.querySelector(".convo-shell > .cbadges") || doc.querySelector(".cbadges");
     if (cb && !cb.hidden) {
       var host = (typeof cb.querySelector === "function" && cb.querySelector(".sbwrap")) || cb;
       return { cbadges: cb, host: host, targetDoc: cb.ownerDocument || doc };
@@ -960,7 +960,7 @@
       dcUnmountGrantSurface("messenger");
     }
 
-    // 2. Regular Session Pane pill inside .composer > .cbadges (or its .sbwrap)
+    // 2. Regular Session Pane pill inside .convo-shell > .cbadges (or its .sbwrap)
     if (paneTarget) {
       var pHost = paneTarget.host;
       var pDoc = paneTarget.targetDoc || doc;

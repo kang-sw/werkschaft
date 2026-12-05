@@ -80,12 +80,45 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         const root = document.documentElement; root.setAttribute('data-desktop-titlebar', '1'); document.querySelector('.dwrap > .top').style.setProperty('--sh-right-w', '140px');
         const trigger = document.getElementById('rc-trigger-btn'), slot = document.getElementById('slot-top-right');
         const rect = trigger.getBoundingClientRect(), right = slot.getBoundingClientRect().right;
-        const result = { clearance: right - rect.right, viewportClearance: innerWidth - rect.right, x: rect.x, hit: trigger.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)), slot: getComputedStyle(slot).pointerEvents, button: getComputedStyle(trigger).pointerEvents };
+        const result = { clearance: right - rect.right, viewportClearance: innerWidth - rect.right, x: rect.x, hit: trigger.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)), frameInset: getComputedStyle(document.querySelector('.tb-frame-inset')).pointerEvents, slot: getComputedStyle(slot).pointerEvents, button: getComputedStyle(trigger).pointerEvents };
         root.setAttribute('data-fdim', '1'); result.dim = getComputedStyle(trigger).pointerEvents; root.removeAttribute('data-fdim');
         window.__remoteRoot = document.querySelector('.rc-root');
         return result;
       });
-      assert.ok(Math.abs(geometry.clearance) < 1); assert.ok(Math.abs(geometry.viewportClearance - 8) < 1); assert.equal(geometry.hit, true); assert.equal(geometry.slot, 'none'); assert.equal(geometry.button, 'auto'); assert.equal(geometry.dim, 'none');
+      assert.ok(Math.abs(geometry.clearance) < 1); assert.ok(Math.abs(geometry.viewportClearance - (8 + 138)) < 1); assert.equal(geometry.hit, true); assert.equal(geometry.frameInset, 'none'); assert.equal(geometry.slot, 'auto'); assert.equal(geometry.button, 'auto'); assert.equal(geometry.dim, 'none');
+      assert.equal(await page.locator('#rc-drawer-host').getAttribute('data-remote-chat-mode'), 'desktop');
+      assert.equal(await page.locator('#rc-drawer-host').getAttribute('data-remote-chat-layout'), 'tablet');
+      for (const width of [1680, 1100]) {
+        await page.setViewportSize({ width, height: 1000 });
+        if (width === 1100 && !await page.evaluate(() => document.documentElement.classList.contains('rail-open'))) {
+          await page.locator('#railbtn').click();
+          await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
+        }
+        await page.locator('#rail').evaluate(async e => { await Promise.all(e.getAnimations().map(a => a.finished)); });
+        const rail = await page.locator('#rail').boundingBox();
+        const scrim = await page.locator('#rc-scrim').boundingBox();
+        const drawer = await page.locator('#rc-drawer').boundingBox();
+        assert.ok(rail.x >= 0, JSON.stringify({ width, rail }));
+        console.log(theme + ': rail geometry ' + JSON.stringify({ width, rail, scrim, drawer }));
+        assert.ok(scrim.x >= rail.x + rail.width - 1, JSON.stringify({width,rail,scrim,drawer}));
+        assert.ok(drawer.x >= rail.x + rail.width - 1);
+        assert.equal(await page.locator(row('discuss')).evaluate(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), true);
+      }
+      await page.keyboard.press('Control+Backquote');
+      await page.waitForFunction(() => !document.documentElement.classList.contains('rail-open'));
+      await page.locator('#rail').evaluate(async e => { await Promise.all(e.getAnimations().map(a => a.finished)); });
+      await page.setViewportSize({ width: 1680, height: 1000 });
+      await page.locator('#rc-scrim').click({ position: { x: 5, y: 80 } });
+      await page.locator('#rc-drawer').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#rc-scrim').isVisible(), false);
+      for (const name of ['Chats', 'Address book', 'Serve']) {
+        await page.locator('#rc-trigger-btn').click();
+        await page.locator('.rc-icon-rail').getByRole('button', { name, exact: true }).click();
+        await page.locator('.rc-drawer-close').click();
+        await page.locator('#rc-drawer').waitFor({ state: 'hidden' });
+        assert.equal(await page.locator('#rc-scrim').isVisible(), false);
+      }
+      await page.locator('#rc-trigger-btn').click();
       assert.equal(await page.locator('.rc-shell').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 3);
       // Keyboard hiding retains the same mounted root and socket; a frame can reopen it.
       await page.keyboard.press('Alt+r'); assert.equal(await page.locator('#rc-drawer').isVisible(), false);
@@ -159,6 +192,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       }, theme === 'dark' ? 'execfive' : 'sosterm');
       await page.waitForFunction(() => Array.from(document.querySelectorAll('#r-rail .rs[data-rid]'), el => el.dataset.rid).join(',') !== window.__railOrder);
       await page.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="discuss"]')?.dataset.remoteBinding === 'remote_bound');
+      await page.locator('.rc-icon-rail').getByRole('button', { name: 'Chats', exact: true }).click();
       // Multi-level payloads select only active rows, even under nested groups.
       await page.locator('#rc-trigger-btn').click();
       for (const [selector, kind] of [[row('cirow') + ' .rid', 'session'], ['#r-rail .wthd .br', 'branch'], ['#r-rail .wsbar .nm', 'workspace']]) {

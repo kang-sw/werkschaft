@@ -181,8 +181,9 @@
     wconsoles = hc.concat(wconsoles);
     // Any restored voice-dictated message marks the merged draft; a restored
     // command (never voice-marked) leaves no marker behind.
-    if (cmd) voiceInput = false;
-    else if (list.some(function (res) { return !!res.voiceInput; })) voiceInput = true;
+    if (cmd) composerVoiceInput = voiceInputDismissed = voiceInput = false;
+    else if (list.some(function (res) { return !!res.voiceInput; })) { composerVoiceInput = true; voiceInputDismissed = false; }
+    if (!cmd) recomputeVoiceInput({ skipRender: true, skipDraft: true });
     renderChips();
     if (cmd) {
       if (ctext.value.trim()) setCommand(cmd.name, cmd.args || "");
@@ -191,20 +192,20 @@
     }
     if (astext) noteWarn(wsT("js.cmd.astext"));
   }
-  // restoreTopics puts returned topic notes back on their topics' notes,
-  // after any text a note holds now, through the input path a typed edit
-  // takes; it returns a "[topic] note" line for each topic no longer on the
-  // board, which the caller keeps in the composer text so no note is lost.
+  // Restore returned topic notes after the text already held in the store.
+  // A topic no longer on the board comes back as a "[topic] note" line in
+  // the composer text so its note is not lost.
   function restoreTopics(list) {
     var stray = [];
     list.forEach(function (tn) {
+      var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === tn.topic; })[0];
       var n = topicNote(tn.topic), note = (tn.note || "").trim();
       if (!note) return;
-      if (!n) { stray.push("[" + tn.topic + "] " + note); return; }
-      var cur = n.value.trim();
+      if (!topic) { stray.push("[" + tn.topic + "] " + note); return; }
+      var cur = n ? n.text.trim() : "";
       if (cur === note || cur.indexOf(note) >= 0) return;
-      openNote(n, { note: cur ? cur + "\n" + note : note });
-      n.dispatchEvent(new Event("input", { bubbles: true }));
+      window.WsBoardNotes.set("topic:" + tn.topic, { note: cur ? cur + "\n" + note : note, voiceInput: !!(tn.voiceInput || n && n.voiceInput) });
+      syncBoardNote(topic);
     });
     return stray;
   }

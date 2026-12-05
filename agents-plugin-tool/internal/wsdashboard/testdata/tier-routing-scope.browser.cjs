@@ -40,10 +40,12 @@ const [login, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID] = process.a
 
     await setScope('project');
     assert.equal(await card.locator('.scope-box').count(), 0, 'per-card scope bar is removed on project');
-    assert.equal(await badge(), 'inherit');
+    assert.equal(await badge(), null);
     assert.match(await card.locator('[data-tier-scope-ident=project]').textContent(), /devenv/);
     assert.equal(await card.locator('[data-tier-save-path]').textContent(), projectPath);
-    assert.match(await card.locator('.prec').textContent(), /devenv.*Global.*Package defaults/s);
+    assert.match(await card.locator('[data-tier-scope-ident]').getAttribute('title'), /Project.*Global.*Package defaults/);
+    assert.equal(await card.locator('.scope-bar, .prec, .scope-badge.glob, [data-tier-caller], [data-tier-lead]').count(), 0);
+    assert.equal(await card.locator('.status').textContent(), '', 'valid inheriting scope has no status badge');
 
     // 2. Unsupported repo/session scopes render read-only banner with zero tier-routing requests and links back to Global/Project.
     const unsupportedReqs = [];
@@ -77,7 +79,7 @@ const [login, projectPath, project2Path, ws1ID, ws2ID, wt1ID, wt2ID] = process.a
     await page.goto(`${origin}/settings?scope=project&target=${encodeURIComponent(ws2ID)}&worktree=${encodeURIComponent(wt2ID)}&section=tier_routing`);
     await card.locator('[data-tier-scope-ident=project]').waitFor();
     await card.locator('.node').first().waitFor();
-    assert.equal(await badge(), 'inherit', 'second workspace does not inherit first workspace project override');
+    assert.equal(await badge(), null, 'second workspace does not inherit first workspace project override');
     assert.match(await card.locator('[data-tier-scope-ident=project]').textContent(), /second-app/);
     assert.equal(await card.locator('[data-tier-save-path]').textContent(), project2Path);
 

@@ -57,9 +57,9 @@
         var row = b.closest(".ckrow"), on = b.getAttribute("aria-pressed") !== "true";
         setNo(row, on);
         if (on) {
-          var box = row.querySelector("label.ck > input"), n = row.querySelector("textarea.note");
+          var box = row.querySelector("label.ck > input");
           if (box) box.checked = false;
-          if (n) { n.hidden = false; grow(n); n.focus(); }
+          openBoardNote(b);
         }
         build();
       });
@@ -70,29 +70,27 @@
         build();
       });
     });
-    q("button.note-toggle", root).forEach(function (t) {
-      if (once(t)) t.addEventListener("click", function () {
-        var n = t.closest(".card, .arow, .ckrow, .srow").querySelector("textarea.note");
-        n.hidden = !n.hidden; if (!n.hidden) { grow(n); n.focus(); }
-      });
+    q("button[data-bpc-trigger]", root).forEach(function (t) {
+      if (t.classList.contains("no-toggle")) return;
+      if (once(t)) t.addEventListener("click", function () { openBoardNote(t); });
     });
-    // A topic's pen opens the note under its bar: a comment or question on
-    // the topic as a whole, which the reply carries as a "[topic]^text" line.
-    q("button.tnote-toggle", root).forEach(function (t) {
-      if (once(t)) t.addEventListener("click", function () {
-        var n = t.closest(".topic").querySelector("textarea.tnote");
-        n.hidden = !n.hidden; if (!n.hidden) { grow(n); n.focus(); }
+    q(".bpc-pill-slot[data-bpc-key]", root).forEach(function (slot) {
+      if (once(slot)) slot.addEventListener("click", function (e) {
+        var pill = e.target.closest(".bpc-pending-pill");
+        if (pill) openBoardNote(pill);
       });
     });
     q("button[data-tbar-ask]", root).forEach(function (chip) {
       if (once(chip)) chip.addEventListener("click", function () { jumpToAsks(chip); });
     });
-    q("textarea.note, label.ack > input", root).forEach(function (el) {
+    q("label.ack > input", root).forEach(function (el) {
       if (!once(el)) return;
-      if (el.classList.contains("note")) el.addEventListener("input", function () { grow(el); });
       el.addEventListener("input", function () { buildSoon(el); });
       el.addEventListener("change", build);
     });
+    window.WsBoardNotes.syncPills(root);
+    var popup = window.BoardPopupComposer.shared();
+    if (popup.isOpen()) popup.reanchor(root);
     inPageLinks(root);
   }
   // Status badges are navigation only; draft controls stay untouched.
@@ -106,9 +104,9 @@
     var target = q(".card.policy[data-id], .ckrow[data-id]:not([data-assumed]), .arow[data-id]", asks).find(function (el) {
       var ack = el.classList.contains("arow");
       var box = el.querySelector("label.ack > input, label.ck > input");
-      var note = el.querySelector("textarea.note");
+      var note = itemNote(el);
       var answered = !!(el.querySelector('.opt[data-opt][aria-pressed="true"]') || (box && box.checked) ||
-        el.hasAttribute("data-no") || (note && note.value.trim()) ||
+        el.hasAttribute("data-no") || note.trim() ||
         el.classList.contains("sent-sent") || el.classList.contains("sent-held"));
       var held = window.wbPill && window.wbPill.isHeld ? window.wbPill.isHeld(el) : el.classList.contains("wb-held");
       if (state === "ack") return ack && !answered;
@@ -126,8 +124,91 @@
     var b = row.querySelector("button.no-toggle");
     if (b) b.setAttribute("aria-pressed", on ? "true" : "false");
     if (on) row.setAttribute("data-no", ""); else row.removeAttribute("data-no");
+    var key = "item:" + row.getAttribute("data-id"), kind = on ? "reject" : "check";
+    var store = window.WsBoardNotes, entry = store.get(key);
+    q(".bpc-pill-slot[data-bpc-key]", row).forEach(function (slot) { slot.setAttribute("data-bpc-kind", kind); });
+    if (entry) {
+      entry.kind = kind;
+      entry.keepEmpty = true;
+      store.set(key, entry);
+    }
+    var popup = window.BoardPopupComposer.shared(), target = popup.currentTarget();
+    store.syncPills(doc);
+    if (target && target.key === "item:" + row.getAttribute("data-id")) {
+      popup.open({ key: target.key, kind: on ? "reject" : "check", title: checkTitle(on), preventFocus: true });
+    }
   }
-  // Size a note textarea to its content; scrollHeight is 0 while hidden.
+  function itemNote(row) {
+    return window.WsBoardNotes.getText("item:" + row.getAttribute("data-id"));
+  }
+  function checkTitle(reject) {
+    var key = reject ? "js.bpc.title.reject" : "js.bpc.title.check";
+    var text = window.wsT ? window.wsT(key) : key;
+    return text !== key ? text : reject ? "Rejection reason" : "Check note";
+  }
+  function noteTrigger(key) {
+    return q("button[data-bpc-trigger]").find(function (el) {
+      return el.getAttribute("data-bpc-key") === key && !el.classList.contains("no-toggle");
+    });
+  }
+  function openBoardNote(trigger) {
+    var key = typeof trigger === "string" ? trigger : trigger && trigger.getAttribute("data-bpc-key");
+    var pen = noteTrigger(key);
+    if (!pen) return;
+    var row = pen.closest(".card, .arow, .ckrow, .srow");
+    var topicEl = pen.closest("section.topic");
+    var topic = topicEl ? topicEl.getAttribute("data-topic") : "";
+    var itemId = row ? row.getAttribute("data-id") : "";
+    var kind = pen.getAttribute("data-bpc-kind");
+    if (kind === "check") kind = row.hasAttribute("data-no") ? "reject" : "check";
+    var store = window.WsBoardNotes, entry = store.get(key);
+    function changed(state, discard) {
+      if (discard) store.delete(key);
+      else store.set(key, {
+        kind: state.target.kind, topic: topic, id: itemId, text: state.text,
+        voiceInput: state.voiceInput, capsules: state.capsules, mentions: state.commentMentions,
+        keepEmpty: state.hasAttachments
+      });
+      store.syncPills(doc);
+      var owner = noteTrigger(key) || doc;
+      owner.dispatchEvent(new CustomEvent("wb:note-change", {
+        bubbles: true, detail: { key: key, topic: topic, itemId: itemId, reason: state.reason }
+      }));
+    }
+    var popup = window.BoardPopupComposer.shared();
+    popup.open({
+      key: key, kind: kind, topic: topic, itemId: itemId,
+      title: kind === "check" || kind === "reject" ? checkTitle(kind === "reject") : pen.getAttribute("data-bpc-title"),
+      placeholder: pen.getAttribute("data-bpc-placeholder") || undefined,
+      value: entry ? entry.text : "", capsules: entry ? entry.capsules : [],
+      commentMentions: entry ? entry.mentions : [], voiceInput: !!(entry && entry.voiceInput),
+      anchorEl: pen, anchorSelector: 'button[data-bpc-key=' + JSON.stringify(key) + ']:not(.no-toggle)',
+      hasAttachments: function () {
+        var text = popup.isOpen() && popup.currentTarget() && popup.currentTarget().key === key
+          ? popup.getValue()
+          : store.getText(key);
+        return /\[Image #\d+\]/.test(text);
+      },
+      onInput: function (state) { changed(state, false); },
+      onApply: function (state) { changed(state, false); },
+      onClose: function (state) { changed(state, false); },
+      onDiscard: function (state) { changed(state, true); }
+    });
+    return popup;
+  }
+  window.wbOpenBoardNote = openBoardNote;
+  window.wbBuildReply = build;
+  // Keep one listener across board script reloads; it resolves current reply
+  // controls and DOM owners rather than retaining a removed topic.
+  if (!doc.wbNoteChangeBound) {
+    doc.wbNoteChangeBound = true;
+    doc.addEventListener("wb:note-change", function (e) {
+      if (e.detail && e.detail.reason === "input" && e.target.closest) buildSoon(e.target);
+      else build();
+    });
+  }
+
+  // Size the standalone reply textarea to its content.
   // Skip hidden backing textareas owned by WsCapsules so typing does not force a layout flush.
   function grow(n) {
     if (n.classList && n.classList.contains("wsc-backing")) return;
@@ -188,32 +269,17 @@
     replyEls();
     if (!ta) return;
     var items = [];
-    q(".card.policy[data-id]").forEach(function (card) {
-      var pick = card.querySelector('.opt[data-opt][aria-pressed="true"]');
-      var noteEl = card.querySelector("textarea.note");
-      items.push({ id: card.getAttribute("data-id"), answer: pick ? pick.getAttribute("data-opt") : "", note: noteEl ? noteEl.value : "" });
-    });
-    // A check is "ok" by its box or "no" by its x, one at a time; an assumed
-    // check, locked like a settled row, sends its note alone.
-    q(".ckrow[data-id]").forEach(function (row) {
-      var box = row.querySelector("label.ck > input"), noteEl = row.querySelector("textarea.note");
-      var answer = row.hasAttribute("data-no") ? "no" : box && box.checked ? "ok" : "";
-      var note = noteEl ? noteEl.value : "";
-      if (!scope || scope.contains(row)) row.classList.toggle("staged", !!(answer || note.trim()));
+    q(".card.policy[data-id], .ckrow[data-id], .arow[data-id], .srow[data-id]").forEach(function (row) {
+      var pick = row.querySelector('.opt[data-opt][aria-pressed="true"]');
+      var box = row.querySelector("label.ack > input, label.ck > input");
+      var answer = row.hasAttribute("data-no") ? "no" : pick ? pick.getAttribute("data-opt") : box && box.checked ? "ok" : "";
+      var note = itemNote(row);
+      if (row.classList.contains("ckrow") && (!scope || scope.contains(row))) row.classList.toggle("staged", !!(answer || note.trim()));
       items.push({ id: row.getAttribute("data-id"), answer: answer, note: note });
     });
-    // An acknowledgement is "ok"; with a note it leaves the ok group.
-    q(".arow[data-id]").forEach(function (row) {
-      var on = row.querySelector("label.ack > input").checked;
-      items.push({ id: row.getAttribute("data-id"), answer: on ? "ok" : "", note: row.querySelector("textarea.note").value });
-    });
-    // An assumed item reads as settled; its pen still takes a veto or a
-    // comment, sent as a note alone.
-    q(".srow[data-id]").forEach(function (row) {
-      items.push({ id: row.getAttribute("data-id"), answer: "", note: row.querySelector("textarea.note").value });
-    });
-    var topics = q("textarea.tnote").map(function (n) {
-      return { topic: n.getAttribute("data-topic"), note: n.value };
+    var topics = q("section.topic[data-topic]").map(function (topic) {
+      var name = topic.getAttribute("data-topic");
+      return { topic: name, note: window.WsBoardNotes.getText("topic:" + name) };
     });
     var text = window.wbAnswers.block(items, topics);
     ta.value = text;

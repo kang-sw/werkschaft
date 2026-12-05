@@ -118,7 +118,6 @@
     panelRows = panels.map(function (p) {
       var sum = p.querySelector(':scope > summary'), topic = p.closest('section.topic');
       var head = topic && topic.querySelector(':scope > .tophead');
-      if (ro) { ro.observe(p); if (head) ro.observe(head); }
       var sizes = panelSizeCache.get(p) || { comp: 0, compact: 0 };
       var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
       return { panel: p, sum: sum, start: a.top - origin + scroll,
@@ -335,31 +334,33 @@
     reflow();
   }
   var ro = window.ResizeObserver ? new ResizeObserver(onResize) : null;
-  var roTargets = typeof Set === "function" ? new Set() : null;
+  // ResizeObserver delivers an initial entry for every newly observed target.
+  // Keep the registration set stable so that delivery causes one reflow for
+  // new geometry, not a disconnect/reobserve loop on every dirty pass.
+  var observedLayoutTargets = typeof Set === "function" ? new Set() : null;
   function observeLayoutTargets() {
     if (!ro) return;
-    if (!roTargets) {
+    if (!observedLayoutTargets) {
       ro.disconnect();
       ro.observe(box);
       host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
       Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) ro.observe(c); });
       return;
     }
-    var next = new Set();
-    next.add(box);
+    var next = new Set([box]);
     host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { next.add(p); });
     Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) next.add(c); });
-    var changed = next.size !== roTargets.size;
-    if (!changed) next.forEach(function (el) { if (!roTargets.has(el)) changed = true; });
+    var changed = next.size !== observedLayoutTargets.size;
+    if (!changed) next.forEach(function (el) { if (!observedLayoutTargets.has(el)) changed = true; });
     if (!changed) return;
     if (typeof ro.unobserve === "function") {
-      roTargets.forEach(function (el) { if (!next.has(el)) ro.unobserve(el); });
-      next.forEach(function (el) { if (!roTargets.has(el)) ro.observe(el); });
+      observedLayoutTargets.forEach(function (target) { if (!next.has(target)) ro.unobserve(target); });
+      next.forEach(function (target) { if (!observedLayoutTargets.has(target)) ro.observe(target); });
     } else {
       ro.disconnect();
-      next.forEach(function (el) { ro.observe(el); });
+      next.forEach(function (target) { ro.observe(target); });
     }
-    roTargets = next;
+    observedLayoutTargets = next;
   }
   observeLayoutTargets();
 
@@ -394,7 +395,7 @@
     if (raf > 0) cancelAnimationFrame(raf);
     raf = 0;
     if (ro) ro.disconnect();
-    if (roTargets) roTargets.clear();
+    if (observedLayoutTargets) observedLayoutTargets.clear();
     if (mo) mo.disconnect();
     host.removeEventListener("toggle", reflow, true);
     st.host = null;

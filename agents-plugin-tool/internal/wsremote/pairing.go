@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -63,6 +64,14 @@ func FormatPairURI(p PairURI) (string, error) {
 
 func ParsePairURI(raw string) (PairURI, error) {
 	var p PairURI
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "ws-pair://") {
+		decoded, err := unwrapPWAPairURL(raw)
+		if err != nil {
+			return p, err
+		}
+		raw = decoded
+	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "ws-pair" || u.Host != "v1" || u.User != nil || u.Path != "" || u.Fragment != "" || u.Opaque != "" {
 		return p, errors.New("wsremote: invalid pair URI")
@@ -306,6 +315,8 @@ func OpenHostReplyBlob(devicePrivateKey, hostPublicKey []byte, hostID, code, cli
 // PairingCreateResult is the explicit localhost API response, including the
 // one-time pairing credential. Debug rendering remains redacted.
 type PairingCreateResult struct {
+	PWAPairURL  string    `json:"pwa_pair_url"`
+	PWAOrigin   string    `json:"pwa_origin"`
 	PairingCode string    `json:"pairing_code"`
 	PairURI     string    `json:"pair_uri"`
 	QRSVG       string    `json:"qr_svg"`
@@ -363,11 +374,16 @@ func (p *PairingManager) Create(ctx context.Context) (PairingCreateResult, error
 	if err != nil {
 		return result, err
 	}
-	svg, err := RenderQRSVG(uri)
+	origin := p.store.PWAOrigin()
+	pwaURL, err := FormatPWAPairURL(origin, uri)
 	if err != nil {
 		return result, err
 	}
-	return PairingCreateResult{code, uri, svg, expires}, nil
+	svg, err := RenderQRSVG(pwaURL)
+	if err != nil {
+		return result, err
+	}
+	return PairingCreateResult{PairingCode: code, PairURI: uri, QRSVG: svg, ExpiresAt: expires, PWAPairURL: pwaURL, PWAOrigin: origin}, nil
 }
 
 func (p *PairingManager) Approve(ctx context.Context, code, blob string) (PairedDevice, error) {

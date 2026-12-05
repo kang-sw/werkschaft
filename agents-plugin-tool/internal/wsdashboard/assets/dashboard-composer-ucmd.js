@@ -405,7 +405,7 @@
       else ucmdOpenPopover();
     });
 
-    var wrap = composer.querySelector(".cbadges .sbwrap") || composer.querySelector(".cbadges");
+    var wrap = ((composer.parentNode && composer.parentNode.querySelector(".cbadges .sbwrap")) || composer.querySelector(".cbadges .sbwrap")) || ((composer.parentNode && composer.parentNode.querySelector(".cbadges")) || composer.querySelector(".cbadges"));
     if (wrap) {
       var sb = $("bgbadge") || $("sbadge");
       wrap.insertBefore(ucmdBadge, sb && sb.parentNode === wrap ? sb.nextSibling : null);

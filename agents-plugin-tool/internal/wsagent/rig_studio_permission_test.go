@@ -2,11 +2,13 @@ package wsagent
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -86,7 +88,7 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 		{"codex-studio-std-read", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"studio.std_read\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"ref":"std:motion/nod"}}}`, true},
 		{"studio-unknown", "", "mcp__ws__studio_exec", `{}`, false},
 		{"other-ws-whiteboard", "", "mcp__ws__whiteboard_update", `{}`, false},
-		{"other-ws-mailbox", "", "mcp_ws_mailbox_send", `{"to":"x"}`, false},
+		{"ws-mailbox", "", "mcp_ws_mailbox_send", `{"to":"x"}`, true},
 		{"other-ws-agent", "", "mcp__ws__agent_spawn", `{}`, false},
 		{"other-ws-tickets", "", "mcp__ws__tickets_query", `{}`, false},
 		// M3: a path-less edits[] entry needs the call's own path to inherit.
@@ -131,6 +133,189 @@ func TestRigStudioRejectsRootedAndVolumePaths(t *testing.T) {
 				t.Fatalf("%s %q allowed", tool, p)
 			}
 		}
+	}
+}
+
+func TestRigStudioApprovalAttachmentsContainment(t *testing.T) {
+	sessionDir := t.TempDir()
+	packRoot := filepath.Join(sessionDir, "pack")
+	attachmentsDir := wsinbox.AttachmentsDir(wsinbox.Dir(sessionDir))
+	if err := os.MkdirAll(filepath.Join(attachmentsDir, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	attachment := filepath.Join(attachmentsDir, "img.png")
+	if err := os.WriteFile(attachment, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(attachmentsDir, "nested", "other.png"), []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "secret.png")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := Record{Root: packRoot, CompanionRole: companionRoleRigStudio}
+	read := func(tool, input string, roots ...string) bool {
+		return companionApprovalAllowsWithPolicy(PermissionPolicy{}, rec, ApprovalRequest{
+			Tool:  tool,
+			Input: json.RawMessage(input),
+		}, roots...)
+	}
+
+	for _, tc := range []struct {
+		name, tool, path string
+	}{
+		{"read-file", "read_file", attachment},
+		{"claude-read", "Read", attachment},
+		{"nested-canonicalized", "Read", filepath.Clean(filepath.Join(attachmentsDir, "nested", "other.png"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !read(tc.tool, `{"file_path":`+quoteStudio(tc.path)+`}`, attachmentsDir) {
+				t.Fatalf("read %s refused for %q", tc.tool, tc.path)
+			}
+		})
+	}
+	if !read("Read", `{"paths":["pack.json",`+quoteStudio(attachment)+`]}`, attachmentsDir) {
+		t.Fatal("read with pack and attachment paths refused")
+	}
+	if read("Read", `{"paths":[`+quoteStudio(attachment)+`,`+quoteStudio(outsideFile)+`]}`, attachmentsDir) {
+		t.Fatal("read with one outside path allowed")
+	}
+
+	for _, tool := range []string{"write_file", "Edit"} {
+		if read(tool, `{"file_path":`+quoteStudio(attachment)+`,"content":"overwrite"}`, attachmentsDir) {
+			t.Fatalf("write %s to attachment allowed", tool)
+		}
+	}
+	if read("Read", `{"file_path":`+quoteStudio(outsideFile)+`}`, attachmentsDir) {
+		t.Fatal("unrelated outside read allowed")
+	}
+	if read("Read", `{"file_path":`+quoteStudio(attachmentsDir+string(filepath.Separator)+".."+string(filepath.Separator)+"other"+string(filepath.Separator)+"escape.png")+`}`, attachmentsDir) {
+		t.Fatal("attachment traversal read allowed")
+	}
+
+	outsideSubdir := filepath.Join(outside, "subdir")
+	if err := os.MkdirAll(outsideSubdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideSecret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideSecret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideChild := filepath.Join(outsideSubdir, "child.txt")
+	if err := os.WriteFile(outsideChild, []byte("child"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(attachmentsDir, "link")
+	if err := os.Symlink(outsideSubdir, link); err != nil {
+		t.Skip(err)
+	}
+	defer os.Remove(link)
+	for _, tc := range []struct {
+		name, tool, path string
+	}{
+		{"symlink-only-directory", "Read", link},
+		{"symlink-only-child", "read_file", link + string(filepath.Separator) + "child.txt"},
+		{"symlink-parent-existing-leaf", "Read", link + string(filepath.Separator) + ".." + string(filepath.Separator) + "secret.txt"},
+		{"symlink-parent-missing-leaf", "read_file", link + string(filepath.Separator) + ".." + string(filepath.Separator) + "nonexistent.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if read(tc.tool, `{"file_path":`+quoteStudio(tc.path)+`}`, attachmentsDir) {
+				t.Fatalf("symlink parent traversal read allowed: %q", tc.path)
+			}
+		})
+	}
+
+	missingAttachments := filepath.Join(sessionDir, "future", "attachments")
+	missingFile := filepath.Join(missingAttachments, "future.png")
+	if !read("Read", `{"file_path":`+quoteStudio(missingFile)+`}`, missingAttachments) {
+		t.Fatal("read below a not-yet-created attachment directory refused")
+	}
+}
+
+func TestCompanionPermissionWiresConversationAttachments(t *testing.T) {
+	sessionDir := t.TempDir()
+	attachmentsDir := wsinbox.AttachmentsDir(wsinbox.Dir(sessionDir))
+	if err := os.MkdirAll(attachmentsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	attachment := filepath.Join(attachmentsDir, "img.png")
+	if err := os.WriteFile(attachment, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &conv{dir: sessionDir}
+	roots := companionApprovalReadRoots(c)
+	if len(roots) != 1 || roots[0] != attachmentsDir {
+		t.Fatalf("conversation attachment roots = %#v, want [%q]", roots, attachmentsDir)
+	}
+	rec := Record{Root: filepath.Join(sessionDir, "pack"), CompanionRole: companionRoleRigStudio}
+	if !companionApprovalAllowsWithPolicy(PermissionPolicy{}, rec, ApprovalRequest{
+		Tool:  "read_file",
+		Input: json.RawMessage(`{"file_path":` + quoteStudio(attachment) + `}`),
+	}, roots...) {
+		t.Fatal("conversation attachment was not passed to Rig Studio approval")
+	}
+}
+
+type rigStudioApprovalProcess struct {
+	*fakeProc
+	answers []bool
+}
+
+func (p *rigStudioApprovalProcess) AnswerApproval(_ ApprovalRequest, allow bool, _ string) error {
+	p.answers = append(p.answers, allow)
+	return nil
+}
+
+func TestRigStudioSettleCompanionApprovalWiresConversationAttachments(t *testing.T) {
+	sessionDir := t.TempDir()
+	attachmentsDir := wsinbox.AttachmentsDir(wsinbox.Dir(sessionDir))
+	if err := os.MkdirAll(attachmentsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	attachment := filepath.Join(attachmentsDir, "img.png")
+	if err := os.WriteFile(attachment, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret.png")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proc := &rigStudioApprovalProcess{fakeProc: &fakeProc{
+		events: make(chan Event),
+		sent:   make(chan string, 1),
+	}}
+	c := &conv{
+		r:    &Runner{opts: Options{Backends: BuiltinBackendRegistrations(), Log: io.Discard}},
+		dir:  sessionDir,
+		proc: proc,
+		rec: Record{
+			Backend:       BackendClaude,
+			ReplyID:       "rig-studio",
+			Lead:          true,
+			Root:          filepath.Join(sessionDir, "pack"),
+			CompanionRole: companionRoleRigStudio,
+		},
+	}
+	for _, tc := range []struct {
+		id, path string
+		want     bool
+	}{
+		{"attachment", attachment, true},
+		{"outside", outside, false},
+	} {
+		err := c.settleCompanionApproval(ApprovalRequest{
+			ID:    tc.id,
+			Tool:  "Read",
+			Input: json.RawMessage(`{"file_path":` + quoteStudio(tc.path) + `}`),
+		})
+		if err != nil {
+			t.Fatalf("settle %s: %v", tc.id, err)
+		}
+	}
+	if got := proc.answers; len(got) != 2 || got[0] != true || got[1] != false {
+		t.Fatalf("approval answers = %#v, want [true false]", got)
 	}
 }
 

@@ -219,6 +219,11 @@ function flushHarness() {
     },
     noteWarn(s) { warnings.push(s); },
   };
+  Object.assign(ctx, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
+  });
   vm.createContext(ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
   const messageCount = () => calls.filter(c => c.kind === "message").length;
@@ -288,6 +293,11 @@ test("real outboxAcked sets steerFallback when an un-steered in-flight entry ack
       if (done) done(true);
     },
   };
+  Object.assign(ctx, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
+  });
   vm.createContext(ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  function outboxAcked("), deliverySrc.indexOf("  function outboxFail(")), ctx);
@@ -377,7 +387,12 @@ for (const outcome of ["saved", "abort", "switch", "exec"]) {
       sendMessageNow() { sent++; if (outcome !== "exec") ctx.deliverySequence++; },
       noteWarn() {}, window: {},
     };
-    vm.createContext(ctx);
+    Object.assign(ctx, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
+  });
+  vm.createContext(ctx);
     const wrapper = deliverySrc.slice(deliverySrc.indexOf("  var studioSendPending"), deliverySrc.indexOf("  function sendMessageNow("))
       .replace('import("/s/companion-rig-studio-author.mjs")', 'Promise.resolve(author)');
     vm.runInContext(wrapper, ctx);

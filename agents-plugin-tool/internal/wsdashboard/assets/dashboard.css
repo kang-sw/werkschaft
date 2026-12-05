@@ -33,7 +33,7 @@
   --wb-warn: #c27a00; --wb-warn-ink: #a35f00; --wb-hot: #d95d16;
   /* the warning tone on a toast, whose surface is the inverted text colour */
   --wb-toast-warn: #f2c06b;
-  --hud-glass: color-mix(in srgb, var(--wb-card) 82%, transparent);
+  --hud-glass: color-mix(in srgb, var(--wb-card) 69%, transparent);
   --hud-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 28%, transparent);
 }
@@ -55,7 +55,7 @@
   --wb-ok: #6cc39a; --wb-fail: #f0797e;
   --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c; --wb-hot: #fb923c;
   --wb-toast-warn: #9a5a00;
-  --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
+  --hud-glass: color-mix(in srgb, var(--wb-card) 60%, transparent);
   --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
 }
@@ -76,7 +76,7 @@
   --wb-ok: #6cc39a; --wb-fail: #f0797e;
   --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c; --wb-hot: #fb923c;
   --wb-toast-warn: #9a5a00;
-  --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
+  --hud-glass: color-mix(in srgb, var(--wb-card) 60%, transparent);
   --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
 }

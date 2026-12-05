@@ -258,8 +258,8 @@ function makeEnv() {
       body.appendChild(el);
       return el;
     },
-    attach(el) {
-      const handle = win.WsVoiceInput.attachField(el);
+    attach(el, opts) {
+      const handle = win.WsVoiceInput.attachField(el, opts);
       return handle;
     },
     key(el, type, init) { return fire(el, type, Object.assign({ key: " ", code: "Space", repeat: false }, init)); },
@@ -281,10 +281,14 @@ async function ready(env, ...els) {
 
 // ---- WsInput integration (static wiring that cannot run without the full bundle) ----
 
-test("all six shared WsInput surfaces opt into voice and the bundle loads the hub after the voice engine", () => {
-  ["dashboard-composer-pickers.js", "dashboard-composer-selections.js", "dashboard-composer.js",
-    "dashboard-companion-messenger.js", "memo.js", "dashboard-tracker-support.js"
+test("current shared WsInput surfaces opt into voice and the bundle loads the hub after the voice engine", () => {
+  ["dashboard-composer.js",
+    "memo.js", "dashboard-tracker-support.js"
   ].forEach(name => assert.match(read(name), /voice: true/));
+  const selections = read("dashboard-composer-selections.js");
+  assert.match(selections, /BoardPopupComposer\.shared\(/);
+  assert.match(selections, /attachEditor:[\s\S]*?voice: false/);
+  assert.match(selections, /attachVoice:[\s\S]*?WsVoiceInput\.attachField\(ta, \{/);
   const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
   assert.ok(pages.indexOf('"dashboard-voice.js"') < pages.indexOf('"dashboard-voice-field.js"'));
 });
@@ -439,36 +443,22 @@ test("floating capsule CSS: token-relative z-index, whisper edge, no border", ()
 
 // ---- Selection popover (mnote) ----
 
-test("locking mnote does not trigger the selection popover focusout dismissal", async () => {
+test("selection popup has no focusout autoclose and voice locking restores its editor", async () => {
   const src = read("dashboard-composer-selections.js");
-  const m = /mbtn\.addEventListener\("focusout", (function \(e\) \{[\s\S]*?\n      \})\);/.exec(src);
-  assert.ok(m, "focusout handler found");
+  assert.doesNotMatch(src, /addEventListener\(["']focusout["']/);
   const env = makeEnv();
   const mnote = env.field(true);
-  let addMentionCalls = 0;
-  const mbtn = { contains: () => false };
-  const handler = new Function("mnote", "mpend", "mbtn", "addMention", "return (" + m[1] + ");")(
-    mnote, { edit: true }, mbtn, () => { addMentionCalls++; });
-  // A disabled textarea blurs synchronously in browsers.
-  Object.defineProperty(mnote, "disabled", {
-    get() { return this._d; },
-    set(v) { this._d = !!v; if (v) handler({ relatedTarget: null }); }
-  });
   await ready(env, mnote);
   env.startHold(mnote);
   assert.equal(mnote.disabled, true);
   assert.equal(mnote.getAttribute("data-voice-locked"), "1");
   assert.equal(mnote.wsc.editor.getAttribute("contenteditable"), "false");
   assert.equal(mnote.wsc.editor.getAttribute("aria-disabled"), "true");
-  assert.equal(addMentionCalls, 0, "voice lock must not dismiss the popover");
   env.hub().cancelActive();
   assert.equal(mnote.getAttribute("data-voice-locked"), null);
   assert.equal(mnote.wsc.editor.getAttribute("contenteditable"), "true");
   assert.equal(mnote.wsc.editor.getAttribute("aria-disabled"), "false");
 
-  // Control: a genuine blur still saves the note.
-  handler({ relatedTarget: null });
-  assert.equal(addMentionCalls, 1);
 });
 
 // ---- Window blur / lifecycle ----
@@ -645,4 +635,128 @@ test("hub registers Escape on window capture and drops the stopPropagation-only 
   assert.match(fieldJS, /e\.key !== "Escape"/);
   assert.match(fieldJS, /stopImmediatePropagation/);
   assert.doesNotMatch(fieldJS, /\[doc, "keydown"/);
+});
+
+
+test("field options report state and commit provenance before the input event", async () => {
+  const env = makeEnv(), el = env.field(), button = env.doc.createElement("button");
+  const states = [], events = [], eligibility = [];
+  const handle = env.attach(el, {
+    button,
+    onStateChange: state => states.push(state),
+    onEligibilityChange: (eligible, state) => eligibility.push([eligible, state]),
+    onVoiceCommitted: text => { assert.equal(el.disabled, false); events.push(["commit", text]); }
+  });
+  el.addEventListener("input", () => events.push(["input", el.value]));
+  await flush();
+  assert.equal(handle.isEligible(), true);
+  handle.toggle(); await flush();
+  assert.equal(handle.getState(), "recording");
+  assert.equal(button.getAttribute("aria-pressed"), "true");
+  handle.toggle(); await flush();
+  assert.equal(handle.getState(), "transcribing");
+  env.backend.resolveStop({ text: "dictated" }); await flush();
+  assert.deepEqual(events, [["commit", "dictated"], ["input", "dictated"]]);
+  assert.ok(states.includes("recording") && states.includes("transcribing"));
+  const count = eligibility.length;
+  env.win.dispatchEvent({ type: "ws-native-speech-status" });
+  assert.ok(eligibility.length > count);
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+  events.length = 0;
+  handle.toggle(); await flush(); handle.toggle(); await flush();
+  env.backend.resolveStop({ text: "   " }); await flush();
+  assert.equal(events.some(event => event[0] === "commit"), false);
+  handle.destroy();
+  assert.equal(env.win.count("ws-native-speech-status"), 0);
+});
+
+test("field mic button uses pointer hold, stops on window release, and consumes the trailing click", async () => {
+  const env = makeEnv(), el = env.field(), button = env.doc.createElement("button");
+  const handle = env.attach(el, { button });
+  await flush();
+  const down = { type: "pointerdown", button: 0, pointerId: 3, isPrimary: true, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; } };
+  button.dispatchEvent(down);
+  assert.equal(down.defaultPrevented, true);
+  await flush();
+  assert.equal(env.backend.starts, 1);
+  assert.equal(handle.getState(), "recording");
+  env.win.dispatchEvent({ type: "pointerup", pointerId: 3 });
+  assert.equal(handle.consumeClick({ detail: 1 }), true);
+  assert.equal(handle.consumeClick({ detail: 0 }), false);
+  await flush();
+  assert.equal(env.backend.stops, 1);
+  assert.equal(handle.getState(), "transcribing");
+  env.backend.resolveStop({ text: "held" });
+  await flush();
+  assert.equal(el.value, "held");
+  handle.destroy();
+});
+
+test("field cancel owns only its take and toggle cancels transcription", async () => {
+  const env = makeEnv(), a = env.field(), b = env.field();
+  const [ha, hb] = await ready(env, a, b);
+  ha.toggle(); await flush();
+  const cancels = env.backend.cancels;
+  hb.cancel();
+  assert.equal(env.backend.cancels, cancels);
+  assert.equal(hb.getState(), "idle");
+  ha.toggle(); await flush();
+  assert.equal(ha.getState(), "transcribing");
+  ha.toggle();
+  assert.equal(ha.getState(), "idle");
+  assert.equal(a.disabled, false);
+  assert.ok(env.backend.cancels > cancels);
+  env.backend.resolveStop({ text: "cancelled late result" }); await flush();
+  assert.equal(a.value, "");
+  ha.destroy(); hb.destroy();
+});
+
+test("eligible unconfigured fields open settings and notify all fields", async () => {
+  const env = makeEnv(), el = env.field(), button = env.doc.createElement("button");
+  const eligibility = [], settings = [];
+  const handle = env.attach(el, { button, onEligibilityChange: value => eligibility.push(value) });
+  await flush();
+  env.win.WsVoicePTT.openVoiceSettings = (win, opener) => settings.push([win, opener]);
+  env.hub().controller.setCapabilities({ order: [], backends: [], eligible: true });
+  // Eligibility derives from host credentials; retain it while removing the backend.
+  env.win.WsVoiceInput.unregisterBackend("fake");
+  env.hub().controller.setCapabilities({ order: ["fake"], backends: [{ id: "fake", available: true }], selected: { backend: "fake" } });
+  assert.equal(handle.getState(), "unconfigured");
+  handle.syncButton();
+  assert.equal(button.getAttribute("data-state"), "unconfigured");
+  handle.toggle();
+  assert.equal(settings[0][1], button);
+  assert.equal(eligibility.at(-1), true);
+  handle.destroy();
+});
+
+test("WsInput forwards voice aliases and explicit options on delayed attachment", () => {
+  const env = makeEnv(), el = env.field(), calls = [];
+  vm.runInContext(read("ws-input.js"), env.ctx);
+  const committed = () => {}, state = () => {}, eligible = () => {};
+  const button = env.doc.createElement("button");
+  const original = env.win.WsVoiceInput.attachField;
+  delete env.win.WsVoiceInput.attachField;
+  const input = env.win.WsInput.attach(el, {
+    voice: true, voiceButton: button, onVoiceCommitted: committed,
+    onVoiceStateChange: state, onVoiceEligibilityChange: eligible,
+    features: { capsules: false, mentions: false, topics: false, slash: false, markdown: false }
+  });
+  env.win.WsVoiceInput.attachField = (field, opts) => { calls.push([field, opts]); return { destroy() {} }; };
+  env.win.WsInput.flushVoice();
+  assert.equal(calls[0][0], el);
+  assert.equal(calls[0][1].button, button);
+  assert.equal(calls[0][1].onVoiceCommitted, committed);
+  assert.equal(calls[0][1].onStateChange, state);
+  assert.equal(calls[0][1].onEligibilityChange, eligible);
+  input.destroy();
+  const override = () => {};
+  const second = env.win.WsInput.attach(el, {
+    voice: true, onVoiceCommitted: committed, voiceOptions: { onVoiceCommitted: override },
+    features: { capsules: false, mentions: false, topics: false, slash: false, markdown: false }
+  });
+  assert.equal(calls[1][1].onVoiceCommitted, override);
+  second.destroy();
+  env.win.WsVoiceInput.attachField = original;
 });

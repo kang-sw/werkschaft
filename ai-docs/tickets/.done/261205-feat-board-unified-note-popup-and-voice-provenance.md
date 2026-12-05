@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 93d5ba73f53cbdbe
 sage-review-completeness-reviewed: 93d5ba73f53cbdbe
+completed: 2026-12-05
 ---
 
 # Unified Board Note Popup (`BoardPopupComposer`) and Voice-Input Provenance Propagation
@@ -120,6 +121,15 @@ Deliver the shared `BoardPopupComposer` component and off-DOM draft/state layer,
 5. **Unit & Contract Tests:**
    - Add JS/Node unit tests and Go integration tests covering `BoardPopupComposer` Option C close/trash states, outside-click protection (including `.wsm-pop` / `.cvox-cap[data-floating="1"]` exemptions per `(2355)`) & switch draft preservation + async voice cancellation (`(2356)`), `Escape` voice-then-close ordering, `Cmd/Ctrl+Enter` stage-and-close vs `Cmd/Ctrl+Shift+Enter` send-and-steer (`(2360)=a`), single-slot check reject/note trash & `.no-toggle` coupling (`(2358)=a`), two-step selection chip drag-to-copy + quote-only / comment adapter round-trip (`(2359)=a`), and voice-input provenance propagation through `POST /s/<id>/message` -> `<ws:voice-input .../>` -> `.vox-badge`.
 
+### Result (bee0cb4cb) - 2026-12-05
+
+- **Landed (`862ac8f71..bee0cb4cb`, plus review fix `6e4dba442`):**
+  - Shared `BoardPopupComposer` core, keyed off-DOM `WsBoardNotes` store, `page-bpc.css` (single-module CSS ownership in `wswhiteboard/assets/`, `:root[data-animation-paused]` & `prefers-reduced-motion` rules), standalone `#i-mic`/`#i-trash` sprite symbols, `wswhiteboard/render.go` bundle wiring, and 11 `wsi18n` locale tables (`862ac8f71`).
+  - `WsVoiceInput.attachField` (`cancel`, `getState`, `isEligible`, `button`, `onVoiceCommitted`) and `WsInput` voice passthrough; voice-input provenance union (`composerVoiceInput`, `voiceInputDismissed`, `hasDerivedVoiceInput()`, `recomputeVoiceInput()`, `noteVoiceInputCommitted()`) harmonized with `1a7bdbc04` inline `.wsc-voice-pin` and T0 draft compatibility; two-step `.wbsel-chip` (`Quote`/`Memo`) + `BoardPopupComposer` selection adapter retiring `.wbmention` (`c2c234a68..bee0cb4cb`).
+  - `code-review-lite` Important fix (`6e4dba442`): cleared popup `_voiceInput` provenance immediately when a dictated draft is edited empty without attachments or its final attachment is removed, keeping `onVoiceCommitted` pre-insert timing intact via `_pendingVoiceCommit`.
+- **Verification:** `go test -count=1 ./internal/wsi18n ./internal/wstestutil ./internal/wsinbox` PASS; `go test -count=1 -run 'TestBoardPopupComposer' ./internal/wswhiteboard` PASS; `node --test internal/wsdashboard/frontend-voice-input-badge.test.js internal/wsdashboard/frontend-voice-shared-inputs.test.js` PASS; `TestSelection.*` & `TestVoiceInput.*` (incl. `TestVoiceInputInlineBadgeBrowser`, `TestVoiceInputBoardOnlyRendersBadges`, `TestSelectionNoteBrowser`, `TestSelectionQuickSendBrowser`) PASS; `GOOS=windows go vet ./...` PASS.
+- **Decisions:** Preserved `1a7bdbc04`'s inline offset-0 `.wsc-voice-pin` composer pin (with `#cchips` fallback) by layering derived board/selection provenance under `effective voiceInput = !voiceInputDismissed && (composerVoiceInput || hasDerivedVoiceInput())` and storing optional `composerVoiceInput`/`voiceInputDismissed` fields in T0-compatible drafts.
+
 ### Phase 2: Migrate all inline board notes, retire `.note`/`.tnote` editors, preserve standalone mode, and add Chromium browser suite
 
 Migrate all remaining board inline note surfaces onto `BoardPopupComposer`, retire inline `.note`/`.tnote` editors, verify standalone whiteboard compatibility, and run full end-to-end Chromium verification:
@@ -158,3 +168,24 @@ Migrate all remaining board inline note surfaces onto `BoardPopupComposer`, reti
      - Voice dictation in a board note and selection comment propagating `voiceInput` -> `<ws:voice-input .../>` -> `.vox-badge` on the rendered user bubble, including when submitted with `<wb:answers>` and empty main composer text.
      - Standalone whiteboard export/page flow (`wswhiteboard`) passing `go test ./internal/wswhiteboard ./internal/wsdashboard ./internal/wsinbox`.
      - Visual reference verification: capture rendered screenshots of `BoardPopupComposer` (empty state with `×` alone, non-empty state with trash + `×` and embedded circular mic, wrapped multi-line scroll state, and pending-note preview pill) and compare them side by side against `ai-docs/assets/mockups/261205/board-unified-note-popup/index.html` to verify visual fidelity.
+
+### Result (6e4dba442) - 2026-12-05
+
+- **Landed (`88ce8fbd1..6e4dba442`):**
+  - Migrated all 5 board note triggers (topic, policy, ack, single-slot open check note & rejection reason `item:<id>` per `(2358)=a`, assumed check/settled correction) in `wswhiteboard/assets/page.tmpl`, `page-items.css`, `form.js`, and `pill.js` onto `.bpc-pill-slot` / `.bpc-pending-pill` and shared `BoardPopupComposer` / `WsBoardNotes`, retiring inline `<textarea class="note">`, `.tnote`, and `.nimgs` (`88ce8fbd1..ba612742c`, `d0efedbc1`, `7cc4d170d`).
+  - Migrated all dashboard consumers (`dashboard.js`, `dashboard-board*.js`, `dashboard-composer*.js`, `dashboard-drafts.js`, `dashboard-wbupdate-state.js`, `dashboard-stream.js`, `dashboard-session-reset.js`, `dashboard-session-swap.js`, `dashboard-icapsule-pop.js`, `dashboard-actions.js`) while preserving standalone whiteboard `<wb:answers>` serialization without dashboard scripts.
+  - Added full Chromium acceptance suite `agents-plugin-tool/internal/wsdashboard/board_popup_composer_browser_test.go` + `testdata/board-popup-composer.browser.cjs` covering live and standalone flows, optical mic alignment/Backspace/scroll, floating child exemptions, shortcuts, Escape ordering, two-step selection, dictated vs. cleared-then-manual voice provenance end-to-end (`POST /s/<id>/message` -> `<ws:voice-input .../>` -> `.vox-badge`), and optional screenshot capture (`b11b34011`, `c215a69cc`, `f3067175d`, `6e4dba442`).
+  - Aligned 20 existing isolated dashboard test harnesses with the new `commitOpenMention`/`recomputeVoiceInput`/`composerVoiceInput`/`voiceInputDismissed`/`boardPopup`/`data-bpc-key` contracts without adding defensive runtime checks to production code (`9a5101f56`).
+- **Verification:**
+  - `go test -count=1 ./internal/wsi18n ./internal/wstestutil ./internal/wsinbox` — PASS.
+  - `go test -count=1 -run 'TestBoardPopupComposer|TestCheckForm|TestCheck|TestMarkdown|TestPill|TestRender|TestTagTitle|TestTopicHeader|TestTopicTickets|TestTopicTouch' ./internal/wswhiteboard` — PASS (1.500s).
+  - `node --test` across 13 modified/affected dashboard suites (`frontend-voice-input-badge.test.js`, `frontend-voice-shared-inputs.test.js`, `draft-merge`, `draft-swap`, `session-swap-cancel-fallback`, `textfiles`, `textrefs`, `composer-sleep`, `composer-alarm`, `capsules`, `composer-inline`, `composer-indent-highlight`, `convo-steer-all`) — 145/145 PASS (297.6ms).
+  - Integrated Chromium & Go dashboard suite (`TestBoardPopupComposerBrowser`, `TestSelection.*`, `TestVoiceInput.*`, `TestBoardSwapCarriesACheckRowsAnswer`, `TestComposerChipHandoffFixture`, `TestComposerOutbox*`, `TestComposerOutcomesToast`, `TestConversationSendRearmsBottomFollow`, `TestDraftRecoveryMerge`, `TestFrontendComposerSleepContracts`, `TestFrontendComposerAlarmContracts`, `TestSessionSwapCancelFallback`, `TestSlash*`, `TestTextFileComposerClientSuite`, `TestComposerTextRefsBehavior`, `TestComposerCarriesWebPicks`, `TestBoardIncarnation.*`, `TestRailScript`, `TestWsInput.*`, `TestTopicNote.*`, `TestNoteImages.*`, `TestCheckClient.*`, `TestQuestionCards.*`) — PASS (20.150s).
+  - `GOOS=windows go vet ./...`, `git diff --check`, LF-only (105 files, 0 CRLF), zero added Go `time.Sleep`, and `TestCSSClassesDoNotCollideAcrossModules` confirmed 0 `.bpc-*`/`.wbsel-*` collisions (only 3 pre-existing baseline collisions `.d-max`, `.d-zoom-grp`, `.ppin`).
+  - Visual comparison: side-by-side PNG captures for empty, non-empty, 24-line scroll, and pending-pill states matched `ai-docs/assets/mockups/261205/board-unified-note-popup/index.html` (Option C).
+- **Decisions:** `TestBoardPopupComposerBrowser` uses a real `wswhiteboard.FolderStore` + `incarnationSource` so server-side message admission validates the rendered board incarnation alongside persisted held entries and server-rendered user bubbles.
+
+
+## Resolution (2026-12-05)
+
+Implemented BoardPopupComposer, keyed off-DOM WsBoardNotes draft store, two-step text-selection flow (.wbsel-chip retiring .wbmention), and end-to-end voice-input provenance propagation across both Phase 1 and Phase 2, retired inline .note/.tnote editors across all 5 board triggers while preserving standalone whiteboard mode, verified side-by-side visual fidelity against the approved Option C mockup, resolved the one code-review-lite Important finding (clearing popup voice provenance when edited empty or final attachment removed), and verified with unit, Go, Node, and Chromium browser suites.

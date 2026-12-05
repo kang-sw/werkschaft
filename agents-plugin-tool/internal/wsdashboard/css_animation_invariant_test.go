@@ -47,6 +47,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-rail-popovers.css|.rhc-dot, .rhc-live i":                                                                    "ws-led-blink",
 		"wsdashboard/assets/dashboard-rail.css|.rail .hb.perm":                                                                                    "ws-led-blink",
 		"wsdashboard/assets/dashboard-settings-account.css|.acc-pi-prog-bar.is-indeterminate":                                                     "ws-scan-sweep",
+		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card .wire.lit.dash, .tr-card .wire.lit.exc":                                   "tr-flow",
 		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card.dragging .dz-ok":                                                          "ws-led-dim",
 		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card .rubber-path":                                                             "ws-edge-march",
 		"wsdashboard/assets/dashboard-settings-tiers.css|.tr-card .skel i":                                                                        "ws-led-dim",
@@ -61,6 +62,8 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard.css|.pulse":                                                                                                 "ws-led-blink",
 		"wsdashboard/assets/login-gate.css|.lg-spin":                                                                                              "lg-spin",
 		"wsdashboard/assets/tracker.css|.tk .tk-qspin":                                                                                            "ws-step-rot",
+		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"recording\"]::after":                                                              "ws-led-blink",
+		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"recording\"] .bpc-vdot":                                                    "ws-led-blink",
 		"wswhiteboard/assets/page-stream.css|.wb-history-placeholder > .wb-history-spin":                                                          "ws-step-rot",
 		"wswhiteboard/assets/page-stream.css|.history-gap[data-loading] .gap-gutter::after":                                                       "ws-step-rot",
 		"wswhiteboard/assets/page-stream.css|.entry-body[data-lazy][data-loading]::before":                                                        "ws-led-dim",
@@ -294,11 +297,12 @@ func checkInfiniteCSSRule(allowed map[string]string, key, selector, body string)
 	if len(value) != 2 || len(strings.Fields(value[1])) == 0 || strings.Fields(value[1])[0] != name {
 		return fmt.Errorf("%s: expected animation %s", key, name)
 	}
-	voice := strings.Contains(selector, ".cvox") || strings.Contains(selector, "[data-voice-span")
+	voice := strings.Contains(selector, ".cvox") || strings.Contains(selector, "[data-voice-span") || strings.Contains(selector, ".bpc-mic") || strings.Contains(selector, ".bpc-voice-pill")
 	activeVoice := strings.Contains(selector, `[data-state="recording"]`) || strings.Contains(selector, `[data-state="transcribing"]`) || strings.Contains(selector, `[data-voice-span="listening"]`)
 	activeVoice = activeVoice && !strings.Contains(selector, "idle") && !strings.Contains(selector, "saturated")
 	for _, part := range splitMotionSelectors(selector) {
-		if (strings.Contains(part, ".cvox") || strings.Contains(part, "[data-voice-span")) && !(strings.Contains(part, `[data-state="recording"]`) || strings.Contains(part, `[data-state="transcribing"]`) || strings.Contains(part, `[data-voice-span="listening"]`)) {
+		isVoicePart := strings.Contains(part, ".cvox") || strings.Contains(part, "[data-voice-span") || strings.Contains(part, ".bpc-mic") || strings.Contains(part, ".bpc-voice-pill")
+		if isVoicePart && !(strings.Contains(part, `[data-state="recording"]`) || strings.Contains(part, `[data-state="transcribing"]`) || strings.Contains(part, `[data-voice-span="listening"]`)) {
 			activeVoice = false
 		}
 	}
@@ -335,8 +339,11 @@ func TestCSSInfiniteAnimationBudgetRejectsRegressions(t *testing.T) {
 		{"mixed voice", `.cvox[data-state="recording"]::after, .cvox[data-state="idle"]::after`, "animation: ws-led-blink var(--T4) step-end infinite;", "ws-led-blink", false},
 		{"listening voice", `[data-voice-span="listening"]::before`, "animation: ws-led-blink var(--T4) step-end infinite;", "ws-led-blink", true},
 		{"idle voice", `.cvox[data-state="idle"]::after`, "animation: cvox-ring 1s step-end infinite;", "cvox-ring", false},
+		{"idle bpc voice", `.bpc-mic[data-state="idle"]::after`, "animation: ws-led-blink var(--T4) step-end infinite;", "ws-led-blink", false},
+		{"unstepped bpc voice", `.bpc-mic[data-state="recording"]::after`, "animation: bpc-mic-ring 1s ease-out infinite;", "bpc-mic-ring", false},
 		{"stepped spinner", ".busy", "animation: spin 1s steps(6,end) infinite;", "spin", true},
 		{"recording voice", `.cvox[data-state="recording"]::after`, "animation: cvox-ring var(--T4) step-end infinite;", "cvox-ring", true},
+		{"recording bpc voice", `.bpc-mic[data-state="recording"]::after`, "animation: ws-led-blink var(--T4) step-end infinite;", "ws-led-blink", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			allowed := map[string]string{}

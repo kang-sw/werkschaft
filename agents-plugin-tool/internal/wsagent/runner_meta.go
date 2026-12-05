@@ -250,7 +250,7 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 	}
 	if rec.ClosedAt != "" {
 		snap.Status, snap.Alive, snap.Holding = StatusClosed, false, false
-	} else if rec.HandedOffAt != "" {
+	} else if rec.handedOff() {
 		snap.Status, snap.Alive, snap.Holding = StatusHandedOff, false, false
 	}
 	if rec.ResolvedDefinition != nil {
