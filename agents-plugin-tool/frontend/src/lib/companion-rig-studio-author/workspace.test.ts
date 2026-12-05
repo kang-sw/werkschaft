@@ -46,6 +46,7 @@ test("SSE owns deep AST snapshots with opaque compile contexts, fresh error ETag
   Object.assign(first, { circular });
   assert.equal(f.history.cloneItemSlice(f.get()).v2Asset, first);
   const next = await asset("hips", .2);
+  f.open(async () => next);
   f.event().emit("clip-v2-updated", { pack_id: "one", key: "hips", etag: "r1", clip: next.document, source: "agent" });
   await f.workspace.flush();
   assert.notEqual(f.get().v2Asset, first);
