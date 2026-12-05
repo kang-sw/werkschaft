@@ -424,6 +424,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	}
 	d.loadSessionRetention()
 	d.openInsights()
+	if d.planUsage != nil {
+		d.SetInsightsDailyUsageSource(d.planUsage)
+	}
 	d.openInsightsReports()
 	d.loadBootstrapAlarm()
 	phaseopenAudit := wsstate.BeginStartupPhase()
