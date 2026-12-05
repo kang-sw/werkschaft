@@ -518,7 +518,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-05T14:24:28Z"
+        "touched_at": "2026-12-05T14:25:13Z",
+        "impl": {
+          "branch": "impl/develop/stoic-neon-grit"
+        }
       }
     },
     "261205-feat-retention-180d-usage-rollup-and-compaction-native-discard": {
