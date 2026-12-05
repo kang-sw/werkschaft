@@ -521,7 +521,17 @@
       }
     },
     "261205-feat-shared-sky-weather-shader-module-and-left-backdrop": {
-      "registered_at": "2026-12-05T08:16:35Z"
+      "registered_at": "2026-12-05T08:16:35Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T12:23:34Z",
+        "impl": {
+          "branch": "impl/develop/knelt-crimp-hunk"
+        }
+      }
     },
     "261205-feat-ws-insights-two-layer-and-personal-report": {
       "registered_at": "2026-12-05T10:29:13Z"
