@@ -894,10 +894,20 @@ test("compact Send shares hold, exit cancellation, keyboard and fallback behavio
 
   const fallback = win.WsCompactComposer.create(doc, { raf() {}, onSend() { sends++; } });
   fallback.setRunning(true);
+  fallback.sendBtn.getBoundingClientRect = () => ({ left: 10, top: 10, right: 110, bottom: 50 });
   fallback.sendBtn.fire("pointerdown", { button: 0, isPrimary: true, pointerId: 2 });
-  assert.equal(fallback.sendBtn.classList.contains("ws-csend-hold-active"), false);
-  fallback.sendBtn.fire("click", { detail: 0 });
-  assert.equal(sends, 2, "host without steer keeps its ordinary send");
+  assert.equal(fallback.sendBtn.classList.contains("ws-csend-hold-active"), true);
+  advance(750);
+  assert.equal(fallback.sendBtn.classList.contains("ws-csend-hold-armed"), true);
+  doc.fire("pointerup", { pointerId: 2, clientX: 50, clientY: 30 });
+  assert.equal(sends, 2, "host without steer keeps its ordinary send after an armed hold");
+  fallback.setRunning(false);
+  fallback.sendBtn.fire("pointerdown", { button: 0, isPrimary: true, pointerId: 3 });
+  assert.equal(fallback.sendBtn.classList.contains("ws-csend-hold-active"), true);
+  advance(750);
+  assert.equal(fallback.sendBtn.classList.contains("ws-csend-hold-armed"), true);
+  doc.fire("pointerup", { pointerId: 3, clientX: 50, clientY: 30 });
+  assert.equal(sends, 3, "idle armed hold falls back to ordinary send");
   fallback.destroy();
 });
 

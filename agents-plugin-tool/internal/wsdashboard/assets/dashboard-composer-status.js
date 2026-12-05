@@ -604,7 +604,6 @@
     post("steer", { id: id }, function (ok, res) {
       if (!ok) { btn.disabled = false; noteWarn(wsT("js.steer.fail", res)); return; }
       outboxAdoptSteered(id, res && res.id);
-      noteOk(wsT("js.steer.ok"));
     });
   }
   var steerAllBtn = $("convo-steer-all-btn");
@@ -657,7 +656,6 @@
         heldOutbox.forEach(outboxDrop);
         outboxSync();
       }
-      if (res && res.count > 0) noteOk(wsT("js.steer_all.ok"));
       syncSteerAll();
     });
   }
