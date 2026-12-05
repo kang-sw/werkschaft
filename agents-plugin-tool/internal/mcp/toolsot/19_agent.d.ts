@@ -2,7 +2,7 @@
 declare namespace ws {
   namespace agent {
     /**
-     * Spawn a child. Unusable tiers are refused. Read-only blocks ws commits and ticket changes. Each ended or failed turn mails you a report; end your turn and let it arrive. Mail steers running turns if supported, else waits; it wakes idle children.
+     * Spawn a child. Read-only blocks commits and ticket changes. Turn reports arrive by mail; end your turn to receive them. Mail steers running turns where supported; wakes idle children.
      * @tier 1
      * @brief Spawn within your authority; reports arrive when turns end. Follow up by mailbox.send to its address.
      */
@@ -16,7 +16,7 @@ declare namespace ws {
        */
       prompt: string;
       /**
-       * Role tier (explore:*, triage:*, implement:*, orchestrate:*, review:*, critique:*, design:*), playbook role/bundle from agent.tiers, or explicit <harness>.<size> / @lead.<size>. Bare sizes may be rejected by agent.reject_bare_spawn_tier.
+       * Tier from agent.tiers: role:size, bundle, <harness>.<size> or @lead.<size>. Bare sizes may be refused.
        */
       tier: string;
       /**

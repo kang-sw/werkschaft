@@ -579,6 +579,7 @@ func TestFerruleSchemaOmitsReloginArgument(t *testing.T) {
 	initGit(t, root)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 
 	listResp := callToolsList(t, server)
 	props := toolPropertiesByName(t, listResp, bootstrapToolName)

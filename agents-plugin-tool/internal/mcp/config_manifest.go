@@ -47,8 +47,8 @@ var (
 	// may not claim: prompt.<pointId> overrides, the agents.tier writer, and
 	// the worktree.* knobs (the worktree.profile.<name> family included), and
 	// the agent.profile.<name> family, and the git.* knobs (git.merge's size
-	// warning thresholds), plus the mcp.* connection discovery settings.
-	reservedConfigPrefixes = []string{"mcp.", "prompt.", "agents.", "worktree.", "agent.", "preference.", "git.", "review."}
+	// warning thresholds).
+	reservedConfigPrefixes = []string{"prompt.", "agents.", "worktree.", "agent.", "preference.", "git.", "review."}
 )
 
 // configManifestFile is the on-disk adapter key manifest:
@@ -204,7 +204,7 @@ func parseConfigManifestBytes(path string, data []byte, builtinKeys map[string]s
 		}
 	}
 	for key := range builtinKeys {
-		if strings.HasPrefix(key, namespace) {
+		if namespace != "mcp." && strings.HasPrefix(key, namespace) {
 			return "", nil, fmt.Errorf("namespace %q collides with built-in key %q", namespace, key)
 		}
 	}
@@ -223,6 +223,9 @@ func parseConfigManifestBytes(path string, data []byte, builtinKeys map[string]s
 		key, err := validateManifestKey(raw, namespace)
 		if err != nil {
 			return "", nil, err
+		}
+		if _, builtin := builtinKeys[key.Key]; builtin {
+			return "", nil, fmt.Errorf("key %q is reserved for built-in keys", key.Key)
 		}
 		if _, dup := seen[key.Key]; dup {
 			return "", nil, fmt.Errorf("key %q is declared twice", key.Key)

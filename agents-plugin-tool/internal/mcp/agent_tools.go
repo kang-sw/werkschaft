@@ -466,17 +466,17 @@ func AgentCheckoutReleased(log io.Writer) func(from, id, checkout, reason string
 
 func agentSpawnDescription(worker bool) string {
 	parts := []string{
-		"Spawn a child. Unusable tiers are refused. Read-only blocks ws commits and ticket changes.",
+		"Spawn a child. Read-only blocks commits and ticket changes.",
 	}
 	if worker {
 		parts = append(parts,
-			"Ended or failed turns report by steer if running, else next turn. Your report waits for children; you may end your turn.")
+			"Reports steer running parents or arrive next turn. Your report waits for children.")
 	} else {
 		parts = append(parts,
 			"Each ended or failed turn mails you a report; end your turn and let it arrive.")
 	}
 	parts = append(parts,
-		"Mail steers running turns if supported, else waits; it wakes idle children.")
+		"Mail steers supported turns; wakes idle children.")
 	return strings.Join(parts, " ")
 }
 

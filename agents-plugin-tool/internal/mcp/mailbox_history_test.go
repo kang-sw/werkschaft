@@ -56,6 +56,10 @@ func newHistoryFixture(t *testing.T, at time.Time) historyFixture {
 	t.Setenv(envMailboxAuto, "")
 	setMailboxClock(t, at)
 	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	initGit(t, root)
 	t.Setenv(envMailbox, "alice@worktree")
 	serverA := NewServer(root, "test")

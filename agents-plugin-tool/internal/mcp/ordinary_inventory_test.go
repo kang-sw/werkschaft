@@ -17,4 +17,8 @@ func ordinaryToolInventory(t *testing.T, s *Server) {
 	if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "off", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
+	// Fixtures may have probed discovery during login before selecting this surface.
+	s.codeModeMu.Lock()
+	s.codeModeResolved = false
+	s.codeModeMu.Unlock()
 }

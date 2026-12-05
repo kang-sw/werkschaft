@@ -70,7 +70,7 @@ func TestLoadDeclaredConfigRejectsInvalidManifests(t *testing.T) {
 		{"namespace_shape", `{"schema_version":1,"namespace":"Acme","keys":[{"key":"Acme.a","type":"string","default":"x","description":"d"}]}`, "namespace"},
 		{"reserved_namespace", `{"schema_version":1,"namespace":"prompt.","keys":[{"key":"prompt.a","type":"string","default":"x","description":"d"}]}`, "reserved"},
 		{"preference_namespace", `{"schema_version":1,"namespace":"preference.","keys":[{"key":"preference.a","type":"string","default":"x","description":"d"}]}`, "reserved"},
-		{"mcp_namespace", `{"schema_version":1,"namespace":"mcp.","keys":[{"key":"mcp.a","type":"string","default":"x","description":"d"}]}`, "reserved"},
+		{"mcp_code_mode", `{"schema_version":1,"namespace":"mcp.","keys":[{"key":"mcp.code_mode","type":"string","default":"x","description":"d"}]}`, "reserved"},
 		{"builtin_collision", `{"schema_version":1,"namespace":"workflow.","keys":[{"key":"workflow.a","type":"string","default":"x","description":"d"}]}`, "collides with built-in key"},
 		{"no_keys", `{"schema_version":1,"namespace":"acme.","keys":[]}`, "no keys"},
 		{"key_outside_namespace", `{"schema_version":1,"namespace":"acme.","keys":[{"key":"other.a","type":"string","default":"x","description":"d"}]}`, "must be \"acme.\""},
@@ -681,5 +681,15 @@ func TestRetiredPiManifestKeysAreIgnored(t *testing.T) {
 	}
 	if v, ok := s.declared.lookup("dashboard.enabled"); !ok || v.DefaultValue != true {
 		t.Fatal("legacy manifest lost its active dashboard setting")
+	}
+}
+
+func TestManifestAllowsCustomMCPSibling(t *testing.T) {
+	declared := loadDeclaredConfig(writeManifest(t, "mcp.json", `{"schema_version":1,"namespace":"mcp.","keys":[{"key":"mcp.custom_setting","type":"string","default":"x","description":"Custom setting."}]}`))
+	if len(declared.rejected) != 0 {
+		t.Fatal(declared.rejected)
+	}
+	if _, ok := declared.lookup("mcp.custom_setting"); !ok {
+		t.Fatal("custom sibling missing")
 	}
 }

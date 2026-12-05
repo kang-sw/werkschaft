@@ -38,7 +38,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only). Returns output within the execution window, otherwise an exec id; async returns immediately. For async jobs, do not call sleep or poll; end your turn immediately so the daemon sleeps this session and wakes it on completion. Legacy: command, working_dir, shell; do not mix forms.
+     * Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only). Returns output or an exec id; async returns immediately. Async: do not call sleep or poll; end your turn immediately. The daemon wakes on completion. Legacy: command, working_dir, shell; do not mix forms.
      * @tier 0
      * @brief Run a Bash line (Git Bash on Windows) via cmd; optional cwd, async, stdin_open (read-only workers: allowlisted read commands only).
      */
@@ -84,7 +84,7 @@ declare namespace ws {
        */
       working_dir?: string;
       /**
-       * Maximum trailing output bytes included when the launch completes within the synchronous execution window. Defaults to 4096; at most 65536 bytes.
+       * Trailing output byte limit for synchronous completion: default 4096, maximum 65536.
        */
       max_bytes?: int;
     }): string;
@@ -94,13 +94,13 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run a program and argv without a shell (read-only workers: allowlisted read commands only). Returns output within the execution window, otherwise an exec id; async returns the id immediately. For async jobs, do not call sleep or poll; end your turn immediately so the daemon sleeps this session and wakes it on completion.
+     * Run a program and argv without a shell (read-only workers: allowlisted read commands only). Returns output or an exec id; async returns immediately. Async: do not call sleep or poll; end your turn immediately. The daemon wakes on completion.
      * @tier 0
      * @brief Run a program and argv without a shell (read-only workers: allowlisted read commands only).
      */
     function run(args: {
       /**
-       * The program to run: a name looked up on PATH, or a path. Not a shell line; use exec.shell for one.
+       * Program name on PATH or path. For shell lines use exec.shell.
        */
       exe: string;
       /**
@@ -108,7 +108,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Arguments passed to the program as given, without shell parsing.
+       * Literal argv; no shell parsing.
        */
       args?: Array<string>;
       /**
@@ -132,7 +132,7 @@ declare namespace ws {
        */
       stdin_open?: boolean;
       /**
-       * Maximum trailing output bytes included when the launch completes within the synchronous execution window. Defaults to 4096; at most 65536 bytes.
+       * Trailing output byte limit for synchronous completion: default 4096, maximum 65536.
        */
       max_bytes?: int;
     }): string;

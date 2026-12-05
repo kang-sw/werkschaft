@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -35,6 +36,10 @@ func newFanOutFixture(t *testing.T) fanOutFixture {
 	t.Setenv(envMailboxAuto, "")
 	t.Setenv(envNamespace, "")
 	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	initGit(t, root)
 	f := fanOutFixture{root: root}
 	named := func(slug string) (*Server, string) {
