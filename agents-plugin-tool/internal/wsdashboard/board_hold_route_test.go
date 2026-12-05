@@ -212,8 +212,8 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 	}
 	_, shellHTML := get(t, base+"/s/sesstwo")
 	row1 := railRowRe("sessone").FindString(shellHTML)
-	if !strings.Contains(row1, `data-asks="1 2"`) || !strings.Contains(row1, `class="qdot"`) {
-		t.Fatalf("initial sessone rail row lacks data-asks or qdot:\n%s", row1)
+	if !strings.Contains(row1, `data-asks="1 2"`) || !strings.Contains(row1, `class="qbn"`) {
+		t.Fatalf("initial sessone rail row lacks data-asks or qbn:\n%s", row1)
 	}
 	if !strings.Contains(shellHTML, `class="chip policy"`) {
 		t.Fatalf("initial shell lacks rail header policy chip")
@@ -245,14 +245,14 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 		return ok && s.CountPolicy == 0 && s.OpenAskIDs == "1 2"
 	})
 
-	// Shell rendered from sesstwo: sessone's .qdot is hidden while data-asks="1 2" stays!
+	// Shell rendered from sesstwo: sessone's .qbn is hidden while data-asks="1 2" stays!
 	_, shellHTML = get(t, base+"/s/sesstwo")
 	row1 = railRowRe("sessone").FindString(shellHTML)
 	if !strings.Contains(row1, `data-asks="1 2"`) {
 		t.Fatalf("held sessone rail row changed data-asks:\n%s", row1)
 	}
-	if strings.Contains(row1, `class="qdot"`) {
-		t.Fatalf("held sessone rail row still shows .qdot when all asks are held:\n%s", row1)
+	if strings.Contains(row1, `class="qbn"`) {
+		t.Fatalf("held sessone rail row still shows .qbn when all asks are held:\n%s", row1)
 	}
 
 	// Session frame for sessone renders .wb-held and aria-pressed="true" on items 1, 2, 3.
@@ -268,7 +268,7 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 		}
 	}
 
-	// Unhold item 2: CountPolicy returns to 1, OpenAskIDs stays "1 2", .qdot reappears.
+	// Unhold item 2: CountPolicy returns to 1, OpenAskIDs stays "1 2", .qbn reappears.
 	code, _, raw = postJSON(t, holdURL("sessone"), base, `{"id":"2","held":false}`)
 	if code != http.StatusOK || strings.TrimSpace(raw) != `{"held":["1","3"]}` {
 		t.Fatalf("unhold 2 = %d %q, want 200 [1,3]", code, raw)
@@ -279,14 +279,14 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 	})
 	_, shellHTML = get(t, base+"/s/sesstwo")
 	row1 = railRowRe("sessone").FindString(shellHTML)
-	if !strings.Contains(row1, `data-asks="1 2"`) || !strings.Contains(row1, `class="qdot"`) {
-		t.Fatalf("unheld sessone rail row lacks data-asks or qdot:\n%s", row1)
+	if !strings.Contains(row1, `data-asks="1 2"`) || !strings.Contains(row1, `class="qbn"`) {
+		t.Fatalf("unheld sessone rail row lacks data-asks or qbn:\n%s", row1)
 	}
 }
 
 // TestBoardHoldLiveMultiTabSSEPropagation verifies live multi-tab propagation:
 // holding an ask via HTTP updates both the active session's board SSE stream
-// (.wb-held) and a second tab's rail SSE stream (inactive session's .qdot
+// (.wb-held) and a second tab's rail SSE stream (inactive session's .qbn
 // hides and rail header total decrements) while preserving data-asks.
 func TestBoardHoldLiveMultiTabSSEPropagation(t *testing.T) {
 	b1 := newTestBoardDB(t, `
@@ -338,8 +338,8 @@ func TestBoardHoldLiveMultiTabSSEPropagation(t *testing.T) {
 		return strings.Contains(h, `id="item-1"`) && !strings.Contains(h, `wb-held`)
 	}, "initial unheld board frame")
 	waitRegion(railStream, regionRail, func(h string) bool {
-		return strings.Contains(h, `data-rid="sessone"`) && strings.Contains(h, `class="qdot"`)
-	}, "initial rail frame with qdot")
+		return strings.Contains(h, `data-rid="sessone"`) && strings.Contains(h, `class="qbn"`)
+	}, "initial rail frame with qbn")
 
 	// Hold item 1 of sessone from a second tab via POST /s/sessone/board/hold.
 	if code, _, raw := postJSON(t, base+"/s/sessone/board/hold", base, `{"id":"1","held":true}`); code != http.StatusOK {
@@ -351,12 +351,12 @@ func TestBoardHoldLiveMultiTabSSEPropagation(t *testing.T) {
 		return strings.Contains(h, `class="card policy wb-held" id="item-1"`)
 	}, "board SSE update with wb-held")
 
-	// Tab 2's rail SSE stream hides sessone's .qdot while keeping data-asks="1".
+	// Tab 2's rail SSE stream hides sessone's .qbn while keeping data-asks="1".
 	railRowRe := regexp.MustCompile(`(?s)<div class="rs[^"]*" data-rid="sessone"[^>]*>.*?<template class="shp-source"`)
 	waitRegion(railStream, regionRail, func(h string) bool {
 		row := railRowRe.FindString(h)
-		return row != "" && strings.Contains(row, `data-asks="1"`) && !strings.Contains(row, `class="qdot"`)
-	}, "rail SSE update hiding sessone .qdot")
+		return row != "" && strings.Contains(row, `data-asks="1"`) && !strings.Contains(row, `class="qbn"`)
+	}, "rail SSE update hiding sessone .qbn")
 }
 
 func (s *holdBoardSource) SetBoardHolds(reg Registration, ids []int, held bool) ([]int, []int, bool, error) {
@@ -452,8 +452,8 @@ func TestBoardHoldsLiveMultiTabSSEPropagation(t *testing.T) {
 		return strings.Contains(h, `id="item-1"`) && !strings.Contains(h, `wb-held`)
 	}, "initial unheld board frame")
 	waitRegion(railStream, regionRail, func(h string) bool {
-		return strings.Contains(h, `data-rid="sessone"`) && strings.Contains(h, `class="qdot"`)
-	}, "initial rail frame with qdot")
+		return strings.Contains(h, `data-rid="sessone"`) && strings.Contains(h, `class="qbn"`)
+	}, "initial rail frame with qbn")
 
 	// Hold item 1 of sessone from a second tab via POST /s/sessone/board/holds.
 	if code, _, raw := postJSON(t, base+"/s/sessone/board/holds", base, `{"ids":["1"],"held":true}`); code != http.StatusOK {
@@ -465,10 +465,10 @@ func TestBoardHoldsLiveMultiTabSSEPropagation(t *testing.T) {
 		return strings.Contains(h, `class="card policy wb-held" id="item-1"`)
 	}, "board SSE update with wb-held")
 
-	// Tab 2's rail SSE stream hides sessone's .qdot while keeping data-asks="1".
+	// Tab 2's rail SSE stream hides sessone's .qbn while keeping data-asks="1".
 	railRowRe := regexp.MustCompile(`(?s)<div class="rs[^"]*" data-rid="sessone"[^>]*>.*?<template class="shp-source"`)
 	waitRegion(railStream, regionRail, func(h string) bool {
 		row := railRowRe.FindString(h)
-		return row != "" && strings.Contains(row, `data-asks="1"`) && !strings.Contains(row, `class="qdot"`)
-	}, "rail SSE update hiding sessone .qdot")
+		return row != "" && strings.Contains(row, `data-asks="1"`) && !strings.Contains(row, `class="qbn"`)
+	}, "rail SSE update hiding sessone .qbn")
 }

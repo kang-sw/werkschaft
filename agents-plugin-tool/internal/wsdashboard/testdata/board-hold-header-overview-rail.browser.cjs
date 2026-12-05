@@ -160,14 +160,14 @@ async function runTheme(browser, theme) {
   let frame = await activeFrame(tab, 'sessone');
   await settle(frame, 180);
 
-  // Check initial rail state: both sessone and sesstwo have visible .qdot, rail header policy chip = 6 (4 + 1 + 1).
+  // Check initial rail state: both sessone and sesstwo have visible .qbn, rail header policy chip = 6 (4 + 1 + 1).
   const initialRail = await tab.evaluate(() => ({
-    sessoneDot: !!document.querySelector('.rs[data-rid="sessone"] .qdot'),
-    sesstwoDot: !!document.querySelector('.rs[data-rid="sesstwo"] .qdot'),
+    sessoneDot: !!document.querySelector('.rs[data-rid="sessone"] .qbn'),
+    sesstwoDot: !!document.querySelector('.rs[data-rid="sesstwo"] .qbn'),
     headerPolicy: (document.querySelector('.rhd .chip.policy')?.textContent || '').trim()
   }));
-  assert.equal(initialRail.sessoneDot, true, `${theme}: initial sessone .qdot visible`);
-  assert.equal(initialRail.sesstwoDot, true, `${theme}: initial sesstwo .qdot visible`);
+  assert.equal(initialRail.sessoneDot, true, `${theme}: initial sessone .qbn visible`);
+  assert.equal(initialRail.sesstwoDot, true, `${theme}: initial sesstwo .qbn visible`);
   assert.match(initialRail.headerPolicy, /6$/, `${theme}: rail header counts 6 unheld asks (${initialRail.headerPolicy})`);
 
   // 1) Initial board .tbar on topic "design": open=4, ans hidden, held hidden, ack chip=1.
@@ -364,8 +364,8 @@ async function runTheme(browser, theme) {
   await frame.locator('.board-overview').click();
   await frame.waitForFunction(() => !document.documentElement.hasAttribute('data-overview'));
 
-  // 6) Switch to sesstwo via left rail, hold its sole ask -> rail .qdot hides, data-asks stays "1",
-  // persists across switching back to sessone and returning to sesstwo, then unhold restores .qdot.
+  // 6) Switch to sesstwo via left rail, hold its sole ask -> rail .qbn hides, data-asks stays "1",
+  // persists across switching back to sessone and returning to sesstwo, then unhold restores .qbn.
   await tab.locator('.rs[data-rid="sesstwo"] .rl').click();
   const frame2 = await activeFrame(tab, 'sesstwo');
   await settle(frame2, 150);
@@ -379,27 +379,27 @@ async function runTheme(browser, theme) {
   });
   await tab.waitForFunction(() => {
     const row = document.querySelector('.rs[data-rid="sesstwo"]');
-    return row && row.getAttribute('data-asks') === '1' && !row.querySelector('.qdot');
+    return row && row.getAttribute('data-asks') === '1' && !row.querySelector('.qbn');
   });
 
-  // Switch back to sessone and confirm sesstwo stays without .qdot while sessone keeps its .qdot.
+  // Switch back to sessone and confirm sesstwo stays without .qbn while sessone keeps its .qbn.
   await tab.locator('.rs[data-rid="sessone"] .rl').click();
   frame = await activeFrame(tab, 'sessone');
   await settle(frame, 120);
   const afterSwitchBack = await tab.evaluate(() => ({
-    sessoneDot: !!document.querySelector('.rs[data-rid="sessone"] .qdot'),
-    sesstwoDot: !!document.querySelector('.rs[data-rid="sesstwo"] .qdot'),
+    sessoneDot: !!document.querySelector('.rs[data-rid="sessone"] .qbn'),
+    sesstwoDot: !!document.querySelector('.rs[data-rid="sesstwo"] .qbn'),
     sesstwoAsks: document.querySelector('.rs[data-rid="sesstwo"]')?.getAttribute('data-asks')
   }));
-  assert.equal(afterSwitchBack.sessoneDot, true, `${theme}: sessone keeps .qdot after switching back`);
-  assert.equal(afterSwitchBack.sesstwoDot, false, `${theme}: sesstwo .qdot stays hidden while inactive`);
+  assert.equal(afterSwitchBack.sessoneDot, true, `${theme}: sessone keeps .qbn after switching back`);
+  assert.equal(afterSwitchBack.sesstwoDot, false, `${theme}: sesstwo .qbn stays hidden while inactive`);
   assert.equal(afterSwitchBack.sesstwoAsks, '1', `${theme}: sesstwo data-asks preserved`);
 
-  // Switch to sesstwo again and unhold -> .qdot returns cleanly for next theme run.
+  // Switch to sesstwo again and unhold -> .qbn returns cleanly for next theme run.
   await tab.locator('.rs[data-rid="sesstwo"] .rl').click();
   const frame2Again = await activeFrame(tab, 'sesstwo');
   await frame2Again.locator('#bcol #item-1 .wb-hold-toggle').click();
-  await tab.waitForFunction(() => !!document.querySelector('.rs[data-rid="sesstwo"] .qdot'));
+  await tab.waitForFunction(() => !!document.querySelector('.rs[data-rid="sesstwo"] .qbn'));
 
   // Zero localStorage hold reads or writes across both shell and session frames.
   const shellCalls = await tab.evaluate(() => window.__wsHoldStorageCalls || []);
@@ -408,7 +408,7 @@ async function runTheme(browser, theme) {
   assert.deepEqual(frameCalls, [], `${theme}: session frame made no ws.wb.holds.* localStorage calls`);
   assert.deepEqual(errors, [], `${theme}: expected zero page/console errors`);
 
-  console.log(`${theme}: board header 3-way split, status navigation without mutations, Overview placeholder live sync, rail .qdot across session switches, and zero localStorage hold access passed.`);
+  console.log(`${theme}: board header 3-way split, status navigation without mutations, Overview placeholder live sync, rail .qbn across session switches, and zero localStorage hold access passed.`);
   await context.close();
 }
 
