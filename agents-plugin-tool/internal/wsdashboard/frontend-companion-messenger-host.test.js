@@ -571,3 +571,24 @@ test("shCompanionConfigure propagates messengerTheme live on mount and config up
   g.configure({ level: "avatar", enabled: true, pack: "fox", messengerTheme: "skyline" });
   assert.deepEqual(g.themes, ["butter", "forest", "channel", "skyline"]);
 });
+
+test("messenger image bridge requires the mounted Brain source and same origin", async () => {
+  const h = loadHost();
+  const opened = [];
+  h.win.WsWhiteboardViewer = { open: image => opened.push(image) };
+  const host = h.C.mountMessengerHost({ level: "messenger" }, () => {});
+  await tick(); await tick();
+  h.M.open();
+  await tick(); await tick();
+  const frame = h.doc.created.find(el => el.tagName === "IFRAME");
+  assert.ok(frame);
+  frame.contentWindow = {};
+  const image = { src: "/image.png", alt: "attached" };
+  const event = { type: "message", origin: h.win.location.origin, source: frame.contentWindow, data: { wsImageViewer: "open", image } };
+  h.win.fire({ ...event, origin: "https://untrusted.example" });
+  h.win.fire({ ...event, source: {} });
+  assert.equal(opened.length, 0);
+  h.win.fire(event);
+  assert.deepEqual(opened, [image]);
+  host.dispose();
+});

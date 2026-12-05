@@ -662,6 +662,10 @@
         if (event.source !== S.brainFrame.contentWindow) return;
         const data = event.data;
         if (!data || typeof data !== "object") return;
+        if (data.wsImageViewer === "open") {
+          global.WsWhiteboardViewer?.open(data.image);
+          return;
+        }
         if (data.rid === S.mountedBrainRid) {
           if (data.wsCompanionCompact === "agent-state") applyBrainAgentState(data, data.rid);
           if (data.wsCompanionCompact === "interrupt-result" && S.brainActionBusy === "interrupt") {
