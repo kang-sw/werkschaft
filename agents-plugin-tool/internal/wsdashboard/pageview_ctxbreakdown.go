@@ -24,8 +24,10 @@ const (
 	donutCenter = 60
 )
 
-// ctxSliceKeys are the legend order; "other" shows only when it has tokens.
-var ctxSliceKeys = []string{"ws", "file", "exec", "agent", "mailbox", "other", "base"}
+// ctxSliceKeys are the stacked-bar and legend order: gray "base" sits first
+// (leftmost) so colored slices form the visible right tip against the track;
+// "other" shows only when it has tokens.
+var ctxSliceKeys = []string{"base", "ws", "file", "exec", "agent", "mailbox", "other"}
 
 // CtxBreakdownView is the popover's chart: Available is false without byte
 // telemetry, so only the numeric summary and a note show.

@@ -631,6 +631,7 @@
     boardRailNav = createStripNav({
       axis: "vertical", railEl: railEl, scrollEl: dotsEl, lineClass: "gal-rail-drop-line",
       isBlocked: function () { return overviewOn || !gal || !galEl || galEl.hidden || !!(dg && dg.on) || !!(rg && rg.on); },
+      isWheelBlocked: function () { return overviewOn || !gal || !galEl || galEl.hidden || !!(rg && rg.on); },
       canReveal: function () { return !!(lay && lay.rail && galEl && !galEl.hidden) && !(dg && dg.on) && !(rg && rg.on); },
       hidePreview: function () { if (window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide(); },
       getSlots: boardRailSlots,

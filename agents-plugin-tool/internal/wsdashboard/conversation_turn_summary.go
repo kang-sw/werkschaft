@@ -3,6 +3,8 @@
 package wsdashboard
 
 import (
+	"hash"
+	"hash/fnv"
 	"strconv"
 	"strings"
 
@@ -55,12 +57,13 @@ type TurnSummaryView struct {
 // TurnGapItem is one RingTools, live ToolGap, or folded mail/wake slice
 // rendered inside [data-conv-turn-drawer] in chronological order.
 type TurnGapItem struct {
-	EntryKey string
-	At       int64
-	AtRFC    string
-	Tools    *wslive.ToolSummary
-	Mail     *ConvEntry
-	Live     bool
+	EntryKey   string
+	At         int64
+	AtRFC      string
+	Tools      *wslive.ToolSummary
+	ToolAgents map[string]agentActivityMeta
+	Mail       *ConvEntry
+	Live       bool
 }
 
 // NewFoldedPlainTurnSummary constructs a TurnSummaryView for a 0-tool folded
@@ -216,6 +219,10 @@ func (v *TurnSummaryView) CacheFingerprint() string {
 			b.WriteString(strconv.Itoa(g.Tools.Failed))
 			b.WriteByte('/')
 			b.WriteString(strconv.FormatInt(g.Tools.DurationMs, 10))
+			if af := toolAgentsFingerprint(g.ToolAgents); af != "" {
+				b.WriteString(":ta:")
+				b.WriteString(af)
+			}
 		}
 		if g.Mail != nil {
 			m := g.Mail
@@ -239,6 +246,16 @@ func (v *TurnSummaryView) CacheFingerprint() string {
 			b.WriteString(m.BoardNudgeState())
 			b.WriteByte('/')
 			b.WriteString(strconv.Itoa(m.MailBytes()))
+			if m.AgentAction != "" || m.AgentID != "" || m.AgentHarness != "" {
+				b.WriteString(":ag:")
+				b.WriteString(m.AgentAction)
+				b.WriteByte('/')
+				b.WriteString(m.AgentID)
+				b.WriteByte('/')
+				b.WriteString(m.AgentHarness)
+				b.WriteByte('/')
+				b.WriteString(m.AgentRole)
+			}
 		}
 	}
 	return b.String()
@@ -278,7 +295,51 @@ func (v *TurnSummaryView) TurnRev() string {
 		b.WriteByte(':')
 		b.WriteString(v.Reason)
 	}
+	if ag := v.agentRevHash(); ag != "" {
+		b.WriteString(":a")
+		b.WriteString(ag)
+	}
 	return b.String()
+}
+
+// agentRevHash returns a compact hex digest of projected subagent metadata in
+// the turn's gaps (or "" when none exists), so mergeEntries refreshes the turn
+// node when a pending spawn resolves to a concrete agent identity.
+func (v *TurnSummaryView) agentRevHash() string {
+	var h hash.Hash64
+	var any bool
+	for _, g := range v.Gaps {
+		if af := toolAgentsFingerprint(g.ToolAgents); af != "" {
+			if !any {
+				h = fnv.New64a()
+				any = true
+			}
+			_, _ = h.Write([]byte(g.EntryKey))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write([]byte(af))
+			_, _ = h.Write([]byte{1})
+		}
+		if m := g.Mail; m != nil && (m.AgentAction != "" || m.AgentID != "" || m.AgentHarness != "") {
+			if !any {
+				h = fnv.New64a()
+				any = true
+			}
+			_, _ = h.Write([]byte(m.Key))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write([]byte(m.AgentAction))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write([]byte(m.AgentID))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write([]byte(m.AgentHarness))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write([]byte(m.AgentRole))
+			_, _ = h.Write([]byte{2})
+		}
+	}
+	if !any {
+		return ""
+	}
+	return strconv.FormatUint(h.Sum64(), 36)
 }
 
 // leadTurnRunning reports whether the lead currently has an active turn with

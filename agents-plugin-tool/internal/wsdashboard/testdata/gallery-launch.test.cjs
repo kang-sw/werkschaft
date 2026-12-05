@@ -549,3 +549,104 @@ test('saved url/file/folder presets launch into active target and support inline
   assert.equal(host.find(e => e.className === 'gl-preset-rm').length, 0);
   ui.destroy();
 });
+
+// Scenery fixtures model listener removal and observer delivery explicitly.
+function scenery(plus = true, saved = null, loader) {
+  const L = load(), host = new El('div'), root = new El('html'), gal = new El('div');
+  const reads = [], writes = [], observers = [], active = [], mounts = [];
+  let loads = 0, disposed = 0, reseeds = 0;
+  for (const e of [host, root, gal, global.document, global.window]) {
+    e.listeners ||= {};
+    e.addEventListener = El.prototype.addEventListener;
+    e.removeEventListener = function(k, f) { this.listeners[k] = (this.listeners[k] || []).filter(x => x !== f); };
+    e.fire = El.prototype.fire;
+  }
+  host.classList = { contains: c => plus && c === 'gal-plus' };
+  host.closest = () => gal; host.setAttribute('data-active', '');
+  host.insertBefore = (c, before) => host.children.splice(host.children.indexOf(before), 0, c);
+  global.document.documentElement = root;
+  global.localStorage = { getItem: k => (reads.push(k), saved), setItem: (k,v) => writes.push([k,v]) };
+  global.window.MutationObserver = class {
+    constructor(fn) { this.fn = fn; this.targets = []; observers.push(this); }
+    observe(e) { this.targets.push(e); } disconnect() { this.targets = []; }
+  };
+  global.window.IntersectionObserver = class {
+    constructor(fn) { this.fn = fn; this.targets = []; observers.push(this); }
+    observe(e) { this.targets.push(e); this.fn([{ target: e, isIntersecting: true }]); }
+    disconnect() { this.targets = []; }
+  };
+  const handle = { setActive: v => active.push(v), dispose: () => disposed++, reseed: () => reseeds++ };
+  const ui = L.attach({ host, t: T, icon: () => '', loadScenery: () => {
+    loads++; return loader ? loader() : { mount: o => (mounts.push(o), handle) };
+  }});
+  const find = cls => host.find(e => e.className.split(' ').includes(cls))[0];
+  return { host, root, gal, ui, reads, writes, observers, active, mounts, find,
+    toggle: () => find('gl-scenery-toggle').fire('click'), flush: () => new Promise(r => setImmediate(r)),
+    counts: () => [loads, disposed, reseeds] };
+}
+test('scenery default OFF and ordinary hosts have no side effects', async () => {
+  for (const plus of [true, false]) {
+    const s = scenery(plus, plus ? null : '1');
+    s.ui.refresh(); s.ui.reset(); await s.flush();
+    assert.deepEqual(s.counts(), [0,0,0]); assert.deepEqual(s.writes, []);
+    assert.equal(s.find('gl-scenery-bg'), undefined);
+    assert.equal(s.host.find(e => e.tagName === 'CANVAS').length, 0);
+    assert.equal(s.host.hasAttribute('data-scenery'), false);
+    assert.equal(s.observers.length, 0); assert.deepEqual(global.document.listeners, {});
+    if (plus) {
+      assert.equal(s.find('gl-scenery-toggle').getAttribute('aria-pressed'), 'false');
+      assert.equal(s.find('gl-scenery-toggle').textContent, T('js.pins.launch.scenery.on'));
+      assert.equal(s.find('gl-scenery-reseed').hidden, true);
+    } else { assert.deepEqual(s.reads, []); assert.equal(s.find('gl-scenery-bar'), undefined); }
+    s.ui.destroy();
+  }
+});
+test('scenery ON caches loader, gates visibility, reset preserves state and cleanup releases resources', async () => {
+  for (const end of ['dispose', 'destroy', 'pagehide']) {
+    const s = scenery(); s.toggle(); await s.flush();
+    assert.deepEqual(s.writes, [['ws.gallery.scenery.v1','1']]);
+    assert.equal(s.host.children[0], s.find('gl-scenery-bg'));
+    assert.equal(s.host.children[0].textContent, '');
+    assert.equal(s.host.children[0].children[0].tagName, 'CANVAS');
+    assert.equal(s.host.children[0].children[0].textContent, '');
+    assert.equal(s.host.hasAttribute('data-scenery'), true);
+    assert.equal(s.mounts[0].host, s.host.children[0]); assert.equal(s.mounts[0].t, T);
+    assert.equal(s.mounts[0].reduced, false); assert.equal(typeof s.mounts[0].onFallback, 'function');
+    assert.equal(s.find('gl-scenery-toggle').getAttribute('aria-pressed'), 'true');
+    assert.equal(s.find('gl-scenery-toggle').textContent, T('js.pins.launch.scenery.off'));
+    assert.equal(s.find('gl-scenery-reseed').hidden, false);
+    s.find('gl-scenery-reseed').fire('click'); assert.equal(s.counts()[2], 1);
+    for (const [el, attr] of [[s.root,'data-animation-paused'],[s.gal,'data-session-hold'],[s.gal,'inert'],[s.host,'inert']]) {
+      el.setAttribute(attr,''); s.ui.reset(); assert.equal(s.active.at(-1), false);
+      el.removeAttribute(attr); s.ui.reset(); assert.equal(s.active.at(-1), true);
+    }
+    for (const event of ['visibilitychange','ws-page-visibility']) {
+      global.document.hidden = true; global.document.fire(event); assert.equal(s.active.at(-1), false);
+      global.document.hidden = false; global.document.fire(event); assert.equal(s.active.at(-1), true);
+    }
+    s.host.removeAttribute('data-active'); s.ui.reset(); assert.equal(s.active.at(-1), false);
+    s.host.setAttribute('data-active',''); s.ui.reset(); assert.equal(s.active.at(-1), true);
+    const io = s.observers.at(-1);
+    io.fn([{target:s.host,isIntersecting:false}]); assert.equal(s.active.at(-1),false);
+    io.fn([{target:s.host,isIntersecting:true}]); assert.equal(s.active.at(-1),true);
+    const n = s.active.length; s.ui.refresh(); assert.equal(s.active.length, n);
+    s.toggle(); s.ui.reset(); assert.equal(s.host.hasAttribute('data-scenery'), false);
+    s.toggle(); await s.flush(); assert.equal(s.counts()[0], 1);
+    if (end === 'pagehide') global.window.fire(end); else s.ui[end]();
+    assert.equal(s.counts()[1], 2); assert.equal(s.find('gl-scenery-bg'), undefined);
+    assert.ok(s.observers.every(o => !o.targets.length));
+    assert.ok(Object.values(global.document.listeners).every(a => !a.length));
+    assert.ok(Object.values(global.window.listeners).every(a => !a.length));
+  }
+});
+test('rejected loader retries and mount fallback cleans the stage', async () => {
+  let attempts = 0;
+  const s = scenery(true, null, () => { attempts++; return Promise.reject(new Error('import failed')); });
+  for (let i=0;i<2;i++) { s.toggle(); await s.flush(); assert.equal(s.find('gl-scenery-bg'), undefined); assert.equal(s.host.hasAttribute('data-scenery'), false); assert.equal(s.find('gl-scenery-toggle').getAttribute('aria-pressed'), 'false'); }
+  assert.equal(attempts, 2); s.ui.dispose();
+  const f = scenery(); f.toggle(); await f.flush(); f.mounts[0].onFallback();
+  assert.equal(f.find('gl-scenery-bg'), undefined); assert.equal(f.host.hasAttribute('data-scenery'), false);
+  assert.equal(f.find('gl-scenery-toggle').getAttribute('aria-pressed'), 'false');
+  f.toggle(); await f.flush(); assert.equal(f.counts()[0], 2, 'fallback invalidates loader cache');
+  f.ui.dispose(); delete global.localStorage;
+});

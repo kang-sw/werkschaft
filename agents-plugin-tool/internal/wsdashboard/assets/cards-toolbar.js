@@ -529,10 +529,15 @@
     if (!stateUI || !galEl) return;
     var totals = {}, seen = new Set();
     filterValues.forEach(function (v) { totals[v] = 0; });
-    [board, galEl].forEach(function (box) {
+    // Gallery-mounted topics (pinned or conversation-docked) stay exempt from
+    // main-board filtering while still contributing to topic counts.
+    var cv = typeof cvPages !== "undefined" ? cvPages : null;
+    [board, galEl, cv].forEach(function (box) {
+      if (!box) return;
+      var onBoard = box === board;
       Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), function (n) {
         var closed = n.classList.contains("closed"), state = n.getAttribute("data-state"), name = n.getAttribute("data-topic"), asks = n.getAttribute("data-open-asks") === "true", tickets = n.getAttribute("data-open-tickets") === "true";
-        filtered(n, stateFilter === "asks" ? !asks : stateFilter === "tickets" ? !tickets : stateFilter === "cards" || stateFilter !== "all" && (closed ? stateFilter !== "closed" : stateFilter === "closed" || stateFilter !== state));
+        filtered(n, onBoard && (stateFilter === "asks" ? !asks : stateFilter === "tickets" ? !tickets : stateFilter === "cards" || stateFilter !== "all" && (closed ? stateFilter !== "closed" : stateFilter === "closed" || stateFilter !== state)));
         if (seen.has(name)) return;
         seen.add(name);
         totals.all++;
@@ -546,7 +551,8 @@
     // Count identities rather than paths; pinning changes placement, not membership.
     cards.forEach(function (c) {
       totals.cards++;
-      filtered(c.el, stateFilter !== "all" && stateFilter !== "cards");
+      var isDocked = c.pinned > 0 || !!c.convo;
+      filtered(c.el, !isDocked && stateFilter !== "all" && stateFilter !== "cards");
     });
     var more = board.querySelector("button.closed-more[data-closed-more]");
     if (more) {

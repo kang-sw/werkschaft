@@ -3,6 +3,82 @@
   "use strict";
   var doc = document, topicPickers = [], rawPasteArmed = false, rawPasteActive = false;
   var kinds = { skill: true, topic: true, answer: true, "topic-note": true, mention: true, ticket: true, pick: true, console: true, panel: true, selection: true, mailbox: true };
+  function wbTopicTarget(name) {
+    if (typeof name !== "string" || !name) return "";
+    var bytes;
+    if (typeof TextEncoder !== "undefined") {
+      bytes = new TextEncoder().encode(name);
+    } else {
+      var encoded = unescape(encodeURIComponent(name));
+      bytes = [];
+      for (var i = 0; i < encoded.length; i++) bytes.push(encoded.charCodeAt(i));
+    }
+    var hex = "";
+    for (var j = 0; j < bytes.length; j++) hex += ("0" + bytes[j].toString(16)).slice(-2);
+    return hex ? "topic-" + hex : "";
+  }
+  function validWbNavTarget(nav, topicID) {
+    if (typeof nav !== "string" || !nav) return "";
+    if (nav === topicID || /^(?:(?:item|check)-[1-9][0-9]{0,5}|[ep][1-9][0-9]*)$/.test(nav)) return nav;
+    return "";
+  }
+  function capsuleNavTarget(kind, id, key, payload) {
+    if (kind === "skill" || kind === "ticket" || kind === "mailbox" || kind === "topic") return null;
+    var p = payload && typeof payload === "object" ? payload : null;
+    if (!p) return null;
+    var wbTopic = typeof p.wbTopic === "string" && /^topic-(?:[0-9a-f]{2})+$/.test(p.wbTopic) ? p.wbTopic : "";
+    var wbNav = wbTopic ? validWbNavTarget(p.wbNav, wbTopic) : "";
+    if (wbTopic) return { topic: wbTopic, nav: wbNav || wbTopic };
+    if (kind === "answer") {
+      var ans = p.answer && typeof p.answer === "object" ? p.answer : null;
+      var rawTopic = (ans && typeof ans.topic === "string" && ans.topic) || (typeof p.topic === "string" ? p.topic : "");
+      wbTopic = wbTopicTarget(rawTopic);
+      var num = ans && ans.id ? parseInt(ans.id, 10) : (id ? parseInt(id, 10) : 0);
+      return wbTopic && num > 0 ? { topic: wbTopic, nav: "item-" + num } : null;
+    }
+    if (kind === "topic-note") {
+      wbTopic = wbTopicTarget((typeof p.topic === "string" && p.topic) || key || "");
+      return wbTopic ? { topic: wbTopic, nav: wbTopic } : null;
+    }
+    if (kind === "mention" || kind === "selection" || kind === "panel") {
+      var m = p.mention && typeof p.mention === "object" ? p.mention : null;
+      if (!m && p.selection && Array.isArray(p.selection.mentions) && p.selection.mentions.length) {
+        m = p.selection.mentions[0];
+      }
+      var mTopic = (m && typeof m.topic === "string" && m.topic) || (typeof p.topic === "string" ? p.topic : "");
+      wbTopic = wbTopicTarget(mTopic);
+      if (!wbTopic) return null;
+      var itemId = m && m.id ? Number(m.id) : 0;
+      var target = (typeof p.panel === "string" && validWbNavTarget(p.panel, wbTopic)) ||
+        (typeof p.entry === "string" && validWbNavTarget(p.entry, wbTopic)) ||
+        (m && typeof m.entry === "string" && validWbNavTarget(m.entry, wbTopic)) ||
+        (itemId > 0 && itemId <= 999999 && Math.floor(itemId) === itemId ? "item-" + itemId : "") ||
+        wbTopic;
+      return { topic: wbTopic, nav: target };
+    }
+    if (kind === "pick" || kind === "console") {
+      var src = kind === "pick" ? (p.pick || p) : (p.console || p);
+      var t = (src && typeof src.topic === "string" && src.topic) || (typeof p.topic === "string" ? p.topic : "");
+      wbTopic = wbTopicTarget(t);
+      if (!wbTopic) return null;
+      var srcItem = src && src.id ? Number(src.id) : 0;
+      var cand = (src && (src.panel || src.entry)) || p.panel || p.entry ||
+        (srcItem > 0 && srcItem <= 999999 && Math.floor(srcItem) === srcItem ? "item-" + srcItem : "");
+      return { topic: wbTopic, nav: validWbNavTarget(String(cand || ""), wbTopic) || wbTopic };
+    }
+    return null;
+  }
+  function syncNavAttrs(chip, kind, id, key, payload) {
+    if (!chip) return;
+    var nav = capsuleNavTarget(kind, id, key, payload);
+    if (nav && nav.topic && nav.nav) {
+      chip.setAttribute("data-wb-topic", nav.topic);
+      chip.setAttribute("data-wb-nav", nav.nav);
+    } else if (typeof chip.removeAttribute === "function") {
+      chip.removeAttribute("data-wb-topic");
+      chip.removeAttribute("data-wb-nav");
+    }
+  }
   function rawPasteBypass() { return rawPasteActive || rawPasteArmed; }
   function isRawPasteChord(e) {
     return !!(e && (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === "v" || e.key === "V" || e.code === "KeyV"));
@@ -290,7 +366,7 @@
   }
   function attach(field) {
     if (!field || field.wsc) return field && field.wsc;
-    var editor = doc.createElement("div"), text = field.value, ranges = [], selection = [0, 0], seenCaret = false, programmaticFocus = false, composing = false, nextKey = 0, revealFrame = 0, mounted = false;
+    var editor = doc.createElement("div"), text = field.value, ranges = [], selection = [0, 0], seenCaret = false, programmaticFocus = false, composing = false, nextKey = 0, revealFrame = 0, mounted = false, pinEl = null, onPinRemove = null;
     var nativeValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value");
     // Board snapshots clone DOM, not expando properties or event handlers.
     if (field.nextElementSibling && field.nextElementSibling.classList.contains("wsc-editor")) field.nextElementSibling.remove();
@@ -319,7 +395,7 @@
     new MutationObserver(attrs).observe(field, { attributes: true });
     // Reading the editable DOM emits canonical text, never the displayed label.
     // Block boundaries also handle native IME/undo mutations without rewriting them.
-    function isMeaningful(node) { return (node.nodeType === 1 && !node.hasAttribute("data-voice-span")) || (node.nodeType === 3 && node.nodeValue.length > 0); }
+    function isMeaningful(node) { return (node.nodeType === 1 && !node.hasAttribute("data-voice-span") && !node.hasAttribute("data-wsc-pin")) || (node.nodeType === 3 && node.nodeValue.length > 0); }
     function prevMeaningful(node) { for (var s = node.previousSibling; s; s = s.previousSibling) if (isMeaningful(s)) return s; return null; }
     function nextMeaningful(node) { for (var s = node.nextSibling; s; s = s.nextSibling) if (isMeaningful(s)) return s; return null; }
     function read(root, endpoint) {
@@ -332,7 +408,7 @@
           units.push({ node: n, start: start, end: out.length }); return;
         }
         if (n.nodeType !== 1 && n !== root) return;
-        if (n.nodeType === 1 && n.hasAttribute("data-voice-span")) {
+        if (n.nodeType === 1 && (n.hasAttribute("data-voice-span") || n.hasAttribute("data-wsc-pin"))) {
           if (endpoint && n.contains(endpoint.node)) position = start;
           return;
         }
@@ -387,7 +463,31 @@
         var index = Array.prototype.indexOf.call(u.node.parentNode.childNodes, u.node);
         return [u.node.parentNode, index + (at > u.start ? 1 : 0)];
       }
+      if (!units.length && pinEl && editor.firstChild === pinEl) return [editor, 1];
       return [editor, editor.childNodes.length];
+    }
+    function syncPin() {
+      var existing = editor.querySelectorAll ? editor.querySelectorAll("[data-wsc-pin]") : [];
+      Array.prototype.forEach.call(existing, function (node) { if (node !== pinEl && node.parentNode) node.parentNode.removeChild(node); });
+      if (pinEl && (pinEl.parentNode !== editor || editor.firstChild !== pinEl)) editor.insertBefore(pinEl, editor.firstChild || null);
+    }
+    function syncEmpty() {
+      var liveVoice = editor.querySelector ? !!editor.querySelector("[data-voice-span]") : false;
+      setAttrIf(editor, "data-empty", pinEl && !text && !ranges.length && !liveVoice ? "1" : null);
+    }
+    function normalizePinSelection(target) {
+      if (!pinEl || editor.firstChild !== pinEl) return;
+      if (target && target.closest && target.closest("[data-unvoice-input]")) return;
+      var sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+      if (!sel || !sel.rangeCount || !editor.contains(sel.anchorNode) || !editor.contains(sel.focusNode)) {
+        if (target && pinEl.contains && pinEl.contains(target)) { seenCaret = true; if (!focused(field) && editor.focus) editor.focus(); select(0, 0); }
+        return;
+      }
+      var r = sel.getRangeAt(0);
+      function beforePin(node, off) { return (node === editor && off === 0) || !!(pinEl.contains && pinEl.contains(node)); }
+      if (!beforePin(r.startContainer, r.startOffset) && !beforePin(r.endContainer, r.endOffset)) return;
+      var s = offsets();
+      select(s[0], s[1]);
     }
     function select(a, b) {
       selection = [Math.max(0, Math.min(text.length, a)), Math.max(0, Math.min(text.length, b))];
@@ -403,6 +503,7 @@
         chip.setAttribute("data-wsc-key", key); chip.setAttribute("data-wsc-payload", JSON.stringify(payload));
         if (payload && typeof payload.title === "string" && payload.title) chip.setAttribute("title", payload.title);
       }
+      syncNavAttrs(chip, kind, id, key, payload);
       chip.textContent = (kind === "skill" ? "/" : kind === "topic" ? "#" : "") + label;
       return chip;
     }
@@ -415,12 +516,15 @@
         if (live && live.rangeCount && (editor.contains(live.anchorNode) || editor.contains(live.focusNode))) live.removeAllRanges();
       }
       editor.textContent = ""; var at = 0;
+      if (pinEl) editor.appendChild(pinEl);
       ranges.forEach(function (r) {
         editor.appendChild(doc.createTextNode(text.slice(at, r.start)));
         editor.appendChild(capsule(r.kind, r.id, r.label, r.key, r.payload)); at = r.end;
       });
       var tail = text.slice(at);
       if (tail || ranges.length) editor.appendChild(doc.createTextNode(tail));
+      syncPin();
+      syncEmpty();
       select(selection[0], selection[1]);
       if (typeof editor._wsmdRenderHook === "function") editor._wsmdRenderHook();
     }
@@ -520,10 +624,16 @@
       if (!field.dispatchEvent(forward)) e.preventDefault();
     });
     editor.addEventListener("input", function (e) {
-      e.stopPropagation(); var before = valid(text, ranges), state = read(editor); text = state.text; ranges = state.ranges;
+      e.stopPropagation(); syncPin(); var before = valid(text, ranges), state = read(editor); text = state.text; ranges = state.ranges;
       var meaningful = Array.prototype.filter.call(editor.childNodes, isMeaningful);
-      if (meaningful.length === 1 && meaningful[0].nodeName === "BR") text = "";
-      offsets(); notify(before);
+      if (meaningful.length === 1 && meaningful[0].nodeName === "BR") {
+        text = "";
+        if (pinEl && meaningful[0].parentNode) {
+          meaningful[0].parentNode.removeChild(meaningful[0]);
+          if (mounted && focused(field)) select(0, 0);
+        }
+      }
+      syncEmpty(); offsets(); notify(before);
     });
     editor.addEventListener("compositionstart", function () { composing = true; field.dispatchEvent(new Event("compositionstart")); });
     // compositionupdate fires before the DOM shows the new text, and an IME
@@ -531,16 +641,19 @@
     editor.addEventListener("compositionupdate", function () {
       setTimeout(function () {
         if (!composing) return;
-        var state = read(editor); text = state.text; ranges = state.ranges; offsets();
+        syncPin();
+        var state = read(editor); text = state.text; ranges = state.ranges; syncEmpty(); offsets();
         field.dispatchEvent(new Event("compositionupdate"));
       }, 0);
     });
     editor.addEventListener("compositionend", function () {
       composing = false;
+      syncPin();
       var state = read(editor);
       if (state.text !== text || state.ranges.length !== ranges.length) {
         text = state.text; ranges = state.ranges; cache(); offsets();
       }
+      syncEmpty();
       field.dispatchEvent(new Event("compositionend"));
     });
     ["keydown", "keyup"].forEach(function (type) {
@@ -566,13 +679,18 @@
             select(a, b);
             var before = valid(text, ranges);
             if (!doc.execCommand("delete", false)) { replace("", a, b); notify(before, "remove"); }
+          } else if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && a === 0 && b === 0 && pinEl && typeof onPinRemove === "function") {
+            e.preventDefault(); onPinRemove();
           }
         } else if (e.key === "Enter") {
           e.preventDefault(); insertPlain("\n"); revealCaret();
         }
       });
     });
-    ["focus", "blur", "click", "mouseup", "scroll"].forEach(function (type) { editor.addEventListener(type, function () { if (type === "focus") seenCaret = true; if (type === "blur") { rawPasteArmed = false; rawPasteActive = false; } if (!(type === "focus" && programmaticFocus)) offsets(); field.dispatchEvent(new Event(type)); }); });
+    ["focus", "blur", "click", "mouseup", "scroll"].forEach(function (type) { editor.addEventListener(type, function (e) { if (type === "focus") seenCaret = true; if (type === "blur") { rawPasteArmed = false; rawPasteActive = false; } if (!(type === "focus" && programmaticFocus)) { if (type === "click" || type === "mouseup" || type === "focus") normalizePinSelection(e && e.target); offsets(); } field.dispatchEvent(new Event(type)); }); });
+    if (typeof doc.addEventListener === "function") {
+      doc.addEventListener("selectionchange", function () { if (mounted && !composing && focused(field)) normalizePinSelection(); });
+    }
     editor.addEventListener("paste", function (e) {
       e.stopPropagation();
       var bypass = rawPasteArmed;
@@ -670,6 +788,21 @@
       point: point,
       readDom: function () { return read(editor); },
       ordered: function () { return valid(text, ranges); },
+      setPin: function (el, onRemove) {
+        var nextPin = el || null;
+        var nextRemove = typeof onRemove === "function" ? onRemove : null;
+        if (pinEl === nextPin && onPinRemove === nextRemove && (!pinEl || editor.firstChild === pinEl)) {
+          syncEmpty();
+          return;
+        }
+        pinEl = nextPin;
+        onPinRemove = nextRemove;
+        syncPin();
+        syncEmpty();
+        if (mounted && focused(field)) select(selection[0], selection[1]);
+        else if (typeof editor._wsmdRenderHook === "function") editor._wsmdRenderHook();
+      },
+      syncEmpty: syncEmpty,
       restore: function (saved) { var before = valid(text, ranges); ranges = valid(text, saved); render(); changed(before, "restore"); },
       applyState: function (nextText, nextRanges, nextSel, action) {
         var before = valid(text, ranges);
@@ -701,6 +834,7 @@
             chip.setAttribute("data-wsc-payload", JSON.stringify(mark.payload));
             if (mark.payload && typeof mark.payload.title === "string" && mark.payload.title) chip.setAttribute("title", mark.payload.title);
             else chip.removeAttribute("title");
+            syncNavAttrs(chip, kind, key, key, mark.payload);
             if (old.label !== label || chip.getAttribute("data-wsc-label") !== label) {
               chip.setAttribute("data-wsc-label", label);
               chip.textContent = (kind === "skill" ? "/" : kind === "topic" ? "#" : "") + label;
@@ -812,6 +946,7 @@
     valid: valid, shifted: shifted, stripMarkers: stripMarkers, command: command,
     focused: focused, fieldFor: fieldFor, rawPasteBypass: rawPasteBypass, rawPaste: rawPaste,
     parseMailboxTag: parseMailboxTag, scanMailboxTags: scanMailboxTags, skipTextref: skipTextref, skipTextfile: skipTextfile,
-    formatMailboxLabel: formatMailboxLabel, formatMailboxTooltip: formatMailboxTooltip, viewingContext: viewingContext
+    formatMailboxLabel: formatMailboxLabel, formatMailboxTooltip: formatMailboxTooltip, viewingContext: viewingContext,
+    topicTarget: wbTopicTarget, navTarget: capsuleNavTarget, applyNav: syncNavAttrs
   };
 })();

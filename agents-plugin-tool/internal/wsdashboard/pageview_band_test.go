@@ -240,5 +240,21 @@ func TestBandContextStatesSegments(t *testing.T) {
 		if got := strings.Count(html, `class="sb-segment `); got != count {
 			t.Fatalf("segments = %d, want %d", got, count)
 		}
+		var order []string
+		for rest := html; ; {
+			_, after, ok := strings.Cut(rest, `class="sb-segment cbd-k-`)
+			if !ok {
+				break
+			}
+			key, tail, ok := strings.Cut(after, `"`)
+			if !ok {
+				break
+			}
+			order = append(order, key)
+			rest = tail
+		}
+		if len(order) > 0 && order[0] != "base" {
+			t.Fatalf("first segment = %q (order %v), want gray \"base\" leftmost", order[0], order)
+		}
 	}
 }

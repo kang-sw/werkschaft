@@ -260,6 +260,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "gallery-scenery-") {
+		if name, data := gallerySceneryAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "board-audit-") {
 		if name, data := boardAuditAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)

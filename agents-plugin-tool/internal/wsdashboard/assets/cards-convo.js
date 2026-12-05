@@ -90,7 +90,8 @@
     if (before !== cv.active) cvRoot.setAttribute("data-cv-active", cv.active);
     if (main) cvShell.removeAttribute("data-cv-off"); else cvShell.setAttribute("data-cv-off", "");
     if (cvPlus) {
-      if (cv.active === G.PLUS) cvPlus.removeAttribute("data-cv-off"); else cvPlus.setAttribute("data-cv-off", "");
+      if (cv.active === G.PLUS) { cvPlus.removeAttribute("data-cv-off"); cvPlus.setAttribute("data-active", ""); }
+      else { cvPlus.setAttribute("data-cv-off", ""); cvPlus.removeAttribute("data-active"); }
       if (cv.active === G.PLUS && before !== G.PLUS && cvLaunch) { syncLaunchGlobalState(); cvLaunch.refresh(); }
     }
     Object.keys(cvViews).forEach(function (id) {

@@ -41,7 +41,10 @@
       });
     }
     function onWheel(e) {
-      if (cfg.isBlocked && cfg.isBlocked()) return;
+      // Wheel paging remains available during a drag so a held page/card can
+      // reach another page; keyboard and automatic reveal keep their guards.
+      var blocked = cfg.isWheelBlocked || cfg.isBlocked;
+      if (blocked && blocked()) return;
       if (e.preventDefault) e.preventDefault();
       hidePreview();
       var dir = wheel.wheel({ dx: +e.deltaX || 0, dy: +e.deltaY || 0, deltaMode: e.deltaMode || 0, now: clock() });

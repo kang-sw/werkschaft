@@ -16,7 +16,7 @@ function runtime(cards = []) {
 }
 
 for (const axis of ['horizontal', 'vertical']) {
-  function fixture() {
+  function fixture(wheelDuringBlock = false) {
     const rt = runtime(), listeners = {}, calls = [];
     const dots = [0, 1, 2].map(i => ({ i, isConnected: true,
       closest: () => null, focus: opts => calls.push(['focus', i, opts.preventScroll]),
@@ -26,14 +26,15 @@ for (const axis of ['horizontal', 'vertical']) {
       getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 100 }),
       addEventListener: (k, f) => { listeners[k] = f; },
       removeEventListener: k => { delete listeners[k]; } };
-    let active = 0, blocked = false;
+    let active = 0, blocked = false, wheelBlocked = false;
     const nav = rt.ctx.createStripNav({ axis, railEl: rail, scrollEl: rail,
       getSlots: () => dots, getActiveIndex: () => active,
       getDotIndex: (slots, dot) => slots.indexOf(dot), getDotEl: d => d,
       matchDot: d => dots.includes(d) ? d : null,
       onActivate: d => { active = d.i; calls.push(['activate', active]); },
       onEnter: d => calls.push(['enter', d.i]), hidePreview: () => calls.push(['hide']),
-      isBlocked: () => blocked });
+      isBlocked: () => blocked,
+      isWheelBlocked: wheelDuringBlock ? () => wheelBlocked : undefined });
     nav.bind();
     const event = (kind, props) => {
       let prevented = false;
@@ -41,7 +42,7 @@ for (const axis of ['horizontal', 'vertical']) {
       return prevented;
     };
     return { ...rt, nav, rail, dots, calls, listeners, event,
-      active: () => active, block: () => { blocked = true; } };
+      active: () => active, block: () => { blocked = true; }, blockWheel: () => { wheelBlocked = true; } };
   }
 
   test(`${axis}: dominant wheel direction wins over an opposite minor axis`, () => {
@@ -55,6 +56,21 @@ for (const axis of ['horizontal', 'vertical']) {
     f.ctx.now = 400;
     assert.equal(f.event('wheel', { deltaY: 3, deltaMode: 1 }), false);
     assert.equal(f.active(), 0);
+  });
+
+  test(`${axis}: a drag can keep wheel paging while keyboard navigation remains blocked`, () => {
+    const f = fixture(true);
+    f.block();
+    assert.equal(f.event('keydown', { key: 'End' }), false);
+    assert.equal(f.active(), 0);
+    assert.equal(f.event('wheel', { deltaY: 3, deltaMode: 1 }), true);
+    assert.equal(f.active(), 1, 'wheel crosses pages while dragging');
+    assert.equal(f.event('keydown', { key: 'Home' }), false);
+    assert.equal(f.active(), 1, 'keyboard remains guarded during the drag');
+    f.blockWheel();
+    f.ctx.now = 200;
+    assert.equal(f.event('wheel', { deltaY: 3, deltaMode: 1 }), false);
+    assert.equal(f.active(), 1, 'overview or rail-pan wheel guard still wins');
   });
 
   test(`${axis}: orientation keys, Home/End and Enter preserve focus and reveal only the active axis`, () => {

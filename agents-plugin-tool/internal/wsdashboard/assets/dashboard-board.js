@@ -267,6 +267,7 @@
         if (name === "git") gpSwapped();
         if (treeFocus && treeFocus.isConnected && doc.activeElement !== treeFocus) treeFocus.focus({ preventScroll: true });
         if (stageJank) stageMark("settle");
+        if (typeof edgeBadgesSync === "function") edgeBadgesSync();
         restoreScroll(scroll);
         if (board) {
           anchorSettle(anchored);

@@ -25,10 +25,10 @@
     if (u) { wconsoles.splice(+u.getAttribute("data-unwcon"), 1); renderChips(); return; }
     u = t.closest("[data-unclose-request]");
     if (u) { removeCloseRequest(u.getAttribute("data-unclose-request")); return; }
-    if (t.closest("[data-unvoice-input]")) { setVoiceInput(false); return; }
+    if (t.closest("[data-unvoice-input]")) { setVoiceInput(false); if (typeof ctext !== "undefined" && ctext && typeof ctext.focus === "function" && inlineEditor && inlineEditor()) ctext.focus(); return; }
     if (t.closest("[data-wbmention]")) { addMention(); return; }
     u = t.closest("[data-tchip]");
-    if (u) { focusTopicNote(u.getAttribute("data-tchip")); return; }
+    if (u) { if (!e.defaultPrevented) focusTopicNote(u.getAttribute("data-tchip")); return; }
     if (t.closest("#ccmd [data-uncmd]")) { clearCommand(); ctext.focus(); return; }
     u = t.closest("[data-unimg]");
     if (u) { unattach(imgs[+u.getAttribute("data-unimg")]); return; }

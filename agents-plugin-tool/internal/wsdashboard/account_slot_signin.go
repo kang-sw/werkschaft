@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -309,21 +308,9 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		env = replaceEnvVar(os.Environ(), envKey, slotDir)
 	}
 
-	credPath := ""
-	preExisted, preReady := false, false
-	var preHash [sha256.Size]byte
-	var backupBytes []byte
+	var backup wscred.SlotCredentialBackup
 	if body.Reauth {
-		credPath = slotCredentialFilePath(harness, slotDir)
-		if backupBytes, err = os.ReadFile(credPath); err == nil {
-			preExisted = true
-			preHash = sha256.Sum256(backupBytes)
-			preReady = len(backupBytes) > 0 && wscred.SlotAuthReady(harness, slotDir)
-		}
-		if !preReady {
-			clear(backupBytes)
-			backupBytes = nil
-		}
+		backup = wscred.CaptureSlotCredentialBackup(harness, slotDir)
 	}
 
 	timeout := d.slotSignInTimeout
@@ -351,7 +338,7 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	if body.CopyOnly {
 		openFn = nil
 	}
-	go d.runSlotSignIn(ctx, attempt, harness, slotID, label, labelFromEmail, body.Activate && !body.Reauth, mode, env, slotDir, exe, args, openFn, releaseTempDeny, body.Reauth, credPath, preExisted, preReady, preHash, backupBytes)
+	go d.runSlotSignIn(ctx, attempt, harness, slotID, label, labelFromEmail, body.Activate && !body.Reauth, mode, env, slotDir, exe, args, openFn, releaseTempDeny, body.Reauth, backup)
 	writeJSON(w, http.StatusAccepted, resp)
 }
 
@@ -366,18 +353,16 @@ func (d *Daemon) runSlotSignIn(
 	openBrowser func(string) error,
 	releaseTempDeny func(),
 	reauth bool,
-	credPath string,
-	preExisted, preReady bool,
-	preHash [sha256.Size]byte,
-	backupBytes []byte,
+	backup wscred.SlotCredentialBackup,
 ) {
 	s := &d.slotSignIn
 	defer releaseTempDeny()
-	defer clear(backupBytes)
+	defer backup.Clear()
 
 	registered := false
 	defer func() {
 		if !reauth && !registered {
+			_ = wscred.CleanupSlotCredentials(harness, slotDir)
 			_ = os.RemoveAll(slotDir)
 		}
 	}()
@@ -385,11 +370,19 @@ func (d *Daemon) runSlotSignIn(
 	// Keep cancel armed until recovery finishes: a terminal status must never
 	// expose damaged credentials to a new attempt or a concurrent removal.
 	restoreBackupIfDamaged := func() {
-		if !reauth || !preReady || len(backupBytes) == 0 || wscred.SlotAuthReady(harness, slotDir) {
+		if !reauth || !backup.Ready || wscred.SlotAuthReady(harness, slotDir) {
 			return
 		}
-		if err := restoreSlotCredentialFile(harness, slotDir, credPath, backupBytes, d.slotRestoreHooks); err != nil && d.log != nil {
-			fmt.Fprintf(d.log, "dashboard: account slot credential restore failed harness=%s slot_id=%s\n", harness, slotID)
+		if len(backup.FileBytes) > 0 {
+			if err := restoreSlotCredentialFile(harness, slotDir, backup.CredPath, backup.FileBytes, d.slotRestoreHooks); err != nil && d.log != nil {
+				fmt.Fprintf(d.log, "dashboard: account slot credential restore failed harness=%s slot_id=%s\n", harness, slotID)
+			}
+			return
+		}
+		if backup.KeychainService != "" {
+			if err := backup.RestoreKeychain(); err != nil && d.log != nil {
+				fmt.Fprintf(d.log, "dashboard: account slot credential restore failed harness=%s slot_id=%s\n", harness, slotID)
+			}
 		}
 	}
 	finish := func(state, reason string) {
@@ -537,11 +530,9 @@ func (d *Daemon) runSlotSignIn(
 			return
 		}
 	}
-	if reauth && preExisted {
-		postBytes, readErr := os.ReadFile(credPath)
-		postHash := sha256.Sum256(postBytes)
-		clear(postBytes)
-		if readErr != nil || postHash == preHash {
+	if reauth && backup.Existed {
+		postHash, ok := wscred.SlotCredentialFingerprint(harness, slotDir)
+		if !ok || postHash == backup.Hash {
 			finish("failed", "auth_not_ready")
 			return
 		}
@@ -801,19 +792,6 @@ func (d *Daemon) completeAgySlotSignIn(w http.ResponseWriter, trimmed string, st
 	writeJSON(w, http.StatusAccepted, s.status())
 }
 
-func slotCredentialFilePath(harness, slotDir string) string {
-	switch harness {
-	case "codex":
-		return filepath.Join(slotDir, "auth.json")
-	case "claude":
-		return filepath.Join(slotDir, ".credentials.json")
-	case "agy":
-		return filepath.Join(wscred.AgyCLIDir(slotDir), "antigravity-oauth-token")
-	default:
-		return ""
-	}
-}
-
 type exclusivePublishOps struct {
 	link     func(oldname, newname string) error
 	restrict func(f *os.File, dstPath string) error
@@ -1046,7 +1024,7 @@ func quarantineExistingSlotCredential(harness, credPath string) (string, string,
 	if err := wscred.RestrictPrivateDir(probeRoot); err != nil {
 		return "", "", false, err
 	}
-	quarantinePath := slotCredentialFilePath(harness, probeRoot)
+	quarantinePath := wscred.SlotCredentialFilePath(harness, probeRoot)
 	if quarantinePath == "" {
 		return "", "", false, errors.New("unsupported harness credential path")
 	}

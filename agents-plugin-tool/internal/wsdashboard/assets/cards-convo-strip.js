@@ -248,6 +248,8 @@
     if (scroll) scroll.insertBefore(cvAdd, cvRight());
     cvPlus = mk("div", "conv-page-panel gal-plus", wsT("js.pins.drop"));
     cvPlus.id = "conv-plus"; cvPlus.setAttribute("data-cv-tab", G.PLUS);
+    cvPlus.setAttribute("role", "tabpanel");
+    cvPlus.setAttribute("aria-label", wsT("js.cvgal.add.menu"));
     cvPlus.setAttribute("data-cv-off", "");
     cvPages.appendChild(cvPlus);
     if (window.WsGalLaunch) cvLaunch = window.WsGalLaunch.attach(buildLaunchOptions({
@@ -280,6 +282,7 @@
       onEnter: function (dot) { var slots = cvSlots(), i = cvSlotOf(slots, dot); if (i >= 0) cvGo(slots[i], 0); },
       hidePreview: function () { if (cvPrev) cvPrev.hide(); },
       isBlocked: function () { return !cv || overviewOn || !!(dg && dg.on); },
+      isWheelBlocked: function () { return !cv || overviewOn; },
       canReveal: function () { return !!cv && !(dg && dg.on); },
       onWheelStep: cvHintStep
     });
