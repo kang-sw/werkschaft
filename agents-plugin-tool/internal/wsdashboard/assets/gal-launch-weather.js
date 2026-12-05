@@ -26,8 +26,8 @@
     var coordinator = feed();
     function receive(snapshot) {
       if (!active || dead) return;
-      pending = snapshot.adapted; known = true; apply();
-      showHint(snapshot.raw.enabled === false || snapshot.raw.locationUnset === true);
+      pending = snapshot ? snapshot.adapted : null; known = true; apply();
+      showHint(Boolean(snapshot && snapshot.raw && (snapshot.raw.enabled === false || snapshot.raw.locationUnset === true)));
     }
     return {
       sync: function (value, mounted) {

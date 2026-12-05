@@ -72,12 +72,24 @@
       if (!listeners.size) return null;
       return W.fetch("/api/weather/state" + (tz ? "?tz=" + encodeURIComponent(tz) : ""), {cache:"no-store"});
     }).then(function (r) { return r && r.ok ? r.json() : null; }).then(function (raw) {
-      if (raw && stamp === revision && listeners.size) {
+      if (stamp !== revision || !listeners.size) return snapshot;
+      if (raw) {
         snapshot = {raw:raw, adapted:adaptState(raw), fetchedAt:Date.now()};
         listeners.forEach(function (listener) { listener(snapshot); });
+        return snapshot;
       }
-      return snapshot;
-    }).catch(function () { return null; }).finally(function () {
+      snapshot = null;
+      var errSnap = {raw:null, adapted:null, error:true, fetchedAt:Date.now()};
+      listeners.forEach(function (listener) { listener(errSnap); });
+      return null;
+    }).catch(function () {
+      if (stamp === revision && listeners.size) {
+        snapshot = null;
+        var errSnap = {raw:null, adapted:null, error:true, fetchedAt:Date.now()};
+        listeners.forEach(function (listener) { listener(errSnap); });
+      }
+      return null;
+    }).finally(function () {
       flight = null;
       if (stamp !== revision && listeners.size) fetchState();
     });

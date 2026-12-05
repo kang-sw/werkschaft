@@ -700,5 +700,15 @@ test('weather feed shares one flight, replays cache, invalidates and stops at ze
   await feed.refresh(); assert.equal(calls,disabledCalls); assert.equal(feed.getSnapshot(),null);
   const top = {WsWeatherFeed:feed}, frame = {top}; vm.runInNewContext(code,{window:frame}); assert.equal(frame.WsWeatherFeed,feed);
   vm.runInNewContext(code,{window:frame}); assert.equal(frame.WsWeatherFeed,feed);
+  // HTTP non-ok and network errors emit a null/error fallback snapshot so subscribers reset stale weather.
+  let mode = 'ok';
+  w.fetch = async () => { calls++; if (mode === 'reject') throw new Error('offline'); return mode === 'http500' ? {ok:false} : {ok:true,json:async()=>({enabled:true,wmoCode:63})}; };
+  const errs = []; const u = feed.subscribe(s=>errs.push(s)); await new Promise(setImmediate);
+  assert.equal(errs.at(-1).adapted.wmoCode, 63);
+  mode = 'http500'; await feed.refresh(); await new Promise(setImmediate);
+  assert.equal(errs.at(-1).adapted, null); assert.equal(errs.at(-1).error, true); assert.equal(feed.getSnapshot(), null);
+  mode = 'reject'; await feed.refresh(); await new Promise(setImmediate);
+  assert.equal(errs.at(-1).adapted, null); assert.equal(errs.at(-1).error, true);
+  u();
   feed._resetForTest();
 });
