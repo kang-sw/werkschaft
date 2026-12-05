@@ -836,6 +836,9 @@
   BoardPopupComposer.prototype._bindStaticEvents = function () {
     var self = this;
 
+    var composing = false;
+    this._flowEl.addEventListener("compositionstart", function () { composing = true; });
+    this._flowEl.addEventListener("compositionend", function () { composing = false; });
     this._onInput = function () {
       self._pendingVoiceCommit = false;
       var voiceCleared = self._syncVoiceProvenance();
@@ -894,7 +897,7 @@
         if (typeof e.preventDefault === "function") e.preventDefault();
         if (typeof e.stopPropagation === "function") e.stopPropagation();
       }
-      self.apply();
+      if (!composing) self.apply();
     };
     this._applyBtn.addEventListener("click", this._onApplyClick);
 
@@ -908,7 +911,7 @@
 
     this._onDocKeyDown = function (e) {
       if (!self._isOpen || !e) return;
-      if (e.isComposing || e.keyCode === 229 || e.key === "Process") return;
+      if (composing || e.isComposing || e.keyCode === 229 || e.key === "Process") return;
 
       if (e.key === "Escape") {
         if (ACTIVE_VOICE_STATES[self._voiceState]) {
