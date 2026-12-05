@@ -475,3 +475,39 @@ test("pack authorability blocks local controller mutations even when the selecte
     assert.ok(controls.every(node => node.disabled), action + " must honor pack authorability");
   }
 });
+
+test("a locked earlier key permits a draft at a new timestamp and Lock commits then anchors both keys", async () => {
+  const f = await controllerFixture(), original = f.get().clip!;
+  f.actions.lock();
+  const firstId = f.controller.selected_key_id;
+  assert.ok(firstId);
+  f.state.playTime = .5; f.controller.sync();
+  assert.equal(f.actions.state().locked, true, "timeline CRUD selection still points to the earlier locked key");
+  assert.equal(f.actions.state().poseLocked, false, "the exact playhead timestamp has no locked key");
+  const before = JSON.stringify(f.get().clip);
+  f.actions.rotation(0, 75);
+  assert.equal(f.controller.getDraftPoseState().dirty, true);
+  assert.equal(f.controller.getDraftPoseState().draft_at_s, .5);
+  assert.equal(f.actions.state().locked, true);
+  assert.equal(f.actions.state().poseLocked, false);
+  assert.equal(JSON.stringify(f.get().clip), before);
+  assert.equal(f.history.getDebugState().undoCount, 0);
+  f.actions.lock();
+  assert.equal(f.controller.getDraftPoseState().dirty, false);
+  assert.equal(f.history.getDebugState().undoCount, 1, "dirty commit before lock uses one classic history entry");
+  assert.equal(f.counters().installs, 1); assert.equal(f.counters().releases, 1);
+  const secondId = f.controller.selected_key_id;
+  assert.ok(secondId); assert.notEqual(secondId, firstId);
+  assert.deepEqual(f.controller.getLockedKeyframesSummary(), [
+    { key_id: firstId, at_s: 0 }, { key_id: secondId, at_s: .5 },
+  ]);
+  assert.equal(f.actions.state().locked, true);
+  assert.equal(f.actions.state().poseLocked, true);
+  const keys = readKeyframes(f.get().clip!);
+  assert.deepEqual(json(keys.find(key => key.atS === 0)), json(readKeyframes(original).find(key => key.atS === 0)),
+    "the original locked pose remains unchanged");
+  assert.deepEqual(json(keys.find(key => key.atS === .5)!.steps), [["bone", "head", 75, 20, 30, { dur: 0 }]]);
+  engine.validateClipV2(JSON.stringify(f.get().clip));
+  assert.deepEqual(Object.keys(f.get().clip!).sort(), ["dur", "key", "loop", "schema", "steps"],
+    "lock IDs and metadata stay outside strict clip-v2 JSON");
+});
