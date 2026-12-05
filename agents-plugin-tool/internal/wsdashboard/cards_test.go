@@ -130,6 +130,21 @@ func TestGalleryCloseControls(t *testing.T) {
 	}
 }
 
+func TestTopicStateCannotStartCardDrag(t *testing.T) {
+	drag, err := dashboardTestAsset("assets/cards-drag.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(drag)
+	guard := `t.closest("button, a, input, textarea, select, summary, label, [role=\"button\"]")`
+	if !strings.Contains(src, guard) {
+		t.Fatalf("cards-drag interactive guard does not exclude role=button controls: %q", guard)
+	}
+	if strings.Index(src, guard) > strings.Index(src, "var head = t.closest") {
+		t.Fatal("cards-drag resolves the topic header before excluding interactive controls")
+	}
+}
+
 // TestBoardCardPlacement pins the card framework's placement (cards.js
 // order and settle), executed under node when it is installed: pinned
 // cards first in pin order; an unpinned card below every open topic
