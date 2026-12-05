@@ -77,6 +77,148 @@ const plain = value => JSON.parse(JSON.stringify(value));
       { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }], efforts: ['medium'] }
     ] } }));
     await openSettings();
+    // Force horizontal overflow so this interaction remains deterministic on
+    // wide Chromium runners, then exercise native scrollLeft panning and all
+    // pointer cleanup paths.
+    const gscroll = card.locator('.gscroll');
+    const forceOverflow = () => gscroll.evaluate(el => {
+      const frame = el.querySelector('.frame');
+      frame.style.width = Math.max(el.clientWidth + 800, 2000) + 'px';
+      el.scrollLeft = 0;
+      return { clientWidth: el.clientWidth, scrollWidth: el.scrollWidth };
+    });
+    const overflow = await forceOverflow();
+    assert.ok(overflow.scrollWidth > overflow.clientWidth, JSON.stringify(overflow));
+    const panState = () => gscroll.evaluate(el => ({ scrollLeft: el.scrollLeft, panning: el.classList.contains('tr-gscroll-panning') }));
+    const backgroundPoint = () => gscroll.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const blocked = '.node, .brow, .term, .tchip, .port, .pin, .whit, .dlg, button, select, option, input, textarea, a, .insp, .colhd, .sublbl, [role="listbox"], [role="option"]';
+      for (let y = rect.top + 12; y < rect.top + el.clientHeight - 8; y += 12) {
+        for (let x = rect.left + 12; x < rect.left + el.clientWidth - 8; x += 24) {
+          const target = document.elementFromPoint(x, y);
+          if (target && target.closest('.gscroll') === el && !target.closest(blocked)) return { x, y };
+        }
+      }
+      throw new Error('no pannable background point');
+    });
+    const dispatchPan = async (type, pointerId, x, y) => gscroll.dispatchEvent(type, { button: 0, pointerType: 'mouse', pointerId, clientX: x, clientY: y, bubbles: true });
+    const blankX = 400, blankY = 400;
+    const iframeBox = await page.locator('#workflow-settings[open] #workflow-settings-card > iframe').boundingBox();
+    assert.ok(iframeBox, 'settings iframe is visible for real mouse coordinates');
+    const realLocalPoint = await backgroundPoint();
+    const realPoint = { x: iframeBox.x + realLocalPoint.x, y: iframeBox.y + realLocalPoint.y };
+    await page.mouse.move(realPoint.x, realPoint.y);
+    await page.mouse.down();
+    await page.mouse.move(realPoint.x - 120, realPoint.y);
+    assert.equal((await panState()).panning, true, 'real mouse background drag enters pan mode');
+    assert.ok((await panState()).scrollLeft > 0, 'real mouse background drag updates native scrollLeft');
+    await page.mouse.up();
+    assert.equal((await panState()).panning, false, 'real mouse pointerup removes pan mode');
+    for (const selector of ['.colhd', '.sublbl']) {
+      const headingIndex = await card.evaluate((el, sel) => {
+        const g = el.querySelector('.gscroll'), gr = g.getBoundingClientRect();
+        const nodes = [...el.querySelectorAll(sel)];
+        const index = nodes.findIndex(node => {
+          const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) if (walker.currentNode.textContent.trim()) return true;
+          return false;
+        });
+        if (index < 0) return index;
+        const node = nodes[index], walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        let text;
+        while (walker.nextNode()) if (walker.currentNode.textContent.trim()) { text = walker.currentNode; break; }
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const r = range.getBoundingClientRect();
+        g.scrollLeft = Math.max(0, Math.min(g.scrollWidth - g.clientWidth, g.scrollLeft + r.left - gr.left - 20));
+        return index;
+      }, selector);
+      assert.ok(headingIndex >= 0, selector + ' has text for native selection');
+      const heading = card.locator(selector).nth(headingIndex);
+      const headingLocalBox = await heading.evaluate(el => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let text;
+        while (walker.nextNode()) {
+          if (walker.currentNode.textContent.trim()) { text = walker.currentNode; break; }
+        }
+        if (!text) return null;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const r = range.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      });
+      assert.ok(headingLocalBox, selector + ' is visible for native text selection');
+      const headingBox = { x: iframeBox.x + headingLocalBox.x, y: iframeBox.y + headingLocalBox.y, width: headingLocalBox.width, height: headingLocalBox.height };
+      const before = await panState();
+      await page.mouse.move(headingBox.x + 1, headingBox.y + headingBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(headingBox.x + headingBox.width - 1, headingBox.y + headingBox.height / 2, { steps: 8 });
+      const draggingSelection = await heading.evaluate(() => window.getSelection().toString());
+      await page.mouse.up();
+      assert.equal((await panState()).scrollLeft, before.scrollLeft, selector + ' drag leaves scrollLeft unchanged');
+      const selected = await heading.evaluate(el => ({
+        text: window.getSelection().toString(),
+        content: el.textContent
+      }));
+      assert.ok(draggingSelection.trim() || selected.text.trim(), selector + ' remains text-selectable');
+      await heading.evaluate(() => window.getSelection().removeAllRanges());
+    }
+    await dispatchPan('pointerdown', 701, blankX, blankY);
+    await dispatchPan('pointermove', 701, blankX - 120, blankY);
+    assert.equal((await panState()).panning, true, 'background drag enters pan mode');
+    assert.ok((await panState()).scrollLeft > 0, 'background drag updates native scrollLeft');
+    await gscroll.evaluate(el => el.addEventListener('click', () => { el.dataset.panClickSeen = '1'; }));
+    await dispatchPan('pointerup', 701, blankX - 120, blankY);
+    assert.equal((await panState()).panning, false, 'pointerup removes pan mode');
+    await gscroll.dispatchEvent('click', { bubbles: true });
+    assert.equal(await gscroll.getAttribute('data-pan-click-seen'), null, 'a completed pan suppresses its trailing click');
+    const assertCleanup = async (endType, pointerId) => {
+      await dispatchPan('pointerdown', pointerId, blankX, blankY);
+      await dispatchPan('pointermove', pointerId, blankX - 80, blankY);
+      assert.equal((await panState()).panning, true, endType + ' starts from a background drag');
+      await dispatchPan(endType, pointerId, blankX - 80, blankY);
+      const after = await panState();
+      assert.equal(after.panning, false, endType + ' removes pan mode');
+      const stopped = after.scrollLeft;
+      await dispatchPan('pointermove', pointerId, blankX - 140, blankY);
+      assert.equal((await panState()).scrollLeft, stopped, endType + ' stops panning');
+      const control = card.locator('.whit').first();
+      await card.evaluate(el => el.addEventListener('click', () => { el.dataset.panControlClickSeen = '1'; }, { once: true }));
+      await control.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse', pointerId: 730 + pointerId, clientX: 400, clientY: 400, bubbles: true });
+      await control.dispatchEvent('click', { bubbles: true });
+      assert.equal(await card.getAttribute('data-pan-control-click-seen'), '1', endType + ' preserves an immediate foreground click');
+      await card.evaluate(el => el.removeAttribute('data-pan-control-click-seen'));
+    };
+    await assertCleanup('pointercancel', 702);
+    await assertCleanup('lostpointercapture', 703);
+    await openEditor('[data-node=review]');
+    assert.ok((await forceOverflow()).scrollWidth > (await gscroll.evaluate(el => el.clientWidth)), 'foreground checks retain horizontal overflow');
+    const noPanTarget = async (target, label) => {
+      const before = await panState();
+      await target.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse', pointerId: 710, clientX: 400, clientY: 400, bubbles: true });
+      await target.dispatchEvent('pointermove', { button: 0, pointerType: 'mouse', pointerId: 710, clientX: 280, clientY: 400, bubbles: true });
+      await target.dispatchEvent('pointerup', { button: 0, pointerType: 'mouse', pointerId: 710, clientX: 280, clientY: 400, bubbles: true });
+      const after = await panState();
+      assert.equal(after.panning, false, label + ' is not hijacked');
+      assert.equal(after.scrollLeft, before.scrollLeft, label + ' leaves scrollLeft unchanged');
+    };
+    await noPanTarget(panel, 'floating inspector (.insp)');
+    if (await panel.count()) await panel.locator('.close').click();
+    await noPanTarget(card.locator('[data-node=review]'), 'foreground node drag');
+    await noPanTarget(card.locator('.whit').first(), '.whit click');
+    await setScope('project');
+    await card.locator('[data-bare] select').first().waitFor();
+    await forceOverflow();
+    await noPanTarget(card.locator('[data-bare] select').first(), 'foreground select');
+    await setScope('global');
+    await openEditor('[data-node=review]');
+    await forceOverflow();
+    await dispatchPan('pointerdown', 720, blankX, blankY);
+    await dispatchPan('pointerup', 720, blankX, blankY);
+    await gscroll.dispatchEvent('click', { bubbles: true });
+    assert.equal((await panState()).panning, false, 'sub-threshold background click does not enter pan mode');
+    assert.equal(await panel.count(), 0, 'sub-threshold background click still closes the floating inspector');
+    console.log('pan: native scrollLeft drag, pointerup/cancel/lost capture cleanup, foreground exclusions, click suppression');
     const visualTruncations = await checkVisualGraph({ page, frame, card, origin, view, theme, openSettings, openEditor, closePanel, captureComparison, shot });
     const roleHelp = card.locator('.node.kind-role').first();
     const roleTip = card.locator('.tr-tip');
