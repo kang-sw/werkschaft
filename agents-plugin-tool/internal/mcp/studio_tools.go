@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -27,7 +28,7 @@ const (
 
 // StudioHost bridges studio.* tools to the dashboard daemon's Studio state.
 type StudioHost interface {
-	CompanionStudioCapture(ctx context.Context, replyID string, hideProps bool) (wsdashboard.CompanionStudioCaptureResult, error)
+	CompanionStudioCapture(ctx context.Context, replyID string, opts wsdashboard.CompanionStudioCaptureOptions) (wsdashboard.CompanionStudioCaptureResult, error)
 	CompanionStudioStdList() []wsdashboard.CompanionStudioStdClip
 	CompanionStudioStdRead(ref string) ([]byte, error)
 	CompanionStudioUnpack(replyID, ref, targetKey, sentinel string, overwrite bool) (wsdashboard.CompanionStudioUnpackResult, error)
@@ -89,7 +90,12 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 				return toolTextResponse(id, "", fmt.Errorf("%s: hide_props must be a boolean", name))
 			}
 		}
-		value, err = s.studio.CompanionStudioCapture(ctx, replyID, hideProps)
+		opts, parseErr := parseStudioCaptureOptions(args)
+		if parseErr != nil {
+			return toolTextResponse(id, "", fmt.Errorf("%s: %s", name, strings.TrimPrefix(parseErr.Error(), name+": ")))
+		}
+		opts.HideProps = hideProps
+		value, err = s.studio.CompanionStudioCapture(ctx, replyID, opts)
 	case studioPreviewTool:
 		cmd := wsdashboard.CompanionStudioPreviewCommand{Action: str("action"), ClipKey: str("clip_key"), StdRef: str("std_ref")}
 		if raw, ok := args["time_sec"]; ok && raw != nil {
@@ -123,4 +129,61 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 		return toolJSONResponse(id, value, nil)
 	}
 	return toolTextResponse(id, text, nil)
+}
+
+func parseStudioCaptureOptions(args map[string]any) (wsdashboard.CompanionStudioCaptureOptions, error) {
+	var opts wsdashboard.CompanionStudioCaptureOptions
+	number := func(key string) (*float64, error) {
+		raw, ok := args[key]
+		if !ok {
+			return nil, nil
+		}
+		n, ok := raw.(float64)
+		if !ok || math.IsNaN(n) || math.IsInf(n, 0) {
+			return nil, fmt.Errorf("%s must be a finite number", key)
+		}
+		return &n, nil
+	}
+	n, err := number("frames")
+	if err != nil {
+		return opts, err
+	}
+	if n != nil {
+		if math.Trunc(*n) != *n || *n < 2 || *n > 12 {
+			return opts, fmt.Errorf("frames must be an integer in 2..12")
+		}
+		v := int(*n)
+		opts.Frames = &v
+	}
+	opts.StartSec, err = number("start_sec")
+	if err != nil {
+		return opts, err
+	}
+	opts.EndSec, err = number("end_sec")
+	if err != nil {
+		return opts, err
+	}
+	if raw, ok := args["times_sec"]; ok {
+		values, ok := raw.([]any)
+		if !ok {
+			return opts, fmt.Errorf("times_sec must be an array of finite numbers")
+		}
+		opts.TimesSec = make([]float64, len(values))
+		for i, raw := range values {
+			n, ok := raw.(float64)
+			if !ok || math.IsNaN(n) || math.IsInf(n, 0) {
+				return opts, fmt.Errorf("times_sec must contain finite numbers")
+			}
+			opts.TimesSec[i] = n
+		}
+	}
+	if raw, ok := args["view"]; ok {
+		var valid bool
+		opts.View, valid = raw.(string)
+		if !valid {
+			return opts, fmt.Errorf("view must be a string")
+		}
+	}
+	_, _, err = wsdashboard.ValidateCompanionStudioCaptureOptions(opts)
+	return opts, err
 }

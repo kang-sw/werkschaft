@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"mime/multipart"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,7 +86,7 @@ func companionStudioStartCapture(t *testing.T, f companionClipFixture, session C
 	seq, _, _ := hub.since(0)
 	go func() {
 		defer close(call.done)
-		call.result, call.err = f.d.CompanionStudioCapture(ctx, session.ReplyID, hideProps)
+		call.result, call.err = f.d.CompanionStudioCapture(ctx, session.ReplyID, CompanionStudioCaptureOptions{HideProps: hideProps})
 	}()
 	t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "capture call joined", call.done) })
 	var captureID string
@@ -214,14 +216,14 @@ func TestCompanionStudioCaptureWaiterAtomicClaim(t *testing.T) {
 func TestCompanionStudioCaptureDisconnectedTimeoutAndCancel(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
 	session := companionStudioCaptureBind(t, f)
-	out, err := f.d.CompanionStudioCapture(context.Background(), session.ReplyID, true)
+	out, err := f.d.CompanionStudioCapture(context.Background(), session.ReplyID, CompanionStudioCaptureOptions{HideProps: true})
 	if err != nil || out.Connected || out.Captured || out.Note == "" || !out.HideProps {
 		t.Fatalf("disconnected %+v %v", out, err)
 	}
 	if _, records, _ := f.d.companionStudioHub("studio").since(0); len(records) != 0 {
 		t.Fatal("disconnected command was published")
 	}
-	if _, err := f.d.CompanionStudioCapture(context.Background(), "unbound", false); err == nil {
+	if _, err := f.d.CompanionStudioCapture(context.Background(), "unbound", CompanionStudioCaptureOptions{}); err == nil {
 		t.Fatal("unbound capture")
 	}
 	hub := companionStudioCaptureBrowser(t, f)
@@ -259,7 +261,7 @@ func TestCompanionStudioCaptureDisconnectedTimeoutAndCancel(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := f.d.CompanionStudioCapture(ctx, session.ReplyID, false); err != context.Canceled {
+	if _, err := f.d.CompanionStudioCapture(ctx, session.ReplyID, CompanionStudioCaptureOptions{}); err != context.Canceled {
 		t.Fatalf("cancel %v", err)
 	}
 }
@@ -446,5 +448,152 @@ func TestCompanionStudioCaptureStorageFailureAndSessionReplacement(t *testing.T)
 	}
 	if w := companionStudioUpload(f, "pack_id=studio&capture_id="+id, companionStudioTestPNG(t)); w.Code != 409 {
 		t.Fatalf("stale session upload %d", w.Code)
+	}
+}
+
+func TestCompanionStudioSequenceCapture(t *testing.T) {
+	for _, metadata := range []bool{false, true} {
+		t.Run(fmt.Sprint(metadata), func(t *testing.T) {
+			f := newCompanionClipFixture(t, "")
+			session := companionStudioCaptureBind(t, f)
+			hub := companionStudioCaptureBrowser(t, f)
+			clock := make(chan time.Time, 1)
+			f.d.companionStudio.captureTimer = func(wait time.Duration) (<-chan time.Time, func()) {
+				if wait != 30*time.Second {
+					t.Errorf("wait %v", wait)
+				}
+				return clock, func() {}
+			}
+			start := func() (string, *companionStudioCaptureCall) {
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+				call := &companionStudioCaptureCall{done: make(chan struct{})}
+				seq, _, _ := hub.since(0)
+				n := 4
+				go func() {
+					defer close(call.done)
+					call.result, call.err = f.d.CompanionStudioCapture(ctx, session.ReplyID, CompanionStudioCaptureOptions{Frames: &n})
+				}()
+				var id string
+				wstestutil.Wait(t, "sequence event", func() (bool, string) {
+					_, records, _ := hub.since(seq)
+					for _, rec := range records {
+						var payload map[string]any
+						_ = json.Unmarshal(rec.data, &payload)
+						if value, ok := payload["capture_id"].(string); ok {
+							id = value
+							if payload["frames"] != float64(4) || payload["view"] != "front_side" {
+								t.Errorf("payload %s", rec.data)
+							}
+							return true, ""
+						}
+					}
+					return false, "waiting"
+				})
+				return id, call
+			}
+			id, call := start()
+			f.d.companionStudio.mu.Lock()
+			waiter := f.d.companionStudio.byReply[session.ReplyID].captureWaiters[id]
+			// Simulate sixteen seconds elapsed by shifting the real claim deadline.
+			remaining := time.Until(waiter.deadline)
+			if remaining < 25*time.Second || remaining > 30*time.Second {
+				t.Errorf("deadline remaining %v", remaining)
+			}
+			waiter.deadline = waiter.deadline.Add(-16 * time.Second)
+			f.d.companionStudio.mu.Unlock()
+			query := "pack_id=studio&capture_id=" + id
+			if metadata {
+				query += "&mode=sequence&view=side&frame_count=2&frame_times_s=" + url.QueryEscape("[0,0.5]") + "&note=" + url.QueryEscape("clamped\n times")
+			}
+			w := companionStudioUpload(f, query, companionStudioTestPNG(t))
+			if w.Code != 200 {
+				t.Fatalf("upload %d %s", w.Code, w.Body)
+			}
+			wstestutil.WaitSignal(t, "sequence upload", call.done)
+			out := call.result
+			last := f.d.companionStudioLastCapture(session.ReplyID)
+			if metadata {
+				if out.Mode != "sequence" || out.View != "side" || out.FrameCount != 2 || len(out.FrameTimesS) != 2 || out.Note != "clamped times" || last.Note != out.Note || last.Mode != out.Mode {
+					t.Fatalf("metadata %+v %+v", out, last)
+				}
+			} else if out.Mode != "single" || out.View != "quad" || out.FrameCount != 1 || !strings.Contains(out.Note, "not rendered") {
+				t.Fatalf("fallback %+v", out)
+			}
+			_, call = start()
+			clock <- time.Now()
+			wstestutil.WaitSignal(t, "sequence expiry", call.done)
+			if !strings.Contains(call.result.Note, "30 seconds") {
+				t.Fatal(call.result.Note)
+			}
+		})
+	}
+}
+
+func TestCompanionStudioCapturePayloadAndValidation(t *testing.T) {
+	for _, view := range []string{"", "front"} {
+		t.Run("single_"+view, func(t *testing.T) {
+			f := newCompanionClipFixture(t, "")
+			session := companionStudioCaptureBind(t, f)
+			hub := companionStudioCaptureBrowser(t, f)
+			clock := make(chan time.Time, 1)
+			f.d.companionStudio.captureTimer = func(wait time.Duration) (<-chan time.Time, func()) {
+				if wait != 15*time.Second {
+					t.Errorf("wait %v", wait)
+				}
+				return clock, func() {}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = f.d.CompanionStudioCapture(ctx, session.ReplyID, CompanionStudioCaptureOptions{View: view})
+			}()
+			wstestutil.Wait(t, "single event", func() (bool, string) {
+				_, records, _ := hub.since(0)
+				if len(records) == 0 {
+					return false, "waiting"
+				}
+				var payload map[string]any
+				if err := json.Unmarshal(records[0].data, &payload); err != nil {
+					t.Fatal(err)
+				}
+				for _, key := range []string{"frames", "start_sec", "end_sec", "times_sec", "view"} {
+					value, exists := payload[key]
+					if key == "view" && view != "" {
+						if value != view {
+							t.Errorf("view %v", value)
+						}
+					} else if exists {
+						t.Errorf("unexpected %s", key)
+					}
+				}
+				return true, ""
+			})
+			clock <- time.Now()
+			wstestutil.WaitSignal(t, "single capture expired", done)
+		})
+	}
+	f := newCompanionClipFixture(t, "")
+	session := companionStudioCaptureBind(t, f)
+	hub := companionStudioCaptureBrowser(t, f)
+	n := 1
+	for _, opts := range []CompanionStudioCaptureOptions{{Frames: &n}, {TimesSec: []float64{}}, {View: "bogus"}} {
+		if _, err := f.d.CompanionStudioCapture(context.Background(), session.ReplyID, opts); err == nil {
+			t.Errorf("accepted %+v", opts)
+		}
+	}
+	if _, records, _ := hub.since(0); len(records) != 0 {
+		t.Fatal("invalid options published SSE")
+	}
+	for _, query := range []string{"mode=bogus", "view=bogus", "frame_count=13", "frame_times_s=" + url.QueryEscape("[601]"), "frame_times_s=" + url.QueryEscape("[null]")} {
+		w := companionStudioUpload(f, "pack_id=studio&"+query, companionStudioTestPNG(t))
+		if w.Code != 400 {
+			t.Errorf("%s: %d %s", query, w.Code, w.Body)
+		}
+	}
+	if len(companionStudioCaptureFiles(t, f, session.ReplyID)) != 0 {
+		t.Fatal("invalid metadata wrote files")
 	}
 }

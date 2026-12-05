@@ -94,7 +94,7 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		result, err := fx.d.CompanionStudioCapture(r.Context(), "alpha02", r.URL.Query().Get("hide_props") == "true")
+		result, err := fx.d.CompanionStudioCapture(r.Context(), "alpha02", CompanionStudioCaptureOptions{HideProps: r.URL.Query().Get("hide_props") == "true"})
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
@@ -132,7 +132,7 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 		n := fx.d.companionStudioClients(fx.vrm1ID)
 		return n == 0, fmt.Sprintf("connected clients: %d", n)
 	})
-	unavailable, captureErr := fx.d.CompanionStudioCapture(ctx, "alpha02", false)
+	unavailable, captureErr := fx.d.CompanionStudioCapture(ctx, "alpha02", CompanionStudioCaptureOptions{})
 	if captureErr != nil || unavailable.Connected || unavailable.Captured || unavailable.AttachmentURL != "" || unavailable.Note == "" {
 		t.Fatalf("closed Studio capture = %+v, err=%v", unavailable, captureErr)
 	}

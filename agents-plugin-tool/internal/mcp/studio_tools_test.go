@@ -61,11 +61,11 @@ func (f *fakeStudioHost) CompanionStudioPreview(_ context.Context, replyID strin
 	return wsdashboard.CompanionStudioPreviewResult{Connected: false}, nil
 }
 
-func (f *fakeStudioHost) CompanionStudioCapture(_ context.Context, replyID string, hideProps bool) (wsdashboard.CompanionStudioCaptureResult, error) {
+func (f *fakeStudioHost) CompanionStudioCapture(_ context.Context, replyID string, opts wsdashboard.CompanionStudioCaptureOptions) (wsdashboard.CompanionStudioCaptureResult, error) {
 	f.replyIDs = append(f.replyIDs, replyID)
-	f.hideProps = hideProps
+	f.hideProps = opts.HideProps
 	result := f.captureResult
-	result.HideProps = hideProps
+	result.HideProps = opts.HideProps
 	return result, f.captureErr
 }
 
@@ -321,5 +321,24 @@ func TestStudioInspectTextIncludesCompleteAwareness(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got["last_capture"], fixture["last_capture"]) {
 		t.Errorf("capture = %v, want %v", got["last_capture"], fixture["last_capture"])
+	}
+}
+
+func TestStudioCaptureOptionParsing(t *testing.T) {
+	for _, raw := range []string{`{"frames":2.5}`, `{"frames":"2"}`, `{"frames":true}`, `{"frames":null}`, `{"frames":1}`, `{"frames":13}`, `{"frames":7}`, `{"frames":5,"view":"quad"}`, `{"frames":2,"times_sec":[]}`, `{"start_sec":0}`, `{"end_sec":1}`, `{"frames":2,"start_sec":-1}`, `{"frames":2,"start_sec":601}`, `{"frames":2,"end_sec":0}`, `{"frames":2,"end_sec":601}`, `{"frames":2,"start_sec":2,"end_sec":1}`, `{"start_sec":"0"}`, `{"end_sec":false}`, `{"times_sec":[]}`, `{"times_sec":[0]}`, `{"times_sec":[0,601]}`, `{"times_sec":[0,-1]}`, `{"times_sec":[0,null]}`, `{"times_sec":[0,"1"]}`, `{"times_sec":false}`, `{"view":"unknown"}`, `{"view":1}`} {
+		var args map[string]any
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseStudioCaptureOptions(args); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	for _, raw := range []string{`{}`, `{"frames":6}`, `{"frames":4,"view":"quad"}`, `{"frames":12,"view":"current"}`, `{"times_sec":[1,0],"view":"side"}`, `{"frames":2,"start_sec":0,"end_sec":600}`} {
+		var args map[string]any
+		_ = json.Unmarshal([]byte(raw), &args)
+		if _, err := parseStudioCaptureOptions(args); err != nil {
+			t.Errorf("%s: %v", raw, err)
+		}
 	}
 }

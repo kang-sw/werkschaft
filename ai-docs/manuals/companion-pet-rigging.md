@@ -474,3 +474,27 @@ Legacy 2D companion packs (`ws-companion/v1`) and the built-in 2D `default` pack
 | `stateMachine` | Optional plain `.js` filename in the pack directory (canonically `state-machine.js`; ≤ 64 KiB, UTF-8, no NUL). The daemon only checks those limits and never executes it; the script runs only in the dashboard's browser Worker sandbox. A missing or invalid file is a non-fatal diagnostic: the last-good script stays served. Local forks author it through the Studio simulator or `PUT /api/companion/packs/{id}/state-machine`, which also adds `"props": []` when absent so an older binary treats the pack as authored and never replaces it. |
 
 
+
+### Multi-frame Studio capture
+
+`studio.capture` accepts `frames` for uniform samples with optional `start_sec`
+(default 0) and `end_sec` (default clip duration), or ordered `times_sec`.
+Times must be finite and in 0..600 seconds; ranges require `frames` and an end
+strictly after the start. `hide_props` applies across the sheet.
+
+The default sequence view is `front_side` (2..6 frames); `quad` supports 2..4;
+`current`, `front`, `side`, and `top` support 2..12. One labeled Contact Sheet
+PNG is returned. Front/side and single-angle sheets reach at most 2048×1488;
+quad sheets reach 2048×1968. Single capture defaults to the unchanged 1024×1024
+quad; explicit front/side or single-angle capture is 1024×528.
+
+Samples clamp to the loaded duration. Looping samples at or beyond the loop end
+use the pre-wrap time (end minus 0.001 seconds), including partial v2 loops and
+the unrounded VRMA duration. The returned `frame_times_s` and `note` describe
+actual evaluated times. With no evaluable clip, the current pose is captured
+once and a note explains the fallback. Capture locks camera framing once and
+restores playback, playhead, draft pose, selected bone, gizmos and visibility
+through the editor's normal refresh path, including after rendering errors.
+Uploads report actual `mode`, `view`, `frame_count`, `frame_times_s` and `note`;
+an older tab which ignores sequence arguments is identified as a single quad
+capture. Single requests wait 15 seconds; sequence requests wait 30 seconds.

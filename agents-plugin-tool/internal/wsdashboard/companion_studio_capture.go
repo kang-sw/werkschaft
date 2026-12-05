@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"image/png"
 	"io"
 	"mime"
@@ -14,7 +16,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
@@ -25,6 +29,12 @@ const companionStudioCaptureWait = 15 * time.Second
 // CompanionStudioCaptureMetadata is immutable server-owned attachment provenance.
 // Browser context posts cannot populate or replace it.
 type CompanionStudioCaptureMetadata struct {
+	Mode        string    `json:"mode,omitempty"`
+	View        string    `json:"view,omitempty"`
+	FrameCount  int       `json:"frame_count,omitempty"`
+	FrameTimesS []float64 `json:"frame_times_s,omitempty"`
+	Note        string    `json:"note,omitempty"`
+
 	CaptureID      string  `json:"capture_id"`
 	Filename       string  `json:"filename"`
 	AttachmentPath string  `json:"attachment_path"`
@@ -39,6 +49,11 @@ type CompanionStudioCaptureMetadata struct {
 
 // CompanionStudioCaptureResult reports a browser capture without creating a turn.
 type CompanionStudioCaptureResult struct {
+	Mode        string    `json:"mode,omitempty"`
+	View        string    `json:"view,omitempty"`
+	FrameCount  int       `json:"frame_count,omitempty"`
+	FrameTimesS []float64 `json:"frame_times_s,omitempty"`
+
 	Connected      bool    `json:"connected"`
 	Captured       bool    `json:"captured"`
 	CaptureID      string  `json:"capture_id,omitempty"`
@@ -55,22 +70,32 @@ type CompanionStudioCaptureResult struct {
 }
 
 type companionStudioCaptureWaiter struct {
-	done      chan CompanionStudioCaptureResult
-	deadline  time.Time
-	hideProps bool
+	done       chan CompanionStudioCaptureResult
+	deadline   time.Time
+	hideProps  bool
+	multiFrame bool
 }
 
 // companionStudioCaptureTimer has a per-daemon test seam for event-driven expiry.
-func (s *companionStudioState) companionStudioCaptureTimer() (<-chan time.Time, func()) {
+func (s *companionStudioState) companionStudioCaptureTimer(wait time.Duration) (<-chan time.Time, func()) {
 	if s.captureTimer != nil {
-		return s.captureTimer(companionStudioCaptureWait)
+		return s.captureTimer(wait)
 	}
-	timer := time.NewTimer(companionStudioCaptureWait)
+	timer := time.NewTimer(wait)
 	return timer.C, func() { timer.Stop() }
 }
 
 // CompanionStudioCapture asks the bound Studio stage for one 4-View PNG.
-func (d *Daemon) CompanionStudioCapture(ctx context.Context, replyID string, hideProps bool) (CompanionStudioCaptureResult, error) {
+func (d *Daemon) CompanionStudioCapture(ctx context.Context, replyID string, opts CompanionStudioCaptureOptions) (CompanionStudioCaptureResult, error) {
+	effectiveView, multiFrame, err := ValidateCompanionStudioCaptureOptions(opts)
+	if err != nil {
+		return CompanionStudioCaptureResult{}, err
+	}
+	hideProps := opts.HideProps
+	wait := companionStudioCaptureWait
+	if multiFrame {
+		wait = 30 * time.Second
+	}
 	session, _, _, err := d.companionStudioBinding(replyID)
 	if err != nil {
 		return CompanionStudioCaptureResult{}, err
@@ -88,7 +113,7 @@ func (d *Daemon) CompanionStudioCapture(ctx context.Context, replyID string, hid
 		return result, err
 	}
 	id := hex.EncodeToString(raw[:])
-	waiter := &companionStudioCaptureWaiter{done: make(chan CompanionStudioCaptureResult, 1), deadline: time.Now().Add(companionStudioCaptureWait), hideProps: hideProps}
+	waiter := &companionStudioCaptureWaiter{done: make(chan CompanionStudioCaptureResult, 1), deadline: time.Now().Add(wait), hideProps: hideProps, multiFrame: multiFrame}
 	state := &d.companionStudio
 	state.mu.Lock()
 	b := state.byReply[replyID]
@@ -107,10 +132,10 @@ func (d *Daemon) CompanionStudioCapture(ctx context.Context, replyID string, hid
 	b.captureWaiters[id] = waiter
 	state.mu.Unlock()
 	defer func() { state.mu.Lock(); delete(b.captureWaiters, id); state.mu.Unlock() }()
-	timer, stop := state.companionStudioCaptureTimer()
+	timer, stop := state.companionStudioCaptureTimer(wait)
 	defer stop()
 	result.Connected, result.CaptureID = true, id
-	if d.publishCompanionStudioCapture(session.PackID, id, hideProps) == 0 {
+	if d.publishCompanionStudioCapture(session.PackID, id, opts, effectiveView, multiFrame) == 0 {
 		result.Connected, result.Note = false, "the Rig Studio stage disconnected before capture"
 		return result, nil
 	}
@@ -122,7 +147,7 @@ func (d *Daemon) CompanionStudioCapture(ctx context.Context, replyID string, hid
 		state.mu.Lock()
 		delete(b.captureWaiters, id)
 		state.mu.Unlock()
-		result.Note = "the Rig Studio stage did not capture within 15 seconds"
+		result.Note = fmt.Sprintf("the Rig Studio stage did not capture within %d seconds", int(wait/time.Second))
 		return result, nil
 	case <-ctx.Done():
 		return result, ctx.Err()
@@ -132,6 +157,8 @@ func (d *Daemon) CompanionStudioCapture(ctx context.Context, replyID string, hid
 }
 
 type companionStudioCaptureUpload struct {
+	render                                  CompanionStudioCaptureResult
+	hasRenderMeta                           bool
 	packID, replyID, captureID, focusSource string
 	hideProps                               bool
 	png                                     []byte
@@ -156,7 +183,7 @@ func companionStudioReadCapture(w http.ResponseWriter, r *http.Request) (compani
 			if err == io.EOF {
 				break
 			}
-			if err != nil || count >= 12 {
+			if err != nil || count >= 24 {
 				return up, 400, "invalid multipart capture"
 			}
 			limit := int64(1024)
@@ -194,6 +221,43 @@ func companionStudioReadCapture(w http.ResponseWriter, r *http.Request) (compani
 	if !companionPackID.MatchString(up.packID) || len(up.captureID) > 64 || len(up.focusSource) > 64 || len(up.replyID) > 128 {
 		return up, 400, "invalid capture metadata"
 	}
+
+	rawMode, rawView := fields.Get("mode"), fields.Get("view")
+	rawCount, rawTimes := fields.Get("frame_count"), fields.Get("frame_times_s")
+	up.hasRenderMeta = rawMode != "" || rawView != "" || rawCount != "" || rawTimes != ""
+	if fields.Has("mode") && rawMode != "single" && rawMode != "sequence" {
+		return up, 400, "invalid mode"
+	}
+	if fields.Has("view") && (rawView == "" || !companionStudioCaptureViewValid(rawView)) {
+		return up, 400, "invalid view"
+	}
+	up.render.Mode, up.render.View = rawMode, rawView
+	if fields.Has("frame_count") {
+		n, err := strconv.Atoi(rawCount)
+		if err != nil || n < 1 || n > 12 {
+			return up, 400, "invalid frame_count"
+		}
+		up.render.FrameCount = n
+	}
+	if fields.Has("frame_times_s") {
+		var values []json.RawMessage
+		if json.Unmarshal([]byte(rawTimes), &values) != nil || values == nil || len(values) > 12 {
+			return up, 400, "invalid frame_times_s"
+		}
+		up.render.FrameTimesS = make([]float64, len(values))
+		for i, raw := range values {
+			var n float64
+			if string(raw) == "null" || json.Unmarshal(raw, &n) != nil || !companionStudioCaptureTimeValid(n) {
+				return up, 400, "invalid frame_times_s"
+			}
+			up.render.FrameTimesS[i] = n
+		}
+	}
+	note := strings.Join(strings.FieldsFunc(fields.Get("note"), func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " ")
+	if len([]rune(note)) > 512 {
+		return up, 400, "note too long"
+	}
+	up.render.Note = note
 	return up, 0, ""
 }
 
@@ -284,6 +348,12 @@ func (d *Daemon) handleCompanionStudioCapture(w http.ResponseWriter, r *http.Req
 		return
 	}
 	result.Captured, result.Filename, result.AttachmentPath, result.Note = true, filename, path, ""
+	if up.hasRenderMeta {
+		result.Mode, result.View, result.FrameCount, result.FrameTimesS, result.Note = up.render.Mode, up.render.View, up.render.FrameCount, up.render.FrameTimesS, up.render.Note
+	} else if waiter != nil && waiter.multiFrame {
+		result.Mode, result.View, result.FrameCount = "single", "quad", 1
+		result.Note = "older Rig Studio tab captured a single quad frame; requested sequence was not rendered"
+	}
 	result.AttachmentURL = AttachmentSrc(url.PathEscape(session.ReplyID), filename)
 	result.Width, result.Height, result.ClipKey, result.Playhead = config.Width, config.Height, ctx.ClipKey, ctx.Playhead
 	state.mu.Lock()
@@ -297,6 +367,7 @@ func (d *Daemon) handleCompanionStudioCapture(w http.ResponseWriter, r *http.Req
 	b.lastCapture = &CompanionStudioCaptureMetadata{
 		CaptureID: captureID, Filename: filename, AttachmentPath: path, AttachmentURL: result.AttachmentURL,
 		CapturedAt: time.Now().UTC().Format(time.RFC3339Nano), ClipKey: ctx.ClipKey, Playhead: ctx.Playhead,
+		Mode: result.Mode, View: result.View, FrameCount: result.FrameCount, FrameTimesS: append([]float64(nil), result.FrameTimesS...), Note: result.Note,
 		ContextRev: ctx.Revision, HideProps: up.hideProps, FocusSource: up.focusSource,
 	}
 	state.mu.Unlock()
@@ -308,6 +379,7 @@ func (d *Daemon) companionStudioLastCapture(replyID string) *CompanionStudioCapt
 	defer d.companionStudio.mu.Unlock()
 	if b := d.companionStudio.byReply[replyID]; b != nil && b.lastCapture != nil {
 		copy := *b.lastCapture
+		copy.FrameTimesS = append([]float64(nil), copy.FrameTimesS...)
 		return &copy
 	}
 	return nil
