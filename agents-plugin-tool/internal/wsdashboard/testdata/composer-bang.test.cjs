@@ -99,6 +99,7 @@ async function open(t, pre, opts) {
     await page.addScriptTag({ content: read('capsules.js') });
     await page.addScriptTag({ content: read('mention.js') });
     await page.addScriptTag({ content: read('hold-confirm.js') });
+    await page.addScriptTag({ content: read('dashboard-compact-composer.js') });
     await page.addScriptTag({ content: route });
     const hook = afterReloadPre !== undefined ? afterReloadPre : pre;
     if (hook) await page.evaluate(hook);
@@ -913,4 +914,29 @@ test('LOOK captures for bang history states and trigger badge', { skip: skip || 
   };
   await runShots('dark');
   await runShots('light');
+});
+
+
+test('compact armed Send keeps its amber background while hovered', { skip }, async t => {
+  const { page, errs } = await open(t);
+  await page.addStyleTag({ content: read('dashboard-compact-composer.css') });
+  await page.evaluate(() => {
+    const send = document.getElementById('csend');
+    send.parentElement.classList.add('ccomp');
+    send.classList.add('cc-send', 'ws-csend-hold-active', 'ws-csend-hold-armed');
+    send.disabled = false;
+    send.style.transition = 'none';
+  });
+  await page.mouse.move(0, 0);
+  const amber = await page.locator('#csend').evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.locator('#csend').hover();
+  const hovered = await page.locator('#csend').evaluate(el => ({
+    hover: el.matches(':hover'), background: getComputedStyle(el).backgroundColor
+  }));
+  assert.equal(hovered.hover, true);
+  assert.equal(hovered.background, amber);
+  await page.locator('#csend').evaluate(el => el.classList.remove('ws-csend-hold-armed'));
+  const primary = await page.locator('#csend').evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.notEqual(primary, amber, 'armed background differs from primary hover');
+  assert.deepEqual(errs, []);
 });
