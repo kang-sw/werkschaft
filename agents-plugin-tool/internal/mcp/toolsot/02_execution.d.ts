@@ -83,6 +83,10 @@ declare namespace ws {
        * Working dir, default worktree root (legacy form).
        */
       working_dir?: string;
+      /**
+       * Maximum trailing output bytes included when the launch completes within the synchronous execution window. Defaults to 4096; at most 65536 bytes.
+       */
+      max_bytes?: int;
     }): string;
   }
 }
@@ -127,6 +131,10 @@ declare namespace ws {
        * Keep stdin open for exec.write. Omit stdin when setting this to true.
        */
       stdin_open?: boolean;
+      /**
+       * Maximum trailing output bytes included when the launch completes within the synchronous execution window. Defaults to 4096; at most 65536 bytes.
+       */
+      max_bytes?: int;
     }): string;
   }
 }

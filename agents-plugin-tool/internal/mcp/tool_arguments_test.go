@@ -213,6 +213,10 @@ func TestPrecheckExecShellArgumentFamilies(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("mixed refusal missing %q:\n%s", want, text)
 		}
+		legacyMaxBytes := callToolLineWithKey(t, server, 6, key, "exec.shell", map[string]any{"command": "true", "max_bytes": 16384})
+		if !strings.Contains(toolText(t, legacyMaxBytes), "mixed argument forms") {
+			t.Fatalf("legacy exec.shell accepted new-form max_bytes: %s", legacyMaxBytes)
+		}
 	}
 	schema := precheckSchemaFromText(t, text)
 	props, _ := schema["properties"].(map[string]any)
