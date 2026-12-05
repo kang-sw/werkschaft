@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1324,5 +1325,43 @@ func TestRemoteSessionDirectoryContainingWorktree(t *testing.T) {
 	e, _ := d.RemoteSessionDirectory(nil).GetSession("sibling")
 	if !e.IsPlainFolder || e.WorkspaceKey == remoteDirectoryKey(root) {
 		t.Fatalf("sibling grouped into repo: %+v", e)
+	}
+}
+
+func TestRemoteSessionDirectorySubfolderDisplayMetadata(t *testing.T) {
+	d := authFixture(t)
+	d.index = NewIndex(IndexOptions{Dir: d.dir})
+	d.rail = newRailLister(func(string, []Registration) (RepoWorktrees, error) { panic("unexpected Git read") }, nil, nil)
+	root := filepath.Join(d.dir, "repo")
+	linked := filepath.Join(d.dir, "linked")
+	d.rail.repos[root] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: root, Branch: "main"}, {Path: linked, Branch: "feat/tree"}}}
+	for _, tc := range []struct{ id, path string }{
+		{"a-root-sub", filepath.Join(root, "src")}, {"z-root", root},
+		{"a-linked-sub", filepath.Join(linked, "src")}, {"z-linked", linked},
+	} {
+		s := remoteTestSession(tc.id, tc.path)
+		s.Hosted = true
+		s.GitCommonDir = filepath.Join(root, ".git")
+		remotePutSession(d, s)
+	}
+	entries := d.RemoteSessionDirectory(nil).ListSessions()
+	sort.Slice(entries, func(i, j int) bool { return entries[i].SessionReplyID < entries[j].SessionReplyID })
+	seen := map[string]bool{}
+	for _, e := range entries {
+		branch := "feat/tree"
+		isRoot := strings.Contains(e.SessionReplyID, "root")
+		if isRoot {
+			branch = "main"
+		}
+		if e.DirName != "repo" || e.WorkspaceName != "repo" || e.BranchName != branch || e.IsRoot != isRoot {
+			t.Fatalf("subfolder display differs from containing worktree: %+v", e)
+		}
+		if !seen[e.WorktreeKey] && !strings.HasPrefix(e.SessionReplyID, "a-") {
+			t.Fatalf("fixture must expose subfolder first: %+v", e)
+		}
+		seen[e.WorktreeKey] = true
+	}
+	if len(seen) != 2 {
+		t.Fatalf("worktree groups=%d", len(seen))
 	}
 }

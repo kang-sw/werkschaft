@@ -492,9 +492,28 @@ export function exposureGroups(entries: ContactSession[]) {
     tree.entries.push(c);
   }
   const sessionSort = (a: ContactSession, b: ContactSession) => compareExposure(a.session_label, b.session_label) || compareExposure(a.session_reply_id, b.session_reply_id);
-  return [...workspaces.values()].sort((a, b) => compareExposure(a.name.toLowerCase(), b.name.toLowerCase()) || compareExposure(a.name, b.name) || compareExposure(a.key, b.key)).map((g) => {
+  const representativeSort = (a: ContactSession, b: ContactSession) =>
+    Number(!!b.branch_name) - Number(!!a.branch_name)
+    || compareExposure(a.branch_name, b.branch_name)
+    || compareExposure(a.dir_name, b.dir_name)
+    || compareExposure(a.session_reply_id, b.session_reply_id);
+  const groups = [...workspaces.values()];
+  for (const g of groups) {
+    const names = g.entries.map((c) => c.workspace_name).filter((name): name is string => !!name).sort(compareExposure);
+    const representative = [...g.entries].sort(representativeSort)[0]!;
+    g.name = names[0] || representative.dir_name;
+    g.plain = g.entries.some((c) => c.is_plain_folder === true);
+    for (const w of g.worktrees) {
+      // A subfolder session can lack branch metadata; prefer a member that carries it.
+      const member = [...w.entries].sort(representativeSort)[0]!;
+      w.name = member.branch_name || member.dir_name;
+      w.dir = member.dir_name;
+      w.root = w.entries.some((c) => c.is_root === true);
+      w.entries.sort(sessionSort);
+    }
+  }
+  return groups.sort((a, b) => compareExposure(a.name.toLowerCase(), b.name.toLowerCase()) || compareExposure(a.name, b.name) || compareExposure(a.key, b.key)).map((g) => {
     g.worktrees.sort((a, b) => Number(b.root) - Number(a.root) || compareExposure(a.name, b.name) || compareExposure(a.dir, b.dir) || compareExposure(a.key, b.key));
-    for (const w of g.worktrees) w.entries.sort(sessionSort);
     return g;
   });
 }

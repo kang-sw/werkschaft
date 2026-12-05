@@ -515,3 +515,38 @@ test("workspace key and worktree directory break display-name ties independently
   assert.deepEqual(groups[0]!.worktrees.map(w => w.dir), ["Adir", "Zdir"]);
   assert.deepEqual(exposureGroups([...entries].reverse()), groups);
 });
+
+
+test("worktree representative prefers branch metadata over a first-sorted subfolder session", (t) => {
+  const members = [
+    contact("a", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "linked", dir_name: "src", branch_name: "" }),
+    contact("b", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "linked", dir_name: "Linked", branch_name: "feature" }),
+  ];
+  const group = exposureGroups(members)[0]!;
+  assert.equal(group.worktrees[0]!.name, "feature");
+  assert.equal(group.worktrees[0]!.dir, "Linked");
+  assert.deepEqual(exposureGroups([...members].reverse()), [group]);
+  const f = serveFixture(t);
+  const side = f.serve.sidebarElement as unknown as NodeFixture;
+  f.setContacts(members); f.serve.updateSessions();
+  assert.equal(side.querySelectorAll(".rc-serve-group-title")[0]!.textContent, "▣ Repo · feature");
+  f.setContacts([...members, contact("root", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "root", is_root: true })]);
+  f.serve.updateSessions();
+  assert.equal(side.querySelectorAll(".rc-serve-group-title")[2]!.textContent, "⎇ feature");
+});
+
+test("conflicting representative metadata resolves by values before session IDs", () => {
+  const members = [
+    contact("a", { workspace_key: "repo", workspace_name: "", worktree_key: "linked", dir_name: "Zdir", branch_name: "zulu" }),
+    contact("b", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "linked", dir_name: "Zdir", branch_name: "feature" }),
+    contact("c", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "linked", dir_name: "Adir", branch_name: "feature", is_root: true }),
+  ];
+  const group = exposureGroups(members)[0]!;
+  assert.equal(group.name, "Repo");
+  assert.equal(group.worktrees[0]!.name, "feature");
+  assert.equal(group.worktrees[0]!.dir, "Adir");
+  assert.equal(group.worktrees[0]!.root, true);
+  assert.deepEqual(exposureGroups(members.map((c, i) => ({ ...c, session_reply_id: String(9 - i) }))).map(g => ({
+    name: g.name, trees: g.worktrees.map(w => ({ name: w.name, dir: w.dir, root: w.root })),
+  })), [{ name: "Repo", trees: [{ name: "feature", dir: "Adir", root: true }] }]);
+});

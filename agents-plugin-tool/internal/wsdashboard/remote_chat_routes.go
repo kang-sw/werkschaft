@@ -82,9 +82,10 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 		mode = wsremote.AutoWake
 	}
 	stopped = stopped || mode == wsremote.Stopped
-	dir, branch, ok := p.d.rail.cachedWorktreeInfo(s.Project)
+	workspace, worktree, plain := p.workspace(s.Registration)
+	dir, branch, ok := p.d.rail.cachedWorktreeInfo(worktree)
 	if !ok {
-		dir = filepath.Base(filepath.Clean(s.Project))
+		dir = filepath.Base(filepath.Clean(worktree))
 	}
 	state, status := "stopped", "stopped"
 	if !stopped {
@@ -99,7 +100,6 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 			updated = at
 		}
 	}
-	workspace, worktree, plain := p.workspace(s.Registration)
 	return wsremote.SessionDirectoryEntry{
 		WorkspaceKey: remoteDirectoryKey(workspace), WorkspaceName: remoteDirectoryName(workspace),
 		WorktreeKey: remoteDirectoryKey(worktree), IsRoot: !plain && samePath(workspace, worktree), IsPlainFolder: plain,
