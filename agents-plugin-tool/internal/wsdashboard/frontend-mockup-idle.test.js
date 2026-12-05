@@ -9,7 +9,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   let callback, mutation;
   const listeners = {}, mounted = [], removed = [], observed = [];
   const parent = { nodeType: 1, hidden: false, getAttribute: () => null };
-  const frame = { tagName: 'IFRAME', isConnected: true, parentNode: parent };
+  const frame = { tagName: 'IFRAME', isConnected: true, parentNode: parent, hasAttribute: name => name === 'data-mockup-src' };
   const classFrame = { tagName: 'IFRAME', className: 'doc-frame mockup-frame', isConnected: true, parentNode: parent };
   const placeholder = { ...frame, tagName: 'DIV' };
   let nodes = [classFrame];
@@ -20,7 +20,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
       IntersectionObserver: function(cb) { callback = cb; this.observe = f => observed.push(f); this.unobserve = () => {}; },
       MutationObserver: function(cb) { mutation = cb; this.observe = () => {}; },
     },
-    q: selector => nodes.filter(n => (n.className || '').includes('mockup-frame') ? selector.includes('mockup-frame') : selector.includes('[data-mockup-src]')),
+    q: selector => nodes.filter(n => (n.className || '').includes('mockup-frame') ? selector.includes('mockup-frame') : selector.includes('[data-mockup-src]') && n.hasAttribute && n.hasAttribute('data-mockup-src')),
     frameNear: () => true,
     unmountFrame: f => removed.push(f),
     mountFrame: f => mounted.push(f),

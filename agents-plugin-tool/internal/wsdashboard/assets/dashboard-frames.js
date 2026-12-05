@@ -309,7 +309,9 @@
   // throttles its timers. A hide also drops what is pending for the page:
   // paced mounts and height batches (nothing mounts or sizes while hidden).
   function pauseDocFrames(paused) {
-    q("iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(function (f) { if (paused) unmountFrame(f); });
+    q("iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(function (f) {
+      if (paused && !f.wbNext && !f.wbOut && !f.wbHoldSelection && f !== doc.activeElement && !(mpend && mpend.frame === f)) unmountFrame(f);
+    });
     if (!paused) syncMockupFrames();
     if (paused) {
       clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
