@@ -113,7 +113,6 @@
   "cvgal.strip": "Conversation tabs",
   "cvgal.wheel": "Wheel ↑← ↓→",
   "cvgal.wheel.title": "Scroll the mouse wheel over this strip to move to the previous or next tab",
-  "js.cvgal.add.menu": "New tab",
   "js.cvgal.add.sub": "Terminal · Files · Web",
   "js.cvgal.main.sub": "Page 0 · always open, cannot be closed",
   "js.cvgal.split": "Split tab",

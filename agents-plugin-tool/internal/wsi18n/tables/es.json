@@ -113,7 +113,6 @@
   "cvgal.strip": "Pestañas de conversación",
   "cvgal.wheel": "Rueda ↑← ↓→",
   "cvgal.wheel.title": "Gira la rueda del ratón sobre esta barra para ir a la pestaña anterior o siguiente",
-  "js.cvgal.add.menu": "Nueva pestaña",
   "js.cvgal.add.sub": "Terminal · Archivos · Web",
   "js.cvgal.main.sub": "Página 0 · siempre abierta, no se puede cerrar",
   "js.cvgal.split": "Pestaña dividida",

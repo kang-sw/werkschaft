@@ -93,7 +93,7 @@
   // token of the synchronous run that opened the latest one (see WsCards.fresh).
   var openN = 0, openTick = null;
   var sepEl = null, sysGroupEl = null, sysPageEls = {}, sysActive = null, storedSys = null, galListeners = [];
-  var pageEls = {}, paneEls = {}, splitEls = {}, divEls = {}, dotEls = {}, railWheel = new G.RailWheel(), rg = null, railMoved = false, resizeBound = false;
+  var pageEls = {}, paneEls = {}, splitEls = {}, divEls = {}, dotEls = {}, dotWrapEls = {}, boardRailNav = null, rg = null, railMoved = false, resizeBound = false;
   var bgalW = BGAL_W_DEF, bgalRaf = 0, convow = 0, convoWanted = 0, convoFreeze = 0, edgeDragging = false, pendingSyncPrefs = false;
   var toolbar = null, overviewOn = false;
   var stateFilter = "all", stateUI = null;

@@ -232,18 +232,18 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         const { tab, page } = await open(context, errors);
         assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-gal')), 'narrow', theme + ' ' + vp.width + ': the narrow gallery');
         // A phone shows one column: the strip mirrors the rail (hidden) but
-        // not its +, so the cards launch from the strip's + popover there.
+        // its + opens the persistent Conversation launcher page there.
         if (vp.mobile) {
           await until(() => page.evaluate(() => document.getElementById('grid').hasAttribute('data-cv-unified') && getComputedStyle(document.querySelector('#bgal > .gal-rail')).display === 'none'), theme + ' 420: one column hides the rail');
           await page.locator('#conv-tab-add').tap();
-          const pop = page.locator('#conv-add-pop');
-          await until(() => pop.locator('.gl-card[data-launch="files"]').isVisible(), 'cards in the strip + popover');
+          const pop = page.locator('#conv-pages > #conv-plus.gal-plus');
+          await until(() => pop.locator('.gl-card[data-launch="files"]').isVisible(), 'cards in the strip + page');
           const inView = await pop.evaluate(p => { const r = p.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && [...p.querySelectorAll('.gl-card')].every(c => c.hidden || c.getBoundingClientRect().right <= r.right + 0.5); });
-          assert.equal(inView, true, theme + ' 420: the popover and its cards stay in view');
+          assert.equal(inView, true, theme + ' 420: the launcher and its cards stay in view');
           await pop.locator('.gl-card[data-launch="files"]').tap();
-          await until(() => page.evaluate(() => window.WsCards.convo.tabs().some(t => t.root && window.WsGallery.leaves(t.root).some(l => l.startsWith('c:')))), theme + ' 420: explorer pinned from the strip + popover');
+          await until(() => page.evaluate(() => window.WsCards.convo.tabs().some(t => t.root && window.WsGallery.leaves(t.root).some(l => l.startsWith('c:')))), theme + ' 420: explorer pinned from the strip + page');
           assert.deepEqual(errors, [], theme + ' 420: no errors in one column');
-          done.push(theme + ' one column 420: the rail hidden; the strip + popover launches');
+          done.push(theme + ' one column 420: the rail hidden; the strip + page launches');
           await context.close();
           continue;
         }

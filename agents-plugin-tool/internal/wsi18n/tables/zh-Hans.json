@@ -113,7 +113,6 @@
   "cvgal.strip": "对话标签页",
   "cvgal.wheel": "滚轮 ↑← ↓→",
   "cvgal.wheel.title": "在此栏上滚动鼠标滚轮可切换到上一个或下一个标签页",
-  "js.cvgal.add.menu": "新标签页",
   "js.cvgal.add.sub": "终端 · 文件 · 网页",
   "js.cvgal.main.sub": "第 0 页 · 始终打开，无法关闭",
   "js.cvgal.split": "分屏标签页",

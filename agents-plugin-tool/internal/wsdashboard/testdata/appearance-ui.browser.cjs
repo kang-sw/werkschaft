@@ -49,6 +49,11 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     await page.goto(base + '/s/livesession');
     const session = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
     await session.locator('#ctext').waitFor({state: 'attached'});
+    // The conversation gallery's + launcher opens the terminal on its own page.
+    await session.locator('#conv-tab-add').click();
+    await session.locator('#conv-plus .gl-card[data-launch="term"]').click();
+    await session.waitForFunction(() => window.__appearanceTerms?.length > 0);
+    await session.locator('#conv-sys-group [data-tab-id="main"]').click();
     await page.waitForFunction(() => window.WsCompanionMessenger?.isMounted());
     await page.evaluate(() => window.WsCompanionMessenger.open());
     await page.locator('iframe.ws-cm-frame').waitFor();
@@ -56,11 +61,7 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     await brain.locator('.bub').first().waitFor();
     await brain.locator('#ctext').waitFor({state: 'attached'});
 
-    // The conversation gallery's + launcher opens the terminal on its own page.
-    await session.locator('#conv-tab-add').click();
-    await session.locator('#conv-add-pop .gl-card[data-launch="term"]').click();
-    await session.waitForFunction(() => window.__appearanceTerms?.length > 0);
-    await session.locator('#conv-sys-group [data-tab-id="main"]').click();
+
     // Add a real tool typography row to verify monospace chrome follows code font.
     await session.evaluate(() => {
       const row = document.createElement('div');

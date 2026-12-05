@@ -52,7 +52,7 @@ function tabIds() { return cvRec().tabs.map(function (t) { return t.id; }); }
 function leavesOf(id) { var t = cvRec().tabs.filter(function (t) { return t.id === id; })[0]; return t ? page.G.leaves(t.root) : null; }
 function cardWrites() { return page.writes.filter(function (k) { return k === "cards" || k === "cards.convo"; }); }
 function key(b, name) { page.cvStrip.fire("keydown", { target: b, key: name, preventDefault: function () {} }); }
-function mirrors() { return page.cvRight.children; }
+function mirrors() { return page.cvRight.querySelectorAll("[data-cv-right]"); }
 function activeMirror() { return mirrors().filter(function (b) { return b.classList.contains("active"); }).map(function (b) { return b.getAttribute("data-pos"); }); }
 // The strip: Page 0's group at 0..40, user dot wraps 40px apart from 50,
 // the right group at 300..380; the pages below, the shown tab split in two.
@@ -175,7 +175,7 @@ function layout() {
   key(mirrors()[2], "ArrowLeft"); key(mirrors()[1], "ArrowLeft");
   check("ArrowLeft reaches Main Board", activeMirror(), ["-1"]);
   key(mirrors()[0], "ArrowLeft");
-  check("ArrowLeft crosses to the last conv tab", [page.W.convo.active(), page.dbody.getAttribute("data-tab"), activeMirror()], ["a", "convo", []]);
+  check("ArrowLeft crosses to Conversation launcher", [page.W.convo.active(), page.dbody.getAttribute("data-tab"), activeMirror()], ["+", "convo", []]);
   key(cvDot("a"), "End");
   check("End reaches the last sys page", [activeMirror(), page.doc.activeElement === mirrors()[4]], [[mirrors()[4].getAttribute("data-pos")], true]);
   key(mirrors()[4], "Home");
@@ -184,17 +184,20 @@ function layout() {
   page.W.convo.activate("a");
   now += 10000;
   page.cvStrip.fire("wheel", { deltaY: 100, deltaMode: 0, preventDefault: function () {} });
-  check("wheel past the last conv tab shows Main Board", [page.dbody.getAttribute("data-tab"), activeMirror()], ["board", ["-1"]]);
+  check("wheel past last user tab reaches launcher", [page.W.convo.active(), activeMirror()], ["+", []]);
+  now += 10000;
+  page.cvStrip.fire("wheel", { deltaY: 100, deltaMode: 0, preventDefault: function () {} });
+  check("wheel past launcher shows Main Board", [page.dbody.getAttribute("data-tab"), activeMirror()], ["board", ["-1"]]);
   now += 10000;
   page.cvStrip.fire("wheel", { deltaY: -100, deltaMode: 0, preventDefault: function () {} });
-  check("wheel back reaches the conv tab", [page.dbody.getAttribute("data-tab"), page.W.convo.active()], ["convo", "a"]);
+  check("wheel back reaches launcher", [page.dbody.getAttribute("data-tab"), page.W.convo.active()], ["convo", "+"]);
 
   // Two columns: the right group holds the board dot alone; steps stay in the conversation.
   page.dbody.removeAttribute("data-cv-unified");
   page.W.convo.mirror();
   check("two columns drop the mirror", mirrors().length, 1);
   key(cvDot("a"), "ArrowRight");
-  check("two-column ArrowRight clamps at the last conv tab", page.W.convo.active(), "a");
+  check("two-column ArrowRight reaches launcher", page.W.convo.active(), "+");
   key(cvDot("a"), "Home");
   check("two-column Home", page.W.convo.active(), "main");
 
@@ -302,11 +305,11 @@ function setup(p) {
   check("legacy gallery stays v1", rec.gallery.v, 1);
   check("companion shape", Object.keys(cvRec()).sort(), ["activeTabId","cards","rev","tabs","v"]);
   check("companion cards omit pinned", cvRec().cards.some(function(c){return "pinned" in c;}), false);
-  check("per-tab panels render shared split tree", [page.cvPages.children.length,page.cvPages.querySelectorAll(".gal-split").length,page.cvPages.querySelectorAll(".gal-pane").length], [2,1,3]);
+  check("per-tab panels render shared split tree", [page.cvPages.children.length,page.cvPages.querySelectorAll(".gal-split").length,page.cvPages.querySelectorAll(".gal-pane").length], [3,1,3]);
   check("rendered cards and topics stay docked", [page.W.isDocked(T),page.W.convo.holds(T),page.W.convo.holds(page.W.list("panel")[0].el)], [true,true,true]);
   check("pages API is exact host", page.W.convo.pages() === page.cvPages, true);
   check("main outside split panes", page.cvShell.closest(".gal-pane"), null);
-  check("selected/off attributes", [page.cvRoot.getAttribute("data-cv-active"),page.cvShell.hasAttribute("data-cv-off"),page.cvPages.children[0].hasAttribute("data-cv-off"),page.cvPages.children[1].hasAttribute("data-cv-off")], ["a",true,false,true]);
+  check("selected/off attributes", [page.cvRoot.getAttribute("data-cv-active"),page.cvShell.hasAttribute("data-cv-off"),page.cvPages.querySelector('[data-cv-tab="a"]').hasAttribute("data-cv-off"),page.cvPages.querySelector('[data-cv-tab="b"]').hasAttribute("data-cv-off")], ["a",true,false,true]);
   check("strip one wrapper per user tab", [page.cvDots.children.length,page.cvDots.children.every(function(n){return n.classList.contains("conv-dot-wrap");})], [2,true]);
   check("multi capsule leaf icons and role", [cvDot("a").getAttribute("data-multi"),cvDot("a").getAttribute("data-icon"),cvDot("a").getAttribute("role")], ["1","#l-file-text/card #i-chat/plain","tab"]);
   var right = page.cvRight.firstChild, shell = page.cvShell, composer = shell.querySelector("#composer");
@@ -318,7 +321,7 @@ function setup(p) {
   check("step clamps at main", page.W.convo.step(-1), false);
   check("invalid activate ignored", page.W.convo.activate("missing"), false);
   key(page.cvMain, "End");
-  check("End focuses last user dot", [page.W.convo.active(),page.doc.activeElement === cvDot("b"),cvDot("b").tabIndex,page.cvMain.tabIndex], ["b",true,0,-1]);
+  check("End focuses persistent launcher", [page.W.convo.active(),page.doc.activeElement === page.cvAdd,page.cvAdd.tabIndex,page.cvMain.tabIndex], ["+",true,0,-1]);
   key(cvDot("b"), "ArrowLeft");
   check("ArrowLeft activates previous tab",page.W.convo.active(),"a");
   key(cvDot("a"), "ArrowRight");
@@ -335,7 +338,7 @@ function setup(p) {
   page.cvMain.fire("click",{});
   cvDot("b").fire("click",{});
   page.W.convo.step(1);
-  check("step clamps at last",page.W.convo.active(),"b");
+  check("step reaches launcher",page.W.convo.active(),"+");
   check("strip never touches right group",page.cvRight.firstChild===right,true);
   off(); var count = changed.length;
   page.W.convo.activate("main");
@@ -447,7 +450,7 @@ function setup(p) {
   check("unmount disposes prior cards and pages",[oldCard.disposed,oldPages.children.length,page.cvStrip.listeners.wheel.length],[true,0,0]);
   var second=Object.assign({},page.mountOptions,{key:"other",convo:Object.assign({},page.mountOptions.convo,{key:"other.convo"})});
   page.W.mount(page.board,second);
-  check("remount reloads identity",[page.W.convo.active(),page.W.list()[0].data.tid,oldPages.children.length,page.cvStrip.listeners.wheel.length],["other-tab","other-pty",1,1]);
+  check("remount reloads identity",[page.W.convo.active(),page.W.list()[0].data.tid,oldPages.children.length,page.cvStrip.listeners.wheel.length],["other-tab","other-pty",2,1]);
   page.cvStrip.fire("wheel",{deltaY:-100,deltaMode:0,preventDefault:function(){}});
   check("wheel up steps left",page.W.convo.active(),"main");
   check("old session companion remains",JSON.parse(store["cards.convo"]).activeTabId,oldTab);
@@ -455,12 +458,12 @@ function setup(p) {
   store={"cards.convo":convRecord([{id:"__proto__",root:{card:"first"}},{id:"constructor",root:{card:"second"}}],
     [{id:"second",kind:"explorer",data:{}},{id:"first",kind:"explorer",data:{}}],"constructor")};
   boot(store,empty,{convo:true,kinds:["explorer"]});
-  check("runtime tab IDs are ordinary strings",[page.cvPages.children.length,cvDot("__proto__").getAttribute("data-tab-id"),cvDot("constructor").getAttribute("data-tab-id")],[2,"__proto__","constructor"]);
+  check("runtime tab IDs are ordinary strings",[page.cvPages.children.length,cvDot("__proto__").getAttribute("data-tab-id"),cvDot("constructor").getAttribute("data-tab-id")],[3,"__proto__","constructor"]);
   check("focusKind chooses first tab, not first card record",await page.W.convo.focusKind("explorer",false),"__proto__");
   var returned=page.revealed;
   page.win.cvTest.close("__proto__");
   check("closing first user tab reveals Page0", [page.W.convo.active(),page.revealed],["main",returned+1]);
-  check("removed named tab releases DOM and dot", [page.cvPages.children.length,page.cvDots.children.length],[1,1]);
+  check("removed named tab releases DOM and dot", [page.cvPages.children.length,page.cvDots.children.length],[2,1]);
   page.W.convo.activate("constructor");
   returned=page.revealed;
   page.W.list()[0].pin(true);

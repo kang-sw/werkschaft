@@ -190,7 +190,8 @@
     raf = bgalRaf = 0;
     resizeResets.forEach(function (reset) { reset(); });
     unspring(); clearTimeout(gateT); gateT = 0; pullOff(); homeWheel(false);
-    gate = new G.Gate(); railWheel = new G.RailWheel();
+    gate = new G.Gate();
+    if (boardRailNav) boardRailNav.reset();
     nb = nbOf = nbNarrow = homeScr = null;
     markDrop(null); drawZone(null);
     if (window.WsGalPreview) { window.WsGalPreview.dragEnd(); window.WsGalPreview.springStop(); window.WsGalPreview.hide(); }
@@ -229,7 +230,9 @@
     pageEls = {}; paneEls = {}; splitEls = {}; divEls = {};
     Object.keys(dotEls).forEach(function (k) {
       if (k === "main" || k === G.PLUS || k.indexOf("sys:") === 0 || k.indexOf("global:") === 0) return;
-      var n = dotEls[k]; if (n.parentNode) n.parentNode.removeChild(n); delete dotEls[k];
+      var n = dotWrapEls[k] || dotEls[k];
+      if (n.parentNode) n.parentNode.removeChild(n);
+      delete dotEls[k]; delete dotWrapEls[k];
     });
     zoomByKey.clear(); openN = 0; openTick = null;
     gal = lay = null; sysActive = storedSys = null; overviewOn = false;

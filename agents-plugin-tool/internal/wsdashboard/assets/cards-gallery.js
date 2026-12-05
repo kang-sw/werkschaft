@@ -322,25 +322,78 @@
 
     G.SYS.forEach(function (id) { viewEl.appendChild(sysPageEls[id]); });
   }
+  function unitForRef(ref) {
+    if (!ref) return null;
+    if (ref.slice(0, 2) === "t:") return topics[ref.slice(2)] || topicRec(ref.slice(2));
+    return cards.filter(function (c) { return refOf(c) === ref; })[0] || null;
+  }
+  function closeBoardRefs(refs) {
+    if (!gal || !refs || !refs.length) return;
+    var moved = [], undocked = false;
+    refs.forEach(function (r) {
+      var c = cards.filter(function (x) { return refOf(x) === r; })[0];
+      if (c && !c.disposed) c.close();
+      else if (G.pageOf(gal, r) >= 0) {
+        var u = unitForRef(r);
+        if (u) moved.push(u);
+        gal = G.undock(gal, r);
+        undocked = true;
+      }
+    });
+    if (undocked) galSet(gal, moved);
+  }
+  function closeBoardPageDot(pageId, opener) {
+    var i = gal ? G.pageIndex(gal, pageId) : -1;
+    if (i < 0) return;
+    var refs = G.leaves(gal.pages[i].root);
+    closePageWithConfirm(refs, opener, function () { closeBoardRefs(refs); }, closeBoardRefs);
+  }
+  function boardDotPress(e, dot, pageId) {
+    var i = gal ? G.pageIndex(gal, pageId) : -1;
+    if (i < 0) return;
+    var pg = gal.pages[i], refs = G.leaves(pg.root), u = unitForRef(refs[0]);
+    var el = pageEls[pageId] || (u && u.el);
+    if (!u || !el) return;
+    dragFrom(e, el, dot, u, { zone: "board", pageId: pageId, pagePos: i, root: pg.root, refs: refs,
+      wrapEl: (dot.closest && dot.closest(".gal-dot-wrap, .conv-dot-wrap")) || dot });
+  }
+  function boardRailSlots() {
+    if (!gal) return [];
+    var narrow = !!(lay && lay.narrow), min = narrow ? -1 : 0, max = G.maxPos(gal, globalCount()), out = [];
+    for (var p = min; p <= max; p++) out.push(p);
+    return out;
+  }
   // paintGallery draws the rail in exact top-to-bottom order:
-  // [Home (narrow)] -> [User pages] -> [+] -> [.gal-sep] -> [.gal-group-sys: workpanel, ticketmap, git]
+  // [Home (narrow)] -> [User pages] -> [+] -> [.gal-sep] -> [.gal-group-global] -> [.gal-sep-sys] -> [.gal-group-sys]
   // and shows the current page. dir (+1 down, -1 up) animates the flip.
-  var dotRevealSeq = 0;
   function paintGallery(dir) {
     if (!galEl) return;
     var narrow = !!(lay && lay.narrow), n = gal.pages.length, gc = globalCount(), pos = curPos(), seen = {};
     var topKeys = (narrow ? ["main"] : []).concat(gal.pages.map(function (pg) { return pg.id; }), [G.PLUS]);
     var topNodes = [];
     topKeys.forEach(function (k, i) {
-      var p = narrow ? i - 1 : i, b = dotEls[k], label;
+      var p = narrow ? i - 1 : i, b = dotEls[k], isPage = k !== "main" && k !== G.PLUS, wrap = isPage ? dotWrapEls[k] : null, label;
       if (!b) {
         b = dotEls[k] = mk("button", "gal-dot");
         b.type = "button";
+        if (isPage) {
+          wrap = dotWrapEls[k] = mk("span", "gal-dot-wrap");
+          var close = ibtn("gal-dot-close", "x", wsT("js.card.close"));
+          close.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+          close.addEventListener("click", function (e) {
+            e.stopPropagation();
+            if (window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide();
+            closeBoardPageDot(k, close);
+          });
+          wrap.appendChild(b);
+          wrap.appendChild(close);
+        }
       }
       seen[k] = true;
       b.className = "gal-dot" + (k === "main" ? " main" : k === G.PLUS ? " empty" : " page") + (p === pos ? " active" : "");
       b.setAttribute("data-pos", String(p));
       b.removeAttribute("data-sys");
+      if (isPage) b.setAttribute("data-page-id", k); else b.removeAttribute("data-page-id");
       if (k === "main") { b.removeAttribute("data-count"); b.textContent = "⌂"; label = wsT("tab.board"); }
       else if (k === G.PLUS) { b.removeAttribute("data-count"); b.textContent = "+"; label = wsT("js.pins.drop"); }
       else {
@@ -351,8 +404,9 @@
       if (window.WsGalPreview) b.removeAttribute("title");
       else b.title = label;
       b.setAttribute("aria-label", label);
+      b.tabIndex = p === pos ? 0 : -1;
       if (p === pos) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-      topNodes.push(b);
+      topNodes.push(wrap || b);
     });
     if (!sepEl) {
       sepEl = mk("span", "gal-sep");
@@ -384,12 +438,15 @@
       if (window.WsGalPreview) b.removeAttribute("title");
       else b.title = label;
       b.setAttribute("aria-label", label);
+      b.tabIndex = p === pos ? 0 : -1;
       if (p === pos) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
       if (sysGroupEl.children[si] !== b) sysGroupEl.insertBefore(b, sysGroupEl.children[si] || null);
     });
     Object.keys(dotEls).forEach(function (k) {
       if (seen[k]) return;
-      if (dotEls[k].parentNode) dotEls[k].parentNode.removeChild(dotEls[k]);
+      var node = dotWrapEls[k] || dotEls[k];
+      if (node && node.parentNode) node.parentNode.removeChild(node);
+      delete dotWrapEls[k];
       delete dotEls[k];
     });
     var wantTop = topNodes.concat([sepEl, globalGroupEl, sepSysEl, sysGroupEl]);
@@ -412,20 +469,7 @@
     slideGlobalPages(n, pos, dir);
     G.SYS.forEach(function (id, si) { slide(sysPageEls[id], n + 1 + gc + si - pos, dir); });
     var activeDot = dotEls[dotKey(pos)];
-    // Coalesce navigation reads and retire work from an ended session.
-    var seq = ++dotRevealSeq, epoch = mountEpoch;
-    (window.wsReadPhase || function (f) { f(); })(function () {
-      if (seq !== dotRevealSeq || epoch !== mountEpoch || !opt) return;
-      if (rail && !galEl.hidden && activeDot && dotsEl.scrollHeight > dotsEl.clientHeight) {
-        var listBox = dotsEl.getBoundingClientRect(), dotBox = activeDot.getBoundingClientRect();
-        var top = dotsEl.scrollTop, next = top;
-        if (dotBox.top < listBox.top) next += dotBox.top - listBox.top;
-        else if (dotBox.bottom > listBox.bottom) next += dotBox.bottom - listBox.bottom;
-        if (next !== top) (window.wsWritePhase || function (f) { f(); })(function () {
-          if (seq === dotRevealSeq && epoch === mountEpoch && opt) dotsEl.scrollTop = next;
-        });
-      }
-    });
+    if (boardRailNav) boardRailNav.reveal(activeDot);
     away(rail && narrow && pos >= 0);
     homeWheel(rail && narrow);
     if (window.WsGalPreview && window.WsGalPreview.sync) window.WsGalPreview.sync();
@@ -477,7 +521,8 @@
   // card whose docking changed tells its kind (a preview's transient state
   // ends).
   function galSet(g, moved) {
-    var was = cards.map(docked), leftConvo = cvLeave(moved);
+    var was = cards.map(docked), leftConvo = false;
+    (Array.isArray(moved) ? moved : [moved]).forEach(function (u) { if (cvLeave(u)) leftConvo = true; });
     gal = g;
     if (gal.active !== null) {
       sysActive = null;
@@ -577,25 +622,42 @@
     edgeHandle();
     host.appendChild(galEl);
     dotsEl.addEventListener("click", function (e) {
+      if (e.target.closest && e.target.closest(".gal-dot-close")) return;
       var b = e.target.closest && e.target.closest(".gal-dot");
       if (b && !railMoved) show(+b.getAttribute("data-pos"));
     });
     up.addEventListener("click", function () { if (!railMoved) step(-1); });
     down.addEventListener("click", function () { if (!railMoved) step(1); });
-    railEl.addEventListener("wheel", function (e) {
-      if (e.preventDefault) e.preventDefault();
-      var dir = railWheel.wheel({ dy: +e.deltaY || 0, deltaMode: e.deltaMode || 0, now: Date.now() });
-      if (dir) step(dir);
-    }, { passive: false });
+    boardRailNav = createStripNav({
+      axis: "vertical", railEl: railEl, scrollEl: dotsEl, lineClass: "gal-rail-drop-line",
+      isBlocked: function () { return overviewOn || !gal || !galEl || galEl.hidden || !!(dg && dg.on) || !!(rg && rg.on); },
+      canReveal: function () { return !!(lay && lay.rail && galEl && !galEl.hidden) && !(dg && dg.on) && !(rg && rg.on); },
+      hidePreview: function () { if (window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide(); },
+      getSlots: boardRailSlots,
+      getActiveIndex: function (slots) { return slots.indexOf(curPos()); },
+      matchDot: function (t) { var b = t.closest(".gal-dot"); return b && dotsEl.contains(b) ? b : null; },
+      getDotIndex: function (slots, dot) { return slots.indexOf(+dot.getAttribute("data-pos")); },
+      getDotEl: function (p) { return dotEls[dotKey(p)] || null; },
+      onActivate: function (p, dir) { show(p, dir); },
+      onEnter: function (dot) { show(+dot.getAttribute("data-pos"), 0); }
+    });
+    boardRailNav.bind();
     viewEl.addEventListener("wheel", function (e) { gateWheel(e, false); }, { passive: false });
     railEl.addEventListener("pointerdown", function (e) {
       if (rg || dg || (e.button !== undefined && e.button !== 0)) return;
+      if (e.target.closest && e.target.closest(".gal-dot-close")) return;
       var b = e.target.closest && e.target.closest(".gal-dot"), p = b ? +b.getAttribute("data-pos") : NaN;
       var gid = b ? b.getAttribute("data-global") : null;
-      var gidx = gid && globalWritable ? globalIndex(gid) : -1;
+      if (gid) {
+        if (globalWritable) globalDotPress(e, b, gid);
+        return;
+      }
+      if (b && !gid && !b.classList.contains("sys") && p >= 0 && p < gal.pages.length) {
+        boardDotPress(e, b, gal.pages[p].id);
+        return;
+      }
       rg = { id: e.pointerId, x0: e.clientX, y0: e.clientY, from: curPos(), on: false,
-        dot: b && !gid && !b.classList.contains("sys") && p >= 0 && p < gal.pages.length ? p : null,
-        gdot: gidx >= 0 ? gidx : null, onDot: !!b, target: null };
+        onDot: !!b };
     });
     if (window.WsGalPreview && window.WsGalPreview.attach) {
       window.WsGalPreview.attach({
@@ -678,35 +740,52 @@
       });
     }
   }
-  // The rail's press: past SLOP px a press on a page dot drags it (dropped
-  // on another page's dot, the page moves there), a press elsewhere on the
-  // rail pans (RAIL_PAN px per page); either swallows the click it ends in.
+  // verticalReorderSlot finds the target index and rail-relative insertion line
+  // for a dragged vertical dot over items (elements in order, from is the
+  // dragged index). Exact centers of earlier/later dots always advance past
+  // them so dragging dot 0 to center(dot 1) or dot 1 to center(dot 0) swaps cleanly.
+  function verticalReorderSlot(items, from, y) {
+    var rr = rectOf(railEl);
+    if (!rr || !items.length) return null;
+    var idx = items.length, lineY = rr.top + 8;
+    for (var i = 0; i < items.length; i++) {
+      var r = rectOf(items[i]);
+      if (!r) continue;
+      var mid = r.top + r.height / 2;
+      if (i < from ? y <= mid + 1 : i > from ? y < mid - 1 : y < mid) {
+        idx = i;
+        lineY = r.top - 3;
+        break;
+      }
+      lineY = r.bottom + 3;
+    }
+    if (idx === from || idx === from + 1) return null;
+    return { idx: idx > from ? idx - 1 : idx, line: Math.max(4, Math.min(rr.height - 6, lineY - rr.top)) };
+  }
+  function boardRailDrop(x, y, d) {
+    if (!d.pageDrag || d.pageDrag.zone !== "board" || !inRail(x, y)) return undefined;
+    var hit = dotAt(x, y);
+    if (hit && !hit.mirror && hit.el && hit.el.classList.contains("main") && hit.pos < 0) return { gal: "home", light: hit.el };
+    if (hit && !hit.mirror && hit.el && hit.el.classList.contains("global")) return d.globalOk ? { gal: "global", light: globalGroupEl } : null;
+    if (globalDropHit(x, y)) return d.globalOk ? { gal: "global", light: globalGroupEl } : null;
+    if (hit && !hit.mirror && hit.el && hit.el.classList.contains("sys")) return null;
+    var nodes = gal.pages.map(function (pg) { return dotWrapEls[pg.id] || dotEls[pg.id]; }).filter(Boolean);
+    var slot = verticalReorderSlot(nodes, d.pageDrag.pagePos, y);
+    return slot ? { gal: "movePage", from: d.pageDrag.pagePos, to: slot.idx, railLine: slot.line } : null;
+  }
+  // A press on the empty rail pans (RAIL_PAN px per page). Page dots use
+  // dragFrom for whole-page moves across either gallery.
   var RAIL_PAN = 36;
   function railMove(e) {
     var r = rg;
     if (!r || e.pointerId !== r.id) return;
     if (!r.on) {
       if (Math.abs(e.clientX - r.x0) <= SLOP && Math.abs(e.clientY - r.y0) <= SLOP) return;
-      if (r.onDot && r.dot === null && r.gdot === null) { rg = null; return; }
+      if (r.onDot) { rg = null; return; }
       r.on = true;
       railMoved = true;
-      if (r.dot !== null || r.gdot !== null) galEl.setAttribute("data-dotdrag", "");
     }
     if (e.preventDefault) e.preventDefault();
-    if (r.dot !== null) {
-      var t = dotAt(e.clientX, e.clientY);
-      r.target = t && t.pos >= 0 && t.pos < gal.pages.length && t.pos !== r.dot ? t : null;
-      markDrop(r.target && r.target.el);
-      return;
-    }
-    if (r.gdot !== null) {
-      var gt = dotAt(e.clientX, e.clientY);
-      var tGid = gt && gt.el ? gt.el.getAttribute("data-global") : null;
-      var tIdx = tGid ? globalIndex(tGid) : -1;
-      r.target = tIdx >= 0 && tIdx !== r.gdot ? { idx: tIdx, el: gt.el } : null;
-      markDrop(r.target && r.target.el);
-      return;
-    }
     var narrow = !!(lay && lay.narrow);
     var next = Math.max(narrow ? -1 : 0, Math.min(G.maxPos(gal, globalCount()), r.from + Math.round((e.clientY - r.y0) / RAIL_PAN)));
     if (next !== curPos()) show(next);
@@ -717,14 +796,9 @@
     rg = null;
     if (!r.on) return;
     galEl.removeAttribute("data-dotdrag");
+    if (boardRailNav) boardRailNav.setDropLine(null);
     markDrop(null);
     setTimeout(function () { railMoved = false; }, 0);
-    if (e && e.type === "pointerup" && r.dot !== null && r.target) {
-      var id = gal.pages[r.dot].id, g = G.movePage(gal, r.dot, r.target.pos);
-      galSet(G.activate(g, G.pageIndex(g, id), !!(lay && lay.narrow), globalCount()), null);
-    } else if (e && e.type === "pointerup" && r.gdot !== null && r.target) {
-      reorderGlobalPanels(r.gdot, r.target.idx);
-    }
   }
   // dotAt is the rail dot at (x, y): {pos, el}, or null; one column, the
   // strip's mirror of it (cvMirrorAt, {mirror}).

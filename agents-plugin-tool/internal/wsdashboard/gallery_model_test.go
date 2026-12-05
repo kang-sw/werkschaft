@@ -24,6 +24,7 @@ func TestGalleryModel(t *testing.T) {
 		"testdata/gallery-convo.test.cjs",
 		"testdata/gallery-tree.test.cjs",
 		"testdata/gallery-wheel.test.cjs",
+		"testdata/gallery-nav.test.cjs",
 		"testdata/gallery-frame-wheel.test.cjs",
 		"testdata/gallery-launch.test.cjs",
 		"testdata/gallery-convo-glue.test.cjs",

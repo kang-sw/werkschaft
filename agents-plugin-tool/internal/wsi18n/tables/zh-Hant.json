@@ -113,7 +113,6 @@
   "cvgal.strip": "對話分頁",
   "cvgal.wheel": "滾輪 ↑← ↓→",
   "cvgal.wheel.title": "在此列上捲動滑鼠滾輪可切換到上一個或下一個分頁",
-  "js.cvgal.add.menu": "新分頁",
   "js.cvgal.add.sub": "終端機 · 檔案 · 網頁",
   "js.cvgal.main.sub": "第 0 頁 · 永遠開啟，無法關閉",
   "js.cvgal.split": "分割分頁",

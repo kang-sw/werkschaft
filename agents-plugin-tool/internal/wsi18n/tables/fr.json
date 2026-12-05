@@ -113,7 +113,6 @@
   "cvgal.strip": "Onglets de conversation",
   "cvgal.wheel": "Molette ↑← ↓→",
   "cvgal.wheel.title": "Faites tourner la molette sur cette barre pour passer à l’onglet précédent ou suivant",
-  "js.cvgal.add.menu": "Nouvel onglet",
   "js.cvgal.add.sub": "Terminal · Fichiers · Web",
   "js.cvgal.main.sub": "Page 0 · toujours ouverte, impossible à fermer",
   "js.cvgal.split": "Onglet partagé",

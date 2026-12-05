@@ -113,7 +113,6 @@
   "cvgal.strip": "会話タブ",
   "cvgal.wheel": "ホイール ↑← ↓→",
   "cvgal.wheel.title": "このバーの上でマウスホイールを回すと前後のタブへ移動します",
-  "js.cvgal.add.menu": "新しいタブ",
   "js.cvgal.add.sub": "ターミナル · ファイル · Web",
   "js.cvgal.main.sub": "ページ0 · 常に開いており閉じられません",
   "js.cvgal.split": "分割タブ",

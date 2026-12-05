@@ -25,7 +25,7 @@ async function until(fn, what, ms = 10000) {
 
 async function addTerm(p) {
   await p.locator('#conv-tab-add').click();
-  await p.locator('#conv-add-pop .gl-card[data-launch="term"]').click();
+  await p.locator('#conv-plus .gl-card[data-launch="term"]').click();
 }
 
 (async () => {
@@ -91,7 +91,7 @@ async function addTerm(p) {
     // 1. + -> Terminal opens Terminal 1 on its own gallery page, as one card.
     await addTerm(page);
     await page.locator(DOTS).waitFor({ state: 'visible' });
-    assert.equal(await page.locator('#conv-add-pop').isHidden(), true, 'the popover closes on launch');
+    assert.equal(await page.locator('#conv-plus').isHidden(), true, 'the launcher page yields to the new terminal');
     assert.equal(termPosts.length, 1);
     assert.equal(termPosts[0].folder, 'worktree');
     const tabId1 = await page.evaluate(() => window.WsCards.convo.active());
@@ -177,6 +177,10 @@ async function addTerm(p) {
     const cancelClose = dialog.getByRole('button', { name: '취소', exact: true });
     const acceptClose = dialog.getByRole('button', { name: '확인', exact: true });
     const closeSecond = page2.locator(`#conv-user-dots .conv-dot-wrap:has([data-tab-id="${tabId2}"]) .conv-dot-close`);
+    await page2.locator(`${DOTS}[data-tab-id="${tabId2}"]`).focus();
+    await until(() => closeSecond.evaluate(el => +getComputedStyle(el).opacity === 1), 'focus exposes terminal close');
+    await page2.locator(`${DOTS}[data-tab-id="${tabId2}"]`).hover();
+    await until(() => closeSecond.evaluate(el => +getComputedStyle(el).opacity === 1), 'hover exposes terminal close');
     await closeSecond.click();
     await cancelClose.waitFor({ state: 'visible' });
     assert.equal(await cancelClose.evaluate(b => b === document.activeElement), true);

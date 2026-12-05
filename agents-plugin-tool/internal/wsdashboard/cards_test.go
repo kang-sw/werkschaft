@@ -484,7 +484,7 @@ function boot(store, served, o) {
     page.cvStrip = mk("header", { id: "conv-strip" }, [
       mk("div", { id: "conv-sys-group" }, [page.cvMain]),
       mk("div", { id: "conv-tabs-scroll" }, [page.cvDots, page.cvRight]),
-      mk("button", { id: "conv-tab-add" })
+      page.cvAdd = mk("button", { id: "conv-tab-add" })
     ]);
     page.cvShell = mk("div", { id: "convo-shell" }, [mk("div", { id: "convo" }), mk("textarea", { id: "composer" })]);
     page.cvPages = mk("div", { id: "conv-pages" });
@@ -792,6 +792,7 @@ var zero = { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
 function box(l, t, w, h) { return { left: l, top: t, right: l + w, bottom: t + h, width: w, height: h }; }
 function geo(n) {
   if (n.classList.contains("gal-dot")) return box(10, 100 + 30 * +n.getAttribute("data-pos"), 20, 20);
+  if (n.classList.contains("gal-rail") || n.classList.contains("gal-dots")) return box(0, 60, 40, 240);
   if (n === page.board) return box(100, 0, 600, 800);
   return null;
 }
@@ -815,8 +816,8 @@ check("a drop on home undocks, the Main Board shown", [pagesOf(), names(page.boa
 c.pin(true);
 check("two pages", pagesOf(), [["a"], ["Cd"]]);
 var rail = page.W.gallery().querySelector(".gal-rail"), d0 = dots()[1];
-rail.fire("pointerdown", { target: d0, button: 0, pointerId: 2, clientX: 20, clientY: 110 });
-each("pointermove", { pointerId: 2, clientX: 20, clientY: 140, preventDefault: function () {} });
+rail.fire("pointerdown", { target: d0, isPrimary: true, pointerType: "mouse", button: 0, pointerId: 2, clientX: 20, clientY: 110 });
+each("pointermove", { pointerId: 2, buttons: 1, clientX: 20, clientY: 140, preventDefault: function () {} });
 each("pointerup", { pointerId: 2, type: "pointerup" });
 check("a page's dot dropped on another's moves its page there, shown", [pagesOf(), shown().length === 1 && shown()[0] === pageIds()[1]], [[["Cd"], ["a"]], true]);
 // Zones: on the docked page shown, a pane's edge splits it (here from
@@ -866,6 +867,16 @@ swap([T2, A2, reply()]);
 check("a docked topic updated anew lands in its own pane, wrapped", [paneOf(T2) === paneT, T2.children.map(function (n) { return n.className; }), T.parentNode], [true, ["tophead", "gal-pbody"], null]);
 El.prototype.insertBefore = ins;
 check("the record keeps the shown page", galOf().active, galOf().pages[0].id);
+
+// Closing a split topic page returns every original node to the Main Board.
+// Removing only the model's references must not discard detached topic DOM.
+store = { cards: JSON.stringify({ cards: [], topics: [{ n: "a", p: 1 }, { n: "b", p: 2 }],
+  gallery: { v: 1, active: "pair", rev: 1, pages: [{ id: "pair", root: { axis: "row", ratio: 0.4, a: { topic: "a" }, b: { topic: "b" } } }] } }) };
+boot(store, function () { A = topic("a", 300); B = topic("b", 200); return [A, B, reply()]; });
+check("split topics start in one page", pagesOf(), [["a", "b"]]);
+page.W.gallery().querySelector(".gal-dot-close").fire("click", { stopPropagation: function () {} });
+check("page x restores every topic node and removes docking ownership", [A.parentNode === page.board, B.parentNode === page.board, page.W.isDocked(A), page.W.isDocked(B)], [true, true, false, false]);
+check("page x leaves no stale topic pane", page.W.gallery().querySelectorAll(".gal-pane[data-ref]").length, 0);
 process.stdout.write(bad.join("\n"));
 `)
 }
