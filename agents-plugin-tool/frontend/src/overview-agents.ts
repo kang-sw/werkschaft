@@ -256,6 +256,7 @@ function contextRing(pct: number): HTMLElement {
 export function createController(options: ControllerOptions) {
   let data: OverviewAgentsResponse = { owner: "", canControl: false, topics: {} };
   let entered = false, mode: "side" | "inline" = "inline", gutterWidth = 0;
+  let pendingRefresh = false;
   let request: AbortController | null = null, generation = 0, etag = "", lastFetch = 0;
   let fetchTimer: ReturnType<typeof setTimeout> | undefined, ticker: ReturnType<typeof setInterval> | undefined;
   let resize: ResizeObserver | null = null, fitFrame = 0, observed: HTMLElement | null = null;
@@ -270,6 +271,10 @@ export function createController(options: ControllerOptions) {
   }
   function wire(node: HTMLElement, topic: string, id?: string) {
     node.dataset.ovAgentTopic = topic;
+    node.dataset.ovAgentKind = node.classList.contains("d-ov-ribbon") ? "ribbon" :
+      node.classList.contains("d-ov-child-chip") ? (mode === "inline" ? "inline-active" : "child") :
+      node.classList.contains("d-ov-echip") ? "echip" :
+      node.classList.contains("d-ov-echip-more") ? "ended-more" : "ended-summary";
     if (id) node.dataset.ovAgentId = id;
     node.setAttribute("aria-haspopup", "dialog"); node.setAttribute("aria-expanded", "false");
     node.addEventListener("click", event => {
@@ -340,6 +345,37 @@ export function createController(options: ControllerOptions) {
     more.setAttribute("aria-label", t("js.overview.agents.ended_more_aria", items.length));
     wire(more, topic); tray.append(more); strip.append(summary, tray); return strip;
   }
+  // Match nested interactive shells by identity; text/telemetry inside buttons
+  // can change without restarting their hover transition or detaching focus.
+  function updateShell(node: HTMLElement, fresh: HTMLElement) {
+    if (node.tagName === "BUTTON") {
+      node.replaceChildren(...Array.from(fresh.childNodes));
+    } else {
+      const key = (n: HTMLElement) => n.dataset.ovAgentId || n.className;
+      const old = new Map(Array.from(node.children, n => [key(n as HTMLElement), n as HTMLElement]));
+      let cursor = node.firstElementChild;
+      for (const child of Array.from(fresh.children) as HTMLElement[]) {
+        const retained = old.get(key(child));
+        const next = retained || child;
+        if (retained) { old.delete(key(child)); updateShell(retained, child); }
+        if (next !== cursor) node.insertBefore(next, cursor);
+        cursor = next.nextElementSibling;
+      }
+      for (const stale of old.values()) stale.remove();
+    }
+    node.dataset.tone = fresh.dataset.tone || "";
+    if (fresh.dataset.failed) node.dataset.failed = fresh.dataset.failed; else delete node.dataset.failed;
+    node.title = fresh.title;
+    const label = fresh.getAttribute("aria-label");
+    if (label !== null) node.setAttribute("aria-label", label);
+  }
+  function matchingButton(list: HTMLElement, meta: DOMStringMap): HTMLElement | null {
+    const nodes = Array.from(list.querySelectorAll<HTMLElement>("button[data-ov-agent-topic]"));
+    const topic = nodes.filter(n => n.dataset.ovAgentTopic === meta.ovAgentTopic);
+    return topic.find(n => n.dataset.ovAgentId === meta.ovAgentId && n.dataset.ovAgentKind === meta.ovAgentKind)
+      || topic.find(n => meta.ovAgentId && n.dataset.ovAgentId === meta.ovAgentId)
+      || topic.find(n => n.dataset.ovAgentKind === "ended-summary") || null;
+  }
   function reconcile(parent: HTMLElement, entries: { key: string; signature: string; build(): HTMLElement }[]) {
     const old = new Map(Array.from(parent.children).map(node => [(node as HTMLElement).dataset.ovAgentKey, node as HTMLElement]));
     let cursor = parent.firstElementChild;
@@ -348,11 +384,7 @@ export function createController(options: ControllerOptions) {
       if (!node) { node = entry.build(); node.dataset.ovAgentKey = entry.key; signatures.set(node, entry.signature); }
       else if (signatures.get(node) !== entry.signature) {
         const fresh = entry.build();
-        // Keep the interactive shell for hover, focus and an inspector's anchor.
-        node.replaceChildren(...Array.from(fresh.childNodes));
-        node.dataset.tone = fresh.dataset.tone || "";
-        if (fresh.dataset.failed) node.dataset.failed = fresh.dataset.failed; else delete node.dataset.failed;
-        node.title = fresh.title; signatures.set(node, entry.signature);
+        updateShell(node, fresh); signatures.set(node, entry.signature);
       }
       if (node !== cursor) parent.insertBefore(node, cursor);
       cursor = node.nextElementSibling;
@@ -361,6 +393,9 @@ export function createController(options: ControllerOptions) {
   }
   function refreshRows() {
     const overlay = options.getOverlay(); if (!entered || !overlay) return;
+    const prevActive = document.activeElement as HTMLElement | null;
+    const focused = prevActive && overlay.list.contains(prevActive) && !pop?.contains(prevActive)
+      ? { ...prevActive.dataset } : null;
     itemsByID.clear();
     for (const group of Object.values(data.topics)) for (const item of [...group.active, ...group.ended]) {
       itemsByID.set(item.replyId, item);
@@ -399,12 +434,8 @@ export function createController(options: ControllerOptions) {
         ]);
       }
     }
-    // A changed parent group can replace its interior; re-anchor without closing
-    // the portal, while unchanged keyed rows retain their original interactive nodes.
-    if (selection && opener && !opener.isConnected) {
-      opener = Array.from(overlay.list.querySelectorAll<HTMLElement>("[data-ov-agent-topic]"))
-        .find(node => node.dataset.ovAgentTopic === selection!.topic && node.dataset.ovAgentId === selection!.id) || null;
-    }
+    if (opener && !opener.isConnected) opener = matchingButton(overlay.list, opener.dataset);
+    if (focused && !prevActive?.isConnected) matchingButton(overlay.list, focused)?.focus({ preventScroll: true });
     syncExpanded(); renderPopover(); scheduleFit();
   }
 
@@ -439,6 +470,9 @@ export function createController(options: ControllerOptions) {
       // On ultra-tight gutters the summary alone still opens the complete list.
       plan.more.hidden = !plan.fit.overflowCount || plan.width < plan.summaryWidth + 48;
       plan.more.parentElement!.hidden = plan.fit.visibleCount === 0 && plan.more.hidden;
+      if (plan.chips.some(chip => chip === document.activeElement && chip.hidden)) {
+        (plan.more.hidden ? plan.summary : plan.more).focus({ preventScroll: true });
+      }
     }
     positionPopover();
   }
@@ -466,7 +500,7 @@ export function createController(options: ControllerOptions) {
   function syncExpanded() {
     const list = options.getOverlay()?.list;
     for (const node of list?.querySelectorAll<HTMLElement>("[data-ov-agent-topic]") || []) {
-      const expanded = !!selection && node.dataset.ovAgentTopic === selection.topic && node.dataset.ovAgentId === selection.id;
+      const expanded = !!selection && node.dataset.ovAgentTopic === selection.topic && node.dataset.ovAgentId === selection.id && node.dataset.ovAgentKind === opener?.dataset.ovAgentKind;
       node.setAttribute("aria-expanded", String(expanded));
     }
   }
@@ -582,7 +616,7 @@ export function createController(options: ControllerOptions) {
     open.addEventListener("click", event => { event.preventDefault(); options.openSession(item.replyId); }); actions.append(open);
     const jump = button("d-ov-pop-action", t("js.overview.agents.pop.jump_topic")); jump.dataset.ovAction = "jump";
     jump.addEventListener("click", () => options.jumpToTopic(topic)); actions.append(jump);
-    if (data.canControl && options.canControl()) {
+    if (data.canControl && options.canControl() && st.active) {
       if (st.active && ["running", "tool", "permission", "compacting"].includes(st.tone) && options.interruptAgent) {
         const interrupt = button("d-ov-pop-action d-ov-pop-danger", t("js.interrupt")); interrupt.dataset.ovAction = "interrupt";
         interrupt.addEventListener("click", async () => {
@@ -612,7 +646,9 @@ export function createController(options: ControllerOptions) {
   async function fetchData() {
     fetchTimer = undefined;
     if (!entered || !options.isActive() || document.hidden) return;
-    request?.abort(); const controller = new AbortController(); request = controller;
+    if (request) { pendingRefresh = true; return; }
+    pendingRefresh = false;
+    const controller = new AbortController(); request = controller;
     const token = ++generation; lastFetch = Date.now();
     try {
       const response = await fetch("/s/" + encodeURIComponent(options.rid) + "/board/overview-agents", {
@@ -626,17 +662,24 @@ export function createController(options: ControllerOptions) {
       if (token !== generation || !entered || !payload) return;
       data = payload; etag = response.headers.get("ETag") || ""; refreshRows();
     } catch { /* An old daemon or a cancelled session leaves ordinary Overview usable. */ }
-    finally { if (token === generation) request = null; }
+    finally {
+      if (token === generation) {
+        request = null;
+        if (pendingRefresh && entered && options.isActive() && !document.hidden) {
+          pendingRefresh = false;
+          if (!fetchTimer) fetchTimer = setTimeout(fetchData, Math.max(0, 1000 - (Date.now() - lastFetch)));
+        }
+      }
+    }
   }
   function notifyChanged() {
     if (!entered || !options.isActive() || document.hidden) return;
-    // Superseded responses cannot update the next session or an older SSE view.
-    if (request) { request.abort(); request = null; generation++; }
+    if (request) { pendingRefresh = true; return; }
     if (!fetchTimer) fetchTimer = setTimeout(fetchData, Math.max(0, 1000 - (Date.now() - lastFetch)));
   }
   function visibility() {
     syncTicker();
-    if (document.hidden) { request?.abort(); request = null; generation++; if (fetchTimer) clearTimeout(fetchTimer); fetchTimer = undefined; }
+    if (document.hidden) { request?.abort(); request = null; generation++; pendingRefresh = false; if (fetchTimer) clearTimeout(fetchTimer); fetchTimer = undefined; }
     else { notifyChanged(); scheduleFit(); }
   }
   function enter() {
@@ -654,7 +697,7 @@ export function createController(options: ControllerOptions) {
     syncTicker(); refreshRows(); void fetchData();
   }
   function exit() {
-    entered = false; generation++; request?.abort(); request = null;
+    entered = false; generation++; request?.abort(); request = null; pendingRefresh = false;
     if (fetchTimer) clearTimeout(fetchTimer); fetchTimer = undefined;
     if (ticker) clearInterval(ticker); ticker = undefined;
     if (fitFrame) cancelAnimationFrame(fitFrame); fitFrame = 0;

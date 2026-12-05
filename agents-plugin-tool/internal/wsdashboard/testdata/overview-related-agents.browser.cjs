@@ -78,7 +78,7 @@ async function openHarness(browser, options = {}) {
     return route.fulfill({ contentType: 'text/html', body: fixtureHTML(opts) });
   });
   await page.goto('http://overview.test/s/overview-test');
-  await page.addScriptTag({ content: asset('wsdashboard', 'generated/overview-agents-classic.mjs') });
+  await page.addScriptTag({ content: opts.moduleSource || asset('wsdashboard', 'generated/overview-agents-classic.mjs') });
   await page.addScriptTag({ content: asset('wsdashboard', 'overview.js') });
   await page.evaluate(() => {
     window.__calls = { open: [], jump: [], interrupt: [], close: [] };
@@ -113,6 +113,53 @@ async function assertActive(page) {
   assert.deepEqual(await page.evaluate(() => window.__calls.jump), [], 'agent interaction never selects the topic');
 }
 
+
+async function refreshRegressions(browser, moduleSource) {
+  const { ctx, page } = await openHarness(browser, { moduleSource, endedCount: 12 });
+  try {
+    await page.evaluate(() => {
+      window.__fetches = [];
+      window.fetch = (url, opts) => new Promise(resolve => window.__fetches.push({ resolve, signal: opts.signal }));
+    });
+    let count = 0;
+    for (const selector of ['.d-ov-ribbon', '.d-ov-child-chip', '.d-ov-echip:not([hidden])']) {
+      await page.locator(row('topic-1') + ' ' + selector).first().evaluate(n => { n.focus(); window.__focused = n; });
+      await page.evaluate(() => window.WsOverview.notifyAgentsChanged());
+      await page.waitForFunction(n => window.__fetches.length === n, ++count);
+      await page.evaluate(() => { for (let i = 0; i < 5; i++) window.WsOverview.notifyAgentsChanged(); });
+      assert.equal(await page.evaluate(() => window.__fetches.some(f => f.signal.aborted)), false);
+      const payload = agentData(12);
+      const a = payload.topics['topic-1'].active[0];
+      a.activity = 'Changed ' + count; a.contextPct = 91; a.unreadMail = count;
+      a.children[0].tool = 'child-' + count;
+      payload.topics['topic-1'].ended[0].label = 'Ended ' + count;
+      payload.topics['topic-1'].ended[0].activeMs += count * 60000;
+      const release = payload => page.evaluate(payload => {
+        const f = window.__fetches.find(f => !f.done); f.done = true;
+        f.resolve(new Response(JSON.stringify(payload)));
+      }, payload);
+      await release(payload);
+      await page.waitForFunction(text => document.querySelector('.d-ov-activity').textContent === text, a.activity);
+      assert.equal(await page.evaluate(() => document.activeElement === window.__focused), true);
+      assert.match(await page.locator('.d-ov-child-chip').first().textContent(), new RegExp(a.children[0].tool));
+      assert.equal(await page.locator('.d-ov-echip').first().getAttribute('title'), 'Ended ' + count);
+      await page.waitForFunction(n => window.__fetches.length === n, ++count);
+      a.activity = 'Newer ' + count;
+      await release(payload);
+      await page.waitForFunction(text => document.querySelector('.d-ov-activity').textContent === text, a.activity);
+      assert.equal(await page.evaluate(() => document.activeElement === window.__focused), true);
+    }
+    await page.locator(active).click();
+    assert.equal(await page.locator('[data-ov-action="interrupt"], [data-ov-action="delete"]').count(), 2);
+    await page.keyboard.press('Escape');
+    for (const selector of ['.d-ov-echip:not([hidden])', '.d-ov-ended-summary', '.d-ov-echip-more']) {
+      await page.locator(row('topic-1') + ' ' + selector).first().click();
+      if (selector !== '.d-ov-echip:not([hidden])') await page.locator('.d-ov-pop-ended-row').first().click();
+      assert.equal(await page.locator('[data-ov-action="interrupt"], [data-ov-action="delete"]').count(), 0);
+      await page.keyboard.press('Escape');
+    }
+  } finally { await ctx.close(); }
+}
 if (require.main === module) test('Overview related agents: real Chromium V4-B acceptance', { skip: !PLAYWRIGHT_MODULE }, async t => {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
@@ -124,6 +171,8 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
     });
     return h.page;
   }
+
+  await t.test('refresh and focus regressions', () => refreshRegressions(browser));
 
   await t.test('2/3/4 columns with stage-fill on/off: bounded gutter, same-task scroll, click classification', async sub => {
     for (const columns of [2, 3, 4]) for (const stageFill of [false, true]) {
@@ -347,4 +396,4 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
   });
 });
 
-module.exports = { openHarness, agentData, frames };
+module.exports = { openHarness, agentData, frames, refreshRegressions };

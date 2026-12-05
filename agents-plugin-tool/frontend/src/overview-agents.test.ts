@@ -114,3 +114,18 @@ test("legacy fixtures and malformed fields degrade without throwing or prototype
   assert.equal(parsed.topics["__proto__"]!.active.length, 0);
   assert.deepEqual(parsed.topics["constructor"]!.active[0], item({ replyId: "x", label: "x", status: "idle", href: "/s/x" }));
 });
+
+test("delayed SSE, changed telemetry focus and ended controls", { skip: !process.env.WS_PLAYWRIGHT_MODULE }, async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE!);
+  const { buildSync } = require("esbuild");
+  const bundle = buildSync({
+    stdin: { contents: 'import { createController } from "./overview-agents.ts"; window.WsOverviewAgents = { createController };',
+      resolveDir: import.meta.dirname, loader: "ts" },
+    bundle: true, format: "iife", write: false,
+  }).outputFiles[0].text;
+  const { refreshRegressions } = require("../../internal/wsdashboard/testdata/overview-related-agents.browser.cjs");
+  const browser = await chromium.launch({ headless: true });
+  try { await refreshRegressions(browser, bundle); } finally { await browser.close(); }
+});
