@@ -1,0 +1,2420 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-variant="a" data-layout="after" data-view="pane">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>좌측 경계선 배지 v3 목업 — 접힌 도구 스트립 경계선 걸침 · V3-A vs V3-B (261205)</title>
+  <style>
+    /* Canonical Werkschaft Dashboard & Mockup Design Tokens
+     * Sourced from ai-docs/manuals/dashboard-style.md, dashboard-conversation.css,
+     * dashboard-conv-turns.css, and dashboard-edge-badges.css.
+     * Borderless Material tonal surfaces, color-mix() washes, zero external fetches. */
+    :root {
+      --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --wb-radius: 12px;
+
+      /* Light theme */
+      --wb-bg: #f3f3f0;
+      --wb-fg: #1b1d21;
+      --wb-card: #ffffff;
+      --wb-muted: #e9e8e3;
+      --wb-muted-fg: #5f646b;
+      --wb-topic: #e3e4e8;
+      --wb-on-topic: #1b1d21;
+      --d-shell-bg: #e7e7e2;
+      --d-stage-bg: #f4f4f1;
+      --d-well-bg: #ecebe6;
+      --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+      --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+      --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+      --wb-primary: #2b62d9;
+      --wb-primary-fg: #ffffff;
+      --wb-ok: #1d7348;
+      --wb-warn: #c27a00;
+      --wb-warn-ink: #a35f00;
+      --wb-fail: #c0262d;
+      --wb-ph-perm: #a35f00;
+      --mk-send: #6d4ad9;
+      --convo-bg: color-mix(in srgb, var(--wb-muted) 45%, var(--wb-bg));
+      --convo-seam: color-mix(in srgb, var(--wb-fg) 11%, transparent);
+      --seam-halo: var(--d-stage-bg);
+      --conv-trace-fg: color-mix(in srgb, var(--wb-fg) 68%, var(--wb-bg));
+      --conv-trace-dim: color-mix(in srgb, var(--wb-muted-fg) 84%, var(--wb-bg));
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+      --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+
+      /* Vivid Harness Colors (Live Spawn) */
+      --h-codex-bg: #10a37f;
+      --h-codex-fg: #ffffff;
+      --h-agy-bg: #3b7be8;
+      --h-agy-fg: #ffffff;
+      --h-claude-bg: #d97757;
+      --h-claude-fg: #ffffff;
+      --h-werk-bg: #0f766e;
+      --h-werk-fg: #ffffff;
+
+      /* Dimmed / Muted Gray (Final Idle Report) */
+      --idle-badge-bg: #d8dbe2;
+      --idle-badge-fg: #59606b;
+      --idle-badge-ring: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+
+      color-scheme: light;
+    }
+
+    :root:not([data-theme="light"]),
+    :root[data-theme="dark"] {
+      --wb-bg: #141518;
+      --wb-fg: #e7e7e4;
+      --wb-card: #1e2024;
+      --wb-muted: #2b2d32;
+      --wb-muted-fg: #a2a6ad;
+      --wb-topic: #2a2d33;
+      --wb-on-topic: #e4e5e8;
+      --d-shell-bg: #111216;
+      --d-stage-bg: #16181d;
+      --d-well-bg: #16181c;
+      --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+      --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+      --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+      --wb-primary: #7aa2ff;
+      --wb-primary-fg: #0c1424;
+      --wb-ok: #6cc39a;
+      --wb-warn: #e0a36c;
+      --wb-warn-ink: #e0a36c;
+      --wb-fail: #f0797e;
+      --wb-ph-perm: #f59e0b;
+      --mk-send: #b794f6;
+      --convo-bg: color-mix(in srgb, var(--wb-muted) 40%, var(--wb-bg));
+      --convo-seam: color-mix(in srgb, var(--wb-fg) 10%, transparent);
+      --seam-halo: var(--d-stage-bg);
+      --conv-trace-fg: color-mix(in srgb, var(--wb-fg) 70%, var(--wb-bg));
+      --conv-trace-dim: color-mix(in srgb, var(--wb-muted-fg) 86%, var(--wb-bg));
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+      --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+
+      --idle-badge-bg: #2c3038;
+      --idle-badge-fg: #949aa6;
+      --idle-badge-ring: color-mix(in srgb, var(--wb-fg) 15%, transparent);
+
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--wb-fg) 24%, transparent) transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--d-shell-bg);
+      color: var(--wb-fg);
+      font: 13px/1.45 var(--wb-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mk-sprite {
+      position: absolute;
+      width: 0;
+      height: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .i {
+      width: 14px;
+      height: 14px;
+      flex: none;
+      display: inline-block;
+    }
+
+    .mk-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      background: var(--d-shell-bg);
+    }
+
+    /* ===== Top Interactive Control Bar ===== */
+    .mk-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 14px;
+      background: var(--d-shell-bg);
+      border-bottom: 1px solid var(--stage-rim);
+    }
+
+    .mk-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .mk-tag {
+      font: 800 10.5px/1 var(--wb-mono);
+      padding: 3px 6px;
+      border-radius: 5px;
+      background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+      color: var(--wb-primary);
+      letter-spacing: .03em;
+    }
+
+    .mk-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--wb-fg);
+      white-space: nowrap;
+    }
+
+    .mk-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .mk-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .mk-lbl {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--wb-muted-fg);
+      white-space: nowrap;
+    }
+
+    .mk-seg {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--d-well-bg);
+    }
+
+    .mk-seg button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 25px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--wb-muted-fg);
+      font: 600 11.5px/1 var(--wb-sans);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color .13s, color .13s;
+    }
+
+    .mk-seg button:hover {
+      background: var(--wb-wash);
+      color: var(--wb-fg);
+    }
+
+    .mk-seg button[aria-pressed="true"] {
+      background: var(--wb-card);
+      color: var(--wb-fg);
+      box-shadow: var(--wb-shadow);
+    }
+
+    .mk-seg button[data-layout-btn="after"][aria-pressed="true"] {
+      color: var(--wb-ok);
+    }
+
+    .mk-seg button[data-layout-btn="before"][aria-pressed="true"] {
+      color: var(--wb-warn-ink);
+    }
+
+    .mk-seg button:focus-visible,
+    .mk-btn:focus-visible,
+    .mk-ghost-btn:focus-visible {
+      outline: 2px solid var(--wb-primary);
+      outline-offset: 2px;
+    }
+
+    .mk-rec-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--wb-ok);
+      flex: none;
+    }
+
+    .mk-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 29px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--d-well-bg);
+      color: var(--wb-muted-fg);
+      font: 600 11.5px/1 var(--wb-sans);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color .13s, color .13s, box-shadow .13s;
+    }
+
+    .mk-btn:hover {
+      background: var(--wb-muted);
+      color: var(--wb-fg);
+    }
+
+    .mk-btn[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+      color: var(--wb-primary);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 34%, transparent);
+    }
+
+    .mk-ghost-btn {
+      height: 25px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--wb-card);
+      color: var(--wb-fg);
+      box-shadow: var(--wb-shadow);
+      font: 600 11px/1 var(--wb-sans);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color .12s, color .12s;
+    }
+
+    .mk-ghost-btn:hover {
+      background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+      color: var(--wb-primary);
+    }
+
+    /* ===== Variant D Stage Well ===== */
+    .mk-stage {
+      flex: 1 1 auto;
+      margin: 0 10px 10px;
+      padding: 12px 16px 22px;
+      border-radius: var(--wb-radius);
+      background: var(--d-stage-bg);
+      box-shadow: inset 0 0 0 1px var(--stage-rim);
+    }
+
+    .mk-pane-view {
+      max-width: 1140px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .mk-pane-view[hidden],
+    .mk-compare-view[hidden] {
+      display: none;
+    }
+
+    .mk-stage-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 2px 2px;
+    }
+
+    .mk-spec-summary {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .mk-spec-pill {
+      font: 700 11px/1 var(--wb-sans);
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+      color: var(--wb-primary);
+      white-space: nowrap;
+    }
+
+    .mk-width-pill {
+      font: 700 11px/1 var(--wb-mono);
+      padding: 4px 8px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .mk-width-pill.after {
+      background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-card));
+      color: var(--wb-ok);
+    }
+
+    .mk-width-pill.before {
+      background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card));
+      color: var(--wb-warn-ink);
+    }
+
+    .mk-spec-desc {
+      font-size: 12px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-legend {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-leg-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .mk-leg-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 17px;
+      height: 17px;
+      border-radius: 4.5px;
+      font: 800 7.5px/1 var(--wb-sans);
+    }
+
+    .mk-leg-badge.live {
+      background: var(--h-codex-bg);
+      color: var(--h-codex-fg);
+    }
+
+    .mk-leg-badge.idle {
+      background: var(--idle-badge-bg);
+      color: var(--idle-badge-fg);
+      box-shadow: inset 0 0 0 1px var(--idle-badge-ring);
+    }
+
+    .mk-leg-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--wb-line);
+    }
+
+    /* ===== Main Workspace Grid ===== */
+    .mk-workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 292px;
+      gap: 14px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .mk-workspace {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    /* Existing outer margin around #convo where seam-perched badges breathe cleanly */
+    .mk-convo-stage-wrap {
+      padding-left: 50px;
+      min-width: 0;
+    }
+
+    /* ===== Real Werkschaft Conversation Card ===== */
+    .ws-convo-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border-radius: var(--wb-radius);
+      background: var(--convo-bg);
+      box-shadow: var(--wb-shadow), inset 0 0 0 1px var(--convo-seam);
+      overflow: visible;
+    }
+
+    .ws-session-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 14px;
+      border-radius: var(--wb-radius) var(--wb-radius) 0 0;
+      background: var(--wb-topic);
+      color: var(--wb-on-topic);
+      font-size: 12.5px;
+      border-bottom: 1px solid var(--convo-seam);
+    }
+
+    .ws-session-id {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .ws-hb {
+      width: 20px;
+      height: 20px;
+      border-radius: 5.5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font: 800 9px/1 var(--wb-sans);
+      background: var(--h-claude-bg);
+      color: var(--h-claude-fg);
+      flex: none;
+    }
+
+    .ws-branch {
+      font: 600 11px/1.2 var(--wb-mono);
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+      color: var(--wb-muted-fg);
+    }
+
+    .ws-session-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+    }
+
+    .ws-hud-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-ok) 14%, var(--wb-card));
+      color: var(--wb-ok);
+      font-weight: 700;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ws-pulse-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    /* Conversation inner stream:
+       AFTER = original 12px padding (0px dedicated gutter, 100% original width)
+       BEFORE = 54px dedicated gutter (-42px squeezed content width) */
+    .convo {
+      position: relative;
+      border-radius: 0 0 var(--wb-radius) var(--wb-radius);
+      overflow: visible;
+    }
+
+    .conv {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px 16px 14px;
+      transition: padding-left .16s ease;
+    }
+
+    :root[data-layout="before"] .conv {
+      padding-left: 56px;
+      background-image: linear-gradient(
+        to right,
+        transparent 47px,
+        color-mix(in srgb, var(--wb-fg) 8%, transparent) 47px,
+        color-mix(in srgb, var(--wb-fg) 8%, transparent) 48px,
+        transparent 48px
+      );
+    }
+
+    .mk-gutter-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mk-gutter-banner.after {
+      background: color-mix(in srgb, var(--wb-ok) 11%, var(--wb-card));
+      color: var(--wb-ok);
+    }
+
+    .mk-gutter-banner.before {
+      background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card));
+      color: var(--wb-warn-ink);
+    }
+
+    .mk-gutter-banner code {
+      font: 700 10.5px/1 var(--wb-mono);
+      opacity: .9;
+    }
+
+    /* ===== Real Werkschaft Message Bubbles (dashboard-conversation.css) ===== */
+    .msg { max-width: 100%; }
+    .msg .mh {
+      font-size: 11.5px;
+      color: var(--wb-muted-fg);
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 3px;
+      font-variant-numeric: tabular-nums;
+    }
+    .msg .mh b { color: var(--wb-fg); }
+
+    .msg.user {
+      align-self: flex-end;
+      max-width: 86%;
+    }
+    .msg.user .mh { justify-content: flex-end; }
+    .msg.user .bub {
+      background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+      border-radius: 12px 12px 4px 12px;
+      padding: 8px 12px;
+      font-size: 13px;
+      line-height: 1.48;
+      box-shadow: var(--wb-shadow);
+    }
+
+    .msg.fromlead { align-self: stretch; min-width: 0; }
+    .msg.fromlead .bub {
+      margin: 0 24px 0 12px;
+      background: var(--wb-card);
+      border-radius: 4px 12px 12px 12px;
+      padding: 9px 13px;
+      box-shadow: var(--wb-shadow);
+      font-size: 13px;
+      line-height: 1.54;
+    }
+    .msg.fromlead .bub p { margin: 0 0 6px; }
+    .msg.fromlead .bub p:last-child { margin-bottom: 0; }
+    .msg.fromlead .bub code {
+      font: 600 11.5px/1 var(--wb-mono);
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--wb-muted);
+    }
+
+    /* ===== Real Collapsed Tool-Call Strip & Wake Summary Strip (34px single-line pill/row) ===== */
+    .v3-row-wrap {
+      position: relative;
+      align-self: stretch;
+      min-width: 0;
+    }
+
+    .d-turn,
+    .v3-wake-turn {
+      position: relative;
+      align-self: stretch;
+      min-width: 0;
+      border: 0;
+      background: none;
+      margin: 0;
+    }
+
+    /* Collapsed single-line strip: strictly 34px tall (~32-36px spec), 0px extra vertical height */
+    summary.d-turn-sum {
+      list-style: none;
+      cursor: pointer;
+      display: grid;
+      grid-template-columns: 14px 18px minmax(0, 1fr) auto 36px;
+      column-gap: 7px;
+      align-items: center;
+      height: 34px;
+      min-height: 34px;
+      padding: 0 10px 0 12px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--wb-muted) 48%, var(--wb-card));
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 6%, transparent);
+      color: var(--wb-muted-fg);
+      font: 12.5px/1.3 var(--wb-sans);
+      user-select: none;
+      transition: background-color .12s, color .12s, box-shadow .12s;
+    }
+
+    summary.d-turn-sum::-webkit-details-marker { display: none; }
+
+    summary.d-turn-sum:hover,
+    details[open] > summary.d-turn-sum {
+      background: color-mix(in srgb, var(--wb-muted) 82%, var(--wb-card));
+      color: var(--wb-fg);
+    }
+
+    .d-turn.is-highlighted > summary.d-turn-sum,
+    .v3-wake-turn.is-highlighted > summary.d-turn-sum {
+      box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #facc15 70%, transparent);
+    }
+
+    /* Chevron: collapsed points right (▶), expanded points down (▼) */
+    .strip-chev {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      color: var(--wb-muted-fg);
+      opacity: .78;
+      transform: rotate(-90deg);
+      transition: transform .14s ease, color .12s ease;
+    }
+
+    details[open] > summary.d-turn-sum .strip-chev {
+      transform: rotate(0deg);
+      color: var(--wb-fg);
+      opacity: .95;
+    }
+
+    .strip-ico {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      color: var(--wb-ok);
+    }
+
+    .d-turn.is-live .strip-ico { color: var(--wb-primary); }
+    .d-turn.is-mail .strip-ico { color: var(--mk-send); }
+    .v3-wake-turn .strip-ico { color: var(--wb-muted-fg); }
+
+    .strip-main {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .strip-title {
+      color: var(--wb-fg);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      flex: none;
+    }
+
+    .strip-dot {
+      opacity: .45;
+      flex: none;
+    }
+
+    .strip-tools {
+      color: var(--conv-trace-fg);
+      font: 500 11.5px/1.2 var(--wb-mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .strip-wake-badge {
+      flex: none;
+      font: 700 10px/1 var(--wb-mono);
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--wb-muted);
+      color: var(--wb-muted-fg);
+    }
+
+    .strip-wake-summary {
+      color: var(--wb-muted-fg);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .strip-tok {
+      color: var(--wb-primary);
+      font: 600 11px/1 var(--wb-mono);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .strip-time {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      text-align: right;
+    }
+
+    /* Expanded Drawer inside Tool Group / Wake Strip */
+    .d-turn-drawer {
+      margin: 3px 0 2px 17px;
+      padding: 5px 0 4px 13px;
+      border-left: 2px solid color-mix(in srgb, var(--wb-line) 82%, transparent);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .au-row {
+      display: grid;
+      grid-template-columns: 14px minmax(0, 1fr) auto;
+      column-gap: 8px;
+      align-items: center;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--wb-card) 72%, transparent);
+      font-size: 12px;
+      color: var(--conv-trace-fg);
+    }
+
+    .au-mk {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 11px;
+      color: var(--wb-ok);
+    }
+
+    .au-row.live .au-mk { color: var(--wb-primary); }
+    .au-row.send .au-mk { color: var(--mk-send); }
+    .au-row.idle .au-mk { color: var(--wb-muted-fg); }
+
+    .au-body {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .au-tool {
+      font: 700 11.5px/1.2 var(--wb-mono);
+      color: var(--wb-fg);
+      flex: none;
+    }
+
+    .au-args {
+      font-size: 11.5px;
+      color: var(--wb-muted-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .au-chip {
+      font: 700 10px/1 var(--wb-sans);
+      padding: 2px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .au-chip.live { background: color-mix(in srgb, var(--wb-ok) 16%, var(--wb-card)); color: var(--wb-ok); }
+    .au-chip.send { background: color-mix(in srgb, var(--mk-send) 16%, var(--wb-card)); color: var(--mk-send); }
+    .au-chip.idle { background: var(--wb-muted); color: var(--wb-muted-fg); }
+    .au-chip.ok   { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
+
+    .wake-report-box {
+      padding: 8px 10px;
+      border-radius: 7px;
+      background: color-mix(in srgb, var(--wb-card) 84%, transparent);
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--conv-trace-fg);
+    }
+
+    .wake-report-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 4px;
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+    }
+
+    /* =======================================================================
+     *  v3 LEFT-EDGE SEAM-PERCHED BADGE ARCHITECTURE (ON COLLAPSED TOOL STRIPS!)
+     *  - Anchored at top: 17px (exact vertical center of the 34px summary strip)
+     *    so it stays rock-solid in BOTH collapsed and expanded states!
+     *  - Right edge stops at stripX = +4px -> 8px clear gap before strip chevron
+     *    (stripX = 12px): 0px overlap with chevron/text, 0px vertical bloat!
+     * ======================================================================= */
+    .v3-seam-pin {
+      position: absolute;
+      top: 17px;
+      right: calc(100% - 4px);
+      transform: translateY(-50%);
+      z-index: 6;
+      pointer-events: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+    }
+
+    .v3-seam-pin:hover,
+    .v3-seam-pin:focus-within {
+      z-index: 16;
+    }
+
+    /* BEFORE mode: trap inside 56px dedicated gutter left of hairline guide, stacked vertically */
+    :root[data-layout="before"] .v3-seam-pin {
+      right: calc(100% + 12px);
+    }
+
+    .v3-cluster {
+      position: relative;
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: flex-end;
+      padding: 0;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      cursor: pointer;
+      color: inherit;
+      font: inherit;
+      transition: transform .13s ease, filter .13s ease;
+    }
+
+    .v3-cluster:hover,
+    .v3-cluster:focus-visible,
+    .v3-cluster[aria-expanded="true"] {
+      transform: translateY(-1px) scale(1.05);
+      outline: none;
+    }
+
+    .v3-cluster:hover .v3-agent-badge,
+    .v3-cluster:focus-visible .v3-agent-badge,
+    .v3-cluster[aria-expanded="true"] .v3-agent-badge,
+    .v3-cluster:hover .v3-mail-pill.standalone,
+    .v3-cluster:focus-visible .v3-mail-pill.standalone,
+    .v3-cluster[aria-expanded="true"] .v3-mail-pill.standalone {
+      box-shadow: 0 0 0 1.8px #facc15, var(--wb-shadow-hi);
+    }
+
+    /* Agent Square Badges (Vivid Spawn vs Dimmed Gray Final Idle Report) */
+    .v3-spawn-row {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+    }
+
+    .v3-agent-badge {
+      position: relative;
+      width: 22px;
+      height: 22px;
+      padding-bottom: 1px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font: 800 9px/1 ui-rounded, "SF Pro Rounded", var(--wb-sans);
+      letter-spacing: -.02em;
+      flex: none;
+      user-select: none;
+      box-shadow: 0 0 0 1.6px var(--seam-halo), 0 1px 4px rgb(0 0 0 / .28);
+      transition: opacity .15s ease, box-shadow .15s ease;
+    }
+
+    .v3-agent-badge[data-lifecycle="spawn"][data-h="codex"]  { background: var(--h-codex-bg); color: var(--h-codex-fg); }
+    .v3-agent-badge[data-lifecycle="spawn"][data-h="agy"]    { background: var(--h-agy-bg); color: var(--h-agy-fg); }
+    .v3-agent-badge[data-lifecycle="spawn"][data-h="claude"] { background: var(--h-claude-bg); color: var(--h-claude-fg); }
+    .v3-agent-badge[data-lifecycle="spawn"][data-h="werk"]   { background: var(--h-werk-bg); color: var(--h-werk-fg); }
+
+    /* Final Idle Report = clearly desaturated muted gray square */
+    .v3-agent-badge[data-lifecycle="idle-report"] {
+      background: var(--idle-badge-bg);
+      color: var(--idle-badge-fg);
+      box-shadow: inset 0 0 0 1px var(--idle-badge-ring), 0 0 0 1.6px var(--seam-halo), 0 1px 3px rgb(0 0 0 / .16);
+      opacity: .88;
+    }
+
+    /* Pair overlap keeps height <= 22px */
+    .v3-spawn-row.pair .v3-agent-badge {
+      width: 20px;
+      height: 20px;
+      font-size: 8.5px;
+      border-radius: 5.5px;
+    }
+    .v3-spawn-row.pair .v3-agent-badge + .v3-agent-badge {
+      margin-left: -5px;
+    }
+    .v3-spawn-row.pair .v3-agent-badge:first-child {
+      padding-right: 2px;
+    }
+
+    /* Live indicator dot on TOP-LEFT so bottom-right C-pill zone stays 100% clear */
+    .v3-agent-badge[data-state="tool"]::before,
+    .v3-agent-badge[data-state="thinking"]::before {
+      content: "";
+      position: absolute;
+      left: -2.5px;
+      top: -2.5px;
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: #34d399;
+      border: 1.4px solid var(--seam-halo);
+    }
+
+    .v3-agent-badge[data-lifecycle="idle-report"]::before {
+      content: "";
+      position: absolute;
+      left: -2px;
+      top: -2px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--wb-muted-fg);
+      border: 1.2px solid var(--seam-halo);
+    }
+
+    /* ===== Option C 2-Row Numeric Micro-Pill (Bottom-Right Attached, 0px Vertical Bloat) ===== */
+    .v3-mail-pill {
+      display: inline-flex;
+      flex-direction: column;
+      border-radius: 4.5px;
+      overflow: hidden;
+      flex: none;
+      box-shadow: 0 0 0 1.4px var(--seam-halo), 0 1px 3px rgb(0 0 0 / .30);
+      font-variant-numeric: tabular-nums;
+      z-index: 3;
+    }
+
+    .v3-mail-pill.single-dir {
+      border-radius: 999px;
+    }
+
+    .v3-mc {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1.5px;
+      height: 10px;
+      min-width: 19px;
+      padding: 0 3.5px;
+      font: 800 8px/1 var(--wb-mono);
+      white-space: nowrap;
+      letter-spacing: -.02em;
+    }
+
+    .v3-mail-pill.single-dir .v3-mc {
+      height: 12px;
+      min-width: 21px;
+      padding: 0 4.5px;
+      font-size: 8.5px;
+    }
+
+    .v3-mc + .v3-mc {
+      border-top: 1px solid color-mix(in srgb, var(--seam-halo) 75%, transparent);
+    }
+
+    .v3-mc svg {
+      width: 6.5px;
+      height: 6.5px;
+      flex: none;
+    }
+
+    .v3-mc.recv {
+      background: color-mix(in srgb, var(--wb-ok) 24%, var(--wb-card));
+      color: var(--wb-ok);
+    }
+
+    .v3-mc.send {
+      background: color-mix(in srgb, var(--mk-send) 24%, var(--wb-card));
+      color: var(--mk-send);
+    }
+
+    /* V3-A: 코너 턱 오버레이 (Corner-Tuck Overlay — tucks ~7px on corner, keeps glyph legible) */
+    [data-variant-scope="a"] .v3-cluster.has-agents {
+      padding-right: 13px;
+    }
+    [data-variant-scope="a"] .v3-cluster.has-agents .v3-mail-pill {
+      position: absolute;
+      right: 0;
+      bottom: -2px;
+    }
+
+    /* V3-B: 우하단 숄더 나란히 (Bottom-Right Shoulder Flush) */
+    [data-variant-scope="b"] .v3-cluster.has-agents {
+      gap: 2.5px;
+      align-items: flex-end;
+    }
+    [data-variant-scope="b"] .v3-cluster.has-agents .v3-mail-pill {
+      position: relative;
+      margin-bottom: 0;
+    }
+
+    /* BEFORE mode overrides: old vertical stacked layout (expands vertically inside gutter) */
+    :root[data-layout="before"] .v3-cluster.has-agents {
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      padding-right: 0 !important;
+    }
+    :root[data-layout="before"] .v3-cluster.has-agents .v3-mail-pill {
+      position: static !important;
+      margin: 0 !important;
+    }
+
+    /* ===== Right-Hand Live Measurement & Metadata Inspector ===== */
+    .mk-inspector {
+      position: sticky;
+      top: 56px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px;
+      border-radius: var(--wb-radius);
+      background: var(--wb-card);
+      box-shadow: var(--wb-shadow);
+    }
+
+    .mk-ins-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .mk-ins-title {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--wb-fg);
+    }
+
+    .mk-ins-chip {
+      font: 700 10px/1 var(--wb-mono);
+      padding: 3px 6px;
+      border-radius: 999px;
+      background: var(--wb-muted);
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-ins-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .mk-metric {
+      padding: 7px 8px;
+      border-radius: 8px;
+      background: var(--d-well-bg);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .mk-metric-k {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-metric-v {
+      font: 800 11.5px/1.2 var(--wb-mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--wb-fg);
+    }
+
+    .mk-metric-v.ok { color: var(--wb-ok); }
+    .mk-metric-v.warn { color: var(--wb-warn-ink); }
+
+    .mk-ins-body {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px solid color-mix(in srgb, var(--wb-fg) 8%, transparent);
+    }
+
+    .mk-ins-empty {
+      font-size: 11.5px;
+      color: var(--wb-muted-fg);
+      line-height: 1.5;
+      padding: 4px 2px;
+    }
+
+    .mk-ins-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--wb-muted) 56%, var(--wb-card));
+    }
+
+    .mk-ins-row-main {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .mk-ins-r1 {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+
+    .mk-ins-r2 {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+      line-height: 1.4;
+    }
+
+    .mk-ins-tag {
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 1px 5px;
+      border-radius: 4px;
+      flex: none;
+    }
+    .mk-ins-tag.spawn { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card)); color: var(--wb-primary); }
+    .mk-ins-tag.idle  { background: var(--wb-muted); color: var(--wb-muted-fg); }
+    .mk-ins-tag.recv  { background: color-mix(in srgb, var(--wb-ok) 20%, var(--wb-card)); color: var(--wb-ok); }
+    .mk-ins-tag.send  { background: color-mix(in srgb, var(--mk-send) 20%, var(--wb-card)); color: var(--mk-send); }
+
+    /* ===== Side-by-Side V3-A vs V3-B Comparison View ===== */
+    .mk-compare-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      max-width: 1260px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 980px) {
+      .mk-compare-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .mk-col-card {
+      display: flex;
+      flex-direction: column;
+      border-radius: var(--wb-radius);
+      background: var(--wb-card);
+      box-shadow: var(--wb-shadow);
+      overflow: visible;
+      min-width: 0;
+    }
+
+    .mk-col-head {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 9px 13px;
+      border-radius: var(--wb-radius) var(--wb-radius) 0 0;
+      background: var(--wb-topic);
+      color: var(--wb-on-topic);
+    }
+
+    .mk-col-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .mk-col-title {
+      font-size: 12.5px;
+      font-weight: 800;
+    }
+
+    .mk-col-badge {
+      font: 700 10px/1 var(--wb-mono);
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-ok) 18%, var(--wb-card));
+      color: var(--wb-ok);
+    }
+
+    .mk-col-sub {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-col-body {
+      padding: 12px 12px 14px 50px;
+      background: var(--d-stage-bg);
+      border-radius: 0 0 var(--wb-radius) var(--wb-radius);
+    }
+
+    .mk-col-convo {
+      background: var(--convo-bg);
+      border-radius: 10px;
+      box-shadow: inset 0 0 0 1px var(--convo-seam);
+    }
+
+    .mk-col-convo .conv {
+      padding: 12px 12px 14px 12px;
+      gap: 10px;
+    }
+
+    :root[data-layout="before"] .mk-col-convo .conv {
+      padding-left: 56px;
+    }
+
+    /* ===== Fixed Body-Portal Hover / Click Popover ===== */
+    .d-edge-pop {
+      position: fixed;
+      z-index: 95;
+      width: min(350px, calc(100vw - 24px));
+      border-radius: 12px;
+      background: var(--wb-card);
+      color: var(--wb-fg);
+      box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, #facc15 45%, transparent);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font: 12px/1.4 var(--wb-sans);
+    }
+
+    .d-edge-pop[hidden] { display: none; }
+
+    .d-edge-pop-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--wb-fg);
+    }
+
+    .d-edge-pop-scope {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--wb-muted);
+      color: var(--wb-muted-fg);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .d-edge-pop-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 260px;
+      overflow-y: auto;
+    }
+
+    .d-edge-pop-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--wb-muted) 56%, var(--wb-card));
+      border: 0;
+      text-align: left;
+      width: 100%;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .d-edge-pop-item:hover {
+      background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-muted));
+    }
+
+    .d-edge-pop-ico {
+      width: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+
+    .d-edge-pop-main {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .d-edge-pop-r1 {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--wb-fg);
+    }
+
+    .d-edge-pop-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .d-edge-pop-state {
+      margin-left: auto;
+      flex: none;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--wb-muted-fg);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .d-edge-pop-r2 {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .d-edge-pop-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10.5px;
+      color: var(--wb-muted-fg);
+      padding-top: 5px;
+      border-top: 1px solid color-mix(in srgb, var(--wb-fg) 8%, transparent);
+    }
+  </style>
+</head>
+<body>
+  <!-- Inline SVG sprite (zero external requests) -->
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="mk-sprite" aria-hidden="true">
+    <defs>
+      <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.1L13 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4.5 6.2L8 9.8l3.5-3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-mail" viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 4.2L8 8.7l5.5-4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+      <symbol id="i-wake" viewBox="0 0 16 16"><path d="M12.5 4.5v4.2a1.8 1.8 0 0 1-1.8 1.8H4.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M6.4 8.3L4 10.5l2.4 2.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v1.4M8 13v1.4M1.6 8H3M13 8h1.4M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 16 16"><path d="M12.6 10.3A5.2 5.2 0 0 1 5.7 3.4a5.4 5.4 0 1 0 6.9 6.9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+      <symbol id="i-cols" viewBox="0 0 16 16"><rect x="2" y="2.8" width="12" height="10.4" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M8 2.8v10.4" fill="none" stroke="currentColor" stroke-width="1.35"/></symbol>
+      <symbol id="m-c-recv" viewBox="0 0 12 12"><path d="M9.5 2.5L3 9M3 5v4h4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="m-c-send" viewBox="0 0 12 12"><path d="M2.5 9.5L9 3M5 3h4v4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="mk-shell">
+    <!-- Top Interactive Control Bar -->
+    <header class="mk-bar" aria-label="v3 접힌 도구 좌측 경계선 배지 제어">
+      <div class="mk-brand">
+        <span class="mk-tag">261205 · v3</span>
+        <span class="mk-title">접힌 도구 그룹 좌측 경계선 배지 (거터 0px · C안 우하단)</span>
+      </div>
+
+      <div class="mk-controls">
+        <div class="mk-group">
+          <span class="mk-lbl">프레임</span>
+          <div class="mk-seg" role="group" aria-label="전용 좌측 거터 전후 비교">
+            <button type="button" data-layout-btn="after" aria-pressed="true" title="기존 프레임 유지 · 배지가 접힌 도구 스트립 좌측 경계선에 걸침">
+              <span class="mk-rec-dot" aria-hidden="true"></span>After · 경계선 걸침
+            </button>
+            <button type="button" data-layout-btn="before" aria-pressed="false" title="전용 좌측 거터 50px+ 할당 · 내용 폭 축소 및 세로 적층 비교">
+              Before · 전용 거터
+            </button>
+          </div>
+        </div>
+
+        <div class="mk-group">
+          <span class="mk-lbl">부착 변형</span>
+          <div class="mk-seg" role="group" aria-label="V3-A vs V3-B 선택">
+            <button type="button" data-variant-btn="a" aria-pressed="true">V3-A · 코너 턱 오버레이</button>
+            <button type="button" data-variant-btn="b" aria-pressed="false">V3-B · 우하단 숄더 나란히</button>
+          </div>
+        </div>
+
+        <button type="button" class="mk-btn" id="mk-compare-btn" aria-pressed="false" title="V3-A와 V3-B 나란히 비교">
+          <svg class="i" aria-hidden="true"><use href="#i-cols"/></svg>
+          <span>A/B 나란히 비교</span>
+        </button>
+
+        <div class="mk-group">
+          <span class="mk-lbl">테마</span>
+          <div class="mk-seg" role="group" aria-label="다크/라이트 테마 전환">
+            <button type="button" data-theme-btn="dark" aria-pressed="true">
+              <svg class="i" aria-hidden="true"><use href="#i-moon"/></svg>다크
+            </button>
+            <button type="button" data-theme-btn="light" aria-pressed="false">
+              <svg class="i" aria-hidden="true"><use href="#i-sun"/></svg>라이트
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Variant D Outer Stage Well -->
+    <main class="mk-stage">
+      <!-- Single-Pane Interactive View -->
+      <section class="mk-pane-view" id="mk-pane-view" aria-label="접힌 도구 그룹 좌측 경계선 배지 v3 미리보기">
+        <div class="mk-stage-head">
+          <div class="mk-spec-summary" id="mk-spec-summary"></div>
+          <div class="mk-legend" aria-label="3티어 배지 범례">
+            <span class="mk-leg-item"><span class="mk-leg-badge live">Co</span><span>스폰 (비비드 컬러)</span></span>
+            <span class="mk-leg-item"><span class="mk-leg-badge idle">Cl</span><span>최종 유휴 보고 (그레이)</span></span>
+            <span class="mk-leg-item" title="C안 2단 숫자 마이크로 필">
+              <span class="v3-mail-pill" aria-hidden="true">
+                <span class="v3-mc recv"><svg><use href="#m-c-recv"/></svg>1</span>
+                <span class="v3-mc send"><svg><use href="#m-c-send"/></svg>2</span>
+              </span>
+              <span>C안 메일 필 (↙N/↗M)</span>
+            </span>
+            <span class="mk-leg-sep" aria-hidden="true"></span>
+            <button type="button" class="mk-ghost-btn" id="mk-expand-all">모든 도구 펼치기</button>
+          </div>
+        </div>
+
+        <div class="mk-workspace">
+          <div class="mk-convo-stage-wrap">
+            <div class="ws-convo-card" data-variant-scope="a" id="ws-convo-card">
+              <div class="ws-session-bar">
+                <div class="ws-session-id">
+                  <span class="ws-hb">Cl</span>
+                  <strong>auth-refactor-lead</strong>
+                  <span class="ws-branch">impl/develop/token-refresh</span>
+                </div>
+                <div class="ws-session-meta">
+                  <span class="ws-hud-chip"><span class="ws-pulse-dot"></span>실행 중 2 · 유휴 보고 1</span>
+                </div>
+              </div>
+
+              <div class="convo" id="convo-main">
+                <div class="conv" id="centries-main"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right-Hand Live Measurement & Hover Inspector -->
+          <aside class="mk-inspector" id="mk-inspector" aria-label="접힌 도구 스트립 측정 및 배지 인스펙터">
+            <div class="mk-ins-hd">
+              <span class="mk-ins-title">실측 · 배지 인스펙터</span>
+              <span class="mk-ins-chip" id="mk-ins-chip">대기</span>
+            </div>
+            <div class="mk-ins-metrics" id="mk-ins-metrics"></div>
+            <div class="mk-ins-body" id="mk-ins-body"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Side-by-Side V3-A vs V3-B Comparison View -->
+      <section class="mk-compare-view" id="mk-compare-view" hidden aria-label="V3-A와 V3-B 나란히 비교">
+        <div class="mk-compare-grid" id="mk-compare-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Fixed Body-Portal Hover/Click Popover -->
+  <div class="d-edge-pop" id="edge-badge-popover" role="dialog" aria-label="서브에이전트·메일 활동" hidden></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var HARNESS_CODE = { claude: "Cl", codex: "Co", agy: "Ag", werk: "Wk" };
+      var HARNESS_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", werk: "werk" };
+
+      var VARIANT_INFO = {
+        a: {
+          pill: "V3-A · 코너 턱 오버레이",
+          desc: "접힌 도구 스트립(34px) 좌측 경계선에 걸친 배지 우하단 모서리에 C안 메일 필(↗1/↙1)이 살짝 겹쳐 초슬림으로 유지됩니다.",
+          reachNote: "우측 돌출 +6px"
+        },
+        b: {
+          pill: "V3-B · 우하단 숄더 나란히",
+          desc: "C안 메일 필이 배지 우하단 옆에 나란히 배치되어 하네스 글자를 100% 가리지 않으며, 접힌 스트립 세로 팽창 0px를 유지합니다.",
+          reachNote: "우측 돌출 +22px"
+        }
+      };
+
+      var STATE_LABELS = {
+        tool: "도구 실행 중 (Live)",
+        thinking: "생각 중 (Live)",
+        "idle-report": "유휴 최종 보고",
+        send: "전송",
+        recv: "수신"
+      };
+
+      /* Exact 5 sequential rows matching Werkschaft's real conversation stream */
+      var STREAM_ROWS = [
+        {
+          id: "row-1-user",
+          kind: "user",
+          author: "사용자",
+          time: "09:14",
+          text: "리프레시 토큰 회전 로직을 구현하고, 단위 테스트랑 다크/라이트 UI 검증까지 병렬 서브에이전트로 돌려서 확인해줘."
+        },
+        {
+          id: "row-2-tools-spawn",
+          kind: "tool-group",
+          status: "live",
+          title: "도구 2개",
+          toolsSummary: "ws/do (agent_spawn ×2), whiteboard_update",
+          tokens: "+14.2k",
+          time: "09:14",
+          events: [
+            {
+              type: "agent",
+              lifecycle: "spawn",
+              harness: "codex",
+              label: "token-tester",
+              state: "tool",
+              time: "09:14",
+              tool: "ws/do · agent_spawn",
+              args: "role=\"Token Tester\" harness=codex",
+              snippet: "go test ./internal/wsauth/... 토큰 회전 단위 테스트 실행 중",
+              chipCls: "live",
+              chipText: "실행 중"
+            },
+            {
+              type: "agent",
+              lifecycle: "spawn",
+              harness: "agy",
+              label: "ui-verifier",
+              state: "thinking",
+              time: "09:14",
+              tool: "ws/do · agent_spawn",
+              args: "role=\"UI Verifier\" harness=agy",
+              snippet: "Chromium 다크/라이트 테마 및 콘솔 0건 검증 중",
+              chipCls: "live",
+              chipText: "실행 중"
+            },
+            {
+              type: "tool-plain",
+              tool: "whiteboard_update",
+              args: "topic=\"token-refresh\" 로그 2건 반영",
+              chipCls: "ok",
+              chipText: "완료"
+            },
+            {
+              type: "mail",
+              action: "send",
+              harness: "codex",
+              label: "token-tester",
+              state: "send",
+              time: "09:14",
+              tool: "mailbox_send",
+              args: "↗ token-tester: 만료 경계 케이스 3종 추가 지시",
+              snippet: "리프레시 토큰 재사용 차단 경계 케이스 3종 검증 요청",
+              chipCls: "send",
+              chipText: "↗ 전송"
+            }
+          ]
+        },
+        {
+          id: "row-3-tools-mail",
+          kind: "tool-group",
+          status: "mail",
+          title: "도구 1개",
+          toolsSummary: "mailbox_send",
+          tokens: "+2.1k",
+          time: "09:15",
+          events: [
+            {
+              type: "mail",
+              action: "send",
+              harness: "codex",
+              label: "token-tester",
+              state: "send",
+              time: "09:15",
+              tool: "mailbox_send",
+              args: "↗ token-tester: 테스트 픽스처 시드 경로 전달",
+              snippet: "테스트 픽스처 경로 internal/wsauth/testdata/refresh.json 안내",
+              chipCls: "send",
+              chipText: "↗ 전송"
+            },
+            {
+              type: "mail",
+              action: "send",
+              harness: "agy",
+              label: "ui-verifier",
+              state: "send",
+              time: "09:15",
+              tool: "mailbox_send",
+              args: "↗ ui-verifier: 1280px 뷰포트 캡처 포함 요청",
+              snippet: "라이트/다크 전환 후 레이아웃 캡처 및 콘솔 검사 지시",
+              chipCls: "send",
+              chipText: "↗ 전송"
+            }
+          ]
+        },
+        {
+          id: "row-4-wake-idle",
+          kind: "wake-idle",
+          title: "turn done",
+          agentTitle: "diff-auditor (Claude)",
+          summary: "정적 감사 PASS · 결함 0건 · idle 전환",
+          time: "09:16",
+          events: [
+            {
+              type: "agent",
+              lifecycle: "idle-report",
+              harness: "claude",
+              label: "diff-auditor",
+              state: "idle-report",
+              time: "09:16",
+              tool: "turn done",
+              args: "diff-auditor → 최종 유휴 보고 (idle)",
+              snippet: "T0 호환성 및 정적 분석 0건 결함 확인 후 idle 상태로 전환됨",
+              chipCls: "idle",
+              chipText: "유휴 보고"
+            },
+            {
+              type: "mail",
+              action: "recv",
+              harness: "claude",
+              label: "diff-auditor (최종 보고)",
+              state: "recv",
+              time: "09:16",
+              tool: "mailbox_recv",
+              args: "↙ 최종 보고서 수신 (감사 PASS)",
+              snippet: "감사 PASS 최종 보고서 수신 · 추가 후속 조치 없음",
+              chipCls: "live",
+              chipText: "↙ 수신"
+            }
+          ],
+          reportBody: "diff-auditor가 토큰 회전 변경분 정적 감사를 마치고 유휴(idle) 상태로 전환되었습니다. 결함 0건, T0 호환성 확인 완료."
+        },
+        {
+          id: "row-5-reply",
+          kind: "reply",
+          author: "auth-refactor-lead",
+          time: "09:17",
+          html: "<p>리프레시 토큰 회전 구현을 마치고 병렬 검증을 진행 중입니다. 위처럼 도구 그룹이 <strong>접혀 있는 상태(34px 스트립)</strong>에서도 좌측 경계선 배지만 보고 스폰된 서브에이전트(<code>Co</code>·<code>Ag</code>), 메일 전송(<code>↗2</code>), 유휴 최종 보고(그레이 <code>Cl</code>+<code>↙1</code>)를 펼치지 않고 즉시 구분할 수 있습니다.</p><p>전용 좌측 거터를 할당하지 않으므로 일반 응답 버블은 <code>100% 원본 폭</code>을 그대로 유지합니다.</p>"
+        }
+      ];
+
+      var state = {
+        variant: "a",
+        layout: "after",
+        theme: "dark",
+        compare: false,
+        selectedMeta: null,
+        openMap: {
+          "row-2-tools-spawn": false,
+          "row-3-tools-mail": false,
+          "row-4-wake-idle": false
+        }
+      };
+
+      var metaMap = new WeakMap();
+      var popEl = null;
+      var popOwner = null;
+      var popPinned = false;
+      var popHideTimer = 0;
+
+      function el(tag, cls, text) {
+        var node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+      }
+
+      function svgUse(id, cls) {
+        var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        if (cls) svg.setAttribute("class", cls);
+        svg.setAttribute("aria-hidden", "true");
+        var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+        use.setAttribute("href", "#" + id);
+        svg.appendChild(use);
+        return svg;
+      }
+
+      function harnessCode(h) {
+        return HARNESS_CODE[h] || (h ? h.slice(0, 2).toUpperCase() : "??");
+      }
+
+      function harnessName(h) {
+        return HARNESS_NAME[h] || (h || "에이전트");
+      }
+
+      function summarizeEvents(events) {
+        var agents = [];
+        var mails = [];
+        events.forEach(function (ev) {
+          if (ev.type === "agent") agents.push(ev);
+          else if (ev.type === "mail") mails.push(ev);
+        });
+        var recvCount = mails.filter(function (m) { return m.action === "recv"; }).length;
+        var sendCount = mails.filter(function (m) { return m.action === "send"; }).length;
+        return {
+          events: events.filter(function (e) { return e.type === "agent" || e.type === "mail"; }),
+          agents: agents,
+          mails: mails,
+          recvCount: recvCount,
+          sendCount: sendCount
+        };
+      }
+
+      function createAgentBadge(ev) {
+        var b = el("span", "v3-agent-badge", harnessCode(ev.harness));
+        b.setAttribute("data-h", ev.harness || "codex");
+        b.setAttribute("data-lifecycle", ev.lifecycle === "idle-report" ? "idle-report" : "spawn");
+        if (ev.state) b.setAttribute("data-state", ev.state);
+        return b;
+      }
+
+      function createMailPill(recvCount, sendCount, standalone) {
+        var hasBoth = recvCount > 0 && sendCount > 0;
+        var pill = el("span", "v3-mail-pill" + (hasBoth ? "" : " single-dir") + (standalone ? " standalone" : ""));
+        if (recvCount > 0) {
+          var rc = el("span", "v3-mc recv");
+          rc.appendChild(svgUse("m-c-recv"));
+          rc.appendChild(document.createTextNode(String(recvCount)));
+          pill.appendChild(rc);
+        }
+        if (sendCount > 0) {
+          var sc = el("span", "v3-mc send");
+          sc.appendChild(svgUse("m-c-send"));
+          sc.appendChild(document.createTextNode(String(sendCount)));
+          pill.appendChild(sc);
+        }
+        return pill;
+      }
+
+      function buildClusterButton(sum, variant, targetRow, rowId) {
+        var hasAgents = sum.agents.length > 0;
+        var hasMails = sum.recvCount > 0 || sum.sendCount > 0;
+        var btn = el("button", "v3-cluster" + (hasAgents ? " has-agents" : " mail-only"));
+        btn.type = "button";
+        btn.setAttribute("aria-haspopup", "dialog");
+        btn.setAttribute("aria-expanded", "false");
+
+        var ariaParts = [];
+        if (sum.agents.length) ariaParts.push("에이전트 " + sum.agents.length + "개");
+        if (sum.recvCount) ariaParts.push("수신 " + sum.recvCount + "건");
+        if (sum.sendCount) ariaParts.push("전송 " + sum.sendCount + "건");
+        btn.setAttribute("aria-label", "접힌 도구 경계선 배지: " + ariaParts.join(", "));
+
+        if (hasAgents) {
+          var spawnRow = el("span", "v3-spawn-row" + (sum.agents.length >= 2 ? " pair" : ""));
+          sum.agents.forEach(function (ag) {
+            spawnRow.appendChild(createAgentBadge(ag));
+          });
+          btn.appendChild(spawnRow);
+        }
+
+        if (hasMails) {
+          btn.appendChild(createMailPill(sum.recvCount, sum.sendCount, !hasAgents));
+        }
+
+        var metaObj = { sum: sum, variant: variant, targetRow: targetRow, rowId: rowId };
+        metaMap.set(btn, metaObj);
+
+        btn.addEventListener("mouseenter", function () {
+          updateInspector(metaObj);
+          if (targetRow) targetRow.classList.add("is-highlighted");
+          if (popPinned && popOwner && popOwner !== btn) return;
+          showPopover(btn, false);
+        });
+        btn.addEventListener("mouseleave", function () {
+          if (targetRow) targetRow.classList.remove("is-highlighted");
+          if (!popPinned && popOwner === btn) scheduleHidePopover();
+        });
+        btn.addEventListener("focus", function () {
+          updateInspector(metaObj);
+          if (!popPinned) showPopover(btn, false);
+        });
+        btn.addEventListener("blur", function (e) {
+          if (popEl && e.relatedTarget && popEl.contains(e.relatedTarget)) return;
+          if (!popPinned) scheduleHidePopover();
+        });
+        btn.addEventListener("click", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          updateInspector(metaObj);
+          if (popPinned && popOwner === btn) {
+            hidePopover();
+          } else {
+            showPopover(btn, true);
+          }
+        });
+
+        return btn;
+      }
+
+      function createSeamPin(sum, variant, targetRow, rowId) {
+        var pin = el("div", "v3-seam-pin");
+        pin.appendChild(buildClusterButton(sum, variant, targetRow, rowId));
+        return pin;
+      }
+
+      function renderStreamInto(container, variant, isCompareCol) {
+        STREAM_ROWS.forEach(function (row) {
+          if (row.kind === "user") {
+            var umsg = el("div", "msg user");
+            var umh = el("div", "mh");
+            umh.appendChild(el("b", null, row.author));
+            umh.appendChild(el("span", null, row.time));
+            umsg.appendChild(umh);
+            umsg.appendChild(el("div", "bub", row.text));
+            container.appendChild(umsg);
+            return;
+          }
+
+          if (row.kind === "tool-group") {
+            var isOpen = !isCompareCol && !!state.openMap[row.id];
+            var wrap = el("div", "v3-row-wrap");
+            wrap.setAttribute("data-row-wrap", row.id);
+            var det = el("details", "d-turn is-" + row.status);
+            det.setAttribute("data-row-id", row.id);
+            if (isOpen) det.open = true;
+
+            var sum = summarizeEvents(row.events);
+            wrap.appendChild(createSeamPin(sum, variant, det, row.id));
+            wrap.appendChild(det);
+
+            var summary = el("summary", "d-turn-sum");
+            var chev = el("span", "strip-chev");
+            chev.appendChild(svgUse("i-chev", "i"));
+            summary.appendChild(chev);
+
+            var ico = el("span", "strip-ico");
+            ico.appendChild(svgUse(row.status === "mail" ? "i-mail" : "i-check", "i"));
+            summary.appendChild(ico);
+
+            var main = el("span", "strip-main");
+            main.appendChild(el("span", "strip-title", row.title));
+            main.appendChild(el("span", "strip-dot", "·"));
+            main.appendChild(el("span", "strip-tools", row.toolsSummary));
+            summary.appendChild(main);
+
+            summary.appendChild(el("span", "strip-tok", row.tokens));
+            summary.appendChild(el("span", "strip-time", row.time));
+            det.appendChild(summary);
+
+            var drawer = el("div", "d-turn-drawer");
+            row.events.forEach(function (ev) {
+              var arow = el("div", "au-row " + (ev.chipCls || "ok"));
+              arow.appendChild(el("span", "au-mk", ev.type === "mail" ? "↗" : "●"));
+              var body = el("span", "au-body");
+              body.appendChild(el("span", "au-tool", ev.tool));
+              body.appendChild(el("span", "au-args", ev.args));
+              arow.appendChild(body);
+              arow.appendChild(el("span", "au-chip " + ev.chipCls, ev.chipText));
+              drawer.appendChild(arow);
+            });
+            det.appendChild(drawer);
+
+            det.addEventListener("toggle", function () {
+              if (isCompareCol) {
+                requestMeasure();
+                return;
+              }
+              if (det.open === !!state.openMap[row.id]) return;
+              state.openMap[row.id] = det.open;
+              updateExpandAllLabel();
+              requestMeasure();
+            });
+
+            container.appendChild(wrap);
+            return;
+          }
+
+          if (row.kind === "wake-idle") {
+            var wakeOpen = !isCompareCol && !!state.openMap[row.id];
+            var wwrap = el("div", "v3-row-wrap");
+            wwrap.setAttribute("data-row-wrap", row.id);
+            var wdet = el("details", "v3-wake-turn");
+            wdet.setAttribute("data-row-id", row.id);
+            if (wakeOpen) wdet.open = true;
+
+            var wsum = summarizeEvents(row.events);
+            wwrap.appendChild(createSeamPin(wsum, variant, wdet, row.id));
+            wwrap.appendChild(wdet);
+
+            var wsummary = el("summary", "d-turn-sum");
+            var wchev = el("span", "strip-chev");
+            wchev.appendChild(svgUse("i-chev", "i"));
+            wsummary.appendChild(wchev);
+
+            var wico = el("span", "strip-ico");
+            wico.appendChild(svgUse("i-wake", "i"));
+            wsummary.appendChild(wico);
+
+            var wmain = el("span", "strip-main");
+            wmain.appendChild(el("span", "strip-title", row.title));
+            wmain.appendChild(el("span", "strip-wake-badge", row.agentTitle));
+            wmain.appendChild(el("span", "strip-wake-summary", row.summary));
+            wsummary.appendChild(wmain);
+
+            wsummary.appendChild(el("span", "strip-tok", "유휴"));
+            wsummary.appendChild(el("span", "strip-time", row.time));
+            wdet.appendChild(wsummary);
+
+            var wdrawer = el("div", "d-turn-drawer");
+            var box = el("div", "wake-report-box");
+            var wmeta = el("div", "wake-report-meta");
+            wmeta.appendChild(el("strong", null, row.agentTitle));
+            wmeta.appendChild(el("span", null, "· " + row.time + " · 최종 유휴 보고"));
+            box.appendChild(wmeta);
+            box.appendChild(el("div", null, row.reportBody));
+            wdrawer.appendChild(box);
+            wdet.appendChild(wdrawer);
+
+            wdet.addEventListener("toggle", function () {
+              if (isCompareCol) {
+                requestMeasure();
+                return;
+              }
+              if (wdet.open === !!state.openMap[row.id]) return;
+              state.openMap[row.id] = wdet.open;
+              updateExpandAllLabel();
+              requestMeasure();
+            });
+
+            container.appendChild(wwrap);
+            return;
+          }
+
+          if (row.kind === "reply") {
+            var lmsg = el("div", "msg fromlead");
+            var lmh = el("div", "mh");
+            lmh.appendChild(el("b", null, row.author));
+            lmh.appendChild(el("span", null, row.time));
+            lmsg.appendChild(lmh);
+            var lbub = el("div", "bub");
+            lbub.innerHTML = row.html;
+            lmsg.appendChild(lbub);
+            container.appendChild(lmsg);
+          }
+        });
+      }
+
+      function renderGutterBanner() {
+        var isAfter = state.layout === "after";
+        var banner = el("div", "mk-gutter-banner " + (isAfter ? "after" : "before"));
+        banner.appendChild(el("span", null, isAfter
+          ? "After · 좌측 거터 0px — 접힌 도구 스트립(34px) 좌측 경계선에 배지가 직접 걸침"
+          : "Before · 전용 좌측 거터 56px 점유 — 내용 폭이 42px 축소되고 메일 필이 세로 적층됨"));
+        banner.appendChild(el("code", null, isAfter ? "padding-left: 14px · strip: 34px" : "padding-left: 56px · stacked"));
+        return banner;
+      }
+
+      function measureLiveDOM() {
+        var centries = document.getElementById("centries-main");
+        if (!centries) return null;
+        var wrap = centries.querySelector("[data-row-wrap='row-2-tools-spawn']");
+        var strip = wrap ? wrap.querySelector("summary.d-turn-sum") : null;
+        var chev = strip ? strip.querySelector(".strip-chev") : null;
+        var pin = wrap ? wrap.querySelector(".v3-seam-pin") : null;
+        var cluster = pin ? pin.querySelector(".v3-cluster") : null;
+        var replyBub = centries.querySelector(".msg.fromlead .bub");
+        if (!strip || !chev || !cluster || !replyBub) return null;
+
+        var sr = strip.getBoundingClientRect();
+        var cr = chev.getBoundingClientRect();
+        var br = cluster.getBoundingClientRect();
+        var overlapPx = Math.max(0, Math.round(br.right - cr.left));
+        return {
+          stripHeight: Math.round(sr.height),
+          badgeHeight: Math.round(br.height),
+          overlapPx: overlapPx,
+          replyWidth: Math.round(replyBub.getBoundingClientRect().width)
+        };
+      }
+
+      function renderInspectorMetrics() {
+        var m = document.getElementById("mk-ins-metrics");
+        if (!m) return;
+        m.textContent = "";
+        var isAfter = state.layout === "after";
+        var meas = measureLiveDOM();
+        var cells = [
+          {
+            k: "접힌 스트립 높이",
+            v: meas ? (meas.stripHeight + "px (팽창 0px)") : "34px (팽창 0px)",
+            cls: "ok"
+          },
+          {
+            k: "쉐브론·텍스트 겹침",
+            v: meas ? (meas.overlapPx + "px (완전 분리)") : "0px",
+            cls: meas && meas.overlapPx > 0 ? "warn" : "ok"
+          },
+          {
+            k: "배지 클러스터 높이",
+            v: meas ? (meas.badgeHeight + "px") : (isAfter ? "22px" : "36px"),
+            cls: isAfter ? "ok" : "warn"
+          },
+          {
+            k: "응답 버블 폭",
+            v: meas ? (meas.replyWidth + "px" + (isAfter ? " (원본)" : " (축소)")) : (isAfter ? "100%" : "-42px"),
+            cls: isAfter ? "ok" : "warn"
+          }
+        ];
+        cells.forEach(function (c) {
+          var box = el("div", "mk-metric");
+          box.appendChild(el("span", "mk-metric-k", c.k));
+          box.appendChild(el("span", "mk-metric-v " + c.cls, c.v));
+          m.appendChild(box);
+        });
+      }
+
+      function requestMeasure() {
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(renderInspectorMetrics);
+        } else {
+          renderInspectorMetrics();
+        }
+      }
+
+      function updateInspector(metaObj) {
+        state.selectedMeta = metaObj || null;
+        var chip = document.getElementById("mk-ins-chip");
+        var body = document.getElementById("mk-ins-body");
+        if (!chip || !body) return;
+        renderInspectorMetrics();
+
+        if (!metaObj) {
+          chip.textContent = "대기";
+          body.textContent = "";
+          body.appendChild(el("div", "mk-ins-empty", "접힌 도구 스트립 좌측 배지에 마우스를 올리거나 클릭하면 스폰 · 유휴 보고 · 메일 상세 내역이 표시됩니다."));
+          return;
+        }
+
+        var sum = metaObj.sum;
+        var tags = [];
+        if (sum.agents.length) tags.push("배지 " + sum.agents.length);
+        if (sum.recvCount) tags.push("↙" + sum.recvCount);
+        if (sum.sendCount) tags.push("↗" + sum.sendCount);
+        chip.textContent = tags.join(" · ");
+
+        body.textContent = "";
+        sum.events.forEach(function (ev) {
+          var row = el("div", "mk-ins-row");
+          var icoWrap = el("span", "d-edge-pop-ico");
+          if (ev.type === "agent") {
+            icoWrap.appendChild(createAgentBadge(ev));
+          } else {
+            icoWrap.appendChild(createMailPill(ev.action === "recv" ? 1 : 0, ev.action === "send" ? 1 : 0, true));
+          }
+          row.appendChild(icoWrap);
+
+          var main = el("div", "mk-ins-row-main");
+          var r1 = el("div", "mk-ins-r1");
+          var tagCls = ev.type === "agent"
+            ? (ev.lifecycle === "idle-report" ? "idle" : "spawn")
+            : (ev.action === "send" ? "send" : "recv");
+          var tagTxt = ev.type === "agent"
+            ? (ev.lifecycle === "idle-report" ? "유휴 보고" : "실행 스폰")
+            : (ev.action === "send" ? "전송" : "수신");
+          r1.appendChild(el("span", "mk-ins-tag " + tagCls, tagTxt));
+          r1.appendChild(el("span", null, ev.label));
+          main.appendChild(r1);
+          main.appendChild(el("div", "mk-ins-r2", harnessName(ev.harness) + " · " + ev.time + " — " + ev.snippet));
+          row.appendChild(main);
+          body.appendChild(row);
+        });
+      }
+
+      function updateExpandAllLabel() {
+        var btn = document.getElementById("mk-expand-all");
+        if (!btn) return;
+        var keys = Object.keys(state.openMap);
+        var allOpen = keys.every(function (k) { return !!state.openMap[k]; });
+        btn.textContent = allOpen ? "모든 도구 접기" : "모든 도구 펼치기";
+      }
+
+      function renderMainPane() {
+        var spec = document.getElementById("mk-spec-summary");
+        var info = VARIANT_INFO[state.variant];
+        var isAfter = state.layout === "after";
+        spec.textContent = "";
+        spec.appendChild(el("span", "mk-spec-pill", info.pill));
+        spec.appendChild(el("span", "mk-width-pill " + (isAfter ? "after" : "before"),
+          isAfter ? "원본 폭 100% · 거터 0px" : "내용 폭 -42px · 거터 56px"));
+        spec.appendChild(el("span", "mk-spec-desc", info.desc));
+
+        var card = document.getElementById("ws-convo-card");
+        card.setAttribute("data-variant-scope", state.variant);
+
+        var centries = document.getElementById("centries-main");
+        centries.textContent = "";
+        centries.appendChild(renderGutterBanner());
+        renderStreamInto(centries, state.variant, false);
+
+        updateExpandAllLabel();
+
+        if (!state.selectedMeta) {
+          updateInspector({
+            sum: summarizeEvents(STREAM_ROWS[1].events),
+            variant: state.variant,
+            rowId: STREAM_ROWS[1].id
+          });
+        } else {
+          requestMeasure();
+        }
+      }
+
+      function renderCompareGrid() {
+        var grid = document.getElementById("mk-compare-grid");
+        grid.textContent = "";
+        var defs = [
+          {
+            id: "a",
+            title: "V3-A · 코너 턱 오버레이 (Corner-Tuck)",
+            badge: "초슬림 · H:22px",
+            sub: "배지 우하단 모서리 위로 C안 메일 필을 살짝 겹쳐 가로 돌출 최소화"
+          },
+          {
+            id: "b",
+            title: "V3-B · 우하단 숄더 나란히 (Bottom-Right Shoulder)",
+            badge: "무겹침 · H:22px",
+            sub: "배지 우하단 바깥쪽에 C안 메일 필을 밀착 정렬 · 하네스 글자 100% 보존"
+          }
+        ];
+
+        defs.forEach(function (col) {
+          var card = el("div", "mk-col-card");
+          card.setAttribute("data-variant-scope", col.id);
+
+          var hd = el("div", "mk-col-head");
+          var tr = el("div", "mk-col-title-row");
+          tr.appendChild(el("span", "mk-col-title", col.title));
+          tr.appendChild(el("span", "mk-col-badge", col.badge));
+          hd.appendChild(tr);
+          hd.appendChild(el("div", "mk-col-sub", col.sub));
+          card.appendChild(hd);
+
+          var body = el("div", "mk-col-body");
+          var convo = el("div", "mk-col-convo");
+          var conv = el("div", "conv");
+          renderStreamInto(conv, col.id, true);
+          convo.appendChild(conv);
+          body.appendChild(convo);
+          card.appendChild(body);
+          grid.appendChild(card);
+        });
+      }
+
+      function renderAll() {
+        hidePopover();
+        var root = document.documentElement;
+        root.setAttribute("data-theme", state.theme);
+        root.setAttribute("data-variant", state.variant);
+        root.setAttribute("data-layout", state.layout);
+        root.setAttribute("data-view", state.compare ? "compare" : "pane");
+
+        document.querySelectorAll("[data-variant-btn]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-variant-btn") === state.variant && !state.compare));
+        });
+        document.querySelectorAll("[data-layout-btn]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-layout-btn") === state.layout));
+        });
+        document.querySelectorAll("[data-theme-btn]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-btn") === state.theme));
+        });
+        document.getElementById("mk-compare-btn").setAttribute("aria-pressed", String(state.compare));
+
+        var paneView = document.getElementById("mk-pane-view");
+        var compareView = document.getElementById("mk-compare-view");
+        if (state.compare) {
+          paneView.hidden = true;
+          compareView.hidden = false;
+          renderCompareGrid();
+        } else {
+          compareView.hidden = true;
+          paneView.hidden = false;
+          renderMainPane();
+        }
+      }
+
+      /* ===== Fixed Body-Portal Hover / Click Popover ===== */
+      function ensurePopover() {
+        if (popEl) return popEl;
+        popEl = document.getElementById("edge-badge-popover");
+        popEl.addEventListener("mouseenter", function () {
+          if (popHideTimer) { clearTimeout(popHideTimer); popHideTimer = 0; }
+        });
+        popEl.addEventListener("mouseleave", function () {
+          if (!popPinned) scheduleHidePopover();
+        });
+        return popEl;
+      }
+
+      function positionPopover(pop, anchor) {
+        if (!pop || !anchor) return;
+        var r = anchor.getBoundingClientRect();
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        var pw = pop.offsetWidth || 340;
+        var ph = pop.offsetHeight || 190;
+        var left = Math.min(Math.max(12, r.right + 10), Math.max(12, vw - pw - 12));
+        var top = Math.min(Math.max(12, r.top - 8), Math.max(12, vh - ph - 12));
+        pop.style.left = Math.round(left) + "px";
+        pop.style.top = Math.round(top) + "px";
+      }
+
+      function hidePopover() {
+        if (popHideTimer) { clearTimeout(popHideTimer); popHideTimer = 0; }
+        if (popOwner) popOwner.setAttribute("aria-expanded", "false");
+        popOwner = null;
+        popPinned = false;
+        if (popEl) popEl.hidden = true;
+      }
+
+      function scheduleHidePopover() {
+        if (popHideTimer) clearTimeout(popHideTimer);
+        popHideTimer = setTimeout(function () {
+          popHideTimer = 0;
+          if (!popPinned) hidePopover();
+        }, 160);
+      }
+
+      function showPopover(btn, pinned) {
+        if (popHideTimer) { clearTimeout(popHideTimer); popHideTimer = 0; }
+        var meta = metaMap.get(btn);
+        if (!meta || !meta.sum || !meta.sum.events.length) return;
+        var pop = ensurePopover();
+        if (popOwner && popOwner !== btn) popOwner.setAttribute("aria-expanded", "false");
+        popOwner = btn;
+        if (pinned) popPinned = true;
+        btn.setAttribute("aria-expanded", "true");
+
+        var sum = meta.sum;
+        pop.textContent = "";
+
+        var hd = el("div", "d-edge-pop-hd");
+        hd.appendChild(el("span", null, "접힌 도구 · 서브에이전트 활동"));
+        var scopeParts = [];
+        var liveCnt = sum.agents.filter(function (a) { return a.lifecycle !== "idle-report"; }).length;
+        var idleCnt = sum.agents.filter(function (a) { return a.lifecycle === "idle-report"; }).length;
+        if (liveCnt) scopeParts.push("스폰 " + liveCnt);
+        if (idleCnt) scopeParts.push("유휴 보고 " + idleCnt);
+        if (sum.mails.length) scopeParts.push("메일 " + sum.mails.length);
+        hd.appendChild(el("span", "d-edge-pop-scope", scopeParts.join(" · ")));
+        pop.appendChild(hd);
+
+        var list = el("div", "d-edge-pop-list");
+        sum.events.forEach(function (ev) {
+          var item = el("button", "d-edge-pop-item");
+          item.type = "button";
+
+          var icoSlot = el("span", "d-edge-pop-ico");
+          if (ev.type === "agent") {
+            icoSlot.appendChild(createAgentBadge(ev));
+          } else {
+            icoSlot.appendChild(createMailPill(ev.action === "recv" ? 1 : 0, ev.action === "send" ? 1 : 0, true));
+          }
+          item.appendChild(icoSlot);
+
+          var main = el("span", "d-edge-pop-main");
+          var r1 = el("span", "d-edge-pop-r1");
+          var tagCls = ev.type === "agent"
+            ? (ev.lifecycle === "idle-report" ? "idle" : "spawn")
+            : (ev.action === "send" ? "send" : "recv");
+          var tagTxt = ev.type === "agent"
+            ? (ev.lifecycle === "idle-report" ? "유휴 보고" : "스폰")
+            : (ev.action === "send" ? "전송" : "수신");
+          r1.appendChild(el("span", "mk-ins-tag " + tagCls, tagTxt));
+          r1.appendChild(el("span", "d-edge-pop-name", ev.label));
+          r1.appendChild(el("span", "d-edge-pop-state", (STATE_LABELS[ev.state] || ev.state) + " · " + ev.time));
+          main.appendChild(r1);
+          main.appendChild(el("span", "d-edge-pop-r2", ev.snippet || harnessName(ev.harness)));
+          item.appendChild(main);
+
+          if (meta.rowId && !state.compare) {
+            item.addEventListener("click", function (e) {
+              e.preventDefault();
+              e.stopPropagation();
+              state.openMap[meta.rowId] = true;
+              hidePopover();
+              renderAll();
+            });
+          }
+          list.appendChild(item);
+        });
+        pop.appendChild(list);
+
+        var foot = el("div", "d-edge-pop-foot");
+        foot.appendChild(el("span", null, !state.compare && meta.rowId ? "클릭 시 해당 도구 그룹 펼침" : "경계선 걸침 · 세로 팽창 0px"));
+        foot.appendChild(el("span", null, "V3-" + meta.variant.toUpperCase()));
+        pop.appendChild(foot);
+
+        pop.hidden = false;
+        positionPopover(pop, btn);
+      }
+
+      function bindControls() {
+        document.querySelectorAll("[data-variant-btn]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.variant = btn.getAttribute("data-variant-btn");
+            state.compare = false;
+            renderAll();
+          });
+        });
+
+        document.querySelectorAll("[data-layout-btn]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.layout = btn.getAttribute("data-layout-btn");
+            renderAll();
+          });
+        });
+
+        document.querySelectorAll("[data-theme-btn]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.theme = btn.getAttribute("data-theme-btn");
+            renderAll();
+          });
+        });
+
+        document.getElementById("mk-compare-btn").addEventListener("click", function () {
+          state.compare = !state.compare;
+          renderAll();
+        });
+
+        document.getElementById("mk-expand-all").addEventListener("click", function () {
+          var keys = Object.keys(state.openMap);
+          var allOpen = keys.every(function (k) { return !!state.openMap[k]; });
+          keys.forEach(function (k) { state.openMap[k] = !allOpen; });
+          renderAll();
+        });
+
+        document.addEventListener("pointerdown", function (e) {
+          if (!popEl || popEl.hidden) return;
+          if (popEl.contains(e.target)) return;
+          if (popOwner && popOwner.contains(e.target)) return;
+          hidePopover();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape" && popEl && !popEl.hidden) hidePopover();
+        });
+
+        window.addEventListener("resize", function () {
+          if (popEl && !popEl.hidden && popOwner) positionPopover(popEl, popOwner);
+          requestMeasure();
+        });
+      }
+
+      bindControls();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
