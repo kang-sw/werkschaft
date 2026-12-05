@@ -108,10 +108,15 @@ function inBoard(n) { for (; n; n = n.parentNode) if (n === board) return true; 
 check("unchanged mockup iframe is preserved with zero reloads", inBoard(f1) && !f1.reloads && !nextP1.parentNode);
 check("changed mockup sha replaces iframe with placeholder", !inBoard(f2) && inBoard(nextP2) && nextP2.tagName === "DIV");
 
-// unmountFrames restores placeholder cleanly without src/sandbox attributes.
+	// Bulk unmount also handles a class-only mockup iframe and preserves its src.
+	var classOnly = new El("iframe", { "class": "doc-frame mockup-frame", "src": "/s/rid/board/mockup?entry=src-only", "sandbox": SANDBOX });
+	board.appendChild(classOnly);
+	// unmountFrames restores placeholders cleanly without src/sandbox attributes.
 unmountFrames(board);
 var restored = walk(board, []).filter(function (n) { return n.tagName === "DIV" && n.getAttribute("data-doc-key") === "entry:e5"; })[0];
 check("unmountFrames restores mockup div with data-mockup-src and data-sandbox", restored && restored.getAttribute("data-mockup-src") === "/s/rid/board/mockup?entry=e5" && restored.getAttribute("data-mockup-sha") === "sha1" && restored.getAttribute("data-sandbox") === SANDBOX);
 check("unmountFrames strips src and sandbox attributes", !restored.hasAttribute("src") && !restored.hasAttribute("sandbox") && !restored.hasAttribute("srcdoc"));
+	var classOnlyRestored = walk(board, []).filter(function (n) { return n.tagName === "DIV" && n.getAttribute("data-mockup-src") === "/s/rid/board/mockup?entry=src-only"; })[0];
+	check("unmountFrames preserves a class-only mockup source", classOnlyRestored && classOnlyRestored.getAttribute("data-sandbox") === SANDBOX && !classOnlyRestored.hasAttribute("src"));
 `)
 }
