@@ -453,6 +453,36 @@
         });
       }
     }
+    function addRoute(route) {
+      if (route.bareSize) lit.ids["bare:" + route.bareSize] = true;
+      (route.hops || []).forEach(function (hop) {
+        const from = decode(hop.from), key = from.kind === "node" ? from.name : "";
+        const source = key ? findNode(view, key) : null;
+        const size = key ? String(hop.from).slice(key.length + 1) : "";
+        const hopEdge = source && (source.edges.find(function (e) { return e.selector === size; }) || source.edges.find(function (e) { return e.selector === "*"; }));
+        const sel = hopEdge ? hopEdge.selector : "*";
+        if (hop.via === "fallthrough") {
+          lit.ids["bare:" + hop.to] = true;
+          if (key) { lit.keys[key + ">caller>" + sel] = true; lit.ids["n:" + key] = true; }
+        } else if (hop.via === "caller" || hop.via === "caller_sink") {
+          lit.ids.caller = true;
+        } else if (hop.via === "@caller" || hop.via === "@lead") {
+          const tid = hop.via === "@caller" ? "caller" : "@lead";
+          lit.ids[tid] = true;
+          if (key) { lit.keys[key + ">" + tid + ">" + sel] = true; lit.ids["n:" + key] = true; }
+          else lit.ids["bare:" + hop.from] = true;
+        } else if (key) {
+          const to = decode(hop.to, view, hopEdge), id = to.kind === "node" ? "n:" + to.name : to.kind === "harness" ? "h:" + to.name : "b:" + to.name;
+          lit.keys[key + ">" + id + ">" + sel] = true;
+          lit.ids["n:" + key] = true;
+          lit.ids[id] = true;
+        } else if (hop.via !== "alias") {
+          lit.ids["bare:" + hop.from] = true;
+        }
+      });
+      const tid = termId(route);
+      if (tid) lit.ids[tid] = true;
+    }
     if (focus.type === "node" || focus.type === "bundle" || focus.type === "terminal") {
       const seed = focus.type === "node" ? "n:" + focus.name
         : focus.type === "bundle" ? "b:" + focus.name : focus.id;
@@ -475,54 +505,38 @@
     } else if (focus.type === "dest") {
       const want = focus.dest;
       const matchEdge = function (_, link) { return destOfEdge(view, link.node, link.edge) === want; };
-      const termSeeds = terminalIds(view).filter(function (tid) { return destOfTerminal(tid) === want; });
-      walk(termSeeds, incoming, "from", matchEdge);
-      allLinks.forEach(function (link) {
-        if (destOfEdge(view, link.node, link.edge) !== want) return;
-        lit.ids[link.from] = true;
-        lit.ids[link.to] = true;
-        lit.keys[link.key] = true;
-        walk([link.from], incoming, "from", matchEdge);
-        walk([link.to], outgoing, "to", matchEdge);
+      terminalIds(view).forEach(function (tid) {
+        if (destOfTerminal(tid) === want) lit.ids[tid] = true;
       });
       (view.nodes || []).forEach(function (node) {
-        if (destOfNode(view, node) !== want) return;
-        lit.ids["n:" + node.name] = true;
-        walk(["n:" + node.name], incoming, "from", matchEdge);
+        const rs = node.size ? (node.routes || []).filter(function (r) { return r.size === node.size; }) : (node.routes || []);
+        if (rs.length) {
+          rs.forEach(function (route) {
+            if (destOfRoute(route) !== want) return;
+            lit.ids["n:" + node.name] = true;
+            addRoute(route);
+          });
+          return;
+        }
+        // Fallback for synthetic fixtures without pre-resolved per-size routes.
+        (outgoing.get("n:" + node.name) || []).forEach(function (link) {
+          if (destOfEdge(view, link.node, link.edge) !== want) return;
+          lit.ids[link.from] = true;
+          lit.ids[link.to] = true;
+          lit.keys[link.key] = true;
+          walk([link.from], incoming, "from", matchEdge);
+          walk([link.to], outgoing, "to", matchEdge);
+        });
       });
       (view.bare || []).forEach(function (b) {
-        if (b.route && destOfRoute(b.route) === want) lit.ids["bare:" + b.size] = true;
+        if (b.route && destOfRoute(b.route) === want) {
+          lit.ids["bare:" + b.size] = true;
+          addRoute(b.route);
+        }
       });
     }
     routesFor(view, focus).forEach(function (route) {
-      if (route.bareSize) lit.ids["bare:" + route.bareSize] = true;
-      (route.hops || []).forEach(function (hop) {
-        const from = decode(hop.from), key = from.kind === "node" ? from.name : "";
-        const source = key ? findNode(view, key) : null;
-        const size = key ? String(hop.from).slice(key.length + 1) : "";
-        const hopEdge = source && (source.edges.find(function (e) { return e.selector === size; }) || source.edges.find(function (e) { return e.selector === "*"; }));
-        const sel = hopEdge ? hopEdge.selector : "*";
-        if (hop.via === "fallthrough") {
-          lit.ids["bare:" + hop.to] = true;
-          if (key) lit.keys[key + ">caller>" + sel] = true;
-        } else if (hop.via === "caller" || hop.via === "caller_sink") {
-          lit.ids.caller = true;
-        } else if (hop.via === "@caller" || hop.via === "@lead") {
-          const tid = hop.via === "@caller" ? "caller" : "@lead";
-          lit.ids[tid] = true;
-          if (key) { lit.keys[key + ">" + tid + ">" + sel] = true; lit.ids["n:" + key] = true; }
-          else lit.ids["bare:" + hop.from] = true;
-        } else if (key) {
-          const to = decode(hop.to, view, hopEdge), id = to.kind === "node" ? "n:" + to.name : to.kind === "harness" ? "h:" + to.name : "b:" + to.name;
-          lit.keys[key + ">" + id + ">" + sel] = true;
-          lit.ids["n:" + key] = true;
-          lit.ids[id] = true;
-        } else if (hop.via !== "alias") {
-          lit.ids["bare:" + hop.from] = true;
-        }
-      });
-      const tid = termId(route);
-      if (tid) lit.ids[tid] = true;
+      addRoute(route);
       if (focus.type === "node") lit.ids["n:" + focus.name] = true;
     });
     return lit;

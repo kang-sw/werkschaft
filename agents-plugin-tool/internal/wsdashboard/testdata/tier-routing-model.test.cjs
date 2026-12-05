@@ -321,6 +321,19 @@ test('dest focus excludes unrelated size-exception branches from other destinati
           hops: [{ from: 'review:xlarge', to: 'design:xlarge', via: 'node' }, { from: 'design:xlarge', to: 'xlarge', via: 'fallthrough' }, { from: 'xlarge', to: 'codex.xlarge', via: 'caller' }]
         }])
       }),
+      node('outer', [edge('review', 'node')], {
+        kind: 'user',
+        routes: ['small', 'medium', 'large'].map(s => ({
+          size: s, hops: [{ from: 'outer:' + s, to: 'review:' + s, via: 'node' }, { from: 'review:' + s, to: 'critique:' + s, via: 'node' }, { from: 'critique:' + s, to: 'codex.' + s, via: '@lead' }]
+        })).concat([{
+          size: 'xlarge', caller_fallthrough: true,
+          hops: [{ from: 'outer:xlarge', to: 'review:xlarge', via: 'node' }, { from: 'review:xlarge', to: 'design:xlarge', via: 'node' }, { from: 'design:xlarge', to: 'xlarge', via: 'fallthrough' }, { from: 'xlarge', to: 'codex.xlarge', via: 'caller' }]
+        }])
+      }),
+      node('xl-role', [edge('outer', 'node')], {
+        kind: 'role', size: 'xlarge',
+        routes: [{ size: 'xlarge', caller_fallthrough: true, hops: [{ from: 'xl-role:xlarge', to: 'outer:xlarge', via: 'node' }, { from: 'outer:xlarge', to: 'review:xlarge', via: 'node' }, { from: 'review:xlarge', to: 'design:xlarge', via: 'node' }, { from: 'design:xlarge', to: 'xlarge', via: 'fallthrough' }, { from: 'xlarge', to: 'codex.xlarge', via: 'caller' }] }]
+      }),
       node('reviewer', [edge('review', 'node')], {
         kind: 'role', size: 'large',
         routes: [{ size: 'large', hops: [{ from: 'reviewer:large', to: 'review:large', via: 'node' }, { from: 'review:large', to: 'critique:large', via: 'node' }, { from: 'critique:large', to: 'codex.large', via: '@lead' }] }]
@@ -328,11 +341,16 @@ test('dest focus excludes unrelated size-exception branches from other destinati
     ]
   };
   const leadLit = M.litFor(v, { type: 'dest', dest: 'lead' });
-  assert.ok(leadLit.ids['n:reviewer'] && leadLit.ids['n:review'] && leadLit.ids['n:critique'] && leadLit.ids['@lead']);
+  assert.ok(leadLit.ids['n:reviewer'] && leadLit.ids['n:outer'] && leadLit.ids['n:review'] && leadLit.ids['n:critique'] && leadLit.ids['@lead']);
+  assert.ok(leadLit.keys['outer>n:review>*'], 'lead pin lights upstream group chain reaching lead');
   assert.ok(!leadLit.ids['n:design'], 'lead pin must not light unrelated caller exception target');
   assert.ok(!leadLit.keys['review>n:design>xlarge'], 'lead pin must not light caller exception wire');
+  assert.ok(!leadLit.ids['n:xl-role'], 'lead pin must not light xlarge role routed to caller');
   const callerLit = M.litFor(v, { type: 'dest', dest: 'caller' });
-  assert.ok(callerLit.ids['n:review'] && callerLit.ids['n:design'] && callerLit.ids.caller);
+  assert.ok(callerLit.ids['n:outer'] && callerLit.ids['n:xl-role'] && callerLit.ids['n:review'] && callerLit.ids['n:design'] && callerLit.ids.caller);
+  assert.ok(callerLit.keys['outer>n:review>*'], 'caller pin must light upstream group inheriting downstream xlarge exception');
+  assert.ok(callerLit.keys['xl-role>n:outer>*'], 'caller pin must light xlarge role routed through outer and review exception');
   assert.ok(callerLit.keys['review>n:design>xlarge'], 'caller pin must light caller exception wire');
   assert.ok(!callerLit.ids['n:reviewer'], 'caller pin must not light large role routed to lead');
+  assert.ok(!callerLit.ids['n:critique'], 'caller pin must not light lead-only critique group');
 });
