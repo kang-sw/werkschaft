@@ -56,7 +56,7 @@ function world(extra = {}) {
   const ctx = { window: null, root: nodes.root, grid: nodes.grid, convo: nodes.convo, fpane: nodes.files, chead: nodes.chead,
     doc: { title: '', body: nodes.body, documentElement: nodes.root, scrollingElement: null },
     $: id => nodes[id] || null, q: () => [], region: name => nodes['r-' + name], visible: el => !!el && el.getClientRects().length > 0,
-    bootingPanes: false, swapBoot: true, paneRevealQueued: false, PANES: ['bcol', 'r-tree', 'convo'], PANE: { convo: 'convo', board: 'bcol' },
+    swapGen: 1, sessionCurrent: () => () => true, bootingPanes: false, swapBoot: true, paneRevealQueued: false, PANES: ['bcol', 'r-tree', 'convo'], PANE: { convo: 'convo', board: 'bcol' },
     paneVisible: {}, paneScroll: {}, filesSeen: false, filesTab: null, filesSheet: null, filePreview: null,
     cvOff: () => false, tabDot: () => null, ctabDot: () => null, queueSyncConvoBottom() {}, boardRevealSchedule() {}, convMotionRelayout() {},
     nearTop() {}, splitFiles: () => true, parseFloat, Math, Object, Array, Number,
@@ -74,7 +74,7 @@ function world(extra = {}) {
   return { ctx, nodes, node, log, write, read, crumbs, scheduler, get flushes() { return flushes; } };
 }
 
-test('initial boot and swap complete all real pane/preview preparation before one measurement batch', () => {
+test('initial boot and swap complete all real pane/preview preparation before one measurement batch', async () => {
   for (const initial of [true, false]) {
     const w = world(), { ctx: c, nodes: n, write } = w;
     n.files.shown = false;
@@ -93,15 +93,18 @@ test('initial boot and swap complete all real pane/preview preparation before on
       frag() { return { cloneNode() { return {}; } }; }, boardInputFull: () => ({}),
       sessionAfterPaint() {},
       bindSession() {}, SWAP_ROOT: [], sessionBootHooks: [() => write('hook')], sessionRun: list => list.forEach(f => f()),
-      connect() { assert.equal(w.flushes, 0, 'fetch callback does not force layout'); },
+      connect() { assert.equal(w.flushes, 1, 'connect follows the yielded layout flush'); },
     });
     c.wbForm = () => write('wbForm'); c.wbHistory = { sweep: () => write('history-sweep') };
     for (const name of ['swapStepBegin', 'swapStep', 'applySwapContent', 'applySwap']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
     vm.runInContext(fn('dashboard-lifecycle.js', 'bootSession'), c);
     if (initial) { c.bootSession(); write('remaining-initial-writes'); c.swapBoot = false; c.wsLayoutFlush(true); }
     else {
-      c.applySwap({ boot: { root: {} }, regions: { board: { html: '<p>new</p>', h: 'h' } } });
+      const tasks = []; c.setTimeout = f => { tasks.push(f); return tasks.length; };
+      const applied = c.applySwap({ boot: { root: {} }, regions: { board: { html: '<p>new</p>', h: 'h' } } });
       assert.equal(w.flushes, 0, 'JSON continuation only prepares writes');
+      while (tasks.length) { tasks.shift()(); await Promise.resolve(); }
+      await applied;
       w.scheduler.tick();
       assert.ok(w.crumbs.some(c => c.op === 'postSwap'), 'first layout commit is recorded');
     }
@@ -359,7 +362,7 @@ function swapWorld(realScope = false) {
     vm.runInContext(fn('dashboard-session-swap.js', 'swapShown'), c);
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8'), c);
-  for (const name of ['swapCapable', 'prepareCancelLeave', 'swapSession']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
+  for (const name of ['swapStepBegin', 'swapCapable', 'prepareCancelLeave', 'swapSession']) vm.runInContext(fn('dashboard-session-swap.js', name), c);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const reply = (i, rid) => requests[i].resolve({ ok: true, json: async () => ({ v: 1, kind: 'live', boot: { rid } }) });
   const swap = rid => c.swapSession({ rid, path: '/s/' + rid, hash: '' });

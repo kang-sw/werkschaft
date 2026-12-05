@@ -840,3 +840,52 @@ test('modal hidden layout guards and relative-time contract', () => {
   assert.equal(age.getAttribute('data-f'), 'relago');
   assert.ok(Number(age.getAttribute('data-ms')) > 0);
 });
+
+test('slice metadata attributes minor LoAFs and survives bounded shell relay without payload fields', () => {
+  const env = loadJankEnv({ withShell: true });
+  const names = ['applySessionFragment', 'fragmentWrites', 'bootSession', 'boot-hooks', 'post-swap', 'wsLayoutFlush',
+    'boardStubInstall', 'boardStubFill', 'boardStubSettle', 'boardStubDocked',
+    'conv-history:merge', 'conv-history:mermaid', 'conv-history:math', 'terminal:reconcile', 'terminal:open-missing'];
+  for (const op of names) {
+    const tok = env.WsJank.begin('slice', op, true);
+    env.advance(2);
+    env.WsJank.end(tok, { count: 2, slice: 3, remaining: 4, generation: 7, reason: 'restore', site: op,
+      cancelled: true, deferred: true, contextCount: 1, html: 'PRIVATE' });
+  }
+  const relay = [];
+  env.WsJank.setMinorRelay(rec => relay.push(rec));
+  env.emitObserver([{ entryType: 'long-animation-frame', startTime: 1000, duration: 150, scripts: [{ invoker: 'Response.json.then', duration: 120 }] }]);
+  assert.equal(env.WsJank.count(), 0);
+  const recent = env.WsJank.getMinorStats().recent;
+  assert.equal(recent.length, 1);
+  assert.deepEqual(Array.from(recent[0].crumbs, c => c.op), names);
+  const hook = recent[0].crumbs.find(c => c.op === 'boot-hooks');
+  for (const [k, v] of Object.entries({ count: 2, slice: 3, remaining: 4, generation: 7, cancelled: true, deferred: true, contextCount: 1, reason: 'restore', site: 'boot-hooks' })) assert.equal(hook[k], v, k);
+  assert.equal(hook.html, undefined);
+  assert.match(env.WsJank.formatJSON(), /terminal:open-missing/);
+  assert.match(env.WsJank.formatMarkdown(), /boot-hooks.*reason=restore.*cancelled=true/);
+  const shell = loadJankEnv({ withShell: true });
+  const validated = shell.WsShell.message({ wsShell: 'jank-minor', ...relay[0] });
+  assert.ok(validated);
+  assert.equal(shell.WsJank.ingestMinor(validated), true);
+  assert.equal(shell.WsJank.getMinorStats().recent[0].crumbs.find(c => c.op === 'boot-hooks').cancelled, true);
+  for (let i = 0; i < 20; i++) shell.WsJank.ingestMinor({ durMs: 150, topInvoker: 'next', crumbs: [null, 1, hook] });
+  const retained = shell.WsJank.getMinorStats().recent;
+  assert.equal(retained.length, 16);
+  assert.equal(retained[0].crumbs.length, 1);
+  retained[0].crumbs[0].reason = 'changed';
+  assert.equal(shell.WsJank.getMinorStats().recent[0].crumbs[0].reason, 'restore', 'exports own their metadata');
+  shell.WsJank.clear();
+  assert.equal(shell.WsJank.getMinorStats().recent.length, 0);
+});
+
+test('stage markers retain cancellation and mount reasons without creating stalls', () => {
+  const env = loadJankEnv();
+  env.WsJank.stage('scenery', { op: 'init-stage', reason: 'launcher', contextCount: 1, slice: 2, remaining: 0, cancelled: false, deferred: true }, 1000, 600);
+  const crumb = env.WsJank.getCrumbs()[0];
+  assert.equal(crumb.reason, 'launcher');
+  assert.equal(crumb.contextCount, 1);
+  assert.equal(crumb.cancelled, false);
+  assert.equal(crumb.deferred, true);
+  assert.equal(env.WsJank.count(), 0);
+});

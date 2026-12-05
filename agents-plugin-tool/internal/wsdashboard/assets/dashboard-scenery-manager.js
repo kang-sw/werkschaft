@@ -10,7 +10,7 @@
     function element(tag, cls) { var e = D.createElement(tag); e.className = cls; return e; }
     function attr(e, name, value) { if (value) e.setAttribute(name, ""); else e.removeAttribute(name); }
     function jank() { return W && W.WsJank || (typeof WsJank !== "undefined" ? WsJank : null); }
-    function finishSpan() { var j = jank(); if (coldSpan && j) j.end(coldSpan, { count: contextCreations }); coldSpan = null; }
+    function finishSpan() { var j = jank(); if (coldSpan && j) j.end(coldSpan, { count: contextCreations, contextCount: contextCreations }); coldSpan = null; }
     function initStats() {
       var v = handle && handle.getInitStats ? handle.getInitStats() : stats;
       return Object.assign({ maxTaskMs: 0, parallelCompile: false, stages: [], taskCount: 0 }, v, { ready:ready, failed:failed, contextLost:lost, contextCreations:contextCreations });
@@ -124,14 +124,14 @@
         return afterPaint().then(function () {
           if (dead || epoch !== generation) return null;
           if (!mod || typeof mod.mount !== "function") throw new Error("scenery-module-unavailable");
-          var j = jank(); if (j) coldSpan = j.begin("scenery", {op:"cold mount", event:options.reason || "launcher"});
+          var j = jank(); if (j) coldSpan = j.begin("scenery", {op:"cold mount", event:options.reason || "launcher", reason:options.reason || "launcher", contextCount:contextCreations + 1});
           mountCount++; contextCreations++;
           var mounted = mod.mount({host:bg, t:options.t, reduced:!!(W && W.matchMedia && W.matchMedia("(prefers-reduced-motion: reduce)").matches),
             externalPresentation:true, asyncInit:true,
             onInitStage:function (stage, ms) {
               if (epoch !== generation || dead) return;
               var j = jank(), now = W && W.performance ? W.performance.now() : 0;
-              if (j && j.stage) j.stage("scenery", {op:stage, count:contextCreations}, now - ms, ms);
+              if (j && j.stage) j.stage("scenery", {op:stage, count:contextCreations, contextCount:contextCreations, reason:options.reason || "launcher"}, now - ms, ms);
             },
             onReady:function (value) { if (epoch !== generation || dead) return; stats = value; ready = true; lost = false; finishSpan(); sync(); },
             onContextLost:function () { if (epoch !== generation || dead) return; lost = true; ready = false; sync(); },

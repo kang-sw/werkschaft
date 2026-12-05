@@ -3,19 +3,89 @@
   // /s/<id>/board/topics in priority order (wanted, visible, mounted, outward).
   var stubState;
   var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 64, STUB_SLICE_MS = 6;
-  function stubSt() { return stubState || (stubState = { want: new Set(), load: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0 }); }
+  function stubSt() {
+    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, want: new Set(), load: null, wait: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, update: null, dockQueued: false });
+  }
+  // The viewport owner is initialized later in the bundle. Bind generation
+  // when work starts, and drop queues retained across a board-only reset.
+  function stubSession() {
+    var st = stubSt(), gen = BoardViewport.generation();
+    if (st.gen !== null && st.gen !== gen) { stubState = undefined; st = stubSt(); }
+    st.gen = gen;
+    return st;
+  }
   function boardStubs() {
     return doc.querySelectorAll ? Array.prototype.slice.call(doc.querySelectorAll("section.topic[data-wb-stub]")) : [];
   }
   function stubNow() { return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now(); }
+  function stubSpan(op) { return typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", op, true) : null; }
+  function stubEnd(tok, meta) { if (tok) WsJank.end(tok, meta); }
+  function stubCurrent(st, gen) { return stubState === st && BoardViewport.generation() === gen; }
+  function stubYield(fn) {
+    if (window.requestAnimationFrame) return window.requestAnimationFrame(fn);
+    if (window.MessageChannel) {
+      var channel = new window.MessageChannel();
+      channel.port1.onmessage = function () { channel.port1.close(); channel.port2.close(); fn(); };
+      channel.port2.postMessage(null);
+      return 1;
+    }
+    return setTimeout(fn, 0);
+  }
+  function stubBegin() {
+    var st = stubSt();
+    if (!st.update) st.update = BoardScroll.beginUpdate("stub-fill");
+  }
+  // Keep the pre-write anchor until the yielded reconciliation commits it.
+  function stubSettleSchedule(mount, full) {
+    var st = stubSt(), gen = BoardViewport.generation();
+    st.mount = st.mount.concat(mount);
+    st.reconcile = st.reconcile || full !== false;
+    if (st.settle) return;
+    st.settle = true;
+    stubYield(function () {
+      if (!stubCurrent(st, gen)) { stubEnd(stubSpan("boardStubSettle"), { generation: gen, cancelled: true }); return; }
+      st.settle = false;
+      var reconcile = st.reconcile; st.reconcile = false;
+      stubSettle(st.mount.splice(0), reconcile);
+      stubDockSchedule();
+      stubDrainSchedule();
+    });
+  }
+  function stubDockSchedule() {
+    var st = stubSt(), gen = BoardViewport.generation();
+    if (st.dockQueued || !st.docked.length) return;
+    st.dockQueued = true;
+    stubYield(function () {
+      var tok = stubSpan("boardStubDocked"), count = 0, start = stubNow();
+      try {
+        if (!stubCurrent(st, gen)) return;
+        st.dockQueued = false;
+        var update = BoardScroll.beginUpdate("stub-docked");
+        try {
+          while (st.docked.length && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
+            if (!stubCurrent(st, gen)) return;
+            var next = st.docked.shift(), sec = next.sec;
+            count++;
+            if (sec.isConnected !== false && topicSeen(sec) === next.hash && !sec.hasAttribute("data-wb-stub")) {
+              if (typeof mountFrames === "function") mountFrames(sec);
+            }
+          }
+        } finally { BoardScroll.commitUpdate(update); }
+      } finally { stubEnd(tok, { count: count, remaining: st.docked.length, generation: gen, cancelled: !stubCurrent(st, gen), deferred: true, slice: st.dockSlice++, reason: "docked-frames" }); }
+      stubDockSchedule();
+    });
+  }
   // boardStubWant asks for sec's body now; virtualHydrate calls it for a stub.
   // A body already waiting in the paced queue installs on the next microtask,
   // outside the virtualization pass that asked.
   function boardStubWant(sec) {
-    var k = sec && topicKey(sec), st = stubSt();
+    var k = sec && topicKey(sec), st = stubSession();
     if (k === null || k === undefined) return;
     st.want.add(k);
-    if (st.queued.has(k)) Promise.resolve().then(function () { stubFlush(k); });
+    if (st.queued.has(k)) {
+      var gen = BoardViewport.generation();
+      Promise.resolve().then(function () { if (stubCurrent(st, gen)) stubFlush(k); });
+    }
     else boardStubLoadAll();
   }
   // stubOrder prioritizes wanted stubs, then BoardViewport visible/mounted
@@ -53,7 +123,7 @@
   // stops until the stream opens again (boardStubStreamOpen). A stub whose
   // body already waits in the paced queue is not fetched again.
   function boardStubLoadAll() {
-    var st = stubSt();
+    var st = stubSession();
     if (st.load) return st.load;
     if (st.fails >= STUB_FAILS) {
       if (window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(null);
@@ -120,7 +190,7 @@
     while (node.firstChild) sec.appendChild(node.firstChild);
     sec.removeAttribute("data-wb-stub"); sec.removeAttribute("data-wb-virtual");
     if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(sec);
-    if (typeof mountFrames === "function") mountFrames(sec);
+    stubSt().docked.push({ sec: sec, hash: topicSeen(sec) });
   }
   function stubBoard() { return typeof region === "function" ? region("board") : null; }
   // stubFill fills the stub t names when its live data-th still matches,
@@ -152,20 +222,32 @@
   // stubFillList fills list now and reconciles once when anything filled.
   function stubFillList(list) {
     var n = 0, mount = [], board = stubBoard();
+    if (!list.length && !stubSt().update) return 0;
+    stubBegin();
     list.forEach(function (t) { var r = stubFill(t, board); if (r) { n++; if (r !== true) mount.push(r); } });
-    if (n) stubSettle(mount);
+    if (n || stubSt().update) stubSettle(mount);
+    stubDockSchedule();
     return n;
   }
-  // One batch: every fill and hydrate lands in one anchored frame, before paint.
-  function stubSettle(mount) {
+  // Reconcile in the yielded task against the anchor captured before the fill.
+  function stubSettle(mount, full) {
+    var st = stubSt(), gen = BoardViewport.generation(), tok = stubSpan("boardStubSettle");
+    var pending = st.update;
+    st.update = null;
+    // The viewport expires synchronous batches at a frame/user-input boundary.
+    // Keep its pre-write anchor, but give hydration a fresh synchronous batch.
     var update = BoardScroll.beginUpdate("stub-settle");
     try {
       mount.forEach(function (sec) {
         virtualHydrate(sec);
         if (sec && sec.hasAttribute && sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
       });
-      virtualReconcile({ full: true });
-    } finally { BoardScroll.commitUpdate(update); }
+      if (full !== false) virtualReconcile({ full: true });
+    } finally {
+      if (pending) BoardScroll.commitUpdate(pending);
+      BoardScroll.commitUpdate(update);
+      stubEnd(tok, { count: mount.length, remaining: st.queue.length, generation: gen, cancelled: !stubCurrent(st, gen), deferred: true, slice: st.settleSlice++, reason: "anchor-reconcile" });
+    }
     if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
     stubSt().filled = 0;
   }
@@ -173,21 +255,23 @@
   // boardStubInstall fills each stub whose data-th the answer matches: wanted,
   // near and docked ones at once, the rest queued for stubDrain. An answer
   // from a newer render than the page holds is left alone: the stream
-  // delivers that render, which replaces the stub. Without frames (no
-  // requestAnimationFrame) everything fills at once.
+  // delivers that render, which replaces the stub. Tasks are the fallback
+  // when animation frames are unavailable.
   function boardStubInstall(list) {
-    var st = stubSt(), now = [], board = stubBoard(), paced = typeof window.requestAnimationFrame === "function";
+    var st = stubSession(), now = [], board = stubBoard();
+    var installTok = stubSpan("boardStubInstall"), gen = BoardViewport.generation();
     list.forEach(function (t) {
       var sec = t && boardStubFind(t.name);
       if (!sec || sec.getAttribute("data-th") !== t.hash) return;
-      if (!paced || st.want.has(t.name) || !board || !board.contains(sec) || virtualIsNearNode(sec)) now.push(t);
+      if (st.want.has(t.name) || !board || !board.contains(sec) || virtualIsNearNode(sec)) now.push(t);
       else if (!st.queued.has(t.name)) { st.queued.set(t.name, t); st.queue.push(t); }
       else Object.assign(st.queued.get(t.name), t);
     });
     now.sort(function (a, b) { return Number(st.want.has(b.name)) - Number(st.want.has(a.name)); });
-    var t0 = stubNow(), n = 0, mount = [];
+    var t0 = stubNow(), n = 0, mount = [], fillTok = stubSpan("boardStubFill");
+    if (now.length) stubBegin();
     now.forEach(function (t, i) {
-      if (paced && i > 0 && stubNow() - t0 >= STUB_SLICE_MS) {
+      if (i > 0 && stubNow() - t0 >= STUB_SLICE_MS) {
         if (!st.queued.has(t.name)) { st.queued.set(t.name, t); st.queue.push(t); }
         else Object.assign(st.queued.get(t.name), t);
         return;
@@ -195,27 +279,36 @@
       var r = stubFill(t, board);
       if (r) { n++; if (r !== true) mount.push(r); }
     });
-    if (n) stubSettle(mount);
-    stubDrainSchedule();
+    stubEnd(fillTok, { count: n, remaining: st.queue.length, generation: gen, slice: st.fillSlice++, reason: "install", cancelled: !stubCurrent(st, gen) });
+    if (n) stubSettleSchedule(mount);
+    else if (st.update) stubSettleSchedule(mount);
+    else stubDrainSchedule();
+    stubEnd(installTok, { count: n, remaining: st.queue.length, generation: gen });
     return n;
   }
   function stubDrainSchedule() {
     var st = stubSt();
-    if (st.drain || !st.queue.length) return;
-    st.drain = window.requestAnimationFrame(function () { st.drain = 0; stubDrain(); });
+    if (st.drain || st.settle || !st.queue.length) return;
+    var gen = BoardViewport.generation();
+    st.drain = stubYield(function () {
+      if (!stubCurrent(st, gen)) { stubEnd(stubSpan("boardStubFill"), { generation: gen, cancelled: true, reason: "drain" }); return; }
+      st.drain = 0; stubDrain();
+    });
   }
   // stubDrain fills queued bodies for STUB_SLICE_MS (one at least), then
-  // yields to the next frame. It reconciles only when a slice filled a card
-  // to mount (the anchor moved near it) and once when the queue empties.
+  // yields to a dedicated settle frame. Full reconciliation runs only for
+  // mounted cards and when the queue empties; every slice releases its anchor batch.
   function stubDrain() {
-    var st = stubSt(), t0 = stubNow(), mount = [], board = stubBoard(), any = false;
+    var st = stubSt(), t0 = stubNow(), mount = [], board = stubBoard(), any = false, count = 0;
+    var gen = BoardViewport.generation(), tok = stubSpan("boardStubFill");
+    stubBegin();
     while (st.queue.length && (!any || stubNow() - t0 < STUB_SLICE_MS)) {
       var t = stubDequeue(st.queue.shift()), r = stubFill(t, board);
-      any = true;
+      any = true; if (r) count++;
       if (r && r !== true) mount.push(r);
     }
-    if (mount.length || (!st.queue.length && st.filled)) stubSettle(mount);
-    stubDrainSchedule();
+    stubEnd(tok, { count: count, remaining: st.queue.length, generation: gen, slice: st.fillSlice++, cancelled: !stubCurrent(st, gen), reason: "drain" });
+    stubSettleSchedule(mount, !!mount.length || !st.queue.length || !!st.docked.length);
   }
   // stubFlush fills the queued body for k now, or with no k every queued
   // body (a jump or a search needs them all), and returns the count filled.
@@ -234,7 +327,13 @@
   // flushed on arrival, or null when no stub is left to hold it.
   function boardStubWait() {
     if (!boardStubs().length) return null;
-    return boardStubLoadAll().then(function (n) { return (n || 0) + stubFlush(); });
+    var st = stubSession();
+    if (st.wait) return st.wait;
+    var pending = st.wait = boardStubLoadAll().then(function (n) {
+      return stubCurrent(st, st.gen) ? (n || 0) + stubFlush() : 0;
+    });
+    pending.then(function () { if (st.wait === pending) st.wait = null; });
+    return pending;
   }
   if (window.WsBoardVirtual) {
     var stubLazySearch = window.WsBoardVirtual.hydrateLazySearch;
