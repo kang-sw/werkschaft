@@ -509,6 +509,86 @@ Verification boundary:
 - Browser captures of Tab 1 side by side with the mockup Tab 1 in dark and
   light at 1280 px and a narrow width.
 
+### Result (2431d0a40) - 2026-12-06
+
+Landed in three serial leaves on `impl/develop/empty-worst-sedan`:
+
+- `a3c5d68e6`: data plane. New pure `internal/wsinsights` package (hourly
+  bucket × workspace × harness × role counters, day × tool counters, log-scale
+  latency bins with interpolated p50/p95, the background_exit classifier, the
+  reviewer-verdict grammar on a spawned child's last turn reply). Three additive
+  `wsmeta` tables (`CREATE TABLE IF NOT EXISTS`, no schema bump; T0) with
+  atomic delta + cursor + prune writes and a once-at-startup load.
+  `wsdashboard/insights_host.go` registers its own ring observer, so ingest
+  works without the conversation index. It backfills each retained ring once
+  under its own cursor, flushes on a 30 s debounce and at shutdown, and prunes
+  at the day floor of `now - max(180d, sessionRetention())`.
+- `e0e474f94`: `GET /api/insights/overview` (range/role/workspace),
+  served from RAM. It covers worktree-collapsed workspace identity, installed
+  before backfill, and labels disambiguated by a parent segment. Background
+  project refresh runs at most 2 workspaces at a time and at most every 5 min,
+  using one `git cat-file --batch` process per workspace for the git window
+  and the ledger read at its review-track ref. Ticket directory counts are
+  kept with stale marking. Friction keyword counts come from the conversation
+  index full-text (FTS) search at refresh. Token and cost use the Telemetry
+  View D pricing path (parity test). The optional copy-returning daily-usage
+  source interface is nil until the retention ticket lands; it is tested with
+  a fake for workspace narrowing and the machine-wide-only unattributed row.
+  Metrics without a durable source are `null`.
+- `2431d0a40`: framed `/insights` page with a per-response nonce CSP and the
+  shell cached in RAM. TypeScript entry `frontend/src/insights-page.ts` and
+  `src/lib/insights/*` use a keyed DOM patcher and inline SVG charts. Three
+  tabs: Gallery and Viewer show empty states, and the generate button is
+  disabled with a tooltip. Also landed: `dashboard-insights.css`, a rail entry
+  next to the usage meter, and 150 `js.insights.*` keys in all 11 locale
+  tables.
+
+Verification (from `agents-plugin-tool/`):
+
+- Passing:
+  - `go test ./internal/wsinsights ./internal/wsmeta ./internal/wsconvidx ./internal/wsi18n`
+  - focused and `-race` `TestInsights*` selections
+  - `GOOS=windows go vet ./...`
+  - `npm run --prefix frontend verify` (1116 pass / 0 fail / 2 skip)
+  - `TestInsightsPageBrowser` (Chromium, dark/light × 1280/760)
+  - `TestCSSInfiniteAnimationBudget`, `TestCSSClassesDoNotCollideAcrossModules`
+- `go test ./internal/wsdashboard` fails only the nine tests that fail
+  identically on fork base `8f4ff7e96`, checked with a Go source overlay:
+  Lucide vendoring, two companion gesture tests, conversation follow, rail
+  icon, session script hooks, topic close, outbox, whiteboard-only.
+  `TestTestwaitRatchet` also fails on three pre-existing unused `wsawake`
+  baseline entries; that tree is unchanged from base.
+- T0 evidence: base `wsmeta/store.go:222-254` creates only known tables and
+  `snapshot.go:206` reads only named tables. The new tables are at
+  `store.go:264-277`, the writer and loader at `wsmeta/insights.go:43,108`.
+  `TestInsightsPriorSchemaWriterPreservesRowsAndCursor` runs old → new → old
+  usage write → new reopen with no loss.
+- Measured file operations (macOS fixture seams, supporting evidence):
+  - a steady ingest tick: 0 wrapper file operations + 1 WAL commit per dirty
+    flush
+  - an unchanged flush plus 30 reads: 0 operations, 0 commits
+  - 9 overview requests: 0 reads/stats/writes/spawns
+  - a framed `/insights` page: 4 operations, equal to the authenticated-404
+    baseline of the cookie guard itself
+- Visual comparison, captures in `/tmp/insights-captures/phase1/`:
+  - compared tab1-dark-1280 vs mock-tab1-dark-1280: match
+  - compared tab1-light-1280 vs mock-tab1-light-1280: match
+  - compared tab1-dark-760 vs mock-tab1-dark-760: match
+  - compared tab1-light-760 vs mock-tab1-light-760: match
+
+Decisions and deviations:
+
+- Tool hotspots and project cards are role-agnostic (`tool_role_scope="all"`,
+  `role_scope="all"`), because durable tool rows and git/ticket/ledger data
+  have no role dimension. Other ring counters filter by role.
+- Harness attribution is the backend at ingest time.
+- The verdict state persists only the pending classification until `RingTurn`,
+  never reply prose.
+- The tool KPI shows a failure-ratio bar instead of a sparkline, because the
+  API has no per-day tool series. The hour chart has one series and the harness
+  trend plots daily turns. TPS shows `—`.
+- Mockup review instruments are omitted (T8).
+
 ### Phase 2: Static report generation, storage, Gallery and Viewer
 
 Depends on Phase 1's landed Result. Implement T10 (steps 1, 2 and 4 for
