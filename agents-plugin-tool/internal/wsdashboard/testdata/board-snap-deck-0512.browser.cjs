@@ -342,6 +342,7 @@ function buildBootstrapScript(savedCards) {
       anchorInit();
       window.__testApi = {
         swapBoard: function (hash, html) { swap("board", hash, html, true); },
+        releaseBoard: function () { boardFlushViewed(true); },
         paletteRows: paletteRows,
         paletteHistory: paletteHistory,
         palettePick: palettePick,
@@ -424,8 +425,17 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       })
     ).join('\n');
 
-    const after = await page.evaluate((html) => {
+    const staged = await page.evaluate((html) => {
       window.__testApi.swapBoard('h-sse-8', html);
+      const live = window.WsOverview.previewNode();
+      return { streamText: live.querySelector('#e102').textContent, held: live.hasAttribute('data-board-held') };
+    }, updatedBoardHtml);
+    assert.equal(staged.streamText, 'StreamNote-1-rev-1-v1', 'popup draft stages changes to its topic');
+    assert.equal(staged.held, true, 'pending update is surfaced on the protected topic');
+
+    // Release staging explicitly to isolate frame graft and popup reanchoring.
+    const after = await page.evaluate(() => {
+      window.__testApi.releaseBoard();
       const live = window.WsOverview.previewNode();
       const ta = window.BoardPopupComposer.shared().getTextarea();
       return {
@@ -437,7 +447,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
         start: ta ? ta.selectionStart : -1,
         end: ta ? ta.selectionEnd : -1,
       };
-    }, updatedBoardHtml);
+    });
 
     assert.equal(after.hasOverviewLive, true, 'data-overview-live must survive frameGraft + WsCards.decorate');
     assert.ok(after.bodyHeight > 0, 'Quick Look preview body must stay visible (not refolded)');
