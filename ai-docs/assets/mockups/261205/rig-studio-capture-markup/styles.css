@@ -204,3 +204,11 @@ html[data-theme="light"] .composer { background: var(--wb-muted); }
   .tl-head .play { gap: 3px; }
   .tl-head .time { min-width: 74px; font-size: 10.5px; }
 }
+
+/* The transformed sheet lives in a dedicated clip, clear of all controls. */
+#markupStage { position: absolute; inset: 48px 10px 32px 60px; overflow: hidden; touch-action: none; overscroll-behavior: none; }
+#markupStage .sheet { left: 50%; top: 50%; transform-origin: center; will-change: transform; }
+#markupStage.can-pan, #markupStage.can-pan #ink { cursor: grab; }
+#markupStage.panning, #markupStage.panning #ink { cursor: grabbing; }
+.markup-actions { z-index: 2; }
+.zoom-reset { font-variant-numeric: tabular-nums; min-width: 76px; font-weight: 700; }
