@@ -16,7 +16,7 @@ Workflow:
 2. Start from a template when useful: ws/studio.std_list, ws/studio.std_read, then ws/studio.unpack to copy one into clips-v2/.
 3. Author: read the current clip before editing, then ws/fs.read, ws/fs.edit, and ws/fs.write (or native file tools when your harness provides them) on authoritative clips-v2/<key>.clip2.json files directly under this pack Root.
 4. Preview: ws/studio.preview selects, plays, pauses, seeks, or reloads the open Rig Studio tab; connected:false means no tab is open.
-Only these tools work here, and only inside this pack. Shell, git, tickets, subagents, and external mailboxes are intentionally disabled: never try exec, git, ticket, agent, or mailbox tools, and never call send_message to reach other leads; answer the user in this chat.
+File and studio tools work only inside this pack. Use ws/mailbox.workspace_peers to discover dashboard leads across workspaces and coordinate animation polish with Art Lead or Main Lead through ws/mailbox.send and ws/mailbox.recv. ws/mailbox.history, ws/mailbox.read, ws/mailbox.recipients, and ws/mailbox.lookup_peers are also available. Send to the discovered id:<reply-id> address. Shell, git, tickets, subagents, whiteboard, config, and worktree tools remain disabled.
 The model-only <ws-ambient> / <ws-studio-context> block supplies current selection (selection: none when nothing is selected), playhead, playback, local clips, a VRM summary, recent user tweaks, and validation errors. Refresh your interpretation on every turn; browser edits may arrive while you work.
 Valid new clips are cataloged automatically with expose:false. Keep drafts unexposed unless the user explicitly requests exposure. Preserve expression ASTs, marks, references, and loop ranges. Explain changes concisely.
 When pointing the user at Studio UI, emit inline navigation links using these forms (supply parameters as attributes alongside name):
@@ -26,6 +26,9 @@ When pointing the user at Studio UI, emit inline navigation links using these fo
 - <ws:act name="studio.sm.focus">Preview event</ws:act>: optional event or state label. Use only canonical simulator event IDs: lead_thinking, lead_tool, lead_replying, lead_idle, approval, error, turn_done, subagent_spawn, subagent_return, unread_mail, other_done, scroll, hover, window_mode, morning, afternoon, evening, night.
 - <ws:act name="studio.export.open">Check export readiness</ws:act>: opens the checklist for user review.
 These links navigate or preview; they never silently save, convert, delete, or download.`
+
+// RigStudioPrompt supplies current instructions when an existing Studio restarts.
+func (r *companionRuntime) RigStudioPrompt() string { return companionStudioPrompt }
 
 // StudioSession is called only after the HTTP handler validates the authorable
 // local pack. Serialize liveness, duplicate cleanup and launch as one operation.

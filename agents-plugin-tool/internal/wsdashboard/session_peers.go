@@ -72,14 +72,17 @@ func (d *Daemon) WorkspacePeers(replyID string) ([]SessionPeer, error) {
 		parent    string
 		child     bool
 		branch    string
+		companion string
 	}
 	inputs := make([]peerInput, 0, len(sessions))
 	caller := -1
 	now := d.index.opts.Now()
 	for _, session := range sessions {
 		reg := session.Registration
+		companion := ""
 		parent, child := reg.ParentReplyID, reg.Agent || reg.ParentReplyID != ""
 		if rec, ok := d.agentRecord(reg.ReplyID); ok {
+			companion = rec.CompanionRole
 			child = child || !rec.Lead || rec.Parent != nil
 			session.Registration = registrationClosedAt(reg, rec.ClosedAt)
 			if rec.Parent != nil {
@@ -95,7 +98,7 @@ func (d *Daemon) WorkspacePeers(replyID string) ([]SessionPeer, error) {
 		if !branchKnown && snap != nil && snap.Repo != nil && !snap.Repo.Detached {
 			branch = snap.Repo.Branch
 		}
-		inputs = append(inputs, peerInput{session, row, workspace, parent, child, branch})
+		inputs = append(inputs, peerInput{session, row, workspace, parent, child, branch, companion})
 		if reg.ReplyID == replyID {
 			caller = len(inputs) - 1
 		}
@@ -106,11 +109,20 @@ func (d *Daemon) WorkspacePeers(replyID string) ([]SessionPeer, error) {
 	self := inputs[caller]
 	for _, in := range inputs {
 		reg, row := in.session.Registration, in.row
-		if reg.ReplyID == replyID || reg.Unlisted || in.session.Hidden || !row.InSessionList() {
+		if reg.ReplyID == replyID || (reg.Unlisted && in.companion != "rig-studio") || in.session.Hidden || !row.InSessionList() {
 			continue
 		}
 		role := ""
-		if self.child {
+		if !self.child && !in.child && ((self.companion == "rig-studio" && in.companion == "") || (self.companion == "" && in.companion == "rig-studio")) {
+			// Studio and dashboard leads coordinate across workspace boundaries.
+			if row.Stopped() || reg.HostStopped {
+				continue
+			}
+			role = "dashboard-lead"
+			if in.companion == "rig-studio" {
+				role = "rig-studio"
+			}
+		} else if self.child {
 			switch {
 			case self.parent != "" && reg.ReplyID == self.parent:
 				role = "parent"
@@ -119,7 +131,7 @@ func (d *Daemon) WorkspacePeers(replyID string) ([]SessionPeer, error) {
 			default:
 				continue
 			}
-		} else if in.child || in.workspace != self.workspace {
+		} else if in.child || in.workspace != self.workspace || reg.Unlisted {
 			continue
 		}
 		status := "idle"
