@@ -421,6 +421,9 @@ func TestFSMockPreviewZoomBridgeInjectionAndByteSafety(t *testing.T) {
 	if res.StatusCode != http.StatusOK || !strings.Contains(frameBody, previewZoomBridgeScript+"</body></html>") {
 		t.Fatalf("iframe GET root = %d %q, want script injected before </body>", res.StatusCode, frameBody)
 	}
+	if !strings.Contains(frameBody, "deltaY:e.deltaY,deltaMode:e.deltaMode") || !strings.Contains(frameBody, "{wsPreviewZoom:0}") {
+		t.Fatalf("iframe GET root missing deltaY/deltaMode or Ctrl+0 reset in bridge: %q", frameBody)
+	}
 	if res.Header.Get("Vary") != "Origin" {
 		t.Fatalf("iframe Vary = %q, want Origin", res.Header.Get("Vary"))
 	}
