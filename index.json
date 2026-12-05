@@ -515,7 +515,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-05T00:02:57Z"
+        "touched_at": "2026-12-05T00:04:47Z",
+        "impl": {
+          "branch": "impl/develop/lance-shaky-wired"
+        }
       }
     }
   }
