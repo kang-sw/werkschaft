@@ -386,19 +386,6 @@
         }
       }
     },
-    "261123-bug-ws-dashboard-webview-idle-cpu": {
-      "registered_at": "2026-11-23T01:26:42Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-11-23T02:06:52Z",
-        "impl": {
-          "branch": "impl/develop/pout-mop-gravy"
-        }
-      }
-    },
     "261123-bug-ws-windows-test-env-failures": {
       "registered_at": "2026-11-22T17:27:57Z"
     },
@@ -506,17 +493,7 @@
       }
     },
     "261205-feat-board-unified-note-popup-and-voice-provenance": {
-      "registered_at": "2026-12-04T22:03:48Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T00:04:47Z",
-        "impl": {
-          "branch": "impl/develop/lance-shaky-wired"
-        }
-      }
+      "registered_at": "2026-12-04T22:03:48Z"
     },
     "261205-feat-pinned-gallery-launcher-terrace-dock-ui": {
       "registered_at": "2026-12-05T02:07:06Z",
