@@ -43,7 +43,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
       window.__dockHour=bg==='night'?23:bg==='dusk'?19:12;
       window.__dockUI=WsGalLaunch.attach({host,t:k=>strings[k]||k,icon:n=>WsCards.icon(n),
         globalEnabled:true,onTerm:p=>{window.__dockLaunch.push(p);return {id:'term'};},
-        onFiles:p=>({id:'files'}),onWeb:p=>({id:'web'}),
+        onFiles:p=>{window.__dockLaunch.push(p);return {id:'files'};},onWeb:p=>{window.__dockLaunch.push(p);return {id:'web'};},
         onLaunch:p=>({id:'launched'}),onGlobalLaunch:p=>{window.__dockLaunch.push(p);return {ok:true};},
         toast:s=>window.__dockToast.push(s),
         ...(tools===undefined?{}:{tools:tools.map(id=>({id,label:id,global:true,run:ctx=>ctx.done()}))}),
@@ -147,6 +147,25 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
   for(const tools of [['one'],['one','two'],['one','two','three'],['one','two','three','four','five']]) for(const width of [680,460]) {
     await mount('en','dark',width,'off',tools); await geometry(width,tools.length);
   }
+  // Real Chromium hit tests and submissions with the chip seated above the dock.
+  for (const width of [680,1240]) {
+    await mount('en','dark',width,'day');
+    if (width===1240) await host.evaluate(el=>el.setAttribute('data-chip-above',''));
+    for (const tool of ['web','files']) {
+      await page.evaluate(()=>window.__dockUI.setTarget('global'));
+      await host.locator('[data-tool='+tool+']').click();
+      const form=host.locator(tool==='web'?'.gl-form:not(.gl-files-form)':'.gl-files-form');
+      await form.locator('.gl-in').fill(tool==='web'?'https://example.com':'/tmp');
+      const go=form.locator('.gl-go');
+      assert.equal(await go.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;
+      }),true,'Open is unobstructed by scenery chip: '+tool+' at '+width);
+      const before=await page.evaluate(()=>window.__dockLaunch.length);
+      await go.click();
+      await page.waitForFunction(n=>window.__dockLaunch.length>n,before);
+    }
+  }
   // Readiness in Session determines whether the Global terminal placeholder exists.
   await mount('en','dark',680,'off');
   await page.evaluate(()=>{window.__oldTerm=window.WsTerm;window.WsTerm=null;});
@@ -163,22 +182,24 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
   await tab.emulateMedia({reducedMotion:'no-preference'});
   await mount('en','dark',680,'day');
   await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas').dataset.sceneryFrames>=3);
-  const cdp=await context.newCDPSession(tab); await cdp.send('Performance.enable');
-  const read=async()=>{
-    const m=Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(x=>[x.name,x.value]));
-    const frames=await host.locator('canvas').getAttribute('data-scenery-frames');
-    return {task:m.TaskDuration,stamp:m.Timestamp,frames:+frames};
-  };
   const bench=[];
-  for(const blur of [true,false]) {
-    await dock.evaluate((el,blur)=>{el.style.backdropFilter=blur?'':'none';el.style.webkitBackdropFilter=blur?'':'none';},blur);
-    await chip.evaluate((el,blur)=>{el.style.backdropFilter=blur?'':'none';el.style.webkitBackdropFilter=blur?'':'none';},blur);
-    const a=await read();
-    // The active state above is established; this window measures CPU and frames.
-    await page.evaluate(()=>new Promise(r=>setTimeout(r,1000)));
-    const b=await read(); bench.push({blur,wallSeconds:b.stamp-a.stamp,taskSeconds:b.task-a.task,frames:b.frames-a.frames});
+  if (process.env.WS_BENCH_TIMING==='1') {
+    const cdp=await context.newCDPSession(tab); await cdp.send('Performance.enable');
+    const read=async()=>{
+      const m=Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(x=>[x.name,x.value]));
+      const frames=await host.locator('canvas').getAttribute('data-scenery-frames');
+      return {task:m.TaskDuration,stamp:m.Timestamp,frames:+frames};
+    };
+    for(const blur of [true,false]) {
+      await dock.evaluate((el,blur)=>{el.style.backdropFilter=blur?'':'none';el.style.webkitBackdropFilter=blur?'':'none';},blur);
+      await chip.evaluate((el,blur)=>{el.style.backdropFilter=blur?'':'none';el.style.webkitBackdropFilter=blur?'':'none';},blur);
+      const a=await read();
+      // The active state above is established; this window measures CPU and frames.
+      await page.evaluate(()=>new Promise(r=>setTimeout(r,1000)));
+      const b=await read(); bench.push({blur,wallSeconds:b.stamp-a.stamp,taskSeconds:b.task-a.task,frames:b.frames-a.frames});
+    }
+    await cdp.detach();
   }
-  await cdp.detach();
   await host.locator('.gl-scenery-toggle').click();
   assert.equal(await host.locator('canvas').count(),0,'OFF releases the rendering context');
   const offProbe=await page.evaluate(()=>new Promise(resolve=>{
