@@ -179,7 +179,14 @@
       method: "PUT", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ binding_mode: binding })
     }).then(function (response) {
-      if (!response.ok) throw new Error("Binding update refused");
+      if (!response.ok) {
+        var error = new Error("Binding update refused");
+        error.status = response.status;
+        return response.json().catch(function () { return null; }).then(function (body) {
+          if (body && body.error && typeof body.error.code === "string") error.code = body.error.code;
+          throw error;
+        });
+      }
       return response.json();
     }).then(function (body) {
       var entry = body.entry;

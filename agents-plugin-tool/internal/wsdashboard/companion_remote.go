@@ -152,3 +152,32 @@ func (d *Daemon) remoteClosedBrainOff(id string, mode wsremote.BindingMode) bool
 	binding, err := s.GetBinding(id)
 	return err == nil && binding == wsremote.RemoteBound
 }
+
+// RemoteSessionWakeable is the idle-timeout exception shared by directory
+// rendering and ingress. All state is read from existing memory projections.
+func (d *Daemon) RemoteSessionWakeable(id string) bool {
+	if d == nil || d.index == nil {
+		return false
+	}
+	host, ok := d.agents.(AgentMetadataHost)
+	if !ok {
+		return false
+	}
+	rec, found := host.AgentRecord(id)
+	if !found || !rec.Lead || rec.Parent != nil || rec.ClosedAt != "" || rec.HandedOffAt != "" {
+		return false
+	}
+	if rec.CompanionRole != "" && !d.CompanionRemoteEligible(id) {
+		return false
+	}
+	s, ok := d.index.Session(id)
+	if !ok || !s.Hosted || !s.HostStopped || s.HostExitReason != "idle_timeout" || s.EndedAt != "" || s.Lifecycle == SessionArchived || s.Lifecycle == SessionPendingDeletion || s.Hidden {
+		return false
+	}
+	bindings := d.companionRemoteBindings.Load()
+	if bindings == nil {
+		return false
+	}
+	mode, err := bindings.GetBinding(id)
+	return err == nil && mode == wsremote.RemoteBound
+}

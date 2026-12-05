@@ -179,6 +179,9 @@ func TestCompanionRemoteStartupReattachDirectory(t *testing.T) {
 			}
 			for _, entry := range entries {
 				if entry.SessionReplyID == brain.ReplyID {
+					if entry.SessionLabel != "Companion Brain" {
+						t.Fatalf("Brain label=%q", entry.SessionLabel)
+					}
 					if entry.BindingMode != wsremote.RemoteBound {
 						t.Fatalf("published Brain binding=%s", entry.BindingMode)
 					}

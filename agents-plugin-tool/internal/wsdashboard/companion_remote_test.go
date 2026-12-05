@@ -320,3 +320,167 @@ func TestCompanionRemoteInitAndShellHydration(t *testing.T) {
 		t.Fatalf("carry-over init=%+v", got)
 	}
 }
+
+func TestCompanionRemoteIdleTimeoutDirectory(t *testing.T) {
+	f, h, cfg := companionRemoteFixture(t)
+	putRemoteBrain(f, h, "brain", "companion-work")
+	f.d.SetCompanionBrainReplyID("brain")
+	base, _ := f.d.index.Session("brain")
+	base.HostStopped = true
+	base.HostExitReason = "idle_timeout"
+	base.Lifecycle = SessionStopped
+	base.Live = false
+	for _, tc := range []struct {
+		name        string
+		mode        wsremote.BindingMode
+		change      func(*Session)
+		off, closed bool
+		want        bool
+	}{
+		{name: "idle bound", mode: wsremote.RemoteBound, want: true},
+		{name: "unbound", mode: wsremote.Unbound},
+		{name: "local only", mode: wsremote.LocalOnly},
+		{name: "off", mode: wsremote.RemoteBound, off: true},
+		{name: "closed", mode: wsremote.RemoteBound, closed: true},
+		{name: "process exit", mode: wsremote.RemoteBound, change: func(s *Session) { s.HostExitReason = "child_exited" }},
+		{name: "running", mode: wsremote.RemoteBound, change: func(s *Session) { s.HostStopped = false; s.Live = true; s.Lifecycle = SessionActiveOn }},
+		{name: "ended", mode: wsremote.RemoteBound, change: func(s *Session) { s.EndedAt = "closed" }},
+		{name: "hidden", mode: wsremote.RemoteBound, change: func(s *Session) { s.Hidden = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := base
+			if tc.change != nil {
+				tc.change(&s)
+			}
+			remotePutSession(f.d, s)
+			cfg.Level = CompanionLevelMessenger
+			if tc.off {
+				cfg.Level = CompanionLevelOff
+			}
+			if err := f.d.refreshCompanion(); err != nil {
+				t.Fatal(err)
+			}
+			rec := h.records["brain"]
+			rec.ClosedAt = ""
+			if tc.closed {
+				rec.ClosedAt = "closed"
+			}
+			h.records["brain"] = rec
+			if err := f.mail.SetBinding("brain", tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.d.RemoteSessionWakeable("brain"); got != tc.want {
+				t.Fatalf("wakeable=%v want=%v", got, tc.want)
+			}
+			raw, err := f.bridge.InitialLocalSnapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var snapshot wsremote.DirectorySnapshotEnvelope
+			if err := json.Unmarshal(raw, &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			rows := snapshot.Entries
+			var httpRows struct {
+				Entries []wsremote.SessionDirectoryEntry `json:"entries"`
+			}
+			response := remoteRequest(t, f.d, "GET", "sessions", "")
+			if response.Code != 200 {
+				t.Fatalf("sessions status=%d body=%s", response.Code, response.Body.String())
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &httpRows); err != nil {
+				t.Fatal(err)
+			}
+			rows = append(rows, httpRows.Entries...)
+			for _, row := range rows {
+				if row.SessionReplyID == "brain" && (row.SessionLabel != "Companion Brain" || row.RemoteWakeable != tc.want) {
+					t.Fatalf("directory=%+v", row)
+				}
+			}
+		})
+	}
+}
+
+func TestRemoteSessionLeadIdleTimeoutDirectory(t *testing.T) {
+	f, h, cfg := companionRemoteFixture(t)
+	putRemoteBrain(f, h, "brain", "")
+	rec := h.records["brain"]
+	rec.CompanionRole = ""
+	h.records["brain"] = rec
+	f.d.SetCompanionBrainReplyID("brain")
+	base, _ := f.d.index.Session("brain")
+	base.Unlisted = false
+	base.HostStopped = true
+	base.HostExitReason = "idle_timeout"
+	base.Lifecycle = SessionStopped
+	base.Live = false
+	for _, tc := range []struct {
+		name        string
+		mode        wsremote.BindingMode
+		change      func(*Session)
+		off, closed bool
+		want        bool
+	}{
+		{name: "idle bound", mode: wsremote.RemoteBound, want: true},
+		{name: "unbound", mode: wsremote.Unbound},
+		{name: "local only", mode: wsremote.LocalOnly},
+		{name: "off", mode: wsremote.RemoteBound, off: true, want: true},
+		{name: "closed", mode: wsremote.RemoteBound, closed: true},
+		{name: "process exit", mode: wsremote.RemoteBound, change: func(s *Session) { s.HostExitReason = "child_exited" }},
+		{name: "running", mode: wsremote.RemoteBound, change: func(s *Session) { s.HostStopped = false; s.Live = true; s.Lifecycle = SessionActiveOn }},
+		{name: "ended", mode: wsremote.RemoteBound, change: func(s *Session) { s.EndedAt = "closed" }},
+		{name: "hidden", mode: wsremote.RemoteBound, change: func(s *Session) { s.Hidden = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := base
+			if tc.change != nil {
+				tc.change(&s)
+			}
+			remotePutSession(f.d, s)
+			cfg.Level = CompanionLevelMessenger
+			if tc.off {
+				cfg.Level = CompanionLevelOff
+			}
+			if err := f.d.refreshCompanion(); err != nil {
+				t.Fatal(err)
+			}
+			rec := h.records["brain"]
+			rec.ClosedAt = ""
+			if tc.closed {
+				rec.ClosedAt = "closed"
+			}
+			h.records["brain"] = rec
+			if err := f.mail.SetBinding("brain", tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.d.RemoteSessionWakeable("brain"); got != tc.want {
+				t.Fatalf("wakeable=%v want=%v", got, tc.want)
+			}
+			raw, err := f.bridge.InitialLocalSnapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var snapshot wsremote.DirectorySnapshotEnvelope
+			if err := json.Unmarshal(raw, &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			rows := snapshot.Entries
+			var httpRows struct {
+				Entries []wsremote.SessionDirectoryEntry `json:"entries"`
+			}
+			response := remoteRequest(t, f.d, "GET", "sessions", "")
+			if response.Code != 200 {
+				t.Fatalf("sessions status=%d body=%s", response.Code, response.Body.String())
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &httpRows); err != nil {
+				t.Fatal(err)
+			}
+			rows = append(rows, httpRows.Entries...)
+			for _, row := range rows {
+				if row.SessionReplyID == "brain" && (row.SessionLabel != base.Label || row.RemoteWakeable != tc.want) {
+					t.Fatalf("directory=%+v", row)
+				}
+			}
+		})
+	}
+}

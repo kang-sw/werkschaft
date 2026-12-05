@@ -69,30 +69,36 @@ import {
     if (busy || !w.wsRemoteBinding) return;
     busy = true; render();
     try {
-      let launched = false;
-      if (!state.replyId) {
+      const resolveBrain = async () => {
         const info = await json("/api/companion/brain");
         if (!info.replyId) throw new Error("Brain unavailable");
         state = companionRemoteApplyReplyId(state, info.replyId, getBinding);
-        launched = true;
-      }
-      if (!getBinding(state.replyId) && w.wsRemoteBinding.refresh) {
-        await w.wsRemoteBinding.refresh(launched);
-      }
+        await w.wsRemoteBinding!.refresh?.(true);
+      };
+      if (!state.replyId || !getBinding(state.replyId)) await resolveBrain();
       const plan = companionRemotePlanAction(state, getBinding);
       state = plan.state;
       const desired = plan.desired;
       render();
       if (desired === "remote_bound" && !await w.wsConfirm(t("confirm"), { tone: "primary", accept: t("accept"), cancel: t("cancel"), opener })) return;
       // Read the current target after confirmation: a handoff may replace it.
-      if (!state.replyId) {
-        const info = await json("/api/companion/brain");
-        if (!info.replyId) throw new Error("Brain unavailable");
-        state = companionRemoteApplyReplyId(state, info.replyId, getBinding);
-      }
+      if (!state.replyId || !getBinding(state.replyId)) await resolveBrain();
       if (!state.replyId) throw new Error("Brain unavailable");
-      await w.wsRemoteBinding.set(state.replyId, desired);
-      state = { replyId: state.replyId, enabled: desired === "remote_bound" }; sync();
+      let target = state.replyId;
+      try {
+        await w.wsRemoteBinding.set(target, desired);
+      } catch (error) {
+        const refusal = error as { status?: number; code?: string } | null;
+        if (refusal?.status !== 404 || refusal.code !== "unknown_session") throw error;
+        // The Brain can be replaced between directory resolution and mutation.
+        await resolveBrain();
+        if (!state.replyId) throw new Error("Brain unavailable");
+        target = state.replyId;
+        await w.wsRemoteBinding.set(target, desired);
+      }
+      state = companionRemoteApplyReplyId(state, state.replyId, getBinding);
+      if (state.replyId === target) state = { replyId: target, enabled: desired === "remote_bound" };
+      sync();
       if (state.enabled) {
         try {
           const status = await json("/api/remote/serve/status");

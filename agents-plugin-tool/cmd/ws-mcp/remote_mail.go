@@ -82,6 +82,9 @@ func (m *remoteMailbox) classify(id string) wsremote.SessionClass {
 	if indexed && !d.RemoteSessionAdmissionAllowed(session) {
 		return wsremote.Ineligible
 	}
+	if d.RemoteSessionWakeable(id) {
+		return wsremote.AutoWake
+	}
 	return classifyRemoteSession(session, indexed, func() (wsremote.SessionClass, bool) { return m.runner.RemoteSessionClass(id) })
 }
 
