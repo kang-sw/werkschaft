@@ -580,6 +580,7 @@ func ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line string, environ []
 	}
 	env := readOnlyEnvironment(environ)
 	parts := make([]string, 0, len(segs))
+	var programs []string
 	for _, seg := range segs {
 		argv := make([]string, len(seg.words))
 		for i, w := range seg.words {
@@ -591,6 +592,7 @@ func ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line string, environ []
 		if err := checkReadOnlyArgvReach(argv, reach.Programs); err != nil {
 			return HostedLaunch{}, err
 		}
+		programs = append(programs, argv[0])
 		bin, err := resolveReadOnly(argv[0], env)
 		if err != nil {
 			return HostedLaunch{}, err
@@ -615,7 +617,7 @@ func ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line string, environ []
 	if base := strings.ToLower(filepath.Base(shellArgv[0])); strings.HasPrefix(base, "bash") {
 		shellArgv = append([]string{shellArgv[0], "--noprofile", "--norc"}, shellArgv[1:]...)
 	}
-	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, ExtraRoots: reach.Roots, ReadOnly: true, Environ: env, Argv: shellArgv, Display: line, Command: line, Shell: shellArgv[0]}, nil
+	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, ExtraRoots: reach.Roots, ReadOnly: true, Environ: env, Argv: shellArgv, requestedPrograms: programs, Display: line, Command: line, Shell: shellArgv[0]}, nil
 }
 
 // ReadOnlyArgvLaunch is the exec.run launch of a read-only worker: argv's
@@ -643,5 +645,5 @@ func ReadOnlyArgvLaunchReach(owner, tool, root, cwd string, argv []string, envir
 		return HostedLaunch{}, err
 	}
 	run := append([]string{bin}, argv[1:]...)
-	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, ExtraRoots: reach.Roots, ReadOnly: true, Environ: env, Argv: run}, nil
+	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, ExtraRoots: reach.Roots, ReadOnly: true, Environ: env, Argv: run, requestedPrograms: []string{argv[0]}}, nil
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,6 +90,19 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			release, err := h.opts.Sessions.LockExecAuthority(owner.ID)
 			if err != nil {
 				return nil, err
+			}
+			if req.CurrentReach != nil {
+				reach := req.CurrentReach()
+				if !withinLaunchRoots(realRoot, realCwd, reach.Roots) {
+					release()
+					return nil, errors.New("permission denied: the working directory is outside the session's current granted reach")
+				}
+				for _, program := range req.requestedPrograms {
+					if !ReadOnlyProgramAllowed(program) && !slices.Contains(reach.Programs, program) {
+						release()
+						return nil, refuse("program %q is no longer an allowed read command", program)
+					}
+				}
 			}
 			if explicit && req.ModelAuthority == nil {
 				return release, nil

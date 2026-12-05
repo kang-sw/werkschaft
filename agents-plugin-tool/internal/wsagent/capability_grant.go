@@ -77,7 +77,11 @@ func (g capabilityGrants) appliedLevel() PermissionLevel {
 // grantCeiling mirrors agentCeiling's detached lead fallback, using resident
 // permission state only. Grant validation must not refresh a legacy sidecar.
 func (r *Runner) grantCeiling(parent ParentRef) (PermissionLevel, error) {
-	rec, ok := r.memoryRecordOf(parent.ReplyID)
+	return r.grantCeilingWith(parent, r.grantRecordOf)
+}
+
+func (r *Runner) grantCeilingWith(parent ParentRef, lookup func(string) (Record, bool)) (PermissionLevel, error) {
+	rec, ok := lookup(parent.ReplyID)
 	if parent.Kind == ParentLead && (!ok || !rec.Lead) {
 		return PermissionWorkdirWrite, nil
 	}

@@ -965,6 +965,11 @@ type HostedLaunch struct {
 	ApproveModel func(context.Context, HostedCall, bool) (explicit bool, err error)
 	// ModelAuthority checks the live model binding before a recorded launch.
 	ModelAuthority func() (immediate bool, err error)
+	// CurrentReach reads live grants from memory under LockExecAuthority.
+	// It must not acquire the admission guard again or the hosted job mutex.
+	CurrentReach func() Reach
+	// requestedPrograms preserves bare names before executable resolution.
+	requestedPrograms []string
 	// OnConvert runs once when a still-running job converts to async, before
 	// the job owes its completion notice, so a caller can make the exec id
 	// visible ahead of the first notice admission: the job is not eligible for

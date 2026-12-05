@@ -483,7 +483,8 @@ type Runner struct {
 	mu                   sync.Mutex
 	convs                map[string]*conv
 	closed               map[string]Record
-	nativeDiscardStartup []Record // mu; protects not-yet-loaded startup references
+	grantStartupRecords  map[string]Record // mu; canonical roots for pre-publication grant validation
+	nativeDiscardStartup []Record          // mu; protects not-yet-loaded startup references
 	closedIndex          map[string]closedSummary
 	closedRev            uint64
 	closedCold           list.List

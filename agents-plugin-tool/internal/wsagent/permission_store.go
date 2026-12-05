@@ -30,8 +30,9 @@ type permissionSelection struct {
 	// a pre-provenance sidecar, whose missing member must retain old behavior.
 	delegatedSet bool
 	// rawBody preserves unknown JSON members across SQLite permission updates.
-	rawBody []byte
-	grants  capabilityGrants
+	rawBody               []byte
+	grants                capabilityGrants
+	grantRecoveryNarrowed bool // RAM-only: recovered holder may retain removed native reach
 	// grantLaunchLevel is the immutable authority of the durable MCP binding.
 	grantLaunchLevel PermissionLevel
 	err              error

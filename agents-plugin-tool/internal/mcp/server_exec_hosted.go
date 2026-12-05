@@ -164,6 +164,10 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		}
 	}
 	req.ExtraRoots = reach.Roots
+	req.CurrentReach = func() execjob.Reach {
+		grants := s.fileWrites.CurrentGrants()
+		return execjob.Reach{Roots: grants.ReadRoots, Programs: grants.Programs}
+	}
 	req.Async = boolArgument(args["async"])
 	req.StdinOpen = boolArgument(args["stdin_open"])
 	if stdin, ok := args["stdin"].(string); ok {
