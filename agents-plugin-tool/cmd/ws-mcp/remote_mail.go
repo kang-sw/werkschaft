@@ -79,10 +79,8 @@ func (m *remoteMailbox) classify(id string) wsremote.SessionClass {
 	}
 	// Explicit indexed closure/stopped state wins even over a retained runner.
 	session, indexed := d.Index().Session(id)
-	if indexed {
-		if !d.RemoteSessionAdmissionAllowed(id) {
-			return wsremote.Ineligible
-		}
+	if indexed && !d.RemoteSessionAdmissionAllowed(session) {
+		return wsremote.Ineligible
 	}
 	return classifyRemoteSession(session, indexed, func() (wsremote.SessionClass, bool) { return m.runner.RemoteSessionClass(id) })
 }
@@ -95,10 +93,10 @@ func (m *remoteMailbox) CompanionRemoteEligible(id string) bool {
 
 func classifyRemoteSession(session wsdashboard.Session, indexed bool, owner func() (wsremote.SessionClass, bool)) wsremote.SessionClass {
 	if indexed {
-		if session.Hidden {
+		if session.Hidden || session.Lifecycle == wsdashboard.SessionArchived {
 			return wsremote.Ineligible
 		}
-		if session.EndedAt != "" || session.Lifecycle == wsdashboard.SessionStopped {
+		if session.EndedAt != "" || session.Lifecycle == wsdashboard.SessionStopped || session.Lifecycle == wsdashboard.SessionPendingDeletion {
 			return wsremote.Stopped
 		}
 	}
@@ -108,7 +106,7 @@ func classifyRemoteSession(session wsdashboard.Session, indexed bool, owner func
 	if !indexed {
 		return wsremote.Ineligible
 	}
-	if !session.Live || session.Lifecycle == wsdashboard.SessionPendingDeletion {
+	if !session.Live {
 		return wsremote.Stopped
 	}
 	if session.Hosted {

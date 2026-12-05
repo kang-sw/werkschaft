@@ -87,6 +87,31 @@ func TestCompanionRemoteDirectoryOnlyActiveBrain(t *testing.T) {
 			t.Fatalf("unsafe Brain listed: %+v", s)
 		}
 	}
+	// Ended/pending-deletion listed sessions stay out of the directory while
+	// remaining admissible so remote mail classifies them as SessionStopped.
+	endedListed := remoteTestSession("listed-ended", f.d.dir)
+	endedListed.EndedAt = "2026-12-05T09:00:00Z"
+	endedListed.Live = false
+	endedListed.Lifecycle = SessionPendingDeletion
+	if (remoteSessionDirectory{d: f.d}).eligible(endedListed) {
+		t.Fatal("ended listed session remained in directory")
+	}
+	if !f.d.RemoteSessionAdmissionAllowed(endedListed) {
+		t.Fatal("ended listed session blocked before Stopped classification")
+	}
+	// Identity/visibility denials still beat pending-deletion.
+	for _, denied := range []Session{
+		{Registration: Registration{ReplyID: "studio", EndedAt: "2026-12-05T09:00:00Z"}, Lifecycle: SessionPendingDeletion},
+		{Registration: Registration{ReplyID: "body", EndedAt: "2026-12-05T09:00:00Z"}, Lifecycle: SessionPendingDeletion},
+		{Registration: Registration{ReplyID: "prior", Unlisted: true, EndedAt: "2026-12-05T09:00:00Z"}, Lifecycle: SessionPendingDeletion},
+		{Registration: Registration{ReplyID: "unlisted", Unlisted: true, EndedAt: "2026-12-05T09:00:00Z"}, Lifecycle: SessionPendingDeletion},
+		{Registration: Registration{ReplyID: "child", ParentReplyID: "parent", EndedAt: "2026-12-05T09:00:00Z"}, Lifecycle: SessionPendingDeletion},
+		{Registration: Registration{ReplyID: "archived"}, Hidden: true, Lifecycle: SessionArchived},
+	} {
+		if f.d.RemoteSessionAdmissionAllowed(denied) {
+			t.Fatalf("ineligible session allowed: %+v", denied)
+		}
+	}
 }
 
 func TestCompanionRemoteBindingAndDirectoryTransitions(t *testing.T) {

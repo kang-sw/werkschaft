@@ -513,15 +513,23 @@ func TestRemoteMailClassifyBranches(t *testing.T) {
 		name    string
 		session wsdashboard.Session
 		indexed bool
+		owned   bool
 		want    wsremote.SessionClass
 	}{
-		{"hidden", wsdashboard.Session{Hidden: true, Live: true}, true, wsremote.Ineligible},
-		{"unindexed", wsdashboard.Session{Live: true}, false, wsremote.Ineligible},
-		{"not-live", wsdashboard.Session{}, true, wsremote.Stopped},
-		{"hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Live: true}, true, wsremote.Ineligible},
+		{"hidden", wsdashboard.Session{Hidden: true, Live: true}, true, false, wsremote.Ineligible},
+		{"archived", wsdashboard.Session{Lifecycle: wsdashboard.SessionArchived, Live: true}, true, true, wsremote.Ineligible},
+		{"unindexed", wsdashboard.Session{Live: true}, false, false, wsremote.Ineligible},
+		{"not-live", wsdashboard.Session{}, true, false, wsremote.Stopped},
+		{"pending-deletion-hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Lifecycle: wsdashboard.SessionPendingDeletion}, true, true, wsremote.Stopped},
+		{"hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Live: true}, true, false, wsremote.Ineligible},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := classifyRemoteSession(tc.session, tc.indexed, func() (wsremote.SessionClass, bool) { return "", false })
+			got := classifyRemoteSession(tc.session, tc.indexed, func() (wsremote.SessionClass, bool) {
+				if tc.owned {
+					return wsremote.AutoWake, true
+				}
+				return "", false
+			})
 			if got != tc.want {
 				t.Fatalf("got %s want %s", got, tc.want)
 			}

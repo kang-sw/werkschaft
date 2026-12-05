@@ -61,20 +61,17 @@ func (p remoteSessionDirectory) GetSession(id string) (wsremote.SessionDirectory
 // eligible keeps every directory consumer on the same top-level address book.
 // All checks use RAM projections; stopped hosted conversations remain addressable.
 func (p remoteSessionDirectory) eligible(s Session) bool {
-	if !s.Hosted && (s.EndedAt != "" || !s.Live) {
+	if !s.Hosted && (s.EndedAt != "" || !s.Live) || s.Lifecycle == SessionPendingDeletion {
 		return false
 	}
 	return p.admissible(s)
 }
 
 // RemoteSessionAdmissionAllowed applies the directory's identity and visibility
-// policy while retaining the classifier's existing stopped-session result.
-func (d *Daemon) RemoteSessionAdmissionAllowed(id string) bool {
-	if d.index == nil {
-		return false
-	}
-	s, ok := d.index.Session(id)
-	return ok && (remoteSessionDirectory{d: d}).admissible(s)
+// policy to an indexed Session while retaining the classifier's stopped-session
+// result for ended or pending-deletion sessions.
+func (d *Daemon) RemoteSessionAdmissionAllowed(s Session) bool {
+	return d != nil && (remoteSessionDirectory{d: d}).admissible(s)
 }
 
 func (p remoteSessionDirectory) admissible(s Session) bool {
@@ -86,8 +83,7 @@ func (p remoteSessionDirectory) admissible(s Session) bool {
 	if role != "" && !brain {
 		return false
 	}
-	if s.Hidden || s.Unlisted && !brain ||
-		s.Lifecycle == SessionArchived || s.Lifecycle == SessionPendingDeletion {
+	if s.Hidden || s.Unlisted && !brain || s.Lifecycle == SessionArchived {
 		return false
 	}
 	return !sessionIsChild(s, p.d.cardBound, p.d.agents)
