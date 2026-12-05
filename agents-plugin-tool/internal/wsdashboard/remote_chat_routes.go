@@ -99,7 +99,13 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 	} else if s.Hosted {
 		mode = wsremote.AutoWake
 	}
-	stopped = stopped || mode == wsremote.Stopped
+	wakeable := p.d.RemoteSessionWakeable(s.ReplyID)
+	if wakeable {
+		mode = wsremote.AutoWake
+		stopped = false
+	} else {
+		stopped = stopped || mode == wsremote.Stopped
+	}
 	workspace, worktree, plain := p.workspace(s.Registration)
 	dir, branch, ok := p.d.rail.cachedWorktreeInfo(worktree)
 	if !ok {
@@ -118,10 +124,15 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 			updated = at
 		}
 	}
+	label := s.Label
+	if p.d.remoteCompanionRole(s.ReplyID) == "companion-work" {
+		label = "Companion Brain"
+	}
 	return wsremote.SessionDirectoryEntry{
-		WorkspaceKey: remoteDirectoryKey(workspace), WorkspaceName: remoteDirectoryName(workspace),
+		RemoteWakeable: wakeable,
+		WorkspaceKey:   remoteDirectoryKey(workspace), WorkspaceName: remoteDirectoryName(workspace),
 		WorktreeKey: remoteDirectoryKey(worktree), IsRoot: !plain && samePath(workspace, worktree), IsPlainFolder: plain,
-		SessionReplyID: s.ReplyID, SessionLabel: s.Label, DirName: dir, BranchName: branch,
+		SessionReplyID: s.ReplyID, SessionLabel: label, DirName: dir, BranchName: branch,
 		Harness: s.Harness, Hosted: s.Hosted, BindingMode: wsremote.Unbound,
 		DeliveryMode: mode, TurnState: state, Status: status, UpdatedAt: updated,
 	}

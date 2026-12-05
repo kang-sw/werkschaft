@@ -28,7 +28,7 @@ func TestSessionLifecycleDerivationContract(t *testing.T) {
 		{"stale hosted running", Registration{Hosted: true, HeartbeatAt: stale, HostPID: 123}, false, SessionActiveOn},
 		{"stale hosted asleep", Registration{Hosted: true, HeartbeatAt: stale, HostStopped: true}, false, SessionAsleep},
 		{"hosted process exit", Registration{Hosted: true, HeartbeatAt: fresh, HostStopped: true, HostExitReason: "child_exited"}, false, SessionStopped},
-		{"hosted idle timeout", Registration{Hosted: true, HeartbeatAt: fresh, HostStopped: true, HostExitReason: "idle_timeout"}, false, SessionStopped},
+		{"hosted idle timeout", Registration{Hosted: true, HeartbeatAt: fresh, HostStopped: true, HostExitReason: "idle_timeout"}, false, SessionAsleep},
 		{"hosted user stop", Registration{Hosted: true, HeartbeatAt: fresh, HostStopped: true, HostExitReason: "stop"}, false, SessionAsleep},
 		{"clean external exit", Registration{HeartbeatAt: fresh, EndedAt: fresh}, false, SessionPendingDeletion},
 		{"retired worker", Registration{Agent: true, HeartbeatAt: fresh, EndedAt: fresh}, false, SessionPendingDeletion},

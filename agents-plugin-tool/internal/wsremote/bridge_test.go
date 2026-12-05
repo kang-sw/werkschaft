@@ -2099,3 +2099,49 @@ func TestBridgeVerifyPendingSerializesWithUpdateServeConfig(t *testing.T) {
 		t.Fatal("direct config kept CF ownership")
 	}
 }
+
+func TestRemoteSessionWakeableSnapshotAndBindingFilter(t *testing.T) {
+	f := newBridgeTestFixture(t, false)
+	f.start()
+	f.directory.mu.Lock()
+	f.directory.entries[0].SessionLabel = "Companion Brain"
+	f.directory.entries[0].RemoteWakeable = true
+	f.directory.mu.Unlock()
+	for _, mode := range []BindingMode{Unbound, RemoteBound, LocalOnly, Unbound} {
+		if err := f.mailbox.SetBinding("session", mode); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := f.bridge.InitialLocalSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var snapshot DirectorySnapshotEnvelope
+		if err := json.Unmarshal(raw, &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, entry := range snapshot.Entries {
+			if entry.SessionReplyID == "session" {
+				found = true
+				if entry.SessionLabel != "Companion Brain" || entry.RemoteWakeable != (mode == RemoteBound) {
+					t.Fatalf("snapshot=%s", raw)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("snapshot omitted session: %s", raw)
+		}
+		remote := FilterRemoteSessions(snapshot.Entries)
+		for _, entry := range remote {
+			if entry.BindingMode != RemoteBound {
+				t.Fatalf("remote leak: %+v", entry)
+			}
+		}
+	}
+	before := []SessionDirectoryEntry{{SessionReplyID: "brain"}}
+	after := []SessionDirectoryEntry{{SessionReplyID: "brain", RemoteWakeable: true}}
+	upsert, removed := DiffSessionDirectories(before, after)
+	if len(upsert) != 1 || !upsert[0].RemoteWakeable || len(removed) != 0 {
+		t.Fatalf("wakeability delta=%+v/%v", upsert, removed)
+	}
+}

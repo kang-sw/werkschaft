@@ -20,6 +20,7 @@ export interface SessionDirectoryEntry {
   branch_name: string;
   harness: string;
   hosted: boolean;
+  remote_wakeable?: boolean;
   binding_mode: BindingMode;
   delivery_mode: DeliveryMode;
   turn_state: TurnState;
