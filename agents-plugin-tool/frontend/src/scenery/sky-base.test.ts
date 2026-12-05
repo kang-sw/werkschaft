@@ -330,3 +330,24 @@ test('compact warm previews amortize one unit per update while cold previews fil
   settle(sky);
   sky.dispose();
 });
+
+test('ambient slow morph promotion does not hold isTransitioning true during calm idle skies', () => {
+  const { gl } = fakeGL();
+  const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['cirrus'], morphTickMode: 'slow' });
+  let t = 0;
+  for (let i = 0; i < 60 && sky.isTransitioning(); i++) { t += 0.1; sky.stepBake(0.1, t); }
+  assert.equal(sky.isTransitioning(), false);
+  // Advance past at least one ambient slow morph promotion (morphCycleCount >= 1).
+  let promoted = false;
+  for (let i = 0; i < 80; i++) {
+    t += 0.1;
+    sky.stepBake(0.1, t);
+    if (sky.getDebugInfo().morphCycleCount >= 1) {
+      promoted = true;
+      assert.equal(sky.isTransitioning(), false);
+      break;
+    }
+  }
+  assert.equal(promoted, true);
+  sky.dispose();
+});

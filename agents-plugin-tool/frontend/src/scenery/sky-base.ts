@@ -26,6 +26,7 @@ export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = 
   let pendingPreviews: number[] = [];
   let fadeCursor = 0;
   const fadeDebt = [0, 0, 0, 0, 0];
+  const burstFade = [false, false, false, false, false];
   let res: SkyResources | null = null;
   let contextDirty = false;
   let disposed = false;
@@ -223,6 +224,7 @@ export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = 
     ready = false;
     pendingPreviews = [];
     fadeDebt.fill(0);
+    burstFade.fill(false);
     fadeCursor = 0;
   }
 
@@ -632,10 +634,12 @@ export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = 
     } else {
       [unit.A, unit.B, unit.S] = [unit.B, unit.S, unit.A];
     }
+    const wasBurst = !!unit.stage!.burst;
     unit.snap = unit.stage!.snap;
     unit.stage = null;
     unit.fade = 0;
     fadeDebt[unit.index] = 0;
+    burstFade[unit.index] = wasBurst;
     unit.fadeDur = dur;
   }
 
@@ -654,6 +658,7 @@ export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = 
     unit.snap = { ...snap, quality: 'preview' };
     unit.fade = 1;
     fadeDebt[unit.index] = 0;
+    burstFade[unit.index] = false;
     startStage(unit, true);
     activeBakeLayer = unit.index;
   }
@@ -728,7 +733,7 @@ export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = 
       fadeCursor = (index + 1) % (SHADOW_UNIT + 1);
       unit.fade = Math.min(1, unit.fade + fadeDebt[index]! / unit.fadeDur);
       fadeDebt[index] = 0;
-      if (unit.fade >= 1) continue;
+      if (unit.fade >= 1) { burstFade[index] = false; continue; }
       if (!bound) {
         gl.useProgram(prog.program);
         if (u.uA!) gl.uniform1i(u.uA!, 0);
@@ -868,7 +873,7 @@ get ready() {return ready;}, get contextDirty() {return contextDirty;}, get laye
 
   function isTransitioning() {
     return !disposed && (cold || presetChanged || compositionDirty || pendingPreviews.length > 0
-      || (!!res && res.units.some(unit => unit && (unit.stage?.burst || unit.fade < 1)))
+      || (!!res && res.units.some(unit => unit && (unit.stage?.burst || (burstFade[unit.index] && unit.fade < 1))))
       || styleWeights.some((weight, i) => Math.abs(weight - targetStyleWeights[i]!) > 1e-4));
   }
 
