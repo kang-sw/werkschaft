@@ -128,6 +128,46 @@ func TestStrictRenderRecommendationsRespectSessionAndNativeMode(t *testing.T) {
 	}
 }
 
+func TestStrictRenderPreservesResolvedBareRouting(t *testing.T) {
+	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
+		"bare-pb/bare-pb.md": "---\nkind: render\ntier: small\n---\nWork.\n",
+	}))
+	f := daemonRenderFixture(t)
+	for _, tc := range []struct {
+		harness, tier, model, effort string
+	}{
+		{"codex", "small", "codex-small", "low"},
+		{"claude", "large", "claude-large", "high"},
+	} {
+		resp := callToolOnce(t, f.s, 20, "config.tune", map[string]any{
+			"key": "agents.tier", "scope": "global", "harness": tc.harness,
+			"value": map[string]any{"tier": tc.tier, "model": tc.model, "effort": tc.effort},
+		})
+		if toolIsError(t, resp) {
+			t.Fatalf("set %s tier: %s", tc.harness, resp)
+		}
+	}
+	setGlobalConfigForTest(t, f.s, f.leadKey, wsconfig.ItemAgentRejectBareSpawnTier, "true")
+	for _, tc := range []struct {
+		global, project, want string
+	}{
+		{"", `{"bare":{"small":"claude.large"}}`, "recommended-tier: claude.large\nrecommended-model: claude-large\nrecommended-reasoning-effort: high"},
+		{`{"bundles":{"bundle-small":{"harness":"claude","model":"claude-bundle","effort":"low"}}}`, `{"bare":{"small":"bundle-small"}}`, "recommended-tier: bundle-small\nrecommended-model: claude-bundle\nrecommended-reasoning-effort: low"},
+	} {
+		if tc.global != "" {
+			setRouting(t, f.s, tc.global)
+		}
+		setProjectRouting(t, f, tc.project)
+		if routed := resolveAgent(t, f, 19, "small", "codex"); routed.Backend != "claude" {
+			t.Fatalf("routing not applied for %s: %+v", tc.project, routed)
+		}
+		got := metadata(renderResponse(t, f.s, f.leadKey, "bare-pb", codexInitDaemon, nil))
+		if got != tc.want {
+			t.Fatalf("strict bare routing %s: got %q want %q", tc.project, got, tc.want)
+		}
+	}
+}
+
 func TestStrictTierPolicyBooleanAndScopes(t *testing.T) {
 	f := roleRenderFixture(t)
 	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeRepo, wsconfig.ScopeProject, wsconfig.ScopeSession} {

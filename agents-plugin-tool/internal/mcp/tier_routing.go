@@ -95,9 +95,10 @@ func isProviderTier(tier string, resolver *wsagent.TierBindingResolver) bool {
 // terminal is a slot has an equivalent old-readable form: the bare size when
 // the walk fell through to the caller's harness, else <harness>.<size>. A
 // strict spawn policy preserves a caller-fallthrough role token instead of
-// recommending a bare size. A bundle terminal (its own model and effort) has
-// none, and compat is "" for
-// it, for a token that is not routed, and when the binding does not resolve.
+// recommending a bare size. A bundle terminal reached through routing.bare
+// (its own model and effort) uses the bundle name as compat; role-bundle
+// terminals keep their role recommendation. compat is "" for a token that is
+// not routed and when the binding does not resolve.
 func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver, sessionKey string, leadHarnesses ...string) (model, effort, compat string, ok bool) {
 	tier = strings.TrimSpace(tier)
 	if err := refuseDirectDynamicTier(configOpts, tier); err != nil {
@@ -128,7 +129,10 @@ func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, 
 		return "", "", "", false
 	}
 	if res.Bundle != "" {
-		return binding.Model, binding.Effort, "", true
+		if !bare {
+			return binding.Model, binding.Effort, "", true
+		}
+		return binding.Model, binding.Effort, res.Bundle, true
 	}
 	return binding.Model, binding.Effort, wsagent.TierRuntimeHarness(res.Harness) + "." + res.Size, true
 }
@@ -245,8 +249,11 @@ func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, 
 	// only a bare size, <harness>.<size>, or an alias). A slot terminal is
 	// recommended in the form both daemons resolve to the same slot. Strict
 	// spawn policy preserves role tiers and prefixes roleless bare sizes.
-	// Bundle terminals also keep their role form (see renderTierBindingCompat).
-	if recommended != "" {
+	// Preserve a resolved non-bare route or bundle. Strict mode only prefixes
+	// the recommendation when the resolved compatibility token is a bare size.
+	if compat != "" && wsconfig.NormalizedTier(compat) == "" {
+		tier = compat
+	} else if recommended != "" {
 		tier = recommended
 	} else if compat != "" {
 		tier = compat
