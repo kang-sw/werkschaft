@@ -4,3 +4,13 @@
 .fpane .fentry.fcut, .fpane .fr.fcut { opacity: .5; }
 .fpane .fentry.fdrop, .fpane .fr.fdrop { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); outline: 1px solid var(--wb-primary); outline-offset: -1px; }
 .fpane .fdirectory.fdrop, .fpane .fcolumn.fdrop, .fpane .ftree.fdrop { outline: 2px dashed var(--wb-primary); outline-offset: -3px; }
+
+.fpane .fmkdir { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; background: var(--wb-card); }
+.fpane .fmkdir[hidden] { display: none; }
+.fpane .fmkdir .fpin { flex: 1; min-width: 100px; }
+.fpane .fmkdir .fmkdir-error { flex-basis: 100%; color: var(--wb-fail); font-size: 12px; }
+
+.fpane .fnew-folder { width: auto; flex: 0 0 auto; gap: 4px; padding-inline: 6px; white-space: nowrap; }
+.fpane .fnew-folder[hidden] { display: none; }
+.fpane .fnew-folder svg { width: 16px; height: 16px; flex: 0 0 16px; }
+.fpane .fmkdir .fmkdir-error:empty { display: none; }

@@ -105,6 +105,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "fs/move" {
 		d.handleFSMove(w, r, replyID)
 		return
+	} else if sub == "fs/mkdir" {
+		d.handleFSMkdir(w, r, replyID)
+		return
 	} else if sub == "fs/upload" {
 		d.handleFSUpload(w, r, replyID)
 		return
