@@ -84,7 +84,8 @@
     if (!prev || !drawer || !turn.hasAttribute("data-replies")) return;
     prev.clones.forEach(function (copy) { drawer.appendChild(copy); });
     wbTurnState.set(turn, prev);
-    wbTurnState.delete(oldTurn);
+    // The keyed live patch can retain oldTurn instead of mounting turn.
+    // Keep both weak keys valid; the discarded host is collected naturally.
   }
   // Server bookkeeping is invisible. Our folded/clustered rows still count:
   // generated visibility must not feed back into the exemption decision.

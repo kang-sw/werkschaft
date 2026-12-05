@@ -30,13 +30,6 @@ func TestConversationSendRearmsBottomFollow(t *testing.T) {
 	}
 
 	src := mustAsset(t, "dashboard.js")
-	if !strings.Contains(src, `if (csend) csend.addEventListener("click", function () { sendMessage(); ctext.focus(); });`) {
-		t.Fatal("the send button no longer routes through sendMessage")
-	}
-	if !strings.Contains(src, `var isSend = effMode === "enter" ? !e.shiftKey && !e.altKey : mod;`) ||
-		!strings.Contains(src, `if (isSend) { e.preventDefault(); sendMessage(); return; }`) {
-		t.Fatal("Enter no longer routes through sendMessage")
-	}
 	scrollSrc := mustAsset(t, "dashboard-convo-scroll.js")
 	fns := strings.Join([]string{
 		oneLineDashboardFunc(t, scrollSrc, "followConvo"),
@@ -54,6 +47,16 @@ var ConvoScroll = {
   following: function () { return stick; }
 };
 `+fns+`
+var sendListeners = {}, textListeners = {}, focuses = 0;
+var sendButton = { addEventListener: function (name, fn) { sendListeners[name] = fn; } };
+function $(id) { return id === "csend" ? sendButton : null; }
+window.WsInput = {};
+window.WsCompactComposer = { attachSendHold: function () {} };
+doc.addEventListener = function () {};
+ctext.addEventListener = function (name, fn) { textListeners[name] = fn; };
+ctext.focus = function () { focuses++; };
+var mention = null, slash = null, inputMode = "enter";
+`+mustAsset(t, "dashboard-composer-keyboard.js")+`
 function clearCommand() { cmdSel = null; }
 function incomingReply(height) { var pin = ConvoScroll.following(); convo.scrollHeight = height; if (pin) ConvoScroll.pin(); }
 function userScroll(top) { convo.scrollTop = top; stick = convo.scrollHeight - convo.clientHeight - top <= 24; }
@@ -61,14 +64,16 @@ function state() { return [convo.scrollTop, stick]; }
 
 // A button send starts from above the bottom and follows its reply.
 ctext.value = "button"; convo.scrollTop = 700; stick = false; answer = [true, { id: "20261122T000000.000000000Z-00000001" }];
-sendMessage();
+sendListeners.click();
+check("button send restores composer focus", focuses, 1);
 check("button send reaches bottom", state(), [1000, true]);
 incomingReply(1400);
 check("button send follows incoming reply", state(), [1400, true]);
 
 // Enter uses the same send path after the user has cancelled follow again.
 userScroll(400); check("user scroll cancels follow", state(), [400, false]);
-ctext.value = "enter"; convo.scrollHeight = 1400; sendMessage();
+ctext.value = "enter"; convo.scrollHeight = 1400;
+textListeners.keydown({ key: "Enter", preventDefault: function () {} });
 check("Enter send re-arms after upward scroll", state(), [1400, true]);
 incomingReply(1800);
 check("Enter send follows incoming reply", state(), [1800, true]);
