@@ -155,7 +155,7 @@ func (a *dashboardAssets) buildFrameFiles() {
 		a.usageParts,
 		{{file: "shell.js", content: string(d.ShellScript)}},
 		a.cardsParts,
-		{{file: "overview.js", content: string(d.OverviewScript)}},
+		a.overviewParts,
 		{{file: "preview.js", content: string(d.PreviewScript)}},
 		{{file: "panelcard.js", content: string(d.PanelScript)}},
 		a.filesParts,

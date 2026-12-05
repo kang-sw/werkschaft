@@ -122,6 +122,9 @@
     var apply = function () {
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", { op: "swap", region: name }) : null;
       try {
+        if (name === "tree" || name === "rail" || board) {
+          if (window.WsOverview && window.WsOverview.notifyAgentsChanged) window.WsOverview.notifyAgentsChanged();
+        }
         if (name === "rail" && WsRail && typeof html !== "string") {
           var railMerged = WsRail.mergeRows(el, railRendered, html);
           railRendered = html;

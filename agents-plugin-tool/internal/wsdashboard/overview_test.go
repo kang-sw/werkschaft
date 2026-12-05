@@ -152,7 +152,7 @@ new Function("document","window","sessionStorage","getComputedStyle","requestAni
 var api=win.WsOverview;
 function mount(){api.mount({board:board,toolbar:toolbar,rid:"fixture",place:function(){},keep:function(n,opt){kept.push([n.getAttribute("data-topic")||"toolbar",opt.offset]);}});}
 function drain(){while(frames.length)frames.shift()();}
-function cards(){var l=doc.body.querySelector(".d-ov-list");return l?l.children.slice():[];}
+function cards(){var l=doc.body.querySelector(".d-ov-list");return l?l.querySelectorAll(".d-ov-card"):[];}
 function selected(){return cards().filter(function(n){return n.getAttribute("tabindex")==="0";}).map(function(n){return n.getAttribute("data-ov-topic");});}
 function state(){return [api.active(),root.hasAttribute("data-overview"),button.getAttribute("aria-pressed")];}
 mount();var applied=0;api.filter(function(){applied++;});check("off applies immediately",applied,1);

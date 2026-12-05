@@ -5,6 +5,7 @@
   // BoardViewport-keyed placeholder locks its cached slot height in #bcol.
   var doc = document, root = doc.documentElement, o = null, on = false;
   var entry = null, rovedKey = null, callbacks = [], releaseCallbacks = [];
+  var agentsCtrl = null;
   var overlay = null, overlayRO = null, overlayResizeBound = false, docBound = false;
   var preview = null, previewTimer = 0, previewHoverKey = null, previewLocked = false;
   var previewLeaveCleanup = null, previewSyncing = false;
@@ -425,13 +426,26 @@
     var barBottom = fr && fr.bottom > colTop && fr.bottom < vh - 80 ? Math.round(fr.bottom) + 6 : colTop;
     var top = Math.max(colTop, barBottom);
     var colBottom = cr.bottom > top + 80 ? Math.min(Math.round(cr.bottom), vh - 8) : vh - 8;
+    var rail = doc.getElementById("rail"), leftEdge = 8;
+    if (rail && !rail.hidden && rail.getBoundingClientRect) {
+      var rr = rail.getBoundingClientRect(), rs = getComputedStyle(rail);
+      if (rr.width > 0 && rr.right <= cr.left + 4 && rs.display !== "none" && rs.visibility !== "hidden" && rs.position !== "fixed") leftEdge = Math.max(8, Math.round(rr.right) + 8);
+    }
+    var grid = doc.getElementById("grid") || doc.querySelector(".dgrid");
+    var isTabs = grid && grid.getAttribute("data-layout") === "tabs";
+    var availableLeft = Math.floor(cr.left - leftEdge - 8);
+    var gutterMode = !isTabs && availableLeft >= 260 ? "side" : "inline";
+    var gutterWidth = gutterMode === "side" ? Math.min(790, availableLeft) : 0;
+    overlay.panel.setAttribute("data-ov-gutter", gutterMode);
     var st = overlay.panel.style;
     if (st.setProperty) {
+      st.setProperty("--ov-gutter", gutterWidth + "px");
       st.setProperty("--ov-left", left + "px");
       st.setProperty("--ov-top", top + "px");
       st.setProperty("--ov-width", width + "px");
       st.setProperty("--ov-height", Math.max(120, colBottom - top) + "px");
     }
+    if (agentsCtrl) agentsCtrl.onLayoutMode(gutterMode, gutterWidth);
   }
   function revealOverlayCard(card, center) {
     if (!overlay || !overlay.scroll || !card || !card.getBoundingClientRect || !overlay.scroll.getBoundingClientRect) return;
@@ -452,8 +466,8 @@
     var prevScroll = overlay.scroll ? overlay.scroll.scrollTop : 0;
     var prevOrder = overlayCards().map(function (c) { return c.getAttribute("data-ov-key"); });
     var prevIdx = rovedKey ? prevOrder.indexOf(rovedKey) : -1;
-    var hadCardFocus = !!(overlay.list && doc.activeElement && overlay.list.contains(doc.activeElement));
-    var itemsList = boardItems(), nextKeys = new Set(), nextCards = [];
+    var hadCardFocus = overlayCards().indexOf(doc.activeElement) >= 0;
+    var itemsList = boardItems(), nextKeys = new Set(), nextCards = [], nextRows = [];
     for (var i = 0; i < itemsList.length; i++) {
       var raw = itemsList[i];
       var src = raw.hasAttribute("data-overview-placeholder") && preview && preview.node ? preview.node : raw;
@@ -463,17 +477,26 @@
       var card = overlay.cards.get(ks);
       if (card) syncCardEl(card, src, key, ks);
       else { card = createCardEl(src, key, ks); overlay.cards.set(ks, card); }
-      nextCards.push(card);
+      var rowInfo = overlay.rows.get(ks);
+      if (!rowInfo) {
+        var row = doc.createElement("div"); row.className = "d-ov-row"; row.setAttribute("data-ov-row-key", ks);
+        var gutter = doc.createElement("div"); gutter.className = "d-ov-gutter";
+        row.appendChild(gutter); row.appendChild(card);
+        rowInfo = { row: row, gutter: gutter, card: card, topic: key.topic !== undefined ? key.topic : null };
+        overlay.rows.set(ks, rowInfo);
+      }
+      nextCards.push(card); nextRows.push(rowInfo.row);
     }
     overlay.cards.forEach(function (card, ks) {
-      if (!nextKeys.has(ks)) { if (card.parentNode) card.remove(); overlay.cards.delete(ks); }
+      if (!nextKeys.has(ks)) { var stale = overlay.rows.get(ks); if (stale) stale.row.remove(); overlay.rows.delete(ks); overlay.cards.delete(ks); }
     });
     if (overlay.empty) overlay.empty.hidden = nextCards.length > 0;
     var cur = overlay.list.firstChild;
-    for (var j = 0; j < nextCards.length; j++) {
-      if (nextCards[j] !== cur) overlay.list.insertBefore(nextCards[j], cur || null);
+    for (var j = 0; j < nextRows.length; j++) {
+      if (nextRows[j] !== cur) overlay.list.insertBefore(nextRows[j], cur || null);
       else cur = cur.nextSibling;
     }
+    if (agentsCtrl) agentsCtrl.refreshRows();
     var nextRoved = (rovedKey && overlay.cards.get(rovedKey)) || null;
     if (!nextRoved && nextCards.length) {
       if (prevIdx >= 0) for (var p = prevIdx; p < prevOrder.length && !nextRoved; p++) nextRoved = overlay.cards.get(prevOrder[p]) || null;
@@ -506,6 +529,7 @@
     var scrim = doc.createElement("div"); scrim.className = "d-ov-scrim"; scrim.setAttribute("aria-hidden", "true");
     var panel = doc.createElement("div"); panel.className = "d-ov-panel"; panel.setAttribute("role", "region");
     panel.setAttribute("aria-label", tLabel("js.board.toolbar.overview", "Overview"));
+    var bg = doc.createElement("div"); bg.className = "d-ov-panel-bg"; bg.setAttribute("aria-hidden", "true"); panel.appendChild(bg);
     var scroll = doc.createElement("div"); scroll.className = "d-ov-scroll";
     var list = doc.createElement("div"); list.className = "d-ov-list"; list.setAttribute("role", "list");
     var empty = doc.createElement("div"); empty.className = "d-ov-empty"; empty.hidden = true;
@@ -513,7 +537,7 @@
     layerEl.appendChild(scrim); layerEl.appendChild(panel);
     list.addEventListener("pointermove", overlayPointerMove, { passive: true });
     doc.body.appendChild(layerEl);
-    overlay = { layer: layerEl, scrim: scrim, panel: panel, scroll: scroll, list: list, empty: empty, cards: new Map() };
+    overlay = { layer: layerEl, scrim: scrim, panel: panel, scroll: scroll, list: list, empty: empty, cards: new Map(), rows: new Map() };
     positionOverlay();
     if (window.ResizeObserver) {
       overlayRO = new window.ResizeObserver(positionOverlay);
@@ -567,6 +591,9 @@
   function classify(t) {
     if (!t || !t.closest) return "outside";
     if (preview && preview.host && preview.host.contains(t)) return "preview";
+    if (t.closest(".d-ov-agent-pop")) return "popover";
+    if (t.closest('.d-ov-ribbon, .d-ov-child-chip, .d-ov-ended-strip, [class~="d-ov-card-agents"]')) return "agent";
+    if (t.closest(".d-ov-gutter")) return "outside";
     if (t.closest(".board-toolbar")) return "toolbar";
     if (t.closest(".tpop:not([hidden]), [popover]:popover-open")) return "popover";
     if (t.closest("#tkqpop, #tkqs, #shandle, dialog[open], .tk-iwin-back:not([hidden]), .d-tm-back")) return "palette";
@@ -650,6 +677,7 @@
     var btn = o.toolbar && o.toolbar.querySelector(".board-overview");
     if (btn) btn.setAttribute("aria-pressed", "true");
     mountOverlay();
+    if (agentsCtrl) agentsCtrl.enter();
     rovedKey = initKey ? keyStr(initKey) : null;
     bindPreviewCancel();
     refresh({ focus: true });
@@ -689,6 +717,7 @@
   }
   function exit(target, done, options) {
     if (!o || !on) { if (done) done(); return; }
+    if (agentsCtrl) agentsCtrl.exit();
     var resolved = target ? resolveTarget(target) : null;
     var selKey = resolved && !resolved.hasAttribute("data-state-filtered") ? keyOf(resolved) : null;
     var samePreview = !!(selKey && preview && preview.node && matchesKey(preview.node, selKey));
@@ -717,7 +746,11 @@
   function click(e) {
     if (!on) return;
     var c = classify(e.target);
-    if (c === "toolbar" || c === "popover" || c === "palette" || c === "preview") return;
+    if (c === "agent" || c === "toolbar" || c === "popover" || c === "palette" || c === "preview") return;
+    if (c === "panel" && overlay && overlay.panel.getAttribute("data-ov-gutter") === "side") {
+      var col = doc.getElementById("bcol") || o.board;
+      if (col && e.clientX < col.getBoundingClientRect().left) c = "outside";
+    }
     swallow(e);
     if (c !== "panel") exit(c === "item" ? e.target : null);
   }
@@ -732,9 +765,13 @@
     if (!on || e.isComposing) return;
     if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) { swallow(e); exit(null, o.rail); return; }
     if (layer() !== "overview") return;
-    if (e.key === "Escape") { swallow(e); exit(null); return; }
+    if (e.key === "Escape") {
+      swallow(e);
+      if (agentsCtrl && agentsCtrl.hasOpenPopover()) { agentsCtrl.closePopover(); return; }
+      exit(null); return;
+    }
     var cls = classify(e.target);
-    if (cls === "toolbar" || (cls === "preview" && previewKeepsKey(e))) return;
+    if (cls === "agent" || cls === "popover" || cls === "toolbar" || (cls === "preview" && previewKeepsKey(e))) return;
     var list = overlayCards(), i = list.indexOf(doc.activeElement);
     if (i < 0 && rovedKey && overlay) i = list.indexOf(overlay.cards.get(rovedKey));
     if (i < 0) for (var k = 0; k < list.length; k++) if (list[k].getAttribute("tabindex") === "0") { i = k; break; }
@@ -754,6 +791,7 @@
     previewSyncing = true;
     try {
       positionOverlay();
+      if (agentsCtrl) agentsCtrl.refreshRows();
       if (preview && !canPreview()) teardownPreview();
       else if (!preview && canPreview()) {
         var cards = overlayCards();
@@ -767,6 +805,7 @@
     if (state) restoreFrame = requestAnimationFrame(function () { restoreFrame = 0; if (o && o.reveal) o.reveal(); enter(state); });
   }
   function reset() {
+    if (agentsCtrl) { agentsCtrl.reset(); agentsCtrl = null; }
     clearTimeout(midTimer); midTimer = 0; midHandled = false;
     if (restoreFrame) { cancelAnimationFrame(restoreFrame); restoreFrame = 0; }
     unbindPreviewCancel();
@@ -783,6 +822,14 @@
     reset: reset,
     mount: function (options) {
       o = options;
+      if (agentsCtrl) agentsCtrl.reset();
+      agentsCtrl = window.WsOverviewAgents ? window.WsOverviewAgents.createController({
+        rid: o.rid, getOverlay: function () { return overlay; }, isActive: function () { return on; },
+        openSession: function (id) { exit(null); if (o.openSession) o.openSession(id); else window.location.href = "/s/" + encodeURIComponent(id); },
+        jumpToTopic: function (topic) { exit(findBoardNode({ topic: topic })); },
+        canControl: o.canControl || function () { return false; },
+        interruptAgent: o.interruptAgent, closeAgent: o.closeAgent, toast: o.toast
+      }) : null;
       doc.addEventListener("click", click, true);
       if (docBound) return mountState();
       docBound = true;
@@ -820,6 +867,7 @@
     onStubFilled: onStubFilled,
     onPreviewRemoved: onPreviewRemoved,
     refresh: refresh,
+    notifyAgentsChanged: function () { if (agentsCtrl) agentsCtrl.notifyChanged(); },
     replacePreviewNode: function (oldNode, newNode) {
       if (!preview || preview.node !== oldNode || !newNode) return;
       oldNode.removeAttribute("data-overview-live"); newNode.setAttribute("data-overview-live", "");
