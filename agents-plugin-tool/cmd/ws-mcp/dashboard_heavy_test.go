@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDashboardSubcommandHoldsTheLockUntilAnAuthenticatedShutdown(t *testing.T) {
@@ -94,7 +96,7 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 	ep := waitForEndpoint(t, dir, version, 10*time.Second)
-	for end := time.Now().Add(10 * time.Second); !host.PollerRunning(); time.Sleep(50 * time.Millisecond) {
+	for end := wstestutil.Deadline(t, 10*time.Second); !host.PollerRunning(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the daemon never took the tracker poll lock")
 		}
@@ -130,7 +132,11 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(string(body), `{"rev":`) || !strings.Contains(string(body), `"stores":[]`) {
+	var stores struct {
+		Rev    *int              `json:"rev"`
+		Stores []json.RawMessage `json:"stores"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &stores) != nil || stores.Rev == nil || stores.Stores == nil || len(stores.Stores) != 0 {
 		t.Fatalf("GET /tracker/stores = %d %s", resp.StatusCode, body)
 	}
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep); err != nil {
@@ -230,7 +236,7 @@ func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	serveEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
 	serve, stdin := startServe(t, newBin, serveEnv, nil)
 	var newEp wsdashboard.Endpoint
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := wstestutil.Deadline(t, 20*time.Second)
 	for time.Now().Before(deadline) {
 		ep, err := wsdashboard.ReadEndpoint(dir)
 		if err == nil && ep.PID != oldEp.PID && ep.Token != oldEp.Token {

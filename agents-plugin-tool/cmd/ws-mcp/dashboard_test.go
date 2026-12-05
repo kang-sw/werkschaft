@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 var dashboardTestClient = &http.Client{Timeout: 2 * time.Second}
@@ -131,6 +132,8 @@ func buildDashboardTestBinLD(t *testing.T, ldflags string) string {
 func dashboardTestEnv(t *testing.T) (env []string, dir string) {
 	t.Helper()
 	overrides := testHomeOverrides(t.TempDir())
+	// CI Job Objects may deny breakaway; test daemons may live in the job.
+	overrides["WS_MCP_DAEMON_JOB_LIFETIME"] = "1"
 	env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		_, replaced := overrides[testEnvKey(entry)]
 		return replaced
@@ -149,7 +152,7 @@ func dashboardTestEnv(t *testing.T) (env []string, dir string) {
 			_ = wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep)
 			// The daemon writes the mailbox's legacy files on its way out:
 			// let it finish before the temp dirs go.
-			for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && wsstate.ProcessAlive(ep.PID); {
+			for end := wstestutil.Deadline(t, 10*time.Second); time.Now().Before(end) && wsstate.ProcessAlive(ep.PID); {
 				time.Sleep(20 * time.Millisecond)
 			}
 		}
@@ -197,7 +200,7 @@ func TestDashboardTestEnvIsolatesChildHome(t *testing.T) {
 // version when empty) answers, failing the test after the deadline.
 func waitForEndpoint(t *testing.T, dir, wantVersion string, deadline time.Duration) wsdashboard.Endpoint {
 	t.Helper()
-	end := time.Now().Add(deadline)
+	end := wstestutil.Deadline(t, deadline)
 	for time.Now().Before(end) {
 		if ep, err := wsdashboard.ReadEndpoint(dir); err == nil {
 			if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err == nil && (wantVersion == "" || info.Version == wantVersion) {
@@ -217,8 +220,9 @@ func waitExit(t *testing.T, cmd *exec.Cmd, deadline time.Duration) error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(deadline):
+	case <-time.After(time.Until(wstestutil.Deadline(t, deadline))):
 		_ = cmd.Process.Kill()
+		<-done
 		t.Fatalf("%s did not exit in %s", cmd.Path, deadline)
 		return nil
 	}
