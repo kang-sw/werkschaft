@@ -109,6 +109,107 @@ test('page-hide mockup suspension preserves only in-flight replacement frames', 
   assert.equal(unmounted.includes(out), false);
 });
 
+test('held mockup replacement survives visibility and IO suspension before real reveal', () => {
+  const framesSource = fs.readFileSync(path.join(__dirname, 'assets/dashboard-frames.js'), 'utf8');
+  const stagingSource = fs.readFileSync(path.join(__dirname, 'assets/dashboard-board-staging.js'), 'utf8');
+  const classes = new Map();
+  function makeNode(tag, mockup = true) {
+    const attrs = new Map();
+    const node = {
+      nodeType: 1, tagName: tag.toUpperCase(), isConnected: false, parentNode: null,
+      hidden: false, children: [], style: {}, contentWindow: null,
+      classList: {
+        contains: name => classesFor(node).has(name),
+        add(name) { classesFor(node).add(name); },
+        remove(name) { classesFor(node).delete(name); },
+      },
+      addEventListener() {},
+      setAttribute(name, value) { attrs.set(name, String(value)); },
+      getAttribute(name) { return attrs.get(name) ?? null; },
+      hasAttribute(name) { return attrs.has(name); },
+      removeAttribute(name) { attrs.delete(name); },
+      get attributes() { return [...attrs].map(([name, value]) => ({ name, value })); },
+    };
+    classes.set(node, new Set(mockup ? ['doc-frame', 'mockup-frame'] : []));
+    return node;
+  }
+  function classesFor(node) { return classes.get(node); }
+  const parent = makeNode('div', false);
+  parent.isConnected = true;
+  parent.appendChild = child => {
+    parent.children.push(child); child.parentNode = parent; child.isConnected = true;
+  };
+  parent.removeChild = child => {
+    const index = parent.children.indexOf(child);
+    if (index >= 0) parent.children.splice(index, 1);
+    child.parentNode = null; child.isConnected = false;
+    return child;
+  };
+  parent.replaceChild = (next, previous) => {
+    const index = parent.children.indexOf(previous);
+    if (index >= 0) parent.children[index] = next;
+    previous.parentNode = null; previous.isConnected = false;
+    next.parentNode = parent; next.isConnected = true;
+    return previous;
+  };
+  const oldFrame = makeNode('iframe');
+  const nextFrame = makeNode('iframe');
+  const regularFrame = makeNode('iframe');
+  oldFrame.setAttribute('data-mockup-src', '/old.html');
+  nextFrame.setAttribute('data-mockup-src', '/new.html');
+  regularFrame.setAttribute('data-mockup-src', '/regular.html');
+  parent.appendChild(oldFrame); parent.appendChild(nextFrame); parent.appendChild(regularFrame);
+  let ioCallback, revealTimer;
+  const listeners = {};
+  const context = {
+    root: parent, shHidden: false, frameNear: () => true,
+    doc: {
+      hidden: false, activeElement: null,
+      addEventListener: (name, callback) => { listeners[name] = callback; },
+      createElement: tag => makeNode(tag),
+    },
+    window: {
+      IntersectionObserver: function (callback) {
+        ioCallback = callback; this.observe = () => {}; this.unobserve = () => {};
+      },
+      MutationObserver: function () { this.observe = () => {}; },
+      wbHistory: null, WsBoardScroll: null,
+    },
+    q: selector => parent.children.filter(node => {
+      if (!selector.includes('iframe.doc-frame')) return false;
+      if (node.tagName !== 'IFRAME' || !node.classList.contains('doc-frame')) return false;
+      return selector.includes('mockup-frame')
+        ? node.classList.contains('mockup-frame')
+        : node.hasAttribute('data-mockup-src');
+    }),
+    convoFrame: () => false, convoFrameSwap: () => {}, frameSizes: new Map(), frameWins: new Map(), frameRevealMs: 0,
+    postDoc: () => {}, setTimeout: callback => { revealTimer = callback; return 1; },
+  };
+  const mountEnd = framesSource.indexOf('  // mountFrame replaces');
+  const unmountStart = framesSource.indexOf('  function unmountFrame');
+  const unmountEnd = framesSource.indexOf('  // The board\'s scrollers', unmountStart);
+  const nextStart = stagingSource.indexOf('  function frameNext');
+  const nextEnd = stagingSource.indexOf('  function reducedMotion', nextStart);
+  const exposed = `${framesSource.slice(0, mountEnd)}\n${framesSource.slice(unmountStart, unmountEnd)}\n${stagingSource.slice(nextStart, nextEnd)}\nthis.frameNext = frameNext; this.frameReveal = frameReveal;`;
+  vm.runInNewContext(exposed, context);
+  context.frameNext(nextFrame, oldFrame);
+  context.doc.hidden = true;
+  listeners.visibilitychange();
+  ioCallback([
+    { target: nextFrame, isIntersecting: false },
+    { target: oldFrame, isIntersecting: false },
+  ]);
+  revealTimer();
+  context.doc.hidden = false;
+  listeners.visibilitychange();
+  const liveFrames = parent.children.filter(node => node.tagName === 'IFRAME');
+  assert.deepEqual(liveFrames, [nextFrame]);
+  assert.equal(nextFrame.getAttribute('data-mockup-src'), '/new.html');
+  assert.equal(nextFrame.classList.contains('doc-frame-next'), false);
+  assert.equal(oldFrame.parentNode, null);
+  assert.equal(parent.children.some(node => node.wbNext || node.wbOut || node.classList.contains('doc-frame-next')), false);
+});
+
 test('suspension destroys author runtime and remount preserves source, sandbox and height', () => {
   let callback, current, serial = 0, mutations;
   const observed = new Set();
