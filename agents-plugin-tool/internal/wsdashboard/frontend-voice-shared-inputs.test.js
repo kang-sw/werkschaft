@@ -177,6 +177,8 @@ function makeEnv() {
   const body = new Node_("body");
   html.appendChild(body);
   Object.assign(doc, { hidden: false, documentElement: html, body, defaultView: win });
+  // Secondary-field fixture has no main composer, as a detached shared input may not.
+  doc.getElementById = () => null;
   doc.createElement = tag => { const el = new Node_(tag); el.ownerDocument = doc; env.created[tag] = (env.created[tag] || 0) + 1; return el; };
 
   // Event path: window capture -> document capture -> target -> document bubble -> window bubble.

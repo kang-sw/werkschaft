@@ -514,7 +514,8 @@
     // "error" until something resets it); PTT must not be stricter than the
     // mic button or one failure locks Space out for good.
     function canStartFrom(state) {
-      return state === "idle" || state === "error";
+      var composer = doc.getElementById("composer");
+      return !(composer && composer.hasAttribute("data-ws-meeting-active")) && (state === "idle" || state === "error");
     }
 
     function isLiveState(state) {
