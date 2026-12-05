@@ -658,16 +658,13 @@ test("adoptReal: no #composer is a quiet no-op", () => {
   assert.equal(r.cc.adoptReal(r.doc), null);
 });
 
-test("adoptReal: restyles once, mirrors the header emblem and the ring (idempotent)", () => {
+test("adoptReal: restyles once and mirrors the ring without a duplicate emblem (idempotent)", () => {
   const r = adoptRig({ now: "42" });
   const h = r.cc.adoptReal(r.doc);
   assert.ok(h && typeof h.sync === "function" && typeof h.destroy === "function");
   assert.ok(r.composer.classList.contains("ccomp-real"));
   assert.equal(r.composer.dataset.ccAdopted, "1");
-  const emb = r.composer.querySelector(".cc-real-emblem");
-  assert.equal(emb.dataset.h, "claude", "session identity metadata wins over a stray .hb");
-  assert.equal(emb.textContent, "Cl");
-  assert.equal(r.foot.children.indexOf(emb), r.foot.children.indexOf(r.slot) + 1, "emblem sits right after the voice slot");
+  assert.equal(r.composer.querySelector(".cc-real-emblem"), null);
   assert.equal(r.pct().textContent, "42%");
   assert.equal(r.tone(), "ok");
   assert.equal(r.cc.adoptReal(r.doc), null, "second adopt is refused");

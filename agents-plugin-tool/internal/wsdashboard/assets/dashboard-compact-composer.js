@@ -557,8 +557,8 @@
   }
 
   // adoptReal restyles the session page's own composer (the compact iframe) to
-  // the same v3 card: it mirrors the harness emblem of the page header into the
-  // footer and turns the real .sb-ctx meter into the 18px ring. The markup stays
+  // the same v3 card: the shared trigger carries the harness emblem, and
+  // the real .sb-ctx meter becomes the 18px ring. The markup stays
   // the server's; only data attributes and one mirrored ring are added.
   // Returns { sync, destroy }; destroy undoes everything adoptReal added.
   function adoptReal(doc) {
@@ -566,16 +566,7 @@
     if (!composer || composer.dataset.ccAdopted) return null;
     composer.dataset.ccAdopted = "1";
     composer.classList.add("ccomp-real");
-    var win = doc.defaultView || global, foot = composer.querySelector(".cfoot");
-    var hb = doc.querySelector("#r-head .tph-id[data-h]");
-    var emb = null;
-    if (foot && hb && hb.dataset.h) {
-      emb = mk(doc, "span", "hud-emblem cc-emblem cc-real-emblem", harnessCode(hb.dataset.h));
-      emb.dataset.h = hb.dataset.h;
-      emb.title = tr("js.cc.harness", "Harness: {0}", hb.dataset.h);
-      var slot = foot.querySelector(".cvox-slot");
-      if (slot && slot.nextSibling) foot.insertBefore(emb, slot.nextSibling); else foot.insertBefore(emb, foot.firstChild);
-    }
+    var win = doc.defaultView || global;
     var ringEl = null, arcEl = null, pctEl = null, meterEl = null, last = "", regionEl = null;
     function region() { return composer.querySelector('[data-region="ctx"]'); }
     function sync() {
@@ -643,9 +634,9 @@
       if (moHost) moHost.disconnect();
       if (ro) ro.disconnect();
       moRegion = moHost = ro = null;
-      rm(emb); rm(ringEl); rm(pctEl);
+      rm(ringEl); rm(pctEl);
       if (meterEl && meterEl.dataset) delete meterEl.dataset.tone;
-      emb = ringEl = arcEl = pctEl = meterEl = regionEl = null;
+      ringEl = arcEl = pctEl = meterEl = regionEl = null;
       composer.classList.remove("ccomp-real");
       delete composer.dataset.ccAdopted;
       delete composer.dataset.ccTier;

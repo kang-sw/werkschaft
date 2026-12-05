@@ -73,12 +73,12 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
         page.on('pageerror', e => errors.push(e.message));
         await page.setContent(composerHtml({ theme, width: vw, harness: 'claude', model: 'opus-4.6', effort: 'high', isChild: false, canEdit: true, hosted: true, meter: { cur: 51293, soft: 110000, hard: 180000, native: 1000000 } }));
         await page.evaluate(({ en }) => { window.wsI18n = { lang: 'en', t: en }; window.wsT = k => en[k] || k; window.wsTn = k => k; window.WebSocket = undefined; }, { en: ASSETS.en });
-        await page.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + ASSETS.dashJs });
+        await page.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/dashboard-compact-composer.js'), 'utf8') + '\n' + ASSETS.dashJs });
         assert.deepEqual(errors, []);
 
         const cfoot = page.locator('.cfoot');
         assert.ok((await cfoot.boundingBox()).height >= 22);
-        assert.equal(await page.locator('#composer-pills .fpill').count(), 2, 'Model + Effort only (decision 38)');
+        assert.equal(await page.locator('#composer-harness').count(), 1, 'single shared selector');
         assert.equal(await page.locator('[data-pop="perm"], .sb-dir, .sb-use, .sb-cost, .sb-flag, .t80, .t95').count(), 0);
         const natVis = await page.locator('.sb-native').evaluate(e => getComputedStyle(e).display !== 'none');
         assert.equal(natVis, wName === '560', `${theme}/${wName}: native parenthetical visibility`);
@@ -160,14 +160,14 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
     ).join('')}</div></body></html>`);
     const frows = rPage.locator('.frow');
     for (let i = 0; i < 6; i++) {
-      assert.equal(await frows.nth(i).locator('.fpill').count(), 2, `${roles[i][0]} has 2 pills only`);
+      assert.equal(await frows.nth(i).locator('.harness-trigger').count(), 1, `${roles[i][0]} has one trigger`);
       assert.equal(await frows.nth(i).locator('[data-pop="perm"]').count(), 0);
     }
     assert.equal(await frows.nth(4).locator('use[href="#l-chevron-down"]').count(), 0, 'child shows no chevron');
-    assert.equal(await frows.nth(4).locator('use[href="#l-lock"]').count(), 2, 'child shows 2 locks');
-    assert.ok((await frows.nth(4).locator('.fpill').first().getAttribute('title')).includes('fixed at spawn'));
+    assert.equal(await frows.nth(4).locator('use[href="#l-lock"]').count(), 1, 'child shows one lock');
+    assert.ok((await frows.nth(4).locator('.harness-trigger').first().getAttribute('title')).includes('fixed at spawn'));
     assert.equal(await frows.nth(5).locator('use[href="#l-lock"]').count(), 0, 'non-local shows no lock');
-    assert.ok((await frows.nth(5).locator('.fpill').first().getAttribute('title')).includes('host machine'));
+    assert.ok((await frows.nth(5).locator('.harness-trigger').first().getAttribute('title')).includes('host machine'));
     assert.equal(await frows.nth(6).locator('.cfoot').evaluate(e => getComputedStyle(e).display), 'none', 'external hides .cfoot');
     const rImpl = await rPage.locator('.flist').screenshot({ path: path.join(output, 'impl-harnesses-roles-dark.png') });
     const rMock = await ref2.locator('#foot-gallery').screenshot({ path: path.join(output, 'mockup-gallery-foot-dark.png') });
@@ -188,18 +188,18 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
         const okJson = obj => Promise.resolve({ ok: true, status: 200, headers: { get: () => '' }, json: () => Promise.resolve(obj), text: () => Promise.resolve(JSON.stringify(obj)) });
         if (u.startsWith('/rail/usage')) return okJson(usage);
         if (u === '/support/choices') return okJson(choices);
-        if (u === '/agents/sess1') return okJson({ id: 'sess1', backend: 'claude', model: 'opus-4.6', effort: 'high', can_control: true });
+        if (u === '/agents/sess1') return okJson({ id: 'sess1', lead: true, status: 'idle', backend: 'claude', model: 'opus-4.6', effort: 'high', can_control: true });
         if (u === '/agents/sess1/settings') {
           const b = JSON.parse(init.body);
           window.__posts.push(b);
-          return okJson({ id: 'sess1', backend: 'claude', model: b.model || 'opus-4.6', effort: b.effort || 'high', can_control: true });
+          return okJson({ id: 'sess1', lead: true, status: 'idle', backend: 'claude', model: b.model || 'opus-4.6', effort: b.effort || 'high', can_control: true });
         }
         return okJson({});
       };
     }, { at: AT, en: ASSETS.en, choices: CHOICES, usage: usagePayload() });
     await iPage.addScriptTag({ content: ASSETS.railJs });
     await iPage.addScriptTag({ content: ASSETS.usageJs });
-    await iPage.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + ASSETS.dashJs });
+    await iPage.addScriptTag({ content: fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/dashboard-compact-composer.js'), 'utf8') + '\n' + ASSETS.dashJs });
 
     // Codex 5h top-bar pace & history popover check
     await iPage.locator('.usage-toggle .usage-column').first().waitFor();
@@ -212,25 +212,26 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
 
     // Open Model popover, focus an option via ArrowDown, simulate SSE swaps of r-sline & r-ctx
     // (plus a live head-poll redraw), and verify popover and keyboard focus survive.
-    const modelBtn = iPage.locator('#composer-pills [data-pop="model"]');
+    const modelBtn = iPage.locator('#composer-harness');
     await modelBtn.click();
-    await iPage.locator('#fpop-portal .fpop-opt').first().waitFor();
-    await iPage.keyboard.press('ArrowDown');
+    await iPage.locator('#harness-popover .lmenu-model-trig:not(:disabled)').waitFor();
+    await iPage.locator('#harness-popover .lmenu-model-trig').focus();
     await iPage.evaluate(() => {
       document.getElementById('r-sline').innerHTML = '';
       document.getElementById('r-ctx').dataset.h = 'swapped';
       window.dispatchEvent(new Event('resize'));
     });
-    assert.equal(await iPage.locator('#fpop-portal').isVisible(), true, 'popover survives SSE swap');
+    assert.equal(await iPage.locator('#harness-popover').isVisible(), true, 'popover survives SSE swap');
     assert.equal(await modelBtn.getAttribute('aria-expanded'), 'true');
-    assert.equal(await iPage.evaluate(() => document.activeElement && document.activeElement.classList.contains('fpop-opt')), true, 'focus survives resize/redraw');
+    assert.equal(await iPage.evaluate(() => document.activeElement && document.activeElement.classList.contains('lmenu-model-trig')), true, 'focus survives resize/redraw');
     const cBox = await iPage.locator('#composer').boundingBox();
-    const pBox = await iPage.locator('#fpop-portal').boundingBox();
+    const pBox = await iPage.locator('#harness-popover').boundingBox();
     const topY = Math.max(0, Math.min(cBox.y, pBox.y) - 8);
     const botY = Math.max(cBox.y + cBox.height, pBox.y + pBox.height) + 8;
     await iPage.screenshot({ path: path.join(output, 'impl-popover-open-dark.png'), clip: { x: Math.max(0, cBox.x - 8), y: topY, width: cBox.width + 16, height: botY - topY } });
-    await iPage.locator('#fpop-portal .fpop-opt[data-val="sonnet-4.6"]').click();
-    await iPage.waitForFunction(() => document.querySelector('#composer-pills [data-pop="model"] .pv').textContent === 'sonnet-4.6');
+    await iPage.locator('#harness-popover .lmenu-model-trig').click();
+    await iPage.locator('#harness-popover [data-model-id="sonnet-4.6"]').click();
+    await iPage.waitForFunction(() => document.querySelector('#composer-harness .harness-value').textContent.startsWith('sonnet-4.6'));
     assert.deepEqual(await iPage.evaluate(() => window.__posts), [{ model: 'sonnet-4.6' }]);
     assert.deepEqual(errs, []);
     await iPage.close();

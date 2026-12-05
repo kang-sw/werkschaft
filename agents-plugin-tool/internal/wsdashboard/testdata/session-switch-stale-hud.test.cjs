@@ -618,8 +618,8 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, an
   const rEntries = makeEl('div', 'r-entries'); rEntries.id = 'r-entries';
   const rConvlive = makeEl('div', 'r-convlive'); rConvlive.id = 'r-convlive';
   const rTree = makeEl('div', 'r-tree'); rTree.id = 'r-tree';
-  const composerPills = makeEl('div', 'composer-pills'); composerPills.id = 'composer-pills';
-  const modelBtn = makeEl('button', 'pill'); modelBtn.setAttribute('data-pop', 'model'); modelBtn.setAttribute('aria-expanded', 'true');
+  const composerPills = makeEl('div');
+  const modelBtn = makeEl('button', 'harness-trigger'); modelBtn.id = 'composer-harness'; modelBtn.setAttribute('data-pop', 'model'); modelBtn.setAttribute('aria-expanded', 'true');
   composerPills.appendChild(modelBtn);
 
   // Workpanel DOM
@@ -726,19 +726,28 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, an
   ctx.window.fetch = ctx.fetch;
 
   ctx._makeEl = makeEl;
+  ctx.leadActions = new Set();
+  ctx.rpId = () => 'test-hero';
+  ctx.leadModelEntries = () => [{ id: 'm1' }];
+  ctx.supHarness = () => null;
+  ctx.supChoices = { harnesses: [] };
+  ctx.leadChoices = done => done();
+  ctx.harnessSwitchCurrentSupported = () => false;
   const resetStub =
     'var lead = { st: null, busy: false, again: false, gone: false, key: "", cards: {}, answered: {}, need: null, approvalChanged: false };\n' +
     'function mk(tag, cls, text) { return _makeEl(tag, cls, text); }\n';
   vm.createContext(ctx);
   vm.runInContext(
     scopeSrc + '\n' + resetStub +
+    fs.readFileSync(path.join(__dirname, '../assets/dashboard-lead-hero.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(__dirname, '../assets/dashboard-harness-popover.js'), 'utf8') + '\n' +
     leadsSrc + '\n' +
     wpSrc + '\n' +
     gitSrc + '\n' +
     gpSrc + '\n' +
     wtSrc + '\n' +
     'function _testState() {\n' +
-    '  return { composerPop, quotaState, handedEl, lead, wpNotes, wpManuals, wpOpenNotes, gpRefData, gpLedger, gl, gw };\n' +
+    '  return { harnessPopover, composerRequest, quotaState, handedEl, lead, wpNotes, wpManuals, wpOpenNotes, gpRefData, gpLedger, gl, gw };\n' +
     '}\n',
     ctx
   );
@@ -746,7 +755,7 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, an
   fetches.length = 0;
 
   // Open popovers + commit window + set stale handedEl & in-flight leadFetch in session A
-  vm.runInContext('composerPop.slot = "model"; composerDrawPop(); composerPop.busy = true;', ctx);
+  vm.runInContext('lead.st = { id: "A", lead: true, can_control: true, backend: "alpha" }; harnessPopoverOpen(composerTrigger, composerAdapter); composerRequest = true;', ctx);
   vm.runInContext('lead.st = { id: "A", lead: true, status: "handed_off", handed: "ws resume A" }; handedDraw({ handed: "ws resume A" }); lead.approvalChanged = true;', ctx);
   vm.runInContext('quotaState.busy = true; quotaState.sig = "ready";', ctx);
   vm.runInContext('wpNotes = { layers: [] }; wpManuals = []; wpOpenNotes["repo\\0x"] = true;', ctx);
@@ -755,7 +764,7 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, an
   assert.equal(tkCalls.length, 1);
 
   let st = ctx._testState();
-  assert.equal(st.composerPop.portal.hidden, false);
+  assert.equal(st.harnessPopover.el.hidden, false);
   assert.ok(st.handedEl && st.handedEl.isConnected);
   assert.equal(st.gw.back.hidden, false);
 
@@ -768,9 +777,9 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, an
 
   st = ctx._testState();
 
-  assert.equal(st.composerPop.slot, '', 'composerPop closes on reset');
-  assert.equal(st.composerPop.busy, false);
-  assert.equal(st.composerPop.portal.hidden, true);
+  assert.equal(st.harnessPopover.el.hidden, true, 'selector closes on reset');
+  assert.equal(st.composerRequest, false);
+  assert.equal(st.harnessPopover.el.hidden, true);
   assert.equal(modelBtn.getAttribute('aria-expanded'), 'false');
 
   assert.equal(apbox.hidden, true, '#apbox hidden on reset');

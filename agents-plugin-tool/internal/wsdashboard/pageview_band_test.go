@@ -184,29 +184,29 @@ func TestBandRegionsSitAroundTheMessageBox(t *testing.T) {
 		return page
 	}
 
-	// External session omits #composer-pills while keeping ctx/sline anchors.
+	// External session omits #composer-harness while keeping ctx/sline anchors.
 	extPage := render(false, false, false, "", "")
 	extBody := domOnly(extPage)
 	composer, ctx, text, sline := strings.Index(extBody, `id="composer"`), strings.Index(extBody, `data-region="ctx"`), strings.Index(extBody, `id="ctext"`), strings.Index(extBody, `data-region="sline"`)
 	if composer < 0 || !(composer < ctx && ctx < text && text < sline) {
 		t.Fatalf("band regions out of place: composer %d ctx %d textarea %d sline %d", composer, ctx, text, sline)
 	}
-	lacks(t, "external session", domOnly(extPage), `id="composer-pills"`, `data-pop="perm"`, `#l-shield`)
+	lacks(t, "external session", domOnly(extPage), `id="composer-harness"`, `data-pop="perm"`, `#l-shield`)
 
-	// Hosted local lead shows exactly Model + Effort triggers (no Permission).
+	// Hosted local lead shows the shared Harness / Model / Effort trigger (no Permission).
 	leadDOM := domOnly(render(true, false, true, "opus-4.6", "high"))
-	contains(t, "hosted local lead", leadDOM, `id="composer-pills"`, `data-pop="model"`, `data-pop="effort"`, `opus-4.6`, `high`, `#l-cpu`, `#l-gauge`, `#l-chevron-down`)
+	contains(t, "hosted local lead", leadDOM, `id="composer-harness"`, `aria-haspopup="dialog"`, `opus-4.6`, `high`, `harness-value`, `hud-emblem`, `#l-chevron-down`)
 	lacks(t, "hosted local lead", leadDOM, `data-pop="perm"`, `#l-lock`, `#l-shield`)
 
 	// Non-local hosted lead disables triggers with host-machine tooltip (no lock icon).
 	remoteDOM := domOnly(render(true, false, false, "opus-4.6", "high"))
-	contains(t, "non-local hosted lead", remoteDOM, `id="composer-pills"`, `Controls are available on the host machine`, `disabled`)
+	contains(t, "non-local hosted lead", remoteDOM, `id="composer-harness"`, `Controls are available on the host machine`, `disabled`)
 	lacks(t, "non-local hosted lead", remoteDOM, `#l-lock`, `fixed at spawn`)
 
 	// Child session (both worker and card-bound) renders locked read-only with lock icon.
 	for _, hosted := range []bool{false, true} {
 		childDOM := domOnly(render(hosted, true, false, "sonnet", "medium"))
-		contains(t, "child session", childDOM, `id="composer-pills"`, `data-child="1"`, `#l-lock`, `fixed at spawn`, `sonnet`, `medium`, `disabled`)
+		contains(t, "child session", childDOM, `id="composer-harness"`, `data-child="1"`, `#l-lock`, `fixed at spawn`, `sonnet`, `medium`, `disabled`)
 		lacks(t, "child session", childDOM, `#l-chevron-down`, `Controls are available on the host machine`)
 	}
 

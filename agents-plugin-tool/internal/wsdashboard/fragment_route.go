@@ -21,7 +21,7 @@ const fragmentVersion = 1
 // that stand outside every region (the Workpanel's session chip, the
 // composer's model pills, the whiteboard-only toggle): a swap replaces each
 // whole, as the framed page draws it.
-var fragmentSlots = []string{"wpsession", "composer-pills", "wbonly", "wb-item-states"}
+var fragmentSlots = []string{"wpsession", "composer-harness", "wbonly", "wb-item-states"}
 
 // handleSessionFragment serves /s/<reply-id>/fragment: the session page as
 // ?frame=1 draws it, as JSON, for a frame already showing another session
