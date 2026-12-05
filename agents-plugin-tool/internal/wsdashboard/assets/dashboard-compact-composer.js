@@ -223,12 +223,12 @@
   }
 
   // create builds one composer. o: { rootClass, wellClass, inputClass, sendClass,
-  // placeholder, label, toolbar:{mic,harness,model,effort,ctx,stop,agents,pop},
+  // placeholder, label, toolbar:{mic,harness,model,effort,ctx,stop,agents},
   // measure(text,font), raf(fn), onSend, onStop, onMic, onPick(kind), onCtx,
   // onAgents, isBusy(inst), onFollowUp(inst), onSteer(inst) }.
   function create(doc, o) {
     o = o || {};
-    var tb = { mic: true, harness: true, model: true, effort: true, ctx: true, stop: false, agents: false, pop: false };
+    var tb = { mic: true, harness: true, model: true, effort: true, ctx: true, stop: false, agents: false };
     Object.keys(o.toolbar || {}).forEach(function (k) { tb[k] = !!o.toolbar[k]; });
     var win = doc.defaultView || global;
     var st = { harness: "", model: "", effort: "", pct: undefined, running: false, sub: 0, deep: 0, sending: false, w: -1, lastKey: "" };
@@ -332,16 +332,8 @@
       ag.append(agb, agPop);
     }
 
-    var pop = null;
-    if (tb.pop) {
-      pop = inst.pop = mk(doc, "div", "cc-pop");
-      pop.hidden = true;
-      pop.setAttribute("role", "dialog");
-      pop.setAttribute("aria-label", tr("js.sup.chip.tip", "Harness, model, and effort"));
-    }
     el.append(badges);
     el.append(row, bar);
-    if (pop) el.append(pop);
 
     function on(node, type, fn) {
       if (!node || !node.addEventListener) return;
@@ -438,7 +430,6 @@
     inst.setPickerOpen = function (open) {
       open = !!open;
       [hb, mb].forEach(function (b) { b.setAttribute("aria-expanded", String(open)); });
-      if (pop) pop.hidden = !open;
     };
     // setAgents({harness, count, rows:[{name,state,harness,depth}]}) fills the
     // [Ag][+N] overlay; hidden when there is nothing running.
@@ -527,7 +518,6 @@
     function pick(kind) {
       return function () {
         if (o.onPick) o.onPick(kind, inst);
-        else if (pop) inst.setPickerOpen(pop.hidden);
       };
     }
     on(hb, "click", pick("harness"));

@@ -108,7 +108,6 @@ var dashboardScriptFiles = []string{
 	"dashboard-tracker.js",
 	"dashboard-tracker-palette.js",
 	"dashboard-tracker-support.js",
-	"dashboard-selection.js",
 	"dashboard-stream.js",
 	"dashboard-session-swap.js",
 	"dashboard-session-reset.js",

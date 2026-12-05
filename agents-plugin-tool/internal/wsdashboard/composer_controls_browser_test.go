@@ -55,3 +55,21 @@ func TestHarnessPopoverBrowser(t *testing.T) {
 		t.Fatalf("shared harness popover: %v", err)
 	}
 }
+
+// TestTrackerHarnessPopoverBrowser covers the actual Tracker toolbar and select adapter.
+func TestTrackerHarnessPopoverBrowser(t *testing.T) {
+	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	shots := os.Getenv("WS_HARNESS_POPOVER_SHOTS")
+	if shots == "" {
+		shots = t.TempDir()
+	}
+	out, err := exec.CommandContext(ctx, "node", "testdata/tracker-harness.browser.cjs", shots).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Tracker harness popover: %v", err)
+	}
+}

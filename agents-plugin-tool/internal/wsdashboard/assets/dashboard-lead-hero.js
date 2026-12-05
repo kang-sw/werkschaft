@@ -99,10 +99,10 @@
   // lmenuFloat fixes pop under anchor (above it when there is more room
   // there), at least minW wide, inside the viewport, its height capped to
   // the room it has.
-  function lmenuFloat(pop, anchor, minW) {
+  function lmenuFloat(pop, anchor, minW, fixedWidth) {
     if (!anchor || typeof anchor.getBoundingClientRect !== "function" || typeof window === "undefined" || !window.innerWidth) return;
     var a = anchor.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, m = 8, gap = 4;
-    var w = Math.min(Math.max(minW || 0, a.width), vw - 2 * m);
+    var w = Math.min((fixedWidth ? minW : Math.max(minW || 0, a.width)), vw - 2 * m);
     pop.style.width = Math.round(w) + "px";
     pop.style.maxHeight = "";
     var h = pop.offsetHeight || 0, below = vh - a.bottom - gap - m, above = a.top - gap - m;

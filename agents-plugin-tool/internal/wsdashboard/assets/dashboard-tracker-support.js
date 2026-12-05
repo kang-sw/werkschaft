@@ -11,11 +11,71 @@
   // from the store's view, which opens the item window as any card
   // reference does. A ui line (the agent called tracker.ui) moves the
   // store's view once, when it arrives live (supActUI). The chip opens the
-  // selection popover: the harness (a switch starts a new conversation,
-  // after a warning), the model (fuzzy searched), and the effort (a knob
-  // snapping to the levels); the runner lists the choices and remembers the
+  // shared selector: the harness (a switch starts a new conversation,
+  // after a warning), the model (fuzzy searched), and the stepped effort; the runner lists the choices and remembers the
   // last one as the next default.
   var supChats = {}, supChoices = null, supChoicesBusy = false, supH = null, supStore = null, supView = null;
+  function supHarness(name) {
+    var hs = (supChoices && supChoices.harnesses) || [];
+    for (var i = 0; i < hs.length; i++) if (hs[i].harness === name) return hs[i];
+    return null;
+  }
+  // The shared hero owns staging; Tracker keeps its select wire contract.
+  function trackerHarnessAdapter(c) {
+    function gates() { return { canControl: c.loaded, isChild: false, inFlight: !!c.selecting, turnBusy: false }; }
+    function allowed() { return c.loaded && !c.selecting; }
+    return {
+      selection: function () { return supCur(c); },
+      gates: gates,
+      targets: function () {
+        return ((supChoices && supChoices.harnesses) || []).map(function (h) {
+          return { harness: h.harness, available: h.available !== false,
+            tooltip: h.available === false ? wsT("js.sup.unavail", h.harness, h.error || "") : "" };
+        });
+      },
+      models: function (key) { var h = supHarness(key); return (h && h.models) || []; },
+      efforts: function (key, model) {
+        var h = supHarness(key), levels = (h && h.efforts) || [];
+        var m = ((h && h.models) || []).filter(function (m) { return m.id === model; })[0];
+        if (!levels.length || (m && m.thinking === false)) return [];
+        return m && Array.isArray(m.efforts) ? m.efforts.map(String) : levels;
+      },
+      pickTarget: function () { return c.conv ? "stage" : "commit"; },
+      apply: function (body) { if (allowed()) supSelect(c, body); },
+      commit: function (target, model, effort, done) {
+        var h = supHarness(target);
+        if (!allowed() || !h || h.available === false || target === supCur(c).harness) return;
+        var body = { harness: target };
+        if (c.conv && model) body.model = model;
+        if (c.conv && effort) body.effort = effort;
+        supSelect(c, body, done);
+      },
+      load: function (refresh) {
+        if (supChoicesBusy) return;
+        supChoicesBusy = true;
+        tkFetch("/support/choices", undefined, function (status, v) {
+          supChoicesBusy = false;
+          if (status === 200 && v && Array.isArray(v.harnesses)) supChoices = v;
+          else if (!supChoices) supChoices = { harnesses: [], error: tkErrText(status, v) };
+          if (supChoices.error) { c.err = supChoices.error; supDraw(c); }
+          refresh();
+          harnessPopoverDraw();
+        });
+      },
+      strings: { title: wsT("js.hswitch.title"), confirm: wsT("js.sup.switch.ok"),
+        cue: wsT("js.sup.next"), warning: function (h) { return wsT("js.sup.switch.warn", h); } },
+      onResize: harnessPopoverPlace
+    };
+  }
+  function supPicker(c, trigger) {
+    harnessPopoverOpen(trigger, trackerHarnessAdapter(c), function () {
+      c.pop = false;
+      c.cc.setPickerOpen(false);
+    });
+    c.pop = !!(harnessPopover && !harnessPopover.el.hidden && harnessPopover.trigger === trigger);
+    c.cc.setPickerOpen(c.pop);
+  }
+  function supPickerClose(c, focus) { if (c.pop) harnessPopoverClose(focus); }
   function supUrl(id, op) { return "/support/stores/" + encodeURIComponent(id) + (op ? "/" + op : ""); }
   function supEsc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function supIcon(href) { return '<svg class="i"><use href="' + href + '"/></svg>'; }
@@ -37,25 +97,23 @@
   function supChat(id) {
     if (supChats[id]) return supChats[id];
     var c = supChats[id] = { id: id, conv: null, sel: null, loaded: false, loading: false, st: null, stFor: null, retry: null,
-      stick: true, top: 0, focus: null, sending: false, pop: false, pending: null, q: "", qi: -1, err: "" };
+      stick: true, top: 0, focus: null, sending: false, pop: false, selecting: false, err: "" };
     var r = c.root = doc.createElement("div");
     r.className = "supchat";
     r.innerHTML = '<div class="suplog"><p class="supempty"></p><div class="conv centries"></div><div class="suplive"></div></div>' +
       '<p class="superr" hidden></p>';
     // the composer is the shared compact card (WsCompactComposer): the badge
-    // rail, Mic > Harness > Model > Effort toolbar, and the selection popover
-    // host; the harness, model, and effort buttons all open the one popover
+    // rail and toolbar; its harness and model buttons open the shared body portal
     var cc = c.cc = window.WsCompactComposer.create(doc, {
       rootClass: "supcomp", label: wsT("js.sup.title"), sendLabel: wsT("js.sup.send"),
-      toolbar: { mic: true, harness: true, model: true, effort: true, ctx: false, stop: false, agents: false, pop: true },
+      toolbar: { mic: true, harness: true, model: true, effort: true, ctx: false, stop: false, agents: false },
       onSend: function () { supSend(c); c.ta.focus(); },
-      onPick: function () { supPop(c, !c.pop); },
+      onPick: function (kind) { supPicker(c, kind === "harness" ? c.cc.harnessBtn : c.cc.modelBtn); },
       onMic: function () { if (c.input && c.input.voice) c.input.voice.toggle(); }
     });
-    cc.pop.className += " suppop";
     r.appendChild(cc.el);
     c.log = r.querySelector(".suplog"); c.box = r.querySelector(".centries"); c.live = r.querySelector(".suplive");
-    c.ta = cc.ta; c.chip = cc.modelBtn; c.popEl = cc.pop; c.sbadge = cc.subBtn;
+    c.ta = cc.ta; c.chip = cc.modelBtn; c.sbadge = cc.subBtn;
     c.log.addEventListener("scroll", function () {
       if (!c.root.isConnected) return;
       c.top = c.log.scrollTop;
@@ -101,14 +159,14 @@
           cc.setMicAvailable(true);
           if (voice && voice.onLive) voice.onLive(function (on) { cc.setMicLive(on); });
         },
-        onCancel: function () { if (c.pop) supPop(c, false); else c.ta.blur(); }
+        onCancel: function () { if (c.pop) supPickerClose(c, true); else c.ta.blur(); }
       });
     } else {
       c.ta.addEventListener("input", function () { supGrow(c); });
       c.ta.addEventListener("keydown", function (e) {
         if (e.isComposing || e.keyCode === 229) return;
         // Escape leaves the box (the next one, outside it, collapses the drawer)
-        if (e.key === "Escape") { e.preventDefault(); if (c.pop) supPop(c, false); else c.ta.blur(); return; }
+        if (e.key === "Escape") { e.preventDefault(); if (c.pop) supPickerClose(c, true); else c.ta.blur(); return; }
         if (e.key !== "Enter") return;
         var mod = e.ctrlKey || e.metaKey;
         if (inputMode === "enter" ? !e.shiftKey && !e.altKey : mod) { e.preventDefault(); supSend(c); }
@@ -116,12 +174,6 @@
     }
     // the mic follows the field's voice (absent or queued when unavailable)
     cc.setMicAvailable(!!(c.input && c.input.voice));
-    c.popEl.addEventListener("click", function (e) { supPopClick(c, e); });
-    c.popEl.addEventListener("input", function (e) {
-      if (!e.target.classList.contains("spq")) return;
-      c.q = e.target.value; c.qi = c.q ? 0 : -1; supDrawModels(c);
-    });
-    c.popEl.addEventListener("keydown", function (e) { supPopKey(c, e); });
     supDraw(c);
     return c;
   }
@@ -144,7 +196,7 @@
       var c = supChats[id];
       if (id !== name || !supShown(slot)) {
         supClose(c);
-        if (c.pop) supPop(c, false);
+        if (c.pop) supPickerClose(c, true);
         if (c.input) { c.input.closePopups(); c.input.clearMarkdown(); }
       }
       // a store no longer listed (hidden, or unregistered, which ended its
@@ -322,6 +374,8 @@
       ? { harness: cur.harness, model: cur.model || wsT("js.sup.default"), effort: cur.effort }
       : { harness: "", model: wsT("js.sup.none.short"), effort: "" });
     c.cc.setPickerOpen(!!c.pop);
+    c.cc.harnessBtn.disabled = c.cc.modelBtn.disabled = !c.loaded || !!c.selecting;
+    if (c.pop) harnessPopoverDraw();
     // the session composer's subagent badge, over the convlive region the
     // log streams; the card has no interrupt badge
     var clive = c.live.querySelector(".clive");
@@ -358,14 +412,24 @@
   }
   // supSelect saves a choice; a harness switch answers with a new
   // conversation, a model or effort change with the same one.
-  function supSelect(c, req) {
+  function supSelect(c, req, done) {
+    if (!c.loaded || c.selecting) return;
+    c.selecting = true;
     c.err = "";
+    supDraw(c);
     tkFetch(supUrl(c.id, "select"), req, function (status, v) {
-      if (status !== 200) { c.err = tkErrText(status, v); supDraw(c); supDrawPop(c); return; }
+      c.selecting = false;
+      var live = supChats[c.id] === c;
+      if (status !== 200) {
+        c.err = tkErrText(status, v);
+        supDraw(c);
+        if (done) done(c.err, live);
+        return;
+      }
       c.sel = v.selection || c.sel;
       c.retiredPi = false;
       supSetConv(c, v.conversation || null);
-      supDraw(c); supDrawPop(c);
+      supDraw(c);
+      if (done) done("", live);
     });
   }
-

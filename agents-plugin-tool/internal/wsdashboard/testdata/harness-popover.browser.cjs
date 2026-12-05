@@ -24,7 +24,7 @@ function $(id){return document.getElementById(id);}
 function mk(tag,cls,text){var el=document.createElement(tag);if(cls)el.className=cls;if(text!=null)el.textContent=text;return el;}
 function rpBtn(cls,text){var el=mk("button",cls,text);el.type="button";return el;}
 function rpId(){return "field-"+(++seq);}
-function gIcon(n){var svg=document.createElementNS("http://www.w3.org/2000/svg","svg"),use=document.createElementNS(svg.namespaceURI,"use");svg.setAttribute("class","i");use.setAttribute("href","#l-"+n);svg.appendChild(use);return svg;}
+function gIcon(n){var svg=document.createElementNS("http://www.w3.org/2000/svg","svg"),use=document.createElementNS(svg.namespaceURI,"use");svg.setAttribute("class","i");use.setAttribute("href","#l-"+(n==="chev"?"chevron-down":n));svg.appendChild(use);return svg;}
 function luIcon(n){return gIcon(n);}
 function permHarness(k){return k;}
 function supHarness(k){return supChoices && supChoices.harnesses.find(h=>h.harness===k);}
@@ -73,6 +73,13 @@ async function within(loc,w,h){const b=await loc.boundingBox();assert(b&&b.x>=7&
     await trigger.click();await page.locator('[data-hs-target="codex"]').waitFor();
     assert.equal(await page.locator('[data-hs-target]').count(),2);await within(portal,w,h);
     assert.equal(await portal.evaluate(e=>e.parentElement===document.body),true);
+    if(surface!=='companion'){
+     await top.setViewportSize({width:w,height:h-100});
+     await page.waitForFunction(limit=>document.getElementById("harness-popover").getBoundingClientRect().bottom<=limit-7,h-100);await within(portal,w,h-100);
+     await portal.evaluate(e=>{e.scrollTop=e.scrollHeight;});assert.equal(await portal.isVisible(),true);
+     await top.setViewportSize({width:w,height:h});
+     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+    }
     await portal.screenshot({path:path.join(out,surface+'-'+theme+'.png')});
     await page.locator('.lmenu-model-trig').click();await within(page.locator('.lmenu-model-pop'),w,h);
     assert.equal(await page.locator('.lmenu-model-list').evaluate(e=>e.scrollHeight>e.clientHeight),true);
@@ -91,7 +98,7 @@ async function within(loc,w,h){const b=await loc.boundingBox();assert(b&&b.x>=7&
     assert.deepEqual(posts[2],{path:'/agents/sess1/harness',body:{harness:'codex'}});
     await page.locator('#outside').click();assert.equal(await portal.isVisible(),false);
     assert.equal(await trigger.evaluate(e=>document.activeElement===e),true);
-    await trigger.click();await page.locator('#after').focus();assert.equal(await portal.isVisible(),false);
+    await trigger.click();await page.locator('.lmenu-q').focus();await top.keyboard.press('Shift+Tab');assert.equal(await portal.isVisible(),false);
     assert.equal(await page.locator('#after').evaluate(e=>document.activeElement===e),true);
     await page.evaluate(()=>{lead.st.is_child=true;leadDraw();});assert.equal(await trigger.isDisabled(),true);
     await page.evaluate(()=>{lead.st.is_child=false;lead.st.can_control=false;leadDraw();});assert.equal(await trigger.isDisabled(),true);

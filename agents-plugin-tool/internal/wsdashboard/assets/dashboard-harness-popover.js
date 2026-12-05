@@ -26,11 +26,11 @@
           return h.harness === cur || keys.indexOf(h.harness) >= 0;
         }).map(function (h) { return { harness: h.harness, available: h.available !== false, tooltip: "" }; });
       },
-      models: function (harness, provider) { return leadModelEntries(harness, provider, false); },
+      models: function (harness, provider) { var h = supHarness(harness); return h && h.available !== false ? leadModelEntries(harness, provider, false) : []; },
       efforts: function (harness, model, provider) {
         var h = supHarness(harness), entries = leadModelEntries(harness, provider, false);
         var m = entries.filter(function (en) { return en.id === model; })[0];
-        if (!h || !h.efforts || !h.efforts.length || (m && m.thinking === false)) return [];
+        if (!h || h.available === false || !h.efforts || !h.efforts.length || (m && m.thinking === false)) return [];
         return m && Array.isArray(m.efforts) ? m.efforts.map(String) : leadEfforts(harness, model, provider);
       },
       pickTarget: function () { return "stage"; },
@@ -88,7 +88,7 @@
   }
   function harnessPopoverPlace() {
     var p = harnessPopover;
-    if (p && !p.el.hidden) lmenuFloat(p.el, p.trigger, 356);
+    if (p && !p.el.hidden) lmenuFloat(p.el, p.trigger, 356, true);
   }
   function harnessPopoverDraw() {
     var p = harnessPopover;

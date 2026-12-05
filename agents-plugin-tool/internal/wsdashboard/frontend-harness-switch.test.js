@@ -269,6 +269,7 @@ test('dashboard-harness-switch.js and the hero card contain zero hardcoded harne
   for (const name of ['claude', 'codex', 'agy', 'werk', 'gemini', 'pi']) {
     const re = new RegExp(`['"\`]${name}['"\`]`, 'i');
     assert.equal(re.test(switchSrc), false, `must not hardcode harness name ${name}`);
+    assert.equal(re.test(popoverSrc), false, "shared host must not hardcode harness name " + name);
     assert.equal(re.test(heroSrc), false, `hero must not hardcode harness name ${name}`);
   }
 });
