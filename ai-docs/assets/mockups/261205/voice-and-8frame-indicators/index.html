@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>음성 입력 · 8프레임 인디케이터 비교</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="ctl">
+  <span class="ctl-title">8프레임 인디케이터 비교</span>
+  <div class="ctl-grp"><div class="seg" role="radiogroup" aria-label="테마" id="theme">
+    <button role="radio" aria-checked="true" data-v="dark">Dark</button>
+    <button role="radio" aria-checked="false" data-v="light">Light</button>
+  </div></div>
+  <button class="tgl" id="before" aria-pressed="false" title="현재 2비트 깜빡임을 비교용으로 표시">Before (현재 2비트 깜빡임) · 숨김</button>
+  <button class="tgl" id="play" aria-pressed="false">⏸ 일시정지</button>
+  <span class="sum">8fps · 8 frames · 125ms/step</span>
+</header>
+
+<main class="page">
+  <section class="card" id="s1">
+    <div class="sec-hd"><h2>1 · 음성 입력 (Hold / 전사 / 정제)</h2><span class="sub">Group A · 5곳 — 라벨 텍스트는 항상 정지 상태. 녹음 = 빨강(--danger), 전사·정제 = 파랑(--accent)</span></div>
+    <div class="vbar">
+      <div class="seg" role="radiogroup" aria-label="음성 상태" id="vstate">
+        <button role="radio" aria-checked="true" data-v="idle">Idle</button>
+        <button role="radio" aria-checked="false" data-v="rec">Holding / Recording</button>
+        <button role="radio" aria-checked="false" data-v="trans">Transcribing / Refining</button>
+      </div>
+      <button class="hold" id="hold" title="누르고 있으면 녹음, 놓으면 전사 → 정제 → 완료">🎙 Press &amp; Hold to Test</button>
+      <span class="sub" id="vhint">각 옵션의 마이크 버튼도 직접 눌러볼 수 있습니다.</span>
+    </div>
+    <div class="opts" id="voice-opts"></div>
+    <p class="note">각 옵션: 메인 컴포저(#cvox + 인라인 [data-voice-span]) · 플로팅 .cvox-cap · 보드 노트 팝업(.bpc-mic + .bpc-voice-pill). 모두 같은 모션 의미를 공유합니다.</p>
+  </section>
+
+  <section class="card" id="s2">
+    <div class="sec-hd"><h2>2 · 활성 상태 점 · 링 · 배지</h2><span class="sub">Group B · 14곳 — 대표 사이트 표본. 작업 점(w) / 작은 라이브·주의 점(t) / 링(r)</span></div>
+    <div class="opts" id="b-opts"></div>
+  </section>
+
+  <section class="card" id="s3">
+    <div class="sec-hd"><h2>3 · 스켈레톤 · 드롭존 · 지연 로딩</h2><span class="sub">Group C · 4곳</span></div>
+    <div class="opts" id="c-opts"></div>
+  </section>
+
+  <p class="note">Group D(스트리밍 텍스트 캐럿 2곳)는 변경하지 않습니다. 선택 예: “1B + 2B + 3A”.</p>
+</main>
+<script src="./app.js"></script>
+</body>
+</html>
