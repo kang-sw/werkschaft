@@ -131,6 +131,22 @@ func TestDocLookupAndFilters(t *testing.T) {
 			t.Fatalf("qualified lookup differs: %+v", got)
 		}
 	}
+	for _, lookup := range []string{"ws/path.generate", "ws.path.generate", "ws/path_generate", "path_generate", "path.generate"} {
+		var got map[string]any
+		docJSON(t, s, key, map[string]any{"tool": lookup}, &got)
+		if got["canonical_name"] != "path.generate" {
+			t.Fatalf("normalized lookup %q resolved to %+v", lookup, got)
+		}
+	}
+	unknown := callToolOnce(t, s, 1, "doc", map[string]any{"tool": "ws/does.not.exist", "session_key": key})
+	if !callResponseIsError(t, unknown) || !strings.Contains(toolText(t, unknown), "tool not found or not available") {
+		t.Fatalf("unknown normalized lookup was not refused: %s", unknown)
+	}
+	worker, err := s.sessions.mint(root, roleDelegate, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDocVisibility(t, s, worker, "whiteboard.update", false)
 	text := toolText(t, callToolOnce(t, s, 1, "doc", map[string]any{"tool": "doc", "session_key": key}))
 	for _, fragment := range []string{"doc T0", "ws.doc(", "tier?: 0 | 1 | 2", "(optional)", "enum=[0,1,2]", "schema:"} {
 		if !strings.Contains(text, fragment) {

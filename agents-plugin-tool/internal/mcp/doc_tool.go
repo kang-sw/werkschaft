@@ -65,14 +65,11 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 	visible := s.codeModeDiscoveryTools(key, caller, found)
 	requested := strings.TrimSpace(textArg("tool"))
 	if requested != "" {
-		name := requested
-		for _, separator := range []string{"/", ":"} {
-			name = strings.TrimPrefix(name, s.runtimeNamespace()+separator)
-		}
+		name := normalizeDocToolName(requested, s.runtimeNamespace())
 		for _, tool := range visible {
 			display, _ := tool["name"].(string)
 			canonical := catalogCanonicalName(display, opts)
-			if name != display && name != canonical {
+			if name != normalizeDocToolName(display, s.runtimeNamespace()) && name != normalizeDocToolName(canonical, s.runtimeNamespace()) {
 				continue
 			}
 			// Ferrule's public sentence is its entire documentation contract.
@@ -150,6 +147,16 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 		fmt.Fprintf(&b, "%s T%d — %s\n", entry.Name, entry.Tier, entry.Brief)
 	}
 	return toolTextResponse(id, strings.TrimSpace(b.String()), nil)
+}
+
+func normalizeDocToolName(name, namespace string) string {
+	name = strings.TrimSpace(name)
+	for _, prefix := range []string{namespace + "/", namespace + ".", namespace + ":", "ws/", "ws.", "ws:"} {
+		if prefix != "/" && prefix != "." && prefix != ":" {
+			name = strings.TrimPrefix(name, prefix)
+		}
+	}
+	return strings.ReplaceAll(name, "_", ".")
 }
 
 func docNamespace(name string) string {

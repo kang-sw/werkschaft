@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -26,6 +27,41 @@ func queryPayloadForTest(t *testing.T, text string) string {
 		t.Fatalf("missing direct payload header: %q", text)
 	}
 	return parts[1]
+}
+
+func TestWhiteboardQueryFlatArgumentsAndPayloadPrecedence(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	defer f.s.Close()
+	f.update(t, `<wb:topic name="flat-topic"><wb:body>flat body</wb:body></wb:topic><wb:topic name="payload-topic"><wb:body>payload body</wb:body></wb:topic>`)
+
+	direct := f.call(t, "whiteboard.query", map[string]any{"topic": "flat-topic"})
+	if isToolError(direct) || !strings.Contains(toolText(t, direct), "flat-topic") {
+		t.Fatalf("direct flat query failed: %s", direct)
+	}
+	legacy := f.call(t, "whiteboard.query", map[string]any{"payload": map[string]any{"topic": "payload-topic"}})
+	if isToolError(legacy) || !strings.Contains(toolText(t, legacy), "payload-topic") {
+		t.Fatalf("direct payload query failed: %s", legacy)
+	}
+	precedence := f.call(t, "whiteboard.query", map[string]any{
+		"payload": map[string]any{"topic": "payload-topic"},
+		"topic":   "flat-topic",
+	})
+	if isToolError(precedence) || !strings.Contains(toolText(t, precedence), "payload-topic") || strings.Contains(toolText(t, precedence), "flat-topic") {
+		t.Fatalf("explicit payload did not win over flat fields: %s", precedence)
+	}
+
+	r := f.s.sessionResolver(f.key, builtinConfigDefaults())
+	if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	flatDo := runDo(t, f.s, f.key, `return ws.whiteboard.query({topic:"flat-topic"});`)
+	if responseIsError(flatDo) || !strings.Contains(doResponseText(flatDo), "flat-topic") {
+		t.Fatalf("ws/do flat query failed: %s", doResponseText(flatDo))
+	}
+	legacyDo := runDo(t, f.s, f.key, `return ws.whiteboard.query({payload:{topic:"payload-topic"}});`)
+	if responseIsError(legacyDo) || !strings.Contains(doResponseText(legacyDo), "payload-topic") {
+		t.Fatalf("ws/do payload query failed: %s", doResponseText(legacyDo))
+	}
 }
 
 func TestWhiteboardQueryFreshSessionConversionAndRecoverySmoke(t *testing.T) {

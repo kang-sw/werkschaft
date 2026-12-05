@@ -35,6 +35,21 @@ declare namespace ws {
        * Defined by the whiteboard playbook.
        */
       payload?: object;
+      /** Optional flat query fields; when payload is present, payload wins. */
+      topic?: string | Array<string>;
+      text?: string;
+      closed?: boolean;
+      entries?: "log" | "panel" | "all";
+      since?: string;
+      last?: int;
+      kind?: "agent" | "system";
+      panel?: string;
+      entry?: string;
+      id?: int;
+      ids?: Array<int>;
+      status?: string | Array<string>;
+      depth?: "topics" | "items" | "summary" | "full";
+      fields?: Array<string>;
     }): string;
   }
 }

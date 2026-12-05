@@ -269,6 +269,7 @@ func TestCodeModeRoleWhiteboard(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			f := newWhiteboardFixture(t)
 			s, key := f.s, f.key
+			defer s.Close()
 			switch role {
 			case "worker", "read-only":
 				var err error
@@ -293,6 +294,25 @@ func TestCodeModeRoleWhiteboard(t *testing.T) {
 			want := role == "lead" || role == "sublead"
 			if names["whiteboard.update"] != want {
 				t.Fatalf("whiteboard listed=%v want %v: %v", names["whiteboard.update"], want, names)
+			}
+			entry, found := bound.lookupSession(key)
+			catalog, _, _ := bound.codeModeCatalog(key, entry, found)
+			aliasVisible := strings.Contains(catalog, "function whiteboard_update(")
+			if aliasVisible != want {
+				t.Fatalf("whiteboard_update catalog visibility=%v want %v", aliasVisible, want)
+			}
+			if role == "lead" {
+				// The catalog is connection-scoped, while execution must still
+				// use the board-owner daemon that serves the direct tool.
+				resp := runDo(t, s, key, `return ws.whiteboard_update({commands:'<wb:topic name="code-mode"><wb:add class="technical"><wb:title>catalog alias</wb:title></wb:add></wb:topic>'});`)
+				if responseIsError(resp) {
+					t.Fatalf("whiteboard_update ws/do call failed: %s", doResponseText(resp))
+				}
+			} else if !want {
+				resp := runDo(t, bound, key, `return ws.whiteboard_update({commands:'<wb:topic name="code-mode"><wb:add class="technical"><wb:title>should fail</wb:title></wb:add></wb:topic>'});`)
+				if !responseIsError(resp) {
+					t.Fatal("non-lead whiteboard_update ws/do call unexpectedly succeeded")
+				}
 			}
 		})
 	}
