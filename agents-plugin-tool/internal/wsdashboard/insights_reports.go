@@ -440,6 +440,15 @@ func insightsReportError(w http.ResponseWriter, r *http.Request, status int, cod
 	insightsReportJSON(w, status, map[string]string{"code": code, "error": message})
 }
 func (d *Daemon) handleInsightsJobs(w http.ResponseWriter, r *http.Request) {
+	local, own := TrustedWrite(r)
+	if !local {
+		http.NotFound(w, r)
+		return
+	}
+	if !own {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		http.Error(w, "method not allowed", 405)
@@ -513,6 +522,15 @@ func (d *Daemon) handleInsightsReport(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete {
 			w.Header().Set("Allow", "DELETE")
 			http.Error(w, "method not allowed", 405)
+			return
+		}
+		local, own := TrustedWrite(r)
+		if !local {
+			http.NotFound(w, r)
+			return
+		}
+		if !own {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
 			return
 		}
 		err := d.deleteInsightsReport(id)

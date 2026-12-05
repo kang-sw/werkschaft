@@ -31,7 +31,7 @@ export function serializeFullReport(doc: Document): string {
 }
 
 export function mountReport(doc: Document, win: Window): void {
-  const embedded = win.parent !== win;
+  const embedded = !!win.parent && win.parent !== win;
   const standalone = doc.body.dataset.reportStandalone ?? "";
   const toggle = doc.querySelector<HTMLInputElement>("#d-report-shareable");
   const save = doc.querySelector<HTMLButtonElement>("[data-report-save]");
@@ -48,6 +48,7 @@ export function mountReport(doc: Document, win: Window): void {
   toggle?.addEventListener("change", () => apply(toggle.checked ? "shareable" : "full"));
   apply(toggle?.checked ? "shareable" : "full");
   win.addEventListener("message", (event: MessageEvent<unknown>) => {
+    if (!embedded || event.source !== win.parent) return;
     const data = event.data as { type?: string; variant?: string } | null;
     if (data?.type === "insights-variant" && (data.variant === "full" || data.variant === "shareable")) apply(data.variant);
   });
