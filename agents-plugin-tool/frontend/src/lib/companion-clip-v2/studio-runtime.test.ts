@@ -106,3 +106,41 @@ test("clip switches and release restore visible and hidden prop baselines", asyn
   assert.deepEqual(snapshot(),baseline);
   rig.dispose();
 });
+
+for (const [removed, remaining] of [["phone", "smartphone"], ["smartphone", "phone"]] as const) {
+  test(`releasing ${removed} preserves active ${remaining} until final release`, async () => {
+    const { C, options, props } = await fixture();
+    const phone = props[1];
+    const rounded = (values: number[]) => values.map(value => Number(value.toFixed(12)));
+    const snapshot = () => [rounded(phone.position.toArray()), rounded(phone.quaternion.toArray()), rounded(phone.scale.toArray()), phone.visible];
+    const baseline = snapshot();
+    const make = async (name: string, x: number) => {
+      const loaded = await asset(clip(name, [
+        ["prop", name, ["attach", "desk#spot"], { show: true, pos: [x, 0, 0] }]
+      ]));
+      return engine.createPlayback(loaded.program);
+    };
+    const first = await make(removed, .1);
+    const second = await make(remaining, .3);
+    const rig = C.createClipRig(engine, options);
+    const render = (playbacks: ReturnType<typeof engine.createPlayback>[]) =>
+      rig.frame((inputs: any) => playbacks.flatMap(p => p.eval(.5, inputs, { scrub: true }).sources),
+        { total: .5, dt: 0, scrub: true });
+    render([second]);
+    const expected = snapshot();
+    render([]);
+    assert.deepEqual(snapshot(), baseline);
+    render([first, second]);
+    assert.equal(phone.visible, true);
+    render([second]);
+    assert.equal(phone.visible, true);
+    assert.deepEqual(snapshot(), expected);
+    const active = snapshot();
+    render([second]);
+    assert.deepEqual(snapshot(), active);
+    assert.notDeepEqual(active, baseline);
+    render([]);
+    assert.deepEqual(snapshot(), baseline);
+    rig.dispose();
+  });
+}

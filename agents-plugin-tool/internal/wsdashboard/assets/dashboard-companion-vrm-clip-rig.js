@@ -202,6 +202,9 @@
     // Save local scene defaults before the first clip mutation, including scale
     // and visibility. A released channel and a disposed preview share this path.
     const propBaselines = new Map();
+    // Clip channel names may alias one scene object (phone/smartphone).
+    // Releases run after staging: restore only objects with no staged channel.
+    const stagedProps = new Set();
     function restoreProp(object) {
       const saved = propBaselines.get(object);
       if (!saved) return;
@@ -217,7 +220,8 @@
       const object = target.name === "coffee" && owners ? cupModel() : propObject(target.name);
       if (!object) return;
       const phone = target.name === "phone" || target.name === "smartphone";
-      if (phone) clipOwnsPhone = owners > 0;
+      stagedProps.add(object);
+      if (phone) clipOwnsPhone ||= owners > 0;
       if (!propBaselines.has(object)) propBaselines.set(object, {
         position: object.position.clone(), quaternion: object.quaternion.clone(),
         scale: object.scale.clone(), visible: object.visible
@@ -281,7 +285,9 @@
     const host = {
       vrm0: isVrm0, anchor, base, pose, legacy, prop, propAnchor,
       releaseProp(name) {
-        restoreProp(propObject(name));
+        const object = propObject(name);
+        if (stagedProps.has(object)) return;
+        restoreProp(object);
         if (name === "phone" || name === "smartphone") gripped = false;
       },
       captureEffector: effector => transform(bones.get(effector === "head" ? "head" : effector === "hand_l" ? "leftHand" : "rightHand"), boneBasis),
@@ -307,6 +313,7 @@
         signalValues = config.signals;
         phases = C.vrmCoLeadPose?.phasesFor?.(baseTargets);
         propObjects = options.getProps?.() || [];
+        stagedProps.clear();
         clipOwnsPhone = false;
         headLook = undefined;
         worldHips = hipsRest ? hips.parent.localToWorld(v.copy(hipsRest)).toArray() : undefined;
