@@ -11,9 +11,9 @@
   <div class="topbar">
     <div class="brand"><i></i>Werkschaft · /insights 목업</div>
     <div class="tabs" role="tablist">
-      <button class="tab on" data-view="v1" role="tab"><span class="l">L1</span>정적 인사이트</button>
-      <button class="tab" data-view="v2" role="tab"><span class="l">L2</span>리포트 갤러리</button>
-      <button class="tab" data-view="v3" role="tab"><span class="l">L2</span>생성된 리포트 예시</button>
+      <button class="tab" data-view="v1" role="tab"><span class="l">L1</span>정적 인사이트 · Layer 1</button>
+      <button class="tab" data-view="v2" role="tab"><span class="l">L2</span>HTML 리포트 갤러리 · Layer 2</button>
+      <button class="tab on" data-view="v3" role="tab"><span class="l">v2</span>개인 분석 HTML 리포트 (v2)</button>
     </div>
     <div class="sp"></div>
     <span class="muted" style="font-size:11.5px">수치: insights-spike-data.json 기준 · 하네스별 값은 예시</span>
@@ -22,7 +22,7 @@
 
   <div class="stage">
   <!-- ============ TAB 1 ============ -->
-  <section class="view on" id="v1">
+  <section class="view" id="v1">
     <div class="hdr">
       <h1>인사이트</h1>
       <div class="grp"><span class="lbl">기간</span>
@@ -70,7 +70,7 @@
       <div class="card"><div class="tw"><table class="t" id="harness"></table></div>
         <div class="legend"><span><i style="background:var(--wb-primary)"></i>입력</span><span><i style="background:var(--wb-ok)"></i>캐시 읽기</span><span><i style="background:var(--wb-hot)"></i>출력</span><span>스파크라인 = 최근 14일 일별 TPS</span></div></div>
       <div class="grid g3" style="margin-top:12px">
-        <div class="card chart"><h3>하네스별 비용 비중<span class="r">$ 추정</span></h3><svg data-chart="costbars" viewBox="0 0 300 120"></svg></div>
+        <div class="card chart"><h3>하네스별 비용 비중<span class="r"><span class="chip warn">추정치</span></span></h3><svg data-chart="costbars" viewBox="0 0 300 120"></svg></div>
         <div class="card chart"><h3>오류율 비교<span class="r">%</span></h3><svg data-chart="errbars" viewBox="0 0 300 120"></svg></div>
         <div class="card chart"><h3>p50 / p95 지연<span class="r">초</span></h3><svg data-chart="latbars" viewBox="0 0 300 120"></svg></div>
       </div>
@@ -104,12 +104,15 @@
           <div class="stat3"><div class="s"><div class="a">머지·리플로그</div><div class="b num">444</div></div><div class="s"><div class="a">리버트</div><div class="b num ok">0</div></div><div class="s"><div class="a">핫픽스</div><div class="b num warn">1</div></div></div>
           <svg data-chart="reflog" viewBox="0 0 300 70" style="width:100%"></svg>
           <div class="note">reset 백아웃 1건 (eb9acf847b)</div></div>
-        <div class="card"><h3>리뷰 판정 분포<span class="r">wake + mail 합산</span></h3>
-          <div class="vd"><i style="width:41%;background:var(--wb-ok)"></i><i style="width:.4%;background:var(--wb-warn)"></i><i style="width:.7%;background:var(--wb-hot)"></i><i style="width:58%;background:var(--wb-fail)"></i></div>
+        <div class="card"><h3>공식 리뷰 판정<span class="r">PASS · NEEDS_FIX · BLOCK</span></h3>
+          <div class="vd"><i style="width:97.5%;background:var(--wb-ok)"></i><i style="width:.9%;background:var(--wb-warn)"></i><i style="width:1.6%;background:var(--wb-hot)"></i></div>
           <div id="verd"></div>
-          <div class="note">FAIL 2,044건은 대부분 background_exit 웨이크 — 테스트/명령 종료코드 혼입 가능. 분류 규칙 확정 필요.</div></div>
+          <div class="note">리뷰어가 낸 판정만 집계 · 총 1,469건 중 PASS 97.5%.</div></div>
       </div>
-      <div class="grid g2" style="margin-top:12px">
+      <div class="grid g3" style="margin-top:12px">
+        <div class="card"><h3>백그라운드 exec 실패<span class="r">background_exit · 리뷰 판정 아님</span></h3>
+          <div class="stat3"><div class="s"><div class="a">실패 웨이크</div><div class="b num fail">2,044</div></div><div class="s"><div class="a">리뷰 판정 포함</div><div class="b num">0</div></div><div class="s"><div class="a">분류</div><div class="b" style="font-size:13px">종료코드</div></div></div>
+          <div class="note">테스트·명령의 종료코드 실패는 공식 판정과 분리해 별도 추적합니다 (기존 FAIL 58% 표기 폐기).</div></div>
         <div class="card"><h3>컴팩션 이탈<span class="r">churn</span></h3>
           <div class="stat3"><div class="s"><div class="a">컴팩션</div><div class="b num">1,837</div></div><div class="s"><div class="a">실패</div><div class="b num fail">40</div></div><div class="s"><div class="a">세션당</div><div class="b num">0.53</div></div></div>
           <svg data-chart="compact" viewBox="0 0 300 50" style="width:100%"></svg></div>
@@ -127,23 +130,26 @@
     <div class="gal-wrap" id="galwrap">
       <div class="gal">
         <div class="card rc"><div class="top"><div><h4>2026-12-05 주간 워크플로 회고</h4><div class="rng num">2026-11-29 → 12-05 · 7일</div></div></div>
-          <div class="tags"><span class="chip p">셀프 회고</span><span class="chip th">LLM 회고 포함</span></div>
+          <div class="tags"><span class="chip p">개인 분석 풀버전</span><span class="chip th">LLM 분석 포함</span></div>
+          <div class="persona-s">밤에 달리는 지휘자</div><div class="teaser">하이라이트 · 하루 15건 UI 폴리싱, 무회귀 배치</div>
           <div class="ms"><div><div class="a">세션</div><div class="b num">812</div></div><div><div class="a">티켓 완료</div><div class="b num">80</div></div><div><div class="a">실패율</div><div class="b num">3.0%</div></div></div>
-          <div class="ac"><button class="btn pri" data-open>열기</button><button class="btn">HTML 다운로드</button><button class="btn dng" data-hold style="margin-left:auto">삭제</button><span class="meta num">1.8 MB</span></div></div>
+          <div class="ac"><button class="btn pri" data-open="full">리포트 열기 →</button><button class="btn">HTML 다운로드</button><button class="btn dng" data-hold style="margin-left:auto">삭제</button><span class="meta num">1.8 MB</span></div></div>
         <div class="card rc"><div class="top"><div><h4>2026-12-04 v0.55 릴리스 제출용 보고서</h4><div class="rng num">2026-11-15 → 12-03 · 19일</div></div></div>
-          <div class="tags"><span class="chip ok">제출용</span><span class="chip">정적 전용</span></div>
+          <div class="tags"><span class="chip ok">제출·공유용</span><span class="chip">정적 전용</span></div>
+          <div class="persona-s">한 번에 닫는 릴리스 리더</div><div class="teaser">하이라이트 · v0.55.0 7/7 크로스OS 원샷 릴리스</div>
           <div class="ms"><div><div class="a">머지</div><div class="b num">444</div></div><div><div class="a">리버트</div><div class="b num">0</div></div><div><div class="a">완료율</div><div class="b num">77.6%</div></div></div>
-          <div class="ac"><button class="btn pri" data-open>열기</button><button class="btn">HTML 다운로드</button><button class="btn dng" data-hold style="margin-left:auto">삭제</button><span class="meta num">1.1 MB</span></div></div>
+          <div class="ac"><button class="btn pri" data-open="share">리포트 열기 →</button><button class="btn">HTML 다운로드</button><button class="btn dng" data-hold style="margin-left:auto">삭제</button><span class="meta num">1.1 MB</span></div></div>
         <div class="card rc"><div class="top"><div><h4>2026-12-01 하네스 비용·성능 감사</h4><div class="rng num">2026-11-01 → 11-30 · 30일</div></div></div>
-          <div class="tags"><span class="chip p">셀프 회고</span><span class="chip th">LLM 회고 포함</span></div>
+          <div class="tags"><span class="chip p">개인 분석 풀버전</span><span class="chip th">LLM 분석 포함</span></div>
+          <div class="persona-s">캐시를 아끼는 설계자</div><div class="teaser">하이라이트 · 캐시 적중 98.7% 유지, 비용 구조 명확화</div>
           <div class="ms"><div><div class="a">추정 비용</div><div class="b num">$1.8K</div></div><div><div class="a">캐시 적중</div><div class="b num">98.7%</div></div><div><div class="a">p95 지연</div><div class="b num">154s</div></div></div>
-          <div class="ac"><button class="btn pri" data-open>열기</button><button class="btn">HTML 다운로드</button><button class="btn dng" data-hold style="margin-left:auto">삭제</button><span class="meta num">2.6 MB</span></div></div>
+          <div class="ac"><button class="btn pri" data-open="full">리포트 열기 →</button><button class="btn">HTML 다운로드</button><button class="btn dng" data-hold style="margin-left:auto">삭제</button><span class="meta num">2.6 MB</span></div></div>
         <button class="card new-card" id="ctaNew3"><span class="plus">+</span><span>새 리포트 생성</span><span class="muted" style="font-weight:500;font-size:12px">현재 L1 스냅샷을 동결해 단일 HTML로 저장</span></button>
       </div>
       <aside class="card drawer" id="drawer">
         <h3>+ 새 리포트 생성<button class="ibtn" id="drawerX" style="margin-left:auto" title="닫기">✕</button></h3>
         <div class="fld"><span class="lbl">기간</span><div class="seg" data-seg><button>7일</button><button class="on">30일</button><button>전체</button><button>직접</button></div></div>
-        <div class="fld"><span class="lbl">용도 프리셋</span><div class="seg" data-seg id="preset"><button class="on">셀프 회고</button><button>공유·제출용</button></div>
+        <div class="fld"><span class="lbl">용도 프리셋</span><div class="seg" data-seg id="preset"><button class="on">개인 분석 풀버전</button><button>제출·공유용</button></div>
           <div class="note" id="presetNote">모든 섹션 · 마찰/실패 상세 포함 · 내부 세션 ID 노출</div></div>
         <div class="fld"><span class="lbl">포함 섹션</span>
           <label class="chk"><input type="checkbox" checked data-s="A">A 핵심 지표 요약</label>
@@ -158,52 +164,146 @@
   </section>
 
   <!-- ============ TAB 3 ============ -->
-  <section class="view" id="v3">
-    <div class="doc-tools"><button class="btn" data-goto="v2">← 갤러리</button><span>아래는 내보낸 단일 HTML 파일의 렌더링입니다. (오프라인 열람 시 이 문서만 존재)</span></div>
-    <article class="doc">
+  <section class="view on" id="v3">
+    <div class="doc-tools">
+      <button class="btn" data-goto="v2">← 갤러리</button>
+      <span class="lbl">리포트 변형</span>
+      <div class="seg" id="variant"><button data-var="full" class="on">개인 회고 풀버전 (Claude /insights형)</button><button data-var="share">제출·공유용 요약본</button></div>
+      <span class="chip" id="varNote">전체 8섹션 · 개인 마찰 원문 · Fun Ending 포함</span>
+      <div class="sp"></div>
+      <span class="chip ok" id="c3-keep">유지 8</span><span class="chip warn" id="c3-hold">보류 0</span><span class="chip fail" id="c3-cut">컷 0</span>
+    </div>
+    <article class="doc" id="doc" data-variant="full">
       <div class="dh"><div>
-        <span class="chip p">셀프 회고</span> <span class="chip th">LLM 회고 포함</span>
-        <h1>주간 워크플로 회고</h1>
-        <div class="mt num"><span>기간 <b>2026-11-29 → 12-05</b></span><span>저장소 <b>devenv</b></span><span>생성 <b>2026-12-05 18:57 KST</b></span><span>세션 <b>812</b></span></div></div>
-        <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end"><span class="pill"><span class="dot"></span>단일 HTML 파일 · 오프라인 열람 가능</span>
+        <span class="chip p" id="presetChip">개인 분석 풀버전</span> <span class="chip th">LLM 정성 분석 포함</span>
+        <h1>나의 오케스트레이션 리포트</h1>
+        <div class="mt num"><span>기간 <b>2026-11-15 → 12-05 · 21일</b></span><span>저장소 <b>devenv</b></span><span>생성 <b>2026-12-05 19:10 KST</b></span><span>세션 <b>3,458</b></span></div></div>
+        <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end"><span class="pill"><span class="dot"></span>단일 HTML · 오프라인 열람 · 외부 요청 없음</span>
           <div style="display:flex;gap:6px"><button class="btn" onclick="window.print()">인쇄</button><button class="btn pri">PDF 내보내기</button><button class="btn">HTML 저장</button></div></div></div>
 
-      <p class="lead">이번 주는 <b>티켓 80건 완료</b>(드롭 5건)로 처리량이 높았지만, 리뷰 루프와 컴팩션이 야간 시간대(21–23시)에 몰려 <b>리드 턴 p95가 154초</b>까지 늘었습니다. 도구 실패율은 3.0%로 안정적이나, <span class="mono">exec_shell</span> 계열이 실패의 대부분을 차지했습니다.</p>
+      <!-- 01 -->
+      <section class="dsec" data-sec>
+        <div class="dsh"><span class="ltr">01</span><h2>한눈에 보기</h2><span class="en">At a Glance</span><div class="eval"><button data-v="keep" class="on">유지</button><button data-v="hold">보류</button><button data-v="cut">컷</button></div></div>
+        <div class="persona">
+          <div class="pk">당신의 오케스트레이터 페르소나</div>
+          <div class="ph">밤에 달리는 지휘자 — 한 번 결재하고, 열두 워커를 풀어놓는 사람</div>
+          <p>리드 한 명이 화이트보드로 묶어서 결재하고, 목업 → 스펙 → 독립 리뷰의 CLEAN 루프를 거의 습관처럼 돌립니다.<br>처리량은 압도적이지만, 피크 시간대(21–23시)에 리뷰 재작업과 컴팩션이 함께 몰립니다.</p>
+        </div>
+        <div class="strip">
+          <div><div class="a">세션</div><div class="b num">3,458</div></div>
+          <div><div class="a">도구 호출</div><div class="b num">330.4K</div></div>
+          <div><div class="a">티켓 완료율</div><div class="b num">77.6%</div></div>
+          <div><div class="a">비용 <span class="chip warn">추정치</span></div><div class="b num">$1,842</div></div>
+        </div>
+        <div class="glance">
+          <div class="gc ok"><div class="gt">잘되고 있는 점</div><p>리버트 0건, develop 리플로그 444건 중 핫픽스 1건. 독립 리뷰 PASS 97.5%.</p></div>
+          <div class="gc fail"><div class="gt">발목 잡는 병목</div><p>야간 컴팩션 몰림과 NEEDS_FIX 재리뷰. 도구 실패의 상당수가 exec 계열.</p></div>
+          <div class="gc p"><div class="gt">바로 쓸 퀵윈</div><p>티켓 Constraints에 시각 기준 한 줄 추가, 70% 컨텍스트 체크포인트 규칙 도입.</p></div>
+          <div class="gc th"><div class="gt">도전할 워크플로</div><p>2단 승격 Review Patrol 자동화, 음성 회의록 → 화이트보드 실시간 토픽 정리.</p></div>
+        </div>
+      </section>
 
-      <h2><span class="ltr">A</span>핵심 지표 <span class="frozen">❄ L1 스냅샷 동결 · 2026-12-05 18:52</span></h2>
-      <div class="dk">
-        <div><div class="a">세션</div><div class="b num">812</div><div class="c">리드 26 · 워커 786</div></div>
-        <div><div class="a">도구 호출</div><div class="b num">79.1K</div><div class="c">실패율 3.0%</div></div>
-        <div><div class="a">리드 턴 p50 / p95</div><div class="b num">24s / 154s</div><div class="c">턴 4,430</div></div>
-        <div><div class="a">추정 비용</div><div class="b num">$431</div><div class="c">캐시 적중 98.7%</div></div>
-      </div>
+      <!-- 02 -->
+      <section class="dsec" data-sec>
+        <div class="dsh"><span class="ltr">02</span><h2>주요 작업 영역</h2><span class="en">What You Work On</span><div class="eval"><button data-v="keep" class="on">유지</button><button data-v="hold">보류</button><button data-v="cut">컷</button></div></div>
+        <div class="doms">
+          <div class="dom"><div class="dn">대시보드 UI·인터랙션<b class="num">38%</b></div><div class="tr"><i style="width:38%;background:var(--wb-primary)"></i></div><div class="ds">보드 노트 팝업, 설정 카탈로그, 인사이트 목업 등 화면 단위 산출물이 가장 많습니다.</div></div>
+          <div class="dom"><div class="dn">멀티에이전트·하네스 인프라<b class="num">26%</b></div><div class="tr"><i style="width:26%;background:var(--wb-ok)"></i></div><div class="ds">워크트리 풀, 메일박스, 하네스 어댑터 — 오케스트레이션 바닥을 다지는 작업.</div></div>
+          <div class="dom"><div class="dn">컴패니언 3D·스튜디오<b class="num">19%</b></div><div class="tr"><i style="width:19%;background:var(--wb-think)"></i></div><div class="ds">VRM 리깅 스튜디오와 클립 오서링 패널 4종이 하루에 완성되었습니다.</div></div>
+          <div class="dom"><div class="dn">리뷰·테스트·CI 안정화<b class="num">17%</b></div><div class="tr"><i style="width:17%;background:var(--wb-hot)"></i></div><div class="ds">리뷰 워터마크 스윕과 크로스OS 회귀 대응이 꾸준히 이어집니다.</div></div>
+        </div>
+        <div class="note">영역 분류는 티켓 제목·커밋 경로 기반 규칙 분류(예시 값 포함).</div>
+      </section>
 
-      <h2><span class="ltr">B</span>하네스 비교</h2>
-      <div class="card" style="box-shadow:none;background:var(--wb-muted);padding:8px"><div class="tw"><table class="t" id="harness2"></table></div></div>
+      <!-- 03 -->
+      <section class="dsec" data-sec>
+        <div class="dsh"><span class="ltr">03</span><h2>나의 작업 스타일 분석</h2><span class="en">How You Work</span><div class="eval"><button data-v="keep" class="on">유지</button><button data-v="hold">보류</button><button data-v="cut">컷</button></div></div>
+        <p class="story">당신은 <b>묻기보다 한꺼번에 결정</b>하는 쪽입니다. 리드의 사용자 입력 중 31.6%가 <span class="mono">wb:answers</span> 일괄 결재이고, 나머지는 짧은 직접 지시입니다. 생각이 떠오르면 <b>음성으로 던지고</b>, 어긋나면 <b>즉시 끼어들어</b> 방향을 틉니다. 이후 워커에게 팬아웃하고 CLEAN 리뷰가 나올 때까지 루프를 돕니다.</p>
+        <div class="grid g3">
+          <div class="card"><h3>개입 스타일 미터<span class="r">예시 값 포함</span></h3>
+            <div class="meter"><span>wb:answers 일괄 결재</span><div class="tr"><i style="width:31.6%;background:var(--wb-think)"></i></div><b class="num">31.6%</b></div>
+            <div class="meter"><span>음성 입력 비율</span><div class="tr"><i style="width:24%;background:var(--wb-reply)"></i></div><b class="num">24%</b></div>
+            <div class="meter"><span>즉각 개입(인터럽트)</span><div class="tr"><i style="width:12%;background:var(--wb-hot)"></i></div><b class="num">12%</b></div></div>
+          <div class="card chart"><h3>리드 → 워커 팬아웃<span class="r">일별 동시 워커</span></h3><svg data-chart="fan" viewBox="0 0 300 80"></svg><div class="note">피크 하루 동시 워커 11개 (예시)</div></div>
+          <div class="card chart"><h3>몰입 시간대<span class="r">피크 21–23시</span></h3><svg data-chart="peak" viewBox="0 0 300 80"></svg><div class="note">입력의 41%가 21시 이후에 집중됩니다.</div></div>
+        </div>
+        <div class="loop">
+          <span class="st">목업</span><i></i><span class="st">스펙·티켓</span><i></i><span class="st">워커 구현</span><i></i><span class="st">독립 리뷰</span><i></i><span class="st ok">CLEAN</span>
+          <span class="muted loopn">이 루프를 이번 기간 평균 1.4회전에 마무리</span>
+        </div>
+      </section>
 
-      <h2><span class="ltr">C</span>작업 패턴</h2>
-      <div class="chart"><svg data-chart="hours" viewBox="0 0 640 170"></svg></div>
+      <!-- 04 -->
+      <section class="dsec" data-sec>
+        <div class="dsh"><span class="ltr">04</span><h2>인상적이었던 순간 · 하이라이트 뉴스피드</h2><span class="en">Impressive Things You Did</span><div class="eval"><button data-v="keep" class="on">유지</button><button data-v="hold">보류</button><button data-v="cut">컷</button></div></div>
+        <div class="feed">
+          <div class="fi"><div class="fd"><span class="dp num">12/03</span><span class="chip ok">임팩트 큼</span></div><div class="ft">v0.55.0 — 7/7 크로스OS 원샷 릴리스</div><p>일곱 개 타깃이 재시도 없이 한 번에 통과했습니다. 리버트 0건으로 릴리스 윈도를 닫았습니다.</p></div>
+          <div class="fi"><div class="fd"><span class="dp num">12/02</span><span class="chip p">안정성</span></div><div class="ft">하루 15건 UI 폴리싱, 무회귀 배치</div><p>작은 수정 열다섯 건을 한 배치로 묶어 머지했고, 후속 핫픽스는 없었습니다.</p></div>
+          <div class="fi"><div class="fd"><span class="dp num">12/01</span><span class="chip th">속도</span></div><div class="ft">컴패니언 4패널 리깅 스튜디오, 1일 완주</div><p>목업에서 스펙, 구현, 리뷰까지 하루 안에 닫았습니다. 워커 6개가 병렬로 움직였습니다.</p></div>
+          <div class="fi"><div class="fd"><span class="dp num">11/15 → 12/05</span><span class="chip warn">꾸준함</span></div><div class="ft">26차 리뷰 워터마크, 무중단 유지</div><p>3주 동안 스윕이 한 번도 끊기지 않았고 마지막 구간 4efcf632d..0990b647a까지 스탬프가 이어졌습니다.</p></div>
+        </div>
+      </section>
 
-      <h2><span class="ltr">D</span>성과 &amp; 마찰</h2>
-      <div class="pair"><div><div class="lbl" style="margin-bottom:8px">티켓 라이프사이클</div><div class="fn" id="funnel2"></div></div>
-        <div><div class="lbl" style="margin-bottom:8px">리뷰 판정</div><div id="verd2"></div></div></div>
+      <!-- 05 -->
+      <section class="dsec" data-sec>
+        <div class="dsh"><span class="ltr">05</span><h2>어디서 막혔나 · 반복 마찰 &amp; 실제 사례</h2><span class="en">Where Things Go Wrong</span><div class="eval"><button data-v="keep" class="on">유지</button><button data-v="hold">보류</button><button data-v="cut">컷</button></div></div>
+        <div class="card"><h3>마찰 카테고리 비중<span class="r">예시 분류 · 이벤트 수 기준</span></h3><div id="fricbars"></div></div>
+        <div class="inc-grid">
+          <div class="inc"><div class="it">리뷰 NEEDS_FIX 반복</div><div class="ir"><span class="ev">verdicts.NEEDS_FIX 13</span><span class="ev">BLOCK 23</span></div><p>같은 티켓이 구현 후에야 시각 기준 누락을 지적받고 재리뷰로 돌아옵니다.</p><div class="raw full-only">“색은 맞는데 간격이 목업과 다릅니다 — Constraints에 기준이 없었음”</div><div class="fix">→ 티켓 Constraints에 시각 기준 필수화</div></div>
+          <div class="inc"><div class="it">백그라운드 exec 실패 분리 추적</div><div class="ir"><span class="ev">background_exit 2,044</span></div><p>공식 리뷰 판정과 섞여 FAIL 58%처럼 보였지만 대부분 명령 종료코드였습니다.</p><div class="raw full-only">“FAIL 2,044건 중 리뷰 판정은 0건 — 전부 background_exit 웨이크”</div><div class="fix">→ 두 지표를 분리해 별도 추적</div></div>
+          <div class="inc"><div class="it">컨텍스트 컴팩션 타이밍</div><div class="ir"><span class="ev">compact.total 1,837</span><span class="ev">실패 40</span></div><p>야간 장시간 세션이 한계에 닿고, 작업 중간에 컴팩션이 걸려 맥락이 흐려집니다.</p><div class="raw full-only">“22시 40분 컴팩션 직후 워커 지시를 다시 설명해야 했음”</div><div class="fix">→ 70% 도달 시 체크포인트</div></div>
+          <div class="inc"><div class="it">크로스OS 브라우저 레이아웃 회귀</div><div class="ir"><span class="ev">회귀 키워드 2</span><span class="ev">긴 턴 &gt;10m 212</span></div><p>macOS에서 맞춘 레이아웃이 Windows 폰트 메트릭에서 한 줄 넘칩니다.</p><div class="raw full-only">“윈도우에서 탭 라벨이 두 줄로 깨짐 — 폰트 폴백 차이”</div><div class="fix">→ 폰트 스택 점검 체크리스트</div></div>
+        </div>
+      </section>
 
-      <div class="llm">
-        <div class="lh"><span class="chip th">LLM 정성 회고</span><span>claude-opus-5-5 · 입력 31K / 출력 6K tok · 위 통계와 원 로그 발췌만 근거로 작성</span></div>
-        <h3><span class="n">1</span>이번 기간 핵심 성과</h3>
-        <ul><li><b>처리량 회복</b> — 6일간 티켓 80건 완료, 리버트 0건. develop 리플로그 444건 중 핫픽스는 1건에 그침 <span class="ev">repo_outcomes.develop_reflog</span></li>
-          <li><b>두 계층 인사이트 설계 확정</b> — L1 0-토큰 대시보드 / L2 온디맨드 HTML 분리로 비용 구조 명확화 <span class="ev">tickets/insights-*</span></li>
-          <li><b>캐시 효율 유지</b> — 캐시 읽기 비중 98.7%, 입력 토큰 대비 출력 비율 안정 <span class="ev">usage_tokens</span></li></ul>
-        <h3><span class="n">2</span>반복 마찰 패턴 &amp; 근본 원인</h3>
-        <div class="fric"><div class="t">리뷰 NEEDS_FIX 루프 — 같은 티켓이 2회 이상 재리뷰</div><div class="rc2">근거: NEEDS_FIX 13 · BLOCK 23 <span class="ev">verdicts_combined</span> · 원인 추정: 티켓 Constraints에 시각 기준 누락으로 구현 후 뒤늦게 지적됨</div></div>
-        <div class="fric"><div class="t">야간 컴팩션 스파이크 — 21–23시에 집중</div><div class="rc2">근거: 컴팩션 1,837회, 실패 40 <span class="ev">compact.total</span> · 원인 추정: 장시간 리드 세션이 컨텍스트 한계에 반복 도달</div></div>
-        <div class="fric"><div class="t">exec_shell 도구 실패 군집</div><div class="rc2">근거: 도구 실패율 3.13% (워커) <span class="ev">tools.failure_rate_pct</span> · 원인 추정: 워크트리 경로 불일치 및 타임아웃</div></div>
-        <h3><span class="n">3</span>다음 기간 실행 개선안 Top 3</h3>
-        <div class="act"><span class="n">1</span><div><div class="t">티켓 템플릿에 “검증 방법/시각 기준” 필수 필드 추가</div><div class="s">NEEDS_FIX 루프를 구현 이전에 차단</div></div><span class="chip ok">효과 큼</span></div>
-        <div class="act"><span class="n">2</span><div><div class="t">리드 세션 컨텍스트 예산 알림 (70% 시 체크포인트 제안)</div><div class="s">야간 컴팩션 스파이크 및 실패 완화</div></div><span class="chip warn">효과 중간</span></div>
-        <div class="act"><span class="n">3</span><div><div class="t">exec_shell 실패 상위 5개 오류 메시지 분류 → 스킬에 사전 점검 추가</div><div class="s">도구 실패율 3.1% → 2% 이하 목표</div></div><span class="chip">노력 작음</span></div>
-      </div>
-      <div class="foot"><span>Werkschaft /insights · 정적 HTML (외부 요청 없음)</span><span class="num">sha256 3f9a…c21e · schema v1</span></div>
+      <!-- 06 -->
+      <section class="dsec" data-sec>
+        <div class="dsh"><span class="ltr">06</span><h2>바로 복사해 쓰는 처방전</h2><span class="en">AGENTS.md · 워크플로 팁 · 미활용 기능</span><div class="eval"><button data-v="keep" class="on">유지</button><button data-v="hold">보류</button><button data-v="cut">컷</button></div></div>
+        <div class="rx">
+          <div class="rxc"><div class="rxh"><b>AGENTS.md — 티켓 시각 기준</b><button class="btn pri" data-copy>복사</button></div><pre>- UI 변경 티켓의 ## Constraints에는 기준 목업 경로와
+  확인할 뷰포트·테마(Dark/Light)를 반드시 명시한다.
+- 기준이 없는 UI 티켓은 ready로 승격하지 않는다.</pre><div class="why">근거: NEEDS_FIX 13 · BLOCK 23</div></div>
+          <div class="rxc"><div class="rxh"><b>ws/note — 컨텍스트 예산 규칙</b><button class="btn pri" data-copy>복사</button></div><pre>리드 세션 컨텍스트가 70%에 도달하면 새 워커를 띄우기 전에
+agenda에 결정·진행 상태를 기록하고 compact를 예약한다.</pre><div class="why">근거: 컴팩션 1,837 · 실패 40</div></div>
+          <div class="rxc"><div class="rxh"><b>AGENTS.md — 지표 분리 규칙</b><button class="btn pri" data-copy>복사</button></div><pre>- 공식 리뷰 판정(PASS/NEEDS_FIX/BLOCK)과 background_exit
+  종료코드 실패는 서로 다른 지표로 기록·보고한다.</pre><div class="why">근거: FAIL 2,044 중 리뷰 판정 0</div></div>
+        </div>
+        <div class="lbl" style="margin:16px 0 8px">덜 활용한 Werkschaft 기능</div>
+        <div class="grid g3">
+          <div class="card under"><b>agent.spawn_batch</b><p>독립 조사 3~4건을 한 번에 띄우면 순차 스폰보다 대기가 줄어듭니다. 사용 횟수가 적습니다.</p></div>
+          <div class="card under"><b>review.marker / stamp</b><p>워터마크는 잘 쓰지만 마커로 미검토 구간을 먼저 확인하는 습관은 아직 드뭅니다.</p></div>
+          <div class="card under"><b>tickets.sage_gate</b><p>승격 직전 리뷰 게이트로 NEEDS_FIX 루프를 앞단에서 차단할 수 있습니다.</p></div>
+        </div>
+      </section>
+
+      <!-- 07 -->
+      <section class="dsec" data-sec>
+        <div class="dsh"><span class="ltr">07</span><h2>다음 지평선</h2><span class="en">On the Horizon</span><div class="eval"><button data-v="keep" class="on">유지</button><button data-v="hold">보류</button><button data-v="cut">컷</button></div></div>
+        <div class="grid g3">
+          <div class="card hz"><div class="hn">1</div><b>2단 승격 Review Patrol 자동화</b><p>develop 머지 직후 1차 경량 리뷰, 릴리스 후보에서만 2차 심층 리뷰를 자동으로 돌립니다. 워터마크가 순찰 경로가 됩니다.</p></div>
+          <div class="card hz"><div class="hn">2</div><b>음성 회의록 → 화이트보드 실시간 토픽</b><p>음성 입력을 토픽 카드로 즉시 정리하고, 결정 항목은 wb:answers 폼으로 바로 승격합니다.</p></div>
+          <div class="card hz"><div class="hn">3</div><b>야간 몰입 세션 자동 체크포인트</b><p>21시 이후 세션에 컨텍스트 예산 알림과 요약 스냅샷을 자동 삽입합니다.</p></div>
+        </div>
+      </section>
+
+      <!-- 08 -->
+      <section class="dsec full-only" data-sec>
+        <div class="dsh"><span class="ltr">08</span><h2>Fun Ending · 재미있는 마무리</h2><span class="en">재미있는 마무리</span><div class="eval"><button data-v="keep" class="on">유지</button><button data-v="hold">보류</button><button data-v="cut">컷</button></div></div>
+        <div class="fun">
+          <div class="fh">“회의 중에 한 마디 흘렸더니, 10분 뒤 develop에 들어가 있었다.”</div>
+          <p>음성으로 툭 던진 즉흥 피드백이 10분 안에 develop 머지로 이어진 기록이 있습니다. 가장 빠른 PM은 아마 당신의 입일 겁니다.</p>
+          <p>그리고 22시, 모두가 퇴근 모드일 때 당신의 세션은 하루 중 제일 바빠집니다. 야간 집중 버스트는 이번 기간 입력의 41%를 차지했어요. 커피는 충분하셨나요?</p>
+          <div class="fs">— 다음 리포트에서 또 만나요 ☕</div>
+        </div>
+      </section>
+
+      <details class="fz">
+        <summary><span class="chip">❄ L1 스냅샷 동결</span> 정량 스냅샷 펼치기 · 시간대 히트맵 + 하네스·비용 표</summary>
+        <div class="chart" style="margin-top:12px"><svg data-chart="hours" viewBox="0 0 640 170"></svg></div>
+        <div class="card" style="box-shadow:none;background:var(--wb-muted);padding:8px;margin-top:12px"><div class="tw"><table class="t" id="harness2"></table></div></div>
+      </details>
+
+      <div class="foot"><span>Werkschaft /insights · 정적 HTML (외부 요청 없음)</span><span class="num">sha256 3f9a…c21e · schema v2</span></div>
     </article>
   </section>
   </div>
