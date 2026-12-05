@@ -1,0 +1,118 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const asset = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
+function functionSource(file, name) {
+  const src = asset(file), start = src.indexOf("  function " + name + "(");
+  assert.ok(start >= 0, name);
+  return src.slice(start, src.indexOf("\n  }", start) + 4);
+}
+
+function compactHarness({ compact = true, parent = true } = {}) {
+  const posted = [], requests = [], resets = [], messages = [], notices = [];
+  let phase = "thinking", process = "1", canControl = true, head = true;
+  const clive = { getAttribute: k => k === "data-phase" ? phase : "turn-1" };
+  const doc = {
+    querySelector: sel => sel === "#r-convlive .clive" ? clive : sel === "#r-head .tph-id[data-process-running]" && head ? { getAttribute: () => process } : null,
+    querySelectorAll: () => [], addEventListener() {}, dispatchEvent() {}
+  };
+  const win = { fetch: true, addEventListener(type, fn) { if (type === "message") messages.push(fn); } };
+  win.parent = parent ? { postMessage(payload, origin) { posted.push({ ...payload, origin }); } } : win;
+  const text = { value: "draft", focus() { this.focused = true; } };
+  const c = vm.createContext({
+    compact, rid: "brain-one", doc, document: doc, window: win, location: { origin: "http://localhost:1234" },
+    mode: "live", root: { hasAttribute: () => canControl }, lead: { st: null, gone: false },
+    $: () => null, onSessionReset: fn => resets.push(fn), onSessionBoot() {},
+    hostedPage: true, handedPage: false, rp: {}, convo: null, tkFetch() {},
+    ctext: text, noteOk: s => notices.push(s), noteWarn: s => notices.push(s), wsT: (s, a) => a ? s + ":" + a : s,
+    fetch(url, init) { return new Promise(resolve => requests.push({ url, init, answer(ok, data) { resolve({ ok, text: async () => typeof data === "string" ? data : JSON.stringify(data) }); } })); },
+    // Real restoreHeld runs against an empty board and a plain-text composer.
+    imgs: [], imgSeq: 0, bmentions: [], bselections: [], chips: {}, chipOrder: [], cmdSel: null,
+    closeRequests: [], wpicks: [], wconsoles: [], composerVoiceInput: false, voiceInputDismissed: false, voiceInput: false,
+    MARKER: "\\[image:(\\d+)\\]", marker: n => "[image:" + n + "]", markerNums: text => Object.fromEntries([...text.matchAll(/\[image:(\d+)\]/g)].map(m => [m[1], true])),
+    allNums: () => ({}), attachSrc: name => "/attachment/" + name, inlineEditor: () => null,
+    splitSelectionText: text => ({ text, groups: [] }), restoreTopics: () => [],
+    setItem() {}, shiftMentions() {}, validCloseRequests: a => a || [], validPicks: a => a || [], validConsoles: a => a || [],
+    grow() {}, recomputeVoiceInput() {}, renderChips() {}, syncMarkers() {}, renderImgs() {},
+    putChip(chip) { c.chips[chip.id] = chip; c.chipOrder.push(chip.id); },
+    setCommand(name, args) { c.cmdSel = { name, args }; }, clearMentions() {}
+  });
+  vm.runInContext(asset("dashboard-composer-status.js") + "\n" + asset("dashboard-leads.js"), c);
+  vm.runInContext(functionSource("dashboard-composer-input.js", "post"), c);
+  for (const name of ["validMentions", "restoreHeld", "restoreHeldNow"]) vm.runInContext(functionSource("dashboard-composer-restore.js", name), c);
+  Object.assign(c, { composerSync() {}, handedDraw() {}, harnessDraw() {}, quotaDraw() {} });
+  const send = (extra = {}) => messages.forEach(fn => fn({ origin: "http://localhost:1234", source: win.parent, data: { wsCompanionCompact: "interrupt" }, ...extra }));
+  return { c, text, notices, posted, requests, resets, messages, send,
+    setPhase: value => { phase = value; }, setProcess: value => { process = value; }, setHead: value => { head = value; }, setCan: value => { canControl = value; } };
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test("compact agent relay uses initial head/phase fallbacks, deduplicates, handles terminal states, and resets on session change", () => {
+  const h = compactHarness();
+  h.setPhase("idle"); h.c.syncBadge();
+  assert.deepEqual(h.posted.at(-1), { wsCompanionCompact: "agent-state", rid: "brain-one", status: "idle", process: true, running: false, canControl: true, safeStop: false, origin: "http://localhost:1234" });
+  h.c.leadDraw(); h.c.syncBadge(); assert.equal(h.posted.length, 1);
+  h.setProcess("0"); h.c.leadSwapped("head"); assert.equal(h.posted.at(-1).process, false);
+  h.setPhase("tool"); h.c.syncBadge(); assert.equal(h.posted.at(-1).running, true); assert.equal(h.posted.at(-1).status, "running");
+  h.setHead(false); h.c.syncBadge(); assert.equal(h.posted.at(-1).process, true, "phase fallback with no header element");
+  h.setCan(false); h.c.syncBadge(); assert.equal(h.posted.at(-1).canControl, false);
+  h.c.lead.st = { status: "idle", process: true, can_control: true, safe_stop: true }; h.c.leadDraw();
+  assert.equal(h.posted.at(-1).running, true, "live convlive remains working before agent fetch catches up");
+  assert.equal(h.posted.at(-1).safeStop, true);
+  for (const status of ["closed", "handed_off"]) {
+    h.c.lead.st.status = status; h.c.leadDraw(); assert.equal(h.posted.at(-1).running, false); assert.equal(h.posted.at(-1).process, false);
+  }
+  h.c.lead.st = null; h.c.lead.gone = true; h.c.leadDraw(); assert.equal(h.posted.at(-1).status, "closed");
+  h.c.lead.gone = false; h.c.syncBadge(); const count = h.posted.length;
+  h.resets.forEach(fn => fn()); h.c.syncBadge(); assert.equal(h.posted.length, count + 1);
+  h.c.rid = "brain-two"; h.c.syncBadge(); assert.equal(h.posted.at(-1).rid, "brain-two");
+});
+
+test("relay and delegated listener activate only in compact child frames", () => {
+  for (const options of [{ compact: false }, { parent: false }]) {
+    const h = compactHarness(options); h.c.syncBadge(); assert.equal(h.posted.length, 0); assert.equal(h.messages.length, 0);
+  }
+});
+
+test("delegated Interrupt validates parent and restores raw held text, image, answer chips and mentions through the real composer", async () => {
+  const h = compactHarness();
+  assert.equal(h.messages.length, 1);
+  h.send({ origin: "https://evil" }); h.send({ source: {} }); h.send({ data: null }); assert.equal(h.requests.length, 0);
+  h.send(); assert.equal(h.requests.length, 1);
+  assert.equal(h.requests[0].url, "/s/brain-one/interrupt"); assert.equal(h.requests[0].init.body, "{}");
+  h.send(); assert.equal(h.requests.length, 1);
+  assert.equal(h.posted.at(-1).pending, true); assert.equal(h.posted.at(-1).ok, true);
+  h.requests[0].answer(true, { held: [{ text: "raw user text [image:1]", images: ["photo.png"], nums: [1], chips: [{ id: "42", answer: "yes" }], mentions: [{ topic: "notes", text: "look here" }] }] });
+  await settle();
+  assert.equal(h.text.value, "raw user text [image:1]\n\ndraft"); assert.doesNotMatch(h.text.value, /<ws:user>/);
+  assert.equal(h.c.imgs[0].ref, "photo.png"); assert.equal(h.c.chips["42"].answer, "yes"); assert.equal(h.c.bmentions[0].topic, "notes");
+  assert.equal(h.text.focused, true); assert.ok(h.notices.includes("js.interrupt.restored"));
+  assert.equal(h.posted.findLast(m => m.wsCompanionCompact === "interrupt-result").ok, true);
+  h.c.interrupting = false; h.send(); h.requests[1].answer(true, { held: [{ command: { name: "test", args: "all" } }] }); await settle();
+  assert.equal(h.c.cmdSel.name, "test");
+});
+
+test("delegated Interrupt always settles on failure and already-idle/non-live frames", async () => {
+  const h = compactHarness(); h.send(); h.requests[0].answer(false, "denied"); await settle();
+  const result = h.posted.findLast(m => m.wsCompanionCompact === "interrupt-result");
+  assert.equal(result.ok, false); assert.equal(result.error, "denied"); assert.equal(h.c.interrupting, false);
+  h.setPhase("idle"); h.send(); assert.equal(h.requests.length, 1); assert.equal(h.posted.findLast(m => m.wsCompanionCompact === "interrupt-result").ok, true);
+  h.setPhase("tool"); h.c.liveMode = false; h.send(); assert.equal(h.requests.length, 1);
+});
+
+test("existing compact composer continues emitting deduplicated studio-state", () => {
+  const src = asset("dashboard-compact-composer.js");
+  const start = src.indexOf("    inst.setRunning = function"), end = src.indexOf("    // setSubagents", start);
+  const posted = [], win = { location: { origin: "http://localhost:1234", search: "?compact=1&studio=1" }, parent: { postMessage: (payload, origin) => posted.push({ ...payload, origin }) } };
+  const context = vm.createContext({ win, inst: {}, st: { running: false }, tb: {}, send: { getAttribute: () => "Send" }, el: { dataset: {} }, syncBadges() {} });
+  vm.runInContext(src.slice(start, end), context);
+  context.inst.setRunning(true); context.inst.setRunning(true); context.inst.setRunning(false);
+  assert.deepEqual(posted, [
+    { wsCompanionCompact: "studio-state", busy: true, origin: "http://localhost:1234" },
+    { wsCompanionCompact: "studio-state", busy: false, origin: "http://localhost:1234" }
+  ]);
+});

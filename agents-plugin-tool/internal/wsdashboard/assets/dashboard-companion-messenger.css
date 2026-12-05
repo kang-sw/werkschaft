@@ -142,8 +142,8 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 11px 10px 11px 13px;
+  gap: 6px;
+  padding: 11px 8px;
   background: var(--ws-cm-header);
   box-shadow: 0 1px 0 var(--wb-wash);
 }
@@ -214,6 +214,10 @@
 }
 
 .ws-cm-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 13.5px;
   font-weight: 800;
   letter-spacing: -.01em;
@@ -249,8 +253,9 @@
 
 .ws-cm-ibtn {
   position: relative;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
+  flex: none;
   padding: 0;
   border: 0;
   border-radius: 7px;
@@ -316,3 +321,32 @@
 @media (prefers-reduced-motion: reduce) {
   .ws-cm-status-dot[data-state="buzz"], .ws-cm-status-dot[data-state="approval"] { animation-play-state: paused !important; }
 }
+
+/* Process state is separate from persona presence, with no scheduled motion. */
+.ws-cm-detail-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.ws-cm-detail-row .ws-cm-subtitle { min-width: 0; flex: 1; }
+.ws-cm-proc-badge {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0;
+  max-width: 100%; padding: 1px 5px; border-radius: 999px;
+  background: var(--wb-wash); color: var(--wb-muted-fg); font-size: 10px;
+}
+.ws-cm-proc-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-cm-proc-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor; }
+.ws-cm-proc-badge[data-proc-state="running"] { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
+.ws-cm-proc-badge[data-proc-state="idle"] { color: var(--wb-ok); }
+.ws-cm-proc-badge[data-proc-state="stopped"] { color: var(--wb-warn); }
+.ws-cm-brain-danger:hover, .ws-cm-brain-danger:focus-visible, .ws-cm-brain-danger[data-armed] {
+  color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, transparent);
+}
+.ws-cm-brain-danger:focus-visible { outline-color: var(--wb-fail); }
+.ws-cm-brain-action:disabled { opacity: .45; cursor: default; }
+.ws-cm-action-error {
+  flex: none; border: 0; padding: 7px 12px; text-align: start;
+  background: color-mix(in srgb, var(--wb-fail) 10%, var(--ws-cm-bg));
+  color: var(--wb-fail); font: inherit; cursor: pointer; overflow-wrap: anywhere;
+}
+/* Seven 24px actions use 180px. Metadata may shrink without pushing them out. */
+.ws-cm-popup[data-mode="brain"] .ws-cm-role-pill { display: none; }
+.ws-cm-popup[data-mode="brain"] .ws-cm-header { gap: 5px; }
+.ws-cm-popup[data-mode="brain"] .ws-cm-avatar { width: 26px; height: 26px; }
+.ws-cm-popup[data-mode="brain"] .ws-cm-detail-row .ws-cm-subtitle { display: none; }

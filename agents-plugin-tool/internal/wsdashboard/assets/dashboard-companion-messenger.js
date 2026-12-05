@@ -65,6 +65,18 @@
       brainLoading: false,
       mountedBrainRid: "",
       brainDenied: false,
+      brainAgentState: null,
+      brainActionBusy: "",
+      brainActionError: "",
+      brainCloseArmTimer: null,
+      brainInterruptTimer: null,
+      brainClosed: false,
+      brainStateVersion: 0,
+      brainGeneration: 0,
+      brainAction: null,
+      brainProcBadge: null, brainProcLabel: null,
+      brainInterruptBtn: null, brainStopBtn: null, brainCloseBtn: null,
+      brainActionErrorEl: null,
       popoutBtn: null, pinBtn: null, settingsBtn: null, closeBtn: null,
       popup: null, caret: null, statusDot: null, nameEl: null, subtitleEl: null,
       brainWrap: null, brainFrame: null, brainFallbackEl: null, brainFallbackMsg: null, brainRetryBtn: null,
@@ -123,10 +135,38 @@
       nameRow.append(channelHash, S.nameEl, rolePill);
       S.subtitleEl = doc.createElement("div");
       S.subtitleEl.className = "ws-cm-subtitle";
-      meta.append(nameRow, S.subtitleEl);
+      S.brainProcBadge = doc.createElement("span");
+      S.brainProcBadge.className = "ws-cm-proc-badge";
+      S.brainProcBadge.hidden = true;
+      const procDot = doc.createElement("span");
+      procDot.className = "ws-cm-proc-dot";
+      procDot.setAttribute("aria-hidden", "true");
+      S.brainProcLabel = doc.createElement("span");
+      S.brainProcLabel.className = "ws-cm-proc-label";
+      S.brainProcBadge.append(procDot, S.brainProcLabel);
+      const detailRow = doc.createElement("div");
+      detailRow.className = "ws-cm-detail-row";
+      detailRow.append(S.brainProcBadge, S.subtitleEl);
+      meta.append(nameRow, detailRow);
 
       const actions = doc.createElement("div");
       actions.className = "ws-cm-head-actions";
+
+      function brainButton(action, icon, key, label) {
+        const btn = doc.createElement("button");
+        btn.type = "button";
+        btn.className = "ws-cm-ibtn ws-cm-brain-action";
+        btn.dataset.action = action;
+        btn.title = t(key, label);
+        btn.setAttribute("aria-label", btn.title);
+        btn.hidden = true;
+        btn.append(makeSvg(doc, icon));
+        return btn;
+      }
+      S.brainInterruptBtn = brainButton("interrupt-brain", "interrupt", "js.companion.messenger.interrupt", "Interrupt turn");
+      S.brainStopBtn = brainButton("stop-brain", "stopProcess", "js.companion.messenger.stop_process", "Stop process");
+      S.brainCloseBtn = brainButton("close-brain", "resetSession", "js.companion.messenger.reset_session", "Reset / close session");
+      S.brainCloseBtn.className += " ws-cm-brain-danger";
 
       S.popoutBtn = doc.createElement("button");
       S.popoutBtn.type = "button";
@@ -163,7 +203,7 @@
       S.closeBtn.setAttribute("aria-label", S.closeBtn.title);
       S.closeBtn.append(makeSvg(doc, "close"));
 
-      actions.append(S.popoutBtn, S.pinBtn, S.settingsBtn, S.closeBtn);
+      actions.append(S.brainInterruptBtn, S.brainStopBtn, S.brainCloseBtn, S.popoutBtn, S.pinBtn, S.settingsBtn, S.closeBtn);
       header.append(avatarWrap, meta, actions);
 
       // Compact Brain Frame Container (/s/<brainRid>?frame=1&compact=1)
@@ -184,7 +224,12 @@
       S.brainRetryBtn.textContent = t("js.companion.messenger.brain_retry", "Retry");
       S.brainFallbackEl.append(S.brainFallbackMsg, S.brainRetryBtn);
 
-      S.popup.append(S.caret, header, S.brainFallbackEl, S.brainWrap);
+      S.brainActionErrorEl = doc.createElement("button");
+      S.brainActionErrorEl.type = "button";
+      S.brainActionErrorEl.className = "ws-cm-action-error";
+      S.brainActionErrorEl.setAttribute("role", "status");
+      S.brainActionErrorEl.hidden = true;
+      S.popup.append(S.caret, header, S.brainActionErrorEl, S.brainFallbackEl, S.brainWrap);
       doc.body.append(S.popup);
     }
 
@@ -253,6 +298,7 @@
     function dispose() {
       popupPlacement = null;
       F.releaseSettingsPopup?.();
+      F.clearBrainControls?.();
       S.cancel?.abort();
       S.cancel = null;
       try { S.resizer?.destroy?.(); } catch (_) { /* best effort */ }
@@ -262,6 +308,10 @@
       S.popup = S.caret = S.statusDot = S.nameEl = S.subtitleEl = null;
       S.brainWrap = S.brainFrame = S.brainFallbackEl = S.brainFallbackMsg = S.brainRetryBtn = null;
       S.brainMode = false;
+      S.brainAgentState = null;
+      S.brainClosed = false;
+      S.brainProcBadge = S.brainProcLabel = null;
+      S.brainInterruptBtn = S.brainStopBtn = S.brainCloseBtn = S.brainActionErrorEl = null;
       S.brainInfo = null;
       S.brainError = "";
       S.brainLoading = false;
