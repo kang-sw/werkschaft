@@ -2,10 +2,15 @@ package wsdashboard
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -58,5 +63,184 @@ func TestPlanUsageDetectionRetriesReadFailureAcrossForcedRefresh(t *testing.T) {
 				t.Fatalf("credential metadata changed: %v", err)
 			}
 		})
+	}
+}
+
+func TestPlanUsageDetectionForcedRefreshSeesClaudeKeychainChanges(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	service := wscred.ClaudeKeychainServiceName(filepath.Join(s.home, ".claude"))
+	maxPayload := []byte(`{"claudeAiOauth":{"accessToken":"fixture-max","subscriptionType":"max"}}`)
+	teamPayload := []byte(`{"claudeAiOauth":{"accessToken":"fixture-team","subscriptionType":"team"}}`)
+
+	if plan, _ := s.detect(); plan != "" {
+		t.Fatalf("empty Keychain detected plan %q", plan)
+	}
+	if err := fk.Write(service, maxPayload); err != nil {
+		t.Fatal(err)
+	}
+	if plan, _ := s.detect(); plan != "" {
+		t.Fatalf("ordinary memo unexpectedly changed after external login: %q", plan)
+	}
+
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if plan, _ := s.detect(); plan != "max" {
+		t.Fatalf("forced refresh missed external Keychain login: %q", plan)
+	}
+	if err := fk.Write(service, teamPayload); err != nil {
+		t.Fatal(err)
+	}
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if plan, _ := s.detect(); plan != "team" {
+		t.Fatalf("forced refresh missed external Keychain plan change: %q", plan)
+	}
+	if err := fk.Delete(service); err != nil {
+		t.Fatal(err)
+	}
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if entries := s.entries(); len(entries) != 0 {
+		t.Fatalf("forced refresh missed external Keychain logout: %+v", entries)
+	}
+}
+
+func TestPlanUsageForcedRefreshRejectsInFlightStaleDetection(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	service := wscred.ClaudeKeychainServiceName(filepath.Join(s.home, ".claude"))
+	maxPayload := []byte(`{"claudeAiOauth":{"accessToken":"fixture-max","subscriptionType":"max"}}`)
+	teamPayload := []byte(`{"claudeAiOauth":{"accessToken":"fixture-team","subscriptionType":"team"}}`)
+	if err := fk.Write(service, maxPayload); err != nil {
+		t.Fatal(err)
+	}
+	if plan, _ := s.detect(); plan != "max" {
+		t.Fatalf("initial plan = %q, want max", plan)
+	}
+	s.mu.Lock()
+	s.detected = usageDetectMemo{}
+	s.mu.Unlock()
+
+	readCaptured := make(chan struct{})
+	releaseRead := make(chan struct{})
+	var captured sync.Once
+	fk.afterRead = func(serviceName string) {
+		if serviceName != service {
+			return
+		}
+		captured.Do(func() { close(readCaptured) })
+		<-releaseRead
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = s.detect()
+	}()
+	<-readCaptured
+	if err := fk.Write(service, teamPayload); err != nil {
+		t.Fatal(err)
+	}
+	s.refresh(context.Background(), true)
+	fk.mu.Lock()
+	fk.afterRead = nil
+	fk.mu.Unlock()
+	close(releaseRead)
+	<-done
+	s.probes.Wait()
+	if plan, _ := s.detect(); plan != "team" {
+		t.Fatalf("in-flight stale detection repopulated %q, want team", plan)
+	}
+}
+
+func TestPlanUsageForcedRefreshProbesCodexAfterPendingDetection(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	setCodexUsageAuth(t, s, fixtureCodexLogin)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(weeklyUsageBody))
+	}))
+	defer server.Close()
+	s.usageURL = server.URL
+
+	readCaptured := make(chan struct{})
+	releaseRead := make(chan struct{})
+	var once sync.Once
+	fk.afterRead = func(string) {
+		once.Do(func() { close(readCaptured) })
+		<-releaseRead
+	}
+	s.refresh(context.Background(), true)
+	<-readCaptured
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("Codex probe started before fresh detection published: %d calls", got)
+	}
+	close(releaseRead)
+	s.probes.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("Codex probe calls after fresh detection = %d, want 1", got)
+	}
+}
+
+func TestPlanUsageForcedRefreshProbesCodexLoginAppearingWithCachedValue(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	s.gpt = planUsageEntry{Harness: "codex", Windows: []planUsageWindow{{Kind: "seven_day", Percent: 12}}}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(weeklyUsageBody))
+	}))
+	defer server.Close()
+	s.usageURL = server.URL
+
+	readCaptured := make(chan struct{})
+	releaseRead := make(chan struct{})
+	var once sync.Once
+	fk.afterRead = func(string) {
+		once.Do(func() { close(readCaptured) })
+		<-releaseRead
+	}
+	s.refresh(context.Background(), true)
+	<-readCaptured
+	setCodexUsageAuth(t, s, fixtureCodexLogin)
+	close(releaseRead)
+	s.probes.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("Codex probe calls after login appeared = %d, want 1", got)
+	}
+}
+
+func TestPlanUsageForcedRefreshDefersCachedCodexProbeUntilDetectionPublishes(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	s.gpt = planUsageEntry{Harness: "codex", Windows: []planUsageWindow{{Kind: "seven_day", Percent: 12}}}
+	setCodexUsageAuth(t, s, fixtureCodexLogin)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(weeklyUsageBody))
+	}))
+	defer server.Close()
+	s.usageURL = server.URL
+
+	readCaptured := make(chan struct{})
+	releaseRead := make(chan struct{})
+	var once sync.Once
+	fk.afterRead = func(string) {
+		once.Do(func() { close(readCaptured) })
+		<-releaseRead
+	}
+	s.refresh(context.Background(), true)
+	<-readCaptured
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("cached Codex probe started before fresh detection published: %d calls", got)
+	}
+	close(releaseRead)
+	s.probes.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("cached Codex probe calls after fresh detection = %d, want 1", got)
 	}
 }

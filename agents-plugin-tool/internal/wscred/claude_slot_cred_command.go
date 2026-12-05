@@ -13,8 +13,16 @@ var errClaudeKeychainPayloadTooLarge = errors.New("claude keychain payload excee
 // buildClaudeKeychainWriteCommand builds the security interactive command so
 // credential bytes only travel through stdin, never through process arguments.
 func buildClaudeKeychainWriteCommand(account, service string, payload []byte) (args []string, stdin []byte, err error) {
+	return buildClaudeKeychainAddCommand(account, service, payload, true)
+}
+
+func buildClaudeKeychainAddCommand(account, service string, payload []byte, overwrite bool) (args []string, stdin []byte, err error) {
 	hexPayload := hex.EncodeToString(payload)
-	line := fmt.Sprintf("add-generic-password -U -a %q -s %q -X %q\n", account, service, hexPayload)
+	overwriteFlag := ""
+	if overwrite {
+		overwriteFlag = "-U "
+	}
+	line := fmt.Sprintf("add-generic-password %s-a %q -s %q -X %q\n", overwriteFlag, account, service, hexPayload)
 	if len(line) > claudeKeychainStdinLimit {
 		return nil, nil, errClaudeKeychainPayloadTooLarge
 	}

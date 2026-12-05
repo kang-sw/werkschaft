@@ -88,6 +88,14 @@ func (s *planUsageStore) refreshWerkOpenAI() {
 	if store == nil {
 		return
 	}
+	s.mu.Lock()
+	detectionPending := s.detectionRefreshPending
+	s.mu.Unlock()
+	if detectionPending {
+		// Forced refresh detection owns the next matching decision. The
+		// generation worker reruns this method after publishing its memo.
+		return
+	}
 	_, codexLogin, codexMatch := s.detectWithCodexMatch()
 	id := store.ActiveOpenAIUsageIdentity()
 
