@@ -84,6 +84,8 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 		{"unresolved-item", "", "item/fileChange/requestApproval", `{"itemId":"x"}`, false},
 		{"claude-studio-inspect", BackendClaude, "mcp__ws__studio_inspect", `{}`, true},
 		{"agy-studio-unpack", BackendAgy, "mcp_ws_studio_unpack", `{"ref":"std:motion/nod"}`, true},
+		{"claude-studio-capture", BackendClaude, "mcp__ws__studio_capture", `{"hide_props":true}`, true},
+		{"werk-studio-capture", BackendWerk, "studio.capture", `{}`, true},
 		{"werk-studio-preview", BackendWerk, "studio.preview", `{"action":"play"}`, true},
 		{"codex-studio-std-read", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"studio.std_read\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"ref":"std:motion/nod"}}}`, true},
 		{"studio-unknown", "", "mcp__ws__studio_exec", `{}`, false},
@@ -472,5 +474,23 @@ func TestRigStudioStateAndMutationApproval(t *testing.T) {
 		if allowed := companionApprovalAllows(rec, ApprovalRequest{Tool: "mcpServer/elicitation/request", Input: input}); allowed == mutation {
 			t.Fatalf("Codex %s: auto-approved=%v", canonical, allowed)
 		}
+	}
+}
+
+func TestRigStudioCaptureIsPreapprovedReadOnly(t *testing.T) {
+	for _, name := range []string{"studio.capture", "studio_capture", "mcp__ws__studio_capture"} {
+		canonical, write, ok := rigStudioWSMCPTool(name)
+		if !ok || write || canonical != "studio.capture" {
+			t.Fatalf("classification %s = %s write=%v known=%v", name, canonical, write, ok)
+		}
+	}
+	found := false
+	for _, name := range RigStudioPreapprovedTools {
+		if name == "studio.capture" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("studio.capture is not preapproved")
 	}
 }

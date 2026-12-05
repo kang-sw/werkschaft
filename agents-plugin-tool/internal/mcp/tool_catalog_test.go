@@ -307,7 +307,7 @@ func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
 }
 
 func TestToolCatalogJSONReturnContracts(t *testing.T) {
-	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.roster session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.inspect studio.preview daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction")
+	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.roster session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.inspect studio.preview studio.capture daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction")
 	for _, name := range structured {
 		entry, ok := ToolCatalogMetadata(name)
 		if !ok || entry.ReturnType == "string" {
@@ -391,5 +391,15 @@ func TestToolCatalogPreservesRootAdditionalProperties(t *testing.T) {
 	openDetail, ok := ToolCatalogDetailForTool(openTool, BriefCatalogOptions{})
 	if !ok || openDetail.Signature != "ws.route.resolve_implement(args?: { [key: string]: unknown }): string;" {
 		t.Fatalf("unexpected open-only signature: ok=%v sig=%q", ok, openDetail.Signature)
+	}
+}
+
+func TestStudioCaptureStaysOutOfRuntimeInventory(t *testing.T) {
+	data, err := os.ReadFile("../../../agents-plugin-wsflow/runtime.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(`"studio.capture"`)) {
+		t.Fatal("role-gated studio.capture must stay out of the shipped runtime inventory")
 	}
 }

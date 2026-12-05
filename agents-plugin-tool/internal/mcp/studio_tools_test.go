@@ -14,10 +14,13 @@ import (
 )
 
 type fakeStudioHost struct {
-	replyIDs []string
-	unpack   [4]string
-	overw    bool
-	preview  wsdashboard.CompanionStudioPreviewCommand
+	replyIDs      []string
+	unpack        [4]string
+	overw         bool
+	captureResult wsdashboard.CompanionStudioCaptureResult
+	captureErr    error
+	hideProps     bool
+	preview       wsdashboard.CompanionStudioPreviewCommand
 }
 
 func (f *fakeStudioHost) CompanionStudioStdList() []wsdashboard.CompanionStudioStdClip {
@@ -53,6 +56,14 @@ func (f *fakeStudioHost) CompanionStudioPreview(_ context.Context, replyID strin
 	f.replyIDs = append(f.replyIDs, replyID)
 	f.preview = cmd
 	return wsdashboard.CompanionStudioPreviewResult{Connected: false}, nil
+}
+
+func (f *fakeStudioHost) CompanionStudioCapture(_ context.Context, replyID string, hideProps bool) (wsdashboard.CompanionStudioCaptureResult, error) {
+	f.replyIDs = append(f.replyIDs, replyID)
+	f.hideProps = hideProps
+	result := f.captureResult
+	result.HideProps = hideProps
+	return result, f.captureErr
 }
 
 func hostedStudioServer(root, key, harness string, host StudioHost) *Server {
@@ -117,6 +128,27 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 		if text, failed := rigStudioCallTool(t, s, "studio.preview", map[string]any{"action": "seek", "time_sec": "soon"}); !failed {
 			t.Fatalf("%s preview string time_sec accepted: %s", harness, text)
 		}
+		for _, args := range []map[string]any{{}, {"hide_props": false}, {"hide_props": true, "format": "json"}} {
+			text, failed := rigStudioCallTool(t, s, "studio.capture", args)
+			want, _ := args["hide_props"].(bool)
+			if failed || !strings.Contains(text, `"connected":false`) || host.hideProps != want {
+				t.Fatalf("%s capture(%v) = %v %s, hideProps=%v", harness, args, failed, text, host.hideProps)
+			}
+		}
+		for _, bad := range []any{"true", 1, nil} {
+			before := len(host.replyIDs)
+			if text, failed := rigStudioCallTool(t, s, "studio.capture", map[string]any{"hide_props": bad}); !failed || len(host.replyIDs) != before {
+				t.Fatalf("%s capture accepted invalid hide_props %v: %s", harness, bad, text)
+			}
+		}
+		host.captureResult = wsdashboard.CompanionStudioCaptureResult{Connected: true, Captured: true, CaptureID: "capture-1", AttachmentPath: "/attachments/capture.png", Width: 1024, Height: 1024}
+		if text, failed := rigStudioCallTool(t, s, "studio.capture", map[string]any{"format": "json"}); failed || !strings.Contains(text, `"attachment_path":"/attachments/capture.png"`) || !strings.Contains(text, `"captured":true`) {
+			t.Fatalf("%s capture result = %v %s", harness, failed, text)
+		}
+		host.captureErr = errors.New("capture failed")
+		if text, failed := rigStudioCallTool(t, s, "studio.capture", map[string]any{}); !failed || !strings.Contains(text, "capture failed") {
+			t.Fatalf("%s capture error = %v %s", harness, failed, text)
+		}
 		for _, id := range host.replyIDs {
 			if id != wsmailbox.ReplyID(key) {
 				t.Fatalf("%s studio call bound to %q, want connection reply id", harness, id)
@@ -124,7 +156,7 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 		}
 		// M2: a supplied key naming any other session cannot switch the binding.
 		other := mintCompanionTestKey(t, NewServer(root, "test"), t.TempDir(), CompanionRoleRigStudio)
-		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{"session_key": other}); !failed {
+		if text, failed := rigStudioCallTool(t, s, "studio.capture", map[string]any{"session_key": other}); !failed {
 			t.Fatalf("%s foreign session_key accepted: %s", harness, text)
 		}
 	}
@@ -150,7 +182,7 @@ func TestStudioToolsHiddenAndRefusedOffRigStudio(t *testing.T) {
 				t.Fatalf("role %q discovers %s", role, name)
 			}
 		}
-		for _, name := range []string{"studio.std_list", "studio.std_read", "studio.inspect", "studio.unpack", "studio.preview"} {
+		for _, name := range []string{"studio.std_list", "studio.std_read", "studio.inspect", "studio.unpack", "studio.preview", "studio.capture"} {
 			if text, failed := rigStudioCallTool(t, s, name, map[string]any{"ref": "std:motion/nod", "action": "play"}); !failed {
 				t.Fatalf("role %q called %s: %s", role, name, text)
 			}

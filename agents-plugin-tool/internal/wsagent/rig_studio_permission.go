@@ -24,13 +24,13 @@ func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 
 // RigStudioPreapprovedTools are the ws tools a Rig Studio harness
 // runs without a per-call approval prompt.
-var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user"}
+var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect", "studio.capture", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user"}
 
 // RigStudioToolset names the ws tools a Rig Studio session lists. A held
 // process whose MCP binding predates this list is recycled at attach.
 var RigStudioToolset = []string{
 	"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
-	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview", "studio.file_delete", "studio.file_rename",
+	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.capture", "studio.preview", "studio.file_delete", "studio.file_rename",
 	"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients",
 	"compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user",
 }
@@ -81,6 +81,8 @@ func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
 		return "studio.std_list", false, true
 	case "studio.std_read", "studio_std_read":
 		return "studio.std_read", false, true
+	case "studio.capture", "studio_capture":
+		return "studio.capture", false, true
 	case "studio.inspect", "studio_inspect":
 		return "studio.inspect", false, true
 	case "studio.file_delete", "studio_file_delete":
