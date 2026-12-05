@@ -208,6 +208,9 @@
       chip.setAttribute("data-wsc-payload", JSON.stringify(r.payload || null));
       if (r.payload && typeof r.payload.title === "string" && r.payload.title) chip.setAttribute("title", r.payload.title);
     }
+    if (typeof window !== "undefined" && window.WsCapsules && window.WsCapsules.applyNav) {
+      window.WsCapsules.applyNav(chip, r.kind, r.id, r.key || r.id, r.payload || null);
+    }
     chip.textContent = (r.kind === "skill" ? "/" : r.kind === "topic" ? "#" : "") + r.label;
     return chip;
   }
@@ -439,6 +442,9 @@
           : el.getAttribute("data-wsc-key") === range.key;
         if (keyMatch && el.getAttribute("data-wsc-label") === range.label) {
           pool.splice(i, 1);
+          if (typeof window !== "undefined" && window.WsCapsules && window.WsCapsules.applyNav) {
+            window.WsCapsules.applyNav(el, range.kind, range.id, range.key || range.id, range.payload || null);
+          }
           return el;
         }
       }

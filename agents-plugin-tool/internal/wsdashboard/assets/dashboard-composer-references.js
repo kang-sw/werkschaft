@@ -30,8 +30,10 @@
     var label = ref.panel + " · " + (ref.recap || ref.topic);
     var mention = { topic: ref.topic, text: label };
     if (/^e[1-9][0-9]*$/.test(ref.entry || "")) mention.entry = ref.entry;
+    var wbTopic = typeof wbTopicTarget === "function" ? wbTopicTarget(ref.topic) : "";
     var payload = { label: label, anchor: "{{" + ref.panel + "}}", plain: "[" + label + "]", mention: mention,
       panel: ref.panel, entry: ref.entry || "", recap: ref.recap || "" };
+    if (wbTopic) { payload.wbTopic = wbTopic; payload.wbNav = ref.panel || mention.entry || wbTopic; }
     if (inlineEditor()) return inlineEditor().insertCapsule("mention", payload);
     bmentions.push(mention); renderChips(); queueDraft(); return mention;
   }

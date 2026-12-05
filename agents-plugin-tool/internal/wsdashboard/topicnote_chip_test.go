@@ -26,7 +26,7 @@ func TestComposerShowsTopicNoteChips(t *testing.T) {
 	js := string(data)
 	actual := selectionActualSource(t, js,
 		[]string{"ctext =", "chips =", "bmentions =", "closeRequests =", "bselections =", "wpicks =", "voiceInput =", "cimgs ="},
-		[]string{"$", "chipList", "putChip", "renderChips", "renderSelectionChips", "focusCloseRequest", "topicNotes", "topicNote", "clearTopicNote", "closeTopicNotes", "focusTopicNote", "restoreTopics", "openNote"}, false)
+		[]string{"$", "chipList", "wbTopicTarget", "answerNav", "mentionNav", "applyChipNav", "answerCapsule", "putChip", "renderChips", "renderSelectionChips", "focusCloseRequest", "topicNotes", "topicNote", "clearTopicNote", "closeTopicNotes", "focusTopicNote", "restoreTopics", "openNote"}, false)
 	runNode(t, "topic-note chip", `
 function El(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.parentNode = null; this.attrs = {}; this.className = ""; this.textContent = ""; this.title = ""; this.hidden = false; this.value = ""; this.events = []; this.style = {}; }
 El.prototype.addEventListener = function () {};
@@ -71,7 +71,7 @@ renderChips();
 function row() { return cchips.children.map(function (el) { var children = el.children[0].className === "mchip-open" ? el.children[0].children.concat(el.children.slice(1)) : el.children; return el.className + "|" + children.map(function (k) { return k.textContent; }).join("|"); }); }
 check("answer chip first, then one chip per non-empty note", row(), ["achip|(03)| A|×", "achip tchip|[Plan \"x\"]|first note|×", "achip tchip|[Later]|closed text|×"]);
 var t1 = cchips.children[1];
-check("chip carries its topic", [t1.getAttribute("data-tchip"), t1.children[2].getAttribute("data-untchip"), t1.children[2].title, t1.title], ["Plan \"x\"", "Plan \"x\"", "js.chip.tnote.remove", "js.chip.tnote.open"]);
+check("chip carries its topic", [t1.getAttribute("data-tchip"), t1.getAttribute("data-wb-topic"), t1.getAttribute("data-wb-nav"), t1.children[2].getAttribute("data-untchip"), t1.children[2].title, t1.title], ["Plan \"x\"", "topic-506c616e20227822", "topic-506c616e20227822", "Plan \"x\"", "js.chip.tnote.remove", "js.chip.tnote.open"]);
 check("a send's topics", topicNotes().map(function (n) { return [n.topic, n.value]; }), [["Plan \"x\"", "  first note  "], ["Later", "closed text"]]);
 a.value = "edited";
 renderChips();

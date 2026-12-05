@@ -3,6 +3,82 @@
   "use strict";
   var doc = document, topicPickers = [], rawPasteArmed = false, rawPasteActive = false;
   var kinds = { skill: true, topic: true, answer: true, "topic-note": true, mention: true, ticket: true, pick: true, console: true, panel: true, selection: true, mailbox: true };
+  function wbTopicTarget(name) {
+    if (typeof name !== "string" || !name) return "";
+    var bytes;
+    if (typeof TextEncoder !== "undefined") {
+      bytes = new TextEncoder().encode(name);
+    } else {
+      var encoded = unescape(encodeURIComponent(name));
+      bytes = [];
+      for (var i = 0; i < encoded.length; i++) bytes.push(encoded.charCodeAt(i));
+    }
+    var hex = "";
+    for (var j = 0; j < bytes.length; j++) hex += ("0" + bytes[j].toString(16)).slice(-2);
+    return hex ? "topic-" + hex : "";
+  }
+  function validWbNavTarget(nav, topicID) {
+    if (typeof nav !== "string" || !nav) return "";
+    if (nav === topicID || /^(?:(?:item|check)-[1-9][0-9]{0,5}|[ep][1-9][0-9]*)$/.test(nav)) return nav;
+    return "";
+  }
+  function capsuleNavTarget(kind, id, key, payload) {
+    if (kind === "skill" || kind === "ticket" || kind === "mailbox" || kind === "topic") return null;
+    var p = payload && typeof payload === "object" ? payload : null;
+    if (!p) return null;
+    var wbTopic = typeof p.wbTopic === "string" && /^topic-(?:[0-9a-f]{2})+$/.test(p.wbTopic) ? p.wbTopic : "";
+    var wbNav = wbTopic ? validWbNavTarget(p.wbNav, wbTopic) : "";
+    if (wbTopic) return { topic: wbTopic, nav: wbNav || wbTopic };
+    if (kind === "answer") {
+      var ans = p.answer && typeof p.answer === "object" ? p.answer : null;
+      var rawTopic = (ans && typeof ans.topic === "string" && ans.topic) || (typeof p.topic === "string" ? p.topic : "");
+      wbTopic = wbTopicTarget(rawTopic);
+      var num = ans && ans.id ? parseInt(ans.id, 10) : (id ? parseInt(id, 10) : 0);
+      return wbTopic && num > 0 ? { topic: wbTopic, nav: "item-" + num } : null;
+    }
+    if (kind === "topic-note") {
+      wbTopic = wbTopicTarget((typeof p.topic === "string" && p.topic) || key || "");
+      return wbTopic ? { topic: wbTopic, nav: wbTopic } : null;
+    }
+    if (kind === "mention" || kind === "selection" || kind === "panel") {
+      var m = p.mention && typeof p.mention === "object" ? p.mention : null;
+      if (!m && p.selection && Array.isArray(p.selection.mentions) && p.selection.mentions.length) {
+        m = p.selection.mentions[0];
+      }
+      var mTopic = (m && typeof m.topic === "string" && m.topic) || (typeof p.topic === "string" ? p.topic : "");
+      wbTopic = wbTopicTarget(mTopic);
+      if (!wbTopic) return null;
+      var itemId = m && m.id ? Number(m.id) : 0;
+      var target = (typeof p.panel === "string" && validWbNavTarget(p.panel, wbTopic)) ||
+        (typeof p.entry === "string" && validWbNavTarget(p.entry, wbTopic)) ||
+        (m && typeof m.entry === "string" && validWbNavTarget(m.entry, wbTopic)) ||
+        (itemId > 0 && itemId <= 999999 && Math.floor(itemId) === itemId ? "item-" + itemId : "") ||
+        wbTopic;
+      return { topic: wbTopic, nav: target };
+    }
+    if (kind === "pick" || kind === "console") {
+      var src = kind === "pick" ? (p.pick || p) : (p.console || p);
+      var t = (src && typeof src.topic === "string" && src.topic) || (typeof p.topic === "string" ? p.topic : "");
+      wbTopic = wbTopicTarget(t);
+      if (!wbTopic) return null;
+      var srcItem = src && src.id ? Number(src.id) : 0;
+      var cand = (src && (src.panel || src.entry)) || p.panel || p.entry ||
+        (srcItem > 0 && srcItem <= 999999 && Math.floor(srcItem) === srcItem ? "item-" + srcItem : "");
+      return { topic: wbTopic, nav: validWbNavTarget(String(cand || ""), wbTopic) || wbTopic };
+    }
+    return null;
+  }
+  function syncNavAttrs(chip, kind, id, key, payload) {
+    if (!chip) return;
+    var nav = capsuleNavTarget(kind, id, key, payload);
+    if (nav && nav.topic && nav.nav) {
+      chip.setAttribute("data-wb-topic", nav.topic);
+      chip.setAttribute("data-wb-nav", nav.nav);
+    } else if (typeof chip.removeAttribute === "function") {
+      chip.removeAttribute("data-wb-topic");
+      chip.removeAttribute("data-wb-nav");
+    }
+  }
   function rawPasteBypass() { return rawPasteActive || rawPasteArmed; }
   function isRawPasteChord(e) {
     return !!(e && (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === "v" || e.key === "V" || e.code === "KeyV"));
@@ -427,6 +503,7 @@
         chip.setAttribute("data-wsc-key", key); chip.setAttribute("data-wsc-payload", JSON.stringify(payload));
         if (payload && typeof payload.title === "string" && payload.title) chip.setAttribute("title", payload.title);
       }
+      syncNavAttrs(chip, kind, id, key, payload);
       chip.textContent = (kind === "skill" ? "/" : kind === "topic" ? "#" : "") + label;
       return chip;
     }
@@ -757,6 +834,7 @@
             chip.setAttribute("data-wsc-payload", JSON.stringify(mark.payload));
             if (mark.payload && typeof mark.payload.title === "string" && mark.payload.title) chip.setAttribute("title", mark.payload.title);
             else chip.removeAttribute("title");
+            syncNavAttrs(chip, kind, key, key, mark.payload);
             if (old.label !== label || chip.getAttribute("data-wsc-label") !== label) {
               chip.setAttribute("data-wsc-label", label);
               chip.textContent = (kind === "skill" ? "/" : kind === "topic" ? "#" : "") + label;
@@ -868,6 +946,7 @@
     valid: valid, shifted: shifted, stripMarkers: stripMarkers, command: command,
     focused: focused, fieldFor: fieldFor, rawPasteBypass: rawPasteBypass, rawPaste: rawPaste,
     parseMailboxTag: parseMailboxTag, scanMailboxTags: scanMailboxTags, skipTextref: skipTextref, skipTextfile: skipTextfile,
-    formatMailboxLabel: formatMailboxLabel, formatMailboxTooltip: formatMailboxTooltip, viewingContext: viewingContext
+    formatMailboxLabel: formatMailboxLabel, formatMailboxTooltip: formatMailboxTooltip, viewingContext: viewingContext,
+    topicTarget: wbTopicTarget, navTarget: capsuleNavTarget, applyNav: syncNavAttrs
   };
 })();

@@ -30,6 +30,8 @@ assert(listener.includes('e.detail.removed'));
       var inlineRows = kind => ctext.wsc.ordered().filter(r => r.kind === kind);
       var windowComposer = window.WsComposer || {};
       WsCapsules.attach(ctext);
+      ${fn('wbTopicTarget')}
+      ${fn('answerNav')}
       ${fn('answerCapsule')}
       ${fn('topicNoteCapsule')}
       ${fn('syncInlineTopics')}
