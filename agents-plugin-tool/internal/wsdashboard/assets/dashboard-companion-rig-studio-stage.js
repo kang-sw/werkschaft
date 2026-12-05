@@ -49,6 +49,7 @@
       bustSpan: 0.27, targetY: 1.36, frameHeight: 0.9, headroomRatio: 0.12, cameraZ: 1.9
     };
     let calibFrames = 0, calibPasses = 0, bustAnchors = null;
+    let pipCollapsed = false;
     let armChains = { left: null, right: null };
     let calibration = { props: {} };
     let activeMode = "ik"; // "ik" | "pole" | "look" | "prop"
@@ -684,6 +685,7 @@
       rafId = 0;
       if (disposed || !renderer || !scene || !camera) return;
       inLoop = true;
+      let referenceRendered = false;
       try {
         const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameAt) / 1000));
         lastFrameAt = now;
@@ -729,9 +731,9 @@
         }
         renderRequested = false;
         renderer.render(scene, camera);
-        pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0);
+        referenceRendered = !!pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0);
         if (viewportEl) overlay?.(vpWidth, vpHeight, slotPx, theme, framing.headroomRatio, camera, scratchVec.b, lastTethers);
-        if (calibFrames > 0 && pip && --calibFrames === 0) {
+        if (referenceRendered && calibFrames > 0 && --calibFrames === 0) {
           const rect = pip.getDebugState().rect;
           const probe = rect && C.vrmStudio.measureAlphaTopRow?.(renderer.getContext?.(),
             { left: rect.x, top: vpHeight - rect.y - rect.h, width: rect.w, height: rect.h },
@@ -756,7 +758,7 @@
       }
 
       if (!rafId && !disposed && !(typeof document !== "undefined" && document.hidden) &&
-          ((pip && calibFrames > 0) || isPlaying || gizmoCtrl.isDragging() || orbitActive || orbitDamping || renderRequested)) {
+          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || gizmoCtrl.isDragging() || orbitActive || orbitDamping || renderRequested)) {
         rafId = requestAnimationFrame(loop);
       }
     }
@@ -790,7 +792,7 @@
         pip?.setTheme(theme);
         markActive();
       },
-      setPipCollapsed(flag) { pip?.setCollapsed(flag); markActive(); },
+      setPipCollapsed(flag) { pipCollapsed = !!flag; pip?.setCollapsed(pipCollapsed); markActive(); },
       setProp(propId) {
         activePropId = propId === "laptop" || propId === "smartphone" || propId === "both" ? propId : "none";
         updatePropVisibility();
@@ -843,6 +845,7 @@
           isVrm0,
           metaVersion: vrm ? String(vrm.meta?.metaVersion ?? "1") : "",
           framing,
+          calibration: { framesPending: calibFrames, passes: calibPasses },
           chains: armChains,
           activeMode,
           activeSide,

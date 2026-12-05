@@ -93,6 +93,27 @@ async function stage(page, id, clipDocument = clip) {
       assert.ok(Number.isFinite(debug.framing.avatarSinkY));
       assert.ok(debug.framing.qa.pixelHeadroomPct > 0, 'transparent reference pass measures avatar headroom');
       assert.ok(Math.abs(debug.pip.camera.y - debug.framing.targetY) < 0.0001);
+      // Reframe the same stationary avatar both visibly and while collapsed.
+      // The hidden interval must consume no alpha probes or calibration budget.
+      await studio.locator('#segSlot button[data-slot="240"]').click();
+      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      const reference = await studio.evaluate(() => window.WsRigStudio.getStageDebug().framing);
+      await studio.locator('#btnPipToggle').click();
+      await studio.locator('#segSlot button[data-slot="220"]').click();
+      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      await studio.locator('#segSlot button[data-slot="240"]').click();
+      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      const suspended = await studio.evaluate(() => window.WsRigStudio.getStageDebug());
+      assert.equal(suspended.calibration.framesPending, 6);
+      assert.equal(suspended.calibration.passes, 0);
+      assert.equal(suspended.framing.qa, undefined);
+      await studio.locator('#btnPipToggle').click();
+      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      const resumed = await studio.evaluate(() => window.WsRigStudio.getStageDebug());
+      assert.equal(resumed.calibration.framesPending, 0);
+      assert.ok(resumed.framing.qa.pixelHeadroomPct > 0);
+      assert.ok(Math.abs(resumed.framing.targetY - reference.targetY) < 0.0001);
+      assert.ok(Math.abs(resumed.framing.avatarSinkY - reference.avatarSinkY) < 0.0001);
       await studio.close();
     }
     assert.deepEqual(errors, []);
