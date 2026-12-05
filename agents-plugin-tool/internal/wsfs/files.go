@@ -41,7 +41,7 @@ type Files struct {
 	Authority Authority
 	// ExtraWriteRoots are canonical directories outside Root that a parent
 	// granted this session write access to; workdir-write accepts a target
-	// inside any of them as it does one inside Root.
+	// whose resolved path lies inside any of them, compared as stored.
 	ExtraWriteRoots []string
 	// Protection gives the caller a fresh path and handle policy for each
 	// inspection and again immediately before mutation.
@@ -155,8 +155,11 @@ func (f *Files) writable(path string, protection FileProtection) (string, error)
 	if within(realRoot, realTarget) {
 		return realTarget, nil
 	}
+	// Extra roots are the canonical boundaries stored at grant time; they are
+	// compared as stored, never re-resolved, so replacing a granted directory
+	// with a link cannot move the boundary.
 	for _, root := range f.ExtraWriteRoots {
-		if real, err := realPath(root); err == nil && within(real, realTarget) {
+		if filepath.IsAbs(root) && within(filepath.Clean(root), realTarget) {
 			return realTarget, nil
 		}
 	}

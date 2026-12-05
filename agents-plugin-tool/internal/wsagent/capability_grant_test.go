@@ -144,6 +144,10 @@ func TestCapabilityGrantSubset(t *testing.T) {
 	for _, name := range strings.Fields("sh bash zsh dash fish ksh csh tcsh env xargs sudo su doas nohup timeout nice exec eval command builtin time watch python python3 node deno bun perl ruby php lua osascript awk gawk tclsh bash.exe") {
 		requests["denied-"+name] = AgentGrantRequest{ExtraCommands: []string{name}}
 	}
+	// Another spelling of an allowlisted program would bypass its checks.
+	for _, name := range []string{"git.exe", "Git", "GIT.EXE", "find.com", "Sed"} {
+		requests["alias-"+name] = AgentGrantRequest{ExtraCommands: []string{name}}
+	}
 	for name, req := range requests {
 		t.Run(name, func(t *testing.T) {
 			if req.Address == "" {

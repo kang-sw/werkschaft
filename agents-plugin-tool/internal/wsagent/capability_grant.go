@@ -313,6 +313,9 @@ func (r *Runner) AgentGrant(caller AgentCaller, req AgentGrantRequest) (AgentGra
 			if grantCommandDenied(name) {
 				return grantForbidden(tool, "shells, launchers and interpreters are never grantable commands")
 			}
+			if execjob.ReadOnlyProgramAlias(name) {
+				return grantForbidden(tool, name+" is another spelling of an allowlisted read command; it is already allowed by its bare name")
+			}
 			if execjob.ReadOnlyProgramAllowed(name) {
 				result.NoOps = append(result.NoOps, name+": already on the read-only allowlist")
 			} else {

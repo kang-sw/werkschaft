@@ -13,6 +13,34 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+func TestReadOnlyExtraProgramAliasKeepsChecks(t *testing.T) {
+	// A granted alias of a guarded program dispatches to that program's
+	// checks: git.exe and Git launch git on Windows and case-insensitive
+	// file systems.
+	for _, alias := range []string{"git.exe", "Git", "GIT.EXE"} {
+		programs := []string{alias, "Find", "sed.cmd"}
+		for _, argv := range [][]string{{alias, "reset", "--hard"}, {alias, "push"}, {"Find", ".", "-delete"}, {"sed.cmd", "-i", "x"}} {
+			if err := checkReadOnlyArgvReach(argv, programs); err == nil {
+				t.Errorf("granted alias accepted %q", argv)
+			}
+		}
+		if err := checkReadOnlyArgvReach([]string{alias, "status"}, programs); err != nil {
+			t.Errorf("granted alias refused a read subcommand: %v", err)
+		}
+		if err := checkReadOnlyArgvReach([]string{alias, "status"}, nil); err == nil {
+			t.Errorf("ungranted alias %q accepted", alias)
+		}
+		if !ReadOnlyProgramAlias(alias) {
+			t.Errorf("%q not reported as an alias", alias)
+		}
+	}
+	for _, name := range []string{"git", "make", "make.exe", "uname"} {
+		if ReadOnlyProgramAlias(name) {
+			t.Errorf("%q reported as an alias", name)
+		}
+	}
+}
+
 func TestReadOnlyExtraProgram(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uname is a Unix fixture")

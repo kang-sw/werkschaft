@@ -42,6 +42,27 @@ var readOnlyPrograms = map[string]bool{
 // policy checks. A capability grant must not bypass those checks.
 func ReadOnlyProgramAllowed(name string) bool { return readOnlyPrograms[name] }
 
+// ReadOnlyProgramIdentity is the program a bare name may launch on a
+// case-insensitive file system or through an executable suffix: lower case,
+// with one .exe, .com, .cmd or .bat suffix removed. Per-program checks
+// dispatch on it, so an alias such as git.exe or Git keeps git's checks.
+func ReadOnlyProgramIdentity(name string) string {
+	name = strings.ToLower(name)
+	for _, suffix := range []string{".exe", ".com", ".cmd", ".bat"} {
+		if trimmed, ok := strings.CutSuffix(name, suffix); ok {
+			return trimmed
+		}
+	}
+	return name
+}
+
+// ReadOnlyProgramAlias reports whether name is a different spelling of an
+// allowlisted program (ReadOnlyProgramIdentity), which a grant must not add.
+func ReadOnlyProgramAlias(name string) bool {
+	id := ReadOnlyProgramIdentity(name)
+	return id != name && readOnlyPrograms[id]
+}
+
 var readOnlyGitSubcommands = map[string]bool{
 	"status": true, "log": true, "show": true, "diff": true, "blame": true, "grep": true, "ls-files": true,
 	"ls-tree": true, "rev-parse": true, "rev-list": true, "merge-base": true, "cat-file": true, "describe": true,
@@ -78,17 +99,19 @@ func checkReadOnlyArgvReach(argv []string, programs []string) error {
 	if !readOnlyPrograms[name] && !granted {
 		return refuse("program %q is not an allowed read command", name)
 	}
+	// A granted alias of an allowlisted program keeps that program's checks.
+	identity := ReadOnlyProgramIdentity(name)
 	if goruntime.GOOS == "windows" {
 		if err := windowsWordRefusal(argv); err != nil {
 			return err
 		}
-		if name == "sort" {
+		if identity == "sort" {
 			if err := windowsSortRefusal(args); err != nil {
 				return err
 			}
 		}
 	}
-	switch name {
+	switch identity {
 	case "git":
 		return checkGit(args)
 	case "find":
