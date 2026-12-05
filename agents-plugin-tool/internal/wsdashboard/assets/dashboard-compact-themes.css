@@ -206,6 +206,110 @@
   --cm-r-user: 10px 3px 10px 10px;
 }
 
+/* Hold-to-steer fills complement each preset while keeping the icon legible
+   over both the unfilled button and the moving ::before fill. */
+:root[data-compact="1"][data-cm-theme="butter"] {
+  --csend-hold-fill: #38bdf8;
+  --csend-hold-active-ink: #191919;
+  --csend-hold-armed-bg: #2563eb;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #2563eb;
+}
+:root[data-compact="1"][data-cm-theme="butter"] .composer {
+  --csend-hold-fill: #38bdf8;
+  --csend-hold-active-ink: #191919;
+  --csend-hold-armed-bg: #2563eb;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #2563eb;
+}
+:root[data-compact="1"][data-cm-theme="skyline"] {
+  --csend-hold-fill: #ea580c;
+  --csend-hold-active-ink: #ffffff;
+  --csend-hold-armed-bg: #c2410c;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #c2410c;
+}
+:root[data-compact="1"][data-cm-theme="skyline"] .composer {
+  --csend-hold-fill: #ea580c;
+  --csend-hold-active-ink: #ffffff;
+  --csend-hold-armed-bg: #c2410c;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #c2410c;
+}
+:root[data-compact="1"][data-cm-theme="channel"] {
+  --csend-hold-fill: #d9480f;
+  --csend-hold-active-ink: #ffffff;
+  --csend-hold-armed-bg: #c2410c;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #c2410c;
+}
+:root[data-compact="1"][data-cm-theme="channel"] .composer {
+  --csend-hold-fill: #d9480f;
+  --csend-hold-active-ink: #ffffff;
+  --csend-hold-armed-bg: #c2410c;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #c2410c;
+}
+:root[data-compact="1"][data-cm-theme="mint"] {
+  --csend-hold-fill: #f59e0b;
+  --csend-hold-active-ink: #111827;
+  --csend-hold-armed-bg: #d97706;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #d97706;
+}
+:root[data-compact="1"][data-cm-theme="mint"] .composer {
+  --csend-hold-fill: #f59e0b;
+  --csend-hold-active-ink: #111827;
+  --csend-hold-armed-bg: #d97706;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #d97706;
+}
+:root[data-compact="1"][data-theme="light"][data-cm-theme="mint"] {
+  --csend-hold-fill: #d97706;
+  --csend-hold-active-ink: #111827;
+  --csend-hold-armed-bg: #b45309;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #b45309;
+}
+:root[data-compact="1"][data-theme="light"][data-cm-theme="mint"] .composer {
+  --csend-hold-fill: #d97706;
+  --csend-hold-active-ink: #111827;
+  --csend-hold-armed-bg: #b45309;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #b45309;
+}
+:root[data-compact="1"][data-cm-theme="forest"] {
+  --csend-hold-fill: #f59e0b;
+  --csend-hold-active-ink: #111b21;
+  --csend-hold-armed-bg: #d97706;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #d97706;
+}
+:root[data-compact="1"][data-cm-theme="forest"] .composer {
+  --csend-hold-fill: #f59e0b;
+  --csend-hold-active-ink: #111b21;
+  --csend-hold-armed-bg: #d97706;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #d97706;
+}
+:root[data-compact="1"][data-theme="light"][data-cm-theme="forest"] {
+  --csend-hold-fill: #d9480f;
+  --csend-hold-active-ink: #ffffff;
+  --csend-hold-armed-bg: #c2410c;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #c2410c;
+}
+:root[data-compact="1"][data-theme="light"][data-cm-theme="forest"] .composer {
+  --csend-hold-fill: #d9480f;
+  --csend-hold-active-ink: #ffffff;
+  --csend-hold-armed-bg: #c2410c;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #c2410c;
+}
+:root[data-compact="1"][data-cm-theme="mint"] .composer :is(.csend, .cc-send).ws-csend-hold-active {
+  background: #fffbeb;
+}
+
 /* ---- Shared canvas, bubble & composer token bindings for non-default presets ---- */
 :is(
   :root[data-compact="1"][data-cm-theme="butter"],
@@ -551,4 +655,35 @@
   border-top: 1px solid var(--cm-header-border);
   padding-top: 4px;
   margin-top: 2px;
+}
+
+/* Theme idle-send rules are intentionally stronger than the shared composer
+   atoms; these hold-only selectors are stronger still so the cue survives the
+   preset cascade without changing idle .csend appearance. */
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer :is(.csend, .cc-send).ws-csend-hold-active {
+  color: var(--csend-hold-active-ink);
+}
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer :is(.csend, .cc-send).ws-csend-hold-armed,
+:is(
+  :root[data-compact="1"][data-cm-theme="butter"],
+  :root[data-compact="1"][data-cm-theme="skyline"],
+  :root[data-compact="1"][data-cm-theme="channel"],
+  :root[data-compact="1"][data-cm-theme="mint"],
+  :root[data-compact="1"][data-cm-theme="forest"]
+) .composer :is(.csend, .cc-send).ws-csend-hold-armed:hover:not(:disabled) {
+  color: var(--csend-hold-armed-ink);
+  background: var(--csend-hold-armed-bg);
+  box-shadow: inset 0 0 0 1.5px var(--csend-hold-ring);
 }
