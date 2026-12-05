@@ -81,6 +81,7 @@ async function shot(page, name) {
     });
     await page.locator('[data-at="0.42"]').click();
     assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), 0.42);
+    await page.locator("#btnInspectorToggle").click();
     const before = await doc(page);
     // First non-at numeric leaf in the selected cue group; pointer drag is cumulative.
     const chip = page.locator(".rsa-cue").filter({ has: page.locator(".rsa-cue-title", { hasText: /^prop/ }) }).locator(".rsa-chip").first();

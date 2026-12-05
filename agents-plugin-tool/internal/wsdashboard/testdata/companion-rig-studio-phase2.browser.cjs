@@ -114,7 +114,7 @@ async function phase2Regressions(page, {capture}) {
       await capture(page,"phase2-"+theme+"-"+width+"-expanded");
     }
   }
-  // A keyframe click reopens the closed Inspector without shrinking the drawer.
+  // A keyframe click keeps the Inspector closed; the explicit toggle opens it.
   await page.setViewportSize({width:1280,height:800});
   await page.evaluate(() => {
     document.documentElement.dataset.theme="dark"; window.WsCompanion._rigStudio.stage.setTheme("dark");
@@ -123,6 +123,10 @@ async function phase2Regressions(page, {capture}) {
   await page.locator("#studioInspectorPane").waitFor({state:"hidden"});
   const drawerHeight = (await page.locator("#studioDrawer").boundingBox()).height;
   await page.locator('#lane [data-at="0"]').click();
+  assert.equal(await page.locator("#studioInspectorPane").evaluate(n => n.hidden), true, "keyframe keeps Inspector closed");
+  assert.equal(await page.locator("#btnInspectorToggle").getAttribute("aria-expanded"), "false");
+  assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), 0);
+  await page.locator("#btnInspectorToggle").click();
   await page.locator("#studioInspectorPane").waitFor();
   assert.equal((await page.locator("#studioDrawer").boundingBox()).height, drawerHeight, "Inspector opens beside the viewport");
   await page.locator("#btnDrawerMore").click();

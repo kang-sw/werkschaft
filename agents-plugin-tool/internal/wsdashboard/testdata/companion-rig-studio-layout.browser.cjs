@@ -264,10 +264,13 @@ async function card(page, value, label) {
         const drawer = () => page.locator('#studioDrawer').evaluate(n => { const b = n.getBoundingClientRect(); return { w: b.width, h: b.height }; });
         const before = await drawer();
         await page.locator('#lane [data-at]').first().click();
+        assert.equal(await page.locator('#studioInspectorPane').evaluate(n => n.hidden), true, label + ' keyframe keeps Inspector closed');
+        assert.equal(await page.locator('#btnInspectorToggle').getAttribute('aria-expanded'), 'false');
+        await page.locator('#btnInspectorToggle').click();
         await page.waitForFunction(() => !document.querySelector('#studioInspectorPane').hidden &&
           document.querySelector('#btnInspectorToggle').getAttribute('aria-expanded') === 'true');
         await settle(page);
-        assert.deepEqual(await drawer(), before, label + ' keyframe opens the Inspector without shrinking the drawer');
+        assert.deepEqual(await drawer(), before, label + ' explicit toggle opens the Inspector without shrinking the drawer');
         await rotationFits(page, label);
         await shot(page, label);
         await bars(page, label + ' chat + inspector');
