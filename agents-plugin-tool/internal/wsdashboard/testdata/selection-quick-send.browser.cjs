@@ -5,6 +5,7 @@ const [base]=process.argv.slice(2);
  const browser=await chromium.launch({headless:true});
  try {
   const tab=await browser.newPage();
+  tab.on('pageerror',e=>console.error('PAGE ERROR',e.stack));
   await tab.goto(base+'/s/livesession');
   const el=tab.locator('iframe.sframe.on');await el.waitFor({state:'visible'});
   const page=await(await el.elementHandle()).contentFrame();

@@ -12,6 +12,7 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
     const tab = await context.newPage(), sent = [];
+    tab.on('pageerror',e=>console.error('PAGE ERROR',e.stack));
     tab.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/message')) sent.push(r.postDataJSON()); });
     await tab.goto(base + '/s/livesession');
     const el = tab.locator('iframe.sframe.on');
@@ -178,10 +179,11 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
       // report land before the memo input takes focus and locks the capture.
       await page.waitForTimeout(400);
       const want = (await frame.evaluate(() => getSelection().toString())).trim();
-      const note = page.locator('.wbsel-chip .wsc-editor, .wbsel-chip textarea:not(.wsc-backing)').first();
+      await page.locator('[data-wbsel-memo]').click();
+      const note = page.locator('.bpc-flow .wsc-editor, .bpc-flow textarea:not(.wsc-backing)').first();
       const memo = 'memo ' + (++n);
       await note.fill(memo);
-      await page.locator('[data-wbsel-quote]').click();
+      await note.press('Control+Enter');
       await page.waitForTimeout(150);
       assert((await composerText()).startsWith('prior text '));
       const capsules = page.locator('#ctext + .wsc-editor .wsc-mention');
