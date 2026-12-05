@@ -16,7 +16,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
     root: {}, shHidden: false,
     doc: { hidden: false, addEventListener: (name, cb) => { listeners[name] = cb; } },
     window: {
-      IntersectionObserver: function(cb) { callback = cb; this.observe = f => observed.push(f); },
+      IntersectionObserver: function(cb) { callback = cb; this.observe = f => observed.push(f); this.unobserve = () => {}; },
       MutationObserver: function(cb) { mutation = cb; this.observe = () => {}; },
     },
     q: () => nodes,
@@ -32,7 +32,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   assert.deepEqual(mounted, [placeholder]);
   nodes = [frame];
   parent.hidden = true;
-  mutation();
+  mutation([{ type: "attributes" }]);
   assert.equal(removed.length, 2);
   parent.hidden = false;
   context.doc.hidden = true;
@@ -49,7 +49,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   assert.equal(mounted.length, 2, 'hidden shell cannot mount');
   context.shHidden = false;
   placeholder.wbMockupVisible = false;
-  mutation();
+  mutation([{ type: "attributes" }]);
   assert.equal(mounted.length, 2, 'overscan sync must not remount an IO-suspended placeholder');
   placeholder.isConnected = false;
   callback([{ target: placeholder, isIntersecting: true }]);
@@ -67,11 +67,12 @@ test('hidden history spinner and HUD pseudo-elements have effective pause select
 });
 
 test('suspension destroys author runtime and remount preserves source, sandbox and height', () => {
-  let current, serial = 0;
-  const parent = { replaceChild(next) { current = next; next.parentNode = parent; } };
+  let current, serial = 0, mutations;
+  const observed = new Set();
+  const parent = { replaceChild(next, previous) { previous.isConnected = false; current = next; next.parentNode = parent; next.isConnected = true; } };
   function node(tag) {
     const attrs = new Map();
-    return { tagName: tag.toUpperCase(), style: {}, contentWindow: tag === 'iframe' ? { runtime: ++serial } : null,
+    return { nodeType: 1, isConnected: true, matches: s => s === "[data-mockup-src]", tagName: tag.toUpperCase(), style: {}, contentWindow: tag === 'iframe' ? { runtime: ++serial } : null,
       get attributes() { return [...attrs].map(([name, value]) => ({ name, value })); },
       setAttribute(k, v) { attrs.set(k, v); },
       getAttribute(k) { return attrs.get(k) ?? null; },
@@ -85,14 +86,21 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('style', 'height:400px');
   const ctx = {
-    window: {}, doc: { hidden: false, createElement: node }, shHidden: false,
-    mockupObserver: { unobserve() {} }, trackMockup() {}, frameWins: new Map(),
+    root: {},
+    window: {
+      IntersectionObserver: function() { this.observe = f => observed.add(f); this.unobserve = f => observed.delete(f); },
+      MutationObserver: function(cb) { mutations = cb; this.observe = () => {}; },
+    },
+    q: (selector, n) => n ? n.children || [] : [],
+    doc: { hidden: false, createElement: node, addEventListener() {} }, shHidden: false,
+    frameWins: new Map(),
     frameSizes: new Map(), convoFrame: () => false, convoFrameSwap() {},
   };
   vm.createContext(ctx);
   const mount = source.slice(source.indexOf('  function mountFrame('), source.indexOf('  function mountFrames('));
   const unmount = source.slice(source.indexOf('  function unmountFrame('), source.indexOf("  // The board's scrollers"));
-  vm.runInContext(mount + unmount, ctx);
+  vm.runInContext(source.slice(0, source.indexOf('  // mountFrame replaces')) + mount + unmount, ctx);
+  ctx.trackMockup(frame);
   const placeholder = ctx.unmountFrame(frame);
   assert.equal(current.tagName, 'DIV');
   assert.equal(placeholder.getAttribute('style'), 'height:400px');
@@ -104,4 +112,18 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   assert.equal(resumed.getAttribute('src'), '/snapshot/index.html');
   assert.equal(resumed.getAttribute('sandbox'), 'allow-scripts');
   assert.notEqual(resumed.contentWindow, frame.contentWindow, 'author runtime starts in a fresh document');
+  assert.equal(observed.size, 1);
+  let active = resumed;
+  for (let i = 0; i < 20; i++) {
+    const parked = ctx.unmountFrame(active);
+    assert.equal(observed.size, 1, 'suspend releases iframe observation');
+    parked.wbMockupVisible = true;
+    active = ctx.mountFrame(parked);
+    assert.equal(observed.size, 1, 'resume releases placeholder observation');
+  }
+  const detached = { nodeType: 1, isConnected: false, matches: () => false, children: [active] };
+  active.isConnected = false;
+  mutations([{ type: 'childList', removedNodes: [detached] }]);
+  assert.equal(observed.size, 0, 'removed topic subtree releases observer targets');
+
 });

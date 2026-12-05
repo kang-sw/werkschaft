@@ -10,7 +10,7 @@
   var mockupObserver = window.IntersectionObserver && new window.IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
       var f = entry.target;
-      if (!f.isConnected) return;
+      if (!f.isConnected) { mockupObserver.unobserve(f); return; }
       f.wbMockupVisible = entry.isIntersecting;
       if (!entry.isIntersecting && f.tagName === "IFRAME") unmountFrame(f);
       else if (entry.isIntersecting && f.tagName !== "IFRAME" && frameShown(f) && !doc.hidden && !shHidden) mountFrame(f);
@@ -27,8 +27,22 @@
   }
   doc.addEventListener("visibilitychange", syncMockupFrames);
   doc.addEventListener("toggle", syncMockupFrames, true);
-  if (window.MutationObserver) new window.MutationObserver(syncMockupFrames).observe(root, {
-    subtree: true, attributes: true, attributeFilter: ["hidden", "open", "data-wb-folded"]
+  function mockupMutations(records) {
+    var changed = false;
+    records.forEach(function (record) {
+      if (record.type === "attributes") changed = true;
+      Array.prototype.forEach.call(record.removedNodes || [], function (node) {
+        // A move within the document keeps its observation; a removed tree
+        // releases both frame and placeholder targets even without an IO edge.
+        if (node.isConnected || node.nodeType !== 1 || !mockupObserver) return;
+        if (node.matches("[data-mockup-src]")) mockupObserver.unobserve(node);
+        q("[data-mockup-src]", node).forEach(function (f) { mockupObserver.unobserve(f); });
+      });
+    });
+    if (changed) syncMockupFrames();
+  }
+  if (window.MutationObserver) new window.MutationObserver(mockupMutations).observe(root, {
+    subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "open", "data-wb-folded"]
   });
   // mountFrame replaces placeholder p with its iframe and returns the
   // iframe. sandbox and srcdoc are set before the iframe is connected: a
@@ -63,6 +77,7 @@
       if (p.wbUnmounted) f.wbUnmounted = true;
       if (p.wbKeep) f.wbKeep = true;
       if (p.wbGrow) f.wbGrow = true;
+      if (isMockup && mockupObserver) mockupObserver.unobserve(p);
       if (p.parentNode) p.parentNode.replaceChild(f, p);
       convoFrameSwap(p, f);
       if (isMockup) trackMockup(f);
