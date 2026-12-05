@@ -103,3 +103,40 @@ Additionally, Rig Studio preview currently evaluates with stateless `scrub: true
      - Target sweeping through near-collinear pole configuration and antiparallel rest-to-raised arm transitions (assert finite unit quaternions and bounded angular delta).
      - Determinism parity: random scrub at `t`, forward playback arriving at `t`, and repeated loop iterations at `t` under fixed inputs or identical supplied trajectories produce matching elbow positions and upper/lower/hand orientations within tight tolerance. Include odd 2π wrist-winding loops and verify seam continuity with unchanged authored hand orientation/pole; test distinct live input histories retain their existing behavior rather than asserting false cross-history parity.
    - Run full frontend unit tests (`npm test` in `agents-plugin-tool/frontend`), build bundles if any TS sources change, and verify Go/wsdashboard tests referencing companion clip assets pass.
+
+### Result (1804fe513) - 2026-12-05
+
+Landed in `c945b7125..1804fe513` (`9a2c0376a`, `a05738d09`, `4f1347e38`, `2f52a38c6`, `1804fe513`).
+
+- **Solver (`dashboard-companion-vrm-clip-solvers.js`):** `createClipWorldSolvers` now returns `createArmState`/`copyArmState`/`restSignature`, and `C.clipSolverVersion = 2`. Each arm takes an explicit `ArmContinuity` state (`twist`/`twistBranch`/`twistBias`, `pole`, `upper`/`lower`). Biases are added to a normalized pole, and head avoidance uses a smoothstep over 0.55–0.75 arm lengths. An authored pole scales the biases by 0.35. Pole projection is conditioned dimensionlessly (band 0.04/0.22). In the near-degenerate band, the solver ranks the projected prior pole against a chest-relative anatomical reference by frame quaternion distance, using a hemisphere-aligned blend. Upper and lower orientations come from bend-plane frames calibrated from the rest offsets, so the `setFromUnitVectors` swings are gone. Forearm twist is unwrapped by lifting it across three candidates with a 0.15 rad hysteresis margin. Redistribution gain is a smoothstep from 0.05 to 0.2. The lift is retained exactly where the gain is positive, after review fix `4f1347e38`. Desk lock shares the same twist helper.
+- **Shared deterministic path (`dashboard-companion-vrm-clip-rig.js`):** `rig.frame` accepts `config.continuity = {key, inputs?, time, duration, loop, at}`. With a descriptor, canonical fixed steps run with h = 1/30 s. A checkpoint is kept every 15 steps, capped at 128 with deterministic thinning. Replays use a separate mixer whose prop, grip and expression side effects are restored afterwards. The final sample uses a peek of the preceding step, so checkpoints are never mutated. Reset is keyed on descriptor key, `inputs` identity, rest signature and solver version, and never on per-frame targets (review fix `2f52a38c6`). Looping clips reduce time to the first cycle and add the per-cycle winding W. Odd winding uses a continuous `twistBias` ramp (2410), so poses repeat exactly once per cycle. A scrub frame without a descriptor is stateless. Live frames without a descriptor carry state forward from the last canonical peek.
+- **Wiring:** `player.ts` `continuity()` covers the active slot only and returns null when the slot is released or fading. It also returns null for reactive programs: `ValueProgram.dynamic` and `CompiledClip/Program.reactive` mark `sig`/`clock` usage, and those clips keep online carry instead of history rebuilt from current values (review fix `1804fe513`, Decision 2411). Live `renderClip` (`dashboard-companion-vrm.js`) and the Rig Studio preview both pass descriptors. Studio supplies its constant neutral targets as `inputs`.
+- **Tests:** `ik-continuity.test.ts` and `ik-determinism.test.ts` drive real Three.js with an in-repo synthetic wave fixture (`rot_of: chest`, `rot [-88, 90±26, -6]`, `pole ["rel","shoulder_r",-0.42,-0.3,0.14]`, equidistant arc). They cover:
+  - twist sweeps across ±180° and through the singular band;
+  - the head-avoid boundary;
+  - explicit pole side;
+  - near-collinear and antiparallel arm sweeps;
+  - rest roll;
+  - scrub, forward, reverse and loop parity at ≤1e-6;
+  - odd-winding seam (0.00314 rad per 2 ms) and exact periodicity;
+  - random-seek twist (max step 0.00785 rad);
+  - FPS-jitter live parity with fresh targets on every frame;
+  - a reactive signal-frequency IK clip crossing 10 principal cuts without a snap;
+  - replay leaving props untouched;
+  - bounded replay work.
+- **Measurements:** wave poses at 30, 60 and 120 Hz were identical (maximum elbow and quaternion difference 0). Replay frames per seek: cold seek to 20 s 600, warm forward 2, back-scrub 7, thinned back-scrub after a 600 s seek 152. In live jitter, 179 warm frames needed 112 replay steps, at most 2 per frame.
+- **Verification:**
+  - `npm run verify`: 1096 tests, 1094 pass, 0 fail, 2 existing optional skips.
+  - `node build.mjs`: pass.
+  - Classic `frontend-companion-phone-grip` + `clip-v2-runtime`: 14/14 pass.
+  - `go test ./internal/wsdashboard/ -run 'Clip|Rig|Asset' -count=1`: ok.
+  - `GOOS=windows go vet ./internal/wsdashboard/...`: OK.
+  - The broad classic `frontend-companion-*` suite has 10 failures (messenger, entry and stage layout). The same suite on a base `c945b7125` archive has 14 failures, a superset that includes the VRM stage narrow-pause test.
+  - The full `go test ./internal/wsdashboard/` run has 9 failures (gesture catalog, icons, conversation, whiteboard). Their test files and the source they exercise are unchanged since base.
+- **Review:** `code-review-lite` returned 3 Important findings and 0 Critical (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/7a09d4ae-01-findings.md`). All three are fixed, in `4f1347e38`, `2f52a38c6` and `1804fe513`.
+- **Decisions:**
+  - T0: no wire, schema or store change.
+  - Reactive (`sig`/`clock`) live clips are deliberately outside canonical replay, per 2411. Their odd-winding loops therefore keep continuous online twist without the periodic bias.
+  - Loop redistribution covers the root clip loop only.
+  - Inside the near-degenerate band, live pole carry is sampled from live frames.
+  - `dashboard-companion-vrm.js` is 39,186 bytes, close to the 40,960 limit.
