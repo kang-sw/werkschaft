@@ -7,7 +7,8 @@ const {pathToFileURL} = require('node:url');
 async function phase3Regressions(page, {capture, bridge, context, shots}) {
   const frame = page.frameLocator('#studioChat');
   const composer = frame.locator('#ctext');
-  await composer.waitFor();
+  await composer.waitFor({state:'attached'});
+  const composerEditor = frame.locator('#ctext + .wsc-editor');
   const posts = [];
   const watch = request => { if (request.method() === 'POST') posts.push(request.url()); };
   page.on('request', watch);
@@ -40,7 +41,7 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
     await page.locator('#studioAuthoring-rotation-0').press('Tab');
     const before = await snapshot();
     assert.equal(before.draft.dirty, true);
-    await composer.fill('Review this pose without sending.');
+    await composerEditor.fill('Review this pose without sending.');
     // Exercise the real iframe's trusted before-send handshake, stopping before
     // the inbox send boundary so browser acceptance never starts an agent turn.
     const report = page.waitForResponse(r => r.url().endsWith('/api/companion/studio/context') && r.request().method()==='POST');
@@ -144,7 +145,7 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
     }
     assert.ok(posts.every(url=>/\/studio\/(context|capture)$/.test(new URL(url).pathname)), JSON.stringify(posts));
     await page.keyboard.press('Escape');
-    await composer.fill('');
+    await composerEditor.fill('');
     await page.locator('#studioAuthoringBone').selectOption('');
     await page.locator('#lane [data-at="0"]').click();
     await page.locator('#btnInspectorClose').click();
