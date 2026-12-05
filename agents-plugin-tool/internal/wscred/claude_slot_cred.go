@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"testing"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -24,6 +23,7 @@ const ClaudeKeychainServicePrefix = "Claude Code-credentials"
 var (
 	errClaudeKeychainUnavailable = errors.New("claude keychain unavailable")
 	errClaudeKeychainUnreadable  = errors.New("claude keychain unreadable")
+	errClaudeKeychainChanged     = errors.New("claude keychain changed during restore")
 )
 
 // ClaudeKeychain abstracts platform Keychain access for Claude Code slot
@@ -32,7 +32,12 @@ var (
 type ClaudeKeychain interface {
 	Read(service string) ([]byte, error)
 	Write(service string, payload []byte) error
+	WriteIfMissing(service string, payload []byte) error
 	Delete(service string) error
+}
+
+type claudeKeychainConditionalWriter interface {
+	WriteIfUnchanged(service string, expected, payload []byte) error
 }
 
 // ClaudeSlotAuthStatus classifies the authentication state of a Claude slot.
@@ -77,21 +82,21 @@ var (
 )
 
 // SetClaudeKeychainForTest overrides the process-wide Keychain reader/writer
-// used by package-level Claude slot credential helpers until t completes.
-func SetClaudeKeychainForTest(t testing.TB, kc ClaudeKeychain) {
-	t.Helper()
+// used by package-level Claude slot credential helpers and returns a closure
+// that restores the previous override.
+func SetClaudeKeychainForTest(kc ClaudeKeychain) func() {
 	claudeKeychainMu.Lock()
 	prev := claudeKeychainOverride
 	prevSet := hasKeychainOverride
 	claudeKeychainOverride = kc
 	hasKeychainOverride = true
 	claudeKeychainMu.Unlock()
-	t.Cleanup(func() {
+	return func() {
 		claudeKeychainMu.Lock()
 		claudeKeychainOverride = prev
 		hasKeychainOverride = prevSet
 		claudeKeychainMu.Unlock()
-	})
+	}
 }
 
 func activeClaudeKeychain() ClaudeKeychain {
@@ -424,8 +429,9 @@ func (b *SlotCredentialBackup) Clear() {
 	b.keychainBytes = nil
 }
 
-// RestoreKeychain writes a backed-up Keychain credential payload back to the
-// Keychain service it was captured from.
+// RestoreKeychain inserts a backed-up Keychain credential payload when the
+// captured service is absent, or repairs an existing non-ready item after a
+// live re-read. A concurrent valid credential wins and is preserved.
 func (b *SlotCredentialBackup) RestoreKeychain() error {
 	if b == nil || b.KeychainService == "" || len(b.keychainBytes) == 0 {
 		return nil
@@ -434,7 +440,55 @@ func (b *SlotCredentialBackup) RestoreKeychain() error {
 	if kc == nil {
 		return errClaudeKeychainUnavailable
 	}
-	return kc.Write(b.KeychainService, b.keychainBytes)
+	existingNonReady := false
+	if raw, err := kc.Read(b.KeychainService); err == nil {
+		status, _, _ := parseClaudeCredentialPayload(raw)
+		clear(raw)
+		if status == ClaudeSlotAuthReady {
+			return nil
+		}
+		existingNonReady = true
+	} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errClaudeKeychainUnavailable) {
+		return err
+	}
+	if err := kc.WriteIfMissing(b.KeychainService, b.keychainBytes); err == nil {
+		return nil
+	} else {
+		// An existing item may have appeared after the first read. Re-read after
+		// the atomic insert failure so a valid concurrent rotation wins.
+		raw, readErr := kc.Read(b.KeychainService)
+		if readErr == nil {
+			status, _, _ := parseClaudeCredentialPayload(raw)
+			if status == ClaudeSlotAuthReady {
+				clear(raw)
+				return nil
+			}
+			if existingNonReady {
+				// Repair only through the conditional writer. A plain Write here
+				// would reopen a read-to-write race with a valid rotation.
+				if writer, ok := kc.(claudeKeychainConditionalWriter); ok {
+					expected := slices.Clone(raw)
+					clear(raw)
+					err := writer.WriteIfUnchanged(b.KeychainService, expected, b.keychainBytes)
+					clear(expected)
+					if err == nil {
+						return nil
+					}
+					if current, currentErr := kc.Read(b.KeychainService); currentErr == nil {
+						status, _, _ := parseClaudeCredentialPayload(current)
+						clear(current)
+						if status == ClaudeSlotAuthReady {
+							return nil
+						}
+					}
+					return err
+				}
+				clear(raw)
+			}
+			clear(raw)
+		}
+		return err
+	}
 }
 
 // CaptureSlotCredentialBackup snapshots the credential state of (harness, slotDir)

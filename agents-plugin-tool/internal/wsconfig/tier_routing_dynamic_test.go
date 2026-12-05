@@ -87,7 +87,7 @@ func TestTierRoutingDynamicGrammarAndAliasIsolation(t *testing.T) {
 		t.Fatal("dynamic bundle harness accepted")
 	}
 	g := mustGraph(t, `{"nodes":{"caller":{},"test":{"*":"@caller.*"}},"bundles":{"lead":{"harness":"codex","model":"m"}}}`, map[string]string{"bad": "@lead.large", "good": "codex.large", "test:small": "@caller.small"})
-	for _, token := range []string{"@caller.large", "@lead.large", "bad", "test:small"} {
+	for _, token := range []string{"@caller.large", "@lead.*", "@lead.haiku", "@lead", "bad", "test:small"} {
 		if _, err := g.Resolve(token, "codex"); err == nil || !strings.Contains(err.Error(), "pointer targets") {
 			t.Fatalf("%s: %v", token, err)
 		}
@@ -103,5 +103,63 @@ func TestTierRoutingDynamicGrammarAndAliasIsolation(t *testing.T) {
 	}
 	if err := NewTierGraph(nil, ordinary, nil, []string{"codex"}).Err(); err == nil || !strings.Contains(err.Error(), `unknown harness "caller"`) {
 		t.Fatalf("ordinary harness: %v", err)
+	}
+}
+
+func TestDirectLeadTier(t *testing.T) {
+	g := mustGraph(t, `{"bare":{"*":"claude.large"}}`, nil)
+	for _, size := range TierSizes {
+		token := "  @LEAD." + strings.ToUpper(size) + "  "
+		if got, ok := ParseDirectLeadTier(token); !ok || got != size {
+			t.Fatalf("parse %q = %q, %v", token, got, ok)
+		}
+		if err := RefuseDirectDynamicTierToken(token); err != nil {
+			t.Fatal(err)
+		}
+		if err := RefuseDynamicTierToken(token); err == nil {
+			t.Fatal("alias guard accepted direct lead tier")
+		}
+		for _, tc := range []struct{ caller, lead, want string }{
+			{"codex", "claude", "claude"},
+			{"codex", "", "codex"},
+			{"<caller>", "", "@lead"},
+			{"codex", "<lead>", "@lead"},
+		} {
+			got, err := g.Resolve(token, tc.caller, tc.lead)
+			if err != nil || got.Harness != tc.want || got.Size != size || got.CallerFallthrough || got.CallerSink || len(got.Hops) != 1 || got.Hops[0].Via != "@lead" {
+				t.Fatalf("%q %+v: %+v, %v", token, tc, got, err)
+			}
+		}
+		for _, tc := range []struct{ caller, lead string }{{"", ""}, {"unknown", ""}, {"codex", "unknown"}} {
+			if _, err := g.Resolve(token, tc.caller, tc.lead); err == nil || !strings.Contains(err.Error(), "harness context") {
+				t.Fatalf("runtime context %+v: %v", tc, err)
+			}
+		}
+	}
+	for _, token := range []string{"@lead", "@lead.*", "@lead.haiku", "@lead.sonnet", "@lead.opus", "@lead.light", "@lead.core", "@lead.deep", "@caller.small", "@caller.*", "@other.large"} {
+		if _, ok := ParseDirectLeadTier(token); ok {
+			t.Fatalf("parsed invalid direct tier %q", token)
+		}
+		if err := RefuseDirectDynamicTierToken(token); err == nil {
+			t.Fatalf("allowed invalid direct tier %q", token)
+		}
+		if _, err := g.Resolve(token, "codex"); err == nil {
+			t.Fatalf("resolved invalid direct tier %q", token)
+		}
+	}
+	aliases, err := ParseTierAliases("bad=@lead.large")
+	if err != nil || RefuseDynamicTierToken(aliases["bad"]) == nil {
+		t.Fatalf("dynamic alias target was not refused: %v, %v", aliases, err)
+	}
+	aliasGraph := mustGraph(t, `{}`, map[string]string{"bad": "@lead.large"})
+	if _, err := aliasGraph.Resolve("bad", "codex"); err == nil {
+		t.Fatal("resolved dynamic alias")
+	}
+	var absent *TierGraph
+	if _, err := absent.Resolve("@lead.small", "<caller>"); err != nil {
+		t.Fatalf("nil graph preview: %v", err)
+	}
+	if _, err := absent.Resolve("@lead.small", ""); err == nil {
+		t.Fatal("nil graph accepted missing runtime context")
 	}
 }

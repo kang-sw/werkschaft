@@ -79,6 +79,39 @@ type mergeSizeGuard struct {
 	Extensions map[string]struct{}
 }
 
+type mergeSizeThreshold uint8
+
+const (
+	mergeSizeNoThreshold mergeSizeThreshold = iota
+	mergeSizeHardThreshold
+	mergeSizeSoftThreshold
+	mergeSizeLineThreshold
+)
+
+// mergeSizeThresholdFor evaluates a resolved rule once for both generated-file
+// detection and diagnostic emission. Keeping the boundary comparisons here
+// prevents those two passes from drifting apart.
+func mergeSizeThresholdFor(rule sizeRule, guard mergeSizeGuard, size, before, lines, linesBefore int64, haveLines bool) mergeSizeThreshold {
+	switch rule.kind {
+	case ruleDefault:
+		if guard.Hard > 0 && size >= guard.Hard {
+			return mergeSizeHardThreshold
+		}
+		if guard.Soft > 0 && before < guard.Soft && size >= guard.Soft {
+			return mergeSizeSoftThreshold
+		}
+	case ruleBytes:
+		if before < rule.limit && size >= rule.limit {
+			return mergeSizeSoftThreshold
+		}
+	case ruleLines:
+		if haveLines && linesBefore <= rule.limit && lines > rule.limit {
+			return mergeSizeLineThreshold
+		}
+	}
+	return mergeSizeNoThreshold
+}
+
 func newMergeSizeGuard(soft, hard int64, extensions string) mergeSizeGuard {
 	g := mergeSizeGuard{Soft: soft, Hard: hard, Extensions: map[string]struct{}{}}
 	for _, ext := range strings.Fields(extensions) {
@@ -217,20 +250,12 @@ func mergeSizeWarnings(ctx context.Context, root string, runner wsgit.Runner, gu
 			before = baseSizes[old]
 		}
 		rule := rules[file]
-		warns := false
-		switch rule.kind {
-		case ruleDefault:
-			warns = (guard.Hard > 0 && size >= guard.Hard) || (guard.Soft > 0 && before < guard.Soft && size >= guard.Soft)
-		case ruleBytes:
-			warns = before < rule.limit && size >= rule.limit
-		case ruleLines:
-			lines, ok := mergedLines[file]
-			var linesBefore int64
-			if old := edited[file]; old != "" {
-				linesBefore = baseLines[old]
-			}
-			warns = ok && linesBefore <= rule.limit && lines > rule.limit
+		lines, haveLines := mergedLines[file]
+		var linesBefore int64
+		if old := edited[file]; old != "" {
+			linesBefore = baseLines[old]
 		}
+		warns := mergeSizeThresholdFor(rule, guard, size, before, lines, linesBefore, haveLines) != mergeSizeNoThreshold
 		// An explicit numeric byte override is the repository owner's choice;
 		// it remains authoritative even when the blob has a generated banner.
 		if warns && !(rule.kind == ruleBytes && rule.attr == sizeGuardBytesAttr) {
@@ -260,33 +285,26 @@ func mergeSizeWarnings(ctx context.Context, root string, runner wsgit.Runner, gu
 		if generated[file] {
 			continue
 		}
-		switch rule.kind {
-		case ruleDefault:
-			if guard.Hard > 0 && size >= guard.Hard {
-				out = append(out, mergeSizeDiagnostic("size_hard_limit", file, size,
-					fmt.Sprintf("Edited %s at %s, at or over the %s hard limit; splitting it is recommended.", file, formatSizeBytes(size), formatSizeLimit(guard.Hard))))
-			} else if guard.Soft > 0 && before < guard.Soft && size >= guard.Soft {
+		lines, haveLines := mergedLines[file]
+		var linesBefore int64
+		if old := edited[file]; old != "" {
+			linesBefore = baseLines[old]
+		}
+		switch mergeSizeThresholdFor(rule, guard, size, before, lines, linesBefore, haveLines) {
+		case mergeSizeHardThreshold:
+			out = append(out, mergeSizeDiagnostic("size_hard_limit", file, size,
+				fmt.Sprintf("Edited %s at %s, at or over the %s hard limit; splitting it is recommended.", file, formatSizeBytes(size), formatSizeLimit(guard.Hard))))
+		case mergeSizeSoftThreshold:
+			if rule.kind == ruleDefault {
 				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
 					fmt.Sprintf("This change pushed %s past the %s soft limit (now %s); splitting it is recommended.", file, formatSizeLimit(guard.Soft), formatSizeBytes(size))))
-			}
-		case ruleBytes:
-			if before < rule.limit && size >= rule.limit {
+			} else {
 				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
 					fmt.Sprintf("This change pushed %s past its %s limit of %s (now %s); splitting it is recommended.", file, rule.attr, formatSizeLimit(rule.limit), formatSizeBytes(size))))
 			}
-		case ruleLines:
-			lines, ok := mergedLines[file]
-			if !ok {
-				continue
-			}
-			var linesBefore int64
-			if old := edited[file]; old != "" {
-				linesBefore = baseLines[old]
-			}
-			if linesBefore <= rule.limit && lines > rule.limit {
-				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
-					fmt.Sprintf("This change pushed %s past %d lines, its legacy ws-size-guard line limit (now %d lines, %s); splitting it is recommended.", file, rule.limit, lines, formatSizeBytes(size))))
-			}
+		case mergeSizeLineThreshold:
+			out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
+				fmt.Sprintf("This change pushed %s past %d lines, its legacy ws-size-guard line limit (now %d lines, %s); splitting it is recommended.", file, rule.limit, lines, formatSizeBytes(size))))
 		}
 	}
 	return out

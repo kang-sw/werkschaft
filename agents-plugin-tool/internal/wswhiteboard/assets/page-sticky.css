@@ -130,7 +130,8 @@ mark.wb-find-hit.wb-find-cur { background: color-mix(in srgb, #f59e0b 78%, trans
 /* Reserve one row throughout inline action expansion: sticky geometry is invariant. */
 .topic > .tophead > .tbar { flex-wrap: nowrap; height: 32px; min-height: 32px; box-sizing: border-box; }
 .tophead > .tbar .tlead { min-width: 0; }
-.wb-tbar-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 0; height: 24px; overflow: hidden; opacity: 0; transition: max-width .2s ease, opacity .2s ease; }
+.wb-tbar-actions { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 264px; min-width: 0; max-width: 0; height: 24px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; opacity: 0; transition: max-width .2s ease, opacity .2s ease; }
+.wb-tbar-actions::-webkit-scrollbar { display: none; }
 .wb-tbar-actions > button { flex: none; width: 24px; min-width: 24px; height: 24px; padding: 0; }
 .wb-tbar-toggle { flex: none; width: 18px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; opacity: .55; cursor: pointer; }
 .tophead:focus-within .wb-tbar-actions,

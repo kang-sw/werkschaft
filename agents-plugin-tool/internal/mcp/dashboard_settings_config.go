@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wsweather"
 	"io/fs"
 	"maps"
 	"strconv"
@@ -222,6 +223,7 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 	}
 	backend := &wsdashboard.ConfigBackend{
 		Catalog: catalog, Options: opts, Structured: structured,
+		LoadWeather: func() (wsweather.Config, error) { return dashboardWeatherConfig(catalog, opts) },
 		LoadCompanion: func() (wsdashboard.CompanionConfig, error) {
 			return dashboardCompanionConfig(catalog, opts)
 		},

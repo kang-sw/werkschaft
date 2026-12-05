@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmeta"
@@ -220,6 +221,37 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		HolderID:          rec.HolderID,
 		HostPID:           rec.HostPID,
 		Tier:              rec.Tier,
+	}
+	snap.Cwd, snap.ActiveMs = rec.Cwd, rec.ActiveMs
+	snap.CreatedAt, _ = time.Parse(time.RFC3339Nano, rec.CreatedAt)
+	snap.LastActiveAt, _ = time.Parse(time.RFC3339Nano, rec.LastActiveAt)
+	snap.UnreadMail, snap.PendingReports = len(rec.Mail), len(rec.PendingReports)
+	if rec.LastTurn != nil {
+		turn := rec.LastTurn.Result
+		snap.LastTurn = &wsdashboard.AgentTurnSnapshot{Status: turn.Status, Summary: turn.Message, Error: turn.Error}
+	}
+	// Read only the small resident lifecycle fields. General state projection
+	// includes permission/resume helpers that this passive endpoint does not need.
+	r.mu.Lock()
+	c := r.convs[replyID]
+	r.mu.Unlock()
+	if c != nil {
+		c.mu.Lock()
+		snap.Status = StatusIdle
+		if c.turn {
+			snap.Status = StatusRunning
+		} else if c.lastErr != "" {
+			snap.Status = TurnFailed
+		}
+		snap.Alive, snap.Holding = c.proc != nil && !c.closed, c.holding && !c.closed
+		c.mu.Unlock()
+	} else if snap.LastTurn != nil {
+		snap.Status = snap.LastTurn.Status
+	}
+	if rec.ClosedAt != "" {
+		snap.Status, snap.Alive, snap.Holding = StatusClosed, false, false
+	} else if rec.HandedOffAt != "" {
+		snap.Status, snap.Alive, snap.Holding = StatusHandedOff, false, false
 	}
 	if rec.ResolvedDefinition != nil {
 		if raw, err := json.Marshal(rec.ResolvedDefinition); err == nil {

@@ -1,0 +1,297 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsproctree"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
+)
+
+type overviewSource struct {
+	*fakeSource
+	links map[string][]wswhiteboard.TopicAgentLink
+}
+
+func (s overviewSource) BoardTopicAgents(string) map[string][]wswhiteboard.TopicAgentLink {
+	return s.links
+}
+
+type overviewHost struct {
+	agentLiveProbe
+	records map[string]AgentRecordSnapshot
+}
+
+func (h *overviewHost) AgentRecord(id string) (AgentRecordSnapshot, bool) {
+	rec, ok := h.records[id]
+	return rec, ok
+}
+
+func overviewFixture(t *testing.T) (*Daemon, *overviewSource, *overviewHost) {
+	t.Helper()
+	src := &overviewSource{fakeSource: newFakeSource(), links: map[string][]wswhiteboard.TopicAgentLink{}}
+	host := &overviewHost{records: map[string]AgentRecordSnapshot{}}
+	x := NewIndex(IndexOptions{Now: func() time.Time { return testNow }})
+	x.sessions["owner"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "owner", Project: "/project"}}}
+	d := &Daemon{dir: t.TempDir(), source: agentSessions{inner: src}, agents: host, index: x, snapshots: &SnapshotCache{}}
+	return d, src, host
+}
+func overviewRequest(t *testing.T, d *Daemon, method, id, etag string, local bool) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(method, "http://localhost/s/"+id+"/board/overview-agents", nil)
+	r.RemoteAddr = "127.0.0.1:1234"
+	if !local {
+		r.RemoteAddr = "192.0.2.5:1234"
+	}
+	r.Header.Set("If-None-Match", etag)
+	w := httptest.NewRecorder()
+	before := wsstate.FileIOCounters()["file_io_total"]
+	d.handleSessionRoutes(w, r)
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("overview file operations=%d", delta)
+	}
+	return w
+}
+func overviewAnswer(t *testing.T, w *httptest.ResponseRecorder) overviewAgentsResponse {
+	t.Helper()
+	if w.Code != 200 {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var ans overviewAgentsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil {
+		t.Fatal(err)
+	}
+	return ans
+}
+
+func TestOverviewAgentsValidationAndETag(t *testing.T) {
+	d, src, _ := overviewFixture(t)
+	for _, tc := range []struct {
+		method, id string
+		code       int
+	}{
+		{"GET", "missing", 404}, {"GET", "bad.id", 404}, {"POST", "owner", 405},
+	} {
+		w := overviewRequest(t, d, tc.method, tc.id, "", true)
+		if w.Code != tc.code {
+			t.Fatalf("%+v: %d", tc, w.Code)
+		}
+		if tc.code == 405 && w.Header().Get("Allow") != "GET, HEAD" {
+			t.Fatal(w.Header())
+		}
+	}
+	w := overviewRequest(t, d, "GET", "owner", "", true)
+	ans := overviewAnswer(t, w)
+	if ans.Owner != "owner" || !ans.CanControl || len(ans.Topics) != 0 || strings.Contains(w.Body.String(), "ws_session_key") {
+		t.Fatal(w.Body.String())
+	}
+	etag := w.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing etag")
+	}
+	if got := overviewRequest(t, d, "GET", "owner", etag, true); got.Code != 304 || got.Body.Len() != 0 {
+		t.Fatalf("revalidate=%d %s", got.Code, got.Body.String())
+	}
+	if got := overviewRequest(t, d, "HEAD", "owner", "", true); got.Code != 200 || got.Body.Len() != 0 || got.Header().Get("ETag") != etag {
+		t.Fatalf("head=%d %s", got.Code, got.Body.String())
+	}
+	src.links["work"] = []wswhiteboard.TopicAgentLink{{ReplyID: "new"}}
+	if got := overviewRequest(t, d, "GET", "owner", etag, true); got.Code != 200 || got.Header().Get("ETag") == etag {
+		t.Fatal("relation did not invalidate")
+	}
+	d.index = nil
+	if got := overviewRequest(t, d, "GET", "owner", "", true); got.Code != 404 {
+		t.Fatal(got.Code)
+	}
+}
+
+func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
+	d, src, host := overviewFixture(t)
+	ids := []string{"idle", "closed", "handed", "failed", "done", "holding", "run", "recordrun", "recordidle", "recordfailed"}
+	for _, id := range ids {
+		src.links["topic"] = append(src.links["topic"], wswhiteboard.TopicAgentLink{ReplyID: id, Role: "review"})
+	}
+	closed := testNow.Add(-time.Minute).Format(time.RFC3339)
+	host.records = map[string]AgentRecordSnapshot{
+		"closed": {ClosedAt: closed}, "handed": {HandedOffAt: closed},
+		"run":       {Label: "Builder", Backend: "codex", Model: "gpt", Effort: "high", Tier: "large", WSKey: "secret-never-serialize", Cwd: "/work/run", CreatedAt: testNow.Add(-time.Hour), LastActiveAt: testNow, ActiveMs: 4500, UnreadMail: 2, PendingReports: 1, LastTurn: &AgentTurnSnapshot{Status: "done", Summary: "previous"}},
+		"recordrun": {Status: "running"}, "recordidle": {Status: "done", Alive: true}, "recordfailed": {Status: "failed"},
+		"nested": {Label: "Nested", Status: "running", Parent: &AgentRecordParent{ReplyID: "run"}},
+	}
+	d.index.sessions["nested"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "nested"}}}
+	owner := wslive.Snapshot{Agents: []wslive.Agent{
+		{ReplyID: "run", Status: "running", StartedAt: 100, TurnStartedAt: 200, Activity: wslive.Activity{Phase: "tool", Caption: "Editing", Batches: []wslive.BatchView{{Running: &wslive.RunningView{ToolName: "apply_patch"}}}}, ContextTokens: 250, ContextWindow: 1000, Compactions: 3, CompactOrigin: "auto", BackgroundTasks: 2},
+		{ID: "pi:holding", ReplyID: "retained-alias", Status: "done", Holding: true, Alive: true},
+		{ReplyID: "idle", Status: "done", Alive: true},
+		{ReplyID: "closed", Status: "running", Alive: true},
+		{ReplyID: "handed", Status: "running", Alive: true},
+		{ReplyID: "failed", Status: "failed", Alive: true, EndedAt: 300},
+		{ReplyID: "done", Status: "done", EndedAt: 400},
+		{ID: "pi:nested", Status: "running", ParentID: "pi:run"},
+	}}
+	d.snapshots.SetLive(d.dir, "owner", owner)
+	tokens := int64(650)
+	d.snapshots.SetLive(d.dir, "run", wslive.Snapshot{Usage: &wslive.Usage{Context: &wslive.UsageContext{Tokens: &tokens, Window: 1000}},
+		Repo:   &wslive.Repo{Folder: "project", Branch: "feature", Modified: 1, Staged: 2, Untracked: 3, Ahead: 4, Behind: 5},
+		Agents: []wslive.Agent{{ReplyID: "snapchild", Status: "running"}, {ReplyID: "sleepchild", Status: "done", Alive: true}, {ReplyID: "deadchild", Status: "done"}}})
+	first := overviewRequest(t, d, "GET", "owner", "", true)
+	ans := overviewAnswer(t, first)
+	group := ans.Topics["topic"]
+	activeIDs := []string{}
+	for _, a := range group.Active {
+		activeIDs = append(activeIDs, a.ReplyID)
+	}
+	if !reflect.DeepEqual(activeIDs, []string{"run", "recordrun", "holding", "idle", "recordidle"}) {
+		t.Fatalf("active=%v", activeIDs)
+	}
+	ended := map[string]string{}
+	for _, a := range group.Ended {
+		ended[a.ReplyID] = a.Status
+	}
+	if !reflect.DeepEqual(ended, map[string]string{"closed": "closed", "handed": "handed_off", "failed": "failed", "done": "done", "recordfailed": "failed"}) {
+		t.Fatalf("ended=%v", ended)
+	}
+	run := group.Active[0]
+	if run.Phase != "tool" || run.Tool != "apply_patch" || run.Role != "review" || run.Harness != "codex" || run.ContextPct == nil || *run.ContextPct != 65 || run.Compactions != 3 || run.ActiveMs != 4500 || run.LastActiveAtMs != testNow.UnixMilli() || run.StartedAtMs != testNow.Add(-time.Hour).UnixMilli() || run.TurnStartedAtMs != 200 || run.UnreadMail != 2 || run.PendingReports != 1 || run.BgJobs != 2 || run.LastTurn.Summary != "previous" {
+		t.Fatalf("telemetry=%+v", run)
+	}
+	if run.Git == nil || run.Git.Branch != "feature" || *run.Git.Dirty != 6 || *run.Git.Ahead != 4 || *run.Git.Behind != 5 || run.Git.Worktree != "run" {
+		t.Fatalf("git=%+v", run.Git)
+	}
+	childIDs := []string{}
+	for _, c := range run.Children {
+		childIDs = append(childIDs, c.ReplyID)
+	}
+	if !reflect.DeepEqual(childIDs, []string{"nested", "snapchild", "sleepchild"}) {
+		t.Fatalf("children=%+v", run.Children)
+	}
+	if strings.Contains(first.Body.String(), "secret-never-serialize") {
+		t.Fatal("session key leaked")
+	}
+	// Moving the index clock and snapshot heartbeat changes no event telemetry.
+	d.index.opts.Now = func() time.Time { return testNow.Add(7 * time.Hour) }
+	owner.UpdatedAt = 99999
+	d.snapshots.SetLive(d.dir, "owner", owner)
+	for range 5 {
+		next := overviewRequest(t, d, "GET", "owner", "", true)
+		if next.Body.String() != first.Body.String() {
+			t.Fatalf("unstable JSON:\n%s\n%s", first.Body.String(), next.Body.String())
+		}
+	}
+	if got := overviewRequest(t, d, "GET", "owner", first.Header().Get("ETag"), true); got.Code != 304 {
+		t.Fatal(got.Code)
+	}
+}
+
+func TestOverviewAgentsPassiveCachesNoIO(t *testing.T) {
+	d, src, host := overviewFixture(t)
+	root := filepath.Join(t.TempDir(), "uncached")
+	src.links["work"] = []wswhiteboard.TopicAgentLink{{ReplyID: "worker"}}
+	host.records["worker"] = AgentRecordSnapshot{Root: root, HolderID: "holder", Status: "running"}
+	gitReads, procReads, snapshotReads := 0, 0, 0
+	d.git = newGitWatcher(func(string) GitBadge { gitReads++; return GitBadge{} }, nil, make(chan struct{}))
+	d.snapshots.load = func(string) (parsedSnapshot, error) {
+		snapshotReads++
+		t.Fatal("snapshot disk load")
+		return parsedSnapshot{}, nil
+	}
+	d.holders = newFakeHolders()
+	at := testNow
+	d.holderTrace = holderTrace{now: func() time.Time { return at }, asked: testNow.Add(-time.Second), takenAt: testNow,
+		last: &holderMetrics{Holders: map[string]holderMetric{"holder": {RSS: 12345}}},
+		snap: func([]int) ([]wsproctree.Proc, error) { procReads++; return nil, nil }}
+	asked := d.holderTrace.asked
+	get := func(local bool) overviewAgentItem {
+		t.Helper()
+		ans := overviewAnswer(t, overviewRequest(t, d, "GET", "owner", "", local))
+		return ans.Topics["work"].Active[0]
+	}
+	item := get(true)
+	if item.Git == nil || item.Git.Repo != "uncached" || item.Git.Branch != "" || item.Git.Dirty != nil || item.Git.Ahead != nil || item.Git.Behind != nil || item.RSSBytes != 12345 {
+		t.Fatalf("cold=%+v", item)
+	}
+	d.git.roots[gitKey(root)] = &gitRoot{badge: &GitBadge{State: gitOK, Repo: wslive.Repo{Branch: "cached", Modified: 3, Ahead: 2, Behind: 1}}}
+	item = get(true)
+	if item.Git.Branch != "cached" || *item.Git.Dirty != 3 || *item.Git.Ahead != 2 || *item.Git.Behind != 1 {
+		t.Fatalf("cached=%+v", item.Git)
+	}
+	d.git.roots[gitKey(root)].badge.Branch = ""
+	if item := get(true); item.Git.Dirty == nil || *item.Git.Dirty != 3 {
+		t.Fatal("gitOK counts lost without branch")
+	}
+	if item := get(false); item.RSSBytes != 0 {
+		t.Fatal("remote RSS leaked")
+	}
+	at = testNow.Add(holderTraceIdle)
+	if item := get(true); item.RSSBytes != 12345 {
+		t.Fatal("fresh boundary omitted")
+	}
+	at = at.Add(time.Millisecond)
+	if item := get(true); item.RSSBytes != 0 {
+		t.Fatal("stale RSS")
+	}
+	d.holders = nil
+	at = testNow
+	if item := get(true); item.RSSBytes != 0 {
+		t.Fatal("unavailable holders RSS")
+	}
+	if d.holderTrace.asked != asked {
+		t.Fatal("passive read extended trace")
+	}
+	// Even a real disk snapshot must remain invisible without a cache.
+	path := wslive.SnapshotPath(SessionDir(d.dir, "worker"))
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"repo":{"folder":"disk-leak","branch":"disk-branch"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.snapshots = nil
+	item = get(true)
+	if item.Git.Repo == "disk-leak" || item.Git.Branch == "disk-branch" {
+		t.Fatal("nil cache read disk snapshot")
+	}
+	if gitReads != 0 || procReads != 0 || snapshotReads != 0 {
+		t.Fatalf("producer calls git=%d proctree=%d snapshot=%d", gitReads, procReads, snapshotReads)
+	}
+	if len(src.readCounts()) != 0 {
+		t.Fatal("session source read")
+	}
+}
+
+func TestOverviewAgentsSortTieBreaks(t *testing.T) {
+	d, src, host := overviewFixture(t)
+	for _, id := range []string{"z", "b", "a", "old", "new", "last"} {
+		src.links["work"] = append(src.links["work"], wswhiteboard.TopicAgentLink{ReplyID: id})
+	}
+	host.records = map[string]AgentRecordSnapshot{
+		"z":    {Status: "running", LastActiveAt: testNow},
+		"b":    {Status: "running", CreatedAt: testNow},
+		"a":    {Status: "running", CreatedAt: testNow},
+		"old":  {ClosedAt: testNow.Add(-time.Hour).Format(time.RFC3339)},
+		"new":  {ClosedAt: testNow.Format(time.RFC3339)},
+		"last": {ClosedAt: testNow.Format(time.RFC3339), LastActiveAt: testNow},
+	}
+	group := overviewAnswer(t, overviewRequest(t, d, "GET", "owner", "", true)).Topics["work"]
+	ids := func(items []overviewAgentItem) []string {
+		var out []string
+		for _, a := range items {
+			out = append(out, a.ReplyID)
+		}
+		return out
+	}
+	if got := ids(group.Active); !reflect.DeepEqual(got, []string{"z", "a", "b"}) {
+		t.Fatal(got)
+	}
+	if got := ids(group.Ended); !reflect.DeepEqual(got, []string{"last", "new", "old"}) {
+		t.Fatal(got)
+	}
+}

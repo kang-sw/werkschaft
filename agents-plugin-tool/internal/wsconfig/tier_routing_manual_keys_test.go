@@ -9,7 +9,7 @@ import (
 // every scope (unlike the global-only graph), default their writes to
 // global, and leave the strictly decoded routing value untouched.
 func TestTierRoutingManualKeysResolveThroughEveryScope(t *testing.T) {
-	for _, key := range []string{ItemAgentTierRoutingExpose, ItemAgentTierRoutingGuidance} {
+	for _, key := range []string{ItemAgentTierRoutingExpose, ItemAgentTierRoutingGuidance, ItemAgentRejectBareSpawnTier} {
 		if GlobalOnly(key) {
 			t.Fatalf("%s must resolve through session, project, and repo scopes, not only global", key)
 		}

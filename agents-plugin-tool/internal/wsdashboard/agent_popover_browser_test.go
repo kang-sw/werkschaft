@@ -101,9 +101,12 @@ func TestAgentBadgePopoverBrowser(t *testing.T) {
 	f.d.broker.wake(liveDep("livesession"))
 	// The zero-running fixture keeps a working lead and one ended agent;
 	// removing its adapter then exercises the non-live draft-retained page.
+	ended := agent("ended", "finished-worker", wslive.StatusDone, "sonnet-5.5", 12000, nil, 1, 0, 60000)
+	ended.ID = wslive.NativeAgyPrefix + "ended"
+	ended.EndUnknown = true
 	zero := wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", HeartbeatMs: 30000,
 		Lead:   wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking}},
-		Agents: []wslive.Agent{agent("ended", "finished-worker", wslive.StatusDone, "sonnet-5.5", 12000, nil, 1, 0, 60000)}}
+		Agents: []wslive.Agent{ended}}
 	// Each request swaps the agents region with a new caption or fixture state.
 	updates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next := snap

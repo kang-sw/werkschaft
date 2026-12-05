@@ -98,7 +98,73 @@ const convo = page => page.evaluate(() => {
     await page.evaluate(() => { window.__launcherNode = document.querySelector('#conv-plus'); });
     assert.deepEqual((await convo(page)).tabs, [['main']]);
     assert.equal((await convo(page)).active, '+');
+
+    // The conversation + page owns the whole conversation viewport, including
+    // its launcher wrapper/backdrop. The same dimensions and rail-sized dots
+    // are asserted against the vertical pinned gallery before cross-zone work.
+    await page.locator('#bgal .gal-dot.empty').click();
+    await tab.mouse.move(1, 1);
+    await until(() => page.evaluate(() => getComputedStyle(document.querySelector('#conv-tab-add')).transform === 'none'), 'conversation + hover transform clears');
+    await until(() => page.evaluate(() => document.querySelector('#conv-tab-add').getBoundingClientRect().height >= 23.5), 'active conversation + height settles');
+    const launchAndDots = await page.evaluate(() => {
+      const railMain = document.querySelector('#bgal .gal-dot.main');
+      const mainWasActive = railMain.classList.contains('active');
+      // Compare the ordinary 22px dot state; the pinned rail's active Main
+      // Board intentionally grows to its separate active treatment.
+      railMain.classList.remove('active');
+      const dots = [...document.querySelectorAll('#conv-tab-add, #bgal .gal-dot.empty, #conv-sys-group [data-tab-id="main"], #bgal .gal-dot.main')];
+      const transforms = dots.map(el => el.style.getPropertyValue('transform'));
+      dots.forEach(el => el.style.setProperty('transform', 'none', 'important'));
+      const box = selector => {
+        const el = document.querySelector(selector), r = el && el.getBoundingClientRect();
+        return r && { width: r.width, height: r.height };
+      };
+      const viewport = box('#conv-viewport');
+      const result = {
+        viewport,
+        plus: box('#conv-plus'),
+        wrap: box('#conv-plus > .gl-wrap'),
+        backdrop: box('#conv-plus > .gl-scenery-bg'),
+        convPlus: box('#conv-tab-add'),
+        railPlus: box('#bgal .gal-dot.empty'),
+        convMain: box('#conv-sys-group [data-tab-id="main"]'),
+        railMain: box('#bgal .gal-dot.main')
+      };
+      dots.forEach((el, i) => {
+        if (transforms[i]) el.style.setProperty('transform', transforms[i]);
+        else el.style.removeProperty('transform');
+      });
+      if (mainWasActive) railMain.classList.add('active');
+      return result;
+    });
+    assert.ok(launchAndDots.plus.height >= launchAndDots.viewport.height * 0.95,
+      'conversation + spans the conversation viewport: ' + JSON.stringify(launchAndDots));
+    assert.ok(launchAndDots.wrap.height >= launchAndDots.viewport.height * 0.95,
+      'conversation launcher wrapper spans the conversation viewport: ' + JSON.stringify(launchAndDots));
+    assert.ok(!launchAndDots.backdrop || launchAndDots.backdrop.height >= launchAndDots.viewport.height * 0.95,
+      'conversation scenery backdrop spans the conversation viewport: ' + JSON.stringify(launchAndDots));
+    assert.ok(launchAndDots.convPlus.height >= 23.5 && launchAndDots.convPlus.height <= 24.5,
+      'active conversation + keeps the rail active height: ' + JSON.stringify(launchAndDots));
     await page.locator('#conv-sys-group [data-tab-id="main"]').click();
+    await page.locator('#bgal .gal-dot.main').click();
+    await until(() => page.evaluate(() => document.querySelector('#conv-tab-add').getBoundingClientRect().height <= 22.1), 'conversation + inactive height settles');
+    const inactivePlus = await page.evaluate(() => {
+      const railPlus = document.querySelector('#bgal .gal-dot.empty');
+      const wasActive = railPlus.classList.contains('active');
+      railPlus.classList.remove('active');
+      const box = selector => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return { width: r.width, height: r.height };
+      };
+      const result = { conv: box('#conv-tab-add'), rail: box('#bgal .gal-dot.empty') };
+      if (wasActive) railPlus.classList.add('active');
+      return result;
+    });
+    assert.equal(inactivePlus.conv.width, inactivePlus.rail.width,
+      'conversation + matches the vertical rail + width: ' + JSON.stringify(inactivePlus));
+    assert.deepEqual(inactivePlus.conv, { width: 22, height: 22 },
+      'conversation + uses the vertical rail standard-dot geometry: ' + JSON.stringify(inactivePlus));
+
     await page.locator('#conv-tab-add').click();
     assert.equal(await page.evaluate(() => window.__launcherNode === document.querySelector('#conv-plus')), true);
     assert.equal(await page.locator('#conv-add-pop').count(), 0);
@@ -268,6 +334,32 @@ const convo = page => page.evaluate(() => {
     const kinds = await page.$$eval('#conv-right-group [data-cv-right]', bs => bs.map(b => b.getAttribute('data-cv-right') + (b.getAttribute('data-sys') ? ':' + b.getAttribute('data-sys') : '')));
     assert.deepEqual(kinds, ['board', 'page', 'sys:workpanel', 'sys:ticketmap', 'sys:git'], 'board, pages and system pages in strip order');
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#bgal > .gal-rail')).display), 'none', 'the rail is hidden');
+
+    // The narrow strip mirrors the rail. Temporarily expose the source rail
+    // for rectangle parity while keeping the production layout unchanged.
+    const mirrorSizes = await page.evaluate(() => {
+      const rail = document.querySelector('#bgal > .gal-rail');
+      const oldDisplay = rail.style.display;
+      rail.style.display = 'flex';
+      const rect = selector => {
+        const el = document.querySelector(selector), r = el && el.getBoundingClientRect();
+        return r && { width: r.width, height: r.height };
+      };
+      const result = {
+        convSys: rect('#conv-right-group .gal-dot.sys[data-sys="git"]'),
+        railSys: rect('#bgal .gal-dot.sys[data-sys="git"]'),
+        convGlobal: rect('#conv-right-group .gal-dot.global'),
+        railGlobal: rect('#bgal .gal-dot.global')
+      };
+      rail.style.display = oldDisplay;
+      return result;
+    });
+    assert.deepEqual(mirrorSizes.convSys, mirrorSizes.railSys,
+      'conversation system dot matches the vertical rail system dot geometry');
+    if (mirrorSizes.convGlobal && mirrorSizes.railGlobal) {
+      assert.deepEqual(mirrorSizes.convGlobal, mirrorSizes.railGlobal,
+        'conversation global dot matches the vertical rail global dot geometry');
+    }
     if (shots) { await settle(); await tab.screenshot({ path: shots + '/live-dark-convo.png' }); }
     await page.locator('#conv-right-group [data-cv-right="sys"][data-sys="git"]').click();
     await until(() => page.evaluate(() => document.querySelector('#grid').getAttribute('data-tab') === 'board'), 'the board side shows');

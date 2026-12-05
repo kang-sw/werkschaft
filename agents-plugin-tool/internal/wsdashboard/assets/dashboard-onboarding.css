@@ -313,3 +313,9 @@
 @media (prefers-reduced-motion: reduce) {
   .wob-loading::before { animation: none !important; }
 }
+
+/* Optional environment card shares the theme surface ladder. */
+.wob-weather { padding: 14px; border: 0; border-radius: 12px; background: var(--wb-card); color: var(--wb-text, var(--wb-fg)); }
+.wob-weather .wob-note { color: var(--wb-dim, var(--wb-muted-fg)); }
+.wob-weather [role="switch"] { background: var(--wb-muted); }
+.wob-weather [role="switch"][aria-checked="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }

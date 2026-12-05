@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ad2c3bf5951034ba
 sage-review-completeness-reviewed: ad2c3bf5951034ba
+completed: 2026-12-05
 ---
 
 # Opt-In Strict Bare-Tier Rejection on `agent.spawn` and Direct `@lead.<size>` Support
@@ -156,3 +157,29 @@ Three gaps compound this problem:
   - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
   - `python3 -m unittest discover agents-plugin-wsflow/tests`
   - Node frontend settings unit tests (`node --test agents-plugin-tool/internal/wsdashboard/frontend-settings*.test.js`)
+
+### Result (439cfba) - 2026-12-05
+
+- **Landed commits on `impl/develop/wipe-crimp-cork` (`7646653ce..439cfba`):**
+  - `73cef13`: Added opt-in T0 boolean config key `wsconfig.ItemAgentRejectBareSpawnTier` (`"agent.reject_bare_spawn_tier"`, builtin `"false"`, global default write scope), MCP config registry (`NoAgentVisible: true`, `RequiresLeadAuthority: true`, `ResolverBacked: true`), `builtinConfigDefaults` & `buildTuningCatalogForLead` knob, `"tier_routing"` transfer portability & audit entry, `dashboard-settings-catalog.json` toggle row, all 11 locale tables (`wsi18n/tables/*.json`), Go config authority/scope/default tests, and frontend settings catalog/locale assertions.
+  - `ee1fd74`: Implemented canonical direct `@lead.{small,medium,large,xlarge}` parsing & resolution (`ParseDirectLeadTier`, `RefuseDirectDynamicTierToken`, `TierGraph.Resolve`, `Runner.resolveTier` via in-memory `RootLeadHarness`, `refuseDirectDynamicTier`, `renderTierBindingCompat`, `withRecommendedRenderBindingFor`, `config.resolve_agent`) while keeping invalid `@` tokens, `agent.tier_aliases`, and `companionExplicitTier` refused; implemented strict bare-tier rejection on `agent.spawn` and plain `agent.spawn_batch` items (`playbook == nil`, unconditionally even with `routing.bare`, canonical + legacy spellings, self-correcting 400 error, exempting `agent.spawn_playbook`, `Playbook` batch items, and `config.resolve_agent`); aligned `Runner.tierRefusal`, `playbook.render` non-bare `recommended-tier:` under strict mode when `agentListed` is true, and `maybeRouteDynamicTier` fail-fast + candidate filtering; added deterministic Go unit tests across `wsconfig`, `wsagent`, and `mcp`.
+  - `439cfba`: Updated `mcp/toolsot/19_agent.d.ts`, regenerated `mcp/tools_generated.go` and synced `mcp/testdata/tools_golden.json` (including pre-existing `compact.summary` description parity), cleaned up `agents-plugin-wsflow/rsrc/{subagent-rules,worker-stop-protocol,delegate-implementer/delegate-implementer}.md`, regenerated `agents-plugin-wsflow/rsrc/manifest.json` and embedded package assets, updated `ai-docs/manuals/config-settings-ui.md`, and appended source-backed T0 row 38 to `ai-docs/manuals/release-compatibility.md`.
+- **Verification:**
+  - `go -C agents-plugin-tool test -count=1 ./internal/wsconfig ./internal/wsconfigservice ./internal/wsi18n ./internal/wspackage ./internal/wsrsrc`: PASS (all 5 packages).
+  - `go -C agents-plugin-tool test -count=1 ./internal/wsagent -run "Test(DirectLeadTier|Strict|RootLeadHarness|Tier|AgentSpawn|AgentTiers|Companion)"` (with clean env): PASS (`62.669s`); focused `-short -race` PASS (`11.515s`).
+  - `go -C agents-plugin-tool test -count=1 ./internal/mcp -run "Test(DirectLeadTier|Strict|ResolveAgent|Tier|DynamicTier|RenderRole|DashboardSettingsUICatalog|ConfigTransfer|Config|Tools|Tool|HarnessWordingGolden|PlaybookNative|NativeFirst|AgentSpawn|AgentTiers)"` (with clean env): PASS (`77.160s`); focused `-short -race` PASS (`7.555s`).
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go -C agents-plugin-tool vet ./...`: PASS.
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: PASS.
+  - `python3 -m unittest discover agents-plugin-wsflow/tests`: PASS (`206 tests, 3 skipped`).
+  - `node --test agents-plugin-tool/internal/wsdashboard/frontend-settings*.test.js`: 140/145 PASS (all `tier_routing` and `frontend-settings-section.test.js` tests PASS; 5 unrelated baseline failures — `voice.js` line budget, 2 managed Pi lifecycle tests, companion choice label, companion key count 24 vs 23 — reproduced on base `7646653ce`).
+  - `git diff --check 7646653ce..HEAD`: PASS (LF-only, zero added `time.Sleep`).
+  - Independent `code-review-lite:medium` over `7646653ce..439cfba`: CLEAN (`Remaining: none`).
+- **Decisions:**
+  - Kept work on `impl/develop/wipe-crimp-cork` from base `7646653ce` despite 3 unrelated concurrent `wsdashboard` commits landing on `develop` after branch creation (`route.resolve_implement` stale-branch stop), per Main Lead's explicit worktree/base assignment.
+  - Synced pre-existing stale `compact.summary` description in `mcp/testdata/tools_golden.json` so `TestToolsGoldenParity` passes cleanly.
+  - Updated stale section-ordering assertion in the touched `frontend-settings.test.js` `tier_routing` test (`appearance` section) so all 11-locale assertions execute.
+
+
+## Resolution (2026-12-05)
+
+Implemented opt-in T0 `agent.reject_bare_spawn_tier` (default `false`, `RequiresLeadAuthority: true`), canonical direct `@lead.<size>` resolution across `wsconfig`/`wsagent`/`mcp`, `playbook.render` and `maybeRouteDynamicTier` strict-mode alignment, 11-locale Settings UI & portability wiring, MCP tool schema/rsrc/asset updates, manuals, and deterministic tests on `impl/develop/wipe-crimp-cork` (`73cef13`, `ee1fd74`, `439cfba`), verified cleanly and approved by independent `code-review-lite:medium`.

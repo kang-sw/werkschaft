@@ -36,7 +36,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .sbadge.idle:hover, .sbadge.idle:focus-visible, .sbadge.idle[aria-expanded="true"] { opacity: 1; }
 .sbadge.idle .spin, .sbadge.idle .sword { display: none; }
 /* The island overlays the conversation grid cell, not its scrolling content. */
-.dgrid .convo-shell > .agisland { grid-area: convo; position: relative; z-index: calc(var(--z-panels, 40) - 5); align-self: start; justify-self: end; margin: 8px; min-width: 0; max-width: calc(100% - 16px); overflow: hidden; box-sizing: border-box; background: var(--wb-card); color: var(--wb-fg); border-radius: 16px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); transition: width .2s ease, height .2s ease, border-radius .2s ease; }
+.dgrid .convo-shell > .agisland { grid-area: convo; position: relative; z-index: calc(var(--z-panels, 40) - 5); align-self: start; justify-self: end; margin: 8px; min-width: 0; max-width: calc(100% - 16px); overflow: hidden; box-sizing: border-box; background: var(--hud-glass); -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); color: var(--wb-fg); border-radius: 16px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); transition: width .2s ease, height .2s ease, border-radius .2s ease; }
 .dgrid .convo-shell > .agisland[hidden] { display: none !important; }
 .dgrid[data-tab="board"] .convo-shell > .agisland { display: none; }
 @media (min-width: 760px) { .dgrid[data-layout="split"][data-tab="board"] .convo-shell > .agisland { display: block; } }
@@ -66,8 +66,8 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 }
 .agisland[data-mode="idle"] { width: 48px; height: 30px; border-radius: 999px; }
 .agisland[data-mode="loading"] { width: 48px; height: 30px; border-radius: 999px; }
-.dgrid .convo-shell > .agisland[data-mode="compact"], .dgrid .convo-shell > .agisland[data-mode="idle"] { background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); box-shadow: none; }
-.dgrid .convo-shell > .agisland[data-mode="loading"] { background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); box-shadow: none; }
+.dgrid .convo-shell > .agisland[data-mode="compact"], .dgrid .convo-shell > .agisland[data-mode="idle"] { background: var(--hud-glass); box-shadow: none; }
+.dgrid .convo-shell > .agisland[data-mode="loading"] { background: var(--hud-glass); box-shadow: none; }
 .dgrid .convo-shell > .agisland[data-mode="compact"] { border-radius: 12px; transition: width 160ms cubic-bezier(0.2, 0.8, 0.2, 1), height 160ms cubic-bezier(0.2, 0.8, 0.2, 1), border-radius .2s ease; }
 /* The full island (the strip above the panel) is laid out in dashboard-agpanel.css. */
 .agview { position: absolute; top: 0; right: 0; box-sizing: border-box; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s ease, visibility 0s linear .12s; }
@@ -203,7 +203,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .agidle:has(> .hud-obs) { width: auto; padding: 0 9px; }
 .agidle .hud-obs { display: inline; margin: 0 0 0 5px; }
 /* The label sits in the island, so chat text behind the translucent glass must not read through it. */
-.dgrid .convo-shell > .agisland:is([data-mode="compact"], [data-mode="idle"]):has(.hud-obs) { background: var(--wb-card); }
+.dgrid .convo-shell > .agisland:is([data-mode="compact"], [data-mode="idle"]):has(.hud-obs) { background: var(--hud-glass); }
 @media (prefers-reduced-motion: reduce) { .agisland, .agview, .agpop, .agcompact::before, .hud-node, .hud-ring, .hud-ring::before, .hud-folded, .hud-close, .aclose { transition: none !important; } .hud-node[data-state] .hud-ring { animation: none; } }
 .tbg { display: flex; align-items: center; gap: 8px; padding: 3px 0 3px 4px; font-size: 12px; }
 .tbg .i { width: 12px; height: 12px; color: var(--wb-primary); }

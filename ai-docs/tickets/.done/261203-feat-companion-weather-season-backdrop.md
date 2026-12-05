@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2d8ab017b00f41de
 sage-review-completeness-reviewed: 2d8ab017b00f41de
+completed: 2026-12-05
 ---
 
 # Real-Time Weather, Season, and Sunrise/Sunset Backdrop Service & Settings UI
@@ -153,6 +154,20 @@ All policy questions are closed (owner decisions `(2281)`–`(2286)`):
   - Verify IANA TZ resolution (including validated `?tz=` fallback on both `GET /api/weather/state` and `POST /api/weather/refresh`), manual `~0.1°` rounding, `dashboard.weather_coords` HTTP 400 validation (`wsconfigservice.InvalidValue`), `manifestGlobalOnlyKeys` rejection of project/repo/session scopes, `IsDaemonGlobalConfigKey` invalidation + location-change cache/cooldown reset, 2h cache hit, 15m manual cooldown enforcement, bounded backoff & offline local-clock fallback, and `RefuseLocalAndPrivate` blocking loopback/private targets.
   - Verify `generate-package-assets.py --check`, `wsi18n` 11-locale parity for Phase 1 `js.settings.key.dashboard.weather_*` keys, and T0 config round-trip preservation + non-portable export exclusion.
 
+### Result (cd2eca9f) - 2026-12-05
+
+- **Landed:**
+  - Created `agents-plugin-tool/internal/wsweather/` (`c8fba616`): pluggable `WeatherProvider` / `CityGeocoder` interfaces, normalized `WeatherState`, finite 63-zone IANA + legacy alias + Windows `TimeZoneKeyName` lookup table, daemon-host OS IANA detection with validated client `tz` hint fallback (`(2288)`), coarse `0.1°` coordinate validation/rounding, offline astronomical sunrise/sunset/season calculator (with longitude-offset solar zone for offline manual coordinates in `f3cd8e5c`), hardened Open-Meteo HTTPS client (`wsnetguard.RefuseLocalAndPrivate`, neutral `User-Agent`, bounded timeout/redirects/body), and RAM-only `Service` (0 outbound calls when OFF, 2h TTL, 15m manual cooldown, bounded exponential backoff, location-change cache/cooldown reset).
+  - Registered global-only T0 `dashboard.weather_*` keys in `agents-plugin-wsflow/dashboard-config-manifest.json` without adding new `configManifestKey` fields (`cd2eca9f`), synced embedded assets, enforced `manifestGlobalOnlyKeys`, validated `dashboard.weather_coords` via `wsconfigservice.InvalidValue` (HTTP 400), excluded all 5 keys in `transfer_portability.go`, added Appearance catalog rows + 11-locale Phase 1 i18n keys, wired `IsDaemonGlobalConfigKey` / `/api/config/set` / `/api/config/reset` / `/config/companion-changed` invalidation, and shipped `GET /api/weather/state`, `POST /api/weather/refresh`, and `GET /api/weather/cities` with `Cache-Control: no-store` and local guards.
+- **Verification:**
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: pass.
+  - `TMPDIR=/private/tmp go -C agents-plugin-tool test -race -count=1 ./internal/wsweather/... ./internal/wsconfigservice/... ./internal/wspackage/...`: pass.
+  - `go -C agents-plugin-tool test -count=1 ./internal/wsi18n/...`: pass (all 11 locales).
+  - `TMPDIR=/private/tmp go -C agents-plugin-tool test -race -count=1 ./internal/mcp -run 'Weather|Transfer|Settings|Manifest|Catalog|DashboardConfig|GlobalOnly|Coords|Digest'`: pass.
+  - `TMPDIR=/private/tmp go -C agents-plugin-tool test -race -count=1 ./internal/wsdashboard -run 'Weather|Onboarding|GalleryLaunch|Launch|SettingsAppearance|SettingsCatalog|SettingsSearch|PageAssets|DashboardAssets'`: pass.
+  - `GOOS=windows go -C agents-plugin-tool vet ./...`: pass.
+- **Decisions:** Placed `dashboard.weather_coords` validation in shared `declaredConfigKey.normalize` (`config_manifest.go`) to keep already->40 KiB `config_registry.go` untouched.
+
 ### Phase 2: Settings Appearance UI, Tutorial Hub Chapter 3 Card, `.gal-plus` Weather Bridge & Browser Verification
 
 **Prerequisite:** Phase 1 landed AND `261204-feat-pinned-gallery-new-page-3d-terrace-window` landed (providing the `.gal-plus` 3D terrace window and its `applyWeatherState(payload)` / `wmoToWeatherState(code)` hook) (pending 261204-feat-pinned-gallery-new-page-3d-terrace-window).
@@ -193,3 +208,21 @@ All policy questions are closed (owner decisions `(2281)`–`(2286)`):
   - Confirm toggling ON via `/settings?section=appearance` (and via Onboarding Chapter 3) fetches cached state from `/api/weather/state`, applies normalized weather + shifted astronomical `sunrise`/`sunset` (`sunriseHour`/`sunsetHour`) to `.gal-plus` via `applyWeatherState` (observing shifted solar lighting/ToD anchors compared to fixed-anchor fallback, and reverting via `applyWeatherState(null)` when toggled back OFF), and respects the 15-minute cooldown on repeated Refresh clicks.
   - Confirm `.gal-plus` scenery OFF triggers zero lazy WebGL loads and zero weather fetches, while scenery ON + weather OFF shows the subtle Appearance settings link without blocking launcher cards or drag-drop.
   - Confirm idle `.gal-plus` / Settings views remain frame-free (`261123-bug-ws-dashboard-webview-idle-cpu`).
+
+### Result (f3cd8e5c) - 2026-12-05
+
+- **Landed:**
+  - Extended `frontend/src/scenery/types.ts` and `runtime-blend.ts` (`fd8b9b44`, `f3cd8e5c`) additively (T0) with optional `sunriseHour`, `sunsetHour`, and `utcOffsetMin` monotonic astronomical re-anchoring around midday with continuous `00:00` wrap, location-clock `Date` alignment across timezones, explicit `payload.tod` precedence, and clean `applyWeatherState(null)` fallback preserving `userSeed`.
+  - Delivered `/settings → Appearance` Weather & Backdrop card (`dashboard-settings-weather.js`, `dashboard-settings-weather.css`, `dashboard-settings-appearance.js`), Onboarding Chapter 3 optional Weather Backdrop card (`dashboard-onboarding-vrm.js`, strictly independent of `status.vrm`), `.gal-plus` event-driven weather bridge & subtle `.gl-scenery-bar` Appearance hint (`gal-launch-weather.js`, minimal hook in `gal-launch.js`, `dashboard-gallery-launch.css`, `pages.go`), and complete 11-locale `wsi18n` translations (`bc3f8f71`), keeping every non-exempt source file `< 40,960 B`, LF-only, and leaving `dashboard-settings.js`, `cards-gallery.js`, `dashboard-gallery.css`, and `.gitattributes` untouched.
+  - Added Playwright Chromium E2E acceptance (`weather_browser_test.go`, `testdata/weather.browser.cjs` in `38d1c1ac`, `4ee80bad`, `f3cd8e5c`) covering Dark & Light themes, zero outbound calls when OFF, lazy-load invariant when scenery OFF, hint + drag-drop passthrough when scenery ON + weather OFF, manual city search + `0.1°` rounding, 15m cooldown, Onboarding Ch.3 toggle/broadcast/independence, shifted solar anchors + clean revert, cross-timezone UTC-browser viewing Seoul `+09:00`, and frame-free idle quiescence.
+- **Verification:**
+  - `cd agents-plugin-tool/frontend && npm run verify && node build.mjs`: pass (both typechecks, 858 tests, 27 bundles; no generated outputs committed).
+  - `node --test` (`frontend-settings-search.test.js`, `frontend-settings-weather.test.js`, `testdata/onboarding.test.cjs`, `testdata/gallery-launch.test.cjs`): 71/71 pass.
+  - Real Chromium `TestWeatherBrowser` (`WS_PLAYWRIGHT_MODULE` + `WS_CHROMIUM_EXECUTABLE`): pass (48.23s, not skipped — Dark, Light, and UTC→Seoul cross-timezone regression).
+  - `go -C agents-plugin-tool test -count=1 ./internal/wsi18n/...`, scoped `wsweather`/`wsconfigservice`/`wspackage`/`wsdashboard`/`mcp` `-race` tests, `GOOS=windows go -C agents-plugin-tool vet ./...`, `generate-package-assets.py --check`, and 49/49 non-exempt source files `< 40,960 B` / LF-only: all pass.
+  - `code-review-lite` (`2a4b2a70-01-findings.md`): 0 Critical, 1 Important (cross-timezone anchor/clock alignment + offline manual-coordinate timezone), 0 Minor — resolved in `f3cd8e5c` and re-verified cleanly.
+
+
+## Resolution (2026-12-05)
+
+Implemented Phases 1 and 2 end-to-end on branch `impl/develop/theft-onto-lure` (`c8fba616`..`f3cd8e5c`): daemon RAM-only `internal/wsweather/` service with hardened Open-Meteo client, OS IANA timezone + validated client `?tz=` fallback, coarse `0.1°` coordinate validation and non-portable transfer exclusions, global-only T0 manifest/catalog/11-locale i18n, `/api/weather/{state,refresh,cities}` routes, `runtime-blend.ts` astronomical `sunriseHour`/`sunsetHour`/`utcOffsetMin` re-anchoring, `/settings → Appearance` Weather & Backdrop card, Onboarding Chapter 3 optional card, `.gal-plus` lazy-safe weather bridge & subtle Appearance hint, and Dark/Light/cross-timezone Playwright Chromium E2E acceptance. One-pass `code-review-lite` (`2a4b2a70-01-findings.md`) surfaced 1 Important cross-timezone clock/anchor finding (0 Critical, 0 Minor), resolved in `f3cd8e5c` and re-verified cleanly across Go `-race`, `wsi18n`, `GOOS=windows go vet`, `frontend npm run verify`, JS tests, asset parity, and real Chromium.

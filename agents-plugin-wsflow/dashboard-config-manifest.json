@@ -396,6 +396,48 @@
       "default": 500,
       "default_scope": "global",
       "description": "Milliseconds of trailing silence after detected speech before silence-chunked voice typing seals the current audio chunk and uploads it (200 to 3000). Applies only while dashboard.voice_silence_chunking is on. Only the global value applies."
+    },
+    {
+      "key": "dashboard.weather_enabled",
+      "type": "boolean",
+      "default": false,
+      "default_scope": "global",
+      "description": "Enable weather and city searches. Disabled makes no external requests."
+    },
+    {
+      "key": "dashboard.weather_location_mode",
+      "type": "enum",
+      "default": "auto_tz",
+      "default_scope": "global",
+      "description": "Use the host timezone or select a city manually.",
+      "enum": [
+        "auto_tz",
+        "manual"
+      ]
+    },
+    {
+      "key": "dashboard.weather_city",
+      "type": "string",
+      "default": "",
+      "default_scope": "global",
+      "description": "City label stored only on this machine and excluded from exports."
+    },
+    {
+      "key": "dashboard.weather_coords",
+      "type": "string",
+      "default": "",
+      "default_scope": "global",
+      "description": "Coarse latitude,longitude rounded to 0.1 degrees; leave blank for timezone inference."
+    },
+    {
+      "key": "dashboard.weather_provider",
+      "type": "enum",
+      "default": "open-meteo",
+      "default_scope": "global",
+      "description": "Weather service used for this machine.",
+      "enum": [
+        "open-meteo"
+      ]
     }
   ]
 }

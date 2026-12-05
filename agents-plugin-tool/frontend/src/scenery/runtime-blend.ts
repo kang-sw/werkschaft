@@ -7,12 +7,35 @@ const TOD_ANCHORS: readonly [number, TodId][] = [
   [17.5, 'day'], [19, 'golden'], [20.5, 'blue'], [24, 'blue'],
 ];
 
-export function evaluateTodBlend(dateOrHour: Date | number) {
+export function buildTodAnchors(sunriseHour?: number, sunsetHour?: number): readonly [number, TodId][] {
+  if (sunriseHour === undefined || sunsetHour === undefined ||
+    !Number.isFinite(sunriseHour) || !Number.isFinite(sunsetHour) ||
+    !(0 < sunriseHour && sunriseHour < sunsetHour && sunsetHour < 24)) return TOD_ANCHORS;
+  const midday = (sunriseHour + sunsetHour) / 2;
+  const anchors: [number, TodId][] = [
+    [0, 'blue'], [Math.max(0, sunriseHour - 1.5), 'blue'],
+    [sunriseHour, 'dawn'], [Math.min(midday, sunriseHour + 1.5), 'day'],
+    [Math.max(midday, sunsetHour - 1.5), 'day'], [sunsetHour, 'golden'],
+    [Math.min(24, sunsetHour + 1.5), 'blue'], [24, 'blue'],
+  ];
+  // Clamping can collapse the blue endpoints or the day plateau. Those
+  // duplicates share a preset; retain one so every interpolation has width.
+  return anchors.filter(([hour], i) => i === 0 || hour > anchors[i - 1]![0]);
+}
+
+export function evaluateTodBlend(dateOrHour: Date | number,
+  sunWindow?: { sunriseHour?: number; sunsetHour?: number; utcOffsetMin?: number }) {
+  const anchors = buildTodAnchors(sunWindow?.sunriseHour, sunWindow?.sunsetHour);
+  const offsetMin = anchors !== TOD_ANCHORS && typeof sunWindow?.utcOffsetMin === 'number' &&
+    Number.isFinite(sunWindow.utcOffsetMin) && Math.abs(sunWindow.utcOffsetMin) <= 840
+    ? sunWindow.utcOffsetMin : undefined;
   const hour = mod(typeof dateOrHour === 'number' ? dateOrHour :
-    dateOrHour.getHours() + dateOrHour.getMinutes() / 60 + dateOrHour.getSeconds() / 3600 + dateOrHour.getMilliseconds() / 3600000, 24);
+    offsetMin !== undefined
+      ? dateOrHour.getUTCHours() + dateOrHour.getUTCMinutes() / 60 + dateOrHour.getUTCSeconds() / 3600 + dateOrHour.getUTCMilliseconds() / 3600000 + offsetMin / 60
+      : dateOrHour.getHours() + dateOrHour.getMinutes() / 60 + dateOrHour.getSeconds() / 3600 + dateOrHour.getMilliseconds() / 3600000, 24);
   let i = 0;
-  while (i < TOD_ANCHORS.length - 2 && hour >= TOD_ANCHORS[i + 1]![0]) i++;
-  const [start, from] = TOD_ANCHORS[i]!, [end, to] = TOD_ANCHORS[i + 1]!;
+  while (i < anchors.length - 2 && hour >= anchors[i + 1]![0]) i++;
+  const [start, from] = anchors[i]!, [end, to] = anchors[i + 1]!;
   const t = smoothstep(start, end, hour);
   return { ...blendTodState(from, to, t), from, to, t, todLabel: t < 0.5 ? from : to };
 }
@@ -62,7 +85,7 @@ export function evaluateRuntimeBlend(date: Date, elapsedSec: number,
   }
   if (src?.precipitationIntensity !== undefined)
     weatherState.precipIntensity = clamp(src.precipitationIntensity, 0, 1);
-  let tod = evaluateTodBlend(date);
+  let tod = evaluateTodBlend(date, { sunriseHour: src?.sunriseHour, sunsetHour: src?.sunsetHour, utcOffsetMin: src?.utcOffsetMin });
   const env = { weather, overcast: weatherState.overcast, fogBoost: weatherState.fogBoost };
   const paletteState = src?.tod !== undefined
     ? blendTodState(src.tod, src.tod, 0, env)

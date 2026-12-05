@@ -98,3 +98,8 @@
 .gal-plus[data-scenery] .gl-scenery-pill { background: var(--gl-scrim-soft); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); }
 .gal-plus[data-scenery] .gl-scenery-pill:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
 .gal-plus[data-scenery] .gl-scenery-pill[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
+
+.gal-plus .gl-weather-hint { color: var(--wb-muted-fg); font: 11px/1.4 var(--wb-sans); text-decoration: none; padding: 3px 6px; border-radius: 999px; }
+.gal-plus .gl-weather-hint:hover { color: var(--wb-fg); background: var(--wb-muted); }
+.gal-plus .gl-weather-hint:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.gal-plus .gl-weather-hint[hidden] { display: none; }

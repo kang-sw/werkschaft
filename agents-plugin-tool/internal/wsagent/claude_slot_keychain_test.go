@@ -37,6 +37,16 @@ func (f *fakeAgentClaudeKeychain) Write(service string, payload []byte) error {
 	return nil
 }
 
+func (f *fakeAgentClaudeKeychain) WriteIfMissing(service string, payload []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.items[service]; ok {
+		return fs.ErrExist
+	}
+	f.items[service] = append([]byte(nil), payload...)
+	return nil
+}
+
 func (f *fakeAgentClaudeKeychain) Delete(service string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -49,7 +59,7 @@ func TestClaudeSlotAuthPreflightSupportsMacOSKeychainAndIsolatesSlots(t *testing
 		// Default Keychain entry must never satisfy an isolated slot preflight.
 		wscred.ClaudeKeychainServicePrefix: []byte(`{"claudeAiOauth":{"accessToken":"default-should-never-match"}}`),
 	}}
-	wscred.SetClaudeKeychainForTest(t, fk)
+	t.Cleanup(wscred.SetClaudeKeychainForTest(fk))
 
 	slotsFile := filepath.Join(t.TempDir(), "auth", wscred.AccountSlotsFileName)
 	slots := wscred.NewAccountSlotRegistry(slotsFile)

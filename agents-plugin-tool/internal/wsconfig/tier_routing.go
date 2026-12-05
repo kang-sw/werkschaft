@@ -442,7 +442,7 @@ func (g *TierGraph) reserved(name string) (string, bool) {
 }
 
 func (g *TierGraph) knownHarness(h string) bool {
-	return g.harness == nil || g.harness[h]
+	return g == nil || g.harness == nil || g.harness[h]
 }
 
 func (g *TierGraph) validateStoredHarness(harness string) error {
@@ -675,6 +675,25 @@ func RefuseDynamicTierToken(token string) error {
 	return nil
 }
 
+// ParseDirectLeadTier accepts only canonical concrete sizes on the root lead.
+func ParseDirectLeadTier(token string) (size string, ok bool) {
+	token = strings.ToLower(strings.TrimSpace(token))
+	size, prefixed := strings.CutPrefix(token, "@lead.")
+	if prefixed && isTierSize(size) {
+		return size, true
+	}
+	return "", false
+}
+
+// RefuseDirectDynamicTierToken permits concrete direct lead tiers while keeping
+// all other dynamic tokens confined to routing pointers.
+func RefuseDirectDynamicTierToken(token string) error {
+	if _, ok := ParseDirectLeadTier(token); ok {
+		return nil
+	}
+	return RefuseDynamicTierToken(token)
+}
+
 // resolveDynamic ends explicitly on a harness slot, bypassing project bare.
 // Validation and listing placeholders retain a symbolic terminal.
 func (g *TierGraph) resolveDynamic(res *TierResolution, from string, target tierTarget, size, callerHarness, leadHarness string, runtime bool) error {
@@ -693,7 +712,7 @@ func (g *TierGraph) resolveDynamic(res *TierResolution, from string, target tier
 
 // Resolve resolves token for a caller on callerHarness. The optional lead
 // harness defaults to the caller; a <caller> placeholder preserves symbolic
-// dynamic terminals for listings. Order: an explicit
+// dynamic terminals for listings. Order: a concrete @lead.<size>; an explicit
 // <harness>.<size>; a bare size on the caller's harness; an exact legacy
 // alias; then a <node>:<size> role tier walked through the graph, or a
 // bundle name. A role or bundle token on an unusable graph fails with the
@@ -705,6 +724,10 @@ func (g *TierGraph) Resolve(token, callerHarness string, leadHarnesses ...string
 	}
 	raw := strings.ToLower(strings.TrimSpace(token))
 	res := TierResolution{Token: raw}
+	if size, ok := ParseDirectLeadTier(raw); ok {
+		err := g.resolveDynamic(&res, raw, tierTarget{kind: tierTargetDynamic, name: "@lead"}, size, callerHarness, leadHarness, true)
+		return res, err
+	}
 	if err := RefuseDynamicTierToken(raw); err != nil {
 		return res, err
 	}

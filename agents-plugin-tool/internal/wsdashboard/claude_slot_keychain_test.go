@@ -23,8 +23,11 @@ import (
 // child login helper scripts spawned by runSlotSignIn can read/write/delete
 // entries for CLAUDE_CONFIG_DIR without touching the host's real macOS Keychain.
 type fileBackedFakeKeychain struct {
-	mu   sync.Mutex
-	path string
+	mu                     sync.Mutex
+	path                   string
+	afterRead              func(string)
+	beforeWriteIfMissing   func()
+	beforeWriteIfUnchanged func()
 }
 
 func newFileBackedFakeKeychain(t *testing.T) *fileBackedFakeKeychain {
@@ -33,7 +36,7 @@ func newFileBackedFakeKeychain(t *testing.T) *fileBackedFakeKeychain {
 	if err := os.WriteFile(fk.path, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	wscred.SetClaudeKeychainForTest(t, fk)
+	t.Cleanup(wscred.SetClaudeKeychainForTest(fk))
 	return fk
 }
 
@@ -59,19 +62,55 @@ func (f *fileBackedFakeKeychain) saveLocked(m map[string]string) error {
 
 func (f *fileBackedFakeKeychain) Read(service string) ([]byte, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	m := f.loadLocked()
 	v, ok := m[service]
+	var out []byte
+	if ok {
+		out = []byte(v)
+	}
+	afterRead := f.afterRead
+	f.mu.Unlock()
+	if afterRead != nil {
+		afterRead(service)
+	}
 	if !ok {
 		return nil, fs.ErrNotExist
 	}
-	return []byte(v), nil
+	return out, nil
 }
 
 func (f *fileBackedFakeKeychain) Write(service string, payload []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	m := f.loadLocked()
+	m[service] = string(payload)
+	return f.saveLocked(m)
+}
+
+func (f *fileBackedFakeKeychain) WriteIfMissing(service string, payload []byte) error {
+	if f.beforeWriteIfMissing != nil {
+		f.beforeWriteIfMissing()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := f.loadLocked()
+	if _, ok := m[service]; ok {
+		return fs.ErrExist
+	}
+	m[service] = string(payload)
+	return f.saveLocked(m)
+}
+
+func (f *fileBackedFakeKeychain) WriteIfUnchanged(service string, expected, payload []byte) error {
+	if f.beforeWriteIfUnchanged != nil {
+		f.beforeWriteIfUnchanged()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := f.loadLocked()
+	if current, ok := m[service]; !ok || current != string(expected) {
+		return fs.ErrExist
+	}
 	m[service] = string(payload)
 	return f.saveLocked(m)
 }
@@ -220,6 +259,32 @@ exit 1
 	}
 	if raw, err := fk.Read(svc); err != nil || string(raw) != payloadV1 {
 		t.Fatalf("damaged Keychain credential was not restored: got=%q err=%v", string(raw), err)
+	}
+
+	// Step 3b: A valid external rotation arriving between the failed readiness
+	// check and restore publication must win the failed re-auth recovery.
+	latePayload := `{"claudeAiOauth":{"accessToken":"fixture-kc-late","refreshToken":"fixture-ref-late","subscriptionType":"pro"}}`
+	var lateRotationErr error
+	fk.beforeWriteIfMissing = func() {
+		lateRotationErr = fk.Write(svc, []byte(latePayload))
+	}
+	wReauthLate := requestAccount(t, d, http.MethodPost, "slots/sign-in/start",
+		`{"harness":"claude","slot_id":"kc-work","mode":"browser","reauth":true,"copy_only":true}`)
+	if wReauthLate.Code != http.StatusAccepted {
+		t.Fatalf("reauth late-rotation start = %d %s", wReauthLate.Code, wReauthLate.Body.String())
+	}
+	stLate := waitSlotReauth(t, d, "late Keychain rotation reauth failed", func(s accountSlotSignInStatus) bool {
+		return s.State == "succeeded" || s.State == "failed"
+	})
+	fk.beforeWriteIfMissing = nil
+	if lateRotationErr != nil {
+		t.Fatalf("late Keychain rotation: %v", lateRotationErr)
+	}
+	if stLate.State != "failed" || stLate.Reason != "login_failed" {
+		t.Fatalf("late-rotation reauth status = %+v, want failed/login_failed", stLate)
+	}
+	if raw, err := fk.Read(svc); err != nil || string(raw) != latePayload {
+		t.Fatalf("late Keychain rotation was overwritten: got=%q err=%v", string(raw), err)
 	}
 
 	// Step 4: Re-auth with a rotated Keychain credential -> succeeds and invalidates plan cache.

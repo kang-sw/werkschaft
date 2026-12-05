@@ -92,11 +92,26 @@ func runSecurityFind(service, account string) ([]byte, int, error) {
 }
 
 func (darwinClaudeKeychain) Write(service string, payload []byte) error {
+	return darwinClaudeKeychain{}.write(service, payload, true)
+}
+
+func (darwinClaudeKeychain) WriteIfMissing(service string, payload []byte) error {
+	return darwinClaudeKeychain{}.write(service, payload, false)
+}
+
+func (darwinClaudeKeychain) WriteIfUnchanged(service string, expected, payload []byte) error {
+	// The security CLI has no compare-and-swap operation. A Read followed by
+	// `add-generic-password -U` would be unsafe across Claude processes, so
+	// fail closed rather than overwrite a value that may have rotated.
+	return errClaudeKeychainChanged
+}
+
+func (darwinClaudeKeychain) write(service string, payload []byte, overwrite bool) error {
 	if !isScopedClaudeKeychainService(service) {
 		return errClaudeKeychainUnavailable
 	}
 	acct := claudeKeychainAccount()
-	args, stdin, err := buildClaudeKeychainWriteCommand(acct, service, payload)
+	args, stdin, err := buildClaudeKeychainAddCommand(acct, service, payload, overwrite)
 	if err != nil {
 		return err
 	}

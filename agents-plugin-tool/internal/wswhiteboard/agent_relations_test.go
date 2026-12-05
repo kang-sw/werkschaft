@@ -335,3 +335,42 @@ func TestRelatedAgentLabelsLocalized(t *testing.T) {
 		})
 	}
 }
+
+func TestTopicAgentRelationsResidentProjection(t *testing.T) {
+	state := &State{}
+	env := relateEnv()
+	for _, xml := range []string{
+		relateXML("alpha", `agent="id:second" role="build"`),
+		relateXML("alpha", `agent="id:child" role="review"`),
+		relateXML("beta", `agent="id:child"`),
+	} {
+		if _, problems := Apply(state, xml, env); len(problems) > 0 {
+			t.Fatal(problems)
+		}
+	}
+	// There is deliberately no SQLite handle: every projection must use RAM.
+	b := &BoardDB{state: state}
+	want := map[string][]TopicAgentLink{
+		"alpha": {{ReplyID: "child", Role: "review"}, {ReplyID: "second", Role: "build"}},
+		"beta":  {{ReplyID: "child"}},
+	}
+	before := wsstate.FileIOCounters()["file_io_total"]
+	for range 5 {
+		got := b.TopicAgentRelations()
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("relations=%+v", got)
+		}
+		got["alpha"][0].Role = "caller mutation"
+		delete(got, "beta")
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("file operations=%d", delta)
+	}
+	b.closed = true
+	if got := b.TopicAgentRelations(); got != nil {
+		t.Fatalf("closed=%v", got)
+	}
+	if got := (&BoardDB{state: &State{}}).TopicAgentRelations(); len(got) != 0 {
+		t.Fatalf("empty=%v", got)
+	}
+}

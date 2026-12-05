@@ -1,0 +1,10 @@
+.weather-card{background:var(--wb-card);color:var(--wb-fg);border:0;border-radius:var(--wb-radius,16px);padding:20px;margin-top:20px;box-shadow:var(--wb-shadow)}
+.weather-card h3{margin:0 0 8px}.weather-card .hint,.weather-status{color:var(--wb-muted-fg)}
+.weather-enable,.weather-modes,.weather-actions{display:flex;align-items:center;gap:10px;margin:14px 0;flex-wrap:wrap}
+.weather-card button,.weather-query{border:0;border-radius:10px;padding:9px 13px;background:var(--wb-muted);color:var(--wb-fg);font:inherit}
+.weather-card button{cursor:pointer}.weather-card button:hover{background:color-mix(in srgb,var(--wb-primary) 12%,var(--wb-muted))}
+.weather-mode[aria-pressed="true"]{background:color-mix(in srgb,var(--wb-primary) 20%,var(--wb-card));color:var(--wb-primary)}
+.weather-card :focus-visible{outline:2px solid var(--wb-primary);outline-offset:2px}
+.weather-card button:disabled{opacity:.5;cursor:default}.weather-query{width:min(100%,300px);box-sizing:border-box}
+.weather-results{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.weather-status,.weather-message{font-size:13px;line-height:1.6}
+.weather-picker[hidden]{display:none}

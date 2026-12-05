@@ -14,6 +14,7 @@ import (
 // spinner cannot silently become an idle decoration or voice default.
 func TestCSSInfiniteAnimationBudget(t *testing.T) {
 	allowed := map[string]string{
+		"wsdashboard/assets/dashboard-overview-agents.css|.d-ov-status-dot[data-spinning=\"true\"]::after":                       "d-ov-spin",
 		"wsdashboard/assets/dashboard-board-audit.css|.board-audit[data-state=\"running\"] .li, .wb-topic-audit[data-active] .i": "board-audit-spin",
 		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-spinner":                                                      "rs-spin",
 		"wsdashboard/assets/dashboard-composer.css|.ibadge.busy .istop":                                                          "dash-spin",
