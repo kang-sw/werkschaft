@@ -197,19 +197,22 @@ test("stageFill: hydration, toggle persistence, storage sync, and frame/shell he
   sandbox.shHead({ head: { html: "", qs: "", pad: 0, top: 44, side: 120 } });
   assert.equal(topProps.get("--sh-stage-side"), "120px");
 
-  // Cross-tab storage sync handles explicit "0" and "1" without rewriting
-  // this tab's storage value.
+  // Cross-tab storage sync handles explicit "0" without rewriting this tab's
+  // storage value. A user toggle back ON persists the compatibility value "1".
   sandbox.setStageFill(sandbox.parseStageFill("0"));
   assert.equal(sandbox.stageFill, false);
   assert.equal(root.hasAttribute("data-stage-fill"), false);
   assert.equal(btn.getAttribute("aria-pressed"), "false");
   assert.equal(store.get("ws.dashboard.stageFill"), "0");
-  sandbox.setStageFill(sandbox.parseStageFill("1"));
+  sandbox.toggleStageFill();
   assert.equal(sandbox.stageFill, true);
   assert.equal(root.hasAttribute("data-stage-fill"), true);
   assert.equal(btn.getAttribute("aria-pressed"), "true");
-  assert.equal(store.get("ws.dashboard.stageFill"), "0");
+  assert.equal(store.get("ws.dashboard.stageFill"), "1");
   assert.equal(events.length, 2);
+  // A cross-tab "1" event leaves the local value untouched.
+  sandbox.setStageFill(sandbox.parseStageFill("1"));
+  assert.equal(store.get("ws.dashboard.stageFill"), "1");
 
   // Shell forwards stageFill in shSettings and clears --sh-stage-side when head.side becomes 0.
   const frameA = { id: "A" };
