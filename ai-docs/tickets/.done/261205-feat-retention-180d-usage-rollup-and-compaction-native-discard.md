@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a42ca7f3a72e11c5
 sage-review-completeness-reviewed: a42ca7f3a72e11c5
+completed: 2026-12-06
 ---
 
 # 180-Day Default Session Retention, Long-Horizon Daily Usage Rollup & Compaction-Time Native Discard
@@ -626,3 +627,8 @@ The three phases are independent. Each one can land and be reviewed alone.
   - `go build ./...` PASS.
 - Known unrelated failure: `TestTestwaitRatchet` reports three unused
   `wsawake` baseline entries. Those files are unchanged on this branch.
+
+
+## Resolution (2026-12-06)
+
+180-day default retention, daily usage/token rollup with cross-workspace project attribution, and compaction-time native discard landed on impl/develop/morse-jiffy-trace (75b940d..311ea57).
