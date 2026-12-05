@@ -134,7 +134,7 @@ mark.wb-find-hit.wb-find-cur { background: color-mix(in srgb, #f59e0b 78%, trans
 @media (hover: none) { .tophead:focus-within:not(.wb-tbar-open):not(:has(.wb-tbar-actions :focus)):not(:has(.wb-topic-close[aria-expanded="true"])):not(:has(.tnote-toggle[aria-expanded="true"])) .wb-tbar-actions { max-width: 0; opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .wb-tbar-actions { transition: none; } }
 
-.topic-state { cursor: pointer; }
+.topic-state, .wb-topic-fold { cursor: pointer; user-select: none; -webkit-user-select: none; }
 .wb-topic-fold { flex: none; border: 0; padding: 0; background: transparent; color: inherit; }
 .tophead:is(:focus-within, .wb-tbar-open, :has(.wb-topic-close[aria-expanded="true"]), :has(.tnote-toggle[aria-expanded="true"])) .wb-tbar-toggle { max-width: 0; width: 0; padding: 0; margin: 0; opacity: 0; overflow: hidden; pointer-events: none; border: 0; }
 @media (hover: hover) { .tophead:hover .wb-tbar-toggle { max-width: 0; width: 0; padding: 0; margin: 0; opacity: 0; overflow: hidden; pointer-events: none; border: 0; } }

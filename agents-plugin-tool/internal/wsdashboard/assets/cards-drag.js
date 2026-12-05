@@ -253,7 +253,7 @@
   }
   function dragStart(e) {
     var t = e.target;
-    if (!t.closest || t.closest("button, a, input, textarea, select, summary, label")) return;
+    if (!t.closest || t.closest("button, a, input, textarea, select, summary, label, [role=\"button\"]")) return;
     var head = t.closest(".tbar, .bc-hd");
     if (!head) return;
     var el = head.classList.contains("bc-hd") ? head.closest(".bcard") : head.closest("section.topic");
