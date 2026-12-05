@@ -1,0 +1,2671 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-variant="a" data-layout="after" data-view="pane">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>좌측 경계선 배지 v2 목업 — 거터 제거 · 경계선 걸침 · 유휴 보고 구분 (261205)</title>
+  <style>
+    /* Canonical Werkschaft Dashboard & Mockup Design Tokens
+     * Sourced from ai-docs/manuals/dashboard-style.md & dashboard-edge-badges.css
+     * Borderless Material tonal surfaces, color-mix() washes, zero external requests. */
+    :root {
+      --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --wb-radius: 12px;
+
+      /* Light theme */
+      --wb-bg: #f3f3f0;
+      --wb-fg: #1b1d21;
+      --wb-card: #ffffff;
+      --wb-muted: #e9e8e3;
+      --wb-muted-fg: #5f646b;
+      --wb-topic: #e3e4e8;
+      --wb-on-topic: #1b1d21;
+      --d-shell-bg: #e7e7e2;
+      --d-stage-bg: #f4f4f1;
+      --d-well-bg: #ecebe6;
+      --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+      --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+      --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+      --wb-primary: #2b62d9;
+      --wb-primary-fg: #ffffff;
+      --wb-ok: #1d7348;
+      --wb-warn: #c27a00;
+      --wb-warn-ink: #a35f00;
+      --wb-fail: #c0262d;
+      --wb-ph-perm: #a35f00;
+      --mk-send: #6d4ad9;
+      --convo-bg: color-mix(in srgb, var(--wb-muted) 42%, var(--wb-bg));
+      --convo-seam: color-mix(in srgb, var(--wb-fg) 13%, transparent);
+      --seam-halo: var(--d-stage-bg);
+      --conv-trace-fg: color-mix(in srgb, var(--wb-fg) 68%, var(--wb-bg));
+      --conv-trace-dim: color-mix(in srgb, var(--wb-muted-fg) 84%, var(--wb-bg));
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .12), 0 2px 6px rgb(0 0 0 / .06);
+      --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+
+      /* Vivid Harness Colors (Live Spawn) */
+      --h-codex-bg: #10a37f;
+      --h-codex-fg: #ffffff;
+      --h-agy-bg: #3b7be8;
+      --h-agy-fg: #ffffff;
+      --h-claude-bg: #d97757;
+      --h-claude-fg: #ffffff;
+      --h-werk-bg: #0f766e;
+      --h-werk-fg: #ffffff;
+      --h-pi-bg: #525866;
+      --h-pi-fg: #ffffff;
+
+      /* Dimmed / Muted Gray (Final Idle Report) */
+      --idle-badge-bg: #dfe1e6;
+      --idle-badge-fg: #5f6570;
+      --idle-badge-ring: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+
+      color-scheme: light;
+    }
+
+    :root:not([data-theme="light"]),
+    :root[data-theme="dark"] {
+      --wb-bg: #141518;
+      --wb-fg: #e7e7e4;
+      --wb-card: #1e2024;
+      --wb-muted: #2b2d32;
+      --wb-muted-fg: #a2a6ad;
+      --wb-topic: #2a2d33;
+      --wb-on-topic: #e4e5e8;
+      --d-shell-bg: #111216;
+      --d-stage-bg: #16181d;
+      --d-well-bg: #16181c;
+      --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+      --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+      --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+      --wb-primary: #7aa2ff;
+      --wb-primary-fg: #0c1424;
+      --wb-ok: #6cc39a;
+      --wb-warn: #e0a36c;
+      --wb-warn-ink: #e0a36c;
+      --wb-fail: #f0797e;
+      --wb-ph-perm: #f59e0b;
+      --mk-send: #b794f6;
+      --convo-bg: color-mix(in srgb, var(--wb-muted) 38%, var(--wb-bg));
+      --convo-seam: color-mix(in srgb, var(--wb-fg) 13%, transparent);
+      --seam-halo: var(--d-stage-bg);
+      --conv-trace-fg: color-mix(in srgb, var(--wb-fg) 70%, var(--wb-bg));
+      --conv-trace-dim: color-mix(in srgb, var(--wb-muted-fg) 86%, var(--wb-bg));
+      --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+      --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+
+      --idle-badge-bg: #2b2e35;
+      --idle-badge-fg: #9399a5;
+      --idle-badge-ring: color-mix(in srgb, var(--wb-fg) 15%, transparent);
+
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--wb-fg) 24%, transparent) transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--d-shell-bg);
+      color: var(--wb-fg);
+      font: 13px/1.45 var(--wb-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mk-sprite {
+      position: absolute;
+      width: 0;
+      height: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .i {
+      width: 14px;
+      height: 14px;
+      flex: none;
+      display: inline-block;
+    }
+
+    .mk-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      background: var(--d-shell-bg);
+    }
+
+    /* ===== Top Bar ===== */
+    .mk-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 7px 14px;
+      background: var(--d-shell-bg);
+      border-bottom: 1px solid var(--stage-rim);
+    }
+
+    .mk-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .mk-tag {
+      font: 800 10.5px/1 var(--wb-mono);
+      padding: 3px 6px;
+      border-radius: 5px;
+      background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+      color: var(--wb-primary);
+      letter-spacing: .03em;
+    }
+
+    .mk-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--wb-fg);
+      white-space: nowrap;
+    }
+
+    .mk-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .mk-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .mk-lbl {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--wb-muted-fg);
+      white-space: nowrap;
+    }
+
+    .mk-seg {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--d-well-bg);
+    }
+
+    .mk-seg button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 25px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--wb-muted-fg);
+      font: 600 11.5px/1 var(--wb-sans);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color .13s, color .13s;
+    }
+
+    .mk-seg button:hover {
+      background: var(--wb-wash);
+      color: var(--wb-fg);
+    }
+
+    .mk-seg button[aria-pressed="true"] {
+      background: var(--wb-card);
+      color: var(--wb-fg);
+      box-shadow: var(--wb-shadow);
+    }
+
+    .mk-seg button[data-layout-btn="after"][aria-pressed="true"] {
+      color: var(--wb-ok);
+    }
+
+    .mk-seg button[data-layout-btn="before"][aria-pressed="true"] {
+      color: var(--wb-warn-ink);
+    }
+
+    .mk-seg button:focus-visible,
+    .mk-btn:focus-visible,
+    .mk-ghost-btn:focus-visible {
+      outline: 2px solid var(--wb-primary);
+      outline-offset: 2px;
+    }
+
+    .mk-rec-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--wb-ok);
+      flex: none;
+    }
+
+    .mk-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 29px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--d-well-bg);
+      color: var(--wb-muted-fg);
+      font: 600 11.5px/1 var(--wb-sans);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color .13s, color .13s, box-shadow .13s;
+    }
+
+    .mk-btn:hover {
+      background: var(--wb-muted);
+      color: var(--wb-fg);
+    }
+
+    .mk-btn[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+      color: var(--wb-primary);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 34%, transparent);
+    }
+
+    .mk-ghost-btn {
+      height: 24px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--wb-muted);
+      color: var(--wb-fg);
+      font: 600 11px/1 var(--wb-sans);
+      cursor: pointer;
+      transition: background-color .12s;
+    }
+
+    .mk-ghost-btn:hover {
+      background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-muted));
+      color: var(--wb-primary);
+    }
+
+    /* ===== Variant D Stage Well ===== */
+    .mk-stage {
+      flex: 1 1 auto;
+      margin: 0 10px 10px;
+      padding: 12px 16px 20px;
+      border-radius: var(--wb-radius);
+      background: var(--d-stage-bg);
+      box-shadow: inset 0 0 0 1px var(--stage-rim);
+    }
+
+    .mk-pane-view {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .mk-pane-view[hidden],
+    .mk-compare-view[hidden] {
+      display: none;
+    }
+
+    .mk-stage-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 2px 2px;
+    }
+
+    .mk-spec-summary {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .mk-spec-pill {
+      font: 700 11px/1 var(--wb-sans);
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+      color: var(--wb-primary);
+      white-space: nowrap;
+    }
+
+    .mk-width-pill {
+      font: 700 11px/1 var(--wb-mono);
+      padding: 4px 8px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .mk-width-pill.after {
+      background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-card));
+      color: var(--wb-ok);
+    }
+
+    .mk-width-pill.before {
+      background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card));
+      color: var(--wb-warn-ink);
+    }
+
+    .mk-spec-desc {
+      font-size: 12px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-legend {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-leg-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .mk-leg-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 17px;
+      height: 17px;
+      border-radius: 4.5px;
+      font: 800 7.5px/1 var(--wb-sans);
+    }
+
+    .mk-leg-badge.live {
+      background: var(--h-codex-bg);
+      color: var(--h-codex-fg);
+    }
+
+    .mk-leg-badge.idle {
+      background: var(--idle-badge-bg);
+      color: var(--idle-badge-fg);
+      box-shadow: inset 0 0 0 1px var(--idle-badge-ring);
+    }
+
+    .mk-leg-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+    .mk-leg-dot.recv { background: var(--wb-ok); }
+    .mk-leg-dot.send { background: var(--mk-send); }
+
+    .mk-leg-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--wb-line);
+    }
+
+    /* ===== Main Workspace Grid: Conversation Frame + Live Inspector ===== */
+    .mk-workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 296px;
+      gap: 14px;
+      align-items: start;
+    }
+
+    @media (max-width: 940px) {
+      .mk-workspace {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    /* Breathing room on the left of .ws-convo-card so seam-perched badges never clip */
+    .mk-convo-stage-wrap {
+      padding-left: 26px;
+      min-width: 0;
+    }
+
+    /* ===== Werkschaft Conversation Card ===== */
+    .ws-convo-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border-radius: var(--wb-radius);
+      background: var(--convo-bg);
+      box-shadow: var(--wb-shadow), inset 0 0 0 1px var(--convo-seam);
+      overflow: visible;
+    }
+
+    .ws-session-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 14px;
+      border-radius: var(--wb-radius) var(--wb-radius) 0 0;
+      background: var(--wb-topic);
+      color: var(--wb-on-topic);
+      font-size: 12.5px;
+      border-bottom: 1px solid var(--convo-seam);
+    }
+
+    .ws-session-id {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .ws-hb {
+      width: 20px;
+      height: 20px;
+      border-radius: 5.5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font: 800 9px/1 var(--wb-sans);
+      background: var(--h-claude-bg);
+      color: var(--h-claude-fg);
+      flex: none;
+    }
+
+    .ws-branch {
+      font: 600 11px/1.2 var(--wb-mono);
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+      color: var(--wb-muted-fg);
+    }
+
+    .ws-session-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+    }
+
+    .ws-hud-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-ok) 14%, var(--wb-card));
+      color: var(--wb-ok);
+      font-weight: 700;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ws-pulse-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    /* Conversation inner stream: AFTER keeps original 12px padding; BEFORE adds 50px gutter */
+    .convo {
+      position: relative;
+      border-radius: 0 0 var(--wb-radius) var(--wb-radius);
+      overflow: visible;
+    }
+
+    .conv {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 12px 12px 18px 12px;
+      transition: padding-left .18s ease;
+    }
+
+    :root[data-layout="before"] .conv {
+      padding-left: 50px;
+      background-image: linear-gradient(
+        to right,
+        transparent 43px,
+        color-mix(in srgb, var(--wb-fg) 8%, transparent) 43px,
+        color-mix(in srgb, var(--wb-fg) 8%, transparent) 44px,
+        transparent 44px
+      );
+    }
+
+    /* Subtle seam measure indicator shown at top of conversation */
+    .mk-gutter-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mk-gutter-banner.after {
+      background: color-mix(in srgb, var(--wb-ok) 11%, var(--wb-card));
+      color: var(--wb-ok);
+    }
+
+    .mk-gutter-banner.before {
+      background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card));
+      color: var(--wb-warn-ink);
+    }
+
+    .mk-gutter-banner code {
+      font: 700 10.5px/1 var(--wb-mono);
+      opacity: .9;
+    }
+
+    /* Scenario caption dividers */
+    .mk-sc-tag {
+      align-self: flex-start;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: color-mix(in srgb, var(--wb-fg) 5%, transparent);
+      color: var(--wb-muted-fg);
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+
+    .mk-sc-tag code {
+      font: 700 10px/1 var(--wb-mono);
+      color: var(--wb-primary);
+    }
+
+    /* Messages (exact Werkschaft dashboard-conversation.css proportions) */
+    .msg { max-width: 100%; }
+    .msg .mh {
+      font-size: 11.5px;
+      color: var(--wb-muted-fg);
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 3px;
+    }
+    .msg .mh b { color: var(--wb-fg); }
+
+    .msg.user {
+      align-self: flex-end;
+      max-width: 84%;
+    }
+    .msg.user .mh { justify-content: flex-end; }
+    .msg.user .bub {
+      background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+      border-radius: 12px 12px 4px 12px;
+      padding: 8px 11px;
+      font-size: 13px;
+      line-height: 1.45;
+      box-shadow: var(--wb-shadow);
+    }
+
+    .msg.fromlead { align-self: stretch; min-width: 0; }
+    .msg.fromlead .bub {
+      margin: 0 28px 0 18px;
+      background: var(--wb-card);
+      border-radius: 4px 12px 12px 12px;
+      padding: 8px 12px;
+      box-shadow: var(--wb-shadow);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .msg.fromlead .bub p { margin: 0; }
+    .msg.fromlead .bub code {
+      font: 600 11.5px/1 var(--wb-mono);
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--wb-muted);
+    }
+
+    /* Collapsed & Open Turn Summary (exact dashboard-conv-turns.css) */
+    .d-turn {
+      position: relative;
+      align-self: stretch;
+      min-width: 0;
+      border: 0;
+      background: none;
+      margin-block: 1px;
+      transition: background-color .14s ease;
+    }
+
+    .conv-row {
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr) 44px 18px;
+      column-gap: 8px;
+      align-items: center;
+      padding: 5px 6px 5px 2px;
+      font: 12.5px/1.35 var(--wb-sans);
+      color: var(--wb-muted-fg);
+    }
+
+    summary.d-turn-sum {
+      list-style: none;
+      cursor: pointer;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--wb-muted) 42%, var(--wb-card));
+      user-select: none;
+      transition: background-color .12s, color .12s, box-shadow .12s;
+      min-height: 36px;
+    }
+
+    summary.d-turn-sum::-webkit-details-marker { display: none; }
+
+    summary.d-turn-sum:hover,
+    .d-turn[open] > summary.d-turn-sum {
+      background: color-mix(in srgb, var(--wb-muted) 78%, var(--wb-card));
+      color: var(--wb-fg);
+    }
+
+    .d-turn.is-highlighted > summary.d-turn-sum,
+    .mailline.is-highlighted {
+      box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #facc15 65%, transparent);
+    }
+
+    .d-turn-ico {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      justify-self: center;
+      color: var(--wb-ok);
+    }
+
+    .d-turn.d-turn-has-fail .d-turn-ico { color: var(--wb-fail); }
+    .d-turn.d-turn-live .d-turn-ico { color: var(--wb-primary); }
+
+    .d-turn-main {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .d-turn-count { color: var(--wb-fg); font-weight: 700; font-variant-numeric: tabular-nums; }
+    .d-turn-dot { opacity: .45; }
+    .d-turn-sub { color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; }
+    .d-turn-tok {
+      color: var(--wb-primary);
+      font: 600 11px/1 var(--wb-mono);
+      font-variant-numeric: tabular-nums;
+      margin-left: auto;
+      padding-left: 6px;
+    }
+    .d-turn-fails {
+      color: var(--wb-fail);
+      font-weight: 700;
+    }
+
+    .row-time {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      text-align: right;
+    }
+
+    .row-chevron {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--wb-muted-fg);
+      opacity: .6;
+      transform: rotate(-90deg);
+      transition: transform .15s;
+    }
+
+    .d-turn[open] > summary.d-turn-sum .row-chevron {
+      transform: rotate(0deg);
+      opacity: .9;
+    }
+
+    /* Drawer inside expanded turn */
+    .d-turn-drawer {
+      position: relative;
+      margin: 2px 0 2px 15px;
+      padding: 4px 0 4px 14px;
+      border-left: 2px solid color-mix(in srgb, var(--wb-line) 85%, transparent);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .au-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .au-li {
+      position: relative;
+      min-height: 26px;
+      display: flex;
+      align-items: center;
+    }
+
+    .au-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 14px minmax(0, 1fr) auto;
+      column-gap: 8px;
+      align-items: center;
+      padding: 3px 6px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--conv-trace-fg);
+    }
+
+    .au-row:hover { background: var(--wb-wash); }
+
+    .au-mk {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      color: var(--conv-trace-dim);
+    }
+
+    .au-row.live .au-mk { color: var(--wb-ok); }
+    .au-row.idle .au-mk { color: var(--wb-muted-fg); }
+    .au-row.perm .au-mk { color: var(--wb-ph-perm); }
+    .au-row.fail .au-mk,
+    .au-row.fail .au-tool { color: var(--wb-fail); }
+
+    .au-body {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .au-tool {
+      font: 700 11.5px/1.2 var(--wb-mono);
+      color: var(--wb-fg);
+    }
+
+    .au-args {
+      font-size: 11.5px;
+      color: var(--wb-muted-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .au-state-chip {
+      font: 700 10px/1 var(--wb-sans);
+      padding: 2px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .au-state-chip.live { background: color-mix(in srgb, var(--wb-ok) 18%, var(--wb-card)); color: var(--wb-ok); }
+    .au-state-chip.idle { background: var(--wb-muted); color: var(--wb-muted-fg); }
+    .au-state-chip.perm { background: color-mix(in srgb, var(--wb-ph-perm) 18%, var(--wb-card)); color: var(--wb-warn-ink); }
+    .au-state-chip.fail { background: color-mix(in srgb, var(--wb-fail) 18%, var(--wb-card)); color: var(--wb-fail); }
+
+    .d-turn-mail-gap {
+      position: relative;
+      min-height: 26px;
+      display: flex;
+      align-items: center;
+    }
+
+    .mailline {
+      position: relative;
+      width: 100%;
+      display: grid;
+      grid-template-columns: 18px minmax(0, 1fr) auto;
+      column-gap: 7px;
+      align-items: center;
+      padding: 4px 8px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: var(--conv-trace-fg);
+      transition: background-color .12s, box-shadow .12s;
+    }
+
+    .mailline.standalone {
+      background: color-mix(in srgb, var(--wb-card) 68%, transparent);
+      min-height: 34px;
+    }
+
+    .mailline:hover { background: var(--wb-wash); }
+    .mailline.standalone:hover { background: var(--wb-card); }
+
+    .mailline .arr {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 12px;
+    }
+    .mailline.recv .arr { color: var(--wb-ok); }
+    .mailline.send .arr { color: var(--mk-send); }
+
+    .mailline .mcontent {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .mailline .mpeer { font-weight: 700; color: var(--wb-fg); flex: none; }
+    .mailline .mfirst { color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; }
+
+    /* =======================================================================
+     *  v2 LEFT-EDGE SEAM-PERCHED BADGE ARCHITECTURE
+     *  - Zero reserved gutter in AFTER mode (perches right over .ws-convo-card left seam)
+     *  - Zero vertical height expansion (24px max height, C-pill at bottom-right)
+     *  - Two agent square states: vivid spawn vs dimmed gray final idle report
+     *  - Mailbox-only turns render ONLY the Option C micro-pill
+     * ======================================================================= */
+    .v2-host {
+      position: relative;
+    }
+
+    /* Anchor sits at the exact left seam line of .ws-convo-card in AFTER mode:
+       - .conv has 12px left padding -> seam is at -12px relative to .d-turn / .mailline.standalone
+       - inside .d-turn-drawer (15px margin + 1px border + 14px padding = 30px), seam is at -43px */
+    .v2-seam-pin {
+      position: absolute;
+      top: 50%;
+      left: var(--v2-pin-left, -12px);
+      transform: translate(-50%, -50%);
+      z-index: 6;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .v2-seam-pin[data-top-align="1"] {
+      top: 6px;
+      transform: translate(-50%, 0);
+    }
+
+    /* For wider multi-badge or shoulder clusters, shift gently right/left so seam stays balanced
+       while never touching turn text (which starts ~44px inside .d-turn) */
+    .v2-seam-pin[data-cluster-w="wide"] {
+      transform: translate(-42%, -50%);
+    }
+    .v2-seam-pin[data-top-align="1"][data-cluster-w="wide"] {
+      transform: translate(-42%, 0);
+    }
+
+    /* Drawer rows inside expanded turn align straight onto the exact same frame seam */
+    .d-turn-drawer .au-li > .v2-seam-pin,
+    .d-turn-drawer .d-turn-mail-gap > .v2-seam-pin {
+      left: -43px;
+    }
+
+    /* BEFORE mode: trap inside 50px dedicated left gutter & stack mail vertically underneath */
+    :root[data-layout="before"] .v2-seam-pin {
+      left: -27px;
+      transform: translate(-50%, -50%);
+    }
+    :root[data-layout="before"] .v2-seam-pin[data-top-align="1"] {
+      top: 4px;
+      transform: translate(-50%, 0);
+    }
+    :root[data-layout="before"] .d-turn-drawer .au-li > .v2-seam-pin,
+    :root[data-layout="before"] .d-turn-drawer .d-turn-mail-gap > .v2-seam-pin {
+      left: -58px;
+    }
+
+    .v2-seam-pin:hover,
+    .v2-seam-pin:focus-within {
+      z-index: 14;
+    }
+
+    /* Interactive Cluster Button */
+    .v2-cluster {
+      position: relative;
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: flex-end;
+      padding: 0;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      cursor: pointer;
+      color: inherit;
+      font: inherit;
+      transition: transform .13s ease, filter .13s ease;
+    }
+
+    .v2-cluster:hover,
+    .v2-cluster:focus-visible,
+    .v2-cluster[aria-expanded="true"] {
+      transform: translateY(-1px) scale(1.05);
+      outline: none;
+    }
+
+    .v2-cluster:hover .v2-agent-badge,
+    .v2-cluster:focus-visible .v2-agent-badge,
+    .v2-cluster[aria-expanded="true"] .v2-agent-badge,
+    .v2-cluster:hover .v2-mail-pill.standalone,
+    .v2-cluster:focus-visible .v2-mail-pill.standalone,
+    .v2-cluster[aria-expanded="true"] .v2-mail-pill.standalone {
+      box-shadow: 0 0 0 1.8px #facc15, var(--wb-shadow-hi);
+    }
+
+    /* Agent Square Badges (Strictly for Spawn & Final Idle Report) */
+    .v2-spawn-row {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      height: 24px;
+    }
+
+    .v2-agent-badge {
+      position: relative;
+      width: 24px;
+      height: 24px;
+      border-radius: 6.5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font: 800 9.5px/1 ui-rounded, "SF Pro Rounded", var(--wb-sans);
+      letter-spacing: -.02em;
+      flex: none;
+      user-select: none;
+      box-shadow: 0 0 0 1.6px var(--seam-halo), 0 1px 4px rgb(0 0 0 / .28);
+      transition: opacity .15s ease, box-shadow .15s ease;
+    }
+
+    /* Lifecycle State 1: Vivid Spawn */
+    .v2-agent-badge[data-lifecycle="spawn"][data-h="codex"]  { background: var(--h-codex-bg); color: var(--h-codex-fg); }
+    .v2-agent-badge[data-lifecycle="spawn"][data-h="agy"]    { background: var(--h-agy-bg); color: var(--h-agy-fg); }
+    .v2-agent-badge[data-lifecycle="spawn"][data-h="claude"] { background: var(--h-claude-bg); color: var(--h-claude-fg); }
+    .v2-agent-badge[data-lifecycle="spawn"][data-h="werk"]   { background: var(--h-werk-bg); color: var(--h-werk-fg); }
+    .v2-agent-badge[data-lifecycle="spawn"][data-h="pi"]     { background: var(--h-pi-bg); color: var(--h-pi-fg); }
+
+    /* Lifecycle State 2: Final Idle Report (Dimmed / Muted Gray) */
+    .v2-agent-badge[data-lifecycle="idle-report"] {
+      background: var(--idle-badge-bg);
+      color: var(--idle-badge-fg);
+      box-shadow: inset 0 0 0 1px var(--idle-badge-ring), 0 0 0 1.6px var(--seam-halo), 0 1px 3px rgb(0 0 0 / .16);
+      opacity: .84;
+    }
+
+    /* Multi-badge overlap (2-3 badges) keeping height strictly <= 24px */
+    .v2-spawn-row.pair .v2-agent-badge {
+      width: 22px;
+      height: 22px;
+      font-size: 9px;
+      border-radius: 6px;
+    }
+    .v2-spawn-row.pair .v2-agent-badge + .v2-agent-badge {
+      margin-left: -6px;
+    }
+    .v2-spawn-row.pair .v2-agent-badge:first-child {
+      padding-right: 3px;
+    }
+
+    .v2-spawn-row.triple .v2-agent-badge {
+      width: 21px;
+      height: 21px;
+      font-size: 8.5px;
+      border-radius: 5.5px;
+    }
+    .v2-spawn-row.triple .v2-agent-badge + .v2-agent-badge {
+      margin-left: -8px;
+    }
+    .v2-spawn-row.triple .v2-agent-badge:not(:last-child) {
+      padding-right: 4px;
+    }
+
+    /* Status micro-dot placed on TOP-LEFT so bottom-right stays 100% clear for C-pill */
+    .v2-agent-badge[data-state="thinking"]::before,
+    .v2-agent-badge[data-state="tool"]::before {
+      content: "";
+      position: absolute;
+      left: -2.5px;
+      top: -2.5px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #34d399;
+      border: 1.5px solid var(--seam-halo);
+      animation: v2-pulse 1.6s ease-in-out infinite;
+    }
+
+    .v2-agent-badge[data-state="permission"]::before {
+      content: "";
+      position: absolute;
+      left: -2.5px;
+      top: -2.5px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--wb-ph-perm);
+      border: 1.5px solid var(--seam-halo);
+    }
+
+    .v2-agent-badge[data-state="failed"]::before {
+      content: "!";
+      position: absolute;
+      left: -3px;
+      top: -3px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--wb-fail);
+      color: #fff;
+      font: 900 7.5px/1 var(--wb-sans);
+      border: 1.5px solid var(--seam-halo);
+    }
+
+    /* Subtle tiny check dot on top-left for dimmed idle-report badges */
+    .v2-agent-badge[data-lifecycle="idle-report"]::before {
+      content: "";
+      position: absolute;
+      left: -2px;
+      top: -2px;
+      width: 5.5px;
+      height: 5.5px;
+      border-radius: 50%;
+      background: var(--wb-muted-fg);
+      border: 1.3px solid var(--seam-halo);
+    }
+
+    @keyframes v2-pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.18); opacity: .72; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .v2-agent-badge::before { animation: none; }
+    }
+
+    .v2-plus {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      padding: 0 3.5px;
+      min-width: 14px;
+      height: 12px;
+      border-radius: 999px;
+      background: var(--wb-primary);
+      color: var(--wb-primary-fg);
+      font: 900 8.5px/12px var(--wb-sans);
+      text-align: center;
+      box-shadow: 0 0 0 1.4px var(--seam-halo);
+      font-variant-numeric: tabular-nums;
+      z-index: 4;
+    }
+
+    /* ===== Option C 2-Row Numeric Micro-Pill (Bottom-Right Attached, 0px Vertical Expansion) ===== */
+    .v2-mail-pill {
+      display: inline-flex;
+      flex-direction: column;
+      border-radius: 4.5px;
+      overflow: hidden;
+      flex: none;
+      box-shadow: 0 0 0 1.4px var(--seam-halo), 0 1px 3px rgb(0 0 0 / .28);
+      font-variant-numeric: tabular-nums;
+      z-index: 3;
+    }
+
+    .v2-mail-pill.single-dir {
+      border-radius: 999px;
+    }
+
+    .v2-mc {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1.5px;
+      height: 10px;
+      min-width: 19px;
+      padding: 0 3.5px;
+      font: 800 8px/1 var(--wb-mono);
+      white-space: nowrap;
+      letter-spacing: -.02em;
+    }
+
+    .v2-mail-pill.single-dir .v2-mc {
+      height: 12px;
+      padding: 0 4.5px;
+      font-size: 8.5px;
+    }
+
+    .v2-mc + .v2-mc {
+      border-top: 1px solid color-mix(in srgb, var(--seam-halo) 75%, transparent);
+    }
+
+    .v2-mc svg {
+      width: 6.5px;
+      height: 6.5px;
+      flex: none;
+    }
+
+    .v2-mc.recv {
+      background: color-mix(in srgb, var(--wb-ok) 24%, var(--wb-card));
+      color: var(--wb-ok);
+    }
+
+    .v2-mc.send {
+      background: color-mix(in srgb, var(--mk-send) 24%, var(--wb-card));
+      color: var(--mk-send);
+    }
+
+    /* Variant-specific bottom-right attachment geometry (in AFTER mode) */
+    /* V2-A: Corner-Tuck Overlay (tucked right over bottom-right corner of the badge) */
+    [data-variant-scope="a"] .v2-cluster.has-agents .v2-mail-pill {
+      position: absolute;
+      right: -9px;
+      bottom: -1px;
+    }
+
+    /* V2-B: Bottom-Right Shoulder (flush outside/beside lower-right edge, zero icon overlap) */
+    [data-variant-scope="b"] .v2-cluster.has-agents {
+      gap: 2.5px;
+      align-items: flex-end;
+    }
+    [data-variant-scope="b"] .v2-cluster.has-agents .v2-mail-pill {
+      position: relative;
+      margin-bottom: 0;
+    }
+
+    /* V2-C: Micro-Overlap (subtle 4px edge kiss keeping glyph 100% crisp) */
+    [data-variant-scope="c"] .v2-cluster.has-agents {
+      align-items: flex-end;
+    }
+    [data-variant-scope="c"] .v2-cluster.has-agents .v2-mail-pill {
+      position: relative;
+      margin-left: -4px;
+      margin-bottom: -1px;
+    }
+
+    /* BEFORE mode overrides: old vertical stacked layout (expands height to ~41px) */
+    :root[data-layout="before"] .v2-cluster.has-agents {
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+    :root[data-layout="before"] .v2-cluster.has-agents .v2-mail-pill {
+      position: static !important;
+      margin: 0 !important;
+    }
+
+    /* ===== Right-Hand Live Inspector Preview Card ===== */
+    .mk-inspector {
+      position: sticky;
+      top: 52px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px;
+      border-radius: var(--wb-radius);
+      background: var(--wb-card);
+      box-shadow: var(--wb-shadow);
+    }
+
+    .mk-ins-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .mk-ins-title {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--wb-fg);
+    }
+
+    .mk-ins-chip {
+      font: 700 10px/1 var(--wb-mono);
+      padding: 3px 6px;
+      border-radius: 999px;
+      background: var(--wb-muted);
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-ins-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .mk-metric {
+      padding: 7px 8px;
+      border-radius: 8px;
+      background: var(--d-well-bg);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .mk-metric-k {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-metric-v {
+      font: 800 12px/1.2 var(--wb-mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--wb-fg);
+    }
+
+    .mk-metric-v.ok { color: var(--wb-ok); }
+    .mk-metric-v.warn { color: var(--wb-warn-ink); }
+
+    .mk-ins-body {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px solid color-mix(in srgb, var(--wb-fg) 8%, transparent);
+    }
+
+    .mk-ins-empty {
+      font-size: 11.5px;
+      color: var(--wb-muted-fg);
+      line-height: 1.5;
+      padding: 6px 2px;
+    }
+
+    .mk-ins-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--wb-muted) 56%, var(--wb-card));
+    }
+
+    .mk-ins-row-main {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .mk-ins-r1 {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+
+    .mk-ins-r2 {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+      line-height: 1.4;
+    }
+
+    .mk-ins-tag {
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .mk-ins-tag.spawn { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card)); color: var(--wb-primary); }
+    .mk-ins-tag.idle  { background: var(--wb-muted); color: var(--wb-muted-fg); }
+    .mk-ins-tag.recv  { background: color-mix(in srgb, var(--wb-ok) 20%, var(--wb-card)); color: var(--wb-ok); }
+    .mk-ins-tag.send  { background: color-mix(in srgb, var(--mk-send) 20%, var(--wb-card)); color: var(--mk-send); }
+    .mk-ins-tag.fail  { background: color-mix(in srgb, var(--wb-fail) 20%, var(--wb-card)); color: var(--wb-fail); }
+
+    /* ===== Side-by-Side 3-Column Comparison View ===== */
+    .mk-compare-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      max-width: 1280px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 1020px) {
+      .mk-compare-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .mk-col-card {
+      display: flex;
+      flex-direction: column;
+      border-radius: var(--wb-radius);
+      background: var(--wb-card);
+      box-shadow: var(--wb-shadow);
+      overflow: visible;
+      min-width: 0;
+    }
+
+    .mk-col-head {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 9px 12px;
+      border-radius: var(--wb-radius) var(--wb-radius) 0 0;
+      background: var(--wb-topic);
+      color: var(--wb-on-topic);
+    }
+
+    .mk-col-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .mk-col-title {
+      font-size: 12.5px;
+      font-weight: 800;
+    }
+
+    .mk-col-badge {
+      font: 700 10px/1 var(--wb-mono);
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--wb-ok) 18%, var(--wb-card));
+      color: var(--wb-ok);
+    }
+
+    .mk-col-sub {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+    }
+
+    .mk-col-body {
+      padding: 10px 10px 12px 24px;
+      background: var(--d-stage-bg);
+      border-radius: 0 0 var(--wb-radius) var(--wb-radius);
+    }
+
+    .mk-col-convo {
+      background: var(--convo-bg);
+      border-radius: 9px;
+      box-shadow: inset 0 0 0 1px var(--convo-seam);
+    }
+
+    .mk-col-convo .conv {
+      padding: 10px 10px 12px 12px;
+      gap: 11px;
+    }
+
+    :root[data-layout="before"] .mk-col-convo .conv {
+      padding-left: 50px;
+    }
+
+    .mk-col-convo .d-turn-sub,
+    .mk-col-convo .d-turn-dot,
+    .mk-col-convo .d-turn-tok {
+      display: none;
+    }
+
+    /* ===== Fixed Body-Portal Hover / Click Popover ===== */
+    .d-edge-pop {
+      position: fixed;
+      z-index: 95;
+      width: min(350px, calc(100vw - 24px));
+      border-radius: 12px;
+      background: var(--wb-card);
+      color: var(--wb-fg);
+      box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, #facc15 45%, transparent);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font: 12px/1.4 var(--wb-sans);
+    }
+
+    .d-edge-pop[hidden] { display: none; }
+
+    .d-edge-pop-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--wb-fg);
+    }
+
+    .d-edge-pop-scope {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--wb-muted);
+      color: var(--wb-muted-fg);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .d-edge-pop-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 260px;
+      overflow-y: auto;
+    }
+
+    .d-edge-pop-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--wb-muted) 56%, var(--wb-card));
+      border: 0;
+      text-align: left;
+      width: 100%;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .d-edge-pop-item:hover {
+      background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-muted));
+    }
+
+    .d-edge-pop-ico {
+      width: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+
+    .d-edge-pop-main {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .d-edge-pop-r1 {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--wb-fg);
+    }
+
+    .d-edge-pop-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .d-edge-pop-state {
+      margin-left: auto;
+      flex: none;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--wb-muted-fg);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .d-edge-pop-r2 {
+      font-size: 11px;
+      color: var(--wb-muted-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .d-edge-pop-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10.5px;
+      color: var(--wb-muted-fg);
+      padding-top: 5px;
+      border-top: 1px solid color-mix(in srgb, var(--wb-fg) 8%, transparent);
+    }
+  </style>
+</head>
+<body>
+  <!-- Inline SVG sprite (zero external requests) -->
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="mk-sprite" aria-hidden="true">
+    <defs>
+      <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.1L13 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4.5 6.2L8 9.8l3.5-3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v1.4M8 13v1.4M1.6 8H3M13 8h1.4M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 16 16"><path d="M12.6 10.3A5.2 5.2 0 0 1 5.7 3.4a5.4 5.4 0 1 0 6.9 6.9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+      <symbol id="i-cols" viewBox="0 0 16 16"><rect x="2" y="2.8" width="12" height="10.4" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M6 2.8v10.4M10 2.8v10.4" fill="none" stroke="currentColor" stroke-width="1.35"/></symbol>
+      <symbol id="m-c-recv" viewBox="0 0 12 12"><path d="M9.5 2.5L3 9M3 5v4h4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="m-c-send" viewBox="0 0 12 12"><path d="M2.5 9.5L9 3M5 3h4v4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="mk-shell">
+    <!-- Top Interactive Control Bar -->
+    <header class="mk-bar" aria-label="배지 v2 변형 및 레이아웃 제어">
+      <div class="mk-brand">
+        <span class="mk-tag">261205 · v2</span>
+        <span class="mk-title">경계선 걸침 좌측 배지 (거터 0px · C안 우하단 부착)</span>
+      </div>
+
+      <div class="mk-controls">
+        <div class="mk-group">
+          <span class="mk-lbl">프레임</span>
+          <div class="mk-seg" role="group" aria-label="거터 제거 전후 비교">
+            <button type="button" data-layout-btn="after" aria-pressed="true" title="원본 대화 폭 100% 유지 · 배지가 좌측 경계선에 걸침">
+              <span class="mk-rec-dot" aria-hidden="true"></span>After · 경계선 걸침
+            </button>
+            <button type="button" data-layout-btn="before" aria-pressed="false" title="기존 전용 좌측 거터(50px) 할당 · 세로 스택 비교">
+              Before · 전용 거터
+            </button>
+          </div>
+        </div>
+
+        <div class="mk-group">
+          <span class="mk-lbl">부착 변형</span>
+          <div class="mk-seg" role="group" aria-label="C안 우하단 마이크로 필 부착 변형">
+            <button type="button" data-variant-btn="a" aria-pressed="true">V2-A · 코너 겹침</button>
+            <button type="button" data-variant-btn="b" aria-pressed="false">V2-B · 우하단 숄더</button>
+            <button type="button" data-variant-btn="c" aria-pressed="false">V2-C · 미세 겹침·페어</button>
+          </div>
+        </div>
+
+        <button type="button" class="mk-btn" id="mk-compare-btn" aria-pressed="false" title="V2-A / V2-B / V2-C 나란히 비교">
+          <svg class="i" aria-hidden="true"><use href="#i-cols"/></svg>
+          <span>나란히 비교</span>
+        </button>
+
+        <div class="mk-group">
+          <span class="mk-lbl">테마</span>
+          <div class="mk-seg" role="group" aria-label="다크/라이트 테마 전환">
+            <button type="button" data-theme-btn="dark" aria-pressed="true">
+              <svg class="i" aria-hidden="true"><use href="#i-moon"/></svg>다크
+            </button>
+            <button type="button" data-theme-btn="light" aria-pressed="false">
+              <svg class="i" aria-hidden="true"><use href="#i-sun"/></svg>라이트
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Variant D Outer Stage Well -->
+    <main class="mk-stage">
+      <!-- Single-Pane Interactive View -->
+      <section class="mk-pane-view" id="mk-pane-view" aria-label="좌측 경계선 배지 v2 미리보기">
+        <div class="mk-stage-head">
+          <div class="mk-spec-summary" id="mk-spec-summary"></div>
+          <div class="mk-legend" aria-label="시각 범례">
+            <span class="mk-leg-item"><span class="mk-leg-badge live">Co</span><span>실행 스폰 (컬러)</span></span>
+            <span class="mk-leg-item"><span class="mk-leg-badge idle">Cl</span><span>유휴 최종 보고 (그레이)</span></span>
+            <span class="mk-leg-sep" aria-hidden="true"></span>
+            <span class="mk-leg-item"><span class="mk-leg-dot recv"></span><span>수신 ↙N</span></span>
+            <span class="mk-leg-item"><span class="mk-leg-dot send"></span><span>전송 ↗M</span></span>
+            <span class="mk-leg-sep" aria-hidden="true"></span>
+            <button type="button" class="mk-ghost-btn" id="mk-expand-all">모든 턴 펼치기</button>
+          </div>
+        </div>
+
+        <div class="mk-workspace">
+          <div class="mk-convo-stage-wrap">
+            <div class="ws-convo-card" data-variant-scope="a" id="ws-convo-card">
+              <div class="ws-session-bar">
+                <div class="ws-session-id">
+                  <span class="ws-hb">Cl</span>
+                  <strong>auth-refactor-lead</strong>
+                  <span class="ws-branch">impl/develop/token-refresh</span>
+                </div>
+                <div class="ws-session-meta">
+                  <span class="ws-hud-chip"><span class="ws-pulse-dot"></span>실행 2 · 유휴 보고 2</span>
+                </div>
+              </div>
+
+              <div class="convo" id="convo-main">
+                <div class="conv" id="centries-main"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Hover/Click Metadata Inspector -->
+          <aside class="mk-inspector" id="mk-inspector" aria-label="배지 메타데이터 인스펙터">
+            <div class="mk-ins-hd">
+              <span class="mk-ins-title">호버 · 클릭 인스펙터</span>
+              <span class="mk-ins-chip" id="mk-ins-chip">대기</span>
+            </div>
+            <div class="mk-ins-metrics" id="mk-ins-metrics"></div>
+            <div class="mk-ins-body" id="mk-ins-body">
+              <div class="mk-ins-empty">좌측 경계선 배지에 마우스를 올리거나 클릭하면 스폰 · 유휴 보고 · 메일 메타데이터와 실제 좌표 수치가 표시됩니다.</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Side-by-Side 3-Column Comparison View -->
+      <section class="mk-compare-view" id="mk-compare-view" hidden aria-label="V2-A, V2-B, V2-C 나란히 비교">
+        <div class="mk-compare-grid" id="mk-compare-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Fixed Body-Portal Hover/Click Popover -->
+  <div class="d-edge-pop" id="edge-badge-popover" role="dialog" aria-label="서브에이전트·메일 활동" hidden></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var HARNESS_CODE = { claude: "Cl", codex: "Co", agy: "Ag", werk: "Wk", pi: "Pi" };
+      var HARNESS_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", werk: "werk", pi: "Pi" };
+
+      var VARIANT_INFO = {
+        a: {
+          pill: "V2-A · 코너 겹침 (Corner-Tuck)",
+          desc: "2단 메일 필(↙N/↗M)이 사각 배지 우하단 모서리 위로 살짝 겹쳐 가로 돌출을 최소화합니다.",
+          heightNote: "높이 24px (팽창 0px)",
+          reachNote: "우측 돌출 +9px"
+        },
+        b: {
+          pill: "V2-B · 우하단 숄더 (Bottom-Right Shoulder)",
+          desc: "2단 메일 필이 사각 배지 우하단 바깥쪽에 밀착 정렬되어 하네스 글자를 100% 가리지 않습니다.",
+          heightNote: "높이 24px (팽창 0px)",
+          reachNote: "우측 돌출 +23px"
+        },
+        c: {
+          pill: "V2-C · 미세 겹침 · 유휴 페어 (Micro-Overlap)",
+          desc: "4px 미세 겹침으로 글자 판독성과 컴팩트함을 균형 맞추고, 라이브+유휴 보고 페어에서도 세로 0px 팽창을 유지합니다.",
+          heightNote: "높이 24px (팽창 0px)",
+          reachNote: "우측 돌출 +16px"
+        }
+      };
+
+      var STATE_LABELS = {
+        thinking: "생각 중 (Live)",
+        tool: "도구 실행 중 (Live)",
+        permission: "승인 대기",
+        "idle-report": "유휴 최종 보고",
+        failed: "실패함",
+        recv: "수신",
+        send: "전송"
+      };
+
+      var SCENARIOS = [
+        {
+          id: "live-spawn-mail",
+          tag: "시나리오 1 · 라이브 스폰 + 우하단 2단 C-필",
+          codeLabel: "1 live spawn + ↙2 ↗1",
+          turn: {
+            title: "도구 7개 · 실행 중",
+            sub: "스폰 1 · 메일 3건",
+            tokens: "14.8k",
+            time: "09:02",
+            status: "live",
+            rows: [
+              {
+                type: "agent",
+                lifecycle: "spawn",
+                harness: "codex",
+                label: "token-tester",
+                state: "tool",
+                time: "09:01",
+                tool: "agent.spawn",
+                args: "role=\"Token Tester\" harness=codex",
+                snippet: "go test ./internal/wsauth/... 단위 테스트 실행 중"
+              },
+              {
+                type: "mail",
+                action: "send",
+                harness: "codex",
+                label: "token-tester",
+                state: "send",
+                time: "09:01",
+                snippet: "리프레시 토큰 만료 경계 케이스 3종 추가 지시"
+              },
+              {
+                type: "mail",
+                action: "recv",
+                harness: "werk",
+                label: "peer:docs-lead",
+                state: "recv",
+                time: "09:02",
+                snippet: "호환성 티어 T0 확인 완료 회신 수신"
+              },
+              {
+                type: "mail",
+                action: "recv",
+                harness: "codex",
+                label: "token-tester",
+                state: "recv",
+                time: "09:02",
+                snippet: "중간 진행 보고: 18/22 케이스 통과"
+              }
+            ]
+          }
+        },
+        {
+          id: "pair-live-idle",
+          tag: "시나리오 2 · 라이브 스폰 + 유휴 최종 보고 페어 + C-필",
+          codeLabel: "live Ag + dimmed Cl + ↙1 ↗1",
+          turn: {
+            title: "도구 11개 · 실행 중",
+            sub: "라이브 1 · 유휴 보고 1 · 메일 2건",
+            tokens: "22.3k",
+            time: "09:04",
+            status: "live",
+            rows: [
+              {
+                type: "agent",
+                lifecycle: "spawn",
+                harness: "agy",
+                label: "ui-verifier",
+                state: "thinking",
+                time: "09:03",
+                tool: "agent.spawn",
+                args: "role=\"UI Verifier\" harness=agy",
+                snippet: "Chromium 다크/라이트 스냅샷 검증 중"
+              },
+              {
+                type: "agent",
+                lifecycle: "idle-report",
+                harness: "claude",
+                label: "diff-auditor",
+                state: "idle-report",
+                time: "09:04",
+                tool: "idle.report",
+                args: "diff-auditor → idle 최종 보고 완료",
+                snippet: "정적 감사 최종 보고 완료 (결함 0건 · idle 전환)"
+              },
+              {
+                type: "mail",
+                action: "recv",
+                harness: "claude",
+                label: "diff-auditor (최종 보고)",
+                state: "recv",
+                time: "09:04",
+                snippet: "감사 PASS 최종 보고서 수신"
+              },
+              {
+                type: "mail",
+                action: "send",
+                harness: "agy",
+                label: "ui-verifier",
+                state: "send",
+                time: "09:04",
+                snippet: "Before/After 뷰포트 1280px 검증 포함 요청"
+              }
+            ]
+          }
+        },
+        {
+          id: "standalone-idle-report",
+          tag: "시나리오 3 · 단독 유휴 최종 보고 턴 (Dimmed Gray 배지)",
+          codeLabel: "idle-report only (dimmed Co + ↙1)",
+          turn: {
+            title: "턴 완료 · 유휴 보고",
+            sub: "Co 최종 보고 · idle 전환",
+            tokens: "9.1k",
+            time: "09:05",
+            status: "ok",
+            rows: [
+              {
+                type: "agent",
+                lifecycle: "idle-report",
+                harness: "codex",
+                label: "schema-checker",
+                state: "idle-report",
+                time: "09:05",
+                tool: "idle.report",
+                args: "schema-checker → idle 최종 보고",
+                snippet: "config-manifest JSON 스키마 100% 통과 후 유휴 진입"
+              },
+              {
+                type: "mail",
+                action: "recv",
+                harness: "codex",
+                label: "schema-checker (최종 보고)",
+                state: "recv",
+                time: "09:05",
+                snippet: "최종 검증 요약 수신 · 추가 작업 없음"
+              }
+            ]
+          }
+        },
+        {
+          id: "mailbox-only-turn",
+          tag: "시나리오 4 · 메일 전용 턴 & 단독 메일 (사각 배지 없음 · C-필만)",
+          codeLabel: "mail-only (↙2 ↗1 / ↙1)",
+          turn: {
+            title: "도구 3개",
+            sub: "스폰 0 · 중간 메일 3건 · 8s",
+            tokens: "4.6k",
+            time: "09:06",
+            status: "ok",
+            rows: [
+              {
+                type: "mail",
+                action: "recv",
+                harness: "werk",
+                label: "peer:release-lead",
+                state: "recv",
+                time: "09:06",
+                snippet: "develop 병합 창 열림 안내 수신"
+              },
+              {
+                type: "mail",
+                action: "send",
+                harness: "werk",
+                label: "peer:release-lead",
+                state: "send",
+                time: "09:06",
+                snippet: "v2 배지 목업 커밋 직후 전달 예정 회신"
+              },
+              {
+                type: "mail",
+                action: "recv",
+                harness: "agy",
+                label: "ui-verifier (중간 메일)",
+                state: "recv",
+                time: "09:06",
+                snippet: "콘솔 에러 0건 중간 확인 메일 (사각 배지 미생성)"
+              }
+            ]
+          },
+          standaloneMail: {
+            type: "mail",
+            action: "recv",
+            harness: "werk",
+            label: "peer:qa-lead",
+            state: "recv",
+            time: "09:06",
+            snippet: "라이트 테마 대조비 체크리스트 통과 확인 메일"
+          }
+        },
+        {
+          id: "multi-spawn-expanded",
+          tag: "시나리오 5 · 다중 스폰 (3배지) + 펼침 드로어 · 원본 메시지 폭 확인",
+          codeLabel: "3 spawns + ↙2 ↗1 (0px vertical bloat)",
+          open: true,
+          userMsg: {
+            author: "사용자",
+            time: "09:07",
+            text: "다중 스폰 턴에서도 배지 높이가 24px을 넘기지 않고, 대화 폭이 좁아지지 않는지 확인해줘."
+          },
+          turn: {
+            title: "도구 15개 · 병렬 스폰",
+            sub: "스폰 3 · 메일 3건 · 54s",
+            tokens: "31.7k",
+            time: "09:08",
+            status: "live",
+            rows: [
+              {
+                type: "agent",
+                lifecycle: "spawn",
+                harness: "codex",
+                label: "go-unit",
+                state: "tool",
+                time: "09:07",
+                tool: "agent.spawn",
+                args: "role=\"Go Unit\" harness=codex",
+                snippet: "go test ./internal/wsdashboard/... 실행 중"
+              },
+              {
+                type: "agent",
+                lifecycle: "spawn",
+                harness: "agy",
+                label: "dom-audit",
+                state: "permission",
+                time: "09:07",
+                tool: "agent.spawn",
+                args: "role=\"DOM Audit\" harness=agy",
+                snippet: "헤드리스 브라우저 DOM 검사 승인 대기"
+              },
+              {
+                type: "agent",
+                lifecycle: "idle-report",
+                harness: "claude",
+                label: "css-review",
+                state: "idle-report",
+                time: "09:08",
+                tool: "idle.report",
+                args: "css-review → idle 최종 보고",
+                snippet: "토큰·그림자 규칙 준수 확인 완료 (idle)"
+              },
+              {
+                type: "mail",
+                action: "recv",
+                harness: "claude",
+                label: "css-review (최종 보고)",
+                state: "recv",
+                time: "09:08",
+                snippet: "dashboard-style.md 기준 100% 일치 보고"
+              },
+              {
+                type: "mail",
+                action: "recv",
+                harness: "codex",
+                label: "go-unit",
+                state: "recv",
+                time: "09:08",
+                snippet: "wsdashboard 패키지 테스트 24/24 통과"
+              },
+              {
+                type: "mail",
+                action: "send",
+                harness: "agy",
+                label: "dom-audit",
+                state: "send",
+                time: "09:08",
+                snippet: "Before/After 경계선 좌표 측정 추가 지시"
+              }
+            ]
+          },
+          leadMsg: {
+            author: "auth-refactor-lead",
+            time: "09:08",
+            html: "<p><strong>After</strong>에서는 좌측 전용 거터를 비우지 않고 배지가 프레임 좌측 경계선에 걸치므로 메시지 버블과 턴 요약 바가 <code>100% 원본 폭</code>을 유지합니다. 상단의 <code>Before · 전용 거터</code>를 눌러 폭 차이를 바로 비교할 수 있습니다.</p>"
+          }
+        }
+      ];
+
+      var COMPARE_SCENARIO_IDS = [
+        "live-spawn-mail",
+        "pair-live-idle",
+        "standalone-idle-report",
+        "mailbox-only-turn",
+        "multi-spawn-expanded"
+      ];
+
+      var state = {
+        variant: "a",
+        layout: "after",
+        theme: "dark",
+        compare: false,
+        selectedMeta: null,
+        openState: {
+          "live-spawn-mail": false,
+          "pair-live-idle": false,
+          "standalone-idle-report": false,
+          "mailbox-only-turn": false,
+          "multi-spawn-expanded": true
+        }
+      };
+
+      var metaMap = new WeakMap();
+      var popEl = null;
+      var popOwner = null;
+      var popPinned = false;
+      var popHideTimer = 0;
+
+      function el(tag, cls, text) {
+        var node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+      }
+
+      function svgUse(id, cls) {
+        var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        if (cls) svg.setAttribute("class", cls);
+        svg.setAttribute("aria-hidden", "true");
+        var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+        use.setAttribute("href", "#" + id);
+        svg.appendChild(use);
+        return svg;
+      }
+
+      function harnessCode(h) {
+        if (!h) return "??";
+        return HARNESS_CODE[h] || h.slice(0, 2).toUpperCase();
+      }
+
+      function harnessName(h) {
+        if (!h) return "에이전트";
+        return HARNESS_NAME[h] || h;
+      }
+
+      function summarizeRows(rows) {
+        var agents = [];
+        var mails = [];
+        rows.forEach(function (r) {
+          if (r.type === "agent") agents.push(r);
+          else mails.push(r);
+        });
+        var visibleAgents = agents.length <= 3 ? agents : agents.slice(0, 3);
+        var agentOverflow = agents.length > 3 ? agents.length - 3 : 0;
+        var recvCount = mails.filter(function (m) { return m.action === "recv"; }).length;
+        var sendCount = mails.filter(function (m) { return m.action === "send"; }).length;
+        return {
+          events: rows,
+          agents: agents,
+          visibleAgents: visibleAgents,
+          agentOverflow: agentOverflow,
+          mails: mails,
+          recvCount: recvCount,
+          sendCount: sendCount
+        };
+      }
+
+      function createAgentBadge(ev) {
+        var b = el("span", "v2-agent-badge", harnessCode(ev.harness));
+        b.setAttribute("data-h", ev.harness || "pi");
+        b.setAttribute("data-lifecycle", ev.lifecycle === "idle-report" ? "idle-report" : "spawn");
+        if (ev.state) b.setAttribute("data-state", ev.state);
+        return b;
+      }
+
+      function createMailPill(recvCount, sendCount, standalone) {
+        var hasBoth = recvCount > 0 && sendCount > 0;
+        var pill = el("span", "v2-mail-pill" + (hasBoth ? "" : " single-dir") + (standalone ? " standalone" : ""));
+        if (recvCount > 0) {
+          var rc = el("span", "v2-mc recv");
+          rc.appendChild(svgUse("m-c-recv"));
+          rc.appendChild(document.createTextNode(String(recvCount)));
+          pill.appendChild(rc);
+        }
+        if (sendCount > 0) {
+          var sc = el("span", "v2-mc send");
+          sc.appendChild(svgUse("m-c-send"));
+          sc.appendChild(document.createTextNode(String(sendCount)));
+          pill.appendChild(sc);
+        }
+        return pill;
+      }
+
+      function buildClusterButton(sum, variant, targetRow, scId) {
+        var hasAgents = sum.visibleAgents.length > 0;
+        var hasMails = sum.recvCount > 0 || sum.sendCount > 0;
+        var btn = el("button", "v2-cluster" + (hasAgents ? " has-agents" : " mail-only"));
+        btn.type = "button";
+        btn.setAttribute("aria-haspopup", "dialog");
+        btn.setAttribute("aria-expanded", "false");
+
+        var ariaParts = [];
+        if (sum.agents.length) ariaParts.push("에이전트 배지 " + sum.agents.length + "개");
+        if (sum.recvCount) ariaParts.push("수신 " + sum.recvCount + "건");
+        if (sum.sendCount) ariaParts.push("전송 " + sum.sendCount + "건");
+        btn.setAttribute("aria-label", "경계선 배지: " + ariaParts.join(", "));
+
+        if (hasAgents) {
+          var countCls = sum.visibleAgents.length === 2 ? " pair" : sum.visibleAgents.length >= 3 ? " triple" : "";
+          var spawnRow = el("span", "v2-spawn-row" + countCls);
+          sum.visibleAgents.forEach(function (ag) {
+            spawnRow.appendChild(createAgentBadge(ag));
+          });
+          if (sum.agentOverflow > 0) {
+            spawnRow.appendChild(el("span", "v2-plus", "+" + sum.agentOverflow));
+          }
+          btn.appendChild(spawnRow);
+        }
+
+        if (hasMails) {
+          btn.appendChild(createMailPill(sum.recvCount, sum.sendCount, !hasAgents));
+        }
+
+        var metaObj = {
+          sum: sum,
+          variant: variant,
+          targetRow: targetRow || null,
+          scId: scId || null
+        };
+        metaMap.set(btn, metaObj);
+
+        btn.addEventListener("mouseenter", function () {
+          updateInspector(metaObj);
+          if (targetRow) targetRow.classList.add("is-highlighted");
+          if (popPinned && popOwner && popOwner !== btn) return;
+          showPopover(btn, false);
+        });
+        btn.addEventListener("mouseleave", function () {
+          if (targetRow) targetRow.classList.remove("is-highlighted");
+          if (!popPinned && popOwner === btn) scheduleHidePopover();
+        });
+        btn.addEventListener("focus", function () {
+          updateInspector(metaObj);
+          if (!popPinned) showPopover(btn, false);
+        });
+        btn.addEventListener("blur", function (e) {
+          if (popEl && e.relatedTarget && popEl.contains(e.relatedTarget)) return;
+          if (!popPinned) scheduleHidePopover();
+        });
+        btn.addEventListener("click", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          updateInspector(metaObj);
+          if (popPinned && popOwner === btn) {
+            hidePopover();
+          } else {
+            showPopover(btn, true);
+          }
+        });
+
+        return btn;
+      }
+
+      function createSeamPin(sum, variant, targetRow, scId, topAlign) {
+        var pin = el("div", "v2-seam-pin");
+        if (topAlign) pin.setAttribute("data-top-align", "1");
+        if (sum.visibleAgents.length >= 2 || (sum.visibleAgents.length === 1 && variant === "b" && sum.mails.length > 0)) {
+          pin.setAttribute("data-cluster-w", "wide");
+        }
+        pin.appendChild(buildClusterButton(sum, variant, targetRow, scId));
+        return pin;
+      }
+
+      function renderScenarioInto(container, sc, variant, isCompareCol) {
+        if (!isCompareCol && sc.tag) {
+          var scTag = el("div", "mk-sc-tag");
+          scTag.appendChild(el("span", null, sc.tag));
+          scTag.appendChild(el("code", null, sc.codeLabel));
+          container.appendChild(scTag);
+        }
+
+        if (!isCompareCol && sc.userMsg) {
+          var umsg = el("div", "msg user");
+          var umh = el("div", "mh");
+          umh.appendChild(el("b", null, sc.userMsg.author));
+          umh.appendChild(el("span", null, sc.userMsg.time));
+          umsg.appendChild(umh);
+          umsg.appendChild(el("div", "bub", sc.userMsg.text));
+          container.appendChild(umsg);
+        }
+
+        if (sc.turn) {
+          var isOpen = isCompareCol ? (sc.id === "multi-spawn-expanded" && false) : !!state.openState[sc.id];
+          var det = el("details", "d-turn v2-host" +
+            (sc.turn.status === "fail" ? " d-turn-has-fail" : "") +
+            (sc.turn.status === "live" ? " d-turn-live" : ""));
+          det.setAttribute("data-sc-id", sc.id);
+          if (isOpen) det.open = true;
+
+          // Collapsed turn: seam pin lives directly on .d-turn (centered on summary row)
+          if (!isOpen) {
+            det.appendChild(createSeamPin(summarizeRows(sc.turn.rows), variant, det, sc.id, true));
+          }
+
+          var summary = el("summary", "conv-row d-turn-sum");
+          var ico = el("span", "d-turn-ico");
+          ico.appendChild(svgUse(sc.turn.status === "fail" ? "i-x" : "i-check", "i"));
+          summary.appendChild(ico);
+
+          var main = el("span", "d-turn-main");
+          main.appendChild(el("span", "d-turn-count", sc.turn.title));
+          main.appendChild(el("span", "d-turn-dot", "·"));
+          main.appendChild(el("span", sc.turn.status === "fail" ? "d-turn-fails" : "d-turn-sub", sc.turn.sub));
+          main.appendChild(el("span", "d-turn-tok", sc.turn.tokens));
+          summary.appendChild(main);
+          summary.appendChild(el("span", "row-time", sc.turn.time));
+          var chev = el("span", "row-chevron");
+          chev.appendChild(svgUse("i-chev", "i"));
+          summary.appendChild(chev);
+          det.appendChild(summary);
+
+          var drawer = el("div", "d-turn-drawer");
+          var agents = sc.turn.rows.filter(function (r) { return r.type === "agent"; });
+          var mails = sc.turn.rows.filter(function (r) { return r.type === "mail"; });
+
+          if (agents.length) {
+            var ul = el("ul", "au-list");
+            agents.forEach(function (ag) {
+              var li = el("li", "au-li v2-host");
+              if (isOpen) {
+                li.appendChild(createSeamPin(summarizeRows([ag]), variant, li, sc.id, false));
+              }
+              var isIdle = ag.lifecycle === "idle-report";
+              var rowCls = "au-row" +
+                (isIdle ? " idle" : (ag.state === "permission" ? " perm" : " live"));
+              var row = el("div", rowCls);
+              row.appendChild(el("span", "au-mk", isIdle ? "✓" : "●"));
+              var body = el("span", "au-body");
+              body.appendChild(el("span", "au-tool", ag.tool || "agent.spawn"));
+              body.appendChild(el("span", "au-args", ag.args || ag.label));
+              row.appendChild(body);
+              var chipCls = "au-state-chip " + (isIdle ? "idle" : ag.state === "permission" ? "perm" : "live");
+              row.appendChild(el("span", chipCls, STATE_LABELS[ag.state] || ag.state));
+              li.appendChild(row);
+              ul.appendChild(li);
+            });
+            drawer.appendChild(ul);
+          }
+
+          mails.forEach(function (m) {
+            var gap = el("div", "d-turn-mail-gap v2-host");
+            if (isOpen) {
+              gap.appendChild(createSeamPin(summarizeRows([m]), variant, gap, sc.id, false));
+            }
+            var ml = el("div", "mailline " + m.action);
+            ml.appendChild(el("span", "arr", m.action === "send" ? "↗" : "↙"));
+            var mc = el("span", "mcontent");
+            mc.appendChild(el("span", "mpeer", m.label));
+            if (!isCompareCol) mc.appendChild(el("span", "mfirst", m.snippet));
+            ml.appendChild(mc);
+            ml.appendChild(el("span", "row-time", m.time));
+            gap.appendChild(ml);
+            drawer.appendChild(gap);
+          });
+
+          det.appendChild(drawer);
+
+          det.addEventListener("toggle", function () {
+            if (isCompareCol) return;
+            if (det.open === !!state.openState[sc.id]) return;
+            state.openState[sc.id] = det.open;
+            renderAll();
+          });
+
+          container.appendChild(det);
+        }
+
+        if (sc.standaloneMail) {
+          var sm = sc.standaloneMail;
+          var card = el("div", "mailline standalone v2-host " + sm.action);
+          card.appendChild(createSeamPin(summarizeRows([sm]), variant, card, sc.id, false));
+          card.appendChild(el("span", "arr", sm.action === "send" ? "↗" : "↙"));
+          var smc = el("span", "mcontent");
+          smc.appendChild(el("span", "mpeer", sm.label));
+          if (!isCompareCol) smc.appendChild(el("span", "mfirst", sm.snippet));
+          card.appendChild(smc);
+          card.appendChild(el("span", "row-time", sm.time));
+          container.appendChild(card);
+        }
+
+        if (!isCompareCol && sc.leadMsg) {
+          var lmsg = el("div", "msg fromlead");
+          var lmh = el("div", "mh");
+          lmh.appendChild(el("b", null, sc.leadMsg.author));
+          lmh.appendChild(el("span", null, sc.leadMsg.time));
+          lmsg.appendChild(lmh);
+          var lbub = el("div", "bub");
+          lbub.innerHTML = sc.leadMsg.html;
+          lmsg.appendChild(lbub);
+          container.appendChild(lmsg);
+        }
+      }
+
+      function renderGutterBanner() {
+        var isAfter = state.layout === "after";
+        var banner = el("div", "mk-gutter-banner " + (isAfter ? "after" : "before"));
+        banner.appendChild(el("span", null, isAfter
+          ? "After · 좌측 전용 거터 0px — 배지가 프레임 경계선(seam)에 직접 걸침"
+          : "Before · 좌측 거터 50px 점유 — 대화 폭이 38px 좁아지고 메일 필이 세로로 쌓임"));
+        banner.appendChild(el("code", null, isAfter ? "padding-left: 12px · H:24px" : "padding-left: 50px · H:41px"));
+        return banner;
+      }
+
+      function renderInspectorBaseMetrics() {
+        var m = document.getElementById("mk-ins-metrics");
+        if (!m) return;
+        m.textContent = "";
+        var isAfter = state.layout === "after";
+        var info = VARIANT_INFO[state.variant];
+        var cells = [
+          { k: "좌측 거터 점유", v: isAfter ? "0px (제거)" : "50px (축소)", cls: isAfter ? "ok" : "warn" },
+          { k: "대화 내용 폭", v: isAfter ? "100% 원본" : "-38px 좁아짐", cls: isAfter ? "ok" : "warn" },
+          { k: "클러스터 높이", v: isAfter ? info.heightNote : "최대 41px (세로 팽창)", cls: isAfter ? "ok" : "warn" },
+          { k: "우측 돌출", v: isAfter ? info.reachNote : "거터 내부 고정", cls: "" }
+        ];
+        cells.forEach(function (c) {
+          var box = el("div", "mk-metric");
+          box.appendChild(el("span", "mk-metric-k", c.k));
+          box.appendChild(el("span", "mk-metric-v " + c.cls, c.v));
+          m.appendChild(box);
+        });
+      }
+
+      function updateInspector(metaObj) {
+        state.selectedMeta = metaObj || null;
+        var chip = document.getElementById("mk-ins-chip");
+        var body = document.getElementById("mk-ins-body");
+        if (!chip || !body) return;
+        renderInspectorBaseMetrics();
+
+        if (!metaObj) {
+          chip.textContent = "대기";
+          body.textContent = "";
+          body.appendChild(el("div", "mk-ins-empty", "좌측 경계선 배지에 마우스를 올리거나 클릭하면 스폰 · 유휴 보고 · 메일 메타데이터와 실제 좌표 수치가 표시됩니다."));
+          return;
+        }
+
+        var sum = metaObj.sum;
+        var tags = [];
+        if (sum.agents.length) tags.push("배지 " + sum.agents.length);
+        if (sum.recvCount) tags.push("↙" + sum.recvCount);
+        if (sum.sendCount) tags.push("↗" + sum.sendCount);
+        chip.textContent = tags.join(" · ");
+
+        body.textContent = "";
+        sum.events.forEach(function (ev) {
+          var row = el("div", "mk-ins-row");
+          var icoWrap = el("span", "d-edge-pop-ico");
+          if (ev.type === "agent") {
+            icoWrap.appendChild(createAgentBadge(ev));
+          } else {
+            icoWrap.appendChild(createMailPill(ev.action === "recv" ? 1 : 0, ev.action === "send" ? 1 : 0, true));
+          }
+          row.appendChild(icoWrap);
+
+          var main = el("div", "mk-ins-row-main");
+          var r1 = el("div", "mk-ins-r1");
+          var tagCls = ev.type === "agent"
+            ? (ev.lifecycle === "idle-report" ? "idle" : "spawn")
+            : (ev.action === "send" ? "send" : "recv");
+          var tagTxt = ev.type === "agent"
+            ? (ev.lifecycle === "idle-report" ? "유휴 보고" : "실행 스폰")
+            : (ev.action === "send" ? "전송" : "수신");
+          r1.appendChild(el("span", "mk-ins-tag " + tagCls, tagTxt));
+          r1.appendChild(el("span", null, ev.label));
+          main.appendChild(r1);
+          main.appendChild(el("div", "mk-ins-r2", (harnessName(ev.harness) + " · " + ev.time + " — " + ev.snippet)));
+          row.appendChild(main);
+          body.appendChild(row);
+        });
+      }
+
+      function renderMainPane() {
+        var spec = document.getElementById("mk-spec-summary");
+        var info = VARIANT_INFO[state.variant];
+        var isAfter = state.layout === "after";
+        spec.textContent = "";
+        spec.appendChild(el("span", "mk-spec-pill", info.pill));
+        spec.appendChild(el("span", "mk-width-pill " + (isAfter ? "after" : "before"),
+          isAfter ? "메시지 폭 100% · 거터 0px" : "메시지 폭 -38px · 거터 50px"));
+        spec.appendChild(el("span", "mk-spec-desc", info.desc));
+
+        var card = document.getElementById("ws-convo-card");
+        card.setAttribute("data-variant-scope", state.variant);
+
+        var centries = document.getElementById("centries-main");
+        centries.textContent = "";
+        centries.appendChild(renderGutterBanner());
+        SCENARIOS.forEach(function (sc) {
+          renderScenarioInto(centries, sc, state.variant, false);
+        });
+
+        var expandBtn = document.getElementById("mk-expand-all");
+        var allOpen = SCENARIOS.every(function (s) { return !s.turn || state.openState[s.id]; });
+        expandBtn.textContent = allOpen ? "모든 턴 접기" : "모든 턴 펼치기";
+
+        // Default preview in inspector: Scenario 2 (live + idle pair + C-pill)
+        if (!state.selectedMeta) {
+          var s2 = SCENARIOS[1];
+          updateInspector({ sum: summarizeRows(s2.turn.rows), variant: state.variant, scId: s2.id });
+        } else {
+          renderInspectorBaseMetrics();
+        }
+      }
+
+      function renderCompareGrid() {
+        var grid = document.getElementById("mk-compare-grid");
+        grid.textContent = "";
+        var defs = [
+          { id: "a", title: "V2-A · 코너 겹침", badge: "초슬림 · H:24px", sub: "배지 우하단 모서리에 2단 C-필 살짝 겹침" },
+          { id: "b", title: "V2-B · 우하단 숄더", badge: "무겹침 · H:24px", sub: "배지 우하단 바깥쪽에 밀착 · 아이콘 100% 보존" },
+          { id: "c", title: "V2-C · 미세 겹침·페어", badge: "균형 · H:24px", sub: "4px 미세 겹침 + 라이브/유휴 페어 조합" }
+        ];
+
+        var compareList = SCENARIOS.filter(function (s) { return COMPARE_SCENARIO_IDS.indexOf(s.id) !== -1; });
+
+        defs.forEach(function (col) {
+          var card = el("div", "mk-col-card");
+          card.setAttribute("data-variant-scope", col.id);
+
+          var hd = el("div", "mk-col-head");
+          var tr = el("div", "mk-col-title-row");
+          tr.appendChild(el("span", "mk-col-title", col.title));
+          tr.appendChild(el("span", "mk-col-badge", col.badge));
+          hd.appendChild(tr);
+          hd.appendChild(el("div", "mk-col-sub", col.sub));
+          card.appendChild(hd);
+
+          var body = el("div", "mk-col-body");
+          var convo = el("div", "mk-col-convo");
+          var conv = el("div", "conv");
+          compareList.forEach(function (sc) {
+            renderScenarioInto(conv, sc, col.id, true);
+          });
+          convo.appendChild(conv);
+          body.appendChild(convo);
+          card.appendChild(body);
+          grid.appendChild(card);
+        });
+      }
+
+      function renderAll() {
+        hidePopover();
+        var root = document.documentElement;
+        root.setAttribute("data-theme", state.theme);
+        root.setAttribute("data-variant", state.variant);
+        root.setAttribute("data-layout", state.layout);
+        root.setAttribute("data-view", state.compare ? "compare" : "pane");
+
+        document.querySelectorAll("[data-variant-btn]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-variant-btn") === state.variant && !state.compare));
+        });
+        document.querySelectorAll("[data-layout-btn]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-layout-btn") === state.layout));
+        });
+        document.querySelectorAll("[data-theme-btn]").forEach(function (b) {
+          b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-btn") === state.theme));
+        });
+        document.getElementById("mk-compare-btn").setAttribute("aria-pressed", String(state.compare));
+
+        var paneView = document.getElementById("mk-pane-view");
+        var compareView = document.getElementById("mk-compare-view");
+        if (state.compare) {
+          paneView.hidden = true;
+          compareView.hidden = false;
+          renderCompareGrid();
+        } else {
+          compareView.hidden = true;
+          paneView.hidden = false;
+          renderMainPane();
+        }
+      }
+
+      // ===== Fixed Body-Portal Hover / Click Popover =====
+      function ensurePopover() {
+        if (popEl) return popEl;
+        popEl = document.getElementById("edge-badge-popover");
+        popEl.addEventListener("mouseenter", function () {
+          if (popHideTimer) { clearTimeout(popHideTimer); popHideTimer = 0; }
+        });
+        popEl.addEventListener("mouseleave", function () {
+          if (!popPinned) scheduleHidePopover();
+        });
+        return popEl;
+      }
+
+      function positionPopover(pop, anchor) {
+        if (!pop || !anchor) return;
+        var r = anchor.getBoundingClientRect();
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        var pw = pop.offsetWidth || 340;
+        var ph = pop.offsetHeight || 200;
+        var left = Math.min(Math.max(12, r.right + 10), Math.max(12, vw - pw - 12));
+        var top = Math.min(Math.max(12, r.top - 8), Math.max(12, vh - ph - 12));
+        pop.style.left = Math.round(left) + "px";
+        pop.style.top = Math.round(top) + "px";
+      }
+
+      function hidePopover() {
+        if (popHideTimer) { clearTimeout(popHideTimer); popHideTimer = 0; }
+        if (popOwner) popOwner.setAttribute("aria-expanded", "false");
+        popOwner = null;
+        popPinned = false;
+        if (popEl) popEl.hidden = true;
+      }
+
+      function scheduleHidePopover() {
+        if (popHideTimer) clearTimeout(popHideTimer);
+        popHideTimer = setTimeout(function () {
+          popHideTimer = 0;
+          if (!popPinned) hidePopover();
+        }, 160);
+      }
+
+      function showPopover(btn, pinned) {
+        if (popHideTimer) { clearTimeout(popHideTimer); popHideTimer = 0; }
+        var meta = metaMap.get(btn);
+        if (!meta || !meta.sum || !meta.sum.events.length) return;
+        var pop = ensurePopover();
+        if (popOwner && popOwner !== btn) popOwner.setAttribute("aria-expanded", "false");
+        popOwner = btn;
+        if (pinned) popPinned = true;
+        btn.setAttribute("aria-expanded", "true");
+
+        var sum = meta.sum;
+        pop.textContent = "";
+
+        var hd = el("div", "d-edge-pop-hd");
+        hd.appendChild(el("span", null, "서브에이전트 · 메일 활동"));
+        var scopeParts = [];
+        var liveCnt = sum.agents.filter(function (a) { return a.lifecycle !== "idle-report"; }).length;
+        var idleCnt = sum.agents.filter(function (a) { return a.lifecycle === "idle-report"; }).length;
+        if (liveCnt) scopeParts.push("스폰 " + liveCnt);
+        if (idleCnt) scopeParts.push("유휴 보고 " + idleCnt);
+        if (sum.mails.length) scopeParts.push("메일 " + sum.mails.length);
+        hd.appendChild(el("span", "d-edge-pop-scope", scopeParts.join(" · ")));
+        pop.appendChild(hd);
+
+        var list = el("div", "d-edge-pop-list");
+        sum.events.forEach(function (ev) {
+          var item = el("button", "d-edge-pop-item");
+          item.type = "button";
+
+          var icoSlot = el("span", "d-edge-pop-ico");
+          if (ev.type === "agent") {
+            icoSlot.appendChild(createAgentBadge(ev));
+          } else {
+            icoSlot.appendChild(createMailPill(ev.action === "recv" ? 1 : 0, ev.action === "send" ? 1 : 0, true));
+          }
+          item.appendChild(icoSlot);
+
+          var main = el("span", "d-edge-pop-main");
+          var r1 = el("span", "d-edge-pop-r1");
+          var tagCls = ev.type === "agent"
+            ? (ev.lifecycle === "idle-report" ? "idle" : "spawn")
+            : (ev.action === "send" ? "send" : "recv");
+          var tagTxt = ev.type === "agent"
+            ? (ev.lifecycle === "idle-report" ? "유휴 보고" : "스폰")
+            : (ev.action === "send" ? "전송" : "수신");
+          r1.appendChild(el("span", "mk-ins-tag " + tagCls, tagTxt));
+          r1.appendChild(el("span", "d-edge-pop-name", ev.label));
+          r1.appendChild(el("span", "d-edge-pop-state", (STATE_LABELS[ev.state] || ev.state) + " · " + ev.time));
+          main.appendChild(r1);
+          main.appendChild(el("span", "d-edge-pop-r2", ev.snippet || harnessName(ev.harness)));
+          item.appendChild(main);
+
+          if (meta.scId && !state.compare) {
+            item.addEventListener("click", function (e) {
+              e.preventDefault();
+              e.stopPropagation();
+              state.openState[meta.scId] = true;
+              hidePopover();
+              renderAll();
+            });
+          }
+          list.appendChild(item);
+        });
+        pop.appendChild(list);
+
+        var foot = el("div", "d-edge-pop-foot");
+        foot.appendChild(el("span", null, !state.compare && meta.scId ? "클릭 시 해당 턴 펼침" : "경계선 걸침 · 세로 팽창 0px"));
+        foot.appendChild(el("span", null, "V2-" + meta.variant.toUpperCase()));
+        pop.appendChild(foot);
+
+        pop.hidden = false;
+        positionPopover(pop, btn);
+      }
+
+      function bindControls() {
+        document.querySelectorAll("[data-variant-btn]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.variant = btn.getAttribute("data-variant-btn");
+            state.compare = false;
+            renderAll();
+          });
+        });
+
+        document.querySelectorAll("[data-layout-btn]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.layout = btn.getAttribute("data-layout-btn");
+            renderAll();
+          });
+        });
+
+        document.querySelectorAll("[data-theme-btn]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.theme = btn.getAttribute("data-theme-btn");
+            renderAll();
+          });
+        });
+
+        document.getElementById("mk-compare-btn").addEventListener("click", function () {
+          state.compare = !state.compare;
+          renderAll();
+        });
+
+        document.getElementById("mk-expand-all").addEventListener("click", function () {
+          var allOpen = SCENARIOS.every(function (s) { return !s.turn || state.openState[s.id]; });
+          SCENARIOS.forEach(function (s) {
+            if (s.turn) state.openState[s.id] = !allOpen;
+          });
+          renderAll();
+        });
+
+        document.addEventListener("pointerdown", function (e) {
+          if (!popEl || popEl.hidden) return;
+          if (popEl.contains(e.target)) return;
+          if (popOwner && popOwner.contains(e.target)) return;
+          hidePopover();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape" && popEl && !popEl.hidden) hidePopover();
+        });
+
+        window.addEventListener("resize", function () {
+          if (popEl && !popEl.hidden && popOwner) positionPopover(popEl, popOwner);
+        });
+      }
+
+      bindControls();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
