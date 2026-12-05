@@ -23,6 +23,7 @@ SEL[".doc-frame:not(.doc-frame-next)"] = function (n) { return isFrame(n) && !n.
 SEL[".doc-frame"] = function (n) { return isFrame(n); };
 SEL["div.doc-frame[data-srcdoc], div.doc-frame[data-mockup-src]"] = function (n) { return isFrame(n, "DIV") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src")); };
 SEL["iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src]"] = function (n) { return isFrame(n, "IFRAME") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src")); };
+	SEL["iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame"] = function (n) { return isFrame(n, "IFRAME") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src") || n.classList.contains("mockup-frame")); };
 SEL['iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next)'] = function (n) { return isFrame(n, "IFRAME") && entry(n) && !n.classList.contains("doc-frame-next"); };
 SEL['div.doc-frame[data-doc-key^="entry:"]'] = function (n) { return isFrame(n, "DIV") && entry(n); };
 function frames(n) { return (n.tagName === "IFRAME" ? [n] : []).concat(walk(n, []).filter(function (c) { return c.tagName === "IFRAME"; })); }
