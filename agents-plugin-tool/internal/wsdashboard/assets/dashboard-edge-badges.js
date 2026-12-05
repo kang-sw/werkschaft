@@ -175,6 +175,15 @@
       var sum = carrier.querySelector(":scope > summary");
       if (sum && sum.classList && sum.classList.contains("au-fail")) action = "fail";
     }
+    // Child lifecycle reports also carry recv for the mail counter. Preserve
+    // their agent identity without turning ordinary mailbox traffic into spawns.
+    var reportEvent = !!(carrier.closest && carrier.closest('.child-report, .agent-note[data-wake-cause="subagent_done"], .agent-note[data-wake-cause="subagent_failed"]'));
+    var toolName = carrier.querySelector(".au-tool");
+    var fullToolName = toolName ? toolName.getAttribute("title") || toolName.textContent : "";
+    var isSpawn = action === "spawn" || (action === "fail" && /agent[_.]spawn(?:_playbook)?$/.test(fullToolName));
+    var mailAction = action === "send" || action === "recv" ? action :
+      action === "fail" && /mailbox[_.]send$/.test(fullToolName) ? "send" :
+      action === "fail" && !fullToolName && !isSpawn ? "recv" : "";
     var lookupId = id.replace(/^(?:agent|id):/, "");
     var liveInfo = lookup[id] || lookup[lookupId] || null;
     if (liveInfo) id = liveInfo.id || lookupId;
@@ -188,9 +197,13 @@
     else if (perm) state = "permission";
     else if (action === "fail") state = "failed";
     else if (liveInfo) state = liveInfo.state || "idle";
+    if (reportEvent && action === "recv") state = "idle";
     var label = (liveInfo && liveInfo.label) || role || id || (pending ? edgeT("js.edge.pending") : edgeT("js.edge.unknown"));
     return {
       action: action,
+      spawnEvent: isSpawn,
+      reportEvent: reportEvent,
+      mailAction: mailAction,
       id: id,
       hudId: liveInfo ? liveInfo.id : "",
       replyId: liveInfo ? liveInfo.replyId : "",
@@ -198,7 +211,7 @@
       role: role,
       label: label,
       state: state,
-      live: !!(liveInfo && liveInfo.live),
+      live: !!(liveInfo && liveInfo.live && !reportEvent),
       inPanel: !!(liveInfo && liveInfo.inPanel),
       pending: pending,
       perm: perm,
@@ -247,6 +260,7 @@
           state: ev.state,
           live: ev.live,
           inPanel: ev.inPanel,
+          reportEvent: ev.reportEvent,
           pending: ev.pending,
           perm: ev.perm
         };
@@ -257,6 +271,7 @@
         if (ev.state === "failed" || ev.action === "fail") d.state = "failed";
         else if (ev.perm || ev.state === "permission") d.state = "permission";
         else if ((ev.state === "thinking" || ev.state === "tool") && d.state !== "failed") d.state = ev.state;
+        if (ev.reportEvent) d.reportEvent = true;
         if (ev.live) d.live = true;
         if (ev.inPanel) d.inPanel = true;
       }
@@ -283,6 +298,7 @@
   function edgeSummarySig(kind, sum) {
     var lang = typeof wsI18n === "object" && wsI18n ? wsI18n.lang : "";
     var parts = [kind, sum.dominantAction, sum.overflow, sum.hasFail ? 1 : 0, sum.hasLive ? 1 : 0, sum.hasPerm ? 1 : 0, lang];
+    sum.events.forEach(function (ev) { parts.push([ev.action, ev.spawnEvent, ev.reportEvent, ev.mailAction, ev.id, ev.state, ev.live].join(":")); });
     sum.distinct.forEach(function (d) {
       parts.push([d.id || "p", d.harness, d.state, d.inPanel ? 1 : 0].join(":"));
     });
@@ -323,21 +339,37 @@
     btn.textContent = "";
     var badges = edgeEl("span", "d-edge-badges" +
       (sum.visible.length === 2 && sum.overflow === 0 ? " d-edge-pair" : (sum.visible.length >= 3 || sum.overflow > 0) ? " d-edge-stacked" : ""));
-    sum.visible.forEach(function (d) {
+    var spawnIds = Object.create(null);
+    sum.events.forEach(function (ev) { if (ev.reportEvent || ev.action === "spawn" || (ev.action === "fail" && ev.spawnEvent)) spawnIds[ev.id || "pending"] = true; });
+    var spawns = sum.distinct.filter(function (d) { return spawnIds[d.id || "pending"]; });
+    var spawnVisible = spawns.slice(0, 2);
+    badges.className = "d-edge-badges" + (spawnVisible.length === 2 ? " d-edge-pair" : "");
+    var spawnOverflow = spawns.length - spawnVisible.length;
+    spawnVisible.forEach(function (d) {
       var b = edgeEl("span", "d-edge-badge", edgeHarnessCode(d.harness, d.pending));
+      b.setAttribute("data-lifecycle", d.reportEvent || d.state === "idle" || d.state === "ended" ? "idle-report" : "spawn");
       if (d.harness) b.setAttribute("data-h", d.harness);
       if (d.pending) b.setAttribute("data-pending", "1");
       if (d.state && d.state !== "ended" && d.state !== "idle" && d.state !== "pending") b.setAttribute("data-state", d.state);
       badges.appendChild(b);
     });
-    btn.appendChild(badges);
-    if (sum.overflow > 0) {
-      btn.appendChild(edgeEl("span", "d-edge-plus", "+" + sum.overflow));
+    if (spawns.length) { btn.appendChild(badges); btn.classList.add("d-edge-has-agents"); }
+    if (spawnOverflow > 0) {
+      btn.appendChild(edgeEl("span", "d-edge-plus", "+" + spawnOverflow));
     }
-    var act = edgeEl("span", "d-edge-act", EDGE_ACT_GLYPH[sum.dominantAction] || "\u2193");
-    act.setAttribute("data-act", sum.dominantAction);
-    act.setAttribute("aria-hidden", "true");
-    btn.appendChild(act);
+    var sends = sum.events.filter(function (ev) { return ev.mailAction === "send"; }).length;
+    var recvs = sum.events.filter(function (ev) { return ev.mailAction === "recv"; }).length;
+    if (sends || recvs) {
+      var pill = edgeEl("span", "d-edge-mail-pill" + (sends && recvs ? "" : " d-edge-single-dir"));
+      pill.setAttribute("aria-hidden", "true");
+      [["recv", recvs, "↙"], ["send", sends, "↗"]].forEach(function (row) {
+        if (!row[1]) return;
+        var count = edgeEl("span", "d-edge-mail-count", row[2] + row[1]);
+        count.setAttribute("data-act", row[0]);
+        pill.appendChild(count);
+      });
+      btn.appendChild(pill);
+    }
   }
 
   function edgeCreateClusterBtn() {
@@ -431,30 +463,10 @@
     }
     var drawer = detailsEl.querySelector(":scope > [data-conv-turn-drawer]");
     var head = detailsEl.querySelector("summary .d-turn-head");
-    if (!detailsEl.open) {
-      var events = drawer ? edgeCollectCarriers(drawer, lookup) : [];
-      if (events.length) {
-        var sum = edgeSummarizeEvents(events);
-        edgeEnsureSibling(siblingRef, "turn", sum, detailsEl, activeSiblings);
-        edgeSyncOptBStrip(head, sum);
-      } else {
-        edgeSyncOptBStrip(head, null);
-      }
-      return;
-    }
-    // Open turn: no turn-level badge or Option B strip; attach per-row sticky badges inside drawer.
-    edgeSyncOptBStrip(head, null);
-    if (!drawer) return;
-    drawer.querySelectorAll("li").forEach(function (li) {
-      var call = li.querySelector(":scope > details.au-call-details[data-agent-action]");
-      if (!call) return;
-      var ev = edgeEventFromCarrier(call, lookup);
-      if (ev) edgeEnsureTrack(li, "row", edgeSummarizeEvents([ev]), li, activeTracks);
-    });
-    drawer.querySelectorAll(".d-turn-mail-gap").forEach(function (gap) {
-      var evs = edgeCollectCarriers(gap, lookup);
-      if (evs.length) edgeEnsureTrack(gap, "row", edgeSummarizeEvents(evs), gap, activeTracks);
-    });
+    var events = drawer ? edgeCollectCarriers(drawer, lookup) : [];
+    var sum = events.length ? edgeSummarizeEvents(events) : null;
+    if (sum) edgeEnsureSibling(siblingRef, "turn", sum, detailsEl, activeSiblings);
+    edgeSyncOptBStrip(head, detailsEl.open ? null : sum);
   }
 
   function edgeSyncContainer(box, lookup, activeTracks, activeSiblings) {
@@ -531,7 +543,20 @@
         else edgeEnsureSibling(c, "row", dSum, c, activeSiblings);
         return;
       }
-      if (c.matches && c.matches(".au-tools")) {
+      if (c.matches && c.matches(".d-edge-row-wrap")) c = c.querySelector(".au-tools");
+      if (c && c.matches && c.matches("details.au-tools")) {
+        var toolEvents = edgeCollectCarriers(c, lookup);
+        if (toolEvents.length) {
+          if (!c.parentNode.classList.contains("d-edge-row-wrap")) {
+            var wrap = edgeEl("div", "d-edge-row-wrap");
+            c.parentNode.insertBefore(wrap, c);
+            wrap.appendChild(c);
+          }
+          edgeEnsureSibling(c, "row", edgeSummarizeEvents(toolEvents), c, activeSiblings);
+        }
+        return;
+      }
+      if (c && c.matches && c.matches(".au-tools")) {
         c.querySelectorAll("li").forEach(function (li) {
           var call = li.querySelector(":scope > details.au-call-details[data-agent-action]");
           if (!call) return;

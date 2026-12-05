@@ -68,9 +68,10 @@ async function idle(frame) {
           }};
         }});
     }, sceneryURL);
-    // Initial onboarding traffic belongs to Home; count only after the custom
-    // scenery-OFF launcher is mounted and all initial requests have settled.
-    await launcherPage.waitForLoadState('networkidle');
+    // The launcher keeps the dashboard's /rail/events WebSocket open, so
+    // networkidle is unreachable. DOM readiness plus the bounded idle probe
+    // below is the relevant settled point for this weather-off assertion.
+    await launcherPage.waitForLoadState('domcontentloaded');
     weatherReads=moduleReads=0;
     await idle(launcher);
     assert.equal(await launcher.evaluate(()=>localStorage.getItem('ws.gallery.scenery.v1')),null);

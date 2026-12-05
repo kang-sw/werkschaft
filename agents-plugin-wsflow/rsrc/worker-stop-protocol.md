@@ -51,7 +51,9 @@ the resolved paths plus any paths its refusal names.
   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small",
   authority: "read-only")`; on a capability miss, render
   `{{.McpNamespace}}/playbook.render(name: "explore")` and start it with
-  `{{.McpNamespace}}/agent.spawn(authority: "read-only")` when advertised,
+  `{{.McpNamespace}}/agent.spawn(system_prompt_path: <rendered path>, tier: <returned tier>,
+  authority: "read-only")` when advertised, using the returned role tier
+  or explicit `<harness>.<size>` / `@lead.<size>`,
   otherwise run a bounded local search yourself or report the open scope)
   <!-- ws:hosted-only:end -->
   instead of guessing or spending implementation context; do a

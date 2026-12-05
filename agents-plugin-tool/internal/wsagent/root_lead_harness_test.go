@@ -213,13 +213,16 @@ func TestTierRoutingDynamicTokenRefusal(t *testing.T) {
 	h := rootRoutingHarness(t, BackendClaude)
 	setTierAliases(t, h.config.Config, "bad=@lead.large good=codex.small")
 	resolver := NewTierBindingResolver(h.config.Config, h.runner.opts.Backends)
-	for _, token := range []string{"@lead.large", "@caller.small", "@other.large", "bad"} {
+	for _, token := range []string{"@lead.*", "@lead.haiku", "@lead", "@caller.*", "@caller.small", "@other.large", "bad"} {
 		_, _, _, err := h.runner.resolveTier(h.leadCaller(), token)
 		agentRefused(t, err, http.StatusBadRequest, "agent.tier_routing", "pointer targets")
 		_, err = h.runner.companionExplicitTier(h.config.Config, token, BackendClaude, resolver)
 		if err == nil || !strings.Contains(err.Error(), "agent.tier_routing") || !strings.Contains(err.Error(), "pointer targets") {
 			t.Fatalf("companion %q = %v", token, err)
 		}
+	}
+	if _, err := h.runner.companionExplicitTier(h.config.Config, "@lead.large", BackendClaude, resolver); err == nil {
+		t.Fatal("companion accepted direct lead tier")
 	}
 	if harness, _, _, err := h.runner.resolveTier(h.leadCaller(), "good"); err != nil || harness != BackendCodex {
 		t.Fatalf("unrelated alias = %s, %v", harness, err)

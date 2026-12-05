@@ -40,6 +40,10 @@ func (s *Server) maybeRouteDynamicTier(
 	req wsagent.AgentSpawnRequest,
 	loadTiers func() (wsagent.AgentTiers, error),
 ) string {
+	strict := s.rejectBareSpawnTier(sessionKey)
+	if strict && wsconfig.NormalizedTier(req.Tier) != "" {
+		return req.Tier
+	}
 	if s.ephemeralPool == nil {
 		return req.Tier
 	}
@@ -51,6 +55,15 @@ func (s *Server) maybeRouteDynamicTier(
 	tiers, err := loadTiers()
 	if err != nil {
 		return req.Tier
+	}
+	if strict {
+		native := make([]wsagent.AgentTierEntry, 0, len(tiers.Native))
+		for _, entry := range tiers.Native {
+			if wsconfig.NormalizedTier(entry.Tier) == "" {
+				native = append(native, entry)
+			}
+		}
+		tiers.Native = native
 	}
 	candidates := allowedDynamicTierCandidates(tiers)
 	if len(candidates) == 0 {

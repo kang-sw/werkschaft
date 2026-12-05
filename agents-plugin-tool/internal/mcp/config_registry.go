@@ -270,6 +270,15 @@ var keepAwakeDuringTurnsKey = declaredConfigKey{
 // keepAwakeDuringTurnsHelp is the knob's help text in config.list.
 const keepAwakeDuringTurnsHelp = "Keep this computer from idle system sleep while any hosted lead or spawned agent turn runs (builtin false). The dashboard daemon holds one idle-sleep assertion from the first live turn to the last, on macOS (the system caffeinate helper) and Windows; elsewhere it has no effect. Display sleep and sleep you ask for, including closing a laptop lid, stay under the operating system's control. Idle sessions, queued messages and background jobs outside a turn do not count. Applies at once to turns already running. Global-only."
 
+var rejectBareSpawnTierKey = declaredConfigKey{
+	Key:          wsconfig.ItemAgentRejectBareSpawnTier,
+	Type:         declaredTypeBoolean,
+	Description:  "When true, agent.spawn and plain agent.spawn_batch items reject bare small, medium, large, and xlarge tiers. Use role tiers or explicit harness prefixes, including @lead.<size>. Builtin false; defaults to global scope.",
+	DefaultScope: wsconfig.ScopeGlobal,
+	Default:      "false",
+	DefaultValue: false,
+}
+
 // tierRoutingDynamicKey types agent.tier_routing_dynamic as a boolean.
 var tierRoutingDynamicKey = declaredConfigKey{
 	Key:          wsconfig.ItemAgentTierRoutingDynamic,
@@ -672,6 +681,17 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		}},
 		NoAgentVisible: true,
 		ResolverBacked: true,
+	},
+	{
+		Key:                   wsconfig.ItemAgentRejectBareSpawnTier,
+		WriterTool:            "config.tune",
+		ResetTool:             "config.tune",
+		SelectorFields:        []tuningField{{Name: "scope", Description: "Storage scope; defaults to global.", Enum: wsconfig.ScopeSchemaEnum()}},
+		ValueFields:           []tuningField{{Name: "value", Description: "true or false. Omit when reset is true.", Enum: []string{"true", "false"}}},
+		NoAgentVisible:        true,
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+		Declared:              &rejectBareSpawnTierKey,
 	},
 	{
 		Key:        wsconfig.ItemAgentTierRoutingDynamic,
