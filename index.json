@@ -512,7 +512,14 @@
       "registered_at": "2026-12-05T13:42:18Z"
     },
     "261205-feat-ops-role-group-and-ops-runner-playbook": {
-      "registered_at": "2026-12-05T11:05:11Z"
+      "registered_at": "2026-12-05T11:05:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T14:24:28Z"
+      }
     },
     "261205-feat-retention-180d-usage-rollup-and-compaction-native-discard": {
       "registered_at": "2026-12-05T10:27:38Z",
@@ -543,19 +550,6 @@
         "touched_at": "2026-12-05T11:23:43Z",
         "impl": {
           "branch": "impl/develop/rigor-chaos-imply"
-        }
-      }
-    },
-    "261205-feat-two-bone-ik-continuity-and-deterministic-hysteresis": {
-      "registered_at": "2026-12-05T12:54:57Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T13:25:57Z",
-        "impl": {
-          "branch": "impl/develop/twins-comma-santa"
         }
       }
     },
