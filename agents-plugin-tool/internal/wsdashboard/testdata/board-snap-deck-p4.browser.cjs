@@ -124,7 +124,7 @@ function buildTopicHtml(i, opts = {}) {
         <span class="tstate">${st}</span>
       </div>
       <div class="tsub"><div class="trecap"><span class="rat">L04:20 · just now — </span><div class="rtext">${bodyNote}</div></div></div>
-      <textarea class="tnote" data-topic="topic-${i}" hidden></textarea>
+      <button class="tnote-toggle" data-topic="topic-${i}" data-bpc-key="topic:topic-${i}">Note</button><div class="bpc-pill-slot" data-bpc-key="topic:topic-${i}"></div>
     </div>
     ${frameBlock}
     ${historyBlock}
@@ -140,6 +140,7 @@ function buildFixtureHtml(opts = {}) {
   const topicCount = opts.topicCount || 18;
   const css = [
     readAsset(WSW, 'page.css'),
+    readAsset(WSW, 'page-bpc.css'),
     readAsset(WSW, 'page-items.css'),
     readAsset(WSW, 'page-panels.css'),
     readAsset(WSW, 'page-stream.css'),
@@ -246,9 +247,11 @@ function buildBootstrapScript(opts = {}) {
     'dashboard-board-staging.js',
   ].map(f => readAsset(WSD, f)).join('');
 
+  const answerFns = readAsset(WSD, 'dashboard.js').match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
   const savedCards = opts.savedCards || { topics: [], cards: [] };
 
   return [
+    readAsset(WSW, 'board-popup-composer.js'),
     galleryJs,
     previewJs,
     cardsJs,
@@ -341,32 +344,7 @@ function buildBootstrapScript(opts = {}) {
         var d = e.target;
         if (d && d.tagName === "DETAILS" && d.hasAttribute("data-key")) openState[d.getAttribute("data-key")] = !!d.open;
       }, true);
-      function readAnswers(el) {
-        var out = {};
-        if (!el || !el.querySelectorAll) return out;
-        q(".tnote[data-topic]", el).forEach(function (note) {
-          if (note.value || !note.hidden) out["t:" + note.getAttribute("data-topic")] = { note: note.value, noteOpen: !note.hidden };
-        });
-        q("textarea.note[data-id]", el).forEach(function (note) {
-          if (note.value) out[note.getAttribute("data-id")] = { note: note.value, noteOpen: !note.hidden };
-        });
-        return out;
-      }
-      function writeAnswers(el, saved) {
-        if (!el || !saved || !el.querySelectorAll) return;
-        q(".tnote[data-topic]", el).forEach(function (note) {
-          var s = saved["t:" + note.getAttribute("data-topic")];
-          if (!s) return;
-          note.value = s.note || "";
-          if (s.noteOpen) note.hidden = false;
-        });
-        q("textarea.note[data-id]", el).forEach(function (note) {
-          var s = saved[note.getAttribute("data-id")];
-          if (!s) return;
-          note.value = s.note || "";
-          if (s.noteOpen) note.hidden = false;
-        });
-      }
+      ${answerFns}
       function boardKeep() { return { h: { apply: function () {} }, scroller: function () { return $("bcol"); } }; }
       function boardRecordPending() {}
       function boardPendingBadge() {}
@@ -1027,22 +1005,20 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
     }, stashedHtml10);
     assert.ok(capsuleCount >= 1, '(g) bindCapsuleNotes invoked on stashed hydration');
 
-    // (c) .tnote draft in .tophead exempts topic from collapse and survives SSE update
+    // (c) Stored topic draft exempts topic from collapse and survives SSE update
     const tnoteCheck = await page.evaluate(() => {
       const t11 = document.getElementById('topic-11');
       window.WsBoardAnchor.select(t11, { smooth: false });
-      const tn = t11.querySelector('textarea.tnote[data-topic="topic-11"]');
-      tn.hidden = false;
-      tn.value = 'Draft topic note must survive';
+      window.WsBoardNotes.set('topic:topic-11', {text:'Draft topic note must survive'});
       // Move far away to topic-1
       window.WsBoardAnchor.select(document.getElementById('topic-1'), { smooth: false });
       return {
         exemptFromCollapse: !t11.hasAttribute('data-wb-virtual'),
-        draftIntact: t11.querySelector('textarea.tnote[data-topic="topic-11"]').value === 'Draft topic note must survive',
+        draftIntact: window.WsBoardNotes.getText('topic:topic-11') === 'Draft topic note must survive',
       };
     });
-    assert.equal(tnoteCheck.exemptFromCollapse, true, '(c) open/non-empty .tnote in .tophead exempts topic from collapse');
-    assert.equal(tnoteCheck.draftIntact, true, '(c) .tnote draft preserved across far scroll');
+    assert.equal(tnoteCheck.exemptFromCollapse, true, '(c) stored topic note exempts topic from collapse');
+    assert.equal(tnoteCheck.draftIntact, true, '(c) stored topic draft preserved across far scroll');
 
     // (d) Open -> closed topic SSE stash + hydrate respects forgetOpen()
     await page.evaluate(() => {

@@ -84,7 +84,7 @@ function buildTopicHtml(i, opts = {}) {
   const askBlock = opts.withAsk
     ? `<div class="tbody"><div class="card policy" id="item-${i}01" data-id="${i}01">
         <div class="head"><span class="id">#${i}01</span><span class="title">Ask question for Topic ${i}</span></div>
-        <textarea class="note" placeholder="Write answer note"></textarea>
+        <button class="note-toggle" data-bpc-key="item:${i}01">Note</button><div class="bpc-pill-slot" data-bpc-key="item:${i}01"></div>
       </div></div>`
     : '';
 
@@ -133,7 +133,7 @@ function buildTopicHtml(i, opts = {}) {
         <span class="tstate">discussing</span>
       </div>
       <div class="tsub"><div class="trecap"><div class="rtext">${bodyNote}</div></div></div>
-      <textarea class="tnote" data-topic="${tid}" hidden></textarea>
+      <button class="tnote-toggle" data-topic="${tid}" data-bpc-key="topic:${tid}">Note</button><div class="bpc-pill-slot" data-bpc-key="topic:${tid}"></div>
     </div>
     ${frameBlock}
     ${askBlock}
@@ -144,6 +144,7 @@ function buildTopicHtml(i, opts = {}) {
 function buildFixtureHtml(topicCount = 14) {
   const css = [
     readAsset(WSW, 'page.css'),
+    readAsset(WSW, 'page-bpc.css'),
     readAsset(WSW, 'page-items.css'),
     readAsset(WSW, 'page-panels.css'),
     readAsset(WSW, 'page-stream.css'),
@@ -236,6 +237,7 @@ function buildBootstrapScript(savedCards) {
   const applySentMatch = composerStatusJs.match(/\n  var sentSig = null;[\s\S]*?\n  function applySent\(force\) \{[\s\S]*?\n  \}/);
   assert.ok(boardItemMatch, 'production boardItem found');
   assert.ok(applySentMatch, 'production applySent found');
+  const answerFns = readAsset(WSD, 'dashboard.js').match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
   const streamBundle = [
     readAsset(WSW, 'stream.js'),
     readAsset(WSW, 'stream-navigation.js'),
@@ -245,6 +247,7 @@ function buildBootstrapScript(savedCards) {
   ].join('\n');
 
   return [
+    readAsset(WSW, 'board-popup-composer.js'),
     galleryJs,
     previewJs,
     cardsJs,
@@ -323,36 +326,7 @@ function buildBootstrapScript(savedCards) {
       function bindCapsuleNotes() {}
       function loadClosed() { return Promise.resolve(false); }
       function readItem() { return null; }
-      function pickKey(b) { return (b.getAttribute("data-opt") || "") + "|" + (b.getAttribute("data-v") || ""); }
-      function readAnswers(el) {
-        var out = {};
-        if (!el || !el.querySelectorAll) return out;
-        q(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]", el).forEach(function (item) {
-          var s = {}, note = item.querySelector("textarea.note");
-          if (note && note.value) s.note = note.value;
-          if (note && !note.hidden) s.noteOpen = true;
-          if (s.note || s.noteOpen) out[item.getAttribute("data-id")] = s;
-        });
-        q(".tnote[data-topic]", el).forEach(function (note) {
-          if (note.value || !note.hidden) out["t:" + note.getAttribute("data-topic")] = { note: note.value, noteOpen: !note.hidden };
-        });
-        return out;
-      }
-      function writeAnswers(el, saved) {
-        if (!el || !saved || !el.querySelectorAll) return;
-        q(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]", el).forEach(function (item) {
-          var s = saved[item.getAttribute("data-id")];
-          if (!s) return;
-          var note = item.querySelector("textarea.note");
-          if (note && (s.note || s.noteOpen)) { note.value = s.note || ""; note.hidden = false; }
-        });
-        q(".tnote[data-topic]", el).forEach(function (note) {
-          var s = saved["t:" + note.getAttribute("data-topic")];
-          if (!s) return;
-          note.value = s.note || "";
-          if (s.noteOpen) note.hidden = false;
-        });
-      }
+      ${answerFns}
       function shParentDoc() { return doc; }
       function go() {}
       function postDoc(f, msg) { try { if (f && f.contentWindow) f.contentWindow.postMessage(msg, "*"); } catch (e) {} }
@@ -416,13 +390,17 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       await page.waitForTimeout(350);
     }
 
-    // Focus the ask textarea inside the folded, frame-backed preview, type, and place caret mid-text.
+    // Focus the body popup anchored to the folded, frame-backed preview, type, and place caret mid-text.
     const before = await page.evaluate((tid) => {
       const live = window.WsOverview.previewNode();
       if (!live || live.id !== tid) return { ok: false, reason: 'not previewing' };
-      const ta = live.querySelector('textarea.note');
+      const item = live.querySelector('.card[data-id]'), key = 'item:' + item.getAttribute('data-id');
+      const popup = window.BoardPopupComposer.shared();
+      popup.open({key, kind:'item', topic:tid, title:'Note', anchorEl:item.querySelector('.note-toggle'), anchorSelector:'[data-bpc-key="' + key + '"]', onInput:state => window.WsBoardNotes.set(key, {text:state.text, topic:tid})});
+      const ta = popup.getTextarea();
       ta.focus();
       ta.value = 'hello world draft';
+      ta.dispatchEvent(new Event('input',{bubbles:true}));
       ta.setSelectionRange(5, 5);
       return {
         ok: true,
@@ -449,7 +427,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     const after = await page.evaluate((html) => {
       window.__testApi.swapBoard('h-sse-8', html);
       const live = window.WsOverview.previewNode();
-      const ta = live && live.querySelector('textarea.note');
+      const ta = window.BoardPopupComposer.shared().getTextarea();
       return {
         hasOverviewLive: !!(live && live.hasAttribute('data-overview-live')),
         bodyHeight: live ? live.querySelector('.tbody').getBoundingClientRect().height : 0,
@@ -465,7 +443,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     assert.ok(after.bodyHeight > 0, 'Quick Look preview body must stay visible (not refolded)');
     assert.equal(after.streamText, 'IndependentUnrelatedRowUpdate-v2', 'SSE update applied to unrelated row');
     assert.equal(after.value, 'hello world draft', 'typed draft value preserved');
-    assert.equal(after.focused, true, 'active focus preserved on ask textarea');
+    assert.equal(after.focused, true, 'active focus preserved in body popup');
     assert.equal(after.start, 5, 'caret selectionStart preserved');
     assert.equal(after.end, 5, 'caret selectionEnd preserved');
     assert.deepEqual(errors, []);
@@ -900,8 +878,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
           for (const idx of exemptIndices) {
             const sec = allTopics[idx];
             window.WsBoardVirtual.hydrate(sec, { immediate: false });
-            const tn = sec.querySelector('.tnote[data-topic]');
-            if (tn) { tn.hidden = false; tn.value = 'Draft on ' + sec.id; }
+            window.WsBoardNotes.set('topic:' + sec.getAttribute('data-topic'), {text:'Draft on ' + sec.id});
           }
           window.WsBoardAnchor.settle();
 

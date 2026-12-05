@@ -205,14 +205,12 @@ var histCommented = makeEl("div", {
     makeEl("div", { className: "cmquote", text: "earlier note" })
   ]
 });
-var policyNote = makeEl("textarea", { className: "wsc-backing", value: "" });
 var policyCard = makeEl("div", {
   className: "card policy",
   attrs: { "data-id": "01" },
   children: [
     makeEl("div", { className: "head", children: [makeEl("span", { className: "title", text: "Reasked policy" })] }),
-    makeEl("button", { className: "opt", attrs: { "data-opt": "a", "aria-pressed": "false" } }),
-    policyNote
+    makeEl("button", { className: "opt", attrs: { "data-opt": "a", "aria-pressed": "false" } })
   ]
 });
 board.appendChild(histCommented);
@@ -309,7 +307,7 @@ var wrap1 = chip1.parentNode;
 check("open starts filled with empty cap-val", [wrap1.getAttribute("data-wb-state"), wrap1.hasAttribute("data-wb-empty"), chip1.querySelector(".wbupdate-cap-val").textContent], ["open", false, ""]);
 
 // Note-only stays filled (no choice).
-policyNote.value = "only a comment";
+window.WsBoardNotes.set("item:01", {text:"only a comment"});
 syncWbUpdateItems(["1"], { "1": { openEl: policyCard, skipVirtual: true } });
 check("note-only stays filled with no value badge", [wrap1.getAttribute("data-wb-state"), wrap1.hasAttribute("data-wb-empty"), chip1.querySelector(".wbupdate-cap-val").textContent], ["staged", false, ""]);
 

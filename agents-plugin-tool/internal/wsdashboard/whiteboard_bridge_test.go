@@ -363,3 +363,47 @@ flushAnimationFrames();
 check("full fallback keeps canonical input, pane and focus",[treeRendered.html,treePane.scrollTop,doc.activeElement===focus],["full-html",80,true]);
 process.stdout.write(bad.join("\n"));`)
 }
+
+// Board note focus follows stable draft keys when a preview replaces its DOM.
+func TestBoardPreviewNoteFocusAndPopupEditing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: Node subprocess")
+	}
+	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "capturePreviewFocus", "restorePreviewFocus", "editing")
+	runNode(t, "board note focus", `
+var bad = [];
+function check(label, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(label+": "+JSON.stringify(got)+" != "+JSON.stringify(want)); }
+var popupOpen = false, doc = {activeElement:null}, window = {BoardPopupComposer:{shared:function(){return {isOpen:function(){return popupOpen;}};}}};
+function inBoard(el) { return !!el.board; }
+function pickKey() { return ""; }
+function button(key, pill) {
+  return {isConnected:true, hidden:false, board:true, tagName:"BUTTON",
+    getAttribute:function(k){return k === "data-bpc-key" ? key : null;},
+    matches:function(sel){return sel === ".bpc-pending-pill" ? pill : true;},
+    focus:function(opts){check("focus avoids scrolling",opts,{preventScroll:true});doc.activeElement=this;}
+  };
+}
+function root(nodes) { return {nodes:nodes, contains:function(n){return nodes.indexOf(n)>=0;}}; }
+function q(sel, root) { return root.nodes; }
+`+src+`
+var oldTrigger = button("item:03",false), oldPill = button("item:03",true), old = root([oldTrigger,oldPill]);
+var trigger = button("item:03",false), pill = button("item:03",true), next = root([trigger,pill]);
+doc.activeElement = oldTrigger;
+var focus = capturePreviewFocus(old);
+restorePreviewFocus(next,focus);
+check("trigger focus follows key",doc.activeElement===trigger,true);
+doc.activeElement = oldPill;
+focus = capturePreviewFocus(old);
+restorePreviewFocus(next,focus);
+check("pill focus follows key",doc.activeElement===pill,true);
+restorePreviewFocus(root([trigger]),focus);
+check("removed pill falls back to trigger",doc.activeElement===trigger,true);
+var topic = button("topic:design",false), topicNext = button("topic:design",false);
+doc.activeElement=topic;restorePreviewFocus(root([topicNext]),capturePreviewFocus(root([topic])));
+check("topic trigger focus follows key",doc.activeElement===topicNext,true);
+var popupField={tagName:"TEXTAREA"};doc.activeElement=popupField;popupOpen=true;
+check("body popup counts as board editing",editing(),true);
+check("preview morph leaves popup focus alone",capturePreviewFocus(old),null);
+popupOpen=false;check("closed popup releases editing",editing(),false);
+process.stdout.write(bad.join("\n"));`)
+}

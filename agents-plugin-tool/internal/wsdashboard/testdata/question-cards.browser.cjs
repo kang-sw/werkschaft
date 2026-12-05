@@ -112,12 +112,11 @@ const captureDir = process.env.WS_QUESTION_CARDS_CAPTURE_DIR || '';
     const scrollAfter = await page.evaluate(() => document.getElementById('convo')?.scrollTop || 0);
     assert.equal(scrollAfter, scrollBefore, 'syncing duplicate references must not disrupt scrollTop');
 
-    // Type memo with capsule tokens + hostile XSS into item 1 textarea.note.
+    // Store a board memo with capsule tokens + hostile XSS in item 1.
     await page.evaluate(() => {
-      const note = document.querySelector('#r-board #item-1 textarea.note');
-      note.hidden = false;
-      note.value = '#Design [Image #1] <mailbox from="lead">hi</mailbox> <img src=x onerror="window.__xss=1">';
-      note.dispatchEvent(new Event('input', { bubbles: true }));
+      const item = document.querySelector('#r-board #item-1');
+      window.WsBoardNotes.set('item:' + item.getAttribute('data-id'), {text:'#Design [Image #1] <mailbox from="lead">hi</mailbox> <img src=x onerror="window.__xss=1">'});
+      item.dispatchEvent(new Event('wb:note-change', {bubbles:true}));
     });
     await page.waitForFunction(() => {
       const a = document.querySelector('[data-entry="e-001"] .wbupdate-qitem[data-wb-qitem="1"] .wbupdate-ans');
@@ -143,19 +142,18 @@ const captureDir = process.env.WS_QUESTION_CARDS_CAPTURE_DIR || '';
 
     // Memo-only staged state on item 2 (no pick), then clear back to unanswered.
     await page.evaluate(() => {
-      const note = document.querySelector('#r-board #item-2 textarea.note');
-      note.hidden = false;
-      note.value = 'check caching later';
-      note.dispatchEvent(new Event('input', { bubbles: true }));
+      const item = document.querySelector('#r-board #item-2');
+      window.WsBoardNotes.set('item:' + item.getAttribute('data-id'), {text:'check caching later'});
+      item.dispatchEvent(new Event('wb:note-change', {bubbles:true}));
     });
     await page.waitForFunction(() => {
       const a2 = document.querySelector('[data-entry="e-001"] .wbupdate-qitem[data-wb-qitem="2"] .wbupdate-ans');
       return a2 && a2.textContent === 'note: check caching later' && a2.classList.contains('st-staged');
     });
     await page.evaluate(() => {
-      const note = document.querySelector('#r-board #item-2 textarea.note');
-      note.value = '';
-      note.dispatchEvent(new Event('input', { bubbles: true }));
+      const item = document.querySelector('#r-board #item-2');
+      window.WsBoardNotes.delete('item:' + item.getAttribute('data-id'));
+      item.dispatchEvent(new Event('wb:note-change', {bubbles:true}));
     });
     await page.waitForFunction(() => {
       const a2 = document.querySelector('[data-entry="e-001"] .wbupdate-qitem[data-wb-qitem="2"] .wbupdate-ans');

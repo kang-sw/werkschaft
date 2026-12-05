@@ -48,6 +48,7 @@ N.prototype.removeChild = function (c) { this.kids.splice(this.kids.indexOf(c), 
 Object.defineProperty(N.prototype, "firstChild", { get: function () { return this.kids[0] || null; } });
 Object.defineProperty(N.prototype, "nextSibling", { get: function () { var p = this.parentNode; return p ? p.kids[p.kids.indexOf(this) + 1] || null : null; } });
 function Event() {}
+function CustomEvent(type, options) { this.type = type; this.detail = options.detail; }
 var BOX = "label.ack > input, label.ck > input", PICK = '.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"]';
 function checkRow(id) {
   var box = new N(), x = new N({ "aria-pressed": "false" }), note = new N(), idc = new N(), head = new N({}, { ".id": [idc] }), s = {};
@@ -174,7 +175,7 @@ func TestTabLabelAsksAreThePillsItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "d.querySelectorAll('" + m[1] + "')"; !strings.Contains(string(wb.FormScript), want) {
+	if want := "var ASK_SELECTOR = '" + m[1] + "';"; !strings.Contains(string(wb.FormScript), want) || !strings.Contains(string(wb.FormScript), "d.querySelectorAll(ASK_SELECTOR)") {
 		t.Errorf("the pill's items are not TL_ASK: the board script lacks %s", want)
 	}
 }

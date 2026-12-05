@@ -259,6 +259,7 @@ function createHarness() {
     'wbUpdateOnBoard',
     'wbUpdateStagedChip',
     'wbUpdateReadOpenPickMemo',
+    'syncBoardNote',
     'readBoardQuestionState',
     'hydrateWbUpdateChip',
     'hydrateWbUpdateGroup',
@@ -270,6 +271,7 @@ function createHarness() {
   const applySentSrc = extractBlock(jsSource, /\n  function applySent\(force\) \{\n[\s\S]*?\n  \}\n/, 'applySent');
   const setCheckNoSrc = extractBlock(jsSource, /\n  function setCheckNo\(item, on\) \{\n[\s\S]*?\n  \}\n/, 'setCheckNo');
   const actionsClick = extractBlock(jsSource, /\n    if \(cchips && inBoard\(t\)\) syncChips\(t\);\n[\s\S]*?\n      return;\n    \}\n/, 'actions click handler');
+  const kbNoteChange = extractBlock(jsSource, /\n  doc\.addEventListener\("wb:note-change", function \(e\) \{[\s\S]*?\n  \}\);\n/, 'keyboard note-change');
   const kbInputChange = extractBlock(jsSource, /\n    \["input", "change"\]\.forEach\(function \(type\) \{\n      doc\.addEventListener\(type, function \(e\) \{\n[\s\S]*?followImgs\(\);\n      \}\);\n    \}\);\n/, 'keyboard input/change');
 
   const ctx = vm.createContext({
@@ -281,6 +283,7 @@ function createHarness() {
     Promise,
     Error,
     Event: function (type) { this.type = type; },
+    CustomEvent: function (type, options) { this.type = type; this.detail = options.detail; },
     TextEncoder,
     WB_QCAP_CLASSES: {
       policy: 'js.wbupdate.cls.policy',
@@ -314,6 +317,7 @@ function createHarness() {
   });
 
   vm.runInContext(readAssetSource('wswhiteboard', 'board-popup-composer.js'), ctx);
+  ctx.window.BoardPopupComposer = { shared: () => ({ isOpen: () => false }) };
 
   // Override inlineEditor helper hook after running composerSrc so wsc:change + putChip/dropChip work with fakeInlineEditor.
   vm.runInContext(
@@ -327,7 +331,7 @@ function createHarness() {
     '\nfunction inlineRows(kind) { var ed = inlineEditor(); return ed ? ed.rows(kind) : []; }\n' +
     '\nfunction handleBoardClick(t) {' + actionsClick + '\n}\n' +
     '\nvar __origSyncWb = syncWbUpdateItems; syncWbUpdateItems = function () { __countSync(); return __origSyncWb.apply(this, arguments); };\n' +
-    kbInputChange,
+    kbInputChange + kbNoteChange,
     Object.assign(ctx, { __countSync: () => { counters.syncWbCalls = (counters.syncWbCalls || 0) + 1; } })
   );
   ctx.__getInline = () => fakeInlineEditor;
