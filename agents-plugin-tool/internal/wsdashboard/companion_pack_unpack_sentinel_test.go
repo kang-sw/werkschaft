@@ -16,7 +16,7 @@ func TestCompanionStudioUnpackSentinelSeed(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
 	for _, test := range []struct{ sentinel, ref string }{
 		{"laptop_work", "std:motion/laptop_work"},
-		{"idle", "std:pose/idle-relaxed"},
+		{"idle", "std:motion/idle"},
 	} {
 		body := `{"refs":["` + test.ref + `"],"sentinel":"` + test.sentinel + `"}`
 		result := companionStudioUnpack(t, f, body)

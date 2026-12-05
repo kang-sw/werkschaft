@@ -4,26 +4,7 @@
   // Control-Rig & Pack Clip Studio pure data model, validators, and manifest/clip
   // helpers (C.rigStudio), plus shared UI constants on C._rigStudio.
 
-  const SENTINEL_KEYS = Object.freeze([
-    "idle", "laptop_work", "phone_hold", "phone_typing",
-    "phone_putdown", "knock_startle", "wakeup_jolt"
-  ]);
-  const SENTINEL_DEFAULTS = Object.freeze({
-    idle:          { loop: true,  prop: "none",       beat: "idle / ambient" },
-    laptop_work:   { loop: true,  prop: "laptop",     beat: "laptop working" },
-    phone_hold:    { loop: false, prop: "smartphone", beat: "phone held" },
-    phone_typing:  { loop: true,  prop: "smartphone", beat: "phone typing" },
-    phone_putdown: { loop: false, prop: "smartphone", beat: "phone putdown" },
-    knock_startle: { loop: false, prop: "none",       beat: "glass knock" },
-    wakeup_jolt:   { loop: false, prop: "none",       beat: "wake from doze" }
-  });
-  // Sentinels with a real built-in std clip; the daemon seeds an override from
-  // the mapped ref. Other sentinels are procedural and seed the default v1
-  // skeleton (makeDefaultClip).
-  const SENTINEL_STD_SEED = Object.freeze({
-    idle: "std:pose/idle-relaxed",
-    laptop_work: "std:motion/laptop_work"
-  });
+  const { SENTINEL_KEYS, SENTINEL_DEFAULTS, SENTINEL_STD_SEED } = C.vrmClip;
   const BUILTIN_PROPS = Object.freeze({
     smartphone: Object.freeze(["grip", "screen"]),
     laptop: Object.freeze(["keyboard", "screen"])

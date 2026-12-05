@@ -1,0 +1,51 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "phone_typing",
+  "mask": "touched",
+  "dur": 2.5,
+  "fade": [0.22, 0.24],
+  "loop": true,
+  "steps": [
+    ["at", 0],
+    ["blend", "std:fx/breath-calm", {"id": "breath", "mode": "add"}],
+    ["blend", "std:hand/point", {"id": "tap_hand", "side": "right"}],
+    ["reflex", "blink", "auto"],
+    ["reflex", "saccade", "auto"],
+    ["prop", "phone", ["world", ["rel", "chest", 0.05, 0.2, 0.24]], {"show": true, "rot_of": "desk#surface", "rot": [32, -172, -6]}],
+    ["ik", "hand_l", ["add", ["pos_of", "phone#grip"], ["vec", 0.053, -0.061, 0.004]], {"rot_of": "desk#surface", "rot": [122, 174, 8], "pole": ["rel", "shoulder_l", 0.14, -0.85, -0.32]}],
+    ["pose", {
+      "leftThumbMetacarpal": [32, -2, -10],
+      "leftThumbProximal": [6, 2, -10],
+      "leftThumbDistal": [4, 0, -8],
+      "leftIndexProximal": [0, 6, -48],
+      "leftIndexIntermediate": [0, 0, -30],
+      "leftIndexDistal": [0, 0, -16],
+      "leftMiddleProximal": [0, 4, -48],
+      "leftMiddleIntermediate": [0, 0, -32],
+      "leftMiddleDistal": [0, 0, -18],
+      "leftRingProximal": [0, 6, -50],
+      "leftRingIntermediate": [0, 0, -34],
+      "leftRingDistal": [0, 0, -18],
+      "leftLittleProximal": [0, 4, -48],
+      "leftLittleIntermediate": [0, 0, -36],
+      "leftLittleDistal": [0, 0, -20]
+    }],
+    ["ik", "hand_r", [
+      "uv_of",
+      "phone#screen",
+      ["add", 0.5, ["osc", 0.11, 0.8]],
+      ["add", 0.58, ["osc", 0.08, 0.4, 0.25]],
+      ["add", 0.014, ["osc", 0.012, 1.6]]
+    ], {
+      "tip": "index",
+      "solver": "two_bone",
+      "rot_of": "chest",
+      "rot": [-22, 114, -28],
+      "pole": ["rel", "shoulder_r", -0.24, -0.78, 0.06],
+      "avoid": false
+    }],
+    ["ik", "head", ["pos_of", "phone#screen"], {"split": 0.56}],
+    ["look", ["lerp", ["pos_of", "head"], ["pos_of", "phone#screen"], 3.5], {"w": 0.85}],
+    ["expr", "relaxed", 0.28]
+  ]
+}

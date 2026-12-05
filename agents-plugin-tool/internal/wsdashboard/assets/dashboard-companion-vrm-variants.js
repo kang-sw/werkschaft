@@ -1,5 +1,28 @@
 (function (C, W) {
   "use strict";
+  // Canonical sentinel registry shared by live playback and Rig Studio.
+  const SENTINEL_REGISTRY = Object.freeze([
+    ["idle", true, "none", "idle / ambient"],
+    ["laptop_work", true, "laptop", "laptop working"],
+    ["phone_hold", false, "smartphone", "phone held"],
+    ["phone_typing", true, "smartphone", "phone typing"],
+    ["phone_putdown", false, "smartphone", "phone putdown"],
+    ["knock_startle", false, "none", "glass knock"],
+    ["wakeup_jolt", false, "none", "wake from doze"],
+    ["sleepy", true, "none", "sleepy"],
+    ["reaction", true, "none", "reaction"],
+    ["dizzy", true, "none", "dizzy"],
+    ["dizzy_shake", false, "none", "dizzy shake"],
+    ["dizzy_recover", false, "none", "dizzy recover"],
+    ["annoyed_tap", false, "none", "annoyed tap"],
+    ["phone_browse", true, "smartphone", "phone browse"],
+    ["phone_facedown_merong", false, "smartphone", "phone facedown merong"]
+  ]);
+  const SENTINEL_KEYS = Object.freeze(SENTINEL_REGISTRY.map(row => row[0]));
+  const SENTINEL_DEFAULTS = Object.freeze(Object.fromEntries(SENTINEL_REGISTRY.map(([key, loop, prop, beat]) => [key, Object.freeze({ loop, prop, beat })])));
+  const SENTINEL_LOOP_DEFAULT = Object.freeze(Object.fromEntries(SENTINEL_REGISTRY.map(([key, loop]) => [key, loop])));
+  const SENTINEL_STD_SEED = Object.freeze(Object.fromEntries(SENTINEL_KEYS.map(key => [key, "std:motion/" + key])));
+  C.vrmSentinels = { SENTINEL_KEYS, SENTINEL_DEFAULTS, SENTINEL_LOOP_DEFAULT, SENTINEL_STD_SEED };
 
   // ============================================================================
   // Laptop Pull-Out / Stow Direction Variants (left / center / right)

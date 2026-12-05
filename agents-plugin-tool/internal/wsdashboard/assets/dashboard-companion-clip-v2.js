@@ -89,7 +89,7 @@
     if (sentinel) {
       const entry = declared(sentinel, "sentinels");
       if (entry || entries.has(sentinel)) return entry;
-      if (sentinel === "laptop_work") return { key: sentinel, ref: "std:motion/laptop_work", kind: "clip-v2", source: "sentinels", overlay: true };
+      if (C.vrmClip.SENTINEL_KEYS.includes(sentinel)) return { key: sentinel, ref: "std:motion/" + sentinel, kind: "clip-v2", source: "sentinels", overlay: true };
     }
     return null;
   }
@@ -161,7 +161,7 @@
         activeProgram = cached.asset;
       } else {
         pending = !cached.failed;
-        if (cached.failed) { player.stop(false); activeProgram = undefined; }
+        player.stop(true); activeProgram = undefined;
       }
       return { clipEntry: entry, isSentinel };
     }
