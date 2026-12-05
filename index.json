@@ -495,6 +495,9 @@
     "261204-research-werk-cost-efficient-multitier-memory-architecture": {
       "registered_at": "2026-12-04T07:25:08Z"
     },
+    "261205-feat-8fps-digital-spinner-and-motion-system": {
+      "registered_at": "2026-12-05T02:04:47Z"
+    },
     "261205-feat-board-unified-note-popup-and-voice-provenance": {
       "registered_at": "2026-12-04T22:03:48Z",
       "lease": {
@@ -507,9 +510,6 @@
           "branch": "impl/develop/lance-shaky-wired"
         }
       }
-    },
-    "261205-feat-overview-related-agents-gutter-v4b": {
-      "registered_at": "2026-12-05T00:13:24Z"
     },
     "261205-feat-remote-chat-tablet-mobile-ux-and-pwa-onboarding": {
       "registered_at": "2026-12-05T01:00:47Z",
