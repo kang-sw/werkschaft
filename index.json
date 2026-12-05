@@ -492,7 +492,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-05T09:17:14Z"
+        "touched_at": "2026-12-05T09:17:48Z",
+        "impl": {
+          "branch": "impl/develop/thumb-swell-drab"
+        }
       }
     },
     "261205-feat-rig-studio-workflow-phase1-editor-and-ai-awareness": {
