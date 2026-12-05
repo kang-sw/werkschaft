@@ -85,6 +85,9 @@ test('cold mount waits for rAF and a subsequent macrotask, keeping the static fa
   assert.equal(f.tasks.length,1); f.tasks.shift()(); await pending;
   assert.equal(f.counts().mounts,1); assert.equal(f.portal().hidden,true,'fallback during shader init');
   assert.equal(f.options.externalPresentation,true); assert.equal(f.options.asyncInit,true);
+  assert.equal(f.active.at(-1),true,'engaged init may run before readiness');
+  assert.equal(f.presentations.at(-1).visible,true); assert.equal(f.presentations.at(-1).paused,false);
+  assert.equal(f.manager.diagnostics().active,false); assert.equal(f.manager.diagnostics().portalVisible,false);
   f.options.onInitStage('sky compile',12); f.resolveReady();
   assert.equal(f.portal().hidden,false);
   assert.equal(f.events.filter(e=>e[0]==='stage').length,1);
@@ -198,4 +201,64 @@ test('a framed launcher detects shell support before the parent bundle initializ
   vm.runInNewContext(fs.readFileSync(require.resolve('../assets/dashboard-scenery-manager.js'),'utf8'),{window:f.win,document:f.doc});
   assert.equal(typeof f.win.WsShellBridgeScenery.attach,'function','static support creates the bridge without a parent manager');
   assert.equal(f.win.parent.WsSceneryManager,undefined);
+});
+
+
+test('engagement drives cold init while all suspension gates keep the fallback visible',async()=>{
+  for (const gate of ['off','swap','hidden','overlay']) {
+    const f=fixture(); f.publish(); await f.manager.ensureMounted();
+    assert.equal(f.active.at(-1),true); assert.equal(f.portal().hidden,true);
+    if (gate==='off') f.publish('board-gallery',{on:false});
+    if (gate==='swap') f.manager.beginSwap();
+    if (gate==='hidden') {f.doc.hidden=true; f.doc.fire('visibilitychange');}
+    if (gate==='overlay') f.manager.setOverlayYield(true);
+    assert.equal(f.active.at(-1),false,gate); assert.equal(f.portal().hidden,true);
+    assert.equal(f.manager.diagnostics().suspended,true);
+    if (gate==='off'||gate==='swap') f.publish();
+    if (gate==='hidden') {f.doc.hidden=false; f.doc.fire('visibilitychange');}
+    if (gate==='overlay') f.manager.setOverlayYield(false);
+    assert.equal(f.active.at(-1),true,gate); assert.equal(f.portal().hidden,true);
+    f.resolveReady(); assert.equal(f.portal().hidden,false); f.manager.dispose();
+  }
+});
+
+test('canvas restoration reenables engaged init before ready and preserves suspension otherwise',async()=>{
+  for (const gate of ['engaged','off','swap','hidden','overlay']) {
+    const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+    f.options.onContextLost(); assert.equal(f.active.at(-1),false);
+    if (gate==='off') f.publish('board-gallery',{on:false});
+    if (gate==='swap') f.manager.beginSwap();
+    if (gate==='hidden') {f.doc.hidden=true; f.doc.fire('visibilitychange');}
+    if (gate==='overlay') f.manager.setOverlayYield(true);
+    f.options.host.children[0].fire('webglcontextrestored');
+    assert.equal(f.manager.diagnostics().contextLost,false,gate);
+    assert.equal(f.manager.diagnostics().ready,false); assert.equal(f.portal().hidden,true);
+    assert.equal(f.active.at(-1),gate==='engaged',gate);
+    if (gate==='off'||gate==='swap') f.publish();
+    if (gate==='hidden') {f.doc.hidden=false; f.doc.fire('visibilitychange');}
+    if (gate==='overlay') f.manager.setOverlayYield(false);
+    assert.equal(f.active.at(-1),true); assert.equal(f.portal().hidden,true);
+    f.options.onContextRestored({maxTaskMs:8,parallelCompile:true,stages:[],taskCount:1});
+    assert.equal(f.portal().hidden,false); assert.equal(f.counts().mounts,1); assert.equal(f.counts().disposed,0);
+    f.manager.dispose();
+  }
+});
+
+test('suspending before the post-paint mount creates no context and permits a later mount',async()=>{
+  for (const gate of ['off','swap','hidden','overlay']) {
+    const f=fixture({browser:true}); f.publish(); const pending=f.manager.ensureMounted();
+    await flush(); f.raf.shift()(); await flush();
+    if (gate==='off') f.publish('board-gallery',{on:false});
+    if (gate==='swap') f.manager.beginSwap();
+    if (gate==='hidden') {f.doc.hidden=true; f.doc.fire('visibilitychange');}
+    if (gate==='overlay') f.manager.setOverlayYield(true);
+    f.tasks.shift()(); assert.equal(await pending,null);
+    assert.equal(f.counts().mounts,0,gate); assert.equal(f.manager.diagnostics().contextCreations,0);
+    assert.equal(f.portal(),undefined,'cancelled cold mount leaves no empty portal');
+    if (gate==='off'||gate==='swap') f.publish();
+    if (gate==='hidden') {f.doc.hidden=false; f.doc.fire('visibilitychange');}
+    if (gate==='overlay') f.manager.setOverlayYield(false);
+    const retry=f.manager.ensureMounted(); await flush(); f.raf.shift()(); await flush(); f.tasks.shift()();
+    await retry; assert.equal(f.counts().mounts,1); assert.equal(f.active.at(-1),true); f.manager.dispose();
+  }
 });

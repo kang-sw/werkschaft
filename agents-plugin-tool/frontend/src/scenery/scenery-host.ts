@@ -27,6 +27,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   const canvas = (host.tagName === 'CANVAS' ? host : host.querySelector('canvas') ?? doc.createElement('canvas')) as HTMLCanvasElement;
   if (created) { canvas.className = 'gl-scenery-canvas'; canvas.setAttribute('aria-hidden', 'true'); host.appendChild(canvas); }
   const external = !!options.externalPresentation;
+  let presentationSet = false, restorePending = false;
   let presentation: SceneryPresentation = { visible: false, width: 0, height: 0 };
   const page = external ? host : host.closest?.('.gal-plus') as HTMLElement ?? host;
   const gallery = external ? null : page.closest?.('#bgal') as HTMLElement | null;
@@ -97,14 +98,25 @@ export function mount(options: HostOptions): SceneryHostHandle {
       pending = raf?.(tick) ?? null;
     }, 1000 / 30 - 2) ?? null;
   }
-  function visible() {
-    if (!active || disposed || lost || !ready || !gl || doc.hidden) return false;
-    if (external) return presentation.visible && !presentation.paused && (presentation.width ?? 0) > 0 && (presentation.height ?? 0) > 0;
+  function initAllowed() {
+    if (!active || disposed || lost || !gl || doc.hidden) return false;
+    if (external) return !presentationSet || presentation.visible && !presentation.paused && (presentation.width ?? 0) > 0 && (presentation.height ?? 0) > 0;
     const off = page.style?.getPropertyValue('--gal-off').trim();
     const inert = (el: HTMLElement) => el.hasAttribute('inert') || el.inert;
     return !doc.documentElement?.hasAttribute('data-animation-paused') && intersecting &&
       (!page.classList.contains('gal-plus') || page.hasAttribute('data-active') && !inert(page) && (!off || /^(0|0px|0%)$/.test(off))) &&
       (!gallery || !inert(gallery) && !['hidden', 'data-away', 'data-session-hold'].some(a => gallery.hasAttribute(a)));
+  }
+  function visible() { return ready && initAllowed() && (!external || presentationSet); }
+  const initWaiters: { cancelled: () => boolean; resolve: () => void }[] = [];
+  function flushInitWaiters() {
+    const allowed = initAllowed();
+    for (let i = initWaiters.length - 1; i >= 0; i--) {
+      const waiter = initWaiters[i]!;
+      if (allowed || waiter.cancelled()) {
+        initWaiters.splice(i, 1); waiter.resolve();
+      }
+    }
   }
   function state() { return evaluateRuntimeBlend(now(), elapsed, override, userSeed); }
   function attributes() {
@@ -138,6 +150,9 @@ export function mount(options: HostOptions): SceneryHostHandle {
     const cancelled = () => disposed || lost || epoch !== initEpoch;
     const tasks: InitTasks = {
       yieldTask: options.yieldTask, cancelled,
+      waitUntilResumed() {
+        return initAllowed() ? null : new Promise<void>(resolve => initWaiters.push({ cancelled, resolve }));
+      },
       onStage(stage) {
         if (cancelled()) return;
         current.stages.push(stage); current.taskCount++;
@@ -233,6 +248,8 @@ export function mount(options: HostOptions): SceneryHostHandle {
     render(dt); schedule();
   }
   function wake(force = false) {
+    flushInitWaiters();
+    if (restorePending && initAllowed()) { restorePending = false; initialize(true); return; }
     const v = visible();
     if (!v) stop();
     else if (reduced) { stop(); if (!visibleBefore || force || frames === 0) render(0); }
@@ -244,7 +261,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       if (disposed) return;
       const resized = value.width !== undefined && value.width !== presentation.width || value.height !== undefined && value.height !== presentation.height;
       const themed = value.theme !== undefined && value.theme !== presentation.theme;
-      presentation = { ...presentation, ...value };
+      presentationSet = true; presentation = { ...presentation, ...value };
       if (dragging()) center();
       wake(resized || themed);
     },
@@ -264,7 +281,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     },
     applyWeatherState(payload) { if (disposed) return; override = payload === null ? null : { ...payload }; weatherDirty = true; attributes(); wake(true); },
     dispose() {
-      if (disposed) return; disposed = true; ready = false; initEpoch++; mounts.delete(handle); stop();
+      if (disposed) return; disposed = true; ready = false; initEpoch++; mounts.delete(handle); stop(); flushInitWaiters();
       for (const fn of cleanup) fn(); cleanup.length = 0;
       clearResources();
       if (gl && !lost && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -277,13 +294,14 @@ export function mount(options: HostOptions): SceneryHostHandle {
   function listen(target: EventTarget, name: string, fn: EventListener) { target.addEventListener(name, fn); cleanup.push(() => target.removeEventListener(name, fn)); }
   listen(doc, 'visibilitychange', () => wake()); listen(doc, 'ws-page-visibility', () => wake());
   listen(canvas, 'webglcontextlost', e => {
-    e.preventDefault(); lost = true; ready = false; initEpoch++; visibleBefore = false; stop();
+    e.preventDefault(); lost = true; ready = false; initEpoch++; visibleBefore = false; restorePending = false; stop(); flushInitWaiters();
     ground?.onContextLost?.(); options.onContextLost?.();
   });
   listen(canvas, 'webglcontextrestored', () => {
     if (disposed) return;
     clearResources(); lost = false;
-    initialize(true);
+    if (!options.asyncInit && !initAllowed()) restorePending = true;
+    else initialize(true);
   });
   if (mql) {
     const onMotion = (e?: MediaQueryListEvent) => { reduced = e ? !!e.matches : !!mql.matches; syncPointer(); wake(true); };

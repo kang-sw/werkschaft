@@ -62,7 +62,8 @@
       var v = handle && handle.getInitStats ? handle.getInitStats() : stats;
       return Object.assign({ maxTaskMs: 0, parallelCompile: false, stages: [], taskCount: 0 }, v, { ready:ready, failed:failed, contextLost:lost, contextCreations:contextCreations });
     }
-    function visible() { return !!(selected && selected.on && selected.visible && active && !swapping && !yielded && ready && !lost && !failed && !dead && !D.hidden); }
+    function engaged() { return !!(selected && selected.on && selected.visible && active && !swapping && !yielded && !lost && !failed && !dead && !D.hidden); }
+    function visible() { return engaged() && ready; }
     function diagnostics() {
       return {contextCreations: contextCreations, mountCount: mountCount, ready: ready, active: visible(),
         contextLost: lost, failed: failed, portalVisible: visible(), portalYielded: yielded,
@@ -120,6 +121,11 @@
       if (bg) return;
       bg = element("div", "gl-scenery-bg"); bg.setAttribute("aria-hidden", "true");
       var canvas = element("canvas", "gl-scenery-canvas"); canvas.setAttribute("aria-hidden", "true"); bg.appendChild(canvas);
+      // Restore engagement before the host starts rebuilding its retained context.
+      canvas.addEventListener("webglcontextrestored", function () {
+        if (dead || !handle) return;
+        lost = false; ready = false; sync();
+      });
       if (shellPortal) {
         portal = element("div", "gal-plus"); portal.id = "ws-scenery-portal"; portal.hidden = true;
         portal.setAttribute("data-scenery", ""); portal.setAttribute("data-active", "");
@@ -162,7 +168,7 @@
       if (dead) return Promise.resolve(null);
       mountOptions = Object.assign({}, mountOptions, opts);
       if (mountedPromise) return mountedPromise;
-      makeBackground(); failed = false;
+      failed = false;
       var epoch = ++generation, options = mountOptions;
       if (!modulePromise) modulePromise = Promise.resolve().then(function () {
         return options.loadScenery ? options.loadScenery(options.url) : import(options.url);
@@ -170,7 +176,9 @@
       mountedPromise = modulePromise.then(function (mod) {
         return afterPaint().then(function () {
           if (dead || epoch !== generation) return null;
+          if (!engaged()) { mountedPromise = null; return null; }
           if (!mod || typeof mod.mount !== "function") throw new Error("scenery-module-unavailable");
+          makeBackground();
           var j = jank(); if (j) coldSpan = j.begin("scenery", {op:"cold mount", event:options.reason || "launcher", reason:options.reason || "launcher", contextCount:contextCreations + 1});
           mountCount++; contextCreations++;
           var mounted = mod.mount({host:bg, t:options.t, reduced:!!(W && W.matchMedia && W.matchMedia("(prefers-reduced-motion: reduce)").matches),
@@ -228,12 +236,13 @@
     }
 
     function sync() {
-      var live = visible();
+      var want = engaged(), live = want && ready;
+      if (want && !handle && !mountedPromise) ensureMounted(selected.options || {});
       if (handle) {
-        if (!live) handle.setActive(false);
-        if (selected && handle.setPresentation) handle.setPresentation({visible:live, width:selected.rect.width, height:selected.rect.height,
-          theme:selected.theme, dragging:!!(selected.dragging || selected.dropOver), paused:!live});
-        if (live) handle.setActive(true);
+        if (!want) handle.setActive(false);
+        if (selected && handle.setPresentation) handle.setPresentation({visible:want, width:selected.rect.width, height:selected.rect.height,
+          theme:selected.theme, dragging:!!(selected.dragging || selected.dropOver), paused:!want});
+        if (want) handle.setActive(true);
       }
       if (shellPortal) { mirror(); if (portal) portal.hidden = !live; }
       else if (bg) {

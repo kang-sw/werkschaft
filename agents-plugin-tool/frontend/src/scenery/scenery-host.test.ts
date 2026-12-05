@@ -357,18 +357,24 @@ function initQueue() {
       }
       assert.ok(done(), 'initialization reached its requested state');
     },
+    async flushPending() {
+      await microtasks();
+      while (waiting.length) { waiting.shift()!(); await microtasks(); }
+    },
+    get pending() { return waiting.length; },
     microtasks,
   };
 }
 function measuredGL(base: WebGL2RenderingContext, parallel = false) {
   const live = new Set<object>(), complete = new Set<object>(), polls = new Map<object, number>();
   const stages: string[] = [];
-  let compiles = 0, noiseDraws = 0, earlyQueries = 0;
+  let compiles = 0, noiseDraws = 0, mipmaps = 0, earlyQueries = 0;
   const extension = { COMPLETION_STATUS_KHR: 987654 };
   const gl = new Proxy(base, { get(target, key) {
     if (key === 'getExtension') return (name: string) => name === 'KHR_parallel_shader_compile' ? parallel ? extension : null : target.getExtension(name);
     if (key === 'compileShader') return () => { compiles++; };
     if (key === 'drawArrays') return () => { noiseDraws++; };
+    if (key === 'generateMipmap') return () => { mipmaps++; };
     if (key === 'getProgramParameter') return (program: object, name: number) => {
       if (name === extension.COMPLETION_STATUS_KHR) {
         const n = (polls.get(program) ?? 0) + 1; polls.set(program, n);
@@ -390,7 +396,7 @@ function measuredGL(base: WebGL2RenderingContext, parallel = false) {
     return value;
   } });
   return { gl, live, stages, onInitStage: (name: string) => stages.push(name),
-    get compiles() { return compiles; }, get noiseDraws() { return noiseDraws; }, get earlyQueries() { return earlyQueries; } };
+    get compiles() { return compiles; }, get noiseDraws() { return noiseDraws; }, get mipmaps() { return mipmaps; }, get earlyQueries() { return earlyQueries; } };
 }
 
 test('external presentation ignores document gallery gates and measures no host geometry', (t) => {
@@ -452,7 +458,7 @@ test('external pointer updates do not change the cadence and drag recenters with
   h.dispose();
 });
 
-test('cold async mount yields all shader/noise work, retains latest state and stays suspended on readiness', async () => {
+test('cold async mount yields shader/noise work, pauses before readiness and retains latest state', async () => {
   const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory(), true);
   const ready: SceneryInitStats[] = [];
   const h = mount({ ...f.options, glFactory: () => measured.gl, asyncInit: true, externalPresentation: true,
@@ -461,8 +467,12 @@ test('cold async mount yields all shader/noise work, retains latest state and st
   assert.equal(f.pending.size, 0); assert.equal(f.canvas.attrs.has('data-scenery-seed'), false);
   h.setPresentation({ visible: true, width: 600, height: 300 }); h.setActive(false);
   h.applyWeatherState({ seed: 8765, archetype: 'mega_anvil', weather: 'rain' });
+  await queue.flushPending();
+  assert.equal(h.isReady(), false); assert.equal(measured.noiseDraws, 0); assert.equal(measured.mipmaps, 0);
+  assert.equal(f.pending.size, 0); assert.equal(queue.pending, 0);
+  h.setActive(true);
   await queue.drain(() => h.isReady());
-  assert.equal(f.pending.size, 0); assert.equal(f.draws, 0); assert.equal(ready.length, 1);
+  assert.equal(f.pending.size, 1); assert.equal(f.draws, 0); assert.equal(ready.length, 1);
   const stats = h.getInitStats();
   assert.equal(stats.parallelCompile, true); assert.equal(stats.ready, true); assert.equal(stats.failed, false);
   assert.equal(stats.taskCount, stats.stages.length); assert.ok(stats.taskCount > 30);
@@ -523,9 +533,12 @@ test('context restore reinitializes latest state in either init mode without cle
     assert.equal(f.pending.size, 0); assert.equal(f.losses, 0); assert.deepEqual(f.reasons, []);
     h.applyWeatherState({ seed: 99, weather: 'snow' }); h.setActive(false);
     f.canvas.dispatchEvent(new Event('webglcontextrestored'));
+    if (asyncInit) await queue.flushPending();
+    assert.equal(h.isReady(), false);
+    assert.deepEqual(events, ['ready', 'lost']); assert.equal(f.draws, 1); assert.equal(f.pending.size, 0);
+    h.setActive(true);
     if (asyncInit) await queue.drain(() => h.isReady());
-    assert.deepEqual(events, ['ready', 'lost', 'restored', 'ready']); assert.equal(f.draws, 1); assert.equal(f.pending.size, 0);
-    h.setActive(true); assert.equal(f.draws, 2); assert.equal(f.environment.seed, 99); assert.equal(f.environment.weather, 'snow');
+    assert.deepEqual(events, ['ready', 'lost', 'restored', 'ready']); assert.equal(f.draws, 2); assert.equal(f.environment.seed, 99); assert.equal(f.environment.weather, 'snow');
     h.dispose();
   }
 });
@@ -590,8 +603,9 @@ test('custom synchronous-only registries remain usable in async mounts', async (
   const h = mount({ ...f.options, registry, asyncInit: true, yieldTask: queue.yieldTask, onReady: () => ready++ });
   h.setPresentation({ visible: false });
   h.setActive(false);
-  await queue.drain(() => h.isReady());
-  assert.equal(ready, 1); assert.equal(f.pending.size, 0); assert.equal(f.draws, 0);
+  await queue.flushPending(); assert.equal(h.isReady(), false);
+  h.setActive(true); await queue.drain(() => h.isReady());
+  assert.equal(ready, 1); assert.equal(f.pending.size, 1); assert.equal(f.draws, 0);
   h.dispose(); assert.equal(f.disposed, 1);
 });
 
@@ -609,4 +623,111 @@ test('a resource-builder exception cleans allocations made before the builder re
   await queue.drain(() => h.getInitStats().failed);
   assert.deepEqual(f.reasons, ['webgl2-init-failed']); assert.equal(f.losses, 1);
   assert.equal(measured.live.size, 0); assert.equal(f.pending.size, 0); h.dispose();
+});
+
+
+function suspensionGates(f: ReturnType<typeof fixture>, h: ReturnType<typeof mount>) {
+  return [
+    (paused: boolean) => h.setActive(!paused),
+    (paused: boolean) => { f.doc.hidden = paused; f.notify(); },
+    (paused: boolean) => h.setPresentation({ visible: !paused }),
+    (paused: boolean) => h.setPresentation({ visible: true, paused }),
+    (paused: boolean) => h.setPresentation({ visible: true, width: paused ? 0 : 600 }),
+  ];
+}
+test('every init visibility gate pauses before and midway through noise without polling or GPU submissions', async () => {
+  for (const midway of [false, true]) for (let gate = 0; gate < 5; gate++) {
+    const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory());
+    const h = mount({ ...f.options, glFactory: () => measured.gl, externalPresentation: true, asyncInit: true,
+      yieldTask: queue.yieldTask, onInitStage: measured.onInitStage });
+    h.setPresentation({ visible: true, width: 600, height: 300 });
+    if (midway) await queue.drain(() => measured.stages.includes('sky noise slices'));
+    const suspend = suspensionGates(f, h)[gate]!;
+    suspend(true);
+    const before = [measured.noiseDraws, measured.mipmaps, measured.compiles, f.draws];
+    await queue.flushPending();
+    f.notify(); await queue.flushPending();
+    assert.deepEqual([measured.noiseDraws, measured.mipmaps, measured.compiles, f.draws], before);
+    assert.equal(h.isReady(), false); assert.equal(queue.pending, 0); assert.equal(f.pending.size, 0);
+    assert.equal(f.losses, 0); assert.equal(f.disposed, 0);
+    suspend(false);
+    assert.deepEqual([measured.noiseDraws, measured.mipmaps, measured.compiles, f.draws], before, 'resume handler does no init work');
+    // A quick ON/OFF before the next task must leave initialization asleep again.
+    suspend(true); await queue.flushPending(); assert.equal(h.isReady(), false); assert.equal(queue.pending, 0);
+    assert.deepEqual([measured.noiseDraws, measured.mipmaps, measured.compiles, f.draws], before);
+    suspend(false); await queue.drain(() => h.isReady());
+    assert.ok(measured.noiseDraws > before[0]!); assert.equal(measured.mipmaps, 1);
+    h.dispose(); assert.equal(measured.live.size, 0);
+  }
+});
+
+test('standalone document and gallery gates also pause async initialization', async () => {
+  for (const key of ['data-animation-paused', 'inert', 'hidden', 'data-away', 'data-session-hold', 'off']) {
+    const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory());
+    const target = key === 'data-animation-paused' ? f.root : key === 'off' ? f.canvas : f.gallery;
+    const h = mount({ ...f.options, glFactory: () => measured.gl, asyncInit: true, yieldTask: queue.yieldTask, onInitStage: measured.onInitStage });
+    await queue.drain(() => measured.stages.includes('sky noise slices'));
+    target.setAttribute(key, key === 'off' ? '100%' : ''); f.notify();
+    const draws = measured.noiseDraws; await queue.flushPending();
+    assert.equal(measured.noiseDraws, draws, key); assert.equal(measured.mipmaps, 0); assert.equal(h.isReady(), false);
+    target.attrs.delete(key); f.notify(); await queue.drain(() => h.isReady());
+    h.dispose(); assert.equal(measured.live.size, 0);
+  }
+});
+
+test('restoration pauses before and midway through initialization and retains latest weather', async () => {
+  for (const asyncInit of [false, true]) for (let gate = 0; gate < 5; gate++) {
+    const f = fixture(true), queue = initQueue(), measured = measuredGL(f.options.glFactory());
+    const h = mount({ ...f.options, glFactory: () => measured.gl, externalPresentation: true, asyncInit,
+      yieldTask: queue.yieldTask, onInitStage: measured.onInitStage });
+    if (asyncInit) await queue.drain(() => h.isReady());
+    h.setPresentation({ visible: true, width: 600, height: 300 });
+    f.canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    // A real context loss invalidates all objects from that context.
+    measured.live.clear(); measured.stages.length = 0;
+    const suspend = suspensionGates(f, h)[gate]!;
+    suspend(true);
+    const before = [measured.noiseDraws, measured.mipmaps, f.draws];
+    f.canvas.dispatchEvent(new Event('webglcontextrestored'));
+    await queue.flushPending();
+    assert.deepEqual([measured.noiseDraws, measured.mipmaps, f.draws], before);
+    assert.equal(h.isReady(), false); assert.equal(queue.pending, 0); assert.equal(f.pending.size, 0);
+    h.applyWeatherState({ seed: 456, weather: 'rain' });
+    suspend(false);
+    if (asyncInit) {
+      assert.deepEqual([measured.noiseDraws, measured.mipmaps, f.draws], before);
+      await queue.drain(() => measured.stages.includes('sky noise slices'));
+      suspend(true);
+      const midway = [measured.noiseDraws, measured.mipmaps, f.draws];
+      await queue.flushPending(); assert.deepEqual([measured.noiseDraws, measured.mipmaps, f.draws], midway);
+      assert.equal(h.isReady(), false); assert.equal(queue.pending, 0);
+      h.applyWeatherState({ seed: 789, weather: 'snow' });
+      suspend(false); await queue.drain(() => h.isReady());
+    }
+    assert.equal(h.isReady(), true); assert.equal(f.losses, 0);
+    assert.equal(f.environment.seed, asyncInit ? 789 : 456); assert.equal(f.environment.weather, asyncInit ? 'snow' : 'rain');
+    h.dispose(); assert.equal(measured.live.size, 0);
+  }
+});
+
+test('disposal or genuine loss while waiting for resume unwinds partial allocations', async () => {
+  for (const lose of [false, true]) {
+    const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory());
+    let ready = 0;
+    const h = mount({ ...f.options, glFactory: () => measured.gl, externalPresentation: true, asyncInit: true,
+      yieldTask: queue.yieldTask, onInitStage: measured.onInitStage, onReady: () => ready++ });
+    await queue.drain(() => measured.stages.includes('sky noise slices'));
+    h.setActive(false); await queue.flushPending(); assert.ok(measured.live.size > 0);
+    if (lose) f.canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    else h.dispose();
+    await queue.microtasks();
+    assert.equal(measured.live.size, 0); assert.equal(queue.pending, 0); assert.equal(f.pending.size, 0);
+    assert.equal(ready, 0); assert.deepEqual(f.reasons, []);
+    if (lose) {
+      assert.equal(f.losses, 0);
+      f.canvas.dispatchEvent(new Event('webglcontextrestored')); await queue.flushPending();
+      assert.equal(h.isReady(), false); h.setActive(true); await queue.drain(() => h.isReady());
+    }
+    h.dispose(); assert.equal(measured.live.size, 0);
+  }
 });

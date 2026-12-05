@@ -7,6 +7,8 @@ export interface InitTasks {
   parallelCompile?: ParallelCompile | null;
   yieldTask?: () => Promise<void>;
   cancelled?: () => boolean;
+  // Return null while runnable, or an event-driven promise while paused.
+  waitUntilResumed?: () => Promise<void> | null;
   onStage?: (stage: SceneryInitStage) => void;
 }
 export class InitCancelled extends Error {
@@ -45,6 +47,13 @@ export async function runInitAsync<T>(steps: Generator<string, T, void>, tasks: 
     for (;;) {
       await (tasks.yieldTask ?? yieldInitTask)();
       if (tasks.cancelled?.()) throw new InitCancelled();
+      const resumed = tasks.waitUntilResumed?.();
+      if (resumed) {
+        await resumed;
+        if (tasks.cancelled?.()) throw new InitCancelled();
+        // Resume through a fresh task, then recheck a possible quick suspension.
+        continue;
+      }
       const result = advance(steps, tasks);
       if (result.done) return result.value;
     }
