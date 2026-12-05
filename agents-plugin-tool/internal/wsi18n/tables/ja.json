@@ -936,6 +936,7 @@
   "js.companion.rig_studio.export_modal.title": "パックをエクスポート",
   "js.companion.rig_studio.export_pack": "パックをエクスポート",
   "js.companion.rig_studio.gizmo_modes": "ギズモモード",
+  "js.companion.rig_studio.hint.bone": "ヒューマノイドのボーンを選択し、回転ギズモをドラッグしてポーズをプレビューします。「キー作成」で確定します。",
   "js.companion.rig_studio.hint.ci_badge": "CIバッジの位置とスケールを調整します。",
   "js.companion.rig_studio.hint.ik": "手IKターゲットをドラッグ · 回転して確認 · スクロールで拡大縮小",
   "js.companion.rig_studio.hint.look": "視線ターゲットをドラッグして頭のヨー・ピッチを調整",

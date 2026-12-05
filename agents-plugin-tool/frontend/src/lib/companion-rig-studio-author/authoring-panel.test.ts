@@ -42,7 +42,7 @@ function fixture(shell = true) {
   };
   const doc = { activeElement: null as Element | null, getElementById: (id: string) => shell ? root.all().find(node => node.id === id) ?? null : null,
     createElement: () => new Element() };
-  const studio = { state: { drawerMode: "timeline-v2" }, getSelectedItem: () => ({ kind: "clip-v2" }) };
+  const studio = { state: { drawerMode: "timeline-v2", packInfo: { id: "pack-a" }, selectedKey: "clip-a", playTime: 1 }, getSelectedItem: () => ({ kind: "clip-v2" }) };
   const panel = mountAuthoringPanel(studio as unknown as StudioBridge, actions, doc as unknown as Document);
   const byId = (id: string) => root.all().find(node => node.id === id)!;
   const buttons = (action: string) => root.all().filter(node => node.dataset.action === action);
@@ -136,4 +136,45 @@ test("inactive drawer modes hide tools and older hosts without roots are a no-op
   assert.equal(f.byId("studioAuthoringTimeline").hidden, true); assert.equal(f.byId("studioAuthoringInspector").hidden, true);
   f.buttons("key")[0]!.fire("click"); assert.deepEqual(f.calls, []);
   const old = fixture(false); old.panel.sync(); old.panel.notice("hello"); old.panel.dispose(); assert.deepEqual(old.drawer.children, [old.tabs]);
+});
+
+test("native pending numeric changes keep their exact pack, clip, playhead and bone origin through blur", () => {
+  for (const context of ["playTime", "pack", "clip", "bone"] as const) {
+    const f = fixture(), input = f.byId("studioAuthoring-rotation-0");
+    f.doc.activeElement = input; input.fire("pointerdown"); input.fire("focus"); input.value = "31";
+    if (context === "playTime") f.studio.state.playTime = 1.000001;
+    if (context === "pack") f.studio.state.packInfo = { id: "pack-b" };
+    if (context === "clip") f.studio.state.selectedKey = "clip-b";
+    if (context === "bone") f.state.bone = "head";
+    f.panel.sync();
+    input.fire("change");
+    assert.deepEqual(f.calls, [], context + " changed before native blur");
+    f.doc.activeElement = null; input.fire("blur");
+    assert.equal(input.value, "10");
+    f.doc.activeElement = input; input.fire("focus"); input.value = "32"; input.fire("change");
+    assert.deepEqual(f.calls, [["rotation", 0, 32]], "fresh focus accepts edits in the new context");
+  }
+  const f = fixture(), input = f.byId("studioAuthoring-position-1");
+  input.fire("focus"); input.value = "0.25";
+  f.state.atS = 2; input.fire("change");
+  assert.deepEqual(f.calls, [["position", 1, 0.25]], "selected key timestamp is independent of the exact edit playhead");
+});
+
+test("pose editing uses the exact playhead lock while selected key CRUD keeps its earlier lock", () => {
+  const f = fixture();
+  f.state.locked = true; f.state.poseLocked = false; f.state.dirty = true; f.panel.sync();
+  for (const key of f.buttons("key")) { assert.equal(key.disabled, false); key.fire("click"); }
+  const rotation = f.byId("studioAuthoring-rotation-0"), position = f.byId("studioAuthoring-position-1");
+  for (const input of [rotation, position]) { assert.equal(input.disabled, false); input.value = "7"; input.fire("change"); }
+  assert.deepEqual(f.calls, [["key"], ["key"], ["rotation", 0, 7], ["position", 1, 7]]);
+  for (const action of ["duplicate", "delete", "seam"]) { assert.equal(f.buttons(action)[0]!.disabled, true); f.buttons(action)[0]!.fire("click"); }
+  for (const id of ["studioAuthoringRetime", "studioAuthoringEasing"]) assert.equal(f.byId(id).disabled, true);
+  assert.equal(f.calls.length, 4);
+  for (const lock of f.buttons("lock")) {
+    assert.equal(lock.textContent, AUTHORING_TEXT.lock);
+    assert.equal(lock.attributes.get("aria-pressed"), "false");
+  }
+  f.state.poseLocked = true; f.panel.sync();
+  for (const key of f.buttons("key")) { assert.equal(key.disabled, true); key.fire("click"); }
+  rotation.fire("change"); assert.equal(f.calls.length, 4);
 });

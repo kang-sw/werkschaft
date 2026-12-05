@@ -936,6 +936,7 @@
   "js.companion.rig_studio.export_modal.title": "导出资源包",
   "js.companion.rig_studio.export_pack": "导出资源包",
   "js.companion.rig_studio.gizmo_modes": "操纵器模式",
+  "js.companion.rig_studio.hint.bone": "选择人形骨骼并拖动旋转控件以预览姿势。点击“打关键帧”提交。",
   "js.companion.rig_studio.hint.ci_badge": "调整 CI 徽标的位置和缩放。",
   "js.companion.rig_studio.hint.ik": "拖动手部 IK 目标 · 旋转查看 · 滚轮缩放",
   "js.companion.rig_studio.hint.look": "拖动视线目标以控制头部偏航与俯仰",

@@ -936,6 +936,7 @@
   "js.companion.rig_studio.export_modal.title": "Экспортировать пакет",
   "js.companion.rig_studio.export_pack": "Экспортировать пакет",
   "js.companion.rig_studio.gizmo_modes": "Режим гизмо",
+  "js.companion.rig_studio.hint.bone": "Выберите кость гуманоида и перетащите манипулятор вращения для просмотра позы. Нажмите «Создать ключ», чтобы подтвердить.",
   "js.companion.rig_studio.hint.ci_badge": "Настройте положение и размер значка CI.",
   "js.companion.rig_studio.hint.ik": "Перетаскивайте цель IK руки · Вращайте камеру · Колесо для зума",
   "js.companion.rig_studio.hint.look": "Перетащите цель взгляда для поворота и наклона головы",

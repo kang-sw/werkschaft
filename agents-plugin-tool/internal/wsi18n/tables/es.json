@@ -936,6 +936,7 @@
   "js.companion.rig_studio.export_modal.title": "Exportar paquete",
   "js.companion.rig_studio.export_pack": "Exportar paquete",
   "js.companion.rig_studio.gizmo_modes": "Modo de gizmo",
+  "js.companion.rig_studio.hint.bone": "Selecciona un hueso humanoide y arrastra el control de rotación para previsualizar la pose. Pulsa Crear clave para confirmarla.",
   "js.companion.rig_studio.hint.ci_badge": "Ajusta la posición y la escala de la insignia de CI.",
   "js.companion.rig_studio.hint.ik": "Arrastra el objetivo IK · Orbita para inspeccionar · Rueda para zoom",
   "js.companion.rig_studio.hint.look": "Arrastra el objetivo de mirada para orientar el giro e inclinación de cabeza",

@@ -80,6 +80,9 @@ async function phase1Regressions(page, {capture}) {
   await page.locator('[data-xform-space="world"]').click();
   assert.equal(await page.locator('[data-xform-space="world"]').getAttribute("aria-pressed"),"true");
   await page.locator("#btnGridToggle").focus(); await page.keyboard.press("e");
+  assert.equal(await page.locator('[data-xform-mode="translate"]').getAttribute("aria-pressed"),"true", "E on an interactive button preserves transform mode");
+  await page.locator("#btnGridToggle").evaluate(button => button.blur());
+  await page.keyboard.press("e");
   assert.equal(await page.locator('[data-xform-mode="rotate"]').getAttribute("aria-pressed"),"true");
   await page.locator('[data-xform-space="local"]').click();
   // Pose and capture are separate reserved callbacks; they must never send AI turns.

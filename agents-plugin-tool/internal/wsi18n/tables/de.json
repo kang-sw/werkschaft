@@ -936,6 +936,7 @@
   "js.companion.rig_studio.export_modal.title": "Paket exportieren",
   "js.companion.rig_studio.export_pack": "Paket exportieren",
   "js.companion.rig_studio.gizmo_modes": "Gizmo-Modus",
+  "js.companion.rig_studio.hint.bone": "Wähle einen humanoiden Knochen und ziehe am Dreh-Gizmo, um die Pose zu prüfen. Bestätige sie mit „Key setzen“.",
   "js.companion.rig_studio.hint.ci_badge": "Position und Skalierung des CI-Abzeichens anpassen.",
   "js.companion.rig_studio.hint.ik": "Hand-IK-Ziel ziehen · Kamera drehen · Scrollen zum Zoomen",
   "js.companion.rig_studio.hint.look": "Blickziel ziehen, um Kopfdrehung und -neigung zu steuern",

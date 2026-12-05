@@ -936,6 +936,7 @@
   "js.companion.rig_studio.export_modal.title": "Export Pack",
   "js.companion.rig_studio.export_pack": "Export Pack",
   "js.companion.rig_studio.gizmo_modes": "Gizmo mode",
+  "js.companion.rig_studio.hint.bone": "Select a humanoid bone and drag the rotation gizmo to preview a pose. Press Key to commit.",
   "js.companion.rig_studio.hint.ci_badge": "Adjust the CI badge position and scale.",
   "js.companion.rig_studio.hint.ik": "Drag hand IK target · Orbit to inspect · Scroll to zoom",
   "js.companion.rig_studio.hint.look": "Drag look target to steer head yaw & pitch",

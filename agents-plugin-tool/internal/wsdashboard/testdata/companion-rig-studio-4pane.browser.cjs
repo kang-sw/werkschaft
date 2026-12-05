@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const {zip: writeZip} = require('./companion-zip-fixture.cjs');
 const {phase1Regressions} = require('./companion-rig-studio-phase1.browser.cjs');
+const {phase2Regressions} = require('./companion-rig-studio-phase2.browser.cjs');
 const {followupRegressions} = require('./companion-rig-studio-followups.browser.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, vrm0, vrm1, packs, downloads] = process.argv.slice(2);
@@ -140,8 +141,11 @@ async function checklist(page) {
     await mode(page,'timeline-v2');
     assert.deepEqual(fs.readFileSync(legacyFile),original);
     assert.ok(fs.existsSync(path.join(packs,vrm1,'clips-v2',key+'.clip2.json')));
+    await phase2Regressions(page, {capture});
     await phase1Regressions(page, {capture});
     await page.locator('#btnInspectorToggle').click();
+    // Numeric-chip autosave is explicit now that authoring defaults to drafts.
+    await page.locator('#studioAuthoringAutoKey').check();
     const chip = page.locator('#studioInspectorProperties .rsa-chip').last();
     await chip.waitFor();
     const before = await page.evaluate(() => JSON.stringify(window.WsCompanion._rigStudio.getSelectedItem().clip));
@@ -151,6 +155,7 @@ async function checklist(page) {
     // Numeric chips save through the debounced authoring queue.
 
     assert.equal((await save).status(),200);
+    await page.locator('#studioAuthoringAutoKey').uncheck();
     await page.locator('#btnInspectorClose').click();
     assert.deepEqual(fs.readFileSync(legacyFile),original);
     console.log('PASS v1 read-only -> v2 conversion + numeric chip save; backup SHA-256 '+sha(original));

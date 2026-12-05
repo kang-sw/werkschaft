@@ -936,6 +936,7 @@
   "js.companion.rig_studio.export_modal.title": "Esporta pacchetto",
   "js.companion.rig_studio.export_pack": "Esporta pacchetto",
   "js.companion.rig_studio.gizmo_modes": "Modalità gizmo",
+  "js.companion.rig_studio.hint.bone": "Seleziona un osso umanoide e trascina il controllo di rotazione per vedere l’anteprima della posa. Premi Crea chiave per confermare.",
   "js.companion.rig_studio.hint.ci_badge": "Regola la posizione e la scala del badge CI.",
   "js.companion.rig_studio.hint.ik": "Trascina target IK mano · Orbita per ispezionare · Scorri per zoom",
   "js.companion.rig_studio.hint.look": "Trascina il target sguardo per orientare imbardata e beccheggio della testa",

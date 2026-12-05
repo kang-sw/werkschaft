@@ -383,3 +383,16 @@
   .rs-vp-row .rs-f-tl { top: calc(anchor(--rs-authoring-toolbar bottom) + 8px); anchor-name: --rs-authoring-focus; }
   .rs-vp-row .rs-f-tr { top: calc(anchor(--rs-authoring-focus bottom) + 8px); }
 }
+
+/* Keep authoring actions compact while reserving the timeline's visible track. */
+.rsa-authoring-timeline {
+  flex-direction: row; flex-wrap: wrap; align-items: center; gap: 5px;
+  padding: 6px 8px; max-height: min(140px, 17vh); overflow-y: auto;
+}
+.rsa-authoring-timeline .rsa-authoring-actions { display: contents; }
+.rsa-authoring-timeline .rsa-authoring-notice { flex: 1 0 100%; }
+.rsa-authoring-timeline .rsa-authoring-field { flex-wrap: nowrap; }
+.rs-drawer[data-drawer-mode="timeline-v2"]:not(.rs-drawer-expanded) {
+  flex-basis: clamp(292px, 36vh, 340px); height: clamp(292px, 36vh, 340px);
+}
+.rs-drawer[data-drawer-mode="timeline-v2"] .rs-drawer-body { min-height: 64px; }

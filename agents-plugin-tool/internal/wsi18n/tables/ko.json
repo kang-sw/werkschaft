@@ -936,6 +936,7 @@
   "js.companion.rig_studio.export_modal.title": "팩 내보내기",
   "js.companion.rig_studio.export_pack": "팩 내보내기",
   "js.companion.rig_studio.gizmo_modes": "기즈모 모드",
+  "js.companion.rig_studio.hint.bone": "휴머노이드 본을 선택하고 회전 기즈모를 드래그하여 포즈를 미리 보세요. 키 생성으로 확정하세요.",
   "js.companion.rig_studio.hint.ci_badge": "CI 배지 위치와 크기를 조정하세요.",
   "js.companion.rig_studio.hint.ik": "손 IK 타깃 드래그 · 화면 회전으로 확인 · 스크롤로 확대/축소",
   "js.companion.rig_studio.hint.look": "시선 타깃을 드래그해 머리 회전과 상하 각도를 조절하세요",

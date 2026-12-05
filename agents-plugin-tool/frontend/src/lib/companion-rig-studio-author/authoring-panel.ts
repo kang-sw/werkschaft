@@ -11,6 +11,8 @@ export interface AuthoringPanelState {
   dirty: boolean;
   autoKey: boolean;
   locked: boolean;
+  /** Lock at the exact playhead; selected key may be an earlier locked key. */
+  poseLocked?: boolean;
   selectedKeyId: string | null;
   easing: string;
   readOnly: boolean;
@@ -95,21 +97,21 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
   const listen = (el: HTMLElement, event: string, run: () => void) => {
     el.addEventListener(event, run); disposers.push(() => el.removeEventListener(event, run));
   };
-  const mutations: Control[] = [], selectedOnly: Control[] = [], locks: HTMLButtonElement[] = [];
+  const mutations: Control[] = [], poseMutations: Control[] = [], selectedOnly: Control[] = [], locks: HTMLButtonElement[] = [];
   const badges: HTMLElement[] = [], notices: { root: HTMLElement; message: HTMLElement; restore: HTMLButtonElement }[] = [];
   let restoreAction: (() => void) | undefined;
   const enabled = () => S.getSelectedItem()?.kind === "clip-v2" && S.state.drawerMode === "timeline-v2";
-  const invoke = (action: () => void, mutate = true, needsKey = false) => {
+  const invoke = (action: () => void, mutate = true, needsKey = false, atPlayhead = false) => {
     const state = actions.state();
     if (!enabled() || (mutate && state.readOnly) || (needsKey && !state.selectedKeyId)) return;
-    if (mutate && state.locked) { notice(text("locked_notice")); return; }
+    if (mutate && (atPlayhead ? state.poseLocked ?? state.locked : state.locked)) { notice(text("locked_notice")); return; }
     try { action(); } catch { notice(text("invalid_operation")); }
     sync();
   };
-  const button = (root: HTMLElement, key: TextKey, run: () => void, mutate = true, needsKey = false) => {
+  const button = (root: HTMLElement, key: TextKey, run: () => void, mutate = true, needsKey = false, atPlayhead = false) => {
     const el = node("button", "rsa-authoring-button", text(key)); el.type = "button"; el.dataset.action = key;
-    root.append(el); listen(el, "click", () => invoke(run, mutate, needsKey));
-    if (mutate) mutations.push(el);
+    root.append(el); listen(el, "click", () => invoke(run, mutate, needsKey, atPlayhead));
+    if (mutate) (atPlayhead ? poseMutations : mutations).push(el);
     if (needsKey) selectedOnly.push(el);
     return el;
   };
@@ -140,16 +142,23 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
       range.min = position ? "-2" : "-180"; range.max = position ? "2" : "180";
       range.step = number.step = position ? "0.001" : "0.1";
       for (const input of [range, number]) {
-        input.setAttribute("aria-label", text(name) + " " + axisLabel); mutations.push(input);
+        input.setAttribute("aria-label", text(name) + " " + axisLabel); poseMutations.push(input);
       }
       const caption = node("label", "", axisLabel); caption.htmlFor = number.id;
       row.append(caption, range, number); group.append(row); fields.push({ number, range, axis, position });
+      const editOrigin = () => JSON.stringify([S.state.packInfo?.id, S.state.selectedKey, S.state.playTime, actions.state().bone]);
+      let numberOrigin: string | undefined;
+      const captureOrigin = () => { numberOrigin = editOrigin(); };
+      listen(number, "focus", captureOrigin); listen(number, "pointerdown", captureOrigin);
+      listen(number, "blur", () => { numberOrigin = undefined; sync(); });
       const edit = (input: HTMLInputElement) => {
+        // Track pointerdown can seek before the focused number emits change on blur.
+        if (input === number && numberOrigin !== undefined && numberOrigin !== editOrigin()) return;
         if (!input.value.trim() || !Number.isFinite(input.valueAsNumber)) { notice(text("invalid_operation")); return; }
         const state = actions.state();
         if (!state.bone || !state.bones.includes(state.bone) || (position && state.bone !== "hips")) return;
         const value = input.valueAsNumber;
-        invoke(() => position ? actions.position(axis, value) : actions.rotation(axis, value));
+        invoke(() => position ? actions.position(axis, value) : actions.rotation(axis, value), true, false, true);
       };
       listen(range, "input", () => edit(range)); listen(number, "change", () => edit(number));
     }
@@ -163,7 +172,7 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
   });
   const keyAndLock = (root: HTMLElement) => {
     const row = node("div", "rsa-authoring-actions"); root.append(row);
-    button(row, "key", () => actions.key()).title = text("key") + " (K)";
+    button(row, "key", () => actions.key(), true, false, true).title = text("key") + " (K)";
     // Lock is independent of Key; the controller commits a dirty draft if needed.
     const lock = node("button", "rsa-authoring-button", text("lock")); lock.type = "button"; lock.dataset.action = "lock";
     row.append(lock); locks.push(lock);
@@ -230,6 +239,7 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
     bone.disabled = !state.bones.length;
     rotation.hidden = !hasBone; position.hidden = !hasBone || state.bone !== "hips" || !state.position;
     for (const control of mutations) control.disabled = state.readOnly || state.locked;
+    for (const control of poseMutations) control.disabled = state.readOnly || (state.poseLocked ?? state.locked);
     for (const control of selectedOnly) control.disabled ||= !state.selectedKeyId;
     for (const field of fields) {
       const values = field.position ? state.position : state.rotation;
@@ -247,9 +257,9 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
     for (const badge of badges) badge.hidden = !state.dirty;
     for (const lock of locks) {
       lock.disabled = state.readOnly || (!state.selectedKeyId && !state.dirty);
-      const caption = text(state.locked ? "unlock" : "lock");
+      const caption = text((state.dirty ? state.poseLocked ?? state.locked : state.locked) ? "unlock" : "lock");
       if (lock.textContent !== caption) lock.textContent = caption;
-      lock.setAttribute("aria-pressed", String(state.locked));
+      lock.setAttribute("aria-pressed", String(state.dirty ? state.poseLocked ?? state.locked : state.locked));
     }
     setValue(retime, String(state.atS)); retime.max = state.duration === undefined ? "" : String(state.duration);
     setValue(easing, state.easing);
