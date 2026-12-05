@@ -429,7 +429,7 @@ func (r *Runner) AgentRevoke(caller AgentCaller, req AgentRevokeRequest) (AgentR
 			c.recheckExecApprovals()
 		}
 		result.Address = AgentAddress(rec.ReplyID)
-		result.Native = grantNativeState(rec, capabilityGrant{}, level, "")
+		result.Native = grantNativeState(rec, capabilityGrant{}, level, "", r.lifecycle(rec.Backend).DaemonOnlyTools)
 		for _, g := range removed {
 			result.Revoked = append(result.Revoked, g.ID)
 		}
@@ -461,7 +461,7 @@ func (r *Runner) grantView(rec Record, g capabilityGrant, level PermissionLevel)
 	slot.mu.Lock()
 	bound := slot.grantLaunchLevel
 	slot.mu.Unlock()
-	return AgentGrantView{ID: g.ID, By: AgentAddress(g.By), At: g.At, Paths: slices.Clone(g.Paths), Commands: slices.Clone(g.Commands), Authority: string(g.Authority), Applied: g.Applied, Note: g.Note, Native: grantNativeState(rec, g, level, bound)}
+	return AgentGrantView{ID: g.ID, By: AgentAddress(g.By), At: g.At, Paths: slices.Clone(g.Paths), Commands: slices.Clone(g.Commands), Authority: string(g.Authority), Applied: g.Applied, Note: g.Note, Native: grantNativeState(rec, g, level, bound, r.lifecycle(rec.Backend).DaemonOnlyTools)}
 }
 
 func (r *Runner) grantViews(rec Record, dir string) []AgentGrantView {

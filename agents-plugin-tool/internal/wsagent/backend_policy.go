@@ -168,6 +168,10 @@ type LifecyclePolicy struct {
 	// WebResearchTool admits isolated external research for hosted sessions
 	// when their provider search and activation policy allow it.
 	WebResearchTool bool
+	// DaemonOnlyTools marks a backend whose sessions have no native process
+	// or file tools: the daemon's ws tools are their whole reach, so a
+	// capability grant that daemon enforcement serves is fully applied.
+	DaemonOnlyTools bool
 	// ReadOnlyNoExec denies exec launch and stdin writes to a bound read-only
 	// lead with live authority, including calls made outside the cutover.
 	// Immutable read-only workers use the daemon's read-only exec allowlist.
@@ -553,7 +557,7 @@ func (r *Runner) nativeOrphanSweepers() []namedOrphanSweeper {
 
 // grantNativeState is the single Phase 1 native-state computation. bound is
 // the immutable launch level of a durable file/exec binding, or empty.
-func grantNativeState(rec Record, g capabilityGrant, current, bound PermissionLevel) string {
+func grantNativeState(rec Record, g capabilityGrant, current, bound PermissionLevel, daemonComplete bool) string {
 	if g.Authority != "" && !g.Applied {
 		return GrantNativePending
 	}
@@ -565,7 +569,7 @@ func grantNativeState(rec Record, g capabilityGrant, current, bound PermissionLe
 	if len(g.Commands) > 0 && current == PermissionReadOnly && bound.rank() > PermissionReadOnly.rank() {
 		return GrantNativePending
 	}
-	if rec.Backend == BackendWerk {
+	if daemonComplete {
 		return GrantNativeApplied
 	}
 	return grantNativeDaemonOnly(rec.Backend)
