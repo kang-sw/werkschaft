@@ -98,7 +98,7 @@
 .tr-card .wire.exc { stroke-dasharray: 1.5 4; stroke-linecap: round; opacity: .8; }
 .tr-card.focusing .wire:not(.lit), .tr-card.focusing .wlabel:not(.lit) { opacity: .14; }
 .tr-card .wire.lit { opacity: 1; stroke-width: 2.6; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--h) 60%, transparent)); }
-.tr-card .wire.lit.dash, .tr-card .wire.lit.exc { animation: tr-flow 1s linear infinite; }
+.tr-card .wire.lit.dash, .tr-card .wire.lit.exc { animation: tr-flow var(--Tedge) steps(4, end) infinite; }
 .tr-card .wlabel.lit { fill: var(--h); opacity: 1; }
 @keyframes tr-flow { to { stroke-dashoffset: -20; } }
 
@@ -166,9 +166,8 @@
 body.tr-dragging, body.tr-dragging * { cursor: grabbing !important; user-select: none; }
 .tr-card.dragging .node.drag-src, .tr-card.dragging .brow.drag-src { opacity: .55; }
 .tr-card.dragging .dz-no { opacity: .28 !important; filter: saturate(.3); }
-.tr-card.dragging .dz-ok { opacity: 1 !important; box-shadow: var(--wb-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 42%, transparent); animation: none; }
+.tr-card.dragging .dz-ok { opacity: 1 !important; box-shadow: var(--wb-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 42%, transparent); animation: ws-led-dim var(--Tslow) step-end infinite; }
 .tr-card.dragging .term.unused.dz-ok { background: var(--wb-card); }
-@keyframes tr-ready { 50% { box-shadow: var(--wb-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 80%, transparent); } }
 .tr-card.dragging .dz-hot.dz-ok { animation: none; background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); box-shadow: var(--wb-shadow-hi), inset 0 0 0 2px var(--wb-primary); }
 .tr-card.dragging .dz-hot.dz-no { box-shadow: inset 0 0 0 2px var(--wb-fail); opacity: .6 !important; }
 .tr-card.dragging .term.dz-hot-parent:not(.dz-hot) { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
@@ -180,11 +179,10 @@ body.tr-dragging, body.tr-dragging * { cursor: grabbing !important; user-select:
 .tr-card .rubber { position: fixed; inset: 0; z-index: 100; pointer-events: none; display: none; }
 .tr-card .rubber.on { display: block; }
 .tr-card .rubber svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.tr-card .rubber-path { fill: none; stroke: var(--wb-primary); stroke-width: 2.4; stroke-dasharray: 7 5; stroke-linecap: round; animation: none; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--wb-primary) 60%, transparent)); }
+.tr-card .rubber-path { fill: none; stroke: var(--wb-primary); stroke-width: 2.4; stroke-dasharray: 7 5; stroke-linecap: round; animation: ws-edge-march var(--Tedge) steps(4, end) infinite; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--wb-primary) 60%, transparent)); }
 .tr-card .rubber-path.no { stroke: var(--wb-fail); filter: none; }
 .tr-card .rubber-dot { fill: var(--wb-primary); }
 .tr-card .rubber-dot.no { fill: var(--wb-fail); }
-@keyframes tr-dash { to { stroke-dashoffset: -12; } }
 .tr-card .dragtip { position: fixed; max-width: 320px; padding: 4px 9px; border-radius: 8px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); font: 600 11.5px var(--wb-mono); white-space: normal; word-break: break-all; }
 .tr-card .dragtip.ok { color: var(--wb-ok); }
 .tr-card .dragtip.no { color: var(--wb-fail); }
@@ -200,7 +198,8 @@ body.tr-dragging, body.tr-dragging * { cursor: grabbing !important; user-select:
 .tr-card .hop.explicit-caller { color: var(--tr-d-caller); }
 .tr-card .hop.explicit-lead { color: var(--tr-d-lead); }
 @media (prefers-reduced-motion: reduce) {
-  .tr-card .wire.lit.dash, .tr-card .wire.lit.exc, .tr-card .flash, .tr-card .shake,
-  .tr-card.dragging .dz-ok, .tr-card .rubber-path { animation: none; }
+  .tr-card .flash, .tr-card .shake { animation: none; }
+  .tr-card .wire.lit.dash, .tr-card .wire.lit.exc,
+  .tr-card.dragging .dz-ok, .tr-card .rubber-path { animation-play-state: paused !important; }
   .tr-card .tr-tip, .tr-card .node .pin { transition: none; }
 }

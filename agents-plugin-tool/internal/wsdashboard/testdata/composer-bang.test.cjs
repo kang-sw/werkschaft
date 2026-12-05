@@ -103,7 +103,7 @@ async function open(t, pre, opts) {
     const hook = afterReloadPre !== undefined ? afterReloadPre : pre;
     if (hook) await page.evaluate(hook);
     const scriptNames = ['dashboard-composer-exec.js', 'dashboard-composer-ucmd-editor.js', 'dashboard-composer-ucmd-card.js', 'dashboard-composer-ucmd.js'];
-    if (opts && opts.hud) scriptNames.push('dashboard-exec-hud.js');
+    if (opts && opts.hud) scriptNames.push('dashboard-animation.js', 'dashboard-exec-hud.js');
     scriptNames.push('dashboard-composer-keyboard.js');
     const files = scriptNames.map(read).join('\n');
     await page.addScriptTag({ content: '(function(){' + shim + read('ws-input.js') + files + '\nwindow.__t = { slashToken: slashToken, dropToken: function () { cexecToken = ""; }, rootTag: bangRootTag, histTag: bangHistTag, setInputMode: function (m) { inputMode = m; if (typeof bangHistSyncMode === "function") bangHistSyncMode(); }, ucmdApply: function (l) { ucmdApply(l, false); }, xhDismiss: function (id) { if (typeof xhDismissed !== "undefined") { xhDismissed[id] = true; xhSaveDismissed(); xhRender(true); } } };\nif (typeof xhGroupEl === "function" && typeof execWake === "function") execWake(1);})();' });

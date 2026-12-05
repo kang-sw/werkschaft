@@ -299,19 +299,6 @@ func TestCSSClassesDoNotCollideAcrossModules(t *testing.T) {
 			t.Errorf("%s declares no %q header line; add a comment 'class prefix: %s' naming its new-class prefix", m.path, "class prefix: "+m.prefix, m.prefix)
 		}
 		css := string(b)
-		if m.name == "dashboard" {
-			// This exact cross-module rule is intentional: it pauses the
-			// whiteboard animation. Do not exempt other uses of these classes.
-			for _, exception := range []struct{ rule, fragment string }{
-				{`:root[data-animation-paused] :is(.spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .hb .hbr, .rail .hb.perm, .rail .sbn, .dskel i, .tk .tk-qspin, .oq-pill.board-updated) { animation-play-state: paused; }`, `.oq-pill.board-updated`},
-			} {
-				if strings.Count(css, exception.rule) != 1 {
-					t.Errorf("dashboard intentional cross-module rule missing or repeated: %s", exception.rule)
-				}
-				clean := strings.Replace(exception.rule, exception.fragment, "", 1)
-				css = strings.Replace(css, exception.rule, clean, 1)
-			}
-		}
 		if m.name == "memo" {
 			// These host selectors only position memo-count controls; other
 			// uses of their shared class names still enter the collision scan.

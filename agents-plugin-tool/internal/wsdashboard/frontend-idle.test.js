@@ -81,12 +81,12 @@ test('idle CSS bounds animation rates and contains without paint or size contain
   const conversation = readConversationCss();
   const layout = read(dashboard, 'dashboard-layout.css');
   const clocks = read(whiteboard, 'page-items.css');
-  assert.match(base, /dash-spin \.8s steps\(12\) infinite/);
-  assert.match(base, /dash-pulse 1\.6s steps\(4\) infinite/);
-  assert.match(base, /\.hb \.hbr::before\s*\{[^}]*animation: hbspin 1\.1s linear infinite/);
-  assert.match(rail, /sbn-breathe-soft 2\.8s ease-in-out infinite/);
-  assert.match(conversation, /dash-spin \.8s steps\(12\) infinite/);
-  assert.match(base, /:root\[data-animation-paused\][^{]+\{\s*animation-play-state: paused/);
+  assert.match(read(dashboard, 'dashboard-motion.css'), /ws-step-rot var\(--T6\) steps\(6, end\) infinite/);
+  assert.doesNotMatch(base, /@keyframes dash-(?:spin|pulse)/);
+  assert.match(read(dashboard, 'dashboard-motion.css'), /animation: ws-ring-chase/);
+  assert.doesNotMatch(rail, /sbn-breathe-soft|drop-shadow\(/);
+  assert.match(conversation, /ws-step-rot var\(--T6\) steps\(6, end\) infinite/);
+  assert.match(read(dashboard, 'dashboard-motion.css'), /:root\[data-animation-paused\][^{]+\{\s*animation-play-state: paused/);
   assert.match(conversation, /\.composer \{ contain: layout style;/);
   // The board column takes no containment: the descendant :has() that
   // released it re-matched the whole board on every DOM change. Uncontained,
@@ -100,36 +100,18 @@ test('idle CSS bounds animation rates and contains without paint or size contain
   assert.match(clocks, /time\.tago, time\.entry-at\[data-at\] \{[^}]*contain: layout style;/);
 });
 
-test('conic spinners rotate a pseudo-element by transform and every pseudo animation pauses and honours reduced motion', () => {
-  const base = read(dashboard, 'dashboard.css');
-  const conversation = readConversationCss();
-  const exec = read(dashboard, 'dashboard-exec-hud.css');
-  const rail = readRailCss();
-  const all = base + conversation + exec + rail;
-  // No angle custom property animates inside a gradient (main-thread repaint every frame).
-  assert.doesNotMatch(all, /@property --(hba|hud-spin-[ab])/);
-  assert.doesNotMatch(all, /@property[^{]*\{[^}]*syntax:\s*["']<angle>["']/);
-  assert.doesNotMatch(all, /@keyframes[^{]+\{\s*to\s*\{\s*--/);
-  // Typed color properties allow 0.5s color transitions without animating the gradient angle.
-  assert.match(conversation, /@property --d-hud-ring-arc\s*\{\s*syntax:\s*"<color>";\s*inherits:\s*true;/);
-  assert.match(conversation, /@property --d-hud-ring-tip\s*\{\s*syntax:\s*"<color>";\s*inherits:\s*true;/);
-  assert.match(conversation, /\.hud-ring\s*\{[^}]*transition:\s*[^;}]*background-color 0\.5s ease[^;}]*--d-hud-ring-arc 0\.5s ease[^;}]*--d-hud-ring-tip 0\.5s ease/);
-  assert.match(conversation, /\.hud-node:is\(\[data-state="thinking"\], \[data-state="tool"\]\) \.hud-ring\s*\{[^}]*contain:\s*paint;/);
-  assert.doesNotMatch(conversation, /\.hud-node\[data-state="(?:holding|permission)"\] \.hud-ring\s*\{[^}]*contain:\s*paint/);
-  // Box-shadow never animates in a perpetual keyframe set; only opacity or transform.
-  for (const name of ['hbspin', 'hud-spin', 'xh-spin', 'hud-hold-breathe', 'hud-perm-pulse', 'attn-flash-ring', 'attn-breathe-ring', 'sbn-breathe-soft']) {
-    const m = all.match(new RegExp(String.raw`^@keyframes ${name}\b[^\n]*\n(?:[ \t][^\n]*\n)*`, 'm'));
-    assert(m, `@keyframes ${name}`);
-    assert.doesNotMatch(m[0], /box-shadow|filter|--[a-z]/, `${name} animates only transform or opacity`);
-  }
-  for (const [css, sel] of [[base, '.hb .hbr::before'], [conversation, '.hud-node:is([data-state="thinking"], [data-state="tool"]) .hud-ring::before'], [exec, '[data-st="running"] .xring::before']]) {
-    const i = css.indexOf(sel + ' {'); assert(i >= 0, sel);
-    assert.match(css.slice(i, css.indexOf('}', i)), /conic-gradient\([^)]*\)?[^}]*animation: [a-z-]+ [^;]+;/, `${sel} carries the rotating gradient`);
-  }
-  assert.match(base, /:root\[data-animation-paused\] :is\(\.hb \.hbr, \.hud-node\[data-state\] \.hud-ring\)::before,\s*:root\[data-animation-paused\] \.hud-node\[data-state\] \.hud-ring::after\s*\{\s*animation-play-state: paused;/);
-  assert.match(exec, /:root\[data-animation-paused\] \.xring::before/);
-  assert.match(rail, /\.hb \.hbr::before \{ animation: none; \}/);
-  assert.match(base, /\.hud-node\[data-state\] \.hud-ring::before, \.hud-node\[data-state\] \.hud-ring::after \{ animation: none; \}/);
+test('SVG perimeter chase uses stepped strokes and freezes descendants visibly', () => {
+  const motion = read(dashboard, 'dashboard-motion.css') + read(whiteboard, 'page.css');
+  const all = read(dashboard, 'dashboard.css') + readConversationCss() + read(dashboard, 'dashboard-exec-hud.css') + readRailCss();
+  assert.doesNotMatch(all, /@keyframes (?:hbspin|hud-spin|xh-spin|hud-hold-breathe|hud-perm-pulse|sbn-breathe-soft)\b/);
+  assert.doesNotMatch(all, /@property --d-hud-ring-(?:arc|tip)/);
+  assert.match(motion, /@keyframes ws-ring-chase\s*\{\s*to\s*\{\s*stroke-dashoffset: -80;/);
+  assert.match(motion, /animation: ws-ring-chase var\(--T8\) steps\(8, end\) infinite/);
+  assert.match(motion, /\.ws-ring-tail\s*\{[^}]*stroke-dasharray: 30 50;[^}]*opacity: \.5;/);
+  assert.match(motion, /\.ws-ring-head\s*\{[^}]*stroke-dasharray: 10 70;[^}]*stroke-width: 2;/);
+  assert.match(motion, /:root\[data-animation-paused\]/);
+  assert.match(motion, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(motion, /animation-play-state: paused !important/);
 });
 
 test('continuous motion stays off the main thread: hidden subtrees pause and no bar animates width', () => {
@@ -159,17 +141,12 @@ test('continuous motion stays off the main thread: hidden subtrees pause and no 
 test('HUD node animations pause when hidden and disable under reduced motion', () => {
   const base = read(dashboard, 'dashboard.css');
   const conversation = readConversationCss();
-  for (const name of ['hud-spin', 'hud-hold-breathe', 'hud-perm-pulse']) {
-    assert.match(conversation, new RegExp(`@keyframes ${name}\\b`), `missing @keyframes ${name}`);
-  }
-  assert.match(base, /:root\[data-animation-paused\]\s+\.hud-node\[data-state\]\s+\.hud-ring\s*\{\s*animation-play-state:\s*paused;\s*\}/);
-  assert.match(base, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.hud-node\[data-state\]\s+\.hud-ring\s*\{\s*animation:\s*none;\s*\}\s*\}/);
-  assert.match(conversation, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.hud-ring,\s*\.hud-ring::before[^}]*transition:\s*none !important;/);
-  assert.match(conversation, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.hud-node\[data-state\]\s+\.hud-ring\s*\{\s*animation:\s*none;\s*\}/);
+  const motion = read(dashboard, 'dashboard-motion.css') + read(whiteboard, 'page.css');
+  assert.match(motion, /@media \(prefers-reduced-motion: reduce\)[\s\S]*animation-play-state: paused !important/);
 
   const voice = read(dashboard, 'dashboard-voice.css');
-  const pulse = voice.match(/^@keyframes cvox-pulse\b[^\n]*\n(?:[ \t][^\n]*\n)*/m);
-  assert(pulse, 'missing @keyframes cvox-pulse');
+  const pulse = read(whiteboard, 'page.css').match(/@keyframes ws-led-blink\s*\{[^}]+\}[^}]+\}/);
+  assert(pulse, 'missing shared stepped voice LED');
   assert.doesNotMatch(pulse[0], /box-shadow|width|height|left|top|--[a-z]/, 'cvox-pulse animates only opacity/transform');
   assert.match(voice, /:root\[data-animation-paused\]\s+\.cvox-cap\[data-state\]\s+\.cvox-dot\s*\{\s*animation-play-state:\s*paused !important;\s*\}/);
   assert.match(voice, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.cvox-cap\[data-state\]\s+\.cvox-dot\s*\{\s*animation:\s*none !important;\s*\}/);
@@ -178,9 +155,9 @@ test('HUD node animations pause when hidden and disable under reduced motion', (
   const epPulse = ep.match(/^@keyframes ep-pulse\b[\s\S]*?\n\}/m);
   assert(epPulse, 'missing @keyframes ep-pulse');
   assert.doesNotMatch(epPulse[0], /box-shadow|width|height|left|top|--[a-z]/, 'ep-pulse animates only opacity/transform');
-  assert.match(ep, /\.ep-trigger\[data-state="on"\] \.ep-dot\s*\{[^}]*animation:\s*ep-pulse 1\.3s ease-in-out infinite;/);
+  assert.match(ep, /\.ep-trigger\[data-state="on"\] \.ep-dot\s*\{[^}]*animation:\s*none;/);
   assert.match(ep, /:root\[data-animation-paused\] \.ep-trigger\[data-state="on"\] \.ep-dot,\s*:root\[data-animation-paused\] \.ep-st\.ep-st-on::before,[\s\S]*?animation-play-state:\s*paused !important;/);
-  assert.match(ep, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.ep-trigger\[data-state="on"\] \.ep-dot,\s*\.ep-st\.ep-st-on::before,[\s\S]*?animation:\s*none !important;/);
+  assert.match(ep, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.ep-trigger\[data-state="on"\] \.ep-dot,\s*\.ep-st\.ep-st-on::before[\s\S]*?animation:\s*none !important;/);
 });
 
 function findForbiddenHas(css, file) {
@@ -400,10 +377,10 @@ test('explicit state attributes sync across consent banner, settings popover, au
   // 2. Settings popover -> :root[data-settings-open]
   const popJs = read(dashboard, 'dashboard-rail-popovers.js');
   const popBlock = popJs.match(/\n  function railPopClose\([\s\S]*?\n  function railPopOpen\([\s\S]*?\n  \}/)[0];
-  const gmenu = { hidden: true, parentNode: {}, focus() {} };
-  const btn = Object.assign(makeAttrs(), { closest() { return null; }, focus() {} });
+  const gmenu = { style: {}, hidden: true, parentNode: {}, focus() {} };
+  const btn = Object.assign(makeAttrs(), { closest() { return null; }, getBoundingClientRect() { return { top: 0, left: 0, bottom: 20, right: 20 }; }, focus() {} });
   const popCtx = {
-    window: {}, root, doc: { body: { appendChild() {} } }, gmenu,
+    wsReadPhase(fn) { fn(); }, q() { return []; }, window: {}, root, doc: { body: { appendChild() {} } }, gmenu,
     rp: { P: null, kind: '', ws: '', btn: null },
     layoutMode: 'auto', inputMode: 'enter',
     rpKey: () => 'settings',

@@ -6,10 +6,6 @@
    badges keep their natural width (flex: none); the exec group takes what is
    left, measured by dashboard-exec-hud.js, never by a fixed breakpoint. */
 .composer, .convo-shell > .cbadges { --xh-line: color-mix(in srgb, var(--wb-fg) 16%, transparent); }
-@keyframes xh-spin { to { transform: rotate(360deg); } }
-@keyframes xh-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .34; } }
-@keyframes xh-blink { 50% { opacity: 0; } }
-@keyframes xh-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .sbwrap > .sbadge { flex: none; max-width: none; }
 .xgroup[hidden], .xgroup [hidden] { display: none !important; }
 /* ---------- exec badges (new) ---------- */
@@ -31,15 +27,15 @@
 .xnode { position: relative; width: 24px; height: 24px; border-radius: 7px; flex: none; display: inline-flex; align-items: center; justify-content: center; margin-left: 0; }
 .xemb { width: 18px; height: 18px; border-radius: 4.5px; display: inline-flex; align-items: center; justify-content: center; background: #0b0b0c; color: #e6e6e6; box-shadow: inset 0 0 0 1px #5a5a5a; font: 800 9px/1 var(--wb-mono); letter-spacing: -.04em; }
 .xemb.user { background: #f2f2f2; color: #18181b; box-shadow: inset 0 0 0 1px rgb(24 24 27 / .22); font-size: 11px; }
-.xring { position: absolute; inset: 0; border-radius: 7px; pointer-events: none; }
-/* the conic arcs rotate on a pseudo-element under the ring's static mask (see .hb .hbr in dashboard.css) */
-[data-st="running"] .xring { padding: 1.5px; background: linear-gradient(color-mix(in srgb, var(--ring-tool) 24%, transparent), color-mix(in srgb, var(--ring-tool) 24%, transparent)); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); contain: paint; }
-[data-st="running"] .xring::before { content: ""; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; background: conic-gradient(from 145deg, #7dd3fc 0deg 20deg, var(--ring-tool) 20deg 114deg, transparent 124deg 360deg); animation: none; }
-[data-st="stopping"] .xring { border: 1.5px solid var(--ring-fail); animation: none; }
-[data-st="ok"] .xring { border: 1.5px solid var(--wb-ok); }
-[data-st="failed"] .xring { border: 1.5px solid var(--ring-fail); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
-[data-st="stopped"] .xring { border: 1.5px dashed color-mix(in srgb, var(--wb-muted-fg) 70%, transparent); }
-[data-st="lost"] .xring, [data-st="nostart"] .xring { border: 1.5px dashed var(--wb-warn-ink); }
+.xring { position: absolute; inset: 0; border-radius: 7px; pointer-events: none; --ws-ring-c: var(--ring-idle); }
+[data-st="running"] .xring { --ws-ring-c: var(--ring-tool); }
+[data-st="stopping"] .xring { --ws-ring-c: var(--ring-fail); animation: ws-led-blink var(--Tslow) step-end infinite; }
+[data-st="ok"] .xring { --ws-ring-c: var(--wb-ok); }
+[data-st="failed"] .xring { --ws-ring-c: var(--ring-fail); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
+[data-st="stopped"] .xring { --ws-ring-c: var(--ring-idle); }
+[data-st="lost"] .xring, [data-st="nostart"] .xring { --ws-ring-c: var(--wb-warn-ink); }
+[data-st]:not([data-st="running"]) .xring .ws-ring-trk { opacity: 1; }
+:is([data-st="stopped"], [data-st="lost"], [data-st="nostart"]) .ws-ring-trk { stroke-dasharray: 2.5 2.5; }
 .xbadge { position: absolute; top: -3px; right: -3px; z-index: 4; width: 11px; height: 11px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font: 900 8px/1 var(--wb-sans); color: #fff; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
 .xbadge.ok { background: var(--wb-ok); } .xbadge.fail { background: var(--ring-fail); } .xbadge.warn { background: var(--ring-perm); color: #18181b; } .xbadge.mute { background: var(--wb-muted-fg); }
 /* corner button, same slot as the HUD's .hud-close: stop on a running job, dismiss on an ended one */
@@ -88,7 +84,7 @@
 .xpeek .xp-tab[aria-selected="true"] { background: var(--wb-muted); color: var(--wb-fg); }
 .xpeek .xp-tab:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .xp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ring-tool); }
-.xp-dot[data-st="running"] { animation: none; }
+.xp-dot[data-st="running"] { animation: ws-led-blink var(--Tslow) step-end infinite; }
 .xp-dot[data-st="ok"] { background: var(--wb-ok); } .xp-dot[data-st="failed"] { background: var(--wb-fail); }
 .xp-dot[data-st="stopped"], .xp-dot[data-st="stopping"] { background: var(--wb-muted-fg); }
 .xp-dot[data-st="lost"], .xp-dot[data-st="nostart"] { background: var(--wb-warn-ink); }
@@ -114,8 +110,7 @@
 .xbtn.danger { color: #fff; background: var(--wb-fail); }
 .xbtn.danger:hover { background: color-mix(in srgb, var(--wb-fail) 86%, #000); }
 .xbtn:disabled { opacity: .55; cursor: default; }
-.xbtn .xspinr { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: xh-spinr .8s steps(6,end) infinite; }
-@keyframes xh-spinr { to { transform: rotate(360deg); } }
+.xbtn .xspinr { width: 10px; height: 10px; background: currentColor; -webkit-mask: var(--ws-spin-ring-mask) center / contain no-repeat; mask: var(--ws-spin-ring-mask) center / contain no-repeat; border: 0; border-radius: 0; animation: ws-step-rot var(--T6) steps(6, end) infinite; }
 .xp-cmd { display: grid; gap: 3px; min-width: 0; }
 .xp-cmd code.xp-cl { display: block; padding: 6px 9px; border-radius: 7px; background: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-card)); font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-all; max-height: 2.9em; overflow: hidden; cursor: pointer; position: relative; }
 .xp-cmd code.xp-cl.open { max-height: 9em; overflow: auto; cursor: default; }
@@ -132,14 +127,14 @@
 .xout .l.e { color: var(--wb-fail); box-shadow: inset 2px 0 0 var(--wb-fail); padding-left: 7px; margin-left: -3px; }
 .xout .l.cut::before { content: "\2026"; color: var(--wb-muted-fg); }
 .xout .l.xp-sys { color: var(--wb-muted-fg); font-style: italic; }
-.xout.live::after { content: "\258D"; color: var(--wb-muted-fg); animation: none; }
+.xout.live::after { content: "\258D"; color: var(--wb-muted-fg); animation: ws-caret-blink var(--Tslow) step-end infinite; }
 .xout.nowrap { white-space: pre; word-break: normal; }
 .xout .xempty { color: var(--wb-muted-fg); }
 .xnew { position: absolute; right: 10px; bottom: 8px; height: 22px; padding: 0 9px; border: 0; border-radius: 999px; background: var(--wb-primary); color: var(--wb-card); font-size: 11px; font-weight: 800; cursor: pointer; box-shadow: var(--wb-shadow-hi); }
 .xnew:focus-visible { outline: 2px solid var(--wb-fg); outline-offset: 2px; }
 .xp-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 10.5px; color: var(--wb-muted-fg); }
 .xp-foot .xlive { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
-.xp-foot .xlive::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ok); animation: none; }
+.xp-foot .xlive::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ok); animation: ws-led-blink var(--Tslow) step-end infinite; }
 .xp-foot .xlive.off::before { background: var(--wb-muted-fg); animation: none; }
 .xp-foot .xp-sp { margin-left: auto; }
 .xnotice { display: grid; gap: 5px; padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, var(--wb-ok) 8%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-ok) 32%, transparent); font-size: 11.5px; }
@@ -163,10 +158,21 @@
 @media (max-width: 560px) { .xpeek { right: -4px; width: calc(100% + 8px); } .xpeek .xbtn .lbl-long { display: none; } }
 :root[data-animation-paused] .xring::before,
 :root[data-animation-paused] :is(.xring, .xspinr, .xp-dot, .xp-foot .xlive::before, .xout.live::after) { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) { .xgroup *, .xpeek, .xpeek *, .xtoast, .xchip { animation: none !important; transition: none !important; } [data-st="running"] .xring, [data-st="running"] .xring::before { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .xgroup *:not(.xspinr):not(.ws-ring-head):not(.ws-ring-tail):not(.xring), .xpeek, .xpeek *:not(.xspinr), .xtoast, .xchip { animation: none !important; transition: none !important; } }
 
 
-/* Active indicators settle under the system motion preference. */
+
+:root[data-animation-paused] .xnode[data-st="stopping"] .xring,
+:root[data-animation-paused] .xring :is(.ws-ring-head, .ws-ring-tail) { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
-  .xbtn .xspinr { animation: none !important; }
+  .xnode[data-st="stopping"] .xring, .xring :is(.ws-ring-head, .ws-ring-tail) { animation-play-state: paused !important; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-st="stopping"] .xring,
+  .xp-dot[data-st="running"],
+  .xbtn .xspinr,
+  .xp-foot .xlive::before { animation-play-state: paused !important; }
+}
+
+@media (prefers-reduced-motion: reduce) { .xout.live::after { animation: none !important; } }

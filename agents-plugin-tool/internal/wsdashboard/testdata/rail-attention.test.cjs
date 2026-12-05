@@ -312,14 +312,8 @@ assert.equal(flagged(heldRow), false, 'successful show clears a held flag');
 // --- CSS phase variables and unchanged steady-state visibility ---
 const { readAssetSource } = require('./asset-source.cjs');
 const railCss = readAssetSource('wsdashboard', 'dashboard.css');
-assert.match(railCss, /\.rail \.rs\.attn::before\s*\{[^}]*linear-gradient\(90deg,[^}]*opacity:\s*\.04;[^}]*animation:\s*attn-breathe 1s ease-in-out var\(--attn-breathe-delay, 0s\) infinite;/s, 'settled unread row pulses at 1Hz with amber gradient and inherits --attn-breathe-delay');
-assert.match(railCss, /\.rail \.rs\.attn \.hb::after\s*\{[^}]*opacity:\s*\.25;[^}]*animation:\s*attn-breathe-ring 1s ease-in-out var\(--attn-breathe-delay, 0s\) infinite;/s, 'settled unread badge ring pulses at 1Hz and inherits --attn-breathe-delay');
-assert.match(railCss, /\.rail \.rs\.attn\.attn-flash::before\s*\{\s*animation:\s*attn-flash \.38s ease-in-out calc\(-1 \* var\(--attn-t, 0s\)\) 3,\s*attn-breathe 1s ease-in-out calc\(1\.14s - var\(--attn-t, 0s\)\) infinite;\s*\}/, 'fresh arrival flashes 3x then chains into 1Hz pulse shifted by --attn-t');
-assert.match(railCss, /\.rail \.rs\.attn\.attn-flash \.hb::after\s*\{\s*animation:\s*attn-flash-ring \.38s ease-in-out calc\(-1 \* var\(--attn-t, 0s\)\) 3,\s*attn-breathe-ring 1s ease-in-out calc\(1\.14s - var\(--attn-t, 0s\)\) infinite;\s*\}/, 'fresh arrival badge ring flashes 3x then chains into 1Hz pulse shifted by --attn-t');
-assert.match(railCss, /@keyframes attn-flash\s*\{\s*0%,\s*100%\s*\{\s*opacity:\s*\.04;\s*\}\s*50%\s*\{\s*opacity:\s*\.44;\s*\}\s*\}/, 'attn-flash opacity range unchanged');
-assert.match(railCss, /@keyframes attn-breathe\s*\{\s*0%,\s*100%\s*\{\s*opacity:\s*\.04;\s*\}\s*50%\s*\{\s*opacity:\s*\.28;\s*\}\s*\}/, 'attn-breathe opacity range unchanged');
-assert.match(railCss, /@keyframes attn-breathe-ring\s*\{\s*0%,\s*100%\s*\{\s*opacity:\s*\.25;\s*\}\s*50%\s*\{\s*opacity:\s*\.85;\s*\}\s*\}/, 'attn-breathe-ring opacity range unchanged');
-assert.match(railCss, /:root\[data-animation-paused\] \.rail \.rs\.attn::before,\s*:root\[data-animation-paused\] \.rail \.rs\.attn \.hb::after\s*\{\s*animation-play-state:\s*paused;\s*\}/, 'data-animation-paused pauses both overlays');
-assert.match(railCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.rail \.rs\.attn::before\s*\{\s*animation:\s*none !important;\s*opacity:\s*\.16;\s*\}\s*\.rail \.rs\.attn \.hb::after\s*\{\s*animation:\s*none !important;\s*box-shadow:\s*0 0 0 2px color-mix\(/s, 'reduced motion disables unread pulse and keeps static amber tint and 2px ring');
+assert.doesNotMatch(railCss, /@keyframes attn-(?:breathe|flash)/, 'attention has no perpetual or arrival loop');
+assert.match(railCss, /\.rail \.rs\.attn::before\s*\{[^}]*background: var\(--ring-perm\);[^}]*opacity:\s*\.16;/s, 'static amber attention wash remains visible');
+assert.match(railCss, /\.rail \.rs\.attn \.hb::after\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--ring-perm\)/s, 'static amber attention outline remains visible');
 
 console.log('PASS: rail attention phase preservation, pause/resume, reorder resync, 30s absent grace, reconnect baseline, CSS rules');

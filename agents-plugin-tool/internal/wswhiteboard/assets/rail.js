@@ -337,23 +337,30 @@
   // ResizeObserver delivers an initial entry for every newly observed target.
   // Keep the registration set stable so that delivery causes one reflow for
   // new geometry, not a disconnect/reobserve loop on every dirty pass.
-  var observedLayoutTargets = new Set();
+  var observedLayoutTargets = typeof Set === "function" ? new Set() : null;
   function observeLayoutTargets() {
     if (!ro) return;
+    if (!observedLayoutTargets) {
+      ro.disconnect();
+      ro.observe(box);
+      host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
+      Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) ro.observe(c); });
+      return;
+    }
     var next = new Set([box]);
     host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { next.add(p); });
     Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) next.add(c); });
-    observedLayoutTargets.forEach(function (target) {
-      if (!next.has(target)) {
-        if (ro.unobserve) ro.unobserve(target);
-        observedLayoutTargets.delete(target);
-      }
-    });
-    next.forEach(function (target) {
-      if (observedLayoutTargets.has(target)) return;
-      ro.observe(target);
-      observedLayoutTargets.add(target);
-    });
+    var changed = next.size !== observedLayoutTargets.size;
+    if (!changed) next.forEach(function (el) { if (!observedLayoutTargets.has(el)) changed = true; });
+    if (!changed) return;
+    if (typeof ro.unobserve === "function") {
+      observedLayoutTargets.forEach(function (target) { if (!next.has(target)) ro.unobserve(target); });
+      next.forEach(function (target) { if (!observedLayoutTargets.has(target)) ro.observe(target); });
+    } else {
+      ro.disconnect();
+      next.forEach(function (target) { ro.observe(target); });
+    }
+    observedLayoutTargets = next;
   }
   observeLayoutTargets();
 
@@ -388,6 +395,7 @@
     if (raf > 0) cancelAnimationFrame(raf);
     raf = 0;
     if (ro) ro.disconnect();
+    if (observedLayoutTargets) observedLayoutTargets.clear();
     if (mo) mo.disconnect();
     host.removeEventListener("toggle", reflow, true);
     st.host = null;

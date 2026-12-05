@@ -25,11 +25,11 @@ const fakeRO = [];
 function node(tag = 'div', cls = '', text = '') {
   const n = {
     tagName: tag.toUpperCase(), className: cls, attrs: {}, children: [], listeners: {},
-    style: { setProperty(k, v) { this[k] = v; } }, hidden: false, open: false,
+    style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; }, getPropertyValue(k) { return this[k] || ''; } }, hidden: false, open: false,
     get offsetWidth() { reads.n++; return 140; }, get offsetHeight() { reads.n++; return 56; }, childNodes: [], parentNode: null, nextElementSibling: null,
     getClientRects() { reads.n++; return [1]; },
     getBoundingClientRect() { reads.n++; return { left: 100, top: 20, right: 240, bottom: 76, width: 140, height: 56 }; },
-    setAttribute(k, v) { this.attrs[k] = String(v); },
+    setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = String(v); },
     removeAttribute(k) { delete this.attrs[k]; },
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : ''; },
     hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
@@ -403,7 +403,7 @@ assert.deepEqual(navigated, ['/s/r2']);
 // changes their animation phase and badge.
 const oldRing = buttons[0].querySelector('.hud-ring');
 const oldEmblem = buttons[0].querySelector('.hud-emblem');
-const oldDelay = oldRing.style.animationDelay;
+const oldDelay = oldRing.style['--ws-phase'];
 hudPayload.roots[0].state = 'tool';
 hudPayload.roots[0].children[0].state = 'failed';
 hudPayload.roots[1].overflow = 0;
@@ -412,29 +412,30 @@ assert.equal(hudRoots.children[0].firstElementChild.firstElementChild, buttons[0
 assert.equal(buttons[0].querySelector('.hud-ring'), oldRing);
 assert.equal(buttons[0].querySelector('.hud-emblem'), oldEmblem);
 assert.equal(buttons[0].getAttribute('data-state'), 'tool');
-assert.notEqual(oldRing.style.animationDelay, oldDelay);
+assert.notEqual(oldRing.style['--ws-phase'], oldDelay);
 assert.equal(buttons[1].querySelector('.hud-badge').className, 'hud-badge fail');
 assert.equal(buttons[2].parentNode.querySelector('.hud-overflow'), null);
-const toolDelay = oldRing.style.animationDelay;
+const toolDelay = oldRing.style['--ws-phase'];
 const toolStamp = oldRing.wsAnimationStamp;
 ctx.agSwapped();
-assert.equal(oldRing.style.animationDelay, toolDelay, 'running ring is not restamped on an unchanged tick');
+assert.equal(oldRing.style['--ws-phase'], toolDelay, 'running ring is not restamped on an unchanged tick');
 hudPayload.roots[0].state = 'thinking';
 ctx.agSwapped();
 assert.equal(buttons[0].getAttribute('data-state'), 'thinking');
 assert.equal(oldRing.wsAnimationStamp, toolStamp, 'tool -> thinking keeps the shared spin stamp');
-assert.equal(oldRing.style.animationDelay, toolDelay, 'tool -> thinking preserves animationDelay without phase jump');
+assert.equal(oldRing.style['--ws-phase'], toolDelay, 'tool -> thinking preserves animationDelay without phase jump');
 hudPayload.roots[0].state = 'tool';
 ctx.agSwapped();
-assert.equal(oldRing.style.animationDelay, toolDelay, 'thinking -> tool preserves animationDelay without phase jump');
+assert.equal(oldRing.style['--ws-phase'], toolDelay, 'thinking -> tool preserves animationDelay without phase jump');
 hudPayload.roots[0].state = 'holding';
 ctx.agSwapped();
 // Compare the stamp, not the delay: the delay is derived from the live clock
 // and can coincide across the two periods by chance.
-assert.notEqual(oldRing.wsAnimationStamp, toolStamp, 'entering holding from spinning restamps');
+assert.equal(oldRing.wsAnimationStamp, '', 'entering holding clears chase stamp');
+assert.equal(oldRing.querySelector('.ws-ring-tail'), null, 'holding removes chase rects');
 hudPayload.roots[0].state = 'idle';
 ctx.agSwapped();
-assert.equal(oldRing.style.animationDelay, '', 'leaving an animated state clears its delay');
+assert.equal(oldRing.style['--ws-phase'], '', 'leaving an animated state clears its delay');
 
 // Reordering an existing animated wrapper detaches and remounts it in Chromium.
 // Its delay must advance to the current clock; the sibling shifted by the
@@ -444,17 +445,17 @@ hudPayload.roots[0].state = 'tool';
 hudPayload.roots[2].state = 'thinking';
 ctx.agSwapped();
 const movedRing = buttons[3].querySelector('.hud-ring');
-const movedDelay = movedRing.style.animationDelay;
-const stableDelay = oldRing.style.animationDelay;
+const movedDelay = movedRing.style['--ws-phase'];
+const stableDelay = oldRing.style['--ws-phase'];
 doc.timeline.currentTime = 700;
 hudPayload.roots = [hudPayload.roots[2], hudPayload.roots[0], hudPayload.roots[1]];
 ctx.agSwapped();
 assert.equal(hudRoots.children[0].firstElementChild.firstElementChild, buttons[3]);
 assert.equal(buttons[3].querySelector('.hud-ring'), movedRing);
-assert.notEqual(movedRing.style.animationDelay, movedDelay, 'moved ring is restamped');
-assert.equal(movedRing.style.animationDelay,
+assert.notEqual(movedRing.style['--ws-phase'], movedDelay, 'moved ring is restamped');
+assert.equal(movedRing.style['--ws-phase'],
   (-((700 + ctx.animationPhaseOffset('a4', 1000)) % 1000)).toFixed(1) + 'ms');
-assert.equal(oldRing.style.animationDelay, stableDelay, 'unmoved sibling is not restamped');
+assert.equal(oldRing.style['--ws-phase'], stableDelay, 'unmoved sibling is not restamped');
 
 // Native rows: a dashed native node with its lifecycle in the tooltip; a
 // terminal native row without an end reads observation ended, completion
@@ -536,7 +537,7 @@ const slot = { attrs: { 'aria-label': 'Workpanel' }, wait: false,
   classList: { contains() { return slot.wait; }, toggle(k, v) { slot.wait = v; } },
   getAttribute(k) { return slot.attrs[k]; }, setAttribute(k, v) { slot.attrs[k] = v; }, hasAttribute(k) { return k in slot.attrs; } };
 let lazyPerm = null;
-const dctx = vm.createContext({ doc: { querySelector(sel) { return sel.includes('data-lazy-tree') ? lazyPerm : slot; } }, wsT: k => k, q(sel) { selector = sel; return found; } });
+const dctx = vm.createContext({ doc: { querySelector(sel) { return sel.includes('data-lazy-tree') ? lazyPerm : slot; } }, wsT: k => k, q(sel) { if (sel.includes('.gal-dot')) return [slot]; selector = sel; return found; } });
 vm.runInContext(drawerWait[0], dctx);
 found = [el(true)]; dctx.drawerWait(); assert.equal(slot.wait, false);
 found = [el(true), el(false)]; dctx.drawerWait(); assert.equal(slot.wait, true);

@@ -175,8 +175,7 @@
 .chist-clear:hover, .chist-clear:focus-visible { color: var(--tm-red); border-color: color-mix(in srgb, var(--tm-red) 55%, transparent); background: color-mix(in srgb, var(--tm-red) 10%, transparent); outline: none; }
 .chist-clear.chist-armed { color: #fff; background: var(--tm-red); border-color: var(--tm-red); font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .hbadge, .chist { animation: none; } }
-.caret { display: inline-block; width: 7px; height: 13px; background: currentColor; vertical-align: -2px; margin-left: 2px; animation: none; }
-@keyframes dash-blink { 50% { opacity: 0; } }
+.caret { display: inline-block; width: 7px; height: 13px; background: currentColor; vertical-align: -2px; margin-left: 2px; animation: ws-caret-blink var(--Tslow) step-end infinite; }
 .permwait { display: flex; gap: 8px; align-items: center; background: color-mix(in srgb, var(--wb-ph-perm) 16%, var(--wb-card)); border-radius: 10px; padding: 7px 11px; font-size: 13px; }
 .permwait > .i { color: var(--wb-perm-ink); }
 .permwait > span { min-width: 0; overflow-wrap: anywhere; }
@@ -225,6 +224,11 @@
 .mailline .mfirst { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mailline .mbody { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mailline > .mbody { margin: 0 62px 4px 36px; padding: 8px 10px; background: var(--wb-card); border-radius: 8px; box-shadow: var(--wb-shadow); }
+
+
+@media (prefers-reduced-motion: reduce) {
+  .caret { animation: none !important; }
+}
 
 /* Display-only conversation projections; board/composer component rules stay with their owners. */
 .conv-row, .msg .mh.conv-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) 44px 18px; column-gap: 8px; align-items: baseline; padding: 5px 0; font: 13px/1.5 var(--wb-sans); color: var(--wb-muted-fg); }

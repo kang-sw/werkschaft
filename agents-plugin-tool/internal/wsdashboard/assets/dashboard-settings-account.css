@@ -505,16 +505,7 @@
   transition: transform .16s ease-out;
   will-change: transform;
 }
-.acc-pi-prog-bar.is-indeterminate {
-  transition: none;
-  transform: scaleX(.5);
-  animation: none;
-}
-@keyframes acc-pi-indet {
-  0% { transform: translateX(-35%) scaleX(.35); }
-  50% { transform: translateX(45%) scaleX(.55); }
-  100% { transform: translateX(100%) scaleX(.35); }
-}
+.acc-pi-prog-bar.is-indeterminate { transition: none; transform: none; background: repeating-linear-gradient(90deg, var(--wb-primary) 0 calc(100% / 6 - 2px), transparent calc(100% / 6 - 2px) calc(100% / 6)); -webkit-mask: linear-gradient(#0004 0 0), linear-gradient(#000 0 0) 0 / calc(100% / 6) 100% no-repeat; mask: linear-gradient(#0004 0 0), linear-gradient(#000 0 0) 0 / calc(100% / 6) 100% no-repeat; animation: ws-scan-sweep var(--T6) steps(6, end) infinite; }
 @media (prefers-reduced-motion: reduce) {
   .acc-pi-prog-bar.is-indeterminate { animation: none; transform: scaleX(.5); }
 }
@@ -633,3 +624,7 @@
 }
 
 .account-panel [hidden] { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .acc-pi-prog-bar.is-indeterminate { animation-play-state: paused !important; }
+}

@@ -167,7 +167,7 @@ func TestAgentsPanelSpinsOnlyOnToolRows(t *testing.T) {
 	}
 	// Reduced motion stops the pulse as it stops the spinner.
 	css := mustAsset(t, "dashboard.css")
-	if !strings.Contains(css, "@media (prefers-reduced-motion: reduce) { .spin, .caret, .pulse { animation: none; } }") {
+	if !strings.Contains(css, "@media (prefers-reduced-motion: reduce) { .spin, .caret, .pulse { animation-play-state: paused; } }") {
 		t.Errorf("reduced-motion rule does not name .pulse")
 	}
 }

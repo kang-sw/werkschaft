@@ -430,9 +430,8 @@
   // outboxRow is an unanswered send's place in the composer: its text on
   // one line, or its image markers when it has no text, and its cancel.
   function outboxRow(m) {
-    var el = doc.createElement("div"), spin = doc.createElement("span"), text = doc.createElement("span"), cancel = heldAct("cancel", "");
+    var el = doc.createElement("div"), spin = animationSpinBlocks(), text = doc.createElement("span"), cancel = heldAct("cancel", "");
     el.className = "d-outbox-row";
-    spin.className = "spin";
     text.className = "d-outbox-text";
     var rowSummary = typeof stripTextBlocks === "function" ? stripTextBlocks(m.back.text || "").text : (typeof stripTextRefs === "function" ? stripTextRefs(m.back.text || "").text : (m.back.text || ""));
     rowSummary = formatUcmdPreview(rowSummary);

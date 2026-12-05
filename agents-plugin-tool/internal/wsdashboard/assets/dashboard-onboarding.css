@@ -90,9 +90,8 @@
 .wob-step-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-top: 14px; }
 .wob-loading, .wob-note { margin: 12px 0 0; color: var(--wb-muted-fg); font-size: 13px; line-height: 1.5; }
 .wob-note { padding: 9px 13px; border-radius: 10px; background: var(--wob-pri-wash); color: var(--wb-fg); }
-.wob-loading::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; vertical-align: -1px; border-radius: 50%;
-  border: 2px solid var(--wob-wash-hi); border-top-color: var(--wb-primary); animation: wob-spin .8s steps(6,end) infinite; }
-@keyframes wob-spin { to { transform: rotate(360deg); } }
+.wob-loading::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; vertical-align: -1px;
+      background: currentColor; -webkit-mask: var(--ws-spin-ring-mask) center / contain no-repeat; mask: var(--ws-spin-ring-mask) center / contain no-repeat; border: 0; border-radius: 0; animation: ws-step-rot var(--T6) steps(6, end) infinite; color: var(--wb-primary); }
 .wob-feedback { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.45; background: var(--wob-wash); color: var(--wb-fg); }
 .wob-feedback[data-kind="err"] { background: color-mix(in srgb, var(--wb-fail) 12%, transparent); color: var(--wb-fail); }
 .wob-feedback[data-kind="ok"] { background: color-mix(in srgb, var(--wb-ok) 12%, transparent); color: var(--wb-ok); }
@@ -121,7 +120,7 @@
 .wob-card-acts .wob-btn { min-height: 30px; padding: 0 13px; font-size: 12.5px; }
 .wob-attempt { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow); }
 .wob-attempt-text { margin: 0; font-size: 12.5px; line-height: 1.45; }
-.wob-attempt-text::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--wb-warn); animation: none; }
+.wob-attempt-text::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--wb-warn); animation: ws-led-blink var(--Tslow) step-end infinite; }
 .wob-paste { display: flex; gap: 6px; }
 .wob-input { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--wob-wash-hi);
   color: var(--wb-fg); font: 500 12.5px/1 var(--wb-mono, ui-monospace, monospace); }
@@ -229,8 +228,7 @@
 
 /* ---- Setup 3: tour and closing card ------------------------------------------ */
 .wob-tour-status { display: flex; align-items: center; gap: 10px; margin: 0; padding: 12px 14px; border-radius: var(--wb-radius, 12px); background: var(--wob-pri-wash); font-size: 13.5px; }
-.wob-pulse { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--wb-primary); animation: none; }
-@keyframes wob-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+.wob-pulse { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--wb-primary); animation: ws-led-blink var(--Tslow) step-end infinite; }
 .wob-tour-status .wob-chip { margin-left: auto; }
 .wob-tour-start { min-height: 40px; padding: 0 22px; font-size: 14px; }
 .wob-mini { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px 20px; border-radius: var(--wb-radius, 12px);
@@ -288,7 +286,7 @@
 :root[data-animation-paused] .wob-pulse { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .wob, .wob-step, .wob-mini, .wob-done-mark, .wob-ht-drawer { animation: none; }
-  .wob-pulse, .wob-attempt-text::before, .wob-loading::before { animation: none; }
+  .wob-pulse, .wob-attempt-text::before, .wob-loading::before { animation-play-state: paused; }
   .wob-btn, .wob-toc-item, .wob-toc-n, .wob-seg-btn, .wob-tier, .wob-card, .wob-link-pill, .wob-ht-tab { transition: none; }
 }
 
@@ -309,13 +307,15 @@
 .wob-persona .wob-link-pill { height: auto; min-height: 27px; max-width: 100%; white-space: normal; line-height: 1.4; padding-block: 6px; }
 
 
-/* Active indicators settle under the system motion preference. */
-@media (prefers-reduced-motion: reduce) {
-  .wob-loading::before { animation: none !important; }
-}
 
 /* Optional environment card shares the theme surface ladder. */
 .wob-weather { padding: 14px; border: 0; border-radius: 12px; background: var(--wb-card); color: var(--wb-text, var(--wb-fg)); }
 .wob-weather .wob-note { color: var(--wb-dim, var(--wb-muted-fg)); }
 .wob-weather [role="switch"] { background: var(--wb-muted); }
 .wob-weather [role="switch"][aria-checked="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .wob-loading::before,
+  .wob-attempt-text::before,
+  .wob-pulse { animation-play-state: paused !important; }
+}

@@ -159,7 +159,10 @@ const [base, updates] = process.argv.slice(2);
 
       // Direct WsRail.mergeRows unit assertions for .ract in-place patching and fallback guards.
       const actRow = (id, { act = null, text = '', extraAttr = '', inner = null, ractCls = 'ract', working = true, lastTool = 1000, hover = 'h1', includeRact = true } = {}) => {
-        const hbr = working ? '<span class="hbr"></span>' : '';
+        const hbr = working ? '<span class="hbr"><svg class="ws-ring-svg" viewBox="0 0 28 19" aria-hidden="true">' +
+          ['ws-ring-trk', 'ws-ring-tail', 'ws-ring-head'].map(cls =>
+            '<rect class="' + cls + '" x="0.75" y="0.75" width="26.5" height="17.5" rx="5.75" pathLength="80"></rect>').join('') +
+          '</svg></span>' : '';
         const attr = (act !== null ? ' data-act="' + act + '"' : '') + extraAttr;
         const body = inner !== null ? inner : text;
         const ractHtml = includeRact ? '<span class="' + ractCls + '"' + attr + '>' + body + '</span>' : '';
@@ -177,6 +180,8 @@ const [base, updates] = process.argv.slice(2);
         let curInput = R.rowInputFull(raw2, doc);
         const rowA = root2.querySelector('[data-rid="a"]');
         const hbrA = rowA.querySelector('.hbr');
+        const headA = hbrA.querySelector('.ws-ring-head');
+        if (hbrA.querySelectorAll('rect[pathLength="80"]').length !== 3) throw Error('working fixture lacks SVG track/tail/head');
         const ractA = rowA.querySelector('.ract');
         const rlA = rowA.querySelector('.rl');
         rowA.classList.add('cur');
@@ -204,6 +209,7 @@ const [base, updates] = process.argv.slice(2);
           if (!nextIn || R.mergeRows(root2, curInput, nextIn) !== false) throw Error('stage transition did not patch in-place: ' + stageAct);
           if (root2.querySelector('[data-rid="a"]') !== rowA) throw Error('stage transition replaced .rs: ' + stageAct);
           if (rowA.querySelector('.hbr') !== hbrA) throw Error('stage transition replaced .hbr: ' + stageAct);
+          if (rowA.querySelector('.ws-ring-head') !== headA) throw Error('stage transition replaced SVG chase head: ' + stageAct);
           if (rowA.querySelector('.ract') !== ractA) throw Error('stage transition replaced .ract: ' + stageAct);
           if (!rowA.classList.contains('cur')) throw Error('stage transition lost .cur: ' + stageAct);
           if (doc.activeElement !== rlA) throw Error('stage transition lost .rl focus: ' + stageAct);

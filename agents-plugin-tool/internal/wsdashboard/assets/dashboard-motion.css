@@ -1,0 +1,81 @@
+/* class prefix: d (8fps discrete ring and indicator motion system) */
+.ws-ring-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; display: block; }
+.ws-ring-svg rect { fill: none; stroke: var(--ws-ring-c, var(--hb-ring)); stroke-width: 1.5; }
+.ws-ring-trk { opacity: .3; }
+.ws-ring-tail { stroke-dasharray: 30 50; stroke-linecap: butt; opacity: .5; animation: ws-ring-chase var(--T8) steps(8, end) infinite; animation-delay: calc(var(--ws-phase, 0ms) + var(--T8) * -6 / 8); }
+.ws-ring-head { stroke-dasharray: 10 70; stroke-width: 2; stroke-linecap: butt; animation: ws-ring-chase var(--T8) steps(8, end) infinite; animation-delay: var(--ws-phase, 0ms); }
+.ws-ring-svg .ws-ring-head { stroke-width: 2; }
+.hb .hbr { position: absolute; inset: -2px; border-radius: 6.5px; z-index: 2; pointer-events: none; --ws-ring-c: var(--hb-ring); }
+.hb.sm .hbr { border-radius: 5.5px; }
+:root[data-animation-paused] :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin) { animation-play-state: paused !important; }
+.rpop-motion-paused, .rpop-motion-paused *, .rpop-motion-paused::before, .rpop-motion-paused::after,
+.rpop-motion-paused *::before, .rpop-motion-paused *::after { animation-play-state: paused !important; }
+html.rpop-open:root[data-shell][data-home-rail] :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin),
+html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin) { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring { animation-play-state: paused !important; }
+}
+
+.spin { background: currentColor; -webkit-mask: var(--ws-spin-ring-mask) center / contain no-repeat; mask: var(--ws-spin-ring-mask) center / contain no-repeat; border: 0; border-radius: 0; animation: ws-step-rot var(--T6) steps(6, end) infinite; }
+
+
+
+@media (prefers-reduced-motion: reduce) {
+  [class~="ws-spin-blocks"] > i,
+  .ws-ring-tail,
+  .ws-ring-head,
+  .spin { animation-play-state: paused !important; }
+}
+
+html.rpop-open .rhc-dot,
+html.rpop-open .rhc-live i,
+html.rpop-open .tr-card .skel i,
+html.rpop-open .tr-card .pulse,
+html.rpop-open .cvox[data-state="recording"]::after,
+html.rpop-open .cvox[data-state="transcribing"]::after,
+html.rpop-open [data-voice-span="listening"]::before,
+html.rpop-open .cvox-cap[data-state="recording"] .cvox-dot,
+html.rpop-open .cvox-cap[data-state="transcribing"] .cvox-dot,
+html.rpop-open .caret,
+html.rpop-open .pulse,
+html.rpop-open .rail .hb.perm,
+html.rpop-open .wp-act-btn:disabled .wp-ic,
+html.rpop-open :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after,
+html.rpop-open .ibadge.busy .istop,
+html.rpop-open .hud-node[data-state="permission"] .ws-ring-trk,
+html.rpop-open .tt-cmp .d-now::before,
+html.rpop-open .tk .tk-qspin,
+html.rpop-open .wob-loading::before,
+html.rpop-open .wob-attempt-text::before,
+html.rpop-open .wob-pulse,
+html.rpop-open .hd-pop .hd-trace[data-on="true"] .hd-tdot,
+html.rpop-open .hd-pop .hd-ibtn.hd-spin .i,
+html.rpop-open .ws-ring-tail,
+html.rpop-open .ws-ring-head,
+html.rpop-open .spin,
+html.rpop-open .board-audit[data-state="running"] .li,
+html.rpop-open .wb-topic-audit[data-active] .i,
+html.rpop-open .gp-page .gact.busy .i,
+html.rpop-open .gp-mode[data-mode="scanning"] .gp-mode-dot,
+html.rpop-open .gp-scan[data-scan="busy"] .gp-scan-prog,
+html.rpop-open .gp-scan[data-scan="busy"] .gp-scan-ic .i,
+html.rpop-open .gp-page .wtsize.gp-wt-scan,
+html.rpop-open .ep-ibtn.ep-spin .i,
+html.rpop-open .ws-cm-status-dot[data-state="buzz"],
+html.rpop-open .ws-cm-status-dot[data-state="approval"],
+html.rpop-open .acc-pi-prog-bar.is-indeterminate,
+html.rpop-open .tr-card.dragging .dz-ok,
+html.rpop-open .tr-card .rubber-path,
+html.rpop-open .d-ov-status-dot[data-spinning="true"]::after,
+html.rpop-open .gwin .ia.busy .i,
+html.rpop-open .dskel i,
+html.rpop-open [data-st="stopping"] .xring,
+html.rpop-open .xp-dot[data-st="running"],
+html.rpop-open .xbtn .xspinr,
+html.rpop-open .xout.live::after,
+html.rpop-open .xp-foot .xlive::before,
+html.rpop-open [class~="wb-history-placeholder"] > [class~="wb-history-spin"],
+html.rpop-open [class~="history-gap"][data-loading] [class~="gap-gutter"]::after,
+html.rpop-open [class~="entry-body"][data-lazy][data-loading]::before,
+html.rpop-open [class~="ws-spin-blocks"] > i,
+html.rpop-open .wsv-mmd-svg .wsv-edge-active { animation-play-state: paused !important; }

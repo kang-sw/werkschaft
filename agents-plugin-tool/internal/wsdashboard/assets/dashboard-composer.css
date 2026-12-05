@@ -13,7 +13,7 @@
 .ibadge:focus-visible { outline: 1.5px solid var(--wb-fail); outline-offset: 2px; }
 .ibadge .istop { width: 8px; height: 8px; border-radius: 2px; background: currentColor; flex: none; }
 .ibadge.busy { cursor: default; color: color-mix(in srgb, var(--wb-fail) 60%, var(--wb-muted-fg)); }
-.ibadge.busy .istop { width: 9px; height: 9px; border-radius: 50%; background: transparent; border: 2px solid currentColor; border-right-color: transparent; animation: dash-spin .8s steps(6,end) infinite; }
+.ibadge.busy .istop { width: 9px; height: 9px; background: currentColor; -webkit-mask: var(--ws-spin-ring-mask) center / contain no-repeat; mask: var(--ws-spin-ring-mask) center / contain no-repeat; border: 0; border-radius: 0; animation: ws-step-rot var(--T6) steps(6, end) infinite; }
 /* subagent badge: the running-agent look of the peer rows (spinner, robot) */
 .sbadge { grid-column: 2; justify-self: end; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 11px 0 9px; border-radius: 999px; white-space: nowrap; overflow: hidden; font-size: 11.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--wb-primary); background: var(--wb-card); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 45%, transparent), var(--wb-shadow-hi); animation: ibadge-rise .16s ease-out; }
 .sbadge[hidden] { display: none; }
@@ -31,7 +31,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .sbadge { transition: opacity .14s ease; }
 .sbadge.idle { opacity: .6; }
 .sbadge.idle:hover, .sbadge.idle:focus-visible, .sbadge.idle[aria-expanded="true"] { opacity: 1; }
-.sbadge.idle .spin, .sbadge.idle .sword { display: none; }
+.sbadge.idle > span:first-child, .sbadge.idle .sword { display: none; }
 /* The island overlays the conversation grid cell, not its scrolling content. */
 .dgrid .convo-shell > .agisland { grid-area: convo; position: relative; z-index: calc(var(--z-panels, 40) - 5); align-self: start; justify-self: end; margin: 8px; min-width: 0; max-width: calc(100% - 16px); overflow: hidden; box-sizing: border-box; background: var(--hud-glass); -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); color: var(--wb-fg); border-radius: 16px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); transition: width .2s ease, height .2s ease, border-radius .2s ease; }
 .dgrid .convo-shell > .agisland[hidden] { display: none !important; }
@@ -120,27 +120,19 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .hud-emblem[data-h="pi"]     { background: var(--wb-wash); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px var(--wb-line); opacity: .7; }
 .hud-emblem[data-h="pi-rpc"] { background: #0b0b0c; color: #e6e6e6; box-shadow: inset 0 0 0 1px #5a5a5a; }
 .hud-emblem[data-h="werk"]   { background: #2f6f5e; color: #ffffff; }
-@property --d-hud-ring-arc { syntax: "<color>"; inherits: true; initial-value: transparent; }
-@property --d-hud-ring-tip { syntax: "<color>"; inherits: true; initial-value: transparent; }
-.hud-ring { position: absolute; inset: 0; border-radius: 7px; pointer-events: none; z-index: 2; transition: background-color 0.5s ease, --d-hud-ring-arc 0.5s ease, --d-hud-ring-tip 0.5s ease; }
-/* The conic arcs rotate on a pseudo-element under the ring's static mask (see
-   .hb .hbr in dashboard.css); the host keeps the static track and transitions
-   track/arc colors via typed <color> custom properties. */
-.hud-node:is([data-state="thinking"], [data-state="tool"]) .hud-ring { padding: 1.5px; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); contain: paint; }
-.hud-node:is([data-state="thinking"], [data-state="tool"]) .hud-ring::before { content: ""; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; background: conic-gradient(from 145deg, var(--d-hud-ring-tip) 0deg 20deg, var(--d-hud-ring-arc) 20deg 120deg, transparent 132deg 360deg); animation: none; animation-delay: inherit; }
-@keyframes hud-spin { to { transform: rotate(360deg); } }
-.hud-node[data-state="thinking"] .hud-ring { background-color: color-mix(in srgb, var(--ring-think) 24%, transparent); --d-hud-ring-arc: var(--ring-think); --d-hud-ring-tip: var(--ring-think); }
-.hud-node[data-state="tool"] .hud-ring { background-color: color-mix(in srgb, var(--ring-tool) 24%, transparent); --d-hud-ring-arc: var(--ring-tool); --d-hud-ring-tip: var(--d-hud-ring-tool-tip); }
-.hud-node[data-state="holding"] .hud-ring { border: 1.5px solid var(--ring-hold); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ring-hold) 20%, transparent); animation: none; }
-@keyframes hud-hold-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .34; } }
+/* SVG state ink stays on the ring host. */
+.hud-ring { position: absolute; inset: 0; border-radius: 7px; pointer-events: none; z-index: 2; --ws-ring-c: var(--ring-idle); }
+.hud-node[data-state="thinking"] .hud-ring { --ws-ring-c: var(--ring-think); }
+.hud-node[data-state="tool"] .hud-ring { --ws-ring-c: var(--ring-tool); }
+.hud-node[data-state="holding"] .hud-ring { --ws-ring-c: var(--ring-hold); box-shadow: 0 0 7px color-mix(in srgb, var(--ring-hold) 45%, transparent); }
+.hud-node:is([data-state="holding"], [data-state="permission"], [data-state="failed"]) .ws-ring-trk { opacity: 1; }
+.hud-node[data-state="permission"] .hud-ring { --ws-ring-c: var(--ring-perm); }
+.hud-node[data-state="permission"] .ws-ring-trk { animation: ws-led-blink var(--Tslow) step-end infinite; }
+.hud-node[data-state="idle"] .ws-ring-trk { opacity: .5; stroke-dasharray: 2.5 2.5; }
+.hud-node[data-state="failed"] .hud-ring { --ws-ring-c: var(--ring-fail); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
+.hud-node[data-native] .ws-ring-trk { stroke-dasharray: 2.5 2.5; }
 .hud-node[data-state="idle"] { opacity: .42; }
-.hud-node[data-state="idle"]:hover, .hud-node[data-state="idle"]:focus-visible, .hud-node[data-state="idle"].is-hovered { opacity: .8; }
-.hud-node[data-state="idle"] .hud-ring { border: 1.5px solid color-mix(in srgb, var(--wb-muted-fg) 42%, transparent); }
-/* Static permission halo preserves the approval affordance. */
-.hud-node[data-state="permission"] .hud-ring { border: 1.5px solid var(--ring-perm); }
-.hud-node[data-state="permission"] .hud-ring::after { content: ""; position: absolute; inset: -1.5px; border-radius: inherit; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring-perm) 26%, transparent); animation: none; animation-delay: inherit; }
-@keyframes hud-perm-pulse { 0%, 100% { opacity: .7; } 50% { opacity: 1; } }
-.hud-node[data-state="failed"] .hud-ring { border: 1.5px solid var(--ring-fail); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
+.hud-node[data-state="idle"]:is(:hover, :focus-visible, .is-hovered) { opacity: .8; }
 .hud-badge { position: absolute; top: -3px; right: -3px; z-index: 4; width: 11px; height: 11px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font: 900 8px/1 var(--wb-sans); color: #fff; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
 .hud-badge.perm { background: var(--ring-perm); color: #18181b; }
 .hud-badge.fail { background: var(--ring-fail); }
@@ -180,9 +172,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .tt-cmp { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 10.5px; color: var(--wb-muted-fg); }
 .tt-ctx .tt-cmp-inline { flex: none; margin-left: 4px; padding-left: 7px; border-left: 1px solid var(--wb-line); }
 .tt-cmp .d-now { flex: none; height: 16px; padding: 0 6px; border-radius: 999px; line-height: 16px; font-weight: 800; background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); }
-.tt-cmp .d-now::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: none; }
-@keyframes tt-cmp-pulse { 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) { .tt-cmp .d-now::before { animation: none; } }
+.tt-cmp .d-now::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: ws-led-blink var(--Tslow) step-end infinite; }
 :root[data-animation-paused] .tt-cmp .d-now::before { animation-play-state: paused; }
 .tt-cmp .cnt { font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tt-ctx.d-unknown .tok { font-weight: 500; }
@@ -194,7 +184,6 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 /* Native subagents (the harness's own): a dashed ring and badge, their
    lifecycle line, and the count of rows whose observation ended with the
    outcome unknown, which never joins the completed count. */
-.hud-node[data-native] .hud-ring { border-style: dashed; }
 .tt-native { flex: none; height: 16px; padding: 0 5px; border: 1px dashed currentColor; border-radius: 4px; font: 800 9px/14px var(--wb-mono); color: var(--wb-muted-fg); text-transform: uppercase; }
 .tt-life { font-size: 10.5px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
 .tt-unknown { color: var(--ring-hold); font-weight: 700; }
@@ -203,11 +192,11 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .agidle .hud-obs { display: inline; margin: 0 0 0 5px; }
 /* The label sits in the island, so chat text behind the translucent glass must not read through it. */
 .dgrid .convo-shell > .agisland:is([data-mode="compact"], [data-mode="idle"]):has(.hud-obs) { background: var(--hud-glass); }
-@media (prefers-reduced-motion: reduce) { .agisland, .agview, .agpop, .agcompact::before, .hud-node, .hud-ring, .hud-ring::before, .hud-folded, .hud-close, .aclose { transition: none !important; } .hud-node[data-state] .hud-ring { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .agisland, .agview, .agpop, .agcompact::before, .hud-node, .hud-ring, .hud-ring::before, .hud-folded, .hud-close, .aclose { transition: none !important; } }
 .tbg { display: flex; align-items: center; gap: 8px; padding: 3px 0 3px 4px; font-size: 12px; }
 .tbg .i { width: 12px; height: 12px; color: var(--wb-primary); }
 @keyframes ibadge-rise { from { opacity: 0; transform: translateY(40%); } }
-@media (prefers-reduced-motion: reduce) { .ibadge:not([hidden]), .sbadge, .ibadge.busy .istop { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ibadge:not([hidden]), .sbadge { animation: none; } .ibadge.busy .istop { animation-play-state: paused; } }
 
 /* Session sleep uses a calm tonal confirmation; rail hold controls stay separate. */
 .composer-sleep-dialog { border: 0; border-radius: 16px; padding: 24px; width: min(460px, calc(100vw - 64px)); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); font: 14px/1.6 var(--wb-sans); }
@@ -224,11 +213,16 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 :is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow], [data-wb-folded="1"]) *::before,
 :is(:root[data-animation-paused], [hidden], .topic[data-wb-offwindow], [data-wb-folded="1"]) *::after { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
-  .hud-ring::before, .hud-ring::after, .spin, .istop { animation: none !important; }
+  .spin, .istop { animation-play-state: paused !important; }
 }
 
 
-/* Active indicators settle under the system motion preference. */
+
+:root[data-animation-paused] .hud-node[data-state="permission"] .ws-ring-trk { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) { .hud-node[data-state="permission"] .ws-ring-trk { animation-play-state: paused !important; } }
+
 @media (prefers-reduced-motion: reduce) {
-  .ibadge.busy .istop { animation: none !important; }
+  .ibadge.busy .istop,
+  .hud-node[data-state="permission"] .ws-ring-trk,
+  .tt-cmp .d-now::before { animation-play-state: paused !important; }
 }

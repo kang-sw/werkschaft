@@ -9,7 +9,7 @@
     permission: "js.hud.state.permission",
     failed: "js.hud.state.failed"
   };
-  var HUD_ANIMATION_STATE_KEY = { thinking: "hud-spin", tool: "hud-spin" };
+  var HUD_ANIMATION_STATE_KEY = { thinking: "ws-ring-chase", tool: "ws-ring-chase" };
   var hudRegistry = {}, hudEdges = [], hudHoveredId = "", hudFoldedHovered = false, hudFoldedBtn = null, hudFoldedCount = 0, hudLead = "", hudBound = false, hudRO = null, hudRaf = 0, hudDrawn = "", hudRedraw = true;
 
   function hudCanControl() {
@@ -77,6 +77,7 @@
     var slot = doc.createElement("div"); slot.className = "node-slot";
     var btn = doc.createElement("button"); btn.type = "button"; btn.className = "hud-node";
     var ring = doc.createElement("span"); ring.className = "hud-ring";
+    animationRingSvg(ring, false);
     var emb = doc.createElement("span"); emb.className = "hud-emblem";
     btn.appendChild(ring); btn.appendChild(emb);
     slot.appendChild(btn);
@@ -96,8 +97,9 @@
     btn.setAttribute("aria-label", label + " (" + (HUD_HARNESS_NAME[harness] || harness || "?") + ", " + hudStateText(state, node.holdingShell) + ")");
     if (harness) emb.setAttribute("data-h", harness); else emb.removeAttribute("data-h");
     emb.textContent = HUD_HARNESS_LABEL[harness] || "??";
+    animationRingSvg(ring, !!HUD_ANIMATION_STATE_KEY[state]);
     if (ANIMATION_PERIOD_MS[state]) animationPhaseDelay(ring, ANIMATION_PERIOD_MS[state], node.id || "", HUD_ANIMATION_STATE_KEY[state] || state, moved);
-    else if (oldState !== state) { ring.style.animationDelay = ""; ring.wsAnimationStamp = ""; }
+    else if (oldState !== state) { ring.style.setProperty("--ws-phase", ""); ring.wsAnimationStamp = ""; }
     var badge = btn.querySelector(".hud-badge"), badgeClass = state === "permission" ? "perm" : state === "failed" ? "fail" : "";
     if (badgeClass) {
       if (!badge) { badge = doc.createElement("span"); btn.appendChild(badge); }

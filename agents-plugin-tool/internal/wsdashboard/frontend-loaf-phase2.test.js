@@ -109,6 +109,11 @@ function createHarness(bundleSource) {
 
   Object.defineProperties(proto, {
     id: { get() { return this.attrs.id || ''; }, configurable: true },
+    className: {
+      get() { return this.getAttribute('class') || ''; },
+      set(v) { this.setAttribute('class', v); },
+      configurable: true,
+    },
     tagName: { get() { return (this.tag || '').toUpperCase(); }, configurable: true },
     nodeType: { get() { return this.tag === '#fragment' ? 11 : 1; }, configurable: true },
     parentElement: { get() { return this.parent && this.parent.nodeType === 1 ? this.parent : null; }, configurable: true },
@@ -511,7 +516,7 @@ function rowHtml(n, h = 20) {
 
 function gapHtml(lazy, rowsHtml, count) {
   const n = count || 1;
-  return `<div class="history-gap" data-count="${n}" data-from="e1" data-to="e${n}"${lazy ? ' data-lazy="1"' : ''}><button data-load="up"></button><button data-load="down" hidden></button><span class="gap-label"></span><span class="gap-sep"></span><span class="gap-range"></span><template data-history-gap>${rowsHtml || ''}</template></div>`;
+  return `<div class="history-gap" data-count="${n}" data-from="e1" data-to="e${n}"${lazy ? ' data-lazy="1"' : ''}><button data-load="up"></button><button data-load="down" hidden></button><span class="gap-info"><span class="gap-label"></span><span class="gap-sep"></span><span class="gap-range"></span></span><template data-history-gap>${rowsHtml || ''}</template></div>`;
 }
 
 function topicHtml(name, opts = {}) {
@@ -619,6 +624,10 @@ test('multi-topic reveal parses hydrateWith templates in separate slices (at mos
   for (const n of names) {
     assert.equal(topicOf(n).querySelector('.history-gap').getAttribute('data-loading'), '1');
     assert.ok(topicOf(n).querySelector('.wb-history > .wb-history-placeholder > .wb-history-spin'), `spinner mounted inside ${n}`);
+    const blocks = topicOf(n).querySelector('.gap-info .ws-spin-blocks');
+    assert.ok(blocks, 'horizontal history text gets its own block strip');
+    assert.equal(blocks.children.length, 3);
+    assert.equal(blocks.getAttribute('aria-hidden'), 'true');
   }
 
   await h.drainMicrotasks();
@@ -943,7 +952,7 @@ test('page-stream.css invariants hold', () => {
   assert.match(css, /\.wb-history-placeholder\s*>\s*\.wb-history-spin\s*\{/, 'placeholder spinner rule defined');
   assert.match(css, /\.topic\[data-wb-offwindow\]\s+\.wb-history-placeholder,\s*\.topic\[data-wb-virtual\]\s+\.wb-history-placeholder\s*\{\s*display:\s*none;\s*\}/, 'placeholder hidden on offwindow/virtual topics');
   assert.match(css, /:root\[data-animation-paused\][\s\S]*?\.wb-history-placeholder\s*>\s*\.wb-history-spin[\s\S]*?animation-play-state:\s*paused/, 'animation paused under :root[data-animation-paused]');
-  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.wb-history-placeholder\s*>\s*\.wb-history-spin[\s\S]*?animation:\s*none/, 'animation disabled under prefers-reduced-motion');
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.wb-history-placeholder\s*>\s*\.wb-history-spin[\s\S]*?animation-play-state:\s*paused/, 'animation paused under prefers-reduced-motion');
   assert.equal(/\.wb-history-placeholder[^\n]*:has\(/.test(css), false, 'no :has() selectors introduced for placeholder rules');
 });
 
@@ -1348,6 +1357,7 @@ test('Minor 2: real BoardViewport controller integration with inside-topic place
     doc: {
       hidden: false,
       activeElement: null,
+      elementsFromPoint() { return []; },
       documentElement: h.document.documentElement,
       body: h.document.body,
       addEventListener() {},

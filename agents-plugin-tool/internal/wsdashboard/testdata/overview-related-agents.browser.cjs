@@ -415,9 +415,9 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
     const animation = () => page.locator(active + ' .d-ov-status-dot').evaluate(n => {
       const s = getComputedStyle(n, '::after'); return { name: s.animationName, state: s.animationPlayState };
     });
-    assert.equal((await animation()).name, 'd-ov-spin', 'fixture really exercises a running animation');
+    assert.equal((await animation()).name, 'ws-step-rot', 'fixture really exercises a running animation');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal((await animation()).name, 'none');
+    assert.equal((await animation()).state, 'paused');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.evaluate(() => document.documentElement.setAttribute('data-animation-paused', ''));
     assert.equal((await animation()).state, 'paused');

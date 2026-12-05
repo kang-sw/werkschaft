@@ -29,9 +29,7 @@
   :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] > .r-rail { gap: 0; }
   :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-session-panel { background: transparent; border-radius: 0; box-shadow: none; }
   :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-companion-slot { display: block !important; height: var(--companion-slot, 240px); }
-  :root[data-shell][data-home-rail]:not([data-animation-paused]) .rail *:not(.rpop-motion-paused),
-  :root[data-shell][data-home-rail]:not([data-animation-paused]) .rail *:not(.rpop-motion-paused)::before,
-  :root[data-shell][data-home-rail]:not([data-animation-paused]) .rail *:not(.rpop-motion-paused)::after { animation-play-state: running !important; }
+
 
   /* The framed Home lays out beside the rail's placeholder, as from 1600px:
      one window-tall row, so the landing stays its own scroll box. */
@@ -57,4 +55,10 @@
   :root[data-frame][data-home-rail][data-rail-collapsed="true"] .dbody { grid-template-columns: var(--rail-w, 280px) minmax(0, 1fr); }
   :root[data-frame][data-home-rail][data-rail-collapsed="true"] .dbody > .dgrid,
   :root[data-frame][data-home-rail][data-rail-collapsed="true"] .dbody > .tk-spage { grid-column: 2; }
+}
+
+@media (max-width: 1599.98px) and (prefers-reduced-motion: no-preference) {
+  :root[data-shell][data-home-rail]:not([data-animation-paused]) .rail *:not(.rpop-motion-paused):not(.rpop-motion-paused *),
+  :root[data-shell][data-home-rail]:not([data-animation-paused]) .rail *:not(.rpop-motion-paused):not(.rpop-motion-paused *)::before,
+  :root[data-shell][data-home-rail]:not([data-animation-paused]) .rail *:not(.rpop-motion-paused):not(.rpop-motion-paused *)::after { animation-play-state: running !important; }
 }

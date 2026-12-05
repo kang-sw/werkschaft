@@ -12,7 +12,7 @@ func TestRailRowsClientRecovery(t *testing.T) {
 	src := streamClientFuncs(t, "openStream", "connected", "connect", "showRegions")
 	runNode(t, "rail delta dispatch and recovery", streamPageHarness(t)+`
 Date.now = function () { return now; };
-var mode="session",rid="rid1",worktree="",hiddenRegions={},modeHash="m1",liveMode=false,sseOn=true;
+var mode="session",rid="rid1",worktree="",hiddenRegions={},modeHash="m1",liveMode=false,sseOn=true,assetsSkewed=false;
 function held() { return "rail.old,head.kept"; }
 function trackerLost() {} function trackerNudge() {} function syncBadge() {} function modeChanged() {} function banner() {}
 function tlHold() {} function tlCount() {} function tlShown() {} var tlHeld={};

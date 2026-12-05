@@ -109,9 +109,12 @@
   function xhNode(j) {
     var n = xhEl("span", "xnode");
     n.setAttribute("data-st", xhSt(j));
+    n.setAttribute("data-xid", j.id || "");
     n.appendChild(xhEl("span", "xemb" + (j.origin === "user" ? " user" : ""), j.origin === "user" ? "!" : ">_"));
-    n.appendChild(xhEl("span", "xring"));
-    var st = xhSt(j), bd = null;
+    var st = xhSt(j), bd = null, ring = xhEl("span", "xring");
+    animationRingSvg(ring, st === "running");
+    if (st === "running") animationPhaseDelay(ring, ANIMATION_PERIOD_MS.xring, j.id || "", "xring");
+    n.appendChild(ring);
     if (st === "ok") bd = ["ok", "✓"]; else if (st === "failed") bd = ["fail", "×"]; else if (st === "lost") bd = ["warn", "?"]; else if (st === "nostart") bd = ["warn", "!"]; else if (st === "stopped") bd = ["mute", "■"];
     if (bd) n.appendChild(xhEl("span", "xbadge " + bd[0], bd[1]));
     return n;

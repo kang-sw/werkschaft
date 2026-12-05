@@ -52,6 +52,7 @@
     var m = clive ? Number(clive.getAttribute("data-subdeep")) || 0 : 0;
     badge.hidden = !(on && (stay || n + m > 0));
     if (badge.hidden) return;
+    animationSpinBlocks(badge.querySelector(".spin"));
     badge.classList.toggle("idle", n + m === 0);
     var count = m > 0 ? n + "(+" + m + ")" : String(n);
     var label = wsTn("js.subagents", n + m, count);

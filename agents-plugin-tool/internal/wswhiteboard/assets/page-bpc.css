@@ -311,7 +311,7 @@
   border-radius: 50%;
   border: 1.5px solid var(--wb-fail, var(--wb-ck-no));
   pointer-events: none;
-  animation: bpc-mic-ring 1.3s ease-out infinite;
+  animation: ws-led-blink var(--T4) step-end infinite;
 }
 
 .bpc-mic[data-state="transcribing"],
@@ -354,22 +354,6 @@
 
 .bpc-mic[data-state="unconfigured"] .bpc-mic-dot {
   display: block;
-}
-
-@keyframes bpc-mic-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .78; }
-}
-
-@keyframes bpc-mic-ring {
-  0% {
-    opacity: .65;
-    transform: scale(.94);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.28);
-  }
 }
 
 .bpc-input,
@@ -480,7 +464,7 @@
 }
 
 .bpc-voice-pill[data-state="recording"] .bpc-vdot {
-  animation: bpc-mic-pulse 1s ease-in-out infinite;
+  animation: ws-led-blink var(--T4) step-end infinite;
 }
 
 .bpc-voice-pill[data-state="transcribing"] .bpc-vdot,
