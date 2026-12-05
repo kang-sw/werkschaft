@@ -86,7 +86,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   let selectedSlot: GizmoSlot = "target";
   let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
   let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined, dragItem: StudioItem | undefined;
-  let gestureStep: readonly unknown[] | undefined, gestureAtS = 0, gestureSourceAtS = 0, gestureCueOrdinal = -1;
+  let gestureStep: readonly unknown[] | undefined, gestureAtS = 0;
   let eventWork: Promise<void> = Promise.resolve();
   let initialTabApplied = false;
   const gestureWaiters: (() => void)[] = [];
@@ -206,11 +206,6 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     gestureItem = item; gestureBase = item.clip ?? undefined;
     gestureStep = selectedStep >= 0 ? item.clip?.steps[selectedStep] : undefined;
     gestureAtS = Math.round(state.playTime * 1000) / 1000;
-    const group = item.clip ? selectTimelineGroup(groupTimeline(item.clip), gestureAtS) : undefined;
-    const identity = gestureStep ? cueIdentity(gestureStep) : "";
-    gestureSourceAtS = group?.cues.some(cue => cue.stepIndex === selectedStep) ? group.atS : gestureAtS;
-    gestureCueOrdinal = identity && group ? group.cues.filter(cue => cueIdentity(item.clip!.steps[cue.stepIndex]!) === identity)
-      .findIndex(cue => cue.stepIndex === selectedStep) : -1;
     history.beginTx({ kind: "item", key: item.key });
     authoring.beginEdit();
   }
@@ -223,10 +218,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         const path = formatASTPath(chip.path), previous = before.get(path);
         if (previous !== undefined && previous !== chip.value) tweaks.push({ path, before: previous, after: chip.value, at: new Date().toISOString() });
       }
-      recordWrappedOffsetTweaks(gestureItem.clip, gestureStep, gestureAtS, gestureSourceAtS, gestureCueOrdinal);
+      recordWrappedOffsetTweaks(gestureItem.clip, gestureStep, gestureAtS);
       if (tweaks.length > 16) tweaks.splice(0, tweaks.length - 16);
     }
-    gestureItem = undefined; gestureBase = undefined; gestureStep = undefined; gestureAtS = 0; gestureSourceAtS = 0; gestureCueOrdinal = -1;
+    gestureItem = undefined; gestureBase = undefined; gestureStep = undefined; gestureAtS = 0;
     gesture = false; history.commitTx();
     gestureWaiters.splice(0).forEach(resolve => resolve()); S.syncTopBar();
     S.renderTimeline(); release();
@@ -355,8 +350,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     return JSON.stringify([step[0], step[1]]);
   }
 
-  function recordWrappedOffsetTweaks(afterDocument: ClipV2Document, editedStep: readonly unknown[] | undefined,
-      editedAtS: number, sourceAtS: number, editedCueOrdinal: number) {
+  function recordWrappedOffsetTweaks(afterDocument: ClipV2Document, editedStep: readonly unknown[] | undefined, editedAtS: number) {
     const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
     const vector = (value: unknown): value is [number, number, number] => Array.isArray(value) && value.length === 3 &&
       value.every(component => typeof component === "number" && Number.isFinite(component));
@@ -373,8 +367,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       return !!step && cueIdentity(step) === identity && options && Object.hasOwn(options.value, "offset") &&
         Array.isArray(offset) && offset[0] === "add" && offset.length === 3 && vector(offset[2]) && equal(offset[1], beforeOffset);
     });
-    const candidate = candidates[group && group.atS !== sourceAtS && candidates.length === 1
-      ? 0 : editedCueOrdinal >= 0 ? editedCueOrdinal : 0];
+    // writeCues removes every cue for this channel in the destination group,
+    // then inserts the one cue that was actually edited. Resolve that written
+    // cue directly; the source group's ordinal is not preserved.
+    const candidate = candidates[0];
     if (!candidate) return;
     const stepIndex = candidate.stepIndex;
     const afterStep = afterDocument.steps[stepIndex]!;

@@ -203,7 +203,7 @@ test("wrapped-offset recording follows the edited cue when another cue shares it
   assert.deepEqual(firstCue.offset, ["add", base, [.1, 0, 0]], "the existing wrapped cue remains untouched");
 });
 
-test("clicking a cue at the current playhead keeps that exact cue selected for gizmo edits", async () => {
+for (const playTime of [0, .4]) test(`clicking a cue at the current playhead keeps that exact cue selected for gizmo edits at t=${playTime}`, async () => {
   const f = await fixture();
   const item = f.get();
   const base = [["osc", .1, 1], 0, 0];
@@ -213,6 +213,7 @@ test("clicking a cue at the current playhead keeps that exact cue selected for g
   item.v2Asset = recompileStudioAsset(item.v2Asset!, document);
   item.clip = item.v2Asset.document;
   f.history.syncItemDirty(item);
+  f.state.playTime = playTime;
   f.workspace.inspector();
   const secondCue = Array.from(f.S.ui.inspBody.querySelectorAll(".rsa-cue-title"))
     .map(button => button as unknown as Element)
@@ -224,10 +225,15 @@ test("clicking a cue at the current playhead keeps that exact cue selected for g
   const tweaks = f.contexts.at(-1)!.recent_user_tweaks as { path: string; before: number; after: number }[];
   assert.ok(tweaks.some(tweak => tweak.path.endsWith("offset[2][0]") && tweak.before === 0 && Math.abs(tweak.after - .1) < 1e-10));
   const cues = item.clip!.steps.filter(step => step[0] === "hips");
-  assert.equal((cues[0]![2] as { offset: number[] }).offset[0], 0);
-  assert.deepEqual((cues[1]![2] as { offset: unknown }).offset, base);
-  assert.deepEqual((cues.at(-1)![2] as { offset: unknown }).offset, ["add", base, [.1, 0, 0]],
-    "the clicked cue supplies the new keyframe");
+  if (playTime === 0) {
+    assert.equal(cues.length, 1, "same-group replacement collapses the edited channel");
+    assert.deepEqual((cues[0]![2] as { offset: unknown }).offset, ["add", base, [.1, 0, 0]]);
+  } else {
+    assert.equal((cues[0]![2] as { offset: number[] }).offset[0], 0);
+    assert.deepEqual((cues[1]![2] as { offset: unknown }).offset, base);
+    assert.deepEqual((cues.at(-1)![2] as { offset: unknown }).offset, ["add", base, [.1, 0, 0]],
+      "the clicked cue supplies the new keyframe");
+  }
 });
 
 test("toggleLoop remembers partial ranges, clamps them after duration shrink, and falls back without one", async () => {
