@@ -6402,5 +6402,6 @@
   "wt.cleanup": "請求清理",
   "wt.cleanup.noadapter": "此工作階段沒有可詢問的即時主機轉接器",
   "wt.cleanup.title": "請工作階段清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "wb.topic.actions": "主題操作"
 }

@@ -6402,5 +6402,6 @@
   "wt.cleanup": "Demander le nettoyage",
   "wt.cleanup.noadapter": "cette session n'a pas d'adaptateur d'hôte actif à solliciter",
   "wt.cleanup.title": "demander à la session de nettoyer les worktrees inutilisés",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "wb.topic.actions": "Actions du sujet"
 }

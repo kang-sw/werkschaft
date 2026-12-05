@@ -6402,5 +6402,6 @@
   "wt.cleanup": "Richiedi pulizia",
   "wt.cleanup.noadapter": "questa sessione non ha un adapter host attivo a cui chiedere",
   "wt.cleanup.title": "chiedi alla sessione di ripulire i worktree inutilizzati",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "wb.topic.actions": "Azioni del tema"
 }

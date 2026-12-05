@@ -19,7 +19,7 @@ func TestTopicUserCloseHeaderAndAskCount(t *testing.T) {
 	wantAll(t, out, `class="btn mini wb-topic-close" data-open-ask-count="3"`, `aria-haspopup="dialog" aria-expanded="false"`)
 	note := strings.Index(out, `class="btn mini tnote-toggle"`)
 	close := strings.Index(out, `class="btn mini wb-topic-close"`)
-	barEnd := strings.Index(out[close:], "</button></div>")
+	barEnd := strings.Index(out[close:], "</button></span></div>")
 	if note < 0 || close <= note || barEnd < 0 {
 		t.Fatal("direct close must be the last topic-bar control after the note")
 	}
