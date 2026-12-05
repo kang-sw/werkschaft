@@ -273,6 +273,46 @@ async function pauseCoverage(page, theme) {
     assert.ok(s.animationName === 'none' || s.animationPlayState === 'paused', 'reduced ' + sel);
     visible(s, sel);
   }
+  // Reduced-motion-first regression: revealing real composer controls or mounting
+  // a gitpage toast under reduced motion must disable finite entrance animations
+  // (never freeze at opacity:0) while keeping indicator descendants paused.
+  const entranceRestore = await page.evaluate(() => {
+    const ib = document.getElementById('ibadge');
+    const sb = document.getElementById('sbadge');
+    const saved = {
+      ibHidden: ib ? ib.hidden : true, ibBusy: ib ? ib.classList.contains('busy') : false,
+      sbHidden: sb ? sb.hidden : true, sbIdle: sb ? sb.classList.contains('idle') : false,
+    };
+    if (ib) { ib.hidden = true; ib.classList.add('busy'); void ib.offsetWidth; ib.hidden = false; void ib.offsetWidth; }
+    if (sb) { sb.hidden = true; sb.classList.remove('idle'); void sb.offsetWidth; sb.hidden = false; void sb.offsetWidth; }
+    const toast = document.createElement('div');
+    toast.id = 'motion-gp-toast-probe';
+    toast.className = 'gp-toast';
+    toast.textContent = 'toast';
+    document.getElementById('motion-panel').append(toast);
+    void toast.offsetWidth;
+    return saved;
+  });
+  for (const sel of ['#ibadge', '#sbadge', '#motion-gp-toast-probe']) {
+    const s = await styles(page, sel);
+    assert.equal(s.animationName, 'none', 'reduced entrance disabled ' + sel);
+    assert.equal(Number(s.opacity), 1, 'reduced entrance visible ' + sel);
+    assert.ok(s.boxWidth > 0 && s.boxHeight > 0, 'reduced entrance non-zero box ' + sel);
+  }
+  const sbIndicator = (await page.locator('#sbadge .ws-spin-blocks > i').count()) ? '#sbadge .ws-spin-blocks > i' : '#sbadge .spin';
+  for (const sel of ['#ibadge .istop', sbIndicator]) {
+    const s = await styles(page, sel);
+    assert.equal(s.animationPlayState, 'paused', 'reduced descendant paused ' + sel);
+    assert.notEqual(s.animationName, 'none', 'reduced descendant retains geometry ' + sel);
+    visible(s, sel);
+  }
+  await page.evaluate(saved => {
+    const ib = document.getElementById('ibadge');
+    const sb = document.getElementById('sbadge');
+    if (ib) { ib.hidden = saved.ibHidden; ib.classList.toggle('busy', saved.ibBusy); }
+    if (sb) { sb.hidden = saved.sbHidden; sb.classList.toggle('idle', saved.sbIdle); }
+    document.getElementById('motion-gp-toast-probe')?.remove();
+  }, entranceRestore);
   await (page.emulateMedia ? page : page.page()).emulateMedia({ reducedMotion: 'no-preference' });
   await page.evaluate(() => { document.getElementById('motion-panel').hidden = true; });
   for (const [sel, pseudo] of freezeProbes) await staticIndicator(page, sel, pseudo);
@@ -310,23 +350,32 @@ async function traceWindow(page, cdp, label) {
   cdp.on('Tracing.dataCollected', listener);
   await cdp.send('Tracing.start', { categories: 'devtools.timeline,blink.animations,cc', transferMode: 'ReportEvents' });
   await page.evaluate(() => { window.__motionAudit.calls = {}; window.__motionAudit.active = true; });
-  const start = performance.now();
-  let previous, changes, samples = 0;
-  while (performance.now() - start < 10000) {
-    const values = await page.evaluate(() => [...document.querySelectorAll('#motion-panel .ws-ring-head,#motion-panel .ws-ring-tail,#motion-panel .spin,#motion-panel .ws-spin-blocks > i')].map(e => {
-      const s = getComputedStyle(e);
-      return [s.strokeDashoffset, s.transform, s.opacity].join('|');
-    }));
-    if (!previous) changes = values.map(() => 0);
-    else values.forEach((v, i) => { if (v !== previous[i]) changes[i]++; });
-    previous = values; samples++;
-    await delay(12); // External observer only; no renderer animation timer.
-  }
-  const seconds = (performance.now() - start) / 1000;
+  const traceStart = performance.now();
+  // Measure main-thread Paint over an unperturbed 10s window (zero getComputedStyle
+  // polling during Tracing so observer IPC/style-recalcs cannot skew Paint time).
+  await delay(10000);
+  const traceSeconds = (performance.now() - traceStart) / 1000;
   const callbacks = await page.evaluate(() => { window.__motionAudit.active = false; return Object.values(window.__motionAudit.calls); });
   const completed = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
   await cdp.send('Tracing.end'); await completed;
   cdp.off('Tracing.dataCollected', listener);
+  // Separately sample computed values from Node over 3s to confirm real stepped
+  // cadence (<=10 updates/s active, 0 paused/hidden) with zero renderer timers.
+  const sampleStart = performance.now();
+  let previous, changes, samples = 0;
+  while (performance.now() - sampleStart < 3000) {
+    const values = await page.evaluate(() => [...document.querySelectorAll('#agisland .ws-ring-head,#agisland .ws-ring-tail,#motion-inline-3d .xnode[data-st="running"] .ws-ring-head,.xgroup .xslot:not([hidden]) .xnode[data-st="running"] .ws-ring-head,#motion-inline-3d .spin,#motion-inline-3d .ws-spin-blocks > i')].map(e => {
+      const s = getComputedStyle(e);
+      return [s.strokeDashoffset, s.transform, s.opacity].join('|');
+    }));
+    if (!previous) {
+      assert.ok(values.length >= 6, label + ': real workload indicators present (' + values.length + ')');
+      changes = values.map(() => 0);
+    } else values.forEach((v, i) => { if (v !== previous[i]) changes[i]++; });
+    previous = values; samples++;
+    await delay(12); // External observer only; no renderer animation timer.
+  }
+  const sampleSeconds = (performance.now() - sampleStart) / 1000;
   // DevTools X spans may contain nested Paint spans. Subtract the union of
   // nested same-thread spans so this is self-time rather than inclusive time.
   const paints = chunks.filter(e => e.name === 'Paint' && e.ph === 'X' && e.dur > 0);
@@ -346,7 +395,7 @@ async function traceWindow(page, cdp, label) {
     const writesMotion = /(?:style\.(?:opacity|transform|animation|stroke)|setProperty\(["']--ws-phase|animationPhaseDelay|syncSpinnerPhases)/.test(cb.source);
     if (writesMotion || !unrelated.test(cb.source)) indicator.push(cb);
   }
-  const metrics = { label, seconds, samples, paintMS: paintUS / 1000, updatesPerSecond: Math.max(0, ...changes) / seconds,
+  const metrics = { label, seconds: traceSeconds, sampleSeconds, samples, paintCount: paints.length, paintMS: paintUS / 1000, updatesPerSecond: Math.max(0, ...changes) / sampleSeconds,
     updates: changes.reduce((a, b) => a + b, 0), indicatorCallbacks: indicator.reduce((n, c) => n + c.count, 0),
     callbacks: callbacks.map(c => ({ ...c, stack: undefined })) };
   console.log('CDP ' + JSON.stringify(metrics));
@@ -541,11 +590,41 @@ async function references(context, theme) {
       await pauseCoverage(page, theme);
       await narrowRail(page);
       if (theme === 'dark') {
-        // Let non-motion page boot callbacks finish; assert the actual CSS
-        // workload is active again before starting the fixed 10s observation.
-        await delay(500);
+        // Verify full showcase is active again, then remove the showcase overlay
+        // so the 10s CDP trace measures the exact production workload: real
+        // #agisland 6-node tree, 1 running Exec HUD .xnode, real shell .rail
+        // active .hb .hbr + .sbn/.ebn, and inline 3D spinners (no showcase dupes).
         await verifyActive(page, theme);
+        await page.evaluate(() => {
+          document.getElementById('motion-panel')?.remove();
+          const inline = document.createElement('div');
+          inline.id = 'motion-inline-3d';
+          inline.style.cssText = 'position:fixed;right:16px;top:16px;display:flex;align-items:center;gap:10px;z-index:5';
+          const liveRun = document.querySelector('.xgroup .xnode[data-st="running"]');
+          if (liveRun && (!liveRun.offsetParent || liveRun.closest('[hidden]'))) {
+            const clone = liveRun.cloneNode(true);
+            clone.querySelectorAll('.xring').forEach(r => r.style.removeProperty('--ws-phase'));
+            inline.append(clone);
+          }
+          inline.insertAdjacentHTML('beforeend', '<span class="spin"></span><span class="ws-spin-blocks"><i></i><i></i><i></i></span>');
+          document.body.append(inline);
+        });
+        // Dock the real shell rail (>=1600px) so the production sidebar .hb .hbr
+        // runs natively alongside the live session without a drawer unpause skew.
+        await tab.setViewportSize({ width: 1640, height: 1000 });
+        await page.evaluate(() => {
+          const runRing = document.querySelector('#motion-inline-3d .xring');
+          if (runRing) {
+            const now = performance.timeOrigin + (document.timeline ? document.timeline.currentTime : performance.now());
+            runRing.style.setProperty('--ws-phase', (-((now % 1000 + 1000) % 1000)).toFixed(1) + 'ms');
+          }
+        });
+        assert.ok(await page.locator('#agisland .hud-node[data-state="thinking"] .ws-ring-head').isVisible(), 'real #agisland thinking ring visible');
+        assert.ok(await page.locator('#motion-inline-3d .xnode[data-st="running"] .ws-ring-head, .xgroup .xslot:not([hidden]) .xnode[data-st="running"] .ws-ring-head').first().isVisible(), 'running Exec HUD ring visible');
+        assert.ok(await tab.locator('.rail .hb .hbr .ws-ring-head').first().isVisible(), 'real shell rail working ring visible');
+        await delay(500);
         await traceMotion(page);
+        await tab.setViewportSize({ width: 1440, height: 1000 });
       }
       await standalone(context, theme);
       await references(context, theme);

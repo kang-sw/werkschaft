@@ -40,9 +40,27 @@ test('phase offsets are deterministic and bounded for each animation period', ()
     for (const key of ['agent-h3', 'agent-h5', 'session-123', '한글']) {
       const offset = a.animationPhaseOffset(key, period);
       assert(Number.isInteger(offset) && offset >= 0 && offset < period, `${key}: ${offset}/${period}`);
+      assert.equal(offset % 125, 0, `${key}: ${offset} aligns to 8fps 125ms beat for frame coalescing`);
     }
   }
   assert.notEqual(a.animationPhaseOffset('agent-h3', 900), a.animationPhaseOffset('agent-h5', 900));
+});
+
+test('shell and iframe timelines share the same global wall-clock 8fps beat', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-animation.js'), 'utf8');
+  function makeFrame(timeOrigin, currentTime) {
+    const root = { hasAttribute() { return false; } };
+    const doc = { documentElement: root, timeline: { currentTime } };
+    const ctx = vm.createContext({ doc, Math, performance: { timeOrigin, now: () => currentTime } });
+    vm.runInContext(source, ctx);
+    return ctx;
+  }
+  const shell = makeFrame(1700000000100.4, 250);
+  const iframe = makeFrame(1700000000300.4, 50);
+  const a = element(null), b = element(null);
+  shell.animationPhaseDelay(a, 1000, 'same-ring', 'hbr');
+  iframe.animationPhaseDelay(b, 1000, 'same-ring', 'hbr');
+  assert.equal(a.style['--ws-phase'], b.style['--ws-phase']);
 });
 
 test('a remounted ring resumes the global phase while a stable ring keeps its delay', () => {

@@ -335,12 +335,31 @@
     reflow();
   }
   var ro = window.ResizeObserver ? new ResizeObserver(onResize) : null;
+  var roTargets = typeof Set === "function" ? new Set() : null;
   function observeLayoutTargets() {
     if (!ro) return;
-    ro.disconnect();
-    ro.observe(box);
-    host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
-    Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) ro.observe(c); });
+    if (!roTargets) {
+      ro.disconnect();
+      ro.observe(box);
+      host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
+      Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) ro.observe(c); });
+      return;
+    }
+    var next = new Set();
+    next.add(box);
+    host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { next.add(p); });
+    Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) next.add(c); });
+    var changed = next.size !== roTargets.size;
+    if (!changed) next.forEach(function (el) { if (!roTargets.has(el)) changed = true; });
+    if (!changed) return;
+    if (typeof ro.unobserve === "function") {
+      roTargets.forEach(function (el) { if (!next.has(el)) ro.unobserve(el); });
+      next.forEach(function (el) { if (!roTargets.has(el)) ro.observe(el); });
+    } else {
+      ro.disconnect();
+      next.forEach(function (el) { ro.observe(el); });
+    }
+    roTargets = next;
   }
   observeLayoutTargets();
 
@@ -375,6 +394,7 @@
     if (raf > 0) cancelAnimationFrame(raf);
     raf = 0;
     if (ro) ro.disconnect();
+    if (roTargets) roTargets.clear();
     if (mo) mo.disconnect();
     host.removeEventListener("toggle", reflow, true);
     st.host = null;

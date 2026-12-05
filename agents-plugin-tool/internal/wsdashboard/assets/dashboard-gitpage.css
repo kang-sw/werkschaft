@@ -147,7 +147,8 @@
   100% { background: color-mix(in srgb, var(--wb-ok) 9%, transparent); box-shadow: inset 3px 0 0 var(--wb-ok); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .glr.gp-spot, .gp-toast, .gp-page .gact.busy .i, .gwin .ia.busy .i, .gp-scan[data-scan="busy"] .gp-scan-ic .i, .gp-scan[data-scan="busy"] .gp-scan-prog, .gp-mode[data-mode="scanning"] .gp-mode-dot, .gp-page .wtsize.gp-wt-scan { animation-play-state: paused; }
+  .glr.gp-spot, .gp-toast { animation: none; }
+  .gp-page .gact.busy .i, .gwin .ia.busy .i, .gp-scan[data-scan="busy"] .gp-scan-ic .i, .gp-scan[data-scan="busy"] .gp-scan-prog, .gp-mode[data-mode="scanning"] .gp-mode-dot, .gp-page .wtsize.gp-wt-scan { animation-play-state: paused; }
   .gp-scan[data-scan="busy"] .gp-scan-prog { width: 100%; opacity: .5; }
 }
 

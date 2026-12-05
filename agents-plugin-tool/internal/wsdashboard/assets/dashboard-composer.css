@@ -198,7 +198,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .tbg { display: flex; align-items: center; gap: 8px; padding: 3px 0 3px 4px; font-size: 12px; }
 .tbg .i { width: 12px; height: 12px; color: var(--wb-primary); }
 @keyframes ibadge-rise { from { opacity: 0; transform: translateY(40%); } }
-@media (prefers-reduced-motion: reduce) { .ibadge:not([hidden]), .sbadge, .ibadge.busy .istop { animation-play-state: paused; } }
+@media (prefers-reduced-motion: reduce) { .ibadge:not([hidden]), .sbadge { animation: none; } .ibadge.busy .istop { animation-play-state: paused; } }
 
 /* Session sleep uses a calm tonal confirmation; rail hold controls stay separate. */
 .composer-sleep-dialog { border: 0; border-radius: 16px; padding: 24px; width: min(460px, calc(100vw - 64px)); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); font: 14px/1.6 var(--wb-sans); }

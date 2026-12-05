@@ -8,12 +8,15 @@
       hash ^= seedKey.charCodeAt(i);
       hash = Math.imul(hash, 16777619);
     }
+    var stepMs = 125;
+    if (periodMs >= stepMs && periodMs % stepMs === 0) return ((hash >>> 0) % (periodMs / stepMs)) * stepMs;
     return (hash >>> 0) % periodMs;
   }
   function animationTimelineNow() {
     if (doc.documentElement && doc.documentElement.hasAttribute("data-animation-paused")) return 0;
-    if (doc.timeline && typeof doc.timeline.currentTime === "number") return doc.timeline.currentTime;
-    return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+    var base = typeof performance !== "undefined" && typeof performance.timeOrigin === "number" ? performance.timeOrigin : 0;
+    if (doc.timeline && typeof doc.timeline.currentTime === "number") return base + doc.timeline.currentTime;
+    return typeof performance !== "undefined" && typeof performance.now === "function" ? base + performance.now() : Date.now();
   }
   function animationPhaseDelay(el, periodMs, seedKey, stateKey, force) {
     var stamp = stateKey + "|" + seedKey + "|" + periodMs;
