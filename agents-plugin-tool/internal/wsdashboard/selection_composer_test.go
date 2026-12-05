@@ -98,7 +98,7 @@ func selectionProductionRuntime(t *testing.T) string {
 	base := read("dashboard.js")
 	// Follow pages.go's fragment order, including the real initialization
 	// bindings that the former function-only harnesses accidentally omitted.
-	source := selectionActualSource(t, base, []string{"doc =", "mode =", "rid =", "shell =", "store =", "openState =", "PEER_KEY =", "SHUT_KEY =", "paneScroll =", "deferred =", "PANE =", "convo =", "ConvoScroll =", "grid ="}, []string{"q", "$", "load", "save", "region", "boardBoxes", "boardQ", "inBoard", "boardRead", "visible", "isPanel", "shutList", "shutHas", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "postDoc", "pickKey", "readAnswers", "paneShown", "tabShown", "setCheckNo", "writeAnswers"}, false)
+	source := selectionActualSource(t, base, []string{"doc =", "mode =", "rid =", "shell =", "store =", "openState =", "PEER_KEY =", "SHUT_KEY =", "paneScroll =", "deferred =", "PANE =", "convo =", "ConvoScroll =", "grid ="}, []string{"q", "$", "load", "save", "region", "boardBoxes", "boardQ", "inBoard", "boardRead", "visible", "isPanel", "shutList", "shutHas", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "postDoc", "pickKey", "triggerTopic", "readAnswers", "paneShown", "tabShown", "setCheckNo", "writeAnswers"}, false)
 	// Keep the actual guarded browser storage initialization too.
 	storageInit := regexp.MustCompile(`(?m)^  try \{ store = window\.localStorage;[^\n]*\n`).FindString(base)
 	if storageInit == "" {

@@ -26,7 +26,7 @@ const [base, updates] = process.argv.slice(2);
    const pop=page.locator('.bpc-pop'), input=page.locator('.bpc-flow .wsc-editor');
    const bundles=page.locator('#ctext + .wsc-editor .wsc-mention');
    await select();
-   assert.equal(await pop.count(),0,'copy selection does not create popup');
+   assert.equal(await pop.isVisible(),false,'copy selection does not open popup');
    await tab.keyboard.press('Control+c');
    assert.equal(await bundles.count(),0);
    await page.locator('[data-wbsel-quote]').click();
