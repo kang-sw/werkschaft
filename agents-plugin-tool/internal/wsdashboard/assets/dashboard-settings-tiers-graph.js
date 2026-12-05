@@ -40,7 +40,7 @@
     if (dest === "caller") return tr("js.settings.tier_routing.caller.title");
     if (dest === "lead") return "@lead";
     if (dest === "bundle") return tr("js.settings.tier_routing.legend.bundle");
-    if (dest === "other") return tr("js.settings.tier_routing.legend.other");
+    if (dest === "other") return tr("js.settings.tier_routing.legend.other_dest");
     return harness || dest;
   }
   function dynamicRouteText(route) {
