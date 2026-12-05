@@ -135,7 +135,21 @@
       view.observer.observe(d.body, { childList: true, subtree: true });
     }
   }
+  // Dashboard decoration explicitly claims fold ownership before interaction.
+  // Standalone pages use their local DOM state and the shared header contract.
+  function standaloneFold(event) {
+    var icon = event.target.closest && event.target.closest(".topic-state");
+    var topic = icon && icon.closest("section.topic"), bar = topic && topic.querySelector(".tophead > .tbar");
+    if (!topic || icon.parentNode !== bar || topic.getAttribute("data-wb-fold-owner") === "dashboard") return false;
+    var on = topic.getAttribute("data-size") !== "fold";
+    topic.setAttribute("data-wb-fold-owner", "standalone");
+    topic.setAttribute("data-size", on ? "fold" : "base");
+    icon.setAttribute("aria-expanded", String(!on));
+    event.preventDefault();
+    return true;
+  }
   d.addEventListener("click", function (event) {
+    if (standaloneFold(event)) return;
     var toggle = event.target.closest && event.target.closest("button.wb-tbar-toggle");
     if (toggle) {
       var head = toggle.closest(".tophead");
@@ -166,6 +180,7 @@
     if (active && !active.pop.contains(event.target)) dismiss(false);
   });
   d.addEventListener("keydown", function (event) {
+    if ((event.key === "Enter" || event.key === " ") && standaloneFold(event)) return;
     if (!active) return;
     if (event.key === "Escape") {
       event.preventDefault();

@@ -2,6 +2,7 @@
     function decorateTopic(sec, inGallery) {
       var head = child(sec, "tophead"), bar = head && child(head, "tbar");
       if (!bar) return;
+      sec.setAttribute("data-wb-fold-owner", "dashboard");
       var foldIcon = bar.querySelector(".topic-state");
       if (!foldIcon) {
         foldIcon = ibtn("topic-state wb-topic-fold", "chevron-down", wsT("js.card.fold"));

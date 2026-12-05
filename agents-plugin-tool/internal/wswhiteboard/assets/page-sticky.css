@@ -143,3 +143,7 @@ mark.wb-find-hit.wb-find-cur { background: color-mix(in srgb, #f59e0b 78%, trans
 @media (hover: none) {
   .tophead:focus-within:not(.wb-tbar-open):not(:has(.wb-tbar-actions :focus)):not(:has(.wb-topic-close[aria-expanded="true"])):not(:has(.tnote-toggle[aria-expanded="true"])) .wb-tbar-toggle { max-width: 18px; width: 18px; opacity: .55; pointer-events: auto; }
 }
+
+/* Standalone folding leaves the complete header available to unfold it. */
+.topic[data-wb-fold-owner="standalone"][data-size="fold"] > :not(.tophead),
+.topic[data-wb-fold-owner="standalone"][data-size="fold"] > .tophead > :not(.tbar) { display: none; }
