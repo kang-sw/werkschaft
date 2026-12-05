@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>디지털 스피너 리스타일 — 8fps 네이티브</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="ctl" role="toolbar" aria-label="미리보기 설정">
+  <div class="ctl-title">디지털 스피너<small>8fps-native · steps()</small></div>
+  <div class="ctl-grp"><span class="ctl-lbl">테마</span>
+    <div class="seg" id="seg-theme" role="radiogroup" aria-label="테마">
+      <button type="button" role="radio" data-theme="dark" aria-checked="true">다크</button>
+      <button type="button" role="radio" data-theme="light" aria-checked="false">라이트</button>
+    </div>
+  </div>
+  <div class="ctl-grp"><span class="ctl-lbl">케이던스</span>
+    <div class="seg" id="seg-fps" role="radiogroup" aria-label="케이던스">
+      <button type="button" role="radio" data-fps="6" aria-checked="false">6 fps</button>
+      <button type="button" role="radio" data-fps="8" aria-checked="true">8 fps (권장)</button>
+      <button type="button" role="radio" data-fps="12" aria-checked="false">12 fps</button>
+      <button type="button" role="radio" data-fps="0" aria-checked="false">정지 (reduced-motion)</button>
+    </div>
+  </div>
+  <div class="ctl-read" id="readout" aria-live="off"></div>
+</header>
+
+<main class="page">
+  <section class="card cmp" aria-labelledby="cmp-h">
+    <h2 id="cmp-h">비교 스트립 <span class="sub">같은 케이던스, 같은 크기</span></h2>
+    <div class="cmp-grid">
+      <div class="cmp-col">
+        <div class="cmp-hd bad">기존 연속 링 @ <b class="fpsv">8</b>fps <em>(끊김 체감)</em></div>
+        <div class="cmp-rows" id="cmp-old"></div>
+        <p class="note">현재 코드: <code>.spin</code> = <code>steps(12)</code>/<code>.8s</code> (≈15fps 호의 회전), HUD 링은 <code>conic-gradient</code> 연속 회전. 호를 steps 로만 낮추면 매 프레임 회전각이 어색하게 튐.</p>
+      </div>
+      <div class="cmp-col">
+        <div class="cmp-hd good">디지털 스피너 @ <b class="fpsv">8</b>fps <em>(의도된 절도감)</em></div>
+        <div class="cmp-rows" id="cmp-new"></div>
+        <p class="note">프레임 수 = 스텝 수. 한 칸이 곧 한 프레임이라 낮은 fps 에서도 리듬이 일정하고 경계가 선명함.</p>
+      </div>
+    </div>
+  </section>
+
+  <div id="options"></div>
+
+  <section class="card foot">
+    <h2>구현 메모</h2>
+    <ul>
+      <li>주기 <code>--T = 프레임수 / --fps</code>, 모든 애니메이션은 <code>steps(N, end)</code> 또는 <code>step-end</code> 키프레임 — rAF·JS 타이머 없음.</li>
+      <li>A·D(링)는 그룹 1개만 <code>transform</code> 스텝 회전 (합성 노드 1개). B·C·D(블록)는 불투명도 스텝만 사용.</li>
+      <li><code>정지</code> = <code>animation-play-state: paused</code> — 음수 delay 덕에 꼬리가 보이는 대표 프레임으로 고정됨.</li>
+      <li>색은 전부 <code>currentColor</code> → 기존 <code>.spin</code> 처럼 부모 <code>color</code> 를 그대로 상속.</li>
+    </ul>
+  </section>
+</main>
+<script src="./app.js"></script>
+</body>
+</html>
