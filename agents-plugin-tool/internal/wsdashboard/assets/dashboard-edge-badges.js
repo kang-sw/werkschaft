@@ -175,6 +175,9 @@
       var sum = carrier.querySelector(":scope > summary");
       if (sum && sum.classList && sum.classList.contains("au-fail")) action = "fail";
     }
+    // Child lifecycle reports also carry recv for the mail counter. Preserve
+    // their agent identity without turning ordinary mailbox traffic into spawns.
+    var reportEvent = !!(carrier.closest && carrier.closest('.child-report, .agent-note[data-wake-cause="subagent_done"], .agent-note[data-wake-cause="subagent_failed"]'));
     var toolName = carrier.querySelector(".au-tool");
     var fullToolName = toolName ? toolName.getAttribute("title") || toolName.textContent : "";
     var isSpawn = action === "spawn" || (action === "fail" && /agent[_.]spawn(?:_playbook)?$/.test(fullToolName));
@@ -194,10 +197,12 @@
     else if (perm) state = "permission";
     else if (action === "fail") state = "failed";
     else if (liveInfo) state = liveInfo.state || "idle";
+    if (reportEvent && action === "recv") state = "idle";
     var label = (liveInfo && liveInfo.label) || role || id || (pending ? edgeT("js.edge.pending") : edgeT("js.edge.unknown"));
     return {
       action: action,
       spawnEvent: isSpawn,
+      reportEvent: reportEvent,
       mailAction: mailAction,
       id: id,
       hudId: liveInfo ? liveInfo.id : "",
@@ -206,7 +211,7 @@
       role: role,
       label: label,
       state: state,
-      live: !!(liveInfo && liveInfo.live),
+      live: !!(liveInfo && liveInfo.live && !reportEvent),
       inPanel: !!(liveInfo && liveInfo.inPanel),
       pending: pending,
       perm: perm,
@@ -255,6 +260,7 @@
           state: ev.state,
           live: ev.live,
           inPanel: ev.inPanel,
+          reportEvent: ev.reportEvent,
           pending: ev.pending,
           perm: ev.perm
         };
@@ -265,6 +271,7 @@
         if (ev.state === "failed" || ev.action === "fail") d.state = "failed";
         else if (ev.perm || ev.state === "permission") d.state = "permission";
         else if ((ev.state === "thinking" || ev.state === "tool") && d.state !== "failed") d.state = ev.state;
+        if (ev.reportEvent) d.reportEvent = true;
         if (ev.live) d.live = true;
         if (ev.inPanel) d.inPanel = true;
       }
@@ -291,7 +298,7 @@
   function edgeSummarySig(kind, sum) {
     var lang = typeof wsI18n === "object" && wsI18n ? wsI18n.lang : "";
     var parts = [kind, sum.dominantAction, sum.overflow, sum.hasFail ? 1 : 0, sum.hasLive ? 1 : 0, sum.hasPerm ? 1 : 0, lang];
-    sum.events.forEach(function (ev) { parts.push([ev.action, ev.spawnEvent, ev.mailAction, ev.id, ev.state, ev.live].join(":")); });
+    sum.events.forEach(function (ev) { parts.push([ev.action, ev.spawnEvent, ev.reportEvent, ev.mailAction, ev.id, ev.state, ev.live].join(":")); });
     sum.distinct.forEach(function (d) {
       parts.push([d.id || "p", d.harness, d.state, d.inPanel ? 1 : 0].join(":"));
     });
@@ -333,14 +340,14 @@
     var badges = edgeEl("span", "d-edge-badges" +
       (sum.visible.length === 2 && sum.overflow === 0 ? " d-edge-pair" : (sum.visible.length >= 3 || sum.overflow > 0) ? " d-edge-stacked" : ""));
     var spawnIds = Object.create(null);
-    sum.events.forEach(function (ev) { if (ev.action === "spawn" || (ev.action === "fail" && ev.spawnEvent)) spawnIds[ev.id || "pending"] = true; });
+    sum.events.forEach(function (ev) { if (ev.reportEvent || ev.action === "spawn" || (ev.action === "fail" && ev.spawnEvent)) spawnIds[ev.id || "pending"] = true; });
     var spawns = sum.distinct.filter(function (d) { return spawnIds[d.id || "pending"]; });
     var spawnVisible = spawns.slice(0, 2);
     badges.className = "d-edge-badges" + (spawnVisible.length === 2 ? " d-edge-pair" : "");
     var spawnOverflow = spawns.length - spawnVisible.length;
     spawnVisible.forEach(function (d) {
       var b = edgeEl("span", "d-edge-badge", edgeHarnessCode(d.harness, d.pending));
-      b.setAttribute("data-lifecycle", d.state === "idle" || d.state === "ended" ? "idle-report" : "spawn");
+      b.setAttribute("data-lifecycle", d.reportEvent || d.state === "idle" || d.state === "ended" ? "idle-report" : "spawn");
       if (d.harness) b.setAttribute("data-h", d.harness);
       if (d.pending) b.setAttribute("data-pending", "1");
       if (d.state && d.state !== "ended" && d.state !== "idle" && d.state !== "pending") b.setAttribute("data-state", d.state);

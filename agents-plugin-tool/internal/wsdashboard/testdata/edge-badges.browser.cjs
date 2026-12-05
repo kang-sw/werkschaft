@@ -75,6 +75,12 @@ async function run() {
       const orphan = group("orphan", [["spawn", "orphan-worker", "claude"]]);
       orphan.className = "au-tools";
       orphan.removeAttribute("data-conv-turn");
+      const report = group("report", [["recv", "completed-worker", "claude"]]);
+      report.querySelector("[data-conv-turn-drawer]").classList.add("child-report");
+      const note = group("note", [["recv", "v3-live", "codex"]]);
+      const noteDrawer = note.querySelector("[data-conv-turn-drawer]");
+      noteDrawer.classList.add("agent-note");
+      noteDrawer.setAttribute("data-wake-cause", "subagent_done");
       const baselineHeight = spawn.getBoundingClientRect().height;
       WsEdgeBadges.sync();
       function badge(el) { return el.previousElementSibling.querySelector(".d-edge-cluster"); }
@@ -132,6 +138,13 @@ async function run() {
         result.overlayBounds = Math.abs(pr.right - br.right) <= 1 && pr.bottom >= br.bottom - 1;
         result.standalonePosition = getComputedStyle(mailBtn.querySelector(".d-edge-mail-pill")).position;
       }
+      result.reports = [report, note].map(el => ({
+        lifecycle: badge(el).querySelector(".d-edge-badge")?.dataset.lifecycle,
+        recv: badge(el).querySelector('[data-act="recv"]')?.textContent,
+      }));
+      hudRegistry["v3-live"].data.state = "idle";
+      WsEdgeBadges.sync();
+      result.idleLifecycle = badge(live).querySelector(".d-edge-badge").dataset.lifecycle;
       result.colors = colors;
       return result;
     });
@@ -153,6 +166,11 @@ async function run() {
     assert.equal(v3.mixedAgents && v3.mixedMail, true, "spawn and mail compose in one cluster");
     assert.equal(v3.lifecycle, "idle-report");
     assert.equal(v3.liveLifecycle, "spawn");
+    assert.equal(v3.idleLifecycle, "idle-report", "running HUD transition updates the emblem");
+    assert.deepEqual(v3.reports, [
+      {lifecycle: "idle-report", recv: "↙1"},
+      {lifecycle: "idle-report", recv: "↙1"},
+    ], "completion reports retain muted harness plus receive pill even while HUD runs");
     assert.equal(v3.overlayBounds, true, "mail overlay sits at cluster bottom right");
     assert.notEqual(v3.standalonePosition, "absolute", "mail-only pill occupies normal flow");
     assert.equal(v3.overlay, "absolute", "spawn mail pill overlays the emblem");
