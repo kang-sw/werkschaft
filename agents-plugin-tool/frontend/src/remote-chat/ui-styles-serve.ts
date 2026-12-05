@@ -214,35 +214,7 @@ export const serveCSS = `
   margin-top: 1px;
 }
 
-.rc-gap-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.rc-gap-text strong {
-  color: var(--wb-warn);
-  font-weight: 700;
-}
-
-.rc-gap-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-
 /* Message Timeline */
-.rc-messages {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .rc-msg {
   max-width: 82%;
   display: flex;
@@ -692,4 +664,6 @@ export const serveCSS = `
 @keyframes rc-hold-fill {to {transform:scaleX(1)}}
 @container (max-width:430px) {.rc-pairing-card {grid-template-columns:1fr}.rc-pairing-card > * {grid-column:1;grid-row:auto}}
 
+.rc-root .rc-serve-card button:not(.rc-primary):not(.rc-danger-btn):not(.rc-ibtn):not(.rc-hold-btn) {background:var(--wb-surface-2);color:var(--wb-fg);border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600}
+.rc-root .rc-serve-card button:not(.rc-primary):not(.rc-danger-btn):not(.rc-ibtn):not(.rc-hold-btn):hover:not(:disabled) {background:var(--wb-surface-3)}
 `;

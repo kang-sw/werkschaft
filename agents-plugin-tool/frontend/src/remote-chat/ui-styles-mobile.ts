@@ -7,8 +7,9 @@ export const mobileCSS = `
 .rc-settings-group {background:var(--wb-surface-1);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--wb-shadow)}
 .rc-settings-heading {font-size:11px;font-weight:800;color:var(--wb-muted-fg)}
 .rc-setting-row {display:flex;align-items:center;justify-content:space-between;gap:8px}
-.rc-settings-theme {display:flex;gap:3px;padding:3px;background:var(--wb-surface-2);border-radius:8px}
-.rc-settings-theme button[aria-pressed="true"] {background:var(--wb-surface-1);color:var(--wb-primary)}
+.rc-settings-theme {display:grid;grid-template-columns:repeat(2,1fr);gap:4px;padding:3px;background:var(--wb-surface-2);border-radius:10px}
+.rc-settings-theme button {padding:7px 12px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--wb-muted-fg)}
+.rc-settings-theme button[aria-pressed="true"] {background:var(--wb-surface-1);color:var(--wb-primary);box-shadow:var(--wb-shadow)}
 .rc-diag {font-size:11px;color:var(--wb-muted-fg);overflow-wrap:anywhere}
 .rc-paired-pcs {display:flex;flex-direction:column;gap:6px}
 .rc-paired-pc {padding:8px;border-radius:8px;background:var(--wb-surface-2)}
@@ -39,4 +40,6 @@ export const mobileCSS = `
 @media (max-width:767px) {.rc-root[data-layout="mobile"] .rc-modal-backdrop {align-items:flex-end;padding:10px 10px calc(10px + env(safe-area-inset-bottom))}.rc-mobile-shell .rc-msg-row {max-width:86%}}
 @media(prefers-reduced-motion:reduce) {.rc-mobile-shell .rc-mob-chat-screen {transition:none}.rc-holding::before {transform:scaleX(1)}}
 
+.rc-root .rc-settings-group > button:not(.rc-primary),.rc-root .rc-setting-row button:not(.rc-primary) {background:var(--wb-surface-2);color:var(--wb-fg);border-radius:9px;padding:8px 14px;font-size:12.5px;font-weight:600}
+.rc-root .rc-settings-group > button:not(.rc-primary):hover:not(:disabled),.rc-root .rc-setting-row button:not(.rc-primary):hover:not(:disabled) {background:var(--wb-surface-3)}
 `;

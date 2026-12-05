@@ -22,10 +22,10 @@ export const css = `
 .rc-root button:disabled {opacity:.5;cursor:default}
 .rc-root button:focus-visible,.rc-root input:focus-visible,.rc-root textarea:focus-visible,.rc-root summary:focus-visible {outline:2px solid var(--wb-accent);outline-offset:1px}
 .rc-root h2,.rc-root h3,.rc-root p {margin:0}
-.rc-shell {display:grid;grid-template-columns:52px 248px minmax(0,1fr);width:100%;height:100%;overflow:hidden}
+.rc-shell {display:grid;grid-template-columns:58px 248px minmax(0,1fr);width:100%;height:100%;overflow:hidden}
 .rc-icon-rail {display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:10px 6px;background:var(--wb-surface-0);gap:8px}
 .rc-rail-group {display:flex;flex-direction:column;gap:8px}
-.rc-rail-btn {position:relative;width:40px;height:46px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:12px;color:var(--wb-muted-fg)!important;font-size:10px!important;font-weight:700!important}
+.rc-rail-btn {position:relative;width:48px;min-height:46px;height:auto;padding:4px 2px;line-height:1.18;word-break:keep-all;overflow-wrap:break-word;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:12px;color:var(--wb-muted-fg)!important;font-size:10px!important;font-weight:700!important}
 .rc-rail-glyph {font-size:17px;line-height:1.3}
 .rc-root button:hover {background:var(--wb-surface-3)}
 .rc-rail-btn[aria-pressed="true"] {background:var(--wb-surface-1);color:var(--wb-accent)!important}
@@ -200,6 +200,8 @@ export const css = `
   font-weight: 700;
 }
 
+.rc-gap-text strong::after {content:" — ";font-weight:400;color:var(--wb-muted-fg)}
+
 .rc-gap-actions {
   display: inline-flex;
   align-items: center;
@@ -240,7 +242,8 @@ export const css = `
   color: var(--wb-fg);
 }
 
-.rc-composer-input:focus-visible {
+.rc-root .rc-composer-input:focus,
+.rc-root .rc-composer-input:focus-visible {
   outline: none;
 }
 
@@ -358,7 +361,7 @@ export const css = `
 .rc-chat-title {font-size:13.5px;font-weight:800}
 .rc-chat-subtitle {font-size:11px}
 .rc-member-pill {background:var(--wb-surface-2);box-shadow:none;padding:2px 7px 2px 4px}
-.rc-messages {padding:24px 16px;gap:36px}
+.rc-messages {padding:30px 16px 24px;gap:30px}
 .rc-msg-row {position:relative;display:block;max-width:82%;padding:9px 13px;border-radius:14px;border-top-left-radius:4px;background:var(--wb-surface-1);box-shadow:var(--wb-shadow);line-height:1.5}
 .rc-msg-row::before {position:absolute;bottom:calc(100% + 3px);left:4px;right:0;content:attr(data-meta);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rc-msg-row::after {position:absolute;top:calc(100% + 3px);left:4px;right:0;content:attr(data-receipt);font-size:10px;line-height:1.3}
@@ -382,6 +385,10 @@ export const css = `
 .rc-guidance {display:flex;flex-direction:column;gap:8px}
 .rc-modal-actions {justify-content:flex-start}
 
+.rc-root .rc-empty-actions .rc-primary {background:var(--wb-primary);color:var(--wb-primary-fg);font-weight:700}
+.rc-root .rc-empty-actions .rc-primary:hover:not(:disabled) {filter:brightness(1.08);background:var(--wb-primary)}
+.rc-root .rc-empty-actions button:not(.rc-primary) {background:var(--wb-surface-2);color:var(--wb-fg);font-weight:600}
+.rc-root .rc-empty-actions button:not(.rc-primary):hover:not(:disabled) {background:var(--wb-surface-3)}
 ` + serveCSS + mobileCSS;
 
 export function injectRemoteChatStyles(doc: Document): void {
