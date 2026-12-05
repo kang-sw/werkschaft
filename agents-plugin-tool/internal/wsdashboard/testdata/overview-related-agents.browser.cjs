@@ -52,7 +52,7 @@ html, body { margin:0; height:100%; overflow:hidden; }
 <main id="grid" class="dgrid live" data-layout="grid">
 ${Array.from({ length: columns - 1 }, (_, i) => `<section class="fixture-pane"><h3>${i ? 'Conversation' : 'Sessions'}</h3><p>Overview gutter verification</p><p>Inspecting active and completed work across the board.</p></section>`).join('')}
 <div id="bcol"><div id="r-board" class="r-board">${titles.map((title, i) => `<section class="topic" id="topic-${i + 1}" data-topic="topic-${i + 1}" data-state="${i === 2 ? 'closed' : i % 2 ? 'researching' : 'implementing'}">
-<div class="tophead"><div class="tbar"><span class="tname">${title}</span><span class="chip policy"><span class="n">1</span></span></div><div class="trecap"><div class="rtext">Review live agents, session history and the next verification steps for ${title.toLowerCase()}.</div></div></div><div class="tbody"><p>Live board discussion and implementation notes.</p></div></section>`).join('')}</div></div>
+<div class="tophead"><div class="tbar"><span class="tname">${title}</span><span class="chip policy"><span class="n">1</span></span></div><div class="trecap"><div class="rtext">Review live agents, session history and the next verification steps for ${title.toLowerCase()}.</div></div></div><div class="tbody"><p>Live board discussion and implementation notes.</p></div><div class="topic-stream"><div class="wb-history"><div class="history-live">${i === 0 ? '<article class="wb-entry log"><div class="entry-line"><span class="entry-text">Recent context: confirm the Overview card remains aligned.</span></div></article><article class="wb-entry log"><div class="entry-line"><span class="entry-text">Recent context: keep the agent gutter compact.</span></div></article>' : ''}</div></div></div></section>`).join('')}</div></div>
 </main></div></body></html>`;
 }
 
@@ -257,6 +257,31 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
     await child.click();
     assert.equal(await page.locator('.d-ov-pop-title').textContent(), 'Inspect browser geometry');
     await assertActive(page);
+  });
+
+  await t.test('V4-B card stretch: normal rows stay compact and tall gutters reveal board context', async sub => {
+    const page = await harness(sub, { width: 1440, columns: 2, endedCount: 12 });
+    const metrics = await page.evaluate(() => {
+      const measure = topic => {
+        const card = [...document.querySelectorAll('.d-ov-card')].find(n => n.dataset.ovTopic === topic);
+        const gutter = card.parentElement.querySelector('.d-ov-gutter');
+        const r = n => n.getBoundingClientRect();
+        const cr = r(card), gr = r(gutter);
+        return { card: cr, gutter: gr, row: r(card.parentElement), context: [...card.querySelectorAll('.d-ov-context-item')].map(n => r(n)),
+          overflow: card.scrollHeight - card.clientHeight };
+      };
+      return { zero: measure('topic-6'), one: measure('topic-5'), tall: measure('topic-1') };
+    });
+    assert.equal(metrics.zero.context.length, 0, 'zero-agent card has no intrinsic context slot');
+    assert.equal(metrics.one.context.length, 0, 'single-ribbon card has no intrinsic context slot');
+    assert.ok(Math.abs(metrics.zero.row.height - metrics.zero.card.height) <= 0.5, 'zero-agent row has no card inflation');
+    assert.ok(Math.abs(metrics.one.row.height - metrics.one.card.height) <= 0.5, 'single-ribbon row has no card inflation');
+    assert.ok(metrics.tall.gutter.height > metrics.zero.card.height + 20, 'multi-ribbon gutter is taller than a compact row');
+    assert.ok(Math.abs(metrics.tall.gutter.height - metrics.tall.card.height) <= 0.5, 'card stretches to the tall gutter');
+    assert.ok(metrics.tall.context.length >= 2, 'stretched card contains recent rendered board context');
+    assert.ok(metrics.tall.context.some(n => n.top < metrics.tall.card.bottom && n.bottom > metrics.tall.card.top), 'context is revealed inside the card');
+    assert.equal(metrics.tall.overflow, 0, 'stretched card clips no content outside its own bounds');
+    assert.ok(metrics.tall.gutter.right <= metrics.tall.card.left + 0.5, 'card left edge remains after the gutter');
   });
 
   await t.test('V4-B fixed 28px strip: hover/focus expand with zero following-row jitter and exact +N overflow', async sub => {
