@@ -5,6 +5,14 @@ import (
 	"math"
 )
 
+// Per-view limits bound contact sheet dimensions. Keep aligned with
+// frontend sequence-capture.ts and the studio.capture toolsot contract.
+const (
+	companionStudioCaptureQuadFrames       = 4
+	companionStudioCapturePairFrames       = 6
+	companionStudioCaptureSingleViewFrames = 12
+)
+
 type CompanionStudioCaptureOptions struct {
 	HideProps bool
 	Frames    *int
@@ -40,12 +48,12 @@ func ValidateCompanionStudioCaptureOptions(opts CompanionStudioCaptureOptions) (
 	if !companionStudioCaptureViewValid(view) {
 		return fail("unknown view")
 	}
-	cap := 12
+	frameLimit := companionStudioCaptureSingleViewFrames
 	if view == "quad" {
-		cap = 4
+		frameLimit = companionStudioCaptureQuadFrames
 	}
 	if view == "front_side" {
-		cap = 6
+		frameLimit = companionStudioCapturePairFrames
 	}
 	if opts.Frames != nil && opts.TimesSec != nil {
 		return fail("frames and times_sec are mutually exclusive")
@@ -53,8 +61,8 @@ func ValidateCompanionStudioCaptureOptions(opts CompanionStudioCaptureOptions) (
 	if (opts.StartSec != nil || opts.EndSec != nil) && opts.Frames == nil {
 		return fail("start_sec/end_sec require frames")
 	}
-	if opts.Frames != nil && (*opts.Frames < 2 || *opts.Frames > cap) {
-		return fail(fmt.Sprintf("frames must be 2..%d for view %s", cap, view))
+	if opts.Frames != nil && (*opts.Frames < 2 || *opts.Frames > frameLimit) {
+		return fail(fmt.Sprintf("frames must be 2..%d for view %s", frameLimit, view))
 	}
 	start := 0.0
 	if opts.StartSec != nil {
@@ -67,8 +75,8 @@ func ValidateCompanionStudioCaptureOptions(opts CompanionStudioCaptureOptions) (
 		return fail("end_sec must be finite, greater than start_sec, and at most 600")
 	}
 	if opts.TimesSec != nil {
-		if len(opts.TimesSec) < 2 || len(opts.TimesSec) > cap {
-			return fail(fmt.Sprintf("times_sec must have 2..%d entries", cap))
+		if len(opts.TimesSec) < 2 || len(opts.TimesSec) > frameLimit {
+			return fail(fmt.Sprintf("times_sec must have 2..%d entries", frameLimit))
 		}
 		for _, n := range opts.TimesSec {
 			if !companionStudioCaptureTimeValid(n) {
