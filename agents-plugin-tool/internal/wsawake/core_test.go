@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fakeBackend records calls; fail makes the next Acquire calls fail, and
@@ -104,9 +106,6 @@ func waitHeld(t *testing.T, f *fakeBackend, want bool) {
 	}
 }
 
-// settle gives the worker time to act on a change that should do nothing.
-func settle() { time.Sleep(30 * time.Millisecond) }
-
 func TestCoreHoldsWhileEnabledWithMembers(t *testing.T) {
 	f := newFake()
 	c := New(f, nil)
@@ -114,7 +113,6 @@ func TestCoreHoldsWhileEnabledWithMembers(t *testing.T) {
 
 	a, b := new(int), new(int)
 	c.SetMember(a, true)
-	settle()
 	if held, acq, _ := f.state(); held || acq != 0 {
 		t.Fatalf("disabled core acquired: held=%v acquires=%d", held, acq)
 	}
@@ -122,13 +120,11 @@ func TestCoreHoldsWhileEnabledWithMembers(t *testing.T) {
 	waitHeld(t, f, true)
 	c.SetMember(b, true) // overlap: no second acquisition
 	c.SetMember(a, true) // duplicate report
-	settle()
 	if _, acq, _ := f.state(); acq != 1 || c.Members() != 2 {
 		t.Fatalf("overlap: acquires=%d members=%d", acq, c.Members())
 	}
 	c.SetMember(a, false)
 	c.SetMember(a, false) // late duplicate end
-	settle()
 	if held, _, _ := f.state(); !held || c.Members() != 1 {
 		t.Fatalf("one member left: held=%v members=%d", held, c.Members())
 	}
@@ -157,7 +153,12 @@ func TestCoreRetriesAfterFailureOnlyOnNewActivation(t *testing.T) {
 	waitAcquires(t, f, 1)
 	c.SetMember(b, true) // still eligible: no retry
 	c.SetEnabled(true)
-	settle()
+	wstestutil.Wait(t, "initial acquire failure log", func() (bool, string) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		got := log.String()
+		return strings.Count(got, "take the idle-sleep assertion") == 1, got
+	})
 	if held, acq, _ := f.state(); held || acq != 1 {
 		t.Fatalf("retried within one activation: held=%v acquires=%d", held, acq)
 	}
@@ -199,7 +200,6 @@ func TestCoreChangesDuringBackendCallConverge(t *testing.T) {
 	f.awaitEntered(t)    // the worker sees the newer state and releases
 	f.gate <- struct{}{}
 	waitHeld(t, f, false)
-	settle()
 	if _, acq, rel := f.state(); acq != 1 || rel != 1 {
 		t.Fatalf("acquires=%d releases=%d, want 1 and 1", acq, rel)
 	}
@@ -231,7 +231,6 @@ func TestCoreCloseDrainsAndFencesLateAcquisition(t *testing.T) {
 	c.SetMember(new(int), true)
 	c.SetEnabled(true)
 	c.Close()
-	settle()
 	if held, acq, _ := f.state(); held || acq != 1 || c.Members() != 0 {
 		t.Fatalf("closed core acquired again: held=%v acquires=%d members=%d", held, acq, c.Members())
 	}
@@ -314,8 +313,9 @@ func TestCoreCloseWithoutWorkerClosesNoBackend(t *testing.T) {
 // that dies again at once.
 type lostFake struct {
 	*fakeBackend
-	lost   atomic.Bool
-	sticky atomic.Bool
+	lost    atomic.Bool
+	sticky  atomic.Bool
+	checked chan struct{}
 }
 
 func (f *lostFake) Acquire() error {
@@ -326,12 +326,25 @@ func (f *lostFake) Acquire() error {
 	return err
 }
 
-func (f *lostFake) Lost() bool { return f.lost.Load() }
+func (f *lostFake) Lost() bool {
+	if f.checked != nil {
+		select {
+		case f.checked <- struct{}{}:
+		default:
+		}
+	}
+	return f.lost.Load()
+}
+
+func waitLostCheck(t *testing.T, f *lostFake) {
+	t.Helper()
+	wstestutil.WaitSignal(t, "lost assertion check", f.checked)
+}
 
 // A held assertion that ended on its own is released and taken again at the
 // next change while still wanted, once per change.
 func TestCoreRetakesALostAssertion(t *testing.T) {
-	f := &lostFake{fakeBackend: newFake()}
+	f := &lostFake{fakeBackend: newFake(), checked: make(chan struct{}, 4)}
 	c := New(f, nil)
 	defer c.Close()
 	a, b := new(int), new(int)
@@ -339,25 +352,26 @@ func TestCoreRetakesALostAssertion(t *testing.T) {
 	c.SetMember(a, true)
 	waitHeld(t, f.fakeBackend, true)
 	f.lost.Store(true)
-	settle()
 	if _, acq, rel := f.state(); acq != 1 || rel != 0 {
 		t.Fatalf("retaken without a change: acquires=%d releases=%d", acq, rel)
 	}
 	c.SetMember(b, true)
+	waitLostCheck(t, f)
 	waitAcquires(t, f.fakeBackend, 2)
 	waitHeld(t, f.fakeBackend, true)
 	c.SetMember(b, false) // the assertion stands again: nothing to do
-	settle()
-	if _, acq, rel := f.state(); acq != 2 || rel != 1 || f.Lost() {
-		t.Fatalf("after the retake: acquires=%d releases=%d lost=%v", acq, rel, f.Lost())
+	waitLostCheck(t, f)
+	if _, acq, rel := f.state(); acq != 2 || rel != 1 || f.lost.Load() {
+		t.Fatalf("after the retake: acquires=%d releases=%d lost=%v", acq, rel, f.lost.Load())
 	}
 	// A helper that dies again at once is retaken once per change, not in
 	// a loop.
 	f.sticky.Store(true)
 	f.lost.Store(true)
 	c.SetMember(b, true)
+	waitLostCheck(t, f)
 	waitAcquires(t, f.fakeBackend, 3)
-	settle()
+	waitHeld(t, f.fakeBackend, true)
 	if _, acq, _ := f.state(); acq != 3 {
 		t.Fatalf("a lost assertion was retaken %d times in one change", acq-2)
 	}

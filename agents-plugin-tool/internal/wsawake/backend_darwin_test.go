@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fixtureHelper writes a stand-in for caffeinate that records its arguments
@@ -30,15 +32,16 @@ func fixtureHelper(t *testing.T) (path, argsFile, pidFile string) {
 
 func readWhenWritten(t *testing.T, path string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if raw, err := os.ReadFile(path); err == nil && strings.HasSuffix(string(raw), "\n") {
-			return strings.TrimSpace(string(raw))
+	var got string
+	wstestutil.Wait(t, "fixture file "+path, func() (bool, string) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return false, err.Error()
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("%s never written", path)
-	return ""
+		got = strings.TrimSpace(string(raw))
+		return strings.HasSuffix(string(raw), "\n"), got
+	})
+	return got
 }
 
 func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
@@ -129,15 +132,12 @@ func (w *syncBuffer) String() string {
 
 func waitLogged(t *testing.T, log *syncBuffer, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if got := log.String(); strings.Contains(got, want) {
-			return got
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("log never showed %q: %q", want, log.String())
-	return ""
+	var got string
+	wstestutil.Wait(t, "log entry "+want, func() (bool, string) {
+		got = log.String()
+		return strings.Contains(got, want), got
+	})
+	return got
 }
 
 // writeHelper writes a stand-in helper script.

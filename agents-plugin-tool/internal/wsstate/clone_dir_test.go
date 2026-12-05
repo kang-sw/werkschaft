@@ -37,7 +37,8 @@ func TestCloneProjectDirMemo(t *testing.T) {
 	other := opts
 	other.CacheHome = t.TempDir()
 	moved, err := CloneProjectDir(other, repo)
-	if err != nil || filepath.Base(moved) != filepath.Base(got) || filepath.Dir(moved) != filepath.Join(other.CacheHome, "proj") {
+	otherCacheRoot, cacheErr := CacheRoot(other)
+	if err != nil || cacheErr != nil || filepath.Base(moved) != filepath.Base(got) || filepath.Dir(moved) != filepath.Join(otherCacheRoot, "proj") {
 		t.Fatalf("cache-independent identity = %s, %v", moved, err)
 	}
 	if _, err := CloneProjectDir(opts, ""); err == nil {
@@ -71,7 +72,11 @@ func TestCloneProjectDirConcurrentPlainFolder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := filepath.Join(opts.CacheHome, "proj", shortHash(canonicalForTest(t, root)))
+	cacheRoot, err := CacheRoot(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(cacheRoot, "proj", shortHash(canonicalForTest(t, root)))
 	for got := range results {
 		if got != want {
 			t.Fatalf("plain folder = %s; want %s", got, want)
