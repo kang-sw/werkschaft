@@ -71,6 +71,7 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 			}
 			slot.err = errors.New(msg)
 		}
+		slot.reconcileStoredLevel()
 		r.perms.Store(id, slot)
 	}
 

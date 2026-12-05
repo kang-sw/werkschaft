@@ -242,6 +242,12 @@ func (c *conv) setPermissionLevel(level PermissionLevel, user, ack bool) error {
 	rec := c.record()
 	detachedLeadFallback := false
 	selection := c.r.permissionSlot(rec.ReplyID, c.dir)
+	narrowed := false
+	defer func() {
+		if narrowed {
+			c.r.cascadeGrantsLater(rec.ReplyID)
+		}
+	}()
 	selection.admission.Lock()
 	defer selection.admission.Unlock()
 	if rec.Lead && !c.r.supportsLeadPermission(rec.Backend, level) {
@@ -290,6 +296,7 @@ func (c *conv) setPermissionLevel(level PermissionLevel, user, ack bool) error {
 	if err := c.r.writePermissionSelection(rec.ReplyID, c.dir, level); err != nil {
 		return err
 	}
+	narrowed = level.rank() < current.rank()
 	if rec.Lead {
 		c.dirtyPermission = c.r.durableProcess(rec.Backend) || c.r.lifecycle(rec.Backend).RestartLeadOnPermissionChange
 		if mode := c.r.permissionPolicy(rec.Backend).nativeMode(level); mode != "" {
@@ -323,6 +330,12 @@ func (c *conv) setNativePermissionMode(mode string, user bool) error {
 		return categorized(ErrUnsupported, badRequest("the permission mode applies to a supported lead session only"))
 	}
 	selection := c.r.permissionSlot(rec.ReplyID, c.dir)
+	narrowed := false
+	defer func() {
+		if narrowed {
+			c.r.cascadeGrantsLater(rec.ReplyID)
+		}
+	}()
 	selection.admission.Lock()
 	defer selection.admission.Unlock()
 	if admitter, ok := c.r.opts.Backends[rec.Backend].Backend.(nativeModeAdmitter); ok {
@@ -353,6 +366,7 @@ func (c *conv) setNativePermissionMode(mode string, user bool) error {
 				return err
 			}
 		}
+		narrowed = next.rank() < current.rank()
 	}
 	if mode != rec.selectedPermissionMode() {
 		c.update(func(rec *Record) { rec.selectPermissionMode(mode) })

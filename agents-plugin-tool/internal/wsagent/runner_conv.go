@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -756,6 +757,9 @@ func (c *conv) loop() {
 		c.watched()
 	}
 	for {
+		if err := c.applyGrantLaunch(); err != nil {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
+		}
 		c.syncLoopBusy()
 		c.syncModelWaitFallback()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time

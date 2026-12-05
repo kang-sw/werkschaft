@@ -90,6 +90,10 @@ func (c *conv) startProcess() error {
 }
 
 func (c *conv) startProcessOnce() error {
+	c.rearmGrantLaunch()
+	if err := c.applyGrantLaunch(); err != nil {
+		return err
+	}
 	if c.hidden {
 		return conflict("the session is archived; unhide it before starting")
 	}

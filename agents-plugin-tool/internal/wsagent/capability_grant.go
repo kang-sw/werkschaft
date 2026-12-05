@@ -256,7 +256,7 @@ func (r *Runner) AgentGrant(caller AgentCaller, req AgentGrantRequest) (AgentGra
 	_, err = r.act(target.ReplyID, func(c *conv) error {
 		rec := c.record()
 		release := r.holdGrantAdmission(rec, caller)
-		defer release()
+		defer func() { release() }()
 		ceiling, err := r.grantCeiling(caller.Parent)
 		if err != nil || ceiling.rank() < PermissionWorkdirWrite.rank() {
 			return grantForbidden(tool, "caller must currently be workdir-write or full")
@@ -344,6 +344,17 @@ func (r *Runner) AgentGrant(caller AgentCaller, req AgentGrantRequest) (AgentGra
 		if grant.Authority != "" {
 			c.armGrantLaunch()
 		}
+		release()
+		release = func() {}
+		if err := c.applyGrantLaunch(); err != nil {
+			return err
+		}
+		for _, stored := range r.grantsOf(rec.ReplyID, c.dir).Active {
+			if stored.ID == grant.ID {
+				grant = stored
+			}
+		}
+		current, _, _ = r.residentPermissionSelection(rec.ReplyID, c.dir)
 		result.Address = AgentAddress(rec.ReplyID)
 		result.Grant = r.grantView(rec, grant, current)
 		result.Native = result.Grant.Native
@@ -372,7 +383,7 @@ func (r *Runner) AgentRevoke(caller AgentCaller, req AgentRevokeRequest) (AgentR
 	_, err = r.act(target.ReplyID, func(c *conv) error {
 		rec := c.record()
 		release := r.holdGrantAdmission(rec, caller)
-		defer release()
+		defer func() { release() }()
 		ceiling, err := r.grantCeiling(caller.Parent)
 		if err != nil || ceiling.rank() < PermissionWorkdirWrite.rank() {
 			return grantForbidden(tool, "caller must currently be workdir-write or full")
@@ -418,6 +429,9 @@ func (r *Runner) AgentRevoke(caller AgentCaller, req AgentRevokeRequest) (AgentR
 		if err := r.writePermissionGrants(rec.ReplyID, c.dir, level, grants); err != nil {
 			return err
 		}
+		release()
+		release = func() {}
+		r.cascadeGrantsLater(rec.ReplyID)
 		if level != current {
 			c.dirtyPermission = true
 			c.setStatus(func() { c.workerPermissionLevel = level; c.workerPermissionSource = "explicit" })

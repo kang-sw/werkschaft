@@ -119,6 +119,7 @@ func (slot *permissionSelection) loadLocked(dir string) {
 			slot.grants, slot.err = parseCapabilityGrants(slot.rawBody)
 		}
 	}
+	slot.reconcileStoredLevel()
 	slot.loaded = true
 }
 
@@ -251,6 +252,16 @@ func writePermissionSelectionBody(dir string, level PermissionLevel, delegated, 
 	if setDelegated {
 		members["delegated_authority"], _ = json.Marshal(delegated)
 		storedDelegated, storedDelegatedSet = delegated, true
+	}
+	if grants == nil {
+		if raw, ok := members["capability_grants"]; ok {
+			var rebased capabilityGrants
+			if err := json.Unmarshal(raw, &rebased); err != nil {
+				return fmt.Errorf("invalid capability_grants: %w", err)
+			}
+			rebased.rebase(level, time.Now().UTC().Format(time.RFC3339Nano))
+			grants = &rebased
+		}
 	}
 	if grants != nil {
 		members["capability_grants"], _ = json.Marshal(grants)
@@ -412,6 +423,16 @@ func (r *Runner) writePermissionSelectionBody(id, dir string, level PermissionLe
 	} else if storedDelegatedSet {
 		if _, ok := members["delegated_authority"]; !ok {
 			members["delegated_authority"], _ = json.Marshal(storedDelegated)
+		}
+	}
+	if grants == nil {
+		if raw, ok := members["capability_grants"]; ok {
+			var rebased capabilityGrants
+			if err := json.Unmarshal(raw, &rebased); err != nil {
+				return fmt.Errorf("invalid capability_grants: %w", err)
+			}
+			rebased.rebase(level, time.Now().UTC().Format(time.RFC3339Nano))
+			grants = &rebased
 		}
 	}
 	if grants != nil {

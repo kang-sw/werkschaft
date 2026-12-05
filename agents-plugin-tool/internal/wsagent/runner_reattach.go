@@ -123,6 +123,7 @@ func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Lis
 // the holder's whole replay reaches the process; checkReattach follows the
 // scan.
 func (c *conv) reattach() {
+	c.rearmGrantLaunch()
 	rec := c.record()
 	if err := c.r.admitWorkerRecord(rec); err != nil {
 		// Never rejoined. The attach below only lets checkReattach run

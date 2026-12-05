@@ -336,7 +336,7 @@ func TestCapabilityGrantPersistence(t *testing.T) {
 			if err := r.writePermissionGrants(id, sessionDir, PermissionReadOnly, g); err != nil {
 				t.Fatal(err)
 			}
-			// Non-grant writers preserve both the raw member and its parsed memory view.
+			// Non-grant writers preserve path/command reach and supersede authority.
 			if err := r.writePermissionSelection(id, sessionDir, PermissionReadOnly); err != nil {
 				t.Fatal(err)
 			}
@@ -377,7 +377,7 @@ func TestCapabilityGrantPersistence(t *testing.T) {
 				}
 			}
 			got := next.grantsOf(id, sessionDir)
-			if got.NextID != 2 || len(got.Active) != 1 || got.Active[0].Applied || len(got.History) != 32 || got.History[0].ID != "g8" || got.History[31].ID != "g39" {
+			if got.NextID != 2 || len(got.Active) != 1 || got.Active[0].Applied || len(got.History) != 32 || got.Active[0].Authority != "" || got.History[0].ID != "g9" || got.History[31].ID != "g1" || got.History[31].Reason != GrantReasonSuperseded {
 				t.Fatalf("reopen=%+v", got)
 			}
 			if delegated, set := next.delegatedPermissionState(id, sessionDir); !delegated || !set {
