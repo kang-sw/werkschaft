@@ -645,6 +645,7 @@ async function start() {
       ipcMain, isDashboardSender, isAudioDuckSender, getMainWindow: mainHandle, runtime, updater, cards, speech, audioDuck,
       Notification, clipboard, shell, dialog, nativeImage, app, dock: app.dock, platform: PLATFORM, aumid: identity.AUMID, paths, log,
       timers: { setTimeout, clearTimeout }, iconPath: ICON,
+      setMeetingRecording: (active, image) => menus?.setRecording(active, image),
       onTheme: (theme) => { if (state.main && state.main.strip) state.main.strip.setTheme(theme); },
       replaceDaemon: () => connect('replace'),
     });
