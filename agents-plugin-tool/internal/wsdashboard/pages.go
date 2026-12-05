@@ -268,6 +268,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-gallery-global.css",
 	"dashboard-convo-gallery.css",
 	"dashboard-overview.css",
+	"dashboard-overview-agents.css",
 	"dashboard-new-session.css",
 	"dashboard-shell.css",
 	"dashboard-account-consent.css",
@@ -418,6 +419,7 @@ type dashboardAssets struct {
 	trackerParts      []scriptPart
 	mentionParts      []scriptPart
 	usageParts        []scriptPart
+	overviewParts     []scriptPart
 	cardsParts        []scriptPart
 	filesParts        []scriptPart
 	webParts          []scriptPart
@@ -615,12 +617,15 @@ const macWordNavModule = "macos-word-nav-classic.mjs"
 // the classic voice fragments.
 const voiceChunkerModule = "voice-chunker-classic.mjs"
 
-// readWithWordNav serves macWordNavModule and voiceChunkerModule from the
+// overviewAgentsModule exposes the related-agent controller to classic pages.
+const overviewAgentsModule = "overview-agents-classic.mjs"
+
+// readWithWordNav serves the optional classic frontend bundles from the
 // generated modules and treats a missing build as an empty script, as a
 // checkout without the frontend build ships no other generated module either.
 func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != macWordNavModule && name != voiceChunkerModule {
+		if name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule {
 			return read(name)
 		}
 		raw, err := generatedAsset(name)
@@ -698,6 +703,10 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if mErr != nil {
 		return nil, mErr
 	}
+	overviewParts, overviewJoined, ovErr := readNamedScriptParts(readWithWordNav(read), []string{overviewAgentsModule, "overview.js"}, "\n;\n")
+	if ovErr != nil {
+		return nil, ovErr
+	}
 	usageParts, usageJoined, uErr := readNamedScriptParts(read, usageScriptFiles, "")
 	if uErr != nil {
 		return nil, uErr
@@ -738,6 +747,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		trackerParts:      trackerParts,
 		mentionParts:      mentionParts,
 		usageParts:        usageParts,
+		overviewParts:     overviewParts,
 		cardsParts:        cardsParts,
 		filesParts:        filesParts,
 		webParts:          webParts,
@@ -783,7 +793,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			SettingsCSS:         template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
 			SettingsScript:      template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-appearance-messenger.js") + "\n;\n" + get("dashboard-settings-weather.js") + "\n;\n" + get("dashboard-settings-appearance.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings-search.js") + "\n;\n" + get("dashboard-settings.js")),
 			SettingsCatalog:     template.JS(get("dashboard-settings-catalog.json")),
-			OverviewScript:      template.JS(get("overview.js")),
+			OverviewScript:      template.JS(overviewJoined),
 			CardsScript:         template.JS(cardsJoined),
 			PreviewScript:       template.JS(get("preview.js")),
 			PanelScript:         template.JS(get("panelcard.js")),

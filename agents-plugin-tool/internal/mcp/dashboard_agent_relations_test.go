@@ -3,6 +3,8 @@ package mcp
 import (
 	"encoding/json"
 	"errors"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -139,5 +141,56 @@ func TestDashboardAgentBadgeMemoDeltas(t *testing.T) {
 	removed := readPageOK(t, src, reg)
 	if len(removed.BoardAgents) != 0 || strings.Contains(string(removed.Board.Board), `class="wb-agent"`) {
 		t.Fatal("removed relation retained")
+	}
+}
+
+func TestBoardAgentTopicRelationsResidentOnly(t *testing.T) {
+	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
+	f := newWhiteboardFixture(t)
+	boards := f.s.sessions.boards
+	src := dashboardPageSource(t, nil, boards)
+	src.listKeys = func(sessionDirs) ([]string, error) { t.Fatal("session-key lookup"); return nil, nil }
+	f.update(t, `<wb:topic name="alpha"><wb:body>work</wb:body></wb:topic>`)
+	if err := boards.use(f.root, f.key, nil, true, func(slot *whiteboardSlot) error {
+		return slot.board.Update(func(state *wswhiteboard.State) error {
+			raw, _ := json.Marshal(wswhiteboard.AgentEvent{V: 1, ReplyID: "child", Role: "review", Kind: "add"})
+			state.EntrySeq++
+			state.Topics[0].Entries = append(state.Topics[0].Entries, wswhiteboard.Entry{ID: "e" + strconv.Itoa(state.EntrySeq), Kind: wswhiteboard.EntrySystem, AgentEvent: raw})
+			return nil
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	host := &badgeAgentHost{records: map[string]wsagent.Record{"child": {Label: "worker"}}}
+	src.SetBoardAgentSources(host, func(string) *wslive.Snapshot {
+		return &wslive.Snapshot{Agents: []wslive.Agent{{ReplyID: "child", Status: "running"}}}
+	})
+	stamp := src.BoardAgentStamp(f.replyID(), []string{"child"})
+	boards.mu.Lock()
+	slot := boards.slots[boards.boardDirForReplyID(f.replyID())]
+	due := slot.due
+	boards.mu.Unlock()
+	before := wsstate.FileIOCounters()["file_io_total"]
+	got := src.BoardTopicAgents(f.replyID())
+	want := map[string][]wswhiteboard.TopicAgentLink{"alpha": {{ReplyID: "child", Role: "review"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("links=%v", got)
+	}
+	if got := src.BoardTopicAgents("unheld"); len(got) != 0 {
+		t.Fatalf("unheld=%v", got)
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("file operations=%d", delta)
+	}
+	if stamp != src.BoardAgentStamp(f.replyID(), []string{"child"}) {
+		t.Fatal("badge stamp changed")
+	}
+	boards.mu.Lock()
+	if slot.due != due {
+		t.Error("passive lookup renewed idle lease")
+	}
+	boards.mu.Unlock()
+	if _, err := os.Stat(boards.boardDirForReplyID("unheld")); !os.IsNotExist(err) {
+		t.Fatalf("unheld board opened: %v", err)
 	}
 }
