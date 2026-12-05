@@ -143,8 +143,8 @@ func TestInsightsPriorSchemaWriterPreservesRowsAndCursor(t *testing.T) {
 			prior = append(prior, stmt)
 		}
 	}
-	if len(current)-len(prior) != 3 {
-		t.Fatal("fixture must remove exactly the three insights tables")
+	if len(current)-len(prior) != 4 {
+		t.Fatal("fixture must remove exactly the four insights tables")
 	}
 	defer func() { schema = current }()
 	ctx := context.Background()

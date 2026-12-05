@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="{{.Doc.Locale}}" data-theme="{{.Doc.Theme}}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
+<title>{{.Doc.Title}}</title><style>{{.CSS}}</style></head>
+<body data-report-copied="{{.Copied}}" data-report-manual="{{.Manual}}"><nav class="d-ir-toolbar">
+<span>{{.Full}}</span><label><input id="d-report-shareable" type="checkbox" {{if .Shareable}}checked{{end}}> {{.Share}}</label>
+{{if .HasRuntime}}<button type="button" data-report-print>{{.Print}}</button>{{end}}</nav>
+<article class="d-ir-document">
+<header class="d-ir-header"><p>{{.Static}}</p><h1>{{.Doc.Title}}</h1><div class="d-ir-meta">
+<span>{{.Doc.ScopeLabel}}</span><span>{{.Range}}</span><time>{{.Created}}</time><span>{{.Offline}}</span></div></header>
+{{if .Metrics}}<section data-section="01"><h2><span>01</span> {{.Glance}}</h2><div class="d-ir-strip">{{range .Metrics}}<div><span>{{.Label}}</span><strong>{{.Value}}</strong></div>{{end}}</div></section>{{end}}
+{{if .Activity}}<section data-section="03"><h2><span>03</span> {{.Work}}</h2><div class="d-ir-pair">
+<div class="d-ir-card"><h3>{{.HoursTitle}}</h3><div class="d-ir-hours"><svg viewBox="0 0 288 100" role="img" aria-label="{{.HoursTitle}}"><g fill="var(--wb-primary)">{{range .Hours}}<rect x="{{.X}}" y="{{.Y}}" width="9" height="{{.Height}}" rx="2"><title>{{.Label}}: {{.Value}}</title></rect>{{end}}</g></svg><div class="d-ir-hourticks">{{range .Hours}}<span>{{.Label}}</span>{{end}}</div></div><p>{{.Timezone}}</p></div>
+<div class="d-ir-card"><h3>{{.SessionsTitle}}</h3>{{range .Roles}}<p>{{.Label}} <b>{{.Value}}</b></p>{{end}}<p>{{.FanoutUnavailable}}</p></div></div></section>{{end}}
+{{if .Friction}}<section data-section="05"><h2><span>05</span> {{.FrictionTitle}}</h2><div class="d-ir-card">{{range .Friction}}<div class="d-ir-friction"><span>{{.Label}}</span><meter min="0" max="{{.Max}}" value="{{.Numeric}}"></meter><b>{{.Value}}</b></div>{{end}}</div></section>{{end}}
+<details {{if .SnapshotPersonal}}data-variant="full-only"{{end}}><summary>{{.SnapshotTitle}}</summary><pre class="d-ir-snapshot">{{.SnapshotJSON}}</pre></details>
+<aside hidden data-variant="full-only" data-report-private>{{.PrivacyJSON}}</aside>
+<footer class="d-ir-footer"><span>{{.HashLabel}}: {{.SHA256}}</span><span>{{.SchemaLabel}} {{.Doc.SchemaVersion}}</span></footer>
+</article>{{if .HasRuntime}}<script type="module" nonce="{{.Nonce}}">{{.Runtime}}</script>{{end}}</body></html>

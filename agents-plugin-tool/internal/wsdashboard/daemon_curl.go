@@ -99,6 +99,9 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		}
 	}
 	switch {
+	case lower == "/insights" || strings.HasPrefix(lower, "/insights/") ||
+		lower == "/api/insights" || strings.HasPrefix(lower, "/api/insights/"):
+		return true
 	case lower == "/api/ext/chat" || strings.HasPrefix(lower, "/api/ext/chat/"):
 		// Chat reads require per-conversation agent opt-in through the chat tools.
 		return true

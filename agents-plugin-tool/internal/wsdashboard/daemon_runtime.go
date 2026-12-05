@@ -376,6 +376,7 @@ func (d *Daemon) Close() {
 		// so a successor never overlaps a live writer (2122).
 		d.closeExtensions()
 		d.closeConvIndex()
+		d.closeInsightsReports()
 		d.closeInsights()
 		if d.meta != nil {
 			if err := d.meta.Close(); err != nil {

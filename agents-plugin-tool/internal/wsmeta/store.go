@@ -259,6 +259,7 @@ func (s *Store) migrate(ctx context.Context) error {
 // decision names; *_json and body columns hold raw JSON with every member the
 // legacy document carried, known or not.
 var schema = []string{
+	insightsReportSchema,
 	// Type 4 aggregate history and Type 2 recovery cursors are additive:
 	// schema-1 readers enumerate only their own tables and leave these intact.
 	`CREATE TABLE IF NOT EXISTS insights_hourly_buckets (

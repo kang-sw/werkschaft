@@ -410,6 +410,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	}
 	d.loadSessionRetention()
 	d.openInsights()
+	d.openInsightsReports()
 	d.loadBootstrapAlarm()
 	phaseopenAudit := wsstate.BeginStartupPhase()
 	d.openAudit(logw)
@@ -470,6 +471,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		d.closeAudit()
 		d.closeConvIndex()
+		d.closeInsightsReports()
 		d.closeInsights()
 		d.closeExtensions()
 		_ = wslive.UnpinRingsUnder(filepath.Join(d.dir, sessionsDirName))
