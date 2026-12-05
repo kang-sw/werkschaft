@@ -5,7 +5,6 @@
   var kinds = { skill: true, topic: true, answer: true, "topic-note": true, mention: true, ticket: true, pick: true, console: true, panel: true, selection: true, mailbox: true };
   function wbTopicTarget(name) {
     if (typeof name !== "string" || !name) return "";
-    if (/^topic-(?:[0-9a-f]{2})+$/.test(name)) return name;
     var bytes;
     if (typeof TextEncoder !== "undefined") {
       bytes = new TextEncoder().encode(name);
@@ -27,7 +26,7 @@
     if (kind === "skill" || kind === "ticket" || kind === "mailbox" || kind === "topic") return null;
     var p = payload && typeof payload === "object" ? payload : null;
     if (!p) return null;
-    var wbTopic = typeof p.wbTopic === "string" ? wbTopicTarget(p.wbTopic) : "";
+    var wbTopic = typeof p.wbTopic === "string" && /^topic-(?:[0-9a-f]{2})+$/.test(p.wbTopic) ? p.wbTopic : "";
     var wbNav = wbTopic ? validWbNavTarget(p.wbNav, wbTopic) : "";
     if (wbTopic) return { topic: wbTopic, nav: wbNav || wbTopic };
     if (kind === "answer") {

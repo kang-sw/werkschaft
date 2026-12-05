@@ -35,6 +35,8 @@ func TestComposerPendingNavigationBrowser(t *testing.T) {
 	state := &wswhiteboard.State{
 		Seq: 1,
 		Topics: []wswhiteboard.TopicDoc{
+			{Name: "A", Body: "A target", Changed: 1},
+			{Name: "topic-41", Body: "Literal topic target", Changed: 1},
 			{
 				Name:    "Alpha",
 				Body:    "Alpha whiteboard overview.",

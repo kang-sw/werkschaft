@@ -461,7 +461,7 @@ vm.runInContext(fn('capsuleTopics'), context);
     navField.wsc.upsert('ticket', 'tk-1', { anchor: '[ticket:tk-1]', label: 'tk-1', wbTopic: wbHex, wbNav: 'item-99' });
     navField.wsc.upsert('mailbox', 'm1', { anchor: '[mailbox:m1]', label: 'mail', wbTopic: wbHex, wbNav: wbHex });
     navField.wsc.upsert('pick', 'pk-web', { anchor: '[pick:pk-web]', label: 'web', url: 'https://example.com' });
-    navField.wsc.upsert('pick', 'pk-badnav', { anchor: '[pick:pk-badnav]', label: 'badnav', wbTopic: 'Plan', wbNav: 'not-valid' });
+    navField.wsc.upsert('pick', 'pk-badnav', { anchor: '[pick:pk-badnav]', label: 'badnav', topic: 'Plan', wbNav: 'not-valid' });
     navField.wsc.upsert('console', 'c-web', { anchor: '[console:c-web]', label: 'web err' });
     const caps = {};
     for (const el of navField.wsc.editor.children) {

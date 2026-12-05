@@ -113,7 +113,6 @@
   function wbTopicTarget(name) {
     if (typeof window !== "undefined" && window.WsCapsules && window.WsCapsules.topicTarget) return window.WsCapsules.topicTarget(name);
     if (typeof name !== "string" || !name) return "";
-    if (/^topic-(?:[0-9a-f]{2})+$/.test(name)) return name;
     var bytes = typeof TextEncoder !== "undefined" ? new TextEncoder().encode(name) : [];
     var hex = "";
     for (var i = 0; i < bytes.length; i++) hex += ("0" + bytes[i].toString(16)).slice(-2);

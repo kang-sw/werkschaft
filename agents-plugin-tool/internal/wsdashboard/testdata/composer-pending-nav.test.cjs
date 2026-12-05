@@ -250,7 +250,7 @@ class El {
   const ctextEl = new El('textarea');
   ctextEl.value = '';
   const noteEl = { value: 'answer note' };
-  const topicNoteEl = { value: 'topic memo', getAttribute: k => (k === 'data-topic' ? 'topic-506c616e' : null) };
+  const topicNoteEl = { value: 'topic memo', getAttribute: k => (k === 'data-topic' ? 'Plan' : null) };
   const cardEl = new El('section');
   cardEl.className = 'topic';
   cardEl.setAttribute('data-topic', 'Plan');
@@ -299,6 +299,11 @@ class El {
   });
   vm.runInContext(composerSlice + refsSlice + topicNotesMatch[0] + '\nfunction selectionNote() {}', context);
 
+  // Raw names that resemble DOM IDs must still be encoded by the fallback helper.
+  assert.equal(context.mentionNav({ topic: 'A' }).topic, 'topic-41');
+  assert.equal(context.mentionNav({ topic: 'topic-41' }).topic, 'topic-746f7069632d3431');
+  assert.equal(context.topicNoteCapsule({ topic: 'topic-41', value: 'memo' }).wbTopic, 'topic-746f7069632d3431');
+
   const ansCap = context.answerCapsule({ id: '44', answer: 'yes', note: 'why' }, itemEl);
   assert.equal(ansCap.wbTopic, 'topic-506c616e');
   assert.equal(ansCap.wbNav, 'item-44');
@@ -332,11 +337,11 @@ class El {
   assert.equal(achip.getAttribute('tabindex'), '0');
   assert.equal(strip.querySelector('[data-unchip="44"]').getAttribute('data-wb-nav'), null);
 
-  const tchip = strip.querySelector('[data-tchip="topic-506c616e"]');
+  const tchip = strip.querySelector('[data-tchip="Plan"]');
   assert.equal(tchip.getAttribute('data-wb-topic'), 'topic-506c616e');
   assert.equal(tchip.getAttribute('data-wb-nav'), 'topic-506c616e');
   assert.equal(tchip.getAttribute('role'), 'link');
-  assert.equal(strip.querySelector('[data-untchip="topic-506c616e"]').getAttribute('data-wb-nav'), null);
+  assert.equal(strip.querySelector('[data-untchip="Plan"]').getAttribute('data-wb-nav'), null);
 
   const mOpenPanel = strip.querySelector('.mchip-open[data-wb-nav="e8"]');
   assert.ok(mOpenPanel, 'fallback panel mention .mchip-open resolves entry target');
@@ -365,3 +370,17 @@ class El {
 }
 
 console.log('composer pending nav unit contracts passed');
+
+// Capsule inference receives raw topic names; only wbTopic explicitly carries a DOM ID.
+{
+  const ctx = vm.createContext({ document: {}, window: {}, TextEncoder });
+  vm.runInContext(readAssetSource('wsdashboard', 'capsules.js'), ctx);
+  const api = ctx.window.WsCapsules;
+  assert.equal(api.topicTarget('A'), 'topic-41');
+  assert.equal(api.topicTarget('topic-41'), 'topic-746f7069632d3431');
+  for (const kind of ['answer', 'topic-note', 'mention', 'selection', 'panel', 'pick', 'console']) {
+    const nav = api.navTarget(kind, '44', 'topic-41', { topic: 'topic-41' });
+    assert.equal(nav.topic, 'topic-746f7069632d3431', kind);
+  }
+  assert.equal(api.navTarget('mention', '', '', { wbTopic: 'topic-41' }).topic, 'topic-41');
+}

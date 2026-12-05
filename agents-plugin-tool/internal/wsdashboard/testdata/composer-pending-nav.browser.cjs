@@ -186,6 +186,22 @@ const [base] = process.argv.slice(2);
       return !!(board && board.contains(document.activeElement)) || document.querySelectorAll('.palette-flash').length > 0;
     }), false, 'clicking fallback remove button did not jump or focus board');
 
+    // Both colliding-looking names exist; a raw mention must jump to the literal name.
+    await page.locator('#topic-41').waitFor({ state: 'attached' });
+    await page.locator('#topic-746f7069632d3431').waitFor({ state: 'attached' });
+    await page.evaluate(() => {
+      document.getElementById('ctext').wsc.insertCapsule('mention', {
+        key: 'literal-topic', anchor: '[mention:literal-topic]', label: 'literal topic', topic: 'topic-41'
+      });
+    });
+    const literal = composer.locator('.wsc-capsule[data-wb-topic="topic-746f7069632d3431"]');
+    assert.equal(await literal.getAttribute('data-wb-nav'), 'topic-746f7069632d3431');
+    await literal.click();
+    await page.waitForFunction(() => {
+      const target = document.getElementById('topic-746f7069632d3431');
+      return target.contains(document.activeElement);
+    });
+
     assert.deepEqual(errors, []);
     console.log('PASS: composer pending whiteboard badge/capsule click navigation in Chromium');
   } finally {
