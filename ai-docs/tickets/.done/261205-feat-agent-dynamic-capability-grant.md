@@ -13,6 +13,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f5a38ed30b00f742
 sage-review-completeness-reviewed: f5a38ed30b00f742
+completed: 2026-12-06
 ---
 
 # Parent-granted narrowed capability exceptions for descendants (ws/agent.grant)
@@ -758,3 +759,8 @@ Verification (from `agents-plugin-tool/` at the branch head):
 Decisions:
 - The Claude native widening rule from D7 is not implemented. It waits on a probe that can actually run the positive and negative controls. Re-running the documented probe once quota allows is the follow-up.
 - Codex narrowing follows D7's narrowing rule (`dirtyPermission`). Only widening is per-turn with no restart.
+
+
+## Resolution (2026-12-06)
+
+agent.grant/agent.revoke with daemon Layer 1 enforcement, idle-safe authority elevation, D4 cascades, and Codex per-turn writableRoots; Claude native --add-dir deferred (probe blocked by quota, daemon-only fallback).
