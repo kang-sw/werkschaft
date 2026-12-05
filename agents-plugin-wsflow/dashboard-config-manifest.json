@@ -367,10 +367,10 @@
     {
       "key": "dashboard.voice_language",
       "type": "string",
-      "pattern": "^([a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*(,[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*){0,7})?$",
+      "pattern": "^(?:(?i:auto)|[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*(,[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*){0,7})?$",
       "default": "",
       "default_scope": "global",
-      "description": "Language hint for voice transcription (ISO-639-1/BCP-47 code, or comma-separated codes for OpenAI gpt-transcribe). Empty lets the backend auto-detect the spoken language. Only the global value applies."
+      "description": "Language hint for voice transcription (ISO-639-1/BCP-47 code, or comma-separated codes for OpenAI gpt-transcribe). Empty uses the dashboard UI language plus English as a smart default; set auto for unconstrained detection. Only the global value applies."
     },
     {
       "key": "dashboard.voice_ptt_duck_volume_percent",

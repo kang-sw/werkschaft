@@ -29,6 +29,8 @@ var dashboardPackages = []struct {
 // a bare tier, alias, bundle or <node>:<size>, optionally .<tier>.
 const companionTierPattern = `^([a-z0-9][a-z0-9_:-]{0,63}(\.[a-z0-9][a-z0-9_-]{0,15})?)?$`
 
+const voiceLanguagePattern = `^(?:(?i:auto)|[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*(,[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*){0,7})?$`
+
 // dashboardOffManifest writes a copy of the retained dashboard manifest whose
 // dashboard.enabled defaults off, for fixtures that need the opt-out path
 // while the shipped manifest defaults it on.
@@ -108,6 +110,7 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				{"dashboard.companion_soul_dir", "string", "", "", nil, "~/companion-soul", nil},
 				{"dashboard.companion_body_tier", "string", companionTierPattern, "", nil, "claude.small", []string{"Claude.small", "a b", ".small", "claude."}},
 				{"dashboard.companion_work_tier", "string", companionTierPattern, "", nil, "review:large", []string{"-medium", "x.y.z"}},
+				{"dashboard.voice_language", "string", voiceLanguagePattern, "", nil, "ko,en", []string{"English language"}},
 			} {
 				key, ok := declared.lookup(tc.key)
 				if !ok || key.Type != tc.kind || key.DefaultValue != tc.def || key.DefaultScope != wsconfig.ScopeGlobal || key.Pattern != tc.pattern || !reflect.DeepEqual(key.Enum, tc.enum) {
@@ -121,6 +124,15 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 					if _, err := key.parse(invalid); err == nil {
 						t.Errorf("%s accepted %q", tc.key, invalid)
 					}
+				}
+			}
+			voiceLanguage, ok := declared.lookup("dashboard.voice_language")
+			if !ok {
+				t.Fatal("dashboard.voice_language is not declared")
+			}
+			for _, value := range []string{"auto", "AUTO"} {
+				if _, err := voiceLanguage.parse(value); err != nil {
+					t.Errorf("dashboard.voice_language rejected %q: %v", value, err)
 				}
 			}
 			// Companion keys are global-only: registered with wsconfig,

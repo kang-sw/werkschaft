@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -348,6 +350,70 @@ func TestVoiceTranscribeOpenAIStreamingLanguagesAndZeroDiskWrites(t *testing.T) 
 	}
 }
 
+func TestVoiceSmartDefaultLanguageHint(t *testing.T) {
+	tests := []struct {
+		name     string
+		ui       string
+		workflow string
+		want     []string
+	}{
+		{"Korean name", "한국어", "English", []string{"ko", "en"}},
+		{"English tag", "en-US", "Korean", []string{"en"}},
+		{"Japanese name", "日本語", "", []string{"ja", "en"}},
+		{"Chinese tag", "zh-TW", "", []string{"zh", "en"}},
+		{"workflow fallback", "unknown-locale", "ko-KR", []string{"ko", "en"}},
+		{"workflow name fallback", "unknown-locale", "Korean", []string{"ko", "en"}},
+		{"English fallback", "unknown-locale", "unknown", []string{"en"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveVoiceLanguageHint("", tc.ui, tc.workflow); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("resolveVoiceLanguageHint(%q, %q) = %v, want %v", tc.ui, tc.workflow, got, tc.want)
+			}
+		})
+	}
+	for _, raw := range []string{"ko", "ja,en", " pt-BR, ko "} {
+		if got := resolveVoiceLanguageHint(raw, "ja", "ko"); !reflect.DeepEqual(got, parseVoiceLanguages(raw)) {
+			t.Fatalf("explicit language %q changed: got %v, want %v", raw, got, parseVoiceLanguages(raw))
+		}
+	}
+}
+
+func TestVoiceAutoOmitsLanguageFieldsAndPrompt(t *testing.T) {
+	for _, field := range []string{"languages", "language"} {
+		t.Run(field, func(t *testing.T) {
+			body, contentType, err := buildVoiceMultipart(voiceUpload{language: " AUTO "}, resolvedVoiceTarget{model: "stt", languageField: field})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, params, err := mime.ParseMediaType(contentType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			boundary := params["boundary"]
+			mr := multipart.NewReader(bytes.NewReader(body.Bytes()), boundary)
+			seen := map[string]bool{}
+			for {
+				part, err := mr.NextPart()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, _ := io.ReadAll(part)
+				seen[part.FormName()] = true
+				if part.FormName() == "prompt" {
+					t.Fatalf("AUTO unexpectedly injected prompt=%q", data)
+				}
+			}
+			if seen[field] || seen["language"] || seen["languages"] || seen["prompt"] {
+				t.Fatalf("AUTO emitted language-related fields: %v", seen)
+			}
+		})
+	}
+}
+
 func TestVoiceTranscribeGroqOpenRouterAndLocalEndpoint(t *testing.T) {
 	var lastAuth, lastModel, lastStream, lastRespFmt, lastLang string
 	var returnStatus int
@@ -422,13 +488,13 @@ func TestVoiceTranscribeGroqOpenRouterAndLocalEndpoint(t *testing.T) {
 		t.Fatalf("groq: code=%d auth=%q model=%q stream=%q fmt=%q lang=%q body=%s", w.Code, lastAuth, lastModel, lastStream, lastRespFmt, lastLang, w.Body.String())
 	}
 
-	// OpenRouter: final-only json, omitted language when empty, uses dedicated voice key.
+	// OpenRouter: final-only json, smart-default English language, uses dedicated voice key.
 	req2 := voiceMultipartRequest(t, voicePrefix+"transcribe", map[string]string{
 		"backend": "openrouter",
 	}, "a.webm", "audio/webm", []byte("WEBM"))
 	req2.AddCookie(authCookie(t, d))
 	w2 := authServe(d, req2)
-	if w2.Code != http.StatusOK || lastAuth != "Bearer "+voiceFixtureORVoiceKey || lastStream != "" || lastRespFmt != "json" || lastLang != "" {
+	if w2.Code != http.StatusOK || lastAuth != "Bearer "+voiceFixtureORVoiceKey || lastStream != "" || lastRespFmt != "json" || lastLang != "en" {
 		t.Fatalf("openrouter: code=%d auth=%q stream=%q fmt=%q lang=%q body=%s", w2.Code, lastAuth, lastStream, lastRespFmt, lastLang, w2.Body.String())
 	}
 
