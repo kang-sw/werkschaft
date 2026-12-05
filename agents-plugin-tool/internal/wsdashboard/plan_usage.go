@@ -779,12 +779,6 @@ func (s *planUsageStore) detectCodexLoginFromFile() bool {
 	return codex.Mode == "chatgpt" || (codex.Mode == "" && codex.Tokens != nil)
 }
 
-func (s *planUsageStore) codexAuthFilePresent() bool {
-	path := filepath.Join(s.configHome("CODEX_HOME", ".codex"), "auth.json")
-	_, err := os.Stat(path)
-	return err == nil
-}
-
 func (s *planUsageStore) detectWithCodexMatch() (claudePlan string, codexLogin bool, codexMatchToken string) {
 	return s.detectWithCodexMatchMode(false, 0)
 }

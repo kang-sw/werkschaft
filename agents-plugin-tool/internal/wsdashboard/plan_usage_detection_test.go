@@ -212,3 +212,35 @@ func TestPlanUsageForcedRefreshProbesCodexLoginAppearingWithCachedValue(t *testi
 		t.Fatalf("Codex probe calls after login appeared = %d, want 1", got)
 	}
 }
+
+func TestPlanUsageForcedRefreshDefersCachedCodexProbeUntilDetectionPublishes(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	s.gpt = planUsageEntry{Harness: "codex", Windows: []planUsageWindow{{Kind: "seven_day", Percent: 12}}}
+	setCodexUsageAuth(t, s, fixtureCodexLogin)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(weeklyUsageBody))
+	}))
+	defer server.Close()
+	s.usageURL = server.URL
+
+	readCaptured := make(chan struct{})
+	releaseRead := make(chan struct{})
+	var once sync.Once
+	fk.afterRead = func(string) {
+		once.Do(func() { close(readCaptured) })
+		<-releaseRead
+	}
+	s.refresh(context.Background(), true)
+	<-readCaptured
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("cached Codex probe started before fresh detection published: %d calls", got)
+	}
+	close(releaseRead)
+	s.probes.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("cached Codex probe calls after fresh detection = %d, want 1", got)
+	}
+}

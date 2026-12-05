@@ -130,16 +130,9 @@ func (s *planUsageStore) query(ctx context.Context, force bool) {
 	}
 	s.mu.Lock()
 	detectionPending := s.detectionRefreshPending
-	hasCachedCodex := s.gpt.AsOf != 0 || s.gpt.Status != "" || len(s.gpt.Windows) > 0
 	s.mu.Unlock()
 	var codex bool
-	if detectionPending {
-		if hasCachedCodex && s.codexAuthFilePresent() {
-			// Keep a cached Codex card probe-eligible without rereading auth.json
-			// while the generation-guarded detector owns the refresh.
-			codex = true
-		}
-	} else {
+	if !detectionPending {
 		_, codex = s.detect()
 	}
 	if !codex {
