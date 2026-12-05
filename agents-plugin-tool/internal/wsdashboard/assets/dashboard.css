@@ -298,16 +298,14 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .phase.idle { background: var(--wb-muted); color: var(--wb-muted-fg); }
 .phase.none { background: transparent; color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px var(--wb-muted); font-weight: 600; }
 .ahead .phase, .peer .phase, .sess .phase { height: 18px; font-size: 11px; padding: 0 7px 0 6px; gap: 5px; }
-.spin { width: 11px; height: 11px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: dash-spin .8s steps(6,end) infinite; flex: none; display: inline-block; }
-.sess .spin, .activity .spin, .brow .mk .spin { width: 10px; height: 10px; }
-@keyframes dash-spin { to { transform: rotate(360deg); } }
+.spin { width: 11px; height: 11px; flex: none; display: inline-block; }
+.sess .spin, .activity .spin, .brow .mk .spin, .sysline.retry .spin, .d-outbox-row .spin { width: 10px; height: 10px; }
 .idle-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .55; flex: none; display: inline-block; }
 /* the agents popover's running-agent mark: a pulsing dot, never rotating, so
    it reads apart from a live tool row's spinner */
-.pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; display: inline-block; animation: none; }
-@keyframes dash-pulse { 50% { opacity: .3; } }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; display: inline-block; animation: ws-led-blink var(--Tslow) step-end infinite; }
 /* A running Pi subagent's mark: a "pi" tag blinking as the pulse does. */
-@media (prefers-reduced-motion: reduce) { .spin, .caret, .pulse { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .spin, .caret, .pulse { animation-play-state: paused; } }
 .args { font-family: var(--wb-mono); font-size: 12px; color: var(--wb-muted-fg); }
 code.fpath { font-size: 11.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
 .empty { margin: 8px 0; padding: 18px 14px; text-align: center; font-size: 13px; color: var(--wb-muted-fg); border: 1px dashed var(--wb-muted-fg); border-radius: var(--wb-radius); }
@@ -878,7 +876,7 @@ details.peer > summary:hover { background: color-mix(in srgb, var(--wb-muted) 60
 :is([hidden], [hidden] *)::before,
 :is([hidden], [hidden] *)::after { animation: none !important; }
 
-/* Active indicators settle under the system motion preference. */
+
 @media (prefers-reduced-motion: reduce) {
-  .spin { animation: none !important; }
+  .pulse { animation-play-state: paused !important; }
 }

@@ -43,6 +43,7 @@
   background: transparent;
   animation: none;
   visibility: hidden;
+  -webkit-mask: none; mask: none;
 }
 
 /* Static semantic dot fallback (Extra Motion OFF, prefers-reduced-motion, or stale):
@@ -55,6 +56,7 @@
   border-radius: 50%;
   animation: none;
   background: var(--d-motion-dot, var(--wb-muted-fg));
+  -webkit-mask: none; mask: none;
 }
 .clive .activity[data-motion-cat="exec"]     { --d-motion-dot: #b4690e; }
 .clive .activity[data-motion-cat="tickets"]  { --d-motion-dot: #2d5bd1; }

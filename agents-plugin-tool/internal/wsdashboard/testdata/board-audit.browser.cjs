@@ -52,7 +52,7 @@ const server = http.createServer((req, res) => {
     await page.waitForFunction(() => document.querySelector('.board-audit-topic').textContent === 'topic-b');
     assert.deepEqual(requests.at(-1), {topic:'topic-b'});
     assert.equal(await page.locator('[data-topic="topic-b"] .wb-topic-audit[data-active]').count(), 1);
-    assert.equal(await page.locator('[data-topic="topic-b"] .wb-topic-audit .i').evaluate(n => getComputedStyle(n).animationName), "board-audit-spin");
+    assert.equal(await page.locator('[data-topic="topic-b"] .wb-topic-audit .i').evaluate(n => getComputedStyle(n).animationName), "ws-step-rot");
     // Hydration retains untrusted strings as text and renders every proposal field.
     await page.evaluate(() => emitAudit({status:'proposals',topic:'topic-b',proposals:[{topic:'topic-b',kind:'stale_item',item_id:42,evidence_entries:['e7','e9'],reason:'<img src=x onerror=alert(1)>',suggested_action:'Verify and close'}]}));
     await pill.click(); const pop = page.locator('.board-audit-pop'); await pop.waitFor({state:'visible'});

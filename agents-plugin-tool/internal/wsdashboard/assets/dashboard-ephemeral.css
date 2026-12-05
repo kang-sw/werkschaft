@@ -127,9 +127,7 @@
 }
 .ep-ibtn:hover { background: var(--wb-muted); color: var(--wb-fg); }
 .ep-ibtn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.ep-ibtn.ep-spin .i { animation: ep-spin .8s steps(6,end) infinite; }
-@keyframes ep-spin { to { transform: rotate(360deg); } }
-
+.ep-ibtn.ep-spin .i { animation: ws-step-rot var(--T6) steps(6, end) infinite; }
 .ep-strip {
   flex: none;
   display: flex;
@@ -393,14 +391,12 @@
     transition: none;
   }
   .ep-trigger[data-state="on"] .ep-dot,
-  .ep-st.ep-st-on::before,
-  .ep-pop .ep-ibtn.ep-spin .i {
-    animation: none !important;
-  }
+  .ep-st.ep-st-on::before { animation: none !important; }
+  .ep-pop .ep-ibtn.ep-spin .i { animation-play-state: paused !important; }
 }
 
 
-/* Active indicators settle under the system motion preference. */
+
 @media (prefers-reduced-motion: reduce) {
-  .ep-ibtn.ep-spin .i { animation: none !important; }
+  .ep-ibtn.ep-spin .i { animation-play-state: paused !important; }
 }

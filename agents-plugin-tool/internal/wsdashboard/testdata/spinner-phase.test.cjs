@@ -122,3 +122,30 @@ test('HUD and exec sync preserve identity, skip static states and share thinking
   context.syncSpinnerPhases(root);
   assert.equal(hud.style['--ws-phase'], prior, 'tool -> thinking keeps phase');
 });
+
+test('horizontal blocks reuse the original pill slot with three decorative cells and no timers', () => {
+  const { context, doc } = animationContext();
+  doc.createElement = tag => ({ tagName: tag, children: [], attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; }, appendChild(n) { this.children.push(n); } });
+  const host = doc.createElement('span');
+  host.className = 'spin';
+  assert.equal(context.animationSpinBlocks(host), host);
+  assert.equal(host.className, 'ws-spin-blocks');
+  assert.equal(host.attrs['aria-hidden'], 'true');
+  assert.deepEqual(host.children.map(n => n.tagName), ['i', 'i', 'i']);
+  assert.equal(context.animationSpinBlocks(null), undefined, 'already-converted slots need no work');
+  assert.equal(context.animationSpinBlocks().children.length, 3, 'delivery rows get a fresh strip');
+});
+
+test('standalone spinners carry a nonrecursive local mask, duration fallback and pause/hidden guards', () => {
+  for (const [file, prefix] of [['login-gate.css', 'lg'], ['dashboard-companion-rig-studio.css', 'rs']]) {
+    const css = fs.readFileSync(path.join(__dirname, '../assets', file), 'utf8');
+    assert.match(css, new RegExp('--' + prefix + '-ring-mask: url\\("data:image/svg\\+xml'));
+    assert.doesNotMatch(css, new RegExp('--' + prefix + '-ring-mask: var\\(--' + prefix + '-ring-mask'));
+    assert.match(css, /var\(--T6, 0.75s\) steps\(6, end\) infinite/);
+    assert.match(css, /:root\[data-animation-paused\]/);
+    assert.match(css, /prefers-reduced-motion: reduce/);
+    assert.match(css, /animation-play-state: paused !important/);
+    assert.match(css, /:is\(\[hidden\], \[hidden\] \*\)::after \{ animation: none !important/);
+  }
+});

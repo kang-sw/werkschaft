@@ -73,3 +73,12 @@
       animationPhaseDelay(el, ANIMATION_PERIOD_MS.spin, animationSeed(el, "[data-key], [data-sid], [data-rid], [data-id], a[href]"), "spin");
     });
   }
+
+  function animationSpinBlocks(host) {
+    if (host === null) return;
+    var el = host || doc.createElement("span");
+    el.className = "ws-spin-blocks";
+    el.setAttribute("aria-hidden", "true");
+    for (var i = 0; i < 3; i++) el.appendChild(doc.createElement("i"));
+    return el;
+  }

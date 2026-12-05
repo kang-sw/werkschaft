@@ -470,3 +470,23 @@ a { color: var(--wb-primary); }
 @keyframes ws-block-0 { 0%, 24.9% { opacity: 1; } 25%, 100% { opacity: .24; } }
 @keyframes ws-block-1 { 0%, 24.9% { opacity: .24; } 25%, 49.9% { opacity: 1; } 50%, 74.9% { opacity: .24; } 75%, 100% { opacity: 1; } }
 @keyframes ws-block-2 { 0%, 49.9% { opacity: .24; } 50%, 74.9% { opacity: 1; } 75%, 100% { opacity: .24; } }
+
+@keyframes ws-scan-sweep { to { -webkit-mask-position: 0 0, 120% 0; mask-position: 0 0, 120% 0; } }
+
+.ws-spin-blocks { display: inline-flex; align-items: center; gap: 1px; width: 11px; height: 3px; flex: none; vertical-align: middle; }
+.ws-spin-blocks > i { width: 3px; height: 3px; border-radius: .6px; background: currentColor; opacity: .24; animation: ws-block-0 var(--T4) step-end infinite; }
+.ws-spin-blocks > i:nth-child(2) { animation-name: ws-block-1; }
+.ws-spin-blocks > i:nth-child(3) { animation-name: ws-block-2; }
+:root[data-animation-paused] *, :root[data-animation-paused] *::before, :root[data-animation-paused] *::after { animation-play-state: paused !important; }
+:is([hidden], [hidden] *), :is([hidden], [hidden] *)::before, :is([hidden], [hidden] *)::after { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .ws-spin-blocks > i { animation-play-state: paused !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-spin-blocks > i { animation-play-state: paused !important; }
+}
+
+.history-gap:not([data-loading]) .ws-spin-blocks { display: none; }
+.history-gap:not([data-loading]) .ws-spin-blocks > i { animation: none !important; }
+.topic[data-wb-offwindow] .ws-spin-blocks > i, .topic[data-wb-virtual] .ws-spin-blocks > i { animation-play-state: paused !important; }

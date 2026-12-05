@@ -179,7 +179,7 @@
 .ws-cm-status-dot[data-state="buzz"],
 .ws-cm-status-dot[data-state="approval"] {
   background: var(--wb-warn);
-  animation: none;
+  animation: ws-led-blink var(--Tslow) step-end infinite;
 }
 
 .ws-cm-status-dot[data-state="phone"],
@@ -311,4 +311,8 @@
 /* Channel-preset header marker: hidden by default; revealed by channel theme. */
 .ws-cm-channel-hash {
   display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-cm-status-dot[data-state="buzz"], .ws-cm-status-dot[data-state="approval"] { animation-play-state: paused !important; }
 }

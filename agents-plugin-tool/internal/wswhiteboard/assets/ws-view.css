@@ -693,14 +693,9 @@
 .wsv-mmd-svg .wsv-edge-active {
   stroke: var(--wb-primary) !important;
   stroke-width: 2px !important;
-  stroke-dasharray: 6 5 !important;
+  stroke-dasharray: 6 6 !important;
   opacity: 1 !important;
-  animation: none;
-}
-
-@keyframes wsv-edge-flow {
-  from { stroke-dashoffset: 22; }
-  to   { stroke-dashoffset: 0; }
+  animation: ws-edge-march var(--Tedge) steps(4, end) infinite;
 }
 
 /* Fallback non-tile Mermaid SVG nodes (stateDiagram-v2 / sequenceDiagram / unbound nodes) */
@@ -1373,7 +1368,7 @@
 
 
 @media (prefers-reduced-motion: reduce) {
-  .wsv-mmd-svg .wsv-edge-active { animation: none; stroke-dasharray: none !important; }
+  .wsv-mmd-svg .wsv-edge-active { animation: none !important; stroke-dasharray: none !important; }
   .wsv-beat-rail { scroll-behavior: auto; }
   .wsv-cam-world.wsv-cam-anim { transition: none; }
   .wsv-view *, .wsv-view *::before, .wsv-view *::after, .wsv-zoom-overlay * {

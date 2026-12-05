@@ -38,7 +38,7 @@ kbd { font:600 10.5px var(--wb-mono); border:1px solid var(--wb-line); border-bo
 .lg-plus { color:var(--wb-muted-fg); font-weight:600; }
 .lg-do { margin-left:-3px; }
 .lg-hint.busy { font-size:14px; font-weight:600; color:var(--wb-muted-fg); gap:10px; }
-.lg-spin { width:18px; height:18px; border-radius:50%; border:2px solid var(--wb-line); border-top-color:var(--wb-primary); animation: lg-spin .8s steps(6,end) infinite; flex:none; }
+.lg-spin { width: 18px; height: 18px; flex: none; color: var(--wb-primary); --lg-ring-mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22white%22%20stroke-width%3D%223.4%22%20stroke-linecap%3D%22butt%22%3E%3Cpath%20opacity%3D%221%22%20d%3D%22M13.25%203.09%20A9%209%200%200%201%2019.09%206.46%22%2F%3E%3Cpath%20opacity%3D%220.24%22%20d%3D%22M20.34%208.63%20A9%209%200%200%201%2020.34%2015.37%22%2F%3E%3Cpath%20opacity%3D%220.24%22%20d%3D%22M19.09%2017.54%20A9%209%200%200%201%2013.25%2020.91%22%2F%3E%3Cpath%20opacity%3D%220.32%22%20d%3D%22M10.75%2020.91%20A9%209%200%200%201%204.91%2017.54%22%2F%3E%3Cpath%20opacity%3D%220.5%22%20d%3D%22M3.66%2015.37%20A9%209%200%200%201%203.66%208.63%22%2F%3E%3Cpath%20opacity%3D%220.75%22%20d%3D%22M4.91%206.46%20A9%209%200%200%201%2010.75%203.09%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E"); background: currentColor; -webkit-mask: var(--lg-ring-mask) center / contain no-repeat; mask: var(--lg-ring-mask) center / contain no-repeat; border: 0; border-radius: 0; animation: lg-spin var(--T6, 0.75s) steps(6, end) infinite; }
 @keyframes lg-spin { to { transform:rotate(360deg); } }
 .lg-row { display:flex; gap:6px; min-width:0; margin:0; }
 .lg-in { flex:1 1 auto; min-width:0; font:inherit; font-size:13px; height:34px; padding:5px 10px; border-radius:8px; border:1px solid var(--wb-line); background:var(--wb-card); color:var(--wb-fg); font-family:var(--wb-mono); }
@@ -64,7 +64,10 @@ kbd { font:600 10.5px var(--wb-mono); border:1px solid var(--wb-line); border-bo
 .lg-bar::after { content:""; display:block; width:60%; height:100%; background:var(--wb-ok); border-radius:3px; }
 
 
-/* Active indicators settle under the system motion preference. */
+
+:is([hidden], [hidden] *), :is([hidden], [hidden] *)::before, :is([hidden], [hidden] *)::after { animation: none !important; }
+:root[data-animation-paused] .lg-spin { animation-play-state: paused !important; }
+
 @media (prefers-reduced-motion: reduce) {
-  .lg-spin { animation: none !important; }
+  .lg-spin { animation-play-state: paused !important; }
 }

@@ -81,11 +81,11 @@ test('idle CSS bounds animation rates and contains without paint or size contain
   const conversation = readConversationCss();
   const layout = read(dashboard, 'dashboard-layout.css');
   const clocks = read(whiteboard, 'page-items.css');
-  assert.match(base, /dash-spin \.8s steps\(6,end\) infinite/);
-  assert.match(base, /@keyframes dash-pulse/);
+  assert.match(read(dashboard, 'dashboard-motion.css'), /ws-step-rot var\(--T6\) steps\(6, end\) infinite/);
+  assert.doesNotMatch(base, /@keyframes dash-(?:spin|pulse)/);
   assert.match(read(dashboard, 'dashboard-motion.css'), /animation: ws-ring-chase/);
   assert.doesNotMatch(rail, /sbn-breathe-soft|drop-shadow\(/);
-  assert.match(conversation, /dash-spin \.8s steps\(6,end\) infinite/);
+  assert.match(conversation, /ws-step-rot var\(--T6\) steps\(6, end\) infinite/);
   assert.match(read(dashboard, 'dashboard-motion.css'), /:root\[data-animation-paused\][^{]+\{\s*animation-play-state: paused/);
   assert.match(conversation, /\.composer \{ contain: layout style;/);
   // The board column takes no containment: the descendant :has() that
@@ -145,8 +145,8 @@ test('HUD node animations pause when hidden and disable under reduced motion', (
   assert.match(motion, /@media \(prefers-reduced-motion: reduce\)[\s\S]*animation-play-state: paused !important/);
 
   const voice = read(dashboard, 'dashboard-voice.css');
-  const pulse = voice.match(/^@keyframes cvox-pulse\b[^\n]*\n(?:[ \t][^\n]*\n)*/m);
-  assert(pulse, 'missing @keyframes cvox-pulse');
+  const pulse = read(whiteboard, 'page.css').match(/@keyframes ws-led-blink\s*\{[^}]+\}[^}]+\}/);
+  assert(pulse, 'missing shared stepped voice LED');
   assert.doesNotMatch(pulse[0], /box-shadow|width|height|left|top|--[a-z]/, 'cvox-pulse animates only opacity/transform');
   assert.match(voice, /:root\[data-animation-paused\]\s+\.cvox-cap\[data-state\]\s+\.cvox-dot\s*\{\s*animation-play-state:\s*paused !important;\s*\}/);
   assert.match(voice, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.cvox-cap\[data-state\]\s+\.cvox-dot\s*\{\s*animation:\s*none !important;\s*\}/);
@@ -157,7 +157,7 @@ test('HUD node animations pause when hidden and disable under reduced motion', (
   assert.doesNotMatch(epPulse[0], /box-shadow|width|height|left|top|--[a-z]/, 'ep-pulse animates only opacity/transform');
   assert.match(ep, /\.ep-trigger\[data-state="on"\] \.ep-dot\s*\{[^}]*animation:\s*none;/);
   assert.match(ep, /:root\[data-animation-paused\] \.ep-trigger\[data-state="on"\] \.ep-dot,\s*:root\[data-animation-paused\] \.ep-st\.ep-st-on::before,[\s\S]*?animation-play-state:\s*paused !important;/);
-  assert.match(ep, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.ep-trigger\[data-state="on"\] \.ep-dot,\s*\.ep-st\.ep-st-on::before,[\s\S]*?animation:\s*none !important;/);
+  assert.match(ep, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.ep-trigger\[data-state="on"\] \.ep-dot,\s*\.ep-st\.ep-st-on::before[\s\S]*?animation:\s*none !important;/);
 });
 
 function findForbiddenHas(css, file) {

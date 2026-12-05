@@ -222,11 +222,12 @@ test("dashboard-voice.css uses tonal tokens, compositor-only animations, multi-l
   assert.match(css, /\[data-voice-span\]/);
   assert.match(css, /\[data-voice-span="refining"\]/);
   assert.match(css, /\.cvox-text\s*\{[^}]*white-space:\s*pre-wrap/);
-  for (const name of ["cvox-pulse", "cvox-ring", "cvox-span-pulse"]) {
-    const m = css.match(new RegExp(`^@keyframes ${name}\\b[^\\n]*\\n(?:[ \\t][^\\n]*\\n)*`, "m"));
-    assert.ok(m, `missing @keyframes ${name}`);
-    assert.doesNotMatch(m[0], /box-shadow|background-position|filter|width|height|left|top/, `${name} must be compositor-only`);
+  for (const selector of ['.cvox[data-state="recording"]::after', '.cvox[data-state="transcribing"]::after', '[data-voice-span="listening"]::before', '.cvox-cap[data-state="recording"] .cvox-dot', '.cvox-cap[data-state="transcribing"] .cvox-dot']) {
+    const rule = css.split(selector + ' {').slice(1).map(s => s.split('}')[0]).find(s => s.includes('infinite'));
+    assert.match(rule, /animation: ws-led-blink var\(--T4\) step-end infinite/, selector);
   }
+  assert.doesNotMatch(css, /(?:ease|linear)[^;]*infinite/);
+  assert.match(css, /\.cvox-cap\[data-state="saturated"\] \.cvox-dot[^}]*animation: none/);
   assert.match(css, /:root\[data-animation-paused\]/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 

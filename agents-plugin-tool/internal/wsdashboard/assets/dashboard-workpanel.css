@@ -85,8 +85,7 @@
 .wp-act-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 6px; background: var(--wb-card); color: var(--wb-fg); font-size: 11.5px; font-weight: 700; box-shadow: var(--wb-shadow); white-space: nowrap; transition: background .12s, color .12s; }
 .wp-act-btn:hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
 .wp-act-btn:disabled { cursor: progress; }
-.wp-act-btn:disabled .wp-ic { animation: wp-spin .55s steps(6,end) infinite; }
-@keyframes wp-spin { to { transform: rotate(360deg); } }
+.wp-act-btn:disabled .wp-ic { animation: ws-step-rot var(--T6) steps(6, end) infinite; }
 .wp-path-chip { min-width: 0; font: 11px var(--wb-mono); color: var(--wb-muted-fg); padding: 2px 7px; border-radius: 5px; background: color-mix(in srgb, var(--wb-fg) 6%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wp-tabpanel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .wp-tabpanel[hidden] { display: none; }
@@ -164,8 +163,7 @@
    drawer handle's direct replacement */
 #bgal .gal-dot.sys[data-sys="workpanel"] { position: relative; }
 :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait { color: var(--wb-perm-ink); background: color-mix(in srgb, var(--wb-ph-perm) 22%, transparent); }
-:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after { content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ph-perm); box-shadow: 0 0 0 2px var(--wb-card); animation: none; pointer-events: none; }
-@keyframes wp-wait { 50% { transform: scale(.7); opacity: .6; } }
+:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after { content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ph-perm); box-shadow: 0 0 0 2px var(--wb-card); animation: ws-led-blink var(--Tslow) step-end infinite; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after { animation: none; } }
 
 @container wp (max-width: 539px) {
@@ -194,7 +192,8 @@
 }
 
 
-/* Active indicators settle under the system motion preference. */
+
 @media (prefers-reduced-motion: reduce) {
-  .wp-act-btn:disabled .wp-ic { animation: none !important; }
+  .wp-act-btn:disabled .wp-ic,
+  :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after { animation-play-state: paused !important; }
 }

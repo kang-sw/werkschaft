@@ -371,7 +371,17 @@
   // A topic's lazy parts carry data-loading while its request is in flight
   // (page-stream.css), cleared when its own hydration slice lands or fails.
   function loadingParts(section) {
-    return Array.from(section.querySelectorAll('.history-gap[data-lazy]')).concat(Array.from(section.querySelectorAll('.entry-body[data-lazy]')));
+    var gaps = Array.from(section.querySelectorAll('.history-gap[data-lazy]'));
+    gaps.forEach(function (gap) {
+      var info = gap.querySelector('.gap-info');
+      if (!info || info.querySelector('.ws-spin-blocks')) return;
+      var sp = document.createElement('span');
+      sp.className = 'ws-spin-blocks';
+      sp.setAttribute('aria-hidden', 'true');
+      for (var i = 0; i < 3; i++) sp.appendChild(document.createElement('i'));
+      info.appendChild(sp);
+    });
+    return gaps.concat(Array.from(section.querySelectorAll('.entry-body[data-lazy]')));
   }
   function hydrateSections(sections) {
     sections = sections.filter(function (s) { return s && lazyIn(s); });
