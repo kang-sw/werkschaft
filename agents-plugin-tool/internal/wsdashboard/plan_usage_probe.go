@@ -35,6 +35,14 @@ func usageQueryInterval(force bool) time.Duration {
 // queues behind queryMu. Only a store with nothing to show (no cached and no
 // persisted GPT entry) probes inline, so a first page still gets a value.
 func (s *planUsageStore) refresh(ctx context.Context, force bool) {
+	if force {
+		// A forced viewer refresh is the explicit boundary for external account
+		// changes. Keychain-backed Claude slots have no file stat to invalidate
+		// their memo, so discard the detection result before entries() reads it.
+		s.mu.Lock()
+		s.detected = usageDetectMemo{}
+		s.mu.Unlock()
+	}
 	// Popover refreshes (force) and agy activity both reach refreshAgy. Neither
 	// runs the agy probe inline or from ordinary page polls or visibility changes.
 	if force {

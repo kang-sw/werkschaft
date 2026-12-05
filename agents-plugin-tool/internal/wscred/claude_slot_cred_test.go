@@ -16,12 +16,13 @@ import (
 )
 
 type fakeClaudeKeychain struct {
-	mu      sync.Mutex
-	items   map[string][]byte
-	readErr error
-	reads   []string
-	writes  []string
-	deletes []string
+	mu                   sync.Mutex
+	items                map[string][]byte
+	readErr              error
+	reads                []string
+	writes               []string
+	deletes              []string
+	beforeWriteIfMissing func()
 }
 
 func newFakeClaudeKeychain() *fakeClaudeKeychain {
@@ -45,6 +46,20 @@ func (f *fakeClaudeKeychain) Read(service string) ([]byte, error) {
 func (f *fakeClaudeKeychain) Write(service string, payload []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.writes = append(f.writes, service)
+	f.items[service] = append([]byte(nil), payload...)
+	return nil
+}
+
+func (f *fakeClaudeKeychain) WriteIfMissing(service string, payload []byte) error {
+	if f.beforeWriteIfMissing != nil {
+		f.beforeWriteIfMissing()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.items[service]; ok {
+		return fs.ErrExist
+	}
 	f.writes = append(f.writes, service)
 	f.items[service] = append([]byte(nil), payload...)
 	return nil
@@ -104,7 +119,7 @@ func TestClaudeKeychainServiceNameDerivationAndSlotIsolation(t *testing.T) {
 	fk := newFakeClaudeKeychain()
 	fk.items[ClaudeKeychainServicePrefix] = []byte(`{"claudeAiOauth":{"accessToken":"default-tok"}}`)
 	fk.items[svcA] = []byte(`{"claudeAiOauth":{"accessToken":"slot-a-tok","subscriptionType":"max"}}`)
-	SetClaudeKeychainForTest(t, fk)
+	t.Cleanup(SetClaudeKeychainForTest(fk))
 
 	slotA := filepath.Join(t.TempDir(), "slot-a")
 	slotB := filepath.Join(t.TempDir(), "slot-b")
@@ -149,7 +164,7 @@ func TestClaudeKeychainServiceNamePreservesLiteralWhitespace(t *testing.T) {
 
 func TestClaudeTrailingWhitespaceConfigDirLookupBackupAndCleanup(t *testing.T) {
 	fk := newFakeClaudeKeychain()
-	SetClaudeKeychainForTest(t, fk)
+	t.Cleanup(SetClaudeKeychainForTest(fk))
 
 	slotDir := filepath.Join(t.TempDir(), "claude-work") + " "
 	if err := os.MkdirAll(slotDir, 0o700); err != nil {
@@ -226,7 +241,7 @@ func equalStrings(a, b []string) bool {
 
 func TestClaudeKeychainReadinessFileFallbackAndPathAliases(t *testing.T) {
 	fk := newFakeClaudeKeychain()
-	SetClaudeKeychainForTest(t, fk)
+	t.Cleanup(SetClaudeKeychainForTest(fk))
 
 	// 1. Keychain-only slot (no .credentials.json), refreshToken only.
 	slotDir := filepath.Join(t.TempDir(), "work")
@@ -305,7 +320,7 @@ func TestClaudeKeychainReadinessFileFallbackAndPathAliases(t *testing.T) {
 
 	fkErr := newFakeClaudeKeychain()
 	fkErr.readErr = errors.New("keychain locked")
-	SetClaudeKeychainForTest(t, fkErr)
+	t.Cleanup(SetClaudeKeychainForTest(fkErr))
 	if infoUnreadable := InspectClaudeSlotCredentials(slotDir); infoUnreadable.Status != ClaudeSlotAuthUnreadable {
 		t.Fatalf("locked Keychain status = %v, want ClaudeSlotAuthUnreadable", infoUnreadable.Status)
 	}
@@ -316,7 +331,7 @@ func TestClaudeKeychainReadinessFileFallbackAndPathAliases(t *testing.T) {
 
 func TestClaudeKeychainSnapshotFingerprintRestoreAndCleanup(t *testing.T) {
 	fk := newFakeClaudeKeychain()
-	SetClaudeKeychainForTest(t, fk)
+	t.Cleanup(SetClaudeKeychainForTest(fk))
 
 	slotDir := filepath.Join(t.TempDir(), "reauth-kc")
 	if err := os.MkdirAll(slotDir, 0o700); err != nil {
@@ -367,6 +382,46 @@ func TestClaudeKeychainSnapshotFingerprintRestoreAndCleanup(t *testing.T) {
 	}
 	if SlotAuthReady("claude", slotDir) {
 		t.Fatal("slot should not be ready after CleanupSlotCredentials")
+	}
+	backup.Clear()
+}
+
+func TestClaudeKeychainRestorePreservesConcurrentRotation(t *testing.T) {
+	fk := newFakeClaudeKeychain()
+	t.Cleanup(SetClaudeKeychainForTest(fk))
+
+	slotDir := filepath.Join(t.TempDir(), "reauth-kc-race")
+	if err := os.MkdirAll(slotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	service := ClaudeKeychainServiceName(slotDir)
+	v1 := []byte(`{"claudeAiOauth":{"accessToken":"fixture-v1","refreshToken":"fixture-refresh-v1"}}`)
+	v2 := []byte(`{"claudeAiOauth":{"accessToken":"rotated-v2","refreshToken":"rotated-refresh-v2","subscriptionType":"team"}}`)
+	fk.items[service] = append([]byte(nil), v1...)
+	backup := CaptureSlotCredentialBackup("claude", slotDir)
+	delete(fk.items, service)
+
+	rotationReached := make(chan struct{})
+	allowInsertAttempt := make(chan struct{})
+	rotationDone := make(chan struct{})
+	go func() {
+		<-rotationReached
+		if err := fk.Write(service, v2); err != nil {
+			t.Errorf("concurrent rotation: %v", err)
+		}
+		close(allowInsertAttempt)
+		close(rotationDone)
+	}()
+	fk.beforeWriteIfMissing = func() {
+		close(rotationReached)
+		<-allowInsertAttempt
+	}
+	if err := backup.RestoreKeychain(); err != nil {
+		t.Fatalf("RestoreKeychain: %v", err)
+	}
+	<-rotationDone
+	if raw, err := fk.Read(service); err != nil || !bytes.Equal(raw, v2) {
+		t.Fatalf("concurrent rotated credential was overwritten: got=%q err=%v", raw, err)
 	}
 	backup.Clear()
 }

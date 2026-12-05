@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -58,5 +59,45 @@ func TestPlanUsageDetectionRetriesReadFailureAcrossForcedRefresh(t *testing.T) {
 				t.Fatalf("credential metadata changed: %v", err)
 			}
 		})
+	}
+}
+
+func TestPlanUsageDetectionForcedRefreshSeesClaudeKeychainChanges(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	service := wscred.ClaudeKeychainServiceName(filepath.Join(s.home, ".claude"))
+	maxPayload := []byte(`{"claudeAiOauth":{"accessToken":"fixture-max","subscriptionType":"max"}}`)
+	teamPayload := []byte(`{"claudeAiOauth":{"accessToken":"fixture-team","subscriptionType":"team"}}`)
+
+	if plan, _ := s.detect(); plan != "" {
+		t.Fatalf("empty Keychain detected plan %q", plan)
+	}
+	if err := fk.Write(service, maxPayload); err != nil {
+		t.Fatal(err)
+	}
+	if plan, _ := s.detect(); plan != "" {
+		t.Fatalf("ordinary memo unexpectedly changed after external login: %q", plan)
+	}
+
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if plan, _ := s.detect(); plan != "max" {
+		t.Fatalf("forced refresh missed external Keychain login: %q", plan)
+	}
+	if err := fk.Write(service, teamPayload); err != nil {
+		t.Fatal(err)
+	}
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if plan, _ := s.detect(); plan != "team" {
+		t.Fatalf("forced refresh missed external Keychain plan change: %q", plan)
+	}
+	if err := fk.Delete(service); err != nil {
+		t.Fatal(err)
+	}
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if entries := s.entries(); len(entries) != 0 {
+		t.Fatalf("forced refresh missed external Keychain logout: %+v", entries)
 	}
 }

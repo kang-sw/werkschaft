@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"testing"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -32,6 +31,7 @@ var (
 type ClaudeKeychain interface {
 	Read(service string) ([]byte, error)
 	Write(service string, payload []byte) error
+	WriteIfMissing(service string, payload []byte) error
 	Delete(service string) error
 }
 
@@ -77,21 +77,21 @@ var (
 )
 
 // SetClaudeKeychainForTest overrides the process-wide Keychain reader/writer
-// used by package-level Claude slot credential helpers until t completes.
-func SetClaudeKeychainForTest(t testing.TB, kc ClaudeKeychain) {
-	t.Helper()
+// used by package-level Claude slot credential helpers and returns a closure
+// that restores the previous override.
+func SetClaudeKeychainForTest(kc ClaudeKeychain) func() {
 	claudeKeychainMu.Lock()
 	prev := claudeKeychainOverride
 	prevSet := hasKeychainOverride
 	claudeKeychainOverride = kc
 	hasKeychainOverride = true
 	claudeKeychainMu.Unlock()
-	t.Cleanup(func() {
+	return func() {
 		claudeKeychainMu.Lock()
 		claudeKeychainOverride = prev
 		hasKeychainOverride = prevSet
 		claudeKeychainMu.Unlock()
-	})
+	}
 }
 
 func activeClaudeKeychain() ClaudeKeychain {
@@ -424,8 +424,9 @@ func (b *SlotCredentialBackup) Clear() {
 	b.keychainBytes = nil
 }
 
-// RestoreKeychain writes a backed-up Keychain credential payload back to the
-// Keychain service it was captured from.
+// RestoreKeychain inserts a backed-up Keychain credential payload when the
+// captured service is absent. A concurrent valid credential wins the atomic
+// insert and is preserved; RestoreKeychain never overwrites it.
 func (b *SlotCredentialBackup) RestoreKeychain() error {
 	if b == nil || b.KeychainService == "" || len(b.keychainBytes) == 0 {
 		return nil
@@ -434,7 +435,30 @@ func (b *SlotCredentialBackup) RestoreKeychain() error {
 	if kc == nil {
 		return errClaudeKeychainUnavailable
 	}
-	return kc.Write(b.KeychainService, b.keychainBytes)
+	if raw, err := kc.Read(b.KeychainService); err == nil {
+		status, _, _ := parseClaudeCredentialPayload(raw)
+		clear(raw)
+		if status == ClaudeSlotAuthReady {
+			return nil
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errClaudeKeychainUnavailable) {
+		return err
+	}
+	if err := kc.WriteIfMissing(b.KeychainService, b.keychainBytes); err == nil {
+		return nil
+	} else {
+		// An existing item may have appeared after the first read. Re-read after
+		// the atomic insert failure so a valid concurrent rotation wins.
+		raw, readErr := kc.Read(b.KeychainService)
+		if readErr == nil {
+			status, _, _ := parseClaudeCredentialPayload(raw)
+			clear(raw)
+			if status == ClaudeSlotAuthReady {
+				return nil
+			}
+		}
+		return err
+	}
 }
 
 // CaptureSlotCredentialBackup snapshots the credential state of (harness, slotDir)
