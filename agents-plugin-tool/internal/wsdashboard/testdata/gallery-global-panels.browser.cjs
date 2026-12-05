@@ -440,6 +440,8 @@ async function capture(tab, name) {
       assert.equal(menuRemoved.status, 200);
       const menuRemoveId = menuRemoved.body.panel.id;
       await waitCount(gDot(t2.page, menuRemoveId), 1, 'global menu-remove sentinel reaches second tab');
+      await gDot(t1.page, menuRemoveId).click();
+      await waitCount(t1.page.locator(`.gal-global-page[data-global="${menuRemoveId}"][data-active]`), 1, 'global menu-remove page active');
       await gPage(t1.page, menuRemoveId).locator('button.bc-menu').click();
       await t1.page.locator('.lmenu.gal-card-menu [data-act="remove"]').click();
       await waitCount(gDot(t1.page, menuRemoveId), 0, 'global menu remove removes panel locally');
@@ -449,6 +451,8 @@ async function capture(tab, name) {
       assert.equal(added.status, 200);
       const closeId = added.body.panel.id;
       await waitCount(gDot(t2.page, closeId), 1, 'global card-close sentinel reaches second tab');
+      await gDot(t1.page, closeId).click();
+      await waitCount(t1.page.locator(`.gal-global-page[data-global="${closeId}"][data-active]`), 1, 'global card-close page active');
       const close = gPage(t1.page, closeId).locator('button.bc-close');
       assert.equal(await close.isVisible(), true, 'writable global card has an in-card close button');
       await close.click();

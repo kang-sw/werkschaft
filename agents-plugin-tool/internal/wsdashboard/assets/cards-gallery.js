@@ -322,6 +322,11 @@
 
     G.SYS.forEach(function (id) { viewEl.appendChild(sysPageEls[id]); });
   }
+  function unitForRef(ref) {
+    if (!ref) return null;
+    if (ref.slice(0, 2) === "t:") return topics[ref.slice(2)] || topicRec(ref.slice(2));
+    return cards.filter(function (c) { return refOf(c) === ref; })[0] || null;
+  }
   function boardDotPress(e, dot, pageId) {
     var i = gal ? G.pageIndex(gal, pageId) : -1;
     if (i < 0) return;

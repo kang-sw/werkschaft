@@ -62,6 +62,7 @@
 .conv-dot-close:is(:hover, :focus-visible) { opacity: 1; color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); }
 .conv-dot-close .li { width: 9px; height: 9px; stroke-width: 2.4; }
 .conv-dot-close[hidden] { display: none; }
+.gal-global-card .bc-close[hidden] { display: none; }
 .gal-rail-drop-line { position: absolute; left: 5px; right: 5px; height: 2.5px; border-radius: 999px; background: var(--wb-primary); pointer-events: none; z-index: 12; display: none; }
 @media (prefers-reduced-motion: reduce) { .conv-dot-close { transition: none; } }
 .gal-dot { box-sizing: border-box; width: 22px; height: 22px; padding: 0; border-radius: 999px; border: 1.5px solid var(--wb-muted-fg); background: var(--wb-card); color: var(--wb-muted-fg); font: 700 10px var(--wb-mono); display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .12s, background .12s, border-color .12s, height .14s; }
