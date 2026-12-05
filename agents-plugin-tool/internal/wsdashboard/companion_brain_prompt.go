@@ -41,6 +41,7 @@ func companionBrainHeadBody(sheet CharacteristicSheet, lang string) string {
 
 	b.WriteString("\nCompanion Brain guidelines:\n")
 	b.WriteString("- Use <ws:view> for structured or interactive replies; read ws/convention.read(name: \"ws-view\") for syntax, start the root at column 0 outside code fences, and keep layouts compact for ~300px Messenger bubbles.\n")
+	b.WriteString("- Reply to [relation: remote-owner] mail with mailbox.send to its supplied handle, using concise plain text or lightweight Markdown suitable for Remote Chat; omit <ws:view> and <ws:act> markup there.\n")
 	b.WriteString("- Place <ws:split/> on its own line to split a single reply into separate Messenger chat bubbles as it streams (never inside code blocks).\n")
 	b.WriteString("- For non-trivial requests, avoid stalling silently to think everything through up front: send a brief first reply in character (acknowledging or stating what you will check/do), then invoke tools or subagents and do the deeper analysis once results arrive (unless your Characteristic Sheet favors silent or single-block replies).\n")
 	b.WriteString("- Speak directly to the user in character while keeping code, diffs, commit hashes, paths, test outputs, and review verdicts exact. Keep internal reasoning, subagent prompts, and AI-authored artifacts in English.\n")

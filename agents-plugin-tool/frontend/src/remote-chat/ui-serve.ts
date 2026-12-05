@@ -443,7 +443,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   }
   const layouts = new WeakMap<HTMLElement, boolean>();
   function updateSessions() {
-    const entries = broker.listContacts().filter((c) => c.host_id === adapter?.hostId && !stopped(c));
+    const entries = broker.listContacts().filter((c) => c.host_id === adapter?.hostId && (!stopped(c) || c.remote_wakeable === true));
     const groups = exposureGroups(entries);
     reconcileKeyedChildren(sessions, groups, (g) => g.key,
       (g) => makeGroup("workspace", JSON.stringify(["workspace", g.key])), (node, g) => {

@@ -30,7 +30,6 @@ window.WsCompanionBuiltins = {
       "cooldownMs": 900,
       "durationMs": 2400,
       "pose": "stand",
-      "gesture": "point",
       "expression": "oo",
       "gaze": "whiteboard-ask",
       "stage": "hop-bounce",
@@ -59,7 +58,6 @@ window.WsCompanionBuiltins = {
       "cooldownMs": 1000,
       "durationMs": 2100,
       "pose": "stand",
-      "gesture": "headrub",
       "expression": "cry",
       "gaze": "down"
     },
@@ -69,7 +67,6 @@ window.WsCompanionBuiltins = {
       "cooldownMs": 1000,
       "durationMs": 1400,
       "pose": "stand",
-      "gesture": "wave",
       "expression": "happy",
       "stage": "double-hop",
       "fx": "sparkle"
@@ -153,7 +150,6 @@ window.WsCompanionBuiltins = {
       "priority": 52,
       "durationMs": 1600,
       "pose": "stand",
-      "gesture": "wave",
       "expression": "happy",
       "gaze": "rail-alert"
     },

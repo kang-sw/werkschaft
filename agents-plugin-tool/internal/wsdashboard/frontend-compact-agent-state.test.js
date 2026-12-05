@@ -197,7 +197,7 @@ test("existing compact composer continues emitting deduplicated studio-state", (
   const src = asset("dashboard-compact-composer.js");
   const start = src.indexOf("    inst.setRunning = function"), end = src.indexOf("    // setSubagents", start);
   const posted = [], win = { location: { origin: "http://localhost:1234", search: "?compact=1&studio=1" }, parent: { postMessage: (payload, origin) => posted.push({ ...payload, origin }) } };
-  const context = vm.createContext({ win, inst: {}, st: { running: false }, tb: {}, send: { getAttribute: () => "Send" }, el: { dataset: {} }, syncBadges() {} });
+  const context = vm.createContext({ win, inst: {}, st: { running: false }, tb: {}, sendLabel: "Send", canHold: () => false, send: { setAttribute() {} }, el: { dataset: {} }, syncBadges() {} });
   vm.runInContext(src.slice(start, end), context);
   context.inst.setRunning(true); context.inst.setRunning(true); context.inst.setRunning(false);
   assert.deepEqual(posted, [

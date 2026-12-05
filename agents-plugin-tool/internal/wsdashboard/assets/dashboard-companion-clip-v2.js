@@ -4,14 +4,11 @@
   const C = window.WsCompanion || (window.WsCompanion = {});
   const v2Schema = "ws-companion-clip/v2";
   const motionKeys = Object.freeze(["wave", "point", "headrub", "coffee", "dangle", "phone_check", "laptop_work", "nod", "shake", "cheer"]);
-  // Stock motions that raise/move an arm. Held out of live default playback
-  // (selection + vocabulary) until polished in Rig Studio; assets stay intact,
-  // Studio opens them by explicit ref, and pack-authored clips are unaffected.
-  const armMotionKeys = Object.freeze(["wave", "point", "headrub", "coffee", "cheer"]);
+  // Publishers choose which stock gestures fire automatically.
   const safeKey = /^[a-z][a-z0-9_]{0,31}$/;
-  const api = { allowStockArmClips: false };
+  const api = {};
   function liveMotionKeys() {
-    return api.allowStockArmClips ? motionKeys : motionKeys.filter(key => !armMotionKeys.includes(key));
+    return motionKeys;
   }
   let modulePromise;
 
@@ -187,6 +184,6 @@
   }
 
   C.loadClipEngine = loadClipEngine;
-  Object.assign(api, { catalog, open, createRuntime, selection, motionKeys, armMotionKeys, liveMotionKeys, schema: v2Schema });
+  Object.assign(api, { catalog, open, createRuntime, selection, motionKeys, liveMotionKeys, schema: v2Schema });
   C.clipV2 = api;
 })();

@@ -68,14 +68,14 @@ export function makeSolid(gl: WebGL2RenderingContext, rgba: number[], wrapT: num
   return tex;
 }
 
-export function buildNoise(gl: WebGL2RenderingContext, vao: WebGLVertexArrayObject | null) {
+export function buildNoise(gl: WebGL2RenderingContext, vao: WebGLVertexArrayObject | null, noiseSize = NOISE_SIZE) {
   const gen = makeProgram(gl, FULLSCREEN_VERTEX, NOISE_FRAGMENT, 'noise');
   const tex = gl.createTexture()!;
   const fbo = gl.createFramebuffer()!;
   try {
-    const levels = Math.log2(NOISE_SIZE) + 1;
+    const levels = Math.floor(Math.log2(noiseSize)) + 1;
     gl.bindTexture(gl.TEXTURE_3D, tex);
-    gl.texStorage3D(gl.TEXTURE_3D, levels, gl.RGBA8, NOISE_SIZE, NOISE_SIZE, NOISE_SIZE);
+    gl.texStorage3D(gl.TEXTURE_3D, levels, gl.RGBA8, noiseSize, noiseSize, noiseSize);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {
@@ -85,14 +85,14 @@ export function buildNoise(gl: WebGL2RenderingContext, vao: WebGLVertexArrayObje
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.useProgram(gen.program);
     gl.bindVertexArray(vao);
-    gl.viewport(0, 0, NOISE_SIZE, NOISE_SIZE);
-    gl.uniform1f(gen.u.uSize!, NOISE_SIZE);
-    for (let z = 0; z < NOISE_SIZE; z++) {
+    gl.viewport(0, 0, noiseSize, noiseSize);
+    gl.uniform1f(gen.u.uSize!, noiseSize);
+    for (let z = 0; z < noiseSize; z++) {
       gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, z);
       if (z === 0 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
         throw new Error('sky-base: 3D noise layer not renderable');
       }
-      gl.uniform1f(gen.u.uSlice!, (z + 0.5) / NOISE_SIZE);
+      gl.uniform1f(gen.u.uSlice!, (z + 0.5) / noiseSize);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);

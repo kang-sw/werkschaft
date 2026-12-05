@@ -14,10 +14,11 @@ const companionStudioEventCap = 24
 // SSE event names. The publisher names each event explicitly; it is never
 // derived from the payload, so a non-clip event cannot be mislabelled.
 const (
-	companionStudioClipUpdated = "clip-v2-updated"
-	companionStudioClipError   = "clip-v2-error"
-	companionStudioSMUpdated   = "state-machine-updated"
-	companionStudioSMError     = "state-machine-error"
+	companionStudioClipUpdated  = "clip-v2-updated"
+	companionStudioClipError    = "clip-v2-error"
+	companionStudioSMUpdated    = "state-machine-updated"
+	companionStudioSMError      = "state-machine-error"
+	companionStudioCaptureEvent = "studio-capture"
 )
 
 // companionStudioClipEventName keeps the clip-event naming by outcome.
@@ -290,4 +291,28 @@ func (d *Daemon) cancelCompanionStudioStops() {
 		}
 		h.mu.Unlock()
 	}
+}
+
+// publishCompanionStudioCapture names the event independently of clip updates.
+func (d *Daemon) publishCompanionStudioCapture(packID, captureID string, opts CompanionStudioCaptureOptions, view string, multi bool) int {
+	payload := map[string]any{"capture_id": captureID, "issued_ms": time.Now().UnixMilli(), "hide_props": opts.HideProps}
+	if multi {
+		if opts.Frames != nil {
+			payload["frames"] = *opts.Frames
+		}
+		if opts.TimesSec != nil {
+			payload["times_sec"] = opts.TimesSec
+		}
+		if opts.StartSec != nil {
+			payload["start_sec"] = *opts.StartSec
+		}
+		if opts.EndSec != nil {
+			payload["end_sec"] = *opts.EndSec
+		}
+		payload["view"] = view
+	} else if opts.View != "" {
+		payload["view"] = opts.View
+	}
+	data, _ := json.Marshal(payload)
+	return d.companionStudioHub(packID).publish(companionStudioCaptureEvent, data)
 }

@@ -2,9 +2,12 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -14,10 +17,13 @@ import (
 )
 
 type fakeStudioHost struct {
-	replyIDs []string
-	unpack   [4]string
-	overw    bool
-	preview  wsdashboard.CompanionStudioPreviewCommand
+	replyIDs      []string
+	unpack        [4]string
+	overw         bool
+	captureResult wsdashboard.CompanionStudioCaptureResult
+	captureErr    error
+	hideProps     bool
+	preview       wsdashboard.CompanionStudioPreviewCommand
 }
 
 func (f *fakeStudioHost) CompanionStudioStdList() []wsdashboard.CompanionStudioStdClip {
@@ -53,6 +59,14 @@ func (f *fakeStudioHost) CompanionStudioPreview(_ context.Context, replyID strin
 	f.replyIDs = append(f.replyIDs, replyID)
 	f.preview = cmd
 	return wsdashboard.CompanionStudioPreviewResult{Connected: false}, nil
+}
+
+func (f *fakeStudioHost) CompanionStudioCapture(_ context.Context, replyID string, opts wsdashboard.CompanionStudioCaptureOptions) (wsdashboard.CompanionStudioCaptureResult, error) {
+	f.replyIDs = append(f.replyIDs, replyID)
+	f.hideProps = opts.HideProps
+	result := f.captureResult
+	result.HideProps = opts.HideProps
+	return result, f.captureErr
 }
 
 func hostedStudioServer(root, key, harness string, host StudioHost) *Server {
@@ -117,6 +131,27 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 		if text, failed := rigStudioCallTool(t, s, "studio.preview", map[string]any{"action": "seek", "time_sec": "soon"}); !failed {
 			t.Fatalf("%s preview string time_sec accepted: %s", harness, text)
 		}
+		for _, args := range []map[string]any{{}, {"hide_props": false}, {"hide_props": true, "format": "json"}} {
+			text, failed := rigStudioCallTool(t, s, "studio.capture", args)
+			want, _ := args["hide_props"].(bool)
+			if failed || !strings.Contains(text, `"connected":false`) || host.hideProps != want {
+				t.Fatalf("%s capture(%v) = %v %s, hideProps=%v", harness, args, failed, text, host.hideProps)
+			}
+		}
+		for _, bad := range []any{"true", 1, nil} {
+			before := len(host.replyIDs)
+			if text, failed := rigStudioCallTool(t, s, "studio.capture", map[string]any{"hide_props": bad}); !failed || len(host.replyIDs) != before {
+				t.Fatalf("%s capture accepted invalid hide_props %v: %s", harness, bad, text)
+			}
+		}
+		host.captureResult = wsdashboard.CompanionStudioCaptureResult{Connected: true, Captured: true, CaptureID: "capture-1", AttachmentPath: "/attachments/capture.png", Width: 1024, Height: 1024}
+		if text, failed := rigStudioCallTool(t, s, "studio.capture", map[string]any{"format": "json"}); failed || !strings.Contains(text, `"attachment_path":"/attachments/capture.png"`) || !strings.Contains(text, `"captured":true`) {
+			t.Fatalf("%s capture result = %v %s", harness, failed, text)
+		}
+		host.captureErr = errors.New("capture failed")
+		if text, failed := rigStudioCallTool(t, s, "studio.capture", map[string]any{}); !failed || !strings.Contains(text, "capture failed") {
+			t.Fatalf("%s capture error = %v %s", harness, failed, text)
+		}
 		for _, id := range host.replyIDs {
 			if id != wsmailbox.ReplyID(key) {
 				t.Fatalf("%s studio call bound to %q, want connection reply id", harness, id)
@@ -124,7 +159,7 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 		}
 		// M2: a supplied key naming any other session cannot switch the binding.
 		other := mintCompanionTestKey(t, NewServer(root, "test"), t.TempDir(), CompanionRoleRigStudio)
-		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{"session_key": other}); !failed {
+		if text, failed := rigStudioCallTool(t, s, "studio.capture", map[string]any{"session_key": other}); !failed {
 			t.Fatalf("%s foreign session_key accepted: %s", harness, text)
 		}
 	}
@@ -150,7 +185,7 @@ func TestStudioToolsHiddenAndRefusedOffRigStudio(t *testing.T) {
 				t.Fatalf("role %q discovers %s", role, name)
 			}
 		}
-		for _, name := range []string{"studio.std_list", "studio.std_read", "studio.inspect", "studio.unpack", "studio.preview"} {
+		for _, name := range []string{"studio.std_list", "studio.std_read", "studio.inspect", "studio.unpack", "studio.preview", "studio.capture"} {
 			if text, failed := rigStudioCallTool(t, s, name, map[string]any{"ref": "std:motion/nod", "action": "play"}); !failed {
 				t.Fatalf("role %q called %s: %s", role, name, text)
 			}
@@ -244,6 +279,73 @@ func TestRigStudioConnectionBindingAndSymlinkEscapes(t *testing.T) {
 			if text, failed := rigStudioCallTool(t, s, tool, args); !failed {
 				t.Fatalf("%s(%v) unexpectedly succeeded on Rig Studio: %s", tool, args, text)
 			}
+		}
+	}
+}
+
+func TestStudioInspectTextIncludesCompleteAwareness(t *testing.T) {
+	raw := `{"selection":{"selected_at_s":1.25,"selected_bone":"leftHand","selected_prop":"laptop","selected_key_id":"key-7","camera":{"preset":"face","position":[1,2,3],"target":[0,1,0]},"locked_keyframes":[],"draft_pose":{"dirty":true,"auto_key":false,"draft_at_s":1.25,"deltas":[]}},"last_capture":{"capture_id":"capture-1","filename":"0123456789abcdef-1.png","attachment_path":"/attachments/0123456789abcdef-1.png","attachment_url":"/s/studio/attachment/0123456789abcdef-1.png","captured_at":"2026-12-05T10:00:00Z","clip_key":"wave","playhead_s":1.25,"context_rev":42,"hide_props":true,"focus_source":"selected_bone"}}`
+	var fixture map[string]any
+	if err := json.Unmarshal([]byte(raw), &fixture); err != nil {
+		t.Fatal(err)
+	}
+	selection := fixture["selection"].(map[string]any)
+	draft := selection["draft_pose"].(map[string]any)
+	// More than the ambient excerpt limit: inspect must retain the full packet.
+	for i := 0; i < 32; i++ {
+		selection["locked_keyframes"] = append(selection["locked_keyframes"].([]any), map[string]any{"key_id": fmt.Sprintf("key-%d", i), "t_s": float64(i), "bones": []any{"leftHand"}})
+		draft["deltas"] = append(draft["deltas"].([]any), map[string]any{"path": fmt.Sprintf("bones.leftHand.%d", i), "before": float64(0), "after": float64(i)})
+	}
+	data, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot wsdashboard.CompanionStudioInspect
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	text := studioInspectText(snapshot)
+	_, payload, ok := strings.Cut(text, "awareness: ")
+	if !ok {
+		t.Fatalf("missing awareness: %s", text)
+	}
+	payload, _, _ = strings.Cut(payload, "\n")
+	var got map[string]any
+	if err := json.Unmarshal([]byte(payload), &got); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range selection {
+		if !reflect.DeepEqual(got[key], want) {
+			t.Errorf("awareness %s = %v, want %v", key, got[key], want)
+		}
+	}
+	if !reflect.DeepEqual(got["last_capture"], fixture["last_capture"]) {
+		t.Errorf("capture = %v, want %v", got["last_capture"], fixture["last_capture"])
+	}
+}
+
+func TestStudioCaptureOptionParsing(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		opts, err := parseStudioCaptureOptions(map[string]any{"hide_props": hide})
+		if err != nil || opts.HideProps != hide {
+			t.Fatalf("hide_props=%v options=%+v err=%v", hide, opts, err)
+		}
+	}
+
+	for _, raw := range []string{`{"hide_props":"true"}`, `{"hide_props":null}`, `{"frames":2.5}`, `{"frames":"2"}`, `{"frames":true}`, `{"frames":null}`, `{"frames":1}`, `{"frames":13}`, `{"frames":7}`, `{"frames":5,"view":"quad"}`, `{"frames":2,"times_sec":[]}`, `{"start_sec":0}`, `{"end_sec":1}`, `{"frames":2,"start_sec":-1}`, `{"frames":2,"start_sec":601}`, `{"frames":2,"end_sec":0}`, `{"frames":2,"end_sec":601}`, `{"frames":2,"start_sec":2,"end_sec":1}`, `{"start_sec":"0"}`, `{"end_sec":false}`, `{"times_sec":[]}`, `{"times_sec":[0]}`, `{"times_sec":[0,601]}`, `{"times_sec":[0,-1]}`, `{"times_sec":[0,null]}`, `{"times_sec":[0,"1"]}`, `{"times_sec":false}`, `{"view":"unknown"}`, `{"view":1}`} {
+		var args map[string]any
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseStudioCaptureOptions(args); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	for _, raw := range []string{`{}`, `{"frames":6}`, `{"frames":4,"view":"quad"}`, `{"frames":12,"view":"current"}`, `{"times_sec":[1,0],"view":"side"}`, `{"frames":2,"start_sec":0,"end_sec":600}`} {
+		var args map[string]any
+		_ = json.Unmarshal([]byte(raw), &args)
+		if _, err := parseStudioCaptureOptions(args); err != nil {
+			t.Errorf("%s: %v", raw, err)
 		}
 	}
 }

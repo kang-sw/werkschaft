@@ -76,11 +76,12 @@ export function createStudioHostActions(S: StudioBridge, ui: HostActionUI) {
       const match = matches.find(({ g }) => g.atS === state.playTime) ?? matches[0];
       const boneOK = !!match || state.vrmMeta?.bones?.includes(canonical(target));
       if (target && !boneOK) return toast();
-      if (gizmo) S.setGizmoMode?.(gizmo);
       if (match) {
         ui.drawer("timeline-v2"); ui.seek(match.g.atS);
         ui.cue(match.c.stepIndex, gizmo === "pole" ? "pole" : "target");
       }
+      // Cue selection clears the humanoid bone and may reset the stage mode.
+      if (gizmo) S.setGizmoMode?.(gizmo);
     } else if (action === "studio.tab.open") {
       const tab = p.tab === "simulator" ? "sm" : p.tab;
       if (!["timeline", "calibration", "sm"].includes(String(tab))) return toast();

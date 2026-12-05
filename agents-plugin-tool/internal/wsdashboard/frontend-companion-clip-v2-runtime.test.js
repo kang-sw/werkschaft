@@ -59,7 +59,6 @@ test("built-in action is fully loaded before activation on the shared player", e
     return new Promise(resolve => { finish = resolve; });
   });
   C.loadClipEngine = async () => engine;
-  C.clipV2.allowStockArmClips = true; // explicit opt-in; live default gates stock arm clips
   const runtime = C.clipV2.createRuntime(null);
   await runtime.warm();
   assert.equal(runtime.sync("wave", null).clipEntry.ref, "std:motion/wave");
@@ -74,17 +73,16 @@ test("built-in action is fully loaded before activation on the shared player", e
   assert.equal(runtime.getState().schema, schema);
 });
 
-test("live default never selects stock arm clips; non-arm stock and pack clips still play", () => {
+test("stock arm clips are selectable by default; pack actions retain precedence", () => {
   const C = loadModules(async () => response(404));
   const V2 = C.clipV2;
-  assert.equal(V2.allowStockArmClips, false);
   const arms = ["coffee", "headrub", "point", "wave", "cheer"];
-  assert.deepEqual([...V2.armMotionKeys].sort(), [...arms].sort());
+  assert.deepEqual([...V2.liveMotionKeys()], [...V2.motionKeys]);
   const entries = V2.catalog({});
   const gestures = C.vrmVocabulary({}).gestures;
   for (const key of arms) {
-    assert.equal(V2.selection({}, entries, key, ""), null, key);
-    assert.equal(Object.hasOwn(gestures, key), false, key);
+    assert.equal(V2.selection({}, entries, key, "").ref, "std:motion/" + key);
+    assert.equal(Object.hasOwn(gestures, key), true, key);
     assert.ok(V2.motionKeys.includes(key), key); // asset list stays intact
   }
   for (const key of ["nod", "shake", "dangle", "laptop_work", "phone_check"]) {
@@ -93,7 +91,6 @@ test("live default never selects stock arm clips; non-arm stock and pack clips s
   }
   const pack = { manifest: { clips_v2: { actions: [{ key: "wave" }] } } };
   assert.equal(V2.selection(pack, V2.catalog(pack.manifest), "wave", "").source, "actions");
-  V2.allowStockArmClips = true;
   assert.equal(V2.selection({}, entries, "wave", "").ref, "std:motion/wave");
   assert.equal(Object.hasOwn(C.vrmVocabulary({}).gestures, "wave"), true);
 });
@@ -290,4 +287,18 @@ test("a mixer's saccade-off state removes Co-Lead eye motion while keeping its g
   assert.ok(Math.abs(result[0] - 0.22 * (1 - Math.exp(-1.8))) < 1e-8);
   assert.ok(Math.abs(result[1] - 0.19 * (1 - Math.exp(-1.8))) < 1e-8);
   rig.dispose();
+});
+
+test("default publishers keep unpolished arm gestures out and reference scenarios match", () => {
+  const context = vm.createContext({ window: {} });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-builtins.js"), "utf8"), context);
+  const reference = fs.readFileSync(path.join(__dirname, "assets/companion/state-machine/reference.js"), "utf8");
+  vm.runInContext(reference.replace(/export /g, "") + "\nwindow.reference = SCENARIOS;", context);
+  const table = context.window.WsCompanionBuiltins.scenarios;
+  assert.deepEqual(JSON.parse(JSON.stringify(context.window.reference)), JSON.parse(JSON.stringify(table)));
+  for (const entry of Object.values(table)) {
+    for (const beat of [entry, ...(entry.steps || [])]) {
+      assert.ok(!["wave", "point", "headrub", "coffee", "cheer"].includes(beat.gesture));
+    }
+  }
 });

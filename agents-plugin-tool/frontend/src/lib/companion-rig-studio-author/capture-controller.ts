@@ -1,0 +1,195 @@
+import type { StudioBridge } from "./bridge.ts";
+import { captureSequence } from "./sequence-capture.ts";
+import type { SequenceRequest, SequenceEvaluator, SequenceResult, SequenceView } from "./sequence-capture.ts";
+import type { QuadCaptureResult } from "./quad-capture.ts";
+import type { StudioCaptureMetadata } from "./studio-context-chip.ts";
+import { studioText } from "./inspector.ts";
+import { STUDIO_PREVIEW_MAX_AGE_MS } from "./preview.ts";
+
+export const CAPTURE_TEXT = {
+  with_props: "js.companion.rig_studio.capture.with_props",
+  avatar_only: "js.companion.rig_studio.capture.avatar_only",
+  no_props: "js.companion.rig_studio.capture.no_props",
+  current: "js.companion.rig_studio.capture.current",
+  front: "js.companion.rig_studio.capture.front",
+  side: "js.companion.rig_studio.capture.side",
+  top: "js.companion.rig_studio.capture.top",
+  preview: "js.companion.rig_studio.capture.preview",
+  download: "js.companion.rig_studio.capture.download",
+  open_chat: "js.companion.rig_studio.capture.open_chat",
+  close: "js.companion.rig_studio.capture.close",
+  unavailable: "js.companion.rig_studio.capture.unavailable",
+  failed: "js.companion.rig_studio.capture.failed",
+} as const;
+
+export interface StudioCaptureCommand extends SequenceRequest { captureId: string; hideProps: boolean }
+/** The SSE stream is pack-scoped. Claim locally before queueing any asynchronous work. */
+export function createCaptureCommandGuard() {
+  const seen = new Map<string, number>();
+  return (raw: string, now: number): StudioCaptureCommand | undefined => {
+    let data: Record<string, unknown>;
+    try { data = JSON.parse(raw) as Record<string, unknown>; } catch { return; }
+    if (!data || typeof data !== "object" || typeof data.capture_id !== "string" ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(data.capture_id) || typeof data.issued_ms !== "number" ||
+      !Number.isFinite(data.issued_ms) || Math.abs(now - data.issued_ms) > STUDIO_PREVIEW_MAX_AGE_MS ||
+      (data.hide_props !== undefined && typeof data.hide_props !== "boolean")) return;
+    const views = ["quad", "front_side", "current", "front", "side", "top"];
+    if (data.view !== undefined && !views.includes(String(data.view))) return;
+    const multi = data.frames !== undefined || data.times_sec !== undefined;
+    const view = (data.view ?? (multi ? "front_side" : "quad")) as SequenceView;
+    const cap = view === "quad" ? 4 : view === "front_side" ? 6 : 12;
+    const seconds = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 600;
+    if (data.frames !== undefined && (!Number.isInteger(data.frames) || Number(data.frames) < 2 || Number(data.frames) > cap || data.times_sec !== undefined)) return;
+    if (data.times_sec !== undefined && (!Array.isArray(data.times_sec) || data.times_sec.length < 2 || data.times_sec.length > cap || !data.times_sec.every(seconds))) return;
+    if ([data.start_sec, data.end_sec].some(v => v !== undefined && (!seconds(v) || data.frames === undefined))) return;
+    if (data.start_sec !== undefined && data.end_sec !== undefined && Number(data.end_sec) <= Number(data.start_sec)) return;
+    for (const [id, issued] of seen) if (Math.abs(now - issued) > STUDIO_PREVIEW_MAX_AGE_MS) seen.delete(id);
+    if (seen.has(data.capture_id)) return;
+    seen.set(data.capture_id, data.issued_ms);
+    return { captureId: data.capture_id, hideProps: data.hide_props === true,
+      ...(data.view !== undefined ? { view } : {}),
+      ...(data.frames !== undefined ? { frames: Number(data.frames) } : {}),
+      ...(data.times_sec !== undefined ? { timesSec: data.times_sec as number[] } : {}),
+      ...(data.start_sec !== undefined ? { startSec: Number(data.start_sec) } : {}),
+      ...(data.end_sec !== undefined ? { endSec: Number(data.end_sec) } : {}) };
+  };
+}
+
+export function studioChatAvailable(doc: Document, replyId: string): HTMLIFrameElement | undefined {
+  const frame = doc.getElementById("studioChat") as HTMLIFrameElement | null;
+  const status = doc.getElementById("studioAgentStatus")?.dataset.state;
+  if (!replyId || !frame || frame.hidden || !frame.getAttribute("src") || !frame.contentWindow ||
+    ["connecting", "fork", "stopped", "closed", "handed-off"].includes(status ?? "") ||
+    doc.getElementById("studioApp")?.classList.contains("rsa-chat-collapsed")) return;
+  try {
+    if (new URL(frame.src, location.origin).origin !== location.origin || !frame.contentDocument?.getElementById("ctext")) return;
+  } catch { return; }
+  return frame;
+}
+
+export async function uploadStudioCapture(result: QuadCaptureResult & Partial<SequenceResult>, packId: string, replyId: string, captureId?: string): Promise<StudioCaptureMetadata> {
+  const query = new URLSearchParams({ pack_id: packId, reply_id: replyId,
+    hide_props: String(result.hideProps), focus_source: result.focusSource });
+  if (captureId) query.set("capture_id", captureId);
+  const form = new FormData();
+  for (const [key, value] of query) form.set(key, value);
+  form.set("image", result.blob, "capture.png");
+  form.set("mode", result.mode ?? "single"); form.set("view", result.view ?? "quad");
+  form.set("frame_count", String(result.frameCount ?? 1));
+  form.set("frame_times_s", JSON.stringify(result.frameTimesS ?? []));
+  if (result.note) form.set("note", result.note);
+  const response = await fetch("/api/companion/studio/capture?" + query, {
+    method: "POST", credentials: "same-origin", body: form,
+  });
+  if (!response.ok) throw Object.assign(new Error(studioText(CAPTURE_TEXT.failed) + " (" + response.status + ")"), { status: response.status });
+  const metadata = await response.json() as StudioCaptureMetadata & { captured?: boolean };
+  if (!metadata.captured || !/^[a-f0-9]{16}-[1-9][0-9]*\.png$/.test(metadata.filename)) throw new Error(studioText(CAPTURE_TEXT.failed));
+  return metadata;
+}
+
+export function showCapturePreview(result: QuadCaptureResult, doc: Document = document) {
+  const text = (key: keyof typeof CAPTURE_TEXT) => studioText(CAPTURE_TEXT[key]);
+  const dialog = doc.createElement("dialog"); dialog.id = "studioCapturePreview"; dialog.className = "rsa-capture-preview";
+  const header = doc.createElement("header"), title = doc.createElement("h2"), close = doc.createElement("button");
+  title.textContent = text("preview"); close.textContent = "×"; close.type = "button"; close.setAttribute("aria-label", text("close"));
+  const notice = doc.createElement("p"); notice.textContent = text("open_chat");
+  const image = doc.createElement("img"), download = doc.createElement("a");
+  const url = URL.createObjectURL(result.blob);
+  image.src = url; image.alt = text("preview"); image.width = result.width; image.height = result.height;
+  download.id = "studioCaptureDownload"; download.href = url; download.download = result.hideProps ? "studio-4-view-no-props.png" : "studio-4-view.png";
+  download.textContent = text("download"); header.append(title, close); dialog.append(header, notice, image, download);
+  let disposed = false;
+  const dispose = () => { if (!disposed) { disposed = true; URL.revokeObjectURL(url); dialog.remove(); } };
+  close.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", dispose);
+  dialog.addEventListener("cancel", () => { dialog.close(); });
+  doc.body.append(dialog); dialog.showModal();
+  return { dialog, dispose };
+}
+
+/** Shared manual/SSE transport. Capture and attachment staging never dispatch a chat turn. */
+export function mountStudioCapture(S: StudioBridge, options: {
+  replyId(): string;
+  prepare(): Promise<void>;
+  evaluator?(): SequenceEvaluator | undefined;
+  captured(metadata: StudioCaptureMetadata): void;
+  error(error: unknown): void;
+}, doc: Document = document) {
+  const guard = createCaptureCommandGuard();
+  const main = doc.getElementById("btnQuadCapture") as HTMLButtonElement | null;
+  const caret = doc.getElementById("btnQuadCaptureMenu");
+  const menu = doc.getElementById("studioCaptureMenu");
+  // Escape the viewport toolbar's scrolling clip and keep the menu beside its split button.
+  if (menu) doc.body.append(menu);
+  const hideMenu = () => { if (menu) menu.hidden = true; caret?.setAttribute("aria-expanded", "false"); };
+  caret?.addEventListener("click", () => {
+    if (!menu) return;
+    menu.hidden = !menu.hidden; caret.setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) {
+      const anchor = (caret.parentElement ?? caret).getBoundingClientRect();
+      menu.style.left = Math.max(8, Math.min(anchor.left, doc.documentElement.clientWidth - menu.offsetWidth - 8)) + "px";
+      menu.style.top = anchor.bottom + 5 + "px";
+    }
+  });
+  doc.defaultView?.addEventListener("resize", hideMenu);
+  doc.addEventListener("scroll", hideMenu, true);
+  doc.addEventListener("keydown", event => { if (event.key === "Escape") hideMenu(); });
+  doc.addEventListener("click", event => {
+    if (event.target instanceof Node && !caret?.contains(event.target) && !menu?.contains(event.target)) hideMenu();
+  });
+  let work: Promise<void> = Promise.resolve();
+  const enqueue = (command?: StudioCaptureCommand) => {
+    const packId = S.state.packInfo?.id, replyId = options.replyId();
+    const manual = !command?.captureId;
+    const hideProps = command?.hideProps ?? false;
+    const valid = () => S.state.packInfo?.id === packId && options.replyId() === replyId;
+    const run = async () => {
+      if (!packId || !valid()) return;
+      if (main) main.disabled = true;
+      try {
+        await options.prepare();
+        if (!valid()) return;
+        const input = S.stage?.getCaptureInputs?.();
+        if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
+        const result = await captureSequence(input, { ...command, evaluator: options.evaluator?.(), packId, hideProps, document: doc, clipKey: S.getSelectedItem()?.clip?.key,
+          playheadS: S.state.playTime, labels: [CAPTURE_TEXT.current, CAPTURE_TEXT.front, CAPTURE_TEXT.side, CAPTURE_TEXT.top, CAPTURE_TEXT.no_props].map(key => studioText(key)) as [string, string, string, string, string] });
+        if (!valid()) return;
+        if (!manual || studioChatAvailable(doc, replyId)) {
+          try {
+            const metadata = await uploadStudioCapture(result, packId, replyId, command?.captureId);
+            if (!valid()) return;
+            options.captured(metadata);
+            if (!manual) return;
+            const frame = studioChatAvailable(doc, replyId);
+            if (frame) { frame.contentWindow!.postMessage({ wsCompanionCompact: "attach-ref", filename: metadata.filename, url: metadata.attachment_url }, location.origin); return; }
+          } catch (error) {
+            if (!manual) {
+              // A different connected tab may have claimed this broadcast first.
+              if (error && typeof error === "object" && "status" in error && error.status === 409) return;
+              throw error;
+            }
+            options.error(error);
+          }
+        }
+        if (manual) showCapturePreview(result, doc);
+      } catch (error) { options.error(error); }
+      finally { if (main) main.disabled = false; }
+    };
+    work = work.then(run, run);
+    return work;
+  };
+  const manual = (hideProps = false) => { hideMenu(); return enqueue({ captureId: "", hideProps }); };
+  main?.addEventListener("click", () => { void manual(); });
+  doc.getElementById("btnQuadCaptureWithProps")?.addEventListener("click", () => { void manual(); });
+  doc.getElementById("btnQuadCaptureNoProps")?.addEventListener("click", () => { void manual(true); });
+  return {
+    listen(events: EventSource, valid: () => boolean) {
+      events.addEventListener("studio-capture", event => {
+        if (!valid()) return;
+        const command = guard((event as MessageEvent<string>).data, Date.now());
+        if (command) void enqueue(command);
+      });
+    },
+    manual,
+  };
+}

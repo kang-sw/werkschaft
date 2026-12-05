@@ -61,7 +61,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
     },{strings:table(lang),theme,width,bg,tools});
     if(bg!=='off') {
       await host.locator('.gl-scenery-toggle').click();
-      await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.dataset.sceneryFrames>0);
+      await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.__wsSceneryStats?.frames>0);
     }
     await settle();
   }
@@ -91,7 +91,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
       if(bg==='day') {
         await page.evaluate(()=>{window.__dockHour=12;});
         await host.locator('.gl-scenery-toggle').click();
-        await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.dataset.sceneryFrames>0);
+        await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.__wsSceneryStats?.frames>0);
       } else if(bg==='dusk'||bg==='night') {
         await page.evaluate(hour=>{window.__dockHour=hour;window.__dockHandle.applyWeatherState(null);},bg==='night'?23:19);
       }
@@ -181,13 +181,13 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
   // Matched-build benchmark: active WebGL, with and without the local glass filters.
   await tab.emulateMedia({reducedMotion:'no-preference'});
   await mount('en','dark',680,'day');
-  await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas').dataset.sceneryFrames>=3);
+  await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.__wsSceneryStats?.frames>=3);
   const bench=[];
   if (process.env.WS_BENCH_TIMING==='1') {
     const cdp=await context.newCDPSession(tab); await cdp.send('Performance.enable');
     const read=async()=>{
       const m=Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(x=>[x.name,x.value]));
-      const frames=await host.locator('canvas').getAttribute('data-scenery-frames');
+      const frames=await host.locator('canvas').evaluate(el=>{ if(el.getAttribute('data-scenery-frames')!==null) throw new Error('frame attribute must be absent'); return el.__wsSceneryStats.frames; });
       return {task:m.TaskDuration,stamp:m.Timestamp,frames:+frames};
     };
     for(const blur of [true,false]) {

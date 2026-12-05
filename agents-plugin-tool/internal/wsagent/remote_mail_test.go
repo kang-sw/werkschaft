@@ -222,9 +222,10 @@ func TestRemoteSessionProjectionMemoryOnly(t *testing.T) {
 	}{
 		{"lead", "", false, false, wsremote.AutoWake},
 		{"hidden", "", true, false, wsremote.Ineligible},
-		{"brain", "companion-work", false, false, wsremote.AutoWake},
+		{"brain", "companion-work", false, false, wsremote.Ineligible},
 		{"body", "companion-body", false, false, wsremote.Ineligible},
-		{"parked", "", false, true, wsremote.AutoWake},
+		{"studio", "rig-studio", false, false, wsremote.Ineligible},
+		{"parked", "", false, true, wsremote.Ineligible},
 	} {
 		rec := Record{ReplyID: tc.id, Lead: tc.role != "" || tc.id != "parked", CompanionRole: tc.role, Listed: false}
 		r.mu.Lock()

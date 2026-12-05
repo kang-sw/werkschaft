@@ -47,6 +47,7 @@ class Element extends EventTarget {
   ownerDocument!: Document;
   parent: Element | null = null;
   setAttribute(k: string, v: string) { this.attrs.set(k, v); }
+  getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   hasAttribute(k: string) { return this.attrs.has(k); }
   querySelector() { return null; }
   closest(selector: string) { return selector === '#bgal' ? this.parent : this; }
@@ -74,12 +75,13 @@ function fixture(reduced = false) {
     if (k === 'getExtension') return () => ({ loseContext() { losses++; } });
     return Reflect.get(t, k);
   } });
+  let skyHandle!: { isTransitioning(): boolean; getEnvironmentFrame(): Readonly<EnvironmentState> };
   let environment: EnvironmentState | undefined;
   let camera: SkyCameraState;
   const registry = createGroundRegistry({ meadow: () => ({
     id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0,
-    render(_camera, sky) { camera = _camera; environment = sky.getEnvironmentState(); draws++; return { drawCalls: 0, grassInstances: 0 }; }, dispose() { disposed++; },
+    render(_camera, sky) { camera = _camera; skyHandle = sky as unknown as typeof skyHandle; environment = sky.getEnvironmentState(); draws++; return { drawCalls: 0, grassInstances: 0 }; }, dispose() { disposed++; },
   } as GroundAdapter) });
   const reasons: string[] = [];
   const options = { host: canvas as unknown as HTMLElement, reduced, registry,
@@ -87,6 +89,7 @@ function fixture(reduced = false) {
     raf(fn: FrameRequestCallback) { pending.set(++serial, fn); return serial; },
     cancelRaf(id: number) { pending.delete(id); }, onFallback: (s: string) => reasons.push(s) };
   return { canvas, gallery, root, doc, options, pending: { get size() { return pending.size + timers.size; } }, rafs: pending, timers, reasons,
+    get sky() { return skyHandle; },
     get camera() { return camera!; },
     get environment() { return environment!; },
     timeout() { const entries = [...timers]; timers.clear(); for (const [, fn] of entries) fn(); },
@@ -140,7 +143,7 @@ test('unavailable and lost contexts fall back safely', () => {
 });
 
 test('observers gate intersection, wake on mutation/resize and disconnect on disposal', (t) => {
-  let mutation!: () => void, intersection!: (entries: unknown[]) => void, resize!: () => void;
+  let mutation!: () => void, intersection!: (entries: unknown[]) => void, resize!: (entries: unknown[]) => void;
   const observed: unknown[] = []; let disconnected = 0;
   class Mutation {
     constructor(fn: () => void) { mutation = fn; }
@@ -153,7 +156,7 @@ test('observers gate intersection, wake on mutation/resize and disconnect on dis
     disconnect() { disconnected++; }
   }
   class Resize {
-    constructor(fn: () => void) { resize = fn; }
+    constructor(fn: (entries: unknown[]) => void) { resize = fn; }
     observe(target: unknown) { observed.push(target); }
     disconnect() { disconnected++; }
   }
@@ -170,10 +173,10 @@ test('observers gate intersection, wake on mutation/resize and disconnect on dis
   report(false); assert.equal(f.pending.size, 0);
   report(true); f.gallery.inert = true; mutation(); assert.equal(f.pending.size, 0);
   f.gallery.inert = false; mutation(); assert.equal(f.pending.size, 1);
-  resize(); assert.equal(f.pending.size, 1);
+  resize([]); assert.equal(f.pending.size, 1);
   assert.ok(observed.includes(f.root)); assert.ok(observed.includes(f.gallery));
   h.dispose(); assert.equal(disconnected, 3); assert.equal(f.pending.size, 0);
-  mutation(); resize(); report(true); assert.equal(f.pending.size, 0);
+  mutation(); resize([]); report(true); assert.equal(f.pending.size, 0);
 });
 
 test('init failures dispose partial resources, lose context, trigger fallback and leak no rAF', () => {
@@ -212,7 +215,7 @@ test('live prefers-reduced-motion changes stop continuous rAF, resume when clear
     addEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.add(fn); },
     removeEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.delete(fn); },
   };
-  (f.doc as unknown as { defaultView: unknown }).defaultView = { ...f.doc.defaultView, matchMedia: () => mql };
+  (f.doc as unknown as { defaultView: unknown }).defaultView = Object.assign(f.doc.defaultView, { matchMedia: () => mql });
   const h = mount(f.options);
   assert.equal(mqlListeners.size, 1);
   assert.equal(f.pending.size, 1);
@@ -256,28 +259,15 @@ test('gallery exports propagate astronomical state before mount, live fan-out an
   hc.dispose();
 });
 
-test('cadence waits on a timer between draws and cancels either stage through visibility hooks', () => {
+test('cadence keeps rAF alive and skips duplicate 30fps slots', () => {
   const f = fixture(), h = mount(f.options);
-  f.frame(0);
-  assert.equal(f.draws, 1);
-  assert.equal(f.rafs.size, 0);
-  assert.equal(f.timers.size, 1);
-  f.notify(); f.notify();
-  assert.equal(f.timers.size, 1);
-  f.timeout();
-  assert.equal(f.rafs.size, 1);
-  assert.equal(f.timers.size, 0);
-  f.doc.hidden = true; f.notify();
-  assert.equal(f.pending.size, 0);
-  f.doc.hidden = false; f.notify(); f.frame(40);
-  assert.equal(f.draws, 2);
-  assert.equal(f.timers.size, 1);
-  f.gallery.inert = true; f.notify();
-  assert.equal(f.pending.size, 0);
-  f.gallery.inert = false; f.notify(); f.frame(80);
-  assert.equal(f.draws, 3);
-  h.dispose();
-  assert.equal(f.pending.size, 0);
+  f.frame(0); assert.equal(f.draws, 1);
+  f.frame(16); assert.equal(f.draws, 1);
+  f.frame(34); assert.equal(f.draws, 2);
+  assert.equal(f.rafs.size, 1); assert.equal(f.timers.size, 0);
+  f.doc.hidden = true; f.notify(); assert.equal(f.pending.size, 0);
+  f.doc.hidden = false; f.notify(); f.frame(80); assert.equal(f.draws, 3);
+  h.dispose(); assert.equal(f.pending.size, 0);
 });
 
 function move(f: ReturnType<typeof fixture>, nx: number, ny: number) {
@@ -324,7 +314,7 @@ test('leave, window blur and drag suppress input and ease to center without extr
   h.setActive(false); move(f, 1, 1); f.canvas.dispatchEvent(new Event('pointerleave'));
   assert.equal(f.pending.size, 0); h.dispose();
 });
-test('reduced motion attaches no pointer listeners and disposal removes every listener', () => {
+test('reduced motion attaches no parallax listeners and disposal removes every listener', () => {
   for (const reduced of [false, true]) {
     const f = fixture(reduced), attached = new Set<EventListenerOrEventListenerObject>();
     let pointerAdds = 0;
@@ -333,9 +323,67 @@ test('reduced motion attaches no pointer listeners and disposal removes every li
       target.addEventListener = (name, fn, opts) => { if (fn) attached.add(fn); if (name === 'pointermove') pointerAdds++; add(name, fn, opts); };
       target.removeEventListener = (name, fn, opts) => { if (fn) attached.delete(fn); remove(name, fn, opts); };
     }
-    const h = mount(f.options); f.frame(0); move(f, 1, 1); settle(f);
-    assert.equal(pointerAdds, reduced ? 0 : 1);
+    const h = mount(f.options); f.frame(0); const initial = f.draws; move(f, 1, 1); settle(f);
+    if (reduced) assert.equal(f.draws, initial);
+    assert.equal(pointerAdds, reduced ? 1 : 2);
     if (reduced) { assert.equal(f.camera.yaw, 0); assert.equal(f.camera.pitch, 0); assert.equal(f.pending.size, 0); }
     h.dispose(); h.dispose(); assert.equal(attached.size, 0); assert.equal(f.pending.size, 0);
   }
+});
+
+test('cached sizing and stats render without layout reads or attribute mutations', (t) => {
+  let resized!: ResizeObserverCallback, disconnected = false;
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class {
+    constructor(fn: ResizeObserverCallback) { resized = fn; }
+    observe() {} disconnect() { disconnected = true; }
+  } });
+  t.after(() => { if (old) Object.defineProperty(globalThis, 'ResizeObserver', old); else Reflect.deleteProperty(globalThis, 'ResizeObserver'); });
+  const f = fixture(); let reads = 0, writes = 0;
+  const rect = f.canvas.getBoundingClientRect.bind(f.canvas), attr = f.canvas.setAttribute.bind(f.canvas);
+  f.canvas.getBoundingClientRect = () => { reads++; return rect(); };
+  f.canvas.setAttribute = (k, v) => { writes++; attr(k, v); };
+  const h = mount(f.options), initialWrites = writes;
+  for (let i = 0; i < 10; i++) {
+    f.frame(i * 34); assert.equal(h.getStats().frames, i + 1);
+    assert.equal((f.canvas as unknown as { __wsSceneryStats: { frames: number } }).__wsSceneryStats.frames, i + 1);
+  }
+  assert.equal(reads, 1); assert.equal(writes, initialWrites);
+  assert.equal(f.canvas.getAttribute('data-scenery-frames'), null);
+  h.applyWeatherState({ seed: h.getStats().seed }); assert.equal(writes, initialWrites);
+  h.reseed(); assert.ok(writes > initialWrites);
+  const after = writes; h.applyWeatherState({ seed: h.getStats().seed }); assert.equal(writes, after);
+  resized([{ target: f.canvas, contentRect: { width: 400, height: 300 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  f.frame(400); assert.equal(h.getStats().width, 400); assert.equal(h.getStats().height, 300); assert.equal(reads, 1);
+  resized([{ target: f.canvas, borderBoxSize: [{ inlineSize: 4000, blockSize: 3000 }] }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  f.frame(450); assert.ok(f.canvas.width * f.canvas.height <= 2_100_000);
+  h.dispose(); assert.equal(disconnected, true); assert.equal(h.getStats().fpsMode, 0);
+});
+test('idle slots downshift after five seconds and activity wakes immediately', () => {
+  const f = fixture(), h = mount(f.options); f.frame(0);
+  f.sky.isTransitioning = () => false;
+  for (const time of [4999, 5000]) { f.frame(time); assert.equal(h.getStats().fpsMode, time < 5000 ? 30 : 6); }
+  const count = h.getStats().frames;
+  f.frame(5010); assert.equal(h.getStats().frames, count);
+  for (const event of ['pointermove', 'pointerdown', 'wheel', 'keydown']) {
+    f.canvas.dispatchEvent(Object.assign(new Event(event), { clientX: 410, clientY: 320 }));
+    f.frame(5011); assert.equal(h.getStats().fpsMode, 30);
+    f.frame(11000); // advance through the next idle boundary
+  }
+  f.doc.defaultView.dispatchEvent(new Event('resize')); f.frame(11001); assert.equal(h.getStats().fpsMode, 30);
+  h.dispose();
+});
+test('idle hook is held by transition, parallax settling and active precipitation', () => {
+  const f = fixture(), h = mount({ ...f.options, isIdle: () => true }); f.frame(0);
+  f.sky.isTransitioning = () => false;
+  f.frame(200); assert.equal(h.getStats().fpsMode, 6);
+  f.sky.isTransitioning = () => true; f.frame(201); assert.equal(h.getStats().fpsMode, 30);
+  f.sky.isTransitioning = () => false;
+  move(f, 1, 1); f.frame(240); assert.equal(h.getStats().fpsMode, 30);
+  settle(f, 300); f.frame(4500); assert.equal(h.getStats().fpsMode, 6);
+  const env = f.sky.getEnvironmentFrame();
+  f.sky.getEnvironmentFrame = () => ({ ...env, precipEnabled: true, precipType: 1, precipIntensity: .5 });
+  f.frame(4501); assert.equal(h.getStats().fpsMode, 30);
+  f.sky.getEnvironmentFrame = () => ({ ...env, precipEnabled: false });
+  f.frame(4700); assert.equal(h.getStats().fpsMode, 6); h.dispose();
 });

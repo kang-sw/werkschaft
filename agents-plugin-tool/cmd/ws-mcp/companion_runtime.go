@@ -526,6 +526,14 @@ func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companio
 	if _, err := r.agents.SeedCompanionRing(st.ID, carry); err != nil {
 		fmt.Fprintf(r.logw, "companion runtime: carry chat history %s -> %s: %v\n", prevID, st.ID, err)
 	}
+	if d != nil {
+		release, err := d.BeginCompanionBrainRemoteHandoff(prevID, st.ID)
+		if err != nil {
+			_, _ = r.agents.CloseConversation(st.ID)
+			return wsdashboard.CompanionBrainInfo{PersonaName: personaName, Tier: tierLabel, Ready: false}, fmt.Errorf("companion remote binding handoff: %w", err)
+		}
+		defer release()
+	}
 	r.mu.Lock()
 	r.workReplyID = st.ID
 	r.workWSKey = rec.WSKey

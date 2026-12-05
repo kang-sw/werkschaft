@@ -1,0 +1,107 @@
+import { readCaptureTile, captureQuad, captureFocus, captureCameras, saveCaptureState } from "./quad-capture.ts";
+import type { QuadCaptureInputs, QuadCaptureOptions, QuadCaptureResult } from "./quad-capture.ts";
+
+export type SequenceView = "quad" | "front_side" | "current" | "front" | "side" | "top";
+export interface SequenceRequest { frames?: number; startSec?: number; endSec?: number; timesSec?: number[]; view?: SequenceView }
+export interface SequenceTiming extends SequenceRequest { durationSec: number; loop?: boolean; loopEndSec?: number | null }
+export interface SequenceResult extends QuadCaptureResult {
+  mode: "single" | "sequence"; view: SequenceView; frameCount: number; frameTimesS: number[]; note?: string;
+}
+export interface SequenceEvaluator {
+  durationSec: number; loop?: boolean; loopEndSec?: number | null;
+  evaluate(time: number): void;
+  begin(): () => void;
+}
+export function computeSequenceLayout(view: SequenceView, frameCount: number) {
+  const cap = view === "quad" ? 4 : view === "front_side" ? 6 : 12;
+  if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > cap) throw new Error("Invalid sequence frame count");
+  if (frameCount === 1) return { width: 1024, height: view === "quad" ? 1024 : 528, cols: 1, rows: 1, blockWidth: 1024, blockHeight: 480, tileWidth: view === "front_side" || view === "quad" ? 512 : 1024 };
+  const cols = view === "quad" ? 2 : view === "front_side" ? (frameCount <= 3 ? 1 : 2) : frameCount <= 4 ? 2 : frameCount <= 6 ? 3 : 4;
+  const rows = Math.ceil(frameCount / cols), blockWidth = view === "quad" || view === "front_side" ? 1024 : 512;
+  const blockHeight = view === "quad" ? 960 : 480;
+  return { width: cols * blockWidth, height: 48 + rows * blockHeight, cols, rows, blockWidth, blockHeight, tileWidth: 512 };
+}
+export function resolveSequenceTimes(options: SequenceTiming) {
+  const D = Math.max(0, options.durationSec), E = Math.min(D, options.loopEndSec ?? D);
+  const pre = Math.max(0, E - .001);
+  let clamped = false, adjusted = false;
+  const clamp = (t: number) => { const value = Math.max(0, Math.min(D, t)); if (value !== t) clamped = true; return value; };
+  const wrap = (t: number) => { if (options.loop && t >= E) { adjusted = true; return pre; } return t; };
+  let times: number[];
+  if (options.timesSec) times = options.timesSec.map(t => wrap(clamp(t)));
+  else {
+    let lo = clamp(options.startSec ?? 0), hi = Math.max(lo, clamp(options.endSec ?? D));
+    if (options.loop) {
+      if (lo > pre || hi > pre) adjusted = true;
+      lo = Math.min(lo, pre); hi = Math.min(hi, pre);
+    }
+    const count = options.frames ?? 1;
+    times = Array.from({ length: count }, (_, i) => lo + (hi - lo) * (count === 1 ? 0 : i / (count - 1)));
+  }
+  return { times, frameTimesS: times.map(t => Math.round(t * 1000) / 1000),
+    note: [clamped ? "timestamps clamped to clip duration" : "", adjusted ? "loop-end samples adjusted to pre-wrap pose" : ""].filter(Boolean).join("; ") || undefined };
+}
+export async function captureSequence(input: QuadCaptureInputs, options: QuadCaptureOptions & SequenceRequest & { packId?: string; evaluator?: SequenceEvaluator }): Promise<SequenceResult> {
+  const requested = options.frames ?? options.timesSec?.length ?? 1;
+  const view = options.view ?? (requested > 1 ? "front_side" : "quad");
+  const count = requested > 1 && options.evaluator ? requested : 1;
+  const timing = count > 1 ? resolveSequenceTimes({ ...options, ...options.evaluator! }) : { times: [options.playheadS ?? 0], frameTimesS: [Math.round((options.playheadS ?? 0) * 1000) / 1000], note: undefined };
+  const metadata = { mode: count > 1 ? "sequence" as const : "single" as const, view, frameCount: count, frameTimesS: timing.frameTimesS,
+    note: requested > 1 && !options.evaluator ? "no evaluable clip selected; captured the current pose" : timing.note };
+  if (count === 1 && view === "quad") return { ...await captureQuad(input, options), ...metadata };
+  const layout = computeSequenceLayout(view, count), tile = layout.tileWidth, height = 456;
+  const { THREE, renderer, scene } = input;
+  const doc = options.document ?? document;
+  const canvas = doc.createElement("canvas"); canvas.width = layout.width; canvas.height = layout.height;
+  const scratch = doc.createElement("canvas"); scratch.width = tile; scratch.height = height;
+  const ctx = canvas.getContext("2d"), pixelCtx = scratch.getContext("2d");
+  if (!ctx || !pixelCtx) throw new Error("2D capture canvas unavailable");
+  let restoreWorkspace: (() => void) | undefined, restoreRenderer: (() => void) | undefined;
+  let target: InstanceType<QuadCaptureInputs["THREE"]["WebGLRenderTarget"]> | undefined;
+  let focusSource: QuadCaptureResult["focusSource"] = "fallback";
+  try {
+    if (count > 1) restoreWorkspace = options.evaluator!.begin();
+    restoreRenderer = saveCaptureState(input, !!options.hideProps);
+    const evaluate = (t: number) => {
+      options.evaluator!.evaluate(t); input.model.updateMatrixWorld(true); scene.updateMatrixWorld(true);
+      // Evaluators may update clip-owned prop/helper visibility while applying a pose.
+      for (const object of [...input.helpers, ...(options.hideProps ? input.props : [])]) object.visible = false;
+    };
+    if (count > 1) evaluate(timing.times[0]!);
+    const focus = captureFocus(input); focusSource = focus.source;
+    const cameras = captureCameras(input, focus, tile, height);
+    const angles = view === "quad" ? [0, 1, 2, 3] : view === "front_side" ? [1, 2] : [view === "front" ? 1 : view === "side" ? 2 : view === "top" ? 3 : 0];
+    target = new THREE.WebGLRenderTarget(tile, height);
+    const pixels = new Uint8Array(tile * height * 4), image = pixelCtx.createImageData(tile, height);
+    ctx.fillStyle = "#16181d"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#e7e7e4"; ctx.font = "600 18px system-ui";
+    ctx.fillText([options.packId, options.clipKey, view, count + " frames", "hide_props=" + !!options.hideProps].filter(Boolean).join(" · "), 16, 29, canvas.width - 32);
+    renderer.autoClear = true; renderer.setScissorTest(false);
+    for (let frame = 0; frame < count; frame++) {
+      if (frame > 0) evaluate(timing.times[frame]!);
+      const bx = frame % layout.cols * layout.blockWidth, by = 48 + Math.floor(frame / layout.cols) * layout.blockHeight;
+      for (const [angle, index] of angles.entries()) {
+        target.viewport.set(0, 0, tile, height); renderer.setRenderTarget(target);
+        renderer.setClearColor(0x16181d, 1); renderer.clear();
+        if (index === 0) {
+          const aspect = input.camera.aspect ?? tile / height;
+          const w = Math.min(tile, height * aspect), h = Math.min(height, tile / aspect);
+          target.viewport.set((tile - w) / 2, (height - h) / 2, w, h); renderer.setRenderTarget(target);
+        }
+        renderer.render(scene, cameras[index]!);
+        readCaptureTile(renderer, target, tile, height, pixels, image, pixelCtx);
+        const x = bx + (view === "quad" ? angle % 2 : angle) * tile;
+        const y = by + (view === "quad" ? Math.floor(angle / 2) * 480 : 0);
+        ctx.fillStyle = "#a2a6ad"; ctx.font = "500 14px system-ui";
+        ctx.fillText("#" + String(frame + 1).padStart(2, "0") + " t=" + timing.frameTimesS[frame]!.toFixed(2) + "s · " + options.labels[index], x + 12, y + 17);
+        ctx.drawImage(scratch, x, y + 24);
+      }
+    }
+  } finally {
+    try { target?.dispose(); } finally {
+      try { restoreRenderer?.(); } finally { restoreWorkspace?.(); }
+    }
+  }
+  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("PNG encoding failed")), "image/png"));
+  return { blob, width: canvas.width, height: canvas.height, hideProps: !!options.hideProps, focusSource, ...metadata };
+}

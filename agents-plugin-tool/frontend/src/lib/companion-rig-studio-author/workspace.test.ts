@@ -1,87 +1,11 @@
+import { Element, Events, tick, deferred, asset, fixture } from "./workspace-fixture.test.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
 import * as engine from "../../companion-clip-v2.ts";
-import { mountStudioWorkspace } from "./workspace.ts";
 import { recompileStudioAsset } from "./asset.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { StudioBridge, StudioItem } from "./bridge.ts";
 
-class Element {
-  children: Element[] = []; hidden = false; textContent = ""; value = ""; className = ""; disabled = false; src = "";
-  dataset = {}; style = { setProperty() {} }; classList = { toggle() {}, add() {}, remove() {}, contains() { return false; } };
-  listeners = new Map<string, (event: unknown) => void>();
-  contentWindow = { postMessage: (data: unknown) => { this.messages.push(data); } }; messages: unknown[] = [];
-  append(...nodes: Element[]) { this.children.push(...nodes); }
-  replaceChildren(...nodes: Element[]) { this.children = nodes; }
-  setAttribute() {} removeAttribute(name: string) { if (name === "src") this.src = ""; } addEventListener(name: string, fn: (event: unknown) => void) { this.listeners.set(name, fn); }
-}
-class Events {
-  static all: Events[] = [];
-  closed = false;
-  listeners = new Map<string, (event: { data: string }) => void>();
-  constructor() { Events.all.push(this); }
-  addEventListener(name: string, fn: (event: { data: string }) => void) { this.listeners.set(name, fn); }
-  emit(name: string, data = {}) { this.listeners.get(name)?.({ data: JSON.stringify(data) }); }
-  close() { this.closed = true; }
-}
-const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
-async function asset(key = "hips", amount = 0): Promise<StudioAsset> {
-  const raw = JSON.stringify({ schema: "ws-companion-clip/v2", key, dur: 2, loop: [0, 2],
-    steps: [["at", 0], ["mark", "keep"], ["hips", ["pos_of", "hips"], { offset: [amount, 0, 0] }]] });
-  const closure = await engine.loadClipClosure(key, async () => raw);
-  return { engine, document: engine.validateClipV2(raw).document, program: engine.compileClosure(closure), duration: 2, loop: [0, 2000] };
-}
-type History = StudioBridge["history"] & { undo(): unknown; redo(): unknown; getDebugState(): { undoCount: number }; cloneItemSlice(item: StudioItem): StudioItem };
-async function fixture() {
-  const nodes = new Map<string, Element>(), messages = new Map<string, (event: unknown) => void>();
-  const node = (id: string) => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id)!; };
-  const timers = new Map<number, () => void>(); let timer = 0;
-  const doc = { getElementById: node, createElement: () => new Element(), querySelectorAll: () => [] };
-  Object.assign(globalThis, { requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 0; }, document: doc, location: { origin: "http://studio.test" }, EventSource: Events,
-    clearTimeout: (id: number) => timers.delete(id),
-    window: { addEventListener: (name: string, fn: (event: unknown) => void) => messages.set(name, fn), setTimeout: (fn: () => void) => { timers.set(++timer, fn); return timer; } } });
-  const first = await asset();
-  const state: StudioBridge["state"] = { packInfo: { id: "one", renderer: "vrm" }, manifest: {}, rev: "r0", items: new Map(), selectedKey: "hips", selectedKfIdx: 0,
-    playTime: .4, v2Total: 14.4, playing: false, saving: false, calibrationDirty: false, inspectorTab: "clip", boot: { stdRefs: [] } };
-  state.items.set("hips", { key: "hips", kind: "clip-v2", clip: first.document, v2Asset: first, saved: true });
-  const C = {} as { rigStudioHistory: { createHistoryManager(options: unknown): History; cloneItemSlice(item: StudioItem): StudioItem } };
-  runInNewContext(readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio-history.js", import.meta.url), "utf8"), { window: { WsCompanion: C }, setTimeout, clearTimeout });
-  const history = C.rigStudioHistory.createHistoryManager({ getItems: () => state.items, getCalibration: () => ({}), getSelection: () => ({ selectedKey: state.selectedKey }) });
-  history.cloneItemSlice = C.rigStudioHistory.cloneItemSlice;
-  const banners: string[] = [], bannerOptions: { error?: boolean; reload?: boolean }[] = [], contexts: Record<string, unknown>[] = [];
-  const get = () => state.items.get(state.selectedKey)!;
-  let catalog: () => Promise<unknown> = async () => ({ packs: [{ id: state.packInfo!.id, rev: state.rev }] });
-  let manifest: () => Promise<unknown> = async () => ({ clips_v2: { actions: [] } });
-  const requests: string[] = [];
-  Object.assign(globalThis, { fetch: async (url: string, options?: { body?: string }) => {
-    requests.push(url);
-    if (url === "/api/companion/packs") return { ok: true, json: catalog };
-    if (url === "/api/companion/studio/session") return { ok: true, json: async () => ({ reply_id: "session", frame_url: "/s/session?studio=1" }) };
-    if (url.startsWith("/agents/")) return { ok: true, json: async () => ({ id: "session", status: "idle", process: !url.endsWith("/stop"), can_control: true, safe_stop: true }) };
-    if (url.endsWith("/context")) contexts.push(JSON.parse(options!.body!) as Record<string, unknown>);
-    return { ok: true, json: manifest };
-  } });
-  const S = { state, history, ui: { inspBody: new Element(), inspHead: new Element(), lane: new Element(), railScroll: new Element() },
-    isPackAuthorable: () => ({ ok: true }), getSelectedItem: get, showBanner: (text: string, options: { error?: boolean; reload?: boolean }) => { banners.push(text); bannerOptions.push(options); }, showToast() {},
-    syncTopBar() {}, renderRail() {}, renderTimeline() {}, renderInspector() {}, renderExpoStrip() {}, evaluateCurrentPose() {}, updateTimelineTimeReadout() {}, setPlaying() {},
-    async selectClip(key: string) { state.selectedKey = key; }, async loadPackAndBoot() {},
-    stage: { setAuthorGizmo() {}, getAuthorBasis: () => ({ rotation: [0, 0, 0, 1] }), getAuthorEdit: () => ({ kind: "world-delta", delta: [.1, 0, 0] }) },
-    saveDirtyBatch: async (scope = "all") => {
-      for (const item of state.items.values()) if (scope === "all" || item.kind === "clip-v2") history.recordSavedItem(item);
-      if (scope === "all") state.calibrationDirty = false;
-    }
-  } as unknown as StudioBridge;
-  let open: (pack: { id: string }, key: string) => Promise<StudioAsset> = async (_pack, key) => asset(key);
-  const workspace = mountStudioWorkspace(S, { open: (pack, key) => open(pack, key) }); S.author = workspace;
-  history.recordSavedItem(get());
-  await workspace.pack(); workspace.selection();
-  return { S, workspace, history, state, get, banners, bannerOptions, contexts, nodes, messages, requests,
-    async timers() { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); await tick(); },
-    event: () => Events.all.at(-1)!, catalog(fn: typeof catalog) { catalog = fn; }, manifest(fn: typeof manifest) { manifest = fn; }, open(fn: typeof open) { open = fn; } };
-}
 
 test("initial stream reconciliation closes the catalog gap, preserves dirty AST, and cannot roll back a fresh SSE revision", async () => {
   const f = await fixture();
@@ -160,6 +84,7 @@ test("initial SSE open reconciles, and a deferred old-pack fetch cannot mutate a
 
 test("old ACK cannot drain a new active gesture; release resumes and before-send settles latest context", async () => {
   const f = await fixture(), ack = deferred<void>(); let count = 0;
+  f.workspace.setAutoKey!(true);
   f.get().clip = recompileStudioAsset(f.get().v2Asset!, (await asset("hips", .1)).document).document;
   f.history.syncItemDirty(f.get());
   f.S.saveDirtyBatch = async () => {
@@ -178,14 +103,16 @@ test("old ACK cannot drain a new active gesture; release resumes and before-send
   assert.ok(f.contexts.length);
   assert.equal(f.contexts.at(-1)!.playhead_s, .4);
   const tweaks = f.contexts.at(-1)!.recent_user_tweaks as { before: number; after: number }[];
-  assert.equal(tweaks.length, 1, "a completed gizmo gesture is one context tweak");
-  assert.equal(tweaks[0]!.before, .1); assert.equal(tweaks[0]!.after, .2);
+  assert.equal(f.workspace.getDraftPoseState!().dirty, false);
+  assert.ok(tweaks.length <= 16, "committed key insertion keeps context bounded");
+  const committed = f.get().clip!.steps.filter(step => step[0] === "hips").at(-1)!;
+  assert.equal((committed[2] as { offset: number[] }).offset[0], .2, "Auto-Key commits the dragged expression offset");
   assert.deepEqual(frame.messages.at(-1), { wsCompanionCompact: "before-send-ack", reqId: "now", ok: true, error: undefined });
   assert.equal("root" in f.contexts.at(-1)!, false);
   assert.equal("last_validation_error" in f.contexts.at(-1)!, false);
 });
 
-test("a gizmo drag keeps writing to the clip it began on, even if the selection changes mid-drag", async () => {
+test("switching clips during a draft gizmo drag discards it without editing either clip", async () => {
   const f = await fixture();
   const other = await asset("other", 0);
   f.state.items.set("other", { key: "other", kind: "clip-v2", clip: other.document, v2Asset: other, saved: true });
@@ -196,7 +123,8 @@ test("a gizmo drag keeps writing to the clip it began on, even if the selection 
   f.state.selectedKey = "other";
   f.workspace.gizmoMove();
   f.workspace.gizmoState(false);
-  assert.notEqual(JSON.stringify(f.state.items.get("hips")!.clip), before, "the drag edited the clip it started on");
+  assert.equal(JSON.stringify(f.state.items.get("hips")!.clip), before, "the uncommitted drag is discarded");
+  assert.equal(f.workspace.getDraftPoseState!().dirty, false);
   assert.equal(JSON.stringify(f.state.items.get("other")!.clip), otherBefore, "the newly selected clip is untouched");
 });
 
@@ -210,6 +138,102 @@ test("gizmo edits preserve a partial loop in the submitted clip payload", async 
   const body = f.workspace.buildPayload(item);
   assert.deepEqual(body.clip.loop, [.85, 2.2]);
   assert.equal(body.entry.loop, true);
+});
+
+test("seeking to another timeline group rebinds gizmo edits and selected context", async () => {
+  const f = await fixture();
+  const item = f.get();
+  const document = engine.validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "hips", dur: 3, loop: [0, 3],
+    steps: [["at", 0], ["mark", "first"], ["hips", ["pos_of", "hips"], { offset: [0, 0, 0] }],
+      ["at", 1.1], ["mark", "second"], ["hips", ["pos_of", "hips"], { offset: [.2, 0, 0] }]] })).document;
+  item.v2Asset = recompileStudioAsset(item.v2Asset!, document);
+  item.clip = item.v2Asset.document;
+  f.history.syncItemDirty(item);
+  f.workspace.pose();
+  f.event().emit("studio-preview", { pack_id: "one", issued_ms: Date.now(), id: "seek-group", action: "seek", time_sec: 1.2 });
+  await f.workspace.flush(); await f.timers();
+  assert.equal(f.contexts.at(-1)!.selected_at_s, 1.1);
+  f.workspace.setAutoKey!(true);
+  f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false);
+  const cues = item.clip!.steps.filter(step => step[0] === "hips");
+  assert.equal((cues[0]![2] as { offset: number[] }).offset[0], 0, "the old timeline group remains unchanged");
+  assert.equal((cues[1]![2] as { offset: number[] }).offset[0], .2, "the selected cue remains the source group");
+  const latestOffset = (cues.at(-1)![2] as { offset: number[] }).offset[0] ?? NaN;
+  assert.ok(Math.abs(latestOffset - .3) < 1e-10, "the active timeline group receives the drag");
+});
+
+test("wrapped gizmo offsets are recorded and coalesce on the next drag", async () => {
+  const f = await fixture();
+  const item = f.get();
+  const document = engine.validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "hips", dur: 2, loop: [0, 2],
+    steps: [["at", 0], ["mark", "keep"], ["hips", ["pos_of", "hips"], { offset: [["osc", .1, 1], 0, 0] }]] })).document;
+  item.v2Asset = recompileStudioAsset(item.v2Asset!, document);
+  item.clip = item.v2Asset.document;
+  f.history.syncItemDirty(item);
+  f.workspace.setAutoKey!(true);
+  f.workspace.pose(); f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false); await f.timers();
+  const firstTweaks = f.contexts.at(-1)!.recent_user_tweaks as { path: string; before: number; after: number }[];
+  assert.ok(firstTweaks.some(tweak => tweak.path.endsWith("offset[2][0]") && tweak.before === 0 && Math.abs(tweak.after - .1) < 1e-10));
+  f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false); await f.timers();
+  const secondTweaks = f.contexts.at(-1)!.recent_user_tweaks as { path: string; before: number; after: number }[];
+  assert.equal(secondTweaks.length, 2, "two drags record one changed component each");
+  assert.equal(secondTweaks.filter(tweak => tweak.path.endsWith("offset[2][0]")).length, 2);
+  const latestCue = item.clip!.steps.filter(step => step[0] === "hips").at(-1)!;
+  const offset = (latestCue[2] as { offset: unknown }).offset;
+  assert.deepEqual(offset, ["add", [["osc", .1, 1], 0, 0], [.2, 0, 0]]);
+});
+
+test("wrapped-offset recording follows the edited cue when another cue shares its base expression", async () => {
+  const f = await fixture();
+  const item = f.get();
+  const base = [["osc", .1, 1], 0, 0];
+  const document = engine.validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "hips", dur: 2, loop: [0, 2],
+    steps: [["at", 0], ["hips", ["pos_of", "hips"], { offset: ["add", base, [.1, 0, 0]] }],
+      ["at", 1], ["hips", ["pos_of", "hips"], { offset: base }]] })).document;
+  item.v2Asset = recompileStudioAsset(item.v2Asset!, document);
+  item.clip = item.v2Asset.document;
+  f.history.syncItemDirty(item);
+  f.state.playTime = 1;
+  f.workspace.pose();
+  f.workspace.setAutoKey!(true);
+  f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false); await f.timers();
+  const tweaks = f.contexts.at(-1)!.recent_user_tweaks as { path: string; before: number; after: number }[];
+  assert.ok(tweaks.some(tweak => tweak.path.endsWith("offset[2][0]") && tweak.before === 0 && Math.abs(tweak.after - .1) < 1e-10));
+  const firstCue = item.clip!.steps[1]![2] as { offset: unknown };
+  assert.deepEqual(firstCue.offset, ["add", base, [.1, 0, 0]], "the existing wrapped cue remains untouched");
+});
+
+for (const playTime of [0, .4]) test(`clicking a cue at the current playhead keeps that exact cue selected for gizmo edits at t=${playTime}`, async () => {
+  const f = await fixture();
+  const item = f.get();
+  const base = [["osc", .1, 1], 0, 0];
+  const document = engine.validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "hips", dur: 2, loop: [0, 2],
+    steps: [["at", 0], ["hips", ["pos_of", "hips"], { offset: [0, 0, 0] }],
+      ["hips", ["pos_of", "hips"], { offset: base }]] })).document;
+  item.v2Asset = recompileStudioAsset(item.v2Asset!, document);
+  item.clip = item.v2Asset.document;
+  f.history.syncItemDirty(item);
+  f.state.playTime = playTime;
+  f.workspace.inspector();
+  const secondCue = Array.from(f.S.ui.inspBody.querySelectorAll(".rsa-cue-title"))
+    .map(button => button as unknown as Element)
+    .find(button => button.closest(".rsa-cue")?.dataset.step === "2");
+  assert.ok(secondCue, "the second cue is rendered at the current playhead group");
+  secondCue!.listeners.get("click")!({});
+  f.workspace.setAutoKey!(true);
+  f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false); await f.timers();
+  const tweaks = f.contexts.at(-1)!.recent_user_tweaks as { path: string; before: number; after: number }[];
+  assert.ok(tweaks.some(tweak => tweak.path.endsWith("offset[2][0]") && tweak.before === 0 && Math.abs(tweak.after - .1) < 1e-10));
+  const cues = item.clip!.steps.filter(step => step[0] === "hips");
+  if (playTime === 0) {
+    assert.equal(cues.length, 1, "same-group replacement collapses the edited channel");
+    assert.deepEqual((cues[0]![2] as { offset: unknown }).offset, ["add", base, [.1, 0, 0]]);
+  } else {
+    assert.equal((cues[0]![2] as { offset: number[] }).offset[0], 0);
+    assert.deepEqual((cues[1]![2] as { offset: unknown }).offset, base);
+    assert.deepEqual((cues.at(-1)![2] as { offset: unknown }).offset, ["add", base, [.1, 0, 0]],
+      "the clicked cue supplies the new keyframe");
+  }
 });
 
 test("toggleLoop remembers partial ranges, clamps them after duration shrink, and falls back without one", async () => {

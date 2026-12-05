@@ -28,16 +28,19 @@ type companionStudioBinding struct {
 	observed   map[string]companionStudioFile
 	// previewWaiters wakes studio.preview callers when the browser acks a command.
 	previewWaiters map[string]chan struct{}
+	captureWaiters map[string]*companionStudioCaptureWaiter
+	lastCapture    *CompanionStudioCaptureMetadata
 }
 
 // Ephemeral Studio data has no recovery store; Type 5 pack files are authoritative.
 type companionStudioState struct {
-	sessionMu sync.Mutex
-	syncMu    sync.Mutex
-	mu        sync.Mutex
-	byPack    map[string]*companionStudioBinding
-	byReply   map[string]*companionStudioBinding
-	events    map[string]*companionStudioEventHub
+	sessionMu    sync.Mutex
+	syncMu       sync.Mutex
+	mu           sync.Mutex
+	byPack       map[string]*companionStudioBinding
+	byReply      map[string]*companionStudioBinding
+	events       map[string]*companionStudioEventHub
+	captureTimer func(time.Duration) (<-chan time.Time, func())
 }
 
 // SetCompanionStudioSession installs the hosted-session provider; nil removes it.
@@ -72,6 +75,7 @@ func (d *Daemon) companionStudioStopGrace() time.Duration {
 func (d *Daemon) registerCompanionStudioRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(companionStudioRoute+"/session", d.handleCompanionStudioSession)
 	mux.HandleFunc(companionStudioRoute+"/context", d.handleCompanionStudioContext)
+	mux.HandleFunc(companionStudioRoute+"/capture", d.handleCompanionStudioCapture)
 	mux.HandleFunc(companionStudioRoute+"/events", d.handleCompanionStudioEvents)
 	mux.HandleFunc(companionPacksRoute+"/{id}/fork-local", d.handleCompanionPackFork)
 	mux.HandleFunc(companionPacksRoute+"/{id}/clips-v2/unpack", d.handleCompanionPackUnpack)
@@ -171,6 +175,13 @@ func (d *Daemon) handleCompanionStudioSession(w http.ResponseWriter, r *http.Req
 		binding = &companionStudioBinding{}
 	} else {
 		delete(state.byReply, binding.session.ReplyID)
+		if binding.session != session {
+			binding.lastCapture = nil
+			for _, waiter := range binding.captureWaiters {
+				waiter.done <- CompanionStudioCaptureResult{Note: "Studio session changed"}
+			}
+			binding.captureWaiters = nil
+		}
 	}
 	binding.session = session
 	state.byPack[req.PackID], state.byReply[session.ReplyID] = binding, binding

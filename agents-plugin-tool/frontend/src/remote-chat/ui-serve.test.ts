@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { RemoteRequestError } from "./adapters.ts";
+import { createModals } from "./ui-modals.ts";
 import { createServe, exposureGroups, safePairingSVG } from "./ui-serve.ts";
 import type { CFDeployStatus, ContactSession, MountOptions, ServeStatusView } from "./types.ts";
 
@@ -38,6 +39,7 @@ class NodeFixture extends EventTarget {
       ...node.querySelectorAll(selector),
     ]);
   }
+  focus() {}
   click() { if (!this.disabled) this.dispatchEvent(new Event("click")); }
 }
 function node(tag: string, attributes: Record<string, string> = {}, children: NodeFixture[] = [], namespace = ns) {
@@ -549,4 +551,48 @@ test("conflicting representative metadata resolves by values before session IDs"
   assert.deepEqual(exposureGroups(members.map((c, i) => ({ ...c, session_reply_id: String(9 - i) }))).map(g => ({
     name: g.name, trees: g.worktrees.map(w => ({ name: w.name, dir: w.dir, root: w.root })),
   })), [{ name: "Repo", trees: [{ name: "feature", dir: "Adir", root: true }] }]);
+});
+
+test("remote-wakeable stopped sessions remain exposed while ordinary stopped sessions are omitted", (t) => {
+  const f = serveFixture(t);
+  f.setContacts([
+    contact("wake", { status: "stopped", turn_state: "stopped", remote_wakeable: true }),
+    contact("ordinary", { status: "stopped" }),
+    contact("explicit-false", { turn_state: "stopped", remote_wakeable: false }),
+    contact("delivery-stopped", { delivery_mode: "stopped" }),
+  ]);
+  f.serve.updateSessions();
+  const side = f.serve.sidebarElement as unknown as NodeFixture;
+  assert.equal(side.querySelectorAll(".rc-serve-session").length, 1);
+  const toggle = side.querySelectorAll("input")[0]! as NodeFixture & { checked: boolean };
+  assert.equal(toggle.disabled, false);
+});
+
+
+test("group picker allows wakeable stopped sessions and keeps host, membership and eligibility filters", (t) => {
+  const root = node("div"); root.ownerDocument = documentFixture();
+  const contacts = [
+    contact("wake", { remote_wakeable: true, status: "stopped", turn_state: "stopped" }),
+    contact("active"),
+    contact("ordinary", { status: "stopped" }),
+    contact("false", { remote_wakeable: false, delivery_mode: "stopped" }),
+    contact("ineligible", { remote_wakeable: true, delivery_mode: "ineligible" }),
+    contact("existing", { remote_wakeable: true, status: "stopped" }),
+    contact("remote-wake", { host_id: "remote", remote_wakeable: true, status: "stopped", binding_mode: "remote_bound" }),
+    contact("remote-unbound", { host_id: "remote", remote_wakeable: true, status: "stopped" }),
+    contact("unpaired", { host_id: "unpaired", remote_wakeable: true, status: "stopped", binding_mode: "remote_bound" }),
+  ].map(c => ({ ...c, session_label: c.session_reply_id }));
+  const options = { broker: {
+    listHosts: () => [
+      { host_id: "desk", is_local: true, status: "local" },
+      { host_id: "remote", host_name: "Remote", status: "paired" },
+      { host_id: "unpaired", status: "unpaired" },
+    ],
+    listContacts: () => contacts,
+    getConversation: () => ({ members: [{ host_id: "desk", session_reply_id: "existing" }] }),
+  } } as unknown as MountOptions;
+  const modals = createModals(root as unknown as HTMLElement, options, "desktop", text => text, () => {});
+  t.after(() => modals.close());
+  modals.picker("group");
+  assert.deepEqual(root.querySelectorAll(".rc-ab-label").map(n => n.textContent), ["wake", "active", "remote-wake"]);
 });

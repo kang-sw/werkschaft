@@ -32,6 +32,8 @@
 //   hourRange [start, end) in local hours (wrapping past midnight when
 //   start > end). Set `disabled: true` to switch an entry off.
 
+// Pack authors can opt into stock wave/point/headrub/coffee/cheer gestures
+// by setting gesture to the clip name once polished for their pack.
 export const SCENARIOS = {
   idle_roam: {
     on: ["session.idle", "idle.long"],
@@ -57,7 +59,6 @@ export const SCENARIOS = {
     cooldownMs: 900,
     durationMs: 2400,
     pose: "stand",
-    gesture: "point",
     expression: "oo",
     gaze: "whiteboard-ask",
     stage: "hop-bounce",
@@ -88,7 +89,6 @@ export const SCENARIOS = {
     cooldownMs: 1000,
     durationMs: 2100,
     pose: "stand",
-    gesture: "headrub",
     expression: "cry",
     gaze: "down",
   },
@@ -98,7 +98,6 @@ export const SCENARIOS = {
     cooldownMs: 1000,
     durationMs: 1400,
     pose: "stand",
-    gesture: "wave",
     expression: "happy",
     stage: "double-hop",
     fx: "sparkle",
@@ -163,7 +162,6 @@ export const SCENARIOS = {
     priority: 52,
     durationMs: 1600,
     pose: "stand",
-    gesture: "wave",
     expression: "happy",
     gaze: "rail-alert",
   },

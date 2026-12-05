@@ -539,3 +539,7 @@
 .ws-companion-restore-btn svg { width: 18px; height: 18px; }
 .ws-companion-restore-btn:hover { background: var(--wb-card); color: var(--wb-fg); }
 .ws-companion-restore-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+.ws-companion-remote[aria-pressed="true"] { opacity: 1; color: var(--wb-primary); background: var(--wb-muted); }
+.ws-companion-remote-note { position: fixed; bottom: 38px; left: 12px; max-width: min(420px, calc(100vw - 24px)); padding: 12px; border-radius: var(--wb-radius); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); z-index: 10000; }
+.ws-companion-remote-note button { border: 0; background: transparent; color: inherit; margin-left: 8px; cursor: pointer; }

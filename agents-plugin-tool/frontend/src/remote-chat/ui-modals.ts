@@ -164,7 +164,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       const list = el(doc, "div", "rc-stack");
       for (const host of broker.listHosts()) {
         if (!host.is_local && host.status !== "paired") continue;
-        const entries = broker.listContacts().filter((c) => c.host_id === host.host_id && !stopped(c) && c.delivery_mode !== "ineligible"
+        const entries = broker.listContacts().filter((c) => c.host_id === host.host_id && (!stopped(c) || c.remote_wakeable === true) && c.delivery_mode !== "ineligible"
           && !existing.has(memberKey(c)) && (host.is_local || c.binding_mode === "remote_bound"));
         if (!entries.length) continue;
         const group = el(doc, "fieldset", "rc-serve-card");

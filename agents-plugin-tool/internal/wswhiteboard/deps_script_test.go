@@ -25,9 +25,9 @@ function setTimeout(fn,ms){const id=++next;timers.set(id,{fn,at:now+ms});return 
 function clearTimeout(id){timers.delete(id);}
 function tick(ms){now+=ms;for(const [id,t] of [...timers])if(t.at<=now){timers.delete(id);t.fn();}}
 class E {
- constructor(cls,parent=null){this.cls=cls;this.parent=parent;this.children=[];if(parent)parent.children.push(this);this.attrs={};this.style={setProperty(k,v){this[k]=v;}};this.classes=new Set();this.classList={toggle:(k,on)=>on?this.classes.add(k):this.classes.delete(k)};this.hidden=cls==='pop';this.isConnected=true;this.rect={left:100,top:100,bottom:122,width:22,height:22};}
+ constructor(cls,parent=null){this.cls=cls;this.topicState=false;this.parent=parent;this.children=[];if(parent)parent.children.push(this);this.attrs={};this.style={setProperty(k,v){this[k]=v;}};this.classes=new Set();this.classList={toggle:(k,on)=>on?this.classes.add(k):this.classes.delete(k)};this.hidden=cls==='pop';this.isConnected=true;this.rect={left:100,top:100,bottom:122,width:22,height:22};}
  contains(n){for(;n;n=n.parent)if(n===this)return true;return false;}
- closest(s){for(let n=this;n;n=n.parent){if(s==='.dw'&&n.cls==='dw')return n;if(s==='.dw .dbtn'&&n.cls==='dbtn'&&n.parent.cls==='dw')return n;if(s==='a'&&n.cls==='a')return n;}return null;}
+ closest(s){for(let n=this;n;n=n.parent){if(s==='.dw'&&n.cls==='dw')return n;if(s==='.dw .dbtn'&&n.cls==='dbtn'&&n.parent.cls==='dw')return n;if(s==='.topic-state'&&n.topicState)return n;if(s==='a'&&n.cls==='a')return n;}return null;}
  querySelector(s){return this.children.find(n=>'.'+n.cls===s)||null;}
  setAttribute(k,v){this.attrs[k]=v;}
  getBoundingClientRect(){this.measured=(this.measured||0)+1;return this.rect;}
@@ -39,7 +39,9 @@ var document={activeElement:null,addEventListener(type,fn,capture){(listeners[ty
 var window={innerWidth:1024,innerHeight:768,addEventListener(type,fn){(winListeners[type]||=[]).push(fn);}};
 function fire(type,target,extra={}){const e={target,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...extra};for(const fn of listeners[type]||[])fn(e);return e;}
 function fixture(){const w=new E('dw'),b=new E('dbtn',w),p=new E('pop',w),a=new E('a',p);p.rect={width:318,height:220};return {w,b,p,a};}
+function stateFixture(){const state=new E('dw'),pill=new E('wb-state-pill',state),p=new E('pop',state);state.topicState=true;p.rect={width:318,height:220};return {w:state,state,pill,p};}
 function state(f,open){assert.equal(f.p.hidden,!open);assert.equal(f.b.attrs['aria-expanded']||'false',String(open));if(f.p.showPopover)assert.equal(f.p.nativeOpen,open);}
+function popState(f,open){assert.equal(f.p.hidden,!open);}
 function nativeFixture(){
  const f=fixture();f.p.nativeOpen=false;f.p.shown=0;f.p.hiddenCalls=0;
  f.p.matches=s=>{assert.equal(s,':popover-open');if(f.p.unsupportedPseudo)throw new SyntaxError('unsupported pseudo-class');return f.p.nativeOpen;};
@@ -60,6 +62,18 @@ let e=fire('click',f.b);assert(e.prevented&&e.stopped);state(f,true);
 document.activeElement=null;fire('mouseout',f.w,{relatedTarget:outside});tick(200);state(f,true);
 fire('click',outside);state(f,false);
 fire('click',f.b);state(f,true);fire('click',f.b);state(f,false);
+// Topic-state badges are hover-only: focus cannot pin or open the status tip,
+// mouse leave closes it even while the badge retains focus, and folding starts
+// with an immediate dismissal on pointerdown/click.
+const sf=stateFixture(), ss={p:sf.p,b:sf.pill};
+fire('mouseover',sf.state);tick(120);popState(ss,true);
+sf.state.focus();popState(ss,false);
+fire('mouseover',sf.state);tick(120);popState(ss,true);
+fire('mouseout',sf.state,{relatedTarget:outside});tick(160);popState(ss,false);
+fire('mouseover',sf.state);tick(120);popState(ss,true);
+document.activeElement=sf.state;fire('pointerdown',sf.state);popState(ss,false);
+document.activeElement=sf.state;fire('click',sf.state);popState(ss,false);
+// Dependency focus and click pinning remain unchanged.
 f.b.focus();f.a.focus();e=fire('keydown',f.a,{key:'Escape'});assert(e.prevented&&e.stopped);state(f,false);assert.equal(document.activeElement,f.b);
 fire('focusout',f.b,{relatedTarget:outside});document.activeElement=outside;tick(200);state(f,false);
 f.b.focus();document.activeElement=f.a;fire('focusout',f.b,{relatedTarget:f.a});tick(200);state(f,true);

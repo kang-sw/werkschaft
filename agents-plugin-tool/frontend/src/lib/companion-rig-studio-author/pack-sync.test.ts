@@ -7,49 +7,15 @@ import { convertV1Clip, createNewV2Clip } from "./pack-sync.ts";
 import type { ClipMutationContext } from "./pack-sync.ts";
 import { mountStudioDrawer } from "./drawer.ts";
 import { mountStudioWorkspace } from "./workspace.ts";
+import { Element as WorkspaceElement } from "./workspace-fixture.test.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { DrawerMode, StudioBridge, StudioItem } from "./bridge.ts";
 
-class Element {
-  children: Element[] = [];
-  parent: Element | null = null;
-  hidden = false;
-  textContent = "";
-  value = "";
-  checked = false;
-  className = "";
-  disabled = false;
-  dataset: Record<string, string> = {};
-  style = { bottom: "", left: "", setProperty() {} };
-  classList = {
-    set: new Set<string>(),
-    toggle(name: string, force?: boolean) {
-      if (force === undefined) {
-        if (this.set.has(name)) this.set.delete(name);
-        else this.set.add(name);
-      } else if (force) this.set.add(name);
-      else this.set.delete(name);
-    },
-    add(name: string) { this.set.add(name); },
-    remove(name: string) { this.set.delete(name); },
-    contains(name: string) { return this.set.has(name); },
-  };
-  listeners = new Map<string, (event: unknown) => void>();
-  contentWindow = { postMessage() {} };
-  append(...nodes: Element[]) {
-    for (const n of nodes) { n.parent = this; this.children.push(n); }
-  }
-  replaceChildren(...nodes: Element[]) {
-    for (const c of this.children) c.parent = null;
-    this.children = [];
-    this.append(...nodes);
-  }
-  setAttribute() {}
-  removeAttribute() {}
-  addEventListener(name: string, fn: (event: unknown) => void) { this.listeners.set(name, fn); }
+class Element extends WorkspaceElement {
+  override style = { bottom: "", left: "", setProperty() {} };
   contains(node: unknown): boolean {
-    if (node === this) return true;
-    return this.children.some(c => c.contains(node));
+    const visit = (current: WorkspaceElement): boolean => current === node || current.children.some(visit);
+    return visit(this);
   }
   click() { this.listeners.get("click")?.({ target: this, stopPropagation() {} }); }
 }
@@ -80,8 +46,11 @@ async function asset(key = "hips"): Promise<StudioAsset> {
 
 function setupDOM() {
   const nodes = new Map<string, Element>();
+  const allNodes = () => [...new Set([...nodes.values()].flatMap(root => [root, ...root.querySelectorAll("*")]))];
   const node = (id: string) => {
-    if (!nodes.has(id)) nodes.set(id, new Element());
+    const existing = allNodes().find(element => element.id === id);
+    if (existing) return existing;
+    if (!nodes.has(id)) { const element = new Element(); element.id = id; nodes.set(id, element); }
     return nodes.get(id)!;
   };
   // Mirror companion-rig-studio.tmpl drawer hierarchy for F3 visibility assertions.
@@ -97,10 +66,14 @@ function setupDOM() {
   drawerV1Body.hidden = true;
 
   const doc = {
+    body: new Element("body"),
+    activeElement: null as WorkspaceElement | null,
     getElementById: node,
-    createElement: () => new Element(),
-    querySelectorAll: () => [],
+    createElement: (tag: string) => new Element(tag),
+    querySelectorAll: (selector: string) => allNodes().filter(element => element.matches(selector)),
+    querySelector: (selector: string) => allNodes().find(element => element.matches(selector)) ?? null,
     addEventListener() {},
+    removeEventListener() {},
   };
   const win = {
     addEventListener() {},
@@ -119,6 +92,7 @@ function setupDOM() {
     window: win,
     location: { origin: "http://studio.test", hash: "" },
     EventSource: Events,
+    CSS: { escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, char => "\\" + char.codePointAt(0)!.toString(16) + " ") },
     clearTimeout() {},
     requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 0; },
   });

@@ -652,7 +652,6 @@ test("an FK wave owns its right arm during keyboard reach and the rail-alert des
       vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
     }
     C.loadClipEngine = async () => engine;
-    C.clipV2.allowStockArmClips = true; // explicit opt-in: stock arm clips are gated in live default
     for (const [factory, out] of [["createKeyboardReach", "reach"], ["createDeskArmLock", "lock"]]) {
       const create = C.vrmDeskMotion[factory];
       C.vrmDeskMotion[factory] = (...args) => {

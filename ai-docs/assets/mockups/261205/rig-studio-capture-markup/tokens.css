@@ -1,0 +1,62 @@
+/* Rig Studio clean v2 — tonal tokens (dashboard-style.md ladder). Dark default. */
+:root {
+  --wb-bg: #141518;
+  --d-shell-bg: #111216;
+  --wb-card: #1e2024;
+  --wb-muted: #2b2d32;
+  --wb-well: #16181c;
+  --wb-fg: #e7e7e4;
+  --wb-muted-fg: #a2a6ad;
+  --wb-dim: #6c707d;
+  --wb-primary: #7aa2ff;
+  --wb-primary-fg: #0c1424;
+  --wb-ok: #6cc39a;
+  --wb-warn: #e0a36c;
+  --wb-fail: #f0797e;
+  --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-tint: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+  --wb-radius: 12px;
+  --stage-bg: radial-gradient(ellipse at 50% 42%, #232732 0%, #181a21 62%, #121317 100%);
+  --fig: #3a3f4c;
+  --fig-edge: #565d70;
+  --grid: rgba(160, 170, 200, .22);
+  --bone: #c9cfdf;
+  --c-ik: #6ee7b7;
+  --c-pole: #f0b868;
+  --c-look: #c084fc;
+  --c-prop: #f472b6;
+  --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --z-panels: 40;
+  --z-popovers: 60;
+}
+
+html[data-theme="light"] {
+  --wb-bg: #f3f3f0;
+  --d-shell-bg: #e7e7e2;
+  --wb-card: #ffffff;
+  --wb-muted: #e9e8e3;
+  --wb-well: #eceae5;
+  --wb-fg: #1b1d21;
+  --wb-muted-fg: #5f646b;
+  --wb-dim: #8a8e96;
+  --wb-primary: #2b62d9;
+  --wb-primary-fg: #ffffff;
+  --wb-ok: #1d7348;
+  --wb-warn: #a35f00;
+  --wb-fail: #c0262d;
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+  --stage-bg: radial-gradient(ellipse at 50% 42%, #fbfbf8 0%, #e9eae5 68%, #dfe0da 100%);
+  --fig: #c9cdd8;
+  --fig-edge: #9aa1b3;
+  --grid: rgba(60, 70, 100, .22);
+  --bone: #3b4256;
+  --c-ik: #12905f;
+  --c-pole: #b26b14;
+  --c-look: #8b3fd1;
+  --c-prop: #cc2f84;
+}

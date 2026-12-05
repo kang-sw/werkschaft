@@ -328,7 +328,7 @@
       } else {
         if (bangDesc !== null) ctext.setAttribute("aria-description", bangDesc);
         if (typeof syncSendButtonLabel === "function") syncSendButtonLabel();
-        else if (csendBtn) { csendBtn.title = wsT("composer.send"); csendBtn.setAttribute("aria-label", wsT("composer.send")); }
+        else if (csendBtn) { csendBtn.title = wsT("js.composer.send"); csendBtn.setAttribute("aria-label", wsT("js.composer.send")); }
       }
     }
     bangPaint(on);

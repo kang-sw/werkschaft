@@ -1,6 +1,8 @@
 (function (C) {
   "use strict";
 
+  const TERRESTRIAL = new Set(["cloud", "ocean", "meadow", "city", "forest"]);
+
   const tints = {
     ocean: ["#507fa1", "#102d48"], midwater: ["#7399ac", "#0d3948"],
     meadow: ["#8eafaa", "#344d2a"], city: ["#8292ab", "#303649"],
@@ -16,6 +18,21 @@
     const doc = rail.ownerDocument;
     let bay, canvas, fallbackCanvas, list, stage, preset, pending, scrim = null;
     let fallbackSize = null;
+    let weatherUnsubscribe = null;
+    let stageVisible = false;
+    function stopWeather() {
+      weatherUnsubscribe?.();
+      weatherUnsubscribe = null;
+    }
+    function syncWeather() {
+      if (doc.hidden || !stage || !stageVisible || backend !== "legacy" || !TERRESTRIAL.has(preset)) { stopWeather(); return; }
+      if (weatherUnsubscribe) return;
+      stage.applyWeatherState?.(null);
+      if (!window.WsWeatherFeed?.subscribe) return;
+      weatherUnsubscribe = window.WsWeatherFeed.subscribe(snap => {
+        stage?.applyWeatherState?.(snap && snap.adapted ? snap.adapted : null);
+      });
+    }
     let generation = 0, canvasSwaps = 0;
     let backend = "off", tod, quality, view, mode = "bottom";
     const is3d = id => id === "colosseum" || id === "moraine";
@@ -57,6 +74,8 @@
     }
 
     function resetStage() {
+      stopWeather();
+      stageVisible = false;
       generation++;
       pending = null;
       stage?.dispose();
@@ -147,11 +166,13 @@
       const placed = place(target, nextMode);
       if (placed.moved) stage?.bind(list);
       if (changed) {
+        if (!TERRESTRIAL.has(preset)) stopWeather();
         stage?.setPreset(preset);
         paintFallback();
       }
       if (backend === "3d" && (optionsChanged || placed.modeChanged)) stage?.setOptions({ tod, quality, view, mode });
       else if (placed.modeChanged) stage?.setOptions?.({ mode });
+      syncWeather();
       if (stage || pending) return;
       // Retry a fallback only when the selected scene changes.
       if (fallbackCanvas && !changed) return;
@@ -187,8 +208,13 @@
             const module = await importModule(moduleURL);
             if (ticket !== generation) return;
             mountedMode = mode;
+            const onVisibility = next => {
+              if (ticket !== generation) return;
+              stageVisible = !!next;
+              syncWeather();
+            };
             handle = await module.mount({
-              bay: mountBay, canvas: mountCanvas, fallback: guardedFallback, isIdle, activity, mode: mountedMode
+              bay: mountBay, canvas: mountCanvas, fallback: guardedFallback, isIdle, activity, mode: mountedMode, onVisibility
             }, mountedPreset);
           }
           if (ticket !== generation) { handle?.dispose(); return; }
@@ -198,6 +224,10 @@
           if (mountedBackend === "3d" && (tod !== mountedTod || quality !== mountedQuality || view !== mountedView || mode !== mountedMode)) stage.setOptions({ tod, quality, view, mode });
           else if (mode !== mountedMode) stage.setOptions?.({ mode });
           stage.bind(list);
+          if (mountedBackend === "legacy") {
+            stageVisible = typeof stage.isVisible === "function" ? !!stage.isVisible() : true;
+          }
+          syncWeather();
         } catch (_) {
           if (ticket === generation) {
             resetStage();
@@ -209,6 +239,7 @@
       })();
     }
 
+    doc.addEventListener?.("visibilitychange", syncWeather);
     const observer = new MutationObserver(sync);
     observer.observe(rail, { attributes: true, attributeFilter: ["data-companion-dock", "style"] });
     return {
@@ -218,7 +249,7 @@
       },
       refresh() { stage?.refresh(); },
       wake() { stage?.wake(); },
-      dispose() { observer.disconnect(); clear(); }
+      dispose() { doc.removeEventListener?.("visibilitychange", syncWeather); observer.disconnect(); clear(); }
     };
   };
 })(window.WsCompanion);

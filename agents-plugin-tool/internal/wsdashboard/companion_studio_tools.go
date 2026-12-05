@@ -35,6 +35,8 @@ type CompanionStudioUnpackResult struct {
 
 // CompanionStudioSelection is the last browser-reported Studio selection.
 type CompanionStudioSelection struct {
+	companionStudioAwareness
+	SelectedAt       float64                `json:"selected_at_s"`
 	SelectionState   string                 `json:"selection_state"`
 	ClipKey          string                 `json:"clip_key"`
 	ClipPath         string                 `json:"clip_path"`
@@ -53,17 +55,18 @@ type CompanionStudioSelection struct {
 // CompanionStudioInspect is the read-only studio.inspect snapshot. It is built
 // from memory only: the published pack snapshot and the browser's last report.
 type CompanionStudioInspect struct {
-	PackID           string                   `json:"pack_id"`
-	PackDir          string                   `json:"pack_dir"`
-	PackRev          string                   `json:"pack_rev"`
-	LocalClips       []string                 `json:"local_clips_v2"`
-	CatalogActions   []string                 `json:"catalog_v2_actions"`
-	ClipCatalog      bool                     `json:"pack_json_clip_catalog"`
-	StateMachineJS   bool                     `json:"state_machine_js"`
-	BrowserConnected bool                     `json:"browser_connected"`
-	Selection        CompanionStudioSelection `json:"selection"`
-	VRM              *companionStudioVRM      `json:"vrm"`
-	FileErrors       []string                 `json:"file_validation_errors"`
+	LastCapture      *CompanionStudioCaptureMetadata `json:"last_capture,omitempty"`
+	PackID           string                          `json:"pack_id"`
+	PackDir          string                          `json:"pack_dir"`
+	PackRev          string                          `json:"pack_rev"`
+	LocalClips       []string                        `json:"local_clips_v2"`
+	CatalogActions   []string                        `json:"catalog_v2_actions"`
+	ClipCatalog      bool                            `json:"pack_json_clip_catalog"`
+	StateMachineJS   bool                            `json:"state_machine_js"`
+	BrowserConnected bool                            `json:"browser_connected"`
+	Selection        CompanionStudioSelection        `json:"selection"`
+	VRM              *companionStudioVRM             `json:"vrm"`
+	FileErrors       []string                        `json:"file_validation_errors"`
 }
 
 // CompanionStudioPreviewCommand is one bounded live-preview request. The
@@ -207,6 +210,7 @@ func (d *Daemon) CompanionStudioUnpack(replyID, ref, targetKey, sentinel string,
 
 func companionStudioSelectionOf(c companionStudioContext) CompanionStudioSelection {
 	sel := CompanionStudioSelection{
+		companionStudioAwareness: c.companionStudioAwareness, SelectedAt: c.SelectedAt,
 		SelectionState: c.SelectionState, ClipKey: c.ClipKey, ClipPath: c.ClipPath, SourceKind: c.SourceKind,
 		Playhead: c.Playhead, Playing: c.Playing, Duration: c.Duration, SelectedCue: c.SelectedCue,
 		SelectedTarget: c.SelectedTarget, Tweaks: c.Tweaks, ValidationErrors: c.ValidationErrors, Revision: c.Revision,
@@ -244,7 +248,8 @@ func (d *Daemon) CompanionStudioInspect(replyID string) (CompanionStudioInspect,
 		return CompanionStudioInspect{}, err
 	}
 	out := CompanionStudioInspect{
-		PackID: session.PackID, PackDir: session.Cwd, PackRev: pack.info.Rev,
+		LastCapture: d.companionStudioLastCapture(replyID),
+		PackID:      session.PackID, PackDir: session.Cwd, PackRev: pack.info.Rev,
 		LocalClips: companionStudioLocalClips(pack), CatalogActions: []string{},
 		StateMachineJS:   slices.Contains(pack.files, "state-machine.js") || pack.assets["state-machine.js"] != nil,
 		BrowserConnected: d.companionStudioClients(session.PackID) > 0,

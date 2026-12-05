@@ -1,3 +1,7 @@
+import type { QuadCaptureInputs } from "./quad-capture.ts";
+import type { PoseDraftState } from "./pose-draft.ts";
+import type { HumanoidPose, BoneGizmoEdit } from "./bone-gizmo.ts";
+import type { CameraView, CameraState, HumanoidFramingPoints } from "./camera-presets.ts";
 import type { StudioSaveScope } from "./save.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
@@ -25,6 +29,7 @@ export interface StudioCalibration {
 export interface StudioItem {
   key: string;
   kind: string;
+  vrmaLoaded?: boolean;
   clip: ClipV2Document | null;
   v2Asset: StudioAsset | null;
   rawEntry?: Record<string, unknown>;
@@ -68,6 +73,7 @@ export interface StudioBridge {
     playTime: number;
     v2Total: number;
     playing: boolean;
+    vrmaPreviewLoop?: boolean;
     saving: boolean;
     calibrationDirty: boolean;
     inspectorTab?: string;
@@ -100,6 +106,24 @@ export interface StudioBridge {
     recordSavedCalibration?(cal: StudioCalibration): void;
   };
   stage?: {
+    getVrmaDuration?(): number;
+    seekVrma?(time: number): void;
+    applyClipV2?(asset: StudioAsset, time: number, dt: number): void;
+    applyClipSample?(sample: unknown, keyframe: unknown, editable: boolean): void;
+    getCaptureInputs?(): QuadCaptureInputs | undefined;
+    getHumanoidPose?(): HumanoidPose;
+    selectAuthorBone?(name: string | null): boolean;
+    getSelectedAuthorBone?(): string | null;
+    setAuthorBoneEditable?(on: boolean): void;
+    setAuthorTransform?(mode: "rotate" | "translate", space: "local" | "world"): void;
+    getAuthorHipsPosition?(): [number, number, number] | undefined;
+    getAuthorBoneEdit?(): BoneGizmoEdit | undefined;
+    setGridVisible?(on: boolean): void;
+    isGridVisible?(): boolean;
+    setCameraView?(view: CameraView): void;
+    getCameraState?(): CameraState;
+    getHumanoidFramingPoints?(): HumanoidFramingPoints;
+
     setAuthorGizmo(binding: GizmoBinding | null, target?: unknown): void;
     getAuthorBasis(binding: GizmoBinding): GizmoTransform | undefined;
     getAuthorEdit(): GizmoEdit | undefined;
@@ -133,6 +157,14 @@ export interface StudioBridge {
 }
 
 export interface StudioWorkspace {
+  getPreviewAsset?(item: StudioItem): StudioAsset | undefined;
+  getDraftPoseState?(): PoseDraftState;
+  getLockedKeyframesSummary?(): readonly { key_id: string; at_s: number }[];
+  readonly selected_bone?: string | null;
+  readonly selected_prop?: string | null;
+  readonly selected_key_id?: string | null;
+  setAutoKey?(on: boolean): void;
+  commitDraftPose?(): void;
   pack(): Promise<void>;
   selection(): void;
   time(): void;
