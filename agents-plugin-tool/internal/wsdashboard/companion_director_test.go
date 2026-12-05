@@ -667,7 +667,7 @@ func TestCompanionPackForRendererAndPersona(t *testing.T) {
 	if !slices.Equal(allowedVRM["expression"], wantVRMExpr) {
 		t.Fatalf("vrm allowed expressions = %v, want %v", allowedVRM["expression"], wantVRMExpr)
 	}
-	wantVRMGestures := []string{"coffee", "cup_hands", "dangle", "headrub", "perched", "phone_buzz", "phone_merong_facedown", "phone_pickup", "phone_putdown", "phone_typing", "point", "wave"}
+	wantVRMGestures := []string{"cup_hands", "dangle", "perched", "phone_buzz", "phone_merong_facedown", "phone_pickup", "phone_putdown", "phone_typing"}
 	if !slices.Equal(allowedVRM["gesture"], wantVRMGestures) {
 		t.Fatalf("vrm allowed gestures = %v, want %v", allowedVRM["gesture"], wantVRMGestures)
 	}

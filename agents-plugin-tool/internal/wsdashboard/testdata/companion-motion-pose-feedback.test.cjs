@@ -175,7 +175,7 @@ test("co-lead browse: an inactive session holds the phone without typing, scroll
   assert.equal(out.mode, "phone-browse");
   assert.ok(out.phoneHoldW > 0.9, `phone held (${out.phoneHoldW})`);
   assert.ok(out.keyboardW < 0.1, `hands off the keyboard (${out.keyboardW})`);
-  assert.equal(out.activeSentinel, "", "browse plays no pack sentinel (no phone_typing clip)");
+  assert.equal(out.activeSentinel, "phone_browse", "browse selects its sentinel rather than phone_typing");
   assert.equal(out.typing, false);
 
   // A laptop_ambient snapshot does not revert the browse hold.

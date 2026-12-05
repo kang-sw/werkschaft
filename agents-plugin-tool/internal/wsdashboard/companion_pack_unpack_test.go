@@ -64,7 +64,7 @@ func TestCompanionStudioUnpackAllPrecedenceAndDefaults(t *testing.T) {
 		if entry.Key != wantOrder[i] {
 			t.Fatalf("catalog order: %s, want %s", entry.Key, wantOrder[i])
 		}
-		if entry.Key == "phone_check" && (!entry.Loop || entry.Duration != 2.74) {
+		if entry.Key == "phone_check" && (!entry.Loop || entry.Duration != 3.04) {
 			t.Fatalf("phone_check metadata %s", raw)
 		}
 	}
