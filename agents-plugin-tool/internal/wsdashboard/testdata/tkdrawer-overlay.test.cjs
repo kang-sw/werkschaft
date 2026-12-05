@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const assetsDir = path.join(__dirname, '../assets');
-const trackerRenderSrc = fs.readFileSync(path.join(assetsDir, 'tracker-render.js'), 'utf8');
+const trackerRenderSrc = readAssetSource('wsdashboard', 'tracker-render.js');
 const trackerMountSrc = fs.readFileSync(path.join(assetsDir, 'tracker-mount.js'), 'utf8');
 const dashboardRailSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-rail.js'), 'utf8');
 const dashboardLifecycleSrc = readAssetSource('wsdashboard', 'dashboard.js');

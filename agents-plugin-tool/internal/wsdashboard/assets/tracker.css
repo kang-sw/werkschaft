@@ -156,7 +156,7 @@
 .tk.tk-palette[data-step=narrow] .tk-qscroll { max-height: none; }
 .tk .tk-qsbtn { height: 28px; width: 32px; padding: 0; justify-content: center; }
 .tk .tk-qsbtn .i { width: 17px; height: 17px; }
-@media (prefers-reduced-motion: reduce) { .tk .tk-qspin { animation-play-state: paused; } }
+@media (prefers-reduced-motion: reduce) { .tk .tk-qspin, .tk .tk-job-spin { animation-play-state: paused; } }
 /* ===== shared small parts ===== */
 .tk .btn { font: inherit; font-size: 12.5px; background: var(--wb-muted); color: var(--wb-fg); border: 0; border-radius: 999px; padding: 2px 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .tk .btn:hover { background: color-mix(in srgb, var(--wb-muted) 70%, var(--wb-fg) 14%); }
@@ -339,5 +339,31 @@ body.tk-paged .tk-drawer { display: none; }
 
 
 @media (prefers-reduced-motion: reduce) {
-  .tk .tk-qspin { animation-play-state: paused !important; }
+  .tk .tk-qspin, .tk .tk-job-spin { animation-play-state: paused !important; }
 }
+
+.tk { --ws-sp8: conic-gradient(
+    color-mix(in srgb, currentColor 12%, transparent) 0 36deg, transparent 36deg 45deg,
+    color-mix(in srgb, currentColor 24%, transparent) 45deg 81deg, transparent 81deg 90deg,
+    color-mix(in srgb, currentColor 36%, transparent) 90deg 126deg, transparent 126deg 135deg,
+    color-mix(in srgb, currentColor 50%, transparent) 135deg 171deg, transparent 171deg 180deg,
+    color-mix(in srgb, currentColor 64%, transparent) 180deg 216deg, transparent 216deg 225deg,
+    color-mix(in srgb, currentColor 78%, transparent) 225deg 261deg, transparent 261deg 270deg,
+    color-mix(in srgb, currentColor 90%, transparent) 270deg 306deg, transparent 306deg 315deg,
+    currentColor 315deg 351deg, transparent 351deg 360deg); }
+.tk .tk-job-spin { width: 14px; height: 14px; flex: none; background: var(--ws-sp8); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border-radius: 50%; animation: ws-step-rot var(--T8) steps(8, end) infinite; animation-delay: var(--ws-phase, 0ms); contain: paint; }
+.tk .tk-job-spin[hidden], .tk .tk-job-warning[hidden], .tk .tk-job-actions button[hidden] { display: none; }
+.tk .tk-job[data-state="running"] .tk-job-handle { color: var(--wb-warn); }
+.tk .tk-job[data-state="failed"] .tk-job-handle { color: var(--wb-fail); }
+.tk .tk-job-handle .hl { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.tk.tk-job-pop { position: fixed; inset: auto; margin: 0; width: min(340px, calc(100vw - 16px)); max-height: min(480px, calc(100vh - 60px)); overflow: auto; padding: 14px; border: 0; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); font: 12.5px/1.5 var(--wb-sans); pointer-events: auto; }
+.tk .tk-job-status { display: block; font-size: 14px; }
+.tk .tk-job-stage { margin-top: 6px; }
+.tk .tk-job-elapsed { color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
+.tk .tk-job-error { white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.5 var(--wb-mono); color: var(--wb-fail); }
+.tk .tk-job-action-error { color: var(--wb-fail); }
+.tk .tk-job-action-error:empty { display: none; }
+.tk .tk-job-actions { display: flex; gap: 8px; margin-top: 12px; }
+.tk .tk-job-handle:focus-visible, .tk .tk-job-actions button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -2px; }
+:root[data-animation-paused] .tk .tk-job-spin { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) { .tk .tk-job-spin { animation-play-state: paused !important; } }

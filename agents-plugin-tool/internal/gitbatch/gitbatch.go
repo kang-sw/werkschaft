@@ -78,7 +78,7 @@ func SSHCommand(getenv func(string) string, coreSSHCommand func() string) string
 	if isPlink(program) {
 		return base + " -batch"
 	}
-	return base + " -o BatchMode=yes -o ConnectTimeout=5"
+	return base + " -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 }
 
 // commandProgram is the program a shell command line runs: its first word,

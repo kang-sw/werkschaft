@@ -391,7 +391,7 @@ func TestGitActionCommandBoundsRemoteCommands(t *testing.T) {
 		for _, kv := range []string{
 			"LC_ALL=C",
 			"GIT_TERMINAL_PROMPT=0",
-			"GIT_SSH_COMMAND=ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5",
+			"GIT_SSH_COMMAND=ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
 		} {
 			if !envHas(cmd.Env, kv) {
 				t.Fatalf("%s env lacks %q", args[0], kv)
@@ -408,7 +408,7 @@ func TestGitActionCommandBoundsRemoteCommands(t *testing.T) {
 	}
 	merge := gitActionCommand(ctx, work, "merge", "--ff-only", "--quiet", "@{upstream}")
 	if !envHas(merge.Env, "LC_ALL=C") || envHas(merge.Env, "GIT_TERMINAL_PROMPT=0") ||
-		envHas(merge.Env, "GIT_SSH_COMMAND=ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5") {
+		envHas(merge.Env, "GIT_SSH_COMMAND=ssh -i /k/id -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4") {
 		t.Fatalf("merge env: want LC_ALL=C and no remote env")
 	}
 }

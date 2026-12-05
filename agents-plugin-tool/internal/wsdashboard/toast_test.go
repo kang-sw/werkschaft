@@ -332,7 +332,8 @@ func TestPagesCarryTheToastStackAndTitleHost(t *testing.T) {
 		if scriptAt < tracker {
 			t.Errorf("%s page: the page script precedes the tracker", name)
 		}
-		if !strings.Contains(script, "onRender: tlTracker") {
+		// The render callback may seed spinner phases before forwarding unread counts.
+		if !regexp.MustCompile(`onRender:\s*(?:tlTracker\b|function\s*\(unreads\)\s*\{[^}]*\btlTracker\(unreads\);)`).MatchString(script) {
 			t.Errorf("%s page script lacks the tracker title hook", name)
 		}
 		for _, hook := range []string{".wstoasts {", ".wstoast.notice::before", "if (O.onRender) O.onRender(UNREADS);", "openNotify: openNotify", `"js.toast.newnotes.other"`} {
