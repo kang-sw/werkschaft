@@ -14,10 +14,11 @@ const companionStudioEventCap = 24
 // SSE event names. The publisher names each event explicitly; it is never
 // derived from the payload, so a non-clip event cannot be mislabelled.
 const (
-	companionStudioClipUpdated = "clip-v2-updated"
-	companionStudioClipError   = "clip-v2-error"
-	companionStudioSMUpdated   = "state-machine-updated"
-	companionStudioSMError     = "state-machine-error"
+	companionStudioClipUpdated  = "clip-v2-updated"
+	companionStudioClipError    = "clip-v2-error"
+	companionStudioSMUpdated    = "state-machine-updated"
+	companionStudioSMError      = "state-machine-error"
+	companionStudioCaptureEvent = "studio-capture"
 )
 
 // companionStudioClipEventName keeps the clip-event naming by outcome.
@@ -290,4 +291,14 @@ func (d *Daemon) cancelCompanionStudioStops() {
 		}
 		h.mu.Unlock()
 	}
+}
+
+// publishCompanionStudioCapture names the event independently of clip updates.
+func (d *Daemon) publishCompanionStudioCapture(packID, captureID string, hideProps bool) int {
+	data, _ := json.Marshal(struct {
+		CaptureID string `json:"capture_id"`
+		IssuedMS  int64  `json:"issued_ms"`
+		HideProps bool   `json:"hide_props"`
+	}{captureID, time.Now().UnixMilli(), hideProps})
+	return d.companionStudioHub(packID).publish(companionStudioCaptureEvent, data)
 }
