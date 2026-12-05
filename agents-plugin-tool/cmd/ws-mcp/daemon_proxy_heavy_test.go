@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -161,6 +162,10 @@ func TestHostedMailboxWaitEndsWithItsConnection(t *testing.T) {
 }
 
 func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The isolated daemon may remain inside GitHub Actions' job object.
+		t.Setenv("WS_MCP_DAEMON_JOB_LIFETIME", "1")
+	}
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}

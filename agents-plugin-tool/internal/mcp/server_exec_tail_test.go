@@ -114,7 +114,7 @@ func TestHostedExecLaunchMaxBytes(t *testing.T) {
 		{"clamped", 65537, 65536},
 	} {
 		t.Run("exec.run/"+tc.name, func(t *testing.T) {
-			args := map[string]any{"exe": "printf", "args": []string{"%s", data}}
+			args := map[string]any{"exe": "cat", "stdin": data}
 			if tc.value != nil {
 				args["max_bytes"] = tc.value
 			}
@@ -127,8 +127,8 @@ func TestHostedExecLaunchMaxBytes(t *testing.T) {
 	}
 
 	got, isErr := fx.call("exec.shell", map[string]any{
-		"cmd":       `printf '%s' "$WS_MAX_BYTES_PAYLOAD"`,
-		"env":       map[string]any{"WS_MAX_BYTES_PAYLOAD": data},
+		"cmd":       "cat",
+		"stdin":     data,
 		"max_bytes": 16384,
 	})
 	if isErr || !strings.Contains(got, "status: exited 0") {

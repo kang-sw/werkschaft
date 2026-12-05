@@ -5,14 +5,17 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdo"
@@ -58,13 +61,64 @@ func assertNoDoStateDB(t *testing.T, s *Server) {
 
 // Snapshot files and directory metadata so a denied body write cannot hide
 // persistent changes outside the state database (including creation sidecars).
-func doStateDiskSnapshot(t *testing.T, s *Server) map[string]string {
+type doStateDiskEntry struct {
+	Mode    fs.FileMode
+	Size    int64
+	ModTime time.Time
+	Hash    [sha256.Size]byte
+}
+
+func doStateDiskDiff(before, after map[string]doStateDiskEntry) string {
+	paths := make(map[string]bool, len(before)+len(after))
+	for path := range before {
+		paths[path] = true
+	}
+	for path := range after {
+		paths[path] = true
+	}
+	ordered := make([]string, 0, len(paths))
+	for path := range paths {
+		ordered = append(ordered, path)
+	}
+	sort.Strings(ordered)
+	var diff strings.Builder
+	for _, path := range ordered {
+		a, had := before[path]
+		b, has := after[path]
+		switch {
+		case !had:
+			fmt.Fprintf(&diff, "\nadded %s: %+v", path, b)
+		case !has:
+			fmt.Fprintf(&diff, "\nremoved %s: %+v", path, a)
+		default:
+			var fields []string
+			if a.Mode != b.Mode {
+				fields = append(fields, fmt.Sprintf("mode %v -> %v", a.Mode, b.Mode))
+			}
+			if a.Size != b.Size {
+				fields = append(fields, fmt.Sprintf("size %d -> %d", a.Size, b.Size))
+			}
+			if !a.ModTime.Equal(b.ModTime) {
+				fields = append(fields, fmt.Sprintf("mtime %s -> %s", a.ModTime.Format(time.RFC3339Nano), b.ModTime.Format(time.RFC3339Nano)))
+			}
+			if a.Hash != b.Hash {
+				fields = append(fields, fmt.Sprintf("hash %x -> %x", a.Hash, b.Hash))
+			}
+			if len(fields) != 0 {
+				fmt.Fprintf(&diff, "\nmodified %s: %s", path, strings.Join(fields, ", "))
+			}
+		}
+	}
+	return diff.String()
+}
+
+func doStateDiskSnapshot(t *testing.T, s *Server) map[string]doStateDiskEntry {
 	t.Helper()
 	root, err := wsstate.CacheRoot(s.stateOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := map[string]string{}
+	snapshot := map[string]doStateDiskEntry{}
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -72,18 +126,26 @@ func doStateDiskSnapshot(t *testing.T, s *Server) map[string]string {
 		if err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		// Windows DirEntry.Info returns enumeration metadata, which can lag
+		// the file's last write. Read metadata from the opened object instead,
+		// keeping mode, size, mtime and content checks for files AND directories.
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		info, err := file.Stat()
 		if err != nil {
 			return err
 		}
 		var content []byte
-		if !entry.IsDir() {
-			content, err = os.ReadFile(path)
+		if !info.IsDir() {
+			content, err = io.ReadAll(file)
 			if err != nil {
 				return err
 			}
 		}
-		snapshot[path] = fmt.Sprintf("%v:%d:%d:%x", info.Mode(), info.Size(), info.ModTime().UnixNano(), sha256.Sum256(content))
+		snapshot[path] = doStateDiskEntry{Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(), Hash: sha256.Sum256(content)}
 		return nil
 	})
 	if err != nil {
@@ -276,7 +338,7 @@ func TestDoStateAuthorityMatrix(t *testing.T) {
 			if !tc.localWrite && !tc.globalWrite {
 				assertNoDoStateDB(t, s)
 				if diskAfter := doStateDiskSnapshot(t, s); !reflect.DeepEqual(diskBefore, diskAfter) {
-					t.Fatal("refused state calls changed persistent files")
+					t.Fatalf("refused state calls changed persistent files:%s", doStateDiskDiff(diskBefore, diskAfter))
 				}
 			}
 			// Permitted dynamic methods must reach the store with the proper scope.
@@ -313,7 +375,7 @@ func TestDoStateAuthorityMatrix(t *testing.T) {
 			if !tc.localWrite && !tc.globalWrite {
 				assertNoDoStateDB(t, s)
 				if diskAfterReads := doStateDiskSnapshot(t, s); !reflect.DeepEqual(diskBefore, diskAfterReads) {
-					t.Fatal("read-only companion state reads changed persistent files")
+					t.Fatalf("read-only companion state reads changed persistent files:%s", doStateDiskDiff(diskBefore, diskAfterReads))
 				}
 			}
 		})
@@ -562,7 +624,7 @@ func TestDoStateCompanionBodyReadsExistingDBZeroWrites(t *testing.T) {
 				}
 			}
 			if diskAfter := doStateDiskSnapshot(t, fresh); !reflect.DeepEqual(diskBefore, diskAfter) {
-				t.Fatal("companion-body read against existing DB modified persistent files")
+				t.Fatalf("companion-body read against existing DB modified persistent files:%s", doStateDiskDiff(diskBefore, diskAfter))
 			}
 
 			// Verify readable-but-unwritable existing DB path succeeds too.

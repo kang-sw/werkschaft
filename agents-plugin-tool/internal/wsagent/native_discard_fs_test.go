@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Security helpers require canonical roots. macOS t.TempDir can use /var,
@@ -12,11 +14,7 @@ import (
 // orphan discovery. Resolve the fixture before adding any test symlinks.
 func nativeDiscardTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
+	return wstestutil.CanonicalTempDir(t)
 }
 
 func TestNativeDiscardManagedSlotResolution(t *testing.T) {
