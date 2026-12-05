@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -435,18 +436,29 @@ func (s *Server) writeLoop(p *peer) {
 		}
 		return websocket.JSON.Send(p.ws, v)
 	}
+	closeSocket := func() {
+		_ = p.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_ = closeCodec.Send(p.ws, p.closeCode)
+		if p.closeCode == 1009 {
+			// Codec.Receive leaves the oversized payload unread. Closing TCP
+			// with that data pending can reset the connection on Windows and
+			// erase the close status. Receive has returned and readLoop exits
+			// after shutdown, so this writer now owns the read side. Drain
+			// until the peer closes, with both a byte and a time bound.
+			_ = p.ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+			_, _ = io.CopyN(io.Discard, p.ws, 2*MaxFrameBytes)
+		}
+	}
 	for {
 		select {
 		case <-p.stop:
-			_ = p.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			_ = closeCodec.Send(p.ws, p.closeCode)
+			closeSocket()
 			return
 		default:
 		}
 		select {
 		case <-p.stop:
-			_ = p.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			_ = closeCodec.Send(p.ws, p.closeCode)
+			closeSocket()
 			return
 		case v := <-p.out:
 			if send(v) != nil {

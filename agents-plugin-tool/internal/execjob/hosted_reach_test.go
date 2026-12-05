@@ -26,10 +26,7 @@ func TestHostedLaunchRechecksReachAfterRevoke(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				extra, err := filepath.EvalSymlinks(t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
+				extra := wstestutil.CanonicalTempDir(t)
 				reach := Reach{Roots: []string{extra}, Programs: []string{"uname"}}
 				var req HostedLaunch
 				switch kind {
