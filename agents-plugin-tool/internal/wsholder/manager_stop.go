@@ -400,8 +400,11 @@ func (m *Manager) pidGone(desc Descriptor, detectReuse bool) bool {
 	if !m.opts.alive(desc.PID) {
 		return true
 	}
-	if detectReuse && hasProcessIdentity(desc) {
-		if errors.Is(m.sameProcess(desc), ErrStartTimeMismatch) {
+	// Wall-clock mismatches can follow clock adjustments while the holder
+	// is still alive. Only a boot-clock mismatch proves PID reuse here;
+	// sameProcess may fall back to wall time when procTicks returns zero.
+	if detectReuse && desc.StartTicks > 0 {
+		if ticks, err := m.opts.procTicks(desc.PID); err == nil && ticks > 0 && ticks != desc.StartTicks {
 			return true
 		}
 	}
