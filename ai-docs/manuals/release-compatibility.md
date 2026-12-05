@@ -196,6 +196,16 @@ this sheet.
    `execjob/hosted.go` (`Start`). See Decision 9 of
    `261202-feat-ws-holder-pipe-consumers-go-core-cutover`.
 
+   **Owner exception, 2026-12-05, (2295)=a:** `web_research_only` workers
+   remain on the `0.55.x` patch line for `0.55.1`. The `0.55.0`
+   `wsagent/record.go:316` decoder retains unknown fields through its
+   read-modify-write path, but that version does not enforce the field. The
+   primary non-persistent `web.research` tool path is unaffected. If a
+   persisted, directly spawned `web_research_only` worker is rolled back and
+   resumed on `0.55.0`, read-only authority and scratch CWD remain enforced,
+   while WS/MCP isolation is not; the owner accepts this residual risk to
+   avoid a T3 minor-bump lock-out.
+
 2. **T3 requires a minor bump and explicit owner approval.** Raise the affected
    protocol or store schema where that enforces the boundary. Verify the old
    side actually refuses before damaging writes; merely adding a schema number
