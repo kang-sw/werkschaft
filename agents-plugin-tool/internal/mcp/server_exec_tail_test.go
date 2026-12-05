@@ -86,6 +86,57 @@ func TestHostedExecTailFromByte(t *testing.T) {
 	}
 }
 
+func TestHostedExecLaunchMaxBytes(t *testing.T) {
+	fx := newHostedExecFixture(t, 10*time.Second)
+	data := strings.Repeat("0123456789abcdef", 6000)
+
+	checkPreview := func(t *testing.T, got string, want int) {
+		t.Helper()
+		start := len(data) - want
+		header := fmt.Sprintf("========== output [%d, %d) ==========\n", start, len(data))
+		_, output, ok := strings.Cut(got, header)
+		if !ok || output != data[start:]+"\n" {
+			t.Fatalf("preview range: header found %v, got %d bytes, want %d", ok, len(output), len(data)-start+1)
+		}
+	}
+
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  int
+	}{
+		{"omitted", nil, 4096},
+		{"zero", 0, 4096},
+		{"negative", -1, 4096},
+		{"invalid", "bad", 4096},
+		{"16 KiB", 16384, 16384},
+		{"64 KiB", 65536, 65536},
+		{"clamped", 65537, 65536},
+	} {
+		t.Run("exec.run/"+tc.name, func(t *testing.T) {
+			args := map[string]any{"exe": "printf", "args": []string{"%s", data}}
+			if tc.value != nil {
+				args["max_bytes"] = tc.value
+			}
+			got, isErr := fx.call("exec.run", args)
+			if isErr || !strings.Contains(got, "status: exited 0") {
+				t.Fatalf("launch = %v %s", isErr, got)
+			}
+			checkPreview(t, got, tc.want)
+		})
+	}
+
+	got, isErr := fx.call("exec.shell", map[string]any{
+		"cmd":       `printf '%s' "$WS_MAX_BYTES_PAYLOAD"`,
+		"env":       map[string]any{"WS_MAX_BYTES_PAYLOAD": data},
+		"max_bytes": 16384,
+	})
+	if isErr || !strings.Contains(got, "status: exited 0") {
+		t.Fatalf("shell launch = %v %s", isErr, got)
+	}
+	checkPreview(t, got, 16384)
+}
+
 func TestFormatHostedViewReadHints(t *testing.T) {
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec-test", State: execjob.HostedExited, Written: [3]int64{100}}}
 	for _, tc := range []struct {
