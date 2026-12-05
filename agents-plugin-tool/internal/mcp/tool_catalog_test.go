@@ -256,7 +256,9 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			max     int
 		}{
 			{"standard lead", lead, nil, 28000},
-			{"full lead", fullLead, nil, 28800},
+			// The flat whiteboard.query aliases are intentionally lossless in
+			// the generated signature, so the full opt-in catalog grew slightly.
+			{"full lead", fullLead, nil, 29400},
 			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, 12000},
 			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 7000},
 		} {

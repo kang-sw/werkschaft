@@ -362,7 +362,19 @@ func (s *Server) handleWhiteboardQuery(id json.RawMessage, args map[string]any, 
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
-	result, problems := wswhiteboard.QueryWithHolds(rec.Whiteboard, rec.boardHeld, args["payload"])
+	payload := args["payload"]
+	if _, explicit := args["payload"]; !explicit {
+		flat := make(map[string]any)
+		for _, field := range []string{"topic", "text", "body", "closed", "entries", "since", "last", "kind", "panel", "entry", "id", "ids", "status", "depth", "fields"} {
+			if value, present := args[field]; present {
+				flat[field] = value
+			}
+		}
+		if len(flat) > 0 {
+			payload = flat
+		}
+	}
+	result, problems := wswhiteboard.QueryWithHolds(rec.Whiteboard, rec.boardHeld, payload)
 	if len(problems) > 0 {
 		return toolErrorTextResponse(id, s.whiteboardRefusal(tool, problems))
 	}
