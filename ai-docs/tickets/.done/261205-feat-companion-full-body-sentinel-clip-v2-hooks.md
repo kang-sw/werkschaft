@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9606e502d57101c3
 sage-review-completeness-reviewed: 9606e502d57101c3
+completed: 2026-12-06
 ---
 
 # Companion Full-Body Motions → Clip V2: Sentinel Hooks, Procedural IK Suppression, std:motion Defaults
@@ -30,6 +31,8 @@ Full-body beats that are still procedural-only, because CoLead reports no sentin
 - (2431) Technical: Procedural arm/hand overrides yield by bone ownership (bones touched by the active clip sample), not by sentinel key. Reuses the `allowArm`/`leftOwned`/`rightOwned` mechanism already in `afterPose` of `dashboard-companion-vrm-avatar.js`. Rejected: per-sentinel hard-coded suppression tables (they drift from authored clips and break packs that author only one arm).
 - (2432) Technical: Old binaries and old packs are T0. Go already drops unknown `clips_v2.sentinels` keys with a warning (`companion_pack_clip_v2_catalog.go`, search `not a sentinel key; dropped`), and JS `catalog()` skips keys outside `SENTINEL_KEYS`. A pack authored with the new keys loads on an old build with those entries ignored and procedural motion running. Verify that old-build pack writes preserve the unknown entries (`companionClipV2Object` opens `clips_v2`, then `companionSetEntry` uses `companionSentinelObject` on that object; agents-plugin-tool/internal/wsdashboard/companion_pack_clip_v2_routes.go#L139-L156; agents-plugin-tool/internal/wsdashboard/companion_pack_clip_routes.go#L286-L295; agents-plugin-tool/internal/wsdashboard/companion_pack_clip_routes.go#L333-L341) as part of Phase 1.
 - **(2433) Owner-confirmed `=a`:** Every bundled `std:motion/<key>` sentinel default uses overlay semantics: it yields to the pack's existing pose/gesture VRMA animations (extends the `laptop_work` precedent at `dashboard-companion-clip-v2.js` `selection()`/`sync`, `selected?.overlay && hasLegacyAnimation ? null`). Packs without legacy pose/gesture animations get the full Clip V2 default; existing VRMA packs keep their authored look until they opt in with a pack `clips_v2.sentinels` entry (which is not overlay and wins per (2427)). Rejected: bundled defaults replacing pack animations (changes shipped VRMA packs' look).
+
+- **Forward T0 clarification (continuation):** Only the original seven sentinel names are reserved action names. Existing declarations for the eight added anchors retain their legacy/v2 action namespace through catalog reads, Studio edits, imports, conversion, unpack, synchronization and deletion; an undeclared anchor routes to sentinels. Ambiguous action/sentinel declarations refuse writes without changing bytes or revision. Source evidence: exact-base `companion_pack_clips.go:47,269-282` and `companion_pack_clip_v2_catalog.go:131-143` accept those old actions; current `companion_pack_clips.go:66-73,285-291`, `companion_pack_clip_v2_catalog.go:135`, `companion_pack_clip_routes.go:327-393`, and `companion_pack_clip_v2_convert.go:107-117` preserve them. Raw manifests and file formats are unchanged; reopening reads the retained declarations directly, with no reconstruction or migration.
 
 ## Constraints
 
@@ -69,6 +72,24 @@ Full-body beats that are still procedural-only, because CoLead reports no sentin
 | risk.test | high | requires priority/parity/fallback coverage, full state walk and live visual comparison across four beats |
 | risk.security_or_contract | moderate | additive pack-facing accepted key set requires old-reader rejection and old-writer preservation proof |
 
+
+## Execution history
+
+Implementation began in `8a54c87e4`, with the comparison harness in
+`744497667`, from exact fork base
+`25bec9327ea333358f767b38d9e2929519fd5698`.
+The first worker recorded its checkpoint in `3c4059f28` and stopped after
+two procedural reference-page stalls at three rendered frames. The initial
+Lite report `1f8fc8b3-01-findings.md` also identified the forward action-name
+compatibility regression.
+
+The explicitly authorized continuation fixed context lifetime in `f8f0a3cdb`
+and declaration-aware compatibility in `67ea37230`. The completed verification,
+visual evidence, and clean exact-base independent review are recorded below.
+The six owner-directed clip assets still match the local adopted sources;
+their existing std references, `avoid:false`, and 2.15-second wakeup duration
+remain intact.
+
 ## Phases
 
 ### Phase 1: Sentinel registry, CoLead hooks, validators, Rig Studio
@@ -81,6 +102,28 @@ Add the eight new sentinel keys end to end, with no change to default visible mo
 - Compatibility proof (T0, (2432)): a test loading a manifest with new keys through the Go catalog parser and the JS `catalog()` with the OLD key set, asserting drop-with-warning and procedural fallthrough, plus preservation across a pack write.
 - Verification: unit tests for priority order (each beat, forced override beats too), registry parity (Go list equals JS list), Rig Studio selector lists all 15 keys with correct loop/prop/beat defaults; existing sentinel tests still pass.
 
+### Result (67ea37230) - 2026-12-06
+
+The shared JS registry supplies all 15 keys, loop defaults, prop/beat metadata
+and matching std seeds to runtime and Studio. Go parity and forced/automatic
+CoLead state walks cover the full priority chain, duration propagation, swap
+and buzz fallthrough. Original seven action-name reservations remain fixed.
+
+The initial Important compatibility finding is resolved. All eight old action
+names load from disk-authored legacy and v2 manifests, remain exposed and
+playable, and retain their namespace during HTTP edits, Studio selection,
+unpack, filesystem synchronization, VRMA import, conversion and deletion.
+Conversion explicitly carries the source namespace into an empty v2 catalog.
+Duplicate namespace mutations return 409 with unchanged manifest, clip bytes
+and revision. Focused tests also pin old seven-key reader warnings, unknown
+sentinel metadata preservation through legacy/v2 writes, and new-version reopen.
+
+The resolver reads existing snapshot bytes and adds no filesystem operations.
+Measured action-write parity for conventional versus all eight added names:
+legacy `close:2 create:2 fsync:2 open:4 read:1 rename:2 write:2`;
+v2 `chmod:1 close:1 create:1 fsync:1 open:4 read:2 rename:1 write:1`.
+The retained pack manifest and clip blobs remain storage type 5.
+
 ### Phase 2: Procedural arm/hand/phone suppression under an active sentinel clip
 
 Audit and fix everything in the live avatar path that overwrites or fights an authored Clip V2 sentinel pose, keeping additive layers.
@@ -90,6 +133,23 @@ Audit and fix everything in the live avatar path that overwrites or fights an au
 - Tests: regression that a clip-owned arm is not rewritten by `applyArmIK`/keyboard reach/desk lock, that an unowned arm still receives procedural IK, and that additive layers still apply with a sentinel clip active.
 - Dependency: builds on Phase 1's sentinel signals. Does not alter `vrm-clip-solvers.js` internals (owned by the related IK ticket).
 
+### Result (8a54c87e4) - 2026-12-06
+
+The audit found phone-tap right-arm IK and gesture bone setters could overwrite
+clip poses after mixing; keyboard reach and desk lock needed completed IK
+ownership before their guards ran. The reusable TypeScript ownership helper
+now gates these writes by touched bones/full ownership, leaves an unowned arm
+available, and runs after validated IK staging but before spring updates.
+Replay omits this presentation hook. Tests cover one-arm/full ownership,
+release/reset, invalid IK staging and additive layers.
+
+Phone hand synchronization, held-phone offsets, rest visibility, calibration
+and laptop transforms could overwrite prop opcodes. Physical prop ownership
+now blocks those transforms through explicit hidden channels and phone aliases
+until release/disposal restores the baseline. Without prop steps, procedural
+placement remains active. Gaze, blink, breathing, sway, FX and accent updates
+continue. Solver internals are unchanged.
+
 ### Phase 3: std:motion defaults for every non-swap sentinel
 
 Author and wire built-in fallbacks so every non-swap full-body motion runs on Clip V2 by default.
@@ -98,3 +158,65 @@ Author and wire built-in fallbacks so every non-swap full-body motion runs on Cl
 - Wiring: `selection()` in `dashboard-companion-clip-v2.js` returns the built-in ref for every sentinel after the pack and legacy lookups per (2427); update `SENTINEL_STD_SEED` so Rig Studio seeds sentinel overrides from the matching std clip. Every bundled default is returned with `overlay: true` per (2433), generalizing `laptop_work`'s existing overlay/legacy-animation rule. A clip load failure or a not-yet-warm runtime falls through to procedural without visible error.
 - Verification: each std clip compiles and loads through the std route; a full-state-walk test (idle → working → phone pickup/typing/browse/putdown/merong → knock/annoyed/wakeup → sleepy → dizzy sequence → reaction → swap) asserts the correct sentinel and std ref are selected and swap stays procedural; fallback test when a clip fails to load; yield-precedence test (2433): for each bundled default, a pack with a pose/gesture VRMA animation keeps it (no std clip selected), a pack with no legacy animation selects the std clip, and a pack `clips_v2.sentinels` entry wins over both; Rig Studio sentinel tests updated for the seed map; visual check in the live companion for at least `phone_typing`, `dizzy`, `sleepy`, and `annoyed_tap` side by side against the procedural motion (capture a result image per beat). Update `ai-docs/manuals/companion-pet-rigging.md` with the 15-key sentinel list and the precedence chain (2427).
 - Dependency: requires Phase 1 (hooks) and Phase 2 (suppression), so default clips never ship against conflicting procedural overrides.
+
+### Result (67ea37230) - 2026-12-06
+
+All 15 sentinel defaults load, compile and sample nonempty finite poses.
+Explicit pack v2 entries precede legacy sentinel clips, then std defaults,
+then procedural fallback. Every bundled default yields to pack pose/gesture
+VRMA animations. Tests cover each seed, precedence, load failure/cold fallback,
+timed beats and the full state walk. The rigging manual documents the registry
+and precedence; historical 2D guidance moved intact into linked references.
+
+The browser stall came from overlapping software-rendered VRM sessions.
+Closing the first context before starting the reference removes the stall
+without weakening readiness: each side still needs rendered-frame progress,
+real geometry, the requested sentinel, and the correct clip/ref or procedural
+fallback. Two sequential runs passed (55.86s, then 48.40s on `67ea37230`).
+All four final comparison pairs were visually inspected; sleepy and
+annoyed-tap closely match their procedural poses, dizzy keeps its spiral/star
+FX, and phone typing uses the owner-adopted authored phone/hand placement,
+which visibly differs from procedural. This is qualitative acceptance, not
+pixel or animation equivalence.
+
+The eight original PNGs and compact, hash-linked
+[evidence.json](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/evidence.json)
+are retained with the ticket. The full raw capture state is at
+`/tmp/companion-sentinel-qa/evidence.json`; the summary preserves the sentinel,
+ref, active clip, error, geometry, frame and visible-pixel evidence, and image
+hashes. The [browser log](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/browser-output.txt)
+records the final passing run.
+
+| Beat | Clip V2 std | Procedural reference |
+|---|---|---|
+| Phone typing | [Image](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/phone_typing-std.png) | [Image](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/phone_typing-procedural.png) |
+| Dizzy | [Image](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/dizzy-std.png) | [Image](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/dizzy-procedural.png) |
+| Sleepy | [Image](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/sleepy-std.png) | [Image](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/sleepy-procedural.png) |
+| Annoyed tap | [Image](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/annoyed_tap-std.png) | [Image](../assets/261205-feat-companion-full-body-sentinel-clip-v2-hooks/annoyed_tap-procedural.png) |
+
+Verification on the repaired candidate:
+
+- `npm run verify`: 1,173 passes, two existing skips, zero failures.
+- Affected classic clip/phone/prop/Studio/sentinel suites: 112 passes.
+- `go test ./internal/wsdashboard -run 'TestCompanion(ClipV2|Sentinel|FormerSentinel|NewSentinels|Studio|AuthoringSchema|RigStudio|ClipPut|ClipImport)' -skip '^TestCompanionSentinelComparisonBrowser$' -count=1`: passed (6.218s). The heavy browser test passed separately with the real VRM and generated bundles.
+- `go test ./internal/wsi18n -count=1`: passed.
+- `GOOS=windows go vet ./...`: passed.
+- LF-only text, every touched authored file below 40,960 bytes, zero added
+  Go sleep calls, unchanged `go 1.23.0`, and `git diff --check`: passed.
+- Independent `code-review-lite` over exact
+  `25bec9327ea333358f767b38d9e2929519fd5698..67ea37230dd4d254eed1bb2bd196408a78ff8253`:
+  clean, no remaining findings. Full report read:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/cc8cd5ea-01-findings.md`.
+
+Limits: the prior broad classic sweep recorded six baseline stage/messenger
+failures in unchanged tests. An optional timer-ratchet check found three unused
+legacy baseline entries in `wsawake` (`backend_darwin_test.go` readWhenWritten/
+waitLogged and `core_test.go` settle); this change adds no timer debt.
+The requested affected verification is green. No worktree push, merge or release
+was performed.
+
+
+
+## Resolution (2026-12-06)
+
+Completed all three phases. Fixed forward T0 declaration-aware action preservation and sequential software-WebGL comparison. Full affected frontend/Go/i18n/Windows vet checks and four real-VRM comparison pairs passed; independent exact-base code-review-lite clean (cc8cd5ea-01-findings.md).

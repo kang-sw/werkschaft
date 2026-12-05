@@ -294,7 +294,6 @@
         pose: bones => S.clipBase.follow(bones),
         afterPose(pose) {
           S.clipBase.afterPose(pose);
-          S.coLead?.syncPhoneToHand?.(S.palmSampler);
         },
         expressions(amounts, reflexes) {
           exprCtrl.setClipTargets(amounts.size ? Object.fromEntries(amounts) : null);
@@ -325,6 +324,7 @@
           S.vrm.lookAt.update(clipContext.dt);
         },
         convergence(target, ownsPhone) {
+          if (!ownsPhone) S.coLead?.syncPhoneToHand?.(S.palmSampler);
           if (ownsPhone && target) avatar.convergePhoneEyes(1);
           else if (!target && clipContext.coState?.phoneHoldW > 0.01) avatar.convergePhoneEyes(clipContext.coState.phoneGazeW);
           S.vrm.lookAt?.applier?.expressions?.update();

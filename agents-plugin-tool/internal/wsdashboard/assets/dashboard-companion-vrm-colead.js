@@ -106,7 +106,7 @@
           } else if (S.phoneMode === "putdown" && S.phoneAnimElapsed >= (sentinelDurations.phone_putdown || PHONE_PUTDOWN_DURATION)) {
             S.phoneMode = S.phoneUnreadAgent > 0 ? "buzz" : "desk";
             S.phoneAnimElapsed = 0;
-          } else if (S.phoneMode === "facedown-merong" && S.phoneAnimElapsed >= PHONE_MERONG_DURATION) {
+          } else if (S.phoneMode === "facedown-merong" && S.phoneAnimElapsed >= (sentinelDurations.phone_facedown_merong || PHONE_MERONG_DURATION)) {
             S.phoneMode = S.phoneUnreadAgent > 0 ? "buzz" : "desk";
             S.phoneAnimElapsed = 0;
           }
@@ -235,7 +235,7 @@
 
       const wantPhoneHold = !inAnyDizzy && !bodyKnock && (
         activePhoneStage === "pickup" || activePhoneStage === "typing" || activePhoneStage === "browse" ||
-        (activePhoneStage === "facedown-merong" && !forcedPhoneMerong && S.phoneAnimElapsed < PHONE_MERONG_DURATION * 0.48)
+        (activePhoneStage === "facedown-merong" && !forcedPhoneMerong && S.phoneAnimElapsed < (sentinelDurations.phone_facedown_merong || PHONE_MERONG_DURATION) * 0.48)
       );
       const wantPhoneTyping = !inAnyDizzy && !bodyKnock && activePhoneStage === "typing";
       const wantPhoneMerong = !inAnyDizzy && !bodyKnock && activePhoneStage === "facedown-merong";
@@ -498,7 +498,7 @@
       S.knockJoltWeight = 0;
       if (knockTimestamps.length >= KNOCK_ANNOYED_COUNT) {
         knockTimestamps.length = 0;
-        S.knockKind = "annoyed-tap"; S.knockElapsed = 0; S.knockDuration = KNOCK_ANNOYED_DURATION;
+        S.knockKind = "annoyed-tap"; S.knockElapsed = 0; S.knockDuration = sentinelDurations.annoyed_tap || KNOCK_ANNOYED_DURATION;
         return { kind: "annoyed_tap", count: S.knockCount, wokeFromSleepy: false };
       }
       S.knockKind = "knock-startle"; S.knockElapsed = 0;
@@ -528,12 +528,12 @@
       }
       if (g === "phone_merong_facedown") {
         S.phoneFaceDown = true; S.phoneMode = "facedown-merong"; S.phoneAnimElapsed = 0;
-        if (!S.breakoutActive) triggerBreakout("bleed", { reason: "merong-lean", duration: PHONE_MERONG_DURATION });
+        if (!S.breakoutActive) triggerBreakout("bleed", { reason: "merong-lean", duration: (sentinelDurations.phone_facedown_merong || PHONE_MERONG_DURATION) });
         return true;
       }
       if (g === "knock_startle") { S.knockKind = "knock-startle"; S.knockElapsed = 0; S.knockX = S.knockY = undefined; S.knockDuration = sentinelDurations.knock_startle || KNOCK_STARTLE_DURATION; return true; }
       if (g === "wakeup_jolt") { S.knockKind = "wakeup-jolt"; S.knockElapsed = 0; S.knockDuration = sentinelDurations.wakeup_jolt || KNOCK_WAKEUP_DURATION; return true; }
-      if (g === "annoyed_tap") { S.knockKind = "annoyed-tap"; S.knockElapsed = 0; S.knockDuration = KNOCK_ANNOYED_DURATION; return true; }
+      if (g === "annoyed_tap") { S.knockKind = "annoyed-tap"; S.knockElapsed = 0; S.knockDuration = sentinelDurations.annoyed_tap || KNOCK_ANNOYED_DURATION; return true; }
       return false;
     }
 
@@ -577,7 +577,7 @@
         S.phoneMode = "buzz"; S.phoneAnimElapsed = 0;
       } else if (prevState === "phone_active" || S.phoneMode === "pickup" || S.phoneMode === "typing" || S.phoneMode === "buzz") {
         S.phoneMode = faceDown ? "facedown-merong" : "putdown"; S.phoneAnimElapsed = 0;
-        if (faceDown && !S.breakoutActive) triggerBreakout("bleed", { reason: "merong-lean", duration: PHONE_MERONG_DURATION });
+        if (faceDown && !S.breakoutActive) triggerBreakout("bleed", { reason: "merong-lean", duration: (sentinelDurations.phone_facedown_merong || PHONE_MERONG_DURATION) });
       }
       return getCoLeadState();
     }

@@ -36,7 +36,7 @@
     };
     const clockRates = { typing: 6.2, breath: 1.42, idle: 0.48 };
     let cup, baseTargets, worldHips, signalValues, time, phases, propObjects;
-    let clipOwnsPhone = false, headLook;
+    let clipOwnsPhone = false, headLook, posed;
 
     function toVrm1(quaternion) {
       return isVrm0 ? [-quaternion[0], quaternion[1], -quaternion[2], quaternion[3]] : quaternion;
@@ -172,7 +172,7 @@
       if (options.pose) options.pose(result.bones, time.dt);
       else for (const [name, value] of result.bones) bones.get(name)?.quaternion.fromArray(value);
       if (hipsRest && result.hips) hips.position.copy(hips.parent.worldToLocal(v.fromArray(result.hips)));
-      options.afterPose?.(result);
+      posed = result;
       vrm.scene.updateMatrixWorld(true);
     }
 
@@ -213,6 +213,7 @@
       object.scale.copy(saved.scale);
       object.visible = saved.visible;
       object.updateWorldMatrix(false, true);
+      object.userData.wsClipOwned = false;
       propBaselines.delete(object);
     }
 
@@ -222,6 +223,8 @@
       if (!object) return;
       const phone = target.name === "phone" || target.name === "smartphone";
       stagedProps.add(object);
+      // Explicit hidden channels also own placement until release.
+      if (!replaying) object.userData.wsClipOwned = true;
       if (phone) clipOwnsPhone ||= owners > 0;
       if (!replaying && !propBaselines.has(object)) propBaselines.set(object, {
         position: object.position.clone(), quaternion: object.quaternion.clone(),
@@ -299,7 +302,13 @@
       arm: (target, weight, state) => solvers.arm(target, weight, target.solver === "phone_tap" ? anchor("phone#screen") : undefined,
         state || frameStates[target.effector]),
       head: (target, weight) => solvers.head(target, weight),
-      expressions: (amounts, reflexes) => options.expressions?.(amounts, reflexes, time),
+      expressions(amounts, reflexes) {
+        // IK staging validates its samples and completes touched before the
+        // procedural gates run. Replay overrides this presentation hook.
+        options.afterPose?.(posed);
+        vrm.scene.updateMatrixWorld(true);
+        options.expressions?.(amounts, reflexes, time);
+      },
       spring: step => options.spring?.(step),
       eyes,
       convergence: () => options.convergence?.(headLook, clipOwnsPhone, time),

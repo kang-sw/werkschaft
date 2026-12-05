@@ -44,7 +44,7 @@ const (
 )
 
 // companionSentinelKeys are the state-machine anchors a pack may override.
-var companionSentinelKeys = []string{"idle", "laptop_work", "phone_hold", "phone_typing", "phone_putdown", "knock_startle", "wakeup_jolt"}
+var companionSentinelKeys = []string{"idle", "laptop_work", "phone_hold", "phone_typing", "phone_putdown", "knock_startle", "wakeup_jolt", "sleepy", "reaction", "dizzy", "dizzy_shake", "dizzy_recover", "annoyed_tap", "phone_browse", "phone_facedown_merong"}
 
 var (
 	companionClipPresetID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
@@ -57,6 +57,16 @@ func companionSentinelKey(key string) bool {
 		if k == key {
 			return true
 		}
+	}
+	return false
+}
+
+// Only the original seven anchors were reserved before full-body sentinels.
+// Later anchors may already be declared actions in installed packs.
+func companionReservedSentinelKey(key string) bool {
+	switch key {
+	case "idle", "laptop_work", "phone_hold", "phone_typing", "phone_putdown", "knock_startle", "wakeup_jolt":
+		return true
 	}
 	return false
 }
@@ -272,8 +282,11 @@ func parseCompanionClipCatalog(obj companionObject) (*companionClipCatalog, []st
 				continue
 			}
 			switch {
-			case companionSentinelKey(entry.Key):
+			case companionReservedSentinelKey(entry.Key):
 				warn.add("actions.%s: sentinel keys belong in sentinels; dropped", entry.Key)
+				continue
+			case cat.sentinels[entry.Key].Key != "":
+				warn.add("actions.%s: also declared in sentinels; dropped", entry.Key)
 				continue
 			case seen[entry.Key]:
 				warn.add("actions.%s: duplicate key; dropped", entry.Key)
