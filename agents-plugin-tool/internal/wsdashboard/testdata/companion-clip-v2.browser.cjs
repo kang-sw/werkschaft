@@ -64,7 +64,6 @@ async function installRigTrace(page) {
     }
     const phone = C.clipV2.selection({}, C.clipV2.catalog({}), 'phone_check', '');
     if (!phone || phone.entry?.expose === true) throw new Error('phone_check must remain private by default');
-    C.clipV2.allowStockArmClips = true;
     const create = C.makeVrmRig;
     window.clipTrace = { marks: [], errors: [] };
     const createClipRig = C.createClipRig;
