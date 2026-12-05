@@ -6687,5 +6687,9 @@
   "js.companion.remote.cancel": "Отмена",
   "js.companion.remote.hint": "Откройте Удалённый чат → Serve для подключения и сопряжения устройства.",
   "js.companion.remote.error": "Не удалось обновить удалённый чат. Повторите попытку.",
-  "js.companion.remote.dismiss": "Закрыть"
+  "js.companion.remote.dismiss": "Закрыть",
+  "js.remote.text.연결됨": "Подключено",
+  "js.remote.text.재연결 중": "Переподключение",
+  "js.remote.text.연결 끊김": "Отключено",
+  "js.remote.text.재연결": "Переподключить"
 }

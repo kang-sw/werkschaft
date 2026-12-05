@@ -132,20 +132,26 @@
       }
       if (!a || a.v !== 1 || a.kind !== root.getAttribute("data-kind") || !a.boot || a.boot.rid !== m.rid) throw new Error("fragment");
       history.replaceState(history.state, "", src);
-      applySwap(a, resync);
-      swapReset = false;
-      swapping = false;
-      shPost("swapped", { ok: true, rid: m.rid });
-      // Let boot geometry settle before revealing/mounting topic frames.
-      sessionAfterPaint(function postSwapShown() {
-        if (gen === swapGen && live()) swapShown();
+      var applyTok = swapStepBegin("applySessionFragment");
+      var applied;
+      try { applied = applySwap(a, resync, function () { return gen === swapGen && live(); }); }
+      finally { if (applyTok) WsJank.end(applyTok, { generation: gen }); }
+      return Promise.resolve(applied).then(function (completed) {
+        if (completed === false || gen !== swapGen || !live()) return;
+        swapReset = false;
+        swapping = false;
+        shPost("swapped", { ok: true, rid: m.rid });
+        // Let boot geometry settle before revealing/mounting topic frames.
+        sessionAfterPaint(function postSwapShown() {
+          if (gen === swapGen && live()) swapShown();
+        });
       });
     }).catch(fail);
   }
   // applySwap writes fragment a over the page and boots it.
-  function applySwap(a, beforeFlush) {
+  function applySwap(a, beforeFlush, current) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("session-swap", "applySwapContent", true) : null;
-    try { applySwapContent(a, beforeFlush); } finally { if (jTok) WsJank.end(jTok); }
+    try { return applySwapContent(a, beforeFlush, current); } finally { if (jTok) WsJank.end(jTok); }
   }
   // WsJank spans use performance.now() differences and write only to its
   // in-memory breadcrumb ring: measuring a step never probes the DOM.
@@ -156,7 +162,9 @@
     var tok = swapStepBegin(op);
     try { return fn(); } finally { if (tok) WsJank.end(tok); }
   }
-  function applySwapContent(a, beforeFlush) {
+  function applySwapContent(a, beforeFlush, current) {
+    var gen = swapGen, live = sessionCurrent();
+    current = current || function () { return gen === swapGen && live(); };
     var boot = a.boot, attrs = boot.root || {}, boardSeedInput;
     swapStep("fragmentWrites", function () {
       SWAP_ROOT.forEach(function (k) {
@@ -180,22 +188,63 @@
       bindSession(boot, boardSeedInput);
     });
     swapBoot = true;
-    try {
-      swapStep("bootSession", bootSession);
-      swapStep("bootHooks", function () { sessionRun(sessionBootHooks); });
-      if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
-    } finally {
-      swapBoot = false;
+    try { swapStep("bootSession", bootSession); }
+    finally { swapBoot = false; }
+    // A task boundary releases the fragment writes before secondary boot work.
+    // Keep each hook's boot mode local: reset or another swap may run between slices.
+    var hooks = sessionBootHooks.slice(), at = 0, slice = 0;
+    function now() { return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now(); }
+    function yieldTask(fn) {
+      return new Promise(function (resolve, reject) {
+        function run() { try { resolve(fn()); } catch (e) { reject(e); } }
+        if (window.MessageChannel) {
+          var channel = new window.MessageChannel();
+          channel.port1.onmessage = function () { channel.port1.close(); channel.port2.close(); run(); };
+          channel.port2.postMessage(null);
+        } else setTimeout(run, 0);
+      });
     }
-    // The new title and header are now bound. Queue the shell's fresh header
-    // snapshot with these boot reads, before any of their final writes.
-    if (beforeFlush) beforeFlush();
-    // The shared frame already drains all boot reads before writes. Flushing
-    // here forced style/layout inside Response.json.then after fragment writes.
-    // A final write records time to the first layout commit without probing DOM.
-    var postTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("session-swap", "postSwap", true) : null;
-    wsWritePhase(function postSwap() { if (postTok) WsJank.end(postTok); });
-    connect();
+    function bootSlice() {
+      var tok = swapStepBegin("boot-hooks"), start = now(), count = 0;
+      try {
+        while (at < hooks.length && (count === 0 || now() - start < 6)) {
+          if (!current()) return false;
+          var hookIndex = at++, hook = hooks[hookIndex], hookTok = swapStepBegin("boot-hook");
+          swapBoot = true;
+          try { sessionRun([hook]); count++; }
+          finally {
+            swapBoot = false;
+            if (hookTok) WsJank.end(hookTok, { site: hook.name || "sessionBootHooks[" + hookIndex + "]", slice: hookIndex, generation: gen, cancelled: !current() });
+          }
+        }
+        if (!current()) return false;
+      } finally {
+        if (tok) WsJank.end(tok, { count: count, slice: slice++, remaining: hooks.length - at, generation: gen, cancelled: !current(), reason: "session-boot", deferred: true });
+      }
+      return at < hooks.length ? yieldTask(bootSlice) : yieldTask(postBoot);
+    }
+    function postBoot() {
+      var tok = swapStepBegin("post-swap");
+      try {
+        if (!current()) return false;
+        if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
+        if (!current()) return false;
+        if (beforeFlush) beforeFlush();
+        if (!current()) return false;
+        // Layout runs in its own task, after all boot mutations and resync.
+        return yieldTask(function () {
+          var layoutTok = swapStepBegin("wsLayoutFlush");
+          try {
+            if (!current()) return false;
+            swapStep("postSwap", function () { wsLayoutFlush(true); });
+            if (!current()) return false;
+            connect();
+            return true;
+          } finally { if (layoutTok) WsJank.end(layoutTok, { generation: gen, cancelled: !current() }); }
+        });
+      } finally { if (tok) WsJank.end(tok, { generation: gen, cancelled: !current() }); }
+    }
+    return yieldTask(bootSlice);
   }
   // swapSlot syncs a slot element in place to html, its markup as served:
   // the element (which scripts hold) stays, its attributes and children

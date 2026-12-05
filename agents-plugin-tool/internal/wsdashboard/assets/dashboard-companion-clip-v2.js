@@ -169,6 +169,7 @@
     return {
       warm, sync,
       frame: (dt, inputs, hooks) => player?.frame(dt, inputs, hooks) || [],
+      continuity: () => player?.continuity() || null,
       step: dt => player ? null : legacy?.step(dt),
       stop(immediate) { player?.stop(immediate); legacy?.stop(immediate); },
       mixerEngine: () => player ? engine : null,

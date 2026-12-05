@@ -73,6 +73,24 @@ export function createPlayer() {
   }
 
   return {
+    continuity() {
+      // Reactive live phases depend on input history; a seek cannot reconstruct it.
+      if (!active || active.program.reactive || active.released !== undefined || active.fadeOutAt !== undefined) return null;
+      const slot = active;
+      const { info } = slot.playback;
+      const duration = typeof info.loop === "boolean" ? slot.options.duration_s ?? info.duration / 1000 : info.duration / 1000;
+      const loop: readonly [number, number] | null = Array.isArray(info.loop)
+        ? [info.loop[0] / 1000, info.loop[1] / 1000] : null;
+      return {
+        key: slot.playback, time: slot.elapsed, duration, loop,
+        at(total: number, inputs: ValueInputs, legacy?: EvaluateOptions["legacy"]): FrameSource[] {
+          return slot.playback.eval(total, inputs, {
+            scrub: true, weight: 1,
+            legacy: { ...legacy, loop: slot.options.loop, duration_s: slot.options.duration_s },
+          }).sources;
+        },
+      };
+    },
     play(program: Program, options: PlayOptions = {}): boolean {
       if (active?.program === program && active.options.token === options.token && active.released === undefined) return true;
       if (completed?.program === program && completed.token === options.token) return false;

@@ -194,7 +194,7 @@
     if (boardRailNav) boardRailNav.reset();
     nb = nbOf = nbNarrow = homeScr = null;
     markDrop(null); drawZone(null);
-    if (window.WsGalPreview) { window.WsGalPreview.dragEnd(); window.WsGalPreview.springStop(); window.WsGalPreview.hide(); }
+    if (window.WsGalPreview) window.WsGalPreview.detach();
     if (launchUI && launchUI.reset) launchUI.reset();
     onCardsUnmountGlobal();
     if (maxed) {
@@ -310,6 +310,7 @@
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
       if (hadStoredRecord || cards.length || Object.keys(topics).length || gal.pages.length) persist();
       releaseSessionHold();
+      attachBoardPreview();
       syncHoldAll();
       if (!first) { fetchMissing(); return; }
       [board, galEl, cvPages].filter(Boolean).forEach(function (box) {

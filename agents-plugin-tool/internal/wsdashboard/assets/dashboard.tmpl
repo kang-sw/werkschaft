@@ -115,7 +115,7 @@ against placeholders (railph, data-frame) and hand their head to the shell.
 Before first paint the inline rail.js marks pass restores state and removes
 data-premark to reveal the rows. */}}
 {{define "shell"}}<!DOCTYPE html>
-<html{{if .Agents}} data-agents="1"{{else}} data-agents="0"{{end}} data-mode="shell" data-shell="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
+<html{{if .Agents}} data-agents="1"{{else}} data-agents="0"{{end}} data-mode="shell"{{if .Assets.GallerySceneryFile}} data-gallery-scenery-module="/s/{{.Assets.GallerySceneryFile}}"{{end}} data-shell="1" data-scenery-portal-support="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="ws-unified-titlebar" content="1"><script>{{.Assets.CaptureScript}}</script>{{template "appearance-fonts" .}}{{firstPaint}}{{pwa .Theme}}
 <title>{{.Title}}</title>
 <style>{{.Assets.WhiteboardCSS}}</style>
@@ -174,6 +174,7 @@ window.wbMath = function () {
 {{.Assets.MathInit}}};
 window.wbKatexFile = "/s/{{.Assets.KaTeXFile}}";</script>
 <script>{{.Assets.CompanionScript}}</script>
+<script>{{.Assets.ViewerScript}}</script>
 <script>{{.Assets.ShellScript}}</script>{{if .SysOpen}}
 <script>{{.Assets.CardsScript}}</script>
 <script>{{.Assets.FilesScript}}</script>{{end}}
@@ -547,6 +548,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.RailScript}}</script>
 <script>{{.Assets.MemoScript}}</script>
 <script>{{.Assets.UsageScript}}</script>
+<script>{{.Assets.ViewerScript}}</script>
 <script>{{.Assets.ShellScript}}</script>
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};{{if and (not .Frame) .Assets.UserAlertFile}}window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}window.wsI18nLanguages = {{langsJSON}};window.wsTierRoutingAssets = {css:"/s/{{.Assets.TierRoutingCSSFile}}",js:"/s/{{.Assets.TierRoutingScriptFile}}",i18n:"/s/{{index .Assets.TierRoutingI18nFiles lang}}"};</script>

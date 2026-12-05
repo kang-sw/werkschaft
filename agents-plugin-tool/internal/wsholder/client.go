@@ -368,6 +368,15 @@ func (c *Client) Done() <-chan struct{} { return c.done }
 func (c *Client) Close() { _ = c.conn.Close() }
 
 func (c *Client) call(op string, fields map[string]any) (reply, error) {
+	return c.callBefore(nil, time.Now().Add(callTimeout), op, fields)
+}
+
+func (c *Client) callBefore(cancel <-chan struct{}, deadline time.Time, op string, fields map[string]any) (reply, error) {
+	select {
+	case <-cancel:
+		return reply{}, fmt.Errorf("holder: %s was not answered before deadline", op)
+	default:
+	}
 	ch := make(chan reply, 1)
 	c.mu.Lock()
 	select {
@@ -395,7 +404,20 @@ func (c *Client) call(op string, fields map[string]any) (reply, error) {
 		return reply{}, err
 	}
 	c.writeMu.Lock()
-	_ = c.conn.SetWriteDeadline(time.Now().Add(callTimeout))
+	select {
+	case <-cancel:
+		c.writeMu.Unlock()
+		forget()
+		return reply{}, fmt.Errorf("holder: %s was not answered before deadline", op)
+	default:
+	}
+	if !time.Now().Before(deadline) {
+		c.writeMu.Unlock()
+		forget()
+		_ = c.conn.Close()
+		return reply{}, fmt.Errorf("holder: %s write deadline expired", op)
+	}
+	_ = c.conn.SetWriteDeadline(deadline)
 	_, err = c.conn.Write(append(raw, '\n'))
 	c.writeMu.Unlock()
 	if err != nil {
@@ -403,8 +425,13 @@ func (c *Client) call(op string, fields map[string]any) (reply, error) {
 		_ = c.conn.Close()
 		return reply{}, ErrDetached
 	}
-	timer := time.NewTimer(callTimeout)
-	defer timer.Stop()
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	if cancel == nil {
+		timer = time.NewTimer(time.Until(deadline))
+		defer timer.Stop()
+		timerC = timer.C
+	}
 	select {
 	case answer := <-ch:
 		if !answer.OK {
@@ -414,7 +441,10 @@ func (c *Client) call(op string, fields map[string]any) (reply, error) {
 	case <-c.done:
 		forget()
 		return reply{}, ErrDetached
-	case <-timer.C:
+	case <-cancel:
+		forget()
+		return reply{}, fmt.Errorf("holder: %s was not answered before deadline", op)
+	case <-timerC:
 		forget()
 		return reply{}, fmt.Errorf("holder: %s was not answered within %s", op, callTimeout)
 	}
@@ -574,6 +604,11 @@ func (c *Client) Signal(name string) error {
 // once the holder has gone.
 func (c *Client) Stop() error {
 	_, err := c.call("stop", nil)
+	return err
+}
+
+func (c *Client) stopBefore(cancel <-chan struct{}, deadline time.Time) error {
+	_, err := c.callBefore(cancel, deadline, "stop", nil)
 	return err
 }
 

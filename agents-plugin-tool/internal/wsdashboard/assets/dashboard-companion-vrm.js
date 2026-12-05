@@ -332,9 +332,8 @@
         eyeSmile: () => exprCtrl.applyEyeSmile()
       });
       try {
-        clipRig.frame(inputs => clipRt.frame(dt, inputs, {
-          onMark: options.onClipMark, legacy: { resolveFingers: C.vrmIk?.resolveFingerSpec }
-        }), {
+        const legacy = { resolveFingers: C.vrmIk?.resolveFingerSpec };
+        const config = {
           targets: S.clipBase.targets, total: S.elapsed, dt,
           signals: {
             "mood.energy": Number.isFinite(coState?.mood?.energy) ? coState.mood.energy : 0,
@@ -344,7 +343,15 @@
             "rail.vel.smooth": extra?.railVelocitySmooth || velocity,
             "working.weight": coState?.keyboardW || 0
           }
-        });
+        };
+        clipRig.frame(inputs => {
+          const sources = clipRt.frame(dt, inputs, { onMark: options.onClipMark, legacy });
+          const continuity = clipRt.continuity();
+          config.continuity = continuity && {
+            ...continuity, at: (t, frameInputs) => continuity.at(t, frameInputs, legacy)
+          };
+          return sources;
+        }, config);
         return true;
       } catch (error) {
         options.onClipError?.(error);

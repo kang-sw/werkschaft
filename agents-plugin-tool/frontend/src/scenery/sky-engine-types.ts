@@ -1,7 +1,11 @@
-import type { WeatherStatePayload, SkyPalette, Vec3 } from './types.ts';
+import type { SkyQualityProfileId, SkyQualityProfile, SkyLayerName, ResolvedSkyProfile } from './sky-profile.ts';
+import type { SkyLayer } from './sky-shaders-contract.ts';
+import type { WeatherStatePayload, SkyPalette, Vec3, RgbTuple } from './types.ts';
 import type { seedOffsetsFor, archetypeTraits } from './sky-presets.ts';
 export interface SkyOptions extends Omit<WeatherStatePayload, 'seed'> {
   seed?: number | string;
+  profile?: SkyQualityProfileId | Partial<SkyQualityProfile>;
+  enabledLayers?: readonly SkyLayerName[];
   preset?: string;
   refAltitudeM?: number;
   quality?: string;
@@ -69,6 +73,7 @@ export interface SkySnapshot {
 }
 
 export interface SkyUnit {
+  spec?:SkyLayer;
   index:number;
   w:number;
   h:number;
@@ -88,7 +93,10 @@ export interface SkyUnit {
 export interface SkyResources {
   targets:SkyTarget[];
   programs:SkyProgram[];
-  units:SkyUnit[];
+  units:(SkyUnit | null)[];
+  profile:ResolvedSkyProfile;
+  noiseSize:number;
+  precipCount:number;
   vao:WebGLVertexArrayObject | null;
   noise:WebGLTexture | null;
   precipVao:WebGLVertexArrayObject | null;
@@ -107,6 +115,10 @@ export interface SkyResources {
 }
 
 export interface SkyDrawContext {
+  profile:ResolvedSkyProfile;
+  moonDir:Vec3;
+  moonColor:RgbTuple;
+  precipCount:number;
   resolvedSeason():{tint:[number, number, number];numId:number;baseSnow:number};
   effectiveWindSpeed():number;
   ready:boolean;

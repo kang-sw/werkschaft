@@ -38,7 +38,7 @@ function scheduler(extra = {}) {
     paused(v) { paused = v; c.afterPaintWake(); }
   };
 }
-test("recorded-size swap parses board once and seeds an immutable incoming snapshot", () => {
+test("recorded-size swap parses board once and seeds an immutable incoming snapshot", async () => {
   let parses = 0, serialized = 0, canonical;
   function topic(key) { return {nodeType:1, tagName:"SECTION", children:[], classList:{contains:x=>x==="topic"},
     getAttribute:k=>k==="data-topic"?key:k==="data-th"?"hash":null, hasAttribute:k=>k==="data-topic",
@@ -47,7 +47,8 @@ test("recorded-size swap parses board once and seeds an immutable incoming snaps
     set innerHTML(v) { parses++; this.children=[topic("one")]; },
     get innerHTML() { serialized++; return "<section>live modified</section>"; },
     replaceChildren(f) {this.children=f.childNodes;}};
-  const c = {region:()=>board, root:{setAttribute(){},removeAttribute(){}}, SWAP_ROOT:[], doc:{title:""},
+  const tasks = [];
+  const c = {swapGen: 1, sessionCurrent: () => () => true, setTimeout: f => tasks.push(f), wsLayoutFlush() {}, swapStepBegin: () => null, region:()=>board, root:{setAttribute(){},removeAttribute(){}}, SWAP_ROOT:[], doc:{title:""},
     swapStep:(_op,f)=>f(), frag(html) {parses++; return {childNodes:[topic("one")], cloneNode(){return {childNodes:this.childNodes.map(n=>n.cloneNode())};}};},
     q:()=>[], $:()=>null, bindSession(_boot,input) {c.boardSeed(input); canonical=c.boardRendered;},
     bootSession(){board.children[0].changed=true;}, sessionRun(){}, sessionBootHooks:[],
@@ -56,10 +57,12 @@ test("recorded-size swap parses board once and seeds an immutable incoming snaps
   vm.createContext(c);
   for (const n of ["topicKey","topicSeen","boardInputFull","boardSeed"]) vm.runInContext(fn("dashboard-board.js",n),c);
   vm.runInContext(fn("dashboard-session-swap.js","applySwapContent"),c);
-  c.applySwapContent({boot:{root:{}},regions:{board:{html:"x".repeat(329*1024),h:"b1"}}});
+  const applied = c.applySwapContent({boot:{root:{}},regions:{board:{html:"x".repeat(329*1024),h:"b1"}}});
   assert.equal(parses,1); assert.equal(serialized,0);
   assert.notEqual(canonical.topics.one,board.children[0]);
   assert.equal(canonical.topics.one.changed,undefined);
+  while (tasks.length) { tasks.shift()(); await Promise.resolve(); }
+  await applied;
 });
 function queueWorld() {
   let hidden = false, dirty = true, forced = 0;
@@ -349,24 +352,25 @@ test("swap view restore skips unchanged numeric scroll assignments using the rea
   assert.equal(c.sessionViewReady,true);
 });
 
-test("shell resync joins the final boot read pass with the incoming title before writes",()=>{
-  const log=[],frames=[];
-  const c={window:{},doc:{title:'old'},root:{},SWAP_ROOT:[],region:()=>null,
+test("shell resync joins the final boot read pass with the incoming title before writes",async ()=>{
+  const log=[],frames=[],tasks=[];
+  const c={swapGen:1,sessionCurrent:()=>()=>true,swapStepBegin:()=>null,window:{},doc:{title:'old'},root:{},SWAP_ROOT:[],region:()=>null,
     swapSlot(){},$:()=>null,bindSession(){},sessionBootHooks:[],
     requestAnimationFrame:f=>(frames.push(f),frames.length),cancelAnimationFrame(){},
-    swapStep:(_name,f)=>f(),setTimeout(){throw Error('phase error');},
+    swapStep:(_name,f)=>f(),setTimeout:f=>tasks.push(f),
     bootSession(){log.push('boot');c.wsWritePhase(()=>log.push('write'));},
     sessionRun(){log.push('hooks');},connect(){log.push('connect');}};
   c.window=c;vm.createContext(c);
   vm.runInContext(source('dashboard-layout-phase.js'),c);
   vm.runInContext(fn('dashboard-session-swap.js','applySwapContent'),c);
-  c.applySwapContent({boot:{title:'incoming'},regions:{}},()=>{
+  const applied=c.applySwapContent({boot:{title:'incoming'},regions:{}},()=>{
     log.push('resync:'+c.doc.title);
     c.wsReadPhase(()=>log.push('header read'));
   });
-  assert.deepEqual(log,['boot','hooks','resync:incoming','connect']);
-  frames.shift()();
-  assert.deepEqual(log,['boot','hooks','resync:incoming','connect','header read','write']);
+  assert.deepEqual(log,['boot']);
+  while(tasks.length){tasks.shift()();await Promise.resolve();}
+  await applied;
+  assert.deepEqual(log,['boot','resync:incoming','header read','write','connect']);
 });
 
 test("hosted rail measurements and stopped callbacks cannot publish during later geometry reads",()=>{

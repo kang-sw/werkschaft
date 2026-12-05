@@ -554,3 +554,19 @@ test("nonempty initial history hydration schedules a bottom scroll", async (t) =
   assert.equal(node.children.length, 1);
   assert.equal((node as unknown as HTMLElement).scrollTop, 1000);
 });
+
+test("standalone chat exposes reconnect for active hosts", async (t) => {
+  const f = await fixture(t, "mobile", false, {}, true, true);
+  let calls = 0;
+  const adapter = { connectionState: "connected", reconnectNow() { calls++; } };
+  f.broker.getAdapter = () => adapter as unknown as import("./adapters.ts").HostAdapter;
+  f.view.focusLatestUnread();
+  const reconnect = all(f.element).find((n) => n.localName === "button" && n.textContent === "재연결");
+  assert.ok(reconnect); reconnect.dispatchEvent(new Event("click")); assert.equal(calls, 1);
+  for (const [state, label] of [["connected", "연결됨"], ["reconnecting", "재연결 중"], ["disconnected", "연결 끊김"]]) {
+    adapter.connectionState = state!; f.view.focusLatestUnread();
+    assert.ok(f.element.textContent.includes(label!));
+  }
+  f.broker.listHosts = () => [{host_id: "pc", status: "revoked"} as import("./types.ts").HostRecord];
+  reconnect.dispatchEvent(new Event("click")); assert.equal(calls, 1);
+});

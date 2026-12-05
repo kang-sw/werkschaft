@@ -18,7 +18,7 @@ func TestSessionURLServesTheShellAroundItsFramedPage(t *testing.T) {
 		t.Fatalf("GET /s/livesession = %d", code)
 	}
 	for _, want := range []string{
-		`data-mode="shell" data-shell="1" data-rid="livesession"`,
+		`data-mode="shell"`, `data-shell="1"`, `data-scenery-portal-support="1"`, `data-rid="livesession"`,
 		`<aside id="rail" class="rail"`, `data-region="rail"`, `href="/s/boardsession"`,
 		`data-region="head"`, `id="railbtn"`, `id="qsslot"`,
 		`<iframe class="sframe on" src="/s/livesession?frame=1"`,
@@ -78,7 +78,7 @@ func TestIndexServesTheShellAroundItsFramedPage(t *testing.T) {
 		t.Fatalf("GET / = %d", code)
 	}
 	for _, want := range []string{
-		`data-mode="shell" data-shell="1" data-rid=""`, `class="top"`,
+		`data-mode="shell"`, `data-shell="1"`, `data-scenery-portal-support="1"`, `data-rid=""`, `class="top"`,
 		`<aside id="rail" class="rail"`, `data-region="rail"`, `id="railbtn"`,
 		`<iframe class="sframe on" src="/?frame=1"`, "window.WsShell", "window.WsRail",
 	} {

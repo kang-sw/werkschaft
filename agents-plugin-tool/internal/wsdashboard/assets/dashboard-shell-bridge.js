@@ -192,6 +192,12 @@
     }
     window.addEventListener("message", function (e) {
       if (e.origin !== location.origin) return;
+      if (e.data && e.data.wsImageViewer === "open") {
+        if (shEnt(e.source) && window.WsWhiteboardViewer?.open(e.data.image)) {
+          if (Number.isInteger(e.data.requestId)) e.source.postMessage({ wsImageViewer: "ack", requestId: e.data.requestId }, location.origin);
+        }
+        return;
+      }
       var m = window.WsShell.message(e.data);
       if (!m) return;
       if (shSettingsEntry && e.source === shSettingsEntry.el.contentWindow) {
@@ -284,7 +290,8 @@
             shCompanion.context(m, shOn.el.getBoundingClientRect());
           }
           break;
-        case "layout": ent.pincol = m.pincol; ent.dim = m.dim; ent.popover = m.popover === true; if (on) shLayout(ent); break;
+        case "scenery": if (on) shSceneryMessage(ent,m); break;
+        case "layout": ent.pincol = m.pincol; ent.dim = m.dim; ent.popover = m.popover === true; ent.toastOverlap = m.toastOverlap === true; if (on) shLayout(ent); break;
         case "scroll": ent.y = m.y; if (on) shScroll(ent); break;
         case "hash": if (on && location.pathname !== "/settings" && !shLeaving && shRestoring === null && location.hash !== m.hash) history.replaceState(history.state, "", ent.f.path + m.hash); ent.f.hash = m.hash; break;
         case "theme":
@@ -379,13 +386,24 @@
     // Once per page: a session swapped in (dashboard-session-swap.js) keeps it.
     if (shFrameInit.done) return;
     shFrameInit.done = true;
-    var sent = {}, queued = null, head = null, headDirty = true, lastHandlesKey = "";
+    var sent = {}, queued = null, head = null, headDirty = true, lastHandlesKey = "", toastRoot = null, toastObserver = null;
     function send(kind, m) {
       if (typeof compact !== "undefined" && compact) return;
       var k = JSON.stringify(m);
       if (sent[kind] === k) return;
       sent[kind] = k;
       shPost(kind, m);
+    }
+    function bindToastObserver() {
+      var next = doc.getElementById && doc.getElementById("wstoasts");
+      if (next === toastRoot) return;
+      if (toastObserver && toastObserver.disconnect) toastObserver.disconnect();
+      toastRoot = next;
+      toastObserver = null;
+      if (toastRoot && window.MutationObserver) {
+        toastObserver = new MutationObserver(queue);
+        toastObserver.observe(toastRoot, { childList: true, subtree: true });
+      }
     }
     // inline gives the search slot's icons their own paths: the shell
     // holds none of the tracker's symbols.
@@ -414,6 +432,30 @@
         if (el.getClientRects().length) a = Math.max(a, window.WsShell.alpha(getComputedStyle(el).backgroundColor));
       });
       return Math.round(a * 100) / 100;
+    }
+    function toastOverlap() {
+      bindToastObserver();
+      var host = toastRoot;
+      if (!host || !host.querySelectorAll) return false;
+      var toasts = host.querySelectorAll(".wstoast");
+      if (!toasts.length) return false;
+      var scenic = null;
+      function overlaps(a, b) {
+        return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      }
+      for (var i = 0; i < toasts.length; i++) {
+        var toastRects = toasts[i].getClientRects ? toasts[i].getClientRects() : [];
+        for (var j = 0; j < toastRects.length; j++) {
+          if (!scenic) scenic = q(".gal-plus[data-scenery]");
+          for (var k = 0; k < scenic.length; k++) {
+            var galleryRects = scenic[k].getClientRects ? scenic[k].getClientRects() : [];
+            for (var l = 0; l < galleryRects.length; l++) {
+              if (overlaps(toastRects[j], galleryRects[l])) return true;
+            }
+          }
+        }
+      }
+      return false;
     }
     function post() {
       queued = null;
@@ -452,7 +494,7 @@
       // (data-lifted, dashboard-shell.css), so the shell's header and rail
       // stay visible under the raised frame instead of going blank.
       var popover = q(".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden])").some(function (el) { return !(el.classList && el.classList.contains("shp")) && el.getClientRects().length > 0; });
-      var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover };
+      var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover, toastOverlap: toastOverlap() };
       // The reads above run in the read phase, this write in the write phase.
       (typeof wsWritePhase === "function" ? wsWritePhase : function (f) { f(); })(function () {
         if (root.hasAttribute("data-lifted") !== popover) {
@@ -485,7 +527,8 @@
         // A second observe() of the same node on one observer replaces its
         // options, so the body's direct children (a popover appended already
         // shown) need their own observer.
-        new MutationObserver(queue).observe(doc.body, { childList: true });
+        new MutationObserver(function () { bindToastObserver(); queue(); }).observe(doc.body, { childList: true });
+        bindToastObserver();
       }
       window.addEventListener("resize", queueHead);
       window.addEventListener("scroll", function () { send("scroll", { y: Math.round(window.scrollY) }); });

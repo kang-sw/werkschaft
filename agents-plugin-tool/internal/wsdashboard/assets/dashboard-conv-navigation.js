@@ -300,12 +300,30 @@
       histPromise = null;
       // Keep what the user was reading in place: the prepended height goes
       // above the reading anchor, which the controller moves back under it.
-      var tok = ConvoScroll.captureAnchor();
-      var added = mergeEntries(box, frag(res.html || ""));
-      added.forEach(sweepOutImgs);
-      ConvoScroll.restoreAnchor(tok, true);
-      mermaid(added);
-      math(added);
+      var mergeTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("history", "conv-history:merge", true) : null;
+      var tok = ConvoScroll.captureAnchor(), added;
+      try {
+        added = mergeEntries(box, frag(res.html || ""));
+        added.forEach(sweepOutImgs);
+        ConvoScroll.restoreAnchor(tok, true);
+      } finally { if (mergeTok) WsJank.end(mergeTok, { count: added ? added.length : 0, generation: epoch }); }
+      // Capture the reader's current anchor at each pass, not the pre-fetch
+      // anchor: the user may have scrolled while these tasks waited.
+      var current = sessionCurrent();
+      function enhance(op, fn) {
+        setTimeout(function () {
+          var stale = epoch !== histEpoch || !current() || box.isConnected === false;
+          var stageTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("history", op, true) : null;
+          try {
+            if (stale) return;
+            var anchor = ConvoScroll.captureAnchor();
+            try { fn(added.filter(function (node) { return node.isConnected !== false; })); }
+            finally { ConvoScroll.restoreAnchor(anchor, true); }
+          } finally { if (stageTok) WsJank.end(stageTok, { count: added.length, generation: epoch, deferred: true, cancelled: stale }); }
+        }, 0);
+      }
+      enhance("conv-history:mermaid", mermaid);
+      enhance("conv-history:math", math);
       if (res.before) histBefore = res.before;
       if (res.end || !res.before) histEnd = true;
       var nextOldest = firstEntryEl(box), nextOldestAt = nextOldest ? nextOldest.getAttribute("data-at") || "" : "";

@@ -29,6 +29,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
     const host=document.createElement('div'); host.id='dock-probe'; host.className='gal-plus';
     host.setAttribute('data-active','');
     Object.assign(host.style,{position:'fixed',zIndex:'2147483647',left:'0',top:'0',height:'600px',display:'flex'});
+    document.body.style.minHeight='100vh';
     document.body.appendChild(host);
     window.__dockToast=[]; window.__dockLaunch=[];
   });
@@ -37,7 +38,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
   const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   async function mount(lang,theme,width,bg,tools) {
     await page.evaluate(({strings,theme,width,bg,tools})=>{
-      window.__dockUI?.dispose(); window.__dockHandle=null; localStorage.removeItem('ws.gallery.scenery.v1');
+      window.__dockUI?.dispose(); localStorage.removeItem('ws.gallery.scenery.v1');
       document.documentElement.setAttribute('data-theme',theme);
       const host=document.getElementById('dock-probe'); host.style.width=width+'px';
       window.__dockHour=bg==='night'?23:bg==='dusk'?19:12;
@@ -61,7 +62,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
     },{strings:table(lang),theme,width,bg,tools});
     if(bg!=='off') {
       await host.locator('.gl-scenery-toggle').click();
-      await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.dataset.sceneryFrames>0);
+      await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.__wsSceneryStats?.frames>0);
     }
     await settle();
   }
@@ -91,7 +92,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
       if(bg==='day') {
         await page.evaluate(()=>{window.__dockHour=12;});
         await host.locator('.gl-scenery-toggle').click();
-        await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.dataset.sceneryFrames>0);
+        await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.__wsSceneryStats?.frames>0);
       } else if(bg==='dusk'||bg==='night') {
         await page.evaluate(hour=>{window.__dockHour=hour;window.__dockHandle.applyWeatherState(null);},bg==='night'?23:19);
       }
@@ -181,13 +182,13 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
   // Matched-build benchmark: active WebGL, with and without the local glass filters.
   await tab.emulateMedia({reducedMotion:'no-preference'});
   await mount('en','dark',680,'day');
-  await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas').dataset.sceneryFrames>=3);
+  await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.__wsSceneryStats?.frames>=3);
   const bench=[];
   if (process.env.WS_BENCH_TIMING==='1') {
     const cdp=await context.newCDPSession(tab); await cdp.send('Performance.enable');
     const read=async()=>{
       const m=Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(x=>[x.name,x.value]));
-      const frames=await host.locator('canvas').getAttribute('data-scenery-frames');
+      const frames=await host.locator('canvas').evaluate(el=>{ if(el.getAttribute('data-scenery-frames')!==null) throw new Error('frame attribute must be absent'); return el.__wsSceneryStats.frames; });
       return {task:m.TaskDuration,stamp:m.Timestamp,frames:+frames};
     };
     for(const blur of [true,false]) {
@@ -201,7 +202,8 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
     await cdp.detach();
   }
   await host.locator('.gl-scenery-toggle').click();
-  assert.equal(await host.locator('canvas').count(),0,'OFF releases the rendering context');
+  assert.equal(await host.locator('canvas').count(),1,'OFF retains the local rendering context');
+  assert.equal(await host.locator('.gl-scenery-bg').evaluate(el=>el.hidden),true);
   const offProbe=await page.evaluate(()=>new Promise(resolve=>{
     let calls=0;const stacks=[];const orig=window.requestAnimationFrame;
     const sceneryBefore=window.__sceneryRafCount||0;

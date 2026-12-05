@@ -220,6 +220,7 @@ function makeConvEnv(pagesByBefore = {}) {
     addEventListener() {}
   };
   const ctx = {
+    sessionCurrent: () => () => true,
     rid: 'r1', convo, doc, window: win, fetch: win.fetch, location: { hash: '' },
     grid: null, shHidden: false,
     // The controller's contract as the history/jump code sees it: an anchor

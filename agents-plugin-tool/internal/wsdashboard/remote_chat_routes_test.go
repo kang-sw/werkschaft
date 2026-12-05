@@ -890,10 +890,13 @@ func TestRemotePairAndRevokeErrorMappings(t *testing.T) {
 // Both metadata interfaces must be consulted even when SessionMeta knows the row.
 type remoteDirectoryAgentHost struct {
 	*stubWhiteboardAgentHost
-	records map[string]AgentRecordSnapshot
+	recordsMu sync.RWMutex
+	records   map[string]AgentRecordSnapshot
 }
 
 func (h *remoteDirectoryAgentHost) AgentRecord(id string) (AgentRecordSnapshot, bool) {
+	h.recordsMu.RLock()
+	defer h.recordsMu.RUnlock()
 	record, ok := h.records[id]
 	return record, ok
 }

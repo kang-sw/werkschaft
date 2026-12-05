@@ -305,12 +305,12 @@ ${src.slice(start, end)}
 window.__configure = shCompanionConfigure;
 window.__target = shCompanionTarget;
 window.__show = function (ent) { shOn = ent; };
-window.__entrySend = shCompanionEntrySend;`, Object.assign(context, {
+`, Object.assign(context, {
     __send: (kind, active) => sends.push([kind, active]),
     __entry: (name, float) => entrySends.push([name, float]),
     __frame: frame, __cached: cached
   }));
-  return { configure: win.__configure, target: win.__target, show: win.__show, entrySend: win.__entrySend, log, sends, entrySends, themes, live, frame, cached, settingsOpened };
+  return { configure: win.__configure, target: win.__target, show: win.__show,  log, sends, entrySends, themes, live, frame, cached, settingsOpened };
 }
 
 test("shCompanionConfigure: off mounts nothing, messenger mounts the host only, avatar the stage; frames stay gated off below avatar", () => {
@@ -356,36 +356,15 @@ test("shCompanionConfigure: off mounts nothing, messenger mounts the host only, 
   assert.deepEqual(g.sends.at(-1), ["companion-gate", false]);
 });
 
-test("companion-entry: every frame hears float while the entry floats, and the flag clears on any other place, level off and teardown", () => {
+test("top entry placement does not send retired float composer insets", () => {
   const { C } = loadHost();
   const g = shellGate(C);
   g.configure({ level: "messenger", enabled: true });
-  const report = g.live.host.onEntryPlace;
-  assert.equal(typeof report, "function", "the messenger host hears the entry's place");
-  report("rail");
-  assert.deepEqual(g.entrySends, [], "the docked rail place never insets the composer");
-  report("float");
-  assert.deepEqual(g.entrySends, [["shown", true], ["cached", true]], "float tells every frame, shown and cached");
-  report("float");
-  assert.equal(g.entrySends.length, 2, "an unchanged place sends nothing");
-  report("top");
-  assert.deepEqual(g.entrySends.slice(2), [["shown", false], ["cached", false]], "the <1100px top-right place clears it");
-  report("float");
-  g.entrySend(g.frame);
-  assert.deepEqual(g.entrySends.at(-1), ["shown", true], "a frame's settings handshake carries the current state");
+  assert.equal(g.live.host.onEntryPlace, undefined);
+  g.configure({ level: "avatar", enabled: true });
+  assert.equal(g.live.stage.onEntryPlace, undefined);
   g.configure({ level: "off", enabled: false });
-  assert.deepEqual(g.entrySends.slice(-2), [["shown", false], ["cached", false]], "level off clears it");
-
-  g.configure({ level: "avatar", enabled: true, pack: "fox" });
-  const stageReport = g.live.stage.onEntryPlace;
-  assert.equal(typeof stageReport, "function", "the avatar stage's entry reports too");
-  stageReport("float");
-  assert.deepEqual(g.entrySends.slice(-2), [["shown", true], ["cached", true]]);
-  stageReport("hidden");
-  assert.deepEqual(g.entrySends.slice(-2), [["shown", false], ["cached", false]], "a docked VRM body hides the entry and clears it");
-  stageReport("float");
-  g.configure({ level: "messenger", enabled: true });
-  assert.deepEqual(g.entrySends.slice(-2), [["shown", false], ["cached", false]], "the stage's teardown clears it");
+  assert.deepEqual(g.entrySends, []);
 });
 
 test("shCompanionConfigure: a muted avatar stage stays down until the level changes", () => {
@@ -411,7 +390,7 @@ test("messenger host: no stage, pack loader, canvas, frame loop or reflex; the e
   const entry = box?.children.find(el => el.id === "companion-narrow-entry");
   const gear = box?.children.find(el => el.className === "ws-companion-entry-gear");
   assert.ok(box && entry && gear, "the entry mounts under body");
-  assert.equal(box.dataset.place, "float", "1100-1599px: bottom-left float");
+  assert.equal(box.dataset.place, "top", "1100-1599px: top entry");
   assert.equal(entry.className, "ws-companion-narrow-entry");
   assert.equal(entry.getAttribute("aria-controls"), "companion-messenger");
   assert.equal(entry.getAttribute("aria-haspopup"), "dialog");
@@ -419,15 +398,15 @@ test("messenger host: no stage, pack loader, canvas, frame loop or reflex; the e
   const popup = h.doc.body.children.find(el => el.id === "companion-messenger");
   assert.ok(popup, "the messenger popup mounts");
 
-  entry.rect = { left: 12, top: 716, right: 56, bottom: 760, width: 44, height: 44 };
+  entry.rect = { left: 12, top: 44, right: 56, bottom: 88, width: 44, height: 44 };
   entry.dispatchEvent({ type: "click", stopPropagation() {} });
   await tick(); await tick();
   assert.equal(h.M.isOpen(), true, "the entry opens the messenger");
   assert.deepEqual(h.spy.presence, [true], "presence reports open");
   assert.equal(entry.getAttribute("aria-expanded"), "true");
   assert.equal(entry.getAttribute("aria-label"), "Close messenger");
-  assert.equal(popup.style.left, "16px", "popup left-aligned with the floating entry");
-  assert.ok(parseInt(popup.style.top, 10) + parseInt(popup.style.height, 10) <= 706, "and above it");
+  assert.equal(popup.style.left, "12px", "popup clamped inside the viewport");
+  assert.ok(parseInt(popup.style.top, 10) >= 88, "and below the top entry");
   const caret = popup.children.find(el => el.className === "ws-cm-caret");
   assert.equal(caret.dataset.side, "none", "no side caret above the entry");
 
@@ -486,7 +465,7 @@ test("messenger host: a Brain user-send never reaches the reflex layer, while th
     "the handoff reaches the messenger at every level");
 });
 
-test("messenger host entry places: rail footer when the rail is docked, float when collapsed, top-right below 1100px; switching releases the slot", async () => {
+test("messenger host entry places: rail footer when the rail is docked, top when collapsed, top-right below 1100px; switching releases the slot", async () => {
   const media = mediaFixture({ wide: true });
   const h = loadHost({ width: 1680, height: 960, media });
   const { rail, slot } = railFixture(h.doc);
@@ -509,7 +488,7 @@ test("messenger host entry places: rail footer when the rail is docked, float wh
 
   h.doc.documentElement.setAttribute("data-rail-collapsed", "true");
   h.mutate();
-  assert.equal(box.dataset.place, "float", "a collapsed rail beats the wide viewport");
+  assert.equal(box.dataset.place, "top", "a collapsed rail beats the wide viewport");
   assert.equal(box.parentNode, h.doc.body);
   assert.equal(slot.hidden, true, "the slot is handed back");
   assert.equal(rail.dataset.companionDock, undefined);
@@ -538,11 +517,11 @@ test("messenger host entry places: rail footer when the rail is docked, float wh
 
   media.set({ wide: true, narrow: false });
   assert.equal(box.dataset.place, "rail");
-  assert.deepEqual(places, ["rail", "float", "rail", "top", "rail"], "the shell hears each place change once");
+  assert.deepEqual(places, ["rail", "top", "rail", "top", "rail"], "the shell hears each place change once");
   h.doc.documentElement.setAttribute("data-rail-collapsed", "true");
   h.mutate();
   host.dispose();
-  assert.deepEqual(places.slice(5), ["float", "hidden"], "dispose reports hidden once, clearing the shell's float flag");
+  assert.deepEqual(places.slice(5), ["top", "hidden"], "dispose reports hidden once, clearing the shell's float flag");
   h.doc.documentElement.removeAttribute("data-rail-collapsed");
   assert.equal(slot.hidden, true, "dispose releases the slot");
   assert.equal(rail.dataset.companionDock, undefined);
@@ -570,4 +549,25 @@ test("shCompanionConfigure propagates messengerTheme live on mount and config up
   g.configure({ level: "avatar", enabled: true, pack: "fox", messengerTheme: "channel" });
   g.configure({ level: "avatar", enabled: true, pack: "fox", messengerTheme: "skyline" });
   assert.deepEqual(g.themes, ["butter", "forest", "channel", "skyline"]);
+});
+
+test("messenger image bridge requires the mounted Brain source and same origin", async () => {
+  const h = loadHost();
+  const opened = [];
+  h.win.WsWhiteboardViewer = { open: image => opened.push(image) };
+  const host = h.C.mountMessengerHost({ level: "messenger" }, () => {});
+  await tick(); await tick();
+  h.M.open();
+  await tick(); await tick();
+  const frame = h.doc.created.find(el => el.tagName === "IFRAME");
+  assert.ok(frame);
+  frame.contentWindow = {};
+  const image = { src: "/image.png", alt: "attached" };
+  const event = { type: "message", origin: h.win.location.origin, source: frame.contentWindow, data: { wsImageViewer: "open", image } };
+  h.win.fire({ ...event, origin: "https://untrusted.example" });
+  h.win.fire({ ...event, source: {} });
+  assert.equal(opened.length, 0);
+  h.win.fire(event);
+  assert.deepEqual(opened, [image]);
+  host.dispose();
 });

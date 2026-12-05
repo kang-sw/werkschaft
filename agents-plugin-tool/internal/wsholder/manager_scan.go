@@ -88,10 +88,11 @@ func (m *Manager) scan() {
 		}
 	}
 	// A holder whose directory vanished stays while attached (it rewrites
-	// its descriptor); an unattached one is forgotten.
+	// its descriptor) or while an active stop owns it; an idle unattached one
+	// is forgotten.
 	m.mu.Lock()
 	for id, e := range m.entries {
-		if !seen[id] && e.client == nil {
+		if !seen[id] && e.client == nil && e.stop == nil {
 			delete(m.entries, id)
 		}
 	}
@@ -100,6 +101,13 @@ func (m *Manager) scan() {
 }
 
 func (m *Manager) scanOne(id string) scanEntryResult {
+	m.mu.Lock()
+	e := m.entries[id]
+	stopping := e != nil && e.stop != nil
+	m.mu.Unlock()
+	if stopping {
+		return scanEntryResult{id: id, seen: true}
+	}
 	dir := filepath.Join(m.opts.Dir, id)
 	desc, err := ReadDescriptor(dir)
 	if err != nil {
@@ -117,10 +125,11 @@ func (m *Manager) scanOne(id string) scanEntryResult {
 		return scanEntryResult{id: id, incomplete: !removed}
 	}
 	m.mu.Lock()
-	e := m.entries[id]
+	e = m.entries[id]
+	stopping = e != nil && e.stop != nil
 	attached := e != nil && e.client != nil && e.desc.PID == desc.PID && e.desc.Port == desc.Port
 	m.mu.Unlock()
-	if attached {
+	if stopping || attached {
 		return scanEntryResult{id: id, seen: true}
 	}
 	if !m.opts.alive(desc.PID) {
@@ -150,7 +159,44 @@ func (m *Manager) scanOne(id string) scanEntryResult {
 // cleanup persists an available exit before removing the holder directory.
 // Old or abruptly killed holders may have no exit file.
 func (m *Manager) cleanup(desc Descriptor, fallback string) error {
+	return m.cleanupEntry(nil, desc, fallback)
+}
+
+func (m *Manager) validateCleanupTarget(expected *entry, desc Descriptor, dir string) (bool, error) {
+	m.mu.Lock()
+	cur := m.entries[desc.ID]
+	var valid bool
+	if expected != nil {
+		valid = cur == expected && sameHolderIdentity(cur.desc, desc)
+	} else {
+		valid = cur == nil || (cur.stop == nil && sameHolderIdentity(cur.desc, desc))
+	}
+	m.mu.Unlock()
+	if !valid {
+		return false, nil
+	}
+	diskDesc, err := ReadDescriptor(dir)
+	if err == nil {
+		if !sameHolderIdentity(diskDesc, desc) {
+			m.logf("holder %s: descriptor on disk changed (pid %d -> %d); skipping directory cleanup", desc.ID, desc.PID, diskDesc.PID)
+			m.forgetIfMatching(expected, desc)
+			return false, nil
+		}
+		return true, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		m.logf("holder %s: revalidate descriptor: %v", desc.ID, err)
+		return false, err
+	}
+	return true, nil
+}
+
+func (m *Manager) cleanupEntry(expected *entry, desc Descriptor, fallback string) error {
 	dir := filepath.Join(m.opts.Dir, desc.ID)
+	ok, err := m.validateCleanupTarget(expected, desc, dir)
+	if !ok || err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "exit.json"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		m.logf("holder %s: read exit: %v", desc.ID, err)
@@ -162,6 +208,10 @@ func (m *Manager) cleanup(desc Descriptor, fallback string) error {
 			m.logf("holder %s: invalid exit: %v", desc.ID, err)
 			return err
 		}
+	}
+	ok, err = m.validateCleanupTarget(expected, desc, dir)
+	if !ok || err != nil {
+		return err
 	}
 	if m.opts.OnExit != nil {
 		if err := m.opts.OnExit(desc, exit); err != nil {
@@ -177,6 +227,10 @@ func (m *Manager) cleanup(desc Descriptor, fallback string) error {
 		signal = strconv.Itoa(*exit.Signal)
 	}
 	m.logf("stopped holder %s (pid %d) at %s: exit %s, signal %s, reason %s", desc.ID, desc.PID, exit.StoppedAt, code, signal, exit.Reason)
+	ok, err = m.validateCleanupTarget(expected, desc, dir)
+	if !ok || err != nil {
+		return err
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		m.logf("holder %s: remove directory: %v", desc.ID, err)
 		return err
@@ -191,11 +245,14 @@ func (m *Manager) cleanup(desc Descriptor, fallback string) error {
 	var sinks []Sink
 	var ev Event
 	emitExit := false
+	var forgottenClient *Client
 	m.mu.Lock()
-	if !m.closed {
-		if e := m.entries[desc.ID]; e != nil && e.everAttached && !e.exitDelivered {
-			e.exitDelivered = true
-			e.child.State, e.child.ExitCode, e.child.Signal = "exited", exit.ExitCode, exit.Signal
+	cur := m.entries[desc.ID]
+	matches := cur != nil && sameHolderIdentity(cur.desc, desc) && (expected == nil && cur.stop == nil || cur == expected)
+	if matches {
+		if !m.closed && cur.everAttached && !cur.exitDelivered {
+			cur.exitDelivered = true
+			cur.child.State, cur.child.ExitCode, cur.child.Signal = "exited", exit.ExitCode, exit.Signal
 			sinks = m.sinks
 			ev = Event{
 				Event:    "exit",
@@ -205,9 +262,13 @@ func (m *Manager) cleanup(desc Descriptor, fallback string) error {
 			}
 			emitExit = true
 		}
+		delete(m.entries, desc.ID)
+		forgottenClient = cur.client
 	}
 	m.mu.Unlock()
-	m.forget(desc.ID)
+	if forgottenClient != nil {
+		forgottenClient.Close()
+	}
 	if emitExit && len(sinks) > 0 {
 		id := desc.ID
 		go func() {
@@ -217,6 +278,29 @@ func (m *Manager) cleanup(desc Descriptor, fallback string) error {
 		}()
 	}
 	return nil
+}
+
+func (m *Manager) forgetIfMatching(expected *entry, desc Descriptor) {
+	m.mu.Lock()
+	cur := m.entries[desc.ID]
+	var forgottenClient *Client
+	if cur != nil && sameHolderIdentity(cur.desc, desc) && (expected == nil && cur.stop == nil || cur == expected) {
+		delete(m.entries, desc.ID)
+		forgottenClient = cur.client
+	}
+	m.mu.Unlock()
+	if forgottenClient != nil {
+		forgottenClient.Close()
+	}
+}
+
+func sameHolderIdentity(a, b Descriptor) bool {
+	return a.ID == b.ID &&
+		a.PID == b.PID &&
+		a.Port == b.Port &&
+		a.Token == b.Token &&
+		a.StartedAt == b.StartedAt &&
+		a.StartTicks == b.StartTicks
 }
 
 // handleDisconnect reacts promptly to a dropped holder connection without
@@ -253,13 +337,13 @@ func (m *Manager) handleDisconnect(desc Descriptor) {
 	}
 	m.mu.Lock()
 	e := m.entries[desc.ID]
-	stale := e == nil || e.client != nil || e.desc.PID != desc.PID
+	stale := e == nil || e.client != nil || e.stop != nil || !sameHolderIdentity(e.desc, desc)
 	m.mu.Unlock()
 	if stale {
 		return
 	}
 	m.logf("holder %s (pid %d) disconnected and is gone; removing its descriptor", desc.ID, desc.PID)
-	_ = m.cleanup(desc, "unknown")
+	_ = m.cleanupEntry(e, desc, "unknown")
 }
 
 func (m *Manager) isClosed() bool {
@@ -276,11 +360,14 @@ func (m *Manager) isStopping() bool {
 
 func (m *Manager) forget(id string) {
 	m.mu.Lock()
-	e := m.entries[id]
-	delete(m.entries, id)
+	var client *Client
+	if e := m.entries[id]; e != nil {
+		client = e.client
+		delete(m.entries, id)
+	}
 	m.mu.Unlock()
-	if e != nil && e.client != nil {
-		e.client.Close()
+	if client != nil {
+		client.Close()
 	}
 }
 
@@ -353,7 +440,7 @@ func (m *Manager) attach(desc Descriptor) error {
 		m.mu.Lock()
 		if e.client == client {
 			e.client, e.cause, e.audit = nil, CauseNoAnswer, Event{}
-			shouldCheckDead = !m.closed
+			shouldCheckDead = !m.closed && e.stop == nil
 		}
 		m.mu.Unlock()
 		if shouldCheckDead {
