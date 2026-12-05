@@ -17,8 +17,8 @@
   position: relative; z-index: 1; pointer-events: auto; padding-left: 0; padding-right: 10px;
 }
 .d-ov-panel[data-ov-gutter="side"] .d-ov-list { gap: 14px; }
-.d-ov-row { display: grid; grid-template-columns: var(--ov-gutter, 0px) minmax(0, 1fr); align-items: start; min-width: 0; }
-.d-ov-gutter { box-sizing: border-box; min-width: 0; padding-right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.d-ov-row { display: grid; grid-template-columns: var(--ov-gutter, 0px) minmax(0, 1fr); align-items: stretch; min-width: 0; }
+.d-ov-gutter { box-sizing: border-box; min-width: 0; padding-right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; align-self: start; }
 .d-ov-panel[data-ov-gutter="inline"] .d-ov-panel-bg { display: none; }
 .d-ov-panel[data-ov-gutter="inline"] .d-ov-row { display: block; }
 .d-ov-panel[data-ov-gutter="inline"] .d-ov-gutter { display: none; }
