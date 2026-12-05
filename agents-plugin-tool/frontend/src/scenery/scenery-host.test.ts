@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mount, applyWeatherState } from '../gallery-scenery.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import { createGroundRegistry } from './ground-registry.ts';
-import type { EnvironmentState, GroundAdapter } from './types.ts';
+import { buildCamera, dampAngle, DEG } from './math-utils.ts';
+import type { SkyCameraState, EnvironmentState, GroundAdapter } from './types.ts';
 function fakeGL() {
   const enums = new Map<string, number>();
   const listeners = new Map<string, EventListener>();
@@ -49,7 +50,7 @@ class Element extends EventTarget {
   hasAttribute(k: string) { return this.attrs.has(k); }
   querySelector() { return null; }
   closest(selector: string) { return selector === '#bgal' ? this.parent : this; }
-  getBoundingClientRect() { return { width: this.width, height: this.height }; }
+  getBoundingClientRect() { return { left: 10, top: 20, width: this.width, height: this.height }; }
   remove() {}
 }
 function fixture(reduced = false) {
@@ -57,13 +58,13 @@ function fixture(reduced = false) {
   canvas.parent = gallery; canvas.setAttribute('data-active', '');
   const timers = new Map<number, () => void>();
   let timerSerial = 0;
-  const view = {
+  const view = Object.assign(new EventTarget(), {
     setTimeout(fn: () => void, delay: number) {
       assert.ok(delay >= 30 && delay <= 1000 / 30);
       timers.set(++timerSerial, fn); return timerSerial;
     },
     clearTimeout(id: number) { timers.delete(id); },
-  };
+  });
   const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: view, documentElement: root });
   canvas.ownerDocument = doc as unknown as Document;
   const pending = new Map<number, FrameRequestCallback>(); let serial = 0, losses = 0, draws = 0, disposed = 0;
@@ -74,10 +75,11 @@ function fixture(reduced = false) {
     return Reflect.get(t, k);
   } });
   let environment: EnvironmentState | undefined;
+  let camera: SkyCameraState;
   const registry = createGroundRegistry({ meadow: () => ({
     id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0,
-    render(_camera, sky) { environment = sky.getEnvironmentState(); draws++; return { drawCalls: 0, grassInstances: 0 }; }, dispose() { disposed++; },
+    render(_camera, sky) { camera = _camera; environment = sky.getEnvironmentState(); draws++; return { drawCalls: 0, grassInstances: 0 }; }, dispose() { disposed++; },
   } as GroundAdapter) });
   const reasons: string[] = [];
   const options = { host: canvas as unknown as HTMLElement, reduced, registry,
@@ -85,6 +87,7 @@ function fixture(reduced = false) {
     raf(fn: FrameRequestCallback) { pending.set(++serial, fn); return serial; },
     cancelRaf(id: number) { pending.delete(id); }, onFallback: (s: string) => reasons.push(s) };
   return { canvas, gallery, root, doc, options, pending: { get size() { return pending.size + timers.size; } }, rafs: pending, timers, reasons,
+    get camera() { return camera!; },
     get environment() { return environment!; },
     timeout() { const entries = [...timers]; timers.clear(); for (const [, fn] of entries) fn(); },
     get draws() { return draws; }, get losses() { return losses; }, get disposed() { return disposed; },
@@ -221,12 +224,12 @@ test('live prefers-reduced-motion changes stop continuous rAF, resume when clear
   assert.equal(f.pending.size, 0);
   f.notify();
   assert.equal(f.pending.size, 0);
-  assert.equal(f.draws, 1);
+  assert.equal(f.draws, 2);
   mql.matches = false;
   for (const fn of mqlListeners) fn({ matches: false } as MediaQueryListEvent);
   assert.equal(f.pending.size, 1);
   f.frame();
-  assert.equal(f.draws, 2);
+  assert.equal(f.draws, 3);
   h.dispose();
   assert.equal(mqlListeners.size, 0);
 });
@@ -275,4 +278,64 @@ test('cadence waits on a timer between draws and cancels either stage through vi
   assert.equal(f.draws, 3);
   h.dispose();
   assert.equal(f.pending.size, 0);
+});
+
+function move(f: ReturnType<typeof fixture>, nx: number, ny: number) {
+  f.canvas.dispatchEvent(Object.assign(new Event('pointermove'), {
+    clientX: 10 + (nx + 1) * 400, clientY: 20 + (1 - ny) * 300,
+  }));
+}
+function settle(f: ReturnType<typeof fixture>, start = 0) {
+  for (let i = 0; i < 40; i++) f.frame(start + i * 100);
+}
+test('pointer corners clamp both axes, with positive yaw right and positive pitch up', () => {
+  const f = fixture(), h = mount(f.options); f.frame(0);
+  for (const x of [-2, 2]) for (const y of [-2, 2]) {
+    move(f, x, y); settle(f);
+    assert.equal(f.camera.yaw, Math.sign(x) * 3 * DEG);
+    assert.equal(f.camera.pitch, Math.sign(y) * 1.8 * DEG);
+    const camera = buildCamera({ eye: [0, 0, 0], yaw: f.camera.yaw, pitch: f.camera.pitch });
+    assert.equal(Math.sign(camera.forward[0]), Math.sign(x));
+    assert.equal(Math.sign(camera.forward[1]), Math.sign(y));
+  }
+  h.dispose();
+});
+test('damping is exponential, time bounded, and snaps its settled tail', () => {
+  const target = 3 * DEG;
+  assert.equal(dampAngle(0, target, .1), target * (1 - Math.exp(-.5)));
+  assert.ok(Math.abs(dampAngle(dampAngle(0, target, .05), target, .05) - dampAngle(0, target, .1)) < 1e-15);
+  assert.equal(dampAngle(0, target, 100), dampAngle(0, target, .1));
+  assert.equal(dampAngle(0, target, -1), 0);
+  assert.equal(dampAngle(0, target, NaN), 0);
+  assert.equal(dampAngle(target - 1e-6, target, .1), target);
+});
+test('leave, window blur and drag suppress input and ease to center without extra scheduling', () => {
+  const f = fixture(), h = mount(f.options); f.frame(0);
+  for (const reason of ['leave', 'blur', 'drag']) {
+    move(f, 1, 1); settle(f); const before = f.camera.yaw;
+    if (reason === 'leave') f.canvas.dispatchEvent(new Event('pointerleave'));
+    if (reason === 'blur') f.doc.defaultView!.dispatchEvent(new Event('blur'));
+    if (reason === 'drag') { f.root.setAttribute('data-bdrag', ''); move(f, -1, -1); }
+    f.frame(4000);
+    assert.ok(f.camera.yaw > 0 && f.camera.yaw < before);
+    settle(f, 4100); assert.equal(f.camera.yaw, 0); assert.equal(f.camera.pitch, 0);
+    f.root.attrs.delete('data-bdrag');
+  }
+  h.setActive(false); move(f, 1, 1); f.canvas.dispatchEvent(new Event('pointerleave'));
+  assert.equal(f.pending.size, 0); h.dispose();
+});
+test('reduced motion attaches no pointer listeners and disposal removes every listener', () => {
+  for (const reduced of [false, true]) {
+    const f = fixture(reduced), attached = new Set<EventListenerOrEventListenerObject>();
+    let pointerAdds = 0;
+    for (const target of [f.canvas, f.doc, f.doc.defaultView!]) {
+      const add = target.addEventListener.bind(target), remove = target.removeEventListener.bind(target);
+      target.addEventListener = (name, fn, opts) => { if (fn) attached.add(fn); if (name === 'pointermove') pointerAdds++; add(name, fn, opts); };
+      target.removeEventListener = (name, fn, opts) => { if (fn) attached.delete(fn); remove(name, fn, opts); };
+    }
+    const h = mount(f.options); f.frame(0); move(f, 1, 1); settle(f);
+    assert.equal(pointerAdds, reduced ? 0 : 1);
+    if (reduced) { assert.equal(f.camera.yaw, 0); assert.equal(f.camera.pitch, 0); assert.equal(f.pending.size, 0); }
+    h.dispose(); h.dispose(); assert.equal(attached.size, 0); assert.equal(f.pending.size, 0);
+  }
 });

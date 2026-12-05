@@ -7,6 +7,12 @@ export const DEG: number = Math.PI / 180;
 export const TAU: number = Math.PI * 2;
 
 export const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
+// Bounded exponential response; snap removes the settled tail entirely.
+export function dampAngle(current: number, target: number, dt: number): number {
+  const next = current + (target - current) * (1 - Math.exp(-5 * clamp(finite(dt, 0), 0, .1)));
+  return Math.abs(target - next) < 1e-5 ? target : next;
+}
+
 export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 export const mod = (x: number, m: number): number => ((x % m) + m) % m;
 export const finite = (x: number, fb: number): number => (Number.isFinite(x) ? x : fb);
