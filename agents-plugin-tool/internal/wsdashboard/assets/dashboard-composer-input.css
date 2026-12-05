@@ -74,7 +74,7 @@
   --csend-hold-armed-ink: #111827;
   --csend-hold-ring: #f59e0b;
 }
-:root[data-theme="light"] .composer, .ccomp.supcomp {
+:root[data-theme="light"] .composer, :root[data-theme="light"] .ccomp.supcomp {
   --csend-hold-fill: #fbbf24;
   --csend-hold-active-ink: #111827;
   --csend-hold-armed-bg: #d97706;
