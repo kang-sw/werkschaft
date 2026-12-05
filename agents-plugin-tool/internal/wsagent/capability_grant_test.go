@@ -452,7 +452,7 @@ func TestCapabilityGrantLayer1AndNativeState(t *testing.T) {
 		{BackendWerk, capabilityGrant{Commands: []string{"make"}}, PermissionReadOnly, PermissionWorkdirWrite, GrantNativePending},
 		{BackendClaude, capabilityGrant{Commands: []string{"make"}}, PermissionReadOnly, PermissionReadOnly, grantNativeDaemonOnly(BackendClaude)},
 	} {
-		if state := grantNativeState(Record{Backend: tc.backend}, tc.g, tc.level, tc.bound, tc.backend == BackendWerk); state != tc.want {
+		if state := grantNativeState(Record{Backend: tc.backend}, tc.g, tc.level, tc.bound, builtinLifecycle(tc.backend)); state != tc.want {
 			t.Errorf("native=%s want=%s", state, tc.want)
 		}
 	}

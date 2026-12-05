@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -52,6 +53,7 @@ func (b CodexBackend) registration() (string, BackendRegistration) {
 			ComposedLeadInstructions: true,
 			LeadHTTPMCP:              true,
 			ExecReadTools:            true,
+			PerTurnWriteGrants:       codexWritableRootsSupported,
 		},
 		// No OneShot, probed 2026-11-22 with codex-cli 0.170.0: `codex exec
 		// --ignore-user-config --ephemeral -s read-only -c
@@ -206,6 +208,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		streamProcess: stream, m: mapper, epoch: newMCPToken(),
 		model: spec.Model, effort: spec.Effort, mode: mode, policy: policy, worker: spec.Lead == nil,
 		ephemeral: spec.Ephemeral, ephemeralSpec: spec, ephemeralDisableMCP: disableMCP,
+		grants: spec.CapabilityGrants,
 	}
 	holder, pid, _ := stream.HolderInfo()
 	if p.worker && cmd.Process != nil {
@@ -255,6 +258,7 @@ type codexProcess struct {
 	policy string
 	// worker marks a spawned child, whose sandbox follows its authority.
 	worker bool
+	grants func() wsfs.CapabilityGrants
 	// ephemeral marks an EphemeralPool slot that can reset via warm thread/start.
 	ephemeral           bool
 	ephemeralSpec       StartSpec
@@ -693,6 +697,11 @@ func codexInput(text string) []any {
 	return []any{map[string]any{"type": "text", "text": text}}
 }
 
+// codexWritableRootsSupported is backed by the accepted and enforced per-turn
+// policy in testdata/codex-0.170.0-writable-roots.jsonl. Keep the gate closed
+// unless the recorded positive and negative write controls both hold.
+const codexWritableRootsSupported = true
+
 func (p *codexProcess) Send(text string) error {
 	session := p.m.session()
 	if session == "" {
@@ -709,7 +718,13 @@ func (p *codexProcess) Send(text string) error {
 		kind := map[string]string{
 			"read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess",
 		}[p.mode]
-		params["sandboxPolicy"] = map[string]any{"type": kind}
+		sandbox := map[string]any{"type": kind}
+		if codexWritableRootsSupported && p.worker && p.mode == "workspace-write" && p.grants != nil {
+			if roots := p.grants().WriteRoots; len(roots) > 0 {
+				sandbox["writableRoots"] = roots
+			}
+		}
+		params["sandboxPolicy"] = sandbox
 		params["approvalPolicy"] = p.policy
 	}
 	_, err := p.call("turn", "turn/start", params)

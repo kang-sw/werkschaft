@@ -93,6 +93,22 @@ func (r *Runner) grantReason(rec Record, g capabilityGrant) string {
 	return ""
 }
 
+// A running turn may already have captured a removed write root. Narrow at
+// the permission boundary even when the common authority level is unchanged.
+func (c *conv) nativeGrantPathsRemoved(grants []capabilityGrant) bool {
+	if !c.r.lifecycle(c.rec.Backend).PerTurnWriteGrants || c.proc == nil || c.workerPermissionLevel.rank() < PermissionWorkdirWrite.rank() {
+		return false
+	}
+	for _, g := range grants {
+		for _, p := range g.Paths {
+			if p.Access == GrantAccessWrite {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c *conv) grantLevelChanged(level PermissionLevel) {
 	c.dirtyPermission = true
 	c.setStatus(func() { c.workerPermissionLevel, c.workerPermissionSource = level, "explicit" })
@@ -179,9 +195,13 @@ func (c *conv) grantDropNotices(grants []capabilityGrant, reasons []string) {
 	id := c.rec.ReplyID
 	rec := c.record()
 	level, _, _ := c.r.residentPermissionSelection(id, c.dir)
+	native := grantNativeState(rec, capabilityGrant{}, level, "", c.r.lifecycle(rec.Backend))
+	if c.dirtyPermission && c.r.lifecycle(rec.Backend).PerTurnWriteGrants {
+		native = GrantNativePending
+	}
 	c.r.grantWorkLater(func() {
 		for i, g := range grants {
-			c.r.capabilityGrantNotice(id, g.By, g, "removed ("+reasons[i]+")", grantNativeState(rec, capabilityGrant{}, level, "", c.r.lifecycle(rec.Backend).DaemonOnlyTools))
+			c.r.capabilityGrantNotice(id, g.By, g, "removed ("+reasons[i]+")", native)
 		}
 	})
 }
@@ -235,7 +255,7 @@ func (c *conv) revalidateGrants() error {
 	if err != nil || len(removed) == 0 {
 		return err
 	}
-	if level != current {
+	if level != current || c.nativeGrantPathsRemoved(removed) {
 		c.grantLevelChanged(level)
 	}
 	c.grantDropNotices(removed, reasons)

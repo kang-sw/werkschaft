@@ -432,18 +432,14 @@ func (r *Runner) AgentRevoke(caller AgentCaller, req AgentRevokeRequest) (AgentR
 		release()
 		release = func() {}
 		r.cascadeGrantsLater(rec.ReplyID)
-		if level != current {
-			c.dirtyPermission = true
-			c.setStatus(func() { c.workerPermissionLevel = level; c.workerPermissionSource = "explicit" })
-			if !c.turn {
-				c.applySettings()
-			}
-			c.rejectCutoverPending()
-			c.allowAgyBypassPending()
-			c.recheckExecApprovals()
+		if level != current || c.nativeGrantPathsRemoved(removed) {
+			c.grantLevelChanged(level)
 		}
 		result.Address = AgentAddress(rec.ReplyID)
-		result.Native = grantNativeState(rec, capabilityGrant{}, level, "", r.lifecycle(rec.Backend).DaemonOnlyTools)
+		result.Native = grantNativeState(rec, capabilityGrant{}, level, "", r.lifecycle(rec.Backend))
+		if c.dirtyPermission && c.r.lifecycle(rec.Backend).PerTurnWriteGrants {
+			result.Native = GrantNativePending
+		}
 		for _, g := range removed {
 			result.Revoked = append(result.Revoked, g.ID)
 		}
@@ -475,7 +471,7 @@ func (r *Runner) grantView(rec Record, g capabilityGrant, level PermissionLevel)
 	slot.mu.Lock()
 	bound := slot.grantLaunchLevel
 	slot.mu.Unlock()
-	return AgentGrantView{ID: g.ID, By: AgentAddress(g.By), At: g.At, Paths: slices.Clone(g.Paths), Commands: slices.Clone(g.Commands), Authority: string(g.Authority), Applied: g.Applied, Note: g.Note, Native: grantNativeState(rec, g, level, bound, r.lifecycle(rec.Backend).DaemonOnlyTools)}
+	return AgentGrantView{ID: g.ID, By: AgentAddress(g.By), At: g.At, Paths: slices.Clone(g.Paths), Commands: slices.Clone(g.Commands), Authority: string(g.Authority), Applied: g.Applied, Note: g.Note, Native: grantNativeState(rec, g, level, bound, r.lifecycle(rec.Backend))}
 }
 
 func (r *Runner) grantViews(rec Record, dir string) []AgentGrantView {
