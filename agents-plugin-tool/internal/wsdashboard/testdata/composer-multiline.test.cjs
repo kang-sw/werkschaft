@@ -22,7 +22,7 @@ const inputBlock = slice(dashboardJS, '  var INPUT_KEY = "ws.dashboard.input"', 
 const keyboardBlock = slice(dashboardJS, '  var chordModal = ', "    // The form script's own listeners");
 const bangKeyBlock = slice(dashboardJS, '  function bangSendKeyLabel() {', '  // --- trigger badge & popup UI');
 const bangSyncModeBlock = slice(dashboardJS, '  function bangHistSyncMode() {', '  function histCreateRowEl(cmd) {');
-const sendMessageBlock = slice(dashboardJS, '  function sendMessage(done) {', '  // --- outbox');
+const sendMessageBlock = slice(dashboardJS, '  function sendMessage(done, opts) {', '  // --- outbox');
 const cexecAckBlock = slice(dashboardJS, '  function cexecAcknowledged(text, track) {', '  // cexecSend takes the composer\'s raw text');
 
 function makeElement(id) {
@@ -162,6 +162,8 @@ function createHarness({ platform = 'Win32', table = en, initialInputMode = 'ent
     saveDraft() {},
     dropImg() {},
     clearMentions() {},
+    commitOpenMention() {},
+    recomputeVoiceInput() {},
     dropChip() {},
     setItem() {},
     closeTopicNotes() {},
@@ -532,17 +534,16 @@ test('programmatic submitCommand clear path resets temporary multiline state', (
   );
 });
 
-test('template and CSS follow Variant B without touching .cfoot or nesting buttons', () => {
+test('template and CSS follow Variant B with footer attachment and sibling send buttons', () => {
   assert.match(
     dashboardTmpl,
     /<div class="csend-wrap" id="csend-wrap">(?:<button type="button" class="cvox" id="cvox"[^>]*>\{\{icon "mic"\}\}<\/button>)?<button type="button" class="csend" id="csend"[^>]*>\{\{icon "send"\}\}<span class="csend-kbd" id="csend-kbd" aria-hidden="true" hidden><\/span><\/button><button type="button" class="csend-revert" id="csend-revert"[^>]*hidden>×<\/button><\/div>/,
     'Variant B wrapper keeps #csend-revert as a sibling button'
   );
-  assert.match(
-    dashboardTmpl,
-    /<div class="cfoot"\{\{if not \(or \.Hosted \.IsChild\)\}\} data-cfoot-empty="1" hidden\{\{end\}\}>(?:<span class="cvox-slot" id="cvox-slot" data-voice-slot="bottom-left" hidden>.*?<\/span>)?\{\{if or \.Hosted \.IsChild\}\}\{\{template "composerpills" \.\}\}\{\{end\}\}\{\{region \. "sline"\}\}(?:\{\{if \.WhiteboardCapable\}\}<button type="button" class="wbonly-btn" id="wbonly"[^>]*><span class="wbonly-dot" aria-hidden="true"><\/span><span>\{\{t "composer\.wbonly"\}\}<\/span><\/button>\{\{end\}\})?<\/div>/,
-    '.cfoot keeps hosted pills, sline, voice slot, and optional whiteboard-only toggle without wbonly-hint'
-  );
+  assert.match(dashboardTmpl, /<div class="cfoot">/);
+  assert.doesNotMatch(dashboardTmpl, /data-cfoot-empty/);
+  assert.match(dashboardTmpl, /<div class="cfoot-actions"><button type="button" class="cattach cattach-foot" id="cattach"/);
+  assert.match(dashboardTmpl, /<\/svg><\/button>\{\{if \.WhiteboardCapable\}\}<button type="button" class="wbonly-btn"/);
   assert.match(dashboardCSS, /\.csend\.is-multiline \{[^}]*width: 48px;[^}]*flex-direction: column;/);
   assert.match(dashboardCSS, /\.csend-revert \{[^}]*position: absolute;/);
 });
