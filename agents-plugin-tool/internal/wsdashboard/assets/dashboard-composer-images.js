@@ -17,9 +17,8 @@
   // The board's note pens (item notes and topic notes) take pasted images
   // too: one image list and one number sequence span the composer text and
   // every note, since one send carries them all. An image's chip sits with
-  // the field whose text names it: the composer's row, or a row right after
-  // that note; a note whose item left the board lives on in its answer chip,
-  // and its images show in the composer's row.
+  // the open popup whose note names it; closed notes and notes whose items
+  // left the board keep their image chips in the composer's row.
   var cimgs = $("cimgs"), imgs = [], imgSeq = 0, imgTrash = {}, holdSync = false, imgLayout = "";
   var IMG_TYPES = { "image/png": 1, "image/jpeg": 1, "image/gif": 1, "image/webp": 1 };
   var IMG_MAX = 8, IMG_BYTES = 10 * 1024 * 1024;
@@ -186,7 +185,14 @@
     var notes = boardNotes();
     notes.filter(function (entry) { return !entry.el; }).forEach(function (entry) {
       var value = entry.value.replace(new RegExp(src, "g"), "");
-      if (value !== entry.value) window.WsBoardNotes.set(entry.key, { note: value });
+      if (value !== entry.value) {
+        var saved = window.WsBoardNotes.get(entry.key);
+        window.WsBoardNotes.set(entry.key, {
+          note: value,
+          capsules: window.WsCapsules.stripMarkers(entry.value, saved.capsules, [n]).ranges,
+          mentions: WsRail.stripMarkers(entry.value, saved.mentions, [n]).mentions
+        });
+      }
     });
     [ctext].concat(notes.filter(function (entry) { return entry.el; }).map(function (entry) { return entry.el; })).forEach(function (el) {
       var re = new RegExp(src, "g"), v = el.value, spans = [], m;
@@ -195,7 +201,7 @@
     });
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(doc);
     syncChips();
-    if (typeof build === "function") build();
+    if (window.wbBuildReply) window.wbBuildReply();
     queueDraft();
   }
   // addFiles attaches image files, their markers going in at el's cursor

@@ -42,6 +42,10 @@ El.prototype.dispatchEvent = function (e) {
 function Event(type) { this.type = type; }
 function walk(n, fn) { n.children.forEach(function (c) { fn(c); walk(c, fn); }); }
 var document = { activeElement: null, createElement: function (tag) { return new El(tag); }, execCommand: function () { return false; } }, doc = document;
+document.addEventListener = window.addEventListener = function () {};
+eval(require("node:fs").readFileSync("assets/rail.js", "utf8"));
+var WsRail = window.WsRail;
+eval(require("node:fs").readFileSync("assets/capsules.js", "utf8"));
 var URL = { createObjectURL: function (f) { return "blob:" + f.name; }, revokeObjectURL: function () {} };
 function FileReader() {}
 FileReader.prototype.readAsDataURL = function (f) { this.result = "data:" + f.type + ";base64,QUJD"; this.onload(); };
@@ -188,6 +192,17 @@ check("replaced note's image gets composer marker", [ctext.value,text("item:5"),
 // Trash removes only unreferenced board-note images.
 window.WsBoardNotes.delete("item:3"); boardInput();
 check("discard drops unreferenced image", imgs.map(function (p) { return p.n; }), [1,3,6]);
+var rich = "[Image #7] [topic] @file.txt";
+var image7 = {name:"rich.png",url:"u7",data:"QQ",ref:"",n:7}; imgs.push(image7);
+window.WsBoardNotes.set("item:3", {note:rich,voiceInput:true,
+  capsules:[{start:rich.indexOf("[topic]"),end:rich.indexOf("[topic]")+7,kind:"topic",id:"topic",label:"topic"}],
+  mentions:[{start:rich.indexOf("@file.txt"),end:rich.length,text:"@file.txt"}]});
+syncChips(); unattach(image7);
+var richEntry = window.WsBoardNotes.get("item:3");
+check("closed-note image removal preserves shifted references and voice",
+ [richEntry.text,richEntry.capsules.map(function (r) { return [r.start,r.end,r.id]; }),richEntry.mentions,richEntry.voiceInput],
+ ["[topic] @file.txt",[[0,7,"topic"]],[{start:8,end:17,text:"@file.txt"}],true]);
+
 process.stdout.write(bad.join("\n"));
 `)
 }
