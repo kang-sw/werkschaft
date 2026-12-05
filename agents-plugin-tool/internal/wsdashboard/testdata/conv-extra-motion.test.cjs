@@ -125,6 +125,7 @@ function createHarness(opts = {}) {
   const winListeners = Object.create(null);
   const storageMap = new Map(Object.entries(opts.initialStorage || {}));
   let rafSeq = 0;
+  const rafStats = { requests: 0 };
   const rafQueue = new Map();
   let nowMs = 100000;
   let perfMs = 1000;
@@ -190,6 +191,7 @@ function createHarness(opts = {}) {
       return { matches: (opts.theme || "dark") === "dark", addEventListener() {}, removeEventListener() {} };
     },
     requestAnimationFrame(cb) {
+      rafStats.requests++;
       const id = ++rafSeq;
       rafQueue.set(id, cb);
       return id;
@@ -221,19 +223,25 @@ function createHarness(opts = {}) {
 
   const resetHooks = [], bootHooks = [], timers = new Map();
   let timerSeq = 0, observed = 0;
+  const frameDeadlines = new Map();
   if (opts.manualTimers) win.ResizeObserver = class {
     observe() { observed++; }
     disconnect() { observed--; }
   };
   const clearTimer = id => {
-    if (opts.manualTimers) timers.delete(id);
+    if (timers.has(id)) { timers.delete(id); frameDeadlines.delete(id); }
     else clearTimeout(id);
   };
   const timerStats = { arms: 0, delays: [] };
   const fakeSetTimeout = (fn, ms) => {
     timerStats.arms++;
     timerStats.delays.push(ms);
-    if (opts.manualTimers) { const id = ++timerSeq; timers.set(id, fn); return id; }
+    if (opts.manualTimers || (ms > 60 && ms <= 1000 / 15)) {
+      const id = --timerSeq;
+      timers.set(id, fn);
+      if (ms > 60 && ms <= 1000 / 15) frameDeadlines.set(id, perfMs + ms);
+      return id;
+    }
     return setTimeout(fn, ms);
   };
   class FakeDate extends Date {
@@ -326,6 +334,13 @@ function createHarness(opts = {}) {
   function stepRaf(frames = 1, dtMs = 16) {
     for (let i = 0; i < frames; i++) {
       perfMs += dtMs;
+      for (const [id, due] of frameDeadlines) {
+        if (due > perfMs) continue;
+        const fn = timers.get(id);
+        frameDeadlines.delete(id);
+        timers.delete(id);
+        if (fn) fn();
+      }
       const entries = Array.from(rafQueue.entries());
       rafQueue.clear();
       for (const [, cb] of entries) cb(perfMs);
@@ -338,7 +353,7 @@ function createHarness(opts = {}) {
     reset() { resetHooks.forEach(fn => fn()); },
     boot() { bootHooks.forEach(fn => fn()); },
     timers,
-    flushTimers() { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); },
+    flushTimers() { const pending = [...timers.values()]; timers.clear(); frameDeadlines.clear(); pending.forEach(fn => fn()); },
     listenerCount() { return [...Object.values(docListeners), ...Object.values(winListeners), mqlListeners].reduce((n, a) => n + a.length, 0) + convo.listenerCount(); },
     observedCount: () => observed,
     doc,
@@ -350,6 +365,7 @@ function createHarness(opts = {}) {
     canvas,
     mql,
     rafQueue,
+    rafStats,
     storageMap,
     gmenuBtnOn,
     gmenuBtnOff,
@@ -875,4 +891,70 @@ test("companion relay resets typing, timers and observers across warm swaps and 
   assert.equal(ctx.companionRelay, null, "disabled gate stays disabled on boot");
   assert.equal(timers.size, 0);
   assert.equal(frames.size, 0);
+});
+
+for (const phase of ["thinking", "tool"]) {
+  test(phase + " sleeps between frames and DOM sync cannot bypass pacing", t => {
+    const h = createHarness({ manualTimers: true });
+    t.after(() => h.WsConvMotion.unmount());
+    h.setLiveDOM({ phase, tool: "Read", hasActivity: true });
+    // Let the initial pop-in finish.
+    h.stepRaf(100, 16);
+    const clears = h.canvas._ctxLog.clears;
+    const requests = h.rafStats.requests;
+    assert.equal(h.rafQueue.size, 0, "low-rate mode waits on a timer");
+    for (let i = 0; i < 60; i++) {
+      h.convMotionSync();
+      h.stepRaf(1, 1000 / 60);
+    }
+    const draws = h.canvas._ctxLog.clears - clears;
+    assert.ok(draws >= 10 && draws <= 16, "roughly 15 canvas frames per second: " + draws);
+    assert.ok(h.rafStats.requests - requests <= 16, "no display-rate callback wakeups");
+    assert.equal(h.rafQueue.size, 0);
+    h.engine.setHidden(true);
+    assert.equal(h.rafQueue.size, 0);
+    const afterStop = h.canvas._ctxLog.clears;
+    h.stepRaf(120, 16);
+    assert.equal(h.canvas._ctxLog.clears, afterStop);
+  });
+}
+
+test("teardown cancels the low-rate timer and queued animation frame", () => {
+  const h = createHarness({ manualTimers: true });
+  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  h.stepRaf(100, 16);
+  assert.equal(h.rafQueue.size, 0);
+  assert.ok(h.timers.size > 0);
+  h.WsConvMotion.unmount();
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.rafQueue.size, 0);
+  h.stepRaf(120, 16);
+  assert.equal(h.rafQueue.size, 0);
+});
+
+for (const gate of ["hidden", "disabled", "reduced", "stale"]) {
+  test("low-rate timer is cancelled by " + gate, t => {
+    const h = createHarness({ manualTimers: true });
+    t.after(() => h.WsConvMotion.unmount());
+    h.setLiveDOM({ phase: "thinking", hasActivity: true });
+    h.stepRaf(100, 16);
+    if (gate === "hidden") h.engine.setHidden(true);
+    if (gate === "disabled") h.engine.setEnabled(false);
+    if (gate === "reduced") h.engine.setReducedMotion(true);
+    if (gate === "stale") h.flushTimers();
+    const requests = h.rafStats.requests;
+    h.stepRaf(120, 16);
+    assert.equal(h.rafStats.requests, requests);
+    assert.equal(h.rafQueue.size, 0);
+    assert.equal(h.canvas.hidden, true);
+  });
+}
+
+test("teardown cancels a queued initial animation frame", () => {
+  const h = createHarness({ manualTimers: true });
+  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  assert.equal(h.rafQueue.size, 1);
+  h.WsConvMotion.unmount();
+  assert.equal(h.rafQueue.size, 0);
+  assert.equal(h.timers.size, 0);
 });

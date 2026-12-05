@@ -120,12 +120,12 @@ function sliceCtx(wait) {
     frames: [],
     shHidden: false, shStaged: false, mountList: [], mountTask: false, mountTimer: 0, mountGen: 0, frameSizes: new Map(), frameSizeFrame: 0,
     performance: { now: () => 0 }, setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {}, cancelAnimationFrame() {}, frameShown: () => true, frameNear: () => true, mountFrame(p) { mounted.push(p); }, frameInlineWait: wait,
-    q() { return context.frames; }, postDoc(f, m) { posts.push([f, m.wbDoc, m.paused]); }, frameReveal() {},
+    q(selector) { return selector.includes('data-mockup-src') ? [] : context.frames; }, postDoc(f, m) { posts.push([f, m.wbDoc, m.paused]); }, frameReveal() {},
   };
   vm.createContext(context);
   const src = readAssetSource('wsdashboard', 'dashboard-frames.js');
   const fn = (n) => src.match(new RegExp('\\n  function ' + n + '\\([\\s\\S]*?\\n  \\}\\n'))[0];
-  vm.runInContext(fn('mountSlice') + fn('pauseDocFrames'), context);
+  vm.runInContext(fn('mountSlice') + fn('syncMockupFrames') + fn('pauseDocFrames'), context);
   return { context, mounted, timers, posts };
 }
 
