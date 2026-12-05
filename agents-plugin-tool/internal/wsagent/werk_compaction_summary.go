@@ -18,6 +18,9 @@ var (
 	werkPooledSummaryInferenceBudget     = 3 * time.Minute
 )
 
+// compactionSummaryFunc keeps the adapter request type behind the backend seam.
+type compactionSummaryFunc = func(context.Context, werk.CompactionSummaryRequest) ([]string, bool, error)
+
 func (c *conv) werkCompactionSummarizer() func(context.Context, werk.CompactionSummaryRequest) ([]string, bool, error) {
 	return func(ctx context.Context, req werk.CompactionSummaryRequest) ([]string, bool, error) {
 		snap := c.summarySnapshot.Load()

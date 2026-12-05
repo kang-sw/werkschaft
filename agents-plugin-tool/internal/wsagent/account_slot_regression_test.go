@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func setupSlotRegressionLead(t *testing.T) (*Runner, *slotTestBackend, string, string, string) {
@@ -836,6 +837,8 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 		var targetID atomic.Value
 		entered := make(chan struct{})
 		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseBarrier := func() { releaseOnce.Do(func() { close(release) }) }
 		h, _ := agentHarness(t, func(o *Options) {
 			o.ParkIdleChildren = true
 			o.AccountSlots = reg
@@ -876,11 +879,19 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 		// immediately waiting once c enters r.convs.
 		targetID.Store(a)
 		sendDone := make(chan error, 1)
+		workerDone := make(chan struct{})
 		go func() {
+			defer close(workerDone)
 			_, err := h.runner.Send(a, "second turn on late slot")
 			sendDone <- err
 		}()
-		<-entered
+		// Release before joining even when the assertion under the barrier fails.
+		// Runner cleanup needs this unpark operation to leave publication.
+		t.Cleanup(func() {
+			releaseBarrier()
+			wstestutil.WaitSignal(t, "unpark worker joined", workerDone)
+		})
+		wstestutil.WaitSignal(t, "unpark reached pre-publication barrier", entered)
 		// Inject a DISTINCT switch to slot-c while unparkWithGen is paused
 		// between its initial snapshot (slot-a) and r.convs publication!
 		revC, _, err := reg.SetActiveWithRevision(backend, "slot-c")
@@ -890,7 +901,8 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 		if _, _, err := h.runner.QueueHarnessAccountSlotAt(backend, "slot-c", revC); err != nil {
 			t.Fatal(err)
 		}
-		close(release)
+		releaseBarrier()
+		wstestutil.WaitSignal(t, "unpark worker completed", workerDone)
 		if err := <-sendDone; err != nil {
 			t.Fatalf("Send(a): %v", err)
 		}
@@ -935,6 +947,8 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 		var targetID atomic.Value
 		entered := make(chan struct{})
 		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseBarrier := func() { releaseOnce.Do(func() { close(release) }) }
 		h, _ := agentHarness(t, func(o *Options) {
 			o.ParkIdleChildren = true
 			o.AccountSlots = reg
@@ -979,10 +993,18 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 
 		targetID.Store(a)
 		unparkDone := make(chan *conv, 1)
+		workerDone := make(chan struct{})
 		go func() {
+			defer close(workerDone)
 			unparkDone <- h.runner.unpark(a)
 		}()
-		<-entered
+		// Release before joining even when the assertion under the barrier fails.
+		// Runner cleanup needs this unpark operation to leave publication.
+		t.Cleanup(func() {
+			releaseBarrier()
+			wstestutil.WaitSignal(t, "unpark worker joined", workerDone)
+		})
+		wstestutil.WaitSignal(t, "unpark reached pre-publication barrier", entered)
 		// Inject distinct slot-c switch while paused before publication.
 		revC, _, err := reg.SetActiveWithRevision(backend, "slot-c")
 		if err != nil {
@@ -991,7 +1013,8 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 		if _, _, err := h.runner.QueueHarnessAccountSlotAt(backend, "slot-c", revC); err != nil {
 			t.Fatal(err)
 		}
-		close(release)
+		releaseBarrier()
+		wstestutil.WaitSignal(t, "unpark worker completed", workerDone)
 		c := <-unparkDone
 		if c == nil {
 			t.Fatal("unpark returned nil")
@@ -1002,6 +1025,15 @@ func TestUnparkPreKickBarrierAdoptsDistinctSwitch(t *testing.T) {
 			rec := c.record()
 			return rec.AccountSlotID == "slot-c" && rec.PendingAccountSlotID == "" && rec.SessionID == ""
 		})
+		// record() sees update's in-memory change before persistRecord returns.
+		// Join the loop step so /clear has persisted the binding and completed
+		// its respawn before checking disk and the exact launch count.
+		clearDone := make(chan struct{})
+		go func() {
+			c.do(func() {})
+			close(clearDone)
+		}()
+		wstestutil.WaitSignal(t, "/clear persistence and respawn completed", clearDone)
 		gotDisk, err := readRecord(wsdashboard.SessionDir(h.dir, a))
 		if err != nil {
 			t.Fatal(err)
@@ -1399,7 +1431,7 @@ func TestFailedArchiveAndSwitchHarnessSlotReconciliation(t *testing.T) {
 		if _, err := env.runner.Send(lead.ID, "warm"); err != nil {
 			t.Fatal(err)
 		}
-		waitWSCompact(t, "warm codex turn", func() bool {
+		eventually(t, "warm codex turn", func() bool {
 			p := env.codex.latest()
 			if p == nil {
 				return false
@@ -1411,7 +1443,7 @@ func TestFailedArchiveAndSwitchHarnessSlotReconciliation(t *testing.T) {
 		p1.events <- Event{SessionID: "codex-sid-1"}
 		p1.events <- Event{TurnStart: true}
 		p1.events <- Event{TurnEnd: true}
-		waitWSCompact(t, "codex idle", func() bool {
+		eventually(t, "codex idle", func() bool {
 			c := env.runner.conv(lead.ID)
 			var ok bool
 			c.do(func() { ok = !c.turn && c.rec.SessionID == "codex-sid-1" })

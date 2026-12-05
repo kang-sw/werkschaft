@@ -1216,10 +1216,15 @@ func (h *leadHarness) quiesce(id string) {
 func (h *leadHarness) holder(id string) string {
 	h.t.Helper()
 	var holder string
-	eventually(h.t, "a process under a holder", func() bool {
+	wstestutil.WaitFor(h.t, 15*time.Second, "a process under a holder", func() (bool, string) {
 		rec, err := h.readRecord(id)
 		holder = rec.HolderID
-		return err == nil && holder != "" && rec.HostPID != 0
+		lastError := ""
+		if c := h.runner.resident(id); c != nil {
+			lastError = c.lastError()
+		}
+		return err == nil && holder != "" && rec.HostPID != 0,
+			fmt.Sprintf("holder=%q pid=%d read=%v start error=%q log=%s", holder, rec.HostPID, err, lastError, h.log.String())
 	})
 	h.quiesce(id)
 	return holder
