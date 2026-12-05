@@ -22,7 +22,10 @@
   function observeMockupTree(node) {
     if (!mockupObserver || !node || node.nodeType !== 1 || !node.isConnected) return;
     var observe = function (f) {
-      if (f.wbMockupVisible === false) delete f.wbMockupVisible;
+      if (f.wbMockupDetached) {
+        delete f.wbMockupDetached;
+        if (f.wbMockupVisible === false) delete f.wbMockupVisible;
+      }
       trackMockup(f);
     };
     if (node.matches(".mockup-frame")) observe(node);
@@ -44,8 +47,9 @@
         // A move within the document keeps its observation; a removed tree
         // releases both frame and placeholder targets even without an IO edge.
         if (node.isConnected || node.nodeType !== 1 || !mockupObserver) return;
-        if (node.matches("[data-mockup-src]")) mockupObserver.unobserve(node);
-        q("[data-mockup-src]", node).forEach(function (f) { mockupObserver.unobserve(f); });
+        var detach = function (f) { f.wbMockupDetached = true; mockupObserver.unobserve(f); };
+        if (node.matches(".mockup-frame")) detach(node);
+        q(".mockup-frame", node).forEach(detach);
       });
       Array.prototype.forEach.call(record.addedNodes || [], observeMockupTree);
     });
@@ -64,7 +68,10 @@
     if (shHidden || doc.hidden || (typeof shStaged !== "undefined" && shStaged)) return p;
     if (p.hasAttribute("data-mockup-src") && p.wbMockupVisible === false) {
       if (p.isConnected) {
-        delete p.wbMockupVisible;
+        if (p.wbMockupDetached) {
+          delete p.wbMockupDetached;
+          delete p.wbMockupVisible;
+        }
         trackMockup(p);
       }
       return p;
