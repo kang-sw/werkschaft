@@ -44,6 +44,7 @@ class Element {
     this.children = [];
     this.append(...nodes);
   }
+  querySelectorAll() { return []; }
   setAttribute() {}
   removeAttribute() {}
   addEventListener(name: string, fn: (event: unknown) => void) { this.listeners.set(name, fn); }

@@ -1,3 +1,4 @@
+import type { CameraView, CameraState, HumanoidFramingPoints } from "./camera-presets.ts";
 import type { StudioSaveScope } from "./save.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
@@ -100,6 +101,12 @@ export interface StudioBridge {
     recordSavedCalibration?(cal: StudioCalibration): void;
   };
   stage?: {
+    setGridVisible?(on: boolean): void;
+    isGridVisible?(): boolean;
+    setCameraView?(view: CameraView): void;
+    getCameraState?(): CameraState;
+    getHumanoidFramingPoints?(): HumanoidFramingPoints;
+
     setAuthorGizmo(binding: GizmoBinding | null, target?: unknown): void;
     getAuthorBasis(binding: GizmoBinding): GizmoTransform | undefined;
     getAuthorEdit(): GizmoEdit | undefined;

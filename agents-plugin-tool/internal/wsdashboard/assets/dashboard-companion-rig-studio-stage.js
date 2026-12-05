@@ -31,6 +31,7 @@
     let camera = null;
     let orbit = null;
     let studioLighting = null;
+    let grid = null, gridVisible = true, cameraPreset = "reset";
     let props = null, badge = null;
     let vrm = null;
     let isVrm0 = false;
@@ -167,6 +168,13 @@
       if (disposed) return null;
       const { THREE, OrbitControls, TransformControls } = runtime;
       scene = new THREE.Scene();
+      grid = new THREE.GridHelper(6, 30, 0x777b84, 0x777b84);
+      grid.visible = gridVisible;
+      grid.material.transparent = true;
+      grid.material.opacity = theme === "light" ? 0.18 : 0.12;
+      grid.material.depthWrite = false;
+      scene.add(grid);
+      disposables.push(grid.geometry, grid.material);
       const rect = viewportEl.getBoundingClientRect();
       vpWidth = Math.max(120, Math.round(rect.width || 640));
       vpHeight = Math.max(120, Math.round(rect.height || 480));
@@ -197,10 +205,11 @@
       orbit.enableDamping = true;
       orbit.dampingFactor = 0.09;
       orbit.minDistance = 0.45;
-      orbit.maxDistance = 5.5;
+      orbit.maxDistance = 25;
       orbit.target.set(0, 1.36, 0);
       orbit.addEventListener("start", () => {
         if (suppressOrbitEvents) return;
+        cameraPreset = "custom";
         orbitActive = true;
         orbitDamping = false;
         scheduleLoop();
@@ -326,7 +335,51 @@
       return { sx, sy, sw, sh };
     }
 
+    function getHumanoidFramingPoints() {
+      if (!vrm || !runtime) return {};
+      vrm.scene.updateMatrixWorld(true);
+      const points = {};
+      for (const name of ["hips", "chest", "head", "leftHand", "rightHand"]) {
+        const point = boneWorld(name);
+        if (point) points[name] = point.slice();
+      }
+      const box = new runtime.THREE.Box3().setFromObject(vrm.scene);
+      if (!box.isEmpty()) {
+        points.min = [box.min.x, box.min.y, box.min.z];
+        points.max = [box.max.x, box.max.y, box.max.z];
+      }
+      return points;
+    }
+
+    function getCameraState() {
+      const tuple = v => v ? [v.x, v.y, v.z].map(n => Number(n.toFixed(4))) : [0, 0, 0];
+      return { preset: cameraPreset, position: tuple(camera?.position), target: tuple(orbit?.target) };
+    }
+
+    function setCameraView(view) {
+      if (!camera || !orbit || !view || ![view.position, view.target].every(p =>
+        Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return;
+      cameraPreset = view.preset || "custom";
+      camera.position.set(...view.position);
+      orbit.target.set(...view.target);
+      camera.fov = BASE_FOV;
+      orbitActive = false; orbitDamping = false;
+      suppressOrbitEvents = true;
+      // Clear pending orbit deltas before restoring the exact preset position.
+      const damping = orbit.enableDamping;
+      orbit.enableDamping = false;
+      try {
+        orbit.update();
+        camera.position.set(...view.position);
+        orbit.target.set(...view.target);
+        orbit.update();
+      } finally { orbit.enableDamping = damping; suppressOrbitEvents = false; }
+      camera.updateProjectionMatrix();
+      requestRender();
+    }
+
     function resetCamera() {
+      cameraPreset = "reset";
       if (!camera || !orbit || !viewportEl) return;
       const w = vpWidth;
       const h = vpHeight;
@@ -731,7 +784,11 @@
         }
         renderRequested = false;
         renderer.render(scene, camera);
-        referenceRendered = !!pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0);
+        // The grid belongs to the editor, not the Live slot reference or its
+        // alpha-based headroom calibration.
+        if (grid) grid.visible = false;
+        try { referenceRendered = !!pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0); }
+        finally { if (grid) grid.visible = gridVisible; }
         if (viewportEl) overlay?.(vpWidth, vpHeight, slotPx, theme, framing.headroomRatio, camera, scratchVec.b, lastTethers);
         if (referenceRendered && calibFrames > 0 && --calibFrames === 0) {
           const rect = pip.getDebugState().rect;
@@ -789,6 +846,7 @@
       setTheme(next) {
         theme = next === "light" ? "light" : "dark";
         studioLighting?.applyTheme(theme);
+        if (grid) grid.material.opacity = theme === "light" ? 0.18 : 0.12;
         pip?.setTheme(theme);
         markActive();
       },
@@ -835,12 +893,18 @@
         }
       },
       resetCamera,
+      setCameraView,
+      getCameraState,
+      getHumanoidFramingPoints,
+      setGridVisible(on) { gridVisible = !!on; if (grid) grid.visible = gridVisible; requestRender(); },
+      isGridVisible() { return gridVisible; },
       resize,
       markActive,
       getDebugState() {
         return {
           orbit: camera ? { position: [camera.position.x, camera.position.y, camera.position.z],
             target: orbit ? [orbit.target.x, orbit.target.y, orbit.target.z] : null } : null,
+          camera: getCameraState(), gridVisible,
           ready: !!vrm,
           isVrm0,
           metaVersion: vrm ? String(vrm.meta?.metaVersion ?? "1") : "",

@@ -38,6 +38,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
   }
   class Box3 {
     constructor() { this.min = new Vector3(0, 0, 0); this.max = new Vector3(0, 1.6, 0); }
+    setFromObject() { return this; }
     isEmpty() { return false; }
     union() { return this; }
   }
@@ -55,6 +56,9 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
         }
       },
       Group: Object3D, Box3,
+      GridHelper: class extends Object3D {
+        constructor() { super(); this.material = { dispose() {} }; this.geometry = { dispose() {} }; }
+      },
       PerspectiveCamera: class extends Object3D { constructor() { super(); this.fov = 26; this.aspect = 1; } updateProjectionMatrix() {} },
       WebGLRenderer: class {
         constructor() { this.shadowMap = {}; }

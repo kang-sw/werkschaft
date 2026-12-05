@@ -1,6 +1,7 @@
+import { mountStudioInspectorPanel } from "./inspector-panel.ts";
+import { mountStudioToolbar } from "./toolbar.ts";
 import { createStudioHostActions } from "./host-actions.ts";
-import { createStudioAgentControls, requestStudioAgent } from "./agent-controls.ts";
-import type { StudioAgentDisplayState } from "./agent-controls.ts";
+import { mountStudioAgentView, mountStudioChatPane } from "./agent-view.ts";
 import { recompileStudioAsset } from "./asset.ts";
 import { createStudioEchoGuard } from "./sync.ts";
 import type { StudioSaveScope } from "./save.ts";
@@ -27,29 +28,17 @@ import { convertV1Clip, createNewV2Clip, jsonRequest, reconcilePackManifest, res
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const etag = (value: string) => value.replace(/^"|"$/g, "");
-const agentStatusLabels: Record<StudioAgentDisplayState, string> = {
-  connecting: "js.companion.rig_studio.author.status_connecting",
-  running: "js.companion.rig_studio.author.status_running",
-  idle: "js.companion.rig_studio.author.status_idle",
-  stopped: "js.companion.rig_studio.author.status_stopped",
-  closed: "js.companion.rig_studio.author.status_closed",
-  "handed-off": "js.companion.rig_studio.author.status_handed_off",
-  fork: "js.companion.rig_studio.author.status_fork",
-};
 
 export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): StudioWorkspace {
   const { state, history } = S;
   const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
-  const frame = byId<HTMLIFrameElement>("studioChat");
-  const status = byId("studioAgentStatus");
-  const interruptButton = byId<HTMLButtonElement>("studioAgentInterrupt");
-  const stopButton = byId<HTMLButtonElement>("studioAgentStop");
-  const closeButton = byId<HTMLButtonElement>("studioAgentClose");
   const closedPanel = byId("studioAgentClosed");
   const restartButton = byId<HTMLButtonElement>("studioAgentRestart");
   const ambient = byId("studioAmbient");
   const library = byId("studioLibrary");
 
+  const inspectorPanel = mountStudioInspectorPanel(S);
+  mountStudioToolbar(S);
   const tweaks: StudioTweak[] = [];
   const baselines = new Map<string, ClipV2Document>();
   const rememberedLoops = new Map<string, [number, number]>();
@@ -100,44 +89,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     error: true, reload: !!(error && typeof error === "object" && "reload" in error && error.reload),
   });
   let studioReplyId = "", sessionGeneration = 0;
-  const agentControls = createStudioAgentControls({
-    editable, origin: location.origin, frameWindow: () => frame?.contentWindow ?? null,
-    canHydrate: () => state.boot.agents !== false,
-    request: requestStudioAgent,
-    schedule(ms, fn) { const timer = window.setTimeout(fn, ms); return () => clearTimeout(timer); },
-    failure: studioText("js.companion.rig_studio.author.action_error"),
-    timeout: studioText("js.companion.rig_studio.author.interrupt_timeout"),
-    error: error => showError(studioText("js.companion.rig_studio.author.action_error") + ": " + message(error)),
-    closed() {
-      studioReplyId = "";
-      frame?.removeAttribute("src");
-      if (frame) frame.hidden = true;
-      if (closedPanel) closedPanel.hidden = false;
-    },
-    render(view) {
-      if (status) {
-        status.dataset.state = view.display;
-        const key = view.legacy && view.display === "running" ? "js.companion.rig_studio.author.status_editing"
-          : view.legacy && view.display === "idle" ? "js.companion.rig_studio.author.status_ready" : agentStatusLabels[view.display];
-        status.textContent = studioText(key);
-        status.title = status.textContent;
-      }
-      for (const [button, visible] of [[interruptButton, view.showInterrupt], [stopButton, view.showStop], [closeButton, view.showClose]] as const) {
-        if (button) { button.hidden = !visible; button.disabled = view.disabled; }
-      }
-      if (stopButton) {
-        stopButton.disabled = view.stopDisabled;
-        const label = studioText(view.stopDisabled && !view.disabled ? "js.companion.rig_studio.author.process_stopped_asleep" : "js.companion.rig_studio.author.stop_process");
-        stopButton.title = label; stopButton.setAttribute("aria-label", label);
-      }
-      if (closeButton) {
-        closeButton.classList.toggle("is-armed", view.armed);
-        const label = studioText(view.armed ? "js.companion.rig_studio.author.close_armed" : "js.companion.rig_studio.author.close_session");
-        closeButton.title = label; closeButton.setAttribute("aria-label", label);
-      }
-      const indicator = byId("studioAgentCloseArmed");
-      if (indicator) indicator.hidden = !view.armed;
-    },
+  const { agentControls, frame, interruptButton, stopButton, closeButton } = mountStudioAgentView({
+    editable, canHydrate: () => state.boot.agents !== false,
+    closed: () => { studioReplyId = ""; }, showError,
   });
   const assertIdle = () => { if (gesture) throw new Error("Finish the active Studio edit before sending"); };
   const flushQueue = createStudioSaveQueue(scope => { assertIdle(); return S.saveDirtyBatch(scope); }, scope =>
@@ -176,6 +130,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     drawerUi.closePopovers();
     if (prev === "sm" && nextMode !== "sm") simulator.stop();
     state.drawerMode = nextMode;
+    inspectorPanel.sync();
     if (nextMode === "calibration") {
       S.stage?.setAuthorGizmo?.(null);
       const target = state.calibrationTarget || "laptop";
@@ -286,6 +241,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
 
   function inspector() {
+    inspectorPanel.sync();
     const item = current(); if (!item?.clip || item.kind !== "clip-v2") return;
     const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
     renderStudioInspector(S.ui.inspBody, item.clip, group, !!item.readOnly,
@@ -774,16 +730,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (boundPack && editable() && !restartButton.disabled) void startSession(boundPack, packGeneration);
   });
 
-  const toggleChat = () => byId("studioApp")?.classList.toggle("rsa-chat-collapsed");
-  byId("studioChatCollapse")?.addEventListener("click", toggleChat);
-  byId("studioChatExpand")?.addEventListener("click", toggleChat);
-  const resize = byId("studioChatResize");
-  resize?.addEventListener("pointerdown", event => {
-    resize.setPointerCapture?.(event.pointerId);
-    const move = (ev: PointerEvent) => byId("studioApp")?.style.setProperty("--chat-w", Math.max(280, Math.min(480, innerWidth - ev.clientX)) + "px");
-    const done = () => { resize.removeEventListener?.("pointermove", move); resize.removeEventListener?.("pointerup", done); };
-    resize.addEventListener("pointermove", move); resize.addEventListener("pointerup", done);
-  });
+  mountStudioChatPane();
 
   return {
     pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,

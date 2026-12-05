@@ -112,8 +112,44 @@
     <!-- Center Column: Pane ② Viewport + Pane ③ Bottom Drawer -->
     <main class="rs-center">
       <!-- Pane ② 3D Viewport + Gizmos + Live PiP -->
+      <div class="rs-vp-row">
       <div class="rs-viewport" id="vp">
         <canvas id="studioCanvas"></canvas>
+        <div class="rs-viewport-toolbar" id="studioViewportToolbar" role="toolbar" aria-label="{{t "js.companion.rig_studio.toolbar.title"}}">
+          <div class="rs-toolbar-row">
+            <div class="rs-toolbar-group" role="group" aria-label="{{t "js.companion.rig_studio.toolbar.camera"}}">
+            <button type="button" data-cam-preset="full" aria-pressed="false">{{t "js.companion.rig_studio.toolbar.full"}}</button>
+            <button type="button" data-cam-preset="upper" aria-pressed="false">{{t "js.companion.rig_studio.toolbar.upper"}}</button>
+            <button type="button" data-cam-preset="face" aria-pressed="false">{{t "js.companion.rig_studio.toolbar.face"}}</button>
+            <button type="button" data-cam-preset="lhand" aria-pressed="false">{{t "js.companion.rig_studio.toolbar.lhand"}}</button>
+            <button type="button" data-cam-preset="rhand" aria-pressed="false">{{t "js.companion.rig_studio.toolbar.rhand"}}</button>
+            <button class="rs-seg-btn" id="btnCamReset" type="button" title="{{t "js.companion.rig_studio.reset_camera"}}" aria-label="{{t "js.companion.rig_studio.reset_camera"}}">⟲</button>
+            <button type="button" id="btnGridToggle" aria-pressed="true">{{t "js.companion.rig_studio.toolbar.grid"}}</button>
+            </div>
+          </div>
+          <div class="rs-toolbar-row">
+            <div class="rs-toolbar-group" id="segXformMode" role="group" aria-label="{{t "js.companion.rig_studio.toolbar.transform"}}">
+            <button type="button" data-xform-mode="rotate" aria-pressed="true">{{t "js.companion.rig_studio.toolbar.rotate"}}</button>
+            <button type="button" data-xform-mode="translate" aria-pressed="false">{{t "js.companion.rig_studio.toolbar.translate"}}</button>
+            </div>
+            <div class="rs-toolbar-group" id="segXformSpace" role="group" aria-label="{{t "js.companion.rig_studio.toolbar.space"}}">
+            <button type="button" data-xform-space="local" aria-pressed="true">{{t "js.companion.rig_studio.toolbar.local"}}</button>
+            <button type="button" data-xform-space="world" aria-pressed="false">{{t "js.companion.rig_studio.toolbar.world"}}</button>
+            </div>
+            <div class="rs-toolbar-group" role="group" aria-label="{{t "js.companion.rig_studio.toolbar.pose"}}">
+            <button type="button" id="btnPoseReset" title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.reset"}}</button>
+            <button type="button" id="btnPoseMirror" title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.mirror"}}</button>
+            <button type="button" id="btnPoseCopy" title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.copy"}}</button>
+            <button type="button" id="btnPosePaste" title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.paste"}}</button>
+            </div>
+          </div>
+          <div class="rs-toolbar-row">
+            <button type="button" id="btnQuadCapture" title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.quad"}}</button>
+            <button type="button" id="btnInspectorToggle" aria-expanded="false" aria-controls="studioInspectorPane">{{t "js.companion.rig_studio.toolbar.inspector"}}</button>
+            <button type="button" id="btnPhase2Tools" disabled title="{{t "js.companion.rig_studio.toolbar.phase2_hint"}}">{{t "js.companion.rig_studio.toolbar.phase2"}}</button>
+          </div>
+        </div>
+
         <svg class="rs-overlay" id="studioOverlay" aria-hidden="true"></svg>
 
         <div class="rs-f-tl">
@@ -142,7 +178,6 @@
               <button type="button" data-slot="240" class="rs-on">240</button>
               <button type="button" data-slot="360">360</button>
             </div>
-            <button class="rs-seg-btn" id="btnCamReset" type="button" title="{{t "js.companion.rig_studio.reset_camera"}}" aria-label="{{t "js.companion.rig_studio.reset_camera"}}">⟲</button>
             <button class="rs-tbtn rsa-chat-restore" id="studioChatExpand" type="button" title="{{t "js.companion.rig_studio.author.chat_expand"}}" aria-label="{{t "js.companion.rig_studio.author.chat_expand"}}">{{t "js.companion.rig_studio.author.agent"}} ◂</button>
           </div>
           <div class="rs-pip-card" id="pipCard">
@@ -175,6 +210,27 @@
         </div>
 
         <div class="rs-toast" id="toast" role="status" aria-live="polite"></div>
+      </div>
+
+      <aside class="rs-inspector-pane" id="studioInspectorPane" data-collapsed="true" hidden aria-labelledby="studioInspectorTitle">
+        <header class="rs-inspector-header">
+          <h2 id="studioInspectorTitle">{{t "js.companion.rig_studio.toolbar.inspector"}}</h2>
+          <button class="rs-tbtn" id="btnInspectorClose" type="button" aria-label="{{t "js.companion.rig_studio.toolbar.inspector_close"}}">×</button>
+        </header>
+        <div class="rs-inspector-scroll">
+          <div class="rs-inspector-status">
+            <label><input type="checkbox" id="studioAutoKey" disabled title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.auto_key"}}</label>
+            <span class="rs-inspector-badge" id="studioDraftPose" role="status">{{t "js.companion.rig_studio.toolbar.draft_pose"}}</span>
+          </div>
+          <label class="rs-inspector-label" for="studioBoneTarget">{{t "js.companion.rig_studio.toolbar.target"}}</label>
+          <select id="studioBoneTarget" disabled title="{{t "js.companion.rig_studio.toolbar.reserved"}}"><option>{{t "js.companion.rig_studio.toolbar.target_none"}}</option></select>
+          <div id="studioSkeletonPicker" aria-label="{{t "js.companion.rig_studio.toolbar.skeleton"}}"></div>
+          <section class="rs-inspector-properties" id="studioInspectorProperties" aria-label="{{t "js.companion.rig_studio.toolbar.properties"}}"></section>
+          <div id="studioKeyframeLockSlot">
+            <label><input type="checkbox" id="studioKeyframeLock" disabled title="{{t "js.companion.rig_studio.toolbar.reserved"}}">{{t "js.companion.rig_studio.toolbar.lock"}}</label>
+          </div>
+        </div>
+      </aside>
       </div>
 
       <!-- Pane ③ Context-Aware Bottom Drawer -->
