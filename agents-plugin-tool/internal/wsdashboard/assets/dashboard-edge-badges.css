@@ -1,21 +1,9 @@
-/* Inline header activity controls; body-portal details stay outside clipping cards. */
+/* Pure overlay activity controls; body-portal details escape clipping cards. */
 :root[data-compact="1"] .d-edge-cluster { display: none !important; }
 
-/* Badge controls keep their intrinsic width; header text can yield on narrow tracks. */
-.d-edge-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.d-edge-header > .d-edge-cluster { flex: none; margin-inline-start: auto; }
-.d-edge-header > .d-turn-head { flex: 0 1 auto; min-width: 0; }
-.d-edge-header > .d-turn-tok { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
-:root:not([data-compact="1"]) .d-turn > summary.d-turn-sum {
-  box-sizing: border-box;
-  min-height: 34px;
-}
-.wb-turn-cluster { display: flex; align-items: center; }
+/* Sibling overlay escapes header/details clipping without changing their flow. */
+.d-edge-overlay { position:absolute; inset:0; pointer-events:none; z-index:20; }
+.d-edge-overlay > .d-edge-cluster { position:absolute; }
 .wbc-toggle {
   display: flex;
   align-items: center;
@@ -40,17 +28,18 @@
   flex: none;
   align-self: center;
   box-sizing: border-box;
-  min-height: 24px;
-  padding: 3px;
+  height: 20px;
+  min-height: 20px;
+  padding: 1px 2px;
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   border: 0;
-  border-radius: 7px;
-  background: transparent;
+  border-radius: 6px;
+  background: var(--wb-card);
 
-  box-shadow: var(--wb-shadow);
+  box-shadow: var(--wb-shadow-hi);
   cursor: pointer;
   color: inherit;
   font: inherit;
@@ -120,17 +109,10 @@
   box-shadow: 0 0 0 1.5px var(--wb-fail);
 }
 
-.d-edge-badge[data-state="thinking"]::after,
-.d-edge-badge[data-state="tool"]::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: 0;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--wb-ok);
-  border: 1px solid var(--wb-card);
+/* The shared digital ring supplies 8fps stepped motion and pause/reduced-motion gates. */
+.d-edge-badge > [class~="spin"] {
+  position: absolute; right: -1px; top: -1px; width: 8px; height: 8px;
+  color: var(--wb-ok);
 }
 
 .d-edge-badge[data-state="permission"]::after {

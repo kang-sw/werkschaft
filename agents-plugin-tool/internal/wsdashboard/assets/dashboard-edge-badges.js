@@ -1,5 +1,5 @@
-// Inline header activity badges and fixed body-portal details.
-// Decorations remain keyed header children across disclosure and live updates.
+// Floating activity chips and fixed body-portal details.
+// Decorations retain keyed anchors across disclosure and live updates.
   var EDGE_HARNESS_CODE = { claude: "Cl", codex: "Co", agy: "Ag", werk: "Wk", pi: "Pi", "pi-rpc": "Pi" };
   var EDGE_HARNESS_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", werk: "werk", pi: "Pi", "pi-rpc": "Pi" };
   var EDGE_ACT_PRI = { fail: 4, spawn: 3, recv: 2, send: 1 };
@@ -350,6 +350,7 @@
       if (d.harness) b.setAttribute("data-h", d.harness);
       if (d.pending) b.setAttribute("data-pending", "1");
       if (d.state && d.state !== "ended" && d.state !== "idle" && d.state !== "pending") b.setAttribute("data-state", d.state);
+      if (d.state === "thinking" || d.state === "tool") b.appendChild(edgeEl("i", "spin"));
       badges.appendChild(b);
     });
     if (spawns.length) { btn.appendChild(badges); btn.classList.add("d-edge-has-agents"); }
@@ -399,27 +400,127 @@
     return btn;
   }
 
-  // Header controls occupy normal flow, including inside closed <details>.
+  var edgeLayer = null, edgeResize = null;
+  function edgeOverlay() {
+    var convo = edgeConvo();
+    if (!convo) return null;
+    if (!edgeLayer || edgeLayer.parentElement !== convo.parentElement) {
+      if (edgeLayer) edgeLayer.remove();
+      edgeLayer = edgeEl("div", "d-edge-overlay");
+      convo.parentElement.appendChild(edgeLayer);
+    }
+    return edgeLayer;
+  }
+
+  // Trace metadata can extend across the seam from the preceding row. Read
+  // painted text once per placement pass; ordinary bubble chips keep right:12px.
+  function edgeTraceObstacles(convo) {
+    var boxes = [];
+    if (!doc.createTreeWalker || !doc.createRange) return boxes;
+    var walker = doc.createTreeWalker(convo, 4), node;
+    var range = doc.createRange();
+    while ((node = walker.nextNode())) {
+      if (!node.textContent.trim()) continue;
+      var parent = node.parentElement;
+      if (!parent || !parent.getClientRects().length ||
+          (parent.checkVisibility && !parent.checkVisibility())) continue;
+      range.selectNodeContents(node);
+      Array.prototype.forEach.call(range.getClientRects(), function (rect) { boxes.push(rect); });
+    }
+    convo.querySelectorAll("svg, .row-icon, .arr, input, select, textarea, button:not(.wbc-toggle)").forEach(function (control) {
+      if (!control.getClientRects || !control.getClientRects().length ||
+          (control.checkVisibility && !control.checkVisibility())) return;
+      boxes.push(control.getBoundingClientRect());
+    });
+    return boxes;
+  }
+
+  function edgeTraceSlot(rect, width, boxes, bounds) {
+    var height = 20, preferredTop = rect.top - 16;
+    var preferredLeft = rect.right - 96 - width;
+    // Dense traces always reserve the rightmost 96px for metadata.
+    var minLeft = rect.left, maxLeft = preferredLeft;
+    function at(top) {
+      var blocked = boxes.filter(function (b) { return b.top < top + height && b.bottom > top; });
+      // Every free horizontal interval has an endpoint at the row boundary or
+      // an obstacle edge. Test those endpoints, never clamp a colliding result.
+      var candidates = [Math.max(minLeft, Math.min(maxLeft, preferredLeft)), minLeft, maxLeft];
+      blocked.forEach(function (b) { candidates.push(b.left - width, b.right); });
+      candidates.sort(function (a, b) { return Math.abs(a - preferredLeft) - Math.abs(b - preferredLeft); });
+      for (var i = 0; i < candidates.length; i++) {
+        var left = candidates[i];
+        if (left < minLeft || left > maxLeft) continue;
+        if (!blocked.some(function (b) { return left < b.right && left + width > b.left; })) return {left:left, top:top};
+      }
+      return null;
+    }
+    var slot = at(preferredTop);
+    if (slot) return slot;
+    // A wrapped report may occupy the entire preferred seam. Search obstacle
+    // boundaries vertically, re-solving horizontal clearance at each height.
+    var tops = [bounds.top, bounds.bottom - height, rect.bottom];
+    boxes.forEach(function (b) { tops.push(b.top - height - 1, b.bottom + 1); });
+    tops.sort(function (a, b) { return Math.abs(a - preferredTop) - Math.abs(b - preferredTop); });
+    for (var i = 0; i < tops.length; i++) {
+      if (tops[i] < bounds.top || tops[i] + height > bounds.bottom) continue;
+      slot = at(tops[i]);
+      if (slot) return slot;
+    }
+    // No paint is safer than placing a control over content if the entire
+    // bounded region is occupied. A later content/scroll/resize event retries.
+    return null;
+  }
+
+  function edgePositionChips() {
+    var convo = edgeConvo();
+    if (!convo || !edgeLayer) return;
+    var frame = convo.getBoundingClientRect();
+    var shell = edgeLayer.getBoundingClientRect();
+    var clip = "inset(" + Math.max(0, frame.top - shell.top) + "px 0 " + Math.max(0, shell.bottom - frame.bottom) + "px 0)";
+    var traceRects = edgeTraceObstacles(convo);
+    var positions = Array.prototype.map.call(edgeLayer.querySelectorAll(".d-edge-cluster"), function (btn) {
+      var anchor = btn.edgeAnchor;
+      if (!anchor || !anchor.isConnected) return null;
+      var r = anchor.getBoundingClientRect();
+      var contentTop = frame.top + convo.clientTop - convo.scrollTop;
+      var bounds = {top:contentTop, bottom:contentTop + convo.scrollHeight};
+      if (r.bottom > frame.top && r.top < frame.bottom) {
+        bounds.top = Math.max(bounds.top, frame.top);
+        bounds.bottom = Math.min(bounds.bottom, frame.bottom);
+      }
+      var slot = anchor.matches("summary.conv-row") ? edgeTraceSlot(r, btn.offsetWidth, traceRects, bounds) :
+        {left:Math.min(r.right, frame.right) - 12 - btn.offsetWidth, top:r.top - 16};
+      return {btn:btn, top:((slot ? slot.top : r.top - 16) - shell.top) + "px",
+        left:((slot ? slot.left : r.left) - shell.left) + "px",
+        visibility:slot && r.width && r.height ? "" : "hidden"};
+    });
+    if (edgeLayer.style.clipPath !== clip) edgeLayer.style.clipPath = clip;
+    positions.forEach(function (p) {
+      if (!p) return;
+      ["top", "left", "visibility"].forEach(function (key) {
+        if (p.btn.style[key] !== p[key]) p.btn.style[key] = p[key];
+      });
+    });
+  }
+
+  // Anchors are read only: badges never participate in conversation flow.
   function edgeHeaderFor(host) {
     if (!host) return null;
     var summary = host.querySelector(":scope > summary");
     var header = summary || host.querySelector(".conv-row, .mh, .apmeta, header, .d-edge-header");
-    if (!header) {
-      header = edgeEl("span", "d-edge-header");
-      host.insertBefore(header, host.firstChild);
-    }
-    var content = header.querySelector(":scope > .row-content");
-    return content || header;
+    return header || host;
   }
 
   function edgeEnsureHeader(header, kind, sum, targetEl, active) {
     if (!header) return;
-    if (!header.classList.contains("d-edge-header")) header.classList.add("d-edge-header");
-    var btn = header.querySelector(":scope > .d-edge-cluster");
-    if (!btn) {
+    var layer = edgeOverlay();
+    var btn = header.edgeBadge;
+    if (!btn || btn.parentElement !== layer) {
       btn = edgeCreateClusterBtn();
-      header.appendChild(btn);
+      header.edgeBadge = btn;
+      layer.appendChild(btn);
     }
+    btn.edgeAnchor = header;
     edgeBuildClusterBtn(btn, kind, sum, targetEl);
     active.add(btn);
   }
@@ -497,13 +598,14 @@
           if (ev) edgeEnsureHeader(edgeHeaderFor(card), "row", edgeSummarizeEvents([ev]), card, active);
         });
       } else edgePopHide();
-      convo.querySelectorAll(".d-edge-cluster").forEach(function (btn) {
+      (edgeLayer ? edgeLayer.querySelectorAll(".d-edge-cluster") : []).forEach(function (btn) {
         if (!active.has(btn)) {
           if (btn === edgePopOwner) edgePopHide();
           btn.remove();
         }
       });
-      if (edgePopOwner && !convo.contains(edgePopOwner)) edgePopHide();
+      if (edgePopOwner && !edgePopOwner.isConnected) edgePopHide();
+      edgePositionChips();
     } finally {
       if (edgeObserver && typeof edgeObserver.takeRecords === "function") edgeObserver.takeRecords();
       edgeSyncing = false;
@@ -554,6 +656,14 @@
     var convo = edgeConvo();
     if (!convo) return;
     if (edgeObserver) { edgeObserver.disconnect(); edgeObserver = null; }
+    if (edgeResize) edgeResize.disconnect();
+    if (typeof ResizeObserver === "function") {
+      edgeResize = new ResizeObserver(edgeBadgesSchedule);
+      edgeResize.observe(convo);
+      [convo.querySelector(".centries"), convo.querySelector(".clive")].forEach(function (box) {
+        if (box) edgeResize.observe(box);
+      });
+    }
     if (typeof MutationObserver === "function") {
       edgeObserver = new MutationObserver(function (records) {
         if (edgeSyncing) return;
@@ -564,6 +674,8 @@
     }
     if (!convo.hasAttribute("data-edge-toggle-bound")) {
       convo.setAttribute("data-edge-toggle-bound", "1");
+      convo.addEventListener("scroll", edgePositionChips, {passive:true});
+
       // Capture-phase toggle fires whenever any <details> (.d-turn, .mailline, .apanswered) opens/closes.
       convo.addEventListener("toggle", function (e) {
         if (e.target && e.target.tagName === "DETAILS") edgeBadgesSchedule();
@@ -590,12 +702,15 @@
     });
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("resize", function () {
+        edgePositionChips();
         if (edgePop && !edgePop.hidden && edgePopOwner) edgePositionPop(edgePop, edgePopOwner);
       });
     }
     if (typeof onSessionReset === "function") {
       onSessionReset(function () {
         edgeCancelSchedule();
+        if (edgeResize) { edgeResize.disconnect(); edgeResize = null; }
+        if (edgeLayer) { edgeLayer.remove(); edgeLayer = null; }
         if (edgeFlashTimer) clearTimeout(edgeFlashTimer);
         if (edgeFlashCard && edgeFlashCard.classList) edgeFlashCard.classList.remove("d-edge-agp-flash");
         edgeFlashTimer = 0;
