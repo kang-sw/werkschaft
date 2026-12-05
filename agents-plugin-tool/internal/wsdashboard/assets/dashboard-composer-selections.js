@@ -13,7 +13,7 @@
     hideMention();
     // End the field's voice take and popup providers with their session.
     // The next selection creates a fresh editor on demand.
-    if (mnote && mnote.wsInput) mnote.wsInput.destroy();
+    if (boardPopup) boardPopup.reset();
     if (mbtn) mbtn.remove();
     mbtn = mnote = mimgs = mpend = null;
     mcomposing = false;
@@ -142,9 +142,81 @@
     var r = endRect(range);
     return mentions.length === 1 ? { m: mentions[0], x: r.right, y: r.bottom } : { ms: mentions, x: r.right, y: r.bottom };
   }
-  function hideMention(keep, keepImages) {
+  var boardPopup = null;
+  function ensureBoardPopup() {
+    if (boardPopup) return boardPopup;
+    boardPopup = window.BoardPopupComposer.shared({
+      document: doc, window: window, t: wsT,
+      attachEditor: function (ta, target, api) {
+        var input = window.WsInput && window.WsInput.attach(ta, {
+          keymap: "newline-only", voice: false,
+          features: { markdown: true, capsules: true, mentions: true, topics: true, slash: true,
+            imagePaste: true, longPaste: false, listContinuation: true, bangMode: false, autoGrow: true },
+          providers: { files: rid ? fileCandidates : null, topics: capsuleTopics,
+            commands: rid ? function (q, done) { done(commandRows(hostCommandList(), q)); } : null },
+          preformattedCommands: true, renderCommand: commandRow, slashMax: 500,
+          mentionLabel: wsT("js.mention.label"), slashLabel: wsT("js.cmd.label")
+        });
+        if (!input && window.WsCapsules) window.WsCapsules.topicPicker(ta, capsuleTopics);
+        if (target.kind === "selection") {
+          mnote = ta;
+          if (input && target.commentMentions) input.setMentions(target.commentMentions);
+        }
+        function paste(e) { pasteImages(e, ta); }
+        function change() { api.onChange(); }
+        ta.addEventListener("paste", paste);
+        ta.addEventListener("input", change);
+        return {
+          el: ta,
+          getMentions: function () { return input ? input.getMentions() : []; },
+          setMentions: function (v) { if (input) input.setMentions(v); },
+          getValue: function () { return ta.value; },
+          setValue: function (v) { if (input) input.setValue(v); else ta.value = v; },
+          focus: function () { if (input && input.focus) input.focus(); else ta.focus(); },
+          snapshotCapsules: function () { return ta.wsc ? ta.wsc.snapshot() : []; },
+          restoreCapsules: function (v) { if (ta.wsc) ta.wsc.restore(v); },
+          destroy: function () {
+            if (target.kind === "selection" && mpend) mpend.commentMentions = input ? input.getMentions() : [];
+            ta.removeEventListener("paste", paste); ta.removeEventListener("input", change);
+            if (input) input.destroy();
+          }
+        };
+      },
+      attachVoice: function (ta, button, cb) {
+        if (!window.WsVoiceInput || !window.WsVoiceInput.attachField) return null;
+        var voice = window.WsVoiceInput.attachField(ta, {
+          button: button, onStateChange: cb.onStateChange, onEligibilityChange: cb.onEligibilityChange,
+          onVoiceCommitted: function (text) {
+            cb.onTranscript({ text: text });
+            if (mpend && ta === mnote) mpend.voiceInput = true;
+            noteVoiceInputCommitted();
+          }
+        });
+        return voice;
+      },
+      renderImages: function (container, target) {
+        if (target.kind === "selection") { mimgs = container; imgRenderSignature = ""; renderImgs(); }
+        else if (target.renderImages) target.renderImages(container);
+      },
+      onSendAndSteer: function () { sendAndSteerAll(); },
+      onClose: function () { recomputeVoiceInput(); }
+    });
+    boardPopup.getElement().addEventListener("dragover", function (e) {
+      if (imageFiles(e.dataTransfer).length) e.preventDefault();
+    });
+    boardPopup.getElement().addEventListener("drop", function (e) {
+      var files = imageFiles(e.dataTransfer);
+      if (!files.length) return;
+      e.preventDefault(); e.stopPropagation();
+      addFiles(files, boardPopup.getTextarea());
+      boardPopup.refreshAttachments();
+    });
+    return boardPopup;
+  }
+  function hideMention(keep) {
     var p = mpend;
     mpend = null;
+    if (boardPopup && boardPopup.isOpen() && boardPopup.currentTarget().kind === "selection") boardPopup.reset();
     var virtual = window.WsBoardVirtual;
     if (p && p.frame && virtual && virtual.markExemptDirty) virtual.markExemptDirty(p.frame);
     if (p && !keep) (p.images || []).forEach(function (n) {
@@ -152,149 +224,88 @@
       var it = imgs.filter(function (it) { return it.n === n; })[0];
       if (it) { dropImg(it); release(it); }
     });
+    mnote = mimgs = null;
     mcomposing = false;
-    if (mnote) {
-      if (mnote.wsInput) {
-        mnote.wsInput.closePopups();
-        mnote.wsInput.clearMarkdown();
-        mnote.wsInput.setValue("");
-      } else {
-        mnote.value = "";
-      }
-    }
     if (mbtn) mbtn.hidden = true;
-    if (cimgs) {
-      if (keepImages && p && p.edit && p.edit.row && mimgs) {
-        // Blur can occur between pointer-down and click on any image ×.
-        // Only move this editor's thumbnails home; rebuilding other rows
-        // would detach the pressed control and lose its delegated click.
-        while (mimgs.firstChild) p.edit.row.appendChild(mimgs.firstChild);
-        imgLayout = JSON.stringify(imgHomes(boardNotes()));
-      } else renderImgs();
-    }
+    if (cimgs) renderImgs();
   }
-  // Once the input takes focus, live selection reports may no longer replace
-  // this bundle. The copied mentions and owning session outlive DOM updates.
   function lockMention() { if (mpend) mpend.locked = true; }
-  // placeMention shows a snapshot beside its selection. An input-held bundle
-  // keeps its last screen position if its source disappears.
   function placeMention(p) {
     if (mpend && mpend.locked && p !== mpend) return;
     var x = p.x, y = p.y;
     if (p.frame) {
-      if (doc.contains(p.frame)) {
-        var fr = p.frame.getBoundingClientRect();
-        x += fr.left; y += fr.top;
-      } else if (p.locked) { x = p.screenX; y = p.screenY; }
+      if (doc.contains(p.frame)) { var fr = p.frame.getBoundingClientRect(); x += fr.left; y += fr.top; }
+      else if (p.locked) { x = p.screenX; y = p.screenY; }
       else { hideMention(); return; }
     }
     if (!mbtn) {
-      mbtn = doc.createElement("div");
-      mbtn.className = "wbmention";
-      mbtn.setAttribute("data-wbmention-pop", "");
-      mbtn.setAttribute("role", "group");
-      mbtn.setAttribute("aria-label", wsT("js.wbmention.add.title"));
-      mnote = doc.createElement("textarea");
-      mnote.rows = 2;
-      mnote.className = "wbmention-note";
-      mnote.placeholder = wsT("js.wbmention.input");
-      mnote.setAttribute("aria-label", wsT("js.wbmention.input"));
-      var add = doc.createElement("button");
-      add.type = "button";
-      add.setAttribute("data-wbmention", "");
-      add.innerHTML = '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.5 2.5H2.5v6l5.3 5.3a1 1 0 0 0 1.4 0l4.6-4.6a1 1 0 0 0 0-1.4Z"/><circle cx="5.5" cy="5.5" r=".8"/></svg>';
-      add.appendChild(doc.createTextNode(wsT("js.wbmention.add")));
-      add.title = wsT("js.wbmention.add.title");
-      mbtn.appendChild(mnote);
-      mimgs = doc.createElement("div"); mimgs.className = "selection-images";
-      mbtn.appendChild(mimgs);
-      mbtn.appendChild(add);
-      if (window.WsInput) {
-        window.WsInput.attach(mnote, {
-          keymap: "newline-only",
-          voice: true,
-          features: {
-            markdown: true,
-            capsules: true,
-            mentions: true,
-            topics: true,
-            slash: true,
-            imagePaste: true,
-            longPaste: false,
-            listContinuation: true,
-            bangMode: false,
-            autoGrow: true
-          },
-          providers: {
-            files: typeof fileCandidates === "function" && rid ? fileCandidates : null,
-            topics: typeof capsuleTopics === "function" ? capsuleTopics : null,
-            commands: typeof commandCandidates === "function" && rid ? commandCandidates : null
-          },
-          preformattedCommands: true,
-          renderCommand: typeof commandRow === "function" ? commandRow : undefined,
-          slashMax: 500,
-          mentionLabel: wsT("js.mention.label"),
-          slashLabel: wsT("js.cmd.label")
+      mbtn = doc.createElement("div"); mbtn.className = "wbsel-chip";
+      mbtn.setAttribute("role", "group"); mbtn.setAttribute("aria-label", wsT("js.wbsel.aria"));
+      [{ action: "quote", label: wsT("js.wbsel.quote"), title: wsT("js.wbsel.quote.title") },
+       { action: "memo", label: wsT("js.wbsel.memo"), title: wsT("js.wbsel.memo.title") }].forEach(function (item) {
+        var action = item.action;
+        var button = doc.createElement("button"); button.type = "button";
+        button.setAttribute("data-wbsel-" + action, "");
+        button.textContent = item.label;
+        button.title = item.title;
+        button.addEventListener("mousedown", function (e) { e.preventDefault(); });
+        button.addEventListener("click", function () {
+          if (!mpend) return;
+          if (action === "memo") openSelectionMemo();
+          else addMention();
         });
-      } else if (window.WsCapsules) {
-        window.WsCapsules.topicPicker(mnote, capsuleTopics);
-      }
-      mnote.addEventListener("paste", function (e) { pasteImages(e, mnote); });
-      mbtn.addEventListener("dragover", function (e) {
-        if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0) e.preventDefault();
-      });
-      mbtn.addEventListener("drop", function (e) {
-        var files = imageFiles(e.dataTransfer);
-        if (!files.length) return;
-        e.preventDefault(); e.stopPropagation(); addFiles(files, mnote);
-      });
-      // Capture before focus collapses the host or sandbox selection. Only
-      // the action prevents focus; the input must remain normally editable.
-      mbtn.addEventListener("mousedown", function (e) { lockMention(); if (e.target === add) e.preventDefault(); });
-      mbtn.addEventListener("focusin", lockMention);
-      mbtn.addEventListener("compositionstart", function () { mcomposing = true; });
-      mbtn.addEventListener("compositionend", function () { mcomposing = false; autoMention(); });
-      mnote.addEventListener("input", autoMention);
-      mbtn.addEventListener("keydown", function (e) {
-        if (e.defaultPrevented) return;
-        if (e.isComposing || e.keyCode === 229 || mcomposing) { if (e.target === add) e.preventDefault(); e.stopPropagation(); return; }
-        if (e.key === "Escape") {
-          e.preventDefault(); e.stopPropagation();
-          if (mpend && mpend.auto) { dropAutoMention(); ctext.focus(); }
-          else if (mpend && mpend.edit) addMention();
-          else { hideMention(); ctext.focus(); }
-        }
-        // Enter edits the note; attachment always uses the explicit action.
-      });
-      // Saving on blur must not replace the chip DOM under an in-flight
-      // pointer press (notably its remove button), or steal the new focus.
-      mbtn.addEventListener("focusout", function (e) {
-        // The voice lock disables mnote, which blurs it without the user leaving the note.
-        if (mnote.getAttribute("data-voice-locked") === "1") return;
-        // A live bundle is already saved, so only a move to another focusable
-        // element closes it; a blur with no target may be the editor handing focus over.
-        if (mpend && mpend.edit && !mbtn.contains(e.relatedTarget) && (!mpend.auto || e.relatedTarget)) addMention(true);
+        mbtn.appendChild(button);
       });
       doc.body.appendChild(mbtn);
     }
     if (p !== mpend) {
       if (mpend) hideMention();
       p = Object.assign({}, p, { ms: validMentions(p.ms || [p.m]), rid: rid, images: (p.images || []).slice() });
-      if (mnote.wsInput) {
-        mnote.wsInput.setValue(p.comment || "");
-        if (p.commentMentions && p.commentMentions.length) mnote.wsInput.setMentions(p.commentMentions);
-      } else {
-        mnote.value = p.comment || "";
-      }
     }
-    p.screenX = x; p.screenY = y;
-    mpend = p;
-    renderImgs();
-    mbtn.hidden = false;
-    mbtn.querySelector("[data-wbmention]").hidden = !!p.edit && !p.auto;
+    p.screenX = x; p.screenY = y; mpend = p;
+    mbtn.hidden = !!p.locked;
     var w = mbtn.offsetWidth, h = mbtn.offsetHeight;
-    mbtn.style.left = Math.max(4, Math.min(window.innerWidth - w - 4, x + (p.edit ? 0 : 4))) + "px";
+    mbtn.style.left = Math.max(4, Math.min(window.innerWidth - w - 4, x + 4)) + "px";
     mbtn.style.top = Math.max(4, Math.min(window.innerHeight - h - 4, y + 6)) + "px";
+  }
+  function openSelectionMemo() {
+    var p = mpend;
+    if (!p) return;
+    var popup = ensureBoardPopup();
+    // A board target closes through its own adapter before this selection takes ownership.
+    if (popup.isOpen()) popup.close("switch");
+    lockMention(); mbtn.hidden = true;
+    popup.open({
+      key: "mention:" + (p.edit ? p.edit.key : Date.now()), kind: "selection",
+      title: wsT("js.wbmention.note"), value: p.comment || "",
+      commentMentions: p.commentMentions || [], voiceInput: !!(p.voiceInput || p.edit && p.edit.voiceInput),
+      quoteSource: p.ms.map(function (m) { return m.entry || m.id || m.topic; }).join(", "),
+      quote: p.ms.map(function (m) { return m.text; }).join("\n"),
+      anchorRect: { left: p.screenX, right: p.screenX, top: p.screenY, bottom: p.screenY, width: 0, height: 0 },
+      hasAttachments: function () { return p.images.length > 0; },
+      onApply: function (state) { finishSelection(state, true); },
+      onClose: function (state) { finishSelection(state, false); },
+      onDiscard: function () {
+        p.comment = ""; p.commentMentions = []; p.voiceInput = false;
+        p.images.slice().forEach(function (n) { var it = imgs.find(function (it) { return it.n === n; }); if (it) unattach(it); });
+        p.images = [];
+        if (p.edit) { saveMention(p, true); renderChips(); queueDraft(); }
+        hideMention(true); recomputeVoiceInput();
+      }
+    });
+    mnote = popup.getTextarea(); mimgs = popup.getImagesContainer();
+    renderImgs();
+    releaseSelection(p);
+  }
+  function finishSelection(state, apply) {
+    var p = mpend;
+    if (!p || p.rid !== rid) return;
+    if (state.reason === "removed") { hideMention(); return; }
+    p.comment = state.text; p.commentMentions = state.commentMentions || []; p.voiceInput = state.voiceInput;
+    if (apply || p.edit || p.comment.trim() || p.images.length) {
+      saveMention(p, true); renderChips(); queueDraft();
+    }
+    hideMention(true); recomputeVoiceInput();
   }
   function syncHostMention() {
     mraf = 0;
@@ -314,7 +325,7 @@
   // saveMention writes the popover's source, memo and images as one bundle:
   // a new one, or in place of the bundle it edits. It leaves the popover open.
   function saveMention(p, keepFocus) {
-    var s = { mentions: validMentions(p.ms), comment: mnote.value, commentMentions: mnote.wsInput ? mnote.wsInput.getMentions() : [], images: p.images.slice() }, index = bselections.indexOf(p.edit);
+    var s = { mentions: validMentions(p.ms), comment: mnote ? mnote.value : (p.comment || ""), commentMentions: mnote && mnote.wsInput ? mnote.wsInput.getMentions() : (p.commentMentions || []), images: p.images.slice(), voiceInput: !!p.voiceInput }, index = bselections.indexOf(p.edit);
     s.key = index >= 0 ? p.edit.key : "selection-" + Date.now() + "-" + Math.random().toString(36).slice(2);
     if (index >= 0) { s.row = p.edit.row; bselections[index] = s; }
     else bselections.push(s);
@@ -348,45 +359,12 @@
     queueDraft();
     if (!keepFocus) ctext.focus();
   }
-  // autoMention tags a new selection as soon as its memo has text, then
-  // keeps that one bundle in step with every later edit. Merely selecting
-  // text tags nothing, so a plain copy never touches the composer. Clearing
-  // the memo (with no image) of an automatic bundle removes it again; a
-  // bundle opened for editing is saved only on leave, as before.
-  function autoMention() {
-    var p = mpend;
-    if (!p || p.rid !== rid || mcomposing || !p.ms.length || (p.edit && !p.auto)) return;
-    var empty = !mnote.value.trim() && !p.images.length;
-    if (empty) { if (p.auto) dropAutoMention(); return; }
-    if (!p.auto && !mnote.value.trim()) return;
-    var saved = saveMention(p, true);
-    p.edit = saved.s;
-    p.auto = true;
-    if (!refreshSelectionChip(saved.s)) renderChips();
-    queueDraft();
+  function commitOpenMention() {
+    if (boardPopup && boardPopup.isOpen()) boardPopup.apply();
   }
-  // dropAutoMention removes the automatic bundle and closes its popover.
-  function dropAutoMention() {
-    var p = mpend, at = bselections.indexOf(p.edit);
-    p.auto = false;
-    if (at >= 0) dropSelection(at); else hideMention();
-    releaseSelection(p);
-  }
-  // commitOpenMention saves an open popover before a send reads it: a bundle
-  // under edit or holding images saves even with its memo cleared, so the
-  // send carries the cleared memo and the popover closes with the send.
-  function commitOpenMention() { if (mpend && (mpend.edit || mpend.images.length || mnote.value.trim())) addMention(); }
-  // leaveMention takes a press anywhere on the page (capture phase). A press
-  // on non-focusable text or background moves focus to the body with no
-  // focusout target, which the popover's focusout handler cannot tell from
-  // the editor's own handover; the press itself says the user left. A live
-  // bundle commits and closes, so the press can start a new selection. A
-  // frame-borne selection is dropped. The popover and its suggestion list
-  // are not "outside".
-  function leaveMention(e) {
-    if (!mpend || (e.target.closest && e.target.closest("[data-wbmention-pop], .wsm-pop"))) return;
-    if (mpend.edit) addMention(true);
-    else if (!mpend.locked && mpend.frame) hideMention();
+  function hideSelectionActionOnOutside(e) {
+    if (!mpend || mpend.locked || e.target.closest && e.target.closest(".wbsel-chip")) return;
+    hideMention();
   }
   if (inlineEditor()) inlineEditor().editor.addEventListener("click", function (e) {
     var cap = e.target.closest && e.target.closest(".wsc-capsule");
@@ -416,10 +394,10 @@
       if (!mraf) mraf = requestAnimationFrame(syncHostMention);
     });
     // A press anywhere on this page leaves a frame's selection behind.
-    doc.addEventListener("mousedown", leaveMention, true);
+    doc.addEventListener("mousedown", hideSelectionActionOnOutside, true);
     doc.addEventListener("keydown", function (e) {
       if (e.defaultPrevented) return;
-      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && !mcomposing && mpend) hideMention();
+      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && mpend && !mpend.locked) hideMention();
     });
     // The button follows its selection when the board scrolls or the
     // window resizes.

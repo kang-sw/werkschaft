@@ -29,20 +29,21 @@
   function chordScope(t) {
     if (!rid || !t) return false;
     if (t === doc.body || t === doc.documentElement) return true;
-    return !!t.closest && !t.closest("#companion-messenger") && !!t.closest("#bcol, #convo, #composer, [data-wbmention-pop]");
+    return !!t.closest && !t.closest("#companion-messenger") && !!t.closest("#bcol, #convo, #composer, .bpc-pop");
   }
   function ownComposer(t) {
     return ctext.contains(t) || !!(ctext.wsc && ctext.wsc.editor && ctext.wsc.editor.contains(t));
   }
   function boardField(t) {
     var f = (window.WsCapsules && window.WsCapsules.fieldFor && window.WsCapsules.fieldFor(t)) || t;
-    return !!f.matches && f.matches("textarea.note, .tnote[data-topic], .wbmention-note");
+    return !!f.matches && f.matches("textarea.note, .tnote[data-topic]");
   }
   function sessionChord(e) {
     if (e.key !== "Enter" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || mcomposing) return;
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     var t = e.target;
     if (!chordScope(t) || ownComposer(t) || modalOpen()) return;
+    if (t.closest && t.closest(".bpc-pop")) return;
     if (!e.shiftKey && !boardField(t)) return;
     e.preventDefault();
     if (e.repeat) return;

@@ -319,6 +319,7 @@
       }
       rows[h].appendChild(el);
     });
+    if (boardPopup && boardPopup.isOpen()) boardPopup.getElement().setAttribute("data-has-text", boardPopup.getValue().trim() || (mpend && mpend.images.length) ? "1" : "0");
     imgRenderTargets = [cimgs, mimgs].concat(notes, bselections.map(function (s) { return s.row; }), boardQ(".nimgs"));
     var allTextChips = [];
     if (typeof textRefs !== "undefined" && typeof makeTextChip === "function") {

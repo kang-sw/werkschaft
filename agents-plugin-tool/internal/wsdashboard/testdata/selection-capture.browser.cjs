@@ -21,7 +21,7 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
     const frameHandle = await page.locator('iframe.doc-frame').first().elementHandle();
     const frame = await frameHandle.contentFrame();
     await frame.locator('.doc-body').waitFor();
-    const pop = page.locator('[data-wbmention-pop]');
+    const pop = page.locator('.wbsel-chip');
     await page.evaluate(() => {
       window.diagramSelections = [];
       window.addEventListener('message', e => {
@@ -178,10 +178,10 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
       // report land before the memo input takes focus and locks the capture.
       await page.waitForTimeout(400);
       const want = (await frame.evaluate(() => getSelection().toString())).trim();
-      const note = page.locator('[data-wbmention-pop] .wsc-editor, [data-wbmention-pop] textarea:not(.wsc-backing)').first();
+      const note = page.locator('.wbsel-chip .wsc-editor, .wbsel-chip textarea:not(.wsc-backing)').first();
       const memo = 'memo ' + (++n);
       await note.fill(memo);
-      await page.locator('[data-wbmention]').click();
+      await page.locator('[data-wbsel-quote]').click();
       await page.waitForTimeout(150);
       assert((await composerText()).startsWith('prior text '));
       const capsules = page.locator('#ctext + .wsc-editor .wsc-mention');

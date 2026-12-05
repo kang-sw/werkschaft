@@ -162,6 +162,7 @@ Object.assign(host.context,{require,process,TextEncoder,El:host.El,Event:host.Ev
 host.context.window.WsTextFile = require(path.resolve('../../frontend/src/textfile.ts'));
 vm.runInContext(`+quoted(selectionRuntimeEnvironment)+`,host.context);
 ['toast.js','mention.js','capsules.js','ws-input.js','rail.js'].forEach(n=>vm.runInContext(fs.readFileSync(path.join('assets',n),'utf8'),host.context));
+vm.runInContext(fs.readFileSync('../wswhiteboard/assets/board-popup-composer.js','utf8'),host.context);
 vm.runInContext(`+quoted(selectionProductionRuntime(t))+`,host.context);
 // These cases retain the separate-chip fallback path; the browser suite
 // exercises the live inline editor and its ordered capsule delivery.
@@ -188,6 +189,8 @@ El.prototype.getBoundingClientRect=function(){return {left:0,top:0,right:4,botto
 Event.prototype.stopPropagation=function(){this.propagationStopped=true;};
 document.documentElement=new El('html');document.documentElement.setAttribute('data-mode','live');document.documentElement.setAttribute('data-rid','sess1');document.documentElement.appendChild(document.body);
 document.querySelectorAll=function(s){return this.documentElement.querySelectorAll(s);};document.querySelector=function(s){return this.querySelectorAll(s)[0]||null;};document.getElementById=function(id){return this.querySelectorAll('#'+id)[0]||null;};document.contains=function(n){return this.documentElement.contains(n);};document.addEventListener=function(t,f){(this.listeners||(this.listeners={}))[t]=f;};document.hidden=false;
+document.removeEventListener=function(t,f){if(this.listeners&&this.listeners[t]===f)delete this.listeners[t];};
+document.createElementNS=function(ns,tag){return document.createElement(tag);};
 function element(tag,id,parent){var el=new El(tag);if(id)el.setAttribute('id',id);(parent||document.body).appendChild(el);return el;}
 var composerElement=element('div','composer');element('div','cchips',composerElement);element('textarea','ctext',composerElement);element('div','cimgs',composerElement);element('div','r-board');element('div','grid').setAttribute('data-tab','convo');element('div','tabbar');
 var storage=new Map();window.localStorage={getItem:function(k){return storage.has(k)?storage.get(k):null;},setItem:function(k,v){storage.set(k,String(v));},removeItem:function(k){storage.delete(k);}};
@@ -210,7 +213,7 @@ func TestSelectionComposerPopupImagesAndOwnership(t *testing.T) {
 	runSelectionRuntime(t, "selection popup ownership", `
 var source = {topic:"plan",entry:"e7",id:"3",text:"captured <source> [Image #1]"};
 var sourceFrame = doc.body.appendChild(new El("iframe"));
-placeMention({ms:[source],frame:sourceFrame,x:4,y:5});
+placeMention({ms:[source],frame:sourceFrame,x:4,y:5}); openSelectionMemo();
 check("actual topic-only capsule editor is reused", [!!mnote.wsc,window.WsCapsules.command(mnote)], [true,null]);
 lockMention(); source.text = "changed live source";
 doc.body.removeChild(sourceFrame); placeMention(mpend);
@@ -220,7 +223,7 @@ check("locked copied source survives changed selection", mpend.ms[0].text, "capt
 mnote.value = "memo [Image #1]";
 var paste = new Event("paste",{clipboardData:{files:[file("paste.png")],types:[]}});
 var drop = new Event("drop",{dataTransfer:{files:[file("drop.png")],types:["Files"]}});
-mnote.dispatchEvent(paste); advance(0); mbtn.dispatchEvent(drop);
+mnote.dispatchEvent(paste); advance(0); boardPopup.getElement().dispatchEvent(drop);
 check("paste/drop prevent default and drop propagation", [paste.defaultPrevented,drop.defaultPrevented,drop.propagationStopped], [true,true,true]);
 check("popup images are actual refs, not memo markers", [mpend.images,mnote.value,ctext.value,rowNums(mimgs),rowNums(cimgs)], [[1,2],"memo [Image #1]","",["#1","#2"],[]]);
 check("popup has not attached or sent anything", bselections.length, 0);
@@ -235,15 +238,15 @@ editSelection(0); mnote.value = "edited"; addMention();
 check("editing replaces the group object", [bselections[0] !== original,bselections[0].comment,bselections[0].images], [true,"edited",[2]]);
 editSelection(0); addFiles([file("abandoned.png")],mnote); hideMention();
 check("cancel edit retains committed image only", [imgs.map(function(p){return p.n;}),bselections[0].images], [[2],[2]]);
-placeMention({ms:[{topic:"plan",entry:"e8",text:"second"}],x:1,y:1});
+placeMention({ms:[{topic:"plan",entry:"e8",text:"second"}],x:1,y:1}); openSelectionMemo();
 mnote.value = "different"; addFiles([file("second.png")],mnote); addMention();
 check("multiple pushes have separate images and memos", bselections.map(function(s){return [s.comment,s.images];}), [["edited",[2]],["different",[4]]]);
 dropSelection(0);
 check("removal does not steal next group's image", [bselections.map(function(s){return s.comment;}),imgs.map(function(p){return p.n;})], [["different"],[4]]);
-placeMention({ms:[{topic:"plan",text:"cancel [Image #4]"}],x:1,y:1});
+placeMention({ms:[{topic:"plan",text:"cancel [Image #4]"}],x:1,y:1}); openSelectionMemo();
 mnote.value = "literal [Image #4]"; addFiles([file("cancel.png")],mnote); hideMention();
 check("cancel popup preserves other group's actual ref", [imgs.map(function(p){return p.n;}),bselections[0].images], [[4],[4]]);
-placeMention({ms:[{topic:"plan",text:"limits"}],x:1,y:1});
+placeMention({ms:[{topic:"plan",text:"limits"}],x:1,y:1}); openSelectionMemo();
 addFiles([{name:"bad",type:"image/svg+xml",size:1},{name:"huge",type:"image/png",size:IMG_BYTES+1}],mnote);
 check("unsupported type and oversized bytes rejected", [mpend.images.length,toastTexts().length], [0,1]);
 for(var i=0;i<8;i++) addFiles([file("cap"+i)],mnote);
@@ -254,105 +257,21 @@ process.stdout.write(bad.join("\n"));
 `)
 }
 
-func TestSelectionComposerCompactMemoEditor(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runSelectionRuntime(t, "compact selection memo editor", `
-ctext.value = "ordinary text stays exact";
-var first = {mentions:[{topic:"plan",entry:"e7",text:"first"},{topic:"plan",entry:"e8",text:"second"}],comment:"",images:[]};
-bselections = [first]; renderChips();
-var group = cchips.children[0], open = group.querySelector("[data-selection-edit]"), remove = group.querySelector("[data-unselection]");
-check("one compact body holds all sources with separate remove", [cchips.children.length,group.classList.contains("selection-chip"),open.querySelectorAll(".selection-source").length,remove.textContent], [1,true,2,"×"]);
-check("empty memo has no indicator or inline input", [open.querySelector(".selection-note").hidden,group.querySelectorAll("textarea").length], [true,0]);
-editSelection(0);
-check("body opens existing anchored editor, not attachment", [mpend.edit===first,mbtn.hidden,mbtn.querySelector("[data-wbmention]").hidden,mnote.value,bselections.length], [true,false,true,"",1]);
-mnote.value = "saved on Escape\n한글";
-mbtn.dispatchEvent(new Event("keydown",{key:"Escape"}));
-check("Escape saves without changing composer or source grouping", [mpend,mbtn.hidden,bselections.length,bselections[0].comment,bselections[0].mentions,ctext.value], [null,true,1,"saved on Escape\n한글",first.mentions,"ordinary text stays exact"]);
-check("memo is a subtle titled indicator", [cchips.querySelector(".selection-note").hidden,cchips.querySelector(".selection-note").title], [false,"saved on Escape\n한글"]);
-editSelection(0); mnote.value = "saved on blur";
-mbtn.dispatchEvent(new Event("focusout",{relatedTarget:mnote.wsc.editor}));
-check("internal focus does not save or dismiss", [!!mpend,mbtn.hidden], [true,false]);
-var before = bselections[0], retained = cchips.children[0], retainedRemove = retained.querySelector("[data-unselection]");
-mbtn.dispatchEvent(new Event("focusout",{relatedTarget:retainedRemove}));
-check("blur replaces snapshot but keeps pressed chip controls", [mpend,bselections[0]!==before,bselections[0].comment,cchips.children[0]===retained,cchips.querySelector("[data-unselection]")===retainedRemove,cchips.querySelector(".selection-note").title], [null,true,"saved on blur",true,true,"saved on blur"]);
-editSelection(0); mnote.value = "   ";
-mbtn.dispatchEvent(new Event("focusout",{relatedTarget:ctext.wsc.editor}));
-check("whitespace memo hides indicator without trimming saved bytes", [bselections[0].comment,cchips.querySelector(".selection-note").hidden], ["   ",true]);
-check("presentation edits do not send or write composer text", [sent,ctext.value], [0,"ordinary text stays exact"]);
-// The only deletion action remains the existing explicit remove control.
-dropSelection(0); check("explicit remove deletes bundle", bselections.length,0);
-process.stdout.write(bad.join("\n"));
-`)
-}
-
-func TestSelectionComposerMemoCaretAndAnchor(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runSelectionRuntime(t, "saved memo caret and chip anchor", `
-var memo = "Saved memo 한글\nSecond line 😀";
-bselections = [{mentions:[{topic:"plan",entry:"e7",text:"source"}],comment:memo,images:[]}];
-renderChips();
-var group = cchips.children[0];
-group.getBoundingClientRect = function(){return {left:140,right:390,bottom:210};};
-editSelection(0);
-check("saved memo opens focused at its exact end", [doc.activeElement===mnote.wsc.editor,mnote.value,mnote.selectionStart,mnote.selectionEnd], [true,memo,memo.length,memo.length]);
-check("editor starts below chip left edge", [mbtn.style.left,mbtn.style.top], ["140px","216px"]);
-mnote.setSelectionRange(2,2); hideMention(); editSelection(0);
-check("reopening resets an old caret to memo end", [mnote.selectionStart,mnote.selectionEnd], [memo.length,memo.length]);
-hideMention();
-group.getBoundingClientRect = function(){return {left:990,right:1100,bottom:795};};
-editSelection(0);
-check("saved editor still clamps at right and bottom viewport edges", [mbtn.style.left,mbtn.style.top], ["896px","776px"]);
-hideMention();
-group.getBoundingClientRect = function(){return {left:-20,right:80,bottom:-20};};
-editSelection(0);
-check("saved editor still clamps at left and top viewport edges", [mbtn.style.left,mbtn.style.top], ["4px","4px"]);
-hideMention();
-placeMention({ms:[{topic:"plan",text:"new selection"}],x:140,y:210});
-check("normal selection attachment keeps its position offsets", [mbtn.style.left,mbtn.style.top], ["144px","216px"]);
-check("opening editors changes no saved memo or composer bytes", [bselections[0].comment,ctext.value,sent], [memo,"",0]);
-process.stdout.write(bad.join("\n"));
-`)
-}
-
-func TestSelectionComposerMemoBlurPreservesImageRemoval(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	js := string(mustAsset(t, "dashboard.js"))
-	click := regexp.MustCompile(`(?s)  // --- clicks: delegated.*?\n  doc.addEventListener\("click", function \(e\) \{.*?\n  \}\);`).FindString(js)
-	if click == "" {
-		t.Fatal("missing delegated image removal action")
-	}
-	runSelectionRuntime(t, "memo blur image removal event order", click+`
-["composer", "other bundle"].forEach(function(home) {
-  var source = {topic:"plan",entry:"e7",text:"source literal [Image #3]"};
-  bselections = [{mentions:[source],comment:"original",images:[1]}, {mentions:[{topic:"plan",entry:"e8",text:"other source"}],comment:"other memo",images:[2]}];
-  imgs = [1,2,3].map(function(n){return {n:n,name:"image"+n,data:"QUJD",ref:"",url:"blob:"+n};});
-  imgTrash = {}; ctext.value = "ordinary [Image #3] text"; renderChips();
-  editSelection(0); mnote.value = "saved memo literal [Image #3]";
-  var own = mimgs.children[0], other = bselections[1].row.children[0], ordinary = cimgs.children[0];
-  var pressed = (home === "composer" ? ordinary : other).querySelector("[data-unimg]");
-  var index = +pressed.getAttribute("data-unimg"), image = imgs[index];
-  pressed.dispatchEvent(new Event("mousedown")); pressed.focus();
-  mbtn.dispatchEvent(new Event("focusout",{relatedTarget:pressed}));
-  check(home+" blur saves without removing pressed thumbnail", [mpend,mbtn.hidden,bselections[0].comment,doc.contains(pressed),doc.activeElement===pressed], [null,true,"saved memo literal [Image #3]",true,true]);
-  check(home+" blur moves only editor thumbnails and preserves other rows", [bselections[0].row.children[0]===own,bselections[1].row.children[0]===other,cimgs.children[0]===ordinary,imgs[index]===image,rowNums(mimgs)], [true,true,true,true,[]]);
-  // Image-home reconciliation may run before pointer release as well.
-  followImgs();
-  check(home+" reconciliation retains the pressed control", doc.contains(pressed),true);
-  pressed.dispatchEvent(new Event("mouseup"));
-  // A browser cannot deliver a delegated click from the detached old node.
-  if (doc.contains(pressed)) doc.listeners.click({target:pressed});
-  check(home+" click removes exactly its intended image", [imgs.map(function(p){return p.n;}),bselections.map(function(s){return s.images;})], home === "composer" ? [[1,2],[[1],[2]]] : [[1,3],[[1],[]]]);
-  check(home+" removal leaves literal source/memo and unrelated text exact", [bselections[0].mentions[0],bselections[0].comment,bselections[1].comment,ctext.value,sent], [source,"saved memo literal [Image #3]","other memo",home === "composer" ? "ordinary text" : "ordinary [Image #3] text",0]);
-});
+func TestSelectionComposerPopupLifecycle(t *testing.T) {
+	runSelectionRuntime(t, "selection popup lifecycle", `
+var source={topic:"plan",entry:"e7",text:"source"};
+placeMention({ms:[source],x:4,y:5});
+check("selection offers actions without an editor",[mbtn.hidden,mnote,bselections.length],[false,null,0]);
+openSelectionMemo();
+check("memo opens protected shared popup",[boardPopup.isOpen(),mbtn.hidden],[true,true]);
+boardPopup.close();
+check("untouched new close attaches nothing",bselections.length,0);
+placeMention({ms:[source],x:4,y:5}); openSelectionMemo(); boardPopup.apply();
+check("empty apply attaches quote",[bselections.length,bselections[0].comment],[1,""]);
+editSelection(0); mnote.value="saved"; boardPopup.close();
+check("close preserves existing memo",bselections[0].comment,"saved");
+editSelection(0); mnote.value="discard"; boardPopup.discard();
+check("trash keeps source but clears memo",[bselections.length,bselections[0].comment,bselections[0].voiceInput],[1,"",false]);
 process.stdout.write(bad.join("\n"));
 `)
 }
@@ -365,7 +284,7 @@ func TestSelectionComposerSendSnapshotsAndCancel(t *testing.T) {
 	runSelectionRuntime(t, "selection send snapshots", `
 var first = {mentions:[{topic:"plan",entry:"e7",text:"literal [Image #1]"}],comment:"memo [Image #1]",images:[1]};
 bselections = [first]; imgs = [{n:1,name:"one",data:"QUJD",ref:"",url:"blob:one"}];
-placeMention({ms:[{topic:"plan",entry:"e8",text:"pending"}],x:1,y:1});
+placeMention({ms:[{topic:"plan",entry:"e8",text:"pending"}],x:1,y:1}); openSelectionMemo();
 addFiles([file("popup-only")],mnote);
 check("attachment alone has no network action",sent,0);
 sendMessage(); await new Promise(setImmediate);
@@ -374,7 +293,7 @@ await respond(false,"refused");
 check("failure gives back the group and every local image", [bselections.map(function(s){return [s.mentions,s.comment,s.images];}),imgs.map(function(p){return p.n;})], [[[first.mentions,first.comment,first.images]],[1,2]]);
 sendMessage(); await new Promise(setImmediate);
 check("a send leaves the composer before the daemon answers; the popup keeps its image", [bselections.length,imgs.map(function(p){return p.n;})], [0,[2]]);
-hideMention(); placeMention({ms:[{topic:"plan",entry:"e9",text:"new push"}],x:1,y:1});
+hideMention(); placeMention({ms:[{topic:"plan",entry:"e9",text:"new push"}],x:1,y:1}); openSelectionMemo();
 mnote.value = "later"; addFiles([file("later")],mnote); addMention();
 await respond(true,{});
 check("a push added while sending stays for the next send", bselections.map(function(s){return [s.comment,s.images];}), [["later",[3]]]);
