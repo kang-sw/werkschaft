@@ -160,6 +160,21 @@ Restructure `.rs-center` per `(2344)` and build the Phase 1 toolbar & framing ca
 3. **Phase 1 Verification:**
    - Run `npm run verify` & frontend build (`agents-plugin-tool/frontend/`) and `go test ./internal/wsi18n/... ./internal/wsdashboard/...` covering template rendering, 11-locale completeness, and `.rs-vp-row` / collapsed-by-default Inspector layout without breaking existing drawer tabs or file-size limits (`< 40,960B`, LF).
 
+### Result (9394e7475) - 2026-12-05
+
+- **Landed:**
+  - `8b041d6f1`, `b8c10cc8d`, `9394e7475`: Restructured `.rs-center` with horizontal `.rs-vp-row` wrapping `#vp` and right-docked collapsible `#studioInspectorPane` (collapsed by default, encroaching only on `#vp` via `ResizeObserver`), while keeping `#studioDrawer` (Timeline, v1, calibration, state-machine tabs) at full `.rs-center` width.
+  - Added viewport top toolbar (5 framing cameras `Full Body`/`Upper Body`/`Face`/`Left Hand`/`Right Hand` in `camera-presets.ts`, Camera Reset, Floor Grid toggle via `THREE.GridHelper`, Transform Mode `Rotate (E)`/`Translate (W)`, Space `Local`/`World`, Pose actions `Reset`/`Mirror L↔R`/`Copy`/`Paste`, `4-View`, Inspector toggle, disabled Phase 2 reserved slot) with zero compound `"Lock & Continue with AI"` button and zero auto-send.
+  - Extracted modular TS helpers (`camera-presets.ts`, `inspector-panel.ts`, `toolbar.ts`, `agent-view.ts`) shrinking `workspace.ts` to 39,817B (`< 40,960B`) and keeping all edited non-locale files `< 40,960B` with LF endings.
+  - Added 32 `js.companion.rig_studio.*` keys across all 11 repository locale tables (`en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt-BR`, `ru`, `it`).
+  - Applied owner `#vp` overlay directive (`9394e7475`): added exact-center `(50%, 50%)` 16px/1px gap-centered `pointer-events: none` DOM/SVG crosshair and retired the redundant dashed `SLOT 240px · 13% HEADROOM` safe-frame overlay while preserving target tethers, PiP, and 220/240/360 slot controls.
+- **Verification:**
+  - `cd agents-plugin-tool/frontend && npm run verify && node build.mjs`: 941 pass, 2 skip, 0 fail; 29 bundles built.
+  - `cd agents-plugin-tool && go test ./internal/wsi18n/... ./internal/wsdashboard/... -run 'TestRigStudio|TestCompanionRigStudio|TestCSSInfiniteAnimationBudget|TestEvery|TestLocale|TestI18n'`: PASS (`internal/wsi18n` 2.500s, `internal/wsdashboard` 5.006s).
+  - `node --test internal/wsdashboard/frontend-companion-rig-studio-pip.test.js internal/wsdashboard/frontend-companion-rig-studio-history.test.js`: 9/9 pass.
+  - Real Chromium `TestCompanionRigStudio4PaneBrowser`: PASS (47.72s) across Dark/Light themes and collapsed/expanded Inspector states, crosshair `<0.01px` centering, absent safe-frame overlay, zero console/page errors.
+- **Note for Phase 2 polish:** When `#studioInspectorPane` expands on narrower viewports, `.rs-vp-toolbar` / `.rs-f-tl` rows can slightly clip their rightmost buttons (`Paste`, `Phone`/`Both`); Phase 2 will wrap those toolbar rows cleanly.
+
 ### Phase 2: 55-Bone Humanoid FK Picking, Draft Pose / Auto-Key, Timeline Keyframe CRUD & Locks
 
 Build modular TS authoring engines integrated with the existing classic history manager and clip-v2 compiler:
