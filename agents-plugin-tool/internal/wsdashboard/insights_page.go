@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -171,13 +172,16 @@ type insightsPageData struct {
 }
 
 // insightsPageCSP admits only this response's nonce and same-origin module
-// and fetches; the iframe shell may frame it (frameAncestorsSelf).
+// and fetches; the iframe shell may frame it (frameAncestorsSelf), and its
+// Report Viewer frames a stored report from the daemon (frame-src 'self'; the
+// report's own CSP and the iframe sandbox keep it isolated).
 func insightsPageCSP(nonce string) string {
 	return "default-src 'none'; " +
 		"script-src 'nonce-" + nonce + "' 'self'; " +
 		"style-src 'nonce-" + nonce + "'; " +
 		"connect-src 'self'; " +
 		"img-src 'self' data:; " +
+		"frame-src 'self'; " +
 		"base-uri 'none'; " +
 		"form-action 'none'; " +
 		frameAncestorsSelf
@@ -211,6 +215,25 @@ func renderInsightsPage(lang, theme string) (string, string, error) {
 	return buf.String(), nonce, nil
 }
 
+// insightsFrameState carries the page's deep-link keys from a top-level
+// /insights?tab=…&drawer=1&report=… into the frame src, each only in its valid
+// form (frontend lib/insights/urlstate.ts parses the same keys); anything else
+// is dropped so the shell never frames an arbitrary query.
+func insightsFrameState(q url.Values) string {
+	out := ""
+	switch tab := q.Get("tab"); tab {
+	case "insights", "gallery", "viewer":
+		out += "&tab=" + tab
+	}
+	if q.Get("drawer") == "1" {
+		out += "&drawer=1"
+	}
+	if id := q.Get("report"); insightsReportID.MatchString(id) {
+		out += "&report=" + id
+	}
+	return out
+}
+
 // handleInsightsPage serves /insights, a global page beside /settings. A
 // top-level request gets the iframe shell, which frames ?frame=1; the framed
 // page is a static frame whose module draws every view from the RAM-only
@@ -224,7 +247,7 @@ func (d *Daemon) handleInsightsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !framedRequest(r) {
-		d.serveShell(w, r, nil, insightsPageRoute+"?frame=1")
+		d.serveShell(w, r, nil, insightsPageRoute+"?frame=1"+insightsFrameState(r.URL.Query()))
 		return
 	}
 	lang, _ := requestLang(r)

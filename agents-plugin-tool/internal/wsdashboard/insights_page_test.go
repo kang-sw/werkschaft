@@ -42,9 +42,10 @@ func TestInsightsModuleDevRoot(t *testing.T) {
 }
 
 // TestInsightsPageRoute pins the page's admission: a top-level GET gets the
-// iframe shell framing ?frame=1; the framed request gets the static page under
-// its own nonce CSP, framable by the daemon only; a LAN viewer and a write
-// method get nothing.
+// iframe shell framing ?frame=1 plus the valid deep-link keys; the framed
+// request gets the static page under its own nonce CSP, framable by the daemon
+// only and framing same-origin reports only; a LAN viewer and a write method
+// get nothing.
 func TestInsightsPageRoute(t *testing.T) {
 	SetDevAssets(nil)
 	f := startPageFixture(t)
@@ -66,6 +67,16 @@ func TestInsightsPageRoute(t *testing.T) {
 	if text := body(shell); shell.StatusCode != http.StatusOK || !strings.Contains(text, `/insights?frame=1`) {
 		t.Fatalf("top-level /insights: %d, frame src missing", shell.StatusCode)
 	}
+	// A deep link's state keys reach the frame src only in their valid form.
+	const id = "0123456789abcdef0123456789abcdef"
+	deep := get(insightsPageRoute+"?tab=viewer&report="+id+"&drawer=1&x=1", nil)
+	if text := body(deep); !strings.Contains(text, `src="/insights?frame=1&amp;tab=viewer&amp;drawer=1&amp;report=`+id+`"`) {
+		t.Fatalf("deep link state not forwarded into the frame src")
+	}
+	bad := get(insightsPageRoute+"?tab=evil&report=ZZ&drawer=yes", nil)
+	if text := body(bad); !strings.Contains(text, `src="/insights?frame=1"`) {
+		t.Fatalf("invalid state keys must be dropped from the frame src")
+	}
 
 	framed := get(insightsPageRoute+"?frame=1", func(r *http.Request) { r.AddCookie(&http.Cookie{Name: wsi18n.CookieName, Value: "ko"}) })
 	text := body(framed)
@@ -75,7 +86,7 @@ func TestInsightsPageRoute(t *testing.T) {
 	csp := framed.Header.Get("Content-Security-Policy")
 	nonce := regexp.MustCompile(`script-src 'nonce-([0-9a-f]{32})'`).FindStringSubmatch(csp)
 	if nonce == nil || !strings.Contains(csp, "style-src 'nonce-"+nonce[1]+"'") || !strings.Contains(csp, frameAncestorsSelf) ||
-		!strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "unsafe-inline") {
+		!strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "frame-src 'self'") || strings.Contains(csp, "unsafe-inline") {
 		t.Fatalf("framed CSP: %s", csp)
 	}
 	if got := framed.Header.Get("X-Frame-Options"); got != "SAMEORIGIN" {
