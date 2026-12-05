@@ -262,7 +262,7 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case "sessions", "serve/status", "serve/cf-deploy/status", "devices", "local/ws":
 		method = http.MethodGet
-	case "serve/config":
+	case "serve/config", "serve/pwa-origin":
 		method = http.MethodPut
 	case "serve/health", "serve/disconnect", "serve/cf-deploy/verify", "serve/cf-deploy/teardown", "serve/cf-deploy/start", "serve/cf-deploy/cancel", "pair/create":
 		method = http.MethodPost
@@ -287,6 +287,21 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"entries": b.ListSessions()})
 	case "serve/status":
 		writeJSON(w, 200, b.ServeStatus())
+	case "serve/pwa-origin":
+		var req struct {
+			PWAOrigin string `json:"pwa_origin"`
+		}
+		if !remoteChatBody(w, r, &req, false) {
+			return
+		}
+		view, err := b.UpdatePWAOrigin(r.Context(), req.PWAOrigin)
+		if remoteChatBridgeUnavailable(err) {
+			remoteChatError(w, 503, "bridge_unavailable", "remote bridge is unavailable")
+		} else if err != nil {
+			remoteChatError(w, 400, "invalid_request", "invalid PWA origin")
+		} else {
+			writeJSON(w, 200, view)
+		}
 	case "serve/config":
 		var req wsremote.ServeConfigUpdate
 		if !remoteChatBody(w, r, &req, false) {

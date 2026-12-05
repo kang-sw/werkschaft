@@ -40,6 +40,8 @@ type BridgeOptions struct {
 }
 
 type ServeStatusView struct {
+	PWAOrigin         string          `json:"pwa_origin"`
+	PWAOriginOverride string          `json:"pwa_origin_override"`
 	TransportKind     TransportKind   `json:"transport_kind"`
 	HostID            string          `json:"host_id"`
 	HostName          string          `json:"host_name"`
@@ -1020,7 +1022,7 @@ func (b *Bridge) ServeStatus() ServeStatusView {
 	if worker == "" {
 		worker = CFWorkerName(h.HostID)
 	}
-	return ServeStatusView{TransportKind: c.TransportKind, HostID: h.HostID, HostName: h.HostName,
+	return ServeStatusView{PWAOrigin: b.opts.Store.PWAOrigin(), PWAOriginOverride: b.opts.Store.PWAOriginOverride(), TransportKind: c.TransportKind, HostID: h.HostID, HostName: h.HostName,
 		RelayURL: c.RelayURL, HasHostToken: c.HostToken != "", ConnectionState: state, LastError: last,
 		PairedCount: len(b.opts.Store.ListDevices()), WorkerName: worker,
 		HasStagedCFWorker: b.deploy.HasStagedWorker(), CanVerifyOnly: b.deploy.CanVerifyOnly()}
@@ -1234,3 +1236,8 @@ func (b *Bridge) RevokeDevice(ctx context.Context, deviceID string) error {
 }
 
 var _ BridgeMailbox = (*Store)(nil)
+
+func (b *Bridge) UpdatePWAOrigin(ctx context.Context, raw string) (ServeStatusView, error) {
+	err := b.call(ctx, func() error { return b.opts.Store.SetPWAOrigin(raw) })
+	return b.ServeStatus(), err
+}
