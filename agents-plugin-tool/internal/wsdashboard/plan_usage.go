@@ -757,6 +757,8 @@ func (s *planUsageStore) detect() (claudePlan string, codexLogin bool) {
 	return claudePlan, codexLogin
 }
 
+// Retained name check: CODEX_HOME and .codex are the provider credential location
+// used while a forced detection refresh is pending.
 func (s *planUsageStore) detectCodexLoginFromFile() bool {
 	path := filepath.Join(s.configHome("CODEX_HOME", ".codex"), "auth.json")
 	read := s.readFile
@@ -1070,6 +1072,7 @@ func (s *planUsageStore) slotPreviews(now int64) map[string]map[string]planUsage
 		if out == nil {
 			out = map[string]map[string]planUsageSlotPreview{}
 		}
+		// Retained name check: agy is the slotPreviews response key read by usage cards.
 		out["agy"] = agy
 	}
 	return out

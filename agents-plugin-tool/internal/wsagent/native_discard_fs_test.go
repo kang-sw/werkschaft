@@ -7,8 +7,20 @@ import (
 	"testing"
 )
 
+// Security helpers require canonical roots. macOS t.TempDir can use /var,
+// whose /private/var alias is resolved by explicit discard and rejected by
+// orphan discovery. Resolve the fixture before adding any test symlinks.
+func nativeDiscardTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestNativeDiscardManagedSlotResolution(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "slots")
+	root := filepath.Join(nativeDiscardTempDir(t), "slots")
 	spec := DiscardSpec{SessionID: "session", AccountSlotID: "slot-a", ManagedSlotsRoot: root}
 	if _, dirs, err := resolveManagedHarnessSlotDirs(BackendClaude, spec); err != nil || len(dirs) != 0 {
 		t.Fatalf("missing root: dirs=%v err=%v", dirs, err)

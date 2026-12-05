@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -126,7 +125,7 @@ type StartSpec struct {
 	restoredUsage           *wslive.Usage
 	closedTurnID            string
 	compactState            func(time.Time) compactionState
-	summarizeCompaction     func(context.Context, werk.CompactionSummaryRequest) ([]string, bool, error)
+	summarizeCompaction     compactionSummaryFunc
 	priorSummary            func(context.Context) *wscompact.LeadSummary
 	sessionSecret           string
 	modelContextWindow      func(string) int64

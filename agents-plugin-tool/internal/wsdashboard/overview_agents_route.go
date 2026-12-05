@@ -185,6 +185,9 @@ func (p *overviewProjection) snapshot(id string) *wslive.Snapshot {
 	p.snaps[id] = snap
 	return snap
 }
+
+// Retained name check: pi: is the retained live-row ID and parent-ID prefix
+// written by earlier daemons; resolve it alongside the current reply ID.
 func overviewRowID(a wslive.Agent) string {
 	if a.ReplyID != "" {
 		return a.ReplyID
@@ -195,6 +198,9 @@ func overviewRowID(a wslive.Agent) string {
 	}
 	return ""
 }
+
+// Retained name check: pi: is the retained live-row ID and parent-ID prefix
+// written by earlier daemons; resolve it alongside the current reply ID.
 func (p *overviewProjection) addRows(snap *wslive.Snapshot) {
 	if snap == nil {
 		return
@@ -426,6 +432,8 @@ func (p *overviewProjection) git(workDir string, snap *wslive.Snapshot) *overvie
 	return g
 }
 
+// Retained name check: pi: is the retained live-row ID and parent-ID prefix
+// written by earlier daemons; resolve it alongside the current reply ID.
 func (p *overviewProjection) children(parent string) []overviewAgentChild {
 	ids := map[string]bool{}
 	if snap := p.snapshot(parent); snap != nil {

@@ -10,7 +10,7 @@ import (
 
 func orphanFixture(t *testing.T) (*Runner, string, time.Time) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := nativeDiscardTempDir(t)
 	return &Runner{opts: Options{Dir: dir}}, filepath.Join(dir, "slots"), time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 }
 

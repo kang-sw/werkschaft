@@ -37,7 +37,7 @@ func (b *sweepDiscardBackend) DiscardNativeSession(ctx context.Context, spec Dis
 func newNativeSweepRunner(t *testing.T) (*Runner, *sweepDiscardBackend) {
 	t.Helper()
 	b := &sweepDiscardBackend{}
-	r := NewRunner(Options{Dir: t.TempDir(), Now: func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) },
+	r := NewRunner(Options{Dir: nativeDiscardTempDir(t), Now: func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) },
 		Backends: map[string]BackendRegistration{BackendClaude: {Backend: b}, BackendAgy: {Backend: AgyBackend{}}, BackendCodex: {Backend: CodexBackend{}}}})
 	r.Start(nil)
 	t.Cleanup(r.Close)
