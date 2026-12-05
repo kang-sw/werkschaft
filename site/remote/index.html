@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Werkschaft Remote</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -34,7 +34,7 @@ html[data-theme="light"] {
 :root { --wb-line:color-mix(in srgb,var(--wb-fg) 16%,transparent);--wb-wash:color-mix(in srgb,var(--wb-fg) 6%,transparent);--wb-radius:12px;--wb-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;--wb-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
 * { box-sizing:border-box; }
 html,body { margin:0;width:100%;height:100%;overflow:hidden;background:var(--wb-surface-0);color:var(--wb-fg);font:14px/1.5 var(--wb-sans); }
-#rc-pwa-root { height:100dvh;width:100%;min-width:0;overflow:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#rc-pwa-root { position:fixed;top:0;left:0;min-height:0;height:100%;height:100dvh;width:100%;min-width:0;overflow:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #rc-pwa-root > .rc-root { height:100%;min-width:0; }
 .fallback { margin:auto;padding:24px;max-width:400px; }
 .fallback p { color:var(--wb-muted-fg); }

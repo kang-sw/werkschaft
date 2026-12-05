@@ -1,3 +1,5 @@
+import { markdown } from "./ui-dom.ts";
+import { createChat, createTimeline } from "./ui-chat.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
@@ -7,7 +9,7 @@ import { encodeBase64URL, formatPWAPairURL, generateX25519KeyPair } from "./cryp
 import { MemoryStore } from "./storage.ts";
 import { createServe } from "./ui-serve.ts";
 import { translator } from "./ui-strings.ts";
-import type { ContactSession, ConversationRecord, MountOptions, ServeStatusView } from "./types.ts";
+import type { ChatMessage, ContactSession, ConversationRecord, MountOptions, ServeStatusView } from "./types.ts";
 
 class FixtureNode extends EventTarget {
   children: FixtureNode[] = []; parent: FixtureNode | null = null;
@@ -70,6 +72,7 @@ function documentFixture(wide = false, standalone = false) {
   const doc = Object.assign(new EventTarget(), {
     documentElement: root, head, body, hidden: false, visibilityState: "visible", activeElement: null as FixtureNode | null,
     createElement(tag: string) { const value = new FixtureNode(tag); value.ownerDocument = doc as unknown as Document; return value; },
+    createTextNode(text: string) { const node = new FixtureNode("#text"); node.textContent = text; return node; },
     createElementNS(ns: string, tag: string) { const value = this.createElement(tag); value.namespaceURI = ns; return value; },
     querySelectorAll: (selector: string) => root.querySelectorAll(selector),
     getElementById: (id: string) => all(root).find((node) => node.id === id) ?? null,
@@ -166,10 +169,18 @@ test("retention gap follows affected hosts, dismisses current sequence, and retu
   await f.broker.receive("other", { type: "gap_detected", earliestSeq: 5 }); await drain(f.broker);
   assert.equal(gap.hidden, true);
   await f.broker.receive("pc", { type: "gap_detected", earliestSeq: 10 }); await drain(f.broker);
+  assert.equal(gap.hidden, true);
+  const host = (await f.store.getHost("pc"))!;
+  await f.store.putHost({ ...host, last_seq: 4 }); await f.broker.reloadFromStore();
+  await f.broker.receive("pc", { type: "gap_detected", earliestSeq: 5 }); await drain(f.broker);
+  assert.equal(gap.hidden, true);
+  await f.broker.receive("pc", { type: "gap_detected", earliestSeq: 10 }); await drain(f.broker);
   assert.equal(gap.hidden, false); assert.match(gap.textContent, /보관 기간.*만료/);
   labeled(gap, "이력 누락 배너 닫기").click(); assert.equal(gap.hidden, true);
   await f.broker.receive("pc", { type: "gap_detected", earliestSeq: 20 }); await drain(f.broker);
   assert.equal(gap.hidden, false);
+  await f.broker.receive("pc", { type: "flush_complete", headSeq: 20 }); await drain(f.broker);
+  assert.equal(gap.hidden, true);
 });
 
 test("PWA theme restores and persists theme, overrides media meta colors and deduplicates chrome tags", async (t) => {
@@ -358,4 +369,183 @@ test("mobile chat options expose hold and forwarding; clear and delete require a
   now = 3000; t.mock.timers.tick(1500); await drain(f.broker);
   assert.equal(f.broker.getConversation("room"), undefined);
   assert.equal(find(f.element, ".rc-shell").dataset.pane, "list");
+});
+
+test("Markdown uses inert DOM for HTML, schemes and fences while rendering supported formatting", () => {
+  const f = documentFixture(false);
+  const source = "**bold** *italic* "+String.fromCharCode(96)+"inline"+String.fromCharCode(96)+"\n- one\n- two\n1. numbered\n\n[ok](https://example.com) [bad](javascript:alert(1)) [data](data:text/html,x) [vb](vbscript:x)\n<script>x</script><img onerror=x><svg onload=x><ws:view>\n"+String.fromCharCode(96).repeat(3)+"\n<img onerror=x> **literal**\n"+String.fromCharCode(96).repeat(3);
+  const node = markdown(f.doc, source) as unknown as FixtureNode;
+  assert.equal(node.querySelectorAll("strong").length, 1);
+  assert.equal(node.querySelectorAll("em").length, 1);
+  assert.equal(node.querySelectorAll("ul").length, 1);
+  assert.equal(node.querySelectorAll("ol").length, 1);
+  assert.equal(node.querySelectorAll("a").length, 1);
+  assert.equal(node.querySelectorAll("script,img,svg,ws:view").length, 0);
+  assert.match(node.textContent, /javascript:alert/);
+  assert.match(node.querySelector("pre")!.textContent, /<img onerror=x> \*\*literal\*\*/);
+});
+
+test("busy contact toggles accessible working status", async (t) => {
+  const f = await fixture(t, "mobile", true);
+  const working = find(f.element, ".rc-working");
+  assert.equal(working.hidden, true);
+  await f.broker.receive("pc", { v: 1, type: "turn_status", event_id: crypto.randomUUID(), conv_id: room.conv_id, session_reply_id: contact.session_reply_id, status: "turn_busy", ts: "1" });
+  await drain(f.broker);
+  assert.equal(working.hidden, false);
+  assert.equal(working.getAttribute("role"), "status");
+  assert.equal(working.getAttribute("aria-live"), "polite");
+  await f.broker.receive("pc", { v: 1, type: "turn_status", event_id: crypto.randomUUID(), conv_id: room.conv_id, session_reply_id: contact.session_reply_id, status: "turn_idle", ts: "2" });
+  await drain(f.broker); assert.equal(working.hidden, true);
+});
+
+test("timeline preserves readers away from bottom and explicitly scrolls after send", () => {
+  const f = documentFixture(false);
+  const frames: FrameRequestCallback[] = [];
+  Object.assign(f.raw.defaultView, { requestAnimationFrame(cb: FrameRequestCallback) { frames.push(cb); return frames.length; }, cancelAnimationFrame() {} });
+  const timeline = createTimeline(f.doc, translator({ locale: "en" }));
+  const node = timeline.element;
+  Object.assign(node, { scrollHeight: 1000, clientHeight: 200, scrollTop: 0 });
+  timeline.update([], room, { contacts: [], hosts: [] }); frames.shift()!(0);
+  node.scrollTop = 100;
+  timeline.update([], room, { contacts: [], hosts: [] }); assert.equal(frames.length, 0);
+  assert.equal(node.scrollTop, 100);
+  timeline.scrollToBottom(); frames.shift()!(0); assert.equal(node.scrollTop, 1000);
+  node.scrollTop = 100;
+  timeline.update([], { ...room, conv_id: "other-room" }, { contacts: [], hosts: [] }); frames.shift()!(0);
+  assert.equal(node.scrollTop, 1000);
+  timeline.destroy();
+});
+
+test("mobile viewport coalesces events, preserves bottom, navigates Back and tears listeners down", async (t) => {
+  const f = await fixture(t, "mobile");
+  f.view.destroy();
+  await f.store.putMessage(chatRecord("viewport-history", "**stored message**"));
+  const events = new Map<string, EventListener>();
+  const vpEvents = new Map<string, EventListener>();
+  const frames = new Map<number, FrameRequestCallback>(); let seq = 0;
+  let state: unknown = null, pushes = 0, replaces = 0, backs = 0;
+  const viewport = { offsetTop: 32, offsetLeft: 4, width: 390, height: 400,
+    addEventListener(name: string, cb: EventListener) { vpEvents.set(name, cb); },
+    removeEventListener(name: string) { vpEvents.delete(name); } };
+  Object.assign(f.raw.defaultView, { visualViewport: viewport,
+    addEventListener(name: string, cb: EventListener) { events.set(name, cb); },
+    removeEventListener(name: string) { events.delete(name); },
+    requestAnimationFrame(cb: FrameRequestCallback) { frames.set(++seq, cb); return seq; },
+    cancelAnimationFrame(id: number) { frames.delete(id); },
+    history: { get state() { return state; }, pushState(value: unknown) { pushes++; state = value; },
+      replaceState(value: unknown) { replaces++; state = value; },
+      back() { backs++; state = null; events.get("popstate")!({ state } as PopStateEvent); } },
+  });
+  const view = mountMobilePwa(f.element as unknown as HTMLElement, { broker: f.broker });
+  t.after(() => view.destroy());
+  view.focusLatestUnread();
+  await drain(f.broker);
+  pushes = replaces = 0; state = null;
+  const messages = find(f.element, ".rc-messages");
+  Object.assign(messages, { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 });
+  assert.equal(messages.children.length, 1);
+  vpEvents.get("resize")!(new Event("resize")); vpEvents.get("scroll")!(new Event("scroll"));
+  const flush = () => { for (const [id, cb] of [...frames]) { frames.delete(id); cb(0); } };
+  flush(); flush();
+  assert.equal((f.element.style as unknown as CSSStyleDeclaration).top, "32px");
+  assert.equal((f.element.style as unknown as CSSStyleDeclaration).height, "400px");
+  assert.equal((messages as unknown as HTMLElement).scrollTop, 1000);
+  Object.assign(messages, { scrollTop: 100 });
+  viewport.height = 300;
+  vpEvents.get("resize")!(new Event("resize")); flush(); flush();
+  assert.equal((messages as unknown as HTMLElement).scrollTop, 100);
+  Object.assign(messages, { scrollTop: 800 });
+  viewport.height = 250;
+  vpEvents.get("resize")!(new Event("resize")); flush(); flush();
+  assert.equal((messages as unknown as HTMLElement).scrollTop, 1000);
+  view.focusLatestUnread(); assert.equal(pushes, 1);
+  view.focusLatestUnread(); assert.equal(replaces, 1);
+  find(f.element, ".rc-mobile-back").click(); assert.equal(backs, 1);
+  assert.equal(find(f.element, ".rc-shell").dataset.pane, "list");
+  view.focusLatestUnread();
+  events.get("popstate")!({ state: null } as PopStateEvent);
+  assert.equal(find(f.element, ".rc-shell").dataset.pane, "list");
+  view.destroy(); assert.equal(events.size, 0); assert.equal(vpEvents.size, 0); assert.equal(frames.size, 0);
+});
+
+function chatRecord(id: string, text = "message"): ChatMessage {
+  return { event_id: id, conv_id: room.conv_id, role: "human", text, receipts: [], ts: "2026-01-01", updated_at: id };
+}
+function controlledFrames(f: ReturnType<typeof documentFixture>) {
+  const frames = new Map<number, FrameRequestCallback>(); let seq = 0;
+  Object.assign(f.raw.defaultView, {
+    requestAnimationFrame(cb: FrameRequestCallback) { frames.set(++seq, cb); return seq; },
+    cancelAnimationFrame(id: number) { frames.delete(id); },
+  });
+  return () => { for (const [id, cb] of [...frames]) { frames.delete(id); cb(0); } };
+}
+
+test("single-line lists render through the timeline", () => {
+  const f = documentFixture(false);
+  const timeline = createTimeline(f.doc, translator({ locale: "en" }));
+  timeline.update([chatRecord("bullet", "- one"), chatRecord("number", "1. numbered")], room, { contacts: [], hosts: [] });
+  const node = timeline.element as unknown as FixtureNode;
+  assert.equal(node.querySelectorAll("ul").length, 1);
+  assert.equal(node.querySelectorAll("ol").length, 1);
+  assert.equal(node.querySelectorAll("li").length, 2);
+  timeline.destroy();
+});
+
+test("throwing history getter preserves mount and direct Back navigation", async (t) => {
+  const f = await fixture(t, "mobile");
+  f.view.destroy();
+  Object.defineProperty(f.raw.defaultView, "history", { configurable: true, get() { throw new DOMException("Denied", "SecurityError"); } });
+  const view = mountMobilePwa(f.element as unknown as HTMLElement, { broker: f.broker });
+  t.after(() => view.destroy()); await drain(f.broker);
+  view.focusLatestUnread();
+  assert.equal(find(f.element, ".rc-shell").dataset.pane, "chat");
+  find(f.element, ".rc-mobile-back").click();
+  assert.equal(find(f.element, ".rc-shell").dataset.pane, "list");
+});
+
+test("nonempty timeline scrolls on entry, incoming near bottom, room switch and local Send", async () => {
+  const f = documentFixture(false), flush = controlledFrames(f);
+  const records = [chatRecord("1", "**first**")];
+  const data = { contacts: [contact], hosts: [] };
+  let sent = 0, task: Promise<unknown> | undefined;
+  const broker = { async sendHumanMessage(_id: string, text: string) {
+    sent++; records.push(chatRecord(String(sent + 10), text)); chat.update(view, records, data);
+  } } as unknown as RemoteChatBroker;
+  const view = { ...room, read_only: false, section: "active" as const };
+  const chat = createChat(f.doc, broker, translator({ locale: "en" }), {
+    back() {}, add() {}, run(fn) { task = fn(); },
+  });
+  const node = (chat.element as unknown as FixtureNode).querySelector(".rc-messages")!;
+  Object.defineProperty(node, "scrollHeight", { configurable: true, get() { return 1000 + node.children.length * 100; } });
+  Object.assign(node, { clientHeight: 200, scrollTop: 0 });
+  chat.update(view, records, data); flush();
+  assert.equal((node as unknown as HTMLElement).scrollTop, 1100);
+  Object.assign(node, { scrollTop: 900 });
+  records.push(chatRecord("2", "**second**")); chat.update(view, records, data); flush();
+  assert.equal((node as unknown as HTMLElement).scrollTop, 1200);
+  Object.assign(node, { scrollTop: 100 });
+  records.push(chatRecord("3")); chat.update(view, records, data); flush();
+  assert.equal((node as unknown as HTMLElement).scrollTop, 100);
+  chat.input.value = "local message";
+  node.parent!.querySelector(".rc-send-btn")!.click();
+  await task; flush();
+  assert.equal(sent, 1); assert.equal((node as unknown as HTMLElement).scrollTop, 1400);
+  Object.assign(node, { scrollTop: 100 });
+  chat.update({ ...view, conv_id: "second-room" }, [chatRecord("other")], data); flush();
+  assert.equal((node as unknown as HTMLElement).scrollTop, 1100);
+  chat.destroy();
+});
+
+test("nonempty initial history hydration schedules a bottom scroll", async (t) => {
+  const f = await fixture(t, "mobile", true); f.view.destroy();
+  await f.store.putMessage(chatRecord("history", "**stored**"));
+  const flush = controlledFrames(f);
+  const view = mountMobilePwa(f.element as unknown as HTMLElement, { broker: f.broker });
+  t.after(() => view.destroy());
+  const node = find(f.element, ".rc-messages");
+  Object.defineProperty(node, "scrollHeight", { configurable: true, get() { return node.children.length * 1000; } });
+  Object.assign(node, { clientHeight: 200, scrollTop: 0 });
+  await drain(f.broker); flush();
+  assert.equal(node.children.length, 1);
+  assert.equal((node as unknown as HTMLElement).scrollTop, 1000);
 });

@@ -1,7 +1,7 @@
 import type { ConversationView, RemoteChatBroker } from "./broker.ts";
 import type { ChatMessage, ContactSession, ConversationRecord, HostRecord, MemberRef, RemoteLayoutMode, RemoteHostCapabilities } from "./types.ts";
 import { icon, iconButton } from "./ui-icons.ts";
-import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
+import { button, el, markdown, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { harnessShort, memberContact, memberContext, memberKey, roomTitle } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 
@@ -18,8 +18,19 @@ export function receiptText(message: ChatMessage, contacts: ContactSession[], t:
 export function createTimeline(doc: Document, t: Translate) {
   const element = el(doc, "div", "rc-messages");
   element.setAttribute("role", "log"); element.setAttribute("aria-live", "polite");
-  return { element,
+  let frame: number | undefined;
+  const nearBottom = () => element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+  function scrollToBottom() {
+    if (frame !== undefined) return;
+    if (doc.defaultView?.requestAnimationFrame) frame = doc.defaultView.requestAnimationFrame(() => { frame = undefined; element.scrollTop = element.scrollHeight; });
+    else element.scrollTop = element.scrollHeight;
+  }
+  let roomId: string | undefined;
+  return { element, scrollToBottom, nearBottom,
+    destroy() { if (frame !== undefined) doc.defaultView?.cancelAnimationFrame(frame); },
     update(messages: ChatMessage[], room: ConversationRecord, data: ChatData) {
+      const stick = nearBottom() || roomId !== room.conv_id;
+      roomId = room.conv_id;
       const items = messages.filter((m) => m.role !== "divider" || room.conv_kind === "dm").map((message) => ({ message,
         sender: message.role === "human" ? t("나") : message.host_id && message.session_reply_id
           ? [memberContact({ host_id: message.host_id, session_reply_id: message.session_reply_id }, data.contacts)?.session_label,
@@ -34,10 +45,15 @@ export function createTimeline(doc: Document, t: Translate) {
         const time = Number.isNaN(date.getTime()) ? message.ts : `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
         row.dataset.meta = message.role === "divider" ? "" : `${sender} · ${time}`;
         row.title = message.ts;
-        setText(row, message.role === "divider" ? t("응답 없이 작업이 완료되었습니다") : message.text);
+        if (message.role === "divider") setText(row, t("응답 없이 작업이 완료되었습니다"));
+        else if (!/[\x60*\[\n]/.test(message.text) && !/^\s*(?:[-*]|\d+\.)\s+/.test(message.text)) { setText(row, message.text); delete row.dataset.markdown; }
+        else if (row.dataset.markdown !== message.text) {
+          row.textContent = ""; row.append(markdown(doc, message.text)); row.dataset.markdown = message.text;
+        }
         row.dataset.receipt = receipt;
         row.setAttribute("aria-label", `${row.dataset.meta}\n${row.textContent}\n${receipt}`);
       });
+      if (stick) scrollToBottom();
     },
   };
 }
@@ -114,6 +130,9 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   loop.append(el(doc, "span", "rc-loop-title", t("연속 응답 일시정지")), button(doc, t("+4 hops 계속"), () => { if (current) actions.run(() => broker.continueHops(current!.conv_id)); }),
     button(doc, t("음소거"), () => { if (current) actions.run(() => broker.setMuted(current!.conv_id, true)); }));
   const timeline = createTimeline(doc, t);
+  const working = el(doc, "div", "rc-working", "Working");
+  working.hidden = true; working.setAttribute("role", "status"); working.setAttribute("aria-live", "polite");
+  const dots = el(doc, "span", "rc-working-dots", "•••"); dots.setAttribute("aria-hidden", "true"); working.append(dots);
   const composer = el(doc, "form", "rc-composer"); const input = el(doc, "textarea", "rc-input rc-composer-input");
   input.rows = 1; input.placeholder = t("메시지를 입력하세요"); input.setAttribute("aria-label", input.placeholder);
   const drafts = new Map<string, string>();
@@ -126,6 +145,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     actions.run(async () => {
       try {
         await broker.sendHumanMessage(id, text);
+        if (current?.conv_id === id) timeline.scrollToBottom();
         if (drafts.get(id) === text) drafts.delete(id);
         if (current?.conv_id === id && input.value === text) { input.value = ""; grow(); }
       } finally { sending = false; send.disabled = !current || current.read_only; }
@@ -150,14 +170,19 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     el(doc, "p", "", t("PC를 페어링하거나 주소록에서 세션을 선택해 첫 대화를 여세요.")), emptyActions);
   if (actions.capabilities?.railDragDrop) emptyCard.append(el(doc, "p", "rc-empty-footnote", t("왼쪽 세션 레일에서 세션을 끌어와 대화를 열 수 있습니다.")));
   empty.append(emptyCard);
-  element.append(header, gap, flush, loop, empty, timeline.element, composer);
+  element.append(header, gap, flush, loop, empty, timeline.element, working, composer);
   const pillViews = new WeakMap<HTMLElement, { badge: HTMLElement; label: HTMLElement; remove: HTMLButtonElement }>();
   return { element, input,
+    destroy() { timeline.destroy(); },
+    nearBottom: timeline.nearBottom, scrollToBottom: timeline.scrollToBottom,
     setLayout(layout: RemoteLayoutMode) { element.dataset.layout = layout; grow(); },
     setGap(value: boolean) { gap.hidden = !value || !current; },
     update(room: ConversationView | undefined, messages: ChatMessage[], data: ChatData) {
     if (current?.conv_id !== room?.conv_id) { if (current) drafts.set(current.conv_id, input.value); input.value = room ? drafts.get(room.conv_id) ?? "" : ""; grow(); }
+    const stick = timeline.nearBottom();
     current = room;
+    working.hidden = !room || !room.members.some((m) => memberContact(m, data.contacts)?.turn_state === "busy");
+    if (!working.hidden && stick) timeline.scrollToBottom();
     header.hidden = !room; composer.hidden = !room; timeline.element.hidden = !room; empty.hidden = !!room;
     flush.hidden = !room?.pending_flush_event_ids.length; loop.hidden = !room || room.conv_kind !== "group" || !room.hop_paused;
     if (!room) { gap.hidden = true; delete element.dataset.dropConv; return; }
