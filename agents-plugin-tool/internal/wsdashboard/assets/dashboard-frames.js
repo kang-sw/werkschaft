@@ -5,6 +5,31 @@
     for (var p = f.parentNode; p && p.nodeType === 1; p = p.parentNode) if (p.getAttribute("data-wb-folded") === "1" || p.hidden || p.tagName === "DETAILS" && !p.open) return false;
     return true;
   }
+  // Mockups can run arbitrary author timers, so suspend their document rather
+  // than relying on a cooperative pause message. Placeholders retain geometry.
+  var mockupObserver = window.IntersectionObserver && new window.IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      var f = entry.target;
+      if (!f.isConnected) return;
+      f.wbMockupVisible = entry.isIntersecting;
+      if (!entry.isIntersecting && f.tagName === "IFRAME") unmountFrame(f);
+      else if (entry.isIntersecting && f.tagName !== "IFRAME" && frameShown(f) && !doc.hidden && !shHidden) mountFrame(f);
+    });
+  });
+  function trackMockup(f) {
+    if (mockupObserver) mockupObserver.observe(f);
+  }
+  function syncMockupFrames() {
+    q("[data-mockup-src]").forEach(function (f) {
+      if (f.tagName === "IFRAME" && (doc.hidden || shHidden || !frameShown(f))) unmountFrame(f);
+      else if (f.tagName !== "IFRAME" && !doc.hidden && !shHidden && frameShown(f) && f.wbMockupVisible !== false && frameNear(f)) mountFrame(f);
+    });
+  }
+  doc.addEventListener("visibilitychange", syncMockupFrames);
+  doc.addEventListener("toggle", syncMockupFrames, true);
+  if (window.MutationObserver) new window.MutationObserver(syncMockupFrames).observe(root, {
+    subtree: true, attributes: true, attributeFilter: ["hidden", "open", "data-wb-folded"]
+  });
   // mountFrame replaces placeholder p with its iframe and returns the
   // iframe. sandbox and srcdoc are set before the iframe is connected: a
   // sandbox set later applies only to the next navigation, and an iframe
@@ -12,7 +37,8 @@
   // for comparisons.
   var mountTimer = 0, mountGen = 0;
   function mountFrame(p) {
-    if (shHidden || (typeof shStaged !== "undefined" && shStaged)) return p;
+    if (shHidden || doc.hidden || (typeof shStaged !== "undefined" && shStaged)) return p;
+    if (p.hasAttribute("data-mockup-src") && p.wbMockupVisible === false) return p;
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "mountFrame") : null;
     try {
       var f = doc.createElement("iframe");
@@ -39,6 +65,7 @@
       if (p.wbGrow) f.wbGrow = true;
       if (p.parentNode) p.parentNode.replaceChild(f, p);
       convoFrameSwap(p, f);
+      if (isMockup) trackMockup(f);
       if (isMockup && window.WsCards && window.WsCards.syncMockupElement) window.WsCards.syncMockupElement(f);
       if (f.contentWindow) {
         frameWins.set(f.contentWindow, f);
@@ -240,6 +267,8 @@
   // throttles its timers. A hide also drops what is pending for the page:
   // paced mounts and height batches (nothing mounts or sizes while hidden).
   function pauseDocFrames(paused) {
+    q("iframe.doc-frame[data-mockup-src]").forEach(function (f) { if (paused) unmountFrame(f); });
+    if (!paused) syncMockupFrames();
     if (paused) {
       clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
       if (frameSizeFrame) cancelAnimationFrame(frameSizeFrame);
@@ -282,7 +311,9 @@
   function unmountFrame(f) {
     var conversation = convoFrame(f), tok = conversation ? ConvoScroll.captureAnchor() : null;
     var w = window.wbHistory, kept = !conversation && frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
+    if (mockupObserver && f.hasAttribute("data-mockup-src")) mockupObserver.unobserve(f);
     var p = doc.createElement("div");
+    p.wbMockupVisible = f.wbMockupVisible;
     p.wbUnmounted = true;
     if (f.wbKeep) p.wbKeep = true;
     if (f.wbGrow) p.wbGrow = true;
@@ -292,6 +323,7 @@
     if (f.contentWindow) frameWins.delete(f.contentWindow);
     if (f.parentNode) f.parentNode.replaceChild(p, f);
     convoFrameSwap(f, p);
+    if (p.hasAttribute("data-mockup-src")) trackMockup(p);
     if (tok) ConvoScroll.restoreAnchor(tok, true);
     if (kept) kept.apply();
     return p;

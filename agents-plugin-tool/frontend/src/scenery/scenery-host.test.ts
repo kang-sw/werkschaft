@@ -54,7 +54,16 @@ class Element extends EventTarget {
 function fixture(reduced = false) {
   const root = new Element(), canvas = new Element(), gallery = new Element();
   canvas.parent = gallery; canvas.setAttribute('data-active', '');
-  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: null, documentElement: root });
+  const timers = new Map<number, () => void>();
+  let timerSerial = 0;
+  const view = {
+    setTimeout(fn: () => void, delay: number) {
+      assert.ok(delay >= 30 && delay <= 1000 / 30);
+      timers.set(++timerSerial, fn); return timerSerial;
+    },
+    clearTimeout(id: number) { timers.delete(id); },
+  };
+  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: view, documentElement: root });
   canvas.ownerDocument = doc as unknown as Document;
   const pending = new Map<number, FrameRequestCallback>(); let serial = 0, losses = 0, draws = 0, disposed = 0;
   const { gl } = fakeGL();
@@ -73,9 +82,10 @@ function fixture(reduced = false) {
     glFactory: () => wrapped, now: () => new Date(2024, 6, 15, 12),
     raf(fn: FrameRequestCallback) { pending.set(++serial, fn); return serial; },
     cancelRaf(id: number) { pending.delete(id); }, onFallback: (s: string) => reasons.push(s) };
-  return { canvas, gallery, root, doc, options, pending, reasons,
+  return { canvas, gallery, root, doc, options, pending: { get size() { return pending.size + timers.size; } }, rafs: pending, timers, reasons,
+    timeout() { const entries = [...timers]; timers.clear(); for (const [, fn] of entries) fn(); },
     get draws() { return draws; }, get losses() { return losses; }, get disposed() { return disposed; },
-    frame() { const entries = [...pending]; pending.clear(); for (const [, fn] of entries) fn(100); },
+    frame(time = 100) { const waiting = [...timers]; timers.clear(); for (const [, fn] of waiting) fn(); const entries = [...pending]; pending.clear(); for (const [, fn] of entries) fn(time); },
     notify() { doc.dispatchEvent(new Event('ws-page-visibility')); } };
 }
 test('visibility gates stop scheduling and resume only when every condition holds', () => {
@@ -196,7 +206,7 @@ test('live prefers-reduced-motion changes stop continuous rAF, resume when clear
     addEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.add(fn); },
     removeEventListener(_t: string, fn: (e: MediaQueryListEvent) => void) { mqlListeners.delete(fn); },
   };
-  (f.doc as unknown as { defaultView: unknown }).defaultView = { matchMedia: () => mql };
+  (f.doc as unknown as { defaultView: unknown }).defaultView = { ...f.doc.defaultView, matchMedia: () => mql };
   const h = mount(f.options);
   assert.equal(mqlListeners.size, 1);
   assert.equal(f.pending.size, 1);
@@ -216,4 +226,28 @@ test('live prefers-reduced-motion changes stop continuous rAF, resume when clear
   assert.equal(f.draws, 2);
   h.dispose();
   assert.equal(mqlListeners.size, 0);
+});
+
+test('cadence waits on a timer between draws and cancels either stage through visibility hooks', () => {
+  const f = fixture(), h = mount(f.options);
+  f.frame(0);
+  assert.equal(f.draws, 1);
+  assert.equal(f.rafs.size, 0);
+  assert.equal(f.timers.size, 1);
+  f.notify(); f.notify();
+  assert.equal(f.timers.size, 1);
+  f.timeout();
+  assert.equal(f.rafs.size, 1);
+  assert.equal(f.timers.size, 0);
+  f.doc.hidden = true; f.notify();
+  assert.equal(f.pending.size, 0);
+  f.doc.hidden = false; f.notify(); f.frame(40);
+  assert.equal(f.draws, 2);
+  assert.equal(f.timers.size, 1);
+  f.gallery.inert = true; f.notify();
+  assert.equal(f.pending.size, 0);
+  f.gallery.inert = false; f.notify(); f.frame(80);
+  assert.equal(f.draws, 3);
+  h.dispose();
+  assert.equal(f.pending.size, 0);
 });

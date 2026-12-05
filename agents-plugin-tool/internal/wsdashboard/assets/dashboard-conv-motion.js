@@ -552,6 +552,7 @@
       var pulseTimer = 0;
 
       var rafId = 0;
+      var frameTimer = 0;
       var lastTs = 0;
       var lastDrawKey = "";
       var scrollBound = false;
@@ -678,6 +679,7 @@
       }
 
       function stopLoop() {
+        if (frameTimer) { clearTimeout(frameTimer); frameTimer = 0; }
         if (rafId) {
           cafFn(rafId);
           rafId = 0;
@@ -726,7 +728,7 @@
         if (canvas) canvas.hidden = false;
         geomDirty = true;
         bindActiveListeners(true);
-        if (!rafId) {
+        if (!rafId && !frameTimer) {
           lastTs = 0;
           rafId = rafFn(tick);
         }
@@ -1187,7 +1189,16 @@
         }
 
         if (canAnimate() && hasActiveWork()) {
-          rafId = rafFn(tick);
+          if (isHighFpsNeeded()) {
+            rafId = rafFn(tick);
+          } else {
+            // Sleep between low-rate frames; DOM syncs must keep this deadline.
+            frameTimer = setTimeout(function () {
+              frameTimer = 0;
+              if (canAnimate() && hasActiveWork()) rafId = rafFn(tick);
+              else stopLoop();
+            }, Math.max(0, 1000 / 15 - (perfNow() - nowT)));
+          }
         } else {
           stopLoop();
         }

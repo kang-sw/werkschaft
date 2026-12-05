@@ -31,6 +31,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   const cancel = options.cancelRaf ?? win?.cancelAnimationFrame?.bind(win);
   const mql = win?.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   let reduced = options.reduced ?? mql?.matches ?? false;
+  let timer: number | null = null;
   let active = true, disposed = false, lost = false, pending: number | null = null;
   let override = retained === null ? null : { ...retained }, userSeed: number | undefined;
   let weatherDirty = true, appliedSeed: number | undefined;
@@ -45,7 +46,22 @@ export function mount(options: HostOptions): SceneryHostHandle {
   let sky: ReturnType<typeof createSkyBase> | undefined;
   let ground: ReturnType<GroundRegistry['create']> | undefined;
   const cleanup: (() => void)[] = [];
-  function stop() { if (pending !== null) cancel?.(pending); pending = null; previous = null; }
+  function stop() {
+    if (timer !== null) win?.clearTimeout(timer);
+    timer = null;
+    if (pending !== null) cancel?.(pending);
+    pending = null; previous = null;
+  }
+  function schedule() {
+    if (timer !== null || pending !== null) return;
+    // Leave a little room for vsync alignment: about 30fps on 60/120Hz
+    // displays, without waking JavaScript on every display frame.
+    timer = win?.setTimeout(() => {
+      timer = null;
+      if (!visible() || reduced) { stop(); return; }
+      pending = raf?.(tick) ?? null;
+    }, 1000 / 30 - 2) ?? null;
+  }
   function visible() {
     const off = page.style?.getPropertyValue('--gal-off').trim();
     const inert = (el: HTMLElement) => el.hasAttribute('inert') || el.inert;
@@ -104,13 +120,13 @@ export function mount(options: HostOptions): SceneryHostHandle {
     pending = null;
     if (!visible() || reduced) { visibleBefore = visible(); stop(); return; }
     const dt = previous === null ? 0 : Math.min(.1, Math.max(0, (time - previous) / 1000)); previous = time;
-    render(dt); pending = raf?.(tick) ?? null;
+    render(dt); schedule();
   }
   function wake(force = false) {
     const v = visible();
     if (!v) stop();
     else if (reduced) { stop(); if (!visibleBefore || force || frames === 0) render(0); }
-    else if (pending === null) pending = raf?.(tick) ?? null;
+    else if (pending === null && timer === null) pending = raf?.(tick) ?? null;
     visibleBefore = v;
   }
   const handle: SceneryHostHandle = {
