@@ -327,13 +327,14 @@ func (f *lostFake) Acquire() error {
 }
 
 func (f *lostFake) Lost() bool {
+	lost := f.lost.Load()
 	if f.checked != nil {
 		select {
 		case f.checked <- struct{}{}:
 		default:
 		}
 	}
-	return f.lost.Load()
+	return lost
 }
 
 func waitLostCheck(t *testing.T, f *lostFake) {
