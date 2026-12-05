@@ -87,6 +87,7 @@
   "composer.cmd.remove": "rimuovi il comando",
   "composer.cmd.title": "comando slash: inviato da solo; risposte e note della lavagna restano per il prossimo messaggio",
   "composer.send": "invia",
+  "composer.send.busy": "Seguito · tieni premuto 0,75 s per guidare",
   "composer.wbonly": "Solo lavagna",
   "composer.wbonly.title": "Il lead risponde solo tramite la lavagna; le risposte normali si ripiegano nel turno",
   "conv.turn.failed": "{0} fallite",

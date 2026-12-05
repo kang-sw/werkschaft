@@ -87,6 +87,7 @@
   "composer.cmd.remove": "remove the command",
   "composer.cmd.title": "slash command: sent alone; board answers and notes stay for the next message",
   "composer.send": "send",
+  "composer.send.busy": "Follow-up · hold 0.75s to Steer",
   "composer.wbonly": "Whiteboard only",
   "composer.wbonly.title": "Ask the lead to answer through the whiteboard; plain replies fold into the turn",
   "conv.turn.failed": "{0} failed",

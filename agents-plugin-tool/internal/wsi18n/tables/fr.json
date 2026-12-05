@@ -87,6 +87,7 @@
   "composer.cmd.remove": "retirer la commande",
   "composer.cmd.title": "commande slash : envoyée seule ; les réponses et notes du tableau restent pour le message suivant",
   "composer.send": "envoyer",
+  "composer.send.busy": "Suivi · maintenir 0,75 s pour piloter",
   "composer.wbonly": "Tableau seul",
   "composer.wbonly.title": "Le lead répond uniquement via le tableau ; les réponses simples sont repliées dans le tour",
   "conv.turn.failed": "{0} échec(s)",

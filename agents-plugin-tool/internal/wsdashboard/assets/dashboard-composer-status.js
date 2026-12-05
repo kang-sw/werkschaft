@@ -28,6 +28,7 @@
     subBadge(sbadge, popover ? doc.querySelector("#r-tree .ag-source") : doc.querySelector("#r-convlive .clive"), liveMode || popover, popover);
     bgBadge(doc.querySelector("#r-convlive .clive"));
     syncSteerAll();
+    if (typeof syncSendButtonLabel === "function") syncSendButtonLabel();
     if (!ibadge) return;
     var on = liveMode && leadWorking();
     if (!on || leadTurn() !== interruptedTurn) interrupting = false;
