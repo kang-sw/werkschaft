@@ -28,20 +28,37 @@ func runGitAllow(t *testing.T, root string, args ...string) []byte {
 
 func mergeFixture(t *testing.T, target string) (string, string) {
 	t.Helper()
+	branch := "impl/" + target + "/test-merge-unit"
+	if envKey, ok := testGitEnvKey("mergeFixture:" + target); ok {
+		tplRoot := cachedTestFixture(t, envKey, func(t *testing.T) string {
+			tpl := newTestTemplateDir(t, "ws-mcp-merge-tpl-")
+			initGitRepoAt(t, tpl)
+			seedMergeFixtureRepo(t, tpl, target, branch)
+			return tpl
+		})
+		root := t.TempDir()
+		copyTestTree(t, tplRoot, root)
+		refreshCopiedGitIndex(t, root)
+		return root, branch
+	}
 	root := initGitRepo(t)
+	seedMergeFixtureRepo(t, root, target, branch)
+	return root, branch
+}
+
+func seedMergeFixtureRepo(t *testing.T, root, target, branch string) {
+	t.Helper()
 	runGit(t, root, "switch", "-C", target)
 	if err := os.WriteFile(filepath.Join(root, "shared.txt"), []byte("base\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, root, "add", ".")
 	runGit(t, root, "commit", "-m", "base")
-	branch := "impl/" + target + "/test-merge-unit"
 	runGit(t, root, "switch", "-c", branch)
 	if err := os.WriteFile(filepath.Join(root, "shared.txt"), []byte("impl\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, root, "commit", "-am", "impl change")
-	return root, branch
 }
 
 func requireMergeDiagnostic(t *testing.T, r implMergeResult, code, classification string) implMergeDiagnostic {
@@ -63,9 +80,11 @@ func releaseAcknowledgement(r implMergeResult) implMergeAcknowledgement {
 }
 
 func TestImplMergeReleaseAcknowledgement(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"main", "master"} {
 		for _, topology := range []string{"trunk", "release-boundary"} {
 			t.Run(target+"/"+topology, func(t *testing.T) {
+				t.Parallel()
 				root, branch := mergeFixture(t, target)
 				if topology == "release-boundary" {
 					runGit(t, root, "branch", "develop", target)
@@ -101,8 +120,10 @@ func TestImplMergeReleaseAcknowledgement(t *testing.T) {
 }
 
 func TestImplMergeReleaseCollectsSafetyFindings(t *testing.T) {
+	t.Parallel()
 	for _, override := range []bool{false, true} {
 		t.Run(fmt.Sprint(override), func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, "main")
 			snapshot, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
 			if err != nil {
@@ -141,8 +162,10 @@ func TestImplMergeReleaseCollectsSafetyFindings(t *testing.T) {
 }
 
 func TestImplMergeReleaseRejectsChangedTipsAndMissingOIDs(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"source", "target", "both", "missing", "abbreviated"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, "master")
 			snapshot, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
 			if err != nil {
@@ -198,8 +221,10 @@ func (r mergeInterceptRunner) RunGit(ctx context.Context, root string, args ...s
 }
 
 func TestImplMergeReleaseRawDiagnosticAndFinalRecheck(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"count", "oid", "merge-state", "during-inspection", "checkout-target", "checkout-source"} {
 		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, "main")
 			snapshot, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, nil, mergeSizeGuard{})
 			if err != nil {
@@ -256,8 +281,10 @@ func TestImplMergeReleaseRawDiagnosticAndFinalRecheck(t *testing.T) {
 }
 
 func TestImplMergeReleaseContainmentAndRefs(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"contained", "missing-source", "invalid-source", "missing-target"} {
 		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, "main")
 			if fault == "contained" {
 				runGit(t, root, "update-ref", "refs/heads/main", "HEAD")
@@ -290,6 +317,7 @@ func TestImplMergeReleaseContainmentAndRefs(t *testing.T) {
 }
 
 func TestImplMergeReleaseReviewEvidence(t *testing.T) {
+	t.Parallel()
 	root, branch := mergeFixture(t, "main")
 	base := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "main")))
 	covered := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch)))
@@ -314,6 +342,7 @@ func TestImplMergeReleaseReviewEvidence(t *testing.T) {
 }
 
 func TestImplMergeOverrideScope(t *testing.T) {
+	t.Parallel()
 	root, branch := mergeFixture(t, "develop")
 	_, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{ReleaseTargetOverride: true}, nil, mergeSizeGuard{})
 	if err == nil || !strings.Contains(err.Error(), "only to main or master") {
@@ -322,9 +351,11 @@ func TestImplMergeOverrideScope(t *testing.T) {
 }
 
 func TestImplMergeRequiresExactLocalRefsDespiteTagShadows(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"main", "develop"} {
 		for _, missing := range []string{"source", "target", "source-at-checkout"} {
 			t.Run(target+"/"+missing, func(t *testing.T) {
+				t.Parallel()
 				root, branch := mergeFixture(t, target)
 				sourceOID := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch)))
 				targetOID := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", target)))
@@ -406,6 +437,7 @@ func mergeMessage() wsgit.CommitOptions {
 }
 
 func TestImplMergeWorktreeReleaseAdvisory(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		pooled bool
@@ -416,6 +448,7 @@ func TestImplMergeWorktreeReleaseAdvisory(t *testing.T) {
 		{"outside pool", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, "develop")
 			runGit(t, root, "switch", "develop")
 			pool := wstestutil.CanonicalTempDir(t)
@@ -475,7 +508,9 @@ func TestImplMergeWorktreeReleaseAdvisory(t *testing.T) {
 // generic (non-impl, non-goal) source checked out in a pooled worktree still
 // gets the advisory before the promotion's early return.
 func TestMergeAdvisoryPrunableAndGenericSource(t *testing.T) {
+	t.Parallel()
 	t.Run("prunable", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		runGit(t, root, "switch", "develop")
 		pool := wstestutil.CanonicalTempDir(t)
@@ -501,6 +536,7 @@ func TestMergeAdvisoryPrunableAndGenericSource(t *testing.T) {
 		}
 	})
 	t.Run("generic source", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		runGit(t, root, "branch", "-m", branch, "epic/topic")
 		runGit(t, root, "switch", "develop")
@@ -518,8 +554,10 @@ func TestMergeAdvisoryPrunableAndGenericSource(t *testing.T) {
 }
 
 func TestImplMergeNoFFAndCleanup(t *testing.T) {
+	t.Parallel()
 	for _, explicit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "current", true: "explicit"}[explicit], func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, "goal/topic")
 			source := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 			input := ""
@@ -552,6 +590,7 @@ func TestImplMergeNoFFAndCleanup(t *testing.T) {
 }
 
 func TestImplMergeCleanupFailureSurfacesDiagnostic(t *testing.T) {
+	t.Parallel()
 	root, branch := mergeFixture(t, "develop")
 	runner := mergeInterceptRunner{intercept: func(ctx context.Context, root string, args []string) ([]byte, error, bool) {
 		if len(args) >= 2 && args[0] == "branch" && args[1] == "-d" {
@@ -583,6 +622,7 @@ func TestImplMergeCleanupFailureSurfacesDiagnostic(t *testing.T) {
 }
 
 func TestImplMergeRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, target, assertion, want string
 		dirty                         bool
@@ -591,6 +631,7 @@ func TestImplMergeRefusals(t *testing.T) {
 		{"dirty", "develop", "", "clean index", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, tc.target)
 			before := string(runGitOutput(t, root, "rev-parse", "HEAD"))
 			if tc.dirty {
@@ -611,7 +652,9 @@ func TestImplMergeRefusals(t *testing.T) {
 }
 
 func TestImplMergeTolerantWorktree(t *testing.T) {
+	t.Parallel()
 	t.Run("untracked-proceeds-and-nudges", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "goal/topic")
 		if err := os.WriteFile(filepath.Join(root, "scratch.txt"), []byte("keep\n"), 0644); err != nil {
 			t.Fatal(err)
@@ -633,6 +676,7 @@ func TestImplMergeTolerantWorktree(t *testing.T) {
 	})
 
 	t.Run("multiple-untracked-proceeds-and-nudges-plural", func(t *testing.T) {
+		t.Parallel()
 		// Both other subtests here that reach dirty_after_merge leave exactly one
 		// dirty file, so the n>1 "entries" plural branch of its advisory message
 		// is otherwise untested. Leave two untracked files behind to exercise it.
@@ -654,6 +698,7 @@ func TestImplMergeTolerantWorktree(t *testing.T) {
 	})
 
 	t.Run("unstaged-proceeds-excluded-from-commit", func(t *testing.T) {
+		t.Parallel()
 		root := initGitRepo(t)
 		runGit(t, root, "switch", "-C", "goal/topic")
 		if err := os.WriteFile(filepath.Join(root, "shared.txt"), []byte("base\n"), 0644); err != nil {
@@ -690,6 +735,7 @@ func TestImplMergeTolerantWorktree(t *testing.T) {
 	})
 
 	t.Run("staged-blocks", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		if err := os.WriteFile(filepath.Join(root, "staged.txt"), []byte("keep\n"), 0644); err != nil {
 			t.Fatal(err)
@@ -706,6 +752,7 @@ func TestImplMergeTolerantWorktree(t *testing.T) {
 	})
 
 	t.Run("unmerged-without-merge-head-blocks", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		// Diverge develop so cherry-picking it onto impl conflicts, leaving unmerged
 		// index entries under a CHERRY_PICK_HEAD (not a MERGE_HEAD).
@@ -734,6 +781,7 @@ func TestImplMergeTolerantWorktree(t *testing.T) {
 	})
 
 	t.Run("both-added-unmerged-blocks", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		// Add a file on develop and a conflicting file at the same path on impl,
 		// then cherry-pick to produce an add/add (AA) unmerged entry without a
@@ -768,6 +816,7 @@ func TestImplMergeTolerantWorktree(t *testing.T) {
 	})
 
 	t.Run("both-deleted-unmerged-blocks", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		// A genuine DD (both-deleted) index entry cannot be reached through an
 		// ordinary conflicting merge/cherry-pick: git resolves an agreeing delete
@@ -806,6 +855,7 @@ func TestImplMergeTolerantWorktree(t *testing.T) {
 	})
 
 	t.Run("overlapping-change-blocked-actionably", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		before := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 		// Unstaged change overlapping the merged path (shared.txt): now allowed past
@@ -847,6 +897,7 @@ func isGitMergeArgs(args []string) bool {
 // A source branch that moves the last file out of ready/ looks to git like a
 // ready/ -> .done/ directory rename; the target's new ready/ file must stay put.
 func TestImplMergeIgnoresDirectoryRenameHeuristic(t *testing.T) {
+	t.Parallel()
 	root := initGitRepo(t)
 	runGit(t, root, "switch", "-C", "develop")
 	write := func(rel, body string) {
@@ -891,11 +942,13 @@ func TestImplMergeIgnoresDirectoryRenameHeuristic(t *testing.T) {
 }
 
 func TestImplMergeConflictAdvisory(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ target, source string }{
 		{"develop", ""}, {"main", ""}, {"develop", "goal/develop/topic"},
 		{"develop", "epic/topic"}, {"main", "feature/topic"},
 	} {
 		t.Run(tc.target+"/"+tc.source, func(t *testing.T) {
+			t.Parallel()
 			target := tc.target
 			root, branch := mergeFixture(t, target)
 			if tc.source != "" {
@@ -929,6 +982,7 @@ func TestImplMergeConflictAdvisory(t *testing.T) {
 }
 
 func TestImplMergeRejectsCheckoutShorthand(t *testing.T) {
+	t.Parallel()
 	root, branch := mergeFixture(t, "main")
 	mainBefore := string(runGitOutput(t, root, "rev-parse", "refs/heads/main"))
 	runGit(t, root, "update-ref", "refs/heads/-", "refs/heads/main")
@@ -998,9 +1052,11 @@ func TestGitMergeRejectsNonArrayAIContext(t *testing.T) {
 }
 
 func TestGenericMergePromotion(t *testing.T) {
+	t.Parallel()
 	for _, branch := range []string{"goal/develop/topic", "epic/topic", "feature/topic", "develop"} {
 		for _, explicit := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%t", branch, explicit), func(t *testing.T) {
+				t.Parallel()
 				root, old := mergeFixture(t, "integration")
 				runGit(t, root, "branch", "-m", old, branch)
 				source := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
@@ -1033,8 +1089,10 @@ func TestGenericMergePromotion(t *testing.T) {
 }
 
 func TestGenericMergeRefusals(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"missing-target", "dirty", "same-branch", "contained", "target-shorthand", "source-shorthand", "missing-source", "missing-local-target", "changed-at-checkout"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			root, old := mergeFixture(t, "develop")
 			branch, target := "epic/topic", "develop"
 			runGit(t, root, "branch", "-m", old, branch)
@@ -1134,6 +1192,7 @@ func TestGenericMergeReleaseMCP(t *testing.T) {
 // target_held_elsewhere with the holder's kind (pool vs. plain vs. prunable)
 // and path, with nothing switched or merged.
 func TestImplMergeRefusesTargetHeldElsewhere(t *testing.T) {
+	t.Parallel()
 	mkHeld := func(t *testing.T, root string) (poolRoot, held string) {
 		t.Helper()
 		poolRoot = filepath.Join(t.TempDir(), "pool")
@@ -1161,6 +1220,7 @@ func TestImplMergeRefusesTargetHeldElsewhere(t *testing.T) {
 	}
 
 	t.Run("pool-holder", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		poolRoot, held := mkHeld(t, root)
 		// d.Reason embeds the path exactly as listWorktrees reports it (git's own
@@ -1192,6 +1252,7 @@ func TestImplMergeRefusesTargetHeldElsewhere(t *testing.T) {
 	})
 
 	t.Run("legacy-pool-holder", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		held := filepath.Join(root, ".ws-worktrees", "held")
 		runGit(t, root, "worktree", "add", held, "develop")
@@ -1209,6 +1270,7 @@ func TestImplMergeRefusesTargetHeldElsewhere(t *testing.T) {
 	})
 
 	t.Run("plain-holder", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		_, held := mkHeld(t, root)
 		// See the pool-holder case above for why held must be canonicalized
@@ -1235,6 +1297,7 @@ func TestImplMergeRefusesTargetHeldElsewhere(t *testing.T) {
 	})
 
 	t.Run("no-other-worktree-merges", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, []string{filepath.Join(t.TempDir(), "pool")}, mergeSizeGuard{})
 		if err != nil || r.Status != "merged" {
@@ -1243,6 +1306,7 @@ func TestImplMergeRefusesTargetHeldElsewhere(t *testing.T) {
 	})
 
 	t.Run("prunable-holder", func(t *testing.T) {
+		t.Parallel()
 		root, branch := mergeFixture(t, "develop")
 		poolRoot, held := mkHeld(t, root)
 		// Remove the held worktree's directory WITHOUT pruning: the record still
@@ -1403,6 +1467,7 @@ func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
 // TestListWorktreesPrunable pins the prunable-record parse: a worktree whose
 // directory was removed without prune reports Prunable, and a live one does not.
 func TestListWorktreesPrunable(t *testing.T) {
+	t.Parallel()
 	root, branch := mergeFixture(t, "develop")
 	_ = branch
 	held := filepath.Join(t.TempDir(), "held")

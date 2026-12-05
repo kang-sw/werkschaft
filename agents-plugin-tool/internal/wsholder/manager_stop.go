@@ -18,63 +18,182 @@ import (
 // group (POSIX) or process tree (Windows), but only while the process under its PID still matches the start
 // time its descriptor records, which guards against a reused PID;
 // ErrStartTimeMismatch refuses the kill otherwise.
+//
+// Only short entry admission holds opMu; protocol stops, waits, guarded kills,
+// and cleanup run outside opMu under per-holder deduplicated ownership so a
+// stalled Stop cannot block Scan, Launch, or other holders.
 func (m *Manager) Stop(id string) error {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
-	return m.stopHolder(id)
+	e, op, existing, desc, client, err := m.admitStop(id, true)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		<-existing.done
+		return existing.err
+	}
+	return m.stopEntry(e, op, desc, client)
 }
 
-// stopHolder is Stop under opMu. Stops of different holders may run at
-// once (StopAll): each touches only its own entry under mu.
-func (m *Manager) stopHolder(id string) error {
+func (m *Manager) stopUnderOpMu(id string) error {
+	e, op, existing, desc, client, err := m.admitStop(id, false)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		<-existing.done
+		return existing.err
+	}
+	return m.stopEntry(e, op, desc, client)
+}
+
+func (m *Manager) admitStop(id string, acquireOpMu bool) (*entry, *stopOp, *stopOp, Descriptor, *Client, error) {
+	if acquireOpMu {
+		m.opMu.Lock()
+	}
 	m.mu.Lock()
 	e := m.entries[id]
 	incomplete := m.incomplete
-	var desc Descriptor
-	var client *Client
-	if e != nil {
-		desc, client = e.desc, e.client
-	}
-	m.mu.Unlock()
 	if e == nil {
+		m.mu.Unlock()
+		if acquireOpMu {
+			m.opMu.Unlock()
+		}
 		if incomplete {
-			return ErrUnknownHolderIncomplete
+			return nil, nil, nil, Descriptor{}, nil, ErrUnknownHolderIncomplete
 		}
-		return ErrUnknownHolder
+		return nil, nil, nil, Descriptor{}, nil, ErrUnknownHolder
 	}
-	if client != nil {
-		if err := client.Stop(); err == nil {
-			select {
-			case <-client.Done():
-			case <-time.After(stopWait):
-				client.Close()
-			}
-			if m.waitGone(desc.PID) {
-				if err := m.cleanup(desc, "stop"); err != nil {
-					return err
-				}
-				return nil
-			}
+	if e.stop != nil {
+		existing := e.stop
+		existing.waiters.Add(1)
+		m.mu.Unlock()
+		if acquireOpMu {
+			m.opMu.Unlock()
 		}
-		// The holder did not stop through the protocol; fall through.
+		return nil, nil, existing, Descriptor{}, nil, nil
+	}
+	op := &stopOp{done: make(chan struct{})}
+	e.stop = op
+	desc, client := e.desc, e.client
+	m.mu.Unlock()
+	if acquireOpMu {
+		m.opMu.Unlock()
+	}
+	return e, op, nil, desc, client, nil
+}
+
+func (m *Manager) stopClock() stopClock {
+	if m.opts.clock != nil {
+		return m.opts.clock
+	}
+	return realStopClock{}
+}
+
+func (m *Manager) stopBudgets() (total, confirm time.Duration) {
+	total = m.opts.stopWait
+	if total <= 0 {
+		total = stopWait
+	}
+	confirm = m.opts.stopKillConfirm
+	if confirm <= 0 {
+		confirm = min(stopKillConfirmWait, total/4)
+	}
+	if confirm >= total {
+		confirm = total / 4
+	}
+	return total, confirm
+}
+
+func (m *Manager) pollInterval() time.Duration {
+	if m.opts.stopPoll > 0 {
+		return m.opts.stopPoll
+	}
+	return stopPollInterval
+}
+
+func (m *Manager) stopEntry(e *entry, op *stopOp, desc Descriptor, client *Client) (err error) {
+	defer func() {
+		m.mu.Lock()
+		if cur := m.entries[desc.ID]; cur == e && cur.stop == op {
+			cur.stop = nil
+		} else if e.stop == op {
+			e.stop = nil
+		}
+		op.err = err
+		close(op.done)
+		m.mu.Unlock()
+	}()
+	clock := m.stopClock()
+	totalWait, confirmWait := m.stopBudgets()
+	start := clock.now()
+	deadline := start.Add(totalWait)
+	gracefulDeadline := deadline.Add(-confirmWait)
+
+	if client != nil {
+		wasSame := hasProcessIdentity(desc) && m.opts.alive(desc.PID) && m.sameProcess(desc) == nil
+		if m.stopViaProtocol(client, desc, gracefulDeadline, clock, wasSame) {
+			return m.cleanupEntry(e, desc, "stop")
+		}
 	}
 	if !m.opts.alive(desc.PID) {
-		return m.cleanup(desc, "unknown")
+		return m.cleanupEntry(e, desc, "unknown")
 	}
 	if err := m.sameProcess(desc); err != nil {
+		if !m.opts.alive(desc.PID) {
+			return m.cleanupEntry(e, desc, "unknown")
+		}
 		return err
 	}
 	if err := m.opts.kill(desc.PID); err != nil {
-		m.logf("kill holder %s (pid %d): %v", id, desc.PID, err)
+		m.logf("kill holder %s (pid %d): %v", desc.ID, desc.PID, err)
 	}
-	if !m.waitGone(desc.PID) {
+	if !m.waitGoneUntil(desc, deadline, clock, true) {
 		return fmt.Errorf("holder process %d did not end", desc.PID)
 	}
-	if err := m.cleanup(desc, "killed"); err != nil {
+	if err := m.cleanupEntry(e, desc, "killed"); err != nil {
 		return err
 	}
-	m.logf("killed holder %s (pid %d) and its child", id, desc.PID)
+	m.logf("killed holder %s (pid %d) and its child", desc.ID, desc.PID)
 	return nil
+}
+
+func (m *Manager) stopViaProtocol(client *Client, desc Descriptor, gracefulDeadline time.Time, clock stopClock, detectReuse bool) bool {
+	remaining := gracefulDeadline.Sub(clock.now())
+	if remaining <= 0 {
+		client.Close()
+		return false
+	}
+	timer := clock.newTimer(remaining)
+	defer timer.stop()
+	cancelCh := make(chan struct{})
+	stopDone := make(chan error, 1)
+	writeDeadline := time.Now().Add(remaining)
+	go func() {
+		stopDone <- client.stopBefore(cancelCh, writeDeadline)
+	}()
+	var stopErr error
+	select {
+	case stopErr = <-stopDone:
+	case <-timer.channel():
+		close(cancelCh)
+		client.Close()
+		<-stopDone
+		return m.waitGoneUntil(desc, gracefulDeadline, clock, detectReuse)
+	}
+	if stopErr != nil {
+		client.Close()
+		return false
+	}
+	select {
+	case <-client.Done():
+	case <-timer.channel():
+		client.Close()
+	}
+	if m.waitGoneUntil(desc, gracefulDeadline, clock, detectReuse) {
+		return true
+	}
+	client.Close()
+	return false
 }
 
 // stopAllRounds bounds StopAll's rescans for holders that appeared while
@@ -130,32 +249,44 @@ func (m *Manager) stopAll(keepFence bool) StopAllResult {
 	tried := map[string]error{}
 	for round := 0; round < stopAllRounds; round++ {
 		m.scan()
-		var ids []string
+		type stopTarget struct {
+			id       string
+			existing *stopOp
+		}
+		var targets []stopTarget
 		m.mu.Lock()
-		for id := range m.entries {
+		for id, e := range m.entries {
 			if _, done := tried[id]; !done {
-				ids = append(ids, id)
+				if e.stop != nil {
+					e.stop.waiters.Add(1)
+				}
+				targets = append(targets, stopTarget{id: id, existing: e.stop})
 			}
 		}
 		m.mu.Unlock()
-		if len(ids) == 0 {
+		if len(targets) == 0 {
 			break
 		}
-		sort.Strings(ids)
-		errs := make([]error, len(ids))
+		sort.Slice(targets, func(i, j int) bool { return targets[i].id < targets[j].id })
+		errs := make([]error, len(targets))
 		var wg sync.WaitGroup
-		for i, id := range ids {
+		for i, target := range targets {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				errs[i] = m.stopHolder(id)
+				if target.existing != nil {
+					<-target.existing.done
+					errs[i] = target.existing.err
+					return
+				}
+				errs[i] = m.stopUnderOpMu(target.id)
 			}()
 		}
 		wg.Wait()
-		for i, id := range ids {
-			tried[id] = errs[i]
+		for i, target := range targets {
+			tried[target.id] = errs[i]
 			if errs[i] != nil {
-				m.logf("full stop: holder %s: %v", id, errs[i])
+				m.logf("full stop: holder %s: %v", target.id, errs[i])
 			}
 		}
 	}
@@ -227,11 +358,18 @@ func (m *Manager) survivors() []Info {
 	return out
 }
 
+func hasProcessIdentity(desc Descriptor) bool {
+	return desc.StartTicks != 0 || (desc.StartedAt > 0 && !math.IsNaN(desc.StartedAt) && !math.IsInf(desc.StartedAt, 0))
+}
+
 // sameProcess returns nil when the process under desc.PID is the holder
 // that wrote desc, and the reason a kill is refused otherwise. The boot-clock
 // start decides where the holder recorded one and the OS reports one; the
 // wall-clock start, within startTimeTolerance, decides everywhere else.
 func (m *Manager) sameProcess(desc Descriptor) error {
+	if desc.PID <= 0 {
+		return fmt.Errorf("invalid holder pid %d; not killed", desc.PID)
+	}
 	if desc.StartTicks != 0 {
 		ticks, err := m.opts.procTicks(desc.PID)
 		if err != nil {
@@ -244,6 +382,9 @@ func (m *Manager) sameProcess(desc Descriptor) error {
 			return nil
 		}
 	}
+	if desc.StartedAt <= 0 || math.IsNaN(desc.StartedAt) || math.IsInf(desc.StartedAt, 0) {
+		return ErrStartTimeMismatch
+	}
 	started, err := m.opts.procStart(desc.PID)
 	if err != nil {
 		return fmt.Errorf("the start time of process %d could not be read, so it was not killed: %w", desc.PID, err)
@@ -255,14 +396,45 @@ func (m *Manager) sameProcess(desc Descriptor) error {
 	return nil
 }
 
-// waitGone waits for pid to end, up to stopWait.
-func (m *Manager) waitGone(pid int) bool {
-	deadline := time.Now().Add(stopWait)
-	for m.opts.alive(pid) {
-		if time.Now().After(deadline) {
+func (m *Manager) pidGone(desc Descriptor, detectReuse bool) bool {
+	if !m.opts.alive(desc.PID) {
+		return true
+	}
+	if detectReuse && hasProcessIdentity(desc) {
+		if errors.Is(m.sameProcess(desc), ErrStartTimeMismatch) {
+			return true
+		}
+	}
+	return false
+}
+
+// waitGoneUntil waits for desc's holder process to end (or, when detectReuse is
+// set, for its PID to belong to a different process) up to deadline.
+func (m *Manager) waitGoneUntil(desc Descriptor, deadline time.Time, clock stopClock, detectReuse bool) bool {
+	if m.pidGone(desc, detectReuse) {
+		return true
+	}
+	poll := m.pollInterval()
+	var timer stopTimer
+	defer func() {
+		if timer != nil {
+			timer.stop()
+		}
+	}()
+	for {
+		remaining := deadline.Sub(clock.now())
+		if remaining <= 0 {
 			return false
 		}
-		time.Sleep(25 * time.Millisecond)
+		step := min(poll, remaining)
+		if timer == nil {
+			timer = clock.newTimer(step)
+		} else {
+			timer.reset(step)
+		}
+		<-timer.channel()
+		if m.pidGone(desc, detectReuse) {
+			return true
+		}
 	}
-	return true
 }
