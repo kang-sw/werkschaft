@@ -42,7 +42,12 @@ El.prototype.dispatchEvent = function (e) {
 function Event(type) { this.type = type; }
 function walk(n, fn) { n.children.forEach(function (c) { fn(c); walk(c, fn); }); }
 var document = { activeElement: null, createElement: function (tag) { return new El(tag); }, execCommand: function () { return false; } }, doc = document;
-document.addEventListener = window.addEventListener = function () {};
+// The real marker codecs share modules with DOM listeners and rail hover.
+// Match capsules.test.cjs's inert observer; this fixture never fires hover.
+document.body = new El("body");
+document.addEventListener = window.addEventListener = window.removeEventListener = function () {};
+window.MutationObserver = function () {};
+window.MutationObserver.prototype.observe = window.MutationObserver.prototype.disconnect = function () {};
 eval(require("node:fs").readFileSync("assets/rail.js", "utf8"));
 var WsRail = window.WsRail;
 eval(require("node:fs").readFileSync("assets/capsules.js", "utf8"));
