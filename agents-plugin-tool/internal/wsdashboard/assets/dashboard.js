@@ -512,7 +512,6 @@
   var TAB = { entries: "convo", convlive: "convo", board: "board" };
   var PANE = { convo: "convo", board: "bcol" };
   var fpane = $("files"), chead = $("chead"), filesSeen = false, filesTab = null, filesSheet = null;
-  syncChead();
   function paneShown(id) {
     var el = $(id);
     if (!el || cvOff(id)) return false;

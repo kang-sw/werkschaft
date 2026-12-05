@@ -1,6 +1,6 @@
   // User dots own only #conv-user-dots. The right group belongs to the host.
   var cvStrip = null, cvDots = null, cvMain = null, cvDotEls = Object.create(null), cvWheel = null;
-  var cvAdd = null, cvAddPop = null, cvLaunch = null, cvHint = null, cvHintText = "", cvHintTimer = 0;
+  var cvAdd = null, cvAddPop = null, cvLaunch = null;
   // One hover preview per strip element: the controller has no detach, so a
   // remount over the same strip reuses it (its describe reads the live state).
   var cvPrev = null, cvPrevStrip = null;
@@ -234,7 +234,6 @@
     var dot = cvDotOf(slots[next]);
     if (dot) dot.focus({ preventScroll: true });
   }
-  function cvHintReset() { cvHintTimer = 0; if (!cvHint) return; cvHint.removeAttribute("data-step"); cvHint.textContent = cvHintText; }
   function cvStripWheel(e) {
     if (!cv || !cvWheel || (cvAddPop && !cvAddPop.hidden)) return;
     e.preventDefault();
@@ -242,12 +241,6 @@
     var dir = cvWheel.wheel({ dy: Math.abs(e.deltaX || 0) > Math.abs(e.deltaY || 0) ? e.deltaX : e.deltaY, deltaMode: e.deltaMode, now: clock() });
     if (!dir) return;
     cvStepAll(dir);
-    // The hint names the step briefly, then reads as the wheel hint again.
-    if (!cvHint) return;
-    cvHint.setAttribute("data-step", dir < 0 ? "left" : "right");
-    cvHint.textContent = wsT(dir < 0 ? "js.cvgal.wheel.prev" : "js.cvgal.wheel.next");
-    clearTimeout(cvHintTimer);
-    cvHintTimer = setTimeout(cvHintReset, 380);
   }
   function cvMainClick() { cvActivate(G.CV_MAIN); }
   // The + popover: the board launcher's session kinds, each docking its new
@@ -285,8 +278,6 @@
     cvStrip = cvRoot.querySelector('[id="conv-strip"]');
     cvDots = cvRoot.querySelector('[id="conv-user-dots"]');
     cvMain = cvRoot.querySelector('[id="conv-sys-group"] button[data-tab-id="main"]');
-    cvHint = cvRoot.querySelector('[id="conv-wheel-hint"]');
-    cvHintText = cvHint ? cvHint.textContent : "";
     cvWheel = new G.RailWheel();
     cvMain.addEventListener("click", cvMainClick);
     if (cvRight()) cvRight().addEventListener("click", cvMirrorClick);
@@ -320,6 +311,5 @@
       if (cvAddPop.parentNode) cvAddPop.parentNode.removeChild(cvAddPop);
     }
     if (cvPrev) cvPrev.hide();
-    clearTimeout(cvHintTimer); cvHintReset();
-    cvStrip = cvDots = cvMain = cvWheel = cvAdd = cvAddPop = cvLaunch = cvHint = cvLine = null; cvDotEls = Object.create(null); cvMirror = Object.create(null);
+    cvStrip = cvDots = cvMain = cvWheel = cvAdd = cvAddPop = cvLaunch = cvLine = null; cvDotEls = Object.create(null); cvMirror = Object.create(null);
   }
