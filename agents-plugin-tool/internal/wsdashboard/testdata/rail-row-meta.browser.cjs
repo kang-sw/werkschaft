@@ -217,6 +217,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
             const tail = rs.querySelector('.drtail');
             const ract = rs.querySelector('.ract');
             const when = rs.querySelector('.when');
+            const drslot = rs.querySelector('.drslot');
             const chip = rs.querySelector('.drtail > .chip');
             const rhover = rs.querySelector('.d-rhover');
             const hiw = rs.querySelector('.hiw');
@@ -239,6 +240,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
             }
             const ractCS = ract ? getComputedStyle(ract) : null;
             const whenr = when ? when.getBoundingClientRect() : null;
+            const drslotr = drslot ? drslot.getBoundingClientRect() : null;
             const chipr = chip ? chip.getBoundingClientRect() : null;
             const hbr = hb ? hb.getBoundingClientRect() : null;
             return {
@@ -254,6 +256,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
               hbRight: hbr ? hbr.right : 0,
               hbSm: hb ? hb.classList.contains('sm') : false,
               tailW: tail.getBoundingClientRect().width,
+              tailRect: tail.getBoundingClientRect().toJSON(),
               ractW: ractr ? ractr.width : 0,
               ractLeft: ractr ? ractr.left : 0,
               ractTextLeft,
@@ -263,6 +266,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
               ractBg: ractCS ? ractCS.backgroundColor : null,
               ractWeight: ractCS ? ractCS.fontWeight : null,
               when: when ? { w: whenr.width, right: whenr.right, scrollW: when.scrollWidth, clientW: when.clientWidth } : null,
+              drslot: drslot ? { left: drslotr.left, right: drslotr.right, w: drslotr.width } : null,
               chip: chip ? { w: chipr.width, right: chipr.right, scrollW: chip.scrollWidth, clientW: chip.clientWidth } : null,
               rhoverDisplay: getComputedStyle(rhover).display,
               rhoverW: rhover.getBoundingClientRect().width,
@@ -275,6 +279,8 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
               s1Rect: { left: s1r.left, top: s1r.top, right: s1r.right, bottom: s1r.bottom },
               hiwRect: hiw.getBoundingClientRect().toJSON(),
               qbn: badgeBox('.qbn'),
+              qbnInTail: !!rs.querySelector('.qbn') && rs.querySelector('.qbn').parentElement === tail,
+              qbnBeforeDrslot: !!rs.querySelector('.qbn') && rs.querySelector('.qbn').nextElementSibling === drslot,
               hstar: badgeBox('.hstar'),
               remoteDot: badgeBox('.remote-dot'),
             };
@@ -377,13 +383,16 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         assert.ok(focusReply.rhoverDisp === 'inline-flex' || focusReply.rhoverDisp === 'flex', `${scheme}@${railW}px actreply: :focus-within shows .d-rhover`);
         assert.ok(Math.abs(focusReply.s1H - restMetrics.actreply.s1H) <= 0.1, `${scheme}@${railW}px actreply: :focus-within keeps 28px height (${restMetrics.actreply.s1H} -> ${focusReply.s1H})`);
         await page.evaluate(() => document.activeElement && document.activeElement.blur());
-        // Unclipped .qbn, .hstar, .remote-dot in metaparent (and .remote-dot color check).
+        // Unclipped .qbn in the right tail, plus .hstar and .remote-dot in metaparent.
         const mp = restMetrics.metaparent;
         assert.ok(mp.qbn && mp.qbn.w > 0 && mp.qbn.h > 0, `${scheme}@${railW}px: .qbn visible`);
+        assert.equal(mp.qbnInTail, true, `${scheme}@${railW}px: .qbn is in .drtail`);
+        assert.equal(mp.qbnBeforeDrslot, true, `${scheme}@${railW}px: .qbn is immediately before .drslot`);
+        assert.ok(mp.qbn.right <= mp.drslot.left + 0.5, `${scheme}@${railW}px: .qbn does not overlap .drslot`);
         assert.ok(mp.hstar && mp.hstar.w > 0 && mp.hstar.h > 0, `${scheme}@${railW}px: .hstar visible`);
         assert.ok(mp.remoteDot && mp.remoteDot.w >= 6.5 && mp.remoteDot.h >= 6.5, `${scheme}@${railW}px: .remote-dot visible`);
         assert.equal(mp.remoteDot.bg, expectedRemoteRgb, `${scheme}@${railW}px: .remote-dot color`);
-        for (const [bname, b] of [['qbn', mp.qbn], ['hstar', mp.hstar], ['remote-dot', mp.remoteDot]]) {
+        for (const [bname, b] of [['hstar', mp.hstar], ['remote-dot', mp.remoteDot]]) {
           assert.ok(
             b.left >= mp.rlRect.left - 0.5 && b.top >= mp.rlRect.top - 0.5 && b.right <= mp.rlRect.right + 0.5 && b.bottom <= mp.rlRect.bottom + 0.5,
             `${scheme}@${railW}px: .${bname} unclipped within .rl (${JSON.stringify(b)} vs ${JSON.stringify(mp.rlRect)})`
@@ -393,6 +402,10 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
             `${scheme}@${railW}px: .${bname} unclipped within .rs (${JSON.stringify(b)} vs ${JSON.stringify(mp.rsRect)})`
           );
         }
+        assert.ok(
+          mp.qbn.left >= mp.tailRect.left - 0.5 && mp.qbn.top >= mp.tailRect.top - 0.5 && mp.qbn.right <= mp.tailRect.right + 0.5 && mp.qbn.bottom <= mp.tailRect.bottom + 0.5,
+          `${scheme}@${railW}px: .qbn unclipped within .drtail (${JSON.stringify(mp.qbn)} vs ${JSON.stringify(mp.tailRect)})`
+        );
         assert.equal(restMetrics.plainrow.remoteDot, null, `${scheme}@${railW}px: plainrow has no .remote-dot`);
         // Resting C1 badge visible and unclipped inside .rl.
         for (const [id, wantTxt] of [['fourrow', '×4'], ['dotrow', '×12'], ['hundredrow', '×100']]) {
@@ -449,14 +462,14 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
           sbnDisplay: getComputedStyle(rs.querySelector('.sbn')).display,
           qbnDisplay: getComputedStyle(rs.querySelector('.qbn')).display,
         }));
-        assert.ok(['inline-flex', 'flex'].includes(hoverAgents.qbnDisplay), scheme + ': asks visible on hover at ' + railW);
+        assert.equal(hoverAgents.qbnDisplay, 'none', scheme + ': asks hide on hover with .drtail contents at ' + railW);
         if (railW <= 200) {
           assert.ok(hoverAgents.s1W <= 186, `${scheme}@${railW}px: .s1 width (${hoverAgents.s1W}) <= 186px`);
           assert.equal(hoverAgents.sbnDisplay, 'none', `${scheme}@${railW}px: narrow hover hides .sbn`);
           await page.mouse.move(1660, 990);
           await page.locator(row('agentsrow') + ' .rl').focus();
           const focusSbn = await page.locator(row('agentsrow') + ' .sbn').evaluate(e => getComputedStyle(e).display);
-          assert.equal(await page.locator(row('agentsrow') + ' .qbn').evaluate(e => getComputedStyle(e).display !== 'none'), true);
+          assert.equal(await page.locator(row('agentsrow') + ' .qbn').evaluate(e => getComputedStyle(e).display), 'none', `${scheme}@${railW}px: :focus-within hides .qbn with .drtail contents`);
           assert.equal(focusSbn, 'none', `${scheme}@${railW}px: narrow :focus-within hides .sbn`);
         } else if (railW >= 260) {
           assert.ok(hoverAgents.s1W > 186, `${scheme}@${railW}px: .s1 width (${hoverAgents.s1W}) > 186px`);
