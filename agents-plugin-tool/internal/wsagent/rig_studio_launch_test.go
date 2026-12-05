@@ -23,7 +23,7 @@ func TestRigStudioClaudeLaunchIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := flagValue(args, "--allowedTools"); got != "mcp__ws__convention_read,mcp__ws__studio_std_list,mcp__ws__studio_std_read,mcp__ws__studio_inspect,mcp__ws__mailbox_send,mcp__ws__mailbox_recv,mcp__ws__mailbox_history,mcp__ws__mailbox_read,mcp__ws__mailbox_lookup_peers,mcp__ws__mailbox_workspace_peers,mcp__ws__mailbox_recipients" {
+	if got, _ := flagValue(args, "--allowedTools"); got != "mcp__ws__convention_read,mcp__ws__studio_std_list,mcp__ws__studio_std_read,mcp__ws__studio_inspect,mcp__ws__mailbox_send,mcp__ws__mailbox_recv,mcp__ws__mailbox_history,mcp__ws__mailbox_read,mcp__ws__mailbox_lookup_peers,mcp__ws__mailbox_workspace_peers,mcp__ws__mailbox_recipients,mcp__ws__compact" {
 		t.Fatalf("broad allow: %v", args)
 	}
 	got, _ := flagValue(args, "--settings")

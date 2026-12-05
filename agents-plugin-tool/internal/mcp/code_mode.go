@@ -67,7 +67,7 @@ func (s *Server) initCodeModeConnection() {
 
 func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {
 	switch canonicalName {
-	case "do", "doc":
+	case "do", "doc", "compact":
 		return true
 	case "whiteboard.update":
 		if s.readOnlyAuthority() {

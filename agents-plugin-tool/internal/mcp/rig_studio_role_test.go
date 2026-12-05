@@ -90,7 +90,7 @@ func TestRigStudioDiscoveryHasStudioToolSet(t *testing.T) {
 	entry, _ := s.lookupSession(key)
 	names := discoveryToolNames(s.callDiscoveryTools(key, entry, true))
 	want := []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
-		"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients"}
+		"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact"}
 	if len(names) != len(want) {
 		t.Fatalf("Studio inventory = %v, want %v", names, want)
 	}
@@ -119,6 +119,24 @@ func TestRigStudioDiscoveryHasStudioToolSet(t *testing.T) {
 				t.Fatalf("%s Studio filteredTools missing %s: %v", harness, name, srvNames)
 			}
 		}
+	}
+}
+
+func TestRigStudioCompactIsSelfOnlyAndWorksWithoutAgenda(t *testing.T) {
+	setupMailboxTestEnv(t)
+	root := t.TempDir()
+	runner := &compactAccessRunner{}
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: runner})
+	key := mintCompanionTestKey(t, s, root, CompanionRoleRigStudio)
+
+	text, failed := rigStudioCallTool(t, s, "compact", map[string]any{"session_key": key})
+	if failed || runner.caller != key {
+		t.Fatalf("Rig Studio compact without agenda failed: %v, %s", failed, text)
+	}
+
+	text, failed = rigStudioCallTool(t, s, "compact", map[string]any{"session_key": key, "target": "other-session"})
+	if !failed || !strings.Contains(text, "may compact only themselves") {
+		t.Fatalf("Rig Studio compact target override was accepted: %v, %s", failed, text)
 	}
 }
 

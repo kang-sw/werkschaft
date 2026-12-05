@@ -48,6 +48,9 @@ func rigStudioAllowsTool(name string) bool {
 		"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients":
 		return true
 	}
+	if name == "compact" {
+		return true
+	}
 	return isStudioTool(name)
 }
 

@@ -311,6 +311,9 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 	}
 	target, _ := args["target"].(string)
 	target = strings.TrimSpace(target)
+	if s.sessionEntryForArgs(args).companionRole == CompanionRoleRigStudio && target != "" && target != key {
+		return toolTextResponse(id, "", fmt.Errorf("compact: Rig Studio sessions may compact only themselves"))
+	}
 	var resume *bool
 	if b, ok := args["resume"].(bool); ok {
 		resume = &b
