@@ -10,7 +10,7 @@ const choices = { harnesses: [
  {harness:'claude',available:true,harness_switch:true,models:Array.from({length:40},(_,i)=>({id:'model-'+i})),efforts:['low','medium','high']},
  {harness:'codex',available:true,harness_switch:true,models:[{id:'target-model',provider:'vendor'}],efforts:['low','high']},
  {harness:'offline',available:false,harness_switch:true,models:[],efforts:[]},
- {harness:'werk',available:true,harness_switch:false,models:[],efforts:[]}
+ {harness:'werk',available:true,harness_switch:false,models:[{id:'werk-model'},{id:'werk-other'}],efforts:[]}
 ]};
 const perm=A('dashboard-lead-permissions.js');
 const helpers=perm.slice(perm.indexOf('  function leadModelKey('),perm.indexOf('  function leadOptions('));
@@ -100,6 +100,18 @@ async function within(loc,w,h){const b=await loc.boundingBox();assert(b&&b.x>=7&
     assert.equal(await trigger.evaluate(e=>document.activeElement===e),true);
     await trigger.click();await page.locator('.lmenu-q').focus();await top.keyboard.press('Shift+Tab');assert.equal(await portal.isVisible(),false);
     assert.equal(await page.locator('#after').evaluate(e=>document.activeElement===e),true);
+    // The same composer adapter serves Main, Compact and Companion.
+    for (const backend of ['werk', 'claude']) {
+     await page.evaluate(backend=>{lead.st.backend=backend;lead.st.model=backend==='werk'?'werk-other':'model-0';leadDraw();},backend);
+     await trigger.click();await page.locator('.lmenu-model-trig').click();
+     assert.equal(await page.locator('[data-model-id=""]').count(),backend==='werk'?0:1,backend+' default model option');
+     if(backend==='werk') {
+      await page.locator('[data-model-id="werk-model"]').click();
+      await page.waitForFunction(()=>lead.st.model==='werk-model');
+      assert.deepEqual(posts.at(-1).body,{model:'werk-model'});
+     } else await top.keyboard.press('Escape');
+     await top.keyboard.press('Escape');
+    }
     await page.evaluate(()=>{lead.st.is_child=true;leadDraw();});assert.equal(await trigger.isDisabled(),true);
     await page.evaluate(()=>{lead.st.is_child=false;lead.st.can_control=false;leadDraw();});assert.equal(await trigger.isDisabled(),true);
     assert.match(await trigger.getAttribute('title'),/host machine/);

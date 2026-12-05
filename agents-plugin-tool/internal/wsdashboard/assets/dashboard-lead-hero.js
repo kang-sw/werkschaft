@@ -580,7 +580,7 @@
       if (hasT && H.tEffort && efforts.indexOf(H.tEffort) < 0) H.tEffort = evalue = "";
       H.mOff = off || !models.length;
       H.eOff = off || !efforts.length;
-      var items = [{ id: "", label: wsT("js.sup.default"), sub: wsT("js.lmenu.model.harness_default"), isDefault: true }];
+      var items = harness === "werk" ? [] : [{ id: "", label: wsT("js.sup.default"), sub: wsT("js.lmenu.model.harness_default"), isDefault: true }];
       models.forEach(function (m) {
         var entry = entries.filter(function (en) { return String(en.id) === m; })[0];
         var lbl = entry && entry.display_name || "";
