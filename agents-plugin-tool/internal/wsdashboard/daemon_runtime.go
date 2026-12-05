@@ -255,6 +255,7 @@ func (d *Daemon) Done() <-chan struct{} { return d.done }
 func (d *Daemon) Close() {
 	d.closeOnce.Do(func() {
 		close(d.stop)
+		d.closeMeetings()
 		d.cancelCompanionStudioStops()
 		d.boardAudits.close()
 		// The companion director's coalesce and idle timers stop with it.

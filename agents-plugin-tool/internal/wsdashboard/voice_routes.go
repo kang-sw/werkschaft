@@ -272,7 +272,7 @@ func (d *Daemon) handleVoice(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "capabilities", voiceOpenRouterModelsAction:
 		method = http.MethodGet
-	case "transcribe":
+	case "transcribe", "meeting/start", "meeting/stop", "meeting/keepalive":
 		method = http.MethodPost
 	default:
 		voiceError(w, http.StatusNotFound, "not_found")
@@ -302,6 +302,8 @@ func (d *Daemon) handleVoice(w http.ResponseWriter, r *http.Request) {
 		d.handleVoiceCapabilities(w, r)
 	case voiceOpenRouterModelsAction:
 		d.handleVoiceOpenRouterModels(w, r)
+	case "meeting/start", "meeting/stop", "meeting/keepalive":
+		d.handleVoiceMeeting(w, r, action)
 	default:
 		d.handleVoiceTranscribe(w, r)
 	}
@@ -464,12 +466,16 @@ func (d *Daemon) handleVoiceCapabilities(w http.ResponseWriter, _ *http.Request)
 }
 
 type voiceUpload struct {
-	audio       []byte
-	filename    string
-	contentType string
-	backend     string
-	model       string
-	language    string
+	audio                               []byte
+	filename                            string
+	contentType                         string
+	backend                             string
+	model                               string
+	language                            string
+	diarize                             bool
+	meetingID                           string
+	overlapMS, chunkStartMS, chunkEndMS float64
+	meetingTimingInvalid                bool
 }
 
 // readVoiceUpload reads the multipart upload strictly into memory using
@@ -512,7 +518,7 @@ func readVoiceUpload(w http.ResponseWriter, r *http.Request) (voiceUpload, int, 
 			up.audio = data
 			up.filename = strings.TrimSpace(part.FileName())
 			up.contentType = strings.TrimSpace(part.Header.Get("Content-Type"))
-		case "backend", "model", "language":
+		case "backend", "model", "language", "diarize", "meeting_id", "overlap_ms", "chunk_start_ms", "chunk_end_ms":
 			data, err := readBounded(part, maxVoiceFieldBytes)
 			_ = part.Close()
 			if err != nil {
@@ -526,6 +532,21 @@ func readVoiceUpload(w http.ResponseWriter, r *http.Request) (voiceUpload, int, 
 				up.model = val
 			case "language":
 				up.language = val
+			case "diarize":
+				up.diarize = val == "true"
+			case "meeting_id":
+				up.meetingID = val
+			default:
+				value, err := strconv.ParseFloat(val, 64)
+				up.meetingTimingInvalid = up.meetingTimingInvalid || err != nil
+				switch name {
+				case "overlap_ms":
+					up.overlapMS = value
+				case "chunk_start_ms":
+					up.chunkStartMS = value
+				case "chunk_end_ms":
+					up.chunkEndMS = value
+				}
 			}
 		default:
 			_, _ = io.Copy(io.Discard, io.LimitReader(part, maxVoiceFieldBytes+1))
@@ -863,6 +884,10 @@ func (d *Daemon) handleVoiceTranscribe(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		up.language = strings.Join(resolveVoiceLanguageHint(settings.Language, uiLanguage, settings.WorkflowLang), ",")
+	}
+	if up.diarize {
+		d.handleMeetingTranscribe(w, r, up)
+		return
 	}
 	target, status, code := d.resolveVoiceTarget(r.Context(), up.backend, up.model)
 	if code != "" {
