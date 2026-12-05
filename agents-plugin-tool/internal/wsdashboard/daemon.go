@@ -419,6 +419,8 @@ type Daemon struct {
 	convNonHostedReconciled map[string]bool
 	convBackfillWG          sync.WaitGroup
 	convBackfillClosed      bool // guarded by convBackfillMu; set before convBackfillWG.Wait
+	// insights owns an independent ring observer and Type 4 RAM aggregate.
+	insights *insightsHost
 	// companionPhone holds the in-memory 4-state embodiment & phone messenger store.
 	companionPhone CompanionPhoneStore
 	// companionAct fans out user messages and glass-knock events into blocked
