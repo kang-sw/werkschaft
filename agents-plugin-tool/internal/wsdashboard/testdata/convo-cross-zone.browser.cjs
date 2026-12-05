@@ -51,7 +51,10 @@ async function grip(loc) {
     return pt;
   }, 'a stable non-control header grip');
 }
-const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph/;
+// Clean checkouts without the optional text-file frontend asset render its
+// empty script slot as /s/. The init fallback below keeps that optional asset
+// from affecting dashboard behavior; ignore only this known empty-slot noise.
+const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|\/s\/(?:$|['"\s])/;
 const bad = m => m.type() === 'error' && !BASELINE.test(m.text() + ' ' + m.location().url);
 const tbar = (scope, name) => `${scope} section.topic[data-topic="${name}"] > .tophead > .tbar`;
 const galLeaves = page => page.evaluate(() => {
@@ -72,10 +75,24 @@ const convo = page => page.evaluate(() => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US', reducedMotion: 'reduce' });
     await context.addCookies([{ name: 'ws_dashboard_theme', value: 'dark', url: base }]);
     await context.addInitScript(() => {
+      window.WsTextFile = window.WsTextFile || {
+        isValidTextAttachmentName: () => false,
+        textAttachmentBaseName: s => s,
+        cleanTextFileName: s => s,
+        countTextFileLines: () => 0,
+        decodeUtf8PrefixTrimmed: () => '',
+        decodeUtf8Fatal: () => '',
+        skipTextFile: () => -1
+      };
+    });
+    await context.addInitScript(() => {
       try {
         if (localStorage.getItem('xz-seeded')) return;
         localStorage.setItem('xz-seeded', '1');
-        localStorage.setItem('ws.dashboard.cards.livesession', '{}');
+        localStorage.setItem('ws.dashboard.cards.livesession', JSON.stringify({
+          cards: [{ id: 'convo-cross-zone-card', kind: 'explorer', pinned: 0, data: {} }],
+          topics: [], gallery: { v: 1, active: null, pages: [], rev: 1 }
+        }));
         localStorage.removeItem('ws.dashboard.layout');
       } catch (e) { /* opaque-origin frames */ }
     });
@@ -417,12 +434,18 @@ const convo = page => page.evaluate(() => {
     await until(async () => (await convo(page)).tabs.length === 1, 'Conversation x removes user page');
     assert.equal(await page.locator('#bcol section.topic[data-topic="beta"]').count(), 1);
     assert.equal(await page.locator('#bcol section.topic[data-topic="beta"]').evaluate(el => !!el.closest('#bgal')), false);
-    const mirroredAlphaClose = page.locator('#conv-right-group .conv-dot-wrap:has(.gal-dot[data-pos="0"]) .conv-dot-close');
-    await mirroredAlphaClose.click();
-    await until(async () => (await galLeaves(page)).length === 0, 'board x removes user page');
-    assert.equal(await page.locator('#bcol section.topic[data-topic="alpha"]').count(), 1);
-    assert.equal(await page.locator('#bcol section.topic[data-topic="alpha"]').evaluate(el => !!el.closest('#bgal')), false);
-    done.push('mirrored conversation x closes/unpins a nonempty board page and returns its topic to the Main Board');
+    await page.locator('#bcol .bcard[data-card="convo-cross-zone-card"] .bc-pin').evaluate(b => b.click());
+    await until(async () => (await page.locator('#bgal .bcard[data-card="convo-cross-zone-card"] .bc-close').count()) === 1,
+      'pinned card shows its in-card close');
+    assert.equal(await page.locator('#conv-right-group .conv-dot-close').count(), 0,
+      'mirrored pinned-gallery items have no conversation close button');
+    const mirroredCardClose = page.locator('#bgal .bcard[data-card="convo-cross-zone-card"] .bc-close');
+    await mirroredCardClose.evaluate(b => b.click());
+    await until(async () => (await page.locator('#bgal .bcard[data-card="convo-cross-zone-card"] .bc-close').count()) === 0,
+      'in-card close removes the pinned card');
+    assert.equal(await page.locator('section.topic[data-topic="alpha"]').count(), 1,
+      'closing the pinned card preserves its topic');
+    done.push('mirrored pinned-gallery cards close through their in-card button while user conversation tabs retain x');
     assert.deepEqual(errors, [], 'no page or console errors');
     await context.close();
   } finally {
