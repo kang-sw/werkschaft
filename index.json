@@ -544,7 +544,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-05T14:43:52Z"
+        "touched_at": "2026-12-05T14:44:39Z",
+        "impl": {
+          "branch": "impl/develop/idiom-work-apply"
+        }
       }
     },
     "261205-feat-rig-studio-snapshot-pencil-markup-and-zoom": {
