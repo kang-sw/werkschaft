@@ -111,6 +111,7 @@
   function create(node, options) {
   var el = node, h = options || {}, rid = h.rid || doc.documentElement.getAttribute("data-rid") || "";
   var directoriesOnly = !!h.directoriesOnly, routeBase = h.routeBase || "/s/" + rid + "/", rootPending = false;
+  var mkdirAttempt = 0, mkdirBusy = false;
   var gen = 0, rootAttempt = 0, previewAttempt = 0, started = false, destroyed = false, listeners = [];
   var lists = {}, open = {}, sel = null, sels = [], anchor = null, cur = null, info = null, rootAbs = "";
   var marquee = null, skipEmptyClick = false;
@@ -218,6 +219,7 @@
   function switchTab(index) {
     if (destroyed || !tabs[index] || index === active) return;
     snapshot();
+    closeFolder(false);
     closePath(false);
     gen++; rootAttempt++; navAttempt++; rootPending = false;
     clearSearch(); closeMenu(false); closePop(false);
@@ -346,6 +348,7 @@
   }
   function navigate(path, selected, focusPath, navigation) {
     if (destroyed) return;
+    closeFolder(false);
     navigation = navigation || {};
     // Typed paths bypass storage sanitization and the listing cache: only
     // /fs/list may authorize them and return their canonical relative dir.
@@ -504,7 +507,65 @@
       if (key === current) ui.roots.value = path;
     });
   }
+  function canCreateFolder() {
+    return !destroyed && local() && (directoriesOnly || !!h.post) && !!info && !!lists[dir] && !rootPending;
+  }
+  function closeFolder(focus) {
+    mkdirAttempt++; mkdirBusy = false;
+    if (!ui.mkdir) return;
+    ui.mkdir.hidden = true; ui.mkdirName.disabled = ui.mkdirSubmit.disabled = false;
+    if (focus) ui.newFolder.focus();
+  }
+  function beginFolder() {
+    if (!canCreateFolder() || mkdirBusy) return;
+    clearSearch(); closeMenu(false); closePop(false);
+    ui.mkdir.hidden = false; ui.mkdirName.value = ""; ui.mkdirError.textContent = "";
+    ui.mkdirName.focus();
+  }
+  function submitFolder() {
+    if (!canCreateFolder() || mkdirBusy || ui.mkdir.hidden) return;
+    var name = ui.mkdirName.value;
+    if (!name.trim() || name === "." || name === ".." || /[\\/\x00]/.test(name)) {
+      ui.mkdirError.textContent = wsT("js.files.mkdir.invalid"); return;
+    }
+    var attempt = ++mkdirAttempt, g = gen, nav = navAttempt, parent = dir, root = rootAbs;
+    mkdirBusy = true; ui.mkdirName.disabled = ui.mkdirSubmit.disabled = true; ui.mkdirError.textContent = "";
+    function current() { return !destroyed && attempt === mkdirAttempt && g === gen && nav === navAttempt && root === rootAbs && parent === dir; }
+    function failed(err) {
+      if (!current()) return;
+      mkdirBusy = false; ui.mkdirName.disabled = ui.mkdirSubmit.disabled = false;
+      ui.mkdirError.textContent = wsT(err && err.status === 409 ? "js.files.mkdir.exists" : err && err.status === 400 ? "js.files.mkdir.invalid" : err && err.status === 403 ? "js.files.mkdir.refused" : "js.files.failed");
+      ui.mkdirName.focus();
+    }
+    var body = { dir: parent, name: name }; if (root) body.root = root;
+    fetch(routeBase + "fs/mkdir", {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+    }).then(function (r) {
+      if (r.ok) return;
+      return r.text().then(function (t) { throw { status: r.status }; });
+    }).then(function () {
+      if (!current()) return;
+      return listDir(parent).then(function (a) {
+        if (!current()) return;
+        lists[parent] = a; if (!parent) info = a;
+        var path = joinRel(parent, name);
+        // A newly created dot folder must remain visible under Hide dot files.
+        if (name.charAt(0) === ".") { view.dot = false; ui.vDot.checked = false; saveView(); }
+        if ((a.entries || []).some(function (e) { return e.name === name && e.ign; })) { view.ign = true; ui.vIgn.checked = true; saveView(); }
+        resetSelection(path); cur = path;
+        closeFolder(false); render(); persistTabs(); notify("selection");
+        var entry = Array.prototype.find.call(ui.directory.querySelectorAll(".fentry"), function (n) { return n.getAttribute("data-entry") === path; });
+        if (entry) { entry.scrollIntoView({ block: "nearest", inline: "nearest" }); entry.focus({ preventScroll: true }); }
+      }, function () {
+        if (!current()) return;
+        closeFolder(false); refresh(); toast(wsT("js.files.mkdir.refresh"));
+      });
+    }).catch(failed);
+  }
   function paintHead() {
+    ui.newFolder.hidden = !local() || (!directoriesOnly && !h.post);
+    ui.newFolder.disabled = !canCreateFolder();
     ui.rootBtn.disabled = directoriesOnly || !local();
     paintBrowseRoots();
     var name = info ? info.name || info.root : "";
@@ -594,6 +655,7 @@
   // applyRoot tries another root and keeps the current one when the server
   // refuses it ("" is the session root).
   function applyRoot(path) {
+    closeFolder(false);
     ui.rErr.textContent = "";
     // A candidate must not invalidate the active tree until accepted:
     // refusal still leaves its initial load and expansions usable.

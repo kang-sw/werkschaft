@@ -1,0 +1,101 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+)
+
+type fsMkdirRequest struct {
+	Root string `json:"root"`
+	Dir  string `json:"dir"`
+	Name string `json:"name"`
+}
+
+// handleFSMkdir creates one type-5 user filesystem entry. Validation performs
+// bounded path checks; the mutation is exactly one Mkdir, with no tree walk.
+func (d *Daemon) handleFSMkdir(w http.ResponseWriter, r *http.Request, replyID string) {
+	fail := func(status int, code, message string) {
+		writeJSON(w, status, map[string]string{"error": message, "code": code})
+	}
+	local, own := TrustedWrite(r)
+	if !local || !own || !localBrowseViewer(r) {
+		fail(http.StatusForbidden, "forbidden", "local same-origin access required")
+		return
+	}
+	if r.Method != http.MethodPost {
+		fail(http.StatusMethodNotAllowed, "method", "POST required")
+		return
+	}
+	var req fsMkdirRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	if err := dec.Decode(&req); err != nil {
+		fail(400, "invalid_request", "malformed request")
+		return
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		fail(400, "invalid_request", "malformed request")
+		return
+	}
+	if !uploadName(req.Name) || strings.TrimSpace(req.Name) == "" || windowsReserved(strings.NewReplacer("¹", "1", "²", "2", "³", "3").Replace(req.Name)) || strings.EqualFold(req.Name, ".git") || strings.ContainsFunc(req.Name, unicode.IsControl) {
+		fail(400, "invalid_name", "name must be a portable folder name")
+		return
+	}
+	raw := req.Root
+	if replyID != LocalBrowseAnchor {
+		if d.index == nil || !ValidReplyID(replyID) {
+			fail(404, "session", "unknown session")
+			return
+		}
+		s, ok := d.index.Session(replyID)
+		if !ok || s.Project == "" {
+			fail(404, "session", "unknown session")
+			return
+		}
+		if raw == "" {
+			raw = s.Project
+		}
+	}
+	deny := newDenySet()
+	root, ok := browseRootParam(deny, raw)
+	if !ok || len(req.Dir) > filesQueryMax {
+		fail(400, "invalid_root", "root must be an absolute accessible folder")
+		return
+	}
+	dir := req.Dir
+	if filepath.Clean(dir) == filepath.Clean(root) {
+		dir = ""
+	}
+	_, relDir, ok := containedDir(root, dir)
+	if !ok {
+		fail(400, "invalid_dir", "dir must be an existing folder inside root")
+		return
+	}
+	// Apply write denylist, .git, and startup-location rules to the resolved
+	// parent too; containedDir alone only establishes containment.
+	parent, guard, ok := fsWriteDest(w, deny, root, relDir)
+	if !ok {
+		return
+	}
+	target := filepath.Join(parent, req.Name)
+	if deny.lexical(target) || guard.blocks(target, false) {
+		fail(400, "denied", "folder path is protected")
+		return
+	}
+	if err := os.Mkdir(target, 0o755); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			fail(409, "exists", "a file or folder with this name already exists")
+		} else {
+			fail(400, "mkdir_failed", "folder could not be created")
+		}
+		return
+	}
+	realRoot, _ := filepath.EvalSymlinks(root)
+	rel, _ := filepath.Rel(realRoot, target)
+	writeJSON(w, http.StatusCreated, map[string]any{"name": req.Name, "path": target, "rel": filepath.ToSlash(rel), "dir": true})
+}

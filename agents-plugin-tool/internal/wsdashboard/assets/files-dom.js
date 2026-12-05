@@ -54,6 +54,12 @@
     ui.viewBtn.hidden = directoriesOnly;
     ui.openCard.addEventListener("click", function () { if (h.openCard) h.openCard(location()); else openCard(location()); });
     head.appendChild(ui.openCard);
+    ui.newFolder = iconBtn("folder-plus", wsT("js.files.mkdir"));
+    ui.newFolder.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2Z"/><path d="M12 10v6m-3-3h6"/></svg>';
+    ui.newFolder.classList.add("fnew-folder");
+    ui.newFolder.appendChild(mk("span", "", wsT("js.files.mkdir")));
+    ui.newFolder.addEventListener("click", beginFolder);
+
     if (directoriesOnly && h.roots) {
       ui.roots = mk("select", "froot-choices");
       ui.roots.setAttribute("aria-label", wsT("js.files.root.label"));
@@ -61,6 +67,23 @@
       ctl.appendChild(ui.roots);
     }
     ctl.appendChild(head); el.appendChild(bar);
+
+    ui.mkdir = mk("form", "fmkdir"); ui.mkdir.hidden = true;
+    ui.mkdirName = mk("input", "fpin"); ui.mkdirName.type = "text";
+    ui.mkdirName.autocomplete = "off"; ui.mkdirName.spellcheck = false;
+    ui.mkdirName.placeholder = wsT("js.files.mkdir.name");
+    ui.mkdirName.setAttribute("aria-label", wsT("js.files.mkdir.name"));
+    ui.mkdirSubmit = mk("button", "btn pr", wsT("js.files.mkdir.create")); ui.mkdirSubmit.type = "submit";
+    var cancelFolder = mk("button", "btn", wsT("js.files.mkdir.cancel")); cancelFolder.type = "button";
+    cancelFolder.addEventListener("click", function () { closeFolder(true); });
+    ui.mkdirError = mk("span", "fmkdir-error"); ui.mkdirError.setAttribute("role", "alert");
+    [ui.mkdirName, ui.mkdirSubmit, cancelFolder, ui.mkdirError].forEach(function (n) { ui.mkdir.appendChild(n); });
+    ui.mkdir.addEventListener("submit", function (e) { e.preventDefault(); submitFolder(); });
+    ui.mkdirName.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeFolder(true); }
+      if (e.key === "Enter") e.stopPropagation();
+    });
+    el.appendChild(ui.mkdir);
 
     var searchRow = mk("div", "fsrow"), row = mk("div", "fsr");
     var seg = mk("div", "fseg");
@@ -105,7 +128,7 @@
       var label = labels[viewModes.indexOf(value)], b = iconBtn(modeIcons[viewModes.indexOf(value)], label);
       b.addEventListener("click", function () { viewMode = value; if (value === "column") resetSelection(sel); renderDirectory(); persistTabs(); notify("selection"); });
       modes.appendChild(b); ui.modes.push(b);
-    }); searchRow.appendChild(modes); el.appendChild(searchRow);
+    }); searchRow.appendChild(modes); searchRow.appendChild(ui.newFolder); el.appendChild(searchRow);
     ui.workspace = mk("div", "fworkspace");
     ui.directory = mk("div", "fdirectory"); ui.directory.setAttribute("role", "listbox"); ui.directory.tabIndex = 0;
     ui.directory.setAttribute("aria-label", wsT("js.files.directory"));
@@ -406,6 +429,7 @@
     hidden: function () {
       if (destroyed) return;
       searchPaused = true;
+      closeFolder(false);
       closePath(false);
       endMarquee();
       clearTimeout(timer);
