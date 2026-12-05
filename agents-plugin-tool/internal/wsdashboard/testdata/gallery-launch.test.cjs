@@ -585,6 +585,28 @@ test('rejected loader retries and mount fallback cleans the stage', async () => 
   f.toggle(); await f.flush(); assert.equal(f.counts()[0], 2, 'fallback invalidates loader cache');
   f.ui.dispose(); delete global.localStorage;
 });
+test('scenery micro-chip lifts above dock via ResizeObserver when right gutter cannot fit localized chip', async () => {
+  const ros = [];
+  const s = scenery(true, null, null, w => {
+    w.ResizeObserver = class {
+      constructor(fn) { this.fn = fn; this.targets = []; ros.push(this); }
+      observe(e) { this.targets.push(e); }
+      disconnect() { this.targets = []; }
+    };
+  });
+  const bar = s.find('gl-scenery-bar');
+  s.host.clientWidth = 1240; bar.offsetWidth = 305;
+  s.toggle(); await s.flush();
+  assert.equal(s.host.hasAttribute('data-chip-above'), true, 'wide verbose chip lifts above dock at 1240px');
+  bar.offsetWidth = 190; ros[0].fn();
+  assert.equal(s.host.hasAttribute('data-chip-above'), false, 'compact chip settles in bottom-right gutter');
+  s.host.clientWidth = 1199; ros[0].fn();
+  assert.equal(s.host.hasAttribute('data-chip-above'), true, 'sub-1200px pane keeps chip above dock');
+  s.toggle();
+  assert.equal(s.host.hasAttribute('data-chip-above'), false, 'scenery OFF clears data-chip-above');
+  assert.equal(ros[0].targets.length, 0, 'scenery OFF disconnects ResizeObserver');
+  s.ui.dispose(); delete global.localStorage;
+});
 
 test('weather adapter preserves units, solar local clocks and precipitation defaults', () => {
   const {adaptState} = require('../assets/gal-launch-weather.js');

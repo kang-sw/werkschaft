@@ -145,6 +145,7 @@ const convo = page => page.evaluate(() => {
       'conversation scenery backdrop spans the conversation viewport: ' + JSON.stringify(launchAndDots));
     assert.ok(launchAndDots.convPlus.height >= 23.5 && launchAndDots.convPlus.height <= 24.5,
       'active conversation + keeps the rail active height: ' + JSON.stringify(launchAndDots));
+    await page.locator('#bgal .gal-dot.main').click();
     await tab.setViewportSize({ width: 460, height: 900 });
     await until(() => page.evaluate(() => {
       const plus = document.querySelector('#conv-plus'), wrap = plus.querySelector('.gl-wrap');
@@ -160,7 +161,6 @@ const convo = page => page.evaluate(() => {
     if (shots) await tab.screenshot({ path: shots + '/live-dark-convo-launcher-460.png' });
     await tab.setViewportSize({ width: 1440, height: 900 });
     await page.locator('#conv-sys-group [data-tab-id="main"]').click();
-    await page.locator('#bgal .gal-dot.main').click();
     await until(() => page.evaluate(() => document.querySelector('#conv-tab-add').getBoundingClientRect().height <= 22.1), 'conversation + inactive height settles');
     const inactivePlus = await page.evaluate(() => {
       const railPlus = document.querySelector('#bgal .gal-dot.empty');

@@ -13,9 +13,18 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
   const errors=[];
   const {tab,page}=await open(context,errors);
   await plusDot(page).click();
-  // Use the shipped assets in the live document, with bounded width and callbacks.
-  // Existing dashboard nodes remain mounted but hidden; no application state is changed.
+  // Isolate the live framed document from the shell chrome so the top-level
+  // rail/topbar never intercept probe pointer events or paint over captures.
+  await tab.evaluate(()=>{
+    for(const child of document.body.children) if(child.tagName!=='SCRIPT'&&!child.classList.contains('frames')) child.style.display='none';
+    const frames=document.querySelector('.frames');
+    if(frames) Object.assign(frames.style,{inset:'0',bottom:'0',zIndex:'1'});
+  });
   await page.evaluate(()=>{
+    // Tear down the hidden whiteboard rail controller so its ResizeObserver
+    // on the hidden #bcol does not contaminate the isolated probe benchmark
+    // or idle-frame count.
+    window.wbRail?.off?.();
     for(const child of document.body.children) if(child.tagName!=='SCRIPT') child.style.display='none';
     const host=document.createElement('div'); host.id='dock-probe'; host.className='gal-plus';
     host.setAttribute('data-active','');
@@ -25,12 +34,13 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
   });
   const host=page.locator('#dock-probe'), dock=host.locator('.gl-dock'), chip=host.locator('.gl-scenery-bar');
   const table=lang=>JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../wsi18n/tables/'+lang+'.json'),'utf8'));
+  const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   async function mount(lang,theme,width,bg,tools) {
     await page.evaluate(({strings,theme,width,bg,tools})=>{
-      window.__dockUI?.dispose(); localStorage.removeItem('ws.gallery.scenery.v1');
+      window.__dockUI?.dispose(); window.__dockHandle=null; localStorage.removeItem('ws.gallery.scenery.v1');
       document.documentElement.setAttribute('data-theme',theme);
       const host=document.getElementById('dock-probe'); host.style.width=width+'px';
-      window.__dockHour=bg==='night'?23:bg==='dusk'?18:12;
+      window.__dockHour=bg==='night'?23:bg==='dusk'?19:12;
       window.__dockUI=WsGalLaunch.attach({host,t:k=>strings[k]||k,icon:n=>WsCards.icon(n),
         globalEnabled:true,onTerm:p=>{window.__dockLaunch.push(p);return {id:'term'};},
         onFiles:p=>({id:'files'}),onWeb:p=>({id:'web'}),
@@ -40,7 +50,11 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
         loadScenery:async url=>{
           const m=await import(url);
           return {mount:options=>{
-            window.__dockHandle=m.mount({...options,now:()=>new Date(2026,11,5,window.__dockHour,0)});
+            const origRaf=window.requestAnimationFrame.bind(window);
+            window.__sceneryRafCount=0;
+            window.__dockHandle=m.mount({...options,
+              raf:fn=>origRaf(t=>{window.__sceneryRafCount++;fn(t);}),
+              now:()=>new Date(2026,11,5,window.__dockHour,0)});
             return window.__dockHandle;
           }};
         }});
@@ -49,6 +63,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
       await host.locator('.gl-scenery-toggle').click();
       await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.dataset.sceneryFrames>0);
     }
+    await settle();
   }
   async function geometry(width,count=4) {
     const v=await host.evaluate(el=>{
@@ -63,49 +78,71 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
     assert.equal(v.cards.length,count);
     assert.equal(new Set(v.cards.map(r=>Math.round(r.x))).size,Math.min(count,width<520?2:4),'symmetric columns');
     assert.deepEqual(v.labels,[],'no labels wrap, truncate or overflow at '+width);
-    assert.equal(v.overlap,false,'dock and scenery chip never overlap');
+    assert.equal(v.overlap,false,'dock and scenery chip never overlap at '+width+': dock='+JSON.stringify(v.d)+' chip='+JSON.stringify(v.c));
     assert.equal(v.border,'0px','no resting dashed host border');
     assert(v.cards.every(r=>r.x>=0 && r.right<=width+1),'all cards inside the host');
     return v;
   }
   const metrics=[];
-  for(const lang of ['ko','en','de']) for(const theme of ['dark','light']) for(const width of [1240,680,460]) for(const bg of ['day','dusk','night','off']) {
-    await mount(lang,theme,width,bg);
-    const g=await geometry(width);
-    assert.equal(await host.locator('.gl-presets,.gl-hint').count(),0);
-    if(bg==='off') assert.equal(await dock.evaluate(el=>getComputedStyle(el).backdropFilter),'none','OFF has no blur');
-    else assert(g.d.y>400,'scenery dock leaves the central panorama open');
-    const before=await dock.boundingBox();
-    await host.locator('[data-tool=files]').hover();
-    assert.equal((await dock.boundingBox()).height,before.height,'hover never changes dock height');
-    await page.evaluate(()=>window.__dockUI.setTarget('global'));
-    await geometry(width);
-    const term=host.locator('[data-tool=term]');
-    assert.equal(await term.getAttribute('aria-disabled'),'true');
-    assert.equal(await term.getAttribute('disabled'),null);
-    assert.equal(await term.getAttribute('data-launch'),null);
-    const launched=await page.evaluate(()=>window.__dockLaunch.length);
-    // aria-disabled is intentional: bypass Playwright's enabled check, retain a real pointer click.
-    await term.click({force:true});
-    assert.equal(await page.evaluate(()=>window.__dockLaunch.length),launched);
-    assert.equal(await page.evaluate(()=>window.__dockToast.at(-1)),table(lang)['js.pins.launch.session_only.toast']);
-    await page.evaluate(()=>window.__dockUI.focus());
-    assert.equal(await term.evaluate(el=>el===document.activeElement),false);
-    if(dir && lang==='ko') {
-      await tab.mouse.move(2000,900);
-      await host.screenshot({path:path.join(dir,'live-global-'+theme+'-'+width+'-'+bg+'.png')});
-    }
-    await page.evaluate(()=>window.__dockUI.setTarget('session'));
-    if(dir) {
-      await tab.mouse.move(2000,900);
-      await host.screenshot({path:path.join(dir,'live-'+lang+'-'+theme+'-'+width+'-'+bg+'.png')});
-      if(lang==='ko'&&bg==='day') {
-        await page.evaluate(()=>{document.documentElement.setAttribute('data-bdrag','');document.getElementById('dock-probe').classList.add('drop');});
-        await host.screenshot({path:path.join(dir,'live-drag-'+theme+'-'+width+'.png')});
-        await page.evaluate(()=>{document.documentElement.removeAttribute('data-bdrag');document.getElementById('dock-probe').classList.remove('drop');});
+  for(const lang of ['ko','en','de']) {
+    const strings=table(lang);
+    await mount(lang,'dark',1240,'off');
+    for(const bg of ['off','day','dusk','night']) {
+      if(bg==='day') {
+        await page.evaluate(()=>{window.__dockHour=12;});
+        await host.locator('.gl-scenery-toggle').click();
+        await page.waitForFunction(()=>+document.querySelector('#dock-probe canvas')?.dataset.sceneryFrames>0);
+      } else if(bg==='dusk'||bg==='night') {
+        await page.evaluate(hour=>{window.__dockHour=hour;window.__dockHandle.applyWeatherState(null);},bg==='night'?23:19);
+      }
+      for(const theme of ['dark','light']) for(const width of [1240,680,460]) {
+        await page.evaluate(({theme,width})=>{
+          document.documentElement.setAttribute('data-theme',theme);
+          document.getElementById('dock-probe').style.width=width+'px';
+          window.__dockUI.setTarget('session');
+        },{theme,width});
+        await tab.mouse.move(2000,900);
+        await settle();
+        const g=await geometry(width);
+        assert.equal(await host.locator('.gl-presets,.gl-hint').count(),0);
+        if(bg==='off') assert.equal(await dock.evaluate(el=>getComputedStyle(el).backdropFilter),'none','OFF has no blur');
+        else assert(g.d.y>400,'scenery dock leaves the central panorama open');
+        const before=await dock.boundingBox();
+        await host.locator('[data-tool=files]').hover();
+        assert.equal((await dock.boundingBox()).height,before.height,'hover never changes dock height');
+        await page.evaluate(()=>window.__dockUI.setTarget('global'));
+        await tab.mouse.move(2000,900);
+        await settle();
+        await geometry(width);
+        const term=host.locator('[data-tool=term]');
+        assert.equal(await term.getAttribute('aria-disabled'),'true');
+        assert.equal(await term.getAttribute('disabled'),null);
+        assert.equal(await term.getAttribute('data-launch'),null);
+        const launched=await page.evaluate(()=>window.__dockLaunch.length);
+        // aria-disabled is intentional: bypass Playwright's enabled check, retain a real pointer click.
+        await term.click({force:true});
+        assert.equal(await page.evaluate(()=>window.__dockLaunch.length),launched);
+        assert.equal(await page.evaluate(()=>window.__dockToast.at(-1)),strings['js.pins.launch.session_only.toast']);
+        await page.evaluate(()=>window.__dockUI.focus());
+        assert.equal(await term.evaluate(el=>el===document.activeElement),false);
+        if(dir && lang==='ko') {
+          await tab.mouse.move(2000,900); await settle();
+          await host.screenshot({path:path.join(dir,'live-global-'+theme+'-'+width+'-'+bg+'.png')});
+        }
+        await page.evaluate(()=>window.__dockUI.setTarget('session'));
+        if(dir) {
+          await tab.mouse.move(2000,900); await settle();
+          await host.screenshot({path:path.join(dir,'live-'+lang+'-'+theme+'-'+width+'-'+bg+'.png')});
+          if(lang==='ko'&&bg==='day') {
+            await page.evaluate(()=>{document.documentElement.setAttribute('data-bdrag','');document.getElementById('dock-probe').classList.add('drop');});
+            await settle();
+            await host.screenshot({path:path.join(dir,'live-drag-'+theme+'-'+width+'.png')});
+            await page.evaluate(()=>{document.documentElement.removeAttribute('data-bdrag');document.getElementById('dock-probe').classList.remove('drop');});
+          }
+        }
+        metrics.push({lang,theme,width,bg,dock:g.d,chip:g.c});
       }
     }
-    metrics.push({lang,theme,width,bg,dock:g.d,chip:g.c});
   }
   for(const tools of [['one'],['one','two'],['one','two','three'],['one','two','three','four','five']]) for(const width of [680,460]) {
     await mount('en','dark',width,'off',tools); await geometry(width,tools.length);
@@ -144,12 +181,21 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
   await cdp.detach();
   await host.locator('.gl-scenery-toggle').click();
   assert.equal(await host.locator('canvas').count(),0,'OFF releases the rendering context');
-  const offCallbacks=await page.evaluate(()=>new Promise(resolve=>{
-    let calls=0;const original=requestAnimationFrame;
-    window.requestAnimationFrame=fn=>original.call(window,t=>{calls++;fn(t);});
-    setTimeout(()=>{window.requestAnimationFrame=original;resolve(calls);},250);
+  const offProbe=await page.evaluate(()=>new Promise(resolve=>{
+    let calls=0;const stacks=[];const orig=window.requestAnimationFrame;
+    const sceneryBefore=window.__sceneryRafCount||0;
+    window.requestAnimationFrame=fn=>{
+      if(stacks.length<5) stacks.push((new Error('raf')).stack);
+      return orig.call(window,t=>{calls++;fn(t);});
+    };
+    setTimeout(()=>{
+      window.requestAnimationFrame=orig;
+      resolve({calls,sceneryCalls:(window.__sceneryRafCount||0)-sceneryBefore,stacks});
+    },250);
   }));
-  assert.equal(offCallbacks,0,'settled OFF document is frame-free');
+  const offCallbacks=offProbe.calls;
+  assert.equal(offProbe.sceneryCalls,0,'OFF scenery handle schedules zero rAF');
+  assert.equal(offCallbacks,0,'settled OFF document is frame-free; stacks:\n'+offProbe.stacks.join('\n---\n'));
   assert.equal(await dock.evaluate(el=>getComputedStyle(el).backdropFilter),'none');
   if(dir) fs.writeFileSync(path.join(dir,'evidence.json'),JSON.stringify({metrics,bench,offCallbacks},null,2)+'\n');
   console.log('Terrace Dock benchmark '+JSON.stringify({bench,offCallbacks}));
@@ -166,7 +212,18 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
       await ref.locator('[data-ctl=theme] [data-v='+theme+']').click();
       await ref.locator('[data-ctl=w] [data-v='+w+']').click();
       await ref.locator('[data-ctl=bg] [data-v='+bg+']').click();
+      await ref.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       await ref.locator('.gal-plus').screenshot({path:path.join(dir,'reference-'+theme+'-'+width+'-'+bg+'.png')});
+      if(bg==='day') {
+        await ref.locator('#scope [data-v=global]').click();
+        await ref.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        await ref.locator('.gal-plus').screenshot({path:path.join(dir,'reference-global-'+theme+'-'+width+'-day.png')});
+        await ref.locator('#scope [data-v=session]').click();
+        await ref.locator('[data-ctl=st] [data-v=drag]').click();
+        await ref.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        await ref.locator('.gal-plus').screenshot({path:path.join(dir,'reference-drag-'+theme+'-'+width+'.png')});
+        await ref.locator('[data-ctl=st] [data-v=base]').click();
+      }
     }
     await ref.close();
   }

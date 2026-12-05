@@ -9,7 +9,7 @@
     return c.p&&(f||c.u===u)?c.p:(c.u=u,c.p=Promise.resolve().then(()=>f?f(u):import(u)).then(m=>m||(c.p=null),()=>(c.p=null)));
   }
   function attachSc(host,wrap,t,o,onEnd){
-    var on,dead,ep=0,h,bg,mo,io,gal,obs,see=1,loc={},C="gl-scenery-",H={"aria-hidden":"true"};
+    var on,dead,ep=0,h,bg,mo,io,ro,gal,obs,see=1,loc={},C="gl-scenery-",H={"aria-hidden":"true"};
     var bar=mk("div",C+"bar"),tog=mkBtn(C+"pill "+C+"toggle"),rsd=mkBtn(C+"pill "+C+"reseed",t("js.pins.launch.scenery.reseed"));
     rsd.hidden=true;bar.appendChild(tog);bar.appendChild(rsd);wrap.appendChild(bar);
     var R=()=>doc.documentElement,has=(e,a)=>e&&e.hasAttribute&&e.hasAttribute(a),bgal=()=>gal||(host.closest&&host.closest("#bgal"));
@@ -20,27 +20,35 @@
       var s=host.style,f=s&&(s.getPropertyValue?s.getPropertyValue("--gal-off"):s["--gal-off"]),b=bgal();
       return !!(!doc.hidden&&!has(R(),"data-animation-paused")&&has(host,"data-active")&&!host.inert&&!has(host,"inert")&&(!f||/^\s*(0|0px|0%)\s*$/.test(f))&&!(b&&(b.inert||GA.some(a=>has(b,a))))&&see);
     };
+    var fitChip=()=>{
+      if(!on||dead){host.removeAttribute("data-chip-above");return;}
+      var w=host.clientWidth,bw=bar.offsetWidth;
+      if(!w||!bw)return;
+      if(w<1200||(w-Math.min(w-32,720))/2<bw+28)host.setAttribute("data-chip-above","");
+      else host.removeAttribute("data-chip-above");
+    };
     var weather=win("WsGalLaunchWeather"),bridge=weather&&weather.attach({host,bar,t});
     var sync=()=>{var active=vis();if(on&&!dead){if(active)host.removeAttribute("data-scenery-paused");else host.setAttribute("data-scenery-paused","");}if(bridge)bridge.sync(!!on&&!dead&&active,h);if(h&&!dead){if(!gal&&mo)ob(gal=bgal(),GA);h.setActive(active);}};
     function watch(v){
       if(!obs!==v)return;obs=v;
       var m=v?"addEventListener":"removeEventListener",ev=(x,n,f)=>x&&x[m]&&x[m](n,f);
       ev(doc,"ws-page-visibility",sync);ev(doc,"visibilitychange",sync);ev(W,"pagehide",onEnd);
-      if(!v)return mo&&mo.disconnect(),io&&io.disconnect(),mo=io=gal=null;
-      var MO=win("MutationObserver"),IO=win("IntersectionObserver");
+      if(!v)return mo&&mo.disconnect(),io&&io.disconnect(),ro&&ro.disconnect(),mo=io=ro=gal=null;
+      var MO=win("MutationObserver"),IO=win("IntersectionObserver"),RO=win("ResizeObserver");
       if(MO){mo=new MO(sync);ob(host,["data-active","inert","style"]);ob(R(),["data-animation-paused"]);ob(gal=bgal(),GA);}
+      if(RO){ro=new RO(fitChip);ro.observe(host);ro.observe(bar);}
       if(IO){see=0;(io=new IO(es=>{var e=es.find(x=>x.target===host);if(e)see=!!e.isIntersecting;sync();})).observe(host);}
     }
     function clear(u){
       bridge&&bridge.sync(false,null);watch(false);if(h){try{h.dispose&&h.dispose();}catch(e){}h=null;}
       if(bg){bg.remove?bg.remove():host.children&&host.children.splice(host.children.indexOf(bg),1);bg=null;}
-      host.removeAttribute("data-scenery");host.removeAttribute("data-scenery-paused");if(u){on=0;ui(0);}
+      host.removeAttribute("data-scenery");host.removeAttribute("data-scenery-paused");host.removeAttribute("data-chip-above");if(u){on=0;ui(0);}
     }
     function set(v,save){
       if(dead)return;if(save)ls(v);on=!!v;var my=++ep,ok=()=>on&&!dead&&my===ep,fail=()=>{(o.loadScenery?loc:scC).p=null;ep++;clear(1);};
       if(!on)return clear(1);ui(1);if(bg)return;
       host.setAttribute("data-scenery","");bg=mk("div",C+"bg",null,H);bg.appendChild(mk("canvas",C+"canvas",null,H));
-      host.insertBefore?host.insertBefore(bg,wrap):host.appendChild(bg);watch(true);
+      host.insertBefore?host.insertBefore(bg,wrap):host.appendChild(bg);watch(true);fitChip();
       var r=R(),u=r&&r.getAttribute?r.getAttribute("data-gallery-scenery-module"):"";
       loadSc(u,o.loadScenery,loc).then(mod=>{
         if(!ok())return;if(!mod||typeof mod.mount!=="function")return fail();
