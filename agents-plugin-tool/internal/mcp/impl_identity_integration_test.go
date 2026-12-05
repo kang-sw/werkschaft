@@ -79,6 +79,7 @@ func TestImplIdentityResolveProvisionRouteIntegration(t *testing.T) {
 
 			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 			server := NewServer(root, "test")
+			ordinaryToolInventory(t, server)
 			key, err := server.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 			if err != nil {
 				t.Fatal(err)

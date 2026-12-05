@@ -158,6 +158,7 @@ func TestDaemonControlOptInGatingPersistedAndEffective(t *testing.T) {
 		t.Run(tc.backend, func(t *testing.T) {
 			// 1. Default OFF: omitted from tools/list (and agy DirectTools), refused on call.
 			sOff, fOff := hostedBackendConnection(t, tc.backend, regs)
+			ordinaryToolInventory(t, sOff)
 			defer sOff.Close()
 			hostOff := &fakeDaemonControlHost{resp: wsdashboard.DaemonCurlResponse{Status: 200, Body: "ok"}}
 			sOff.daemonControl = hostOff
@@ -190,6 +191,7 @@ func TestDaemonControlOptInGatingPersistedAndEffective(t *testing.T) {
 
 			// 3. Opted in at attach (persisted=true && effective=true): listed & callable.
 			sOn, fOn := hostedBackendConnection(t, tc.backend, regs)
+			ordinaryToolInventory(t, sOn)
 			defer sOn.Close()
 			recOn, _ := fOn.records.RecordByReplyID(sOn.conversation)
 			recOn.DashboardControlAccess = true
@@ -364,6 +366,7 @@ func TestDaemonControlHostedRenderAndLeadToolNames(t *testing.T) {
 
 	// Agy HostedRender includes daemon_* [direct] ONLY when the lead opted in.
 	setupWorkflowManualNoteEnv(t)
+	ordinaryToolInventory(t, NewServer("", "test"))
 	root := t.TempDir()
 	initGit(t, root)
 	key, err := NewAgentKeyStore().MintLead(root)
@@ -413,6 +416,7 @@ func TestDaemonControlHostedRenderAndLeadToolNames(t *testing.T) {
 func TestDaemonControlTabsDOMAndUIDispatchAndErrors(t *testing.T) {
 	regs := descriptorRegistrations()
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
+	ordinaryToolInventory(t, s)
 	defer s.Close()
 	rec, _ := f.records.RecordByReplyID(s.conversation)
 	rec.DashboardControlAccess = true
@@ -500,6 +504,7 @@ func TestDaemonControlCompanionWorkAutoGrantAndIsolation(t *testing.T) {
 	} {
 		t.Run(tc.backend, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, tc.backend, regs)
+			ordinaryToolInventory(t, s)
 			defer s.Close()
 			// Companion-work record with DashboardControlAccess=false and
 			// dashboardControlEffective=false must STILL be auto-granted ws/daemon.*.
@@ -597,6 +602,7 @@ func TestDaemonControlCompanionWorkAutoGrantAndIsolation(t *testing.T) {
 	// 4. Agy RenderLeadManual auto-grants daemon_* [direct] for companion-work
 	// even with DashboardControlAccess=false, and blocks companion-body even with DashboardControlAccess=true.
 	setupWorkflowManualNoteEnv(t)
+	ordinaryToolInventory(t, NewServer("", "test"))
 	root := t.TempDir()
 	initGit(t, root)
 	key, err := NewAgentKeyStore().MintLead(root)
@@ -714,6 +720,7 @@ func TestDaemonRequestPermissionExposureAndRefusal(t *testing.T) {
 		t.Run(tc.backend, func(t *testing.T) {
 			// 1. Default OFF: omitted from tools/list and refused.
 			sOff, fOff := hostedBackendConnection(t, tc.backend, regs)
+			ordinaryToolInventory(t, sOff)
 			defer sOff.Close()
 			hostOff := &fakeDaemonControlHost{
 				permResp: wsdashboard.DaemonPermissionResult{Approved: true, GrantedTTLSec: 300, Scopes: []string{"daemon.ui:click_ref"}, ExpiresAt: 1733100300000},
@@ -745,6 +752,7 @@ func TestDaemonRequestPermissionExposureAndRefusal(t *testing.T) {
 
 			// 3. Opted-in top-level lead: listed and callable.
 			sOn, fOn := hostedBackendConnection(t, tc.backend, regs)
+			ordinaryToolInventory(t, sOn)
 			defer sOn.Close()
 			recOn, _ := fOn.records.RecordByReplyID(sOn.conversation)
 			recOn.DashboardControlAccess = true

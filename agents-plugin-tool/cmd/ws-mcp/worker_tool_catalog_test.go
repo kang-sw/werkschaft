@@ -23,6 +23,7 @@ func TestWorkerToolCatalogRendererUsesWorkerAuthority(t *testing.T) {
 	}
 	render := mcp.HostedRender{Harness: "claude"}
 	allowed := []string{"doc", "do", "git.diff", "git.commit", "workflow_manual"}
+	ordinaryCLIInventory(t, "")
 	off, err := renderWorkerToolCatalog(render, root, key, allowed, wsagent.PermissionReadOnly)
 	if err != nil || off != "" {
 		t.Fatalf("%q %v", off, err)

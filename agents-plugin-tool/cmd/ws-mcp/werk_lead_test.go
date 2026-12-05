@@ -83,6 +83,7 @@ func TestWerkHostedLeadProviders(t *testing.T) {
 	} {
 		t.Run(string(tc.id), func(t *testing.T) {
 			f := newWerkDaemonFixture(t)
+			ordinaryCLIInventory(t, f.home)
 			source := werkLeadCredential{requests: make(chan wscred.Request, 8)}
 			f.credential = source
 			var calls atomic.Int32

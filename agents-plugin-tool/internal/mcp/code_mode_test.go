@@ -19,15 +19,26 @@ import (
 
 func TestCodeModeDefaultAndLatch(t *testing.T) {
 	s, _ := doTestServer(t)
-	if s.codeModeEnabled() {
-		t.Fatal("default must be off")
+	if !s.codeModeEnabled() {
+		t.Fatal("default must be on")
 	}
 	resolver := s.sessionResolver("", builtinConfigDefaults())
+	if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "off", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.codeModeEnabled() {
+		t.Fatal("live connection changed after disk edit")
+	}
+	optedOut := newCallTestServer(s.root)
+	defer optedOut.Close()
+	if optedOut.codeModeEnabled() {
+		t.Fatal("explicit off must opt out")
+	}
 	if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
-	if s.codeModeEnabled() {
-		t.Fatal("live connection changed after disk edit")
+	if optedOut.codeModeEnabled() {
+		t.Fatal("opt-out latch changed")
 	}
 	fresh := newCallTestServer(s.root)
 	defer fresh.Close()
@@ -75,9 +86,9 @@ func TestCodeModeHostedDiscoveryAndCall(t *testing.T) {
 		for _, on := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%v", backend, on), func(t *testing.T) {
 				s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
-				if on {
+				{
 					r := s.sessionResolver(f.hosted, builtinConfigDefaults())
-					if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+					if err := r.Set(wsconfig.ItemMCPCodeMode+".all", map[bool]string{true: "on", false: "off"}[on], wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -342,6 +353,9 @@ func TestCodeModeHarnessArrivesAfterInitialize(t *testing.T) {
 	s, _ := doTestServer(t)
 	s.sessionHarness = ""
 	r := s.sessionResolver("", builtinConfigDefaults())
+	if err := r.Set(wsconfig.ItemMCPCodeMode+".all", "off", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Set(wsconfig.ItemMCPCodeMode+".claude", "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
@@ -530,6 +544,28 @@ func TestCodeModeWorkerConnectionSessionAndRepoScopes(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// Explicit opt-outs keep the same scope and harness resolution on upgrade.
+func TestCodeModeOffAcrossScopesAndHarnesses(t *testing.T) {
+	for _, harness := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk"} {
+		for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeRepo, wsconfig.ScopeProject, wsconfig.ScopeSession} {
+			t.Run(harness+"/"+string(scope), func(t *testing.T) {
+				s, key := doTestServer(t)
+				s.sessionHarness = harness
+				if !s.resolveCodeMode(key) {
+					t.Fatal("builtin must be on")
+				}
+				r := s.sessionResolver(key, builtinConfigDefaults())
+				if err := r.Set(wsconfig.ItemMCPCodeMode+"."+harness, "off", wsconfig.SetOptions{ExplicitScope: scope, SessionKey: key}); err != nil {
+					t.Fatal(err)
+				}
+				if s.resolveCodeMode(key) {
+					t.Fatal("explicit off ignored")
+				}
+			})
 		}
 	}
 }

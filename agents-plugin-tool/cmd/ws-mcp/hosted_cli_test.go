@@ -127,7 +127,8 @@ func pathWithin(path, root string) bool {
 }
 
 func TestHostedCLIExistingShapesAndOldHello(t *testing.T) {
-	hello := cliHello(t) // No stdin or project_root: an older hello still works.
+	hello := cliHello(t)
+	ordinaryCLIInventory(t, hello.Env["WS_CONFIG_HOME"]) // No stdin or project_root: an older hello still works.
 	for _, tc := range []struct {
 		args     []string
 		contains string
@@ -163,6 +164,8 @@ func TestHostedCLIConcurrentCallerIsolation(t *testing.T) {
 	a, b := cliHello(t), cliHello(t)
 	a.Env["WS_MCP_NO_AGENT"], a.Env["WS_MCP_ALLOWED_TOOLS"] = "1", "runtime.read"
 	b.Env["WS_MCP_ALLOWED_TOOLS"] = "project_tree"
+	ordinaryCLIInventory(t, a.Env["WS_CONFIG_HOME"])
+	ordinaryCLIInventory(t, b.Env["WS_CONFIG_HOME"])
 	a.Env["WS_MCP_CONFIG_MANIFESTS"] = writeProxyTestManifest(t, false)
 	a.Env["WS_MAILBOX"] = "first@machine"
 	b.Env["WS_MAILBOX"] = "second@machine"

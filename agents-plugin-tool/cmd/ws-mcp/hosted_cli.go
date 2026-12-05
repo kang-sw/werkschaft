@@ -234,11 +234,11 @@ func (c *hostedCLI) run() int {
 		input := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n" +
 			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` + "\n" +
 			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"runtime.read","arguments":{}}}` + "\n" +
-			`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"project_tree","arguments":{}}}` + "\n"
+			`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"doc","arguments":{"tool":"project_tree"}}}` + "\n"
 		if err := server.ServeStdio(c.ctx, strings.NewReader(input), &responses); err != nil {
 			return c.failed("smoke", err)
 		}
-		for _, want := range []string{"runtime.read", "project_tree", "ai-docs/"} {
+		for _, want := range []string{"doc", "project_tree", "inputSchema", "version:"} {
 			if !strings.Contains(responses.String(), want) {
 				return c.failed("smoke", fmt.Errorf("stdio smoke response missing %q", want))
 			}

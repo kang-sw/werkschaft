@@ -116,6 +116,8 @@ func TestHostedServersReadOnlyTheirOwnEnvironment(t *testing.T) {
 	}, writeManifest(t, "beta.json", `{"schema_version":1,"namespace":"beta.","keys":[{"key":"beta.label","type":"string","default":"World","description":"d"}]}`))
 
 	// tools/list: allowlist and namespace come from each server's own env.
+	ordinaryToolInventory(t, alpha.server)
+	ordinaryToolInventory(t, beta.server)
 	alphaList := callToolsList(t, alpha.server)
 	betaList := callToolsList(t, beta.server)
 	if strings.Contains(alphaList, `"git.log"`) || !strings.Contains(alphaList, `"git.status"`) {

@@ -170,6 +170,7 @@ func TestGitFollowupsListedAndSessionKeyed(t *testing.T) {
 		t.Fatal("git.followups must require a session_key")
 	}
 	server, _, _ := followupsFixture(t)
+	ordinaryToolInventory(t, server)
 	listResp := callToolsList(t, server)
 	if !toolNameListed(t, listResp, "git.followups") {
 		t.Fatalf("tools/list missing git.followups: %s", listResp)

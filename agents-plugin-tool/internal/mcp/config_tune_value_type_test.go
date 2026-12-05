@@ -18,6 +18,7 @@ func TestConfigTuneValueSchemaIsStringOrObject(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	list := callToolsList(t, server)
 	props := toolPropertiesByName(t, list, "config.tune")
 	value, ok := props["value"].(map[string]any)

@@ -346,6 +346,7 @@ func TestCallRequiresDescriptorOptIn(t *testing.T) {
 
 func TestCallDefinitionSize(t *testing.T) {
 	s, _ := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
+	ordinaryToolInventory(t, s)
 	defer s.Close()
 	for _, tool := range listedToolSizes(t, s) {
 		if tool.name == "call" {

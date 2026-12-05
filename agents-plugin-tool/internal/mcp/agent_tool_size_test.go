@@ -30,7 +30,14 @@ func TestAgentToolDefinitionSize(t *testing.T) {
 				t.Setenv(wsagent.EnvPiToken, "size-test-token")
 				t.Setenv(wsagent.EnvPiEndpoint, "http://127.0.0.1:1")
 			}
-			f := agentLeadFixture(t, manifests, agents)
+			setupMailboxTestEnv(t)
+			t.Setenv(envConfigManifests, manifests)
+			root := t.TempDir()
+			initGit(t, root)
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: agents, Harness: "claude"})
+			t.Cleanup(server.Close)
+			ordinaryToolInventory(t, server)
+			f := piFixture{root: root, key: mailboxLogin(t, server, 1, root), server: server}
 			if surface == "forwarding-worker" && !f.server.workerForwards() {
 				t.Fatal("worker must use token forwarding")
 			}

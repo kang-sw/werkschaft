@@ -112,6 +112,7 @@ func TestConvToolsListGatingAndAgyDirectTools(t *testing.T) {
 		Conv:              host,
 		ConvHistoryAccess: false,
 	})
+	ordinaryToolInventory(t, sOff)
 	listedOff := listToolNames(t, sOff)
 	for _, name := range []string{convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convRevealTool} {
 		if listedOff[name] {
@@ -127,6 +128,7 @@ func TestConvToolsListGatingAndAgyDirectTools(t *testing.T) {
 		Conv:              host,
 		ConvHistoryAccess: true,
 	})
+	ordinaryToolInventory(t, sOn)
 	listedOn := listToolNames(t, sOn)
 	for _, name := range []string{convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convRevealTool} {
 		if !listedOn[name] {
@@ -136,6 +138,7 @@ func TestConvToolsListGatingAndAgyDirectTools(t *testing.T) {
 
 	// 3. Agy DirectTools + ToolNameSchemeSanitize: opt-in merges conv.* directly into tools/list; opt-out hides them.
 	sAgyOn, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
+	ordinaryToolInventory(t, sAgyOn)
 	defer sAgyOn.Close()
 	sAgyOn.conv = host
 	sAgyOn.convHistoryListed = true
@@ -149,6 +152,8 @@ func TestConvToolsListGatingAndAgyDirectTools(t *testing.T) {
 	}
 
 	sAgyOff, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
+
+	ordinaryToolInventory(t, sAgyOff)
 	defer sAgyOff.Close()
 	sAgyOff.conv = host
 	sAgyOff.convHistoryListed = false
@@ -260,6 +265,7 @@ func TestConvCompanionWorkGuestAccess(t *testing.T) {
 		Limit:    20,
 	}}
 	s, key := companionConvServer(t, host, wsagent.Record{Lead: true, CompanionRole: CompanionRoleWork}, CompanionRoleWork)
+	ordinaryToolInventory(t, s)
 	// No daemonControl host: any tool that needed the 1-click banner would
 	// return a structured "denied" error instead of running.
 	if s.daemonControl != nil {
@@ -405,6 +411,7 @@ func TestConvSessionsOptedInLeadKeepsAllToolsAndMailboxFields(t *testing.T) {
 		},
 	}
 	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead-co", Conv: host, RecordReader: newTestRecordReader(wsagent.Record{ReplyID: "lead-co", Lead: true}), ConvHistoryAccess: true})
+	ordinaryToolInventory(t, s)
 	s.descriptorResolved = true
 	s.descriptor = connectionDescriptor{callFallback: true}
 	listed := listToolNames(t, s)
@@ -434,6 +441,7 @@ func TestConvSessionsOptedInLeadKeepsAllToolsAndMailboxFields(t *testing.T) {
 
 func TestConvSessionsSchemaFitsByteCap(t *testing.T) {
 	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead-1", Conv: &fakeConvHost{access: map[string]bool{"lead-1": true}}, ConvHistoryAccess: true})
+	ordinaryToolInventory(t, s)
 	found := false
 	for _, tool := range listedToolSizes(t, s) {
 		if tool.name != convSessionsTool {

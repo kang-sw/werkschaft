@@ -99,6 +99,7 @@ func TestAllowedToolsEnvLimitsListAndCall(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_MCP_ALLOWED_TOOLS", "runtime.read,tickets.query")
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 
 	list := callToolsList(t, server)
 	for _, want := range []string{`"runtime.read"`, `"tickets.query"`} {

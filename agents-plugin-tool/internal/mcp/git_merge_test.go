@@ -372,6 +372,7 @@ func TestImplMergeReleaseMCPRoundTrip(t *testing.T) {
 			root, branch := mergeFixture(t, "main")
 			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 			s := NewServer(root, "test")
+			ordinaryToolInventory(t, s)
 			props := toolPropertiesByName(t, callToolsList(t, s), "git.merge")
 			for _, field := range []string{"release_target_override", "expected_source_oid", "expected_target_oid"} {
 				if props[field] == nil {
@@ -948,6 +949,7 @@ func TestImplMergeMCPAuthorityAndSchema(t *testing.T) {
 	root, branch := mergeFixture(t, "develop")
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s := NewServer(root, "test")
+	ordinaryToolInventory(t, s)
 	props := toolPropertiesByName(t, callToolsList(t, s), "git.merge")
 	if props["session_key"] == nil || props["branch"] == nil {
 		t.Fatalf("missing schema: %v", props)

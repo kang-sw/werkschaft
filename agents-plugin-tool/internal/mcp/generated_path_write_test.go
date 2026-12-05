@@ -499,6 +499,7 @@ func TestPathGenerateReportKindFollowsPathWriteRoute(t *testing.T) {
 	root := t.TempDir()
 	initGit(t, root)
 	s := NewServer(root, "test")
+	ordinaryToolInventory(t, s)
 	owner, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)

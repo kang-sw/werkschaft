@@ -25,6 +25,7 @@ const envRegenHarnessWordingGolden = "WS_REGEN_HARNESS_WORDING_GOLDEN"
 func harnessWordingOutputs(t *testing.T, backend string) map[string]string {
 	t.Helper()
 	s, f := hostedBackendConnection(t, backend, wsagent.BuiltinBackendRegistrations())
+	ordinaryToolInventory(t, s)
 	normalize := func(text string) string {
 		text = strings.ReplaceAll(text, f.root, "<root>")
 		return strings.ReplaceAll(text, f.hosted, "<key>")
