@@ -23,10 +23,11 @@ import (
 // child login helper scripts spawned by runSlotSignIn can read/write/delete
 // entries for CLAUDE_CONFIG_DIR without touching the host's real macOS Keychain.
 type fileBackedFakeKeychain struct {
-	mu                   sync.Mutex
-	path                 string
-	afterRead            func(string)
-	beforeWriteIfMissing func()
+	mu                     sync.Mutex
+	path                   string
+	afterRead              func(string)
+	beforeWriteIfMissing   func()
+	beforeWriteIfUnchanged func()
 }
 
 func newFileBackedFakeKeychain(t *testing.T) *fileBackedFakeKeychain {
@@ -94,6 +95,20 @@ func (f *fileBackedFakeKeychain) WriteIfMissing(service string, payload []byte) 
 	defer f.mu.Unlock()
 	m := f.loadLocked()
 	if _, ok := m[service]; ok {
+		return fs.ErrExist
+	}
+	m[service] = string(payload)
+	return f.saveLocked(m)
+}
+
+func (f *fileBackedFakeKeychain) WriteIfUnchanged(service string, expected, payload []byte) error {
+	if f.beforeWriteIfUnchanged != nil {
+		f.beforeWriteIfUnchanged()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m := f.loadLocked()
+	if current, ok := m[service]; !ok || current != string(expected) {
 		return fs.ErrExist
 	}
 	m[service] = string(payload)

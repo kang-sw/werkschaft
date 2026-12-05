@@ -2,8 +2,12 @@ package wsdashboard
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wscred"
@@ -145,5 +149,36 @@ func TestPlanUsageForcedRefreshRejectsInFlightStaleDetection(t *testing.T) {
 	s.probes.Wait()
 	if plan, _ := s.detect(); plan != "team" {
 		t.Fatalf("in-flight stale detection repopulated %q, want team", plan)
+	}
+}
+
+func TestPlanUsageForcedRefreshProbesCodexAfterPendingDetection(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	setCodexUsageAuth(t, s, fixtureCodexLogin)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(weeklyUsageBody))
+	}))
+	defer server.Close()
+	s.usageURL = server.URL
+
+	readCaptured := make(chan struct{})
+	releaseRead := make(chan struct{})
+	var once sync.Once
+	fk.afterRead = func(string) {
+		once.Do(func() { close(readCaptured) })
+		<-releaseRead
+	}
+	s.refresh(context.Background(), true)
+	<-readCaptured
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("Codex probe started before fresh detection published: %d calls", got)
+	}
+	close(releaseRead)
+	s.probes.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("Codex probe calls after fresh detection = %d, want 1", got)
 	}
 }

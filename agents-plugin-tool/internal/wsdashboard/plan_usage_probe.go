@@ -85,6 +85,7 @@ func (s *planUsageStore) scheduleDetectionRefresh() {
 		s.mu.Unlock()
 		return
 	}
+	probeAfterDetection := s.gpt.AsOf == 0 && s.gpt.Status == "" && len(s.gpt.Windows) == 0
 	s.detectGeneration++
 	if s.detectionRefreshPending {
 		s.mu.Unlock()
@@ -109,6 +110,11 @@ func (s *planUsageStore) scheduleDetectionRefresh() {
 					// Detection must publish before OpenAI matching decides
 					// whether its fallback probe is needed.
 					s.refreshWerkOpenAI()
+					if probeAfterDetection {
+						// A forced refresh with no cached Codex value still needs
+						// its first upstream probe after fresh auth detection.
+						s.query(context.Background(), true)
+					}
 				}
 				return
 			}
@@ -123,16 +129,20 @@ func (s *planUsageStore) query(ctx context.Context, force bool) {
 	if time.Since(s.lastQuery) < usageQueryInterval(force) {
 		return
 	}
-	_, codex := s.detect()
 	s.mu.Lock()
 	detectionPending := s.detectionRefreshPending
-	if detectionPending && !codex && s.codexAuthFilePresent() {
-		// Do not reread auth.json while the generation-guarded detector is
-		// already refreshing it. A cached Codex entry remains probe-eligible;
-		// the detector publishes the authoritative result for the next request.
-		codex = s.gpt.AsOf != 0 || s.gpt.Status != "" || len(s.gpt.Windows) > 0
-	}
+	hasCachedCodex := s.gpt.AsOf != 0 || s.gpt.Status != "" || len(s.gpt.Windows) > 0
 	s.mu.Unlock()
+	var codex bool
+	if detectionPending {
+		if hasCachedCodex && s.codexAuthFilePresent() {
+			// Keep a cached Codex card probe-eligible without rereading auth.json
+			// while the generation-guarded detector owns the refresh.
+			codex = true
+		}
+	} else {
+		_, codex = s.detect()
+	}
 	if !codex {
 		return
 	}

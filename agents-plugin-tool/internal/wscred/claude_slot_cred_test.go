@@ -16,13 +16,14 @@ import (
 )
 
 type fakeClaudeKeychain struct {
-	mu                   sync.Mutex
-	items                map[string][]byte
-	readErr              error
-	reads                []string
-	writes               []string
-	deletes              []string
-	beforeWriteIfMissing func()
+	mu                     sync.Mutex
+	items                  map[string][]byte
+	readErr                error
+	reads                  []string
+	writes                 []string
+	deletes                []string
+	beforeWriteIfMissing   func()
+	beforeWriteIfUnchanged func()
 }
 
 func newFakeClaudeKeychain() *fakeClaudeKeychain {
@@ -59,6 +60,21 @@ func (f *fakeClaudeKeychain) WriteIfMissing(service string, payload []byte) erro
 	defer f.mu.Unlock()
 	if _, ok := f.items[service]; ok {
 		return fs.ErrExist
+	}
+	f.writes = append(f.writes, service)
+	f.items[service] = append([]byte(nil), payload...)
+	return nil
+}
+
+func (f *fakeClaudeKeychain) WriteIfUnchanged(service string, expected, payload []byte) error {
+	if f.beforeWriteIfUnchanged != nil {
+		f.beforeWriteIfUnchanged()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	current, ok := f.items[service]
+	if !ok || !bytes.Equal(current, expected) {
+		return errClaudeKeychainChanged
 	}
 	f.writes = append(f.writes, service)
 	f.items[service] = append([]byte(nil), payload...)
@@ -426,6 +442,19 @@ func TestClaudeKeychainRestorePreservesConcurrentRotation(t *testing.T) {
 	fk.beforeWriteIfMissing = nil
 	fk.items[service] = append([]byte(nil), v1...)
 	backup = CaptureSlotCredentialBackup("claude", slotDir)
+	fk.items[service] = []byte("{")
+	fk.beforeWriteIfUnchanged = func() {
+		fk.mu.Lock()
+		fk.items[service] = append([]byte(nil), v2...)
+		fk.mu.Unlock()
+	}
+	if err := backup.RestoreKeychain(); err != nil {
+		t.Fatalf("RestoreKeychain lost late rotation: %v", err)
+	}
+	if raw, err := fk.Read(service); err != nil || !bytes.Equal(raw, v2) {
+		t.Fatalf("late rotation was overwritten: got=%q err=%v", raw, err)
+	}
+	fk.beforeWriteIfUnchanged = nil
 	fk.items[service] = []byte("{")
 	if err := backup.RestoreKeychain(); err != nil {
 		t.Fatalf("RestoreKeychain did not repair corrupt item: %v", err)

@@ -23,6 +23,7 @@ const ClaudeKeychainServicePrefix = "Claude Code-credentials"
 var (
 	errClaudeKeychainUnavailable = errors.New("claude keychain unavailable")
 	errClaudeKeychainUnreadable  = errors.New("claude keychain unreadable")
+	errClaudeKeychainChanged     = errors.New("claude keychain changed during restore")
 )
 
 // ClaudeKeychain abstracts platform Keychain access for Claude Code slot
@@ -33,6 +34,10 @@ type ClaudeKeychain interface {
 	Write(service string, payload []byte) error
 	WriteIfMissing(service string, payload []byte) error
 	Delete(service string) error
+}
+
+type claudeKeychainConditionalWriter interface {
+	WriteIfUnchanged(service string, expected, payload []byte) error
 }
 
 // ClaudeSlotAuthStatus classifies the authentication state of a Claude slot.
@@ -454,16 +459,33 @@ func (b *SlotCredentialBackup) RestoreKeychain() error {
 		raw, readErr := kc.Read(b.KeychainService)
 		if readErr == nil {
 			status, _, _ := parseClaudeCredentialPayload(raw)
-			clear(raw)
 			if status == ClaudeSlotAuthReady {
+				clear(raw)
 				return nil
 			}
 			if existingNonReady {
-				// The original item was present but non-ready. Repair it only
-				// after the post-insert-conflict re-read confirmed that no valid
-				// concurrent rotation won the race.
-				return kc.Write(b.KeychainService, b.keychainBytes)
+				// Repair only through the conditional writer. A plain Write here
+				// would reopen a read-to-write race with a valid rotation.
+				if writer, ok := kc.(claudeKeychainConditionalWriter); ok {
+					expected := slices.Clone(raw)
+					clear(raw)
+					err := writer.WriteIfUnchanged(b.KeychainService, expected, b.keychainBytes)
+					clear(expected)
+					if err == nil {
+						return nil
+					}
+					if current, currentErr := kc.Read(b.KeychainService); currentErr == nil {
+						status, _, _ := parseClaudeCredentialPayload(current)
+						clear(current)
+						if status == ClaudeSlotAuthReady {
+							return nil
+						}
+					}
+					return err
+				}
+				clear(raw)
 			}
+			clear(raw)
 		}
 		return err
 	}
