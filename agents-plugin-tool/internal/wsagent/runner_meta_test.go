@@ -65,12 +65,21 @@ func TestAgentRecordHeldWorkerDowngradeFencePreservesLifecycle(t *testing.T) {
 			"lead-handed":  {ReplyID: "lead-handed", Lead: true, HandedOffAt: fence},
 		},
 		convs: map[string]*conv{
-			"held-running": {proc: &fakeProc{events: make(chan Event)}, turn: true},
+			"held-running": {
+				rec:  Record{ReplyID: "held-running", HolderID: "holder", HandedOffAt: fence},
+				proc: &fakeProc{events: make(chan Event)},
+				turn: true,
+			},
 		},
 	}
 
 	if snap, ok := r.AgentRecord("held-running"); !ok || snap.Status != StatusRunning || !snap.Alive {
 		t.Fatalf("held running snapshot=%+v (ok=%v)", snap, ok)
+	}
+	r.convs["held-running"].turn = false
+	r.convs["held-running"].holding = true
+	if snap, ok := r.AgentRecord("held-running"); !ok || snap.Status != StatusIdle || !snap.Alive || !snap.Holding || snap.HolderID != "holder" || snap.HandedOffAt != fence {
+		t.Fatalf("held idle snapshot=%+v (ok=%v)", snap, ok)
 	}
 	if snap, ok := r.AgentRecord("held-done"); !ok || snap.Status != "done" || snap.Alive {
 		t.Fatalf("held done snapshot=%+v (ok=%v)", snap, ok)
