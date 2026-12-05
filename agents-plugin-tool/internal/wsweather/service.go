@@ -26,6 +26,7 @@ type Service struct {
 	fetched, lastManual, backoffUntil time.Time
 	backoff                           time.Duration
 	flight                            chan struct{}
+	flightWaiters                     int
 }
 
 func NewService(o ServiceOptions) *Service {
@@ -134,13 +135,18 @@ func (s *Service) state(ctx context.Context, hint string, manual bool) WeatherSt
 		}
 		if s.flight != nil {
 			ch := s.flight
+			s.flightWaiters++
 			s.mu.Unlock()
 			select {
 			case <-ch:
+				s.mu.Lock()
+				s.flightWaiters--
+				s.mu.Unlock()
 				manual = false
 				continue
 			case <-ctx.Done():
 				s.mu.Lock()
+				s.flightWaiters--
 				v := s.result(l, s.o.Now(), source, true)
 				s.mu.Unlock()
 				return v

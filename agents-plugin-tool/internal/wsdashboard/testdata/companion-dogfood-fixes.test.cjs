@@ -25,7 +25,12 @@ test("compact CSS overlays the motion canvas over the flex column without :has("
   assert.match(m[1], /z-index:\s*2/);
   assert.match(m[1], /pointer-events:\s*none/);
   assert.match(css, /\.dgrid\.live[^{]*\{[^}]*position:\s*relative/);
-  assert.ok(!m[1].includes(":has("), "motion overlay layout does not depend on descendant state");
+  // View-frame sizing uses :has(); the motion overlay must stay independent.
+  for (const rule of css.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+    if (rule[1].includes(".d-conv-motion-overlay")) {
+      assert.ok(!rule[1].includes(":has("), "motion overlay selector avoids :has()");
+    }
+  }
   // the full-page rule is untouched
   assert.match(read("dashboard-conv-motion.css"), /grid-area:\s*convo/);
 });

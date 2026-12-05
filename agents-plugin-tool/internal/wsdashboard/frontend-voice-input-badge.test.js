@@ -233,7 +233,7 @@ test('non-composer voice fields commit through the span controller and never mar
   assert.equal(env.ctext.value, 'field text');
   assert.deepEqual(env.marks, []);
   for (const name of ['dashboard-voice-field.js', 'dashboard-voice-ptt.js']) {
-    assert.doesNotMatch(read(name), /WsComposer|setVoiceInput|onVoiceCommitted/, name + ' stays composer-agnostic');
+    assert.doesNotMatch(read(name), /WsComposer|setVoiceInput/, name + ' stays composer-agnostic');
   }
 });
 
@@ -459,13 +459,13 @@ test('[data-unvoice-input] removes the badge, and typing never re-attaches it', 
 function loadDraftFns(env) {
   const { ctx } = env;
   Object.assign(ctx, {
-    draftOpenOut: () => ({}), openState: {}, selectionPrefix: () => '', cmdSel: null, mentions: [],
+    draftOpenOut: () => ({}), draftOpenIn() {}, restoreOpen() {}, openState: {}, selectionPrefix: () => '', cmdSel: null, mentions: [],
     boardRead: () => ({}), imgs: [], live: false, grid: null, draftRetained: null, boardIncarnation: null,
     restoring: false, splitSelectionText: t => ({ text: t, cuts: [], groups: [] }), selectionRanges: r => r || [],
     marker: n => '[#' + n + ']', validMentions: l => (Array.isArray(l) ? l : []), validPicks: l => (Array.isArray(l) ? l : []),
     validConsoles: l => (Array.isArray(l) ? l : []), ccmd: null, noteWarn() {}
   });
-  vm.runInContext(extract('dashboard-drafts.js', 'readDraft') + extract('dashboard-drafts.js', 'boardDraft') + extract('dashboard-drafts.js', 'restoreDraft'), ctx);
+  vm.runInContext(extract('dashboard-drafts.js', 'restoreDraftMarkers') + extract('dashboard-drafts.js', 'readDraft') + extract('dashboard-drafts.js', 'boardDraft') + extract('dashboard-drafts.js', 'restoreDraft'), ctx);
 }
 
 test('draft save and restore preserve voiceInput; a bare marker is not sendable content', () => {
@@ -500,6 +500,8 @@ test('draft save and restore preserve voiceInput; a bare marker is not sendable 
 });
 
 function loadSend(env) {
+  env.ctx.commitOpenMention = function () {};
+  env.ctx.syncBoardNote = function () {};
   const { ctx } = env;
   const added = [];
   Object.assign(ctx, {
@@ -685,4 +687,77 @@ test('CSS, i18n, and size invariants', () => {
     assert.ok(bytes < 40960, name + ' ' + bytes + ' bytes stays under 40 KiB');
   }
   assert.ok(read('dashboard-voice.js').split('\n').length < 1019);
+});
+
+test('derived voice sources union, dismissal and new dictation preserve inline pin', () => {
+  const env = createComposerEnv({ inline: true, realCapsules: true });
+  const { ctx, ctext } = env;
+  let boardVoice = true, popupVoice = false;
+  ctx.WsBoardNotes = { hasAnyVoiceInput: () => boardVoice };
+  ctx.BoardPopupComposer = { shared: () => ({ isOpen: () => true, getVoiceInput: () => popupVoice }) };
+  ctx.recomputeVoiceInput();
+  assert.equal(ctx.composerVoiceInput, false);
+  assert.ok(ctext.wsc.editor.querySelector('.wsc-voice-pin'));
+  ctx.setVoiceInput(false);
+  ctx.recomputeVoiceInput();
+  assert.equal(ctx.getVoiceInput(), false);
+  ctx.noteVoiceInputCommitted();
+  assert.equal(ctx.getVoiceInput(), true);
+  boardVoice = false;
+  popupVoice = true;
+  ctx.recomputeVoiceInput();
+  assert.equal(ctx.getVoiceInput(), true);
+  popupVoice = false;
+  ctx.bselections = [{ voiceInput: true }];
+  ctx.recomputeVoiceInput();
+  assert.equal(ctx.getVoiceInput(), true);
+  ctx.bselections = [];
+  ctx.closeRequests = [{ voiceInput: true }];
+  ctx.recomputeVoiceInput();
+  assert.equal(ctx.getVoiceInput(), true);
+  ctx.closeRequests = [];
+  ctx.recomputeVoiceInput();
+  assert.equal(ctx.getVoiceInput(), false);
+});
+
+test('empty main text sends derived board voice and keeps optimistic badge', () => {
+  const env = createComposerEnv();
+  const { ctx, ctext } = env;
+  const added = loadSend(env);
+  ctx.WsBoardNotes = { hasAnyVoiceInput: () => true, delete() {} };
+  ctx.chips = { q1: { id: 'q1', answer: 'ok', note: 'dictated note' } };
+  ctx.chipOrder = ['q1'];
+  assert.equal(ctext.value, '');
+  ctx.sendMessageNow();
+  assert.equal(added[0].body.text, '');
+  assert.equal(added[0].body.voiceInput, true);
+  assert.equal(added[0].back.voiceInput, true);
+  ctx.parseSelections = s => [{ text: s, selection: null }];
+  ctx.icon = () => '';
+  ctx.now = () => 0;
+  ctx.clockText = () => '00:00';
+  vm.runInContext(extract('dashboard-composer-delivery.js', 'heldAct') + extract('dashboard-composer-outbox-bubble.js', 'outboxBubble'), ctx);
+  assert.ok(ctx.outboxBubble(added[0]).querySelector('.vox-badge'));
+});
+
+test('draft preserves dismissed derived provenance without promoting it to composer', () => {
+  const env = createComposerEnv({ inline: true });
+  loadDraftFns(env);
+  env.ctx.bselections = [{ key: 's1', mentions: [], images: [], comment: 'spoken', voiceInput: true }];
+  env.ctx.noteVoiceInputCommitted();
+  env.ctx.setVoiceInput(false);
+  const saved = env.ctx.readDraft();
+  assert.equal(saved.composerVoiceInput, false);
+  assert.equal(saved.voiceInputDismissed, true);
+  const fresh = createComposerEnv({ inline: true });
+  loadDraftFns(fresh);
+  fresh.ctx.restoreDraft(saved, [], null);
+  assert.equal(fresh.ctx.bselections[0].voiceInput, true);
+  assert.equal(fresh.ctx.voiceInput, false);
+  fresh.ctx.noteVoiceInputCommitted();
+  assert.equal(fresh.ctx.voiceInput, true);
+  fresh.ctx.boardIncarnation = 'next';
+  const detached = fresh.ctx.boardDraft({ ...saved, boardIncarnation: 'old' });
+  assert.equal(detached.selections.length, 0);
+  assert.equal(detached.composerVoiceInput, false);
 });

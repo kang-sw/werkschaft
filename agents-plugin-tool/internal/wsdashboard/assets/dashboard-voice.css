@@ -18,7 +18,7 @@
 .cvox[data-state="recording"]::after,
 .cvox[data-state="transcribing"]::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; pointer-events: none; opacity: 0; will-change: opacity, transform; }
 .cvox[data-state="recording"]::after { border: 2px solid var(--wb-fail); animation: cvox-ring 1.3s ease-out infinite; }
-.cvox[data-state="transcribing"]::after { border: 2px solid var(--wb-primary); animation: cvox-ring 1.1s ease-in-out infinite; }
+.cvox[data-state="transcribing"]::after { border: 2px solid var(--wb-primary); animation: none; }
 
 .composer[data-voice-locked="1"] .cfield textarea,
 .composer[data-voice-locked="1"] .cfield .wsc-editor,
@@ -30,7 +30,8 @@ textarea[data-voice-locked="1"] + .wsc-editor { opacity: .72; pointer-events: no
 
 /* Inline real-time voice span inside .wsc-editor */
 [data-voice-span] { display: inline; border-radius: 6px; padding: 1px 5px; margin: 0 1px; background: color-mix(in srgb, var(--wb-primary) 13%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-fg); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-[data-voice-span]::before { content: attr(data-label); display: inline-block; vertical-align: 1px; margin-right: 6px; padding: 0 7px 0 15px; height: 17px; line-height: 17px; border-radius: 999px; font: 700 10.5px/17px var(--wb-sans); letter-spacing: .01em; background: radial-gradient(circle at 8px 50%, var(--wb-fail) 0 2.6px, transparent 3.2px) no-repeat, color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); will-change: opacity; animation: cvox-span-pulse 1.2s ease-in-out infinite; }
+[data-voice-span]::before { content: attr(data-label); display: inline-block; vertical-align: 1px; margin-right: 6px; padding: 0 7px 0 15px; height: 17px; line-height: 17px; border-radius: 999px; font: 700 10.5px/17px var(--wb-sans); letter-spacing: .01em; background: radial-gradient(circle at 8px 50%, var(--wb-fail) 0 2.6px, transparent 3.2px) no-repeat, color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-primary); }
+[data-voice-span="listening"]::before { animation: cvox-span-pulse 1.2s ease-in-out infinite; }
 [data-voice-span="refining"] { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-muted-fg); }
 [data-voice-span="refining"]::before { background: radial-gradient(circle at 8px 50%, var(--wb-primary) 0 2.6px, transparent 3.2px) no-repeat, color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); }
 /* A partially failed chunked take keeps its settled text in a still, fail-tinted span. */
@@ -43,10 +44,10 @@ textarea[data-voice-locked="1"] + .wsc-editor { opacity: .72; pointer-events: no
 .cvox-cap[data-state="error"] { background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); }
 .cvox-dot { flex: none; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: var(--wb-primary); opacity: .72; }
 .cvox-cap[data-state="recording"] .cvox-dot { background: var(--wb-fail); animation: cvox-pulse 1.5s ease-in-out infinite; }
-.cvox-cap[data-state="transcribing"] .cvox-dot { background: var(--wb-primary); animation: cvox-pulse 1.5s ease-in-out infinite; }
+.cvox-cap[data-state="transcribing"] .cvox-dot { background: var(--wb-primary); animation: none; }
 .cvox-cap[data-state="error"] .cvox-dot { background: var(--wb-fail); opacity: .9; }
 .cvox-cap[data-state="saturated"] { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); }
-.cvox-cap[data-state="saturated"] .cvox-dot { background: var(--wb-warn); animation: cvox-pulse 1.5s ease-in-out infinite; }
+.cvox-cap[data-state="saturated"] .cvox-dot { background: var(--wb-warn); animation: none; }
 .cvox-cap[data-state="saturated"] .cvox-text { color: var(--wb-fg); }
 .cvox-text { min-width: 0; flex: 0 1 auto; max-height: 76px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--wb-muted-fg); }
 .cvox-cap[data-state="error"] .cvox-text { color: var(--wb-fg); }
@@ -96,4 +97,12 @@ textarea[data-voice-locked="1"] + .wsc-editor { opacity: .72; pointer-events: no
   .cvox-cap[data-state] .cvox-dot { animation: none !important; }
   .cvox[data-state]::after,
   [data-voice-span]::before { animation: none !important; }
+}
+
+
+/* Active indicators settle under the system motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  .cvox[data-state="recording"]::after,
+  [data-voice-span="listening"]::before,
+  .cvox-cap[data-state="recording"] .cvox-dot { animation: none !important; }
 }

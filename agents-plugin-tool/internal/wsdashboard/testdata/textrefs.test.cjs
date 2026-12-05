@@ -310,7 +310,7 @@ function buildComposerFixture() {
   const timers = [];
   let nextTid = 0;
 
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; },
     console,
     document: doc,
     doc,

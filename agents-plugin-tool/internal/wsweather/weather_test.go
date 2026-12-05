@@ -137,13 +137,18 @@ func TestConcurrentStateCoalesces(t *testing.T) {
 	s := NewService(ServiceOptions{Provider: p, DetectHostTZ: func() string { return "Asia/Seoul" }})
 	s.Configure(Config{Enabled: true})
 	var wg sync.WaitGroup
-	wg.Add(20)
-	for i := 0; i < 20; i++ {
+	wg.Add(2)
+	for i := 0; i < 2; i++ {
 		go func() { defer wg.Done(); s.State(context.Background(), "") }()
 	}
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(p.release) }) })
 	wstestutil.WaitSignal(t, "provider entered", p.entered)
+	wstestutil.Wait(t, "second caller waiting on in-flight provider", func() (bool, string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.flightWaiters == 1, "no in-flight waiter observed"
+	})
 	releaseOnce.Do(func() { close(p.release) })
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
@@ -229,6 +234,41 @@ func TestAstroAndWMO(t *testing.T) {
 		t.Fatal("snow")
 	}
 }
+
+func TestSolarTimesAcrossDSTTransitions(t *testing.T) {
+	cases := []struct {
+		name, date, wantZone                  string
+		wantOffset, wantRiseHour, wantSetHour int
+	}{
+		{"spring-forward", "2026-03-08", "EDT", -4 * 60 * 60, 7, 18},
+		{"fall-back", "2026-11-01", "EST", -5 * 60 * 60, 6, 16},
+	}
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsedDay, err := time.ParseInLocation("2006-01-02", tc.date, loc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Date(parsedDay.Year(), parsedDay.Month(), parsedDay.Day(), 12, 0, 0, 0, loc)
+			rise, set, day := solarTimes(Location{Timezone: "America/New_York", Lat: 40.7, Lon: -74.0}, now)
+			riseAt, riseErr := time.Parse(time.RFC3339, rise)
+			setAt, setErr := time.Parse(time.RFC3339, set)
+			if riseErr != nil || setErr != nil || !day {
+				t.Fatalf("rise=%q (%v), set=%q (%v), isDay=%v", rise, riseErr, set, setErr, day)
+			}
+			_, riseOffset := riseAt.Zone()
+			_, setOffset := setAt.Zone()
+			if riseOffset != tc.wantOffset || setOffset != tc.wantOffset || riseAt.Hour() != tc.wantRiseHour || setAt.Hour() != tc.wantSetHour {
+				t.Fatalf("rise=%q set=%q, want %s offset %d with %02d:xx-%02d:xx", rise, set, tc.wantZone, tc.wantOffset, tc.wantRiseHour, tc.wantSetHour)
+			}
+		})
+	}
+}
+
 func TestOpenMeteoLocalServer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("User-Agent") != "werkschaft-weather/1.0" {
@@ -255,15 +295,31 @@ func TestOpenMeteoLocalServer(t *testing.T) {
 	}
 }
 func TestHTTPBounds(t *testing.T) {
-	for _, body := range []string{strings.Repeat(" ", 512*1024+1), "invalid"} {
+	oversize := strings.Repeat(" ", 512*1024) + "{}"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(oversize)) }))
+	c := NewOpenMeteoClientWithOptions(OpenMeteoOptions{HTTPClient: srv.Client(), ForecastURL: srv.URL})
+	if _, e := c.Fetch(context.Background(), Location{}); e == nil || e.Error() != "weather response exceeds limit" {
+		t.Fatalf("oversize response error = %v", e)
+	}
+	srv.Close()
+
+	atLimit := strings.Repeat(" ", 512*1024-2) + "{}"
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(atLimit)) }))
+	c = NewOpenMeteoClientWithOptions(OpenMeteoOptions{HTTPClient: srv.Client(), ForecastURL: srv.URL})
+	if _, e := c.Fetch(context.Background(), Location{}); e != nil {
+		t.Fatalf("at-limit response rejected: %v", e)
+	}
+	srv.Close()
+
+	for _, body := range []string{"invalid"} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
 		c := NewOpenMeteoClientWithOptions(OpenMeteoOptions{HTTPClient: srv.Client(), ForecastURL: srv.URL})
 		if _, e := c.Fetch(context.Background(), Location{}); e == nil {
-			t.Fatal("accepted invalid/oversize")
+			t.Fatal("accepted invalid JSON")
 		}
 		srv.Close()
 	}
-	c := NewOpenMeteoClientWithOptions(OpenMeteoOptions{ForecastURL: "http://127.0.0.1"})
+	c = NewOpenMeteoClientWithOptions(OpenMeteoOptions{ForecastURL: "http://127.0.0.1"})
 	if _, e := c.Fetch(context.Background(), Location{}); e == nil {
 		t.Fatal("HTTP allowed")
 	}

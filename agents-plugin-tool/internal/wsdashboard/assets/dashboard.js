@@ -767,38 +767,40 @@
   // acknowledgements carry over by item number to the items still on the new
   // board, and the whiteboard form script rebuilds the reply line from them.
   function pickKey(b) { return (b.getAttribute("data-opt") || "") + "|" + (b.getAttribute("data-v") || ""); }
+  function triggerTopic(el) {
+    var topic = el.getAttribute("data-topic");
+    if (topic) return topic;
+    var key = el.getAttribute("data-bpc-key") || "";
+    if (key.indexOf("topic:") === 0) return key.slice(6);
+    var sec = el.closest && el.closest("section.topic[data-topic]");
+    return sec ? sec.getAttribute("data-topic") : "";
+  }
   function readAnswers(el) {
-    var out = {};
+    var out = {}, notes = window.WsBoardNotes;
     q(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]", el).forEach(function (item) {
-      var s = {}, note = item.querySelector("textarea.note"), box = item.querySelector("label.ack > input, label.ck > input");
+      var id = item.getAttribute("data-id"), s = {}, note = notes && notes.get("item:" + id);
+      var box = item.querySelector("label.ack > input, label.ck > input");
       var pick = item.querySelector('.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"]');
       if (pick) s.pick = pickKey(pick);
-      if (note && note.value) s.note = note.value;
-      if (note && note.wsc) s.capsules = note.wsc.snapshot();
-      if (note && !note.hidden) s.noteOpen = true;
+      if (note && note.text) {
+        s.note = note.text;
+        if (note.capsules && note.capsules.length) s.capsules = note.capsules;
+        if (note.voiceInput) s.voiceInput = true;
+      }
       if (box && box.checked) s.checked = true;
       if (item.hasAttribute("data-no")) s.no = true;
-      if (s.pick || s.note || s.noteOpen || s.checked || s.no) out[item.getAttribute("data-id")] = s;
+      if (s.pick || s.note || s.checked || s.no) out[id] = s;
     });
-    // A topic note carries over by topic name, keyed apart from item numbers.
-    q(".tnote[data-topic]", el).forEach(function (note) {
-      if (note.value || !note.hidden) {
-        var saved = { note: note.value, noteOpen: !note.hidden };
-        if (note.wsc) saved.capsules = note.wsc.snapshot();
-        out["t:" + note.getAttribute("data-topic")] = saved;
-      }
+    // Topic notes keep the existing answer-map namespace for old drafts.
+    q(".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]", el).forEach(function (trigger) {
+      var topic = triggerTopic(trigger), note = topic && notes && notes.get("topic:" + topic);
+      if (!note || !note.text) return;
+      var saved = { note: note.text };
+      if (note.capsules && note.capsules.length) saved.capsules = note.capsules;
+      if (note.voiceInput) saved.voiceInput = true;
+      out["t:" + topic] = saved;
     });
     return out;
-  }
-  function openNote(note, s) {
-    note.value = s.note || "";
-    if (s.capsules && window.WsCapsules) window.WsCapsules.attach(note).restore(s.capsules);
-    note.hidden = false;
-    if (note.wsInput) note.wsInput.syncMarkdown();
-    if (!note.classList || !note.classList.contains("wsc-backing")) {
-      note.style.height = "auto";
-      if (note.scrollHeight) note.style.height = note.scrollHeight + "px";
-    }
   }
   // setCheckNo presses or releases a check row's x, as the whiteboard form
   // script does: the row carries data-no while it stages "no".
@@ -811,14 +813,17 @@
   function writeAnswers(el, saved) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("dash", "writeAnswers") : null;
     try {
-      var changedIds = [], hints = {};
+      var changedIds = [], hints = {}, notes = window.WsBoardNotes;
       q(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]", el).forEach(function (item) {
         var id = item.getAttribute("data-id");
         var s = saved[id];
         if (!s) return;
-        var note = item.querySelector("textarea.note"), box = item.querySelector("label.ack > input, label.ck > input");
+        var box = item.querySelector("label.ack > input, label.ck > input");
         if (s.pick) q(".opt[data-opt], .btn[data-v]", item).forEach(function (b) { if (pickKey(b) === s.pick) b.setAttribute("aria-pressed", "true"); });
-        if (note && (s.note || s.noteOpen)) openNote(note, s);
+        if (notes && Object.prototype.hasOwnProperty.call(s, "note")) {
+          var section = item.closest("section.topic[data-topic]");
+          notes.set("item:" + id, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput, topic: section ? section.getAttribute("data-topic") : "" });
+        }
         if (box && s.checked) box.checked = true;
         if (s.no) setCheckNo(item, true);
         if (s.pick || s.checked || s.no || s.note) {
@@ -826,15 +831,11 @@
           hints[id] = { openEl: item, skipVirtual: true };
         }
       });
-      q(".tnote[data-topic]", el).forEach(function (note) {
-        var s = saved["t:" + note.getAttribute("data-topic")];
-        // A note a send closed (closeTopicNotes) keeps its text closed.
-        if (s && s.noteOpen) openNote(note, s);
-        else if (s) {
-          note.value = s.note || "";
-          if (s.capsules && window.WsCapsules) window.WsCapsules.attach(note).restore(s.capsules);
-        }
+      q(".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]", el).forEach(function (trigger) {
+        var topic = triggerTopic(trigger), s = topic && saved["t:" + topic];
+        if (notes && s) notes.set("topic:" + topic, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput });
       });
+      if (notes) notes.syncPills(el);
       if (changedIds.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(changedIds, hints);
     } finally {
       if (jTok) WsJank.end(jTok);
@@ -844,6 +845,7 @@
   // lands when the focus leaves it.
   var deferred = null;
   function editing() {
+    if (window.BoardPopupComposer && window.BoardPopupComposer.shared().isOpen()) return true;
     var a = doc.activeElement;
     return !!(a && inBoard(a) && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable));
   }

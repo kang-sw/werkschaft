@@ -61,7 +61,7 @@ func topicUpdated(t *testing.T, st *State, name string) string {
 				_, bar, ok = strings.Cut(bar, `><div class="tophead"><div class="tbar">`)
 			}
 			if ok {
-				bar, _, ok = strings.Cut(bar, `<textarea class="note tnote"`)
+				bar, _, ok = strings.Cut(bar, `<div class="bpc-pill-slot"`)
 			}
 			if !ok || !strings.Contains(bar, `<time class="tago" datetime="`+tv.UpdatedAt+`" title=`) {
 				t.Fatalf("topic %q bar does not render UpdatedAt %q", name, tv.UpdatedAt)

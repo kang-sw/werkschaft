@@ -18,7 +18,7 @@
     var out = [];
     (Array.isArray(list) ? list : []).forEach(function (r) {
       if (!r || typeof r.topic !== "string" || !r.topic.trim() || /[\r\n\x00]/.test(r.topic) || typeof r.reason !== "string") return;
-      var next = { topic: r.topic.trim(), reason: r.reason }, i = out.findIndex(function (v) { return v.topic === next.topic; });
+      var next = { topic: r.topic.trim(), reason: r.reason, voiceInput: !!r.voiceInput }, i = out.findIndex(function (v) { return v.topic === next.topic; });
       if (i < 0) out.push(next); else out[i] = next;
     });
     return out;
@@ -39,20 +39,39 @@
   }
   function removeCloseRequest(topic) {
     closeRequests = closeRequests.filter(function (r) { return r.topic !== topic; });
+    recomputeVoiceInput({ skipRender: true, skipDraft: true });
     renderChips();
     queueDraft();
   }
-  // voiceInput marks the draft as voice-dictated. Only a committed composer
-  // transcription sets it (dashboard-voice.js attachComposer onFinal, through
-  // window.WsComposer since that script runs outside this closure); the
-  // badge's remove button, a send, or a command clears it, and typing never
-  // re-attaches it.
+  // Keep explicit composer provenance separate from the sources still staged
+  // on the board. Dismissal suppresses their union until dictation commits.
+  var composerVoiceInput = false, voiceInputDismissed = false, resettingVoiceInput = false;
   var voiceInput = false, voiceChipEl = null;
+  function hasDerivedVoiceInput() {
+    var store = window.WsBoardNotes;
+    var popup = window.BoardPopupComposer && typeof window.BoardPopupComposer.shared === "function" && window.BoardPopupComposer.shared();
+    return !!((store && typeof store.hasAnyVoiceInput === "function" && store.hasAnyVoiceInput()) ||
+      (popup && typeof popup.isOpen === "function" && popup.isOpen() && typeof popup.getVoiceInput === "function" && popup.getVoiceInput()) ||
+      bselections.some(function (s) { return !!s.voiceInput; }) ||
+      closeRequests.some(function (r) { return !!r.voiceInput; }));
+  }
+  function recomputeVoiceInput(opts) {
+    if (resettingVoiceInput) return;
+    opts = opts || {};
+    var next = !voiceInputDismissed && (composerVoiceInput || hasDerivedVoiceInput());
+    if (next === voiceInput) return;
+    voiceInput = next;
+    if (!opts.skipRender) renderChips();
+    if (!opts.skipDraft && !(typeof restoring !== "undefined" && restoring)) queueDraft();
+  }
   function setVoiceInput(on) {
-    if (!!on === voiceInput) return;
-    voiceInput = !!on;
-    renderChips();
-    queueDraft();
+    composerVoiceInput = !!on;
+    voiceInputDismissed = !on;
+    recomputeVoiceInput();
+  }
+  function noteVoiceInputCommitted() {
+    voiceInputDismissed = false;
+    recomputeVoiceInput();
   }
   function getVoiceInput() { return !!voiceInput; }
   function clearVoiceInput() { setVoiceInput(false); }
@@ -87,7 +106,8 @@
     }
     return true;
   }
-  window.WsComposer = Object.assign(window.WsComposer || {}, { setVoiceInput: setVoiceInput, getVoiceInput: getVoiceInput });
+  window.WsComposer = Object.assign(window.WsComposer || {}, { setVoiceInput: setVoiceInput, getVoiceInput: getVoiceInput, hasDerivedVoiceInput: hasDerivedVoiceInput, recomputeVoiceInput: recomputeVoiceInput, noteVoiceInputCommitted: noteVoiceInputCommitted });
+  if (window.WsBoardNotes && typeof window.WsBoardNotes.subscribe === "function") window.WsBoardNotes.subscribe(function () { recomputeVoiceInput(); });
   // voiceBadge is the red circular mic badge shared by the composer chip and
   // the optimistic held bubble; dashboard.tmpl renders the same markup.
   function voiceBadge() {
@@ -159,11 +179,14 @@
   function syncInlineTopics() {
     var edit = inlineEditor(); if (!edit) return;
     if (restoringInlineBack) return;
-    var notes = boardQ(".tnote[data-topic]");
+    var notes = topicNotes();
     var was = syncingInline; syncingInline = true;
     try {
-      notes.forEach(function (el) {
-        var n = { topic: el.getAttribute("data-topic"), value: el.value }, exists = inlineRows("topic-note").some(function (r) { return r.key === n.topic; });
+      inlineRows("topic-note").forEach(function (r) {
+        if (!notes.some(function (n) { return n.topic === r.key; })) edit.remove("topic-note", r.key);
+      });
+      notes.forEach(function (n) {
+        var exists = inlineRows("topic-note").some(function (r) { return r.key === n.topic; });
         if (!n.value.trim()) { if (exists) edit.remove("topic-note", n.topic); return; }
         if (exists) edit.upsert("topic-note", n.topic, topicNoteCapsule(n));
         else edit.insertCapsule("topic-note", topicNoteCapsule(n), { key: n.topic, preserveCaret: true });
@@ -196,8 +219,10 @@
           }
         }
         if (r.kind === "topic-note" && r.payload && r.payload.note) {
-          var note = topicNote(r.key);
-          if (note) { note.value = r.payload.note; note.dispatchEvent(new Event("input", { bubbles: true })); }
+          if (window.WsBoardNotes) {
+            window.WsBoardNotes.set("topic:" + r.key, { note: r.payload.note });
+            syncBoardNote(null, { topic: r.key });
+          }
         }
         if (r.kind === "mention" && r.payload && r.payload.selection && !bselections.some(function (s) { return s.key === r.key; })) {
           bselections.push(Object.assign({ key: r.key }, r.payload.selection));
@@ -231,8 +256,9 @@
   // readItem is a board item's answer as a chip; null when it has none.
   function readItem(item) {
     var pick = item.querySelector('.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"]');
-    var box = item.querySelector("label.ack > input, label.ck > input"), note = item.querySelector("textarea.note");
-    var c = { id: item.getAttribute("data-id"), answer: "", note: note ? note.value.trim() : "" };
+    var box = item.querySelector("label.ack > input, label.ck > input");
+    var id = item.getAttribute("data-id"), note = window.WsBoardNotes && window.WsBoardNotes.get("item:" + id);
+    var c = { id: id, answer: "", note: note ? note.text.trim() : "" };
     if (pick) c.answer = pick.getAttribute("data-opt") || pick.getAttribute("data-v");
     else if (item.hasAttribute("data-no")) c.answer = "no";
     else if (box && box.checked) c.answer = "ok";
@@ -242,20 +268,19 @@
   // board's form script rebuild its reply line.
   function setItem(id, c) {
     var item = boardItem(id);
-    if (!item) return null;
+    if (window.WsBoardNotes) {
+      if (c && c.note) window.WsBoardNotes.set("item:" + id, { note: c.note });
+      else window.WsBoardNotes.delete("item:" + id);
+    }
+    if (!item) { syncBoardNote(null, { itemId: id }); return null; }
     q(".opt[data-opt], .btn[data-v]", item).forEach(function (b) {
       var v = b.getAttribute("data-opt") || b.getAttribute("data-v");
       b.setAttribute("aria-pressed", String(!!c && v === c.answer));
     });
-    var box = item.querySelector("label.ack > input, label.ck > input"), note = item.querySelector("textarea.note");
+    var box = item.querySelector("label.ack > input, label.ck > input");
     if (box) box.checked = !!c && c.answer === "ok";
     setCheckNo(item, !!c && c.answer === "no");
-    if (note) {
-      note.value = c && c.note ? c.note : "";
-      if (note.value) note.hidden = false;
-    }
-    var fire = note || box;
-    if (fire) fire.dispatchEvent(new Event("change", { bubbles: true }));
+    syncBoardNote(item);
     return item;
   }
   // syncChips takes the answers of the items on the board into the chips.
@@ -267,7 +292,7 @@
       if (one) items = [one];
       else if (target.id === "ack-all") items = boardQ(".arow[data-id]");
       else if (target.closest("[data-tbar-ask]")) items = [];
-      else if (target.classList && target.classList.contains("tnote")) items = [];
+      else if (target.closest("section.topic[data-topic]")) items = [];
       else items = boardQ(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
     } else {
       items = boardQ(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
@@ -345,7 +370,7 @@
       cchips.appendChild(el);
     });
     // A topic note is no item's answer, but a send carries it, so it shows
-    // here too: "[topic] text", read from the board on every render.
+    // here too: "[topic] text", read from the draft store on every render.
     if (!inlineEditor()) topicNotes().forEach(function (n) {
       var el = doc.createElement("span"), b = doc.createElement("b"), t = doc.createElement("span"), x = doc.createElement("button");
       var tid = wbTopicTarget(n.topic);
@@ -417,6 +442,7 @@
         var reasonInst = win.WsInput.attach(input, {
           keymap: "newline-only",
           voice: true,
+          onVoiceCommitted: function () { r.voiceInput = true; noteVoiceInputCommitted(); },
           features: {
             markdown: true,
             capsules: true,
@@ -533,7 +559,11 @@
     if (!s) return;
     bselections.splice(index, 1);
     if (inlineEditor() && !fromEditor) inlineEditor().remove("mention", s.key);
-    if (mpend && mpend.edit === s) hideMention();
+    if (mpend && mpend.edit === s) {
+      if (window.BoardPopupComposer) window.BoardPopupComposer.shared().close("removed");
+      hideMention();
+    }
+    recomputeVoiceInput({ skipRender: true, skipDraft: true });
     s.images.slice().forEach(function (n) {
       var it = imgs.filter(function (p) { return p.n === n; })[0];
       if (it) unattach(it);
@@ -548,6 +578,5 @@
     if (!row && inlineEditor()) row = q(".wsc-mention", inlineEditor().editor).filter(function (n) { return n.getAttribute("data-wsc-key") === s.key; })[0];
     var rect = row ? row.getBoundingClientRect() : { left: 4, bottom: 4 };
     placeMention({ ms: s.mentions, x: rect.left, y: rect.bottom, edit: s, comment: s.comment, commentMentions: s.commentMentions, images: s.images.slice() });
-    lockMention(); mnote.focus();
-    mnote.setSelectionRange(mnote.value.length, mnote.value.length);
+    openSelectionMemo();
   }

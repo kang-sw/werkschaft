@@ -38,9 +38,10 @@ function frame() { var batch = frames.splice(0); batch.forEach(function (fn) { f
 function IntersectionObserver(cb) { fire = function (entries) { cb(entries); frame(); }; this.observe = function (el) { observed.push(el); }; this.disconnect = function () {}; }
 function getComputedStyle() { return { overflowY: "visible" }; }
 function wsT(k) { return k; }
-function item(id, top, state) { var e = new E("div"); e.attrs.id = id; e.top = top;
+var notes = {};
+function item(id, top, state) { var e = new E("div"); e.attrs.id = id; e.attrs["data-id"] = id; e.top = top;
   if (state === "pick" || state === "note") e.q['.opt[data-opt][aria-pressed="true"]'] = [new E("button")];
-  if (state === "note") { var n = new E("textarea"); n.value = "x"; e.q["textarea.note"] = [n]; }
+  if (state === "note") notes["item:" + id] = "x";
   return e; }
 // Above the view: open a1, answered with a note a2, open a3. Below: answered
 // b1, open b2.
@@ -48,7 +49,7 @@ var items = [item("a1", -300, ""), item("a2", -200, "note"), item("a3", -100, ""
 var host = new E("div"), html = new E("html");
 var document = { body: new E("body"), documentElement: html, title: "Board", getElementById: function (id) { return id === "bcol" ? host : null; },
   querySelector: function () { return null; }, querySelectorAll: function () { return items; }, createElement: function (t) { return new E(t); } };
-var window = { IntersectionObserver: IntersectionObserver, innerHeight: 800, addEventListener: function () {}, removeEventListener: function () {} };
+var window = { WsBoardNotes: { has: function (key) { return !!notes[key]; }, subscribe: function () { return function () {}; } }, IntersectionObserver: IntersectionObserver, innerHeight: 800, addEventListener: function () {}, removeEventListener: function () {} };
 function pill(i) { return host.children[i].children[0]; }
 function shown(p) { return p.hidden ? null : p.querySelectorAll(".oq-seg").filter(function (b) { return !b.hidden; }).map(function (b) { return [b.getAttribute("data-k"), b.children[0].textContent, b.querySelector(".n").textContent]; }); }
 function press(p, k) { var b = p.querySelectorAll(".oq-seg").filter(function (b) { return b.getAttribute("data-k") === k; })[0]; p.onclick({ target: b.children[1] }); }

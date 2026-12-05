@@ -12,8 +12,7 @@
   var canonicalListEdit = window.WsInput.canonicalListEdit;
   var listIndentEdit = window.WsInput.listIndentEdit;
   // Session chords. Mod+Shift+Enter sends and steers from anywhere in this
-  // session's own surfaces, and Mod+Enter sends from a whiteboard field, so
-  // neither first needs focus in the composer. The messenger, open modals,
+  // session's own surfaces without requiring focus in the composer. The messenger, open modals,
   // the composer's own handler and IME composition keep their behavior.
   var chordModal = 'dialog[open], [aria-modal="true"], [role="alertdialog"], .gal-overlay';
   // Dialogs may stay mounted while hidden; only a shown one blocks the chord.
@@ -29,26 +28,23 @@
   function chordScope(t) {
     if (!rid || !t) return false;
     if (t === doc.body || t === doc.documentElement) return true;
-    return !!t.closest && !t.closest("#companion-messenger") && !!t.closest("#bcol, #convo, #composer, [data-wbmention-pop]");
+    return !!t.closest && !t.closest("#companion-messenger") && !!t.closest("#bcol, #convo, #composer, .bpc-pop");
   }
   function ownComposer(t) {
     return ctext.contains(t) || !!(ctext.wsc && ctext.wsc.editor && ctext.wsc.editor.contains(t));
-  }
-  function boardField(t) {
-    var f = (window.WsCapsules && window.WsCapsules.fieldFor && window.WsCapsules.fieldFor(t)) || t;
-    return !!f.matches && f.matches("textarea.note, .tnote[data-topic], .wbmention-note");
   }
   function sessionChord(e) {
     if (e.key !== "Enter" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || mcomposing) return;
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     var t = e.target;
     if (!chordScope(t) || ownComposer(t) || modalOpen()) return;
-    if (!e.shiftKey && !boardField(t)) return;
+    if (t.closest && t.closest(".bpc-pop")) return;
+    if (!e.shiftKey) return;
     e.preventDefault();
     if (e.repeat) return;
     commitOpenMention();
     if (!composerHasDraft()) return;
-    if (e.shiftKey) sendAndSteerAll(); else sendMessage();
+    sendAndSteerAll();
   }
   if (ctext) {
     var csend = $("csend");

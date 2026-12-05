@@ -53,6 +53,7 @@ function harness() {
     region: name => name === 'entries' ? rEntries : name === 'convlive' ? live : null,
     wsT: key => key, noteWarn: () => { ctx.warnings++; }, noteOk: () => { ctx.notices++; }, toast: () => { ctx.warnings++; },
     warnings: 0, notices: 0, innerWidth: 1440, innerHeight: 900,
+    recomputeVoiceInput: () => {},
     addEventListener() {}, MutationObserver,
     CustomEvent: function (type, opts) { this.type = type; this.detail = opts && opts.detail; },
     setTimeout: fn => { const id = ++seq; timers.set(id, fn); return id; }, clearTimeout: id => timers.delete(id),
@@ -539,12 +540,14 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
   c.WsBoardVirtual = { markExemptDirty: () => calls.push('frame') };
   h.run(source('dashboard-composer-selections'));
   const editor = h.doc.createElement('div'); h.doc.body.appendChild(editor);
-  const note = h.doc.createElement('textarea'); editor.appendChild(note); note.value = 'OLD SECRET';
-  note.wsInput = {
-    closePopups: () => calls.push('popups'), clearMarkdown: () => calls.push('markdown'),
-    setValue: v => { note.value = v; }, destroy: () => calls.push('voice/editor destroyed')
-  };
-  c.mbtn = editor; c.mnote = note; c.mimgs = h.doc.createElement('div');
+  h.run(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/board-popup-composer.js'), 'utf8'));
+  c.boardPopup = c.BoardPopupComposer.shared({document:h.doc,window:c,attachEditor:note=>({
+    getValue:()=>note.value,setValue:value=>{note.value=value;},focus:()=>{},
+    destroy:()=>{calls.push('popups');calls.push('voice/editor destroyed');}
+  })});
+  c.boardPopup.open({key:'mention:old',kind:'selection',value:'OLD SECRET'});
+  const note = c.boardPopup.getTextarea();
+  c.mbtn = editor; c.mnote = note; c.mimgs = c.boardPopup.getImagesContainer();
   c.mpend = { locked: true, rid: 's1', frame: {}, images: [1], ms: [{ topic: 'OLD', text: 'SECRET' }] };
   c.mcomposing = true; c.mraf = c.requestAnimationFrame(() => assert.fail('old selection frame'));
   const resetSource = source('dashboard-session-reset');

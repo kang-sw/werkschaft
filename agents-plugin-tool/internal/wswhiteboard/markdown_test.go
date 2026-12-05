@@ -149,7 +149,7 @@ func TestMarkdownItemFieldCannotPoseAsAControl(t *testing.T) {
 	forged := `<div class="note opt card policy arow ack tnote wbv" data-opt="z" data-id="9" data-topic="t" aria-pressed="true">` +
 		`<textarea class="note">n</textarea><button class="note-toggle">p</button><label class="ack"><input type="checkbox"></label></div>`
 	out := mdBoard(t, LayoutFull, Item{ID: 1, Class: ClassPolicy, Topic: "t", Title: "q", Options: []string{forged, "b"}, Rationale: forged, Recommendation: "a: " + forged, Status: StatusOpen})
-	for _, field := range []string{optionHTML(t, out, 1, "a"), between(t, out, `id="item-1"`, `<div class="ctx md">`, `<div class="opts`), between(t, out, `id="item-1"`, `<div class="rec-line md"`, "<textarea")} {
+	for _, field := range []string{optionHTML(t, out, 1, "a"), between(t, out, `id="item-1"`, `<div class="ctx md">`, `<div class="opts`), between(t, out, `id="item-1"`, `<div class="rec-line md"`, `<div class="bpc-pill-slot"`)} {
 		wantAll(t, field, `<div class="note opt card policy arow ack tnote wbv">`)
 		wantNone(t, field, `data-opt="z"`, "data-id", "data-topic", `aria-pressed="true"`, "<textarea", "<button", "<label")
 	}

@@ -47,7 +47,10 @@ func solarTimes(loc Location, now time.Time) (string, string, bool) {
 		offsetSec := int(math.Round(loc.Lon/15.0)) * 3600
 		now = now.In(time.FixedZone("", offsetSec))
 	}
-	d := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	// Calculate the solar instants from UTC midnight for this local calendar
+	// date. Building midnight in the local zone and then applying the offset
+	// from now mixes the two sides of a DST transition.
+	utcMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	g := 2 * math.Pi / 365 * float64(now.YearDay()-1)
 	eq := 229.18 * (0.000075 + 0.001868*math.Cos(g) - 0.032077*math.Sin(g) - 0.014615*math.Cos(2*g) - 0.040849*math.Sin(2*g))
 	dec := 0.006918 - 0.399912*math.Cos(g) + 0.070257*math.Sin(g) - 0.006758*math.Cos(2*g) + 0.000907*math.Sin(2*g) - 0.002697*math.Cos(3*g) + 0.00148*math.Sin(3*g)
@@ -60,10 +63,9 @@ func solarTimes(loc Location, now time.Time) (string, string, bool) {
 		return "", "", true
 	}
 	angle := math.Acos(math.Max(-1, math.Min(1, c))) * 180 / math.Pi
-	_, offset := now.Zone()
-	noon := 720 - 4*loc.Lon - eq + float64(offset)/60
-	rise := d.Add(time.Duration((noon - 4*angle) * float64(time.Minute)))
-	set := d.Add(time.Duration((noon + 4*angle) * float64(time.Minute)))
+	noon := 720 - 4*loc.Lon - eq
+	rise := utcMidnight.Add(time.Duration((noon - 4*angle) * float64(time.Minute))).In(now.Location())
+	set := utcMidnight.Add(time.Duration((noon + 4*angle) * float64(time.Minute))).In(now.Location())
 	return rise.Format(time.RFC3339), set.Format(time.RFC3339), !now.Before(rise) && now.Before(set)
 }
 func LocalClockFallbackState(cfg Config, loc Location, now time.Time, source string, fallback bool) WeatherState {

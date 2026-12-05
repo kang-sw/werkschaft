@@ -53,15 +53,13 @@ async function checkKeyedRebuild(frame) {
     const ring = h3.querySelector('.hud-ring');
     const spinAnim = () => ring.getAnimations({ subtree: true }).find(a => a.animationName === 'hud-spin');
     const animation = spinAnim();
-    const startTime = animation?.currentTime;
     const delay = id => parseFloat(getComputedStyle(node(id).querySelector('.hud-ring')).animationDelay) * 1000;
-    const stagger = [delay('h3'), delay('h5')];
+    const ringNames = ['h3', 'h5'].map(id => getComputedStyle(node(id).querySelector('.hud-ring'), '::before').animationName);
     await new Promise(resolve => setTimeout(resolve, 65));
     project(source);
     const same = node('h3') === h3 && node('h4') === h4 && node('h5') === h5 &&
       node('h3').querySelector('.hud-ring') === ring && spinAnim() === animation;
-    const advanced = animation?.currentTime - startTime;
-    // In-place tool -> thinking -> tool keeps the animation instance, stamp and delay; colors ease over 0.5s.
+    // In-place tool -> thinking -> tool keeps static rings and eases state colors over 0.5s.
     const toolRingStyle = getComputedStyle(ring);
     const beforeToolArc = toolRingStyle.getPropertyValue('--d-hud-ring-arc').trim();
     const beforeToolTip = toolRingStyle.getPropertyValue('--d-hud-ring-tip').trim();
@@ -106,23 +104,15 @@ async function checkKeyedRebuild(frame) {
       node('h3').getAttribute('aria-label').includes('sym-extract-updated') &&
       node('h4') === h4 && node('h5') === h5;
     const thinkingDelay = delay('h3');
-    const oldH4Animation = h4.querySelector('.hud-ring').getAnimations({ subtree: true }).find(a => a.animationName === 'hud-spin');
-    const oldH4Time = oldH4Animation?.currentTime;
-    const oldClock = document.timeline.currentTime;
     h2.children = h2.children.filter(c => c.id !== 'h4');
     project(changed);
     const removed = !node('h4') && node('h3') === h3;
     project(source);
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const newH4Time = node('h4').querySelector('.hud-ring').getAnimations({ subtree: true }).find(a => a.animationName === 'hud-spin')?.currentTime;
-    const elapsed = document.timeline.currentTime - oldClock;
-    const period = 1000;
-    const drift = Number.isFinite(oldH4Time) && Number.isFinite(newH4Time)
-      ? Math.abs((((newH4Time - oldH4Time - elapsed) % period) + period * 1.5) % period - period / 2)
-      : null;
+    const remountedAnimationName = getComputedStyle(node('h4').querySelector('.hud-ring'), '::before').animationName;
     const remounted = node('h4') !== h4 && node('h3') === h3 && node('h5') === h5;
     carrier.textContent = original;
-    return { same, advanced, stagger, reordered, updated, thinkingDelay, removed, remounted, drift,
+    return { same, hasAnimation: !!animation, ringNames, reordered, updated, thinkingDelay, removed, remounted, remountedAnimationName,
       beforeToolArc, beforeToolTip, beforeToolBg, beforeToolDelay, beforeToolStamp,
       beforeToolTransition, beforeToolDuration,
       sameAnimThink, thinkDelayInPlace, thinkStampInPlace, thinkAnimName, activeTransitions,
@@ -131,17 +121,16 @@ async function checkKeyedRebuild(frame) {
       settledToolArc, settledToolTip, settledToolBg,
       animationName: getComputedStyle(ring, '::before').animationName };
   });
-  assert.equal(result.same, true, 'stable keys preserve buttons, rings and running CSS animation');
-  assert(result.advanced > 30 && result.advanced < 300, `animation advances across unchanged rebuild: ${result.advanced}`);
-  assert(result.stagger.every(x => Number.isFinite(x) && x <= 0 && x > -1000), `tool delays are bounded: ${result.stagger}`);
-  assert.notEqual(result.stagger[0], result.stagger[1], 'different agent keys stagger equal-period rings');
-  assert.equal(result.sameAnimThink, true, 'tool -> thinking keeps the exact same CSSAnimation instance');
-  assert.equal(result.sameAnimBackToTool, true, 'thinking -> tool keeps the exact same CSSAnimation instance');
+  assert.equal(result.same, true, 'stable keys preserve buttons and static rings');
+  assert.equal(result.hasAnimation, false, 'tool ring has no ambient spin');
+  assert.deepEqual(result.ringNames, ['none', 'none'], 'all tool rings stay static');
+  assert.equal(result.sameAnimThink, true, 'thinking introduces no ambient animation');
+  assert.equal(result.sameAnimBackToTool, true, 'returning to tool introduces no ambient animation');
   assert.equal(result.thinkDelayInPlace, result.beforeToolDelay, 'tool -> thinking keeps identical animationDelay');
   assert.equal(result.backToToolDelay, result.beforeToolDelay, 'thinking -> tool keeps identical animationDelay');
   assert.equal(result.thinkStampInPlace, result.beforeToolStamp, 'tool -> thinking keeps identical wsAnimationStamp');
   assert.equal(result.backToToolStamp, result.beforeToolStamp, 'thinking -> tool keeps identical wsAnimationStamp');
-  assert.equal(result.thinkAnimName, 'hud-spin', 'thinking uses shared hud-spin animation');
+  assert.equal(result.thinkAnimName, 'none', 'thinking ring stays static');
   assert.match(result.beforeToolTransition, /background-color/);
   assert.match(result.beforeToolTransition, /--d-hud-ring-arc/);
   assert.match(result.beforeToolTransition, /--d-hud-ring-tip/);
@@ -156,11 +145,11 @@ async function checkKeyedRebuild(frame) {
   assert.equal(result.settledToolBg, result.beforeToolBg, 'returning to tool restores track color');
   assert.deepEqual(result.reordered, ['h4', 'h3'], 'sibling order follows new source order');
   assert.equal(result.updated, true, 'state and label update in place while siblings keep identity');
-  assert(result.thinkingDelay <= 0 && result.thinkingDelay > -1000, 'state change restamps within shared spin period');
+  assert.equal(result.thinkingDelay, result.beforeToolDelay, 'state change preserves static ring delay');
   assert.equal(result.removed, true, 'removed keyed node disappears');
   assert.equal(result.remounted, true, 'reappearing node is new while surviving nodes stay mounted');
-  assert(Number.isFinite(result.drift) && result.drift < 80, `remounted ring resumes phase within 80ms: ${result.drift}`);
-  assert.match(result.animationName, /hud-spin/, 'restored state uses shared hud-spin animation');
+  assert.equal(result.remountedAnimationName, 'none', 'remounted ring stays static');
+  assert.equal(result.animationName, 'none', 'restored ring stays static');
 }
 
 (async () => {
@@ -291,7 +280,7 @@ async function checkKeyedRebuild(frame) {
           const ctxBox = await row.boundingBox(), cmpBox = await cmp.boundingBox(), tipBox = await tip.boundingBox();
           assert(Math.abs(cmpBox.y - ctxBox.y) < ctxBox.height + 4, 'compaction folds inline on the context row');
           assert(cmpBox.x >= tipBox.x && cmpBox.x + cmpBox.width <= tipBox.x + tipBox.width + 1, 'line stays inside the card');
-          assert.notEqual(await cmp.locator('.d-now').evaluate(el => getComputedStyle(el, '::before').animationName), 'none', 'the dot pulses');
+          assert.equal(await cmp.locator('.d-now').evaluate(el => getComputedStyle(el, '::before').animationName), 'none', 'the ambient dot stays static');
           if (shots) await tip.screenshot({ path: `${shots}/hud-cmp-D-${scheme}.png` });
           await fetch(`${switcher}?s=heavy&cmp=done`);
           await frame.waitForFunction(() => !document.querySelector('#hud-tooltip .tt-cmp .d-now'));

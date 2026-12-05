@@ -616,7 +616,7 @@ var WsRail = window.WsRail, rid = "sess1", live = true, railStore = memStore();
 var shell = false, framed = false, mode = "live";
 var grid = new El("grid", { "data-tab": "convo" });
 var ctext = { value: "", selectionStart: 0, selectionEnd: 0, setSelectionRange: function (a, b) { this.selectionStart = a; this.selectionEnd = b; } };
-var mentions = [], mentionWas = "", imgs = [], imgSeq = 0, chips = {}, cchips = {}, items = {}, openState = {}, boardAnswers = {}, notes = [], bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false;
+var mentions = [], mentionWas = "", imgs = [], imgSeq = 0, chips = {}, cchips = {}, items = {}, openState = {}, boardAnswers = {}, notes = [], bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false, composerVoiceInput = false, voiceInputDismissed = false;
 var ccmd = {}, cmdSel = null, bselections = [];
 function outboxUnsent() { return false; }
 function marker(n) { return "[Image #" + n + "]"; }
@@ -638,6 +638,7 @@ function syncChips() {}
 function restoreOpen() {}
 function attachSrc(ref) { return "/s/sess1/attachment/" + ref; }
 function grow() {} function paintMentions() {} function renderImgs() {}
+function recomputeVoiceInput() { voiceInput = !!composerVoiceInput; }
 function setTab(t) { grid.setAttribute("data-tab", t); }
 function noteWarn(s) { notes.push(s); }
 function wsT(k, n) { return k + ":" + n; }
@@ -686,7 +687,7 @@ var saved = JSON.parse(railStore.load("ws.dashboard.draft.sess1"));
 check("the saved draft", [saved.text, saved.mentions, saved.sel, saved.refs, saved.lost, saved.open, saved.tab],
   [ctext.value, [{ start: 3, end: 7, text: "@bob" }], [6, 6], [{ ref: "00aa-1.png", name: "a.png", n: 1 }], [2], { "rended:/w": true }, "board"]);
 check("the saved board mentions", saved.bmentions, [{ topic: "plan", id: "3", entry: "e7", text: "picked text" }]);
-check("the saved close requests", saved.closeRequests, [{ topic: "gone", reason: "" }, { topic: "plan", reason: "done" }]);
+check("the saved close requests", saved.closeRequests, [{ topic: "gone", reason: "", voiceInput: false }, { topic: "plan", reason: "done", voiceInput: false }]);
 check("the saved web picks", [saved.wpicks, saved.wconsoles], [[{ url: "http://localhost:5173/", selector: "#a", text: "A" }], [{ url: "http://localhost:5173/", lines: ["e1"] }]]);
 check("the guard asks while a pasted image is held", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
 
@@ -694,7 +695,7 @@ check("the guard asks while a pasted image is held", (function () { var e = { pr
 ctext.value = ""; mentions = []; imgs = []; chips = {}; items = {}; openState = {}; boardAnswers = {}; bmentions = []; closeRequests = []; wpicks = []; wconsoles = []; voiceInput = false; grid.setAttribute("data-tab", "convo");
 restoreDraft(draftStore.load(rid));
 check("the board mentions come back", bmentions, [{ topic: "plan", id: "3", entry: "e7", text: "picked text" }]);
-check("close requests survive reload without needing their topics", closeRequests, [{ topic: "gone", reason: "" }, { topic: "plan", reason: "done" }]);
+check("close requests survive reload without needing their topics", closeRequests, [{ topic: "gone", reason: "", voiceInput: false }, { topic: "plan", reason: "done", voiceInput: false }]);
 closeRequests = [];
 check("the web picks come back", [wpicks, wconsoles], [[{ url: "http://localhost:5173/", selector: "#a", text: "A" }], [{ url: "http://localhost:5173/", lines: ["e1"] }]]);
 check("text without the pasted image's marker", ctext.value, "hi @bob see [Image #1] and end");

@@ -155,7 +155,7 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`.rail :is(.sbn, .ebn)[data-digits="2"] { padding-right: 10px; }`,
 		`.rail :is(.sbn, .ebn)[data-digits="3"] { padding-right: 14px; }`,
 		`.rail :is(.sbn, .ebn) .i {`,
-		`animation: sbn-breathe-soft 2.8s ease-in-out infinite;`,
+		`animation: none;`,
 		`.rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {`,
 		`position: absolute;`,
 		`right: 0;`,

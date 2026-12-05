@@ -264,8 +264,7 @@ function makeHarness(opts = {}) {
       const inp = new El('input', { type: 'checkbox' });
       return new El('div', { class: 'ckrow', id: 'item-' + id, 'data-id': String(id) }, [new El('label', { class: 'ck' }, [inp]), holdBtn]);
     }
-    const note = new El('textarea', { class: 'note' });
-    return new El('div', { class: 'card policy', id: 'item-' + id, 'data-id': String(id) }, [note, holdBtn]);
+    return new El('div', { class: 'card policy', id: 'item-' + id, 'data-id': String(id) }, [holdBtn]);
   }
   function makeTopic(name, children, state = 'awaiting-confirmation') {
     const tname = new El('span', { class: 'tname', _text: name });
@@ -299,12 +298,14 @@ function makeHarness(opts = {}) {
   const ctx = vm.createContext({
     window: win, document: doc, Map, Set, Array, Promise, Math, String, Number, Boolean, Error, Object, JSON,
     parseInt, encodeURIComponent, IntersectionObserver: win.IntersectionObserver,
+    fetch: (url, init) => url === '/api/gallery/global-panels' ? Promise.resolve({ok:true, json:() => Promise.resolve({panels:[]})}) : win.fetch(url, init),
     CustomEvent: function (t, o) { return Object.assign({ type: t }, o || {}); },
     Event: function (t, o) { return Object.assign({ type: t }, o || {}); },
     setTimeout, clearTimeout, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
     getComputedStyle: () => ({ overflowY: 'visible', scrollPaddingTop: '0', getPropertyValue: () => '' }),
     wsT, wsTn, toast(msg, toastOpts) { win.WsToast.show(msg, toastOpts); }, worktree: !!opts.worktree
   });
+  vm.runInContext(readAssetSource('wswhiteboard', 'board-popup-composer.js'), ctx);
   vm.runInContext(gallerySource, ctx);
   vm.runInContext(cardsSource, ctx);
   vm.runInContext(confirmSource, ctx);
@@ -397,8 +398,8 @@ test('toolbar button syncs with zero layout reads across fold, details toggle, m
   t1.querySelector('.t-fold').click();
   assert.equal(btn.disabled, false);
   h.resetReads();
-  t1.querySelector('textarea.note').value = 'reply';
-  t1.querySelector('textarea.note').dispatchEvent({ type: 'input', bubbles: true });
+  h.win.WsBoardNotes.set('item:1', {text:'reply'});
+  t1.dispatchEvent({ type:'wb:note-change', bubbles:true });
   h.doc.getElementById('item-2').querySelector('.wb-hold-toggle').click();
   assert.equal(h.reads(), 0);
   assert.equal(btn.disabled, true);
@@ -425,8 +426,8 @@ test('holdAll modal confirmation intersects open asks mid-modal and toasts + rol
   assert.ok(yes, 'confirm action uses primary .pbtn.go');
 
   // Mid-modal mutation: user types draft in #2 while modal is open.
-  a2.querySelector('textarea.note').value = 'typing...';
-  a2.querySelector('textarea.note').dispatchEvent({ type: 'input', bubbles: true });
+  h.win.WsBoardNotes.set('item:2', {text:'typing...'});
+  a2.dispatchEvent({ type:'wb:note-change', bubbles:true });
 
   // Confirming intersects [1, 2, 3] with fresh visibleOpenAsks -> only ['1', '3'].
   yes.click();

@@ -118,7 +118,6 @@
     panelRows = panels.map(function (p) {
       var sum = p.querySelector(':scope > summary'), topic = p.closest('section.topic');
       var head = topic && topic.querySelector(':scope > .tophead');
-      if (ro) { ro.observe(p); if (head) ro.observe(head); }
       var sizes = panelSizeCache.get(p) || { comp: 0, compact: 0 };
       var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
       return { panel: p, sum: sum, start: a.top - origin + scroll,
@@ -335,12 +334,26 @@
     reflow();
   }
   var ro = window.ResizeObserver ? new ResizeObserver(onResize) : null;
+  // ResizeObserver delivers an initial entry for every newly observed target.
+  // Keep the registration set stable so that delivery causes one reflow for
+  // new geometry, not a disconnect/reobserve loop on every dirty pass.
+  var observedLayoutTargets = new Set();
   function observeLayoutTargets() {
     if (!ro) return;
-    ro.disconnect();
-    ro.observe(box);
-    host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
-    Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) ro.observe(c); });
+    var next = new Set([box]);
+    host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { next.add(p); });
+    Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) next.add(c); });
+    observedLayoutTargets.forEach(function (target) {
+      if (!next.has(target)) {
+        if (ro.unobserve) ro.unobserve(target);
+        observedLayoutTargets.delete(target);
+      }
+    });
+    next.forEach(function (target) {
+      if (observedLayoutTargets.has(target)) return;
+      ro.observe(target);
+      observedLayoutTargets.add(target);
+    });
   }
   observeLayoutTargets();
 

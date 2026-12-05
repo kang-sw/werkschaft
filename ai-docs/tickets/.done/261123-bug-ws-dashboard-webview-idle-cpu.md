@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 18658cd4d93aa292
 sage-review-completeness-reviewed: 18658cd4d93aa292
+completed: 2026-12-05
 ---
 
 # 대시보드 webview 유휴 CPU: 상시 애니메이션과 메시지 처리 레이아웃 강제
@@ -446,3 +447,8 @@ Phase 2 (checks 5-6):
    the Phase 1 trace's `ws.onmessage` figure in the Result too, so Phase 2's own
    contribution is visible): `ws.onmessage` total time at least
    50% lower than the baseline trace and no single call over 100 ms (1412).
+
+
+## Resolution (2026-12-05)
+
+Both implementation phases landed; Verification check 3 (legacy conic LOOK parity) and Decisions (1408)/(1411) are superseded by 261205-feat-8fps-digital-spinner-and-motion-system per owner (2409)=a (Decision (1407) < 2% idle CPU/GPU target retained as a live constraint).

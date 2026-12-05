@@ -137,8 +137,8 @@
   function tlRoot(name) { return tlHeld[name] ? tlHeld[name].root : region(name); }
   // tlDrafted: the pill's reply rule (a pick, a ticked ack, or a note).
   function tlDrafted(el) {
-    var box = el.querySelector("label.ack > input, label.ck > input"), n = el.querySelector("textarea.note");
-    return !!(el.querySelector('.opt[data-opt][aria-pressed="true"]') || (box && box.checked) || el.hasAttribute("data-no") || (n && n.value.trim()));
+    var box = el.querySelector("label.ack > input, label.ck > input");
+    return !!(el.querySelector('.opt[data-opt][aria-pressed="true"]') || (box && box.checked) || el.hasAttribute("data-no") || (window.WsBoardNotes && window.WsBoardNotes.has("item:" + el.getAttribute("data-id"))));
   }
   // tlHeldAsks counts a held board the pill's way without its DOM: its asks,
   // less those drafted in the live board and those the newest sent records

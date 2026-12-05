@@ -513,7 +513,7 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     addEventListener(name, fn) { (winListeners[name] = winListeners[name] || []).push(fn); },
     removeEventListener() {},
-    requestAnimationFrame(fn) { raf = fn; return 1; },
+    requestAnimationFrame(fn) { const previous = raf; raf = previous ? stamp => { previous(stamp); fn(stamp); } : fn; return 1; },
     cancelAnimationFrame() { raf = null; },
     ResizeObserver: class { observe() {} disconnect() {} },
     MutationObserver: class { observe() {} disconnect() {} },
@@ -568,9 +568,15 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   sceneExtra.setLighting(sceneSnapshot);
   assert.equal(lightingCalls.at(-1), sceneSnapshot, "lighting forwards to the renderer handle, not the pack");
   const step = dtMs => {
+    nowPerf += dtMs;
+    // Allow a timer to hand off one frame; the render guard also handles early callbacks.
+    if (pendingTimer) {
+      const timer = pendingTimer;
+      pendingTimer = null;
+      timer.fn();
+    }
     const fn = raf;
     raf = null;
-    nowPerf += dtMs;
     if (fn) fn(nowPerf);
   };
   step(16);
@@ -655,6 +661,8 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   assert.equal(stage.debugState().vrmBreakoutActive, false);
   assert.equal(stage.debugState().vrmTargetFps, 30, "returning to docked must drop targetFps to 30fps active");
   assert.equal(hitEl.style.width, "276px", "returning to docked must restore 4px-trimmed slot hit width");
+  assert.equal(raf, null, "active docked loop waits on its timer");
+  assert.ok(pendingTimer && pendingTimer.ms > 0 && pendingTimer.ms <= 34);
   const dockedActiveRenders = renders;
   step(16); // throttled by 30fps (33.3ms - 5.5ms slack = 27.8ms)
   assert.equal(renders, dockedActiveRenders, "docked 30fps tier must throttle a 16ms frame");
@@ -685,4 +693,6 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   });
   assert.deepEqual(sceneSyncs.at(-1), ["blue", "high"], "config apply pushes time and quality through sync");
   stage.dispose();
+  assert.equal(pendingTimer, null, "dispose cancels the pending pacing timer");
+  assert.equal(raf, null, "dispose cancels the pending animation frame");
 });

@@ -243,15 +243,10 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .hb[data-h="werk_openai"]::before { content: "Wk"; }
 .hb[data-h="openrouter"] { background: #5b5bd6; color: #fff; }
 .hb[data-h="openrouter"]::before { content: "OR"; }
-/* Conic ring spinners rotate a static gradient on a pseudo-element (transform
-   only, compositor-side) under the host's static mask; animating an angle custom
-   property inside the gradient re-rasterised every frame on the main thread.
-   The pseudo-element is a fixed square far larger than any ring host (the host
-   mask and paint containment clip it) so every rotation still covers the host,
-   and animation-delay: inherit keeps the host's inline phase stamp working. */
+/* Static masked arc identifies a working harness without a large rotating layer. */
 .hb .hbr { position: absolute; inset: -2px; box-sizing: border-box; padding: 2px; border-radius: 6.5px; z-index: 2; pointer-events: none; contain: paint;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
-.hb .hbr::before { content: ""; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; background: conic-gradient(#d6dde8 0 100deg, transparent 100deg 360deg); animation: hbspin 1.1s linear infinite; animation-delay: inherit; }
+.hb .hbr::before { content: ""; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; background: conic-gradient(#d6dde8 0 100deg, transparent 100deg 360deg); animation: none; animation-delay: inherit; }
 .hb.sm .hbr { border-radius: 5.5px; }
 @keyframes hbspin { to { transform: rotate(360deg); } }
 .host { font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 1px 7px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; }
@@ -326,13 +321,13 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .phase.idle { background: var(--wb-muted); color: var(--wb-muted-fg); }
 .phase.none { background: transparent; color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px var(--wb-muted); font-weight: 600; }
 .ahead .phase, .peer .phase, .sess .phase { height: 18px; font-size: 11px; padding: 0 7px 0 6px; gap: 5px; }
-.spin { width: 11px; height: 11px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: dash-spin .8s steps(12) infinite; flex: none; display: inline-block; }
+.spin { width: 11px; height: 11px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: dash-spin .8s steps(6,end) infinite; flex: none; display: inline-block; }
 .sess .spin, .activity .spin, .brow .mk .spin { width: 10px; height: 10px; }
 @keyframes dash-spin { to { transform: rotate(360deg); } }
 .idle-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .55; flex: none; display: inline-block; }
 /* the agents popover's running-agent mark: a pulsing dot, never rotating, so
    it reads apart from a live tool row's spinner */
-.pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; display: inline-block; animation: dash-pulse 1.6s steps(4) infinite; }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; display: inline-block; animation: none; }
 @keyframes dash-pulse { 50% { opacity: .3; } }
 /* A running Pi subagent's mark: a "pi" tag blinking as the pulse does. */
 /* The drawer skeleton and tracker search spinner live in their own sheets. */
@@ -909,4 +904,15 @@ details.peer > summary:hover { background: color-mix(in srgb, var(--wb-muted) 60
   .d-ualarm-chip {
     transition: none;
   }
+}
+
+
+/* Hidden loading subtrees have no animation work. */
+:is([hidden], [hidden] *),
+:is([hidden], [hidden] *)::before,
+:is([hidden], [hidden] *)::after { animation: none !important; }
+
+/* Active indicators settle under the system motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none !important; }
 }

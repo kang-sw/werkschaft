@@ -501,7 +501,7 @@ html:root .daemon-confirm-banner[data-dc-mode="bundle"] {
   flex: none;
   background: var(--wb-ok);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-ok) 22%, transparent);
-  animation: dc-pulse 2s ease-in-out infinite;
+  animation: none;
 }
 .dc-grant-pill[data-expiring="1"] .dc-grant-dot,
 .dc-grant-strip[data-expiring="1"] .dc-grant-dot {
