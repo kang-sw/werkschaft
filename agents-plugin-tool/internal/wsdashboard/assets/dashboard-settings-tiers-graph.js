@@ -140,7 +140,7 @@
     card.append(el("span", "dot"), el("b", "nm", title));
     const missing = edges.find(function (e) { return e.dangling; });
     if (missing) card.append(unavailMark(matrixText("dangling", missing.target || missing.to)));
-    if (node.shadows_global_bundle) card.append(el("span", "tag warn", matrixText("shadow")));
+    if (node.shadows_global_bundle) card.append(el("span", "tag warn tr-warning", matrixText("shadow")));
     edges.filter(function (e) { return e.selector !== "*"; }).forEach(function (e) {
       const pin = el("span", "pin d-" + (M.destOfEdge ? M.destOfEdge(S.view, node, e) : "other"));
       pin.dataset.selector = e.selector;

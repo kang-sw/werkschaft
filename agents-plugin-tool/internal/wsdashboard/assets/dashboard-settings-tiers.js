@@ -54,7 +54,7 @@
     const blank = function () { return { saved: null, revision: "", cur: null, undo: [], label: "", base: null, notice: "" }; };
     const S = {
       scope: pageScope === "project" ? "project" : "global", view: null, loading: !unsupported, loadError: "",
-      scopes: { global: blank(), project: blank() }, hover: null, pinDest: null, selected: null, bundleDraft: null, drag: null,
+      scopes: { global: blank(), project: blank() }, hover: null, pinDest: null, pinEdge: null, selected: null, bundleDraft: null, drag: null,
       seq: 0, saving: false, flash: "", late: false
     };
     const sc = () => S.scopes[S.scope];
@@ -478,7 +478,7 @@
         legend.append(item);
       });
       const key = el("span", "kindkey");
-      [["g", "js.settings.tier_routing.kind.group", 1], ["u", "js.settings.tier_routing.kind.user", 2], ["r", "js.settings.tier_routing.kind.role", 1], ["e", "js.settings.tier_routing.legend.exception", 1]].forEach(function (entry) {
+      [["g", "js.settings.tier_routing.kind.group", 1], ["u", "js.settings.tier_routing.kind.user", 2], ["r", "js.settings.tier_routing.kind.role", 1], ["e", "js.settings.tier_routing.legend.exception", 2]].forEach(function (entry) {
         const item = el("span", "kk " + entry[0]);
         for (let i = 0; i < entry[2]; i++) {
           const glyph = el("i");
@@ -544,7 +544,7 @@
       if (n) { n.classList.remove("flash"); void n.offsetWidth; n.classList.add("flash"); }
       S.flash = "";
     }
-    function focusOf() { return S.hover || (S.pinDest ? { type: "dest", dest: S.pinDest } : (S.selected && S.selected.type !== "newbundle" && S.selected.type !== "newgroup" ? S.selected : null)); }
+    function focusOf() { return S.hover || (S.pinDest ? { type: "dest", dest: S.pinDest } : S.pinEdge ? { type: "edge", key: S.pinEdge } : (S.selected && S.selected.type !== "newbundle" && S.selected.type !== "newgroup" ? S.selected : null)); }
     function applyFocus() {
       if (S.view) G.applyFocus({ root: card, S: S }, focusOf());
       renderTrace();
@@ -630,7 +630,14 @@
     }
     function togglePinDest(dest) {
       if (!dest) return;
+      S.pinEdge = null;
       S.pinDest = S.pinDest === dest ? null : dest;
+      applyFocus();
+    }
+    function togglePinEdge(key) {
+      if (!key) return;
+      S.pinDest = null;
+      S.pinEdge = S.pinEdge === key ? null : key;
       applyFocus();
     }
     legendBar.addEventListener("mouseover", function (e) { if (!S.drag) setHover(focusTarget(e.target)); });
@@ -658,6 +665,8 @@
       if (!S.drag) setHover(focusTarget(e.relatedTarget));
     });
     body.addEventListener("click", function (e) {
+      const whit = e.target.closest(".whit[data-key]");
+      if (whit && !S.drag) { togglePinEdge(whit.dataset.key); return; }
       const n = !editable && e.target.closest("[data-node]");
       if (n && !S.drag) toggleNode(n.dataset.node);
       const b = e.target.closest("[data-bundle]");
@@ -677,13 +686,13 @@
     function onKey(e) {
       if (!card.isConnected) { dispose(); return; }
       if (document.querySelector("dialog.settings-transfer[open]")) return;
-      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && !S.drag && (S.selected || S.pinDest)) {
+      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && !S.drag && (S.selected || S.pinDest || S.pinEdge)) {
         e.preventDefault();
         e.stopPropagation();
         const cb = window.WsSettingsCombobox;
         if (cb && cb.closeActive && cb.closeActive()) return;
         if (S.selected) select(null);
-        else { S.pinDest = null; applyFocus(); }
+        else { S.pinDest = null; S.pinEdge = null; applyFocus(); }
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && editable && !(e.target.closest && e.target.closest("input, select, textarea"))) { e.preventDefault(); undo(); }
