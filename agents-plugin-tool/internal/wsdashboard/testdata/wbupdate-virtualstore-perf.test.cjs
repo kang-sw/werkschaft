@@ -355,7 +355,7 @@ test('P0-1: wbUpdateQueryBoard uses O(1) live + per-topic virtualStore index and
   const src = [
     'wbUpdateNormID', 'wbUpdateItemID', 'wbUpdateFlattenMemo', 'wbUpdateIsHeld',
     'wbUpdateClassFromEl', 'wbUpdateTitleFromEl', 'wbUpdateSettledSummary',
-    'wbUpdateQueryBoard', 'readBoardQuestionState', 'hydrateWbUpdateChip',
+    'wbUpdateQueryBoard', 'wbUpdateOnBoard', 'wbUpdateStagedChip', 'wbUpdateReadOpenPickMemo', 'readBoardQuestionState', 'hydrateWbUpdateChip',
     'hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'syncWbUpdateItems',
     'wbUpdateInvalidateVirtual', 'wbUpdateBeginBatch', 'wbUpdateEndBatch',
   ].map(n => extractFn(convSrc, n)).join('\n');
@@ -450,7 +450,7 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
   const convFns = [
     'wbUpdateNormID', 'wbUpdateItemID', 'wbUpdateFlattenMemo', 'wbUpdateIsHeld',
     'wbUpdateClassFromEl', 'wbUpdateTitleFromEl', 'wbUpdateSettledSummary',
-    'wbUpdateQueryBoard', 'readBoardQuestionState', 'hydrateWbUpdateChip',
+    'wbUpdateQueryBoard', 'wbUpdateOnBoard', 'wbUpdateStagedChip', 'wbUpdateReadOpenPickMemo', 'readBoardQuestionState', 'hydrateWbUpdateChip',
     'hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'syncWbUpdateItems',
     'wbUpdateInvalidateVirtual', 'wbUpdateBeginBatch', 'wbUpdateEndBatch',
   ].map(n => extractFn(convSrc, n)).join('\n');

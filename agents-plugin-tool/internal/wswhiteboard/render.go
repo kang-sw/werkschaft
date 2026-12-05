@@ -29,7 +29,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -41,6 +41,7 @@ var pageStyleFiles = []string{
 	"page-panel-diff.css",
 	"page-panels.css",
 	"page-sticky.css",
+	"page-bpc.css",
 }
 
 // The page and dashboard use this same ordered stream-script assembly.
@@ -78,9 +79,10 @@ type pageAssets struct {
 	css   template.CSS
 	// answers builds the answer block (window.wbAnswers), which form.js
 	// and the dashboard composer read.
-	answers    string
-	form       string
-	topicClose string
+	answers            string
+	boardPopupComposer string
+	form               string
+	topicClose         string
 	// selectAll scopes page selections; sandboxed body frames never load it.
 	selectAll string
 	// code adds line numbers and a copy button to code blocks, on every
@@ -223,26 +225,27 @@ func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]by
 		streamBuf.WriteString(part)
 	}
 	a := &pageAssets{
-		css:         template.CSS(get("page.css")),
-		answers:     get("answers.js"),
-		form:        get("form.js"),
-		topicClose:  get("topic-close.js"),
-		selectAll:   get("select-all.js"),
-		code:        code,
-		stream:      streamBuf.String(),
-		pill:        get("pill.js"),
-		rail:        get("rail.js"),
-		ago:         ago,
-		deps:        get("deps.js"),
-		cardFind:    get("card-find.js"),
-		mermaidInit: template.JS(get("mermaid-init.js")),
-		mathInit:    template.JS(get("math-init.js")),
-		docFrame:    svgView + "\n" + ago + "\n" + chg + "\n" + code + "\n" + panelDiff + "\n" + get("doc-frame.js"),
-		chg:         chg,
-		panelDiff:   panelDiff,
-		viewer:      "(function () {\n" + svgView + "\n" + viewerJS + "})();\n",
-		sprite:      template.HTML(strings.TrimSpace(get("sprite.svg"))),
-		icons:       map[string]bool{},
+		css:                template.CSS(get("page.css")),
+		answers:            get("answers.js"),
+		boardPopupComposer: get("board-popup-composer.js"),
+		form:               get("form.js"),
+		topicClose:         get("topic-close.js"),
+		selectAll:          get("select-all.js"),
+		code:               code,
+		stream:             streamBuf.String(),
+		pill:               get("pill.js"),
+		rail:               get("rail.js"),
+		ago:                ago,
+		deps:               get("deps.js"),
+		cardFind:           get("card-find.js"),
+		mermaidInit:        template.JS(get("mermaid-init.js")),
+		mathInit:           template.JS(get("math-init.js")),
+		docFrame:           svgView + "\n" + ago + "\n" + chg + "\n" + code + "\n" + panelDiff + "\n" + get("doc-frame.js"),
+		chg:                chg,
+		panelDiff:          panelDiff,
+		viewer:             "(function () {\n" + svgView + "\n" + viewerJS + "})();\n",
+		sprite:             template.HTML(strings.TrimSpace(get("sprite.svg"))),
+		icons:              map[string]bool{},
 	}
 	a.formParts = make([]ScriptFragment, 0, 16+len(streamParts))
 	appendFormPart := func(file, body string) {
@@ -511,7 +514,7 @@ func PageAssets() (SharedAssets, error) {
 	if err != nil {
 		return SharedAssets{}, fmt.Errorf("whiteboard page assets: %w", err)
 	}
-	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(a.form + "\n" + a.topicClose + "\n" + a.code + "\n" + a.pill + "\n" + a.rail + "\n" + a.ago + "\n" + a.deps + "\n" + a.stream + "\n" + a.panelDiff + "\n" + a.cardFind), AnswersScript: template.JS(a.answers), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, MathInit: a.mathInit, ViewerScript: template.JS(a.viewer)}, nil
+	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(a.form + "\n" + a.topicClose + "\n" + a.code + "\n" + a.pill + "\n" + a.rail + "\n" + a.ago + "\n" + a.deps + "\n" + a.stream + "\n" + a.panelDiff + "\n" + a.cardFind), AnswersScript: template.JS(a.answers + "\n;\n" + a.boardPopupComposer), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, MathInit: a.mathInit, ViewerScript: template.JS(a.viewer)}, nil
 }
 
 // PageScriptFragments returns the ordered source and separator fragments for

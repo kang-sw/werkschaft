@@ -18,7 +18,7 @@
     var box = entriesBox(), held = region("convlive");
     if ((box && box.contains(cap)) || (held && held.contains(cap))) return cap;
     if ((typeof cimgs !== "undefined" && cimgs && cimgs.contains(cap)) || (typeof mimgs !== "undefined" && mimgs && mimgs.contains(cap))) return cap;
-    return cap.closest(".nimgs, .selection-images") ? cap : null;
+    return cap.closest(".selection-images") ? cap : null;
   }
   function icapsulePlace() {
     if (!icapsulePop || icapsulePop.hidden || !icapsuleActive) return;

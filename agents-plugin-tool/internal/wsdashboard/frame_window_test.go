@@ -127,8 +127,11 @@ func TestFrameWindowBoardStubs(t *testing.T) {
 		if !strings.Contains(got.HTML, `class="tophead"`) || !strings.Contains(got.HTML, fmt.Sprintf("Recap of topic %d", idx)) || strings.Contains(got.HTML, "Section 0 of topic") || !strings.HasSuffix(got.HTML, "</div></section>") {
 			t.Errorf("stub %s is not its head alone: %.600s", key, got.HTML)
 		}
-		if len(got.HTML) >= len(whole.HTML)/4 {
-			t.Errorf("stub %s is %d of %d bytes", key, len(got.HTML), len(whole.HTML))
+		// Header controls grow independently of topic bodies. Pin the removed
+		// payload rather than a header/body ratio; the window-wide bound above
+		// still limits the full initial board response.
+		if removed := len(whole.HTML) - len(got.HTML); removed < frameStubMinBody {
+			t.Errorf("stub %s removed only %d body bytes, want at least %d", key, removed, frameStubMinBody)
 		}
 	}
 	if stubs < 24-frameBoardSpan-3 {

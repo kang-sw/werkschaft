@@ -19,7 +19,7 @@ var calls = 0, listeners = {};
 function wsT(k) { calls++; return "T(" + k + ")"; }
 var document = { getElementById: function () { return null; }, querySelectorAll: function () { return []; },
   addEventListener: function (type, fn) { (listeners[type] = listeners[type] || []).push(fn); }, documentElement: new E() };
-var window = { wsT: wsT };
+var window = { wsT: wsT, WsBoardNotes: { syncPills: function () {} }, BoardPopupComposer: { shared: function () { return { isOpen: function () { return false; } }; } } };
 function hover(el) { (listeners.mouseover || []).forEach(function (fn) { fn({ target: el }); }); }
 `
 

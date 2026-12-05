@@ -85,9 +85,6 @@ time.tago, time.entry-at[data-at] { display: inline-block; contain: layout style
    card colour, with a soft shadow and inset from the topic's edges, so it
    reads apart from the body that scrolls under the stuck head (the rail
    rules below). It grows with its text up to about six lines, then scrolls. */
-.tophead > .tnote { width: calc(100% - 20px); margin: 6px 10px; border: 1px solid var(--wb-line); border-radius: 10px; box-shadow: var(--wb-shadow-hi); max-height: calc(6 * 1.4em + 14px); overflow-y: auto; }
-.tophead > .tnote:focus { border-color: var(--wb-primary); }
-.topic.quiet > .tophead > .tnote { width: calc(100% - 12px); margin: 4px 6px; }
 /* Use an opaque surface, including behind the title bar's rounded corners.
    The upward backing also masks scroller padding above a CSS-only pinned
    header, which never receives the rail's wb-stuck class. Neither changes
@@ -239,9 +236,6 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 .opt[role="button"]:focus-visible { outline: 2px solid var(--wb-accent-policy); outline-offset: 2px; }
 .rec-line { margin-top: 8px; font-size: 12.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
 .rec-line b { color: var(--wb-accent-policy); display: inline-flex; align-items: center; gap: 2px; margin-right: 4px; }
-.note { width: 100%; margin-top: 8px; font: inherit; color: inherit; background: var(--wb-card); border: 0; border-bottom: 2px solid var(--wb-muted-fg); border-radius: 6px 6px 0 0; padding: 6px 9px; resize: none; overflow: hidden; display: block; line-height: 1.4; }
-.note[hidden] { display: none; }
-.note:focus { outline: none; border-bottom-color: var(--wb-primary); }
 .quote { color: var(--wb-muted-fg); font-size: 12.5px; }
 .pick { display: inline-flex; gap: 5px; align-items: baseline; background: var(--wb-opt); border-radius: 6px; padding: 0 7px; font-size: 12.5px; margin: 0 2px; }
 /* the chip is a flex row of letter and text: the text is one item, so code spans and links stay inline in it */
@@ -290,7 +284,6 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 .acks { border-radius: 10px; overflow: hidden; background: var(--wb-bg); }
 .arow { display: flex; flex-wrap: wrap; align-items: flex-start; padding-right: 8px; }
 .arow > .note-toggle { margin-top: 6px; flex: none; }
-.arow > .note { flex-basis: 100%; width: auto; margin: 0 10px 8px 34px; }
 .ack { flex: 1; min-width: 0; display: flex; gap: 8px; padding: 7px 10px; align-items: flex-start; cursor: pointer; line-height: 21px; }
 .ack > :not(.atext) { flex: none; }
 .ack .tag { display: inline-block; line-height: 15px; vertical-align: 1px; }
@@ -319,7 +312,6 @@ details.settled .checks { margin: 0 0 6px; }
 .ckrow + .ckrow { border-top: 1px solid var(--wb-muted); }
 .ckrow > .btn.mini { margin-top: 6px; flex: none; }
 .ckrow > .btn.mini + .btn.mini { margin-left: 2px; }
-.ckrow > .note { flex-basis: 100%; width: auto; margin: 0 10px 8px 34px; }
 .ck { flex: 1; min-width: 0; display: flex; gap: 8px; padding: 7px 10px; align-items: flex-start; line-height: 21px; }
 label.ck { cursor: pointer; }
 .ck > :not(.atext) { flex: none; }
@@ -368,7 +360,6 @@ details.more[open] > summary { margin-bottom: 2px; }
 .srow[data-id] > .stext, .srow[data-id] > details.sx { flex: 1; min-width: 0; }
 .srow .note-toggle { background: transparent; color: var(--wb-muted-fg); opacity: .7; flex: none; }
 .srow .note-toggle:hover { opacity: 1; }
-.srow .note { flex-basis: 100%; margin-top: 4px; }
 .srow .ans { color: var(--wb-muted-fg); }
 /* a settled row with more to show: the compact text is a summary with a small
    disclosure caret, and the body is the original item, options static */

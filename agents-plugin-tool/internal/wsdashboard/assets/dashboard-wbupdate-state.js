@@ -426,8 +426,9 @@
     var box = openEl.querySelector("label.ack > input, label.ck > input");
     if (!pick && openEl.hasAttribute("data-no")) pick = "no";
     else if (!pick && box && box.checked) pick = "ok";
-    var note = openEl.querySelector("textarea.note, .wsc-backing");
-    var memo = note ? wbUpdateFlattenMemo(note.value) : "";
+    var notes = window.WsBoardNotes, norm = wbUpdateNormID(id);
+    var note = notes && (notes.get("item:" + openEl.getAttribute("data-id")) || notes.get("item:" + norm) || notes.get("item:" + (norm.length < 2 ? "0" + norm : norm)));
+    var memo = note ? wbUpdateFlattenMemo(note.text) : "";
     return { pick: pick, memo: memo };
   }
 
@@ -475,20 +476,7 @@
       } else if (openEl.classList.contains("sent-sent")) {
         res = { cls: openCls, title: openTitle, state: "sent", clsName: "st-sent", text: wsT("js.wbupdate.sent_waiting"), pick: "" };
       } else {
-        var pick, memo;
-        if (typeof wbUpdateReadOpenPickMemo === "function") {
-          var pm = wbUpdateReadOpenPickMemo(openEl, id, b, opts);
-          pick = pm.pick;
-          memo = pm.memo;
-        } else {
-          var pickBtn = openEl.querySelector('.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"]');
-          pick = pickBtn ? (pickBtn.getAttribute("data-opt") || pickBtn.getAttribute("data-v") || "") : "";
-          var box = openEl.querySelector("label.ack > input, label.ck > input");
-          if (!pick && openEl.hasAttribute("data-no")) pick = "no";
-          else if (!pick && box && box.checked) pick = "ok";
-          var note = openEl.querySelector("textarea.note, .wsc-backing");
-          memo = note ? wbUpdateFlattenMemo(note.value) : "";
-        }
+        var pm = wbUpdateReadOpenPickMemo(openEl, id, b, opts), pick = pm.pick, memo = pm.memo;
         if (pick || memo) {
           var stCls = pick === "ok" ? "st-staged-ok" : pick === "no" ? "st-staged-no" : "st-staged";
           var stText = pick && memo ? wsT("js.wbupdate.staged_pick", pick) + " · " + memo

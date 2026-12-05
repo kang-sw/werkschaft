@@ -54,7 +54,7 @@ func TestSearchPaletteAssets(t *testing.T) {
 	if strings.Contains(string(tracker), `class="tk-qpop"`) || strings.Contains(string(css), ".tk .tk-qpop") {
 		t.Error("old quick-switcher popover remains")
 	}
-	for _, want := range []string{"searchRows: paletteRows", "searchPick: palettePick", "paletteFiles({", `"&excerpts=1"`, "parsed.content.querySelector", `p.open = true`, `target.scrollIntoView({ block: "center" })`} {
+	for _, want := range []string{"searchRows: paletteRows", "searchPick: palettePick", "paletteFiles({", `"&excerpts=1"`, "parsed.content.querySelector", `p.open = true`, `topic.scrollIntoView({ block: "nearest", behavior: "instant" })`} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("host lacks palette hook %q", want)
 		}

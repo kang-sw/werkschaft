@@ -37,8 +37,12 @@
       if (!h || !h.contains(act) || /^(INPUT|TEXTAREA|SELECT)$/.test(act.tagName) || act.isContentEditable) return true;
     }
     if (!s.querySelectorAll) return false;
-    var tn = s.querySelectorAll(".tnote[data-topic]"), i;
-    for (i = 0; i < tn.length; i++) if (!tn[i].hidden || (tn[i].value && String(tn[i].value).trim())) return true;
+    var topic = s.getAttribute("data-topic"), popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
+    if (popup && popup.isOpen() && popup.currentTarget().topic === topic) return true;
+    var notes = window.WsBoardNotes, i;
+    if (notes && (notes.has("topic:" + topic) || notes.entries("item:").some(function (entry) {
+      return entry.text.trim() && (entry.topic === topic || !!s.querySelector('[data-id="' + vpEsc(entry.id) + '"]'));
+    }))) return true;
     var fs = s.querySelectorAll("textarea, input[type='text'], input[type='search'], input:not([type])");
     for (i = 0; i < fs.length; i++) if (!(fs[i].closest && fs[i].closest(".tophead")) && fs[i].value && String(fs[i].value).trim()) return true;
     return !!s.querySelector('.opt[data-opt][aria-pressed="true"], label.ack > input:checked, label.ck > input:checked, [data-no]');

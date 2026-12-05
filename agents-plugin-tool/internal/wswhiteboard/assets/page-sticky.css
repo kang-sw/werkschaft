@@ -136,7 +136,8 @@ mark.wb-find-hit.wb-find-cur { background: color-mix(in srgb, #f59e0b 78%, trans
 .wb-tbar-toggle { flex: none; width: 18px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; opacity: .55; cursor: pointer; }
 .tophead:focus-within .wb-tbar-actions,
 .tophead:has(.wb-topic-close[aria-expanded="true"]) .wb-tbar-actions,
+.tophead:has(.tnote-toggle[aria-expanded="true"]) .wb-tbar-actions,
 .tophead.wb-tbar-open .wb-tbar-actions { max-width: 264px; opacity: 1; }
 @media (hover: hover) { .tophead:hover .wb-tbar-actions { max-width: 264px; opacity: 1; } }
-@media (hover: none) { .tophead:focus-within:not(.wb-tbar-open):not(:has(.wb-tbar-actions :focus)):not(:has(.wb-topic-close[aria-expanded="true"])) .wb-tbar-actions { max-width: 0; opacity: 0; } }
+@media (hover: none) { .tophead:focus-within:not(.wb-tbar-open):not(:has(.wb-tbar-actions :focus)):not(:has(.wb-topic-close[aria-expanded="true"])):not(:has(.tnote-toggle[aria-expanded="true"])) .wb-tbar-actions { max-width: 0; opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .wb-tbar-actions { transition: none; } }

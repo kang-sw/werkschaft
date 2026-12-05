@@ -360,6 +360,12 @@
     var keys = [], visible = typeof anchorVisibleCards === "function" ? anchorVisibleCards() : [anchorCurrent()];
     var a = editing() ? doc.activeElement : null;
     var ed = a && a.closest ? a.closest("section.topic[data-topic]") : null;
+    var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
+    var topics = window.WsBoardNotes ? window.WsBoardNotes.entries().filter(function (entry) {
+      return entry.key.indexOf("mention:") !== 0 && entry.text.trim();
+    }).map(function (entry) { return entry.topic; }) : [];
+    if (popup && popup.isOpen()) topics.push(popup.currentTarget().topic);
+    topics.forEach(function (k) { if (k && keys.indexOf(k) < 0) keys.push(k); });
     visible.concat(ed ? [ed] : []).forEach(function (n) {
       var k = n && topicKey(n);
       if (k && keys.indexOf(k) < 0) keys.push(k);
@@ -381,7 +387,11 @@
     if (!boardRelease) boardGuards().forEach(function (k) {
       var old = boardRendered && boardRendered.topics[k], next = topics[k], live = anchorNode("t:" + k);
       if (boardImmediate[k] || !old || !next || !live || topicSeen(old) === topicSeen(next)) return;
-      var a = doc.activeElement, held = editing() && a && live.contains(a);
+      var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
+      var held = (editing() && a && live.contains(a)) || (popup && popup.isOpen() && popup.currentTarget().topic === k);
+      if (!held && window.WsBoardNotes) held = window.WsBoardNotes.entries().some(function (entry) {
+        return entry.key.indexOf("mention:") !== 0 && entry.topic === k && entry.text.trim();
+      });
       var blockers = held ? [live] : boardRenderBlockers(live, old, next);
       if (!blockers.length) return;
       topics[k] = old;

@@ -32,6 +32,8 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard.css|.spin":                                                                                 "dash-spin",
 		"wsdashboard/assets/login-gate.css|.lg-spin":                                                                             "lg-spin",
 		"wsdashboard/assets/tracker.css|.tk .tk-qspin":                                                                           "tk-qspin",
+		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"recording\"]::after":                                                "bpc-mic-ring",
+		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"recording\"] .bpc-vdot":                                   "bpc-mic-pulse",
 		"wswhiteboard/assets/page-stream.css|.wb-history-placeholder > .wb-history-spin":                                         "wb-history-spin",
 		"wswhiteboard/assets/page-stream.css|.history-gap[data-loading] .gap-gutter::after":                                      "wb-history-spin",
 	}
@@ -103,8 +105,8 @@ func checkInfiniteCSSRule(allowed map[string]string, key, selector, body string)
 	if len(value) != 2 || len(strings.Fields(value[1])) == 0 || strings.Fields(value[1])[0] != name {
 		return fmt.Errorf("%s: expected animation %s", key, name)
 	}
-	recording := (name == "cvox-ring" || name == "cvox-pulse") && strings.Contains(selector, `[data-state="recording"]`) || name == "cvox-span-pulse" && selector == `[data-voice-span="listening"]::before`
-	if strings.HasPrefix(name, "cvox-") && !recording {
+	recording := (name == "cvox-ring" || name == "cvox-pulse" || name == "bpc-mic-ring" || name == "bpc-mic-pulse") && strings.Contains(selector, `[data-state="recording"]`) || name == "cvox-span-pulse" && selector == `[data-voice-span="listening"]::before`
+	if (strings.HasPrefix(name, "cvox-") || strings.HasPrefix(name, "bpc-mic-")) && !recording {
 		return fmt.Errorf("%s: voice animation requires active recording", key)
 	}
 	if !recording && !strings.Contains(value[1], "steps(6,end)") {
@@ -121,8 +123,10 @@ func TestCSSInfiniteAnimationBudgetRejectsRegressions(t *testing.T) {
 		{"ambient pulse", ".ambient", "animation: pulse 1s infinite;", "", false},
 		{"unstepped spinner", ".busy", "animation: spin 1s linear infinite;", "spin", false},
 		{"nonrecording voice", `.cvox[data-state="transcribing"]::after`, "animation: cvox-ring 1s infinite;", "cvox-ring", false},
+		{"nonrecording bpc voice", `.bpc-mic[data-state="transcribing"]::after`, "animation: bpc-mic-ring 1s infinite;", "bpc-mic-ring", false},
 		{"stepped spinner", ".busy", "animation: spin 1s steps(6,end) infinite;", "spin", true},
 		{"recording voice", `.cvox[data-state="recording"]::after`, "animation: cvox-ring 1s infinite;", "cvox-ring", true},
+		{"recording bpc voice", `.bpc-mic[data-state="recording"]::after`, "animation: bpc-mic-ring 1s infinite;", "bpc-mic-ring", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			allowed := map[string]string{}

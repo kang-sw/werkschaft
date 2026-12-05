@@ -103,6 +103,11 @@ function createKeyboardHarness({ inputMode = 'mod', bang = false } = {}) {
     Date,
     Math,
   };
+  Object.assign(ctx, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
+  });
   vm.createContext(ctx);
   ctx.document = ctx.doc;
   vm.runInContext(readAssetSource('wsdashboard', 'ws-input.js'), ctx);
@@ -328,6 +333,11 @@ function createHighlightHarness({ hasMdEditor = true, bang = false } = {}) {
     bangMode: () => bangActive,
     bangPaint: () => { bangPaintCalls++; },
   };
+  Object.assign(ctx, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
+  });
   vm.createContext(ctx);
   vm.runInContext(highlightBlock, ctx);
 

@@ -8,6 +8,20 @@ const vm = require('node:vm');
 const pillSource = fs.readFileSync(path.join(__dirname, '../assets/pill.js'), 'utf8');
 const cardFindSource = fs.readFileSync(path.join(__dirname, '../assets/card-find.js'), 'utf8');
 
+function noteStore() {
+  const notes = new Map(), listeners = new Set();
+  return {
+    has: key => !!(notes.get(key) || '').trim(),
+    getText: key => notes.get(key) || '',
+    get: key => notes.has(key) ? {text: notes.get(key)} : null,
+    set(key, text) { notes.set(key, typeof text === 'string' ? text : text.text); listeners.forEach(fn => fn({key})); },
+    delete(key) { notes.delete(key); listeners.forEach(fn => fn({key})); },
+    syncPills() {},
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    listenerCount: () => listeners.size
+  };
+}
+
 function makeThrowingStorage() {
   const fail = op => () => { throw new Error(`unexpected localStorage.${op} call`); };
   return {
@@ -18,6 +32,7 @@ function makeThrowingStorage() {
 }
 
 function makePillHarness(itemSpecs, opts = {}) {
+  const notes = noteStore();
   class El {
     constructor(tag) {
       this.tag = tag;
@@ -130,11 +145,7 @@ function makePillHarness(itemSpecs, opts = {}) {
     el.appendChild(holdBtn);
     el.holdBtn = holdBtn;
     if (spec.picked) el.q['.opt[data-opt][aria-pressed="true"]'] = [new El('button')];
-    if (spec.note) {
-      const n = new El('textarea');
-      n.value = spec.note;
-      el.q['textarea.note'] = [n];
-    }
+    if (spec.note) notes.set('item:' + el.attrs['data-id'], spec.note);
     if (spec.sent) el.cls['sent-sent'] = true;
     return el;
   }
@@ -167,6 +178,7 @@ function makePillHarness(itemSpecs, opts = {}) {
     createElement: tag => new El(tag)
   };
   const win = {
+    WsBoardNotes: notes,
     wsReadPhase: opts.wsReadPhase,
     wsWritePhase: opts.wsWritePhase,
     localStorage: storage,
@@ -324,7 +336,7 @@ test('staged draft on a server-held item clears the hold once via route (404/409
 
   // Staging a draft on item 21 (404) and item 22 (409) treats both as success without reverting.
   h.items[1].cls['sent-sent'] = true;
-  h.items[2].q['textarea.note'] = [{ value: 'looks good' }];
+  h.win.WsBoardNotes.set('item:' + h.items[2].getAttribute('data-id'), 'looks good');
   h.win.wbPill.update();
   h.flush();
   await drainMicrotasks();
@@ -460,6 +472,14 @@ test('holdOnly tells a hold-only topic echo from any other change, and adoptHold
   extra.childNodes[2].attrs.class += ' sent-sent';
   assert.equal(holdOnly(prev, extra), false, 'another class token beside wb-held');
   assert.equal(holdOnly(null, prev), false);
+  const pillSlot = content => tree('div', {class: 'bpc-pill-slot', 'data-bpc-key': 'item:1'}, ...content);
+  const trigger = expanded => tree('button', {class: 'note-toggle', 'data-bpc-trigger': 'item-note', 'data-bpc-key': 'item:1', 'aria-expanded': expanded, ...(expanded === 'true' ? {'data-bpc-has-note': '1'} : {})});
+  const draft = tree('section', {class: 'topic'}, trigger('true'), pillSlot([tree('button', {class: 'bpc-pending-pill'}, 'Pending')]));
+  const clean = tree('section', {class: 'topic'}, trigger('false'), pillSlot([]));
+  assert.equal(holdOnly(draft, clean), true, 'dynamic note preview and trigger state do not replace a live topic');
+  clean.childNodes[1].attrs['data-bpc-key'] = 'item:2';
+  assert.equal(holdOnly(draft, clean), false, 'a changed note target still replaces its topic');
+
 
   // The live section carries what the page added (a mounted frame), so it
   // is never compared; only its item markers follow the echo.
@@ -809,6 +829,8 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
     Event: function Event(type) { this.type = type; }
   });
   const flush = () => { while (frames.length) frames.shift()(); };
+  win.WsBoardNotes = noteStore();
+  win.BoardPopupComposer = { shared: () => ({ isOpen: () => false, currentTarget: () => null }) };
   vm.runInContext(overviewSource, ctx);
   vm.runInContext('(function(){\n' + formSource + '\n})();', ctx);
   vm.runInContext(pillSource, ctx);
@@ -1125,11 +1147,12 @@ function makeBulkHarness(opts = {}) {
       }
     }
   }
+  const notes = noteStore();
   const makePolicy = (id, held = false, noteVal = '') => {
     const opt = new NodeEl('button', { class: 'opt', 'data-opt': 'a', 'aria-pressed': 'false' });
-    const note = new NodeEl('textarea', { class: 'note', _value: noteVal });
+    if (noteVal) notes.set('item:' + id, noteVal);
     const holdBtn = new NodeEl('button', { class: 'btn mini wb-hold-toggle', 'data-wb-hold': '', 'aria-pressed': held ? 'true' : 'false' });
-    return new NodeEl('div', { class: 'card policy' + (held ? ' wb-held' : ''), id: 'item-' + id, 'data-id': String(id) }, [opt, note, holdBtn]);
+    return new NodeEl('div', { class: 'card policy' + (held ? ' wb-held' : ''), id: 'item-' + id, 'data-id': String(id) }, [opt, holdBtn]);
   };
   const makeCheck = (id, opts = {}) => {
     const input = new NodeEl('input', { type: 'checkbox', _checked: !!opts.checked });
@@ -1178,6 +1201,7 @@ function makeBulkHarness(opts = {}) {
 
   const fetches = [];
   const win = {
+    WsBoardNotes: notes,
     innerHeight: 600,
     scrollY: 0,
     scrollTo() {},
@@ -1251,7 +1275,7 @@ test('visibleOpenAsks scans #r-board and #bgal with zero layout reads and applie
   assert.deepEqual(Array.from(got, x => x.id), ['1', '4', '11', '31', '32', '40', '50']);
 
   // Draft input notifies bulk-hold listeners immediately with zero layout reads.
-  tOpen.querySelector('#item-2').querySelector('textarea.note').value = '';
+  h.win.WsBoardNotes.delete('item:2');
   tOpen.dispatch('input');
   assert.ok(subCalls > 0);
   assert.equal(h.reads(), 0);
@@ -1431,4 +1455,19 @@ test('failed bulk resume restores held items', async () => {
   h.fetches[0].resolve({ ok: false, status: 500 });
   assert.equal((await pending).ok, false);
   assert.equal(a.classList.contains('wb-held'), true);
+});
+
+test('store note changes refresh pills and bulk-hold readers, and teardown removes the subscription', () => {
+  const h = makePillHarness([{id: 1, top: -100}]);
+  let notified = 0;
+  h.win.wbPill.onBulkHoldState(() => notified++);
+  assert.equal(h.win.WsBoardNotes.listenerCount(), 1);
+  h.win.WsBoardNotes.set('item:1', 'draft');
+  h.flush();
+  assert.ok(notified > 0);
+  assert.deepEqual(h.shown(h.pill(0)), [['ans', 'js.pill.answered', '1'], ['nt', 'js.pill.noted', '1']]);
+  h.run();
+  assert.equal(h.win.WsBoardNotes.listenerCount(), 1, 'script rerun replaces its store subscription');
+  h.win.wbPill.off();
+  assert.equal(h.win.WsBoardNotes.listenerCount(), 0);
 });

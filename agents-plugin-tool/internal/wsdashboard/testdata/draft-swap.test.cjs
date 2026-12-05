@@ -81,6 +81,11 @@ function renderer(db, legacy, rid) {
   };
   ctx.sessionCurrent = () => { const e = ctx.sessionEpoch; return () => e === ctx.sessionEpoch; };
   ctx.window = ctx;
+  Object.assign(ctx, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
+  });
   vm.createContext(ctx);
   vm.runInContext(block, ctx);
   ctx.readDraft = () => ({ text: ctx.ctext.value, lost: [], refs: [], open: {}, tab: '' });

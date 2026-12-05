@@ -21,7 +21,7 @@
   doc.addEventListener("visibilitychange", showRegions);
   // holdsDraft reports unsent work a reload would drop: composer text,
   // answers picked on the board, an attached image, or a topic close request.
-  function holdsDraft() { return !!((ctext && ctext.value) || cmdSel || boardAnswers() || imgs.length || (typeof textFiles !== "undefined" && textFiles.length) || topicNotes().length || closeRequests.length || outboxUnsent()); }
+  function holdsDraft() { return !!((ctext && ctext.value) || cmdSel || boardAnswers() || imgs.length || (typeof textFiles !== "undefined" && textFiles.length) || topicNotes().length || closeRequests.length || (window.WsBoardNotes && window.WsBoardNotes.entries().some(function (entry) { return entry.text.trim(); })) || (window.BoardPopupComposer && window.BoardPopupComposer.shared().isOpen()) || outboxUnsent()); }
   // The shell asks its frames before an assets reload, which reloads them
   // too (shDrafts).
   if (framed) window.wsHoldsDraft = holdsDraft;

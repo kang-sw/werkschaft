@@ -559,3 +559,33 @@ test('free-canvas viewport-wide boardGuards and anchorExposed hold updates for a
   assert.equal(w.node('t:B').attrs['data-th'], 'b2', 'held update on B flushed once B scrolled out of viewport');
   assert.equal(Object.keys(w.c.boardPending).length, 0);
 });
+
+
+test('off-DOM popup and stored notes guard their topic while preserving independent updates', () => {
+  const w = world([T('A'), T('B'), T('C')]);
+  w.select('t:A');
+  vm.runInContext(readAssetSource('wswhiteboard', 'board-popup-composer.js'), w.c);
+  const popup = { isOpen: () => true, currentTarget: () => ({topic:'B', key:'item:02'}) };
+  w.g.window.BoardPopupComposer = { shared: () => popup };
+  w.g.doc.activeElement = { tagName:'TEXTAREA' };
+  const b = w.node('t:B');
+  b.querySelectorAll = () => [];
+  assert.equal(w.c.virtualHasActiveEdit(b), true, 'body popup protects its topic from collapse');
+  assert.ok(w.c.boardGuards().includes('B'));
+  w.update({ B:'popup-held', C:'independent' });
+  assert.equal(w.node('t:B').attrs['data-th'], 'r1');
+  assert.equal(w.node('t:C').attrs['data-th'], 'independent');
+  popup.isOpen = () => false;
+  w.g.window.WsBoardNotes.set('item:02', {text:'kept draft', topic:'B'});
+  assert.equal(w.c.virtualHasActiveEdit(b), true, 'stored item draft protects its topic');
+  w.update({ B:'stored-held' });
+  assert.equal(w.node('t:B').attrs['data-th'], 'r1');
+  w.g.window.WsBoardNotes.delete('item:02');
+  w.g.window.WsBoardNotes.set('topic:B', {text:'topic draft'});
+  assert.equal(w.c.virtualHasActiveEdit(b), true, 'stored topic draft protects its topic');
+  w.g.window.WsBoardNotes.clear();
+  w.g.doc.activeElement = null;
+  assert.equal(w.c.virtualHasActiveEdit(b), false);
+  w.update({ B:'released' });
+  assert.equal(w.node('t:B').attrs['data-th'], 'released');
+});
