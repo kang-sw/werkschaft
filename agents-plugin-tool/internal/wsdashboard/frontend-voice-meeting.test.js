@@ -252,3 +252,27 @@ test('framed timeout still releases a late start token, and declared missing cap
   assert.equal(absent.calls.includes('indicator-start'), false);
   absent.win.emit('pagehide');
 });
+
+test('A Stop -> B Start -> A late ended snapshot cannot disconnect B', async () => {
+  const f = fixture(); await start(f);
+  const retired = f.options();
+  f.find('voice-meeting-actions').children[1].emit('click'); await flush();
+  await start(f);
+  const current = f.options();
+  assert.notEqual(current, retired);
+  const overlay = f.find('voice-meeting');
+  const indicatorStops = f.calls.filter(c => Array.isArray(c) && c[0] === 'indicator-stop').length;
+  const heartbeats = f.calls.filter(c => Array.isArray(c) && c[0] === 'heartbeat').length;
+  retired.onChange({ state: 'ended', error: 'ended-elsewhere' });
+  retired.onHeartbeat();
+  await flush();
+  assert.equal(f.find('voice-meeting'), overlay);
+  assert.equal(f.find('voice-meeting-notice'), undefined);
+  assert.equal(f.composer.hasAttribute('data-ws-meeting-active'), true);
+  assert.equal(f.input.inert, true);
+  assert.equal(f.calls.filter(c => Array.isArray(c) && c[0] === 'indicator-stop').length, indicatorStops);
+  assert.equal(f.calls.filter(c => Array.isArray(c) && c[0] === 'heartbeat').length, heartbeats);
+  f.find('voice-meeting-actions').children[1].emit('click'); await flush();
+  assert.equal(f.calls.filter(c => c === 'capture-stop').length, 2, 'B remains connected to its Stop action');
+  assert.equal(f.input.inert, false);
+});

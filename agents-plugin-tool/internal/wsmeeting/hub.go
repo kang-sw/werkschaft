@@ -208,7 +208,9 @@ func closeBatch(r *record) {
 		return
 	}
 	r.count++
-	r.batches = append(r.batches, r.open)
+	if len(r.open.lines) > 0 {
+		r.batches = append(r.batches, r.open)
+	}
 	r.open = nil
 }
 

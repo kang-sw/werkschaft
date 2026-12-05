@@ -112,7 +112,7 @@ export function createMeetingSession(opts: MeetingSessionOptions): MeetingSessio
   let tickOff: (() => void) | null = null;
   let keepaliveOff: (() => void) | null = null;
   let visibilityOff: (() => void) | null = null;
-  let keepalivePending = false;
+  let keepaliveRequest: AbortController | null = null;
   let stopping: Promise<void> | null = null;
   let resuming = false;
 
@@ -144,9 +144,13 @@ export function createMeetingSession(opts: MeetingSessionOptions): MeetingSessio
     capture = null;
     stream = null;
   }
+  function cancelKeepalive(): void {
+    keepaliveRequest?.abort(); keepaliveRequest = null;
+  }
   function cleanTimers(): void {
     stopTicks();
     keepaliveOff?.(); keepaliveOff = null;
+    cancelKeepalive();
     visibilityOff?.(); visibilityOff = null;
   }
   function endElsewhere(): void {
@@ -162,7 +166,7 @@ export function createMeetingSession(opts: MeetingSessionOptions): MeetingSessio
   }
   async function readResponse(response: Response, starting = false): Promise<Record<string, unknown>> {
     if (response.status === 410) {
-      endElsewhere();
+      if (live() || starting) endElsewhere();
       throw new MeetingError("ended-elsewhere");
     }
     const body = await response.json().catch(() => ({})) as Record<string, unknown>;
@@ -170,10 +174,10 @@ export function createMeetingSession(opts: MeetingSessionOptions): MeetingSessio
       typeof body.error === "string" ? body.error : "upstream_error");
     return body;
   }
-  function post(action: string, body: object, keepalive = false): Promise<Response> {
+  function post(action: string, body: object, keepalive = false, signal?: AbortSignal): Promise<Response> {
     return fetcher("/api/voice/meeting/" + action, {
       method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive,
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive, signal,
     });
   }
   function pauseAs(next: MeetingState, error: string | null): void {
@@ -318,11 +322,16 @@ export function createMeetingSession(opts: MeetingSessionOptions): MeetingSessio
     }
   }
   async function keepalive(): Promise<void> {
-    if (!live() || keepalivePending) return;
-    keepalivePending = true;
-    try { await readResponse(await post("keepalive", { meeting_id: meetingID })); }
-    catch (error) { if (live()) pauseAs("error", errorCode(error)); }
-    finally { keepalivePending = false; }
+    if (!live() || stopping || keepaliveRequest) return;
+    const id = meetingID;
+    const request = new AbortController();
+    keepaliveRequest = request;
+    const current = (): boolean => keepaliveRequest === request && !request.signal.aborted && meetingID === id && live();
+    try {
+      const response = await post("keepalive", { meeting_id: id }, false, request.signal);
+      if (current()) await readResponse(response);
+    } catch (error) { if (current()) pauseAs("error", errorCode(error)); }
+    finally { if (keepaliveRequest === request) keepaliveRequest = null; }
   }
   async function start(): Promise<void> {
     if (view.state !== "idle") return;
@@ -399,6 +408,7 @@ export function createMeetingSession(opts: MeetingSessionOptions): MeetingSessio
       state("ended", view.error);
       return Promise.resolve();
     }
+    cancelKeepalive();
     pauseAs("paused", null);
     const id = meetingID;
     stopping = (async () => {

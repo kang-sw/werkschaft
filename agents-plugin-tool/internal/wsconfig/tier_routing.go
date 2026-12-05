@@ -382,6 +382,12 @@ func newTierGraph(roles []TierRole, routing TierRouting, aliases map[string]stri
 			node = &tierNode{kind: TierNodeUser, pointers: map[string]string{}}
 			g.nodes[name] = node
 		}
+		// Before this role shipped, a stored node of its name had no
+		// packaged parent. Keep its unspecified sizes falling through.
+		if builtin && tierRolesAfterBundles[name] {
+			delete(node.pointers, tierSelectorAll)
+			node.packaged = false
+		}
 		for selector, target := range pointers {
 			node.pointers[selector] = target
 			node.packaged = node.packaged && selector != tierSelectorAll

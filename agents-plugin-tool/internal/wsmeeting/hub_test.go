@@ -324,6 +324,24 @@ func TestTruncationEscapingAndMemoryOnly(t *testing.T) {
 	if s.bytes > MaxUndeliveredBytes || s.dropped == 0 {
 		t.Fatal(s.bytes, s.dropped)
 	}
+	// Keep the lead busy through thousands of boundaries and many cap turnovers.
+	const boundaries = 2000
+	for i := 0; i < boundaries; i++ {
+		start := 110 + float64(i)*BatchWindow.Seconds()
+		f.closed(strings.Repeat("x", 3000), start)
+		r := f.hub.meetings["m"]
+		if len(r.batches) > MaxUndeliveredBytes/3000 {
+			t.Fatalf("unbounded retained batches: %d", len(r.batches))
+		}
+		rendered, _ := render(s)
+		if len(rendered) > 2*MaxUndeliveredBytes {
+			t.Fatalf("unbounded envelope: %d bytes", len(rendered))
+		}
+	}
+	r := f.hub.meetings["m"]
+	if r.count <= boundaries || r.batches[0].number < boundaries-100 || s.dropped < boundaries {
+		t.Fatalf("lost sequence/truncation accounting: count=%d first=%d dropped=%d", r.count, r.batches[0].number, s.dropped)
+	}
 	f.hub.End("m", "timeout")
 	f.hub.Begin("lead", `m"><evil`)
 	f.hub.Append(`m"><evil`, []Segment{{"speaker_1", 0, 1, "<end>&\nnext"}}, 4, true)
@@ -455,5 +473,34 @@ func TestOtherDeliveryErrorWaits(t *testing.T) {
 	f.clock.advance(time.Minute)
 	if f.calls != 1 || f.clock.active() != 0 {
 		t.Fatal("unexpected retry")
+	}
+}
+
+func TestTrimDuringDeliveryPreservesNewerBatches(t *testing.T) {
+	f := newFixture(t)
+	f.busy = true
+	f.closed("first", 0)
+	f.clock.advance(0)
+	f.deliver = func(_, _ string) error {
+		// Deliver runs outside the hub lock. New appends can trim the rendered
+		// prefix before it is consumed on a successful return.
+		for i := 0; i < 100; i++ {
+			f.closed(strings.Repeat("x", 3000), float64(i+1)*BatchWindow.Seconds())
+		}
+		return nil
+	}
+	f.idle()
+	f.clock.advance(0)
+	s := f.hub.conversations["lead"]
+	r := f.hub.meetings["m"]
+	if len(r.batches) == 0 || r.batches[0].number <= 1 || s.bytes <= 0 || s.bytes > MaxUndeliveredBytes {
+		t.Fatalf("new batches consumed or miscounted: batches=%d bytes=%d", len(r.batches), s.bytes)
+	}
+	f.deliver = nil
+	f.hub.End("m", "stop")
+	f.idle()
+	f.clock.advance(DeliveryInterval)
+	if s.bytes != 0 || len(s.records) != 0 {
+		t.Fatalf("remaining delivery not consumed: bytes=%d records=%d", s.bytes, len(s.records))
 	}
 }
