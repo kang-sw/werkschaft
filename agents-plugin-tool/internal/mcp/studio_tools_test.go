@@ -325,7 +325,14 @@ func TestStudioInspectTextIncludesCompleteAwareness(t *testing.T) {
 }
 
 func TestStudioCaptureOptionParsing(t *testing.T) {
-	for _, raw := range []string{`{"frames":2.5}`, `{"frames":"2"}`, `{"frames":true}`, `{"frames":null}`, `{"frames":1}`, `{"frames":13}`, `{"frames":7}`, `{"frames":5,"view":"quad"}`, `{"frames":2,"times_sec":[]}`, `{"start_sec":0}`, `{"end_sec":1}`, `{"frames":2,"start_sec":-1}`, `{"frames":2,"start_sec":601}`, `{"frames":2,"end_sec":0}`, `{"frames":2,"end_sec":601}`, `{"frames":2,"start_sec":2,"end_sec":1}`, `{"start_sec":"0"}`, `{"end_sec":false}`, `{"times_sec":[]}`, `{"times_sec":[0]}`, `{"times_sec":[0,601]}`, `{"times_sec":[0,-1]}`, `{"times_sec":[0,null]}`, `{"times_sec":[0,"1"]}`, `{"times_sec":false}`, `{"view":"unknown"}`, `{"view":1}`} {
+	for _, hide := range []bool{false, true} {
+		opts, err := parseStudioCaptureOptions(map[string]any{"hide_props": hide})
+		if err != nil || opts.HideProps != hide {
+			t.Fatalf("hide_props=%v options=%+v err=%v", hide, opts, err)
+		}
+	}
+
+	for _, raw := range []string{`{"hide_props":"true"}`, `{"hide_props":null}`, `{"frames":2.5}`, `{"frames":"2"}`, `{"frames":true}`, `{"frames":null}`, `{"frames":1}`, `{"frames":13}`, `{"frames":7}`, `{"frames":5,"view":"quad"}`, `{"frames":2,"times_sec":[]}`, `{"start_sec":0}`, `{"end_sec":1}`, `{"frames":2,"start_sec":-1}`, `{"frames":2,"start_sec":601}`, `{"frames":2,"end_sec":0}`, `{"frames":2,"end_sec":601}`, `{"frames":2,"start_sec":2,"end_sec":1}`, `{"start_sec":"0"}`, `{"end_sec":false}`, `{"times_sec":[]}`, `{"times_sec":[0]}`, `{"times_sec":[0,601]}`, `{"times_sec":[0,-1]}`, `{"times_sec":[0,null]}`, `{"times_sec":[0,"1"]}`, `{"times_sec":false}`, `{"view":"unknown"}`, `{"view":1}`} {
 		var args map[string]any
 		if err := json.Unmarshal([]byte(raw), &args); err != nil {
 			t.Fatal(err)
