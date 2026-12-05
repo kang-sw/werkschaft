@@ -3,8 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"github.com/kang-sw/devenv/internal/mcpframe"
-	"github.com/kang-sw/devenv/internal/wsfs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestAgentGrantLead(t *testing.T) {
@@ -96,10 +97,7 @@ func TestAgentGrantReadOnlyAndList(t *testing.T) {
 
 func TestAgentGrantServerReach(t *testing.T) {
 	fx := newHostedExecFixture(t, time.Minute)
-	outside, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	outside := wstestutil.CanonicalTempDir(t)
 	binding := &FileWriteSession{Root: fx.root, Cwd: fx.root, Authority: wsfs.AuthorityReadOnly}
 	binding.Grants = func() wsfs.CapabilityGrants {
 		return wsfs.CapabilityGrants{ReadRoots: []string{outside}, WriteRoots: []string{outside}, Programs: []string{"true"}}
