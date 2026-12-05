@@ -229,7 +229,7 @@ func TestRigStudioConnectionBindingAndSymlinkEscapes(t *testing.T) {
 	}
 	// Authority: everything outside the Studio set stays refused on the
 	// hosted connection, with or without a key.
-	for _, tool := range []string{"exec.shell", "exec.run", "git.status", "git.commit", "tickets.query", "agent.spawn", "agent.spawn_playbook", "mailbox.send", "mailbox.recv", "whiteboard.update", "worktree.acquire", "note.query", "call"} {
+	for _, tool := range []string{"exec.shell", "exec.run", "git.status", "git.commit", "tickets.query", "agent.spawn", "agent.spawn_playbook", "whiteboard.update", "worktree.acquire", "note.query", "call"} {
 		for _, args := range []map[string]any{{}, {"session_key": key}} {
 			if text, failed := rigStudioCallTool(t, s, tool, args); !failed {
 				t.Fatalf("%s(%v) unexpectedly succeeded on Rig Studio: %s", tool, args, text)

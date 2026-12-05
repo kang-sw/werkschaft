@@ -86,7 +86,7 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 		{"codex-studio-std-read", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"studio.std_read\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"ref":"std:motion/nod"}}}`, true},
 		{"studio-unknown", "", "mcp__ws__studio_exec", `{}`, false},
 		{"other-ws-whiteboard", "", "mcp__ws__whiteboard_update", `{}`, false},
-		{"other-ws-mailbox", "", "mcp_ws_mailbox_send", `{"to":"x"}`, false},
+		{"ws-mailbox", "", "mcp_ws_mailbox_send", `{"to":"x"}`, true},
 		{"other-ws-agent", "", "mcp__ws__agent_spawn", `{}`, false},
 		{"other-ws-tickets", "", "mcp__ws__tickets_query", `{}`, false},
 		// M3: a path-less edits[] entry needs the call's own path to inherit.

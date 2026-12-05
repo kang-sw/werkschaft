@@ -53,6 +53,15 @@ func (r *Runner) refreshedCompanionPrompt(rec Record) (string, bool) {
 // is non-nil, or for rec.Root (which may read config) when it is nil.
 func (r *Runner) refreshedCompanionPromptFor(rec Record, cachedLang *string) (string, bool) {
 	src := r.companionPromptSource()
+	if rec.CompanionRole == companionRoleRigStudio {
+		// Studio instructions are daemon-owned and must follow toolset upgrades.
+		if studio, ok := src.(interface{ RigStudioPrompt() string }); ok {
+			if prompt := studio.RigStudioPrompt(); prompt != "" {
+				return prompt, prompt != rec.CompanionSystemPrompt
+			}
+		}
+		return rec.CompanionSystemPrompt, false
+	}
 	if src == nil || rec.CompanionRole != companionRoleWork {
 		return rec.CompanionSystemPrompt, false
 	}

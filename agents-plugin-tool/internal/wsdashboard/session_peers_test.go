@@ -209,3 +209,57 @@ func TestWorkspacePeersDetachedBranch(t *testing.T) {
 		t.Fatalf("detached peers = %+v, %v", rows, err)
 	}
 }
+
+func TestWorkspacePeersRigStudioBidirectional(t *testing.T) {
+	d := sessionPeersFixture(t)
+	d.index.sessions["studio"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "studio", Project: "/packs/studio", Hosted: true, Unlisted: true, Harness: "codex"}}}
+	d.agents = &stubAgentMetaHost{records: map[string]AgentRecordSnapshot{"studio": {ReplyID: "studio", Lead: true, CompanionRole: "rig-studio"}}}
+	for _, tc := range []struct {
+		caller string
+		want   []string
+	}{
+		{"caller", []string{"id:cross", "id:same", "id:stopped", "id:studio"}},
+		{"studio", []string{"id:caller", "id:cross", "id:outside", "id:same"}},
+		{"child", []string{"id:caller", "id:sibling"}},
+	} {
+		rows, err := d.WorkspacePeers(tc.caller)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, row := range rows {
+			got = append(got, row.Mailbox)
+			if row.Mailbox == "id:studio" && row.Role != "rig-studio" {
+				t.Fatalf("Studio role: %+v", row)
+			}
+			if tc.caller == "studio" && row.Role != "dashboard-lead" {
+				t.Fatalf("lead role: %+v", row)
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s peers = %v, want %v", tc.caller, got, tc.want)
+		}
+	}
+	for _, edit := range []func(*Session){
+		func(s *Session) { s.Hidden = true },
+		func(s *Session) { s.EndedAt = time.Now().Format(time.RFC3339) },
+	} {
+		s := d.index.sessions["studio"].session
+		edit(&d.index.sessions["studio"].session)
+		rows, _ := d.WorkspacePeers("caller")
+		for _, row := range rows {
+			if row.Mailbox == "id:studio" {
+				t.Fatalf("inactive studio visible: %+v", row)
+			}
+		}
+		d.index.sessions["studio"].session = s
+	}
+	// The rail's input projection still excludes unlisted Studio sessions.
+	d.snapshots.load = func(string) (parsedSnapshot, error) { return parsedSnapshot{}, nil }
+	d.rail.read = func(string, []Registration) (RepoWorktrees, error) { return RepoWorktrees{}, nil }
+	d.rail.pending = map[string]bool{}
+	d.railBaseView(d.pages())
+	if _, ok := d.railInputs.sessions["studio"]; ok {
+		t.Fatal("Studio leaked into dashboard rail")
+	}
+}

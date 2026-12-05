@@ -21,15 +21,16 @@ func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 	return "", fmt.Errorf("rig-studio requires native per-write approval and file tools; %s is unsupported; choose claude, agy, codex, or werk", backend)
 }
 
-// RigStudioPreapprovedTools are the read-only ws tools a Rig Studio harness
+// RigStudioPreapprovedTools are the ws tools a Rig Studio harness
 // runs without a per-call approval prompt.
-var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect"}
+var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients"}
 
 // RigStudioToolset names the ws tools a Rig Studio session lists. A held
 // process whose MCP binding predates this list is recycled at attach.
 var RigStudioToolset = []string{
 	"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
 	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview",
+	"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients",
 }
 
 func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
@@ -55,6 +56,11 @@ func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
 		name = strings.TrimPrefix(name, "mcp_"+ReservedMCPServer+"_")
 	case strings.HasPrefix(name, "mcp_wsflow_"):
 		name = strings.TrimPrefix(name, "mcp_wsflow_")
+	}
+	for _, tool := range RigStudioPreapprovedTools {
+		if strings.HasPrefix(tool, "mailbox.") && (name == tool || name == strings.ReplaceAll(tool, ".", "_")) {
+			return tool, false, true
+		}
 	}
 	switch name {
 	case "convention.read", "convention_read":
@@ -126,6 +132,9 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 			toolName = canonical
 			rawInput = parsedInput
 		}
+	}
+	if canonical, _, ok := rigStudioWSMCPTool(toolName); ok && strings.HasPrefix(canonical, "mailbox.") {
+		return true
 	}
 	if rigStudioConvention(toolName) || rigStudioPackBound(toolName) {
 		return true
