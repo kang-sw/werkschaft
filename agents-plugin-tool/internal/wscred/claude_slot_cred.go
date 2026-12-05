@@ -1,0 +1,507 @@
+package wscred
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"golang.org/x/text/unicode/norm"
+)
+
+// ClaudeKeychainServicePrefix is the macOS Keychain generic-password service
+// prefix used by Claude Code CLI ("Claude Code-credentials" for default home,
+// or "Claude Code-credentials-<sha256[:8]>" when CLAUDE_CONFIG_DIR is set).
+const ClaudeKeychainServicePrefix = "Claude Code-credentials"
+
+var (
+	errClaudeKeychainUnavailable = errors.New("claude keychain unavailable")
+	errClaudeKeychainUnreadable  = errors.New("claude keychain unreadable")
+)
+
+// ClaudeKeychain abstracts platform Keychain access for Claude Code slot
+// credentials so tests can inject an in-memory store without touching the
+// host's real Keychain.
+type ClaudeKeychain interface {
+	Read(service string) ([]byte, error)
+	Write(service string, payload []byte) error
+	Delete(service string) error
+}
+
+// ClaudeSlotAuthStatus classifies the authentication state of a Claude slot.
+type ClaudeSlotAuthStatus int
+
+const (
+	ClaudeSlotAuthUnauthenticated ClaudeSlotAuthStatus = iota
+	ClaudeSlotAuthReady
+	ClaudeSlotAuthUnreadable
+	ClaudeSlotAuthCorrupt
+)
+
+// ClaudeSlotSource identifies where valid Claude slot credentials were found.
+type ClaudeSlotSource int
+
+const (
+	ClaudeSlotSourceNone ClaudeSlotSource = iota
+	ClaudeSlotSourceFile
+	ClaudeSlotSourceKeychain
+)
+
+// ClaudeSlotCredentialInfo describes non-secret metadata for a Claude slot's
+// credential lookup. Never contains raw OAuth tokens or credential bytes.
+type ClaudeSlotCredentialInfo struct {
+	Status           ClaudeSlotAuthStatus
+	Source           ClaudeSlotSource
+	KeychainService  string
+	SubscriptionType string
+	Hash             [sha256.Size]byte
+}
+
+// ClaudeSlotResolver resolves Claude Code slot credentials from
+// <configDir>/.credentials.json and (on macOS) the slot-specific Keychain item.
+type ClaudeSlotResolver struct {
+	Keychain ClaudeKeychain
+}
+
+var (
+	claudeKeychainMu       sync.RWMutex
+	claudeKeychainOverride ClaudeKeychain
+	hasKeychainOverride    bool
+)
+
+// SetClaudeKeychainForTest overrides the process-wide Keychain reader/writer
+// used by package-level Claude slot credential helpers until t completes.
+func SetClaudeKeychainForTest(t testing.TB, kc ClaudeKeychain) {
+	t.Helper()
+	claudeKeychainMu.Lock()
+	prev := claudeKeychainOverride
+	prevSet := hasKeychainOverride
+	claudeKeychainOverride = kc
+	hasKeychainOverride = true
+	claudeKeychainMu.Unlock()
+	t.Cleanup(func() {
+		claudeKeychainMu.Lock()
+		claudeKeychainOverride = prev
+		hasKeychainOverride = prevSet
+		claudeKeychainMu.Unlock()
+	})
+}
+
+func activeClaudeKeychain() ClaudeKeychain {
+	claudeKeychainMu.RLock()
+	override := claudeKeychainOverride
+	isSet := hasKeychainOverride
+	claudeKeychainMu.RUnlock()
+	if isSet {
+		return override
+	}
+	return platformClaudeKeychain()
+}
+
+func (r *ClaudeSlotResolver) keychain() ClaudeKeychain {
+	if r != nil && r.Keychain != nil {
+		return r.Keychain
+	}
+	return activeClaudeKeychain()
+}
+
+// ClaudeKeychainServiceName computes the macOS Keychain service name Claude
+// Code CLI derives for a non-empty CLAUDE_CONFIG_DIR:
+//
+//	"Claude Code-credentials-" + sha256Hex(NFC(configDir))[:8]
+//
+// Returns "" when configDir is empty and never returns the unsuffixed default
+// service name ("Claude Code-credentials").
+func ClaudeKeychainServiceName(configDir string) string {
+	if strings.TrimSpace(configDir) == "" {
+		return ""
+	}
+	normalized := norm.NFC.String(configDir)
+	sum := sha256.Sum256([]byte(normalized))
+	return ClaudeKeychainServicePrefix + "-" + hex.EncodeToString(sum[:4])
+}
+
+// ClaudeKeychainServiceNames returns ordered, deduplicated Keychain service
+// names for configDir, covering cleaned, literal, symlink-resolved, and
+// macOS /private/<dir> symlink-alias paths. Returns nil if configDir is empty.
+func ClaudeKeychainServiceNames(configDir string) []string {
+	if strings.TrimSpace(configDir) == "" {
+		return nil
+	}
+	raw := configDir
+	clean := filepath.Clean(raw)
+	candidates := make([]string, 0, 4)
+	seen := make(map[string]struct{}, 4)
+	addPath := func(p string) {
+		svc := ClaudeKeychainServiceName(p)
+		if svc == "" || !strings.HasPrefix(svc, ClaudeKeychainServicePrefix+"-") {
+			return
+		}
+		if _, ok := seen[svc]; ok {
+			return
+		}
+		seen[svc] = struct{}{}
+		candidates = append(candidates, svc)
+	}
+
+	addWithPrivateAlias := func(p string) {
+		addPath(p)
+		// On macOS, callers may pass or resolve a canonical /private/{var,tmp,etc}/...
+		// path even when CLAUDE_CONFIG_DIR was launched with /{var,tmp,etc}/... (or
+		// through an alias symlink under /var or /tmp).
+		if strings.HasPrefix(p, "/private/") {
+			unpriv := strings.TrimPrefix(p, "/private")
+			if res, err := filepath.EvalSymlinks(unpriv); err == nil && res == p {
+				addPath(unpriv)
+			}
+		}
+	}
+
+	addWithPrivateAlias(clean)
+	if raw != clean {
+		addWithPrivateAlias(raw)
+	}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		addWithPrivateAlias(resolved)
+	}
+	return candidates
+}
+
+type claudeCredDoc struct {
+	OAuth *struct {
+		AccessToken      string `json:"accessToken"`
+		RefreshToken     string `json:"refreshToken"`
+		SubscriptionType string `json:"subscriptionType"`
+	} `json:"claudeAiOauth"`
+}
+
+func parseClaudeCredentialPayload(raw []byte) (status ClaudeSlotAuthStatus, subType string, hash [sha256.Size]byte) {
+	var doc claudeCredDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return ClaudeSlotAuthCorrupt, "", sha256.Sum256(raw)
+	}
+	if doc.OAuth != nil {
+		subType = strings.TrimSpace(doc.OAuth.SubscriptionType)
+		if strings.TrimSpace(doc.OAuth.AccessToken) != "" || strings.TrimSpace(doc.OAuth.RefreshToken) != "" {
+			return ClaudeSlotAuthReady, subType, sha256.Sum256(raw)
+		}
+	}
+	return ClaudeSlotAuthUnauthenticated, subType, sha256.Sum256(raw)
+}
+
+// Inspect resolves non-secret authentication state and metadata for configDir.
+func (r *ClaudeSlotResolver) Inspect(configDir string) ClaudeSlotCredentialInfo {
+	info, raw := r.inspectRaw(configDir)
+	clear(raw)
+	return info
+}
+
+func (r *ClaudeSlotResolver) inspectRaw(configDir string) (ClaudeSlotCredentialInfo, []byte) {
+	if strings.TrimSpace(configDir) == "" {
+		return ClaudeSlotCredentialInfo{Status: ClaudeSlotAuthUnauthenticated}, nil
+	}
+
+	var (
+		filePresent    bool
+		fileUnreadable bool
+		fileStatus     ClaudeSlotAuthStatus
+		fileSubType    string
+		fileHash       [sha256.Size]byte
+		fileRaw        []byte
+	)
+	if raw, err := os.ReadFile(filepath.Join(configDir, ".credentials.json")); err == nil {
+		filePresent = true
+		fileStatus, fileSubType, fileHash = parseClaudeCredentialPayload(raw)
+		if fileStatus == ClaudeSlotAuthReady {
+			return ClaudeSlotCredentialInfo{
+				Status:           ClaudeSlotAuthReady,
+				Source:           ClaudeSlotSourceFile,
+				SubscriptionType: fileSubType,
+				Hash:             fileHash,
+			}, raw
+		}
+		fileRaw = raw
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		fileUnreadable = true
+		fileStatus = ClaudeSlotAuthUnreadable
+	}
+
+	var (
+		kcPresent    bool
+		kcCorrupt    bool
+		kcUnreadable bool
+		kcSubType    string
+		kcHash       [sha256.Size]byte
+		kcRaw        []byte
+	)
+	if kc := r.keychain(); kc != nil {
+		for _, svc := range ClaudeKeychainServiceNames(configDir) {
+			kraw, kerr := kc.Read(svc)
+			if kerr == nil {
+				kstatus, ksub, khash := parseClaudeCredentialPayload(kraw)
+				if kstatus == ClaudeSlotAuthReady {
+					clear(fileRaw)
+					return ClaudeSlotCredentialInfo{
+						Status:           ClaudeSlotAuthReady,
+						Source:           ClaudeSlotSourceKeychain,
+						KeychainService:  svc,
+						SubscriptionType: ksub,
+						Hash:             khash,
+					}, kraw
+				}
+				if !kcPresent {
+					kcPresent = true
+					kcSubType = ksub
+					kcHash = khash
+					kcRaw = kraw
+				} else {
+					clear(kraw)
+				}
+				if kstatus == ClaudeSlotAuthCorrupt {
+					kcCorrupt = true
+				}
+				continue
+			}
+			if errors.Is(kerr, fs.ErrNotExist) || errors.Is(kerr, errClaudeKeychainUnavailable) {
+				continue
+			}
+			kcUnreadable = true
+		}
+	}
+
+	// Neither source yielded Ready credentials; preserve file corrupt/unreadable
+	// semantics cleanly while surfacing any non-empty payload hash for callers.
+	if filePresent && fileStatus == ClaudeSlotAuthCorrupt {
+		clear(kcRaw)
+		return ClaudeSlotCredentialInfo{
+			Status:           ClaudeSlotAuthCorrupt,
+			Source:           ClaudeSlotSourceFile,
+			SubscriptionType: fileSubType,
+			Hash:             fileHash,
+		}, fileRaw
+	}
+	if kcCorrupt {
+		clear(fileRaw)
+		return ClaudeSlotCredentialInfo{
+			Status:           ClaudeSlotAuthCorrupt,
+			Source:           ClaudeSlotSourceKeychain,
+			SubscriptionType: kcSubType,
+			Hash:             kcHash,
+		}, kcRaw
+	}
+	if fileUnreadable {
+		clear(kcRaw)
+		clear(fileRaw)
+		return ClaudeSlotCredentialInfo{Status: ClaudeSlotAuthUnreadable}, nil
+	}
+	if kcUnreadable {
+		clear(kcRaw)
+		clear(fileRaw)
+		return ClaudeSlotCredentialInfo{Status: ClaudeSlotAuthUnreadable}, nil
+	}
+	if filePresent {
+		clear(kcRaw)
+		return ClaudeSlotCredentialInfo{
+			Status:           ClaudeSlotAuthUnauthenticated,
+			Source:           ClaudeSlotSourceFile,
+			SubscriptionType: fileSubType,
+			Hash:             fileHash,
+		}, fileRaw
+	}
+	if kcPresent {
+		clear(fileRaw)
+		return ClaudeSlotCredentialInfo{
+			Status:           ClaudeSlotAuthUnauthenticated,
+			Source:           ClaudeSlotSourceKeychain,
+			SubscriptionType: kcSubType,
+			Hash:             kcHash,
+		}, kcRaw
+	}
+	return ClaudeSlotCredentialInfo{Status: ClaudeSlotAuthUnauthenticated}, nil
+}
+
+// InspectClaudeSlotCredentials inspects Claude slot credentials for configDir
+// via the default resolver. Never returns or logs raw OAuth token material.
+func InspectClaudeSlotCredentials(configDir string) ClaudeSlotCredentialInfo {
+	return (&ClaudeSlotResolver{}).Inspect(configDir)
+}
+
+// ClaudeSlotPlan returns the non-secret subscriptionType from the slot's
+// Keychain item (when .credentials.json is absent) or an empty string if none
+// is stored. A transient Keychain read error is returned so callers do not
+// negative-cache read failures.
+func ClaudeSlotPlan(configDir string) (string, error) {
+	return (&ClaudeSlotResolver{}).planFromKeychain(configDir)
+}
+
+func (r *ClaudeSlotResolver) planFromKeychain(configDir string) (string, error) {
+	kc := r.keychain()
+	if kc == nil {
+		return "", nil
+	}
+	for _, svc := range ClaudeKeychainServiceNames(configDir) {
+		kraw, kerr := kc.Read(svc)
+		if kerr == nil {
+			_, sub, _ := parseClaudeCredentialPayload(kraw)
+			clear(kraw)
+			return sub, nil
+		}
+		if errors.Is(kerr, fs.ErrNotExist) || errors.Is(kerr, errClaudeKeychainUnavailable) {
+			continue
+		}
+		return "", kerr
+	}
+	return "", nil
+}
+
+// CleanupSlotCredentials removes any OS Keychain credentials scoped to the
+// slot's configDir (never touching default/unsuffixed Keychain entries).
+func CleanupSlotCredentials(harness, configDir string) error {
+	return (&ClaudeSlotResolver{}).Cleanup(harness, configDir)
+}
+
+func (r *ClaudeSlotResolver) Cleanup(harness, configDir string) error {
+	if harness != "claude" {
+		return nil
+	}
+	kc := r.keychain()
+	if kc == nil {
+		return nil
+	}
+	var firstErr error
+	for _, svc := range ClaudeKeychainServiceNames(configDir) {
+		if err := kc.Delete(svc); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errClaudeKeychainUnavailable) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// SlotCredentialFilePath returns the harness-specific on-disk credential file
+// path inside slotDir, or "" if the harness is unrecognized.
+func SlotCredentialFilePath(harness, slotDir string) string {
+	switch harness {
+	case "codex":
+		return filepath.Join(slotDir, "auth.json")
+	case "claude":
+		return filepath.Join(slotDir, ".credentials.json")
+	case "agy":
+		return filepath.Join(AgyCLIDir(slotDir), "antigravity-oauth-token")
+	default:
+		return ""
+	}
+}
+
+// SlotCredentialBackup captures the pre-reauthentication credential state for
+// change detection and fail-closed restore without exposing raw Keychain bytes.
+type SlotCredentialBackup struct {
+	Harness         string
+	SlotDir         string
+	CredPath        string
+	Existed         bool
+	Ready           bool
+	Hash            [sha256.Size]byte
+	FileBytes       []byte
+	KeychainService string
+	keychainBytes   []byte
+}
+
+// Clear zeroes retained credential bytes in memory.
+func (b *SlotCredentialBackup) Clear() {
+	if b == nil {
+		return
+	}
+	clear(b.FileBytes)
+	b.FileBytes = nil
+	clear(b.keychainBytes)
+	b.keychainBytes = nil
+}
+
+// RestoreKeychain writes a backed-up Keychain credential payload back to the
+// Keychain service it was captured from.
+func (b *SlotCredentialBackup) RestoreKeychain() error {
+	if b == nil || b.KeychainService == "" || len(b.keychainBytes) == 0 {
+		return nil
+	}
+	kc := activeClaudeKeychain()
+	if kc == nil {
+		return errClaudeKeychainUnavailable
+	}
+	return kc.Write(b.KeychainService, b.keychainBytes)
+}
+
+// CaptureSlotCredentialBackup snapshots the credential state of (harness, slotDir)
+// prior to re-authentication.
+func CaptureSlotCredentialBackup(harness, slotDir string) SlotCredentialBackup {
+	credPath := SlotCredentialFilePath(harness, slotDir)
+	b := SlotCredentialBackup{
+		Harness:  harness,
+		SlotDir:  slotDir,
+		CredPath: credPath,
+	}
+	if harness == "claude" {
+		info, raw := (&ClaudeSlotResolver{}).inspectRaw(slotDir)
+		if len(raw) == 0 && info.Status == ClaudeSlotAuthUnauthenticated {
+			return b
+		}
+		b.Existed = len(raw) > 0 || info.Source != ClaudeSlotSourceNone
+		b.Hash = info.Hash
+		b.Ready = info.Status == ClaudeSlotAuthReady
+		if b.Ready {
+			switch info.Source {
+			case ClaudeSlotSourceFile:
+				b.FileBytes = slices.Clone(raw)
+			case ClaudeSlotSourceKeychain:
+				b.KeychainService = info.KeychainService
+				b.keychainBytes = slices.Clone(raw)
+			}
+		}
+		clear(raw)
+		return b
+	}
+	if credPath == "" {
+		return b
+	}
+	if raw, err := os.ReadFile(credPath); err == nil {
+		b.Existed = true
+		b.Hash = sha256.Sum256(raw)
+		b.Ready = len(raw) > 0 && SlotAuthReady(harness, slotDir)
+		if b.Ready {
+			b.FileBytes = raw
+		} else {
+			clear(raw)
+		}
+	}
+	return b
+}
+
+// SlotCredentialFingerprint returns a non-secret SHA-256 digest of the slot's
+// current credential payload, checking both file and (for Claude on macOS)
+// slot-scoped Keychain storage.
+func SlotCredentialFingerprint(harness, slotDir string) ([sha256.Size]byte, bool) {
+	if harness == "claude" {
+		info := InspectClaudeSlotCredentials(slotDir)
+		if info.Status != ClaudeSlotAuthReady {
+			return [sha256.Size]byte{}, false
+		}
+		return info.Hash, true
+	}
+	credPath := SlotCredentialFilePath(harness, slotDir)
+	if credPath == "" {
+		return [sha256.Size]byte{}, false
+	}
+	raw, err := os.ReadFile(credPath)
+	if err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	sum := sha256.Sum256(raw)
+	clear(raw)
+	return sum, true
+}
