@@ -85,7 +85,10 @@ func TestPlanUsageSlotRestartSeedingAndRoundTrip(t *testing.T) {
 	}
 
 	// Simulated restart: construct store from meta, wire non-trivial Harnesses, seedSlots.
-	s := newPlanUsageStoreFromMeta(metaDir, home, func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(metaDir, home, func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.accountSlots = slots
 	s.harnesses = testHarnessTraits()
 	s.seedSlots()

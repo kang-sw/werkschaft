@@ -1,0 +1,135 @@
+  // Hosted adapter shared by the rail card and every session composer.
+  var harnessSwitchingIds = new Set();
+  function hostedHarnessAdapter(o) {
+    function state() { return o.getState() || {}; }
+    function gates() {
+      var st = state(), id = o.getId();
+      return {
+        canControl: !!(st.can_control && !leadGone(st)),
+        isChild: !!st.is_child,
+        inFlight: harnessSwitchingIds.has(id) || leadActions.has(id) || !!o.isBusy(),
+        turnBusy: st.status === "running" || !!st.compacting ||
+          (id === rid && typeof leadWorking === "function" && leadWorking())
+      };
+    }
+    return {
+      selection: function () {
+        var st = state();
+        return { harness: String(st.backend || ""), model: String(st.model || ""), effort: String(st.effort || ""), provider: String(st.provider || "") };
+      },
+      gates: gates,
+      targets: function () {
+        var st = state(), cur = String(st.backend || "");
+        if (!st.lead || st.is_child || !harnessSwitchCurrentSupported(cur)) return [];
+        var keys = harnessSwitchChoices(cur).map(function (h) { return h.harness; });
+        return ((supChoices && supChoices.harnesses) || []).filter(function (h) {
+          return h.harness === cur || keys.indexOf(h.harness) >= 0;
+        }).map(function (h) { return { harness: h.harness, available: h.available !== false, tooltip: "" }; });
+      },
+      models: function (harness, provider) { var h = supHarness(harness); return h && h.available !== false ? leadModelEntries(harness, provider, false) : []; },
+      efforts: function (harness, model, provider) {
+        var h = supHarness(harness), entries = leadModelEntries(harness, provider, false);
+        var m = entries.filter(function (en) { return en.id === model; })[0];
+        if (!h || h.available === false || !h.efforts || !h.efforts.length || (m && m.thinking === false)) return [];
+        return m && Array.isArray(m.efforts) ? m.efforts.map(String) : leadEfforts(harness, model, provider);
+      },
+      pickTarget: function () { return "stage"; },
+      apply: function (body) { var g = gates(); if (!g.inFlight && g.canControl && !g.isChild) o.apply(body); },
+      commit: function (target, model, effort, done) {
+        var g = gates(), st = state(), id = o.getId();
+        if (!g.canControl || g.isChild || g.inFlight || g.turnBusy || !st.lead ||
+            !harnessSwitchCurrentSupported(st.backend) ||
+            !harnessSwitchChoices(st.backend).some(function (h) { return h.harness === target; })) return;
+        var gen = o.getGen ? o.getGen() : 0, payload = { harness: target };
+        if (model) {
+          payload.model = model;
+          var h = supHarness(target), entries = (h && h.models) || [];
+          var m = entries.filter(function (en) { return String(en.id) === model; })[0];
+          if (m && m.provider) payload.provider = String(m.provider);
+        }
+        if (effort) payload.effort = effort;
+        leadActions.add(id);
+        harnessSwitchingIds.add(id);
+        if (o.onStart) o.onStart(id, gen);
+        railPost("/agents/" + encodeURIComponent(id) + "/harness", payload, function (status, v, txt) {
+          leadActions.delete(id);
+          harnessSwitchingIds.delete(id);
+          var live = !o.isLive || o.isLive(gen);
+          if (o.onDone) o.onDone(id, gen);
+          if (status === 200 && v && v.id) {
+            if (o.onUpdated) o.onUpdated(id, v, gen);
+            done("", live);
+            toast(wsT("js.hswitch.done", String(v.backend || target)));
+          } else {
+            var msg = harnessSwitchErr(status, txt);
+            done(msg, live);
+            if (!live) toast(msg);
+            if (o.onError) o.onError(id, status, msg, gen);
+          }
+        });
+      },
+      load: function (refresh) { var gen = o.getGen ? o.getGen() : 0; leadChoices(refresh, refresh, function () { return !o.isLive || o.isLive(gen); }); },
+      strings: { title: wsT("js.hswitch.title"), confirm: wsT("js.hswitch.go"), cue: wsT("js.lead.menu.note") },
+      onResize: o.onResize
+    };
+  }
+
+  // One fixed body portal per document. Nested model lists remain part of
+  // the card, so Escape unwinds the list before closing the card itself.
+  var harnessPopover = null;
+  function harnessPopoverClose(focus) {
+    var p = harnessPopover;
+    if (!p || p.el.hidden) return;
+    p.card.reset();
+    p.el.hidden = true;
+    p.trigger.setAttribute("aria-expanded", "false");
+    if (p.onClose) p.onClose();
+    if (focus && p.trigger.isConnected) p.trigger.focus({ preventScroll: true });
+  }
+  function harnessPopoverPlace() {
+    var p = harnessPopover;
+    if (p && !p.el.hidden) lmenuFloat(p.el, p.trigger, 356, true);
+  }
+  function harnessPopoverDraw() {
+    var p = harnessPopover;
+    if (!p || p.el.hidden) return;
+    p.card.draw();
+  }
+  function harnessPopoverOpen(trigger, adapter, onClose) {
+    var p = harnessPopover;
+    if (p && !p.el.hidden && p.trigger === trigger) { harnessPopoverClose(true); return; }
+    harnessPopoverClose(false);
+    if (!p) {
+      var el = mk("div", "harness-popover");
+      el.id = "harness-popover";
+      el.hidden = true;
+      el.setAttribute("role", "dialog");
+      el.setAttribute("aria-label", wsT("js.lmenu.hero.model"));
+      document.body.appendChild(el);
+      p = harnessPopover = { el: el };
+      document.addEventListener("pointerdown", function (e) {
+        if (!p.el.hidden && !p.el.contains(e.target) && !p.trigger.contains(e.target)) { e.preventDefault(); harnessPopoverClose(true); }
+      }, true);
+      document.addEventListener("keydown", function (e) {
+        if (p.el.hidden || e.key !== "Escape") return;
+        e.preventDefault(); e.stopPropagation();
+        if (lmenuTipHide() || p.card.back()) return;
+        harnessPopoverClose(true);
+      }, true);
+      document.addEventListener("focusin", function (e) {
+        if (!p.el.hidden && e.target !== p.trigger && !p.el.contains(e.target)) harnessPopoverClose(false);
+      });
+      window.addEventListener("resize", harnessPopoverPlace);
+    }
+    p.trigger = trigger;
+    p.onClose = onClose;
+    p.card = lmenuHero(adapter);
+    p.el.textContent = "";
+    p.el.appendChild(p.card.el);
+    p.el.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    trigger.setAttribute("aria-controls", p.el.id);
+    p.card.open(false);
+    harnessPopoverPlace();
+    p.card.focus();
+  }

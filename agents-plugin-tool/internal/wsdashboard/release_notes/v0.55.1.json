@@ -1,0 +1,666 @@
+{
+  "date": "2026-12-06",
+  "locales": {
+    "de": {
+      "subtitle": "Halten zum Steuern beim Senden, Sprachdiktat in Abschnitten und Stabilitätskorrekturen",
+      "items": [
+        {
+          "category": "new",
+          "title": "Senden halten zum Steuern",
+          "body": "Halte die Senden-Schaltfläche im Editor 750 ms gedrückt, um die aktive Sitzung zu steuern; ein kurzer Tipp sendet wie gewohnt."
+        },
+        {
+          "category": "new",
+          "title": "Sprachdiktat in Abschnitten",
+          "body": "Das Diktat wird in durch Stille getrennten Abschnitten in den Editor übertragen und erholt sich nach Teilfehlern. Diktierte Entwürfe zeigen ein entfernbares Spracheingabe-Abzeichen."
+        },
+        {
+          "category": "new",
+          "title": "Konversationsgalerie",
+          "body": "Ordne Konversationen in einer dreiteiligen Galerieleiste mit Notizblock, Sortierung per Drag-and-Drop und Aktionen zum Hoch- und Herabstufen."
+        },
+        {
+          "category": "new",
+          "title": "Isolierte Web-Recherche",
+          "body": "Berechtigte Sitzungen können Web-Recherchen in isolierten Arbeitsprozessen mit klaren Lebenszyklus-Sperren ausführen."
+        },
+        {
+          "category": "new",
+          "title": "Automatische Kontextfenster für lokale Modelle",
+          "body": "Kontextfenster lokaler Modelle werden automatisch erkannt und pro Anbieter zwischengespeichert."
+        },
+        {
+          "category": "improved",
+          "title": "Sperren im Whiteboard",
+          "body": "Einzelne Themen sperren oder fortsetzen oder alle gleichzeitig über die Werkzeugleiste sperren."
+        },
+        {
+          "category": "improved",
+          "title": "Erscheinungsbild und Messenger-Designs",
+          "body": "Durchsuche die Galerien für Erscheinungsbild und Messenger-Designs mit Live-Vorschau."
+        },
+        {
+          "category": "improved",
+          "title": "Sitzungsleiste und Hinweise zum Neuladen",
+          "body": "Worktree-Gruppen lassen sich in der Sitzungsleiste einklappen, wo auch Hintergrundbefehle angezeigt werden. Ein Hinweis erscheint, wenn der Daemon neu geladen wird."
+        },
+        {
+          "category": "fixed",
+          "title": "Live-Vollbildpanels",
+          "body": "Whiteboard-Panels im Vollbild aktualisieren sich in Echtzeit."
+        },
+        {
+          "category": "fixed",
+          "title": "Stabilere Senden-Taste und Tastenkürzel",
+          "body": "Das Halten zum Senden wird sauber abgebrochen und behält in jedem Design seinen Kontrast. Cmd/Strg+R lädt das fokussierte Dokument neu."
+        },
+        {
+          "category": "fixed",
+          "title": "Sicherere Daemon-Stopps",
+          "body": "Vor dem Stoppen wird die Prozessidentität geprüft, damit wiederverwendete Prozess-IDs nicht versehentlich beendet werden."
+        }
+      ]
+    },
+    "en": {
+      "subtitle": "Hold-to-steer Send, chunked voice dictation, and stability fixes",
+      "items": [
+        {
+          "category": "new",
+          "title": "Hold Send to steer",
+          "body": "Hold the composer Send button for 750 ms to steer the active session; a quick press still sends as usual."
+        },
+        {
+          "category": "new",
+          "title": "Chunked voice dictation",
+          "body": "Dictation streams into the composer in silence-separated chunks and recovers from partial failures. Dictated drafts show a removable voice-input badge."
+        },
+        {
+          "category": "new",
+          "title": "Conversation gallery",
+          "body": "Arrange conversations in a three-section gallery rail with a scratchpad, drag-and-drop ordering, and promote or demote actions."
+        },
+        {
+          "category": "new",
+          "title": "Isolated web research",
+          "body": "Eligible sessions can run web research in isolated workers with clear lifecycle holds."
+        },
+        {
+          "category": "new",
+          "title": "Automatic local context windows",
+          "body": "Local model context windows are detected automatically and cached per provider."
+        },
+        {
+          "category": "improved",
+          "title": "Whiteboard holds",
+          "body": "Hold or resume individual topics, or hold every topic at once from the toolbar."
+        },
+        {
+          "category": "improved",
+          "title": "Appearance and messenger themes",
+          "body": "Browse appearance and messenger theme galleries with live preview."
+        },
+        {
+          "category": "improved",
+          "title": "Session rail and reload notices",
+          "body": "Worktree groups collapse in the session rail, which shows background command counts. A toast appears when the daemon reloads."
+        },
+        {
+          "category": "fixed",
+          "title": "Live fullscreen panels",
+          "body": "Fullscreen whiteboard panels update in real time."
+        },
+        {
+          "category": "fixed",
+          "title": "Steadier Send and shortcuts",
+          "body": "Send hold cancels cleanly and keeps its contrast in every theme. Cmd/Ctrl+R reloads the focused document."
+        },
+        {
+          "category": "fixed",
+          "title": "Safer daemon stops",
+          "body": "Process identity is confirmed before a daemon stop, so a reused process ID is never stopped by mistake."
+        }
+      ]
+    },
+    "es": {
+      "subtitle": "Enviar con mantener pulsado para dirigir, dictado por voz en fragmentos y correcciones de estabilidad",
+      "items": [
+        {
+          "category": "new",
+          "title": "Mantener Enviar para dirigir",
+          "body": "Mantén pulsado el botón Enviar del compositor durante 750 ms para dirigir la sesión activa; una pulsación breve envía como siempre."
+        },
+        {
+          "category": "new",
+          "title": "Dictado por voz en fragmentos",
+          "body": "El dictado se envía al compositor en fragmentos separados por silencios y se recupera de fallos parciales. Los borradores dictados muestran una insignia de entrada de voz que se puede quitar."
+        },
+        {
+          "category": "new",
+          "title": "Galería de conversaciones",
+          "body": "Organiza las conversaciones en una barra de galería de tres secciones con bloc de notas, ordenación por arrastrar y soltar y acciones para subir o bajar de nivel."
+        },
+        {
+          "category": "new",
+          "title": "Investigación web aislada",
+          "body": "Las sesiones elegibles pueden realizar investigación web en procesos de trabajo aislados con pausas de ciclo de vida claras."
+        },
+        {
+          "category": "new",
+          "title": "Ventanas de contexto locales automáticas",
+          "body": "Las ventanas de contexto de los modelos locales se detectan automáticamente y se guardan en caché por proveedor."
+        },
+        {
+          "category": "improved",
+          "title": "Pausas en la pizarra",
+          "body": "Pausa o reanuda temas individuales, o pausa en bloque desde la barra de herramientas."
+        },
+        {
+          "category": "improved",
+          "title": "Temas de apariencia y de mensajería",
+          "body": "Explora las galerías de temas de apariencia y de mensajería con vista previa en vivo."
+        },
+        {
+          "category": "improved",
+          "title": "Barra de sesiones y avisos de recarga",
+          "body": "Los grupos de worktree se pueden contraer en la barra de sesiones, que muestra el número de comandos en segundo plano. Aparece un aviso cuando el daemon se recarga."
+        },
+        {
+          "category": "fixed",
+          "title": "Paneles a pantalla completa en vivo",
+          "body": "Los paneles de la pizarra a pantalla completa se actualizan en tiempo real."
+        },
+        {
+          "category": "fixed",
+          "title": "Envío y atajos más estables",
+          "body": "La pulsación para enviar se cancela limpiamente y conserva el contraste en cada tema. Cmd/Ctrl+R recarga el documento enfocado."
+        },
+        {
+          "category": "fixed",
+          "title": "Paradas del daemon más seguras",
+          "body": "Se confirma la identidad del proceso antes de detener un daemon, de modo que nunca se detiene por error un ID de proceso reutilizado."
+        }
+      ]
+    },
+    "fr": {
+      "subtitle": "Envoi à maintien pour piloter, dictée vocale par segments et corrections de stabilité",
+      "items": [
+        {
+          "category": "new",
+          "title": "Maintenir Envoyer pour piloter",
+          "body": "Maintenez le bouton Envoyer du compositeur pendant 750 ms pour piloter la session active ; un appui bref envoie normalement."
+        },
+        {
+          "category": "new",
+          "title": "Dictée vocale par segments",
+          "body": "La dictée est transmise au compositeur par segments séparés par des silences et se rétablit après un échec partiel. Les brouillons dictés affichent un badge de saisie vocale amovible."
+        },
+        {
+          "category": "new",
+          "title": "Galerie de conversations",
+          "body": "Organisez les conversations dans une barre de galerie à trois sections avec bloc-notes, tri par glisser-déposer et actions de promotion ou de rétrogradation."
+        },
+        {
+          "category": "new",
+          "title": "Recherche web isolée",
+          "body": "Les sessions éligibles peuvent effectuer des recherches web dans des workers isolés, avec des suspensions de cycle de vie claires."
+        },
+        {
+          "category": "new",
+          "title": "Fenêtres de contexte locales automatiques",
+          "body": "Les fenêtres de contexte des modèles locaux sont détectées automatiquement et mises en cache par fournisseur."
+        },
+        {
+          "category": "improved",
+          "title": "Suspensions dans le tableau blanc",
+          "body": "Suspendez ou reprenez des sujets individuels, ou suspendez-les tous en une fois depuis la barre d'outils."
+        },
+        {
+          "category": "improved",
+          "title": "Thèmes d'apparence et de messagerie",
+          "body": "Parcourez les galeries de thèmes d'apparence et de messagerie avec aperçu en direct."
+        },
+        {
+          "category": "improved",
+          "title": "Barre de sessions et notifications de rechargement",
+          "body": "Les groupes de worktrees se replient dans la barre de sessions, qui affiche le nombre de commandes en arrière-plan. Une notification apparaît lorsque le daemon se recharge."
+        },
+        {
+          "category": "fixed",
+          "title": "Panneaux plein écran en direct",
+          "body": "Les panneaux plein écran du tableau blanc se mettent à jour en temps réel."
+        },
+        {
+          "category": "fixed",
+          "title": "Envoi et raccourcis plus stables",
+          "body": "Le maintien pour envoyer s'annule proprement et conserve son contraste dans tous les thèmes. Cmd/Ctrl+R recharge le document actif."
+        },
+        {
+          "category": "fixed",
+          "title": "Arrêts du daemon plus sûrs",
+          "body": "L'identité du processus est vérifiée avant l'arrêt d'un daemon, afin qu'un identifiant de processus réutilisé ne soit jamais arrêté par erreur."
+        }
+      ]
+    },
+    "it": {
+      "subtitle": "Invio con pressione prolungata per guidare, dettatura vocale a blocchi e correzioni di stabilità",
+      "items": [
+        {
+          "category": "new",
+          "title": "Pressione prolungata su Invia",
+          "body": "Tieni premuto il pulsante Invia del compositore per 750 ms per guidare la sessione attiva; una pressione breve invia normalmente."
+        },
+        {
+          "category": "new",
+          "title": "Dettatura vocale a blocchi",
+          "body": "La dettatura passa nel compositore in blocchi separati dai silenzi e si riprende dagli errori parziali. Le bozze dettate mostrano un badge di input vocale rimovibile."
+        },
+        {
+          "category": "new",
+          "title": "Galleria delle conversazioni",
+          "body": "Organizza le conversazioni in una barra galleria a tre sezioni con blocco appunti, ordinamento trascinando e azioni per promuovere o retrocedere."
+        },
+        {
+          "category": "new",
+          "title": "Ricerca web isolata",
+          "body": "Le sessioni idonee possono eseguire ricerche web in worker isolati con sospensioni del ciclo di vita chiare."
+        },
+        {
+          "category": "new",
+          "title": "Finestre di contesto locali automatiche",
+          "body": "Le finestre di contesto dei modelli locali vengono rilevate automaticamente e memorizzate nella cache per provider."
+        },
+        {
+          "category": "improved",
+          "title": "Sospensioni sulla lavagna",
+          "body": "Sospendi o riprendi i singoli argomenti, oppure sospendili tutti insieme dalla barra degli strumenti."
+        },
+        {
+          "category": "improved",
+          "title": "Temi di aspetto e messaggistica",
+          "body": "Sfoglia le gallerie dei temi di aspetto e messaggistica con anteprima in tempo reale."
+        },
+        {
+          "category": "improved",
+          "title": "Barra delle sessioni e avvisi di ricaricamento",
+          "body": "I gruppi di worktree si possono comprimere nella barra delle sessioni, che mostra il numero di comandi in background. Un avviso compare quando il daemon si ricarica."
+        },
+        {
+          "category": "fixed",
+          "title": "Pannelli a schermo intero in tempo reale",
+          "body": "I pannelli della lavagna a schermo intero si aggiornano in tempo reale."
+        },
+        {
+          "category": "fixed",
+          "title": "Invio e scorciatoie più stabili",
+          "body": "La pressione prolungata su Invia si annulla correttamente e mantiene il contrasto in ogni tema. Cmd/Ctrl+R ricarica il documento attivo."
+        },
+        {
+          "category": "fixed",
+          "title": "Arresti del daemon più sicuri",
+          "body": "L'identità del processo viene verificata prima di arrestare un daemon, così un ID di processo riutilizzato non viene mai fermato per errore."
+        }
+      ]
+    },
+    "ja": {
+      "subtitle": "長押しで送信してステアリング、音声入力の分割処理、安定性の改善",
+      "items": [
+        {
+          "category": "new",
+          "title": "送信ボタンの長押しでステアリング",
+          "body": "入力欄の送信ボタンを750ミリ秒長押しすると、実行中のセッションを操作できます。短く押した場合は通常どおり送信されます。"
+        },
+        {
+          "category": "new",
+          "title": "分割される音声入力",
+          "body": "音声入力は無音で区切られたチャンクとして入力欄に順次反映され、一部が失敗しても復旧します。音声入力で作成された下書きには、削除可能な音声入力バッジが表示されます。"
+        },
+        {
+          "category": "new",
+          "title": "会話ギャラリー",
+          "body": "3つのセクションからなるギャラリーレールで会話を整理できます。メモ帳、ドラッグ＆ドロップによる並べ替え、昇格・降格の操作に対応しています。"
+        },
+        {
+          "category": "new",
+          "title": "分離されたWeb調査",
+          "body": "条件を満たすセッションは、分離されたワーカーでWeb調査を実行できます。ライフサイクルの保留状態も分かりやすく表示されます。"
+        },
+        {
+          "category": "new",
+          "title": "ローカルモデルのコンテキストウィンドウを自動検出",
+          "body": "ローカルモデルのコンテキストウィンドウを自動的に検出し、プロバイダーごとにキャッシュします。"
+        },
+        {
+          "category": "improved",
+          "title": "ホワイトボードの保留操作",
+          "body": "個別のトピックを保留・再開したり、ツールバーからすべてのトピックを一括で保留したりできます。"
+        },
+        {
+          "category": "improved",
+          "title": "外観とメッセンジャーのテーマ",
+          "body": "外観とメッセンジャーのテーマギャラリーを、ライブプレビューで確認しながら選べます。"
+        },
+        {
+          "category": "improved",
+          "title": "セッションレールと再読み込みの通知",
+          "body": "セッションレールでワークツリーのグループを折りたためるようになり、バックグラウンドコマンドの件数も表示されます。デーモンが再読み込みされるとトーストで通知されます。"
+        },
+        {
+          "category": "fixed",
+          "title": "全画面パネルのリアルタイム更新",
+          "body": "全画面表示のホワイトボードパネルがリアルタイムで更新されるようになりました。"
+        },
+        {
+          "category": "fixed",
+          "title": "送信とショートカットの安定化",
+          "body": "送信の長押しが確実にキャンセルされ、すべてのテーマでコントラストを保ちます。Cmd/Ctrl+R で、フォーカス中のドキュメントを再読み込みできます。"
+        },
+        {
+          "category": "fixed",
+          "title": "デーモン停止の安全性向上",
+          "body": "デーモンを停止する前にプロセスの同一性を確認するため、再利用されたプロセスIDを誤って停止することはありません。"
+        }
+      ]
+    },
+    "ko": {
+      "subtitle": "길게 눌러 보내기로 조정, 구간별 음성 받아쓰기, 안정성 수정",
+      "items": [
+        {
+          "category": "new",
+          "title": "보내기 길게 눌러 조정",
+          "body": "입력창의 보내기 버튼을 750ms 동안 누르면 실행 중인 세션을 조정할 수 있습니다. 짧게 누르면 평소처럼 전송됩니다."
+        },
+        {
+          "category": "new",
+          "title": "구간별 음성 받아쓰기",
+          "body": "받아쓰기 내용이 침묵으로 나뉜 구간 단위로 입력창에 반영되며, 일부 구간이 실패해도 복구됩니다. 받아쓰기로 작성된 초안에는 제거할 수 있는 음성 입력 배지가 표시됩니다."
+        },
+        {
+          "category": "new",
+          "title": "대화 갤러리",
+          "body": "메모장, 드래그 앤 드롭 정렬, 승격 및 강등 동작을 갖춘 3개 구역 갤러리 레일에서 대화를 정리할 수 있습니다."
+        },
+        {
+          "category": "new",
+          "title": "격리된 웹 조사",
+          "body": "조건을 충족하는 세션은 격리된 작업자에서 웹 조사를 실행할 수 있으며, 수명 주기 보류 상태가 명확하게 표시됩니다."
+        },
+        {
+          "category": "new",
+          "title": "로컬 모델 컨텍스트 창 자동 감지",
+          "body": "로컬 모델의 컨텍스트 창을 자동으로 감지하고 제공자별로 캐시합니다."
+        },
+        {
+          "category": "improved",
+          "title": "화이트보드 보류 제어",
+          "body": "개별 주제를 보류하거나 재개할 수 있고, 도구 모음에서 모든 주제를 한 번에 보류할 수도 있습니다."
+        },
+        {
+          "category": "improved",
+          "title": "외관 및 메신저 테마",
+          "body": "외관 및 메신저 테마 갤러리를 둘러보고 실시간 미리 보기로 확인할 수 있습니다."
+        },
+        {
+          "category": "improved",
+          "title": "세션 레일 및 재로드 알림",
+          "body": "세션 레일에서 워크트리 그룹을 접을 수 있으며, 백그라운드 명령 수가 표시됩니다. 데몬이 재로드되면 토스트 알림이 나타납니다."
+        },
+        {
+          "category": "fixed",
+          "title": "전체 화면 패널 실시간 갱신",
+          "body": "전체 화면 화이트보드 패널이 실시간으로 업데이트됩니다."
+        },
+        {
+          "category": "fixed",
+          "title": "보내기 및 단축키 안정화",
+          "body": "보내기 길게 누르기가 깔끔하게 취소되며, 모든 테마에서 대비를 유지합니다. Cmd/Ctrl+R로 포커스된 문서를 다시 불러올 수 있습니다."
+        },
+        {
+          "category": "fixed",
+          "title": "더 안전한 데몬 중지",
+          "body": "데몬을 중지하기 전에 프로세스 신원을 확인하므로, 재사용된 프로세스 ID를 실수로 중지하지 않습니다."
+        }
+      ]
+    },
+    "pt-BR": {
+      "subtitle": "Enviar com pressão para direcionar, ditado por voz em blocos e correções de estabilidade",
+      "items": [
+        {
+          "category": "new",
+          "title": "Pressionar Enviar para direcionar",
+          "body": "Mantenha o botão Enviar do compositor pressionado por 750 ms para direcionar a sessão ativa; um toque rápido envia normalmente."
+        },
+        {
+          "category": "new",
+          "title": "Ditado por voz em blocos",
+          "body": "O ditado entra no compositor em blocos separados por silêncios e se recupera de falhas parciais. Rascunhos ditados mostram um selo de entrada de voz removível."
+        },
+        {
+          "category": "new",
+          "title": "Galeria de conversas",
+          "body": "Organize as conversas em uma barra de galeria de três seções, com bloco de notas, ordenação por arrastar e soltar e ações para promover ou rebaixar."
+        },
+        {
+          "category": "new",
+          "title": "Pesquisa web isolada",
+          "body": "Sessões elegíveis podem executar pesquisas na web em workers isolados, com pausas de ciclo de vida claras."
+        },
+        {
+          "category": "new",
+          "title": "Janelas de contexto locais automáticas",
+          "body": "As janelas de contexto dos modelos locais são detectadas automaticamente e armazenadas em cache por provedor."
+        },
+        {
+          "category": "improved",
+          "title": "Pausas no quadro branco",
+          "body": "Pause ou retome tópicos individuais, ou pause em bloco pela barra de ferramentas."
+        },
+        {
+          "category": "improved",
+          "title": "Temas de aparência e de mensageiro",
+          "body": "Explore as galerias de temas de aparência e de mensageiro com pré-visualização ao vivo."
+        },
+        {
+          "category": "improved",
+          "title": "Barra de sessões e avisos de recarga",
+          "body": "Grupos de worktree podem ser recolhidos na barra de sessões, que mostra as contagens de comandos em segundo plano. Um aviso aparece quando o daemon é recarregado."
+        },
+        {
+          "category": "fixed",
+          "title": "Painéis em tela cheia ao vivo",
+          "body": "Os painéis do quadro branco em tela cheia são atualizados em tempo real."
+        },
+        {
+          "category": "fixed",
+          "title": "Envio e atalhos mais estáveis",
+          "body": "A pressão para enviar é cancelada corretamente e mantém o contraste em cada tema. Cmd/Ctrl+R recarrega o documento em foco."
+        },
+        {
+          "category": "fixed",
+          "title": "Paradas do daemon mais seguras",
+          "body": "A identidade do processo é confirmada antes de parar um daemon, para que IDs de processo reutilizados nunca sejam encerrados por engano."
+        }
+      ]
+    },
+    "ru": {
+      "subtitle": "Удержание «Отправить» для управления, голосовой ввод фрагментами и исправления стабильности",
+      "items": [
+        {
+          "category": "new",
+          "title": "Удержание «Отправить» для управления",
+          "body": "Удерживайте кнопку «Отправить» в поле ввода 750 мс, чтобы управлять активной сессией; короткое нажатие отправляет сообщение как обычно."
+        },
+        {
+          "category": "new",
+          "title": "Голосовой ввод фрагментами",
+          "body": "Диктовка поступает в поле ввода фрагментами, разделёнными паузами, и восстанавливается после частичных сбоев. Надиктованные черновики помечаются съёмным значком голосового ввода."
+        },
+        {
+          "category": "new",
+          "title": "Галерея разговоров",
+          "body": "Упорядочивайте разговоры в трёхсекционной панели галереи с блокнотом, сортировкой перетаскиванием и действиями повышения или понижения."
+        },
+        {
+          "category": "new",
+          "title": "Изолированный веб-поиск",
+          "body": "Подходящие сессии могут выполнять веб-поиск в изолированных рабочих процессах с понятными приостановками жизненного цикла."
+        },
+        {
+          "category": "new",
+          "title": "Автоматические контекстные окна локальных моделей",
+          "body": "Контекстные окна локальных моделей определяются автоматически и кэшируются для каждого провайдера."
+        },
+        {
+          "category": "improved",
+          "title": "Приостановка на доске",
+          "body": "Приостанавливайте и возобновляйте отдельные темы или приостанавливайте все сразу с панели инструментов."
+        },
+        {
+          "category": "improved",
+          "title": "Темы оформления и мессенджера",
+          "body": "Просматривайте галереи тем оформления и мессенджера с предпросмотром в реальном времени."
+        },
+        {
+          "category": "improved",
+          "title": "Панель сессий и уведомления о перезагрузке",
+          "body": "Группы worktree можно свернуть на панели сессий, где показано количество фоновых команд. При перезагрузке демона появляется уведомление."
+        },
+        {
+          "category": "fixed",
+          "title": "Панели на весь экран в реальном времени",
+          "body": "Панели доски в полноэкранном режиме обновляются в реальном времени."
+        },
+        {
+          "category": "fixed",
+          "title": "Более стабильная отправка и горячие клавиши",
+          "body": "Удержание для отправки корректно отменяется и сохраняет контраст во всех темах. Cmd/Ctrl+R перезагружает активный документ."
+        },
+        {
+          "category": "fixed",
+          "title": "Более безопасная остановка демона",
+          "body": "Перед остановкой демона проверяется идентичность процесса, поэтому переиспользованный идентификатор процесса не будет остановлен по ошибке."
+        }
+      ]
+    },
+    "zh-Hans": {
+      "subtitle": "长按发送以引导、分段语音听写与稳定性修复",
+      "items": [
+        {
+          "category": "new",
+          "title": "长按发送以引导",
+          "body": "长按输入框中的发送按钮 750 毫秒即可引导当前会话；短按仍按常规发送。"
+        },
+        {
+          "category": "new",
+          "title": "分段语音听写",
+          "body": "听写内容按静音间隔分段输入到输入框，局部失败后可自动恢复。由听写生成的草稿会显示可移除的语音输入标记。"
+        },
+        {
+          "category": "new",
+          "title": "对话画廊",
+          "body": "在三段式画廊栏中整理对话，支持草稿本、拖放排序以及升级或降级操作。"
+        },
+        {
+          "category": "new",
+          "title": "隔离网页研究",
+          "body": "符合条件的会话可在隔离的工作进程中进行网页研究，并带有清晰的生命周期暂停状态。"
+        },
+        {
+          "category": "new",
+          "title": "本地模型上下文窗口自动识别",
+          "body": "本地模型的上下文窗口会自动探测，并按提供方缓存。"
+        },
+        {
+          "category": "improved",
+          "title": "白板暂停控制",
+          "body": "可暂停或恢复单个主题，也可在工具栏中一次暂停所有主题。"
+        },
+        {
+          "category": "improved",
+          "title": "外观与消息界面主题",
+          "body": "浏览外观与消息界面主题画廊，并可实时预览。"
+        },
+        {
+          "category": "improved",
+          "title": "会话栏与重载提示",
+          "body": "会话栏中的工作树分组可折叠，并显示后台命令数量。守护进程重载时会出现提示。"
+        },
+        {
+          "category": "fixed",
+          "title": "全屏面板实时更新",
+          "body": "全屏白板面板现在会实时刷新。"
+        },
+        {
+          "category": "fixed",
+          "title": "发送与快捷键更稳定",
+          "body": "长按发送可干净取消，并在所有主题下保持对比度；Cmd/Ctrl+R 可重新加载当前文档。"
+        },
+        {
+          "category": "fixed",
+          "title": "更安全的守护进程停止",
+          "body": "停止守护进程前会先确认进程身份，避免误停已被复用的进程 ID。"
+        }
+      ]
+    },
+    "zh-Hant": {
+      "subtitle": "長按傳送以引導、分段語音聽寫與穩定性修正",
+      "items": [
+        {
+          "category": "new",
+          "title": "長按傳送以引導",
+          "body": "長按輸入框中的傳送按鈕 750 毫秒即可引導目前工作階段；短按仍照常傳送。"
+        },
+        {
+          "category": "new",
+          "title": "分段語音聽寫",
+          "body": "聽寫內容會依靜音間隔分段輸入至輸入框，局部失敗後可自動復原。由聽寫產生的草稿會顯示可移除的語音輸入標記。"
+        },
+        {
+          "category": "new",
+          "title": "對話畫廊",
+          "body": "在三區段畫廊欄中整理對話，支援草稿本、拖放排序及升級或降級操作。"
+        },
+        {
+          "category": "new",
+          "title": "隔離網頁研究",
+          "body": "符合條件的工作階段可在隔離的工作程序中進行網頁研究，並有清楚的生命週期暫停狀態。"
+        },
+        {
+          "category": "new",
+          "title": "本機模型內容視窗自動辨識",
+          "body": "本機模型的內容視窗會自動偵測，並依提供者快取。"
+        },
+        {
+          "category": "improved",
+          "title": "白板暫停控制",
+          "body": "可暫停或恢復個別主題，也可在工具列中一次暫停所有主題。"
+        },
+        {
+          "category": "improved",
+          "title": "外觀與訊息介面主題",
+          "body": "瀏覽外觀與訊息介面主題畫廊，並可即時預覽。"
+        },
+        {
+          "category": "improved",
+          "title": "工作階段欄與重新載入提示",
+          "body": "工作樹分組可在工作階段欄中摺疊，並顯示背景指令數量。常駐程式重新載入時會出現提示。"
+        },
+        {
+          "category": "fixed",
+          "title": "全螢幕面板即時更新",
+          "body": "全螢幕白板面板現在會即時重新整理。"
+        },
+        {
+          "category": "fixed",
+          "title": "傳送與快速鍵更穩定",
+          "body": "長按傳送可乾淨取消，並在所有主題下保持對比度；Cmd/Ctrl+R 可重新載入目前文件。"
+        },
+        {
+          "category": "fixed",
+          "title": "更安全的常駐程式停止",
+          "body": "停止常駐程式前會先確認程序身分，避免誤停已被重用的程序 ID。"
+        }
+      ]
+    }
+  },
+  "version": "v0.55.1"
+}

@@ -70,6 +70,7 @@ function buildCaps({ shellVersion, apiVersion, speech = false, audioDuck = false
   if (platform === 'win32' || platform === 'linux') features.push('titlebar.v1');
   if (speech) features.push('speech.v1');
   if (audioDuck) features.push('audio-duck.v1');
+  features.push('meeting-recording.v1');
   if (tray) features.push('tray.v1');
   return Object.freeze({
     shell: 'electron',
@@ -109,7 +110,7 @@ function initAnswer({ isMainWindow, isSecondaryWindow, isMainFrame, frameUrl, pi
       update: update ? { channel: update.channel ?? null, phase: update.phase ?? { phase: 'unchecked' } } : null,
     };
   }
-  if (isSecondaryWindow) return { origin, secondary: true, audioDuck: caps?.features?.includes('audio-duck.v1') === true };
+  if (isSecondaryWindow) return { origin, secondary: true, meetingRecording: caps?.features?.includes('meeting-recording.v1') === true, audioDuck: caps?.features?.includes('audio-duck.v1') === true };
   return null;
 }
 

@@ -61,7 +61,7 @@ func TestRunnerBatchesOnlyRemoteCommands(t *testing.T) {
 		}
 		return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	}
-	batchEnv := []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GCM_INTERACTIVE=never", "GIT_SSH_COMMAND=myssh -p 22 -o BatchMode=yes -o ConnectTimeout=5"}
+	batchEnv := []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GCM_INTERACTIVE=never", "GIT_SSH_COMMAND=myssh -p 22 -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"}
 	for _, args := range [][]string{{"fetch", "origin"}, {"-c", "credential.interactive=false", "push", "origin", "a:a"}} {
 		if _, err := (batchRunner{}).RunGit(context.Background(), root, args...); err != nil {
 			t.Fatalf("%v: %v", args, err)
@@ -76,7 +76,7 @@ func TestRunnerBatchesOnlyRemoteCommands(t *testing.T) {
 		env := read("env")
 		for _, kv := range batchEnv {
 			if !slices.Contains(env, kv) {
-				t.Fatalf("%v: remote env lacks %q:\n%s", args, kv, strings.Join(env, "\n"))
+				t.Fatalf("%v: remote env lacks %q", args, kv)
 			}
 		}
 	}

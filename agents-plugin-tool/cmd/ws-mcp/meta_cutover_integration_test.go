@@ -28,6 +28,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
 	_ "modernc.org/sqlite"
 )
@@ -92,10 +93,15 @@ func startCutoverDaemon(t *testing.T, bin string, env []string, dir, wantVersion
 			go func() { done <- d.cmd.Wait() }()
 			select {
 			case <-done:
-			case <-time.After(5 * time.Second):
+			case <-time.After(time.Until(wstestutil.Deadline(t, 5*time.Second))):
 				_ = d.cmd.Process.Kill()
 				<-done
 			}
+		}
+	})
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("daemon output (%s):\n%s", wantVersion, out.String())
 		}
 	})
 	d.ep = waitForEndpoint(t, dir, wantVersion, 15*time.Second)
@@ -233,7 +239,7 @@ func runWSMCP(t *testing.T, bin string, env []string, cwd string, args ...string
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = env
@@ -435,7 +441,7 @@ func waitHeldTurnDone(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie
 
 func waitAgentState(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, replyID string, deadline time.Duration, pred func(wsagent.State) bool) wsagent.State {
 	t.Helper()
-	end := time.Now().Add(deadline)
+	end := wstestutil.Deadline(t, deadline)
 	var last wsagent.State
 	var lastBody []byte
 	var lastStatus int
@@ -919,7 +925,7 @@ func relocateRegisteredStoreDir(t *testing.T, env []string, storeID, destDir str
 
 func waitForFileContains(t *testing.T, path, substr string, deadline time.Duration) {
 	t.Helper()
-	end := time.Now().Add(deadline)
+	end := wstestutil.Deadline(t, deadline)
 	for time.Now().Before(end) {
 		if raw, err := os.ReadFile(path); err == nil && strings.Contains(string(raw), substr) {
 			return
@@ -1031,7 +1037,7 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 	d1.stop(t)
 	// Successor must now acquire the lock cleanly without SQLITE_BUSY and see model="opus"!
 	var succEP wsdashboard.Endpoint
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
+	for end := wstestutil.Deadline(t, 10*time.Second); time.Now().Before(end); {
 		if ep, err := wsdashboard.ReadEndpoint(dir); err == nil && ep.PID == succCmd.Process.Pid {
 			if _, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err == nil {
 				succEP = ep

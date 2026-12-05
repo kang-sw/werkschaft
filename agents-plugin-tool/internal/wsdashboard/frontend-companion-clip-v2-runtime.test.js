@@ -14,7 +14,7 @@ const response = (status, body = "") => ({ status, ok: status === 200, text: asy
 function loadModules(fetch) {
   const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
   const context = vm.createContext({ window: { WsCompanion: C }, fetch });
-  for (const name of ["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "rig-studio-preview"]) {
+  for (const name of ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "rig-studio-preview"]) {
     const file = path.join(__dirname, "assets", "dashboard-companion-" + name + ".js");
     vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
   }
@@ -301,4 +301,55 @@ test("default publishers keep unpolished arm gestures out and reference scenario
       assert.ok(!["wave", "point", "headrub", "coffee", "cheer"].includes(beat.gesture));
     }
   }
+});
+
+test("every bundled sentinel yields to pack VRMA and explicit overrides retain precedence", engineReady, async () => {
+  const engine = await import(pathToFileURL(generated).href);
+  const C = loadModules(async url => {
+    if (url.startsWith("/api/companion/clips-v2/std/")) {
+      const relative = decodeURIComponent(url.split("/std/")[1]);
+      return response(200, fs.readFileSync(path.join(__dirname, "assets/companion/clip-std", relative), "utf8"));
+    }
+    return response(200, raw("sleepy", [["bone", "leftUpperArm", 3, 2, 1]]));
+  });
+  C.loadClipEngine = async () => engine;
+  for (const key of C.vrmClip.SENTINEL_KEYS) {
+    const runtime = C.clipV2.createRuntime({ animations: { seated: "seated.vrma" } });
+    assert.equal(runtime.sync("", key, undefined, 1, false), null, "cold runtime is procedural");
+    await runtime.warm();
+    assert.equal(runtime.sync("", key, undefined, 1, true), null, key + " yields to VRMA");
+    assert.equal(runtime.sync("", key, undefined, 2, false).clipEntry.ref, "std:motion/" + key);
+    await new Promise(resolve => setImmediate(resolve));
+    runtime.sync("", key, undefined, 2, false);
+    assert.equal(runtime.getState().schema, schema, key);
+    runtime.dispose();
+    const pack = { sentinels: { [key]: { kind: "vrma", file: "authored.vrma" } },
+      manifest: { clips_v2: { sentinels: { [key]: {} } } } };
+    const override = C.clipV2.createRuntime(pack);
+    await override.warm();
+    assert.equal(override.sync("", key, undefined, 1, true).clipEntry.ref, key, "v2 beats VRMA and std");
+    override.dispose();
+    delete pack.manifest.clips_v2;
+    const chosen = C.clipV2.selection(pack, C.clipV2.catalog(pack.manifest), "", key);
+    assert.equal(chosen.kind, "vrma", "legacy override beats std");
+  }
+});
+
+test("failed and pending sentinel loads release the previous clip to procedural motion", engineReady, async () => {
+  const engine = await import(pathToFileURL(generated).href);
+  const C = loadModules(async url => url.includes("/idle.clip2.json")
+    ? response(200, raw("idle", [["bone", "head", 2, 0, 0]])) : response(404));
+  C.loadClipEngine = async () => engine;
+  const runtime = C.clipV2.createRuntime({});
+  await runtime.warm();
+  runtime.sync("", "idle");
+  await new Promise(resolve => setImmediate(resolve));
+  runtime.sync("", "idle");
+  assert.equal(runtime.frame(.1, { anchor() {} }).length, 1);
+  runtime.sync("", "sleepy");
+  assert.equal(runtime.frame(.1, { anchor() {} }).length, 0, "pending state uses procedural");
+  await new Promise(resolve => setImmediate(resolve));
+  runtime.sync("", "sleepy");
+  assert.equal(runtime.frame(.1, { anchor() {} }).length, 0, "failed state uses procedural");
+  runtime.dispose();
 });

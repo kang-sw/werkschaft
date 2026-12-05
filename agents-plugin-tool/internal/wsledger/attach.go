@@ -197,7 +197,9 @@ func (l *Ledger) loadAttachRefs(ctx context.Context, at string) error {
 		return err
 	}
 	live := map[string]bool{}
-	for name, oid := range refs {
+	var changes []historyChange
+	for _, name := range sortedKeys(refs) {
+		oid := refs[name]
 		member, clone, ok := parseAttachRef(name)
 		if !ok {
 			l.badRefs = append(l.badRefs, Warning{Ref: name, Kind: WarnBadRef, Detail: "not a ledger attachment ref name"})
@@ -205,25 +207,66 @@ func (l *Ledger) loadAttachRefs(ctx context.Context, at string) error {
 		}
 		live[name] = true
 		st := l.attach[name]
-		if st == nil {
-			st = &attachState{member: member, clone: clone}
-			l.attach[name] = st
-		}
-		if st.tip == oid {
+		if st != nil && st.tip == oid {
 			continue
 		}
-		from := ""
-		if st.tip != "" && l.git.isAncestor(ctx, st.tip, oid) {
-			from = st.tip
-		} else {
-			st.commits = nil
+		change := historyChange{ref: name, tip: oid, owner: streamKey(member, clone)}
+		if st != nil {
+			change.old = &refState{tip: st.tip}
 		}
-		commits, err := l.git.attachCommits(ctx, oid, from)
-		if err != nil {
-			return err
+		changes = append(changes, change)
+	}
+	graph, err := l.readHistoryGraph(ctx, changes)
+	if err != nil {
+		return err
+	}
+	parents := func(oid string) []string {
+		if p, ok := graph[oid]; ok {
+			return p
 		}
-		st.commits = append(st.commits, commits...)
-		st.tip = oid
+		return l.historyParents[oid]
+	}
+	wanted := map[string]string{}
+	for i := range changes {
+		changes[i].plan(parents)
+		for _, oid := range changes[i].oids {
+			wanted[oid] = changes[i].ref
+		}
+	}
+	commits, err := l.git.readAttachPatches(ctx, wanted)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for oid := range wanted {
+		if commits[oid] == nil {
+			return fmt.Errorf("ledger: unreadable attachment commit %s", oid)
+		}
+	}
+	if l.historyParents == nil {
+		l.historyParents = map[string][]string{}
+	}
+	for oid, p := range graph {
+		l.historyParents[oid] = p
+	}
+	for _, change := range changes {
+		st := l.attach[change.ref]
+		if st == nil || !change.appendOnly {
+			member, clone, _ := parseAttachRef(change.ref)
+			st = &attachState{member: member, clone: clone}
+		}
+		for i := len(change.oids) - 1; i >= 0; i-- {
+			oid := change.oids[i]
+			c, ok := commits[oid]
+			if !ok {
+				return fmt.Errorf("ledger: unreadable attachment commit %s", oid)
+			}
+			st.commits = append(st.commits, c)
+		}
+		st.tip = change.tip
+		l.attach[change.ref] = st
 	}
 	for name := range l.attach {
 		if !live[name] {

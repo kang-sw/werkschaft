@@ -59,7 +59,7 @@
       "key": "dashboard.session_retention_days",
       "type": "integer",
       "minimum": 1,
-      "default": 30,
+      "default": 180,
       "default_scope": "global",
       "description": "Days closed or deleted sessions and their conversation history are kept after their last activity. Only the global value applies; read when the daemon starts and checked hourly."
     },

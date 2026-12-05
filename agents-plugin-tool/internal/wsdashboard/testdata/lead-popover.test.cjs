@@ -4,9 +4,12 @@ const { readAssetSource } = require('./asset-source.cjs');
 const vm = require('node:vm');
 const source = readAssetSource('wsdashboard', 'dashboard.js');
 const tierPickerSrc = readAssetSource('wsdashboard', 'dashboard-tier-picker.js');
-// The lead choices and permission helpers live in dashboard-leads.js ahead of
+// The lead choices and permission helpers live in dashboard-lead-permissions.js ahead of
 // the session menu; the spawn modal maker is its own dashboard-new-session.js.
-const leadsHead = source.match(/  var LEAD_MODES = [\s\S]*?\n(?=  \/\/ The session menu of a hosted session)/);
+const leadsHead = [["dashboard-lead-permissions.js", "dashboard-lead-hero.js",
+  "dashboard-harness-popover.js", "dashboard-harness-switch.js"]
+  .map(name => { const src = readAssetSource("wsdashboard", name);
+    return name === "dashboard-lead-permissions.js" ? src.slice(src.indexOf("  var LEAD_MODES")) : src; }).join("\n")];
 const modalSource = readAssetSource('wsdashboard', 'dashboard-new-session.js');
 const modalMaker = modalSource.match(/  var LEAD_DANGER_MODE = [\s\S]*?\n  function rpLeadMake\(\) \{[\s\S]*?\n  \}\n/);
 const maker = leadsHead && modalMaker && [leadsHead[0] + modalMaker[0]];

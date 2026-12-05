@@ -6,7 +6,7 @@ import (
 )
 
 // TestRailHarnessIcon pins the shared harness badge: one .hb definition keyed
-// by data-h, an eight-step working SVG ring (.hbr), approval outline, and failure ring.
+// by data-h, an eight-step working SVG ring (.hbr), chasing permission ring, and failure ring.
 func TestRailHarnessIcon(t *testing.T) {
 	css := mustAsset(t, "dashboard.css")
 	for _, want := range []string{
@@ -38,8 +38,31 @@ func TestRailHarnessIcon(t *testing.T) {
 		}
 	}
 	rail := mustAsset(t, "dashboard-rail.css")
-	if !strings.Contains(rail, `.rail .hb.perm { outline: 2px solid var(--ring-perm, var(--wb-perm-ink)); animation: ws-led-blink var(--Tslow) step-end infinite; }`) {
-		t.Error("approval ring lacks the discrete permission blink")
+	var permission, ring string
+	for _, rule := range motionCSSRules(stripMotionCSSComments(rail)) {
+		if rule.reduced {
+			continue
+		}
+		switch strings.TrimSpace(rule.selector) {
+		case ".rail .hb.perm":
+			permission = rule.body
+		case ".rail .hb.perm::after":
+			ring = rule.body
+		}
+	}
+	if !strings.Contains(permission, "outline: none;") || !strings.Contains(permission, "position: relative;") {
+		t.Error("the permission badge must anchor its chasing ring without an outline")
+	}
+	for _, want := range []string{
+		`content: "";`, "position: absolute;", "inset: -3px;",
+		"color: var(--ring-perm);", "background: conic-gradient(",
+		"mask: radial-gradient(", "border-radius: 50%;",
+		"animation: ws-ring-chase var(--T8, 1s) steps(8, end) infinite;",
+		"--ws-chase-rotation: 360deg;",
+	} {
+		if !strings.Contains(ring, want) {
+			t.Errorf("permission ring lacks %q", want)
+		}
 	}
 	tmpl := mustAsset(t, "dashboard.tmpl")
 	if !strings.Contains(tmpl, `{{define "hbr-svg"}}`) || !strings.Contains(tmpl, `{{if .Approval}} perm{{else if .Working}}{{else if .Failure}} err{{end}}`) ||

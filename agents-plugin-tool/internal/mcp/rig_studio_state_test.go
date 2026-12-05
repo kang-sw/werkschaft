@@ -85,7 +85,7 @@ func TestRigStudioCodeModeTier0Inventory(t *testing.T) {
 			t.Fatalf("missing %s", name)
 		}
 	}
-	for _, name := range []string{"do", "doc", "agent.spawn", "exec.shell", "whiteboard.update"} {
+	for _, name := range []string{"agent.spawn", "exec.shell", "whiteboard.update"} {
 		if s.isCodeModeTier0Tool(name) {
 			t.Fatalf("unexpected %s", name)
 		}

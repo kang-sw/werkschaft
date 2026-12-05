@@ -88,7 +88,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 	if playbook == nil {
 		if r.rejectBareSpawnTier(caller) {
 			if norm := wsconfig.NormalizedTier(req.Tier); norm != "" {
-				return AgentSpawnResult{}, badRequest("agent.spawn: bare tier %q is rejected by agent.reject_bare_spawn_tier; use explore:*, triage:*, implement:*, orchestrate:*, review:*, critique:*, design:*, or a playbook role / bundle from agent.tiers; explicit harness prefixes: codex.*, claude.*, agy.*, werk.*, @lead.*; for the root lead's harness use @lead.%s", strings.TrimSpace(req.Tier), norm)
+				return AgentSpawnResult{}, badRequest("agent.spawn: bare tier %q is rejected by agent.reject_bare_spawn_tier; use explore:*, triage:*, implement:*, orchestrate:*, review:*, critique:*, design:*, ops:*, or a playbook role / bundle from agent.tiers; explicit harness prefixes: codex.*, claude.*, agy.*, werk.*, @lead.*; for the root lead's harness use @lead.%s", strings.TrimSpace(req.Tier), norm)
 			}
 		}
 		if _, err := resolve(req.Tier); err != nil {
@@ -605,6 +605,8 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 			CreatedAt: st.CreatedAt,
 			Activity:  activity,
 		}
+		child.Grants = r.grantViews(rec, wsdashboard.SessionDir(r.opts.Dir, st.ID))
+		child.SubtreeGrants, child.SubtreeGrantsMore = r.subtreeGrantRows(st.ID)
 		if rec.Tier != "" {
 			child.Tier = st.Backend + "." + rec.Tier
 		}

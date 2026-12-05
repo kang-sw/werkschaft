@@ -138,11 +138,11 @@ func TestWerkUsageBucketsAccumulatePruneAndKeepT0Compatibility(t *testing.T) {
 			},
 			{
 				BucketStart: keepBucket + 1234, // unaligned: FloorWerkBucketStart must normalize
-				Provider: "openrouter", Model: "anthropic/claude-sonnet-4.5",
+				Provider:    "openrouter", Model: "anthropic/claude-sonnet-4.5",
 				Requests: 2, InputTokens: 1000, OutputTokens: 300, CachedTokens: 150, CostUSD: 0.05, UpdatedAt: keepBucket + 5000,
 			},
 		},
-		0,
+		0, nil, 0, nil,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestWerkUsageBucketsAccumulatePruneAndKeepT0Compatibility(t *testing.T) {
 			BucketStart: keepBucket, Provider: "openrouter", Model: "anthropic/claude-sonnet-4.5",
 			Requests: 1, InputTokens: 500, OutputTokens: 100, CachedTokens: 50, CostUSD: 0.025, UpdatedAt: keepBucket + 9000,
 		}},
-		pruneBefore,
+		pruneBefore, nil, 0, nil,
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -31,7 +31,7 @@ func TestTrackerRoutesAnswer(t *testing.T) {
 	d := startTrackerDaemon(t, fake)
 
 	code, body := call(d, http.MethodGet, "/tracker/stores", "")
-	if code != http.StatusOK || body != `{"rev":0,"stores":[{"id":"team","label":"Team","member":"ada","remote":"https://***@example.invalid/x.git"}],"support":false}`+"\n" {
+	if code != http.StatusOK || body != `{"jobs":[],"rev":0,"stores":[{"id":"team","label":"Team","member":"ada","remote":"https://***@example.invalid/x.git"}],"support":false}`+"\n" {
 		t.Fatalf("stores = %d %s", code, body)
 	}
 
@@ -117,7 +117,7 @@ func TestTrackerRoutesAnswer(t *testing.T) {
 	}
 
 	code, body = call(d, http.MethodPost, "/tracker/register", `{"id":"new","label":"New","remote":"","member":"ada","profile":{"given":"Ada"}}`)
-	if code != http.StatusOK || body != `{"store":"new","creator":true,"profile":{"org":"","family":"","given":"Ada"}}`+"\n" {
+	if code != http.StatusAccepted || !strings.Contains(body, `"job_id":"job-new"`) || !strings.Contains(body, `"state":"running"`) {
 		t.Fatalf("register = %d %s", code, body)
 	}
 

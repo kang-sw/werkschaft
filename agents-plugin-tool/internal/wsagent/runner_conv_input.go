@@ -463,6 +463,10 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
+	if err := c.applyGrantLaunch(); err != nil {
+		c.refuseStart(&admissionRefusal{reason: err.Error()})
+		return
+	}
 	if c.proc == nil && c.deferKickIfUnpublished() {
 		return
 	}

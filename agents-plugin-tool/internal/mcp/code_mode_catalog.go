@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -62,7 +63,7 @@ func stableCodeModeKey(value any) string {
 }
 
 func (s *Server) codeModeBypassEntry(entry sessionEntry) bool {
-	return entry.companionRole == CompanionRoleRigStudio || entry.companionRole == CompanionRoleBody
+	return entry.companionRole == CompanionRoleBody
 }
 
 // prepareCodeModeAuthority recovers immutable marker/profile authority once;
@@ -259,7 +260,13 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 		catalog, hit = s.codeCatalog.catalogs[ck]
 		if !hit {
 			visible = s.codeModeVisibleTools(key, entry, found, ck, sk)
-			body := codeModeJSGuidance + "\n" + codeModeStateGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + s.renderBriefCatalogForTools(visible, ToolTierCore) + "```"
+			guidance := codeModeJSGuidance
+			signatures := s.renderBriefCatalogForTools(visible, ToolTierCore)
+			if ck.CompanionRole == CompanionRoleRigStudio {
+				guidance = "Write plain ES6+ JS; use ws/do to batch pack-confined reads, edits, previews and captures. Destructive studio.file_delete must be called directly, outside ws/do."
+				signatures = s.renderRigStudioCodeCatalog(visible)
+			}
+			body := guidance + "\n" + codeModeStateGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```"
 			catalog.hash = codeModeHash(body)
 			catalog.block = fmt.Sprintf("<tool-catalog hash=%q>\n%s\n</tool-catalog>", catalog.hash, body)
 			if s.codeCatalog.catalogs == nil {
@@ -295,6 +302,26 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 		s.codeCatalog.mu.Unlock()
 	}
 	return catalog.block, catalog.hash, surface
+}
+
+// Studio scripts use canonical Goja paths even when the native harness needs
+// sanitized direct MCP names. Only the already-visible Studio/fs Tier 2 tools
+// join the core catalog; ordinary lead and worker catalogs keep their tiers.
+func (s *Server) renderRigStudioCodeCatalog(visible []map[string]any) string {
+	canonicalTools := make([]map[string]any, 0, len(visible))
+	include := map[string]bool{}
+	for _, tool := range visible {
+		name := s.connectionDescriptor().aliases.canonical(tool["name"].(string))
+		copy := maps.Clone(tool)
+		copy["name"] = name
+		canonicalTools = append(canonicalTools, copy)
+		if isStudioTool(name) || isFSReadTool(name) || isFSWriteTool(name) {
+			include[name] = true
+		}
+	}
+	return RenderBriefCatalog(canonicalTools, BriefCatalogOptions{
+		Tiers: []ToolTier{ToolTierCore}, Namespace: s.runtimeNamespace(), Include: include,
+	})
 }
 
 func (s *Server) setLastSurfaceHash(key, hash string) {

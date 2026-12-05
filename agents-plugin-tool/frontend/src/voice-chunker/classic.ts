@@ -4,6 +4,8 @@
 
 import WORKLET_SOURCE from "worker-source:./worklet-processor.ts";
 import { createChunkedExternalSession as createSession } from "./session.ts";
+import { createMeetingSession as createMeeting } from "./meeting.ts";
+import type { MeetingSession, MeetingSessionOptions } from "./meeting.ts";
 import type { ChunkedExternalSession, ChunkedSessionOptions } from "./session.ts";
 
 export { encodeWavPCM16 } from "./wav.ts";
@@ -22,4 +24,10 @@ export type ClassicSessionOptions = Omit<ChunkedSessionOptions, "workletSource">
 
 export function createChunkedExternalSession(opts: ClassicSessionOptions): ChunkedExternalSession {
   return createSession({ ...opts, workletSource: opts.workletSource ?? WORKLET_SOURCE });
+}
+
+export type ClassicMeetingOptions = Omit<MeetingSessionOptions, "workletSource"> & { workletSource?: string };
+
+export function createMeetingSession(opts: ClassicMeetingOptions): MeetingSession {
+  return createMeeting({ ...opts, workletSource: opts.workletSource ?? WORKLET_SOURCE });
 }

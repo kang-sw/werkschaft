@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wsledger"
 	"github.com/kang-sw/devenv/internal/wstracker"
-	"os"
 	"path/filepath"
 	"time"
 )
@@ -61,8 +60,6 @@ type RegisterResult struct {
 	Profile wstracker.Profile
 }
 
-const registrationTimeout = 3 * time.Minute
-
 // Register creates or joins a store, writes the member's profile, records
 // the store in the registry, and saves the profile as the one used last.
 // It keeps the store open. A store that cannot be registered leaves no
@@ -70,11 +67,23 @@ const registrationTimeout = 3 * time.Minute
 // join holds the member id, and a *RemoteHeldError means the remote already
 // holds what this registration pushed.
 func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResult, error) {
-	if req.Remote != "" {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, registrationTimeout)
-		defer cancel()
+	return h.register(ctx, req, nil)
+}
+
+func (h *Host) register(ctx context.Context, req RegisterRequest, job *registrationJob) (RegisterResult, error) {
+	if job != nil {
+		ctx = wsledger.WithRegistrationProgress(ctx, func(current context.Context, stage string) (context.Context, error) {
+			return h.jobProgress(job, current, stage)
+		})
 	}
+	ctx = wsledger.WithRegistrationObserver(ctx, func(metric wsledger.RegistrationMetric) {
+		h.logger.Printf("registration store=%s stage=%s elapsed=%s git=%d helpers=%d", req.ID, metric.Stage, metric.Duration, metric.GitCommands, metric.HelperCommands)
+		if job != nil {
+			job.mu.Lock()
+			job.snapshot.Metrics = append(job.snapshot.Metrics, metric)
+			job.mu.Unlock()
+		}
+	})
 	var res RegisterResult
 	if !wsledger.ValidID(req.ID) || req.ID == keysDir {
 		return res, fmt.Errorf("tracker: store id %q is not valid (lowercase letters, digits, '_' and '-'; not %q)", req.ID, keysDir)
@@ -103,21 +112,29 @@ func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResul
 	if _, err := h.Entry(req.ID); err == nil {
 		return res, fmt.Errorf("tracker: store %q is already registered", req.ID)
 	}
+	entry := StoreEntry{ID: req.ID, Label: req.Label, Remote: req.Remote, Dir: filepath.Join(h.root, req.ID), Member: req.Member, Nonce: newNonce()}
+	claim, err := h.claimRegistration(ctx, entry)
+	if err != nil {
+		return res, err
+	}
+	keep := false
+	defer func() {
+		start := time.Now()
+		if err := h.releaseRegistrationClaim(claim, entry.Dir, !keep); err != nil {
+			h.logger.Printf("registration store=%s cleanup: %v", req.ID, err)
+		}
+		metric := wsledger.RegistrationMetric{Stage: "cleanup", Duration: time.Since(start)}
+		h.logger.Printf("registration store=%s stage=cleanup elapsed=%s", req.ID, metric.Duration)
+		if job != nil {
+			job.mu.Lock()
+			job.snapshot.Metrics = append(job.snapshot.Metrics, metric)
+			job.mu.Unlock()
+		}
+	}()
 	// A handle this process still caches for an earlier registration of the
 	// id, which another process unregistered, is retired first.
 	if stores, err := h.Stores(); err == nil {
 		h.retireStale(stores)
-	}
-	entry := StoreEntry{ID: req.ID, Label: req.Label, Remote: req.Remote, Dir: filepath.Join(h.root, req.ID), Member: req.Member, Nonce: newNonce()}
-	if err := os.MkdirAll(h.root, 0o700); err != nil {
-		return res, err
-	}
-	// Creating the directory claims the id against a concurrent registration.
-	if err := os.Mkdir(entry.Dir, 0o700); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return res, fmt.Errorf("tracker: %s already exists; remove it or register under another id", entry.Dir)
-		}
-		return res, err
 	}
 	// The store enters this process's map, locked, before anything is
 	// written, so a concurrent check that finds the new registry entry waits
@@ -133,7 +150,6 @@ func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResul
 	if h.closed || h.stores[entry.ID] != nil {
 		closed := h.closed
 		h.mu.Unlock()
-		os.Remove(entry.Dir)
 		if closed {
 			return res, errors.New("tracker: host closed")
 		}
@@ -160,21 +176,50 @@ func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResul
 			}
 			return err
 		}
-		// wsledger.Register has pushed the genesis or the join by now.
+		// wsledger.Register has pushed the genesis or join by now. Preserve
+		// that fact even if shutdown interrupts local finalization.
 		pushed = entry.Remote != ""
+		if job != nil {
+			job.mu.Lock()
+			wasPublished := job.published
+			job.mu.Unlock()
+			var err error
+			if wasPublished {
+				ctx = job.shutdown
+			} else {
+				ctx, err = h.jobProgress(job, ctx, "publish")
+				if err != nil {
+					l.Close()
+					return err
+				}
+			}
+			ctx, err = h.jobProgress(job, ctx, "registry_persist")
+			if err != nil {
+				l.Close()
+				return err
+			}
+		}
 		st.ledger, st.tracker = l, wstracker.New(l, l.MemberID()+"."+l.CloneID())
 		res.Creator = genesisLists(l.Identity().Genesis, req.Member)
 		if res.Profile, err = writeProfile(ctx, st, profile, req.Origin); err != nil {
 			return err
 		}
-		return h.registerEntry(ctx, entry, &profile)
+		start := time.Now()
+		persistErr := h.persistRegistration(ctx, entry, &profile, pushed)
+		metric := wsledger.RegistrationMetric{Stage: "registry_persist", Duration: time.Since(start)}
+		h.logger.Printf("registration store=%s stage=registry_persist elapsed=%s", req.ID, metric.Duration)
+		if job != nil {
+			job.mu.Lock()
+			job.snapshot.Metrics = append(job.snapshot.Metrics, metric)
+			job.mu.Unlock()
+		}
+		return persistErr
 	}()
 	if err != nil {
 		if st.ledger != nil {
 			st.ledger.Close()
 			st.ledger, st.tracker = nil, nil
 		}
-		os.RemoveAll(entry.Dir)
 		h.mu.Lock()
 		if h.stores[entry.ID] == st {
 			delete(h.stores, entry.ID)
@@ -190,6 +235,7 @@ func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResul
 		state := syncState{AttemptedAt: now, SyncedAt: now}
 		_ = writeJSON(filepath.Join(entry.Dir, syncStateFile), state)
 	}
+	keep = true
 	res.Entry = entry
 	return res, nil
 }

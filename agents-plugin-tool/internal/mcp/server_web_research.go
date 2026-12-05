@@ -77,7 +77,7 @@ func (s *Server) webResearchSessionKey() string {
 }
 
 func (s *Server) resolveWebResearchTools(entry sessionEntry) bool {
-	if !s.webResearchBackend() || s.codeModeBypassEntry(entry) {
+	if !s.webResearchBackend() || entry.companionRole == CompanionRoleRigStudio || s.codeModeBypassEntry(entry) {
 		return false
 	}
 	if s.recordReader != nil {

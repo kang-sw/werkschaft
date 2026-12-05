@@ -233,7 +233,10 @@ func TestMetaStoresPlanUsageAndHistoryDeltas(t *testing.T) {
 	home := t.TempDir()
 	store, snap := openTestMetaStore(t, dir)
 
-	s := newPlanUsageStoreFromMeta(dir, home, func(string) string { return "" }, store, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, home, func(string) string { return "" }, store, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 
 	// Per-key latest save (claude only, then gpt, then agy) writes zero legacy files.
@@ -280,7 +283,10 @@ func TestMetaStoresPlanUsageAndHistoryDeltas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Load: %v", err)
 	}
-	sReload := newPlanUsageStoreFromMeta(dir, home, func(string) string { return "" }, store, snap2)
+	sReload, err := newPlanUsageStoreFromMeta(dir, home, func(string) string { return "" }, store, snap2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sReload.mu.Lock()
 	defer sReload.mu.Unlock()
 	if sReload.claude.Source != "Claude push" || sReload.gpt.Source != "via Codex CLI" {
@@ -303,7 +309,10 @@ func TestMetaStoresPlanUsageAndHistoryDeltas(t *testing.T) {
 		t.Fatalf("write future usage history: %v", err)
 	}
 	fStore, fSnap := openTestMetaStore(t, futureDir)
-	fs := newPlanUsageStoreFromMeta(futureDir, home, func(string) string { return "" }, fStore, fSnap)
+	fs, err := newPlanUsageStoreFromMeta(futureDir, home, func(string) string { return "" }, fStore, fSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	fs.mu.Lock()
 	_, herr := fs.readHistoryFileLocked(&fs.hist, defaultHistorySpec)
 	fs.mu.Unlock()

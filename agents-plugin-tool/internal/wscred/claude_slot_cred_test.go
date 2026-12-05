@@ -291,7 +291,7 @@ func TestClaudeKeychainReadinessFileFallbackAndPathAliases(t *testing.T) {
 	}
 
 	// 3. Symlink alias resolution: Keychain stored under real dir, queried via symlink (and vice versa).
-	base := t.TempDir()
+	base := wstestutil.CanonicalTempDir(t)
 	realTarget := filepath.Join(base, "real-claude")
 	linkPath := filepath.Join(base, "link-claude")
 	if err := os.MkdirAll(realTarget, 0o700); err != nil {

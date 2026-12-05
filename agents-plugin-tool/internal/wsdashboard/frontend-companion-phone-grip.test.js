@@ -67,7 +67,7 @@ test("clip rig fits the phone to the palm and restores its rest scale on release
   const { THREE } = await import(pathToFileURL(path.join(assets, "companion-vrm-runtime.mjs")).href);
   const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
   const context = vm.createContext({ window: { WsCompanion: C } });
-  for (const name of ["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "vrm-props-models"]) {
+  for (const name of ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "vrm-props-models"]) {
     const file = path.join(assets, "dashboard-companion-" + name + ".js");
     vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
   }

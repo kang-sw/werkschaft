@@ -104,13 +104,17 @@ func (d *Daemon) handleCompanionClipV2ConvertV1(w http.ResponseWriter, r *http.R
 			fields.set("expose_to_agent", nil)
 		}
 		sentinel := ""
-		if companionSentinelKey(key) {
+		isSentinel, err := companionEntrySentinel(obj, key)
+		if err != nil {
+			return nil, err
+		}
+		if isSentinel {
 			sentinel = key
 		}
 		if _, err := parseCompanionClipV2Entry(fields.encode(""), sentinel); err != nil {
 			return nil, companionClipRefuse(http.StatusConflict, "cannot migrate catalog entry: %s", err)
 		}
-		if _, err := companionSetEntry(v2, key, fields.encode("")); err != nil {
+		if _, err := companionSetEntryAs(v2, key, fields.encode(""), isSentinel); err != nil {
 			return nil, err
 		}
 		if err := companionDropClipEntry(obj, key); err != nil {

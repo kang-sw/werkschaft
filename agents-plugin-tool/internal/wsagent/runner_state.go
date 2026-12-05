@@ -113,6 +113,9 @@ type State struct {
 	PermissionLevel       PermissionLevel `json:"permission_level,omitempty"`
 	PermissionSource      string          `json:"permission_source,omitempty"`
 	PermissionEnforcement string          `json:"permission_enforcement,omitempty"`
+	// CapabilityGrants are the conversation's active parent-granted
+	// capability exceptions (agent.grant), for status consumers.
+	CapabilityGrants []AgentGrantView `json:"capability_grants,omitempty"`
 	// DashboardControlAccess is the persisted opt-in for ws/daemon.* tools,
 	// and DashboardControlAccessEffective is the live process's attach-time
 	// snapshot (equals DashboardControlAccess when no process is running).

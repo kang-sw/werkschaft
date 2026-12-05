@@ -350,6 +350,7 @@
     var narrow = !!(lay && lay.narrow), n = gal.pages.length, gc = globalCount(), pos = curPos(), seen = {};
     var topKeys = (narrow ? ["main"] : []).concat(gal.pages.map(function (pg) { return pg.id; }), [G.PLUS]);
     var topNodes = [];
+    var unheld = collectUnheldAsks();
     topKeys.forEach(function (k, i) {
       var p = narrow ? i - 1 : i, b = dotEls[k], isPage = k !== "main" && k !== G.PLUS, wrap = isPage ? dotWrapEls[k] : null, label;
       if (!b) {
@@ -361,20 +362,27 @@
         }
       }
       seen[k] = true;
-      b.className = "gal-dot" + (k === "main" ? " main" : k === G.PLUS ? " empty" : " page") + (p === pos ? " active" : "");
+      var refs = isPage ? G.leaves(gal.pages[p].root) : null;
+      var hasUnheld = k === "main" ? unheld.board : (isPage ? pageHasUnheldAsks(refs, unheld.topics) : false);
+      var wantCls = "gal-dot" + (k === "main" ? " main" : k === G.PLUS ? " empty" : " page") + (p === pos ? " active" : "") + (hasUnheld ? " has-unheld-asks" : "");
+      if (b.className !== wantCls) b.className = wantCls;
       b.setAttribute("data-pos", String(p));
       b.removeAttribute("data-sys");
       if (isPage) b.setAttribute("data-page-id", k); else b.removeAttribute("data-page-id");
       if (k === "main") { b.removeAttribute("data-count"); b.textContent = "⌂"; label = wsT("tab.board"); }
       else if (k === G.PLUS) { b.removeAttribute("data-count"); b.textContent = "+"; label = wsT("js.pins.drop"); }
       else {
-        var refs = G.leaves(gal.pages[p].root);
         pageCapsule(b, refs);
         label = (p + 1) + ": " + refs.map(refName).join(" + ");
       }
-      if (window.WsGalPreview) b.removeAttribute("title");
-      else b.title = label;
-      b.setAttribute("aria-label", label);
+      if (k === G.PLUS) {
+        if (window.WsGalPreview) b.removeAttribute("title");
+        else if (b.title !== label) b.title = label;
+        if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
+      } else {
+        if (window.WsGalPreview) b.removeAttribute("title");
+        applyUnheldDotState(b, hasUnheld, label, { title: !window.WsGalPreview });
+      }
       b.tabIndex = p === pos ? 0 : -1;
       if (p === pos) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
       topNodes.push(wrap || b);
@@ -629,6 +637,8 @@
       rg = { id: e.pointerId, x0: e.clientX, y0: e.clientY, from: curPos(), on: false,
         onDot: !!b };
     });
+  }
+  function attachBoardPreview() {
     if (window.WsGalPreview && window.WsGalPreview.attach) {
       window.WsGalPreview.attach({
         railEl: railEl,

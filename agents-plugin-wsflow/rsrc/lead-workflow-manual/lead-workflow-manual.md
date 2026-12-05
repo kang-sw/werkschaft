@@ -132,6 +132,11 @@ short confirmations or single-line answers):
 
 ### Spawning helpers
 
+- Running and reading project commands → `ops-runner[:<size>]` through
+  the bundled launch below. Hosted launches pass `authority: "workdir-write"`
+  explicitly on both `agent.spawn_playbook` and its `agent.spawn` fallback;
+  native subagents use the host's write-capable permissions for the checkout.
+
 - Direct search for a known target. For scoped questions that benefit from an
   independent read, use
   {{.ExploreAgent}} at the tier the question needs (`### Choosing a tier`).

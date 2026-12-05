@@ -504,7 +504,9 @@
       }
       seen[k] = true;
       var active = p === pos;
-      b.className = "gal-dot global" + (active ? " active on" : "");
+      var wait = b.classList && b.classList.contains("wait");
+      var wantCls = "gal-dot global" + (active ? " active on" : "") + (wait ? " wait" : "");
+      if (b.className !== wantCls) b.className = wantCls;
       b.setAttribute("data-pos", String(p)); b.setAttribute("data-global", panel.id);
       b.setAttribute("data-kind", panel.kind); b.removeAttribute("data-sys");
       var iconHref = "#l-" + globalIconName(panel.kind);

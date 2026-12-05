@@ -73,6 +73,8 @@ export interface StudioBridge {
     playTime: number;
     v2Total: number;
     playing: boolean;
+    /** Playback rate, clamped 0.25–2.0; the drawer speed menu writes it. */
+    speed?: number;
     vrmaPreviewLoop?: boolean;
     saving: boolean;
     calibrationDirty: boolean;
@@ -120,6 +122,9 @@ export interface StudioBridge {
     getAuthorBoneEdit?(): BoneGizmoEdit | undefined;
     setGridVisible?(on: boolean): void;
     isGridVisible?(): boolean;
+    /** Joint-dot overlay for unselected bones; default off, never affects the selected bone or captures. */
+    setJointDotsVisible?(on: boolean): void;
+    isJointDotsVisible?(): boolean;
     setCameraView?(view: CameraView): void;
     getCameraState?(): CameraState;
     getHumanoidFramingPoints?(): HumanoidFramingPoints;

@@ -201,7 +201,10 @@ func TestPlanUsageOpenRouterBalanceBucketsTopUpDetectionAndKeyRotation(t *testin
 	commitCalls.Store(0)
 
 	now := time.Date(2026, 11, 29, 1, 0, 0, 0, time.UTC)
-	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.now = func() time.Time { return now }
 	s.openRouterDebounce = time.Minute
 
@@ -300,7 +303,10 @@ func TestPlanUsageOpenRouterBalanceBucketsTopUpDetectionAndKeyRotation(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2 := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, reopened, snap2)
+	s2, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, reopened, snap2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s2.now = func() time.Time { return now }
 	s2.openRouterDebounce = time.Minute
 	s2.credentials = &fakeOpenRouterStore{
@@ -361,7 +367,10 @@ func TestPlanUsageOpenRouterProbeSerializationAndStaleTimestampGuard(t *testing.
 
 	now := time.Date(2026, 11, 29, 4, 0, 0, 0, time.UTC)
 	var nowMu sync.Mutex
-	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.now = func() time.Time {
 		nowMu.Lock()
 		defer nowMu.Unlock()

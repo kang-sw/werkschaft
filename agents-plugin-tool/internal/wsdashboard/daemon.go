@@ -8,6 +8,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmeeting"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsremote"
@@ -109,6 +110,10 @@ type DaemonOptions struct {
 	// Agents is the agent runner the daemon hosts; nil serves no agent
 	// routes.
 	Agents AgentHost
+	// MeetingDeliver adapts runner errors to wsmeeting.ErrLeadBusy/ErrTargetGone.
+	MeetingDeliver func(replyID, text string) error
+	// MeetingAlarmPending yields meeting delivery to an alarm evaluation.
+	MeetingAlarmPending func(replyID string) bool
 	// AlarmDisarmer removes a one-shot alarm after an alert channel accepts it.
 	// Nil leaves alarms untouched.
 	AlarmDisarmer AlarmDisarmer
@@ -165,6 +170,8 @@ type DaemonOptions struct {
 	// the local-only audit routes and rail event (ephemeral_calls.go); nil
 	// hides the surface and returns 404 on its routes.
 	EphemeralCalls EphemeralCallLogSource
+	// AccountChanged invalidates processes bound to account credentials.
+	AccountChanged func()
 	// CardBound reports whether replyID is bound to a subordinate whiteboard
 	// agent card whose Record.Parent stays unset; nil defaults to false.
 	CardBound func(replyID string) bool
@@ -522,8 +529,17 @@ type Daemon struct {
 	voiceHTTPClient *http.Client
 	voiceConfig     func() voiceSettings
 	// voiceORModels is the memory-only OpenRouter STT catalog cache.
-	voiceORModels voiceORModelCache
-	leadNudges    interface {
+	voiceORModels       voiceORModelCache
+	meetingMu           sync.Mutex
+	meetingHub          *wsmeeting.Hub
+	meetings            map[string]*voiceMeeting
+	meetingsClosed      bool
+	meetingDeliver      func(replyID, text string) error
+	meetingAlarmPending func(replyID string) bool
+	// Meeting clocks are unexported test seams; production uses real one-shot timers.
+	meetingNow       func() time.Time
+	meetingAfterFunc func(time.Duration, func()) func()
+	leadNudges       interface {
 		Start()
 		Close()
 	}
@@ -684,9 +700,10 @@ type Daemon struct {
 	boardAudits       boardAuditHub
 	// ephemeralCalls is the in-memory EphemeralPool call log source, nil when
 	// not wired (ephemeral_calls.go).
-	ephemeralCalls   EphemeralCallLogSource
-	fullStopMu       sync.Mutex
-	fullStopAccepted bool
+	accountChangedHook func()
+	ephemeralCalls     EphemeralCallLogSource
+	fullStopMu         sync.Mutex
+	fullStopAccepted   bool
 	// holderTrace is GET /holders/metrics's in-memory sample ring
 	// (holders_metrics.go).
 	holderTrace holderTrace

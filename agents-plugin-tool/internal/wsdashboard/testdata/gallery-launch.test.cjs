@@ -14,14 +14,17 @@ class El {
     this.innerHTML = ''; this.style = {setProperty: (k,v) => {this.style[k] = String(v);}};
   }
   get textContent() { return this._tc; }
-  set textContent(v) { this._tc = String(v == null ? '' : v); this.children = []; }
+  set textContent(v) { this._tc = String(v == null ? '' : v); this.children.forEach(c => {c.parentNode = null;}); this.children = []; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   removeAttribute(k) { delete this.attrs[k]; }
   hasAttribute(k) { return k in this.attrs; }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-  appendChild(c) { this.children.push(c); return c; }
+  appendChild(c) { if (c.parentNode) c.remove(); this.children.push(c); c.parentNode = this; return c; }
+  insertBefore(c, before) { if (c.parentNode) c.remove(); const i = this.children.indexOf(before); this.children.splice(i < 0 ? this.children.length : i, 0, c); c.parentNode = this; }
+  remove() { if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; }
   addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
   focus() { El.focused = this; }
+  click() { this.fire('click'); }
   fire(t, e = {}) { (this.listeners[t] || []).forEach(fn => fn(Object.assign({ preventDefault() {}, stopPropagation() {} }, e))); }
   find(pred, out = []) { if (pred(this)) out.push(this); this.children.forEach(c => c.find(pred, out)); return out; }
 }
@@ -497,7 +500,6 @@ function scenery(plus = true, saved = null, loader, weather) {
   }
   host.classList = { contains: c => plus && c === 'gal-plus' };
   host.closest = () => gal; host.setAttribute('data-active', '');
-  host.insertBefore = (c, before) => host.children.splice(host.children.indexOf(before), 0, c);
   global.document.documentElement = root;
   global.localStorage = { getItem: k => (reads.push(k), saved), setItem: (k,v) => writes.push([k,v]) };
   global.window.MutationObserver = class {
@@ -566,14 +568,34 @@ test('scenery ON caches loader, gates visibility, reset preserves state and clea
     io.fn([{target:s.host,isIntersecting:false}]); assert.equal(s.active.at(-1),false);
     io.fn([{target:s.host,isIntersecting:true}]); assert.equal(s.active.at(-1),true);
     const n = s.active.length; s.ui.refresh(); assert.equal(s.active.length, n);
+    const mountedCanvas = s.host.children[0].children[0];
     s.toggle(); s.ui.reset(); assert.equal(s.host.hasAttribute('data-scenery'), false);
+    assert.equal(s.active.at(-1), false, 'OFF suspends the cached renderer');
+    assert.equal(s.counts()[1], 0, 'OFF never disposes');
+    assert.equal(s.host.children[0].children[0], mountedCanvas, 'OFF retains the same canvas');
     s.toggle(); await s.flush(); assert.equal(s.counts()[0], 1);
+    assert.equal(s.mounts.length, 1, 'ON reuses the mounted handle');
+    assert.equal(s.host.children[0].children[0], mountedCanvas);
     if (end === 'pagehide') global.window.fire(end); else s.ui[end]();
-    assert.equal(s.counts()[1], 2); assert.equal(s.find('gl-scenery-bg'), undefined);
+    assert.equal(s.counts()[1], 1, 'only teardown disposes'); assert.equal(s.find('gl-scenery-bg'), undefined);
     assert.ok(s.observers.every(o => !o.targets.length));
     assert.ok(Object.values(global.document.listeners).every(a => !a.length));
     assert.ok(Object.values(global.window.listeners).every(a => !a.length));
   }
+});
+test('portal geometry follows ancestor transforms without observing unrelated transitions', async () => {
+  const s = scenery(); s.toggle(); await s.flush();
+  const queued = [];
+  global.window.requestAnimationFrame = fn => (queued.push(fn), queued.length);
+  global.document.fire('transitionend', {propertyName:'opacity', target:s.host});
+  global.document.fire('transitionend', {propertyName:'transform', target:{contains:()=>false}});
+  assert.equal(queued.length,0,'unrelated transitions schedule no launcher callbacks');
+  global.document.fire('transitionend', {propertyName:'transform', target:{contains:el=>el===s.host}});
+  assert.equal(queued.length,1,'ancestor transform publishes final geometry');
+  queued.shift()();
+  global.document.fire('transitioncancel', {propertyName:'transform', target:s.host});
+  assert.equal(queued.length,1,'cancelled host transform also republishes geometry');
+  queued.shift()(); s.ui.dispose();
 });
 test('rejected loader retries and mount fallback cleans the stage', async () => {
   let attempts = 0;
@@ -676,6 +698,45 @@ test('weather received before lazy mount is applied once mounted and stale reque
   global.window.fire('storage',{key:'ws.weather.config.changed.v1'}); await s.flush();
   s.toggle(); reply({ok:true,json:async()=>({enabled:false})}); await s.flush();
   assert.equal(applied.length,1); s.ui.dispose(); delete global.localStorage;
+});
+test('framed launcher publishes through shell and forwards inline forms without local mount',()=>{
+  const L=load(), host=new El('div'), root=new El('html'), sends=[], launched=[], writes=[];
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:()=>null,setItem:(...v)=>writes.push(v)};
+  let receive, action, dropped=false;
+  global.window.WsShellBridgeScenery={attach:(slot,r,a)=>{
+    assert.equal(slot,'board-gallery'); receive=r; action=a;
+    return {send:(...v)=>sends.push(v),drop:()=>{dropped=true;}};
+  }};
+  global.window.WsSceneryManager={create:()=>{throw new Error('framed launcher must not mount locally');}};
+  const ui=L.attach({host,t:T,icon:()=>'',globalEnabled:true,onGlobalLaunch:p=>{launched.push(p);return {ok:true};}});
+  host.find(e=>e.className.includes('gl-scenery-toggle'))[0].click();
+  assert.equal(sends[0][0],'presentation'); assert.equal(sends[0][1].rid,'r1');
+  receive({state:'context-lost',contextLost:true,ready:false,portalOwner:'',yielded:false});
+  assert.equal(host.hasAttribute('data-scenery'),true); assert.deepEqual(writes,[['ws.gallery.scenery.v1','1']]);
+  receive({state:'ready',contextLost:false,ready:true,portalOwner:'board-gallery',yielded:false,seed:'7',archetype:'lake'});
+  assert.equal(host.getAttribute('data-scenery-portal'),'1');
+  assert.equal(host.getAttribute('data-scenery-seed'),'7');
+  action({action:'target',target:'global'});
+  action({action:'launch',tool:'web'});
+  assert.equal(ui.form.hidden,false);
+  action({action:'form-input',form:'web',value:'https://example.com'});
+  assert.equal(ui.input.value,'https://example.com');
+  action({action:'form-submit',form:'web'});
+  assert.equal(launched[0].data.url,'https://example.com'); assert.equal(ui.form.hidden,true);
+  action({action:'launch',tool:'files'}); assert.equal(ui.filesForm.hidden,false);
+  action({action:'form-input',form:'files',value:'/workspace'});
+  action({action:'form-submit',form:'files'});
+  assert.equal(launched[1].data.root,'/workspace');
+  action({action:'launch',tool:'web'}); action({action:'form-cancel',form:'web'});
+  assert.equal(ui.form.hidden,true);
+  ui.destroy(); assert.equal(dropped,true); delete global.localStorage;
 });
 
 test('weather feed shares one flight, replays cache, invalidates and stops at zero subscribers', async () => {

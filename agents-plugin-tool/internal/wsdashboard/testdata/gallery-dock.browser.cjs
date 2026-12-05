@@ -29,6 +29,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
     const host=document.createElement('div'); host.id='dock-probe'; host.className='gal-plus';
     host.setAttribute('data-active','');
     Object.assign(host.style,{position:'fixed',zIndex:'2147483647',left:'0',top:'0',height:'600px',display:'flex'});
+    document.body.style.minHeight='100vh';
     document.body.appendChild(host);
     window.__dockToast=[]; window.__dockLaunch=[];
   });
@@ -37,7 +38,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
   const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   async function mount(lang,theme,width,bg,tools) {
     await page.evaluate(({strings,theme,width,bg,tools})=>{
-      window.__dockUI?.dispose(); window.__dockHandle=null; localStorage.removeItem('ws.gallery.scenery.v1');
+      window.__dockUI?.dispose(); localStorage.removeItem('ws.gallery.scenery.v1');
       document.documentElement.setAttribute('data-theme',theme);
       const host=document.getElementById('dock-probe'); host.style.width=width+'px';
       window.__dockHour=bg==='night'?23:bg==='dusk'?19:12;
@@ -201,7 +202,8 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
     await cdp.detach();
   }
   await host.locator('.gl-scenery-toggle').click();
-  assert.equal(await host.locator('canvas').count(),0,'OFF releases the rendering context');
+  assert.equal(await host.locator('canvas').count(),1,'OFF retains the local rendering context');
+  assert.equal(await host.locator('.gl-scenery-bg').evaluate(el=>el.hidden),true);
   const offProbe=await page.evaluate(()=>new Promise(resolve=>{
     let calls=0;const stacks=[];const orig=window.requestAnimationFrame;
     const sceneryBefore=window.__sceneryRafCount||0;

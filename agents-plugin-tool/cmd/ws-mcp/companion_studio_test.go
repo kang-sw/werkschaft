@@ -47,7 +47,7 @@ func TestCompanionStudioRuntimeLaunchReuseReattachCrash(t *testing.T) {
 	if !ok || rec.Root != root || rec.Cwd != "" || rec.CompanionRole != mcp.CompanionRoleRigStudio || rec.PermissionMode != "default" {
 		t.Fatalf("incorrect plain pack record: %+v", rec)
 	}
-	if !strings.Contains(rec.CompanionSystemPrompt, `ws/convention.read(name: "ws-companion-anim-clip")`) || !strings.Contains(rec.CompanionSystemPrompt, "expose:false") {
+	if !strings.Contains(rec.CompanionSystemPrompt, `ws/convention.read(name: "ws-companion-anim-clip")`) || !strings.Contains(rec.CompanionSystemPrompt, "expose:false") || !strings.Contains(rec.CompanionSystemPrompt, "ws/do") || !strings.Contains(rec.CompanionSystemPrompt, "studio.file_delete must be called directly") {
 		t.Fatal("authoring prompt contract")
 	}
 	raw, err := json.Marshal(rec)

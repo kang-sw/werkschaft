@@ -78,6 +78,9 @@ func TestStudioFileRenameSourceSwapWindows(t *testing.T) {
 			if err := wsstate.RenameFileAt(dir, file, "dest", false); err != nil {
 				t.Fatal(err)
 			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
 			data, err := os.ReadFile(filepath.Join(root, "dest"))
 			if err != nil || string(data) != "pinned" {
 				t.Fatalf("destination: %q %v", data, err)

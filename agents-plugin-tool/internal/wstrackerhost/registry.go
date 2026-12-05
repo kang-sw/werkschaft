@@ -19,6 +19,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wstracker"
 )
 
+var errRootLock = errors.New("tracker: root lock unavailable")
+
 const (
 	registryFile = "stores.json"
 	profilesFile = "profiles.json"
@@ -176,10 +178,10 @@ func (h *Host) withRootLockContext(ctx context.Context, fn func() error) error {
 	defer cancel()
 	locked, err := fl.TryLockContext(ctx, 20*time.Millisecond)
 	if err != nil {
-		return fmt.Errorf("tracker: root lock %s not acquired: %w", fl.Path(), err)
+		return fmt.Errorf("%w: %s: %w", errRootLock, fl.Path(), err)
 	}
 	if !locked {
-		return fmt.Errorf("tracker: root lock %s not acquired", fl.Path())
+		return fmt.Errorf("%w: %s", errRootLock, fl.Path())
 	}
 	defer fl.Unlock() //nolint:errcheck
 	return fn()
@@ -450,4 +452,22 @@ func cleanProfile(p wstracker.Profile) (wstracker.Profile, error) {
 		return p, errors.New("tracker: a profile needs a given name")
 	}
 	return p, nil
+}
+
+// persistRegistration retries only root-lock contention after remote publication.
+// Shutdown and caller deadlines still end both the lock wait and the backoff.
+func (h *Host) persistRegistration(ctx context.Context, entry StoreEntry, profile *wstracker.Profile, published bool) error {
+	for attempt := 0; ; attempt++ {
+		err := h.registerEntry(ctx, entry, profile)
+		if err == nil || !published || !errors.Is(err, errRootLock) || ctx.Err() != nil || attempt == 5 {
+			return err
+		}
+		timer := time.NewTimer(min(time.Duration(1<<attempt)*100*time.Millisecond, 2*time.Second))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }

@@ -44,6 +44,7 @@ func TestWerkLoopReportsUsageWithTurnPinnedOpenAIAccount(t *testing.T) {
 	}}
 
 	spec := StartSpec{
+		Root:            t.TempDir(),
 		Ephemeral:       true,
 		Provider:        string(wscred.ProviderOpenAI),
 		Model:           "gpt-5.4",
@@ -79,10 +80,10 @@ func TestWerkLoopReportsUsageWithTurnPinnedOpenAIAccount(t *testing.T) {
 	if len(deltas) != 2 {
 		t.Fatalf("deltas = %d, want 2: %+v", len(deltas), deltas)
 	}
-	if deltas[0].Provider != "openai" || deltas[0].AccountKey != "client-a" || deltas[0].Model != "gpt-5.4" || deltas[0].InputTokens != 300 {
+	if deltas[0].ProjectRoot != spec.Root || deltas[0].Provider != "openai" || deltas[0].AccountKey != "client-a" || deltas[0].Model != "gpt-5.4" || deltas[0].InputTokens != 300 {
 		t.Fatalf("turn 1 delta = %+v", deltas[0])
 	}
-	if deltas[1].Provider != "openai" || deltas[1].AccountKey != "client-b" || deltas[1].Model != "gpt-5.4" || deltas[1].InputTokens != 400 {
+	if deltas[1].ProjectRoot != spec.Root || deltas[1].Provider != "openai" || deltas[1].AccountKey != "client-b" || deltas[1].Model != "gpt-5.4" || deltas[1].InputTokens != 400 {
 		t.Fatalf("turn 2 delta = %+v", deltas[1])
 	}
 }

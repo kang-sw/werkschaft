@@ -71,6 +71,8 @@
 .gal-dot-more { display: block; color: var(--wb-fg); font: 700 9px/12px var(--wb-mono); white-space: nowrap; pointer-events: none; }
 .gal-dot.main { margin-bottom: 8px; border-color: #3fa853; color: #3fa853; font-size: 11px; }
 .gal-dot.main.active { background: #3fa853; color: #0b1910; box-shadow: 0 0 0 3px rgb(63 168 83 / .24); }
+#bgal .gal-dots .gal-dot.page,
+#bgal .gal-dot.main { position: relative; }
 .gal-dot.empty { border-style: dashed; background: transparent; font-size: 13px; font-weight: 500; }
 .gal-dot.empty.active { height: 24px; border-style: solid; border-color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-primary); }
 .gal-sep { flex: none; width: 18px; height: 1px; margin: 2px 0; background: var(--wb-line); border-radius: 999px; }

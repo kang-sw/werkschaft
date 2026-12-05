@@ -28,6 +28,17 @@ function fixture({lang = 'en', incarnation = 'board-1', rid = 'session / one', c
       this.parentNode = null;
     }
     contains(node) { return this === node || this.children.some(child => child.contains(node)); }
+    querySelectorAll(selector) {
+      const classes = selector.split('.').slice(1);
+      assert.ok(selector.startsWith('.') && classes.every(Boolean), 'fixture supports class selectors');
+      const found = [];
+      const visit = node => {
+        if (classes.every(cls => node.classList.contains(cls))) found.push(node);
+        node.children.forEach(visit);
+      };
+      this.children.forEach(visit);
+      return found;
+    }
     closest(selector) {
       const match = selector === 'section.topic' ? this.tagName === 'SECTION' && this.classList.contains('topic') :
         selector === 'button.wb-topic-close' && this.tagName === 'BUTTON' && this.classList.contains('wb-topic-close');
@@ -43,6 +54,7 @@ function fixture({lang = 'en', incarnation = 'board-1', rid = 'session / one', c
   }
   doc = {
     documentElement: new El('html'), body: new El('body'),
+    querySelectorAll: selector => doc.documentElement.querySelectorAll(selector),
     createElement: tag => {
       const el = new El(tag);
       if (nativePopover) {

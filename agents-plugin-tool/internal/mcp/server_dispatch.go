@@ -223,6 +223,11 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			if refusal != "" {
 				return errorResponse(req.ID, -32601, refusal)
 			}
+			// The same gate runs in ws/do preflight and runtime dispatch. Direct
+			// deletes keep their native per-call approval boundary.
+			if opts.doInner && entry.companionRole == CompanionRoleRigStudio && params.Name == studioFileDeleteTool {
+				return toolErrorTextResponse(req.ID, "studio.file_delete is destructive; invoke studio.file_delete as a direct MCP tool call, outside ws/do.")
+			}
 			if sublead != nil {
 				onBoard := make(map[string]any, len(params.Arguments))
 				for name, value := range params.Arguments {
@@ -553,7 +558,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handlePiTool(ctx, req.ID, params.Name, params.Arguments)
 	case "compact":
 		return s.handleCompact(ctx, req.ID, params.Arguments)
-	case "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
+	case "agent.grant", "agent.revoke", "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
 		return s.handleAgentTool(ctx, req.ID, params.Name, params.Arguments)
 	case companionSpeakTool, companionFaceTool, companionMotionTool,
 		companionPhonePickupTool, companionPhoneReadTool, companionPhoneSendTool, companionPhonePutdownTool,

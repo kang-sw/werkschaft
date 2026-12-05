@@ -122,7 +122,10 @@ func TestTokenPricingProjectionDuringBlockedRefreshHasZeroIO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newPlanUsageStoreFromMeta(meta.Dir(), t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(meta.Dir(), t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return now }
 	s.tokenFlushDebounce = time.Hour

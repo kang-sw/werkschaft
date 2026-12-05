@@ -153,10 +153,8 @@ func TestCodeModeCatalogWorkerRendering(t *testing.T) {
 	if !strings.Contains(block, "function diff(") || strings.Contains(block, "function commit(") || strings.Contains(block, "function workflow_manual(") {
 		t.Fatal(block)
 	}
-	for _, role := range []string{CompanionRoleRigStudio, CompanionRoleBody} {
-		if !s.codeModeBypassEntry(sessionEntry{companionRole: role}) {
-			t.Fatal(role)
-		}
+	if !s.codeModeBypassEntry(sessionEntry{companionRole: CompanionRoleBody}) || s.codeModeBypassEntry(sessionEntry{companionRole: CompanionRoleRigStudio}) {
+		t.Fatal("only companion-body bypasses code mode")
 	}
 }
 
@@ -569,7 +567,7 @@ func TestCodeModeCatalogPiggybackExclusions(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
-	for _, role := range []string{CompanionRoleBody, CompanionRoleRigStudio} {
+	for _, role := range []string{CompanionRoleBody} {
 		entry.companionRole = role
 		got := s.applyCodeModeSurfacePiggyback(toolTextResponse(nil, "ok", nil), "runtime.read", key, entry, true, false)
 		if catalogResponseText(t, got) != "ok" {

@@ -45,9 +45,8 @@ async function run(theme) {
         host.style.width = w + 'px';
         const cc = window.WsCompactComposer.create(document, {
           rootClass: 'supcomp', label: 'Chat', sendLabel: 'Send',
-          toolbar: { mic: true, harness: true, model: true, effort: true, ctx: true, stop: true, agents: true, pop: true }
+          toolbar: { mic: true, harness: true, model: true, effort: true, ctx: true, stop: true, agents: true }
         });
-        cc.pop.className += ' suppop';
         host.append(cc.el, cc.agBox);
         window.__cc = cc;
         cc.setMicAvailable(true);

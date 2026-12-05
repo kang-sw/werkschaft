@@ -7,11 +7,11 @@
 .ws-ring-svg .ws-ring-head { stroke-width: 2; }
 .hb .hbr { position: absolute; inset: -2px; border-radius: 6.5px; z-index: 2; pointer-events: none; --ws-ring-c: var(--hb-ring); }
 .hb.sm .hbr { border-radius: 5.5px; }
-:root[data-animation-paused] :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin) { animation-play-state: paused !important; }
+:root[data-animation-paused] :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
 .rpop-motion-paused, .rpop-motion-paused *, .rpop-motion-paused::before, .rpop-motion-paused::after,
 .rpop-motion-paused *::before, .rpop-motion-paused *::after { animation-play-state: paused !important; }
-html.rpop-open:root[data-shell][data-home-rail] :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin),
-html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin) { animation-play-state: paused !important; }
+html.rpop-open:root[data-shell][data-home-rail] :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin, .tk [class~="tk-job-spin"]),
+html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
   .ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring { animation-play-state: paused !important; }
 }
@@ -47,6 +47,7 @@ html.rpop-open .ibadge.busy .istop,
 html.rpop-open .hud-node[data-state="permission"] .ws-ring-trk,
 html.rpop-open .tt-cmp .d-now::before,
 html.rpop-open .tk .tk-qspin,
+html.rpop-open .tk [class~="tk-job-spin"],
 html.rpop-open .wob-loading::before,
 html.rpop-open .wob-attempt-text::before,
 html.rpop-open .wob-pulse,

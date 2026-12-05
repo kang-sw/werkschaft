@@ -100,6 +100,30 @@ func (r *Runner) discardChildNativeSession(rec *Record, now time.Time) bool {
 	return true
 }
 
+// discardRotatedNativeSession removes only the replaced native binding. The
+// current record and its close marker belong to the replacement session.
+func (r *Runner) discardRotatedNativeSession(replyID, backend, sessionID, accountSlotID string) {
+	r.mu.Lock()
+	if r.closing {
+		r.mu.Unlock()
+		return
+	}
+	r.wg.Add(1)
+	r.mu.Unlock()
+	go func() {
+		defer r.wg.Done()
+		d := r.nativeDiscarder(backend)
+		if d == nil || r.managedSlotsRoot() == "" ||
+			r.hasOtherBackendSessionRef(replyID, backend, sessionID, r.opts.Now()) {
+			return
+		}
+		rec := Record{ReplyID: replyID, Backend: backend, SessionID: sessionID, AccountSlotID: accountSlotID}
+		if err := d.DiscardNativeSession(context.Background(), r.nativeDiscardSpec(rec)); err != nil {
+			r.logNativeDiscardWarning(rec, err)
+		}
+	}()
+}
+
 func (r *Runner) nativeDiscardSpec(rec Record) DiscardSpec {
 	return DiscardSpec{SessionID: rec.SessionID, AccountSlotID: wscred.NormalizeAccountSlotID(rec.AccountSlotID),
 		SlotConfigDir: r.resolveAccountSlotHome(rec.Backend, rec.AccountSlotID), ManagedSlotsRoot: r.managedSlotsRoot(), SearchAllManagedSlots: true}

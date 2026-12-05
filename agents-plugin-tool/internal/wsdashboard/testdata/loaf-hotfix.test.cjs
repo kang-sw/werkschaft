@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
+const asset = name => name === 'dashboard-rail-popovers.js' ? require('./asset-source.cjs').readAssetSource('wsdashboard', name) : fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
 function fn(src, name) {
   const start = src.indexOf('  function ' + name + '(');
   const end = src.indexOf('\n  function ', start + 1);
@@ -22,9 +22,9 @@ test('popover settings refreshes controls without layout and measures before mut
 });
 test('stub settle encloses hydration and reconcile in one transaction, even on failure', () => {
   const calls = [];
-  const ctx = { BoardScroll: { beginUpdate: why => { calls.push(why); return 42; }, commitUpdate: token => calls.push(token) },
+  const ctx = { BoardViewport: { generation: () => 1 }, stubSpan: () => null, stubEnd() {}, stubCurrent: () => true, BoardScroll: { beginUpdate: why => { calls.push(why); return 42; }, commitUpdate: token => calls.push(token) },
     virtualHydrate: (...args) => { assert.equal(args.length, 1); calls.push('hydrate'); },
-    virtualReconcile: () => calls.push('reconcile'), stubSt: () => ({}) };
+    virtualReconcile: () => calls.push('reconcile'), stubSt: () => ({ queue: [], settleSlice: 0 }) };
   vm.createContext(ctx);
   vm.runInContext(fn(asset('dashboard-board-stub.js'), 'stubSettle'), ctx);
   ctx.stubSettle([{}, {}]);

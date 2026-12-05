@@ -89,6 +89,8 @@ func TestSupportChatCarriesTheSubagentBadge(t *testing.T) {
 	for _, want := range []string{
 		`window.WsCompactComposer.create(doc, {`,
 		`rootClass: "supcomp"`,
+		`harnessPopoverOpen(trigger, trackerHarnessAdapter(c)`,
+		`supPicker(c, kind === "harness" ? c.cc.harnessBtn : c.cc.modelBtn)`,
 		`c.sbadge = cc.subBtn;`,
 		`subBadge(c.sbadge, clive, !!c.conv);`,
 		`c.cc.syncBadges();`,
@@ -97,6 +99,9 @@ func TestSupportChatCarriesTheSubagentBadge(t *testing.T) {
 		if !strings.Contains(index, want) {
 			t.Errorf("index page script lacks %q", want)
 		}
+	}
+	if strings.Contains(index, "cc.pop") || strings.Contains(index, "function supDrawPop(") {
+		t.Error("retired Tracker selector remains in page")
 	}
 }
 

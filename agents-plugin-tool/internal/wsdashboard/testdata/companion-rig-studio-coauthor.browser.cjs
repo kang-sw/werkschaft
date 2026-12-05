@@ -173,6 +173,7 @@ async function shot(page, name) {
     assert.equal(avatar.length, avatarCount);
     await selected(page, "agent_new");
     const rawSource = page.locator("#v2SourceArea");
+    await page.locator("#btnDrawerMore").click();
     await page.locator("#v2SourceBtn").click();
     await rawSource.fill(JSON.stringify({ ...fresh, dur: 3, loop: [0, 3] }));
     await page.getByRole("button", { name: "Validate & Apply", exact: true }).click();
@@ -196,7 +197,7 @@ async function shot(page, name) {
     await shot(page, "actual-1280-split");
     await page.locator("#studioChatCollapse").click();
     assert.equal(await page.locator("#studioChat").isVisible(), false);
-    await page.locator("#studioChatExpand").click();
+    await page.locator("#studioChatToggle").click();
     assert.equal(await page.locator("#studioChat").isVisible(), true);
     await page.goto(base + "/companion/studio?pack=coauthor0");
     await ready(page, "coauthor0");

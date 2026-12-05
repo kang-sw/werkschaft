@@ -269,7 +269,23 @@ const convo = page => page.evaluate(() => {
     assert.deepEqual((await convo(page)).tabs, [['main']]);
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('ws.dashboard.cards.livesession')).gallery.pages[0].root), rootBefore);
     await page.locator('#conv-tab-add').click();
-    await drag(await center(page.locator('#bgal .gal-rail .gal-dot[data-pos="0"]')), await center(page.locator('#conv-plus')));
+    // The frame keeps the native drag target; the shell owns the live canvas.
+    await page.locator('#conv-plus .gl-scenery-toggle').click();
+    const portal = tab.locator('#ws-scenery-portal');
+    await portal.waitFor({state:'visible'});
+    assert.equal(await page.locator('#conv-plus canvas').count(), 0, 'Conversation keeps no framed WebGL canvas');
+    assert.equal(await page.locator('#conv-plus').getAttribute('data-scenery-portal'), '1');
+    const dockDrop = await center(portal.locator('.gl-dock'));
+    await drag(await center(page.locator('#bgal .gal-rail .gal-dot[data-pos="0"]')), dockDrop, async () => {
+      await until(() => portal.locator('.gl-drop').isVisible(), 'shell drop highlight appears');
+      for (const control of ['.gl-dock', '.gl-scenery-bar']) {
+        assert.equal(await portal.locator(control).evaluate(el => getComputedStyle(el).pointerEvents), 'none', control+' yields native drag to the frame');
+      }
+      assert.equal(await page.locator('#conv-plus').evaluate(el => el.classList.contains('drop')), true, 'frame launcher receives drag over shell dock');
+      assert.equal(await portal.evaluate(el => getComputedStyle(el.querySelector('.gl-drop')).outlineStyle), 'dashed', 'portal draws the drop target');
+    });
+    await portal.waitFor({state:'hidden'});
+    await page.locator('#conv-plus .gl-scenery-toggle').evaluate(el => el.click());
     await until(async () => JSON.stringify((await convo(page)).tabs) === '[["main"],["t:alpha","t:beta"]]', 'whole board page moves to Conversation +');
     assert.deepEqual(await galLeaves(page), []);
     assert.deepEqual(await page.evaluate(() => window.WsCards.convo.tabs()[1].root), rootBefore);

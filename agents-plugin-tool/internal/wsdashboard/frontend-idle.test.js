@@ -375,7 +375,7 @@ test('explicit state attributes sync across consent banner, settings popover, au
   assert.equal(root.hasAttribute('data-account-banner'), false);
 
   // 2. Settings popover -> :root[data-settings-open]
-  const popJs = read(dashboard, 'dashboard-rail-popovers.js');
+  const popJs = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
   const popBlock = popJs.match(/\n  function railPopClose\([\s\S]*?\n  function railPopOpen\([\s\S]*?\n  \}/)[0];
   const gmenu = { style: {}, hidden: true, parentNode: {}, focus() {} };
   const btn = Object.assign(makeAttrs(), { closest() { return null; }, getBoundingClientRect() { return { top: 0, left: 0, bottom: 20, right: 20 }; }, focus() {} });
@@ -427,4 +427,21 @@ test('explicit state attributes sync across consent banner, settings popover, au
   gapCtx.syncGapAttrs(gap);
   assert.equal(gap.getAttribute('data-gap-dir'), 'down');
   assert.equal(sep.hidden, true);
+});
+
+test('meeting UI installs without idle frames, clocks, polling or native requests', () => {
+  const listeners = [];
+  const window = { location: { origin: 'http://127.0.0.1:8787' },
+    addEventListener(type) { listeners.push(type); }, removeEventListener() {} };
+  window.top = window;
+  const document = { documentElement: {}, getElementById() { return null; } };
+  window.document = document;
+  let frames = 0, timers = 0, native = 0;
+  window.werkschaftMeetingRecording = { start() { native++; } };
+  const context = { window, document,
+    requestAnimationFrame() { frames++; }, setInterval() { timers++; }, setTimeout() { timers++; } };
+  vm.runInNewContext(read(dashboard, 'dashboard-voice-meeting.js'), context);
+  assert.equal(frames, 0); assert.equal(timers, 0); assert.equal(native, 0);
+  assert.deepEqual(listeners, ['message', 'pagehide']);
+  assert.equal(typeof window.WsVoiceMeeting.attach, 'function');
 });

@@ -93,6 +93,17 @@ verification scope.
    ceiling, not a guessed one, and a missing recorded child parent still
    fails admission. Every other worker path's ceiling stays deferred
    pending (1177).
+   Exception for `ws/agent.grant` (owner 2485=a, 2026-12-05, recorded in
+   `261205-feat-agent-dynamic-capability-grant` Decision 3): a strict ancestor
+   may elevate a live `ws/agent.spawn` child (`delegated_authority: true`)
+   within min(the granter's current level, the child's direct parent's current
+   level), `full` included, announced rather than queued. The elevation is
+   stored pending and applied at the child's next idle restart; current-parent
+   admission still runs at every launch. This replaces "Agents cannot
+   runtime-raise themselves or children" for that path only; every other raise
+   (hired and dashboard-launched workers included) stays user-only through
+   `authorizePermission`, and Decision 11's user-only raise is unchanged
+   outside it.
 4. **(1001) — preserve legacy defaults.** Omitted selections retain Claude
    `auto` and the existing fixed worker tool loadouts. Derive a display from
    current native mode/tool settings without writing it back. Mark it
@@ -1235,8 +1246,9 @@ parent ceiling or infer permission ancestry from rail/display grouping.
 Verification: cross-entry/nested-child fixtures, parent lowering between
 launches, resume/revive and concurrent control changes, unresolved actual
 parents, authorized lowering, rejected model raises (a `ws/agent.spawn` child at
-its parent's level, `full` included, is Decision 3's exception, not a raise),
-warning/approval correlation,
+its parent's level, `full` included, is Decision 3's exception, not a raise;
+`agent.grant` elevation of an `agent.spawn` child within the ceiling is an
+exception, not a raise), warning/approval correlation,
 fixed capability ceilings and no second input owner. Add optional MCP inputs
 only with discovery gating and unchanged legacy calls. Re-grade every added
 surface T0; existing native approval behavior and Claude regressions remain.

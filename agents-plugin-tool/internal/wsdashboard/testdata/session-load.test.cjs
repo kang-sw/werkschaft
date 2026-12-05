@@ -33,7 +33,7 @@ test('terminal list shares only concurrent requests, including failure/retry', a
 test('M1: reconcile uses the shared request time, preserving newer cards', async () => {
   let now = 100, answer;
   const old = {data: {tid: 'old'}, t: {born: 90}}, recent = {data: {tid: 'new'}, t: {born: 110}};
-  const c = vm.createContext({KIND: 'terminal', worktree: '', sessionActive: true, sessionEpoch: 0, listWait: null, listSeq: 0, folders: null, Date: {now: () => now},
+  const c = vm.createContext({window: {}, closedTerminals: new Set(), missingSeq: 0, KIND: 'terminal', worktree: '', sessionActive: true, sessionEpoch: 0, listWait: null, listSeq: 0, folders: null, Date: {now: () => now},
     route: () => '/terminals', wsT: k => k, cards: {list: () => [old, recent]}, gone: card => { card.removed = true; },
     fetch: () => new Promise(resolve => { answer = resolve; })});
   vm.runInContext(fn(terminal, 'list') + fn(terminal, 'reconcile'), c);
@@ -48,7 +48,7 @@ test('off-screen terminal delays backlog; near folded cards keep their preview',
   let emulators = 0, kind;
   const el = () => ({hidden: false, appendChild() {}, setAttribute() {}, addEventListener() {},
     classList: {contains() { return false; }}});
-  const c = vm.createContext({ KIND: 'terminal', mk: el, wsT: k => k, status() {}, base() {}, closing() {}, hooks: {},
+  const c = vm.createContext({ closedTerminals: new Set(), KIND: 'terminal', mk: el, wsT: k => k, status() {}, base() {}, closing() {}, hooks: {},
     foldLine() {}, later() {}, maximized() { return false; }, setTimeout() {}, clearTimeout() {},
     window: {}, cards: {icon: () => '', register(_, value) { kind = value; }},
     emulator() { emulators++; return Promise.resolve(); }, start(card) { started.push(card); card.t.term = {dispose() {}}; },

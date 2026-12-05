@@ -86,6 +86,7 @@
     if (v === null) { if (el.getAttribute(k) !== null) el.removeAttribute(k); }
     else if (el.getAttribute(k) !== v) el.setAttribute(k, v);
   }
+  function lmenuClass(el, cls, on) { if (el.classList.contains(cls) !== !!on) el.classList.toggle(cls, !!on); }
   function lmenuHide(el, h) { if (el.hidden !== !!h) el.hidden = !!h; }
   function lmenuLayerSet(L) {
     if (lmenuLayer && lmenuLayer !== L) lmenuLayer.close(false);
@@ -98,17 +99,17 @@
   // lmenuFloat fixes pop under anchor (above it when there is more room
   // there), at least minW wide, inside the viewport, its height capped to
   // the room it has.
-  function lmenuFloat(pop, anchor, minW) {
+  function lmenuFloat(pop, anchor, minW, fixedWidth) {
     if (!anchor || typeof anchor.getBoundingClientRect !== "function" || typeof window === "undefined" || !window.innerWidth) return;
     var a = anchor.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, m = 8, gap = 4;
-    var w = Math.min(Math.max(minW || 0, a.width), vw - 2 * m);
+    var w = Math.min((fixedWidth ? minW : Math.max(minW || 0, a.width)), vw - 2 * m);
     pop.style.width = Math.round(w) + "px";
     pop.style.maxHeight = "";
     var h = pop.offsetHeight || 0, below = vh - a.bottom - gap - m, above = a.top - gap - m;
-    var up = h > below && above > below, room = Math.max(96, Math.floor(up ? above : below));
+    var up = h > below && above > below, room = Math.max(0, Math.floor(up ? above : below));
     if (h > room) { pop.style.maxHeight = room + "px"; h = room; }
     pop.style.left = Math.round(Math.max(m, Math.min(a.left, vw - w - m))) + "px";
-    pop.style.top = Math.round(up ? Math.max(m, a.top - gap - h) : a.bottom + gap) + "px";
+    pop.style.top = Math.round(up ? Math.max(m, a.top - gap - h) : Math.max(m, Math.min(a.bottom + gap, vh - h - m))) + "px";
   }
 
   // lmenuTip is a "?" button whose tooltip shows on hover or focus, and
@@ -196,7 +197,7 @@
     C.el = el;
     C.trig = trig;
     function hiShow() {
-      Array.prototype.forEach.call(list.children, function (li, i) { li.classList.toggle("is-hi", i === C.hi); });
+      Array.prototype.forEach.call(list.children, function (li, i) { lmenuClass(li, "is-hi", i === C.hi); });
       var li = C.hi >= 0 ? list.children[C.hi] : null;
       if (li) {
         input.setAttribute("aria-activedescendant", li.id);
@@ -237,9 +238,9 @@
       C.items.forEach(function (it) { if (it.id === C.value) cur = it; });
       var name = cur ? cur.label : C.value || wsT("js.sup.default"), sub = cur ? cur.sub || "" : "";
       if (tName.textContent !== name) tName.textContent = name;
-      tName.classList.toggle("is-default", !C.value);
+      lmenuClass(tName, "is-default", !C.value);
       if (tSub.textContent !== sub) tSub.textContent = sub;
-      tSub.hidden = !sub;
+      lmenuHide(tSub, !sub);
       var label = wsT("js.sup.model") + ": " + name + (sub ? " · " + sub : "");
       if (trig.getAttribute("aria-label") !== label) {
         trig.setAttribute("aria-label", label);
@@ -349,9 +350,9 @@
     E.knob = knob;
     function pct(i) { var n = E.levels.length; return n < 2 ? 50 : i / (n - 1) * 100; }
     function show(i) {
-      dots.forEach(function (d, j) { d.classList.toggle("on", j === i); });
+      dots.forEach(function (d, j) { lmenuClass(d, "on", j === i); });
       btns.forEach(function (b, j) {
-        b.classList.toggle("is-active", j === i);
+        lmenuClass(b, "is-active", j === i);
         lmenuAttr(b, "aria-pressed", String(j === i));
       });
       if (!thumb) return;
@@ -455,13 +456,11 @@
     return E;
   }
 
-  // lmenuHero is the hero card. o: getState, getId, isBusy, isLive(gen),
-  // getGen, apply(body) (a pick on the session's own harness), onStart,
-  // onDone, onUpdated, onError (the switch's request), onResize. It returns
+  // lmenuHero owns presentation and staging; its adapter owns choices, gates,
+  // immediate picks, and confirmed changes. It returns
   // {el, draw, open(focus), reset, back, focus}.
   function lmenuHero(o) {
     var H = { backend: "", target: "", tModel: "", tEffort: "", err: "", pillSig: null, mOff: true, eOff: true };
-    var switchingIds = new Set();
     function hname(k) { return typeof permHarness === "function" ? permHarness(k) : k; }
     function text(node, t) { if (node.textContent !== t) node.textContent = t; }
     var el = mk("section", "lmenu-card lmenu-hero");
@@ -500,7 +499,7 @@
     ef.appendChild(eff.el);
     var cue = el.appendChild(mk("div", "lmenu-hero-cue"));
     cue.appendChild(mk("span", "lmenu-cue-dot"));
-    cue.appendChild(mk("span", null, wsT("js.lead.menu.note")));
+    cue.appendChild(mk("span", null, o.strings.cue));
     var foot = el.appendChild(mk("div", "lmenu-hs-foot"));
     foot.hidden = true;
     var flow = foot.appendChild(mk("span", "lmenu-hs-flow"));
@@ -508,31 +507,23 @@
     var go = foot.appendChild(rpBtn("lmenu-hs-go", wsT("js.hswitch.go")));
     go.setAttribute("data-hs-submit", "1");
     go.disabled = true;
+    var warning = el.appendChild(mk("p", "lmenu-hs-warning"));
+    var busyHint = el.appendChild(mk("p", "lmenu-hs-busy", wsT("js.hswitch.idle")));
+    busyHint.hidden = true;
     var errLine = el.appendChild(mk("p", "lmenu-hs-err"));
     errLine.setAttribute("aria-live", "polite");
     errLine.setAttribute("data-hs-error", "1");
     errLine.hidden = true;
 
-    function switching(id) { return !!(id && switchingIds.has(id)); }
-    function canSwitch(st) {
-      var cur = String(st && st.backend || "");
-      return !!(st && st.lead && !st.is_child && st.can_control && !leadGone(st) && cur &&
-        typeof harnessSwitchCurrentSupported === "function" && harnessSwitchCurrentSupported(cur));
-    }
-    function targetsOf(st) {
-      return canSwitch(st) && typeof harnessSwitchChoices === "function" ? harnessSwitchChoices(String(st.backend || "")) : [];
-    }
     function clearTarget() {
       H.target = H.tModel = H.tEffort = "";
     }
     // drawPills lists the session's harness (tinted) and the targets in the
     // choices' order; the one the fields describe is checked.
     function drawPills(cur, targets, off) {
-      var keys = targets.map(function (h) { return String(h.harness); });
-      var all = (supChoices && Array.isArray(supChoices.harnesses) ? supChoices.harnesses : []).map(function (h) { return String(h && h.harness || ""); })
-        .filter(function (k) { return k === cur || keys.indexOf(k) >= 0; });
-      if (all.indexOf(cur) < 0) all.unshift(cur);
-      var sig = all.join("\n");
+      var all = targets.map(function (h) { return String(h.harness); });
+      if (cur && all.indexOf(cur) < 0) all.unshift(cur);
+      var sig = cur + "\n" + all.join("\n");
       if (H.pillSig !== sig) {
         H.pillSig = sig;
         bar.textContent = "";
@@ -550,66 +541,63 @@
         if (b.getAttribute("aria-checked") !== checked) b.setAttribute("aria-checked", checked);
         var tab = k === on ? 0 : -1;
         if (b.tabIndex !== tab) b.tabIndex = tab;
-        if (b.disabled !== off) b.disabled = off;
+        var entry = targets.filter(function (h) { return h.harness === k; })[0];
+        var disabled = off || !!(entry && !entry.available);
+        if (b.disabled !== disabled) b.disabled = disabled;
+        var tip = entry && entry.tooltip || wsT(k === cur ? "js.lmenu.hs.current" : "js.lmenu.hs.pick", hname(k));
+        if (b.title !== tip) b.title = tip;
       });
     }
     function draw() {
-      var st = o.getState();
+      var st = o.selection();
       if (!st) return;
-      var cur = String(st.backend || ""), id = o.getId(), sw = canSwitch(st);
+      var cur = String(st.harness || ""), gates = o.gates(), targets = o.targets(), sw = targets.length > 0;
       if (H.backend !== cur) {
         H.backend = cur;
         clearTarget();
         H.err = "";
         picker.close(false);
       }
-      var targets = targetsOf(st);
       if (H.target && !targets.some(function (h) { return String(h.harness) === H.target; })) clearTarget();
-      var moving = switching(id), busy = moving || !!o.isBusy(), can = !!(st.can_control && !leadGone(st)), off = busy || !can;
+      var busy = !!gates.inFlight, off = busy || !gates.canControl || gates.isChild;
       var hasT = sw && !!H.target;
       if (hs.hidden !== !sw) hs.hidden = !sw;
       if (sw) {
         drawPills(cur, targets, off);
-        var loaded = !!(supChoices && Array.isArray(supChoices.harnesses));
-        none.hidden = !loaded || targets.length > 0;
+        lmenuHide(none, true);
       }
-      el.classList.toggle("has-target", hasT);
-      text(tText, wsT(hasT ? "js.hswitch.title" : "js.lmenu.hero.model"));
+      lmenuClass(el, "has-target", hasT);
+      text(tText, hasT ? o.strings.title : wsT("js.lmenu.hero.model"));
       tTip.set(wsT(hasT ? "js.hswitch.desc" : "js.lmenu.hero.model.tip"));
       text(chip, cur ? (hasT ? hname(cur) + " → " + hname(H.target) : hname(cur)) : "");
-      chip.classList.toggle("is-switch", hasT);
-      chip.hidden = !cur;
-      var harness = hasT ? H.target : cur, h = typeof supHarness === "function" ? supHarness(harness) : null;
+      lmenuClass(chip, "is-switch", hasT);
+      lmenuHide(chip, !cur);
+      var harness = hasT ? H.target : cur;
       var provider = hasT ? "" : String(st.provider || "");
-      var models = typeof leadModels === "function" ? leadModels(harness, provider, false) : [];
-      var labels = typeof leadModelLabels === "function" ? leadModelLabels(harness, provider, false) : {};
+      var entries = o.models(harness, provider), models = entries.map(function (m) { return String(m.id); });
       var mval = hasT ? H.tModel : String(st.model || ""), evalue = hasT ? H.tEffort : String(st.effort || "");
-      var efforts = typeof leadEfforts === "function" ? leadEfforts(harness, mval, provider) : [];
-      if (hasT) {
-        H.mOff = off || !models.length;
-        H.eOff = off || (!efforts.length && !evalue);
-      } else {
-        var unavailable = !!h && (h.lead === true ? h.available !== true : h.available === false);
-        H.mOff = busy || unavailable || !models.length;
-        H.eOff = busy || unavailable || (!efforts.length && !evalue);
-      }
-      var items = [{ id: "", label: wsT("js.sup.default"), sub: wsT("js.lmenu.model.harness_default"), isDefault: true }];
+      var efforts = o.efforts(harness, mval, provider);
+      if (hasT && H.tEffort && efforts.indexOf(H.tEffort) < 0) H.tEffort = evalue = "";
+      H.mOff = off || !models.length;
+      H.eOff = off || !efforts.length;
+      var items = harness === "werk" ? [] : [{ id: "", label: wsT("js.sup.default"), sub: wsT("js.lmenu.model.harness_default"), isDefault: true }];
       models.forEach(function (m) {
-        var lbl = labels && labels[m] || "";
+        var entry = entries.filter(function (en) { return String(en.id) === m; })[0];
+        var lbl = entry && entry.display_name || "";
         items.push({ id: m, label: m, sub: lbl && lbl !== m ? lbl : "" });
       });
       if (mval && models.indexOf(mval) < 0) items.push({ id: mval, label: mval, sub: "" });
-      mTag.hidden = !hasT;
+      lmenuHide(mTag, !hasT);
       picker.set(items, mval, H.mOff);
       var levels = efforts.slice();
-      if (evalue && levels.indexOf(evalue) < 0) levels.push(evalue);
+      if (levels.length && !hasT && evalue && levels.indexOf(evalue) < 0) levels.push(evalue);
       text(eVal, !levels.length ? wsT("js.lmenu.effort.unsupported") : evalue || wsT("js.sup.default"));
-      eVal.classList.toggle("is-muted", !evalue || !levels.length);
-      eRst.hidden = !evalue || H.eOff;
-      eRst.disabled = H.eOff;
-      eff.set([""].concat(efforts), evalue, H.eOff);
-      cue.hidden = hasT;
-      foot.hidden = !hasT;
+      lmenuClass(eVal, "is-muted", !evalue || !levels.length);
+      lmenuHide(eRst, !evalue || H.eOff);
+      if (eRst.disabled !== H.eOff) eRst.disabled = H.eOff;
+      eff.set(levels.length ? [""].concat(levels) : [], levels.length ? evalue : "", H.eOff);
+      lmenuHide(cue, hasT);
+      lmenuHide(foot, !hasT);
       if (hasT) {
         text(fCur, hname(cur) + " → ");
         text(fTgt, hname(H.target));
@@ -617,26 +605,33 @@
         var full = fCur.textContent + fTgt.textContent + fRest.textContent;
         if (flow.title !== full) flow.title = full;
       }
-      text(go, wsT(moving ? "js.hswitch.switching" : "js.hswitch.go"));
-      go.disabled = off || !H.target || !targets.length;
+      text(go, busy ? wsT("js.hswitch.switching") : o.strings.confirm);
+      var gated = hasT && !!gates.turnBusy;
+      lmenuHide(busyHint, !gated);
+      text(warning, hasT && o.strings.warning ? o.strings.warning(hname(H.target)) : "");
+      lmenuHide(warning, !warning.textContent);
+      var disabled = off || gated || !H.target || !targets.length;
+      if (go.disabled !== disabled) go.disabled = disabled;
       text(errLine, H.err);
-      errLine.hidden = !H.err;
+      lmenuHide(errLine, !H.err);
     }
     function pickTarget(k) {
-      var st = o.getState();
-      if (!st || switching(o.getId())) return;
-      var next = k === String(st.backend || "") ? "" : k;
+      var st = o.selection();
+      var gates = o.gates(), entry = o.targets().filter(function (h) { return h.harness === k; })[0];
+      if (!st || gates.inFlight || !gates.canControl || gates.isChild || !entry || !entry.available) return;
+      var next = k === String(st.harness || "") ? "" : k;
       picker.close(false);
       if (next === H.target) return;
       clearTarget();
+      if (next && o.pickTarget(next) === "commit") { o.commit(next, "", "", completed); return; }
       H.target = next;
       H.err = "";
       draw();
       if (o.onResize) o.onResize();
     }
     function pickModel(id) {
-      var st = o.getState();
-      if (!st) return;
+      var st = o.selection();
+      if (!st || H.mOff) return;
       if (H.target) {
         H.tModel = id;
         draw();
@@ -645,8 +640,8 @@
       if (id !== String(st.model || "")) o.apply({ model: id });
     }
     function pickEffort(v) {
-      var st = o.getState();
-      if (!st) return;
+      var st = o.selection();
+      if (!st || H.eOff) return;
       if (H.target) {
         H.tEffort = v;
         draw();
@@ -665,57 +660,19 @@
       b.focus();
       b.click();
     });
+    function completed(msg, live) {
+      if (live === false) return;
+      if (!msg) clearTarget();
+      H.err = msg || "";
+      draw();
+      if (o.onResize) o.onResize();
+    }
     go.addEventListener("click", function () {
-      var st = o.getState(), id = o.getId(), target = H.target;
-      if (switching(id) || (o.isBusy && o.isBusy()) || !st || !st.can_control || leadGone(st) || !id || !target) return;
-      if (target === String(st.backend || "")) {
-        H.err = wsT("js.hswitch.err.unchanged");
-        draw();
-        return;
-      }
-      if (typeof leadActions !== "undefined" && leadActions.has(id)) return;
-      if (typeof leadActions !== "undefined") leadActions.add(id);
-      var gen = o.getGen ? o.getGen() : 0;
-      var payload = { harness: target };
-      if (!H.mOff && H.tModel) {
-        payload.model = H.tModel;
-        var th = typeof supHarness === "function" ? supHarness(target) : null;
-        var entries = th && Array.isArray(th.models) ? th.models : [];
-        for (var i = 0; i < entries.length; i++) {
-          if (entries[i] && String(entries[i].id) === payload.model && entries[i].provider) {
-            payload.provider = String(entries[i].provider);
-            break;
-          }
-        }
-      }
-      if (!H.eOff && H.tEffort) payload.effort = H.tEffort;
-      switchingIds.add(id);
-      H.err = "";
+      draw();
+      if (go.disabled) return;
       picker.close(false);
-      if (o.onStart) o.onStart(id, gen);
-      else draw();
-      railPost("/agents/" + encodeURIComponent(id) + "/harness", payload, function (status, v, txt) {
-        if (typeof leadActions !== "undefined") leadActions.delete(id);
-        switchingIds.delete(id);
-        var live = !o.isLive || o.isLive(gen);
-        if (o.onDone) o.onDone(id, gen);
-        if (status === 200 && v && v.id) {
-          if (live) {
-            clearTarget();
-            H.err = "";
-          }
-          if (o.onUpdated) o.onUpdated(id, v, gen);
-          if (typeof toast === "function") toast(wsT("js.hswitch.done", String(v.backend || target)));
-          return;
-        }
-        var msg = harnessSwitchErr(status, txt);
-        if (live) {
-          H.err = msg;
-          draw();
-          if (o.onResize) o.onResize();
-        } else if (typeof toast === "function") toast(msg);
-        if (o.onError) o.onError(id, status, msg, gen);
-      });
+      o.commit(H.target, H.mOff ? "" : H.tModel, H.eOff ? "" : H.tEffort, completed);
+      draw();
     });
     // open starts the harness switch afresh (no target picked), the focus
     // on the pill bar with focus.
@@ -724,6 +681,7 @@
       clearTarget();
       H.err = "";
       draw();
+      o.load(function () { draw(); if (o.onResize) o.onResize(); });
       if (o.onResize) o.onResize();
       if (!focus || hs.hidden) return;
       var bs = Array.prototype.filter.call(bar.children, function (b) { return !b.disabled; });

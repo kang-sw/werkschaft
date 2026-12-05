@@ -597,6 +597,46 @@ var schema = []string{
 		PRIMARY KEY (bucket_start, harness, account_key, model)
 	)`,
 
+	// Daily usage is type 4 queried history, independent of legacy import.
+	// T0 additive tables: SchemaVersion stays 1; older binaries ignore and
+	// preserve these tables. Do not add them to keyedTables: reimport must
+	// never clear live daily usage or its retained workspace attribution.
+	`CREATE TABLE IF NOT EXISTS harness_token_usage_daily (
+		day_start INTEGER NOT NULL,
+		harness TEXT NOT NULL,
+		account_key TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL,
+		project_root TEXT NOT NULL DEFAULT '',
+		input_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+		turns INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(day_start, harness, account_key, model, project_root)
+	)`,
+	`CREATE TABLE IF NOT EXISTS werk_model_usage_daily (
+		day_start INTEGER NOT NULL,
+		provider TEXT NOT NULL,
+		account_key TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL,
+		project_root TEXT NOT NULL DEFAULT '',
+		requests INTEGER NOT NULL DEFAULT 0,
+		input_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cached_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+		reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+		cost_usd REAL NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(day_start, provider, account_key, model, project_root)
+	)`,
+	`CREATE TABLE IF NOT EXISTS usage_project_workspaces (
+		project_root TEXT NOT NULL PRIMARY KEY,
+		workspace TEXT NOT NULL DEFAULT '',
+		updated_at INTEGER NOT NULL DEFAULT 0
+	)`,
+
 	// Type 2 pricing cache, additive to schema 1. Older writers leave this
 	// independent table untouched.
 	`CREATE TABLE IF NOT EXISTS pricing_catalog (

@@ -30,6 +30,11 @@ func TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			bin := buildDashboardTestBin(t, "")
 			env, dir := dashboardTestEnv(t)
+			if runtime.GOOS == "windows" {
+				// GitHub Actions jobs do not allow breakaway; this isolated
+				// fixture explicitly accepts the job's lifetime.
+				env = append(env, "WS_MCP_DAEMON_JOB_LIFETIME=1")
+			}
 			cwd := t.TempDir()
 			env = append(env, "WS_RSRC_DEV_CHECKOUT=", "WS_MCP_ALLOWED_TOOLS=", "WS_MCP_NAMESPACE=",
 				"WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true),

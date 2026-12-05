@@ -574,7 +574,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	}
 	hooksBytes2, _ := json.Marshal(hooksDoc2)
 	writeLegacyFile(t, filepath.Join(dir, wsmeta.TrackerHooksWitnessName), append(hooksBytes2, '\n'))
-	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); {
+	for end := wstestutil.Deadline(t, 15*time.Second); time.Now().Before(end); {
 		if raw, err := os.ReadFile(dlogPath); err == nil && strings.Count(string(raw), "tracker-hooks-v2.json loaded") > loadsBefore {
 			break
 		}

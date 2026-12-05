@@ -23,7 +23,7 @@ func TestRigStudioClaudeLaunchIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := flagValue(args, "--allowedTools"); got != "mcp__ws__convention_read,mcp__ws__studio_std_list,mcp__ws__studio_std_read,mcp__ws__studio_inspect,mcp__ws__studio_capture,mcp__ws__mailbox_send,mcp__ws__mailbox_recv,mcp__ws__mailbox_history,mcp__ws__mailbox_read,mcp__ws__mailbox_lookup_peers,mcp__ws__mailbox_workspace_peers,mcp__ws__mailbox_recipients,mcp__ws__compact,mcp__ws__agenda_set,mcp__ws__agenda_clear,mcp__ws__agenda_list,mcp__ws__todo_add,mcp__ws__todo_check,mcp__ws__todo_erase,mcp__ws__todo_clear,mcp__ws__todo_list,mcp__ws__todo_read,mcp__ws__todo_reorder,mcp__ws__workflow_state,mcp__ws__session_call_user" {
+	if got, _ := flagValue(args, "--allowedTools"); got != "mcp__ws__do,mcp__ws__doc,mcp__ws__convention_read,mcp__ws__studio_std_list,mcp__ws__studio_std_read,mcp__ws__studio_inspect,mcp__ws__studio_capture,mcp__ws__mailbox_send,mcp__ws__mailbox_recv,mcp__ws__mailbox_history,mcp__ws__mailbox_read,mcp__ws__mailbox_lookup_peers,mcp__ws__mailbox_workspace_peers,mcp__ws__mailbox_recipients,mcp__ws__compact,mcp__ws__agenda_set,mcp__ws__agenda_clear,mcp__ws__agenda_list,mcp__ws__todo_add,mcp__ws__todo_check,mcp__ws__todo_erase,mcp__ws__todo_clear,mcp__ws__todo_list,mcp__ws__todo_read,mcp__ws__todo_reorder,mcp__ws__workflow_state,mcp__ws__session_call_user" {
 		t.Fatalf("broad allow: %v", args)
 	}
 	got, _ := flagValue(args, "--settings")
@@ -139,7 +139,7 @@ func TestRigStudioCodexIsolatedToolConfig(t *testing.T) {
 		t.Fatal("inherited MCP remains enabled")
 	}
 	tools := servers["ws"].(map[string]any)["tools"].(map[string]any)
-	if len(tools) != len(RigStudioPreapprovedTools) || tools["convention.read"] == nil || tools["studio.inspect"] == nil || tools["studio.unpack"] != nil || tools["fs.write"] != nil {
+	if len(tools) != len(RigStudioPreapprovedTools) || tools["convention.read"] == nil || tools["studio.inspect"] == nil || tools["do"] == nil || tools["doc"] == nil || tools["studio.file_delete"] != nil || tools["studio.file_rename"] != nil || tools["studio.unpack"] != nil || tools["fs.write"] != nil {
 		t.Fatalf("broad native MCP approval: %v", tools)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func openTestMetaForUsage(t *testing.T) (*wsmeta.Store, string) {
@@ -37,7 +38,10 @@ func TestPlanUsageWerkBatchesDebouncedFlushAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Long debounce verifies writes do not hit SQLite per LineUsage event.
 	s.werkFlushDebounce = time.Hour
 
@@ -99,7 +103,10 @@ func TestPlanUsageWerkBatchesDebouncedFlushAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2 := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, reopened, snap2)
+	s2, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, reopened, snap2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer s2.close(ctx)
 
 	s2.mu.Lock()
@@ -120,36 +127,42 @@ func TestPlanUsageWerkBatchesDebouncedFlushAndReload(t *testing.T) {
 
 func TestPlanUsageWerkDebounceTimerFlushesAutomatically(t *testing.T) {
 	ctx := context.Background()
-	meta, dir := openTestMetaForUsage(t)
+	var watch atomic.Bool
+	committing := make(chan struct{}, 1)
+	meta := openUsageDailyMeta(t, wsmeta.Options{Observe: func(stage string) {
+		if stage == "before-commit" && watch.Load() {
+			select {
+			case committing <- struct{}{}:
+			default:
+			}
+		}
+	}})
+	dir := meta.Dir()
 	defer meta.Close()
 	snap, err := meta.Load(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.werkFlushDebounce = 25 * time.Millisecond
 	defer s.close(ctx)
 
+	watch.Store(true)
 	s.recordWerkUsage(WerkUsageDelta{
 		Provider: "openrouter", Model: "openai/gpt-5",
 		InputTokens: 400, OutputTokens: 80, CostUSD: 0.002, At: 5000,
 	})
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		loaded, err := meta.Load(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if row, ok := loaded.WerkModelUsage[wsmeta.WerkModelUsageKey{Provider: "openrouter", Model: "openai/gpt-5"}]; ok {
-			if row.InputTokens == 400 && row.OutputTokens == 80 {
-				return
-			}
-		}
-		time.Sleep(15 * time.Millisecond)
+	wstestutil.WaitSignal(t, "debounced werk transaction entered", committing)
+	loaded := usageDailyMetaSnapshot(t, meta)
+	row := loaded.WerkModelUsage[wsmeta.WerkModelUsageKey{Provider: "openrouter", Model: "openai/gpt-5"}]
+	if row.InputTokens != 400 || row.OutputTokens != 80 {
+		t.Fatalf("debounced row = %+v", row)
 	}
-	t.Fatal("debounced werk usage timer did not flush to wsmeta")
 }
 
 func TestPlanUsageWerkHistoryBucketsSingleTxFlushRetryAndAccountIsolation(t *testing.T) {
@@ -184,7 +197,10 @@ func TestPlanUsageWerkHistoryBucketsSingleTxFlushRetryAndAccountIsolation(t *tes
 	commitCalls.Store(0)
 
 	now := time.Date(2026, 11, 29, 4, 30, 0, 0, time.UTC)
-	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.now = func() time.Time { return now }
 	s.werkFlushDebounce = time.Hour
 	s.werkOpenAIClientID = "client-a"
@@ -313,7 +329,10 @@ func TestPlanUsageWerkHistoryBucketsSingleTxFlushRetryAndAccountIsolation(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2 := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, reopened, snap2)
+	s2, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, reopened, snap2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s2.now = func() time.Time { return now }
 	s2.werkOpenAIClientID = "client-a"
 	defer s2.close(ctx)

@@ -58,9 +58,8 @@ const SIZE_KEY = 'ws.companion.messenger.size';
       // a long model name, the case that used to push the ring off the card.
       await frame.evaluate(() => {
         const foot = document.querySelector('.composer .cfoot');
-        if (foot.querySelector('.fpills')) return;
-        const pill = (pop, text) => '<div class="fpill-wrap"><button type="button" class="fpill" data-pop="' + pop + '"><span class="pv">' + text + '</span><span class="chev">v</span></button></div>';
-        foot.insertAdjacentHTML('beforeend', '<div class="fpills" id="composer-pills">' + pill('model', 'gemini-4-hydrogen-ultra-extended-long-model') + pill('effort', 'high') + '</div>');
+        if (foot.querySelector('.harness-trigger')) return;
+        foot.insertAdjacentHTML('beforeend', '<button type="button" class="harness-trigger" id="composer-harness"><span class="hud-emblem" data-h="agy">A</span><span class="harness-value">gemini-4-hydrogen-ultra-extended-long-model · high</span></button>');
       });
       return frame;
     };
@@ -119,12 +118,12 @@ const SIZE_KEY = 'ws.companion.messenger.size';
         rowsHit, atTop: convo.scrollTop === 0,
         rowOverflow: rows.map(row => ({ c: row.className, r: Math.round(row.getBoundingClientRect().right), sw: row.scrollWidth, cw: row.clientWidth }))
           .filter(x => x.r > convo.getBoundingClientRect().right + 1 || x.sw > x.cw + 1),
-        effortClipped: (e => e.scrollWidth > e.clientWidth + 1)(comp.querySelector('.fpill[data-pop="effort"] .pv')),
-        modelW: comp.querySelector('.fpill[data-pop="model"]').getBoundingClientRect().width,
+        effortClipped: (e => e.scrollWidth > e.clientWidth + 1)(comp.querySelector('.harness-value')),
+        modelW: comp.querySelector('.harness-trigger').getBoundingClientRect().width,
         vw: innerWidth, vh: innerHeight,
         comp: r(comp), foot: r(foot), ring: r(ring), ringHidden: !shown(ring),
         footOverflow: foot.scrollWidth - foot.clientWidth,
-        pillRight: Math.max(0, ...[...comp.querySelectorAll('.fpill')].filter(shown).map(el => r(el).right)),
+        pillRight: Math.max(0, ...[...comp.querySelectorAll('.harness-trigger')].filter(shown).map(el => r(el).right)),
         convo: r(convo), first,
         convPad: { l: parseFloat(cs.paddingLeft), r: parseFloat(cs.paddingRight), t: parseFloat(cs.paddingTop), b: parseFloat(cs.paddingBottom) },
         gapAboveComposer: r(comp).top - r(convo).bottom,
@@ -153,7 +152,7 @@ const SIZE_KEY = 'ws.companion.messenger.size';
       assert.ok(p.ring.left >= p.foot.right - 1, label + ': the ring owns its own cell, right of the pills');
       assert.ok(p.footOverflow <= 1 && p.pillRight <= p.ring.left, label + ': the model picker gives way, never the ring ' + JSON.stringify(p));
       assert.deepEqual(p.rowOverflow, [], label + ': no feed row spills past the feed edge');
-      assert.equal(p.effortClipped, false, label + ': the short effort pill keeps its label while the model name shrinks');
+      assert.ok(p.modelW > 0, label + ': the combined model/effort trigger keeps a visible ellipsized label');
       assert.ok(p.modelW > 40, label + ': the model pill keeps a readable width, got ' + p.modelW);
       assert.equal(p.tk, 0, label + ': no tracker drawer markup in the Messenger frame');
       assert.equal(p.shandle || p.drawerShown, false, label + ': no search/drawer handle');

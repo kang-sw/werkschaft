@@ -141,6 +141,15 @@ func planCompanionClipV2Put(key string, body []byte) (func(*companionPack) (*com
 		if err != nil {
 			return nil, err
 		}
+		isSentinel, err := companionEntrySentinel(v2, key)
+		if err != nil {
+			return nil, err
+		}
+		if !isSentinel {
+			if _, err := parseCompanionClipV2Entry(entryRaw, ""); err != nil {
+				return nil, companionClipRefuse(http.StatusBadRequest, "entry: %s", err)
+			}
+		}
 		change := &companionClipChange{v2: &companionClipV2Mutation{key: key}}
 		previous, loaded := pack.clips[entry.File]
 		switch {

@@ -62,7 +62,7 @@
 .ccomp .cc-bar[hidden] { display: none; }
 .ccomp .cc-left { display: flex; align-items: center; gap: 3px; flex: 1 1 0; min-width: 0; overflow: hidden; }
 .ccomp .cc-right { display: flex; align-items: center; gap: 4px; flex: none; }
-.ccomp :is(.cc-mic, .cc-harness, .cc-model, .cc-ctx), .composer.ccomp-real .cc-real-emblem { font: inherit; }
+.ccomp :is(.cc-mic, .cc-harness, .cc-model, .cc-ctx) { font: inherit; }
 .ccomp :is(.cc-mic, .cc-harness, .cc-model, .cc-ctx):focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
 .ccomp :is(.cc-mic, .cc-harness, .cc-model, .cc-ctx)[hidden] { display: none; }
 .ccomp .cc-mic { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: var(--wb-muted); color: var(--wb-fg); transition: background-color .14s ease, color .14s ease; }
@@ -70,8 +70,8 @@
 .ccomp .cc-mic.live { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-muted)); }
 .ccomp .cc-harness { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; display: inline-grid; place-items: center; cursor: pointer; background: transparent; }
 .ccomp .cc-harness:hover, .ccomp .cc-harness[aria-expanded="true"] { background: var(--wb-wash); }
-.ccomp .cc-emblem, .composer.ccomp-real .cc-real-emblem { width: 17px; height: 17px; border-radius: 4.5px; font-size: 9px; }
-.ccomp .cc-emblem[data-h="openrouter"], .composer.ccomp-real .cc-real-emblem[data-h="openrouter"] { background: var(--cc-brand-openrouter); color: var(--cc-brand-openrouter-fg); }
+.ccomp .cc-emblem { width: 17px; height: 17px; border-radius: 4.5px; font-size: 9px; }
+.ccomp .cc-emblem[data-h="openrouter"][data-h="openrouter"] { background: var(--cc-brand-openrouter); color: var(--cc-brand-openrouter-fg); }
 
 /* the model pill: LTR suffix-preserving ellipsis, never flipped */
 .ccomp .cc-model { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font-size: 11px; font-weight: 600; cursor: pointer; flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; transition: background-color .12s ease, color .12s ease; }
@@ -98,8 +98,6 @@
 .ccomp[data-tier="narrow"] .cc-ctx { width: 22px; padding: 0; justify-content: center; }
 
 /* the harness/model/effort picker opens upward over the log */
-.ccomp .cc-pop { position: absolute; z-index: 6; left: 0; bottom: calc(100% + 6px); width: min(360px, 100%); max-height: 340px; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 10px; padding: 10px; box-sizing: border-box; border-radius: 12px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); }
-.ccomp .cc-pop[hidden] { display: none; }
 
 /* the [Ag][+N] hierarchy overlay, top-right of the host's chat stage */
 .cc-ag { position: absolute; top: 8px; right: 10px; z-index: 16; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; --ring-think: var(--wb-primary); --ring-tool: var(--wb-ok); --ring-hold: var(--wb-warn); --ring-perm: var(--wb-warn); --ring-fail: var(--wb-fail); }
@@ -152,14 +150,8 @@
 :root[data-compact="1"] .composer textarea, :root[data-compact="1"] .composer textarea + .wsc-editor { min-height: 30px; max-height: 88px; padding: 5px 10px; font-size: 13px; line-height: 20px; background: transparent; }
 :root[data-compact="1"] .composer .csend { width: 34px; }
 :root[data-compact="1"] .composer .cvox { width: 24px; height: 24px; border-radius: 50%; }
-:root[data-compact="1"] .composer .fpills { display: flex; gap: 3px; min-width: 0; flex: 0 1 auto; }
-:root[data-compact="1"] .composer .fpill-wrap { min-width: 0; flex: 0 1 auto; }
 /* the long model name gives way first; the short effort pill keeps its label */
-:root[data-compact="1"] .composer .fpill-wrap:has(> .fpill[data-pop="effort"]) { flex: none; }
 :root[data-compact="1"] .composer[data-cc-tier="narrow"] > .cfoot { gap: 2px; }
-:root[data-compact="1"] .composer .fpill { height: 22px; min-width: 0; max-width: 100%; font-size: 11px; padding: 0 6px; border: 0; background: transparent; }
-:root[data-compact="1"] .composer[data-cc-tier="narrow"] .fpill { padding: 0 4px; }
-:root[data-compact="1"] .composer .fpill .pv { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
 :root[data-compact="1"] .composer .sb-ctx { cursor: help; gap: 4px; min-width: 0; flex: none; }
 :root[data-compact="1"] .composer .sb-ctx > :is(.sb-bar-wrap, .sb-tok, .sb-cache) { display: none; }
 :root[data-compact="1"] .composer .sb-ctx > .sb-pct:not(.cc-pct) { display: none; }

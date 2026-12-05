@@ -68,6 +68,23 @@
 .conv-strip .gal-dot-icon.card { background: none; color: var(--wb-muted-fg); }
 .conv-strip .gal-dot.active .gal-dot-icon.card { color: var(--wb-primary); }
 .conv-strip .gal-dot > .tdot { position: absolute; top: -2px; right: -2px; box-shadow: 0 0 0 1.5px var(--wb-card); }
+.conv-strip .gal-dot[data-cv-right="board"] > .tdot { top: auto; bottom: -2px; }
+#bgal .gal-dots .gal-dot.page.has-unheld-asks::after,
+#bgal .gal-dot.main.has-unheld-asks::after,
+#conv-user-dots .conv-dot-wrap > .gal-dot.page.has-unheld-asks::after,
+#conv-right-group [data-cv-right="page"].has-unheld-asks::after,
+#conv-right-group [data-cv-right="board"].has-unheld-asks::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--wb-warn);
+  box-shadow: 0 0 0 1.5px var(--wb-card);
+  pointer-events: none;
+}
 .conv-strip .gal-dot.page { width: auto; min-width: 22px; min-height: 22px; padding: 0; border-radius: 999px; flex-direction: row; gap: 3px; }
 .conv-strip .gal-dot.page[data-multi="1"] { padding: 0 7px; border-radius: 14px; }
 .conv-strip .gal-dot.empty { width: 22px; height: 22px; }

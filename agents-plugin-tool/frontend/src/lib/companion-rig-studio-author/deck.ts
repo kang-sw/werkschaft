@@ -1,18 +1,26 @@
-// Pane ① Left AI Asset Deck: v2 clips, legacy v1 clips (+ inline Convert),
-// Pack Calibration & State Machine system entries, Roadmap slots, +New v2 Clip
-// inline creation, Explorer metadata summary, and bottom .vrm drop zone.
+// Pane ① Left AI Asset Deck: v2 clips, legacy v1 clips (per-row ⋯ → shared #popClip
+// with Convert / Delete), +New v2 Clip inline creation, Explorer metadata summary,
+// and bottom .vrm drop zone. Pack systems live behind the drawer tabs only.
 
 import { studioButton, studioNode, studioText } from "./inspector.ts";
-import type { DrawerMode, StudioBridge, StudioItem } from "./bridge.ts";
+import { getStudioPopoverLayer } from "./popover.ts";
+import type { StudioBridge, StudioItem } from "./bridge.ts";
 
 export interface DeckActions {
   selectClip(key: string): Promise<void>;
-  setDrawerMode(mode: DrawerMode): void;
   convertV1(key: string): Promise<void>;
   createNewV2(key: string): Promise<void>;
   openVrmModal(file?: File): void;
-  getSimStatus(): string;
   onError(error: unknown): void;
+}
+
+/** Which row-menu actions a deck clip offers: convert for authorable legacy v1 clips,
+ * delete for writable v2 clips when the host can delete. */
+export function deckClipActions(item: StudioItem, authorable: boolean, canDelete: boolean) {
+  return {
+    convert: item.kind === "clip" && authorable,
+    remove: item.kind === "clip-v2" && authorable && !item.readOnly && canDelete,
+  };
 }
 
 export interface StudioDeck {
@@ -46,9 +54,21 @@ export function mountStudioDeck(S: StudioBridge, actions: DeckActions): StudioDe
   const explorerCount = byId("explorerSummaryCount");
   const dropZone = byId("vrmDropZone");
 
+  const clipPanel = byId("popClip");
+  const clipConvert = byId<HTMLButtonElement>("popClipConvert");
+  const clipDelete = byId<HTMLButtonElement>("popClipDelete");
+  const clipDiv = byId("popClipDiv");
+
   let creating = false;
   let pendingDeleteKey = "";
   let deleteResetTimer = 0;
+  let menuKey = "";
+  let menuAnchor: HTMLElement | null = null;
+  // One shared row menu; each row's ⋯ opens it anchored to itself. Closing disarms delete.
+  const clipMenu = scroll && clipPanel ? getStudioPopoverLayer().register({
+    anchor: scroll, panel: clipPanel, align: "end", trigger: false,
+    onClose: () => clearDeleteConfirm(),
+  }) : null;
 
   function clearDeleteConfirm() {
     pendingDeleteKey = "";
@@ -136,66 +156,58 @@ export function mountStudioDeck(S: StudioBridge, actions: DeckActions): StudioDe
       if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(); }
     });
 
-    if (!isV2 && item.kind === "clip" && authorable) {
-      const conv = studioButton(studioText("js.companion.rig_studio.convert_v1_short"), () => {}, "rs-deck-act");
-      conv.title = studioText("js.companion.rig_studio.convert_v1_btn");
-      conv.addEventListener("click", ev => {
+    const actionsFor = deckClipActions(item, authorable, !!S.deleteClipFromPack);
+    if (actionsFor.convert || actionsFor.remove) {
+      const more = studioButton("⋯", () => {}, "rs-ib rs-deck-more");
+      more.setAttribute("aria-label", studioText("js.companion.rig_studio.drawer.clip_actions"));
+      more.setAttribute("aria-haspopup", "menu");
+      more.setAttribute("aria-expanded", "false");
+      more.addEventListener("click", ev => {
         ev.stopPropagation();
-        conv.disabled = true;
-        void actions.convertV1(item.key).catch(actions.onError).finally(() => { conv.disabled = false; });
+        if (menuKey !== item.key) clearDeleteConfirm();
+        menuKey = item.key; menuAnchor = more;
+        syncClipMenu();
+        clipMenu?.toggle(more);
       });
-      row.append(conv);
-    }
-
-    if (isV2 && authorable && !item.readOnly && S.deleteClipFromPack) {
-      const armed = pendingDeleteKey === item.key;
-      const del = studioButton(armed ? "?" : "×", () => {}, "rs-deck-del");
-      del.title = studioText(armed ? "js.companion.rig_studio.deck.delete_confirm" : "js.companion.rig_studio.drawer.delete_clip");
-      del.setAttribute("aria-label", del.title);
-      del.addEventListener("click", ev => {
-        ev.stopPropagation();
-        if (pendingDeleteKey !== item.key) {
-          clearDeleteConfirm();
-          pendingDeleteKey = item.key;
-          deleteResetTimer = window.setTimeout(() => { clearDeleteConfirm(); render(); }, 3500);
-          render();
-          return;
-        }
-        clearDeleteConfirm();
-        void S.deleteClipFromPack!(item).catch(actions.onError);
-      });
-      row.append(del);
+      more.addEventListener("keydown", ev => ev.stopPropagation());
+      row.append(more);
     }
     return row;
   }
 
-  function renderSystemRow(opts: {
-    key: string; badge: string; badgeCls: string; title: string; sub: string;
-    active: boolean; dirty?: boolean; onClick: () => void;
-  }): HTMLElement {
-    const btn = studioNode("button", "rs-deck-item" + (opts.active ? " rs-sel" : ""));
-    btn.type = "button";
-    btn.dataset.deckKey = opts.key;
-    const body = studioNode("div", "rs-deck-item-body");
-    const top = studioNode("div", "rs-deck-item-row");
-    top.append(studioNode("span", "rs-fmt " + opts.badgeCls, opts.badge), studioNode("span", "rs-deck-name", opts.title));
-    if (opts.dirty) top.append(studioNode("span", "rs-deck-dirty"));
-    body.append(top, studioNode("span", "rs-deck-sub", opts.sub));
-    btn.append(body);
-    btn.addEventListener("click", opts.onClick);
-    return btn;
+  function syncClipMenu() {
+    const item = state.items.get(menuKey);
+    const can = item ? deckClipActions(item, S.isPackAuthorable(state.packInfo).ok, !!S.deleteClipFromPack) : { convert: false, remove: false };
+    if (clipConvert) clipConvert.hidden = !can.convert;
+    if (clipDiv) clipDiv.hidden = !(can.convert && can.remove);
+    if (clipDelete) {
+      clipDelete.hidden = !can.remove;
+      clipDelete.textContent = studioText(pendingDeleteKey === menuKey ? "js.companion.rig_studio.deck.delete_confirm" : "js.companion.rig_studio.drawer.delete_clip");
+    }
   }
 
-  function renderRoadmapRow(title: string, sub: string): HTMLElement {
-    const row = studioNode("div", "rs-deck-item rs-roadmap");
-    row.setAttribute("aria-disabled", "true");
-    const body = studioNode("div", "rs-deck-item-body");
-    const top = studioNode("div", "rs-deck-item-row");
-    top.append(studioNode("span", "rs-fmt rs-fmt-muted", studioText("js.companion.rig_studio.coming_soon")), studioNode("span", "rs-deck-name", title));
-    body.append(top, studioNode("span", "rs-deck-sub", sub));
-    row.append(body);
-    return row;
-  }
+  clipConvert?.addEventListener("click", () => {
+    const key = menuKey;
+    clipMenu?.close();
+    if (!state.items.get(key)) return;
+    clipConvert.disabled = true;
+    void actions.convertV1(key).catch(actions.onError).finally(() => { clipConvert.disabled = false; });
+  });
+
+  clipDelete?.addEventListener("click", () => {
+    const item = state.items.get(menuKey);
+    if (!item || !S.deleteClipFromPack) return;
+    if (pendingDeleteKey !== item.key) {
+      clearDeleteConfirm();
+      pendingDeleteKey = item.key;
+      deleteResetTimer = window.setTimeout(() => { clearDeleteConfirm(); syncClipMenu(); }, 3500);
+      syncClipMenu();
+      return;
+    }
+    clearDeleteConfirm();
+    clipMenu?.close();
+    void S.deleteClipFromPack(item).catch(actions.onError);
+  });
 
   function render(): void {
     const authorable = S.isPackAuthorable(state.packInfo).ok;
@@ -241,51 +253,9 @@ export function mountStudioDeck(S: StudioBridge, actions: DeckActions): StudioDe
       sections.push(v1Sec);
     }
 
-    // 3. Pack Calibration & State Machine
-    if (state.packInfo) {
-      const sysSec = studioNode("div", "rs-deck-sec");
-      sysSec.append(sectionHeader(studioText("js.companion.rig_studio.deck.systems_section")));
-      const propCount = Object.keys(state.calibration?.props ?? {}).length;
-      sysSec.append(
-        renderSystemRow({
-          key: "__calibration__",
-          badge: "props",
-          badgeCls: "rs-fmt-cal",
-          title: studioText("js.companion.rig_studio.deck.calibration"),
-          sub: studioText("js.companion.rig_studio.deck.calibration_sub", propCount),
-          active: state.drawerMode === "calibration",
-          dirty: state.calibrationDirty,
-          onClick: () => actions.setDrawerMode("calibration"),
-        }),
-        renderSystemRow({
-          key: "__state_machine__",
-          badge: actions.getSimStatus() || "sm",
-          badgeCls: "rs-fmt-sm",
-          title: studioText("js.companion.rig_studio.deck.state_machine"),
-          sub: studioText("js.companion.rig_studio.deck.state_machine_sub"),
-          active: state.drawerMode === "sm",
-          onClick: () => actions.setDrawerMode("sm"),
-        }),
-      );
-      sections.push(sysSec);
-    }
-
-    // 4. Quiet Roadmap slots
-    const roadSec = studioNode("div", "rs-deck-sec");
-    roadSec.append(
-      sectionHeader(studioText("js.companion.rig_studio.deck.roadmap_section")),
-      renderRoadmapRow(
-        studioText("js.companion.rig_studio.deck.roadmap_puppeteer"),
-        studioText("js.companion.rig_studio.deck.roadmap_puppeteer_sub"),
-      ),
-      renderRoadmapRow(
-        studioText("js.companion.rig_studio.deck.roadmap_vrma"),
-        studioText("js.companion.rig_studio.deck.roadmap_vrma_sub"),
-      ),
-    );
-    sections.push(roadSec);
-
+    // Calibration and State Machine are reached only through the drawer tabs.
     scroll?.replaceChildren(...sections);
+    if (clipMenu?.isOpen() && !menuAnchor?.isConnected) clipMenu.close();
   }
 
   function flashItem(key: string): void {

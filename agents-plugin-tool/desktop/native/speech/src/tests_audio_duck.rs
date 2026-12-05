@@ -1,4 +1,6 @@
-use crate::audio_duck::{AudioDuckBackend, AudioDuckController, NullAudioDuckBackend, OutputState};
+use crate::audio_duck::{
+    AudioDuckBackend, AudioDuckController, DuckError, NullAudioDuckBackend, OutputState,
+};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -50,23 +52,23 @@ impl AudioDuckBackend for FakeAudioDuckBackend {
     fn output(&self, id: &str) -> Option<OutputState> {
         self.0.lock().unwrap().devices.get(id).cloned()
     }
-    fn set_volume(&self, id: &str, volume: f32) -> Result<(), ()> {
+    fn set_volume(&self, id: &str, volume: f32) -> Result<(), DuckError> {
         let mut state = self.0.lock().unwrap();
         if state.fail_volume {
-            return Err(());
+            return Err(DuckError::Unavailable);
         }
-        let device = state.devices.get_mut(id).ok_or(())?;
+        let device = state.devices.get_mut(id).ok_or(DuckError::Unavailable)?;
         assert!(device.volume_settable);
         device.volume = volume;
         state.writes.push((id.into(), "volume"));
         Ok(())
     }
-    fn set_muted(&self, id: &str, muted: bool) -> Result<(), ()> {
+    fn set_muted(&self, id: &str, muted: bool) -> Result<(), DuckError> {
         let mut state = self.0.lock().unwrap();
         if state.fail_mute {
-            return Err(());
+            return Err(DuckError::Unavailable);
         }
-        let device = state.devices.get_mut(id).ok_or(())?;
+        let device = state.devices.get_mut(id).ok_or(DuckError::Unavailable)?;
         assert!(device.mute_settable);
         device.muted = muted;
         state.writes.push((id.into(), "mute"));

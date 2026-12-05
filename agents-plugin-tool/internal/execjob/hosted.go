@@ -922,8 +922,12 @@ type HostedLaunch struct {
 	// Root is the session's root the call's session_key granted. Cwd has
 	// passed the lexical check against it.
 	Root, Cwd string
-	// ReadOnly requires the resolved cwd to remain inside the resolved root.
+	// ReadOnly requires the resolved cwd to remain inside the resolved root
+	// or one of ExtraRoots.
 	ReadOnly bool
+	// ExtraRoots are canonical parent-granted directories outside Root that
+	// the cwd may lie in (Reach.Roots).
+	ExtraRoots []string
 	// Argv is what runs; Argv[0] is resolved on Environ's PATH.
 	Argv []string
 	// Display is the command as the approval and the listing show it;
@@ -961,6 +965,11 @@ type HostedLaunch struct {
 	ApproveModel func(context.Context, HostedCall, bool) (explicit bool, err error)
 	// ModelAuthority checks the live model binding before a recorded launch.
 	ModelAuthority func() (immediate bool, err error)
+	// CurrentReach reads live grants from memory under LockExecAuthority.
+	// It must not acquire the admission guard again or the hosted job mutex.
+	CurrentReach func() Reach
+	// requestedPrograms preserves bare names before executable resolution.
+	requestedPrograms []string
 	// OnConvert runs once when a still-running job converts to async, before
 	// the job owes its completion notice, so a caller can make the exec id
 	// visible ahead of the first notice admission: the job is not eligible for
