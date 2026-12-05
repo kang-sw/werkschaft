@@ -37,6 +37,15 @@ func (slot *permissionSelection) reconcileStoredLevel() {
 }
 
 func (c *conv) rearmGrantLaunch() {
+	slot := c.r.permissionSlot(c.rec.ReplyID, c.dir)
+	slot.mu.Lock()
+	narrowed := slot.grantRecoveryNarrowed
+	slot.grantRecoveryNarrowed = false
+	slot.mu.Unlock()
+	if narrowed {
+		c.dirtyPermission = true
+	}
+
 	for _, g := range c.r.grantsOf(c.rec.ReplyID, c.dir).Active {
 		if g.Authority != "" && !g.Applied {
 			c.dirtyGrantLaunch = true
@@ -48,7 +57,32 @@ func (c *conv) rearmGrantLaunch() {
 // grantReason checks resident state under the target write lock and all ancestor
 // read locks, in descendant-first order. No profile, filesystem or store reads.
 func (r *Runner) grantReason(rec Record, g capabilityGrant) string {
-	by, hosted := r.memoryRecordOf(g.By)
+	return r.grantReasonWith(rec, g, r.grantRecordOf)
+}
+
+func (r *Runner) grantReasonWith(rec Record, g capabilityGrant, lookup func(string) (Record, bool)) string {
+	by, hosted := lookup(g.By)
+	if !hosted {
+		// Only an actual lead ancestor may use the detached-lead fallback.
+		// A missing worker record is not a detached lead.
+		validLead := false
+		seen := map[string]bool{rec.ReplyID: true}
+		for parent := rec.Parent; parent != nil && !seen[parent.ReplyID]; {
+			seen[parent.ReplyID] = true
+			if parent.Kind == ParentLead && parent.ReplyID == g.By {
+				validLead = true
+				break
+			}
+			ancestor, ok := lookup(parent.ReplyID)
+			if !ok {
+				break
+			}
+			parent = ancestor.Parent
+		}
+		if !validLead {
+			return GrantReasonGranterClosed
+		}
+	}
 	if hosted && by.ClosedAt != "" {
 		return GrantReasonGranterClosed
 	}
@@ -60,12 +94,12 @@ func (r *Runner) grantReason(rec Record, g capabilityGrant) string {
 			parent.Kind = ParentConversation
 		}
 	}
-	level, err := r.grantCeiling(parent)
+	level, err := r.grantCeilingWith(parent, lookup)
 	if err != nil || level.rank() < PermissionWorkdirWrite.rank() || g.Authority.rank() > level.rank() {
 		return GrantReasonGranterNarrowed
 	}
 	if g.Authority != "" && rec.Parent != nil {
-		ceiling, err := r.grantCeiling(*rec.Parent)
+		ceiling, err := r.grantCeilingWith(*rec.Parent, lookup)
 		if err != nil || g.Authority.rank() > ceiling.rank() {
 			return GrantReasonParentNarrowed
 		}
@@ -79,7 +113,7 @@ func (r *Runner) grantReason(rec Record, g capabilityGrant) string {
 		}
 		fits := root != "" && pathWithin(root, p.Path)
 		for _, own := range r.grantsOf(g.By, wsdashboard.SessionDir(r.opts.Dir, g.By)).Active {
-			if !r.granterLive(own.By) {
+			if issuer, ok := lookup(own.By); ok && issuer.ClosedAt != "" {
 				continue
 			}
 			for _, extra := range own.Paths {
