@@ -86,6 +86,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   let selectedSlot: GizmoSlot = "target";
   let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
   let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined, dragItem: StudioItem | undefined;
+  let gestureStep: readonly unknown[] | undefined, gestureAtS = 0, gestureCueOrdinal = -1;
   let eventWork: Promise<void> = Promise.resolve();
   let initialTabApplied = false;
   const gestureWaiters: (() => void)[] = [];
@@ -203,6 +204,12 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     driver.manual(); simulator.stop();
     clearTimeout(saveTimer); gesture = true;
     gestureItem = item; gestureBase = item.clip ?? undefined;
+    gestureStep = selectedStep >= 0 ? item.clip?.steps[selectedStep] : undefined;
+    gestureAtS = Math.round(state.playTime * 1000) / 1000;
+    const group = item.clip ? selectTimelineGroup(groupTimeline(item.clip), gestureAtS) : undefined;
+    const identity = gestureStep ? cueIdentity(gestureStep) : "";
+    gestureCueOrdinal = identity && group ? group.cues.filter(cue => cueIdentity(item.clip!.steps[cue.stepIndex]!) === identity)
+      .findIndex(cue => cue.stepIndex === selectedStep) : -1;
     history.beginTx({ kind: "item", key: item.key });
     authoring.beginEdit();
   }
@@ -215,10 +222,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         const path = formatASTPath(chip.path), previous = before.get(path);
         if (previous !== undefined && previous !== chip.value) tweaks.push({ path, before: previous, after: chip.value, at: new Date().toISOString() });
       }
-      recordWrappedOffsetTweaks(gestureBase, gestureItem.clip);
+      recordWrappedOffsetTweaks(gestureItem.clip, gestureStep, gestureAtS, gestureCueOrdinal);
       if (tweaks.length > 16) tweaks.splice(0, tweaks.length - 16);
     }
-    gestureItem = undefined; gestureBase = undefined;
+    gestureItem = undefined; gestureBase = undefined; gestureStep = undefined; gestureAtS = 0; gestureCueOrdinal = -1;
     gesture = false; history.commitTx();
     gestureWaiters.splice(0).forEach(resolve => resolve()); S.syncTopBar();
     S.renderTimeline(); release();
@@ -343,28 +350,41 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (selectedStep >= 0 && !group?.cues.some(cue => cue.stepIndex === selectedStep)) selectedStep = -1;
   }
 
-  function recordWrappedOffsetTweaks(beforeDocument: ClipV2Document, afterDocument: ClipV2Document) {
+  function cueIdentity(step: readonly unknown[]): string {
+    return JSON.stringify([step[0], step[1]]);
+  }
+
+  function recordWrappedOffsetTweaks(afterDocument: ClipV2Document, editedStep: readonly unknown[] | undefined,
+      editedAtS: number, editedCueOrdinal: number) {
     const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
     const vector = (value: unknown): value is [number, number, number] => Array.isArray(value) && value.length === 3 &&
       value.every(component => typeof component === "number" && Number.isFinite(component));
-    const beforeOffsets = beforeDocument.steps.flatMap(step => {
-      const options = stepOptions(step);
-      return options && Object.hasOwn(options.value, "offset") ? [options.value.offset] : [];
+    if (!editedStep) return;
+    const beforeOptions = stepOptions(editedStep);
+    const beforeOffset = beforeOptions?.value.offset;
+    if (!beforeOptions || !Object.hasOwn(beforeOptions.value, "offset")) return;
+    const identity = cueIdentity(editedStep);
+    const group = groupTimeline(afterDocument).find(candidate => candidate.atS === editedAtS);
+    const candidates = (group?.cues ?? []).filter(cue => {
+      const step = afterDocument.steps[cue.stepIndex];
+      const options = step ? stepOptions(step) : undefined;
+      const offset = options?.value.offset;
+      return !!step && cueIdentity(step) === identity && options && Object.hasOwn(options.value, "offset") &&
+        Array.isArray(offset) && offset[0] === "add" && offset.length === 3 && vector(offset[2]) && equal(offset[1], beforeOffset);
     });
-    afterDocument.steps.forEach((afterStep, stepIndex) => {
-      const afterOptions = stepOptions(afterStep);
-      if (!afterOptions || !Object.hasOwn(afterOptions.value, "offset")) return;
-      const afterOffset = afterOptions.value.offset;
-      if (!Array.isArray(afterOffset) || afterOffset[0] !== "add" || afterOffset.length !== 3 || !vector(afterOffset[2]) ||
-          !beforeOffsets.some(beforeOffset => equal(afterOffset[1], beforeOffset))) return;
-      // An existing trailing add keeps its AST paths, so the ordinary exact-path
-      // diff already records it; only a newly introduced wrapper needs fallback paths.
-      if (beforeOffsets.some(beforeOffset => Array.isArray(beforeOffset) && beforeOffset[0] === "add" &&
-          equal(beforeOffset[1], afterOffset[1]))) return;
-      const offsetPath = ["steps", stepIndex, afterOptions.index, "offset"] as const;
-      afterOffset[2].forEach((value, index) => {
-        if (value !== 0) tweaks.push({ path: formatASTPath([...offsetPath, 2, index]), before: 0, after: value, at: new Date().toISOString() });
-      });
+    const candidate = candidates[editedCueOrdinal >= 0 ? editedCueOrdinal : 0];
+    if (!candidate) return;
+    const stepIndex = candidate.stepIndex;
+    const afterStep = afterDocument.steps[stepIndex]!;
+    const afterOptions = stepOptions(afterStep), afterOffset = afterOptions?.value.offset;
+    if (!afterOptions || !Object.hasOwn(afterOptions.value, "offset") || !Array.isArray(afterOffset) ||
+        afterOffset[0] !== "add" || afterOffset.length !== 3 || !vector(afterOffset[2]) || !equal(afterOffset[1], beforeOffset)) return;
+    // An existing trailing add keeps its AST paths, so the ordinary exact-path
+    // diff already records it; only a newly introduced wrapper needs fallback paths.
+    if (Array.isArray(beforeOffset) && beforeOffset[0] === "add" && beforeOffset.length === 3 && vector(beforeOffset[2])) return;
+    const offsetPath = ["steps", stepIndex, afterOptions.index, "offset"] as const;
+    afterOffset[2].forEach((value, index) => {
+      if (value !== 0) tweaks.push({ path: formatASTPath([...offsetPath, 2, index]), before: 0, after: value, at: new Date().toISOString() });
     });
   }
 
