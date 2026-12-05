@@ -153,6 +153,7 @@ function createMainWindow() {
   }
 
   wireContents(host.contents, true);
+  bridges?.attachAudioDuck(window);
   window.on('page-title-updated', (event) => event.preventDefault());
   window.on('close', (event) => {
     if (state.quitting) return;
@@ -225,6 +226,7 @@ function openSecondary(url) {
   state.secondaries.add(window);
   wireContents(window.webContents, false);
   window.on('page-title-updated', (event) => event.preventDefault());
+  bridges?.attachAudioDuck(window);
   window.on('closed', () => state.secondaries.delete(window));
   window.loadURL(url).catch(() => {}).finally(() => {
     if (!alive(window)) return;
@@ -465,6 +467,22 @@ function menuAction(id, focused) {
   const { MENU } = trayMenu;
   switch (id) {
     case MENU.CHECK_UPDATES: menuCheck(); break;
+    case MENU.RELOAD:
+    case MENU.FORCE_RELOAD: {
+      const window = focused || BrowserWindow.getFocusedWindow?.();
+      if (window && !alive(window)) break;
+      const secondary = window && window !== state.main?.window;
+      // Use the menu accelerator for cards too: a second before-input-event
+      // reload handler would also need to suppress this native menu action.
+      const card = !secondary && state.main?.cards?.focusedContents();
+      const contents = secondary ? window.webContents : card || mainContents();
+      if (!contents || contents.isDestroyed()) break;
+      if (!secondary && !card && navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard) {
+        connect('connect', { reload: true });
+      } else if (id === MENU.FORCE_RELOAD) contents.reloadIgnoringCache();
+      else contents.reload();
+      break;
+    }
     case MENU.RETRY: connect('connect', { reload: true }); break;
     case MENU.REPLACE_DAEMON: connect('replace'); break;
     case MENU.COPY_LOGIN: copyLoginLink(); break;
@@ -535,6 +553,16 @@ function isDashboardSender(event) {
   const frame = event && event.senderFrame;
   if (!frame || !mainContents() || event.sender !== mainContents()) return false;
   return policy.isDashboardFrame({ isMainWindow: true, isMainFrame: !frame.parent, frameUrl: frame.url, pin: state.pin });
+}
+
+function isAudioDuckSender(event) {
+  const frame = event?.senderFrame;
+  if (!frame || !alive(event.sender) || frame !== event.sender.mainFrame) return false;
+  return policy.isAudioDuckFrame({
+    isMainWindow: event.sender === mainContents(),
+    isSecondaryWindow: [...state.secondaries].some(w => alive(w) && w.webContents === event.sender),
+    isMainFrame: !frame.parent, frameUrl: frame.url, pin: state.pin,
+  });
 }
 
 function registerLocalPreload(ses) {
@@ -614,7 +642,7 @@ async function start() {
   const native = optional('native-bridges');
   if (native) {
     bridges = native.installNativeBridges({
-      ipcMain, isDashboardSender, getMainWindow: mainHandle, runtime, updater, cards, speech, audioDuck,
+      ipcMain, isDashboardSender, isAudioDuckSender, getMainWindow: mainHandle, runtime, updater, cards, speech, audioDuck,
       Notification, clipboard, shell, dialog, nativeImage, app, dock: app.dock, platform: PLATFORM, aumid: identity.AUMID, paths, log,
       timers: { setTimeout, clearTimeout }, iconPath: ICON,
       onTheme: (theme) => { if (state.main && state.main.strip) state.main.strip.setTheme(theme); },

@@ -157,6 +157,7 @@ func excludeEntries(t *testing.T, root string) int {
 func TestWhiteboardToolsAdvertiseMinimalSchema(t *testing.T) {
 	useLeadProfile(t)
 	s := NewServer(t.TempDir(), "test")
+	ordinaryToolInventory(t, s)
 	var resp struct {
 		Result struct {
 			Tools []struct {
@@ -190,8 +191,8 @@ func TestWhiteboardToolsAdvertiseMinimalSchema(t *testing.T) {
 				t.Fatalf("%s commands must be a string: %v", tool.Name, commands)
 			}
 		case "whiteboard.query":
-			if strings.Join(names, ",") != "payload,session_key" {
-				t.Fatalf("%s advertises %v, want only session_key and payload", tool.Name, names)
+			if strings.Join(names, ",") != "body,closed,depth,entries,entry,fields,id,ids,kind,last,panel,payload,session_key,since,status,text,topic" {
+				t.Fatalf("%s advertises %v, want query filters plus session_key and legacy payload", tool.Name, names)
 			}
 			if payload, _ := props["payload"].(map[string]any); payload["type"] != "object" || payload["properties"] != nil {
 				t.Fatalf("%s payload must be an opaque object: %v", tool.Name, payload)
@@ -212,6 +213,7 @@ func TestToolDescriptionsNameRuntimeNamespace(t *testing.T) {
 	useLeadProfile(t)
 	t.Setenv(envNamespace, "wsflow")
 	s := NewServer(t.TempDir(), "test")
+	ordinaryToolInventory(t, s)
 	var resp struct {
 		Result struct {
 			Tools []struct {

@@ -199,7 +199,9 @@ func TestServeStdioDefaultsToLeadToolsWithoutRootAuthorityDetection(t *testing.T
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	var out bytes.Buffer
-	if err := NewServer(root, "test").ServeStdio(context.Background(), strings.NewReader(
+	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
+	if err := server.ServeStdio(context.Background(), strings.NewReader(
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`+"\n",
 	), &out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
@@ -402,6 +404,7 @@ func TestKeyedScopeGatesRestrictedTools(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	leafKey, err := server.sessions.mint(root, roleLeaf, "")
 	if err != nil {
 		t.Fatalf("mint leaf key: %v", err)
@@ -461,6 +464,7 @@ func TestExplicitAllowedToolsCannotBypassEffectiveRole(t *testing.T) {
 	t.Setenv("WS_MCP_ALLOWED_TOOLS", "runtime.read,config.list")
 
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	leafKey, err := server.sessions.mint(root, roleLeaf, "")
 	if err != nil {
 		t.Fatalf("mint leaf key: %v", err)
@@ -706,6 +710,7 @@ func TestPathGenerateAdvertisesAndAllocatesPlanPaths(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	listResp := callToolsList(t, server)
 	kindProperty, _ := toolPropertiesByName(t, listResp, "path.generate")["kind"].(map[string]any)
 	enumValues, _ := kindProperty["enum"].([]any)
@@ -891,6 +896,7 @@ func TestServeStdioToolsListAndCall(t *testing.T) {
 
 	var out bytes.Buffer
 	server := NewServer(root, "test")
+	ordinaryToolInventory(t, server)
 	if err := serveStdioWithSession(t, server, root, input, &out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
 	}

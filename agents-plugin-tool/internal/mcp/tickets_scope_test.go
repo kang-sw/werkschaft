@@ -358,6 +358,7 @@ func TestTicketsQueryPaginationRejectsInvalidDiscoveryArguments(t *testing.T) {
 func TestTicketsQueryPaginationSchemaDocumentsContract(t *testing.T) {
 	useLeadProfile(t)
 	server := NewServer(t.TempDir(), "test")
+	ordinaryToolInventory(t, server)
 	list := callToolsList(t, server)
 	properties := toolPropertiesByName(t, list, "tickets.query")
 

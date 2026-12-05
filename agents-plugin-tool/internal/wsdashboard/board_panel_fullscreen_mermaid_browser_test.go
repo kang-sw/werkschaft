@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,6 +57,12 @@ Trailing beat text stays visible.
 </v:beat>
 </v:article>
 </ws:view>`
+	updatedPanelMarkdown := strings.Replace(panelMarkdown, "A[Start] --> B[End]", "A[Updated] --> B[End]", 1)
+	updatedPanelMarkdown = strings.Replace(updatedPanelMarkdown, "Surrounding beat prose after diagram.", "Updated panel marker stays live.", 1)
+	popupPanelMarkdown := strings.Replace(updatedPanelMarkdown, "Updated panel marker stays live.", "Updated panel marker stays live again.", 1)
+	deferredPanelMarkdown := strings.Replace(updatedPanelMarkdown, "Updated panel marker stays live.", "Deferred panel marker stays pending.", 1)
+	topicCardPanelMarkdown := strings.Replace(updatedPanelMarkdown, "Updated panel marker stays live.", "Topic card update remains pending.", 1)
+	panelUpdates := []string{updatedPanelMarkdown, popupPanelMarkdown, deferredPanelMarkdown, topicCardPanelMarkdown}
 
 	st := &wswhiteboard.State{
 		Seq: 1,
@@ -83,9 +90,43 @@ Trailing beat text stays visible.
 
 	mermaidName, mermaidData := wswhiteboard.MermaidAsset()
 	katexName, katexData := wswhiteboard.KaTeXAsset()
+	var mu sync.Mutex
+	var conn *websocket.Conn
+	var topics boardTopicState
+	updateIndex := 0
+	renderBoard := func() (renderedRegion, error) {
+		wbView := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "wbfull"})
+		wbView.Lang = "en"
+		wbReg, err := wswhiteboard.RenderRegions(wbView)
+		if err != nil {
+			return renderedRegion{}, err
+		}
+		hView := historyView(ring, "", PageContent{}, sessionLookup{})
+		v := SessionView{
+			ReplyID:          "wbfull",
+			Label:            "board-panel-fullscreen",
+			Adapter:          true,
+			Live:             true,
+			HasBoard:         true,
+			BoardIncarnation: "2026-12-02T00:00:00Z",
+			Seq:              st.Seq,
+			Board:            wbReg.Board,
+			Panels:           wbReg.Panels,
+			Conversation:     hView.Conversation,
+			Lang:             "en",
+			Theme:            "dark",
+		}
+		regions, err := renderSessionRegions(v, nil)
+		if err != nil {
+			return renderedRegion{}, err
+		}
+		return regions[regionBoard], nil
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/s/wbfull", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		wbView := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "wbfull"})
 		wbView.Lang = "en"
 		wbReg, err := wswhiteboard.RenderRegions(wbView)
@@ -122,10 +163,47 @@ Trailing beat text stays visible.
 		fmt.Fprint(w, page)
 	})
 	mux.Handle("/s/wbfull/events", websocket.Handler(func(c *websocket.Conn) {
+		mu.Lock()
+		conn = c
+		region, err := renderBoard()
+		if err == nil {
+			next := splitBoardTopics(string(region.HTML))
+			name, data := topics.event(region, next)
+			err = websocket.JSON.Send(c, map[string]any{"event": name, "data": data})
+			topics.previous = next
+		}
+		mu.Unlock()
+		if err != nil {
+			return
+		}
 		var msg string
 		for websocket.Message.Receive(c, &msg) == nil {
 		}
 	}))
+	mux.HandleFunc("/s/wbfull/update", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method != http.MethodPost || conn == nil {
+			http.Error(w, "live stream is not connected", http.StatusBadRequest)
+			return
+		}
+		st.Seq++
+		st.Topics[0].Changed = st.Seq
+		st.Topics[0].Entries[0].Text = panelUpdates[updateIndex]
+		updateIndex++
+		region, err := renderBoard()
+		if err == nil {
+			next := splitBoardTopics(string(region.HTML))
+			name, data := topics.event(region, next)
+			err = websocket.JSON.Send(conn, map[string]any{"event": name, "data": data})
+			topics.previous = next
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/s/wbfull/terminals", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"terminals":[],"folders":{"worktree":"/work","root":"/repo"}}`)

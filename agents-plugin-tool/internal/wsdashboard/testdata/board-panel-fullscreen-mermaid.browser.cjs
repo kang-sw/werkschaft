@@ -3,7 +3,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const base = process.argv[2];
 
-async function assertMermaidArticleState(frame, label, { expectMax, minWidth }) {
+async function assertMermaidArticleState(frame, label, { expectMax, minWidth, marker = 'Surrounding beat prose after diagram.' }) {
   const snap = await frame.evaluate(() => {
     const pick = (el) => {
       if (!el) return null;
@@ -67,7 +67,7 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth }) 
     assert(beat.w >= minWidth, `${label}: beat width ${beat.w} < ${minWidth}`);
     assert(beat.h >= 200, `${label}: beat height ${beat.h} < 200`);
   }
-  assert(snap.beats[0].text.includes('Surrounding beat prose after diagram.'), `${label}: beat 1 prose`);
+  assert(snap.beats[0].text.includes(marker), `${label}: beat 1 prose`);
   assert(snap.beats[1].text.includes('Trailing beat text stays visible.'), `${label}: beat 2 prose`);
 
   for (const d of snap.shells) {
@@ -108,7 +108,7 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth }) 
     await page.goto(base + '/s/wbfull');
     await page.waitForSelector('details.entry-panel iframe.doc-frame');
 
-    const frame = await (await page.locator('details.entry-panel iframe.doc-frame').elementHandle()).contentFrame();
+    let frame = await (await page.locator('details.entry-panel iframe.doc-frame').elementHandle()).contentFrame();
     await frame.waitForFunction(() => document.querySelectorAll('.wsv-mmd-svg svg').length === 2);
 
     await assertMermaidArticleState(frame, 'before-max', { expectMax: false, minWidth: 400 });
@@ -124,6 +124,63 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth }) 
 
     await assertMermaidArticleState(frame, 'during-max', { expectMax: true, minWidth: 900 });
 
+    // A live board update replaces the fullscreen panel without waiting for
+    // the update pill and keeps the Mermaid frame in its maximized size.
+    assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
+    await page.waitForFunction(() => document.querySelector('details.entry-panel[data-max]'));
+    await page.frameLocator('details.entry-panel iframe.doc-frame').locator('body').waitFor({ state: 'attached' });
+    await page.frameLocator('details.entry-panel iframe.doc-frame').locator('body').waitFor({ state: 'visible' });
+    await page.frameLocator('details.entry-panel iframe.doc-frame').getByText('Updated panel marker stays live.').waitFor({ state: 'attached' });
+    await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
+    const updatedFrame = await (await page.locator('details.entry-panel iframe.doc-frame').elementHandle()).contentFrame();
+    frame = updatedFrame;
+    await updatedFrame.waitForFunction(() => document.documentElement.hasAttribute('data-wb-max'));
+    await updatedFrame.waitForFunction(() => document.body.textContent.includes('Updated panel marker stays live.'));
+    await updatedFrame.waitForFunction(() => {
+      const vp = document.querySelector('.wsv-cam-viewport');
+      return vp && vp.getBoundingClientRect().width >= 900;
+    });
+    assert.equal(await page.locator('.wb-oq-top .oq-updates:visible').count(), 0, 'fullscreen panel update bypasses the update pill');
+
+    // The real unified selection-note popup must retain its draft, mention,
+    // open state, and editor focus while the maximized panel morphs.
+    await updatedFrame.locator('body').evaluate(() => {
+      const node = document.body.querySelector('p'), text = node && node.firstChild;
+      if (!text) throw new Error('panel selection text missing');
+      const range = document.createRange();
+      range.setStart(text, 0); range.setEnd(text, Math.min(8, text.length));
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    });
+    await page.locator('.wbsel-chip').waitFor({ state: 'visible' });
+    await page.locator('[data-wbsel-memo]').dispatchEvent('click');
+    const popup = page.locator('.bpc-pop');
+    await popup.waitFor({ state: 'visible' });
+    const editor = page.locator('.bpc-flow .wsc-editor, .bpc-flow textarea:visible').first();
+    await editor.fill('fullscreen draft with mention');
+    await page.evaluate(() => {
+      const p = window.BoardPopupComposer.shared(), h = p.getEditorHandle();
+      if (!h || typeof h.setMentions !== 'function') throw new Error('unified editor mention bridge missing');
+      h.setMentions([{ id: 'fixture-mention', label: 'fixture mention' }]);
+    });
+    const popupBefore = await page.evaluate(() => {
+      const p = window.BoardPopupComposer.shared(), h = p.getEditorHandle(), e = p.getEditorElement();
+      return { open: p.isOpen(), text: p.getValue(), mentions: h.getMentions(), focused: e === document.activeElement || e.contains(document.activeElement) };
+    });
+    assert.equal(popupBefore.open, true);
+    assert.equal(popupBefore.text, 'fullscreen draft with mention');
+    assert.equal(popupBefore.mentions.length, 1);
+    assert.equal(popupBefore.focused, true);
+    assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
+    await page.frameLocator('details.entry-panel iframe.doc-frame').getByText('Updated panel marker stays live again.').waitFor({ state: 'attached' });
+    await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
+    const popupAfter = await page.evaluate(() => {
+      const p = window.BoardPopupComposer.shared(), h = p.getEditorHandle(), e = p.getEditorElement();
+      return { open: p.isOpen(), text: p.getValue(), mentions: h.getMentions(), focused: e === document.activeElement || e.contains(document.activeElement), max: !!document.querySelector('details.entry-panel[data-max]') };
+    });
+    assert.deepEqual(popupAfter, { open: true, text: 'fullscreen draft with mention', mentions: [{ id: 'fixture-mention', label: 'fixture mention' }], focused: true, max: true }, 'fullscreen morph preserves the unified popup');
+    frame = await (await page.locator('details.entry-panel iframe.doc-frame').elementHandle()).contentFrame();
+    await popup.locator('.bpc-close').dispatchEvent('click');
+
     // Un-maximize panel
     await page.locator('details.entry-panel > summary > .d-min').click();
     await page.waitForFunction(() => !document.querySelector('details.entry-panel').hasAttribute('data-max'));
@@ -134,7 +191,20 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth }) 
       return w >= 400 && w < 900;
     });
 
-    await assertMermaidArticleState(frame, 'after-unmax', { expectMax: false, minWidth: 400 });
+    await assertMermaidArticleState(frame, 'after-unmax', { expectMax: false, minWidth: 400, marker: 'Updated panel marker stays live again.' });
+
+    // Leaving fullscreen restores the normal exposed-panel deferral.
+    assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
+    await page.waitForFunction(() => [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(b => !b.hidden));
+    await page.locator('.wb-oq-top .oq-updates:visible').click();
+    await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
+
+    // A maximized topic card is not an individual panel exemption.
+    await page.locator('section.topic > .tophead .d-max').dispatchEvent('click');
+    await page.waitForFunction(() => document.querySelector('section.topic[data-max]'));
+    assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
+    await page.waitForFunction(() => [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(b => !b.hidden));
+    assert.equal(await page.locator('section.topic[data-max]').count(), 1, 'topic card remains maximized while its update is pending');
     assert.deepEqual(errors, [], 'unexpected console/page errors: ' + JSON.stringify(errors));
   } finally {
     await browser.close();

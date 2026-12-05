@@ -242,7 +242,7 @@ async function runTheme(browser, theme) {
     assert.ok(metadata.width >= 18 && metadata.width <= 20);
     assert.ok(Math.abs(metadata.width - metadata.height) <= 1);
     assert.ok(parseFloat(metadata.radius) >= metadata.height / 2);
-    await frame.locator('#bcol .topic[data-topic="design"] .t-fold').click();
+    await frame.locator('#bcol .topic[data-topic="design"] .topic-state').click();
     await frame.waitForFunction(() => document.querySelector('#bcol .topic[data-topic="design"]').dataset.size === 'fold');
     await badge.click();
     await frame.waitForFunction(() => document.querySelector('#bcol .topic[data-topic="design"]').dataset.size !== 'fold');

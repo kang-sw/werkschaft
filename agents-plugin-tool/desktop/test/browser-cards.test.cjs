@@ -489,3 +489,20 @@ test('state event shapes are exactly what browser.rs sent', () => {
     'closed:id,event,reason',
   ]);
 });
+
+test('focusedContents selects only a live shown focused browser view', () => {
+  const t = setup();
+  t.open('a');
+  t.open('b');
+  const [a, b] = t.views.map(v => v.webContents);
+  a.isFocused = () => false;
+  b.isFocused = () => true;
+  assert.equal(t.cards.focusedContents(), b);
+  b.destroyed = true;
+  assert.equal(t.cards.focusedContents(), null);
+  a.isFocused = () => true;
+  assert.equal(t.cards.focusedContents(), a);
+  t.run('setVisible', { id: 'a', visible: false });
+  assert.equal(t.cards.focusedContents(), null);
+  t.cards.closeAll();
+});

@@ -150,7 +150,7 @@ function makeMiniDOM() {
 
 function rowHTML(rid, asks, showDot) {
   const dot = showDot ? '<span class="qbn"><svg class="i"><use href="#i-rail-ask"/></svg><span class="d-qbn-sub">×' + showDot + '</span></span>' : '';
-  return `<div class="rs" data-rid="${rid}" data-asks="${asks}"><a class="rl" href="/s/${rid}">${dot}<span class="rid">${rid}</span></a><template class="shp-source">hover</template></div>`;
+  return `<div class="rs" data-rid="${rid}" data-asks="${asks}"><a class="rl" href="/s/${rid}"><span class="rid">${rid}</span></a><a class="drtail" href="/s/${rid}">${dot}<span class="drslot"></span></a><template class="shp-source">hover</template></div>`;
 }
 
 function railHTML(headerCount, rowsHTML) {

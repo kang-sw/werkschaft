@@ -66,6 +66,14 @@
 .csend:hover:hover { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); }
 .csend:focus-visible:focus-visible { outline: 1.5px solid var(--wb-primary); }
 .csend .i .i { width: 17px; height: 17px; }
+/* Busy-session dual action: a finite pointer-hold fill, never an idle animation. */
+@keyframes ws-csend-hold-fill { from { width: 0%; } to { width: 100%; } }
+.csend.ws-csend-hold-active { position: relative; isolation: isolate; overflow: hidden; }
+.csend.ws-csend-hold-active::before { content: ""; position: absolute; inset: 0; z-index: 0; width: 100%; background: color-mix(in srgb, var(--wb-primary) 28%, transparent); animation: ws-csend-hold-fill 750ms linear 1 forwards; pointer-events: none; }
+.csend.ws-csend-hold-active > * { position: relative; z-index: 1; }
+.csend.ws-csend-hold-armed { color: var(--wb-warn-ink, var(--wb-warn)); background: color-mix(in srgb, var(--wb-warn) 18%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-warn) 72%, transparent); }
+.csend.ws-csend-hold-armed::before { background: color-mix(in srgb, var(--wb-warn) 30%, transparent); }
+@media (prefers-reduced-motion: reduce) { .csend.ws-csend-hold-active::before { animation-duration: 1ms; } }
 /* Variant B temporary multiline send button: 2-row stack + sibling corner revert */
 .csend.is-multiline { width: 48px; padding: 3px 3px; flex-direction: column; gap: 2px; background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 48%, transparent); }
 .csend.is-multiline:hover { background: color-mix(in srgb, var(--wb-primary) 30%, var(--wb-card)); }

@@ -2279,3 +2279,39 @@ test('native multi-pause suffix dedup, punctuation-only guard, consecutive sessi
   assert.equal(fbEnv.ctext.value, '캡슐 완료');
   fbHandle.destroy();
 });
+
+test('nested audio duck relay retains tokens and restores on ancestor detach and host lifecycle', async () => {
+  for (const exit of ['outer', 'inner', 'blur', 'pagehide', 'beforeunload']) {
+    const top = makeVoiceEnv(), middle = makeVoiceEnv(), child = makeVoiceEnv();
+    const outer = new ElementStub('iframe'), inner = new ElementStub('iframe');
+    const blocked = new ElementStub('iframe');
+    Object.defineProperty(blocked, 'contentDocument', { get() { throw new Error('cross origin'); } });
+    top.body.appendChild(blocked);
+    outer.contentWindow = middle.window; outer.contentDocument = middle.doc;
+    inner.contentWindow = child.window; inner.contentDocument = child.doc;
+    top.body.appendChild(outer); middle.body.appendChild(inner);
+    const calls = [];
+    top.window.werkschaftAudioDuck = {
+      duck(p) { calls.push(['duck', p]); return { ok: true, token: 37 }; },
+      heartbeat(t) { calls.push(['heartbeat', t]); return { ok: true }; },
+      restore(t) { calls.push(['restore', t]); return { ok: true }; }
+    };
+    const host = top.window.WsVoiceAudioDuck.create({ window: top.window, document: top.doc, isTop: true });
+    child.window.top = { postMessage(data, origin) { top.window.dispatchEvent({ type: 'message', source: child.window, origin, data }); } };
+    child.window.postMessage = (data, origin) => child.window.dispatchEvent({ type: 'message', source: child.window.top, origin, data });
+    const relay = child.window.WsVoiceAudioDuck.create({ window: child.window, document: child.doc, isTop: false });
+    assert.equal((await relay.duck(12)).token, 37);
+    await relay.heartbeat(37);
+    await relay.restore(37);
+    assert.deepEqual(calls, [['duck', 12], ['heartbeat', 37], ['restore', 37]]);
+    await relay.duck(4);
+    if (exit === 'outer' || exit === 'inner') {
+      const frame = exit === 'outer' ? outer : inner;
+      frame.isConnected = false; frame.remove();
+      top.observers.forEach(o => o.trigger());
+    } else top.window.dispatchEvent({ type: exit });
+    assert.deepEqual(calls.at(-1), ['restore', 37], exit);
+    assert.equal(calls.filter(c => c[0] === 'restore').length, 2);
+    relay.destroy(); host.destroy();
+  }
+});

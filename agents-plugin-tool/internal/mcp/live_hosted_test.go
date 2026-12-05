@@ -271,7 +271,10 @@ func TestHostedLiveBusyTurnFlushesEachHeartbeat(t *testing.T) {
 	}
 	clock.Add((30 * time.Minute).Milliseconds())
 	change("c")
-	waitFor(t, "the busy turn's heartbeat flush", func() bool { return writes.Load() == 2 })
+	waitFor(t, "the busy turn's heartbeat flush", func() bool {
+		snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(f.sessionDir(f.replyA)))
+		return writes.Load() == 2 && err == nil && snap.Lead.Caption == "c"
+	})
 	snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(f.sessionDir(f.replyA)))
 	if err != nil || snap.Lead.Caption != "c" {
 		t.Fatalf("flushed snapshot caption = %q, %v; want the newest change", snap.Lead.Caption, err)

@@ -1,5 +1,6 @@
 (function (C) {
   "use strict";
+  const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
   function createKeyboardReach(THREE, humanoid) {
     const key = new THREE.Vector3(), palmRay = new THREE.Vector3(), elbow = new THREE.Vector3();
@@ -23,9 +24,9 @@
       const reach = Math.hypot(palmRay.y, palmRay.z);
       if (!Number.isFinite(reach) || !(reach >= 0.04) || !(palmRay.z >= 0.03)) return false;
       // Keep the FK tap height and articulation while lifting to the desk plane.
-      const hover = C.clamp(elbow.y + palmRay.y + sink - surfaceY, minHover, maxHover);
-      const lift = C.clamp((surfaceY + hover - elbow.y) / reach, -1, 1);
-      const pitch = C.clamp(Math.atan2(palmRay.y, palmRay.z) - Math.asin(lift), -0.52, 0.52);
+      const hover = clamp(elbow.y + palmRay.y + sink - surfaceY, minHover, maxHover);
+      const lift = clamp((surfaceY + hover - elbow.y) / reach, -1, 1);
+      const pitch = clamp(Math.atan2(palmRay.y, palmRay.z) - Math.asin(lift), -0.52, 0.52);
       lower.parent.matrixWorld.decompose(axis, rotation, scale);
       axis.set(1, 0, 0).applyQuaternion(rotation.invert());
       lower.quaternion.premultiply(rotation.setFromAxisAngle(axis, pitch * weight));
@@ -95,7 +96,7 @@
       const reach = n.length();
       if (!(reach > 1e-5)) return false;
       n.multiplyScalar(1 / reach);
-      const d = C.clamp(reach, Math.abs(a - b) + 1e-4, (a + b) * 0.999);
+      const d = clamp(reach, Math.abs(a - b) + 1e-4, (a + b) * 0.999);
       if (d !== reach) stats.clamped = true;
       // Elbow pole: keep the FK elbow side, biased outward from the chest
       // and down so the forearm clears both the torso and the laptop lid.
@@ -110,7 +111,7 @@
         if (pole.lengthSq() < 1e-12) pole.set(1, 0, 0).addScaledVector(n, -n.x);
       }
       pole.normalize();
-      const cosA = C.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+      const cosA = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
       const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
       Et.copy(S).addScaledVector(n, a * cosA).addScaledVector(pole, a * sinA);
       Wt.copy(S).addScaledVector(n, d);
@@ -141,7 +142,7 @@
     }
 
     function apply(weight, allowArm) {
-      const w = C.clamp(Number.isFinite(weight) ? weight : 0, 0, 1);
+      const w = clamp(Number.isFinite(weight) ? weight : 0, 0, 1);
       if (!hips || !arms.length || !(w > 0.002)) { reset(); return false; }
       // One refresh per arm: shoulders now carry this frame's FK spine lean.
       for (const arm of arms) arm.hand.updateWorldMatrix(true, false);
@@ -223,7 +224,6 @@
     const tip = v(), tipLocal = v(), palmForward = v();
     const qUpper = q(), qLower = q(), qHand = q(), qParent = q(), qChest = q();
     const upperSwing = q(), lowerSwing = q(), local = q(), twist = q();
-    const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
     let deskReach, deskLock;
 
     function setWorld(bone, value, weight) {

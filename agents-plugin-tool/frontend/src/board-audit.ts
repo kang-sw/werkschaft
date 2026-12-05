@@ -105,7 +105,6 @@ export function mount(options: MountOptions) {
   const labels: Record<string, string> = {
     "start": "js.board.audit.start",
     "running": "js.board.audit.running",
-    "topic_running": "js.board.audit.topic_running",
     "clean": "js.board.audit.clean",
     "proposals": "js.board.audit.proposals",
     "retry": "js.board.audit.retry",
@@ -166,16 +165,6 @@ export function mount(options: MountOptions) {
     pop.style.maxHeight = Math.min(height, win.innerHeight - 16) + "px";
     pop.style.top = (below >= Math.min(240, above) ? Math.min(r.bottom + 8, win.innerHeight - 88) : Math.max(8, r.top - height - 8)) + "px";
   }
-  function decorate(root: ParentNode = doc) {
-    const s = controller.state();
-    root.querySelectorAll<HTMLButtonElement>(".wb-topic-audit").forEach(b => {
-      const section = b.closest("section.topic[data-topic]");
-      const active = s.status === "running" && !!s.topic && section?.getAttribute("data-topic") === s.topic;
-      b.hidden = false;
-      if (b.disabled !== (s.status === "running")) b.disabled = s.status === "running";
-      if (b.hasAttribute("data-active") !== active) b.toggleAttribute("data-active", active);
-    });
-  }
   function render(s: AuditState, clockOnly: boolean) {
     const time = s.status === "running" ? elapsed(s.started_at, Date.now()) : s.status === "clean" ? label("seconds", controller.cleanSeconds()) : "";
     if (clock.textContent !== time) clock.textContent = time;
@@ -184,7 +173,7 @@ export function mount(options: MountOptions) {
     trigger.dataset.state = s.status; trigger.disabled = running;
     const title = s.status === "proposals" ? label("results") : s.status === "error" ? label("retry") : label("start");
     trigger.title = title; trigger.setAttribute("aria-label", title);
-    const status = s.status === "idle" ? "" : s.status === "running" ? label(s.topic ? "topic_running" : "running") : s.status === "proposals" ? label("proposals", s.proposals.length) : label(s.status === "error" ? "retry" : "clean");
+    const status = s.status === "idle" ? "" : s.status === "running" ? label("running") : s.status === "proposals" ? label("proposals", s.proposals.length) : label(s.status === "error" ? "retry" : "clean");
     text.textContent = status; topic.textContent = running ? s.topic : ""; topic.title = s.topic;
     topic.hidden = !running || !s.topic; text.hidden = !status; clock.hidden = !time;
     dismiss.hidden = s.status !== "clean";
@@ -207,7 +196,7 @@ export function mount(options: MountOptions) {
         return article;
       }));
     } else { trigger.removeAttribute("aria-haspopup"); trigger.removeAttribute("aria-expanded"); }
-    decorate(); options.changed();
+    options.changed();
   }
   const controller = createController({
     now: Date.now,
@@ -224,9 +213,7 @@ export function mount(options: MountOptions) {
   });
   doc.addEventListener("click", e => {
     const target = e.target instanceof win.Element ? e.target : null;
-    const b = target?.closest<HTMLButtonElement>(".wb-topic-audit");
-    if (b && !b.disabled) { e.preventDefault(); e.stopPropagation(); void controller.run(b.closest("[data-topic]")?.getAttribute("data-topic") || ""); }
-    else if (target && !slot.contains(target) && !pop.contains(target)) showPopover(false);
+    if (target && !slot.contains(target) && !pop.contains(target)) showPopover(false);
   }, { signal });
   pop.addEventListener("keydown", e => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); showPopover(false, true); }
@@ -245,7 +232,7 @@ export function mount(options: MountOptions) {
   doc.addEventListener("visibilitychange", visibility, { signal });
   visibility(); render(controller.state(), false);
   return {
-    update: controller.update, decorate,
+    update: controller.update,
     dispose() { controller.dispose(); off.abort(); pop.remove(); slot.hidden = true; slot.replaceChildren(); doc.documentElement.removeAttribute("data-board-audit-paused"); },
   };
 }

@@ -23,7 +23,8 @@ func TestTopicUserCloseHeaderAndAskCount(t *testing.T) {
 	if note < 0 || close <= note || barEnd < 0 {
 		t.Fatal("direct close must be the last topic-bar control after the note")
 	}
-	wantNone(t, out, "t-close-request")
+	wantNone(t, out, "t-close-request", "wb-topic-audit", "t-raise", "t-fold")
+	wantAll(t, out, `class="topic-state wb-topic-fold" aria-expanded="true"`)
 
 	view.Topics[0].Closed = true
 	wantNone(t, render(t, view), `class="btn mini wb-topic-close"`)

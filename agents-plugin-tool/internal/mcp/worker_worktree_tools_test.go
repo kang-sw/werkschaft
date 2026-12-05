@@ -39,6 +39,7 @@ func TestAgentWorkerToolsUseBoundWorktree(t *testing.T) {
 				// Same path, deliberately invalid in the original checkout.
 				mustWrite(t, original, path, "---\ntitle: Wrong checkout\n")
 				server := NewServer(original, "test")
+				ordinaryToolInventory(t, server)
 				parent, err := server.sessions.mint(original, roleLead, "")
 				if err != nil {
 					t.Fatal(err)

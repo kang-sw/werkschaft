@@ -12,8 +12,8 @@ function functionSource(file, name) {
 }
 
 function compactHarness({ compact = true, parent = true } = {}) {
-  const posted = [], requests = [], resets = [], messages = [], notices = [];
-  let phase = "thinking", process = "1", canControl = true, head = true;
+  const posted = [], requests = [], leadRequests = [], resets = [], messages = [], notices = [];
+  let phase = "thinking", process = "1", canControl = true, head = true, sessionEpoch = 1;
   const clive = { getAttribute: k => k === "data-phase" ? phase : "turn-1" };
   const doc = {
     querySelector: sel => sel === "#r-convlive .clive" ? clive : sel === "#r-head .tph-id[data-process-running]" && head ? { getAttribute: () => process } : null,
@@ -25,9 +25,14 @@ function compactHarness({ compact = true, parent = true } = {}) {
   const c = vm.createContext({
     compact, rid: "brain-one", doc, document: doc, window: win, location: { origin: "http://localhost:1234" },
     mode: "live", root: { hasAttribute: () => canControl }, lead: { st: null, gone: false },
+    region: name => name === "convlive" ? { querySelector: sel => sel === ".clive" ? clive : null } : null,
     $: () => null, onSessionReset: fn => resets.push(fn), onSessionBoot() {},
-    hostedPage: true, handedPage: false, rp: {}, convo: null, tkFetch() {},
+    sessionCurrent: () => { const epoch = sessionEpoch; return () => epoch === sessionEpoch; },
+    hostedPage: true, handedPage: false, rp: {}, convo: null,
     ctext: text, noteOk: s => notices.push(s), noteWarn: s => notices.push(s), wsT: (s, a) => a ? s + ":" + a : s,
+    tkFetch(url, init, done) {
+      leadRequests.push({ url, init, answer(status = 200, data = { id: "brain-one", status: "idle", process: true, can_control: true, safe_stop: false }) { done(status, data); } });
+    },
     fetch(url, init) { return new Promise(resolve => requests.push({ url, init, answer(ok, data) { resolve({ ok, text: async () => typeof data === "string" ? data : JSON.stringify(data) }); } })); },
     // Real restoreHeld runs against an empty board and a plain-text composer.
     imgs: [], imgSeq: 0, bmentions: [], bselections: [], chips: {}, chipOrder: [], cmdSel: null,
@@ -45,8 +50,9 @@ function compactHarness({ compact = true, parent = true } = {}) {
   for (const name of ["validMentions", "restoreHeld", "restoreHeldNow"]) vm.runInContext(functionSource("dashboard-composer-restore.js", name), c);
   Object.assign(c, { composerSync() {}, handedDraw() {}, harnessDraw() {}, quotaDraw() {} });
   const send = (extra = {}) => messages.forEach(fn => fn({ origin: "http://localhost:1234", source: win.parent, data: { wsCompanionCompact: "interrupt" }, ...extra }));
-  return { c, text, notices, posted, requests, resets, messages, send,
-    setPhase: value => { phase = value; }, setProcess: value => { process = value; }, setHead: value => { head = value; }, setCan: value => { canControl = value; } };
+  return { c, text, notices, posted, requests, leadRequests, resets, messages, send,
+    setPhase: value => { phase = value; }, setProcess: value => { process = value; }, setHead: value => { head = value; }, setCan: value => { canControl = value; },
+    advanceSession: () => { sessionEpoch++; } };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -70,6 +76,89 @@ test("compact agent relay uses initial head/phase fallbacks, deduplicates, handl
   h.c.lead.gone = false; h.c.syncBadge(); const count = h.posted.length;
   h.resets.forEach(fn => fn()); h.c.syncBadge(); assert.equal(h.posted.length, count + 1);
   h.c.rid = "brain-two"; h.c.syncBadge(); assert.equal(h.posted.at(-1).rid, "brain-two");
+});
+
+test("compact relay refreshes persistent brain state across turn and process edges", () => {
+  const h = compactHarness();
+  h.c.lead.st = { id: "brain-one", status: "idle", process: false, can_control: true, safe_stop: false };
+
+  h.setPhase("thinking");
+  h.c.leadSwapped("convlive");
+  assert.equal(h.leadRequests.length, 1, "turn start refreshes unchanged leadKey state");
+  h.leadRequests[0].answer(200, { id: "brain-one", status: "running", process: true, can_control: true, safe_stop: false });
+  assert.deepEqual(h.posted.at(-1), {
+    wsCompanionCompact: "agent-state", rid: "brain-one", status: "running",
+    process: true, running: true, canControl: true, safeStop: false,
+    origin: "http://localhost:1234"
+  });
+
+  h.setPhase("idle");
+  h.c.leadSwapped("convlive");
+  assert.equal(h.leadRequests.length, 2, "turn end refreshes persistent process state");
+  h.leadRequests[1].answer(200, { id: "brain-one", status: "idle", process: true, can_control: true, safe_stop: false });
+  assert.deepEqual(h.posted.at(-1), {
+    wsCompanionCompact: "agent-state", rid: "brain-one", status: "idle",
+    process: true, running: false, canControl: true, safeStop: false,
+    origin: "http://localhost:1234"
+  });
+  assert.equal(h.c.lead.st.process, true);
+
+  h.setProcess("0");
+  h.c.leadSwapped("head");
+  assert.equal(h.leadRequests.length, 3, "header process edge refreshes idle to stopped");
+  h.leadRequests[2].answer(200, { id: "brain-one", status: "idle", process: false, can_control: true, safe_stop: false });
+  assert.equal(h.posted.at(-1).process, false);
+  assert.equal(h.posted.at(-1).running, false);
+});
+
+test("compact relay coalesces a transition during an in-flight fetch and ignores steady token swaps", () => {
+  const h = compactHarness();
+  h.c.lead.st = { id: "brain-one", status: "idle", process: false, can_control: true, safe_stop: false };
+  h.setPhase("thinking");
+  h.c.leadSwapped("convlive");
+  assert.equal(h.leadRequests.length, 1);
+  h.setPhase("idle");
+  h.c.leadSwapped("convlive");
+  assert.equal(h.leadRequests.length, 1, "the turn-end edge waits behind the in-flight read");
+  h.setPhase("thinking");
+  h.c.leadSwapped("convlive");
+  h.c.leadSwapped("convlive");
+  assert.equal(h.leadRequests.length, 1, "steady streaming swaps do not burst reads");
+  h.leadRequests[0].answer(200, { id: "brain-one", status: "running", process: true, can_control: true, safe_stop: false });
+  assert.equal(h.leadRequests.length, 2, "one follow-up read is retained for the queued transition");
+  h.leadRequests[1].answer(200, { id: "brain-one", status: "running", process: true, can_control: true, safe_stop: false });
+  assert.equal(h.leadRequests.length, 2);
+});
+
+test("stale compact fetch callbacks cannot clear current-session coordination or its queued refresh", () => {
+  const h = compactHarness();
+  h.c.lead.st = { id: "brain-one", status: "idle", process: false, can_control: true, safe_stop: false };
+  h.setPhase("thinking");
+  h.c.leadSwapped("convlive");
+  assert.equal(h.leadRequests.length, 1, "session A starts request A");
+
+  h.advanceSession();
+  h.resets.forEach(fn => fn());
+  h.setPhase("thinking");
+  h.c.leadSwapped("convlive");
+  assert.equal(h.leadRequests.length, 2, "session B starts request B");
+  h.setPhase("idle");
+  h.c.leadSwapped("convlive");
+  assert.equal(h.c.lead.busy, true);
+  assert.equal(h.c.lead.again, true, "session B queues its turn-end refresh");
+
+  h.leadRequests[0].answer(200, { id: "brain-one", status: "running", process: true, can_control: true, safe_stop: false });
+  assert.equal(h.c.lead.busy, true, "old request A cannot release request B");
+  assert.equal(h.c.lead.again, true, "old request A cannot erase B's queued refresh");
+  assert.equal(h.leadRequests.length, 2);
+
+  h.leadRequests[1].answer(200, { id: "brain-one", status: "running", process: false, can_control: true, safe_stop: false });
+  assert.equal(h.leadRequests.length, 3, "request B completion runs the queued follow-up");
+  h.leadRequests[2].answer(200, { id: "brain-one", status: "idle", process: true, can_control: true, safe_stop: false });
+  assert.equal(h.c.lead.busy, false);
+  assert.equal(h.c.lead.again, false);
+  assert.equal(h.posted.at(-1).process, true);
+  assert.equal(h.posted.at(-1).running, false);
 });
 
 test("relay and delegated listener activate only in compact child frames", () => {

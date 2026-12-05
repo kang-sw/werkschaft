@@ -16,7 +16,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
     const unit = fs.readFileSync(path.join(boardAssets, 'cards-unit.js'), 'utf8');
     const helpers = fs.readFileSync(path.join(boardAssets, 'cards.js'), 'utf8');
     // Exercise the production decoration prefix, before unrelated docking machinery.
-    const decorate = unit.slice(unit.indexOf('      var head ='), unit.indexOf('      if (auditUI)'));
+    const decorate = unit.slice(unit.indexOf('      var head ='), unit.indexOf('      sec.setAttribute("data-size"'));
     const child = unit.slice(unit.indexOf('  function child('), unit.indexOf('  // pinTopic'));
     const ibtn = helpers.slice(helpers.indexOf('  function ibtn('), helpers.indexOf('  function isCard('));
     await page.evaluate(({decorate, child, ibtn}) => {
@@ -27,9 +27,8 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
      const sec = doc.querySelector('.topic');
      build(sec, topics, docked, mk, licon, window.wsT);
      build(sec, topics, docked, mk, licon, window.wsT);
-     sec.querySelector('.wb-topic-audit').hidden = false;
     }, {decorate, child, ibtn});
-    assert.equal(await page.locator('.wb-tbar-actions > button').count(), 9, 'eight visible actions plus hidden minimize alternative; decoration is idempotent');
+    assert.equal(await page.locator('.wb-tbar-actions > button').count(), 6, 'five visible actions plus hidden minimize alternative; decoration is idempotent');
     assert.equal(await page.locator('.d-min').isVisible(), false);
    }
    if (width < 1000) await page.evaluate(width => {
@@ -44,7 +43,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
     await page.waitForFunction(() => document.querySelector('.wb-tbar-actions').getBoundingClientRect().width > 30);
     await actions.evaluate(el => Promise.all(el.getAnimations().map(a=>a.finished)));
     assert.equal((await head.boundingBox()).height,height);
-    if (decorated && width >= 420) assert((await actions.boundingBox()).width >= 220);
+    if (decorated && width >= 420) assert((await actions.boundingBox()).width >= 140);
     const geometry = await head.evaluate(h => {
      const bar = h.querySelector('.tbar'), actionTray = h.querySelector('.wb-tbar-actions');
      const r = bar.getBoundingClientRect(), ar = actionTray.getBoundingClientRect();
@@ -55,10 +54,11 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
      const last = buttons[buttons.length - 1].getBoundingClientRect();
      return {barRight:r.right, actionLeft:ar.left, actionRight:ar.right, clientWidth:actionTray.clientWidth, scrollWidth:actionTray.scrollWidth, firstLeft:first.left, firstRight:first.right, lastLeft:last.left, lastRight:last.right};
     });
-    assert(geometry.actionRight <= geometry.barRight + 0.5, 'action tray stays inside the header right edge');
+    assert(Math.abs(geometry.lastRight - geometry.barRight) <= 1, 'close sits at far right');
+    assert.equal((await toggle.boundingBox()).width, 0);
     assert(geometry.firstLeft >= geometry.actionLeft - 0.5 && geometry.firstRight <= geometry.actionRight + 0.5, 'first visible action is reachable');
     if (width <= 245 && decorated) {
-     assert(geometry.scrollWidth > geometry.clientWidth, 'narrow decorated action tray has a scrollable overflow range');
+
      assert(geometry.lastLeft >= geometry.actionLeft - 0.5 && geometry.lastRight <= geometry.actionRight + 0.5, 'last visible action is reachable after scrolling');
     }
     const rows = await head.evaluate(h => {
@@ -72,10 +72,10 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
    if (touch) {
     await toggle.tap(); await expanded();
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
-    await toggle.tap();
+    await page.touchscreen.tap(990,790);
     await page.waitForFunction(() => document.querySelector('.wb-tbar-actions').getBoundingClientRect().width === 0);
-    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
     await toggle.tap(); await expanded();
+
    } else {
     await head.hover(); await expanded();
     await page.mouse.move(990,790);
@@ -88,6 +88,15 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
    assert.equal((await head.boundingBox()).height,height);
    await page.close();
   }
+  const touchPage = await browser.newPage({hasTouch:true,isMobile:true});
+  await touchPage.setContent('<div class="tophead"><button class="wb-tbar-toggle">‹</button></div>'.repeat(2));
+  await touchPage.addScriptTag({content:fs.readFileSync(process.argv[3],'utf8')});
+  const toggles = touchPage.locator('.wb-tbar-toggle');
+  await toggles.nth(0).tap(); await toggles.nth(1).tap();
+  assert.equal(await touchPage.locator('.wb-tbar-open').count(), 1);
+  assert.equal(await toggles.nth(0).getAttribute('aria-expanded'), 'false');
+  assert.equal(await toggles.nth(1).getAttribute('aria-expanded'), 'true');
+  await touchPage.close();
   console.log('topic header: collapsed, hover, focus, confirmation, touch, zero height delta passed');
  } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -306,7 +306,7 @@ func TestTopicTicketIcon(t *testing.T) {
 	for _, layout := range layouts() {
 		for _, out := range stateViewOutputs(t, View{Layout: layout, ReplyID: "r", Topics: []TopicView{topic}}) {
 			bar := out[strings.Index(out, `<div class="tbar">`):]
-			state, lead := strings.Index(bar, `<span class="topic-state dw">`), strings.Index(bar, `<span class="tlead">`)
+			state, lead := strings.Index(bar, `<span class="topic-state dw"`), strings.Index(bar, `<span class="tlead">`)
 			lead2 := bar[lead:]
 			clock, icon := strings.Index(lead2, `href="#i-clock"`), strings.Index(lead2, `<span class="dw wbtk">`)
 			tago := strings.Index(lead2, `<time class="tago"`)

@@ -243,6 +243,7 @@ func (d *Daemon) refreshCompanion() error {
 		return err
 	}
 	levelOff := hadPrev && previous.config.MessengerActive() && !config.MessengerActive()
+	remoteChanged := previous.config.MessengerActive() != config.MessengerActive()
 	personaChanged := false
 	if config != previous.config {
 		s.snapshot.Store(&companionConfigSnapshot{config: config, wake: make(chan struct{})})
@@ -263,6 +264,9 @@ func (d *Daemon) refreshCompanion() error {
 		}
 	}
 	s.reloadMu.Unlock()
+	if remoteChanged {
+		d.notifyRemoteDirectory()
+	}
 	if levelOff {
 		d.notifyCompanionLevelOff()
 	}

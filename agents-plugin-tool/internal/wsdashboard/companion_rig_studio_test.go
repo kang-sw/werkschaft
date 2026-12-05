@@ -316,3 +316,17 @@ func TestCompanionRigStudioInitialTabAndActivePack(t *testing.T) {
 		t.Fatalf("empty auto: %d", w.Code)
 	}
 }
+
+func TestCompanionRigStudioAudioDuckRelay(t *testing.T) {
+	html, _, err := renderCompanionRigStudioPage(companionRigStudioBoot{Lang: "en"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := readCompanionRigStudioAsset("dashboard-voice-native.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, string(script)) {
+		t.Fatal("studio must inline the native voice host relay")
+	}
+}

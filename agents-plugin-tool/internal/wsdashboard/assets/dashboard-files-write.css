@@ -10,7 +10,7 @@
 .fpane .fmkdir .fpin { flex: 1; min-width: 100px; }
 .fpane .fmkdir .fmkdir-error { flex-basis: 100%; color: var(--wb-fail); font-size: 12px; }
 
-.fpane .fnew-folder { width: auto; flex: 0 0 auto; gap: 4px; padding-inline: 6px; white-space: nowrap; }
+.fpane .fnew-folder { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; padding: 0; border-radius: 6px; }
 .fpane .fnew-folder[hidden] { display: none; }
 .fpane .fnew-folder svg { width: 16px; height: 16px; flex: 0 0 16px; }
 .fpane .fmkdir .fmkdir-error:empty { display: none; }

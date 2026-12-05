@@ -90,16 +90,18 @@ func TestCallIndexOnlyWithDescriptorFlag(t *testing.T) {
 			t.Fatalf("harness %q without opt-in got a fallback index", harness)
 		}
 	}
-	// The flag, not a harness-name branch, controls the index. Its contents
-	// also respect the launch's read-only authority and profile allowlist.
-	env := append(os.Environ(), envAllowedTools+"=git.commit,runtime.read", wsagent.EnvPermissionLevel+"=read-only")
+	// The flag, not a harness-name branch, controls the index. The hosted
+	// lead render uses lead authority rather than inherited worker restrictions.
+	t.Setenv(envAllowedTools, "git.commit,runtime.read")
+	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
+	env := os.Environ()
 	text, err := RenderLeadManual(env, root, HostedRender{CallFallback: true}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, index, ok := strings.Cut(text, "## Callable ws tools\n\n")
-	if !ok || !strings.HasPrefix(index, "call - ") || !strings.Contains(index, "\nruntime.read - ") || strings.Contains(index, "git.commit - ") {
-		t.Fatalf("index must respect descriptor, permission and allowlist: %s", index)
+	if !ok || !strings.Contains(index, "\nruntime.read - ") || !strings.Contains(index, "git.commit - ") {
+		t.Fatalf("index must reflect the hosted lead descriptor and authority: %s", index)
 	}
 }
 

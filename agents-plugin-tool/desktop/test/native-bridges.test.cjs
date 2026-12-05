@@ -321,18 +321,18 @@ test('audio duck IPC rejects unauthorized senders and disposes its active lease'
   assert.deepEqual(calls, []);
   assert.equal(clock.pending, 0);
   assert.deepEqual(await invoke({ op: 'duck', percent: 15, extra: true }), { ok: false, error: 'bad_request' });
-  assert.deepEqual(await invoke({ op: 'duck', percent: 15 }), { ok: true, token: 42 });
-  assert.deepEqual(await invoke({ op: 'heartbeat', token: 42 }), { ok: true, token: 42 });
+  assert.deepEqual(await invoke({ op: 'duck', percent: 15 }), { ok: true, token: 1 });
+  assert.deepEqual(await invoke({ op: 'heartbeat', token: 1 }), { ok: true, token: 1 });
   assert.deepEqual(await invoke({ op: 'restore', token: 41 }), { ok: false, error: 'stale_token' });
-  assert.deepEqual(await invoke({ op: 'restore', token: 42 }), { ok: true, restored: true });
+  assert.deepEqual(await invoke({ op: 'restore', token: 1 }), { ok: true, restored: true });
   assert.deepEqual(calls.at(-1), ['restore', 42]);
   await invoke({ op: 'duck', percent: 15 });
   s.bridges.audioDuckRestore('suspend');
-  assert.deepEqual(calls.at(-1), ['restore']);
+  assert.deepEqual(calls.at(-1), ['restore', 42]);
   assert.equal(clock.pending, 0);
   await invoke({ op: 'duck', percent: 15 });
   s.bridges.dispose();
-  assert.deepEqual(calls.at(-1), ['restore']);
+  assert.deepEqual(calls.at(-1), ['restore', 42]);
   assert.equal(clock.pending, 0);
   assert.equal(s.ipcMain.handlers.has(DASHBOARD.AUDIO_DUCK), false);
   const count = calls.length;
@@ -343,4 +343,110 @@ test('audio duck IPC rejects unauthorized senders and disposes its active lease'
     { ok: false, error: 'unauthorized' });
   assert.equal(calls.length, count);
   throwing.bridges.dispose();
+});
+
+test('secondary audio leases have isolated tokens and lifecycle cleanup preserves main ownership', async () => {
+  for (const boundary of ['closed', 'blur', 'minimize', 'will-navigate', 'render-process-gone', 'did-start-navigation']) {
+    const calls = [];
+    let nativeToken = 0;
+    const s = setup({ isAudioDuckSender: () => true, audioDuck: {
+      duck(percent) { calls.push(['duck', percent]); return ++nativeToken; },
+      restore(token) { calls.push(['restore', token]); },
+    } });
+    const contents = new FakeWebContents(ORIGIN + '/s/secondary');
+    const win = new FakeWindow(contents);
+    const event = senderEvent(contents);
+    s.bridges.attachAudioDuck(win);
+    const invoke = (e, p) => s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, e, p);
+    const main = await invoke(s.event, { op: 'duck', percent: 30 });
+    const secondary = await invoke(event, { op: 'duck', percent: 10 });
+    assert.notEqual(main.token, secondary.token);
+    for (const op of ['heartbeat', 'restore']) {
+      assert.equal((await invoke(event, { op, token: main.token })).error, 'stale_token');
+      assert.equal((await invoke(s.event, { op, token: secondary.token })).error, 'stale_token');
+    }
+    assert.equal(await s.ipcMain.invoke(DASHBOARD.NOTIFY, event, { title: 'blocked' }), false);
+    contents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+    contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+    assert.deepEqual(calls.at(-1), ['duck', 10]);
+    (['will-navigate', 'render-process-gone', 'did-start-navigation'].includes(boundary) ? contents : win)
+      .emit(boundary, { isMainFrame: true, isSameDocument: false });
+    assert.deepEqual(calls.at(-1), ['duck', 30], boundary);
+    if (boundary === 'closed') {
+      assert.equal(win.listenerCount('blur'), 0);
+      assert.equal(contents.listenerCount('will-navigate'), 0);
+      assert.equal(contents.listenerCount('render-process-gone'), 0);
+    }
+    assert.equal((await invoke(s.event, { op: 'heartbeat', token: main.token })).ok, true);
+    assert.equal((await invoke(event, { op: 'heartbeat', token: secondary.token })).error, 'stale_token');
+    await invoke(s.event, { op: 'restore', token: main.token });
+    assert.deepEqual(calls.at(-1), ['restore', nativeToken]);
+    s.bridges.dispose();
+  }
+});
+
+test('surviving heartbeat reconciles a failed strongest-remaining lease after Studio release', async () => {
+  for (const close of [false, true]) {
+    const clock = new FakeClock(), calls = [];
+    let fail = false, token = 0;
+    const s = setup({ timers: clock, isAudioDuckSender: () => true, audioDuck: {
+      duck(percent) { calls.push(percent); return fail ? null : ++token; },
+      restore() { return true; }
+    } });
+    const contents = new FakeWebContents(ORIGIN + '/companion/studio');
+    const win = new FakeWindow(contents), event = senderEvent(contents);
+    s.bridges.attachAudioDuck(win);
+    const invoke = (event, payload) => s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, event, payload);
+    const main = await invoke(s.event, { op: 'duck', percent: 30 });
+    const studio = await invoke(event, { op: 'duck', percent: 0 });
+    fail = true;
+    if (close) win.emit('closed');
+    else await invoke(event, { op: 'restore', token: studio.token });
+    assert.deepEqual(calls, [30, 0, 30]);
+    fail = false;
+    assert.equal((await invoke(s.event, { op: 'heartbeat', token: main.token })).ok, true);
+    assert.deepEqual(calls, [30, 0, 30, 30]);
+    s.bridges.dispose();
+    assert.equal(clock.pending, 0);
+  }
+});
+
+test('last-lease restore retains native token for bounded retries and repeated teardown recovery', async () => {
+  const clock = new FakeClock(), calls = [];
+  let fail = true;
+  const s = setup({ timers: clock, audioDuck: {
+    duck() { return 81; },
+    restore(token) { calls.push(token); return !fail; }
+  } });
+  const invoke = payload => s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, s.event, payload);
+  const lease = await invoke({ op: 'duck', percent: 0 });
+  await invoke({ op: 'restore', token: lease.token });
+  assert.deepEqual(calls, [81]);
+  assert.equal(clock.pending, 1);
+  clock.advance(3000);
+  assert.deepEqual(calls, [81, 81, 81, 81]);
+  assert.equal(clock.pending, 0, 'retry budget exhausted without leaked timers');
+  fail = false;
+  s.bridges.dispose();
+  assert.equal(calls.at(-1), 81);
+  assert.equal(clock.pending, 0);
+  const count = calls.length;
+  clock.advance(300000);
+  assert.equal(calls.length, count);
+});
+
+test('last-lease restore recovers on its scheduled retry after teardown', async () => {
+  const clock = new FakeClock();
+  let fail = true, restores = 0;
+  const s = setup({ timers: clock, audioDuck: {
+    duck() { return 82; },
+    restore(token) { assert.equal(token, 82); restores++; return !fail; }
+  } });
+  await s.ipcMain.invoke(DASHBOARD.AUDIO_DUCK, s.event, { op: 'duck', percent: 0 });
+  s.bridges.dispose();
+  assert.equal(clock.pending, 1);
+  fail = false;
+  clock.advance(1000);
+  assert.ok(restores >= 2);
+  assert.equal(clock.pending, 0);
 });

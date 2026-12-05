@@ -191,6 +191,7 @@ func TestWikiUpdateImages(t *testing.T) {
 // refused another store's; its tool list carries both tools.
 func TestWikiToolsSupportConversationOwnStoreOnly(t *testing.T) {
 	f := newTrackerSupportFixture(t)
+	ordinaryToolInventory(t, f.s)
 	t.Setenv("WS_MCP_ALLOWED_TOOLS", supportAllowlist)
 	list := callToolsList(t, f.s)
 	for _, name := range []string{wikiQueryTool, wikiUpdateTool} {
@@ -226,6 +227,7 @@ func TestWikiToolsSupportConversationOwnStoreOnly(t *testing.T) {
 // images is refused; both tool descriptions describe HTML pages.
 func TestWikiToolsHTMLPages(t *testing.T) {
 	f := newTrackerLeadFixture(t)
+	ordinaryToolInventory(t, f.s)
 	f.trackerUpdate(t, trackerPersonal)
 	doc := "<!DOCTYPE html>\n<html><body><p>hi</p></body></html>\n"
 	out := f.wikiCall(t, wikiUpdateTool, map[string]any{"store": "me", "wiki": "docs", "op": "write", "new_wiki": true, "path": "notes/x.html", "content": doc})

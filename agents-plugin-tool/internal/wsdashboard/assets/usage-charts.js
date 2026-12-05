@@ -410,7 +410,12 @@
         var paceGuide = isSevenDay && s.knownReset ? {
           idealD: "M" + X(s.progressAxis.pace.start).toFixed(1) + " " + Y(0) + "L" + X(s.progressAxis.pace.end).toFixed(1) + " " + Y(100)
         } : null;
-        appendFocusVisuals(focusSvg, s, geom, s.knownReset ? poly : "", y1, p, paceGuide);
+        var clipPoly = s.knownReset ? poly : "";
+        if (isSevenDay && s.knownReset) {
+          var pace = s.progressAxis.pace, paceStart = X(pace.start), paceEnd = X(pace.end);
+          clipPoly = (paceStart > x0 ? x0 + "," + y1 + " " : "") + paceStart + "," + y1 + " " + paceEnd + "," + y0 + " " + x1 + "," + y0 + " " + x1 + ",0 " + x0 + ",0";
+        }
+        appendFocusVisuals(focusSvg, s, geom, clipPoly, y1, p, paceGuide);
         focusSvgs.push(focusSvg);
         cache.focusLayers.push({ k: s.def.k, el: focusSvg });
 

@@ -395,9 +395,8 @@ function start() {
   if (init.secondary === true) {
     // notify.rs mark_secondary: the page only learns it is a secondary.
     expose('werkschaftSecondary', true);
-    return;
   }
-  if (init.caps?.platform === 'win32' || init.caps?.platform === 'linux') installTitlebar();
+  if (!init.secondary && (init.caps?.platform === 'win32' || init.caps?.platform === 'linux')) installTitlebar();
   let decided = false;
   let observer = null;
   const decide = () => {
@@ -405,7 +404,9 @@ function start() {
     decided = true;
     if (observer) observer.disconnect();
     if (location.origin !== init.origin || loginGate()) return;
-    installAll(init);
+    if (init.secondary) {
+      if (init.audioDuck === true) installAudioDuck();
+    } else installAll(init);
   };
   if (document.documentElement) {
     decide();

@@ -22,6 +22,8 @@ const TRAY_LABELS = Object.freeze({
 
 const MENU = Object.freeze({
   RETRY: 'retry',
+  RELOAD: 'reload',
+  FORCE_RELOAD: 'force_reload',
   REPLACE_DAEMON: 'replace_daemon',
   COPY_LOGIN: 'copy_login',
   CHECK_UPDATES: 'check_updates',
@@ -88,6 +90,9 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false }) {
       item(MENU.DEVTOOLS_F12, devtools.label, 'F12'),
       { type: 'separator' },
     ] : []),
+    item(MENU.RELOAD, 'Reload', 'CmdOrCtrl+R'),
+    item(MENU.FORCE_RELOAD, 'Force Reload', 'CmdOrCtrl+Shift+R'),
+    { type: 'separator' },
     item(MENU.ZOOM_RESET, 'Actual Size', 'CmdOrCtrl+0'),
     item(MENU.ZOOM_IN, 'Zoom In', 'CmdOrCtrl+='),
     item(MENU.ZOOM_IN_SHIFTED, 'Zoom In', 'CmdOrCtrl+Shift+='),
@@ -96,7 +101,7 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false }) {
   const connection = {
     label: 'Connection',
     submenu: [
-      item(MENU.RETRY, 'Retry', 'CmdOrCtrl+R'),
+      item(MENU.RETRY, 'Retry'),
       item(MENU.REPLACE_DAEMON, 'Replace daemon (same core)'),
       item(MENU.COPY_LOGIN, 'Copy Browser Login Link to Clipboard'),
       { type: 'separator' },

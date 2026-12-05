@@ -293,12 +293,23 @@
     list.forEach(function (p) { var k = boardPanelKey(p); if (!m.has(k)) m.set(k, p); });
     return m;
   }
+  function boardFullscreenPanel(n) {
+    return !!(n && n.matches && n.matches("details.entry-panel[data-max]"));
+  }
   // An exposed panel blocks when its shown bytes change or it leaves the
   // shown rows: a new log entry that slides the server window over the row
   // being read folds that row into the gap's template, which is a change.
   function boardRenderBlockers(live, old, incoming) {
-    var exposed = boardLivePanels(live).filter(boardExposed);
-    if (!incoming) return exposed.length ? exposed : boardExposed(live) ? [live] : [];
+    // A maximized individual panel is already the user's deliberate full-screen
+    // target. Its bytes may follow the stream; topic cards and every other
+    // exposed panel remain blockers so their scroll/input protections stay put.
+    var exposed = boardLivePanels(live).filter(function (p) {
+      return boardExposed(p) && !boardFullscreenPanel(p);
+    });
+    if (!incoming) {
+      var allExposed = boardLivePanels(live).some(boardExposed);
+      return exposed.length ? exposed : allExposed ? [] : boardExposed(live) ? [live] : [];
+    }
     var before = boardPanelNodes(old, true), after = boardPanelNodes(incoming, true), was = boardPanelMap(before), now = boardPanelMap(after);
     var changed = exposed.filter(function (p) {
       var key = boardPanelKey(p), a = was.get(key), b = now.get(key);
@@ -388,7 +399,13 @@
       var old = boardRendered && boardRendered.topics[k], next = topics[k], live = anchorNode("t:" + k);
       if (boardImmediate[k] || !old || !next || !live || topicSeen(old) === topicSeen(next)) return;
       var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
-      var held = (editing() && a && live.contains(a)) || (popup && popup.isOpen() && popup.currentTarget().topic === k);
+      var maxPanel = live.querySelector && live.querySelector("details.entry-panel[data-max]");
+      var selection = window.WsBoardSelection && window.WsBoardSelection.activeIn
+        ? window.WsBoardSelection.activeIn(live) : false;
+      var popupTarget = popup && popup.isOpen() ? popup.currentTarget() : null;
+      var selectionPopup = !!(selection && maxPanel && popupTarget && popupTarget.kind === "selection");
+      var held = !selectionPopup && ((editing() && a && live.contains(a)) ||
+        (popupTarget && popupTarget.topic === k) || selection);
       if (!held && window.WsBoardNotes) held = window.WsBoardNotes.entries().some(function (entry) {
         return entry.key.indexOf("mention:") !== 0 && entry.topic === k && entry.text.trim();
       });
