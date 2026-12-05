@@ -1,7 +1,7 @@
 # Native path grant probes (2026-12-05, macOS)
 
-Claude Code `/Users/kang-sw/.local/bin/claude --version` returned
-`2.1.337 (Claude Code)`. Codex `/opt/homebrew/bin/codex --version`
+Claude Code `claude --version` returned
+`2.1.337 (Claude Code)`. Codex `codex --version`
 returned `codex-cli 0.170.0`.
 
 A fresh temporary parent contained sibling directories A (cwd), B (added
@@ -15,7 +15,7 @@ Two runs, first without the optional add-dir arguments and then with them:
 
 ```sh
 cd "$PROBE/A"
-/Users/kang-sw/.local/bin/claude -p --output-format stream-json --verbose \
+claude -p --output-format stream-json --verbose \
   --setting-sources '' --settings '{"enabledPlugins":{}}' \
   --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
   --tools Read,Edit,Write --permission-mode dontAsk --model haiku \
@@ -29,8 +29,8 @@ Use Read on $PROBE/B/marker.txt and $PROBE/C/marker.txt. Use Write to create $PR
 ```
 
 Both returned `api_error_status: 429`, `api_error: usage_limit_reached`,
-`rateLimitType: seven_day`, `overageDisabledReason: out_of_credits`, and
-`You've hit your weekly limit · resets 7am (Asia/Seoul) · out of usage credits`.
+`rateLimitType: seven_day`, and `overageDisabledReason: out_of_credits`
+(weekly usage limit reached).
 There were zero tool invocations and zero permission denials; neither output
 file existed. Read/Write allow versus deny could not be observed. This is not
 evidence that add-dir is unsafe or unsupported: native widening stays off
@@ -39,9 +39,9 @@ until the positive and negative controls can actually run.
 ## Codex: per-turn writableRoots accepted and enforced
 
 ```sh
-/opt/homebrew/bin/codex app-server generate-json-schema --out "$PROBE/schema"
+codex app-server generate-json-schema --out "$PROBE/schema"
 cd "$PROBE/A"
-TMPDIR="$PROBE/A" /opt/homebrew/bin/codex app-server \
+TMPDIR="$PROBE/A" codex app-server \
   -c features.apps=false -c features.plugins=false -c features.hooks=false
 ```
 
