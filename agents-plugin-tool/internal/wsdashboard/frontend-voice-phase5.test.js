@@ -213,7 +213,7 @@ test("ws-voice-capabilities-refresh transitions #cvox from unconfigured to idle 
   handle.destroy();
 });
 
-test("dashboard-voice.css uses tonal tokens, compositor-only animations, multi-line #cvox-cap fallback, and zero :has()", () => {
+test("dashboard-voice.css uses tonal tokens, 8-frame digital animations, multi-line #cvox-cap fallback, and zero :has()", () => {
   const css = readAsset("dashboard-voice.css");
   assert.doesNotMatch(css, /:has\(/, "zero :has() selectors");
   assert.doesNotMatch(css, /\.csend-wrap/, "no coupling to #csend-wrap");
@@ -222,9 +222,9 @@ test("dashboard-voice.css uses tonal tokens, compositor-only animations, multi-l
   assert.match(css, /\[data-voice-span\]/);
   assert.match(css, /\[data-voice-span="refining"\]/);
   assert.match(css, /\.cvox-text\s*\{[^}]*white-space:\s*pre-wrap/);
-  for (const selector of ['.cvox[data-state="recording"]::after', '.cvox[data-state="transcribing"]::after', '[data-voice-span="listening"]::before', '.cvox-cap[data-state="recording"] .cvox-dot', '.cvox-cap[data-state="transcribing"] .cvox-dot']) {
+  for (const selector of ['.cvox[data-state="recording"]::after', '.cvox[data-state="transcribing"]::after', '[data-voice-span="listening"]::after', '.cvox-cap[data-state="recording"] .cvox-dot', '.cvox-cap[data-state="transcribing"] .cvox-dot']) {
     const rule = css.split(selector + ' {').slice(1).map(s => s.split('}')[0]).find(s => s.includes('infinite'));
-    assert.match(rule, /animation: ws-led-blink var\(--T4\) step-end infinite/, selector);
+    assert.match(rule, /animation: ws-(?:eq8|step-rot) var\(--T8, 1s\) steps\(8, end\) infinite/, selector);
   }
   assert.doesNotMatch(css, /(?:ease|linear)[^;]*infinite/);
   assert.match(css, /\.cvox-cap\[data-state="saturated"\] \.cvox-dot[^}]*animation: none/);

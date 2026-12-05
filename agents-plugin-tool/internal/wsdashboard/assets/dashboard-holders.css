@@ -120,7 +120,7 @@
 .hd-pop .hd-trace[hidden] { display: none; }
 .hd-pop .hd-tdot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-muted-fg); opacity: .5; }
 .hd-pop .hd-trace[data-on="true"] { color: var(--wb-ok); background: color-mix(in srgb, var(--wb-ok) 13%, transparent); }
-.hd-pop .hd-trace[data-on="true"] .hd-tdot { background: var(--wb-ok); opacity: 1; animation: ws-led-blink var(--Tslow) step-end infinite; }
+.hd-pop .hd-trace[data-on="true"] .hd-tdot { background: var(--wb-ok); opacity: 1; animation: ws-wave8 var(--T8) steps(8, end) infinite; }
 .hd-pop .hd-ibtn:focus-visible,
 .hd-pop .hd-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 .hd-pop .hd-ibtn.hd-spin .i { animation: ws-step-rot var(--T6) steps(6, end) infinite; }

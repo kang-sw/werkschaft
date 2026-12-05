@@ -198,8 +198,8 @@ html, body {
   font: 700 10px/1 var(--rs-mono);
 }
 .rs-save-pulse {
-  width: 6px; height: 6px; border-radius: 50%; background: var(--rs-ok);
-  animation: rs-save-led var(--Tslow, 0.5s) step-end infinite;
+  width: 11px; height: 11px; color: var(--rs-ok);
+  background: var(--ws-sp8); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border: 0; border-radius: 50%; animation: rs-spin var(--T8, 1s) steps(8, end) infinite;
 }
 .rs-seg {
   display: inline-flex; align-items: center; gap: 2px;
@@ -722,7 +722,6 @@ html[data-theme="light"] .rs-pip-body { border-color: rgba(244, 244, 240, .9); }
 
 
 
-@keyframes rs-save-led { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: .3; } }
 
 :is([hidden], [hidden] *), :is([hidden], [hidden] *)::before, :is([hidden], [hidden] *)::after { animation: none !important; }
 :root[data-animation-paused] .rs-spinner { animation-play-state: paused !important; }
@@ -732,3 +731,13 @@ html[data-theme="light"] .rs-pip-body { border-color: rgba(244, 244, 240, .9); }
   .rs-spinner { animation-play-state: paused !important; }
 }
 :root[data-animation-paused] .rs-save-pulse { animation-play-state: paused !important; }
+
+:root { --ws-sp8: conic-gradient(
+    color-mix(in srgb, currentColor 12%, transparent) 0 36deg, transparent 36deg 45deg,
+    color-mix(in srgb, currentColor 24%, transparent) 45deg 81deg, transparent 81deg 90deg,
+    color-mix(in srgb, currentColor 36%, transparent) 90deg 126deg, transparent 126deg 135deg,
+    color-mix(in srgb, currentColor 50%, transparent) 135deg 171deg, transparent 171deg 180deg,
+    color-mix(in srgb, currentColor 64%, transparent) 180deg 216deg, transparent 216deg 225deg,
+    color-mix(in srgb, currentColor 78%, transparent) 225deg 261deg, transparent 261deg 270deg,
+    color-mix(in srgb, currentColor 90%, transparent) 270deg 306deg, transparent 306deg 315deg,
+    currentColor 315deg 351deg, transparent 351deg 360deg); }

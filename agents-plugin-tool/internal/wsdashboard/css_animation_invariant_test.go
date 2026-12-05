@@ -14,61 +14,64 @@ import (
 // spinner cannot silently become an idle decoration or voice default.
 func TestCSSInfiniteAnimationBudget(t *testing.T) {
 	allowed := map[string]string{
-		"wsdashboard/assets/dashboard-board-audit.css|.board-audit[data-state=\"running\"] .li, .wb-topic-audit[data-active] .i":                  "ws-step-rot",
-		"wsdashboard/assets/dashboard-companion-messenger.css|.ws-cm-status-dot[data-state=\"buzz\"], .ws-cm-status-dot[data-state=\"approval\"]": "ws-led-blink",
-		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-save-pulse":                                                                    "rs-save-led",
-		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-spinner":                                                                       "rs-spin",
-		"wsdashboard/assets/dashboard-composer.css|.ibadge.busy .istop":                                                                           "ws-step-rot",
-		"wsdashboard/assets/dashboard-composer.css|.hud-node[data-state=\"permission\"] .ws-ring-trk":                                             "ws-led-blink",
-		"wsdashboard/assets/dashboard-composer.css|.tt-cmp .d-now::before":                                                                        "ws-led-blink",
-		"wsdashboard/assets/dashboard-conversation.css|.caret":                                                                                    "ws-caret-blink",
-		"wsdashboard/assets/dashboard-ephemeral.css|.ep-ibtn.ep-spin .i":                                                                          "ws-step-rot",
-		"wsdashboard/assets/dashboard-exec-hud.css|[data-st=\"stopping\"] .xring":                                                                 "ws-led-blink",
-		"wsdashboard/assets/dashboard-exec-hud.css|.xp-dot[data-st=\"running\"]":                                                                  "ws-led-blink",
-		"wsdashboard/assets/dashboard-exec-hud.css|.xbtn .xspinr":                                                                                 "ws-step-rot",
-		"wsdashboard/assets/dashboard-exec-hud.css|.xout.live::after":                                                                             "ws-caret-blink",
-		"wsdashboard/assets/dashboard-exec-hud.css|.xp-foot .xlive::before":                                                                       "ws-led-blink",
-		"wsdashboard/assets/dashboard-git.css|.gwin .ia.busy .i":                                                                                  "ws-step-rot",
-		"wsdashboard/assets/dashboard-git.css|.dskel i":                                                                                           "ws-led-dim",
-		"wsdashboard/assets/dashboard-gitpage.css|.gp-page .gact.busy .i":                                                                         "ws-step-rot",
-		"wsdashboard/assets/dashboard-gitpage.css|.gp-mode[data-mode=\"scanning\"] .gp-mode-dot":                                                  "ws-led-blink",
-		"wsdashboard/assets/dashboard-gitpage.css|.gp-scan[data-scan=\"busy\"] .gp-scan-prog":                                                     "ws-scan-sweep",
-		"wsdashboard/assets/dashboard-gitpage.css|.gp-scan[data-scan=\"busy\"] .gp-scan-ic .i":                                                    "ws-step-rot",
-		"wsdashboard/assets/dashboard-gitpage.css|.gp-page .wtsize.gp-wt-scan":                                                                    "ws-led-blink",
-		"wsdashboard/assets/dashboard-holders.css|.hd-pop .hd-trace[data-on=\"true\"] .hd-tdot":                                                   "ws-led-blink",
-		"wsdashboard/assets/dashboard-holders.css|.hd-pop .hd-ibtn.hd-spin .i":                                                                    "ws-step-rot",
-		"wsdashboard/assets/dashboard-motion.css|.ws-ring-tail":                                                                                   "ws-ring-chase",
-		"wsdashboard/assets/dashboard-motion.css|.ws-ring-head":                                                                                   "ws-ring-chase",
-		"wsdashboard/assets/dashboard-motion.css|.spin":                                                                                           "ws-step-rot",
-		"wsdashboard/assets/dashboard-onboarding.css|.wob-loading::before":                                                                        "ws-step-rot",
-		"wsdashboard/assets/dashboard-onboarding.css|.wob-attempt-text::before":                                                                   "ws-led-blink",
-		"wsdashboard/assets/dashboard-onboarding.css|.wob-pulse":                                                                                  "ws-led-blink",
-		"wsdashboard/assets/dashboard-overview-agents.css|.d-ov-status-dot[data-spinning=\"true\"]::after":                                        "ws-step-rot",
-		"wsdashboard/assets/dashboard-rail-popovers.css|.rhc-dot, .rhc-live i":                                                                    "ws-led-blink",
-		"wsdashboard/assets/dashboard-rail.css|.rail .hb.perm":                                                                                    "ws-led-blink",
-		"wsdashboard/assets/dashboard-settings-account.css|.acc-pi-prog-bar.is-indeterminate":                                                     "ws-scan-sweep",
-		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card .wire.lit.dash, .tr-card .wire.lit.exc":                                   "tr-flow",
-		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card.dragging .dz-ok":                                                          "ws-led-dim",
-		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card .rubber-path":                                                             "ws-edge-march",
-		"wsdashboard/assets/dashboard-settings-tiers.css|.tr-card .skel i":                                                                        "ws-led-dim",
-		"wsdashboard/assets/dashboard-settings-tiers.css|.tr-card .pulse":                                                                         "ws-led-blink",
-		"wsdashboard/assets/dashboard-voice.css|.cvox[data-state=\"recording\"]::after":                                                           "ws-led-blink",
-		"wsdashboard/assets/dashboard-voice.css|.cvox[data-state=\"transcribing\"]::after":                                                        "ws-led-blink",
-		"wsdashboard/assets/dashboard-voice.css|[data-voice-span=\"listening\"]::before":                                                          "ws-led-blink",
-		"wsdashboard/assets/dashboard-voice.css|.cvox-cap[data-state=\"recording\"] .cvox-dot":                                                    "ws-led-blink",
-		"wsdashboard/assets/dashboard-voice.css|.cvox-cap[data-state=\"transcribing\"] .cvox-dot":                                                 "ws-led-blink",
-		"wsdashboard/assets/dashboard-workpanel.css|.wp-act-btn:disabled .wp-ic":                                                                  "ws-step-rot",
-		"wsdashboard/assets/dashboard-workpanel.css|:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys=\"workpanel\"].wait::after":               "ws-led-blink",
-		"wsdashboard/assets/dashboard.css|.pulse":                                                                                                 "ws-led-blink",
-		"wsdashboard/assets/login-gate.css|.lg-spin":                                                                                              "lg-spin",
-		"wsdashboard/assets/tracker.css|.tk .tk-qspin":                                                                                            "ws-step-rot",
-		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"recording\"]::after":                                                              "ws-led-blink",
-		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"recording\"] .bpc-vdot":                                                    "ws-led-blink",
-		"wswhiteboard/assets/page-stream.css|.wb-history-placeholder > .wb-history-spin":                                                          "ws-step-rot",
-		"wswhiteboard/assets/page-stream.css|.history-gap[data-loading] .gap-gutter::after":                                                       "ws-step-rot",
-		"wswhiteboard/assets/page-stream.css|.entry-body[data-lazy][data-loading]::before":                                                        "ws-led-dim",
-		"wswhiteboard/assets/page.css|.ws-spin-blocks > i":                                                                                        "ws-block-0",
-		"wswhiteboard/assets/ws-view.css|.wsv-mmd-svg .wsv-edge-active":                                                                           "ws-edge-march",
+		"wsdashboard/assets/dashboard-exec-hud.css|[data-st=\"stopping\"] .xring .ws-ring-trk":                                                        "ws-ring-chase",
+		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"transcribing\"] .bpc-vdot, .bpc-voice-pill[data-state=\"refining\"] .bpc-vdot": "ws-step-rot",
+		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"transcribing\"]::after, .bpc-mic[data-state=\"refining\"]::after":                     "ws-step-rot",
+		"wsdashboard/assets/dashboard-gitpage.css|.gp-page .wtsize.gp-wt-scan::before":                                                                "ws-step-rot",
+		"wsdashboard/assets/dashboard-rail.css|.rail .hb.perm::after":                                                                                 "ws-ring-chase",
+		"wsdashboard/assets/dashboard-voice.css|[data-voice-span=\"refining\"]::after":                                                                "ws-step-rot",
+		"wsdashboard/assets/dashboard-voice.css|[data-voice-span=\"listening\"]::after":                                                               "ws-eq8",
+		"wsdashboard/assets/dashboard-board-audit.css|.board-audit[data-state=\"running\"] .li, .wb-topic-audit[data-active] .i":                      "ws-step-rot",
+		"wsdashboard/assets/dashboard-companion-messenger.css|.ws-cm-status-dot[data-state=\"buzz\"], .ws-cm-status-dot[data-state=\"approval\"]":     "ws-wave8",
+		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-save-pulse":                                                                        "rs-spin",
+		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-spinner":                                                                           "rs-spin",
+		"wsdashboard/assets/dashboard-composer.css|.ibadge.busy .istop":                                                                               "ws-step-rot",
+		"wsdashboard/assets/dashboard-composer.css|.hud-node[data-state=\"permission\"] .ws-ring-trk":                                                 "ws-ring-chase",
+		"wsdashboard/assets/dashboard-composer.css|.tt-cmp .d-now::before":                                                                            "ws-wave8",
+		"wsdashboard/assets/dashboard-conversation.css|.caret":                                                                                        "ws-caret-blink",
+		"wsdashboard/assets/dashboard-ephemeral.css|.ep-ibtn.ep-spin .i":                                                                              "ws-step-rot",
+		"wsdashboard/assets/dashboard-exec-hud.css|.xp-dot[data-st=\"running\"]":                                                                      "ws-step-rot",
+		"wsdashboard/assets/dashboard-exec-hud.css|.xbtn .xspinr":                                                                                     "ws-step-rot",
+		"wsdashboard/assets/dashboard-exec-hud.css|.xout.live::after":                                                                                 "ws-caret-blink",
+		"wsdashboard/assets/dashboard-exec-hud.css|.xp-foot .xlive::before":                                                                           "ws-wave8",
+		"wsdashboard/assets/dashboard-git.css|.gwin .ia.busy .i":                                                                                      "ws-step-rot",
+		"wsdashboard/assets/dashboard-git.css|.dskel i":                                                                                               "ws-shimmer8",
+		"wsdashboard/assets/dashboard-gitpage.css|.gp-page .gact.busy .i":                                                                             "ws-step-rot",
+		"wsdashboard/assets/dashboard-gitpage.css|.gp-mode[data-mode=\"scanning\"] .gp-mode-dot":                                                      "ws-step-rot",
+		"wsdashboard/assets/dashboard-gitpage.css|.gp-scan[data-scan=\"busy\"] .gp-scan-prog":                                                         "ws-scan-sweep",
+		"wsdashboard/assets/dashboard-gitpage.css|.gp-scan[data-scan=\"busy\"] .gp-scan-ic .i":                                                        "ws-step-rot",
+		"wsdashboard/assets/dashboard-holders.css|.hd-pop .hd-trace[data-on=\"true\"] .hd-tdot":                                                       "ws-wave8",
+		"wsdashboard/assets/dashboard-holders.css|.hd-pop .hd-ibtn.hd-spin .i":                                                                        "ws-step-rot",
+		"wsdashboard/assets/dashboard-motion.css|.ws-ring-tail":                                                                                       "ws-ring-chase",
+		"wsdashboard/assets/dashboard-motion.css|.ws-ring-head":                                                                                       "ws-ring-chase",
+		"wsdashboard/assets/dashboard-motion.css|.spin":                                                                                               "ws-step-rot",
+		"wsdashboard/assets/dashboard-onboarding.css|.wob-loading::before":                                                                            "ws-step-rot",
+		"wsdashboard/assets/dashboard-onboarding.css|.wob-attempt-text::before":                                                                       "ws-step-rot",
+		"wsdashboard/assets/dashboard-onboarding.css|.wob-pulse":                                                                                      "ws-step-rot",
+		"wsdashboard/assets/dashboard-overview-agents.css|.d-ov-status-dot[data-spinning=\"true\"]::after":                                            "ws-step-rot",
+		"wsdashboard/assets/dashboard-rail-popovers.css|.rhc-dot, .rhc-live i":                                                                        "ws-wave8",
+		"wsdashboard/assets/dashboard-settings-account.css|.acc-pi-prog-bar.is-indeterminate":                                                         "ws-scan-sweep",
+		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card .wire.lit.dash, .tr-card .wire.lit.exc":                                       "tr-flow",
+		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card.dragging .dz-ok":                                                              "ws-shimmer8",
+		"wsdashboard/assets/dashboard-settings-tiers-graph.css|.tr-card .rubber-path":                                                                 "ws-edge-march",
+		"wsdashboard/assets/dashboard-settings-tiers.css|.tr-card .skel i":                                                                            "ws-shimmer8",
+		"wsdashboard/assets/dashboard-settings-tiers.css|.tr-card .pulse":                                                                             "ws-step-rot",
+		"wsdashboard/assets/dashboard-voice.css|.cvox[data-state=\"recording\"]::after":                                                               "ws-eq8",
+		"wsdashboard/assets/dashboard-voice.css|.cvox[data-state=\"transcribing\"]::after":                                                            "ws-step-rot",
+		"wsdashboard/assets/dashboard-voice.css|.cvox-cap[data-state=\"recording\"] .cvox-dot":                                                        "ws-eq8",
+		"wsdashboard/assets/dashboard-voice.css|.cvox-cap[data-state=\"transcribing\"] .cvox-dot":                                                     "ws-step-rot",
+		"wsdashboard/assets/dashboard-workpanel.css|.wp-act-btn:disabled .wp-ic":                                                                      "ws-step-rot",
+		"wsdashboard/assets/dashboard-workpanel.css|:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys=\"workpanel\"].wait::after":                   "ws-ring-chase",
+		"wsdashboard/assets/dashboard.css|.pulse":                                                                                                     "ws-step-rot",
+		"wsdashboard/assets/login-gate.css|.lg-spin":                                                                                                  "lg-spin",
+		"wsdashboard/assets/tracker.css|.tk .tk-qspin":                                                                                                "ws-step-rot",
+		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"recording\"]::after":                                                                  "ws-eq8",
+		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"recording\"] .bpc-vdot":                                                        "ws-eq8",
+		"wswhiteboard/assets/page-stream.css|.wb-history-placeholder > .wb-history-spin":                                                              "ws-step-rot",
+		"wswhiteboard/assets/page-stream.css|.history-gap[data-loading] .gap-gutter::after":                                                           "ws-step-rot",
+		"wswhiteboard/assets/page-stream.css|.entry-body[data-lazy][data-loading]::before":                                                            "ws-shimmer8",
+		"wswhiteboard/assets/page.css|.ws-spin-blocks > i":                                                                                            "ws-block-0",
+		"wswhiteboard/assets/ws-view.css|.wsv-mmd-svg .wsv-edge-active":                                                                               "ws-edge-march",
 	}
 
 	sheets := map[string]string{}
@@ -270,7 +273,7 @@ func discreteMotionTiming(value string) bool {
 // resurrect the old per-node 64px compositor layer.
 func checkRetiredMotionCSS(css string) error {
 	css = stripMotionCSSComments(css)
-	if retired := regexp.MustCompile(`\b(?:hud-spin|xh-spin|hbspin|sbn-breathe-soft|board-pill-sway)\b`).FindString(css); retired != "" {
+	if retired := regexp.MustCompile(`\b(?:hud-spin|xh-spin|hbspin|sbn-breathe-soft|board-pill-sway|ws-led-blink|ws-led-dim|rs-save-led)\b`).FindString(css); retired != "" {
 		return fmt.Errorf("retired animation %s", retired)
 	}
 	for _, host := range []string{".hud-ring", ".xring", ".hbr"} {
@@ -299,10 +302,10 @@ func checkInfiniteCSSRule(allowed map[string]string, key, selector, body string)
 	}
 	voice := strings.Contains(selector, ".cvox") || strings.Contains(selector, "[data-voice-span") || strings.Contains(selector, ".bpc-mic") || strings.Contains(selector, ".bpc-voice-pill")
 	activeVoice := strings.Contains(selector, `[data-state="recording"]`) || strings.Contains(selector, `[data-state="transcribing"]`) || strings.Contains(selector, `[data-voice-span="listening"]`)
-	activeVoice = activeVoice && !strings.Contains(selector, "idle") && !strings.Contains(selector, "saturated")
+	activeVoice = (activeVoice || strings.Contains(selector, "refining")) && !strings.Contains(selector, "idle") && !strings.Contains(selector, "saturated")
 	for _, part := range splitMotionSelectors(selector) {
 		isVoicePart := strings.Contains(part, ".cvox") || strings.Contains(part, "[data-voice-span") || strings.Contains(part, ".bpc-mic") || strings.Contains(part, ".bpc-voice-pill")
-		if isVoicePart && !(strings.Contains(part, `[data-state="recording"]`) || strings.Contains(part, `[data-state="transcribing"]`) || strings.Contains(part, `[data-voice-span="listening"]`)) {
+		if isVoicePart && !(strings.Contains(part, `[data-state="recording"]`) || strings.Contains(part, `[data-state="transcribing"]`) || strings.Contains(part, `[data-voice-span="listening"]`) || strings.Contains(part, `[data-voice-span="refining"]`) || strings.Contains(part, `[data-state="refining"]`)) {
 			activeVoice = false
 		}
 	}

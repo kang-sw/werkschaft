@@ -303,7 +303,7 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .idle-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .55; flex: none; display: inline-block; }
 /* the agents popover's running-agent mark: a pulsing dot, never rotating, so
    it reads apart from a live tool row's spinner */
-.pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; display: inline-block; animation: ws-led-blink var(--Tslow) step-end infinite; }
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; display: inline-block; background: var(--ws-sp8); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border: 0; border-radius: 50%; animation: ws-step-rot var(--T8, 1s) steps(8, end) infinite;  color: currentColor;}
 /* A running Pi subagent's mark: a "pi" tag blinking as the pulse does. */
 @media (prefers-reduced-motion: reduce) { .caret { animation: none; } .spin, .pulse { animation-play-state: paused; } }
 .args { font-family: var(--wb-mono); font-size: 12px; color: var(--wb-muted-fg); }

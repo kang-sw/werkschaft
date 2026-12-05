@@ -258,7 +258,7 @@
    earlier panel body shows one quiet skeleton line pulsed by opacity. */
 .history-gap[data-loading] .gap-gutter > .i:nth-child(n) { display: none; }
 .history-gap[data-loading] .gap-gutter::after { content: ""; width: 12px; height: 12px; box-sizing: border-box; display: inline-block; flex: none; color: var(--wb-primary); background: currentColor; -webkit-mask: var(--ws-spin-ring-mask) center / contain no-repeat; mask: var(--ws-spin-ring-mask) center / contain no-repeat; border: 0; border-radius: 0; animation: ws-step-rot var(--T6) steps(6, end) infinite; }
-.entry-body[data-lazy][data-loading]::before { content: ""; display: block; width: min(220px, 60%); height: 10px; margin: 2px 0; border-radius: 5px; background: var(--wb-muted); animation: ws-led-dim var(--Tslow) step-end infinite; }
+.entry-body[data-lazy][data-loading]::before { content: ""; display: block; width: min(220px, 60%); height: 10px; margin: 2px 0; border-radius: 5px; background: var(--wb-muted); background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--wb-fg) 10%, transparent), transparent); background-size: 200% 100%; animation: ws-shimmer8 var(--T8) steps(8, end) infinite; }
 :is(:root[data-animation-paused], .topic[data-wb-offwindow], .topic[data-wb-virtual]) .history-gap[data-loading] .gap-gutter::after,
 :is(:root[data-animation-paused], .topic[data-wb-offwindow], .topic[data-wb-virtual]) .entry-body[data-lazy][data-loading]::before,
 :is(:root[data-animation-paused], .topic[data-wb-offwindow], .topic[data-wb-virtual]) .wb-history-spin,

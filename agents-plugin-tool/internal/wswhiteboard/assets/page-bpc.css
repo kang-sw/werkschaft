@@ -307,12 +307,12 @@
 .bpc-mic[data-state="recording"]::after {
   content: "";
   position: absolute;
-  inset: -3px;
+  inset: 8px;
   border-radius: 50%;
   border: 1.5px solid var(--wb-fail, var(--wb-ck-no));
   pointer-events: none;
-  animation: ws-led-blink var(--T4) step-end infinite;
-}
+
+ width: 12px; height: 12px; opacity: 1; background: linear-gradient(currentColor 0 0) 0 50% / 2px 35%, linear-gradient(currentColor 0 0) 50% 50% / 2px 80%, linear-gradient(currentColor 0 0) 100% 50% / 2px 55%; background-repeat: no-repeat; border: 0; border-radius: 0; animation: ws-eq8 var(--T8, 1s) steps(8, end) infinite;}
 
 .bpc-mic[data-state="transcribing"],
 .bpc-mic[data-state="refining"] {
@@ -326,12 +326,12 @@
 .bpc-mic[data-state="refining"]::after {
   content: "";
   position: absolute;
-  inset: -3px;
+  inset: 8px;
   border-radius: 50%;
   border: 1.5px solid var(--wb-primary);
   pointer-events: none;
-  animation: none;
-}
+
+ width: 12px; height: 12px; opacity: 1; background: var(--ws-sp8); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border: 0; border-radius: 50%; animation: ws-step-rot var(--T8, 1s) steps(8, end) infinite;}
 
 .bpc-mic[data-state="unconfigured"] {
   opacity: .92;
@@ -464,13 +464,13 @@
 }
 
 .bpc-voice-pill[data-state="recording"] .bpc-vdot {
-  animation: ws-led-blink var(--T4) step-end infinite;
-}
+
+ width: 12px; height: 12px; opacity: 1; background: linear-gradient(currentColor 0 0) 0 50% / 2px 35%, linear-gradient(currentColor 0 0) 50% 50% / 2px 80%, linear-gradient(currentColor 0 0) 100% 50% / 2px 55%; background-repeat: no-repeat; border: 0; border-radius: 0; animation: ws-eq8 var(--T8, 1s) steps(8, end) infinite;}
 
 .bpc-voice-pill[data-state="transcribing"] .bpc-vdot,
 .bpc-voice-pill[data-state="refining"] .bpc-vdot {
-  animation: none;
-}
+
+ width: 12px; height: 12px; opacity: 1; background: var(--ws-sp8); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border: 0; border-radius: 50%; animation: ws-step-rot var(--T8, 1s) steps(8, end) infinite;}
 
 .bpc-ptt-hint {
   color: var(--wb-muted-fg);
@@ -688,6 +688,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .bpc-mic[data-state="transcribing"]::after,
+  .bpc-mic[data-state="refining"]::after,
+  .bpc-voice-pill[data-state="transcribing"] .bpc-vdot,
+  .bpc-voice-pill[data-state="refining"] .bpc-vdot,
   .bpc-pop,
   .bpc-mic,
   .bpc-mic::after,
@@ -705,3 +709,8 @@
     transition: none !important;
   }
 }
+
+.bpc-mic:is([data-state="recording"], [data-state="transcribing"], [data-state="refining"]) .i { visibility: hidden; }
+
+.bpc-mic[data-state="recording"] { background: var(--wb-muted); color: var(--wb-fail); }
+:root:not([data-theme="light"]) .bpc-mic[data-state="recording"] { color: var(--wb-fail); }
