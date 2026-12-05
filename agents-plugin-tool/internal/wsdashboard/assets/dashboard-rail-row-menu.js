@@ -397,4 +397,3 @@
       e.stopPropagation();
     }, true);
   }
-

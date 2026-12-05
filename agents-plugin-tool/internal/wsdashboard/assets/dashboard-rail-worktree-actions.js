@@ -447,4 +447,3 @@
     }, true);
     if (RAIL_WIDE && RAIL_WIDE.addEventListener) RAIL_WIDE.addEventListener("change", function () { railPopClose(false); });
   }
-
