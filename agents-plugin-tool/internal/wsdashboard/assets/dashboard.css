@@ -39,7 +39,7 @@
   --ring-hold: #0e7a83;
   --ring-perm: #d97706;
   --ring-fail: #c0262d;
-  --hud-glass: color-mix(in srgb, var(--wb-card) 82%, transparent);
+  --hud-glass: color-mix(in srgb, var(--wb-card) 69%, transparent);
   --hud-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 28%, transparent);
 }
@@ -67,7 +67,7 @@
   --ring-hold: #2dd4bf;
   --ring-perm: #f59e0b;
   --ring-fail: #f0797e;
-  --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
+  --hud-glass: color-mix(in srgb, var(--wb-card) 60%, transparent);
   --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
 }
@@ -94,7 +94,7 @@
   --ring-hold: #2dd4bf;
   --ring-perm: #f59e0b;
   --ring-fail: #f0797e;
-  --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
+  --hud-glass: color-mix(in srgb, var(--wb-card) 60%, transparent);
   --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
 }

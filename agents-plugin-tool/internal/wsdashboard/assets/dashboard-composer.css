@@ -68,6 +68,8 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .agisland[data-mode="loading"] { width: 48px; height: 30px; border-radius: 999px; }
 .dgrid .convo-shell > .agisland[data-mode="compact"], .dgrid .convo-shell > .agisland[data-mode="idle"] { background: var(--hud-glass); box-shadow: none; }
 .dgrid .convo-shell > .agisland[data-mode="loading"] { background: var(--hud-glass); box-shadow: none; }
+/* Keep the single island surface frosted; compact tiles are only quiet tints. */
+.dgrid .convo-shell > .agisland { -webkit-backdrop-filter: blur(14px) saturate(1.15); backdrop-filter: blur(14px) saturate(1.15); }
 .dgrid .convo-shell > .agisland[data-mode="compact"] { border-radius: 12px; transition: width 160ms cubic-bezier(0.2, 0.8, 0.2, 1), height 160ms cubic-bezier(0.2, 0.8, 0.2, 1), border-radius .2s ease; }
 /* The full island (the strip above the panel) is laid out in dashboard-agpanel.css. */
 .agview { position: absolute; top: 0; right: 0; box-sizing: border-box; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s ease, visibility 0s linear .12s; }
@@ -111,8 +113,8 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .hud-close { position: absolute; top: -5px; right: -5px; z-index: 6; width: 14px; height: 14px; padding: 0; opacity: 0; }
 .node-slot:hover .hud-close, .node-slot:focus-within .hud-close { opacity: 1; }
 .hud-close:hover, .hud-close:focus-visible { color: var(--ring-fail); outline: 2px solid var(--wb-primary); outline-offset: 1px; }
-.hud-node { position: relative; width: 24px; height: 24px; border-radius: 7px; padding: 0; border: 0; background: color-mix(in srgb, var(--wb-card) 72%, transparent); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .12s ease, opacity .15s ease; }
-.hud-node:hover, .hud-node:focus-visible, .hud-node.is-hovered { transform: translateY(-1px); outline: none; }
+.hud-node { position: relative; width: 24px; height: 24px; border-radius: 7px; padding: 0; border: 0; background: color-mix(in srgb, var(--wb-card) 24%, transparent); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .12s ease, opacity .15s ease, background-color .12s ease; }
+.hud-node:hover, .hud-node:focus-visible, .hud-node.is-hovered { transform: translateY(-1px); outline: none; background: color-mix(in srgb, var(--wb-card) 30%, transparent); }
 .hud-node:focus-visible { box-shadow: 0 0 0 1.5px var(--wb-primary); }
 .hud-emblem { position: relative; z-index: 1; width: 18px; height: 18px; border-radius: 4.5px; display: inline-flex; align-items: center; justify-content: center; background: #3a3b3f; color: #e6e6e6; font: 800 9px/1 "WsHarnessBadge", ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; letter-spacing: -.02em; user-select: none; }
 .hud-emblem[data-h="claude"] { background: #d97757; color: #ffffff; }

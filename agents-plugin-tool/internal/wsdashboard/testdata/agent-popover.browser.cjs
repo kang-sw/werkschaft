@@ -83,8 +83,28 @@ const alpha = (color) => {
   const rgba = color.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)$/);
   return rgba ? Number(rgba[1]) : 1;
 };
+const parseColor = (value) => {
+  const hex = value.match(/^#([0-9a-f]{3,8})$/i);
+  if (hex) {
+    const h = hex[1].length <= 4 ? hex[1].split('').map(ch => ch + ch).join('') : hex[1];
+    return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), a: h.length >= 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1 };
+  }
+  const srgb = value.match(/^color\(srgb\s+([^\s]+)\s+([^\s]+)\s+([^\s/]+)(?:\s*\/\s*([0-9.]+))?\)$/);
+  if (srgb) return { r: Number(srgb[1]) * 255, g: Number(srgb[2]) * 255, b: Number(srgb[3]) * 255, a: srgb[4] === undefined ? 1 : Number(srgb[4]) };
+  const rgb = value.match(/^rgba?\(([^)]+)\)$/);
+  if (!rgb) return null;
+  const parts = rgb[1].replace('/', ',').split(/[\s,]+/).filter(Boolean).map(Number);
+  return parts.length >= 3 ? { r: parts[0], g: parts[1], b: parts[2], a: parts[3] === undefined ? 1 : parts[3] } : null;
+};
+const blend = (top, under) => ({ r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a), b: top.b * top.a + under.b * (1 - top.a) });
+const luminance = (c) => [c.r, c.g, c.b].map(v => v / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const hi = Math.max(luminance(a), luminance(b)), lo = Math.min(luminance(a), luminance(b)); return (hi + .05) / (lo + .05); };
+const assertAlphaRange = (surface, scheme, stage, name) => {
+  const value = alpha(surface.backgroundColor);
+  assert(value >= .50 && value <= .72, `${scheme} ${stage}: ${name} alpha ${value} is outside the frosted range: ${surface.backgroundColor}`);
+};
 const assertGlass = async (frame, scheme, stage) => {
-  const surfaces = await frame.evaluate(stageName => {
+  const observed = await frame.evaluate(stageName => {
     const read = selector => {
       const el = document.querySelector(selector);
       if (!el) return null;
@@ -100,14 +120,26 @@ const assertGlass = async (frame, scheme, stage) => {
     } else if (stageName === 'idle') {
       Object.assign(surfaces, { idle: read('#agidle'), observation: read('#agidle .hud-obs') });
     }
-    return surfaces;
+    return { surfaces, nodes: stageName === 'compact' ? [...document.querySelectorAll('#agcompact .hud-node')].map(node => getComputedStyle(node).backgroundColor) : [] };
   }, stage);
+  const surfaces = observed.surfaces;
   for (const [name, surface] of Object.entries(surfaces)) {
     assert(surface, `${scheme} ${stage}: missing ${name} glass surface`);
-    assert(alpha(surface.backgroundColor) < 1, `${scheme} ${stage}: ${name} is opaque: ${surface.backgroundColor}`);
-    if (name === 'island' || name === 'strip' || name === 'pop') assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: ${name} lacks blur: ${surface.backdropFilter}`);
-    if (name === 'parent') assert.doesNotMatch(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: full parent blurs the conversation column: ${surface.backdropFilter}`);
+    if (name === 'parent') {
+      assert.equal(alpha(surface.backgroundColor), 0, `${scheme} ${stage}: full parent paints an extra surface: ${surface.backgroundColor}`);
+      assert.equal(surface.backdropFilter, 'none', `${scheme} ${stage}: full parent blurs the conversation column: ${surface.backdropFilter}`);
+    } else if (name === 'header' || name === 'footer') {
+      assert.equal(alpha(surface.backgroundColor), 0, `${scheme} ${stage}: ${name} repaints the glass: ${surface.backgroundColor}`);
+      assert.equal(surface.backdropFilter, 'none', `${scheme} ${stage}: ${name} has a duplicate backdrop: ${surface.backdropFilter}`);
+    } else {
+      assert(alpha(surface.backgroundColor) < 1, `${scheme} ${stage}: ${name} is opaque: ${surface.backgroundColor}`);
+      if (name === 'island' || name === 'strip' || name === 'pop') {
+        assertAlphaRange(surface, scheme, stage, name);
+        assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: ${name} lacks blur: ${surface.backdropFilter}`);
+      }
+    }
   }
+  assert(observed.nodes.every(background => alpha(background) <= .35), `${scheme} ${stage}: compact HUD tile is too opaque: ${observed.nodes.join(', ')}`);
 };
 const assertModeGlass = async (frame, scheme, mode) => {
   const surface = await frame.evaluate(modeName => {
@@ -118,8 +150,19 @@ const assertModeGlass = async (frame, scheme, mode) => {
     island.setAttribute('data-mode', previous);
     return result;
   }, mode);
-  assert(alpha(surface.backgroundColor) < 1, `${scheme} ${mode}: island is opaque: ${surface.backgroundColor}`);
+  assertAlphaRange(surface, scheme, mode, 'island');
   assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${mode}: island lacks blur: ${surface.backdropFilter}`);
+};
+const assertReadability = async (frame, scheme) => {
+  const colors = await frame.evaluate(() => {
+    const pop = document.getElementById('agpop'), root = getComputedStyle(document.documentElement), style = getComputedStyle(pop);
+    return { foreground: style.color, surface: style.backgroundColor, underlay: root.getPropertyValue('--wb-bg').trim(), title: getComputedStyle(pop.querySelector('.agp-title')).color };
+  });
+  const foreground = parseColor(colors.foreground), surface = parseColor(colors.surface), underlay = parseColor(colors.underlay), title = parseColor(colors.title);
+  assert(foreground && surface && underlay && title, `${scheme}: unable to inspect panel contrast ${JSON.stringify(colors)}`);
+  assert.equal(foreground.a, 1, `${scheme}: panel text is translucent: ${colors.foreground}`);
+  assert.equal(title.a, 1, `${scheme}: panel title is translucent: ${colors.title}`);
+  assert(contrast(foreground, blend(surface, underlay)) >= 4.5, `${scheme}: panel text contrast is too low: ${JSON.stringify(colors)}`);
 };
 const assertObservationGlass = async (frame, scheme) => {
   const surface = await frame.evaluate(() => {
@@ -164,6 +207,7 @@ const assertObservationGlass = async (frame, scheme) => {
       await frame.click('#agcompact', { position: { x: 3, y: 20 } });
       await frame.locator('#agpop .agp-hd').waitFor(); // the first open brings the list in
       await assertGlass(frame, scheme, 'expanded');
+      await assertReadability(frame, scheme);
       assert.equal((await state(frame)).open, true);
       assert.equal(await frame.getAttribute('#agcompact', 'aria-expanded'), 'true');
       await frame.click('#agclose');
