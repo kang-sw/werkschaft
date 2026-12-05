@@ -21,7 +21,7 @@ function fixture() {
     simulator: (a, b) => { calls.push(["sim", a, b]); }, export: () => { calls.push(["export"]); }, flash: v => { calls.push(["flash", v]); } };
   const handle = createStudioHostActions(S, ui);
   const invoke = (action: string, params: unknown = {}) => handle({ wsHostAction: "invoke", requestId: "r", action, params }, a => acks.push(a));
-  return { calls, acks, invoke, handle, S };
+  return { calls, acks, invoke, handle, S, ui };
 }
 test("ack is synchronous for every Studio action and unknown namespaces", async () => {
   for (const action of ["studio.clip.focus", "studio.bone.select", "studio.tab.open", "studio.sm.focus", "studio.export.open", "studio.unknown", "other.ping"]) {
@@ -75,4 +75,25 @@ test("tabs, canonical simulator events, export checklist and unsupported actions
     const f = fixture(); f.invoke("studio.tab.open", params); await tick(); assert.deepEqual(f.calls, [["toast"]]);
   }
   const exp = fixture(); exp.invoke("studio.export.open"); await tick(); assert.deepEqual(exp.calls, [["export"]]);
+});
+
+test("explicit host gizmo survives cue selection resetting the humanoid stage", async () => {
+  const f = fixture();
+  const item = f.S.getSelectedItem()!;
+  item.clip!.steps = [["at", 0], ["look", [0, 1, 0]]];
+  let mode = "bone";
+  let selectedCue: [number, string] | undefined;
+  let complete!: () => void;
+  const selected = new Promise<void>(resolve => { complete = resolve; });
+  f.S.setGizmoMode = value => { mode = value; };
+  f.ui.cue = (step, slot) => {
+    selectedCue = [step, slot];
+    // Workspace cue selection clears the humanoid author bone, resetting ik.
+    mode = "ik";
+    queueMicrotask(complete);
+  };
+  f.invoke("studio.bone.select", { bone: "head", gizmo: "look" });
+  await selected;
+  assert.deepEqual(selectedCue, [1, "target"]);
+  assert.equal(mode, "look", "explicit host request is applied after cue deselection");
 });

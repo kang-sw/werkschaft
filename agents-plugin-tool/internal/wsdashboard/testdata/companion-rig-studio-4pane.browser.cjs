@@ -5,9 +5,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const {zip: writeZip} = require('./companion-zip-fixture.cjs');
+const {phase1Regressions} = require('./companion-rig-studio-phase1.browser.cjs');
+const {phase3Regressions} = require('./companion-rig-studio-phase3.browser.cjs');
+const {phase2Regressions} = require('./companion-rig-studio-phase2.browser.cjs');
 const {followupRegressions} = require('./companion-rig-studio-followups.browser.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, vrm0, vrm1, packs, downloads] = process.argv.slice(2);
+const [base, vrm0, vrm1, packs, downloads, bridge] = process.argv.slice(2);
 const shots = process.env.WS_STUDIO_CAPTURE_DIR;
 const key = 'legacy_wave';
 const legacyFile = path.join(packs, vrm1, 'clips', key + '.clip.json');
@@ -139,7 +142,13 @@ async function checklist(page) {
     await mode(page,'timeline-v2');
     assert.deepEqual(fs.readFileSync(legacyFile),original);
     assert.ok(fs.existsSync(path.join(packs,vrm1,'clips-v2',key+'.clip2.json')));
-    const chip = page.locator('#drawerV2Body .rsa-chip').last();
+    await phase2Regressions(page, {capture});
+    await phase1Regressions(page, {capture});
+    await phase3Regressions(page, {capture, bridge, context, shots});
+    await page.locator('#btnInspectorToggle').click();
+    // Numeric-chip autosave is explicit now that authoring defaults to drafts.
+    await page.locator('#studioAuthoringAutoKey').check();
+    const chip = page.locator('#studioInspectorProperties .rsa-chip').last();
     await chip.waitFor();
     const before = await page.evaluate(() => JSON.stringify(window.WsCompanion._rigStudio.getSelectedItem().clip));
     const save = page.waitForResponse(r => r.request().method()==='PUT' && r.url().endsWith('/clips-v2/'+key));
@@ -148,6 +157,8 @@ async function checklist(page) {
     // Numeric chips save through the debounced authoring queue.
 
     assert.equal((await save).status(),200);
+    await page.locator('#studioAuthoringAutoKey').uncheck();
+    await page.locator('#btnInspectorClose').click();
     assert.deepEqual(fs.readFileSync(legacyFile),original);
     console.log('PASS v1 read-only -> v2 conversion + numeric chip save; backup SHA-256 '+sha(original));
 
@@ -331,6 +342,8 @@ async function checklist(page) {
       return s.mode==='prop' && s.calibrationTarget==='smartphone' && d.propId==='smartphone' && d.propsVisible['ws-colead-phone']===true && d.attachedGizmo==='prop';
     });
     await action('studio.tab.open','Calibrate laptop'); await mode(page,'calibration');
+    // ACK precedes deferred dispatch; calibration was already open for the phone.
+    await page.waitForFunction(() => window.WsRigStudio.getState().calibrationTarget==='laptop');
     assert.equal(await page.evaluate(() => window.WsRigStudio.getState().calibrationTarget),'laptop');
     await action('studio.sm.focus','Approval event'); await mode(page,'sm');
     await page.waitForFunction(() => document.querySelector('#studioSim').dataset.playback!=='idle');

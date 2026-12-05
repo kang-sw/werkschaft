@@ -11,13 +11,15 @@
   const SLOT_ASPECT = 240 / 280;
   const ORBIT_DAMP_EPS_SQ = 1e-8;
   const ZERO_EULER = Object.freeze([0, 0, 0]);
-  const BASE_BONES = [
-    "hips", "spine", "chest", "upperChest", "neck", "head",
-    "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand",
-    "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand"
+  const POSE_BONES = [
+    "hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw",
+    ...["left", "right"].flatMap(side => [
+      "UpperLeg", "LowerLeg", "Foot", "Toes", "Shoulder", "UpperArm", "LowerArm", "Hand",
+      "ThumbMetacarpal", "ThumbProximal", "ThumbDistal",
+      ...["Index", "Middle", "Ring", "Little"].flatMap(finger =>
+        ["Proximal", "Intermediate", "Distal"].map(segment => finger + segment)),
+    ].map(part => side + part))
   ];
-  const FINGER_BONES = C.vrmCoLeadPose?.FINGER_BONES ? Array.from(C.vrmCoLeadPose.FINGER_BONES) : [];
-  const POSE_BONES = BASE_BONES.concat(FINGER_BONES);
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -31,6 +33,7 @@
     let camera = null;
     let orbit = null;
     let studioLighting = null;
+    let grid = null, gridVisible = true, cameraPreset = "reset";
     let props = null, badge = null;
     let vrm = null;
     let isVrm0 = false;
@@ -82,7 +85,8 @@
     const exprAvailable = new Set();
     const exprMap = Object.create(null);
     const previewExpressions = C.rigStudioPreview?.createExpressions(exprAvailable, exprMap);
-    let clipPreview, authorAsset;
+    let clipPreview, authorAsset, restHips;
+    const restRotations = new Map();
     const disposables = [];
     const scratchVec = { a: null, b: null, head: null };
     const scratchBone = [0, 0, 0];
@@ -105,9 +109,10 @@
     for (const bone of POSE_BONES) poseTargets[bone] = [0, 0, 0];
     const tetherPoolData = [];
     const lastTethers = [];
-    const overlay = C.rigStudioPip?.createOverlay?.(overlaySvg, computeSlotGuideRect);
+    const overlay = C.rigStudioPip?.createTetherOverlay?.(overlaySvg);
     const gizmoCtrl = C.rigStudioStageGizmos.createController({
       getVrm: () => vrm,
+      getBoneNames: () => POSE_BONES,
       getRuntime: () => runtime,
       getProps: () => props,
       getFraming: () => framing,
@@ -167,6 +172,13 @@
       if (disposed) return null;
       const { THREE, OrbitControls, TransformControls } = runtime;
       scene = new THREE.Scene();
+      grid = new THREE.GridHelper(6, 30, 0x777b84, 0x777b84);
+      grid.visible = gridVisible;
+      grid.material.transparent = true;
+      grid.material.opacity = theme === "light" ? 0.18 : 0.12;
+      grid.material.depthWrite = false;
+      scene.add(grid);
+      disposables.push(grid.geometry, grid.material);
       const rect = viewportEl.getBoundingClientRect();
       vpWidth = Math.max(120, Math.round(rect.width || 640));
       vpHeight = Math.max(120, Math.round(rect.height || 480));
@@ -197,10 +209,11 @@
       orbit.enableDamping = true;
       orbit.dampingFactor = 0.09;
       orbit.minDistance = 0.45;
-      orbit.maxDistance = 5.5;
+      orbit.maxDistance = 25;
       orbit.target.set(0, 1.36, 0);
       orbit.addEventListener("start", () => {
         if (suppressOrbitEvents) return;
+        cameraPreset = "custom";
         orbitActive = true;
         orbitDamping = false;
         scheduleLoop();
@@ -326,7 +339,51 @@
       return { sx, sy, sw, sh };
     }
 
+    function getHumanoidFramingPoints() {
+      if (!vrm || !runtime) return {};
+      vrm.scene.updateMatrixWorld(true);
+      const points = {};
+      for (const name of ["hips", "chest", "head", "leftHand", "rightHand"]) {
+        const point = boneWorld(name);
+        if (point) points[name] = point.slice();
+      }
+      const box = new runtime.THREE.Box3().setFromObject(vrm.scene);
+      if (!box.isEmpty()) {
+        points.min = [box.min.x, box.min.y, box.min.z];
+        points.max = [box.max.x, box.max.y, box.max.z];
+      }
+      return points;
+    }
+
+    function getCameraState() {
+      const tuple = v => v ? [v.x, v.y, v.z].map(n => Number(n.toFixed(4))) : [0, 0, 0];
+      return { preset: cameraPreset, position: tuple(camera?.position), target: tuple(orbit?.target) };
+    }
+
+    function setCameraView(view) {
+      if (!camera || !orbit || !view || ![view.position, view.target].every(p =>
+        Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return;
+      cameraPreset = view.preset || "custom";
+      camera.position.set(...view.position);
+      orbit.target.set(...view.target);
+      camera.fov = BASE_FOV;
+      orbitActive = false; orbitDamping = false;
+      suppressOrbitEvents = true;
+      // Clear pending orbit deltas before restoring the exact preset position.
+      const damping = orbit.enableDamping;
+      orbit.enableDamping = false;
+      try {
+        orbit.update();
+        camera.position.set(...view.position);
+        orbit.target.set(...view.target);
+        orbit.update();
+      } finally { orbit.enableDamping = damping; suppressOrbitEvents = false; }
+      camera.updateProjectionMatrix();
+      requestRender();
+    }
+
     function resetCamera() {
+      cameraPreset = "reset";
       if (!camera || !orbit || !viewportEl) return;
       const w = vpWidth;
       const h = vpHeight;
@@ -442,6 +499,7 @@
       applyNeutralRestPose(C.vrmStudio.typingFramingTargets?.());
       computeBustFraming(loaded);
       applyNeutralRestPose();
+      captureVrmRestPose();
       if (C.vrmIk) {
         armChains = {
           left: C.vrmIk.measureArmChain(loaded, "left", THREE),
@@ -456,7 +514,7 @@
         isVrm0,
         metaVersion: String(loaded.meta?.metaVersion ?? "1"),
         name: String(loaded.meta?.name ?? loaded.meta?.title ?? ""),
-        bones: Object.keys(loaded.humanoid?.humanBones ?? {}).sort(),
+        bones: POSE_BONES.filter(name => loaded.humanoid?.getNormalizedBoneNode(name)).sort(),
         chains: armChains,
         expressions: Array.from(exprAvailable).sort()
       };
@@ -550,7 +608,23 @@
       return rigCtx;
     }
 
+    function captureVrmRestPose() {
+      restRotations.clear();
+      for (const name of POSE_BONES) {
+        const node = vrm.humanoid?.getNormalizedBoneNode(name);
+        if (node?.quaternion?.toArray) restRotations.set(name, node.quaternion.toArray());
+      }
+      restHips = vrm.humanoid?.getNormalizedBoneNode("hips")?.position.toArray?.();
+    }
+
     function applyClipV2(asset, total, dt = 0) {
+      // Preview rigs capture their base when created. Recompiling a draft must
+      // start from this VRM's rest snapshot, never the preceding draft's pose.
+      if (asset !== authorAsset && vrm) {
+        for (const [name, value] of restRotations) vrm.humanoid?.getNormalizedBoneNode(name)?.quaternion.fromArray(value);
+        if (restHips) vrm.humanoid?.getNormalizedBoneNode("hips")?.position.fromArray(restHips);
+        vrm.scene.updateMatrixWorld(true);
+      }
       authorAsset = asset;
       currentSample = null;
       currentKeyframe = null;
@@ -568,6 +642,7 @@
       });
       if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);
+      if (!gizmoCtrl.isDragging()) gizmoCtrl.syncGizmoAttachment(false);
       // Preserve clip-owned transforms; only selector-hidden, unowned phones are masked.
       if (activePropId === "none") updatePropVisibility();
       else if (activePropId === "laptop" && !clipPreview?.ownsPhone?.()) {
@@ -578,6 +653,7 @@
     }
 
     function clearClipPreview() {
+      authorAsset = null;
       if (!clipPreview) return;
       clipPreview.dispose();
       clipPreview = null;
@@ -731,8 +807,12 @@
         }
         renderRequested = false;
         renderer.render(scene, camera);
-        referenceRendered = !!pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0);
-        if (viewportEl) overlay?.(vpWidth, vpHeight, slotPx, theme, framing.headroomRatio, camera, scratchVec.b, lastTethers);
+        // The grid belongs to the editor, not the Live slot reference or its
+        // alpha-based headroom calibration.
+        if (grid) grid.visible = false;
+        try { referenceRendered = !!pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0); }
+        finally { if (grid) grid.visible = gridVisible; }
+        if (viewportEl) overlay?.(vpWidth, vpHeight, theme, camera, scratchVec.b, lastTethers);
         if (referenceRendered && calibFrames > 0 && --calibFrames === 0) {
           const rect = pip.getDebugState().rect;
           const probe = rect && C.vrmStudio.measureAlphaTopRow?.(renderer.getContext?.(),
@@ -765,7 +845,20 @@
 
     return {
       init,
+      getCaptureInputs() {
+        if (!vrm || !renderer || !scene || !camera || !orbit || disposed) return;
+        return { THREE: runtime.THREE, renderer, scene, camera, orbit, model: vrm.scene,
+          props: [...(props?.getPropObjects() || []), ...(badge?.getPropObjects() || [])],
+          helpers: [grid, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot()].filter(Boolean) };
+      },
       setAuthorGizmo: gizmoCtrl.setAuthorGizmo,
+      selectAuthorBone: gizmoCtrl.selectAuthorBone,
+      getSelectedAuthorBone: gizmoCtrl.getSelectedAuthorBone,
+      setAuthorBoneEditable: gizmoCtrl.setAuthorBoneEditable,
+      setAuthorTransform: gizmoCtrl.setAuthorTransform,
+      getHumanoidPose: gizmoCtrl.getHumanoidPose,
+      getAuthorHipsPosition: gizmoCtrl.getAuthorHipsPosition,
+      getAuthorBoneEdit: gizmoCtrl.getAuthorBoneEdit,
       getAuthorBasis: gizmoCtrl.getAuthorBasis,
       getAuthorEdit: gizmoCtrl.getAuthorEdit,
       loadVrm,
@@ -789,6 +882,7 @@
       setTheme(next) {
         theme = next === "light" ? "light" : "dark";
         studioLighting?.applyTheme(theme);
+        if (grid) grid.material.opacity = theme === "light" ? 0.18 : 0.12;
         pip?.setTheme(theme);
         markActive();
       },
@@ -835,12 +929,18 @@
         }
       },
       resetCamera,
+      setCameraView,
+      getCameraState,
+      getHumanoidFramingPoints,
+      setGridVisible(on) { gridVisible = !!on; if (grid) grid.visible = gridVisible; requestRender(); },
+      isGridVisible() { return gridVisible; },
       resize,
       markActive,
       getDebugState() {
         return {
           orbit: camera ? { position: [camera.position.x, camera.position.y, camera.position.z],
             target: orbit ? [orbit.target.x, orbit.target.y, orbit.target.z] : null } : null,
+          camera: getCameraState(), gridVisible,
           ready: !!vrm,
           isVrm0,
           metaVersion: vrm ? String(vrm.meta?.metaVersion ?? "1") : "",
@@ -862,6 +962,7 @@
           vrmaLoop: activeVrmaLoop,
           clipEditable,
           attachedGizmo: gizmoCtrl.getAttachedGizmo(),
+          selectedBone: gizmoCtrl.getSelectedAuthorBone(),
           pip: pip?.getDebugState?.() || null,
           tetherCount: lastTethers.length,
           badge: badge?.getDiagnostics() || null

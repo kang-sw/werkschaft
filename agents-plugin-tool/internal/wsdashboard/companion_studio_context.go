@@ -34,6 +34,7 @@ const (
 )
 
 type companionStudioContext struct {
+	companionStudioAwareness
 	PackID           string                 `json:"pack_id"`
 	SelectionState   string                 `json:"selection_state"`
 	ClipKey          string                 `json:"clip_key"`
@@ -79,7 +80,7 @@ func companionStudioNames(names []string, max, size int) bool {
 // normalizeCompanionStudioContext validates a browser report and derives the
 // selection state. A report without a clip is an explicit "none" selection.
 func normalizeCompanionStudioContext(ctx *companionStudioContext) string {
-	if !companionPackID.MatchString(ctx.PackID) ||
+	if !ctx.companionStudioAwareness.validate() || !companionPackID.MatchString(ctx.PackID) ||
 		!companionFinite(ctx.Playhead) || ctx.Playhead < 0 || ctx.Playhead > clipV2MaxTime ||
 		!companionFinite(ctx.Duration) || ctx.Duration < 0 || ctx.Duration > clipV2MaxTime ||
 		!companionFinite(ctx.SelectedAt) || ctx.SelectedAt < 0 || ctx.SelectedAt > clipV2MaxTime ||
@@ -224,6 +225,11 @@ func (d *Daemon) CompanionStudioContext(replyID string) string {
 			c.Playing, c.Duration, c.SelectedAt, c.SelectedCue, companionStudioText(c.SelectedTarget, 128))
 	}
 	fmt.Fprintf(&out, "playhead_s: %g\n", c.Playhead)
+	c.companionStudioAwareness.render(&out)
+	if b.lastCapture != nil {
+		data, _ := json.Marshal(b.lastCapture)
+		fmt.Fprintf(&out, "last_capture: %s\n", data)
+	}
 	var pack *companionPack
 	if snapshot := d.companionPacks.active.Load(); snapshot != nil {
 		pack = snapshot.byID[b.session.PackID]

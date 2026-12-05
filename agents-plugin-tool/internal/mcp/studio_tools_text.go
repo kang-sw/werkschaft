@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -48,6 +49,19 @@ func studioInspectText(v wsdashboard.CompanionStudioInspect) string {
 		"catalog_v2_actions: " + strings.Join(v.CatalogActions, ", "),
 		studioSelectionText(v.Selection),
 	}
+	// These values have already passed the dashboard packet bounds. Keep the
+	// complete lock and draft summaries available in the default tool output.
+	awareness, _ := json.Marshal(map[string]any{
+		"selected_at_s":    v.Selection.SelectedAt,
+		"selected_bone":    v.Selection.SelectedBone,
+		"selected_prop":    v.Selection.SelectedProp,
+		"selected_key_id":  v.Selection.SelectedKeyID,
+		"camera":           v.Selection.Camera,
+		"locked_keyframes": v.Selection.LockedKeyframes,
+		"draft_pose":       v.Selection.DraftPose,
+		"last_capture":     v.LastCapture,
+	})
+	lines = append(lines, "awareness: "+string(awareness))
 	if v.VRM != nil {
 		lines = append(lines, "vrm: use format:\"json\" for bones and expressions")
 	}

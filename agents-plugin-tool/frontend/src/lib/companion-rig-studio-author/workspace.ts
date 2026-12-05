@@ -1,15 +1,20 @@
+import { createStudioAuthoringController } from "./authoring-controller.ts";
+import { renderAuthoringTimeline } from "./authoring-timeline.ts";
+import { mountStudioInspectorPanel } from "./inspector-panel.ts";
+import { mountStudioToolbar } from "./toolbar.ts";
 import { createStudioHostActions } from "./host-actions.ts";
-import { createStudioAgentControls, requestStudioAgent } from "./agent-controls.ts";
-import type { StudioAgentDisplayState } from "./agent-controls.ts";
+import { mountStudioAgentView, mountStudioChatPane } from "./agent-view.ts";
 import { recompileStudioAsset } from "./asset.ts";
 import { createStudioEchoGuard } from "./sync.ts";
 import type { StudioSaveScope } from "./save.ts";
 import { createStudioSaveQueue } from "./save.ts";
-import { extractNumericLiterals, patchNumericLiteral, formatASTPath } from "./numbers.ts";
+import { extractNumericLiterals, formatASTPath } from "./numbers.ts";
 import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
 import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
 import type { GizmoDrag, GizmoEdit, GizmoSlot } from "./gizmo.ts";
-import { serializeStudioContext } from "./context.ts";
+import { createWorkspaceContext } from "./context.ts";
+import { mountStudioContextChip } from "./studio-context-chip.ts";
+import { mountStudioCapture } from "./capture-controller.ts";
 import type { StudioTweak } from "./context.ts";
 import { applyStudioPreview, parseStudioPreview } from "./preview.ts";
 import { renderStudioInspector, studioButton, studioNode, studioText } from "./inspector.ts";
@@ -27,29 +32,15 @@ import { convertV1Clip, createNewV2Clip, jsonRequest, reconcilePackManifest, res
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const etag = (value: string) => value.replace(/^"|"$/g, "");
-const agentStatusLabels: Record<StudioAgentDisplayState, string> = {
-  connecting: "js.companion.rig_studio.author.status_connecting",
-  running: "js.companion.rig_studio.author.status_running",
-  idle: "js.companion.rig_studio.author.status_idle",
-  stopped: "js.companion.rig_studio.author.status_stopped",
-  closed: "js.companion.rig_studio.author.status_closed",
-  "handed-off": "js.companion.rig_studio.author.status_handed_off",
-  fork: "js.companion.rig_studio.author.status_fork",
-};
 
 export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): StudioWorkspace {
   const { state, history } = S;
   const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
-  const frame = byId<HTMLIFrameElement>("studioChat");
-  const status = byId("studioAgentStatus");
-  const interruptButton = byId<HTMLButtonElement>("studioAgentInterrupt");
-  const stopButton = byId<HTMLButtonElement>("studioAgentStop");
-  const closeButton = byId<HTMLButtonElement>("studioAgentClose");
   const closedPanel = byId("studioAgentClosed");
   const restartButton = byId<HTMLButtonElement>("studioAgentRestart");
-  const ambient = byId("studioAmbient");
   const library = byId("studioLibrary");
 
+  const inspectorPanel = mountStudioInspectorPanel(S);
   const tweaks: StudioTweak[] = [];
   const baselines = new Map<string, ClipV2Document>();
   const rememberedLoops = new Map<string, [number, number]>();
@@ -100,44 +91,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     error: true, reload: !!(error && typeof error === "object" && "reload" in error && error.reload),
   });
   let studioReplyId = "", sessionGeneration = 0;
-  const agentControls = createStudioAgentControls({
-    editable, origin: location.origin, frameWindow: () => frame?.contentWindow ?? null,
-    canHydrate: () => state.boot.agents !== false,
-    request: requestStudioAgent,
-    schedule(ms, fn) { const timer = window.setTimeout(fn, ms); return () => clearTimeout(timer); },
-    failure: studioText("js.companion.rig_studio.author.action_error"),
-    timeout: studioText("js.companion.rig_studio.author.interrupt_timeout"),
-    error: error => showError(studioText("js.companion.rig_studio.author.action_error") + ": " + message(error)),
-    closed() {
-      studioReplyId = "";
-      frame?.removeAttribute("src");
-      if (frame) frame.hidden = true;
-      if (closedPanel) closedPanel.hidden = false;
-    },
-    render(view) {
-      if (status) {
-        status.dataset.state = view.display;
-        const key = view.legacy && view.display === "running" ? "js.companion.rig_studio.author.status_editing"
-          : view.legacy && view.display === "idle" ? "js.companion.rig_studio.author.status_ready" : agentStatusLabels[view.display];
-        status.textContent = studioText(key);
-        status.title = status.textContent;
-      }
-      for (const [button, visible] of [[interruptButton, view.showInterrupt], [stopButton, view.showStop], [closeButton, view.showClose]] as const) {
-        if (button) { button.hidden = !visible; button.disabled = view.disabled; }
-      }
-      if (stopButton) {
-        stopButton.disabled = view.stopDisabled;
-        const label = studioText(view.stopDisabled && !view.disabled ? "js.companion.rig_studio.author.process_stopped_asleep" : "js.companion.rig_studio.author.stop_process");
-        stopButton.title = label; stopButton.setAttribute("aria-label", label);
-      }
-      if (closeButton) {
-        closeButton.classList.toggle("is-armed", view.armed);
-        const label = studioText(view.armed ? "js.companion.rig_studio.author.close_armed" : "js.companion.rig_studio.author.close_session");
-        closeButton.title = label; closeButton.setAttribute("aria-label", label);
-      }
-      const indicator = byId("studioAgentCloseArmed");
-      if (indicator) indicator.hidden = !view.armed;
-    },
+  const { agentControls, frame, interruptButton, stopButton, closeButton } = mountStudioAgentView({
+    editable, canHydrate: () => state.boot.agents !== false,
+    closed: () => { studioReplyId = ""; }, showError,
   });
   const assertIdle = () => { if (gesture) throw new Error("Finish the active Studio edit before sending"); };
   const flushQueue = createStudioSaveQueue(scope => { assertIdle(); return S.saveDirtyBatch(scope); }, scope =>
@@ -176,6 +132,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     drawerUi.closePopovers();
     if (prev === "sm" && nextMode !== "sm") simulator.stop();
     state.drawerMode = nextMode;
+    inspectorPanel.sync();
     if (nextMode === "calibration") {
       S.stage?.setAuthorGizmo?.(null);
       const target = state.calibrationTarget || "laptop";
@@ -227,15 +184,25 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     history.syncItemDirty(item);
     S.evaluateCurrentPose(); S.syncTopBar();
   }
+  const authoring = createStudioAuthoringController(S, { install, refresh, release, seek, changed: time });
+  const reporter = createWorkspaceContext(S, authoring, { selectedStep: () => selectedStep, tweaks, errors,
+    bound: () => !!state.packInfo && editable() && boundPack === state.packInfo.id });
+  const chip = mountStudioContextChip(() => reporter.snapshot());
+  const captures = mountStudioCapture(S, { replyId: () => studioReplyId,
+    prepare: async () => { await flush(); await context(); }, captured: chip.captured, error: showError });
+  mountStudioToolbar(S, { transform: authoring.transform, pose: authoring.poseAction, key: authoring.key });
+
   function begin() {
     const item = current(); if (!item || item.readOnly) return;
     driver.manual(); simulator.stop();
     clearTimeout(saveTimer); gesture = true;
     gestureItem = item; gestureBase = item.clip ?? undefined;
     history.beginTx({ kind: "item", key: item.key });
+    authoring.beginEdit();
   }
   function end() {
     if (!gesture) return;
+    authoring.endEdit();
     if (gestureBase && gestureItem?.clip) {
       const before = new Map(extractNumericLiterals(gestureBase).map(chip => [formatASTPath(chip.path), chip.value]));
       for (const chip of extractNumericLiterals(gestureItem.clip)) {
@@ -253,6 +220,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   async function source(raw: string) {
     const item = current(); if (!item?.v2Asset || item.readOnly) return;
     const checked = item.v2Asset.engine.validateClipV2(raw, item.clip!.key);
+    authoring.guard(checked.document);
     const asset = item.v2Asset, gen = packGeneration;
     const closure = await asset.engine.loadClipClosure(item.key, async (kind, key) => {
       if (key === item.key && kind === "v2") return raw;
@@ -272,7 +240,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       item.diskInvalid = false; history.syncItemDirty(item);
     });
     const range = partialLoop(checked.document.loop);
-    if (range) rememberedLoops.set(item.key, range); else rememberedLoops.delete(item.key);
+    if (range) rememberedLoops.set(item.key, range); else if (checked.document.loop !== false) rememberedLoops.delete(item.key);
     drawerUi.closePopovers();
     refresh(); release();
   }
@@ -286,16 +254,17 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
 
   function inspector() {
+    inspectorPanel.sync();
+    authoring.sync();
     const item = current(); if (!item?.clip || item.kind !== "clip-v2") return;
     const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
-    renderStudioInspector(S.ui.inspBody, item.clip, group, !!item.readOnly,
+    renderStudioInspector(S.ui.inspBody, authoring.getDocument() ?? item.clip, group, !!item.readOnly,
       baselines.get(item.key) ?? item.clip, item.description ?? "", !!item.expose_to_agent, {
         begin, end, source, error: showError,
-        cue(index, slot = "target") { selectedStep = index; selectedSlot = slot; pose(); time(); },
+        cue(index, slot = "target") { S.stage?.selectAuthorBone?.(null); selectedStep = index; selectedSlot = slot; pose(); time(); },
         number(chip, value) {
           if (!item.clip || item.readOnly) return;
-          const next = patchNumericLiteral(item.clip, chip.path, value);
-          install(item, next);
+          authoring.number(chip, value);
         },
         metadata: updateItemMetadata,
       }, { compact: true });
@@ -309,25 +278,13 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
 
   function timeline() {
-    const item = current(); if (!item?.clip) return;
-    const groups = groupTimeline(item.clip), duration = item.v2Asset?.duration ?? 1;
-    S.ui.lane.replaceChildren();
-    const ends: number[] = [], width = S.ui.lane.clientWidth || 400;
-    for (const group of groups) {
-      const button = studioButton(group.atS.toFixed(2) + "s" + (group.marks.length ? " · " + group.marks.map(mark => mark.name).join(" · ") : ""), () => seek(group.atS), "rs-kfc rsa-marker");
-      const x = group.atS / Math.max(.01, duration) * width, half = group.marks.length ? 42 : 26;
-      let row = ends.findIndex(end => end + 4 <= x - half);
-      if (row < 0) row = ends.length;
-      ends[row] = x + half;
-      const pct = (group.atS / Math.max(.01, duration) * 100).toFixed(2);
-      button.style.left = `clamp(${half + 2}px, ${pct}%, calc(100% - ${half + 2}px))`;
-      button.style.top = row * 21 + "px"; button.style.width = half * 2 + "px";
-      button.title = button.textContent || "";
-      button.dataset.at = String(group.atS); S.ui.lane.append(button);
-    }
+    authoring.sync();
+    renderAuthoringTimeline(S, seek, authoring.retime, authoring.getLockedKeyframesSummary());
   }
 
   function time() {
+    authoring.sync();
+    chip.sync();
     const item = current();
     if (item?.clip && item.kind === "clip-v2") {
       const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
@@ -336,44 +293,11 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (!contextTimer) contextTimer = window.setTimeout(() => { contextTimer = 0; void context().catch(showError); }, 180);
   }
 
-  let contextWork: Promise<void> = Promise.resolve();
   function context(previewAck?: string): Promise<void> {
-    contextWork = contextWork.catch(() => {}).then(() => postContext(previewAck));
-    return contextWork;
+    chip.sync();
+    return reporter.post(previewAck);
   }
-  function contextBody(packId: string, none: boolean, previewAck?: string) {
-    const item = none ? undefined : current();
-    const clip = item?.kind === "clip-v2" ? item.clip : undefined;
-    const group = clip ? selectTimelineGroup(groupTimeline(clip), state.playTime) : undefined;
-    const cue = group?.cues.find(cue => cue.stepIndex === selectedStep) ?? group?.cues[0];
-    const meta = state.vrmMeta;
-    return serializeStudioContext({
-      packId, clipKey: clip?.key ?? "", selectionState: clip ? item!.stdRef ? "std" : "pack" : "none",
-      sourceKind: item?.stdRef && clip ? "std" : "pack", ...(item?.stdRef && clip ? { clipPath: item.stdRef } : {}),
-      playheadS: Math.max(0, Math.min(600, state.playTime || 0)), playing: !!state.playing, durationS: item?.v2Asset?.duration ?? 0,
-      selectedAtS: group?.atS ?? 0, selectedCueIndex: cue?.cueIndex ?? -1,
-      selectedTarget: clip && cue ? cue.opcode + (typeof clip.steps[cue.stepIndex]?.[1] === "string" ? ":" + clip.steps[cue.stepIndex]![1] : "") : "",
-      recentUserTweaks: tweaks, validationErrors: [...errors].map(([key, error]) => key + ": " + error),
-      vrm: meta ? { name: meta.name ?? "", specVersion: meta.metaVersion ?? "", bones: meta.bones ?? [], expressions: meta.expressions ?? [] } : null,
-      ...(previewAck ? { previewAck } : {}),
-    });
-  }
-  async function postContext(previewAck?: string) {
-    if (!state.packInfo || !editable() || boundPack !== state.packInfo.id) return;
-    const item = current(), clip = item?.kind === "clip-v2" ? item.clip : undefined;
-    const body = contextBody(state.packInfo.id, false, previewAck);
-    if (ambient) ambient.textContent = state.packInfo.id + " · " + (clip?.key ?? "—") + " · " + state.playTime.toFixed(2) + "s · " + tweaks.length + " tweaks";
-    const response = await fetch("/api/companion/studio/context", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body });
-    if (!response.ok) throw new Error("Studio context failed (" + response.status + ")");
-  }
-  function clearContext(packId: string) {
-    try {
-      void fetch("/api/companion/studio/context", {
-        method: "POST", credentials: "same-origin", keepalive: true,
-        headers: { "Content-Type": "application/json" }, body: contextBody(packId, true),
-      }).catch(() => {});
-    } catch { /* best effort */ }
-  }
+  const clearContext = reporter.clear;
   let boundPack = "";
   window.addEventListener("pagehide", () => {
     if (boundPack) clearContext(boundPack);
@@ -392,6 +316,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (state.drawerMode === "calibration") { S.stage?.setAuthorGizmo(null); return; }
     const item = current(); if (!item?.clip || item.kind !== "clip-v2") { S.stage?.setAuthorGizmo(null); return; }
     if (gesture) return;
+    authoring.sync();
+    if (S.stage?.getSelectedAuthorBone?.()) return;
     const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
     if (!group?.cues.some(cue => cue.stepIndex === selectedStep)) selectedStep = group?.cues.find(cue => ["ik", "look", "hips", "prop"].includes(cue.opcode))?.stepIndex ?? -1;
     if (selectedStep < 0) { S.stage?.setAuthorGizmo(null); return; }
@@ -400,6 +326,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
 
   function selection() {
+    authoring.sync();
     const manual = driver.manual(state.selectedKey);
     if (manual) simulator.stop();
     const item = current(); selectedStep = -1; selectedSlot = "target";
@@ -421,7 +348,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   function restore() {
     const item = current();
-    if (item) rememberedLoops.delete(item.key);
+    authoring.clear("restore");
     if (item?.clip && item.v2Asset) {
       try { item.v2Asset = recompileStudioAsset(item.v2Asset, item.clip); } catch (error) { showError(error); }
       if (!item.diskInvalid) errors.delete(item.key);
@@ -497,6 +424,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     const range = partialLoop(asset.document.loop);
     if (range) rememberedLoops.set(key, range); else rememberedLoops.delete(key);
     errors.delete(key);
+    authoring.external(key);
     const banner = byId("studioBanner");
     if (errors.size) showError([...errors].map(([k, err]) => k + ": " + err).join("; "));
     else if (banner) banner.hidden = true;
@@ -549,6 +477,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   async function pack() {
     // A simulator snapshot belongs to the previous pack; never restore it here.
+    authoring.clear("pack");
+    chip.reset();
     driver.manual(); simulator.stop();
     if (boundPack && boundPack !== state.packInfo?.id) clearContext(boundPack);
     boundPack = "";
@@ -597,6 +527,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   function openEvents(id: string, gen: number) {
     events?.close();
     events = new EventSource("/api/companion/studio/events?pack_id=" + encodeURIComponent(id));
+    captures.listen(events, () => gen === packGeneration && state.packInfo?.id === id);
     events.addEventListener("open", () => {
       eventWork = eventWork.then(async () => { if (gen === packGeneration) await reconcile(); }).catch(showError);
     });
@@ -738,7 +669,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   const hostAction = createStudioHostActions(S, {
     previewStd, drawer: setDrawerMode, seek,
-    cue(step, slot) { selectedStep = step; selectedSlot = slot; pose(); inspector(); },
+    cue(step, slot) { S.stage?.selectAuthorBone?.(null); selectedStep = step; selectedSlot = slot; pose(); inspector(); },
     calibration: target => calibrationStrip.selectTarget(target),
     simulator: (event, label) => {
       simulator.focusEvent(event, label);
@@ -774,19 +705,18 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (boundPack && editable() && !restartButton.disabled) void startSession(boundPack, packGeneration);
   });
 
-  const toggleChat = () => byId("studioApp")?.classList.toggle("rsa-chat-collapsed");
-  byId("studioChatCollapse")?.addEventListener("click", toggleChat);
-  byId("studioChatExpand")?.addEventListener("click", toggleChat);
-  const resize = byId("studioChatResize");
-  resize?.addEventListener("pointerdown", event => {
-    resize.setPointerCapture?.(event.pointerId);
-    const move = (ev: PointerEvent) => byId("studioApp")?.style.setProperty("--chat-w", Math.max(280, Math.min(480, innerWidth - ev.clientX)) + "px");
-    const done = () => { resize.removeEventListener?.("pointermove", move); resize.removeEventListener?.("pointerup", done); };
-    resize.addEventListener("pointermove", move); resize.addEventListener("pointerup", done);
-  });
+  mountStudioChatPane();
 
   return {
     pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,
+    getPreviewAsset: authoring.getPreviewAsset,
+    getDraftPoseState: authoring.getDraftPoseState,
+    getLockedKeyframesSummary: authoring.getLockedKeyframesSummary,
+    get selected_bone() { return authoring.selected_bone; },
+    get selected_prop() { return authoring.selected_prop; },
+    get selected_key_id() { return authoring.selected_key_id; },
+    setAutoKey: authoring.actions.autoKey,
+    commitDraftPose: authoring.key,
     setDrawerMode,
     async focusClip(key: string) {
       await S.selectClip(key, { focusTimeline: true });
@@ -797,6 +727,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         setDrawerMode("calibration");
         calibrationStrip.selectTarget(target);
       } else if (target === "ik" || target === "pole" || target === "look" || target === "prop") {
+        S.stage?.selectAuthorBone?.(null);
         S.setGizmoMode?.(target);
       }
     },
@@ -820,21 +751,33 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     },
     gizmoState(dragging) {
       const item = dragging ? current() : dragItem;
-      if (!item?.clip || item.readOnly || (dragging && selectedStep < 0)) return;
+      if (!dragging && item && current() !== item) {
+        drag = undefined; dragItem = undefined; authoring.boneDrag(false); authoring.clear("selection"); end(); pose(); return;
+      }
+      const bone = dragging ? authoring.boneDrag(true) : !!S.stage?.getSelectedAuthorBone?.();
+      if (!item?.clip || item.readOnly || (dragging && selectedStep < 0 && !bone)) return;
       if (dragging) {
         dragItem = item;
-        const binding = bindGizmo(item.clip, selectedStep, selectedSlot);
-        drag = createGizmoDrag(item.clip, selectedStep, selectedSlot, S.stage?.getAuthorBasis(binding)); lastEdit = undefined; begin();
+        if (!bone) {
+          const doc = authoring.getDocument() ?? item.clip;
+          const binding = bindGizmo(doc, selectedStep, selectedSlot);
+          drag = createGizmoDrag(doc, selectedStep, selectedSlot, S.stage?.getAuthorBasis(binding));
+        }
+        lastEdit = undefined; begin();
       } else {
-        if (drag && lastEdit) { const result = drag.finish(lastEdit); install(item, result.document); if (!result.ok) showError(result.error); }
+        if (drag && lastEdit) { const result = drag.finish(lastEdit); if (result.ok) authoring.previewCueDocument(result.document, selectedStep); else showError(result.error); }
+        authoring.boneDrag(false);
         drag = undefined; dragItem = undefined; end(); pose();
       }
     },
     gizmoMove() {
-      const item = dragItem; const edit = S.stage?.getAuthorEdit();
+      const item = dragItem;
+      if (item && current() !== item) { authoring.clear("selection"); return; }
+      if (authoring.boneMove()) return;
+      const edit = S.stage?.getAuthorEdit();
       if (!item || !drag || !edit) return;
       lastEdit = edit; const result = drag.preview(edit);
-      if (result.ok) install(item, result.document); else showError(result.error);
+      if (result.ok) authoring.previewCueDocument(result.document, selectedStep); else showError(result.error);
     },
   };
 }

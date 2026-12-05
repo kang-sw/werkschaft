@@ -604,6 +604,7 @@
         if (info?.mode) state.mode = info.mode;
         if (info?.side) state.side = info.side;
         syncStageMode();
+        S.author?.time?.();
       },
       onGizmoDragState(dragging) {
         // (1994) Mode C calibration bypasses author gizmo routing so prop calibration works regardless of selected clip.

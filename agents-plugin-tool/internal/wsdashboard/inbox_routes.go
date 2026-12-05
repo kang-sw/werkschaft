@@ -519,7 +519,7 @@ func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now t
 		}
 		defer unlock() // send and steer both use inbox -> incarnation order
 	}
-	status, answer := d.sendMessage(dir, req, images, textFiles, local, now)
+	status, answer := d.sendMessage(dir, replyID, req, images, textFiles, local, now)
 	if status == http.StatusOK && hasBoardAnswer(req) {
 		if d.answerPending == nil {
 			d.answerPending = make(map[string]bool)
@@ -664,7 +664,7 @@ func validateTextFilePairing(text string, textFiles []decodedTextFile, refs []te
 // authoritative <textfile> blocks into Parts text, and sends. The attachment
 // cap is the message's own (messageWrite checks it), since a send never joins
 // a held entry. A refusal after files were written deletes them.
-func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedImage, textFiles []decodedTextFile, operator bool, now time.Time) (int, any) {
+func (d *Daemon) sendMessage(dir, replyID string, req messageRequest, images []decodedImage, textFiles []decodedTextFile, operator bool, now time.Time) (int, any) {
 	attachDir := wsinbox.AttachmentsDir(dir)
 	if len(req.RefNums) != 0 && len(req.RefNums) != len(req.Refs) {
 		return http.StatusBadRequest, fmt.Sprintf("%d image numbers for %d attachments", len(req.RefNums), len(req.Refs))
@@ -730,6 +730,7 @@ func (d *Daemon) sendMessage(dir string, req messageRequest, images []decodedIma
 	// After the references resolve, and sparing them: a re-send of a message
 	// cancelled more than a day ago references attachments no entry lists,
 	// which the sweep would otherwise delete under the message.
+	keepRefs = d.companionStudioCaptureRefs(replyID, keepRefs)
 	wsinbox.SweepAttachments(dir, now, attachmentSweepAge, keepRefs...)
 	for _, img := range images {
 		nums = append(nums, img.n)

@@ -1,0 +1,219 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+
+async function phase3Regressions(page, {capture, bridge, context, shots}) {
+  const frame = page.frameLocator('#studioChat');
+  const composer = frame.locator('#ctext');
+  await composer.waitFor({state:'attached'});
+  const composerEditor = frame.locator('#ctext + .wsc-editor');
+  const posts = [];
+  const watch = request => { if (request.method() === 'POST') posts.push(request.url()); };
+  page.on('request', watch);
+  const snapshot = () => page.evaluate(() => {
+    const S = window.WsCompanion._rigStudio;
+    return {camera:S.stage.getCameraState(), props:window.WsRigStudio.getStageDebug().propsVisible,
+      draft:S.author.getDraftPoseState(), clip:JSON.stringify(S.getSelectedItem().clip)};
+  });
+  const png = async result => {
+    assert.equal(result.captured, true, JSON.stringify(result));
+    assert.ok(result.width > 0 && result.height > 0);
+    const response = await page.request.get(new URL(result.attachment_url, page.url()).href);
+    assert.equal(response.status(), 200);
+    const bytes = await response.body();
+    assert.ok(bytes.length > 100);
+    assert.equal(bytes.subarray(0,8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(bytes.readUInt32BE(16), result.width);
+    assert.equal(bytes.readUInt32BE(20), result.height);
+  };
+  try {
+    assert.equal(await page.locator('#studioAutoKey').count(), 0, 'reserved AutoKey placeholder retired');
+    assert.equal(await page.locator('#studioBoneTarget').count(), 0, 'reserved Bone placeholder retired');
+    await page.locator('#segProp [data-prop="both"]').click();
+    await page.waitForFunction(()=>Object.values(window.WsRigStudio.getStageDebug().propsVisible).filter(Boolean).length>=2);
+    await page.locator('#btnInspectorToggle').click();
+    assert.equal(await page.locator('#studioAuthoringAutoKey').count(), 1);
+    assert.equal(await page.locator('#studioAuthoringBone').count(), 1);
+    await page.locator('#studioAuthoringBone').selectOption('head');
+    await page.locator('#studioAuthoring-rotation-0').fill('17');
+    await page.locator('#studioAuthoring-rotation-0').press('Tab');
+    const before = await snapshot();
+    assert.equal(before.draft.dirty, true);
+    await composerEditor.fill('Review this pose without sending.');
+    // Exercise the real iframe's trusted before-send handshake, stopping before
+    // the inbox send boundary so browser acceptance never starts an agent turn.
+    const report = page.waitForResponse(r => r.url().endsWith('/api/companion/studio/context') && r.request().method()==='POST');
+    const childFrame = await (await page.locator('#studioChat').elementHandle()).contentFrame();
+    const ack = await childFrame.evaluate(() => new Promise(resolve => {
+      const reqId='phase3-context';
+      window.addEventListener('message', function listen(event) {
+        if (event.data?.wsCompanionCompact !== 'before-send-ack' || event.data.reqId !== reqId) return;
+        window.removeEventListener('message', listen); resolve(event.data);
+      });
+      parent.postMessage({wsCompanionCompact:'before-send',reqId}, location.origin);
+    }));
+    assert.equal(ack.ok, true);
+    const payload = (await report).request().postDataJSON();
+    assert.equal(payload.selected_bone, 'head');
+    assert.equal(payload.draft_pose.dirty, true);
+    assert.equal(payload.draft_pose.auto_key, false);
+    assert.deepEqual(payload.camera, JSON.parse(JSON.stringify(before.camera)));
+    assert.ok(Array.isArray(payload.locked_keyframes));
+    assert.ok(Object.hasOwn(payload, 'selected_key_id'));
+    assert.ok(Object.hasOwn(payload, 'selected_prop'));
+    assert.ok(Number.isFinite(payload.playhead_s));
+    assert.ok(payload.clip_key);
+    assert.ok(payload.draft_pose.deltas.length > 0);
+    await page.locator('#studioAmbient').click();
+    await page.locator('#studioContextPopover').waitFor();
+    const summary=await page.locator('#studioContextPopover').innerText();
+    assert.match(summary, /head/i); assert.match(summary, /draft/i); assert.match(summary, /camera/i);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await snapshot(), before, 'before-send and context chip preserve draft and stage');
+    assert.equal(await composer.inputValue(), 'Review this pose without sending.');
+
+    assert.equal(await page.locator('#studioCapturePreview').isVisible(), false);
+    const captureDiagnostic = () => page.evaluate(() => {
+      const frame=document.querySelector('#studioChat');
+      return {status:document.querySelector('#studioAgentStatus')?.dataset.state,
+        src:frame?.getAttribute('src'), hidden:frame?.hidden,
+        ctext:!!frame?.contentDocument?.querySelector('#ctext'),
+        captureInputs:!!window.WsCompanion._rigStudio.stage?.getCaptureInputs?.(),
+        banner:document.querySelector('#studioBanner')?.textContent,
+        preview:!!document.querySelector('#studioCapturePreview'),
+        disabled:document.querySelector('#btnQuadCapture')?.disabled,
+        buttons:['btnQuadCapture','btnQuadCaptureMenu','btnQuadCaptureNoProps'].map(id=>{
+          const node=document.getElementById(id);
+          if (!node) return {id,missing:true};
+          const r=node.getBoundingClientRect(), style=getComputedStyle(node);
+          const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+          return {id,count:document.querySelectorAll('#'+id).length,disabled:node.disabled,
+            bounds:{x:r.x,y:r.y,width:r.width,height:r.height},display:style.display,
+            visibility:style.visibility,pointerEvents:style.pointerEvents,
+            hit:hit?.outerHTML.slice(0,1200),receivesClick:!!hit && (hit===node || node.contains(hit))};
+        })};
+    });
+    console.log('Phase3 pre-capture fixture',JSON.stringify(await captureDiagnostic()));
+    // The retained fixture has no real agent process. Supply its active idle
+    // state through the same trusted iframe message boundary as layout().
+    await childFrame.evaluate(() => parent.postMessage({wsCompanionCompact:'agent-state',
+      rid:location.pathname.split('/').pop(),status:'idle',process:true,running:false,canControl:true},location.origin));
+    await page.waitForFunction(()=>document.querySelector('#studioAgentStatus').dataset.state==='idle');
+    for (const hide of [false,true]) {
+      const tokenCount = ((await composer.inputValue()).match(/\[Image #\d+\]/g) || []).length;
+      const oldBanner=await page.locator('#studioBanner').textContent();
+      const upload = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/studio/capture') && r.request().method()==='POST');
+      const fallback = page.waitForFunction(oldBanner => !!document.querySelector('#studioCapturePreview') ||
+        document.querySelector('#studioBanner')?.textContent !== oldBanner, oldBanner).then(()=>null);
+      // Consume completion rejection before awaiting actionability: a blocked
+      // click must not leave the response waiter rejected without a handler.
+      const completion=Promise.race([upload,fallback]).then(response=>({response}),error=>({error}));
+      let response;
+      try {
+        if (hide) {
+          await page.locator('#btnQuadCaptureMenu').click({timeout:8000});
+          await page.locator('#btnQuadCaptureNoProps').click({timeout:8000});
+        } else await page.locator('#btnQuadCapture').click({timeout:8000});
+        const outcome=await completion;
+        if (outcome.error) throw outcome.error;
+        response=outcome.response;
+        assert.ok(response,'expected upload, got preview/error');
+      } catch(error) {
+        const diagnostic=await captureDiagnostic();
+        if (shots) {
+          fs.mkdirSync(shots,{recursive:true});
+          await page.screenshot({path:path.join(shots,'phase3-capture-failure.png'),animations:'disabled',timeout:8000}).catch(()=>{});
+        }
+        throw new Error('manual capture did not complete: '+JSON.stringify(diagnostic)+'; '+error.message);
+      }
+      assert.equal(response.status(), 200);
+      const result=await response.json();
+      assert.equal(result.hide_props, hide);
+      await png(result);
+      await page.waitForFunction(() => document.querySelector('#studioChat').contentDocument.querySelector('#ctext').value.includes('[Image #'));
+      await page.waitForFunction(n => (document.querySelector('#studioChat').contentDocument.querySelector('#ctext').value.match(/\[Image #\d+\]/g) || []).length === n+1, tokenCount);
+      assert.match(await composer.inputValue(), /Review this pose without sending\.[\s\S]*\[Image #\d+\]/);
+      await page.waitForFunction(()=>!document.querySelector('#btnQuadCapture').disabled);
+      assert.equal(await page.locator('#studioCapturePreview').isVisible(), false, 'available chat stages capture without fallback preview');
+      assert.deepEqual(await snapshot(), before, 'capture restores props and camera and preserves draft');
+    }
+    // A hidden real chat frame is unavailable to the capture controller. Keep
+    // its composer mounted and restore the exact hidden state after fallback.
+    const wasHidden=await page.locator('#studioChat').evaluate(frame=>frame.hidden);
+    const staged=await composer.inputValue();
+    try {
+      await page.locator('#studioChat').evaluate(frame=>{frame.hidden=true;});
+      for (const hide of [false,true]) {
+        const count=posts.filter(url=>new URL(url).pathname.endsWith('/studio/capture')).length;
+        if (hide) {
+          await page.locator('#btnQuadCaptureMenu').click();
+          await page.locator('#btnQuadCaptureNoProps').click();
+        } else await page.locator('#btnQuadCapture').click();
+        await page.locator('#studioCapturePreview').waitFor();
+        assert.equal(posts.filter(url=>new URL(url).pathname.endsWith('/studio/capture')).length,count,'unavailable chat previews locally without uploading');
+        assert.equal(await composer.inputValue(),staged,'fallback leaves composer unchanged');
+        const href=await page.locator('#studioCaptureDownload').getAttribute('href');
+        assert.ok(href?.startsWith('blob:'));
+        const download=page.waitForEvent('download');
+        await page.locator('#studioCaptureDownload').click();
+        const file=await download;
+        assert.equal(await file.failure(), null);
+        assert.equal(file.suggestedFilename(),hide?'studio-4-view-no-props.png':'studio-4-view.png');
+        const downloaded=fs.readFileSync(await file.path());
+        assert.ok(downloaded.length>100);
+        assert.equal(downloaded.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+        assert.equal(downloaded.readUInt32BE(16),1024);
+        assert.equal(downloaded.readUInt32BE(20),1024);
+        await page.keyboard.press('Escape');
+        await page.locator('#studioCapturePreview').waitFor({state:'detached'});
+        assert.deepEqual(await snapshot(),before,'fallback restores props and camera and preserves draft');
+      }
+    } finally {
+      await page.locator('#studioChat').evaluate((frame,hidden)=>{frame.hidden=hidden;},wasHidden);
+    }
+    for (const hide of [false,true]) {
+      const response=await page.request.get(bridge+'/?hide_props='+hide, {timeout:60000});
+      assert.equal(response.status(),200,await response.text());
+      const result=await response.json();
+      assert.equal(result.connected,true); assert.equal(result.hide_props,hide);
+      await png(result); // Go also decodes the complete stored PNG.
+      assert.deepEqual(await snapshot(),before);
+      const count=posts.filter(url=>url.includes('/studio/capture')).length;
+      await page.request.get(bridge+'/replay?id='+result.capture_id);
+      await page.request.get(bridge+'/replay?id=phase3-expired&stale=1');
+      // A new valid capture is an SSE ordering barrier behind both ignored events.
+      const barrier=await page.request.get(bridge+'/?hide_props=false', {timeout:60000});
+      assert.equal(barrier.status(),200); assert.equal((await barrier.json()).captured,true);
+      assert.equal(posts.filter(url=>url.includes('/studio/capture')).length,count+1,'stale/duplicate commands never upload again');
+    }
+    assert.ok(posts.every(url=>/\/studio\/(context|capture)$/.test(new URL(url).pathname)), JSON.stringify(posts));
+    await page.keyboard.press('Escape');
+    await composerEditor.fill('');
+    await page.locator('#studioAuthoringBone').selectOption('');
+    await page.locator('#lane [data-at="0"]').click();
+    await page.locator('#btnInspectorClose').click();
+    for (const theme of ['dark','light']) {
+      await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;window.WsCompanion._rigStudio.stage.setTheme(theme);},theme);
+      await capture(page,'phase3-'+theme+'-collapsed');
+      await page.locator('#btnInspectorToggle').click();
+      await capture(page,'phase3-'+theme+'-expanded');
+      await page.locator('#btnInspectorClose').click();
+    }
+    if (shots) {
+      fs.mkdirSync(shots,{recursive:true});
+      const mock=await context.newPage();
+      try {
+        await mock.goto(pathToFileURL(path.resolve('../../../ai-docs/assets/mockups/261205/rig-studio-workflow-v1/index.html')).href);
+        for (const theme of ['dark','light']) {
+          await mock.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+          await mock.screenshot({path:path.join(shots,'mockup-'+theme+'.png'),animations:'disabled'});
+        }
+      } finally { await mock.close(); }
+    }
+    await page.evaluate(()=>{document.documentElement.dataset.theme='dark';window.WsCompanion._rigStudio.stage.setTheme('dark');});
+    console.log('PASS Phase 3: context/draft, manual PNG composer staging and preview/download, full Go SSE capture, replay/stale guards, restored stage, final screenshots');
+  } finally { page.off('request',watch); }
+}
+module.exports={phase3Regressions};

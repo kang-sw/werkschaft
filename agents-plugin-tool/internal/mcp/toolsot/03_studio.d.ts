@@ -138,3 +138,20 @@ declare namespace ws {
     }): string;
   }
 }
+
+
+declare namespace ws {
+  namespace studio {
+    /**
+     * Capture the bound pack's live Rig Studio as a four-view PNG attachment. Read-only inspection; preserves the live camera, pose, and playhead. Waits up to 15 seconds; returns connected:false when no tab is open.
+     * @tier 2
+     * @brief Capture a four-view PNG attachment from the open Rig Studio tab.
+     */
+    function capture(args: {
+      /** Hide props for unobstructed pose inspection. Defaults to false. */
+      hide_props?: boolean;
+      /** "json" for structured output. */
+      format?: string;
+    }): Record<string, unknown>;
+  }
+}

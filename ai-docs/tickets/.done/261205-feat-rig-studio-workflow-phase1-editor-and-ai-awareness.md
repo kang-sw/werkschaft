@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: faeaa367fe6f20fd
 sage-review-completeness-reviewed: faeaa367fe6f20fd
+completed: 2026-12-05
 ---
 
 # Rig Studio Phase 1 Authoring Workflow & AI Studio Awareness Packet
@@ -160,6 +161,21 @@ Restructure `.rs-center` per `(2344)` and build the Phase 1 toolbar & framing ca
 3. **Phase 1 Verification:**
    - Run `npm run verify` & frontend build (`agents-plugin-tool/frontend/`) and `go test ./internal/wsi18n/... ./internal/wsdashboard/...` covering template rendering, 11-locale completeness, and `.rs-vp-row` / collapsed-by-default Inspector layout without breaking existing drawer tabs or file-size limits (`< 40,960B`, LF).
 
+### Result (9394e7475) - 2026-12-05
+
+- **Landed:**
+  - `8b041d6f1`, `b8c10cc8d`, `9394e7475`: Restructured `.rs-center` with horizontal `.rs-vp-row` wrapping `#vp` and right-docked collapsible `#studioInspectorPane` (collapsed by default, encroaching only on `#vp` via `ResizeObserver`), while keeping `#studioDrawer` (Timeline, v1, calibration, state-machine tabs) at full `.rs-center` width.
+  - Added viewport top toolbar (5 framing cameras `Full Body`/`Upper Body`/`Face`/`Left Hand`/`Right Hand` in `camera-presets.ts`, Camera Reset, Floor Grid toggle via `THREE.GridHelper`, Transform Mode `Rotate (E)`/`Translate (W)`, Space `Local`/`World`, Pose actions `Reset`/`Mirror L↔R`/`Copy`/`Paste`, `4-View`, Inspector toggle, disabled Phase 2 reserved slot) with zero compound `"Lock & Continue with AI"` button and zero auto-send.
+  - Extracted modular TS helpers (`camera-presets.ts`, `inspector-panel.ts`, `toolbar.ts`, `agent-view.ts`) shrinking `workspace.ts` to 39,817B (`< 40,960B`) and keeping all edited non-locale files `< 40,960B` with LF endings.
+  - Added 32 `js.companion.rig_studio.*` keys across all 11 repository locale tables (`en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt-BR`, `ru`, `it`).
+  - Applied owner `#vp` overlay directive (`9394e7475`): added exact-center `(50%, 50%)` 16px/1px gap-centered `pointer-events: none` DOM/SVG crosshair and retired the redundant dashed `SLOT 240px · 13% HEADROOM` safe-frame overlay while preserving target tethers, PiP, and 220/240/360 slot controls.
+- **Verification:**
+  - `cd agents-plugin-tool/frontend && npm run verify && node build.mjs`: 941 pass, 2 skip, 0 fail; 29 bundles built.
+  - `cd agents-plugin-tool && go test ./internal/wsi18n/... ./internal/wsdashboard/... -run 'TestRigStudio|TestCompanionRigStudio|TestCSSInfiniteAnimationBudget|TestEvery|TestLocale|TestI18n'`: PASS (`internal/wsi18n` 2.500s, `internal/wsdashboard` 5.006s).
+  - `node --test internal/wsdashboard/frontend-companion-rig-studio-pip.test.js internal/wsdashboard/frontend-companion-rig-studio-history.test.js`: 9/9 pass.
+  - Real Chromium `TestCompanionRigStudio4PaneBrowser`: PASS (47.72s) across Dark/Light themes and collapsed/expanded Inspector states, crosshair `<0.01px` centering, absent safe-frame overlay, zero console/page errors.
+- **Note for Phase 2 polish:** When `#studioInspectorPane` expands on narrower viewports, `.rs-vp-toolbar` / `.rs-f-tl` rows can slightly clip their rightmost buttons (`Paste`, `Phone`/`Both`); Phase 2 will wrap those toolbar rows cleanly.
+
 ### Phase 2: 55-Bone Humanoid FK Picking, Draft Pose / Auto-Key, Timeline Keyframe CRUD & Locks
 
 Build modular TS authoring engines integrated with the existing classic history manager and clip-v2 compiler:
@@ -176,6 +192,21 @@ Build modular TS authoring engines integrated with the existing classic history 
    - Implement `sessionStorage`-persisted Keyframe Locks keyed by `(pack_id, clip_key)` with stable key IDs across retimes: block local mutations on locked keys with inline feedback, and detect/flag external AI reload drift on locked keys with a one-click **"Restore locked keyframe"** action.
 4. **Phase 2 Verification:**
    - Run `npm run verify` & frontend build (`agents-plugin-tool/frontend/`) including unit tests for 55-bone mirror/pose commit dedupe, Draft Pose lifecycle (Auto-Key OFF vs ON, scrub/clip-switch/reload discard, single classic history stack), timeline CRUD/easing/seam with partial `loop: [a, b]` preservation, and keyframe lock enforcement & external-reload drift restoration; verify all edited non-exempt files remain `< 40,960B` with LF endings.
+
+### Result (c2f1e7beb) - 2026-12-05
+
+- **Landed:**
+  - `d1bffb754..c2f1e7beb` (18 commits):
+    - **55-Bone Normalized Humanoid FK Picking & Gizmos (`bone-gizmo.ts`, `dashboard-companion-rig-studio-stage.js`, `dashboard-companion-rig-studio-stage-gizmos.js`, `stage.ts`, `bridge.ts`):** Expanded bone discovery/selection to all 55 VRM normalized humanoid bones accepted by clip-v2 (skipping absent optional bones), attached `TransformControls` (Rotate `E` default for bones, Translate `W` for `hips`/IK/pole/look/props, `Local`/`World` space), synced bidirectionally with the collapsible Inspector (`authoring-panel.ts`), and wired `Reset`, `Mirror L↔R`, `Copy Pose`, `Paste Pose`, and keyboard shortcuts (`shortcuts.ts`, preserving Q3 interactive-focus handling).
+    - **Explicit Draft Pose & Auto-Key OFF (`pose-draft.ts`, `authoring-controller.ts`):** Auto-Key defaults to OFF; edits update a live draft overlay anchored at `draft_at_s` without mutating clip JSON until `K`/Key commit (or Auto-Key ON); scrub/playback/clip-switch/external-reload clears uncommitted drafts (with non-destructive reload notice); commits write strict deduplicated `ws-companion-clip/v2` cues via the single existing classic history manager (`dashboard-companion-rig-studio-history.js`).
+    - **Timeline CRUD, Easing, Seam Match & Keyframe Locks (`timeline-ops.ts`, `locks.ts`, `authoring-timeline.ts`, `dashboard-companion-rig-studio-timeline.js`):** Added Insert (`K`), Duplicate, Delete, Drag-retime, Prev/Next, all 7 valid v2 easings, and Seam Match preserving remembered partial `loop: [a, b]` ranges; implemented `sessionStorage`-persisted Keyframe Locks keyed by `(pack_id, clip_key)` with stable key IDs across retimes, commit-before-lock in one history entry, mutation blocking with inline feedback, and external-reload drift banner with one-click **"Restore locked keyframe"** (zero non-v2 fields written to clip JSON; zero compound handoff button or auto-send).
+    - **Toolbar wrap polish & 11-locale i18n:** Fixed responsive toolbar wrapping when `#studioInspectorPane` is expanded and translated all new Phase 2 strings across all 11 locale tables (`en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt-BR`, `ru`, `it`).
+- **Verification:**
+  - `cd agents-plugin-tool/frontend && npm run verify && node build.mjs`: 1,008 pass, 2 skip, 0 fail; 29 bundles built.
+  - `cd agents-plugin-tool && go test ./internal/wsi18n/... ./internal/wsdashboard/... -run 'TestRigStudio|TestCompanionRigStudio|TestCSSInfiniteAnimationBudget|TestEvery|TestLocale|TestI18n'`: PASS (`internal/wsi18n` 2.414s, `internal/wsdashboard` 3.419s).
+  - `node --test agents-plugin-tool/internal/wsdashboard/frontend-companion-rig-studio-pip.test.js agents-plugin-tool/internal/wsdashboard/frontend-companion-rig-studio-history.test.js`: 9/9 pass.
+  - Real Chromium `TestCompanionRigStudio4PaneBrowser`: PASS (50.76s) covering Phase 2 draft/commit/undo/redo/lock/seek/easing/retime, responsive Dark/Light 1440/1120 layouts, and all existing Phase 1 / Q1–Q7 suites with zero console/page errors.
+  - All 41 changed files are LF-only and every non-exempt file is `< 40,960B` (`workspace.ts` 40,606B, `workspace.test.ts` 39,990B, `stage.js` 39,452B).
 
 ### Phase 3: AI Studio Awareness Packet & `studio.capture` 4-View Offscreen Quad Capture
 
@@ -194,3 +225,37 @@ Wire end-to-end human↔AI spatial and pose awareness across browser, daemon, an
    - **Frontend TS & Unit tests:** `npm run verify` & frontend build (`agents-plugin-tool/frontend/`), unit tests for 55-bone mirror/pose commit dedupe, draft pose Auto-Key OFF vs ON, partial `loop: [a, b]` preservation across CRUD/retime, lock enforcement & drift restoration, generic `attach-ref` composer staging & unavailable-chat fallback, and quad-capture camera/state restoration.
    - **Go unit/integration tests:** `go test ./internal/wsi18n/... ./internal/mcp/... ./internal/wsagent/... ./internal/wsdashboard/... ./cmd/ws-mcp/...` (targeted suites covering `tool_catalog_test.go`, `rig_studio_role_test.go`, `rig_studio_permission_test.go`, `companion_studio_context` additive fields & `selected_at_s` parity, server-authoritative `last_capture` non-overwrite + `sendMessage` `keepRefs` pinning, `studio.capture` SSE waiter + atomic claim dedupe + disconnected browser graceful response + timeout) and `GOOS=windows go vet ./...`.
    - **Real-browser Chromium E2E test:** Capture Dark & Light themes (both Inspector collapsed and expanded) and compare side by side against `ai-docs/assets/mockups/261205/rig-studio-workflow-v1/index.html` (accounting for the `(2344)` collapsible right-viewport Inspector / full-width Timeline and `(2353)` decoupled primitives without the compound handoff button). Verify Inspector starts collapsed while Timeline spans full `.rs-center` width, opening Inspector reduces ONLY `#vp` width without shrinking `#studioDrawer`, 5 framing camera buttons + Grid toggle, selecting a humanoid bone + Inspector/gizmo edit under Auto-Key OFF -> Key (`K`) commit -> Undo/Redo -> Lock blocks delete/edit -> standalone manual `4-View` capture stages a non-empty PNG ref into `#studioChat` without auto-sending (and shows preview + download fallback when chat is unavailable) -> `🧠 Studio Context` reflects live state. Verify all non-exempt edited files remain `< 40,960B` with LF line endings.
+
+### Result (261a9231f) - 2026-12-05
+
+- **Landed:**
+  - **Phase 3A Go Backend, MCP `studio.capture`, Permissions & Docs (`76b4f12f8`, `3d612d92e`, `b6a957aa3`, `3b1ba5b65`):**
+    - Extended `POST /api/companion/studio/context` (within 32 KiB cap), `studio.inspect`, and `<ws-studio-context>` with additive bounded awareness fields (`selected_at_s` in `studio.inspect`, `selected_bone`, `selected_prop`, `selected_key_id`, `camera`, `locked_keyframes`, `draft_pose`) while keeping `last_capture` strictly server-authoritative on `companionStudioBinding` (never overwritten by debounced `/context` posts, written only by `POST /api/companion/studio/capture`, projected into `studio.inspect` and `<ws-studio-context>`).
+    - Declared `studio.capture` (including owner-directed optional `hide_props?: boolean`, default `false`) in `internal/mcp/toolsot/03_studio.d.ts`, regenerated `tools_generated.go`, wired `studio_tools.go` & `server_dispatch.go`, and registered `studio.capture` in `RigStudioToolset` + preapproved read-only permissions (`internal/wsagent/rig_studio_permission.go`).
+    - Added `studio-capture` SSE event (`companion_studio_events.go`), 15-second correlation-ID waiter (`companion_studio_tools.go`, `companion_studio_capture.go`), and `POST /api/companion/studio/capture` with atomic `capture_id` waiter claim BEFORE disk write (zero disk writes on duplicate/unknown/post-timeout `capture_id`), PNG validation, `<16-hex>-1.png` storage under session `wsinbox.AttachmentsDir`, and `Daemon.sendMessage` `keepRefs` pinning (`inbox_routes.go`, 39,235B) so active MCP captures survive `SweepAttachments` until superseded and aged.
+    - Updated `RigStudioPrompt()` (`cmd/ws-mcp/companion_studio.go`, downstream-neutral) and `ai-docs/manuals/companion-pet-rigging.md`.
+  - **Phase 3B Frontend AI Awareness, `quad-capture.ts`, `attach-ref` & Chromium E2E (`e3b827e5f..261a9231f`):**
+    - Wired additive awareness fields in `context.ts` (never posting `last_capture`) and upgraded `#studioAmbient` into the clickable `🧠 Studio Context` chip (`studio-context-chip.ts`, zero compound `"Lock & Continue with AI"` button, zero auto-send).
+    - Implemented offscreen 2×2 `WebGLRenderTarget` compositor (`quad-capture.ts`, `capture-controller.ts`, `dashboard-companion-rig-studio-stage.js`) incorporating both owner directives: (1) center-screen `NDC (0,0)` raycast first-hit against visible subject meshes only (excluding `GridHelper`, gizmos, hidden meshes, and hit proxies) with clamped ortho frustum and `orbit.target`/bounds fallback (`focus_source: "raycast" | "fallback"`), and (2) optional `hide_props` temporarily hiding stage props during raycast & capture with `"No Props"` header indicator and guaranteed visibility restoration in `finally`.
+    - Upgraded `4-View` toolbar button into a compact split button (`4-View (with Props)` / `4-View (Avatar Only / No Props)`) across all 11 locales, staging only `[Image #N]` ref via generic same-origin parent→iframe `wsCompanionCompact: "attach-ref"` in `dashboard-composer-images.js` (compact mode only, no prompt prefill/auto-send) or opening a 4-View preview + PNG download dialog when `#studioChat` is unavailable/closed.
+    - Deduplicated Inspector `Auto-Key` and `Bone` controls and shrank `workspace.ts` to 38,826B.
+- **Verification:**
+  - `cd agents-plugin-tool/frontend && npm run verify && node build.mjs`: 1,023 pass, 2 skip, 0 fail; 29 bundles built.
+  - `cd agents-plugin-tool && go test ./internal/mcp ./internal/wsagent ./cmd/ws-mcp -run "TestStudio|TestRigStudio|TestToolCatalog|TestToolsGeneratedFreshness|TestCompanionStudio" -count=1`: PASS.
+  - `cd agents-plugin-tool && go test -race ./internal/wsdashboard -run TestCompanionStudio -count=1`: PASS (6.562s).
+  - `cd agents-plugin-tool && go test ./internal/wsi18n/... ./internal/wsdashboard/... -run 'TestRigStudio|TestCompanionRigStudio|TestCompanionStudio|TestCSSInfiniteAnimationBudget|TestComposerTextRefsBehavior|TestEvery|TestLocale|TestI18n'`: PASS (`internal/wsi18n` 3.688s, `internal/wsdashboard` 5.952s).
+  - `cd agents-plugin-tool && GOOS=windows go vet ./...`: PASS (clean).
+  - Real Chromium `TestCompanionRigStudio4PaneBrowser`: PASS (54.04s, zero `console.error` / `pageerror`), covering Phase 1/2/3 + `studio.capture` SSE (`hide_props` false/true) + manual `4-View` (with Props / No Props) + `attach-ref` staging + unavailable-chat preview/download fallback + `🧠 Studio Context` + all legacy suites.
+  - Visual comparison: compared `/private/tmp/rig-phase3-captures/phase3-{dark,light}-{collapsed,expanded}.png` vs `/private/tmp/rig-phase3-captures/mockup-{dark,light}.png` (`ai-docs/assets/mockups/261205/rig-studio-workflow-v1/index.html`): **match** (with approved owner overrides `(2344)` collapsible right-viewport Inspector / full-width Timeline, `(2353)` decoupled primitives without compound handoff button, centered `#vp` crosshair, and removed dashed safe-frame overlay).
+  - All edited non-exempt source files are `< 40,960B`, LF-only, zero added `time.Sleep`, `go.mod` remains `go 1.23.0`.
+
+#### Edition (2b2e5adff) - 2026-12-05
+
+- Resolved the single Important finding from independent `code-review-lite` (`b7068124f`): reconciled the keyframe lock sidecar in `authoring-controller.ts` across classic history undo/redo while preserving stable keyframe IDs across retime undo/redo, and extended `authoring-controller.test.ts` to cover post-undo easing and post-redo deletion.
+- Fixed a real-browser Q1 `stdRef` preview lock-store mismatch exposed by the reconciliation (`2b2e5adff`): guarded `ensureLocks()` so read-only `std:*` preview items whose namespaced `item.key` differs from `clip.key` do not attach a pack keyframe lock store.
+- Post-fix verification: `npm run verify && node build.mjs` (1,024 pass, 2 skip, 0 fail; 29 bundles), targeted Go + `-race` (`internal/wsi18n`, `internal/mcp`, `internal/wsagent`, `cmd/ws-mcp`, `internal/wsdashboard`) + `GOOS=windows go vet ./...` PASS, and real Chromium `TestCompanionRigStudio4PaneBrowser` PASS (52.91s, zero `console.error`/`pageerror`).
+
+
+## Resolution (2026-12-05)
+
+Implemented all 3 phases (collapsible right-viewport Inspector & toolbar, 55-bone FK / Draft Pose / Timeline CRUD & Locks, AI Studio Awareness Packet & studio.capture 4-View offscreen compositor with center-screen raycast and hide_props), resolved code-review-lite finding, and passed full verification including real Chromium E2E.

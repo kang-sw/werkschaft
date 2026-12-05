@@ -5,7 +5,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The fixture generator is shared with the original Studio suite. Optional
@@ -76,17 +81,60 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 		[]wslive.RingEntry{{Kind: wslive.RingReply, Text: actions}}); err != nil {
 		t.Fatal(err)
 	}
+	// This bridge exists only in the browser fixture; production exposes capture
+	// through MCP. It preserves the actual waiter, SSE, upload and result path.
+	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/replay" {
+			issued := time.Now().UnixMilli()
+			if r.URL.Query().Get("stale") == "1" {
+				issued = 1
+			}
+			data, _ := json.Marshal(map[string]any{"capture_id": r.URL.Query().Get("id"), "issued_ms": issued, "hide_props": false})
+			fx.d.companionStudioHub(fx.vrm1ID).publish(companionStudioCaptureEvent, data)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		result, err := fx.d.CompanionStudioCapture(r.Context(), "alpha02", r.URL.Query().Get("hide_props") == "true")
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		if result.Captured {
+			raw, err := os.ReadFile(result.AttachmentPath)
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			image, err := png.Decode(bytes.NewReader(raw))
+			if err != nil || image.Bounds().Dx() != result.Width || image.Bounds().Dy() != result.Height {
+				http.Error(w, "capture PNG did not decode at reported dimensions", 500)
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, result)
+	}))
+	defer bridge.Close()
 	downloadDir := t.TempDir()
 	legacyPath := filepath.Join(dir, "clips", "legacy_wave.clip.json")
 	before := sha256.Sum256(legacy)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/companion-rig-studio-4pane.browser.cjs",
-		fx.base, fx.vrm0ID, fx.vrm1ID, fx.packs, downloadDir)
+		fx.base, fx.vrm0ID, fx.vrm1ID, fx.packs, downloadDir, bridge.URL)
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("4-pane browser: %v", err)
+	}
+	// Chromium has closed all Studio tabs. Observe SSE teardown before asking
+	// for another capture; the unavailable result must not create an attachment.
+	wstestutil.Wait(t, "Studio capture clients disconnected", func() (bool, string) {
+		n := fx.d.companionStudioClients(fx.vrm1ID)
+		return n == 0, fmt.Sprintf("connected clients: %d", n)
+	})
+	unavailable, captureErr := fx.d.CompanionStudioCapture(ctx, "alpha02", false)
+	if captureErr != nil || unavailable.Connected || unavailable.Captured || unavailable.AttachmentURL != "" || unavailable.Note == "" {
+		t.Fatalf("closed Studio capture = %+v, err=%v", unavailable, captureErr)
 	}
 	after, err := os.ReadFile(legacyPath)
 	if err != nil || !bytes.Equal(after, legacy) {

@@ -416,9 +416,7 @@ html, body {
   position: absolute; inset: 0; width: 100%; height: 100%;
   pointer-events: none; z-index: 4;
 }
-.rs-hdot { cursor: grab; pointer-events: auto; }
-.rs-hlbl { font: 600 10px/1 var(--rs-mono); fill: var(--rs-fg); pointer-events: none; }
-.rs-hline { stroke-width: 1.5; stroke-dasharray: 4 3; opacity: .75; }
+
 
 .rs-f-tl, .rs-f-tr, .rs-f-b {
   position: absolute; z-index: 10; display: flex; gap: 6px; pointer-events: none;
