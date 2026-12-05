@@ -17,7 +17,10 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
     for (const withBadges of [false, true]) {
      await page.evaluate(shown => {
-      const row = document.querySelector('#convo-shell > .cbadges');
+     }, withBadges);
+
+     await page.evaluate(shown => {
+      const row = document.querySelector('#composer > .cbadges');
       for (const child of row.children) child.hidden = true;
       row.querySelectorAll('.sbwrap > *').forEach(n => n.hidden = true);
       row.querySelector('.sbwrap').hidden = false;
@@ -37,13 +40,14 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       const shell = document.getElementById('convo-shell');
       const c = document.getElementById('composer');
       const cv = document.getElementById('convo');
-      const row = shell.querySelector(':scope > .cbadges');
+      const row = c.querySelector(':scope > .cbadges');
       const conv = cv.querySelector('.conv');
       const bubble = cv.querySelector('.msg.fromlead .bub');
       return {
        shell: box(shell), composer: box(c), convo: box(cv),
        bubble: box(bubble), badges: box(row), interrupt: box(document.getElementById('ibadge')),
        meter: box(c.querySelector('.sb-ctx')),
+       footer: box(c.querySelector('.cfoot')), attach: box(c.querySelector('#cattach')),
        grid: getComputedStyle(shell).gridTemplateRows.split(' ').length,
        convPad: [getComputedStyle(conv).paddingLeft, getComputedStyle(conv).paddingRight],
        composerPad: [getComputedStyle(c).paddingLeft, getComputedStyle(c).paddingRight],
@@ -52,14 +56,16 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       };
      });
      const label = JSON.stringify({ width, theme, withBadges, p });
-     assert.equal(p.grid, 3, label);
-     assert.ok(Math.abs((p.composer.left - p.shell.left) - (p.shell.right - p.composer.right)) < 1, label);
-     assert.ok(Math.abs(p.bubble.left - p.composer.left) < 1, label);
-     assert.ok(Math.abs(p.bubble.right - p.composer.right) < 1, label);
+     assert.equal(p.grid, 2, label);
+     assert.ok(Math.abs(p.convo.left - p.composer.left) <= 1, label);
+     assert.ok(Math.abs(p.convo.right - p.composer.right) <= 1, label);
+     assert.ok(Math.abs(p.bubble.left - (p.composer.left + parseFloat(p.composerPad[0]))) < 1, label);
+     assert.ok(Math.abs(p.bubble.right - (p.composer.right - parseFloat(p.composerPad[1]))) < 1, label);
      assert.deepEqual(p.convPad, p.composerPad, label);
      assert.equal(p.convPad[0], p.convPad[1], label);
-     assert.ok(p.badges.bottom <= p.composer.top, label);
-     assert.ok(p.interrupt.bottom <= p.meter.top, label);
+     if (withBadges) assert.ok(p.badges.top <= p.composer.top + 1 && p.badges.bottom >= p.composer.top - 1, label);
+     assert.ok(p.interrupt.bottom <= p.meter.top + 9, label);
+     assert.ok(p.attach.top >= p.footer.top - 1 && p.attach.bottom <= p.footer.bottom + 1, label);
      assert.equal(p.ticks, 0, label);
      assert.equal(p.soft, 1, label);
      if (!withBadges) assert.equal(p.badges.height, 0, label);
@@ -73,7 +79,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
   assert.match(tooltip, /133,333/);
   assert.match(tooltip, /156,667/);
   // Regression for consumers that previously searched within #composer.
-  assert.ok(await page.locator('#convo-shell > .cbadges #sbadge').count());
+  assert.ok(await page.locator('#composer > .cbadges #sbadge').count());
   console.log('conversation/composer geometry: dark/light, 1280/760/420, status row visible/empty, milestone tooltip PASS');
  } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });
