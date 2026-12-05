@@ -1,4 +1,4 @@
-const CACHE = 'ws-remote-shell-v1';
+const CACHE = 'ws-remote-shell-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './app.mjs', './icon.svg', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {

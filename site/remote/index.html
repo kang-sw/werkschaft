@@ -39,28 +39,61 @@ button:focus-visible { outline:2px solid var(--wb-primary);outline-offset:3px; }
 <body>
 <div id="rc-pwa-root"><div class="fallback" role="status">Loading Werkschaft Remote…</div></div>
 <script type="module">
+const initialPairPayload = location.hash.startsWith('#pair=') ? location.origin + location.pathname + location.hash : undefined;
+if (initialPairPayload) history.replaceState(null, '', location.pathname + location.search);
 const root = document.getElementById('rc-pwa-root');
+const messages = {
+  en: { loading: 'Loading Werkschaft Remote…', storage: 'Storage is unavailable. Check your browser storage settings and retry.', network: 'Unable to load the app. Check your internet connection and retry.', init: 'The app could not initialize. Please retry.', retry: 'Retry' },
+  ko: { loading: 'Werkschaft Remote 로딩 중…', storage: '저장소를 사용할 수 없습니다. 브라우저 저장소 설정을 확인하고 다시 시도하세요.', network: '앱을 불러올 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요.', init: '앱을 초기화할 수 없습니다. 다시 시도하세요.', retry: '다시 시도' },
+}[(navigator.language || 'en').toLowerCase().startsWith('ko') ? 'ko' : 'en'];
 const scheme = matchMedia('(prefers-color-scheme: dark)');
 function syncTheme() {
   let preference = new URL(location.href).searchParams.get('theme');
   try { preference ||= localStorage.getItem('theme'); } catch { /* Storage is optional. */ }
-  document.documentElement.dataset.theme = ['dark', 'light'].includes(preference) ? preference : scheme.matches ? 'dark' : 'light';
+  const theme = ['dark', 'light'].includes(preference) ? preference : scheme.matches ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  const metas = [...document.querySelectorAll('meta[name="theme-color"]')];
+  const meta = metas.shift() || document.head.appendChild(document.createElement('meta'));
+  meta.name = 'theme-color';
+  meta.removeAttribute('media');
+  meta.content = theme === 'dark' ? '#111216' : '#e7e7e2';
+  metas.forEach((extra) => extra.remove());
 }
 syncTheme();
 scheme.addEventListener('change', syncTheme);
 addEventListener('storage', syncTheme);
 let registration;
+let swRegistrationError = null;
 const registering = 'serviceWorker' in navigator
-  ? navigator.serviceWorker.register('./sw.js', { scope: './' }).then((value) => { registration = value; }).catch(() => {})
+  ? navigator.serviceWorker.register('./sw.js', { scope: './' }).then((value) => { registration = value; }).catch((err) => { swRegistrationError = String(err?.message || err || 'Service worker registration failed'); })
   : Promise.resolve();
+let mod;
+function classify(error) {
+  const offline = navigator.onLine === false;
+  if (mod?.classifyBootstrapError) return mod.classifyBootstrapError(error, { offline });
+  const text = [error?.name, error?.message, typeof error === 'string' ? error : ''].join(' ');
+  if (/indexeddb|quotaexceedederror|securityerror|invalidstateerror|storage|database/i.test(text)) return 'storage';
+  if (offline || /network|offline|fetch|dynamic(?:ally)?[ -]import|dynamically imported module|timeout|timed out|ERR_INTERNET_DISCONNECTED/i.test(text)) return 'network';
+  return 'init';
+}
 async function boot() {
+  root.textContent = messages.loading;
   try {
-    const { bootstrapMobileRemoteChat } = await import('./app.mjs');
+    mod = await import('./app.mjs');
     await registering;
-    await bootstrapMobileRemoteChat(root, registration ? { registration } : {});
-  } catch {
-    root.innerHTML = '<div class="fallback" role="alert"><h1>Werkschaft Remote</h1><p>The app could not load. Connect to the internet and retry.</p><button type="button">Retry</button></div>';
-    root.querySelector('button').addEventListener('click', boot, { once: true });
+    await mod.bootstrapMobileRemoteChat(root, { registration, initialPairPayload, swRegistrationError, locale: navigator.language || 'en' });
+  } catch (error) {
+    const panel = document.createElement('div');
+    panel.className = 'fallback';
+    panel.setAttribute('role', 'alert');
+    const text = document.createElement('p');
+    text.textContent = messages[classify(error)];
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = messages.retry;
+    retry.addEventListener('click', boot, { once: true });
+    panel.append(text, retry);
+    root.replaceChildren(panel);
   }
 }
 void boot();

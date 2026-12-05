@@ -9,9 +9,11 @@ import (
 	"testing"
 )
 
-func TestPairingPWAOriginValidation(t *testing.T) {
+func TestRemotePWAOriginValidation(t *testing.T) {
 	for raw, want := range map[string]string{
 		"": "", "  ": "", " https://example.com ": "https://example.com/",
+		"HTTPS://example.com/remote":    "https://example.com/remote/",
+		"HTTP://127.0.0.1":              "http://127.0.0.1/",
 		"https://example.com/remote///": "https://example.com/remote/",
 		"http://127.0.0.1:8080/app":     "http://127.0.0.1:8080/app/",
 		"http://[::1]:8080":             "http://[::1]:8080/",
@@ -21,7 +23,7 @@ func TestPairingPWAOriginValidation(t *testing.T) {
 			t.Errorf("%q: %q %v", raw, got, err)
 		}
 	}
-	for _, raw := range []string{"http://localhost", "http://example.com", "http://192.168.1.1", "ftp://example.com", "ws://127.0.0.1", "https://user@example.com", "https://example.com?q=x", "https://example.com/#x", "https:opaque", "/relative", "https://"} {
+	for _, raw := range []string{"https://example.com?", "https://example.com/#", "http://127.0.0.1?", "http://localhost", "http://example.com", "http://192.168.1.1", "ftp://example.com", "ws://127.0.0.1", "https://user@example.com", "https://example.com?q=x", "https://example.com/#x", "https:opaque", "/relative", "https://"} {
 		if _, err := ValidatePWAOrigin(raw); err == nil {
 			t.Errorf("accepted %q", raw)
 		}

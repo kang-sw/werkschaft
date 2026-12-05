@@ -18,9 +18,10 @@ func ValidatePWAOrigin(raw string) (string, error) {
 		return "", nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Host == "" || u.Hostname() == "" {
+	if err != nil || strings.ContainsAny(raw, "?#") || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Host == "" || u.Hostname() == "" {
 		return "", errors.New("wsremote: invalid PWA origin")
 	}
+	u.Scheme = strings.ToLower(u.Scheme)
 	switch u.Scheme {
 	case "https":
 	case "http":
@@ -31,7 +32,6 @@ func ValidatePWAOrigin(raw string) (string, error) {
 	default:
 		return "", errors.New("wsremote: unsupported PWA origin scheme")
 	}
-	u.Scheme = strings.ToLower(u.Scheme)
 	u.Path = strings.TrimRight(u.Path, "/") + "/"
 	u.RawPath = ""
 	return u.String(), nil

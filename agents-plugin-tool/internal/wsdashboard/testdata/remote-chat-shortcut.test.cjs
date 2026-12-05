@@ -91,7 +91,7 @@ test('framed Escape relay ignores composing, IME key code and consumed events', 
   const handler = source.slice(start).match(/doc\.addEventListener\("keydown", function \(e\) \{[\s\S]*?\n[ ]{2,6}\}\);/)[0];
   let listener;
   const calls = [];
-  vm.runInNewContext(handler, {
+  vm.runInNewContext(functionSource('dashboard-shell-bridge.js', 'shFrameEscape') + handler, {
     doc: { addEventListener: (_, fn) => { listener = fn; }, querySelector: () => null },
     shPost: (type, message) => calls.push([type, message.key]),
   });

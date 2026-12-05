@@ -38,7 +38,7 @@ function worker() {
   let online = false;
   runInNewContext(read("sw.js"), { URL, Response,
     fetch: async () => { if (!online) throw Error("offline"); return new Response("fresh"); },
-    caches: { open: async () => cache, keys: async () => ["ws-remote-shell-v0", "ws-remote-shell-v1", "other"], delete: async (name: string) => { deleted.push(name); } },
+    caches: { open: async () => cache, keys: async () => ["ws-remote-shell-v0", "ws-remote-shell-v1", "ws-remote-shell-v2", "other"], delete: async (name: string) => { deleted.push(name); } },
     self: { addEventListener: (type: string, handler: any) => { handlers[type] = handler; },
       skipWaiting: async () => { skipped = true; }, registration: { scope, showNotification: async (...args: unknown[]) => { notices.push(args); } },
       clients: { claim: async () => { claimed = true; }, matchAll: async (options: any) => { assert.equal(options.type, "window"); assert.equal(options.includeUncontrolled, true); return windows; }, openWindow: async (url: string) => { opened.push(url); } },
@@ -54,7 +54,7 @@ function worker() {
 test("worker precaches, prunes only stale shells, serves offline navigation and refreshes network cache", async () => {
   const w = worker(); await w.dispatch("install"); assert.ok(w.skipped());
   assert.deepEqual([...w.entries.keys()].map((url) => url.replace(w.scope, "./")), ["./", "./index.html", "./manifest.webmanifest", "./app.mjs", "./icon.svg", "./icon-192.png", "./icon-512.png"]);
-  await w.dispatch("activate"); assert.ok(w.claimed()); assert.deepEqual(w.deleted, ["ws-remote-shell-v0"]);
+  await w.dispatch("activate"); assert.ok(w.claimed()); assert.deepEqual(w.deleted, ["ws-remote-shell-v0", "ws-remote-shell-v1"]);
   for (const [path, mode, expected] of [["app.mjs", "cors", "./app.mjs"], ["room", "navigate", "./index.html"]]) {
     const response = await w.dispatch("fetch", { request: { url: w.scope + path, method: "GET", mode } }); assert.equal(await response.text(), expected);
   }
@@ -104,4 +104,18 @@ test("mobile bootstrap reconnects and focuses on URL and worker message, reconne
   listeners.get("visibilitychange")!({}); assert.equal(connects, 3);
   document.visibilityState = "hidden"; listeners.get("visibilitychange")!({}); assert.equal(connects, 3);
   view.destroy(); assert.equal(listeners.size, 0);
+});
+
+test("shell scrubs pairing before network work and preserves it for localized retries", () => {
+  const html = read("index.html");
+  const capture = html.indexOf("const initialPairPayload = location.hash.startsWith('#pair=')");
+  const scrub = html.indexOf("history.replaceState");
+  assert.ok(capture > 0 && scrub > capture);
+  for (const operation of ["import('./app.mjs')", "navigator.serviceWorker.register"]) assert.ok(scrub < html.indexOf(operation));
+  assert.match(html, /bootstrapMobileRemoteChat\(root, \{ registration, initialPairPayload, swRegistrationError, locale: navigator.language/);
+  assert.doesNotMatch(html, /localStorage\.setItem\([^;]*initialPairPayload/);
+  for (const key of ["en:", "ko:", "storage:", "network:", "init:", "retry:", "loading:"]) assert.ok(html.includes(key), key);
+  assert.ok(html.includes("meta.removeAttribute('media')"));
+  assert.ok(html.includes("metas.forEach((extra) => extra.remove())"));
+  assert.ok(html.includes("meta.content = theme === 'dark' ? '#111216' : '#e7e7e2'"));
 });
