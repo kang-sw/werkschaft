@@ -32,9 +32,20 @@
     while ((m = re.exec(text))) out[+m[1]] = true;
     return out;
   }
-  // boardNotes are the board's note pens: every item note and topic note
-  // (a topic note is a textarea.note too).
-  function boardNotes() { return boardQ("textarea.note"); }
+  // Closed notes live off-DOM. The active popup replaces its stored value
+  // so marker ownership follows edits before the input callback persists them.
+  function boardNotes() {
+    var notes = window.WsBoardNotes ? window.WsBoardNotes.entries().map(function (entry) {
+      return { key: entry.key, value: entry.text };
+    }) : [];
+    var popup = typeof boardPopup !== "undefined" && boardPopup;
+    var target = popup && popup.isOpen() && popup.currentTarget();
+    if (target && /^(item|topic):/.test(target.key)) {
+      notes = notes.filter(function (entry) { return entry.key !== target.key; });
+      notes.push({ key: target.key, value: popup.getValue(), el: popup.getTextarea() });
+    }
+    return notes;
+  }
   // strayChips are the answer chips whose item left the board: their notes
   // still go with the send, so their markers still name images.
   function strayChips() { return chipList().filter(function (c) { return c.note && !boardItem(c.id); }); }
@@ -172,11 +183,20 @@
       if (!c.answer && !c.note) dropChip(c.id);
     });
     if (stray.length) renderChips();
-    [ctext].concat(boardNotes()).forEach(function (el) {
+    var notes = boardNotes();
+    notes.filter(function (entry) { return !entry.el; }).forEach(function (entry) {
+      var value = entry.value.replace(new RegExp(src, "g"), "");
+      if (value !== entry.value) window.WsBoardNotes.set(entry.key, { note: value });
+    });
+    [ctext].concat(notes.filter(function (entry) { return entry.el; }).map(function (entry) { return entry.el; })).forEach(function (el) {
       var re = new RegExp(src, "g"), v = el.value, spans = [], m;
       while ((m = re.exec(v))) spans.push([m.index, m.index + m[0].length]);
       spans.reverse().forEach(function (sp) { editField(el, sp[0], sp[1], ""); });
     });
+    if (window.WsBoardNotes) window.WsBoardNotes.syncPills(doc);
+    syncChips();
+    if (typeof build === "function") build();
+    queueDraft();
   }
   // addFiles attaches image files, their markers going in at el's cursor
   // (the composer's by default).
@@ -262,15 +282,15 @@
       if (mpend && (mpend.images || []).indexOf(it.n) >= 0) return -2;
       for (var s = 0; s < bselections.length; s++) if (bselections[s].images.indexOf(it.n) >= 0) return -3 - s;
       if (own[it.n]) return -1;
-      for (var i = 0; i < names.length; i++) if (names[i][it.n]) return i;
+      for (var i = 0; i < names.length; i++) if (names[i][it.n] && notes[i].el) return i;
       return -1;
     });
   }
   var imgRenderSignature = "", imgRenderTargets = [];
   function renderImgs() {
     if (!cimgs) return;
-    var notes = boardNotes(), homes = imgHomes(notes), rows = {};
-    var targets = [cimgs, mimgs].concat(notes, bselections.map(function (s) { return s.row; }), boardQ(".nimgs"));
+    var notes = boardNotes(), homes = imgHomes(notes);
+    var targets = [cimgs, mimgs].concat(bselections.map(function (s) { return s.row; }));
     var signature = JSON.stringify([imgs.map(function (it) { return [it.n, it.url, it.name]; }), homes,
       typeof textRefs === "undefined" ? [] : textRefs,
       typeof textFiles === "undefined" ? [] : textFiles]);
@@ -281,7 +301,6 @@
     cimgs.textContent = "";
     if (mimgs) mimgs.textContent = "";
     bselections.forEach(function (s) { if (s.row) s.row.textContent = ""; });
-    boardQ(".nimgs").forEach(function (r) { r.parentNode.removeChild(r); });
     imgs.forEach(function (it, i) {
       var el = doc.createElement("span"), im = doc.createElement("img"), x = doc.createElement("button"), num = doc.createElement("span");
       el.className = "ichip";
@@ -309,18 +328,11 @@
       if (h === -2) { if (mimgs) mimgs.appendChild(el); return; }
       if (h <= -3) { var group = bselections[-3 - h]; if (group && group.row) group.row.appendChild(el); else cimgs.appendChild(el); return; }
       if (h < 0) { cimgs.appendChild(el); return; }
-      // A note's row follows the note, so it hides with it (CSS) and
-      // leaves with it when a board swap replaces its topic.
-      if (!rows[h]) {
-        rows[h] = doc.createElement("span");
-        rows[h].className = "nimgs";
-        var after = notes[h].wsc ? notes[h].wsc.editor : notes[h];
-        after.parentNode.insertBefore(rows[h], after.nextSibling);
-      }
-      rows[h].appendChild(el);
+      if (mimgs) mimgs.appendChild(el);
+      else cimgs.appendChild(el);
     });
     if (boardPopup && boardPopup.isOpen()) boardPopup.getElement().setAttribute("data-has-text", boardPopup.getValue().trim() || (mpend && mpend.images.length) ? "1" : "0");
-    imgRenderTargets = [cimgs, mimgs].concat(notes, bselections.map(function (s) { return s.row; }), boardQ(".nimgs"));
+    imgRenderTargets = targets;
     var allTextChips = [];
     if (typeof textRefs !== "undefined" && typeof makeTextChip === "function") {
       textRefs.forEach(function (it) { allTextChips.push({ n: it.n, el: makeTextChip(it) }); });
@@ -334,15 +346,8 @@
       icapsuleClose(false);
     }
   }
-  // followImgs moves the chips after an edit in a note that changed which
-  // field names an image, and puts back the rows a board swap took.
-  function followImgs() {
-    if (!imgs.length && !boardQ(".nimgs").length) return;
-    var homes = imgHomes(boardNotes()), rows = boardQ(".nimgs").length;
-    var want = {};
-    homes.forEach(function (h) { if (h >= 0) want[h] = true; });
-    if (JSON.stringify(homes) !== imgLayout || rows !== Object.keys(want).length) renderImgs();
-  }
+  // Rendering is signature-gated, including the current popup container.
+  function followImgs() { renderImgs(); }
   // imageFiles is the image files a clipboard or drop carries.
   function imageFiles(dt) {
     var out = [];
@@ -368,17 +373,15 @@
     var types = Array.prototype.slice.call(e.clipboardData.types || []);
     if (types.indexOf("text/plain") < 0) e.preventDefault();
     var owner = el === mnote ? mpend : null;
-    setTimeout(function () { if (el !== mnote || owner && owner === mpend && owner.rid === rid) addFiles(files, el); }, 0);
+    var target = boardPopup && boardPopup.isOpen() && boardPopup.getTextarea() === el ? boardPopup.currentTarget() : null;
+    setTimeout(function () {
+      if (target && (!boardPopup.isOpen() || boardPopup.currentTarget() !== target)) return;
+      if (el !== mnote || owner && owner === mpend && owner.rid === rid) addFiles(files, el);
+    }, 0);
   }
   var composer = $("composer");
   if (ctext && cimgs && composer) {
     ctext.addEventListener("paste", function (e) { pasteImages(e, ctext); });
-    // A board note pen pastes into the same draft; one listener on the
-    // document covers the notes every board swap brings.
-    doc.addEventListener("paste", function (e) {
-      var el = e.target;
-      if (el && el.tagName === "TEXTAREA" && el.classList.contains("note") && inBoard(el)) pasteImages(e, el);
-    });
     // A drag out of an explorer row in the desktop shell is an OS drag, and
     // dropped back on the page it carries real files: while the shell's drag
     // is under way those are the explorer's paths, not images to attach.

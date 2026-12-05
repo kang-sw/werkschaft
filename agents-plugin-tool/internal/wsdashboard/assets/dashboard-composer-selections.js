@@ -158,8 +158,8 @@
           mentionLabel: wsT("js.mention.label"), slashLabel: wsT("js.cmd.label")
         });
         if (!input && window.WsCapsules) window.WsCapsules.topicPicker(ta, capsuleTopics);
+        mnote = target.kind === "selection" ? ta : null;
         if (target.kind === "selection") {
-          mnote = ta;
           if (input && target.commentMentions) input.setMentions(target.commentMentions);
         }
         function paste(e) { pasteImages(e, ta); }
@@ -189,17 +189,37 @@
           onVoiceCommitted: function (text) {
             cb.onTranscript({ text: text });
             if (mpend && ta === mnote) mpend.voiceInput = true;
+            var target = boardPopup && boardPopup.currentTarget();
+            if (target && /^(item|topic):/.test(target.key) && window.WsBoardNotes) {
+              window.WsBoardNotes.setVoiceInput(target.key, true);
+            }
             noteVoiceInputCommitted();
           }
         });
         return voice;
       },
       renderImages: function (container, target) {
-        if (target.kind === "selection") { mimgs = container; imgRenderSignature = ""; renderImgs(); }
-        else if (target.renderImages) target.renderImages(container);
+        mimgs = container;
+        imgRenderSignature = "";
+        renderImgs();
+        if (target.renderImages) target.renderImages(container);
       },
       onSendAndSteer: function () { sendAndSteerAll(); },
-      onClose: function () { recomputeVoiceInput(); }
+      onOpen: function () {
+        imgRenderSignature = "";
+        renderImgs();
+        if (window.WsBoardNotes) window.WsBoardNotes.syncPills(doc);
+      },
+      onClose: function () {
+        mimgs = null;
+        recomputeVoiceInput();
+        renderImgs();
+        if (deferred && !editing()) {
+          var next = deferred;
+          deferred = null;
+          swap("board", next.hash, next.html, true);
+        }
+      }
     });
     boardPopup.getElement().addEventListener("dragover", function (e) {
       if (imageFiles(e.dataTransfer).length) e.preventDefault();
@@ -213,6 +233,17 @@
     });
     return boardPopup;
   }
+  // Board triggers share the same rich editor hooks as selection comments.
+  if (window.BoardPopupComposer) ensureBoardPopup();
+  doc.addEventListener("wb:note-change", function (e) {
+    syncChips(e.target);
+    syncMarkers();
+    followImgs();
+    recomputeVoiceInput();
+    queueDraft();
+    var virtual = window.WsBoardVirtual;
+    if (virtual && virtual.markExemptDirty) virtual.markExemptDirty(e.target);
+  });
   function hideMention(keep) {
     var p = mpend;
     mpend = null;
@@ -360,7 +391,10 @@
     if (!keepFocus) ctext.focus();
   }
   function commitOpenMention() {
-    if (boardPopup && boardPopup.isOpen()) boardPopup.apply();
+    if (boardPopup && boardPopup.isOpen()) {
+      boardPopup.cancelVoice({ discardLast: true });
+      boardPopup.apply();
+    }
   }
   function hideSelectionActionOnOutside(e) {
     if (!mpend || mpend.locked || e.target.closest && e.target.closest(".wbsel-chip")) return;

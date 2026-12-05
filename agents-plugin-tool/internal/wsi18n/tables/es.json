@@ -571,6 +571,8 @@
   "js.bpc.pill.voice": "Entrada de voz",
   "js.bpc.placeholder": "Escribe una nota o pulsa el micrófono…",
   "js.bpc.ptt.voice": "Mantén para voz",
+  "js.bpc.title.check": "Nota de verificación",
+  "js.bpc.title.reject": "Motivo del rechazo",
   "js.bpc.trash.title": "Borrar y cerrar",
   "js.bpc.voice.listening": "Escuchando…",
   "js.bpc.voice.refining": "Refinando…",

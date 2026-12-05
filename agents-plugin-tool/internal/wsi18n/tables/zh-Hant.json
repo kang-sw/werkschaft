@@ -571,6 +571,8 @@
   "js.bpc.pill.voice": "語音輸入",
   "js.bpc.placeholder": "輸入備註或點擊麥克風說話…",
   "js.bpc.ptt.voice": "按住語音",
+  "js.bpc.title.check": "檢查備註",
+  "js.bpc.title.reject": "拒絕原因",
   "js.bpc.trash.title": "清空並關閉",
   "js.bpc.voice.listening": "正在聆聽…",
   "js.bpc.voice.refining": "整理文字中…",

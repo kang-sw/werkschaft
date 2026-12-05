@@ -571,6 +571,8 @@
   "js.bpc.pill.voice": "Spracheingabe",
   "js.bpc.placeholder": "Notiz schreiben oder Mikrofon drücken…",
   "js.bpc.ptt.voice": "Halten für Sprache",
+  "js.bpc.title.check": "Prüfnotiz",
+  "js.bpc.title.reject": "Ablehnungsgrund",
   "js.bpc.trash.title": "Leeren & schließen",
   "js.bpc.voice.listening": "Hört zu…",
   "js.bpc.voice.refining": "Verfeinern…",

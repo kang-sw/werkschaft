@@ -571,6 +571,8 @@
   "js.bpc.pill.voice": "音声入力",
   "js.bpc.placeholder": "メモを入力するかマイクを押して話してください…",
   "js.bpc.ptt.voice": "長押しで音声",
+  "js.bpc.title.check": "チェックのメモ",
+  "js.bpc.title.reject": "却下の理由",
   "js.bpc.trash.title": "内容を消去して閉じる",
   "js.bpc.voice.listening": "聞き取り中…",
   "js.bpc.voice.refining": "テキスト整形中…",

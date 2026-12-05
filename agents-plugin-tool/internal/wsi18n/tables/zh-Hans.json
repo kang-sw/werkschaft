@@ -571,6 +571,8 @@
   "js.bpc.pill.voice": "语音输入",
   "js.bpc.placeholder": "输入备注或点击麦克风说话…",
   "js.bpc.ptt.voice": "按住语音",
+  "js.bpc.title.check": "检查备注",
+  "js.bpc.title.reject": "拒绝原因",
   "js.bpc.trash.title": "清空并关闭",
   "js.bpc.voice.listening": "正在聆听…",
   "js.bpc.voice.refining": "整理文本中…",

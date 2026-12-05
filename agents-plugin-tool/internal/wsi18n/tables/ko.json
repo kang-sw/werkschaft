@@ -571,6 +571,8 @@
   "js.bpc.pill.voice": "음성 입력됨",
   "js.bpc.placeholder": "메모를 입력하거나 왼쪽 마이크를 눌러 말하세요…",
   "js.bpc.ptt.voice": "홀드 음성",
+  "js.bpc.title.check": "체크 메모",
+  "js.bpc.title.reject": "거절 사유",
   "js.bpc.trash.title": "내용 비우고 닫기",
   "js.bpc.voice.listening": "듣는 중…",
   "js.bpc.voice.refining": "텍스트 다듬기 중…",

@@ -571,6 +571,8 @@
   "js.bpc.pill.voice": "Голосовой ввод",
   "js.bpc.placeholder": "Напишите заметку или нажмите микрофон…",
   "js.bpc.ptt.voice": "Удерживайте для голоса",
+  "js.bpc.title.check": "Заметка к проверке",
+  "js.bpc.title.reject": "Причина отклонения",
   "js.bpc.trash.title": "Очистить и закрыть",
   "js.bpc.voice.listening": "Слушаю…",
   "js.bpc.voice.refining": "Уточнение…",

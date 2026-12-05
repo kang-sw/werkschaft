@@ -571,6 +571,8 @@
   "js.bpc.pill.voice": "Saisie vocale",
   "js.bpc.placeholder": "Écrivez une note ou appuyez sur le micro…",
   "js.bpc.ptt.voice": "Maintenir pour parler",
+  "js.bpc.title.check": "Note de contrôle",
+  "js.bpc.title.reject": "Motif du rejet",
   "js.bpc.trash.title": "Effacer et fermer",
   "js.bpc.voice.listening": "Écoute en cours…",
   "js.bpc.voice.refining": "Affinage…",
