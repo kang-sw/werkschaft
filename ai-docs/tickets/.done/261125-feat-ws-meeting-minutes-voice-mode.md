@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2c2f389ae0f4545b
 sage-review-completeness-reviewed: 2c2f389ae0f4545b
+completed: 2026-12-06
 ---
 
 # Meeting Minutes Mode: Continuous Speaker-Diarized Voice Input and Live Whiteboard Updates
@@ -787,3 +788,8 @@ Landed in be917782d, b2d1968c2, and 445bbb567.
 - Lite review findings:
   `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/64be3afc-01-findings.md`.
   Two Important findings, both fixed in 48d42f740; no Critical.
+
+
+## Resolution (2026-12-06)
+
+Meeting Minutes Mode landed: daemon diarization/meeting state/idle-gated lead delivery (Phase 1) and mic context menu, recording overlay, continuous capture and native recording indicator (Phase 2).
