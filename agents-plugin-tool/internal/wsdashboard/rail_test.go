@@ -1184,7 +1184,7 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 			t.Errorf("a session the daemon does not host shows %q:\n%s", not, other)
 		}
 	}
-	if !strings.Contains(other, `<span class="hb" data-h="pi" role="img" aria-label="pi · lead working" title="pi · lead working"><span class="hbr"></span></span>`) || strings.Contains(other, `class="drmsg"`) {
+	if !strings.Contains(other, `<span class="hb" data-h="pi" role="img" aria-label="pi · lead working" title="pi · lead working"><span class="hbr"><svg class="ws-ring-svg"`) || strings.Contains(other, `class="drmsg"`) {
 		t.Errorf("the working row lost its orbit line or message:\n%s", other)
 	}
 	if f := rowOf("failed"); !strings.Contains(f, `<span class="hb err" data-h="claude" role="img" aria-label="claude · usage limit reached" title="claude · usage limit reached"></span>`) || strings.Contains(f, `data-h="claude" role="img" aria-label="claude · lead working"`) {

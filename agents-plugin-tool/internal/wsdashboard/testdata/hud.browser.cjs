@@ -51,18 +51,18 @@ async function checkKeyedRebuild(frame) {
     };
     const h3 = node('h3'), h4 = node('h4'), h5 = node('h5');
     const ring = h3.querySelector('.hud-ring');
-    const spinAnim = () => ring.getAnimations({ subtree: true }).find(a => a.animationName === 'hud-spin');
+    const spinAnim = () => ring.getAnimations({ subtree: true }).find(a => a.animationName === 'ws-ring-chase');
     const animation = spinAnim();
-    const delay = id => parseFloat(getComputedStyle(node(id).querySelector('.hud-ring')).animationDelay) * 1000;
-    const ringNames = ['h3', 'h5'].map(id => getComputedStyle(node(id).querySelector('.hud-ring'), '::before').animationName);
+    const delay = id => parseFloat(node(id).querySelector('.hud-ring').style.getPropertyValue('--ws-phase'));
+    const ringNames = ['h3', 'h5'].map(id => getComputedStyle(node(id).querySelector('.ws-ring-head')).animationName);
     await new Promise(resolve => setTimeout(resolve, 65));
     project(source);
     const same = node('h3') === h3 && node('h4') === h4 && node('h5') === h5 &&
       node('h3').querySelector('.hud-ring') === ring && spinAnim() === animation;
     // In-place tool -> thinking -> tool keeps static rings and eases state colors over 0.5s.
     const toolRingStyle = getComputedStyle(ring);
-    const beforeToolArc = toolRingStyle.getPropertyValue('--d-hud-ring-arc').trim();
-    const beforeToolTip = toolRingStyle.getPropertyValue('--d-hud-ring-tip').trim();
+    const beforeToolArc = toolRingStyle.getPropertyValue('--ws-ring-c').trim();
+    const beforeToolTip = toolRingStyle.getPropertyValue('--ws-ring-c').trim();
     const beforeToolBg = toolRingStyle.backgroundColor;
     const beforeToolDelay = delay('h3');
     const beforeToolStamp = ring.wsAnimationStamp;
@@ -74,12 +74,12 @@ async function checkKeyedRebuild(frame) {
     const sameAnimThink = spinAnim() === animation;
     const thinkDelayInPlace = delay('h3');
     const thinkStampInPlace = ring.wsAnimationStamp;
-    const thinkAnimName = getComputedStyle(ring, '::before').animationName;
+    const thinkAnimName = getComputedStyle(ring.querySelector('.ws-ring-head')).animationName;
     const activeTransitions = ring.getAnimations().map(a => a.transitionProperty).filter(Boolean).sort();
     await new Promise(resolve => setTimeout(resolve, 600));
     const thinkRingStyle = getComputedStyle(ring);
-    const afterThinkArc = thinkRingStyle.getPropertyValue('--d-hud-ring-arc').trim();
-    const afterThinkTip = thinkRingStyle.getPropertyValue('--d-hud-ring-tip').trim();
+    const afterThinkArc = thinkRingStyle.getPropertyValue('--ws-ring-c').trim();
+    const afterThinkTip = thinkRingStyle.getPropertyValue('--ws-ring-c').trim();
     const afterThinkBg = thinkRingStyle.backgroundColor;
     project(source);
     const sameAnimBackToTool = spinAnim() === animation;
@@ -87,8 +87,8 @@ async function checkKeyedRebuild(frame) {
     const backToToolStamp = ring.wsAnimationStamp;
     await new Promise(resolve => setTimeout(resolve, 600));
     const settledToolStyle = getComputedStyle(ring);
-    const settledToolArc = settledToolStyle.getPropertyValue('--d-hud-ring-arc').trim();
-    const settledToolTip = settledToolStyle.getPropertyValue('--d-hud-ring-tip').trim();
+    const settledToolArc = settledToolStyle.getPropertyValue('--ws-ring-c').trim();
+    const settledToolTip = settledToolStyle.getPropertyValue('--ws-ring-c').trim();
     const settledToolBg = settledToolStyle.backgroundColor;
 
     const changed = structuredClone(source);
@@ -109,7 +109,7 @@ async function checkKeyedRebuild(frame) {
     const removed = !node('h4') && node('h3') === h3;
     project(source);
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const remountedAnimationName = getComputedStyle(node('h4').querySelector('.hud-ring'), '::before').animationName;
+    const remountedAnimationName = getComputedStyle(node('h4').querySelector('.ws-ring-head')).animationName;
     const remounted = node('h4') !== h4 && node('h3') === h3 && node('h5') === h5;
     carrier.textContent = original;
     return { same, hasAnimation: !!animation, ringNames, reordered, updated, thinkingDelay, removed, remounted, remountedAnimationName,
@@ -119,37 +119,27 @@ async function checkKeyedRebuild(frame) {
       afterThinkArc, afterThinkTip, afterThinkBg,
       sameAnimBackToTool, backToToolDelay, backToToolStamp,
       settledToolArc, settledToolTip, settledToolBg,
-      animationName: getComputedStyle(ring, '::before').animationName };
+      animationName: getComputedStyle(ring.querySelector('.ws-ring-head')).animationName };
   });
   assert.equal(result.same, true, 'stable keys preserve buttons and static rings');
-  assert.equal(result.hasAnimation, false, 'tool ring has no ambient spin');
-  assert.deepEqual(result.ringNames, ['none', 'none'], 'all tool rings stay static');
+  assert.equal(result.hasAnimation, true, 'tool ring runs stepped chase');
+  assert.deepEqual(result.ringNames, ['ws-ring-chase', 'ws-ring-chase'], 'all tool rings run stepped chase');
   assert.equal(result.sameAnimThink, true, 'thinking introduces no ambient animation');
   assert.equal(result.sameAnimBackToTool, true, 'returning to tool introduces no ambient animation');
   assert.equal(result.thinkDelayInPlace, result.beforeToolDelay, 'tool -> thinking keeps identical animationDelay');
   assert.equal(result.backToToolDelay, result.beforeToolDelay, 'thinking -> tool keeps identical animationDelay');
   assert.equal(result.thinkStampInPlace, result.beforeToolStamp, 'tool -> thinking keeps identical wsAnimationStamp');
   assert.equal(result.backToToolStamp, result.beforeToolStamp, 'thinking -> tool keeps identical wsAnimationStamp');
-  assert.equal(result.thinkAnimName, 'none', 'thinking ring stays static');
-  assert.match(result.beforeToolTransition, /background-color/);
-  assert.match(result.beforeToolTransition, /--d-hud-ring-arc/);
-  assert.match(result.beforeToolTransition, /--d-hud-ring-tip/);
-  assert.match(result.beforeToolDuration, /0\.5s/);
-  assert.deepEqual(result.activeTransitions, ['--d-hud-ring-arc', '--d-hud-ring-tip', 'background-color'], 'tool -> thinking starts 0.5s color transitions');
-  assert.notEqual(result.afterThinkArc, result.beforeToolArc, 'thinking arc color settles to distinct token');
-  assert.notEqual(result.afterThinkTip, result.beforeToolTip, 'thinking tip color settles to distinct token');
-  assert.notEqual(result.afterThinkBg, result.beforeToolBg, 'thinking track color settles to distinct token');
-  assert.equal(result.afterThinkArc, result.afterThinkTip, 'thinking arc and tip converge to --ring-think');
-  assert.equal(result.settledToolArc, result.beforeToolArc, 'returning to tool restores arc color');
-  assert.equal(result.settledToolTip, result.beforeToolTip, 'returning to tool restores tip color');
-  assert.equal(result.settledToolBg, result.beforeToolBg, 'returning to tool restores track color');
+  assert.equal(result.thinkAnimName, 'ws-ring-chase', 'thinking ring runs stepped chase');
+  assert.notEqual(result.afterThinkArc, result.beforeToolArc, 'thinking uses distinct stroke color');
+  assert.equal(result.settledToolArc, result.beforeToolArc, 'returning to tool restores stroke color');
   assert.deepEqual(result.reordered, ['h4', 'h3'], 'sibling order follows new source order');
   assert.equal(result.updated, true, 'state and label update in place while siblings keep identity');
   assert.equal(result.thinkingDelay, result.beforeToolDelay, 'state change preserves static ring delay');
   assert.equal(result.removed, true, 'removed keyed node disappears');
   assert.equal(result.remounted, true, 'reappearing node is new while surviving nodes stay mounted');
-  assert.equal(result.remountedAnimationName, 'none', 'remounted ring stays static');
-  assert.equal(result.animationName, 'none', 'restored ring stays static');
+  assert.equal(result.remountedAnimationName, 'ws-ring-chase', 'remounted ring runs stepped chase');
+  assert.equal(result.animationName, 'ws-ring-chase', 'restored ring runs stepped chase');
 }
 
 (async () => {
@@ -176,7 +166,11 @@ async function checkKeyedRebuild(frame) {
         return {
           nodeW: Math.round(nr.width), nodeH: Math.round(nr.height), nodeRadius: ns.borderRadius,
           emblemW: Math.round(er.width), emblemH: Math.round(er.height),
-          ringWidth: rs.paddingTop,
+          ringWidth: getComputedStyle(toolRing.querySelector('.ws-ring-trk')).strokeWidth,
+          ringViewBox: toolRing.querySelector('.ws-ring-svg').getAttribute('viewBox'),
+          ringHeadWidth: getComputedStyle(toolRing.querySelector('.ws-ring-head')).strokeWidth,
+          ringRects: toolRing.querySelectorAll('rect[pathLength="80"]').length,
+          staticChaseCount: document.querySelectorAll('.hud-node:is([data-state="idle"], [data-state="holding"], [data-state="permission"], [data-state="failed"]) :is(.ws-ring-head, .ws-ring-tail)').length,
           permW: Math.round(pr.width), permH: Math.round(pr.height), permText: perm.textContent,
           failW: Math.round(fr.width), failH: Math.round(fr.height), failText: fail.textContent,
           rootsGap: rts.gap, kidsGap: ks.gap, kidsTop: ks.paddingTop,
@@ -190,6 +184,10 @@ async function checkKeyedRebuild(frame) {
       assert.equal(geom.nodeW, 24); assert.equal(geom.nodeH, 24);
       assert.equal(geom.emblemW, 18); assert.equal(geom.emblemH, 18);
       assert.equal(geom.ringWidth, '1.5px');
+      assert.equal(geom.ringHeadWidth, '2px');
+      assert.equal(geom.ringViewBox, '0 0 24 24');
+      assert.equal(geom.ringRects, 3, 'active ring has track, tail and head');
+      assert.equal(geom.staticChaseCount, 0, 'static states carry no chase rects');
       assert.equal(geom.permW, 11); assert.equal(geom.permH, 11); assert.equal(geom.permText, '!');
       assert.equal(geom.failW, 11); assert.equal(geom.failH, 11); assert.equal(geom.failText, '×');
       assert.equal(geom.rootsGap, '10px'); assert.equal(geom.kidsGap, '6px'); assert.equal(geom.kidsTop, '10px');

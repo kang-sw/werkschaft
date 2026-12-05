@@ -1,0 +1,17 @@
+/* class prefix: d (8fps discrete ring and indicator motion system) */
+.ws-ring-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; display: block; }
+.ws-ring-svg rect { fill: none; stroke: var(--ws-ring-c, var(--hb-ring)); stroke-width: 1.5; }
+.ws-ring-trk { opacity: .3; }
+.ws-ring-tail { stroke-dasharray: 30 50; stroke-linecap: butt; opacity: .5; animation: ws-ring-chase var(--T8) steps(8, end) infinite; animation-delay: calc(var(--ws-phase, 0ms) + var(--T8) * -6 / 8); }
+.ws-ring-head { stroke-dasharray: 10 70; stroke-width: 2; stroke-linecap: butt; animation: ws-ring-chase var(--T8) steps(8, end) infinite; animation-delay: var(--ws-phase, 0ms); }
+.ws-ring-svg .ws-ring-head { stroke-width: 2; }
+.hb .hbr { position: absolute; inset: -2px; border-radius: 6.5px; z-index: 2; pointer-events: none; --ws-ring-c: var(--hb-ring); }
+.hb.sm .hbr { border-radius: 5.5px; }
+:root[data-animation-paused] :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin) { animation-play-state: paused !important; }
+.rpop-motion-paused, .rpop-motion-paused *, .rpop-motion-paused::before, .rpop-motion-paused::after,
+.rpop-motion-paused *::before, .rpop-motion-paused *::after { animation-play-state: paused !important; }
+html.rpop-open:root[data-shell][data-home-rail] :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin),
+html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin) { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .ws-ring-head, .ws-ring-tail, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring { animation-play-state: paused !important; }
+}

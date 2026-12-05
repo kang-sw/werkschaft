@@ -3,6 +3,18 @@
    Surfaces follow the host theme; role fills are template-owned so the text on
    them keeps its contrast whatever the host palette is. */
 :root {
+  --fps: 8;
+  --fps-half: calc(var(--fps) / 2);
+  --fps-slow: calc(var(--fps) / 4);
+  --fps-edge: calc(var(--fps) * 0.625);
+  --T8: calc(8s / var(--fps));
+  --T6: calc(6s / var(--fps));
+  --T4: calc(4s / var(--fps));
+  --Tslow: calc(1s / var(--fps-slow));
+  --Tedge: calc(4s / var(--fps-edge));
+  --ring-think: #6a4fc4; --ring-tool: #0284c7; --ring-hold: #0e7a83;
+  --ring-perm: #d97706; --ring-fail: #c0262d; --ring-idle: #8a8e95; --hb-ring: #3d4654;
+  --ws-spin-ring-mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22white%22%20stroke-width%3D%223.4%22%20stroke-linecap%3D%22butt%22%3E%3Cpath%20opacity%3D%221%22%20d%3D%22M13.25%203.09%20A9%209%200%200%201%2019.09%206.46%22%2F%3E%3Cpath%20opacity%3D%220.24%22%20d%3D%22M20.34%208.63%20A9%209%200%200%201%2020.34%2015.37%22%2F%3E%3Cpath%20opacity%3D%220.24%22%20d%3D%22M19.09%2017.54%20A9%209%200%200%201%2013.25%2020.91%22%2F%3E%3Cpath%20opacity%3D%220.32%22%20d%3D%22M10.75%2020.91%20A9%209%200%200%201%204.91%2017.54%22%2F%3E%3Cpath%20opacity%3D%220.5%22%20d%3D%22M3.66%2015.37%20A9%209%200%200%201%203.66%208.63%22%2F%3E%3Cpath%20opacity%3D%220.75%22%20d%3D%22M4.91%206.46%20A9%209%200%200%201%2010.75%203.09%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
   --scrim: rgb(0 0 0 / .28);
   --wb-bg: var(--background, #f3f3f0);
   --wb-fg: var(--foreground, #1b1d21);
@@ -53,6 +65,8 @@
 /* Dark palette: the default; data-theme="light" pins the light palette.
    The two blocks hold the same variables: change them together. */
 :root:not([data-theme="light"]) {
+  --ring-think: #967af7; --ring-tool: #38bdf8; --ring-hold: #2dd4bf;
+  --ring-perm: #f59e0b; --ring-fail: #f0797e; --ring-idle: #6f737a; --hb-ring: #d6dde8;
   --wb-bg: var(--background, #141518);
   --wb-fg: var(--foreground, #e7e7e4);
   --wb-card: var(--card, #1e2024);
@@ -83,6 +97,8 @@
   --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
 }
 :root[data-theme="dark"] {
+  --ring-think: #967af7; --ring-tool: #38bdf8; --ring-hold: #2dd4bf;
+  --ring-perm: #f59e0b; --ring-fail: #f0797e; --ring-idle: #6f737a; --hb-ring: #d6dde8;
   --wb-bg: var(--background, #141518);
   --wb-fg: var(--foreground, #e7e7e4);
   --wb-card: var(--card, #1e2024);
@@ -444,3 +460,13 @@ a { color: var(--wb-primary); }
 .tbar .wb-topic-hold.wb-hold-empty { color: var(--wb-dim, #8a8e95); }
 .wb-topic-hold:disabled { cursor: default; opacity: .45; }
 .wb-topic-hold:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+@keyframes ws-ring-chase { to { stroke-dashoffset: -80; } }
+@keyframes ws-step-rot { to { transform: rotate(360deg); } }
+@keyframes ws-led-blink { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: .3; } }
+@keyframes ws-led-dim { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: .58; } }
+@keyframes ws-caret-blink { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes ws-edge-march { to { stroke-dashoffset: -12; } }
+@keyframes ws-block-0 { 0%, 24.9% { opacity: 1; } 25%, 100% { opacity: .24; } }
+@keyframes ws-block-1 { 0%, 24.9% { opacity: .24; } 25%, 49.9% { opacity: 1; } 50%, 74.9% { opacity: .24; } 75%, 100% { opacity: 1; } }
+@keyframes ws-block-2 { 0%, 49.9% { opacity: .24; } 50%, 74.9% { opacity: 1; } 75%, 100% { opacity: .24; } }

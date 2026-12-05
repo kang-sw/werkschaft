@@ -15,33 +15,20 @@ function animationContext() {
 
 function element(owner) {
   return {
-    style: { animationDelay: '' },
+    style: { animationDelay: '', setProperty(k, v) { this[k] = v; }, getPropertyValue(k) { return this[k] || ''; }, removeProperty(k) { delete this[k]; } },
     closest() { return owner; }
   };
 }
 
 test('animation period table matches CSS durations', () => {
   const { context } = animationContext();
-  const conversation = fs.readFileSync(path.join(__dirname, '../assets/dashboard-composer.css'), 'utf8');
-  const dashboard = fs.readFileSync(path.join(__dirname, '../assets/dashboard.css'), 'utf8');
-  const rules = [
-    // Conic spinners and the permission halo animate a pseudo-element that
-    // inherits the host's inline phase delay. Both thinking and tool share one
-    // spinning keyframe and period so switching between them does not jump.
-    ['thinking', conversation, '.hud-node:is([data-state="thinking"], [data-state="tool"]) .hud-ring::before', 'hud-spin'],
-    ['tool', conversation, '.hud-node:is([data-state="thinking"], [data-state="tool"]) .hud-ring::before', 'hud-spin'],
-    ['holding', conversation, '.hud-node[data-state="holding"] .hud-ring', 'hud-hold-breathe'],
-    ['permission', conversation, '.hud-node[data-state="permission"] .hud-ring::after', 'hud-perm-pulse'],
-    ['hbr', dashboard, '.hb .hbr::before', 'hbspin'],
-    ['spin', dashboard, '.spin', 'dash-spin']
-  ];
-  for (const [key, css, selector, name] of rules) {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const match = css.match(new RegExp(`${escaped}\\s*\\{[^}]*animation:\\s*${name}\\s+(\\d*\\.?\\d+)(ms|s)`));
-    assert(match, `${key}: CSS animation ${name} exists on ${selector}`);
-    const duration = Number(match[1]) * (match[2] === 's' ? 1000 : 1);
-    assert.equal(context.ANIMATION_PERIOD_MS[key], duration, `${key}: helper period matches CSS`);
-  }
+  const motion = fs.readFileSync(path.join(__dirname, '../assets/dashboard-motion.css'), 'utf8');
+  assert.deepEqual(JSON.parse(JSON.stringify(context.ANIMATION_PERIOD_MS)), { thinking: 1000, tool: 1000, hbr: 1000, xring: 1000, spin: 750 });
+  assert.match(motion, /animation: ws-ring-chase var\(--T8\) steps\(8, end\) infinite/);
+  assert.match(motion, /animation-delay: calc\(var\(--ws-phase, 0ms\) \+ var\(--T8\) \* -6 \/ 8\)/);
+  assert.match(motion, /animation-delay: var\(--ws-phase, 0ms\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../assets/dashboard-composer.css'), 'utf8'), /ws-led-blink var\(--Tslow\) step-end infinite/);
+
 });
 
 test('phase offsets are deterministic and bounded for each animation period', () => {
@@ -64,29 +51,26 @@ test('a remounted ring resumes the global phase while a stable ring keeps its de
   const period = context.ANIMATION_PERIOD_MS.tool;
   doc.timeline.currentTime = 123.25;
   context.animationPhaseDelay(old, period, 'h3', 'tool');
-  const originalDelay = Number.parseFloat(old.style.animationDelay);
+  const originalDelay = Number.parseFloat(old.style['--ws-phase']);
   assert(originalDelay <= 0 && originalDelay > -period);
   doc.timeline.currentTime = 345.25;
   context.animationPhaseDelay(old, period, 'h3', 'tool');
-  assert.equal(Number.parseFloat(old.style.animationDelay), originalDelay, 'same stamp does not restart animation');
+  assert.equal(Number.parseFloat(old.style['--ws-phase']), originalDelay, 'same stamp does not restart animation');
   context.animationPhaseDelay(fresh, period, 'h3', 'tool');
-  const resumedPhase = ((-Number.parseFloat(fresh.style.animationDelay)) % period + period) % period;
+  const resumedPhase = ((-Number.parseFloat(fresh.style['--ws-phase'])) % period + period) % period;
   const oldPhase = ((-originalDelay + 222) % period + period) % period;
   assert(Math.abs(resumedPhase - oldPhase) < 0.11, `${resumedPhase} vs ${oldPhase}`);
-  context.animationPhaseDelay(old, context.ANIMATION_PERIOD_MS.thinking, 'h3', 'hud-spin');
-  assert.match(old.wsAnimationStamp, /^hud-spin\|h3\|1000$/);
-  assert(Number.parseFloat(old.style.animationDelay) > -1000);
-  const spinDelay = old.style.animationDelay;
+  context.animationPhaseDelay(old, context.ANIMATION_PERIOD_MS.thinking, 'h3', 'ws-ring-chase');
+  assert.match(old.wsAnimationStamp, /^ws-ring-chase\|h3\|1000$/);
+  assert(Number.parseFloat(old.style['--ws-phase']) > -1000);
+  const spinDelay = old.style['--ws-phase'];
   doc.timeline.currentTime = 600;
-  context.animationPhaseDelay(old, context.ANIMATION_PERIOD_MS.tool, 'h3', 'hud-spin');
-  assert.equal(old.style.animationDelay, spinDelay, 'shared hud-spin stateKey keeps identical delay across thinking <-> tool');
-  context.animationPhaseDelay(old, context.ANIMATION_PERIOD_MS.holding, 'h3', 'holding');
-  assert.equal(old.wsAnimationStamp, 'holding|h3|1800');
-  assert.notEqual(old.style.animationDelay, spinDelay, 'entering holding from hud-spin restamps');
+  context.animationPhaseDelay(old, context.ANIMATION_PERIOD_MS.tool, 'h3', 'ws-ring-chase');
+  assert.equal(old.style['--ws-phase'], spinDelay, 'shared ws-ring-chase stateKey keeps identical delay across thinking <-> tool');
   root.paused = true;
   const paused = element(null);
   context.animationPhaseDelay(paused, period, 'h3', 'tool');
-  assert.equal(Number.parseFloat(paused.style.animationDelay), -context.animationPhaseOffset('h3', period));
+  assert.equal(Number.parseFloat(paused.style['--ws-phase']), -context.animationPhaseOffset('h3', period));
 });
 
 test('shared spinner sync seeds from owner identity and respects existing stamps', () => {
@@ -99,11 +83,42 @@ test('shared spinner sync seeds from owner identity and respects existing stamps
     querySelectorAll(selector) { return selector === '.hb .hbr' ? [hbr] : selector === '.spin' ? [spin] : []; }
   };
   context.syncSpinnerPhases(root);
-  assert.equal(hbr.wsAnimationStamp, 'hbr|session-a|1100');
-  assert.equal(spin.wsAnimationStamp, 'spin|session-a|800');
-  assert.notEqual(hbr.style.animationDelay, spin.style.animationDelay);
+  assert.equal(hbr.wsAnimationStamp, 'hbr|session-a|1000');
+  assert.equal(spin.wsAnimationStamp, 'spin|session-a|750');
+  assert.equal(hbr.style['--ws-phase'], (-((401 + context.animationPhaseOffset('session-a', 1000)) % 1000)).toFixed(1) + 'ms');
+  assert.equal(spin.style.animationDelay, (-((401 + context.animationPhaseOffset('session-a', 750)) % 750)).toFixed(1) + 'ms');
   const prior = spin.style.animationDelay;
   doc.timeline.currentTime = 700;
   context.syncSpinnerPhases(root);
   assert.equal(spin.style.animationDelay, prior);
+});
+
+test('HUD and exec sync preserve identity, skip static states and share thinking/tool phase', () => {
+  const { context, doc } = animationContext();
+  const owner = attrs => ({ getAttribute(k) { return attrs[k] || null; } });
+  const hudAttrs = { 'data-state': 'thinking', 'data-id': 'agent-a' };
+  const execAttrs = { 'data-st': 'running', 'data-xid': 'job-a' };
+  const hud = element(owner(hudAttrs)), exec = element(owner(execAttrs));
+  const idle = element(owner({ 'data-state': 'idle', 'data-id': 'idle-a' }));
+  const stopped = element(owner({ 'data-st': 'stopped', 'data-xid': 'stopped-a' }));
+  const root = { querySelectorAll(sel) { return sel === '.hud-ring' ? [hud, idle] : sel === '.xring' ? [exec, stopped] : []; } };
+  doc.timeline.currentTime = 401;
+  context.syncSpinnerPhases(root);
+  assert.equal(hud.wsAnimationStamp, 'ws-ring-chase|agent-a|1000');
+  assert.equal(exec.wsAnimationStamp, 'xring|job-a|1000');
+  assert.equal(exec.style['--ws-phase'], (-((401 + context.animationPhaseOffset('job-a', 1000)) % 1000)).toFixed(1) + 'ms');
+  assert.equal(idle.wsAnimationStamp, undefined, 'idle HUD is not stamped');
+  assert.equal(stopped.wsAnimationStamp, undefined, 'stopped exec is not stamped');
+  assert.equal(idle.style['--ws-phase'], undefined);
+  assert.equal(stopped.style['--ws-phase'], undefined);
+  const prior = hud.style['--ws-phase'], execPrior = exec.style['--ws-phase'];
+  hudAttrs['data-state'] = 'tool';
+  doc.timeline.currentTime = 777;
+  context.syncSpinnerPhases(root);
+  assert.equal(hud.wsAnimationStamp, 'ws-ring-chase|agent-a|1000');
+  assert.equal(hud.style['--ws-phase'], prior, 'thinking -> tool keeps phase');
+  assert.equal(exec.style['--ws-phase'], execPrior, 'same exec identity keeps phase');
+  hudAttrs['data-state'] = 'thinking';
+  context.syncSpinnerPhases(root);
+  assert.equal(hud.style['--ws-phase'], prior, 'tool -> thinking keeps phase');
 });

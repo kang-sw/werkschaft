@@ -223,9 +223,6 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 @media (prefers-reduced-motion: reduce) {
   .rail, .rail-open .rail, .rscrim { transition: none; }
   .bgbadge { animation: none; }
-  .rail :is(.sbn, .ebn) { animation: none; }
-  .hb .hbr, .rail .hb.perm { animation: none; }
-  .hb .hbr::before { animation: none; }
   .rail .kidtog .i { transition: none; }
   .rail .drkwork { animation: none; }
   .rail .rs.conv-reveal-pulse::after { animation: none; opacity: 0; }
@@ -367,10 +364,6 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   .rail .rs.d-rfocus :is(.sbn, .ebn) { display: none; }
 }
 
-@keyframes sbn-breathe-soft {
-  0%, 100% { opacity: .72; }
-  50% { opacity: 1; }
-}
 .rail :is(.sbn, .ebn) {
   position: relative;
   flex: none;
@@ -396,8 +389,6 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   stroke-width: 1.45;
   overflow: visible;
   color: var(--sbn-accent);
-  filter: drop-shadow(0 0 2px var(--sbn-glow));
-  animation: none;
 }
 .rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {
   position: absolute;
@@ -405,7 +396,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   bottom: 0;
   font-family: var(--wb-sans);
   font-size: 8.5px;
-  font-weight: 750;
+  font-weight: 800;
   line-height: 1;
   letter-spacing: -.03em;
   color: var(--sbn-num);
@@ -416,13 +407,6 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
     0 1px 0 var(--rs-ground),
     0 -1px 0 var(--rs-ground);
 }
-:root[data-animation-paused] .rail :is(.sbn, .ebn) .i,
-.rail :is(.sbn, .ebn).rpop-motion-paused .i { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) {
-  .rail :is(.sbn, .ebn),
-  .rail :is(.sbn, .ebn) .i { animation: none; }
-}
-
 /* Worktree gutter fold toggle & collapsed status roll-up (Options D + B; hosted here to keep dashboard-rail.css under 40,960 B). */
 .rail .wthd:not(.worktree-selected):not(:focus-visible):hover { background: var(--wb-wash); }
 .rail .wthd-tog { isolation: isolate; position: absolute; left: 7px; top: 0; bottom: 0; width: 18px; height: auto; padding: 0; border: 0; border-radius: 5px; display: inline-grid; place-items: center; background: transparent; color: var(--wb-muted-fg); cursor: pointer; opacity: 0; transition: opacity .14s ease, background .12s ease, color .12s ease; }
@@ -462,7 +446,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 .rail .wt-rollup-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wb-accent-policy); box-shadow: 0 0 0 1.5px var(--wb-card); flex: none; }
 .rail .wt-rollup-run { width: 5.5px; height: 5.5px; border-radius: 50%; background: var(--wb-primary); flex: none; }
 .rail .wt-rollup-sbn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--wb-fg); }
-.rail .wthd .wt-rollup-sbn .i { width: 11px; height: 11px; color: var(--sbn-accent); filter: drop-shadow(0 0 2px var(--sbn-glow)); }
+.rail .wthd .wt-rollup-sbn .i { width: 11px; height: 11px; color: var(--sbn-accent); }
 @media (prefers-reduced-motion: reduce) {
   .rail .wthd, .rail .wthd-tog, .rail .wthd-tog::after, .rail .wthd-tog .i { transition: none; }
 }
@@ -471,7 +455,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 
 /* Exec badges share robot geometry; only their ink differs. */
 .rail { --ebn-accent: #e8b45e; --ebn-glow: rgb(232 180 94 / .35); }
-:root[data-theme="light"] .rail { --ebn-accent: #986008; --ebn-glow: rgb(152 96 8 / .25); }
-.rail .ebn .i { color: var(--ebn-accent); filter: drop-shadow(0 0 2px var(--ebn-glow)); }
+:root[data-theme="light"] .rail { --ebn-accent: #a35f00; --ebn-glow: rgb(152 96 8 / .25); }
+.rail .ebn .i { color: var(--ebn-accent); }
 .rail .wt-rollup-ebn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; color: var(--wb-fg); }
-.rail .wthd .wt-rollup-ebn .i { width: 11px; height: 11px; color: var(--ebn-accent); filter: drop-shadow(0 0 2px var(--ebn-glow)); }
+.rail .wthd .wt-rollup-ebn .i { width: 11px; height: 11px; color: var(--ebn-accent); }

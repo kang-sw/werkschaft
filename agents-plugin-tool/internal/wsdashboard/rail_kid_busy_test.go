@@ -146,16 +146,14 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 	leads := string(leadsBytes)
 	for _, want := range []string{
 		`--sbn-accent:`,
-		`--sbn-glow:`,
 		`--sbn-num:`,
-		`@keyframes sbn-breathe-soft`,
+		`font-weight: 800;`,
 		`.rail :is(.sbn, .ebn) {`,
 		`position: relative;`,
 		`padding: 1px 6px 0 0;`,
 		`.rail :is(.sbn, .ebn)[data-digits="2"] { padding-right: 10px; }`,
 		`.rail :is(.sbn, .ebn)[data-digits="3"] { padding-right: 14px; }`,
 		`.rail :is(.sbn, .ebn) .i {`,
-		`animation: none;`,
 		`.rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {`,
 		`position: absolute;`,
 		`right: 0;`,
@@ -166,11 +164,14 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`0 1px 0 var(--rs-ground),`,
 		`0 -1px 0 var(--rs-ground);`,
 		`@container rail-s1 (max-width: 186px)`,
-		`:root[data-animation-paused] .rail :is(.sbn, .ebn) .i,`,
-		`.rail :is(.sbn, .ebn).rpop-motion-paused .i { animation-play-state: paused; }`,
 	} {
 		if !strings.Contains(leads, want) {
 			t.Errorf("dashboard-rail-leads.css lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"sbn-breathe-soft", "drop-shadow("} {
+		if strings.Contains(leads, gone) {
+			t.Errorf("static badge contains %q", gone)
 		}
 	}
 	railBytes, err := dashboardTestAsset("dashboard-rail.css")

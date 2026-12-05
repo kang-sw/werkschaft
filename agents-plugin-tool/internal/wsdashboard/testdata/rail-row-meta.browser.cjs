@@ -14,7 +14,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
   try {
     if (shots) fs.mkdirSync(shots, { recursive: true });
     const errors = [];
-    // Dark animates; light asks for reduced motion, which stops the pulse.
+    // Working SVG rings animate in dark; reduced motion freezes them in light.
     for (const [scheme, motion] of [['dark', 'no-preference'], ['light', 'reduce']]) {
       // From 1600px the rail is docked: no overlay, no scrim.
       const ctx = await browser.newContext({ viewport: { width: 1680, height: 1000 }, deviceScaleFactor: 2, locale: 'en-US', colorScheme: scheme, reducedMotion: motion });
@@ -34,7 +34,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       const geometry = await page.locator(row('agentsrow')).evaluate(r => {
         const sbn = r.querySelector('.sbn'), ebn = r.querySelector('.ebn');
         const rect = e => { const b = e.getBoundingClientRect(); return {top:b.top,right:b.right,bottom:b.bottom,height:b.height}; };
-        const sub = e => ({...rect(e), font:getComputedStyle(e).fontSize, shadow:getComputedStyle(e).textShadow});
+        const sub = e => ({...rect(e), font:getComputedStyle(e).fontSize, weight:getComputedStyle(e).fontWeight, shadow:getComputedStyle(e).textShadow});
         const result = {s:rect(sbn), e:rect(ebn), ss:sub(sbn.querySelector('span')), es:sub(ebn.querySelector('span')), icon:rect(ebn.querySelector('svg')), color:getComputedStyle(ebn.querySelector('svg')).color, glow:getComputedStyle(ebn.querySelector('svg')).filter, height:rect(r).height};
         ebn.style.display = 'none';
         result.alone = rect(r).height;
@@ -48,8 +48,10 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       assert.ok(geometry.es.top >= geometry.icon.top && geometry.es.top < geometry.icon.bottom, scheme + ': subscript overlaps icon');
       assert.ok(Math.abs(geometry.es.right - geometry.e.right) <= 1, scheme + ': right tucked subscript');
       assert.ok(Math.abs(geometry.height - geometry.alone) <= 1, scheme + ': unchanged row height');
-      assert.notEqual(geometry.glow, 'none', scheme + ': tinted glow');
-      assert.equal(geometry.color, scheme === 'dark' ? 'rgb(232, 180, 94)' : 'rgb(152, 96, 8)', scheme + ': theme amber ink');
+      assert.equal(geometry.glow, 'none', scheme + ': exec icon has no glow filter');
+      assert.equal(geometry.es.weight, '800', scheme + ': exec count weight');
+      assert.equal(geometry.ss.weight, '800', scheme + ': subagent count weight');
+      assert.equal(geometry.color, scheme === 'dark' ? 'rgb(232, 180, 94)' : 'rgb(163, 95, 0)', scheme + ': theme amber ink');
       assert.equal(await page.locator(row('agentsrow') + ' .ebn use').getAttribute('href'), '#i-rail-exec');
       assert.equal(await page.locator('#i-rail-exec path').getAttribute('d'), 'm4.5 6 2 2-2 2M8.5 10h3');
       console.log(scheme + ' exec badge geometry: ' + JSON.stringify(geometry));
@@ -102,66 +104,82 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         assert.ok(Math.abs((acts.y + acts.height/2) - (s1.y + s1.height/2)) < 1, 'actions centered on row 1');
       }
 
-      // Live animation checks (before test addStyleTag freezes animations).
-      if (scheme === 'dark') {
-        const animBefore = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => {
+      // 2C badges stay static in both themes, including while the working ring pauses.
+      const staticBadges = async () => {
+        const styles = await page.locator(row('agentsrow')).evaluate(r =>
+          [...r.querySelectorAll('.sbn, .ebn, .sbn *, .ebn *')].map(e => ({
+            animation: getComputedStyle(e).animationName,
+            filter: getComputedStyle(e).filter,
+          })));
+        assert.ok(styles.length >= 6, scheme + ': real exec and subagent badge descendants inspected');
+        for (const style of styles) {
+          assert.equal(style.animation, 'none', scheme + ': rail badges never animate');
+          assert.equal(style.filter, 'none', scheme + ': rail badges use crisp ink without filters');
+        }
+      };
+      const ringMotion = () => page.locator(row('agentsrow') + ' .hb .hbr').evaluate(host => ({
+        pausedHost: host.classList.contains('rpop-motion-paused'),
+        homeRail: document.documentElement.hasAttribute('data-home-rail'),
+        shell: document.documentElement.hasAttribute('data-shell'),
+        rects: [...host.querySelectorAll('.ws-ring-head, .ws-ring-tail')].map(e => {
           const cs = getComputedStyle(e);
-          return { name: cs.animationName, state: cs.animationPlayState };
-        });
-        assert.equal(animBefore.name, 'sbn-breathe-soft', 'dark: sbn .i uses sbn-breathe-soft');
-        assert.equal(animBefore.state, 'running', 'dark: sbn .i animates when idle');
-        // Opening a popover pauses .sbn .i animation via .rpop-motion-paused.
+          return { name: cs.animationName, state: cs.animationPlayState, duration: cs.animationDuration,
+            timing: cs.animationTimingFunction, opacity: Number(cs.opacity), stroke: cs.stroke };
+        }),
+      }));
+      const assertRing = (value, state, label) => {
+        assert.equal(value.rects.length, 2, label + ': active SVG head and tail');
+        for (const rect of value.rects) {
+          assert.equal(rect.name, 'ws-ring-chase', label + ': chase animation');
+          assert.equal(rect.duration, '1s', label + ': eight frames per second');
+          assert.match(rect.timing, /^steps\(8(?:,\s*(?:end|jump-end))?\)$/, label + ': discrete cadence');
+          assert.equal(rect.state, state, label + ': descendant play state');
+          assert.ok(rect.opacity > 0 && rect.stroke !== 'none', label + ': visible stroke when frozen');
+        }
+      };
+      await staticBadges();
+      if (scheme === 'dark') {
+        assertRing(await ringMotion(), 'running', 'dark docked rail');
         await page.locator(row('agentsrow')).hover();
         await page.locator(row('agentsrow') + ' .rc-rail-more').click();
         await page.locator('.rpop.lmenu-pop').waitFor({ state: 'visible' });
-        const animPaused = await page.locator(row('agentsrow') + ' .sbn.rpop-motion-paused .i').evaluate(e => getComputedStyle(e).animationPlayState);
-        assert.equal(animPaused, 'paused', 'dark: popover-open marks .rpop-motion-paused and pauses .sbn .i');
-        // Escape closes popover and keeps focus back on .rc-rail-more.
+        const paused = await ringMotion();
+        assert.equal(paused.pausedHost, true, 'dark: popover marks .hbr host');
+        assertRing(paused, 'paused', 'dark popover');
+        await staticBadges();
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => { const el = document.querySelector('.rpop.lmenu-pop'); return !el || el.hidden; });
-        const resumed = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => ({
-          hasPausedCls: e.closest('.sbn').classList.contains('rpop-motion-paused'),
-          state: getComputedStyle(e).animationPlayState,
+        const resumed = await ringMotion();
+        assert.equal(resumed.pausedHost, false, 'dark: Escape clears host pause');
+        assertRing(resumed, 'running', 'dark Escape');
+        const focus = await page.evaluate(() => ({
           activeTag: document.activeElement ? document.activeElement.className : '',
           inAgentsRow: document.activeElement ? !!document.activeElement.closest('.rs[data-rid="agentsrow"]') : false,
         }));
-        assert.equal(resumed.hasPausedCls, false, 'dark: Escape clears .rpop-motion-paused');
-        assert.equal(resumed.state, 'running', 'dark: Escape resumes sbn .i animation');
-        assert.equal(resumed.inAgentsRow, true, 'dark: Escape restores focus inside agentsrow');
-        assert.ok(resumed.activeTag.includes('rc-rail-more'), 'dark: Escape restores focus to .rc-rail-more');
+        assert.equal(focus.inAgentsRow, true, 'dark: Escape restores focus inside agentsrow');
+        assert.ok(focus.activeTag.includes('rc-rail-more'), 'dark: Escape restores focus to .rc-rail-more');
 
-        // Regression: on Home below 1600px (dashboard-home-rail.css !important running rule),
-        // opening a row popover must still pause .sbn .i and Escape must resume it.
+        // Home's <1600px running override must yield to a paused host's SVG descendants.
         await page.setViewportSize({ width: 1200, height: 1000 });
-        const homeBefore = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => ({
-          homeRail: document.documentElement.hasAttribute('data-home-rail'),
-          shell: document.documentElement.hasAttribute('data-shell'),
-          state: getComputedStyle(e).animationPlayState,
-        }));
+        const homeBefore = await ringMotion();
         assert.equal(homeBefore.homeRail, true, 'dark@1200px Home: data-home-rail active');
         assert.equal(homeBefore.shell, true, 'dark@1200px Home: data-shell active');
-        assert.equal(homeBefore.state, 'running', 'dark@1200px Home: sbn .i running before popover');
+        assertRing(homeBefore, 'running', 'dark@1200px Home');
         await page.locator(row('agentsrow')).hover();
         await page.locator(row('agentsrow') + ' .rc-rail-more').click();
         await page.locator('.rpop.lmenu-pop').waitFor({ state: 'visible' });
-        const homePaused = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => ({
-          hasIconPausedCls: e.classList.contains('rpop-motion-paused'),
-          state: getComputedStyle(e).animationPlayState,
-        }));
-        assert.equal(homePaused.hasIconPausedCls, true, 'dark@1200px Home: popover marks .sbn .i with .rpop-motion-paused');
-        assert.equal(homePaused.state, 'paused', 'dark@1200px Home: popover pauses .sbn .i despite home-rail !important rule');
+        const homePaused = await ringMotion();
+        assert.equal(homePaused.pausedHost, true, 'dark@1200px Home: popover marks .hbr host');
+        assertRing(homePaused, 'paused', 'dark@1200px Home popover');
+        await staticBadges();
         await page.keyboard.press('Escape');
         await page.waitForFunction(() => { const el = document.querySelector('.rpop.lmenu-pop'); return !el || el.hidden; });
-        const homeResumed = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => ({
-          hasIconPausedCls: e.classList.contains('rpop-motion-paused'),
-          state: getComputedStyle(e).animationPlayState,
-        }));
-        assert.equal(homeResumed.hasIconPausedCls, false, 'dark@1200px Home: Escape clears .rpop-motion-paused on .sbn .i');
-        assert.equal(homeResumed.state, 'running', 'dark@1200px Home: Escape resumes .sbn .i');
+        const homeResumed = await ringMotion();
+        assert.equal(homeResumed.pausedHost, false, 'dark@1200px Home: Escape clears host pause');
+        assertRing(homeResumed, 'running', 'dark@1200px Home Escape');
         await page.setViewportSize({ width: 1680, height: 1000 });
       } else {
-        const reducedName = await page.locator(row('agentsrow') + ' .sbn .i').evaluate(e => getComputedStyle(e).animationName);
-        assert.equal(reducedName, 'none', 'light reducedMotion: animation-name is none');
+        assertRing(await ringMotion(), 'paused', 'light reduced motion');
       }
 
       // Check rail widths 200px–280px in both dark and light themes for badges, 28px rows, .ract Priority 3 collapse,

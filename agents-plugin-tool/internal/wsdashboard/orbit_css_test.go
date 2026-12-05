@@ -1,13 +1,12 @@
 package wsdashboard
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 )
 
 // TestRailHarnessIcon pins the shared harness badge: one .hb definition keyed
-// by data-h, a static working arc (.hbr), approval outline, and failure ring.
+// by data-h, an eight-step working SVG ring (.hbr), approval outline, and failure ring.
 func TestRailHarnessIcon(t *testing.T) {
 	css := mustAsset(t, "dashboard.css")
 	for _, want := range []string{
@@ -18,12 +17,7 @@ func TestRailHarnessIcon(t *testing.T) {
 		`.hb[data-h="agy"]::before { content: "Ag"; }`,
 		`.hb::before { content: "??"; }`,
 		".hb.sm { width: 19px; height: 12px;",
-		"@keyframes hbspin { to { transform: rotate(360deg); } }",
-		".hb .hbr { position: absolute; inset: -2px;",
-		"@keyframes rail-nudge {",
-		".rail .hb.perm { outline: 2px solid var(--wb-perm-ink); animation: none; }",
 		".rail .hb.err { outline: 2px solid var(--wb-fail); }",
-		".hb .hbr, .rail .hb.perm { animation: none; }",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard.css lacks %q", want)
@@ -32,19 +26,24 @@ func TestRailHarnessIcon(t *testing.T) {
 	if strings.Contains(css, ".rail .hi ") || strings.Contains(css, ".rail .hi.") {
 		t.Error("dashboard.css still carries a retired per-site harness icon rule")
 	}
-	// The retired per-site icons animated an SVG stroke-dashoffset; unrelated
-	// widgets (the compact composer's context ring, the tier graph dash) still
-	// use that property legitimately, so only a harness-icon (.hi / .hb) rule
-	// carrying it counts as the retired animation.
-	harnessRule := regexp.MustCompile(`\.(hi|hb)\b`)
-	for _, line := range strings.Split(css, "\n") {
-		if strings.Contains(line, "stroke-dashoffset") && harnessRule.MatchString(line) {
-			t.Errorf("dashboard.css still carries a retired harness icon stroke-dashoffset rule: %s", strings.TrimSpace(line))
+	motion := mustAsset(t, "dashboard-motion.css")
+	for _, want := range []string{".hb .hbr { position: absolute; inset: -2px;", ".ws-ring-svg rect", "animation: ws-ring-chase", "steps(8, end) infinite;"} {
+		if !strings.Contains(motion, want) {
+			t.Errorf("motion CSS lacks %q", want)
 		}
 	}
+	for _, gone := range []string{"@keyframes hbspin", "@keyframes rail-nudge", "mask-composite: exclude"} {
+		if strings.Contains(css+motion, gone) {
+			t.Errorf("retired harness rule %q", gone)
+		}
+	}
+	rail := mustAsset(t, "dashboard-rail.css")
+	if !strings.Contains(rail, `.rail .hb.perm { outline: 2px solid var(--ring-perm, var(--wb-perm-ink)); animation: ws-led-blink var(--Tslow) step-end infinite; }`) {
+		t.Error("approval ring lacks the discrete permission blink")
+	}
 	tmpl := mustAsset(t, "dashboard.tmpl")
-	if !strings.Contains(tmpl, `{{if .Approval}} perm{{else if .Working}}{{else if .Failure}} err{{end}}`) ||
-		!strings.Contains(tmpl, `{{if and .Working (not .Approval)}}<span class="hbr"></span>{{end}}`) {
+	if !strings.Contains(tmpl, `{{define "hbr-svg"}}`) || !strings.Contains(tmpl, `{{if .Approval}} perm{{else if .Working}}{{else if .Failure}} err{{end}}`) ||
+		!strings.Contains(tmpl, `{{if and .Working (not .Approval)}}<span class="hbr">{{template "hbr-svg" .Child}}</span>{{end}}`) {
 		t.Error("the rail row lacks the spinner ring element or the approval-over-working order")
 	}
 }
@@ -68,16 +67,15 @@ func TestHarnessBadgeFont(t *testing.T) {
 
 // TestRailUnreadAttentionCSS pins the static unread wash and ring.
 func TestRailUnreadAttentionCSS(t *testing.T) {
-	css := mustAsset(t, "dashboard.css")
-	for _, want := range []string{
-		"background: linear-gradient(90deg, var(--wb-accent-policy) 0%, color-mix(in srgb, var(--wb-accent-policy) 68%, transparent) 60%, color-mix(in srgb, var(--wb-accent-policy) 18%, transparent) 100%);",
-		".rail .rs.attn.attn-flash::before { animation: none; }",
-		".rail .rs.attn.attn-flash .hb::after { animation: none; }",
-		".rail .rs.attn::before { animation: none !important; opacity: .16; }",
-		".rail .rs.attn .hb::after { animation: none !important; box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-accent-policy) 55%, transparent); }",
-	} {
+	css := mustAsset(t, "dashboard-rail.css")
+	for _, want := range []string{"background: var(--ring-perm);", "opacity: .16;", "box-shadow: 0 0 0 2px var(--ring-perm);"} {
 		if !strings.Contains(css, want) {
-			t.Errorf("dashboard.css lacks %q", want)
+			t.Errorf("static attention CSS lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"@keyframes attn-breathe", "@keyframes attn-flash"} {
+		if strings.Contains(css, gone) {
+			t.Errorf("retired attention loop %q", gone)
 		}
 	}
 }

@@ -610,7 +610,7 @@
   function railPopRootState(on) {
     // Pause only animation owners; changing an ancestor class invalidates
     // every matching descendant in the document. Popover motion stays live.
-    q(on ? ".spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .hb .hbr, .rail .hb.perm, .rail .sbn, .rail .sbn .i, .dskel i, .tk .tk-qspin, .oq-pill.board-updated, .hud-ring, .rail .rs.attn, .rail .rs.attn .hb, .tt-cmp .d-now" : ".rpop-motion-paused").forEach(function (el) {
+    q(on ? ".spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .hb .hbr, .rail .hb.perm, .dskel i, .tk .tk-qspin, .hud-ring, .xring, .xbtn .xspinr, .tt-cmp .d-now" : ".rpop-motion-paused").forEach(function (el) {
       if (!on || !el.closest(".rpop")) el.classList.toggle("rpop-motion-paused", !!on);
     });
   }

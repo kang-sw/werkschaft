@@ -148,7 +148,9 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
   const establishedGlass = css => css
     .replace(/\.d-edge-cluster\s*\{[^}]*\}/, '')
     .replace(/\.d-ov-scrim\s*\{[^}]*\}/, '')
-    .replace(/\.d-ov-panel\s*\{[^}]*\}/, '');
+    .replace(/\.d-ov-panel\s*\{[^}]*\}/, '')
+    .replace(/\.d-ov-panel\[data-ov-gutter="side"\]\s*\{[^}]*\}/, '')
+    .replace(/\.d-ov-panel-bg\s*\{[^}]*\}/, '');
   const agentGlass = css => css
     .replace(/\.dgrid \.convo-shell > \.agisland\s*\{[^}]*\}/, '')
     .replace(/\.dgrid \.convo-shell > \.agisland\[data-mode="full"\]\s*\{[^}]*\}/, '')
@@ -180,16 +182,17 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
   assert.match(newSession, /\.ns-scrim\s*\{[^}]*background:\s*color-mix\(in srgb, #000 42%, transparent\)/);
 });
 
-test('Bundle A Item 2: html.rpop-open toggles cleanly on popover open/close and pauses decorative CSS animations', () => {
+test('Bundle A Item 2: popover open/close pauses decorative animation owners', () => {
   const baseCss = readAsset('dashboard.css');
   const convCss = readAsset('dashboard-composer.css');
   const railCss = readAssetSource('wsdashboard', 'dashboard-rail.css');
 
-  assert.match(baseCss, /html\.rpop-open :is\([^)]*\.spin[^)]*\.pulse[^)]*\.ibadge\.busy \.istop[^)]*\.hb \.hbr[^)]*\)\s*\{\s*animation-play-state:\s*paused;\s*\}/);
-  assert.match(baseCss, /html\.rpop-open \.hud-node\[data-state\] \.hud-ring\s*\{\s*animation-play-state:\s*paused;\s*\}/);
-  assert.match(baseCss, /html\.rpop-open:not\(\[data-animation-paused\]\) \.rpop :is\(\.spin, \.pulse\)\s*\{\s*animation-play-state:\s*running;\s*\}/);
-  assert.match(convCss, /html\.rpop-open \.tt-cmp \.d-now::before\s*\{\s*animation-play-state:\s*paused;\s*\}/);
-  assert.match(railCss, /html\.rpop-open \.rail \.rs\.attn::before,\s*html\.rpop-open \.rail \.rs\.attn \.hb::after\s*\{\s*animation-play-state:\s*paused;\s*\}/);
+  const motion = readAsset('dashboard-motion.css');
+  assert.match(motion, /\.rpop-motion-paused \*[\s\S]*animation-play-state: paused !important/);
+  assert.match(motion, /html\.rpop-open[\s\S]*animation-play-state: paused !important/);
+  assert.match(motion, /\.rpop-motion-paused \*/);
+  assert.match(motion, /html\.rpop-open :is\(\.ws-ring-head, \.ws-ring-tail,/);
+  assert.doesNotMatch(motion, /html\.rpop-open[^}]*animation-play-state: running/);
 
   const popJs = readAsset('dashboard-rail-popovers.js');
   const syncBlock = popJs.match(/\n  function railPopSync\([\s\S]*?\n  function railPopRootState\([\s\S]*?\n  \}/)[0];
@@ -197,6 +200,7 @@ test('Bundle A Item 2: html.rpop-open toggles cleanly on popover open/close and 
   const rowMenuBlock = popJs.match(/\n  function railRowMenu\([\s\S]*?\n  \}/)[0];
 
   const root = { classList: makeClassList(), setAttribute() {}, removeAttribute() {} };
+  const indicator = { classList: makeClassList(), closest() { return null; } };
   const makeBtn = () => ({
     attrs: {},
     classList: makeClassList(),
@@ -204,12 +208,15 @@ test('Bundle A Item 2: html.rpop-open toggles cleanly on popover open/close and 
     getAttribute(k) { return this.attrs[k] || null; },
     closest() { return null; },
     focus() {},
+    getBoundingClientRect() { return { top: 0, left: 0, bottom: 20, right: 20 }; },
     getClientRects() { return [1]; }
   });
   const btn = makeBtn();
-  const popEl = { hidden: true, parentNode: {}, focus() {} };
+  const popEl = { style: {}, hidden: true, parentNode: {}, focus() {} };
   const mkPop = () => ({ el: popEl, open() {}, close() {}, focus() {} });
   const ctx = {
+    wsReadPhase(fn) { fn(); },
+    q(sel) { return sel.includes('.gmenu') ? [] : [indicator]; },
     window: {},
     doc: { body: { appendChild() {} } },
     root,
@@ -217,7 +224,7 @@ test('Bundle A Item 2: html.rpop-open toggles cleanly on popover open/close and 
     rp: { P: null, kind: '', ws: '', btn: null, placeClean: false },
     rpConf: mkPop(),
     rpRow: mkPop(),
-    gmenu: mkPop(),
+    gmenu: popEl,
     rpKey: (k) => k + '-key',
     rpMake: () => mkPop(),
     railPopBtn: () => btn,
@@ -235,16 +242,16 @@ test('Bundle A Item 2: html.rpop-open toggles cleanly on popover open/close and 
   vm.createContext(ctx);
   vm.runInContext(syncBlock + '\n' + openBlock + '\n' + rowMenuBlock, ctx);
 
-  assert.equal(root.classList.contains('rpop-open'), false);
+  assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
   ctx.railPopOpen('settings', btn);
-  assert.equal(root.classList.contains('rpop-open'), true);
+  assert.equal(indicator.classList.contains('rpop-motion-paused'), true);
   ctx.railPopClose(false);
-  assert.equal(root.classList.contains('rpop-open'), false);
+  assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
 
   ctx.railConfirmOpen({ rid: 'r1' }, btn);
-  assert.equal(root.classList.contains('rpop-open'), true);
+  assert.equal(indicator.classList.contains('rpop-motion-paused'), true);
   ctx.railPopClose(false);
-  assert.equal(root.classList.contains('rpop-open'), false);
+  assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
 
   const rowEl = Object.assign(makeBtn(), {
     attrs: { 'data-rid': 'r1' },
@@ -253,9 +260,9 @@ test('Bundle A Item 2: html.rpop-open toggles cleanly on popover open/close and 
     getBoundingClientRect: () => ({ left: 0, top: 0 })
   });
   ctx.railRowMenu(rowEl, { x: 1, y: 2 });
-  assert.equal(root.classList.contains('rpop-open'), true);
+  assert.equal(indicator.classList.contains('rpop-motion-paused'), true);
   ctx.railPopClose(false);
-  assert.equal(root.classList.contains('rpop-open'), false);
+  assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
 });
 
 test('Bundle A Item 3: usage.css isolates .usage-pop and eliminates SVG opacity transitions; open defers hidden draw so ResizeObserver renders once', async () => {
@@ -369,7 +376,7 @@ test('Bundle A Item 4a: drawFooter skips DOM rebuild when signature is unchanged
 test('Bundle A Item 4b: railPopSync skips forced layout for stable usage/settings popovers and repositions when dirty or anchor changes', () => {
   const popJs = readAsset('dashboard-rail-popovers.js');
   const placeFn = popJs.match(/\n  function railPopPlace\([\s\S]*?\n  \}/)[0];
-  const syncFn = popJs.match(/\n  function railPopSync\([\s\S]*?\n  \}/)[0];
+  const syncFn = popJs.match(/\n  function railPopSync\([\s\S]*?\n  \}/)[0] + popJs.match(/\n  function railPopSyncApply\([\s\S]*?\n  \}/)[0];
   const scrollSetup = popJs.match(/doc\.addEventListener\("scroll", function \(e\) \{[\s\S]*?\}, true\);/)[0];
 
   let rectReads = 0, wReads = 0, hReads = 0, placeCalls = 0;
@@ -403,7 +410,7 @@ test('Bundle A Item 4b: railPopSync skips forced layout for stable usage/setting
   };
   vm.createContext(ctx);
   vm.runInContext(
-    placeFn + '\n' + syncFn + '\nvar placeCalls = 0;\nvar _origPlace = railPopPlace;\n' +
+    popJs.match(/\n  function railPopBox\([\s\S]*?\n  \}/)[0] + '\n' + placeFn + '\n' + syncFn + '\nvar placeCalls = 0;\nvar _origPlace = railPopPlace;\n' +
     'railPopPlace = function () { placeCalls++; return _origPlace(); };\n' +
     scrollSetup,
     ctx

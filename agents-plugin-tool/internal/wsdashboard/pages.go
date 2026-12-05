@@ -236,6 +236,7 @@ var companionStyleFiles = []string{
 
 var dashboardStyleFiles = []string{
 	"dashboard.css",
+	"dashboard-motion.css",
 	"dashboard-conversation.css",
 	"dashboard-composer.css",
 	"dashboard-agpanel.css",

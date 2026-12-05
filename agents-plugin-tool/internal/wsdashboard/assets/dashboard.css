@@ -33,12 +33,6 @@
   --wb-warn: #c27a00; --wb-warn-ink: #a35f00; --wb-hot: #d95d16;
   /* the warning tone on a toast, whose surface is the inverted text colour */
   --wb-toast-warn: #f2c06b;
-  --ring-think: #6a4fc4;
-  --ring-tool: #0284c7;
-  --d-hud-ring-tool-tip: #38bdf8;
-  --ring-hold: #0e7a83;
-  --ring-perm: #d97706;
-  --ring-fail: #c0262d;
   --hud-glass: color-mix(in srgb, var(--wb-card) 82%, transparent);
   --hud-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 28%, transparent);
@@ -61,12 +55,6 @@
   --wb-ok: #6cc39a; --wb-fail: #f0797e;
   --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c; --wb-hot: #fb923c;
   --wb-toast-warn: #9a5a00;
-  --ring-think: #967af7;
-  --ring-tool: #38bdf8;
-  --d-hud-ring-tool-tip: #7dd3fc;
-  --ring-hold: #2dd4bf;
-  --ring-perm: #f59e0b;
-  --ring-fail: #f0797e;
   --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
   --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
@@ -88,12 +76,6 @@
   --wb-ok: #6cc39a; --wb-fail: #f0797e;
   --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c; --wb-hot: #fb923c;
   --wb-toast-warn: #9a5a00;
-  --ring-think: #967af7;
-  --ring-tool: #38bdf8;
-  --d-hud-ring-tool-tip: #7dd3fc;
-  --ring-hold: #2dd4bf;
-  --ring-perm: #f59e0b;
-  --ring-fail: #f0797e;
   --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
   --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
@@ -243,12 +225,7 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .hb[data-h="werk_openai"]::before { content: "Wk"; }
 .hb[data-h="openrouter"] { background: #5b5bd6; color: #fff; }
 .hb[data-h="openrouter"]::before { content: "OR"; }
-/* Static masked arc identifies a working harness without a large rotating layer. */
-.hb .hbr { position: absolute; inset: -2px; box-sizing: border-box; padding: 2px; border-radius: 6.5px; z-index: 2; pointer-events: none; contain: paint;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
-.hb .hbr::before { content: ""; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; background: conic-gradient(#d6dde8 0 100deg, transparent 100deg 360deg); animation: none; animation-delay: inherit; }
-.hb.sm .hbr { border-radius: 5.5px; }
-@keyframes hbspin { to { transform: rotate(360deg); } }
+
 .host { font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 1px 7px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; }
 .top .host { display: inline-flex; align-items: center; box-sizing: border-box; height: 20px; line-height: 1; }
 .host.sm { font-size: 10px; padding: 0 5px; flex: none; }
@@ -330,18 +307,7 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; display: inline-block; animation: none; }
 @keyframes dash-pulse { 50% { opacity: .3; } }
 /* A running Pi subagent's mark: a "pi" tag blinking as the pulse does. */
-/* The drawer skeleton and tracker search spinner live in their own sheets. */
-:root .dskel i { animation-timing-function: steps(4); }
-:root .tk .tk-qspin { animation-timing-function: steps(12); }
-:root[data-animation-paused] :is(.spin, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .hb .hbr, .rail .hb.perm, .rail .sbn, .dskel i, .tk .tk-qspin, .oq-pill.board-updated) { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .spin, .caret, .pulse { animation: none; } }
-:root[data-animation-paused] .hud-node[data-state] .hud-ring { animation-play-state: paused; }
-/* animation-play-state is not inherited: the pseudo-element spinners and pulses pause on their own. */
-:root[data-animation-paused] :is(.hb .hbr, .hud-node[data-state] .hud-ring)::before,
-:root[data-animation-paused] .hud-node[data-state] .hud-ring::after { animation-play-state: paused; }
-.rpop-motion-paused, .rpop-motion-paused::before, .rpop-motion-paused::after { animation-play-state: paused !important; }
-@media (prefers-reduced-motion: reduce) { .hud-node[data-state] .hud-ring { animation: none; } }
-@media (prefers-reduced-motion: reduce) { .hud-node[data-state] .hud-ring::before, .hud-node[data-state] .hud-ring::after { animation: none; } }
 .args { font-family: var(--wb-mono); font-size: 12px; color: var(--wb-muted-fg); }
 code.fpath { font-size: 11.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
 .empty { margin: 8px 0; padding: 18px 14px; text-align: center; font-size: 13px; color: var(--wb-muted-fg); border: 1px dashed var(--wb-muted-fg); border-radius: var(--wb-radius); }
