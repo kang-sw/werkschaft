@@ -198,6 +198,39 @@ test('clip-path ids remain unique across redraws and repeated mounts', async () 
   const all = [...first, ...second, ...third]; assert.equal(new Set(all).size, all.length);
 });
 
+test('7D excess clips follow each series pace while 5H keeps its normalized clip', async () => {
+  const now = new Date(2026, 10, 15, 12).getTime();
+  const fiveReset = now + 4 * 3600000;
+  const midnightReset = new Date(2026, 10, 22).getTime();
+  const lateReset = new Date(2026, 10, 22, 3).getTime();
+  const env = environment(now);
+  const windows = (harness, source, reset, percent) => [
+    { harness, kind: 'five_hour', source, asOf: now, percent, resetsAt: fiveReset },
+    { harness, kind: 'seven_day', source, asOf: now, percent, resetsAt: reset }
+  ];
+  env.set({
+    entries: [
+      { harness: 'claude', source: 'midnight', asOf: now, windows: windows('claude', 'midnight', midnightReset, 20) },
+      { harness: 'codex', source: 'late', asOf: now, windows: windows('codex', 'late', lateReset, 30) }
+    ],
+    history: { schema_version: 1, status: 'ok', samples: [
+      ...windows('claude', 'midnight', midnightReset, 10).map(w => ({ ...w, asOf: now - 10 * 60000 })),
+      ...windows('codex', 'late', lateReset, 15).map(w => ({ ...w, asOf: now - 10 * 60000 }))
+    ] }
+  });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top); await flush();
+  const pop = mounted.makePopover(() => {}, () => {}); pop.open(); await flush();
+  const chart = kind => nodes(pop.el, '.up-cpanel').find(panel => panel.attributes['data-kind'] === kind).querySelector('.usage-chart');
+  const clip = (chartNode, key) => {
+    const layer = nodes(chartNode, '.up-clayer-focus').find(node => node.attributes['data-k'] === key);
+    assert.ok(layer, key);
+    return layer.querySelector('polygon').attributes.points.split(' ').flatMap(point => point.split(',').map(Number));
+  };
+  assert.deepEqual(clip(chart('five_hour'), 'claude'), [30, 186, 254, 14, 254, 0, 30, 0]);
+  assert.deepEqual(clip(chart('seven_day'), 'claude'), [30, 186, 226, 14, 254, 14, 254, 0, 30, 0]);
+  assert.deepEqual(clip(chart('seven_day'), 'codex'), [30, 186, 33.5, 186, 229.5, 14, 254, 14, 254, 0, 30, 0]);
+});
+
 test('usage ordering, expired windows, thresholds and ages', () => {
   const u = environment().window.WsUsage;
   const entries = [
