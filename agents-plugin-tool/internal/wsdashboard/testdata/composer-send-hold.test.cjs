@@ -4,9 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-composer-keyboard.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-compact-composer.js'), 'utf8');
 const start = source.indexOf('function attachComposerSendHold');
-const helperBoundary = '\n\n  if (ctext)';
+const helperBoundary = '\n\n  // --- pure helpers';
 const end = source.indexOf(helperBoundary, start);
 assert(start >= 0 && end > start, 'send hold helper is present');
 

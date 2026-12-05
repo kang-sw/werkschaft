@@ -5,7 +5,7 @@
 // the optional [Ag][+N] hierarchy overlay; the host owns what the controls do
 // (send, pick, voice) through callbacks. Pure helpers are exported for tests.
 //
-// Performance contract (ai-docs/manuals/performance.md): no timers and no idle
+// Performance contract (ai-docs/manuals/performance.md): no idle timers or
 // frames. A refit is one rAF-coalesced pass (a ResizeObserver on the card plus
 // explicit state changes feed it), writes text only when it changed, and costs
 // a single forced layout; text is measured on a canvas, never by repeated
@@ -28,6 +28,107 @@
     agents: [["rect", { x: "3", y: "5.6", width: "10", height: "7.4", rx: "2" }], ["path", { d: "M8 5.6V3.4M1.6 8.6v2M14.4 8.6v2M6.2 11h3.6" }],
       ["circle", { cx: "8", cy: "2.6", r: "0.8" }], ["circle", { cx: "6", cy: "8.6", r: "0.7" }], ["circle", { cx: "10", cy: "8.6", r: "0.7" }]]
   };
+
+  // Pointer dual-action shared by session and standalone composer Send buttons. Keyboard
+  // activation remains the button's native click path; this helper only starts
+  // when a primary pointer press finds the lead in a working phase.
+  function attachComposerSendHold(button, opts) {
+    opts = opts || {};
+    var duration = Number(opts.duration) > 0 ? Number(opts.duration) : 750;
+    var ownerDocument = opts.document || button.ownerDocument || (typeof document !== "undefined" ? document : null);
+    var ownerWindow = opts.window || (ownerDocument && ownerDocument.defaultView) || (typeof window !== "undefined" ? window : null);
+    var timer = null, hold = null, gesture = null, clickGuard = null, disabledObserver = null;
+    function clearTimer() { if (timer !== null) { clearTimeout(timer); timer = null; } }
+    function clearClickGuard() {
+      if (!clickGuard) return;
+      if (clickGuard.raf !== null && ownerWindow && typeof ownerWindow.cancelAnimationFrame === "function") ownerWindow.cancelAnimationFrame(clickGuard.raf);
+      if (clickGuard.timeout !== null) clearTimeout(clickGuard.timeout);
+      clickGuard = null;
+    }
+    function armClickGuard(pointerId) {
+      clearClickGuard();
+      var guard = { pointerId: pointerId, raf: null, timeout: null };
+      var clear = function () { if (clickGuard === guard) clearClickGuard(); };
+      clickGuard = guard;
+      if (ownerWindow && typeof ownerWindow.requestAnimationFrame === "function") guard.raf = ownerWindow.requestAnimationFrame(clear);
+      else guard.timeout = setTimeout(clear, 0);
+    }
+    function watchDisabled() {
+      if (disabledObserver || typeof MutationObserver === "undefined") return;
+      disabledObserver = new MutationObserver(function (records) {
+        if (button.disabled || records.some(function (record) { return record.attributeName === "disabled"; })) cancel(true);
+      });
+      disabledObserver.observe(button, { attributes: true, attributeFilter: ["disabled"], attributeOldValue: true });
+    }
+    function disconnectDisabled() {
+      if (!disabledObserver) return;
+      disabledObserver.disconnect(); disabledObserver = null;
+    }
+    function resetVisuals() {
+      clearTimer(); hold = null; disconnectDisabled();
+      if (ownerDocument) ownerDocument.removeEventListener("pointermove", pointerMove);
+      button.classList.remove("ws-csend-hold-active", "ws-csend-hold-armed");
+      button.removeAttribute("data-ws-csend-hold");
+    }
+    function inside(event) {
+      var rect = button.getBoundingClientRect();
+      if (![event.clientX, event.clientY].every(function (n) { return typeof n === "number" && isFinite(n); })) return event.target === button || button.contains(event.target);
+      return event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+    }
+    function cancel(suppress) {
+      if (suppress && gesture) gesture.cancelled = true;
+      if (hold) resetVisuals();
+    }
+    function arm() {
+      timer = null;
+      if (!hold || button.disabled) { cancel(true); return; }
+      hold.armed = true; button.classList.add("ws-csend-hold-armed"); button.setAttribute("data-ws-csend-hold", "armed");
+    }
+    function pointerDown(event) {
+      if (event.button !== 0 || event.isPrimary === false || button.disabled || !opts.isBusy || !opts.isBusy()) return;
+      clearClickGuard();
+      gesture = { pointerId: event.pointerId, cancelled: false };
+      hold = { pointerId: event.pointerId, armed: false };
+      button.classList.add("ws-csend-hold-active"); button.setAttribute("data-ws-csend-hold", "progress");
+      watchDisabled();
+      if (ownerDocument) ownerDocument.addEventListener("pointermove", pointerMove);
+      timer = setTimeout(arm, duration);
+    }
+    function pointerUp(event) {
+      if (!gesture || (gesture.pointerId != null && event.pointerId != null && gesture.pointerId !== event.pointerId)) return;
+      var activeHold = hold, armed = activeHold && activeHold.armed;
+      var canSend = !!activeHold && !gesture.cancelled && inside(event) && !button.disabled;
+      var pointerId = gesture.pointerId;
+      resetVisuals(); armClickGuard(pointerId); gesture = null;
+      if (!canSend) return;
+      if (armed) opts.onSteer(); else opts.onFollowUp();
+    }
+    function pointerMove(event) {
+      // Implicit touch/pen capture suppresses pointerleave while dragging.
+      if (hold && event.pointerId === hold.pointerId && !inside(event)) cancel(true);
+    }
+    function pointerLeave() { cancel(true); }
+    function pointerCancel(event) {
+      if (!gesture || (gesture.pointerId != null && event.pointerId != null && gesture.pointerId !== event.pointerId)) return;
+      cancel(true); gesture = null;
+    }
+    function blur() { cancel(true); }
+    function click(event) {
+      if (event.detail === 0 || event.pointerType === "" || !clickGuard) return;
+      clearClickGuard(); event.preventDefault();
+      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    }
+    button.addEventListener("pointerdown", pointerDown);
+    button.addEventListener("pointerleave", pointerLeave);
+    button.addEventListener("click", click, true);
+    if (ownerDocument) { ownerDocument.addEventListener("pointerup", pointerUp); ownerDocument.addEventListener("pointercancel", pointerCancel); }
+    if (ownerWindow && ownerWindow.addEventListener) ownerWindow.addEventListener("blur", blur);
+    return function detach() {
+      resetVisuals(); gesture = null; clearClickGuard(); button.removeEventListener("pointerdown", pointerDown); button.removeEventListener("pointerleave", pointerLeave); button.removeEventListener("click", click, true);
+      if (ownerDocument) { ownerDocument.removeEventListener("pointerup", pointerUp); ownerDocument.removeEventListener("pointercancel", pointerCancel); }
+      if (ownerWindow && ownerWindow.removeEventListener) ownerWindow.removeEventListener("blur", blur);
+    };
+  }
 
   // --- pure helpers -------------------------------------------------------
   function compactTier(width) {
@@ -122,7 +223,7 @@
   // create builds one composer. o: { rootClass, wellClass, inputClass, sendClass,
   // placeholder, label, toolbar:{mic,harness,model,effort,ctx,stop,agents,pop},
   // measure(text,font), raf(fn), onSend, onStop, onMic, onPick(kind), onCtx,
-  // onAgents }.
+  // onAgents, isBusy(inst), onFollowUp(inst), onSteer(inst) }.
   function create(doc, o) {
     o = o || {};
     var tb = { mic: true, harness: true, model: true, effort: true, ctx: true, stop: false, agents: false, pop: false };
@@ -158,7 +259,7 @@
     if (o.placeholder) ta.placeholder = o.placeholder;
     if (o.label || o.placeholder) ta.setAttribute("aria-label", o.label || o.placeholder);
     well.append(ta);
-    var sendLabel = o.sendLabel || tr("js.sup.send", "Send");
+    var sendLabel = o.sendLabel || tr("js.composer.send", "Send");
     var send = inst.sendBtn = btn(doc, "csend cc-send" + (o.sendClass ? " " + o.sendClass : ""), sendLabel);
     send.append(icon(doc, "send"));
     row.append(well, send);
@@ -266,7 +367,8 @@
         win.parent.postMessage({ wsCompanionCompact: "studio-state", busy: st.running }, win.location.origin);
       }
       if (tb.stop) stop.hidden = !st.running;
-      send.title = send.getAttribute("aria-label") || sendLabel;
+      var label = canHold() && isBusy() ? tr("js.composer.send.busy", "Follow-up · hold 0.75s to Steer") : sendLabel;
+      send.title = label; send.setAttribute("aria-label", label);
       if (el.dataset.running !== String(st.running)) el.dataset.running = String(st.running);
       syncBadges();
     };
@@ -405,10 +507,19 @@
     }
 
     // --- events -----------------------------------------------------------
-    on(send, "click", function () {
-      if (st.running && tb.stop && o.sendWhileRunning === false) return;
-      if (o.onSend) o.onSend(inst);
-    });
+    function isBusy() { return o.isBusy ? !!o.isBusy(inst) : st.running; }
+    function canHold() { return typeof o.onSteer === "function" && o.sendWhileRunning !== false; }
+    function followUp() {
+      if (send.disabled || (isBusy() && tb.stop && o.sendWhileRunning === false)) return;
+      var fn = isBusy() && o.onFollowUp ? o.onFollowUp : o.onSend;
+      if (fn) fn(inst);
+    }
+    off.push(attachComposerSendHold(send, {
+      isBusy: function () { return canHold() && isBusy(); },
+      onFollowUp: followUp,
+      onSteer: function () { if (o.onSteer) o.onSteer(inst); }
+    }));
+    on(send, "click", followUp);
     on(stop, "click", function () { if (o.onStop) o.onStop(inst); });
     on(mic, "click", function () { if (o.onMic) o.onMic(inst); });
     function pick(kind) {
@@ -541,7 +652,7 @@
   }
 
   global.WsCompactComposer = {
-    create: create, adoptReal: adoptReal,
+    create: create, adoptReal: adoptReal, attachSendHold: attachComposerSendHold,
     compactTier: compactTier, effortLabel: effortLabel, harnessCode: harnessCode, fitSuffix: fitSuffix,
     ringState: ringState, canvasMeasure: canvasMeasure,
     RING_CIRCUMFERENCE: RING_C
