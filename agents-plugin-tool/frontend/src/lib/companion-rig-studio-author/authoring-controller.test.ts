@@ -1,0 +1,293 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import * as engine from "../../companion-clip-v2.ts";
+import { createStudioAuthoringController } from "./authoring-controller.ts";
+import type { HumanoidPose } from "./bone-gizmo.ts";
+import { AUTHORING_TEXT } from "./authoring-panel.ts";
+import { recompileStudioAsset, type StudioAsset } from "./asset.ts";
+import type { StudioBridge, StudioItem } from "./bridge.ts";
+import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
+import { insertKeyframe, readKeyframes } from "./timeline-ops.ts";
+
+class PanelNode {
+  children: PanelNode[] = [];
+  id = ""; className = ""; textContent = ""; hidden = false; disabled = false;
+  value = ""; checked = false; type = ""; min = ""; max = ""; step = "";
+  dataset: Record<string, string> = {};
+  listeners = new Map<string, () => void>();
+  append(...nodes: PanelNode[]) { this.children.push(...nodes); }
+  prepend(...nodes: PanelNode[]) { this.children.unshift(...nodes); }
+  querySelector() { return null; }
+  addEventListener(event: string, fn: () => void) { this.listeners.set(event, fn); }
+  removeEventListener(event: string) { this.listeners.delete(event); }
+  setAttribute() {}
+  remove() {}
+}
+
+type History = StudioBridge["history"] & {
+  undo(): unknown; redo(): unknown; getDebugState(): { undoCount: number; redoCount: number; txActive: boolean };
+};
+const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
+
+async function controllerFixture() {
+  const nodes: PanelNode[] = [];
+  const roots = new Map(["studioInspectorPane", "studioDrawer", "studioInspectorProperties"].map(id => {
+    const node = new PanelNode(); node.id = id; nodes.push(node); return [id, node] as const;
+  }));
+  const doc = { getElementById: (id: string) => roots.get(id) ?? null, activeElement: null,
+    createElement() { const node = new PanelNode(); nodes.push(node); return node; } };
+  const stored = new Map<string, string>();
+  Object.assign(globalThis, { document: doc, window: {}, sessionStorage: {
+    getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value),
+  } });
+  const raw = JSON.stringify({ schema: "ws-companion-clip/v2", key: "wave", dur: 4, loop: [.75, 2.75],
+    steps: [["at", 0], ["pose", { head: [10, 20, 30], leftHand: [1, 2, 3] }, { dur: 0 }],
+      ["at", 1], ["bone", "head", 40, 50, 60, { dur: 0 }], ["at", 3], ["expr", "happy", .5]] });
+  const closure = await engine.loadClipClosure("wave", async () => raw);
+  const first: StudioAsset = { engine, document: engine.validateClipV2(raw).document,
+    program: engine.compileClosure(closure), duration: 4, loop: [750, 2750] };
+  const state: StudioBridge["state"] = {
+    packInfo: { id: "pack", renderer: "vrm" }, manifest: {}, rev: "r0", items: new Map(),
+    selectedKey: "wave", selectedKfIdx: 0, drawerMode: "timeline-v2", playTime: 0, v2Total: 0,
+    playing: false, saving: false, calibrationDirty: false, boot: {},
+  };
+  state.items.set("wave", { key: "wave", kind: "clip-v2", clip: first.document, v2Asset: first, saved: true });
+  const host = {} as { rigStudioHistory: { createHistoryManager(options: unknown): History } };
+  runInNewContext(readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio-history.js", import.meta.url), "utf8"),
+    { window: { WsCompanion: host }, setTimeout, clearTimeout });
+  const history = host.rigStudioHistory.createHistoryManager({
+    getItems: () => state.items, getCalibration: () => ({}), getSelection: () => ({ selectedKey: state.selectedKey, selectedKfIdx: state.selectedKfIdx }),
+  });
+  let stagePose: HumanoidPose = { head: [10, 20, 30], leftHand: [1, 2, 3] };
+  let selectedBone: string | null = "head";
+  let boneRotation: readonly [number, number, number] = [10, 20, 30];
+  let installs = 0, releases = 0, previews = 0;
+  const seeks: number[] = [];
+  const get = () => state.items.get(state.selectedKey)!;
+  const install = (item: StudioItem, next: ClipV2Document) => {
+    item.v2Asset = recompileStudioAsset(item.v2Asset ?? first, next); item.clip = item.v2Asset.document;
+    history.syncItemDirty(item); installs++;
+  };
+  const bridge = {
+    state, history, getSelectedItem: get, evaluateCurrentPose() { previews++; },
+    stage: {
+      getHumanoidPose: () => stagePose,
+      getSelectedAuthorBone: () => selectedBone,
+      selectAuthorBone(name: string | null) { selectedBone = name; return true; },
+      setAuthorBoneEditable() {},
+      getAuthorBoneEdit: () => selectedBone ? { bone: selectedBone, rotation: boneRotation } : undefined,
+    },
+  } as unknown as StudioBridge;
+  const controller = createStudioAuthoringController(bridge, {
+    install, refresh() { controller.sync(); }, release() { releases++; },
+    seek(atS) { seeks.push(atS); state.playTime = atS; controller.sync(); },
+  });
+  history.recordSavedItem(get()); controller.sync();
+  const notices = () => nodes.filter(node => node.className === "rsa-authoring-notice");
+  function expectNotice(text: string) {
+    assert.ok(notices().every(root => !root.hidden && root.children[0]!.textContent === text));
+  }
+  function clearNotices() { for (const root of notices()) root.children[0]!.textContent = ""; }
+  function restoreButton() {
+    const button = notices()[0]!.children[1]!;
+    assert.equal(button.hidden, false, "drift feedback exposes one-click restore");
+    button.listeners.get("click")!();
+  }
+  function undo() {
+    const result = history.undo();
+    const current = get();
+    if (current.clip) { current.v2Asset = recompileStudioAsset(current.v2Asset ?? first, current.clip); current.clip = current.v2Asset.document; }
+    controller.sync(); return result;
+  }
+  return { controller, actions: controller.actions, bridge, state, history, get, install, undo,
+    expectNotice, clearNotices, restoreButton, seeks, nodes,
+    counters: () => ({ installs, releases, previews }),
+    boneRotation(value: readonly [number, number, number]) { boneRotation = value; },
+    pose(value: HumanoidPose) { stagePose = value; } };
+}
+
+test("controller defaults Auto-Key OFF: rotation changes only compiled draft preview until Key adds one classic history entry", async () => {
+  const f = await controllerFixture(), before = JSON.stringify(f.get().clip);
+  assert.equal(f.controller.getDraftPoseState().auto_key, false);
+  f.actions.rotation(0, 75);
+  assert.equal(JSON.stringify(f.get().clip), before);
+  assert.equal(f.get().dirty, false);
+  assert.deepEqual(f.counters(), { installs: 0, releases: 0, previews: 1 });
+  assert.equal(f.history.getDebugState().undoCount, 0);
+  assert.equal(f.controller.getDraftPoseState().dirty, true);
+  assert.equal(f.controller.getDraftPoseState().draft_at_s, 0);
+  const preview = f.controller.getPreviewAsset(f.get())!;
+  assert.ok(preview.program);
+  engine.validateClipV2(JSON.stringify(preview.document));
+  f.actions.key();
+  const committed = JSON.stringify(f.get().clip);
+  assert.notEqual(committed, before);
+  assert.equal(f.controller.getDraftPoseState().dirty, false);
+  assert.equal(f.controller.getPreviewAsset(f.get()), undefined);
+  assert.equal(f.history.getDebugState().undoCount, 1);
+  assert.equal(f.counters().installs, 1); assert.equal(f.counters().releases, 1);
+  assert.ok(f.undo()); assert.equal(JSON.stringify(f.get().clip), before);
+  assert.equal(f.history.getDebugState().undoCount, 0);
+  assert.equal(f.history.getDebugState().redoCount, 1);
+  f.history.redo(); assert.equal(JSON.stringify(f.get().clip), committed);
+});
+
+test("Auto-Key bone gesture coalesces multiple pointer updates into the caller's single classic transaction", async () => {
+  const f = await controllerFixture(), before = JSON.stringify(f.get().clip);
+  f.actions.autoKey(true);
+  f.history.beginTx({ kind: "item", key: "wave" }); f.controller.beginEdit();
+  assert.equal(f.controller.boneDrag(true), true);
+  for (const angle of [40, 65, 90]) {
+    f.boneRotation([angle, 20, 30]); assert.equal(f.controller.boneMove(), true);
+    assert.equal(JSON.stringify(f.get().clip), before);
+  }
+  f.controller.endEdit(); f.controller.boneDrag(false); f.history.commitTx();
+  assert.equal(f.history.getDebugState().undoCount, 1);
+  assert.equal(f.counters().installs, 1);
+  assert.equal(f.controller.getDraftPoseState().dirty, false);
+  assert.equal(f.controller.getDraftPoseState().auto_key, true);
+  const head = readKeyframes(f.get().clip!).find(frame => frame.atS === 0)!.steps.find(step => step[0] === "bone");
+  assert.equal(head?.[2], 90);
+  f.undo(); assert.equal(JSON.stringify(f.get().clip), before);
+});
+
+test("locked key blocks rotation, reset, paste, easing, deletion and retiming with inline feedback and no history/save", async () => {
+  const f = await controllerFixture();
+  f.pose({ head: [75, 0, 0], leftHand: [1, 2, 3] }); f.controller.poseAction("copy");
+  f.pose({ head: [10, 20, 30], leftHand: [1, 2, 3] }); f.actions.lock();
+  assert.equal(f.actions.state().locked, true);
+  const original = JSON.stringify(f.get().clip), keyId = f.controller.selected_key_id;
+  const mutations = [
+    () => f.actions.rotation(0, 75), () => f.controller.poseAction("reset"), () => f.controller.poseAction("paste"),
+    () => f.actions.easing("spring"), () => f.actions.delete(), () => f.actions.retime(.5),
+  ];
+  for (const mutate of mutations) {
+    f.clearNotices(); mutate();
+    f.expectNotice(AUTHORING_TEXT.locked_notice);
+    assert.equal(JSON.stringify(f.get().clip), original);
+    assert.equal(f.controller.selected_key_id, keyId);
+    assert.equal(f.controller.getDraftPoseState().dirty, false);
+    assert.equal(f.history.getDebugState().undoCount, 0);
+    assert.equal(f.counters().installs, 0); assert.equal(f.counters().releases, 0);
+    assert.deepEqual(f.seeks, []);
+  }
+});
+
+test("locking a dirty draft first commits one classic history entry then snapshots persisted bytes", async () => {
+  const f = await controllerFixture(), before = JSON.stringify(f.get().clip);
+  f.actions.rotation(1, 80);
+  assert.equal(f.history.getDebugState().undoCount, 0);
+  f.actions.lock();
+  assert.equal(f.controller.getDraftPoseState().dirty, false);
+  assert.equal(f.get().dirty, true);
+  assert.equal(f.actions.state().locked, true);
+  assert.equal(f.history.getDebugState().undoCount, 1);
+  assert.equal(f.counters().installs, 1);
+  const summary = f.controller.getLockedKeyframesSummary();
+  assert.deepEqual(summary, [{ key_id: f.controller.selected_key_id, at_s: 0 }]);
+  f.controller.external("wave");
+  assert.equal(f.nodes.filter(node => node.className === "rsa-authoring-notice").every(node => node.hidden), true,
+    "locking captured committed bytes, so an unchanged reload shows no drift");
+  assert.notEqual(JSON.stringify(f.get().clip), before);
+});
+
+test("external reload discards a dirty preview with notice and preserves newly installed remote bytes", async () => {
+  const f = await controllerFixture();
+  f.actions.rotation(0, 75);
+  const remote = insertKeyframe(f.get().clip!, 2, [["expr", "surprised", .8]]);
+  f.install(f.get(), remote); const remoteBytes = JSON.stringify(f.get().clip);
+  f.controller.external("wave");
+  f.expectNotice(AUTHORING_TEXT.draft_discarded);
+  assert.equal(f.controller.getDraftPoseState().dirty, false);
+  assert.equal(f.controller.getPreviewAsset(f.get()), undefined);
+  assert.equal(JSON.stringify(f.get().clip), remoteBytes);
+  assert.equal(f.history.getDebugState().undoCount, 0);
+});
+
+test("external locked drift offers one-click history-backed restoration while preserving unrelated AI edits", async () => {
+  const f = await controllerFixture(), baseline = f.get().clip!;
+  f.actions.lock();
+  const id = f.controller.selected_key_id;
+  let remote = insertKeyframe(baseline, 0, [["bone", "head", 99, 0, 0]]);
+  remote = insertKeyframe(remote, 2, [["expr", "surprised", .8]]);
+  f.install(f.get(), remote);
+  const remoteBytes = JSON.stringify(f.get().clip);
+  f.controller.external("wave");
+  f.expectNotice(AUTHORING_TEXT.lock_drift);
+  assert.equal(f.controller.selected_key_id, id);
+  f.restoreButton();
+  assert.deepEqual(json(readKeyframes(f.get().clip!).find(frame => frame.atS === 0)),
+    json(readKeyframes(baseline).find(frame => frame.atS === 0)));
+  assert.deepEqual(json(readKeyframes(f.get().clip!).find(frame => frame.atS === 2)),
+    json(readKeyframes(remote).find(frame => frame.atS === 2)));
+  assert.deepEqual(f.get().clip!.loop, [.75, 2.75]);
+  assert.equal(f.history.getDebugState().undoCount, 1);
+  f.undo(); assert.equal(JSON.stringify(f.get().clip), remoteBytes);
+});
+
+test("scrub, playback and clip selection clear uncommitted controller drafts without adding history", async () => {
+  for (const boundary of ["scrub", "playback", "selection"] as const) {
+    const f = await controllerFixture(), original = JSON.stringify(f.get().clip);
+    f.actions.rotation(0, 75);
+    if (boundary === "scrub") f.state.playTime = .25;
+    else if (boundary === "playback") f.state.playing = true;
+    else {
+      f.state.items.set("other", { ...f.get(), key: "other", clip: { ...f.get().clip!, key: "other" } });
+      f.state.selectedKey = "other";
+    }
+    f.controller.sync();
+    assert.equal(f.controller.getDraftPoseState().dirty, false, boundary);
+    assert.equal(JSON.stringify(f.state.items.get("wave")!.clip), original, boundary);
+    assert.equal(f.history.getDebugState().undoCount, 0, boundary);
+  }
+});
+
+test("local retime retains stable key ID, preserves partial loop and uses classic undo", async () => {
+  const f = await controllerFixture();
+  f.state.playTime = 1; f.controller.sync();
+  const id = f.controller.selected_key_id;
+  f.actions.retime(1.5);
+  assert.equal(f.state.playTime, 1.5);
+  assert.equal(f.controller.selected_key_id, id);
+  assert.deepEqual(f.get().clip!.loop, [.75, 2.75]);
+  assert.equal(f.history.getDebugState().undoCount, 1);
+  f.undo(); assert.equal(readKeyframes(f.get().clip!).some(frame => frame.atS === 1), true);
+  assert.deepEqual(f.get().clip!.loop, [.75, 2.75]);
+});
+
+test("rejected retime into an occupied timestamp preserves selection, dirty draft, history and playhead", async () => {
+  const f = await controllerFixture();
+  f.actions.rotation(0, 75);
+  const before = JSON.stringify(f.get().clip), id = f.controller.selected_key_id;
+  f.actions.retime(1);
+  f.expectNotice(AUTHORING_TEXT.invalid_operation);
+  assert.equal(f.state.playTime, 0);
+  assert.equal(f.controller.selected_key_id, id);
+  assert.equal(f.controller.getDraftPoseState().dirty, true);
+  assert.equal(JSON.stringify(f.get().clip), before);
+  assert.equal(f.history.getDebugState().undoCount, 0);
+  assert.deepEqual(f.seeks, []);
+});
+
+test("workspace remembers an OFF partial loop through a Key mutation and classic undo before re-enabling", async () => {
+  const { fixture } = await import("./workspace-fixture.test.ts");
+  const f = await fixture();
+  const original = f.get();
+  const partial: ClipV2Document = { ...original.clip!, loop: [.5, 1.5] };
+  original.v2Asset = recompileStudioAsset(original.v2Asset!, partial);
+  original.clip = original.v2Asset.document;
+  f.S.stage!.getHumanoidPose = () => ({ head: [10, 20, 30] });
+  f.workspace.toggleLoop!();
+  assert.equal(f.get().clip!.loop, false);
+  f.workspace.commitDraftPose!();
+  assert.equal(f.get().clip!.loop, false, "Key preserves the current OFF loop state");
+  assert.equal(readKeyframes(f.get().clip!).some(frame => frame.atS === .4), true);
+  assert.equal(f.history.getDebugState().undoCount, 2, "toggle OFF and Key share the classic stack");
+  f.history.undo(); f.workspace.restore();
+  assert.equal(f.get().clip!.loop, false);
+  assert.equal(readKeyframes(f.get().clip!).some(frame => frame.atS === .4), false);
+  f.workspace.toggleLoop!();
+  assert.deepEqual(f.get().clip!.loop, [.5, 1.5], "timeline edits and undo retain the remembered partial range");
+});
