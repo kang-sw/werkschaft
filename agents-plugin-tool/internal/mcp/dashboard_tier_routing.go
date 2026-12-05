@@ -220,6 +220,11 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 		}
 		a, ok := checked[h]
 		if !ok {
+			// view.Harness is passed as caller context into available /
+			// admitWorker (wsagent/agent_tools.go), which is currently
+			// caller-independent because no production backend sets
+			// crossHarnessRefusal; dynamic routes ignore shown[0] availability
+			// in the UI regardless.
 			a.why, a.known = available(view.Harness, h)
 			checked[h] = a
 			switch {

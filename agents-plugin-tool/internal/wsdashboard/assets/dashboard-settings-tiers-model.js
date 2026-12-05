@@ -18,6 +18,7 @@
   const PALETTE = ["claude", "codex", "agy", "werk", "pi-rpc"];
   const RESERVED_TIERS = ["small", "light", "haiku", "medium", "core", "sonnet", "large", "deep", "opus", "xlarge"];
   const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const KNOWN_DESTS = { caller: true, lead: true, codex: true, claude: true, agy: true, "pi-rpc": true, pi: true, werk: true, bundle: true };
 
   function clone(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)); }
   function canon(value) {
@@ -115,11 +116,115 @@
   function refSel(ref) { return String(ref).split(" ")[1] || "*"; }
   function refsText(refs) { return refs.map(function (r) { return refSel(r) === "*" ? refFrom(r) : refFrom(r) + "·" + sh(refSel(r)); }).join(", "); }
   function edgeTargetId(edge) {
-    if (edge.kind === "@caller" || edge.kind === "@lead") return edge.kind;
+    if (edge.kind === "@lead") return "@lead";
+    if (edge.kind === "@caller" || edge.kind === "caller") return "caller";
     if (edge.dangling) return "missing:" + edge.to;
     if (edge.kind === "node") return "n:" + edge.to;
     if (edge.kind === "harness") return "h:" + edge.to;
     return edge.kind === "bundle" ? "b:" + edge.to : "caller";
+  }
+  function edgeKey(node, edge) {
+    return (typeof node === "string" ? node : node.name) + ">" + edgeTargetId(edge) + ">" + (edge.selector || "*");
+  }
+  // dynamicKind classifies a resolved route per-route from its hops and flags
+  // so project bare-remapped concrete routes stay concrete rather than dynamic.
+  function dynamicKind(route) {
+    if (!route) return "";
+    const hops = route.hops || [];
+    for (let i = hops.length - 1; i >= 0; i--) {
+      const via = hops[i] && hops[i].via;
+      if (via === "@lead" || via === "@caller" || via === "caller_sink" || via === "caller") return via;
+    }
+    if (route.caller_sink) return "caller_sink";
+    if (route.caller_fallthrough) return "caller";
+    return "";
+  }
+  function isDynamicRoute(route) { return !!dynamicKind(route); }
+  function destKeyForHarness(h) {
+    const k = String(h || "").toLowerCase();
+    return KNOWN_DESTS[k] ? k : "other";
+  }
+  function destOfRoute(route) {
+    if (!route || route.error) return "other";
+    const dyn = dynamicKind(route);
+    if (dyn === "@lead") return "lead";
+    if (dyn) return "caller";
+    if (route.bundle) return "bundle";
+    return route.harness ? destKeyForHarness(route.harness) : "other";
+  }
+  function destOfTerminal(id) {
+    if (id === "caller" || id === "@caller") return "caller";
+    if (id === "@lead") return "lead";
+    if (id && id.indexOf("b:") === 0) return "bundle";
+    if (id && id.indexOf("h:") === 0) return destKeyForHarness(id.slice(2));
+    return "other";
+  }
+  function primaryRoute(node) {
+    const routes = (node && node.routes) || [];
+    if (!routes.length) return null;
+    if (node.size) {
+      return routes.find(function (r) { return r.size === node.size; }) || routes[0];
+    }
+    const exc = {};
+    ((node && node.edges) || []).forEach(function (e) {
+      if (e.selector && e.selector !== "*") exc[e.selector] = true;
+    });
+    const base = routes.filter(function (r) { return !exc[r.size]; });
+    const pool = base.length ? base : routes;
+    return pool.find(function (r) { return r.size === "medium"; }) || pool[0];
+  }
+  function destOfNode(view, node, seen) {
+    if (!node) return "caller";
+    const routes = node.routes || [];
+    if (routes.length) {
+      if (node.size) {
+        const r = routes.find(function (x) { return x.size === node.size; }) || routes[0];
+        return destOfRoute(r);
+      }
+      const exc = {};
+      (node.edges || []).forEach(function (e) {
+        if (e.selector && e.selector !== "*") exc[e.selector] = true;
+      });
+      const base = routes.filter(function (r) { return !exc[r.size]; });
+      const pool = base.length ? base : routes;
+      const counts = {};
+      let best = "", bestN = -1;
+      pool.forEach(function (r) {
+        const d = destOfRoute(r);
+        counts[d] = (counts[d] || 0) + 1;
+        if (counts[d] > bestN) { best = d; bestN = counts[d]; }
+      });
+      if (best) return best;
+    }
+    const visited = seen || {};
+    if (visited[node.name]) return "other";
+    visited[node.name] = true;
+    const star = (node.edges || []).find(function (e) { return e.selector === "*"; });
+    return star ? destOfEdge(view, node, star, visited) : "caller";
+  }
+  function destOfEdge(view, node, edge, seen) {
+    if (!edge || edge.dangling) return "other";
+    if (edge.selector && edge.selector !== "*" && node && node.routes && node.routes.length) {
+      const r = node.routes.find(function (x) { return x.size === edge.selector; });
+      if (r) return destOfRoute(r);
+    }
+    if (edge.selector === "*" && node && node.routes && node.routes.length) {
+      return destOfNode(view, node, seen);
+    }
+    if (edge.kind === "@lead") return "lead";
+    if (edge.kind === "@caller" || edge.kind === "caller") return "caller";
+    if (edge.kind === "bundle") return "bundle";
+    if (edge.kind === "harness") return destKeyForHarness(edge.to);
+    if (edge.kind === "node") {
+      const target = findNode(view, edge.to);
+      if (target && target !== node) return destOfNode(view, target, seen);
+    }
+    return "other";
+  }
+  function isDynamicEdge(view, node, edge) {
+    if (!edge || edge.dangling) return false;
+    const d = destOfEdge(view, node, edge);
+    return d === "caller" || d === "lead";
   }
   // edgeClass names how an edge is drawn: the caller fallthrough, a size
   // exception, a pointer to a bundle, the user's own pointer, or a default.
@@ -182,9 +287,9 @@
   }
   // evalDrop is what dropping a dragged source (a node, or a bare size of the
   // project) on a zone would store, and whether it is allowed. Zones are
-  // node:<name>, harness:<h>:<size|*>, bundle:<name>, caller (clear),
-  // and @caller / @lead (explicit). A source may carry a size selector.
-  function evalDrop(view, src, zone, callerHarness) {
+  // node:<name>, harness:<h>:<size|*>, bundle:<name>, caller (unified caller
+  // card), and @caller / @lead (explicit). A source may carry a size selector.
+  function evalDrop(view, src, zone) {
     const p = zone.split(":"), kind = p[0];
     let pointer = "", text = "";
     if (kind === "@caller" || kind === "@lead") pointer = kind + "." + (p[1] || "*");
@@ -194,12 +299,12 @@
       const bundle = findBundle(view, p[1]);
       pointer = p[2] ? p[1] + ":" + p[2] : bundle ? bundleTarget(bundle) : p[1];
     }
-    if (kind === "caller") text = tr("js.settings.tier_routing.drop.caller", callerHarness + ".*");
+    if (kind === "caller") text = tr("js.settings.tier_routing.drop.caller");
     else if (kind === "harness") text = tr(p[2] === "*" ? "js.settings.tier_routing.drop.keep_size" : "js.settings.tier_routing.drop.pin_size", pointer);
     else if (kind === "node") {
       const to = findNode(view, p[1]);
-      const toCaller = to && (to.edges || []).some(function (e) { return e.selector === "*" && e.kind === "caller"; });
-      text = toCaller ? tr("js.settings.tier_routing.drop.node_caller", pointer, callerHarness + ".*") : pointer;
+      const toCaller = to && (to.edges || []).some(function (e) { return e.selector === "*" && (e.kind === "caller" || e.kind === "@caller"); });
+      text = toCaller ? tr("js.settings.tier_routing.drop.node_caller", pointer) : pointer;
     } else text = pointer;
     if (src.type === "bare") {
       if (kind === "node") return { ok: false, reason: tr("js.settings.tier_routing.drop.bare_node"), ptr: pointer, text: text };
@@ -207,10 +312,13 @@
     }
     if (kind === "node") return Object.assign({ ptr: pointer, text: text }, nodeTargetCheck(view, src.name, p[1], src.selector || "*"));
     if (kind === "caller") {
-      // Clearing restores packaged defaults; override those explicitly.
+      // Size-exception drags onto unified Caller always store explicit @caller.*
+      // (clearing an exception would inherit * instead of routing to Caller).
+      // Primary * drags clear unless a built-in has a packaged * default.
+      const sel = src.selector || "*";
       const from = findNode(view, src.name);
-      if (from && from.kind !== "user" && from.defaults && from.defaults[src.selector || "*"]) {
-        pointer = "@caller.*";
+      if (sel !== "*" || (from && from.kind !== "user" && from.defaults && from.defaults[sel])) {
+        pointer = "@caller." + (p[1] || "*");
         text = pointer;
       }
     }
@@ -219,15 +327,54 @@
 
   // ---- layout: columns by depth (deepest left), terminals on the right
   function terminalIds(view) {
-    const ids = ["caller", "@caller", "@lead"], used = {};
-    view.nodes.forEach(function (n) { n.edges.forEach(function (e) { if (e.kind === "harness") used[e.to] = true; }); });
+    const ids = ["caller", "@lead"], used = {};
+    (view.nodes || []).forEach(function (n) { (n.edges || []).forEach(function (e) { if (e.kind === "harness") used[e.to] = true; }); });
     (view.bare || []).forEach(function (b) { const d = decode(b.effective); if (d.kind === "harness") used[d.name] = true; });
     const extra = Object.keys(used).filter(function (h) { return used[h] && PALETTE.indexOf(h) < 0; });
-    PALETTE.concat(view.harnesses.filter(function (h) { return extra.indexOf(h) >= 0; }), extra.filter(function (h) { return view.harnesses.indexOf(h) < 0; }))
+    const harnesses = view.harnesses || [];
+    PALETTE.concat(harnesses.filter(function (h) { return extra.indexOf(h) >= 0; }), extra.filter(function (h) { return harnesses.indexOf(h) < 0; }))
       .filter(function (h, i, all) { return all.indexOf(h) === i; })
       .forEach(function (h) { ids.push("h:" + h); });
-    view.bundles.forEach(function (b) { ids.push("b:" + b.name); });
+    (view.bundles || []).forEach(function (b) { ids.push("b:" + b.name); });
     return ids;
+  }
+  function destFamilies(view) {
+    if (!view) return [];
+    const counts = {}, used = {};
+    (view.nodes || []).forEach(function (n) {
+      const d = destOfNode(view, n);
+      counts[d] = (counts[d] || 0) + 1;
+      used[d] = true;
+      (n.edges || []).forEach(function (e) {
+        const ed = destOfEdge(view, n, e);
+        if (ed) used[ed] = true;
+      });
+    });
+    (view.bare || []).forEach(function (b) {
+      if (b.route) used[destOfRoute(b.route)] = true;
+    });
+    const out = [
+      { key: "caller", dynamic: true, count: counts.caller || 0 },
+      { key: "lead", dynamic: true, count: counts.lead || 0 }
+    ];
+    const seen = { caller: true, lead: true };
+    terminalIds(view).forEach(function (tid) {
+      if (tid.indexOf("h:") !== 0) return;
+      const h = tid.slice(2), k = destKeyForHarness(h);
+      if (seen[k]) return;
+      if ((counts[k] || 0) > 0 || used[k]) {
+        seen[k] = true;
+        out.push({ key: k, harness: h, dynamic: false, count: counts[k] || 0 });
+      }
+    });
+    if (((view.bundles && view.bundles.length) || counts.bundle || used.bundle) && !seen.bundle) {
+      seen.bundle = true;
+      out.push({ key: "bundle", dynamic: false, count: counts.bundle || 0 });
+    }
+    if ((counts.other || used.other) && !seen.other) {
+      out.push({ key: "other", dynamic: false, count: counts.other || 0 });
+    }
+    return out;
   }
   function layout(view) {
     const terms = terminalIds(view), pos = {}, idx = {}, cols = [];
@@ -252,9 +399,12 @@
 
   // ---- traces: the routes a hovered node or bare row follows
   function termId(route) {
+    if (!route) return "";
+    const dyn = dynamicKind(route);
+    if (dyn === "@lead") return "@lead";
+    if (dyn) return "caller";
     if (route.bundle) return "b:" + route.bundle;
-    const dynamic = (route.hops || []).find(function (hop) { return hop.via === "@caller" || hop.via === "@lead"; });
-    return dynamic ? dynamic.via : route.caller_fallthrough ? "caller" : "h:" + route.harness;
+    return route.harness ? "h:" + route.harness : "";
   }
   function routesFor(view, focus) {
     if (!focus || !view) return [];
@@ -266,6 +416,7 @@
       const bundle = focus.legacy ? findBundle(view, focus.name) : findGlobalBundle(view, focus.name);
       return bundle?.routes || (bundle?.route ? [bundle.route] : []);
     }
+    if (focus.type !== "node") return [];
     const node = findNode(view, focus.name);
     if (!node) return [];
     return node.size ? node.routes.filter(function (r) { return r.size === node.size; }) : node.routes;
@@ -273,64 +424,105 @@
   // litFor lists the card ids and wire keys on the focused routes' paths.
   function litFor(view, focus) {
     const lit = { ids: {}, keys: {} };
-    if (!focus) return lit;
-    const seed = focus.type === "node" ? "n:" + focus.name
-      : focus.type === "bundle" ? "b:" + focus.name
-      : focus.type === "terminal" ? focus.id : null;
-    if (seed) {
-      const outgoing = new Map(), incoming = new Map();
-      view.nodes.forEach(function (node) {
-        node.edges.forEach(function (edge) {
-          const from = "n:" + node.name, to = edgeTargetId(edge);
-          const link = { from: from, to: to, key: node.name + ">" + to };
-          if (!outgoing.has(from)) outgoing.set(from, []);
-          if (!incoming.has(to)) incoming.set(to, []);
-          outgoing.get(from).push(link);
-          incoming.get(to).push(link);
-        });
+    if (!focus || !view) return lit;
+    const outgoing = new Map(), incoming = new Map(), allLinks = [];
+    (view.nodes || []).forEach(function (node) {
+      (node.edges || []).forEach(function (edge) {
+        const from = "n:" + node.name, to = edgeTargetId(edge);
+        const link = { from: from, to: to, key: edgeKey(node, edge), node: node, edge: edge };
+        allLinks.push(link);
+        if (!outgoing.has(from)) outgoing.set(from, []);
+        if (!incoming.has(to)) incoming.set(to, []);
+        outgoing.get(from).push(link);
+        incoming.get(to).push(link);
       });
-      // Separate walks avoid highlighting siblings sharing a terminal.
-      function walk(index, next) {
-        const visited = new Set(), pending = [seed];
-        while (pending.length) {
-          const id = pending.pop();
-          if (visited.has(id)) continue;
-          visited.add(id);
-          lit.ids[id] = true;
-          (index.get(id) || []).forEach(function (link) {
-            lit.keys[link.key] = true;
-            pending.push(link[next]);
-          });
-        }
+    });
+    // Separate walks avoid highlighting siblings sharing a terminal.
+    function walk(seeds, index, next, filter) {
+      const visited = new Set(), pending = seeds.slice();
+      while (pending.length) {
+        const id = pending.pop();
+        if (visited.has(id)) continue;
+        visited.add(id);
+        lit.ids[id] = true;
+        (index.get(id) || []).forEach(function (link) {
+          if (filter && !filter(id, link)) return;
+          lit.keys[link.key] = true;
+          lit.ids[link[next]] = true;
+          pending.push(link[next]);
+        });
       }
-      walk(outgoing, "to");
-      walk(incoming, "from");
+    }
+    if (focus.type === "node" || focus.type === "bundle" || focus.type === "terminal") {
+      const seed = focus.type === "node" ? "n:" + focus.name
+        : focus.type === "bundle" ? "b:" + focus.name : focus.id;
+      walk([seed], outgoing, "to");
+      walk([seed], incoming, "from");
+      if (focus.type === "terminal") {
+        (view.bare || []).forEach(function (b) {
+          if (b.route && termId(b.route) === seed) lit.ids["bare:" + b.size] = true;
+        });
+      }
+    } else if (focus.type === "edge") {
+      const target = allLinks.find(function (l) { return l.key === focus.key; });
+      if (target) {
+        lit.ids[target.from] = true;
+        lit.ids[target.to] = true;
+        lit.keys[target.key] = true;
+        walk([target.from], incoming, "from");
+        walk([target.to], outgoing, "to");
+      }
+    } else if (focus.type === "dest") {
+      const want = focus.dest;
+      const termSeeds = terminalIds(view).filter(function (tid) { return destOfTerminal(tid) === want; });
+      walk(termSeeds, incoming, "from", function (cur, link) {
+        return cur !== "caller" || destOfEdge(view, link.node, link.edge) === want;
+      });
+      allLinks.forEach(function (link) {
+        if (destOfEdge(view, link.node, link.edge) !== want) return;
+        lit.ids[link.from] = true;
+        lit.ids[link.to] = true;
+        lit.keys[link.key] = true;
+        walk([link.from], incoming, "from");
+        walk([link.to], outgoing, "to");
+      });
+      (view.nodes || []).forEach(function (node) {
+        if (destOfNode(view, node) !== want) return;
+        walk(["n:" + node.name], incoming, "from");
+      });
+      (view.bare || []).forEach(function (b) {
+        if (b.route && destOfRoute(b.route) === want) lit.ids["bare:" + b.size] = true;
+      });
     }
     routesFor(view, focus).forEach(function (route) {
       if (route.bareSize) lit.ids["bare:" + route.bareSize] = true;
       (route.hops || []).forEach(function (hop) {
         const from = decode(hop.from), key = from.kind === "node" ? from.name : "";
+        const source = key ? findNode(view, key) : null;
+        const size = key ? String(hop.from).slice(key.length + 1) : "";
+        const hopEdge = source && (source.edges.find(function (e) { return e.selector === size; }) || source.edges.find(function (e) { return e.selector === "*"; }));
+        const sel = hopEdge ? hopEdge.selector : "*";
         if (hop.via === "fallthrough") {
           lit.ids["bare:" + hop.to] = true;
-          if (key) lit.keys[key + ">caller"] = true;
+          if (key) lit.keys[key + ">caller>" + sel] = true;
         } else if (hop.via === "caller" || hop.via === "caller_sink") {
           lit.ids.caller = true;
         } else if (hop.via === "@caller" || hop.via === "@lead") {
-          lit.ids[hop.via] = true;
-          if (key) { lit.keys[key + ">" + hop.via] = true; lit.ids["n:" + key] = true; }
+          const tid = hop.via === "@caller" ? "caller" : "@lead";
+          lit.ids[tid] = true;
+          if (key) { lit.keys[key + ">" + tid + ">" + sel] = true; lit.ids["n:" + key] = true; }
           else lit.ids["bare:" + hop.from] = true;
         } else if (key) {
-          const size = String(hop.from).slice(key.length + 1), source = findNode(view, key);
-          const hopEdge = source && (source.edges.find(function (e) { return e.selector === size; }) || source.edges.find(function (e) { return e.selector === "*"; }));
           const to = decode(hop.to, view, hopEdge), id = to.kind === "node" ? "n:" + to.name : to.kind === "harness" ? "h:" + to.name : "b:" + to.name;
-          lit.keys[key + ">" + id] = true;
+          lit.keys[key + ">" + id + ">" + sel] = true;
           lit.ids["n:" + key] = true;
           lit.ids[id] = true;
         } else if (hop.via !== "alias") {
           lit.ids["bare:" + hop.from] = true;
         }
       });
-      if (route.harness || route.bundle) lit.ids[termId(route)] = true;
+      const tid = termId(route);
+      if (tid) lit.ids[tid] = true;
       if (focus.type === "node") lit.ids["n:" + focus.name] = true;
     });
     return lit;
@@ -343,17 +535,19 @@
       u.harness[h][sel] = (u.harness[h][sel] || 0) + 1;
       u.harness[h].total++;
     }
-    view.nodes.forEach(function (n) {
-      n.edges.forEach(function (e) {
+    (view.nodes || []).forEach(function (n) {
+      (n.edges || []).forEach(function (e) {
         if (e.kind === "caller") u.caller++;
-        else if (e.kind === "@caller" || e.kind === "@lead") u[e.kind]++;
+        else if (e.kind === "@caller") { u.caller++; u["@caller"]++; }
+        else if (e.kind === "@lead") u["@lead"]++;
         else if (e.kind === "harness") addH(e.to, e.size === "*" ? "*" : e.size);
         else if (e.kind === "bundle") u.bundle[e.to] = (u.bundle[e.to] || 0) + 1;
       });
     });
     (view.bare || []).forEach(function (b) {
       const d = decode(b.pointer, view);
-      if (d.kind === "caller" || d.kind === "lead") u["@" + d.kind]++;
+      if (d.kind === "caller") { u.caller++; u["@caller"]++; }
+      else if (d.kind === "lead") u["@lead"]++;
       else if (d.kind === "harness") addH(d.name, d.size === "*" ? "*" : d.size);
       else if (d.kind === "bundle") u.bundle[d.name] = (u.bundle[d.name] || 0) + 1;
     });
@@ -368,7 +562,10 @@
     clone: clone, same: same, sh: sh, decode: decode, encode: encode,
     emptyRouting: emptyRouting, norm: norm, diffCount: diffCount, setPtr: setPtr, clearSel: clearSel, normalize: normalize,
     findNode: findNode, findBundle: findBundle, findGlobalBundle: findGlobalBundle, bundleTarget: bundleTarget, refFrom: refFrom, refSel: refSel, refsText: refsText,
-    edgeTargetId: edgeTargetId, edgeClass: edgeClass,
+    edgeTargetId: edgeTargetId, edgeKey: edgeKey, edgeClass: edgeClass,
+    dynamicKind: dynamicKind, isDynamicRoute: isDynamicRoute, destKeyForHarness: destKeyForHarness, destOfRoute: destOfRoute,
+    destOfTerminal: destOfTerminal, primaryRoute: primaryRoute, destOfNode: destOfNode, destOfEdge: destOfEdge, isDynamicEdge: isDynamicEdge,
+    destFamilies: destFamilies,
     nodeTargetCheck: nodeTargetCheck, evalDrop: evalDrop, layout: layout,
     routesFor: routesFor, litFor: litFor, usage: usage, termId: termId, bindText: bindText
   };
