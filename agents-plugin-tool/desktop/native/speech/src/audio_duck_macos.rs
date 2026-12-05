@@ -1,7 +1,7 @@
 //! CoreAudio HAL calls only: no AHS, processes, audio capture, or disk I/O.
 use std::{ffi::c_void, mem::size_of, ptr};
 
-use crate::audio_duck::{AudioDuckBackend, OutputState};
+use crate::audio_duck::{AudioDuckBackend, DuckError, OutputState};
 
 // AudioHardware{,Base}.h and AudioToolbox/AudioHardwareService.h.
 // Modern HAL exposes 'vmvc' directly (verified with AudioObjectHasProperty
@@ -95,7 +95,7 @@ fn uid(id: u32) -> Option<String> {
         return None;
     }
     // kAudioDevicePropertyDeviceUID transfers a CFString reference to caller.
-    let result = unsafe {
+    unsafe {
         let length = CFStringGetLength(raw);
         let mut chars = vec![0; length as usize];
         CFStringGetCharacters(
@@ -109,8 +109,7 @@ fn uid(id: u32) -> Option<String> {
         let result = String::from_utf16(&chars).ok();
         CFRelease(raw);
         result
-    };
-    result
+    }
 }
 fn resolve(device_id: &str) -> Option<u32> {
     let (raw_id, saved_uid) = device_id.split_once(':')?;
@@ -134,10 +133,10 @@ fn output(id: u32, device_id: String) -> Option<OutputState> {
         mute_settable: settable(id, MUTE),
     })
 }
-fn write<T>(device_id: &str, selector: u32, value: T) -> Result<(), ()> {
-    let id = resolve(device_id).ok_or(())?;
+fn write<T>(device_id: &str, selector: u32, value: T) -> Result<(), DuckError> {
+    let id = resolve(device_id).ok_or(DuckError::Unavailable)?;
     if !settable(id, selector) {
-        return Err(());
+        return Err(DuckError::Unavailable);
     }
     let status = unsafe {
         AudioObjectSetPropertyData(
@@ -152,7 +151,7 @@ fn write<T>(device_id: &str, selector: u32, value: T) -> Result<(), ()> {
     if status == 0 {
         Ok(())
     } else {
-        Err(())
+        Err(DuckError::Unavailable)
     }
 }
 
@@ -168,10 +167,10 @@ impl AudioDuckBackend for MacAudioDuckBackend {
     fn output(&self, device_id: &str) -> Option<OutputState> {
         output(resolve(device_id)?, device_id.to_owned())
     }
-    fn set_volume(&self, device_id: &str, volume: f32) -> Result<(), ()> {
+    fn set_volume(&self, device_id: &str, volume: f32) -> Result<(), DuckError> {
         write(device_id, VOLUME, volume)
     }
-    fn set_muted(&self, device_id: &str, muted: bool) -> Result<(), ()> {
+    fn set_muted(&self, device_id: &str, muted: bool) -> Result<(), DuckError> {
         write(device_id, MUTE, u32::from(muted))
     }
 }

@@ -1,5 +1,9 @@
 //! Memory-only output ducking, independent of speech recognition.
-use std::sync::{Mutex, PoisonError};
+use std::{
+    error::Error,
+    fmt,
+    sync::{Mutex, PoisonError},
+};
 
 pub const DIVERGENCE_EPSILON: f32 = 0.02;
 
@@ -12,11 +16,26 @@ pub struct OutputState {
     pub mute_settable: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DuckError {
+    Unavailable,
+}
+
+impl fmt::Display for DuckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable => f.write_str("audio output is unavailable"),
+        }
+    }
+}
+
+impl Error for DuckError {}
+
 pub trait AudioDuckBackend: Send + Sync {
     fn default_output(&self) -> Option<OutputState>;
     fn output(&self, device_id: &str) -> Option<OutputState>;
-    fn set_volume(&self, device_id: &str, volume: f32) -> Result<(), ()>;
-    fn set_muted(&self, device_id: &str, muted: bool) -> Result<(), ()>;
+    fn set_volume(&self, device_id: &str, volume: f32) -> Result<(), DuckError>;
+    fn set_muted(&self, device_id: &str, muted: bool) -> Result<(), DuckError>;
 }
 
 pub struct NullAudioDuckBackend;
@@ -27,11 +46,11 @@ impl AudioDuckBackend for NullAudioDuckBackend {
     fn output(&self, _: &str) -> Option<OutputState> {
         None
     }
-    fn set_volume(&self, _: &str, _: f32) -> Result<(), ()> {
-        Err(())
+    fn set_volume(&self, _: &str, _: f32) -> Result<(), DuckError> {
+        Err(DuckError::Unavailable)
     }
-    fn set_muted(&self, _: &str, _: bool) -> Result<(), ()> {
-        Err(())
+    fn set_muted(&self, _: &str, _: bool) -> Result<(), DuckError> {
+        Err(DuckError::Unavailable)
     }
 }
 
@@ -81,7 +100,7 @@ impl<B: AudioDuckBackend> AudioDuckController<B> {
         if (percent == 0 && !live.mute_settable) || (percent != 0 && !live.volume_settable) {
             return None;
         }
-        let mut active = state.active.clone().unwrap_or_else(|| Ducked {
+        let mut active = state.active.clone().unwrap_or(Ducked {
             token: 0,
             device_id: live.device_id,
             saved_volume: live.volume,
