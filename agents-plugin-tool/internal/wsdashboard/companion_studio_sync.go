@@ -322,7 +322,11 @@ func (s *CompanionPackStore) readCompanionStudioFiles(dir *os.File, previous map
 }
 
 func companionStudioDraftKey(obj, v2 *companionOrderedObject, disk *companionClipV2Disk, key string) error {
-	if companionSentinelKey(key) {
+	isSentinel, err := companionEntrySentinel(v2, key)
+	if err != nil {
+		return err
+	}
+	if isSentinel {
 		return errors.New("sentinel keys cannot be auto-cataloged")
 	}
 	if companionClipV1Declared(obj, key) {

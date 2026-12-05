@@ -31,7 +31,7 @@
       return { ...entry, key, kind: "clip-v2", file: "clips-v2/" + key + ".clip2.json" };
     };
     for (const entry of Array.isArray(section?.actions) ? section.actions : []) {
-      if (typeof entry?.key !== "string" || Object.hasOwn(actions, entry.key)) continue;
+      if (typeof entry?.key !== "string" || Object.hasOwn(actions, entry.key) || C.vrmSentinels?.RESERVED_SENTINEL_KEYS.includes(entry.key)) continue;
       const normalized = normalize(entry.key, entry);
       if (normalized) actions[entry.key] = normalized;
     }

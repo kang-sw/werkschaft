@@ -22,7 +22,9 @@
   const SENTINEL_DEFAULTS = Object.freeze(Object.fromEntries(SENTINEL_REGISTRY.map(([key, loop, prop, beat]) => [key, Object.freeze({ loop, prop, beat })])));
   const SENTINEL_LOOP_DEFAULT = Object.freeze(Object.fromEntries(SENTINEL_REGISTRY.map(([key, loop]) => [key, loop])));
   const SENTINEL_STD_SEED = Object.freeze(Object.fromEntries(SENTINEL_KEYS.map(key => [key, "std:motion/" + key])));
-  C.vrmSentinels = { SENTINEL_KEYS, SENTINEL_DEFAULTS, SENTINEL_LOOP_DEFAULT, SENTINEL_STD_SEED };
+  // These seven names were reserved before full-body sentinels shipped.
+  const RESERVED_SENTINEL_KEYS = Object.freeze(["idle", "laptop_work", "phone_hold", "phone_typing", "phone_putdown", "knock_startle", "wakeup_jolt"]);
+  C.vrmSentinels = { RESERVED_SENTINEL_KEYS, SENTINEL_KEYS, SENTINEL_DEFAULTS, SENTINEL_LOOP_DEFAULT, SENTINEL_STD_SEED };
 
   // ============================================================================
   // Laptop Pull-Out / Stow Direction Variants (left / center / right)

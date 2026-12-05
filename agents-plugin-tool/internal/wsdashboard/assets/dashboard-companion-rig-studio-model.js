@@ -344,7 +344,7 @@
     const rawActions = Array.isArray(manifest?.actions) ? manifest.actions : [];
     for (const raw of rawActions) {
       if (!raw || typeof raw !== "object" || !CLIP_KEY_RE.test(raw.key || "")) continue;
-      if (fresh.has(raw.key) || SENTINEL_KEYS.includes(raw.key)) continue;
+      if (fresh.has(raw.key) || C.vrmSentinels.RESERVED_SENTINEL_KEYS.includes(raw.key)) continue;
       if (v2?.actions[raw.key]) { addV2(v2.actions[raw.key], false); continue; }
       if (v2?.has(raw.key)) continue;
       fresh.set(raw.key, {
@@ -366,7 +366,7 @@
       });
     }
     for (const raw of Object.values(v2?.actions || {})) {
-      if (!fresh.has(raw.key) && !SENTINEL_KEYS.includes(raw.key)) addV2(raw, false);
+      if (!fresh.has(raw.key) && !C.vrmSentinels.RESERVED_SENTINEL_KEYS.includes(raw.key)) addV2(raw, false);
     }
     return fresh;
   }

@@ -176,7 +176,19 @@ func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite
 			}
 		}
 	}
-	if companionSentinelKey(key) != sentinel {
+	obj, err := companionManifestObject(pack)
+	if err != nil {
+		return key, err.Error(), false
+	}
+	v2, err := companionClipV2Object(obj)
+	if err != nil {
+		return key, err.Error(), false
+	}
+	isSentinel, err := companionEntrySentinel(v2, key)
+	if err != nil {
+		return key, err.Error(), false
+	}
+	if isSentinel != sentinel {
 		return key, "sentinel keys cannot be unpacked into actions", false
 	}
 	// Observe an explicitly overwritten uncatalogued file before invoking
