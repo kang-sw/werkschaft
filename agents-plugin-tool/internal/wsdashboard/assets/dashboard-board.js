@@ -245,6 +245,8 @@
             if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
             if (window.wbForm) window.wbForm();
             bindCapsuleNotes();
+            if (window.WsBoardNotes) window.WsBoardNotes.syncPills(el);
+            if (window.BoardPopupComposer) window.BoardPopupComposer.shared().reanchor(el);
             mermaid(ins);
             math(ins);
             syncChips();

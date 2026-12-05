@@ -42,6 +42,7 @@ N.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
 N.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
 N.prototype.hasAttribute = function (k) { return k in this.attrs; };
 N.prototype.dispatchEvent = function () { this.fired++; };
+N.prototype.closest = function () { return null; };
 N.prototype.insertBefore = function (c, ref) { var i = this.kids.indexOf(ref); c.parentNode = this; if (i < 0) this.kids.push(c); else this.kids.splice(i, 0, c); };
 N.prototype.removeChild = function (c) { this.kids.splice(this.kids.indexOf(c), 1); };
 Object.defineProperty(N.prototype, "firstChild", { get: function () { return this.kids[0] || null; } });
@@ -83,11 +84,13 @@ func TestCheckRowClientPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(data)
-	src := jsBlock(t, js, "setCheckNo", `(?s)\n  function setCheckNo\(item, on\) \{.*?\n  \}\n`) +
+	src := whiteboardBridgeFunctions(t, js, "syncBoardNote") + jsBlock(t, js, "setCheckNo", `(?s)\n  function setCheckNo\(item, on\) \{.*?\n  \}\n`) +
 		jsBlock(t, js, "boardItem ... setItem block", `(?s)\n  function boardItem\(id\) \{.*?\n  // syncChips takes`) +
 		jsBlock(t, js, "tlDrafted", `(?s)\n  function tlDrafted\(el\) \{.*?\n  \}\n`) +
 		jsBlock(t, js, "applySent", `(?s)\n  function applySent\(force\) \{.*?\n  \}\n`)
 	runNode(t, "check-row client", checkClientDOM+`
+var window = {};
+`+boardNotesTestSource(t)+`
 var PAGE = new N(), BOARD = new N(), sentSig = "";
 var doc = { createElement: function () { return new N(); } };
 function region(name) { return name === "board" ? BOARD : null; }
@@ -100,7 +103,7 @@ check("readItem reads a staged no", chip, { id: "03", answer: "no", note: "" });
 var b = checkRow("03"); ROWS["03"] = b;
 setItem("03", chip);
 check("setItem stages the no", [b.hasAttribute("data-no"), b.x.getAttribute("aria-pressed"), b.box.checked], [true, "true", false]);
-check("setItem lets the form rebuild its reply", b.note.fired, 1);
+check("setItem lets the form rebuild its reply", b.fired, 1);
 check("the round trip reads back the same chip", readItem(b), chip);
 setItem("03", { id: "03", answer: "ok", note: "" });
 check("an ok clears the no and ticks the box", [b.hasAttribute("data-no"), b.x.getAttribute("aria-pressed"), b.box.checked], [false, "false", true]);
@@ -110,8 +113,11 @@ check("no chip clears the row", [b.hasAttribute("data-no"), b.box.checked, readI
 
 var c = checkRow("04");
 check("an untouched check row is not drafted", tlDrafted(c), false);
-c.note.value = "   ";
+window.WsBoardNotes.set("item:04", {text:"   "});
 check("a blank note is not a draft", tlDrafted(c), false);
+window.WsBoardNotes.set("item:04", {text:"off-DOM memo"});
+check("a stored note is drafted", tlDrafted(c), true);
+window.WsBoardNotes.delete("item:04");
 c.setAttribute("data-no", "");
 check("a staged no is drafted", tlDrafted(c), true);
 c.removeAttribute("data-no"); c.box.checked = true;

@@ -302,10 +302,6 @@ function createHarness() {
       counters.boardQueryAll++;
       return queryAll(board, sel);
     },
-    openNote: (note, s) => {
-      note.value = s.note || '';
-      if (s.noteOpen) note.hidden = false;
-    },
     queueDraft() {},
     effectJump() {},
     syncMarkers() {},
@@ -316,6 +312,8 @@ function createHarness() {
     topicNote() { return null; },
     setFakeInlineEditor(ed) { fakeInlineEditor = ed; ctx.window.WsCapsules = ed ? { fieldFor: () => ed } : null; },
   });
+
+  vm.runInContext(readAssetSource('wswhiteboard', 'board-popup-composer.js'), ctx);
 
   // Override inlineEditor helper hook after running composerSrc so wsc:change + putChip/dropChip work with fakeInlineEditor.
   vm.runInContext(
@@ -485,8 +483,9 @@ function createHarness() {
     ctx.handleBoardClick(noBtn);
   }
   function simulateNoteInput(noteEl, value) {
-    noteEl.value = value;
-    noteEl.dispatchEvent({ type: 'input', target: noteEl });
+    const item = noteEl.closest('[data-id]');
+    ctx.window.WsBoardNotes.set('item:' + item.getAttribute('data-id'), {text:value, topic:item.closest('section.topic')?.getAttribute('data-topic') || ''});
+    item.dispatchEvent({ type: 'wb:note-change', target: item });
   }
 
   // Case 1: Checking/staging a choice immediately flips the 1-row chat card to empty + shows value.

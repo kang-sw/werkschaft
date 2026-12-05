@@ -59,6 +59,7 @@ var window = {
   }
 };
 
+`+boardNotesTestSource(t)+`
 function makeEl(tag, opts) {
   opts = opts || {};
   var attrs = Object.assign({}, opts.attrs || {});
@@ -225,17 +226,18 @@ heldSet.add(policyCard);
 st1 = readBoardQuestionState("1");
 check("held state via pill.js", [st1.state, st1.clsName, st1.text, storageReads], ["held", "st-held", "js.pill.held", 0]);
 
-// 4. Memo-only staged state (.wsc-backing) beats hold; clearing returns to held.
-policyNote.value = "<b>keep</b> <textref id=\"2\">ctx</textref>";
+// 4. Stored memo beats hold, including normalized/padded IDs.
+window.WsBoardNotes.set("item:01", {text:"<b>keep</b> <textref id=\"2\">ctx</textref>"});
 st1 = readBoardQuestionState("1");
 check("memo-only staged beats hold", [st1.state, st1.clsName, st1.text], ["staged", "st-staged", "js.wbupdate.staged_memo:<b>keep</b> ctx"]);
-policyNote.value = "";
+window.WsBoardNotes.delete("item:01");
 heldSet.delete(policyCard);
 st1 = readBoardQuestionState("1");
 check("clearing memo and hold returns to open", [st1.state, st1.text], ["open", "js.wbupdate.unanswered"]);
 
 // 5. Sent precedence: sent-sent and sent-held beat staged and held.
-policyNote.value = "draft";
+window.WsBoardNotes.set("item:1", {text:"draft"});
+check("unpadded store key resolves against padded row", readBoardQuestionState("001").state, "staged");
 policyCard.classList.add("sent-sent");
 check("sent-sent beats staged", readBoardQuestionState("1").text, "js.wbupdate.sent_waiting");
 policyCard.classList.add("sent-held");
@@ -297,7 +299,8 @@ check("missing item reverts to bare (ID)", [grp.classList.contains("wbupdate-hyd
 // 9. Staged choice empty transition + note-only filled + switch + revert + settled stays empty.
 policyCard.classList.remove("sent-sent");
 policyCard.classList.remove("sent-held");
-policyNote.value = "";
+window.WsBoardNotes.clear();
+window.WsBoardNotes.delete("item:01");
 var chip1 = makeEl("a", { className: "wbupdate-item-id", attrs: { "data-wb-jump": "item-1" }, text: "(1)" });
 var grp1 = makeEl("div", { className: "wbupdate-items", children: [chip1] });
 entries.appendChild(grp1);
@@ -329,7 +332,7 @@ syncWbUpdateItems(["1"], { "1": { openEl: policyCard, skipVirtual: true } });
 check("clearing choice with note left reverts to filled", [wrap1.getAttribute("data-wb-state"), wrap1.hasAttribute("data-wb-empty"), chip1.querySelector(".wbupdate-cap-val").textContent], ["staged", false, ""]);
 
 // Clearing note too returns to open filled.
-policyNote.value = "";
+window.WsBoardNotes.delete("item:01");
 syncWbUpdateItems(["1"], { "1": { openEl: policyCard, skipVirtual: true } });
 check("clearing all staged reverts to open filled", [wrap1.getAttribute("data-wb-state"), wrap1.hasAttribute("data-wb-empty"), chip1.querySelector(".wbupdate-cap-val").textContent], ["open", false, ""]);
 

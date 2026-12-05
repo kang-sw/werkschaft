@@ -607,6 +607,8 @@
         d.chips.forEach(function (c) { if (c && c.id && !chips[c.id]) { putChip(c); setItem(c.id, c); } });
         syncChips();
       }
+      recomputeVoiceInput({ skipRender: true, skipDraft: true });
+      if (cchips) renderChips();
       if (cchips && !closeRequests.length && validCloseRequests(d.closeRequests).length) {
         closeRequests = validCloseRequests(d.closeRequests);
         recomputeVoiceInput({ skipRender: true, skipDraft: true });

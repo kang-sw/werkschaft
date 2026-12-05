@@ -333,6 +333,12 @@ check("a close-only draft prevents mode reloads", log, ["banner:js.banner.appear
 log = [];
 closeRequests = [];
 check("removing the last close request releases the draft guard", holdsDraft(), false);
+window.WsBoardNotes = { entries: function () { return [{text:"stored off-DOM note"}]; } };
+check("stored board notes hold a session", holdsDraft(), true);
+window.WsBoardNotes = null;
+window.BoardPopupComposer = { shared: function () { return {isOpen:function(){return true;}}; } };
+check("an open unsaved popup holds a session", holdsDraft(), true);
+window.BoardPopupComposer = null;
 s.msg("assets", { id: "close-assets" });
 modeChanged("live");
 check("assets and modes can reload after removing the request", log, ["save-board", "reload", "reload"]);
