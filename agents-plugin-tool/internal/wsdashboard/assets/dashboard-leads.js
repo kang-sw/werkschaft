@@ -35,11 +35,10 @@
     lead.busy = true;
     var live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
     tkFetch("/agents/" + encodeURIComponent(rid), undefined, function (status, v) {
-      lead.busy = false;
       if (live && !live()) {
-        lead.again = false;
         return;
       }
+      lead.busy = false;
       // A daemon that no longer runs the session answers 404: the page then
       // shows it as any session it only watches.
       if (status === 200 && v.id) { lead.st = v; lead.gone = false; }
