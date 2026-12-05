@@ -479,9 +479,6 @@
     "261204-research-werk-cost-efficient-multitier-memory-architecture": {
       "registered_at": "2026-12-04T07:25:08Z"
     },
-    "261205-feat-agent-dynamic-capability-grant": {
-      "registered_at": "2026-12-05T11:12:57Z"
-    },
     "261205-feat-retention-180d-usage-rollup-and-compaction-native-discard": {
       "registered_at": "2026-12-05T10:27:38Z",
       "lease": {
@@ -508,23 +505,13 @@
         }
       }
     },
-    "261205-feat-rig-studio-snapshot-pencil-markup-and-zoom": {
-      "registered_at": "2026-12-05T13:26:02Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T16:00:00Z"
-      }
-    },
     "261205-feat-unified-composer-harness-model-popover": {
       "registered_at": "2026-12-05T12:51:23Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-05T15:09:50Z",
         "impl": {
           "branch": "impl/develop/saved-dill-shack"
