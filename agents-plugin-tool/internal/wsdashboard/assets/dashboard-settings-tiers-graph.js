@@ -29,11 +29,11 @@
 
   function roleTitle(node) {
     const key = node.kind === "role" && ({
-      "worker-supervisor-triage": "worker_supervisor_triage",
-      "worker-supervisor-alert": "worker_supervisor_alert",
-      "compaction-summary": "compaction_summary"
+      "worker-supervisor-triage": "js.settings.tier_routing.role.worker_supervisor_triage",
+      "worker-supervisor-alert": "js.settings.tier_routing.role.worker_supervisor_alert",
+      "compaction-summary": "js.settings.tier_routing.role.compaction_summary"
     })[node.name];
-    return key ? tr("js.settings.tier_routing.role." + key) : node.name;
+    return key ? tr(key) : node.name;
   }
 
   function destLabel(dest, harness) {
@@ -168,7 +168,9 @@
     select.append(none);
     ["@caller", "@lead"].concat(harnessNames(view)).forEach(function (h) {
       const group = document.createElement("optgroup");
-      group.label = h[0] === "@" ? tr("js.settings.tier_routing.dynamic." + h.slice(1)) + " (" + h + ")" : h;
+      group.label = h === "@caller"
+        ? tr("js.settings.tier_routing.dynamic.caller") + " (@caller)"
+        : h === "@lead" ? tr("js.settings.tier_routing.dynamic.lead") + " (@lead)" : h;
       [["*", tr("js.settings.tier_routing.bare.keep", h)]].concat(M.SIZES.map(function (s) { return [s, h + "." + s]; })).forEach(function (pair) {
         const o = el("option", "", pair[1]);
         o.value = h + "." + pair[0];

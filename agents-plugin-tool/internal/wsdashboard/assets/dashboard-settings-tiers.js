@@ -478,14 +478,14 @@
         legend.append(item);
       });
       const key = el("span", "kindkey");
-      [["g", "kind.group", 1], ["u", "kind.user", 2], ["r", "kind.role", 1], ["e", "legend.exception", 1]].forEach(function (entry) {
+      [["g", "js.settings.tier_routing.kind.group", 1], ["u", "js.settings.tier_routing.kind.user", 2], ["r", "js.settings.tier_routing.kind.role", 1], ["e", "js.settings.tier_routing.legend.exception", 1]].forEach(function (entry) {
         const item = el("span", "kk " + entry[0]);
         for (let i = 0; i < entry[2]; i++) {
           const glyph = el("i");
           glyph.setAttribute("aria-hidden", "true");
           item.append(glyph);
         }
-        item.append(el("span", "", tr("js.settings.tier_routing." + entry[1])));
+        item.append(el("span", "", tr(entry[1])));
         key.append(item);
       });
       legendBar.append(legend, key);

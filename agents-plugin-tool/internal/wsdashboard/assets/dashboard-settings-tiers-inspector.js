@@ -61,9 +61,8 @@
       .concat(d.kind === "harness" && d.name === RETIRED ? [RETIRED] : [])
       .filter(function (h, i, all) { return all.indexOf(h) === i; })
       .forEach(function (h) { harnesses.append(option("harness:" + h, h === RETIRED ? retiredLabel() : h)); });
-    (primary ? ["lead"] : ["caller", "lead"]).forEach(function (kind) {
-      harnesses.append(option(kind + ":@" + kind, tr("js.settings.tier_routing.dynamic." + kind)));
-    });
+    if (!primary) harnesses.append(option("caller:@caller", tr("js.settings.tier_routing.dynamic.caller")));
+    harnesses.append(option("lead:@lead", tr("js.settings.tier_routing.dynamic.lead")));
     target.append(harnesses);
     if (view.bundles.length) {
       const bundles = document.createElement("optgroup");
