@@ -182,6 +182,13 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 		}
 	}
 	for _, target := range paths {
+		// Resolve no path containing a parent component: filepath.Clean (used by
+		// resolvePathWithMissingLeaf) must not erase `link/..` before the OS has
+		// a chance to resolve link. This conservative refusal prevents a symlink
+		// followed by `..` from escaping an allowed root, including missing leaves.
+		if rigStudioHasParentSegment(target) {
+			return false
+		}
 		if !filepath.IsAbs(target) {
 			// Root-relative, UNC and drive-relative forms are not pack-relative on
 			// Windows (and not valid anywhere): joining would falsely confine them.
@@ -210,6 +217,15 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 		}
 	}
 	return true
+}
+
+func rigStudioHasParentSegment(p string) bool {
+	for _, segment := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // rigStudioRootedOrVolume reports a non-absolute path that is root-relative

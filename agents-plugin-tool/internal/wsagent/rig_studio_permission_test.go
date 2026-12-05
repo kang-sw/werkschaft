@@ -167,7 +167,7 @@ func TestRigStudioApprovalAttachmentsContainment(t *testing.T) {
 	}{
 		{"read-file", "read_file", attachment},
 		{"claude-read", "Read", attachment},
-		{"nested-canonicalized", "Read", attachmentsDir + string(filepath.Separator) + "nested" + string(filepath.Separator) + ".." + string(filepath.Separator) + "img.png"},
+		{"nested-canonicalized", "Read", filepath.Clean(filepath.Join(attachmentsDir, "nested", "other.png"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !read(tc.tool, `{"file_path":`+quoteStudio(tc.path)+`}`, attachmentsDir) {
@@ -194,13 +194,30 @@ func TestRigStudioApprovalAttachmentsContainment(t *testing.T) {
 		t.Fatal("attachment traversal read allowed")
 	}
 
-	link := filepath.Join(attachmentsDir, "escape.png")
-	if err := os.Symlink(outsideFile, link); err != nil {
+	outsideSubdir := filepath.Join(outside, "subdir")
+	if err := os.MkdirAll(outsideSubdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideSecret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideSecret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(attachmentsDir, "link")
+	if err := os.Symlink(outsideSubdir, link); err != nil {
 		t.Skip(err)
 	}
 	defer os.Remove(link)
-	if read("Read", `{"file_path":`+quoteStudio(link)+`}`, attachmentsDir) {
-		t.Fatal("attachment symlink escape read allowed")
+	for _, tc := range []struct {
+		name, tool, path string
+	}{
+		{"symlink-parent-existing-leaf", "Read", link + string(filepath.Separator) + ".." + string(filepath.Separator) + "secret.txt"},
+		{"symlink-parent-missing-leaf", "read_file", link + string(filepath.Separator) + ".." + string(filepath.Separator) + "nonexistent.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if read(tc.tool, `{"file_path":`+quoteStudio(tc.path)+`}`, attachmentsDir) {
+				t.Fatalf("symlink parent traversal read allowed: %q", tc.path)
+			}
+		})
 	}
 
 	missingAttachments := filepath.Join(sessionDir, "future", "attachments")
@@ -231,6 +248,67 @@ func TestCompanionPermissionWiresConversationAttachments(t *testing.T) {
 		Input: json.RawMessage(`{"file_path":` + quoteStudio(attachment) + `}`),
 	}, roots...) {
 		t.Fatal("conversation attachment was not passed to Rig Studio approval")
+	}
+}
+
+type rigStudioApprovalProcess struct {
+	*fakeProc
+	answers []bool
+}
+
+func (p *rigStudioApprovalProcess) AnswerApproval(_ ApprovalRequest, allow bool, _ string) error {
+	p.answers = append(p.answers, allow)
+	return nil
+}
+
+func TestSettleCompanionApprovalWiresConversationAttachments(t *testing.T) {
+	sessionDir := t.TempDir()
+	attachmentsDir := wsinbox.AttachmentsDir(wsinbox.Dir(sessionDir))
+	if err := os.MkdirAll(attachmentsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	attachment := filepath.Join(attachmentsDir, "img.png")
+	if err := os.WriteFile(attachment, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret.png")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proc := &rigStudioApprovalProcess{fakeProc: &fakeProc{
+		events: make(chan Event),
+		sent:   make(chan string, 1),
+	}}
+	c := &conv{
+		r:    &Runner{opts: Options{Backends: BuiltinBackendRegistrations()}},
+		dir:  sessionDir,
+		proc: proc,
+		rec: Record{
+			Backend:       BackendClaude,
+			ReplyID:       "rig-studio",
+			Lead:          true,
+			Root:          filepath.Join(sessionDir, "pack"),
+			CompanionRole: companionRoleRigStudio,
+		},
+	}
+	for _, tc := range []struct {
+		id, path string
+		want     bool
+	}{
+		{"attachment", attachment, true},
+		{"outside", outside, false},
+	} {
+		err := c.settleCompanionApproval(ApprovalRequest{
+			ID:    tc.id,
+			Tool:  "Read",
+			Input: json.RawMessage(`{"file_path":` + quoteStudio(tc.path) + `}`),
+		})
+		if err != nil {
+			t.Fatalf("settle %s: %v", tc.id, err)
+		}
+	}
+	if got := proc.answers; len(got) != 2 || got[0] != true || got[1] != false {
+		t.Fatalf("approval answers = %#v, want [true false]", got)
 	}
 }
 
