@@ -89,7 +89,7 @@ func TestStudioFileRenameSourceSwap(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if err := studioRenamePinned(dir, base, dir, "dest", overwrite, file, &st, swap); err == nil {
+				if err := studioRenamePinned(dir, base, dir, "dest", overwrite, file, &st, swap, nil); err == nil {
 					t.Fatal("source substitution not reported")
 				}
 				info, err := os.Lstat(source)
@@ -170,7 +170,7 @@ func TestStudioFileRenamePreservesOpenWriter(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := studioRenamePinned(dir, base, dir, "dest", overwrite, file, &st, appendBeforeLink); err != nil {
+			if err := studioRenamePinned(dir, base, dir, "dest", overwrite, file, &st, appendBeforeLink, nil); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := writer.WriteString("+after"); err != nil {
@@ -186,6 +186,55 @@ func TestStudioFileRenamePreservesOpenWriter(t *testing.T) {
 			}
 			if _, err := os.Lstat(source); !os.IsNotExist(err) {
 				t.Fatal("source retained", err)
+			}
+		})
+	}
+}
+
+func TestStudioFileRenameCleanupSwap(t *testing.T) {
+	for _, overwrite := range []bool{false, true} {
+		t.Run(fmt.Sprintf("overwrite=%v", overwrite), func(t *testing.T) {
+			root := t.TempDir()
+			source := filepath.Join(root, "source")
+			if err := os.WriteFile(source, []byte("pinned"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if overwrite {
+				if err := os.WriteFile(filepath.Join(root, "dest"), []byte("old"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir, base, err := studioPinParent(root, "source")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unix.Close(dir)
+			fd, err := unix.Openat(dir, base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := os.NewFile(uintptr(fd), source)
+			defer file.Close()
+			var st unix.Stat_t
+			if err := unix.Fstat(fd, &st); err != nil {
+				t.Fatal(err)
+			}
+			swap := func() {
+				if err := os.Rename(source, filepath.Join(root, "original")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(source, []byte("replacement"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := studioRenamePinned(dir, base, dir, "dest", overwrite, file, &st, nil, swap); err == nil {
+				t.Fatal("cleanup source substitution not reported")
+			}
+			if data, err := os.ReadFile(filepath.Join(root, "dest")); err != nil || string(data) != "pinned" {
+				t.Fatalf("destination: %q %v", data, err)
+			}
+			if data, err := os.ReadFile(source); err != nil || string(data) != "replacement" {
+				t.Fatalf("replacement source: %q %v", data, err)
 			}
 		})
 	}

@@ -999,9 +999,19 @@ store = { cards: JSON.stringify({ cards: [], topics: [{ n: "a", p: 1 }, { n: "b"
   gallery: { v: 1, active: "pair", rev: 1, pages: [{ id: "pair", root: { axis: "row", ratio: 0.4, a: { topic: "a" }, b: { topic: "b" } } }] } }) };
 boot(store, function () { A = topic("a", 300); B = topic("b", 200); return [A, B, reply()]; });
 check("split topics start in one page", pagesOf(), [["a", "b"]]);
-page.W.gallery().querySelector(".gal-dot-close").fire("click", { stopPropagation: function () {} });
-check("page x restores every topic node and removes docking ownership", [A.parentNode === page.board, B.parentNode === page.board, page.W.isDocked(A), page.W.isDocked(B)], [true, true, false, false]);
-check("page x leaves no stale topic pane", page.W.gallery().querySelectorAll(".gal-pane[data-ref]").length, 0);
+// Topics have no generic close button. Drag the page dot onto the Main Board,
+// the supported whole-page undock path, so every split leaf returns together.
+El.prototype.getClientRects = function () { return geo(this) ? [1] : []; };
+El.prototype.getBoundingClientRect = function () { return geo(this) || zero; };
+var pairDot = page.W.gallery().querySelector(".gal-dot[data-pos='0']");
+var pairHome = page.W.gallery().querySelector(".gal-dot.main");
+var pairRail = page.W.gallery().querySelector(".gal-rail");
+var pairHomeRect = pairHome.getBoundingClientRect();
+pairRail.fire("pointerdown", { target: pairDot, isPrimary: true, pointerType: "mouse", button: 0, pointerId: 3, clientX: 20, clientY: 110 });
+each("pointermove", { pointerId: 3, buttons: 1, clientX: pairHomeRect.left + 10, clientY: pairHomeRect.top + 10, preventDefault: function () {} });
+each("pointerup", { pointerId: 3, type: "pointerup" });
+check("whole-page undock restores every topic node and removes docking ownership", [A.parentNode === page.board, B.parentNode === page.board, page.W.isDocked(A), page.W.isDocked(B)], [true, true, false, false]);
+check("whole-page undock leaves no stale topic pane", page.W.gallery().querySelectorAll(".gal-pane[data-ref]").length, 0);
 process.stdout.write(bad.join("\n"));
 `)
 }
