@@ -258,8 +258,8 @@ function makeEnv() {
       body.appendChild(el);
       return el;
     },
-    attach(el) {
-      const handle = win.WsVoiceInput.attachField(el);
+    attach(el, opts) {
+      const handle = win.WsVoiceInput.attachField(el, opts);
       return handle;
     },
     key(el, type, init) { return fire(el, type, Object.assign({ key: " ", code: "Space", repeat: false }, init)); },
@@ -281,9 +281,9 @@ async function ready(env, ...els) {
 
 // ---- WsInput integration (static wiring that cannot run without the full bundle) ----
 
-test("all six shared WsInput surfaces opt into voice and the bundle loads the hub after the voice engine", () => {
+test("current shared WsInput surfaces opt into voice and the bundle loads the hub after the voice engine", () => {
   ["dashboard-composer-pickers.js", "dashboard-composer-selections.js", "dashboard-composer.js",
-    "dashboard-companion-messenger.js", "memo.js", "dashboard-tracker-support.js"
+    "memo.js", "dashboard-tracker-support.js"
   ].forEach(name => assert.match(read(name), /voice: true/));
   const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
   assert.ok(pages.indexOf('"dashboard-voice.js"') < pages.indexOf('"dashboard-voice-field.js"'));
@@ -645,4 +645,105 @@ test("hub registers Escape on window capture and drops the stopPropagation-only 
   assert.match(fieldJS, /e\.key !== "Escape"/);
   assert.match(fieldJS, /stopImmediatePropagation/);
   assert.doesNotMatch(fieldJS, /\[doc, "keydown"/);
+});
+
+
+test("field options report state and commit provenance before the input event", async () => {
+  const env = makeEnv(), el = env.field(), button = env.doc.createElement("button");
+  const states = [], events = [], eligibility = [];
+  const handle = env.attach(el, {
+    button,
+    onStateChange: state => states.push(state),
+    onEligibilityChange: (eligible, state) => eligibility.push([eligible, state]),
+    onVoiceCommitted: text => { assert.equal(el.disabled, false); events.push(["commit", text]); }
+  });
+  el.addEventListener("input", () => events.push(["input", el.value]));
+  await flush();
+  assert.equal(handle.isEligible(), true);
+  handle.toggle(); await flush();
+  assert.equal(handle.getState(), "recording");
+  assert.equal(button.getAttribute("aria-pressed"), "true");
+  handle.toggle(); await flush();
+  assert.equal(handle.getState(), "transcribing");
+  env.backend.resolveStop({ text: "dictated" }); await flush();
+  assert.deepEqual(events, [["commit", "dictated"], ["input", "dictated"]]);
+  assert.ok(states.includes("recording") && states.includes("transcribing"));
+  const count = eligibility.length;
+  env.win.dispatchEvent({ type: "ws-native-speech-status" });
+  assert.ok(eligibility.length > count);
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+  events.length = 0;
+  handle.toggle(); await flush(); handle.toggle(); await flush();
+  env.backend.resolveStop({ text: "   " }); await flush();
+  assert.equal(events.some(event => event[0] === "commit"), false);
+  handle.destroy();
+  assert.equal(env.win.count("ws-native-speech-status"), 0);
+});
+
+test("field cancel owns only its take and toggle cancels transcription", async () => {
+  const env = makeEnv(), a = env.field(), b = env.field();
+  const [ha, hb] = await ready(env, a, b);
+  ha.toggle(); await flush();
+  const cancels = env.backend.cancels;
+  hb.cancel();
+  assert.equal(env.backend.cancels, cancels);
+  assert.equal(hb.getState(), "idle");
+  ha.toggle(); await flush();
+  assert.equal(ha.getState(), "transcribing");
+  ha.toggle();
+  assert.equal(ha.getState(), "idle");
+  assert.equal(a.disabled, false);
+  assert.ok(env.backend.cancels > cancels);
+  env.backend.resolveStop({ text: "cancelled late result" }); await flush();
+  assert.equal(a.value, "");
+  ha.destroy(); hb.destroy();
+});
+
+test("eligible unconfigured fields open settings and notify all fields", async () => {
+  const env = makeEnv(), el = env.field(), button = env.doc.createElement("button");
+  const eligibility = [], settings = [];
+  const handle = env.attach(el, { button, onEligibilityChange: value => eligibility.push(value) });
+  await flush();
+  env.win.WsVoicePTT.openVoiceSettings = (win, opener) => settings.push([win, opener]);
+  env.hub().controller.setCapabilities({ order: [], backends: [], eligible: true });
+  // Eligibility derives from host credentials; retain it while removing the backend.
+  env.win.WsVoiceInput.unregisterBackend("fake");
+  env.hub().controller.setCapabilities({ order: ["fake"], backends: [{ id: "fake", available: true }], selected: { backend: "fake" } });
+  assert.equal(handle.getState(), "unconfigured");
+  handle.syncButton();
+  assert.equal(button.getAttribute("data-state"), "unconfigured");
+  handle.toggle();
+  assert.equal(settings[0][1], button);
+  assert.equal(eligibility.at(-1), true);
+  handle.destroy();
+});
+
+test("WsInput forwards voice aliases and explicit options on delayed attachment", () => {
+  const env = makeEnv(), el = env.field(), calls = [];
+  vm.runInContext(read("ws-input.js"), env.ctx);
+  const committed = () => {}, state = () => {}, eligible = () => {};
+  const button = env.doc.createElement("button");
+  const original = env.win.WsVoiceInput.attachField;
+  delete env.win.WsVoiceInput.attachField;
+  const input = env.win.WsInput.attach(el, {
+    voice: true, voiceButton: button, onVoiceCommitted: committed,
+    onVoiceStateChange: state, onVoiceEligibilityChange: eligible,
+    features: { capsules: false, mentions: false, topics: false, slash: false, markdown: false }
+  });
+  env.win.WsVoiceInput.attachField = (field, opts) => { calls.push([field, opts]); return { destroy() {} }; };
+  env.win.WsInput.flushVoice();
+  assert.equal(calls[0][0], el);
+  assert.equal(calls[0][1].button, button);
+  assert.equal(calls[0][1].onVoiceCommitted, committed);
+  assert.equal(calls[0][1].onStateChange, state);
+  assert.equal(calls[0][1].onEligibilityChange, eligible);
+  input.destroy();
+  const override = () => {};
+  const second = env.win.WsInput.attach(el, {
+    voice: true, onVoiceCommitted: committed, voiceOptions: { onVoiceCommitted: override },
+    features: { capsules: false, mentions: false, topics: false, slash: false, markdown: false }
+  });
+  assert.equal(calls[1][1].onVoiceCommitted, override);
+  second.destroy();
+  env.win.WsVoiceInput.attachField = original;
 });

@@ -257,7 +257,7 @@
     if (!api || !api.features || !api.features.voice) return;
     if (api.voice) return;
     if (window.WsVoiceInput && typeof window.WsVoiceInput.attachField === "function") {
-      api.voice = window.WsVoiceInput.attachField(api.field, api);
+      api.voice = window.WsVoiceInput.attachField(api.field, api.voiceOptions);
       // fires now, or from flushVoice() when voice-input.js loaded after the mount
       if (api.voice && typeof api.notifyVoiceReady === "function") api.notifyVoiceReady();
       return;
@@ -680,6 +680,12 @@
     var api = {
       field: field,
       voice: null,
+      voiceOptions: Object.assign({
+        button: opts.voiceButton,
+        onStateChange: opts.onVoiceStateChange,
+        onVoiceCommitted: opts.onVoiceCommitted,
+        onEligibilityChange: opts.onVoiceEligibilityChange
+      }, opts.voiceOptions || {}),
       notifyVoiceReady: function () {
         if (!api.voice || api.destroyed || typeof opts.onVoiceReady !== "function") return;
         try { opts.onVoiceReady(api.voice, api); } catch (e) { /* host callback must not break voice */ }
