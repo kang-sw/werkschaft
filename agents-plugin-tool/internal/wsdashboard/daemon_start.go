@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
 	"net"
 	"net/http"
@@ -251,6 +252,14 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			fmt.Fprintf(logw, "dashboard: load account slots: %v\n", err)
 		}
 		d.accountSlots.SetOnChange(d.accountChanged)
+	}
+	weatherOptions := wsweather.ServiceOptions{}
+	if opts.WeatherOptions != nil {
+		weatherOptions = *opts.WeatherOptions
+	}
+	d.weather = wsweather.NewService(weatherOptions)
+	if err := d.refreshWeather(); err != nil {
+		fmt.Fprintf(logw, "dashboard: load weather settings: %v\n", err)
 	}
 	d.director.pool = opts.CompanionPool
 	_ = d.companionEpoch()

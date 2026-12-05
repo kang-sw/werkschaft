@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -98,7 +99,7 @@ func IsCompanionConfigKey(key string) bool {
 // SendCompanionConfigChange) after committing a change: the companion keys
 // and the runner's global keys. The wire route keeps its companion name.
 func IsDaemonGlobalConfigKey(key string) bool {
-	return IsCompanionConfigKey(key) || isAgentGlobalConfigKey(key) || key == wsconfig.ItemWorkflowLang || key == wsconfig.ItemBootstrapAlarm
+	return IsWeatherConfigKey(key) || IsCompanionConfigKey(key) || isAgentGlobalConfigKey(key) || key == wsconfig.ItemWorkflowLang || key == wsconfig.ItemBootstrapAlarm
 }
 
 func isAgentGlobalConfigKey(key string) bool {
@@ -306,9 +307,10 @@ func (d *Daemon) refreshMatchingCompanion(configID string) error {
 		return nil
 	}
 	// The notification names no key: every in-memory global value rereads.
+	weatherErr := d.refreshWeather()
 	d.loadBootstrapAlarm()
 	d.reloadAgentGlobalConfig()
-	return d.refreshCompanion()
+	return errors.Join(weatherErr, d.refreshCompanion())
 }
 
 func (d *Daemon) handleCompanionConfigChange(w http.ResponseWriter, r *http.Request) {

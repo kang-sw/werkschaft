@@ -6407,5 +6407,15 @@
   "wt.cleanup": "Solicitar limpeza",
   "wt.cleanup.noadapter": "esta sessão não tem um adaptador de host ativo para solicitar",
   "wt.cleanup.title": "pedir à sessão que limpe os worktrees sem uso",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.key.dashboard.weather_enabled.label": "Fundo do clima",
+  "js.settings.key.dashboard.weather_enabled.description": "Ativa o clima e a busca de cidades. Desativado não faz solicitações externas.",
+  "js.settings.key.dashboard.weather_location_mode.label": "Modo de localização do clima",
+  "js.settings.key.dashboard.weather_location_mode.description": "Usa o fuso horário do computador ou seleciona uma cidade manualmente.",
+  "js.settings.key.dashboard.weather_city.label": "Cidade do clima",
+  "js.settings.key.dashboard.weather_city.description": "O nome da cidade fica apenas neste dispositivo e não é exportado.",
+  "js.settings.key.dashboard.weather_coords.label": "Coordenadas do clima",
+  "js.settings.key.dashboard.weather_coords.description": "Latitude,longitude arredondadas a 0,1 grau; deixe vazio para usar o fuso horário.",
+  "js.settings.key.dashboard.weather_provider.label": "Provedor do clima",
+  "js.settings.key.dashboard.weather_provider.description": "Serviço de clima usado neste dispositivo."
 }

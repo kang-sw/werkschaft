@@ -6407,5 +6407,15 @@
   "wt.cleanup": "Запросить очистку",
   "wt.cleanup.noadapter": "у этой сессии нет активного адаптера хоста для запроса",
   "wt.cleanup.title": "попросить сессию очистить неиспользуемые рабочие деревья",
-  "wt.title": "Рабочие деревья"
+  "wt.title": "Рабочие деревья",
+  "js.settings.key.dashboard.weather_enabled.label": "Погодный фон",
+  "js.settings.key.dashboard.weather_enabled.description": "Включить погоду и поиск городов. При отключении внешние запросы не отправляются.",
+  "js.settings.key.dashboard.weather_location_mode.label": "Режим местоположения погоды",
+  "js.settings.key.dashboard.weather_location_mode.description": "Использовать часовой пояс компьютера или выбрать город вручную.",
+  "js.settings.key.dashboard.weather_city.label": "Город погоды",
+  "js.settings.key.dashboard.weather_city.description": "Название города хранится только на этом устройстве и не экспортируется.",
+  "js.settings.key.dashboard.weather_coords.label": "Координаты погоды",
+  "js.settings.key.dashboard.weather_coords.description": "Широта,долгота с округлением до 0,1 градуса; пустое поле означает определение по часовому поясу.",
+  "js.settings.key.dashboard.weather_provider.label": "Поставщик погоды",
+  "js.settings.key.dashboard.weather_provider.description": "Погодная служба для этого устройства."
 }

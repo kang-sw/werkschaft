@@ -6407,5 +6407,15 @@
   "wt.cleanup": "クリーンアップを依頼",
   "wt.cleanup.noadapter": "このセッションには依頼できるホストアダプターがありません",
   "wt.cleanup.title": "未使用の worktree のクリーンアップをセッションに依頼",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.key.dashboard.weather_enabled.label": "天気の背景",
+  "js.settings.key.dashboard.weather_enabled.description": "天気と都市検索を有効にします。無効時は外部通信しません。",
+  "js.settings.key.dashboard.weather_location_mode.label": "天気の位置モード",
+  "js.settings.key.dashboard.weather_location_mode.description": "ホストのタイムゾーンを使うか都市を手動選択します。",
+  "js.settings.key.dashboard.weather_city.label": "天気の都市",
+  "js.settings.key.dashboard.weather_city.description": "都市名はこの端末のみに保存され、エクスポートされません。",
+  "js.settings.key.dashboard.weather_coords.label": "天気の座標",
+  "js.settings.key.dashboard.weather_coords.description": "緯度,経度を0.1度単位で入力します。空欄ではタイムゾーンから推定します。",
+  "js.settings.key.dashboard.weather_provider.label": "天気プロバイダー",
+  "js.settings.key.dashboard.weather_provider.description": "この端末で使用する天気サービス。"
 }

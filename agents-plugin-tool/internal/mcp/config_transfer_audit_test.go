@@ -14,6 +14,12 @@ import (
 // if a runtime credential guard would already exclude them.
 func TestTransferPortabilityInventoryAudit(t *testing.T) {
 	expected := map[string]string{
+		"dashboard.weather_enabled":       "/excluded",
+		"dashboard.weather_location_mode": "/excluded",
+		"dashboard.weather_city":          "/excluded",
+		"dashboard.weather_coords":        "/excluded",
+		"dashboard.weather_provider":      "/excluded",
+
 		"review.watermark_mode":                       "workflow/portable",
 		"review.watermark_merges":                     "workflow/portable",
 		"review.watermark_lines":                      "workflow/portable",

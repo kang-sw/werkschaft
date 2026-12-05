@@ -6407,5 +6407,15 @@
   "wt.cleanup": "Aufräumen anfordern",
   "wt.cleanup.noadapter": "diese Sitzung hat keinen aktiven Host-Adapter, den sie fragen könnte",
   "wt.cleanup.title": "die Sitzung bitten, unbenutzte Worktrees aufzuräumen",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.key.dashboard.weather_enabled.label": "Wetterhintergrund",
+  "js.settings.key.dashboard.weather_enabled.description": "Wetter und Städtesuche aktivieren. Deaktiviert werden keine externen Anfragen gesendet.",
+  "js.settings.key.dashboard.weather_location_mode.label": "Wetterstandortmodus",
+  "js.settings.key.dashboard.weather_location_mode.description": "Zeitzone des Hosts verwenden oder eine Stadt manuell auswählen.",
+  "js.settings.key.dashboard.weather_city.label": "Wetterstadt",
+  "js.settings.key.dashboard.weather_city.description": "Der Stadtname bleibt auf diesem Gerät und wird nicht exportiert.",
+  "js.settings.key.dashboard.weather_coords.label": "Wetterkoordinaten",
+  "js.settings.key.dashboard.weather_coords.description": "Breite,Länge auf 0,1 Grad gerundet; leer lassen für die Zeitzonenerkennung.",
+  "js.settings.key.dashboard.weather_provider.label": "Wetteranbieter",
+  "js.settings.key.dashboard.weather_provider.description": "Wetterdienst für dieses Gerät."
 }

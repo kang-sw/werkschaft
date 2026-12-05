@@ -6407,5 +6407,15 @@
   "wt.cleanup": "Request cleanup",
   "wt.cleanup.noadapter": "this session has no live host adapter to ask",
   "wt.cleanup.title": "ask the session to clean up unused worktrees",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.key.dashboard.weather_enabled.label": "Weather backdrop",
+  "js.settings.key.dashboard.weather_enabled.description": "Enable weather and city searches. Disabled makes no external requests.",
+  "js.settings.key.dashboard.weather_location_mode.label": "Weather location mode",
+  "js.settings.key.dashboard.weather_location_mode.description": "Use the host timezone or select a city manually.",
+  "js.settings.key.dashboard.weather_city.label": "Weather city",
+  "js.settings.key.dashboard.weather_city.description": "City label stored only on this machine and excluded from exports.",
+  "js.settings.key.dashboard.weather_coords.label": "Weather coordinates",
+  "js.settings.key.dashboard.weather_coords.description": "Coarse latitude,longitude rounded to 0.1 degrees; leave blank for timezone inference.",
+  "js.settings.key.dashboard.weather_provider.label": "Weather provider",
+  "js.settings.key.dashboard.weather_provider.description": "Weather service used for this machine."
 }

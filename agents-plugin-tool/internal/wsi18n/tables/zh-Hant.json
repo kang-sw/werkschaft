@@ -6407,5 +6407,15 @@
   "wt.cleanup": "請求清理",
   "wt.cleanup.noadapter": "此工作階段沒有可詢問的即時主機轉接器",
   "wt.cleanup.title": "請工作階段清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.key.dashboard.weather_enabled.label": "天氣背景",
+  "js.settings.key.dashboard.weather_enabled.description": "啟用天氣和城市搜尋。關閉時不會傳送外部請求。",
+  "js.settings.key.dashboard.weather_location_mode.label": "天氣位置模式",
+  "js.settings.key.dashboard.weather_location_mode.description": "使用主機時區或手動選擇城市。",
+  "js.settings.key.dashboard.weather_city.label": "天氣城市",
+  "js.settings.key.dashboard.weather_city.description": "城市名稱僅儲存在此裝置，不包含在匯出中。",
+  "js.settings.key.dashboard.weather_coords.label": "天氣座標",
+  "js.settings.key.dashboard.weather_coords.description": "緯度,經度四捨五入至0.1度；留空以根據時區推斷。",
+  "js.settings.key.dashboard.weather_provider.label": "天氣提供者",
+  "js.settings.key.dashboard.weather_provider.description": "此裝置使用的天氣服務。"
 }

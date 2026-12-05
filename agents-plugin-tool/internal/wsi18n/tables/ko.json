@@ -6407,5 +6407,15 @@
   "wt.cleanup": "정리 요청",
   "wt.cleanup.noadapter": "요청을 받을 실시간 호스트 어댑터가 없는 세션입니다",
   "wt.cleanup.title": "세션에 사용하지 않는 워크트리 정리를 요청합니다",
-  "wt.title": "워크트리"
+  "wt.title": "워크트리",
+  "js.settings.key.dashboard.weather_enabled.label": "날씨 배경",
+  "js.settings.key.dashboard.weather_enabled.description": "날씨 및 도시 검색을 활성화합니다. 끄면 외부 요청을 보내지 않습니다.",
+  "js.settings.key.dashboard.weather_location_mode.label": "날씨 위치 모드",
+  "js.settings.key.dashboard.weather_location_mode.description": "호스트 시간대를 사용하거나 도시를 직접 선택합니다.",
+  "js.settings.key.dashboard.weather_city.label": "날씨 도시",
+  "js.settings.key.dashboard.weather_city.description": "도시 이름은 이 기기에만 저장되며 내보내기에서 제외됩니다.",
+  "js.settings.key.dashboard.weather_coords.label": "날씨 좌표",
+  "js.settings.key.dashboard.weather_coords.description": "위도,경도를 0.1도 단위로 입력합니다. 비우면 시간대로 추정합니다.",
+  "js.settings.key.dashboard.weather_provider.label": "날씨 제공자",
+  "js.settings.key.dashboard.weather_provider.description": "이 기기에서 사용할 날씨 서비스입니다."
 }

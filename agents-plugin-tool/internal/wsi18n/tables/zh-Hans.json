@@ -6407,5 +6407,15 @@
   "wt.cleanup": "请求清理",
   "wt.cleanup.noadapter": "此会话没有可询问的在线宿主适配器",
   "wt.cleanup.title": "请会话清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.key.dashboard.weather_enabled.label": "天气背景",
+  "js.settings.key.dashboard.weather_enabled.description": "启用天气和城市搜索。关闭时不会发送外部请求。",
+  "js.settings.key.dashboard.weather_location_mode.label": "天气位置模式",
+  "js.settings.key.dashboard.weather_location_mode.description": "使用主机时区或手动选择城市。",
+  "js.settings.key.dashboard.weather_city.label": "天气城市",
+  "js.settings.key.dashboard.weather_city.description": "城市名称仅保存在此设备，不包含在导出中。",
+  "js.settings.key.dashboard.weather_coords.label": "天气坐标",
+  "js.settings.key.dashboard.weather_coords.description": "纬度,经度四舍五入到0.1度；留空以根据时区推断。",
+  "js.settings.key.dashboard.weather_provider.label": "天气提供商",
+  "js.settings.key.dashboard.weather_provider.description": "此设备使用的天气服务。"
 }

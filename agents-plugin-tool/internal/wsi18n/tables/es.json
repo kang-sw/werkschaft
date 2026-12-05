@@ -6407,5 +6407,15 @@
   "wt.cleanup": "Solicitar limpieza",
   "wt.cleanup.noadapter": "esta sesión no tiene un adaptador de host activo al que preguntar",
   "wt.cleanup.title": "pedir a la sesión que limpie los worktrees sin usar",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.key.dashboard.weather_enabled.label": "Fondo del tiempo",
+  "js.settings.key.dashboard.weather_enabled.description": "Activa el tiempo y la búsqueda de ciudades. Desactivado no realiza solicitudes externas.",
+  "js.settings.key.dashboard.weather_location_mode.label": "Modo de ubicación del tiempo",
+  "js.settings.key.dashboard.weather_location_mode.description": "Usa la zona horaria del equipo o elige una ciudad manualmente.",
+  "js.settings.key.dashboard.weather_city.label": "Ciudad del tiempo",
+  "js.settings.key.dashboard.weather_city.description": "La ciudad se guarda solo en este equipo y no se exporta.",
+  "js.settings.key.dashboard.weather_coords.label": "Coordenadas del tiempo",
+  "js.settings.key.dashboard.weather_coords.description": "Latitud,longitud redondeadas a 0,1 grados; deja vacío para inferir por zona horaria.",
+  "js.settings.key.dashboard.weather_provider.label": "Proveedor del tiempo",
+  "js.settings.key.dashboard.weather_provider.description": "Servicio meteorológico de este equipo."
 }

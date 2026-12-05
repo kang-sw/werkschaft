@@ -6407,5 +6407,15 @@
   "wt.cleanup": "Demander le nettoyage",
   "wt.cleanup.noadapter": "cette session n'a pas d'adaptateur d'hôte actif à solliciter",
   "wt.cleanup.title": "demander à la session de nettoyer les worktrees inutilisés",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.key.dashboard.weather_enabled.label": "Arrière-plan météo",
+  "js.settings.key.dashboard.weather_enabled.description": "Active la météo et la recherche de villes. Aucune requête externe si désactivé.",
+  "js.settings.key.dashboard.weather_location_mode.label": "Mode de localisation météo",
+  "js.settings.key.dashboard.weather_location_mode.description": "Utiliser le fuseau horaire de l’hôte ou choisir une ville manuellement.",
+  "js.settings.key.dashboard.weather_city.label": "Ville météo",
+  "js.settings.key.dashboard.weather_city.description": "Le nom de ville reste sur cet appareil et est exclu des exports.",
+  "js.settings.key.dashboard.weather_coords.label": "Coordonnées météo",
+  "js.settings.key.dashboard.weather_coords.description": "Latitude,longitude arrondies à 0,1 degré ; laisser vide pour utiliser le fuseau horaire.",
+  "js.settings.key.dashboard.weather_provider.label": "Fournisseur météo",
+  "js.settings.key.dashboard.weather_provider.description": "Service météo utilisé sur cet appareil."
 }
