@@ -399,6 +399,12 @@ async function traceMotion(page) {
 async function standalone(context, theme) {
   // A cookieless context exercises the real /login template and stylesheet.
   const loginContext = await context.browser().newContext({ viewport: { width: 1280, height: 900 }, colorScheme: theme });
+  await loginContext.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener('securitypolicyviolation', e => {
+      window.__cspViolations.push({ directive: e.violatedDirective, blockedURI: e.blockedURI });
+    });
+  });
   await loginContext.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);
   const login = await loginContext.newPage();
   let release;
@@ -413,6 +419,7 @@ async function standalone(context, theme) {
     await masked(login, '.lg-spin', 'lg-spin');
     await verifyStandalone(login, ['.lg-spin']);
     await shot(login, 'standalone-login-' + theme + '.png');
+    assert.deepEqual(await login.evaluate(() => window.__cspViolations), [], 'login page has zero CSP violations for mask data URI');
   } finally { release(); await loginContext.close(); }
   const rig = await context.newPage();
   await rig.goto(base + '/companion/studio');
