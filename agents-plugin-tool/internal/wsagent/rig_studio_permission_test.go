@@ -359,6 +359,19 @@ func TestRigStudioCapabilityGate(t *testing.T) {
 	}
 }
 
+func TestRigStudioCompactIsRecognizedAndPreapproved(t *testing.T) {
+	rec := Record{Root: t.TempDir(), CompanionRole: companionRoleRigStudio}
+	for _, tool := range []string{"compact", "ws/compact", "mcp__ws__compact", "mcp_ws_compact"} {
+		canonical, write, ok := rigStudioWSMCPTool(tool)
+		if !ok || write || canonical != "compact" {
+			t.Fatalf("rigStudioWSMCPTool(%q) = (%q, %v, %v), want compact, read-only, recognized", tool, canonical, write, ok)
+		}
+		if !rigStudioApprovalAllows(PermissionPolicy{}, rec, ApprovalRequest{Tool: tool, Input: json.RawMessage(`{}`)}) {
+			t.Fatalf("Rig Studio approval rejected preapproved %q", tool)
+		}
+	}
+}
+
 func TestRigStudioFixedModeOperations(t *testing.T) {
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
 		t.Run(backend, func(t *testing.T) {
