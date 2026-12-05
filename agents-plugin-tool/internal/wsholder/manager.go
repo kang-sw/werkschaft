@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -49,23 +50,33 @@ type Options struct {
 	// lookPath, start and breakaway; production admission never reads them.
 	// Drain hooks replace procStart (processStartTime), procTicks
 	// (processStartTicks), alive (processAlive), and kill (killHolder).
-	holderArgs   []string
-	startTimeout time.Duration
-	lookPath     func(string) (string, error)
-	start        func(exe string, args []string, dir string, breakaway bool) (*exec.Cmd, error)
-	breakaway    *bool
-	procStart    func(pid int) (time.Time, error)
-	procTicks    func(pid int) (uint64, error)
-	alive        func(pid int) bool
-	kill         func(pid int) error
+	holderArgs      []string
+	startTimeout    time.Duration
+	lookPath        func(string) (string, error)
+	start           func(exe string, args []string, dir string, breakaway bool) (*exec.Cmd, error)
+	breakaway       *bool
+	procStart       func(pid int) (time.Time, error)
+	procTicks       func(pid int) (uint64, error)
+	alive           func(pid int) bool
+	kill            func(pid int) error
+	clock           stopClock
+	stopWait        time.Duration
+	stopKillConfirm time.Duration
+	stopPoll        time.Duration
 }
 
 const (
 	// startTimeTolerance is how far a holder's recorded start may sit from
 	// the OS creation time of its PID for a guarded kill to proceed.
 	startTimeTolerance = 2 * time.Second
-	// stopWait bounds the wait for a holder to go after a stop or a kill.
+	// stopWait bounds the unified stop deadline for a holder to go across
+	// protocol stop, guarded kill, and kill-confirmation.
 	stopWait = 20 * time.Second
+	// stopKillConfirmWait is reserved at the tail of stopWait so a stalled
+	// protocol stop cannot exhaust the unified budget before kill confirmation.
+	stopKillConfirmWait = 5 * time.Second
+	// stopPollInterval is how often waitGoneUntil polls process liveness.
+	stopPollInterval = 25 * time.Millisecond
 	// maxFailures and failureAge bound the start failures a listing keeps.
 	maxFailures = 5
 	failureAge  = time.Hour
@@ -158,7 +169,36 @@ type entry struct {
 	// protocol stream or a dead-holder cleanup synthesis) has already been
 	// delivered to sinks for this entry, ensuring at-most-once delivery.
 	exitDelivered bool
+	// stop tracks the active in-flight stop owner for this entry so concurrent
+	// Stop/StopAll callers deduplicate onto one stop execution.
+	stop *stopOp
 }
+
+type stopOp struct {
+	done    chan struct{}
+	err     error
+	waiters atomic.Int32
+}
+
+type stopTimer interface {
+	channel() <-chan time.Time
+	reset(time.Duration)
+	stop()
+}
+
+type stopClock interface {
+	now() time.Time
+	newTimer(time.Duration) stopTimer
+}
+
+type realStopClock struct{}
+type realStopTimer struct{ *time.Timer }
+
+func (realStopClock) now() time.Time                      { return time.Now() }
+func (realStopClock) newTimer(d time.Duration) stopTimer  { return realStopTimer{time.NewTimer(d)} }
+func (t realStopTimer) channel() <-chan time.Time         { return t.C }
+func (t realStopTimer) reset(d time.Duration)             { t.Reset(d) }
+func (t realStopTimer) stop()                             { t.Stop() }
 
 // Manager discovers, attaches to, and stops retained session holders for one
 // holders directory. The daemon never ends a live holder on its own: only

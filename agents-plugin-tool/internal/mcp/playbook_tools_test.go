@@ -72,6 +72,21 @@ func shippedImplementerContext() map[string]string {
 func initGitRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	if envKey, ok := testGitEnvKey("initGitRepo"); ok {
+		tplDir := cachedTestFixture(t, envKey, func(t *testing.T) string {
+			tpl := newTestTemplateDir(t, "ws-mcp-git-init-repo-")
+			initGitRepoAt(t, tpl)
+			return tpl
+		})
+		copyTestTree(t, filepath.Join(tplDir, ".git"), filepath.Join(dir, ".git"))
+		return dir
+	}
+	initGitRepoAt(t, dir)
+	return dir
+}
+
+func initGitRepoAt(t *testing.T, dir string) {
+	t.Helper()
 	cmds := [][]string{
 		{"git", "init", dir},
 		{"git", "-C", dir, "config", "user.email", "test@test.com"},
@@ -83,7 +98,6 @@ func initGitRepo(t *testing.T) string {
 			t.Fatalf("git %v: %v\n%s", c[1:], err, out)
 		}
 	}
-	return dir
 }
 
 // asPlaybookError reports whether err or any error in its chain matches type T.

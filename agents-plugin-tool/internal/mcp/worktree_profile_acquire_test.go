@@ -16,7 +16,25 @@ import (
 // branch so develop is free.
 func profileWorktreeFixture(t *testing.T) string {
 	t.Helper()
+	if envKey, ok := testGitEnvKey("profileWorktreeFixture"); ok {
+		tplRoot := cachedTestFixture(t, envKey, func(t *testing.T) string {
+			tpl := newTestTemplateDir(t, "ws-mcp-profile-wt-tpl-")
+			initGitRepoAt(t, tpl)
+			seedProfileWorktreeFixtureRepo(t, tpl)
+			return tpl
+		})
+		raw := t.TempDir()
+		copyTestTree(t, tplRoot, raw)
+		refreshCopiedGitIndex(t, raw)
+		return canonicalRootForTest(t, raw)
+	}
 	root := canonicalRootForTest(t, initGitRepo(t))
+	seedProfileWorktreeFixtureRepo(t, root)
+	return root
+}
+
+func seedProfileWorktreeFixtureRepo(t *testing.T, root string) {
+	t.Helper()
 	for rel, body := range map[string]string{
 		".gitignore":                "out/\ncache/\n",
 		"ai-docs/tickets/idea/a.md": "a\n",
@@ -36,7 +54,6 @@ func profileWorktreeFixture(t *testing.T) string {
 	runGit(t, root, "commit", "-m", "base")
 	runGit(t, root, "branch", "develop")
 	runGit(t, root, "switch", "-c", "impl/develop/foo")
-	return root
 }
 
 func writeFileForTest(t *testing.T, dir, rel, body string) {
@@ -87,6 +104,7 @@ func lookupOf(profiles ...resolvedWorktreeProfile) worktreeProfileLookup {
 // survives both release hygiene and the next acquire's hygiene; an unpreserved
 // ignored path is cleaned at both points.
 func TestProvisionWorktreePreserveSurvivesHygiene(t *testing.T) {
+	t.Parallel()
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -120,6 +138,7 @@ func TestProvisionWorktreePreserveSurvivesHygiene(t *testing.T) {
 // provisioning inputs (sparse) re-provisions the pooled worktree on its next
 // claim; a description-only change does not.
 func TestProvisionWorktreeDefinitionChangeReadopts(t *testing.T) {
+	t.Parallel()
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -156,6 +175,7 @@ func TestProvisionWorktreeDefinitionChangeReadopts(t *testing.T) {
 // leaves an excluded directory unchecked-out while the rest (including the
 // ticket board) materializes.
 func TestProvisionWorktreePatternsProfileExcludesDir(t *testing.T) {
+	t.Parallel()
 	root := profileWorktreeFixture(t)
 	build := customProfile(t, "build", `{"sparse":{"mode":"patterns","paths":["/*","!/deps/"]}}`)
 	res, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, "develop", "impl/develop/a", build, "")
@@ -178,6 +198,7 @@ func TestProvisionWorktreePatternsProfileExcludesDir(t *testing.T) {
 // worktree is adopted as housekeeping (its arbitrary prior cone normalized), an
 // unmarked full worktree as full, and a custom profile never adopts either.
 func TestProvisionWorktreeAdoptsLegacyIntoBuiltinsOnly(t *testing.T) {
+	t.Parallel()
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -238,6 +259,7 @@ func TestProvisionWorktreeAdoptsLegacyIntoBuiltinsOnly(t *testing.T) {
 // ticket board fails acquire naming the profile, and the worktree goes back to
 // the pool detached so the target branch is free.
 func TestProvisionWorktreeHiddenTicketBoardFails(t *testing.T) {
+	t.Parallel()
 	root := profileWorktreeFixture(t)
 	narrow := customProfile(t, "narrow", `{"sparse":{"mode":"cone","paths":["src"]}}`)
 	_, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, "develop", "impl/develop/a", narrow, "")
@@ -282,6 +304,7 @@ func TestProvisionWorktreeHookNarrowedTicketBoardFails(t *testing.T) {
 // legacy), and a marker naming a profile that no longer resolves gets the same
 // hygiene with a warning.
 func TestReleaseWorktreeLegacyAndVanishedProfile(t *testing.T) {
+	t.Parallel()
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
