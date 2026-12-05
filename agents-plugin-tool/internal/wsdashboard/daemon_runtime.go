@@ -94,6 +94,9 @@ func (d *Daemon) agentChanged(replyID, _ string) {
 // per-slot plan usage detection whenever account credentials or active slots
 // change (D11/D13).
 func (d *Daemon) accountChanged() {
+	if d.accountChangedHook != nil {
+		d.accountChangedHook()
+	}
 	if d.planUsage != nil {
 		d.planUsage.invalidateSlots()
 	}

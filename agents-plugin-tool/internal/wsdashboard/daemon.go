@@ -170,6 +170,8 @@ type DaemonOptions struct {
 	// the local-only audit routes and rail event (ephemeral_calls.go); nil
 	// hides the surface and returns 404 on its routes.
 	EphemeralCalls EphemeralCallLogSource
+	// AccountChanged invalidates processes bound to account credentials.
+	AccountChanged func()
 	// CardBound reports whether replyID is bound to a subordinate whiteboard
 	// agent card whose Record.Parent stays unset; nil defaults to false.
 	CardBound func(replyID string) bool
@@ -695,9 +697,10 @@ type Daemon struct {
 	boardAudits       boardAuditHub
 	// ephemeralCalls is the in-memory EphemeralPool call log source, nil when
 	// not wired (ephemeral_calls.go).
-	ephemeralCalls   EphemeralCallLogSource
-	fullStopMu       sync.Mutex
-	fullStopAccepted bool
+	accountChangedHook func()
+	ephemeralCalls     EphemeralCallLogSource
+	fullStopMu         sync.Mutex
+	fullStopAccepted   bool
 	// holderTrace is GET /holders/metrics's in-memory sample ring
 	// (holders_metrics.go).
 	holderTrace holderTrace

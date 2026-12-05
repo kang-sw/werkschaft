@@ -227,6 +227,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		holders:                    opts.Holders,
 		boardAuditBackend:          opts.BoardAudit,
 		ephemeralCalls:             opts.EphemeralCalls,
+		accountChangedHook:         opts.AccountChanged,
 		hireNow:                    opts.hireNow,
 		auth:                       localhostAuth{now: opts.authNow},
 		clipboard:                  opts.clipboard,

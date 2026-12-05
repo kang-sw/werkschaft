@@ -271,9 +271,10 @@ func dashboardCommand(args []string) {
 		}
 	}
 	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
-		Backends:           poolBackends,
-		ResolveAccountSlot: agents.ResolveEphemeralAccountSlot,
-		ScratchRoot:        companionScratchRoot(dir, logw),
+		Backends:            poolBackends,
+		ResolveAccountSlot:  agents.ResolveEphemeralAccountSlot,
+		ActiveAccountSlotID: func(harness string) string { id, _ := accountSlots.ActiveSlotState(harness); return id },
+		ScratchRoot:         companionScratchRoot(dir, logw),
 	})
 	if stage, err := mcp.PackagedCompactionSummaryStage(); err != nil {
 		fmt.Fprintf(logw, "dashboard: compaction summary resource unavailable: %v\n", err)
@@ -393,6 +394,7 @@ func dashboardCommand(args []string) {
 		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
+		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnCacheGC: func(ctx context.Context) {
 			agents.SweepClosedNativeDiscards(ctx)
