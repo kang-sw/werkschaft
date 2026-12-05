@@ -1706,11 +1706,14 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	cut.Meta = cutMeta
 
 	started := false
+	var old Record
 	err = c.sendStandalonePrompt(false, func() error {
 		started = true
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart, Trigger: trigger})
 
+		// A pooled summary may outlive the old process's first SessionID event.
+		old = c.record()
 		if err := c.retireCompactionProcess(); err != nil {
 			return fmt.Errorf("retire session holder: %w", err)
 		}
@@ -1855,6 +1858,9 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 		}
 		return false, err
+	}
+	if old.SessionID != "" && old.SessionID != c.record().SessionID {
+		c.r.discardRotatedNativeSession(old.ReplyID, old.Backend, old.SessionID, old.AccountSlotID)
 	}
 	return true, nil
 }
