@@ -921,5 +921,5 @@ hit.click();
 const card = h.content.querySelector("[data-settings-search-target='appearance-weather']");
 assert.ok(card);
 assert.ok(card.focused > 0);
-assert.equal(card.querySelector(".weather-status").textContent, readLocale("en")["js.weather.unavailable"]);
+assert.equal(card.querySelector(".weather-status").textContent, readLocale("en")["js.settings.weather.unavailable"]);
 });
