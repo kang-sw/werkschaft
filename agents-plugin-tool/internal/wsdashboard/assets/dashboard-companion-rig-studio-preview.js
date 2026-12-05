@@ -133,7 +133,7 @@
         rig.frame(inputs => playback.eval(total, inputs, { scrub: true, legacy }).sources, {
           total, dt, scrub: true, targets: getNeutralBaseTargets(),
           continuity: {
-            key: playback, inputs: getNeutralBaseTargets(), time: total, duration: playback.info.duration / 1000,
+            periodic: playback.periodic, key: playback, inputs: getNeutralBaseTargets(), time: total, duration: playback.info.duration / 1000,
             loop: Array.isArray(playback.info.loop) ? playback.info.loop.map(t => t / 1000) : null,
             at: (t, inputs) => playback.eval(t, inputs, { scrub: true, legacy }).sources
           }

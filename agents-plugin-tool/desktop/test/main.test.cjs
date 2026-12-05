@@ -144,7 +144,7 @@ test('caps: base features, speech only when loaded, frozen', () => {
   const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'darwin' });
   assert.deepEqual({ ...caps, features: [...caps.features] }, {
     shell: 'electron', platform: 'darwin', apiVersion: 1, shellVersion: '0.1.0',
-    features: ['browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1'],
+    features: ['browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1', 'meeting-recording.v1'],
   });
   assert.ok(policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' }).features.includes('titlebar.v1'));
   assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
@@ -181,7 +181,7 @@ test('initAnswer: only the pinned dashboard top frame, secondaries get the marke
   assert.equal(policy.initAnswer({ ...base, frameUrl: 'http://127.0.0.1:39418/' }), null);
   assert.equal(policy.initAnswer({ ...base, frameUrl: `${FILE_BASE}/index.html` }), null);
   assert.equal(policy.initAnswer({ ...base, frameUrl: 'http://user@127.0.0.1:39417/' }), null);
-  assert.deepEqual(policy.initAnswer({ ...base, isMainWindow: false, isSecondaryWindow: true }), { origin: PIN, secondary: true, audioDuck: false });
+  assert.deepEqual(policy.initAnswer({ ...base, isMainWindow: false, isSecondaryWindow: true }), { origin: PIN, secondary: true, meetingRecording: true, audioDuck: false });
   assert.equal(policy.initAnswer({ ...base, isMainWindow: false }), null, 'a card or unknown webContents');
 });
 
@@ -650,7 +650,7 @@ test('audio duck frame policy admits tracked secondary top frames at the pin onl
     assert.equal(policy.isAudioDuckFrame({ ...base, ...change }), false);
   }
   const caps = policy.buildCaps({ shellVersion: '1', apiVersion: 1, audioDuck: true });
-  assert.deepEqual(policy.initAnswer({ ...base, caps }), { origin: PIN, secondary: true, audioDuck: true });
+  assert.deepEqual(policy.initAnswer({ ...base, caps }), { origin: PIN, secondary: true, meetingRecording: true, audioDuck: true });
 });
 
 

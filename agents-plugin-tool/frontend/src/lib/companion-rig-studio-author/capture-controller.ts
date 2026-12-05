@@ -5,6 +5,7 @@ import type { QuadCaptureResult } from "./quad-capture.ts";
 import type { StudioCaptureMetadata } from "./studio-context-chip.ts";
 import { studioText } from "./inspector.ts";
 import { STUDIO_PREVIEW_MAX_AGE_MS } from "./preview.ts";
+import { getStudioPopoverLayer } from "./popover.ts";
 
 export const CAPTURE_TEXT = {
   with_props: "js.companion.rig_studio.capture.with_props",
@@ -119,24 +120,9 @@ export function mountStudioCapture(S: StudioBridge, options: {
   const main = doc.getElementById("btnQuadCapture") as HTMLButtonElement | null;
   const caret = doc.getElementById("btnQuadCaptureMenu");
   const menu = doc.getElementById("studioCaptureMenu");
-  // Escape the viewport toolbar's scrolling clip and keep the menu beside its split button.
-  if (menu) doc.body.append(menu);
-  const hideMenu = () => { if (menu) menu.hidden = true; caret?.setAttribute("aria-expanded", "false"); };
-  caret?.addEventListener("click", () => {
-    if (!menu) return;
-    menu.hidden = !menu.hidden; caret.setAttribute("aria-expanded", String(!menu.hidden));
-    if (!menu.hidden) {
-      const anchor = (caret.parentElement ?? caret).getBoundingClientRect();
-      menu.style.left = Math.max(8, Math.min(anchor.left, doc.documentElement.clientWidth - menu.offsetWidth - 8)) + "px";
-      menu.style.top = anchor.bottom + 5 + "px";
-    }
-  });
-  doc.defaultView?.addEventListener("resize", hideMenu);
-  doc.addEventListener("scroll", hideMenu, true);
-  doc.addEventListener("keydown", event => { if (event.key === "Escape") hideMenu(); });
-  doc.addEventListener("click", event => {
-    if (event.target instanceof Node && !caret?.contains(event.target) && !menu?.contains(event.target)) hideMenu();
-  });
+  // The shared popover layer escapes the clipped viewport and owns dismissal.
+  const popover = caret && menu ? getStudioPopoverLayer(doc).register({ anchor: caret, panel: menu, align: "end" }) : null;
+  const hideMenu = () => popover?.close();
   let work: Promise<void> = Promise.resolve();
   const enqueue = (command?: StudioCaptureCommand) => {
     const packId = S.state.packInfo?.id, replyId = options.replyId();
@@ -151,8 +137,9 @@ export function mountStudioCapture(S: StudioBridge, options: {
         if (!valid()) return;
         const input = S.stage?.getCaptureInputs?.();
         if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
+        const labels = [CAPTURE_TEXT.current, CAPTURE_TEXT.front, CAPTURE_TEXT.side, CAPTURE_TEXT.top, CAPTURE_TEXT.no_props].map(key => studioText(key)) as [string, string, string, string, string];
         const result = await captureSequence(input, { ...command, evaluator: options.evaluator?.(), packId, hideProps, document: doc, clipKey: S.getSelectedItem()?.clip?.key,
-          playheadS: S.state.playTime, labels: [CAPTURE_TEXT.current, CAPTURE_TEXT.front, CAPTURE_TEXT.side, CAPTURE_TEXT.top, CAPTURE_TEXT.no_props].map(key => studioText(key)) as [string, string, string, string, string] });
+          playheadS: S.state.playTime, labels });
         if (!valid()) return;
         if (!manual || studioChatAvailable(doc, replyId)) {
           try {
@@ -161,7 +148,9 @@ export function mountStudioCapture(S: StudioBridge, options: {
             options.captured(metadata);
             if (!manual) return;
             const frame = studioChatAvailable(doc, replyId);
-            if (frame) { frame.contentWindow!.postMessage({ wsCompanionCompact: "attach-ref", filename: metadata.filename, url: metadata.attachment_url }, location.origin); return; }
+            // A single 4-View composite carries its tile captions so the composer can show it as a captioned card.
+            const views = result.mode === "single" && result.view === "quad" ? labels.slice(0, 4) : undefined;
+            if (frame) { frame.contentWindow!.postMessage({ wsCompanionCompact: "attach-ref", filename: metadata.filename, url: metadata.attachment_url, views }, location.origin); return; }
           } catch (error) {
             if (!manual) {
               // A different connected tab may have claimed this broadcast first.

@@ -113,8 +113,8 @@ function makeStudioDomHarness() {
     "studioError", "studioErrorTitle", "studioErrorBody", "studioErrorPacks",
     "studioWork", "railScroll", "railFootL", "railFootR",
     "vp", "studioCanvas", "studioOverlay", "vpHint", "vpLoading", "toast",
-    "segModes", "segSlot", "segProp", "segTheme", "btnCamReset",
-    "btnPlay", "btnLoop", "tlTime", "pSpeed", "vSpeed", "pDur", "vDur", "pEase", "vEase",
+    "segModes", "segSlot", "segProp", "btnThemeToggle", "btnCamReset",
+    "btnPlay", "btnLoop", "tlTime", "pDur", "vDur", "pEase", "vEase",
     "btnSnap", "track", "ruler", "lane", "playhead",
     "inspHead", "inspBody", "expoStrip", "tabBadge",
     "exportScrim", "mdTitle", "mdPre", "mdDownload", "mdCopy", "mdClose",
@@ -423,10 +423,15 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
 
 test("P1-1 CSS: WebGL-overlapping rig-studio floating controls remove backdrop-filter", () => {
   const css = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio.css"), "utf8");
-  assert.doesNotMatch(css, /backdrop-filter\s*:/);
-  assert.match(css, /\.rs-seg\s*\{[^}]*background:\s*var\(--wb-card\)/);
+  const layout = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-layout.css"), "utf8");
+  assert.doesNotMatch(css + layout, /backdrop-filter\s*:/);
+  // Segments sit on the opaque toolbar/popover surfaces; the bar itself is an opaque card.
+  assert.match(css, /\.rs-seg\s*\{[^}]*background:\s*var\(--wb-well\)/);
   assert.match(css, /\.rs-seg-btn\s*\{[^}]*background:\s*var\(--wb-card\)/);
-  assert.match(css, /\.rs-hint\s*\{[^}]*background:\s*var\(--wb-card\)/);
+  assert.match(layout, /\.rs-vp-bar\s*\{[^}]*background:\s*var\(--wb-card\)/);
+  assert.match(layout, /\.rs-pop\s*\{[^}]*background:\s*var\(--wb-card\)/);
+  // The bottom-left hint is plain dim text and never intercepts the stage.
+  assert.match(css, /\.rs-hint\s*\{[^}]*pointer-events:\s*none/);
   assert.match(css, /\.rs-playhead\s*\{[^}]*will-change:\s*transform/);
 });
 

@@ -2,6 +2,18 @@ import type { StudioBridge } from "./bridge.ts";
 import { groupTimeline } from "./timeline.ts";
 import { studioButton } from "./inspector.ts";
 
+/** Horizontal inset (px) of #ruler/#lane inside #track; mirrors `--rs-track-inset` in the
+ * layout stylesheet. Ticks, markers and the playhead all position inside the inset lane. */
+export const STUDIO_TRACK_INSET_PX = 44;
+
+/** Marker placement in lane space: the true time percentage (no edge clamp — the inset
+ * absorbs the label) plus the label half-width used for row stacking. */
+export function studioMarkerGeometry(atS: number, duration: number, laneWidth: number, marked: boolean) {
+  const pct = Math.max(0, Math.min(100, atS / Math.max(.01, duration) * 100));
+  const half = marked ? 42 : 26;
+  return { pct, half, x: pct / 100 * laneWidth };
+}
+
 /** Time markers share the full-width classic lane; retime uses the same authoring transaction. */
 export function renderAuthoringTimeline(S: StudioBridge, seek: (atS: number) => void,
   retime: (toS: number, fromS: number) => void, locks: readonly { key_id: string; at_s: number }[]) {
@@ -15,11 +27,11 @@ export function renderAuthoringTimeline(S: StudioBridge, seek: (atS: number) => 
     const button = studioButton((locked ? "◆ " : "") + group.atS.toFixed(2) + "s" +
       (group.marks.length ? " · " + group.marks.map(mark => mark.name).join(" · ") : ""),
       () => { if (!moved) seek(group.atS); }, "rs-kfc rsa-marker");
-    const x = group.atS / Math.max(.01, duration) * width, half = group.marks.length ? 42 : 26;
+    const { pct, half, x } = studioMarkerGeometry(group.atS, duration, width, group.marks.length > 0);
     let row = ends.findIndex(end => end + 4 <= x - half);
     if (row < 0) row = ends.length;
     ends[row] = x + half;
-    button.style.left = `clamp(${half + 2}px, ${(group.atS / Math.max(.01, duration) * 100).toFixed(2)}%, calc(100% - ${half + 2}px))`;
+    button.style.left = pct.toFixed(2) + "%";
     button.style.top = row * 21 + "px"; button.style.width = half * 2 + "px";
     button.title = button.textContent || ""; button.dataset.at = String(group.atS);
     button.dataset.locked = String(!!locked);

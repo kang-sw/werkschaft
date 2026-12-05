@@ -176,10 +176,12 @@ async function studio(context, pack, original, errors) {
     await page.waitForFunction(() => window.WsRigStudio?.getStageDebug()?.ready, null, { timeout: 45000 });
     await page.locator('[data-deck-key="' + v2Key + '"]').click();
     assert.equal(await page.locator('#studioForkBanner').isVisible(), false);
+    await page.locator('#btnDrawerMore').click();
     assert.equal(await page.locator('#v2SourceBtn').isEnabled(), true);
     await page.locator('#v2SourceBtn').click();
     assert.deepEqual(JSON.parse(await page.locator('#v2SourceArea').inputValue()), v2);
-    await page.locator('#v2SourceBtn').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#v2SourcePop').isHidden(), true);
     const lane = await page.locator('#lane').boundingBox();
     assert.ok(lane?.width > 0);
     await page.mouse.click(lane.x + lane.width * 0.43, lane.y + lane.height / 2);

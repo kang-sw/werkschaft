@@ -8,7 +8,7 @@ import type { Translate } from "./ui-strings.ts";
 export interface ChatData { contacts: ContactSession[]; hosts: HostRecord[]; }
 export function receiptText(message: ChatMessage, contacts: ContactSession[], t: Translate): string {
   return message.receipts.flatMap((r) => {
-    if (r.status === "rejected") return [r.reason === "transport_unavailable" ? `${t("연결 끊김")} · ${t("재연결 중")}` : t("전달 거부됨")];
+    if (r.status === "rejected") return [r.reason === "transport_unavailable" ? `${t("전달 거부됨")} · ${t("연결 끊김")} · ${t("다시 시도")}` : t("전달 거부됨")];
     if (memberContact(r, contacts)?.delivery_mode !== "manual-poll") return [];
     return [t(r.status === "consumed_by_cli" ? "CLI 수신 확인" : "대기열 보관 · 미수신")];
   }).filter((v, i, a) => a.indexOf(v) === i).join(" · ");

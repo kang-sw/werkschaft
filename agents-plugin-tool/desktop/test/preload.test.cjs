@@ -402,3 +402,16 @@ test('secondary exposes only audio duck after the origin, top-frame and login ga
   }
   assert.equal(load({ init: { ...init, audioDuck: false } }).exposed.werkschaftAudioDuck, undefined);
 });
+
+test('meeting recording is frozen, capability gated, and sends only operation and token', async () => {
+  assert.equal(load().exposed.werkschaftMeetingRecording, undefined);
+  const h = load({ init: { origin: ORIGIN, caps: { ...CAPS, features: [...CAPS.features, 'meeting-recording.v1'] } } });
+  const api = h.exposed.werkschaftMeetingRecording;
+  assert.ok(Object.isFrozen(api));
+  await api.start(); await api.heartbeat(7); await api.stop(7);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.invoked.slice(-3))), [
+    ['ws:meeting-recording', { op: 'start' }],
+    ['ws:meeting-recording', { op: 'heartbeat', token: 7 }],
+    ['ws:meeting-recording', { op: 'stop', token: 7 }],
+  ]);
+});

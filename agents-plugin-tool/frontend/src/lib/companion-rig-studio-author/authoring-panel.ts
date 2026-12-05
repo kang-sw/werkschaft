@@ -61,7 +61,14 @@ export const AUTHORING_TEXT = {
   lock_drift: "js.companion.rig_studio.authoring.lock_drift",
   restore_locked: "js.companion.rig_studio.authoring.restore_locked",
   invalid_operation: "js.companion.rig_studio.authoring.invalid_operation",
+  sec_bone: "js.companion.rig_studio.authoring.sec_bone",
+  sec_keyframe: "js.companion.rig_studio.authoring.sec_keyframe",
+  no_key: "js.companion.rig_studio.authoring.no_key",
+  lock_open: "js.companion.rig_studio.authoring.lock_open",
+  lock_closed: "js.companion.rig_studio.authoring.lock_closed",
 } as const;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const TRASH_PATH = "M2.5 4h9M5.5 4V2.5h3V4M3.8 4l.5 8h5.4l.5-8M6 6v4M8 6v4";
 const easingLabels = {
   linear: "js.companion.rig_studio.authoring.easing_linear",
   ease_in: "js.companion.rig_studio.authoring.easing_ease_in",
@@ -73,32 +80,40 @@ const easingLabels = {
 } as const;
 type TextKey = keyof typeof AUTHORING_TEXT;
 type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
+interface ButtonOptions { mutate?: boolean; needsKey?: boolean; atPlayhead?: boolean; glyph?: string; cls?: string }
 
-/** Owns only its two roots. sync patches controls without replacing focused DOM. */
+/** Owns the Inspector authoring root and binds the drawer header's sole Key (#btnAddKey)
+ * and Lock (#btnLockKey) buttons; the Inspector shows lock state as a read-only badge.
+ * sync patches controls without replacing focused DOM. */
 export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActions, doc: Document = document) {
-  const pane = doc.getElementById("studioInspectorPane"), drawer = doc.getElementById("studioDrawer");
-  if (!pane || !drawer) return { sync() {}, notice(_text: string, _restore?: () => void) {}, dispose() {} };
+  const pane = doc.getElementById("studioInspectorPane");
+  if (!pane) return { sync() {}, notice(_text: string, _restore?: () => void) {}, dispose() {} };
   const text = (key: TextKey) => studioText(AUTHORING_TEXT[key]);
   const node = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", value?: string) => {
     const el = doc.createElement(tag); el.className = cls;
     if (value !== undefined) el.textContent = value;
     return el;
   };
-  const inspector = node("section", "rsa-authoring"), timeline = node("section", "rsa-authoring rsa-authoring-timeline");
-  inspector.id = "studioAuthoringInspector"; timeline.id = "studioAuthoringTimeline";
+  const section = (title: TextKey) => {
+    const sec = node("div", "rs-insp-sec"), head = node("div", "rs-insp-sec-h");
+    head.append(node("span", "rs-sec-t", text(title))); sec.append(head); inspector.append(sec);
+    return { sec, head };
+  };
+  const inspector = node("section", "rsa-authoring");
+  inspector.id = "studioAuthoringInspector";
   const properties = doc.getElementById("studioInspectorProperties");
   if (properties) properties.prepend(inspector);
   else {
     const header = pane.querySelector(".rs-inspector-header");
     if (header) header.after(inspector); else pane.append(inspector);
   }
-  drawer.prepend(timeline);
+  const keyButton = doc.getElementById("btnAddKey") as HTMLButtonElement | null;
+  const lockButton = doc.getElementById("btnLockKey") as HTMLButtonElement | null;
   const disposers: (() => void)[] = [];
   const listen = (el: HTMLElement, event: string, run: () => void) => {
     el.addEventListener(event, run); disposers.push(() => el.removeEventListener(event, run));
   };
-  const mutations: Control[] = [], poseMutations: Control[] = [], selectedOnly: Control[] = [], locks: HTMLButtonElement[] = [];
-  const badges: HTMLElement[] = [], notices: { root: HTMLElement; message: HTMLElement; restore: HTMLButtonElement }[] = [];
+  const mutations: Control[] = [], poseMutations: Control[] = [], selectedOnly: Control[] = [];
   let restoreAction: (() => void) | undefined;
   const enabled = () => S.getSelectedItem()?.kind === "clip-v2" && S.state.drawerMode === "timeline-v2";
   const invoke = (action: () => void, mutate = true, needsKey = false, atPlayhead = false) => {
@@ -108,23 +123,32 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
     try { action(); } catch { notice(text("invalid_operation")); }
     sync();
   };
-  const button = (root: HTMLElement, key: TextKey, run: () => void, mutate = true, needsKey = false, atPlayhead = false) => {
-    const el = node("button", "rsa-authoring-button", text(key)); el.type = "button"; el.dataset.action = key;
-    root.append(el); listen(el, "click", () => invoke(run, mutate, needsKey, atPlayhead));
+  const bind = (el: HTMLButtonElement, key: TextKey, run: () => void, { mutate = true, needsKey = false, atPlayhead = false }: ButtonOptions) => {
+    el.dataset.action = key;
+    listen(el, "click", () => invoke(run, mutate, needsKey, atPlayhead));
     if (mutate) (atPlayhead ? poseMutations : mutations).push(el);
     if (needsKey) selectedOnly.push(el);
     return el;
+  };
+  const button = (root: HTMLElement, key: TextKey, run: () => void, opts: ButtonOptions = {}) => {
+    const el = node("button", opts.cls ?? "rsa-authoring-button", opts.glyph ?? text(key)); el.type = "button";
+    if (opts.glyph !== undefined) { el.title = text(key); el.setAttribute("aria-label", text(key)); }
+    root.append(el);
+    return bind(el, key, run, opts);
   };
   const label = (root: HTMLElement, key: TextKey, input: HTMLElement) => {
     const el = node("label", "rsa-authoring-field");
     el.append(node("span", "", text(key)), input); root.append(el);
   };
+
+  // Section: selected bone / prop
+  const boneSec = section("sec_bone").sec;
   const bone = node("select"); bone.id = "studioAuthoringBone";
   const fullPose = node("option", "", text("full_pose")); fullPose.value = ""; bone.append(fullPose);
   const boneOptions = HUMANOID_BONES.map(name => {
     const option = node("option", "", name); option.value = name; bone.append(option); return option;
   });
-  label(inspector, "bone", bone);
+  label(boneSec, "bone", bone);
   listen(bone, "change", () => {
     const name = bone.value;
     if (name && !actions.state().bones.includes(name)) { sync(); return; }
@@ -162,37 +186,28 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
       };
       listen(range, "input", () => edit(range)); listen(number, "change", () => edit(number));
     }
-    inspector.append(group); return group;
+    boneSec.append(group); return group;
   };
   const rotation = vector(false), position = vector(true);
-  const autoKey = node("input"); autoKey.type = "checkbox"; autoKey.checked = false; autoKey.id = "studioAuthoringAutoKey";
-  label(inspector, "auto_key", autoKey);
-  listen(autoKey, "change", () => {
-    if (!actions.state().readOnly) invoke(() => actions.autoKey(autoKey.checked), false);
+  const autoRow = node("label", "rs-row-sw"), autoKey = node("button", "rs-switch");
+  autoKey.type = "button"; autoKey.id = "studioAuthoringAutoKey";
+  autoKey.setAttribute("role", "switch"); autoKey.setAttribute("aria-checked", "false");
+  autoRow.htmlFor = autoKey.id; autoRow.append(node("span", "", text("auto_key")), autoKey); boneSec.append(autoRow);
+  listen(autoKey, "click", () => {
+    const state = actions.state();
+    if (!state.readOnly) invoke(() => actions.autoKey(!state.autoKey), false);
   });
-  const keyAndLock = (root: HTMLElement) => {
-    const row = node("div", "rsa-authoring-actions"); root.append(row);
-    button(row, "key", () => actions.key(), true, false, true).title = text("key") + " (K)";
-    // Lock is independent of Key; the controller commits a dirty draft if needed.
-    const lock = node("button", "rsa-authoring-button", text("lock")); lock.type = "button"; lock.dataset.action = "lock";
-    row.append(lock); locks.push(lock);
-    listen(lock, "click", () => {
-      const state = actions.state();
-      if (!enabled() || state.readOnly || (!state.selectedKeyId && !state.dirty)) return;
-      try { actions.lock(); } catch { notice(text("invalid_operation")); } sync();
-    });
-    const badge = node("span", "rsa-authoring-dirty", text("dirty")); badge.hidden = true; badges.push(badge); row.append(badge);
-  };
-  keyAndLock(inspector); keyAndLock(timeline);
-  const tools = node("div", "rsa-authoring-actions"); timeline.append(tools);
-  button(tools, "previous", () => actions.previous(), false);
-  button(tools, "next", () => actions.next(), false);
-  button(tools, "duplicate", () => actions.duplicate(), true, true);
-  button(tools, "delete", () => actions.delete(), true, true);
-  button(tools, "seam", () => actions.seam());
-  const timing = node("div", "rsa-authoring-actions"); timeline.append(timing);
+
+  // Section: selected keyframe — lock badge, navigation/time, easing, key CRUD.
+  const { sec: keySec, head: keyHead } = section("sec_keyframe");
+  const badge = node("span", "rs-lock-badge"); badge.id = "studioLockBadge"; badge.setAttribute("role", "status");
+  keyHead.append(badge);
+  const empty = node("div", "rs-insp-empty", text("no_key")); keySec.append(empty);
+  const nav = node("div", "rsa-kf-nav"); keySec.append(nav);
+  button(nav, "previous", () => actions.previous(), { mutate: false, glyph: "‹", cls: "rs-ib" });
   const retime = node("input"); retime.type = "number"; retime.min = "0"; retime.step = "0.001"; retime.id = "studioAuthoringRetime";
-  label(timing, "retime", retime); mutations.push(retime); selectedOnly.push(retime);
+  retime.setAttribute("aria-label", text("retime")); retime.title = text("retime");
+  nav.append(retime); mutations.push(retime); selectedOnly.push(retime);
   listen(retime, "change", () => {
     const value = retime.valueAsNumber, duration = actions.state().duration;
     if (!retime.value.trim() || !Number.isFinite(value) || value < 0 || (duration !== undefined && value > duration)) {
@@ -200,37 +215,57 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
     }
     invoke(() => actions.retime(value), true, true);
   });
+  button(nav, "next", () => actions.next(), { mutate: false, glyph: "›", cls: "rs-ib" });
   const easing = node("select"); easing.id = "studioAuthoringEasing";
   for (const [value, key] of Object.entries(easingLabels)) {
     const option = node("option", "", studioText(key)); option.value = value; easing.append(option);
   }
-  label(timing, "easing", easing); mutations.push(easing); selectedOnly.push(easing);
+  label(keySec, "easing", easing); mutations.push(easing); selectedOnly.push(easing);
   listen(easing, "change", () => {
     if (Object.hasOwn(easingLabels, easing.value)) invoke(() => actions.easing(easing.value), true, true);
   });
-  for (const root of [inspector, timeline]) {
-    const box = node("div", "rsa-authoring-notice"), message = node("span"), restore = node("button", "rsa-authoring-button", text("restore_locked"));
-    box.hidden = true; box.setAttribute("role", "status"); box.setAttribute("aria-live", "polite");
-    restore.type = "button"; restore.hidden = true;
-    listen(restore, "click", () => {
-      if (actions.state().readOnly || !restoreAction) return;
-      try { restoreAction(); notice(""); } catch { notice(text("invalid_operation")); } sync();
+  const tools = node("div", "rsa-kf-acts"); keySec.append(tools);
+  button(tools, "duplicate", () => actions.duplicate(), { needsKey: true, cls: "rs-btn" });
+  button(tools, "seam", () => actions.seam(), { cls: "rs-btn" });
+  const del = button(tools, "delete", () => actions.delete(), { needsKey: true, glyph: "", cls: "rs-ib rs-danger" });
+  const trash = doc.createElementNS(SVG_NS, "svg"), trashPath = doc.createElementNS(SVG_NS, "path");
+  trash.setAttribute("class", "rs-ic"); trash.setAttribute("viewBox", "0 0 14 14"); trash.setAttribute("aria-hidden", "true");
+  trashPath.setAttribute("d", TRASH_PATH); trash.append(trashPath); del.append(trash);
+  const dirtyBadge = node("span", "rsa-authoring-dirty", text("dirty")); dirtyBadge.hidden = true; keySec.append(dirtyBadge);
+  const box = node("div", "rsa-authoring-notice"), message = node("span"), restore = node("button", "rsa-authoring-button", text("restore_locked"));
+  box.hidden = true; box.setAttribute("role", "status"); box.setAttribute("aria-live", "polite");
+  restore.type = "button"; restore.hidden = true;
+  listen(restore, "click", () => {
+    if (actions.state().readOnly || !restoreAction) return;
+    try { restoreAction(); notice(""); } catch { notice(text("invalid_operation")); } sync();
+  });
+  box.append(message, restore); keySec.append(box);
+
+  // Drawer header: the only Key and Lock controls. Lock is independent of Key; the
+  // controller commits a dirty draft if needed.
+  if (keyButton) bind(keyButton, "key", () => actions.key(), { atPlayhead: true });
+  if (lockButton) {
+    lockButton.dataset.action = "lock";
+    listen(lockButton, "click", () => {
+      const state = actions.state();
+      if (!enabled() || state.readOnly || (!state.selectedKeyId && !state.dirty)) return;
+      try { actions.lock(); } catch { notice(text("invalid_operation")); } sync();
     });
-    box.append(message, restore); root.append(box); notices.push({ root: box, message, restore });
   }
+
   const setValue = (input: HTMLInputElement | HTMLSelectElement, value: string) => {
     if (doc.activeElement !== input && input.value !== value) input.value = value;
   };
-  function notice(value: string, restore?: () => void) {
-    restoreAction = restore;
-    for (const box of notices) {
-      if (box.message.textContent !== value) box.message.textContent = value;
-      box.root.hidden = !value; box.restore.hidden = !restore; box.restore.disabled = actions.state().readOnly;
-    }
+  function notice(value: string, restoreWith?: () => void) {
+    restoreAction = restoreWith;
+    if (message.textContent !== value) message.textContent = value;
+    box.hidden = !value; restore.hidden = !restoreWith; restore.disabled = actions.state().readOnly;
   }
   function sync() {
     const state = actions.state(), visible = enabled();
-    inspector.hidden = timeline.hidden = !visible;
+    inspector.hidden = !visible;
+    if (keyButton) keyButton.hidden = !visible;
+    if (lockButton) lockButton.hidden = !visible;
     if (!visible) return;
     const available = new Set(state.bones);
     for (const option of boneOptions) option.disabled = !available.has(option.value);
@@ -253,18 +288,30 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
         setValue(input, String(value));
       }
     }
-    autoKey.checked = state.autoKey; autoKey.disabled = state.readOnly;
-    for (const badge of badges) badge.hidden = !state.dirty;
-    for (const lock of locks) {
-      lock.disabled = state.readOnly || (!state.selectedKeyId && !state.dirty);
-      const caption = text((state.dirty ? state.poseLocked ?? state.locked : state.locked) ? "unlock" : "lock");
-      if (lock.textContent !== caption) lock.textContent = caption;
-      lock.setAttribute("aria-pressed", String(state.dirty ? state.poseLocked ?? state.locked : state.locked));
+    autoKey.setAttribute("aria-checked", String(state.autoKey)); autoKey.disabled = state.readOnly;
+    dirtyBadge.hidden = !state.dirty;
+    const locked = state.dirty ? state.poseLocked ?? state.locked : state.locked;
+    if (lockButton) {
+      lockButton.disabled = state.readOnly || (!state.selectedKeyId && !state.dirty);
+      lockButton.title = text(locked ? "unlock" : "lock");
+      lockButton.setAttribute("aria-pressed", String(locked));
+      lockButton.classList.toggle("rs-on", locked);
     }
+    const caption = text(locked ? "lock_closed" : "lock_open");
+    if (badge.textContent !== caption) badge.textContent = caption;
+    badge.classList.toggle("rs-locked", locked);
+    empty.hidden = !!state.selectedKeyId;
     setValue(retime, String(state.atS)); retime.max = state.duration === undefined ? "" : String(state.duration);
     setValue(easing, state.easing);
-    for (const box of notices) box.restore.disabled = state.readOnly;
+    restore.disabled = state.readOnly;
   }
   sync();
-  return { sync, notice, dispose() { disposers.forEach(dispose => dispose()); inspector.remove(); timeline.remove(); } };
+  return {
+    sync, notice,
+    dispose() {
+      disposers.forEach(dispose => dispose()); inspector.remove();
+      if (keyButton) keyButton.hidden = true;
+      if (lockButton) lockButton.hidden = true;
+    },
+  };
 }

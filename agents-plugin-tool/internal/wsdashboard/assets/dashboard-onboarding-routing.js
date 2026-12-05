@@ -65,6 +65,14 @@
       rule: "mockup-writer -> design:*",
       tier: "medium",
       note: "js.onboarding.routing.sc.design.note"
+    },
+    {
+      id: "ops",
+      pill: "js.onboarding.routing.sc.ops.pill",
+      req: "ops-runner:small",
+      rule: "ops-runner -> ops:*",
+      tier: "small",
+      note: "js.onboarding.routing.sc.ops.note"
     }
   ];
 
