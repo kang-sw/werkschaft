@@ -439,8 +439,10 @@ async function checkDynamicRouting(ctx) {
 
     // A user node's primary caller drop clears the explicit pointer.
     await openEditor('[data-node=lead-explore]');
+    // Successful previews replace the edited control when rebuilding the inspector.
+    const primaryHarnessInput = await panel.locator('.prow select').first().elementHandle();
     await panel.locator('.prow select').first().selectOption('harness:claude');
-    await settle(250);
+    await primaryHarnessInput.waitForElementState('hidden');
     await drag(card.locator('[data-node=lead-explore]'), card.locator('[data-id=caller]'), {
       hold: async () => {
         assert.match(await card.locator('.dragtip').textContent(), /caller/i);
@@ -451,17 +453,20 @@ async function checkDynamicRouting(ctx) {
     const bypass = () => panel.locator('.tr-bare-bypass-chk');
     assert.equal(await bypass().isChecked(), false);
     assert.equal(await bypass().isEnabled(), true);
+    const bypassOffInput = await bypass().elementHandle();
     await bypass().check();
-    await settle(250);
+    await bypassOffInput.waitForElementState('hidden');
     assert.equal(await bypass().isChecked(), true);
+    const primarySizeInput = await panel.locator('.prow .sizesel').first().elementHandle();
     await panel.locator('.prow .sizesel').first().selectOption('medium');
-    await settle(250);
+    await primarySizeInput.waitForElementState('hidden');
     await save();
     proj = await view('project');
     assert.equal(proj.stored.nodes['lead-explore']['*'], '@caller.medium', 'toggle and size pin persist explicitly');
     await openEditor('[data-node=lead-explore]');
+    const bypassOnInput = await bypass().elementHandle();
     await bypass().uncheck();
-    await settle(250);
+    await bypassOnInput.waitForElementState('hidden');
     await save();
     proj = await view('project');
     assert.equal(proj.stored.nodes['lead-explore']['*'], undefined, 'toggle OFF omits the pointer');
@@ -488,12 +493,15 @@ async function checkDynamicRouting(ctx) {
     assert.doesNotMatch(await panel.locator('.tlines').textContent(), /codex\.|claude\.|gpt-|sonnet/);
 
     const defaultTarget = () => panel.locator('.prow select').first();
+    const primaryCallerInput = await defaultTarget().elementHandle();
     await defaultTarget().selectOption('lead:@lead');
-    await settle(250);
+    await primaryCallerInput.waitForElementState('hidden');
+    const leadSizeInput = await panel.locator('.prow .sizesel').first().elementHandle();
     await panel.locator('.prow .sizesel').first().selectOption('large');
-    await settle(250);
+    await leadSizeInput.waitForElementState('hidden');
+    const smallExceptionInput = await panel.locator('[data-exception=small] select').first().elementHandle();
     await panel.locator('[data-exception=small] select').first().selectOption('caller:@caller');
-    await settle(250);
+    await smallExceptionInput.waitForElementState('hidden');
     assert.equal(await card.locator('[data-node=implementer] .pin[data-selector=small]').count(), 1);
     assert.match(await panel.locator('[data-via="@lead"]').first().textContent(), /@lead/);
     assert.ok(await card.locator('.wire.explicit-lead').count());
@@ -502,8 +510,9 @@ async function checkDynamicRouting(ctx) {
     for (const kind of ['caller', 'lead']) for (const size of ['*', ...SIZES]) {
       assert.equal(await row('small').locator('option[value="@' + kind + '.' + size + '"]').count(), 1);
     }
+    const bareSmallInput = await row('small').locator('select').elementHandle();
     await row('small').locator('select').selectOption('@caller.medium');
-    await settle(250);
+    await bareSmallInput.waitForElementState('hidden');
     await drag(row('large').locator('[data-port]'), card.locator('[data-id="@lead"]'));
     await save();
     proj = await view('project', 'codex', 'claude');
@@ -529,8 +538,9 @@ async function checkDynamicRouting(ctx) {
     await openSettings();
     await setScope('project');
     await openEditor('[data-node=lead-explore]');
+    const xlargeExceptionInput = await panel.locator('[data-exception=xlarge] select').first().elementHandle();
     await panel.locator('[data-exception=xlarge] select').first().selectOption('lead:@lead');
-    await settle(250);
+    await xlargeExceptionInput.waitForElementState('hidden');
     await save();
     const roundTrip = (await view('project')).stored;
     assert.deepEqual(plain(roundTrip.nodes.implementer), exact.nodes.implementer);
