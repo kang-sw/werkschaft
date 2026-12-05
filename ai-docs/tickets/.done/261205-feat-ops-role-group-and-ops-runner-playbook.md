@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e49470e201f1830f
 sage-review-completeness-reviewed: e49470e201f1830f
+completed: 2026-12-06
 ---
 
 # Add an 8th Built-in Role Group `ops` and the Bundled `ops-runner` Playbook
@@ -378,6 +379,90 @@ the inventory pins must land together or the packaged-inventory tests fail.
    - Onboarding: `onboarding.test.cjs` (after the helper split) and
      `onboarding.browser.cjs` assert eight pills in `TierGroups` order;
      clicking `ops` shows `ops-runner:small` and `ops:*`.
+
+### Result (b1b44fa6ae) - 2026-12-06
+
+Implemented in `05bf682401`, `9b965530a7`, and `b1b44fa6ae`.
+
+- Added the eighth group, `ops`, and the small, non-delegating
+  `ops-runner` playbook. Its assignment permits command-produced outputs,
+  requires explicit commit/push instruction, and routes hand-edit fixes back
+  to the lead. Both hosted launch forms explicitly request
+  `workdir-write`; the native form requests host write permissions.
+- Registered the group and role in all compatibility maps. Tests cover
+  independent overrides, concrete traces, legacy same-name bundles and saves,
+  caller healing for cycles/eight-hop chains, and authored invalid edges.
+- Updated MCP descriptions, manifest, render/inventory assertions, onboarding
+  pills and interactions, and all three new keys in all 11 locales.
+- Recorded row 39 and the row 36 residual under owner exception `(2492)=a`.
+  No save rewrite, resolver algorithm change, or runtime authority change.
+- Extracted listing methods unchanged into `tier_routing_listing.go` after
+  the read-only caller audit; `tier_routing.go` is 40,691 bytes.
+  Moved onboarding test helpers unchanged into a sibling module. Adapted the
+  existing Python text fixture and three hosted manual snapshots to the
+  changed dispatch/guidance.
+
+Verification:
+
+- `go test -count=1 -short ./internal/wsi18n/... ./internal/wsconfig/...
+  ./internal/wsrsrc/... ./internal/wsagent/...`: pass.
+- `go test -count=1 -race -short -timeout 25m ./internal/wsconfig/...
+  ./internal/wsagent/... ./internal/wsrsrc/... ./internal/wsi18n/...`: pass.
+- `go test -count=1 -race -short -timeout 15m ./internal/mcp/...
+  -run 'Tier|PlaybookSpec|HarnessWording|Manifest|Locale|Keys'
+  -skip '^TestToolsGoldenParity$'`: pass.
+- `GOOS=windows go vet ./...`: pass.
+- `go test ./internal/wsdashboard
+  -run '^(TestHomeOnboardingContracts|TestOnboardingWizardBrowser)$'
+  -count=1 -v` with cached Playwright/Chromium: pass, including eight
+  pills and the Ops request/group detail.
+- `node --test internal/wsdashboard/testdata/onboarding.test.cjs`:
+  26 passing. `NODE_OPTIONS=--test-reporter=dot npm run --prefix frontend
+  verify`: pass. `python3 -m unittest discover agents-plugin-wsflow/tests`:
+  207 tests, three skips, pass.
+- Manifest regeneration/up-to-date checks, ws-toolgen `-check`, and
+  `python3 scripts/generate-package-assets.py --check` (tool module
+  directory): pass. Shipped-surface scan has no matches; enumeration search
+  contains the updated ops vocabulary. Changed source satisfies byte/LF
+  limits, adds no Go test sleeps, and leaves `go.mod` at `go 1.23.0`.
+- Removed temporary frontend dependencies and all 30 untracked generated
+  `.mjs` files after verification.
+
+Broader verification limits (kept outside this ticket's fixes):
+
+- The initial focused run exposed pre-existing
+  `TestToolsGoldenParity` inventory mismatch (162 golden versus 163
+  current; `studio.capture`). The parent explicitly required leaving that
+  entry unchanged. Only the two ops description edits landed in that golden.
+- Selecting only i18n tests with `-run` skipped package loader setup and
+  exposed the pre-existing nil-table panic. The parent required a full-package
+  run instead of changing the unrelated test; the full and race runs pass.
+- `go test -count=1 -short -skip '^TestToolsGoldenParity$'
+  ./internal/...` fails on untouched dashboard icon/gesture/blink pins
+  (`TestLucideIconsAreVendoredWithTheirLicense`,
+  `TestCompanionClickOnlyGesturesNeverDirected`,
+  `TestCompanionPackForRendererAndPersona`, `TestRailHarnessIcon`),
+  `wstestutil` debt/static guards (`TestTestwaitRatchet`,
+  `TestWindowsTestStaticGuards`), and the whiteboard
+  `TestPageSourceAssembly` viewer.css pin. MCP also reached its overall
+  ten-minute timeout while `TestLiveCloseLeavesLeaseAcquiredAfterGuardRead`
+  was running. The affected test/source paths are unchanged from the base.
+  Our stale hosted manual snapshots from that run were regenerated and
+  validated by the passing targeted race run. No broad-suite pass is claimed.
+
+Independent `code-review-lite` read the complete
+`e1c29bbb72c5273e2f626272de082426f0fbfdcf..b1b44fa6ae1bbee15b7aff36ffd114941351a240`
+diff and returned clean, with no Critical or Important findings. Complete
+artifact:
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/39cccb0d-01-findings.md`.
+The earlier fresh-read documentation audit's touched-scope trims were applied;
+unrelated existing prose suggestions were left outside this change.
+
+omitted: no linked visual reference to compare; no live child launch or push
+(the contract is covered by parser/render/Python assertions); the reviewer
+could not independently execute tests under its read-only harness and did not
+perform the separate Fit partition. No requested Lite source area was omitted.
+Branch and worktree retained; no push, merge, release, or worktree release.
 
 ## Verification Plan
 
