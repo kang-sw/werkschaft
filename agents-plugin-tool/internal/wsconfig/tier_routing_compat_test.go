@@ -74,9 +74,14 @@ func TestLegacyBundleNamedAfterANewGroupKeepsLoading(t *testing.T) {
 			if res := mustResolve(t, g, roleToken, "codex"); res.Bundle != c.group || res.Harness != "claude" {
 				t.Errorf("%s: stored role override = %+v, want the bundle", name, res)
 			}
-			// A per-size override leaves the packaged "*" parent in place.
+			// Original roles retain their parent; newly added roles preserve
+			// the stored user node's unspecified-size fallthrough.
 			g = groupGraph(t, `{"nodes":{"`+c.role+`":{"xlarge":"codex.xlarge"}},"bundles":{"`+c.group+`":`+bundle+`}}`)
-			if res := mustResolve(t, g, roleToken, "pi"); res.Bundle != "" || res.Trace() != roleToken+" -> "+c.group+":"+c.size+" -> "+c.size+" -> pi."+c.size {
+			wantTrace := roleToken + " -> " + c.group + ":" + c.size + " -> " + c.size + " -> pi." + c.size
+			if tierRolesAfterBundles[c.role] {
+				wantTrace = roleToken + " -> " + c.size + " -> pi." + c.size
+			}
+			if res := mustResolve(t, g, roleToken, "pi"); res.Bundle != "" || res.Trace() != wantTrace {
 				t.Errorf("%s: per-size override moved the packaged parent: %q %+v", name, res.Trace(), res)
 			}
 		}

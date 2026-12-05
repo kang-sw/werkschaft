@@ -511,3 +511,47 @@ test("saturation preserves every sample in a worklet frame straddling a seal", a
     await h.session.stop();
   }
 });
+
+for (const unload of [false, true]) {
+  test("A Stop -> B Start -> A late 410 ignores retired keepalive" + (unload ? " on unload" : ""), async () => {
+    const a = harness();
+    const response = deferred<Response>();
+    a.respond((call) => call.url.endsWith("/keepalive") ? response.promise :
+      Promise.resolve(json(call.url.endsWith("/start") ? { meeting_id: "meeting-A" } : { ok: true })));
+    await a.session.start();
+    a.clock.advance(MEETING_KEEPALIVE_MS);
+    const request = a.calls.find((call) => call.url.endsWith("/keepalive"))!;
+    assert.equal(request.init.signal?.aborted, false);
+    if (unload) a.session.pagehide();
+    else await a.session.stop();
+    assert.equal(request.init.signal?.aborted, true);
+    const b = harness();
+    await b.session.start();
+    const snapshots = a.snapshots.length;
+    response.resolve(json({ error: "meeting_ended" }, 410));
+    await settle();
+    assert.equal(a.snapshots.length, snapshots, "a retired response must publish no snapshots");
+    assert.equal(a.session.snapshot().state, "ended");
+    assert.equal(a.session.snapshot().error, null);
+    assert.equal(b.session.snapshot().state, "active");
+    assert.equal(b.tracks[0]!.stops, 0);
+    await b.session.stop();
+  });
+}
+
+test("failed Stop retains keepalive when the user resumes", async () => {
+  const h = harness();
+  let refused = true;
+  h.respond((call) => Promise.resolve(
+    call.url.endsWith("/start") ? json({ meeting_id: "meeting-1" }) :
+      call.url.endsWith("/stop") && refused ? json({ error: "upstream_error" }, 502) : json({ ok: true })));
+  await h.session.start();
+  await assert.rejects(h.session.stop(), /upstream_error/);
+  await h.session.resume();
+  assert.equal(h.session.snapshot().state, "active");
+  h.clock.advance(MEETING_KEEPALIVE_MS);
+  await settle();
+  assert.equal(h.calls.filter((call) => call.url.endsWith("/keepalive")).length, 1);
+  refused = false;
+  await h.session.stop();
+});

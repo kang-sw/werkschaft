@@ -90,7 +90,7 @@ func TestStrictSpawnTierScopesAndBareRouting(t *testing.T) {
 				for _, token := range tokens {
 					_, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "work", Tier: token, Authority: "read-only"})
 					agentRefused(t, err, http.StatusBadRequest, strings.TrimSpace(token), "agent.reject_bare_spawn_tier",
-						"explore:*", "triage:*", "implement:*", "orchestrate:*", "review:*", "critique:*", "design:*",
+						"explore:*", "triage:*", "implement:*", "orchestrate:*", "review:*", "critique:*", "design:*", "ops:*",
 						"agent.tiers", "codex.*", "claude.*", "agy.*", "werk.*", "@lead.*", "@lead."+wsconfig.NormalizedTier(token))
 				}
 				// Role routing still reaches project bare, and explicit lead bypasses it.

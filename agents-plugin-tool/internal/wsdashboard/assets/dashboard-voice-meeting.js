@@ -139,7 +139,7 @@
     var composer = opts.composer || doc.getElementById("composer"), mic = opts.button || doc.getElementById("cvox");
     if (!composer || !mic) return null;
     var indicator = opts.indicator || defaultIndicator;
-    var session = null, established = false, stopping = false, generation = 0, token = null, engaging = false;
+    var session = null, established = false, stopping = false, generation = 0, token = null, engaging = false, sessionGeneration = 0;
     var overlay = null, menu = null, notice = null, parts = {}, inert = [], menuGen = 0;
     var t = opts.t || function (key) { return wsT(labels[key]); };
     function eligible() {
@@ -236,7 +236,11 @@
       closeMenu();
       if (!session || stopping) return;
       stopping = true; clearIndicator(); update(session.snapshot());
-      session.stop().catch(function () { stopping = false; if (session) update(session.snapshot()); });
+      var current = session;
+      current.stop().catch(function () {
+        if (session !== current) return;
+        stopping = false; update(current.snapshot());
+      });
     }
     function start() {
       closeMenu();
@@ -245,11 +249,14 @@
       if (!chunker || !chunker.createMeetingSession) { showNotice("unavailable"); return; }
       if (win.WsVoiceInput && win.WsVoiceInput.hasActiveRecorderLock()) { showNotice("error"); return; }
       established = false;
-      session = chunker.createMeetingSession({
-        conversation: root.getAttribute("data-rid"), canCapture: eligible, onChange: update,
-        onHeartbeat: function () { if (token !== null) indicator.heartbeat(token); }
+      var gen = ++sessionGeneration;
+      var current = chunker.createMeetingSession({
+        conversation: root.getAttribute("data-rid"), canCapture: eligible,
+        onChange: function (view) { if (gen === sessionGeneration && session === current) update(view); },
+        onHeartbeat: function () { if (gen === sessionGeneration && session === current && token !== null) indicator.heartbeat(token); }
       });
-      session.start().catch(function () { if (!established) session = null; });
+      session = current;
+      current.start().catch(function () { if (session === current && !established) session = null; });
     }
     function contextMenu(e) {
       if (!eligible() || e.defaultPrevented) return;
@@ -269,6 +276,7 @@
     function outside(e) { if (menu && !menu.contains(e.target)) closeMenu(); }
     function key(e) { if (e.key === "Escape" && menu) { closeMenu(); mic.focus(); } }
     function pagehide() {
+      sessionGeneration++;
       closeMenu();
       if (session) session.pagehide();
       session = null; restore();

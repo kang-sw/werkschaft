@@ -131,7 +131,7 @@ func TestMeetingSpeakerlessProviders(t *testing.T) {
 				return meetingHTTPResponse(200, `{"text":"speakerless"}`), nil
 			})
 			id := startTestMeeting(t, d)
-			out := decodeTestMeeting(t, uploadTestMeeting(t, d, id, 10000, 11000, 4000, []byte("wav")))
+			out := decodeTestMeeting(t, uploadTestMeeting(t, d, id, 10000, 11000, 4000, meetingTestWAV(5)))
 			if out.Diarized || len(out.Segments) != 1 || out.Segments[0].Speaker != "speaker_1" || out.Segments[0].Start != 10 || out.Segments[0].End != 11 || out.Meeting.Speakers != 1 {
 				t.Fatalf("speakerless %+v", out)
 			}
@@ -334,4 +334,65 @@ func httptestNewMeetingRecorder(d *Daemon, r *http.Request) *httptest.ResponseRe
 	w := httptest.NewRecorder()
 	d.handleVoice(w, r)
 	return w
+}
+
+func TestMeetingSpeakerlessOverlapAudio(t *testing.T) {
+	for _, mode := range []string{"plain", "rejected", "unexpected"} {
+		t.Run(mode, func(t *testing.T) {
+			d, _ := meetingFixture(t, []wscred.ProviderID{wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api"})
+			id := startTestMeeting(t, d)
+			if mode == "plain" {
+				d.meetings[id].unsupported = true
+			}
+			first, second := meetingTestWAV(5), meetingTestWAV(6)
+			// The second upload contains four seconds of already transcribed words.
+			// Distinct PCM marks the prefix and new speech for the fake transcriber.
+			for i := 44; i < len(first); i++ {
+				first[i] = 1
+			}
+			for i := 44; i < 44+4*200; i++ {
+				second[i] = 1
+			}
+			for i := 44 + 4*200; i < len(second); i++ {
+				second[i] = 2
+			}
+			calls := 0
+			d.voiceHTTPClient.Transport = meetingTestTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				fields := meetingRequestFields(t, r)
+				audio := []byte(fields["file"][0])
+				if calls == 1 {
+					return meetingHTTPResponse(200, `{"text":"these overlap words"}`), nil
+				}
+				if fields["response_format"][0] == "diarized_json" {
+					if !bytes.Equal(audio, second) {
+						t.Fatal("diarization lost continuity audio")
+					}
+					if mode == "rejected" {
+						return meetingHTTPResponse(422, `{}`), nil
+					}
+					return meetingHTTPResponse(200, `{"text":"these overlap words new speech"}`), nil
+				}
+				_, pcm, rate, align := pcm16WAV(audio)
+				if rate != 100 || align != 2 || !bytes.Equal(pcm, second[44+4*200:]) {
+					t.Fatalf("plain audio retained overlap: rate=%d align=%d bytes=%d", rate, align, len(pcm))
+				}
+				return meetingHTTPResponse(200, `{"text":"new speech"}`), nil
+			})
+			a := decodeTestMeeting(t, uploadTestMeeting(t, d, id, 0, 5000, 0, first))
+			// A VAD gap must not shift the new speech back toward the previous seal.
+			b := decodeTestMeeting(t, uploadTestMeeting(t, d, id, 10000, 12000, 4000, second))
+			want := []meetingSegment{{Speaker: "speaker_1", Start: 10, End: 12, Text: "new speech"}}
+			if a.Text != "these overlap words" || b.Text != "new speech" || b.Diarized || !reflect.DeepEqual(b.Segments, want) {
+				t.Fatalf("chunks: %+v %+v", a, b)
+			}
+			expected := 3
+			if mode == "plain" {
+				expected = 2
+			}
+			if calls != expected {
+				t.Fatalf("calls=%d want %d", calls, expected)
+			}
+		})
+	}
 }

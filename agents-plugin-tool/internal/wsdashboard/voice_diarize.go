@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -236,6 +237,34 @@ func (d *Daemon) meetingUpstream(ctx context.Context, up voiceUpload, target res
 	return raw, resp.StatusCode, err
 }
 
+// Plain responses have no word times, so remove the repeated audio rather
+// than moving a timestamp while retaining its transcript.
+func trimSpeakerlessMeetingUpload(up voiceUpload) (voiceUpload, error) {
+	if up.overlapMS == 0 {
+		return up, nil
+	}
+	format, pcm, rate, align := pcm16WAV(up.audio)
+	if rate == 0 || align == 0 {
+		return up, errors.New("invalid meeting WAV")
+	}
+	frames := up.overlapMS / 1000 * float64(rate)
+	if frames >= float64(len(pcm)/align) {
+		return up, errors.New("overlap exceeds meeting audio")
+	}
+	clip := pcm[int(frames)*align:]
+	wav := make([]byte, 44+len(clip))
+	copy(wav, "RIFF")
+	binary.LittleEndian.PutUint32(wav[4:], uint32(len(wav)-8))
+	copy(wav[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(wav[16:], 16)
+	copy(wav[20:36], format[:16])
+	copy(wav[36:], "data")
+	binary.LittleEndian.PutUint32(wav[40:], uint32(len(clip)))
+	copy(wav[44:], clip)
+	up.audio, up.overlapMS = wav, 0
+	return up, nil
+}
+
 func (d *Daemon) handleMeetingTranscribe(w http.ResponseWriter, r *http.Request, up voiceUpload) {
 	d.meetingMu.Lock()
 	m := d.meetings[up.meetingID]
@@ -266,7 +295,17 @@ func (d *Daemon) handleMeetingTranscribe(w http.ResponseWriter, r *http.Request,
 	}
 	d.meetingMu.Unlock()
 	defer cancel()
-	raw, status, err := d.meetingUpstream(ctx, up, target, adapter, refs)
+	transcribe := func() ([]byte, int, error) {
+		if !adapter.diarized() {
+			trimmed, err := trimSpeakerlessMeetingUpload(up)
+			if err != nil {
+				return nil, http.StatusBadRequest, nil
+			}
+			up = trimmed
+		}
+		return d.meetingUpstream(ctx, up, target, adapter, refs)
+	}
+	raw, status, err := transcribe()
 	if err == nil && adapter.diarized() && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) {
 		d.meetingMu.Lock()
 		if d.meetings[m.id] != m {
@@ -277,8 +316,18 @@ func (d *Daemon) handleMeetingTranscribe(w http.ResponseWriter, r *http.Request,
 		m.unsupported = true
 		d.meetingMu.Unlock()
 		adapter = plainDiarizer{}
-		raw, status, err = d.meetingUpstream(ctx, up, target, adapter, nil)
+		raw, status, err = transcribe()
 	}
+	// A provider can accept diarization fields but still return plain text.
+	// Retry only that overlapping chunk, using new audio and the plain format.
+	if err == nil && status >= 200 && status < 300 && adapter.diarized() && up.overlapMS > 0 {
+		_, _, diarized, normalizeErr := normalizeMeeting(raw, (up.chunkEndMS-up.chunkStartMS+up.overlapMS)/1000, true)
+		if normalizeErr == nil && !diarized {
+			adapter = plainDiarizer{}
+			raw, status, err = transcribe()
+		}
+	}
+
 	d.meetingMu.Lock()
 	if d.meetings[m.id] != m {
 		d.meetingMu.Unlock()
@@ -309,9 +358,6 @@ func (d *Daemon) handleMeetingTranscribe(w http.ResponseWriter, r *http.Request,
 		d.meetingMu.Unlock()
 		voiceError(w, http.StatusBadGateway, "invalid_upstream_response")
 		return
-	}
-	if !diarized && len(segs) > 0 {
-		segs[0].Start = up.overlapMS / 1000
 	}
 	segs = m.canonicalize(segs, up, diarized)
 	if adapter.references() && diarized {
