@@ -12,7 +12,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   const frame = { tagName: 'IFRAME', isConnected: true, parentNode: parent };
   const classFrame = { tagName: 'IFRAME', className: 'doc-frame mockup-frame', isConnected: true, parentNode: parent };
   const placeholder = { ...frame, tagName: 'DIV' };
-  let nodes = [frame];
+  let nodes = [classFrame];
   const context = {
     root: {}, shHidden: false,
     doc: { hidden: false, addEventListener: (name, cb) => { listeners[name] = cb; } },
@@ -26,6 +26,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
     mountFrame: f => mounted.push(f),
   };
   vm.runInNewContext(source.slice(0, source.indexOf('  // mountFrame replaces')), context);
+  assert.deepEqual(observed, [classFrame], 'initial class-only mockup is observed');
   callback([{ target: frame, isIntersecting: false }]);
   assert.deepEqual(removed, [frame]);
   nodes = [placeholder];
