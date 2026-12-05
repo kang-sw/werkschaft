@@ -56,9 +56,20 @@
     var bar = topic.querySelector(".tbar"), box = bar && bar.querySelector(".topic-state");
     if (!bar) return;
     if (!spec || topic.classList.contains("closed") || topic.hasAttribute("data-state-diagnostic")) {
-      if (box) box.parentNode.removeChild(box);
+      if (box && !box.classList.contains("wb-topic-fold")) { box.parentNode.removeChild(box); box = null; }
+      if (!box) {
+        box = span("topic-state wb-topic-fold");
+        box.textContent = "⌄";
+        box.title = wsT("js.card.fold");
+        bar.insertBefore(box, bar.firstChild);
+      }
+      box.setAttribute("role", "button");
+      box.setAttribute("tabindex", "0");
+      box.setAttribute("aria-expanded", String(topic.getAttribute("data-size") !== "fold"));
+      box.setAttribute("aria-label", wsT("js.card.fold"));
       return;
     }
+    if (box && box.classList.contains("wb-topic-fold")) { box.parentNode.removeChild(box); box = null; }
     if (!box) {
       box = span("topic-state dw");
       bar.insertBefore(box, bar.firstChild);
@@ -78,8 +89,7 @@
     if (box.wbStateKey !== key && !(box.wbStateKey === undefined && pill && tip)) {
       box.textContent = "";
       pill = child(box, "span", "wb-state-pill " + spec[0] + (!clock && !estimate ? " solo" : ""));
-      pill.setAttribute("tabindex", "0");
-      pill.setAttribute("role", "img");
+      pill.setAttribute("aria-hidden", "true");
       pill.appendChild(glyph(spec[0]));
       if (clock || estimate) {
         var time = child(pill, "span", "wb-state-time" + (estimate ? " est" : ""));
@@ -123,7 +133,10 @@
     }
     if (estimate) parts.push(wsT("js.wb.state.estimate", estimate));
     var label = parts.join(" · ");
-    if (pill.getAttribute("aria-label") !== label) pill.setAttribute("aria-label", label);
+    box.setAttribute("role", "button");
+    box.setAttribute("tabindex", "0");
+    box.setAttribute("aria-expanded", String(topic.getAttribute("data-size") !== "fold"));
+    if (box.getAttribute("aria-label") !== label) box.setAttribute("aria-label", label);
     pill.classList.toggle("wb-state-over", !!over);
     tip.classList.toggle("wb-state-over", !!over);
   }

@@ -21,7 +21,7 @@ var radio=function(v){return page.W.toolbar().querySelector('.board-state-inline
 radio('waiting').fire('click',{});deferred();
 check('ready remains in waiting filter',[A.hasAttribute('data-state-filtered'),radio('waiting').querySelector('.board-state-count').textContent],[false,'1']);
 radio('discussing').fire('click',{});deferred();
-page.board.fire('click',{target:A.querySelector('.t-fold')});
+page.board.fire('click',{target:A.querySelector('.topic-state'),preventDefault:function(){}});
 page.W.revealTopic(A,function(){landed++;check('visible and unfolded before geometry',[A.hasAttribute('data-state-filtered'),A.getAttribute('data-size')],[false,'base']);});
 check('overview restores before reveal callback',[landed,A.hasAttribute('data-state-filtered')],[0,true]);
 deferred();

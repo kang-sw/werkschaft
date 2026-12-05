@@ -15,8 +15,8 @@ func TestTopicHeaderActions(t *testing.T) {
 	mustApply(t, st, topicXML("hover", "body"))
 	out := render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "hover"}))
 	wantAll(t, out, "wb-tbar-actions", "wb-tbar-toggle", "Topic actions")
-	if strings.Index(out, "wb-tbar-actions") > strings.Index(out, "btn mini wb-topic-audit") {
-		t.Fatal("audit outside action wrapper")
+	if strings.Index(out, "wb-tbar-actions") > strings.Index(out, "btn mini tnote-toggle") {
+		t.Fatal("note outside action wrapper")
 	}
 }
 

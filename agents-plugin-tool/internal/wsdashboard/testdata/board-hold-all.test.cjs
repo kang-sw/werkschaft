@@ -269,7 +269,7 @@ function makeHarness(opts = {}) {
   function makeTopic(name, children, state = 'awaiting-confirmation') {
     const tname = new El('span', { class: 'tname', _text: name });
     const pinBtn = new El('button', { class: 'btn mini tpin', 'aria-pressed': 'false' });
-    const foldBtn = new El('button', { class: 'btn mini t-fold', 'aria-expanded': 'true' });
+    const foldBtn = new El('button', { class: 'btn mini topic-state wb-topic-fold', 'aria-expanded': 'true', 'aria-label': 'Fold' });
     const maxBtn = new El('button', { class: 'btn mini d-max' });
     const tbar = new El('div', { class: 'tbar' }, [tname, pinBtn, foldBtn, maxBtn]);
     const sec = new El('section', {
@@ -377,8 +377,8 @@ test('toolbar button syncs with zero layout reads across fold, details toggle, m
   assert.equal(h.reads(), 0);
   assert.equal(btn.title, 'Hold 2 visible open asks for later');
 
-  // Folding topic via .t-fold button disables hold-all immediately.
-  t1.querySelector('.t-fold').click();
+  // Folding topic via .topic-state button disables hold-all immediately.
+  t1.querySelector('.topic-state').click();
   assert.equal(t1.getAttribute('data-size'), 'fold');
   assert.equal(btn.disabled, true);
   assert.equal(btn.title, 'No visible open asks to hold');
@@ -395,7 +395,7 @@ test('toolbar button syncs with zero layout reads across fold, details toggle, m
   assert.equal(btn.disabled, true);
 
   // Unfolding re-enables with 2 open asks; drafting + per-item hold disables synchronously with 0 layout reads.
-  t1.querySelector('.t-fold').click();
+  t1.querySelector('.topic-state').click();
   assert.equal(btn.disabled, false);
   h.resetReads();
   h.win.WsBoardNotes.set('item:1', {text:'reply'});

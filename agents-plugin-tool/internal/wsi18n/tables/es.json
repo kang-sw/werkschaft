@@ -493,8 +493,6 @@
   "js.board.audit.seconds": "{0} s",
   "js.board.audit.start": "Comprobar la coherencia del tablero",
   "js.board.audit.suggestion": "Acción sugerida: {0}",
-  "js.board.audit.topic": "Comprobar este tema",
-  "js.board.audit.topic_running": "Comprobando…",
   "js.board.dial.asks": "Preguntas abiertas",
   "js.board.dial.held": "Actualizado",
   "js.board.dial.label": "Paneles del tablero",

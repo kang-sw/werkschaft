@@ -493,8 +493,6 @@
   "js.board.audit.seconds": "{0} s",
   "js.board.audit.start": "Vérifier la cohérence du tableau",
   "js.board.audit.suggestion": "Action suggérée : {0}",
-  "js.board.audit.topic": "Vérifier ce sujet",
-  "js.board.audit.topic_running": "Vérification…",
   "js.board.dial.asks": "Questions ouvertes",
   "js.board.dial.held": "Mis à jour",
   "js.board.dial.label": "Panneaux du tableau",

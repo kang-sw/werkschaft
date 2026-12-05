@@ -128,6 +128,7 @@ function buildTopicHtml(i, opts = {}) {
   return `<section class="topic" id="${tid}" data-topic="${tid}" data-th="${rev}" data-state="discussing" data-open-asks="${opts.withAsk ? 'true' : 'false'}">
     <div class="tophead">
       <div class="tbar">
+        <button type="button" class="topic-state wb-topic-fold" aria-expanded="true" aria-label="Fold">⌄</button>
         <span class="tdot"></span>
         <span class="tname">Topic ${i} (${rev})</span>
         <span class="tstate">discussing</span>
@@ -1182,13 +1183,13 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
 
     const t1 = topicHexId(1);
     const t2 = topicHexId(2);
-    // Fold BOTH Topic 1 and Topic 2 through their real .t-fold buttons, then enter Overview.
+    // Fold BOTH Topic 1 and Topic 2 through their real .topic-state buttons, then enter Overview.
     // Topic 1 becomes the Quick Look placeholder in #r-board while Topic 2 remains a non-previewed
     // folded topic right beside it in #r-board, giving an exact apples-to-apples geometry baseline.
     await page.evaluate(([id1, id2]) => {
       for (const tid of [id1, id2]) {
         const sec = document.getElementById(tid);
-        const foldBtn = sec.querySelector(':scope > .tophead > .tbar > .t-fold');
+        const foldBtn = sec.querySelector(':scope > .tophead > .tbar > .topic-state');
         if (foldBtn) foldBtn.click();
         else sec.setAttribute('data-size', 'fold');
       }

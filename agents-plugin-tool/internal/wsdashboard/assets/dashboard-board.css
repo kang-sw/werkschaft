@@ -64,7 +64,7 @@
 .bc-grip:hover::after, .bcard.drag .bc-grip::after, .bc-grip:focus-visible::after { background: var(--wb-primary); }
 .bcard[data-size="fold"]:not([data-overview-live]) .bc-body, .bcard[data-size="fold"]:not([data-overview-live]) .bc-grip { display: none; }
 .bcard[data-size="fold"]:not([data-overview-live]) .bc-folded:not(:empty) { display: block; }
-.bcard[data-size="fold"] .bc-fold .li, section.topic[data-size="fold"] > .tophead > .tbar > .wb-tbar-actions > .t-fold .li { transform: rotate(-90deg); }
+.bcard[data-size="fold"] .bc-fold .li, section.topic[data-size="fold"] > .tophead > .tbar > .wb-topic-fold .i { transform: rotate(-90deg); }
 /* Mask renderer-owned regions without mutating inner disclosures. Maximum
    view and Quick Look reveal them temporarily and leave the whole-card fold intact. */
 section.topic[data-size="fold"]:not([data-max]):not([data-overview-live]) > :not(.tophead),
@@ -142,8 +142,8 @@ details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > 
 .mockup-wrap[data-zoom] > iframe.doc-frame { width: calc(100% / var(--wb-zoom, 1)); height: calc(100% / var(--wb-zoom, 1)); transform: scale(var(--wb-zoom, 1)); transform-origin: 0 0; }
 @media (max-width: 640px) { .bcard[data-max] .bc-in { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
 /* Maximized board topics and panels. */
-.tbar :is(.d-max, .d-min, .t-fold, .t-raise) { color: inherit; opacity: .45; }
-.tbar:hover :is(.d-max, .d-min, .t-fold, .t-raise), .tbar :is(.d-max, .d-min, .t-fold, .t-raise):focus-visible { opacity: .9; }
+.tbar :is(.d-max, .d-min) { color: inherit; opacity: .45; }
+.tbar:hover :is(.d-max, .d-min), .tbar :is(.d-max, .d-min):focus-visible { opacity: .9; }
 .tbar > .wb-tbar-actions > .d-min, summary > .d-min { display: none; }
 section.topic[data-max], details.entry-panel[data-max] { position: fixed; z-index: var(--z-modal, 70); top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: auto; overscroll-behavior: contain; box-shadow: var(--wb-shadow-hi); }
 section.topic[data-max] { background: var(--wb-card); }
@@ -151,7 +151,7 @@ details.entry-panel[data-max] { background: var(--wb-bg); }
 section.topic[data-max] > .tophead, details.entry-panel[data-max] > summary { position: sticky; top: 0; z-index: 2; }
 section.topic.quiet[data-max] > .tophead > .tbar { border-top-left-radius: 0; border-top-right-radius: 0; }
 details.entry-panel[data-max] > summary { background: var(--wb-bg); cursor: default; }
-section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .d-max, section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .tpin, section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .t-fold, section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .t-raise, details.entry-panel[data-max] > summary > .d-max, details.entry-panel[data-max] > summary > .ppin { display: none; }
+section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .d-max, section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .tpin, details.entry-panel[data-max] > summary > .d-max, details.entry-panel[data-max] > summary > .ppin { display: none; }
 section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .d-min, details.entry-panel[data-max] > summary > .d-min { display: inline-grid; }
 details.entry-panel[open][data-max] { display: flex; flex-direction: column; overflow: hidden; }
 details.entry-panel[open][data-max]::details-content { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }

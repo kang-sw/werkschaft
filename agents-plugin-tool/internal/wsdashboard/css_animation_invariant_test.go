@@ -21,7 +21,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-rail.css|.rail .hb.perm::after":                                                                                 "ws-ring-chase",
 		"wsdashboard/assets/dashboard-voice.css|[data-voice-span=\"refining\"]::after":                                                                "ws-step-rot",
 		"wsdashboard/assets/dashboard-voice.css|[data-voice-span=\"listening\"]::after":                                                               "ws-eq8",
-		"wsdashboard/assets/dashboard-board-audit.css|.board-audit[data-state=\"running\"] .li, .wb-topic-audit[data-active] .i":                      "ws-step-rot",
+		"wsdashboard/assets/dashboard-board-audit.css|.board-audit[data-state=\"running\"] .li":                                                       "ws-step-rot",
 		"wsdashboard/assets/dashboard-companion-messenger.css|.ws-cm-status-dot[data-state=\"buzz\"], .ws-cm-status-dot[data-state=\"approval\"]":     "ws-wave8",
 		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-save-pulse":                                                                        "rs-spin",
 		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-spinner":                                                                           "rs-spin",

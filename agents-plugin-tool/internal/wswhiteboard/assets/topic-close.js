@@ -139,11 +139,23 @@
     var toggle = event.target.closest && event.target.closest("button.wb-tbar-toggle");
     if (toggle) {
       var head = toggle.closest(".tophead");
+      Array.prototype.forEach.call(d.querySelectorAll(".tophead.wb-tbar-open"), function (other) {
+        if (other === head) return;
+        other.classList.remove("wb-tbar-open");
+        other.querySelector(".wb-tbar-toggle").setAttribute("aria-expanded", "false");
+      });
       var expanded = head.classList.toggle("wb-tbar-open");
       toggle.setAttribute("aria-expanded", String(expanded));
       event.preventDefault();
       return;
     }
+    // A touch tray closes when the user leaves its header; its collapsed
+    // chevron becomes the next tap target again.
+    Array.prototype.forEach.call(d.querySelectorAll(".tophead.wb-tbar-open"), function (head) {
+      if (head.contains(event.target)) return;
+      head.classList.remove("wb-tbar-open");
+      head.querySelector(".wb-tbar-toggle").setAttribute("aria-expanded", "false");
+    });
     var button = event.target.closest && event.target.closest("button.wb-topic-close");
     if (button) {
       event.preventDefault();

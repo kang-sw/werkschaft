@@ -57,7 +57,7 @@
 .overview-preview-stage > .bcard > .bc-in { flex: 1 1 auto; min-height: 0; height: 100%; max-height: none; contain: none; }
 .overview-preview-stage > .bcard > .bc-in > .bc-body { flex: 1 1 auto; height: auto !important; min-height: 0; content-visibility: visible !important; }
 .overview-preview-stage > .bcard > .bc-in > .bc-grip { display: none; }
-.overview-preview-stage :is(.tpin, .ppin, .t-fold, .t-raise, .bc-pin, .bc-fold, .bc-raise, .bc-close) { display: none; }
+.overview-preview-stage :is(.tpin, .ppin, .topic-state, .bc-pin, .bc-fold, .bc-raise, .bc-close) { display: none; }
 .overview-preview-stage > :is(section.topic[data-topic], .bcard[data-card]) { position: static; top: auto !important; left: auto; right: auto; visibility: visible; pointer-events: auto; contain: none; }
 .d-ov-loading { position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--wb-radius); background: color-mix(in srgb, var(--wb-card) 92%, transparent); box-shadow: var(--wb-shadow); font-size: 12px; color: var(--wb-muted-fg); pointer-events: none; }
 .d-ov-loading[hidden] { display: none; }

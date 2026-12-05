@@ -10,7 +10,7 @@ const locales = JSON.parse(read('../wsi18n/tables/en.json'));
 const files = read('pages.go').match(/var cardsScriptFiles = \[\]string\{([\s\S]*?)\n\}/);
 const cards = [...files[1].matchAll(/"([^"]+)"/g)].map(m => read('assets/' + m[1])).join('');
 const css = read('../wswhiteboard/assets/page.css') + read('../wswhiteboard/assets/page-items.css') + read('assets/dashboard-board.css') + read('assets/dashboard-board-audit.css') + read('assets/dashboard-gallery.css');
-const topic = name => `<section class="topic" data-topic="${name}"><div class="tophead"><div class="tbar"><span class="tname">${name}</span><button class="btn mini wb-topic-audit" hidden><svg class="i"><use href="#i-reload"/></svg></button><button class="btn mini tnote-toggle">✎</button></div></div><p>Board content</p></section>`;
+const topic = name => `<section class="topic" data-topic="${name}"><div class="tophead"><div class="tbar"><button class="btn mini topic-state wb-topic-fold" aria-expanded="true" aria-label="js.card.fold">⌄</button><span class="tname">${name}</span><button class="btn mini tnote-toggle">✎</button></div></div><p>Board content</p></section>`;
 let requests = [];
 const server = http.createServer((req, res) => {
   if (req.url === '/board-audit.mjs') { res.setHeader('Content-Type', 'text/javascript'); res.end(read('assets/generated/board-audit.mjs')); return; }
@@ -42,17 +42,12 @@ const server = http.createServer((req, res) => {
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     const pill = page.locator('.board-audit'); await pill.waitFor();
     assert.equal(await page.locator('.board-acts-vdiv + #board-audit-slot').count(), 1);
-    assert.equal(await page.locator('.wb-topic-audit + .tnote-toggle').count(), 2);
+    assert.equal(await page.locator('.tnote-toggle').count(), 2);
     await pill.click(); await page.waitForFunction(() => document.querySelector('.board-audit').dataset.state === 'running');
     assert.deepEqual(requests, [{}]);
-    assert.equal(await page.locator('.wb-topic-audit:disabled').count(), 2);
     await page.evaluate(() => emitAudit({status:'clean',completed_at:new Date().toISOString()}));
     await page.locator('.board-audit-dismiss').click();
-    await page.locator('[data-topic="topic-b"] .wb-topic-audit').click();
-    await page.waitForFunction(() => document.querySelector('.board-audit-topic').textContent === 'topic-b');
-    assert.deepEqual(requests.at(-1), {topic:'topic-b'});
-    assert.equal(await page.locator('[data-topic="topic-b"] .wb-topic-audit[data-active]').count(), 1);
-    assert.equal(await page.locator('[data-topic="topic-b"] .wb-topic-audit .i').evaluate(n => getComputedStyle(n).animationName), "ws-step-rot");
+    assert.equal(await page.locator('.wb-topic-audit').count(), 0);
     // Hydration retains untrusted strings as text and renders every proposal field.
     await page.evaluate(() => emitAudit({status:'proposals',topic:'topic-b',proposals:[{topic:'topic-b',kind:'stale_item',item_id:42,evidence_entries:['e7','e9'],reason:'<img src=x onerror=alert(1)>',suggested_action:'Verify and close'}]}));
     await pill.click(); const pop = page.locator('.board-audit-pop'); await pop.waitFor({state:'visible'});
@@ -92,8 +87,8 @@ const server = http.createServer((req, res) => {
     const remote = await browser.newPage();
     await remote.goto(`http://127.0.0.1:${server.address().port}/?remote`);
     assert.equal(await remote.locator('.board-audit-slot[hidden]').count(), 1);
-    assert.equal(await remote.locator('.wb-topic-audit[hidden]').count(), 2); await remote.close();
+    assert.equal(await remote.locator('.wb-topic-audit').count(), 0); await remote.close();
     assert.deepEqual(errors, []);
-    console.log('board audit browser: pill, topic scope, readonly proposals, responsive fit, rerun and session isolation passed');
+    console.log('board audit browser: pill, readonly proposals, responsive fit, rerun and session isolation passed');
   } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(e => { console.error(e); server.close(); process.exitCode = 1; });

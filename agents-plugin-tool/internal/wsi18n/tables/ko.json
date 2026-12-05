@@ -493,8 +493,6 @@
   "js.board.audit.seconds": "{0}초",
   "js.board.audit.start": "보드 정합성 점검",
   "js.board.audit.suggestion": "정리 제안: {0}",
-  "js.board.audit.topic": "이 주제 점검",
-  "js.board.audit.topic_running": "점검 중…",
   "js.board.dial.asks": "열린 질문",
   "js.board.dial.held": "업데이트 있음",
   "js.board.dial.label": "보드 패널",

@@ -96,6 +96,7 @@ function buildTopicHtml(i, opts = {}) {
   return `<section class="topic" id="topic-${i}" data-topic="topic-${i}" data-th="${rev}" data-state="${st}" data-open-asks="${hasAsk && !askAnswered ? 'true' : 'false'}">
     <div class="tophead">
       <div class="tbar">
+        <button type="button" class="topic-state wb-topic-fold" aria-expanded="true" aria-label="Fold">⌄</button>
         <span class="tdot"></span>
         <span class="tname">Topic ${i} — ${['Architecture', 'Snap Deck Engine', 'Quick Look Preview', 'Middle-Click Relay', 'Gallery Persistence', 'Theme Polish'][(i - 1) % 6]}</span>
         <span class="tstate">${st}</span>
@@ -790,9 +791,10 @@ test('Phase 3 review regressions: #1 boardRendered sync, #2 bgal relayout, #3 fa
       const board = document.getElementById('r-board');
       const t4 = board.querySelector('section.topic[data-topic="topic-4"]');
       t4.setAttribute('data-size', 'fold');
-      // Add pin/fold/raise buttons to topic-4 to verify #5 hiding inside Quick Look.
+      // Add a pin button to topic-4; the server-provided topic-state fold control
+      // verifies #5 hiding inside Quick Look.
       const tbar = t4.querySelector(':scope > .tophead > .tbar');
-      ['tpin', 't-fold', 't-raise'].forEach(cls => {
+      ['tpin'].forEach(cls => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'ibtn ' + cls;
@@ -872,16 +874,14 @@ test('Phase 3 review regressions: #1 boardRendered sync, #2 bgal relayout, #3 fa
       return {
         bodyDisplay: getComputedStyle(body).display,
         tpinDisplay: getComputedStyle(t4.querySelector('.tpin')).display,
-        tfoldDisplay: getComputedStyle(t4.querySelector('.t-fold')).display,
-        traiseDisplay: getComputedStyle(t4.querySelector('.t-raise')).display,
+        topicStateDisplay: getComputedStyle(t4.querySelector('.topic-state')).display,
         dmaxDisplay: getComputedStyle(t4.querySelector('.d-max')).display,
         frameMounted: !!frame && frame.tagName === 'IFRAME',
       };
     });
     assert.notEqual(t4Checks.bodyDisplay, 'none', '#4: folded topic must unfold inside Quick Look');
     assert.equal(t4Checks.tpinDisplay, 'none', '#5: .tpin hidden in Quick Look');
-    assert.equal(t4Checks.tfoldDisplay, 'none', '#5: .t-fold hidden in Quick Look');
-    assert.equal(t4Checks.traiseDisplay, 'none', '#5: .t-raise hidden in Quick Look');
+    assert.equal(t4Checks.topicStateDisplay, 'none', '#5: .topic-state hidden in Quick Look');
     assert.notEqual(t4Checks.dmaxDisplay, 'none', '#5: .d-max stays visible in Quick Look');
     assert.equal(t4Checks.frameMounted, true, '#3: far-offscreen doc-frame must mount in Quick Look');
 

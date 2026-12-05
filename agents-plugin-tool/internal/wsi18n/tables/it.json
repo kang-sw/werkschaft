@@ -493,8 +493,6 @@
   "js.board.audit.seconds": "{0} s",
   "js.board.audit.start": "Verifica la coerenza della lavagna",
   "js.board.audit.suggestion": "Azione suggerita: {0}",
-  "js.board.audit.topic": "Verifica questo argomento",
-  "js.board.audit.topic_running": "Verifica in corso…",
   "js.board.dial.asks": "Domande aperte",
   "js.board.dial.held": "Aggiornato",
   "js.board.dial.label": "Pannelli della bacheca",

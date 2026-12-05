@@ -493,8 +493,6 @@
   "js.board.audit.seconds": "{0} с",
   "js.board.audit.start": "Проверить согласованность доски",
   "js.board.audit.suggestion": "Предлагаемое действие: {0}",
-  "js.board.audit.topic": "Проверить эту тему",
-  "js.board.audit.topic_running": "Проверка…",
   "js.board.dial.asks": "Открытые вопросы",
   "js.board.dial.held": "Обновлено",
   "js.board.dial.label": "Панели доски",

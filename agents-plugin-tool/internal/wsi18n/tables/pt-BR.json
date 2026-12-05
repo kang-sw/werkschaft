@@ -493,8 +493,6 @@
   "js.board.audit.seconds": "{0} s",
   "js.board.audit.start": "Verificar a consistência do quadro",
   "js.board.audit.suggestion": "Ação sugerida: {0}",
-  "js.board.audit.topic": "Verificar este tópico",
-  "js.board.audit.topic_running": "Verificando…",
   "js.board.dial.asks": "Perguntas abertas",
   "js.board.dial.held": "Atualizado",
   "js.board.dial.label": "Painéis do quadro",

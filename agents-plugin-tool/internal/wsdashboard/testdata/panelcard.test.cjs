@@ -307,7 +307,7 @@ function makeTopicEl(makeEl, topic, title, articlesHTML) {
   sec.className = 'topic';
   sec.setAttribute('data-topic', topic);
   sec.setAttribute('data-at', '100');
-  sec.innerHTML = `<div class="tophead"><div class="tbar"><span class="tname">${title}</span><button type="button" class="tnote-toggle"></button></div></div>`
+  sec.innerHTML = `<div class="tophead"><div class="tbar"><button type="button" class="topic-state wb-topic-fold" aria-expanded="true" aria-label="Fold"></button><span class="tname">${title}</span><button type="button" class="tnote-toggle"></button></div></div>`
     + `<div class="topic-stream">${articlesHTML}</div>`;
   return sec;
 }
@@ -853,8 +853,7 @@ test('WsCards.decorate(wbHistoryEl) resolves enclosing topic via closest(), inje
   assert.equal(board.querySelectorAll('#e_live .ppin').length, 1, 'no duplicate .ppin on live panel');
   assert.equal(board.querySelector('#e_live .ppin'), livePpin, 'same live .ppin node retained');
   assert.equal(tbar.querySelectorAll('.tpin').length, 1, 'no duplicate .tpin in topic bar');
-  assert.equal(tbar.querySelectorAll('.t-fold').length, 1, 'no duplicate .t-fold in topic bar');
-  assert.equal(tbar.querySelectorAll('.t-raise').length, 1, 'no duplicate .t-raise in topic bar');
+  assert.equal(tbar.querySelectorAll('.topic-state').length, 1, 'no duplicate .topic-state in topic bar');
   assert.equal(tbar.querySelectorAll('.d-max').length, 1, 'no duplicate .d-max in topic bar');
   assert.equal(tbar.querySelectorAll('.d-min').length, 1, 'no duplicate .d-min in topic bar');
 

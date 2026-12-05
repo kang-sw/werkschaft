@@ -493,8 +493,6 @@
   "js.board.audit.seconds": "{0} s",
   "js.board.audit.start": "Konsistenz des Boards prüfen",
   "js.board.audit.suggestion": "Vorgeschlagene Aktion: {0}",
-  "js.board.audit.topic": "Dieses Thema prüfen",
-  "js.board.audit.topic_running": "Wird geprüft…",
   "js.board.dial.asks": "Offene Fragen",
   "js.board.dial.held": "Aktualisiert",
   "js.board.dial.label": "Board-Panels",
