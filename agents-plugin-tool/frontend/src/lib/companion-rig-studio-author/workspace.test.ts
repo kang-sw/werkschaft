@@ -206,9 +206,10 @@ test("wrapped-offset recording follows the edited cue when another cue shares it
 test("clicking a cue at the current playhead keeps that exact cue selected for gizmo edits", async () => {
   const f = await fixture();
   const item = f.get();
+  const base = [["osc", .1, 1], 0, 0];
   const document = engine.validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "hips", dur: 2, loop: [0, 2],
     steps: [["at", 0], ["hips", ["pos_of", "hips"], { offset: [0, 0, 0] }],
-      ["hips", ["pos_of", "hips"], { offset: [.2, 0, 0] }]] })).document;
+      ["hips", ["pos_of", "hips"], { offset: base }]] })).document;
   item.v2Asset = recompileStudioAsset(item.v2Asset!, document);
   item.clip = item.v2Asset.document;
   f.history.syncItemDirty(item);
@@ -219,12 +220,14 @@ test("clicking a cue at the current playhead keeps that exact cue selected for g
   assert.ok(secondCue, "the second cue is rendered at the current playhead group");
   secondCue!.listeners.get("click")!({});
   f.workspace.setAutoKey!(true);
-  f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false);
+  f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false); await f.timers();
+  const tweaks = f.contexts.at(-1)!.recent_user_tweaks as { path: string; before: number; after: number }[];
+  assert.ok(tweaks.some(tweak => tweak.path.endsWith("offset[2][0]") && tweak.before === 0 && Math.abs(tweak.after - .1) < 1e-10));
   const cues = item.clip!.steps.filter(step => step[0] === "hips");
   assert.equal((cues[0]![2] as { offset: number[] }).offset[0], 0);
-  assert.equal((cues[1]![2] as { offset: number[] }).offset[0], .2);
-  const latestOffset = (cues.at(-1)![2] as { offset: number[] }).offset[0] ?? NaN;
-  assert.ok(Math.abs(latestOffset - .3) < 1e-10, "the clicked cue supplies the new keyframe");
+  assert.deepEqual((cues[1]![2] as { offset: unknown }).offset, base);
+  assert.deepEqual((cues.at(-1)![2] as { offset: unknown }).offset, ["add", base, [.1, 0, 0]],
+    "the clicked cue supplies the new keyframe");
 });
 
 test("toggleLoop remembers partial ranges, clamps them after duration shrink, and falls back without one", async () => {
