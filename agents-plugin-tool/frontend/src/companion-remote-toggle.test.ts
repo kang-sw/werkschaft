@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
 import type { TestContext } from "node:test";
 
 class Element extends EventTarget {
@@ -64,7 +66,7 @@ async function fixture(t: TestContext, initial = "stale", enabled = false) {
   win.wsCompanionRemote!.mount(host as unknown as HTMLElement, "toggle");
   const button = host.children[0]!;
   return {
-    bindings, calls, reads, refreshes, doc, button,
+    bindings, calls, reads, refreshes, doc, button, win,
     onRefresh: (action: (force?: boolean) => Promise<void>) => { win.wsRemoteBinding.refresh = action; },
     brain: (id: string) => { brain = id; },
     confirm: (value: boolean, action = () => {}) => { confirm = value; onConfirm = action; },
@@ -193,4 +195,80 @@ test("initial empty ID resolves Brain before enabling", async (t) => {
   await f.click();
   assert.deepEqual(f.calls, [["fresh", "remote_bound"]]);
   assert.deepEqual(f.refreshes, [true]);
+});
+
+// Load the entire classic fragment so these checks exercise the HTTP-to-bridge
+// error contract used by the toggle, including rcSetBinding's actual parser.
+async function actualBridgeFixture(t: TestContext, failures: number, nonJSON = false) {
+  const f = await fixture(t, "known");
+  const puts: { path: string; binding: Binding }[] = [];
+  const directoryReads: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    if (input === "/api/remote/sessions") {
+      directoryReads.push(input);
+      return { ok: true, json: async () => ({ entries: [{ session_reply_id: "fresh", binding_mode: "unbound" }] }) };
+    }
+    if (input.endsWith("/binding")) {
+      const binding = (JSON.parse(init!.body as string) as { binding_mode: Binding }).binding_mode;
+      puts.push({ path: input, binding });
+      assert.equal(init?.method, "PUT");
+      if (puts.length <= failures) return {
+        ok: false, status: 404,
+        json: async () => {
+          if (nonJSON) throw new SyntaxError("Unexpected HTML containing secret");
+          return { error: { code: "unknown_session", message: "unknown session" } };
+        },
+      };
+      return { ok: true, json: async () => ({ entry: { session_reply_id: "fresh", binding_mode: binding } }) };
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  const context = createContext({ window: f.win, shell: false, fetch: globalThis.fetch });
+  const source = readFileSync(new URL("../../internal/wsdashboard/assets/dashboard-remote-chat.js", import.meta.url), "utf8");
+  runInContext(source, context, { filename: "dashboard-remote-chat.js" });
+  runInContext('rcDirectory([{session_reply_id:"known",binding_mode:"unbound"}])', context);
+  return { ...f, puts, directoryReads };
+}
+
+test("actual classic binding bridge exposes HTTP unknown_session so toggle replaces target and succeeds", async (t) => {
+  const f = await actualBridgeFixture(t, 1);
+  await f.click();
+  assert.deepEqual(f.puts, [
+    { path: "/api/remote/sessions/known/binding", binding: "remote_bound" },
+    { path: "/api/remote/sessions/fresh/binding", binding: "remote_bound" },
+  ]);
+  assert.equal(f.reads.filter(path => path.endsWith("/brain")).length, 1);
+  assert.equal(f.directoryReads.length, 1);
+  assert.equal(f.win.wsRemoteBinding.get("fresh"), "remote_bound");
+  assert.equal(f.button.attributes["aria-pressed"], "true");
+  assert.equal(f.doc.body.children.length, 0);
+});
+
+test("actual classic binding bridge second HTTP unknown_session stops at two writes", async (t) => {
+  const f = await actualBridgeFixture(t, 2);
+  await f.click();
+  assert.equal(f.puts.length, 2);
+  assert.equal(f.puts[1]?.path, "/api/remote/sessions/fresh/binding");
+  assert.equal(f.directoryReads.length, 1);
+  assert.equal(f.button.disabled, false);
+  assert.equal(f.button.attributes["aria-pressed"], "false");
+  assert.equal(f.doc.body.children.at(-1)?.textContent, "js.companion.remote.error");
+});
+
+test("actual classic bridge handles non-JSON HTTP failure without retry or response-text leak", async (t) => {
+  const f = await actualBridgeFixture(t, Infinity, true);
+  await assert.rejects(f.win.wsRemoteBinding.set("known", "remote_bound"), (cause: unknown) => {
+    const error = cause as Error & { status: number; code?: string };
+    assert.equal(error.message, "Binding update refused");
+    assert.equal(error.status, 404);
+    assert.equal(error.code, undefined);
+    return true;
+  });
+  f.puts.length = 0;
+  await f.click();
+  assert.equal(f.puts.length, 1);
+  assert.equal(f.directoryReads.length, 0);
+  assert.equal(f.button.disabled, false);
+  assert.equal(f.doc.body.children.at(-1)?.textContent, "js.companion.remote.error");
 });
