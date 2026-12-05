@@ -94,7 +94,7 @@ func studioFileRename(root, fromRel, toRel string, overwrite bool) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return os.ErrInvalid
 	}
-	return studioRenamePinned(from, source, to, target, overwrite, file, &st, nil)
+	return studioRenamePinned(from, source, to, target, overwrite, file, &st, nil, nil)
 }
 
 // Publication preserves the original inode, including concurrent appends and
@@ -104,9 +104,12 @@ func studioFileRename(root, fromRel, toRel string, overwrite bool) error {
 // symlink substitutions fail the regular-file and device/inode checks.
 //
 // POSIX renameat takes names, not FDs: an adversary with the same UID and write
-// access can still race the staging basename between validation and renameat.
-// Unprivileged POSIX syscalls cannot close that final staging-name boundary.
-func studioRenamePinned(from int, source string, to int, target string, overwrite bool, file *os.File, st *unix.Stat_t, beforeLink func()) error {
+// access can still race a basename between validation and the next operation.
+// Cleanup therefore moves the current source name to a private name atomically,
+// checks that moved inode, and only unlinks that private name when it is the
+// pinned inode. A changed source is moved back without ever unlinking its
+// basename.
+func studioRenamePinned(from int, source string, to int, target string, overwrite bool, file *os.File, st *unix.Stat_t, beforeLink, beforeCleanup func()) error {
 	matches := func(fd int, name string) bool {
 		var current unix.Stat_t
 		return unix.Fstatat(fd, name, &current, unix.AT_SYMLINK_NOFOLLOW) == nil && current.Mode&unix.S_IFMT == unix.S_IFREG && current.Dev == st.Dev && current.Ino == st.Ino
@@ -125,11 +128,25 @@ func studioRenamePinned(from int, source string, to int, target string, overwrit
 		return os.ErrExist
 	}
 	cleanup := func() error {
-		if !matches(from, source) {
-			return fmt.Errorf("destination published; source changed and was retained")
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return err
 		}
-		// No AT_REMOVEDIR: even a last-moment source substitution cannot remove a directory.
-		return unix.Unlinkat(from, source, 0)
+		moved := ".studio-cleanup-" + hex.EncodeToString(nonce[:])
+		if err := studioRenameNoReplace(from, source, from, moved); err != nil {
+			return fmt.Errorf("source changed before cleanup: %w", err)
+		}
+		var movedStat unix.Stat_t
+		if err := unix.Fstatat(from, moved, &movedStat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if movedStat.Mode&unix.S_IFMT == unix.S_IFREG && movedStat.Dev == st.Dev && movedStat.Ino == st.Ino {
+			return unix.Unlinkat(from, moved, 0)
+		}
+		if err := studioRenameNoReplace(from, moved, from, source); err != nil {
+			return fmt.Errorf("destination published; changed source retained as %s: %w", moved, err)
+		}
+		return fmt.Errorf("destination published; source changed and was retained")
 	}
 	if beforeLink != nil {
 		beforeLink()
@@ -184,6 +201,9 @@ func studioRenamePinned(from int, source string, to int, target string, overwrit
 	}
 	if err != nil {
 		return err
+	}
+	if beforeCleanup != nil {
+		beforeCleanup()
 	}
 	return cleanup()
 }
