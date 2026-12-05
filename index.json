@@ -522,7 +522,14 @@
       }
     },
     "261205-feat-overview-related-agents-gutter-v4b": {
-      "registered_at": "2026-12-05T00:13:24Z"
+      "registered_at": "2026-12-05T00:13:24Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T00:33:36Z"
+      }
     },
     "261205-feat-strict-spawn-tier-routing-and-lead-prefix": {
       "registered_at": "2026-12-05T00:05:01Z",
