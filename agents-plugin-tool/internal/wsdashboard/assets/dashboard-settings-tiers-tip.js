@@ -89,7 +89,7 @@
         else dd.append(value);
         details.append(el("dt", "", label), dd);
       }
-      const final = el("span", "", summary || G.destLabel(dest));
+      const final = el("span", "", M.isDynamicRoute(route) ? G.destLabel(dest) : (summary || G.destLabel(dest)));
       if (M.isDynamicRoute(route)) final.append(el("span", "tt-dynamic", " · " + tr("js.settings.tier_routing.dynamic.badge")));
       row(tr("js.settings.tier_routing.tip.final_dest"), final);
       row(tr("js.settings.tier_routing.tip.direct_target"), G.directTargetText(node, edges.find(function (e) { return e.selector === "*"; })));

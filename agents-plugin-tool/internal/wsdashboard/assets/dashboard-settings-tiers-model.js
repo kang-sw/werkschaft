@@ -474,21 +474,21 @@
       }
     } else if (focus.type === "dest") {
       const want = focus.dest;
+      const matchEdge = function (_, link) { return destOfEdge(view, link.node, link.edge) === want; };
       const termSeeds = terminalIds(view).filter(function (tid) { return destOfTerminal(tid) === want; });
-      walk(termSeeds, incoming, "from", function (cur, link) {
-        return cur !== "caller" || destOfEdge(view, link.node, link.edge) === want;
-      });
+      walk(termSeeds, incoming, "from", matchEdge);
       allLinks.forEach(function (link) {
         if (destOfEdge(view, link.node, link.edge) !== want) return;
         lit.ids[link.from] = true;
         lit.ids[link.to] = true;
         lit.keys[link.key] = true;
-        walk([link.from], incoming, "from");
-        walk([link.to], outgoing, "to");
+        walk([link.from], incoming, "from", matchEdge);
+        walk([link.to], outgoing, "to", matchEdge);
       });
       (view.nodes || []).forEach(function (node) {
         if (destOfNode(view, node) !== want) return;
-        walk(["n:" + node.name], incoming, "from");
+        lit.ids["n:" + node.name] = true;
+        walk(["n:" + node.name], incoming, "from", matchEdge);
       });
       (view.bare || []).forEach(function (b) {
         if (b.route && destOfRoute(b.route) === want) lit.ids["bare:" + b.size] = true;
