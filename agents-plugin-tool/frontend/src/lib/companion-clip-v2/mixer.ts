@@ -37,6 +37,7 @@ export interface MixerHost extends ValueInputs, CaptureInputs {
   propAnchor?(name: string, anchor: string, transform: Transform): AnchorFrame | undefined;
   arm?(target: IKTarget, weight: number): void;
   head?(target: IKTarget, weight: number): void;
+  releaseProp?(name: string): void;
   prop?(target: PropTarget, weight: number, owners: number): void;
   expressions?(amounts: ReadonlyMap<string, number>, reflexes: ReadonlyMap<Reflex, ReflexState>): void;
   spring?(step: { dt: number; reset: boolean; settleTicks: number; state: ReflexState }): void;
@@ -332,7 +333,8 @@ export function createMixer(host: MixerHost) {
       }
       for (const [name, target] of activeProps) {
         if (props.has(name)) continue;
-        host.prop?.({ ...target, visible: false }, 0, 0);
+        if (host.releaseProp) host.releaseProp(name);
+        else host.prop?.({ ...target, visible: false }, 0, 0);
         activeProps.delete(name);
       }
       const amounts = legacyExpressions;

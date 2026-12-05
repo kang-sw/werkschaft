@@ -199,14 +199,32 @@
       return { bones: output, expression, look };
     }
 
+    // Save local scene defaults before the first clip mutation, including scale
+    // and visibility. A released channel and a disposed preview share this path.
+    const propBaselines = new Map();
+    function restoreProp(object) {
+      const saved = propBaselines.get(object);
+      if (!saved) return;
+      object.position.copy(saved.position);
+      object.quaternion.copy(saved.quaternion);
+      object.scale.copy(saved.scale);
+      object.visible = saved.visible;
+      object.updateWorldMatrix(false, true);
+      propBaselines.delete(object);
+    }
+
     function prop(target, weight, owners) {
       const object = target.name === "coffee" && owners ? cupModel() : propObject(target.name);
       if (!object) return;
       const phone = target.name === "phone" || target.name === "smartphone";
       if (phone) clipOwnsPhone = owners > 0;
+      if (!propBaselines.has(object)) propBaselines.set(object, {
+        position: object.position.clone(), quaternion: object.quaternion.clone(),
+        scale: object.scale.clone(), visible: object.visible
+      });
       if (!owners) {
         if (phone && gripped) { object.scale.setScalar(restScale); gripped = false; }
-        if (weight > 0 || target.name === "coffee") object.visible = false;
+        object.visible = false;
         return;
       }
       object.visible = true;
@@ -262,6 +280,10 @@
 
     const host = {
       vrm0: isVrm0, anchor, base, pose, legacy, prop, propAnchor,
+      releaseProp(name) {
+        restoreProp(propObject(name));
+        if (name === "phone" || name === "smartphone") gripped = false;
+      },
       captureEffector: effector => transform(bones.get(effector === "head" ? "head" : effector === "hand_l" ? "leftHand" : "rightHand"), boneBasis),
       captureProp: name => transform(propObject(name)),
       camera: () => transform(camera)?.position,
@@ -291,6 +313,8 @@
         return mixer.frame(evaluate(host), config);
       },
       dispose() {
+        for (const object of propBaselines.keys()) restoreProp(object);
+        gripped = false;
         cup?.traverse(object => { object.geometry?.dispose(); object.material?.dispose(); });
         if (cup) scene.remove(cup);
       }
