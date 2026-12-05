@@ -75,14 +75,37 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
     assert.equal(await composer.inputValue(), 'Review this pose without sending.');
 
     assert.equal(await page.locator('#studioCapturePreview').isVisible(), false);
+    const captureDiagnostic = () => page.evaluate(() => {
+      const frame=document.querySelector('#studioChat');
+      return {status:document.querySelector('#studioAgentStatus')?.dataset.state,
+        src:frame?.getAttribute('src'), hidden:frame?.hidden,
+        ctext:!!frame?.contentDocument?.querySelector('#ctext'),
+        captureInputs:!!window.WsCompanion._rigStudio.stage?.getCaptureInputs?.(),
+        banner:document.querySelector('#studioBanner')?.textContent,
+        preview:!!document.querySelector('#studioCapturePreview'),
+        disabled:document.querySelector('#btnQuadCapture')?.disabled};
+    });
+    console.log('Phase3 pre-capture fixture',JSON.stringify(await captureDiagnostic()));
+    // The retained fixture has no real agent process. Supply its active idle
+    // state through the same trusted iframe message boundary as layout().
+    await childFrame.evaluate(() => parent.postMessage({wsCompanionCompact:'agent-state',
+      rid:location.pathname.split('/').pop(),status:'idle',process:true,running:false,canControl:true},location.origin));
+    await page.waitForFunction(()=>document.querySelector('#studioAgentStatus').dataset.state==='idle');
     for (const hide of [false,true]) {
       const tokenCount = ((await composer.inputValue()).match(/\[Image #\d+\]/g) || []).length;
-      const upload = page.waitForResponse(r => r.url().includes('/studio/capture') && r.request().method()==='POST');
+      const oldBanner=await page.locator('#studioBanner').textContent();
+      const upload = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/studio/capture') && r.request().method()==='POST');
+      const fallback = page.waitForFunction(oldBanner => !!document.querySelector('#studioCapturePreview') ||
+        document.querySelector('#studioBanner')?.textContent !== oldBanner, oldBanner).then(()=>null);
+      const completion=Promise.race([upload,fallback]);
       if (hide) {
         await page.locator('#btnQuadCaptureMenu').click();
         await page.locator('#btnQuadCaptureNoProps').click();
       } else await page.locator('#btnQuadCapture').click();
-      const response=await upload;
+      let response;
+      try { response=await completion; }
+      catch(error) { throw new Error('manual capture did not complete: '+JSON.stringify(await captureDiagnostic())+'; '+error.message); }
+      assert.ok(response,'expected upload, got preview/error: '+JSON.stringify(await captureDiagnostic()));
       assert.equal(response.status(), 200);
       const result=await response.json();
       assert.equal(result.hide_props, hide);
