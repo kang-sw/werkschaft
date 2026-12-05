@@ -43,6 +43,16 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   nodes = [classFrame];
   listeners.visibilitychange();
   assert.deepEqual(removed.slice(-1), [classFrame], 'bulk suspension includes class-only mockups');
+  const heldNext = { ...classFrame, wbNext: true };
+  const heldOut = { ...classFrame, wbOut: true };
+  nodes = [heldNext, heldOut];
+  const beforeHeld = removed.length;
+  listeners.visibilitychange();
+  callback([
+    { target: heldNext, isIntersecting: false },
+    { target: heldOut, isIntersecting: false },
+  ]);
+  assert.equal(removed.length, beforeHeld, 'visibility and IO suspension preserve held replacements');
   nodes = [placeholder];
   listeners.visibilitychange();
   assert.equal(mounted.length, 1);

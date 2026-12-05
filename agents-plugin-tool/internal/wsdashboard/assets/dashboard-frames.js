@@ -12,7 +12,7 @@
       var f = entry.target;
       if (!f.isConnected) { mockupObserver.unobserve(f); return; }
       f.wbMockupVisible = entry.isIntersecting;
-      if (!entry.isIntersecting && f.tagName === "IFRAME") unmountFrame(f);
+      if (!entry.isIntersecting && f.tagName === "IFRAME" && !f.wbNext && !f.wbOut) unmountFrame(f);
       else if (entry.isIntersecting && f.tagName !== "IFRAME" && frameShown(f) && !doc.hidden && !shHidden) mountFrame(f);
     });
   });
@@ -36,7 +36,7 @@
   }
   function syncMockupFrames() {
     q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(function (f) {
-      if (f.tagName === "IFRAME" && (doc.hidden || shHidden || !frameShown(f))) unmountFrame(f);
+      if (f.tagName === "IFRAME" && (doc.hidden || shHidden || !frameShown(f)) && !f.wbNext && !f.wbOut) unmountFrame(f);
       else if (f.tagName !== "IFRAME" && !doc.hidden && !shHidden && frameShown(f) && f.wbMockupVisible !== false && frameNear(f)) mountFrame(f);
     });
   }
