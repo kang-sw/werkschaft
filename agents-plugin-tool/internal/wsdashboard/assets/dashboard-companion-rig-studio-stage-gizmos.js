@@ -414,6 +414,7 @@
       },
       setAuthorTransform,
       getHumanoidPose: () => ensureAuthorStage()?.humanoidPose() || {},
+      getAuthorHipsPosition: () => ensureAuthorStage()?.hipsPosition(),
       getAuthorBoneEdit: () => selectedBone ? ensureAuthorStage()?.boneEdit(selectedBone, transform?.mode === "translate") : undefined,
       getAuthorBasis: binding => authorStage?.basis(binding),
       getAuthorEdit: () => authorStage?.edit(),

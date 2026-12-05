@@ -65,8 +65,16 @@ export function createStudioStageAuthoring(options: StageOptions) {
     else options.transform.detach();
     options.active();
   }
+  function hipsPosition(): [number, number, number] | undefined {
+    const world = options.hipsWorld?.(), base = options.getFrame()?.host.base?.();
+    if (!world || !base?.hips) return;
+    const ratio = base.hipsHeightRatio ?? 1;
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    return world.map((value, i) => (value - base.hips![i]!) / ratio) as [number, number, number];
+  }
   return {
     set,
+    hipsPosition,
     boneNames: HUMANOID_BONES,
     boneQuaternion: localBoneQuaternion,
     humanoidPose(): HumanoidPose {
@@ -80,7 +88,7 @@ export function createStudioStageAuthoring(options: StageOptions) {
       const node = discoverHumanoidBones(options.humanoid?.()).get(bone);
       if (!node) return;
       const rotation = normalizedBoneRotation(node.quaternion.toArray(), options.vrm0?.());
-      const position = bone === "hips" && translated ? options.hipsWorld?.() : undefined;
+      const position = bone === "hips" && translated ? hipsPosition() : undefined;
       return { bone, rotation, ...(position ? { position } : {}) };
     },
     enabled: () => binding !== null,

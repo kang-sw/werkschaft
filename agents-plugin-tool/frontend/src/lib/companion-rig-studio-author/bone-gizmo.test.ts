@@ -114,6 +114,7 @@ interface Controller {
   setAuthorTransform(mode: string, space: string): void;
   setAuthorGizmo(binding: GizmoBinding | null): void;
   getHumanoidPose(): HumanoidPose;
+  getAuthorHipsPosition(): Vec3 | undefined;
   getAuthorBoneEdit(): BoneGizmoEdit | undefined;
   getGroup(): TestNode;
   dispose(): void;
@@ -195,12 +196,13 @@ function controllerFixture(vrm0 = false) {
     root.add(node); nodes.set(name, node);
   }
   let playing = false, kind = "clip", vrm = { humanoid: { getNormalizedBoneNode: (name: string) => nodes.get(name) }, meta: { metaVersion: vrm0 ? "0" : "1" }, update() {} };
+  const hipsBase = nodes.get("hips")!.getWorldPosition(new classes.THREE.Object3D().position).toArray(), hipsRatio = 1.2;
   const events: unknown[] = [];
   let mode = "ik";
   const C = { createStudioStageAuthoring, rigStudioPreview: { syncLegacyGizmoPositions() {} }, rigStudioStageGizmos: undefined as unknown as { createController(opts: unknown): Controller } };
   vm.runInNewContext(readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio-stage-gizmos.js", import.meta.url), "utf8"), { window: { WsCompanion: C } });
   const controller = C.rigStudioStageGizmos.createController({ getVrm: () => vrm, getBoneNames: () => HUMANOID_BONES,
-    getAuthorAsset: () => ({}), getPlayingKind: () => kind, isPlaying: () => playing, getClipPreview: () => undefined,
+    getAuthorAsset: () => ({}), getPlayingKind: () => kind, isPlaying: () => playing, getClipPreview: () => ({ authorFrame: () => ({ total: 0, host: { base: () => ({ hips: hipsBase, hipsHeightRatio: hipsRatio }) } }) }),
     getActiveMode: () => mode, setActiveMode: (value: string) => { mode = value; }, getActiveSide: () => "left",
     getActivePropId: () => "none", getClipEditable: () => false,
     boneWorld: (name: string) => nodes.get(name)?.getWorldPosition(new classes.THREE.Object3D().position).toArray(),
@@ -209,7 +211,7 @@ function controllerFixture(vrm0 = false) {
     getProps() {}, getRuntime() {}, getFraming: () => ({}), getArmChains: () => ({}), getCurrentKeyframe() {}, getCurrentSample() {} });
   const orbit = { enabled: true };
   controller.init({ ...classes, TransformControls: classes.Transform, scene: new classes.THREE.Group(), camera: {}, canvas, disposables: [], getOrbit: () => orbit });
-  return { controller, nodes, root, events, listeners, orbit, transform: classes.Transform.latest,
+  return { controller, nodes, root, events, listeners, orbit, hipsBase, hipsRatio, transform: classes.Transform.latest,
     ray: classes.THREE.Raycaster.latest, setPlaying(value: boolean) { playing = value; }, setKind(value: string) { kind = value; },
     reload() { vrm = { ...vrm }; controller.syncGizmoAttachment(false); } };
 }
@@ -282,11 +284,14 @@ test("hips translate defaults, world readback, playback and read-only guards det
   f.transform.emit("dragging-changed", true);
   f.transform.object!.position.set(0.5, 1.7, -0.4);
   f.transform.emit("objectChange");
-  near(f.controller.getAuthorBoneEdit()!.position!, [0.5, 1.7, -0.4]);
+  const expected = [0.5, 1.7, -0.4].map((value, i) => (value - f.hipsBase[i]!) / f.hipsRatio);
+  near(f.controller.getAuthorBoneEdit()!.position!, expected);
+  near(f.controller.getAuthorHipsPosition()!, expected);
   f.transform.emit("dragging-changed", false);
   f.controller.setAuthorTransform("rotate", "local");
   assert.equal(f.transform.mode, "rotate");
   assert.equal(f.controller.getAuthorBoneEdit()!.position, undefined);
+  near(f.controller.getAuthorHipsPosition()!, expected);
   f.setPlaying(true); f.controller.syncGizmoAttachment(false);
   assert.equal(f.transform.object, null);
   f.setPlaying(false); f.controller.syncGizmoAttachment(false);
@@ -297,4 +302,54 @@ test("hips translate defaults, world readback, playback and read-only guards det
   assert.equal(f.transform.object, null);
   assert.equal(f.controller.selectAuthorBone(null), true);
   assert.equal(f.controller.getSelectedAuthorBone(), null);
+});
+
+
+test("preview asset replacement and draft discard use the loaded rig rest, including hips and optional legs", () => {
+  const f = controllerFixture(), foot = f.nodes.get("rightFoot")!, hips = f.nodes.get("hips")!;
+  const restRotation = foot.quaternion.toArray(), restPosition = hips.position.toArray();
+  const original = { foot: eulerXYZ([20, 0, 0]), hips: [0.1, 0, 0] };
+  const firstDraft = { foot: eulerXYZ([60, 0, 0]), hips: [0.2, 0, 0] };
+  const secondDraft = { hips: [0.3, 0, 0] };
+  const captures: { rotation: Quat; position: Vec3 }[] = [];
+  let loaded: unknown, initialRotation: Quat, initialPosition: Vec3;
+  const C = {
+    rigStudioStage: undefined as unknown as { createStage(options: unknown): {
+      __primeTest(vrm: unknown): void; applyClipV2(asset: unknown, total: number): void } },
+    rigStudioStageGizmos: { createController: () => ({ isDragging: () => false, syncGizmoAttachment() {} }) },
+    rigStudioPreview: {
+      createExpressions: () => () => {},
+      createClip: () => ({
+        // The playback rig captures its initial rotations/hips when the asset changes.
+        sample(asset: { foot?: Quat; hips: number[] }) {
+          if (asset !== loaded) {
+            loaded = asset;
+            initialRotation = foot.quaternion.toArray(); initialPosition = hips.position.toArray();
+            captures.push({ rotation: initialRotation, position: initialPosition });
+          }
+          foot.quaternion.fromArray(asset.foot ?? initialRotation);
+          hips.position.fromArray(initialPosition.map((value, i) => value + asset.hips[i]! * Math.abs(initialPosition[1])));
+        },
+      }),
+    },
+  };
+  let source = readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js", import.meta.url), "utf8");
+  const hook = "    return {\n      init,";
+  assert.ok(source.includes(hook));
+  // Expose the real private capture helper to prime a loaded VRM without WebGL/network.
+  source = source.replace(hook, "    return {\n      __primeTest(value) { vrm = value; runtime = { THREE: {} }; captureVrmRestPose(); },\n      init,");
+  vm.runInNewContext(source, { window: { WsCompanion: C }, document: { hidden: true } });
+  const stage = C.rigStudioStage.createStage({ canvas: {} });
+  stage.__primeTest({ humanoid: { getNormalizedBoneNode: (name: string) => f.nodes.get(name) }, scene: { updateMatrixWorld() {} } });
+  stage.applyClipV2(original, 0);
+  sameRotation(foot.quaternion.toArray(), original.foot);
+  stage.applyClipV2(firstDraft, 0);
+  sameRotation(foot.quaternion.toArray(), firstDraft.foot);
+  stage.applyClipV2(secondDraft, 0);
+  sameRotation(foot.quaternion.toArray(), restRotation);
+  stage.applyClipV2(original, 0);
+  sameRotation(foot.quaternion.toArray(), original.foot);
+  near(hips.position.toArray(), restPosition.map((value, i) => value + original.hips[i]! * Math.abs(restPosition[1])));
+  assert.equal(captures.length, 4);
+  for (const capture of captures) { sameRotation(capture.rotation, restRotation); near(capture.position, restPosition); }
 });

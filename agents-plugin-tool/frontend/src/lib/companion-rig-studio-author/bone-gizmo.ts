@@ -6,7 +6,7 @@ export type HumanoidPose = Record<string, BoneRotation>;
 export interface BoneGizmoEdit {
   bone: string;
   rotation: BoneRotation;
-  /** Absolute world position, present only for a translated hips node. */
+  /** Standard clip-v2 hips offset: (world - base.hips) / hipsHeightRatio; translation edits only. */
   position?: BoneRotation;
 }
 export interface NormalizedHumanoid<Node> {

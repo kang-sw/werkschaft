@@ -85,7 +85,8 @@
     const exprAvailable = new Set();
     const exprMap = Object.create(null);
     const previewExpressions = C.rigStudioPreview?.createExpressions(exprAvailable, exprMap);
-    let clipPreview, authorAsset;
+    let clipPreview, authorAsset, restHips;
+    const restRotations = new Map();
     const disposables = [];
     const scratchVec = { a: null, b: null, head: null };
     const scratchBone = [0, 0, 0];
@@ -498,6 +499,7 @@
       applyNeutralRestPose(C.vrmStudio.typingFramingTargets?.());
       computeBustFraming(loaded);
       applyNeutralRestPose();
+      captureVrmRestPose();
       if (C.vrmIk) {
         armChains = {
           left: C.vrmIk.measureArmChain(loaded, "left", THREE),
@@ -606,7 +608,23 @@
       return rigCtx;
     }
 
+    function captureVrmRestPose() {
+      restRotations.clear();
+      for (const name of POSE_BONES) {
+        const node = vrm.humanoid?.getNormalizedBoneNode(name);
+        if (node?.quaternion?.toArray) restRotations.set(name, node.quaternion.toArray());
+      }
+      restHips = vrm.humanoid?.getNormalizedBoneNode("hips")?.position.toArray?.();
+    }
+
     function applyClipV2(asset, total, dt = 0) {
+      // Preview rigs capture their base when created. Recompiling a draft must
+      // start from this VRM's rest snapshot, never the preceding draft's pose.
+      if (asset !== authorAsset && vrm) {
+        for (const [name, value] of restRotations) vrm.humanoid?.getNormalizedBoneNode(name)?.quaternion.fromArray(value);
+        if (restHips) vrm.humanoid?.getNormalizedBoneNode("hips")?.position.fromArray(restHips);
+        vrm.scene.updateMatrixWorld(true);
+      }
       authorAsset = asset;
       currentSample = null;
       currentKeyframe = null;
@@ -833,6 +851,7 @@
       setAuthorBoneEditable: gizmoCtrl.setAuthorBoneEditable,
       setAuthorTransform: gizmoCtrl.setAuthorTransform,
       getHumanoidPose: gizmoCtrl.getHumanoidPose,
+      getAuthorHipsPosition: gizmoCtrl.getAuthorHipsPosition,
       getAuthorBoneEdit: gizmoCtrl.getAuthorBoneEdit,
       getAuthorBasis: gizmoCtrl.getAuthorBasis,
       getAuthorEdit: gizmoCtrl.getAuthorEdit,
