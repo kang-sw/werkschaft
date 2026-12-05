@@ -72,7 +72,31 @@ test('hidden history spinner and HUD pseudo-elements have effective pause select
 });
 
 test('page-hide mockup suspension preserves only in-flight replacement frames', () => {
-  assert.match(source, /if \(paused && !f\.wbNext && !f\.wbOut\) unmountFrame\(f\);/);
+  const begin = source.indexOf('  function pauseDocFrames');
+  const end = source.indexOf('  function wakeFrames', begin);
+  const unmounted = [], revealed = [];
+  const regular = { tagName: 'IFRAME', className: 'doc-frame mockup-frame' };
+  const next = { tagName: 'IFRAME', className: 'doc-frame mockup-frame', wbNext: true };
+  const out = { tagName: 'IFRAME', className: 'doc-frame mockup-frame', wbOut: true };
+  const nodes = [regular, next, out];
+  const context = {
+    q: selector => selector.includes('iframe.doc-frame')
+      ? nodes.filter(f => !selector.includes('[data-srcdoc]'))
+      : [],
+    unmountFrame: f => unmounted.push(f),
+    syncMockupFrames: () => {},
+    clearTimeout: () => {},
+    mountTimer: 0, mountList: [], mountTask: false, mountGen: 0,
+    frameSizeFrame: 0, cancelAnimationFrame: () => {},
+    frameReveal: f => revealed.push(f),
+    frameSizes: { clear: () => {} },
+    frameNear: () => true, postDoc: () => {},
+  };
+  const pauseDocFrames = vm.runInNewContext(`(${source.slice(begin, end).trim()})`, context);
+  pauseDocFrames(true);
+  assert.deepEqual(unmounted, [regular]);
+  assert.deepEqual(revealed, [next]);
+  assert.equal(unmounted.includes(out), false);
 });
 
 test('suspension destroys author runtime and remount preserves source, sandbox and height', () => {
