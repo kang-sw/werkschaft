@@ -125,6 +125,11 @@ diagnoses, and trade-offs in dashboard chat or whiteboard panels, author
 
 ### Spawning helpers
 
+- Running and reading project commands → `ops-runner[:<size>]` through
+  the bundled launch below. Hosted launches pass `authority: "workdir-write"`
+  explicitly on both `agent.spawn_playbook` and its `agent.spawn` fallback;
+  native subagents use the host's write-capable permissions for the checkout.
+
 - Direct search for a known target. For scoped questions that benefit from an
   independent read, use
   a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`) at the tier the question needs (`### Choosing a tier`).

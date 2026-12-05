@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2c2f389ae0f4545b
 sage-review-completeness-reviewed: 2c2f389ae0f4545b
+completed: 2026-12-06
 ---
 
 # Meeting Minutes Mode: Continuous Speaker-Diarized Voice Input and Live Whiteboard Updates
@@ -595,6 +596,71 @@ fake upstream only):
 - `start` refuses child, external, and non-lead conversations, and a second
   concurrent meeting.
 
+### Result (48d42f740) - 2026-12-06
+
+Landed in 089d945ae, 6ad7c8814, and 48d42f740 (the lite-review fix).
+
+- New pure package `agents-plugin-tool/internal/wsmeeting/` (hub.go,
+  envelope.go):
+  - Boundary rule: 2.5 s silence or a 25 s window, plus a cancellable
+    remaining-silence timer so a short utterance followed by silence
+    still closes.
+  - Same-speaker turn merge.
+  - Per-conversation FIFO records with the end marker.
+  - Coalesced delivery: 15 s spacing, a one-shot cooldown retry, and the
+    alarm hold (2 s recheck, 73 s bound).
+  - 256 KiB buffer cap with `truncated`.
+  - Envelope and end-marker text.
+- `Runner.DeliverMeetingTranscript` in `internal/wsagent/meeting_delivery.go`:
+  - Resolves the lead with `resident`, not `conv`.
+  - Delivers through ordinary `takeSteer` (not `DaemonInternal`) and
+    writes no alarm fields.
+  - Returns `ErrMeetingLeadBusy` or `ErrMeetingLeadGone`.
+- Dashboard: `voice_diarize.go`, `voice_meeting.go`,
+  `voice_meeting_routes.go`, `voice_meeting_speakers.go`, plus a
+  `voice_routes.go` hook. These add:
+  - The opt-in diarize fields.
+  - OpenRouter, OpenAI-direct, and speakerless adapters behind one
+    package-internal seam.
+  - The shared normalizer and the sticky one-shot plain-`json` retry.
+  - OpenRouter-first backend resolution.
+  - Overlap dedup and speaker remap. Prefix matching is anchored to the
+    previous chunk's end; output times use `chunk_start_ms`.
+  - OpenAI-direct reference clips sliced from PCM16 WAV.
+  - `meeting/start|stop|keepalive` routes.
+  - 410 `meeting_ended` before any upstream call.
+  - The 30-minute backstop, and wipes on stop, unload, close,
+    target-gone, and timeout.
+- `cmd/ws-mcp/dashboard_meetings.go`:
+  - Composes `OnLeadIdle` and `OnLeadClosed`, alarm watcher first.
+  - Wires `MeetingAlarmPending` to the alarm store's `EvalPending`.
+  - Maps wsagent errors to the wsmeeting sentinels.
+- Decisions:
+  - `start` refuses with 422 `meeting_target_unavailable` or 409
+    `meeting_active`.
+  - The end-marker `duration` is the furthest `chunkEnd` seen.
+  - Hub `Deliver` and `OnTargetGone` run off the runner loop and the hub
+    lock.
+  - The registry lock is not held across upstream calls or response
+    writes.
+  - `daemon_start.go` and `daemon_runtime.go` got small lifecycle edits
+    to own the hub.
+- Verification, from `agents-plugin-tool/`, all pass:
+  - `go build ./...`
+  - `go test -count=1 ./internal/wsmeeting/... ./internal/wsi18n/...`
+  - `go test -count=1 -race -run 'TestMeeting|TestVoice|TestDeliverMeeting' ./internal/wsdashboard/... ./cmd/ws-mcp/... ./internal/wsagent/...`
+    (wsdashboard with temporarily built bundles)
+  - `go test ./internal/wsmeeting/... ./internal/wsagent/... ./internal/wsalarm/...`
+    (wsagent 340 s, at 089d945ae)
+  - `GOOS=windows go vet ./...`
+- Baseline failures reproduced at c945b7125:
+  - `TestTestwaitRatchet` (wsawake entries).
+  - Four dashboard tests: `TestLucideIconsAreVendoredWithTheirLicense`,
+    `TestCompanionClickOnlyGesturesNeverDirected`,
+    `TestCompanionPackForRendererAndPersona`,
+    `TestConversationSendRearmsBottomFollow`.
+- Fixture-only provider verification; no paid call was made.
+
 ### Phase 2: Mic context menu, recording overlay, continuous capture, and native recording indicator
 
 Depends on Phase 1. Scope: `frontend/src/voice-chunker/meeting.ts`, the new
@@ -654,3 +720,76 @@ Verification:
 - A dark-theme capture of the active overlay, checked against
   `dashboard-style.md`. Isolated daemon only, never port `29417`, and
   fixtures only for paid providers.
+
+### Result (445bbb567) - 2026-12-06
+
+Landed in be917782d, b2d1968c2, and 445bbb567.
+
+- `frontend/src/voice-chunker/meeting.ts`:
+  - Exposed as `window.WsVoiceChunker.createMeetingSession` through
+    `classic.ts`.
+  - Composes capture, segmenter, wav, and queue directly.
+  - Carries the ≤4000 ms overlap tail.
+  - Saturation auto-pauses; pause releases the mic.
+  - 5-minute keepalive, and a 1 Hz elapsed timer that freezes while the
+    page is hidden.
+  - Stop and pagehide teardown with a keepalive fetch.
+  - A 410 ends the session as `ended-elsewhere`; a 404 reports
+    `unavailable`.
+  - Heartbeats come from the capture path.
+  - Generated bundles stay untracked, per the frontend manual.
+- Electron:
+  - `ws:meeting-recording` is declared in `ipc-channels.cjs` and
+    `preload.cjs`.
+  - Preload exposes `werkschaftMeetingRecording`, gated by
+    `meeting-recording.v1` (`main-policy.cjs`, probed in
+    `dashboard-desktop-caps.js`).
+  - `meeting-recording.cjs` uses a pinned-origin gate and sender-bound
+    tokens, with a 120 s heartbeat timeout.
+  - Indicators: tray tooltip and dot, macOS dock badge, Windows overlay
+    icon.
+- Dashboard: new `assets/dashboard-voice-meeting.js`:
+  - Right-click menu on the mic button, for hosted top-level leads on a
+    secure origin only.
+  - Overlay over the input and mic: elapsed time, turns, speakers (`—`
+    when speakerless), preview, pause/resume, Stop.
+  - `data-ws-meeting-active` gate in `dashboard-voice-ptt.js`
+    `canStartFrom`.
+  - Inline 404 and 410 notices.
+  - Framed-page relay for the native indicator, mirroring the audio-duck
+    relay.
+  - Rules in `dashboard-voice.css`; the asset is registered in
+    `pages.go`.
+  - 14 keys in all 11 i18n tables.
+  - `dashboard-voice.js` is unchanged at 40,898 B.
+- Verification, all pass:
+  - `npm run verify` and `node --test src/voice-chunker/meeting.test.ts`
+    (22 tests), from `frontend/`.
+  - `node build.mjs --check`.
+  - `npm test` from `desktop/`: 659 passed, 3 skipped.
+  - `node --test` over the six `frontend-voice*.test.js` suites (132
+    tests).
+  - The meeting and CSS-cost cases of `frontend-idle.test.js`.
+  - `go test ./internal/wsdashboard/ -run 'TestCSSInfiniteAnimationBudget|TestFrontendVoiceMeeting|TestDashboardAssetSourceAssembly'`
+    with `WS_PLAYWRIGHT_MODULE`.
+  - Chromium `testdata/voice-meeting.browser.cjs`: counters, paused
+    keepalive, hidden timer, 410 teardown, pagehide.
+  - `go test ./internal/wsi18n/...`.
+  - `GOOS=windows go vet ./...`.
+- Dark-theme capture `/tmp/ws-meeting-overlay-dark.png`, compared with
+  `dashboard-style.md`: match.
+- Baseline failures reproduced at c945b7125 and not caused by this
+  change:
+  - `frontend-idle.test.js` tests 3 and 6 (rail `drop-shadow`, retired
+    `ws-led-blink`).
+  - `testdata/capsules.test.cjs`: `animationSpinBlocks` ReferenceError.
+- Not verified: the native tray, dock, and overlay visuals on packaged
+  macOS and Windows; only faked platform objects were tested.
+- Lite review findings:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/64be3afc-01-findings.md`.
+  Two Important findings, both fixed in 48d42f740; no Critical.
+
+
+## Resolution (2026-12-06)
+
+Meeting Minutes Mode landed: daemon diarization/meeting state/idle-gated lead delivery (Phase 1) and mic context menu, recording overlay, continuous capture and native recording indicator (Phase 2).

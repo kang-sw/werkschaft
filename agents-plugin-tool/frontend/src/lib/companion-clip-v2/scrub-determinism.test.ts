@@ -12,6 +12,7 @@ import type { AnchorFrame } from "./value.ts";
 
 const library = new URL("../../../../internal/wsdashboard/assets/companion/clip-std/", import.meta.url);
 const desk: AnchorFrame = { position: [0.2, 0.7, 0.3], rotation: IDENTITY };
+const laptopKeyboard: AnchorFrame = { position: [0.6, 0.4, 0.3], rotation: IDENTITY };
 
 interface Snapshot { hand: number[]; handRot: number[]; phone: number[]; phoneRot: number[]; look: number[] }
 
@@ -26,8 +27,11 @@ function createRig() {
   const host: MixerHost = {
     anchor(name) {
       if (name === "desk#spot") return desk;
+      if (name === "desk#surface") return { position: desk.position, rotation: IDENTITY };
+      if (name === "laptop#keyboard") return laptopKeyboard;
       if (name === "palm_l") return palm;
       if (name.startsWith("phone#")) return { position: [phone.position[0], phone.position[1] + 0.01, phone.position[2]], rotation: phone.rotation };
+      if (name === "chest") return { position: [0, 0, 0], rotation: IDENTITY };
       if (name === "head") return { position: [0, 1.5, 0], rotation: IDENTITY };
       return undefined;
     },
@@ -46,9 +50,9 @@ function createRig() {
   };
   const mixer = createMixer(host);
   return {
-    eval(playback: ReturnType<typeof createPlayback>, total: number, dt?: number): Snapshot {
-      if (dt === undefined) mixer.frame(playback.eval(total, host, { scrub: true }).sources, { total, dt: 0, scrub: true });
-      else mixer.frame(playback.eval(total, host).sources, { total, dt });
+    eval(playback: ReturnType<typeof createPlayback>, total: number, dt?: number, release?: number): Snapshot {
+      if (dt === undefined) mixer.frame(playback.eval(total, host, { scrub: true, release }).sources, { total, dt: 0, scrub: true });
+      else mixer.frame(playback.eval(total, host, { release }).sources, { total, dt });
       return { hand: [...hand.point], handRot: [...hand.rotation], phone: [...phone.position], phoneRot: [...phone.rotation], look: [...look] };
     },
   };
@@ -86,13 +90,16 @@ function assertDesk(name: string, T: number, got: Snapshot): void {
   assert.ok(d < 1e-4, `${name} T=${T} hand target is ${d} from the desk grip`);
 }
 
+const deskPinned = new Set(["synthetic ik -> attach + ik_off", "dur 0 attach + ik_off"]);
+
 for (const [name, make] of clips) {
   test(`${name}: scrub result is independent of direction and history`, async () => {
     const playback = await make();
     const worst: Record<string, number> = {};
-    for (const T of [0.45, 0.55, 0.6, 0.65, 1.0, 1.5]) {
+    const times = name === "phone_check" ? [0.2, 0.3] : [0.45, 0.55, 0.6, 0.65, 1.0, 1.5];
+    for (const T of times) {
       const fresh = createRig().eval(playback, T);
-      if (T < 0.72) assertDesk(name, T, fresh);
+      if (deskPinned.has(name) && T < 0.72) assertDesk(name, T, fresh);
       const forward = createRig();
       for (const t of [0, 0.2, 0.4, T]) forward.eval(playback, t);
       const forwardAt = forward.eval(playback, T);
@@ -103,7 +110,7 @@ for (const [name, make] of clips) {
       back25.eval(playback, 2.5);
       const back25At = back25.eval(playback, T);
       for (const [label, got] of [["forward", forwardAt], ["back1.5", backAt], ["back2.5", back25At]] as const) {
-        if (T < 0.72) assertDesk(`${name} ${label}`, T, got);
+        if (deskPinned.has(name) && T < 0.72) assertDesk(`${name} ${label}`, T, got);
         const d = distance(fresh, got);
         worst[label] = Math.max(worst[label] ?? 0, d);
         assert.ok(d < 1e-5, `${name} T=${T} ${label} differs by ${d}`);
@@ -113,7 +120,7 @@ for (const [name, make] of clips) {
   });
 }
 
-for (const [name, make] of clips) {
+for (const [name, make] of clips.filter(([name]) => deskPinned.has(name))) {
   test(`${name}: live playback keeps phone#grip pinned to the desk through ik_off`, async () => {
     const playback = await make();
     const rig = createRig();
@@ -132,3 +139,18 @@ for (const [name, make] of clips) {
     assertDesk(name, 0.55, createRig().eval(cold, 0.55, 1 / 60));
   });
 }
+
+test("phone_check: live playback keeps the carried phone stable through its tap loop and ik_off", async () => {
+  const playback = await phoneCheck();
+  const rig = createRig();
+  rig.eval(playback, 0, 1e-3);
+  const keyboard = rig.eval(playback, 0.15, 0.15);
+  const carried = rig.eval(playback, 1.15, 1);
+  // Release the loop at 1.15 so the final sample traverses putdown and ik_off;
+  // without this option, 2.9 wraps back into the [1.15, 2.5] loop.
+  const throughPutdown = rig.eval(playback, 2.9, 1.75, 1.15);
+  assert.notDeepEqual(keyboard.phone, [9, 9, 9]);
+  assert.notDeepEqual(carried.phone, keyboard.phone);
+  assert.deepEqual(throughPutdown.hand, [0, 0, 0]);
+  assert.deepEqual(throughPutdown.phone, keyboard.phone);
+});

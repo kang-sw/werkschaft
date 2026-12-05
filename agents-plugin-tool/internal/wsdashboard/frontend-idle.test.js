@@ -428,3 +428,20 @@ test('explicit state attributes sync across consent banner, settings popover, au
   assert.equal(gap.getAttribute('data-gap-dir'), 'down');
   assert.equal(sep.hidden, true);
 });
+
+test('meeting UI installs without idle frames, clocks, polling or native requests', () => {
+  const listeners = [];
+  const window = { location: { origin: 'http://127.0.0.1:8787' },
+    addEventListener(type) { listeners.push(type); }, removeEventListener() {} };
+  window.top = window;
+  const document = { documentElement: {}, getElementById() { return null; } };
+  window.document = document;
+  let frames = 0, timers = 0, native = 0;
+  window.werkschaftMeetingRecording = { start() { native++; } };
+  const context = { window, document,
+    requestAnimationFrame() { frames++; }, setInterval() { timers++; }, setTimeout() { timers++; } };
+  vm.runInNewContext(read(dashboard, 'dashboard-voice-meeting.js'), context);
+  assert.equal(frames, 0); assert.equal(timers, 0); assert.equal(native, 0);
+  assert.deepEqual(listeners, ['message', 'pagehide']);
+  assert.equal(typeof window.WsVoiceMeeting.attach, 'function');
+});

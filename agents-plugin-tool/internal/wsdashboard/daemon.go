@@ -8,6 +8,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmeeting"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsremote"
@@ -109,6 +110,10 @@ type DaemonOptions struct {
 	// Agents is the agent runner the daemon hosts; nil serves no agent
 	// routes.
 	Agents AgentHost
+	// MeetingDeliver adapts runner errors to wsmeeting.ErrLeadBusy/ErrTargetGone.
+	MeetingDeliver func(replyID, text string) error
+	// MeetingAlarmPending yields meeting delivery to an alarm evaluation.
+	MeetingAlarmPending func(replyID string) bool
 	// AlarmDisarmer removes a one-shot alarm after an alert channel accepts it.
 	// Nil leaves alarms untouched.
 	AlarmDisarmer AlarmDisarmer
@@ -521,8 +526,17 @@ type Daemon struct {
 	voiceHTTPClient *http.Client
 	voiceConfig     func() voiceSettings
 	// voiceORModels is the memory-only OpenRouter STT catalog cache.
-	voiceORModels voiceORModelCache
-	leadNudges    interface {
+	voiceORModels       voiceORModelCache
+	meetingMu           sync.Mutex
+	meetingHub          *wsmeeting.Hub
+	meetings            map[string]*voiceMeeting
+	meetingsClosed      bool
+	meetingDeliver      func(replyID, text string) error
+	meetingAlarmPending func(replyID string) bool
+	// Meeting clocks are unexported test seams; production uses real one-shot timers.
+	meetingNow       func() time.Time
+	meetingAfterFunc func(time.Duration, func()) func()
+	leadNudges       interface {
 		Start()
 		Close()
 	}

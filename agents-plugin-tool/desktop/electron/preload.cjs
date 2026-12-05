@@ -46,6 +46,7 @@ const CHANNELS = Object.freeze({
   DRAG: 'ws:drag',
   THEME: 'ws:theme',
   AUDIO_DUCK: 'ws:audio-duck',
+  MEETING_RECORDING: 'ws:meeting-recording',
   SPEECH: 'ws:speech',
   SPEECH_EVENT: 'ws:speech-event',
   UPDATE: 'ws:update',
@@ -292,6 +293,14 @@ function installSpeech() {
   window.dispatchEvent(new CustomEvent('ws-native-speech-bridge'));
 }
 
+function installMeetingRecording() {
+  expose('werkschaftMeetingRecording', Object.freeze({
+    start: () => ipcRenderer.invoke(CHANNELS.MEETING_RECORDING, { op: 'start' }),
+    heartbeat: (token) => ipcRenderer.invoke(CHANNELS.MEETING_RECORDING, { op: 'heartbeat', token }),
+    stop: (token) => ipcRenderer.invoke(CHANNELS.MEETING_RECORDING, { op: 'stop', token }),
+  }));
+}
+
 function installAudioDuck() {
   expose('werkschaftAudioDuck', Object.freeze({
     duck: (percent) => ipcRenderer.invoke(CHANNELS.AUDIO_DUCK, { op: 'duck', percent }),
@@ -329,6 +338,7 @@ function installAll(init) {
   installBrowser();
   if (caps.features.includes('speech.v1')) installSpeech();
   if (caps.features.includes('audio-duck.v1')) installAudioDuck();
+  if (caps.features.includes('meeting-recording.v1')) installMeetingRecording();
   installTheme();
 }
 
@@ -406,6 +416,7 @@ function start() {
     if (location.origin !== init.origin || loginGate()) return;
     if (init.secondary) {
       if (init.audioDuck === true) installAudioDuck();
+      if (init.meetingRecording === true) installMeetingRecording();
     } else installAll(init);
   };
   if (document.documentElement) {

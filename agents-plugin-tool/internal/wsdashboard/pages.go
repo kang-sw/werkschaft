@@ -153,6 +153,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
 	"dashboard-voice-native.js",
+	"dashboard-voice-meeting.js",
 	"dashboard-numeric-input.js",
 	"dashboard-compaction-widget.js",
 	"dashboard-onboarding-tiers.js",
