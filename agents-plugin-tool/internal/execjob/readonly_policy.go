@@ -38,6 +38,10 @@ var readOnlyPrograms = map[string]bool{
 	"which": true, "jq": true, "find": true, "sort": true, "uniq": true, "sed": true,
 }
 
+// ReadOnlyProgramAllowed reports whether a bare name already has read-only
+// policy checks. A capability grant must not bypass those checks.
+func ReadOnlyProgramAllowed(name string) bool { return readOnlyPrograms[name] }
+
 var readOnlyGitSubcommands = map[string]bool{
 	"status": true, "log": true, "show": true, "diff": true, "blame": true, "grep": true, "ls-files": true,
 	"ls-tree": true, "rev-parse": true, "rev-list": true, "merge-base": true, "cat-file": true, "describe": true,

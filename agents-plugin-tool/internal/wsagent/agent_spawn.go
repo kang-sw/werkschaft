@@ -605,6 +605,8 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 			CreatedAt: st.CreatedAt,
 			Activity:  activity,
 		}
+		child.Grants = r.grantViews(rec, wsdashboard.SessionDir(r.opts.Dir, st.ID))
+		child.SubtreeGrants, child.SubtreeGrantsMore = r.subtreeGrantRows(st.ID)
 		if rec.Tier != "" {
 			child.Tier = st.Backend + "." + rec.Tier
 		}

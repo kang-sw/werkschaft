@@ -62,6 +62,7 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 				slot.delegated = p.Delegated
 				slot.delegatedSet = p.DelegatedSet
 				slot.rawBody = bytes.Clone(p.Body)
+				slot.grants, slot.err = parseCapabilityGrants(p.Body)
 			}
 		} else {
 			msg := strings.TrimSpace(p.Error)

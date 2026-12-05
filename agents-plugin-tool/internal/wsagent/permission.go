@@ -122,6 +122,7 @@ func (r *Runner) currentWorkerPermission(rec Record) (PermissionLevel, string, e
 // cache old enforcement evidence. Selection is cached separately and invalidated
 // by permission writes.
 func (r *Runner) permissionState(st State, rec Record, dir string) State {
+	st.CapabilityGrants = r.grantViews(rec, dir)
 	selected, explicit, readErr := r.cachedPermissionSelection(rec.ReplyID, dir)
 	var level PermissionLevel
 	var source string
