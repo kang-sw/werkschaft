@@ -409,7 +409,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
   assert.equal(maxConcurrentRaf, 1);
   assert.equal(vpRectCalls, rectCallsBeforePlay);
   assert.equal(svgReplaceCalls, 0);
-  assert.equal(svgChildren.length, 3);
+  assert.equal(svgChildren.length, 0, "main viewport creates no safe-frame guide nodes");
 
   stage.setPlaying(false, "clip");
   while (rafQueue.length > 0) {

@@ -2,6 +2,20 @@
 const assert = require("node:assert/strict");
 
 async function phase1Regressions(page, {capture}) {
+  const overlays = async () => {
+    const result = await page.evaluate(() => {
+      const vp=document.getElementById("vp").getBoundingClientRect(), cross=document.getElementById("studioViewportCrosshair");
+      const r=cross.getBoundingClientRect(), style=getComputedStyle(cross), overlay=document.getElementById("studioOverlay");
+      return {dx:(r.x+r.width/2)-(vp.x+vp.width/2),dy:(r.y+r.height/2)-(vp.y+vp.height/2),width:r.width,height:r.height,
+        events:style.pointerEvents,stroke:style.strokeWidth,pathEvents:getComputedStyle(cross.querySelector("path")).pointerEvents,
+        rects:overlay.querySelectorAll("rect").length,headroom:overlay.textContent.includes("HEADROOM"),
+        guides:overlay.querySelectorAll('[stroke-dasharray="5 5"], [stroke-dasharray="3 4"]').length};
+    });
+    assert.ok(Math.abs(result.dx)<.01 && Math.abs(result.dy)<.01,JSON.stringify(result));
+    assert.deepEqual([result.width,result.height],[16,16]);
+    assert.equal(result.events,"none"); assert.equal(result.pathEvents,"none"); assert.equal(result.stroke,"1px");
+    assert.equal(result.rects,0); assert.equal(result.headroom,false); assert.equal(result.guides,0);
+  };
   const measure = () => page.evaluate(() => {
     const rect = id => { const r = document.getElementById(id).getBoundingClientRect(); return {x:r.x, y:r.y, w:r.width, h:r.height}; };
     const canvas = document.querySelector("#studioCanvas");
@@ -15,11 +29,13 @@ async function phase1Regressions(page, {capture}) {
       window.WsCompanion._rigStudio.stage.setTheme(theme);
     }, theme);
     const before = await measure();
+    await overlays();
     await capture(page, "phase1-"+theme+"-collapsed");
     await page.locator("#btnInspectorToggle").click();
     await page.waitForFunction(old => document.querySelector("#studioCanvas").width < old,
       before.canvas[0]);
     const after = await measure();
+    await overlays();
     assert.ok(after.vp.w < before.vp.w, JSON.stringify({before,after}));
     assert.deepEqual(after.drawer, before.drawer, "Inspector affects viewport width only");
     assert.ok(after.row.x >= after.vp.x+after.vp.w, JSON.stringify(after));
@@ -27,6 +43,12 @@ async function phase1Regressions(page, {capture}) {
     assert.equal(await page.locator("#btnInspectorToggle").getAttribute("aria-expanded"),"true");
     assert.equal(await page.locator("#studioInspectorProperties #inspBody").count(),1);
     assert.equal(await page.locator("#btnPhase2Tools").isDisabled(),true);
+    for (const slot of ["220","240","360"]) {
+      await page.locator('[data-slot="'+slot+'"]').click();
+      await page.waitForFunction(slot=>window.WsRigStudio.getStageDebug().pip.slotPx===Number(slot),slot);
+      await overlays();
+    }
+    await page.locator('[data-slot="240"]').click();
     await capture(page,"phase1-"+theme+"-expanded");
     await page.locator("#btnInspectorClose").click();
     await page.waitForFunction(old => document.querySelector("#studioCanvas").width === old, before.canvas[0]);
@@ -67,6 +89,6 @@ async function phase1Regressions(page, {capture}) {
   page.off("request",watch);
   assert.ok(posts.every(url=>url.endsWith("/api/companion/studio/context")),JSON.stringify(posts));
   await page.evaluate(()=>{document.documentElement.dataset.theme="dark";window.WsCompanion._rigStudio.stage.setTheme("dark");});
-  console.log("PASS Phase 1: Dark/Light collapsed+expanded Inspector, full-width Timeline, ResizeObserver, cameras/grid, independent reserved actions");
+  console.log("PASS Phase 1: Dark/Light collapsed+expanded Inspector, full-width Timeline, ResizeObserver, cameras/grid, centered non-interactive crosshair, no safe frame, independent reserved actions");
 }
 module.exports = {phase1Regressions};

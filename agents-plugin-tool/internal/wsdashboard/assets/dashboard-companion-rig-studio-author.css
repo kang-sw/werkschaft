@@ -323,3 +323,11 @@
 }
 .rs-vp-row .rs-f-tl > * { flex-shrink: 0; }
 .rs-vp-row .rs-f-tr { top: 166px; right: 8px; }
+
+/* DOM-only aiming aid; offscreen stage captures contain no crosshair. */
+.rs-vp-crosshair {
+  position: absolute; left: 50%; top: 50%; width: 16px; height: 16px;
+  transform: translate(-50%, -50%); z-index: 5; pointer-events: none;
+  fill: none; stroke: var(--wb-fg); stroke-width: 1px; opacity: .65;
+  filter: drop-shadow(0 0 1px var(--wb-card));
+}

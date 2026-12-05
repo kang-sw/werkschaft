@@ -567,3 +567,26 @@ test("shared Live and PiP headroom correction keeps camera and prop sink inputs 
   assert.equal(fr.qa.pixelHeadroomPct, 20);
   assert.equal(C.vrmStudio.calibrateBustHeadroom(fr, {}, {ratio:fr.headroomRatio}, 1), false);
 });
+
+
+test("main viewport overlay retains pooled target tethers without slot or headroom guides", () => {
+  const children = [];
+  const overlay = { setAttribute() {}, appendChild(node) { children.push(node); } };
+  const context = vm.createContext({ window: { WsCompanion: {} }, document: {
+    createElementNS(_ns, tag) { return { tag, attrs: {}, textContent: "", setAttribute(k,v) { this.attrs[k]=v; } }; }
+  } });
+  vm.runInContext(fs.readFileSync(path.join(__dirname,"assets","dashboard-companion-rig-studio-pip.js"),"utf8"),context);
+  const draw = context.window.WsCompanion.rigStudioPip.createTetherOverlay(overlay);
+  const scratch = { set(x,y,z) { this.x=x;this.y=y;this.z=z;return this; }, project() { return this; } };
+  draw(640,480,"dark",{},scratch,[]);
+  assert.equal(children.length,0,"no dashed safe frame, headroom line or label in an empty viewport");
+  const tethers=[{slot:"hand_l",space:"world",from:[0,0,0],to:[.1,.2,.3]}];
+  draw(640,480,"dark",{},scratch,tethers);
+  assert.deepEqual(children.map(n=>n.tag),["line","circle","text"]);
+  assert.equal(children[0].attrs["stroke-dasharray"],"4 3","target tether remains visible");
+  assert.equal(children[2].textContent,"hand_l → world");
+  draw(320,480,"light",{},scratch,tethers);
+  assert.equal(children.length,3,"theme and resize reuse the tether pool");
+  draw(320,480,"light",{},scratch,[]);
+  assert.ok(children.every(n=>n.attrs.display==="none"));
+});

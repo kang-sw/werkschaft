@@ -106,7 +106,7 @@
     for (const bone of POSE_BONES) poseTargets[bone] = [0, 0, 0];
     const tetherPoolData = [];
     const lastTethers = [];
-    const overlay = C.rigStudioPip?.createOverlay?.(overlaySvg, computeSlotGuideRect);
+    const overlay = C.rigStudioPip?.createTetherOverlay?.(overlaySvg);
     const gizmoCtrl = C.rigStudioStageGizmos.createController({
       getVrm: () => vrm,
       getRuntime: () => runtime,
@@ -789,7 +789,7 @@
         if (grid) grid.visible = false;
         try { referenceRendered = !!pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0); }
         finally { if (grid) grid.visible = gridVisible; }
-        if (viewportEl) overlay?.(vpWidth, vpHeight, slotPx, theme, framing.headroomRatio, camera, scratchVec.b, lastTethers);
+        if (viewportEl) overlay?.(vpWidth, vpHeight, theme, camera, scratchVec.b, lastTethers);
         if (referenceRendered && calibFrames > 0 && --calibFrames === 0) {
           const rect = pip.getDebugState().rect;
           const probe = rect && C.vrmStudio.measureAlphaTopRow?.(renderer.getContext?.(),

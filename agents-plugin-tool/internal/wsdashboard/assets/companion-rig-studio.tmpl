@@ -115,6 +115,9 @@
       <div class="rs-vp-row">
       <div class="rs-viewport" id="vp">
         <canvas id="studioCanvas"></canvas>
+        <svg class="rs-vp-crosshair" id="studioViewportCrosshair" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M.5 8H5.5M10.5 8H15.5M8 .5V5.5M8 10.5V15.5"/>
+        </svg>
         <div class="rs-viewport-toolbar" id="studioViewportToolbar" role="toolbar" aria-label="{{t "js.companion.rig_studio.toolbar.title"}}">
           <div class="rs-toolbar-row">
             <div class="rs-toolbar-group" role="group" aria-label="{{t "js.companion.rig_studio.toolbar.camera"}}">

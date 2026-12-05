@@ -200,16 +200,11 @@
     };
   }
 
-  function createOverlay(overlaySvg, computeSlotGuideRect) {
+  function createTetherOverlay(overlaySvg) {
     const scratchToPt = [0, 0, 0];
     const scratchSvgA = { x: 0, y: 0 }, scratchSvgB = { x: 0, y: 0 };
     const overlayState = {
-      mounted: false,
       viewBox: "",
-      guideKey: "",
-      guideRect: null,
-      headroomLine: null,
-      guideText: null,
       tetherNodes: [],
       visibleTethers: 0
     };
@@ -223,25 +218,7 @@
       return out;
     }
 
-    function ensureOverlayGuide(ns) {
-      if (overlayState.mounted) return true;
-      if (typeof overlaySvg.appendChild !== "function" || typeof document === "undefined" || typeof document.createElementNS !== "function") {
-        return false;
-      }
-      const mk = (tag, attrs) => {
-        const node = document.createElementNS(ns, tag);
-        for (const k in attrs) if (Object.hasOwn(attrs, k)) node.setAttribute(k, String(attrs[k]));
-        overlaySvg.appendChild(node);
-        return node;
-      };
-      overlayState.guideRect = mk("rect", { rx: 12, fill: "none", "stroke-width": 1.25, "stroke-dasharray": "5 5" });
-      overlayState.headroomLine = mk("line", { "stroke-width": 1, "stroke-dasharray": "3 4" });
-      overlayState.guideText = mk("text", { "font-size": 10, "font-family": "ui-monospace, monospace", "font-weight": 700 });
-      overlayState.mounted = true;
-      return true;
-    }
-
-    function drawOverlay(w, h, slotPx, theme, headroomRatio, camera, scratch, lastTethers) {
+    function drawOverlay(w, h, theme, camera, scratch, lastTethers) {
       if (!overlaySvg) return;
       const vb = "0 0 " + w + " " + h;
       if (vb !== overlayState.viewBox) {
@@ -249,37 +226,6 @@
         overlaySvg.setAttribute("viewBox", vb);
       }
       const ns = "http://www.w3.org/2000/svg";
-      if (!ensureOverlayGuide(ns)) return;
-
-      const guideKey = w + "|" + h + "|" + slotPx + "|" + theme + "|" + headroomRatio;
-      if (guideKey !== overlayState.guideKey) {
-        overlayState.guideKey = guideKey;
-        const { sx, sy, sw, sh } = computeSlotGuideRect(w, h, slotPx);
-        const stroke = theme === "light" ? "rgba(34,36,42,0.28)" : "rgba(231,231,228,0.22)";
-        const accent = theme === "light" ? "rgba(47,95,208,0.52)" : "rgba(122,162,255,0.48)";
-        const headroomY = Math.round(sy + sh * headroomRatio);
-
-        const gr = overlayState.guideRect;
-        gr.setAttribute("x", String(sx));
-        gr.setAttribute("y", String(sy));
-        gr.setAttribute("width", String(sw));
-        gr.setAttribute("height", String(sh));
-        gr.setAttribute("stroke", stroke);
-
-        const hl = overlayState.headroomLine;
-        hl.setAttribute("x1", String(sx + 8));
-        hl.setAttribute("y1", String(headroomY));
-        hl.setAttribute("x2", String(sx + sw - 8));
-        hl.setAttribute("y2", String(headroomY));
-        hl.setAttribute("stroke", accent);
-
-        const gt = overlayState.guideText;
-        gt.setAttribute("x", String(sx + 6));
-        gt.setAttribute("y", String(Math.max(14, sy - 6)));
-        gt.setAttribute("fill", stroke);
-        gt.textContent = "SLOT " + slotPx + "px · " + Math.round(headroomRatio * 100) + "% HEADROOM";
-      }
-
       if (lastTethers.length === 0 && overlayState.visibleTethers === 0) return;
 
       const halo = theme === "light" ? "rgba(246,245,241,0.92)" : "rgba(17,18,22,0.88)";
@@ -358,5 +304,5 @@
     return drawOverlay;
   }
 
-  Object.assign(C, { rigStudioPip: { createPipController, createOverlay } });
+  Object.assign(C, { rigStudioPip: { createPipController, createTetherOverlay } });
 })(window.WsCompanion);

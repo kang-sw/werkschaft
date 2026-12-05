@@ -58,12 +58,16 @@ func TestCompanionRigStudioPhase1LayoutAndToolbar(t *testing.T) {
 		}
 	}
 	walk(doc)
-	for _, id := range []string{"vp", "studioInspectorPane", "studioDrawer", "btnGridToggle", "btnPhase2Tools", "btnInspectorToggle", "segXformMode", "segXformSpace", "btnPoseReset", "btnPoseMirror", "btnPoseCopy", "btnPosePaste", "btnQuadCapture", "drawerV1Body", "drawerCalBody", "drawerSmBody", "inspBody"} {
+	for _, id := range []string{"vp", "studioViewportCrosshair", "studioInspectorPane", "studioDrawer", "btnGridToggle", "btnPhase2Tools", "btnInspectorToggle", "segXformMode", "segXformSpace", "btnPoseReset", "btnPoseMirror", "btnPoseCopy", "btnPosePaste", "btnQuadCapture", "drawerV1Body", "drawerCalBody", "drawerSmBody", "inspBody"} {
 		if nodes[id] == nil {
 			t.Fatalf("missing #%s", id)
 		}
 	}
 	vp, pane, drawer := nodes["vp"], nodes["studioInspectorPane"], nodes["studioDrawer"]
+	crosshair := nodes["studioViewportCrosshair"]
+	if crosshair.Parent != vp || crosshair.Data != "svg" || attr(crosshair, "aria-hidden") != "true" || attr(crosshair, "viewBox") != "0 0 16 16" {
+		t.Fatal("crosshair must be a compact decorative DOM SVG inside #vp")
+	}
 	if row == nil || vp.Parent != row || pane.Parent != row || drawer.Parent != row.Parent {
 		t.Fatal("Inspector must share only the viewport row; drawer must remain its full-width sibling")
 	}
