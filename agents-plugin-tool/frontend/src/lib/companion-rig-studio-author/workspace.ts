@@ -14,6 +14,7 @@ import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
 import type { GizmoDrag, GizmoEdit, GizmoSlot } from "./gizmo.ts";
 import { createWorkspaceContext } from "./context.ts";
 import { mountStudioContextChip } from "./studio-context-chip.ts";
+import { createCaptureEvaluator } from "./capture-evaluator.ts";
 import { mountStudioCapture } from "./capture-controller.ts";
 import type { StudioTweak } from "./context.ts";
 import { applyStudioPreview, parseStudioPreview } from "./preview.ts";
@@ -189,7 +190,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     bound: () => !!state.packInfo && editable() && boundPack === state.packInfo.id });
   const chip = mountStudioContextChip(() => reporter.snapshot());
   const captures = mountStudioCapture(S, { replyId: () => studioReplyId,
-    prepare: async () => { await flush(); await context(); }, captured: chip.captured, error: showError });
+    prepare: async () => { assertIdle(); await eventWork; await context(); },
+    evaluator: () => createCaptureEvaluator(S, () => { refresh(); pose(); }), captured: chip.captured, error: showError });
   mountStudioToolbar(S, { transform: authoring.transform, pose: authoring.poseAction, key: authoring.key });
 
   function begin() {

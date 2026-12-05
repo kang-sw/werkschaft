@@ -919,6 +919,7 @@
         if (wasPlaying !== isPlaying && !gizmoCtrl.isDragging()) syncGizmoAttachment(true);
         if (isPlaying) requestRender();
       },
+      getVrmaDuration() { return activeVrmaClip ? Number(activeVrmaClip.duration) || 0 : 0; },
       seekVrma(timeSec) {
         if (activeVrmaAction && mixer && vrm) {
           activeVrmaAction.paused = false;

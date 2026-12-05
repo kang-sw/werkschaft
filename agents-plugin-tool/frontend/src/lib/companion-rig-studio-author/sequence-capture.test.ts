@@ -1,0 +1,92 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { captureFocus, captureSubjects, captureQuad } from './quad-capture.ts';
+import type { CaptureObject, CaptureThree, QuadCaptureInputs, CaptureRenderer } from './quad-capture.ts';
+
+import { captureFixture as fixture } from "./capture-fixture.test.ts";
+
+import { captureSequence, resolveSequenceTimes, computeSequenceLayout } from "./sequence-capture.ts";
+import type { SequenceView } from "./sequence-capture.ts";
+const options = { hideProps: true, labels: ['Current', 'Front', 'Side', 'Top', 'No Props'] as const };
+test("uniform and explicit timestamps clamp, preserve order and avoid looping endpoints", () => {
+  assert.deepEqual(resolveSequenceTimes({ frames: 3, durationSec: 2 }).frameTimesS, [0, 1, 2]);
+  const explicit = resolveSequenceTimes({ timesSec: [3, -1, 1], durationSec: 2 });
+  assert.deepEqual(explicit.frameTimesS, [2, 0, 1]); assert.ok(explicit.note);
+  assert.deepEqual(resolveSequenceTimes({ frames: 3, durationSec: 2, loop: true }).frameTimesS, [0, 1, 1.999]);
+  assert.deepEqual(resolveSequenceTimes({ frames: 3, durationSec: 10, loop: true, loopEndSec: 4 }).frameTimesS, [0, 2, 3.999]);
+  assert.deepEqual(resolveSequenceTimes({ frames: 2, startSec: 6, durationSec: 10, loop: true, loopEndSec: 4 }).frameTimesS, [3.999, 3.999]);
+  assert.deepEqual(resolveSequenceTimes({ timesSec: [4, 6, 1], durationSec: 10, loop: true, loopEndSec: 4 }).frameTimesS, [3.999, 3.999, 1]);
+  assert.deepEqual(resolveSequenceTimes({ frames: 2, durationSec: 1.23456, loop: true }).frameTimesS, [0, 1.234]);
+  assert.equal(resolveSequenceTimes({ frames: 2, durationSec: 2, loop: false }).note, undefined);
+});
+test("all layouts stay within image bounds and single frames retain specified sizes", () => {
+  for (const view of ["quad", "front_side", "current", "front", "side", "top"] as SequenceView[]) {
+    for (let n = 1; n <= (view === "quad" ? 4 : view === "front_side" ? 6 : 12); n++) {
+      const layout = computeSequenceLayout(view, n);
+      assert.ok(layout.width <= 2048 && layout.height <= 2048);
+      if (n === 1) { assert.equal(layout.width, 1024); assert.equal(layout.height, view === "quad" ? 1024 : 528); }
+    }
+  }
+});
+for (const fail of [false, true]) test("locked framing, target reuse and workspace restoration: failure=" + fail, async () => {
+  const f = fixture(); if (fail) f.fail(3);
+  const draft = { dirty: true }, state = { playing: true, playTime: 7, draft, selectedBone: "hips", gizmo: true };
+  const before = { ...state }; const evaluated: number[] = [];
+  const evaluator = { durationSec: 2,
+    begin() { state.playing = false; return () => Object.assign(state, before); },
+    evaluate(t: number) { evaluated.push(t); state.playTime = t; state.selectedBone = ""; state.gizmo = false; },
+  };
+  const promise = captureSequence(f.input, { ...options, frames: 3, document: f.doc, evaluator });
+  if (fail) await assert.rejects(promise, /render failed/);
+  else { const result = await promise; assert.equal(result.mode, "sequence"); assert.equal(result.frameCount, 3); assert.deepEqual(evaluated, [0, 1, 2]); assert.equal(f.renders, 6); }
+  assert.equal(f.raycasts, 1); assert.equal(f.allocated, 1); assert.equal(f.disposed, 1); f.restored(); assert.deepEqual(state, before); assert.equal(state.draft, draft);
+});
+for (const view of ["front_side", "front", "quad"] as SequenceView[]) test("no evaluator fallback: " + view, async () => {
+  const f = fixture(); const result = await captureSequence(f.input, { ...options, frames: 3, view, document: f.doc });
+  assert.equal(result.mode, "single"); assert.equal(result.frameCount, 1); assert.equal(result.view, view);
+  assert.equal(result.note, "no evaluable clip selected; captured the current pose");
+  assert.equal(result.height, view === "quad" ? 1024 : 528);
+});
+
+import { createCaptureEvaluator } from "./capture-evaluator.ts";
+import type { StudioBridge, StudioItem } from "./bridge.ts";
+test("adapter evaluates committed v2, VRMA and v1 and restores through workspace hook", () => {
+  for (const kind of ["clip-v2", "vrma", "clip"]) {
+    const committed = { duration: 5, loop: [1, 4] }, draft = { dirty: true };
+    const calls: unknown[][] = []; let restored = false;
+    const item = { kind, vrmaLoaded: true, v2Asset: committed, clip: { duration_s: 3, keyframes: ["key"] }, loop: true } as unknown as StudioItem;
+    const bridge = { state: { playing: true, playTime: 2, v2Total: 8, selectedKfIdx: 0, vrmaPreviewLoop: true },
+      getSelectedItem: () => item, setPlaying(on: boolean) { bridge.state.playing = on; },
+      stage: { applyClipV2: (...args: unknown[]) => calls.push(args), seekVrma: (...args: unknown[]) => calls.push(args),
+        getVrmaDuration: () => 1.23456, applyClipSample: (...args: unknown[]) => calls.push(args),
+        getSelectedAuthorBone: () => "hips", selectAuthorBone: (name: string) => calls.push([name]) },
+    } as unknown as StudioBridge;
+    const evaluator = createCaptureEvaluator(bridge, () => { restored = true; assert.equal(draft.dirty, true); }, (_clip, time) => ({ time }))!;
+    const restore = evaluator.begin(); assert.equal(bridge.state.playing, false);
+    evaluator.evaluate(.5); restore(); assert.equal(restored, true); assert.equal(bridge.state.playing, true);
+    assert.equal(bridge.state.playTime, 2); assert.deepEqual(calls.at(-1), ["hips"]);
+    if (kind === "clip-v2") { assert.equal(calls[0]![0], committed); assert.equal(evaluator.loopEndSec, 4); }
+    if (kind === "vrma") { assert.equal(evaluator.durationSec, 1.23456); assert.deepEqual(calls[0], [.5]); }
+    if (kind === "clip") assert.deepEqual(calls[0], [{ time: .5 }, "key", false]);
+  }
+});
+test("single-frame explicit view captures current pose without seeking", async () => {
+  const f = fixture();
+  const result = await captureSequence(f.input, { ...options, view: "front", document: f.doc, playheadS: 1.25,
+    evaluator: { durationSec: 2, begin() { throw new Error("must not pause"); }, evaluate() { throw new Error("must not seek"); } } });
+  assert.equal(result.width, 1024); assert.equal(result.height, 528); assert.deepEqual(result.frameTimesS, [1.25]);
+});
+test("props remain visible when hide_props is false and restore after sequence", async () => {
+  const f = fixture(); let renders = 0;
+  f.input.renderer.render = () => { renders++; assert.equal(f.prop.visible, true); assert.equal(f.input.helpers[0]!.visible, false); };
+  await captureSequence(f.input, { ...options, hideProps: false, frames: 2, view: "front", document: f.doc,
+    evaluator: { durationSec: 2, begin: () => () => {}, evaluate() {} } });
+  assert.equal(renders, 2); f.restored();
+});
+
+test("adapter refuses absent, unsupported and unloaded clips", () => {
+  for (const item of [null, { kind: "builtin" }, { kind: "vrma", vrmaLoaded: false }]) {
+    const bridge = { getSelectedItem: () => item, stage: { seekVrma() {}, getVrmaDuration: () => 0 } } as unknown as StudioBridge;
+    assert.equal(createCaptureEvaluator(bridge, () => {}), undefined);
+  }
+});

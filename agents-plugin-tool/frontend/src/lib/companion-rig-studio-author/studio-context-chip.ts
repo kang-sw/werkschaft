@@ -2,6 +2,11 @@ import type { StudioContextPayload } from "./context.ts";
 import { studioText } from "./inspector.ts";
 
 export interface StudioCaptureMetadata {
+  mode?: "single" | "sequence";
+  view?: string;
+  frame_count?: number;
+  frame_times_s?: number[];
+  note?: string;
   capture_id: string;
   filename: string;
   attachment_url?: string;
