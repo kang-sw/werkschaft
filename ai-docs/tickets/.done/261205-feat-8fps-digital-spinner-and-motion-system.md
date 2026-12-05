@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: d3b4ccd5b209ae6e
 sage-review-design-reviewed: d3b4ccd5b209ae6e
+completed: 2026-12-05
 ---
 
 # 8fps Native Digital Spinner & Motion System Unification (1A+2C+3D)
@@ -176,6 +177,20 @@ Introduce the shared `--fps: 8` discrete CSS motion token layer, retire all `64�
   - `go test -race ./internal/wsdashboard -run '^(TestCSSClassesDoNotCollideAcrossModules|TestRailHarnessIcon|TestRailUnreadAttentionCSS|TestRailSubagentIconCSSContract|TestRailMarkup|TestRailBurstReadsOnlyNamedSessionAndKeepsTrailingPass|TestRail)'` and the corresponding Node/CJS unit tests (`frontend-idle.test.js`, `usage-render-perf.test.js`, `testdata/spinner-phase.test.cjs`, `testdata/rail-attention.test.cjs`).
   - `go test -race ./internal/wswhiteboard/...` confirming shared `page.css` tokens break zero whiteboard tests.
 
+### Result (411fc09e2) - 2026-12-05
+
+- **Landed:**
+  - Added `--fps: 8`, derived cadence/period tokens (`--T8`, `--T6`, `--T4`, `--Tslow`, `--Tedge`), Dark/Light ring color tokens, `--ws-spin-ring-mask`, and shared discrete `@keyframes` in `agents-plugin-tool/internal/wswhiteboard/assets/page.css`.
+  - Created `agents-plugin-tool/internal/wsdashboard/assets/dashboard-motion.css` (registered in `pages.go` and `css_collision_test.go`) hosting `1A` SVG perimeter ring overlays, descendant-aware pause/reduced-motion rules, and `3D` spinner primitives.
+  - Replaced all `64×64` XOR-masked conic pseudo-elements across `#agisland`/`#agpop` `.hud-node`, Exec HUD `.xnode`, and Session Rail `.hb`/`.hb.sm`/`.hbr.kidorb` with `1A` `pathLength="80"` inline SVG perimeter overlays stamped via `--ws-phase`; retired `@property --d-hud-ring-arc`/`--d-hud-ring-tip`, `hud-spin`, `xh-spin`, `hbspin`, `hud-hold-breathe`, `hud-perm-pulse`, `xh-breathe`, and `rail-nudge`.
+  - Finalized `2C` static high-contrast rail badges (`.sbn`, `.ebn`, `.rs.attn`, `.qdot`), retiring `sbn-breathe-soft`, `attn-*`, and `drop-shadow(...)`, and fixed the Home narrow-rail `animation-play-state: running !important` pause trap in `dashboard-home-rail.css`.
+  - Updated `dashboard-animation.js` `ANIMATION_PERIOD_MS` (`thinking`/`tool`/`hbr`/`xring`: `1000`, `spin`: `750`) and aligned pinned Go/Node/Chromium tests.
+- **Verification:**
+  - `go -C agents-plugin-tool test -race ./internal/wsdashboard -run '^(TestCSSClassesDoNotCollideAcrossModules|TestDashboardAssetSourceAssembly|TestRail|TestOrbit)'`: PASS (38.19s).
+  - `go -C agents-plugin-tool test -race ./internal/wswhiteboard/...`: PASS (334.56s).
+  - Node suites (`frontend-idle.test.js`, `usage-render-perf.test.js`, `testdata/spinner-phase.test.cjs`, `testdata/rail-attention.test.cjs`, `testdata/loaf-hotfix.test.cjs`): PASS.
+  - Chromium `TestHUDOrgChartBrowser`, `TestRailHoverUpdatesBrowser`, `TestRailRowMetaBrowser`: PASS.
+
 ### Phase 2: `3D` Hybrid Inline Spinners (9px–24px) & Harmonization of All Remaining Motion Sites
 
 Upgrade all square inline spinners and horizontal working pills to the `3D` hybrid design and migrate all remaining active indicator animations across `wsdashboard/assets` and `wswhiteboard/assets` onto the unified `--fps: 8` discrete `steps()` / `step-end` token layer.
@@ -204,6 +219,18 @@ Upgrade all square inline spinners and horizontal working pills to the `3D` hybr
   - `go test -race ./internal/wsdashboard/... ./internal/wswhiteboard/...` (updating any affected unit/CSS assertions in `wsdashboard` and `wswhiteboard`, including `status-badges.test.cjs` / `recap_display_test.go` / `settings_test.go`).
   - Verify `wc -c` confirms every newly created or modified non-exempt file stays `< 40,960 B`, `dashboard.css` and `ws-view.css` have `net <= 0 B` growth, and `dashboard.tmpl` (pre-existing `170,472 B` exempt template) grows by `< 600 B` (`(2402)`).
 
+### Result (7d076d848) - 2026-12-05
+
+- **Landed:**
+  - Converted every square inline spinner (9–24px: `.spin`, `.tk-qspin`, `.xspinr`, `.wob-loading::before`, `.d-ov-status-dot[data-spinning="true"]::after`, `.wb-history-spin`, `.history-gap[data-loading] .gap-gutter::after`, plus self-contained standalone `login-gate.css` `.lg-spin` and `dashboard-companion-rig-studio.css` `.rs-spinner` with local masks, `@keyframes`, and `var(--T6, 0.75s)`/`var(--Tslow, 0.5s)` fallbacks) to the `3D` 6-segment SVG-masked ring (`var(--T6) steps(6, end)`, dim floor `>= 0.24`), and reset `-webkit-mask: none; mask: none;` on `.clive .activity[data-motion-fallback="1"] .spin`.
+  - Implemented `.ws-spin-blocks` solely in `page.css` (avoiding cross-module CSS class collisions), added `animationSpinBlocks()` in `dashboard-animation.js`, wired horizontal 3-block working/delivery/history pills in `dashboard-composer-status.js`, `dashboard-composer-delivery.js`, and `wswhiteboard/assets/stream.js`, and added `.ws-spin-blocks` pause handling in `dashboard-rail-popovers.js` (`85,379 B`, `-47 B` net shrink).
+  - Harmonized all Sec 4 active indicators (status dots, carets, active voice recording/transcribing/listening, scan sweeps, lazy skeletons, graph edge/rubber-band march, drag target readiness) onto discrete `steps()`/`step-end` cadence tokens, kept always-present ambient dots static, retired `@keyframes board-pill-sway`, and unified `[hidden]`/`:root[data-animation-paused]`/`.rpop-motion-paused`/`html.rpop-open`/`prefers-reduced-motion: reduce` guards (using `[class~="..."]` in `dashboard-motion.css` for whiteboard-owned classes).
+- **Verification:**
+  - Scoped `wsdashboard` `-race` (`TestCSSClassesDoNotCollideAcrossModules|TestDashboardAssetSourceAssembly|TestPageViewAgents|TestSettings|TestOverview|TestRecap|TestStatusBadges|TestRail|TestOrbit|TestEdgeBadges`): PASS (24.19s).
+  - `go -C agents-plugin-tool test -race ./internal/wswhiteboard/...`: PASS (269.45s).
+  - Node/CJS suites (`frontend-idle.test.js`, `frontend-mockup-idle.test.js`, `frontend-loaf-phase2.test.js`, `frontend-voice-phase5.test.js`, `usage-render-perf.test.js`, `testdata/spinner-phase.test.cjs`, `testdata/status-badges.test.cjs`, `testdata/rail-attention.test.cjs`, `testdata/loaf-hotfix.test.cjs`): 126/126 PASS.
+  - File-size budgets verified: all non-exempt files `< 40,960 B`, `dashboard.css` (`53,297 B <= 55,887 B`), `ws-view.css` (`80,944 B <= 80,985 B`), `dashboard.tmpl` (`171,060 B`, `+588 B < 600 B`).
+
 ### Phase 3: CSS Low-Power Invariant Gate, Chromium Visual Parity & Metal GPU Sanity Verification
 
 Harden the automated CSS low-power invariant test suite against continuous animations and legacy `64×64` conic/XOR rings, run full Dark & Light Chromium visual parity and pause/reduced-motion browser tests, and confirm Metal/compositor GPU regression budget.
@@ -228,3 +255,34 @@ Harden the automated CSS low-power invariant test suite against continuous anima
   - Chromium browser tests with `WS_PLAYWRIGHT_MODULE` set (including `edge-badges.browser.cjs`, new digital-motion browser verification in Dark & Light themes + reduced-motion + `[data-animation-paused]`, and visual parity screenshot review against `ai-docs/assets/mockups/261205/digital-spinner-restyle/index.html`).
   - `GOOS=windows go vet ./...` inside `agents-plugin-tool/`.
   - If any TypeScript file under `agents-plugin-tool/frontend/` was edited, run the frontend build and unit test suite per `ai-docs/manuals/frontend-typescript.md`.
+
+### Result (308ce1cd7) - 2026-12-05
+
+- **Landed:**
+  - Hardened `agents-plugin-tool/internal/wsdashboard/css_animation_invariant_test.go` (`21,789 B`) to enforce discrete `steps()`/`step-end` timing across all `infinite` rules, forbid legacy `64×64` conic/XOR rings and retired keyframes (`hud-spin`, `xh-spin`, `hbspin`, `sbn-breathe-soft`, `board-pill-sway`), require pause/reduced-motion/`[hidden]` guards, and reject `saturated`/idle voice animations, with negative regression cases in `TestCSSInfiniteAnimationBudgetRejectsRegressions`.
+  - Added `agents-plugin-tool/internal/wsdashboard/digital_motion_browser_test.go` and `testdata/digital-motion.browser.cjs` verifying Dark and Light production surfaces (session iframe, `<ws:view>` whiteboard doc frame, `/login`, `/companion/studio`, 1280px Home narrow rail, pause/popover/reduced-motion/`[hidden]` transitions, CDP 10s Paint & LayerTree & JS timer audit, and side-by-side mockup parity PNG captures).
+  - Fixed reduced-motion invisible freeze on `.caret` (`dashboard-conversation.css`) and `.xout.live::after` (`dashboard-exec-hud.css`). No TypeScript files under `agents-plugin-tool/frontend/` were edited.
+- **Verification:**
+  - `go -C agents-plugin-tool test -race -count=1 ./internal/wsdashboard -run '^(TestCSSInfiniteAnimationBudget|TestCSSClassesDoNotCollideAcrossModules|TestDashboardAssetSourceAssembly|TestDigitalMotionBrowser)$'`: PASS (42.77s; initial CDP `activePaintMS: 132.395`, `pausedPaintMS: 0`, `steppedUpdatesPerSecond: 7.997`, `pausedUpdates: 0`, `indicatorJSCallbacks: 0`, `legacy64Layers: 0`).
+  - `go -C agents-plugin-tool test -race ./internal/wstestutil/...`: PASS (25.87s); `go -C agents-plugin-tool test -race ./internal/wsdashboard -run '^(TestRail|TestOrbit|TestEdgeBadges|TestOverview)'`: PASS (42.83s); `go -C agents-plugin-tool test ./internal/wsi18n`: PASS (5.07s); `GOOS=windows go -C agents-plugin-tool vet ./...`: PASS.
+  - Visual parity inspection of all 12 captured PNGs (`live-{dark,light}-{active,paused}.png` vs `mockup-{dark,light}-{active,paused}.png`, plus `standalone-{login,rig}-{dark,light}.png`): main dashboard Dark/Light and Rig Studio Dark/Light matched; `/login` exposed a CSP defect fixed in Edition `283db709a`.
+  - macOS WKWebView/Metal hardware `powermetrics` telemetry omitted (requires interactive root-privileged desktop app profiling outside headless Chromium CI).
+  - Pre-existing unrelated baseline failures left untouched: `TestExecHUDBrowser` line 175 (360px subagent badge width, verified identical on base `ef5683ef2`), `TestBoardHoldPillBrowser` line 51 (390px mobile scroll-root fixture assertion; all 8 desktop/tablet cases pass), and unrelated `develop` test drift in full `wsdashboard` race suite.
+
+#### Edition (283db709a) - 2026-12-05
+
+- Visual parity review of `standalone-login-{dark,light}.png` caught `login_gate.go:77` emitting `Content-Security-Policy: default-src 'none'; ...` without `img-src data:;`, causing Chromium to silently block `.lg-spin`'s `data:image/svg+xml` mask.
+- Added `img-src data:;` to `login_gate.go` and a `securitypolicyviolation` assertion to `testdata/digital-motion.browser.cjs`.
+- Re-verified `TestLocalhostAuth` + `TestDigitalMotionBrowser` (`-race`, PASS, 0 CSP violations) and re-inspected `standalone-login-{dark,light}.png`: crisp blue 6-segment `3D` ring renders visibly in both Dark and Light themes (all 12 parity PNGs match).
+
+#### Edition (a50fa7714) - 2026-12-05
+
+- Resolved the sole Important finding from `code-review-lite` (0 Critical, 1 Important, 0 Minor): restored `animation: none` under `@media (prefers-reduced-motion: reduce)` for finite entrance animations `.ibadge:not([hidden]), .sbadge` (`dashboard-composer.css`), sibling `.glr.gp-spot, .gp-toast` (`dashboard-gitpage.css`), and `.caret` (`dashboard.css`) while keeping `.ibadge.busy .istop` and active spinners visibly paused, with a reduced-motion-first reveal regression in `testdata/digital-motion.browser.cjs`.
+- Fixed a pre-existing 120Hz `ResizeObserver` feedback loop in `wswhiteboard/assets/rail.js` (`observeLayoutTargets()` diffing observed target `Set`, cutting `wsLayoutFlush` rAF callbacks from `1,201` to `2` per 10s).
+- Coalesced 8fps indicator frames in `dashboard-animation.js` by quantizing `animationPhaseOffset()` to `125ms` step multiples and anchoring `animationTimelineNow()` on `performance.timeOrigin + doc.timeline.currentTime` (aligning outer shell `.rail` and session iframe rings onto one shared beat), and updated `digital-motion.browser.cjs` to trace the unperturbed 10s exact production workload cleanly.
+- Verified: Node suites (`spinner-phase.test.cjs`, `rail-attention.test.cjs`, `loaf-hotfix.test.cjs`, `frontend-idle.test.js`, `usage-render-perf.test.js`) 29/29 PASS; `-race` `TestCSSInfiniteAnimationBudget|TestCSSClassesDoNotCollideAcrossModules|TestDashboardAssetSourceAssembly|TestDigitalMotionBrowser|TestLocalhostAuth` PASS (`activePaintMS: 70.64` non-race / `96.302` under `-race`, `pausedPaintMS: 0`, `steppedUpdatesPerSecond: 7.991`, `pausedUpdates: 0`, `indicatorJSCallbacks: 0`, `legacy64Layers: 0`); `wsi18n` PASS; `-race` `wswhiteboard` Rail/Sticky/Stream PASS; `GOOS=windows go vet ./...` PASS; all modified files LF-only and within size budgets (`dashboard.css` `53,317 B <= 55,887 B`, `digital-motion.browser.cjs` `39,869 B < 40,960 B`, `wswhiteboard/assets/rail.js` `18,537 B < 40,960 B`).
+
+
+## Resolution (2026-12-05)
+
+Implemented the unified 8fps-native discrete CSS spinner and motion system (1A + 2C + 3D + Sec 4 harmonized tokens) across dashboard and whiteboard assets (commits 411fc09e2, 7d076d848, 308ce1cd7, 283db709a, a50fa7714), verified Dark & Light Chromium visual parity against the approved v2 mockup (12/12 screenshots matching), enforced low-power CSS/CDP invariants (active Paint 70.6ms non-race / 96.3ms under -race vs 604ms/5.6s baseline, 0 paused Paint, 0 indicator JS timers), and resolved the code-review-lite Important finding.
