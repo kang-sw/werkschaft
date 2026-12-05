@@ -493,7 +493,17 @@
       "registered_at": "2026-12-04T07:25:08Z"
     },
     "261205-feat-agent-dynamic-capability-grant": {
-      "registered_at": "2026-12-05T11:12:57Z"
+      "registered_at": "2026-12-05T11:12:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T13:25:53Z",
+        "impl": {
+          "branch": "impl/develop/stole-cloud-essay"
+        }
+      }
     },
     "261205-feat-async-tracker-registration-and-drawer-spinner": {
       "registered_at": "2026-12-05T08:46:55Z"
