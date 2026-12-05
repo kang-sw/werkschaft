@@ -59,6 +59,7 @@ const english: Record<string, string> = {
   "연결할 Cloudflare 계정을 선택하세요": "Select a Cloudflare account to connect",
   "오프라인": "Offline",
   "온라인": "Online",
+  "루트": "Root",
   "원격 노출": "Remote access",
   "이 PC 세션 원격 노출": "Remote access to sessions on this PC",
   "이 PC 연결을 사용할 수 없습니다": "Connection to this PC is unavailable",

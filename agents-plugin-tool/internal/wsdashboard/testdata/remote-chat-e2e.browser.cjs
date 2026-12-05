@@ -180,8 +180,40 @@ async function backup(page) {
     await toggle.click();
     await pc.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="hosted"]')?.dataset.remoteBinding === 'local_only');
     await tab(pc, 'Serve');
+    const workspace = name => pc.locator('.rc-serve-workspace').filter({
+      has: pc.locator('.rc-serve-workspace-header').filter({ hasText: name }),
+    });
+    const projectTree = workspace('Project'), multiTree = workspace('ZRepo');
+    await projectTree.waitFor();
+    assert.equal(await projectTree.locator('.rc-serve-worktree').count(), 0, 'single worktree is flattened');
+    assert.equal(await projectTree.locator('.rc-serve-session').count(), 3);
+    assert.equal(await multiTree.locator('.rc-serve-worktree').count(), 2, 'linked worktrees share one workspace');
+    assert.equal(await multiTree.locator('.rc-serve-session').count(), 2);
+    const projectHeader = projectTree.locator('.rc-serve-workspace-header');
+    assert.equal(await projectHeader.getAttribute('aria-expanded'), 'true');
+    await projectHeader.click();
+    assert.equal(await projectHeader.getAttribute('aria-expanded'), 'false');
+    assert.equal(await projectTree.getByRole('switch').count(), 0, 'collapsed sessions leave the accessibility tree');
+    await projectHeader.click();
+    const linkedTree = multiTree.locator('.rc-serve-worktree').filter({ has: pc.locator('.rc-serve-worktree-header').filter({ hasText: 'tree-topic' }) });
+    const linkedHeader = linkedTree.locator('.rc-serve-worktree-header');
+    await linkedHeader.click();
+    assert.equal(await linkedHeader.getAttribute('aria-expanded'), 'false');
+    assert.equal(await multiTree.getByRole('switch').count(), 1, 'sibling worktree stays expanded');
+    await linkedHeader.click();
+    const count = tree => tree.locator('.rc-serve-count').first();
+    await until('single-worktree exposure count after rail unbind', async () => (await count(projectTree).innerText()).replace(/\s/g, '') === '1/3');
+    const nestedToggle = multiTree.getByRole('switch', { name: '트리 작업 원격 노출', exact: true });
+    await nestedToggle.click();
+    await until('nested binding persisted', async () => (await api(pc, 'GET', 'sessions')).entries.find(e => e.session_reply_id === 'treelinked').binding_mode === 'remote_bound');
+    await until('workspace exposure count updated', async () => (await count(multiTree).innerText()).replace(/\s/g, '') === '1/2');
+    await nestedToggle.click();
+    await until('nested binding disabled', async () => (await api(pc, 'GET', 'sessions')).entries.find(e => e.session_reply_id === 'treelinked').binding_mode !== 'remote_bound');
+    await until('workspace exposure count cleared', async () => (await count(multiTree).innerText()).replace(/\s/g, '') === '0/2');
+    console.log('PASS Serve hierarchy: flattened single worktree, nested linked worktrees, independent collapse, persisted toggles and exposure counts');
     await pc.getByRole('switch', { name: '설계 원격 노출', exact: true }).click();
     await pc.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="hosted"]')?.dataset.remoteBinding === 'remote_bound');
+    await until('Serve exposure count after enable', async () => (await count(projectTree).innerText()).replace(/\s/g, '') === '2/3');
     assert.equal(await pc.locator(row('hosted') + ' .hosted').count(), 0);
     assert.equal(await pc.locator(row('hosted') + ' .hiw .remote-dot').count(), 1);
     await pc.locator(row('manual')).hover();
@@ -215,9 +247,9 @@ async function backup(page) {
     assert.equal((await api(pc, 'GET', 'sessions')).entries.find(e => e.session_reply_id === 'free').binding_mode, 'local_only');
     assert.equal(await pc.locator(row('free')).getAttribute('data-remote-binding'), 'local_only');
     assert.equal(await pc.locator(row('free') + ' .hiw .remote-dot').count(), 0);
-    await drag(pc, '#r-rail .wthd', 'branch', '.rc-new-room-dropzone');
+    await drag(pc, '#r-rail .wthd:has(.br:text-is("topic"))', 'branch', '.rc-new-room-dropzone');
     await pc.waitForFunction(() => document.querySelectorAll('.rc-member-pill').length >= 3);
-    await drag(pc, '#r-rail .wsbar', 'workspace', '.rc-conv-item');
+    await drag(pc, '#r-rail .wsbar:has(.nm:text-is("Project"))', 'workspace', '.rc-conv-item');
     assert.equal((await api(pc, 'GET', 'sessions')).entries.find(e => e.session_reply_id === 'free').binding_mode, 'local_only');
     console.log('PASS desktop: read-only stopped archive, context/more/Serve binding synchronization, immediate unbind, three-level DnD preserves local_only');
 

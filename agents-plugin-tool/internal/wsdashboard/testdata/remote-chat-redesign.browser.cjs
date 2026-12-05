@@ -150,6 +150,22 @@ async function run(h) {
     await tab(pc, 'Serve');
     await pc.locator('.rc-mid-col .rc-serve-devices').waitFor();
     await pc.locator('.rc-mid-col .rc-serve-sessions').waitFor();
+    const exposure = pc.locator('.rc-mid-col .rc-serve-sessions');
+    const single = exposure.locator('.rc-serve-workspace').filter({ has: pc.locator('.rc-serve-workspace-header').filter({ hasText: 'Project' }) });
+    const multiple = exposure.locator('.rc-serve-workspace').filter({ has: pc.locator('.rc-serve-workspace-header').filter({ hasText: 'ZRepo' }) });
+    assert.equal(await single.locator('.rc-serve-worktree').count(), 0);
+    assert.match(await single.locator('.rc-serve-workspace-header').innerText(), /Project · topic/);
+    assert.equal(await multiple.locator('.rc-serve-worktree').count(), 2);
+    assert.equal(await exposure.getByRole('switch', { name: '지난 작업 원격 노출', exact: true }).count(), 0);
+    assert.equal(await single.locator('.rc-serve-count').innerText(), '2/3');
+    assert.equal(await multiple.locator('.rc-serve-count').first().innerText(), '0/2');
+    const multipleHeader = multiple.locator('.rc-serve-workspace-header');
+    await multipleHeader.click();
+    assert.equal(await multiple.getByRole('switch').count(), 0);
+    assert.equal(await single.getByRole('switch').count(), 3, 'other workspace stays usable');
+    await multipleHeader.click();
+    console.log('PASS redesign Serve: active-only single/multi-worktree hierarchy and independent workspace collapse');
+
     for (const selector of ['.rc-serve-advanced', '.rc-serve-qr', '.rc-pwa-origin']) assert.equal(await pc.locator('.rc-serve-main ' + selector).count(), 1);
     const saved = await api(pc, 'GET', 'serve/status');
     const card = pc.locator('.rc-pwa-origin');
@@ -303,8 +319,13 @@ async function run(h) {
     await pc.waitForFunction(() => !!window.redesignBroker);
     await pc.evaluate(async () => {
       const broker = window.redesignBroker;
-      const room = broker.listConversations().find(c => c.members.some(m => m.session_reply_id === 'hosted'));
-      await broker.receive(room.members.find(m => m.session_reply_id === 'hosted').host_id, { type: 'gap_detected', earliestSeq: 700 });
+      const host = broker.listHosts().find(h => h.is_local);
+      if (!host) throw new Error('Missing local drawer host');
+      // The daemon adapter has no relay cursor. Supply an acknowledged baseline
+      // for this synthetic gap; production ignores gaps before any acknowledgement.
+      await broker.store.putHost({ ...host, last_seq: 1 });
+      await broker.reloadFromStore();
+      await broker.receive(host.host_id, { type: 'gap_detected', earliestSeq: 700 });
     });
     await gapVisible(pc); await capture(pc, 'desktop', 'gap');
     await pc.getByRole('button', { name: '이력 누락 배너 닫기', exact: true }).click();

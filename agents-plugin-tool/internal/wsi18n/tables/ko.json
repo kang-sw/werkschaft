@@ -6604,5 +6604,6 @@
   "wt.cleanup.title": "세션에 사용하지 않는 워크트리 정리를 요청합니다",
   "wt.title": "워크트리",
   "js.companion.messenger.process_stopped_asleep": "프로세스 중지됨(절전)",
-  "js.companion.rig_studio.author.process_stopped_asleep": "프로세스 중지됨(절전)"
+  "js.companion.rig_studio.author.process_stopped_asleep": "프로세스 중지됨(절전)",
+  "js.remote.text.루트": "루트"
 }

@@ -101,11 +101,23 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(project, ".git"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	ids := []string{"hosted", "manual", "free", "archive"}
+	ids := []string{"hosted", "manual", "free", "archive", "treeroot", "treelinked"}
+	treeRoot, treeLinked := filepath.Join(root, "ZRepo"), filepath.Join(root, "ZLinked")
+	for _, path := range []string{filepath.Join(treeRoot, ".git"), treeLinked} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	src := newPageFake()
 	for _, id := range ids {
 		now := stampFor(time.Now())
 		reg := Registration{ReplyID: id, Project: project, Harness: "codex", Hosted: id == "hosted", RegisteredAt: now, HeartbeatAt: stampFor(time.Now().Add(time.Hour))}
+		if strings.HasPrefix(id, "tree") {
+			reg.Project, reg.GitCommonDir = treeRoot, filepath.Join(treeRoot, ".git")
+			if id == "treelinked" {
+				reg.Project = treeLinked
+			}
+		}
 		if id == "archive" {
 			// A stopped process leaves its hosted conversation open. EndedAt
 			// would model deletion, which must disappear from the address book.
@@ -117,7 +129,7 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		if err := WriteRegistration(dir, reg); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeSessionLabel(SessionDir(dir, id), map[string]string{"hosted": "설계", "manual": "검토", "free": "도우미", "archive": "지난 작업"}[id]); err != nil {
+		if err := writeSessionLabel(SessionDir(dir, id), map[string]string{"hosted": "설계", "manual": "검토", "free": "도우미", "archive": "지난 작업", "treeroot": "트리 루트", "treelinked": "트리 작업"}[id]); err != nil {
 			t.Fatal(err)
 		}
 		src.setPage(id, PageContent{HasBoard: true})
@@ -132,12 +144,13 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		o.Support = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]any{"harnesses": []any{}, "tiers": []any{}})
 		})
-		o.Worktrees = sessionRowWorktrees{{Path: project, Branch: "topic"}}
+		o.Worktrees = sessionRowWorktrees{{Path: project, Branch: "topic"}, {Path: treeRoot, Branch: "main"}, {Path: treeLinked, Branch: "tree-topic"}}
 	})
 	waitFor(t, "real indexed sessions", func() bool { return len(d.Index().Sessions()) == len(ids) && d.Index().Loaded() })
 	// Seed the completed worktree projection, avoiding git subprocesses in this fixture.
 	d.rail.mu.Lock()
 	d.rail.repos[project] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: project, Branch: "topic"}}}
+	d.rail.repos[treeRoot] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: treeRoot, Branch: "main"}, {Path: treeLinked, Branch: "tree-topic"}}}
 	d.rail.mu.Unlock()
 	classify := func(id string) wsremote.SessionClass {
 		if id == "archive" {

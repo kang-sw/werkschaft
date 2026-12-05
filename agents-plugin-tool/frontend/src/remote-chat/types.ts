@@ -11,6 +11,11 @@ export type ConnectionState = "disconnected" | "connecting" | "connected" | "err
 export interface SessionDirectoryEntry {
   session_reply_id: string;
   session_label: string;
+  workspace_key?: string;
+  workspace_name?: string;
+  worktree_key?: string;
+  is_root?: boolean;
+  is_plain_folder?: boolean;
   dir_name: string;
   branch_name: string;
   harness: string;

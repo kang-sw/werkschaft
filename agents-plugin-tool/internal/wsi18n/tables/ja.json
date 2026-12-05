@@ -6604,5 +6604,6 @@
   "wt.cleanup.title": "未使用の worktree のクリーンアップをセッションに依頼",
   "wt.title": "Worktree",
   "js.companion.messenger.process_stopped_asleep": "プロセス停止中（スリープ）",
-  "js.companion.rig_studio.author.process_stopped_asleep": "プロセス停止中（スリープ）"
+  "js.companion.rig_studio.author.process_stopped_asleep": "プロセス停止中（スリープ）",
+  "js.remote.text.루트": "ルート"
 }

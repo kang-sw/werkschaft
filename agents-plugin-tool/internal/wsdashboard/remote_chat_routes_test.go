@@ -1208,3 +1208,121 @@ func TestRemoteVerifyAndDisconnectHTTP(t *testing.T) {
 	}
 	remoteError(t, remoteRequest(t, f.d, "POST", "pair/create", "{}"), 409, "relay_not_configured")
 }
+
+func TestRemoteSessionDirectoryWorkspaceGrouping(t *testing.T) {
+	d := authFixture(t)
+	d.index = NewIndex(IndexOptions{Dir: d.dir})
+	d.rail = newRailLister(func(string, []Registration) (RepoWorktrees, error) { panic("directory scheduled Git") }, nil, nil)
+	root := filepath.Join(d.dir, "private-parent", "repo")
+	linked := filepath.Join(d.dir, "private-pool", "feature")
+	plain := filepath.Join(d.dir, "private-folder", "notes")
+	other := filepath.Join(d.dir, "another-parent", "repo")
+	for _, tc := range []struct{ id, path, common string }{
+		{"root", root, filepath.Join(root, ".git")},
+		{"linked", linked, filepath.Join(root, ".git")},
+		{"linked-again", filepath.Join(linked, "."), filepath.Join(root, ".git")},
+		{"plain", plain, ""}, {"other", other, filepath.Join(other, ".git")},
+	} {
+		s := remoteTestSession(tc.id, tc.path)
+		s.Hosted = true
+		s.GitCommonDir = tc.common
+		remotePutSession(d, s)
+	}
+	provider := d.RemoteSessionDirectory(nil)
+	get := func(id string) wsremote.SessionDirectoryEntry {
+		t.Helper()
+		e, ok := provider.GetSession(id)
+		if !ok {
+			t.Fatalf("missing %s", id)
+		}
+		return e
+	}
+	r, l, l2, p, o := get("root"), get("linked"), get("linked-again"), get("plain"), get("other")
+	if r.WorkspaceKey == "" || r.WorkspaceKey != l.WorkspaceKey || r.WorkspaceName != "repo" || l.WorkspaceName != "repo" || !r.IsRoot || l.IsRoot || r.IsPlainFolder || l.IsPlainFolder {
+		t.Fatalf("repository grouping: root=%+v linked=%+v", r, l)
+	}
+	if r.WorktreeKey == l.WorktreeKey || l.WorktreeKey != l2.WorktreeKey || len(l.WorktreeKey) != 32 || len(l.WorkspaceKey) != 32 {
+		t.Fatal("worktree identities not distinct/stable opaque hashes")
+	}
+	if o.WorkspaceName != r.WorkspaceName || o.WorkspaceKey == r.WorkspaceKey {
+		t.Fatal("same-name repositories collided")
+	}
+	if !p.IsPlainFolder || p.IsRoot || p.WorkspaceKey != p.WorktreeKey || p.WorkspaceName != "notes" {
+		t.Fatalf("plain=%+v", p)
+	}
+	// Exercise the full serialized projection, not just the key helper.
+	raw, err := json.Marshal(provider.ListSessions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{d.dir, "private-parent", "private-pool", "private-folder", "another-parent"} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("directory leaked private path %q: %s", secret, raw)
+		}
+	}
+	// Warm rail data and memoized pageview fallback resolve old registrations.
+	d.rail.repos[plain] = railRepo{} // A failed/unread rail request is not repository evidence.
+	if e := get("plain"); !e.IsPlainFolder {
+		t.Fatal("unread cache entry classified a plain folder as a repository")
+	}
+	d.rail.repos[root] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: linked}}}
+	cached := remoteTestSession("cached", linked)
+	cached.Hosted = true
+	remotePutSession(d, cached)
+	if get("cached").WorkspaceKey != r.WorkspaceKey {
+		t.Fatal("rail cache grouping differs from registration")
+	}
+	fallback := filepath.Join(d.dir, "fallback")
+	railFallbacks.Store(fallback, root)
+	t.Cleanup(func() { railFallbacks.Delete(fallback) })
+	cached.ReplyID, cached.Project = "fallback", fallback
+	remotePutSession(d, cached)
+	if get("fallback").WorkspaceKey != r.WorkspaceKey {
+		t.Fatal("pageview memo grouping differs")
+	}
+	raw, err = json.Marshal(wsremote.SessionDirectoryEntry{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"workspace_key", "workspace_name", "worktree_key", "is_root", "is_plain_folder"} {
+		if bytes.Contains(raw, []byte(field)) {
+			t.Fatalf("optional field %s present in legacy zero entry: %s", field, raw)
+		}
+	}
+}
+
+func TestRemoteSessionDirectoryContainingWorktree(t *testing.T) {
+	d := authFixture(t)
+	d.index = NewIndex(IndexOptions{Dir: d.dir})
+	d.rail = newRailLister(func(string, []Registration) (RepoWorktrees, error) { panic("unexpected Git read") }, nil, nil)
+	root := filepath.Join(d.dir, "repo")
+	linked := filepath.Join(root, "trees", "feature")
+	// Nested linked worktrees must beat the containing main worktree.
+	d.rail.repos[root] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: root}, {Path: linked}}}
+	for _, common := range []string{"", filepath.Join(root, ".git")} {
+		for _, tc := range []struct {
+			project, tree string
+			isRoot, plain bool
+		}{
+			{root, root, true, false}, {filepath.Join(root, "sub"), root, true, false},
+			{linked, linked, false, false}, {filepath.Join(linked, "sub", "deep"), linked, false, false},
+		} {
+			s := remoteTestSession("session", tc.project)
+			s.Hosted = true
+			s.GitCommonDir = common
+			remotePutSession(d, s)
+			e, ok := d.RemoteSessionDirectory(nil).GetSession("session")
+			if !ok || e.WorkspaceKey != remoteDirectoryKey(root) || e.WorktreeKey != remoteDirectoryKey(tc.tree) || e.IsRoot != tc.isRoot || e.IsPlainFolder != tc.plain {
+				t.Fatalf("project=%s common=%s: %+v", tc.project, common, e)
+			}
+		}
+	}
+	// A shared string prefix is not containment at a directory boundary.
+	s := remoteTestSession("sibling", root+"-other")
+	s.Hosted = true
+	remotePutSession(d, s)
+	e, _ := d.RemoteSessionDirectory(nil).GetSession("sibling")
+	if !e.IsPlainFolder || e.WorkspaceKey == remoteDirectoryKey(root) {
+		t.Fatalf("sibling grouped into repo: %+v", e)
+	}
+}
