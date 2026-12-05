@@ -596,7 +596,7 @@
   function syncSendButtonLabel() {
     var btn = $("csend");
     if (!btn || (typeof bangMode === "function" && bangMode())) return;
-    var label = effectiveInputMode() === "mod" ? wsT("js.composer.send.key", sendChordLabel()) : wsT("composer.send");
+    var label = typeof leadWorking === "function" && leadWorking() ? wsT("composer.send.busy") : (effectiveInputMode() === "mod" ? wsT("js.composer.send.key", sendChordLabel()) : wsT("composer.send"));
     if (btn.title !== label) btn.title = label;
     if (btn.getAttribute("aria-label") !== label) btn.setAttribute("aria-label", label);
   }

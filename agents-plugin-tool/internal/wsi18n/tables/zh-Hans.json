@@ -87,6 +87,7 @@
   "composer.cmd.remove": "移除命令",
   "composer.cmd.title": "斜杠命令：单独发送；看板回答和备注留给下一条消息",
   "composer.send": "发送",
+  "composer.send.busy": "跟进 · 长按0.75秒以引导",
   "composer.wbonly": "仅白板",
   "composer.wbonly.title": "主导者仅通过白板回复,普通回复折叠进该轮",
   "conv.turn.failed": "{0} 次失败",

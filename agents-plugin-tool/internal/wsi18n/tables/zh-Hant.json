@@ -87,6 +87,7 @@
   "composer.cmd.remove": "移除命令",
   "composer.cmd.title": "斜線命令：單獨傳送；看板回答與備註留給下一則訊息",
   "composer.send": "傳送",
+  "composer.send.busy": "後續訊息 · 長按0.75秒以引導",
   "composer.wbonly": "僅白板",
   "composer.wbonly.title": "主導者僅透過白板回覆,普通回覆摺疊進該輪",
   "conv.turn.failed": "{0} 次失敗",

@@ -46,9 +46,77 @@
     if (!composerHasDraft()) return;
     sendAndSteerAll();
   }
+  // Pointer dual-action for the session composer Send button. Keyboard
+  // activation remains the button's native click path; this helper only starts
+  // when a primary pointer press finds the lead in a working phase.
+  function attachComposerSendHold(button, opts) {
+    opts = opts || {};
+    var duration = Number(opts.duration) > 0 ? Number(opts.duration) : 750;
+    var ownerDocument = opts.document || button.ownerDocument || (typeof document !== "undefined" ? document : null);
+    var ownerWindow = opts.window || (ownerDocument && ownerDocument.defaultView) || (typeof window !== "undefined" ? window : null);
+    var timer = null, hold = null, suppressClickUntil = 0;
+    function now() { return typeof Date !== "undefined" && Date.now ? Date.now() : 0; }
+    function clearTimer() { if (timer !== null) { clearTimeout(timer); timer = null; } }
+    function setProgress(value) { if (button.style && button.style.setProperty) button.style.setProperty("--ws-csend-hold-progress", value); }
+    function resetVisuals() {
+      clearTimer(); hold = null;
+      button.classList.remove("ws-csend-hold-active", "ws-csend-hold-armed");
+      button.removeAttribute("data-ws-csend-hold"); setProgress("0%");
+    }
+    function inside(event) {
+      var rect = button.getBoundingClientRect();
+      if (![event.clientX, event.clientY].every(function (n) { return typeof n === "number" && isFinite(n); })) return event.target === button || button.contains(event.target);
+      return event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+    }
+    function cancel(suppress) { if (!hold) return; if (suppress) suppressClickUntil = now() + 500; resetVisuals(); }
+    function arm() {
+      timer = null;
+      if (!hold || button.disabled) { cancel(true); return; }
+      hold.armed = true; button.classList.add("ws-csend-hold-armed"); button.setAttribute("data-ws-csend-hold", "armed");
+    }
+    function pointerDown(event) {
+      if (event.button !== 0 || event.isPrimary === false || button.disabled || !opts.isBusy || !opts.isBusy()) return;
+      hold = { pointerId: event.pointerId, armed: false };
+      button.classList.add("ws-csend-hold-active"); button.setAttribute("data-ws-csend-hold", "progress"); setProgress("100%");
+      timer = setTimeout(arm, duration);
+    }
+    function pointerUp(event) {
+      if (!hold || (hold.pointerId != null && event.pointerId != null && hold.pointerId !== event.pointerId)) return;
+      var armed = hold.armed, canSend = inside(event) && !button.disabled;
+      resetVisuals(); suppressClickUntil = now() + 500;
+      if (!canSend) return;
+      if (armed) opts.onSteer(); else opts.onFollowUp();
+    }
+    function pointerLeave() { cancel(true); }
+    function pointerCancel() { cancel(true); }
+    function blur() { cancel(true); }
+    function click(event) {
+      if (suppressClickUntil <= now()) return;
+      suppressClickUntil = 0; event.preventDefault();
+      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    }
+    button.addEventListener("pointerdown", pointerDown);
+    button.addEventListener("pointerleave", pointerLeave);
+    button.addEventListener("click", click, true);
+    if (ownerDocument) { ownerDocument.addEventListener("pointerup", pointerUp); ownerDocument.addEventListener("pointercancel", pointerCancel); }
+    if (ownerWindow) ownerWindow.addEventListener("blur", blur);
+    return function detach() {
+      resetVisuals(); button.removeEventListener("pointerdown", pointerDown); button.removeEventListener("pointerleave", pointerLeave); button.removeEventListener("click", click, true);
+      if (ownerDocument) { ownerDocument.removeEventListener("pointerup", pointerUp); ownerDocument.removeEventListener("pointercancel", pointerCancel); }
+      if (ownerWindow) ownerWindow.removeEventListener("blur", blur);
+    };
+  }
+
   if (ctext) {
     var csend = $("csend");
-    if (csend) csend.addEventListener("click", function () { sendMessage(); ctext.focus(); });
+    if (csend) {
+      attachComposerSendHold(csend, {
+        isBusy: function () { return typeof leadWorking === "function" && leadWorking(); },
+        onFollowUp: function () { sendMessage(); ctext.focus(); },
+        onSteer: function () { sendAndSteerAll(); ctext.focus(); }
+      });
+      csend.addEventListener("click", function () { sendMessage(); ctext.focus(); });
+    }
     var crevert = $("csend-revert");
     if (crevert) crevert.addEventListener("click", function () { if (typeof revertAutoMultiline === "function") revertAutoMultiline(); });
     ctext.addEventListener("input", function () { grow(); syncMarkers(); trackMentions(); paintMentions(); if (typeof syncAutoMultilineFromValue === "function") syncAutoMultilineFromValue(); });
