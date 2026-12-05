@@ -633,6 +633,56 @@ const boardPopupNodeCases = `
   assertEq("committed voice reaches the input callback", inputState.voiceInput, true);
   a.reset();
 
+  // Clearing a dictated draft via normal editing (without attachments) resets
+  // voice provenance immediately so a manual replacement sends without it.
+  var voiceChanges = [];
+  var clearedApply = null;
+  var hasAtt = false;
+  a.setHooks({
+    onVoiceInputChange: function (on, target) { voiceChanges.push({ on: on, key: target && target.key }); }
+  });
+  a.open({
+    key: "topic:ClearEdit",
+    kind: "topic",
+    title: "ClearEdit",
+    hasAttachments: function () { return hasAtt; },
+    onInput: function (st) { inputState = st; },
+    onApply: function (st) { clearedApply = st; }
+  });
+  voiceCallbacks.onTranscript({ text: "spoken draft" });
+  a.getTextarea().value = "spoken draft";
+  a.getTextarea().dispatch("input");
+  assertEq("dictated draft carries voice provenance", a.getVoiceInput() && inputState.voiceInput, true);
+  a.getTextarea().value = "";
+  a.getTextarea().dispatch("input");
+  assertEq("clearing text without attachments drops popup provenance", a.getVoiceInput(), false);
+  assertEq("clearing text passes voiceInput=false to onInput", inputState.voiceInput, false);
+  assertEq("clearing text fires onVoiceInputChange(false)", voiceChanges[voiceChanges.length - 1], { on: false, key: "topic:ClearEdit" });
+  a.getTextarea().value = "manual replacement";
+  a.getTextarea().dispatch("input");
+  a.apply();
+  assertEq("manual replacement after clearing applies with voiceInput=false", clearedApply && clearedApply.text === "manual replacement" && clearedApply.voiceInput === false, true);
+
+  // Removing the last attachment when text is already empty also drops provenance.
+  hasAtt = true;
+  a.open({
+    key: "topic:ClearAtt",
+    kind: "topic",
+    title: "ClearAtt",
+    hasAttachments: function () { return hasAtt; },
+    onInput: function (st) { inputState = st; }
+  });
+  voiceCallbacks.onTranscript({ text: "spoken with img" });
+  a.getTextarea().value = "spoken with img";
+  a.getTextarea().dispatch("input");
+  a.getTextarea().value = "";
+  a.getTextarea().dispatch("input");
+  assertEq("attachment retains provenance until attachment clears", a.getVoiceInput(), true);
+  hasAtt = false;
+  a.refreshAttachments();
+  assertEq("removing final attachment drops provenance", a.getVoiceInput() === false && inputState.voiceInput === false, true);
+  a.reset();
+
   process.stdout.write(errors.join("\n"));
 })();
 `

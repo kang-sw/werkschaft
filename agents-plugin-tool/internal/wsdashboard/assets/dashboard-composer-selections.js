@@ -205,6 +205,10 @@
         if (target.renderImages) target.renderImages(container);
       },
       onSendAndSteer: function () { sendAndSteerAll(); },
+      onVoiceInputChange: function (on, target) {
+        if (!on && target && target.kind === "selection" && mpend) mpend.voiceInput = false;
+        recomputeVoiceInput();
+      },
       onOpen: function () {
         imgRenderSignature = "";
         renderImgs();
@@ -314,6 +318,10 @@
       quote: p.ms.map(function (m) { return m.text; }).join("\n"),
       anchorRect: { left: p.screenX, right: p.screenX, top: p.screenY, bottom: p.screenY, width: 0, height: 0 },
       hasAttachments: function () { return p.images.length > 0; },
+      onInput: function (state) {
+        if (mpend === p) mpend.voiceInput = state.voiceInput;
+        recomputeVoiceInput();
+      },
       onApply: function (state) { finishSelection(state, true); },
       onClose: function (state) { finishSelection(state, false); },
       onDiscard: function () {

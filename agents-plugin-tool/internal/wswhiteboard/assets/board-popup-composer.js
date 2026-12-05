@@ -578,6 +578,7 @@
     this._voiceEligible = false;
     this._voiceState = "idle";
     this._voiceInput = false;
+    this._pendingVoiceCommit = false;
     this._nudgeTimer = null;
     this._rafId = 0;
     this._listenersBound = false;
@@ -616,7 +617,8 @@
       "onOpen",
       "onClose",
       "onSwitch",
-      "onVoiceStateChange"
+      "onVoiceStateChange",
+      "onVoiceInputChange"
     ];
     for (var i = 0; i < names.length; i++) {
       var name = names[i];
@@ -835,9 +837,14 @@
     var self = this;
 
     this._onInput = function () {
+      self._pendingVoiceCommit = false;
+      var voiceCleared = self._syncVoiceProvenance();
       self._syncTextAndGrow();
       if (self._isOpen && self._target && typeof self._target.onInput === "function") {
         self._target.onInput(self._currentState("input"));
+      }
+      if (voiceCleared && self._isOpen && typeof self._hooks.onVoiceInputChange === "function") {
+        self._hooks.onVoiceInputChange(false, self._target);
       }
     };
     this._flowEl.addEventListener("input", this._onInput);
@@ -1062,6 +1069,33 @@
     }
   };
 
+  BoardPopupComposer.prototype._hasDraftContent = function () {
+    var hasImgs = !!(this._imgsEl && this._imgsEl.children && this._imgsEl.children.length > 0);
+    var hasTargetAttach = !!(this._target && typeof this._target.hasAttachments === "function" && this._target.hasAttachments());
+    return this.getValue().trim().length > 0 || hasImgs || hasTargetAttach;
+  };
+
+  BoardPopupComposer.prototype._syncVoiceProvenance = function () {
+    if (this._voiceInput && !this._pendingVoiceCommit && !this._hasDraftContent()) {
+      this._voiceInput = false;
+      return true;
+    }
+    return false;
+  };
+
+  BoardPopupComposer.prototype.syncContent = function () {
+    var voiceCleared = this._syncVoiceProvenance();
+    this._syncHasText();
+    if (voiceCleared && this._isOpen) {
+      if (this._target && typeof this._target.onInput === "function") {
+        this._target.onInput(this._currentState("input"));
+      }
+      if (typeof this._hooks.onVoiceInputChange === "function") {
+        this._hooks.onVoiceInputChange(false, this._target);
+      }
+    }
+  };
+
   BoardPopupComposer.prototype._syncTextAndGrow = function () {
     this._syncHasText();
     this._autoGrow();
@@ -1069,9 +1103,7 @@
 
   BoardPopupComposer.prototype._syncHasText = function () {
     var activeVoice = !!ACTIVE_VOICE_STATES[this._voiceState];
-    var hasImgs = !!(this._imgsEl && this._imgsEl.children && this._imgsEl.children.length > 0);
-    var hasTargetAttach = !!(this._target && typeof this._target.hasAttachments === "function" && this._target.hasAttachments());
-    var hasText = this.getValue().trim().length > 0 || activeVoice || hasImgs || hasTargetAttach;
+    var hasText = this._hasDraftContent() || activeVoice;
     this._el.setAttribute("data-has-text", hasText ? "1" : "0");
   };
 
@@ -1099,7 +1131,7 @@
       target: this._target,
       reason: reason || "",
       text: this.getValue(),
-      voiceInput: !!this._voiceInput,
+      voiceInput: this.getVoiceInput(),
       capsules: capsules,
       commentMentions: this._editorHandle && typeof this._editorHandle.getMentions === "function"
         ? cloneCapsules(this._editorHandle.getMentions())
@@ -1151,6 +1183,7 @@
     this.cancelVoice({ discardLast: true });
     var prevTarget = this._target;
     var state = this._currentState("switch");
+    this._pendingVoiceCommit = false;
     this._teardownHandles();
     if (typeof prevTarget.onClose === "function") {
       prevTarget.onClose(state);
@@ -1207,6 +1240,7 @@
       target.commentMentions = cloneMentions(target.mentions !== undefined ? target.mentions : stored && stored.mentions);
     }
 
+    this._pendingVoiceCommit = false;
     if (target.voiceInput !== undefined) {
       this._voiceInput = !!target.voiceInput;
     } else if (this._store && typeof this._store.getVoiceInput === "function") {
@@ -1272,6 +1306,14 @@
         if (!self._isOpen || self._target !== target) return;
         if (info && String(info.text || "").trim()) {
           self._voiceInput = true;
+          // Voice adapters invoke onVoiceCommitted before span.commitFinal inserts
+          // text into the field; retain provenance until that input event lands.
+          self._pendingVoiceCommit = true;
+          self._syncTextAndGrow();
+          if (typeof self._target.onInput === "function") {
+            self._target.onInput(self._currentState("input"));
+          }
+          return;
         }
         self._onInput();
       },
@@ -1364,6 +1406,8 @@
 
     this._unbindOpenListeners();
     this._teardownHandles();
+    this._voiceInput = false;
+    this._pendingVoiceCommit = false;
     this._isOpen = false;
     this._target = null;
     this._el.hidden = true;
@@ -1391,6 +1435,8 @@
 
     this._unbindOpenListeners();
     this._teardownHandles();
+    this._voiceInput = false;
+    this._pendingVoiceCommit = false;
     this._isOpen = false;
     this._target = null;
     this._el.hidden = true;
@@ -1411,6 +1457,7 @@
     this.cancelVoice({ discardLast: true });
 
     this._voiceInput = false;
+    this._pendingVoiceCommit = false;
     this.setValue("");
 
     var discardedTarget = this._target;
@@ -1435,6 +1482,7 @@
   BoardPopupComposer.prototype.reset = function () {
     this.cancelVoice({ discardLast: true });
     this._voiceInput = false;
+    this._pendingVoiceCommit = false;
     this._unbindOpenListeners();
     this._teardownHandles();
     this._textarea.value = "";
@@ -1497,15 +1545,21 @@
     if (this._textarea) {
       this._textarea.value = next;
     }
+    this._pendingVoiceCommit = false;
+    var voiceCleared = this._syncVoiceProvenance();
     this._syncTextAndGrow();
+    if (voiceCleared && this._isOpen && typeof this._hooks.onVoiceInputChange === "function") {
+      this._hooks.onVoiceInputChange(false, this._target);
+    }
   };
 
   BoardPopupComposer.prototype.getVoiceInput = function () {
-    return !!this._voiceInput;
+    return !!(this._voiceInput && (this._pendingVoiceCommit || this._hasDraftContent()));
   };
 
   BoardPopupComposer.prototype.setVoiceInput = function (on) {
     this._voiceInput = !!on;
+    this._pendingVoiceCommit = false;
   };
 
   BoardPopupComposer.prototype.cancelVoice = function (opts) {
@@ -1601,7 +1655,7 @@
     if (this._target && typeof this._hooks.renderImages === "function") {
       this._hooks.renderImages(this._imgsEl, this._target);
     }
-    this._syncHasText();
+    this.syncContent();
     if (this._isOpen) this.reposition();
   };
 

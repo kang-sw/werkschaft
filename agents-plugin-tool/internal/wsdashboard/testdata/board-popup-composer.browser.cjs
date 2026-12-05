@@ -268,6 +268,28 @@ const [base, standalone] = process.argv.slice(2);
         await select();await page.locator('[data-wbsel-memo]').click();
         await dictate('dictated selection comment');await trash();await voiceBadge(false);
 
+        // Clearing a dictated selection comment via normal editing drops provenance
+        // immediately so a manual replacement keeps voiceInput off.
+        await select();await page.locator('[data-wbsel-memo]').click();
+        await dictate('spoken selection to clear');
+        await editor.fill('');await voiceBadge(false);
+        await editor.fill('manual selection replacement');await voiceBadge(false);
+        await page.locator('.bpc-apply').click();await pop.waitFor({state:'hidden'});
+        await voiceBadge(false);
+
+        // Chained board-note dictate -> select-all clear -> manual type -> send
+        // must clear voice provenance and send without voiceInput or .vox-badge.
+        await open(topic);await dictate('dictated note to clear');
+        await editor.fill('');await voiceBadge(false);
+        await editor.fill('manual replacement note');await voiceBadge(false);
+        const manualPromise=tab.waitForResponse(r=>r.url().endsWith('/s/livesession/message') && r.request().method()==='POST');
+        await editor.press('Control+Shift+Enter');const manualResp=await manualPromise;
+        assert.equal(manualResp.ok(),true,`${manualResp.status()}: ${await manualResp.text()}`);
+        assert.equal(sends.length,1);assert.equal(sends[0].voiceInput,undefined);assert.equal(sends[0].steer,true);
+        assert.ok(sends[0].topics.some(t=>t.topic==='review' && t.note==='manual replacement note'));
+        await page.locator('.msg.user.held').first().waitFor();
+        assert.equal(await page.locator('.msg.user.held .vox-badge').count(),0);
+
         // Explicit dismissal suppresses the derived union until a fresh take.
         await open(topic);await dictate('dictated board note');await close();
         await page.locator('[data-unvoice-input]').click();await voiceBadge(false);
@@ -276,9 +298,10 @@ const [base, standalone] = process.argv.slice(2);
         const responsePromise=tab.waitForResponse(r=>r.url().endsWith('/s/livesession/message') && r.request().method()==='POST');
         await editor.press('Control+Shift+Enter');const response=await responsePromise;
         assert.equal(response.ok(),true,`${response.status()}: ${await response.text()}`);
-        assert.equal(sends.length,1);assert.equal(sends[0].voiceInput,true);assert.equal(sends[0].steer,true);
-        assert.ok(sends[0].topics.some(t=>t.topic==='review' && t.note==='dictated board note again'));
+        assert.equal(sends.length,2);assert.equal(sends[1].voiceInput,true);assert.equal(sends[1].steer,true);
+        assert.ok(sends[1].topics.some(t=>t.topic==='review' && t.note==='dictated board note again'));
         await page.locator('.msg.user.held .vox-badge').first().waitFor();
+        assert.equal(await page.locator('.msg.user.held .vox-badge').count(),1);
         await tab.reload();const iframe=tab.locator('iframe.sframe.on');await iframe.waitFor();
         page=await(await iframe.elementHandle()).contentFrame();await page.locator('.msg.user.held .vox-badge').first().waitFor();
       } else {

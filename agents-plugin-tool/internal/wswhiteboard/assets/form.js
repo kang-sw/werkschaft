@@ -183,7 +183,12 @@
       value: entry ? entry.text : "", capsules: entry ? entry.capsules : [],
       commentMentions: entry ? entry.mentions : [], voiceInput: !!(entry && entry.voiceInput),
       anchorEl: pen, anchorSelector: 'button[data-bpc-key=' + JSON.stringify(key) + ']:not(.no-toggle)',
-      hasAttachments: function () { return /\[Image #\d+\]/.test(store.getText(key)); },
+      hasAttachments: function () {
+        var text = popup.isOpen() && popup.currentTarget() && popup.currentTarget().key === key
+          ? popup.getValue()
+          : store.getText(key);
+        return /\[Image #\d+\]/.test(text);
+      },
       onInput: function (state) { changed(state, false); },
       onApply: function (state) { changed(state, false); },
       onClose: function (state) { changed(state, false); },

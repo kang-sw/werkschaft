@@ -337,7 +337,7 @@
       if (mimgs) mimgs.appendChild(el);
       else cimgs.appendChild(el);
     });
-    if (boardPopup && boardPopup.isOpen()) boardPopup.getElement().setAttribute("data-has-text", boardPopup.getValue().trim() || (mpend && mpend.images.length) ? "1" : "0");
+    if (boardPopup && boardPopup.isOpen()) boardPopup.syncContent();
     imgRenderTargets = targets;
     var allTextChips = [];
     if (typeof textRefs !== "undefined" && typeof makeTextChip === "function") {

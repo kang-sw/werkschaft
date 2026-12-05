@@ -64,16 +64,34 @@ func TestBoardPopupComposerBrowser(t *testing.T) {
 		t.Fatalf("Chromium board popup: %v", err)
 	}
 	held := f.held(t)
-	if len(held) != 1 {
-		t.Fatalf("browser held entries = %d, want 1", len(held))
+	if len(held) != 2 {
+		t.Fatalf("browser held entries = %d, want 2", len(held))
 	}
-	found := false
+	foundManual := false
+	foundVoice := false
 	for _, r := range held {
-		if r.Entry.VoiceInput && strings.Contains(r.Entry.Text(), "<ws:voice-input") && strings.Contains(r.Entry.Text(), "<wb:answers>") {
-			found = true
+		text := r.Entry.Text()
+		if strings.Contains(text, "manual replacement note") {
+			foundManual = true
+			if r.Entry.VoiceInput || strings.Contains(text, "<ws:voice-input") {
+				t.Fatalf("manual replacement after clearing dictated text leaked voice provenance: %+v %s", r.Entry, text)
+			}
 			rendered, err := renderSessionRegions(buildSessionView(pageInputs{
 				Session: liveSession("self", "/proj", testNow), Snapshot: liveSnap(testNow, wslive.Lead{}),
-				Ring: []wslive.RingRecord{ringRecord(1, wslive.RingEntry{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: r.Entry.Text()})}, Now: testNow,
+				Ring: []wslive.RingRecord{ringRecord(1, wslive.RingEntry{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: text})}, Now: testNow,
+			}), newEntryCache())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if html := string(rendered[regionEntries].HTML); strings.Contains(html, `class="vox-badge"`) {
+				t.Fatalf("manual replacement bubble unexpectedly rendered voice badge: %s", html)
+			}
+		}
+		if r.Entry.VoiceInput && strings.Contains(text, "<ws:voice-input") && strings.Contains(text, "<wb:answers>") && strings.Contains(text, "dictated board note again") {
+			foundVoice = true
+			rendered, err := renderSessionRegions(buildSessionView(pageInputs{
+				Session: liveSession("self", "/proj", testNow), Snapshot: liveSnap(testNow, wslive.Lead{}),
+				Ring: []wslive.RingRecord{ringRecord(2, wslive.RingEntry{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: text})}, Now: testNow,
 			}), newEntryCache())
 			if err != nil {
 				t.Fatal(err)
@@ -84,7 +102,10 @@ func TestBoardPopupComposerBrowser(t *testing.T) {
 			}
 		}
 	}
-	if !found {
+	if !foundManual {
+		t.Fatalf("missing persisted manual replacement entry: %+v", held)
+	}
+	if !foundVoice {
 		t.Fatalf("missing persisted board voice provenance: %+v", held)
 	}
 }
