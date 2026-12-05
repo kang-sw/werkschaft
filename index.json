@@ -494,6 +494,9 @@
     },
     "261205-feat-compact-agent-shutdown-and-auto-stop": {
       "registered_at": "2026-12-05T03:58:50Z"
+    },
+    "261205-feat-companion-brain-remote-chat-toggle": {
+      "registered_at": "2026-12-05T05:11:27Z"
     }
   }
 }
