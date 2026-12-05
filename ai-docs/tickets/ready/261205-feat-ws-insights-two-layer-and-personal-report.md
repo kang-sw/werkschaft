@@ -717,3 +717,137 @@ Verification boundary:
   entry (tokens) recorded in the Result, and browser captures of the
   generated report side by side with mockup Tab 3 in Personal Full and
   Shareable variants.
+
+### Result (943ee4f49) - 2026-12-06
+
+Landed in three serial leaves plus one review-fix leaf:
+
+- `7cbf7172a`, `549274c4a`: grounded editorial backend.
+  - Bounded evidence pack held in RAM, built on the existing ring
+    backfill/ingest. Quotes pass through `wsredact` before the cap. Each
+    item carries an evidence id, source ref, workspace label and time.
+  - Caps: 12 excerpts per kind, 480 runes per quote, 256 KiB pack, 64 KiB
+    reply, 8000 output tokens, 4096 cached excerpts.
+  - One-shot call on the existing ephemeral pool, role `insights`, with the
+    harness's cached `medium` slot. The runner interface is unchanged: the
+    raw reply is validated in the daemon.
+  - Strict v2 eight-section schema plus snapshot, with the T10 citation
+    validator. A rejected reply fails the job with a readable reason, writes
+    no file and no index row, and is not retried. v1 static reports still
+    render and reopen.
+  - Index row and footer record harness, model and token usage through the
+    existing additive JSON index fields (T0, no schema bump, reopen test
+    extended).
+  - Report-writer prompt is embedded and downstream-neutral; the existing
+    neutral-text classifier passes.
+  - `GET /api/insights/llm/options`: harnesses, default (latest active
+    lead's harness), and the token/time estimate. RAM only.
+  - `llm:true` is accepted only on the user POST, and `daemon.curl` still
+    refuses `/api/insights/*`. Surface tests: `tools/list` and the staged
+    skill inventory gain no insights entry.
+  - Phase 2 follow-ups fixed:
+    - the meta CSP no longer repeats `frame-ancestors` (the frame route
+      header keeps it), and the browser test's tolerance was removed;
+    - section 05 no longer shows a literal `{0}`;
+    - the created line is localized;
+    - the report body matches the mockup width and action row.
+- `5fb81bd80`: drawer LLM switch and `/insights`.
+  - Drawer: harness picker; estimate shown before Generate; Personal Full
+    turns the LLM on, Shareable turns it off; running and readable failure
+    states; disabled with a tooltip when unavailable.
+  - `/insights` added to the classic composer scripts next to `/alarm`. It
+    navigates to `/insights#tab=gallery&drawer=1`, posts nothing to the
+    session, and drops a same-named host command.
+- `09ee4cb51`: renderer and gallery fixes found in the dogfood: hour-chart
+  alignment, persona spacing, the section 03 loop strip, zero-count keyword
+  rows skipped, and the gallery teaser clamped to two lines.
+- `943ee4f49`: lite-review fixes (all five Important findings, each with a
+  test that failed first) plus three dogfood gaps:
+  - F-01: quoted figure captions are rejected.
+  - F-02: paired ASCII single quotes are grounded and marked full-only;
+    prose apostrophes are kept.
+  - F-03: a signed, fractional or exponent number is validated as one
+    claim.
+  - F-04: Shareable masks backtick- and bracket-delimited POSIX, Windows
+    and UNC paths.
+  - F-05: the masking manifest freezes current native session ids from live
+    RAM agent records, through the optional in-process
+    `AgentPrivateIdentityHost`. No HTTP field and no storage read.
+  - G-1: the editorial timeout and the estimate come from shared constants.
+    The timeout is the worst-case estimate plus 60 s (about 349 s); the
+    frontend poll ceiling is 420.
+  - G-2: the prompt no longer lets summaries start with section names.
+  - G-3: the drawer shows whole minutes at 60 s and above (two literal keys
+    in all 11 locales).
+
+Verification (from `agents-plugin-tool/`):
+
+- Passing:
+  - `TestInsights*` with `-race`, including the fake-runner suite:
+    - a valid reply renders all eight sections in order;
+    - unknown id, invented, scientific or signed number, ungrounded quote,
+      unknown key and exceeded caps each fail before any write, with one
+      runner call;
+    - Shareable drops section 08, raw quotes, delimited paths and live
+      session ids;
+    - a static job makes no runner call.
+  - `TestInsightsComposerCommand` and the updated sleep/alarm composer
+    contracts.
+  - Targeted `TestInsightsPageBrowser` (Chromium, dark/light × 1280/760,
+    saved-file CSP).
+  - `go test ./internal/wsi18n ./internal/wsmeta ./internal/wsinsights
+    ./internal/wsrsrc` and the `cmd/ws-mcp` inventory test.
+  - CSS budget and collision tests.
+  - `npm run --prefix frontend verify`
+  - `GOOS=windows go vet ./...`
+- Full `go test ./internal/wsdashboard` fails only the nine fork-base
+  tests. `TestTestwaitRatchet` fails only on its three fork-base wsawake
+  entries.
+- Measured file operations:
+  - Options: 0 per request, 0 runner calls.
+  - Rejected reply: 0 report file operations and 0 index writes.
+  - Successful LLM report: one file create/write/close and 1 index WAL
+    commit.
+- Real generation, on an isolated probe daemon built from this branch with
+  real HOME and scratch cache/config roots; the live daemon was untouched:
+  - Report `33cb76ef036d4d9403a67deef33152ad`: Personal Full, 7d,
+    machine-wide (16 workspaces), codex / gpt-6.1-sol / medium.
+  - Ephemeral log `ep_37ff86fa0b4981f5`: succeeded, `pure_one_shot`, role
+    `insights`, input 78,479 / output 4,023 tokens, 110.1 s.
+  - The index row records the same tokens (cache read/write 0) and 433,058
+    bytes.
+  - The drawer's estimate before spending was 74.7K input tokens with an
+    8K output cap.
+  - Its Shareable download has 0 session refs, 0 quotes and 0 username
+    hits.
+  - A first claude attempt (`ep_3bca07ad7d017abd`) failed after 1.7 s on
+    the account's weekly quota, and the drawer showed the readable failure.
+- Visual comparison (`/tmp/insights-captures/phase3/`):
+  - compared report-{full,shareable}-{dark,light}-{1280,760} vs
+    mockup-tab3-*: match. The report captures are the real LLM document
+    with the `09ee4cb51` CSS/template applied to a copy, because stored
+    reports are frozen. Static reports from the rebuilt binary confirm the
+    same rendering.
+  - compared drawer-llm-{dark,light}-{1280,760} vs mockup-tab2-drawer-*:
+    match.
+- Lite review: `review-paths/3a09708b-01-findings.md` reported 0 Critical
+  and 5 Important findings; all five were fixed in `943ee4f49`.
+
+Decisions:
+
+- The private identity bridge is an optional in-process interface. It does
+  not widen the HTTP agent snapshot.
+- Quoted figure captions are rejected rather than grounded.
+- Zero-count keyword rows are skipped only in the rendered report; the
+  frozen snapshot keeps them.
+
+Not done (minor, outside this ticket's decisions):
+
+- Numbers render without thousands separators. The formatter is shared
+  with the grounding validator.
+- The narrative follows `workflow.lang` as T11 requires. When it is unset,
+  the narrative was English inside a Korean UI.
+- Mockup-only affordances are not built: keep/hold/cut chips, the cost
+  tile, and a headline/body persona split.
+- In a Full file, the in-page Shareable checkbox only previews. The
+  server-side Shareable download is clean.
