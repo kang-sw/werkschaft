@@ -40,12 +40,6 @@
     <button class="rs-ib rs-on" id="studioChatToggle" type="button" aria-pressed="true" aria-controls="studioChatPane" title="{{t "js.companion.rig_studio.toolbar.chat_toggle"}}" aria-label="{{t "js.companion.rig_studio.toolbar.chat_toggle"}}"><span aria-hidden="true">✦</span></button>
   </header>
 
-  <div class="rs-banner" id="studioBanner" role="status" aria-live="polite" hidden>
-    <span id="studioBannerText"></span>
-    <button class="rs-tbtn" id="studioBannerReload" type="button" hidden>{{t "js.companion.rig_studio.reload_pack"}}</button>
-    <button class="rs-tbtn" id="studioBannerDismiss" type="button">×</button>
-  </div>
-
   <div class="rs-err-box" id="studioError" hidden>
     <div class="rs-err-card">
       <h2 id="errTitle">{{t "js.companion.rig_studio.error_title"}}</h2>
@@ -139,6 +133,11 @@
           <div class="rs-vp-banner" id="vpSentinelBanner" hidden>
             <span id="vpSentinelBannerText"></span>
             <button class="rs-tbtn rs-primary" id="btnVpCreateOverride" type="button">{{t "js.companion.rig_studio.create_override"}}</button>
+          </div>
+          <div class="rs-banner" id="studioBanner" role="status" aria-live="polite" hidden>
+            <span id="studioBannerText"></span>
+            <button class="rs-tbtn" id="studioBannerReload" type="button" hidden>{{t "js.companion.rig_studio.reload_pack"}}</button>
+            <button class="rs-tbtn" id="studioBannerDismiss" type="button">×</button>
           </div>
           <div class="rs-hint" id="vpHint">{{t "js.companion.rig_studio.hint.ik"}}</div>
         </div>

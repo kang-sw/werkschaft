@@ -174,6 +174,43 @@ async function inspectorClosed(page) {
   if (await page.locator('#btnInspectorToggle').getAttribute('aria-expanded') === 'true') await page.locator('#btnInspectorToggle').click();
   await page.waitForFunction(() => document.querySelector('#studioInspectorPane').hidden);
 }
+// Exercise the persistent banner through its unchanged API and real button handlers.
+async function errorToast(page, label) {
+  const before = await page.locator('#studioWork').evaluate(n => n.getBoundingClientRect().top);
+  await page.evaluate(() => window.WsCompanion._rigStudio.showBanner(
+    ('Invalid clip: ' + 'parse_error'.repeat(100) + '\n').repeat(30), { error: true, reload: true }));
+  const geometry = await page.evaluate(() => {
+    const rect = selector => {
+      const r = document.querySelector(selector).getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height };
+    };
+    const text = document.querySelector('#studioBannerText');
+    return { work: rect('#studioWork'), banner: rect('#studioBanner'), vp: rect('.rs-viewport'),
+      pip: rect('#pipView'), drawer: rect('#studioDrawer'), textHeight: text.clientHeight,
+      scrollHeight: text.scrollHeight, scrollWidth: text.scrollWidth, textWidth: text.clientWidth };
+  });
+  const { banner, vp, pip, drawer } = geometry;
+  assert.equal(geometry.work.top, before, label + ' error causes exactly 0px layout shift');
+  assert.ok(banner.left >= vp.left && banner.left <= vp.left + 13, label + ' bottom-left anchor');
+  assert.ok(banner.top >= vp.top && banner.bottom <= vp.bottom, label + ' inside viewport');
+  assert.ok(banner.right <= pip.left, label + ' clear of PiP');
+  assert.ok(banner.bottom <= drawer.top, label + ' clear of timeline');
+  assert.ok(geometry.textHeight <= 140 && geometry.scrollHeight > geometry.textHeight, label + ' scrollable long error');
+  assert.ok(geometry.scrollWidth <= geometry.textWidth, label + ' unbroken parse text wraps');
+  await page.locator('#studioBannerDismiss').click();
+  assert.equal(await page.locator('#studioBanner').isVisible(), false, label + ' dismiss works');
+  await page.evaluate(() => window.WsCompanion._rigStudio.showBanner('Reload probe', { error: true, reload: true }));
+  if (label === '960x720-light') await page.locator('#studioBannerReload').click();
+  else {
+    await page.locator('#studioBannerReload').click({ trial: true });
+    await page.evaluate(() => window.WsCompanion._rigStudio.hideBanner());
+  }
+  await page.waitForFunction(() => document.querySelector('#studioBanner').hidden);
+  await ready(page);
+  assert.equal(await page.locator('#studioWork').evaluate(n => n.getBoundingClientRect().top), before, label + ' recovery causes 0px shift');
+  await page.locator('[data-deck-key="' + key + '"]').click();
+  await page.waitForFunction(() => document.querySelector('#lane [data-at]'));
+}
 async function card(page, value, label) {
   await page.waitForFunction(() => document.querySelector('#studioChat').contentDocument.querySelector('#cimgs .ichip.iquad'));
   const r = await page.evaluate(() => {
@@ -260,6 +297,7 @@ async function card(page, value, label) {
         if (width === 1280) assert.equal(await page.locator('.rsa-chat-pane').evaluate(n => n.getBoundingClientRect().width), 480, label + ' resized chat width');
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         assert.ok(overflow <= 0, label + ' horizontal overflow ' + overflow);
+        await errorToast(page, label);
         await bars(page, label);
         const drawer = () => page.locator('#studioDrawer').evaluate(n => { const b = n.getBoundingClientRect(); return { w: b.width, h: b.height }; });
         const before = await drawer();
