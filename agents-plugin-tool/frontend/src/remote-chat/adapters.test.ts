@@ -291,7 +291,7 @@ test("remote serializes decrypt, all listener writes, durable cursor and explici
   await socket.waitForSend(ackAt(3));
   assert.deepEqual(order, ["persist:1", "cursor:1", "persist:2", "cursor:2", "persist:3", "cursor:3"]);
   assert.deepEqual(events.filter((event) => event.type === "reply").map((event) => [event.relaySeq, event.seq, event.fromFlush]), [[1, 90, true], [2, 91, true], [3, 92, false]]);
-  assert.ok(events.some((event) => event.type === "gap_detected" && event.earliestSeq === 1));
+  assert.equal(events.some((event) => event.type === "gap_detected"), false);
   assert.ok(events.some((event) => event.type === "flush_complete" && event.headSeq === 2));
   assert.deepEqual(socket.json(), [{ type: "ack", up_to_seq: 1 }, { type: "ack", up_to_seq: 2 }, { type: "ack", up_to_seq: 3 }]);
   await assert.rejects(adapter.ack("conv-1", 4), /unpersisted/);
@@ -688,4 +688,18 @@ test("PWA origin update sends custom and reset values and preserves 400 errors",
   }
   await assert.rejects(api.updatePWAOrigin("bad"), (error: unknown) =>
     error instanceof RemoteRequestError && error.status === 400 && error.code === "invalid_pwa_origin");
+});
+
+test("relay gap requires a stale nonzero cursor", async () => {
+  for (const [after, earliest, expected] of [[0, 10, false], [4, 5, false], [4, 3, false], [4, 6, true]] as const) {
+    const ws = sockets(), done = deferred(), events: AdapterEvent[] = [];
+    const adapter = new RemoteRelayHostAdapter({ ...host(), last_seq: after }, { socketFactory: ws.factory, timers: new FakeTimers() });
+    adapter.subscribe((event) => { events.push(event); if (event.type === "flush_complete") done.resolve(); });
+    adapter.connect(); const socket = ws.all[0]!; socket.open();
+    socket.message({ type: "gap_detected", earliest_seq: earliest });
+    socket.message({ type: "flush_complete", head_seq: earliest });
+    await done.promise;
+    assert.equal(events.some((event) => event.type === "gap_detected"), expected);
+    adapter.disconnect();
+  }
 });

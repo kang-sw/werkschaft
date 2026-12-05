@@ -454,7 +454,8 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         this.flushing.delete(socket);
         return;
       case "gap_detected":
-        await this.emit({ type: "gap_detected", earliestSeq: sequence(frame.earliest_seq) });
+        if (this.host.last_seq > 0 && sequence(frame.earliest_seq) > this.host.last_seq + 1)
+          await this.emit({ type: "gap_detected", earliestSeq: sequence(frame.earliest_seq) });
         return;
       case "accepted": return;
       case "error":

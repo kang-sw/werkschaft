@@ -14,6 +14,18 @@ export const css = `
  --wb-well:#ecece8;
  color-scheme:light;
 }
+.rc-markdown {white-space:normal;overflow-wrap:anywhere}
+.rc-markdown pre {max-width:100%;overflow-x:auto;background:var(--wb-surface-3);padding:12px;border-radius:8px;white-space:pre}
+.rc-markdown code {font-family:monospace;background:var(--wb-surface-3);border-radius:4px;padding:1px 3px}
+.rc-markdown pre code {padding:0;background:transparent}
+.rc-markdown ul,.rc-markdown ol {padding-left:24px;margin:6px 0}
+.rc-markdown a {color:var(--wb-accent);text-decoration:underline}
+.rc-working {padding:6px 16px;color:var(--wb-muted-fg)}
+.rc-working-dots {display:inline-block;margin-left:8px;animation:rc-thinking 1.2s steps(3,end) infinite}
+@keyframes rc-thinking {50% {opacity:.25}}
+.rc-root[data-motion-paused="true"] .rc-working-dots {animation-play-state:paused}
+@media(prefers-reduced-motion:reduce) {.rc-working-dots {animation:none}}
+.rc-shell,.rc-chat-col,.rc-mid-col {min-height:0}
 .rc-root {width:100%;height:100%;min-width:0;min-height:0;position:relative;color:var(--wb-fg);background:var(--wb-bg);font:13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;border-radius:12px;isolation:isolate}
 .rc-root *,.rc-root *::before,.rc-root *::after {box-sizing:border-box;min-width:0}
 .rc-root [hidden] {display:none!important}

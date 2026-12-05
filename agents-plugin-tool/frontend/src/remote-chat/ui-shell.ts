@@ -1,3 +1,4 @@
+import { RemoteRelayHostAdapter } from "./adapters.ts";
 import { createChat, createConversationList } from "./ui-chat.ts";
 import { createDirectory } from "./ui-directory.ts";
 import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
@@ -51,16 +52,32 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   function report(cause: unknown) { if (!destroyed) { setText(noticeText, formatRemoteError(cause, t)); notice.hidden = false; } }
   function run(task: () => Promise<unknown>) { void task().catch(report); }
   function syncActive() {
+    root.dataset.motionPaused = String(!visible || doc.hidden);
     broker.setActiveConversation(visible && !doc.hidden && selected && tab !== "serve" && (layout === "tablet" || shell.dataset.pane === "chat") ? selected : undefined);
   }
+  function showList() { shell.dataset.pane = "list"; syncActive(); }
+  const history = doc.defaultView?.history;
+  function popstate(event: PopStateEvent) {
+    if (layout !== "mobile") return;
+    if (event.state?.rcView === "chat" && broker.getConversation(event.state.roomId)) {
+      selected = event.state.roomId; shell.dataset.pane = "chat"; syncActive(); render();
+    } else showList();
+  }
+  doc.defaultView?.addEventListener?.("popstate", popstate);
   function select(id: string, keepAddressBook = false) {
+    if (layout === "mobile") {
+      try { const state = { rcView: "chat", roomId: id }; if (history?.state?.rcView === "chat") history.replaceState(state, ""); else history?.pushState(state, ""); } catch { /* Restricted history keeps direct navigation. */ }
+    }
     selected = id; shell.dataset.pane = "chat";
     if (!(keepAddressBook && layout === "tablet")) openTab("chats", false);
-    syncActive(); render(); chat.input.focus();
+    syncActive(); render(); chat.scrollToBottom(); chat.input.focus();
   }
   const modals = createModals(root, resolvedOptions, mode, t, select);
   const chat = createChat(doc, broker, t, {
-    back() { shell.dataset.pane = "list"; syncActive(); },
+    back() {
+      try { if (layout === "mobile" && history?.state?.rcView === "chat") { history.back(); return; } } catch { /* Fall back to the list. */ }
+      showList();
+    },
     add(id) { modals.picker(id); }, run, capabilities,
     pair() { modals.pair(); }, addressbook() { openTab("addressbook"); }, serve() { openTab("serve"); },
     options(id) { modals.chatOptions(id); },
@@ -77,6 +94,18 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       await broker.connect();
     }); },
   });
+  const viewport = mode === "mobile" ? doc.defaultView?.visualViewport : undefined;
+  let viewportFrame: number | undefined;
+  const syncViewport = () => {
+    if (viewportFrame !== undefined || !viewport) return;
+    const stick = chat.nearBottom();
+    viewportFrame = doc.defaultView!.requestAnimationFrame(() => {
+      viewportFrame = undefined;
+      Object.assign(element.style, { top: viewport.offsetTop + "px", left: viewport.offsetLeft + "px", width: viewport.width + "px", height: viewport.height + "px" });
+      if (stick) chat.scrollToBottom();
+    });
+  };
+  if (viewport) { viewport.addEventListener("resize", syncViewport); viewport.addEventListener("scroll", syncViewport); syncViewport(); }
   chat.element.className += " rc-mob-chat-screen";
   const listPane = el(doc, "div", "rc-list-pane");
   const drop = el(doc, "div", "rc-new-room-dropzone"); drop.dataset.dropNew = "true"; drop.hidden = true;
@@ -250,17 +279,23 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       const current = messages.get(message.event_id);
       if (!current || current.updated_at < message.updated_at) messages.set(message.event_id, message);
     }
-    render();
+    render(); if (!replace) chat.scrollToBottom();
   }
   const stop = broker.subscribe((change) => {
     if (change.type === "message") messages.set(change.message.event_id, change.message);
     if (change.type === "unread") options.onUnreadChange?.(change.total);
     if (change.type === "directory" && change.hostId === options.localAdapter?.hostId) options.onLocalDirectoryChange?.(change.contacts.filter((c) => c.host_id === change.hostId));
-    if (change.type === "adapter" && change.event.type === "gap_detected") gaps.set(change.hostId, change.event.earliestSeq);
+    if (change.type === "adapter" && change.event.type === "gap_detected") {
+      const adapter = broker.getAdapter(change.hostId);
+      const after = adapter instanceof RemoteRelayHostAdapter ? adapter.hostRecord.last_seq : broker.listHosts().find((h) => h.host_id === change.hostId)?.last_seq ?? 0;
+      if (after > 0 && change.event.earliestSeq > after + 1) gaps.set(change.hostId, change.event.earliestSeq);
+    }
+    if (change.type === "adapter" && change.event.type === "flush_complete") gaps.delete(change.hostId);
     if (change.type === "adapter" && change.event.type === "state" && change.event.state === "connected"
       && !broker.getAdapter(change.hostId)?.isLocal && capabilities.pushNotifications && options.pushController && !options.swRegistrationError) {
       run(async () => { if (await options.pushController!.isEnabled()) await options.pushController!.sync?.(); });
     }
+    if (change.type === "host" && change.host.last_seq === 0) gaps.delete(change.host.host_id);
     if (change.type === "reload") run(() => loadMessages(true));
     if (change.type === "error") report(change.error);
     if (change.type === "adapter" && change.event.type === "error") report(change.event.message ?? change.event.code);
@@ -336,6 +371,10 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     },
     destroy() {
       if (destroyed) return; destroyed = true;
+      viewport?.removeEventListener("resize", syncViewport); viewport?.removeEventListener("scroll", syncViewport);
+      if (viewportFrame !== undefined) doc.defaultView?.cancelAnimationFrame(viewportFrame);
+      doc.defaultView?.removeEventListener?.("popstate", popstate);
+      chat.destroy();
       stop(); listeners.abort(); media?.removeEventListener("change", onResize);
       modals.close(); serve?.destroy(); broker.setActiveConversation(); root.remove();
       delete element.dataset.remoteChatMode; delete element.dataset.remoteChatLayout; delete element.dataset.hasClose;
