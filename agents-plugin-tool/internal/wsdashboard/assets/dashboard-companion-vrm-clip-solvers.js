@@ -2,6 +2,58 @@
   "use strict";
   const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
+  const smoothstep = (lo, hi, x) => {
+    const t = clamp((x - lo) / (hi - lo), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const TAU = 2 * Math.PI;
+  function createArmState() {
+    return { hasTwist: false, twist: 0, twistBranch: 0, twistBias: 0,
+      hasPole: false, pole: [0, 0, 0], hasFrame: false, upper: [0, 0, 0, 1], lower: [0, 0, 0, 1] };
+  }
+  function copyArmState(dst, src) {
+    dst.hasTwist = src.hasTwist; dst.twist = src.twist; dst.twistBranch = src.twistBranch;
+    dst.twistBias = src.twistBias; dst.hasPole = src.hasPole; dst.hasFrame = src.hasFrame;
+    for (let i = 0; i < 4; i++) {
+      if (i < 3) dst.pole[i] = src.pole[i];
+      dst.upper[i] = src.upper[i]; dst.lower[i] = src.lower[i];
+    }
+  }
+  function rememberFrame(state, pole, upper, lower) {
+    if (!state) return;
+    pole.toArray(state.pole); upper.toArray(state.upper); lower.toArray(state.lower);
+    state.hasPole = state.hasFrame = true;
+  }
+  // The same lift and conditioning apply to clip IK and anchored desk wrists.
+  function shareTwist(lower, hand, axis, state, residual, share) {
+    residual.copy(lower).invert().multiply(hand);
+    if (residual.w < 0) residual.set(-residual.x, -residual.y, -residual.z, -residual.w);
+    const p = residual.x * axis.x + residual.y * axis.y + residual.z * axis.z;
+    const m = Math.hypot(residual.w, p);
+    let principal = 2 * Math.atan2(p, residual.w);
+    if (principal <= -Math.PI) principal += TAU;
+    const previous = state?.hasTwist ? state.twist : 0;
+    const k = state?.hasTwist ? Math.round((previous - principal) / TAU) : 0;
+    let branch = k, angle = principal + TAU * k;
+    if (state?.hasTwist) {
+      let best = Math.abs(angle - previous);
+      for (let i = k - 1; i <= k + 1; i++) {
+        const distance = Math.abs(principal + TAU * i - previous);
+        if (distance < best) { branch = i; best = distance; }
+      }
+      const retained = principal + TAU * state.twistBranch;
+      if (Math.abs(retained - previous) <= best + 0.15) branch = state.twistBranch;
+      angle = principal + TAU * branch;
+      // An undefined twist at a perpendicular half turn must not erase its lift.
+      if (m < 0.1) angle = previous;
+    }
+    if (state && m >= 0.1) {
+      state.twist = angle; state.twistBranch = branch; state.hasTwist = true;
+    }
+    const alpha = smoothstep(0.05, 0.2, m) * 0.5 * (angle - (state?.twistBias || 0));
+    lower.multiply(share.setFromAxisAngle(axis, alpha));
+  }
+
   function createKeyboardReach(THREE, humanoid) {
     const key = new THREE.Vector3(), palmRay = new THREE.Vector3(), elbow = new THREE.Vector3();
     const axis = new THREE.Vector3(), scale = new THREE.Vector3();
@@ -64,7 +116,7 @@
       const twistAxis = new THREE.Vector3().copy(hand.position);
       if (twistAxis.lengthSq() > 1e-12) twistAxis.normalize(); else twistAxis.set(0, 0, 0);
       arms.push({ upper, lower, hand, twistAxis, effector: side === "left" ? "hand_l" : "hand_r",
-        anchorPos: new THREE.Vector3(), anchorQ: new THREE.Quaternion() });
+        anchorPos: new THREE.Vector3(), anchorQ: new THREE.Quaternion(), state: createArmState() });
     }
     const S = new THREE.Vector3(), E = new THREE.Vector3(), W = new THREE.Vector3();
     const Et = new THREE.Vector3(), Wt = new THREE.Vector3(), n = new THREE.Vector3(), pole = new THREE.Vector3();
@@ -82,7 +134,7 @@
       stats.weight = 0;
     }
 
-    function solveArm(arm, w, point, rotation) {
+    function solveArm(arm, w, point, rotation, state) {
       const { upper, lower, hand } = arm;
       upper.parent.matrixWorld.decompose(v1, qP, sc);
       upper.matrixWorld.decompose(S, qU, sc);
@@ -127,14 +179,8 @@
       qL.premultiply(sw1).premultiply(sw2);
       if (rotation) qH.copy(rotation);
       else if (!point) qH.copy(qHips).multiply(arm.anchorQ);
-      // Move half of the wrist's twist about the forearm axis into the forearm.
-      if (arm.twistAxis.lengthSq() > 0) {
-        qTmp.copy(qL).invert().multiply(qH);
-        if (qTmp.w < 0) qTmp.set(-qTmp.x, -qTmp.y, -qTmp.z, -qTmp.w);
-        const ax = arm.twistAxis;
-        const tw = 2 * Math.atan2(qTmp.x * ax.x + qTmp.y * ax.y + qTmp.z * ax.z, qTmp.w);
-        if (Number.isFinite(tw)) qL.multiply(qTw.setFromAxisAngle(ax, tw * 0.5));
-      }
+      rememberFrame(state, pole, qU, qL);
+      if (arm.twistAxis.lengthSq() > 0) shareTwist(qL, qH, arm.twistAxis, state, qTmp, qTw);
       upper.quaternion.slerp(qTmp.copy(qP).invert().multiply(qU), w);
       lower.quaternion.slerp(qTmp.copy(qU).invert().multiply(qL), w);
       hand.quaternion.slerp(qTmp.copy(qL).invert().multiply(qH), w);
@@ -162,6 +208,7 @@
         arm.hand.matrixWorld.decompose(arm.anchorPos, qTmp, sc);
         arm.anchorPos.applyMatrix4(hipsInv);
         arm.anchorQ.copy(qHips).invert().multiply(qTmp);
+        arm.state.hasTwist = arm.state.hasPole = arm.state.hasFrame = false;
         arm.armed = true;
       }
       if (!hasArm) { reset(); return false; }
@@ -173,7 +220,7 @@
       let residual = 0;
       for (let i = 0; i < arms.length; i++) {
         const arm = arms[i];
-        if (!arm.armed || !solveArm(arm, w)) continue;
+        if (!arm.armed || !solveArm(arm, w, undefined, undefined, arm.state)) continue;
         arm.hand.updateWorldMatrix(true, false);
         v1.setFromMatrixPosition(arm.hand.matrixWorld);
         residual = Math.max(residual, v1.distanceTo(v2.copy(arm.anchorPos).applyMatrix4(hips.matrixWorld)));
@@ -187,13 +234,14 @@
       return true;
     }
 
-    function applyTarget(effector, point, rotation, weight) {
-      const arm = arms.find(entry => entry.effector === effector);
+    function applyTarget(effector, point, rotation, weight, state) {
+      let arm;
+      for (let i = 0; i < arms.length; i++) if (arms[i].effector === effector) arm = arms[i];
       if (!hips || !arm || !(weight > 0)) return false;
       arm.hand.updateWorldMatrix(true, false);
       hips.getWorldPosition(mid);
       hips.getWorldQuaternion(qHips);
-      if (!solveArm(arm, weight, point, rotation)) return false;
+      if (!solveArm(arm, weight, point, rotation, state)) return false;
       arm.upper.updateWorldMatrix(false, true);
       return true;
     }
@@ -209,12 +257,25 @@
     const chest = node("chest") || node("spine") || vrm.scene;
     const neck = node("neck"), headBone = node("head");
     const arms = Object.create(null);
+    const signature = ["ik:2"];
+    const restMatrix = new THREE.Matrix4(), restCross = v();
+    const forward = v().set(0, 0, 1).applyQuaternion(boneBasis);
     for (const side of ["left", "right"]) {
       const clavicle = node(side + "Shoulder");
       const upper = node(side + "UpperArm"), lower = node(side + "LowerArm"), hand = node(side + "Hand");
       if (!upper?.parent || !lower || !hand) continue;
+      for (const bone of [upper, lower, hand]) signature.push(side, ...bone.position.toArray());
+      const upperAxis = v().copy(lower.position).normalize(), lowerAxis = v().copy(hand.position).normalize();
+      const upperBend = v().crossVectors(upperAxis, forward);
+      if (upperBend.lengthSq() < 1e-12) upperBend.crossVectors(upperAxis, restCross.set(0, 1, 0));
+      upperBend.normalize();
+      const lowerBend = v().copy(upperBend).addScaledVector(lowerAxis, -upperBend.dot(lowerAxis)).normalize();
+      const upperRest = q().setFromRotationMatrix(restMatrix.makeBasis(upperAxis, upperBend,
+        restCross.crossVectors(upperAxis, upperBend))).invert();
+      const lowerRest = q().setFromRotationMatrix(restMatrix.makeBasis(lowerAxis, lowerBend,
+        restCross.crossVectors(lowerAxis, lowerBend))).invert();
       arms[side === "left" ? "hand_l" : "hand_r"] = {
-        clavicle, upper, lower, hand,
+        clavicle, upper, lower, hand, upperAxis, lowerAxis, upperRest, lowerRest,
         distal: node(side + "IndexDistal"), intermediate: node(side + "IndexIntermediate")
       };
     }
@@ -223,8 +284,72 @@
     const targetElbow = v(), targetWrist = v(), a = v(), b = v();
     const tip = v(), tipLocal = v(), palmForward = v();
     const qUpper = q(), qLower = q(), qHand = q(), qParent = q(), qChest = q();
-    const upperSwing = q(), lowerSwing = q(), local = q(), twist = q();
-    let deskReach, deskLock;
+    const upperSwing = q(), local = q(), twist = q(), lowerFK = q(), previousQ = q();
+    const fallback = v(), anatomical = v(), prior = v(), projected = v(), hinge = v(), cross = v();
+    const frame = new THREE.Matrix4();
+    const restSignature = signature.join(":");
+    const deskReach = createKeyboardReach(THREE, vrm.humanoid);
+    const deskLock = createDeskArmLock(THREE, vrm.humanoid);
+
+    function frames(bound, candidate, l1, cos, d) {
+      targetElbow.copy(shoulder).addScaledVector(dir, l1 * cos)
+        .addScaledVector(candidate, l1 * Math.sqrt(Math.max(0, 1 - cos * cos)));
+      targetWrist.copy(shoulder).addScaledVector(dir, d);
+      hinge.crossVectors(candidate, dir).normalize();
+      a.subVectors(targetElbow, shoulder).normalize();
+      qUpper.setFromRotationMatrix(frame.makeBasis(a, hinge, cross.crossVectors(a, hinge))).multiply(bound.upperRest);
+      a.subVectors(targetWrist, targetElbow).normalize();
+      qLower.setFromRotationMatrix(frame.makeBasis(a, hinge, cross.crossVectors(a, hinge))).multiply(bound.lowerRest);
+    }
+    function frameDistance(state) {
+      return 2 * Math.acos(clamp(Math.abs(qUpper.dot(previousQ.fromArray(state.upper))), 0, 1)) +
+        2 * Math.acos(clamp(Math.abs(qLower.dot(previousQ.fromArray(state.lower))), 0, 1));
+    }
+    function alignFallback(candidate, gain, c) {
+      if (c <= 1e-12) return;
+      // Weight the hemisphere reflection by conditioning. Angular blending in
+      // the target plane keeps opposite poles from cancelling to a zero vector.
+      const dot = candidate.dot(projected);
+      if (dot < 0) {
+        b.copy(candidate).addScaledVector(projected, -2 * dot);
+        const reflection = Math.atan2(dir.dot(cross.crossVectors(candidate, b)), candidate.dot(b));
+        candidate.applyAxisAngle(dir, gain * reflection);
+      }
+      const angle = Math.atan2(dir.dot(cross.crossVectors(candidate, projected)), candidate.dot(projected));
+      candidate.applyAxisAngle(dir, gain * angle).normalize();
+    }
+    function conditionedPole(bound, state, l1, cos, d) {
+      pole.normalize();
+      projected.copy(pole).addScaledVector(dir, -pole.dot(dir));
+      const c = projected.length(), gain = smoothstep(0.04, 0.22, c);
+      if (gain === 1) { pole.copy(projected).normalize(); return; }
+      // Chest-frame down/back remains anatomical through world-up crossings.
+      anatomical.set(0, -0.7, -0.3).normalize().applyQuaternion(qChest);
+      anatomical.addScaledVector(dir, -anatomical.dot(dir));
+      const primary = anatomical.length();
+      b.set(bound.upperAxis.x >= 0 ? 1 : -1, 0, 0).applyQuaternion(qChest);
+      b.addScaledVector(dir, -b.dot(dir));
+      anatomical.addScaledVector(b, 1 - smoothstep(0, 0.3, primary)).normalize();
+      if (c > 1e-12) projected.multiplyScalar(1 / c);
+      alignFallback(anatomical, gain, c);
+      fallback.copy(anatomical);
+      if (state?.hasPole) {
+        prior.fromArray(state.pole);
+        prior.addScaledVector(dir, -prior.dot(dir));
+        if (prior.lengthSq() > 0.04 * 0.04) {
+          prior.normalize();
+          alignFallback(prior, gain, c);
+          fallback.copy(prior);
+          if (state.hasFrame) {
+            frames(bound, prior, l1, cos, d);
+            const priorDistance = frameDistance(state);
+            frames(bound, anatomical, l1, cos, d);
+            if (frameDistance(state) < priorDistance) fallback.copy(anatomical);
+          }
+        }
+      }
+      pole.copy(fallback);
+    }
 
     function setWorld(bone, value, weight) {
       bone.parent.getWorldQuaternion(qParent);
@@ -252,17 +377,15 @@
       return true;
     }
 
-    function arm(target, weight, phoneFrame) {
+    function arm(target, weight, phoneFrame, state) {
       const bound = arms[target.effector];
       if (!bound) return;
       const { clavicle, upper, lower, hand } = bound;
       if (target.solver === "desk_reach") {
-        deskReach ||= createKeyboardReach(THREE, vrm.humanoid);
         if (deskReach.applyTarget(target.effector, target.point, weight)) return;
       } else if (target.solver === "desk_lock") {
-        deskLock ||= createDeskArmLock(THREE, vrm.humanoid);
         const rotation = target.rotation && qHand.fromArray(target.rotation).multiply(boneBasis);
-        if (deskLock.applyTarget(target.effector, target.point, rotation, weight)) return;
+        if (deskLock.applyTarget(target.effector, target.point, rotation, weight, state)) return;
       }
       upper.getWorldPosition(shoulder);
       lower.getWorldPosition(elbow);
@@ -307,36 +430,23 @@
         pole.add(a.set(0, -0.7, -0.15).applyQuaternion(qChest));
         pole.addScaledVector(a.subVectors(elbow, shoulder).normalize(), 0.25);
       }
+      pole.normalize();
       if (target.avoid) {
-        pole.addScaledVector(a.subVectors(shoulder, center).normalize(), 0.28);
+        const attenuation = target.pole ? 0.35 : 1;
+        pole.addScaledVector(a.subVectors(shoulder, center).normalize(), 0.28 * attenuation);
         if (headBone) {
           headBone.getWorldPosition(a);
-          if (point.distanceTo(a) < armLength * 0.65) pole.addScaledVector(b.subVectors(shoulder, a).normalize(), 0.28);
+          const away = 0.28 * (1 - smoothstep(0.55, 0.75, point.distanceTo(a) / armLength));
+          pole.addScaledVector(b.subVectors(shoulder, a).normalize(), away * attenuation);
         }
       }
-      pole.addScaledVector(dir, -pole.dot(dir));
-      if (pole.lengthSq() < 1e-8) pole.set(0, -1, 0).addScaledVector(dir, dir.y);
-      if (pole.lengthSq() < 1e-8) pole.set(1, 0, 0).addScaledVector(dir, -dir.x);
-      pole.normalize();
       const cos = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
-      targetElbow.copy(shoulder).addScaledVector(dir, l1 * cos).addScaledVector(pole, l1 * Math.sqrt(1 - cos * cos));
-      targetWrist.copy(shoulder).addScaledVector(dir, d);
-
-      upper.getWorldQuaternion(qUpper);
-      lower.getWorldQuaternion(qLower);
-      upperSwing.setFromUnitVectors(a.subVectors(elbow, shoulder).normalize(), b.subVectors(targetElbow, shoulder).normalize());
-      lowerSwing.setFromUnitVectors(a.subVectors(wrist, elbow).applyQuaternion(upperSwing).normalize(),
-        b.subVectors(targetWrist, targetElbow).normalize());
-      qUpper.premultiply(upperSwing);
-      qLower.premultiply(upperSwing).premultiply(lowerSwing);
-      if (!target.rotation && !index) qHand.premultiply(upperSwing).premultiply(lowerSwing);
-      else {
-        a.copy(hand.position).normalize();
-        twist.copy(qLower).invert().multiply(qHand);
-        if (twist.w < 0) twist.set(-twist.x, -twist.y, -twist.z, -twist.w);
-        const half = Math.atan2(twist.x * a.x + twist.y * a.y + twist.z * a.z, twist.w);
-        qLower.multiply(twist.setFromAxisAngle(a, half));
-      }
+      conditionedPole(bound, state, l1, cos, d);
+      lower.getWorldQuaternion(lowerFK);
+      frames(bound, pole, l1, cos, d);
+      rememberFrame(state, pole, qUpper, qLower);
+      if (!target.rotation && !index) qHand.premultiply(local.copy(lowerFK).invert()).premultiply(qLower);
+      else shareTwist(qLower, qHand, bound.lowerAxis, state, local, twist);
 
       setWorld(upper, qUpper, weight);
       setWorld(lower, qLower, weight);
@@ -360,9 +470,10 @@
       setWorld(headBone, qHand, weight * (neck ? 1 - target.split : 1));
     }
 
-    return { arm, head };
+    return { arm, head, createArmState, copyArmState, restSignature };
   }
 
   C.vrmDeskMotion = { createKeyboardReach, createDeskArmLock };
   C.createClipWorldSolvers = createWorldSolvers;
+  C.clipSolverVersion = 2;
 })(window.WsCompanion);

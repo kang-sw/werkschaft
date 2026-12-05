@@ -295,7 +295,7 @@
       camera: () => transform(camera)?.position,
       signal: name => signalValues?.[name],
       clock: name => phases?.[name === "idle" ? "idleRoll" : name] ?? time.total * clockRates[name],
-      arm: (target, weight) => solvers.arm(target, weight, target.solver === "phone_tap" ? anchor("phone#screen") : undefined),
+      arm: (target, weight, state) => solvers.arm(target, weight, target.solver === "phone_tap" ? anchor("phone#screen") : undefined, state),
       head: (target, weight) => solvers.head(target, weight),
       expressions: (amounts, reflexes) => options.expressions?.(amounts, reflexes, time),
       spring: step => options.spring?.(step),
