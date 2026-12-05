@@ -59,7 +59,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
   }
   function ensureLocks(reconcile = true) {
     const current = item(), next = JSON.stringify([S.state.packInfo?.id ?? "", current?.key ?? ""]);
-    if (!current?.clip || current.kind !== "clip-v2") {
+    if (!current?.clip || current.kind !== "clip-v2" || current.stdRef || current.clip.schema !== "ws-companion-clip/v2" || current.clip.key !== current.key) {
       locks = undefined; identity = ""; lastSyncedClip = undefined; retimeEdges.length = 0; return;
     }
     if (next !== identity) {

@@ -288,6 +288,20 @@ test("local retime retains stable key ID, preserves partial loop and reconciles 
   assert.deepEqual(afterDelete, [0, 3], "delete after redo must remove 1.5s and preserve 0s");
 });
 
+test("read-only std preview items with namespaced key do not throw in controller sync", async () => {
+  const f = await controllerFixture();
+  const base = f.get();
+  f.state.items.set("std:motion/wave", {
+    ...base, key: "std:motion/wave", stdRef: "std:motion/wave", readOnly: true,
+    clip: { ...base.clip!, key: "wave" },
+  });
+  f.state.selectedKey = "std:motion/wave";
+  assert.doesNotThrow(() => f.controller.sync());
+  assert.doesNotThrow(() => f.controller.sync());
+  assert.equal(f.controller.selected_key_id, null);
+  assert.deepEqual(f.controller.getLockedKeyframesSummary(), []);
+});
+
 test("rejected retime into an occupied timestamp preserves selection, dirty draft, history and playhead", async () => {
   const f = await controllerFixture();
   f.actions.rotation(0, 75);
