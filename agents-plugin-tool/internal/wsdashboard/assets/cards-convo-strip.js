@@ -74,18 +74,6 @@
       if (!src) return;
       var b = cvMirror[k] || (cvMirror[k] = mk("button"));
       if (!b.hasAttribute("data-cv-right")) b.addEventListener("pointerdown", function (e) { cvMirrorPress(e, b); });
-      var closable = !src.hasAttribute("data-sys");
-      if (closable && !b._cvWrap) {
-        var wrap = b._cvWrap = mk("span", "conv-dot-wrap"), close = b._cvClose = ibtn("conv-dot-close", "x", wsT("js.card.close"));
-        wrap.appendChild(b); wrap.appendChild(close);
-        close.addEventListener("click", function (e) {
-          e.stopPropagation(); if (cvPrev) cvPrev.hide();
-          var id = b.getAttribute("data-global"), p = +b.getAttribute("data-pos");
-          if (id) { if (globalWritable) removeGlobalPanel(globalById(id)); }
-          else if (gal.pages[p]) closeBoardPageDot(gal.pages[p].id, close);
-        });
-      }
-      if (b._cvClose) b._cvClose.hidden = src.hasAttribute("data-global") && !globalWritable;
       seen[k] = true;
       b.type = "button"; b.setAttribute("role", "tab");
       b.className = src.className;
@@ -97,13 +85,13 @@
       b.setAttribute("data-cv-right", src.hasAttribute("data-sys") ? "sys" : src.hasAttribute("data-global") ? "global" : "page");
       if (+b.getAttribute("data-count") > 1) b.setAttribute("data-multi", "1"); else b.removeAttribute("data-multi");
       cvMirrorState(b, board && s.pos === pos);
-      var holder = b._cvWrap || b;
+      var holder = b;
       if (at.nextSibling !== holder) right.insertBefore(holder, at.nextSibling);
       at = holder;
     });
     Object.keys(cvMirror).forEach(function (k) {
       if (seen[k]) return;
-      var n = cvMirror[k]._cvWrap || cvMirror[k];
+      var n = cvMirror[k];
       if (n.parentNode) n.parentNode.removeChild(n);
       delete cvMirror[k];
     });
@@ -292,7 +280,7 @@
     if (cvStrip) {
       cvMain.removeEventListener("click", cvMainClick);
       if (cvRight()) cvRight().removeEventListener("click", cvMirrorClick);
-      Object.keys(cvDotEls).map(function (id) { return cvDotEls[id]; }).concat(Object.keys(cvMirror).map(function (k) { return cvMirror[k]._cvWrap || cvMirror[k]; })).forEach(function (n) {
+      Object.keys(cvDotEls).map(function (id) { return cvDotEls[id]; }).concat(Object.keys(cvMirror).map(function (k) { return cvMirror[k]; })).forEach(function (n) {
         if (n && n.parentNode) n.parentNode.removeChild(n);
       });
     }

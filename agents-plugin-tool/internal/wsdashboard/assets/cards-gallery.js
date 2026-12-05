@@ -327,27 +327,6 @@
     if (ref.slice(0, 2) === "t:") return topics[ref.slice(2)] || topicRec(ref.slice(2));
     return cards.filter(function (c) { return refOf(c) === ref; })[0] || null;
   }
-  function closeBoardRefs(refs) {
-    if (!gal || !refs || !refs.length) return;
-    var moved = [], undocked = false;
-    refs.forEach(function (r) {
-      var c = cards.filter(function (x) { return refOf(x) === r; })[0];
-      if (c && !c.disposed) c.close();
-      else if (G.pageOf(gal, r) >= 0) {
-        var u = unitForRef(r);
-        if (u) moved.push(u);
-        gal = G.undock(gal, r);
-        undocked = true;
-      }
-    });
-    if (undocked) galSet(gal, moved);
-  }
-  function closeBoardPageDot(pageId, opener) {
-    var i = gal ? G.pageIndex(gal, pageId) : -1;
-    if (i < 0) return;
-    var refs = G.leaves(gal.pages[i].root);
-    closePageWithConfirm(refs, opener, function () { closeBoardRefs(refs); }, closeBoardRefs);
-  }
   function boardDotPress(e, dot, pageId) {
     var i = gal ? G.pageIndex(gal, pageId) : -1;
     if (i < 0) return;
