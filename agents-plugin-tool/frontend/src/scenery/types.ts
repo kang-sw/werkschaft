@@ -202,7 +202,19 @@ export interface GroundAdapter {
 }
 export type GroundAdapterFactory = (gl: WebGL2RenderingContext) => GroundAdapter;
 
+export interface SceneryHostStats {
+  frames: number;
+  fpsMode: 30 | 6 | 0;
+  idle: boolean;
+  seed: number;
+  archetype: string;
+  width: number;
+  height: number;
+}
+
 export interface SceneryMountOptions {
+  isIdle?: () => boolean;
+  idleAfterMs?: number;
   host: HTMLElement;
   t?: (key: string) => string;
   reduced?: boolean;
@@ -210,6 +222,7 @@ export interface SceneryMountOptions {
   groundId?: string;
 }
 export interface SceneryHostHandle {
+  getStats(): SceneryHostStats;
   setActive(active: boolean): void;
   reseed(): number;
   applyWeatherState(payload: WeatherStatePayload | null): void;
