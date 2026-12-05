@@ -30,7 +30,7 @@ type insightsEditorialSectionView struct {
 }
 
 func insightsPassageView(p insightsPassage, evidence map[string]insightsEvidence) insightsEditorialPassageView {
-	v := insightsEditorialPassageView{Text: p.Text, FullOnly: insightsQuotedSpan.MatchString(p.Text)}
+	v := insightsEditorialPassageView{Text: p.Text, FullOnly: len(insightsQuotedSpans(p.Text)) > 0}
 	for _, cite := range p.Cites {
 		if ev, ok := evidence[cite]; ok {
 			v.Cites = append(v.Cites, ev.Workspace+" · "+ev.Date+" "+ev.Time+" UTC · "+ev.SourceRef)

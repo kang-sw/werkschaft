@@ -15,6 +15,7 @@ import (
 )
 
 var (
+	_ wsdashboard.AgentPrivateIdentityHost = (*Runner)(nil)
 	_ wsdashboard.AgentMetadataHost        = (*Runner)(nil)
 	_ wsdashboard.AgentMetaHost            = (*Runner)(nil)
 	_ wsdashboard.AgentRecordValidatorHost = (*Runner)(nil)
@@ -265,4 +266,30 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		}
 	}
 	return snap, true
+}
+
+// AgentPrivateIDs freezes RAM-owned native identities without hydrating
+// cold records. Copy conversation pointers under r.mu, then take their locks in
+// the same order as memoryRecordOf; never hold r.mu while calling c.record.
+func (r *Runner) AgentPrivateIDs() []string {
+	r.mu.Lock()
+	ids := make([]string, 0, 2*(len(r.convs)+len(r.closed))+len(r.closedIndex))
+	conversations := make([]*conv, 0, len(r.convs))
+	for id, c := range r.convs {
+		ids = append(ids, id)
+		conversations = append(conversations, c)
+	}
+	for id, rec := range r.closed {
+		ids = append(ids, id, rec.SessionID)
+	}
+	for id, summary := range r.closedIndex {
+		ids = append(ids, id, summary.privacySessionID)
+	}
+	r.mu.Unlock()
+	for _, c := range conversations {
+		c.mu.Lock()
+		ids = append(ids, c.rec.SessionID)
+		c.mu.Unlock()
+	}
+	return ids
 }

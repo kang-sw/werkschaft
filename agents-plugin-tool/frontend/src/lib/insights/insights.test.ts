@@ -749,7 +749,7 @@ test("the LLM switch shows the estimate, offers the harnesses and requests the c
   assert.equal(llm.getAttribute("title"), null);
   assert.equal(llm.getAttribute("data-act"), "d-llm");
   assert.equal(llm.getAttribute("data-v"), "0");
-  assert.equal(find(llm, (e) => e.nodeName === "SMALL")!.textContent, t("js.insights.drawer.llm_on_sub", f.compactText(38000), f.compactText(8000), f.durText(90000)));
+  assert.equal(find(llm, (e) => e.nodeName === "SMALL")!.textContent, t("js.insights.drawer.llm_on_sub", f.compactText(38000), f.compactText(8000), t("js.insights.drawer.estimate_minutes", "2")));
   const pick = find(drawer, (e) => e.getAttribute("data-act") === "d-harness")!;
   assert.equal((pick as unknown as { value: string }).value, "codex");
   assert.deepEqual(findAll(pick, (e) => e.nodeName === "OPTION").map((e) => e.textContent), ["Claude · opus", "Codex · gpt-5"]);
@@ -1028,4 +1028,22 @@ test("report controls parse to validated changes", () => {
   assert.deepEqual(parseControl("variant", "shareable"), { kind: "variant", variant: "shareable" });
   assert.equal(parseControl("variant", "raw"), null);
   assert.deepEqual(parseControl("d-range", "all"), { kind: "d-range", range: "all" });
+});
+
+test("drawer estimates switch to localized rounded-up minutes at sixty seconds", () => {
+  const { root, draw } = setup();
+  for (const [seconds, key, value] of [
+    [59, "js.insights.drawer.estimate_seconds", "59"],
+    [60, "js.insights.drawer.estimate_minutes", "1"],
+    [90, "js.insights.drawer.estimate_minutes", "2"],
+    [275, "js.insights.drawer.estimate_minutes", "5"],
+    [600, "js.insights.drawer.estimate_minutes", "10"],
+  ] as const) {
+    const options = { ...TWO, estimate: { ...EST, seconds } };
+    const drawer = answered(openDrawer("30d"), options);
+    draw(view(state({ tab: "gallery", reports: [], drawer }), t, f));
+    const llm = find(root, (e) => e.getAttribute("role") === "switch")!;
+    const sub = find(llm, (e) => e.nodeName === "SMALL")!.textContent;
+    assert.equal(sub, t("js.insights.drawer.llm_on_sub", f.compactText(EST.input_tokens), f.compactText(EST.output_cap_tokens), t(key, value)));
+  }
 });

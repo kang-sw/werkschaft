@@ -35,6 +35,12 @@ package wsdashboard
 //     session activity are RAM-only reads (zero request-path file operations).
 //     Input estimate = ceil((UTF-8 pack bytes + prompt bytes)/3). Seconds =
 //     ceil(input_tokens/1000) + ceil(output_cap_tokens/40), a planning estimate.
+//     Both share rate/cap constants with the editorial timeout: the maximum
+//     256 KiB pack plus the embedded prompt, with a 60s margin (currently
+//     349s). Frontend LLM_POLL_MAX=420 covers that budget plus rendering;
+//     TestInsightsEditorialTimeoutCoversEstimate guards the cross-language bound.
+//     Drawer estimates use localized seconds below 60s and rounded-up minutes
+//     from 60s onward.
 //
 //   GET /api/insights/jobs/{job_id}
 //     -> {job_id,status:"queued"|"running"|"failed"|"done",reason?,report_id?}.
@@ -92,9 +98,11 @@ package wsdashboard
 // Items have title/body passages, optional figures [{metric_key,label}], quote
 // {text,evidence_id} (05/08 only), code passage (06 only). loop (03 only) is a
 // passage list; underused (06 only) is an item list. Unknown JSON keys fail.
-// Figure values come only from metric keys; narrative numeric tokens must
-// equal a cited metric's renderer-formatted value or complete evidence date/time.
-// Quoted spans must be whitespace-normalized substrings of cited evidence.
+// Figure labels are short captions: quote-bearing labels are rejected.
+// Figure values come only from metric keys; complete narrative numbers (sign,
+// exponent, decimals and separators included) must equal a cited metric's renderer-formatted value or complete evidence date/time.
+// Quoted spans, including paired ASCII single quotes but excluding prose
+// apostrophes, must be whitespace-normalized substrings of cited evidence.
 // Unknown ids/keys, overlong fields and oversized collections fail.
 //
 // Caps are constants in insights_report_editorial.go: 12 excerpts per kind,
@@ -104,8 +112,11 @@ package wsdashboard
 // Rank failures first, then recency; highlights are successful replies/turns.
 // Frozen snapshot and bounded wsredact-redacted evidence are model input.
 // Redact excerpts before truncation, again before persistence. Source session
-// ids join the privacy manifest. Template text is escaped; section 08, raw
-// quotes and passages with inline quotes are full-only.
+// ids and current native identities from RAM-owned agent records are frozen
+// into the privacy manifest at admission; cold summaries retain native IDs
+// without hydrating records. Startup identities remain as history.
+// Template text is escaped; section 08, raw quotes and passages with inline
+// quotes are full-only.
 //
 // The v2 template renders all eight structures in approved order, plus the
 // deterministic 01 strip, 03 hour chart/totals and 05 friction bars. No model

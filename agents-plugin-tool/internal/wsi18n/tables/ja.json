@@ -6856,6 +6856,8 @@
   "js.insights.drawer.llm_only": "LLM が必要",
   "js.insights.drawer.llm": "LLM による定性的振り返りを含める",
   "js.insights.drawer.llm_sub": "オフ · 0 トークン · 即時の静的レポート",
+  "js.insights.drawer.estimate_seconds": "{0}秒",
+  "js.insights.drawer.estimate_minutes": "{0}分",
   "js.insights.drawer.size": "推定サイズ",
   "js.insights.drawer.file": "ファイル名",
   "js.insights.drawer.no_sections": "セクションを 1 つ以上選んでください。",

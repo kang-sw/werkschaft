@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -79,6 +80,21 @@ func TestInsightsEditorialJobsRejectBeforeAnyWrite(t *testing.T) {
 		{"invented_number", "unverified number", func(e *insightsEditorial) { e.Sections[1].Summary.Text = "Completed 987654 tasks" }},
 		{"unknown_metric", "unknown metric", func(e *insightsEditorial) { e.Sections[0].Items[0].Figures[0].MetricKey = "metrics.invented" }},
 		{"bad_quote", "quote is not", func(e *insightsEditorial) { e.Sections[4].Items[0].Quote.Text = "A fabricated quotation" }},
+		{"figure_fabricated_quote", "quote in figure label", func(e *insightsEditorial) {
+			e.Sections[4].Items[0].Figures = []insightsReportFigure{{MetricKey: "metrics.sessions", Label: "“You broke everything”"}}
+		}},
+		{"figure_authentic_quote", "quote in figure label", func(e *insightsEditorial) {
+			e.Sections[4].Items[0].Figures = []insightsReportFigure{{MetricKey: "metrics.sessions", Label: "'" + e.Sections[4].Items[0].Quote.Text + "'"}}
+		}},
+		{"ascii_fabricated_quote", "quoted span", func(e *insightsEditorial) {
+			e.Sections[1].Summary.Text = "The user said 'private raw complaint'."
+		}},
+		{"scientific_number", "unverified number", func(e *insightsEditorial) {
+			e.Sections[1].Summary = insightsPassage{Text: "3e20 sessions", Cites: []string{"metrics.sessions", "metrics.tool_calls"}}
+		}},
+		{"signed_number", "unverified number", func(e *insightsEditorial) {
+			e.Sections[1].Summary = insightsPassage{Text: "-3 sessions", Cites: []string{"metrics.sessions"}}
+		}},
 		{"long_field", "character limit", func(e *insightsEditorial) {
 			e.Sections[2].Summary.Text = strings.Repeat("x", insightsEditorialTextRunes+1)
 		}},
@@ -167,7 +183,9 @@ func TestInsightsEditorialValidReportAndShareable(t *testing.T) {
 			{Role: "insights", Session: "unrelated", Harness: "codex", Model: "chosen-model", Usage: &EphemeralCallUsage{Input: 999}},
 			{Role: "insights", Session: req.Session, Harness: "codex", Model: "chosen-model", Usage: &EphemeralCallUsage{Input: 123, Output: 45, CacheRead: 67, CacheWrite: 8}},
 		}}
-		return editorialJSON(t, editorialFixture(payload.Pack)), nil
+		e := editorialFixture(payload.Pack)
+		e.Sections[1].Summary = insightsPassage{Text: "The user said 'Private raw friction quote'.", Cites: []string{e.Sections[4].Items[0].Quote.EvidenceID}}
+		return editorialJSON(t, e), nil
 	}}
 	var creates, writes, closes atomic.Int64
 	hook := func(op string) {
@@ -190,7 +208,7 @@ func TestInsightsEditorialValidReportAndShareable(t *testing.T) {
 	if response.Code != 202 || job.Status != "done" {
 		t.Fatalf("response %d %s job=%+v", response.Code, response.Body.String(), job)
 	}
-	if received.Role != "insights" || received.Tier != "medium" || received.Harness != "codex" || received.Model != "chosen-model" || received.Effort != "medium" || received.Provider != "chosen-provider" || received.Mode != CompanionModeOneShot || received.MaxTokens != insightsOutputCapTokens || received.SystemPrompt != insightsReportWriter || calls.Load() != 1 {
+	if received.Role != "insights" || received.Tier != "medium" || received.Harness != "codex" || received.Model != "chosen-model" || received.Effort != "medium" || received.Provider != "chosen-provider" || received.Mode != CompanionModeOneShot || received.MaxTokens != insightsOutputCapTokens || received.Timeout != insightsReportTimeout || received.SystemPrompt != insightsReportWriter || calls.Load() != 1 {
 		t.Fatalf("request=%+v calls=%d", received, calls.Load())
 	}
 	rows := d.insightsReports.list()
@@ -323,6 +341,21 @@ func TestInsightsEditorialEvidenceCapsRedactionAndCitationRules(t *testing.T) {
 		{"\"actual\nquote\"", []string{"e001"}, true},
 		{"「invented quote」", []string{"e001"}, false},
 		{"“99 tasks”", []string{"e001"}, false},
+		{"The user said 'actual quote'.", []string{"e001"}, true},
+		{"The user said 'invented quote'.", []string{"e001"}, false},
+		{"don't repeat the user's words", nil, true},
+		{"don't repeat 'invented quote' from the user's words", []string{"e001"}, false},
+		{"'actual quote' and 'with spacing'", []string{"e001"}, true},
+		{"12e120 sessions", []string{"metrics.sessions", "metrics.tool_calls"}, false},
+		{"12E+120 sessions", []string{"metrics.sessions", "metrics.tool_calls"}, false},
+		{"12e-120 sessions", []string{"metrics.sessions", "metrics.tool_calls"}, false},
+		{"-12 sessions", []string{"metrics.sessions"}, false},
+		{"+12 sessions", []string{"metrics.sessions"}, false},
+		{"−12 sessions", []string{"metrics.sessions"}, false},
+		{".12 sessions", []string{"metrics.sessions"}, false},
+		{"12.0 sessions", []string{"metrics.sessions"}, false},
+		{"12,120 sessions", []string{"metrics.sessions", "metrics.tool_calls"}, false},
+		{"12 / 120", []string{"metrics.sessions", "metrics.tool_calls"}, true},
 		{"９９ sessions", []string{"metrics.sessions"}, false},
 	} {
 		err := validateInsightsPassage(insightsPassage{Text: tc.text, Cites: tc.cites}, insightsEditorialTextRunes, reportTestDocument().Snapshot, evidence)
@@ -481,5 +514,44 @@ func TestInsightsEditorialDefaultFollowsLatestLead(t *testing.T) {
 	d.index.sessions["old"].session.SnapshotUpdatedAt = now.Add(3 * time.Minute)
 	if got := d.insightsLLMChoices().Default; got != "codex" {
 		t.Fatalf("activity change default=%s", got)
+	}
+}
+
+func TestInsightsEditorialTimeoutCoversEstimate(t *testing.T) {
+	pack := insightsEvidencePack{Metrics: map[string]string{"payload": strings.Repeat("x", insightsEvidencePackBytes-1024)}}
+	estimate := insightsEstimate(pack)
+	if insightsReportTimeout < time.Duration(estimate.Seconds)*time.Second+time.Minute {
+		t.Fatalf("timeout %v does not cover %ds estimate plus a minute", insightsReportTimeout, estimate.Seconds)
+	}
+	jobs, err := os.ReadFile("../../frontend/src/lib/insights/jobs.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile("LLM_POLL_MAX = ([0-9]+)").FindSubmatch(jobs)
+	if len(match) != 2 {
+		t.Fatal("missing frontend poll bound")
+	}
+	polls, err := strconv.Atoi(string(match[1]))
+	if err != nil || time.Duration(polls-5)*time.Second < insightsReportTimeout+30*time.Second {
+		t.Fatalf("poll bound %d cannot cover timeout %v and rendering margin: %v", polls, insightsReportTimeout, err)
+	}
+}
+
+func TestInsightsEditorialQuotationPrivacyClassification(t *testing.T) {
+	for _, tc := range []struct {
+		text     string
+		fullOnly bool
+	}{
+		{"don't repeat the user's words", false},
+		{"The users' work continues", false},
+		{"'private raw complaint'", true},
+		{"don't repeat 'the user's words'", true},
+		{"“private raw complaint”", true},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := insightsPassageView(insightsPassage{Text: tc.text}, nil).FullOnly; got != tc.fullOnly {
+				t.Errorf("full-only=%v; want %v", got, tc.fullOnly)
+			}
+		})
 	}
 }

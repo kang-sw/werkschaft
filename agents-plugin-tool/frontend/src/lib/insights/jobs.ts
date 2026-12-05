@@ -3,13 +3,13 @@
 // hidden (it resumes on the next visible), and it ends for good on done,
 // failed, or after its answer budget (POLL_MAX for a static report,
 // LLM_POLL_MAX for an LLM one, whose single call may take the daemon's whole
-// three-minute limit). Timers and fetch are injected so tests drive it
+// worst-case estimate plus its one-minute margin). Timers and fetch are injected so tests drive it
 // without a clock.
 
 import type { Job } from "./types.ts";
 
 export const POLL_MAX = 120;
-export const LLM_POLL_MAX = 330;
+export const LLM_POLL_MAX = 420;
 const FAST_TRIES = 5;
 const FAST_MS = 400;
 const SLOW_MS = 1000;

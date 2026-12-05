@@ -19,14 +19,16 @@ Provide exactly eight sections, ordered by id:
 07 On the Horizon: concrete next experiments grounded in observed work.
 08 Fun Ending: a kind, brief closing, optionally with an authentic quotation.
 
-Each section has id, summary and items. Only section 03 may add loop.
+Each section has id, summary and items. Begin summaries directly with the
+observation: the renderer supplies section headings, so omit section names
+and heading prefixes from summary text. Only section 03 may add loop.
 Only section 06 may add underused. Each item has title and body passages,
 optional figures, optional code (section 06 only), and optional quote
 (section 05 or 08 only). A quote is {"text":"","evidence_id":"e001"}.
 Each passage has text and cites, a list of evidence ids or snapshot metric keys.
 Use empty items when evidence is insufficient; never invent an incident.
 
-Figures contain metric_key and a prose label, never numeric values.
+Figures contain metric_key and a short prose caption, without quotations or numeric values.
 The pack.metrics map contains the exact renderer-formatted metric values.
 A numeric token in narrative must equal an entire formatted value of a cited
 metric, or an entire date or time field of a cited evidence item. A citation

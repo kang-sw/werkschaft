@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +90,35 @@ func TestAgentRecordHeldWorkerDowngradeFencePreservesLifecycle(t *testing.T) {
 	}
 	if snap, ok := r.AgentRecord("lead-handed"); !ok || snap.Status != StatusHandedOff || snap.Alive {
 		t.Fatalf("lead handoff snapshot=%+v (ok=%v)", snap, ok)
+	}
+}
+
+func TestAgentPrivateIDsUsesCurrentRAMRecords(t *testing.T) {
+	rec := Record{ReplyID: "live", SessionID: "sess-alpha"}
+	r := &Runner{closed: map[string]Record{"warm": {ReplyID: "warm", SessionID: "sess-warm"}}}
+	c := &conv{r: r, rec: rec}
+	r.convs = map[string]*conv{"live": c}
+	// A post-start session may already have aged out of the warm record cache.
+	r.indexClosedLocked(Record{ReplyID: "cold", SessionID: "sess-cold"}, State{ID: "cold"})
+	host, ok := any(r).(interface{ AgentPrivateIDs() []string })
+	if !ok {
+		t.Fatal("runner lacks in-process private identity snapshot")
+	}
+	before := wsstate.FileIOCounters()["file_io_total"]
+	ids := host.AgentPrivateIDs()
+	for _, want := range []string{"live", "sess-alpha", "warm", "sess-warm", "cold", "sess-cold"} {
+		if !slices.Contains(ids, want) {
+			t.Errorf("missing %q in %v", want, ids)
+		}
+	}
+	c.mu.Lock()
+	c.rec.SessionID = "sess-replacement"
+	c.mu.Unlock()
+	updated := host.AgentPrivateIDs()
+	if slices.Contains(updated, "sess-alpha") || !slices.Contains(updated, "sess-replacement") || !slices.Contains(ids, "sess-alpha") {
+		t.Errorf("identity snapshot stale or aliased: before=%v after=%v", ids, updated)
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("private identity snapshot performed %d file operations", delta)
 	}
 }

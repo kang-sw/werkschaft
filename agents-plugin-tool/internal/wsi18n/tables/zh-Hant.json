@@ -6856,6 +6856,8 @@
   "js.insights.drawer.llm_only": "需要 LLM",
   "js.insights.drawer.llm": "包含 LLM 質性回顧",
   "js.insights.drawer.llm_sub": "關閉 · 0 token · 即時靜態報告",
+  "js.insights.drawer.estimate_seconds": "{0}秒",
+  "js.insights.drawer.estimate_minutes": "{0}分鐘",
   "js.insights.drawer.size": "預估大小",
   "js.insights.drawer.file": "檔名",
   "js.insights.drawer.no_sections": "請至少選擇一個章節。",

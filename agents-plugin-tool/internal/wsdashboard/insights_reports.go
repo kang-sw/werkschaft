@@ -152,7 +152,11 @@ func (d *Daemon) reportPrivacy(o InsightsOverview) insightsReportPrivacy {
 			p.IDs = append(p.IDs, session.ReplyID)
 		}
 	}
-	// Backend session identities are private record fields, available in RAM.
+	// Freeze current native identities from their RAM owner. The startup
+	// snapshot below also retains historical identities for older/cold sessions.
+	if host, ok := d.agents.(AgentPrivateIdentityHost); ok {
+		p.IDs = append(p.IDs, host.AgentPrivateIDs()...)
+	}
 	if d.metaSnap != nil {
 		for id, record := range d.metaSnap.Records {
 			p.IDs = append(p.IDs, id)

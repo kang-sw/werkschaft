@@ -6856,6 +6856,8 @@
   "js.insights.drawer.llm_only": "Needs LLM",
   "js.insights.drawer.llm": "Include LLM narrative",
   "js.insights.drawer.llm_sub": "Off · 0 tokens · instant static report",
+  "js.insights.drawer.estimate_seconds": "{0} s",
+  "js.insights.drawer.estimate_minutes": "{0} min",
   "js.insights.drawer.size": "Estimated size",
   "js.insights.drawer.file": "File name",
   "js.insights.drawer.no_sections": "Select at least one section.",

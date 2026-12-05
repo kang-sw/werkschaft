@@ -157,7 +157,12 @@ function llmFields(d: Drawer, t: Translate, f: Fmt): VNode {
   const reason = ready ? d.optionsError || t("js.insights.report.llm_unavailable") : t("js.insights.drawer.llm_estimating");
   const est = d.options?.estimate;
   let sub = t("js.insights.drawer.llm_sub");
-  if (on && est) sub = t("js.insights.drawer.llm_on_sub", f.compactText(est.input_tokens), f.compactText(est.output_cap_tokens), f.durText(est.seconds * 1000));
+  if (on && est) {
+    const duration = est.seconds >= 60
+      ? t("js.insights.drawer.estimate_minutes", f.int(Math.ceil(est.seconds / 60)))
+      : t("js.insights.drawer.estimate_seconds", f.int(Math.round(est.seconds)));
+    sub = t("js.insights.drawer.llm_on_sub", f.compactText(est.input_tokens), f.compactText(est.output_cap_tokens), duration);
+  }
   else if (d.llm && !ready) sub = t("js.insights.drawer.llm_estimating");
   const offered = d.options?.harnesses ?? [];
   const current = harnessOf(d);

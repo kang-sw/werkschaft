@@ -6856,6 +6856,8 @@
   "js.insights.drawer.llm_only": "需要 LLM",
   "js.insights.drawer.llm": "包含 LLM 定性回顾",
   "js.insights.drawer.llm_sub": "关闭 · 0 token · 即时静态报告",
+  "js.insights.drawer.estimate_seconds": "{0}秒",
+  "js.insights.drawer.estimate_minutes": "{0}分钟",
   "js.insights.drawer.size": "预计大小",
   "js.insights.drawer.file": "文件名",
   "js.insights.drawer.no_sections": "请至少选择一个章节。",

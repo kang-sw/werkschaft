@@ -23,7 +23,15 @@ import (
 var insightsReportWriter string
 
 const insightsEvidenceCacheItems = 4096 // RAM-only, redacted excerpts; reloaded by ring backfill.
-const insightsReportTimeout = 3 * time.Minute
+const (
+	insightsInputBytesPerToken    = 3
+	insightsInputTokensPerSecond  = 1000
+	insightsOutputTokensPerSecond = 40
+	insightsReportTimeoutMargin   = time.Minute
+)
+
+// The call budget covers the largest admitted pack and the full output cap.
+var insightsReportTimeout = time.Duration(insightsEstimateSeconds(insightsEstimateInputTokens(insightsEvidencePackBytes)))*time.Second + insightsReportTimeoutMargin
 
 type insightsEvidenceCandidate struct {
 	evidence  insightsEvidence
@@ -287,8 +295,15 @@ func insightsEstimate(pack insightsEvidencePack) insightsLLMEstimate {
 	raw, _ := json.Marshal(pack)
 	// Conservative multilingual estimate: UTF-8 bytes / 3, rounded up.
 	// Seconds are a planning estimate at 40 output tokens/s plus input at 1000/s.
-	input := (len(raw) + len(insightsReportWriter) + 2) / 3
-	return insightsLLMEstimate{InputTokens: input, OutputCapTokens: insightsOutputCapTokens, Seconds: (input+999)/1000 + (insightsOutputCapTokens+39)/40}
+	input := insightsEstimateInputTokens(len(raw))
+	return insightsLLMEstimate{InputTokens: input, OutputCapTokens: insightsOutputCapTokens, Seconds: insightsEstimateSeconds(input)}
+}
+func insightsEstimateInputTokens(packBytes int) int {
+	return (packBytes + len(insightsReportWriter) + insightsInputBytesPerToken - 1) / insightsInputBytesPerToken
+}
+func insightsEstimateSeconds(inputTokens int) int {
+	return (inputTokens+insightsInputTokensPerSecond-1)/insightsInputTokensPerSecond +
+		(insightsOutputCapTokens+insightsOutputTokensPerSecond-1)/insightsOutputTokensPerSecond
 }
 func (d *Daemon) handleInsightsLLMOptions(w http.ResponseWriter, r *http.Request) {
 	if !readMethod(w, r) {

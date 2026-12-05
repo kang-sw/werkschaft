@@ -6856,6 +6856,8 @@
   "js.insights.drawer.llm_only": "Нужна LLM",
   "js.insights.drawer.llm": "Включить повествование LLM",
   "js.insights.drawer.llm_sub": "Выключено · 0 токенов · мгновенный статический отчёт",
+  "js.insights.drawer.estimate_seconds": "{0} с",
+  "js.insights.drawer.estimate_minutes": "{0} мин",
   "js.insights.drawer.size": "Примерный размер",
   "js.insights.drawer.file": "Имя файла",
   "js.insights.drawer.no_sections": "Выберите хотя бы один раздел.",

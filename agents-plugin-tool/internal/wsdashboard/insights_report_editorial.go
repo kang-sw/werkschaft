@@ -154,6 +154,9 @@ func (e insightsEditorial) validate(pack insightsEvidencePack) error {
 				if len(f.MetricKey) > 256 || utf8.RuneCountInString(f.Label) > insightsEditorialTitleRunes {
 					return fmt.Errorf("figure exceeds field limit")
 				}
+				if len(insightsQuotedSpans(f.Label)) > 0 {
+					return fmt.Errorf("quote in figure label")
+				}
 				if strings.IndexFunc(f.Label, unicode.IsDigit) >= 0 {
 					return fmt.Errorf("untied number in figure label")
 				}
@@ -174,10 +177,38 @@ func (e insightsEditorial) validate(pack insightsEvidencePack) error {
 	return nil
 }
 
-// Numeric tokens retain decimal/grouping punctuation, so citing 31.6% cannot
-// license a claim of 31 or 6. Dates and times are accepted as complete values.
-var insightsNumber = regexp.MustCompile(`[\p{N}]+(?:[.,:/–-][\p{N}]+)*(?:%|％)?`)
+// Keep signs, fractional prefixes and exponents in the same numeric claim as
+// grouping/decimal punctuation and date/time separators. Only exact renderer
+// values qualify; alternative numeric representations are not inferred.
+var insightsNumber = regexp.MustCompile(`[+\-−＋－]?(?:[\p{N}]+|[.,][\p{N}]+)(?:[.,:/–-][\p{N}]+)*(?:[eE][+\-−]?[\p{N}]*)?(?:%|％)?`)
 var insightsQuotedSpan = regexp.MustCompile("\"[^\"]+\"|“[^”]+”|„[^“]+“|«[^»]+»|‘[^’]+’|「[^」]+」|『[^』]+』")
+
+// ASCII apostrophes inside words are prose, while paired single quotes use
+// the same grounding and privacy path as the other quotation delimiters.
+func insightsQuotedSpans(text string) []string {
+	spans := insightsQuotedSpan.FindAllString(text, -1)
+	runes := []rune(text)
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
+	start := -1
+	for i, r := range runes {
+		if r != '\'' {
+			continue
+		}
+		before := i > 0 && word(runes[i-1])
+		after := i+1 < len(runes) && word(runes[i+1])
+		if start < 0 {
+			if !before {
+				start = i
+			}
+		} else if !after {
+			if i > start+1 {
+				spans = append(spans, string(runes[start:i+1]))
+			}
+			start = -1
+		}
+	}
+	return spans
+}
 
 func validateInsightsPassage(p insightsPassage, cap int, snapshot InsightsOverview, evidence map[string]insightsEvidence) error {
 	if utf8.RuneCountInString(p.Text) > cap {
@@ -205,8 +236,8 @@ func validateInsightsPassage(p insightsPassage, cap int, snapshot InsightsOvervi
 	text := p.Text
 	// Inline quotations are grounded just like explicit raw quote fields. The
 	// renderer marks their whole passage full-only to remove them from downloads.
-	for _, span := range insightsQuotedSpan.FindAllString(text, -1) {
-		inner := strings.TrimFunc(span, func(r rune) bool { return strings.ContainsRune("\"“”„«»‘’「」『』", r) })
+	for _, span := range insightsQuotedSpans(text) {
+		inner := strings.TrimFunc(span, func(r rune) bool { return strings.ContainsRune("\"'“”„«»‘’「」『』", r) })
 		found := false
 		for id := range quotes {
 			if validateInsightsQuote(inner, id, evidence) == nil {

@@ -41,7 +41,7 @@ var insightsAdditionalPath = regexp.MustCompile(`\s(?:[A-Za-z]:[\\/]|\\\\|/)`)
 
 var insightsQuotedPath = regexp.MustCompile(`(["'])((?:[A-Za-z]:[\\/]|\\\\|/)[^"'\r\n]*)(["'])`)
 
-var insightsAbsolutePath = regexp.MustCompile(`(^|[\s"'=:>(])((?:[A-Za-z]:[\\/]|\\\\|/)[^\s"'<>\x00\[\]{},;()]*)`)
+var insightsAbsolutePath = regexp.MustCompile(`(^|[\s"'\x60\[=:>(])((?:[A-Za-z]:[\\/]|\\\\|/)[^\s"'\x60<>\x00\[\]{},;()]*)`)
 
 func (p insightsReportPrivacy) mask(text string) string {
 	// Replace longest roots/ids first so nested roots and overlapping identities

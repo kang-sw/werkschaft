@@ -6856,6 +6856,8 @@
   "js.insights.drawer.llm_only": "Nécessite un LLM",
   "js.insights.drawer.llm": "Inclure le récit LLM",
   "js.insights.drawer.llm_sub": "Désactivé · 0 jeton · rapport statique immédiat",
+  "js.insights.drawer.estimate_seconds": "{0} s",
+  "js.insights.drawer.estimate_minutes": "{0} min",
   "js.insights.drawer.size": "Taille estimée",
   "js.insights.drawer.file": "Nom du fichier",
   "js.insights.drawer.no_sections": "Sélectionnez au moins une section.",
