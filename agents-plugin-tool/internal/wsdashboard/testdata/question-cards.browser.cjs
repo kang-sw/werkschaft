@@ -116,7 +116,10 @@ const captureDir = process.env.WS_QUESTION_CARDS_CAPTURE_DIR || '';
     await page.evaluate(() => {
       const item = document.querySelector('#r-board #item-1');
       window.WsBoardNotes.set('item:' + item.getAttribute('data-id'), {text:'#Design [Image #1] <mailbox from="lead">hi</mailbox> <img src=x onerror="window.__xss=1">'});
-      item.dispatchEvent(new Event('wb:note-change', {bubbles:true}));
+      const id = item.getAttribute('data-id'), topic = item.closest('section.topic').getAttribute('data-topic');
+      item.dispatchEvent(new CustomEvent('wb:note-change', {
+        bubbles:true, detail:{key:'item:' + id, topic, itemId:id, reason:'input'}
+      }));
     });
     await page.waitForFunction(() => {
       const a = document.querySelector('[data-entry="e-001"] .wbupdate-qitem[data-wb-qitem="1"] .wbupdate-ans');
@@ -144,7 +147,10 @@ const captureDir = process.env.WS_QUESTION_CARDS_CAPTURE_DIR || '';
     await page.evaluate(() => {
       const item = document.querySelector('#r-board #item-2');
       window.WsBoardNotes.set('item:' + item.getAttribute('data-id'), {text:'check caching later'});
-      item.dispatchEvent(new Event('wb:note-change', {bubbles:true}));
+      const id = item.getAttribute('data-id'), topic = item.closest('section.topic').getAttribute('data-topic');
+      item.dispatchEvent(new CustomEvent('wb:note-change', {
+        bubbles:true, detail:{key:'item:' + id, topic, itemId:id, reason:'input'}
+      }));
     });
     await page.waitForFunction(() => {
       const a2 = document.querySelector('[data-entry="e-001"] .wbupdate-qitem[data-wb-qitem="2"] .wbupdate-ans');
@@ -153,7 +159,10 @@ const captureDir = process.env.WS_QUESTION_CARDS_CAPTURE_DIR || '';
     await page.evaluate(() => {
       const item = document.querySelector('#r-board #item-2');
       window.WsBoardNotes.delete('item:' + item.getAttribute('data-id'));
-      item.dispatchEvent(new Event('wb:note-change', {bubbles:true}));
+      const id = item.getAttribute('data-id'), topic = item.closest('section.topic').getAttribute('data-topic');
+      item.dispatchEvent(new CustomEvent('wb:note-change', {
+        bubbles:true, detail:{key:'item:' + id, topic, itemId:id, reason:'input'}
+      }));
     });
     await page.waitForFunction(() => {
       const a2 = document.querySelector('[data-entry="e-001"] .wbupdate-qitem[data-wb-qitem="2"] .wbupdate-ans');
