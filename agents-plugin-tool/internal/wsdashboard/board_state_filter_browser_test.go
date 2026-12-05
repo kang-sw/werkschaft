@@ -39,6 +39,14 @@ func (*stateFilterTerminalHost) Launch(json.RawMessage) (string, error) {
 // Explicitly opt in with cached Playwright/Chromium. The only synthetic
 // boundary is owned store content; rendering, streams and closed paging are real.
 func TestBoardStateFilterBrowser(t *testing.T) {
+	runStateFilterBrowser(t, "testdata/board-state-filter-browser.cjs", true)
+}
+
+func TestPinnedCardsIgnoreBoardFilterBrowser(t *testing.T) {
+	runStateFilterBrowser(t, "testdata/pinned-cards-ignore-filter-browser.cjs", false)
+}
+
+func runStateFilterBrowser(t *testing.T, script string, includeRef bool) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -284,7 +292,9 @@ State filter frame identity sentinel.</wb:body><wb:panel recap="Panel history">P
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		f.d.Index().Nudge(id, f.project)
 		f.d.Index().Refresh()
+		f.d.broker.wake(id)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
@@ -297,13 +307,17 @@ State filter frame identity sentinel.</wb:body><wb:panel recap="Panel history">P
 		listeners = append(listeners, u.Host)
 	}
 	receipt("owned-before", census())
-	reference, err := filepath.Abs("../../../ai-docs/tickets/assets/261115-feat-ws-whiteboard-toolbar-state-filter/834b-state-filter-toolbar.html")
-	if err != nil {
-		t.Fatal(err)
+	args := []string{script, f.base, control.URL, artifacts}
+	if includeRef {
+		reference, err := filepath.Abs("../../../ai-docs/tickets/assets/261115-feat-ws-whiteboard-toolbar-state-filter/834b-state-filter-toolbar.html")
+		if err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, reference)
 	}
 	// Go's -timeout is the sole deadline; never hide a child exit behind an
 	// outer controller timeout or terminate the installed runtime.
-	cmd := exec.Command(node, "testdata/board-state-filter-browser.cjs", f.base, control.URL, artifacts, reference)
+	cmd := exec.Command(node, args...)
 	out, runErr := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err := os.WriteFile(filepath.Join(artifacts, "browser-process.log"), out, 0o600); err != nil {

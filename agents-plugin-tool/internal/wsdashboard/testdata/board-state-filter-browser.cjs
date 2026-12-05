@@ -137,13 +137,18 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
         assert.deepEqual(await readCounts('.board-state-option'), expected.map(String));
       }
       async function eligible(value) {
-        const nodes = await page.locator('section.topic[data-topic]').evaluateAll(nodes => nodes.map(n => ({ name: n.dataset.topic, state: n.dataset.state, closed: n.classList.contains('closed'), asks: n.dataset.openAsks === 'true', tickets: n.dataset.openTickets === 'true', hidden: n.hasAttribute('data-state-filtered'), display: getComputedStyle(n).display })));
+        const nodes = await page.locator('#r-board section.topic[data-topic]').evaluateAll(nodes => nodes.map(n => ({ name: n.dataset.topic, state: n.dataset.state, closed: n.classList.contains('closed'), asks: n.dataset.openAsks === 'true', tickets: n.dataset.openTickets === 'true', hidden: n.hasAttribute('data-state-filtered'), display: getComputedStyle(n).display })));
         for (const n of nodes) {
           // 32dec7255 countTopics: Cards excludes every topic, including legacy
           // topics and topic-internal panels; only framework roots are eligible.
           const visible = value !== 'cards' && (value === 'all' || (value === 'asks' ? n.asks : value === 'tickets' ? n.tickets : n.closed ? value === 'closed' : value !== 'closed' && n.state === value));
           assert.equal(n.hidden, !visible, 'eligibility ' + n.name + ' under ' + value);
           if (!visible) assert.equal(n.display, 'none');
+        }
+        const galNodes = await page.locator('#bgal section.topic[data-topic], #conv-pages section.topic[data-topic]').evaluateAll(nodes => nodes.map(n => ({ name: n.dataset.topic, hidden: n.hasAttribute('data-state-filtered'), display: getComputedStyle(n).display })));
+        for (const n of galNodes) {
+          assert.equal(n.hidden, false, 'gallery topic stays exempt ' + n.name + ' under ' + value);
+          assert.notEqual(n.display, 'none', 'gallery topic stays displayed ' + n.name + ' under ' + value);
         }
         assert(nodes.some(n => n.name === 'legacy' && !n.state), 'legacy remains metadata-free and retained');
       }
@@ -429,7 +434,8 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
       await pinTopic.evaluate(n => { n.pinnedIdentity = n; n.pinnedFrame = n.querySelector('iframe'); });
       const pinOrder = await page.locator('#bgal section.topic').evaluateAll(nodes => nodes.map(n => n.dataset.topic));
       await select('waiting');
-      assert.equal(await pinTopic.evaluate(n => n.hasAttribute('data-state-filtered') && n.pinnedIdentity === n && n.pinnedFrame === n.querySelector('iframe')), true);
+      assert.equal(await pinTopic.evaluate(n => !n.hasAttribute('data-state-filtered') && getComputedStyle(n).display !== 'none' && n.pinnedIdentity === n && n.pinnedFrame === n.querySelector('iframe')), true);
+      assert.equal(await secondPinTopic.evaluate(n => !n.hasAttribute('data-state-filtered') && getComputedStyle(n).display !== 'none'), true);
       assert.deepEqual(await page.locator('#bgal section.topic').evaluateAll(nodes => nodes.map(n => n.dataset.topic)), pinOrder);
       await select('all');
       assert.deepEqual(await page.locator('#bgal section.topic').evaluateAll(nodes => nodes.map(n => n.dataset.topic)), pinOrder, 'All restores multi-pin order');

@@ -19,6 +19,7 @@
       child(bar, "t-fold").setAttribute("aria-expanded", String(!(r && r.folded)));
       b.setAttribute("aria-pressed", String(on));
       if (on) sec.setAttribute("data-docked", ""); else sec.removeAttribute("data-docked");
+      if (inGallery) filtered(sec, false);
       if (on && inGallery) wrapTopic(sec); else unwrapTopic(sec);
       Array.prototype.forEach.call(sec.querySelectorAll("details.entry-panel"), function (det) {
         if (det.classList.contains("msg")) return;
@@ -66,7 +67,8 @@
       });
     }
     if (scope && scope.nodeType === 1) {
-      var inGal = !!(galEl && (scope === galEl || galEl.contains(scope) || (cvPages && cvPages.contains(scope))));
+      var cvHit = !!(typeof cvPages !== "undefined" && cvPages && (scope === cvPages || cvPages.contains(scope)));
+      var inGal = !!((galEl && (scope === galEl || galEl.contains(scope))) || cvHit);
       if (scope.matches && scope.matches("section.topic[data-topic]")) {
         decorateTopic(scope, inGal);
         if (maxed && !maxed.files && !(maxed instanceof Card) && maxed.el === scope) follow(maxed);
