@@ -556,6 +556,7 @@
     math([target]);
     applySent(true);
     if (window.wbPill && window.wbPill.syncTopicBars) window.wbPill.syncTopicBars();
+    if (window.WsCards && window.WsCards.syncUnheldAsks) window.WsCards.syncUnheldAsks();
     if (window.WsOverview && window.WsOverview.syncPlaceholder) window.WsOverview.syncPlaceholder(target, true);
     restorePreviewFocus(target, focusSaved);
     target.scrollTop = scrollTop;

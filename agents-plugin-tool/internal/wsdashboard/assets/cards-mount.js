@@ -311,7 +311,9 @@
       if (hadStoredRecord || cards.length || Object.keys(topics).length || gal.pages.length) persist();
       releaseSessionHold();
       attachBoardPreview();
+      bindUnheldPill();
       syncHoldAll();
+      syncUnheldAsks();
       if (!first) { fetchMissing(); return; }
       [board, galEl, cvPages].filter(Boolean).forEach(function (box) {
         box.addEventListener("toggle", syncHoldAll, true);
@@ -467,7 +469,8 @@
     decorate: function (scope) { if (board) decorate(scope); },
     unfoldTopic: unfoldTopic,
     revealTopic: revealTopic,
-    syncHoldAll: syncHoldAll,
+    syncHoldAll: function () { bindUnheldPill(); syncHoldAll(); syncUnheldAsks(); },
+    syncUnheldAsks: syncUnheldAsks,
     onFrameWheel: onFrameWheel,
     zoomSteps: ZOOM_STEPS,
     buildZoomGroup: buildZoomGroup,
