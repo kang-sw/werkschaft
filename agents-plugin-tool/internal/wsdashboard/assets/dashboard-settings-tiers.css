@@ -145,7 +145,7 @@
 @media (max-width: 999px) {
   .tr-card .tr-slim-head { flex-wrap: wrap; }
   .tr-card .tr-scope-path { max-width: 100%; }
-  .tr-card .tr-head-acts { flex-wrap: wrap; }
+  .tr-card .tr-head-acts { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
   .tr-card .legend-bar .kindkey { margin-left: 0; }
   .tr-card .status { margin-left: 0; }
   .tr-card .bres { display: none; }
@@ -153,7 +153,7 @@
 @container tr-card (max-width: 820px) {
   .tr-card .tr-slim-head { flex-wrap: wrap; }
   .tr-card .tr-scope-path { max-width: 100%; }
-  .tr-card .tr-head-acts { flex-wrap: wrap; }
+  .tr-card .tr-head-acts { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
   .tr-card .legend-bar .kindkey { margin-left: 0; }
   .tr-card .status { margin-left: 0; }
   .tr-card .bres { display: none; }

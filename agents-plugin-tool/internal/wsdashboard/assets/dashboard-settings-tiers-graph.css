@@ -138,8 +138,8 @@
 .tr-card .dlg:hover, .tr-card .dlg.on { background: color-mix(in srgb, var(--h) 14%, var(--wb-card)); color: var(--wb-fg); }
 .tr-card .dlg[aria-pressed="true"] { background: color-mix(in srgb, var(--h) 18%, var(--wb-card)); color: var(--h); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--h) 70%, transparent); }
 .tr-card .dlg[aria-pressed="true"] .n { color: var(--h); }
-.tr-card .kindkey { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; font-size: 11px; color: var(--wb-muted-fg); white-space: nowrap; }
-.tr-card .kk { display: inline-flex; align-items: center; gap: 5px; }
+.tr-card .kindkey { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-left: auto; min-width: 0; max-width: 100%; font-size: 11px; color: var(--wb-muted-fg); }
+.tr-card .kk { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .tr-card .kk i { flex: none; display: inline-block; }
 .tr-card .kk.g i { width: 3px; height: 12px; border-radius: 1px; background: var(--wb-muted-fg); }
 .tr-card .kk.u i { width: 3px; height: 12px; background: repeating-linear-gradient(to bottom, var(--wb-muted-fg) 0 3px, transparent 3px 5px); }
