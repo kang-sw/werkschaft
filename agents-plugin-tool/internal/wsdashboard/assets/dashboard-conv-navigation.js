@@ -5,7 +5,7 @@
     if (typeof id !== "string" || !/^topic-(?:[0-9a-f]{2})+$/.test(id)) return null;
     return boardQ("section.topic[data-topic]").filter(function (n) { return n.id === id && inBoard(n); })[0] || null;
   }
-  function effectJump(topicID, id, done) {
+  function effectJump(topicID, id, done, opts) {
     if (typeof topicID !== "string" || !/^topic-(?:[0-9a-f]{2})+$/.test(topicID) ||
         typeof id !== "string" || (id !== topicID && !/^(?:(?:item|check)-[1-9][0-9]{0,5}|[ep][1-9][0-9]*)$/.test(id))) return;
     var epoch = ++effectJumpEpoch, seen = Object.create(null), waited = false;
@@ -81,8 +81,10 @@
             setTimeout(function () { target.classList.remove("palette-flash"); }, 1600);
           }
         }
-        target.setAttribute("tabindex", "-1");
-        target.focus({ preventScroll: true });
+        if (!(opts && opts.preventFocus)) {
+          target.setAttribute("tabindex", "-1");
+          target.focus({ preventScroll: true });
+        }
         result(true, exact);
       }
       if (cards && cards.revealTopic) cards.revealTopic(topic, reveal); else reveal();
@@ -126,23 +128,65 @@
   doc.addEventListener("keydown", effectJumpKey);
 
   // User chips and references in committed previews share the card jump owner.
-  // Delegation also covers held bubbles and subsequently paged conversation rows.
+  // Delegation also covers held bubbles, subsequently paged conversation rows,
+  // and pending composer capsules / fallback chips.
   function conversationBoardActivate(e) {
+    var down = conversationBoardActivate._down;
+    if (e.type === "click") conversationBoardActivate._down = null;
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey ||
         (e.type === "keydown" ? (e.key !== "Enter" && e.key !== " ") || e.repeat : e.button !== 0)) return;
     var link = e.target && e.target.closest && e.target.closest("[data-wb-nav]");
+    if (!link) return;
     var box = entriesBox(), held = region("convlive"), pop = typeof icapsulePop !== "undefined" ? icapsulePop : null;
-    if (!link || !(inBoard(link) || (box && box.contains(link)) || (held && held.contains(link)) || (pop && pop.contains(link)))) return;
+    var owned = inBoard(link) || (box && box.contains(link)) || (held && held.contains(link)) || (pop && pop.contains(link));
+    var pendingKind = !owned ? pendingComposerNav(link, e) : "";
+    if (!pendingKind && !owned) return;
     var selection = window.getSelection && window.getSelection();
     if (e.type !== "keydown" && selection && !selection.isCollapsed) return;
+    if (pendingKind === "capsule" && down && typeof e.clientX === "number" && typeof e.clientY === "number" &&
+        (Math.abs(e.clientX - down.x) > 5 || Math.abs(e.clientY - down.y) > 5)) return;
     e.preventDefault();
     var topic = link.getAttribute("data-wb-topic"), target = link.getAttribute("data-wb-nav");
     if (!topic) { toast(wsT("js.whiteboard.jump.itemmissing")); return; }
     if (typeof icapsuleClose === "function" && pop && pop.contains(link)) icapsuleClose(false);
+    var tchipName = (link.getAttribute && link.getAttribute("data-tchip")) || (pendingKind === "capsule" && link.getAttribute("data-wsc-kind") === "topic-note" ? link.getAttribute("data-wsc-key") : "");
+    var keepSelectionFocus = pendingKind && isSelectionPendingNav(link);
     effectJump(topic, target, function (found, exact) {
-      if (!found || !exact) toast(wsT("js.whiteboard.jump.itemmissing"));
-    });
+      if (!found || !exact) { toast(wsT("js.whiteboard.jump.itemmissing")); return; }
+      if (tchipName && typeof focusTopicNote === "function") focusTopicNote(tchipName);
+    }, keepSelectionFocus ? { preventFocus: true } : undefined);
   }
+  function pendingComposerNav(link, e) {
+    var target = e && e.target;
+    var chipsBar = typeof cchips !== "undefined" ? cchips : null;
+    if (chipsBar && chipsBar.contains && chipsBar.contains(link)) {
+      if (target && target.closest && target.closest(".unchip, [data-unchip], [data-untchip], [data-unmchip], [data-unselection], [data-unwpick], [data-unwcon], [data-unclose-request], [data-unvoice-input], input, textarea, select")) return "";
+      return "chip";
+    }
+    var field = typeof ctext !== "undefined" ? ctext : null;
+    var edit = field && field.wsc && field.wsc.editor ? field.wsc.editor : null;
+    if (!edit || !edit.contains || !edit.contains(link)) return "";
+    // Never hijack keystrokes in the editable composer surface.
+    if (e && e.type === "keydown") return "";
+    if (!link.matches || !link.matches(".wsc-capsule[data-wb-nav]")) return "";
+    return "capsule";
+  }
+  function isSelectionPendingNav(link) {
+    if (!link || !link.hasAttribute) return false;
+    if (link.hasAttribute("data-selection-edit")) return true;
+    if (link.getAttribute("data-wsc-kind") !== "mention") return false;
+    var key = link.getAttribute("data-wsc-key");
+    if (!key) return false;
+    if (typeof bselections !== "undefined" && Array.isArray(bselections) && bselections.some(function (s) { return s.key === key; })) return true;
+    try {
+      var raw = link.getAttribute("data-wsc-payload");
+      var parsed = raw ? JSON.parse(raw) : null;
+      return !!(parsed && parsed.selectionKey);
+    } catch (_) { return false; }
+  }
+  doc.addEventListener("mousedown", function (e) {
+    conversationBoardActivate._down = e.button === 0 && typeof e.clientX === "number" && typeof e.clientY === "number" ? { x: e.clientX, y: e.clientY } : null;
+  }, true);
   doc.addEventListener("click", conversationBoardActivate);
   doc.addEventListener("keydown", conversationBoardActivate);
 

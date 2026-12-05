@@ -28,7 +28,7 @@
     if (t.closest("[data-unvoice-input]")) { setVoiceInput(false); return; }
     if (t.closest("[data-wbmention]")) { addMention(); return; }
     u = t.closest("[data-tchip]");
-    if (u) { focusTopicNote(u.getAttribute("data-tchip")); return; }
+    if (u) { if (!e.defaultPrevented) focusTopicNote(u.getAttribute("data-tchip")); return; }
     if (t.closest("#ccmd [data-uncmd]")) { clearCommand(); ctext.focus(); return; }
     u = t.closest("[data-unimg]");
     if (u) { unattach(imgs[+u.getAttribute("data-unimg")]); return; }
