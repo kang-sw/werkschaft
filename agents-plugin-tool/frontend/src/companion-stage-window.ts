@@ -1,3 +1,6 @@
+import { evaluateRuntimeBlend } from "./scenery/runtime-blend.ts";
+import type { WeatherStatePayload } from "./scenery/types.ts";
+import { skyProfileKey } from "./companion-stage/sky-adapter.ts";
 import { palette } from "./companion-stage/palette.ts";
 import { createRenderer, type Frame, type Preset } from "./companion-stage/renderer.ts";
 import { dueSlot } from "./companion-stage/cadence.ts";
@@ -19,6 +22,16 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
   const lifetime = new AbortController();
   const options = { signal: lifetime.signal };
   let preset = initial;
+  let weatherPayload: WeatherStatePayload | null = null;
+  let weatherDirty = true, appliedSeed: number | undefined;
+  let frames = 0;
+  const activeFPS = () => renderer?.needsActiveCadence?.() ? 30 : isIdle() ? 6 : 30;
+  Object.defineProperty(canvas, "__wsCompanionStageStats", {
+    configurable: true,
+    get: () => ({ frames, fpsMode: !lifetime.signal.aborted && visible && !lost && !unavailable && !motion.matches ? activeFPS() : 0,
+      idle: isIdle(), preset, profileKey: renderer?.getProfileKey() ?? null,
+      weatherActive: skyProfileKey(preset) !== null && weatherPayload !== null, width: state.w, height: state.h }),
+  });
   let list: HTMLElement | null = null;
   let listListeners: AbortController | null = null;
   let intersection: IntersectionObserver | null = null;
@@ -58,7 +71,8 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     if (!list || doc.hidden || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
     const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
     if (!pane.width || !pane.height || !viewport.height) return false;
-    const dpr = Math.min(devicePixelRatio || 1, 1.25);
+    let dpr = Math.min(devicePixelRatio || 1, 1.25);
+    dpr *= Math.min(1, Math.sqrt(2_100_000 / (pane.width * pane.height * dpr * dpr)));
     const w = Math.max(1, Math.round(pane.width * dpr)), h = Math.max(1, Math.round(pane.height * dpr));
     const bottom = Math.min(pane.bottom, fixed ? viewport.bottom : viewport.top + list.clientHeight);
     const top = Math.max(pane.top, viewport.top);
@@ -92,21 +106,33 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
         gl ??= canvas.getContext("webgl2", { alpha: false, antialias: true, depth: true });
         if (!gl) throw new Error("WebGL2 unavailable");
         renderer = createRenderer(gl);
+        lastTimeBucket = -1;
+        weatherDirty = true;
         fallback(false);
       }
       if (canvas.width !== state.w) canvas.width = state.w;
       if (canvas.height !== state.h) canvas.height = state.h;
       const interval = motion.matches ? 60000 : 1000;
       const bucket = Math.floor(Date.now() / interval) * interval;
-      if (bucket !== lastTimeBucket) {
+      if (bucket !== lastTimeBucket || weatherDirty) {
         const local = new Date(bucket);
         state.timeOfDay = local.getHours() + local.getMinutes() / 60 + local.getSeconds() / 3600;
-        state.tp = palette(state.timeOfDay);
+        if (skyProfileKey(preset) === null) state.tp = palette(state.timeOfDay);
+        else {
+          const blend = evaluateRuntimeBlend(local, time, weatherPayload);
+          if (weatherDirty || appliedSeed !== blend.seed) {
+            renderer.applyWeatherState({ ...blend.weatherState, seed: blend.seed, archetype: blend.archetype });
+            appliedSeed = blend.seed;
+          }
+          renderer.setRuntimeBlend(blend);
+        }
+        weatherDirty = false;
         lastTimeBucket = bucket;
       }
       if (Number.isFinite(lastDraw)) time += Math.min(200, Math.max(0, now - lastDraw)) / 1000;
       state.time = motion.matches ? 0 : time;
       renderer.render(preset, state);
+      frames++;
       lastDraw = now;
       lastD = state.win[2];
       lastElev = state.win[3];
@@ -122,7 +148,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
 
   function tick(now: number) {
     frame = 0;
-    const due = dueSlot(slot, now, 1000 / (isIdle() ? 6 : 30));
+    const due = dueSlot(slot, now, 1000 / activeFPS());
     if (due !== null) { slot = due; render(now); }
     schedule();
   }
@@ -136,7 +162,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
         schedule();
       }, 60000 - Date.now() % 60000);
     } else {
-      const remaining = 1000 / (isIdle() ? 6 : 30) - (performance.now() - slot);
+      const remaining = 1000 / activeFPS() - (performance.now() - slot);
       if (remaining <= 0) frame = requestAnimationFrame(tick);
       else timer = window.setTimeout(() => {
         timer = 0;
@@ -200,6 +226,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
   canvas.addEventListener("webglcontextlost", (event) => {
     event.preventDefault();
     lost = true;
+    renderer?.dispose();
     renderer = null;
     stop();
     fallback(true);
@@ -256,9 +283,20 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
       stop();
       refresh(true);
     },
+    applyWeatherState(payload: WeatherStatePayload | null): void {
+      if (lifetime.signal.aborted) return;
+      weatherPayload = payload === null ? null : { ...payload };
+      weatherDirty = true;
+      stop();
+      refresh(true);
+    },
     setPreset(next: Preset) {
-      if (next === preset) return;
+      if (lifetime.signal.aborted || next === preset) return;
       preset = next;
+      renderer?.setPreset(next);
+      weatherDirty = true;
+      lastTimeBucket = -1;
+      stop();
       refresh(true);
     },
     dispose() {

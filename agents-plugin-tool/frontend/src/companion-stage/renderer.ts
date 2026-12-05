@@ -1,3 +1,6 @@
+import { createStageSky, stageWeatherBinder, stageLighting, precipitationActive } from "./sky-adapter.ts";
+import { createStagePrecip } from "./sky-precip.ts";
+import type { SkyEnvironmentFrame } from "../scenery/types.ts";
 import type { palette } from "./palette.ts";
 import * as geometry from "./geometry.ts";
 import { FS_QUAD_VERT } from "./shader-common.ts";
@@ -62,6 +65,10 @@ export function createRenderer(gl: WebGL2RenderingContext) {
   const arrays: WebGLVertexArrayObject[] = [];
   const programs: WebGLProgram[] = [];
   const scenes = new Map<Preset, Draw>();
+  const sky = createStageSky(gl);
+  let environment: SkyEnvironmentFrame | null = null;
+  let lighting: Frame["tp"] | null = null;
+  let precip: ReturnType<typeof createStagePrecip> | null = null;
 
   function bind(target: number, data: Float32Array | Uint16Array) {
     const existing = buffers.get(data);
@@ -119,6 +126,8 @@ export function createRenderer(gl: WebGL2RenderingContext) {
     if (indices) bind(gl.ELEMENT_ARRAY_BUFFER, indices);
     gl.bindVertexArray(null);
 
+    const bakedSky = fragment.includes("vec4 sampleBakedSkyRGBA");
+    const weather = stageWeatherBinder(gl, p);
     const uniform = (name: string) => gl.getUniformLocation(p, name);
     const res = uniform("uRes"), dpr = uniform("uDpr"), time = uniform("uTime"), win = uniform("uWin");
     const proj = uniform("uProjection");
@@ -128,16 +137,18 @@ export function createRenderer(gl: WebGL2RenderingContext) {
     const camera = uniform("uCamPos"), tilt = uniform("uTilt"), far = uniform("uZFar");
 
     return (frame: Frame) => {
-      const { tp } = frame;
+      const tp = lighting ?? frame.tp;
       gl.useProgram(p);
+      if (bakedSky) sky.bind(p);
+      if (environment) weather(environment);
       gl.uniform2f(res, frame.w, frame.h);
       gl.uniform1f(dpr, frame.dpr);
       gl.uniform1f(time, frame.time);
       gl.uniform4f(win, ...frame.win);
       gl.uniform4f(proj, ...frame.projection);
-      gl.uniform3f(sunDir, tp.sunDir[0]!, tp.sunDir[1]!, tp.sunDir[2]!);
+      if (!bakedSky) gl.uniform3f(sunDir, tp.sunDir[0]!, tp.sunDir[1]!, tp.sunDir[2]!);
       gl.uniform3f(sunCol, tp.sunCol[0]!, tp.sunCol[1]!, tp.sunCol[2]!);
-      gl.uniform3f(moonDir, tp.moonDir[0]!, tp.moonDir[1]!, tp.moonDir[2]!);
+      if (!bakedSky) gl.uniform3f(moonDir, tp.moonDir[0]!, tp.moonDir[1]!, tp.moonDir[2]!);
       gl.uniform3f(moonCol, tp.moonCol[0]!, tp.moonCol[1]!, tp.moonCol[2]!);
       gl.uniform3f(keyDir, tp.keyDir[0]!, tp.keyDir[1]!, tp.keyDir[2]!);
       gl.uniform3f(keyCol, tp.keyCol[0]!, tp.keyCol[1]!, tp.keyCol[2]!);
@@ -225,11 +236,25 @@ export function createRenderer(gl: WebGL2RenderingContext) {
   }
 
   return {
+    setPreset: sky.setPreset,
+    applyWeatherState: sky.applyWeatherState,
+    setRuntimeBlend: sky.setRuntimeBlend,
+    needsActiveCadence: sky.needsActiveCadence,
+    getProfileKey: sky.getProfileKey,
     render(preset: Preset, frame: Frame) {
+      sky.setPreset(preset);
+      environment = sky.update(frame.time);
+      lighting = environment ? stageLighting(environment) : null;
       let draw = scenes.get(preset);
       if (!draw) {
         draw = build(preset);
         scenes.set(preset, draw);
+      }
+      // Baking restores GL state; establish the Left pass state explicitly.
+      if (environment) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.disable(gl.BLEND);
+        gl.disable(gl.CULL_FACE);
       }
       gl.enable(gl.SCISSOR_TEST);
       gl.viewport(0, 0, frame.w, frame.h);
@@ -239,12 +264,32 @@ export function createRenderer(gl: WebGL2RenderingContext) {
       gl.depthFunc(gl.ALWAYS);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       draw(frame);
+      if (sky.getProfileKey() === "ground" && precipitationActive(environment)) {
+        precip ??= createStagePrecip(gl);
+        const elev = frame.win[3];
+        let camera: [number, number, number] = [0, 1.3 + 3.7 * elev, 0];
+        let lens: [number, number, number] = [0.02 + 0.12 * elev, 0.15, 90];
+        if (preset === "meadow") {
+          camera = [14, meadowHeight + 0.82 + 2.53 * elev, 0];
+          lens = [0.02 + 0.14 * elev, 0.15, 90];
+        } else if (preset === "city") {
+          camera = [0, 9.2 + 16.8 * elev, 0];
+          lens = [0.015 + 0.235 * elev, 0.4, 220];
+        } else if (preset === "forest") {
+          camera = [0, forestHeight + 1.2 + 4.6 * elev, 0];
+          lens = [0.02 + 0.20 * elev, 0.18, 95];
+        }
+        precip.render(frame, environment!, sky.getPrecipCount(), preset !== "ocean", camera, lens);
+      }
       gl.bindVertexArray(null);
       gl.depthMask(true);
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.SCISSOR_TEST);
     },
     dispose() {
+      sky.dispose();
+      precip?.dispose();
+      precip = null;
       gl.useProgram(null);
       for (const vao of arrays) gl.deleteVertexArray(vao);
       for (const buffer of buffers.values()) gl.deleteBuffer(buffer);

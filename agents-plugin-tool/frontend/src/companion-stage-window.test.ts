@@ -1,29 +1,79 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createRenderer, type Preset, type Frame } from "./companion-stage/renderer.ts";
+import { createStageSky, stageLighting } from "./companion-stage/sky-adapter.ts";
+import { evaluateRuntimeBlend } from "./scenery/runtime-blend.ts";
+import { palette } from "./companion-stage/palette.ts";
 import { mount } from "./companion-stage-window.ts";
 import { projection, type WindowMode } from "./companion-stage/window-geometry.ts";
 
+type GLCall = { name: string; args: unknown[]; program: object | null; depth: boolean };
+function stageGL(overrides: Record<string, (...args: never[]) => unknown> = {}) {
+  const enums = new Map<string, number>();
+  const calls: GLCall[] = [];
+  const sources = new Map<object, string>(), uniforms = new Map<object, string[]>();
+  const live = new Map<string, Set<object>>();
+  let current: object | null = null;
+  let depth = false;
+  const gl = new Proxy({} as WebGL2RenderingContext, {
+    get(_target, key: string) {
+      if (key === "canvas") return { addEventListener() {}, removeEventListener() {} };
+      if (/^[A-Z_0-9]+$/.test(key)) {
+        if (!enums.has(key)) enums.set(key, enums.size + 1);
+        return enums.get(key);
+      }
+      return (...args: unknown[]) => {
+        if (key === "enable" && args[0] === enums.get("DEPTH_TEST")) depth = true;
+        if (key === "disable" && args[0] === enums.get("DEPTH_TEST")) depth = false;
+        calls.push({ name: key, args, program: current, depth });
+        if (overrides[key]) return overrides[key](...args as never[]);
+        if (key === "isContextLost" || key === "isEnabled") return false;
+        if (key === "getExtension") return { loseContext() {} };
+        if (key === "getParameter") return args[0] === enums.get("VIEWPORT") || args[0] === enums.get("SCISSOR_BOX")
+          ? [0, 0, 300, 200] : args[0] === enums.get("COLOR_WRITEMASK") ? [true, true, true, true] : 0;
+        if (key === "shaderSource") sources.set(args[0] as object, args[1] as string);
+        if (key === "attachShader") {
+          const p = args[0] as object;
+          const names = [...sources.get(args[1] as object)!.matchAll(/uniform(?:\s+(?:highp|mediump|lowp))?\s+\w+\s+(\w+)/g)].map(m => m[1]!);
+          uniforms.set(p, [...new Set([...(uniforms.get(p) ?? []), ...names])]);
+        }
+        if (key === "getProgramParameter") return args[1] === enums.get("ACTIVE_UNIFORMS") ? uniforms.get(args[0] as object)?.length ?? 0 : true;
+        if (key === "getActiveUniform") return { name: uniforms.get(args[0] as object)![args[1] as number] };
+        if (key === "getShaderParameter") return true;
+        if (key === "checkFramebufferStatus") return enums.get("FRAMEBUFFER_COMPLETE");
+        if (key.startsWith("create")) {
+          const type = key.slice(6), value = {};
+          if (!live.has(type)) live.set(type, new Set());
+          live.get(type)!.add(value);
+          return value;
+        }
+        if (key.startsWith("delete")) live.get(key.slice(6))?.delete(args[0] as object);
+        if (key === "getUniformLocation") return args[1];
+        if (key === "useProgram") current = args[0] as object | null;
+        return undefined;
+      };
+    },
+  });
+  void gl.FRAMEBUFFER_COMPLETE;
+  return { gl, calls, live, sources };
+}
+
 // Drives the real mount() frame loop on virtual time. rAF fires on rounded 60 Hz
 // boundaries like a browser; a Proxy GL context counts draws through uTime.
-function harness(idle: boolean, hz = 60) {
+function harness(idle: boolean, hz = 60, preset: Preset = "earth") {
   let now = 1000, id = 0;
   const tasks = new Map<number, { at: number; run: (timestamp?: number) => void }>();
   const frames = new Set<number>();
   const times: number[] = [];
   let uniformCalls = 0;
-  const gl = new Proxy({}, {
-    get: (_t, key: string) => {
-      if (/^[A-Z][A-Z_0-9]*$/.test(key)) return 1;
-      if (key === "getExtension") return () => ({ loseContext() {} });
-      if (key === "getUniformLocation") return (_p: unknown, name: string) => name;
-      if (key === "uniform1f") return (loc: string, value: number) => {
-        if (loc !== "uTime") return;
-        uniformCalls++;
-        times.push(value);
-      };
-      return () => true;
+  const fake = stageGL({
+    uniform1f: (loc: string, value: number) => {
+      if (loc !== "uTime") return;
+      uniformCalls++;
+      times.push(value);
     },
   });
+  const gl = fake.gl;
   const rect = { top: 0, bottom: 200, width: 300, height: 200 };
   const list = {
     getBoundingClientRect: () => rect, clientHeight: 200, scrollHeight: 200, scrollTop: 0,
@@ -70,7 +120,7 @@ function harness(idle: boolean, hz = 60) {
   try {
     stage = mount({
       bay: bay as never, canvas: canvas as never, fallback() {}, isIdle: () => idleNow, activity() {},
-    }, "meadow");
+    }, preset);
     stage.bind(list as never);
     passes = uniformCalls;
     assert.ok(passes > 0, "bind draws the first frame");
@@ -89,11 +139,12 @@ function harness(idle: boolean, hz = 60) {
     now = Math.max(now, end);
   }
   return {
-    advance,
+    advance, stage, fake,
+    stats: () => (canvas as unknown as { __wsCompanionStageStats: { frames: number; fpsMode: number; preset: string; profileKey: string | null; weatherActive: boolean } }).__wsCompanionStageStats,
     pending: () => ({ timers: tasks.size - frames.size, frames: frames.size }),
     stop: () => stage.bind(null),
     refresh: () => stage.refresh(true),
-    draws: () => uniformCalls / passes,
+    draws: () => (canvas as unknown as { __wsCompanionStageStats: { frames: number } }).__wsCompanionStageStats.frames,
     // uTime of the first pass of each draw.
     frameTimes: () => times.filter((_, i) => i % passes === 0),
     setIdle(value: boolean) { idleNow = value; },
@@ -169,14 +220,8 @@ const rect = (top: number, bottom: number, width = 300): Rect => ({ top, bottom,
 function modes(mode: WindowMode | undefined, { bind = true } = {}) {
   let contexts = 0;
   const uniforms: Record<string, number[]> = {};
-  const gl = new Proxy({}, {
-    get: (_t, key: string) => {
-      if (/^[A-Z][A-Z_0-9]*$/.test(key)) return 1;
-      if (key === "getExtension") return () => ({ loseContext() {} });
-      if (key === "getUniformLocation") return (_p: unknown, name: string) => name;
-      if (key === "uniform4f") return (loc: string, ...value: number[]) => { uniforms[loc] = value; };
-      return () => true;
-    },
+  const { gl } = stageGL({
+    uniform4f: (loc: string, ...value: number[]) => { uniforms[loc] = value; },
   });
   class Box extends EventTarget {
     box = rect(0, 900);
@@ -390,4 +435,129 @@ test("stage disposal cancels timer and frame and blocks later refresh", () => {
     assert.equal(h.draws(), 1);
     assert.deepEqual(h.pending(), { timers: 0, frames: 0 });
   }
+});
+
+
+const sampleFrame = (): Frame => ({
+  w: 240, h: 280, dpr: 1, y: 0, rows: 280, win: [240, 280, 0, 0],
+  projection: projection(240, 280, 240, 280, 0), time: 1, timeOfDay: 12, tp: palette(12),
+});
+
+test("cloud allocates only four cirrus targets; ground scenes allocate five layers and switches release them immediately", () => {
+  const fake = stageGL(), sky = createStageSky(fake.gl);
+  const weather = { weather: "snow", season: "winter", tod: "blue", seed: 817 } as const;
+  const runtime = evaluateRuntimeBlend(new Date(2024, 0, 15, 22), 0, weather);
+  sky.applyWeatherState(weather);
+  sky.setRuntimeBlend(runtime);
+  for (const preset of ["cloud", "ocean", "meadow", "city", "forest", "cloud", "midwater", "earth", "ocean"] as const) {
+    sky.setPreset(preset);
+    if (preset === "midwater" || preset === "earth") {
+      assert.equal(sky.update(1), null);
+      assert.equal(fake.live.get("Texture")?.size ?? 0, 0);
+      assert.equal(fake.live.get("Framebuffer")?.size ?? 0, 0);
+      continue;
+    }
+    const e = sky.update(1)!;
+    assert.equal(e.profileId, "rail-compact");
+    assert.deepEqual(e.enabledLayers, preset === "cloud" ? ["cirrus"] : ["cirrus", "hero", "bank", "near", "shadow"]);
+    assert.equal(fake.live.get("Framebuffer")?.size, preset === "cloud" ? 4 : 20);
+    assert.equal(sky.getPrecipCount(), 900);
+    assert.equal(e.seed, 817);
+    assert.equal(e.precipType, 2);
+    assert.equal(e.nightFactor, 1);
+    assert.ok(e.snowCover > 0);
+    assert.deepEqual(stageLighting(e).sunDir, [e.sunDir[0], e.sunDir[1], -e.sunDir[2]]);
+    assert.deepEqual(stageLighting(e).moonDir, [e.moonDir[0], e.moonDir[1], -e.moonDir[2]]);
+    assert.deepEqual(stageLighting(e).keyDir, [e.keyDir[0], e.keyDir[1], -e.keyDir[2]]);
+  }
+  sky.applyWeatherState(null);
+  sky.setRuntimeBlend(evaluateRuntimeBlend(new Date(2024, 6, 15, 12), 0, null));
+  const fallback = sky.update(2)!;
+  assert.equal(fallback.weather, "partly_cloudy");
+  assert.equal(fallback.precipType, 0);
+  assert.deepEqual(fallback.seasonTint, evaluateRuntimeBlend(new Date(2024, 6, 15, 12), 0, null).seasonTintRgb);
+  sky.dispose();
+  for (const [kind, objects] of fake.live) assert.equal(objects.size, 0, kind);
+});
+
+test("excluded presets allocate no sky resources and keep the palette lighting uploads", () => {
+  for (const preset of ["midwater", "earth"] as const) {
+    const fake = stageGL(), renderer = createRenderer(fake.gl), frame = sampleFrame();
+    renderer.applyWeatherState({ weather: "snow", season: "winter" });
+    renderer.render(preset, frame);
+    assert.equal(fake.live.get("Texture")?.size ?? 0, 0);
+    assert.equal(renderer.getProfileKey(), null);
+    assert.equal(renderer.needsActiveCadence(), false);
+    const last = fake.calls.filter(c => c.name === "uniform3f" && c.args[0] === "uSunDir").at(-1)!;
+    assert.deepEqual(last.args.slice(1), frame.tp.sunDir);
+    assert.ok([...fake.sources.values()].every(source => !source.includes("sampleBakedSkyRGBA")));
+    renderer.dispose();
+    for (const [kind, objects] of fake.live) assert.equal(objects.size, 0, kind);
+  }
+});
+
+test("Left base samplers keep scenery directions while mesh lighting flips Z; rain uses scene depth and never runs above the deck", () => {
+  for (const preset of ["ocean", "meadow", "city", "forest", "cloud"] as const) {
+    const fake = stageGL(), renderer = createRenderer(fake.gl);
+    const blend = evaluateRuntimeBlend(new Date(2024, 6, 15, 12), 0, { weather: "rain" });
+    renderer.applyWeatherState({ ...blend.weatherState, seed: blend.seed });
+    renderer.setRuntimeBlend(blend);
+    renderer.render(preset, sampleFrame());
+    const bakedPrograms = new Set(fake.calls.filter(c => c.name === "uniform1i" && c.args[0] === "uCloudLayer0").map(c => c.program));
+    assert.equal(bakedPrograms.size, 1);
+    for (const c of fake.calls.filter(c => bakedPrograms.has(c.program) && (c.args[0] === "uSunDir" || c.args[0] === "uMoonDir"))) {
+      assert.notEqual(c.name, "uniform3f", "Left must never overwrite sampler direction uniforms");
+    }
+    for (const source of fake.sources.values()) {
+      const uniforms = [...source.matchAll(/uniform(?:\s+(?:highp|mediump|lowp))?\s+\w+\s+(\w+)/g)].map(m => m[1]);
+      assert.equal(new Set(uniforms).size, uniforms.length, "no duplicate uniform declarations");
+      if (source.includes("sampleStageSkyLinear")) {
+        assert.match(source, /sampleBakedSkyRGBA\(vec3\(rd.x, rd.y, -rd.z\)\)/);
+        assert.doesNotMatch(source, /skyGrade\(col\)|skyGrade\(hdr\)/);
+      }
+    }
+    const precipitation = fake.calls.filter(c => c.name === "drawArraysInstanced" && c.args[3] === 900);
+    assert.equal(precipitation.length, preset === "cloud" ? 0 : 1);
+    if (preset !== "cloud") assert.equal(precipitation[0]!.depth, preset !== "ocean");
+    if (preset === "meadow" || preset === "city" || preset === "forest") {
+      const coreDir = fake.calls.find(c => c.name === "uniform3fv" && c.args[0] === "uSunDir")!.args[1] as number[];
+      const meshDir = fake.calls.find(c => c.name === "uniform3f" && c.args[0] === "uSunDir")!.args.slice(1);
+      assert.deepEqual(meshDir, [coreDir[0], coreDir[1], -coreDir[2]!]);
+    }
+    renderer.dispose();
+    for (const [kind, objects] of fake.live) assert.equal(objects.size, 0, kind);
+  }
+});
+
+test("mounted terrestrial stage blends calendar seasons with null weather and keeps 30 fps for transitions and precipitation", () => {
+  const originalNow = Date.now;
+  Date.now = () => new Date(2024, 0, 15, 12).getTime();
+  const h = harness(true, 60, "meadow");
+  try {
+    const expected = evaluateRuntimeBlend(new Date(Date.now()), 0, null);
+    const tint = () => h.fake.calls.filter(c => c.name === "uniform4f" && c.args[0] === "uSeasonTint").at(-1)!.args.slice(1, 4);
+    assert.deepEqual(tint(), expected.seasonTintRgb);
+    assert.equal(h.stats().weatherActive, false);
+    assert.equal(h.stats().profileKey, "ground");
+    assert.equal(h.stats().fpsMode, 30, "initial burst bake holds cadence");
+    h.stage.applyWeatherState({ weather: "rain", season: "summer" });
+    const start = h.draws();
+    h.advance(10000);
+    assert.ok(Math.abs(h.draws() - start - 300) <= 2);
+    assert.equal(h.stats().fpsMode, 30);
+    assert.equal(h.stats().weatherActive, true);
+    h.stage.applyWeatherState(null);
+    assert.deepEqual(tint(), expected.seasonTintRgb);
+    assert.equal(h.stats().weatherActive, false);
+    h.stage.setPreset("midwater");
+    assert.equal(h.stats().profileKey, null);
+    assert.equal(h.stats().fpsMode, 6);
+    const stopped = h.draws();
+    h.advance(10000);
+    assert.ok(Math.abs(h.draws() - stopped - 60) <= 2);
+    h.stage.setPreset("cloud");
+    assert.equal(h.stats().profileKey, "cirrus");
+    h.stage.setPreset("earth");
+    assert.equal(h.stats().profileKey, null);
+  } finally { h.dispose(); Date.now = originalNow; }
 });

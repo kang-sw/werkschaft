@@ -10,7 +10,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer } = {}) {
+function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer, weatherFeed } = {}) {
   let windowMode = "bottom";
   let preset = "off", tod = "auto", quality = "balanced", view = "", paints = 0, contexts = 0, runtimes = 0;
   const imports = [], mounts = [], lighting = [];
@@ -40,7 +40,8 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
   rail.querySelector = () => list;
   const THREE = {};
   const makeHandle = () => ({
-    binds: [], presets: [], options: [], disposed: 0,
+    binds: [], presets: [], options: [], weather: [], disposed: 0,
+    applyWeatherState(payload) { this.weather.push(payload); },
     bind(list) { this.binds.push(list); },
     setPreset(id) { this.presets.push(id); },
     setOptions(o) { this.options.push({ ...o }); },
@@ -62,7 +63,7 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
     vrmExprInternals: { loadVrmRuntime: async () => { runtimes++; return { THREE }; } }
   };
   vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-stage-window.js", "utf8"), {
-    window: { WsCompanion: C, wsCompanionStageWindow: "legacy", wsCompanionSceneModules: urls },
+    window: { WsCompanion: C, wsCompanionStageWindow: "legacy", wsCompanionSceneModules: urls, WsWeatherFeed: weatherFeed },
     MutationObserver: class { observe() {} disconnect() {} }
   });
   const stage = C.stageWindow(rail, () => preset, () => false, () => {}, {
@@ -305,4 +306,105 @@ test("rail window mode follows active bay guards and normalizes unknown modes", 
   f.rail.style.getPropertyValue = () => "0px"; f.stage.sync();
   assert.equal(f.rail.dataset.companionWindowMode, undefined);
   f.stage.dispose();
+});
+
+
+function mockWeatherFeed() {
+  const listeners = new Set();
+  return {
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    emit(snap) { for (const listener of listeners) listener(snap); },
+    count: () => listeners.size
+  };
+}
+
+test("Left subscribes only on mounted terrestrial scenes and releases the feed on every excluded scene, off and dock-off", async () => {
+  const feed = mockWeatherFeed(), f = fixture({ weatherFeed: feed });
+  for (const preset of ["cloud", "ocean", "meadow", "city", "forest"]) {
+    f.select(preset);
+    await flush();
+    assert.equal(feed.count(), 1, preset);
+    const handle = f.mounts.at(-1).handle;
+    const payload = { weather: "snow", season: "winter" };
+    feed.emit({ adapted: payload });
+    assert.equal(handle.weather.at(-1), payload);
+  }
+  for (const preset of ["midwater", "earth", "colosseum", "moraine", "off"]) {
+    f.select("ocean"); await flush();
+    assert.equal(feed.count(), 1);
+    f.select(preset);
+    assert.equal(feed.count(), 0, preset + " releases synchronously");
+    await flush();
+    assert.equal(feed.count(), 0);
+  }
+  f.select("forest"); await flush();
+  f.rail.dataset.companionDock = "off";
+  f.stage.sync();
+  assert.equal(feed.count(), 0, "dock-off clears the mounted stage");
+  f.rail.dataset.companionDock = "rail-slot";
+  f.select("meadow"); await flush();
+  assert.equal(feed.count(), 1);
+  f.stage.dispose();
+  assert.equal(feed.count(), 0);
+});
+
+test("pending mounts never subscribe; stale mounts and import fallback retain no feed subscription", async () => {
+  const feed = mockWeatherFeed(), gate = deferred();
+  const f = fixture({ weatherFeed: feed, mount: () => gate.promise });
+  f.select("ocean");
+  await flush();
+  assert.equal(feed.count(), 0);
+  f.select("off");
+  gate.resolve({ dispose() {} });
+  await flush();
+  assert.equal(feed.count(), 0);
+  f.stage.dispose();
+});
+
+test("disabled, missing and error weather snapshots restore the zero-network calendar fallback", async () => {
+  const feed = mockWeatherFeed(), f = fixture({ weatherFeed: feed });
+  f.select("meadow"); await flush();
+  const handle = f.mounts[0].handle;
+  assert.equal(handle.weather.at(-1), null, "fallback before the first snapshot");
+  for (const snap of [null, { raw: { enabled: false }, adapted: null }, { raw: null, adapted: null }, { raw: null, adapted: null, error: true }]) {
+    feed.emit({ adapted: { weather: "rain" } });
+    feed.emit(snap);
+    assert.equal(handle.weather.at(-1), null);
+  }
+  f.stage.dispose();
+  const missing = fixture();
+  missing.select("ocean"); await flush();
+  assert.equal(missing.mounts[0].handle.weather.at(-1), null);
+  missing.stage.dispose();
+});
+
+test("Left and a Right Gallery weather bridge share one GET /api/weather/state flight", async () => {
+  let requests = 0;
+  const rightWeather = [];
+  const W = {
+    addEventListener() {}, removeEventListener() {},
+    fetch: async url => {
+      assert.match(url, /^\/api\/weather\/state(?:\?tz=)?/);
+      requests++;
+      return { ok: true, json: async () => ({ enabled: true, weather: "rain", season: "summer" }) };
+    }
+  };
+  W.top = W;
+  const context = vm.createContext({ window: W, document: { createElement() { throw new Error("no hint expected"); } } });
+  for (const file of ["dashboard-weather-feed.js", "gal-launch-weather.js"]) {
+    vm.runInContext(fs.readFileSync(__dirname + "/assets/" + file, "utf8"), context);
+  }
+  const right = W.WsGalLaunchWeather.attach({ host: { classList: { contains: () => true } }, bar: {}, t: key => key });
+  const left = fixture({ weatherFeed: W.WsWeatherFeed });
+  left.select("ocean");
+  right.sync(true, { applyWeatherState: p => rightWeather.push(p) });
+  await flush();
+  assert.equal(requests, 1);
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 2);
+  assert.equal(rightWeather.at(-1).weather, "rain");
+  assert.equal(left.mounts[0].handle.weather.at(-1).weather, "rain");
+  left.stage.dispose();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 1);
+  right.dispose();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
 });

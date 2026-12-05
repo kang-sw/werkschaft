@@ -1,3 +1,4 @@
+import { TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS, STAGE_WEATHER_UNIFORMS, STAGE_WEATHER_HELPERS } from "./sky-adapter.ts";
 import { GL3_COMMON_HEADER, GL3_FRAG_HELPERS } from "./shader-common.ts";
 
 export const FOREST_TERR_GLSL = [
@@ -17,13 +18,13 @@ export const FOREST_TERR_GLSL = [
   ""
 ].join("\n");
 
-export const FOREST_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + FOREST_TERR_GLSL + [
+export const FOREST_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + FOREST_TERR_GLSL + [
   "out vec4 outColor;",
   "const float ZNEAR = 0.18;",
   "const float ZFAR = 95.0;",
   "const float TMAX = 78.0;",
   "vec3 forestMistCol(vec3 rd){",
-  "  vec3 h = haze(rd);",
+  "  vec3 h = stageHaze(rd);",
   "  vec3 forestTint = mix(vec3(0.18, 0.30, 0.28), vec3(0.03, 0.06, 0.11), uMisc.y);",
   "  return mix(h, forestTint + uGlow * 0.14, 0.32);",
   "}",
@@ -44,10 +45,11 @@ export const FOREST_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + FOREST_TE
   "  float dif = max(dot(n, uKeyDir), 0.0) * 0.85 + 0.22 * max(dot(n, normalize(vec3(0.35, 0.55, -0.75))), 0.0);",
   "  float sunPatch = mix(0.34, 1.35, dapple) * (1.0 - 0.52 * uMisc.y);",
   "  vec3 nightFloor = vec3(0.05, 0.09, 0.14) * uMisc.y;",
+  "  alb = stageSurface(alb, 0.65);",
   "  vec3 col = alb * (uKeyCol * dif * sunPatch + uAmb * (0.34 + 0.36 * n.y) + nightFloor);",
   "  float fogK = 0.022 * (1.0 + 0.9 * uMisc.w + 0.35 * uMisc.y);",
   "  float fog = max(1.0 - exp(-t * fogK), ss(0.58 * TMAX, TMAX, t));",
-  "  return mix(col, forestMistCol(rd), fog);",
+  "  return stageWeather(mix(col, forestMistCol(rd), fog), t);",
   "}",
   "void main(){",
   "  vec2 q = viewQ();",
@@ -84,10 +86,7 @@ export const FOREST_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + FOREST_TE
   "    col = floorCol(ro, rd, t);",
   "    gl_FragDepth = depthFromVz(rd.z * t + 0.06 + 0.01 * t, ZNEAR, ZFAR);",
   "  } else {",
-  "    col = skyCol(rd) + vec3(0.75, 0.82, 1.0) * starField(rd) * uMisc.x;",
-  "    vec4 cl = skyClouds(ro, rd, 16.0, 0.54);",
-  "    col += sunMoon(rd) * (1.0 - cl.a);",
-  "    col = mix(col, cl.rgb, cl.a * 0.8);",
+  "    col = sampleStageSkyLinear(rd);",
   "    // sunlit diagonal god-rays fanning down into the misty clearing",
   "    float rayCoord = q.x * 2.6 - q.y * 1.15;",
   "    float shafts = ss(0.45, 0.88, vn(vec2(rayCoord * 2.4 + uTime * 0.04, 1.7))) * ss(0.35, 0.85, vn(vec2(rayCoord * 5.2 - uTime * 0.02, 4.3)));",
@@ -134,7 +133,7 @@ export const FOREST_TRUNK_VERT = GL3_COMMON_HEADER + FOREST_TERR_GLSL + [
   "}"
 ].join("\n");
 
-export const FOREST_TRUNK_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
+export const FOREST_TRUNK_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
   "in vec3 vWorldPos;",
   "in vec3 vNormal;",
   "in float vY;",
@@ -153,12 +152,12 @@ export const FOREST_TRUNK_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
   "  colBark = mix(colBark, vec3(0.06, 0.14, 0.045), ss(0.32, 0.0, vY) * 0.55);",
   "  float dif = max(dot(n, uKeyDir), 0.0) * 0.85 + 0.22 * max(dot(n, normalize(vec3(0.35, 0.55, -0.75))), 0.0);",
   "  float ao = mix(0.45, 0.95, vY);",
-  "  vec3 col = colBark * (uKeyCol * dif * 0.85 + uAmb * 0.35) * ao;",
-  "  vec3 mistC = mix(haze(rd), mix(vec3(0.18, 0.30, 0.28), vec3(0.03, 0.06, 0.11), uMisc.y) + uGlow * 0.14, 0.32);",
+  "  vec3 col = stageSurface(colBark, max(n.y, 0.0)) * (uKeyCol * dif * 0.85 + uAmb * 0.35) * ao;",
+  "  vec3 mistC = mix(stageHaze(rd), mix(vec3(0.18, 0.30, 0.28), vec3(0.03, 0.06, 0.11), uMisc.y) + uGlow * 0.14, 0.32);",
   "  float fogK = 0.024 * (1.0 + 0.9 * uMisc.w + 0.45 * uMisc.y);",
   "  float fog = max(1.0 - exp(-dist * fogK), ss(0.58 * TMAX, TMAX, dist));",
   "  col = mix(col, mistC, fog);",
-  "  outColor = finish(col);",
+  "  outColor = finish(stageWeather(col, dist));",
   "}"
 ].join("\n");
 
@@ -204,7 +203,7 @@ export const FOREST_BOUGH_VERT = GL3_COMMON_HEADER + FOREST_TERR_GLSL + [
   "}"
 ].join("\n");
 
-export const FOREST_BOUGH_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
+export const FOREST_BOUGH_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
   "in vec3 vWorldPos;",
   "in vec3 vNormal;",
   "in float vTip;",
@@ -227,16 +226,17 @@ export const FOREST_BOUGH_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
   "  alb = mix(alb, alb * vec3(1.15, 1.22, 0.95), vTier * 0.55);",
   "  float ao = mix(0.28, 1.0, 0.35 * vTier + 0.65 * vTip);",
   "  float dif = max(dot(n, uKeyDir), 0.0) * 0.78 + 0.22 * max(n.y, 0.0);",
+  "  alb = stageSurface(alb, 0.65);",
   "  vec3 col = alb * (uKeyCol * dif * 1.45 + uAmb * (0.28 + 0.30 * vTier)) * ao;",
   "  // translucent rim glow on outer pointy bough tips",
   "  float rim = pow(1.0 - max(dot(-rd, n), 0.0), 2.5);",
   "  float backLit = pow(max(dot(rd, uKeyDir), 0.0), 3.0);",
   "  col += uKeyCol * mix(vec3(0.55, 0.88, 0.35), vec3(0.45, 0.68, 0.95), uMisc.y) * (0.25 * rim + 0.65 * backLit) * pow(vTip, 1.6) * (0.35 + 0.65 * vTier) * 0.55;",
-  "  vec3 mistC = mix(haze(rd), mix(vec3(0.18, 0.30, 0.28), vec3(0.03, 0.06, 0.11), uMisc.y) + uGlow * 0.14, 0.32);",
+  "  vec3 mistC = mix(stageHaze(rd), mix(vec3(0.18, 0.30, 0.28), vec3(0.03, 0.06, 0.11), uMisc.y) + uGlow * 0.14, 0.32);",
   "  float fogK = 0.024 * (1.0 + 0.9 * uMisc.w + 0.45 * uMisc.y);",
   "  float fog = max(1.0 - exp(-dist * fogK), ss(0.58 * TMAX, TMAX, dist));",
   "  col = mix(col, mistC, fog);",
-  "  outColor = finish(col);",
+  "  outColor = finish(stageWeather(col, dist));",
   "}"
 ].join("\n");
 
@@ -280,7 +280,7 @@ export const FOREST_FERN_VERT = GL3_COMMON_HEADER + FOREST_TERR_GLSL + [
   "}"
 ].join("\n");
 
-export const FOREST_FERN_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
+export const FOREST_FERN_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
   "in float vT;",
   "in float vHue;",
   "in vec3 vWorldPos;",
@@ -295,11 +295,12 @@ export const FOREST_FERN_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
   "  float dapple = ss(0.36, 0.72, fbm3(vWorldPos.xz * 0.36 + vec2(uTime * 0.06, -uTime * 0.03)));",
   "  float ao = mix(0.44, 1.0, pow(vT, 0.65));",
   "  vec3 nightRim = vec3(0.10, 0.18, 0.28) * pow(vT, 1.3) * uMisc.y;",
+  "  alb = stageSurface(alb, 0.65);",
   "  vec3 col = alb * (uKeyCol * mix(0.40, 1.35, dapple) * (1.0 - 0.50 * uMisc.y) + uAmb * (0.34 + 0.30 * vT) + vec3(0.04, 0.08, 0.13) * uMisc.y) * ao + nightRim;",
-  "  vec3 mistC = mix(haze(rd), mix(vec3(0.18, 0.30, 0.28), vec3(0.04, 0.08, 0.14), uMisc.y) + uGlow * 0.14, 0.32);",
+  "  vec3 mistC = mix(stageHaze(rd), mix(vec3(0.18, 0.30, 0.28), vec3(0.04, 0.08, 0.14), uMisc.y) + uGlow * 0.14, 0.32);",
   "  float fogK = 0.022 * (1.0 + 0.9 * uMisc.w + 0.35 * uMisc.y);",
   "  float fog = max(1.0 - exp(-dist * fogK), ss(0.58 * TMAX, TMAX, dist));",
   "  col = mix(col, mistC, fog);",
-  "  outColor = finish(col);",
+  "  outColor = finish(stageWeather(col, dist));",
   "}"
 ].join("\n");
