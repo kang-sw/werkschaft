@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e2d8b832fc08105f
 sage-review-completeness-reviewed: e2d8b832fc08105f
+completed: 2026-12-06
 ---
 
 # Rig Studio Single-Row Minimal Toolbar & Popover Layout Refactor (`clean-v2`)
@@ -137,3 +138,26 @@ Refactor the live Rig Studio frontend to match `ai-docs/assets/mockups/261205/ri
      - Zero console/page/network errors and `scrollWidth <= innerWidth` (0px horizontal overflow).
      - Topbar, viewport toolbar, and timeline header each measure single-row (`<= 44px` height) with every visible control on a single row inside bounds.
      - `#btnPhase2Tools` does not exist; 55-bone joint dots default OFF and toggle ON live via `보기 ▾`; keyframe click auto-opens Inspector without shrinking `#studioDrawer`; `보기 ▾` and `4분할 ▾` popovers open fully inside viewport without clipping; `4분할` attachment card renders cleanly in both Dark and Light themes.
+
+### Result (6be850228) - 2026-12-06
+
+Landed on `impl/develop/growl-salsa-alibi` as `e9bdaec2d..6be850228` (8 commits):
+
+- `a52f1e8b3` — 40px single-row topbar (pack `▾` → `#packMenu`, clip meta `.rs-ctx`, Undo/Redo, single `#btnThemeToggle`, `#btnSave`, `✦` `#studioChatToggle`) and 40px single-row viewport toolbar (`#btnCamMenu`/`#popCamera`, `#segXformMode` with E/W hints, `#btnXformSpace`, `#btnPoseMenu`/`#popPose`, `#btnViewMenu`/`#popView` housing grid, `#btnJointDots`, gizmo chips, prop preview, slot framing, PiP switch; `4분할` split + `#studioCaptureMenu`; `#btnInspectorToggle`) with `@container` icon collapse below 700px (and a ≤440px tier). New shared top-level popover layer `popover.ts` / `#studioPopLayer` (viewport clamp, flip-up, Escape/outside dismiss, ARIA). Stage `setJointDotsVisible`/`isJointDotsVisible`, default OFF (selected bone marker stays attachable; capture helper hiding unchanged). Chat pane auto-collapses below 1100px. Removed `#btnPhase2Tools` and the floating `.rs-f-tl`/`.rs-f-tr` rows. New CSS lives in `dashboard-companion-rig-studio-layout.css`.
+- `e59468d41` — 40px single-row drawer header: tabs, play/loop/time, `1.0× ▾` `#popSpeed`, sole `+ 키 K` `#btnAddKey`, sole `잠금` `#btnLockKey`, `⋯` `#popTimelineMore` (expose, metadata, JSON source, rows/chips, expand, delete arm-confirm, v1 convert). Inspector split into "선택 본 / 소품" and "선택 키프레임" with read-only `#studioLockBadge`; duplicate Key/Lock and the drawer authoring row removed. Keyframe click opens the Inspector (drawer size unchanged). 44px timeline track inset shared by ruler/markers/playhead. Deck rows use `⋯` → `#popClip`; rail Pack-systems and roadmap sections removed (drawer tabs are the sole calibration/state-machine entry). `workspace.ts` split (`loop-memory.ts`, `studio-events.ts`) to 40,207 B.
+- `f046f3def` — Inspector rebuild deferred while an AST chip drag gesture is active and re-rendered on `end()` (bug surfaced once chips became visible; covered by `workspace-gesture.test.ts`).
+- `d0f12ab72` — 4-View attachment renders in the chat composer as a captioned four-tile tonal card (Current Perspective / Front / Side / Top, existing order and `capture.*` keys); non-quad attachments keep the plain chip.
+- `b9511af0a`, `5b10da5bd`, `d0ab64715`, `6be850228` — browser-test gear selector disambiguation; flat Inspector (no card-on-card), rotation inputs fit `-180.000`, Light off-switch track; new `TestCompanionRigStudioLayoutBrowser` (960×720/1280×800/1440×900 × Dark/Light: zero console/page/network errors, no horizontal overflow, the three bars ≤44px single-row, `#btnPhase2Tools` absent, joint dots default OFF → ON via `보기 ▾`, keyframe → Inspector without drawer shrink, `#popView`/`#studioCaptureMenu` inside viewport, attachment card in both themes); lite-review fix so only intentional `net::ERR_ABORTED` cases are exempt from the network-error check.
+
+Verification (final head): `npm --prefix agents-plugin-tool/frontend run verify` — 1089 tests, 1087 pass, 0 fail, 2 skipped; `npm run build` OK; `go test ./internal/wsi18n/...` ok; `go test -race ./internal/wsdashboard -run 'TestCompanionRigStudio|TestCSS|TestRigStudioClassicNodeSuites'` ok; `GOOS=windows go vet ./...` exit 0; Chromium (`WS_PLAYWRIGHT_MODULE=… go test ./internal/wsdashboard -run TestCompanionRigStudio`) — LayoutBrowser, 4PaneBrowser, CoauthorBrowser, PhoneParityBrowser and all non-browser Rig Studio tests PASS. All edited non-table files < 40,960 B, LF-only; no `time.Sleep`; `go.mod` untouched.
+
+Visual comparison: 16 implementation/mockup pairs at 960×720, 1280×800, 1440×900 × Dark/Light (page, `보기 ▾`, drawer popovers, attachment card) — all `match` with justified differences: real VRM vs mockup SVG figure and fixture data/locale, Inspector header/close and AST cue list, labels collapsing to icons per the container query, Live view PiP kept, dashboard light tokens, Save/Activate topbar controls, tiles cropped from the real composite, chat iframe follows dashboard theme. Captures were session-local (`/tmp/rig-studio-clean-v2-leaves/compare/`), not committed.
+
+Decisions: middle slot stays 240 (phone parity / PiP 240×280) rather than the mockup's 280; PiP keeps its existing default-visible state; gizmo chips stay single-select; speed menu offers 0.25–2.0. i18n (all 11 locales): added `toolbar.{camera_menu,chat_toggle,joint_dots,pose_menu,rotate_short,scene,theme_toggle,translate_short,view,view_title}`, `drawer.{more,clip_actions,make_public,make_private,key_short}`, `authoring.{sec_bone,sec_keyframe,no_key,lock_open,lock_closed}`; removed phase2/theme-segment/chat_expand, deck systems/roadmap, and `tag.private` keys.
+
+Known pre-existing failures (not introduced here): `TestCompanionRigStudioBrowser` stale PiP height expectation at `companion-rig-studio.browser.cjs:278` (aspect-ratio since `ea5299914`); full `./internal/wsdashboard/...` has unrelated failures (lucide vendoring, gesture lists, conversation send, rail icon, session hooks, shell stream timeout) in files this branch does not touch.
+
+
+## Resolution (2026-12-06)
+
+Single-row topbar/viewport toolbar/drawer header, shared popover layer, consolidated Inspector, joint dots default OFF, chat auto-collapse, 4-View card; verified in Chromium across 3 viewports x Dark/Light (e9bdaec2d..6be850228).

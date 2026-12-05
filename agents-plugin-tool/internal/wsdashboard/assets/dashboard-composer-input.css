@@ -207,6 +207,15 @@ section.selection-bundle > .thumbs { margin: 0; padding: 0 10px 8px; }
 .ichip[data-icapsule]:hover, .ichip[data-icapsule][aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
 .ichip[data-icapsule]:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 .ichip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Studio 4-View card: four tonal tiles crop the 1024px composite (512x464 images below 24px caption bands). */
+.ichip.iquad { width: min(100%, 312px); height: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 0; overflow: visible; background: transparent; box-shadow: none; }
+.ichip.iquad > img { display: none; }
+.iq { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 3px; border-radius: 8px; background: var(--wb-muted); }
+.iq-im { display: block; aspect-ratio: 512 / 464; border-radius: 5px; background-color: #16181d; background-size: 200% auto; background-repeat: no-repeat; }
+.iq-0 { background-position: 0 12.857%; } .iq-1 { background-position: 100% 12.857%; }
+.iq-2 { background-position: 0 100%; } .iq-3 { background-position: 100% 100%; }
+.iq-cap { display: grid; place-items: center; min-height: 26px; font-size: 10.5px; line-height: 13px; text-align: center; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.iquad .inum { left: 5px; top: 5px; bottom: auto; }
 .unimg, .untxt { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border: 0; border-radius: 999px; padding: 0; line-height: 18px; font-size: 13px; cursor: pointer; background: color-mix(in srgb, var(--wb-card) 85%, transparent); color: var(--wb-fg); }
 .unimg:hover, .untxt:hover { background: var(--wb-card); }
 .txtchip, .textref-thumb { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--wb-muted); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 35%, transparent); flex: none; cursor: pointer; }

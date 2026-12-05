@@ -391,8 +391,8 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
     "studioWork", "railScroll", "railFootL", "railFootR",
     "vp", "studioCanvas", "studioOverlay", "vpHint", "btnVpCreateOverride", "vpLoading", "toast",
     "pipCard", "pipSlotBadge", "btnPipToggle", "pipView",
-    "segModes", "segSlot", "segProp", "segTheme", "btnCamReset",
-    "btnPlay", "btnLoop", "tlTime", "pSpeed", "vSpeed", "pDur", "vDur", "pEase", "vEase",
+    "segModes", "segSlot", "segProp", "btnThemeToggle", "btnCamReset",
+    "btnPlay", "btnLoop", "tlTime", "pDur", "vDur", "pEase", "vEase",
     "btnSnap", "track", "ruler", "lane", "playhead",
     "inspHead", "inspBody", "expoStrip", "tabBadge",
     "exportScrim", "mdTitle", "mdPre", "mdDownload", "mdCopy", "mdClose",
@@ -406,7 +406,6 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
   for (const m of ["ik", "pole", "look", "prop"]) { const b = mkEl("button"); b.dataset.mode = m; byId.get("segModes").appendChild(b); }
   for (const s of ["220", "280", "360"]) { const b = mkEl("button"); b.dataset.slot = s; byId.get("segSlot").appendChild(b); }
   for (const p of ["none", "laptop", "smartphone"]) { const b = mkEl("button"); b.dataset.prop = p; byId.get("segProp").appendChild(b); }
-  for (const th of ["dark", "light"]) { const b = mkEl("button"); b.dataset.theme = th; byId.get("segTheme").appendChild(b); }
 
   let capturedStageOpts = null;
   const stageLog = { editables: [], pipCollapsed: [], slots: [], themes: [] };
