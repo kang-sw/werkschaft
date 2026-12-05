@@ -6407,5 +6407,6 @@
   "wt.cleanup": "クリーンアップを依頼",
   "wt.cleanup.noadapter": "このセッションには依頼できるホストアダプターがありません",
   "wt.cleanup.title": "未使用の worktree のクリーンアップをセッションに依頼",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "wb.topic.actions": "トピックの操作"
 }
