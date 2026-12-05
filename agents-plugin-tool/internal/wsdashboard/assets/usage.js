@@ -150,13 +150,24 @@
   function sevenDayProgressAxis(start, reset) {
     var midnight0 = new Date(start), dayMs = 86400000;
     midnight0.setHours(0, 0, 0, 0);
-    var offsetDays = Math.max(0, Math.min(8, (start - midnight0.getTime()) / dayMs));
+    var anchorDay = Date.UTC(midnight0.getFullYear(), midnight0.getMonth(), midnight0.getDate());
+    function xDays(at) {
+      var dayStart = new Date(at);
+      dayStart.setHours(0, 0, 0, 0);
+      var nextDay = new Date(dayStart);
+      nextDay.setDate(nextDay.getDate() + 1);
+      var dayIndex = (Date.UTC(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate()) - anchorDay) / dayMs;
+      var dayLength = nextDay.getTime() - dayStart.getTime();
+      var fraction = dayLength > 0 ? (at - dayStart.getTime()) / dayLength : 0;
+      return Math.max(0, Math.min(8, dayIndex + Math.max(0, Math.min(1, fraction))));
+    }
+    var offsetDays = xDays(start), endDays = xDays(reset);
     return {
       offsetDays: offsetDays,
-      xDays: function (at) { return offsetDays + (at - start) / dayMs; },
+      xDays: xDays,
       ticks: [1, 2, 3, 4, 5, 6, 7],
       labels: [1, 2, 3, 4, 5, 6, 7, 8].map(function (day) { return { day: day, text: day + "D" }; }),
-      pace: { start: offsetDays, end: offsetDays + 7 },
+      pace: { start: offsetDays, end: endDays },
       reset: reset
     };
   }

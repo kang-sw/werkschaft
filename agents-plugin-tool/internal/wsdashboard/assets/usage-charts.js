@@ -59,6 +59,7 @@
     }
     function buildSeriesFromWindow(def, entry, w, history, now, extra) {
       var geom = trend(entry, w, history);
+      var progressAxis = w.kind === "seven_day" && geom.knownReset ? sevenDayProgressAxis(geom.start, geom.reset) : null;
       var at = geom.at, old = stale(at, now), noRecent = unreported(at, now);
       var dur = DUR[w.kind] || 7 * 86400000;
       var elapsedNow = geom.knownReset ? Math.max(0, Math.min(1, (now - geom.start) / dur)) : null;
@@ -83,7 +84,8 @@
         slotId: extra && extra.slotId || "",
         slotLabel: extra && extra.slotLabel || "",
         isPreview: !!(extra && extra.isPreview),
-        offsetDays: w.kind === "seven_day" && geom.knownReset ? sevenDayProgressAxis(geom.start, geom.reset).offsetDays : null
+        progressAxis: progressAxis,
+        offsetDays: progressAxis ? progressAxis.offsetDays : null
       };
     }
     function activeSeries(def, kind, now) {
@@ -387,7 +389,7 @@
       list.forEach(function (s) {
         var map = function (ts, p) {
           if (ts === null || !s.knownReset) return { x: (x0 + x1) / 2, y: Y(p) };
-          var xDays = isSevenDay ? s.offsetDays + (ts - s.start) / 86400000 : (ts - s.start) / s.dur;
+          var xDays = isSevenDay ? s.progressAxis.xDays(ts) : (ts - s.start) / s.dur;
           return { x: X(xDays), y: Y(p) };
         };
         var geom = computeSeriesRuns(s, map);
@@ -406,7 +408,7 @@
         var s = it.s, p = it.pin, geom = it.geom;
         var focusSvg = layerSvg(W, H, "up-clayer up-clayer-focus", { "data-k": s.def.k, "aria-hidden": "true" });
         var paceGuide = isSevenDay && s.knownReset ? {
-          idealD: "M" + X(s.offsetDays).toFixed(1) + " " + Y(0) + "L" + X(s.offsetDays + 7).toFixed(1) + " " + Y(100)
+          idealD: "M" + X(s.progressAxis.pace.start).toFixed(1) + " " + Y(0) + "L" + X(s.progressAxis.pace.end).toFixed(1) + " " + Y(100)
         } : null;
         appendFocusVisuals(focusSvg, s, geom, s.knownReset ? poly : "", y1, p, paceGuide);
         focusSvgs.push(focusSvg);
@@ -433,7 +435,7 @@
         var pmap = function (ts, p) {
           var ps = item.series;
           if (ts === null || !ps.knownReset) return { x: (x0 + x1) / 2, y: Y(p) };
-          var xDays = isSevenDay ? ps.offsetDays + (ts - ps.start) / 86400000 : (ts - ps.start) / ps.dur;
+          var xDays = isSevenDay ? ps.progressAxis.xDays(ts) : (ts - ps.start) / ps.dur;
           return { x: X(xDays), y: Y(p) };
         };
         appendPreviewLayers(stage, cache, item, W, H, pmap, x0, y0, y1, now, null);
