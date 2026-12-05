@@ -238,7 +238,9 @@ func TestOutboxBubbleHydratesUserCommandCard(t *testing.T) {
 	}
 
 	src := mustAsset(t, "dashboard.js")
-	fns := composerFunc(t, src, "ucmdUnescapeXml") +
+	// Delivery rows use the shared spinner builder from this sibling fragment.
+	fns := mustAsset(t, "dashboard-animation.js") +
+		composerFunc(t, src, "ucmdUnescapeXml") +
 		composerFunc(t, src, "parseUcmdAddBlock") +
 		composerFunc(t, src, "parseUcmdBlock") +
 		composerFunc(t, src, "splitUcmdParts") +
@@ -371,7 +373,9 @@ func TestOutboxParsesUserCommandAddBlock(t *testing.T) {
 	}
 
 	src := mustAsset(t, "dashboard.js")
-	fns := composerFunc(t, src, "ucmdUnescapeXml") +
+	// Delivery rows use the shared spinner builder from this sibling fragment.
+	fns := mustAsset(t, "dashboard-animation.js") +
+		composerFunc(t, src, "ucmdUnescapeXml") +
 		composerFunc(t, src, "parseUcmdAddBlock") +
 		composerFunc(t, src, "parseUcmdBlock") +
 		composerFunc(t, src, "splitUcmdParts") +
