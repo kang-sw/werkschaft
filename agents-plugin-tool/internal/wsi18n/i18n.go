@@ -181,8 +181,16 @@ func Pref(cookie string) string {
 // language the Accept-Language header names that a table exists for, else
 // Default.
 func Resolve(cookie, acceptLanguage string) string {
+	lang, _ := ResolveWithMatch(cookie, acceptLanguage)
+	return lang
+}
+
+// ResolveWithMatch is Resolve plus whether the cookie or Accept-Language
+// header selected an available language. Callers that need to distinguish an
+// explicit English choice from the terminal English fallback can use matched.
+func ResolveWithMatch(cookie, acceptLanguage string) (lang string, matched bool) {
 	if p := Pref(cookie); p != "" {
-		return p
+		return p, true
 	}
 	type cand struct {
 		code string
@@ -210,9 +218,9 @@ func Resolve(cookie, acceptLanguage string) string {
 	}
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].q > cands[j].q })
 	if len(cands) > 0 {
-		return cands[0].code
+		return cands[0].code, true
 	}
-	return Default
+	return Default, false
 }
 
 // Lookup returns the text for key in lang, falling back to English; ok is

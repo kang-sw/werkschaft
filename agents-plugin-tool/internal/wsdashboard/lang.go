@@ -13,9 +13,15 @@ import (
 // choice so a page, its stream, and its history pages all render in one
 // language from the first byte, with no switch after load.
 func requestLang(r *http.Request) (lang, pref string) {
+	lang, pref, _ = requestLangWithMatch(r)
+	return lang, pref
+}
+
+func requestLangWithMatch(r *http.Request) (lang, pref string, matched bool) {
 	cookie := ""
 	if c, err := r.Cookie(wsi18n.CookieName); err == nil {
 		cookie = c.Value
 	}
-	return wsi18n.Resolve(cookie, r.Header.Get("Accept-Language")), wsi18n.Pref(cookie)
+	lang, matched = wsi18n.ResolveWithMatch(cookie, r.Header.Get("Accept-Language"))
+	return lang, wsi18n.Pref(cookie), matched
 }

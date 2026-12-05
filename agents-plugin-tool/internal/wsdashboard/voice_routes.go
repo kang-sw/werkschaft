@@ -106,6 +106,8 @@ type voiceSettings struct {
 	Model                   string
 	OpenRouterModel         string
 	Language                string
+	WorkflowLang            string
+	DashboardUILanguage     string
 	OpenRouterSharedKey     bool
 	OpenRouterSharedSet     bool
 	SilenceChunking         bool
@@ -328,8 +330,19 @@ func (d *Daemon) readVoiceSettings() voiceSettings {
 		Model:                   strings.TrimSpace(global[VoiceModelKey]),
 		OpenRouterModel:         strings.TrimSpace(global[VoiceOpenRouterModelKey]),
 		Language:                strings.TrimSpace(global[VoiceLanguageKey]),
+		DashboardUILanguage:     strings.TrimSpace(global["dashboard.ui_language"]),
+		WorkflowLang:            strings.TrimSpace(global[wsconfig.ItemWorkflowLang]),
 		OpenRouterSharedKey:     strings.EqualFold(strings.TrimSpace(rawShared), "true"),
 		OpenRouterSharedSet:     sharedSet,
+	}
+	// workflow.lang follows the normal project > repo > global precedence when
+	// a dashboard request has an anchored config context. The voice setting is
+	// global-only, but the smart default may use the user's layered language.
+	for _, scope := range []wsconfig.Scope{wsconfig.ScopeProject, wsconfig.ScopeRepo, wsconfig.ScopeGlobal} {
+		if value := strings.TrimSpace(layers[scope].Overrides[wsconfig.ItemWorkflowLang]); value != "" {
+			settings.WorkflowLang = value
+			break
+		}
 	}
 	// An unparsable stored value is ignored so the default applies.
 	switch raw := strings.TrimSpace(global[VoiceSilenceChunkingKey]); {
@@ -765,7 +778,10 @@ func buildVoiceMultipart(up voiceUpload, target resolvedVoiceTarget) (*bytes.Buf
 }
 
 func parseVoiceLanguages(raw string) []string {
-	if raw == "" {
+	if strings.EqualFold(strings.TrimSpace(raw), "auto") {
+		return nil
+	}
+	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
 	parts := strings.Split(raw, ",")
@@ -778,6 +794,59 @@ func parseVoiceLanguages(raw string) []string {
 	return out
 }
 
+// normalizeVoicePrimaryLanguage maps dashboard locales, common language names,
+// and BCP-47 tags to the ISO-639-1 code used by STT providers. Unknown values
+// intentionally return empty so the caller can use English as a safe fallback.
+func normalizeVoicePrimaryLanguage(raw string) string {
+	normalized := strings.TrimSpace(strings.ToLower(raw))
+	if normalized == "" {
+		return ""
+	}
+	normalized = strings.ReplaceAll(normalized, "_", "-")
+	if i := strings.IndexByte(normalized, '-'); i >= 0 {
+		normalized = normalized[:i]
+	}
+	for _, candidate := range []struct {
+		code  string
+		terms []string
+	}{
+		{"en", []string{"en", "english", "inglés", "ingles", "anglais", "inglese", "englisch", "英語", "英语", "英文"}},
+		{"ko", []string{"ko", "korean", "한국어", "한국어"}},
+		{"ja", []string{"ja", "japanese", "日本語", "japonais", "japonês", "japonês"}},
+		{"zh", []string{"zh", "chinese", "中文", "汉语", "漢語"}},
+		{"de", []string{"de", "german", "deutsch", "allemand", "alemão"}},
+		{"es", []string{"es", "spanish", "español", "espagnol", "spagnolo", "spanisch"}},
+		{"fr", []string{"fr", "french", "français", "francais", "französisch"}},
+		{"it", []string{"it", "italian", "italiano", "italienisch"}},
+		{"pt", []string{"pt", "portuguese", "português", "portugues"}},
+		{"ru", []string{"ru", "russian", "русский"}},
+	} {
+		for _, term := range candidate.terms {
+			if normalized == term {
+				return candidate.code
+			}
+		}
+	}
+	return ""
+}
+
+// resolveVoiceLanguageHint returns the provider-facing language list. An
+// explicit value is preserved (including custom comma-separated codes), while
+// an empty value gets the UI-language/workflow-language smart default.
+func resolveVoiceLanguageHint(raw, uiLanguage, workflowLanguage string) []string {
+	if strings.TrimSpace(raw) != "" {
+		return parseVoiceLanguages(raw)
+	}
+	primary := normalizeVoicePrimaryLanguage(uiLanguage)
+	if primary == "" {
+		primary = normalizeVoicePrimaryLanguage(workflowLanguage)
+	}
+	if primary == "" || primary == "en" {
+		return []string{"en"}
+	}
+	return []string{primary, "en"}
+}
+
 func (d *Daemon) handleVoiceTranscribe(w http.ResponseWriter, r *http.Request) {
 	up, status, code := readVoiceUpload(w, r)
 	if code != "" {
@@ -786,7 +855,14 @@ func (d *Daemon) handleVoiceTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	settings := d.readVoiceSettings()
 	if up.language == "" {
-		up.language = settings.Language
+		uiLanguage := settings.DashboardUILanguage
+		if uiLanguage == "" {
+			resolved, _, matched := requestLangWithMatch(r)
+			if matched {
+				uiLanguage = resolved
+			}
+		}
+		up.language = strings.Join(resolveVoiceLanguageHint(settings.Language, uiLanguage, settings.WorkflowLang), ",")
 	}
 	target, status, code := d.resolveVoiceTarget(r.Context(), up.backend, up.model)
 	if code != "" {

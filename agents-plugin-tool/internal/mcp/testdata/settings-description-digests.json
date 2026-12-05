@@ -56,7 +56,7 @@
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.session_retention_days": "c54ce419fd399962",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_backend": "4c97f51591ef5abe",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_backend_order": "134e71ffef319cfc",
-  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_language": "7147d79fb041bd7e",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_language": "ce5ded0fb9d152c1",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_model": "03ab49926821bb7b",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_openrouter_model": "bab75286246cae19",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_openrouter_shared_key": "2668b8a31ee1aa0a",

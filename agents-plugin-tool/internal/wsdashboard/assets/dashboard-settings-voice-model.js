@@ -19,7 +19,8 @@
   var LANG_RE = new RegExp("^" + LANG_CODE + "(?:," + LANG_CODE + "){0,7}$");
   // Endonyms keep the option text readable in every dashboard language.
   var LANGS = [["ko", "한국어"], ["en", "English"], ["ja", "日本語"], ["zh", "中文"],
-    ["es", "Español"], ["fr", "Français"], ["de", "Deutsch"]];
+    ["es", "Español"], ["fr", "Français"], ["de", "Deutsch"], ["it", "Italiano"],
+    ["pt", "Português"], ["ru", "Русский"]];
   // Used only when the daemon's catalog route is unreachable (older daemon).
   var OFFLINE_MODELS = [
     { id: DEFAULT_MODEL }, { id: "elevenlabs/scribe-v2", diarize: true }, { id: "deepgram/nova-3", diarize: true },
@@ -28,7 +29,7 @@
   ].map(function (m) { return { id: m.id, name: "", pricing: "", diarize: !!m.diarize, recommended: true }; });
 
   function langIsPreset(code) {
-    return LANGS.some(function (l) { return l[0] === code; });
+    return LANGS.some(function (l) { return l[0] === code; }) || String(code || "").trim().toLowerCase() === "auto";
   }
 
   function create(deps) {
@@ -63,6 +64,7 @@
     function renderLanguage() {
       languageEl.replaceChildren();
       var preset = !cfg.language || langIsPreset(cfg.language);
+      var auto = String(cfg.language || "").trim().toLowerCase() === "auto";
       var custom = lang.customOpen || !preset;
       var head = el("div", "vlang-text");
       head.append(el("b", "", t("js.settings.voice.lang_label")), el("span", "", t("js.settings.voice.lang_help")));
@@ -70,7 +72,7 @@
       sel.id = "voice-language-select";
       sel.setAttribute("aria-label", t("js.settings.voice.lang_label"));
       sel.disabled = lang.busy;
-      var opts = [["", t("js.settings.voice.lang_auto")]]
+      var opts = [["", t("js.settings.voice.lang_smart_default")], ["auto", t("js.settings.voice.lang_auto")]]
         .concat(LANGS.map(function (l) { return [l[0], l[1] + " (" + l[0] + ")"]; }))
         .concat([["__custom", t("js.settings.voice.lang_custom")]]);
       opts.forEach(function (o) {
@@ -78,7 +80,7 @@
         opt.value = o[0];
         sel.append(opt);
       });
-      sel.value = custom ? "__custom" : cfg.language;
+      sel.value = custom ? "__custom" : (auto ? "auto" : cfg.language);
       sel.addEventListener("change", function () {
         if (sel.value === "__custom") {
           lang.customOpen = true;
@@ -117,7 +119,8 @@
 
     function saveLanguage(value) {
       if (lang.busy) return;
-      if (value && !LANG_RE.test(value)) {
+      value = String(value == null ? "" : value).trim();
+      if (value && !/^auto$/i.test(value) && !LANG_RE.test(value)) {
         lang.error = t("js.settings.voice.lang_invalid");
         renderLanguage();
         return;

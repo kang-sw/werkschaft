@@ -823,7 +823,7 @@ test("OpenRouter model picker accepts a custom ID, rejects malformed IDs, and fa
   assert.equal(w && w.value, "vendor/my-stt:v2");
 });
 
-test("Language hint row saves presets and custom codes, resets on Auto, and validates input", async () => {
+test("Language hint row saves presets, smart default, explicit Auto, and custom codes", async () => {
   const m = mountVoiceSection({ entries: [{ key: "dashboard.voice_language", value: "", layers: [] }] });
   const rowEl = () => m.section.element.querySelector("[data-voice-language]");
   assert.ok(rowEl(), "language row rendered in the Voice section");
@@ -837,6 +837,11 @@ test("Language hint row saves presets and custom codes, resets on Auto, and vali
   sel().dispatchEvent({ type: "change" });
   await flush();
   assert.equal(m.resetWrites.filter(r => r.key === "dashboard.voice_language").length, 1);
+
+  sel().value = "auto";
+  sel().dispatchEvent({ type: "change" });
+  await flush();
+  assert.equal(m.configWrites[m.configWrites.length - 1].value, "auto");
 
   sel().value = "__custom";
   sel().dispatchEvent({ type: "change" });
