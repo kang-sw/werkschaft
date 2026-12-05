@@ -2,9 +2,12 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -277,5 +280,46 @@ func TestRigStudioConnectionBindingAndSymlinkEscapes(t *testing.T) {
 				t.Fatalf("%s(%v) unexpectedly succeeded on Rig Studio: %s", tool, args, text)
 			}
 		}
+	}
+}
+
+func TestStudioInspectTextIncludesCompleteAwareness(t *testing.T) {
+	raw := `{"selection":{"selected_at_s":1.25,"selected_bone":"leftHand","selected_prop":"laptop","selected_key_id":"key-7","camera":{"preset":"face","position":[1,2,3],"target":[0,1,0]},"locked_keyframes":[],"draft_pose":{"dirty":true,"auto_key":false,"draft_at_s":1.25,"deltas":[]}},"last_capture":{"capture_id":"capture-1","filename":"0123456789abcdef-1.png","attachment_path":"/attachments/0123456789abcdef-1.png","attachment_url":"/s/studio/attachment/0123456789abcdef-1.png","captured_at":"2026-12-05T10:00:00Z","clip_key":"wave","playhead_s":1.25,"context_rev":42,"hide_props":true,"focus_source":"selected_bone"}}`
+	var fixture map[string]any
+	if err := json.Unmarshal([]byte(raw), &fixture); err != nil {
+		t.Fatal(err)
+	}
+	selection := fixture["selection"].(map[string]any)
+	draft := selection["draft_pose"].(map[string]any)
+	// More than the ambient excerpt limit: inspect must retain the full packet.
+	for i := 0; i < 32; i++ {
+		selection["locked_keyframes"] = append(selection["locked_keyframes"].([]any), map[string]any{"key_id": fmt.Sprintf("key-%d", i), "t_s": float64(i), "bones": []any{"leftHand"}})
+		draft["deltas"] = append(draft["deltas"].([]any), map[string]any{"path": fmt.Sprintf("bones.leftHand.%d", i), "before": float64(0), "after": float64(i)})
+	}
+	data, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot wsdashboard.CompanionStudioInspect
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	text := studioInspectText(snapshot)
+	_, payload, ok := strings.Cut(text, "awareness: ")
+	if !ok {
+		t.Fatalf("missing awareness: %s", text)
+	}
+	payload, _, _ = strings.Cut(payload, "\n")
+	var got map[string]any
+	if err := json.Unmarshal([]byte(payload), &got); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range selection {
+		if !reflect.DeepEqual(got[key], want) {
+			t.Errorf("awareness %s = %v, want %v", key, got[key], want)
+		}
+	}
+	if !reflect.DeepEqual(got["last_capture"], fixture["last_capture"]) {
+		t.Errorf("capture = %v, want %v", got["last_capture"], fixture["last_capture"])
 	}
 }
