@@ -1,3 +1,4 @@
+import type { StudioAsset } from "./asset.ts";
 import { studioImageViewer } from "./image-viewer.ts";
 import { createStudioAuthoringController } from "./authoring-controller.ts";
 import { renderAuthoringTimeline } from "./authoring-timeline.ts";
@@ -33,7 +34,7 @@ import { mountStudioDeck } from "./deck.ts";
 import { mountCalibrationStrip } from "./calibration-strip.ts";
 import { mountPackModals } from "./pack-modals.ts";
 import { mountStudioDrawer } from "./drawer.ts";
-import { convertV1Clip, createNewV2Clip, jsonRequest, reconcilePackManifest, resolveInitialTab } from "./pack-sync.ts";
+import { convertV1Clip, createNewV2Clip, jsonRequest, reconcilePackManifest, reloadStudioParents, resolveInitialTab } from "./pack-sync.ts";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const etag = (value: string) => value.replace(/^"|"$/g, "");
@@ -427,7 +428,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     return { clip: item.clip, entry };
   }
 
-  async function applyEvent(data: Record<string, unknown>, invalid = false) {
+  async function applyEvent(data: Record<string, unknown>, invalid = false, fetchedAsset?: StudioAsset) {
     const key = String(data.key || "");
     const errorKey = key || String(data.path || "clips-v2/");
     if (!key) {
@@ -451,13 +452,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (!document) return;
     if (data.source === "put" && await echoes.consume(key, document, String(data.etag || ""))) return;
     if (gen !== packGeneration || state.packInfo?.id !== id) return;
-    let asset;
-    if (item?.v2Asset) {
-      const checked = item.v2Asset.engine.validateClipV2(JSON.stringify(document), key);
-      const previous = item.v2Asset.engine.validateClipV2(JSON.stringify(item.clip), key);
-      if (JSON.stringify(checked.refs) === JSON.stringify(previous.refs)) asset = recompileStudioAsset(item.v2Asset, document);
-    }
-    asset ??= await api.open({ id, rev: state.rev, manifest: state.manifest }, key);
+    const asset = fetchedAsset ?? await api.open({ id, rev: state.rev, manifest: state.manifest }, key);
     if (gen !== packGeneration || state.packInfo?.id !== id) return;
     const isSentinel = typeof data.isSentinel === "boolean" ? data.isSentinel : !!item?.isSentinel;
     if (!item) {
@@ -479,6 +474,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     loops.observe(key, asset.document.loop);
     errors.delete(key);
     authoring.external(key);
+    if (!fetchedAsset) await reloadStudioParents(S, api, key,
+      () => gen === packGeneration && state.packInfo?.id === id, (k, err) => { if (err) errors.set(k, message(err)); else errors.delete(k); loops.forget(k); authoring.external(k); });
+    if (gen !== packGeneration || state.packInfo?.id !== id) return;
     const banner = byId("studioBanner");
     if (errors.size) showError([...errors].map(([k, err]) => k + ": " + err).join("; "));
     else if (banner) banner.hidden = true;
