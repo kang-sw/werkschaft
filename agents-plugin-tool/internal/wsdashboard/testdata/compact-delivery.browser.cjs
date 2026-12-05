@@ -231,7 +231,14 @@ async function measureDocFrameWidths(frame) {
       const row = document.querySelector('[data-compact-doc-frame-probe="' + probe + '"]');
       const bubble = row.querySelector('.bub');
       const docFrame = row.querySelector('.doc-frame');
-      return {probe, row: rect(row), bubble: rect(bubble), docFrame: rect(docFrame)};
+      const rowRect = rect(row);
+      const bubbleStyle = getComputedStyle(bubble);
+      const rowStyle = getComputedStyle(row);
+      const available = rowRect.width - parseFloat(rowStyle.paddingLeft) - parseFloat(rowStyle.paddingRight) -
+        parseFloat(bubbleStyle.marginLeft) - parseFloat(bubbleStyle.marginRight);
+      const bubbleRect = rect(bubble);
+      const docAvailable = bubbleRect.width - parseFloat(bubbleStyle.paddingLeft) - parseFloat(bubbleStyle.paddingRight);
+      return {probe, row: rowRect, bubble: bubbleRect, docFrame: rect(docFrame), available, docAvailable};
     });
     return {feed: rect(conv), trackWidth, probes};
   });
@@ -451,8 +458,12 @@ async function measureViewWidthsWithoutContainmentFix(frame) {
           await mountDocFrameWidthProbe(frame);
           const geometry = await measureDocFrameWidths(frame);
           for (const probe of geometry.probes) {
-            assert.ok(probe.bubble.width > 0 && probe.docFrame.width > 0,
-              'production doc-frame probe has measurable width: ' + JSON.stringify({width, scheme, preset, geometry}));
+            assert.ok(probe.row.width >= geometry.trackWidth * 0.99,
+              'production doc-frame row fills the compact track: ' + JSON.stringify({width, scheme, preset, geometry}));
+            assert.ok(probe.bubble.width >= probe.available - 0.5 && probe.bubble.width <= probe.available + 0.5,
+              'production doc-frame bubble fills its gutter-adjusted row: ' + JSON.stringify({width, scheme, preset, geometry}));
+            assert.ok(probe.docFrame.width >= probe.docAvailable - 0.5 && probe.docFrame.width <= probe.docAvailable + 0.5,
+              'production doc-frame fills its bubble: ' + JSON.stringify({width, scheme, preset, geometry}));
             if (width >= 540) {
               assert.ok(probe.bubble.width >= geometry.trackWidth * 0.85,
                 'doc-frame bubble fills the wide compact track: ' + JSON.stringify({width, scheme, preset, geometry}));
