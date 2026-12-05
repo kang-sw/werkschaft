@@ -196,8 +196,21 @@ export function createPlayback(program: Program) {
   const root = program.closure.root;
   const info: CompiledClip | CompiledLegacyClip | undefined = program.clips.get(root) ?? legacy.get(root);
   if (!info) throw new Error(`missing root clip ${root}`);
+  // Only fold a root cycle when every total-time input provably repeats.
+  // Child clocks have their own periods; conservatively replay them unwrapped.
+  function repeats(value: unknown, period: number): boolean {
+    if (!value || typeof value !== "object") return true;
+    if (!Array.isArray(value)) return Object.values(value).every(v => repeats(v, period));
+    if (["blend", "noise", "clock", "sig"].includes(typeof value[0] === "string" ? value[0] : "")) return false;
+    if (value[0] === "osc" || value[0] === "pulse") {
+      const cycles = typeof value[2] === "number" ? value[2] * period : NaN;
+      if (!Number.isFinite(cycles) || Math.abs(cycles - Math.round(cycles)) > 1e-9) return false;
+    }
+    return value.every(v => repeats(v, period));
+  }
+  const periodic = Array.isArray(info.loop) && repeats(program.closure.clips.get(root)?.document, (info.loop[1] - info.loop[0]) / 1000);
   return {
-    info,
+    info, periodic,
     eval(total: number, inputs: ValueInputs, options: EvaluateOptions = {}): { sources: FrameSource[]; done: boolean } {
       const frameState = options.scrub ? newState() : state;
       const elapsed = safeClock(milliseconds(Number.isFinite(total) ? Math.max(0, total) : 0));

@@ -409,8 +409,8 @@
         trajectoryRest = solvers.restSignature; trajectoryVersion = C.clipSolverVersion;
         headStep = -1; spacing = checkpointEvery; checkpoints.clear(); copyPair(head, fresh); windingReady = false;
       }
-      const total = Math.max(0, descriptor.time), loop = descriptor.loop;
-      let local = Math.min(total, descriptor.duration), cycles = 0;
+      const total = Math.max(0, descriptor.time), loop = descriptor.periodic === false ? null : descriptor.loop;
+      let local = descriptor.loop && !loop ? total : Math.min(total, descriptor.duration);
       replayBatch(() => {
         if (loop) {
           const [a, b] = loop, period = b - a;
@@ -422,22 +422,15 @@
               ? tau * Math.round((loopEnd[name].twist - loopStart[name].twist) / tau) : 0;
             windingReady = true;
           }
-          if (total >= b) { cycles = Math.floor((total - a) / period); local = total - cycles * period; }
+          if (total >= b) local = a + (total - a) % period;
         }
         advance(descriptor, preceding(local)); copyPair(peek, head);
       });
       for (const name of effectors) {
         const w = windingReady && loop ? winding[name] : 0;
-        // At a zero-time loop start the preceding state is fresh. Seed its
-        // known start lift before adding winding, otherwise hasTwist=false
-        // would discard the lift on the exact repeated seam sample.
-        if (cycles && !peek[name].hasTwist && loopStart[name].hasTwist) {
-          peek[name].hasTwist = true; peek[name].twist = loopStart[name].twist;
-          peek[name].twistBranch = loopStart[name].twistBranch;
-        }
-        peek[name].twist += cycles * w;
-        const error = w / 2 - tau * Math.round(w / (2 * tau));
-        peek[name].twistBias = loop ? 2 * error * Math.max(0, (total - loop[0]) / (loop[1] - loop[0])) : 0;
+        // Remove the entire lifted winding within the canonical cycle before
+        // conditioning. Equal phases then share an angle for every gain.
+        peek[name].twistBias = loop ? w * Math.max(0, (local - loop[0]) / (loop[1] - loop[0])) : 0;
       }
       frameStates = peek;
     }

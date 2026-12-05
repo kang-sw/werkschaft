@@ -79,6 +79,7 @@ async function fixture(sourceStep?: number) {
     return rig.frame((inputs: any) => playback.eval(time, inputs, { scrub: true }).sources, {
       total: time, dt: 0, scrub: true, targets,
       continuity: { key: playback, inputs: targets, time, duration: playback.info.duration / 1000,
+        periodic: playback.periodic,
         loop: Array.isArray(playback.info.loop) ? playback.info.loop.map((t: number) => t / 1000) : null,
         at: (t: number, inputs: any) => playback.eval(t, inputs, { scrub: true, weight: 1 }).sources }
     });
@@ -120,7 +121,7 @@ test("wave canonical samples agree across cold, forward, reverse, repeated loops
 
 // Author a turn as successive quaternion-nearby Euler keyframes, rather than
 // asking shortest-path interpolation to infer a 360-degree turn from endpoints.
-async function twistProgram(f: Awaited<ReturnType<typeof fixture>>, turns = 1, loop = true) {
+async function twistProgram(f: Awaited<ReturnType<typeof fixture>>, turns = 1, loop = true, swing = 0, varying = false) {
   const point = ["add", ["pos_of", "hips"], [-.38, .44, .25]];
   const pole = ["rel", "shoulder_r", -.42, -.3, .14];
   const seed = await program([["ik", "hand_r", point, { rot: [0, 0, 0], pole, avoid: false }]]);
@@ -130,6 +131,10 @@ async function twistProgram(f: Awaited<ReturnType<typeof fixture>>, turns = 1, l
   const steps: unknown[] = [];
   for (let i = 0; i < 32; i++) {
     const hand = base.clone().multiply(new f.THREE.Quaternion().setFromAxisAngle(axis, (i ? i + 1 : 0) / 32 * turns * 2 * Math.PI));
+    if (swing) {
+      const perpendicular = new f.THREE.Vector3(0, 0, 1).cross(axis).normalize();
+      hand.multiply(new f.THREE.Quaternion().setFromAxisAngle(perpendicular, swing + (varying ? .04 * Math.sin(i / 32 * 2 * Math.PI) : 0)));
+    }
     const e = new f.THREE.Euler().setFromQuaternion(hand, "XYZ");
     steps.push(["at", i / 8], ["ik", "hand_r", point, {
       rot: [e.x, e.y, e.z].map(x => x * 180 / Math.PI), pole, avoid: false, dur: i ? .125 : 0, ease: "linear"
@@ -351,4 +356,71 @@ test("fixed-step convergence of reported wave at 30, 60 and 120 Hz", async t => 
   assert.ok(maxChord < tolerance); assert.ok(maxElbow < tolerance);
   t.diagnostic(JSON.stringify({ maxChord, maxElbow }));
   for (const f of fixtures) f.rig.dispose();
+});
+
+
+test("conditioned winding has one-cycle poses at constant and varying extreme wrist swing", async () => {
+  for (const varying of [false, true]) {
+    const f = await fixture(), { p, axis } = await twistProgram(f, 1, true, 2 * Math.acos(.125), varying);
+    const playback = engine.createPlayback(p);
+    for (const t of [0, .4, 1.3, 2.5, 3.99]) {
+      f.scrub(playback, t); const first = f.snapshot();
+      const state = f.observed.hand_r;
+      const residual = new f.THREE.Quaternion().fromArray(state.state.lower).invert()
+        .multiply(new f.THREE.Quaternion().fromArray(state.target.rotation));
+      const m = Math.hypot(residual.w, residual.x * axis.x + residual.y * axis.y + residual.z * axis.z);
+      assert.ok(m > .05 && m < .2, "conditioning gain strictly between zero and one: " + m);
+      for (const cycle of [1, 2, 7]) { f.scrub(playback, t + 4 * cycle); parity(first, f.snapshot()); }
+    }
+    f.rig.dispose();
+  }
+});
+
+test("literal mismatched oscillator replays unwrapped history without a half-turn snap", async () => {
+  const f = await fixture();
+  const p = await program([["ik", "hand_r", ["add", ["pos_of", "hips"], [-.38, .44, .25]], {
+    rot: [["osc", 300, .1], 0, 0], pole: ["rel", "shoulder_r", -.42, -.3, .14], avoid: false
+  }]], { loop: true });
+  const playback = engine.createPlayback(p);
+  assert.equal(playback.periodic, false);
+  let previous: any, max = 0;
+  for (let t = 4.9; t < 5.2; t += .001) {
+    f.scrub(playback, t);
+    const q = new f.THREE.Quaternion().fromArray(f.snapshot().quats[1]);
+    if (previous) max = Math.max(max, q.angleTo(previous));
+    previous = q;
+  }
+  assert.ok(max < .02, "no pi snap: " + max);
+  f.rig.dispose();
+});
+
+
+test("child with a different loop period keeps its unwrapped branch history", async () => {
+  const doc = (key: string, dur: number, steps: unknown[]) => JSON.stringify({
+    schema: "ws-companion-clip/v2", key, dur, loop: true, fade: [0, "hold"], mask: "touched", steps
+  });
+  const root = doc("probe", 4, [["blend", "child"]]);
+  const child = doc("child", 10, [["ik", "hand_r", ["add", ["pos_of", "hips"], [-.38, .44, .25]], {
+    rot: [["osc", 300, .1], 0, 0], pole: ["rel", "shoulder_r", -.42, -.3, .14], avoid: false
+  }]]);
+  const p = engine.compileClosure(await engine.loadClipClosure("probe", (kind, ref) => kind === "v2" ? ref === "probe" ? root : child : undefined));
+  const playback = engine.createPlayback(p), f = await fixture();
+  assert.equal(playback.periodic, false);
+  let previous: any, max = 0;
+  for (let t = 4.9; t < 5.2; t += .001) {
+    f.scrub(playback, t);
+    const q = new f.THREE.Quaternion().fromArray(f.snapshot().quats[1]);
+    if (previous) max = Math.max(max, q.angleTo(previous));
+    previous = q;
+  }
+  assert.ok(max < .02, "no child pi snap: " + max);
+  f.rig.dispose();
+});
+
+
+test("pulse total-time inputs require compatible root periods too", async () => {
+  for (const hz of [.1, .25]) {
+    const playback = engine.createPlayback(await program([["bone", "head", ["pulse", 30, hz], 0, 0]], { loop: true }));
+    assert.equal(playback.periodic, hz === .25);
+  }
 });
