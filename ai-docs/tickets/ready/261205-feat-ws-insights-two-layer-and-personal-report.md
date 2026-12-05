@@ -618,6 +618,79 @@ Verification boundary:
 - Browser captures of Tab 2 (with the drawer open) and Tab 3 side by side with
   the mockup tabs, both themes; the stored report opened standalone offline.
 
+### Result (3cd6dbada) - 2026-12-06
+
+Landed in two serial leaves:
+
+- `81ee45521`: report backend.
+  - Static generation jobs (job state in RAM) freeze the RAM overview at job
+    start.
+  - Strict v1 report schema: figures hold snapshot metric keys, and unknown
+    keys, over-long fields and untied numbers are rejected.
+  - Embedded `html/template` renderer with escaped text, inlined CSS, a CSP
+    meta tag plus a matching header on the frame route, the frozen snapshot
+    in `<details>`, and a footer with sha256 and schema version. The hash
+    covers the canonical validated, redacted document JSON.
+  - Independent TypeScript runtime `frontend/src/insights-report-runtime.ts`
+    for variant toggle, copy with a select-and-hint fallback, and print. It is
+    inlined into the report; without the bundle, native checkbox and CSS
+    variants remain.
+  - Storage: write-once Type 5 files at `<daemon dir>/insights/reports/<id>.html`
+    and an additive Type 2 `wsmeta` index loaded into RAM.
+  - Server-side Shareable download: full-only nodes are removed, session and
+    reply ids become ordinals, roots and home become labels or `~`, and any
+    remaining absolute path becomes its basename.
+  - Routes `POST /api/insights/jobs`, `GET /api/insights/jobs/{id}`,
+    `GET /api/insights/reports`, `GET .../{id}/frame`,
+    `GET .../{id}/download?variant=`, `DELETE .../{id}`, documented in
+    `internal/wsdashboard/insights_reports_contract.go`.
+  - `daemon.curl` now refuses `/insights` and `/api/insights/*` for every
+    method (owner `(2481)`).
+- `f2abde2`, `3cd6dbada`: Gallery tab with machine-wide cards and scope
+  labels, Full download, and a 1.5 s hold-to-confirm delete. Generate drawer
+  with range, workspace scope, presets, sections, size estimate and file name;
+  the LLM switch is disabled with a tooltip. The Viewer embeds the report in
+  `sandbox="allow-scripts"` (no same-origin) with `allow="clipboard-write"`,
+  switches variants by postMessage, offers Full and Shareable server
+  downloads, and prints in a new tab. URL state is
+  `/insights#tab=gallery&drawer=1` and `#tab=viewer&report=<id>`, and the
+  query form is forwarded. The Layer 1 generate button is now enabled. Leaf 5
+  also fixed `lib/insights/vdom.ts`, which dropped `false` DOM properties.
+
+Verification (from `agents-plugin-tool/`):
+
+- Passing:
+  - `go test ./internal/wsi18n ./internal/wsmeta`
+  - `TestInsights*` and `-race` selections
+  - `TestDaemonCurlRefusesInsights`
+  - `TestInsightsReportPriorSchemaWriteAndReopen` (T0: old → new report → old
+    usage write → new reopen; base `store.go:225`, new
+    `wsmeta/insights_reports.go:52,56,75`, schema version unchanged)
+  - `npm run --prefix frontend verify` (1133 pass / 0 fail / 2 skip)
+  - `TestInsightsPageBrowser` (Chromium, dark/light × 1280/760)
+  - CSS budget and collision tests
+  - `GOOS=windows go vet ./...`
+- Full `go test ./internal/wsdashboard` fails only the nine fork-base tests.
+- Measured file operations (macOS fixtures): 10 gallery lists = 0; opening a
+  report = 1 read; generation = one file create/write/close + 1 index WAL
+  commit. No write under any workspace root.
+- Visual comparison, captures in `/tmp/insights-captures/phase2/`:
+  - compared tab2-{dark,light}-{1280,760} vs mock-tab2-*: match, after
+    taller metric tiles and a 720 px drawer breakpoint
+  - compared tab3-{dark,light}-{1280,760} vs mock-tab3-*: match for the
+    viewer chrome. The report body differs in renderer width and the
+    in-document action row, and the LLM sections are absent until Phase 3.
+  - The stored report opened standalone over `file://` offline with zero
+    network requests (`standalone-*.png`).
+
+Carried into Phase 3:
+
+- The report `<meta>` CSP repeats `frame-ancestors`, which browsers ignore
+  and log.
+- Section 05 prints a literal `{0}` when no keyword is present.
+- The created line shows a raw ISO timestamp.
+- The report body width and in-document action row differ from mockup Tab 3.
+
 ### Phase 3: LLM editorial sections and the `/insights` composer command
 
 Depends on Phase 2's landed Result. Implement T10 step 3, T11 and T15: the
