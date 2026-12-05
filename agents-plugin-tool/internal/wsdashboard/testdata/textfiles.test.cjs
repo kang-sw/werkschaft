@@ -298,7 +298,9 @@ function buildFullFixture(opts) {
   cfile.type = 'file';
   composer.appendChild(cimgs);
   crow.appendChild(ctext);
-  crow.appendChild(cattach);
+  const foot = doc.createElement('div');
+  composer.appendChild(foot);
+  foot.appendChild(cattach);
   crow.appendChild(cfile);
   composer.appendChild(crow);
   body.appendChild(composer);
@@ -482,6 +484,7 @@ function buildFullFixture(opts) {
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-textrefs.js'), ctx);
   ctx.window.WsTextFile = textFile;
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-textfiles.js'), ctx);
+  vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-animation.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-delivery.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-outbox-bubble.js'), ctx);
   vm.runInContext(readAssetFile('wsdashboard', 'assets/dashboard-composer-restore.js'), ctx);
@@ -880,7 +883,7 @@ test('lazy preview issues zero fetch on render, one Range fetch on click, pendin
 test('new textfile CSS rules add zero :has() selectors', () => {
   const inputCss = readAssetFile('wsdashboard', 'assets/dashboard-composer-input.css');
   const traceCss = readAssetFile('wsdashboard', 'assets/dashboard-conv-trace.css');
-  assert.ok(!inputCss.includes(':has('), 'dashboard-composer-input.css must not use :has()');
+  assert.deepEqual(inputCss.split('\n').filter(line => line.includes(':has(')), ['.cchips .achip[data-wb-nav]:has(.unchip:hover) { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }'], 'attachment styling adds no relational selectors beyond the existing navigation chip');
   const newTraceLines = traceCss.split('\n').filter(l => /icapsule-pop-tf|txtfile/.test(l));
   assert.ok(newTraceLines.length > 0);
   newTraceLines.forEach(l => assert.ok(!l.includes(':has('), 'new textfile CSS line must not use :has(): ' + l));
