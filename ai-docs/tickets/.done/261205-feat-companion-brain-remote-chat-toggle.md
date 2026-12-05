@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d1214fbeda273783
 sage-review-completeness-reviewed: d1214fbeda273783
+completed: 2026-12-05
 ---
 
 # Companion Brain (`companion-work`) Remote Chat Exposure & Bottom-Left Toggle
@@ -157,3 +158,37 @@ Implement the end-to-end Companion Brain remote-chat opt-in across Go backend, C
      - `go test ./internal/wsi18n/... ./internal/wsremote/... ./internal/wsagent/... ./internal/wsdashboard/... ./cmd/ws-mcp/...` (targeted suites + `GOOS=windows go vet ./...`).
    - **Frontend / Browser tests**:
      - Chromium browser test verifying `.ws-companion-dock` renders the Remote toggle beside the gear (both dark & light themes, clean alignment with no overlap on resize grip), OFF click shows `wsConfirm` (Cancel leaves OFF; Confirm sets `remote_bound` + `aria-pressed="true"`), ON click immediately sets `unbound` with NO modal, drawer ↔ dock button stay bidirectionally synced, (2342) with the rail docked (>= 1600px expanded, or Home) in messenger mode or without VRM, the entry takes the `rail` placement and the twin toggle renders beside `.ws-companion-entry-gear` and stays synced with the drawer; on a narrow viewport or collapsed rail the entry takes the `top` placement (`dashboard-companion-messenger-host.js` `want()`/`railDocked()`) and the twin toggle is hidden along with the gear, Serve-off / 0-paired-device hint renders cleanly, and Brain handoff event updates the active target seamlessly.
+
+### Result (31b3a28a7) - 2026-12-05
+
+Implemented across checkpoint `0b076cad8` and follow-up fix `31b3a28a7`:
+
+1. **Narrow Active-Brain Eligibility & Explicit Denial (`agents-plugin-tool/internal/wsdashboard/companion_remote.go`, `remote_chat_routes.go`, `internal/wsagent/remote_mail.go`, `cmd/ws-mcp/remote_mail.go`)**:
+   - Exposed only the active `companion-work` Brain (verified against active Brain reply ID, `CompanionConfig().MessengerActive()`, `Lead`, no parent, and open `ClosedAt`/`HandedOffAt`) in both remote directory filtering (`remoteSessionDirectory.eligible`) and remote admission (`Daemon.RemoteSessionAdmissionAllowed`, `Runner.RemoteSessionClass`).
+   - Explicitly denied `companion-body`, `rig-studio`, inactive/superseded/disabled `companion-work`, child sessions, `Hidden`, `SessionArchived`, and unrelated `Unlisted` sessions in both layers.
+   - Kept `SessionPendingDeletion` in `remoteSessionDirectory.eligible` (directory exclusion) while excluding only identity/visibility denials in `admissible`, so ended/stale listed sessions remain hidden from the directory and classify as `wsremote.Stopped` (`SessionStopped`) rather than `SessionIneligible`; `classifyRemoteSession` also returns `Stopped` for indexed `SessionPendingDeletion` before consulting runner ownership.
+   - While `dashboard.companion_level = off`, Brain is ineligible (hidden from directory, refused at admission without waking), preserves its stored `remote_bound` binding, and emits a directory delta on every `off` ↔ on transition (`companion_config.go`).
+2. **Atomic Binding Handoff, Reset Carry-Over & Publication Ordering (`agents-plugin-tool/internal/wsremote/binding_transfer.go`, `store.go`, `internal/wsdashboard/companion_remote.go`, `companion_brain_route.go`, `cmd/ws-mcp/companion_runtime.go`)**:
+   - Added `Store.TransferRemoteBinding` and `Store.BindingTarget` with in-memory alias resolution so a concurrent/late `unbound` write targeting a retired Brain ID revokes the replacement instead of letting handoff re-enable Remote.
+   - Serialized replacement index refresh (`d.index.RefreshSession`), durable binding migration (including restart-durable carry-over from the newest closed `companion-work` `remote_bound` record after explicit Reset/Close), and `SetCompanionBrainReplyID` publication under `companionRemoteMu`.
+   - Wired `notifyRemoteDirectory()` on every active Brain ID set/replace/clear and published an empty-ID `handoff` event on clear so UI controls track reset/reattach transitions.
+3. **Brain Remote-Owner Reply Guidance (`agents-plugin-tool/internal/wsdashboard/companion_brain_prompt.go`)**:
+   - Added concise guidance instructing Brain to reply to `[relation: remote-owner]` mail via `mailbox.send` to the supplied handle using concise plain text / lightweight Markdown and omitting `<ws:view>` and `<ws:act>`.
+4. **Bottom-Left Dock & Messenger-Entry Twin Remote Toggles (`agents-plugin-tool/frontend/src/companion-remote-toggle.ts`, `internal/wsdashboard/assets/dashboard-companion-stage.js`, `dashboard-companion-messenger-host.js`, `dashboard-companion.css`, `dashboard-remote-chat.js`, `pages.go`, `internal/wsi18n/tables/*.json`)**:
+   - Added the Companion Remote toggle inside `.ws-companion-dock` beside the gear and its twin beside `.ws-companion-entry-gear` in `.ws-companion-entry`'s `rail` placement, backed by one shared binding observer/setter from `dashboard-remote-chat.js` and `ws-companion-brain-state` handoff tracking.
+   - Implemented OFF → lazy `/api/companion/brain` resolution → `window.wsConfirm(..., { tone: "primary" })` → `PUT /api/remote/sessions/<replyID>/binding` (`remote_bound`) with non-blocking hint when Serve is disconnected or paired devices = 0, and ON → immediate `unbound` with no confirmation modal.
+   - Added localized strings across all 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/*.json`.
+5. **Verification**:
+   - `env -u WS_MCP_NAMESPACE go -C agents-plugin-tool test -race -count=1 ./cmd/ws-mcp ./internal/wsdashboard -run 'TestRemote|TestCompanion|TestClearCompanionBrainReplyIDIf' -skip Browser` — PASS (`cmd/ws-mcp` 32.57s, `internal/wsdashboard` 69.38s).
+   - `go -C agents-plugin-tool test -race -count=1 ./internal/wsremote ./internal/wsi18n` — PASS (`wsremote` 35.06s, `wsi18n` 75.46s).
+   - `env -u WS_MCP_NAMESPACE go -C agents-plugin-tool test -race -count=1 ./internal/wsagent -run 'TestRemote|TestCompanion'` — PASS (11.93s).
+   - `GOOS=windows go -C agents-plugin-tool vet ./...` — PASS.
+   - `npm --prefix agents-plugin-tool/frontend ci && npm --prefix agents-plugin-tool/frontend run build && npm --prefix agents-plugin-tool/frontend test` — PASS (933 pass, 0 fail, 2 skipped).
+   - `WS_PLAYWRIGHT_MODULE=... WS_REQUIRE_FRONTEND_BUILD=1 env -u WS_MCP_NAMESPACE go -C agents-plugin-tool test -v -count=1 ./internal/wsdashboard -run 'TestCompanionRemoteToggleBrowser|TestCSSInfiniteAnimationBudget'` — PASS (dark & light Chromium acceptance + CSS animation budget).
+   - Removed generated `.mjs` bundles (preserving `PLACEHOLDER`) and `frontend/node_modules`; verified `git diff --check`, LF-only line endings, and < 40 KiB cap on all non-exempt source files.
+
+#### Edition (9451b25f6) - 2026-12-05
+
+- Fixed review finding (`d3155dc4-01-findings.md`): reload hydration with Messenger unopened now passively restores active Brain identity and `remote_bound` state (including post-reset carry-over) without launching Brain via RAM-only `Daemon.CompanionRemoteInit()` (`window.wsCompanionRemoteInit` on local shell render), `ws-companion-brain-unread`, and deduplicated `wsRemoteBinding.refresh()`.
+- Moved toggle action planning (`companionRemotePlanAction` in `frontend/src/lib/companion-remote-state.ts`) strictly after resolving `replyId` and synchronizing authoritative binding state so an already-`remote_bound` Brain always performs immediate, confirmation-free ON→OFF disable.
+- Verified with `npm run verify` (`tsc` + `node:test`, including new `companion-remote-state.test.ts`), `npm run build`, dark+light Chromium reload coverage in `TestCompanionRemoteToggleBrowser` (`passive-sse`, `shell-init`, `click-before-sse`), `TestCompanionRemoteInitAndShellHydration`, `TestCSSInfiniteAnimationBudget`, Go race suites (`cmd/ws-mcp`, `internal/wsdashboard`, `internal/wsi18n`), and `GOOS=windows go vet ./...`.

@@ -126,6 +126,7 @@
       gear.hidden = true;
     }
     box.append(button, gear);
+    const remote = window.wsCompanionRemote?.mount(box, "ws-companion-entry-gear", signal, gear.hidden);
     doc.body.append(box);
 
     function syncLabel() {
@@ -258,6 +259,7 @@
       },
       dispose() {
         if (disposed) return;
+        remote?.dispose();
         observer?.disconnect();
         release();
         disposed = true;

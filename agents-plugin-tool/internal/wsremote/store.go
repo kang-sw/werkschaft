@@ -31,23 +31,24 @@ type admission struct {
 // Store holds one Type 3 SQLite connection for recovery and serves all reads
 // from memory. No mailbox operation runs with mu or a DB transaction held.
 type Store struct {
-	mu          sync.Mutex
-	db          *sql.DB
-	conn        *sql.Conn
-	opts        Options
-	closed      bool
-	bindings    map[string]BindingRecord
-	peers       map[string]PeerRecord
-	active      map[string]string
-	admissions  map[string]admission
-	correlation map[string]string
-	pending     map[int64]OutboxRow
-	flights     map[string]chan struct{}
-	turns       map[string]map[string]bool
-	signal      chan struct{}
-	lastStamp   int64
-	maintenance uint64
-	inputs      map[inputKey]stagedInput
+	mu             sync.Mutex
+	db             *sql.DB
+	conn           *sql.Conn
+	opts           Options
+	closed         bool
+	bindings       map[string]BindingRecord
+	bindingTargets map[string]string
+	peers          map[string]PeerRecord
+	active         map[string]string
+	admissions     map[string]admission
+	correlation    map[string]string
+	pending        map[int64]OutboxRow
+	flights        map[string]chan struct{}
+	turns          map[string]map[string]bool
+	signal         chan struct{}
+	lastStamp      int64
+	maintenance    uint64
+	inputs         map[inputKey]stagedInput
 }
 
 func Open(dir string, opts Options) (*Store, error) {
@@ -241,6 +242,9 @@ func (s *Store) SetBinding(sessionReplyID string, mode BindingMode) error {
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
+	}
+	if mode == Unbound {
+		sessionReplyID = s.bindingTargetLocked(sessionReplyID)
 	}
 	if s.binding(sessionReplyID) == mode {
 		return nil

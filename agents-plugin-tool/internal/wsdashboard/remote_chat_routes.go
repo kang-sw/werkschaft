@@ -61,11 +61,29 @@ func (p remoteSessionDirectory) GetSession(id string) (wsremote.SessionDirectory
 // eligible keeps every directory consumer on the same top-level address book.
 // All checks use RAM projections; stopped hosted conversations remain addressable.
 func (p remoteSessionDirectory) eligible(s Session) bool {
-	if s.Hidden || s.Unlisted ||
-		s.Lifecycle == SessionArchived || s.Lifecycle == SessionPendingDeletion {
+	if !s.Hosted && (s.EndedAt != "" || !s.Live) || s.Lifecycle == SessionPendingDeletion {
 		return false
 	}
-	if !s.Hosted && (s.EndedAt != "" || !s.Live) {
+	return p.admissible(s)
+}
+
+// RemoteSessionAdmissionAllowed applies the directory's identity and visibility
+// policy to an indexed Session while retaining the classifier's stopped-session
+// result for ended or pending-deletion sessions.
+func (d *Daemon) RemoteSessionAdmissionAllowed(s Session) bool {
+	return d != nil && (remoteSessionDirectory{d: d}).admissible(s)
+}
+
+func (p remoteSessionDirectory) admissible(s Session) bool {
+	role := p.d.remoteCompanionRole(s.ReplyID)
+	if role == "companion-body" || role == "rig-studio" {
+		return false
+	}
+	brain := role == "companion-work" && p.d.CompanionRemoteEligible(s.ReplyID)
+	if role != "" && !brain {
+		return false
+	}
+	if s.Hidden || s.Unlisted && !brain || s.Lifecycle == SessionArchived {
 		return false
 	}
 	return !sessionIsChild(s, p.d.cardBound, p.d.agents)
@@ -554,6 +572,11 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 				remoteChatError(w, 400, "invalid_request", "invalid binding_mode")
 				return
 			}
+			// Serialize validation and writes with replacement publication. A late
+			// OFF addressed to the retired Brain follows its in-memory alias.
+			d.companionRemoteMu.Lock()
+			defer d.companionRemoteMu.Unlock()
+			id = d.remoteBindingTarget(id, req.Mode)
 			if _, ok := d.RemoteSessionDirectory(nil).GetSession(id); !ok {
 				remoteChatError(w, 404, "unknown_session", "unknown session")
 				return

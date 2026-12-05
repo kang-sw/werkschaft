@@ -6594,5 +6594,13 @@
   "wt.title": "Worktree",
   "js.companion.messenger.process_stopped_asleep": "程序已停止（休眠）",
   "js.companion.rig_studio.author.process_stopped_asleep": "程序已停止（休眠）",
-  "js.remote.text.루트": "根目錄"
+  "js.remote.text.루트": "根目錄",
+  "js.companion.remote.on": "遠端聊天已開啟 — 關閉",
+  "js.companion.remote.off": "遠端聊天已關閉 — 開啟",
+  "js.companion.remote.confirm": "啟用 Companion 遠端聊天？已配對的裝置可以傳送訊息。",
+  "js.companion.remote.accept": "啟用",
+  "js.companion.remote.cancel": "取消",
+  "js.companion.remote.hint": "開啟遠端聊天 → Serve 以連線並配對裝置。",
+  "js.companion.remote.error": "無法更新遠端聊天。請重試。",
+  "js.companion.remote.dismiss": "關閉"
 }

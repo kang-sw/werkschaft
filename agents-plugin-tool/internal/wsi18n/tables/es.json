@@ -6594,5 +6594,13 @@
   "wt.title": "Worktrees",
   "js.companion.messenger.process_stopped_asleep": "Proceso detenido (en reposo)",
   "js.companion.rig_studio.author.process_stopped_asleep": "Proceso detenido (en reposo)",
-  "js.remote.text.루트": "Raíz"
+  "js.remote.text.루트": "Raíz",
+  "js.companion.remote.on": "Chat remoto activado — desactivar",
+  "js.companion.remote.off": "Chat remoto desactivado — activar",
+  "js.companion.remote.confirm": "¿Activar el chat remoto de Companion? Los dispositivos vinculados podrán enviarle mensajes.",
+  "js.companion.remote.accept": "Activar",
+  "js.companion.remote.cancel": "Cancelar",
+  "js.companion.remote.hint": "Abre Chat remoto → Serve para conectar y vincular un dispositivo.",
+  "js.companion.remote.error": "No se pudo actualizar el chat remoto. Inténtalo de nuevo.",
+  "js.companion.remote.dismiss": "Cerrar"
 }

@@ -6594,5 +6594,13 @@
   "wt.title": "Worktrees",
   "js.companion.messenger.process_stopped_asleep": "Processus arrêté (en veille)",
   "js.companion.rig_studio.author.process_stopped_asleep": "Processus arrêté (en veille)",
-  "js.remote.text.루트": "Racine"
+  "js.remote.text.루트": "Racine",
+  "js.companion.remote.on": "Chat distant activé — désactiver",
+  "js.companion.remote.off": "Chat distant désactivé — activer",
+  "js.companion.remote.confirm": "Activer le chat distant de Companion ? Les appareils associés pourront lui envoyer des messages.",
+  "js.companion.remote.accept": "Activer",
+  "js.companion.remote.cancel": "Annuler",
+  "js.companion.remote.hint": "Ouvrez Chat distant → Serve pour connecter et associer un appareil.",
+  "js.companion.remote.error": "Impossible de mettre à jour le chat distant. Réessayez.",
+  "js.companion.remote.dismiss": "Fermer"
 }

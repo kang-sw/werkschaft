@@ -465,6 +465,9 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		RemoteBridge:   d.remoteBridge.Load() != nil,
 		MemoCount:      d.GlobalMemoCount(),
 	}
+	if page.SysOpen {
+		page.CompanionRemoteInit = d.CompanionRemoteInit()
+	}
 	if view != nil {
 		page.RID = view.ReplyID
 		page.Title = view.Label

@@ -65,6 +65,7 @@ func (m *remoteMailbox) open(dir string, d *wsdashboard.Daemon, runner *wsagent.
 		m.remember(del)
 	}
 	m.store.Store(store)
+	d.SetCompanionRemoteBindings(store)
 	return nil
 }
 
@@ -78,15 +79,24 @@ func (m *remoteMailbox) classify(id string) wsremote.SessionClass {
 	}
 	// Explicit indexed closure/stopped state wins even over a retained runner.
 	session, indexed := d.Index().Session(id)
+	if indexed && !d.RemoteSessionAdmissionAllowed(session) {
+		return wsremote.Ineligible
+	}
 	return classifyRemoteSession(session, indexed, func() (wsremote.SessionClass, bool) { return m.runner.RemoteSessionClass(id) })
+}
+
+// CompanionRemoteEligible supplies Runner's fail-closed Brain admission gate.
+func (m *remoteMailbox) CompanionRemoteEligible(id string) bool {
+	d := m.daemon.Load()
+	return d != nil && d.CompanionRemoteEligible(id)
 }
 
 func classifyRemoteSession(session wsdashboard.Session, indexed bool, owner func() (wsremote.SessionClass, bool)) wsremote.SessionClass {
 	if indexed {
-		if session.Hidden {
+		if session.Hidden || session.Lifecycle == wsdashboard.SessionArchived {
 			return wsremote.Ineligible
 		}
-		if session.EndedAt != "" || session.Lifecycle == wsdashboard.SessionStopped {
+		if session.EndedAt != "" || session.Lifecycle == wsdashboard.SessionStopped || session.Lifecycle == wsdashboard.SessionPendingDeletion {
 			return wsremote.Stopped
 		}
 	}
@@ -96,7 +106,7 @@ func classifyRemoteSession(session wsdashboard.Session, indexed bool, owner func
 	if !indexed {
 		return wsremote.Ineligible
 	}
-	if !session.Live || session.Lifecycle == wsdashboard.SessionPendingDeletion {
+	if !session.Live {
 		return wsremote.Stopped
 	}
 	if session.Hosted {
