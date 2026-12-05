@@ -213,6 +213,45 @@ test("real player with fresh targets and FPS jitter keeps warm replay bounded an
   live.rig.dispose(); preview.rig.dispose();
 });
 
+test("reactive live arm keeps integrated oscillator history and carry through principal twist cuts", async context => {
+  const f = await fixture(), dt = 1 / 120;
+  const p = await program([["ik", "hand_r", ["add", ["pos_of", "hips"], [-.38, .44, .25]], {
+    rot: [["osc", 300, ["sig", "mood.energy"]], 0, 0],
+    pole: ["rel", "shoulder_r", -.42, -.3, .14], avoid: false,
+  }]], { dur: 8 });
+  assert.equal(p.reactive, true);
+  const player = engine.createPlayer(); player.play(p, { immediate: true });
+  assert.equal(player.continuity(), null);
+  let phase = 0, previous: any, previousPrincipal = 0, cuts = 0, maxDelta = 0;
+  for (let i = 0; i < 960; i++) {
+    const hz = i < 180 ? .2 : .35;
+    phase += dt * hz;
+    const config: any = { total: (i + 1) * dt, dt, targets: {}, signals: { "mood.energy": hz } };
+    f.rig.frame((inputs: any) => {
+      const sources = player.frame(dt, inputs); config.continuity = player.continuity(); return sources;
+    }, config);
+    assert.equal(config.continuity, null);
+    const lower = new f.THREE.Quaternion().fromArray(f.snapshot().quats[1]);
+    if (previous) maxDelta = Math.max(maxDelta, lower.angleTo(previous));
+    previous = lower;
+    const twist = f.observed.hand_r.state.twist;
+    const principal = Math.atan2(Math.sin(twist), Math.cos(twist));
+    if (Math.abs(principal - previousPrincipal) > Math.PI) cuts++;
+    previousPrincipal = principal;
+    const expected = new f.THREE.Quaternion().setFromEuler(new f.THREE.Euler(
+      300 * Math.sin(2 * Math.PI * phase) * Math.PI / 180, 0, 0, "XYZ"));
+    assert.ok(expected.angleTo(new f.THREE.Quaternion().fromArray(f.observed.hand_r.target.rotation)) < 1e-6,
+      "authored rotation uses actual integrated phase");
+  }
+  assert.ok(cuts >= 2, "live twist crossed principal cuts: " + cuts);
+  assert.ok(maxDelta < .15, "no half-twist forearm snap: " + maxDelta);
+  assert.equal(f.counts().replaySteps, 0, "reactive live frames never fabricate replay history");
+  player.play(await program([wave]), { immediate: true });
+  assert.ok(player.continuity(), "non-reactive programs retain canonical continuity");
+  context.diagnostic(JSON.stringify({ cuts, maxDeltaRadians: maxDelta, replaySteps: f.counts().replaySteps }));
+  f.rig.dispose();
+});
+
 test("solve-only replay restores props and invokes presentation and expression hooks only once", async () => {
   const f = await fixture();
   const playback = engine.createPlayback(await program([

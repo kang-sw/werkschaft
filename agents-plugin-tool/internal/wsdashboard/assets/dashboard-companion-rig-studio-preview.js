@@ -129,6 +129,7 @@
           });
         }
         const legacy = { resolveFingers: C.vrmIk?.resolveFingerSpec };
+        // Preview fixes signals and neutral clock inputs, so reactive clips can replay canonically here.
         rig.frame(inputs => playback.eval(total, inputs, { scrub: true, legacy }).sources, {
           total, dt, scrub: true, targets: getNeutralBaseTargets(),
           continuity: {

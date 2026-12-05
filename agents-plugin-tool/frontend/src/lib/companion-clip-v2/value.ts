@@ -37,6 +37,7 @@ export function anchorName({ name, surface }: AnchorReference, mirrored?: boolea
 
 export type ValueProgram = {
   anchors: readonly AnchorReference[];
+  dynamic: boolean;
   eval(frame: ValueFrame): Value | undefined;
 };
 
@@ -68,7 +69,7 @@ function noise(tick: number, seed: number): number {
 }
 
 export function compileValue(raw: unknown): ValueProgram {
-  if (typeof raw === "number") return { anchors: [], eval: () => raw };
+  if (typeof raw === "number") return { anchors: [], dynamic: false, eval: () => raw };
   const items = raw as readonly unknown[];
   const op = typeof items[0] === "string" ? items[0] : "vec";
   const named = namedOps.has(op);
@@ -143,6 +144,7 @@ export function compileValue(raw: unknown): ValueProgram {
 
   const program: ValueProgram = {
     anchors,
+    dynamic: op === "sig" || op === "clock" || args.some(arg => arg.dynamic),
     eval(frame) {
       const values: Value[] = [];
       for (const arg of args) {

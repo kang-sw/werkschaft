@@ -74,7 +74,8 @@ export function createPlayer() {
 
   return {
     continuity() {
-      if (!active || active.released !== undefined || active.fadeOutAt !== undefined) return null;
+      // Reactive live phases depend on input history; a seek cannot reconstruct it.
+      if (!active || active.program.reactive || active.released !== undefined || active.fadeOutAt !== undefined) return null;
       const slot = active;
       const { info } = slot.playback;
       const duration = typeof info.loop === "boolean" ? slot.options.duration_s ?? info.duration / 1000 : info.duration / 1000;
