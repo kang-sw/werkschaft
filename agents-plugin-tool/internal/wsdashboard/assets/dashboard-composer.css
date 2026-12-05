@@ -127,7 +127,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .hud-node[data-state="holding"] .hud-ring { --ws-ring-c: var(--ring-hold); box-shadow: 0 0 7px color-mix(in srgb, var(--ring-hold) 45%, transparent); }
 .hud-node:is([data-state="holding"], [data-state="permission"], [data-state="failed"]) .ws-ring-trk { opacity: 1; }
 .hud-node[data-state="permission"] .hud-ring { --ws-ring-c: var(--ring-perm); }
-.hud-node[data-state="permission"] .ws-ring-trk { animation: ws-led-blink var(--Tslow) step-end infinite; }
+.hud-node[data-state="permission"] .ws-ring-trk { stroke-dasharray: 20 60; animation: ws-ring-chase var(--T8) steps(8, end) infinite; }
 .hud-node[data-state="idle"] .ws-ring-trk { opacity: .5; stroke-dasharray: 2.5 2.5; }
 .hud-node[data-state="failed"] .hud-ring { --ws-ring-c: var(--ring-fail); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
 .hud-node[data-native] .ws-ring-trk { stroke-dasharray: 2.5 2.5; }
@@ -172,7 +172,7 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .tt-cmp { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 10.5px; color: var(--wb-muted-fg); }
 .tt-ctx .tt-cmp-inline { flex: none; margin-left: 4px; padding-left: 7px; border-left: 1px solid var(--wb-line); }
 .tt-cmp .d-now { flex: none; height: 16px; padding: 0 6px; border-radius: 999px; line-height: 16px; font-weight: 800; background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); }
-.tt-cmp .d-now::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: ws-led-blink var(--Tslow) step-end infinite; }
+.tt-cmp .d-now::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: ws-wave8 var(--T8) steps(8, end) infinite; }
 :root[data-animation-paused] .tt-cmp .d-now::before { animation-play-state: paused; }
 .tt-cmp .cnt { font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tt-ctx.d-unknown .tok { font-weight: 500; }

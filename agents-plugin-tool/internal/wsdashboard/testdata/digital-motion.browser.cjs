@@ -22,11 +22,11 @@ async function styles(page, selector, pseudo = null) {
   return page.locator(selector).first().evaluate((el, pseudo) => {
     const s = getComputedStyle(el, pseudo), r = el.getBoundingClientRect();
     return Object.fromEntries([
-      ...['animationName', 'animationTimingFunction', 'animationDuration', 'animationDelay',
+      ...['transform', 'animationName', 'animationTimingFunction', 'animationDuration', 'animationDelay',
         'animationPlayState', 'animationIterationCount', 'opacity', 'stroke', 'strokeOpacity',
         'strokeWidth', 'strokeDasharray', 'strokeDashoffset', 'filter', 'fontWeight',
         'maskImage', 'webkitMaskImage', 'borderTopWidth', 'borderRightWidth', 'backgroundImage',
-        'maskComposite', 'webkitMaskComposite', 'width', 'height', 'display'].map(k => [k, s[k]]),
+        'maskComposite', 'webkitMaskComposite', 'width', 'height', 'display', 'backgroundSize', 'backgroundPosition', 'color', 'rotate'].map(k => [k, s[k]]),
       ['boxWidth', r.width], ['boxHeight', r.height], ['phase', s.getPropertyValue('--ws-phase')],
     ]);
   }, pseudo);
@@ -67,6 +67,7 @@ async function masked(page, selector, name = 'ws-step-rot', pseudo) {
 const ringActive = '.ws-ring-head, .ws-ring-tail';
 const freezeProbes = [
   ['#motion-panel .ws-ring-head'], ['#motion-panel .ws-ring-tail'],
+  ['#motion-panel .pulse'], ['#motion-panel .dskel i'], ['#motion-panel .cvox[data-state="recording"]', '::after'], ['#motion-panel [data-voice-span="listening"]', '::after'],
   ['#motion-panel .spin'], ['#motion-panel .tk-qspin'], ['#motion-panel .xspinr'],
   ['#motion-panel .wb-history-spin'], ['#motion-panel .d-ov-status-dot', '::after'],
   ['#motion-panel .ws-spin-blocks > i:nth-child(1)'],
@@ -183,7 +184,7 @@ async function verifyActive(page, theme) {
         probe.style.stroke = 'var(--ring-' + (state === 'thinking' ? 'think' : 'tool') + ')';
         e.append(probe); const color = getComputedStyle(probe).stroke; probe.remove(); return color;
       }, state));
-    } else if (state === 'permission') await animation(page, sel + ' .ws-ring-trk', 'ws-led-blink', '0.5s');
+    } else if (state === 'permission') await animation(page, sel + ' .ws-ring-trk', 'ws-ring-chase', '1s');
     else {
       assert.equal(track.animationName, 'none', state);
       assert.equal(await page.locator(sel + ' .ws-ring-head,' + sel + ' .ws-ring-tail').count(), 0);
@@ -204,14 +205,14 @@ async function verifyActive(page, theme) {
     const sel = '#motion-panel .xnode[data-st="' + state + '"]';
     assert.equal(await page.locator(sel).count(), 1);
     if (state === 'running') await animation(page, sel + ' .ws-ring-head', 'ws-ring-chase', '1s');
-    else if (state === 'stopping') await animation(page, sel + ' .xring', 'ws-led-blink', '0.5s');
+    else if (state === 'stopping') await animation(page, sel + ' .xring .ws-ring-trk', 'ws-ring-chase', '1s');
     else await staticIndicator(page, sel + ' .ws-ring-trk');
   }
   for (const sel of ['.hb:not(.sm):not(.perm) .hbr', '.hb.sm .hbr.kidorb']) {
     await animation(page, '#motion-panel ' + sel + ' .ws-ring-head', 'ws-ring-chase', '1s');
     await animation(page, '#motion-panel ' + sel + ' .ws-ring-tail', 'ws-ring-chase', '1s');
   }
-  await animation(page, '#motion-panel .hb.perm', 'ws-led-blink', '0.5s');
+  await animation(page, '#motion-panel .hb.perm', 'ws-ring-chase', '1s', '::after');
   for (const sel of ['.sbn', '.ebn', '.rs.attn', '.qdot', '.oq-pill.board-updated']) {
     await staticIndicator(page, '#motion-panel ' + sel);
     for (const p of ['::before', '::after']) await staticIndicator(page, '#motion-panel ' + sel, p);
@@ -225,14 +226,14 @@ async function verifyActive(page, theme) {
     assert.ok(Number(s.opacity) >= .24);
   }
   for (const [sel, pseudo, name, duration] of [
-    ['.pulse', null, 'ws-led-blink', '0.5s'], ['.caret', null, 'ws-caret-blink', '0.5s'],
+    ['.pulse', null, 'ws-step-rot', '1s'], ['.caret', null, 'ws-caret-blink', '0.5s'],
     ['.xout.live', '::after', 'ws-caret-blink', '0.5s'],
-    ['.cvox[data-state="recording"]', '::after', 'ws-led-blink', '0.5s'],
-    ['.cvox[data-state="transcribing"]', '::after', 'ws-led-blink', '0.5s'],
-    ['[data-voice-span="listening"]', '::before', 'ws-led-blink', '0.5s'],
+    ['.cvox[data-state="recording"]', '::after', 'ws-eq8', '1s'],
+    ['.cvox[data-state="transcribing"]', '::after', 'ws-step-rot', '1s'],
+    ['[data-voice-span="listening"]', '::after', 'ws-eq8', '1s'],
     ['.gp-scan-prog', null, 'ws-scan-sweep', '0.75s'],
-    ['.dskel i', null, 'ws-led-dim', '0.5s'],
-    ['.entry-body[data-lazy]', '::before', 'ws-led-dim', '0.5s'],
+    ['.dskel i', null, 'ws-shimmer8', '1s'],
+    ['.entry-body[data-lazy]', '::before', 'ws-shimmer8', '1s'],
   ]) await animation(page, '#motion-panel ' + sel, name, duration, pseudo);
   for (const [sel, pseudo] of [
     ['.cvox[data-state="idle"]', '::after'], ['.cvox[data-state="saturated"]', '::after'],
@@ -240,6 +241,37 @@ async function verifyActive(page, theme) {
     ['.ep-trigger .ep-dot'], ['.ep-st.ep-st-on', '::before'], ['.b-dot'],
     ['.hud-node.d-edge-hud-sync', '::after'], ['.hud-folded.d-edge-hud-sync', '::after'],
   ]) await staticIndicator(page, '#motion-panel ' + sel, pseudo);
+  await staticIndicator(page, '#motion-panel [data-voice-span="listening"]', '::before');
+  const contrast = await page.evaluate(() => {
+    function rgb(token) {
+      const e = document.createElement('i'); e.style.color = 'var(' + token + ')'; document.body.append(e);
+      const v = getComputedStyle(e).color.match(/[\d.]+/g).slice(0, 3).map(Number); e.remove();
+      return v.map(c => { c /= 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }).reduce((n, c, i) => n + c * [.2126, .7152, .0722][i], 0);
+    }
+    return ['--wb-primary', '--wb-fail'].map(token => {
+      const a = rgb(token), b = rgb('--wb-muted'); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+    });
+  });
+  contrast.forEach(value => assert.ok(value >= 3, theme + ' motion head contrast: ' + value));
+  console.log('MOTION_CONTRAST ' + theme + ' ' + JSON.stringify(contrast));
+  // External sampling observes the eight authored frames, including background
+  // equalizer levels and shimmer positions, without renderer animation timers.
+  const probes = [['.pulse'], ['.dskel i'], ['.cvox[data-state="recording"]', '::after'], ['[data-voice-span="listening"]', '::after']];
+  const counts = probes.map(() => 0);
+  let previous;
+  const started = performance.now();
+  while (performance.now() - started < 2100) {
+    const values = await Promise.all(probes.map(async ([sel, pseudo]) => {
+      const v = await styles(page, '#motion-panel ' + sel, pseudo);
+      return [v.transform, v.backgroundSize, v.backgroundPosition].join('|');
+    }));
+    if (previous) values.forEach((v, i) => { if (v !== previous[i]) counts[i]++; });
+    previous = values;
+    await delay(15);
+  }
+  const seconds = (performance.now() - started) / 1000;
+  counts.forEach((n, i) => assert.ok(n / seconds >= 6 && n / seconds <= 9, theme + ' 8fps ' + probes[i] + ': ' + n / seconds));
+  console.log('NEW_MOTION_CADENCE ' + theme + ' ' + JSON.stringify(counts.map(n => n / seconds)));
   // Catch an infinite continuous animation anywhere on the actual served page,
   // including elements outside the focused collage.
   const bad = await page.evaluate(() => document.getAnimations().filter(a => {
@@ -262,7 +294,7 @@ async function pauseCoverage(page, theme) {
   await verifyFreeze(page, 'popover open');
   await page.evaluate(() => {
     document.documentElement.classList.remove('rpop-open');
-    document.querySelectorAll('#motion-panel .hud-ring,#motion-panel .xring,#motion-panel .hbr,#motion-panel .ws-spin-blocks,#motion-panel .spin,#motion-panel .tk-qspin,#motion-panel .xspinr,#motion-panel .wb-history-spin,#motion-panel .d-ov-status-dot').forEach(e => e.classList.add('rpop-motion-paused'));
+    document.querySelectorAll('#motion-panel .pulse,#motion-panel .dskel i,#motion-panel .cvox,#motion-panel [data-voice-span],#motion-panel .hud-ring,#motion-panel .xring,#motion-panel .hbr,#motion-panel .ws-spin-blocks,#motion-panel .spin,#motion-panel .tk-qspin,#motion-panel .xspinr,#motion-panel .wb-history-spin,#motion-panel .d-ov-status-dot').forEach(e => e.classList.add('rpop-motion-paused'));
   });
   await verifyFreeze(page, 'popover host descendants');
   await page.evaluate(() => document.querySelectorAll('.rpop-motion-paused').forEach(e => e.classList.remove('rpop-motion-paused')));
@@ -484,7 +516,7 @@ async function standalone(context, theme) {
     document.getElementById('savePulse').hidden = false;
   }, theme);
   await masked(rig, '.rs-spinner', 'rs-spin');
-  await animation(rig, '.rs-save-pulse', 'rs-save-led', '0.5s');
+  await animation(rig, '.rs-save-pulse', 'ws-step-rot', '1s');
   await verifyStandalone(rig, ['.rs-spinner', '.rs-save-pulse']);
   await shot(rig, 'standalone-rig-' + theme + '.png');
   await rig.close();

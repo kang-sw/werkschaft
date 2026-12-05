@@ -231,7 +231,7 @@ async function checkChip(page, theme, compact) {
 
   // Clicking on the badge body places the caret at logical offset 0 (right after the pin).
   const badgeBox = await pin.locator('.vox-badge').boundingBox();
-  await page.mouse.click(badgeBox.x + badgeBox.width / 2, badgeBox.y + badgeBox.height / 2);
+  await (page.mouse ? page : page.page()).mouse.click(badgeBox.x + badgeBox.width / 2, badgeBox.y + badgeBox.height / 2);
   const selAfterClick = await page.evaluate(() => {
     const sel = window.getSelection();
     const ed = document.querySelector('#ctext + .wsc-editor');
@@ -247,7 +247,7 @@ async function checkChip(page, theme, compact) {
   assert.equal(selAfterClick.notBeforePin, true, label + ': caret never before child 0');
 
   // Typing inserts strictly after the pinned badge on line 1.
-  await page.keyboard.type('hello');
+  await (page.keyboard ? page : page.page()).keyboard.type('hello');
   const afterType = await page.evaluate(() => {
     const ed = document.querySelector('#ctext + .wsc-editor');
     const pinEl = ed.firstElementChild;
@@ -269,7 +269,7 @@ async function checkChip(page, theme, compact) {
 
   // Pressing Backspace at logical offset 0 removes ONLY the voice pin.
   await ed.evaluate(() => document.getElementById('ctext').setSelectionRange(0, 0));
-  await page.keyboard.press('Backspace');
+  await (page.keyboard ? page : page.page()).keyboard.press('Backspace');
   await pin.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.WsComposer.getVoiceInput()), false, label + ': Backspace@0 removes voiceInput');
   assert.equal(await page.evaluate(() => document.getElementById('ctext').value), 'hello', label + ': Backspace@0 preserves text after badge');

@@ -56,7 +56,7 @@
 .rhc-pill.perm { background: var(--wb-ph-perm); color: var(--wb-on-ph-perm); }
 .rhc-pill.end { background: color-mix(in srgb, var(--wb-muted) 65%, transparent); color: var(--wb-muted-fg); }
 .rhc-pill .i { width: 11px; height: 11px; }
-.rhc-dot, .rhc-live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; animation: ws-led-blink var(--Tslow) step-end infinite; }
+.rhc-dot, .rhc-live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; animation: ws-wave8 var(--T8) steps(8, end) infinite; }
 .rhc-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px 6px; padding-left: 31px; margin-top: -3px; min-width: 0; }
 .rhc-hname { font-size: 11px; font-weight: 700; color: var(--wb-muted-fg); flex: none; }
 .rhc-model { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 1px 7px; border-radius: 5px; background: var(--wb-wash); font: 600 11px/1.45 var(--wb-mono); color: var(--wb-fg); white-space: nowrap; }

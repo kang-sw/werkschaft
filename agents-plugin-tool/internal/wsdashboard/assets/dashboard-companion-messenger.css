@@ -179,7 +179,7 @@
 .ws-cm-status-dot[data-state="buzz"],
 .ws-cm-status-dot[data-state="approval"] {
   background: var(--wb-warn);
-  animation: ws-led-blink var(--Tslow) step-end infinite;
+  animation: ws-wave8 var(--T8) steps(8, end) infinite;
 }
 
 .ws-cm-status-dot[data-state="phone"],

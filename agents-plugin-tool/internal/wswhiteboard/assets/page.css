@@ -461,10 +461,8 @@ a { color: var(--wb-primary); }
 .wb-topic-hold:disabled { cursor: default; opacity: .45; }
 .wb-topic-hold:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 
-@keyframes ws-ring-chase { to { stroke-dashoffset: -80; } }
+@keyframes ws-ring-chase { to { stroke-dashoffset: -80; rotate: var(--ws-chase-rotation, 0deg); } }
 @keyframes ws-step-rot { to { transform: rotate(360deg); } }
-@keyframes ws-led-blink { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: .3; } }
-@keyframes ws-led-dim { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: .58; } }
 @keyframes ws-caret-blink { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes ws-edge-march { to { stroke-dashoffset: -12; } }
 @keyframes ws-block-0 { 0%, 24.9% { opacity: 1; } 25%, 100% { opacity: .24; } }
@@ -483,10 +481,20 @@ a { color: var(--wb-primary); }
   .ws-spin-blocks > i { animation-play-state: paused !important; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ws-spin-blocks > i { animation-play-state: paused !important; }
-}
-
 .history-gap:not([data-loading]) .ws-spin-blocks { display: none; }
 .history-gap:not([data-loading]) .ws-spin-blocks > i { animation: none !important; }
 .topic[data-wb-offwindow] .ws-spin-blocks > i, .topic[data-wb-virtual] .ws-spin-blocks > i { animation-play-state: paused !important; }
+
+:root { --ws-sp8: conic-gradient(
+    color-mix(in srgb, currentColor 12%, transparent) 0 36deg, transparent 36deg 45deg,
+    color-mix(in srgb, currentColor 24%, transparent) 45deg 81deg, transparent 81deg 90deg,
+    color-mix(in srgb, currentColor 36%, transparent) 90deg 126deg, transparent 126deg 135deg,
+    color-mix(in srgb, currentColor 50%, transparent) 135deg 171deg, transparent 171deg 180deg,
+    color-mix(in srgb, currentColor 64%, transparent) 180deg 216deg, transparent 216deg 225deg,
+    color-mix(in srgb, currentColor 78%, transparent) 225deg 261deg, transparent 261deg 270deg,
+    color-mix(in srgb, currentColor 90%, transparent) 270deg 306deg, transparent 306deg 315deg,
+    currentColor 315deg 351deg, transparent 351deg 360deg); }
+@keyframes ws-wave8 { 0%, 100% { opacity: .38; animation-timing-function: step-end; } 12.5% { opacity: .55; animation-timing-function: step-end; } 25% { opacity: .75; animation-timing-function: step-end; } 37.5% { opacity: .92; animation-timing-function: step-end; } 50% { opacity: 1; animation-timing-function: step-end; } 62.5% { opacity: .92; animation-timing-function: step-end; } 75% { opacity: .75; animation-timing-function: step-end; } 87.5% { opacity: .55; animation-timing-function: step-end; } }
+/* step-end at each authored stop prevents subdividing eight frames into 64. */
+@keyframes ws-eq8 { 0.0% { background-size: 2px 35%, 2px 80%, 2px 55%; animation-timing-function: step-end; } 12.5% { background-size: 2px 60%, 2px 55%, 2px 40%; animation-timing-function: step-end; } 25.0% { background-size: 2px 90%, 2px 40%, 2px 35%; animation-timing-function: step-end; } 37.5% { background-size: 2px 65%, 2px 35%, 2px 60%; animation-timing-function: step-end; } 50.0% { background-size: 2px 45%, 2px 60%, 2px 90%; animation-timing-function: step-end; } 62.5% { background-size: 2px 80%, 2px 90%, 2px 65%; animation-timing-function: step-end; } 75.0% { background-size: 2px 55%, 2px 65%, 2px 45%; animation-timing-function: step-end; } 87.5% { background-size: 2px 40%, 2px 45%, 2px 80%; animation-timing-function: step-end; } }
+@keyframes ws-shimmer8 { from { background-position: 200% 0; } to { background-position: -200% 0; } }

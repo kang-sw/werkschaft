@@ -163,8 +163,8 @@
    drawer handle's direct replacement */
 #bgal .gal-dot.sys[data-sys="workpanel"] { position: relative; }
 :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait { color: var(--wb-perm-ink); background: color-mix(in srgb, var(--wb-ph-perm) 22%, transparent); }
-:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after { content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ph-perm); box-shadow: 0 0 0 2px var(--wb-card); animation: ws-led-blink var(--Tslow) step-end infinite; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after { animation: none; } }
+:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after {  content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-ph-perm); box-shadow: 0 0 0 2px var(--wb-card); background: conic-gradient(currentColor 0 90deg, color-mix(in srgb, currentColor 22%, transparent) 90deg); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px)); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px)); border: 0; border-radius: 50%; animation: ws-ring-chase var(--T8, 1s) steps(8, end) infinite; pointer-events: none;  color: var(--wb-ph-perm); --ws-chase-rotation: 360deg; }
+@media (prefers-reduced-motion: reduce) { :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after {  animation: none;  --ws-chase-rotation: 360deg; } }
 
 @container wp (max-width: 539px) {
   .wp-head { padding: 5px 10px; }
@@ -195,5 +195,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .wp-act-btn:disabled .wp-ic,
-  :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after { animation-play-state: paused !important; }
+  :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after {  animation-play-state: paused !important;  --ws-chase-rotation: 360deg; }
 }

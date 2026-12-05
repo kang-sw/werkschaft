@@ -120,7 +120,7 @@
 .wob-card-acts .wob-btn { min-height: 30px; padding: 0 13px; font-size: 12.5px; }
 .wob-attempt { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow); }
 .wob-attempt-text { margin: 0; font-size: 12.5px; line-height: 1.45; }
-.wob-attempt-text::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--wb-warn); animation: ws-led-blink var(--Tslow) step-end infinite; }
+.wob-attempt-text::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--wb-warn); background: var(--ws-sp8); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border: 0; border-radius: 50%; animation: ws-step-rot var(--T8, 1s) steps(8, end) infinite;  color: var(--wb-warn);}
 .wob-paste { display: flex; gap: 6px; }
 .wob-input { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--wob-wash-hi);
   color: var(--wb-fg); font: 500 12.5px/1 var(--wb-mono, ui-monospace, monospace); }
@@ -228,7 +228,7 @@
 
 /* ---- Setup 3: tour and closing card ------------------------------------------ */
 .wob-tour-status { display: flex; align-items: center; gap: 10px; margin: 0; padding: 12px 14px; border-radius: var(--wb-radius, 12px); background: var(--wob-pri-wash); font-size: 13.5px; }
-.wob-pulse { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--wb-primary); animation: ws-led-blink var(--Tslow) step-end infinite; }
+.wob-pulse { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--wb-primary); background: var(--ws-sp8); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border: 0; border-radius: 50%; animation: ws-step-rot var(--T8, 1s) steps(8, end) infinite;  color: var(--wb-primary);}
 .wob-tour-status .wob-chip { margin-left: auto; }
 .wob-tour-start { min-height: 40px; padding: 0 22px; font-size: 14px; }
 .wob-mini { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px 20px; border-radius: var(--wb-radius, 12px);
