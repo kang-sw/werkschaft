@@ -1045,6 +1045,10 @@
       } catch (err) {}
     }
 
+    if (ACTIVE_VOICE_STATES[prev] && next === "idle" && this._isOpen &&
+        !this._el.contains(this._doc.activeElement)) {
+      this._focusEditor(false);
+    }
     this._syncHasText();
     if (prev !== next && typeof this._hooks.onVoiceStateChange === "function") {
       this._hooks.onVoiceStateChange(next, this._target);
@@ -1226,10 +1230,16 @@
       target: target,
       onStateChange: function (st) {
         if (!self._isOpen || self._target !== target) return;
-        if (st === "recording") {
-          self._voiceInput = true;
+        if (vHandle && typeof vHandle.isEligible === "function") {
+          self._voiceEligible = !!vHandle.isEligible();
+          self._el.setAttribute("data-no-voice", self._voiceEligible ? "0" : "1");
         }
         self._setVoiceUi(st);
+      },
+      onEligibilityChange: function (eligible) {
+        if (!self._isOpen || self._target !== target) return;
+        self._voiceEligible = !!eligible;
+        self._el.setAttribute("data-no-voice", self._voiceEligible ? "0" : "1");
       },
       onVoiceInput: function (on) {
         if (!self._isOpen || self._target !== target) return;
@@ -1237,7 +1247,7 @@
       },
       onTranscript: function (info) {
         if (!self._isOpen || self._target !== target) return;
-        if (!info || info.text === undefined || String(info.text).trim()) {
+        if (info && String(info.text || "").trim()) {
           self._voiceInput = true;
         }
         self._syncTextAndGrow();
@@ -1416,6 +1426,14 @@
 
   BoardPopupComposer.prototype.getElement = function () {
     return this._el;
+  };
+
+  BoardPopupComposer.prototype.getEditorHandle = function () {
+    return this._editorHandle;
+  };
+
+  BoardPopupComposer.prototype.getImagesContainer = function () {
+    return this._imgsEl;
   };
 
   BoardPopupComposer.prototype.getTextarea = function () {

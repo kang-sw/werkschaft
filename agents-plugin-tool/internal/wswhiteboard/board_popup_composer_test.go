@@ -464,20 +464,22 @@ const boardPopupNodeCases = `
   // 5. Switch target voice cancellation & Escape ordering & Mod+Enter vs Mod+Shift+Enter
   var voiceEvents = [];
   var mockVoiceState = "idle";
+  var mockVoiceEligible = true;
+  var voiceCallbacks;
   var steerCalls = [];
   a.close("test");
   assertEq("scroll+resize detached on close", win.listenerCount("scroll") === 0 && win.listenerCount("resize") === 0, true);
 
   a.setHooks({
     attachVoice: function (_ta, _mic, cb) {
+      voiceCallbacks = cb;
       return {
-        isEligible: function () { return true; },
+        isEligible: function () { return mockVoiceEligible; },
         getState: function () { return mockVoiceState; },
         toggle: function () {
           if (mockVoiceState === "idle") {
             mockVoiceState = "recording";
             cb.onStateChange("recording");
-            cb.onVoiceInput(true);
           } else {
             mockVoiceState = "idle";
             cb.onStateChange("idle");
@@ -497,8 +499,29 @@ const boardPopupNodeCases = `
   a.open({ key: "topic:One", title: "One", anchorEl: trg1, onClose: function (st) { nextCloseCalls.push(st); } });
   assertEq("eligible voice sets data-no-voice=0", a.getElement().getAttribute("data-no-voice"), "0");
   a.getElement().querySelector(".bpc-mic").dispatch("click");
+  assertEq("recording alone does not set voiceInput", a.getVoiceInput(), false);
+  doc.activeElement = doc.body;
+  a.cancelVoice({ discardLast: true });
+  assertEq("cancelled recording does not set voiceInput", a.getVoiceInput(), false);
+  assertEq("cancel restores editor focus", doc.activeElement === a.getTextarea(), true);
+  voiceEvents = [];
+  mockVoiceEligible = false;
+  voiceCallbacks.onEligibilityChange(false);
+  assertEq("late ineligible hides mic", a.getElement().getAttribute("data-no-voice"), "1");
+  mockVoiceEligible = true;
+  voiceCallbacks.onEligibilityChange(true);
+  assertEq("late eligible reveals mic", a.getElement().getAttribute("data-no-voice"), "0");
+  mockVoiceEligible = false;
+  voiceCallbacks.onStateChange("idle");
+  assertEq("state change rechecks eligibility", a.getElement().getAttribute("data-no-voice"), "1");
+  mockVoiceEligible = true;
+  a.getElement().querySelector(".bpc-mic").dispatch("click");
+  voiceCallbacks.onTranscript({ text: "" });
+  voiceCallbacks.onTranscript();
+  assertEq("empty transcripts do not set voiceInput", a.getVoiceInput(), false);
+  voiceCallbacks.onTranscript({ text: "Dictated part" });
   a.setValue("Dictated part");
-  assertEq("active recording sets voiceInput", a.getVoiceInput(), true);
+  assertEq("committed transcript sets voiceInput", a.getVoiceInput(), true);
 
   // Switch while recording cancels voice with discardLast: true before opening topic:Two
   a.open({ key: "topic:Two", title: "Two", anchorEl: trgEmpty });
