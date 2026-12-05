@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 49e0c00670500c51
 sage-review-completeness-reviewed: 49e0c00670500c51
+completed: 2026-12-06
 ---
 
 # Two-layer insights: zero-token static dashboard and on-demand personal HTML report gallery
@@ -851,3 +852,8 @@ Not done (minor, outside this ticket's decisions):
   tile, and a headline/body persona split.
 - In a Full file, the in-page Shareable checkbox only previews. The
   server-side Shareable download is clean.
+
+
+## Resolution (2026-12-06)
+
+Two-layer Insights landed: Layer 1 RAM dashboard, static + grounded LLM HTML reports with gallery/viewer, /insights composer command; lite review findings fixed.
