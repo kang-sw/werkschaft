@@ -1,3 +1,4 @@
+import { runInitSync } from './init-tasks.ts';
 import { DEG, TAU, clamp, lerp, smoothstep, smax, mulberry32, createNoise2D, fbm2D, ridged2D } from './math-utils.ts';
 import type { Vec3 } from './types.ts';
 export const GRASS_COUNTS = Object.freeze({
@@ -218,6 +219,9 @@ export function createAlpineHeightfield() {
 // Shared GLSL Noise, Organic Lake Contour & Unified Wind Wave
 // ---------------------------------------------------------------------------
 export function buildTerrainMesh(gl: WebGL2RenderingContext, hf: AlpineHeightfield) {
+  return runInitSync(buildTerrainMeshSteps(gl, hf));
+}
+export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHeightfield) {
   const NA = 340;
   const WARP = 0.44;
   const th = new Float64Array(NA + 1);
@@ -252,6 +256,7 @@ export function buildTerrainMesh(gl: WebGL2RenderingContext, hf: AlpineHeightfie
       pos[o * 3 + 2] = z;
       hgt[o] = h;
     }
+    if (i % 8 === 7 || i === NR - 1) yield 'meadow terrain heights';
   }
 
   const nor = new Float32Array(nv * 3);
@@ -282,6 +287,7 @@ export function buildTerrainMesh(gl: WebGL2RenderingContext, hf: AlpineHeightfie
       const avg = (hgt[ia * NC + j]! + hgt[ib * NC + j]! + hgt[i * NC + ja]! + hgt[i * NC + jb]!) * 0.25;
       ao[o] = clamp(1 - ((avg - hgt[o]!) / Math.max(sp, 0.6)) * 1.45, 0.36, 1);
     }
+    if (i % 16 === 15 || i === NR - 1) yield 'meadow terrain normals';
   }
 
   const idx = new Uint32Array((NR - 1) * NA * 6);
@@ -294,6 +300,7 @@ export function buildTerrainMesh(gl: WebGL2RenderingContext, hf: AlpineHeightfie
     }
   }
 
+  yield 'meadow terrain indices';
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   const vboPos = gl.createBuffer();

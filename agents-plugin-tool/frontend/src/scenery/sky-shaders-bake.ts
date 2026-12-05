@@ -569,6 +569,7 @@ export const SHADOW_FRAGMENT = `#version 300 es
 ${FIELD}
 uniform vec3 uSunW;
 uniform vec4 uShadowK;
+uniform float uShadowExtentM;
 uniform vec4 uSeedG;
 uniform vec4 uSeedB;
 
@@ -600,7 +601,7 @@ void main() {
   float m = textureLod(uNoise, vec3(uv.x + uSeedOffset.x * 0.6, 0.71, uv.y + uSeedOffset.z * 0.6), 2.0).b;
   float blob = smoothstep(0.50, 0.22, w + (fine - 0.5) * 0.30) * smoothstep(0.40, 0.60, m);
   float tR = 1.0 - 0.80 * blob * uShadowK.x;
-  float tG = exp(-slabDepth(uv * 4000.0, uSeedG, sdir, run, sy) * uShadowK.y);
-  float tB = exp(-slabDepth(uv * 4000.0, uSeedB, sdir, run, sy) * uShadowK.z);
+  float tG = exp(-slabDepth(uv * uShadowExtentM, uSeedG, sdir, run, sy) * uShadowK.y);
+  float tB = exp(-slabDepth(uv * uShadowExtentM, uSeedB, sdir, run, sy) * uShadowK.z);
   outColor = vec4(tR, tG, tB, 1.0);
 }`;

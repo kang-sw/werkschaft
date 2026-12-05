@@ -6,11 +6,15 @@ const origin = new URL(login).origin;
 // A settled state is established by the caller. This observation window counts
 // callbacks (not elapsed rendering performance) without requesting a frame.
 async function idle(frame) {
-  assert.equal(await frame.evaluate(() => new Promise(resolve => {
-    const original = window.requestAnimationFrame; let calls = 0;
-    window.requestAnimationFrame = fn => original.call(window, t => {calls++; fn(t);});
-    setTimeout(() => {window.requestAnimationFrame = original; resolve(calls);}, 250);
-  })), 0, 'idle document schedules no animation callbacks');
+  const sample=await frame.evaluate(() => new Promise(resolve => {
+    const original = window.requestAnimationFrame; let calls = 0; const stacks=[];
+    window.requestAnimationFrame = fn => {
+      const stack=new Error().stack;
+      return original.call(window, t => {calls++;stacks.push(stack);fn(t);});
+    };
+    setTimeout(() => {window.requestAnimationFrame = original; resolve({calls,stacks});}, 250);
+  }));
+  assert.equal(sample.calls, 0, 'idle document schedules no animation callbacks: '+sample.stacks.join('\n'));
 }
 (async () => {
   const browser = await chromium.launch({headless:true,
@@ -49,14 +53,15 @@ async function idle(frame) {
       for(const child of document.body.children) { if(child.tagName!=='SCRIPT') child.style.display='none'; }
       const host=document.createElement('div'); host.className='gal-plus'; host.setAttribute('data-active','');
       Object.assign(host.style,{position:'fixed',inset:'0',display:'flex',alignItems:'center',justifyContent:'center'});
+      document.body.style.minHeight='100vh';
       document.body.append(host);
       window.weatherPayloads=[]; window.cardClicks=0;
       window.weatherLauncher=WsGalLaunch.attach({host,t:k=>k,icon:()=>'',tools:[{id:'probe',label:'Probe card',run:ctx=>{window.cardClicks++;ctx.done();}}],
         loadScenery:async url=>{
           const mod=await import(url);
           return {mount:options=>{
-            const registry={...mod.defaultGroundRegistry,create:(id,gl)=>{
-              const ground=mod.defaultGroundRegistry.create(id,gl), update=ground.update;
+            const registry={...mod.defaultGroundRegistry,createAsync:async (id,gl,tasks)=>{
+              const ground=await mod.defaultGroundRegistry.createAsync(id,gl,tasks), update=ground.update;
               ground.update=(t,dt,env)=>{window.weatherEnvironment=JSON.parse(JSON.stringify(env));update?.call(ground,t,dt,env);};
               return ground;
             }};
@@ -197,6 +202,10 @@ async function idle(frame) {
     await onboardingPage.waitForFunction(()=>document.querySelector('#workflow-settings-card > iframe')?.src.includes('section=appearance'));
     await launcherPage.bringToFront();
     await launcher.evaluate(()=>document.querySelector('.gal-plus').setAttribute('inert',''));
+    // Inert is observed asynchronously. Establish suspension before measuring
+    // steady-state idle.
+    await launcher.waitForFunction(()=>document.querySelector('.gal-plus').hasAttribute('data-scenery-paused') &&
+      document.querySelector('.gl-scenery-bg').hidden && document.querySelector('.gl-weather-hint').hidden);
     await idle(launcher);
     await launcher.evaluate(()=>{document.querySelector('.gal-plus').removeAttribute('inert');window.weatherLauncher.dispose();});
     assert.deepEqual(errors,[]);
@@ -223,14 +232,15 @@ async function idle(frame) {
         for(const child of document.body.children) { if(child.tagName!=='SCRIPT') child.style.display='none'; }
         const host=document.createElement('div'); host.className='gal-plus'; host.setAttribute('data-active','');
         Object.assign(host.style,{position:'fixed',inset:'0',display:'flex',alignItems:'center',justifyContent:'center'});
+        document.body.style.minHeight='100vh';
         document.body.append(host);
         window.utcPayloads=[];
         window.utcLauncher=WsGalLaunch.attach({host,t:k=>k,icon:()=>'',tools:[],
           loadScenery:async url=>{
             const mod=await import(url);
             return {mount:options=>{
-              const registry={...mod.defaultGroundRegistry,create:(id,gl)=>{
-                const ground=mod.defaultGroundRegistry.create(id,gl), update=ground.update;
+              const registry={...mod.defaultGroundRegistry,createAsync:async (id,gl,tasks)=>{
+                const ground=await mod.defaultGroundRegistry.createAsync(id,gl,tasks), update=ground.update;
                 ground.update=(t,dt,env)=>{window.utcEnvironment=JSON.parse(JSON.stringify(env));update?.call(ground,t,dt,env);};
                 return ground;
               }};

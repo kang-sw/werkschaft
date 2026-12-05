@@ -1,3 +1,4 @@
+import { studioImageViewer } from "./image-viewer.ts";
 import { createStudioAuthoringController } from "./authoring-controller.ts";
 import { renderAuthoringTimeline } from "./authoring-timeline.ts";
 import { mountStudioInspectorPanel } from "./inspector-panel.ts";
@@ -15,7 +16,7 @@ import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
 import type { GizmoDrag, GizmoEdit, GizmoSlot } from "./gizmo.ts";
 import { createWorkspaceContext } from "./context.ts";
 import { mountStudioContextChip } from "./studio-context-chip.ts";
-import { createCaptureEvaluator } from "./capture-evaluator.ts";
+import { createWorkspaceCaptureEvaluator } from "./workspace-capture.ts";
 import { mountStudioCapture } from "./capture-controller.ts";
 import type { StudioTweak } from "./context.ts";
 import { applyStudioPreview, parseStudioPreview } from "./preview.ts";
@@ -198,7 +199,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const chip = mountStudioContextChip(() => reporter.snapshot());
   const captures = mountStudioCapture(S, { replyId: () => studioReplyId,
     prepare: async () => { assertIdle(); await eventWork; await context(); },
-    evaluator: () => createCaptureEvaluator(S, () => { refresh(); pose(); }), captured: chip.captured, error: showError });
+    evaluator: () => createWorkspaceCaptureEvaluator(S, { refresh, pose }), captured: chip.captured, error: showError });
   mountStudioToolbar(S, { transform: authoring.transform, pose: authoring.poseAction, key: authoring.key });
 
   function begin() {
@@ -744,6 +745,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== frame?.contentWindow) return;
+    if (studioImageViewer(event, frame?.contentWindow, location.origin, (window as Window & { WsWhiteboardViewer?: { open(image: unknown): boolean } }).WsWhiteboardViewer)) return;
     if (hostAction(event.data, ack => frame?.contentWindow?.postMessage(ack, location.origin))) return;
     const data = event.data as Record<string, unknown> | null; if (!data) return;
     if (data.wsCompanionCompact === "before-send" && typeof data.reqId === "string") {

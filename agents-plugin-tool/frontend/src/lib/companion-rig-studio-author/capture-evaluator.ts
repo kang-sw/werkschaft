@@ -11,7 +11,7 @@ export function createCaptureEvaluator(S: StudioBridge, restore: () => void,
   let evaluate: (t: number) => void, durationSec: number, loop = false, loopEndSec: number | undefined;
   if (item.kind === "clip-v2" && asset && stage.applyClipV2) {
     durationSec = Math.max(.1, asset.duration || 2); loop = asset.loop !== null && asset.loop !== false;
-    if (Array.isArray(asset.loop)) loopEndSec = asset.loop[1];
+    if (Array.isArray(asset.loop)) loopEndSec = asset.loop[1] / 1000;
     evaluate = t => stage.applyClipV2!(asset, t, 0);
   } else if (item.kind === "vrma" && item.vrmaLoaded && stage.seekVrma && stage.getVrmaDuration) {
     durationSec = stage.getVrmaDuration(); loop = !!S.state.vrmaPreviewLoop;

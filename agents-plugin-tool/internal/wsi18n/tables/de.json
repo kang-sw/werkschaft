@@ -6696,5 +6696,9 @@
   "js.companion.remote.cancel": "Abbrechen",
   "js.companion.remote.hint": "Remote-Chat → Serve öffnen, um eine Verbindung herzustellen und ein Gerät zu koppeln.",
   "js.companion.remote.error": "Remote-Chat konnte nicht aktualisiert werden. Erneut versuchen.",
-  "js.companion.remote.dismiss": "Schließen"
+  "js.companion.remote.dismiss": "Schließen",
+  "js.remote.text.연결됨": "Verbunden",
+  "js.remote.text.재연결 중": "Verbindung wird wiederhergestellt",
+  "js.remote.text.연결 끊김": "Getrennt",
+  "js.remote.text.재연결": "Neu verbinden"
 }

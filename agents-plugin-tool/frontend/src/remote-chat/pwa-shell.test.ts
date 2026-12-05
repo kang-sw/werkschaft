@@ -1,3 +1,5 @@
+import { watchConnectionRecovery } from "./recovery.ts";
+import { FakeTimers } from "./recovery-fixtures.test.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, existsSync } from "node:fs";
@@ -77,7 +79,10 @@ test("push payload never reaches lock screen and click focuses or opens scoped a
 test("mobile bootstrap clears loading content before mounting, reconnects on focus/visibility, and cleans up", async () => {
   const source = readFileSync(new URL("../remote-chat.ts", import.meta.url), "utf8");
   const code = transformSync(source, { loader: "ts", format: "esm", target: "es2022" }).code.replace(/^export \*.*$/gm, "").replace(/^import .*?;$/gms, "").replace(/export \{[^}]*\};?/gs, "").replace(/export /g, "");
-  let connects = 0, focuses = 0, disconnects = 0;
+  let connects = 0, focuses = 0, probes = 0;
+  const timers = new FakeTimers();
+  class RemoteAdapter { probeOrReconnect() { probes++; } }
+  const adapter = new RemoteAdapter();
   const listeners = new Map<string, (event: any) => void>(); const subscribers: any[] = [];
   const document = { location: { href: "https://example.org/remote/?focus=latest" }, visibilityState: "visible",
     defaultView: { navigator: { serviceWorker: { addEventListener: (name: string, fn: any) => listeners.set(name, fn), removeEventListener: (name: string) => listeners.delete(name) } } },
@@ -86,14 +91,15 @@ test("mobile bootstrap clears loading content before mounting, reconnects on foc
   class Broker {
     ready = Promise.resolve();
     listHosts() { return [{ host_id: "remote" }]; }
-    getAdapter() { return { isLocal: false, disconnect() { disconnects++; } }; }
+    getAdapter() { return adapter; }
     listConversations() { return [{}]; }
     subscribe(fn: any) { subscribers.push(fn); return () => {}; }
     async connect() { connects++; }
     close() {}
   }
   const container = { ownerDocument: document, textContent: "Loading Werkschaft Remote…" };
-  const context = { URL, navigator: {}, RemoteChatBroker: Broker,
+  const context = { URL, navigator: {}, RemoteChatBroker: Broker, RemoteRelayHostAdapter: RemoteAdapter,
+    watchConnectionRecovery: (doc: Document, win: Window, recover: () => void) => watchConnectionRecovery(doc, win, recover, timers),
     mountRemoteChat: (element: typeof container) => {
       assert.equal(element, container); assert.equal(element.textContent, "", "the mounted shell replaces the loading text");
       return { focusLatestUnread() { focuses++; }, destroy() {} };
@@ -104,9 +110,9 @@ test("mobile bootstrap clears loading content before mounting, reconnects on foc
   assert.equal(connects, 1); assert.equal(focuses, 1);
   subscribers.forEach((fn) => fn({ type: "adapter", hostId: "remote", event: { type: "state", state: "reconnecting" } }));
   listeners.get("message")!({ data: { type: "remote_focus_latest" } });
-  assert.equal(connects, 2); assert.equal(focuses, 2); assert.equal(disconnects, 1);
-  listeners.get("visibilitychange")!({}); assert.equal(connects, 3);
-  document.visibilityState = "hidden"; listeners.get("visibilitychange")!({}); assert.equal(connects, 3);
+  assert.equal(connects, 1); assert.equal(focuses, 2); assert.equal(probes, 1);
+  listeners.get("visibilitychange")!({}); timers.advance(300); assert.equal(probes, 2);
+  document.visibilityState = "hidden"; listeners.get("visibilitychange")!({}); timers.advance(300); assert.equal(probes, 2);
   view.destroy(); assert.equal(listeners.size, 0);
 });
 

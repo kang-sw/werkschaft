@@ -219,6 +219,15 @@ async function saveShot(page, name) {
     await studioPage.bringToFront();
     for (const theme of ['dark', 'light']) {
       await studioPage.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme);
+      await studioPage.evaluate(() => {
+        const frame = document.querySelector('iframe');
+        window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source: frame.contentWindow,
+          data: { wsImageViewer: 'open', requestId: 1, image: { src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' } } }));
+      });
+      await studioPage.locator('.wbv:not([hidden])').waitFor();
+      assert.deepEqual(await studioPage.locator('.wbv').boundingBox(), { x: 0, y: 0, width: 1440, height: 900 });
+      await studioPage.keyboard.press('Escape');
+      await studioPage.locator('.wbv[hidden]').waitFor({ state: 'attached' });
       const pipStyles = await studioPage.evaluate(() => {
         const styles = id => getComputedStyle(document.getElementById(id));
         const card = styles('pipCard');
@@ -237,6 +246,7 @@ async function saveShot(page, name) {
           bodyBorderBottom: body.borderBottomColor,
           viewWidth: view.width,
           viewHeight: view.height,
+          viewAspectRatio: view.aspectRatio,
           viewRadius: view.borderRadius,
           viewRect: {
             left: viewRect.left,
@@ -264,12 +274,13 @@ async function saveShot(page, name) {
       assert.equal(pipStyles.bodyBorderRight, chrome);
       assert.equal(pipStyles.bodyBorderBottom, chrome);
       assert.equal(pipStyles.viewWidth, '160px');
-      assert.equal(pipStyles.viewHeight, '138px');
+      const [aspectW, aspectH] = pipStyles.viewAspectRatio.split('/').map(Number);
+      assert.ok(Math.abs(parseFloat(pipStyles.viewHeight) - 160 * aspectH / aspectW) < 1, 'PiP keeps the selected slot aspect ratio');
       assert.equal(pipStyles.viewRadius, '0px');
       assert.equal(pipStyles.viewRect.left, pipStyles.bodyRect.left + pipStyles.bodyRect.clientLeft);
       assert.equal(pipStyles.viewRect.top, pipStyles.bodyRect.top);
       assert.equal(pipStyles.viewRect.width, pipStyles.bodyRect.clientWidth);
-      assert.equal(pipStyles.viewRect.height, pipStyles.bodyRect.clientHeight);
+      assert.ok(Math.abs(pipStyles.viewRect.height - pipStyles.bodyRect.clientHeight) < 1, 'fractional aspect-ratio height fills the PiP body');
       assert.equal(pipStyles.bodyBoxSizing, 'border-box');
       assert.equal(pipStyles.cardOverflow, 'hidden');
       for (const slot of ['220', '240', '360']) {

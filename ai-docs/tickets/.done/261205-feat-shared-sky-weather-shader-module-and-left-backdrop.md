@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 13caeb862a552753
 sage-review-completeness-reviewed: 13caeb862a552753
+completed: 2026-12-05
 ---
 
 # Shared Sky, Cloud, and Weather Shader Module for Companion Backdrop and Pinned Gallery
@@ -155,6 +156,17 @@ Refactor `agents-plugin-tool/frontend/src/scenery/` so its sky, GPU-baked cloud 
    - Unit tests (`scenery/sky-profile.test.ts`, `scenery/sky-base.test.ts`, `scenery/scenery-host.test.ts`, `scenery/runtime-blend.test.ts`, `testdata/gallery-launch.test.cjs`) verifying `full` vs `rail-compact` dimensions, `texelRad`, `enabledLayers: ["cirrus"]` skipping non-cirrus FBO/texture allocation and bake scheduling with safe fallback bindings, deterministic VRAM budget (`<= 12 MiB` including 3D noise texture for `rail-compact` ground), `SkyEnvironmentFrame` + analytical moon `keyDir`/`keyCol` invariants across all 7 weather states × 4 seasons × 4 times of day, Right `30 <-> 6 FPS` idle downshift and hold triggers (parallax, transition, precipitation), zero per-frame DOM attribute writes, and `WsWeatherFeed` single-fetch / `BroadcastChannel` / OFF=0-fetch behavior.
    - Update `gallery-launch.browser.cjs` and `gallery-dock.browser.cjs` to read the non-DOM frame counter and verify zero regression on Right Pinned Gallery (`meadow` and `neutral`) in Chromium.
 
+### Result (d152d53e) - 2026-12-05
+
+- **Landed:**
+  - Added `agents-plugin-tool/frontend/src/scenery/sky-profile.ts` defining `full` and `rail-compact` quality profiles (`512×128`–`1024×256`, doubled `texelRad`, `128×128` shadow, `32^3` 3D noise, `burstTiles: 1`, `maxFadesPerFrame: 2`, `precipCount: 900`), scene-level `enabledLayers` descriptors (`GROUND_ENABLED_LAYERS`, `ABOVE_CLOUD_SEA_ENABLED_LAYERS`), and deterministic VRAM accounting (`full` ~42.14 MiB vs `rail-compact` ground ~10.39 MiB, 75.3% reduction; `cirrus`-only ~1.14 MiB).
+  - Parameterized `sky-base.ts`, `sky-gl.ts`, `sky-bake-setup.ts`, `sky-draw.ts`, `sky-shaders-bake.ts` (`uShadowExtentM`), and `sky-shaders-contract.ts` (`uMoonDir`, `uMoonColor`, `uCloudDeckEnabled`) to skip FBO/texture allocation and bake scheduling for disabled layers, suppress the procedural low-altitude cloud deck when `cirrus`-only, and avoid holding `isTransitioning()` for ambient slow-morph fades (`e84d39df`, `3f2464c0`, `a7630400`, `d152d53e`).
+  - Added analytical night moon lighting (`computeMoonLighting`), cloud-occluded lunar disc/halo, and read-only `SkyEnvironmentFrame` (`getEnvironmentFrame()`) across all 7 weathers × 4 seasons × 4 ToDs.
+  - Updated `scenery-host.ts` to cache viewport dimensions via `ResizeObserver`, remove per-frame `data-scenery-frames` DOM writes in favor of non-DOM `getStats()` / `canvas.__wsSceneryStats` (keeping on-change `data-scenery-seed`/`data-scenery-archetype`), and implement `30 <-> 6 FPS` idle cadence with 5s timeout, `isIdle` hook, and parallax/transition/precipitation holds (`ccd02eb1`).
+  - Extracted classic `agents-plugin-tool/internal/wsdashboard/assets/dashboard-weather-feed.js` (`window.WsWeatherFeed`, `window.top` sharing, single `/api/weather/state` flight, `BroadcastChannel`/`storage` invalidation, error null-fallback) wired in `pages.go` and consumed by `gal-launch-weather.js` (`ccd02eb1`, `e90c48f7`).
+- **Verification:** `npm run verify` (1,058 passed, 2 skipped, 0 failed), `node build.mjs --check` (30 bundles), `gallery-launch.test.cjs` (33 passed), `TestDashboardAssetSourceAssembly`, `TestGalleryModel`, `TestGalleryBrowser`, `TestGalleryLaunchBrowser` (including `gallery-dock.browser.cjs`), and `TestWeatherBrowser` all passed.
+- **Decisions:** Tracked burst-promoted fades (`burstFade[]`) separately from ambient slow-morph fades so calm idle skies downshift to 6 FPS (`a7630400`); gated `sampleBakedSkyRGBA` low-altitude procedural deck on `uCloudDeckEnabled` per `code-review-lite` (`d152d53e`).
+
 ### Phase 2: Integrate Shared Sky/Weather Core into Left Companion Terrestrial Scenes
 
 Wire all 5 Left Companion terrestrial scenes (`cloud`, `ocean`, `meadow`, `city`, `forest`) in `agents-plugin-tool/frontend/src/companion-stage/` to consume the shared `rail-compact` sky/cloud/weather core while keeping every scene's independent portrait foreground/terrain and preserving `midwater`, `earth`, `colosseum`, `moraine`, and `window-geometry.ts` untouched:
@@ -172,3 +184,18 @@ Wire all 5 Left Companion terrestrial scenes (`cloud`, `ocean`, `meadow`, `city`
    - Confirm via `git diff` that `companion-scene*` (Colosseum, Moraine) and `companion-stage/window-geometry.ts` have zero edits, and every touched/added covered source file stays `< 40,960 B` with LF-only line endings.
    - Unit tests (`companion-stage-window.test.ts`, `companion-stage/cadence.test.ts`, plus weather-feed bridge tests) for scene dispatch routing (including `cloud` `["cirrus"]`-only vs ground 5-layer allocation), `midwater`/`earth` isolation, default-OFF calendar season blending, weather-state fallback, single shared `/api/weather/state` fetch across Left + Right, and GL resource disposal on scene switches (`cloud` ↔ `ocean` ↔ `colosseum` ↔ `moraine` ↔ `off`).
    - Chromium visual & performance verification with BOTH Left Companion backdrop (`240×280` / `1:2` / `1:3`) and Right Pinned Gallery active simultaneously: verify zero WebGL/console errors, rail scroll-shear horizon lock, `cloud` above-cloud-sea deck + cirrus upper sky + aurora attenuation, night moon disc & moonlit ocean glitter, weather & default-OFF season harmony across `cloud`/`ocean`/`meadow`/`city`/`forest`, active vs idle frame throttling on both hosts, and unchanged `midwater`/`earth`/`colosseum`/`moraine` captures.
+
+### Result (d152d53e) - 2026-12-05
+
+- **Landed:**
+  - Added `agents-plugin-tool/frontend/src/companion-stage/sky-adapter.ts` and `sky-precip.ts`, and integrated `renderer.ts`, `shader-sky.ts`, `shader-meadow.ts`, `shader-city.ts`, `shader-forest.ts`, and `companion-stage-window.ts` (`dac35dd8`, `d152d53e`).
+  - Routed `ocean`/`meadow`/`city`/`forest` through `rail-compact` 5-layer ground profile and `cloud` through `rail-compact` `['cirrus']`-only profile (preserving `FRAG_CLOUD`'s distant mountains, 7-slice downward cloud deck, crepuscular shafts, and overcast-attenuated night aurora while suppressing the low overhead deck), with strict zero-allocation isolation and disposal on `midwater`/`earth`.
+  - Implemented the `+Z -> -Z` ray/light adapter (`sampleStageSkyLinear`, `stageSunDir`, `stageMoonDir`) graded through Left's single `finish()` pass, baked cloud reflections + moonlit glitter on `ocean`, Left-projected `finish()`-compatible precipitation (`sky-precip.ts`, depth-safe on depthless `ocean`, dry on `cloud`), and default-OFF calendar season tint/snow via `evaluateRuntimeBlend`.
+  - Connected `dashboard-companion-stage-window.js` to `window.WsWeatherFeed` gated by measured stage visibility (`onVisibility`/`isVisible` in `companion-stage-window.ts`, unsubscribing on collapsed narrow rail, offscreen bay, excluded scenes, `off`, dock-off, or dispose) with null fallback (`dac35dd8`, `e90c48f7`, `d152d53e`).
+- **Verification:** `git diff` confirmed zero edits to `companion-scene*`, `window-geometry.ts`, `palette.ts`, `shader-common.ts`, `shader-midwater.ts`, `shader-earth.ts`, and `go.mod` (`go 1.23.0`); all touched files `< 40,960 B`, LF-only, zero `time.Sleep`; `npm run verify` (1,058 passed), `frontend-companion-stage-window.test.js` + `frontend-companion-window-modes.test.js` + `gallery-launch.test.cjs` (70 passed), `TestCompanionWindowModesBrowser` (4 modes on `meadow` & `colosseum`), Chromium 7-preset × 3-size GLSL smoke with exact `midwater`/`earth` pixel parity (268,800 channels), and simultaneous Left+Right Chromium acceptance (zero console/GL errors, single `/api/weather/state` fetch, 30 FPS rain hold, 6 FPS calm idle downshift, all 7 presets × 3 slot sizes) passed.
+- **Decisions:** Emitted null/error fallback snapshots from `WsWeatherFeed` on HTTP/network failure (`e90c48f7`) and wired `onVisibility`/`isVisible` from `companion-stage-window.ts` into `dashboard-companion-stage-window.js` per `code-review-lite` (`d152d53e`).
+
+
+## Resolution (2026-12-05)
+
+Implemented shared sky/cloud/weather core with full vs rail-compact quality profiles, enabledLayers descriptors, analytical night moon, Right Gallery idle cadence & non-DOM stats, classic WsWeatherFeed coordinator, and Left Companion 5 terrestrial scenes integration; verified with unit, Go, and Chromium tests plus independent code-review-lite.

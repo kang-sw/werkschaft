@@ -6696,5 +6696,9 @@
   "js.companion.remote.cancel": "取消",
   "js.companion.remote.hint": "打开远程聊天 → Serve 以连接并配对设备。",
   "js.companion.remote.error": "无法更新远程聊天。请重试。",
-  "js.companion.remote.dismiss": "关闭"
+  "js.companion.remote.dismiss": "关闭",
+  "js.remote.text.연결됨": "已连接",
+  "js.remote.text.재연결 중": "正在重新连接",
+  "js.remote.text.연결 끊김": "连接已断开",
+  "js.remote.text.재연결": "重新连接"
 }

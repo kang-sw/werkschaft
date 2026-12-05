@@ -8,7 +8,8 @@ const init = source.match(/\n  function shFrameInit\(\) \{[\s\S]*?\n  \}\n  \/\/
 const c = vm.createContext({console});
 vm.runInContext(`
 var reads = [], writes = [], posts = [], frames = new Map(), seq = 0, observers = [], listeners = {}, attrs = {};
-var menus = [], dialogs = [], overlays = [], overlaySelectors = [], shHidden = false, shTrackerRev = null;
+var menus = [], dialogs = [], overlays = [], overlaySelectors = [], toastNodes = [], scenery = [], shHidden = false, shTrackerRev = null;
+var toastRoot = {querySelectorAll: function (sel) { return sel === ".wstoast" ? toastNodes : []; }};
 var header = {innerHTML: "head", offsetHeight: 40};
 Object.defineProperty(header, "offsetHeight", {get: function () { reads.push("height"); return 40; }});
 var root = {
@@ -25,13 +26,14 @@ function MutationObserver(fn) { this.fn = fn; this.nodes = []; this.observe = fu
 function ResizeObserver(fn) { this.observe = function () {}; }
 var window = {innerWidth: 1200, MutationObserver: MutationObserver, ResizeObserver: ResizeObserver, scrollY: 0,
   WsShell: {alpha: function () { return .5; }}, addEventListener: function (k, fn) { listeners[k] = fn; }};
-var doc = {body: {}, title: "title", querySelector: function () { return header; }, addEventListener: function () {}};
+var doc = {body: {}, title: "title", getElementById: function (id) { return id === "wstoasts" ? toastRoot : null; }, querySelector: function () { return header; }, addEventListener: function () {}};
 var location = {origin: "http://localhost", hash: ""}, history = {};
 function region() { return header; }
 function $() { return null; }
 function q(sel) {
   if (sel === "dialog[open]") return dialogs;
   if (sel === ".rpop:not([hidden]), .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden])") return menus;
+  if (sel === ".gal-plus[data-scenery]") return scenery;
   overlaySelectors.push(sel);
   return overlays;
 }
@@ -39,6 +41,7 @@ function shPost(kind, m) { posts.push([kind, m]); }
 ` + init + '\nshFrameInit(); flush();', c);
 function run(code) { return vm.runInContext(code, c); }
 assert.deepEqual(Array.from(c.reads), ['style', 'width', 'height']);
+assert.equal(run('posts[posts.length - 1][1].toastOverlap'), false, 'initial layout has no toast overlap');
 run('reads = []; writes = [];');
 const rootObserver = c.observers.find(o => o.nodes.some(([n]) => n === c.root));
 for (let i = 0; i < 54; i++) rootObserver.fn([]);
@@ -58,6 +61,48 @@ assert.equal(run('root.hasAttribute("data-lifted")'), false);
 const bodyAttrObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.doc.body && opts && opts.attributeFilter));
 assert.ok(bodyAttrObserver, 'body attribute observer exists');
 assert.deepEqual(Array.from(bodyAttrObserver.nodes.find(([n, opts]) => n === c.doc.body && opts && opts.attributeFilter)[1].attributeFilter), ['open', 'hidden']);
+
+// Toast additions/removals use their own child-list observer. An absent or
+// empty toast root must not read any layout geometry.
+const toastObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.toastRoot && opts && opts.childList));
+assert.ok(toastObserver, 'toast child-list observer exists');
+const toastObserverOptions = toastObserver.nodes.find(([n]) => n === c.toastRoot)[1];
+assert.equal(toastObserverOptions.childList, true);
+assert.equal(toastObserverOptions.subtree, true);
+run('toastNodes = []; scenery = []; reads = [];');
+toastObserver.fn([{addedNodes: [], removedNodes: []}]); run('flush();');
+assert.deepEqual(Array.from(c.reads), [], 'empty toast root has no layout reads');
+assert.equal(run('posts[posts.length - 1][1].toastOverlap'), false);
+run(`toastNodes = [{getClientRects: function () { reads.push("toast"); return [{left: 100, top: 100, right: 200, bottom: 200}]; }}];
+  scenery = [{getClientRects: function () { reads.push("gal"); return [{left: 150, top: 150, right: 250, bottom: 250}]; }}]; reads = [];`);
+toastObserver.fn([{addedNodes: [c.toastNodes[0]], removedNodes: []}]); run('flush();');
+assert.deepEqual(Array.from(c.reads), ['toast', 'gal'], 'visible toast and Scenery launcher are measured once');
+assert.equal(run('posts[posts.length - 1][1].toastOverlap'), true, 'overlapping visible toast lifts portal');
+run(`toastNodes = [{getClientRects: function () { reads.push("toast"); return [{left: 100, top: 100, right: 200, bottom: 200}]; }}];
+  scenery = [{getClientRects: function () { reads.push("gal"); return [{left: 300, top: 100, right: 400, bottom: 200}]; }}]; reads = [];`);
+toastObserver.fn([{addedNodes: [], removedNodes: [c.toastNodes[0]]}]); run('flush();');
+assert.deepEqual(Array.from(c.reads), ['toast', 'gal']);
+assert.equal(run('posts[posts.length - 1][1].toastOverlap'), false, 'non-overlapping visible toast clears the overlap');
+run(`toastNodes = [{getClientRects: function () { reads.push("toast"); return []; }}]; scenery = [{getClientRects: function () { reads.push("gal"); return [{left: 100, top: 100, right: 200, bottom: 200}]; }}]; reads = [];`);
+toastObserver.fn([]); run('flush();');
+assert.deepEqual(Array.from(c.reads), ['toast'], 'hidden toast skips Scenery layout reads');
+assert.equal(run('posts[posts.length - 1][1].toastOverlap'), false);
+run('toastNodes = []; scenery = []; reads = [];');
+
+// Toast.js creates its root lazily. A body child-list event must bind the
+// dedicated observer to the new root so later toast changes still re-layout.
+const bodyChildObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.doc.body && opts && opts.childList));
+assert.ok(bodyChildObserver, 'body child-list observer exists for late toast roots');
+run('toastRoot = {querySelectorAll: function (sel) { return sel === ".wstoast" ? toastNodes : []; }}; toastNodes = []; scenery = []; reads = [];');
+bodyChildObserver.fn([{addedNodes: [c.toastRoot], removedNodes: []}]); run('flush();');
+const lateToastObserver = c.observers.find(o => o.nodes.some(([n, opts]) => n === c.toastRoot && opts && opts.childList));
+assert.ok(lateToastObserver, 'late-created toast root gets a dedicated observer');
+run(`toastNodes = [{getClientRects: function () { reads.push("late-toast"); return [{left: 100, top: 100, right: 200, bottom: 200}]; }}];
+  scenery = [{getClientRects: function () { reads.push("late-gal"); return [{left: 150, top: 150, right: 250, bottom: 250}]; }}]; reads = [];`);
+lateToastObserver.fn([{addedNodes: [c.toastNodes[0]], removedNodes: []}]); run('flush();');
+assert.deepEqual(Array.from(c.reads), ['late-toast', 'late-gal'], 'late toast additions trigger layout');
+assert.equal(run('posts[posts.length - 1][1].toastOverlap'), true, 'late toast overlap is reported');
+run('toastNodes = []; scenery = []; reads = [];');
 run(`menus = [{id: "tkdrawer", getClientRects: function () { reads.push("tkdrawer"); return [{}]; }}]; reads = [];`);
 bodyAttrObserver.fn([]); run('flush();');
 assert.deepEqual(Array.from(c.reads), ['tkdrawer']);

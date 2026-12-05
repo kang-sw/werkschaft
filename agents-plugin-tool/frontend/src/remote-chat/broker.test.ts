@@ -637,3 +637,12 @@ test("startup drops stale local contacts while retaining remote offline contacts
   assert.equal(broker.listContacts().some((c) => c.host_id === "remote"), false);
   assert.equal((await f.store.listContacts()).some((c) => c.host_id === "remote"), false);
 });
+
+test("disconnected send triggers recovery and renders transport reason", async (t) => {
+  const f = await fixture(); t.after(() => f.broker.close()); let retries = 0;
+  Object.assign(f.remote, { reconnectNow() { retries++; }, async send() { throw new Error("Host is disconnected"); } });
+  const message = await f.broker.sendHumanMessage(f.room.conv_id, "offline");
+  assert.equal(retries, 1);
+  const { receiptText } = await import("./ui-chat.ts");
+  assert.equal(receiptText(message, [], (key) => key), "연결 끊김 · 재연결 중");
+});

@@ -1,7 +1,7 @@
 import {finite} from './math-utils.ts';
 import {LAYER_COUNT, SNIPPET_UNIFORMS, } from './sky-shaders.ts';
 
-import {seedOffsetsFor, archetypeTraits, PRESET_DATA, SHADOW_UNIT, LAYER_TINTS, PRECIP_COUNT} from './sky-presets.ts';
+import {seedOffsetsFor, archetypeTraits, PRESET_DATA, SHADOW_UNIT, LAYER_TINTS} from './sky-presets.ts';
 
 import type {SkyCameraState} from './types.ts';
 import type {SkyDrawContext} from './sky-engine-types.ts';
@@ -9,8 +9,9 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
   function displayTexture(index: number): WebGLTexture | null {
     if (!ctx.res || ctx.contextDirty || ctx.disposed) return null;
     if (!ctx.ready) return index === SHADOW_UNIT ? ctx.res.fallbackShadow : ctx.res.fallbackLayer;
-    const unit = ctx.res.units[index]!;
-    return unit.fade < 1 ? unit.D.tex : unit.B.tex;
+    const unit = ctx.res.units[index];
+    if (!unit) return index === SHADOW_UNIT ? ctx.res.fallbackShadow : ctx.res.fallbackLayer;
+    return unit.fade === 0 ? unit.A.tex : unit.fade < 1 ? unit.D.tex : unit.B.tex;
   }
 
   function bindSamplers(glArg: WebGL2RenderingContext, program: WebGLProgram | {program: WebGLProgram}, firstTextureUnit = 0) {
@@ -41,6 +42,8 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
     const snowCov = ctx.effectiveSnowCover();
     const rainInt = ctx.params.precipType === 1 ? ctx.params.precipIntensity : 0.0;
     if (loc.uLayerShift! != null) g.uniform4f(loc.uLayerShift!, ctx.layerShift(0), ctx.layerShift(1), ctx.layerShift(2), ctx.layerShift(3));
+    if (loc.uMoonDir != null) g.uniform3fv(loc.uMoonDir, ctx.moonDir);
+    if (loc.uMoonColor != null) g.uniform3fv(loc.uMoonColor, ctx.moonColor);
     if (loc.uSunDir! != null) g.uniform3fv(loc.uSunDir!, ctx.sunW);
     if (loc.uWindVec! != null) g.uniform4f(loc.uWindVec!, ctx.windVec[0]!, ctx.windVec[1]!, ctx.effectiveWindSpeed(), ctx.simTime);
     if (loc.uGroundFog! != null) g.uniform4f(loc.uGroundFog!, pal.hazeColor[0]!, pal.hazeColor[1]!, pal.hazeColor[2]!, pal.fogDensity);
@@ -48,6 +51,8 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
     if (loc.uHaze! != null) g.uniform1f(loc.uHaze!, ctx.params.haze);
     if (loc.uStyleWeights! != null) g.uniform3fv(loc.uStyleWeights!, ctx.styleWeights);
     if (loc.uCloudsEnabled! != null) g.uniform1f(loc.uCloudsEnabled!, ctx.params.cloudsEnabled ? 1.0 : 0.0);
+    const hasLowClouds = !!(ctx.profile.enabledMask[1] || ctx.profile.enabledMask[2] || ctx.profile.enabledMask[3]);
+    if (loc.uCloudDeckEnabled != null) g.uniform1f(loc.uCloudDeckEnabled, hasLowClouds ? 1.0 : 0.0);
     if (loc.uWeatherEnv! != null) g.uniform4f(loc.uWeatherEnv!, ctx.params.wetness, snowCov, rainInt, ctx.lightning);
     if (loc.uAtmosphereExt! != null) g.uniform4f(loc.uAtmosphereExt!, ctx.params.fogBoost, ctx.params.overcast, ctx.params.nightFactor, ctx.params.precipType);
     if (loc.uSeasonTint! != null) g.uniform4f(loc.uSeasonTint!, seasonObj.tint[0]!, seasonObj.tint[1]!, seasonObj.tint[2]!, seasonObj.numId);
@@ -101,7 +106,7 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
 
   // Ultra-lightweight instanced 3D rain/snow pass (1 DC when raining/snowing, 0 DC when dry or disabled).
   function drawPrecipitation(camera: SkyCameraState, enabled = ctx.params.precipEnabled) {
-    if (!enabled || !ctx.res || ctx.disposed || gl.isContextLost()) return 0;
+    if (ctx.precipCount <= 0 || !enabled || !ctx.res || ctx.disposed || gl.isContextLost()) return 0;
     if (ctx.params.precipType < 0.5 || ctx.params.precipIntensity <= 0.01) return 0;
     const prog = ctx.res.precip;
     const u = prog.u;
@@ -122,7 +127,7 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
     if (u.uPrecipParams!) gl.uniform4f(u.uPrecipParams!, ctx.params.precipType, ctx.params.precipIntensity, ctx.lightning, ctx.params.nightFactor);
     if (u.uSkyTintRGB!) gl.uniform3fv(u.uSkyTintRGB!, pal.ambientSky);
     if (u.uSunColor!) gl.uniform3fv(u.uSunColor!, pal.sunColor);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, PRECIP_COUNT);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, ctx.precipCount);
     gl.disable(gl.BLEND);
     gl.depthMask(true);
     gl.bindVertexArray(null);

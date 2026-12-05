@@ -1,3 +1,4 @@
+import { TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS, STAGE_WEATHER_UNIFORMS, STAGE_WEATHER_HELPERS } from "./sky-adapter.ts";
 import { GL3_COMMON_HEADER, GL3_FRAG_HELPERS } from "./shader-common.ts";
 
 export const MEADOW_TERR_GLSL = [
@@ -16,7 +17,7 @@ export const MEADOW_TERR_GLSL = [
   ""
 ].join("\n");
 
-export const MEADOW_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + MEADOW_TERR_GLSL + [
+export const MEADOW_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + MEADOW_TERR_GLSL + [
   "out vec4 outColor;",
   "const float ZNEAR = 0.15;",
   "const float ZFAR = 90.0;",
@@ -39,6 +40,7 @@ export const MEADOW_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + MEADOW_TE
   "  float cs = ss(0.42, 0.70, fbm3(p.xz * 0.045 + wd * uTime * 0.08));",
   "  float sh = 1.0 - 0.58 * cs * (1.0 - uMisc.y);",
   "  vec3 lit = uKeyCol * dif * sh * 1.32 + uAmb * (0.18 + 0.30 * n.y);",
+  "  alb = stageSurface(alb, 0.65);",
   "  vec3 col = alb * lit;",
   "  float rim = pow(1.0 - max(dot(-rd, n), 0.0), 2.0);",
   "  float bandFar = 1.0 - 0.55 * ss(18.0, 56.0, t);",
@@ -46,7 +48,7 @@ export const MEADOW_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + MEADOW_TE
   "  col *= 1.0 - 0.28 * ss(0.2, 1.0, -wave) * bandFar;",
   "  float mistK = 0.015 * (1.0 + 2.1 * uMisc.w);",
   "  float fog = max(1.0 - exp(-t * mistK), ss(0.55 * TMAX, TMAX, t));",
-  "  return mix(col, haze(rd) + uGlow * 0.06, fog);",
+  "  return stageWeather(mix(col, stageHaze(rd) + uGlow * 0.06, fog), t);",
   "}",
   "void main(){",
   "  vec2 q = viewQ();",
@@ -86,12 +88,9 @@ export const MEADOW_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + MEADOW_TE
   "    col = groundCol(ro, rd, t);",
   "    gl_FragDepth = depthFromVz(rd.z * t + 0.08 + 0.012 * t, ZNEAR, ZFAR);",
   "  } else {",
-  "    col = skyCol(rd) + vec3(0.75, 0.8, 1.0) * starField(rd) * uMisc.x;",
-  "    vec4 cl = skyClouds(ro, rd, 10.0, 0.52);",
-  "    col += sunMoon(rd) * (1.0 - cl.a);",
-  "    col = mix(col, cl.rgb, cl.a);",
+  "    col = sampleStageSkyLinear(rd);",
   "    float hw = mix(0.45 + 0.4 * uMisc.w, 1.0, ss(0.0, -0.03, rd.y));",
-  "    col = mix(col, haze(rd) + uGlow * 0.06, exp(-max(rd.y, 0.0) * 40.0) * hw);",
+  "    col = mix(col, stageHaze(rd) + uGlow * 0.06, exp(-max(rd.y, 0.0) * 40.0) * hw);",
   "    float cov = ss(2.2 / (F * uWin.y * uDpr), 0.0, mr);",
   "    if (cov > 0.0) col = mix(col, groundCol(ro, rd, tm), cov);",
   "    gl_FragDepth = 0.99999;",
@@ -153,7 +152,7 @@ export const MEADOW_GRASS_VERT = GL3_COMMON_HEADER + MEADOW_TERR_GLSL + [
   "}"
 ].join("\n");
 
-export const MEADOW_GRASS_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
+export const MEADOW_GRASS_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
   "in float vT;",
   "in float vSide;",
   "in float vHue;",
@@ -182,18 +181,19 @@ export const MEADOW_GRASS_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
   "  float cs = ss(0.42, 0.70, fbm3(vWorldPos.xz * 0.045 + wd * uTime * 0.08));",
   "  float sh = 1.0 - 0.58 * cs * (1.0 - uMisc.y);",
   "  float dif = max(dot(n, uKeyDir), 0.0) * 0.7 + 0.3 * max(n.y, 0.0);",
+  "  alb = stageSurface(alb, 0.65);",
   "  vec3 col = alb * (uKeyCol * dif * sh * 1.45 + uAmb * (0.24 + 0.36 * vT)) * ao;",
   "  // sunlit translucent tip / subsurface scattering + wind-gust sheen",
   "  float backLit = pow(max(dot(rd, uKeyDir), 0.0), 3.0);",
   "  float sss = (0.28 + 0.95 * backLit) * pow(vT, 1.5) * sh;",
   "  vec3 sssTint = mix(vec3(0.68, 0.98, 0.30), vec3(0.62, 0.78, 1.0), uMisc.y);",
-  "  col += uKeyCol * sssTint * sss * 0.52;",
+  "  col += uKeyCol * sssTint * sss * 0.52 * (1.0 - uWeatherEnv.y) * (1.0 - 0.6 * uAtmosphereExt.y);",
   "  col += (uKeyCol * 0.24 * sh + uAmb * 0.08) * vec3(0.82, 1.0, 0.48) * vGust * pow(vT, 1.2) * 0.55;",
   "  // exact same fog curve as terrain base",
   "  float mistK = 0.015 * (1.0 + 2.1 * uMisc.w);",
   "  float fog = max(1.0 - exp(-dist * mistK), ss(0.55 * TMAX, TMAX, dist));",
-  "  col = mix(col, haze(rd) + uGlow * 0.06, fog);",
-  "  outColor = finish(col);",
+  "  col = mix(col, stageHaze(rd) + uGlow * 0.06, fog);",
+  "  outColor = finish(stageWeather(col, dist));",
   "}"
 ].join("\n");
 
@@ -229,7 +229,7 @@ export const MEADOW_FLOWER_VERT = GL3_COMMON_HEADER + MEADOW_TERR_GLSL + [
   "}"
 ].join("\n");
 
-export const MEADOW_FLOWER_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
+export const MEADOW_FLOWER_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
   "in vec3 vColor;",
   "in float vShade;",
   "in vec3 vWorldPos;",
@@ -240,10 +240,10 @@ export const MEADOW_FLOWER_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
   "  float dist = length(rel);",
   "  vec3 rd = rel / max(dist, 1e-4);",
   "  vec3 lit = uKeyCol * 0.95 + uAmb * 0.65;",
-  "  vec3 col = vColor * lit * vShade * 0.72;",
+  "  vec3 col = stageSurface(vColor, 0.45) * lit * vShade * 0.72;",
   "  float fog = 1.0 - exp(-dist * 0.015 * (1.0 + 2.1 * uMisc.w));",
-  "  col = mix(col, haze(rd) + uGlow * 0.06, fog);",
-  "  outColor = finish(col);",
+  "  col = mix(col, stageHaze(rd) + uGlow * 0.06, fog);",
+  "  outColor = finish(stageWeather(col, dist));",
   "}"
 ].join("\n");
 

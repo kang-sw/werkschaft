@@ -6696,5 +6696,9 @@
   "js.companion.remote.cancel": "취소",
   "js.companion.remote.hint": "원격 채팅 → Serve에서 연결하고 기기를 페어링하세요.",
   "js.companion.remote.error": "컴패니언 원격 채팅을 변경하지 못했습니다. 다시 시도하세요.",
-  "js.companion.remote.dismiss": "닫기"
+  "js.companion.remote.dismiss": "닫기",
+  "js.remote.text.연결됨": "연결됨",
+  "js.remote.text.재연결 중": "재연결 중",
+  "js.remote.text.연결 끊김": "연결 끊김",
+  "js.remote.text.재연결": "재연결"
 }

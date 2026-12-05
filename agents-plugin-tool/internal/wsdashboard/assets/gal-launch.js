@@ -1,65 +1,177 @@
 (function () {
   var doc = typeof document !== "undefined" ? document : null;
   var registered = [], instances = [];
-  var W=typeof window<"u"?window:0,scC={},GA=["inert","hidden","data-away","data-session-hold"],win=n=>W&&W[n];
-  function loadSc(u,f,c){
-    f=typeof f==="function"?f:0;
-    if(!f&&!u)return Promise.resolve(null);
-    c=f?c:scC;
-    return c.p&&(f||c.u===u)?c.p:(c.u=u,c.p=Promise.resolve().then(()=>f?f(u):import(u)).then(m=>m||(c.p=null),()=>(c.p=null)));
-  }
-  function attachSc(host,wrap,t,o,onEnd){
-    var on,dead,ep=0,h,bg,mo,io,ro,gal,obs,see=1,loc={},C="gl-scenery-",H={"aria-hidden":"true"};
-    var bar=mk("div",C+"bar"),tog=mkBtn(C+"pill "+C+"toggle"),rsd=mkBtn(C+"pill "+C+"reseed",t("js.pins.launch.scenery.reseed"));
-    rsd.hidden=true;bar.appendChild(tog);bar.appendChild(rsd);wrap.appendChild(bar);
-    var R=()=>doc.documentElement,has=(e,a)=>e&&e.hasAttribute&&e.hasAttribute(a),bgal=()=>gal||(host.closest&&host.closest("#bgal"));
-    var ui=v=>{tog.setAttribute("aria-pressed",!!v+"");tog.textContent=t(v?"js.pins.launch.scenery.off":"js.pins.launch.scenery.on");rsd.hidden=!v;};
-    var ls=v=>{try{var s=typeof localStorage<"u"&&localStorage,k="ws.gallery.scenery.v1";return s&&(v==null?s.getItem(k)==="1":s.setItem(k,+!!v+""));}catch(e){return false;}};
-    var ob=(e,f)=>e&&mo&&mo.observe(e,{attributes:true,attributeFilter:f});
-    var vis=()=>{
-      var s=host.style,f=s&&(s.getPropertyValue?s.getPropertyValue("--gal-off"):s["--gal-off"]),b=bgal();
-      return !!(!doc.hidden&&!has(R(),"data-animation-paused")&&has(host,"data-active")&&!host.inert&&!has(host,"inert")&&(!f||/^\s*(0|0px|0%)\s*$/.test(f))&&!(b&&(b.inert||GA.some(a=>has(b,a))))&&see);
-    };
-    var fitChip=()=>{
-      if(!on||dead){host.removeAttribute("data-chip-above");return;}
-      var w=host.clientWidth,bw=bar.offsetWidth;
-      if(!w||!bw)return;
-      if(w<1200||(w-Math.min(w-32,720))/2<bw+28)host.setAttribute("data-chip-above","");
-      else host.removeAttribute("data-chip-above");
-    };
-    var weather=win("WsGalLaunchWeather"),bridge=weather&&weather.attach({host,bar,t});
-    var sync=()=>{var active=vis();if(on&&!dead){if(active)host.removeAttribute("data-scenery-paused");else host.setAttribute("data-scenery-paused","");}if(bridge)bridge.sync(!!on&&!dead&&active,h);if(h&&!dead){if(!gal&&mo)ob(gal=bgal(),GA);h.setActive(active);}};
-    function watch(v){
-      if(!obs!==v)return;obs=v;
-      var m=v?"addEventListener":"removeEventListener",ev=(x,n,f)=>x&&x[m]&&x[m](n,f);
-      ev(doc,"ws-page-visibility",sync);ev(doc,"visibilitychange",sync);ev(W,"pagehide",onEnd);
-      if(!v)return mo&&mo.disconnect(),io&&io.disconnect(),ro&&ro.disconnect(),mo=io=ro=gal=null;
-      var MO=win("MutationObserver"),IO=win("IntersectionObserver"),RO=win("ResizeObserver");
-      if(MO){mo=new MO(sync);ob(host,["data-active","inert","style"]);ob(R(),["data-animation-paused"]);ob(gal=bgal(),GA);}
-      if(RO){ro=new RO(fitChip);ro.observe(host);ro.observe(bar);}
-      if(IO){see=0;(io=new IO(es=>{var e=es.find(x=>x.target===host);if(e)see=!!e.isIntersecting;sync();})).observe(host);}
+  var W = typeof window !== "undefined" ? window : null, win = n => W && W[n];
+  var localManager = null, localUsers = 0, slotSequence = 0;
+  var GA = ["inert", "hidden", "data-away", "data-session-hold"];
+  function attachSc(host, wrap, t, o, onEnd, runAction) {
+    var on = false, dead = false, mo, io, ro, gal, watching = false, see = true, queued = null, lastSnapshot = "";
+    var manager, remote, C = "gl-scenery-", slotId = host.id || (o.idPrefix === "conv-launch" ? "conv-plus" : o.idPrefix || "board-gallery");
+    // Callers may attach more than one anonymous launcher in a standalone document.
+    if (!host.id && !o.idPrefix && localUsers) slotId += "-" + (++slotSequence);
+    localUsers++;
+    var bar = mk("div", C+"bar"), tog = mkBtn(C+"pill "+C+"toggle"), rsd = mkBtn(C+"pill "+C+"reseed", t("js.pins.launch.scenery.reseed"));
+    rsd.hidden = true; bar.appendChild(tog); bar.appendChild(rsd); wrap.appendChild(bar);
+    var root = () => doc.documentElement, has = (e,a) => !!(e && e.hasAttribute && e.hasAttribute(a));
+    function ui() {
+      tog.setAttribute("aria-pressed", String(on)); tog.textContent = t(on ? "js.pins.launch.scenery.off" : "js.pins.launch.scenery.on"); rsd.hidden = !on;
     }
-    function clear(u){
-      bridge&&bridge.sync(false,null);watch(false);if(h){try{h.dispose&&h.dispose();}catch(e){}h=null;}
-      if(bg){bg.remove?bg.remove():host.children&&host.children.splice(host.children.indexOf(bg),1);bg=null;}
-      host.removeAttribute("data-scenery");host.removeAttribute("data-scenery-paused");host.removeAttribute("data-chip-above");if(u){on=0;ui(0);}
+    function preference(value) {
+      try { var store = typeof localStorage !== "undefined" && localStorage, key = "ws.gallery.scenery.v1";
+        return store && (value == null ? store.getItem(key) === "1" : store.setItem(key, String(+!!value)));
+      } catch (_) { return false; }
     }
-    function set(v,save){
-      if(dead)return;if(save)ls(v);on=!!v;var my=++ep,ok=()=>on&&!dead&&my===ep,fail=()=>{(o.loadScenery?loc:scC).p=null;ep++;clear(1);};
-      if(!on)return clear(1);ui(1);if(bg)return;
-      host.setAttribute("data-scenery","");bg=mk("div",C+"bg",null,H);bg.appendChild(mk("canvas",C+"canvas",null,H));
-      host.insertBefore?host.insertBefore(bg,wrap):host.appendChild(bg);watch(true);fitChip();
-      var r=R(),u=r&&r.getAttribute?r.getAttribute("data-gallery-scenery-module"):"";
-      loadSc(u,o.loadScenery,loc).then(mod=>{
-        if(!ok())return;if(!mod||typeof mod.mount!=="function")return fail();
-        var m,mm=win("matchMedia");
-        try{m=mod.mount({host:bg,t,reduced:!!(mm&&mm("(prefers-reduced-motion: reduce)").matches),onFallback:fail});}catch(e){}
-        if(!ok()||!m){try{m&&m.dispose&&m.dispose();}catch(e){}return ok()&&fail();}
-        h=m;sync();
-      });
+    function visible() {
+      var style = host.style, off = style && (style.getPropertyValue ? style.getPropertyValue("--gal-off") : style["--gal-off"]);
+      var board = gal || (host.closest && host.closest("#bgal"));
+      return !!(!doc.hidden && !has(root(),"data-animation-paused") && has(host,"data-active") && !host.inert && !has(host,"inert") &&
+        (!off || /^\s*(0|0px|0%)\s*$/.test(off)) && !(board && (board.inert || GA.some(a => has(board,a)))) && see);
     }
-    ui(0);tog.addEventListener("click",()=>set(!on,1));rsd.addEventListener("click",()=>{h&&h.reseed&&h.reseed();});
-    return{init:()=>{ls(null)&&set(1,0);},sync,drop:()=>{if(!dead){dead=1;ep++;clear();bridge&&bridge.dispose();}}};
+    function geometry() {
+      var r = host.getBoundingClientRect ? host.getBoundingClientRect() : {left:0, top:0, width:host.clientWidth || 1, height:host.clientHeight || 1};
+      var rect = {left:r.left, top:r.top, width:r.width, height:r.height};
+      var l = Math.max(0,r.left), top = Math.max(0,r.top), right = Math.min(W.innerWidth || r.left+r.width, r.left+r.width), bottom = Math.min(W.innerHeight || r.top+r.height, r.top+r.height);
+      for (var el = host.parentElement; el && W.getComputedStyle; el = el.parentElement) {
+        var cs = W.getComputedStyle(el), x = /auto|scroll|hidden|clip/.test(cs.overflowX), y = /auto|scroll|hidden|clip/.test(cs.overflowY);
+        if (!x && !y) continue;
+        var b = el.getBoundingClientRect();
+        if (x) { l = Math.max(l,b.left); right = Math.min(right,b.right); }
+        if (y) { top = Math.max(top,b.top); bottom = Math.min(bottom,b.bottom); }
+      }
+      return {rect:rect, clip:{left:l, top:top, width:Math.max(0,right-l), height:Math.max(0,bottom-top)}};
+    }
+    function receive(s) {
+      if (dead) return;
+      var owner = remote && s.portalOwner === slotId && on;
+      if (owner) host.setAttribute("data-scenery-portal","1"); else host.removeAttribute("data-scenery-portal");
+      ["seed","archetype"].forEach(function (k) { if (s[k] != null) host.setAttribute("data-scenery-"+k, s[k]); });
+      if (on && (s.contextLost || s.yielded || !s.ready)) host.setAttribute("data-scenery-paused","");
+      else if (on && visible()) host.removeAttribute("data-scenery-paused");
+      if (s.state === "fallback") set(false, false);
+    }
+    function fitChip() {
+      if (!on || dead) { host.removeAttribute("data-chip-above"); return; }
+      var w = host.clientWidth, bw = bar.offsetWidth;
+      if (w && bw) {
+        if (w < 1200 || (w-Math.min(w-32,720))/2 < bw+28) host.setAttribute("data-chip-above","");
+        else host.removeAttribute("data-chip-above");
+      }
+    }
+    var weather = win("WsGalLaunchWeather"), weatherBridge = weather && weather.attach({host:host, bar:bar, t:t});
+    function ensureManager() {
+      if (remote || manager) return;
+      if (!o.loadScenery && has(root(),"data-frame") && W.parent && W.parent !== W && W.WsShellBridgeScenery) {
+        remote = W.WsShellBridgeScenery.attach(slotId, receive, function (m) {
+          if (m.action === "toggle") set(!on,true);
+          else if (m.action === "reseed") remote.send("reseed");
+          else if (m.action === "weather-hint") { var a = bar.querySelector(".gl-weather-hint"); if (a) a.click(); }
+          else runAction(m);
+          schedule();
+        }, function () {lastSnapshot = ""; schedule();});
+      } else {
+        var factory = win("WsSceneryManager");
+        if (!factory && typeof module !== "undefined" && module.exports) factory = require("./dashboard-scenery-manager.js");
+        if (!localManager) localManager = factory.create({window:W, document:doc});
+        manager = localManager;
+      }
+    }
+    var weatherHandle = {applyWeatherState:function (payload) {
+      if (remote) remote.send("weather", {weather:payload});
+      else if (manager) manager.setWeatherState(payload,slotId,"");
+    }};
+    function sync(activate) {
+      if (dead) return;
+      var v = visible();
+      if (on) {
+        if (v) host.removeAttribute("data-scenery-paused"); else host.setAttribute("data-scenery-paused","");
+      }
+      if (on) ensureManager();
+      if (manager || remote) {
+        var g = geometry(), dock = wrap.querySelector && wrap.querySelector(".gl-dock"), drop = wrap.querySelector && wrap.querySelector(".gl-drop");
+        var web = wrap.querySelector && wrap.querySelector(".gl-form:not(.gl-files-form) .gl-in"), files = wrap.querySelector && wrap.querySelector(".gl-files-form .gl-in");
+        var state = {slotId:slotId, rid:remote ? root().getAttribute("data-rid") || "" : "", on:on, visible:v && g.clip.width > 0 && g.clip.height > 0,
+          rect:g.rect, clip:g.clip, theme:root().getAttribute("data-theme") || "dark",
+          dragging:has(root(),"data-bdrag"), dropOver:!!(host.classList && host.classList.contains("drop")),
+          chipAbove:has(host,"data-chip-above"), launch:has(host,"data-launch"), dockHtml:dock && dock.outerHTML || "",
+          barHtml:bar.outerHTML || "", dropHtml:drop && drop.outerHTML || "", webValue:web && web.value || "", filesValue:files && files.value || ""};
+        var key = JSON.stringify(state);
+        if (activate || key !== lastSnapshot) {
+          lastSnapshot = key; state.activate = activate === true;
+          if (remote) remote.send("presentation", state);
+          else manager.setPresentation(state, {host:host, notify:receive, fallback:function () {set(false,false);},
+            options:{url:root().getAttribute("data-gallery-scenery-module") || "", loadScenery:o.loadScenery, t:t}});
+        }
+      }
+      if (weatherBridge) weatherBridge.sync(on && v, weatherHandle);
+    }
+    function schedule() {
+      if (dead || queued !== null) return;
+      if (W && W.requestAnimationFrame) queued = W.requestAnimationFrame(function () { queued = null; sync(); });
+      else sync();
+    }
+    function activate() { sync(true); }
+    function transition(e) {
+      if (e.propertyName === "transform" && (e.target === host || e.target.contains && e.target.contains(host))) schedule();
+    }
+    function pointer(e) {
+      if (!on || !host.getBoundingClientRect) return;
+      var r = host.getBoundingClientRect(), p = {nx:Math.max(-1,Math.min(1,(e.clientX-r.left)/r.width*2-1)), ny:Math.max(-1,Math.min(1,1-(e.clientY-r.top)/r.height*2))};
+      if (remote) remote.send("pointer",p); else if (manager) manager.setPointer(p.nx,p.ny);
+    }
+    function leave() { if (remote) remote.send("pointer",{nx:null,ny:null}); else if (manager) manager.setPointer(null,null); }
+    function observe(el, attrs) { if (mo && el) mo.observe(el,{attributes:true, attributeFilter:attrs}); }
+    function watch(value) {
+      if (watching === value) return; watching = value;
+      var method = value ? "addEventListener" : "removeEventListener";
+      function event(el,name,fn,capture) { if (el && el[method]) el[method](name,fn,capture); }
+      event(doc,"ws-page-visibility",schedule); event(doc,"visibilitychange",schedule); event(W,"pagehide",onEnd);
+      event(W,"resize",schedule); event(doc,"scroll",schedule,true);
+      // A page transform changes its viewport position without resizing it.
+      // Publish final geometry once the destination transition settles.
+      event(doc,"transitionend",transition,true); event(doc,"transitioncancel",transition,true);
+      event(host,"pointerdown",activate); event(host,"focusin",activate); event(host,"click",schedule);
+      event(host,"pointermove",pointer); event(host,"pointerleave",leave); event(W,"blur",leave);
+      event(host,"dragover",dragOver); event(host,"dragleave",dragLeave); event(host,"drop",dragLeave);
+      if (!value) {
+        if (mo) mo.disconnect(); if (io) io.disconnect(); if (ro) ro.disconnect();
+        mo = io = ro = gal = null; return;
+      }
+      if (W.MutationObserver) {
+        mo = new W.MutationObserver(schedule);
+        observe(host,["data-active","inert","style","class"]); observe(root(),["data-animation-paused","data-bdrag","data-theme","data-rid"]);
+        observe(gal = host.closest && host.closest("#bgal"),GA);
+        // Busy/form/weather hint updates are mirrored after their existing controllers settle.
+        mo.observe(wrap,{subtree:true,childList:true,attributes:true,characterData:true,
+          attributeFilter:["hidden","disabled","data-busy","aria-expanded","aria-checked","data-target","data-launch","data-session-only","title"]});
+      }
+      if (W.ResizeObserver) { ro = new W.ResizeObserver(function () {fitChip(); schedule();}); ro.observe(host); ro.observe(bar); }
+      if (W.IntersectionObserver) { see = false; io = new W.IntersectionObserver(function (es) {
+        var e = es.find(x => x.target === host); if (e) see = !!e.isIntersecting; schedule();
+      }); io.observe(host); }
+    }
+    var nativeDrag = false;
+    function dragOver() { if (!nativeDrag) {nativeDrag = true; if (remote) remote.send("drag", {dragging:true});} }
+    function dragLeave() { if (nativeDrag) {nativeDrag = false; if (remote) remote.send("drag", {dragging:false});} }
+    function set(value, save) {
+      if (dead) return;
+      on = !!value; if (save) preference(on); ui();
+      if (on) {host.setAttribute("data-scenery",""); ensureManager(); watch(true); fitChip();}
+      else {host.removeAttribute("data-scenery"); host.removeAttribute("data-scenery-portal"); host.removeAttribute("data-scenery-paused"); host.removeAttribute("data-chip-above");}
+      sync(save && on);
+      if (!on) watch(false);
+    }
+    ui(); tog.addEventListener("click",function () {set(!on,true);});
+    rsd.addEventListener("click",function () {if (remote) remote.send("reseed"); else if (manager) manager.reseed();});
+    return {init:function () {if (preference(null)) set(true,false);}, sync:sync,
+      drop:function () {
+        if (dead) return; dead = true; watch(false);
+        if (queued !== null && W.cancelAnimationFrame) W.cancelAnimationFrame(queued); queued = null;
+        if (remote) remote.drop();
+        if (manager) manager.unregister("",slotId);
+        localUsers--; if (!localUsers && localManager) {localManager.dispose(); localManager = null;}
+        if (weatherBridge) weatherBridge.dispose();
+        ["data-scenery","data-scenery-paused","data-scenery-portal","data-chip-above"].forEach(a => host.removeAttribute(a));
+      }};
   }
   function mk(tag, cls, text, attrs) {
     var e = doc.createElement(tag);
@@ -250,7 +362,7 @@
     formErr.setAttribute("role", "alert"); formErr.hidden = true;
 
     dock.appendChild(group);
-    var sc = isPlus ? attachSc(host, wrap, t, o, destroy) : null;
+    var sc = isPlus ? attachSc(host, wrap, t, o, destroy, sceneryAction) : null;
     dock.appendChild(form);
     if (globalUI) dock.appendChild(filesForm);
     dock.appendChild(formErr);
@@ -474,6 +586,20 @@
     bindKey(input, submitWeb, function () { setForm(false); if (webBtn && !webBtn.hidden) webBtn.focus(); }, formErr);
     filesGo.addEventListener("click", submitFiles);
     bindKey(filesInput, submitFiles, function () { setFilesForm(false); if (filesBtn && !filesBtn.hidden) filesBtn.focus(); }, formErr);
+
+    function sceneryAction(m) {
+      var files = m.form === "files", inp = files ? filesInput : input;
+      if (m.action === "target") setTarget(m.target);
+      else if (m.action === "launch" || m.action === "form-open") {
+        var entry = els.find(function (x) {return x.tool.id === m.tool;});
+        if (entry && !entry.el.hidden && !entry.el.disabled) entry.el.click();
+      } else if (m.action === "form-input") inp.value = m.value || "";
+      else if (m.action === "form-submit") {
+        if (typeof m.value === "string") inp.value = m.value;
+        if (files) {if (!filesForm.hidden && !filesGo.disabled) submitFiles();}
+        else if (!form.hidden && !go.disabled) submitWeb();
+      } else if (m.action === "form-cancel") {if (files) setFilesForm(false); else setForm(false);}
+    }
 
     function syncTargetUI() {
       if (state.target === "global" && !state.writable) state.target = "session";

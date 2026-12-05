@@ -6696,5 +6696,9 @@
   "js.companion.remote.cancel": "Cancel",
   "js.companion.remote.hint": "Open Remote Chat → Serve to connect and pair a device.",
   "js.companion.remote.error": "Could not update Companion Remote Chat. Try again.",
-  "js.companion.remote.dismiss": "Dismiss"
+  "js.companion.remote.dismiss": "Dismiss",
+  "js.remote.text.연결됨": "Connected",
+  "js.remote.text.재연결 중": "Reconnecting",
+  "js.remote.text.연결 끊김": "Disconnected",
+  "js.remote.text.재연결": "Reconnect"
 }

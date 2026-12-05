@@ -6696,5 +6696,9 @@
   "js.companion.remote.cancel": "キャンセル",
   "js.companion.remote.hint": "リモートチャット → Serve で接続し、端末をペアリングしてください。",
   "js.companion.remote.error": "更新できませんでした。再試行してください。",
-  "js.companion.remote.dismiss": "閉じる"
+  "js.companion.remote.dismiss": "閉じる",
+  "js.remote.text.연결됨": "接続済み",
+  "js.remote.text.재연결 중": "再接続中",
+  "js.remote.text.연결 끊김": "切断",
+  "js.remote.text.재연결": "再接続"
 }
