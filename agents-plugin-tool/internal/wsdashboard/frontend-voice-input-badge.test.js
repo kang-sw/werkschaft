@@ -500,6 +500,8 @@ test('draft save and restore preserve voiceInput; a bare marker is not sendable 
 });
 
 function loadSend(env) {
+  env.ctx.commitOpenMention = function () {};
+  env.ctx.syncBoardNote = function () {};
   const { ctx } = env;
   const added = [];
   Object.assign(ctx, {
@@ -722,7 +724,7 @@ test('empty main text sends derived board voice and keeps optimistic badge', () 
   const env = createComposerEnv();
   const { ctx, ctext } = env;
   const added = loadSend(env);
-  ctx.WsBoardNotes = { hasAnyVoiceInput: () => true };
+  ctx.WsBoardNotes = { hasAnyVoiceInput: () => true, delete() {} };
   ctx.chips = { q1: { id: 'q1', answer: 'ok', note: 'dictated note' } };
   ctx.chipOrder = ['q1'];
   assert.equal(ctext.value, '');

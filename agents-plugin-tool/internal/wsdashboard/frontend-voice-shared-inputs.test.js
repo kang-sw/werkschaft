@@ -282,7 +282,7 @@ async function ready(env, ...els) {
 // ---- WsInput integration (static wiring that cannot run without the full bundle) ----
 
 test("current shared WsInput surfaces opt into voice and the bundle loads the hub after the voice engine", () => {
-  ["dashboard-composer-pickers.js", "dashboard-composer.js",
+  ["dashboard-composer.js",
     "memo.js", "dashboard-tracker-support.js"
   ].forEach(name => assert.match(read(name), /voice: true/));
   const selections = read("dashboard-composer-selections.js");

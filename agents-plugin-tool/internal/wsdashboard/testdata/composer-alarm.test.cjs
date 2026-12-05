@@ -112,6 +112,11 @@ function setup(opts = {}) {
   };
   c.leadCan = () => c.lead.st.can_control;
 
+  Object.assign(c, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { c.voiceInput = !c.voiceInputDismissed && !!c.composerVoiceInput; }
+  });
   vm.createContext(c);
   vm.runInContext(
     "var userAlarmApi = null, userAlarmLoading = null, userAlarmQueue = [], userAlarmBridgeGen = 0;" +

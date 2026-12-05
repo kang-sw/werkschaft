@@ -70,6 +70,7 @@ function pops() { return document.body.children.filter(function (c) { return c.c
 // dashboard.js: the cmds region, the capsule, the post, the toasts, and the
 // composer helpers.
 const slashPrelude = `
+var voiceInput = false;
 function bangMode() { return false; }
 var doc = document, rid = "sess1", imgSeq = 0, imgs = [], toasts = [], posted = [], answer = [true, { id: "20261122T000000.000000000Z-00000001", merged: false }];
 var cmds = new El("div"), crow = new El("div"), ccmd = new El("span"), cname = new El("b"), cargs = new El("span");
@@ -89,6 +90,7 @@ function wsT(k, a) { return a === undefined ? k : k + ":" + a; }
 function noteWarn(t) { toasts.push(t); }
 function post(route, body, done) { posted.push([route, body]); done(answer[0], answer[1]); }
 function editText(a, b, s) { ctext.setRangeText(s, a, b); ctext.dispatchEvent(new Event("input")); }
+function commitOpenMention() {}
 function sendText() { return ctext.value; }
 function grow() {} function clearMentions() {} function queueDraft() {} function clearDraft() {}
 function followConvo() {}
@@ -223,6 +225,9 @@ func TestSlashCommandRestoresAsSelection(t *testing.T) {
 	restore := composerFunc(t, dash, "restoreHeld") + composerFunc(t, dash, "restoreHeldNow") + composerFunc(t, dash, "validCloseRequests") + composerFunc(t, dash, "validPicks") + composerFunc(t, dash, "validConsoles")
 	send := composerSendSource(t, dash)
 	runNode(t, "slash restore", selectionCodecSource(t)+`var bselections = [], mpend = null;`+slashDOM+mention+slashPrelude+`
+var boardPopup = null, composerVoiceInput = false, voiceInputDismissed = false;
+function commitOpenMention() {}
+function recomputeVoiceInput() { voiceInput = !voiceInputDismissed && !!composerVoiceInput; }
 var imgSeq = 0, chips = {}, bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false, holdSync = false, MARKER = "\\[Image #([1-9][0-9]{0,5})\\]";
 function allNums() { return markerNums(ctext.value); } function syncMarkers() {}
 function markerNums(text) { var out = {}, re = new RegExp(MARKER, "g"), m; while ((m = re.exec(text))) out[+m[1]] = true; return out; }

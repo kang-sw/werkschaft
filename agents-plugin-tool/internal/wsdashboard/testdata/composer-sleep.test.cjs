@@ -30,7 +30,12 @@ function setup(){
  leadFetch(){},grow(){},clearMentions(){},saveDraft(){},clearCommand(){c.cmdSel=null;},
  restoring:false,draftStore:null,cexecSend:()=>{throw Error('harness dispatch');},sendText:()=>c.ctext.value};
  c.leadCan=()=>c.lead.st.can_control;
- vm.createContext(c);
+ Object.assign(c, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { c.voiceInput = !c.voiceInputDismissed && !!c.composerVoiceInput; }
+  });
+  vm.createContext(c);
  vm.runInContext('var composerSleepBusy=false, composerSleepDialog=null;'+
  ['hostCommandList','composerCanSleep','commandList','commandRows','slashToken','composerSleepConfirm','composerSleepPost','composerSleepInvoke','sendMessageNow'].map(fn).join(''),c);
  return {c,calls,notices};

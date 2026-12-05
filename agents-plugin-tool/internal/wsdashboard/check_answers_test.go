@@ -55,7 +55,7 @@ function checkRow(id) {
   s[BOX] = [box]; s["button.no-toggle"] = [x]; s["textarea.note"] = [note];
   var row = new N({ "data-id": id }, s); row.box = box; row.x = x; return row;
 }
-function board(rows) { var s = {}; s[ITEMS] = rows; s[".tnote-toggle[data-topic]"] = [new N({"data-topic":"topic-a"})]; var b = new N({"data-topic":"topic-a"}, s); rows.forEach(function(r){r.section=b;}); return b; }
+function board(rows) { var s = {}; s[ITEMS] = rows; s[".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]"] = [new N({"data-topic":"topic-a", "data-bpc-key":"topic:topic-a"})]; var b = new N({"data-topic":"topic-a"}, s); rows.forEach(function(r){r.section=b;}); return b; }
 `+block+`
 var no = checkRow("03"), ok = checkRow("04"), idle = checkRow("05");
 no.setAttribute("data-no", ""); no.x.setAttribute("aria-pressed", "true"); ok.box.checked = true;

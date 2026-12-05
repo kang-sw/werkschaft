@@ -81,7 +81,8 @@ function storage() {
 function page(state, rid = 'A') {
   const events = new Map(), timers = new Map(), navigation = [], posted = [], network = new Map();
   const noop = () => {};
-  const topic = { value: '', dispatchEvent: noop, getAttribute: () => 'board' };
+  const topic = { value: '', dispatchEvent: noop, getAttribute: () => 'board',
+    closest: selector => selector === 'section.topic[data-topic]' ? topic : null };
   let epoch = 0, timer = 0;
   const c = {
     rid, mode: 'live', framed: true, shell: false, worktree: '', swapGen: 0, swapReset: false, swapping: false,
@@ -143,6 +144,17 @@ function page(state, rid = 'A') {
   }
   resetComposer();
   c.window = c;
+  c.WsBoardNotes = {
+    syncPills: noop,
+    get(key) { return topic.value ? { text: topic.value } : null; },
+    set(key, entry) { topic.value = entry.note; }
+  };
+  c.CustomEvent = class extends Event { constructor(type, init) { super(type, init); this.detail = init.detail; } };
+  Object.assign(c, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { c.voiceInput = !c.voiceInputDismissed && !!c.composerVoiceInput; }
+  });
   vm.createContext(c);
   const run = code => vm.runInContext(code, c);
   const dashboard = source('dashboard');
@@ -395,6 +407,11 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
     clearTimeout: id => timers.delete(id)
   };
   shell.window = shell;
+  Object.assign(shell, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { shell.voiceInput = !shell.voiceInputDismissed && !!shell.composerVoiceInput; }
+  });
   vm.createContext(shell);
   const start = host.indexOf('  var SH_SWAP_MS =');
   assert.ok(start >= 0);

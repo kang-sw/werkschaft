@@ -99,6 +99,11 @@ function renderer(db, legacy = new Map()) {
     return ++ctx.imgSeq;
   };
   ctx.insertMarkers = nums => { ctx.ctext.value += (ctx.ctext.value ? ' ' : '') + nums.map(marker).join(' '); };
+  Object.assign(ctx, {
+    commitOpenMention() {}, boardPopup: null,
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
+  });
   vm.createContext(ctx);
   vm.runInContext(block, ctx);
   // As the dashboard's readDraft: the legacy projection lists every pasted
