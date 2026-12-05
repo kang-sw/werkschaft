@@ -108,6 +108,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/rail/memos", d.handleMemos)
 	mux.HandleFunc(globalPanelsRoute, d.handleGlobalPanels)
 	mux.HandleFunc("/rail/usage", d.handlePlanUsage)
+	mux.HandleFunc("/api/insights/overview", d.handleInsightsOverview)
 	if d.workspaces != nil {
 		d.workspaceRoutes(mux)
 	}

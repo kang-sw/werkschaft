@@ -35,6 +35,7 @@ type insightsFlushRequest struct{ done chan error }
 
 type insightsHost struct {
 	aggregate *wsinsights.Aggregate
+	projects  *insightsProjects
 	// Called off the ring observer's goroutine. The workspace refresh layer
 	// installs the worktree-to-main-root resolver here before backfill starts.
 	resolveWorkspace func(string) string
@@ -104,11 +105,17 @@ func (d *Daemon) openInsights() {
 		return
 	}
 	h := &insightsHost{
-		aggregate: wsinsights.New(state), resolveWorkspace: func(s string) string { return s },
+		aggregate: wsinsights.New(state), projects: newInsightsProjects(),
 		wake: make(chan struct{}, 1), start: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{}), flush: make(chan insightsFlushRequest),
 		backfilled: map[string]bool{}, registrations: map[string]Registration{}, known: map[string]bool{},
 	}
+	h.resolveWorkspace = h.projects.resolve
 	d.insights = h
+	// Warm retained keys before the request handler can see them.
+	for _, b := range state.Buckets {
+		h.projects.resolve(b.Workspace)
+	}
+	go d.insightsProjectsLoop(h)
 	for _, c := range state.Cursors {
 		h.known[c.SessionID] = true
 	}
@@ -179,6 +186,14 @@ func (d *Daemon) insightsSession(h *insightsHost, id string) wsinsights.Session 
 	}
 	if info.Workspace != "" {
 		info.Workspace = filepath.Clean(info.Workspace)
+	}
+	if h.projects != nil && reg.GitCommonDir != "" && reg.Project == info.Workspace {
+		if root := railRepoRoot(reg); root != "" {
+			h.projects.mu.Lock()
+			h.projects.aliases[info.Workspace] = root
+			h.projects.aliases[root] = root
+			h.projects.mu.Unlock()
+		}
 	}
 	info.Workspace = h.resolveWorkspace(info.Workspace)
 	return info
@@ -356,4 +371,5 @@ func (d *Daemon) closeInsights() {
 	h.unobserve()
 	close(h.stop)
 	<-h.done
+	<-h.projects.done
 }
