@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terrace Dock — 고정 갤러리 + 실행기 v1</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="mk-bar" aria-label="목업 미리보기 도구">
+  <div class="mk-title"><span class="mk-dot"></span><b>Terrace Dock</b><span>고정 갤러리 <code>+</code> 실행기 · v1</span></div>
+  <div class="mk-groups">
+    <div class="mk-g"><span class="mk-l">배경 모드</span>
+      <div class="mk-seg" role="radiogroup" aria-label="배경 모드" data-ctl="bg">
+        <button role="radio" data-v="day"><i class="sw" style="background:#86b9ee"></i>낮 (설산)</button>
+        <button role="radio" data-v="dusk"><i class="sw" style="background:#ff9d5c"></i>노을</button>
+        <button role="radio" data-v="night"><i class="sw" style="background:#22365f"></i>밤</button>
+        <button role="radio" data-v="off"><i class="sw" style="background:var(--wb-bg);box-shadow:inset 0 0 0 1px var(--wb-line)"></i>풍경 끄기</button>
+      </div>
+    </div>
+    <div class="mk-g"><span class="mk-l">테마</span>
+      <div class="mk-seg" role="radiogroup" aria-label="테마" data-ctl="theme">
+        <button role="radio" data-v="dark">다크</button>
+        <button role="radio" data-v="light">라이트</button>
+      </div>
+    </div>
+    <div class="mk-g"><span class="mk-l">패널 폭</span>
+      <div class="mk-seg" role="radiogroup" aria-label="패널 폭" data-ctl="w">
+        <button role="radio" data-v="wide">넓음 (100%)</button>
+        <button role="radio" data-v="mid">중간 (680px)</button>
+        <button role="radio" data-v="narrow">좁음 (460px · 2×2)</button>
+      </div>
+    </div>
+    <div class="mk-g"><span class="mk-l">상태</span>
+      <div class="mk-seg" role="radiogroup" aria-label="상태" data-ctl="st">
+        <button role="radio" data-v="base">기본</button>
+        <button role="radio" data-v="drag" title="드래그 고정 미리보기 (D)" aria-label="드래그 중 — 드래그 고정 미리보기">드래그 중</button>
+        <button role="radio" data-v="cmp">Before / After 비교</button>
+      </div>
+      <button class="mk-act" id="dragToggle" aria-pressed="false" title="드롭 하이라이트 켜기/끄기 (D)">드래그 고정 미리보기</button>
+    </div>
+  </div>
+  <div class="mk-sub">
+    <span>단축키 <kbd>1</kbd>–<kbd>4</kbd> 배경 · <kbd>T</kbd> 테마 · <kbd>W</kbd> 폭 · <kbd>D</kbd> 드래그 · <kbd>C</kbd> 비교 · <kbd>R</kbd> 새 하늘</span>
+    <span class="mk-read" id="readout" aria-live="polite"></span>
+  </div>
+</header>
+
+<main class="mk-main">
+  <div class="mk-frame" id="frame" data-w="wide">
+    <div class="mk-cap"><span>#bgal · 고정됨 › <b>+</b> (빈 고정 페이지)</span><span id="cap"></span></div>
+    <section class="pane">
+      <div class="pane-hd">
+        <div class="ph-tabs">
+          <span class="ph-lbl">고정</span>
+          <div class="ph-chips" id="chips"></div>
+          <span class="ph-plus" aria-current="page" title="새로 고정" data-ic="plus"></span>
+        </div>
+        <div class="ph-right">
+          <span class="ph-scope" id="phScope">현재 세션</span>
+          <span class="ph-count" id="count" title="이 범위에 고정된 카드"><b>0</b></span>
+        </div>
+      </div>
+
+      <div class="gal-plus" id="gp" data-bg="day" data-pal="day" data-scope="session" data-state="base">
+        <div class="scn" id="scn" aria-hidden="true"></div>
+
+        <div class="after-ui">
+          <div class="gl-stage">
+            <div class="sp-top"></div>
+            <div class="dock-wrap">
+              <div class="gl-form glass" id="webForm" role="dialog" aria-label="웹 카드 열기">
+                <input class="gl-in" id="webIn" placeholder="https://... 또는 localhost:5173" aria-label="https://... 또는 localhost:5173" autocomplete="off" spellcheck="false">
+                <button class="gl-go" id="webGo">열기</button>
+                <button class="gl-cancel" id="webX">취소</button>
+              </div>
+              <div class="dock glass" id="dock" role="group" aria-label="빠른 실행">
+              <div class="dock-lip">
+                <div class="seg" role="radiogroup" aria-label="고정 위치" id="scope">
+                  <button role="radio" data-v="session" aria-checked="true">현재 세션</button>
+                  <button role="radio" data-v="global" aria-checked="false">전역</button>
+                </div>
+                <span class="lip-note"><i></i><span id="lipNote">이 세션에만 고정</span></span>
+              </div>
+              <div class="dock-grid" id="grid"></div>
+              </div>
+            </div>
+            <div class="sp-bot"></div>
+          </div>
+
+          <div class="chip-wrap" id="chipWrap">
+            <div class="wx-pop glass" id="wxPop" role="dialog" aria-label="환경 및 날씨 배경">
+              <div class="wx-t" data-ic="sun">환경 및 날씨 배경</div>
+              <p class="wx-d">선택 기능인 날씨 동기화는 도시 단위의 대략적인 위치를 사용합니다. 직접 켜기 전까지 꺼진 상태로 유지됩니다.</p>
+              <div class="wx-row"><span>날씨 배경 동기화</span><button class="sw-t" id="wxSw" role="switch" aria-checked="false" aria-label="날씨 배경 동기화"></button></div>
+              <button class="wx-link" id="wxLink">날씨 및 위치 설정 →</button>
+            </div>
+            <div class="chip glass" role="toolbar" aria-label="풍경">
+              <button class="rsd" id="reseed" title="새 하늘 (R)" data-ic="dice"><span>새 하늘</span></button>
+              <span class="sep sep1"></span>
+              <button id="sceneToggle" aria-pressed="true" data-ic="mountain"><span>풍경 끄기</span></button>
+              <span class="sep"></span>
+              <button class="ib" id="wxBtn" aria-expanded="false" aria-label="날씨·외관 설정" title="날씨·외관" data-ic="sunGear"></button>
+            </div>
+          </div>
+
+          <div class="toast glass" id="toast" role="status" aria-live="polite"><span class="ti"></span><span id="toastT"></span></div>
+        </div>
+
+        <div class="dropz" aria-hidden="true">
+          <svg class="rim"><rect x="0" y="0" rx="18" width="100%" height="100%"/></svg>
+          <div class="dz-card glass"><span class="dz-ic" data-ic="pin"></span><span class="dz-t">여기에 놓으면 고정</span><span class="dz-s" id="dzSub">현재 세션 · 고정 갤러리</span></div>
+        </div>
+        <div class="ghost glass" aria-hidden="true"><span class="gl-ic" data-ic="globe"></span><span>localhost:5173<small>웹 카드 · 끌어오는 중</small></span><svg class="cur" viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.6L10 19z"/></svg></div>
+
+        <div class="before-ui" id="before" aria-hidden="true"></div>
+        <span class="cmp-tag l glass">BEFORE · 3+1 브릭 + 필 6개</span>
+        <span class="cmp-tag r glass">AFTER · Terrace Dock</span>
+        <div class="cmp-h" id="cmpH"><button class="cmp-k" id="cmpK" role="slider" aria-label="Before / After 분할" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50">⇔</button></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
