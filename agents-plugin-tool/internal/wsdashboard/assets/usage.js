@@ -147,6 +147,19 @@
     }
     return { grid: grid, labels: labels };
   }
+  function sevenDayProgressAxis(start, reset) {
+    var midnight0 = new Date(start), dayMs = 86400000;
+    midnight0.setHours(0, 0, 0, 0);
+    var offsetDays = Math.max(0, Math.min(8, (start - midnight0.getTime()) / dayMs));
+    return {
+      offsetDays: offsetDays,
+      xDays: function (at) { return offsetDays + (at - start) / dayMs; },
+      ticks: [1, 2, 3, 4, 5, 6, 7],
+      labels: [1, 2, 3, 4, 5, 6, 7, 8].map(function (day) { return { day: day, text: day + "D" }; }),
+      pace: { start: offsetDays, end: offsetDays + 7 },
+      reset: reset
+    };
+  }
   function decimateXY(xy) {
     var out = [], lastBucket = null;
     xy.forEach(function (p, i) {
@@ -225,7 +238,7 @@
     return out;
   }
   var chartSerial = 0;
-  window.WsUsage = { sorted: sorted, level: level, age: age, active: active, trend: trend, weeklyAxis: weeklyAxis, mount: function (doc, host, opts) {
+  window.WsUsage = { sorted: sorted, level: level, age: age, active: active, trend: trend, weeklyAxis: weeklyAxis, sevenDayProgressAxis: sevenDayProgressAxis, mount: function (doc, host, opts) {
     var switcherOn = !!(opts && opts.accountSwitcher);
     var openSettings = opts && typeof opts.openSettings === "function" ? opts.openSettings : null;
     var data = { entries: [], warnPercent: 80, critPercent: 95 }, pending = null, forceQueued = false, popover = null, shown = false, place = function () {}, followUps = [], resetTimer = null;
@@ -295,6 +308,7 @@
       modeProgress: "js.usage.mode_progress", modeTimeline: "js.usage.mode_timeline",
       modeMatrix: "js.usage.mode_matrix", modeHeatmap: "js.usage.mode_heatmap", modeTelemetry: "js.usage.mode_telemetry",
       subProgress: "js.usage.sub_progress", subTimeline: "js.usage.sub_timeline",
+      subProgressSevenDay: "js.usage.sub_progress_7d",
       syncOk: "js.usage.sync_ok", syncBusy: "js.usage.sync_busy", syncErr: "js.usage.sync_err", syncStale: "js.usage.sync_stale",
       group1Title: "js.usage.group1_title", group1Hint: "js.usage.group1_hint",
       group2Title: "js.usage.group2_title", group2Hint: "js.usage.group2_hint", group2Body: "js.usage.group2_body",

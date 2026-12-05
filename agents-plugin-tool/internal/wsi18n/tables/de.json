@@ -5790,6 +5790,7 @@
   "js.usage.stale": "veraltet",
   "js.usage.stale_min": "vor {0} Min. · veraltet",
   "js.usage.sub_progress": "Verstrichen % → Nutzung %",
+  "js.usage.sub_progress_7d": "7D-Ortsmitternachtstempo → Nutzung %",
   "js.usage.sub_timeline": "Uhrzeit · Reset-Gantt",
   "js.usage.switch_boundary": "Bei nächster Komprimierung oder /clear",
   "js.usage.switch_confirm": "{0} auf {1} anwenden:",

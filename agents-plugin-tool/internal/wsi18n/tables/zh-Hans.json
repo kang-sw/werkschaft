@@ -5790,6 +5790,7 @@
   "js.usage.stale": "已过时",
   "js.usage.stale_min": "{0}分钟前 · 延迟",
   "js.usage.sub_progress": "窗口进度 % → 用量 %",
+  "js.usage.sub_progress_7d": "本地午夜 7D 进度 → 使用率 %",
   "js.usage.sub_timeline": "实时轴 · 重置甘特",
   "js.usage.switch_boundary": "在下次压缩或 /clear 时应用",
   "js.usage.switch_confirm": "将 {0} 应用到 {1}：",

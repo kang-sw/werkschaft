@@ -5790,6 +5790,7 @@
   "js.usage.stale": "desatualizado",
   "js.usage.stale_min": "há {0} min · desatualizado",
   "js.usage.sub_progress": "decorrido % → uso %",
+  "js.usage.sub_progress_7d": "ritmo 7D à meia-noite local → uso %",
   "js.usage.sub_timeline": "hora real · Gantt de reset",
   "js.usage.switch_boundary": "Na próxima compactação ou /clear",
   "js.usage.switch_confirm": "Aplicar {0} em {1}:",

@@ -5790,6 +5790,7 @@
   "js.usage.stale": "устарело",
   "js.usage.stale_min": "{0} мин назад · устарело",
   "js.usage.sub_progress": "прошло % → расход %",
+  "js.usage.sub_progress_7d": "темп 7D по местной полуночи → расход %",
   "js.usage.sub_timeline": "реальное время · Гант сбросов",
   "js.usage.switch_boundary": "При следующем сжатии или /clear",
   "js.usage.switch_confirm": "Применить {0} к {1}:",

@@ -5790,6 +5790,7 @@
   "js.usage.stale": "obsoleto",
   "js.usage.stale_min": "{0} min fa · obsoleto",
   "js.usage.sub_progress": "trascorso % → uso %",
+  "js.usage.sub_progress_7d": "ritmo 7G a mezzanotte locale → uso %",
   "js.usage.sub_timeline": "ora reale · Gantt reset",
   "js.usage.switch_boundary": "Alla prossima compattazione o /clear",
   "js.usage.switch_confirm": "Applica {0} a {1}:",

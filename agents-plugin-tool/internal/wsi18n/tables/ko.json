@@ -5790,6 +5790,7 @@
   "js.usage.stale": "오래된 값",
   "js.usage.stale_min": "{0}분 전 보고 · 지연",
   "js.usage.sub_progress": "윈도우 경과 % → 사용 %",
+  "js.usage.sub_progress_7d": "현지 자정 기준 7D 페이스 → 사용 %",
   "js.usage.sub_timeline": "wall-clock · 리셋 간트",
   "js.usage.switch_boundary": "다음 압축 또는 /clear 시 적용",
   "js.usage.switch_confirm": "{1}에 {0} 적용:",
