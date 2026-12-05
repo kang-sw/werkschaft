@@ -1,3 +1,6 @@
+import { compileProgramSteps } from './math-utils.ts';
+import { runInitSync, runInitAsync, trackInitResources } from './init-tasks.ts';
+import type { InitTasks } from './init-tasks.ts';
 import {createSkyBakeSetup} from './sky-bake-setup.ts';
 import {clamp, lerp, mod, smoothstep, DEG, mulberry32} from './math-utils.ts';
 import {LAYER_COUNT, SHADOW_SCALES, SHADOW_FACTORS, FULLSCREEN_VERTEX, SKY_BACKDROP_VERTEX, SKY_BACKDROP_FRAGMENT, HERO_FRAGMENT, PUFF_FRAGMENT, CIRRUS_FRAGMENT, SHADOW_FRAGMENT, MIX_FRAGMENT, DEBUG_LAYER_FRAGMENT, PRECIP_VERTEX, PRECIP_FRAGMENT, } from './sky-shaders.ts';
@@ -5,7 +8,7 @@ import {LAYER_COUNT, SHADOW_SCALES, SHADOW_FACTORS, FULLSCREEN_VERTEX, SKY_BACKD
 import {SKY_STYLES, SKY_ARCHETYPES, defaultDailySeed, normalizeSeed, hashSeed, resolveArchetype, seedOffsetsFor, archetypeTraits, WEATHER_MODES, SEASONS, TOD_MODES, wmoToWeatherState, PRESET_DATA, QUALITY, PREVIEW_QUALITY, MORPH_MODES, TILE_W, TILE_H, SHADOW_UNIT, BURST_ORDER, ROUND_ROBIN, MORPH_FADE, BURST_FADE, SWEEP_REF_M, RISE_SPEED, SUN_REBAKE_RAD, STATS_WINDOW, computeSunDirection, computeMoonLighting, gradePalette} from './sky-presets.ts';
 import {buildSeededComposition} from './sky-composition.ts';
 import type {RuntimeBlendFrame, WeatherStatePayload, SkyPalette, Vec3, EnvironmentState, SkyEnvironmentFrame, ConcreteSkyArchetypeId, WeatherModeId, SeasonId, TodId, SkyStyleId, SkyArchetypeId, PrecipType} from './types.ts';
-import {makeProgram, makeTarget, makeSolid, buildNoise, saveGL, restoreGL, SAVE_CAPS} from './sky-gl.ts';
+import {makeTarget, makeSolid, buildNoiseSteps, saveGL, restoreGL, SAVE_CAPS} from './sky-gl.ts';
 import {createSkyDraw} from './sky-draw.ts';
 import type {SkyOptions, SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import {resolveSkyProfile} from './sky-profile.ts';
@@ -16,18 +19,115 @@ function angleBetween(a: number[], b: number[]) {
 
 
 
-export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = {}) {
-  if (!gl || typeof gl.texStorage3D !== 'function') {
+function* buildSkyResources(context: WebGL2RenderingContext, profile: ReturnType<typeof resolveSkyProfile>, tasks: InitTasks): Generator<string, SkyResources, void> {
+  if (!context || typeof context.texStorage3D !== 'function') {
     throw new Error('sky-base.js requires a WebGL2 context');
   }
+  const resources = trackInitResources(context), gl = resources.gl;
+  const saved = saveGL(gl);
+  const made = { targets: [], programs: [], units: [], profile, noiseSize: profile.noiseSize, precipCount: profile.precipCount } as unknown as SkyResources;
+  let complete = false;
+  try {
+    gl.activeTexture(gl.TEXTURE0);
+    made.vao = gl.createVertexArray();
+    made.fallbackLayer = makeSolid(gl, [0, 0, 0, 0], gl.CLAMP_TO_EDGE);
+    made.fallbackShadow = makeSolid(gl, [255, 255, 255, 255], gl.REPEAT);
+    yield 'sky context prep';
+    for (const [key, vs, fs] of [
+      ['hero', FULLSCREEN_VERTEX, HERO_FRAGMENT],
+      ['puff', FULLSCREEN_VERTEX, PUFF_FRAGMENT],
+      ['cirrus', FULLSCREEN_VERTEX, CIRRUS_FRAGMENT],
+      ['shadow', FULLSCREEN_VERTEX, SHADOW_FRAGMENT],
+      ['mix', FULLSCREEN_VERTEX, MIX_FRAGMENT],
+      ['backdrop', SKY_BACKDROP_VERTEX, SKY_BACKDROP_FRAGMENT],
+      ['debug', FULLSCREEN_VERTEX, DEBUG_LAYER_FRAGMENT],
+      ['precip', PRECIP_VERTEX, PRECIP_FRAGMENT],
+    ] as const) {
+      made[key]! = yield* compileProgramSteps(gl, vs, fs, 'sky ' + key, tasks.parallelCompile);
+      made.programs.push(made[key]!);
+    }
 
+    made.noise = yield* buildNoiseSteps(gl, made.vao, tasks.parallelCompile, profile.noiseSize);
+    const quad = new Float32Array([
+      -1, -1, 1, -1, 1, 1,
+      -1, -1, 1, 1, -1, 1,
+    ]);
+    const drops = new Float32Array(profile.precipCount * 4);
+    const prng = mulberry32(9021);
+    for (let i = 0; i < profile.precipCount; i++) {
+      drops[i * 4 + 0]! = prng();
+      drops[i * 4 + 1]! = prng();
+      drops[i * 4 + 2]! = prng();
+
+      drops[i * 4 + 3]! = (i + prng()) / profile.precipCount;
+    }
+    made.precipVao = gl.createVertexArray();
+    gl.bindVertexArray(made.precipVao);
+    made.precipQuadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, made.precipQuadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    made.precipInstBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, made.precipInstBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, drops, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
+    gl.bindVertexArray(null);
+    yield 'sky precipitation geometry';
+    for (let i = 0; i <= SHADOW_UNIT; i++) {
+      if (!profile.enabledMask[i]) { made.units.push(null); continue; }
+      const isShadow = i === SHADOW_UNIT;
+      const spec = isShadow ? undefined : profile.layers[i]!;
+      const w = isShadow ? profile.shadowSize : spec!.w;
+      const h = isShadow ? profile.shadowSize : spec!.h;
+      const wrapT = isShadow ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+      const target = () => {
+        const t = makeTarget(gl, w, h, gl.REPEAT, wrapT);
+        made.targets.push(t);
+        return t;
+      };
+      const cols = Math.ceil(w / TILE_W), rows = Math.ceil(h / TILE_H);
+      made.units.push({
+        index: i, spec, w, h, cols, rows, tiles: cols * rows,
+        A: target(), B: target(), S: target(), D: target(),
+        fade: 1, fadeDur: 1, stage: null, snap: null,
+      });
+      yield 'sky render targets';
+    }
+    complete = true;
+    return made;
+  } finally {
+    if (complete) resources.release(); else resources.dispose();
+    restoreGL(gl, saved);
+  }
+}
+
+function destroySkyResources(gl: WebGL2RenderingContext, res: SkyResources) {
+  for (const t of res.targets) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); }
+  for (const p of res.programs) gl.deleteProgram(p.program);
+  for (const tex of [res.noise, res.fallbackLayer, res.fallbackShadow]) if (tex) gl.deleteTexture(tex);
+  for (const vao of [res.vao, res.precipVao]) if (vao) gl.deleteVertexArray(vao);
+  for (const buf of [res.precipQuadBuf, res.precipInstBuf]) if (buf) gl.deleteBuffer(buf);
+}
+
+export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = {}, tasks: InitTasks = {}) {
   const profile = resolveSkyProfile(options.profile, options.enabledLayers);
+  return assembleSkyBase(gl, options, profile, runInitSync(buildSkyResources(gl, profile, tasks), tasks));
+}
+export async function createSkyBaseAsync(gl: WebGL2RenderingContext, options: SkyOptions = {}, tasks: InitTasks = {}) {
+  const profile = resolveSkyProfile(options.profile, options.enabledLayers);
+  return assembleSkyBase(gl, options, profile, await runInitAsync(buildSkyResources(gl, profile, tasks), tasks));
+}
+
+function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profile: ReturnType<typeof resolveSkyProfile>, initialResources: SkyResources) {
   const morphOrder = ROUND_ROBIN.filter(i => profile.enabledMask[i]);
   let pendingPreviews: number[] = [];
   let fadeCursor = 0;
   const fadeDebt = [0, 0, 0, 0, 0];
   const burstFade = [false, false, false, false, false];
-  let res: SkyResources | null = null;
+  let res: SkyResources | null = initialResources;
   let contextDirty = false;
   let disposed = false;
   let cold = true;
@@ -124,101 +224,13 @@ export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = 
   function destroyResources() {
     if (!res) return;
     if (!contextDirty && !gl.isContextLost()) {
-      for (const t of res!.targets) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); }
-      for (const p of res!.programs) gl.deleteProgram(p.program);
-      gl.deleteTexture(res!.noise);
-      gl.deleteTexture(res!.fallbackLayer);
-      gl.deleteTexture(res!.fallbackShadow);
-      gl.deleteVertexArray(res!.vao);
-      if (res!.precipVao) gl.deleteVertexArray(res!.precipVao);
-      if (res!.precipQuadBuf) gl.deleteBuffer(res!.precipQuadBuf);
-      if (res!.precipInstBuf) gl.deleteBuffer(res!.precipInstBuf);
+      destroySkyResources(gl, res);
     }
     res = null;
   }
 
   function build() {
-    const saved = saveGL(gl);
-    const made = { targets: [], programs: [], units: [], profile, noiseSize: profile.noiseSize, precipCount: profile.precipCount } as unknown as SkyResources;
-    try {
-      gl.activeTexture(gl.TEXTURE0);
-      made.vao = gl.createVertexArray();
-      made.noise = buildNoise(gl, made.vao, profile.noiseSize);
-      for (const [key, vs, fs] of [
-        ['hero', FULLSCREEN_VERTEX, HERO_FRAGMENT],
-        ['puff', FULLSCREEN_VERTEX, PUFF_FRAGMENT],
-        ['cirrus', FULLSCREEN_VERTEX, CIRRUS_FRAGMENT],
-        ['shadow', FULLSCREEN_VERTEX, SHADOW_FRAGMENT],
-        ['mix', FULLSCREEN_VERTEX, MIX_FRAGMENT],
-        ['backdrop', SKY_BACKDROP_VERTEX, SKY_BACKDROP_FRAGMENT],
-        ['debug', FULLSCREEN_VERTEX, DEBUG_LAYER_FRAGMENT],
-        ['precip', PRECIP_VERTEX, PRECIP_FRAGMENT],
-      ] as const) {
-        made[key]! = makeProgram(gl, vs, fs, key);
-        made.programs.push(made[key]!);
-      }
-
-      const quad = new Float32Array([
-        -1, -1, 1, -1, 1, 1,
-        -1, -1, 1, 1, -1, 1,
-      ]);
-      const drops = new Float32Array(profile.precipCount * 4);
-      const prng = mulberry32(9021);
-      for (let i = 0; i < profile.precipCount; i++) {
-        drops[i * 4 + 0]! = prng();
-        drops[i * 4 + 1]! = prng();
-        drops[i * 4 + 2]! = prng();
-
-        drops[i * 4 + 3]! = (i + prng()) / profile.precipCount;
-      }
-      made.precipVao = gl.createVertexArray();
-      gl.bindVertexArray(made.precipVao);
-      made.precipQuadBuf = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, made.precipQuadBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      made.precipInstBuf = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, made.precipInstBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, drops, gl.STATIC_DRAW);
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
-      gl.vertexAttribDivisor(1, 1);
-      gl.bindVertexArray(null);
-      for (let i = 0; i <= SHADOW_UNIT; i++) {
-        if (!profile.enabledMask[i]) { made.units.push(null); continue; }
-        const isShadow = i === SHADOW_UNIT;
-        const spec = isShadow ? undefined : profile.layers[i]!;
-        const w = isShadow ? profile.shadowSize : spec!.w;
-        const h = isShadow ? profile.shadowSize : spec!.h;
-        const wrapT = isShadow ? gl.REPEAT : gl.CLAMP_TO_EDGE;
-        const target = () => {
-          const t = makeTarget(gl, w, h, gl.REPEAT, wrapT);
-          made.targets.push(t);
-          return t;
-        };
-        const cols = Math.ceil(w / TILE_W), rows = Math.ceil(h / TILE_H);
-        made.units.push({
-          index: i, spec, w, h, cols, rows, tiles: cols * rows,
-          A: target(), B: target(), S: target(), D: target(),
-          fade: 1, fadeDur: 1, stage: null, snap: null,
-        });
-      }
-      made.fallbackLayer = makeSolid(gl, [0, 0, 0, 0], gl.CLAMP_TO_EDGE);
-      made.fallbackShadow = makeSolid(gl, [255, 255, 255, 255], gl.REPEAT);
-      res = made;
-    } catch (error) {
-      for (const t of made.targets) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); }
-      for (const p of made.programs) gl.deleteProgram(p.program);
-      if (made.noise) gl.deleteTexture(made.noise);
-      if (made.vao) gl.deleteVertexArray(made.vao);
-      if (made.precipVao) gl.deleteVertexArray(made.precipVao);
-      if (made.precipQuadBuf) gl.deleteBuffer(made.precipQuadBuf);
-      if (made.precipInstBuf) gl.deleteBuffer(made.precipInstBuf);
-      throw error;
-    } finally {
-      restoreGL(gl, saved);
-    }
+    res = runInitSync(buildSkyResources(gl, profile, {}));
     contextDirty = false;
     cold = true;
     ready = false;
@@ -227,8 +239,6 @@ export function createSkyBase(gl: WebGL2RenderingContext, options: SkyOptions = 
     burstFade.fill(false);
     fadeCursor = 0;
   }
-
-  build();
 
   const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
 

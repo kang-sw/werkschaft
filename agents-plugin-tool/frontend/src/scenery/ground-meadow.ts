@@ -1,191 +1,214 @@
-import { compileProgram } from './math-utils.ts';
+import { runInitSync, runInitAsync, trackInitResources } from './init-tasks.ts';
+import type { InitTasks } from './init-tasks.ts';
+import { compileProgramSteps } from './math-utils.ts';
 import type { GroundAdapter, GroundCameraDefaults, GroundLayerToggles, QualityId, SkyCameraState, SkyBaseGroundView } from './types.ts';
-import { GRASS_COUNTS, RIBBON_COUNTS, createAlpineHeightfield, buildTerrainMesh, buildLakeMesh, buildBirdFlock, buildBladeTemplate, buildMeadowRibbonTemplate, buildGrassInstances, buildRibbonInstances } from './ground-meadow-terrain.ts';
+import { GRASS_COUNTS, RIBBON_COUNTS, createAlpineHeightfield, buildTerrainMeshSteps, buildLakeMesh, buildBirdFlock, buildBladeTemplate, buildMeadowRibbonTemplate, buildGrassInstances, buildRibbonInstances } from './ground-meadow-terrain.ts';
 import { TERRAIN_VS, TERRAIN_FS, GRASS_VS, GRASS_FS } from './ground-meadow-shaders.ts';
 import { RIBBON_VS, RIBBON_FS, LAKE_VS, LAKE_FS, BIRDS_VS, BIRDS_FS } from './ground-meadow-shaders-extra.ts';
 export function createMeadowGround(gl: WebGL2RenderingContext, options: { quality?: QualityId } = {}): GroundAdapter {
-  const hf = createAlpineHeightfield();
-  const eyeGroundY = hf.H(0, 0);
+  return runInitSync(createMeadowGroundSteps(gl, options));
+}
+export function createMeadowGroundAsync(gl: WebGL2RenderingContext, options: { quality?: QualityId } = {}, tasks: InitTasks = {}): Promise<GroundAdapter> {
+  return runInitAsync(createMeadowGroundSteps(gl, options, tasks), tasks);
+}
+function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality?: QualityId }, tasks: InitTasks = {}): Generator<string, GroundAdapter, void> {
+  const resources = trackInitResources(gl), buildGL = resources.gl;
+  let complete = false;
+  try {
+    const hf = createAlpineHeightfield();
+    const eyeGroundY = hf.H(0, 0);
 
-  const terrainProg = compileProgram(gl, TERRAIN_VS, TERRAIN_FS, 'meadow-terrain');
-  const grassProg = compileProgram(gl, GRASS_VS, GRASS_FS, 'meadow-grass');
-  const ribbonProg = compileProgram(gl, RIBBON_VS, RIBBON_FS, 'meadow-ribbons');
-  const lakeProg = compileProgram(gl, LAKE_VS, LAKE_FS, 'meadow-lake');
-  const birdProg = compileProgram(gl, BIRDS_VS, BIRDS_FS, 'meadow-birds');
+    yield 'meadow heightfield';
+    const terrainProg = yield* compileProgramSteps(buildGL, TERRAIN_VS, TERRAIN_FS, 'meadow-terrain', tasks.parallelCompile);
+    const grassProg = yield* compileProgramSteps(buildGL, GRASS_VS, GRASS_FS, 'meadow-grass', tasks.parallelCompile);
+    const ribbonProg = yield* compileProgramSteps(buildGL, RIBBON_VS, RIBBON_FS, 'meadow-ribbons', tasks.parallelCompile);
+    const lakeProg = yield* compileProgramSteps(buildGL, LAKE_VS, LAKE_FS, 'meadow-lake', tasks.parallelCompile);
+    const birdProg = yield* compileProgramSteps(buildGL, BIRDS_VS, BIRDS_FS, 'meadow-birds', tasks.parallelCompile);
 
-  const terrain = buildTerrainMesh(gl, hf);
-  const lake = buildLakeMesh(gl);
-  const birds = buildBirdFlock(gl, 28);
-  const mainTpl = buildBladeTemplate(gl, 3);
-  const accentTpl = buildBladeTemplate(gl, 1);
-  const ribbonTpl = buildMeadowRibbonTemplate(gl);
+    const terrain = yield* buildTerrainMeshSteps(buildGL, hf);
+    yield 'meadow terrain mesh';
+    const lake = buildLakeMesh(buildGL);
+    const birds = buildBirdFlock(buildGL, 28);
+    const mainTpl = buildBladeTemplate(buildGL, 3);
+    const accentTpl = buildBladeTemplate(buildGL, 1);
+    const ribbonTpl = buildMeadowRibbonTemplate(buildGL);
+    yield 'meadow lake birds templates';
 
-  let currentQuality: QualityId | null = null;
-  let grass: ReturnType<typeof buildGrassInstances> | null = null;
-  let ribbons: ReturnType<typeof buildRibbonInstances> | null = null;
-  let disposed = false;
+    let currentQuality: QualityId | null = null;
+    let grass: ReturnType<typeof buildGrassInstances> | null = null;
+    let ribbons: ReturnType<typeof buildRibbonInstances> | null = null;
+    let disposed = false;
 
-  function disposeFoliage() {
-    if (grass) {
-      gl.deleteVertexArray(grass.main.vao);
-      for (const b of grass.main.buffers) gl.deleteBuffer(b);
-      gl.deleteVertexArray(grass.accent.vao);
-      for (const b of grass.accent.buffers) gl.deleteBuffer(b);
-      grass = null;
-    }
-    if (ribbons) {
-      gl.deleteVertexArray(ribbons.vao);
-      for (const b of ribbons.buffers) gl.deleteBuffer(b);
-      ribbons = null;
-    }
-  }
-
-  function setQuality(quality: QualityId) {
-    const q = GRASS_COUNTS[quality] ? quality : 'balanced';
-    if (q === currentQuality && grass && ribbons) return;
-    disposeFoliage();
-    currentQuality = q;
-    grass = buildGrassInstances(gl, hf, GRASS_COUNTS[q], mainTpl, accentTpl);
-    ribbons = buildRibbonInstances(gl, hf, RIBBON_COUNTS[q], ribbonTpl);
-  }
-
-  setQuality(options.quality || 'balanced');
-
-  function getCameraDefaults(): GroundCameraDefaults {
-    return {
-      eye: [0, eyeGroundY + 1.72, 0],
-      yaw: 0,
-      pitch: 0.078, // generous open sky headroom for soaring clouds while lush meadow fills the lower third
-      fovYDeg: 52,
-    };
-  }
-
-  function render(camera: SkyCameraState, skyBase: SkyBaseGroundView, layers: GroundLayerToggles = {}) {
-    if (disposed || gl.isContextLost()) return { drawCalls: 0, grassInstances: 0, heroInstances: 0, ribbonInstances: 0 };
-    const env = skyBase.getEnvironmentState();
-    let drawCalls = 0;
-    let grassDrawn = 0;
-    let ribbonDrawn = 0;
-
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthMask(true);
-    gl.depthFunc(gl.LESS);
-    gl.disable(gl.BLEND);
-
-    if (layers.terrain !== false) {
-      gl.enable(gl.CULL_FACE);
-      gl.cullFace(gl.BACK);
-      gl.useProgram(terrainProg.program);
-      skyBase.bindSamplers(gl, terrainProg.program, 0);
-      gl.uniformMatrix4fv(terrainProg.u.uViewProj ?? null, false, camera.viewProj);
-      gl.uniform3fv(terrainProg.u.uCamPos ?? null, camera.eye);
-      gl.uniform3fv(terrainProg.u.uSunColor ?? null, env.sunColor);
-      gl.uniform3fv(terrainProg.u.uAmbientColor ?? null, env.ambientColor);
-      gl.bindVertexArray(terrain.vao);
-      gl.drawElements(gl.TRIANGLES, terrain.count, gl.UNSIGNED_INT, 0);
-      drawCalls++;
-    }
-
-    if (layers.grass !== false && grass) {
-      gl.disable(gl.CULL_FACE);
-      gl.useProgram(grassProg.program);
-      skyBase.bindSamplers(gl, grassProg.program, 0);
-      gl.uniformMatrix4fv(grassProg.u.uViewProj ?? null, false, camera.viewProj);
-      gl.uniform3fv(grassProg.u.uCamPos ?? null, camera.eye);
-      gl.uniform3fv(grassProg.u.uSunColor ?? null, env.sunColor);
-      gl.uniform3fv(grassProg.u.uAmbientColor ?? null, env.ambientColor);
-
-      gl.uniform1f(grassProg.u.uKind ?? null, 0.0);
-      gl.bindVertexArray(grass.main.vao);
-      gl.drawElementsInstanced(gl.TRIANGLES, grass.main.indexCount, gl.UNSIGNED_SHORT, 0, grass.main.count);
-      drawCalls++;
-      grassDrawn += grass.main.count;
-
-      gl.uniform1f(grassProg.u.uKind ?? null, 1.0);
-      gl.bindVertexArray(grass.accent.vao);
-      gl.drawElementsInstanced(gl.TRIANGLES, grass.accent.indexCount, gl.UNSIGNED_SHORT, 0, grass.accent.count);
-      drawCalls++;
-      grassDrawn += grass.accent.count;
-    }
-
-    if (layers.ribbons !== false && ribbons) {
-      gl.disable(gl.CULL_FACE);
-      gl.useProgram(ribbonProg.program);
-      skyBase.bindSamplers(gl, ribbonProg.program, 0);
-      gl.uniformMatrix4fv(ribbonProg.u.uViewProj ?? null, false, camera.viewProj);
-      gl.uniform3fv(ribbonProg.u.uCamPos ?? null, camera.eye);
-      gl.uniform3fv(ribbonProg.u.uSunColor ?? null, env.sunColor);
-      gl.uniform3fv(ribbonProg.u.uAmbientColor ?? null, env.ambientColor);
-      gl.bindVertexArray(ribbons.vao);
-      gl.drawElementsInstanced(gl.TRIANGLES, ribbons.indexCount, gl.UNSIGNED_SHORT, 0, ribbons.count);
-      drawCalls++;
-      ribbonDrawn = ribbons.count;
-    }
-
-    if (layers.lake !== false) {
-      gl.disable(gl.CULL_FACE);
-      gl.useProgram(lakeProg.program);
-      skyBase.bindSamplers(gl, lakeProg.program, 0);
-      gl.uniformMatrix4fv(lakeProg.u.uViewProj ?? null, false, camera.viewProj);
-      gl.uniform3fv(lakeProg.u.uCamPos ?? null, camera.eye);
-      gl.uniform3fv(lakeProg.u.uSunColor ?? null, env.sunColor);
-      gl.uniform3fv(lakeProg.u.uAmbientColor ?? null, env.ambientColor);
-      gl.bindVertexArray(lake.vao);
-      gl.drawElements(gl.TRIANGLES, lake.count, gl.UNSIGNED_SHORT, 0);
-      drawCalls++;
-    }
-
-    if (layers.birds !== false) {
-      gl.disable(gl.CULL_FACE);
-      gl.useProgram(birdProg.program);
-      skyBase.bindSamplers(gl, birdProg.program, 0);
-      gl.uniformMatrix4fv(birdProg.u.uViewProj ?? null, false, camera.viewProj);
-      gl.uniform3fv(birdProg.u.uCamPos ?? null, camera.eye);
-      gl.uniform3fv(birdProg.u.uSunColor ?? null, env.sunColor);
-      gl.uniform3fv(birdProg.u.uAmbientColor ?? null, env.ambientColor);
-      gl.bindVertexArray(birds.vao);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, birds.vertCount, birds.instanceCount);
-      drawCalls++;
-    }
-
-    gl.bindVertexArray(null);
-    return {
-      drawCalls,
-      grassInstances: grassDrawn + ribbonDrawn,
-      heroInstances: grassDrawn,
-      ribbonInstances: ribbonDrawn,
-    };
-  }
-
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    if (!gl.isContextLost()) {
-      disposeFoliage();
-      for (const b of [
-        mainTpl.vboVert, mainTpl.vboSub, mainTpl.ibo,
-        accentTpl.vboVert, accentTpl.vboSub, accentTpl.ibo,
-        ribbonTpl.vboVert, ribbonTpl.ibo,
-      ]) {
-        gl.deleteBuffer(b);
+    function disposeFoliage() {
+      if (grass) {
+        gl.deleteVertexArray(grass.main.vao);
+        for (const b of grass.main.buffers) gl.deleteBuffer(b);
+        gl.deleteVertexArray(grass.accent.vao);
+        for (const b of grass.accent.buffers) gl.deleteBuffer(b);
+        grass = null;
       }
-      gl.deleteVertexArray(terrain.vao);
-      for (const b of terrain.buffers) gl.deleteBuffer(b);
-      gl.deleteVertexArray(lake.vao);
-      for (const b of lake.buffers) gl.deleteBuffer(b);
-      gl.deleteVertexArray(birds.vao);
-      for (const b of birds.buffers) gl.deleteBuffer(b);
-      for (const p of [terrainProg, grassProg, ribbonProg, lakeProg, birdProg]) gl.deleteProgram(p.program);
+      if (ribbons) {
+        gl.deleteVertexArray(ribbons.vao);
+        for (const b of ribbons.buffers) gl.deleteBuffer(b);
+        ribbons = null;
+      }
     }
-  }
 
-  return {
-    id: 'meadow',
-    label: '고산 초원',
-    setQuality,
-    getCameraDefaults,
-    getGrassCount: () => (grass ? grass.totalInstances : 0) + (ribbons ? ribbons.count : 0),
-    render,
-    dispose,
-  };
+    function setQuality(quality: QualityId) {
+      const q = GRASS_COUNTS[quality] ? quality : 'balanced';
+      if (q === currentQuality && grass && ribbons) return;
+      disposeFoliage();
+      currentQuality = q;
+      grass = buildGrassInstances(gl, hf, GRASS_COUNTS[q], mainTpl, accentTpl);
+      ribbons = buildRibbonInstances(gl, hf, RIBBON_COUNTS[q], ribbonTpl);
+    }
+
+    const quality = options.quality || 'balanced';
+    currentQuality = GRASS_COUNTS[quality] ? quality : 'balanced';
+    grass = buildGrassInstances(buildGL, hf, GRASS_COUNTS[currentQuality], mainTpl, accentTpl);
+    yield 'meadow grass instances';
+    ribbons = buildRibbonInstances(buildGL, hf, RIBBON_COUNTS[currentQuality], ribbonTpl);
+    yield 'meadow ribbon instances';
+
+    function getCameraDefaults(): GroundCameraDefaults {
+      return {
+        eye: [0, eyeGroundY + 1.72, 0],
+        yaw: 0,
+        pitch: 0.078, // generous open sky headroom for soaring clouds while lush meadow fills the lower third
+        fovYDeg: 52,
+      };
+    }
+
+    function render(camera: SkyCameraState, skyBase: SkyBaseGroundView, layers: GroundLayerToggles = {}) {
+      if (disposed || gl.isContextLost()) return { drawCalls: 0, grassInstances: 0, heroInstances: 0, ribbonInstances: 0 };
+      const env = skyBase.getEnvironmentState();
+      let drawCalls = 0;
+      let grassDrawn = 0;
+      let ribbonDrawn = 0;
+
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.depthFunc(gl.LESS);
+      gl.disable(gl.BLEND);
+
+      if (layers.terrain !== false) {
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(gl.BACK);
+        gl.useProgram(terrainProg.program);
+        skyBase.bindSamplers(gl, terrainProg.program, 0);
+        gl.uniformMatrix4fv(terrainProg.u.uViewProj ?? null, false, camera.viewProj);
+        gl.uniform3fv(terrainProg.u.uCamPos ?? null, camera.eye);
+        gl.uniform3fv(terrainProg.u.uSunColor ?? null, env.sunColor);
+        gl.uniform3fv(terrainProg.u.uAmbientColor ?? null, env.ambientColor);
+        gl.bindVertexArray(terrain.vao);
+        gl.drawElements(gl.TRIANGLES, terrain.count, gl.UNSIGNED_INT, 0);
+        drawCalls++;
+      }
+
+      if (layers.grass !== false && grass) {
+        gl.disable(gl.CULL_FACE);
+        gl.useProgram(grassProg.program);
+        skyBase.bindSamplers(gl, grassProg.program, 0);
+        gl.uniformMatrix4fv(grassProg.u.uViewProj ?? null, false, camera.viewProj);
+        gl.uniform3fv(grassProg.u.uCamPos ?? null, camera.eye);
+        gl.uniform3fv(grassProg.u.uSunColor ?? null, env.sunColor);
+        gl.uniform3fv(grassProg.u.uAmbientColor ?? null, env.ambientColor);
+
+        gl.uniform1f(grassProg.u.uKind ?? null, 0.0);
+        gl.bindVertexArray(grass.main.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, grass.main.indexCount, gl.UNSIGNED_SHORT, 0, grass.main.count);
+        drawCalls++;
+        grassDrawn += grass.main.count;
+
+        gl.uniform1f(grassProg.u.uKind ?? null, 1.0);
+        gl.bindVertexArray(grass.accent.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, grass.accent.indexCount, gl.UNSIGNED_SHORT, 0, grass.accent.count);
+        drawCalls++;
+        grassDrawn += grass.accent.count;
+      }
+
+      if (layers.ribbons !== false && ribbons) {
+        gl.disable(gl.CULL_FACE);
+        gl.useProgram(ribbonProg.program);
+        skyBase.bindSamplers(gl, ribbonProg.program, 0);
+        gl.uniformMatrix4fv(ribbonProg.u.uViewProj ?? null, false, camera.viewProj);
+        gl.uniform3fv(ribbonProg.u.uCamPos ?? null, camera.eye);
+        gl.uniform3fv(ribbonProg.u.uSunColor ?? null, env.sunColor);
+        gl.uniform3fv(ribbonProg.u.uAmbientColor ?? null, env.ambientColor);
+        gl.bindVertexArray(ribbons.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, ribbons.indexCount, gl.UNSIGNED_SHORT, 0, ribbons.count);
+        drawCalls++;
+        ribbonDrawn = ribbons.count;
+      }
+
+      if (layers.lake !== false) {
+        gl.disable(gl.CULL_FACE);
+        gl.useProgram(lakeProg.program);
+        skyBase.bindSamplers(gl, lakeProg.program, 0);
+        gl.uniformMatrix4fv(lakeProg.u.uViewProj ?? null, false, camera.viewProj);
+        gl.uniform3fv(lakeProg.u.uCamPos ?? null, camera.eye);
+        gl.uniform3fv(lakeProg.u.uSunColor ?? null, env.sunColor);
+        gl.uniform3fv(lakeProg.u.uAmbientColor ?? null, env.ambientColor);
+        gl.bindVertexArray(lake.vao);
+        gl.drawElements(gl.TRIANGLES, lake.count, gl.UNSIGNED_SHORT, 0);
+        drawCalls++;
+      }
+
+      if (layers.birds !== false) {
+        gl.disable(gl.CULL_FACE);
+        gl.useProgram(birdProg.program);
+        skyBase.bindSamplers(gl, birdProg.program, 0);
+        gl.uniformMatrix4fv(birdProg.u.uViewProj ?? null, false, camera.viewProj);
+        gl.uniform3fv(birdProg.u.uCamPos ?? null, camera.eye);
+        gl.uniform3fv(birdProg.u.uSunColor ?? null, env.sunColor);
+        gl.uniform3fv(birdProg.u.uAmbientColor ?? null, env.ambientColor);
+        gl.bindVertexArray(birds.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, birds.vertCount, birds.instanceCount);
+        drawCalls++;
+      }
+
+      gl.bindVertexArray(null);
+      return {
+        drawCalls,
+        grassInstances: grassDrawn + ribbonDrawn,
+        heroInstances: grassDrawn,
+        ribbonInstances: ribbonDrawn,
+      };
+    }
+
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (!gl.isContextLost()) {
+        disposeFoliage();
+        for (const b of [
+          mainTpl.vboVert, mainTpl.vboSub, mainTpl.ibo,
+          accentTpl.vboVert, accentTpl.vboSub, accentTpl.ibo,
+          ribbonTpl.vboVert, ribbonTpl.ibo,
+        ]) {
+          gl.deleteBuffer(b);
+        }
+        gl.deleteVertexArray(terrain.vao);
+        for (const b of terrain.buffers) gl.deleteBuffer(b);
+        gl.deleteVertexArray(lake.vao);
+        for (const b of lake.buffers) gl.deleteBuffer(b);
+        gl.deleteVertexArray(birds.vao);
+        for (const b of birds.buffers) gl.deleteBuffer(b);
+        for (const p of [terrainProg, grassProg, ribbonProg, lakeProg, birdProg]) gl.deleteProgram(p.program);
+      }
+    }
+
+    complete = true;
+    return {
+      id: 'meadow',
+      label: '고산 초원',
+      setQuality,
+      getCameraDefaults,
+      getGrassCount: () => (grass ? grass.totalInstances : 0) + (ribbons ? ribbons.count : 0),
+      render,
+      dispose,
+    };
+  } finally {
+    if (complete) resources.release(); else resources.dispose();
+  }
 }

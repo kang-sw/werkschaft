@@ -45,7 +45,7 @@
   // is in or the wait is over.
   var SYMBOLS = "WsNerdSymbols", FONT_WAIT = 1500;
   var hooks = {}, loading = null, cellH = 0, ui = {}, folders = null, listSeq = 0, listWait = null;
-  var sessionEpoch = 0, sessionActive = true, visibilityBound = false;
+  var sessionEpoch = 0, sessionActive = true, visibilityBound = false, missingSeq = 0, closedTerminals = new Set();
 
   function mk(tag, cls, text) {
     var e = doc.createElement(tag);
@@ -526,6 +526,7 @@
     var s = c.t;
     if (!s || s.disposed) return;
     s.disposed = s.gone = true;
+    if (c.data && c.data.tid) closedTerminals.add(c.data.tid);
     clearTimeout(s.foldTimer);
     clearTimeout(s.retryTimer);
     clearTimeout(s.fitTimer);
@@ -613,19 +614,41 @@
   // no longer lists, except viewers that received exit and retain scrollback.
   // A card opened after the list was asked for stays.
   function reconcile() {
-    var seq = ++listSeq;
+    var seq = ++listSeq, epoch = sessionEpoch;
+    function current() { return sessionActive && epoch === sessionEpoch && seq === listSeq; }
     list(function (err, v, asked) {
-      if (err || seq !== listSeq) return;
-      var known = {};
-      (v.terminals || []).concat(v.orphans || []).forEach(function (t) { known[t.id] = t; });
-      cards.list(KIND).forEach(function (c) { if (c.t && c.t.born < asked && !c.t.exited && !known[c.data.tid]) gone(c); });
-      (v.terminals || []).forEach(function (t) { if (!cardFor(t.id)) cards.open(KIND, record(t), t.started_at || undefined); });
+      if (err || !current()) return;
+      var jank = window.WsJank, tok = jank ? jank.begin("term", "terminal:reconcile", true) : null;
+      var missing = [], at = 0;
+      try {
+        var known = {};
+        (v.terminals || []).concat(v.orphans || []).forEach(function (t) { known[t.id] = t; });
+        cards.list(KIND).forEach(function (c) { if (c.t && c.t.born < asked && !c.t.exited && !known[c.data.tid]) gone(c); });
+        missing = (v.terminals || []).filter(function (t) { return !cardFor(t.id) && !closedTerminals.has(t.id); });
+      } finally { if (tok) jank.end(tok, { count: missing.length, generation: epoch, remaining: missing.length }); }
+      missingSeq = missing.length ? seq : 0;
+      // One card per task bounds xterm/card restoration and rechecks both owners.
+      function openMissing() {
+        var tok = jank ? jank.begin("term", "terminal:open-missing", true) : null, count = 0, index = at;
+        try {
+          if (!current()) { if (missingSeq === seq) missingSeq = 0; return; }
+          var t = missing[at++];
+          if (t && !cardFor(t.id) && !closedTerminals.has(t.id)) {
+            cards.open(KIND, record(t), t.started_at || undefined);
+            count = 1;
+          }
+        } finally { if (tok) jank.end(tok, { count: count, slice: index, remaining: missing.length - at, generation: epoch, cancelled: !current(), deferred: true }); }
+        if (current() && at < missing.length) setTimeout(openMissing, 0);
+        else if (missingSeq === seq) missingSeq = 0;
+      }
+      if (missing.length) setTimeout(openMissing, 0);
     });
   }
   function record(t) { return { tid: t.id, cwd: t.cwd || "" }; }
   // show opens a card for the terminal t, unless it has one, and shows it.
   function show(t) {
     if (!sessionActive) return null;
+    closedTerminals.delete(t.id);
     var c = cardFor(t.id) || cards.open(KIND, record(t));
     if (!c) return null;
     c.fold(false);
@@ -807,7 +830,7 @@
   window.WsTerm = {
     // A late list/create result keeps the frame uncached so its live PTY
     // state is never frozen.
-    cacheSafe: function () { return !listWait && !creating; },
+    cacheSafe: function () { return !listWait && !creating && !missingSeq; },
     // setup hands the kind the page's own pieces: post (a session write
     // route, which passes a refusal's text through) and toast.
     setup: function (h) {
@@ -821,6 +844,7 @@
       sessionActive = false;
       sessionEpoch++;
       listSeq++;
+      missingSeq = 0;
       listWait = null;
       creating = 0;
       folders = null;
@@ -830,6 +854,7 @@
       if (ui.pop) busy(false);
       if (ui.btn) ui.btn.disabled = false;
       cards.list(KIND).forEach(stop);
+      closedTerminals.clear();
       hooks = {};
     },
     // mount adds the toolbar's new-terminal button for cards in the board column

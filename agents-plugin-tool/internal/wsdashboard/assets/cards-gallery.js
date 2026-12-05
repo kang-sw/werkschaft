@@ -629,6 +629,8 @@
       rg = { id: e.pointerId, x0: e.clientX, y0: e.clientY, from: curPos(), on: false,
         onDot: !!b };
     });
+  }
+  function attachBoardPreview() {
     if (window.WsGalPreview && window.WsGalPreview.attach) {
       window.WsGalPreview.attach({
         railEl: railEl,

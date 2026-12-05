@@ -202,6 +202,28 @@ export interface GroundAdapter {
 }
 export type GroundAdapterFactory = (gl: WebGL2RenderingContext) => GroundAdapter;
 
+export interface SceneryPresentation {
+  width?: number;
+  height?: number;
+  visible: boolean;
+  theme?: string | null;
+  dragging?: boolean;
+  paused?: boolean;
+}
+export interface SceneryInitStage {
+  name: string;
+  ms: number;
+}
+export interface SceneryInitStats {
+  ready: boolean;
+  failed: boolean;
+  contextLost: boolean;
+  parallelCompile: boolean;
+  taskCount: number;
+  maxTaskMs: number;
+  totalInitMs: number;
+  stages: SceneryInitStage[];
+}
 export interface SceneryHostStats {
   frames: number;
   fpsMode: 30 | 6 | 0;
@@ -211,7 +233,6 @@ export interface SceneryHostStats {
   width: number;
   height: number;
 }
-
 export interface SceneryMountOptions {
   isIdle?: () => boolean;
   idleAfterMs?: number;
@@ -220,11 +241,26 @@ export interface SceneryMountOptions {
   reduced?: boolean;
   onFallback?: (reason: string) => void;
   groundId?: string;
+  externalPresentation?: boolean;
+  asyncInit?: boolean;
+  yieldTask?: () => Promise<void>;
+  onReady?: (stats: SceneryInitStats) => void;
+  onContextLost?: () => void;
+  onContextRestored?: (stats: SceneryInitStats) => void;
+  onInitStage?: (stage: string, ms: number) => void;
 }
 export interface SceneryHostHandle {
+  setPresentation(state: SceneryPresentation): void;
+  setPointer(nx: number | null, ny: number | null): void;
+  getInitStats(): SceneryInitStats;
   getStats(): SceneryHostStats;
+  isReady(): boolean;
+  isContextLost(): boolean;
   setActive(active: boolean): void;
   reseed(): number;
   applyWeatherState(payload: WeatherStatePayload | null): void;
   dispose(): void;
 }
+
+export type MountOptions = SceneryMountOptions;
+export type SceneryHandle = SceneryHostHandle;

@@ -1,40 +1,10 @@
+import { compileProgram, compileProgramSteps } from './math-utils.ts';
+import { runInitSync } from './init-tasks.ts';
+import type { ParallelCompile } from './init-tasks.ts';
 
 import {NOISE_SIZE, FULLSCREEN_VERTEX, NOISE_FRAGMENT, } from './sky-shaders.ts';
 
-export function makeProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string, label: string) {
-  const program = gl.createProgram()!;
-  const shaders = [];
-  try {
-    for (const [type, source] of [[gl.VERTEX_SHADER, vsSrc], [gl.FRAGMENT_SHADER, fsSrc]] as const) {
-      const shader = gl.createShader(type!)!;
-      shaders.push(shader);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
-        throw new Error(`sky-base ${label} shader: ${gl.getShaderInfoLog(shader)}`);
-      }
-      gl.attachShader(program, shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-      throw new Error(`sky-base ${label} program: ${gl.getProgramInfoLog(program)}`);
-    }
-    const u: Record<string, WebGLUniformLocation | null> = {};
-    const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) || 0;
-    for (let i = 0; i < count; i++) {
-      const info = gl.getActiveUniform(program, i);
-      if (!info) continue;
-      const name = info.name.replace(/\[0\]$/, '');
-      u[name] = gl.getUniformLocation(program, name);
-    }
-    return { program, u };
-  } catch (error) {
-    gl.deleteProgram(program);
-    throw error;
-  } finally {
-    for (const shader of shaders) gl.deleteShader(shader);
-  }
-}
+export const makeProgram = compileProgram;
 
 export function makeTarget(gl: WebGL2RenderingContext, w: number, h: number, wrapS: number, wrapT: number) {
   const tex = gl.createTexture()!;
@@ -69,9 +39,14 @@ export function makeSolid(gl: WebGL2RenderingContext, rgba: number[], wrapT: num
 }
 
 export function buildNoise(gl: WebGL2RenderingContext, vao: WebGLVertexArrayObject | null, noiseSize = NOISE_SIZE) {
-  const gen = makeProgram(gl, FULLSCREEN_VERTEX, NOISE_FRAGMENT, 'noise');
+  return runInitSync(buildNoiseSteps(gl, vao, undefined, noiseSize));
+}
+
+export function* buildNoiseSteps(gl: WebGL2RenderingContext, vao: WebGLVertexArrayObject | null, parallel?: ParallelCompile | null, noiseSize = NOISE_SIZE): Generator<string, WebGLTexture, void> {
+  const gen = yield* compileProgramSteps(gl, FULLSCREEN_VERTEX, NOISE_FRAGMENT, 'sky noise', parallel);
   const tex = gl.createTexture()!;
   const fbo = gl.createFramebuffer()!;
+  let complete = false;
   try {
     const levels = Math.floor(Math.log2(noiseSize)) + 1;
     gl.bindTexture(gl.TEXTURE_3D, tex);
@@ -82,28 +57,33 @@ export function buildNoise(gl: WebGL2RenderingContext, vao: WebGLVertexArrayObje
       gl.texParameteri(gl.TEXTURE_3D, axis, gl.REPEAT);
     }
     gl.bindTexture(gl.TEXTURE_3D, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.useProgram(gen.program);
-    gl.bindVertexArray(vao);
-    gl.viewport(0, 0, noiseSize, noiseSize);
-    gl.uniform1f(gen.u.uSize!, noiseSize);
-    for (let z = 0; z < noiseSize; z++) {
-      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, z);
-      if (z === 0 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
-        throw new Error('sky-base: 3D noise layer not renderable');
+    yield 'sky noise storage';
+    for (let first = 0; first < noiseSize; first += 8) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.useProgram(gen.program);
+      gl.bindVertexArray(vao);
+      gl.viewport(0, 0, noiseSize, noiseSize);
+      gl.uniform1f(gen.u.uSize!, noiseSize);
+      for (let z = first; z < Math.min(first + 8, noiseSize); z++) {
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, z);
+        if (z === 0 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
+          throw new Error('sky-base: 3D noise layer not renderable');
+        }
+        gl.uniform1f(gen.u.uSlice!, (z + 0.5) / noiseSize);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
-      gl.uniform1f(gen.u.uSlice!, (z + 0.5) / noiseSize);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindVertexArray(null);
+      yield 'sky noise slices';
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_3D, tex);
     gl.generateMipmap(gl.TEXTURE_3D);
     gl.bindTexture(gl.TEXTURE_3D, null);
+    yield 'sky noise mipmap';
+    complete = true;
     return tex;
-  } catch (error) {
-    gl.deleteTexture(tex);
-    throw error;
   } finally {
+    if (!complete) gl.deleteTexture(tex);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.deleteFramebuffer(fbo);
     gl.deleteProgram(gen.program);
