@@ -15,6 +15,7 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
   const snapshot = () => page.evaluate(() => {
     const S = window.WsCompanion._rigStudio;
     return {camera:S.stage.getCameraState(), props:window.WsRigStudio.getStageDebug().propsVisible,
+      bone:S.stage.getSelectedAuthorBone(), playhead:S.state.playTime,
       draft:S.author.getDraftPoseState(), clip:JSON.stringify(S.getSelectedItem().clip)};
   });
   const png = async result => {
@@ -188,6 +189,36 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
       assert.equal(barrier.status(),200); assert.equal((await barrier.json()).captured,true);
       assert.equal(posts.filter(url=>url.includes('/studio/capture')).length,count+1,'stale/duplicate commands never upload again');
     }
+    // Labels are excluded by the Go bridge's decoded-pixel motion checks.
+    const sequence = async (query, view, count, width) => {
+      const response=await page.request.get(bridge+'/?'+query,{timeout:60000});
+      assert.equal(response.status(),200,await response.text());
+      const result=await response.json();
+      assert.equal(result.connected,true); assert.equal(result.captured,true);
+      assert.equal(result.mode,'sequence'); assert.equal(result.view,view);
+      assert.equal(result.frame_count,count);
+      assert.ok(Array.isArray(result.frame_times_s));
+      assert.equal(result.frame_times_s.length,count);
+      assert.ok(result.frame_times_s.every(Number.isFinite));
+      assert.equal(result.width,width); assert.equal(result.height,1008);
+      await png(result);
+      return result;
+    };
+    assert.equal(await page.evaluate(()=>window.WsCompanion._rigStudio.state.playing),false);
+    const paused=await sequence('frames=4&view=front_side&hide_props=true','front_side',4,2048);
+    assert.equal(paused.hide_props,true);
+    assert.ok(new Set(paused.frame_times_s).size>1);
+    assert.deepEqual(await snapshot(),before,'sequence preserves camera, props, draft, bone, clip and playhead');
+    await page.locator('#btnPlay').click();
+    await page.waitForFunction(()=>window.WsCompanion._rigStudio.state.playing);
+    const liveBefore=await page.evaluate(()=>window.WsCompanion._rigStudio.state.playTime);
+    const live=await sequence('times_sec='+encodeURIComponent(JSON.stringify([0,.5,1]))+'&view=current','current',3,1024);
+    assert.deepEqual(live.frame_times_s,[0,.5,1]);
+    assert.equal(await page.evaluate(()=>window.WsCompanion._rigStudio.state.playing),true);
+    await page.waitForFunction(t=>window.WsCompanion._rigStudio.state.playTime!==t,liveBefore);
+    await page.locator('#btnPlay').click();
+    await page.waitForFunction(()=>!window.WsCompanion._rigStudio.state.playing);
+    console.log('PASS sequence capture: paused dirty draft front_side 4 frames 2048x1008; live current 3 frames 1024x1008; decoded pixels vary; state restored');
     assert.ok(posts.every(url=>/\/studio\/(context|capture)$/.test(new URL(url).pathname)), JSON.stringify(posts));
     await page.keyboard.press('Escape');
     await composerEditor.fill('');
