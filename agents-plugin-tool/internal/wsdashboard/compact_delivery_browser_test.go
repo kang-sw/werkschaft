@@ -28,10 +28,12 @@ func TestCompactDeliveryBrowser(t *testing.T) {
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv("WS_COMPACT_DELIVERY_WIDTHS", "360,540")
 	f := startPageFixture(t)
 	f.withCommands(t, wslive.SlashCommand{Name: "compact", Source: "builtin"})
 	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "livesession")), []wslive.RingEntry{
-		{Kind: wslive.RingReply, Text: "<ws:view><v:card title='Isolated'>Document isolation sample</v:card></ws:view>"},
+		{Kind: wslive.RingReply, Text: "Compact plain sibling"},
+		{Kind: wslive.RingReply, Text: "<ws:view><v:article><v:beat><v:card title='Isolated'>Document isolation sample</v:card></v:beat></v:article></ws:view>"},
 	}); err != nil {
 		t.Fatal(err)
 	}

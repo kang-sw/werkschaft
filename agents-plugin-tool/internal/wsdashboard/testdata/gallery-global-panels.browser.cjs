@@ -106,7 +106,7 @@ async function clearDaemonState(page) {
 
 const webHits = async () => (await (await fetch(webBase + '/hits')).json()).hits;
 const railOrder = page => page.evaluate(() =>
-  [...document.querySelector('#bgal .gal-dots').children].map(el => el.className.split(/\s+/).filter(c => c !== 'active' && c !== 'on').join('.')));
+  [...document.querySelector('#bgal .gal-dots').children].map(el => (el.classList.contains('gal-dot-wrap') ? el.querySelector('.gal-dot') : el).className.split(/\s+/).filter(c => c !== 'active' && c !== 'on').join('.')));
 
 const pinScratchpad = (page, title, text, show) => page.evaluate(({ title, text, show }) => {
   const c = window.WsCards.open('scratchpad', { title, text });
@@ -368,6 +368,7 @@ async function capture(tab, name) {
       const { page: lp, errors: lErr } = await openShell(lCtx, lanBase, 'livesession');
       assert.equal(await lp.evaluate(() => document.documentElement.hasAttribute('data-sysopen')), false, '4b no data-sysopen');
       await waitCount(gDot(lp), 4, '4b 4 global dots on remote');
+      assert.equal(await lp.locator('#bgal .gal-dot-wrap:has(.gal-dot.global) .gal-dot-close:visible').count(), 0, 'remote global dots have no writable close badge');
       for (const id of [webId, expId, prevId]) {
         await gDot(lp, id).click();
         await gPage(lp, id).locator('.gal-global-unavail[data-reason="remote"]').waitFor({ state: 'visible', timeout: 5000 });
@@ -524,6 +525,19 @@ async function capture(tab, name) {
       await waitCount(gDot(t2.page), 0, '7 global deleted in Tab 2 via SSE');
       await waitCount(sDots(t1.page), 1, '7 demoted card docked in Tab 1');
       assert.equal(await t1.page.locator('#bgal .gal-page[data-active] textarea.sp-body').inputValue(), 'roundtrip content', '7 demoted kept content');
+      const added = await apiPost(t1.page, { action: 'add', kind: 'scratchpad', title: 'Close via dot', data: { text: 'global close sentinel' } });
+      assert.equal(added.status, 200);
+      const closeId = added.body.panel.id;
+      await waitCount(gDot(t2.page, closeId), 1, 'global close sentinel reaches second tab');
+      const dot = gDot(t1.page, closeId);
+      const close = t1.page.locator(`#bgal .gal-dot-wrap:has(.gal-dot[data-global="${closeId}"]) .gal-dot-close`);
+      await dot.focus();
+      await until(() => close.evaluate(el => +getComputedStyle(el).opacity === 1), 'global focus exposes x');
+      await dot.hover();
+      await close.click();
+      await waitCount(gDot(t1.page, closeId), 0, 'global dot x removes panel locally');
+      await waitCount(gDot(t2.page, closeId), 0, 'global dot x removal reaches second tab');
+      assert.equal((await apiGet(t1.page)).body.panels.some(p => p.id === closeId), false);
       assert.deepEqual(t1.errors, [], 'scenario 7 t1 zero errors');
       assert.deepEqual(t2.errors, [], 'scenario 7 t2 zero errors');
       passed.push('7. Symmetric Move .lmenu Promote & Demote synced across concurrent tabs');
@@ -666,6 +680,18 @@ async function capture(tab, name) {
       await waitCount(fr.locator(`.gal-global-page[data-global="${noteId}"][data-active]`), 1, '9 narrow back to Global');
       await mHome.click();
       await waitPos(fr, -1, '9 narrow back to Home');
+      // The Conversation launcher can create a Global panel in one column.
+      // Its selected dot and rendered page must become visible together.
+      const beforeGlobalIds = (await apiGet(fr)).body.panels.map(p => p.id);
+      await fr.locator('#conv-tab-add').click();
+      await fr.locator('#conv-plus').waitFor({ state: 'visible' });
+      await fr.locator('#conv-plus [data-target="global"]').click();
+      await fr.locator('#conv-plus [data-launch="scratchpad"]').click();
+      await until(async () => (await apiGet(fr)).body.panels.length === beforeGlobalIds.length + 1, 'narrow Conversation + Global Memo created');
+      const createdGlobal = (await apiGet(fr)).body.panels.find(p => !beforeGlobalIds.includes(p.id));
+      await until(() => fr.locator('#grid').getAttribute('data-tab').then(v => v === 'board'), 'Global launch reveals board side');
+      await gPage(fr, createdGlobal.id).waitFor({ state: 'visible' });
+      assert.equal(await mGlobal(createdGlobal.id).getAttribute('aria-selected'), 'true');
       assert.deepEqual(errors, [], 'scenario 8+9 zero errors');
       passed.push('9. < 1100px narrow-mode transitions (Home/Session/Global/System, directly clickable dots)');
       await ctx.close();

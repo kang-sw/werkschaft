@@ -108,8 +108,7 @@ func testEntryRowsBrowser(t *testing.T, script string) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer updates.Close()
-	functions := "var ENTRY_SLOT = /<!--ws-entry-row-(\\d+)-->/g; var ENTRY_CAP = 150;\n" + dashboardFuncs(t,
-		"frag", "entriesBox", "entryKeys", "turnSummaryEl", "absorbedMarker", "dedupTurn", "resetEntries", "mergeEntries", "gapped", "evictEntries", "keyedSame", "keyedInputPatch", "keyedInputHTML", "entryInputFull", "entryRowNode", "entryInputPatch", "entryInputHTML", "mergeEntriesRegion", "firstEntryEl", "emitAuditEvent")
+	functions := dashboardFuncs(t, "keyedSame", "keyedInputPatch", "keyedInputHTML") + mustAsset(t, "dashboard-conversation.js")
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script)

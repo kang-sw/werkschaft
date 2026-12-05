@@ -61,12 +61,12 @@ check("framework roots counted across board and pins, not by path", counts(), ["
 ["awaiting-confirmation", "discussing", "implementing", "waiting", "researching"].forEach(function (s, i) {
   choose(s);
   check("only authoritative " + s, shown(), [["a"], ["b"], ["c"], ["d"], ["r"]][i]);
-  check("state filters hide framework roots", cardVisibility(), [false, false, false, false]);
+  check("state filters hide unpinned framework roots and keep pinned ones", cardVisibility(), [false, true, false, true]);
   check("operational filter hides closed paging", tail.hasAttribute("data-state-filtered"), true);
   check("filter counts do not depend on visibility", counts(), ["14", "1", "1", "1", "1", "1", "8", "4", "0"]);
   check("radio groups share selection", [radio(s).getAttribute("aria-checked"), radio(s, true).getAttribute("aria-checked")], ["true", "true"]);
 });
-choose("closed"); check("closed lifecycle hides cards", [shown(), tail.hasAttribute("data-state-filtered"), cardVisibility()], [["old"], false, [false, false, false, false]]);
+choose("closed"); check("closed lifecycle hides unpinned cards and keeps pinned ones", [shown(), tail.hasAttribute("data-state-filtered"), cardVisibility()], [["old"], false, [false, true, false, true]]);
 choose("cards");
 check("Cards shows roots only, no topics or paging", [shown(), cardVisibility(), tail.hasAttribute("data-state-filtered")], [[], [true, true, true, true], true]);
 check("compact trigger uses app-window too", page.W.toolbar().querySelector(".board-state-trigger .board-state-icon").html, '<svg class="li" aria-hidden="true"><use href="#i-app-window"/></svg>');
@@ -83,8 +83,8 @@ check("filtering never moves or persists placement", [page.board.childNodes.ever
 choose("waiting");
 D = stateTopic("d", "discussing"); R = stateTopic("r", "implementing");
 swap([A, B, C, D, R, legacy, closed, tail]);
-check("refresh re-evaluates selected state and research exit", [shown(), counts(), radio("waiting").getAttribute("aria-checked")], [[], ["14", "0", "2", "0", "2", "1", "8", "4", "0"], "true"]);
-check("refresh retains filtered framework identity and contents", roots.every(function(c,i){return c.body.firstChild === frames[i] && c.el.parentNode && c.el.hasAttribute("data-state-filtered");}), true);
+check("refresh re-evaluates selected state and research exit while keeping pinned topic", [shown(), counts(), radio("waiting").getAttribute("aria-checked")], [["c"], ["14", "0", "2", "0", "2", "1", "8", "4", "0"], "true"]);
+check("refresh retains framework identity, contents, and pin filter exemption", roots.every(function(c,i){return c.body.firstChild === frames[i] && c.el.parentNode && c.el.hasAttribute("data-state-filtered") === (i === 1 || i === 2);}), true);
 // Card lifecycle still runs while hidden; opens and both close placements recount.
 var extra = page.W.open("preview", {path:"same-path"});
 check("open honors active state filter and recounts", [extra.el.hasAttribute("data-state-filtered"), counts()[7]], [true, "5"]);
@@ -98,7 +98,7 @@ page.board.insertBefore(closedPage, tail); page.board.removeChild(tail); page.W.
 check("history load preserves total and selected lifecycle", [counts(), closedPage.firstChild.hasAttribute("data-state-filtered")], [["14", "0", "2", "0", "0", "1", "10", "3", "0"], false]);
 choose("cards"); check("Cards hides loaded closed page and paging", [closedPage.firstChild.hasAttribute("data-state-filtered"), closedPage.children[1].hasAttribute("data-state-filtered")], [true, true]);
 boot(store, served, { kinds: ["preview", "terminal", "web", "explorer"] });
-check("reload restores Cards selection and retained framework records", [radio("cards").getAttribute("aria-checked"), shown(), counts()[7]], ["true", [], "3"]);
+check("reload restores Cards selection and retained framework records", [radio("cards").getAttribute("aria-checked"), shown(), counts()[7]], ["true", ["c"], "3"]);
 [false, true].forEach(function (pop) {
   choose("researching");
   var steps = [
@@ -197,6 +197,81 @@ swap([openFeat, closedBug, researchOnly, doneOnly, plain, tail]);
 check("refresh reevaluates data-open-tickets without moving nodes", [visible(openFeat), visible(closedBug), visible(researchOnly), count(false)], [false, true, true, "2"]);
 boot(store, served);
 check("reload restores tickets filter", [radio(false).getAttribute("aria-checked"), visible(openFeat), visible(closedBug), visible(plain)], ["true", true, true, false]);
+process.stdout.write(bad.join("\n"));
+`)
+}
+
+func TestBoardStateFilterPinnedGalleryExempt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
+	runNode(t, "pinned and docked cards ignore board filters", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
+var A, B, C, D, closed;
+function stateTopic(name, state, isClosed) {
+  var t = topic(name, 100, isClosed);
+  if (state) t.setAttribute("data-state", state);
+  return t;
+}
+function served() {
+  A = stateTopic("a", "awaiting-confirmation", false); A.setAttribute("data-open-asks", "true");
+  B = stateTopic("b", "discussing", false); B.setAttribute("data-open-tickets", "true");
+  C = stateTopic("c", "implementing", false);
+  D = stateTopic("d", "waiting", false);
+  closed = stateTopic("old", null, true);
+  return [A, B, C, D, closed];
+}
+var store = {};
+boot(store, served, { wide: true, convo: true, kinds: ["preview"] });
+function radio(v) { return page.W.toolbar().querySelector('.board-state-inline [data-filter="' + v + '"]'); }
+function choose(v) { radio(v).fire("click", {}); }
+function visible(n) { return !n.hasAttribute("data-state-filtered"); }
+function countOf(v) { return radio(v).querySelector(".board-state-count").textContent; }
+
+// Pin implementing topic C to #bgal, then apply every non-matching board filter.
+clickPin(C);
+check("C moves to pinned gallery", page.W.gallery().contains(C), true);
+var card = page.W.open("preview", { path: "pinned-card" });
+card.pin(true);
+var unpinnedCard = page.W.open("preview", { path: "board-card" });
+
+["asks", "tickets", "researching", "discussing", "waiting", "awaiting-confirmation", "closed", "cards"].forEach(function (f) {
+  choose(f);
+  check("pinned topic C stays visible under " + f, visible(C), true);
+  check("pinned card stays visible under " + f, visible(card.el), true);
+  check("unpinned card visibility under " + f, visible(unpinnedCard.el), f === "cards");
+  check("unpinned topic A visibility under " + f, visible(A), f === "asks" || f === "awaiting-confirmation");
+  check("unpinned topic D visibility under " + f, visible(D), f === "waiting");
+  check("all/implementing totals remain unchanged across " + f, [countOf("all"), countOf("implementing"), countOf("cards")], ["5", "1", "2"]);
+});
+
+// Pinning a currently filtered-out topic while a filter is active makes it immediately visible in #bgal.
+choose("waiting");
+check("A is filtered out on board under waiting", [page.board.contains(A), visible(A)], [true, false]);
+clickPin(A);
+check("pinning filtered A moves to gallery and clears filter", [page.W.gallery().contains(A), visible(A), visible(D)], [true, true, true]);
+
+// Unpinning back to the main board re-applies the active filter immediately.
+clickPin(A);
+check("unpinning A returns to board and re-applies waiting filter", [page.board.contains(A), visible(A)], [true, false]);
+clickPin(C);
+check("unpinning C returns to board and re-applies waiting filter", [page.board.contains(C), visible(C)], [true, false]);
+
+// Conversation-docked topics keep visibility while docked, even if docked while filtered.
+B.setAttribute("data-state-filtered", "");
+page.cvPages.appendChild(B);
+B.parentNode && page.W.decorate(B);
+check("scoped decorate on convo-docked node clears stale filter attr", visible(B), true);
+page.board.insertBefore(B, D);
+page.W.decorate();
+check("returning B to board under waiting re-applies filter", [visible(B), visible(D)], [false, true]);
+
+// Reload with persisted non-matching filter still exempts pinned gallery nodes.
+clickPin(C);
+boot(store, served, { wide: true, convo: true, kinds: ["preview"] });
+check("reload with persisted waiting filter keeps pinned C visible and unpinned A hidden", [visible(C), page.W.gallery().contains(C), visible(A)], [true, true, false]);
+
 process.stdout.write(bad.join("\n"));
 `)
 }

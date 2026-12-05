@@ -118,7 +118,7 @@ function framesCtx(opts = {}) {
     mkTopic, mkFrame,
   };
   vm.createContext(ctx);
-  const code = ['frameNear', 'pauseDocFrames', 'wakeFrames', 'topicBand', 'boardBands'].map(n => extractFunc(framesSrc, n)).join('');
+  const code = ['syncMockupFrames', 'frameNear', 'pauseDocFrames', 'wakeFrames', 'topicBand', 'boardBands'].map(n => extractFunc(framesSrc, n)).join('');
   vm.runInContext(code, ctx);
   return ctx;
 }

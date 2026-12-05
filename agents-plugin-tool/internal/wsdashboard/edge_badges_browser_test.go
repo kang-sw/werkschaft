@@ -253,6 +253,9 @@ func buildEdgeBadgesBrowserHTML(t *testing.T, saved bool) string {
   var onSessionReset = function () {};
   var noteWarn = function () {};
   var post = function (r, b, done) { done(true, { whiteboard_only: !!b.whiteboard_only }); };
+  var paneObserver = null, paneVisible = {};
+  function visible(el) { return !!el.getClientRects().length; }
+  function region(name) { return name === "entries" ? $("r-entries") : $("r-" + name); }
   var ConvoScroll = { captureAnchor: function () { return { ok: 1 }; }, restoreAnchor: function () {} };
   window.__agOpenCalls = [];
   window.__hudFocusCalls = [];
@@ -310,7 +313,7 @@ func TestEdgeBadgesBrowser(t *testing.T) {
 		cssBuf.WriteByte('\n')
 	}
 	var jsBuf bytes.Buffer
-	for _, f := range []string{"dashboard-whiteboard-only.js", "dashboard-edge-badges-pop.js", "dashboard-edge-badges.js"} {
+	for _, f := range []string{"dashboard-conversation.js", "dashboard-convo-scroll.js", "dashboard-whiteboard-only.js", "dashboard-edge-badges-pop.js", "dashboard-edge-badges.js"} {
 		b, err := dashboardFS.ReadFile("assets/" + f)
 		if err != nil {
 			t.Fatalf("read js %s: %v", f, err)

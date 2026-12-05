@@ -171,8 +171,7 @@ func PiAuthEntryHasCredential(entry map[string]any) bool {
 // valid authentication credential file for harness. Never returns or logs raw
 // token material.
 func SlotAuthReady(harness, configDir string) bool {
-	configDir = strings.TrimSpace(configDir)
-	if configDir == "" {
+	if strings.TrimSpace(configDir) == "" {
 		return false
 	}
 	switch harness {
@@ -196,20 +195,7 @@ func SlotAuthReady(harness, configDir string) bool {
 		}
 		return doc.Tokens != nil && (strings.TrimSpace(doc.Tokens.AccessToken) != "" || strings.TrimSpace(doc.Tokens.RefreshToken) != "")
 	case "claude":
-		raw, err := os.ReadFile(filepath.Join(configDir, ".credentials.json"))
-		if err != nil {
-			return false
-		}
-		var doc struct {
-			OAuth *struct {
-				AccessToken  string `json:"accessToken"`
-				RefreshToken string `json:"refreshToken"`
-			} `json:"claudeAiOauth"`
-		}
-		if json.Unmarshal(raw, &doc) != nil {
-			return false
-		}
-		return doc.OAuth != nil && (strings.TrimSpace(doc.OAuth.AccessToken) != "" || strings.TrimSpace(doc.OAuth.RefreshToken) != "")
+		return InspectClaudeSlotCredentials(configDir).Status == ClaudeSlotAuthReady
 	case "agy":
 		return agySlotAuthReady(configDir)
 	case "pi-rpc":

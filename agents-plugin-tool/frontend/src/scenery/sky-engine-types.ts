@@ -127,4 +127,3 @@ export interface SkyDrawContext {
   layerShift(i:number):number;
   getDebugInfo():{layerTextures:(WebGLTexture|null)[];shadowTexture:WebGLTexture|null;layerShifts:number[];tileCount:number;tilesDone:number;activeBakeLayer:number};
 }
-

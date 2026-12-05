@@ -81,10 +81,13 @@
   // splitAt docks ref beside the leaf target: zone "left"/"right" splits it
   // in a row, "top"/"bottom" in a column, ref on the zone's side.
   function splitAt(n, target, zone, ref) {
-    if (isSplit(n)) return { axis: n.axis, ratio: n.ratio, a: splitAt(n.a, target, zone, ref), b: splitAt(n.b, target, zone, ref) };
+    return splitTreeAt(n, target, zone, leaf(ref));
+  }
+  function splitTreeAt(n, target, zone, ins) {
+    if (isSplit(n)) return { axis: n.axis, ratio: n.ratio, a: splitTreeAt(n.a, target, zone, ins), b: splitTreeAt(n.b, target, zone, ins) };
     if (refOf(n) !== target) return n;
     var axis = zone === "left" || zone === "right" ? "row" : "col";
-    return zone === "left" || zone === "top" ? { axis: axis, ratio: 0.5, a: leaf(ref), b: n } : { axis: axis, ratio: 0.5, a: n, b: leaf(ref) };
+    return zone === "left" || zone === "top" ? { axis: axis, ratio: 0.5, a: ins, b: n } : { axis: axis, ratio: 0.5, a: n, b: ins };
   }
   function mapLeaves(n, fn) {
     if (isSplit(n)) return { axis: n.axis, ratio: n.ratio, a: mapLeaves(n.a, fn), b: mapLeaves(n.b, fn) };
@@ -236,6 +239,50 @@
     g.active = g.pages[pageOf(g, x)].id;
     return g;
   }
+  // dockTree / appendTree / placeTree operate on a whole page tree (dot drag).
+  function dockTree(g, root) {
+    var norm = normalize(root);
+    if (!norm) return g;
+    var list = leaves(norm);
+    if (list.length === 1) return dock(g, list[0]);
+    g = copy(g);
+    list.forEach(function (r) { pull(g, r); });
+    g.active = newPage(g, norm).id;
+    return g;
+  }
+  function appendTree(g, root, pos) {
+    var norm = normalize(root);
+    if (!norm) return g;
+    var list = leaves(norm);
+    if (list.length === 1) return append(g, list[0], pos);
+    if (pos >= g.pages.length) return dockTree(g, norm);
+    if (pos < 0) return g;
+    var id = g.pages[pos].id;
+    if (list.some(function (r) { return pageOf(g, r) === pos; })) return g;
+    g = copy(g);
+    g.rev++;
+    list.forEach(function (r) { pull(g, r); });
+    var i = pageIndex(g, id);
+    if (i < 0) { g.active = newPage(g, norm).id; return g; }
+    g.pages[i] = { id: id, root: { axis: "col", ratio: 0.5, a: g.pages[i].root, b: norm } };
+    g.active = id;
+    return g;
+  }
+  function placeTree(g, root, target, zone) {
+    var norm = normalize(root);
+    if (!norm) return g;
+    var list = leaves(norm);
+    if (list.length === 1) return place(g, list[0], target, zone);
+    if (list.indexOf(target) >= 0 || pageOf(g, target) < 0) return g;
+    g = copy(g);
+    g.rev++;
+    list.forEach(function (r) { pull(g, r); });
+    var i = pageOf(g, target);
+    if (i < 0) return g;
+    g.pages[i] = { id: g.pages[i].id, root: splitTreeAt(g.pages[i].root, target, zone === "center" ? "bottom" : zone, norm) };
+    g.active = g.pages[i].id;
+    return g;
+  }
   // movePage moves the page at from to index to (a rail dot dragged).
   function movePage(g, from, to) {
     if (from < 0 || from >= g.pages.length || to < 0 || to >= g.pages.length || from === to) return g;
@@ -380,7 +427,8 @@
     return out;
   }
   function cvRecord(m, cardRecs) {
-    return { v: 2, activeTabId: m.active, tabs: m.tabs.map(function (t) {
+    var active = m.active === PLUS ? CV_MAIN : m.active;
+    return { v: 2, activeTabId: active, tabs: m.tabs.map(function (t) {
       return t.id === CV_MAIN ? { id: CV_MAIN, main: true } : { id: t.id, root: t.root };
     }), cards: (cardRecs || []).map(cvCard), rev: m.rev };
   }
@@ -441,6 +489,22 @@
     var g = cvGallery(m), next = place(g, ref, targetRef, zone);
     return next === g ? m : cvFrom(next);
   }
+  function cvAddTabTree(m, root, idx) {
+    var norm = normalize(root);
+    if (!norm) return m;
+    var list = leaves(norm);
+    if (list.length === 1) return cvAddTab(m, list[0], idx);
+    list.forEach(function (r) { m = cvRemove(m, r); });
+    m = { active: m.active, tabs: m.tabs.slice(), rev: m.rev };
+    m.active = cvNewTab(m, norm, idx);
+    return m;
+  }
+  function cvPlaceTree(m, root, tabId, targetRef, zone) {
+    if (tabId === CV_MAIN || cvTabOf(m, targetRef) !== tabId ||
+        ["left", "right", "top", "bottom", "center"].indexOf(zone) < 0) return m;
+    var g = cvGallery(m), next = placeTree(g, root, targetRef, zone);
+    return next === g ? m : cvFrom(next);
+  }
   function cvCloseTab(m, id) {
     var i = cvTabIndex(m, id);
     if (i < 1) return { m: m, refs: [] };
@@ -458,10 +522,11 @@
     return m;
   }
   function cvActivate(m, id) {
-    if (cvTabIndex(m, id) < 0 || m.active === id) return m;
+    if ((id !== PLUS && cvTabIndex(m, id) < 0) || m.active === id) return m;
     return { active: id, tabs: m.tabs, rev: m.rev };
   }
   function cvStep(m, dir) {
+    if (m.active === PLUS) return dir < 0 ? cvActivate(m, m.tabs[m.tabs.length - 1].id) : m;
     var i = cvTabIndex(m, m.active);
     return cvActivate(m, m.tabs[Math.max(0, Math.min(m.tabs.length - 1, i + (dir < 0 ? -1 : dir > 0 ? 1 : 0)))].id);
   }
@@ -617,13 +682,20 @@
   // the last one having turned at last.
   function railStep(last, now) { return now - last >= C.RAIL_WHEEL_MS; }
 
+  // wheelDelta picks the dominant axis delta (horizontal or vertical) so both
+  // vertical rails and horizontal strips honor trackpad swipes and mouse wheels.
+  function wheelDelta(dx, dy) {
+    var x = +dx || 0, y = +dy || 0;
+    return Math.abs(x) > Math.abs(y) ? x : y;
+  }
+
   // RailWheel converts wheel events into page directions without DOM state.
   function RailWheel() {
     this.acc = 0; this.last = -Infinity; this.lock = -Infinity;
     this.continuous = false; this.lastPixelStep = -Infinity;
   }
   RailWheel.prototype.wheel = function (e) {
-    var dy = e.dy * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1);
+    var dy = wheelDelta(e.dx, e.dy) * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1);
     if (Math.abs(dy) < 1 || !dy) return 0;
     var now = e.now, idle = now - this.last >= C.RAIL_WHEEL_IDLE_MS;
     if (idle) { this.acc = 0; this.continuous = false; }
@@ -651,7 +723,8 @@
   return {
     CV_MAIN: CV_MAIN, cvEmpty: cvEmpty, cvRecord: cvRecord, cvLoad: cvLoad,
     cvRefs: cvRefs, cvTabOf: cvTabOf, cvTabIndex: cvTabIndex, cvAddTab: cvAddTab,
-    cvPlace: cvPlace, cvRemove: cvRemove, cvCloseTab: cvCloseTab, cvMoveTab: cvMoveTab,
+    cvAddTabTree: cvAddTabTree, cvPlace: cvPlace, cvPlaceTree: cvPlaceTree,
+    cvRemove: cvRemove, cvCloseTab: cvCloseTab, cvMoveTab: cvMoveTab,
     cvActivate: cvActivate, cvStep: cvStep, cvSetRatio: cvSetRatio,
     cvReconcileTopics: cvReconcileTopics, cvMigrateCterm: cvMigrateCterm, stripOrder: stripOrder,
     C: C, PLUS: PLUS, SYS: SYS, DEFAULT_SYS: DEFAULT_SYS,
@@ -660,9 +733,10 @@
     refOf: refOf, leaf: leaf, isSplit: isSplit, clampRatio: clampRatio, normalize: normalize,
     leaves: leaves, count: count, removeRef: removeRef, splitAt: splitAt, nodeAt: nodeAt,
     empty: empty, pageIndex: pageIndex, pageOf: pageOf, refs: refs, ordinals: ordinals,
-    dock: dock, undock: undock, append: append, place: place, swap: swap, movePage: movePage, setRatio: setRatio,
+    dock: dock, dockTree: dockTree, undock: undock, append: append, appendTree: appendTree,
+    place: place, placeTree: placeTree, swap: swap, movePage: movePage, setRatio: setRatio,
     position: position, activate: activate, neighbors: neighbors,
     reconcile: reconcile, flatPins: flatPins, load: load, record: record, layout: layout, zone: zone,
-    Gate: Gate, Hover: Hover, RailWheel: RailWheel, railStep: railStep, rubber: rubber
+    Gate: Gate, Hover: Hover, RailWheel: RailWheel, wheelDelta: wheelDelta, railStep: railStep, rubber: rubber
   };
 })());

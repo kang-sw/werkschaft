@@ -36,7 +36,10 @@ func TestBoardToolbarPlacementAndCounts(t *testing.T) {
 
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	runNode(t, "board toolbar", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
-var A, B, X, moreBtn, calls = [], options = { toolbar: {
+var A, B, X, moreBtn, calls = [], options = { setup: function (page) {
+  // dashboard.js hydrates the root before cards-toolbar.js mounts this button.
+  page.doc.documentElement.setAttribute("data-stage-fill", "");
+}, toolbar: {
   overview: function () { calls.push("overview"); }, download: function () { calls.push("download"); }, files: function () { calls.push("files"); }, stageFill: function () { calls.push("stageFill"); }
 } };
 function served() {
@@ -56,7 +59,7 @@ check("2-row shell order (full-height overview anchor + right stack)", bar.query
 check("Row 1 actions, divider and audit slot order", bar.querySelector(".board-acts").children.map(function (n) { return n.className; }), ["board-term-slot", "board-web-slot", "board-action board-download", "board-action board-files", "board-action board-stage-fill", "board-acts-vdiv", "board-audit-slot"]);
 check("stack holds actions and state filter", bar.querySelector(".board-stack").children.map(function (n) { return n.className; }), ["board-acts", "board-state-filter"]);
 check("overview starts unpressed", bar.querySelector(".board-overview").getAttribute("aria-pressed"), "false");
-check("stage fill starts unpressed", bar.querySelector(".board-stage-fill").getAttribute("aria-pressed"), "false");
+check("stage fill starts pressed by the default-on root state", bar.querySelector(".board-stage-fill").getAttribute("aria-pressed"), "true");
 ["overview", "download", "files", "stage-fill"].forEach(function (name) { bar.querySelector(".board-" + name).fire("click", {}); });
 check("overview, download and stageFill use mount callbacks; Files without an explorer is inert", calls, ["overview", "download", "stageFill"]);
 check("open topics plus closed shown and remainder", count(), "open 2 · closed 8");
@@ -116,6 +119,9 @@ page.doc.listeners.pointermove[0]({ pointerId: 1, pointerType: "mouse", buttons:
 page.doc.listeners.pointerup[0]({ pointerId: 1, type: "pointerup" });
 check("flow reorder inside snap deck cancels cleanly", names(page.board), ["TOOLBAR", "a", "b"]);
 check("cancelled flow drag does not persist cards state", page.store.cards, undefined);
+
+boot({}, served, { toolbar: options.toolbar });
+check("stage fill starts unpressed when the root has no stage-fill attribute", page.W.toolbar().querySelector(".board-stage-fill").getAttribute("aria-pressed"), "false");
 
 boot({}, function () { return [mk("div.empty")]; });
 check("empty board keeps the toolbar before the placeholder", names(page.board), ["TOOLBAR", "DIV"]);

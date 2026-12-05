@@ -119,6 +119,7 @@
     while (sec.firstChild) sec.removeChild(sec.firstChild);
     while (node.firstChild) sec.appendChild(node.firstChild);
     sec.removeAttribute("data-wb-stub"); sec.removeAttribute("data-wb-virtual");
+    if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(sec);
     if (typeof mountFrames === "function") mountFrames(sec);
   }
   function stubBoard() { return typeof region === "function" ? region("board") : null; }

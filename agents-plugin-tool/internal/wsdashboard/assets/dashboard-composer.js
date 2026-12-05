@@ -47,7 +47,7 @@
   // window.WsComposer since that script runs outside this closure); the
   // badge's remove button, a send, or a command clears it, and typing never
   // re-attaches it.
-  var voiceInput = false;
+  var voiceInput = false, voiceChipEl = null;
   function setVoiceInput(on) {
     if (!!on === voiceInput) return;
     voiceInput = !!on;
@@ -55,6 +55,38 @@
     queueDraft();
   }
   function getVoiceInput() { return !!voiceInput; }
+  function clearVoiceInput() { setVoiceInput(false); }
+  function makeVoiceChip(inline) {
+    if (inline && voiceChipEl) return voiceChipEl;
+    var vchip = doc.createElement("span"), vx = doc.createElement("button");
+    vchip.className = inline ? "vox-input-chip wsc-voice-pin" : "vox-input-chip";
+    if (inline) {
+      vchip.setAttribute("contenteditable", "false");
+      vchip.setAttribute("data-wsc-pin", "voice");
+    }
+    vchip.setAttribute("data-voice-input-chip", "1");
+    vchip.appendChild(voiceBadge());
+    vx.type = "button";
+    vx.className = "vox-input-remove";
+    vx.setAttribute("data-unvoice-input", "1");
+    vx.title = wsT("js.voice.input.remove");
+    vx.setAttribute("aria-label", vx.title);
+    vx.textContent = "×";
+    vchip.appendChild(vx);
+    if (inline) voiceChipEl = vchip;
+    return vchip;
+  }
+  function canInlineVoicePin(edit) { return !!(edit && typeof edit.setPin === "function"); }
+  function syncVoicePin() {
+    var edit = inlineEditor();
+    if (!canInlineVoicePin(edit)) return false;
+    edit.setPin(voiceInput ? makeVoiceChip(true) : null, clearVoiceInput);
+    if (cchips) {
+      var stray = cchips.querySelector && cchips.querySelector("[data-voice-input-chip]");
+      if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+    }
+    return true;
+  }
   window.WsComposer = Object.assign(window.WsComposer || {}, { setVoiceInput: setVoiceInput, getVoiceInput: getVoiceInput });
   // voiceBadge is the red circular mic badge shared by the composer chip and
   // the optimistic held bubble; dashboard.tmpl renders the same markup.
@@ -78,12 +110,50 @@
   var wpicks = [], wconsoles = [];
   function inlineEditor() { return ctext && ctext.wsc && ctext.wsc.insertCapsule ? ctext.wsc : null; }
   function inlineRows(kind) { var edit = inlineEditor(); return edit ? edit.ordered().filter(function (r) { return r.kind === kind; }) : []; }
-  function answerCapsule(c) {
-    return { label: "(" + c.id + ")=" + (c.answer || "note"), anchor: "(" + c.id + ")=" + (c.answer || "note"), plain: "(" + c.id + ")=" + (c.answer || "note") + (c.note ? " " + c.note : ""), answer: c };
+  function wbTopicTarget(name) {
+    if (typeof window !== "undefined" && window.WsCapsules && window.WsCapsules.topicTarget) return window.WsCapsules.topicTarget(name);
+    if (typeof name !== "string" || !name) return "";
+    var bytes = typeof TextEncoder !== "undefined" ? new TextEncoder().encode(name) : [];
+    var hex = "";
+    for (var i = 0; i < bytes.length; i++) hex += ("0" + bytes[i].toString(16)).slice(-2);
+    return hex ? "topic-" + hex : "";
+  }
+  function answerNav(c, itemEl) {
+    var el = itemEl || (c && c.id && typeof boardItem === "function" ? boardItem(c.id) : null);
+    var sec = el && typeof el.closest === "function" ? el.closest("section.topic[data-topic]") : null;
+    var topicName = (c && c.topic) || (sec && sec.getAttribute("data-topic")) || "";
+    var wbTopic = (sec && typeof sec.id === "string" && /^topic-(?:[0-9a-f]{2})+$/.test(sec.id) ? sec.id : "") || wbTopicTarget(topicName);
+    var num = c && c.id ? parseInt(c.id, 10) : 0;
+    var nav = (el && typeof el.id === "string" && /^(?:item|check)-[1-9][0-9]*$/.test(el.id) ? el.id : "") || (num > 0 ? "item-" + num : "");
+    return wbTopic && nav ? { topic: wbTopic, nav: nav } : null;
+  }
+  function mentionNav(m) {
+    if (!m || typeof m.topic !== "string" || !m.topic) return null;
+    var topicID = wbTopicTarget(m.topic);
+    if (!topicID) return null;
+    var num = m.id ? Number(m.id) : 0;
+    var nav = (m.entry && /^e[1-9][0-9]*$/.test(m.entry) ? m.entry : "") ||
+      (num > 0 && num <= 999999 && Math.floor(num) === num ? "item-" + num : "") ||
+      topicID;
+    return { topic: topicID, nav: nav };
+  }
+  function applyChipNav(el, nav, asLink) {
+    if (!el || !nav || !nav.topic || !nav.nav) return;
+    if (asLink) { el.setAttribute("role", "link"); el.setAttribute("tabindex", "0"); }
+    el.setAttribute("data-wb-topic", nav.topic);
+    el.setAttribute("data-wb-nav", nav.nav);
+  }
+  function answerCapsule(c, itemEl) {
+    var nav = answerNav(c, itemEl);
+    var p = { label: "(" + c.id + ")=" + (c.answer || "note"), anchor: "(" + c.id + ")=" + (c.answer || "note"), plain: "(" + c.id + ")=" + (c.answer || "note") + (c.note ? " " + c.note : ""), answer: c };
+    if (nav) { p.wbTopic = nav.topic; p.wbNav = nav.nav; }
+    return p;
   }
   function topicNoteCapsule(n) {
-    var note = n.value.trim();
-    return { label: "[" + n.topic + "] " + note.replace(/\s+/g, " ").slice(0, 40), anchor: "[note:" + n.topic + "]", plain: "[" + n.topic + "] " + note, topic: n.topic, note: note };
+    var note = n.value.trim(), topicID = wbTopicTarget(n.topic);
+    var p = { label: "[" + n.topic + "] " + note.replace(/\s+/g, " ").slice(0, 40), anchor: "[note:" + n.topic + "]", plain: "[" + n.topic + "] " + note, topic: n.topic, note: note };
+    if (topicID) { p.wbTopic = topicID; p.wbNav = topicID; }
+    return p;
   }
   var restoringInlineBack = false;
   function syncInlineTopics() {
@@ -137,12 +207,12 @@
     queueDraft();
   });
   function chipList() { return inlineEditor() ? inlineRows("answer").map(function (r) { return r.payload && r.payload.answer; }).filter(Boolean) : chipOrder.map(function (id) { return chips[id]; }); }
-  function putChip(c) {
+  function putChip(c, itemEl) {
     if (!chips[c.id]) chipOrder.push(c.id);
     chips[c.id] = c;
     var edit = inlineEditor(); if (edit && !restoringInlineBack && !syncingInline) { var was = syncingInline; syncingInline = true; try {
-      if (inlineRows("answer").some(function (r) { return r.key === c.id; })) edit.upsert("answer", c.id, answerCapsule(c));
-      else edit.insertCapsule("answer", answerCapsule(c), { key: c.id, preserveCaret: true });
+      if (inlineRows("answer").some(function (r) { return r.key === c.id; })) edit.upsert("answer", c.id, answerCapsule(c, itemEl));
+      else edit.insertCapsule("answer", answerCapsule(c, itemEl), { key: c.id, preserveCaret: true });
     } finally { syncingInline = was; } }
   }
   function dropChip(id, fromEditor, skipWbSync, itemEl) {
@@ -206,7 +276,7 @@
     items.forEach(function (item) {
       var c = readItem(item), id = item.getAttribute("data-id"), prev = chips[id];
       var changed = (!!c !== !!prev) || (c && prev && (c.answer !== prev.answer || c.note !== prev.note));
-      if (c) putChip(c); else if (prev) dropChip(id, false, true, item);
+      if (c) putChip(c, item); else if (prev) dropChip(id, false, true, item);
       if (changed && id) {
         changedIds.push(id);
         hints[id] = { openEl: item, staged: c || null, skipVirtual: true };
@@ -219,10 +289,11 @@
   // Typing changes note text, not the chip set. Keep the existing strip (and
   // focused controls) intact; replacing its children also dirties :has() ancestors.
   function updateNoteChips() {
-    // The voice badge renders even beside the inline editor, so a stale
-    // strip must re-render before the inline shortcut.
+    var edit = inlineEditor();
+    if (syncVoicePin()) return true;
+    // The fallback strip renders the voice badge when no inline editor is active.
     if (cchips && !!cchips.querySelector(".vox-input-chip") !== !!voiceInput) return false;
-    if (inlineEditor()) return true;
+    if (edit) return true;
     var list = chipList(), notes = topicNotes();
     var answers = q("[data-unchip]", cchips), topics = q("[data-tchip]", cchips);
     if (answers.length !== list.length || topics.length !== notes.length) return false;
@@ -239,6 +310,7 @@
     return true;
   }
   function renderChips() {
+    var pinnedInline = syncVoicePin();
     if (!cchips) return;
     if (inlineEditor()) syncInlineTopics();
     var win = typeof window !== "undefined" ? window : null;
@@ -248,25 +320,14 @@
     var selection = focused != null ? [activeField.selectionStart, activeField.selectionEnd] : null;
     if (win && win.WsInput && win.WsInput.sweep) win.WsInput.sweep(cchips);
     cchips.textContent = "";
-    // Like close requests, the voice badge shows with or without the inline
-    // editor, always first in the strip.
-    if (voiceInput) {
-      var vchip = doc.createElement("span"), vx = doc.createElement("button");
-      vchip.className = "vox-input-chip";
-      vchip.setAttribute("data-voice-input-chip", "1");
-      vchip.appendChild(voiceBadge());
-      vx.type = "button";
-      vx.className = "vox-input-remove";
-      vx.setAttribute("data-unvoice-input", "1");
-      vx.title = wsT("js.voice.input.remove");
-      vx.setAttribute("aria-label", vx.title);
-      vx.textContent = "×";
-      vchip.appendChild(vx);
-      cchips.appendChild(vchip);
+    // Fallback strip chip when the inline .wsc-editor pin is unavailable.
+    if (voiceInput && !pinnedInline) {
+      cchips.appendChild(makeVoiceChip(false));
     }
     if (!inlineEditor()) chipList().forEach(function (c) {
       var el = doc.createElement("span"), b = doc.createElement("b"), x = doc.createElement("button");
       el.className = "achip";
+      applyChipNav(el, answerNav(c), true);
       b.textContent = "(" + c.id + ")";
       el.appendChild(b);
       el.appendChild(doc.createTextNode(" " + (c.answer || "note")));
@@ -287,8 +348,10 @@
     // here too: "[topic] text", read from the board on every render.
     if (!inlineEditor()) topicNotes().forEach(function (n) {
       var el = doc.createElement("span"), b = doc.createElement("b"), t = doc.createElement("span"), x = doc.createElement("button");
+      var tid = wbTopicTarget(n.topic);
       el.className = "achip tchip";
       el.setAttribute("data-tchip", n.topic);
+      if (tid) applyChipNav(el, { topic: tid, nav: tid }, true);
       el.title = wsT("js.chip.tnote.open");
       b.textContent = "[" + n.topic + "]";
       el.appendChild(b);
@@ -309,11 +372,7 @@
       el.title = m.text;
       open.type = "button";
       open.className = "mchip-open";
-      open.addEventListener("click", function () {
-        // Use the same session-local navigation as the history's ID chips.
-        var topicID = "topic-" + Array.prototype.map.call(new TextEncoder().encode(m.topic), function (n) { return ("0" + n.toString(16)).slice(-2); }).join("");
-        effectJump(topicID, m.entry || (m.id ? "item-" + Number(m.id) : topicID));
-      });
+      applyChipNav(open, mentionNav(m), false);
       b.textContent = "[" + m.topic + "]" + (m.id ? " (" + m.id + ")" : "") + (m.entry ? " " + m.entry : "");
       open.appendChild(b);
       t.className = "anote";
@@ -389,7 +448,9 @@
     // (dashboard.tmpl achips).
     if (!inlineEditor()) wpicks.forEach(function (p, i) {
       var el = doc.createElement("span"), b = doc.createElement("b"), x = doc.createElement("button");
+      var nav = win && win.WsCapsules && win.WsCapsules.navTarget ? win.WsCapsules.navTarget("pick", "", "", { pick: p }) : null;
       el.className = "achip mchip pchip";
+      applyChipNav(el, nav, true);
       el.title = p.url + "\n" + p.selector + (p.text ? "\n" + p.text : "");
       b.textContent = p.selector;
       el.appendChild(b);
@@ -408,7 +469,9 @@
     });
     if (!inlineEditor()) wconsoles.forEach(function (c, i) {
       var el = doc.createElement("span"), b = doc.createElement("b"), t = doc.createElement("span"), x = doc.createElement("button");
+      var nav = win && win.WsCapsules && win.WsCapsules.navTarget ? win.WsCapsules.navTarget("console", "", "", { console: c }) : null;
       el.className = "achip mchip cchip";
+      applyChipNav(el, nav, true);
       el.title = c.url + "\n" + c.lines.join("\n");
       b.textContent = wsT("js.web.chip.console", c.lines.length);
       el.appendChild(b);
@@ -437,6 +500,7 @@
       group.setAttribute("aria-label", wsT("js.wbmention.context"));
       edit.type = "button"; edit.className = "mchip-open selection-edit";
       edit.setAttribute("data-selection-edit", String(index));
+      applyChipNav(edit, mentionNav(s.mentions && s.mentions[0]), false);
       edit.title = s.mentions.map(function (m) { return m.text; }).join("\n") + (s.comment ? "\n" + s.comment : "");
       edit.setAttribute("aria-label", wsT("js.wbmention.note") + ": " + edit.title);
       s.mentions.forEach(function (m) {

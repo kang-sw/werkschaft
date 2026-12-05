@@ -287,9 +287,9 @@
     if (e && e.detail && typeof e.detail === "object") applyGlobalSnapshot(e.detail, false);
   }
   function syncLaunchGlobalState() {
-    if (launchUI && launchUI.setGlobalState) {
-      launchUI.setGlobalState({ presets: globalPresets, writable: globalWritable, defaultRoot: currentProjectRoot(), browseReady: isHostCapable() });
-    }
+    var patch = { presets: globalPresets, writable: globalWritable, defaultRoot: currentProjectRoot(), browseReady: isHostCapable() };
+    if (launchUI && launchUI.setGlobalState) launchUI.setGlobalState(patch);
+    if (cvLaunch && cvLaunch.setGlobalState) cvLaunch.setGlobalState(patch);
   }
   function refreshMenuButtons() {
     cards.forEach(function (c) { if (c.menuBtn) c.menuBtn.hidden = !canOpenCardMenu({ kind: "session", card: c }); });
@@ -448,7 +448,8 @@
     if (!gal || !galEl) return false;
     var idx = globalIndex(id), pos = idx >= 0 ? G.globalPos(gal, idx) : -1;
     if (pos < 0) return false;
-    if (pos === curPos()) { onGlobalActivated(id); notifyGalChange("show"); return true; }
+    if (opt && opt.convo && opt.convo.show && cvUnifiedOn()) opt.convo.show("board");
+    if (pos === curPos()) { onGlobalActivated(id); cvPaintStrip(); notifyGalChange("show"); return true; }
     return show(pos, 0);
   }
 
@@ -481,7 +482,7 @@
     }
     if (globalDropEmptyEl.parentNode === globalGroupEl) globalGroupEl.removeChild(globalDropEmptyEl);
     globalPanels.forEach(function (panel, gi) {
-      var k = "global:" + panel.id, p = n + 1 + gi, b = dotEls[k];
+      var k = "global:" + panel.id, p = n + 1 + gi, b = dotEls[k], wrap = dotWrapEls[k];
       if (!b) {
         b = dotEls[k] = mk("button", "gal-dot global"); b.type = "button";
         b.addEventListener("contextmenu", function (e) {
@@ -489,6 +490,16 @@
           if (!canOpenCardMenu({ kind: "global", panel: pNow })) return;
           e.preventDefault(); openCardMenu({ kind: "global", panel: pNow }, e.clientX, e.clientY, b);
         });
+        wrap = dotWrapEls[k] = mk("span", "gal-dot-wrap gal-dot-wrap-global");
+        var close = ibtn("gal-dot-close", "x", wsT("js.gal.global.remove"));
+        close.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        close.addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide();
+          removeGlobalPanel(globalById(panel.id) || panel);
+        });
+        wrap.appendChild(b);
+        wrap.appendChild(close);
       }
       seen[k] = true;
       var active = p === pos;
@@ -504,8 +515,11 @@
       if (window.WsGalPreview) b.removeAttribute("title"); else b.title = label;
       b.setAttribute("aria-label", label);
       b.setAttribute("aria-selected", active ? "true" : "false");
+      b.tabIndex = active ? 0 : -1;
       if (active) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-      if (globalGroupEl.children[gi] !== b) globalGroupEl.insertBefore(b, globalGroupEl.children[gi] || null);
+      var closeBtn = wrap && wrap.children[1];
+      if (closeBtn) closeBtn.hidden = !globalWritable;
+      if (globalGroupEl.children[gi] !== wrap) globalGroupEl.insertBefore(wrap, globalGroupEl.children[gi] || null);
     });
     while (globalGroupEl.children.length > globalPanels.length) globalGroupEl.removeChild(globalGroupEl.lastChild);
   }
@@ -569,7 +583,7 @@
       } else {
         removePersistedSessionCard(srcOpt, srcKey, srcId, srcClear);
       }
-      if (res && res.panel && res.panel.id) showGlobal(res.panel.id);
+      if (opt === srcOpt && res && res.panel && res.panel.id) showGlobal(res.panel.id);
       return true;
     }, function (err) { card._promoting = false; delete promotingCards[pKey]; toastWarn(err && err.message); return false; });
   }
@@ -590,16 +604,20 @@
     var ad = globalKinds[kind];
     return ad && typeof ad.toSession === "function" ? ad.toSession(data, title) : window.WsCards.open(kind, Object.assign({}, data));
   }
-  function demoteGlobalToSession(panel) {
+  function demoteGlobalToSession(panel, place) {
     if (!globalWritable || isHistoryPage() || !panel || !board || !opt) return Promise.resolve(false);
+    var owner = opt, epoch = mountEpoch, sourceKey = opt.key;
     var beforeCount = cards.length, existing = cards.slice();
     var card = openSessionCardForKind(panel.kind, panel.data, panel.title);
     if (!card) { toastWarn(); return Promise.resolve(false); }
     var createdNew = cards.length > beforeCount || existing.indexOf(card) < 0, wasDocked = docked(card);
     if (!wasDocked) card.pin(true);
     return postGlobalPanels({ action: "remove", id: panel.id }).then(function (res) {
-      globalActive = null; saveGlobalActive(null);
+      var current = owner === opt && epoch === mountEpoch && !card.disposed && cards.indexOf(card) >= 0;
+      if (current) { globalActive = null; saveGlobalActive(null); }
       applyGlobalSnapshot(res, false);
+      if (!current) return true;
+      if (place) { place(card); return true; }
       var p = G.pageOf(gal, refOf(card));
       if (p >= 0) show(p, 0);
       else if (card.convo && cv) {
@@ -609,6 +627,7 @@
       return true;
     }, function (err) {
       if (createdNew && !card.disposed) card.close();
+      else if (createdNew) removePersistedSessionCard(owner, sourceKey, card.id, card.clearExplorerState);
       else if (!wasDocked && !card.disposed) card.pin(false);
       toastWarn(err && err.message); return false;
     });
@@ -632,17 +651,18 @@
 
   // --- .gal-plus launcher integration ----------------------------------------
   function createGlobalPanel(spec, done) {
+    var owner = opt, epoch = mountEpoch;
     postGlobalPanels({
       action: "add", kind: spec.kind, title: String(spec.title || "").trim(),
       source_workspace: currentProjectRoot(), data: spec.data || {}
     }).then(function (res) {
       applyGlobalSnapshot(res, false);
-      if (res && res.panel && res.panel.id) showGlobal(res.panel.id);
+      if (opt === owner && epoch === mountEpoch && res && res.panel && res.panel.id) showGlobal(res.panel.id);
       if (done) done(null, res && res.panel ? res.panel : true);
     }, function (err) { if (done) done((err && err.message) || wsT("js.pins.launch.failed"), null); });
   }
-  function buildLaunchOptions() {
-    return {
+  function buildLaunchOptions(overrides) {
+    var base = {
       host: plusEl, t: wsT, icon: licon,
       pin: function (c) { if (c && c.pin && cards.indexOf(c) >= 0) c.pin(true); },
       toast: function (s) { if (window.WsToast) window.WsToast.show(s); },
@@ -677,6 +697,7 @@
         );
       }
     };
+    return overrides ? Object.assign(base, overrides) : base;
   }
 
   // --- .lmenu context menu (Session Promote / Global Demote & Remove) --------

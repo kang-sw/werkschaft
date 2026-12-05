@@ -175,7 +175,9 @@
       var sum = carrier.querySelector(":scope > summary");
       if (sum && sum.classList && sum.classList.contains("au-fail")) action = "fail";
     }
-    var liveInfo = id && lookup[id] ? lookup[id] : null;
+    var lookupId = id.replace(/^(?:agent|id):/, "");
+    var liveInfo = lookup[id] || lookup[lookupId] || null;
+    if (liveInfo) id = liveInfo.id || lookupId;
     var pending = !id && action === "spawn";
     if (liveInfo) {
       if (!harness && liveInfo.harness) harness = liveInfo.harness.toLowerCase();
@@ -679,6 +681,10 @@
     if (typeof onSessionReset === "function") {
       onSessionReset(function () {
         edgeCancelSchedule();
+        if (edgeFlashTimer) clearTimeout(edgeFlashTimer);
+        if (edgeFlashCard && edgeFlashCard.classList) edgeFlashCard.classList.remove("d-edge-agp-flash");
+        edgeFlashTimer = 0;
+        edgeFlashCard = null;
         edgePopHide();
         if (edgeObserver) { edgeObserver.disconnect(); edgeObserver = null; }
       });

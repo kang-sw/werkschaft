@@ -30,14 +30,17 @@ func TestConvoGalleryLiveShell(t *testing.T) {
 		`<span class="conv-strip-sep" aria-hidden="true"></span><div id="conv-tabs-scroll" class="conv-tabs-scroll" role="tablist">`,
 		`<div id="conv-user-dots" class="conv-user-dots"></div><div id="conv-right-group" class="conv-right-group" hidden><span class="conv-strip-sep" aria-hidden="true"></span><button type="button" class="gal-dot main" data-cv-right="board" aria-selected="false"`,
 		`<button type="button" id="conv-tab-add" class="gal-dot empty conv-dot-add"`,
-		`<span class="csum"></span>`,
-		`<span id="conv-wheel-hint" class="conv-wheel-hint"`,
 		`</header>`,
 		`<div id="conv-viewport" class="conv-viewport"><div id="convo-shell" class="convo-shell">`,
 		`<div id="convo" class="convo">`,
 		`<div id="composer" class="composer">`,
 		`<div id="conv-pages" class="conv-pages"></div></div></section>`,
 		`<div id="bcol" class="bcol">`,
+	}
+	for _, removed := range []string{`conv-wheel-hint`, `modelhistory-trigger`, `class="csum"`} {
+		if strings.Contains(markup, removed) {
+			t.Errorf("removed header element remains: %s", removed)
+		}
 	}
 	at := 0
 	for _, want := range order {

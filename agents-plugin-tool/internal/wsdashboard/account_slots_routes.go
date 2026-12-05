@@ -165,6 +165,7 @@ func (d *Daemon) handleAccountSlotsRemove(w http.ResponseWriter, r *http.Request
 	if removeErr == nil && exists && slot.Managed && body.DeleteDir && slot.ConfigDir != "" {
 		managedRoot := filepath.Join(filepath.Clean(d.dir), "slots", harness)
 		if withinDir(slot.ConfigDir, managedRoot) {
+			_ = wscred.CleanupSlotCredentials(harness, slot.ConfigDir)
 			_ = os.RemoveAll(slot.ConfigDir)
 		}
 	}

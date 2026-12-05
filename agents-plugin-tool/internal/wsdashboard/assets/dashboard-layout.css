@@ -168,9 +168,7 @@ body[data-files-docked] .board-toolbar .sheet-width { display: none; }
 :root[data-file-preview] .dgrid.live > .dcv-edge,
 :root[data-file-preview] .bgal { visibility: hidden; }
 
-/* The conversation's region title bar (r-entries) stays hidden on a live
-   page; its counts move into the conversation gallery's strip
-   (dashboard-convo-glue.js syncChead). */
+/* The conversation region title bar stays hidden on a live page. */
 .dgrid .convo-shell > .convo { border-top-left-radius: 0; border-top-right-radius: 0; }
 .dgrid .convo-shell > .convo .r-entries > .thead { display: none; }
 .thead .fsum .froot { flex: 0 1 auto; font-size: 11.5px; color: var(--wb-muted-fg); }

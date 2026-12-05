@@ -233,18 +233,18 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         const { tab, page } = await open(context, errors);
         assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-gal')), 'narrow', theme + ' ' + vp.width + ': the narrow gallery');
         // A phone shows one column: the strip mirrors the rail (hidden) but
-        // not its +, so the cards launch from the strip's + popover there.
+        // its + opens the persistent Conversation launcher page there.
         if (vp.mobile) {
           await until(() => page.evaluate(() => document.getElementById('grid').hasAttribute('data-cv-unified') && getComputedStyle(document.querySelector('#bgal > .gal-rail')).display === 'none'), theme + ' 420: one column hides the rail');
           await page.locator('#conv-tab-add').tap();
-          const pop = page.locator('#conv-add-pop');
-          await until(() => pop.locator('.gl-card[data-launch="files"]').isVisible(), 'cards in the strip + popover');
+          const pop = page.locator('#conv-pages > #conv-plus.gal-plus');
+          await until(() => pop.locator('.gl-card[data-launch="files"]').isVisible(), 'cards in the strip + page');
           const inView = await pop.evaluate(p => { const r = p.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && [...p.querySelectorAll('.gl-card')].every(c => c.hidden || c.getBoundingClientRect().right <= r.right + 0.5); });
-          assert.equal(inView, true, theme + ' 420: the popover and its cards stay in view');
+          assert.equal(inView, true, theme + ' 420: the launcher and its cards stay in view');
           await pop.locator('.gl-card[data-launch="files"]').tap();
-          await until(() => page.evaluate(() => window.WsCards.convo.tabs().some(t => t.root && window.WsGallery.leaves(t.root).some(l => l.startsWith('c:')))), theme + ' 420: explorer pinned from the strip + popover');
+          await until(() => page.evaluate(() => window.WsCards.convo.tabs().some(t => t.root && window.WsGallery.leaves(t.root).some(l => l.startsWith('c:')))), theme + ' 420: explorer pinned from the strip + page');
           assert.deepEqual(errors, [], theme + ' 420: no errors in one column');
-          done.push(theme + ' one column 420: the rail hidden; the strip + popover launches');
+          done.push(theme + ' one column 420: the rail hidden; the strip + page launches');
           await context.close();
           continue;
         }
@@ -340,6 +340,7 @@ async function sceneryAcceptance(browser, done) {
     let n = 6; function tick() { if (--n) requestAnimationFrame(tick); else resolve(); } requestAnimationFrame(tick);
   }));
   for (const mode of ['dark','light','reduced','unavailable']) {
+    console.log('start - Center scenery '+mode);
     const context = await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'no-preference'});
     await seed(context); await routeTerminal(context,[]);
     await context.addInitScript(unavailable => {
@@ -363,32 +364,32 @@ async function sceneryAcceptance(browser, done) {
     if(mode==='reduced') await tab.emulateMedia({reducedMotion:'reduce'});
     await page.evaluate(theme=>document.documentElement.setAttribute('data-theme',theme),mode==='light'?'light':'dark');
     await plusDot(page).click();
-    const toggle=page.locator('.gal-plus .gl-scenery-toggle'), canvas=page.locator('.gal-plus canvas');
+    const toggle=page.locator('#bgal .gal-plus .gl-scenery-toggle'), canvas=page.locator('#bgal .gal-plus canvas');
     await toggle.waitFor(); assert.equal(requests.length,0); assert.equal(await page.evaluate(()=>window.__gl.active),0);
     await toggle.click();
     if(mode==='unavailable') {
-      await page.waitForFunction(()=>document.querySelector('.gl-scenery-toggle').getAttribute('aria-pressed')==='false');
+      await page.waitForFunction(()=>document.querySelector('#bgal .gal-plus .gl-scenery-toggle').getAttribute('aria-pressed')==='false');
       assert.equal(await canvas.count(),0); assert.deepEqual(errors,[]); await context.close(); continue;
     }
-    await page.waitForFunction(()=>+document.querySelector('.gal-plus canvas')?.dataset.sceneryFrames>=1);
+    await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas')?.dataset.sceneryFrames>=1);
     assert.ok(requests.length>0); assert.equal(await page.evaluate(()=>window.__gl.active),1);
     const frames=()=>canvas.getAttribute('data-scenery-frames');
     if(mode==='reduced') {
       await ticks(page); assert.equal(await frames(),'1'); await ticks(page); assert.equal(await frames(),'1');
     } else {
-      await page.waitForFunction(()=>+document.querySelector('.gal-plus canvas').dataset.sceneryFrames>=3);
+      await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas').dataset.sceneryFrames>=3);
       assert.ok((await canvas.screenshot()).length>10000,'nonblank rendered scenery');
-      for(const cls of ['gl-card','gl-scenery-pill']) assert.ok(await page.locator('.gal-plus .'+cls).first().evaluate(el=>{
+      for(const cls of ['gl-card','gl-scenery-pill']) assert.ok(await page.locator('#bgal .gal-plus .'+cls).first().evaluate(el=>{
         const s=getComputedStyle(el),r=el.getBoundingClientRect();return r.width>0&&r.height>0&&s.color!==s.backgroundColor&&s.opacity==='1';
       }),'readable surfaces in '+mode);
       if(process.env.WS_SCENERY_CAPTURES) await tab.screenshot({path:require('node:path').join(process.env.WS_SCENERY_CAPTURES,'gal-plus-'+mode+'.png')});
       const before=await canvas.evaluate(el=>[el.dataset.scenerySeed,el.dataset.sceneryArchetype]);
-      await page.locator('.gl-scenery-reseed').click();
+      await page.locator('#bgal .gal-plus .gl-scenery-reseed').click();
       const after=await canvas.evaluate(el=>[el.dataset.scenerySeed,el.dataset.sceneryArchetype]);
       assert.notEqual(before[0],after[0]); assert.notEqual(before[1],after[1]);
       await page.evaluate(()=>document.documentElement.setAttribute('data-bdrag',''));
-      await page.waitForFunction(()=>Math.abs(+getComputedStyle(document.querySelector('.gl-scenery-bg')).opacity-.35)<.01);
-      assert.equal(await page.locator('.gl-scenery-bar').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+      await page.waitForFunction(()=>Math.abs(+getComputedStyle(document.querySelector('#bgal .gal-plus .gl-scenery-bg')).opacity-.35)<.01);
+      assert.equal(await page.locator('#bgal .gal-plus .gl-scenery-bar').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
       await page.evaluate(()=>document.documentElement.removeAttribute('data-bdrag'));
       for(const gate of ['root','hidden','hold','gallery-inert','inactive','page-inert']) {
         const set=paused=>page.evaluate(({gate,paused})=>{
@@ -401,23 +402,43 @@ async function sceneryAcceptance(browser, done) {
           if(gate==='page-inert')plus.toggleAttribute('inert',paused);
         },{gate,paused});
         await set(true); await ticks(page); const n=await frames(); await ticks(page); assert.equal(await frames(),n,gate+': zero FPS');
-        await set(false); await page.waitForFunction(n=>+document.querySelector('.gal-plus canvas').dataset.sceneryFrames>+n,n);
+        await set(false); await page.waitForFunction(n=>+document.querySelector('#bgal .gal-plus canvas').dataset.sceneryFrames>+n,n);
       }
       if(mode==='dark') {
         await tab.emulateMedia({reducedMotion:'reduce'});
         await ticks(page); const nr=await frames(); await ticks(page); assert.equal(await frames(),nr,'live reduced-motion: zero FPS');
         await tab.emulateMedia({reducedMotion:'no-preference'});
-        await page.waitForFunction(n=>+document.querySelector('.gal-plus canvas').dataset.sceneryFrames>+n,nr);
+        await page.waitForFunction(n=>+document.querySelector('#bgal .gal-plus canvas').dataset.sceneryFrames>+n,nr);
       }
     }
     await toggle.click(); assert.equal(await canvas.count(),0);
     assert.deepEqual(await page.evaluate(()=>window.__gl),{active:0,lost:1});
     if(mode==='dark') {
-      await toggle.click(); await page.waitForFunction(()=>+document.querySelector('.gal-plus canvas')?.dataset.sceneryFrames>0);
+      await toggle.click(); await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas')?.dataset.sceneryFrames>0);
       await canvas.evaluate(el=>el.dispatchEvent(new Event('webglcontextlost',{cancelable:true})));
-      await page.waitForFunction(()=>!document.querySelector('.gal-plus').hasAttribute('data-scenery'));
+      await page.waitForFunction(()=>!document.querySelector('#bgal .gal-plus').hasAttribute('data-scenery'));
       assert.equal(await canvas.count(),0);
+      // The persistent Conversation launcher shares the scenery lifecycle:
+      // an inactive tab keeps its canvas but schedules no animation frames.
+      console.log('start - Conversation scenery lifecycle');
+      await page.locator('#conv-tab-add').click();
+      const convToggle=page.locator('#conv-plus .gl-scenery-toggle'), convCanvas=page.locator('#conv-plus canvas');
+      await convToggle.click();
+      await page.waitForFunction(()=>+document.querySelector('#conv-plus canvas')?.dataset.sceneryFrames>=3);
+      const convNode=await convCanvas.elementHandle();
+      await page.locator('#conv-sys-group [data-tab-id="main"]').click();
+      await ticks(page);
+      const paused=await convCanvas.getAttribute('data-scenery-frames');
+      await ticks(page);
+      assert.equal(await convCanvas.getAttribute('data-scenery-frames'),paused,'Conversation main tab pauses hidden scenery');
+      await page.locator('#conv-tab-add').click();
+      assert.equal(await convCanvas.evaluate((el,old)=>el===old,convNode),true,'Conversation scenery canvas survives tab switches');
+      await page.waitForFunction(n=>+document.querySelector('#conv-plus canvas').dataset.sceneryFrames>+n,paused);
+      await convToggle.click();
+      assert.equal(await convCanvas.count(),0,'Conversation scenery toggle releases its canvas');
+      done.push('Conversation scenery advances, pauses on main, resumes with the same canvas, and disposes');
+      console.log('ok - Conversation scenery lifecycle');
     }
-    assert.deepEqual(errors,[],mode+': no uncaught errors'); done.push('scenery '+mode); await context.close();
+    assert.deepEqual(errors,[],mode+': no uncaught errors'); done.push('scenery '+mode); console.log('ok - Center scenery '+mode); await context.close();
   }
 }

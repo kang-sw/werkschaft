@@ -267,6 +267,7 @@
         if (name === "git") gpSwapped();
         if (treeFocus && treeFocus.isConnected && doc.activeElement !== treeFocus) treeFocus.focus({ preventScroll: true });
         if (stageJank) stageMark("settle");
+        if (typeof edgeBadgesSync === "function") edgeBadgesSync();
         restoreScroll(scroll);
         if (board) {
           anchorSettle(anchored);
@@ -289,7 +290,6 @@
         if ((name === "convlive" || name === "entries") && typeof convMotionSync === "function") convMotionSync(name);
         // A list that arrives while a / waits in the box opens the picker.
         if (name === "cmds" && slash) slash.sync();
-        if (name === "entries") syncChead();
         if (name === "head" && !sseOn) connected(false);
         if (name === "head") labelSwapped();
         if (name === "rail") {

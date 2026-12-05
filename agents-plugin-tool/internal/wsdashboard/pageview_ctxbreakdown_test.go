@@ -34,7 +34,7 @@ func TestSessionFirstRenderSeedsColdPinnedRingBreakdown(t *testing.T) {
 	if bar == nil || bar.Breakdown == nil || !bar.Breakdown.Available {
 		t.Fatalf("first render of a cold pinned ring has no breakdown: %+v", bar)
 	}
-	if got := bar.Breakdown.Rows[3]; got.Key != "agent" || got.Tokens != 100 {
+	if got := bar.Breakdown.Rows[4]; got.Key != "agent" || got.Tokens != 100 {
 		t.Fatalf("agent row = %+v, want 100 tokens", got)
 	}
 }
@@ -129,6 +129,9 @@ func TestCtxBreakdownViewAvailability(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(keys, ","), "other") {
 		t.Errorf("an empty other category must be omitted: %v", keys)
+	}
+	if strings.Join(keys, ",") != "base,ws,file,exec,agent,mailbox" {
+		t.Errorf("row order = %v, want [base ws file exec agent mailbox] (gray base first)", keys)
 	}
 	if pct != 100 {
 		t.Errorf("legend percents sum to %d", pct)

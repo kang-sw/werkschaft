@@ -32,6 +32,7 @@ const shippedCards =
   extractFunc(cardsSrc, 'pageElAt') +
   extractVar(cardsSrc, 'OWN') +
   extractVar(cardsSrc, 'PANE_BODY') +
+  extractVar(cardsSrc, 'contentWheelPolicy') +
   extractFunc(cardsSrc, 'reach') +
   extractFunc(cardsSrc, 'canScroll') +
   extractFunc(cardsSrc, 'gateWheelInput') +

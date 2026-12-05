@@ -92,6 +92,25 @@ const convo = page => page.evaluate(() => {
     assert.equal(await page.locator('#grid').getAttribute('data-cv-unified'), null, '1440: two columns');
     assert.equal(await page.locator('#conv-right-group').isHidden(), true, 'two columns hide the right group');
 
+    // Selecting + never creates a blank user page and keeps one launcher DOM.
+    await page.locator('#conv-tab-add').click();
+    await page.locator('#conv-pages > #conv-plus.gal-plus').waitFor({ state: 'visible' });
+    await page.evaluate(() => { window.__launcherNode = document.querySelector('#conv-plus'); });
+    assert.deepEqual((await convo(page)).tabs, [['main']]);
+    assert.equal((await convo(page)).active, '+');
+    await page.locator('#conv-sys-group [data-tab-id="main"]').click();
+    await page.locator('#conv-tab-add').click();
+    assert.equal(await page.evaluate(() => window.__launcherNode === document.querySelector('#conv-plus')), true);
+    assert.equal(await page.locator('#conv-add-pop').count(), 0);
+    await page.locator('#conv-sys-group [data-tab-id="main"]').click();
+    // History scroll must never feed the neighboring gallery's page gate.
+    const historyBefore = await page.locator('#bgal').getAttribute('data-pos');
+    await page.locator('#convo').evaluate(el => {
+      for (let i = 0; i < 8; i++) el.dispatchEvent(new WheelEvent('wheel', { deltaY: 125, bubbles: true, cancelable: true }));
+    });
+    assert.equal(await page.locator('#bgal').getAttribute('data-pos'), historyBefore);
+    done.push('Conversation + persists without creating a blank user tab; history wheel stays local');
+
     // Dock alpha and beta on the board gallery.
     // The snap deck may hold a topic out of view: its pin button is pressed directly.
     for (const name of ['alpha', 'beta']) await page.locator(tbar('#bcol', name) + ' .tpin').evaluate(b => b.click());
@@ -116,7 +135,7 @@ const convo = page => page.evaluate(() => {
     // 1. A board gallery topic onto the strip: a new tab, the insert line drawn.
     await showPage(0);
     const scroll = await page.locator('#conv-tabs-scroll').boundingBox();
-    await drag(await grip(page.locator(tbar('#bgal', 'alpha'))), { x: scroll.x + 10, y: scroll.y + scroll.height / 2 }, async () => {
+    await drag(await grip(page.locator(tbar('#bgal', 'alpha'))), { x: scroll.x + scroll.width - 10, y: scroll.y + scroll.height / 2 }, async () => {
       await until(() => page.evaluate(() => {
         const l = document.querySelector('#conv-strip .conv-tab-drop-line');
         return !!l && getComputedStyle(l).display !== 'none';
@@ -146,12 +165,95 @@ const convo = page => page.evaluate(() => {
     assert.deepEqual(await galLeaves(page), [], 'the board gallery is empty');
     done.push('bgal topic -> conversation pane edge splits it');
 
+    // Dot drags transfer the entire split, including its authored ratio.
+    const rootBefore = await page.evaluate(() => window.WsCards.convo.tabs()[1].root);
+    await drag(await center(page.locator('#conv-user-dots button[data-tab-id]').first()), await center(page.locator('#bgal .gal-rail .gal-dot.empty')));
+    await until(async () => JSON.stringify(await galLeaves(page)) === '[["t:alpha","t:beta"]]', 'whole Conversation page moves to board');
+    assert.deepEqual((await convo(page)).tabs, [['main']]);
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('ws.dashboard.cards.livesession')).gallery.pages[0].root), rootBefore);
+    await page.locator('#conv-tab-add').click();
+    await drag(await center(page.locator('#bgal .gal-rail .gal-dot[data-pos="0"]')), await center(page.locator('#conv-plus')));
+    await until(async () => JSON.stringify((await convo(page)).tabs) === '[["main"],["t:alpha","t:beta"]]', 'whole board page moves to Conversation +');
+    assert.deepEqual(await galLeaves(page), []);
+    assert.deepEqual(await page.evaluate(() => window.WsCards.convo.tabs()[1].root), rootBefore);
+    assert.equal(await page.evaluate(() => window.__launcherNode === document.querySelector('#conv-plus')), true);
+    done.push('whole split page round-trips between strips and + without losing a pane or geometry');
+
     // 3. A conversation topic onto the rail's + docks it on the board side.
     await drag(await grip(page.locator(tbar('#conv-pages', 'alpha'))), await center(page.locator('#bgal .gal-rail .gal-dot.empty')));
     await until(async () => JSON.stringify(await galLeaves(page)) === '[["t:alpha"]]', 'alpha docked back on the board gallery');
     cv = await convo(page);
     assert.deepEqual(cv.tabs, [['main'], ['t:beta']], 'alpha left its conversation tab');
     done.push('conversation topic -> rail + docks on the board gallery');
+
+    // Shared navigation honors each strip's orientation and dominant wheel axis.
+    const mainDot = page.locator('#conv-sys-group [data-tab-id="main"]');
+    const userDot = page.locator('#conv-user-dots button[data-tab-id]').first();
+    const userId = await userDot.getAttribute('data-tab-id');
+    await mainDot.focus();
+    await mainDot.press('ArrowDown');
+    assert.equal((await convo(page)).active, userId, 'perpendicular arrow leaves selection alone');
+    await mainDot.press('Home');
+    assert.equal((await convo(page)).active, 'main');
+    await mainDot.press('ArrowRight');
+    assert.equal((await convo(page)).active, userId);
+    await userDot.press('End');
+    assert.equal((await convo(page)).active, '+');
+    await page.locator('#conv-tab-add').press('Home');
+    assert.equal((await convo(page)).active, 'main');
+    await userDot.focus();
+    await userDot.press('Enter');
+    assert.equal((await convo(page)).active, userId);
+    await mainDot.click();
+    await page.locator('#conv-strip').evaluate(el => el.dispatchEvent(new WheelEvent('wheel', { deltaX: 3, deltaY: -1, deltaMode: 1, bubbles: true, cancelable: true })));
+    assert.equal((await convo(page)).active, userId, 'horizontal dominant delta wins');
+    const rail = page.locator('#bgal > .gal-rail');
+    const boardDot = rail.locator('.gal-dot[data-pos="0"]');
+    await boardDot.focus();
+    await boardDot.press('ArrowRight');
+    assert.equal(await page.locator('#bgal').getAttribute('data-pos'), '0');
+    await boardDot.press('End');
+    const finalPos = await page.locator('#bgal').getAttribute('data-pos');
+    assert.notEqual(finalPos, '0');
+    const focused = page.locator('#bgal > .gal-rail .gal-dot:focus');
+    await focused.press('Home');
+    await page.locator('#bgal > .gal-rail .gal-dot:focus').press('ArrowDown');
+    assert.equal(await page.locator('#bgal').getAttribute('data-pos'), '0');
+    await rail.evaluate(el => el.dispatchEvent(new WheelEvent('wheel', { deltaX: -1, deltaY: 3, deltaMode: 1, bubbles: true, cancelable: true })));
+    assert.notEqual(await page.locator('#bgal').getAttribute('data-pos'), '0', 'vertical dominant delta wins');
+    await boardDot.focus();
+    await boardDot.press('Enter');
+    assert.equal(await page.locator('#bgal').getAttribute('data-pos'), '0');
+    // Bound the actual scroll containers to exercise reveal under overflow.
+    const visibleInside = (dot, scroller) => page.evaluate(([d, s]) => {
+      const item = document.querySelector(d), scroll = document.querySelector(s);
+      if (!item || !scroll) return false;
+      const a = item.getBoundingClientRect(), b = scroll.getBoundingClientRect();
+      return a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+    }, [dot, scroller]);
+    await page.locator('#conv-tabs-scroll').evaluate(el => { el.style.cssText += ';flex:none;width:42px;max-width:42px'; el.scrollLeft = 0; });
+    assert.equal(await page.locator('#conv-tabs-scroll').evaluate(el => el.scrollWidth > el.clientWidth), true);
+    await mainDot.focus();
+    await mainDot.press('End');
+    await until(() => visibleInside('#conv-tab-add', '#conv-tabs-scroll'), 'horizontal active + auto-revealed');
+    await page.locator('#conv-tabs-scroll').evaluate(el => el.removeAttribute('style'));
+    await rail.locator('.gal-dots').evaluate(el => { el.style.cssText += ';flex:none;max-height:80px;overflow-y:auto'; el.scrollTop = 0; });
+    assert.equal(await rail.locator('.gal-dots').evaluate(el => el.scrollHeight > el.clientHeight), true);
+    await boardDot.focus();
+    await boardDot.press('End');
+    await until(() => visibleInside('#bgal .gal-dot:focus', '#bgal .gal-dots'), 'vertical active system dot auto-revealed');
+    await rail.locator('.gal-dot:focus').press('Home');
+    await until(() => visibleInside('#bgal .gal-dot:focus', '#bgal .gal-dots'), 'vertical Home auto-revealed');
+    await rail.locator('.gal-dots').evaluate(el => el.removeAttribute('style'));
+    // Both strips expose the x on keyboard focus and pointer hover.
+    for (const [dot, close] of [[userDot, page.locator('#conv-user-dots .conv-dot-close')], [boardDot, rail.locator('.gal-dot-wrap:has(.gal-dot[data-pos="0"]) .gal-dot-close')]]) {
+      await dot.focus();
+      assert.equal(await close.evaluate(el => +getComputedStyle(el).opacity), 1, 'focus exposes close');
+      await dot.hover();
+      assert.equal(await close.evaluate(el => +getComputedStyle(el).opacity), 1, 'hover exposes close');
+    }
+    await userDot.click();
+    done.push('both strips: dominant-axis wheel, orientation keys, Home/End/Enter and hover/focus close');
 
     // 4. Page 0 refuses: the main dot is no target, the toast says why.
     await drag(await grip(page.locator(tbar('#conv-pages', 'beta'))), await center(page.locator('#conv-sys-group [data-tab-id="main"]')));
@@ -202,6 +304,20 @@ const convo = page => page.evaluate(() => {
         }
       }
     }
+    // x closes a whole topic page and returns its topic to the Main Board.
+    await page.locator('#conv-user-dots button[data-tab-id]').first().hover();
+    await page.locator('#conv-user-dots .conv-dot-close').first().click();
+    await until(async () => (await convo(page)).tabs.length === 1, 'Conversation x removes user page');
+    assert.equal(await page.locator('#bcol section.topic[data-topic="beta"]').count(), 1);
+    assert.equal(await page.locator('#bcol section.topic[data-topic="beta"]').evaluate(el => !!el.closest('#bgal')), false);
+    await tab.setViewportSize({ width: 1440, height: 900 });
+    const alphaDot = page.locator('#bgal .gal-dot[data-pos="0"]');
+    await alphaDot.hover();
+    await page.locator('#bgal .gal-dot-wrap:has(.gal-dot[data-pos="0"]) .gal-dot-close').click();
+    await until(async () => (await galLeaves(page)).length === 0, 'board x removes user page');
+    assert.equal(await page.locator('#bcol section.topic[data-topic="alpha"]').count(), 1);
+    assert.equal(await page.locator('#bcol section.topic[data-topic="alpha"]').evaluate(el => !!el.closest('#bgal')), false);
+    done.push('hover x closes/unpins user pages and returns their topics to the Main Board');
     assert.deepEqual(errors, [], 'no page or console errors');
     await context.close();
   } finally {

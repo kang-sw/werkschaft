@@ -82,8 +82,6 @@ func TestSessionHoverObservedIdentityAndLastTurnRate(t *testing.T) {
 	if strings.Contains(html, "first-model") || strings.Contains(html, "previous-model") || strings.Contains(html, "rhc-mtag") {
 		t.Fatalf("popup showed history or a fallback tag on observed identity: %s", html)
 	}
-	history := renderNamed(t, "r-entries", SessionView{ModelHistory: []ModelHistoryRow{{Observed: observed}}})
-	contains(t, "detail history", history, "Observed model history", "first-model", "previous-model", "&lt;physical&gt;")
 	snap.Lead.Phase, snap.Lead.TurnStartedAt = wslive.PhaseThinking, at+1
 	row = railRow(railInput{Session: Session{Registration: reg}, Snapshot: snap}, true, now)
 	if row.Hover.Rate != 0 {
@@ -116,9 +114,8 @@ func TestObservedHistoryIsReadableWithoutLiveActivity(t *testing.T) {
 	if !v.SavedConversation || v.Adapter || len(v.ModelHistory) != 2 || len(v.Tree.Agents) != 0 || v.Lead.Phase != "" {
 		t.Fatalf("history became activity: %+v", v)
 	}
-	contains(t, "saved model history", renderNamed(t, "r-entries", v), "Observed model history", "retired-child", "physical")
-	if html := renderNamed(t, "r-entries", v); strings.Contains(html, `<details class="modelhistory"`) || !strings.Contains(html, `class="chip modelhistory-trigger"`) {
-		t.Fatalf("model history is not a title-bar popover source: %s", html)
+	if html := renderNamed(t, "r-entries", v); strings.Contains(html, "modelhistory") {
+		t.Fatalf("removed model history entry point remains: %s", html)
 	}
 }
 

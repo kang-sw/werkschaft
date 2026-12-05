@@ -134,7 +134,7 @@ function mounted(p) {
     f.getAttribute("sandbox") === SANDBOX && !f.hasAttribute("data-sandbox") && f.setLive.sandbox === false && f.setLive.srcdoc === false && !f.blank;
 }
 function placeholder(p) { return el(p) === p && p.tagName === "DIV" && !p.hasAttribute("srcdoc"); }
-var window = {}, shHidden = false;
+var window = {}, shHidden = false, mockupObserver = null;
 function setTimeout() {}
 function requestAnimationFrame() {}
 `

@@ -22,6 +22,7 @@ class El {
   get nextSibling() { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this) + 1]; }
   get nextElementSibling() { let n = this.nextSibling; while (n && n.nodeType !== 1) n = n.nextSibling; return n; }
   appendChild(n) { this.childNodes.push(n); n.parentNode = this; return n; }
+  insertBefore(n, ref) { if (n.parentNode) n.parentNode.removeChild(n); n.parentNode = this; const idx = ref ? this.childNodes.indexOf(ref) : -1; if (idx >= 0) this.childNodes.splice(idx, 0, n); else this.childNodes.push(n); return n; }
   insertAdjacentElement(_, n) { const p = this.parentNode; p.childNodes.splice(p.childNodes.indexOf(this) + 1, 0, n); n.parentNode = p; }
   remove() { this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1); this.parentNode = null; }
   removeChild(n) { n.remove(); }
@@ -32,11 +33,15 @@ class El {
   hasAttribute(k) { return k in this.attrs; }
   removeAttribute(k) { delete this.attrs[k]; }
   contains(n) { return this === n || this.childNodes.some(c => c.contains(n)); }
-  matches(s) { return s.split('.').filter(Boolean).every(c => this.classList.contains(c)); }
+  matches(s) {
+    if (s.startsWith('[') && s.endsWith(']')) { const m = s.slice(1, -1).split('='); return m.length === 2 ? this.getAttribute(m[0]) === m[1].replace(/^"|"$/g, '') : this.hasAttribute(m[0]); }
+    return s.split('.').filter(Boolean).every(c => this.classList.contains(c));
+  }
   closest(s) { return this.matches(s) ? this : this.parentNode?.closest(s); }
   querySelector(s) { return this.querySelectorAll(s)[0] || null; }
   querySelectorAll(s) { const out = []; for (const c of this.children) { if (c.matches(s)) out.push(c); out.push(...c.querySelectorAll(s)); } return out; }
   addEventListener(k, f) { (this.listeners[k] ||= []).push(f); }
+  removeEventListener(k, f) { const a = this.listeners[k]; if (!a) return; const i = a.indexOf(f); if (i >= 0) a.splice(i, 1); }
   dispatchEvent(e) { e.target = this; for (const f of this.listeners[e.type] || []) { f(e); if (e.stopped) break; } return !e.defaultPrevented; }
   focus() { doc.activeElement = this; } blur() { doc.activeElement = null; }
   getBoundingClientRect() { return { left: 10, top: 500, bottom: 520, height: 20 }; }
@@ -442,6 +447,148 @@ vm.runInContext(fn('capsuleTopics'), context);
     } finally {
       Object.defineProperty(El.prototype, 'textContent', { configurable: true, get: Object.getOwnPropertyDescriptor(El.prototype, 'textContent').get, set: textSet });
       El.prototype.focus = focusFn;
+    }
+  }
+  {
+    const navField = make('');
+    const wbHex = 'topic-706c616e';
+    navField.wsc.upsert('answer', '44', { anchor: '[answer:44=yes]', label: '44', wbTopic: wbHex, wbNav: 'item-44' });
+    navField.wsc.upsert('topic-note', 'Plan', { anchor: '[topic-note:Plan]', label: 'Plan note', wbTopic: wbHex, wbNav: wbHex });
+    navField.wsc.upsert('mention', 'sel-1', { anchor: '[mention:sel-1]', label: 'quote', wbTopic: wbHex, wbNav: 'e7', selectionKey: 'sel-1' });
+    navField.wsc.upsert('panel', 'p2', { anchor: '[panel:p2]', label: 'diff', wbTopic: wbHex, wbNav: 'p2' });
+    navField.wsc.upsert('pick', 'pk1', { anchor: '[pick:pk1]', label: 'card', wbTopic: wbHex, wbNav: 'item-51' });
+    navField.wsc.upsert('console', 'c1', { anchor: '[console:c1]', label: 'err', wbTopic: wbHex, wbNav: wbHex });
+    navField.wsc.upsert('ticket', 'tk-1', { anchor: '[ticket:tk-1]', label: 'tk-1', wbTopic: wbHex, wbNav: 'item-99' });
+    navField.wsc.upsert('mailbox', 'm1', { anchor: '[mailbox:m1]', label: 'mail', wbTopic: wbHex, wbNav: wbHex });
+    navField.wsc.upsert('pick', 'pk-web', { anchor: '[pick:pk-web]', label: 'web', url: 'https://example.com' });
+    navField.wsc.upsert('pick', 'pk-badnav', { anchor: '[pick:pk-badnav]', label: 'badnav', topic: 'Plan', wbNav: 'not-valid' });
+    navField.wsc.upsert('console', 'c-web', { anchor: '[console:c-web]', label: 'web err' });
+    const caps = {};
+    for (const el of navField.wsc.editor.children) {
+      if (el.getAttribute && el.getAttribute('data-wsc-kind')) caps[el.getAttribute('data-wsc-kind') + ':' + el.getAttribute('data-wsc-key')] = el;
+    }
+    assert.equal(caps['answer:44'].getAttribute('data-wb-topic'), wbHex);
+    assert.equal(caps['answer:44'].getAttribute('data-wb-nav'), 'item-44');
+    assert.equal(caps['topic-note:Plan'].getAttribute('data-wb-topic'), wbHex);
+    assert.equal(caps['topic-note:Plan'].getAttribute('data-wb-nav'), wbHex);
+    assert.equal(caps['mention:sel-1'].getAttribute('data-wb-nav'), 'e7');
+    assert.equal(caps['panel:p2'].getAttribute('data-wb-nav'), 'p2');
+    assert.equal(caps['pick:pk1'].getAttribute('data-wb-nav'), 'item-51');
+    assert.equal(caps['console:c1'].getAttribute('data-wb-nav'), wbHex);
+    assert.equal(caps['ticket:tk-1'].getAttribute('data-wb-nav'), null, 'non-whiteboard ticket capsule never gets data-wb-nav');
+    assert.equal(caps['mailbox:m1'].getAttribute('data-wb-nav'), null, 'non-whiteboard mailbox capsule never gets data-wb-nav');
+    assert.equal(caps['pick:pk-web'].getAttribute('data-wb-nav'), null, 'web pick without whiteboard target never gets data-wb-nav');
+    assert.equal(caps['pick:pk-badnav'].getAttribute('data-wb-nav'), 'topic-506c616e', 'invalid wbNav falls back to encoded wbTopic');
+    assert.equal(caps['console:c-web'].getAttribute('data-wb-nav'), null, 'web console without target never gets data-wb-nav');
+    navField.wsc.upsert('answer', '44', { anchor: '[answer:44=yes]', label: '44', wbTopic: wbHex, wbNav: 'check-44' });
+    assert.equal(caps['answer:44'].getAttribute('data-wb-nav'), 'check-44', 'in-place upsert refreshes data-wb-nav');
+    navField.wsc.upsert('answer', '44', { anchor: '[answer:44=yes]', label: '44' });
+    assert.equal(caps['answer:44'].getAttribute('data-wb-nav'), null, 'in-place upsert clears stale data-wb-nav');
+    assert.equal(caps['answer:44'].getAttribute('data-wb-topic'), null, 'in-place upsert clears stale data-wb-topic');
+  }
+  // Inline pinned voice-input chip: pinned at child index 0, excluded from logical text/caret,
+  // normalized out of pre-pin selections, and removable via Backspace at offset 0.
+  {
+    const pinField = make('');
+    const pinEd = pinField.wsc.editor;
+    const pin = doc.createElement('span');
+    pin.className = 'vox-input-chip wsc-voice-pin';
+    pin.setAttribute('contenteditable', 'false');
+    pin.setAttribute('data-wsc-pin', 'voice');
+    const pinBtn = doc.createElement('button');
+    pinBtn.setAttribute('data-unvoice-input', '1');
+    pin.appendChild(pinBtn);
+    let removedCount = 0;
+    const onRemove = () => { removedCount++; pinField.wsc.setPin(null); };
+
+    pinField.wsc.setPin(pin, onRemove);
+    assert.equal(pinEd.childNodes[0], pin, 'pin sits at child index 0');
+    assert.equal(pinEd.getAttribute('data-empty'), '1', 'data-empty marks empty editor with pin');
+    assert.equal(pinField.wsc.readDom().text, '', 'readDom excludes pinned badge');
+    const pt0 = pinField.wsc.point(0);
+    assert.equal(pt0[0], pinEd, 'point(0) targets editor');
+    assert.equal(pt0[1], 1, 'point(0) lands after the pin');
+
+    // Typing/inserting at offset 0 always inserts after the pinned badge.
+    pinField.setRangeText('hello', 0, 0, 'end');
+    assert.equal(pinEd.childNodes[0], pin, 'pin remains child 0 after insert at offset 0');
+    assert.equal(pinEd.childNodes[1].nodeType, 3);
+    assert.equal(pinEd.childNodes[1].nodeValue, 'hello');
+    assert.equal(pinField.wsc.readDom().text, 'hello');
+    assert.equal(pinEd.getAttribute('data-empty'), null, 'data-empty clears once text exists');
+
+    // A stray mutation before pinEl is pushed back behind index 0 on input.
+    const stray = textNode('! ');
+    pinEd.insertBefore(stray, pin);
+    pinEd.dispatchEvent(new Evt('input'));
+    assert.equal(pinEd.childNodes[0], pin, 'input re-pins badge strictly to child 0');
+    assert.equal(pinField.value, '! hello');
+
+    // Clicking or selecting before the pin clamps caret to logical offset 0 (after pin).
+    pinField.focus();
+    currentRange = { startContainer: pinEd, startOffset: 0, endContainer: pinEd, endOffset: 0 };
+    pinEd.dispatchEvent(new Evt('click', { target: pin }));
+    assert.equal(currentRange.startContainer, pinEd.childNodes[1], 'caret clamps into text node');
+    assert.equal(currentRange.startOffset, 0, 'caret clamps to offset 0 after pin');
+
+    // Clicking the remove button inside pin does not fight or crash selection normalization.
+    pinEd.dispatchEvent(new Evt('click', { target: pinBtn }));
+
+    // Backspace when caret is at [1, 1] does not remove pin; Backspace at [0, 0] removes pin cleanly without deleting text.
+    pinField.setSelectionRange(1, 1);
+    const bsMid = key(pinField, 'Backspace');
+    assert.equal(bsMid.defaultPrevented, false);
+    assert.equal(removedCount, 0);
+
+    pinField.setSelectionRange(0, 0);
+    const bs0 = key(pinField, 'Backspace');
+    assert.equal(bs0.defaultPrevented, true, 'Backspace at offset 0 intercepts to remove pin');
+    assert.equal(removedCount, 1);
+    assert.equal(pinEd.childNodes[0].nodeType, 3, 'pin removed from DOM');
+    assert.equal(pinField.value, '! hello', 'text after pin survives Backspace removal');
+
+    // Re-pinning on empty editor hides data-empty while live [data-voice-span] is present.
+    pinField.value = '';
+    pinField.wsc.setPin(pin, onRemove);
+    assert.equal(pinEd.getAttribute('data-empty'), '1');
+    const vspan = doc.createElement('span');
+    vspan.setAttribute('data-voice-span', 'listening');
+    pinEd.appendChild(vspan);
+    pinField.wsc.syncEmpty();
+    assert.equal(pinEd.getAttribute('data-empty'), null, 'data-voice-span suppresses empty placeholder');
+    vspan.remove();
+    pinField.wsc.syncEmpty();
+    assert.equal(pinEd.getAttribute('data-empty'), '1');
+
+    // WsMdEditor reconciliation preserves pin at child 0.
+    const origFrag = doc.createDocumentFragment;
+    doc.createDocumentFragment = () => {
+      const f = new El('#fragment', 11);
+      return f;
+    };
+    const origAppend = El.prototype.appendChild;
+    El.prototype.appendChild = function (n) {
+      if (n && n.nodeType === 11) { n.childNodes.slice().forEach(c => origAppend.call(this, c)); return n; }
+      return origAppend.call(this, n);
+    };
+    try {
+      vm.runInContext(fs.readFileSync(path.join(root, 'md-parser.js'), 'utf8'), context);
+      vm.runInContext(fs.readFileSync(path.join(root, 'md-editor.js'), 'utf8'), context);
+      const mdCtl = context.WsMdEditor.attach(pinEd, {});
+      mdCtl.reconcile();
+      assert.equal(pinEd.childNodes[0], pin, 'empty markdown reconcile keeps pin at child 0');
+      pinField.value = '**bold**';
+      mdCtl.reconcile();
+      assert.equal(pinEd.childNodes[0], pin, 'markdown render keeps pin at child 0');
+      assert.equal(pinField.wsc.readDom().text, '**bold**', 'markdown + pin reads logical text cleanly');
+      pinField.value = '';
+      mdCtl.reconcile();
+      assert.equal(pinEd.childNodes[0], pin, 'clearing back to empty preserves pin at child 0');
+      assert.equal(pinEd.getAttribute('data-empty'), '1', 'data-empty restores after clearing back to empty');
+      mdCtl.detach();
+    } finally {
+      doc.createDocumentFragment = origFrag;
+      El.prototype.appendChild = origAppend;
     }
   }
   console.log('capsules: token, fuzzy, atomic DOM/caret, IME, drafts, notes, command wire, attachments and closed pagination passed');

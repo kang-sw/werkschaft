@@ -54,6 +54,74 @@
     else galSet(to.gal === "append" ? G.append(gal, ref, to.pos) : G.dock(gal, ref), u);
   }
 
+  // A page dot carries its tree through every body and cross-zone drop.
+  // Strip reorders keep the page identity; body drops keep the tree's splits.
+  function galDropTree(root, to) {
+    var refs = G.leaves(root), units = refs.map(unitForRef).filter(Boolean);
+    if (to.gal === "global") {
+      if (!globalWritable || units.length !== refs.length || !units.every(isGlobalEligible)) return;
+      units.forEach(function (u) { promoteCardToGlobal(u); });
+      return;
+    }
+    if (to.gal === "home" || to.gal === "unpin") {
+      units.forEach(function (u) { galDrop(u, to); });
+      return;
+    }
+    var next = to.gal === "place" ? G.placeTree(gal, root, to.target, to.zone) :
+      to.gal === "append" ? G.appendTree(gal, root, to.pos) : G.dockTree(gal, root);
+    if (next === gal) return;
+    units.forEach(function (u) { delete u.rank; if (!isCard(u.el)) u.at = 0; });
+    galSet(next, units);
+  }
+  function globalDotPress(e, dot, id) {
+    var panel = globalById(id), mounted = globalMounts[id], el = globalPageEls[id];
+    if (!globalWritable || !panel || !mounted || !el) return;
+    dragFrom(e, el, dot, mounted.card, { zone: "global", pageId: id, pagePos: globalIndex(id), wrapEl: dot.closest(".gal-dot-wrap, .conv-dot-wrap") || dot });
+  }
+  // A mirror uses the strip's horizontal geometry; the Center rail uses its
+  // vertical geometry. Both express final indices after removing the source.
+  function pageReorderSlot(items, from, value, horizontal, host) {
+    if (!horizontal) return verticalReorderSlot(items, from, value);
+    var hr = rectOf(host);
+    if (!hr || !items.length) return null;
+    var idx = items.length, line = hr.left + 4;
+    for (var i = 0; i < items.length; i++) {
+      var r = rectOf(items[i]);
+      if (!r) continue;
+      var mid = r.left + r.width / 2;
+      if (i < from ? value <= mid + 1 : i > from ? value < mid - 1 : value < mid) {
+        idx = i; line = r.left - 2; break;
+      }
+      line = r.right + 2;
+    }
+    if (idx === from || idx === from + 1) return null;
+    return { idx: idx > from ? idx - 1 : idx, line: Math.max(4, Math.min(hr.width - 4, line - hr.left)) };
+  }
+  function pageStripDrop(x, y, d) {
+    var page = d.pageDrag;
+    if (!page || page.zone === "convo") return undefined;
+    var right = cvRight(), mirror = right && inside(rectOf(right), x, y), vertical = inRail(x, y);
+    if (!mirror && !vertical) return undefined;
+    var hit = dotAt(x, y), nodes, slot, from, group;
+    if (page.zone === "board") {
+      if (!mirror) return boardRailDrop(x, y, d);
+      if (hit && (hit.el.classList.contains("global") || hit.el.classList.contains("sys") || hit.pos < 0)) return undefined;
+      from = G.pageIndex(gal, page.pageId);
+      nodes = gal.pages.map(function (pg) { return cvMirror[pg.id]; }).filter(Boolean);
+    } else {
+      group = mirror ? right : globalGroupEl;
+      if (mirror ? !(hit && hit.el.hasAttribute("data-global")) : !inside(rectOf(group), x, y)) return undefined;
+      from = globalIndex(page.pageId);
+      nodes = globalPanels.map(function (p) { return mirror ? cvMirror["global:" + p.id] : dotWrapEls["global:" + p.id] || dotEls["global:" + p.id]; }).filter(Boolean);
+    }
+    if (from < 0) return null;
+    slot = pageReorderSlot(nodes, from, mirror ? x : y, !!mirror, mirror ? cvStrip : railEl);
+    if (!slot) return null;
+    var to = page.zone === "board" ? { gal: "movePage", from: from, to: slot.idx } : { gal: "moveGlobal", from: from, to: slot.idx };
+    if (mirror) to.line = slot.line; else to.railLine = slot.line;
+    return to;
+  }
+
   // --- dragging a header ----------------------------------------------------------
   // A topic's title bar or a card's header drags the topic or card; a
   // button, link, or field in it does not. While a drag runs the page holds
@@ -94,8 +162,8 @@
   function paneZone(el, x, y, d, center) {
     var p = Array.prototype.filter.call(el.querySelectorAll(".gal-pane[data-ref]"), function (n) { return inside(rectOf(n), x, y); })[0];
     var ref = p && p.getAttribute("data-ref");
-    if (!p || ref === refOf(d.unit)) return null;
-    return { gal: "place", target: ref, zone: G.zone(rectOf(p), x, y, center), pane: p };
+    if (!p || (d.pageDrag ? (d.pageDrag.refs || []).indexOf(ref) >= 0 : ref === refOf(d.unit))) return null;
+    return { gal: "place", target: ref, zone: G.zone(rectOf(p), x, y, center && !d.pageDrag), pane: p };
   }
   // drawZone shows the preview of a zone drop over its pane (null hides
   // it): the half on the zone's side, the whole pane for the center, over
@@ -134,7 +202,7 @@
   function over(x, y) {
     var d = dg;
     d.x = x; d.y = y;
-    var to = null, scr = null, lightEl = null, cvTo = cvDropAt(x, y, d);
+    var to = null, scr = null, lightEl = null, stripTo = pageStripDrop(x, y, d), cvTo = stripTo === undefined ? cvDropAt(x, y, d) : stripTo;
     var hit = cvTo === undefined ? dotAt(x, y) || globalDropHit(x, y) || pageAt(x, y) : null;
     if (cvTo !== undefined) { to = cvTo; lightEl = cvTo && cvTo.light || null; }
     else if (hit && (hit.globalGroup || (hit.el && hit.el.classList.contains("global")))) {
@@ -145,7 +213,7 @@
         if (d.globalOk) { to = { gal: "global" }; lightEl = hit.el; }
       } else to = paneZone(hit.el, x, y, d, d.unit.pinned > 0);
     } else if (hit) {
-      var cur = G.pageOf(gal, refOf(d.unit));
+      var cur = d.pageDrag && d.pageDrag.zone === "global" ? -1 : G.pageOf(gal, refOf(d.unit));
       if (hit.el && hit.el.classList.contains("sys")) to = null;
       else if (hit.pos < 0) to = docked(d.unit) ? { gal: "home" } : null;
       else if (hit.pos === gal.pages.length) to = { gal: "dock" };
@@ -160,13 +228,14 @@
     }
     d.to = to;
     // The strip's mirror of the rail neither springs nor previews.
-    var hitDot = hit && !hit.mirror && hit.el && hit.el.classList.contains("gal-dot") ? hit : null;
+    var hitDot = !(to && (to.gal === "movePage" || to.gal === "moveGlobal")) && hit && !hit.mirror && hit.el && hit.el.classList.contains("gal-dot") ? hit : null;
     var previewEl = hitDot ? hitDot.el : (hit && hit.globalGroup && d.globalOk ? (globalDropEmptyEl && globalDropEmptyEl.parentNode ? globalDropEmptyEl : globalGroupEl) : null);
     spring(hitDot);
     if (window.WsGalPreview && window.WsGalPreview.dragOver) window.WsGalPreview.dragOver(previewEl, to);
     markDrop(lightEl);
     drawZone(to && to.pane ? to : null);
     cvDropLine(to ? to.line : null);
+    if (boardRailNav) boardRailNav.setDropLine(to && typeof to.railLine === "number" ? to.railLine : null);
     d.scr = scr;
     var sr = rectOf(scr);
     d.edge = sr ? (y < sr.top + EDGE ? -1 : y > sr.bottom - EDGE ? 1 : 0) : 0;
@@ -192,21 +261,34 @@
     dragFrom(e, el, head, unitOf(el), null);
   }
   // dragFrom presses unit u (element el) by handle head: a card or topic
-  // header, or a conversation strip's user dot (tab, which drags its tab).
+  // header, or a page dot (tab id or page metadata, carrying the whole tree).
   function dragFrom(e, el, head, u, tab) {
     if (!opt || overviewOn || dg || !u || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
-    dg = { el: el, head: head, unit: u, tab: tab, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, touch: e.pointerType === "touch", timer: 0, to: null, edge: 0, scr: null };
+    if (e.target && e.target.closest && e.target.closest(".gal-dot-close, .conv-dot-close")) return;
+    var page = tab && typeof tab === "object" ? tab : null;
+    if (typeof tab === "string") {
+      var i = cv ? G.cvTabIndex(cv, tab) : -1;
+      if (i < 1) return;
+      page = { zone: "convo", pageId: tab, root: cv.tabs[i].root, refs: G.leaves(cv.tabs[i].root), wrapEl: cvDotEls[tab] || head };
+    } else tab = null;
+    dg = { el: el, head: head, unit: u, tab: tab, pageDrag: page, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, touch: e.pointerType === "touch", timer: 0, to: null, edge: 0, scr: null };
     if (dg.touch) dg.timer = setTimeout(function () { if (dg && !dg.on) dragBegin(); }, HOLD);
   }
   function dragBegin() {
     var d = dg;
     if (!d.el.isConnected) { dg = null; return; }
     d.on = true;
-    d.globalOk = !!(globalWritable && isGlobalEligible(d.unit));
+    d.globalOk = !!(globalWritable && !(d.pageDrag && d.pageDrag.zone === "global") &&
+      (d.pageDrag ? d.pageDrag.refs.length > 0 && d.pageDrag.refs.every(function (r) { return isGlobalEligible(unitForRef(r)); }) : isGlobalEligible(d.unit)));
     if (galEl) galEl.classList.toggle("gal-drag-global-ok", d.globalOk);
     try { d.head.setPointerCapture(d.id); } catch (x) { /* no capture: the moves still land on the document */ }
     d.el.classList.add("bdrag");
-    if (d.tab) { d.head.parentNode.classList.add("is-dragging"); if (cvPrev) cvPrev.hide(); }
+    if (d.pageDrag) {
+      d.dragWrap = d.pageDrag.wrapEl || d.head.parentNode;
+      if (d.dragWrap) d.dragWrap.classList.add("is-dragging");
+      if (cvPrev) cvPrev.hide();
+      if (galEl) galEl.setAttribute("data-dotdrag", "");
+    }
     doc.documentElement.setAttribute("data-bdrag", "");
     if (opt.drag) opt.drag(true);
     relayout();
@@ -240,12 +322,14 @@
     clearTimeout(d.timer);
     if (!d.on) return;
     d.el.classList.remove("bdrag");
-    if (d.tab && d.head.parentNode) d.head.parentNode.classList.remove("is-dragging");
+    if (d.dragWrap) d.dragWrap.classList.remove("is-dragging");
+    else if (d.tab && d.head.parentNode) d.head.parentNode.classList.remove("is-dragging");
     doc.documentElement.removeAttribute("data-bdrag");
-    if (galEl) galEl.classList.remove("gal-drag-global-ok");
+    if (galEl) { galEl.classList.remove("gal-drag-global-ok"); galEl.removeAttribute("data-dotdrag"); }
     markDrop(null);
     drawZone(null);
     cvDropLine();
+    if (boardRailNav) boardRailNav.setDropLine(null);
     unspring();
     if (window.WsGalPreview && window.WsGalPreview.dragEnd) window.WsGalPreview.dragEnd();
     dragged = true;
@@ -253,7 +337,20 @@
     var to = d.to;
     if (e && e.type === "pointerup" && to && d.el.isConnected) {
       if (to.refuse) cvGuard(G.CV_MAIN);
+      else if (to.gal === "movePage") {
+        var id = d.pageDrag.pageId, g = G.movePage(gal, G.pageIndex(gal, id), to.to);
+        galSet(G.activate(g, G.pageIndex(g, id), !!(lay && lay.narrow), globalCount()), null);
+      }
+      else if (to.gal === "moveGlobal") reorderGlobalPanels(globalIndex(d.pageDrag.pageId), to.to);
       else if (to.convo === "move") cvMoveTo(d.tab, to.idx);
+      else if (d.pageDrag && d.pageDrag.zone === "global") {
+        var panel = globalById(d.pageDrag.pageId);
+        if (panel) demoteGlobalToSession(panel, function (card) {
+          if (to.convo) cvDock(card, to.tab, to.target, to.zone, to.idx);
+          else galDrop(card, to);
+        });
+      } else if (d.pageDrag && to.convo) cvDockTree(d.pageDrag.root, to.tab, to.target, to.zone, to.idx);
+      else if (d.pageDrag && to.gal) galDropTree(d.pageDrag.root, to);
       else if (to.convo) cvDock(d.unit, to.tab, to.target, to.zone, to.idx);
       else if (to.gal) galDrop(d.unit, to);
       else if (docked(d.unit)) { to.el = d.el; drop(d.unit, to); }

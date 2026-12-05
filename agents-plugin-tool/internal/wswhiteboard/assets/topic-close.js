@@ -136,6 +136,14 @@
     }
   }
   d.addEventListener("click", function (event) {
+    var toggle = event.target.closest && event.target.closest("button.wb-tbar-toggle");
+    if (toggle) {
+      var head = toggle.closest(".tophead");
+      var expanded = head.classList.toggle("wb-tbar-open");
+      toggle.setAttribute("aria-expanded", String(expanded));
+      event.preventDefault();
+      return;
+    }
     var button = event.target.closest && event.target.closest("button.wb-topic-close");
     if (button) {
       event.preventDefault();

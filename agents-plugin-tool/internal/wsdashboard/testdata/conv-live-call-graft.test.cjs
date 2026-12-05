@@ -442,6 +442,17 @@ test("swapConvLive rejects back-to-back live turn aliasing and respects collapse
   await flush();
   assert.equal(hAlias.convlive.querySelector('details[data-key="call-t1"]'), null, "old turn call not aliased");
   assert.ok(hAlias.convlive.querySelector('details[data-key="call-t2"]'), "new turn call rendered");
+  assert.equal(t1.getAttribute("data-key"), "call-t1", "stashed call retains its key across the next turn");
+  hAlias.sandbox.convoSwapping = 1;
+  hAlias.merge(completedTurn("001", "done", [callLi("t1", { dur: "1ms" })]));
+  hAlias.sandbox.convoSwapping = 0;
+  await flush();
+  const handedT1 = hAlias.box.querySelector('details[data-key="call-t1"]');
+  assert.equal(handedT1, t1, "later completion retrieves the original hydrated call");
+  assert.equal(handedT1.getAttribute("data-key"), "call-t1");
+  assert.equal(handedT1.querySelector(".au-call-input").textContent, "INPUT ev-t1", "hydrated input belongs to the completed call");
+  assert.equal(handedT1.querySelector(".au-call-output").textContent, "Output\nOUTPUT res-t1", "hydrated output belongs to the completed call");
+  assert.ok(hAlias.convlive.querySelector('details[data-key="call-t2"]'), "next live call remains separate");
 
   // Explicitly collapsed liveTurn (open=false) stays collapsed on Order A handoff even when nested call is open.
   const hColl = harness({ c1: bundle("c1") });

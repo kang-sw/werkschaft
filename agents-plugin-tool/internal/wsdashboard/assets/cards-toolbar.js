@@ -529,10 +529,15 @@
     if (!stateUI || !galEl) return;
     var totals = {}, seen = new Set();
     filterValues.forEach(function (v) { totals[v] = 0; });
-    [board, galEl].forEach(function (box) {
+    // Gallery-mounted topics (pinned or conversation-docked) stay exempt from
+    // main-board filtering while still contributing to topic counts.
+    var cv = typeof cvPages !== "undefined" ? cvPages : null;
+    [board, galEl, cv].forEach(function (box) {
+      if (!box) return;
+      var onBoard = box === board;
       Array.prototype.forEach.call(box.querySelectorAll("section.topic[data-topic]"), function (n) {
         var closed = n.classList.contains("closed"), state = n.getAttribute("data-state"), name = n.getAttribute("data-topic"), asks = n.getAttribute("data-open-asks") === "true", tickets = n.getAttribute("data-open-tickets") === "true";
-        filtered(n, stateFilter === "asks" ? !asks : stateFilter === "tickets" ? !tickets : stateFilter === "cards" || stateFilter !== "all" && (closed ? stateFilter !== "closed" : stateFilter === "closed" || stateFilter !== state));
+        filtered(n, onBoard && (stateFilter === "asks" ? !asks : stateFilter === "tickets" ? !tickets : stateFilter === "cards" || stateFilter !== "all" && (closed ? stateFilter !== "closed" : stateFilter === "closed" || stateFilter !== state)));
         if (seen.has(name)) return;
         seen.add(name);
         totals.all++;
@@ -546,7 +551,8 @@
     // Count identities rather than paths; pinning changes placement, not membership.
     cards.forEach(function (c) {
       totals.cards++;
-      filtered(c.el, stateFilter !== "all" && stateFilter !== "cards");
+      var isDocked = c.pinned > 0 || !!c.convo;
+      filtered(c.el, !isDocked && stateFilter !== "all" && stateFilter !== "cards");
     });
     var more = board.querySelector("button.closed-more[data-closed-more]");
     if (more) {
@@ -756,9 +762,8 @@
     }
     el.insertBefore(n, ref);
   }
-  // arrange puts the cards and topics in their places. moved is the one
-  // unit whose place changed: it alone moves, with its state kept where the
-  // browser can keep it.
+  // arrange seats every moved topic before sweeping source pages, keeping
+  // the original nodes when a whole page returns to the board.
   function releaseFreeNode(n) {
     if (!n || n.nodeType !== 1) return;
     if (window.WsBoardAnchor && window.WsBoardAnchor.releaseNode) {
@@ -798,9 +803,13 @@
   function arrange(moved) {
     if (!board) return;
     relayout();
-    if (moved && moved.el && !isCard(moved.el)) leaveSlot(moved.el);
+    var moving = Array.isArray(moved) ? moved : moved ? [moved] : [];
+    moving.forEach(function (u) { if (u.el && !isCard(u.el)) leaveSlot(u.el); });
     var base = Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n) && !claimed(n); });
-    if (moved && moved.el && !isCard(moved.el) && !claimed(moved.el) && moved.el.parentNode !== board) seat(base, moved.el);
+    moving.forEach(function (u) {
+      if (u.el && !isCard(u.el) && !claimed(u.el) && u.el.parentNode !== board) seat(base, u.el);
+    });
+    moved = moving.length === 1 ? moving[0] : null;
     var p = split(base), at = moved && moved.el && moved.el.parentNode === board ? p.board.indexOf(moved.el) : -1;
     if (at >= 0) {
       var ref = p.board[at + 1] || null;

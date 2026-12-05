@@ -89,6 +89,11 @@
     // Hosts observe data-cv-active as the page switch: written only on change.
     if (before !== cv.active) cvRoot.setAttribute("data-cv-active", cv.active);
     if (main) cvShell.removeAttribute("data-cv-off"); else cvShell.setAttribute("data-cv-off", "");
+    if (cvPlus) {
+      if (cv.active === G.PLUS) { cvPlus.removeAttribute("data-cv-off"); cvPlus.setAttribute("data-active", ""); }
+      else { cvPlus.setAttribute("data-cv-off", ""); cvPlus.removeAttribute("data-active"); }
+      if (cv.active === G.PLUS && before !== G.PLUS && cvLaunch) { syncLaunchGlobalState(); cvLaunch.refresh(); }
+    }
     Object.keys(cvViews).forEach(function (id) {
       var el = cvViews[id].pageEls[id];
       if (id === cv.active) el.removeAttribute("data-cv-off"); else el.setAttribute("data-cv-off", "");
@@ -107,7 +112,11 @@
     cvNotify();
     return true;
   }
-  function cvStep(dir) { return cv ? cvActivate(G.cvStep(cv, dir).active) : false; }
+  function cvStep(dir) {
+    if (!cv || !dir) return false;
+    var ids = cv.tabs.map(function (t) { return t.id; }).concat([G.PLUS]), i = ids.indexOf(cv.active);
+    return cvActivate(ids[Math.max(0, Math.min(ids.length - 1, i + (dir < 0 ? -1 : 1)))]);
+  }
   // cvReveal shows tab id, and the conversation column where one column
   // shows a side at a time (opt.convo.show).
   function cvReveal(id) {
@@ -133,7 +142,7 @@
   function cvDock(u, tab, target, zone, idx) {
     if (!cv || cvGuard(tab)) return false;
     if (u.loose) { var el = u.el; u = topicRec(u.name); u.el = el; }
-    var wasDocked = docked(u), ref = refOf(u), next = tab ? G.cvPlace(cv, ref, tab, target, zone) : G.cvAddTab(cv, ref, idx);
+    var wasDocked = docked(u), ref = refOf(u), next = tab && tab !== G.PLUS ? G.cvPlace(cv, ref, tab, target, zone) : G.cvAddTab(cv, ref, idx);
     if (next === cv) return false;
     cv = next; gal = G.undock(gal, ref); u.convo = true; u.pinned = 0;
     cvSync(); cvPersist(); sync(); arrange(u); persist(); u.paint && u.paint();
@@ -141,6 +150,25 @@
     if (opt.convo && opt.convo.show) opt.convo.show("convo");
     cvPaintStrip();
     cvNotify();
+    return true;
+  }
+  // Whole-page moves keep their split root; each live unit changes ownership
+  // before arrange builds the destinations and sweeps the source pages.
+  function cvDockTree(root, tab, target, zone, idx) {
+    if (!cv || cvGuard(tab)) return false;
+    var refs = G.leaves(root), moved = refs.map(function (ref) {
+      return ref.slice(0, 2) === "t:" ? topics[ref.slice(2)] : cards.filter(function (c) { return refOf(c) === ref; })[0];
+    });
+    if (!refs.length || moved.some(function (u) { return !u; })) return false;
+    var wasDocked = moved.map(docked);
+    var next = tab && tab !== G.PLUS ? G.cvPlaceTree(cv, root, tab, target, zone === "center" ? "bottom" : zone) : G.cvAddTabTree(cv, root, idx);
+    if (next === cv) return false;
+    cv = next;
+    refs.forEach(function (ref) { gal = G.undock(gal, ref); });
+    cvSync(); cvPersist(); sync(); arrange(null); persist();
+    moved.forEach(function (u, i) { if (!wasDocked[i] && u.k && u.k.pinned) u.k.pinned(u); if (u.paint) u.paint(); });
+    if (opt.convo && opt.convo.show) opt.convo.show("convo");
+    cvPaintStrip(); cvNotify();
     return true;
   }
   function cvLeave(u) {
@@ -157,16 +185,21 @@
     if (!cv || !cvStrip) return undefined;
     if (inside(rectOf(cvStrip), x, y)) return cvStripDrop(x, d);
     if (!cvShell.hasAttribute("data-cv-off") && inside(rectOf(cvShell), x, y)) return { refuse: true };
+    if (cv.active === G.PLUS && cvPlus && inside(rectOf(cvPlus), x, y)) return { convo: true, idx: cv.tabs.length - 1, light: cvPlus, host: cvPages };
     var hit = pageAt(x, y, cvPages);
     if (!hit) return undefined;
-    var z = paneZone(hit.el, x, y, d, !!d.unit.convo);
+    var z = paneZone(hit.el, x, y, d, !!d.unit.convo && !d.pageDrag);
     return z && { convo: true, tab: hit.tab, target: z.target, zone: z.zone, pane: z.pane, host: cvPages };
   }
   function cvClose(id) {
     if (!cv || cvGuard(id)) return false;
     var closed = G.cvCloseTab(cv, id);
     if (closed.m === cv) return false;
-    closed.refs.forEach(function (r) {
+    cvCloseRefs(closed.refs);
+    return true;
+  }
+  function cvCloseRefs(refs) {
+    refs.forEach(function (r) {
       var c = cards.filter(function (x) { return refOf(x) === r; })[0];
       if (c) c.close();
       else {
@@ -176,7 +209,6 @@
       }
     });
     cvSync(); sync(); arrange(null); persist(); cvNotify();
-    return true;
   }
   function cvReconcile() {
     if (!cv) return;
