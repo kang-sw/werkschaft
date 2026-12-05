@@ -63,7 +63,7 @@
 .d-ov-status-dot[data-tone="compacting"] { background: light-dark(#9a3a73, #f0abdc); }
 .d-ov-status-dot[data-tone="holding"] { background: var(--ring-hold, var(--wb-ok)); }
 .d-ov-status-dot[data-tone="idle"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--wb-muted-fg); }
-.d-ov-status-dot[data-spinning="true"]::after { content: ""; position: absolute; inset: -3px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: d-ov-spin 1.2s linear infinite; opacity: .55; }
+.d-ov-status-dot[data-spinning="true"]::after { content: ""; position: absolute; inset: -3px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: d-ov-spin 1.2s steps(6,end) infinite; opacity: .55; }
 .d-ov-status-dot:is([data-tone="done"], [data-tone="closed"], [data-tone="handed_off"], [data-tone="failed"]) { width: 11px; height: 12px; background: transparent; font: 700 12px/1 var(--wb-mono); color: var(--wb-ok); }
 .d-ov-status-dot[data-tone="failed"] { color: var(--wb-fail); }
 @keyframes d-ov-spin { to { transform: rotate(360deg); } }
@@ -129,6 +129,6 @@
 :root[data-animation-paused] .d-ov-status-dot::after { animation-play-state: paused; }
 :root[data-animation-paused] .d-ov-echip-expand { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  .d-ov-status-dot[data-spinning="true"]::after { animation: none; }
+  .d-ov-status-dot[data-spinning="true"]::after { animation: none !important; }
   .d-ov-echip-expand, .d-ov-ribbon, .d-ov-child-chip { transition: none; }
 }

@@ -199,7 +199,7 @@ html, body {
 }
 .rs-save-pulse {
   width: 6px; height: 6px; border-radius: 50%; background: var(--rs-ok);
-  animation: rs-pulse-anim 1.2s ease-out infinite;
+  animation: none;
 }
 @keyframes rs-pulse-anim {
   0% { opacity: 1; transform: scale(1); }
@@ -492,7 +492,7 @@ html[data-theme="light"] .rs-pip-card { background: rgba(244, 244, 240, .9); }
 .rs-spinner {
   width: 24px; height: 24px; border-radius: 50%;
   border: 2px solid var(--rs-muted); border-top-color: var(--rs-accent);
-  animation: rs-spin .8s linear infinite;
+  animation: rs-spin .8s steps(6,end) infinite;
 }
 @keyframes rs-spin { to { transform: rotate(360deg); } }
 
@@ -719,4 +719,10 @@ html[data-theme="light"] .rs-pip-card { background: rgba(244, 244, 240, .9); }
   display: flex; align-items: center; gap: 8px;
   padding: 8px 10px; border-radius: var(--rs-radius-sm);
   background: var(--rs-well); opacity: .55; font-size: 11px; color: var(--rs-fg2);
+}
+
+
+/* Active indicators settle under the system motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  .rs-spinner { animation: none !important; }
 }

@@ -46,6 +46,9 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
   function stop() {
     if (frame) cancelAnimationFrame(frame);
     if (timer) clearTimeout(timer);
+    if (scrollFrame) cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+    scrollWake = false;
     frame = timer = 0;
     lastDraw = slot = -Infinity;
   }
@@ -125,7 +128,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
   }
 
   function schedule() {
-    if (!visible || lost || unavailable || frame || timer) return;
+    if (lifetime.signal.aborted || !visible || lost || unavailable || frame || timer) return;
     if (motion.matches) {
       timer = window.setTimeout(() => {
         timer = 0;
@@ -134,15 +137,16 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
       }, 60000 - Date.now() % 60000);
     } else {
       const remaining = 1000 / (isIdle() ? 6 : 30) - (performance.now() - slot);
-      if (remaining <= 12) frame = requestAnimationFrame(tick);
+      if (remaining <= 0) frame = requestAnimationFrame(tick);
       else timer = window.setTimeout(() => {
         timer = 0;
         frame = requestAnimationFrame(tick);
-      }, remaining - 10);
+      }, remaining);
     }
   }
 
   function refresh(force = false) {
+    if (lifetime.signal.aborted) return;
     const changed = measure();
     if (!visible) {
       stop();
@@ -259,8 +263,6 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     },
     dispose() {
       stop();
-      if (scrollFrame) cancelAnimationFrame(scrollFrame);
-      scrollFrame = 0;
       lifetime.abort();
       listListeners?.abort();
       intersection?.disconnect();

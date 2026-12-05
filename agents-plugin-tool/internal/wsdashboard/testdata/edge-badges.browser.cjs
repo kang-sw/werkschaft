@@ -407,7 +407,7 @@ async function run() {
           `keyframe ${kf.name} must animate only compositor properties (opacity/transform), found ${prop}`);
       }
     }
-    assert.notEqual(popAndSync.animBefore, "none", "expected compositor pulse active normally");
+    assert.equal(popAndSync.animBefore, "none", "HUD sync uses a static highlight without an ambient pulse");
     assert.equal(popAndSync.animPaused, "none", ":root[data-animation-paused] must suppress pulse animation");
 
     if (shotsDir) {

@@ -7,9 +7,7 @@ import (
 )
 
 // TestRailHarnessIcon pins the shared harness badge: one .hb definition keyed
-// by data-h, a spinner ring (.hbr) drawn over a working badge, approval
-// wobbles and hops it (and wins over working), failure shows as a static
-// ring, and reduced motion stops both animations.
+// by data-h, a static working arc (.hbr), approval outline, and failure ring.
 func TestRailHarnessIcon(t *testing.T) {
 	css := mustAsset(t, "dashboard.css")
 	for _, want := range []string{
@@ -23,7 +21,7 @@ func TestRailHarnessIcon(t *testing.T) {
 		"@keyframes hbspin { to { transform: rotate(360deg); } }",
 		".hb .hbr { position: absolute; inset: -2px;",
 		"@keyframes rail-nudge {",
-		".rail .hb.perm { outline: 2px solid var(--wb-perm-ink); animation: rail-nudge 1.5s steps(4) infinite; }",
+		".rail .hb.perm { outline: 2px solid var(--wb-perm-ink); animation: none; }",
 		".rail .hb.err { outline: 2px solid var(--wb-fail); }",
 		".hb .hbr, .rail .hb.perm { animation: none; }",
 	} {
@@ -68,19 +66,13 @@ func TestHarnessBadgeFont(t *testing.T) {
 	}
 }
 
-// TestRailUnreadAttentionCSS pins the unread session attention animation:
-// a 3x fast flash on arrival chaining seamlessly at 1.14s into a continuous
-// 1Hz gradient pulse, plus a static amber fallback under reduced motion.
+// TestRailUnreadAttentionCSS pins the static unread wash and ring.
 func TestRailUnreadAttentionCSS(t *testing.T) {
 	css := mustAsset(t, "dashboard.css")
 	for _, want := range []string{
 		"background: linear-gradient(90deg, var(--wb-accent-policy) 0%, color-mix(in srgb, var(--wb-accent-policy) 68%, transparent) 60%, color-mix(in srgb, var(--wb-accent-policy) 18%, transparent) 100%);",
-		"animation: attn-breathe 1s ease-in-out var(--attn-breathe-delay, 0s) infinite;",
-		"animation: attn-breathe-ring 1s ease-in-out var(--attn-breathe-delay, 0s) infinite;",
-		".rail .rs.attn.attn-flash::before { animation: attn-flash .38s ease-in-out calc(-1 * var(--attn-t, 0s)) 3, attn-breathe 1s ease-in-out calc(1.14s - var(--attn-t, 0s)) infinite; }",
-		".rail .rs.attn.attn-flash .hb::after { animation: attn-flash-ring .38s ease-in-out calc(-1 * var(--attn-t, 0s)) 3, attn-breathe-ring 1s ease-in-out calc(1.14s - var(--attn-t, 0s)) infinite; }",
-		"@keyframes attn-flash { 0%, 100% { opacity: .04; } 50% { opacity: .44; } }",
-		"@keyframes attn-breathe { 0%, 100% { opacity: .04; } 50% { opacity: .28; } }",
+		".rail .rs.attn.attn-flash::before { animation: none; }",
+		".rail .rs.attn.attn-flash .hb::after { animation: none; }",
 		".rail .rs.attn::before { animation: none !important; opacity: .16; }",
 		".rail .rs.attn .hb::after { animation: none !important; box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-accent-policy) 55%, transparent); }",
 	} {

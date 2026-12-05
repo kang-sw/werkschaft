@@ -120,11 +120,11 @@
 .hd-pop .hd-trace[hidden] { display: none; }
 .hd-pop .hd-tdot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-muted-fg); opacity: .5; }
 .hd-pop .hd-trace[data-on="true"] { color: var(--wb-ok); background: color-mix(in srgb, var(--wb-ok) 13%, transparent); }
-.hd-pop .hd-trace[data-on="true"] .hd-tdot { background: var(--wb-ok); opacity: 1; animation: hd-tpulse 1.5s steps(4) infinite; }
+.hd-pop .hd-trace[data-on="true"] .hd-tdot { background: var(--wb-ok); opacity: 1; animation: none; }
 @keyframes hd-tpulse { 50% { opacity: .35; } }
 .hd-pop .hd-ibtn:focus-visible,
 .hd-pop .hd-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
-.hd-pop .hd-ibtn.hd-spin .i { animation: hd-spin .8s linear infinite; }
+.hd-pop .hd-ibtn.hd-spin .i { animation: hd-spin .8s steps(6,end) infinite; }
 @keyframes hd-spin { to { transform: rotate(360deg); } }
 .hd-pop .hd-strip {
   flex: none;
@@ -402,4 +402,10 @@
   .hd-pop .hd-ibtn.hd-spin .i,
   .hd-pop .hd-trace[data-on="true"] .hd-tdot { animation: none; }
   .hd-pop .hd-btn.d-hold-btn.d-hold-active::before { animation: none; transform: scaleX(1); opacity: .3; }
+}
+
+
+/* Active indicators settle under the system motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  .hd-pop .hd-ibtn.hd-spin .i { animation: none !important; }
 }

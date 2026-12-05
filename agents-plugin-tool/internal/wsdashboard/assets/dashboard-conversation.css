@@ -175,7 +175,7 @@
 .chist-clear:hover, .chist-clear:focus-visible { color: var(--tm-red); border-color: color-mix(in srgb, var(--tm-red) 55%, transparent); background: color-mix(in srgb, var(--tm-red) 10%, transparent); outline: none; }
 .chist-clear.chist-armed { color: #fff; background: var(--tm-red); border-color: var(--tm-red); font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .hbadge, .chist { animation: none; } }
-.caret { display: inline-block; width: 7px; height: 13px; background: currentColor; vertical-align: -2px; margin-left: 2px; animation: dash-blink 1s steps(1) infinite; }
+.caret { display: inline-block; width: 7px; height: 13px; background: currentColor; vertical-align: -2px; margin-left: 2px; animation: none; }
 @keyframes dash-blink { 50% { opacity: 0; } }
 .permwait { display: flex; gap: 8px; align-items: center; background: color-mix(in srgb, var(--wb-ph-perm) 16%, var(--wb-card)); border-radius: 10px; padding: 7px 11px; font-size: 13px; }
 .permwait > .i { color: var(--wb-perm-ink); }

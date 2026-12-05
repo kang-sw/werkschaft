@@ -695,7 +695,7 @@
   stroke-width: 2px !important;
   stroke-dasharray: 6 5 !important;
   opacity: 1 !important;
-  animation: wsv-edge-flow 1.35s linear infinite;
+  animation: none;
 }
 
 @keyframes wsv-edge-flow {
