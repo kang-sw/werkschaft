@@ -51,6 +51,8 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
     if (loc.uHaze! != null) g.uniform1f(loc.uHaze!, ctx.params.haze);
     if (loc.uStyleWeights! != null) g.uniform3fv(loc.uStyleWeights!, ctx.styleWeights);
     if (loc.uCloudsEnabled! != null) g.uniform1f(loc.uCloudsEnabled!, ctx.params.cloudsEnabled ? 1.0 : 0.0);
+    const hasLowClouds = !!(ctx.profile.enabledMask[1] || ctx.profile.enabledMask[2] || ctx.profile.enabledMask[3]);
+    if (loc.uCloudDeckEnabled != null) g.uniform1f(loc.uCloudDeckEnabled, hasLowClouds ? 1.0 : 0.0);
     if (loc.uWeatherEnv! != null) g.uniform4f(loc.uWeatherEnv!, ctx.params.wetness, snowCov, rainInt, ctx.lightning);
     if (loc.uAtmosphereExt! != null) g.uniform4f(loc.uAtmosphereExt!, ctx.params.fogBoost, ctx.params.overcast, ctx.params.nightFactor, ctx.params.precipType);
     if (loc.uSeasonTint! != null) g.uniform4f(loc.uSeasonTint!, seasonObj.tint[0]!, seasonObj.tint[1]!, seasonObj.tint[2]!, seasonObj.numId);

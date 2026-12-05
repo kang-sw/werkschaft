@@ -74,19 +74,22 @@ function harness(idle: boolean, hz = 60, preset: Preset = "earth") {
     },
   });
   const gl = fake.gl;
-  const rect = { top: 0, bottom: 200, width: 300, height: 200 };
+  const listRect = { top: 0, bottom: 200, width: 300, height: 200 };
+  const bayRect = { top: 0, bottom: 200, width: 300, height: 200 };
   const list = {
-    getBoundingClientRect: () => rect, clientHeight: 200, scrollHeight: 200, scrollTop: 0,
+    getBoundingClientRect: () => listRect, clientHeight: 200, scrollHeight: 200, scrollTop: 0,
     addEventListener() {},
   };
-  const doc = { hidden: false, documentElement: { classList: { contains: () => false } }, addEventListener() {} };
-  const bay = { ownerDocument: doc, getBoundingClientRect: () => rect };
+  let railOpen = false, wideMatches = true;
+  const doc = { hidden: false, documentElement: { classList: { contains: (c: string) => c === "rail-open" && railOpen } }, addEventListener() {} };
+  const bay = { ownerDocument: doc, getBoundingClientRect: () => bayRect };
   const canvas = { width: 0, height: 0, getContext: () => gl, addEventListener() {} };
+  const visibilityEvents: boolean[] = [];
   const enqueue = (at: number, run: (timestamp?: number) => void) => {
     const key = ++id; tasks.set(key, { at, run }); return key;
   };
   const stubs = {
-    matchMedia: (query: string) => ({ matches: query.includes("min-width"), addEventListener() {} }),
+    matchMedia: (query: string) => ({ get matches() { return query.includes("min-width") ? wideMatches : false; }, addEventListener() {} }),
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
     MutationObserver: class { observe() {} disconnect() {} },
     IntersectionObserver: class { observe() {} disconnect() {} },
@@ -120,6 +123,7 @@ function harness(idle: boolean, hz = 60, preset: Preset = "earth") {
   try {
     stage = mount({
       bay: bay as never, canvas: canvas as never, fallback() {}, isIdle: () => idleNow, activity() {},
+      onVisibility: v => visibilityEvents.push(v),
     }, preset);
     stage.bind(list as never);
     passes = uniformCalls;
@@ -139,7 +143,8 @@ function harness(idle: boolean, hz = 60, preset: Preset = "earth") {
     now = Math.max(now, end);
   }
   return {
-    advance, stage, fake,
+    advance, stage, fake, visibilityEvents, bayRect,
+    setNarrowRail: (narrow: boolean, open: boolean) => { wideMatches = !narrow; railOpen = open; stage.refresh(); },
     stats: () => (canvas as unknown as { __wsCompanionStageStats: { frames: number; fpsMode: number; preset: string; profileKey: string | null; weatherActive: boolean } }).__wsCompanionStageStats,
     pending: () => ({ timers: tasks.size - frames.size, frames: frames.size }),
     stop: () => stage.bind(null),
@@ -560,4 +565,34 @@ test("mounted terrestrial stage blends calendar seasons with null weather and ke
     h.stage.setPreset("earth");
     assert.equal(h.stats().profileKey, null);
   } finally { h.dispose(); Date.now = originalNow; }
+});
+
+test("onVisibility and isVisible track offscreen clipping, collapsed narrow rail, recovery and dispose", () => {
+  const h = harness(false, 60, "ocean");
+  try {
+    assert.equal(h.stage.isVisible(), true);
+    assert.deepEqual(h.visibilityEvents, [true]);
+    // Bay scrolled below list viewport becomes invisible.
+    h.bayRect.top = 250; h.bayRect.bottom = 450;
+    h.stage.refresh();
+    assert.equal(h.stage.isVisible(), false);
+    assert.deepEqual(h.visibilityEvents, [true, false]);
+    // Bay scrolled back in view becomes visible again.
+    h.bayRect.top = 0; h.bayRect.bottom = 200;
+    h.stage.refresh();
+    assert.equal(h.stage.isVisible(), true);
+    assert.deepEqual(h.visibilityEvents, [true, false, true]);
+    // Collapsed narrow rail (not wide, no rail-open) hides the stage.
+    h.setNarrowRail(true, false);
+    assert.equal(h.stage.isVisible(), false);
+    assert.deepEqual(h.visibilityEvents, [true, false, true, false]);
+    // Opening the narrow rail restores visibility.
+    h.setNarrowRail(true, true);
+    assert.equal(h.stage.isVisible(), true);
+    assert.deepEqual(h.visibilityEvents, [true, false, true, false, true]);
+  } finally {
+    h.dispose();
+  }
+  assert.equal(h.stage.isVisible(), false);
+  assert.equal(h.visibilityEvents.at(-1), false);
 });

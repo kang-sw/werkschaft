@@ -408,3 +408,70 @@ test("Left and a Right Gallery weather bridge share one GET /api/weather/state f
   right.dispose();
   assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
 });
+
+test("Left unsubscribes from WsWeatherFeed when bay scrolls offscreen or narrow rail collapses, making zero fetches on config invalidation", async () => {
+  let requests = 0;
+  const events = new Map();
+  const W = {
+    addEventListener: (k, fn) => events.set(k, fn),
+    removeEventListener: k => events.delete(k),
+    fetch: async () => {
+      requests++;
+      return { ok: true, json: async () => ({ enabled: true, weather: "rain", season: "autumn" }) };
+    }
+  };
+  W.top = W;
+  const context = vm.createContext({ window: W, Intl });
+  vm.runInContext(fs.readFileSync(__dirname + "/assets/dashboard-weather-feed.js", "utf8"), context);
+
+  let notifyVisibility = null;
+  let visibleNow = false;
+  const applied = [];
+  const f = fixture({
+    weatherFeed: W.WsWeatherFeed,
+    mount: options => {
+      notifyVisibility = options.onVisibility;
+      return {
+        bind() { notifyVisibility?.(visibleNow); },
+        setPreset() {},
+        setOptions() {},
+        isVisible: () => visibleNow,
+        applyWeatherState: payload => applied.push(payload),
+        dispose() { visibleNow = false; notifyVisibility?.(false); }
+      };
+    }
+  });
+
+  // Mounted while rail is collapsed / bay is offscreen: zero subscriptions and zero fetches.
+  f.select("ocean");
+  await flush();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
+  assert.equal(requests, 0);
+  await W.WsWeatherFeed.refresh();
+  assert.equal(requests, 0);
+
+  // Bay scrolls into view / rail opens -> subscribes and fetches once.
+  visibleNow = true;
+  notifyVisibility(true);
+  await flush();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 1);
+  assert.equal(requests, 1);
+  assert.equal(applied.at(-1).weather, "rain");
+
+  // Bay scrolls offscreen or rail collapses -> unsubscribes immediately; config invalidation triggers zero fetches.
+  visibleNow = false;
+  notifyVisibility(false);
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
+  await W.WsWeatherFeed.refresh();
+  assert.equal(requests, 1);
+
+  // Re-entering view re-subscribes cleanly.
+  visibleNow = true;
+  notifyVisibility(true);
+  await flush();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 1);
+  assert.equal(requests, 2);
+
+  f.stage.dispose();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
+});

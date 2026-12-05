@@ -351,3 +351,32 @@ test('ambient slow morph promotion does not hold isTransitioning true during cal
   assert.equal(promoted, true);
   sky.dispose();
 });
+
+test('cirrus-only profile disables procedural low cloud deck in compositor even under overcast/rain', () => {
+  assert.ok(SNIPPET_UNIFORMS.includes('uCloudDeckEnabled'));
+  assert.match(SKY_BASE_GLSL, /float deckPresence\s*=\s*uCloudDeckEnabled\s*\*/);
+
+  const cirrusGL = fakeGL();
+  const cirrusSky = createSkyBase(cirrusGL.gl, { profile: 'rail-compact', enabledLayers: ['cirrus'] });
+  cirrusSky.applyWeatherState({ weather: 'rain', overcast: 1, coverage: 1 });
+  cirrusSky.stepBake(0, 0);
+  const cirrusProg = { tag: 'cirrus-consumer' } as unknown as WebGLProgram;
+  cirrusGL.calls.length = 0;
+  cirrusSky.bindSamplers(cirrusGL.gl, cirrusProg, 0);
+  const cirrusDeckCall = cirrusGL.calls.find(c => c.name === 'uniform1f' && uniformName(c) === 'uCloudDeckEnabled');
+  const cirrusCloudsCall = cirrusGL.calls.find(c => c.name === 'uniform1f' && uniformName(c) === 'uCloudsEnabled');
+  assert.equal(cirrusDeckCall?.args[1], 0);
+  assert.equal(cirrusCloudsCall?.args[1], 1);
+  cirrusSky.dispose();
+
+  const groundGL = fakeGL();
+  const groundSky = createSkyBase(groundGL.gl, { profile: 'rail-compact' });
+  groundSky.applyWeatherState({ weather: 'rain', overcast: 1, coverage: 1 });
+  groundSky.stepBake(0, 0);
+  const groundProg = { tag: 'ground-consumer' } as unknown as WebGLProgram;
+  groundGL.calls.length = 0;
+  groundSky.bindSamplers(groundGL.gl, groundProg, 0);
+  const groundDeckCall = groundGL.calls.find(c => c.name === 'uniform1f' && uniformName(c) === 'uCloudDeckEnabled');
+  assert.equal(groundDeckCall?.args[1], 1);
+  groundSky.dispose();
+});

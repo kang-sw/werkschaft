@@ -19,12 +19,13 @@
     let bay, canvas, fallbackCanvas, list, stage, preset, pending, scrim = null;
     let fallbackSize = null;
     let weatherUnsubscribe = null;
+    let stageVisible = false;
     function stopWeather() {
       weatherUnsubscribe?.();
       weatherUnsubscribe = null;
     }
     function syncWeather() {
-      if (doc.hidden || !stage || backend !== "legacy" || !TERRESTRIAL.has(preset)) { stopWeather(); return; }
+      if (doc.hidden || !stage || !stageVisible || backend !== "legacy" || !TERRESTRIAL.has(preset)) { stopWeather(); return; }
       if (weatherUnsubscribe) return;
       stage.applyWeatherState?.(null);
       if (!window.WsWeatherFeed?.subscribe) return;
@@ -74,6 +75,7 @@
 
     function resetStage() {
       stopWeather();
+      stageVisible = false;
       generation++;
       pending = null;
       stage?.dispose();
@@ -206,8 +208,13 @@
             const module = await importModule(moduleURL);
             if (ticket !== generation) return;
             mountedMode = mode;
+            const onVisibility = next => {
+              if (ticket !== generation) return;
+              stageVisible = !!next;
+              syncWeather();
+            };
             handle = await module.mount({
-              bay: mountBay, canvas: mountCanvas, fallback: guardedFallback, isIdle, activity, mode: mountedMode
+              bay: mountBay, canvas: mountCanvas, fallback: guardedFallback, isIdle, activity, mode: mountedMode, onVisibility
             }, mountedPreset);
           }
           if (ticket !== generation) { handle?.dispose(); return; }
@@ -217,6 +224,9 @@
           if (mountedBackend === "3d" && (tod !== mountedTod || quality !== mountedQuality || view !== mountedView || mode !== mountedMode)) stage.setOptions({ tod, quality, view, mode });
           else if (mode !== mountedMode) stage.setOptions?.({ mode });
           stage.bind(list);
+          if (mountedBackend === "legacy") {
+            stageVisible = typeof stage.isVisible === "function" ? !!stage.isVisible() : true;
+          }
           syncWeather();
         } catch (_) {
           if (ticket === generation) {

@@ -13,9 +13,10 @@ interface Options {
   isIdle: () => boolean;
   activity: () => void;
   mode?: WindowMode;
+  onVisibility?: (visible: boolean) => void;
 }
 
-export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode }: Options, initial: Preset) {
+export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onVisibility }: Options, initial: Preset) {
   const doc = bay.ownerDocument;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const wide = matchMedia("(min-width: 1600px)");
@@ -42,6 +43,12 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
   let frame = 0;
   let timer = 0;
   let visible = false;
+  let reportedVisible = false;
+  function reportVisibility(next: boolean) {
+    if (next === reportedVisible) return;
+    reportedVisible = next;
+    onVisibility?.(next);
+  }
   let lastD = -1, lastElev = -1, lastScrollTop = 0;
   let lastDraw = -Infinity, slot = -Infinity, lastTimeBucket = -1, time = 0;
   let mode = toWindowMode(initialMode), fixed = isFixedWindowMode(mode);
@@ -68,35 +75,39 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
 
   function measure() {
     visible = false;
-    if (!list || doc.hidden || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
-    const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
-    if (!pane.width || !pane.height || !viewport.height) return false;
-    let dpr = Math.min(devicePixelRatio || 1, 1.25);
-    dpr *= Math.min(1, Math.sqrt(2_100_000 / (pane.width * pane.height * dpr * dpr)));
-    const w = Math.max(1, Math.round(pane.width * dpr)), h = Math.max(1, Math.round(pane.height * dpr));
-    const bottom = Math.min(pane.bottom, fixed ? viewport.bottom : viewport.top + list.clientHeight);
-    const top = Math.max(pane.top, viewport.top);
-    if (bottom <= top) return false;
-    const y = Math.max(0, Math.ceil((pane.bottom - bottom) * dpr));
-    const rows = Math.min(h, Math.floor((pane.bottom - top) * dpr + 0.001)) - y;
-    visible = rows > 0;
-    if (!visible) return false;
+    try {
+      if (!list || doc.hidden || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
+      const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
+      if (!pane.width || !pane.height || !viewport.height) return false;
+      let dpr = Math.min(devicePixelRatio || 1, 1.25);
+      dpr *= Math.min(1, Math.sqrt(2_100_000 / (pane.width * pane.height * dpr * dpr)));
+      const w = Math.max(1, Math.round(pane.width * dpr)), h = Math.max(1, Math.round(pane.height * dpr));
+      const bottom = Math.min(pane.bottom, fixed ? viewport.bottom : viewport.top + list.clientHeight);
+      const top = Math.max(pane.top, viewport.top);
+      if (bottom <= top) return false;
+      const y = Math.max(0, Math.ceil((pane.bottom - bottom) * dpr));
+      const rows = Math.min(h, Math.floor((pane.bottom - top) * dpr + 0.001)) - y;
+      visible = rows > 0;
+      if (!visible) return false;
 
-    const { offset: distance, elevation } = scrollElevation(list.scrollHeight, list.clientHeight, list.scrollTop, pane.height, fixed, scroll);
-    const changed = w !== state.w || h !== state.h || y !== state.y || rows !== state.rows ||
-      Math.abs(distance - lastD) > 0.05 || Math.abs(elevation - lastElev) > 0.0001;
-    state.w = w;
-    state.h = h;
-    state.dpr = dpr;
-    state.y = y;
-    state.rows = rows;
-    state.win[0] = pane.width;
-    const scale = frameHeight(pane.width, pane.height, fixed);
-    state.win[1] = scale;
-    state.win[2] = distance;
-    state.win[3] = elevation;
-    state.projection = projection(w / dpr, h / dpr, pane.width, scale, distance);
-    return changed;
+      const { offset: distance, elevation } = scrollElevation(list.scrollHeight, list.clientHeight, list.scrollTop, pane.height, fixed, scroll);
+      const changed = w !== state.w || h !== state.h || y !== state.y || rows !== state.rows ||
+        Math.abs(distance - lastD) > 0.05 || Math.abs(elevation - lastElev) > 0.0001;
+      state.w = w;
+      state.h = h;
+      state.dpr = dpr;
+      state.y = y;
+      state.rows = rows;
+      state.win[0] = pane.width;
+      const scale = frameHeight(pane.width, pane.height, fixed);
+      state.win[1] = scale;
+      state.win[2] = distance;
+      state.win[3] = elevation;
+      state.projection = projection(w / dpr, h / dpr, pane.width, scale, distance);
+      return changed;
+    } finally {
+      reportVisibility(visible);
+    }
   }
 
   function render(now: number) {
@@ -278,6 +289,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     bind,
     refresh,
     setOptions,
+    isVisible: () => visible,
     wake() {
       if (!visible || motion.matches || lost || unavailable) return;
       stop();
@@ -300,6 +312,8 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
       refresh(true);
     },
     dispose() {
+      visible = false;
+      reportVisibility(false);
       stop();
       lifetime.abort();
       listListeners?.abort();
