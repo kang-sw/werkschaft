@@ -1,5 +1,5 @@
 import {clamp, lerp, smoothstep} from './math-utils.ts';
-import {LAYER_COUNT, MAX_HEROES, LAYERS, } from './sky-shaders.ts';
+import {MAX_HEROES, } from './sky-shaders.ts';
 
 import {PRESET_DATA, PUFF_LAYERS} from './sky-presets.ts';
 
@@ -12,7 +12,7 @@ export function createSkyBakeSetup(gl: WebGL2RenderingContext, ctx: {res:SkyReso
 const rotAz = (v:number[],a:number) => {const c=Math.cos(a),s=Math.sin(a);return [v[0]!*c-v[2]!*s,v[1]!,v[2]!*c+v[0]!*s];};
   function setCommon(prog: SkyProgram, unit: SkyUnit, snap: SkySnapshot, q: number[]) {
     const u = prog.u, P = PRESET_DATA[snap.preset]! || PRESET_DATA.summer!;
-    const L = unit.index < LAYER_COUNT ? LAYERS[unit.index]! : null;
+    const L = unit.spec;
     gl.useProgram(prog.program);
     if (u.uNoise!) gl.uniform1i(u.uNoise!, 0);
     if (u.uRes!) gl.uniform2f(u.uRes!, unit.w, unit.h);
@@ -52,7 +52,7 @@ const rotAz = (v:number[],a:number) => {const c=Math.cos(a),s=Math.sin(a);return
       if (u.uHeroB!) gl.uniform4fv(u.uHeroB!, c.heroB);
       if (u.uHeroC!) gl.uniform4fv(u.uHeroC!, c.heroC);
       if (u.uLobes!) gl.uniform4fv(u.uLobes!, c.lobes);
-      const period = LAYERS[1]!.period;
+      const period = unit.spec!.period;
       const suns = new Float32Array(MAX_HEROES * 3);
       for (let h = 0; h < c.heroCount; h++) {
         const k = Math.round(-(c.heroAz[h]! + snap.theta) / period);
@@ -87,6 +87,7 @@ const rotAz = (v:number[],a:number) => {const c=Math.cos(a),s=Math.sin(a);return
       const P = setCommon(prog, unit, snap, q);
       if (u.uLocal!) gl.uniform4f(u.uLocal!, snap.base, P.puffRadius, P.aspect, snap.coverage);
       if (u.uSunW!) gl.uniform3fv(u.uSunW!, snap.sunW);
+      if (u.uShadowExtentM!) gl.uniform1f(u.uShadowExtentM!, ctx.res!.profile.shadowExtentM);
       if (u.uShadowK!) gl.uniform4f(u.uShadowK!, clamp(snap.coverage * 2.2, 0, 1), P.shadowSigma, P.shadowSigma, 0);
       if (u.uSeedG!) gl.uniform4f(u.uSeedG!, PUFF_LAYERS[2]!.seed[0]! + sOff.puff2[0]!, PUFF_LAYERS[2]!.seed[1]! + sOff.puff2[1]!, PUFF_LAYERS[2]!.fs, 0);
       if (u.uSeedB!) gl.uniform4f(u.uSeedB!, PUFF_LAYERS[3]!.seed[0]! + sOff.puff3[0]!, PUFF_LAYERS[3]!.seed[1]! + sOff.puff3[1]!, PUFF_LAYERS[3]!.fs, 0);

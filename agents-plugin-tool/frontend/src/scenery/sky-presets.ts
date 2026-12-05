@@ -374,6 +374,25 @@ export const SUN_REBAKE_RAD = 4 * DEG;
 export const STATS_WINDOW = 180;
 export const LAYER_TINTS = [[0.35, 1.0, 0.95], [0.55, 0.8, 1.0], [0.85, 0.65, 1.0], [1.0, 0.62, 0.78]];
 
+// Keep the moon above the visible forward horizon; Left consumers flip its Z axis with their rays.
+export function computeMoonLighting(sunDir: Vec3, sunColor: RgbTuple, nightFactor: number, overcast: number, fogBoost: number): {
+  moonDir: Vec3; moonColor: RgbTuple; keyDir: Vec3; keyCol: RgbTuple;
+} {
+  const x = 0.24 - sunDir[0] * 0.12, y = 0.58 + sunDir[1] * 0.06, z = -0.82;
+  const length = Math.hypot(x, y, z);
+  const moonDir: Vec3 = [x / length, y / length, z / length];
+  const radiance = smoothstep(0.05, 0.65, nightFactor)
+    * (1 - 0.88 * clamp(overcast, 0, 1)) * Math.exp(-1.3 * Math.max(0, fogBoost));
+  const moonColor: RgbTuple = [0.24 * radiance, 0.29 * radiance, 0.38 * radiance];
+  const blend = smoothstep(0.05, 0.5, nightFactor);
+  const keyDir = sunDir.map((v, i) => lerp(v, moonDir[i]!, blend)) as Vec3;
+  const keyLength = Math.hypot(...keyDir);
+  for (let i = 0; i < 3; i++) keyDir[i]! /= keyLength;
+  const keyCol = blend === 1 ? moonColor.slice() as RgbTuple
+    : sunColor.map((v, i) => lerp(v, moonColor[i]!, blend)) as RgbTuple;
+  return { moonDir, moonColor, keyDir, keyCol };
+}
+
 export function computeSunDirection(elevationDeg: number, azimuthDeg: number): Vec3 {
   const el = finite(Number(elevationDeg), 44) * DEG;
   const az = finite(Number(azimuthDeg), -48) * DEG;

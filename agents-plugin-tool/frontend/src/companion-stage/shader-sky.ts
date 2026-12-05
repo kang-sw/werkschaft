@@ -1,3 +1,5 @@
+import { TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS } from "./sky-adapter.ts";
+
 export const SKY_HEADER = [
   "#version 300 es",
   "#ifdef GL_FRAGMENT_PRECISION_HIGH",
@@ -90,7 +92,8 @@ export const SKY_HEADER = [
   ""
 ].join("\n");
 
-export const FRAG_OCEAN = SKY_HEADER + [
+export const FRAG_OCEAN = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + [
+  "out vec4 fragColor;",
   "float waves(vec2 p, float fp, out vec2 grad){",
   "  float h = 0.0, amp = 0.26, fr = 0.42, ang = 0.35;",
   "  grad = vec2(0.0);",
@@ -113,11 +116,8 @@ export const FRAG_OCEAN = SKY_HEADER + [
   "  vec3 ro = vec3(0.0, mix(1.3, 5.0, elev), 0.0);",
   "  vec3 col;",
   "  if (rd.y >= 0.0) {",
-  "    col = skyCol(rd) + vec3(0.75, 0.8, 1.0) * starField(rd) * uMisc.x;",
-  "    vec4 cl = skyClouds(ro, rd, 9.0, 0.50);",
-  "    col += sunMoon(rd) * (1.0 - cl.a);",
-  "    col = mix(col, cl.rgb, cl.a);",
-  "    col = mix(col, haze(rd) + uGlow * 0.08, exp(-rd.y * 60.0) * 0.65);",   // horizon mist
+  "    col = sampleStageSkyLinear(rd);",
+  "    col = mix(col, stageHaze(rd) + uGlow * 0.08, exp(-rd.y * 60.0) * 0.65);",   // horizon mist
   "  } else {",
   "    float ry = min(rd.y, -1e-4);",
   "    float t = ro.y / -ry;",
@@ -125,29 +125,28 @@ export const FRAG_OCEAN = SKY_HEADER + [
   "    float fp = pxWorld(t) / sqrt(-ry);",
   "    vec2 gr; float h = waves(p.xz + vec2(0.0, uTime * 0.25), fp, gr);",
   "    vec3 n = normalize(vec3(-gr.x * 0.55, 1.0, -gr.y * 0.55));",
-  "    vec3 r = reflect(rd, n); r.y = abs(r.y);",
+  "    vec3 r = reflect(rd, n); r.y = max(r.y, 0.015);",
   "    float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);",
-  "    vec3 refl = skyCol(r);",
-  "    vec4 rc = skyClouds(ro, r, 9.0, 0.50);",
-  "    refl = mix(refl, rc.rgb, rc.a * 0.7);",
+  "    vec3 refl = sampleStageSkyLinear(r);",
   "    vec3 light = uAmb * 0.9 + uKeyCol * (0.25 + 0.55 * max(uKeyDir.y, 0.0));",
   "    vec3 body = vec3(0.004, 0.040, 0.066) * light + vec3(0.02, 0.24, 0.21) * h * light * (0.6 + 0.8 * max(dot(n, uKeyDir), 0.0));",
-  "    col = mix(body, refl, fres);",
+  "    body *= uSeasonTint.rgb; col = mix(body, refl, fres);",
   "    // sun / moon: tight specular + a broad lobe broken into glitter on facing facets",
-  "    float sd = max(dot(r, uSunDir), 0.0), md = max(dot(r, uMoonDir), 0.0);",
+  "    float sd = max(dot(r, stageSunDir()), 0.0), md = max(dot(r, stageMoonDir()), 0.0);",
   "    float sp = hash21(floor(p.xz * vec2(5.0, 2.5)) + floor(uTime * 5.0));",
   "    float gf = 1.0 - ss(0.04, 0.22, fp * 5.0);",
   "    float glit = 0.35 + 2.2 * step(0.84, sp) * gf;",
-  "    col += uSunCol * (pow(sd, 700.0) * 10.0 + pow(sd, 80.0) * 0.32 * glit);",
-  "    col += uMoonCol * (pow(md, 500.0) * 7.0 + pow(md, 50.0) * 0.55 * glit);",
+  "    col += (1.0 - uAtmosphereExt.y * 0.8) * uSunCol * (pow(sd, 700.0) * 10.0 + pow(sd, 80.0) * 0.32 * glit);",
+  "    col += (1.0 - uAtmosphereExt.y * 0.8) * uMoonCol * (pow(md, 500.0) * 7.0 + pow(md, 50.0) * 0.55 * glit);",
   "    col += vec3(0.9, 0.95, 1.0) * ss(0.36, 0.52, h) * (uAmb * 0.25 + uKeyCol * 0.12) * gf;",   // crest foam
-  "    col = mix(col, haze(rd) + uGlow * 0.08, 1.0 - exp(-t * 0.011));",
+  "    col = mix(col, stageHaze(rd) + uGlow * 0.08, 1.0 - exp(-t * 0.011));",
   "  }",
-  "  fragColor = finish(col);",
+  "  fragColor = finish(stageWeather(col, 0.0));",
   "}"
 ].join("\n");
 
-export const FRAG_CLOUD = SKY_HEADER + [
+export const FRAG_CLOUD = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + [
+  "out vec4 fragColor;",
   "float ridge(float x){",
   "  float v = 0.0, a = 0.55;",
   "  for (int i = 0; i < 4; i++) { float n = 1.0 - abs(vn(vec2(x, float(i) * 1.7)) * 2.0 - 1.0); v += a * n * n; x = x * 2.03 + 1.3; a *= 0.48; }",
@@ -161,20 +160,19 @@ export const FRAG_CLOUD = SKY_HEADER + [
   "  vec3 rd = viewRay(q, tilt);",
   "  vec3 ro = vec3(0.0, mix(0.35, 2.1, elev), 0.0);",
   "  float night = uMisc.y;",
-  "  vec3 bg = skyCol(rd) + vec3(0.75, 0.8, 1.0) * starField(rd) * uMisc.x;",
+  "  vec3 bg = sampleStageSkyLinear(vec3(rd.x, max(rd.y, 0.0), rd.z));",
   "  // crepuscular shafts fanning out around the sun (periodic in angle: no seam)",
-  "  vec2 sv = rd.xy - uSunDir.xy;",
+  "  vec2 sv = rd.xy - stageSunDir().xy;",
   "  vec2 sdir = sv / (length(sv) + 1e-4);",
   "  float rays = vn(sdir * 7.0 + uTime * 0.03) * vn(sdir * 13.0 + 3.0 - uTime * 0.02);",
-  "  float lowSun = ss(-0.06, 0.04, uSunDir.y) * (1.0 - ss(0.18, 0.45, uSunDir.y));",   // shafts only near the horizon
-  "  float sdot = max(dot(rd, uSunDir), 0.0);",
-  "  bg += uSunCol * ss(0.2, 0.75, rays) * pow(sdot, 10.0) * (1.0 - pow(sdot, 400.0)) * 0.2 * lowSun * step(0.0, rd.y);",
+  "  float lowSun = ss(-0.06, 0.04, stageSunDir().y) * (1.0 - ss(0.18, 0.45, stageSunDir().y));",   // shafts only near the horizon
+  "  float sdot = max(dot(rd, stageSunDir()), 0.0);",
+  "  bg += uSunCol * ss(0.2, 0.75, rays) * pow(sdot, 10.0) * (1.0 - pow(sdot, 400.0)) * 0.2 * lowSun * (1.0 - uAtmosphereExt.y) * step(0.0, rd.y);",
   "  // aurora curtains at night: soft hem, vertical folds, fading upward",
   "  float yA = rd.y - (0.20 + 0.05 * sin(rd.x * 5.0 + uTime * 0.15) + 0.04 * vn(vec2(rd.x * 9.0, uTime * 0.08)));",
   "  float fold = vn(vec2(rd.x * 48.0, uTime * 0.25)) * vn(vec2(rd.x * 17.0 + 5.0, uTime * 0.12));",
   "  float cur = ss(-0.035, 0.01, yA) * exp(-max(yA, 0.0) * 9.0) * (0.3 + 0.7 * ss(0.0, 0.6, fold)) * ss(-0.5, 0.1, -abs(rd.x) + 0.25);",
-  "  bg += mix(vec3(0.10, 0.80, 0.50), vec3(0.42, 0.25, 0.80), ss(0.0, 0.16, yA)) * cur * 0.55 * night * uMisc.x;",
-  "  bg += sunMoon(rd);",
+  "  bg += mix(vec3(0.10, 0.80, 0.50), vec3(0.42, 0.25, 0.80), ss(0.0, 0.16, yA)) * cur * 0.55 * night * uMisc.x * (1.0 - uAtmosphereExt.y * 0.85);",
   "  // distant range at z = 24 standing up through the deck",
   "  float Dm = 24.0;",
   "  float ax = rd.x / rd.z;",
@@ -189,18 +187,18 @@ export const FRAG_CLOUD = SKY_HEADER + [
   "  float sunSide = clamp(0.5 - slope * sign(uKeyDir.x + 1e-3), 0.0, 1.0);",
   "  float below = (me - ey) * Dm;",                                        // world units under the crest line
   "  float streak = vn(vec2(rx * 14.0, ey * Dm * 2.2));",
-  "  float snow = ss(0.55, 0.15, below + 0.35 * streak);",
+  "  float snow = ss(0.55, 0.15, below + 0.35 * streak - uWeatherEnv.y * 0.5);",
   "  vec3 rock = uAmb * 0.20 + uKeyCol * 0.16 * sunSide;",
   "  vec3 snowC = uAmb * 0.50 + uKeyCol * (0.12 + 0.62 * sunSide);",
-  "  vec3 mcol = mix(rock, snowC, snow);",
-  "  mcol = mix(mcol, haze(rd), 0.30 + 0.45 * ss(0.4, 1.6, below));",     // the base melts into the deck haze
+  "  vec3 mcol = mix(rock * uSeasonTint.rgb, snowC, snow);",
+  "  mcol = mix(mcol, stageHaze(rd), 0.30 + 0.45 * ss(0.4, 1.6, below));",     // the base melts into the deck haze
   "  bg = mix(bg, mcol, mtn);",
   "  float tLim = mtn > 0.5 ? Dm / rd.z : 1e5;",
   "  // cloud deck: 7 slices, front to back, early exit",
   "  vec3 acc = vec3(0.0); float A = 0.0;",
   "  if (rd.y < -1e-4) {",
   "    float fwd = hg(dot(rd, uKeyDir), 0.55);",
-  "    vec3 hz = haze(rd);",
+  "    vec3 hz = stageHaze(rd);",
   "    vec2 sxz = normalize(uKeyDir.xz + vec2(1e-3, 0.0)) * 0.22;",          // one step toward the light, in noise units
   "    for (int i = 0; i < 7; i++) {",
   "      float fi = float(i);",
@@ -233,6 +231,6 @@ export const FRAG_CLOUD = SKY_HEADER + [
   "    }",
   "  }",
   "  vec3 col = acc + (1.0 - A) * bg;",
-  "  fragColor = finish(col);",
+  "  fragColor = finish(stageWeather(col, 0.0));",
   "}"
 ].join("\n");
