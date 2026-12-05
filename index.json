@@ -553,19 +553,6 @@
     "261205-feat-rig-studio-snapshot-pencil-markup-and-zoom": {
       "registered_at": "2026-12-05T13:26:02Z"
     },
-    "261205-feat-scenery-persistent-cache-and-json-loaf-slicing": {
-      "registered_at": "2026-12-05T08:44:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T11:23:43Z",
-        "impl": {
-          "branch": "impl/develop/rigor-chaos-imply"
-        }
-      }
-    },
     "261205-feat-unified-composer-harness-model-popover": {
       "registered_at": "2026-12-05T12:51:23Z"
     },
@@ -588,7 +575,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-05T13:04:34Z",
         "impl": {
           "branch": "impl/develop/growl-salsa-alibi"
