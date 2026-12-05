@@ -69,6 +69,76 @@ Full-body beats that are still procedural-only, because CoLead reports no sentin
 | risk.test | high | requires priority/parity/fallback coverage, full state walk and live visual comparison across four beats |
 | risk.security_or_contract | moderate | additive pack-facing accepted key set requires old-reader rejection and old-writer preservation proof |
 
+
+## Execution checkpoint - 2026-12-06
+
+Implementation is committed on `impl/develop/squad-aging-speak`:
+`8a54c87e4fc84f9a319d49ccc6ff131247fd431c` (registry, ownership,
+defaults, tests, manual) and `7444976673bb77ad700de0d44468f0aeb5b4875b`
+(browser comparison harness). Fork base:
+`25bec9327ea333358f767b38d9e2929519fd5698`.
+
+Verification completed:
+
+- `npm run verify`: 1,173 passed, two existing skips, zero failures.
+- Affected classic clip/phone/prop/Studio/sentinel tests: 95 passed.
+- `go test ./internal/wsdashboard -run 'TestCompanion(ClipV2|Sentinel|NewSentinels|Studio|AuthoringSchema|RigStudio)' -count=1`: passed.
+- `GOOS=windows go vet ./...` and `go test ./internal/wsi18n -count=1`: passed.
+- LF-only, every authored file below 40,960 bytes, zero added
+  `time.Sleep`, unchanged `go 1.23.0`, and `git diff --check`: passed.
+- The six owner-directed assets match
+  `/Users/kang-sw/.ws/companions/avatarsample_m2/clips-v2/` byte-for-byte.
+  Their existing std references and `avoid:false` are preserved; the adopted
+  wakeup clip lasts 2.15 seconds and uses the existing duration propagation.
+- The broad classic companion sweep has six pre-existing failures in unchanged
+  stage/messenger tests: three in `frontend-companion-narrow-entry.test.js`,
+  one in `frontend-companion-vrm.test.js`, and two in
+  `frontend-companion.test.js`. Read-only dependency/diff audit found no
+  changed layout, messenger, stage scheduling, or gesture vocabulary code.
+
+The worker stopped under the non-convergence rule before Phase 3 visual
+acceptance. Two actual Chromium runs failed the same setup wait:
+the procedural reference page loaded the real VRM (95,543 triangles, 29 draw
+calls, valid projected bounds), but `framesRendered` stayed at 3 instead
+of exceeding 5. `paused`, `contextLost`, and `disposed` were false;
+there were no page, console, or HTTP errors. Concurrent software-renderer
+scheduling is suspected, not established. No further redesign/retry was made
+after the stop. All four comparison image pairs and `evidence.json` remain
+unproduced; no visual match is claimed.
+
+Retry command, from `agents-plugin-tool` after rebuilding temporary frontend
+bundles:
+
+```sh
+WS_PLAYWRIGHT_MODULE=/private/tmp/ebn-browser/node_modules/playwright \
+WS_VRM1_SAMPLE=/Users/kang-sw/.ws/companions/avatarsample_m2/model.vrm \
+WS_SENTINEL_QA_SHOTS=/tmp/companion-sentinel-qa \
+WS_REQUIRE_FRONTEND_BUILD=1 \
+go test ./internal/wsdashboard -run '^TestCompanionSentinelComparisonBrowser$' -count=1 -v
+```
+
+Failed executions: `exec_division-smudgy-vantage` (91.56 seconds) and
+`exec_probable-octane-sway` (146.11 seconds). Last complete diagnostic:
+`/tmp/companion-sentinel-browser.log`. The output image directory is empty.
+The allocated independent `code-review-lite` completed over the exact fork
+SHA through `744497667`. Its full artifact was read:
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/1f8fc8b3-01-findings.md`.
+No Critical or Minor findings; one Important remains unresolved:
+the eight new sentinel names were previously valid action names. The expanded
+key predicate now drops such old-pack actions in
+`companion_pack_clips.go:275-277` and
+`companion_pack_clip_v2_catalog.go:135-136`, and redirects their Studio
+writes at `companion_pack_clip_v2_routes.go:110-112`.
+The escalated continuation must preserve declared existing actions across
+reads and writes, with a forward-compatibility regression test. This fix was
+not attempted after the non-convergence stop. The single allocated Lite pass
+is complete; no second review is allocated.
+
+Temporary `frontend/node_modules` and all 30 untracked generated `.mjs`
+bundles were removed; tracked `generated/PLACEHOLDER` remains.
+The ticket stays ready, with phase Results and closure deferred to the
+escalated continuation after resolving the Important compatibility finding and successful visual acceptance.
+
 ## Phases
 
 ### Phase 1: Sentinel registry, CoLead hooks, validators, Rig Studio
