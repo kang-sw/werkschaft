@@ -287,7 +287,7 @@
   width: 100%; padding: 8px; border: 0; border-radius: 8px;
   background: var(--wb-muted); color: var(--wb-fg); font: inherit;
 }
-.rs-inspector-properties { margin: 12px 0; font-variant-numeric: tabular-nums; }
+.rs-inspector-properties { margin: 0 0 12px; font-variant-numeric: tabular-nums; }
 .rs-inspector-properties .rsa-cues { flex-direction: column; }
 .rs-inspector-properties .rsa-cue { min-width: 0; width: 100%; }
 .rs-inspector-properties .rsa-expression { white-space: normal; overflow-wrap: anywhere; }
@@ -305,11 +305,12 @@
   filter: drop-shadow(0 0 1px var(--wb-card));
 }
 
-/* Explicit pose drafts and independent keyframe tools. */
+/* Explicit pose drafts and independent keyframe tools. Flat inside the Inspector card:
+ * only its .rs-insp-sec sections are tonal, as in the clean-v2 mockup. */
 .rsa-authoring {
   display: flex; flex-direction: column; gap: 8px; min-width: 0;
-  padding: 10px; border: 0; border-radius: 10px;
-  background: var(--wb-card); color: var(--wb-fg); font: 11px/1.4 var(--wb-sans);
+  padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--wb-fg); font: 11px/1.4 var(--wb-sans);
   font-variant-numeric: tabular-nums;
 }
 .rsa-authoring[hidden], .rsa-authoring [hidden] { display: none; }
@@ -328,7 +329,8 @@
 .rsa-authoring-button:disabled, .rsa-authoring input:disabled, .rsa-authoring select:disabled { opacity: .5; cursor: default; }
 .rsa-authoring-vector { margin: 0; padding: 6px 0; border: 0; min-width: 0; }
 .rsa-authoring-vector legend { color: var(--wb-muted-fg); }
-.rsa-authoring-axis { display: grid; grid-template-columns: 14px minmax(40px, 1fr) 64px; align-items: center; gap: 6px; margin: 4px 0; }
+/* The number column fits "-180.000" in the mono face; the slider beside it replaces the spinner. */
+.rsa-authoring-axis { display: grid; grid-template-columns: 14px minmax(40px, 1fr) 76px; align-items: center; gap: 6px; margin: 4px 0; }
 .rsa-authoring input[type="range"] { width: 100%; min-width: 0; accent-color: var(--wb-primary); }
 .rsa-authoring input[type="checkbox"] { accent-color: var(--wb-primary); }
 .rsa-authoring input[type="number"], .rsa-authoring select {
@@ -336,7 +338,8 @@
   border: 0; border-radius: 6px; background: var(--wb-muted); color: var(--wb-fg); font: inherit;
 }
 .rsa-authoring input[type="number"] { width: 76px; font-family: var(--wb-mono); }
-.rsa-authoring-axis input[type="number"] { width: 64px; }
+.rsa-authoring-axis input[type="number"] { width: 76px; appearance: textfield; text-align: right; }
+.rsa-authoring-axis input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .rsa-authoring :is(button, input, select):focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .rsa-authoring-dirty { padding: 3px 7px; border-radius: 999px; color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); }
 .rsa-authoring-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 7px; color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 10%, var(--wb-card)); overflow-wrap: anywhere; }

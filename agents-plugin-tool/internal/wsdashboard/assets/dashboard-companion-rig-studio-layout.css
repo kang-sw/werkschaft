@@ -199,6 +199,8 @@ html[data-theme="light"], .rs-app[data-theme="light"] {
 /* Inspector sections */
 .rs-insp-sec { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: var(--rs-shell); }
 html[data-theme="light"] .rs-insp-sec { background: var(--wb-muted); }
+/* An off track in --wb-muted vanishes on the light --wb-muted section. */
+.rs-insp-sec .rs-switch:not([aria-checked="true"]) { background: var(--wb-line); }
 .rs-insp-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .rs-sec-t { color: var(--wb-dim); font: 800 11px/1.3 var(--wb-sans); letter-spacing: .04em; text-transform: uppercase; }
 .rs-lock-badge {
