@@ -1,0 +1,288 @@
+import type { StudioBridge, StudioItem } from "./bridge.ts";
+import type { StudioAsset } from "./asset.ts";
+import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
+import type { NumericLiteral } from "./numbers.ts";
+import { patchNumericLiteral } from "./numbers.ts";
+import { recompileStudioAsset } from "./asset.ts";
+import { createPoseDraft } from "./pose-draft.ts";
+import { createKeyframeLocks, LockedKeyframeError } from "./locks.ts";
+import type { KeyframeLocks, KeyframeRetime } from "./locks.ts";
+import { insertKeyframe, readKeyframes, duplicateKeyframe, deleteKeyframe, retimeKeyframe,
+  previousKeyframe, nextKeyframe, setKeyframeEasing, matchSeam } from "./timeline-ops.ts";
+import type { V2Easing } from "./timeline-ops.ts";
+import { mirrorPose, resetPose, copyPose, pastePose } from "./bone-gizmo.ts";
+import type { HumanoidPose } from "./bone-gizmo.ts";
+import { mountAuthoringPanel, AUTHORING_TEXT } from "./authoring-panel.ts";
+import type { PoseAction } from "./toolbar.ts";
+import { studioText } from "./inspector.ts";
+
+interface AuthoringOptions {
+  install(item: StudioItem, document: ClipV2Document): void;
+  refresh(): void;
+  release(): void;
+  seek(atS: number): void;
+}
+/** Owns only authoring state. Persisted mutations all use the classic history manager. */
+export function createStudioAuthoringController(S: StudioBridge, options: AuthoringOptions) {
+  let previewAsset: StudioAsset | undefined;
+  let clipboard: HumanoidPose | undefined;
+  let locks: KeyframeLocks | undefined, identity = "";
+  let editing = false, autoAfterEdit = false;
+  let draggingBone = false;
+  let panel: ReturnType<typeof mountAuthoringPanel> | undefined;
+  const item = () => S.getSelectedItem();
+  const at = () => Math.max(0, Math.min(600, Math.round(S.state.playTime * 1000) / 1000));
+  const document = () => item()?.kind === "clip-v2" ? draft.getOverlayDocument() ?? item()?.clip ?? null : null;
+  const writable = () => !!item()?.v2Asset && !item()?.readOnly && S.state.drawerMode !== "calibration" && S.state.drawerMode !== "sm";
+  function notify(error: unknown) {
+    panel?.notice(studioText(error instanceof LockedKeyframeError ? AUTHORING_TEXT.locked_notice : AUTHORING_TEXT.invalid_operation));
+  }
+  function ensureLocks() {
+    const current = item(), next = JSON.stringify([S.state.packInfo?.id ?? "", current?.key ?? ""]);
+    if (!current?.clip || current.kind !== "clip-v2") { locks = undefined; identity = ""; return; }
+    if (next !== identity) {
+      identity = next; locks = createKeyframeLocks(S.state.packInfo?.id ?? "", current.key);
+      locks.sync(current.clip);
+    }
+  }
+  function selectedKey() {
+    const time = at();
+    return locks?.list().findLast(key => key.atS <= time);
+  }
+  function install(next: ClipV2Document, retimes?: readonly KeyframeRetime[], restore = false): boolean {
+    const current = item();
+    if (!writable() || !current?.clip) return false;
+    ensureLocks();
+    try {
+      if (!restore) locks?.guard(current.clip, next);
+      const apply = () => options.install(current, next);
+      if (editing) apply();
+      else S.history.runTx({ kind: "item", key: current.key }, apply);
+      locks?.sync(current.clip!, retimes);
+      options.release();
+      return true;
+    } catch (error) { notify(error); return false; }
+  }
+  const draft = createPoseDraft({
+    getDocument: () => item()?.kind === "clip-v2" ? item()?.clip ?? null : null,
+    commit: next => {
+      if (!install(next)) return false;
+      options.refresh(); return true;
+    },
+    preview(next) {
+      const asset = item()?.v2Asset;
+      previewAsset = next && asset ? recompileStudioAsset(asset, next) : undefined;
+      S.evaluateCurrentPose(); panel?.sync();
+    },
+    notice: () => panel?.notice(studioText(AUTHORING_TEXT.draft_discarded)),
+  });
+  function edit(next: ClipV2Document) {
+    if (!writable()) return false;
+    ensureLocks();
+    try {
+      if (item()?.clip) locks?.guard(item()!.clip!, next);
+      return draft.edit(next, at());
+    } catch (error) { notify(error); return false; }
+  }
+  function cue(step: readonly unknown[], base = document()) {
+    if (!base) return false;
+    // Spatial channel writes replace only their matching channel at this time.
+    // Bone/pose channel merging is performed by insertKeyframe's per-bone deduper.
+    const channel = (s: readonly unknown[]) => String(s[0]) + ":" + (["ik", "ik_off", "prop", "expr"].includes(String(s[0])) ? String(s[1]) : "");
+    const spatial = !["bone", "pose"].includes(String(step[0]));
+    const frames = readKeyframes(base).map(frame => ({ ...frame, steps: frame.atS === at() && spatial
+      ? frame.steps.filter(s => channel(s) !== channel(step)) : frame.steps }));
+    const cleaned = { ...base, steps: frames.flatMap(frame => [["at", frame.atS], ...frame.steps.map(s => [...s])]) };
+    return edit(insertKeyframe(cleaned, at(), [step]));
+  }
+  function poseAction(action: PoseAction) {
+    const pose = S.stage?.getHumanoidPose?.() ?? {};
+    if (action === "copy") { clipboard = copyPose(pose); return; }
+    const base = document();
+    if (!base || !writable()) return;
+    const selected = S.stage?.getSelectedAuthorBone?.();
+    const next = action === "reset" ? resetPose(pose, selected ?? undefined)
+      : action === "mirror" ? mirrorPose(pose) : clipboard ? pastePose(pose, clipboard, Object.keys(pose)) : undefined;
+    if (next) {
+      if (action === "reset" && selected) cue(["bone", selected, ...next[selected]!, { dur: 0 }]);
+      else cue(["pose", next, { dur: 0 }]);
+    }
+    panel?.sync();
+  }
+  function key() {
+    if (!writable()) return;
+    if (!draft.commit()) {
+      if (draft.getDraftPoseState().dirty) return;
+      const base = document();
+      if (base && install(insertKeyframe(base, at(), [["pose", S.stage?.getHumanoidPose?.() ?? {}, { dur: 0 }]]))) options.refresh();
+    }
+    panel?.sync();
+  }
+  function mutate(fn: (clip: ClipV2Document, time: number) => ClipV2Document, retimes?: readonly KeyframeRetime[]) {
+    const current = item(), keyframe = selectedKey();
+    if (!current?.clip || !writable()) return false;
+    try {
+      const next = fn(current.clip, keyframe?.atS ?? at());
+      if (!install(next, retimes)) return false;
+      draft.discard("timeline"); options.refresh(); panel?.sync();
+      return true;
+    } catch (error) { notify(error); return false; }
+  }
+  function retime(to: number, from = selectedKey()?.atS) {
+    if (from === undefined || from === to) return;
+    if (mutate(clip => retimeKeyframe(clip, from, to), [{ fromS: from, toS: to }])) options.seek(to);
+  }
+  function lock() {
+    ensureLocks();
+    if (!writable() || !item()?.clip) return;
+    const dirty = draft.getDraftPoseState().dirty;
+    if (dirty && !locks?.list().some(key => key.atS === at() && key.locked)) {
+      if (!draft.commit()) return; // One classic history entry, then snapshot the committed bytes.
+    }
+    locks?.sync(item()!.clip!);
+    const selected = selectedKey();
+    if (!selected) return;
+    locks?.setLocked(item()!.clip!, selected.id, !selected.locked);
+    panel?.sync(); options.refresh();
+  }
+  function restoreLocks() {
+    const clip = item()?.clip;
+    if (!clip || !locks) return;
+    let next = clip;
+    for (const drift of locks.detectDrift(clip)) next = locks.restore(next, drift.id);
+    if (install(next, undefined, true)) { panel?.notice(""); options.refresh(); }
+  }
+  const actions = {
+    state() {
+      const bone = S.stage?.getSelectedAuthorBone?.() ?? null;
+      const pose = S.stage?.getHumanoidPose?.() ?? {};
+      const selected = selectedKey();
+      const group = item()?.kind === "clip-v2" && item()?.clip ? readKeyframes(item()!.clip!).find(frame => frame.atS === selected?.atS) : undefined;
+      const opts = group?.steps.map(step => step.at(-1)).find(value => value && typeof value === "object" && !Array.isArray(value) && "ease" in value);
+      return {
+        bone, bones: Object.keys(pose), rotation: bone ? pose[bone] ?? [0, 0, 0] : [0, 0, 0],
+        position: bone === "hips" ? S.stage?.getAuthorHipsPosition?.() : undefined,
+        dirty: draft.getDraftPoseState().dirty, autoKey: draft.getDraftPoseState().auto_key,
+        locked: !!selected?.locked, selectedKeyId: selected?.id ?? null,
+        easing: opts && typeof opts === "object" && "ease" in opts ? String(opts.ease) : "linear",
+        readOnly: !writable(), atS: selected?.atS ?? at(), duration: item()?.v2Asset?.duration,
+      };
+    },
+    selectBone(name: string | null) { S.stage?.selectAuthorBone?.(name); panel?.sync(); },
+    rotation(axis: 0 | 1 | 2, value: number) {
+      const bone = S.stage?.getSelectedAuthorBone?.();
+      if (!bone || !Number.isFinite(value)) return;
+      const rotation = [...(S.stage?.getHumanoidPose?.()[bone] ?? [0, 0, 0])];
+      rotation[axis] = value; cue(["bone", bone, ...rotation, { dur: 0 }]); panel?.sync();
+    },
+    position(axis: 0 | 1 | 2, value: number) {
+      if (!Number.isFinite(value)) return;
+      const position = [...(S.stage?.getAuthorHipsPosition?.() ?? [0, 0, 0])];
+      position[axis] = value; cue(["hips", position, { dur: 0 }]); panel?.sync();
+    },
+    autoKey(on: boolean) { draft.setAutoKey(on); panel?.sync(); },
+    key, lock,
+    duplicate() {
+      const current = item()?.clip, selected = selectedKey();
+      if (!current || !selected) return;
+      let to = at() > selected.atS ? at() : Math.min(600, selected.atS + .1);
+      const times = new Set(readKeyframes(current).map(frame => frame.atS));
+      while (times.has(to) && to < 600) to = Math.min(600, Math.round((to + .1) * 1000) / 1000);
+      mutate((clip, time) => duplicateKeyframe(clip, time, to));
+    },
+    delete() { mutate(deleteKeyframe); },
+    retime,
+    previous() { const clip = item()?.clip, to = clip && previousKeyframe(clip, S.state.playTime); if (typeof to === "number") options.seek(to); },
+    next() { const clip = item()?.clip, to = clip && nextKeyframe(clip, S.state.playTime); if (typeof to === "number") options.seek(to); },
+    easing(value: string) { mutate((clip, time) => setKeyframeEasing(clip, time, value as V2Easing)); },
+    seam() { mutate(clip => {
+      const start = Array.isArray(clip.loop) ? clip.loop[0] : 0;
+      const previous = [S.state.playTime, S.state.v2Total] as const;
+      let pose: HumanoidPose = {};
+      try {
+        S.state.playTime = S.state.v2Total = start;
+        S.evaluateCurrentPose();
+        pose = S.stage?.getHumanoidPose?.() ?? {};
+      } finally {
+        [S.state.playTime, S.state.v2Total] = previous;
+        S.evaluateCurrentPose();
+      }
+      const base = Object.keys(pose).length ? insertKeyframe(clip, start, [["pose", pose, { dur: 0 }]]) : clip;
+      const matched = matchSeam(base);
+      const end = Array.isArray(clip.loop) ? clip.loop[1] : clip.dur ?? item()?.v2Asset?.duration ?? 0;
+      const target = readKeyframes(matched).find(frame => frame.atS === end);
+      if (!target) return matched;
+      return { ...clip, steps: [...readKeyframes(clip).filter(frame => frame.atS !== end), target]
+        .sort((a, b) => a.atS - b.atS).flatMap(frame => [["at", frame.atS], ...frame.steps.map(step => [...step])]) };
+    }); },
+    restoreLocks,
+  };
+  panel = mountAuthoringPanel(S, actions);
+  return {
+    actions, key, poseAction,
+    transform(mode: "rotate" | "translate", space: "local" | "world") { S.stage?.setAuthorTransform?.(mode, space); panel?.sync(); },
+    getDraftPoseState: draft.getDraftPoseState,
+    getLockedKeyframesSummary() {
+      ensureLocks();
+      return locks?.list().filter(key => key.locked).map(key => ({ key_id: key.id, at_s: key.atS })) ?? [];
+    },
+    get selected_bone() { return S.stage?.getSelectedAuthorBone?.() ?? null; },
+    get selected_prop() {
+      const frame = item()?.kind === "clip-v2" && item()?.clip ? readKeyframes(item()!.clip!).find(frame => frame.atS === selectedKey()?.atS) : undefined;
+      return frame?.steps.find(step => step[0] === "prop")?.[1] as string | undefined ?? null;
+    },
+    get selected_key_id() { return selectedKey()?.id ?? null; },
+    getPreviewAsset(current: StudioItem) { return current === item() ? previewAsset : undefined; },
+    getDocument: document,
+    sync() {
+      ensureLocks();
+      draft.selection(S.state.packInfo?.id ?? "", item()?.key ?? "");
+      draft.time(at(), S.state.playing);
+      S.stage?.setAuthorBoneEditable?.(writable());
+      panel?.sync();
+    },
+    clear(reason: string) { draft.discard(reason); },
+    external(key: string) {
+      if (key !== item()?.key) return;
+      draft.discard("external");
+      ensureLocks(); if (item()?.clip) locks?.sync(item()!.clip!);
+      if (item()?.clip && locks?.detectDrift(item()!.clip!).length) panel?.notice(studioText(AUTHORING_TEXT.lock_drift), restoreLocks);
+    },
+    guard(next: ClipV2Document) {
+      ensureLocks(); if (item()?.clip) locks?.guard(item()!.clip!, next);
+    },
+    beginEdit() {
+      editing = true; autoAfterEdit = draft.getDraftPoseState().auto_key; draft.setAutoKey(false);
+    },
+    endEdit() {
+      if (autoAfterEdit) draft.commit();
+      draft.setAutoKey(autoAfterEdit); editing = false; panel?.sync();
+    },
+    number(chip: NumericLiteral, value: number) {
+      const base = document(); if (!base) return;
+      const patched = patchNumericLiteral(base, chip.path, value);
+      const step = patched.steps[chip.stepIndex];
+      if (!step) return;
+      if (step[0] === "at") { mutate(() => patched); return; }
+      cue(step, base);
+    },
+    previewCueDocument(next: ClipV2Document, step: number) {
+      const edited = next.steps[step]; if (edited) cue(edited);
+    },
+    boneDrag(on: boolean) {
+      if (on) draggingBone = !!S.stage?.getSelectedAuthorBone?.();
+      else draggingBone = false;
+      return draggingBone;
+    },
+    boneMove() {
+      if (!draggingBone) return false;
+      const change = S.stage?.getAuthorBoneEdit?.();
+      if (!change) return false;
+      const base = document(); if (!base) return false;
+      let next = insertKeyframe(base, at(), [["bone", change.bone, ...change.rotation, { dur: 0 }]]);
+      if (change.position) next = insertKeyframe(next, at(), [["hips", change.position, { dur: 0 }]]);
+      edit(next); panel?.sync(); return true;
+    },
+    retime, syncPanel: () => panel?.sync(),
+  };
+}

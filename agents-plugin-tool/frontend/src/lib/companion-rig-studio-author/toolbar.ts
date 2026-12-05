@@ -1,3 +1,4 @@
+import { canUseStudioShortcut } from "./shortcuts.ts";
 import type { StudioBridge } from "./bridge.ts";
 import { cameraPresetView } from "./camera-presets.ts";
 import type { CameraPreset } from "./camera-presets.ts";
@@ -7,6 +8,7 @@ export type PoseAction = "reset" | "mirror" | "copy" | "paste";
 export interface StudioToolbarCallbacks {
   transform?: (mode: "rotate" | "translate", space: "local" | "world") => void;
   pose?: (action: PoseAction) => void;
+  key?: () => void;
   quadCapture?: () => void;
 }
 
@@ -52,8 +54,9 @@ export function mountStudioToolbar(S: StudioBridge, callbacks: StudioToolbarCall
   doc.getElementById("btnQuadCapture")?.addEventListener("click", () => callbacks.quadCapture ? callbacks.quadCapture() : reserved());
   // Do not intercept typing in the editor, chat, or browser shortcuts.
   doc.addEventListener("keydown", event => {
-    if (event.ctrlKey || event.metaKey || event.altKey || (event.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
+    if (!canUseStudioShortcut(event, doc)) return;
     const key = event.key.toLowerCase();
+    if (key === "k" && callbacks.key) { event.preventDefault(); callbacks.key(); return; }
     if (key !== "e" && key !== "w") return;
     event.preventDefault(); mode = key === "w" ? "translate" : "rotate"; syncTransform();
   });

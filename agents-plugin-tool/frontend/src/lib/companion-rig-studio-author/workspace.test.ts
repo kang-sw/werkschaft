@@ -84,6 +84,7 @@ test("initial SSE open reconciles, and a deferred old-pack fetch cannot mutate a
 
 test("old ACK cannot drain a new active gesture; release resumes and before-send settles latest context", async () => {
   const f = await fixture(), ack = deferred<void>(); let count = 0;
+  f.workspace.setAutoKey!(true);
   f.get().clip = recompileStudioAsset(f.get().v2Asset!, (await asset("hips", .1)).document).document;
   f.history.syncItemDirty(f.get());
   f.S.saveDirtyBatch = async () => {
@@ -102,14 +103,16 @@ test("old ACK cannot drain a new active gesture; release resumes and before-send
   assert.ok(f.contexts.length);
   assert.equal(f.contexts.at(-1)!.playhead_s, .4);
   const tweaks = f.contexts.at(-1)!.recent_user_tweaks as { before: number; after: number }[];
-  assert.equal(tweaks.length, 1, "a completed gizmo gesture is one context tweak");
-  assert.equal(tweaks[0]!.before, .1); assert.equal(tweaks[0]!.after, .2);
+  assert.equal(f.workspace.getDraftPoseState!().dirty, false);
+  assert.ok(tweaks.length <= 16, "committed key insertion keeps context bounded");
+  const committed = f.get().clip!.steps.filter(step => step[0] === "hips").at(-1)!;
+  assert.equal((committed[2] as { offset: number[] }).offset[0], .2, "Auto-Key commits the dragged expression offset");
   assert.deepEqual(frame.messages.at(-1), { wsCompanionCompact: "before-send-ack", reqId: "now", ok: true, error: undefined });
   assert.equal("root" in f.contexts.at(-1)!, false);
   assert.equal("last_validation_error" in f.contexts.at(-1)!, false);
 });
 
-test("a gizmo drag keeps writing to the clip it began on, even if the selection changes mid-drag", async () => {
+test("switching clips during a draft gizmo drag discards it without editing either clip", async () => {
   const f = await fixture();
   const other = await asset("other", 0);
   f.state.items.set("other", { key: "other", kind: "clip-v2", clip: other.document, v2Asset: other, saved: true });
@@ -120,7 +123,8 @@ test("a gizmo drag keeps writing to the clip it began on, even if the selection 
   f.state.selectedKey = "other";
   f.workspace.gizmoMove();
   f.workspace.gizmoState(false);
-  assert.notEqual(JSON.stringify(f.state.items.get("hips")!.clip), before, "the drag edited the clip it started on");
+  assert.equal(JSON.stringify(f.state.items.get("hips")!.clip), before, "the uncommitted drag is discarded");
+  assert.equal(f.workspace.getDraftPoseState!().dirty, false);
   assert.equal(JSON.stringify(f.state.items.get("other")!.clip), otherBefore, "the newly selected clip is untouched");
 });
 

@@ -257,7 +257,7 @@
       if (!item || !S.stage) return;
       if (item.kind === "clip-v2") {
         if (item.v2Asset) {
-          S.stage.applyClipV2?.(item.v2Asset, state.v2Total, 0);
+          S.stage.applyClipV2?.(S.author?.getPreviewAsset?.(item) || item.v2Asset, state.v2Total, 0);
         }
         return;
       }
@@ -284,6 +284,7 @@
         (item.kind === "vrma" && !!item.vrmaLoaded)
       );
       state.playing = next;
+      S.author?.time?.();
       if (ui.btnPlay) ui.btnPlay.textContent = next ? "⏸" : "▶";
       S.stage?.setPlaying?.(next, item?.kind === "vrma" ? "vrma" : "clip");
     }
