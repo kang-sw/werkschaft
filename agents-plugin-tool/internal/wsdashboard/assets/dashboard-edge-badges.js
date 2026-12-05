@@ -438,7 +438,8 @@
   function edgeTraceSlot(rect, width, boxes, bounds) {
     var height = 20, preferredTop = rect.top - 16;
     var preferredLeft = rect.right - 96 - width;
-    var minLeft = rect.left, maxLeft = rect.right - width;
+    // Dense traces always reserve the rightmost 96px for metadata.
+    var minLeft = rect.left, maxLeft = preferredLeft;
     function at(top) {
       var blocked = boxes.filter(function (b) { return b.top < top + height && b.bottom > top; });
       // Every free horizontal interval has an endpoint at the row boundary or

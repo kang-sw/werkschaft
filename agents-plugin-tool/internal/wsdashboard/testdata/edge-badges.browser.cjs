@@ -448,8 +448,8 @@ async function run() {
     const blockedPage = await context.newPage();
     blockedPage.on("pageerror", e => pageErrors.push("blocked: " + e.message));
     await blockedPage.goto(base + "/", {waitUntil:"domcontentloaded"});
-    for (const width of [520,1100]) for (const theme of ["dark","light"]) {
-      const blocked = await blockedPage.evaluate(({width,theme}) => {
+    for (const width of [520,1100]) for (const theme of ["dark","light"]) for (const seam of ["full","partial"]) {
+      const blocked = await blockedPage.evaluate(({width,theme,seam}) => {
         document.documentElement.removeAttribute("data-wb-only");
         document.documentElement.dataset.theme = theme;
         document.getElementById("convo-frame").style.width = width + "px";
@@ -461,6 +461,15 @@ async function run() {
           '<span id="blocked-last-line" style="display:block;white-space:nowrap">' + 'W'.repeat(180) + '</span></div></div>' +
           '<details class="d-turn" data-conv-turn="1"><summary class="conv-row d-turn-sum"><span class="row-icon">›</span><span class="row-content">Trace after wrapped report</span></summary>' +
           '<div data-conv-turn-drawer><span data-agent-id="ag-codex" data-agent-action="spawn" data-agent-harness="codex"></span></div></details>';
+        if (seam === "partial") {
+          // Leave a free right-hand slot, but only inside the reserved 96px
+          // metadata band. It must never win over a valid vertical fallback.
+          const lastLine = document.getElementById("blocked-last-line");
+          lastLine.textContent = "W";
+          const glyph = document.createRange(); glyph.selectNodeContents(lastLine);
+          const glyphWidth = glyph.getBoundingClientRect().width;
+          lastLine.textContent = "W".repeat(Math.floor((entries.querySelector("summary").getBoundingClientRect().width - 64) / glyphWidth));
+        }
         convo.scrollTop = 0;
         WsEdgeBadges.sync();
         const summary = entries.querySelector("summary"), chip = summary.edgeBadge;
@@ -469,7 +478,8 @@ async function run() {
         const obstacle = range.getBoundingClientRect();
         const preferredTop = anchor.top - 16;
         const fullyBlocked = obstacle.top < preferredTop + 20 && obstacle.bottom > preferredTop &&
-          obstacle.left - anchor.left < r.width && anchor.right - obstacle.right < r.width;
+          obstacle.left - anchor.left < r.width && obstacle.right > anchor.right - 96;
+        const rightHandSlot = anchor.right-obstacle.right >= r.width && anchor.right-obstacle.right < 96;
         const geometry = () => [convo,...convo.querySelectorAll("*")].map(el => {
           const b = el.getBoundingClientRect(); return [b.x,b.y,b.width,b.height];
         });
@@ -489,11 +499,13 @@ async function run() {
         for (const el of convo.querySelectorAll("svg,.row-icon,.arr,input,button:not(.wbc-toggle)")) {
           if (el.checkVisibility() && intersects(el.getBoundingClientRect())) overlaps.push(el.tagName);
         }
-        return {before,after,fullyBlocked,overlaps,anchor:anchor.toJSON(),obstacle:obstacle.toJSON(),chip:r.toJSON(),shift:r.top-preferredTop,
+        return {before,after,fullyBlocked,rightHandSlot,rightClearance:anchor.right-r.right,overlaps,anchor:anchor.toJSON(),obstacle:obstacle.toJSON(),chip:r.toJSON(),shift:r.top-preferredTop,
           visible:chip.checkVisibility() && getComputedStyle(chip).visibility !== "hidden",
           within:r.left>=frame.left && r.right<=frame.right && r.top>=frame.top && r.bottom<=frame.bottom};
-      }, {width,theme});
-      assert.equal(blocked.fullyBlocked,true,"fixture fills the entire preferred seam: " + JSON.stringify({anchor:blocked.anchor,obstacle:blocked.obstacle,chip:blocked.chip}));
+      }, {width,theme,seam});
+      assert.equal(blocked.fullyBlocked,true,"fixture blocks every permitted horizontal slot: " + JSON.stringify({anchor:blocked.anchor,obstacle:blocked.obstacle,chip:blocked.chip}));
+      if (seam === "partial") assert.equal(blocked.rightHandSlot,true,"fixture leaves a free slot only in the metadata band");
+      assert.ok(blocked.rightClearance >= 96,"dense trace chip always reserves rightmost 96px");
       assert.equal(blocked.visible,true,"blocked-seam chip stays visible");
       assert.equal(blocked.within,true,"fallback stays within conversation bounds");
       assert.notEqual(blocked.shift,0,"fully blocked seam requires vertical clearance");
