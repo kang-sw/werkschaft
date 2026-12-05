@@ -111,6 +111,18 @@ func TestRemoteMailDaemonHostedAndWorkerRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			req := wsremote.InboundRequest{ClientID: "dev-test", ConvID: "chat", EventID: "hello", SessionReplyID: id, ConvKind: wsremote.DirectMessage, Content: "remote input"}
+			// Children now remain outside remote admission even with a persisted opt-in.
+			if worker {
+				_, err := s.AdmitInbound(context.Background(), req)
+				var remoteErr *wsremote.Error
+				if !errors.As(err, &remoteErr) || remoteErr.Code != wsremote.SessionIneligible {
+					t.Fatalf("child admission: %v", err)
+				}
+				if class, _ := runner.RemoteSessionClass(id); class != wsremote.Ineligible {
+					t.Fatal(class)
+				}
+				return
+			}
 			admitted, err := s.AdmitInbound(context.Background(), req)
 			if err != nil {
 				t.Fatal(err)

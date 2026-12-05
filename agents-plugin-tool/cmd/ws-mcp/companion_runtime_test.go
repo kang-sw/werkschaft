@@ -257,6 +257,7 @@ func newCompanionFixtureWithConfig(t *testing.T, cfg wsdashboard.CompanionConfig
 		DaemonMCP: func(string) (wsagent.MCPCommand, error) {
 			return wsagent.MCPCommand{Env: map[string]string{}}, nil
 		},
+		RemoteMail: &companionRemoteGateFixture{daemon: daemonPtr.Load},
 		OnCompanionTurnEnd: func(role, replyID, wsKey, status, errText string) {
 			if rt := rtPtr.Load(); rt != nil {
 				rt.OnCompanionTurnEnd(role, replyID, wsKey, status, errText)

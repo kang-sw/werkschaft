@@ -6594,5 +6594,13 @@
   "wt.title": "Рабочие деревья",
   "js.companion.messenger.process_stopped_asleep": "Процесс остановлен (спящий режим)",
   "js.companion.rig_studio.author.process_stopped_asleep": "Процесс остановлен (спящий режим)",
-  "js.remote.text.루트": "Корень"
+  "js.remote.text.루트": "Корень",
+  "js.companion.remote.on": "Удалённый чат включён — отключить",
+  "js.companion.remote.off": "Удалённый чат отключён — включить",
+  "js.companion.remote.confirm": "Включить удалённый чат Companion? Сопряжённые устройства смогут отправлять сообщения.",
+  "js.companion.remote.accept": "Включить",
+  "js.companion.remote.cancel": "Отмена",
+  "js.companion.remote.hint": "Откройте Удалённый чат → Serve для подключения и сопряжения устройства.",
+  "js.companion.remote.error": "Не удалось обновить удалённый чат. Повторите попытку.",
+  "js.companion.remote.dismiss": "Закрыть"
 }

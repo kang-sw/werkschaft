@@ -6594,5 +6594,13 @@
   "wt.title": "Worktree",
   "js.companion.messenger.process_stopped_asleep": "プロセス停止中（スリープ）",
   "js.companion.rig_studio.author.process_stopped_asleep": "プロセス停止中（スリープ）",
-  "js.remote.text.루트": "ルート"
+  "js.remote.text.루트": "ルート",
+  "js.companion.remote.on": "リモートチャット有効 — 無効にする",
+  "js.companion.remote.off": "リモートチャット無効 — 有効にする",
+  "js.companion.remote.confirm": "コンパニオンのリモートチャットを有効にしますか？ペアリングした端末からメッセージを送信できます。",
+  "js.companion.remote.accept": "有効にする",
+  "js.companion.remote.cancel": "キャンセル",
+  "js.companion.remote.hint": "リモートチャット → Serve で接続し、端末をペアリングしてください。",
+  "js.companion.remote.error": "更新できませんでした。再試行してください。",
+  "js.companion.remote.dismiss": "閉じる"
 }

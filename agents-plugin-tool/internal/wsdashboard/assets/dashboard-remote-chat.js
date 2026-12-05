@@ -35,7 +35,19 @@
     remoteBindingByRid = next;
     remoteBindingRevision++;
     applyRailRemoteMarks();
+    rcNotify();
   }
+  var rcObservers = new Set();
+  function rcNotify() { rcObservers.forEach(function (fn) { fn(); }); }
+  window.wsRemoteBinding = {
+    get: function (id) { return remoteBindingByRid.get(id); },
+    observe: function (fn, signal) {
+      rcObservers.add(fn);
+      signal?.addEventListener("abort", function () { rcObservers.delete(fn); }, { once: true });
+      return function () { rcObservers.delete(fn); };
+    },
+    set: rcSetBinding
+  };
   function rcReport() { toast(wsT("js.remote.error")); }
   function rcLoad() {
     if (!shell || !rcHost || !window.wsRemoteChatModule) return Promise.reject(new Error("Remote chat module unavailable"));
@@ -141,8 +153,14 @@
       });
     });
     var binding = enabled ? "remote_bound" : belongs ? "local_only" : "unbound";
+    rcSetBinding(id, binding).then(function () {
+      toast(wsT(enabled ? "js.remote.rail.enabled" : "js.remote.rail.disabled"));
+    }).catch(rcReport);
+  }
+  function rcSetBinding(id, binding) {
+    if (remoteBindingBusy.has(id)) return Promise.reject(new Error("Binding busy"));
     remoteBindingBusy.add(id);
-    fetch("/api/remote/sessions/" + encodeURIComponent(id) + "/binding", {
+    return fetch("/api/remote/sessions/" + encodeURIComponent(id) + "/binding", {
       method: "PUT", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ binding_mode: binding })
     }).then(function (response) {
@@ -150,18 +168,19 @@
       return response.json();
     }).then(function (body) {
       var entry = body.entry;
-      if (!entry || entry.session_reply_id !== id) throw new Error("Invalid binding response");
-      remoteBindingByRid.set(id, entry.binding_mode);
+      if (!entry || typeof entry.session_reply_id !== "string" || !entry.session_reply_id || !["unbound", "local_only", "remote_bound"].includes(entry.binding_mode) ||
+          entry.session_reply_id !== id && (binding !== "unbound" || entry.binding_mode !== "unbound")) throw new Error("Invalid binding response");
+      if (entry.session_reply_id !== id) remoteBindingByRid.delete(id);
+      remoteBindingByRid.set(entry.session_reply_id, entry.binding_mode);
       remoteBindingRevision++;
       applyRailRemoteMarks();
-      // Feed the owned broker too: the stream may still be reconnecting.
+      rcNotify();
       if (mountedRemoteChat) {
         var host = mountedRemoteChat.broker.listHosts().find(function (host) { return host.is_local; });
         if (host) mountedRemoteChat.broker.receive(host.host_id, { v: 1, type: "directory_delta", upsert: [entry], remove: [], ts: new Date().toISOString() }).catch(rcReport);
         if (rcHost.querySelector('.rc-rail-btn[aria-pressed="true"][data-rc-tab="serve"]')) mountedRemoteChat.refreshServe().catch(rcReport);
       }
-      toast(wsT(enabled ? "js.remote.rail.enabled" : "js.remote.rail.disabled"));
-    }).catch(rcReport).finally(function () { remoteBindingBusy.delete(id); });
+    }).finally(function () { remoteBindingBusy.delete(id); });
   }
   function rcEscape() {
     if (!rcDrawer || rcDrawer.hidden || doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return false;

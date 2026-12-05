@@ -157,9 +157,9 @@
     const dock = doc.createElement("div");
     dock.className = "ws-companion-dock";
     dock.hidden = true;
-    // The gear holds the slot's bottom-left corner. The unread count is the
-    // laptop-side pop (unreadPop), not a second pill here.
+    // Shared dock controls.
     dock.append(gear);
+    window.wsCompanionRemote?.mount(dock, "ws-companion-gear", options.signal, gear.hidden);
     grip.hidden = true;
     // Pinned rail window modes resize the character from its crown; the grip
     // then sizes the scenic bay (dashboard-companion-stage-bay.js).

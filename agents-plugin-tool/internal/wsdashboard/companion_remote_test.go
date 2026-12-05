@@ -1,0 +1,256 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsremote"
+)
+
+func companionRemoteFixture(t *testing.T) (*remoteRouteFixture, *remoteDirectoryAgentHost, *CompanionConfig) {
+	t.Helper()
+	return companionRemoteFixtureWithClosed(t, nil)
+}
+
+func companionRemoteFixtureWithClosed(t *testing.T, closed map[string]string) (*remoteRouteFixture, *remoteDirectoryAgentHost, *CompanionConfig) {
+	t.Helper()
+	d := authFixture(t)
+	d.stop = make(chan struct{})
+	d.index = NewIndex(IndexOptions{Dir: d.dir, Source: newFakeSource()})
+	d.snapshots = &SnapshotCache{}
+	t.Cleanup(func() { close(d.stop) })
+	host := &remoteDirectoryAgentHost{stubWhiteboardAgentHost: &stubWhiteboardAgentHost{}, records: map[string]AgentRecordSnapshot{}}
+	for _, tc := range []struct{ id, role string }{{"brain", "companion-work"}, {"prior", "companion-work"}, {"next", "companion-work"}, {"body", "companion-body"}, {"studio", "rig-studio"}, {"unlisted", ""}} {
+		host.records[tc.id] = AgentRecordSnapshot{ReplyID: tc.id, Lead: true, CompanionRole: tc.role, ClosedAt: closed[tc.id]}
+	}
+	d.agents = host
+	cfg := &CompanionConfig{Level: CompanionLevelMessenger}
+	d.config = &ConfigBackend{LoadCompanion: func() (CompanionConfig, error) { return *cfg, nil }}
+	if err := d.refreshCompanion(); err != nil {
+		t.Fatal(err)
+	}
+	f := remoteFixture(t, d, nil)
+	f.d.SetCompanionRemoteBindings(f.mail)
+	return f, host, cfg
+}
+
+func putRemoteBrain(f *remoteRouteFixture, host *remoteDirectoryAgentHost, id, role string) {
+	s := remoteTestSession(id, f.d.dir)
+	s.Hosted = true
+	s.Unlisted = true
+	remotePutSession(f.d, s)
+
+}
+
+func TestCompanionRemoteDirectoryOnlyActiveBrain(t *testing.T) {
+	f, h, cfg := companionRemoteFixture(t)
+	for _, tc := range []struct{ id, role string }{
+		{"brain", "companion-work"}, {"prior", "companion-work"}, {"body", "companion-body"}, {"studio", "rig-studio"}, {"unlisted", ""},
+	} {
+		putRemoteBrain(f, h, tc.id, tc.role)
+	}
+	// Deny Studio/body even if another writer makes their registration listed.
+	for _, id := range []string{"body", "studio"} {
+		s, _ := f.d.index.Session(id)
+		s.Unlisted = false
+		remotePutSession(f.d, s)
+	}
+	f.d.SetCompanionBrainReplyID("brain")
+	for _, level := range []string{CompanionLevelMessenger, CompanionLevelOff, CompanionLevelAvatar} {
+		cfg.Level = level
+		if err := f.d.refreshCompanion(); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"brain", "prior", "body", "studio", "unlisted"} {
+			_, ok := f.d.RemoteSessionDirectory(nil).GetSession(id)
+			want := id == "brain" && level != CompanionLevelOff
+			if ok != want {
+				t.Fatalf("%s level=%s eligible=%v", id, level, ok)
+			}
+		}
+	}
+	for _, mutate := range []func(*Session){
+		func(s *Session) { s.Hidden = true },
+		func(s *Session) { s.Lifecycle = SessionArchived },
+		func(s *Session) { s.Lifecycle = SessionPendingDeletion },
+		func(s *Session) { s.ParentReplyID = "parent" },
+	} {
+		s := remoteTestSession("brain", f.d.dir)
+		s.Hosted = true
+		s.Unlisted = true
+		mutate(&s)
+		remotePutSession(f.d, s)
+		if (remoteSessionDirectory{d: f.d}).eligible(s) {
+			t.Fatalf("unsafe Brain listed: %+v", s)
+		}
+	}
+}
+
+func TestCompanionRemoteBindingAndDirectoryTransitions(t *testing.T) {
+	f, h, cfg := companionRemoteFixture(t)
+	putRemoteBrain(f, h, "brain", "companion-work")
+	f.d.SetCompanionBrainReplyID("brain")
+	remoteObject(t, remoteRequest(t, f.d, "PUT", "sessions/brain/binding", `{"binding_mode":"remote_bound"}`), 200, "entry")
+	server := httptest.NewServer(f.d.Handler())
+	defer server.Close()
+	drawer := remoteOpenDrawer(t, f.d, server.URL, server.URL)
+	drawer.receive(t, "directory_snapshot")
+	expectDelta := func(id string, present bool) {
+		t.Helper()
+		for {
+			delta := drawer.receive(t, "directory_delta")
+			field := "remove"
+			if present {
+				field = "upsert"
+			}
+			rows, _ := delta[field].([]any)
+			for _, raw := range rows {
+				if present {
+					if row, ok := raw.(map[string]any); ok && row["session_reply_id"] == id {
+						return
+					}
+				} else if raw == id {
+					return
+				}
+			}
+		}
+	}
+	cfg.Level = CompanionLevelOff
+	if err := f.d.refreshCompanion(); err != nil {
+		t.Fatal(err)
+	}
+	expectDelta("brain", false)
+	remoteError(t, remoteRequest(t, f.d, "PUT", "sessions/brain/binding", `{"binding_mode":"remote_bound"}`), 404, "unknown_session")
+	if mode, _ := f.mail.GetBinding("brain"); mode != wsremote.RemoteBound {
+		t.Fatal(mode)
+	}
+	cfg.Level = CompanionLevelMessenger
+	if err := f.d.refreshCompanion(); err != nil {
+		t.Fatal(err)
+	}
+	expectDelta("brain", true)
+	f.d.ClearCompanionBrainReplyIDIf("brain")
+	expectDelta("brain", false)
+	// Reattach publishes even when the ID is the same session as before clear.
+	f.d.SetCompanionBrainReplyID("brain")
+	expectDelta("brain", true)
+	remoteObject(t, remoteRequest(t, f.d, "PUT", "sessions/brain/binding", `{"binding_mode":"unbound"}`), 200, "entry")
+	if mode, _ := f.mail.GetBinding("brain"); mode != wsremote.Unbound {
+		t.Fatal(mode)
+	}
+}
+
+func TestCompanionRemoteHandoffLateOffAndResetSource(t *testing.T) {
+	for _, offFirst := range []bool{false, true} {
+		t.Run(map[bool]string{false: "late-off", true: "early-off"}[offFirst], func(t *testing.T) {
+			f, h, _ := companionRemoteFixture(t)
+			putRemoteBrain(f, h, "prior", "companion-work")
+			putRemoteBrain(f, h, "next", "companion-work")
+			f.d.SetCompanionBrainReplyID("prior")
+			if err := f.mail.SetBinding("prior", wsremote.RemoteBound); err != nil {
+				t.Fatal(err)
+			}
+			if offFirst {
+				remoteObject(t, remoteRequest(t, f.d, "PUT", "sessions/prior/binding", `{"binding_mode":"unbound"}`), 200, "entry")
+			}
+			// Seed the registration read by the synchronous publication fence.
+			next, _ := f.d.index.Session("next")
+			if err := WriteRegistration(f.d.dir, next.Registration); err != nil {
+				t.Fatal(err)
+			}
+			release, err := f.d.BeginCompanionBrainRemoteHandoff("prior", "next")
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.d.SetCompanionBrainReplyID("next")
+			release()
+			if !offFirst {
+				remoteObject(t, remoteRequest(t, f.d, "PUT", "sessions/prior/binding", `{"binding_mode":"unbound"}`), 200, "entry")
+			}
+			if mode, _ := f.mail.GetBinding("next"); mode != wsremote.Unbound {
+				t.Fatal(mode)
+			}
+			rows, _ := f.mail.ListBindings()
+			for _, row := range rows {
+				if row.SessionReplyID == "prior" {
+					t.Fatal("prior binding retained")
+				}
+			}
+			remoteError(t, remoteRequest(t, f.d, "PUT", "sessions/prior/binding", `{"binding_mode":"remote_bound"}`), 404, "unknown_session")
+		})
+	}
+}
+
+func TestCompanionBrainPromptRemoteOwner(t *testing.T) {
+	prompt := BuildCompanionBrainSystemPrompt(CharacteristicSheet{}, "", "")
+	for _, part := range []string{"[relation: remote-owner]", "mailbox.send to its supplied handle", "lightweight Markdown", "omit <ws:view> and <ws:act>"} {
+		if !strings.Contains(prompt, part) {
+			t.Fatalf("missing remote guidance %q", part)
+		}
+	}
+}
+
+func TestCompanionRemoteIdentityPublicationOrder(t *testing.T) {
+	d := &Daemon{}
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(2)
+		go func() { defer wg.Done(); d.SetCompanionBrainReplyID("brain") }()
+		go func() { defer wg.Done(); d.ClearCompanionBrainReplyIDIf("brain") }()
+	}
+	wg.Wait()
+	_, events, _ := d.companionBrainStates.since(0)
+	if len(events) == 0 {
+		t.Fatal("no handoff publications")
+	}
+	var last CompanionBrainStateEvent
+	if err := json.Unmarshal(events[len(events)-1], &last); err != nil {
+		t.Fatal(err)
+	}
+	if last.ReplyID != d.CompanionBrainReplyID() {
+		t.Fatalf("published=%q active=%q", last.ReplyID, d.CompanionBrainReplyID())
+	}
+	d.SetCompanionBrainReplyID("brain")
+	seq, _ := d.companionBrainStates.current()
+	d.ClearCompanionBrainReplyIDIf("brain")
+	_, events, _ = d.companionBrainStates.since(seq)
+	if len(events) != 1 {
+		t.Fatalf("clear events=%d", len(events))
+	}
+	if err := json.Unmarshal(events[0], &last); err != nil {
+		t.Fatal(err)
+	}
+	if last.Kind != "handoff" || last.ReplyID != "" {
+		t.Fatalf("clear event=%+v", last)
+	}
+}
+
+func TestCompanionRemoteResetUsesNewestClosedInstant(t *testing.T) {
+	f, _, _ := companionRemoteFixtureWithClosed(t, map[string]string{"prior": "2026-12-05T09:00:00Z", "brain": "2026-12-05T09:00:00.1Z"})
+	// Fractional seconds must compare by instant rather than lexical order.
+	for _, id := range []string{"prior", "brain"} {
+		if err := f.mail.SetBinding(id, wsremote.RemoteBound); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release, err := f.d.BeginCompanionBrainRemoteHandoff("", "next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	rows, err := f.mail.ListBindings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.SessionReplyID == "brain" {
+			t.Fatal("newest closed source was not consumed")
+		}
+	}
+	if mode, _ := f.mail.GetBinding("next"); mode != wsremote.RemoteBound {
+		t.Fatal(mode)
+	}
+}

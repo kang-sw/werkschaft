@@ -1,0 +1,70 @@
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)(process.env.WS_PLAYWRIGHT_MODULE || 'playwright');
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const root = new URL('../', import.meta.url);
+const read = p => fs.readFileSync(new URL(p, root), 'utf8');
+const browser = await chromium.launch({headless:true});
+try {
+for (const theme of ['dark','light']) {
+ const page = await browser.newPage({viewport:{width:1700,height:900},colorScheme:theme});
+ page.setDefaultTimeout(5000);
+ const writes=[]; let id='brain-a', lateOff=null;
+ await page.route('http://fixture/**', async route => {
+  const url=new URL(route.request().url());
+  if(url.pathname==='/') return route.fulfill({contentType:'text/html',body:'<html data-shell><body><div id="rail"><div id="rail-companion-slot"></div></div></body></html>'});
+  let body={};
+  if(url.pathname==='/api/companion/brain') body={replyId:id};
+  if(url.pathname.endsWith('/binding')) { const mode=route.request().postDataJSON().binding_mode; const rid=url.pathname.split('/')[4]; writes.push({rid,mode}); let returnedRid=rid; if(lateOff && mode==='unbound') { lateOff.enter(); returnedRid=await lateOff.response; } body={entry:{session_reply_id:returnedRid,binding_mode:mode}}; }
+  if(url.pathname.endsWith('/status')) body={connection_state:theme==='dark'?'disconnected':'connected',paired_count:0};
+  return route.fulfill({json:body});
+ });
+ await page.goto('http://fixture/');
+ await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+ for(const css of ['dashboard-companion.css','dashboard-companion-messenger-host.css']) await page.addStyleTag({content:read('internal/wsdashboard/assets/'+css)});
+ await page.addStyleTag({content:`:root {--wb-card:${theme==='dark'?'#1e2024':'#eee'};--wb-fg:${theme==='dark'?'#eee':'#222'};--wb-primary:#68a;} #rail {width:300px;} #rail-companion-slot {height:180px;position:relative;}`});
+ await page.evaluate(strings=>{ window.wsT=k=>strings[k]||k; window.WsCompanion={}; window.shell=false;window.$=()=>null;window.q=()=>[];window.railEl=null;window.rp=null;window.toast=()=>{}; },JSON.parse(read('internal/wsi18n/tables/en.json')));
+ await page.addScriptTag({content:read('internal/wsdashboard/assets/confirm.js')});
+ await page.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-remote-chat.js')});
+ await page.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-remote-toggle.mjs')});
+ await page.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-companion-messenger-host.js')});
+ await page.evaluate(()=>{WsCompanion.stageInternals={tOr:window.wsT};});
+ const stageSource=read('internal/wsdashboard/assets/dashboard-companion-stage.js');
+ await page.addScriptTag({content:stageSource.slice(0,stageSource.indexOf('  function mount(config'))+' C.testCreateStage = createStageDom; })(window.WsCompanion);'});
+ await page.evaluate(()=> { window.entry=WsCompanion.messengerEntry({openSettings(){}});entry.refresh(); const abort=new AbortController();window.stage=WsCompanion.testCreateStage(document,{signal:abort.signal},{openSettings(){},onOpenSettings(){}});document.querySelector('#rail-companion-slot').append(stage.node);stage.dock.hidden=false;stage.grip.hidden=false;stage.grip.style.cssText='--companion-slot-top:100px;--companion-slot-width:300px';stage.dock.style.cssText='--companion-slot-top:100px;--companion-slot-height:80px'; });
+
+ const twin=page.locator('.ws-companion-entry .ws-companion-remote');
+ const dock=page.locator('.ws-companion-dock .ws-companion-remote');
+ await page.evaluate(()=>{window.fed=[]; mountedRemoteChat={broker:{listHosts:()=>[{is_local:true,host_id:'local'}],receive:async(host,frame)=>{fed.push(frame);rcDirectory(frame.upsert);}},refreshServe:async()=>{}};rcHost=document.createElement('div');});
+ await twin.click(); await page.locator('dialog .pbtn').first().click(); assert.equal(writes.length,0);
+ await twin.click();await page.locator('dialog').waitFor();await page.keyboard.press('Escape');await page.locator('dialog').waitFor({state:'detached'});assert.equal(writes.length,0);
+ await twin.click();await page.locator('dialog .go').click();await page.waitForFunction(()=>document.querySelector('.ws-companion-remote')?.getAttribute('aria-pressed')==='true');
+ assert.equal(await page.evaluate(()=>fed.at(-1).upsert[0].binding_mode),'remote_bound');
+ assert.equal(await dock.getAttribute('aria-pressed'),'true');await page.locator('.ws-companion-remote-note').waitFor();
+ await dock.click();await page.waitForFunction(()=>document.querySelector('.ws-companion-remote')?.getAttribute('aria-pressed')==='false');assert.equal(await page.locator('dialog').count(),0);
+ await page.evaluate(()=>rcDirectory([{session_reply_id:'brain-a',binding_mode:'remote_bound'}]));assert.equal(await twin.getAttribute('aria-pressed'),'true');
+ await page.evaluate(()=>document.dispatchEvent(new CustomEvent('ws-companion-brain-state',{detail:{replyId:''}})));assert.equal(await twin.getAttribute('aria-pressed'),'true');
+ id='brain-b';await twin.click();await page.waitForFunction(()=>!document.querySelector('.ws-companion-remote').disabled);assert.deepEqual(writes.at(-1),{rid:'brain-b',mode:'unbound'});
+ await page.evaluate(()=>document.dispatchEvent(new CustomEvent('ws-companion-brain-state',{detail:{replyId:'brain-c'}})));await twin.click();await page.locator('dialog .go').click();await page.waitForFunction(()=>!document.querySelector('.ws-companion-remote').disabled);assert.equal(writes.at(-1).rid,'brain-c');
+ // Hold an OFF response at the handoff boundary, then forward it to the new Brain.
+ let entered,release;
+ const offEntered=new Promise(resolve=>{entered=resolve;});
+ lateOff={enter:entered,response:new Promise(resolve=>{release=resolve;})};
+ await twin.click();await offEntered;
+ await page.evaluate(()=>{document.dispatchEvent(new CustomEvent('ws-companion-brain-state',{detail:{replyId:'brain-d'}}));rcDirectory([{session_reply_id:'brain-d',binding_mode:'remote_bound'}]);});
+ release('brain-d');
+ await page.waitForFunction(()=>!document.querySelector('.ws-companion-remote').disabled);
+ assert.equal(await twin.getAttribute('aria-pressed'),'false');assert.equal(await dock.getAttribute('aria-pressed'),'false');
+ assert.equal(await page.evaluate(()=>wsRemoteBinding.get('brain-c')),undefined);
+ assert.equal(await page.evaluate(()=>wsRemoteBinding.get('brain-d')),'unbound');
+ assert.equal(await page.evaluate(()=>fed.at(-1).upsert[0].session_reply_id),'brain-d');
+ lateOff=null;
+ const grip=await page.locator('.ws-companion-resize').boundingBox();
+ const dr=await dock.boundingBox(),gr=await page.locator('.ws-companion-dock .ws-companion-gear:not(.ws-companion-remote)').boundingBox();assert.ok(dr&&gr&&dr.x>=gr.x+gr.width);assert.ok(grip&&dr.y>=grip.y+grip.height);
+ const a=await twin.boundingBox(),g=await page.locator('.ws-companion-entry button.ws-companion-entry-gear:not(.ws-companion-remote)').boundingBox();assert.ok(a&&g&&a.x>=g.x+g.width);
+ await page.setViewportSize({width:1000,height:900});await page.waitForFunction(()=>entry.place()==='top');assert.equal(await twin.isVisible(),false);
+ await page.setViewportSize({width:1700,height:900});await page.evaluate(()=>document.documentElement.setAttribute('data-rail-collapsed','true'));await page.waitForFunction(()=>entry.place()==='top');assert.equal(await twin.isVisible(),false);
+ await page.evaluate(()=>document.documentElement.setAttribute('data-home-rail',''));await page.waitForFunction(()=>entry.place()==='rail');assert.equal(await twin.isVisible(),true);
+ console.log(theme+': confirmation/cancel/Escape, immediate/forwarded disable, shared directory sync, clear/lazy resolution, handoff, hint, twins and geometry PASS');await page.close();
+}
+} finally { await browser.close(); }

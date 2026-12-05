@@ -70,8 +70,14 @@ func (r *Runner) RemoteSessionClass(id string) (wsremote.SessionClass, bool) {
 	} else if !parked {
 		return "", false
 	}
-	if hidden || rec.CompanionRole == "companion-body" {
+	if hidden || rec.Parent != nil || !rec.Lead || rec.CompanionRole == "companion-body" || rec.CompanionRole == "rig-studio" {
 		return wsremote.Ineligible, true
+	}
+	if rec.CompanionRole != "" {
+		gate, ok := r.opts.RemoteMail.(interface{ CompanionRemoteEligible(string) bool })
+		if rec.CompanionRole != "companion-work" || !ok || !gate.CompanionRemoteEligible(id) {
+			return wsremote.Ineligible, true
+		}
 	}
 	if rec.ClosedAt != "" || rec.HandedOffAt != "" {
 		return wsremote.Stopped, true
