@@ -78,7 +78,7 @@ async function fixture(sourceStep?: number) {
   function scrub(playback: any, time: number, targets = neutral) {
     return rig.frame((inputs: any) => playback.eval(time, inputs, { scrub: true }).sources, {
       total: time, dt: 0, scrub: true, targets,
-      continuity: { key: playback, time, duration: playback.info.duration / 1000,
+      continuity: { key: playback, inputs: targets, time, duration: playback.info.duration / 1000,
         loop: Array.isArray(playback.info.loop) ? playback.info.loop.map((t: number) => t / 1000) : null,
         at: (t: number, inputs: any) => playback.eval(t, inputs, { scrub: true, weight: 1 }).sources }
     });
@@ -181,13 +181,20 @@ test("random seeks through +/-180 degrees keep the lifted forearm branch", async
   f.rig.dispose();
 });
 
-test("real player with FPS jitter matches scrub while live oscillators still integrate input history", async () => {
+test("real player with fresh targets and FPS jitter keeps warm replay bounded and matches scrub", async context => {
   const p = await program([wave], { loop: true }), live = await fixture(), preview = await fixture();
   const playback = engine.createPlayback(p), player = engine.createPlayer(); player.play(p, { immediate: true });
   const dts = [.007, .031, .018, .044, .011];
+  let maxWarmSteps = 0, warmSteps = 0;
   for (let i = 0; i < 180; i++) {
-    const dt = dts[i % dts.length]!, config: any = { total: 100 + i * dt, dt, targets: neutral };
+    const dt = dts[i % dts.length]!, config: any = { total: 100 + i * dt, dt, targets: {} };
+    const before = live.counts().replaySteps;
     live.rig.frame((inputs: any) => { const sources = player.frame(dt, inputs); config.continuity = player.continuity(); return sources; }, config);
+    if (i > 0) {
+      const steps = live.counts().replaySteps - before;
+      assert.ok(steps <= Math.ceil(dt * 30), "warm work follows crossed steps: " + steps);
+      maxWarmSteps = Math.max(maxWarmSteps, steps); warmSteps += steps;
+    }
     preview.scrub(playback, player.continuity()!.time); parity(live.snapshot(), preview.snapshot());
   }
   const dynamic = await program([["bone", "head", ["osc", 30, ["sig", "mood.energy"]], 0, 0]], { loop: true });
@@ -201,6 +208,7 @@ test("real player with FPS jitter matches scrub while live oscillators still int
     return sampled;
   }
   assert.notDeepEqual(history([1, 1, 1, 1]).rotation, history([3, 3, 3, 1]).rotation);
+  context.diagnostic(JSON.stringify({ maxWarmSteps, warmSteps, frames: 179 }));
   player.stop(); assert.equal(player.continuity(), null);
   live.rig.dispose(); preview.rig.dispose();
 });
@@ -279,7 +287,7 @@ test("checkpoint work is bounded and final peeks cannot contaminate replay; inva
   assert.equal(cold, 600); assert.ok(warm <= 2); assert.ok(back <= 15);
   f.scrub(playback, 12.24); const expected = f.snapshot();
   f.scrub(playback, 19.417); f.scrub(playback, 12.24); parity(f.snapshot(), expected);
-  assert.ok(count(12.24, {}) >= 367, "new base targets reset trajectory");
+  assert.ok(count(12.24, {}) >= 367, "new authored input identity resets trajectory");
   f.C.clipSolverVersion++; assert.ok(count(12.24) >= 367, "solver version reset");
   assert.equal(count(600), 18000 - 368);
   const thinnedBack = count(597.1); assert.ok(thinnedBack <= 480, "bounded thinned checkpoint replay " + thinnedBack);

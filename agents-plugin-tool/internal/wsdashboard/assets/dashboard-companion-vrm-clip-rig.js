@@ -317,7 +317,7 @@
     }
     const fresh = pair(), head = pair(), peek = pair(), carry = pair(), loopStart = pair(), loopEnd = pair();
     let frameStates = peek, replaying = false, headStep = -1, spacing = checkpointEvery;
-    let trajectoryKey, trajectoryTargets, trajectoryRest, trajectoryVersion, windingReady = false;
+    let trajectoryKey, trajectoryInputs, trajectoryRest, trajectoryVersion, windingReady = false;
     const winding = { hand_l: 0, hand_r: 0 }, checkpoints = new Map();
     const replayTime = { total: 0, dt: step, scrub: true };
     const noop = () => {};
@@ -402,10 +402,10 @@
         }
       }
     }
-    function canonical(descriptor, config) {
-      if (trajectoryKey !== descriptor.key || trajectoryTargets !== config.targets ||
+    function canonical(descriptor) {
+      if (trajectoryKey !== descriptor.key || trajectoryInputs !== descriptor.inputs ||
           trajectoryRest !== solvers.restSignature || trajectoryVersion !== C.clipSolverVersion) {
-        trajectoryKey = descriptor.key; trajectoryTargets = config.targets;
+        trajectoryKey = descriptor.key; trajectoryInputs = descriptor.inputs;
         trajectoryRest = solvers.restSignature; trajectoryVersion = C.clipSolverVersion;
         headStep = -1; spacing = checkpointEvery; checkpoints.clear(); copyPair(head, fresh); windingReady = false;
       }
@@ -455,7 +455,7 @@
         headLook = undefined;
         worldHips = hipsRest ? hips.parent.localToWorld(v.copy(hipsRest)).toArray() : undefined;
         const sources = evaluate(host);
-        if (config.continuity) canonical(config.continuity, config);
+        if (config.continuity) canonical(config.continuity);
         else if (config.scrub) { copyPair(peek, fresh); frameStates = peek; }
         else frameStates = carry;
         const result = mixer.frame(sources, config);
