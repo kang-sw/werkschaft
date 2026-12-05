@@ -192,6 +192,18 @@
   width: auto;
 }
 
+/* A view is mounted after the reply bubble is laid out. Its inline-size
+   containment hides the view's intrinsic width from an auto-sized flex item,
+   so give only view-bearing lead messages a definite available width. Plain
+   text lead bubbles retain the shrink-to-fit width above. */
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount),
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) > .bub,
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-mount,
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view {
+  width: 100%;
+  min-width: 0;
+}
+
 :root[data-compact="1"] .msg.fromlead .mh.conv-row {
   grid-template-columns: 18px minmax(0, 1fr) auto;
   column-gap: 5px;

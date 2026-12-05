@@ -7,6 +7,7 @@ const [base, adapter] = process.argv.slice(2);
 const captureDir = process.env.WS_CAPTURE_DIR;
 const presets = ['default', 'butter', 'skyline', 'channel', 'mint', 'forest'];
 const deliveryCSS = fs.readFileSync(path.join(__dirname, '../assets/dashboard-compact-delivery.css'), 'utf8');
+const wsViewClassic = fs.readFileSync(path.join(__dirname, '../assets/generated/ws-view-classic.mjs'), 'utf8');
 
 async function mount(context, compact, studio = false) {
   const page = await context.newPage();
@@ -159,6 +160,80 @@ async function noLabelLeak(frame) {
   assert.deepEqual(await frame.evaluate(() => ['--ws-cm-dl-unread', '--ws-cm-dl-read'].map(k =>
     getComputedStyle(document.documentElement).getPropertyValue(k))), ['', '']);
 }
+async function mountWidthProbe(frame) {
+  await frame.evaluate(source => {
+    if (!window.WsView || typeof window.WsView.mount !== 'function') {
+      const script = document.createElement('script');
+      script.textContent = source;
+      document.head.appendChild(script);
+    }
+    const conv = document.querySelector('.conv');
+    if (!conv || !window.WsView || typeof window.WsView.mount !== 'function') {
+      throw new Error('compact ws:view runtime unavailable');
+    }
+    const plainRow = document.createElement('div');
+    plainRow.className = 'msg fromlead';
+    plainRow.dataset.compactWidthProbe = 'plain';
+    const plainBubble = document.createElement('div');
+    plainBubble.className = 'bub';
+    plainBubble.textContent = 'Compact plain sibling';
+    plainRow.appendChild(plainBubble);
+    const viewRow = document.createElement('div');
+    viewRow.className = 'msg fromlead';
+    viewRow.dataset.compactWidthProbe = 'view';
+    const viewBubble = document.createElement('div');
+    viewBubble.className = 'bub';
+    const mount = document.createElement('div');
+    mount.className = 'wsv-mount';
+    viewBubble.appendChild(mount);
+    viewRow.appendChild(viewBubble);
+    conv.append(plainRow, viewRow);
+    window.WsView.mount('<ws:view><v:article><v:beat><v:card title="Width probe">Document isolation sample</v:card></v:beat></v:article></ws:view>', mount);
+  }, wsViewClassic);
+}
+async function measureViewWidths(frame) {
+  return frame.evaluate(() => {
+    const viewRow = document.querySelector('.msg.fromlead[data-compact-width-probe="view"]');
+    const plainRow = document.querySelector('.msg.fromlead[data-compact-width-probe="plain"]');
+    const conv = document.querySelector('.conv');
+    if (!viewRow || !plainRow || !conv) throw new Error('compact width probe rows missing');
+    const rect = el => { const b = el.getBoundingClientRect(); return { width: b.width, left: b.left, right: b.right }; };
+    const convRect = rect(conv);
+    const cs = getComputedStyle(conv);
+    const trackWidth = convRect.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    return {
+      trackWidth,
+      viewRow: rect(viewRow),
+      viewBubble: rect(viewRow.querySelector('.bub')),
+      mount: rect(viewRow.querySelector('.wsv-mount')),
+      view: rect(viewRow.querySelector('.wsv-view')),
+      plainRow: rect(plainRow),
+      plainBubble: rect(plainRow.querySelector('.bub'))
+    };
+  });
+}
+async function measureViewWidthsWithoutContainmentFix(frame) {
+  return frame.evaluate(() => {
+    const style = document.createElement('style');
+    style.id = 'compact-ws-view-width-baseline';
+    style.textContent = `
+      :root[data-compact="1"] .msg.fromlead:has(.wsv-mount),
+      :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) > .bub,
+      :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-mount,
+      :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view {
+        width: auto !important;
+      }`;
+    document.head.appendChild(style);
+    const viewRow = document.querySelector('.msg.fromlead[data-compact-width-probe="view"]');
+    const bubble = viewRow.querySelector('.bub');
+    const track = document.querySelector('.conv');
+    const cs = getComputedStyle(track);
+    const trackWidth = track.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const before = { row: viewRow.getBoundingClientRect().width, bubble: bubble.getBoundingClientRect().width, trackWidth };
+    style.remove();
+    return before;
+  });
+}
 
 (async () => {
   if (captureDir) fs.mkdirSync(captureDir, {recursive:true});
@@ -173,6 +248,20 @@ async function noLabelLeak(frame) {
       for (const preset of presets) {
         const {page, frame, errors} = await mount(context, true);
         assert.equal(await frame.locator('html').getAttribute('data-cm-theme'), 'default', 'unset config first paint');
+        if (preset === 'default' && scheme === 'dark') {
+          await mountWidthProbe(frame);
+          const before = await measureViewWidthsWithoutContainmentFix(frame);
+          const after = await measureViewWidths(frame);
+          assert.ok(before.bubble < before.trackWidth * 0.7,
+            'without the width fix, the contained view bubble remains collapsed: ' + JSON.stringify(before));
+          assert.ok(after.viewRow.width >= after.trackWidth * 0.90 && after.viewRow.width <= after.trackWidth * 0.95 + 1,
+            'view row fills the compact message track up to max-width: ' + JSON.stringify(after));
+          assert.ok(after.viewBubble.width >= after.viewRow.width - 1,
+            'view bubble fills its fixed-width row: ' + JSON.stringify(after));
+          assert.ok(after.plainBubble.width < after.trackWidth * 0.7,
+            'plain lead bubble remains shrink-to-fit: ' + JSON.stringify(after));
+          console.log('compact ws:view widths', JSON.stringify({before, after}));
+        }
         await frame.evaluate(() => {window.deliveryNavigation = 'alive';});
         await appearance(page, frame, preset, scheme);
         assert.equal(await frame.evaluate(() => window.deliveryNavigation), 'alive');
