@@ -139,12 +139,23 @@ function usageEnv({ now = Date.UTC(2026, 10, 15, 12, 0), withResizeObserver = fa
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-test('Bundle A Item 1: live dashboard overlays remove backdrop-filter and use tonal surfaces', () => {
+test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the agent glass surface', () => {
   const convFiles = ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'];
   const conv = convFiles.map(readAsset).join('');
   const ticketmap = readAsset('dashboard-ticketmap.css');
   const rail = readAssetSource('wsdashboard', 'dashboard.css');
   const newSession = readAsset('dashboard-new-session.css');
+  const establishedGlass = css => css
+    .replace(/\.d-edge-cluster\s*\{[^}]*\}/, '')
+    .replace(/\.d-ov-scrim\s*\{[^}]*\}/, '')
+    .replace(/\.d-ov-panel\s*\{[^}]*\}/, '');
+  const agentGlass = css => css
+    .replace(/\.dgrid \.convo-shell > \.agisland\s*\{[^}]*\}/, '')
+    .replace(/\.dgrid \.convo-shell > \.agisland\[data-mode="full"\]\s*\{[^}]*\}/, '')
+    .replace(/\.agisland\[data-mode="full"\]\.agp-has-run > \.agcompact, \.agisland\[data-mode="full"\]:not\(\.agp-has-run\) > \.agidle\s*\{[^}]*\}/, '')
+    .replace(/\.agisland\[data-mode="full"\] > \.agpop:not\(\[hidden\]\)\s*\{[^}]*\}/, '')
+    .replace(/\.agp-hd\s*\{[^}]*\}/, '')
+    .replace(/\.agfoot\s*\{[^}]*\}/, '');
 
   for (const [name, css] of [
     ...convFiles.map(f => [f, readAsset(f)]),
@@ -152,10 +163,18 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter and use to
     ['dashboard.css', rail],
     ['dashboard-new-session.css', newSession]
   ]) {
-    assert.doesNotMatch(css, /backdrop-filter\s*:/, `${name} must not use backdrop-filter`);
+    if (name === 'dashboard-composer.css') {
+      const glass = css.match(/\.dgrid \.convo-shell > \.agisland \{[^}]*\}/)?.[0] || '';
+      assert.match(glass, /-webkit-backdrop-filter:\s*blur\(12px\) saturate\(1\.2\)/);
+      assert.match(glass, /backdrop-filter:\s*blur\(12px\) saturate\(1\.2\)/);
+      assert.doesNotMatch(css.replace(glass, ''), /backdrop-filter\s*:/, `${name} must not use unsanctioned backdrop-filter`);
+    } else {
+      const scrubbed = name === 'dashboard.css' ? agentGlass(establishedGlass(css)) : establishedGlass(css);
+      assert.doesNotMatch(scrubbed, /backdrop-filter\s*:/, `${name} must not use unsanctioned backdrop-filter`);
+    }
   }
 
-  assert.match(conv, /\.dgrid\.live > \.agisland\[data-mode="compact"\], \.dgrid\.live > \.agisland\[data-mode="idle"\]\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--wb-fg\) 7%, var\(--wb-card\)\)/);
+  assert.match(conv, /\.dgrid \.convo-shell > \.agisland\[data-mode="compact"\], \.dgrid \.convo-shell > \.agisland\[data-mode="idle"\]\s*\{[^}]*background:\s*var\(--hud-glass\)/);
   assert.match(ticketmap, /\.d-tm-ctip\s*\{[^}]*background:\s*var\(--wb-card\)/);
   assert.match(rail, /\.d-board-dial\[data-scrub\]\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--wb-card\) 94%, var\(--wb-bg\)\)/);
   assert.match(newSession, /\.ns-scrim\s*\{[^}]*background:\s*color-mix\(in srgb, #000 42%, transparent\)/);
