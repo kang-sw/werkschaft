@@ -1,5 +1,5 @@
 import { markdown } from "./ui-dom.ts";
-import { createTimeline } from "./ui-chat.ts";
+import { createChat, createTimeline } from "./ui-chat.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
@@ -9,7 +9,7 @@ import { encodeBase64URL, formatPWAPairURL, generateX25519KeyPair } from "./cryp
 import { MemoryStore } from "./storage.ts";
 import { createServe } from "./ui-serve.ts";
 import { translator } from "./ui-strings.ts";
-import type { ContactSession, ConversationRecord, MountOptions, ServeStatusView } from "./types.ts";
+import type { ChatMessage, ContactSession, ConversationRecord, MountOptions, ServeStatusView } from "./types.ts";
 
 class FixtureNode extends EventTarget {
   children: FixtureNode[] = []; parent: FixtureNode | null = null;
@@ -419,6 +419,7 @@ test("timeline preserves readers away from bottom and explicitly scrolls after s
 test("mobile viewport coalesces events, preserves bottom, navigates Back and tears listeners down", async (t) => {
   const f = await fixture(t, "mobile");
   f.view.destroy();
+  await f.store.putMessage(chatRecord("viewport-history", "**stored message**"));
   const events = new Map<string, EventListener>();
   const vpEvents = new Map<string, EventListener>();
   const frames = new Map<number, FrameRequestCallback>(); let seq = 0;
@@ -437,12 +438,26 @@ test("mobile viewport coalesces events, preserves bottom, navigates Back and tea
   });
   const view = mountMobilePwa(f.element as unknown as HTMLElement, { broker: f.broker });
   t.after(() => view.destroy());
+  view.focusLatestUnread();
   await drain(f.broker);
+  pushes = replaces = 0; state = null;
+  const messages = find(f.element, ".rc-messages");
+  Object.assign(messages, { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 });
+  assert.equal(messages.children.length, 1);
   vpEvents.get("resize")!(new Event("resize")); vpEvents.get("scroll")!(new Event("scroll"));
   const flush = () => { for (const [id, cb] of [...frames]) { frames.delete(id); cb(0); } };
   flush(); flush();
   assert.equal((f.element.style as unknown as CSSStyleDeclaration).top, "32px");
   assert.equal((f.element.style as unknown as CSSStyleDeclaration).height, "400px");
+  assert.equal((messages as unknown as HTMLElement).scrollTop, 1000);
+  Object.assign(messages, { scrollTop: 100 });
+  viewport.height = 300;
+  vpEvents.get("resize")!(new Event("resize")); flush(); flush();
+  assert.equal((messages as unknown as HTMLElement).scrollTop, 100);
+  Object.assign(messages, { scrollTop: 800 });
+  viewport.height = 250;
+  vpEvents.get("resize")!(new Event("resize")); flush(); flush();
+  assert.equal((messages as unknown as HTMLElement).scrollTop, 1000);
   view.focusLatestUnread(); assert.equal(pushes, 1);
   view.focusLatestUnread(); assert.equal(replaces, 1);
   find(f.element, ".rc-mobile-back").click(); assert.equal(backs, 1);
@@ -451,4 +466,86 @@ test("mobile viewport coalesces events, preserves bottom, navigates Back and tea
   events.get("popstate")!({ state: null } as PopStateEvent);
   assert.equal(find(f.element, ".rc-shell").dataset.pane, "list");
   view.destroy(); assert.equal(events.size, 0); assert.equal(vpEvents.size, 0); assert.equal(frames.size, 0);
+});
+
+function chatRecord(id: string, text = "message"): ChatMessage {
+  return { event_id: id, conv_id: room.conv_id, role: "human", text, receipts: [], ts: "2026-01-01", updated_at: id };
+}
+function controlledFrames(f: ReturnType<typeof documentFixture>) {
+  const frames = new Map<number, FrameRequestCallback>(); let seq = 0;
+  Object.assign(f.raw.defaultView, {
+    requestAnimationFrame(cb: FrameRequestCallback) { frames.set(++seq, cb); return seq; },
+    cancelAnimationFrame(id: number) { frames.delete(id); },
+  });
+  return () => { for (const [id, cb] of [...frames]) { frames.delete(id); cb(0); } };
+}
+
+test("single-line lists render through the timeline", () => {
+  const f = documentFixture(false);
+  const timeline = createTimeline(f.doc, translator({ locale: "en" }));
+  timeline.update([chatRecord("bullet", "- one"), chatRecord("number", "1. numbered")], room, { contacts: [], hosts: [] });
+  const node = timeline.element as unknown as FixtureNode;
+  assert.equal(node.querySelectorAll("ul").length, 1);
+  assert.equal(node.querySelectorAll("ol").length, 1);
+  assert.equal(node.querySelectorAll("li").length, 2);
+  timeline.destroy();
+});
+
+test("throwing history getter preserves mount and direct Back navigation", async (t) => {
+  const f = await fixture(t, "mobile");
+  f.view.destroy();
+  Object.defineProperty(f.raw.defaultView, "history", { configurable: true, get() { throw new DOMException("Denied", "SecurityError"); } });
+  const view = mountMobilePwa(f.element as unknown as HTMLElement, { broker: f.broker });
+  t.after(() => view.destroy()); await drain(f.broker);
+  view.focusLatestUnread();
+  assert.equal(find(f.element, ".rc-shell").dataset.pane, "chat");
+  find(f.element, ".rc-mobile-back").click();
+  assert.equal(find(f.element, ".rc-shell").dataset.pane, "list");
+});
+
+test("nonempty timeline scrolls on entry, incoming near bottom, room switch and local Send", async () => {
+  const f = documentFixture(false), flush = controlledFrames(f);
+  const records = [chatRecord("1", "**first**")];
+  const data = { contacts: [contact], hosts: [] };
+  let sent = 0, task: Promise<unknown> | undefined;
+  const broker = { async sendHumanMessage(_id: string, text: string) {
+    sent++; records.push(chatRecord(String(sent + 10), text)); chat.update(view, records, data);
+  } } as unknown as RemoteChatBroker;
+  const view = { ...room, read_only: false, section: "active" as const };
+  const chat = createChat(f.doc, broker, translator({ locale: "en" }), {
+    back() {}, add() {}, run(fn) { task = fn(); },
+  });
+  const node = (chat.element as unknown as FixtureNode).querySelector(".rc-messages")!;
+  Object.defineProperty(node, "scrollHeight", { configurable: true, get() { return 1000 + node.children.length * 100; } });
+  Object.assign(node, { clientHeight: 200, scrollTop: 0 });
+  chat.update(view, records, data); flush();
+  assert.equal((node as unknown as HTMLElement).scrollTop, 1100);
+  Object.assign(node, { scrollTop: 900 });
+  records.push(chatRecord("2", "**second**")); chat.update(view, records, data); flush();
+  assert.equal((node as unknown as HTMLElement).scrollTop, 1200);
+  Object.assign(node, { scrollTop: 100 });
+  records.push(chatRecord("3")); chat.update(view, records, data); flush();
+  assert.equal((node as unknown as HTMLElement).scrollTop, 100);
+  chat.input.value = "local message";
+  node.parent!.querySelector(".rc-send-btn")!.click();
+  await task; flush();
+  assert.equal(sent, 1); assert.equal((node as unknown as HTMLElement).scrollTop, 1400);
+  Object.assign(node, { scrollTop: 100 });
+  chat.update({ ...view, conv_id: "second-room" }, [chatRecord("other")], data); flush();
+  assert.equal((node as unknown as HTMLElement).scrollTop, 1100);
+  chat.destroy();
+});
+
+test("nonempty initial history hydration schedules a bottom scroll", async (t) => {
+  const f = await fixture(t, "mobile", true); f.view.destroy();
+  await f.store.putMessage(chatRecord("history", "**stored**"));
+  const flush = controlledFrames(f);
+  const view = mountMobilePwa(f.element as unknown as HTMLElement, { broker: f.broker });
+  t.after(() => view.destroy());
+  const node = find(f.element, ".rc-messages");
+  Object.defineProperty(node, "scrollHeight", { configurable: true, get() { return node.children.length * 1000; } });
+  Object.assign(node, { clientHeight: 200, scrollTop: 0 });
+  await drain(f.broker); flush();
+  assert.equal(node.children.length, 1);
+  assert.equal((node as unknown as HTMLElement).scrollTop, 1000);
 });

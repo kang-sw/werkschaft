@@ -46,7 +46,7 @@ export function createTimeline(doc: Document, t: Translate) {
         row.dataset.meta = message.role === "divider" ? "" : `${sender} · ${time}`;
         row.title = message.ts;
         if (message.role === "divider") setText(row, t("응답 없이 작업이 완료되었습니다"));
-        else if (!/[\x60*\[\n]/.test(message.text)) { setText(row, message.text); delete row.dataset.markdown; }
+        else if (!/[\x60*\[\n]/.test(message.text) && !/^\s*(?:[-*]|\d+\.)\s+/.test(message.text)) { setText(row, message.text); delete row.dataset.markdown; }
         else if (row.dataset.markdown !== message.text) {
           row.textContent = ""; row.append(markdown(doc, message.text)); row.dataset.markdown = message.text;
         }

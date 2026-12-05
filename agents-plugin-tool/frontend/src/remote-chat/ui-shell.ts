@@ -56,7 +56,10 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     broker.setActiveConversation(visible && !doc.hidden && selected && tab !== "serve" && (layout === "tablet" || shell.dataset.pane === "chat") ? selected : undefined);
   }
   function showList() { shell.dataset.pane = "list"; syncActive(); }
-  const history = doc.defaultView?.history;
+  function readHistory(): History | undefined {
+    try { return doc.defaultView?.history; } catch { return undefined; }
+  }
+  const history = readHistory();
   function popstate(event: PopStateEvent) {
     if (layout !== "mobile") return;
     if (event.state?.rcView === "chat" && broker.getConversation(event.state.roomId)) {
