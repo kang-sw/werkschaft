@@ -57,11 +57,63 @@ func (c *ixClock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
+type ixEnvTemplate struct {
+	originDir  string
+	cloneDir   string
+	originSnap string
+}
+
+func getIxEnvTemplate(t *testing.T, envKey string) *ixEnvTemplate {
+	t.Helper()
+	return cachedTestFixture(t, envKey, func(t *testing.T) *ixEnvTemplate {
+		tplRoot := newTestTemplateDir(t, "ws-mcp-ix-tpl-")
+		originDir := filepath.Join(tplRoot, "origin.git")
+		seed := filepath.Join(tplRoot, "seed")
+		cloneDir := filepath.Join(tplRoot, "clone")
+
+		seedIxOriginRepo(t, tplRoot, originDir, seed)
+		_ = os.RemoveAll(seed)
+
+		runGit(t, tplRoot, "clone", "--quiet", originDir, cloneDir)
+		runGit(t, cloneDir, "checkout", "--quiet", "develop")
+		runGit(t, cloneDir, "remote", "set-url", "origin", "__IX_ORIGIN__")
+
+		snap, err := snapshotGitRefs(originDir)
+		if err != nil {
+			t.Fatalf("snapshot ix template origin refs: %v", err)
+		}
+		return &ixEnvTemplate{
+			originDir:  originDir,
+			cloneDir:   cloneDir,
+			originSnap: snap,
+		}
+	})
+}
+
+func seedIxOriginRepo(t *testing.T, dir, originDir, seedDir string) {
+	t.Helper()
+	runGit(t, dir, "init", "--quiet", "--bare", "-b", "main", originDir)
+	runGit(t, dir, "init", "--quiet", "-b", "main", seedDir)
+	runGit(t, seedDir, "config", "user.email", "seed@example.com")
+	runGit(t, seedDir, "config", "user.name", "seed")
+	runGit(t, seedDir, "config", "commit.gpgsign", "false")
+	mustWrite(t, seedDir, "AGENTS.md", "# Project\n\n### Review Policy\n\n```text\nreview-track: develop\n```\n")
+	mustWrite(t, seedDir, "ai-docs/tickets/ready/"+stemAlpha+".md", ixTicket("Alpha"))
+	mustWrite(t, seedDir, "ai-docs/tickets/ready/"+stemBeta+".md", ixTicket("Beta"))
+	mustWrite(t, seedDir, "ai-docs/tickets/todo/"+stemGamma+".md", ixTicket("Gamma"))
+	mustWrite(t, seedDir, "ai-docs/tickets/.done/"+stemOld+".md", ixTicket("Old"))
+	runGit(t, seedDir, "add", "-A")
+	runGit(t, seedDir, "commit", "--quiet", "-m", "seed")
+	runGit(t, seedDir, "remote", "add", "origin", originDir)
+	runGit(t, seedDir, "push", "--quiet", "origin", "main", "main:develop")
+}
+
 type ixEnv struct {
 	t      *testing.T
 	dir    string
 	origin string
 	clock  *ixClock
+	tpl    *ixEnvTemplate
 }
 
 func ixTicket(title string) string { return "---\ntitle: " + title + "\n---\n# " + title + "\n" }
@@ -76,23 +128,15 @@ func newIxEnv(t *testing.T) *ixEnv {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	dir := t.TempDir()
-	e := &ixEnv{t: t, dir: dir, origin: filepath.Join(dir, "origin.git"), clock: &ixClock{now: time.Now().UTC().Truncate(time.Second)}}
-	runGit(t, dir, "init", "--quiet", "--bare", "-b", "main", e.origin)
-	seed := filepath.Join(dir, "seed")
-	runGit(t, dir, "init", "--quiet", "-b", "main", seed)
-	runGit(t, seed, "config", "user.email", "seed@example.com")
-	runGit(t, seed, "config", "user.name", "seed")
-	runGit(t, seed, "config", "commit.gpgsign", "false")
-	mustWrite(t, seed, "AGENTS.md", "# Project\n\n### Review Policy\n\n```text\nreview-track: develop\n```\n")
-	mustWrite(t, seed, "ai-docs/tickets/ready/"+stemAlpha+".md", ixTicket("Alpha"))
-	mustWrite(t, seed, "ai-docs/tickets/ready/"+stemBeta+".md", ixTicket("Beta"))
-	mustWrite(t, seed, "ai-docs/tickets/todo/"+stemGamma+".md", ixTicket("Gamma"))
-	mustWrite(t, seed, "ai-docs/tickets/.done/"+stemOld+".md", ixTicket("Old"))
-	runGit(t, seed, "add", "-A")
-	runGit(t, seed, "commit", "--quiet", "-m", "seed")
-	runGit(t, seed, "remote", "add", "origin", e.origin)
-	runGit(t, seed, "push", "--quiet", "origin", "main", "main:develop")
-	return e
+	origin := filepath.Join(dir, "origin.git")
+	clock := &ixClock{now: time.Now().UTC().Truncate(time.Second)}
+	if envKey, ok := testGitEnvKey("ixEnvTemplate"); ok {
+		tpl := getIxEnvTemplate(t, envKey)
+		copyTestTree(t, tpl.originDir, origin)
+		return &ixEnv{t: t, dir: dir, origin: origin, clock: clock, tpl: tpl}
+	}
+	seedIxOriginRepo(t, dir, origin, filepath.Join(dir, "seed"))
+	return &ixEnv{t: t, dir: dir, origin: origin, clock: clock}
 }
 
 // ixCheckout is one checkout (a clone or a worktree of one) with its own
@@ -197,6 +241,23 @@ func (e *ixEnv) login(root string) *ixCheckout {
 func (e *ixEnv) clone(name, email string) *ixCheckout {
 	e.t.Helper()
 	root := filepath.Join(e.dir, name)
+	if e.tpl != nil && !strings.ContainsAny(name+email, "\n\r\"\\") {
+		if snap, err := snapshotGitRefs(e.origin); err == nil && snap == e.tpl.originSnap {
+			cfgPath := filepath.Join(root, ".git", "config")
+			copyTestTree(e.t, e.tpl.cloneDir, root)
+			cfgData, err := os.ReadFile(cfgPath)
+			if err != nil {
+				e.t.Fatalf("read copied clone config: %v", err)
+			}
+			updated := strings.ReplaceAll(string(cfgData), "__IX_ORIGIN__", filepath.ToSlash(e.origin))
+			updated += fmt.Sprintf("[user]\n\temail = %s\n\tname = %s\n[commit]\n\tgpgsign = false\n", email, name)
+			if err := os.WriteFile(cfgPath, []byte(updated), 0o644); err != nil {
+				e.t.Fatalf("write copied clone config: %v", err)
+			}
+			refreshCopiedGitIndex(e.t, root)
+			return e.login(root)
+		}
+	}
 	runGit(e.t, e.dir, "clone", "--quiet", e.origin, root)
 	runGit(e.t, root, "config", "user.email", email)
 	runGit(e.t, root, "config", "user.name", name)

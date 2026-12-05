@@ -14,6 +14,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
+type worktreeTemplate struct {
+	root string
+	base string
+}
+
 // worktreeFixture builds a git repo with one base commit and returns the repo
 // root and the base commit SHA. The base commit carries a .gitignore ignoring
 // *.log so tests can exercise the ignored-cruft purge of hygiene/release.
@@ -23,7 +28,25 @@ func worktreeFixture(t *testing.T) (root, base string) {
 	// derives from git: on some hosts (Windows CI) git's toplevel resolves
 	// symlinks/short-names that a raw t.TempDir path does not, which would make
 	// a legitimate under-pool path compare as outside the pool.
+	if envKey, ok := testGitEnvKey("worktreeFixture"); ok {
+		tpl := cachedTestFixture(t, envKey, func(t *testing.T) worktreeTemplate {
+			tplRoot := newTestTemplateDir(t, "ws-mcp-wt-tpl-")
+			initGitRepoAt(t, tplRoot)
+			tplBase := seedWorktreeFixtureRepo(t, tplRoot)
+			return worktreeTemplate{root: tplRoot, base: tplBase}
+		})
+		raw := t.TempDir()
+		copyTestTree(t, tpl.root, raw)
+		refreshCopiedGitIndex(t, raw)
+		return canonicalRootForTest(t, raw), tpl.base
+	}
 	root = canonicalRootForTest(t, initGitRepo(t))
+	base = seedWorktreeFixtureRepo(t, root)
+	return root, base
+}
+
+func seedWorktreeFixtureRepo(t *testing.T, root string) string {
+	t.Helper()
 	if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("base\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +55,7 @@ func worktreeFixture(t *testing.T) (root, base string) {
 	}
 	runGit(t, root, "add", ".")
 	runGit(t, root, "commit", "-m", "base")
-	base = strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
-	return root, base
+	return strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 }
 
 func wtBranch(t *testing.T, path string) string {

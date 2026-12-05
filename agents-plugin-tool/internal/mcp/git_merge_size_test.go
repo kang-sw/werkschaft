@@ -124,6 +124,7 @@ func mergeWithGuard(t *testing.T, root, branch string, guard mergeSizeGuard) imp
 func smallGuard() mergeSizeGuard { return newMergeSizeGuard(100, 200, "go") }
 
 func TestMergeSizeWarningRules(t *testing.T) {
+	t.Parallel()
 	attributes := strings.Join([]string{
 		"off.go -ws-size-guard",
 		"off2.go -ws-size-guard-bytes",
@@ -186,6 +187,7 @@ func TestMergeSizeWarningRules(t *testing.T) {
 }
 
 func TestMergeSizeGeneratedBanners(t *testing.T) {
+	t.Parallel()
 	attributes := "explicit.js ws-size-guard-bytes=100\n"
 	files := []string{"generated.go", "generated.js", "generated.css", "prose.go", "explicit.js"}
 	base, branch := map[string]int{}, map[string]int{}
@@ -220,6 +222,7 @@ func paddedGenerated(banner string, size int) string {
 }
 
 func TestMergeSizeWarningZeroDisables(t *testing.T) {
+	t.Parallel()
 	base := map[string]int{"cross.go": 50, "big.go": 250}
 	branch := map[string]int{"cross.go": 150, "big.go": 260}
 	for _, tc := range []struct {
@@ -234,6 +237,7 @@ func TestMergeSizeWarningZeroDisables(t *testing.T) {
 		{"dotted-upper-extension", newMergeSizeGuard(100, 200, ".GO"), []string{"cross.go", "big.go"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, unit := sizeFixture(t, "", base, branch)
 			got := sizeDiagnostics(mergeWithGuard(t, root, unit, tc.guard))
 			if len(got) != len(tc.want) {
@@ -249,8 +253,10 @@ func TestMergeSizeWarningZeroDisables(t *testing.T) {
 }
 
 func TestMergeSizeWarningScope(t *testing.T) {
+	t.Parallel()
 	cross, crossBranch := map[string]int{"cross.go": 50}, map[string]int{"cross.go": 150}
 	t.Run("generic-promotion-silent", func(t *testing.T) {
+		t.Parallel()
 		root, unit := sizeFixture(t, "", cross, crossBranch)
 		runGit(t, root, "branch", "-m", unit, "feature/size")
 		r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, "feature/size", "develop", mergeMessage(), implMergeAcknowledgement{}, nil, smallGuard())
@@ -259,6 +265,7 @@ func TestMergeSizeWarningScope(t *testing.T) {
 		}
 	})
 	t.Run("goal-source-warns", func(t *testing.T) {
+		t.Parallel()
 		root, unit := sizeFixture(t, "", cross, crossBranch)
 		runGit(t, root, "branch", "-m", unit, "goal/develop/size")
 		r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, "goal/develop/size", "develop", mergeMessage(), implMergeAcknowledgement{}, nil, smallGuard())
@@ -268,6 +275,7 @@ func TestMergeSizeWarningScope(t *testing.T) {
 		requireMergeDiagnostic(t, r, "size_soft_limit", "advisory")
 	})
 	t.Run("conflict-silent", func(t *testing.T) {
+		t.Parallel()
 		root, unit := sizeFixture(t, "", cross, crossBranch)
 		runGit(t, root, "switch", "develop")
 		if err := os.WriteFile(filepath.Join(root, "cross.go"), []byte(strings.Repeat("target\n", 20)), 0o644); err != nil {
@@ -280,6 +288,7 @@ func TestMergeSizeWarningScope(t *testing.T) {
 		}
 	})
 	t.Run("quoted-pattern", func(t *testing.T) {
+		t.Parallel()
 		root, unit := sizeFixture(t, "", nil, map[string]int{"dir name/odd[1].go": 150})
 		got := sizeDiagnostics(mergeWithGuard(t, root, unit, smallGuard()))
 		d, ok := got["dir name/odd[1].go"]
@@ -290,7 +299,9 @@ func TestMergeSizeWarningScope(t *testing.T) {
 }
 
 func TestMergeSizeWarningEdgeCases(t *testing.T) {
+	t.Parallel()
 	t.Run("pure-rename-silent", func(t *testing.T) {
+		t.Parallel()
 		root, unit := sizeFixture(t, "", map[string]int{"big.go": 250}, map[string]int{"other.txt": 1})
 		runGit(t, root, "mv", "big.go", "moved.go")
 		runGit(t, root, "commit", "-m", "move only")
@@ -299,6 +310,7 @@ func TestMergeSizeWarningEdgeCases(t *testing.T) {
 		}
 	})
 	t.Run("boundaries-and-attribute-values", func(t *testing.T) {
+		t.Parallel()
 		attributes := "above.go ws-size-guard\ngen.go ws-size-guard=abc\nbytes.go ws-size-guard-bytes=abc\n"
 		root, unit := sizeFixture(t, attributes,
 			map[string]int{"below.go": 50, "edge.go": 50, "big.go": 50, "above.go": 50, "gen.go": 50, "bytes.go": 50},
@@ -313,6 +325,7 @@ func TestMergeSizeWarningEdgeCases(t *testing.T) {
 		}
 	})
 	t.Run("check-failure-keeps-merged", func(t *testing.T) {
+		t.Parallel()
 		root, unit := sizeFixture(t, "", map[string]int{"cross.go": 50}, map[string]int{"cross.go": 150})
 		runner := mergeInterceptRunner{intercept: func(_ context.Context, _ string, args []string) ([]byte, error, bool) {
 			if len(args) > 1 && args[0] == "--literal-pathspecs" && args[1] == "ls-tree" {
@@ -330,6 +343,7 @@ func TestMergeSizeWarningEdgeCases(t *testing.T) {
 		}
 	})
 	t.Run("symlink-and-binary-sizes", func(t *testing.T) {
+		t.Parallel()
 		if runtime.GOOS == "windows" {
 			t.Skip("fixture needs a symlink and raw bytes")
 		}
@@ -354,6 +368,7 @@ func TestMergeSizeWarningEdgeCases(t *testing.T) {
 }
 
 func TestGitattributesPattern(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"main.go":       "/main.go",
 		"a/b.go":        "/a/b.go",

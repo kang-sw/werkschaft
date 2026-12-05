@@ -86,10 +86,12 @@ func requireOccupiedMergeGuidance(t *testing.T, out, worker string) {
 }
 
 func TestImplMergeOccupiedRootPreservesBytes(t *testing.T) {
+	t.Parallel()
 	for _, worker := range []string{"impl/develop/worker-b", "impl/rootless-worker"} {
 		for _, dirty := range []bool{false, true} {
 			for _, lease := range []string{"missing", "stale"} {
 				t.Run(fmt.Sprintf("%s/dirty=%t/%s", worker, dirty, lease), func(t *testing.T) {
+					t.Parallel()
 					root, source := prepareOccupiedMerge(t, "develop", worker, dirty)
 					if lease == "stale" {
 						if err := writeWorktreeLease(context.Background(), wsgit.ExecRunner{}, root, worktreeLease{
@@ -121,6 +123,7 @@ func TestImplMergeOccupiedRootPreservesBytes(t *testing.T) {
 }
 
 func TestImplMergeOccupiedRootRechecksBeforeSwitch(t *testing.T) {
+	t.Parallel()
 	root, source := mergeFixture(t, "develop")
 	worker := "impl/develop/intervening-worker"
 	runGit(t, root, "branch", worker, "develop")
@@ -157,8 +160,10 @@ func TestImplMergeOccupiedRootRechecksBeforeSwitch(t *testing.T) {
 }
 
 func TestImplMergeOccupiedRootInspectionFailsClosed(t *testing.T) {
+	t.Parallel()
 	for _, failAt := range []int{1, 2} {
 		t.Run(fmt.Sprint(failAt), func(t *testing.T) {
+			t.Parallel()
 			root, source := mergeFixture(t, "develop")
 			reads, statuses := 0, 0
 			runner := mergeInterceptRunner{intercept: func(ctx context.Context, root string, args []string) ([]byte, error, bool) {
@@ -189,8 +194,10 @@ func TestImplMergeOccupiedRootInspectionFailsClosed(t *testing.T) {
 }
 
 func TestImplMergeOccupiedRootAllowedCheckouts(t *testing.T) {
+	t.Parallel()
 	for _, checkout := range []string{"source", "target", "impl-target", "non-impl"} {
 		t.Run(checkout, func(t *testing.T) {
+			t.Parallel()
 			target := "develop"
 			if checkout == "impl-target" {
 				target = "impl/develop/target"
