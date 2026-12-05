@@ -36,8 +36,21 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   const tweaks: StudioTweak[] = [];
   const baselines = new Map<string, ClipV2Document>();
+  const rememberedLoops = new Map<string, [number, number]>();
   const errors = new Map<string, string>();
   const echoes = createStudioEchoGuard();
+
+  const partialLoop = (loop: ClipV2Document["loop"]): [number, number] | undefined => {
+    if (!Array.isArray(loop)) return undefined;
+    const [start, end] = loop;
+    return Number.isFinite(start) && Number.isFinite(end) && start < end ? [start, end] : undefined;
+  };
+  const loopForDuration = (range: [number, number] | undefined, duration: number): [number, number] | undefined => {
+    if (!range || !range.every(Number.isFinite)) return undefined;
+    const start = Math.max(0, Math.min(range[0], duration));
+    const end = Math.max(0, Math.min(range[1], duration));
+    return start < end ? [start, end] : undefined;
+  };
 
   // (1994) Simulator playback passes { fromSimulator: true } so Mode D stays pinned.
   const driver = createStageDriver({
@@ -202,6 +215,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       item.v2Asset = { ...asset, document: checked.document, program, duration: info.duration / 1000, loop: info.loop };
       item.diskInvalid = false; history.syncItemDirty(item);
     });
+    const range = partialLoop(checked.document.loop);
+    if (range) rememberedLoops.set(item.key, range); else rememberedLoops.delete(item.key);
     drawerUi.closePopovers();
     refresh(); release();
   }
@@ -339,6 +354,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   function restore() {
     const item = current();
+    if (item) rememberedLoops.delete(item.key);
     if (item?.clip && item.v2Asset) {
       try { item.v2Asset = recompileStudioAsset(item.v2Asset, item.clip); } catch (error) { showError(error); }
       if (!item.diskInvalid) errors.delete(item.key);
@@ -411,6 +427,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     item.isSentinel = isSentinel;
     item.clip = asset.document; item.v2Asset = asset; item.diskInvalid = false; item.remoteEpoch = (item.remoteEpoch ?? 0) + 1;
     state.items.set(key, item); history.commitTx(); history.recordSavedItem(item);
+    const range = partialLoop(asset.document.loop);
+    if (range) rememberedLoops.set(key, range); else rememberedLoops.delete(key);
     errors.delete(key);
     const banner = byId("studioBanner");
     if (errors.size) showError([...errors].map(([k, err]) => k + ": " + err).join("; "));
@@ -419,9 +437,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     try { const channel = new BroadcastChannel("ws-companion-packs"); channel.postMessage({ type: "companion-packs-changed", pack: state.packInfo!.id, rev: state.rev }); channel.close(); } catch { /* unavailable embed */ }
   }
 
-  const reconcile = () => reconcilePackManifest({
-    S, api, packURL, getGeneration: () => packGeneration, applyEvent, refresh,
-  });
+  const reconcile = async () => {
+    await reconcilePackManifest({ S, api, packURL, getGeneration: () => packGeneration, applyEvent, refresh });
+    for (const key of rememberedLoops.keys()) if (!state.items.has(key)) rememberedLoops.delete(key);
+  };
   const mutationCtx = () => ({
     S, editable, packURL, getGeneration: () => packGeneration, flush, reconcile, setDrawerMode,
     setConvertWarnings: (w: string[], k?: string) => drawerUi.setConvertWarnings(w, k),
@@ -433,8 +452,24 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   function toggleLoop() {
     const item = current();
     if (!item?.clip || item.kind !== "clip-v2" || item.readOnly) return;
-    const dur = Math.max(0.25, Number(item.clip.dur) || item.v2Asset?.duration || 2);
-    const nextLoop: ClipV2Document["loop"] = item.clip.loop ? false : [0, Number(dur.toFixed(3))];
+    const rawDur = Number(item.clip.dur) || item.v2Asset?.duration || 2;
+    const dur = Number.isFinite(rawDur) ? Math.max(0.25, rawDur) : 2;
+    let nextLoop: ClipV2Document["loop"];
+    if (item.clip.loop) {
+      const range = partialLoop(item.clip.loop);
+      if (range) rememberedLoops.set(item.key, range);
+      else if (item.clip.loop !== true) rememberedLoops.delete(item.key);
+      nextLoop = false;
+    } else {
+      const range = loopForDuration(rememberedLoops.get(item.key), dur);
+      if (range) {
+        rememberedLoops.set(item.key, range);
+        nextLoop = range;
+      } else {
+        rememberedLoops.delete(item.key);
+        nextLoop = [0, Number(dur.toFixed(3))];
+      }
+    }
     const nextDoc: ClipV2Document = { ...item.clip, loop: nextLoop };
     history.runTx({ kind: "item", key: item.key }, () => { install(item, nextDoc); });
     S.renderTimeline();
@@ -448,7 +483,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     boundPack = "";
     const gen = ++packGeneration; events?.close(); events = undefined;
     gesture = false; gestureItem = undefined; gestureBase = undefined; gestureWaiters.splice(0).forEach(resolve => resolve());
-    clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
+    clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); rememberedLoops.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
     drawerUi.setConvertWarnings([]);
     for (const item of state.items.values()) item.readOnly = !!item.stdRef || !editable();
     const forkBanner = byId("studioForkBanner");

@@ -207,11 +207,12 @@ palm uses finger geometry when available, and shoulder originates at upper
 arm. Shoulder `rel` uses chest orientation and arm-chain length to retarget
 normalized offsets across proportions.
 
-Additional anchors: `camera`, `head#chin`, `head#cheek`, `desk#spot`,
+Additional anchors: `camera`, `head#chin`, `head#cheek`, `desk#spot`, `desk#surface`,
 `phone` / `smartphone`, `phone#screen` / `smartphone#screen`,
 `coffee`, `coffee#grip`, `laptop`, `laptop#keyboard`.
-The phone screen supplies UV dimensions. Coffee grip is offset from the
-cup origin; laptop keyboard uses the host's contact point.
+The phone screen supplies UV dimensions. `desk#surface` shares `desk#spot`'s
+position with a canonical horizontal identity rotation. Coffee grip is offset
+from the cup origin; laptop keyboard uses the host's contact point.
 Prop/socket availability depends on the loaded stage and avatar.
 An attach socket is an anchor string such as `palm_l`; arbitrary non-empty
 strings pass the grammar but may fail to resolve. The host does not require

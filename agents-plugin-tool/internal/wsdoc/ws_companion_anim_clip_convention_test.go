@@ -127,7 +127,7 @@ func TestCompanionAnimClipGrammarContract(t *testing.T) {
 		"64 nodes", "depth 72", "8 active IK/prop", "four dependency",
 		"32 expanded", "integer-millisecond", "half-open", "Duplicate object keys",
 		"hand_l hand_r palm_l palm_r shoulder_l shoulder_r",
-		"phone#screen", "coffee#grip", "laptop#keyboard", "desk#spot",
+		"phone#screen", "coffee#grip", "laptop#keyboard", "desk#spot", "desk#surface",
 		"VRM 0.x", "VRM 1.0", "Euler XYZ degrees", "negates X",
 		"look\x60 has no offset", "pole\x60 is a Point",
 		"mood.energy speech.amp speech.env rail.vel rail.vel.smooth working.weight",
