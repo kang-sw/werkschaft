@@ -115,16 +115,20 @@ func TestOverviewAgentsValidationAndETag(t *testing.T) {
 
 func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
 	d, src, host := overviewFixture(t)
-	ids := []string{"idle", "closed", "handed", "failed", "done", "holding", "run", "recordrun", "recordidle", "recordfailed"}
+	ids := []string{"idle", "closed", "handed", "failed", "done", "holding", "run", "recordrun", "recordidle", "recordfailed", "heldrunning", "heldidle", "helddone", "heldclosed"}
 	for _, id := range ids {
 		src.links["topic"] = append(src.links["topic"], wswhiteboard.TopicAgentLink{ReplyID: id, Role: "review"})
 	}
 	closed := testNow.Add(-time.Minute).Format(time.RFC3339)
 	host.records = map[string]AgentRecordSnapshot{
-		"closed": {ClosedAt: closed}, "handed": {HandedOffAt: closed},
+		"closed": {ClosedAt: closed}, "handed": {Lead: true, HandedOffAt: closed},
 		"run":       {Label: "Builder", Backend: "codex", Model: "gpt", Effort: "high", Tier: "large", WSKey: "secret-never-serialize", Cwd: "/work/run", CreatedAt: testNow.Add(-time.Hour), LastActiveAt: testNow, ActiveMs: 4500, UnreadMail: 2, PendingReports: 1, LastTurn: &AgentTurnSnapshot{Status: "done", Summary: "previous"}},
 		"recordrun": {Status: "running"}, "recordidle": {Status: "done", Alive: true}, "recordfailed": {Status: "failed"},
-		"nested": {Label: "Nested", Status: "running", Parent: &AgentRecordParent{ReplyID: "run"}},
+		"heldrunning": {Status: "running", Alive: true, HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339)},
+		"heldidle":    {Status: "idle", Alive: true, HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339)},
+		"helddone":    {Status: "done", HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339), LastTurn: &AgentTurnSnapshot{Status: "done", FinishedAt: testNow.Add(-time.Minute)}},
+		"heldclosed":  {Status: "closed", HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339), ClosedAt: testNow.Add(-time.Minute).Format(time.RFC3339)},
+		"nested":      {Label: "Nested", Status: "running", Parent: &AgentRecordParent{ReplyID: "run"}},
 	}
 	d.index.sessions["nested"] = &indexEntry{session: Session{Registration: Registration{ReplyID: "nested"}}}
 	owner := wslive.Snapshot{Agents: []wslive.Agent{
@@ -135,6 +139,10 @@ func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
 		{ReplyID: "handed", Status: "running", Alive: true},
 		{ReplyID: "failed", Status: "failed", Alive: true, EndedAt: 300},
 		{ReplyID: "done", Status: "done", EndedAt: 400},
+		{ReplyID: "heldrunning", Status: "running", Alive: true},
+		{ReplyID: "heldidle", Status: "done", Alive: true},
+		{ReplyID: "helddone", Status: "done", EndedAt: testNow.Add(-time.Minute).UnixMilli()},
+		{ReplyID: "heldclosed", Status: "done", EndedAt: testNow.Add(-time.Minute).UnixMilli()},
 		{ID: "pi:nested", Status: "running", ParentID: "pi:run"},
 	}}
 	d.snapshots.SetLive(d.dir, "owner", owner)
@@ -149,15 +157,30 @@ func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
 	for _, a := range group.Active {
 		activeIDs = append(activeIDs, a.ReplyID)
 	}
-	if !reflect.DeepEqual(activeIDs, []string{"run", "recordrun", "holding", "idle", "recordidle"}) {
+	if !reflect.DeepEqual(activeIDs, []string{"run", "heldrunning", "recordrun", "holding", "heldidle", "idle", "recordidle"}) {
 		t.Fatalf("active=%v", activeIDs)
 	}
 	ended := map[string]string{}
 	for _, a := range group.Ended {
 		ended[a.ReplyID] = a.Status
 	}
-	if !reflect.DeepEqual(ended, map[string]string{"closed": "closed", "handed": "handed_off", "failed": "failed", "done": "done", "recordfailed": "failed"}) {
+	if !reflect.DeepEqual(ended, map[string]string{"closed": "closed", "handed": "handed_off", "failed": "failed", "done": "done", "recordfailed": "failed", "helddone": "done", "heldclosed": "closed"}) {
 		t.Fatalf("ended=%v", ended)
+	}
+	for _, id := range []string{"heldrunning", "heldidle"} {
+		for _, item := range group.Active {
+			if item.ReplyID == id && item.Status == "handed_off" {
+				t.Fatalf("held worker %s rendered as handed off: %+v", id, item)
+			}
+		}
+	}
+	for _, item := range group.Ended {
+		if item.ReplyID == "helddone" && item.EndedAtMs != testNow.Add(-time.Minute).UnixMilli() {
+			t.Fatalf("held done endedAtMs=%d, want actual end", item.EndedAtMs)
+		}
+		if item.ReplyID == "helddone" && item.EndedAtMs == testNow.Add(-time.Hour).UnixMilli() {
+			t.Fatalf("held done used startup fence as endedAtMs")
+		}
 	}
 	run := group.Active[0]
 	if run.Phase != "tool" || run.Tool != "apply_patch" || run.Role != "review" || run.Harness != "codex" || run.ContextPct == nil || *run.ContextPct != 65 || run.Compactions != 3 || run.ActiveMs != 4500 || run.LastActiveAtMs != testNow.UnixMilli() || run.StartedAtMs != testNow.Add(-time.Hour).UnixMilli() || run.TurnStartedAtMs != 200 || run.UnreadMail != 2 || run.PendingReports != 1 || run.BgJobs != 2 || run.LastTurn.Summary != "previous" {
