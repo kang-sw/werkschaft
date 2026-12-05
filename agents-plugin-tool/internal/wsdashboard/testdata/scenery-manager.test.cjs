@@ -177,7 +177,26 @@ test('standalone launchers hand over one retained canvas within their own docume
   f.manager.setPresentation({...state,slotId:'conv-plus',on:false});
   assert.equal(board.children[0],bg,'visible board reclaims the renderer');
   assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0});
+  f.manager.unregister('','board-gallery');
+  bg.remove(); // WsGalLaunch.attach clears the same host during a remount.
+  const replacement=new El(); board.appendChild(replacement);
+  f.manager.setPresentation({...state,slotId:'board-gallery'},{host:board});
+  assert.equal(board.children[0],bg,'same-host remount restores the retained background');
+  assert.equal(board.children[1],replacement,'restoring the canvas preserves launcher controls');
+  assert.equal(bg.children[0],canvas);
+  assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0});
   f.manager.setPresentation({...state,slotId:'board-gallery',on:false});
   assert.equal(f.active.at(-1),false); assert.equal(bg.hidden,true);
   f.manager.dispose(); assert.equal(f.counts().disposed,1);
+});
+
+test('a framed launcher detects shell support before the parent bundle initializes',()=>{
+  const f=fixture(), parentRoot=new El('html');
+  parentRoot.setAttribute('data-shell','1'); parentRoot.setAttribute('data-scenery-portal-support','1');
+  f.doc.documentElement.setAttribute('data-frame','1');
+  f.win.parent={document:{documentElement:parentRoot}};
+  f.win.location={origin:'http://fixture'};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../assets/dashboard-scenery-manager.js'),'utf8'),{window:f.win,document:f.doc});
+  assert.equal(typeof f.win.WsShellBridgeScenery.attach,'function','static support creates the bridge without a parent manager');
+  assert.equal(f.win.parent.WsSceneryManager,undefined);
 });

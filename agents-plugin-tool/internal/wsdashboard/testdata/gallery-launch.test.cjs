@@ -14,12 +14,14 @@ class El {
     this.innerHTML = ''; this.style = {setProperty: (k,v) => {this.style[k] = String(v);}};
   }
   get textContent() { return this._tc; }
-  set textContent(v) { this._tc = String(v == null ? '' : v); this.children = []; }
+  set textContent(v) { this._tc = String(v == null ? '' : v); this.children.forEach(c => {c.parentNode = null;}); this.children = []; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   removeAttribute(k) { delete this.attrs[k]; }
   hasAttribute(k) { return k in this.attrs; }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-  appendChild(c) { this.children.push(c); return c; }
+  appendChild(c) { if (c.parentNode) c.remove(); this.children.push(c); c.parentNode = this; return c; }
+  insertBefore(c, before) { if (c.parentNode) c.remove(); const i = this.children.indexOf(before); this.children.splice(i < 0 ? this.children.length : i, 0, c); c.parentNode = this; }
+  remove() { if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; }
   addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
   focus() { El.focused = this; }
   click() { this.fire('click'); }
@@ -497,7 +499,6 @@ function scenery(plus = true, saved = null, loader, weather) {
   }
   host.classList = { contains: c => plus && c === 'gal-plus' };
   host.closest = () => gal; host.setAttribute('data-active', '');
-  host.insertBefore = (c, before) => host.children.splice(host.children.indexOf(before), 0, c);
   global.document.documentElement = root;
   global.localStorage = { getItem: k => (reads.push(k), saved), setItem: (k,v) => writes.push([k,v]) };
   global.window.MutationObserver = class {
@@ -580,6 +581,20 @@ test('scenery ON caches loader, gates visibility, reset preserves state and clea
     assert.ok(Object.values(global.document.listeners).every(a => !a.length));
     assert.ok(Object.values(global.window.listeners).every(a => !a.length));
   }
+});
+test('portal geometry follows ancestor transforms without observing unrelated transitions', async () => {
+  const s = scenery(); s.toggle(); await s.flush();
+  const queued = [];
+  global.window.requestAnimationFrame = fn => (queued.push(fn), queued.length);
+  global.document.fire('transitionend', {propertyName:'opacity', target:s.host});
+  global.document.fire('transitionend', {propertyName:'transform', target:{contains:()=>false}});
+  assert.equal(queued.length,0,'unrelated transitions schedule no launcher callbacks');
+  global.document.fire('transitionend', {propertyName:'transform', target:{contains:el=>el===s.host}});
+  assert.equal(queued.length,1,'ancestor transform publishes final geometry');
+  queued.shift()();
+  global.document.fire('transitioncancel', {propertyName:'transform', target:s.host});
+  assert.equal(queued.length,1,'cancelled host transform also republishes geometry');
+  queued.shift()(); s.ui.dispose();
 });
 test('rejected loader retries and mount fallback cleans the stage', async () => {
   let attempts = 0;

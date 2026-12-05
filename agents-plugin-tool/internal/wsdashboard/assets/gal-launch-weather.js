@@ -51,7 +51,7 @@
         hint.setAttribute("href", "/settings?section=appearance#settings-weather-card"); hint.textContent = "☀"; hint.title = o.t("js.weather.hint"); hint.setAttribute("aria-label", hint.title);
         o.bar.appendChild(hint);
       }
-      if (hint) hint.hidden = !value;
+      if (hint && hint.hidden !== !value) hint.hidden = !value;
     }
     function refresh() {
       if (!active || dead || typeof W.fetch !== "function") return;

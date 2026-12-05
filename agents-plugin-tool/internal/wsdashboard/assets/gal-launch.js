@@ -110,6 +110,9 @@
       else sync();
     }
     function activate() { sync(true); }
+    function transition(e) {
+      if (e.propertyName === "transform" && (e.target === host || e.target.contains && e.target.contains(host))) schedule();
+    }
     function pointer(e) {
       if (!on || !host.getBoundingClientRect) return;
       var r = host.getBoundingClientRect(), p = {nx:Math.max(-1,Math.min(1,(e.clientX-r.left)/r.width*2-1)), ny:Math.max(-1,Math.min(1,1-(e.clientY-r.top)/r.height*2))};
@@ -123,6 +126,9 @@
       function event(el,name,fn,capture) { if (el && el[method]) el[method](name,fn,capture); }
       event(doc,"ws-page-visibility",schedule); event(doc,"visibilitychange",schedule); event(W,"pagehide",onEnd);
       event(W,"resize",schedule); event(doc,"scroll",schedule,true);
+      // A page transform changes its viewport position without resizing it.
+      // Publish final geometry once the destination transition settles.
+      event(doc,"transitionend",transition,true); event(doc,"transitioncancel",transition,true);
       event(host,"pointerdown",activate); event(host,"focusin",activate); event(host,"click",schedule);
       event(host,"pointermove",pointer); event(host,"pointerleave",leave); event(W,"blur",leave);
       event(host,"dragover",dragOver); event(host,"dragleave",dragLeave); event(host,"drop",dragLeave);

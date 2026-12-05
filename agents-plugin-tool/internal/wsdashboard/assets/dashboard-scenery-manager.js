@@ -190,8 +190,8 @@
       }
       if (shellPortal) { mirror(); if (portal) portal.hidden = !live; }
       else if (bg) {
-        if (selected && selected.host && localParent !== selected.host) {
-          if (localParent && !bg.parentNode && localParent.children) localParent.children.splice(localParent.children.indexOf(bg), 1);
+        // Reattaching a launcher clears its host while retaining this renderer.
+        if (selected && selected.host && (localParent !== selected.host || bg.parentNode !== selected.host)) {
           localParent = selected.host;
           selected.host.insertBefore ? selected.host.insertBefore(bg, selected.host.firstChild || selected.host.children[0] || null) : selected.host.appendChild(bg);
         }
@@ -265,7 +265,13 @@
 
   if (W && D && D.documentElement.hasAttribute("data-frame") && W.parent && W.parent !== W) {
     var supported = false;
-    try { supported = !!(W.parent.WsSceneryManager && W.parent.document.documentElement.hasAttribute("data-shell")); } catch (_) {}
+    // The child can boot before the parent's bundle. The shell advertises
+    // support in markup so that race cannot create a frame-owned context.
+    try {
+      var parentRoot = W.parent.document.documentElement;
+      supported = !!(parentRoot.hasAttribute("data-shell") &&
+        (parentRoot.hasAttribute("data-scenery-portal-support") || W.parent.WsSceneryManager));
+    } catch (_) {}
     if (supported) {
       var clients = new Map();
       W.WsShellBridgeScenery = {
