@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Midwater 리워크 — companion rail stage</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>Midwater 리워크<span>companion rail · scene-front 320</span></h1>
+  <div class="seg" id="view" role="group" aria-label="보기 모드">
+    <button type="button" data-view="after">After (리워크)</button>
+    <button type="button" data-view="compare">Before / After 비교</button>
+    <button type="button" data-view="before">Before (현재)</button>
+  </div>
+  <div class="spacer"></div>
+  <div class="perf" id="perf" aria-live="off"></div>
+  <button type="button" class="ibtn" id="theme" title="라이트/다크 테마 전환" aria-label="테마 전환">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 9.6A5.6 5.6 0 1 1 6.4 2.5a4.4 4.4 0 0 0 7.1 7.1z"/></svg>
+  </button>
+</header>
+
+<main class="layout">
+  <aside class="panel">
+    <section class="card">
+      <div class="label">시간 <output id="hourOut">23:00</output></div>
+      <input type="range" id="hour" min="0" max="24" step="0.25" value="23" aria-label="시간">
+      <div class="chips" id="timePresets"></div>
+    </section>
+
+    <section class="card">
+      <div class="label">날씨 <output id="weatherOut"></output></div>
+      <div class="chips" id="weather"></div>
+      <p class="hint">공유 sky-base (rail-compact · ground 5레이어)에 그대로 전달됩니다.</p>
+    </section>
+
+    <section class="card">
+      <div class="label">스크롤 고도 uWin.w <output id="elevOut">0.00</output></div>
+      <input type="range" id="elev" min="0" max="1" step="0.01" value="0" aria-label="스크롤 고도">
+      <p class="hint">0.00 = 리스트 맨 아래. 올릴수록 수면선이 부드럽게 올라갑니다.</p>
+    </section>
+
+    <section class="card">
+      <label class="toggle">컴패니언 실루엣 <input type="checkbox" id="sil" checked></label>
+      <label class="toggle">레일 상단 페더 마스크 <input type="checkbox" id="feather"></label>
+      <label class="toggle">애니메이션 <input type="checkbox" id="anim" checked></label>
+      <div class="label" style="margin-top:8px">프레임 크기</div>
+      <div class="seg" id="size" role="group" aria-label="프레임 크기">
+        <button type="button" data-size="320">레일 320</button>
+        <button type="button" data-size="480">확대 480</button>
+      </div>
+    </section>
+
+    <section class="card notes">
+      <div class="label">포팅 노트</div>
+      <ol>
+        <li><code>midwater-rework-shader.js</code> → <code>shader-midwater.ts</code> (export 동일 + <code>MIDWATER_OCCLUDER_FRAG</code>)</li>
+        <li><code>sky-adapter.ts</code> <code>skyProfileKey</code>: midwater → <code>"ground"</code></li>
+        <li><code>renderer.ts</code>: precip 직전 수면 depth occluder 1패스 (<code>midwater-rework-pass.js</code>의 <code>PORT:</code>)</li>
+      </ol>
+    </section>
+  </aside>
+
+  <section class="stage">
+    <div class="frames" id="frames" data-sil="1" data-feather="0">
+      <figure class="frame" data-kind="before">
+        <figcaption><span class="badge">Before</span>현재 MIDWATER_FRAG<span class="tag"></span></figcaption>
+        <div class="pane"><canvas></canvas><div class="err" hidden></div></div>
+      </figure>
+      <figure class="frame" data-kind="after">
+        <figcaption><span class="badge">After</span>리워크 + 공유 sky<span class="tag"></span></figcaption>
+        <div class="pane"><canvas></canvas><div class="err" hidden></div></div>
+      </figure>
+    </div>
+  </section>
+</main>
+
+<template id="silhouette">
+  <svg class="sil" viewBox="0 0 320 320" aria-hidden="true">
+    <path class="body" d="M94 320c3-34 20-55 46-63l9-3 2-18h18l2 18 9 3c26 8 43 29 46 63z"/>
+    <rect class="body" x="150" y="206" width="20" height="46" rx="7"/>
+    <path class="shade" d="M150 222c3 5 6 7 10 7s7-2 10-7v8c-3 4-6 6-10 6s-7-2-10-6z"/>
+    <g transform="translate(0 12)">
+      <ellipse class="body" cx="160" cy="194" rx="22" ry="26"/>
+      <path class="shade" d="M137 196c-3-26 8-42 23-42s27 15 24 40c-3-9-8-16-15-19-7 6-18 9-28 8-2 4-3 8-4 13z"/>
+      <path class="rim" d="M139 182c3-17 11-26 21-26s19 9 22 26"/>
+    </g>
+    <path class="rim" d="M100 304c5-22 19-37 40-45"/>
+    <path class="shade" d="M100 320l7-50h106l7 50z"/>
+    <path class="body" d="M104 320l6-46c0-3 2-5 5-5h90c3 0 5 2 5 5l6 46z"/>
+    <path class="rim" d="M113 270h94"/>
+    <circle class="shade" cx="160" cy="296" r="4"/>
+  </svg>
+</template>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
