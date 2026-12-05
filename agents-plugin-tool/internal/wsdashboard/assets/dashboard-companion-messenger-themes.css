@@ -532,6 +532,112 @@
   opacity: .48;
 }
 
+/* Hold-to-steer overrides the preset send treatment only while active. The
+   selector intentionally matches the send rule above plus the hold state so
+   theme-specific send colors cannot erase the contrast-safe cue. */
+.ws-cm-popup[data-cm-theme="butter"] {
+  --csend-hold-fill: #38bdf8;
+  --csend-hold-active-ink: #191919;
+  --csend-hold-armed-bg: #2563eb;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #2563eb;
+}
+.ws-cm-popup[data-cm-theme="skyline"] {
+  --csend-hold-fill: #ea580c;
+  --csend-hold-active-ink: #ffffff;
+  --csend-hold-armed-bg: #c2410c;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #c2410c;
+}
+.ws-cm-popup[data-cm-theme="channel"] {
+  --csend-hold-fill: #d9480f;
+  --csend-hold-active-ink: #ffffff;
+  --csend-hold-armed-bg: #c2410c;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #c2410c;
+}
+.ws-cm-popup[data-cm-theme="mint"] {
+  --csend-hold-fill: #f59e0b;
+  --csend-hold-active-ink: #111827;
+  --csend-hold-armed-bg: #d97706;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #d97706;
+}
+:root[data-theme="light"] .ws-cm-popup[data-cm-theme="mint"] {
+  --csend-hold-fill: #d97706;
+  --csend-hold-active-ink: #111827;
+  --csend-hold-armed-bg: #b45309;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #b45309;
+}
+.ws-cm-popup[data-cm-theme="forest"] {
+  --csend-hold-fill: #f59e0b;
+  --csend-hold-active-ink: #111b21;
+  --csend-hold-armed-bg: #d97706;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #d97706;
+}
+:root[data-theme="light"] .ws-cm-popup[data-cm-theme="forest"] {
+  --csend-hold-fill: #d9480f;
+  --csend-hold-active-ink: #ffffff;
+  --csend-hold-armed-bg: #c2410c;
+  --csend-hold-armed-ink: #ffffff;
+  --csend-hold-ring: #c2410c;
+}
+:is(
+  .ws-cm-popup[data-cm-theme="butter"],
+  .ws-cm-popup[data-cm-theme="skyline"],
+  .ws-cm-popup[data-cm-theme="channel"],
+  .ws-cm-popup[data-cm-theme="mint"],
+  .ws-cm-popup[data-cm-theme="forest"]
+) :is(.ws-cm-cc .cc-send.ws-csend-hold-active, .ws-cm-send-btn.ws-csend-hold-active) {
+  color: var(--csend-hold-active-ink);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+:is(.ws-cm-popup[data-cm-theme="mint"]) :is(.ws-cm-cc .cc-send.ws-csend-hold-active, .ws-cm-send-btn.ws-csend-hold-active) {
+  background: #fffbeb;
+}
+:is(
+  .ws-cm-popup[data-cm-theme="butter"],
+  .ws-cm-popup[data-cm-theme="skyline"],
+  .ws-cm-popup[data-cm-theme="channel"],
+  .ws-cm-popup[data-cm-theme="mint"],
+  .ws-cm-popup[data-cm-theme="forest"]
+) :is(.ws-cm-cc .cc-send.ws-csend-hold-active, .ws-cm-send-btn.ws-csend-hold-active)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  transform-origin: left;
+  background: var(--csend-hold-fill);
+  animation: ws-csend-hold-fill 750ms linear 1 forwards;
+  pointer-events: none;
+}
+:is(
+  .ws-cm-popup[data-cm-theme="butter"],
+  .ws-cm-popup[data-cm-theme="skyline"],
+  .ws-cm-popup[data-cm-theme="channel"],
+  .ws-cm-popup[data-cm-theme="mint"],
+  .ws-cm-popup[data-cm-theme="forest"]
+) :is(.ws-cm-cc .cc-send.ws-csend-hold-active, .ws-cm-send-btn.ws-csend-hold-active) > * {
+  position: relative;
+  z-index: 1;
+}
+:is(
+  .ws-cm-popup[data-cm-theme="butter"],
+  .ws-cm-popup[data-cm-theme="skyline"],
+  .ws-cm-popup[data-cm-theme="channel"],
+  .ws-cm-popup[data-cm-theme="mint"],
+  .ws-cm-popup[data-cm-theme="forest"]
+) :is(.ws-cm-cc .cc-send.ws-csend-hold-armed, .ws-cm-send-btn.ws-csend-hold-armed, .ws-cm-cc .cc-send.ws-csend-hold-armed:hover:not(:disabled), .ws-cm-send-btn.ws-csend-hold-armed:hover:not(:disabled)) {
+  color: var(--csend-hold-armed-ink);
+  background: var(--csend-hold-armed-bg);
+  box-shadow: inset 0 0 0 1.5px var(--csend-hold-ring);
+}
+
 /* ---- Skyline & Forest: in-bubble timestamps + bottom pill bar + circular FAB ---- */
 .ws-cm-popup[data-cm-theme="skyline"] .ws-cm-date-divider span {
   background: color-mix(in srgb, var(--cm-header) 86%, transparent);
