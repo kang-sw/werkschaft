@@ -514,7 +514,7 @@ func TestUsageDailyFailedFlushRestoresConcurrentDeltas(t *testing.T) {
 	}
 }
 
-func TestUsageDailyStartupReconciliationFailurePropagates(t *testing.T) {
+func TestUsageDailyStartupReconciliationFailureIsNonFatal(t *testing.T) {
 	var reject atomic.Bool
 	meta := openUsageDailyMeta(t, wsmeta.Options{Fault: func(stage string) error {
 		if stage == "before-commit" && reject.Load() {
@@ -528,8 +528,12 @@ func TestUsageDailyStartupReconciliationFailurePropagates(t *testing.T) {
 	}
 	reject.Store(true)
 	s, err := newPlanUsageStoreFromMeta(meta.Dir(), "", nil, meta, usageDailyMetaSnapshot(t, meta))
-	if err == nil || s != nil {
-		t.Fatalf("startup = %v, %v", s, err)
+	if err == nil || s == nil {
+		t.Fatalf("startup = %v, %v; want a usable store and the reconciliation error", s, err)
+	}
+	t.Cleanup(func() { s.close(context.Background()) })
+	if len(s.HarnessTokenUsageDaily(0)) != 0 {
+		t.Fatal("failed reconciliation applied daily rows in memory")
 	}
 	if len(usageDailyMetaSnapshot(t, meta).HarnessTokenUsageDaily) != 0 {
 		t.Fatal("failed reconciliation committed daily rows")

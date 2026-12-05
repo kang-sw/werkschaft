@@ -474,6 +474,11 @@ func newPlanUsageStoreBase(dir, home string, getenv func(string) string) *planUs
 
 // newPlanUsageStoreFromMeta initializes the usage store from the startup
 // SQLite snapshot without reading legacy plan-usage*.json files.
+//
+// A daily-rollup reconciliation error is returned alongside a usable store:
+// the failed transaction committed nothing, the in-memory daily maps still
+// mirror SQLite, and the next startup retries the backfill while the source
+// rows survive. Callers log it and keep serving; it never aborts startup.
 func newPlanUsageStoreFromMeta(dir, home string, getenv func(string) string, store *wsmeta.Store, snap *wsmeta.Snapshot, options ...planUsageStoreOptions) (*planUsageStore, error) {
 	s := newPlanUsageStoreBase(dir, home, getenv)
 	s.meta = store
@@ -484,8 +489,7 @@ func newPlanUsageStoreFromMeta(dir, home string, getenv func(string) string, sto
 	}
 	s.loadFromMetaLocked(snap)
 	if err := s.reconcileUsageDaily(snap); err != nil {
-		s.lifetimeCancel()
-		return nil, err
+		return s, err
 	}
 	return s, nil
 }

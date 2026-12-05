@@ -286,11 +286,14 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			getenv = func(string) string { return "" }
 		}
 		if d.meta != nil {
-			d.planUsage, err = newPlanUsageStoreFromMeta(opts.Dir, home, getenv, d.meta, d.metaSnap, planUsageStoreOptions{
+			var reconcileErr error
+			d.planUsage, reconcileErr = newPlanUsageStoreFromMeta(opts.Dir, home, getenv, d.meta, d.metaSnap, planUsageStoreOptions{
 				retention: d.sessionRetention, workspace: d.usageProjectWorkspace,
 			})
-			if err != nil {
-				return nil, fmt.Errorf("reconcile daily usage: %w", err)
+			if reconcileErr != nil {
+				// Best-effort backfill of a derived rollup: never fail startup
+				// (and strand the bound listener) over it; the next start retries.
+				fmt.Fprintf(logw, "dashboard: daily usage reconciliation deferred: %v\n", reconcileErr)
 			}
 		} else {
 			d.planUsage = newPlanUsageStore(opts.Dir, home, getenv)
