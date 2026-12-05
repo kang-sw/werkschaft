@@ -241,6 +241,18 @@ async function verifyActive(page, theme) {
     ['.ep-trigger .ep-dot'], ['.ep-st.ep-st-on', '::before'], ['.b-dot'],
     ['.hud-node.d-edge-hud-sync', '::after'], ['.hud-folded.d-edge-hud-sync', '::after'],
   ]) await staticIndicator(page, '#motion-panel ' + sel, pseudo);
+  for (const state of ['recording', 'transcribing']) {
+    const geometry = await page.locator('#motion-panel .cvox[data-state="' + state + '"]').evaluate(el => {
+      const s = getComputedStyle(el, '::after');
+      return {
+        x: parseFloat(s.left) + parseFloat(s.marginLeft) + parseFloat(s.width) / 2,
+        y: parseFloat(s.top) + parseFloat(s.marginTop) + parseFloat(s.height) / 2,
+        cx: el.clientWidth / 2, cy: el.clientHeight / 2,
+      };
+    });
+    assert.ok(Math.abs(geometry.x - geometry.cx) < .5 && Math.abs(geometry.y - geometry.cy) < .5,
+      theme + ' centered ' + state + ' voice glyph: ' + JSON.stringify(geometry));
+  }
   await staticIndicator(page, '#motion-panel [data-voice-span="listening"]', '::before');
   const contrast = await page.evaluate(() => {
     function rgb(token) {
@@ -516,7 +528,18 @@ async function standalone(context, theme) {
     document.getElementById('savePulse').hidden = false;
   }, theme);
   await masked(rig, '.rs-spinner', 'rs-spin');
-  await animation(rig, '.rs-save-pulse', 'ws-step-rot', '1s');
+  await animation(rig, '.rs-save-pulse', 'rs-spin', '1s');
+  // A named animation can still have no effect if its keyframes are absent
+  // from this standalone page. Observe actual computed rotations over a cycle.
+  const rotations = new Set();
+  const rotationStart = performance.now();
+  while (performance.now() - rotationStart < 1100) {
+    rotations.add((await styles(rig, '.rs-save-pulse')).transform);
+    await delay(20);
+  }
+  assert.ok(rotations.size >= 7 && rotations.size <= 8, theme + ' standalone saving has eight rendered rotation frames: ' + [...rotations]);
+  assert.ok(!rotations.has('none'), 'standalone saving keyframes produce a transform');
+  console.log('STUDIO_SAVE_FRAMES ' + theme + ' ' + rotations.size);
   await verifyStandalone(rig, ['.rs-spinner', '.rs-save-pulse']);
   await shot(rig, 'standalone-rig-' + theme + '.png');
   await rig.close();

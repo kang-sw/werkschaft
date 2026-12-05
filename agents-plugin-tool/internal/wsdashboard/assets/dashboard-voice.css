@@ -16,7 +16,7 @@
 .cvox[data-state="recording"]:hover { background: color-mix(in srgb, var(--wb-fail) 88%, var(--wb-fg)); }
 .cvox[data-state="transcribing"] { background: var(--wb-primary); color: var(--wb-primary-fg, #fff); }
 .cvox[data-state="recording"]::after,
-.cvox[data-state="transcribing"]::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; pointer-events: none; opacity: 1;  }
+.cvox[data-state="transcribing"]::after { content: ""; position: absolute; inset: 0; margin: auto; border-radius: 50%; pointer-events: none; opacity: 1; }
 .cvox[data-state="recording"]::after { width: 12px; height: 12px; opacity: 1; background: linear-gradient(currentColor 0 0) 0 50% / 2px 35%, linear-gradient(currentColor 0 0) 50% 50% / 2px 80%, linear-gradient(currentColor 0 0) 100% 50% / 2px 55%; background-repeat: no-repeat; border: 0; border-radius: 0; animation: ws-eq8 var(--T8, 1s) steps(8, end) infinite;}
 .cvox[data-state="transcribing"]::after { width: 12px; height: 12px; opacity: 1; background: var(--ws-sp8); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border: 0; border-radius: 50%; animation: ws-step-rot var(--T8, 1s) steps(8, end) infinite;}
 
