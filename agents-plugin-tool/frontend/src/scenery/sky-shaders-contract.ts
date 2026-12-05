@@ -48,6 +48,8 @@ uniform sampler2D uCloudLayer3;   // near puffs
 uniform sampler2D uCloudShadowMap;
 
 uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
+uniform vec3 uMoonDir;
+uniform vec3 uMoonColor;
 uniform vec3 uSunDir;             // normalized sun direction (+Y up, -Z forward)
 uniform vec4 uWindVec;            // xy: world XZ wind velocity (m/s), z: speed (m/s), w: sim time (s)
 uniform vec4 uGroundFog;          // rgb: linear fog/haze color, w: base aerial density
@@ -125,6 +127,16 @@ vec3 cloudSkyGradient(vec3 d, float mu) {
 
   float ang = length(d - uSunDir);
   col += uCloudSunGlow * (uCloudLook.w * (1.0 - smoothstep(0.0036, 0.0072, ang)));
+
+  // This radiance is composited before the baked layers, so clouds occlude the moon.
+  if (uAtmosphereExt.z > 0.05 && d.y > 0.0) {
+    float moonAng = length(d - uMoonDir);
+    float disc = 1.0 - smoothstep(0.0055, 0.0080, moonAng);
+    float halo = exp(-moonAng * moonAng * 160.0);
+    float visibility = (1.0 - 0.8 * clamp(uAtmosphereExt.y, 0.0, 1.0))
+      * exp(-1.2 * max(uAtmosphereExt.x, 0.0));
+    col += uMoonColor * (2.0 * disc + 0.18 * halo) * visibility;
+  }
 
   // Subtle pinpoint starfield during blue-hour / night (occluded naturally by clouds & horizon mist).
   if (uAtmosphereExt.z > 0.02 && y > 0.03) {
@@ -411,7 +423,7 @@ vec3 skyGrade(vec3 hdr) {
 
 export const SNIPPET_UNIFORMS = [
   'uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap',
-  'uLayerShift', 'uSunDir', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
+  'uLayerShift', 'uSunDir', 'uMoonDir', 'uMoonColor', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
   'uStyleWeights', 'uCloudsEnabled',
   'uCloudZenith', 'uCloudMid', 'uCloudHorizon', 'uCloudHaze', 'uCloudSunColor',
   'uCloudAmbTop', 'uCloudAmbBottom', 'uCloudBounce', 'uCloudSunGlow', 'uCloudLook',
