@@ -91,7 +91,7 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
       IntersectionObserver: function(cb) { callback = cb; this.observe = f => observed.add(f); this.unobserve = f => observed.delete(f); },
       MutationObserver: function(cb) { mutations = cb; this.observe = () => {}; },
     },
-    q: (selector, n) => n ? n.children || [] : [],
+    q: (selector, n) => n ? (n.children || []).filter(child => !child.matches || child.matches(selector)) : [],
     doc: { hidden: false, createElement: node, addEventListener() {} }, shHidden: false,
     frameWins: new Map(),
     frameSizes: new Map(), convoFrame: () => false, convoFrameSwap() {},
@@ -123,6 +123,8 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   }
   active.wbMockupVisible = false;
   const parked = ctx.unmountFrame(active);
+  mutations([{ type: 'childList', removedNodes: [], addedNodes: [parked] }]);
+  assert.equal(parked.wbMockupVisible, false, 'ordinary suspension keeps its offscreen state');
   const detached = { nodeType: 1, isConnected: false, matches: () => false, children: [parked] };
   parked.isConnected = false;
   mutations([{ type: 'childList', removedNodes: [detached], addedNodes: [] }]);
@@ -139,6 +141,7 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   sync.isConnected = true;
   sync.setAttribute('data-mockup-src', '/snapshot/sync.html');
   sync.wbMockupVisible = false;
+  sync.wbMockupDetached = true;
   assert.equal(ctx.mountFrame(sync), sync, 'hydrate does not synchronously restart an offscreen placeholder');
   assert.equal(sync.wbMockupVisible, undefined, 'hydrate refreshes stale visibility state');
   assert.equal(observed.size, 2, 'hydrate observes a placeholder before the mutation microtask');
