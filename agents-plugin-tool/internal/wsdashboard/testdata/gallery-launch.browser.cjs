@@ -372,7 +372,7 @@ async function sceneryAcceptance(browser, done) {
       await page.waitForFunction(()=>document.querySelector('#bgal .gal-plus .gl-scenery-toggle').getAttribute('aria-pressed')==='false');
       assert.equal(await canvas.count(),0); assert.deepEqual(errors,[]); await context.close(); continue;
     }
-    await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats.frames>=1);
+    await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames>=1);
     assert.ok(requests.length>0); assert.equal(await page.evaluate(()=>window.__gl.active),1);
     const frames=()=>canvas.evaluate(el=>{ if(el.getAttribute('data-scenery-frames')!==null) throw new Error('frame attribute must be absent'); return el.__wsSceneryStats.frames; });
     if(mode==='reduced') {
@@ -381,7 +381,7 @@ async function sceneryAcceptance(browser, done) {
       await ticks(page); const settledFrames=await frames();
       await ticks(page); assert.equal(await frames(),settledFrames);
     } else {
-      await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas').__wsSceneryStats.frames>=3);
+      await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames>=3);
       assert.ok((await canvas.screenshot()).length>10000,'nonblank rendered scenery');
       for(const cls of ['gl-card','gl-scenery-pill']) assert.ok(await page.locator('#bgal .gal-plus .'+cls).first().evaluate(el=>{
         const s=getComputedStyle(el),r=el.getBoundingClientRect();return r.width>0&&r.height>0&&s.color!==s.backgroundColor&&s.opacity!=='0';
@@ -406,19 +406,19 @@ async function sceneryAcceptance(browser, done) {
           if(gate==='page-inert')plus.toggleAttribute('inert',paused);
         },{gate,paused});
         await set(true); await ticks(page); const n=await frames(); await ticks(page); assert.equal(await frames(),n,gate+': zero FPS');
-        await set(false); await page.waitForFunction(n=>+document.querySelector('#bgal .gal-plus canvas').__wsSceneryStats.frames>+n,n);
+        await set(false); await page.waitForFunction(n=>+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames>+n,n);
       }
       if(mode==='dark') {
         await tab.emulateMedia({reducedMotion:'reduce'});
         await ticks(page); const nr=await frames(); await ticks(page); assert.equal(await frames(),nr,'live reduced-motion: zero FPS');
         await tab.emulateMedia({reducedMotion:'no-preference'});
-        await page.waitForFunction(n=>+document.querySelector('#bgal .gal-plus canvas').__wsSceneryStats.frames>+n,nr);
+        await page.waitForFunction(n=>+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames>+n,nr);
       }
     }
     await toggle.click(); assert.equal(await canvas.count(),0);
     assert.deepEqual(await page.evaluate(()=>window.__gl),{active:0,lost:1});
     if(mode==='dark') {
-      await toggle.click(); await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats.frames>0);
+      await toggle.click(); await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames>0);
       await canvas.evaluate(el=>el.dispatchEvent(new Event('webglcontextlost',{cancelable:true})));
       await page.waitForFunction(()=>!document.querySelector('#bgal .gal-plus').hasAttribute('data-scenery'));
       assert.equal(await canvas.count(),0);
@@ -428,7 +428,7 @@ async function sceneryAcceptance(browser, done) {
       await page.locator('#conv-tab-add').click();
       const convToggle=page.locator('#conv-plus .gl-scenery-toggle'), convCanvas=page.locator('#conv-plus canvas');
       await convToggle.click();
-      await page.waitForFunction(()=>+document.querySelector('#conv-plus canvas')?.__wsSceneryStats.frames>=3);
+      await page.waitForFunction(()=>+document.querySelector('#conv-plus canvas')?.__wsSceneryStats?.frames>=3);
       const convNode=await convCanvas.elementHandle();
       await page.locator('#conv-sys-group [data-tab-id="main"]').click();
       await ticks(page);
@@ -437,7 +437,7 @@ async function sceneryAcceptance(browser, done) {
       assert.equal(await convCanvas.evaluate(el=>el.__wsSceneryStats.frames),paused,'Conversation main tab pauses hidden scenery');
       await page.locator('#conv-tab-add').click();
       assert.equal(await convCanvas.evaluate((el,old)=>el===old,convNode),true,'Conversation scenery canvas survives tab switches');
-      await page.waitForFunction(n=>+document.querySelector('#conv-plus canvas').__wsSceneryStats.frames>+n,paused);
+      await page.waitForFunction(n=>+document.querySelector('#conv-plus canvas')?.__wsSceneryStats?.frames>+n,paused);
       await convToggle.click();
       assert.equal(await convCanvas.count(),0,'Conversation scenery toggle releases its canvas');
       done.push('Conversation scenery advances, pauses on main, resumes with the same canvas, and disposes');
