@@ -13,12 +13,16 @@ async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true 
     ctx = await b.newContext({ viewport: { width, height }, colorScheme: scheme, locale: 'ko-KR' });
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
   }
-  await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+  await ctx.addCookies([
+    { name: 'ws_dashboard_lang', value: 'ko', url: base },
+    { name: 'ws_dashboard_theme', value: scheme, url: base }
+  ]);
   const tab = await ctx.newPage(), errors = [];
   tab.on('pageerror', e => errors.push(e.message));
   await tab.goto(base + '/s/livesession');
   const frame = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
   await frame.locator('#sbadge:not([hidden])').waitFor();
+  assert.equal(await frame.getAttribute('html', 'data-theme'), scheme, `${scheme}: dashboard theme cookie applied`);
   // First paint serves the agents region as its lazy stub (frame_window.go
   // lazyTree): the island reads its .ag-source, the list comes on open (a
   // pinned island opens at once, so it materializes the list on load).
@@ -91,7 +95,10 @@ const assertGlass = async (frame, scheme, stage) => {
     const surfaces = { island: read('#agisland') };
     if (stageName === 'expanded') {
       const strip = island.classList.contains('agp-has-run') ? '#agcompact' : '#agidle';
-      Object.assign(surfaces, { strip: read(strip), pop: read('#agpop'), header: read('#agpop .agp-hd'), footer: read('#agpop .agfoot') });
+      Object.assign(surfaces, { parent: surfaces.island, strip: read(strip), pop: read('#agpop'), header: read('#agpop .agp-hd'), footer: read('#agpop .agfoot') });
+      delete surfaces.island;
+    } else if (stageName === 'idle') {
+      Object.assign(surfaces, { idle: read('#agidle'), observation: read('#agidle .hud-obs') });
     }
     return surfaces;
   }, stage);
@@ -99,6 +106,7 @@ const assertGlass = async (frame, scheme, stage) => {
     assert(surface, `${scheme} ${stage}: missing ${name} glass surface`);
     assert(alpha(surface.backgroundColor) < 1, `${scheme} ${stage}: ${name} is opaque: ${surface.backgroundColor}`);
     if (name === 'island' || name === 'strip' || name === 'pop') assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: ${name} lacks blur: ${surface.backdropFilter}`);
+    if (name === 'parent') assert.doesNotMatch(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: full parent blurs the conversation column: ${surface.backdropFilter}`);
   }
 };
 const assertModeGlass = async (frame, scheme, mode) => {
@@ -375,11 +383,12 @@ const assertObservationGlass = async (frame, scheme) => {
         assert.equal(idle.color, idle.muted, `${what}: badge uses the muted color`);
         assert.equal((await state(frame)).open, false, `${what}: starts closed`);
         assert.equal((await state(frame)).mode, 'idle', `${what}: empty HUD forest drops to idle pill`);
-        assert.equal(await frame.locator('#agidle .agidle-label').count(), 0);
+        await frame.waitForFunction(() => document.querySelector('#agidle .hud-obs'));
+        await assertGlass(frame, 'dark', 'idle');
         await frame.click('#sbadge');
         const s = await state(frame);
         assert(s.open && s.expanded === 'true', `${what}: zero badge opens the island`);
-        assert(await frame.isVisible('#agpop details[data-key="agent-ended"]'), `${what}: ended agent is accessible`);
+        assert(await frame.isVisible('#agpop details[data-key*="ended"]'), `${what}: ended agent is accessible`);
         fits(s, what);
         await shot(tab, `${what}-1440`);
         await frame.click('#agclose');

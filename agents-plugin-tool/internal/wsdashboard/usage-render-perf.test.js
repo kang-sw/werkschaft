@@ -151,6 +151,7 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
     .replace(/\.d-ov-panel\s*\{[^}]*\}/, '');
   const agentGlass = css => css
     .replace(/\.dgrid \.convo-shell > \.agisland\s*\{[^}]*\}/, '')
+    .replace(/\.dgrid \.convo-shell > \.agisland\[data-mode="full"\]\s*\{[^}]*\}/, '')
     .replace(/\.agisland\[data-mode="full"\]\.agp-has-run > \.agcompact, \.agisland\[data-mode="full"\]:not\(\.agp-has-run\) > \.agidle\s*\{[^}]*\}/, '')
     .replace(/\.agisland\[data-mode="full"\] > \.agpop:not\(\[hidden\]\)\s*\{[^}]*\}/, '')
     .replace(/\.agp-hd\s*\{[^}]*\}/, '')
