@@ -1,5 +1,5 @@
 //! WASAPI endpoint volume; COM interfaces never outlive the calling apartment.
-use crate::audio_duck::{AudioDuckBackend, OutputState};
+use crate::audio_duck::{AudioDuckBackend, DuckError, OutputState};
 use std::ptr;
 use windows::{
     core::{HRESULT, PCWSTR, PWSTR},
@@ -17,14 +17,14 @@ use windows::{
 
 struct Apartment(bool);
 impl Apartment {
-    fn enter() -> Result<Self, ()> {
+    fn enter() -> Result<Self, DuckError> {
         let status = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if status.is_ok() {
             Ok(Self(true))
         } else if status == HRESULT(0x8001_0106_u32 as i32) {
             Ok(Self(false))
         } else {
-            Err(())
+            Err(DuckError::Unavailable)
         }
     }
 }
@@ -41,19 +41,27 @@ impl Drop for EndpointId {
         unsafe { CoTaskMemFree(Some(self.0 .0.cast())) };
     }
 }
-fn enumerator() -> Result<IMMDeviceEnumerator, ()> {
-    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|_| ()) }
-}
-fn device(enumerator: &IMMDeviceEnumerator, id: &str) -> Result<IMMDevice, ()> {
-    let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
-    unsafe { enumerator.GetDevice(PCWSTR(wide.as_ptr())).map_err(|_| ()) }
-}
-fn endpoint(device: &IMMDevice) -> Result<IAudioEndpointVolume, ()> {
+fn enumerator() -> Result<IMMDeviceEnumerator, DuckError> {
     unsafe {
-        if device.GetState().map_err(|_| ())? != DEVICE_STATE_ACTIVE {
-            return Err(());
+        CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|_| DuckError::Unavailable)
+    }
+}
+fn device(enumerator: &IMMDeviceEnumerator, id: &str) -> Result<IMMDevice, DuckError> {
+    let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        enumerator
+            .GetDevice(PCWSTR(wide.as_ptr()))
+            .map_err(|_| DuckError::Unavailable)
+    }
+}
+fn endpoint(device: &IMMDevice) -> Result<IAudioEndpointVolume, DuckError> {
+    unsafe {
+        if device.GetState().map_err(|_| DuckError::Unavailable)? != DEVICE_STATE_ACTIVE {
+            return Err(DuckError::Unavailable);
         }
-        device.Activate(CLSCTX_ALL, None).map_err(|_| ())
+        device
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|_| DuckError::Unavailable)
     }
 }
 fn snapshot(device: &IMMDevice, device_id: String) -> Option<OutputState> {
@@ -89,22 +97,22 @@ impl AudioDuckBackend for WinAudioDuckBackend {
         let device = device(&enumerator().ok()?, device_id).ok()?;
         snapshot(&device, device_id.to_owned())
     }
-    fn set_volume(&self, device_id: &str, volume: f32) -> Result<(), ()> {
+    fn set_volume(&self, device_id: &str, volume: f32) -> Result<(), DuckError> {
         let _apartment = Apartment::enter()?;
         let device = device(&enumerator()?, device_id)?;
         unsafe {
             endpoint(&device)?
                 .SetMasterVolumeLevelScalar(volume, ptr::null())
-                .map_err(|_| ())
+                .map_err(|_| DuckError::Unavailable)
         }
     }
-    fn set_muted(&self, device_id: &str, muted: bool) -> Result<(), ()> {
+    fn set_muted(&self, device_id: &str, muted: bool) -> Result<(), DuckError> {
         let _apartment = Apartment::enter()?;
         let device = device(&enumerator()?, device_id)?;
         unsafe {
             endpoint(&device)?
                 .SetMute(muted, ptr::null())
-                .map_err(|_| ())
+                .map_err(|_| DuckError::Unavailable)
         }
     }
 }
