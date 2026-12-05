@@ -106,7 +106,7 @@
   function clearPanel(sum) {
     if (!sum) return;
     sum.classList.remove('wb-panel-stuck');
-    sum.parentElement.style.removeProperty('--wb-stuck-comp');
+    if (sum.parentElement) sum.parentElement.style.removeProperty('--wb-stuck-comp');
   }
   function readPanels() {
     if (!panelDirty) return;

@@ -110,7 +110,7 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
       const oldBoard = document.getElementById('bcol');
       const oldPill = oldBoard.querySelector('.wb-oq-top > .oq-pill');
       const oldSummary = oldBoard.querySelector('details.entry-panel > summary');
-      oldSummary.closest('details').remove();
+      oldSummary.remove();
       window.wbForm();
       await new Promise(requestAnimationFrame);
       const removedPanelClean = !oldSummary.isConnected && !oldSummary.classList.contains('wb-panel-stuck');
