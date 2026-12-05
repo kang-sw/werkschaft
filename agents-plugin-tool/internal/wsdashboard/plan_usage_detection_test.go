@@ -101,3 +101,49 @@ func TestPlanUsageDetectionForcedRefreshSeesClaudeKeychainChanges(t *testing.T) 
 		t.Fatalf("forced refresh missed external Keychain logout: %+v", entries)
 	}
 }
+
+func TestPlanUsageForcedRefreshRejectsInFlightStaleDetection(t *testing.T) {
+	fk := newFileBackedFakeKeychain(t)
+	s := usageTestStore(t)
+	service := wscred.ClaudeKeychainServiceName(filepath.Join(s.home, ".claude"))
+	maxPayload := []byte(`{"claudeAiOauth":{"accessToken":"fixture-max","subscriptionType":"max"}}`)
+	teamPayload := []byte(`{"claudeAiOauth":{"accessToken":"fixture-team","subscriptionType":"team"}}`)
+	if err := fk.Write(service, maxPayload); err != nil {
+		t.Fatal(err)
+	}
+	if plan, _ := s.detect(); plan != "max" {
+		t.Fatalf("initial plan = %q, want max", plan)
+	}
+	s.mu.Lock()
+	s.detected = usageDetectMemo{}
+	s.mu.Unlock()
+
+	readCaptured := make(chan struct{})
+	releaseRead := make(chan struct{})
+	fk.afterRead = func(serviceName string) {
+		if serviceName != service {
+			return
+		}
+		close(readCaptured)
+		<-releaseRead
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = s.detect()
+	}()
+	<-readCaptured
+	if err := fk.Write(service, teamPayload); err != nil {
+		t.Fatal(err)
+	}
+	s.refresh(context.Background(), true)
+	fk.mu.Lock()
+	fk.afterRead = nil
+	fk.mu.Unlock()
+	close(releaseRead)
+	<-done
+	s.probes.Wait()
+	if plan, _ := s.detect(); plan != "team" {
+		t.Fatalf("in-flight stale detection repopulated %q, want team", plan)
+	}
+}

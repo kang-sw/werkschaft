@@ -423,5 +423,15 @@ func TestClaudeKeychainRestorePreservesConcurrentRotation(t *testing.T) {
 	if raw, err := fk.Read(service); err != nil || !bytes.Equal(raw, v2) {
 		t.Fatalf("concurrent rotated credential was overwritten: got=%q err=%v", raw, err)
 	}
+	fk.beforeWriteIfMissing = nil
+	fk.items[service] = append([]byte(nil), v1...)
+	backup = CaptureSlotCredentialBackup("claude", slotDir)
+	fk.items[service] = []byte("{")
+	if err := backup.RestoreKeychain(); err != nil {
+		t.Fatalf("RestoreKeychain did not repair corrupt item: %v", err)
+	}
+	if raw, err := fk.Read(service); err != nil || !bytes.Equal(raw, v1) {
+		t.Fatalf("corrupt Keychain item was not repaired: got=%q err=%v", raw, err)
+	}
 	backup.Clear()
 }

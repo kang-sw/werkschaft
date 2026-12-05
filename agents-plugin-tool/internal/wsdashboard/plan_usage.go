@@ -86,13 +86,15 @@ type planUsageStore struct {
 	// probing marks the one background probe in flight; probes lets tests and
 	// daemon shutdown wait for it. closed and lifetimeCtx/lifetimeCancel tie
 	// background probes to the owning daemon's lifetime. Guarded by mu.
-	probing        bool
-	probes         sync.WaitGroup
-	lifetimeCtx    context.Context
-	lifetimeCancel context.CancelFunc
-	closed         bool
-	hist           planUsageHistoryMemo
-	codexHist      planUsageHistoryMemo
+	probing                 bool
+	detectionRefreshPending bool
+	detectGeneration        uint64
+	probes                  sync.WaitGroup
+	lifetimeCtx             context.Context
+	lifetimeCancel          context.CancelFunc
+	closed                  bool
+	hist                    planUsageHistoryMemo
+	codexHist               planUsageHistoryMemo
 	// agy state is kept separate from Claude/Codex so plan-usage.json and
 	// plan-usage-history.json stay byte-identical (T0). All fields below
 	// except resolveAgy, agyDebounce, agyTimeout, agyEnv, and now are guarded by mu.
@@ -135,7 +137,8 @@ type planUsageStore struct {
 	readFile func(string) ([]byte, error)
 	// Write seam for all usage files; nil means writePrivateFile.
 	writeFile func(dir, name string, data []byte) error
-	// detected memoizes detect() by the credential files' stats. Guarded by mu.
+	// detected memoizes detect() by the credential files' stats and generation.
+	// Guarded by mu.
 	detected      usageDetectMemo
 	gptSlotID     string
 	claudeSlotID  string
@@ -348,6 +351,7 @@ func (s *planUsageStore) invalidateSlots() {
 	s.syncAgySlotLocked(agyID, agyDir)
 	claudeHarness, claudeActive, gptHarness, gptActive := s.classifyActiveSlotsLocked(active)
 	s.detected = usageDetectMemo{}
+	s.detectGeneration++
 	s.openRouterLastProbe = time.Time{}
 	s.resetWerkOpenAILocked()
 	switched := false
@@ -414,7 +418,9 @@ type usageCredStat struct {
 	modTime int64
 }
 type usageDetectMemo struct {
+	present         bool
 	ok              bool
+	generation      uint64
 	stats           [2]usageCredStat
 	plan            string
 	codex           bool
@@ -751,7 +757,43 @@ func (s *planUsageStore) detect() (claudePlan string, codexLogin bool) {
 	return claudePlan, codexLogin
 }
 
+func (s *planUsageStore) detectCodexLoginFromFile() bool {
+	path := filepath.Join(s.configHome("CODEX_HOME", ".codex"), "auth.json")
+	read := s.readFile
+	if read == nil {
+		read = os.ReadFile
+	}
+	raw, err := read(path)
+	if err != nil {
+		return false
+	}
+	var codex struct {
+		Mode   string `json:"auth_mode"`
+		Tokens *struct {
+			Account string `json:"account_id"`
+		} `json:"tokens"`
+	}
+	if json.Unmarshal(raw, &codex) != nil {
+		return false
+	}
+	return codex.Mode == "chatgpt" || (codex.Mode == "" && codex.Tokens != nil)
+}
+
+func (s *planUsageStore) codexAuthFilePresent() bool {
+	path := filepath.Join(s.configHome("CODEX_HOME", ".codex"), "auth.json")
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 func (s *planUsageStore) detectWithCodexMatch() (claudePlan string, codexLogin bool, codexMatchToken string) {
+	return s.detectWithCodexMatchMode(false, 0)
+}
+
+func (s *planUsageStore) detectWithCodexMatchFresh(generation uint64) (claudePlan string, codexLogin bool, codexMatchToken string) {
+	return s.detectWithCodexMatchMode(true, generation)
+}
+
+func (s *planUsageStore) detectWithCodexMatchMode(fresh bool, expectedGeneration uint64) (claudePlan string, codexLogin bool, codexMatchToken string) {
 	paths := [2]string{
 		// Retained name check: each provider's own credential location, read to learn
 		// whether the provider is signed in (TestPlanUsageCodexHomeSelection).
@@ -774,8 +816,16 @@ func (s *planUsageStore) detectWithCodexMatch() (claudePlan string, codexLogin b
 	}
 	s.mu.Lock()
 	m := s.detected
+	startGeneration := s.detectGeneration
+	pending := s.detectionRefreshPending
 	s.mu.Unlock()
-	if cacheable && m.ok && m.stats == stats {
+	if !fresh && pending {
+		if m.present {
+			return m.plan, m.codex, m.codexMatchToken
+		}
+		return "", s.detectCodexLoginFromFile(), ""
+	}
+	if !fresh && cacheable && m.present && m.ok && m.generation == startGeneration && m.stats == stats {
 		return m.plan, m.codex, m.codexMatchToken
 	}
 	readJSON := func(index int, out any) bool {
@@ -823,12 +873,16 @@ func (s *planUsageStore) detectWithCodexMatch() (claudePlan string, codexLogin b
 	// Stat precedes read, so a replace in between memoizes newer content under
 	// an older stat and costs only one extra read next time.
 	s.mu.Lock()
-	s.detected = usageDetectMemo{
-		ok:              cacheable,
-		stats:           stats,
-		plan:            claudePlan,
-		codex:           codexLogin,
-		codexMatchToken: codexMatchToken,
+	if (!fresh && startGeneration == s.detectGeneration) || (fresh && expectedGeneration == s.detectGeneration) {
+		s.detected = usageDetectMemo{
+			present:         true,
+			ok:              cacheable,
+			generation:      s.detectGeneration,
+			stats:           stats,
+			plan:            claudePlan,
+			codex:           codexLogin,
+			codexMatchToken: codexMatchToken,
+		}
 	}
 	s.mu.Unlock()
 	return

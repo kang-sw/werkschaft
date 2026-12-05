@@ -425,8 +425,8 @@ func (b *SlotCredentialBackup) Clear() {
 }
 
 // RestoreKeychain inserts a backed-up Keychain credential payload when the
-// captured service is absent. A concurrent valid credential wins the atomic
-// insert and is preserved; RestoreKeychain never overwrites it.
+// captured service is absent, or repairs an existing non-ready item after a
+// live re-read. A concurrent valid credential wins and is preserved.
 func (b *SlotCredentialBackup) RestoreKeychain() error {
 	if b == nil || b.KeychainService == "" || len(b.keychainBytes) == 0 {
 		return nil
@@ -435,12 +435,14 @@ func (b *SlotCredentialBackup) RestoreKeychain() error {
 	if kc == nil {
 		return errClaudeKeychainUnavailable
 	}
+	existingNonReady := false
 	if raw, err := kc.Read(b.KeychainService); err == nil {
 		status, _, _ := parseClaudeCredentialPayload(raw)
 		clear(raw)
 		if status == ClaudeSlotAuthReady {
 			return nil
 		}
+		existingNonReady = true
 	} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errClaudeKeychainUnavailable) {
 		return err
 	}
@@ -455,6 +457,12 @@ func (b *SlotCredentialBackup) RestoreKeychain() error {
 			clear(raw)
 			if status == ClaudeSlotAuthReady {
 				return nil
+			}
+			if existingNonReady {
+				// The original item was present but non-ready. Repair it only
+				// after the post-insert-conflict re-read confirmed that no valid
+				// concurrent rotation won the race.
+				return kc.Write(b.KeychainService, b.keychainBytes)
 			}
 		}
 		return err

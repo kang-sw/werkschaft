@@ -38,10 +38,9 @@ func (s *planUsageStore) refresh(ctx context.Context, force bool) {
 	if force {
 		// A forced viewer refresh is the explicit boundary for external account
 		// changes. Keychain-backed Claude slots have no file stat to invalidate
-		// their memo, so discard the detection result before entries() reads it.
-		s.mu.Lock()
-		s.detected = usageDetectMemo{}
-		s.mu.Unlock()
+		// their memo, so refresh detection in the background and keep the
+		// interactive response on its last known value.
+		s.scheduleDetectionRefresh()
 	}
 	// Popover refreshes (force) and agy activity both reach refreshAgy. Neither
 	// runs the agy probe inline or from ordinary page polls or visibility changes.
@@ -80,6 +79,44 @@ func (s *planUsageStore) refresh(ctx context.Context, force bool) {
 	}()
 }
 
+func (s *planUsageStore) scheduleDetectionRefresh() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.detectGeneration++
+	if s.detectionRefreshPending {
+		s.mu.Unlock()
+		return
+	}
+	s.detectionRefreshPending = true
+	s.probes.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.probes.Done()
+		for {
+			s.mu.Lock()
+			generation := s.detectGeneration
+			s.mu.Unlock()
+			s.detectWithCodexMatchFresh(generation)
+			s.mu.Lock()
+			if generation == s.detectGeneration || s.closed {
+				current := !s.closed
+				s.detectionRefreshPending = false
+				s.mu.Unlock()
+				if current {
+					// Detection must publish before OpenAI matching decides
+					// whether its fallback probe is needed.
+					s.refreshWerkOpenAI()
+				}
+				return
+			}
+			s.mu.Unlock()
+		}
+	}()
+}
+
 func (s *planUsageStore) query(ctx context.Context, force bool) {
 	s.queryMu.Lock()
 	defer s.queryMu.Unlock()
@@ -87,6 +124,15 @@ func (s *planUsageStore) query(ctx context.Context, force bool) {
 		return
 	}
 	_, codex := s.detect()
+	s.mu.Lock()
+	detectionPending := s.detectionRefreshPending
+	if detectionPending && !codex && s.codexAuthFilePresent() {
+		// Do not reread auth.json while the generation-guarded detector is
+		// already refreshing it. A cached Codex entry remains probe-eligible;
+		// the detector publishes the authoritative result for the next request.
+		codex = s.gpt.AsOf != 0 || s.gpt.Status != "" || len(s.gpt.Windows) > 0
+	}
+	s.mu.Unlock()
 	if !codex {
 		return
 	}

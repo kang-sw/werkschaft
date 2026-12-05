@@ -25,6 +25,7 @@ import (
 type fileBackedFakeKeychain struct {
 	mu                   sync.Mutex
 	path                 string
+	afterRead            func(string)
 	beforeWriteIfMissing func()
 }
 
@@ -60,13 +61,21 @@ func (f *fileBackedFakeKeychain) saveLocked(m map[string]string) error {
 
 func (f *fileBackedFakeKeychain) Read(service string) ([]byte, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	m := f.loadLocked()
 	v, ok := m[service]
+	var out []byte
+	if ok {
+		out = []byte(v)
+	}
+	afterRead := f.afterRead
+	f.mu.Unlock()
+	if afterRead != nil {
+		afterRead(service)
+	}
 	if !ok {
 		return nil, fs.ErrNotExist
 	}
-	return []byte(v), nil
+	return out, nil
 }
 
 func (f *fileBackedFakeKeychain) Write(service string, payload []byte) error {
