@@ -496,7 +496,14 @@
       "registered_at": "2026-12-04T07:25:08Z"
     },
     "261205-feat-8fps-digital-spinner-and-motion-system": {
-      "registered_at": "2026-12-05T02:04:47Z"
+      "registered_at": "2026-12-05T02:04:47Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T02:21:43Z"
+      }
     },
     "261205-feat-board-unified-note-popup-and-voice-provenance": {
       "registered_at": "2026-12-04T22:03:48Z",
