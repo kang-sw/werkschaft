@@ -222,7 +222,7 @@
     });
     if (opts.button && typeof hub.win.WsVoicePTT.attachMicPointerPTT === "function") {
       field.micPTT = hub.win.WsVoicePTT.attachMicPointerPTT({
-        button: opts.button, window: hub.win,
+        button: opts.button, document: doc, window: hub.win,
         canStart: function () {
           var state = hub.controller.getState();
           return (state === "idle" || state === "error") && !!hub.controller.getResolvedBackend();

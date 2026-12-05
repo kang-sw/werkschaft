@@ -251,14 +251,45 @@ function makeFakeDom() {
   FakeNode.prototype.addEventListener = function (t, fn, opts) { addL(this._listeners, t, fn, opts); };
   FakeNode.prototype.removeEventListener = function (t, fn) { remL(this._listeners, t, fn); };
   FakeNode.prototype.listenerCount = function (t) { return (this._listeners[t] || []).length; };
+  function captureOf(opts) { return opts === true || !!(opts && opts.capture); }
+  function invokeListeners(list, capture, ev) {
+    for (var i = 0; i < list.length; i++) {
+      if (capture !== null && captureOf(list[i].opts) !== capture) continue;
+      list[i].fn(ev);
+      if (ev.immediatePropagationStopped) return false;
+    }
+    return true;
+  }
+  function invokeMap(map, type, capture, ev) {
+    return invokeListeners((map[type] || []).slice(), capture, ev);
+  }
+  function dispatchNode(node, type, ev) {
+    var path = [], cur = node;
+    while (cur) { path.push(cur); cur = cur.parentNode; }
+    if (!invokeMap(winListeners, type, true, ev) || ev.propagationStopped) return;
+    if (!invokeMap(docListeners, type, true, ev) || ev.propagationStopped) return;
+    for (var i = path.length - 1; i > 0; i--) {
+      if (!invokeListeners((path[i]._listeners[type] || []).slice(), true, ev) || ev.propagationStopped) return;
+    }
+    if (!invokeListeners((path[0]._listeners[type] || []).slice(), null, ev)) return;
+    if (ev.propagationStopped) return;
+    for (var j = 1; j < path.length; j++) {
+      if (!invokeListeners((path[j]._listeners[type] || []).slice(), false, ev) || ev.propagationStopped) return;
+    }
+    if (!invokeMap(docListeners, type, false, ev) || ev.propagationStopped) return;
+    invokeMap(winListeners, type, false, ev);
+  }
   FakeNode.prototype.dispatch = function (t, ev) {
     ev = ev || {};
     ev.type = t;
     if (!ev.target) ev.target = this;
     if (!ev.preventDefault) ev.preventDefault = function () { ev.defaultPrevented = true; };
     if (!ev.stopPropagation) ev.stopPropagation = function () { ev.propagationStopped = true; };
-    fireL(this._listeners, t, ev);
-    if (this.parentNode) this.parentNode.dispatch(t, ev);
+    if (!ev.stopImmediatePropagation) ev.stopImmediatePropagation = function () {
+      ev.immediatePropagationStopped = true;
+      ev.propagationStopped = true;
+    };
+    dispatchNode(this, t, ev);
   };
   FakeNode.prototype.focus = function () { this.ownerDocument.activeElement = this; };
   FakeNode.prototype.setSelectionRange = function (a, b) { this.selectionStart = a; this.selectionEnd = b; this._sel = [a, b]; };
@@ -494,6 +525,8 @@ const boardPopupNodeCases = `
   // 4. Outside-click protection & exemptions
   var outsideEl = doc.createElement("div");
   outsideEl.className = "board-bg";
+  var outsideClicks = 0;
+  outsideEl.addEventListener("click", function () { outsideClicks++; });
   doc.body.appendChild(outsideEl);
   doc.dispatchDoc("pointerdown", { target: outsideEl });
   assertEq("outside click keeps open", a.isOpen(), true);
@@ -587,11 +620,12 @@ const boardPopupNodeCases = `
   assertEq("pointer hold starts voice", mockVoiceState, "recording");
   a.setValue("pointer draft");
   a.getElement().querySelector(".bpc-close").classList.remove("is-nudge");
-  doc.dispatchDoc("pointerdown", { target: outsideEl });
+  outsideEl.dispatch("pointerdown");
   assertEq("away pointerdown is ignored while mic is held", a.getElement().querySelector(".bpc-close").classList.contains("is-nudge"), false);
   win.dispatchWin("pointerup", { pointerId: 7 });
   outsideEl.dispatch("click", { detail: 1 });
-  assertEq("outside release keeps popup and draft", a.isOpen() && a.getValue() === "pointer draft", true);
+  assertEq("outside release keeps popup and draft", a.isOpen() && a.currentTarget().key === "topic:One" && a.getValue() === "pointer draft", true);
+  assertEq("outside trailing click is swallowed", outsideClicks, 0);
   pointerMic.dispatch("click", { detail: 1 });
   assertEq("pointer trailing click does not toggle", mockVoiceState === "transcribing" || mockVoiceState === "idle", true);
   a.cancelVoice({ discardLast: false });
