@@ -1,10 +1,8 @@
 // Run by TestCompanionNarrowEntryBrowser.
-// Below 1600px the rail companion slot is hidden, so the Variant A entry
-// floats bottom-left (top-right below 1100px): it must be visible there, never cover the topbar, the composer or
-// its send button (desktop 1280x800, tablet 768x1024 and mobile 390x844), open
-// the Companion Messenger inside the viewport with zero console/page errors,
-// and stay available on a wide viewport whenever no VRM is docked, with the
-// rail showing or collapsed.
+// The entry uses the persistent wide rail footer, and the existing top
+// placement for overlay drawers and collapsed rails. It must clear the
+// composer and controls at desktop, tablet and phone sizes, preserve symmetric
+// composer geometry in both themes, and open a usable Companion Messenger.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -78,9 +76,10 @@ const [base, shots] = process.argv.slice(2);
         brainSrc: pop?.querySelector('iframe.ws-cm-frame')?.getAttribute('src') || '',
         popupBox: pbox,
         place: entry.closest('.ws-companion-entry')?.dataset.place || '',
-        // The companion-entry message: the frame insets its composer while the entry floats.
+        // Entry visibility and placement must never inset the composer.
         insetAttr: inner.documentElement.hasAttribute('data-companion-entry-float'),
-        composerMargin: (() => { const c = inner.querySelector('.composer'); return c ? getComputedStyle(c).marginLeft : ''; })(),
+        composerMargins: (() => { const c = inner.querySelector('.composer'); const s = c && getComputedStyle(c); return s ? [s.marginLeft, s.marginRight] : []; })(),
+        composerBox: rect(inner.querySelector('.composer')),
         guarded
       };
     });
@@ -93,13 +92,12 @@ const [base, shots] = process.argv.slice(2);
         label + ': the composer and its send button were measured');
     };
     const assertInset = (p, label) => {
-      const float = p.place === 'float';
-      assert.equal(p.insetAttr, float, label + ': the frame composer inset follows the float place (' + p.place + ')');
-      assert.equal(p.composerMargin, float ? '52px' : '0px', label + ': composer margin-left');
+      assert.equal(p.insetAttr, false, label + ': no obsolete composer inset attribute');
+      assert.equal(p.composerMargins[0], p.composerMargins[1], label + ': composer margins remain symmetric');
     };
     const assertInside = (p, label) => {
       const b = p.entryBox;
-      assert.ok(b.left >= 0 && b.top >= 0 && b.right <= p.width && b.bottom <= p.height, label + ': entry sits inside the viewport');
+      assert.ok(b.left >= 0 && b.top >= 0 && b.right <= p.width && b.bottom <= p.height, label + ': entry sits inside the viewport ' + JSON.stringify(b));
     };
     // The entry is the real hit target: elementFromPoint at its center is the entry itself.
     const assertReachable = async label => {
@@ -134,23 +132,52 @@ const [base, shots] = process.argv.slice(2);
       return { ...open, covered };
     };
 
+    // Hiding the entry reserves no composer space in either theme.
+    const checkThemes = async () => {
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate(theme => {
+          document.documentElement.setAttribute('data-theme', theme);
+          document.querySelector('.sframe.on').contentDocument.documentElement.setAttribute('data-theme', theme);
+        }, theme);
+        const shown = await probe();
+        assertInside(shown, theme);
+        assertClear(shown, theme);
+        await page.evaluate(() => document.querySelector('.ws-companion-entry').style.display = 'none');
+        const hidden = await probe();
+        assert.deepEqual(hidden.composerBox, shown.composerBox, theme + ': hiding entry leaves composer edges unchanged');
+        assertInset(shown, theme + ' entry shown');
+        assertInset(hidden, theme + ' entry hidden');
+        await page.evaluate(() => document.querySelector('.ws-companion-entry').style.removeProperty('display'));
+      }
+    };
+    await checkThemes();
+
     // 1280x800: the original narrow-rail check.
     const narrow = await probe();
-    assert.equal(narrow.slotDisplay, 'none', 'rail companion slot is hidden below 1600px');
+    assert.equal(narrow.slotDisplay, 'none', 'closed drawer reserves no entry footer');
     assert.equal(narrow.entryDisplay, 'grid', 'narrow entry is shown below 1600px');
     assert.equal(narrow.entryBorder, '0px', 'entry is borderless');
     assert.ok(narrow.entryBox.width >= 32 && narrow.entryBox.height >= 32, 'entry is a usable tap target');
     assertInside(narrow, '1280x800');
     assertClear(narrow, '1280x800');
-    assert.equal(narrow.place, 'float', '1280x800: the entry floats');
+    assert.equal(narrow.place, 'top', '1280x800 closed drawer: entry uses top chrome');
     assertInset(narrow, '1280x800');
     assert.ok(narrow.label, 'entry has a localized label');
     assert.equal(narrow.popupOpen, false);
     await shot('narrow-entry-closed');
     const open = await openAndClose('1280x800', narrow);
     assert.equal(open.covered, false, '1280x800: popup anchors above the entry without covering it');
-    assert.ok(open.popupBox.bottom <= open.entryBox.top, '1280x800: the popup opens above the bottom-left entry');
-    assert.ok(narrow.entryBox.left <= 13 && narrow.height - narrow.entryBox.bottom >= 39, '1280x800: the entry floats bottom-left above #shell-bottom ' + JSON.stringify(narrow.entryBox));
+
+    await page.evaluate(() => document.documentElement.classList.add('rail-open'));
+    await page.waitForTimeout(300);
+    const drawer = await probe();
+    assert.equal(drawer.place, 'top', '1280x800 open drawer: entry uses top chrome');
+    assertInside(drawer, '1280x800 open drawer');
+    assertClear(drawer, '1280x800 open drawer');
+    await assertReachable('1280x800 open drawer');
+    await checkThemes();
+    await page.evaluate(() => document.documentElement.classList.remove('rail-open'));
+    await page.waitForTimeout(300);
 
     // 768x1024 and 390x844: the one-column layout puts the full-width composer
     // above the bottom bar; the entry must clear it, the topbar and the drawer handles.
@@ -167,6 +194,7 @@ const [base, shots] = process.argv.slice(2);
       assert.equal(p.place, 'top', label + ': the entry sits top-right');
       assertInset(p, label);
       await assertReachable(label);
+      await checkThemes();
       await shot('narrow-entry-' + label + '-closed');
       small[label] = { entryBox: p.entryBox, popupBox: (await openAndClose(label, p)).popupBox };
     }
@@ -184,15 +212,17 @@ const [base, shots] = process.argv.slice(2);
     assert.equal(wide.place, 'rail', '1680x900 no VRM: the entry rides the rail footer');
     assertInset(wide, '1680x900 no VRM');
     await assertReachable('1680x900 no VRM');
+    await checkThemes();
     await page.evaluate(() => document.documentElement.setAttribute('data-rail-collapsed', 'true'));
     await page.waitForTimeout(300);
     const collapsed = await probe();
     assert.equal(collapsed.entryDisplay, 'grid', '1680x900 collapsed rail: entry is visible');
     assertInside(collapsed, '1680x900 collapsed');
     assertClear(collapsed, '1680x900 collapsed');
-    assert.equal(collapsed.place, 'float', '1680x900 collapsed: the entry floats');
+    assert.equal(collapsed.place, 'top', '1680x900 collapsed: entry uses top chrome');
     assertInset(collapsed, '1680x900 collapsed');
     await assertReachable('1680x900 collapsed');
+    await checkThemes();
     await shot('narrow-entry-1680-collapsed');
     await openAndClose('1680x900 collapsed', collapsed);
 

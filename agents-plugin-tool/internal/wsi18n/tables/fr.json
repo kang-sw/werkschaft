@@ -1049,8 +1049,6 @@
   "js.edge.cluster.aria": "Activité des sous-agents : {0}, {1}",
   "js.edge.events.one": "1 événement",
   "js.edge.events.other": "{0} événements",
-  "js.edge.optb.agents.one": "1 agent",
-  "js.edge.optb.agents.other": "{0} agents",
   "js.edge.pending": "Lancement en attente",
   "js.edge.pop.hint.expand": "Cliquer sur le badge pour déplier le tour",
   "js.edge.pop.hint.jump": "Cliquer sur un agent pour l'ouvrir dans le HUD",

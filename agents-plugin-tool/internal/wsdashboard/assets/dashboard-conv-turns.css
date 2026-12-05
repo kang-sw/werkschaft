@@ -314,7 +314,7 @@
 .wbc-time { font-size: 11px; opacity: .78; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wbc-chev { display: inline-flex; align-items: center; justify-content: center; color: var(--wb-muted-fg); opacity: .55; transform: rotate(-90deg); transition: transform .15s ease, opacity .12s ease; }
 .wb-turn-cluster[aria-expanded="true"] .wbc-chev { transform: rotate(0deg); opacity: .88; }
-.d-turn[data-wb-cluster-open], .turn-plain-host[data-wb-cluster-open] > .d-turn, .mailline[data-wb-cluster-open], .mail-block[data-wb-cluster-open], .mail-notification[data-wb-cluster-open] { margin-left: 15px; padding-left: 8px; box-shadow: inset 2px 0 0 color-mix(in srgb, var(--wb-line) 85%, transparent); }
+.d-turn[data-wb-cluster-open], .turn-plain-host[data-wb-cluster-open] > .d-turn, .mailline[data-wb-cluster-open], .mail-block[data-wb-cluster-open], .mail-notification[data-wb-cluster-open] { margin-inline: 8px; padding-inline: 8px; box-shadow: inset 2px 0 0 color-mix(in srgb, var(--wb-line) 85%, transparent); }
 @media (prefers-reduced-motion: reduce) {
   .wb-turn-cluster, .wbc-chev { transition: none; }
 }

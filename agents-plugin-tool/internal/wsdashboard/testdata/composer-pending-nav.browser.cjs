@@ -33,6 +33,7 @@ const [base] = process.argv.slice(2);
     assert.equal(await ansCap.evaluate(el => getComputedStyle(el).cursor), 'pointer');
 
     // 2. Pending inline topic-note capsule gets data-wb-topic / data-wb-nav.
+    await page.locator(`#${alphaTopic} button.wb-tbar-toggle`).click();
     await page.locator(`#${alphaTopic} button.tnote-toggle`).click();
     const tnoteEditor = page.locator(`#${alphaTopic} textarea.tnote + .wsc-editor`);
     await tnoteEditor.waitFor({ state: 'visible' });

@@ -1049,8 +1049,6 @@
   "js.edge.cluster.aria": "Subagent activity: {0}, {1}",
   "js.edge.events.one": "1 event",
   "js.edge.events.other": "{0} events",
-  "js.edge.optb.agents.one": "1 agent",
-  "js.edge.optb.agents.other": "{0} agents",
   "js.edge.pending": "Pending spawn",
   "js.edge.pop.hint.expand": "Click badge to expand turn",
   "js.edge.pop.hint.jump": "Click an agent to open in HUD",

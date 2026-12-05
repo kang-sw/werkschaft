@@ -5,9 +5,8 @@
    and the avatar stage's fallback. data-place picks where it rides:
    rail  - a ~58px footer inside #rail-companion-slot, icon aligned left with a
            hover-revealed settings gear beside it;
-   float - bottom-left above the 26px #shell-bottom (collapsed rail, or
-           1100-1599px where the rail is a drawer);
-   top   - top-right under the topbar below 1100px, clear of the rail
+   top   - top-right under the topbar when no persistent rail is visible,
+           clear of the rail
            hamburger (top-left) and the full-width composer (bottom). */
 .ws-companion-entry {
   position: fixed;
@@ -19,10 +18,6 @@
 }
 .ws-companion-entry[data-place="hidden"],
 .ws-companion-entry[data-place="hidden"] .ws-companion-narrow-entry { display: none; }
-.ws-companion-entry[data-place="float"] {
-  left: max(12px, env(safe-area-inset-left));
-  bottom: calc(40px + env(safe-area-inset-bottom));
-}
 .ws-companion-entry[data-place="top"] {
   top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + 8px + env(safe-area-inset-top));
   right: max(12px, env(safe-area-inset-right));
@@ -39,7 +34,6 @@
   bottom: 8px;
   z-index: auto;
 }
-.ws-companion-entry[data-place="float"] .ws-companion-entry-gear,
 .ws-companion-entry[data-place="top"] .ws-companion-entry-gear { display: none; }
 
 /* The 44px circular Material Blue icon. */

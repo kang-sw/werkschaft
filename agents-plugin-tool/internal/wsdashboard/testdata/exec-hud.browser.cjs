@@ -27,6 +27,17 @@ async function openPage(browser, { lang, scheme, width = 1280, reduced = false, 
     window.__xhTicks = [];
     window.setInterval = function (fn, ms, ...rest) { if (ms === 1000 && String(fn).includes('xhRender')) window.__xhTicks.push(fn); return si.call(this, fn, ms, ...rest); };
   });
+  // Layout scenarios own synthetic badge neighbors. Keep the real HUD observers
+  // on their stand-ins while live status code continues updating its cached nodes.
+  await ctx.addInitScript(() => {
+    window.__hudBadgeObservers = [];
+    const observe = ResizeObserver.prototype.observe;
+    ResizeObserver.prototype.observe = function (target, options) {
+      if (['ibadge', 'sbadge', 'bgbadge'].includes(target.id))
+        window.__hudBadgeObservers.push({ observer: this, target });
+      return observe.call(this, target, options);
+    };
+  });
   const page = await ctx.newPage();
   const errors = [], requests = [];
   page.on('pageerror', e => { errors.push('pageerror: ' + e.message); console.error('PAGE ERROR:', e.message); });
@@ -65,14 +76,30 @@ async function setJobs(view, jobs) {
   await post('/bump');
 }
 async function fakeBadges(view, o = {}) {
-  await view.evaluate(o => {
-    const sb = document.getElementById('sbadge'), ib = document.getElementById('ibadge'), bg = document.getElementById('bgbadge');
-    sb.hidden = !o.sub; if (o.sub) { sb.classList.remove('idle'); sb.querySelector('.slabel').textContent = o.sub; }
+  await view.evaluate(async o => {
+    const fixtureBadge = id => {
+      let el = document.getElementById(id);
+      if (!el.hasAttribute('data-hud-fixture')) {
+        const clone = el.cloneNode(true);
+        clone.setAttribute('data-hud-fixture', '1');
+        el.replaceWith(clone);
+        for (const entry of window.__hudBadgeObservers)
+          if (entry.target === el) entry.observer.observe(clone);
+        el = clone;
+      }
+      return el;
+    };
+    const sb = fixtureBadge('sbadge'), ib = fixtureBadge('ibadge'), bg = fixtureBadge('bgbadge');
+    sb.hidden = !o.sub;
+    if (o.sub) { sb.classList.remove('idle'); sb.querySelector('.slabel').textContent = o.sub; }
     ib.hidden = !o.ib;
-    bg.hidden = !o.bg; if (o.bg) bg.querySelector('.blabel').textContent = o.bg;
+    bg.hidden = !o.bg;
+    if (o.bg) bg.querySelector('.blabel').textContent = o.bg;
+    // ResizeObserver invokes the production fitter before the following paint.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }, o);
-  await sleep(120);
 }
+
 async function metrics(view) {
   return view.evaluate(() => {
     const m = id => { const e = document.getElementById(id), b = e.getBoundingClientRect(); return { w: Math.round(b.width * 10) / 10, h: Math.round(b.height * 10) / 10, l: b.left, r: b.right, vis: !e.hidden, clipped: e.scrollWidth > e.clientWidth + 0.5 }; };

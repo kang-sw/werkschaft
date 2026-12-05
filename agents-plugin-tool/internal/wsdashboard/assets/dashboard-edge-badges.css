@@ -1,112 +1,51 @@
-/* Left-edge subagent activity badges, Option B whiteboard-only condensation,
-   fixed body-portal summary popover, and compositor-only #agisland sync pulse.
-   Class prefixes: d-edge-*, d-optb-* (never collide with board/tracker styles). */
+/* Inline header activity controls; body-portal details stay outside clipping cards. */
+:root[data-compact="1"] .d-edge-cluster { display: none !important; }
 
-/* Ordinary tracks reclaim the former 44px gutter. Decorated tracks retain only
-   the inset their seam pins need inside the conversation scrollport. */
-:root:not([data-compact="1"]) .convo .conv,
-:root:not([data-compact="1"]) .convo .apbox {
-  padding-left: 4px;
-}
-:root:not([data-compact="1"]) .convo :is(.conv, .apbox):has(.d-edge-cluster) { padding-left: 28px; }
-/* Insets only cover the widest visible seam decoration in each message track. */
-:root:not([data-compact="1"]) .convo .conv:has(.d-edge-has-agents .d-edge-mail-pill) { padding-left: 36px; }
-:root:not([data-compact="1"]) .convo .conv:has(.d-edge-pair) { padding-left: 38px; }
-:root:not([data-compact="1"]) .convo .conv:has(.d-edge-has-agents .d-edge-pair):has(.d-edge-has-agents .d-edge-mail-pill) { padding-left: 48px; }
-.d-edge-row-wrap { position: relative; min-width: 0; }
-.d-edge-row-wrap > .au-tools { margin: 0; }
-.d-edge-row-wrap > .d-edge-anchor { position: absolute; top: 0; left: 0; margin: 0; }
-
-/* Complete suppression under compact mode */
-:root[data-compact="1"] .d-edge-track,
-:root[data-compact="1"] .d-edge-anchor,
-:root[data-compact="1"] .d-optb-inline-strip {
-  display: none !important;
-}
-
-/* ===== Pure CSS sticky left-edge anchors (zero JS scroll listeners) ===== */
-:root:not([data-compact="1"]) .d-edge-host {
-  position: relative;
-}
-
-:root:not([data-compact="1"]) .apcard.d-edge-host {
-  overflow: visible;
-}
-
-:root:not([data-compact="1"]) [data-wb-cluster-open].d-edge-host {
-  --d-edge-indent: 15px;
-}
-
-:root:not([data-compact="1"]) .d-turn > .d-turn-drawer {
-  --d-edge-indent: 0px;
-  --d-edge-drawer-indent: 31px;
-}
-
-:root:not([data-compact="1"]) .d-turn[data-wb-cluster-open] > .d-turn-drawer,
-:root:not([data-compact="1"]) .turn-plain-host[data-wb-cluster-open] > .d-turn > .d-turn-drawer {
-  --d-edge-cluster-indent: 23px;
-}
-
-.d-edge-track {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: calc(100% - 4px);
-  pointer-events: none;
-  z-index: 2;
-}
-
-.d-edge-track:hover,
-.d-edge-track:focus-within {
-  z-index: 7;
-}
-
-.d-edge-sticky {
-  position: sticky;
-  top: 10px;
+/* Badge controls keep their intrinsic width; header text can yield on narrow tracks. */
+.d-edge-header {
   display: flex;
-  align-items: flex-start;
-
-  padding-top: 6px;
-  pointer-events: none;
-}
-
-/* Zero-height siblings share the message track with the strip, outside closed details. */
-.d-edge-anchor.d-edge-sibling {
-  position: relative;
-  align-self: stretch;
-  width: 0;
-  height: 0;
-  margin: 0;
-  padding: 0;
-  overflow: visible;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.d-edge-anchor.d-edge-sibling:hover,
-.d-edge-anchor.d-edge-sibling:focus-within {
-  z-index: 7;
-}
-
-.d-edge-sibling-pin {
-  position: absolute;
-  top: 17px;
-  right: calc(100% - 4px);
-  transform: translateY(-50%);
-  display: inline-flex;
   align-items: center;
-  pointer-events: none;
+  gap: 6px;
+  min-width: 0;
 }
+.d-edge-header > .d-edge-cluster { flex: none; margin-inline-start: auto; }
+.d-edge-header > .d-turn-head { flex: 0 1 auto; min-width: 0; }
+.d-edge-header > .d-turn-tok { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+:root:not([data-compact="1"]) .d-turn > summary.d-turn-sum {
+  box-sizing: border-box;
+  min-height: 34px;
+}
+.wb-turn-cluster { display: flex; align-items: center; }
+.wbc-toggle {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wbc-toggle:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; border-radius: 5px; }
+.wbc-toggle > .wbc-main { flex: 1 1 auto; }
+.wbc-toggle > .wbc-time, .wbc-toggle > .wbc-chev { flex: none; }
 
 /* ===== Badge cluster & rounded-square harness emblems ===== */
 .d-edge-cluster {
   position: relative;
+  flex: none;
+  align-self: center;
+  box-sizing: border-box;
+  min-height: 24px;
+  padding: 3px;
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 0;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -115,14 +54,14 @@
   cursor: pointer;
   color: inherit;
   font: inherit;
-  transition: transform .14s ease, box-shadow .15s ease, background-color .14s ease;
+  transition: background-color .14s ease;
 }
 
 .d-edge-cluster:hover,
 .d-edge-cluster:focus-visible,
 .d-edge-cluster[aria-expanded="true"] {
   background: var(--wb-card);
-  box-shadow: var(--wb-shadow-hi), 0 0 0 1.5px color-mix(in srgb, #facc15 76%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
 
   outline: none;
 }
@@ -176,7 +115,7 @@
 .d-edge-badge[data-state="failed"]::after {
   content: "";
   position: absolute;
-  inset: -1.5px;
+  inset: 0;
   border-radius: 5.5px;
   box-shadow: 0 0 0 1.5px var(--wb-fail);
 }
@@ -185,8 +124,8 @@
 .d-edge-badge[data-state="tool"]::after {
   content: "";
   position: absolute;
-  right: -2px;
-  bottom: -2px;
+  right: 0;
+  top: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -197,8 +136,8 @@
 .d-edge-badge[data-state="permission"]::after {
   content: "";
   position: absolute;
-  right: -2px;
-  bottom: -2px;
+  right: 0;
+  top: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -206,55 +145,32 @@
   border: 1px solid var(--wb-card);
 }
 
-.d-edge-plus {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  padding: 0 4px;
-  min-width: 15px;
-  height: 13px;
-  border-radius: 999px;
-  background: var(--wb-primary);
-  color: #0e1320;
-  font-size: 9px;
-  font-weight: 900;
-  line-height: 13px;
-  text-align: center;
-  box-shadow: 0 0 0 1.5px var(--wb-card);
-  font-variant-numeric: tabular-nums;
+.d-edge-badge[data-lifecycle="idle-report"] {
+  background: var(--wb-wash);
+  color: var(--wb-muted-fg);
+  box-shadow: inset 0 0 0 1px var(--wb-line);
+  opacity: .88;
 }
-
-.d-edge-act {
-  position: absolute;
-  left: -4px;
-  bottom: -5px;
-  width: 13px;
-  height: 13px;
+.d-edge-plus {
+  padding: 0 3px;
   border-radius: 999px;
+  color: var(--wb-primary);
+  font: 800 9px/18px var(--wb-mono);
+}
+.d-edge-mail-pill { display: inline-flex; gap: 1px; border-radius: 4px; overflow: hidden; }
+.d-edge-mail-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 8.5px;
-  font-weight: 900;
-  line-height: 1;
-  background: var(--wb-muted);
-  color: var(--wb-fg);
-  box-shadow: 0 0 0 1.5px var(--wb-card);
+  height: 18px;
+  min-width: 20px;
+  padding: 0 3px;
+  font: 800 9px/1 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-
-.d-edge-act[data-act="spawn"] { background: var(--wb-primary); color: #0e1320; }
-.d-edge-act[data-act="send"]  { background: #b794f6; color: #120b24; }
-.d-edge-act[data-act="recv"]  { background: var(--wb-ok); color: #092014; }
-.d-edge-act[data-act="fail"]  { background: var(--wb-fail); color: #1f0708; }
-
-/* ===== Option B inline condensation (strictly whiteboard-only, non-compact) ===== */
-/* Normal mode, .mailline, article.mail-block, and .wbupdate remain 100% untouched. */
-.d-optb-inline-strip {
-  display: none;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
+.d-edge-mail-count[data-act="recv"] { background: color-mix(in srgb, var(--wb-ok) 20%, var(--wb-card)); color: var(--wb-ok); }
+.d-edge-mail-count[data-act="send"] { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card)); color: var(--wb-primary); }
 
 :root[data-wb-only]:not([data-compact="1"]) .wb-turn-cluster[aria-expanded="false"] {
   display: inline-flex;
@@ -278,63 +194,6 @@
 :root[data-wb-only]:not([data-compact="1"]) .wb-turn-cluster[aria-expanded="false"] .wbc-ico,
 :root[data-wb-only]:not([data-compact="1"]) .wb-turn-cluster[aria-expanded="false"] .wbc-tok {
   display: none;
-}
-
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) {
-  width: auto;
-  max-width: 100%;
-  align-self: flex-start;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--wb-card) 80%, transparent);
-  box-shadow: var(--wb-shadow);
-}
-
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 10px 2px 9px;
-  min-height: 28px;
-  border-radius: 999px;
-  background: transparent;
-}
-
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum:hover {
-  background: var(--wb-card);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, #facc15 50%, transparent);
-}
-
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum .d-turn-head,
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum .d-turn-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum .d-turn-count + .d-turn-meta {
-  margin-left: 5px;
-}
-
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum .d-turn-ico,
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum .d-turn-tok,
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum .d-turn-dur,
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum .d-turn-dot {
-  display: none;
-}
-
-:root[data-wb-only]:not([data-compact="1"]) .wb-turn-cluster[aria-expanded="false"] .d-optb-inline-strip:not([hidden]),
-:root[data-wb-only]:not([data-compact="1"]) details.toolsline.d-turn:not([open]):not(.d-turn-has-fail):not(.d-turn-live) > summary.d-turn-sum .d-optb-inline-strip:not([hidden]) {
-  display: inline-flex;
-}
-
-.d-optb-pill-hint {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-muted));
-  color: var(--wb-ok);
-  white-space: nowrap;
 }
 
 /* ===== Fixed body-portal summary popover ===== */
@@ -556,42 +415,3 @@
   animation: none;
   opacity: 1;
 }
-
-/* Reserve identical geometry before and after inline hints and turn completion. */
-:root:not([data-compact="1"]) .d-turn > summary.d-turn-sum {
-  box-sizing: border-box;
-  height: 34px;
-  line-height: 18px;
-}
-.d-optb-inline-strip { height: 18px; line-height: 18px; }
-.d-edge-badges { height: 22px; }
-:root:not([data-compact="1"]) .d-turn { margin-block: 0; }
-
-/* Full spawn emblems and C-option bottom-right mail counts. */
-.d-edge-badge { width: 22px; height: 22px; border-radius: 6px; }
-.d-edge-badge[data-lifecycle="idle-report"] {
-  background: var(--wb-wash); color: var(--wb-muted-fg);
-  box-shadow: inset 0 0 0 1px var(--wb-line), 0 0 0 1.5px var(--wb-card);
-  opacity: .88;
-}
-.d-edge-badge[data-state="thinking"]::after,
-.d-edge-badge[data-state="tool"]::after,
-.d-edge-badge[data-state="permission"]::after { left: -2px; top: -2px; right: auto; bottom: auto; }
-.d-edge-cluster.d-edge-has-agents:has(.d-edge-mail-pill) { padding-right: 13px; }
-.d-edge-mail-pill {
-  display: inline-flex; flex-direction: column; border-radius: 4.5px;
-  overflow: hidden; box-shadow: 0 0 0 1.4px var(--wb-card); z-index: 3;
-}
-.d-edge-has-agents .d-edge-mail-pill { position: absolute; right: 0; bottom: -2px; }
-.d-edge-mail-count {
-  display: inline-flex; align-items: center; justify-content: center;
-  height: 10px; min-width: 19px; padding: 0 3.5px;
-  font: 800 8px/1 var(--wb-mono); white-space: nowrap;
-}
-.d-edge-mail-count[data-act="recv"] { background: color-mix(in srgb, var(--wb-ok) 24%, var(--wb-card)); color: var(--wb-ok); }
-.d-edge-mail-count[data-act="send"] { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); color: var(--wb-primary); }
-.d-edge-single-dir { border-radius: 999px; }
-.d-edge-single-dir .d-edge-mail-count { height: 12px; min-width: 21px; }
-
-.d-edge-badges.d-edge-pair .d-edge-badge { width: 20px; height: 20px; }
-.d-edge-badges.d-edge-pair .d-edge-badge + .d-edge-badge { margin-left: -5px; }

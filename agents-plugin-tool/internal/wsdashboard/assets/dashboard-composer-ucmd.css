@@ -3,7 +3,7 @@
    with a shared Instance Mode / Permanent Edit drawer (bash-highlighted overlay
    editor in dashboard-composer-ucmd-editor.css), and 1s hold-to-confirm radial
    fills (WsHoldConfirm). */
-.composer {
+.composer, .convo-shell > .cbadges {
   --ucmd-input: var(--wb-muted);
   --ucmd-dim: color-mix(in srgb, var(--wb-muted-fg) 84%, transparent);
   --ucmd-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
@@ -23,7 +23,7 @@
   --ucmd-hold-ink: #ffffff;
   --run-a: #268bd2;
 }
-:root:not([data-theme="light"]) .composer {
+:root:not([data-theme="light"]) :is(.composer, .convo-shell > .cbadges) {
   --ucmd-input: #16181c;
   --ucmd-dim: #6f747d;
   --ucmd-wash: color-mix(in srgb, #e7e7e4 6%, transparent);
@@ -43,7 +43,7 @@
   --ucmd-hold-ink: #141518;
   --run-a: #5b9bf0;
 }
-:root[data-theme="dark"] .composer {
+:root[data-theme="dark"] :is(.composer, .convo-shell > .cbadges) {
   --ucmd-input: #16181c;
   --ucmd-dim: #6f747d;
   --ucmd-wash: color-mix(in srgb, #e7e7e4 6%, transparent);

@@ -1049,8 +1049,6 @@
   "js.edge.cluster.aria": "서브에이전트 활동: {0}, {1}",
   "js.edge.events.one": "이벤트 1건",
   "js.edge.events.other": "이벤트 {0}건",
-  "js.edge.optb.agents.one": "에이전트 1",
-  "js.edge.optb.agents.other": "에이전트 {0}",
   "js.edge.pending": "생성 대기 중",
   "js.edge.pop.hint.expand": "배지를 클릭해 턴 펼치기",
   "js.edge.pop.hint.jump": "에이전트를 클릭해 HUD에서 열기",

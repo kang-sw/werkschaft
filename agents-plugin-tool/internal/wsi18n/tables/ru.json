@@ -1049,8 +1049,6 @@
   "js.edge.cluster.aria": "Активность субагентов: {0}, {1}",
   "js.edge.events.one": "1 событие",
   "js.edge.events.other": "событий: {0}",
-  "js.edge.optb.agents.one": "1 агент",
-  "js.edge.optb.agents.other": "агентов: {0}",
   "js.edge.pending": "Ожидание запуска",
   "js.edge.pop.hint.expand": "Нажмите на значок, чтобы раскрыть ход",
   "js.edge.pop.hint.jump": "Нажмите на агента, чтобы открыть в HUD",

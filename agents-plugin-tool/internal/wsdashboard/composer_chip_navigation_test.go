@@ -27,16 +27,20 @@ El.prototype.setAttribute=function(k,v){this.attrs[k]=String(v);};
 El.prototype.getAttribute=function(k){return this.attrs[k]||null;};
 El.prototype.appendChild=function(n){n.parentNode=this;this.children.push(n);return n;};
 El.prototype.addEventListener=function(k,fn){this.events[k]=fn;};
-El.prototype.closest=function(s){var m=/^\[([^\]]+)\]$/.exec(s);for(var n=this;n;n=n.parentNode)if(m&&m[1] in n.attrs)return n;return null;};
-El.prototype.click=function(){if(this.events.click)this.events.click();handler({target:this});};
+El.prototype.hasAttribute=function(k){return k in this.attrs;};
+El.prototype.contains=function(el){for(var n=el;n;n=n.parentNode)if(n===this)return true;return false;};
+El.prototype.closest=function(s){var sels=s.split(',').map(function(x){return x.trim();});for(var n=this;n;n=n.parentNode){for(var sel of sels){var m=/^\[([^\]]+)\]$/.exec(sel);if(m&&m[1] in n.attrs)return n;if(sel[0]==='.'&&n.className.split(' ').includes(sel.slice(1)))return n;if(sel.toUpperCase()===n.tagName)return n;}}return null;};
+El.prototype.click=function(){if(this.events.click)this.events.click();var e={type:'click',button:0,target:this,preventDefault:function(){this.defaultPrevented=true;}};conversationBoardActivate(e);handler(e);};
 Object.defineProperty(El.prototype,'textContent',{get:function(){return this._text||'';},set:function(v){this._text=v;this.children=[];}});
 var doc={createElement:function(t){return new El(t);},createTextNode:function(t){var n=new El('#text');n.textContent=t;return n;},addEventListener:function(k,fn){handler=fn;}};
 var cimgs=null,closeRequests=[],bselections=[];
 var cchips=new El('div'),bmentions=[{topic:'plan',id:'07',text:'one\n two'},{topic:'계획 "<&',id:'3',entry:'e8',text:'old version'},{topic:'plan',text:'topic only'}],wpicks=[],wconsoles=[],voiceInput=false;
 function chipList(){return [];}function topicNotes(){return [];}function inBoard(){return false;}function wsT(k){return k;}
 function inlineEditor(){return null;}
+var window={getSelection:function(){return {isCollapsed:true};}};
+function entriesBox(){return null;}function region(){return null;}
 function effectJump(topic,id){jumps.push([topic,id]);}
-`+dashboardFuncs(t, "renderChips", "renderSelectionChips")+click+`
+`+dashboardFuncs(t, "canInlineVoicePin", "syncVoicePin", "wbTopicTarget", "mentionNav", "applyChipNav", "renderChips", "renderSelectionChips", "conversationBoardActivate", "pendingComposerNav", "isSelectionPendingNav")+click+`
 var original=JSON.stringify(bmentions);renderChips();
 var chip=cchips.children[0],open=chip.children[0],remove=chip.children[1];
 check('separate native buttons preserve keyboard activation',[open.tagName,open.type,remove.tagName,remove.type],['BUTTON','button','BUTTON','button']);
