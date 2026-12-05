@@ -10,6 +10,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   const listeners = {}, mounted = [], removed = [], observed = [];
   const parent = { nodeType: 1, hidden: false, getAttribute: () => null };
   const frame = { tagName: 'IFRAME', isConnected: true, parentNode: parent };
+  const classFrame = { tagName: 'IFRAME', className: 'doc-frame mockup-frame', isConnected: true, parentNode: parent };
   const placeholder = { ...frame, tagName: 'DIV' };
   let nodes = [frame];
   const context = {
@@ -19,7 +20,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
       IntersectionObserver: function(cb) { callback = cb; this.observe = f => observed.push(f); this.unobserve = () => {}; },
       MutationObserver: function(cb) { mutation = cb; this.observe = () => {}; },
     },
-    q: () => nodes,
+    q: selector => nodes.filter(n => (n.className || '').includes('mockup-frame') ? selector.includes('mockup-frame') : selector.includes('[data-mockup-src]')),
     frameNear: () => true,
     unmountFrame: f => removed.push(f),
     mountFrame: f => mounted.push(f),
@@ -38,6 +39,9 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
   context.doc.hidden = true;
   listeners.visibilitychange();
   assert.equal(removed.length, 3);
+  nodes = [classFrame];
+  listeners.visibilitychange();
+  assert.deepEqual(removed.slice(-1), [classFrame], 'bulk suspension includes class-only mockups');
   nodes = [placeholder];
   listeners.visibilitychange();
   assert.equal(mounted.length, 1);

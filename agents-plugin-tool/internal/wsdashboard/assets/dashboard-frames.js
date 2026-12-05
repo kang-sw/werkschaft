@@ -32,7 +32,7 @@
     q(".mockup-frame", node).forEach(observe);
   }
   function syncMockupFrames() {
-    q("[data-mockup-src]").forEach(function (f) {
+    q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(function (f) {
       if (f.tagName === "IFRAME" && (doc.hidden || shHidden || !frameShown(f))) unmountFrame(f);
       else if (f.tagName !== "IFRAME" && !doc.hidden && !shHidden && frameShown(f) && f.wbMockupVisible !== false && frameNear(f)) mountFrame(f);
     });
@@ -288,7 +288,7 @@
   // frame, one holding the user's selection (wbHoldSelection), and the one
   // a mention button stands over (mpend).
   function unmountFrames(t) {
-    q("iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src]", t).forEach(function (f) {
+    q("iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame", t).forEach(function (f) {
       if (f.wbNext || f.wbOut || f.wbHoldSelection || f === doc.activeElement || (mpend && mpend.frame === f)) return;
       unmountFrame(f);
     });
@@ -305,7 +305,7 @@
   // throttles its timers. A hide also drops what is pending for the page:
   // paced mounts and height batches (nothing mounts or sizes while hidden).
   function pauseDocFrames(paused) {
-    q("iframe.doc-frame[data-mockup-src]").forEach(function (f) { if (paused) unmountFrame(f); });
+    q("iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(function (f) { if (paused) unmountFrame(f); });
     if (!paused) syncMockupFrames();
     if (paused) {
       clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
