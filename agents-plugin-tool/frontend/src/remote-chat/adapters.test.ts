@@ -667,3 +667,25 @@ test("pairing root relay URLs use one slash for the real CORS route", async () =
     } }), /CORS route reached/);
   }
 });
+
+
+test("PWA origin update sends custom and reset values and preserves 400 errors", async () => {
+  const signal = new AbortController().signal;
+  const calls: { url: string; init: RequestInit }[] = [];
+  const status = { pwa_origin: "https://example.com/remote/" };
+  const api = new LocalRemoteAPI({ baseURL: "http://127.0.0.1:8080", fetch: async (url, init) => {
+    calls.push({ url: String(url), init: init! });
+    return Response.json(calls.length === 3 ? { error: { code: "invalid_pwa_origin" } } : status,
+      { status: calls.length === 3 ? 400 : 200 });
+  } });
+  for (const pwa_origin of ["https://example.com/remote/", ""]) {
+    assert.deepEqual(await api.updatePWAOrigin(pwa_origin, signal), status);
+    const call = calls.at(-1)!;
+    assert.equal(call.url, "http://127.0.0.1:8080/api/remote/serve/pwa-origin");
+    assert.equal(call.init.method, "PUT");
+    assert.equal(call.init.signal, signal);
+    assert.deepEqual(JSON.parse(String(call.init.body)), { pwa_origin });
+  }
+  await assert.rejects(api.updatePWAOrigin("bad"), (error: unknown) =>
+    error instanceof RemoteRequestError && error.status === 400 && error.code === "invalid_pwa_origin");
+});

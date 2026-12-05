@@ -1,5 +1,5 @@
 import { RemoteRequestError } from "./adapters.ts";
-import type { ContactSession, ConversationRecord, HostRecord, MemberRef, MountOptions, SessionDirectoryEntry } from "./types.ts";
+import type { BootstrapErrorKind, ContactSession, ConversationRecord, HostRecord, MemberRef, MountOptions, SessionDirectoryEntry } from "./types.ts";
 
 const english: Record<string, string> = {
   "채팅": "Chats", "주소록": "Address book", "PC 추가": "Add PC", "이 PC": "This PC", "새 단톡방": "New group",
@@ -81,7 +81,7 @@ const english: Record<string, string> = {
   "Worker 삭제 확인": "Confirm Worker deletion",
 };
 export function translator(options: Pick<MountOptions, "locale" | "strings">): (key: string) => string {
-  return (key) => options.strings?.[key] ?? (options.locale?.startsWith("en") ? english[key] : undefined) ?? key;
+  return (key) => options.strings?.[key] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? english[key] : undefined) ?? key;
 }
 export type Translate = ReturnType<typeof translator>;
 export function formatRemoteError(cause: unknown, t: Translate): string {
@@ -120,4 +120,13 @@ export function stopped(entry: SessionDirectoryEntry): boolean {
 }
 export function harnessShort(harness: string): string {
   return ({ codex: "Co", claude: "Cl", "pi-rpc": "Pi", agy: "Ag", werk: "Wk" } as Record<string, string>)[harness] ?? "Ws";
+}
+
+
+export function classifyBootstrapError(cause: unknown, options?: { offline?: boolean }): BootstrapErrorKind {
+  const error = cause && typeof cause === "object" ? cause as { name?: unknown; message?: unknown } : undefined;
+  const text = [error?.name, error?.message, typeof cause === "string" ? cause : ""].filter((value) => typeof value === "string").join(" ");
+  if (/indexeddb|quotaexceedederror|securityerror|invalidstateerror|storage|database/i.test(text)) return "storage";
+  if (options?.offline || /network|offline|fetch|dynamic(?:ally)?[ -]import|dynamically imported module|timeout|timed out|ERR_INTERNET_DISCONNECTED/i.test(text)) return "network";
+  return "init";
 }

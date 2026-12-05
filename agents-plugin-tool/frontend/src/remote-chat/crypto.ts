@@ -159,7 +159,48 @@ export function validateRelayURL(raw: string): string {
   return raw;
 }
 
+export const DEFAULT_PWA_ORIGIN = "https://kang-sw.github.io/werkschaft/remote/";
+
+export function validatePWAOrigin(raw: string): string {
+  raw = raw.trim();
+  if (!raw) return "";
+  const match = /^(https|http):\/\/([^/?#]+)(?:\/[^?#]*)?$/i.exec(raw);
+  if (!match || /[\\\s\u0000-\u001f\u007f]/.test(raw) || match[2]!.includes("@")) throw new Error("Invalid PWA origin");
+  if (match[1]!.toLowerCase() === "http" && !/^(127\.0\.0\.1|\[::1\])(?::[0-9]+)?$/.test(match[2]!)) {
+    throw new Error("Plaintext PWA origin requires literal 127.0.0.1 or ::1");
+  }
+  const url = new URL(raw);
+  if (!url.hostname || url.username || url.password || url.search || url.hash) throw new Error("Invalid PWA origin");
+  url.pathname = url.pathname.replace(/\/+$/, "") + "/";
+  return url.href;
+}
+
+export function decodePairHash(hash: string): string {
+  hash = hash.trim();
+  if (hash.startsWith("#")) hash = hash.slice(1);
+  if (!/^pair=[A-Za-z0-9_-]+$/.test(hash)) throw new Error("Invalid pair hash");
+  const raw = decoder.decode(decodeBase64URL(hash.slice(5)));
+  if (!raw.startsWith("ws-pair://")) throw new Error("Invalid raw pair URI");
+  parsePairURI(raw);
+  return raw;
+}
+
+export function formatPWAPairURL(pwaOrigin: string, pairURI: string): string {
+  const origin = validatePWAOrigin(pwaOrigin) || DEFAULT_PWA_ORIGIN;
+  pairURI = pairURI.trim();
+  if (!pairURI.startsWith("ws-pair://")) throw new Error("Invalid raw pair URI");
+  parsePairURI(pairURI);
+  return origin + "#pair=" + encodeBase64URL(encoder.encode(pairURI));
+}
+
 export function parsePairURI(raw: string): PairURI {
+  raw = raw.trim();
+  if (!raw.startsWith("ws-pair://")) {
+    if (/[\\\s\u0000-\u001f\u007f]/.test(raw)) throw new Error("Invalid PWA pair URL");
+    const index = raw.indexOf("#");
+    if (index < 0 || !validatePWAOrigin(raw.slice(0, index))) throw new Error("Invalid PWA pair URL");
+    return parsePairURI(decodePairHash(raw.slice(index)));
+  }
   const match = /^ws-pair:\/\/v1\?([^#]*)$/.exec(raw);
   if (!match || /[\u0000-\u001f\u007f]/.test(raw)) throw new Error("Invalid pair URI");
   const query = new Map<string, string>();
