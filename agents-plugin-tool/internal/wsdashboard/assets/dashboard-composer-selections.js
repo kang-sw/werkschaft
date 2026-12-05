@@ -483,3 +483,11 @@
     window.addEventListener("scroll", follow, true);
     window.addEventListener("resize", follow);
   }
+  // Staging must distinguish a live iframe selection from a normal panel
+  // update. The selection remains private here; the board only needs to know
+  // whether its source frame is inside the candidate topic.
+  window.WsBoardSelection = {
+    activeIn: function (root) {
+      return !!(mpend && mpend.frame && root && root.contains && root.contains(mpend.frame));
+    }
+  };
