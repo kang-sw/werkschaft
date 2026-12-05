@@ -55,16 +55,8 @@
 .gal-dots::-webkit-scrollbar { display: none; }
 :is(.gal-dot-wrap, .conv-dot-wrap) { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; }
 :is(.gal-dot-wrap, .conv-dot-wrap).is-dragging { opacity: .4; }
-.conv-dot-close { position: absolute; top: -4px; right: -4px; z-index: 4; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%;
-  background: var(--wb-card); color: var(--wb-muted-fg); box-shadow: 0 0 0 1px var(--wb-line); display: inline-flex; align-items: center;
-  justify-content: center; cursor: pointer; opacity: 0; transition: opacity .12s ease; }
-.conv-dot-wrap:is(:hover, :focus-within) > .conv-dot-close { opacity: 1; }
-.conv-dot-close:is(:hover, :focus-visible) { opacity: 1; color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); }
-.conv-dot-close .li { width: 9px; height: 9px; stroke-width: 2.4; }
-.conv-dot-close[hidden] { display: none; }
 .gal-global-card .bc-close[hidden] { display: none; }
 .gal-rail-drop-line { position: absolute; left: 5px; right: 5px; height: 2.5px; border-radius: 999px; background: var(--wb-primary); pointer-events: none; z-index: 12; display: none; }
-@media (prefers-reduced-motion: reduce) { .conv-dot-close { transition: none; } }
 .gal-dot { box-sizing: border-box; width: 22px; height: 22px; padding: 0; border-radius: 999px; border: 1.5px solid var(--wb-muted-fg); background: var(--wb-card); color: var(--wb-muted-fg); font: 700 10px var(--wb-mono); display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .12s, background .12s, border-color .12s, height .14s; }
 .gal-dot:hover, .gal-dot:focus-visible { border-color: var(--wb-primary); color: var(--wb-fg); transform: scale(1.08); }
 .gal-dot.active { height: 28px; border-color: var(--wb-primary); background: var(--wb-primary); color: var(--wb-card); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 24%, transparent); }

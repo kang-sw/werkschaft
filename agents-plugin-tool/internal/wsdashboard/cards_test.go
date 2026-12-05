@@ -105,11 +105,11 @@ func TestGalleryCloseControls(t *testing.T) {
 	if !strings.Contains(string(gallery), `gal-dot-wrap`) {
 		t.Error("the pinned gallery must retain its dot wrapper for layout")
 	}
-	if !strings.Contains(string(conversation), `ibtn("conv-dot-close", "x", wsT("js.card.close"))`) || !strings.Contains(string(css), `.conv-dot-close`) {
-		t.Error("the conversation strip must retain conv-dot-close")
+	if strings.Contains(string(conversation), "conv-dot-close") || strings.Contains(string(css), ".conv-dot-close") {
+		t.Error("the conversation strip must not render or style conv-dot-close")
 	}
-	if strings.Contains(string(drag), "gal-dot-close") || !strings.Contains(string(drag), "conv-dot-close") {
-		t.Error("drag guards must retain only conv-dot-close after removing gallery strip close")
+	if strings.Contains(string(drag), "gal-dot-close") || strings.Contains(string(drag), "conv-dot-close") {
+		t.Error("drag guards must not retain removed dot close controls")
 	}
 	for _, want := range []string{
 		`ibtn("bc-close", "x", wsT("js.gal.global.remove"))`,
