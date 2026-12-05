@@ -67,12 +67,12 @@ test('hidden history spinner and HUD pseudo-elements have effective pause select
 });
 
 test('suspension destroys author runtime and remount preserves source, sandbox and height', () => {
-  let current, serial = 0, mutations;
+  let callback, current, serial = 0, mutations;
   const observed = new Set();
   const parent = { replaceChild(next, previous) { previous.isConnected = false; current = next; next.parentNode = parent; next.isConnected = true; } };
   function node(tag) {
     const attrs = new Map();
-    return { nodeType: 1, isConnected: true, matches: s => s === "[data-mockup-src]", tagName: tag.toUpperCase(), style: {}, contentWindow: tag === 'iframe' ? { runtime: ++serial } : null,
+    return { nodeType: 1, isConnected: true, className: 'doc-frame mockup-frame', matches: s => s === "[data-mockup-src]" || s === ".mockup-frame", tagName: tag.toUpperCase(), style: {}, contentWindow: tag === 'iframe' ? { runtime: ++serial } : null,
       get attributes() { return [...attrs].map(([name, value]) => ({ name, value })); },
       setAttribute(k, v) { attrs.set(k, v); },
       getAttribute(k) { return attrs.get(k) ?? null; },
@@ -88,7 +88,7 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   const ctx = {
     root: {},
     window: {
-      IntersectionObserver: function() { this.observe = f => observed.add(f); this.unobserve = f => observed.delete(f); },
+      IntersectionObserver: function(cb) { callback = cb; this.observe = f => observed.add(f); this.unobserve = f => observed.delete(f); },
       MutationObserver: function(cb) { mutations = cb; this.observe = () => {}; },
     },
     q: (selector, n) => n ? n.children || [] : [],
@@ -121,9 +121,31 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
     active = ctx.mountFrame(parked);
     assert.equal(observed.size, 1, 'resume releases placeholder observation');
   }
-  const detached = { nodeType: 1, isConnected: false, matches: () => false, children: [active] };
+  active.wbMockupVisible = false;
+  const parked = ctx.unmountFrame(active);
+  const detached = { nodeType: 1, isConnected: false, matches: () => false, children: [parked] };
+  parked.isConnected = false;
+  mutations([{ type: 'childList', removedNodes: [detached], addedNodes: [] }]);
+  assert.equal(observed.size, 0, 'virtualized detach releases observer targets');
+  parked.isConnected = true;
+  mutations([{ type: 'childList', removedNodes: [], addedNodes: [parked] }]);
+  assert.equal(parked.wbMockupVisible, undefined, 'reattach clears stale offscreen visibility');
+  assert.equal(observed.size, 1, 'reattach observes the placeholder before hydrate');
+  callback([{ target: parked, isIntersecting: true }]);
+  assert.equal(current.tagName, 'IFRAME', 'visible reattached placeholder remounts');
+  assert.equal(observed.size, 1, 'remount keeps one observer target');
+  const sync = node('div');
+  sync.parentNode = parent;
+  sync.isConnected = true;
+  sync.setAttribute('data-mockup-src', '/snapshot/sync.html');
+  sync.wbMockupVisible = false;
+  assert.equal(ctx.mountFrame(sync), sync, 'hydrate does not synchronously restart an offscreen placeholder');
+  assert.equal(sync.wbMockupVisible, undefined, 'hydrate refreshes stale visibility state');
+  assert.equal(observed.size, 2, 'hydrate observes a placeholder before the mutation microtask');
+  const detachedAgain = { nodeType: 1, isConnected: false, matches: () => false, children: [current] };
   active.isConnected = false;
-  mutations([{ type: 'childList', removedNodes: [detached] }]);
-  assert.equal(observed.size, 0, 'removed topic subtree releases observer targets');
+  current.isConnected = false;
+  mutations([{ type: 'childList', removedNodes: [detachedAgain], addedNodes: [] }]);
+  assert.equal(observed.size, 1, 'removed topic subtree releases only its own observer target');
 
 });

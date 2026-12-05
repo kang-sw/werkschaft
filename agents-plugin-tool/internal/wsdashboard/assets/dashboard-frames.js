@@ -19,6 +19,15 @@
   function trackMockup(f) {
     if (mockupObserver) mockupObserver.observe(f);
   }
+  function observeMockupTree(node) {
+    if (!mockupObserver || !node || node.nodeType !== 1 || !node.isConnected) return;
+    var observe = function (f) {
+      if (f.wbMockupVisible === false) delete f.wbMockupVisible;
+      trackMockup(f);
+    };
+    if (node.matches(".mockup-frame")) observe(node);
+    q(".mockup-frame", node).forEach(observe);
+  }
   function syncMockupFrames() {
     q("[data-mockup-src]").forEach(function (f) {
       if (f.tagName === "IFRAME" && (doc.hidden || shHidden || !frameShown(f))) unmountFrame(f);
@@ -38,6 +47,7 @@
         if (node.matches("[data-mockup-src]")) mockupObserver.unobserve(node);
         q("[data-mockup-src]", node).forEach(function (f) { mockupObserver.unobserve(f); });
       });
+      Array.prototype.forEach.call(record.addedNodes || [], observeMockupTree);
     });
     if (changed) syncMockupFrames();
   }
@@ -52,7 +62,13 @@
   var mountTimer = 0, mountGen = 0;
   function mountFrame(p) {
     if (shHidden || doc.hidden || (typeof shStaged !== "undefined" && shStaged)) return p;
-    if (p.hasAttribute("data-mockup-src") && p.wbMockupVisible === false) return p;
+    if (p.hasAttribute("data-mockup-src") && p.wbMockupVisible === false) {
+      if (p.isConnected) {
+        delete p.wbMockupVisible;
+        trackMockup(p);
+      }
+      return p;
+    }
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "mountFrame") : null;
     try {
       var f = doc.createElement("iframe");
