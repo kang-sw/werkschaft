@@ -394,7 +394,7 @@ export function createController(options: ControllerOptions) {
   function refreshRows() {
     const overlay = options.getOverlay(); if (!entered || !overlay) return;
     const prevActive = document.activeElement as HTMLElement | null;
-    const focused = prevActive && overlay.list.contains(prevActive) && !pop?.contains(prevActive)
+    const focused = prevActive && prevActive.dataset.ovAgentTopic != null && overlay.list.contains(prevActive) && !pop?.contains(prevActive)
       ? { ...prevActive.dataset } : null;
     itemsByID.clear();
     for (const group of Object.values(data.topics)) for (const item of [...group.active, ...group.ended]) {
@@ -435,7 +435,7 @@ export function createController(options: ControllerOptions) {
       }
     }
     if (opener && !opener.isConnected) opener = matchingButton(overlay.list, opener.dataset);
-    if (focused && !prevActive?.isConnected) matchingButton(overlay.list, focused)?.focus({ preventScroll: true });
+    if (focused && document.activeElement !== prevActive) matchingButton(overlay.list, focused)?.focus({ preventScroll: true });
     syncExpanded(); renderPopover(); scheduleFit();
   }
 
@@ -465,13 +465,16 @@ export function createController(options: ControllerOptions) {
         moreWidth: plan.more.getBoundingClientRect().width, gap: 4, trayPad: 10 }),
     }));
     for (const plan of fits) {
+      const focusedChip = plan.chips.find(chip => chip === document.activeElement);
+      const focusedMore = plan.more === document.activeElement;
       plan.chips.forEach((chip, index) => { chip.classList.remove("d-ov-measure"); chip.hidden = index >= plan.fit.visibleCount; });
       plan.more.textContent = t("js.overview.agents.ended_more", plan.fit.overflowCount);
       // On ultra-tight gutters the summary alone still opens the complete list.
       plan.more.hidden = !plan.fit.overflowCount || plan.width < plan.summaryWidth + 48;
       plan.more.parentElement!.hidden = plan.fit.visibleCount === 0 && plan.more.hidden;
-      if (plan.chips.some(chip => chip === document.activeElement && chip.hidden)) {
-        (plan.more.hidden ? plan.summary : plan.more).focus({ preventScroll: true });
+      if ((focusedChip && (focusedChip.hidden || plan.more.parentElement!.hidden)) ||
+          (focusedMore && (plan.more.hidden || plan.more.parentElement!.hidden))) {
+        (plan.more.hidden || plan.more.parentElement!.hidden ? plan.summary : plan.more).focus({ preventScroll: true });
       }
     }
     positionPopover();
@@ -617,7 +620,7 @@ export function createController(options: ControllerOptions) {
     const jump = button("d-ov-pop-action", t("js.overview.agents.pop.jump_topic")); jump.dataset.ovAction = "jump";
     jump.addEventListener("click", () => options.jumpToTopic(topic)); actions.append(jump);
     if (data.canControl && options.canControl() && st.active) {
-      if (st.active && ["running", "tool", "permission", "compacting"].includes(st.tone) && options.interruptAgent) {
+      if (["running", "tool", "permission", "compacting"].includes(st.tone) && options.interruptAgent) {
         const interrupt = button("d-ov-pop-action d-ov-pop-danger", t("js.interrupt")); interrupt.dataset.ovAction = "interrupt";
         interrupt.addEventListener("click", async () => {
           interrupt.disabled = true; interrupt.textContent = t("js.interrupt.busy");
@@ -629,7 +632,7 @@ export function createController(options: ControllerOptions) {
       }
       if (options.closeAgent) {
         const close = button("d-ov-pop-action d-ov-pop-danger", t("js.subagent.close")); close.dataset.ovAction = "delete";
-        close.addEventListener("click", () => options.closeAgent!(item.replyId, item.label, st.active ? item.phase || item.status : item.status, close));
+        close.addEventListener("click", () => options.closeAgent!(item.replyId, item.label, item.phase || item.status, close));
         actions.append(close);
       }
     }
