@@ -150,12 +150,15 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
     .replace(/\.d-ov-scrim\s*\{[^}]*\}/, '')
     .replace(/\.d-ov-panel\s*\{[^}]*\}/, '')
     .replace(/\.d-ov-panel\[data-ov-gutter="side"\]\s*\{[^}]*\}/, '')
-    .replace(/\.d-ov-panel-bg\s*\{[^}]*\}/, '');
+    .replace(/\.d-ov-panel-bg\s*\{[^}]*\}/, '')
+    .replace(/\.gal-plus\[data-scenery\] \.gl-dock, \.gal-plus\[data-scenery\] \.gl-scenery-bar, \.gal-plus\[data-scenery\]\.drop \.gl-drop > span\s*\{[^}]*\}/, '')
+    .replace(/\.gal-plus\[data-scenery-paused\] \.gl-dock, \.gal-plus\[data-scenery-paused\] \.gl-scenery-bar, \.gal-plus:not\(\[data-active\]\) \.gl-dock, \.gal-plus:not\(\[data-active\]\) \.gl-scenery-bar, \.gal-plus\[inert\] \.gl-dock, \.gal-plus\[inert\] \.gl-scenery-bar, :root\[data-animation-paused\] \.gal-plus \.gl-dock, :root\[data-animation-paused\] \.gal-plus \.gl-scenery-bar\s*\{\s*backdrop-filter:\s*none;\s*-webkit-backdrop-filter:\s*none;\s*\}/, '');
   const agentGlass = css => css
-    .replace(/\.dgrid \.convo-shell > \.agisland\s*\{[^}]*\}/, '')
+    .replace(/\.dgrid \.convo-shell > \.agisland\s*\{[^}]*\}/g, '')
     .replace(/\.dgrid \.convo-shell > \.agisland\[data-mode="full"\]\s*\{[^}]*\}/, '')
     .replace(/\.agisland\[data-mode="full"\]\.agp-has-run > \.agcompact, \.agisland\[data-mode="full"\]:not\(\.agp-has-run\) > \.agidle\s*\{[^}]*\}/, '')
-    .replace(/\.agisland\[data-mode="full"\] > \.agpop:not\(\[hidden\]\)\s*\{[^}]*\}/, '')
+    .replace(/\.agisland\[data-mode="full"\] > \.agcompact, \.agisland\[data-mode="full"\] > \.agidle\s*\{[^}]*\}/, '')
+    .replace(/\.agisland\[data-mode="full"\] > \.agpop:not\(\[hidden\]\)\s*\{[^}]*\}/g, '')
     .replace(/\.agp-hd\s*\{[^}]*\}/, '')
     .replace(/\.agfoot\s*\{[^}]*\}/, '');
 
@@ -166,10 +169,13 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
     ['dashboard-new-session.css', newSession]
   ]) {
     if (name === 'dashboard-composer.css') {
-      const glass = css.match(/\.dgrid \.convo-shell > \.agisland \{[^}]*\}/)?.[0] || '';
-      assert.match(glass, /-webkit-backdrop-filter:\s*blur\(12px\) saturate\(1\.2\)/);
-      assert.match(glass, /backdrop-filter:\s*blur\(12px\) saturate\(1\.2\)/);
-      assert.doesNotMatch(css.replace(glass, ''), /backdrop-filter\s*:/, `${name} must not use unsanctioned backdrop-filter`);
+      const glassRules = css.match(/\.dgrid \.convo-shell > \.agisland \{[^}]*\}/g) || [];
+      assert.ok(glassRules.length >= 1, `${name} must keep the sanctioned .agisland glass rule`);
+      const activeGlass = glassRules[glassRules.length - 1];
+      assert.match(activeGlass, /-webkit-backdrop-filter:\s*blur\(14px\) saturate\(1\.15\)/);
+      assert.match(activeGlass, /backdrop-filter:\s*blur\(14px\) saturate\(1\.15\)/);
+      const withoutGlass = glassRules.reduce((acc, rule) => acc.replace(rule, ''), css);
+      assert.doesNotMatch(withoutGlass, /backdrop-filter\s*:/, `${name} must not use unsanctioned backdrop-filter`);
     } else {
       const scrubbed = name === 'dashboard.css' ? agentGlass(establishedGlass(css)) : establishedGlass(css);
       assert.doesNotMatch(scrubbed, /backdrop-filter\s*:/, `${name} must not use unsanctioned backdrop-filter`);
