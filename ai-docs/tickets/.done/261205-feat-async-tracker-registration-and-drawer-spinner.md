@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1fe6735bd73eb64b
 sage-review-completeness-reviewed: 1fe6735bd73eb64b
+completed: 2026-12-06
 ---
 
 # Asynchronous Tracker Registration, Top-Right Drawer Preparing Spinner UI, and Slow-PC Bottleneck Removal
@@ -100,6 +101,77 @@ A full end-to-end audit of Tracker registration on `develop` (`0a241d19d`, 2026-
 - Update `tracker-render.js:40-57, 186-195` and `tracker.css:230-247` so each active/failed registration job renders directly in the top-right tracker drawer handle row as a button carrying the 8-frame digital spinner (`--ws-sp8` + `ws-step-rot var(--T8) steps(8, end)`, Decision 2 (2448); define `--ws-sp8` scoped to `.tk` in `tracker.css` per (2453) and add the new selector to the pause/reduced-motion lists in `dashboard-motion.css`, `dashboard-rail-popovers.js:613`, `tracker.css:159,342`, and `css_animation_invariant_test.go`), stage + elapsed tooltip/popover, Cancel action while running, and Retry/Dismiss actions on failure; transition cleanly into the ready store handle on completion and survive page reloads via daemon snapshot.
 - Add all new i18n keys across all 11 locale tables (`wsi18n/tables/*.json`) and add Go unit + Chromium browser tests covering immediate modal close, drawer spinner rendering (computed spinner background is non-transparent on the dashboard page), live stage updates, reload persistence, cancel, Cancel racing the `publish` transition, an SSH stall after publication ending `failed` with same-key Retry, daemon restart mid-registration followed by a successful same-id Retry, a concurrent same-id claim that the reclaim check must not remove, an HTTP(S) server that stays silent for minutes before sending a pack and still succeeds, failure+retry, and transition to ready store handle.
 
+### Result (da725cc6d) - 2026-12-06
+
+Implemented the daemon job protocol, dashboard adapter/routes, and drawer UI in
+`da725cc6dddc0abc9ca9e0bc672bc62a80deca13`.
+
+- Admission validates local inputs and returns a 202 descriptor immediately.
+  Jobs use host lifetime, publish and Cancel share one mutex, and shutdown joins
+  jobs before closing ledgers. Registry-root locking protects directory claim,
+  interrupted-directory reclaim, and write-lock cleanup. Post-publication
+  persistence retries root-lock contention with bounded backoff.
+- The modal closes on acceptance. Keyed job handles show an accessible stage,
+  original-start elapsed time, diagnostic and Cancel/Retry/Dismiss actions.
+  Snapshot epochs and conditional-cache invalidation prevent stale responses
+  from losing accepted jobs. Existing external handles and the add button stay
+  intact. Spinner styling is scoped to the tracker, seeded and motion-aware;
+  all 11 locale tables include the new strings.
+- Removed dashboard/host cumulative deadlines; the synchronous MCP caller keeps
+  its three-minute cap. OpenSSH receives 15/4 keepalive guards and registration
+  HTTP commands receive low-speed 1/600 guards, including publication.
+- Decisions: T0; no persisted schema or ledger format changes. Existing large
+  classic fragments and range tests were split with assembly readers updated.
+  Locale tables and generated mockup lookup remain data, exempt from the
+  authored-source size limit. Contrary to the ticket's historical premise,
+  page.css now also defines a global spinner token: the Chromium fixture
+  disables it and verifies the tracker-scoped spinner still paints.
+
+Verification:
+- `env -u WS_MCP_NAMESPACE go test ./internal/wstrackerhost -count=1 -timeout 8m`:
+  PASS, 189.450s.
+- `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard ./cmd/ws-mcp -run 'Tracker|CSSAnimation|Frontend.*Tracker' -count=1 -timeout 5m`:
+  PASS, 9.683s / 12.370s.
+- `env -u WS_MCP_NAMESPACE go test -race ./internal/wstrackerhost -run TestRegistration -count=1 -timeout 3m`
+  (host package in combined command): PASS, 5.642s; cancellation/publication,
+  duplicate/MCP claim races, post-publication retry, shutdown/reopen,
+  live-claim refusal and interrupted reclaim are covered with real Git.
+- `go test -tags timing -run '^TestRegistrationHTTPSilentServerPastFormerCeiling$' -count=1 -timeout 6m -v ./internal/wstrackerhost`:
+  PASS, 182.883s. Real HTTP server sent no headers for 181s, then served one
+  actual pack; fetch metric 181.174604875s, job succeeded, verified membership
+  and registry intact. Fetch-only fixture uses same-key reconciliation.
+- `node --test tracker_registration_frontend.test.js`: PASS, 8/8.
+  `WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/e41f203b7505f1fb/node_modules/playwright node testdata/tracker-registration.browser.cjs`:
+  PASS on Chromium 159.0.8154.6 with production assets/adapter and controlled
+  HTTP fixtures, including computed spinner paint, hover/keyboard actions,
+  reload, publish/cancel conflict, retry, ready transition and motion rules.
+- `npm run verify` in frontend: 1,149 passed, 2 skipped; both typechecks PASS.
+  `go test -count=1 ./internal/wsi18n/...`: PASS. Targeted CSS/assembly,
+  drawer/readers and range/mockup checks PASS; regenerated mockup comparison
+  also passes without regeneration. Palette seed consumes 202 and awaits ready
+  state; VM ordering test and `node --check scripts/palette-headless.mjs` PASS.
+- Independent `code-review-lite` inspected exact
+  `25bec9327ea333358f767b38d9e2929519fd5698..da725cc6dddc0abc9ca9e0bc672bc62a80deca13`:
+  no Critical/Important findings. Artifact:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/67359b7b-01-findings.md`.
+  Review omitted runtime reruns, exhaustive extraction equivalence and locale
+  translation-quality review; implementation verification supplies runtime
+  evidence.
+
+Limits / pre-existing failures:
+- Five broad classic-suite failures reproduced at the exact fork: idle CSS
+  drop-shadow and retired ws-led-blink assertions; perf compact and
+  resolveVisibleAnchor fixtures; usage railPopBox fixture. Baseline logs:
+  `/private/tmp/tracker-idle-baseline-m69vwepm/`. No added failure remains.
+- TestTestwaitRatchet reports three stale wsawake legacy entries, and
+  TestWindowsTestStaticGuards reports two pre-existing raw EvalSymlinks uses.
+  Both reproduce unchanged at the exact fork; baseline log:
+  `/private/tmp/tracker-static-baseline-28k3rweo/result.log`.
+- Post-publication transport failure is injected at the runner boundary; a
+  real established SSH dead-peer outage was not staged. PuTTY post-publication
+  stall remains the declared limitation. Full live-daemon palette harness and
+  screenshot comparison were not run; no approved visual reference is linked.
+
 ### Phase 2: Eliminate Slow-PC Registration Bottlenecks and Add Stage Instrumentation
 
 - Add structured per-stage registration timing and Git/helper subprocess launch counters (`init`, `tool_key_prep`, `fetch`, `ref_absorb`, `history_verify`, `sig_verify`, `publish`, `replay`, `registry_persist`, `cleanup`) emitted to diagnostic logs and job metadata.
@@ -108,3 +180,50 @@ A full end-to-end audit of Tracker registration on `develop` (`0a241d19d`, 2026-
 - Eliminate the redundant synchronous post-push re-fetch and full re-refresh in `agents-plugin-tool/internal/wsledger/remote.go#L799-L803` when registration publication already verified local/remote state parity, under the Decision 4 (2451) guard: removal only with failure-injection tests proving `ErrIDTaken` and lost-acknowledgement handling survive; otherwise keep the fetch and trim only redundant work.
 - Cache `git version` and `ssh-keygen` resolution per host lifetime (`internal/wsledger/store.go:230,661`) and remove `h.mu`-held filesystem `Entry` reads from `Host.store` (`internal/wstrackerhost/host.go:228`) to prevent cross-store convoy stalls.
 - Add benchmark/regression tests measuring before-vs-after Git subprocess counts and file-open counts on populated multi-ref/attachment tracker joins, verifying signed genesis/ancestry checks remain intact and `GOOS=windows go vet ./...` passes.
+
+### Result (da725cc6d) - 2026-12-06
+
+Implemented ledger batching, successful tool-discovery caching, host lock
+narrowing and registration instrumentation in the same implementation commit.
+
+- Ref absorption writes local and known refs in one optional stdin transaction.
+  Snapshot maps advance only after success, and --stdin/-z cannot be parsed as
+  ref names. Legacy runners without stdin capability keep single-ref fallback.
+- Attachment histories share full ancestry planning and batched raw reads.
+  Cold/warm/rewound chains and injected read failures preserve first-parent
+  history and cache integrity; no shallow fetch is introduced.
+- A host-lifetime cache retains successful git-version/ssh-keygen discovery by
+  effective environment; failed/cancelled discovery can retry. Host.store reads
+  filesystem Entry outside h.mu and double-checks before installing a handle.
+- Stage observers report timing plus Git/helper command counts in diagnostics
+  and job metadata. Registration reuses the held-lock ref snapshot and avoids
+  loose-ref stamp walks.
+- Decision: retain the post-push fetch/refresh, because it reconciles lost
+  claims/acknowledgements and IDTaken. No unproved parity optimization was used.
+
+Verification:
+- `go test ./internal/wsledger ./internal/gitbatch`: PASS; wsledger 378.139s.
+  New targeted registration/cache/batch/history tests PASS, 7.295s.
+- Eight absorbed refs use one stdin transaction and no individual update-ref
+  calls; successful snapshot equals equivalent single writes. Conflicting
+  transaction changes neither on-disk refs nor snapshot.
+- Eight attachment refs use two history commands versus eight former per-ref
+  log calls; unchanged refs launch zero Git commands. Cold/warm/rewind results
+  equal complete first-parent traversal, and injected failure does not advance
+  the cache. Registration wrapper retains stdin capability under observation.
+- Fifty job-snapshot reads add zero wsstate file operations and return owned
+  copies. Populated-join native OS file-open/EDR latency measurements were not
+  available on this Mac; command counts and memory-read counters are the
+  measured evidence, not Windows syscall measurements.
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: PASS, final run 19.7s.
+  Focused transport expectations across host/index/dashboard PASS after adding
+  keepalive options; go.mod remains exactly `go 1.23.0`.
+- Final source scan: LF-only, zero time.Sleep in authored touched Go files,
+  all authored source files below 40,960 B (locale/generated lookup data
+  exempt), and `git diff --check` PASS. Temporary frontend/node_modules and all
+  30 untracked generated .mjs bundles were removed before the implementation
+  commit.
+- Same independent Lite review/range as Phase 1: no Critical/Important findings.
+
+Omitted: native Windows EDR/file-open measurements; real SSH outage and live
+palette harness as described in Phase 1. No push, merge or worktree release.
