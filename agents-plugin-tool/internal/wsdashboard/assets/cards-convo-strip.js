@@ -24,12 +24,11 @@
       var wrap = cvDotEls[tab.id];
       if (!wrap) {
         wrap = cvDotEls[tab.id] = mk("span", "conv-dot-wrap");
-        var dot = mk("button", "gal-dot page"), close = ibtn("conv-dot-close", "x", wsT("js.card.close"));
+        var dot = mk("button", "gal-dot page");
         dot.type = "button"; dot.setAttribute("role", "tab"); dot.setAttribute("data-tab-id", tab.id);
         dot.addEventListener("click", function () { cvReveal(tab.id); });
         dot.addEventListener("pointerdown", function (e) { cvDotPress(e, dot, tab.id); });
-        close.addEventListener("click", function (e) { e.stopPropagation(); if (cvPrev) cvPrev.hide(); cvCloseDot(tab.id, close); });
-        wrap.appendChild(dot); wrap.appendChild(close);
+        wrap.appendChild(dot);
       }
       seen[tab.id] = true;
       var b = wrap.firstChild, refs = G.leaves(tab.root), on = !board && tab.id === cv.active;
@@ -187,12 +186,6 @@
   }
   function cvDropLine(px) {
     if (cvNav) cvNav.setDropLine(px);
-  }
-  // Both galleries share the same sequential confirmation and remainder close.
-  function cvCloseDot(id, opener) {
-    var i = cv ? G.cvTabIndex(cv, id) : -1, refs = i < 1 ? [] : G.leaves(cv.tabs[i].root);
-    if (i < 1) return;
-    closePageWithConfirm(refs, opener, function () { cvClose(id); }, cvCloseRefs);
   }
   // cvDescribe is the strip preview's text for a dot: its own label and icon
   // for the fixed dots, a user tab's cards (chips when it is split).
