@@ -274,6 +274,17 @@
           closeMenu();
           if (win.WsVoicePTT && win.WsVoicePTT.openVoiceSettings) win.WsVoicePTT.openVoiceSettings(win, mic);
           else if (typeof win.wsOpenSettings === "function") win.wsOpenSettings("/settings?section=voice", mic);
+          else {
+            // Meeting-only embeds can omit PTT and the shell settings helper.
+            var target = "/settings?section=voice";
+            var origin = (win.location && win.location.origin) || "";
+            var href = origin ? origin + target : target;
+            var isFramed = false;
+            try { isFramed = !!(win.parent && win.parent !== win); } catch (e) {}
+            if (isFramed && win.parent && typeof win.parent.postMessage === "function") {
+              win.parent.postMessage({ wsShell: "nav", href: href }, origin || "*");
+            } else if (win.location) win.location.href = target;
+          }
         });
         menu.style.left = Math.max(4, Math.min(e.clientX, win.innerWidth - 240)) + "px";
         menu.style.bottom = Math.max(4, win.innerHeight - e.clientY) + "px";

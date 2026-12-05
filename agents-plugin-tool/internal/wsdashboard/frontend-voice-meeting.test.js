@@ -339,3 +339,34 @@ test('menu arrows wrap, Home/End select endpoints and Escape restores focus', as
   f.document.emit('keydown', { key: 'Escape' });
   assert.equal(f.document.activeElement, f.find('voice-meeting-actions').children[0]);
 });
+
+
+test('meeting-only Settings preserves top-level and framed navigation without either helper', async () => {
+  for (const framed of [false, true]) {
+    const f = fixture();
+    assert.equal(f.win.WsVoicePTT, undefined);
+    assert.equal(f.win.wsOpenSettings, undefined);
+    const messages = [];
+    if (framed) f.win.parent = { postMessage: (msg, origin) => {
+      assert.equal(f.find('voice-meeting-menu'), undefined);
+      messages.push([msg.wsShell, msg.href, origin]);
+    } };
+    else f.win.parent = f.win;
+    f.mic.emit('contextmenu'); await flush();
+    f.find('voice-meeting-menu').children[1].emit('click');
+    assert.equal(f.find('voice-meeting-menu'), undefined);
+    if (framed) assert.deepEqual(messages, [['nav', f.win.location.origin + '/settings?section=voice', f.win.location.origin]]);
+    else assert.equal(f.win.location.href, '/settings?section=voice');
+  }
+});
+
+test('Tab dismisses the menu without preventing native focus traversal', async () => {
+  for (const shiftKey of [false, true]) {
+    const f = fixture();
+    f.mic.emit('contextmenu'); await flush();
+    const event = f.document.emit('keydown', { key: 'Tab', shiftKey, target: f.document.activeElement });
+    assert.equal(f.find('voice-meeting-menu'), undefined);
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(f.calls.length, 0);
+  }
+});
