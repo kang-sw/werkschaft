@@ -441,3 +441,30 @@
     });
     // EXPLORER-DROP-END
   }
+
+  // A compact host may stage an image already uploaded to this session.
+  if (typeof compact !== "undefined" && compact && window.parent && window.parent !== window) {
+    window.addEventListener("message", function (event) {
+      if (event.origin !== location.origin || event.source !== window.parent) return;
+      var data = event.data;
+      if (!data || data.wsCompanionCompact !== "attach-ref" || !ctext || !cimgs) return;
+      var filename = data.filename;
+      // Keep the daemon's standard preuploaded image filename grammar.
+      if (typeof filename !== "string" || !/^[0-9a-f]{16}-[1-9][0-9]?\.(png|jpg|gif|webp)$/.test(filename)) return;
+      var url = attachSrc(filename);
+      if (data.url !== undefined) {
+        if (typeof data.url !== "string" || !data.url) return;
+        try {
+          var parsed = new URL(data.url, location.origin);
+          if (parsed.origin !== location.origin || parsed.pathname !== url || parsed.search || parsed.hash || parsed.username || parsed.password) return;
+        } catch (_) { return; }
+      }
+      var count = typeof sharedAttachmentCount === "function" ? sharedAttachmentCount() : imgs.length;
+      if (count >= IMG_MAX) { noteWarn(wsT("js.img.max", IMG_MAX)); return; }
+      var it = { name: filename, url: url, data: null, ref: filename, n: nextNum() };
+      imgs.push(it);
+      insertMarkers([it.n]);
+      renderImgs();
+      queueDraft();
+    });
+  }
