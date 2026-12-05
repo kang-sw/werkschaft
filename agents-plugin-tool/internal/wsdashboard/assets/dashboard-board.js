@@ -289,7 +289,6 @@
         if ((name === "convlive" || name === "entries") && typeof convMotionSync === "function") convMotionSync(name);
         // A list that arrives while a / waits in the box opens the picker.
         if (name === "cmds" && slash) slash.sync();
-        if (name === "entries") syncChead();
         if (name === "head" && !sseOn) connected(false);
         if (name === "head") labelSwapped();
         if (name === "rail") {

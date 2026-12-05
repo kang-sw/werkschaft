@@ -81,7 +81,7 @@ async function addTerm(p) {
     assert.equal(await page.locator(MAIN_DOT).getAttribute('aria-selected'), 'true');
     assert.equal(await page.evaluate(() => window.wsCanCacheSession()), true);
     assert.equal(await page.locator('#agisland').isVisible(), true);
-    assert.equal(await page.locator('#conv-strip .csum').isVisible(), true);
+    assert.equal(await page.locator('#conv-strip .csum, #conv-wheel-hint, .modelhistory-trigger').count(), 0);
     assert.equal(await page.locator('.bcard[data-kind="terminal"]').count(), 0);
     await capture('default-ctabs.png');
     await setTheme('light');
@@ -97,7 +97,6 @@ async function addTerm(p) {
     const tabId1 = await page.evaluate(() => window.WsCards.convo.active());
     assert.notEqual(tabId1, 'main');
     assert.equal(await page.locator('#conv-gal').getAttribute('data-cv-active'), tabId1);
-    assert.equal(await page.locator('#conv-strip .csum').isVisible(), true, 'the strip summary stays with the strip');
     assert.equal(await page.locator('#agisland').isVisible(), false);
     assert.equal(await page.locator('#convo').isVisible(), false);
     assert.equal(await page.evaluate(() => window.wsCanCacheSession()), false);

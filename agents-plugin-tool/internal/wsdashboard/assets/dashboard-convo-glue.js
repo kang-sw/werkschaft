@@ -3,8 +3,8 @@
   // over stacked pages, Page 0 being the conversation shell (#convo-shell).
   // The cards runtime owns the user pages (WsCards.convo, once present); this
   // fragment keeps the dashboard's tab hooks working on the new markup and
-  // falls back to Page 0 without that runtime. dashboard.js calls syncChead
-  // and cvLive before this fragment's statements run: those two read only the
+  // falls back to Page 0 without that runtime. dashboard.js calls
+  // cvLive before this fragment's statements run: that reads only the
   // DOM and dashboard.js state.
   //
   // One column (unified, the media conditions of dashboard-layout.css) the
@@ -20,17 +20,6 @@
   function cvOff(id) {
     var s = id === "convo" && $("convo-shell");
     return !!(s && s.hasAttribute("data-cv-off") && doc.documentElement.getAttribute("data-compact") !== "1");
-  }
-  // syncChead moves the conversation's counts from the entries region's own
-  // title bar, which a live page hides, into the strip's .csum slot; it runs
-  // on load and after each entries swap.
-  function syncChead() {
-    var slot = doc.querySelector("#conv-strip .csum"), sum = doc.querySelector("#r-entries > .thead > .sum");
-    if (slot && sum) {
-      slot.textContent = "";
-      slot.appendChild(sum);
-    }
-    modelHistorySync();
   }
   // tabDot is a tab's unread dot: the strip's main dot for the conversation,
   // its board dot for the board, else a saved page's #tabbar. ctabDot is the
