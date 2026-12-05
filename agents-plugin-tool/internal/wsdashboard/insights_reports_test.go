@@ -62,7 +62,8 @@ func waitReportJob(t *testing.T, d *Daemon, id string) insightsReportJob {
 }
 func reportRequest(t *testing.T, d *Daemon, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req := authRequest(method, target, body)
+	req.Header.Set("Origin", "http://"+req.Host)
 	w := httptest.NewRecorder()
 	switch {
 	case req.URL.Path == "/api/insights/llm/options":
