@@ -9,6 +9,7 @@ import { createStudioEchoGuard } from "./sync.ts";
 import type { StudioSaveScope } from "./save.ts";
 import { createStudioSaveQueue } from "./save.ts";
 import { extractNumericLiterals, formatASTPath } from "./numbers.ts";
+import { stepOptions } from "./ast.ts";
 import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
 import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
 import type { GizmoDrag, GizmoEdit, GizmoSlot } from "./gizmo.ts";
@@ -69,7 +70,12 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     ),
     snapshot: () => ({ key: state.selectedKey, playTime: state.playTime, v2Total: state.v2Total, playing: state.playing }),
     selectedKey: () => state.selectedKey,
-    seek(playTime, v2Total) { state.playTime = playTime; state.v2Total = v2Total; S.evaluateCurrentPose(); },
+    seek(playTime, v2Total) {
+      state.playTime = playTime; state.v2Total = v2Total;
+      rebindSelectionForPlayhead();
+      if (!gesture) pose();
+      S.evaluateCurrentPose();
+    },
     play: on => S.setPlaying(on),
     busy: () => gesture,
   }, (ms, fn) => { const timer = window.setTimeout(fn, ms); return () => window.clearTimeout(timer); });
@@ -209,6 +215,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         const path = formatASTPath(chip.path), previous = before.get(path);
         if (previous !== undefined && previous !== chip.value) tweaks.push({ path, before: previous, after: chip.value, at: new Date().toISOString() });
       }
+      recordWrappedOffsetTweaks(gestureBase, gestureItem.clip);
       if (tweaks.length > 16) tweaks.splice(0, tweaks.length - 16);
     }
     gestureItem = undefined; gestureBase = undefined;
@@ -274,7 +281,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   function seek(at: number) {
     state.playTime = state.v2Total = at; S.setPlaying(false);
-    S.updateTimelineTimeReadout(current()?.v2Asset?.duration ?? 0); S.evaluateCurrentPose(); inspector();
+    rebindSelectionForPlayhead();
+    S.updateTimelineTimeReadout(current()?.v2Asset?.duration ?? 0); S.evaluateCurrentPose(); pose(); inspector();
   }
 
   function timeline() {
@@ -288,6 +296,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     const item = current();
     if (item?.clip && item.kind === "clip-v2") {
       const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
+      const previousStep = selectedStep;
+      rebindSelectionForPlayhead();
+      if (!gesture && previousStep !== selectedStep) pose();
       if (!gesture && displayedGroup !== item.key + ":" + group?.atS) inspector();
     }
     if (!contextTimer) contextTimer = window.setTimeout(() => { contextTimer = 0; void context().catch(showError); }, 180);
@@ -323,6 +334,38 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (selectedStep < 0) { S.stage?.setAuthorGizmo(null); return; }
     const binding = bindGizmo(item.clip, selectedStep, selectedSlot);
     S.stage?.setAuthorGizmo({ ...binding, ...(item.readOnly ? { mode: "readonly" as const } : {}) }, item.clip.steps[selectedStep]);
+  }
+
+  function rebindSelectionForPlayhead() {
+    const item = current();
+    if (!item?.clip || item.kind !== "clip-v2") { selectedStep = -1; return; }
+    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
+    if (selectedStep >= 0 && !group?.cues.some(cue => cue.stepIndex === selectedStep)) selectedStep = -1;
+  }
+
+  function recordWrappedOffsetTweaks(beforeDocument: ClipV2Document, afterDocument: ClipV2Document) {
+    const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+    const vector = (value: unknown): value is [number, number, number] => Array.isArray(value) && value.length === 3 &&
+      value.every(component => typeof component === "number" && Number.isFinite(component));
+    const beforeOffsets = beforeDocument.steps.flatMap(step => {
+      const options = stepOptions(step);
+      return options && Object.hasOwn(options.value, "offset") ? [options.value.offset] : [];
+    });
+    afterDocument.steps.forEach((afterStep, stepIndex) => {
+      const afterOptions = stepOptions(afterStep);
+      if (!afterOptions || !Object.hasOwn(afterOptions.value, "offset")) return;
+      const afterOffset = afterOptions.value.offset;
+      if (!Array.isArray(afterOffset) || afterOffset[0] !== "add" || afterOffset.length !== 3 || !vector(afterOffset[2]) ||
+          !beforeOffsets.some(beforeOffset => equal(afterOffset[1], beforeOffset))) return;
+      // An existing trailing add keeps its AST paths, so the ordinary exact-path
+      // diff already records it; only a newly introduced wrapper needs fallback paths.
+      if (beforeOffsets.some(beforeOffset => Array.isArray(beforeOffset) && beforeOffset[0] === "add" &&
+          equal(beforeOffset[1], afterOffset[1]))) return;
+      const offsetPath = ["steps", stepIndex, afterOptions.index, "offset"] as const;
+      afterOffset[2].forEach((value, index) => {
+        if (value !== 0) tweaks.push({ path: formatASTPath([...offsetPath, 2, index]), before: 0, after: value, at: new Date().toISOString() });
+      });
+    });
   }
 
   function selection() {

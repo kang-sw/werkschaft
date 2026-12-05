@@ -140,6 +140,49 @@ test("gizmo edits preserve a partial loop in the submitted clip payload", async 
   assert.equal(body.entry.loop, true);
 });
 
+test("seeking to another timeline group rebinds gizmo edits and selected context", async () => {
+  const f = await fixture();
+  const item = f.get();
+  const document = engine.validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "hips", dur: 3, loop: [0, 3],
+    steps: [["at", 0], ["mark", "first"], ["hips", ["pos_of", "hips"], { offset: [0, 0, 0] }],
+      ["at", 1.1], ["mark", "second"], ["hips", ["pos_of", "hips"], { offset: [.2, 0, 0] }]] })).document;
+  item.v2Asset = recompileStudioAsset(item.v2Asset!, document);
+  item.clip = item.v2Asset.document;
+  f.history.syncItemDirty(item);
+  f.workspace.pose();
+  f.event().emit("studio-preview", { pack_id: "one", issued_ms: Date.now(), id: "seek-group", action: "seek", time_sec: 1.2 });
+  await f.workspace.flush(); await f.timers();
+  assert.equal(f.contexts.at(-1)!.selected_at_s, 1.1);
+  f.workspace.setAutoKey!(true);
+  f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false);
+  const cues = item.clip!.steps.filter(step => step[0] === "hips");
+  assert.equal((cues[0]![2] as { offset: number[] }).offset[0], 0, "the old timeline group remains unchanged");
+  assert.equal((cues[1]![2] as { offset: number[] }).offset[0], .2, "the selected cue remains the source group");
+  const latestOffset = (cues.at(-1)![2] as { offset: number[] }).offset[0] ?? NaN;
+  assert.ok(Math.abs(latestOffset - .3) < 1e-10, "the active timeline group receives the drag");
+});
+
+test("wrapped gizmo offsets are recorded and coalesce on the next drag", async () => {
+  const f = await fixture();
+  const item = f.get();
+  const document = engine.validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "hips", dur: 2, loop: [0, 2],
+    steps: [["at", 0], ["mark", "keep"], ["hips", ["pos_of", "hips"], { offset: [["osc", .1, 1], 0, 0] }]] })).document;
+  item.v2Asset = recompileStudioAsset(item.v2Asset!, document);
+  item.clip = item.v2Asset.document;
+  f.history.syncItemDirty(item);
+  f.workspace.setAutoKey!(true);
+  f.workspace.pose(); f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false); await f.timers();
+  const firstTweaks = f.contexts.at(-1)!.recent_user_tweaks as { path: string; before: number; after: number }[];
+  assert.ok(firstTweaks.some(tweak => tweak.path.endsWith("offset[2][0]") && tweak.before === 0 && Math.abs(tweak.after - .1) < 1e-10));
+  f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false); await f.timers();
+  const secondTweaks = f.contexts.at(-1)!.recent_user_tweaks as { path: string; before: number; after: number }[];
+  assert.equal(secondTweaks.length, 2, "two drags record one changed component each");
+  assert.equal(secondTweaks.filter(tweak => tweak.path.endsWith("offset[2][0]")).length, 2);
+  const latestCue = item.clip!.steps.filter(step => step[0] === "hips").at(-1)!;
+  const offset = (latestCue[2] as { offset: unknown }).offset;
+  assert.deepEqual(offset, ["add", [["osc", .1, 1], 0, 0], [.2, 0, 0]]);
+});
+
 test("toggleLoop remembers partial ranges, clamps them after duration shrink, and falls back without one", async () => {
   const f = await fixture();
   const item = f.get();
