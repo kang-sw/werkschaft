@@ -604,4 +604,3 @@ void main() {
   float tB = exp(-slabDepth(uv * 4000.0, uSeedB, sdir, run, sy) * uShadowK.z);
   outColor = vec4(tR, tG, tB, 1.0);
 }`;
-

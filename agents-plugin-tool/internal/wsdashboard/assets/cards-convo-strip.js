@@ -1,9 +1,7 @@
   // User dots own only #conv-user-dots. The right group belongs to the host.
-  var cvStrip = null, cvDots = null, cvMain = null, cvDotEls = Object.create(null), cvWheel = null;
-  var cvAdd = null, cvAddPop = null, cvLaunch = null;
-  // One hover preview per strip element: the controller has no detach, so a
-  // remount over the same strip reuses it (its describe reads the live state).
-  var cvPrev = null, cvPrevStrip = null;
+  var cvStrip = null, cvDots = null, cvMain = null, cvDotEls = Object.create(null), cvNav = null;
+  var cvAdd = null, cvPlus = null, cvLaunch = null;
+  var cvPrev = null;
   var CV_KIND = { terminal: "js.cvgal.kind.terminal", explorer: "js.cvgal.kind.explorer", web: "js.cvgal.kind.web" };
   // One column (#grid[data-cv-unified]) the strip also selects the board
   // side (#grid[data-tab="board"]): its dots then read as unselected.
@@ -16,6 +14,11 @@
     cvMain.classList.toggle("active", mainOn);
     cvMain.setAttribute("aria-selected", String(mainOn));
     cvMain.tabIndex = mainOn ? 0 : -1;
+    if (cvAdd) {
+      var plusOn = !board && cv.active === G.PLUS;
+      cvAdd.classList.toggle("active", plusOn);
+      cvAdd.setAttribute("aria-selected", String(plusOn)); cvAdd.tabIndex = plusOn ? 0 : -1;
+    }
     var seen = Object.create(null);
     cv.tabs.slice(1).forEach(function (tab, i) {
       var wrap = cvDotEls[tab.id];
@@ -43,6 +46,9 @@
       var n = cvDotEls[id]; if (n.parentNode) n.parentNode.removeChild(n); delete cvDotEls[id];
     });
     cvPaintMirror(board);
+    if (cvPrev) cvPrev.sync();
+    var slots = cvSlots(), active = cvSlotOf(slots, null);
+    if (cvNav && active >= 0) cvNav.reveal(cvDotOf(slots[active]));
   }
   // A user dot drags its tab by its first card (dragFrom): along the strip
   // the tab moves, elsewhere that card leaves for where it lands.
@@ -67,6 +73,19 @@
       var k = s.zone === "board" && s.pos >= 0 ? dotKey(s.pos) : "", src = dotEls[k];
       if (!src) return;
       var b = cvMirror[k] || (cvMirror[k] = mk("button"));
+      if (!b.hasAttribute("data-cv-right")) b.addEventListener("pointerdown", function (e) { cvMirrorPress(e, b); });
+      var closable = !src.hasAttribute("data-sys");
+      if (closable && !b._cvWrap) {
+        var wrap = b._cvWrap = mk("span", "conv-dot-wrap"), close = b._cvClose = ibtn("conv-dot-close", "x", wsT("js.card.close"));
+        wrap.appendChild(b); wrap.appendChild(close);
+        close.addEventListener("click", function (e) {
+          e.stopPropagation(); if (cvPrev) cvPrev.hide();
+          var id = b.getAttribute("data-global"), p = +b.getAttribute("data-pos");
+          if (id) { if (globalWritable) removeGlobalPanel(globalById(id)); }
+          else if (gal.pages[p]) closeBoardPageDot(gal.pages[p].id, close);
+        });
+      }
+      if (b._cvClose) b._cvClose.hidden = src.hasAttribute("data-global") && !globalWritable;
       seen[k] = true;
       b.type = "button"; b.setAttribute("role", "tab");
       b.className = src.className;
@@ -78,12 +97,14 @@
       b.setAttribute("data-cv-right", src.hasAttribute("data-sys") ? "sys" : src.hasAttribute("data-global") ? "global" : "page");
       if (+b.getAttribute("data-count") > 1) b.setAttribute("data-multi", "1"); else b.removeAttribute("data-multi");
       cvMirrorState(b, board && s.pos === pos);
-      if (at.nextSibling !== b) right.insertBefore(b, at.nextSibling);
-      at = b;
+      var holder = b._cvWrap || b;
+      if (at.nextSibling !== holder) right.insertBefore(holder, at.nextSibling);
+      at = holder;
     });
     Object.keys(cvMirror).forEach(function (k) {
       if (seen[k]) return;
-      if (cvMirror[k].parentNode) cvMirror[k].parentNode.removeChild(cvMirror[k]);
+      var n = cvMirror[k]._cvWrap || cvMirror[k];
+      if (n.parentNode) n.parentNode.removeChild(n);
       delete cvMirror[k];
     });
   }
@@ -107,10 +128,18 @@
     var right = cvRight(), b = e.target.closest && e.target.closest("[data-cv-right][data-pos]");
     if (b && right && right.contains(b)) cvGo({ zone: "board", pos: +b.getAttribute("data-pos") }, 0);
   }
+  function cvMirrorPress(e, b) {
+    var id = b.getAttribute("data-global"), pos = +b.getAttribute("data-pos");
+    if (id) globalDotPress(e, b, id);
+    else if (b.getAttribute("data-cv-right") === "page" && gal.pages[pos]) boardDotPress(e, b, gal.pages[pos].id);
+  }
   // The strip's slots: one column, WsGallery.stripOrder (the conversation's
   // tabs, then the board side's); two columns, the conversation's tabs.
   function cvSlots() {
-    return cvUnifiedOn() && galEl ? G.stripOrder({ cv: cv, gal: gal, globalCount: globalCount() }) : cv.tabs.map(function (t) { return { zone: "convo", id: t.id }; });
+    if (!cv) return [];
+    var slots = cvUnifiedOn() && galEl ? G.stripOrder({ cv: cv, gal: gal, globalCount: globalCount() }) : cv.tabs.map(function (t) { return { zone: "convo", id: t.id }; });
+    slots.splice(cv.tabs.length, 0, { zone: "convo", id: G.PLUS });
+    return slots;
   }
   // cvSlotOf is dot's slot, or (no dot) the one the strip shows now.
   function cvSlotOf(slots, dot) {
@@ -121,7 +150,7 @@
     return id ? -1 : slots.map(function (s) { return s.pos; }).indexOf(-1);
   }
   function cvDotOf(s) {
-    if (s.zone === "convo") return s.id === G.CV_MAIN ? cvMain : cvDotEls[s.id] && cvDotEls[s.id].firstChild;
+    if (s.zone === "convo") return s.id === G.CV_MAIN ? cvMain : s.id === G.PLUS ? cvAdd : cvDotEls[s.id] && cvDotEls[s.id].firstChild;
     var right = cvRight();
     return s.pos < 0 ? (right && right.querySelector('[data-cv-right="board"]')) : cvMirror[dotKey(s.pos)];
   }
@@ -135,10 +164,6 @@
     }
     cvPaintStrip();
   }
-  function cvStepAll(dir) {
-    var slots = cvSlots(), i = cvSlotOf(slots, null), j = Math.max(0, Math.min(slots.length - 1, i + dir));
-    if (i >= 0 && j !== i) cvGo(slots[j], dir);
-  }
   // cvStripDrop reads a drop at x on the strip (cvDropAt): the fixed group
   // refused, the host's right group left to the rail's own reading
   // (undefined), the middle of a user dot docking below that tab's last
@@ -148,7 +173,10 @@
     var right = rectOf(cvRight()), sys = rectOf(cvMain.parentNode), sr = rectOf(cvStrip);
     if (right && x >= right.left && x < right.right) return undefined;
     if (x < sys.right) return { refuse: true };
+    var addRect = rectOf(cvAdd);
+    if (addRect && x >= addRect.left && x < addRect.right) return { convo: true, idx: cv.tabs.length - 1, light: cvAdd };
     var tabs = cv.tabs.slice(1), idx = tabs.length, own = d.unit.convo ? G.cvTabOf(cv, refOf(d.unit)) : null;
+    var from = d.tab ? G.cvTabIndex(cv, d.tab) - 1 : -1;
     var lineX = rectOf(cvDots.parentNode).left + 4;
     for (var i = 0; i < tabs.length; i++) {
       var w = cvDotEls[tabs[i].id], r = rectOf(w);
@@ -158,48 +186,32 @@
         var refs = G.leaves(tabs[i].root);
         return { convo: true, tab: tabs[i].id, target: refs[refs.length - 1], zone: "bottom", light: w.firstChild };
       }
-      if (x < r.left + r.width / 2) { idx = i; lineX = r.left - 2; break; }
+      var mid = r.left + r.width / 2;
+      var before = d.tab ? (i < from ? x <= mid + 1 : i > from ? x < mid - 1 : x < mid) : x < mid;
+      if (before) { idx = i; lineX = r.left - 2; break; }
       lineX = r.right + 2;
     }
-    var line = Math.max(sys.right + 4, lineX) - sr.left, from = d.tab ? G.cvTabIndex(cv, d.tab) - 1 : -1;
+    var line = Math.max(sys.right + 4, lineX) - sr.left;
     if (d.tab) return idx === from || idx === from + 1 ? null : { convo: "move", idx: idx > from ? idx - 1 : idx, line: line };
     var oi = own ? G.cvTabIndex(cv, own) - 1 : -1, alone = oi >= 0 && G.leaves(tabs[oi].root).length === 1;
     if (alone && (idx === oi || idx === oi + 1)) return null;
     return { convo: true, idx: alone && oi < idx ? idx - 1 : idx, line: line };
   }
-  var cvLine = null;
   function cvDropLine(px) {
-    if (typeof px !== "number" || !cvStrip) { if (cvLine) cvLine.style.display = ""; return; }
-    if (!cvLine) { cvLine = mk("span", "conv-tab-drop-line"); cvLine.setAttribute("aria-hidden", "true"); }
-    if (cvLine.parentNode !== cvStrip) cvStrip.appendChild(cvLine);
-    cvLine.style.left = px + "px";
-    cvLine.style.display = "block";
+    if (cvNav) cvNav.setDropLine(px);
   }
-  // cvCloseDot: a tab holding cards that ask before closing (running terminals:
-  // confirm, then the daemon's close) confirms them sequentially so single-slot
-  // wsConfirm never drops the second prompt; cancelling stops, and non-asking
-  // leaves stay for the next ×.
+  // Both galleries share the same sequential confirmation and remainder close.
   function cvCloseDot(id, opener) {
     var i = cv ? G.cvTabIndex(cv, id) : -1, refs = i < 1 ? [] : G.leaves(cv.tabs[i].root);
-    var ask = cards.filter(function (c) { return c.k.closing && refs.indexOf(refOf(c)) >= 0; });
-    if (!ask.length) { cvClose(id); return; }
-    var stopped = false;
-    ask.reduce(function (chain, c) {
-      return chain.then(function () {
-        if (stopped || c.disposed) return;
-        return Promise.resolve(c.k.closing(c, opener)).then(function (go) {
-          if (go === false) { stopped = true; return; }
-          if (go !== "pending" && !c.disposed) c.close();
-        });
-      });
-    }, Promise.resolve());
+    if (i < 1) return;
+    closePageWithConfirm(refs, opener, function () { cvClose(id); }, cvCloseRefs);
   }
   // cvDescribe is the strip preview's text for a dot: its own label and icon
   // for the fixed dots, a user tab's cards (chips when it is split).
   function cvDescribe(dot) {
     if (!cv || !dot) return null;
     var use = dot.querySelector("use"), href = use ? use.getAttribute("href") : "";
-    if (dot === cvAdd) return cvAddPop && !cvAddPop.hidden ? null : { iconHref: "#l-plus", iconState: "card", title: dot.getAttribute("aria-label") || "", sub: wsT("js.cvgal.add.sub") };
+    if (dot === cvAdd) return { iconHref: "#l-plus", iconState: "card", title: dot.getAttribute("aria-label") || "", sub: wsT("js.cvgal.add.sub") };
     var id = dot.getAttribute("data-tab-id");
     if (id === G.CV_MAIN) return { iconHref: href, iconState: "plain", title: dot.getAttribute("aria-label") || "", sub: wsT("js.cvgal.main.sub") };
     var i = id ? G.cvTabIndex(cv, id) : -1, right = dot.getAttribute("data-cv-right"), p = +dot.getAttribute("data-pos");
@@ -216,100 +228,80 @@
     return { iconHref: chips[0].iconHref, iconState: chips[0].iconState, title: refs.length > 1 ? chips.map(function (c) { return c.title; }).join(" + ") : chips[0].title,
       sub: refs.length > 1 ? wsT("js.cvgal.split") : first && CV_KIND[first.kind] ? wsT(CV_KIND[first.kind]) : "", chips: chips };
   }
-  function cvStripKey(e) {
-    var target = e.target;
-    if (!target || !target.closest || target.isContentEditable || target.closest("input, textarea, select, [contenteditable]")) return;
-    var b = target.closest("button[data-tab-id], button[data-cv-right]");
-    var right = cvRight();
-    if (!b || !(b === cvMain || cvDots.contains(b) || (right && right.contains(b)))) return;
-    var slots = cvSlots(), i = cvSlotOf(slots, b), last = slots.length - 1, next;
-    if (i < 0) return;
-    if (e.key === "ArrowLeft") next = Math.max(0, i - 1);
-    else if (e.key === "ArrowRight") next = Math.min(last, i + 1);
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = last;
-    else return;
-    e.preventDefault();
-    cvGo(slots[next], next < i ? -1 : 1);
-    var dot = cvDotOf(slots[next]);
-    if (dot) dot.focus({ preventScroll: true });
-  }
-  function cvStripWheel(e) {
-    if (!cv || !cvWheel || (cvAddPop && !cvAddPop.hidden)) return;
-    e.preventDefault();
-    if (cvPrev) cvPrev.hide();
-    var dir = cvWheel.wheel({ dy: Math.abs(e.deltaX || 0) > Math.abs(e.deltaY || 0) ? e.deltaX : e.deltaY, deltaMode: e.deltaMode, now: clock() });
-    if (!dir) return;
-    cvStepAll(dir);
-  }
-  function cvMainClick() { cvActivate(G.CV_MAIN); }
-  // The + popover: the board launcher's session kinds, each docking its new
-  // card into a new tab of this gallery (cvDock with no tab), then showing it.
-  function cvAddOpen(open, refocus) {
-    if (!cvAddPop || cvAddPop.hidden === !open) return;
-    cvAddPop.hidden = !open;
-    cvAdd.setAttribute("aria-expanded", String(open));
-    if (open) { if (cvPrev) cvPrev.hide(); cvLaunch.reset(); cvLaunch.refresh(); cvLaunch.focus(); }
-    else if (refocus) cvAdd.focus();
-  }
-  function cvAddClick(e) { e.stopPropagation(); cvAddOpen(cvAddPop.hidden, false); }
-  function cvAddOutside(e) {
-    if (cvAddPop && !cvAddPop.hidden && !cvAddPop.contains(e.target) && !cvAdd.contains(e.target)) cvAddOpen(false, false);
-  }
-  function cvAddKey(e) { if (e.key === "Escape" && !e.defaultPrevented && cvAddPop && !cvAddPop.hidden) { e.preventDefault(); cvAddOpen(false, true); } }
+  function cvMainClick() { cvReveal(G.CV_MAIN); }
+  function cvAddClick() { cvReveal(G.PLUS); }
   function cvBindAdd() {
     cvAdd = cvRoot.querySelector('[id="conv-tab-add"]');
-    if (!cvAdd || !window.WsGalLaunch) { cvAdd = null; return; }
-    cvAddPop = mk("div", "conv-add-pop");
-    cvAddPop.id = "conv-add-pop"; cvAddPop.hidden = true;
-    cvAddPop.setAttribute("role", "dialog"); cvAddPop.setAttribute("aria-label", wsT("js.cvgal.add.menu"));
-    cvAdd.setAttribute("aria-controls", cvAddPop.id);
-    cvRoot.appendChild(cvAddPop);
-    cvLaunch = window.WsGalLaunch.attach({
-      host: cvAddPop, idPrefix: "conv-launch", t: wsT, icon: licon, tools: window.WsGalLaunch.TOOLS,
-      pin: function (c) { if (c && cards.indexOf(c) >= 0 && cvDock(c)) cvAddOpen(false, false); },
-      toast: toastWarn
-    });
+    if (!cvAdd) return;
+    cvAdd.removeAttribute("aria-haspopup"); cvAdd.removeAttribute("aria-expanded");
+    cvAdd.setAttribute("role", "tab"); cvAdd.setAttribute("data-tab-id", G.PLUS);
+    cvAdd.setAttribute("aria-controls", "conv-plus");
+    var scroll = cvRoot.querySelector('[id="conv-tabs-scroll"]');
+    if (scroll) scroll.insertBefore(cvAdd, cvRight());
+    cvPlus = mk("div", "conv-page-panel gal-plus", wsT("js.pins.drop"));
+    cvPlus.id = "conv-plus"; cvPlus.setAttribute("data-cv-tab", G.PLUS);
+    cvPlus.setAttribute("role", "tabpanel");
+    cvPlus.setAttribute("aria-label", wsT("js.cvgal.add.menu"));
+    cvPlus.setAttribute("data-cv-off", "");
+    cvPages.appendChild(cvPlus);
+    if (window.WsGalLaunch) cvLaunch = window.WsGalLaunch.attach(buildLaunchOptions({
+      host: cvPlus, idPrefix: "conv-launch",
+      pin: function (c) { if (c && cards.indexOf(c) >= 0) cvDock(c); }
+    }));
     cvAdd.addEventListener("click", cvAddClick);
-    doc.addEventListener("pointerdown", cvAddOutside, true);
-    doc.addEventListener("keydown", cvAddKey);
   }
   function cvBindStrip() {
     cvStrip = cvRoot.querySelector('[id="conv-strip"]');
     cvDots = cvRoot.querySelector('[id="conv-user-dots"]');
     cvMain = cvRoot.querySelector('[id="conv-sys-group"] button[data-tab-id="main"]');
-    cvWheel = new G.RailWheel();
     cvMain.addEventListener("click", cvMainClick);
     if (cvRight()) cvRight().addEventListener("click", cvMirrorClick);
-    cvStrip.addEventListener("keydown", cvStripKey);
-    cvStrip.addEventListener("wheel", cvStripWheel, { passive: false });
     cvBindAdd();
-    if (window.WsGalPreview && window.WsGalPreview.createController && cvPrevStrip !== cvStrip) {
+    cvNav = createStripNav({
+      axis: "horizontal", railEl: cvStrip,
+      scrollEl: cvRoot.querySelector('[id="conv-tabs-scroll"]'),
+      lineClass: "conv-tab-drop-line",
+      getSlots: cvSlots,
+      getActiveIndex: function (slots) { return cvSlotOf(slots, null); },
+      getDotIndex: cvSlotOf, getDotEl: cvDotOf,
+      matchDot: function (target) {
+        var b = target.closest("button[data-tab-id], button[data-cv-right]");
+        return b && cvStrip.contains(b) ? b : null;
+      },
+      onActivate: cvGo,
+      onEnter: function (dot) { var slots = cvSlots(), i = cvSlotOf(slots, dot); if (i >= 0) cvGo(slots[i], 0); },
+      hidePreview: function () { if (cvPrev) cvPrev.hide(); },
+      isBlocked: function () { return !cv || overviewOn || !!(dg && dg.on); },
+      isWheelBlocked: function () { return !cv || overviewOn; },
+      canReveal: function () { return !!cv && !(dg && dg.on); }
+    });
+    cvNav.bind();
+    if (window.WsGalPreview && window.WsGalPreview.createController) {
       cvPrev = window.WsGalPreview.createController();
-      cvPrev.attach({ railEl: cvStrip, dotsEl: cvStrip, t: wsT, placement: "below", describe: cvDescribe });
-      cvPrevStrip = cvStrip;
-      // The preview names the fixed dots; a native title would double it.
+      cvPrev.attach({
+        railEl: cvStrip, dotsEl: cvStrip, t: wsT, placement: "below", describe: cvDescribe,
+        isOverview: function () { return overviewOn; }, isDragging: function () { return !!(dg && dg.on); }
+      });
+      // Preview labels replace native titles on fixed dots.
       Array.prototype.forEach.call(cvStrip.querySelectorAll(".gal-dot[title]"), function (b) { b.removeAttribute("title"); });
     }
   }
   function cvUnbindStrip() {
+    if (cvNav) cvNav.unbind();
+    if (cvPrev) cvPrev.detach();
     if (cvStrip) {
-      cvStrip.removeEventListener("keydown", cvStripKey);
-      cvStrip.removeEventListener("wheel", cvStripWheel);
       cvMain.removeEventListener("click", cvMainClick);
       if (cvRight()) cvRight().removeEventListener("click", cvMirrorClick);
-      [cvLine].concat(Object.keys(cvDotEls).map(function (id) { return cvDotEls[id]; }), Object.keys(cvMirror).map(function (k) { return cvMirror[k]; })).forEach(function (n) {
+      Object.keys(cvDotEls).map(function (id) { return cvDotEls[id]; }).concat(Object.keys(cvMirror).map(function (k) { return cvMirror[k]._cvWrap || cvMirror[k]; })).forEach(function (n) {
         if (n && n.parentNode) n.parentNode.removeChild(n);
       });
     }
     if (cvAdd) {
       cvAdd.removeEventListener("click", cvAddClick);
-      cvAdd.setAttribute("aria-expanded", "false"); cvAdd.removeAttribute("aria-controls");
-      doc.removeEventListener("pointerdown", cvAddOutside, true);
-      doc.removeEventListener("keydown", cvAddKey);
-      cvLaunch.destroy();
-      if (cvAddPop.parentNode) cvAddPop.parentNode.removeChild(cvAddPop);
+      cvAdd.removeAttribute("aria-controls");
     }
-    if (cvPrev) cvPrev.hide();
-    cvStrip = cvDots = cvMain = cvWheel = cvAdd = cvAddPop = cvLaunch = cvLine = null; cvDotEls = Object.create(null); cvMirror = Object.create(null);
+    if (cvLaunch) { cvLaunch.reset(); cvLaunch.destroy(); }
+    if (cvPlus && cvPlus.parentNode) cvPlus.parentNode.removeChild(cvPlus);
+    cvStrip = cvDots = cvMain = cvNav = cvAdd = cvPlus = cvLaunch = cvPrev = null;
+    cvDotEls = Object.create(null); cvMirror = Object.create(null);
   }

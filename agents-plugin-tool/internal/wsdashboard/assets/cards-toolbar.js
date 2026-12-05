@@ -762,9 +762,8 @@
     }
     el.insertBefore(n, ref);
   }
-  // arrange puts the cards and topics in their places. moved is the one
-  // unit whose place changed: it alone moves, with its state kept where the
-  // browser can keep it.
+  // arrange seats every moved topic before sweeping source pages, keeping
+  // the original nodes when a whole page returns to the board.
   function releaseFreeNode(n) {
     if (!n || n.nodeType !== 1) return;
     if (window.WsBoardAnchor && window.WsBoardAnchor.releaseNode) {
@@ -804,9 +803,13 @@
   function arrange(moved) {
     if (!board) return;
     relayout();
-    if (moved && moved.el && !isCard(moved.el)) leaveSlot(moved.el);
+    var moving = Array.isArray(moved) ? moved : moved ? [moved] : [];
+    moving.forEach(function (u) { if (u.el && !isCard(u.el)) leaveSlot(u.el); });
     var base = Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n) && !claimed(n); });
-    if (moved && moved.el && !isCard(moved.el) && !claimed(moved.el) && moved.el.parentNode !== board) seat(base, moved.el);
+    moving.forEach(function (u) {
+      if (u.el && !isCard(u.el) && !claimed(u.el) && u.el.parentNode !== board) seat(base, u.el);
+    });
+    moved = moving.length === 1 ? moving[0] : null;
     var p = split(base), at = moved && moved.el && moved.el.parentNode === board ? p.board.indexOf(moved.el) : -1;
     if (at >= 0) {
       var ref = p.board[at + 1] || null;

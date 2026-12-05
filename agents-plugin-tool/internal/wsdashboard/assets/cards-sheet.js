@@ -183,8 +183,9 @@
   // scroll offsets it changed back on its way out.
   function sheet(btn) {
     var p = btn.parentNode;
-    if (p.classList.contains("tbar")) {
-      var sec = p.closest("section.topic");
+    var bar = topicActionBar(btn);
+    if (bar) {
+      var sec = bar.closest("section.topic");
       return topicName(sec) !== null ? { topic: true, key: sec.getAttribute("data-topic"), el: null } : null;
     }
     var d = p.tagName === "SUMMARY" ? p.parentNode : null;
@@ -192,7 +193,7 @@
   }
   function sheetNode(t) {
     var sel = t.topic ? "section.topic[data-topic]" : "details.entry-panel[data-key]", attr = t.topic ? "data-topic" : "data-key", n = null;
-    [board, galEl].some(function (box) {
+    [board, galEl, cvPages].some(function (box) {
       n = box ? Array.prototype.filter.call(box.querySelectorAll(sel), function (x) { return x.getAttribute(attr) === t.key; })[0] || null : null;
       return !!n;
     });
@@ -294,7 +295,7 @@
   }
   function sheetClick(e) {
     var b = e.target.closest && e.target.closest(".d-max, .d-min");
-    if (b && (b.parentNode.classList.contains("tbar") || b.parentNode.tagName === "SUMMARY")) {
+    if (b && (topicActionBar(b) || b.parentNode.tagName === "SUMMARY")) {
       // A button in a panel's head must not fold or unfold the panel.
       e.preventDefault();
       if (b.classList.contains("d-min")) { maximize(null); return; }

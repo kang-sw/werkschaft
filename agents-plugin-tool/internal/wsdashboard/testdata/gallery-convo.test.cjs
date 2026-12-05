@@ -207,6 +207,34 @@ test('cvActivate and cvStep clamp without wrapping and leave topology/revision i
   assert.equal(G.cvStep(main, 1).active, a);
 });
 
+test('the Conversation launcher is transient selection, never an empty persisted user tab', () => {
+  const m = freeze(model('c:a', 'c:b'));
+  const plus = G.cvActivate(m, G.PLUS);
+  assert.equal(plus.active, G.PLUS);
+  assert.equal(plus.tabs, m.tabs);
+  assert.equal(plus.rev, m.rev);
+  const stored = G.cvRecord(plus, [rec('a'), rec('b')]);
+  assert.equal(stored.activeTabId, 'main');
+  assert.deepEqual(stored.tabs, G.cvRecord(m).tabs);
+  assert.equal(G.cvLoad(stored).m.active, 'main');
+  assert.equal(G.cvStep(plus, -1).active, m.tabs.at(-1).id);
+  assert.equal(G.cvStep(plus, 1), plus);
+});
+
+test('whole Conversation tab transfers preserve nested split geometry and leave each leaf owned once', () => {
+  const root = S('row', L('c:a'), S('col', L('t:b'), L('c:c'), 0.72), 0.31);
+  const original = freeze(G.cvAddTabTree(model('t:target', 'c:a'), root, 0));
+  assert.deepEqual(original.tabs[1].root, root);
+  assert.equal(G.cvRefs(original).filter(r => r === 'c:a').length, 1);
+  const target = G.cvTabOf(original, 't:target');
+  const moved = G.cvPlaceTree(original, root, target, 't:target', 'right');
+  assert.deepEqual(roots(moved), [['t:target', 'c:a', 't:b', 'c:c']]);
+  assert.deepEqual(moved.tabs[1].root.b, root, 'nested ratios survive docking beside another tab');
+  assert.deepEqual(original.tabs[1].root, root, 'source model remains immutable');
+  assert.equal(G.cvPlaceTree(original, root, 'main', 't:target', 'left'), original);
+  assert.equal(G.cvPlaceTree(original, root, target, 't:target', 'diagonal'), original);
+});
+
 test('cvSetRatio changes only the selected split, clamps and refuses main/invalid paths', () => {
   let m = model('c:a');
   const a = ids(m)[1];

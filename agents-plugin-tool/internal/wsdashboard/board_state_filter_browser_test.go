@@ -54,6 +54,7 @@ func runStateFilterBrowser(t *testing.T, script string, includeRef bool) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for isolated Chromium acceptance")
 	}
+	ensurePlaywrightBrowsersPath(t)
 	// Unset keeps the run disposable; set, it must name an absolute retained
 	// directory. The disposable default is not t.TempDir: the first TempDir
 	// call registers the removal of every test temp dir, and registering it

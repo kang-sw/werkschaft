@@ -148,6 +148,15 @@
     var actions = el.classList.contains("tbar") && el.querySelector(".wb-tbar-actions");
     return actions ? child(actions, cls) : null;
   }
+  // Native and decorated topic headers share actions, either directly on the
+  // toolbar or inside its hover-expanding group. Ignore buttons in topic bodies.
+  function topicActionBar(btn) {
+    var bar = btn && btn.parentNode;
+    if (bar && bar.classList && bar.classList.contains("wb-tbar-actions")) bar = bar.parentNode;
+    if (!bar || !bar.classList || !bar.classList.contains("tbar")) return null;
+    var head = bar.parentNode, sec = head && head.parentNode;
+    return head && head.classList && head.classList.contains("tophead") && sec && sec.matches && sec.matches("section.topic[data-topic]") ? bar : null;
+  }
   // pinTopic docks a topic on a new page (shown) or undocks it back to the
   // board, as a card's pin button does.
   function pinTopic(sec, on) {

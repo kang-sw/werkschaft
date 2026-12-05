@@ -111,3 +111,19 @@ test('nodeAt walks a path', () => {
   assert.deepEqual(G.nodeAt(t, 'ba'), L('c:b'));
   assert.equal(G.nodeAt(t, 'aa'), null);
 });
+
+test('whole board page moves preserve nested geometry, collapse the source and prevent duplicate leaves', () => {
+  const root = S('row', L('c:a'), S('col', L('t:b'), L('c:c'), 0.7), 0.3);
+  let g = G.dockTree(G.dock(G.empty(), 't:target'), root);
+  assert.deepEqual(g.pages[1].root, root);
+  const source = JSON.stringify(g);
+  const moved = G.placeTree(g, root, 't:target', 'left');
+  assert.equal(moved.pages.length, 1);
+  assert.deepEqual(moved.pages[0].root.a, root);
+  assert.deepEqual(G.refs(moved), ['c:a', 't:b', 'c:c', 't:target']);
+  assert.equal(JSON.stringify(g), source, 'moving a page leaves the source model untouched');
+  assert.equal(G.placeTree(g, root, 'c:a', 'right'), g, 'a page cannot dock into itself');
+  g = G.appendTree(g, root, 0);
+  assert.equal(g.pages.length, 1);
+  assert.deepEqual(g.pages[0].root.b, root);
+});

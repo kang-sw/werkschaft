@@ -187,6 +187,7 @@ function makeFakeDom() {
       return null;
     }
     addEventListener(type, fn) { (this.listeners[type] || (this.listeners[type] = [])).push(fn); }
+    removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); }
     dispatch(type, evt = {}) {
       const list = this.listeners[type] || [];
       evt.type = type;
@@ -217,6 +218,7 @@ function makeFakeDom() {
     createElement: tag => new El(tag),
     createElementNS: (_, tag) => new El(tag),
     addEventListener(t, fn) { (this.listeners[t] || (this.listeners[t] = [])).push(fn); },
+    removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter(f => f !== fn); },
     dispatch(t, e) { (this.listeners[t] || []).forEach(fn => fn(e)); }
   };
 
@@ -683,6 +685,22 @@ test('gal-rail-preview below placement centers under a strip dot and keeps right
   assert.equal(dom.stats.writes, 0);
   ctrl.hide();
   assert.equal(pop.hidden, true);
+  ctrl.detach();
+  assert.equal(dom.body.children.filter(ch => ch.cls.has('gal-pop')).length, 0, 'detach releases the tooltip DOM');
+  strip.dispatch('pointerover', { target: page });
+  assert.equal(dom.body.children.filter(ch => ch.cls.has('gal-pop')).length, 0, 'detached strip cannot recreate a tooltip');
+  for (let i = 0; i < 3; i++) {
+    ctrl.attach({ railEl: strip, dotsEl: strip, placement: 'below',
+      describe: () => ({ title: 'Reattached Docs', sub: 'new session' }) });
+    strip.dispatch('pointerover', { target: page });
+    const live = dom.body.children.filter(ch => ch.cls.has('gal-pop'));
+    assert.equal(live.length, 1, 'reattaching lazily creates exactly one tooltip');
+    assert.equal(live[0].hidden, false);
+    assert.notEqual(live[0], pop);
+    assert.equal(live[0].querySelector('.gal-pop-strip-t').textContent, 'Reattached Docs');
+    ctrl.detach();
+    assert.equal(dom.body.children.filter(ch => ch.cls.has('gal-pop')).length, 0);
+  }
 });
 
 test('dial resting scrim is a hit-test-free tonal gradient that yields to the bloom', () => {

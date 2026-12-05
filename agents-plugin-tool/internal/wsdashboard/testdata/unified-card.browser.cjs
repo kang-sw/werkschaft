@@ -347,7 +347,7 @@ const offOf = key => {
     done.push('Brain compact + reload: strip hidden in compact, activeTabId preserved across compact mount and full reload');
 
     // WS_L5_SHOTS=<dir>: live and mockup captures at 1600x900 (Page 0, the
-    // split user tab, the + popover, a dot preview) and 900x900 (Page 0, the
+    // split user tab, the + page, a dot preview) and 900x900 (Page 0, the
     // board, a system page) in both themes, for the visual comparison.
     if (shots) {
       const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => sleep(300));
@@ -364,10 +364,10 @@ const offOf = key => {
         await userDot.click();
         await snap(theme + '-wide-split');
         await page.locator('#conv-tab-add').click();
-        await until(() => visible(page, '#conv-add-pop'), 'shots: the + popover');
+        await until(() => visible(page, '#conv-plus'), 'shots: the + page');
         await snap(theme + '-wide-add');
-        await tab.keyboard.press('Escape');
-        await until(async () => !(await visible(page, '#conv-add-pop')), 'shots: the + popover closes');
+        await userDot.click();
+        await until(async () => !(await visible(page, '#conv-plus')), 'shots: the + page yields to user page');
         await userDot.hover();
         await until(popShown, 'shots: the dot preview');
         await snap(theme + '-wide-preview');
