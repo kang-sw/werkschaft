@@ -22,8 +22,8 @@ class Element {
   appendChild(el) { this.children.push(el); el.parentNode = this; return el; }
   remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(x => x !== this); this.parentNode = null; this.isConnected = false; }
   contains(el) { return el === this || this.children.some(x => x.contains(el)); }
-  focus() { this.focused = true; }
-  querySelectorAll(sel) { return this.children.flatMap(x => (sel === 'iframe' && x.tagName === 'iframe' ? [x] : []).concat(x.querySelectorAll(sel))); }
+  focus() { this.focused = true; if (this.ownerDocument) this.ownerDocument.activeElement = this; }
+  querySelectorAll(sel) { return this.children.flatMap(x => ((sel === 'iframe' && x.tagName === 'iframe') || (sel === '[role="menuitem"]' && x.getAttribute('role') === 'menuitem') ? [x] : []).concat(x.querySelectorAll(sel))); }
 }
 function fixture({ eligible = true, secure = true, hostname = '127.0.0.1', markers = ['data-hosted', 'data-sysopen'], boot = true } = {}) {
   const root = new Element('html'), body = new Element('body');
@@ -33,7 +33,8 @@ function fixture({ eligible = true, secure = true, hostname = '127.0.0.1', marke
   body.appendChild(composer); composer.appendChild(input); composer.appendChild(mic);
   const document = new Element(); document.documentElement = root; document.body = body;
   document.getElementById = id => boot ? ({ composer, cvox: mic }[id] || null) : null;
-  document.createElement = tag => new Element(tag);
+  document.createElement = tag => { const el = new Element(tag); el.ownerDocument = document; return el; };
+  mic.ownerDocument = document;
   document.querySelectorAll = sel => body.querySelectorAll(sel);
   const timers = new Map(), observers = [], calls = [];
   const win = new Element(); win.document = document; win.top = win; win.isSecureContext = secure;
@@ -213,6 +214,7 @@ test('meeting CSS uses static tonal surfaces, one-line preview and no :has selec
     const table = JSON.parse(fs.readFileSync(path.join(__dirname, '../wsi18n/tables', locale), 'utf8'));
     for (const k of ['start', 'end', 'title', 'elapsed', 'turns', 'speakers', 'pause', 'resume', 'stop', 'listening', 'ended_elsewhere', 'unavailable', 'saturated', 'error']) {
       assert.ok(table['js.voice.meeting.' + k], locale + ':' + k);
+      assert.ok(table['js.settings.title'], locale + ':settings');
     }
   }
 });
@@ -275,4 +277,96 @@ test('A Stop -> B Start -> A late ended snapshot cannot disconnect B', async () 
   f.find('voice-meeting-actions').children[1].emit('click'); await flush();
   assert.equal(f.calls.filter(c => c === 'capture-stop').length, 2, 'B remains connected to its Stop action');
   assert.equal(f.input.inert, false);
+});
+
+
+test('Settings follows Meeting Minutes, closes before opening and works without PTT', async () => {
+  const f = fixture();
+  f.win.wsOpenSettings = (url, opener) => {
+    assert.equal(f.find('voice-meeting-menu'), undefined);
+    assert.equal(url, '/settings?section=voice');
+    assert.equal(opener, f.mic);
+    f.calls.push('settings');
+  };
+  f.mic.emit('contextmenu'); await flush();
+  const menu = f.find('voice-meeting-menu');
+  assert.deepEqual(menu.children.map(x => [x.textContent, x.getAttribute('role')]), [
+    ['js.voice.meeting.start', 'menuitem'], ['js.settings.title', 'menuitem']
+  ]);
+  menu.children[1].emit('click');
+  assert.deepEqual(f.calls, ['settings']);
+});
+
+test('Settings reuses PTT navigation including top-level and framed fallback', async () => {
+  const ptt = fs.readFileSync(path.join(__dirname, 'assets/dashboard-voice-ptt.js'), 'utf8');
+  const pages = fs.readFileSync(path.join(__dirname, 'pages.go'), 'utf8');
+  assert.ok(pages.indexOf('"dashboard-voice-ptt.js"') < pages.indexOf('"dashboard-voice-meeting.js"'));
+  for (const mode of ['shell', 'top', 'frame']) {
+    const f = fixture();
+    vm.runInNewContext(ptt, { window: f.win });
+    if (mode === 'shell') f.win.wsOpenSettings = (url, opener) => {
+      assert.equal(f.find('voice-meeting-menu'), undefined);
+      assert.equal(opener, f.mic); f.calls.push(url);
+    };
+    if (mode === 'frame') f.win.parent = { postMessage: (msg, origin) => {
+      assert.equal(msg.wsShell, 'nav');
+      assert.equal(msg.href, f.win.location.origin + '/settings?section=voice');
+      assert.equal(origin, f.win.location.origin); f.calls.push('frame');
+    } };
+    f.mic.emit('contextmenu'); await flush();
+    f.find('voice-meeting-menu').children[1].emit('click');
+    assert.equal(f.find('voice-meeting-menu'), undefined);
+    if (mode === 'top') assert.equal(f.win.location.href, '/settings?section=voice');
+    else assert.deepEqual(f.calls, [mode === 'shell' ? '/settings?section=voice' : 'frame']);
+  }
+});
+
+test('menu arrows wrap, Home/End select endpoints and Escape restores focus', async () => {
+  const f = fixture();
+  f.mic.emit('contextmenu'); await flush();
+  const items = f.find('voice-meeting-menu').children;
+  assert.equal(f.document.activeElement, items[0]);
+  for (const [key, expected] of [['ArrowDown', 1], ['ArrowDown', 0], ['ArrowUp', 1], ['Home', 0], ['End', 1]]) {
+    const event = f.document.emit('keydown', { key, target: f.document.activeElement });
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(f.document.activeElement, items[expected]);
+  }
+  f.document.emit('keydown', { key: 'Escape', target: items[1] });
+  assert.equal(f.find('voice-meeting-menu'), undefined);
+  assert.equal(f.document.activeElement, f.mic);
+  await start(f);
+  f.find('voice-meeting').emit('contextmenu'); await flush();
+  f.document.emit('keydown', { key: 'Escape' });
+  assert.equal(f.document.activeElement, f.find('voice-meeting-actions').children[0]);
+});
+
+
+test('meeting-only Settings preserves top-level and framed navigation without either helper', async () => {
+  for (const framed of [false, true]) {
+    const f = fixture();
+    assert.equal(f.win.WsVoicePTT, undefined);
+    assert.equal(f.win.wsOpenSettings, undefined);
+    const messages = [];
+    if (framed) f.win.parent = { postMessage: (msg, origin) => {
+      assert.equal(f.find('voice-meeting-menu'), undefined);
+      messages.push([msg.wsShell, msg.href, origin]);
+    } };
+    else f.win.parent = f.win;
+    f.mic.emit('contextmenu'); await flush();
+    f.find('voice-meeting-menu').children[1].emit('click');
+    assert.equal(f.find('voice-meeting-menu'), undefined);
+    if (framed) assert.deepEqual(messages, [['nav', f.win.location.origin + '/settings?section=voice', f.win.location.origin]]);
+    else assert.equal(f.win.location.href, '/settings?section=voice');
+  }
+});
+
+test('Tab dismisses the menu without preventing native focus traversal', async () => {
+  for (const shiftKey of [false, true]) {
+    const f = fixture();
+    f.mic.emit('contextmenu'); await flush();
+    const event = f.document.emit('keydown', { key: 'Tab', shiftKey, target: f.document.activeElement });
+    assert.equal(f.find('voice-meeting-menu'), undefined);
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(f.calls.length, 0);
+  }
 });
