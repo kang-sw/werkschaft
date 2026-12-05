@@ -17,12 +17,27 @@
     if (state.visibilityKm > 0) number("visibilityKm", "visibilityKm", 0, Infinity);
     if (state.precipitation > 0) number("precipitation", "precipIntensity", 0, 1, .1);
     if (["spring", "summer", "autumn", "winter"].indexOf(state.season) >= 0) out.season = state.season;
-    // Provider timestamps carry the active location's local clock.
+    // Provider and offline-solar timestamps carry the active location's clock and
+    // RFC3339 offset; pass utcOffsetMin so runtime-blend evaluates Date in that same clock.
+    var riseOff, setOff;
     ["sunrise", "sunset"].forEach(function (key) {
-      var match = typeof state[key] === "string" && state[key].match(/T(\d{2}):(\d{2})(?::(\d{2}))?/);
-      if (match && +match[1] < 24 && +match[2] < 60 && +(match[3] || 0) < 60)
+      var match = typeof state[key] === "string" && state[key].match(/T(\d{2}):(\d{2})(?::(\d{2}))?(?:(Z)|([+-])(\d{2}):(\d{2}))?/);
+      if (match && +match[1] < 24 && +match[2] < 60 && +(match[3] || 0) < 60) {
         out[key + "Hour"] = +match[1] + +match[2] / 60 + +(match[3] || 0) / 3600;
+        var off;
+        if (match[4] === "Z") off = 0;
+        else if (match[5] && +match[6] <= 14 && +match[7] < 60) {
+          off = (match[5] === "-" ? -1 : 1) * (+match[6] * 60 + +match[7]);
+          if (Math.abs(off) > 840) off = undefined;
+        }
+        if (key === "sunrise") riseOff = off; else setOff = off;
+      }
     });
+    if (riseOff !== undefined && setOff !== undefined && riseOff !== setOff && out.sunsetHour !== undefined) {
+      out.sunsetHour = ((out.sunsetHour + (riseOff - setOff) / 60) % 24 + 24) % 24;
+    }
+    var utcOffsetMin = riseOff !== undefined ? riseOff : setOff;
+    if (utcOffsetMin !== undefined) out.utcOffsetMin = utcOffsetMin;
     return out;
   }
   function attach(o) {

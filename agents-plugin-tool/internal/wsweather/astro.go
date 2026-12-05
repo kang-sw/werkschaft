@@ -40,6 +40,12 @@ func DeriveSeason(lat float64, now time.Time) string {
 func solarTimes(loc Location, now time.Time) (string, string, bool) {
 	if z := solarZones[loc.Timezone]; z != nil {
 		now = now.In(z)
+	} else if !loc.Unset {
+		// Offline manual-coordinate locations carry no IANA zone; evaluate in the
+		// longitude's nominal solar offset so sunrise/sunset stay ordered on the
+		// location's local calendar day and carry an explicit RFC3339 offset.
+		offsetSec := int(math.Round(loc.Lon/15.0)) * 3600
+		now = now.In(time.FixedZone("", offsetSec))
 	}
 	d := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	g := 2 * math.Pi / 365 * float64(now.YearDay()-1)

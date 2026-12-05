@@ -24,10 +24,15 @@ export function buildTodAnchors(sunriseHour?: number, sunsetHour?: number): read
 }
 
 export function evaluateTodBlend(dateOrHour: Date | number,
-  sunWindow?: { sunriseHour?: number; sunsetHour?: number }) {
+  sunWindow?: { sunriseHour?: number; sunsetHour?: number; utcOffsetMin?: number }) {
   const anchors = buildTodAnchors(sunWindow?.sunriseHour, sunWindow?.sunsetHour);
+  const offsetMin = anchors !== TOD_ANCHORS && typeof sunWindow?.utcOffsetMin === 'number' &&
+    Number.isFinite(sunWindow.utcOffsetMin) && Math.abs(sunWindow.utcOffsetMin) <= 840
+    ? sunWindow.utcOffsetMin : undefined;
   const hour = mod(typeof dateOrHour === 'number' ? dateOrHour :
-    dateOrHour.getHours() + dateOrHour.getMinutes() / 60 + dateOrHour.getSeconds() / 3600 + dateOrHour.getMilliseconds() / 3600000, 24);
+    offsetMin !== undefined
+      ? dateOrHour.getUTCHours() + dateOrHour.getUTCMinutes() / 60 + dateOrHour.getUTCSeconds() / 3600 + dateOrHour.getUTCMilliseconds() / 3600000 + offsetMin / 60
+      : dateOrHour.getHours() + dateOrHour.getMinutes() / 60 + dateOrHour.getSeconds() / 3600 + dateOrHour.getMilliseconds() / 3600000, 24);
   let i = 0;
   while (i < anchors.length - 2 && hour >= anchors[i + 1]![0]) i++;
   const [start, from] = anchors[i]!, [end, to] = anchors[i + 1]!;
@@ -80,7 +85,7 @@ export function evaluateRuntimeBlend(date: Date, elapsedSec: number,
   }
   if (src?.precipitationIntensity !== undefined)
     weatherState.precipIntensity = clamp(src.precipitationIntensity, 0, 1);
-  let tod = evaluateTodBlend(date, { sunriseHour: src?.sunriseHour, sunsetHour: src?.sunsetHour });
+  let tod = evaluateTodBlend(date, { sunriseHour: src?.sunriseHour, sunsetHour: src?.sunsetHour, utcOffsetMin: src?.utcOffsetMin });
   const env = { weather, overcast: weatherState.overcast, fogBoost: weatherState.fogBoost };
   const paletteState = src?.tod !== undefined
     ? blendTodState(src.tod, src.tod, 0, env)

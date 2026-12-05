@@ -206,6 +206,20 @@ func TestAstroAndWMO(t *testing.T) {
 	if r == "" || s == "" || !day {
 		t.Fatal(r, s, day)
 	}
+	// Offline manual coordinates without an IANA timezone must emit ordered
+	// local solar timestamps with an explicit offset rather than daemon-host UTC.
+	utcEveningSeoul := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	mr, ms, mday := solarTimes(Location{Lat: 37.6, Lon: 127.0}, utcEveningSeoul)
+	rt, re := time.Parse(time.RFC3339, mr)
+	st, se := time.Parse(time.RFC3339, ms)
+	if re != nil || se != nil || mday {
+		t.Fatalf("manual offline solarTimes: rise=%q(%v) set=%q(%v) day=%v", mr, re, ms, se, mday)
+	}
+	_, roff := rt.Zone()
+	_, soff := st.Zone()
+	if roff != 8*3600 || soff != 8*3600 || !(rt.Hour() < st.Hour()) {
+		t.Fatalf("expected +08:00 ordered sunrise<sunset, got rise=%q set=%q", mr, ms)
+	}
 	for c, w := range map[int]string{0: "clear", 2: "partly_cloudy", 3: "cloudy", 45: "fog", 51: "drizzle", 61: "rain", 73: "snow", 95: "storm"} {
 		if WeatherCategoryFromWMO(c) != w {
 			t.Fatal(c)

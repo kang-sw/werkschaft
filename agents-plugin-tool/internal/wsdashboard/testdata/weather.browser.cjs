@@ -137,7 +137,7 @@ async function idle(frame) {
         window.weatherHandle.applyWeatherState(payload);
         return {payload,shifted,fallback};
       });
-      assert.equal(solar.payload.sunsetHour,21.25);assert.equal(solar.payload.weather,'rain');assert.equal(solar.payload.wmoCode,63);
+      assert.equal(solar.payload.sunsetHour,21.25);assert.equal(solar.payload.utcOffsetMin,540);assert.equal(solar.payload.weather,'rain');assert.equal(solar.payload.wmoCode,63);
       assert(!('tod' in solar.payload));
       assert(solar.shifted.some((v,i)=>Math.abs(v-solar.fallback[i])>0.01),'mounted runtime solar direction shifts from fixed-anchor fallback at 05:30');
       await page.bringToFront();
@@ -197,5 +197,61 @@ async function idle(frame) {
     assert.deepEqual(errors,[]);
     console.log('onboarding optional city, settings link, toggle broadcast, independent completion and hidden launcher idle passed');
     await context.close();
+
+    // Cross-timezone regression: a UTC browser viewing Seoul (+09:00) at 14:00 UTC
+    // (= 23:00 Seoul, past 21:15+09:00 sunset) must render blue/night, whereas
+    // reverting via applyWeatherState(null) renders UTC 14:00 afternoon day.
+    const utcCtx = await browser.newContext({viewport:{width:1440,height:960},locale:'en-US',timezoneId:'UTC',reducedMotion:'reduce'});
+    try {
+      await require('./onboarding-browser-helpers.cjs')(origin).stubRoutes(utcCtx);
+      const utcErrors = [];
+      const utcPage = await utcCtx.newPage();
+      utcPage.setDefaultTimeout(10000);
+      utcPage.on('pageerror', e => utcErrors.push(e.message));
+      utcPage.on('console', m => {if(m.type()==='error') utcErrors.push(m.text()+' '+m.location().url);});
+      await utcPage.goto(login);
+      await utcPage.goto(origin+'/');
+      await utcPage.waitForFunction(() => !!window.WsGalLaunch);
+      await utcPage.evaluate(sceneryURL => {
+        localStorage.setItem('ws.gallery.scenery.v1','1');
+        document.documentElement.setAttribute('data-gallery-scenery-module',sceneryURL);
+        for(const child of document.body.children) { if(child.tagName!=='SCRIPT') child.style.display='none'; }
+        const host=document.createElement('div'); host.className='gal-plus'; host.setAttribute('data-active','');
+        Object.assign(host.style,{position:'fixed',inset:'0',display:'flex',alignItems:'center',justifyContent:'center'});
+        document.body.append(host);
+        window.utcPayloads=[];
+        window.utcLauncher=WsGalLaunch.attach({host,t:k=>k,icon:()=>'',tools:[],
+          loadScenery:async url=>{
+            const mod=await import(url);
+            return {mount:options=>{
+              const registry={...mod.defaultGroundRegistry,create:(id,gl)=>{
+                const ground=mod.defaultGroundRegistry.create(id,gl), update=ground.update;
+                ground.update=(t,dt,env)=>{window.utcEnvironment=JSON.parse(JSON.stringify(env));update?.call(ground,t,dt,env);};
+                return ground;
+              }};
+              const handle=mod.mount({...options,registry,now:()=>new Date('2026-12-05T14:00:00Z')});
+              window.utcHandle=handle;
+              const apply=handle.applyWeatherState.bind(handle);
+              handle.applyWeatherState=payload=>{window.utcPayloads.push(payload);apply(payload);};
+              return handle;
+            }};
+          }});
+      }, sceneryURL);
+      await utcPage.waitForFunction(()=>window.utcHandle && window.utcPayloads.at(-1)?.utcOffsetMin===540 && window.utcEnvironment);
+      const crossTz = await utcPage.evaluate(()=>{
+        const seoulAt14UTC = {tod:window.utcEnvironment.tod, nightFactor:window.utcEnvironment.nightFactor, payload:window.utcPayloads.at(-1)};
+        window.utcHandle.applyWeatherState(null);
+        const utcFallback = {tod:window.utcEnvironment.tod, nightFactor:window.utcEnvironment.nightFactor};
+        window.utcLauncher.dispose();
+        return {seoulAt14UTC, utcFallback};
+      });
+      assert.equal(crossTz.seoulAt14UTC.payload.utcOffsetMin, 540);
+      assert.equal(crossTz.seoulAt14UTC.tod, 'blue');
+      assert(crossTz.seoulAt14UTC.nightFactor > 0.9, 'UTC browser viewing Seoul at 14:00Z (23:00 KST) must render night');
+      assert.equal(crossTz.utcFallback.tod, 'day');
+      assert(crossTz.utcFallback.nightFactor < 0.1, 'applyWeatherState(null) reverts UTC browser to 14:00 UTC day');
+      assert.deepEqual(utcErrors, []);
+      console.log('cross-timezone regression (UTC browser viewing Seoul +09:00 at 14:00Z = 23:00 KST) passed');
+    } finally { await utcCtx.close(); }
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

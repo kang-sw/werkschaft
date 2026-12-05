@@ -216,4 +216,29 @@ test('WMO conversion preserves astronomy, explicit tod wins and reset restores f
   assert.deepEqual(controller.evaluate(morning), evaluateRuntimeBlend(morning, 0, null, seed));
   assert.equal(controller.evaluate(morning).weatherState.sunriseHour, undefined);
   assert.equal(controller.evaluate(morning).weatherState.sunsetHour, undefined);
+  assert.equal(controller.evaluate(morning).weatherState.utcOffsetMin, undefined);
+});
+
+test('utcOffsetMin aligns Date evaluation with provider location timezone and wraps continuously', () => {
+  const seoul = { sunriseHour: 5, sunsetHour: 19, utcOffsetMin: 540 };
+  // 12:00 UTC is 21:00 Seoul (+09:00) — past 20:30 blue onset even when host is UTC.
+  const nightInSeoul = evaluateRuntimeBlend(new Date('2026-12-05T12:00:00Z'), 0, seoul);
+  assert.equal(nightInSeoul.todLabel, 'blue');
+  close(nightInSeoul.nightFactor, 1);
+  // 20:00 UTC is 05:00 Seoul (+09:00) — exact dawn peak.
+  const dawnInSeoul = evaluateRuntimeBlend(new Date('2026-12-05T20:00:00Z'), 0, seoul);
+  assert.equal(dawnInSeoul.todLabel, 'dawn');
+  close(dawnInSeoul.sunElevationDeg, TOD_MODES.dawn!.sunElevationDeg);
+  // 03:00 UTC is 12:00 Seoul (+09:00) — midday plateau.
+  const dayInSeoul = evaluateRuntimeBlend(new Date('2026-12-05T03:00:00Z'), 0, seoul);
+  assert.equal(dayInSeoul.todLabel, 'day');
+  close(dayInSeoul.nightFactor, 0);
+  // Continuous wrap across Seoul midnight (14:59:59Z -> 15:00:01Z).
+  const beforeMid = evaluateTodBlend(new Date('2026-12-05T14:59:59Z'), seoul);
+  const afterMid = evaluateTodBlend(new Date('2026-12-05T15:00:01Z'), seoul);
+  closeSolar(beforeMid, afterMid, 1e-3);
+  // Negative offset: 00:00 UTC is 19:00 New York (-05:00) — exact golden peak.
+  const nyGolden = evaluateRuntimeBlend(new Date('2026-12-05T00:00:00Z'), 0, { sunriseHour: 6, sunsetHour: 19, utcOffsetMin: -300 });
+  assert.equal(nyGolden.todLabel, 'golden');
+  close(nyGolden.sunElevationDeg, TOD_MODES.golden!.sunElevationDeg);
 });

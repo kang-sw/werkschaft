@@ -662,7 +662,10 @@ test('weather adapter preserves units, solar local clocks and precipitation defa
     sunrise:'2026-12-05T07:30:00+09:00',sunset:'2026-12-05T16:45:00+09:00',tod:'day'};
   const before = JSON.stringify(src), p = adaptState(src);
   assert.deepEqual(p, {wmoCode:63,weather:'rain',coverage:.8,windSpeed:30,windAngleDeg:130,
-    snowCover:.2,visibilityKm:8,season:'winter',sunriseHour:7.5,sunsetHour:16.75});
+    snowCover:.2,visibilityKm:8,season:'winter',sunriseHour:7.5,sunsetHour:16.75,utcOffsetMin:540});
+  assert.equal(adaptState({sunrise:'2026-12-05T07:00:00-05:00',sunset:'2026-12-05T17:00:00-05:00'}).utcOffsetMin,-300);
+  assert.equal(adaptState({sunrise:'2026-12-05T07:00:00Z',sunset:'2026-12-05T17:00:00Z'}).utcOffsetMin,0);
+  assert.ok(!('utcOffsetMin' in adaptState({sunrise:'2026-12-05T07:00:00',sunset:'2026-12-05T17:00:00'})));
   assert.equal(JSON.stringify(src), before);
   assert.equal(adaptState({...src,precipitation:5}).precipIntensity,.5);
   assert.equal(adaptState({...src,precipitation:50}).precipIntensity,1);

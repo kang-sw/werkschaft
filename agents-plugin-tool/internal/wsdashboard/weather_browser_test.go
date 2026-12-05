@@ -21,7 +21,7 @@ type weatherBrowserProvider struct{ fetches, searches atomic.Int64 }
 func (*weatherBrowserProvider) Name() string { return wsweather.DefaultProviderName }
 func (p *weatherBrowserProvider) Fetch(context.Context, wsweather.Location) (wsweather.ProviderSnapshot, error) {
 	p.fetches.Add(1)
-	return wsweather.ProviderSnapshot{WMOCode: 63, CloudCover: 85, Precipitation: 4, Sunrise: "2026-12-05T04:15:00", Sunset: "2026-12-05T21:15:00"}, nil
+	return wsweather.ProviderSnapshot{WMOCode: 63, CloudCover: 85, Precipitation: 4, Sunrise: "2026-12-05T04:15:00+09:00", Sunset: "2026-12-05T21:15:00+09:00"}, nil
 }
 func (p *weatherBrowserProvider) SearchCities(context.Context, string, int) ([]wsweather.CityCandidate, error) {
 	p.searches.Add(1)
