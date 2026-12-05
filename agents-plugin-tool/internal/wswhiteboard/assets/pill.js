@@ -10,9 +10,21 @@
   var d = document;
   if (!window.IntersectionObserver) return;
   var host = d.getElementById("bcol") || d.querySelector(".wrap");
-  if (!host) return;
+  var sessionID = d.documentElement && d.documentElement.getAttribute ?
+    (d.documentElement.getAttribute("data-rid") || d.documentElement.getAttribute("data-wb-reply") || "") : "";
   var st = window.wbPill || (window.wbPill = {});
-  if (st.off) st.off();
+  if (!host) {
+    if (st.host && st.host.isConnected === false && st.off) st.off();
+    return;
+  }
+  if (st.host && (st.host !== host || st.sessionID !== sessionID)) {
+    if (st.off) st.off();
+  } else if (st.host === host && st.sessionID === sessionID && st.refresh) {
+    st.refresh();
+    return;
+  } else if (st.off) st.off();
+  st.host = host;
+  st.sessionID = sessionID;
 
   var ASK_SELECTOR = '.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])';
   var items = Array.prototype.slice.call(d.querySelectorAll(ASK_SELECTOR));
@@ -653,7 +665,11 @@
   // a scroll compensation) landed. Mixing that snapshot with current topic
   // rects made static counts depend on observer delivery order.
   var positions = new Set();
-  items.forEach(function (el) { positions.add(el.closest("section.topic") || el); });
+  function rebuildPositions() {
+    positions.clear();
+    items.forEach(function (el) { positions.add(el.closest("section.topic") || el); });
+  }
+  rebuildPositions();
 
   // list is ordered top to bottom; the nearest item at the top edge is the
   // last one, at the bottom edge the first. Each segment jumps to the nearest
@@ -852,20 +868,49 @@
   // Listen on both #bcol and #bgal (docked gallery + Overview Quick Look stage)
   // so hold toggles, picks, notes, and bulk picks inside previewed or docked
   // topics update .tbar chips and Overview placeholders live.
-  host.addEventListener("click", onHostClick);
-  host.addEventListener("input", redrawSoon);
-  host.addEventListener("input", notifyBulkHold);
-  host.addEventListener("change", redraw);
-  host.addEventListener("change", notifyBulkHold);
-  var gal = d.getElementById ? d.getElementById("bgal") : null;
-  var galHost = gal && gal !== host && (!host.contains || !host.contains(gal)) && gal.addEventListener ? gal : null;
-  if (galHost) {
-    galHost.addEventListener("click", onHostClick);
-    galHost.addEventListener("input", redrawSoon);
-    galHost.addEventListener("input", notifyBulkHold);
-    galHost.addEventListener("change", redraw);
-    galHost.addEventListener("change", notifyBulkHold);
+  function listen(target) {
+    if (!target || !target.addEventListener) return;
+    if (target === host) {
+      host.addEventListener("click", onHostClick);
+      host.addEventListener("input", redrawSoon);
+      host.addEventListener("input", notifyBulkHold);
+      host.addEventListener("change", redraw);
+      host.addEventListener("change", notifyBulkHold);
+    } else {
+      target.addEventListener("click", onHostClick);
+      target.addEventListener("input", redrawSoon);
+      target.addEventListener("input", notifyBulkHold);
+      target.addEventListener("change", redraw);
+      target.addEventListener("change", notifyBulkHold);
+    }
   }
+  function unlisten(target) {
+    if (!target || !target.removeEventListener) return;
+    if (target === host) {
+      host.removeEventListener("click", onHostClick);
+      host.removeEventListener("input", redrawSoon);
+      host.removeEventListener("input", notifyBulkHold);
+      host.removeEventListener("change", redraw);
+      host.removeEventListener("change", notifyBulkHold);
+    } else {
+      target.removeEventListener("click", onHostClick);
+      target.removeEventListener("input", redrawSoon);
+      target.removeEventListener("input", notifyBulkHold);
+      target.removeEventListener("change", redraw);
+      target.removeEventListener("change", notifyBulkHold);
+    }
+  }
+  var galHost = null;
+  function syncGalleryHost() {
+    var gal = d.getElementById ? d.getElementById("bgal") : null;
+    var next = gal && gal !== host && (!host.contains || !host.contains(gal)) && gal.addEventListener ? gal : null;
+    if (next === galHost) return;
+    unlisten(galHost);
+    galHost = next;
+    listen(galHost);
+  }
+  listen(host);
+  syncGalleryHost();
   // The dashboard's sent marks land after its region swaps, including a
   // conversation-only swap that does not re-run this script, so watch the
   // items' class attributes rather than wait for a board swap.
@@ -920,8 +965,45 @@
   st.holdVisibleOpenAsks = holdVisibleOpenAsks;
   st.onBulkHoldState = onBulkHoldState;
   if (window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
-  redrawSoon();
   var stopped = false;
+  st.refresh = function () {
+    if (stopped) return;
+    if (st.host !== host || host.isConnected === false || st.sessionID !== sessionID) {
+      st.off();
+      return;
+    }
+    var nextRoot = /auto|scroll/.test(getComputedStyle(host).overflowY) ? host : null;
+    if (nextRoot !== root) {
+      scroller.removeEventListener("scroll", later);
+      root = nextRoot;
+      scroller = root || window;
+      scroller.addEventListener("scroll", later, { passive: true });
+      if (io) {
+        io.disconnect();
+        io = new IntersectionObserver(redrawSoon, { root: root });
+      }
+    }
+    items = Array.prototype.slice.call(d.querySelectorAll(ASK_SELECTOR));
+    rebuildPositions();
+    if (io) {
+      io.disconnect();
+      positions.forEach(function (el) { io.observe(el); });
+    }
+    if (ro) {
+      ro.disconnect();
+      ro.observe(host);
+      positions.forEach(function (el) { ro.observe(el); });
+    }
+    if (mo) {
+      mo.disconnect();
+      items.forEach(function (el) { mo.observe(el, { attributes: true, attributeFilter: ["class"] }); });
+    }
+    syncGalleryHost();
+    syncTopicBars();
+    retitle();
+    redrawSoon();
+  };
+  redrawSoon();
   st.off = function () {
     if (stopped) return;
     stopped = true;
@@ -944,18 +1026,12 @@
     pills.top.onclick = pills.bot.onclick = null;
     scroller.removeEventListener("scroll", later);
     window.removeEventListener("resize", later);
-    host.removeEventListener("click", onHostClick);
-    host.removeEventListener("input", redrawSoon);
-    host.removeEventListener("input", notifyBulkHold);
-    host.removeEventListener("change", redraw);
-    host.removeEventListener("change", notifyBulkHold);
     if (galHost) {
-      galHost.removeEventListener("click", onHostClick);
-      galHost.removeEventListener("input", redrawSoon);
-      galHost.removeEventListener("input", notifyBulkHold);
-      galHost.removeEventListener("change", redraw);
-      galHost.removeEventListener("change", notifyBulkHold);
+      unlisten(galHost);
     }
+    unlisten(host);
+    st.host = null;
+    st.sessionID = null;
   };
   }
   if (window.wsReadPhase) window.wsReadPhase(setup); else setup();
