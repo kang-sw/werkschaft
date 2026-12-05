@@ -291,3 +291,36 @@ test("workspace remembers an OFF partial loop through a Key mutation and classic
   f.workspace.toggleLoop!();
   assert.deepEqual(f.get().clip!.loop, [.5, 1.5], "timeline edits and undo retain the remembered partial range");
 });
+
+test("legacy v1 keyframes remain read-only across controller sync, panel state and context getters", async () => {
+  const f = await controllerFixture();
+  const legacy = {
+    schema: "ws-companion-clip/v1", key: "legacy", duration_s: 1.5, loop: false, easing: "linear",
+    keyframes: [{ t: 0 }, { t: 1.5, head: { yaw_deg: 10 } }],
+  };
+  // The classic bridge carries legacy JSON at runtime despite its v2-only clip type.
+  f.state.items.set("legacy", {
+    key: "legacy", kind: "clip", saved: true, v2Asset: null,
+    clip: legacy as unknown as ClipV2Document,
+  });
+  f.state.selectedKey = "legacy"; f.state.drawerMode = "timeline-v1";
+  assert.equal(Object.hasOwn(legacy, "steps"), false, "use real v1 data rather than a v2-shaped placeholder");
+  assert.doesNotThrow(() => f.controller.sync());
+  const state = f.actions.state();
+  assert.equal(state.readOnly, true);
+  assert.equal(state.selectedKeyId, null);
+  assert.equal(state.locked, false);
+  assert.equal(f.controller.selected_prop, null);
+  assert.equal(f.controller.getDocument(), null);
+  assert.deepEqual(f.controller.getLockedKeyframesSummary(), []);
+  for (const id of ["studioAuthoringInspector", "studioAuthoringTimeline"]) {
+    const root = f.nodes.find(node => node.id === id);
+    assert.ok(root?.hidden, id + " must hide editable v2 controls for legacy playback");
+  }
+  const before = JSON.stringify(legacy);
+  f.actions.rotation(0, 90); f.actions.key(); f.actions.lock();
+  assert.equal(JSON.stringify(f.get().clip), before);
+  assert.equal(f.counters().installs, 0);
+  assert.equal(f.counters().releases, 0);
+  assert.equal(f.history.getDebugState().undoCount, 0);
+});
