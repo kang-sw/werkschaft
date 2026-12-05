@@ -29,6 +29,8 @@ class El {
 function load() {
   global.document = { createElement: t => new El(t), querySelector: sel => (global.document.mounted || []).includes(sel) ? new El('button') : null };
   global.window = {};
+  delete require.cache[require.resolve("../assets/gal-launch-weather.js")];
+  global.window.WsGalLaunchWeather = require("../assets/gal-launch-weather.js");
   delete require.cache[require.resolve('../assets/gal-launch.js')];
   return require('../assets/gal-launch.js');
 }
@@ -551,7 +553,7 @@ test('saved url/file/folder presets launch into active target and support inline
 });
 
 // Scenery fixtures model listener removal and observer delivery explicitly.
-function scenery(plus = true, saved = null, loader) {
+function scenery(plus = true, saved = null, loader, weather) {
   const L = load(), host = new El('div'), root = new El('html'), gal = new El('div');
   const reads = [], writes = [], observers = [], active = [], mounts = [];
   let loads = 0, disposed = 0, reseeds = 0;
@@ -575,12 +577,14 @@ function scenery(plus = true, saved = null, loader) {
     observe(e) { this.targets.push(e); this.fn([{ target: e, isIntersecting: true }]); }
     disconnect() { this.targets = []; }
   };
-  const handle = { setActive: v => active.push(v), dispose: () => disposed++, reseed: () => reseeds++ };
+  if (weather) weather(global.window);
+  const applied = [];
+  const handle = { applyWeatherState: v => applied.push(v), setActive: v => active.push(v), dispose: () => disposed++, reseed: () => reseeds++ };
   const ui = L.attach({ host, t: T, icon: () => '', loadScenery: () => {
     loads++; return loader ? loader() : { mount: o => (mounts.push(o), handle) };
   }});
   const find = cls => host.find(e => e.className.split(' ').includes(cls))[0];
-  return { host, root, gal, ui, reads, writes, observers, active, mounts, find,
+  return { host, root, gal, ui, reads, writes, observers, active, mounts, find, applied,
     toggle: () => find('gl-scenery-toggle').fire('click'), flush: () => new Promise(r => setImmediate(r)),
     counts: () => [loads, disposed, reseeds] };
 }
@@ -649,4 +653,70 @@ test('rejected loader retries and mount fallback cleans the stage', async () => 
   assert.equal(f.find('gl-scenery-toggle').getAttribute('aria-pressed'), 'false');
   f.toggle(); await f.flush(); assert.equal(f.counts()[0], 2, 'fallback invalidates loader cache');
   f.ui.dispose(); delete global.localStorage;
+});
+
+test('weather adapter preserves units, solar local clocks and precipitation defaults', () => {
+  const {adaptState} = require('../assets/gal-launch-weather.js');
+  const src = {enabled:true,wmoCode:63,weather:'rain',cloudCover:80,windSpeed:45,
+    windDirection:130,snowCover:.2,visibilityKm:8,precipitation:0,season:'winter',
+    sunrise:'2026-12-05T07:30:00+09:00',sunset:'2026-12-05T16:45:00+09:00',tod:'day'};
+  const before = JSON.stringify(src), p = adaptState(src);
+  assert.deepEqual(p, {wmoCode:63,weather:'rain',coverage:.8,windSpeed:30,windAngleDeg:130,
+    snowCover:.2,visibilityKm:8,season:'winter',sunriseHour:7.5,sunsetHour:16.75});
+  assert.equal(JSON.stringify(src), before);
+  assert.equal(adaptState({...src,precipitation:5}).precipIntensity,.5);
+  assert.equal(adaptState({...src,precipitation:50}).precipIntensity,1);
+  for (const precipitation of [undefined,0,-1,NaN]) assert.ok(!('precipIntensity' in adaptState({...src,precipitation})));
+  assert.ok(!('sunriseHour' in adaptState({sunrise:'bad'})));
+  assert.ok(!('sunsetHour' in adaptState({sunset:'2026-12-05T24:90'})));
+  assert.equal(adaptState({enabled:false}),null);
+  assert.deepEqual(adaptState({wmoCode:2.5,windDirection:-30,visibilityKm:100,weather:'cloudy'}),
+    {windAngleDeg:-30,visibilityKm:100,weather:'overcast'});
+  assert.equal(adaptState({weather:'drizzle'}).weather,'rain');
+  assert.equal(adaptState({weather:'storm'}).weather,'thunderstorm');
+  assert.equal(adaptState({source:'disabled'}),null);
+});
+test('weather bridge is lazy, plus-only and driven by visibility and config events', async () => {
+  let calls = [], channels = [], state = {enabled:false,source:'disabled'};
+  function wire(w) {
+    w.fetch = async url => { calls.push(url); return {ok:true,json:async()=>state}; };
+    w.BroadcastChannel = class {
+      constructor(name) { this.name=name; channels.push(this); }
+      close() { this.closed=true; }
+    };
+  }
+  const ordinary = scenery(false,'1',null,wire);
+  await ordinary.flush(); assert.equal(calls.length,0); assert.equal(channels.length,0); ordinary.ui.dispose();
+  const s = scenery(true,null,null,wire);
+  channels[0].onmessage(); global.window.fire('storage',{key:'ws.weather.config.changed.v1'});
+  await s.flush(); assert.equal(calls.length,0); assert.equal(s.counts()[0],0);
+  s.toggle(); await s.flush(); assert.equal(calls.length,1); assert.match(calls[0], /weather\/state\?tz=/);
+  assert.equal(channels[0].name,'ws-weather-config'); assert.equal(s.applied.at(-1),null);
+  const hint = s.find('gl-weather-hint');
+  assert.equal(hint.getAttribute('href'),'/settings?section=appearance#settings-weather-card');
+  assert.equal(hint.textContent,T('js.weather.hint')); assert.equal(hint.hidden,false);
+  state={enabled:true,locationUnset:false,source:'fallback',wmoCode:63};
+  channels[0].onmessage(); await s.flush(); assert.equal(s.applied.at(-1).wmoCode,63); assert.equal(hint.hidden,true);
+  global.document.hidden=true; global.document.fire('visibilitychange');
+  const count=calls.length; channels[0].onmessage(); await s.flush(); assert.equal(calls.length,count);
+  global.document.hidden=false; global.document.fire('ws-page-visibility'); await s.flush(); assert.equal(calls.length,count+1);
+  global.window.fire('storage',{key:'unrelated'}); await s.flush(); assert.equal(calls.length,count+1);
+  state={enabled:true,locationUnset:true}; global.window.fire('storage',{key:'ws.weather.config.changed.v1'});
+  await s.flush(); assert.equal(hint.hidden,false);
+  s.toggle(); channels[0].onmessage(); await s.flush(); assert.equal(calls.length,count+2); assert.equal(hint.hidden,true);
+  s.ui.dispose(); assert.equal(channels[0].closed,true); delete global.localStorage;
+});
+test('weather received before lazy mount is applied once mounted and stale requests cannot paint', async () => {
+  let mount, reply, state={enabled:true,wmoCode:71};
+  const applied=[];
+  const s=scenery(true,null,()=>new Promise(r=>{mount=r;}),w=>{
+    w.fetch=async()=>({ok:true,json:async()=>state});
+  });
+  s.toggle(); await s.flush();
+  mount({mount:()=>({setActive(){},dispose(){},applyWeatherState:p=>applied.push(p)})});
+  await s.flush(); assert.equal(applied.at(-1).wmoCode,71);
+  global.window.fetch=()=>new Promise(r=>{reply=r;});
+  global.window.fire('storage',{key:'ws.weather.config.changed.v1'}); await s.flush();
+  s.toggle(); reply({ok:true,json:async()=>({enabled:false})}); await s.flush();
+  assert.equal(applied.length,1); s.ui.dispose(); delete global.localStorage;
 });
