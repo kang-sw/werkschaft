@@ -40,7 +40,7 @@ func (s *Server) tierLeadHarnessForKey(caller, key string) string {
 }
 
 func refuseDirectDynamicTier(opts wsconfig.Options, tier string) error {
-	if err := wsconfig.RefuseDynamicTierToken(tier); err != nil {
+	if err := wsconfig.RefuseDirectDynamicTierToken(tier); err != nil {
 		return err
 	}
 	aliases, err := wsconfig.LoadTierAliases(opts)
@@ -48,4 +48,20 @@ func refuseDirectDynamicTier(opts wsconfig.Options, tier string) error {
 		return wsconfig.RefuseDynamicTierToken(aliases[strings.ToLower(strings.TrimSpace(tier))])
 	}
 	return nil
+}
+
+// rejectBareSpawnTier resolves the caller's scoped opt-in policy. Inspection
+// tools continue accepting bare sizes; spawn admission applies the refusal.
+func (s *Server) rejectBareSpawnTier(sessionKey string) bool {
+	resolver := wsconfig.NewResolver(s.sessionConfigOptions(sessionKey), map[string]string{wsconfig.ItemAgentRejectBareSpawnTier: "false"}, sessionConfigAdapter{s: s.sessions}, nil)
+	value, err := resolver.Get(sessionKey, wsconfig.ItemAgentRejectBareSpawnTier)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(value.Value)) {
+	case "true", "on", "1", "yes":
+		return true
+	default:
+		return false
+	}
 }

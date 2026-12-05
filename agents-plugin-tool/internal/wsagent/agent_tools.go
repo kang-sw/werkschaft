@@ -616,10 +616,18 @@ func (r *Runner) resolveTier(caller AgentCaller, tier string) (harness, bare str
 	if raw == "" {
 		return "", "", mapping, r.tierRefusal(caller, resolver, "tier is required")
 	}
-	if err := wsconfig.RefuseDynamicTierToken(raw); err != nil {
-		return "", "", mapping, r.tierRefusal(caller, resolver, err.Error())
+	size, directLead := wsconfig.ParseDirectLeadTier(raw)
+	if !directLead {
+		if err := wsconfig.RefuseDynamicTierToken(raw); err != nil {
+			return "", "", mapping, r.tierRefusal(caller, resolver, err.Error())
+		}
 	}
 	switch h, t, dotted := strings.Cut(raw, "."); {
+	case directLead:
+		harness, bare = r.RootLeadHarness(caller), size
+		if harness == "" {
+			return "", "", mapping, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: missing root lead harness context", tier))
+		}
 	case dotted:
 		harness, bare = h, wsconfig.NormalizedTier(t)
 		if IsRetiredDirectTierHarness(harness) && bare != "" {
@@ -866,12 +874,31 @@ func (r *Runner) HarnessAvailability(caller, harness string) (why string, known 
 	return r.registeredWorker(caller, harness), true
 }
 
+// rejectBareSpawnTier reads the caller policy, including inherited session overrides.
+func (r *Runner) rejectBareSpawnTier(caller AgentCaller) bool {
+	sessionReader, _ := r.opts.Keys.(wsconfig.SessionReader)
+	resolver := wsconfig.NewResolver(caller.Config, map[string]string{wsconfig.ItemAgentRejectBareSpawnTier: "false"}, sessionReader, nil)
+	value, err := resolver.Get(caller.PolicyKey, wsconfig.ItemAgentRejectBareSpawnTier)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(value.Value)) {
+	case "true", "on", "1", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
 // tierRefusal is a 400 naming why and every tier caller may spawn now.
 func (r *Runner) tierRefusal(caller AgentCaller, resolver *TierBindingResolver, why string) error {
 	valid := []string{}
+	strict := r.rejectBareSpawnTier(caller)
 	if list, err := r.agentTiers(caller, resolver); err == nil {
 		for _, e := range list.Native {
-			valid = append(valid, e.Tier)
+			if !strict || wsconfig.NormalizedTier(e.Tier) == "" {
+				valid = append(valid, e.Tier)
+			}
 		}
 		for _, e := range list.Ext {
 			valid = append(valid, e.Tier)
