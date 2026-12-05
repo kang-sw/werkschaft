@@ -1682,12 +1682,14 @@ test("tier routing is its own settings page with the graph editor above the expo
   assert.equal(readLocale("en")["js.settings.tier_routing.aliases_clear"], "Clear");
 
   const l1UxKeys = [
+    "js.settings.tier_routing.bare_bypass.label",
+    "js.settings.tier_routing.bare_bypass.locked_hint",
+    "js.settings.tier_routing.legend.dest",
+    "js.settings.tier_routing.tip.final_dest",
     "js.settings.tier_routing.insp.follow",
     "js.settings.tier_routing.insp.none",
-    "js.settings.tier_routing.none",
     "js.settings.tier_routing.group.nodes",
     "js.settings.tier_routing.kind.user",
-    "js.settings.tier_routing.node.caller_pill",
     "js.settings.tier_routing.caller_node_hint",
     "js.settings.tier_routing.caller_node_project_hint",
     "js.settings.tier_routing.caller_parent_hint",
@@ -1702,11 +1704,31 @@ test("tier routing is its own settings page with the graph editor above the expo
     "js.settings.tier_routing.group.target_hint",
     "js.settings.tier_routing.name_reserved"
   ];
+  const harnessNeutralKeys = [
+    "js.settings.tier_routing.caller.title",
+    "js.settings.tier_routing.caller.sub",
+    "js.settings.tier_routing.bare.caller",
+    "js.settings.tier_routing.live_trace",
+    "js.settings.tier_routing.trace_caller",
+    "js.settings.tier_routing.group.target_caller",
+    "js.settings.tier_routing.caller_node_hint",
+    "js.settings.tier_routing.caller_node_project_hint",
+    "js.settings.tier_routing.group.caller_hint",
+    "js.settings.tier_routing.group.caller_project_hint",
+    "js.settings.tier_routing.drop.caller"
+  ];
   for (const locale of ["en", "ko", "ja", "zh-Hans", "zh-Hant", "de", "es", "fr", "it", "pt-BR", "ru"]) {
     const table = readLocale(locale);
     for (const key of l1UxKeys) {
       assert.equal(typeof table[key], "string", `${locale} is missing ${key}`);
       assert.notEqual(table[key].trim(), "", `${locale} has an empty ${key}`);
+    }
+    for (const key of harnessNeutralKeys) {
+      assert.doesNotMatch(table[key], /\{[01]\}/, `${locale} ${key} still interpolates a harness`);
+    }
+    for (const key of ["js.settings.tier_routing.caller_parent_hint", "js.settings.tier_routing.drop.node_caller"]) {
+      assert.match(table[key], /\{0\}/, `${locale} ${key} drops its pointer placeholder`);
+      assert.doesNotMatch(table[key], /\{1\}/, `${locale} ${key} still interpolates a harness`);
     }
   }
   assert.equal(readLocale("en")["js.settings.tier_routing.insp.follow"], "Inherit default (*)");

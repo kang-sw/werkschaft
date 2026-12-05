@@ -27,15 +27,57 @@
 
   const isNodeSel = (S, name) => !!S.selected && S.selected.type === "node" && S.selected.name === name;
 
-  // chipText is one size exception: the size, then where it goes.
-  function chipText(selector, edge) {
+  function roleTitle(node) {
+    const key = node.kind === "role" && ({
+      "worker-supervisor-triage": "js.settings.tier_routing.role.worker_supervisor_triage",
+      "worker-supervisor-alert": "js.settings.tier_routing.role.worker_supervisor_alert",
+      "compaction-summary": "js.settings.tier_routing.role.compaction_summary"
+    })[node.name];
+    return key ? tr(key) : node.name;
+  }
+
+  function destLabel(dest, harness) {
+    if (dest === "caller") return tr("js.settings.tier_routing.caller.title");
+    if (dest === "lead") return "@lead";
+    if (dest === "bundle") return tr("js.settings.tier_routing.legend.bundle");
+    if (dest === "other") return tr("js.settings.tier_routing.legend.other_dest");
+    return harness || dest;
+  }
+  function dynamicRouteText(route) {
+    const kind = M.dynamicKind(route);
+    if (kind === "caller") return tr("js.settings.tier_routing.caller.sub");
+    if (kind === "@caller") return tr("js.settings.tier_routing.dynamic.caller_bypass");
+    if (kind === "caller_sink") return tr("js.settings.tier_routing.dynamic.caller_sink");
+    if (kind === "@lead") return tr("js.settings.tier_routing.dynamic.lead_sub");
+    return "";
+  }
+  function directTargetText(node, edge) {
+    if (!edge || edge.kind === "caller") return tr("js.settings.tier_routing.caller.sub");
+    if (edge.dangling) return edge.target || edge.to || "";
     const size = edge.size || "*";
-    let to;
-    if (edge.kind === "caller") to = tr("js.settings.tier_routing.chip.caller");
-    else if (edge.kind === "@caller" || edge.kind === "@lead") to = edge.kind + "." + M.sh(size) + " · " + edge.to;
-    else if (edge.kind === "harness") to = size === "*" ? edge.to + ".*" : (size === selector ? edge.to : edge.to + "." + M.sh(size));
-    else to = edge.to + (edge.kind === "node" && size !== "*" ? ":" + M.sh(size) : "");
-    return M.sh(selector) + "→" + to;
+    if (edge.kind === "@caller" || edge.kind === "@lead") return edge.kind + "." + size;
+    if (edge.kind === "harness") return edge.to + "." + size;
+    return (edge.to || edge.target || "") + (size !== "*" ? ":" + size : "");
+  }
+  function resolvedSummary(view, node) {
+    const route = M.primaryRoute(node);
+    if (!route) return "";
+    if (M.isDynamicRoute(route)) return dynamicRouteText(route);
+    if (route.error) return route.error;
+    const target = route.bundle || (route.harness ? route.harness + "." + (route.resolved || route.size || node.size || "*") : "");
+    const binding = M.bindText(route);
+    return target + (binding ? " (" + binding + ")" : "") + (route.unavailable ? " · " + route.unavailable : "");
+  }
+  // Dynamic terminal hops contain a simulated backend harness in hop.to.
+  // Only concrete hops may expose it; project bare remaps stay concrete.
+  function hopText(hop, route) {
+    if (hop.via === "caller") return tr("js.settings.tier_routing.caller.title");
+    if (hop.via === "caller_sink") return tr("js.settings.tier_routing.dynamic.caller_sink");
+    if (hop.via === "@caller" || hop.via === "@lead") {
+      const size = String(hop.to || "").split(".").pop();
+      return hop.via + "." + (M.SIZES.indexOf(size) >= 0 || size === "*" ? size : route.resolved || route.size || "*");
+    }
+    return hop.to || "";
   }
 
   // ---- route chips (the dock, the inspector, a bare row's tooltip)
@@ -44,13 +86,11 @@
     if (!route) { wrap.append(el("span", "hint", empty || "")); return wrap; }
     if (route.error) { wrap.append(el("code", "hop", route.token || ""), el("span", "arrow", "→"), el("span", "err", route.error)); return wrap; }
     wrap.append(el("code", "hop start", route.token));
-    const hops = route.hops || [];
+    const dyn = M.dynamicKind(route), hops = route.hops || [];
     hops.forEach(function (hop, i) {
       wrap.append(el("span", "arrow", "→"));
-      let text = hop.to;
+      let text = hopText(hop, route);
       if (hop.via === "fallthrough") text += " · " + tr("js.settings.tier_routing.trace.bare");
-      if (hop.via === "caller" || hop.via === "caller_sink") text += " · " + tr("js.settings.tier_routing.trace.caller");
-      if (hop.via === "@caller" || hop.via === "@lead") text += " · " + tr("js.settings.tier_routing.dynamic." + hop.via.slice(1)) + " (" + hop.via + ")";
       if (hop.via === "alias") text += " · " + tr("js.settings.tier_routing.trace.alias") + " " + hop.from;
       const chip = el("code", "hop" + (hop.via === "caller" || hop.via === "caller_sink" || hop.via === "fallthrough" ? " fall" : "") + (i === hops.length - 1 ? " end" : ""), text);
       chip.dataset.via = hop.via;
@@ -58,73 +98,60 @@
       wrap.append(chip);
     });
     if (route.bundle && !hops.length) wrap.lastChild.classList.add("end");
-    const binding = route.binding_error ? el("span", "err", route.binding_error)
-      : el("span", "binding", [route.harness, route.provider, route.model, route.effort].filter(Boolean).join(" · "));
-    if (route.unavailable) binding.dataset.tierUnavailable = route.harness;
-    wrap.append(binding);
-    if (route.availability_unknown) {
-      const note = el("span", "unknown", route.availability_unknown);
-      note.dataset.tierAvailabilityUnknown = route.harness;
-      wrap.append(note);
+    if (dyn) {
+      wrap.append(el("span", "binding", dynamicRouteText(route)));
+    } else {
+      const binding = route.binding_error ? el("span", "err", route.binding_error)
+        : el("span", "binding rmodel", [route.harness, route.provider, route.model, route.effort].filter(Boolean).join(" · "));
+      wrap.append(binding);
+      // Backend availability is caller-independent today (no production
+      // backend sets crossHarnessRefusal). It applies to concrete routes.
+      if (route.unavailable) {
+        binding.dataset.tierUnavailable = route.harness;
+        wrap.append(el("span", "err rerr", route.unavailable));
+      }
+      if (route.availability_unknown) {
+        const note = el("span", "unknown", route.availability_unknown);
+        note.dataset.tierAvailabilityUnknown = route.harness;
+        wrap.append(note);
+      }
     }
     return wrap;
   }
 
   // ---- node cards
   function nodeCard(host, node) {
-    const S = host.S, isRole = node.kind === "role";
-    const own = node.overrides && Object.keys(node.overrides).length;
-    const card = el("div", "node kind-" + node.kind + (own ? " over" : "") + (isNodeSel(S, node.name) ? " sel" : ""));
+    const S = host.S, edges = node.edges || [];
+    const dest = M.destOfNode ? M.destOfNode(S.view, node) : "other";
+    const card = el("div", "node kind-" + node.kind + " d-" + dest + (S.selected === node.name || isNodeSel(S, node.name) ? " sel" : ""));
     card.dataset.node = node.name;
     card.dataset.id = "n:" + node.name;
     card.tabIndex = 0;
     card.setAttribute("role", "button");
-    const title = isRole && node.name === "worker-supervisor-triage"
-      ? tr("js.settings.tier_routing.role.worker_supervisor_triage")
-      : isRole && node.name === "worker-supervisor-alert"
-        ? tr("js.settings.tier_routing.role.worker_supervisor_alert")
-        : isRole && node.name === "compaction-summary"
-          ? tr("js.settings.tier_routing.role.compaction_summary") : node.name;
+    const title = roleTitle(node);
     card.setAttribute("aria-label", title);
-    card.title = node.name;
-    if (!isRole) card.dataset.drop = "node:" + node.name;
-    card.append(el("span", "dot"), el("b", "nm", title));
-    if (isRole) card.append(el("span", "sz", M.sh(node.size)));
-    else card.append(el("span", "tag" + (node.kind === "user" ? " mine" : ""), tr(node.kind === "user" ? "js.settings.tier_routing.kind.user" : "js.settings.tier_routing.kind.group")));
-    const starCaller = !isRole && (node.edges || []).some(function (e) { return e.selector === "*" && e.kind === "caller"; });
-    if (starCaller) {
-      const pill = el("span", "tag caller-pill", tr("js.settings.tier_routing.node.caller_pill"));
-      pill.title = tr("js.settings.tier_routing.caller.sub", S.view.harness);
-      card.append(pill);
-    }
-    if (node.shadows_global_bundle) card.append(el("span", "tag tr-warning", matrixText("shadow")));
-    const missing = node.edges.find(function (edge) { return edge.dangling; });
-    if (missing) card.append(unavailMark(matrixText("dangling", missing.target || missing.to)));
-    const exceptions = node.edges.filter(function (e) { return e.selector !== "*"; });
-    if (exceptions.length) {
-      if (exceptions.length > 1) card.classList.add("has-multi");
-      const chips = el("span", "ovs" + (exceptions.length > 1 ? " multi" : ""));
-      exceptions.forEach(function (e) {
-        const chip = el("span", "ov", chipText(e.selector, e));
-        chip.dataset.selector = e.selector;
-        chip.title = M.sh(e.selector) + " → " + (e.target || tr("js.settings.tier_routing.chip.caller"));
-        chips.append(chip);
-      });
-      card.append(chips);
-    }
-    if (!isRole && node.inbound.length) {
-      const count = el("span", "cnt", String(node.inbound.length));
-      count.title = tr("js.settings.tier_routing.refs", node.inbound.length);
-      card.append(count);
-    }
-    const route = node.routes.find(function (r) { return r.size === (node.size || "large"); });
-    const dynamic = route && (route.hops || []).find(function (hop) { return hop.via === "@caller" || hop.via === "@lead"; });
-    if (dynamic) card.append(el("span", "tag explicit-" + dynamic.via.slice(1), dynamic.via + " · " + route.harness));
-    if (route && route.unavailable) {
+    const activeRoutes = node.size
+      ? (node.routes || []).filter(function (r) { return r.size === node.size; })
+      : (node.routes || []);
+    const unavail = activeRoutes.find(function (r) { return !(M.isDynamicRoute && M.isDynamicRoute(r)) && r.unavailable; });
+    card.title = unavail ? unavail.unavailable : node.name;
+    if (unavail) {
       card.classList.add("unavail");
-      card.dataset.tierUnavailable = route.harness;
-      card.title = route.unavailable;
+      card.dataset.tierUnavailable = unavail.harness;
     }
+    if (node.kind !== "role") card.dataset.drop = "node:" + node.name;
+    card.append(el("span", "dot"), el("b", "nm", title));
+    const missing = edges.find(function (e) { return e.dangling; });
+    if (missing) card.append(unavailMark(matrixText("dangling", missing.target || missing.to)));
+    if (node.shadows_global_bundle) card.append(el("span", "tag warn tr-warning", matrixText("shadow")));
+    edges.filter(function (e) { return e.selector !== "*"; }).forEach(function (e) {
+      const pin = el("span", "pin d-" + (M.destOfEdge ? M.destOfEdge(S.view, node, e) : "other"));
+      pin.dataset.selector = e.selector;
+      pin.title = M.sh(e.selector) + " → " + directTargetText(node, e);
+      card.append(pin);
+    });
+    if (node.kind === "role" && node.size) card.append(el("span", "szl", M.sh(node.size)));
+    else if ((node.inbound || []).length) card.append(el("span", "cnt", String(node.inbound.length)));
     const port = el("span", "port");
     port.dataset.port = "1";
     port.title = tr("js.settings.tier_routing.drop.port");
@@ -139,12 +166,14 @@
   function bareOptions(host, select, size) {
     const view = host.S.view;
     select.replaceChildren();
-    const none = el("option", "", tr("js.settings.tier_routing.bare.caller", view.harness + "." + size));
+    const none = el("option", "", tr("js.settings.tier_routing.bare.caller"));
     none.value = "";
     select.append(none);
     ["@caller", "@lead"].concat(harnessNames(view)).forEach(function (h) {
       const group = document.createElement("optgroup");
-      group.label = h[0] === "@" ? tr("js.settings.tier_routing.dynamic." + h.slice(1)) + " (" + h + ")" : h;
+      group.label = h === "@caller"
+        ? tr("js.settings.tier_routing.dynamic.caller") + " (@caller)"
+        : h === "@lead" ? tr("js.settings.tier_routing.dynamic.lead") + " (@lead)" : h;
       [["*", tr("js.settings.tier_routing.bare.keep", h)]].concat(M.SIZES.map(function (s) { return [s, h + "." + s]; })).forEach(function (pair) {
         const o = el("option", "", pair[1]);
         o.value = h + "." + pair[0];
@@ -189,9 +218,15 @@
       select.value = b.pointer;
       select.addEventListener("change", function () { host.setBare(b.size, select.value); });
       row.append(select);
-      const bound = M.bindText(b.route);
+      const dynamic = M.isDynamicRoute(b.route);
+      const bound = dynamic ? dynamicRouteText(b.route) : M.bindText(b.route);
       const result = el("span", "bres", bound);
       result.title = bound;
+      if (!dynamic && b.route && b.route.unavailable) {
+        row.classList.add("unavail");
+        row.dataset.tierUnavailable = b.route.harness;
+        result.title = b.route.unavailable;
+      }
       row.append(b.dangling ? el("span", "tr-warning", matrixText("dangling", b.effective)) : result);
       const x = btn("x", "×", function () { host.setBare(b.size, ""); }, tr("js.settings.tier_routing.bare.reset", b.size));
       x.hidden = !b.pointer;
@@ -215,32 +250,27 @@
   }
   function palette(host, col, plan) {
     const S = host.S, view = S.view, u = M.usage(view);
-    const caller = el("div", "term caller");
+    const caller = el("div", "term caller d-caller");
     caller.dataset.id = "caller";
     caller.tabIndex = 0;
     caller.dataset.drop = "caller";
-    caller.dataset.tierCallerTerminal = view.harness;
+    caller.dataset.tierCallerTerminal = "1";
     const head = el("div", "th");
-    head.append(el("b", "tn", tr("js.settings.tier_routing.caller.title", view.harness)), el("span", "tcnt", String(u.caller)));
-    caller.append(head);
-    caller.title = tr("js.settings.tier_routing.caller.sub", view.harness);
+    head.append(el("i", "inport"), el("b", "tn", tr("js.settings.tier_routing.caller.title")), el("span", "tcnt", String(u.caller)));
+    caller.append(head, el("span", "tsub", tr("js.settings.tier_routing.caller.sub")));
     col.append(caller);
-    ["caller", "lead"].forEach(function (kind) {
-      const id = "@" + kind, harness = kind === "caller" ? view.harness : (view.lead_harness || view.harness);
-      const term = el("div", "term explicit-" + kind);
-      term.dataset.id = id;
-      term.dataset.drop = id;
-      term.dataset.tierDynamicTerminal = id;
-      term.tabIndex = 0;
-      const th = el("div", "th");
-      th.append(el("i", "inport"), el("b", "tn", tr("js.settings.tier_routing.dynamic." + kind)), el("code", "mono", id), el("span", "tcnt", String(u[id])));
-      term.append(th, el("span", "tsub mono", harness + ".*"));
-      term.title = tr("js.settings.tier_routing.dynamic.bare_hint");
-      col.append(term);
-    });
+    const lead = el("div", "term explicit-lead d-lead");
+    lead.dataset.id = "@lead";
+    lead.dataset.drop = "@lead";
+    lead.dataset.tierDynamicTerminal = "@lead";
+    lead.tabIndex = 0;
+    const lh = el("div", "th");
+    lh.append(el("i", "inport"), el("b", "tn", tr("js.settings.tier_routing.dynamic.lead")), el("code", "", "@lead"), el("span", "tcnt", String(u["@lead"])));
+    lead.append(lh, el("span", "tsub", tr("js.settings.tier_routing.dynamic.lead_sub")));
+    col.append(lead);
     plan.terms.filter(function (id) { return id.indexOf("h:") === 0; }).forEach(function (id) {
       const h = id.slice(2), use = u.harness[h] || { total: 0 };
-      const term = el("div", "term harness" + (use.total ? " used" : " unused"));
+      const term = el("div", "term harness d-" + M.destKeyForHarness(h) + (use.total ? " used" : " unused"));
       term.dataset.id = id;
       term.tabIndex = 0;
       term.dataset.drop = "harness:" + h + ":*";
@@ -270,14 +300,14 @@
     });
     if (view.bundles.length) col.append(el("div", "sublbl", tr("js.settings.tier_routing.group.bundles")));
     view.bundles.forEach(function (b) {
-      const term = el("div", "term bundle" + (S.selected && S.selected.type === "bundle" && S.selected.name === b.name ? " sel" : ""));
+      const term = el("div", "term bundle d-bundle" + (S.selected && S.selected.type === "bundle" && S.selected.name === b.name ? " sel" : ""));
       term.dataset.id = "b:" + b.name;
       term.dataset.drop = "bundle:" + b.name;
       term.dataset.bundle = b.name;
       term.tabIndex = 0;
       term.setAttribute("role", "button");
       if (b.legacy_project) term.dataset.legacyProject = "1";
-      term.append(el("b", "tn mono", b.name));
+      term.append(el("i", "inport"), el("b", "tn mono", b.name));
       if (b.slots) {
         const chips = el("div", "tchips");
         M.SIZES.forEach(function (size) {
@@ -293,7 +323,9 @@
       if (why) { term.classList.add("unavail"); term.dataset.tierUnavailable = b.harness; term.title = why; }
       col.append(term);
     });
-
+    col.querySelectorAll(".term").forEach(function (term) {
+      term.classList.toggle("pinned", !!S.pinDest && M.destOfTerminal(term.dataset.id) === S.pinDest);
+    });
   }
 
   const matrixKeys = {
@@ -322,6 +354,7 @@
   function matrixText(key, ...args) { return tr(matrixKeys[key], ...args); }
 
   function slotChip(slot) {
+    if (M.isDynamicRoute(slot)) return el("span", "bm-chip d-" + M.destOfRoute(slot), dynamicRouteText(slot));
     const chip = el("span", "bm-chip", ({ claude: "Cl", codex: "Cx", agy: "Ag", werk: "Wk", "pi-rpc": "Pi", pi: "π" })[slot.harness] || slot.harness);
     chip.dataset.harness = slot.harness;
     chip.title = slot.harness;
@@ -329,6 +362,7 @@
   }
 
   function slotSummary(slot) {
+    if (M.isDynamicRoute(slot)) return dynamicRouteText(slot);
     return [slot.provider && slot.provider + "/", slot.model].filter(Boolean).join("") + (slot.effort ? " · " + slot.effort : "");
   }
 
@@ -405,11 +439,12 @@
   }
 
   // ---- the graph: columns, then wires
-  function graph(host) {
-    const view = host.S.view, plan = M.layout(view);
+  function graph(host, plan) {
+    const view = host.S.view;
+    plan = plan || M.layout(view);
     const scroller = el("div", "gscroll"), frame = el("div", "frame"), grid = el("div", "graph");
-    grid.style.gridTemplateColumns = (plan.max > 1 ? "minmax(0, 1fr) " : "") + "repeat(" + (plan.max > 1 ? plan.max - 1 : 1) + ", minmax(0, 1.08fr)) minmax(196px, 1.18fr)";
-    grid.style.minWidth = (plan.max * 195 + 230) + "px";
+    grid.style.gridTemplateColumns = "repeat(" + plan.max + ", minmax(232px, 1fr)) minmax(200px, 1.1fr)";
+    grid.style.minWidth = (plan.max * 232 + 200 + plan.max * 34 + 28) + "px";
     const svg = svgEl("svg");
     svg.setAttribute("class", "wires");
     svg.setAttribute("aria-hidden", "true");
@@ -439,7 +474,9 @@
     return scroller;
   }
 
-  function drawWires(root, view) {
+  function drawWires(ctx, view) {
+    const root = ctx && ctx.S ? ctx.root : ctx;
+    view = ctx && ctx.S ? ctx.S.view : view;
     const grid = root && root.querySelector(".graph");
     if (!grid || !view || !grid.isConnected) return;
     const frame = grid.parentNode, svg = frame.querySelector(".wires");
@@ -454,6 +491,11 @@
       const head = n.querySelector(".th"), r = n.getBoundingClientRect(), hr = head ? head.getBoundingClientRect() : r;
       at[n.dataset.id] = { left: r.left, right: r.right, y: hr.top + hr.height / 2 };
     });
+    const gHit = svgEl("g"), gWire = svgEl("g"), gLabel = svgEl("g");
+    gHit.setAttribute("class", "ghit");
+    gWire.setAttribute("class", "gw");
+    gLabel.setAttribute("class", "glbl");
+    svg.append(gHit, gWire, gLabel);
     view.nodes.forEach(function (node) {
       const from = at["n:" + node.name];
       if (!from) return;
@@ -464,29 +506,55 @@
         const dx = Math.max(24, (x2 - x1) / 2);
         const path = svgEl("path");
         path.setAttribute("d", "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 + " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2);
-        path.setAttribute("class", "wire " + M.edgeClass(node, e));
-        path.dataset.key = node.name + ">" + tid;
-        svg.append(path);
+        const key = M.edgeKey(node, e), dest = M.destOfEdge(view, node, e);
+        path.setAttribute("class", "wire d-" + dest + (e.selector !== "*" ? " exc" : M.isDynamicEdge(view, node, e) ? " dash" : "") + " " + M.edgeClass(node, e));
+        path.dataset.key = key;
+        gWire.append(path);
+        const hit = svgEl("path");
+        hit.setAttribute("d", path.getAttribute("d"));
+        hit.setAttribute("class", "whit");
+        hit.dataset.key = key;
+        gHit.append(hit);
         if (e.selector !== "*") {
           const label = svgEl("text");
           label.setAttribute("x", String((x1 + x2) / 2));
           label.setAttribute("y", String((y1 + y2) / 2 - 3));
-          label.setAttribute("class", "wlabel");
-          label.textContent = M.sh(e.selector) + (e.kind === "@caller" || e.kind === "@lead" ? " → " + e.kind : "");
-          label.dataset.key = node.name + ">" + tid;
-          svg.append(label);
+          label.setAttribute("class", "wlabel d-" + dest);
+          label.setAttribute("text-anchor", "middle");
+          label.textContent = M.sh(e.selector);
+          label.dataset.key = key;
+          gLabel.append(label);
         }
       });
     });
+    const last = focusStates.get(root);
+    if (last) applyFocus({ root: root, S: last.S }, last.focus);
+
   }
 
-  // applyFocus dims everything off the focused node's (or bare row's) route.
-  function applyFocus(root, view, focus) {
+  // Keep the last focus across wire-only redraws without retaining disposed roots.
+  const focusStates = new WeakMap();
+  function applyFocus(ctx, view, focus) {
+    const host = ctx && ctx.S ? ctx : null, root = host ? host.root : ctx;
     if (!root) return;
+    const S = host ? host.S : {};
+    if (host) { focus = view; view = S.view; }
+    focusStates.set(root, { S: Object.assign({}, S, { view: view }), focus: focus });
     const lit = M.litFor(view, focus);
     root.classList.toggle("focusing", !!focus);
     root.querySelectorAll("[data-id]").forEach(function (n) { n.classList.toggle("lit", !!focus && !!lit.ids[n.dataset.id]); });
-    root.querySelectorAll(".wire, .wlabel").forEach(function (w) { w.classList.toggle("lit", !!focus && !!lit.keys[w.dataset.key]); });
+    root.querySelectorAll(".wire, .wlabel").forEach(function (w) {
+      const on = !!focus && !!lit.keys[w.dataset.key];
+      w.classList.toggle("lit", on);
+      if (on && w.parentNode && w.parentNode.appendChild) w.parentNode.appendChild(w);
+    });
+    root.querySelectorAll(".dlg").forEach(function (b) {
+      b.classList.toggle("on", !!focus && focus.type === "dest" && focus.dest === b.dataset.dest);
+      b.setAttribute("aria-pressed", String(S.pinDest === b.dataset.dest));
+    });
+    root.querySelectorAll(".term").forEach(function (t) {
+      t.classList.toggle("pinned", !!S.pinDest && M.destOfTerminal(t.dataset.id) === S.pinDest);
+    });
   }
 
   function roleDescription(node) {
@@ -525,5 +593,5 @@
     return banner;
   }
 
-  window.WsTierGraph = { roleDescription: roleDescription, el: el, btn: btn, svgEl: svgEl, graph: graph, bundleMatrix: bundleMatrix, matrixText: matrixText, slotChip: slotChip, slotSummary: slotSummary, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, unsupportedBanner: unsupportedBanner };
+  window.WsTierGraph = { roleTitle: roleTitle, bareOptions: bareOptions, destLabel: destLabel, dynamicRouteText: dynamicRouteText, directTargetText: directTargetText, resolvedSummary: resolvedSummary, roleDescription: roleDescription, el: el, btn: btn, svgEl: svgEl, graph: graph, bundleMatrix: bundleMatrix, matrixText: matrixText, slotChip: slotChip, slotSummary: slotSummary, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, unsupportedBanner: unsupportedBanner };
 })();

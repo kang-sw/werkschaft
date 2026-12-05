@@ -114,6 +114,9 @@ function makeFakeDoc() {
       listeners: {},
       style: { setProperty() {} },
       disabled: false,
+      checked: false,
+      offsetWidth: 100,
+      offsetHeight: 26,
       hidden: false,
       parentNode: null,
       isConnected: true,
@@ -237,6 +240,7 @@ function makeFakeDoc() {
     documentElement: makeNode('html'),
     querySelector(selector) { return this.body.querySelector(selector); },
     createElement: makeNode,
+    createTextNode: text => { const node = makeNode('#text'); node.textContent = text; return node; },
     createElementNS: (_, tag) => makeNode(tag),
     listeners: {},
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
@@ -246,7 +250,7 @@ function makeFakeDoc() {
   return { doc, makeNode };
 }
 
-function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarness = callerHarness) {
+function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarness = callerHarness, unavailable = {}) {
   const storedNodes = (routing && routing.nodes) || {};
   const defaultsByNode = {
     explore: {},
@@ -291,11 +295,18 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     const hops = [];
     for (let i = 0; i < 8; i++) {
       const n = rawNodes[cur];
+      if (!n) return { token: name + ':' + size, size, error: 'dangling node ' + cur, hops };
       const exact = n.pointers[curSize];
       const ptr = exact !== undefined ? exact : n.pointers['*'];
       const via = exact !== undefined ? 'exact' : 'default';
       if (!ptr) {
         hops.push({ from: cur + ':' + curSize, to: curSize, via: 'fallthrough' });
+        const bare = scope === 'project' && routing?.bare?.[curSize];
+        if (bare && !bare.startsWith('@') && bare.includes('.')) {
+          const [h, sz] = bare.split('.'), next = sz === '*' ? curSize : sz;
+          hops.push({ from: curSize, to: h + '.' + next, via: 'bare' });
+          return { token: name + ':' + size, size, resolved: next, harness: h, model: h + '-model', hops };
+        }
         hops.push({ from: curSize, to: callerHarness + '.' + curSize, via: 'caller' });
         return {
           token: name + ':' + size, size, resolved: curSize,
@@ -323,7 +334,14 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
         return { token: name + ':' + size, size, resolved: next, harness: h, model: h + '-model', hops };
       }
       hops.push({ from: cur + ':' + curSize, to: ptr, via });
-      return { token: name + ':' + size, size, bundle: ptr, harness: 'claude', model: 'bundle-model', hops };
+      const bundle = bundles.find(b => b.name === ptr);
+      if (!bundle) return { token: name + ':' + size, size, error: 'dangling bundle ' + ptr, hops };
+      const slot = bundle.slots ? bundle.slots[curSize] : bundle;
+      if (!slot) {
+        hops.push({from: ptr, to: callerHarness + '.' + curSize, via: 'caller_sink'});
+        return {token: name + ':' + size, size, bundle: ptr, harness: callerHarness, model: 'fallback-model', hops};
+      }
+      return { token: name + ':' + size, size, bundle: ptr, harness: slot.harness, model: slot.model, hops };
     }
     return { token: name + ':' + size, size, error: 'hop limit' };
   }
@@ -341,16 +359,17 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
         edges.push({selector:sel, target:t, kind, to:kind === '@caller' ? callerHarness : leadHarness, size:sz});
       } else if (t.includes(':')) {
         const [to, sz] = t.split(':');
-        edges.push({ selector: sel, target: t, kind: 'node', to, size: sz });
+        edges.push({ selector: sel, target: t, kind: 'node', to, size: sz, dangling: !rawNodes[to] });
       } else if (t.includes('.')) {
         const [to, sz] = t.split('.');
         edges.push({ selector: sel, target: t, kind: 'harness', to, size: sz });
       } else {
-        edges.push({ selector: sel, target: t, kind: 'bundle', to: t });
+        edges.push({ selector: sel, target: t, kind: 'bundle', to: t, dangling: !bundles.some(b => b.name === t) });
       }
     }
     return {
       name: n.name, kind: n.kind, size: n.size, pointers: n.pointers, defaults: n.defaults,
+      shadows_global_bundle: bundles.some(b => b.name === n.name),
       overrides: n.overrides, edges, depth: n.kind === 'role' ? 2 : 1, inbound: [],
       routes: ['small', 'medium', 'large', 'xlarge'].map(s => resolve(name, s))
     };
@@ -364,11 +383,36 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   }
   for (const n of nodes) n.inbound = inbound[n.name] || [];
 
+  // The real backend currently checks availability independently of caller:
+  // no production backend sets crossHarnessRefusal (ticket decision 2311).
+  function availability(route) {
+    if (route && unavailable[route.harness]) route.unavailable = unavailable[route.harness];
+    return route;
+  }
+  nodes.forEach(n => n.routes.forEach(availability));
+  bundles.forEach(b => {
+    b.route = availability(b.route);
+    if (b.slots) b.routes = ['small', 'medium', 'large', 'xlarge'].map(size => {
+      const slot = b.slots[size];
+      return availability(slot ? {token: b.name + ':' + size, size, harness: slot.harness, model: slot.model}
+        : {token: b.name + ':' + size, size, harness: callerHarness, model: 'fallback-model',
+          hops: [{from: b.name, to: callerHarness + '.' + size, via: 'caller_sink'}]});
+    });
+  });
   return {
     scope,
+    unavailable,
     stored: routing && Object.keys(routing).length ? routing : undefined,
     inherits: scope === 'project' && !(routing && Object.keys(routing).length),
-    bare: scope === 'project' ? ['small', 'medium', 'large', 'xlarge'].map(s => ({ size: s, pointer: '', effective: '', route: { token: s, size: s, harness: callerHarness, caller_fallthrough: true } })) : undefined,
+    bare: scope === 'project' ? ['small', 'medium', 'large', 'xlarge'].map(size => {
+      const pointer = routing?.bare?.[size] || '';
+      const [target, sz] = pointer.split('.'), resolved = sz === '*' ? size : sz || size;
+      const dynamic = !pointer || target.startsWith('@');
+      const h = target === '@lead' ? leadHarness : dynamic ? callerHarness : target;
+      return {size, pointer, effective: pointer, route: availability({token: size, size, resolved, harness: h,
+        model: h + '-model', caller_fallthrough: !pointer,
+        hops: [{from: size, to: h + '.' + resolved, via: dynamic ? target || 'caller' : 'bare'}]})};
+    }) : undefined,
     harness: callerHarness,
     lead_harness: leadHarness,
     harnesses: ['claude', 'codex', 'agy', 'werk'],
@@ -382,10 +426,13 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath } = {}) {
+async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
-  const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller});
+  const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller, 'ws.settings.tierLead': storedLead});
+  const storageWrites = [];
+  const storageSet = localStorage.setItem;
+  localStorage.setItem = (key, value) => { storageWrites.push([key, value]); storageSet(key, value); };
   const requests = [];
   const requestUrls = [];
   const previews = [];
@@ -436,7 +483,8 @@ async function mountEditor({ descriptions = {}, table = enTable, scope = 'global
         leadRequests.push(u.searchParams.get("lead_harness"));
         const h = ['claude', 'codex', 'agy', 'werk'].includes(requested) ? requested : 'claude';
         const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
-        const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h);
+        const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h, unavailable);
+        v.error = viewError;
         v.path = viewPath || (sc === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
         if (sc === 'global') v.project_override = projectOverride !== undefined ? !!projectOverride : !!storedProject;
         v.nodes.forEach(n => { if (Object.hasOwn(descriptions, n.name)) n.description = descriptions[n.name]; });
@@ -449,7 +497,7 @@ async function mountEditor({ descriptions = {}, table = enTable, scope = 'global
       if (url === '/api/config/tier-routing/preview') {
         const body = JSON.parse(opts.body);
         previews.push(body);
-        const v = buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude');
+        const v = buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude', unavailable);
         v.path = viewPath || (body.scope === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
         return { ok: true, status: 200, json: async () => v };
       }
@@ -460,6 +508,7 @@ async function mountEditor({ descriptions = {}, table = enTable, scope = 'global
   for (const name of [
     'dashboard-settings-tiers-model.js',
     'dashboard-settings-tiers-graph.js',
+    'dashboard-settings-tiers-tip.js',
     'dashboard-settings-tiers-drag.js',
     'dashboard-settings-tiers-inspector.js',
     'dashboard-settings-tiers.js'
@@ -489,7 +538,7 @@ async function mountEditor({ descriptions = {}, table = enTable, scope = 'global
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, sessionStorage, previews, requests, requestUrls, scopeRequests, leadRequests,
+  return { card, win, doc, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }

@@ -1,7 +1,7 @@
 // Tier routing editor drag and drop: a node card, a node's port, or a project
 // bare-size row or exception chip is dragged onto a terminal (a harness card for <harness>.*, a
 // size chip for <harness>.<size>, a bundle, or the caller card to clear the
-// pointer, or explicit @caller/@lead cards) or onto a group. Every drop zone is judged when the drag starts
+// pointer or bypass bare defaults, or the @lead card) or onto a group. Every drop zone is judged when the drag starts
 // (self, cycle, and hop-limit refusals dim the zone and say why in the tip), a
 // rubber band follows the cursor, and Esc cancels. The drag only reads and
 // edits through the host; the daemon validates the result on preview/save.
@@ -60,7 +60,7 @@
       }
       update(e);
     }
-    function judge(src, zone) { return M.evalDrop(S.view, src, zone.dataset.drop, S.view.harness); }
+    function judge(src, zone) { return M.evalDrop(S.view, src, zone.dataset.drop); }
     function start(src) {
       S.drag = { src: src, hot: null, from: portCenter(src) };
       host.setHover(null);

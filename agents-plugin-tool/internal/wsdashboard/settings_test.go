@@ -103,6 +103,40 @@ func TestTierRoutingGraphScrollsHorizontallyOnly(t *testing.T) {
 	}
 }
 
+// Option A reserves names a full column and defines destination hues in each
+// theme; the browser acceptance additionally measures every rendered name.
+func TestTierRoutingOptionADestinationTokensAndColumnBudget(t *testing.T) {
+	tokens := mustAsset(t, "dashboard-settings-tiers-tokens.css")
+	for _, theme := range []string{":root {", `:root:not([data-theme="light"]) {`, `:root[data-theme="dark"] {`} {
+		start := strings.Index(tokens, theme)
+		if start < 0 {
+			t.Fatalf("missing destination theme %q", theme)
+		}
+		end := strings.Index(tokens[start:], "}")
+		if end < 0 {
+			t.Fatalf("unterminated destination theme %q", theme)
+		}
+		rule := tokens[start : start+end]
+		for _, dest := range []string{"caller", "lead", "codex", "claude", "agy", "pi-rpc", "werk", "bundle", "other"} {
+			if !strings.Contains(rule, "--tr-d-"+dest+": #") {
+				t.Errorf("theme %q lacks destination %q", theme, dest)
+			}
+		}
+	}
+	graph := mustAsset(t, "dashboard-settings-tiers-graph.js")
+	for _, want := range []string{"minmax(232px, 1fr)", "plan.max * 232 + 200 + plan.max * 34 + 28"} {
+		if !strings.Contains(graph, want) {
+			t.Errorf("Option A column budget lacks %q", want)
+		}
+	}
+	css := mustAsset(t, "dashboard-settings-tiers-graph.css")
+	for _, want := range []string{"overflow-x: auto;", "overflow-y: hidden;", "gap: 0 34px;"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("Option A horizontal canvas lacks %q", want)
+		}
+	}
+}
+
 // Every selector of both tier routing stylesheets stays under .tr-card (or the
 // drag-state body class) so the editor cannot restyle the settings page, and
 // every inspector floats without reserving graph space at any viewport width.

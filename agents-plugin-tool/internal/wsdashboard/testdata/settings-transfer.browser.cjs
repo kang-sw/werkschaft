@@ -470,7 +470,8 @@ async function until(predicate, label, ms = 8000) {
       await card.locator('.gscroll').waitFor(); // init has rendered the loaded graph and toolbar.
       assert.equal(await card.locator('[data-tier-transfer]').evaluate(el => el === document.activeElement), true);
       await graph('project');
-      assert.equal(await card.locator('.scope-badge').first().getAttribute('data-state'), 'inherit');
+      assert.equal(await card.locator('[data-tier-scope-ident=project]').count(), 1);
+      assert.equal(await card.locator('.scope-badge').count(), 0);
       assert.equal(readConfig('project').structured_overrides?.['agent.tier_routing'], undefined);
       const inherited = await (await page.request.get(`${origin}/api/config/tier-routing?scope=project&target=${encodeURIComponent(wsID)}&worktree=${encodeURIComponent(wtID)}&harness=claude`)).json();
       assert.equal(inherited.inherits, true);

@@ -31,30 +31,13 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
 
     selectNode(card, 'my-group');
     const primaryOpts = card.querySelector('[data-tier-inspector] .prow select').options.map(o => ({ value: o.value, text: o.textContent }));
-    assert.ok(primaryOpts.some(o => o.value === 'none:' && o.text.includes(wantCaller)), `${label}: primary * slot keeps Caller (no pointer)`);
+    assert.ok(primaryOpts.some(o => o.value === 'caller:' && o.text === table['js.settings.tier_routing.caller.title']), `${label}: primary * slot keeps Caller (no pointer)`);
     const groupExcOpts = card.querySelector('[data-exception="small"] select').options.map(o => ({ value: o.value, text: o.textContent }));
     assert.equal(groupExcOpts.filter(o => o.value === 'none:').length, 0);
     assert.equal(groupExcOpts[0].value, 'inherit:');
     assert.equal(groupExcOpts[0].text, wantCaller, `${label}: unpointed node per-size slot shows Caller wording`);
     assert.ok(card.querySelector('.tr-caller-hint'), `${label}: caller hint renders when * has no pointer`);
   }
-});
-
-test('toolbar cache preserves unchanged buttons and restores focused replacements', async () => {
-  const { card, doc } = await mountEditor();
-  const caller = card.querySelector('[data-tier-caller="claude"]');
-  caller.focus();
-  caller.click();
-  await tick();
-  assert.equal(card.querySelector('[data-tier-caller="claude"]'), caller);
-
-  const old = card.querySelector('[data-tier-lead="codex"]');
-  old.focus();
-  old.click();
-  await tick();
-  const replacement = card.querySelector('[data-tier-lead="codex"]');
-  assert.notEqual(replacement, old);
-  assert.equal(doc.activeElement, replacement);
 });
 
 test('adding a * pointer to a custom Level 1 group switches its per-size label to Inherit default (*)', async () => {
@@ -81,7 +64,7 @@ test('role pointing to an empty custom Level 1 group keeps Inherit default (*) a
   const hint = card.querySelector('.tr-caller-hint');
   assert.ok(hint, 'effective caller hint renders');
   assert.match(hint.textContent, /my-l1:\*/);
-  assert.match(hint.textContent, /claude\.\*/);
+  assert.match(hint.textContent, /dynamic/);
 });
 
 test('Builtin read-only view exposes + Group and Global/Project switches and opens group creation after jumping', async () => {
@@ -198,8 +181,10 @@ test('custom Level 1 group creation supports Caller {} and harness targets, reje
   const callerNodeCard = card.querySelector('[data-node="l1-caller"]');
   assert.ok(callerNodeCard, 'custom group card renders');
   assert.equal(callerNodeCard.dataset.drop, 'node:l1-caller', 'custom group is a Level 1 drop target');
-  assert.equal(callerNodeCard.querySelector('.tag.mine').textContent, 'custom group');
-  assert.equal(callerNodeCard.querySelector('.tag.caller-pill').textContent, '→ Caller');
+  assert.equal(callerNodeCard.querySelector('.tag.mine'), null);
+  assert.ok(callerNodeCard.classList.contains('kind-user'));
+  assert.ok(callerNodeCard.classList.contains('d-caller'));
+  assert.equal(callerNodeCard.querySelector('.tag.caller-pill'), null);
 
   card.querySelector('.tr-add-group').click();
   const form2 = card.querySelector('.grp-form');
@@ -279,7 +264,7 @@ test('Add Group lives below depth-1 cards and retains the creation flow', async 
   }
 });
 
-test('node hover patches classes without rebuilding cards or measuring layout', async () => {
+test('node focus patches classes without rebuilding cards or measuring layout', async () => {
   const { card } = await mountEditor();
   const role = card.querySelector('[data-node="ticket-impl"]');
   const group = card.querySelector('[data-node="implement"]');
@@ -287,11 +272,11 @@ test('node hover patches classes without rebuilding cards or measuring layout', 
   for (const n of card.querySelectorAll('[data-id]')) {
     n.getBoundingClientRect = () => { throw new Error('hover must not measure layout'); };
   }
-  role.dispatchEvent({ type: 'mouseover', bubbles: true });
+  role.dispatchEvent({ type: 'focusin', bubbles: true });
   assert.ok(role.classList.contains('lit'));
   assert.ok(group.classList.contains('lit'));
   assert.ok(caller.classList.contains('lit'));
-  group.dispatchEvent({ type: 'mouseover', bubbles: true });
+  group.dispatchEvent({ type: 'focusin', bubbles: true });
   assert.ok(role.classList.contains('lit'), 'incoming role stays lit');
   assert.ok(group.classList.contains('lit'));
   assert.ok(caller.classList.contains('lit'), 'outgoing terminal stays lit');
@@ -321,25 +306,27 @@ test('Project pointers can pin a Global bundle without copying its definition', 
 });
 
 for (const sessionHarness of ['claude', 'codex', 'agy', 'werk', 'pi-rpc', '']) {
-  test('session caller priority and manual persistence: ' + sessionHarness, async () => {
-    const callerState = {};
-    const first = await mountEditor({sessionHarness, callerState, storedCaller:'codex'});
-    const expected = sessionHarness && sessionHarness !== 'pi-rpc' ? sessionHarness : 'codex';
-    assert.equal(first.card.querySelector('[data-tier-caller="' + expected + '"]').getAttribute('aria-pressed'), 'true');
-    if (sessionHarness) assert.equal(first.requests[0], sessionHarness);
-    first.card.querySelector('[data-tier-caller="agy"]').click();
-    await new Promise(r => setImmediate(r));
-    const next = await mountEditor({sessionHarness:'claude', callerState, storedCaller:'codex'});
-    assert.equal(next.requests[0], 'agy');
+  test('UI ignores session and persisted simulation context: ' + sessionHarness, async () => {
+    const callerState = {manual: true, harness: 'agy', leadHarness: 'codex'};
+    const f = await mountEditor({sessionHarness, callerState, storedCaller: 'pi', storedLead: 'codex'});
+    assert.equal(f.card.querySelector('[data-tier-caller], [data-tier-lead]'), null);
+    assert.deepEqual(f.requests, [null]);
+    assert.deepEqual(f.leadRequests, [null]);
+    selectNode(f.card, 'review');
+    const target = f.card.querySelector('[data-tier-inspector] .prow select');
+    target.value = 'lead:@lead';
+    target.dispatchEvent({type: 'change'});
+    await tick();
+    assert.ok(f.previews.length);
+    for (const body of f.previews) {
+      assert.equal(Object.hasOwn(body, 'harness'), false);
+      assert.equal(Object.hasOwn(body, 'lead_harness'), false);
+    }
+    assert.deepEqual(f.storageWrites, []);
+    assert.equal(f.localStorage.getItem('ws.settings.tierCaller'), 'pi');
+    assert.equal(f.localStorage.getItem('ws.settings.tierLead'), 'codex');
   });
 }
-test('excluded session with stale stored caller uses daemon default', async () => {
-  const result = await mountEditor({sessionHarness:'pi-rpc', storedCaller:'removed'});
-  assert.equal(result.requests[0], 'pi-rpc');
-  assert.equal(result.requests[1], 'removed');
-  assert.equal(result.card.querySelector('[data-tier-caller="claude"]').getAttribute('aria-pressed'), 'true');
-});
-
 
 for (const width of [1440, 800]) {
   test('all editor surfaces use one card-contained floating popover at ' + width, async () => {
@@ -465,7 +452,7 @@ test('supervisor roles use localized stage titles with stable inspectable slugs'
       assert.equal(node.title, name);
       selectNode(card, name);
       const primary = card.querySelector('[data-tier-inspector] .prow select');
-      assert.ok(primary.options.some(o => o.value === 'none:'), name + ' can return to Caller');
+      assert.ok(primary.options.some(o => o.value === 'caller:'), name + ' can return to Caller');
     }
   }
 });
@@ -483,8 +470,6 @@ test('transfer shortcut opens shared Export dialog with routing and fixed tiers'
 
 test('transfer refresh rereads active global scope and preserves dirty edits with a conflict', async () => {
   const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
-  f.card.querySelector('[data-tier-lead="codex"]').click();
-  await new Promise(r => setImmediate(r));
   const baseline = f.scopeRequests.length;
   assert.equal(await f.card.wsRefreshAfterTransfer(), false);
   assert.deepEqual(f.scopeRequests.slice(baseline), ['global']);
@@ -498,7 +483,7 @@ test('transfer refresh rereads active global scope and preserves dirty edits wit
   assert.equal(await f.card.wsRefreshAfterTransfer(), true);
   assert.deepEqual(f.scopeRequests.slice(count), ['global']);
   assert.equal(f.previews.at(-1).value.nodes.review['*'], '@lead.*', 'local draft survives imported stored graph');
-  assert.equal(f.previews.at(-1).lead_harness, 'codex');
+  assert.equal(Object.hasOwn(f.previews.at(-1), 'lead_harness'), false);
   assert.match(f.card.textContent, /draft_conflict|draft|Draft/);
 });
 
@@ -549,14 +534,14 @@ test('all node kinds and exception controls offer explicit caller/lead, keep siz
   for (const name of ['review', 'ticket-impl', 'caller', 'lead']) {
     const {card, previews} = await mountEditor({storedGlobal:{nodes:{caller:{},lead:{}}}});
     selectNode(card, name);
-    for (const row of card.querySelectorAll('[data-tier-inspector] .prow')) {
+    for (const row of card.querySelectorAll('[data-exception] .prow')) {
       const [target, size] = row.querySelectorAll('select');
       for (const kind of ['caller','lead']) {
         assert.ok(target.options.some(o => o.value === kind + ':@' + kind));
       }
       assert.deepEqual(size.options.map(o => o.value), ['*','small','medium','large','xlarge']);
     }
-    assert.match(card.querySelector('.tr-explicit-hint').textContent, /skip project bare/);
+    assert.match(card.querySelector('.tr-explicit-hint, .tr-bare-bypass-hint').textContent, /skip project bare/);
     const target = card.querySelector('[data-tier-inspector] .prow select');
     target.value = 'lead:@lead';
     target.dispatchEvent({type:'change'});
@@ -572,30 +557,8 @@ test('all node kinds and exception controls offer explicit caller/lead, keep siz
     exc.dispatchEvent({type:'change'});
     await tick();
     assert.equal(previews.at(-1).value.nodes[name].small, '@caller.*');
-    assert.match(card.querySelector('[data-node="' + name + '"] .ovs').textContent, /@caller/);
+    assert.match(card.querySelector('[data-node="' + name + '"] .pin[data-selector="small"]').title, /@caller/);
   }
-});
-test('root-lead simulator sends GET and dirty POST with distinct harness and draws independent terminals/traces', async () => {
-  const {card, win, previews, leadRequests} = await mountEditor({storedGlobal:{nodes:{
-    caller:{'*':'@caller.*'},lead:{'*':'@lead.large'}, review:{}
-  }}});
-  card.querySelector('[data-tier-lead="codex"]').click();
-  await tick();
-  assert.equal(leadRequests.at(-1), 'codex');
-  assert.equal(card.querySelector('[data-id="@lead"] .tsub').textContent, 'codex.*');
-  assert.equal(card.querySelector('[data-id="@caller"] .tsub').textContent, 'claude.*');
-  assert.equal(win.localStorage.getItem('ws.settings.tierLead'), 'codex');
-  selectNode(card, 'lead');
-  assert.ok(card.querySelector('[data-via="@lead"]').textContent.includes('codex.large'));
-  assert.ok(card.querySelector('.wire.explicit-lead'));
-  const target = card.querySelector('[data-tier-inspector] .prow select');
-  target.value = 'caller:@caller';
-  target.dispatchEvent({type:'change'});
-  await tick();
-  assert.equal(previews.at(-1).lead_harness, 'codex');
-  assert.equal(previews.at(-1).harness, 'claude');
-  assert.equal(previews.at(-1).value.nodes.caller['*'], '@caller.*');
-  assert.ok(Object.hasOwn(previews.at(-1).value.nodes, 'lead'));
 });
 test('bare controls offer both dynamic targets at every size and explain clearing', async () => {
   const {card,previews} = await mountEditor({scope:'project'});
@@ -634,7 +597,7 @@ test('playbook help localizes shared hover and inspector text, positions once an
   const {card, win, doc} = await mountEditor({descriptions: {'ticket-impl': 'English fallback'},
     table: {...enTable, [key]: 'Localized description'}});
   let role = card.querySelector('[data-node="ticket-impl"]');
-  const tip = card.querySelector('.playbook-tip');
+  const tip = card.querySelector('.tr-tip');
   let reads = 0;
   role.getBoundingClientRect = () => { reads++; return {left: 40, top: 100, bottom: 140}; };
   tip.getBoundingClientRect = () => { reads++; return {height: 60}; };
@@ -643,15 +606,15 @@ test('playbook help localizes shared hover and inspector text, positions once an
   assert.match(tip.textContent, /ticket-impl/);
   assert.equal(tip.querySelector('.sz').textContent, 'L');
   assert.equal(tip.querySelector('p').textContent, 'Localized description');
-  assert.equal(tip.style.left, '48px');
-  assert.equal(tip.style.top, '148px');
+  assert.equal(tip.style.left, '54px');
+  assert.equal(tip.style.top, '146px');
   role.dispatchEvent({type: 'mouseover', bubbles: true});
   assert.equal(reads, 2, 'repeat hover neither rebuilds nor measures');
   role.querySelector('[data-port]').dispatchEvent({type: 'pointerover', bubbles: true});
   assert.equal(tip.hidden, true, 'direct transition to port hides immediately');
   win.innerHeight = 180;
   role.dispatchEvent({type: 'pointerover', bubbles: true});
-  assert.equal(tip.style.top, '32px', 'flips above near viewport bottom');
+  assert.equal(tip.style.top, '34px', 'flips above near viewport bottom');
   role.dispatchEvent({type: 'pointerdown', button: 0, clientX: 50, clientY: 110, bubbles: true});
   assert.equal(tip.hidden, true);
   doc.elementFromPoint = () => null;
@@ -676,9 +639,10 @@ test('optional playbook descriptions fall back safely and render text literally'
       table: {}});
     const role = card.querySelector('[data-node="ticket-impl"]');
     role.dispatchEvent({type: 'mouseover', bubbles: true});
-    const tip = card.querySelector('.playbook-tip');
+    const tip = card.querySelector('.tr-tip');
     const valid = typeof description === 'string' && !!description.trim();
-    assert.equal(tip.hidden, !valid);
+    assert.equal(tip.hidden, false, 'all roles have route help even without a description');
+    assert.equal(tip.querySelector('.tt-desc') !== null, valid);
     if (valid) assert.equal(tip.querySelector('p').textContent, description);
     role.click();
     assert.equal(card.querySelector('.playbook-description')?.textContent, valid ? description : undefined);
@@ -689,7 +653,7 @@ test('optional playbook descriptions fall back safely and render text literally'
 test('click dismissal survives boundary events through empty graph until physical pointer departure', async () => {
   const {card, win} = await mountEditor({editable: false, descriptions: {'ticket-impl': 'Description'}});
   const original = card.querySelector('[data-node="ticket-impl"]');
-  const tip = card.querySelector('.playbook-tip');
+  const tip = card.querySelector('.tr-tip');
   original.dispatchEvent({type: 'pointerover', bubbles: true});
   assert.equal(tip.hidden, false);
   original.click();
@@ -704,9 +668,261 @@ test('click dismissal survives boundary events through empty graph until physica
   win.dispatchEvent({type: 'pointermove', target: body, clientX: 0, clientY: 0});
   replacement.dispatchEvent({type: 'pointerover', bubbles: true});
   assert.equal(tip.hidden, true, 'unchanged pointer coordinates preserve dismissal');
+  win.dispatchEvent({type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {}});
+  const unselected = card.querySelector('[data-node="ticket-impl"]');
   win.dispatchEvent({type: 'pointermove', target: body, clientX: 10, clientY: 10});
-  replacement.dispatchEvent({type: 'pointerover', bubbles: true});
+  unselected.dispatchEvent({type: 'pointerover', bubbles: true});
   assert.equal(tip.hidden, false, 'physical departure then re-entry restores help');
   win.dispatchEvent({type: 'pagehide'});
   assert.equal(win.listeners.pointermove.length, 0, 'global movement listener is disposed');
+});
+
+test('Option A resting anatomy preserves exception and operational warning signals', async () => {
+  const {card} = await mountEditor({unavailable: {agy: 'agy missing'}, storedGlobal: {
+    nodes: {review: {'*': 'agy.*', small: '@lead.large'}, 'my-group': {},
+      'ticket-impl': {'*': 'my-group:*'}, 'opus-max': {}, dangling: {'*': 'missing:*'}},
+    bundles: {'opus-max': {harness: 'codex', model: 'fixed'}}
+  }});
+  assert.equal(card.querySelector('.node .tag.mine, .node .tag.caller-pill'), null);
+  for (const [name, kind, dest] of [['review','group','agy'], ['my-group','user','caller'], ['ticket-impl','role','caller']]) {
+    const node = card.querySelector(`[data-node="${name}"]`);
+    assert.ok(node.classList.contains('kind-' + kind));
+    assert.ok(node.classList.contains('d-' + dest));
+    assert.ok(node.querySelector('.dot'));
+    assert.equal(node.querySelector('.nm').textContent, name);
+    assert.ok(node.querySelector('[data-port]'));
+  }
+  assert.equal(card.querySelector('[data-node="my-group"] .cnt').textContent, '1');
+  assert.equal(card.querySelector('[data-node="ticket-impl"] .szl').textContent, 'L');
+  const exception = card.querySelector('[data-node="review"] .pin[data-selector="small"]');
+  assert.ok(exception.classList.contains('d-lead'));
+  assert.match(exception.title, /S.*@lead.large/);
+  assert.ok(card.querySelector('[data-node="opus-max"] .tag.warn.tr-warning'));
+  assert.ok(card.querySelector('[data-node="dangling"] .unavail-mark'));
+  assert.ok(card.querySelector('[data-node="review"].unavail'));
+  assert.ok(card.querySelector('.wire.d-lead.exc'));
+  assert.ok(card.querySelector('.wire.d-caller.dash'));
+  assert.ok(card.querySelector('.wire.d-agy'));
+});
+
+const escape = win => win.dispatchEvent({type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {}});
+
+test('destination legend, wire and terminal hover/click share pin highlighting and layered Escape', async () => {
+  const {card, win} = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  const legend = card.querySelector('.legend-bar');
+  for (const kind of ['g', 'u', 'r', 'e']) assert.ok(legend.querySelector('.kindkey .kk.' + kind));
+  const families = legend.querySelectorAll('.dlg[data-dest]');
+  assert.deepEqual(families.map(f => f.dataset.dest), ['caller', 'lead', 'codex']);
+  const caller = legend.querySelector('[data-dest="caller"]');
+  assert.equal(Number(caller.querySelector('.n').textContent), 6);
+  caller.dispatchEvent({type: 'mouseover', bubbles: true});
+  assert.ok(card.classList.contains('focusing'));
+  assert.ok(card.querySelector('[data-node="ticket-impl"]').classList.contains('lit'));
+  assert.equal(card.querySelector('[data-node="review"]').classList.contains('lit'), false);
+  caller.click();
+  legend.dispatchEvent({type: 'mouseleave'});
+  assert.equal(caller.getAttribute('aria-pressed'), 'true');
+  assert.ok(card.querySelector('[data-id="caller"]').classList.contains('pinned'));
+  selectNode(card, 'review');
+  escape(win);
+  assert.equal(card.querySelector('[data-tier-inspector]'), null);
+  assert.equal(card.querySelector('.dlg[data-dest="caller"]').getAttribute('aria-pressed'), 'true');
+  escape(win);
+  assert.equal(card.classList.contains('focusing'), false);
+  const hit = card.querySelector('.whit[data-key]');
+  assert.ok(hit);
+  hit.dispatchEvent({type: 'mouseover', bubbles: true});
+  const wire = () => card.querySelectorAll('.wire').find(w => w.dataset.key === hit.dataset.key);
+  assert.ok(wire().classList.contains('lit'));
+  hit.click();
+  card.querySelector('.body').dispatchEvent({type: 'mouseleave'});
+  assert.ok(wire().classList.contains('lit'), 'edge pin survives mouse departure');
+  selectNode(card, 'review');
+  escape(win);
+  assert.ok(wire().classList.contains('lit'), 'first Escape leaves edge pin');
+  escape(win);
+  assert.equal(card.classList.contains('focusing'), false);
+  const term = card.querySelector('[data-id="h:codex"]');
+  term.dispatchEvent({type: 'mouseover', bubbles: true});
+  assert.ok(card.querySelector('[data-node="review"]').classList.contains('lit'));
+  term.click();
+  card.querySelector('.body').dispatchEvent({type: 'mouseleave'});
+  assert.ok(term.classList.contains('pinned'));
+  escape(win);
+  assert.equal(term.classList.contains('pinned'), false);
+});
+
+for (const name of ['review', 'my-group', 'ticket-impl']) {
+  test('unified Caller primary and bare bypass semantics for ' + name, async () => {
+    const {card, previews} = await mountEditor({storedGlobal: {nodes: {'my-group': {}, [name]: {'*': 'codex.*'}}}});
+    assert.equal(card.querySelectorAll('[data-id="caller"]').length, 1);
+    assert.equal(card.querySelector('[data-id="@caller"]'), null);
+    assert.ok(card.querySelector('[data-id="@lead"]'));
+    selectNode(card, name);
+    const target = card.querySelector('[data-tier-inspector] .prow select');
+    assert.ok(target.options.some(o => o.value === 'caller:' && o.textContent === 'Caller'));
+    assert.equal(target.options.some(o => ['none:', 'caller:@caller'].includes(o.value)), false);
+    target.value = 'caller:';
+    target.dispatchEvent({type: 'change'});
+    await tick();
+    let check = card.querySelector('[data-tier-bare-bypass="1"]');
+    const locked = name === 'ticket-impl';
+    assert.equal(check.checked, locked);
+    assert.equal(check.disabled, locked);
+    const pointer = () => previews.at(-1).value.nodes?.[name]?.['*'] || '';
+    assert.equal(pointer(), locked ? '@caller.*' : '');
+    if (locked) {
+      assert.match(card.querySelector('.tr-bare-bypass-hint').textContent, /implement:\*/);
+    } else {
+      check.checked = true;
+      check.dispatchEvent({type: 'change'});
+      await tick();
+      assert.equal(pointer(), '@caller.*');
+      check = card.querySelector('[data-tier-bare-bypass="1"]');
+      assert.equal(check.checked, true);
+      check.checked = false;
+      check.dispatchEvent({type: 'change'});
+      await tick();
+      assert.equal(pointer(), '');
+      assert.equal(card.querySelector('[data-tier-bare-bypass="1"]').checked, false);
+    }
+  });
+}
+
+test('editing another selector preserves omitted and explicit caller/lead sizes verbatim', async () => {
+  for (const pointer of ['', '@caller.*', '@caller.large', '@lead.*', '@lead.large']) {
+    const original = pointer ? {'*': pointer} : {};
+    const {card, previews, win} = await mountEditor({storedGlobal: {nodes: {'my-group': original}}});
+    selectNode(card, 'my-group');
+    const target = card.querySelector('[data-tier-inspector] .prow select');
+    assert.equal(target.value, pointer.startsWith('@lead') ? 'lead:@lead' : 'caller:');
+    const size = card.querySelectorAll('[data-tier-inspector] .prow select')[1];
+    assert.equal(size.value, pointer.endsWith('.large') ? 'large' : '*');
+    const exception = card.querySelector('[data-exception="small"] select');
+    for (const value of ['inherit:', 'caller:@caller', 'lead:@lead']) assert.ok(exception.options.some(o => o.value === value));
+    exception.value = 'lead:@lead';
+    exception.dispatchEvent({type: 'change'});
+    await tick();
+    const excSize = card.querySelectorAll('[data-exception="small"] select')[1];
+    excSize.value = 'large';
+    excSize.dispatchEvent({type: 'change'});
+    await tick();
+    const saved = previews.at(-1).value.nodes['my-group'];
+    assert.equal(saved['*'], original['*']);
+    assert.equal(saved.small, '@lead.large');
+    assert.equal(win.WsTierModel.encode(win.WsTierModel.decode(pointer, {nodes: [], bundles: []})), pointer);
+    const callerSize = card.querySelector('[data-exception="medium"] select');
+    callerSize.value = 'caller:@caller';
+    callerSize.dispatchEvent({type: 'change'});
+    await tick();
+    const pinSize = card.querySelectorAll('[data-exception="medium"] select')[1];
+    pinSize.value = 'large';
+    pinSize.dispatchEvent({type: 'change'});
+    await tick();
+    assert.equal(previews.at(-1).value.nodes['my-group'].medium, '@caller.large');
+  }
+});
+
+for (const scope of ['global', 'project']) {
+  test('dynamic surfaces suppress fallback models/unavailability while concrete routes remain inspectable: ' + scope, async () => {
+    const routing = {nodes: {'implicit': {}, explicit: {'*': '@caller.*'}, lead: {'*': '@lead.*'},
+      sink: {'*': 'partial'}, fixed: {'*': 'agy.*'}},
+      bundles: {partial: {slots: {small: {harness: 'codex', model: 'fixed-small'}}}}};
+    const {card, win} = await mountEditor({scope, unavailable: {claude: 'claude missing', agy: 'agy missing'},
+      storedGlobal: routing});
+    const neutral = text => assert.doesNotMatch(text, /claude(?:-model|-sonnet|\.)|fallback-model|claude missing/);
+    assert.equal(card.querySelector('[data-id="caller"] .tsub').textContent, 'Caller (dynamic)');
+    assert.equal(card.querySelector('[data-id="@lead"] .tsub').textContent, 'Root lead (@lead, dynamic)');
+    for (const [name, label] of [['implicit', 'Caller (dynamic)'], ['explicit', 'Caller · bypass bare (@caller, dynamic)'],
+      ['lead', 'Root lead (@lead, dynamic)'], ['sink', 'Caller default (dynamic)']]) {
+      const node = card.querySelector(`[data-node="${name}"]`);
+      assert.equal(node.classList.contains('unavail'), false, name);
+      node.dispatchEvent({type: 'mouseover', bubbles: true});
+      const tip = card.querySelector('.tr-tip');
+      assert.equal(tip.hidden, false);
+      assert.ok(tip.textContent.includes(label), tip.textContent);
+      neutral(tip.textContent);
+      neutral(card.querySelector('.dock .trace').textContent);
+      selectNode(card, name);
+      neutral(card.querySelector('[data-tier-inspector]').textContent);
+      escape(win);
+    }
+    const fixed = card.querySelector('[data-node="fixed"]');
+    assert.ok(fixed.classList.contains('unavail'));
+    assert.ok(fixed.classList.contains('d-agy'));
+    fixed.dispatchEvent({type: 'mouseover', bubbles: true});
+    assert.match(card.querySelector('.tr-tip').textContent, /agy-model.*agy missing/);
+    card.querySelector('[data-bundle="partial"]').click();
+    const sinks = card.querySelectorAll('.bm-preview-sink');
+    assert.ok(sinks.length);
+    sinks.forEach(s => neutral(s.textContent));
+    escape(win);
+    card.querySelector('.tr-add-group').click();
+    const form = card.querySelector('.grp-form');
+    assert.equal(form.querySelector('.grp-target').options[0].textContent, 'Caller (dynamic)');
+    neutral(form.querySelector('.grp-hint').textContent);
+    if (scope === 'project') assert.equal(card.querySelector('[data-bare="large"] select').options[0].textContent, 'Follow caller (dynamic)');
+  });
+}
+
+test('project bare-remapped implicit edges retain concrete destination/model/count and unavailable warning', async () => {
+  const {card} = await mountEditor({scope: 'project', unavailable: {claude: 'claude missing', codex: 'codex missing'},
+    storedProject: {bare: {small: 'codex.medium', medium: 'codex.medium', large: 'codex.medium', xlarge: 'codex.medium'}, nodes: {'remapped': {}, explicit: {'*': '@caller.*'}, lead: {'*': '@lead.*'}}}});
+  const node = card.querySelector('[data-node="remapped"]');
+  assert.ok(node.classList.contains('d-codex'));
+  assert.ok(node.classList.contains('unavail'));
+  assert.equal(node.dataset.tierUnavailable, 'codex');
+  node.dispatchEvent({type: 'mouseover', bubbles: true});
+  assert.match(card.querySelector('.tr-tip').textContent, /codex.medium.*codex-model/);
+  assert.match(card.querySelector('.dock .trace').textContent, /codex-model/);
+  assert.equal(Number(card.querySelector('.dlg[data-dest="codex"] .n').textContent), 8);
+  assert.ok(card.querySelector('[data-bare="large"].unavail'));
+  for (const name of ['explicit', 'lead']) assert.equal(card.querySelector(`[data-node="${name}"]`).classList.contains('unavail'), false);
+});
+
+test('built-in group help includes child count and exception detail below its own column', async () => {
+  const {card} = await mountEditor({storedGlobal: {nodes: {implement: {small: '@lead.large'}}}});
+  const group = card.querySelector('[data-node="implement"]');
+  group._rect = {left: 240, top: 80, bottom: 116, width: 232, height: 36};
+  group.dispatchEvent({type: 'mouseover', bubbles: true});
+  const tip = card.querySelector('.tr-tip');
+  assert.equal(card.querySelector('.playbook-tip'), null);
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.style.left, '254px');
+  assert.equal(tip.style.top, '122px');
+  assert.match(tip.querySelector('.tt-kind').textContent, /group/);
+  assert.match(tip.textContent, /Child nodes1/);
+  assert.match(tip.textContent, /@lead.large/);
+  assert.match(tip.querySelector('.tt-route').textContent, /Caller \(dynamic\)/);
+  assert.doesNotMatch(tip.textContent, /claude/);
+});
+
+test('one concrete project bare size colors its role while bypass and other sizes stay dynamic', async () => {
+  const {card, win} = await mountEditor({scope: 'project', unavailable: {claude: 'claude missing', agy: 'agy missing'},
+    storedProject: {bare: {large: 'agy.medium'}, nodes: {explicit: {'*': '@caller.large'}}}});
+  const role = card.querySelector('[data-node="ticket-impl"]');
+  assert.ok(role.classList.contains('d-agy'));
+  assert.ok(role.classList.contains('unavail'));
+  role.dispatchEvent({type: 'mouseover', bubbles: true});
+  assert.match(card.querySelector('.tr-tip').textContent, /agy.medium.*agy-model/);
+  assert.equal(card.querySelector('[data-node="worker-supervisor-alert"]').classList.contains('unavail'), false);
+  assert.equal(card.querySelector('[data-node="explicit"]').classList.contains('unavail'), false);
+  assert.ok(card.querySelector('[data-bare="large"].unavail'));
+  assert.equal(card.querySelector('[data-bare="medium"]').classList.contains('unavail'), false);
+  assert.equal(win.WsTierModel.isDynamicRoute({hops: [{via: 'caller_sink', to: 'claude.large'}]}), true);
+});
+
+test('drop previews stay harness-neutral for caller and empty-group fallthrough', async () => {
+  const {win} = await mountEditor();
+  const view = {harness: 'claude', max_hops: 8, nodes: [
+    {name: 'source', kind: 'user', edges: [], inbound: [], defaults: {}, depth: 1},
+    {name: 'empty', kind: 'user', edges: [{selector: '*', kind: 'caller', to: 'claude'}], inbound: [], defaults: {}, depth: 1}
+  ]};
+  for (const zone of ['caller', 'node:empty']) {
+    const drop = win.WsTierModel.evalDrop(view, {type: 'node', name: 'source', selector: '*'}, zone);
+    assert.equal(drop.ok, true);
+    assert.match(drop.text, /caller/i);
+    if (zone === 'caller') assert.match(drop.text, /dynamic/);
+    assert.doesNotMatch(drop.text, /claude|codex|model/);
+  }
 });
