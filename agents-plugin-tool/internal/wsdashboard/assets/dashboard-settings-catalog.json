@@ -127,5 +127,10 @@
   {"key": "worktree.profile.*", "section": "execution", "control": "profile", "label": "js.settings.key.worktree.profile.*.label", "description": "js.settings.key.worktree.profile.*.description", "selectors": [], "subgroup": "worktree"},
   {"key": "agent.profile.*", "section": "agents", "control": "profile", "label": "js.settings.key.agent.profile.*.label", "description": "js.settings.key.agent.profile.*.description", "selectors": [], "subgroup": "delegation"},
   {"key": "preference.*", "section": "prompts", "control": "textarea", "label": "js.settings.key.preference.*.label", "description": "js.settings.key.preference.*.description", "selectors": [], "subgroup": "prompts-main"},
-  {"key": "prompt.*", "section": "prompts", "control": "prompt", "label": "js.settings.key.prompt.*.label", "description": "js.settings.key.prompt.*.description", "selectors": ["harness"], "subgroup": "prompts-main"}
+  {"key": "prompt.*", "section": "prompts", "control": "prompt", "label": "js.settings.key.prompt.*.label", "description": "js.settings.key.prompt.*.description", "selectors": ["harness"], "subgroup": "prompts-main"},
+  {"key": "dashboard.weather_enabled", "section": "appearance", "control": "toggle", "label": "js.settings.key.dashboard.weather_enabled.label", "description": "js.settings.key.dashboard.weather_enabled.description", "selectors": []},
+  {"key": "dashboard.weather_location_mode", "section": "appearance", "control": "choice", "label": "js.settings.key.dashboard.weather_location_mode.label", "description": "js.settings.key.dashboard.weather_location_mode.description", "selectors": []},
+  {"key": "dashboard.weather_city", "section": "appearance", "control": "text", "label": "js.settings.key.dashboard.weather_city.label", "description": "js.settings.key.dashboard.weather_city.description", "selectors": []},
+  {"key": "dashboard.weather_coords", "section": "appearance", "control": "text", "label": "js.settings.key.dashboard.weather_coords.label", "description": "js.settings.key.dashboard.weather_coords.description", "selectors": []},
+  {"key": "dashboard.weather_provider", "section": "appearance", "control": "choice", "label": "js.settings.key.dashboard.weather_provider.label", "description": "js.settings.key.dashboard.weather_provider.description", "selectors": []}
 ]

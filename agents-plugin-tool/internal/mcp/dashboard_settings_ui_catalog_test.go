@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"os"
 	"regexp"
 	"slices"
@@ -103,7 +104,7 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 				if row.Key == "agent.werk_endpoints" && (row.Section != "account" || row.Control != "werk_endpoints") {
 					t.Errorf("%s: want the structured Account editor, got %s / %s", row.Key, row.Section, row.Control)
 				}
-				if row.Key == "dashboard.companion_messenger_theme" {
+				if row.Key == "dashboard.companion_messenger_theme" || wsdashboard.IsWeatherConfigKey(row.Key) {
 					if row.Section != "appearance" {
 						t.Errorf("%s: expected appearance section", row.Key)
 					}
@@ -230,7 +231,7 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 			}
 		} else if row.Surface == "unimplemented" {
 			t.Errorf("%s: unexpected unimplemented surface", row.Key)
-		} else if row.Key == "dashboard.companion_messenger_theme" {
+		} else if row.Key == "dashboard.companion_messenger_theme" || wsdashboard.IsWeatherConfigKey(row.Key) {
 			if row.Section != "appearance" || row.Surface != "" {
 				t.Errorf("%s: expected Appearance panel", row.Key)
 			}

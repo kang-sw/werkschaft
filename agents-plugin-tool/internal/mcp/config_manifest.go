@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wsconfigservice"
+	"github.com/kang-sw/devenv/internal/wsweather"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -374,6 +376,11 @@ func (k declaredConfigKey) parse(stored string) (any, error) {
 // normalize validates a config.tune value and returns the canonical string
 // to store.
 func (k declaredConfigKey) normalize(value string) (string, error) {
+	if k.Key == "dashboard.weather_coords" {
+		if err := wsweather.ValidateConfigCoords(value); err != nil {
+			return "", wsconfigservice.InvalidValue{Reason: err}
+		}
+	}
 	typed, err := k.parse(value)
 	if err != nil {
 		return "", err

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
 	"net/http"
 	"net/url"
@@ -29,6 +30,7 @@ type ConfigBackend struct {
 	IsLead             func(Registration) bool
 	Changed            func(string)
 	LoadCompanion      func() (CompanionConfig, error)
+	LoadWeather        func() (wsweather.Config, error)
 	// LoadAuditLimits reads the audit store knobs once at daemon start,
 	// clamped to a valid set with one warning per change.
 	LoadAuditLimits func() (wsauditstore.Limits, []string, error)
@@ -557,6 +559,11 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 	}
 	if mutation.Key == wsconfig.ItemBootstrapAlarm {
 		d.loadBootstrapAlarm()
+	}
+	if IsWeatherConfigKey(mutation.Key) {
+		if err := d.refreshWeather(); err != nil {
+			fmt.Fprintf(d.log, "dashboard: refresh weather settings: %v\n", err)
+		}
 	}
 	if IsCompanionConfigKey(mutation.Key) || mutation.Key == wsconfig.ItemWorkflowLang {
 		if err := d.refreshCompanion(); err != nil {

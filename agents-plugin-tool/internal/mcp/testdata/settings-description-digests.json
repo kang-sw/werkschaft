@@ -62,5 +62,10 @@
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_openrouter_shared_key": "2668b8a31ee1aa0a",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_ptt_duck_volume_percent": "f8f6c11a76cd8bd8",
   "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_silence_chunking": "39df2a8e775051a5",
-  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_silence_threshold_ms": "7caa549e05f2279f"
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.voice_silence_threshold_ms": "7caa549e05f2279f",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.weather_city": "e9283e774e7a6227",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.weather_coords": "06f7f50fbff1ff9a",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.weather_enabled": "ec10ba2e3da05f1a",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.weather_location_mode": "c67244068fd42598",
+  "agents-plugin-wsflow/dashboard-config-manifest.json#dashboard.weather_provider": "c5085ff56fcccafe"
 }

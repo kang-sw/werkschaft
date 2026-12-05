@@ -307,3 +307,9 @@
 .wob-agent .wob-link { margin-inline-start: 6px; }
 .wob-persona { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
 .wob-persona .wob-link-pill { height: auto; min-height: 27px; max-width: 100%; white-space: normal; line-height: 1.4; padding-block: 6px; }
+
+/* Optional environment card shares the theme surface ladder. */
+.wob-weather { padding: 14px; border: 0; border-radius: 12px; background: var(--wb-card); color: var(--wb-text, var(--wb-fg)); }
+.wob-weather .wob-note { color: var(--wb-dim, var(--wb-muted-fg)); }
+.wob-weather [role="switch"] { background: var(--wb-muted); }
+.wob-weather [role="switch"][aria-checked="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
