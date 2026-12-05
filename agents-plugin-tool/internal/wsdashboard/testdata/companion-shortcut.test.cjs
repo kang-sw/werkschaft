@@ -32,18 +32,18 @@ test('shell/session shortcut guards, forwarding, hidden frames and disabled host
   ctx.shell = true; ctx.window.WsCompanionMessenger.isMounted = () => false;
   handler(event()); assert.equal(calls, 1);
 });
-test('messenger toggles and respects pin; focus works for legacy and Brain', () => {
-  const S = { mounted:true, popup:{}, openState:false, inputEl:{focus:()=>focus++} };
-  let focus = 0, brain = 0;
+test('messenger toggles and respects pin; focus routes to Brain', () => {
+  const S = { mounted:true, popup:{}, openState:false, brainMode:true };
+  let brain = 0;
   const ctx = vm.createContext({ S, postToBrainFrame:()=>brain++,
     open:()=>{S.openState=true; return true;}, close:()=>{S.openState=false; return true;} });
   vm.runInContext(block(read('dashboard-companion-messenger-control.js'), '    function focusComposer()', '    function open('), ctx);
   ctx.keyboardToggle(); assert.ok(S.openState);
   ctx.keyboardToggle(); assert.ok(!S.openState);
   S.openState = true; S.pinned = true; ctx.keyboardToggle();
-  assert.ok(S.openState); assert.equal(focus, 1);
-  S.brainMode = true; ctx.keyboardToggle(); assert.equal(brain, 1);
-  S.mounted = false; ctx.keyboardToggle(); assert.equal(brain, 1);
+  assert.ok(S.openState); assert.equal(brain, 1);
+  ctx.keyboardToggle(); assert.equal(brain, 2);
+  S.mounted = false; ctx.keyboardToggle(); assert.equal(brain, 2);
 });
 test('focus message is admitted by shell schema', () => {
   const ctx = vm.createContext({window:{}});
@@ -59,7 +59,7 @@ test('settings and doc-frame companion shortcuts preserve editable and terminal 
     const handlers = [], posts = [];
     const doc = {addEventListener:(_, fn)=>handlers.push(fn)};
     vm.runInNewContext(block(source, marker, end), {document:doc, d:doc,
-      root:{hasAttribute:()=>false}, send:(_,m)=>posts.push(m.key), post:m=>posts.push(m.wbDoc)});
+      root:{hasAttribute:()=>false}, send:(kind,m)=>{ if (m) posts.push(m.key); else assert.equal(kind, "press"); }, post:m=>posts.push(m.wbDoc)});
     const fire = e => handlers.forEach(fn=>fn(e));
     fire(event()); assert.deepEqual(posts, ['companion']);
     const input = {closest:s=>s.includes('input') ? {} : null};
@@ -103,8 +103,13 @@ test('compact focus receiver only focuses the visible compact composer', () => {
   let focus = 0;
   const branch = block(bridge, '      } else if (m.wsShell === "companion-focus") {', '      } else if (m.wsShell === "search") {');
   const src = branch.replace('      } else if', 'if') + '\n}';
-  const ctx = vm.createContext({m:{wsShell:'companion-focus'}, shHidden:false, compact:true, ctext:{focus:()=>focus++}});
+  const hostGuard = block(bridge, '  function shCompactHostClosed()', '  // Locale changes');
+  const ctx = vm.createContext({m:{wsShell:'companion-focus'}, shHidden:false, compact:true, window:{parent:{WsCompanionMessenger:{isOpen:()=>true}}}, ctext:{focus:()=>focus++}});
+  vm.runInContext(hostGuard, ctx);
   vm.runInContext(src, ctx); assert.equal(focus, 1);
+  ctx.window.parent.WsCompanionMessenger.isOpen = () => false;
+  vm.runInContext(src, ctx); assert.equal(focus, 1);
+  ctx.window.parent.WsCompanionMessenger.isOpen = () => true;
   ctx.shHidden = true; vm.runInContext(src, ctx); assert.equal(focus, 1);
   ctx.shHidden = false; ctx.compact = false; vm.runInContext(src, ctx); assert.equal(focus, 1);
 });

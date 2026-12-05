@@ -198,7 +198,9 @@ var overBar = makeBar(400, 402, { left: 1000, right: 1260, width: 260 }, { left:
 check("botFit still collapses on a real 2px scroll overflow", [R.botFit(overBar), overBar.classList.contains("bu")], [1, true]);
 
 // 2. Extract and run railPopPlace for bottom-bar anchors (upward clamped) vs non-bottom-bar anchors.
-var m = POP_JS.match(/function railPopPlace\(\) \{[\s\S]*?\n  \}/);
+var m = POP_JS.match(/function railPopPlace\(phased\) \{[\s\S]*?\n  \}/);
+var box = POP_JS.match(/function railPopBox\(el, constraints, phased, place\) \{[\s\S]*?\n  \}/);
+if (!box) throw new Error("missing railPopBox");
 if (!m) { bad.push("missing railPopPlace in dashboard-rail-popovers.js"); }
 else {
   function runPlace(opts) {
@@ -209,7 +211,7 @@ else {
     var root = { clientWidth: opts.vw, clientHeight: opts.vh };
     var place = new Function(
       "railPopBtn", "rp", "root", "window", "botBarEl", "railEl", "WsRail",
-      m[0] + "\nrailPopPlace();"
+      box[0] + "\n" + m[0] + "\nrailPopPlace();"
     );
     place(
       function () { return btn; }, rp, root, { innerWidth: opts.vw, innerHeight: opts.vh },

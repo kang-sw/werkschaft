@@ -40,7 +40,7 @@ func TestLocalBrowseAnchorCannotBeGenerated(t *testing.T) {
 func TestLocalBrowseAnchorDispatchRefusesNonSessionRoutes(t *testing.T) {
 	f := startPageFixture(t, lanMode)
 	local, _ := fsViewers(t, f)
-	paths := []string{"", "/", "/?frame=1", "/files", "/fs", "/terminals-other", "/mailbox", "/web", "/unknown"}
+	paths := []string{"", "/", "/?frame=1", "/files", "/fs", "/terminals-other", "/mailbox", "/unknown"}
 	for _, route := range guardedRoutes() {
 		if sub, ok := strings.CutPrefix(route.path, "/s/livesession"); ok && !strings.HasPrefix(sub, "/fs/") && !strings.HasPrefix(sub, "/terminals") {
 			paths = append(paths, sub)

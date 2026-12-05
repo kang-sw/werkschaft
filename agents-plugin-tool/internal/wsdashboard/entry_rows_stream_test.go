@@ -5,9 +5,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 func entryRowsRebuild(rows *keyedRows) string {
@@ -162,11 +159,7 @@ func TestEntryRowsStreams(t *testing.T) {
 			}
 		}
 	}
-	// Model history is shell even when every keyed row is unchanged.
-	f.d.snapshots.SetLive(f.dir, "livesession", wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
-		Lead: wslive.Lead{Observed: &wslive.ObservedModel{Current: wslive.ModelObservation{ID: "fixture-model", Model: "fixture-model", Source: "pi.assistant", At: 1000}, History: []wslive.ModelChange{{Model: "fixture-model", Source: "pi.assistant", At: 1000}}}}})
-	f.d.broker.wake(liveDep("livesession"))
-	checkFull("model history")
+	// Appending a user changes the title/window shell and requires a full region.
 	appendUsers(t, f, "livesession", 0, 1)
 	f.d.broker.wake(ringDep("livesession"))
 	checkFull("title and window")

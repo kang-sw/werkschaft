@@ -676,7 +676,7 @@ test('CSS contract: compact 40px rows, borderless tonal tokens per theme, no :ha
     assert.equal(main.split(v).length - 1, 3, v + ' defined for light, prefers-dark and data-theme=dark');
   }
   assert.equal(/:has\(/.test(main + ed), false, 'no :has() selector');
-  assert.ok(rule(main, '.composer').includes('--run-a: #268bd2'));
+  assert.ok(rule(main, '.composer, .convo-shell > .cbadges').includes('--run-a: #268bd2'));
   assert.ok(rule(main, '.uc-row').includes('height: 40px'), 'one 40px row per command');
   assert.ok(rule(main, '.ucmd-ibtn').includes('width: 26px') && rule(main, '.ucmd-ibtn').includes('height: 26px'));
   assert.ok(rule(main, '.ucmd-src').includes('width: 62px'), 'source badges share one fixed width so titles align');

@@ -12,6 +12,7 @@ func streamPageHarness(t *testing.T) string {
 	t.Helper()
 	return `
 var now = 0, timers = [], tid = 0;
+var assetsSkewed = false;
 function onSessionReset() {}
 function sessionRaf(fn) { fn(); }
 function queueRegionApply(ev) { swap(ev.name, ev.hash, ev.html); }

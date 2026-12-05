@@ -216,7 +216,7 @@ function createHarness() {
   }
 
   const board = makeEl('div', { attrs: { id: 'r-board' } });
-  const entries = makeEl('div', { attrs: { id: 'r-entries' } });
+  const entries = makeEl('div', { attrs: { id: 'r-entries' }, className: 'centries' });
   const cchips = makeEl('div', { attrs: { id: 'cchips' } });
   const ctext = makeEl('textarea', { attrs: { id: 'ctext' } });
   const docListeners = {};
@@ -341,6 +341,28 @@ function createHarness() {
   }
 
   return { makeEl, board, entries, cchips, ctext, virtualStore, counters, resetCounters, ctx, docListeners };
+}
+
+// Restored chips can precede their board; only explicit successful seeds cache.
+{
+  const { ctx, board, makeEl } = createHarness();
+  const chip = { id: '91', answer: 'a' };
+  assert.equal(ctx.answerNav(chip), null, 'unmounted restore has no navigation yet');
+  const first = makeEl('section', { className: 'topic', attrs: { 'data-topic': 'first', id: 'topic-61' } });
+  const item = makeEl('div', { className: 'card', attrs: { 'data-id': '91', id: 'item-91' } });
+  first.appendChild(item); board.appendChild(first);
+  assert.equal(ctx.answerNav(chip).nav, 'item-91', 'implicit lookup retries after mount');
+  ctx.answerNav(chip, item);
+  const second = makeEl('section', { className: 'topic', attrs: { 'data-topic': 'second', id: 'topic-62' } });
+  board.appendChild(second); second.appendChild(item);
+  item.setAttribute('id', 'check-91');
+  assert.equal(ctx.answerNav(chip, item).topic, 'topic-62', 'explicit item refreshes reparented topic');
+  assert.equal(ctx.answerNav(chip).nav, 'check-91', 'cached target refreshes from item to check');
+  assert.equal(ctx.answerNav(chip).topic, 'topic-62');
+  const replacement = makeEl('div', { className: 'ckrow', attrs: { 'data-id': '91', id: 'check-92' } });
+  first.appendChild(replacement);
+  assert.equal(ctx.answerNav(chip, replacement).nav, 'check-92', 'new explicit item replaces old target');
+  assert.equal(ctx.answerNav(chip).topic, 'topic-61', 'new item refreshes cached topic');
 }
 
 // --- 3. Populate realistic multi-topic board + virtualStore + chat cards and run all 5 UX + perf checks ---

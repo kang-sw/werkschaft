@@ -283,7 +283,7 @@ class El {
     TextEncoder,
     wsT: k => k,
     cimgs: null,
-    window: { WsCapsules: { attach() {}, navTarget: capCtx.WsCapsules.navTarget, topicTarget: capCtx.WsCapsules.topicTarget } },
+    window: { WsBoardNotes: { get: key => key === "item:44" ? { text: noteEl.value } : null, topics: () => [{ topic: "Plan", note: topicNoteEl.value }] }, WsCapsules: { attach() {}, navTarget: capCtx.WsCapsules.navTarget, topicTarget: capCtx.WsCapsules.topicTarget } },
     $: id => (id === 'cchips' ? strip : id === 'ctext' ? ctextEl : null),
     q: (s, el) => el.querySelectorAll(s),
     region: () => true,

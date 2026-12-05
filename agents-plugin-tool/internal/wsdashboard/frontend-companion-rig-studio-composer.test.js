@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const delivery = fs.readFileSync(path.join(__dirname, 'assets/dashboard-composer-delivery.js'), 'utf8');
-const gate = delivery.slice(delivery.indexOf('  var studioSendPending'), delivery.indexOf('  function sendMessageNow()'));
+const gate = delivery.slice(delivery.indexOf('  var studioSendPending'), delivery.indexOf('  function sendMessageNow('));
 function fixture(studio) {
   let sends = 0, imports = 0, rejectImport, resolveImport, timeout;
   const warnings = [], posted = [];

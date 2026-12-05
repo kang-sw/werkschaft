@@ -37,10 +37,14 @@ func TestHiddenFrameHoldsItsUpdatesUntilShown(t *testing.T) {
 	show := block("showRegions", `(?s)\n  function showRegions\(\) \{.*?\n  \}\n`)
 	tick := block("tickTimes", `(?s)\n  function tickTimes\(\) \{.*?\n  \}\n`)
 	frame := block("shFrameInit", `(?s)\n  function shFrameInit\(\) \{.*?\n  \}\n  // shShellInit`)
+	hostGuard := block("compact host guard", `(?s)
+  function shCompactHostClosed\(\) \{.*?
+  \}
+`)
 	post := block("shPost", `(?s)\n  function shPost\(kind, m\) \{.*?\n  \}\n`)
 	search := block("tkSearch", `(?s)\n  var tkWantSearch = false;\n  function tkSearch\(\) \{.*?\n  \}\n`)
 
-	runNode(t, "hidden frame", "(function () {\n"+animationFrameHarness+streamPageHarness(t)+`
+	runNode(t, "hidden frame", "(function () {\n"+animationFrameHarness+streamPageHarness(t)+hostGuard+`
 framed = true;
 var parentWin = { got: [], hashes: [], layouts: [], postMessage: function (m, o) { parentWin.got.push([m.wsShell, o]); if (m.wsShell === "hash") parentWin.hashes.push(m.hash); if (m.wsShell === "layout") parentWin.layouts.push(m); } }, otherWin = {};
 var listeners = {};
@@ -282,6 +286,7 @@ var doc = { title: "a - Werkschaft (alpha)",
 function $(id) { return id === "frames" ? framesBox : null; }
 var attrs = {};
 var root = { setAttribute: function (k, v) { attrs[k] = v; }, removeAttribute: function (k) { delete attrs[k]; }, hasAttribute: function (k) { return k in attrs; }, style: { setProperty: function () {} } };
+var compact = false;
 var shell = true, framed = false, rid = "a", headHeld = null, log = [], layoutMode = "tabs", inputMode = "mod";
 function region() { return null; }
 function labelEditing() { return false; }

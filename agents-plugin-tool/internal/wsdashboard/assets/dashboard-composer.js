@@ -138,14 +138,23 @@
     for (var i = 0; i < bytes.length; i++) hex += ("0" + bytes[i].toString(16)).slice(-2);
     return hex ? "topic-" + hex : "";
   }
+  // Chip objects retain their semantic snapshot; an explicit item refreshes
+  // navigation after a move. Failed or implicit lookups must remain retryable.
+  var chipNavigation = new WeakMap();
   function answerNav(c, itemEl) {
+    if (!itemEl && c && chipNavigation.has(c)) return chipNavigation.get(c);
     var el = itemEl || (c && c.id && typeof boardItem === "function" ? boardItem(c.id) : null);
     var sec = el && typeof el.closest === "function" ? el.closest("section.topic[data-topic]") : null;
     var topicName = (c && c.topic) || (sec && sec.getAttribute("data-topic")) || "";
     var wbTopic = (sec && typeof sec.id === "string" && /^topic-(?:[0-9a-f]{2})+$/.test(sec.id) ? sec.id : "") || wbTopicTarget(topicName);
     var num = c && c.id ? parseInt(c.id, 10) : 0;
     var nav = (el && typeof el.id === "string" && /^(?:item|check)-[1-9][0-9]*$/.test(el.id) ? el.id : "") || (num > 0 ? "item-" + num : "");
-    return wbTopic && nav ? { topic: wbTopic, nav: nav } : null;
+    var result = wbTopic && nav ? { topic: wbTopic, nav: nav } : null;
+    if (c && itemEl) {
+      if (result) chipNavigation.set(c, result);
+      else chipNavigation.delete(c);
+    }
+    return result;
   }
   function mentionNav(m) {
     if (!m || typeof m.topic !== "string" || !m.topic) return null;
@@ -233,6 +242,7 @@
   });
   function chipList() { return inlineEditor() ? inlineRows("answer").map(function (r) { return r.payload && r.payload.answer; }).filter(Boolean) : chipOrder.map(function (id) { return chips[id]; }); }
   function putChip(c, itemEl) {
+    if (itemEl) answerNav(c, itemEl);
     if (!chips[c.id]) chipOrder.push(c.id);
     chips[c.id] = c;
     var edit = inlineEditor(); if (edit && !restoringInlineBack && !syncingInline) { var was = syncingInline; syncingInline = true; try {
