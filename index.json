@@ -506,17 +506,7 @@
       }
     },
     "261205-feat-unified-composer-harness-model-popover": {
-      "registered_at": "2026-12-05T12:51:23Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T15:09:50Z",
-        "impl": {
-          "branch": "impl/develop/saved-dill-shack"
-        }
-      }
+      "registered_at": "2026-12-05T12:51:23Z"
     },
     "261205-feat-ws-insights-two-layer-and-personal-report": {
       "registered_at": "2026-12-05T10:29:13Z",
