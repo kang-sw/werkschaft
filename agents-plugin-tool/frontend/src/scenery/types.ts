@@ -33,6 +33,8 @@ export interface WeatherStatePayload {
   weather?: WeatherModeId;
   season?: SeasonId;
   tod?: TodId;
+  sunriseHour?: number;
+  sunsetHour?: number;
   style?: SkyStyleId;
   instantStyle?: boolean;
   seed?: number;

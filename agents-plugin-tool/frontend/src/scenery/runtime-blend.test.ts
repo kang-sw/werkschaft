@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRuntimeBlendController, evaluateRuntimeBlend, evaluateSeasonBlend, evaluateTodBlend } from './runtime-blend.ts';
-import { resolveArchetype, SEASONS, TOD_MODES } from './sky-presets.ts';
+import { buildTodAnchors, createRuntimeBlendController, evaluateRuntimeBlend, evaluateSeasonBlend, evaluateTodBlend } from './runtime-blend.ts';
+import { resolveArchetype, SEASONS, TOD_MODES, wmoToWeatherState } from './sky-presets.ts';
 import type { SeasonId, TodId, WeatherStatePayload } from './types.ts';
 
 function close(a: number, b: number, tolerance = 1e-8) {
@@ -139,4 +139,81 @@ test('midnight minute wrap has no palette or atmosphere discontinuity', () => {
   close(before.sunElevationDeg, after.sunElevationDeg);
   before.seasonTintRgb.forEach((c, i) => close(c, after.seasonTintRgb[i]!, 1e-4));
   close(before.baseSnow, after.baseSnow, 1e-4);
+});
+
+function closeSolar(a: ReturnType<typeof evaluateTodBlend>, b: ReturnType<typeof evaluateTodBlend>, tolerance = 1e-5) {
+  close(a.sunElevationDeg, b.sunElevationDeg, tolerance);
+  close(a.nightFactor, b.nightFactor, tolerance);
+  for (const key of ['zenith', 'horizon', 'sunColor'] as const)
+    a.palette[key].forEach((c, i) => close(c, b.palette[key][i]!, tolerance));
+}
+
+test('astronomical anchors shift winter and summer lighting and interpolate palettes continuously', () => {
+  for (const [sunriseHour, sunsetHour] of [[8.5, 16], [4.5, 21], [11.5, 12.5], [0.5, 23.5]] as const) {
+    const window = { sunriseHour, sunsetHour };
+    const anchors = buildTodAnchors(sunriseHour, sunsetHour);
+    anchors.forEach(([hour, id], i) => {
+      if (i) assert.ok(hour > anchors[i - 1]![0]);
+      const state = evaluateTodBlend(hour, window);
+      close(state.sunElevationDeg, TOD_MODES[id]!.sunElevationDeg);
+      assert.equal(state.todLabel, id);
+      for (const offset of [-1e-7, 1e-7]) closeSolar(evaluateTodBlend(hour + offset, window), state);
+      if (i && id !== anchors[i - 1]![1]) {
+        const mid = evaluateTodBlend((hour + anchors[i - 1]![0]) / 2, window);
+        close(mid.t, 0.5);
+        assert.notDeepEqual(mid.palette, state.palette);
+        assert.notDeepEqual(mid.palette, evaluateTodBlend(anchors[i - 1]![0], window).palette);
+      }
+    });
+    assert.deepEqual(evaluateTodBlend(0, window), evaluateTodBlend(24, window));
+    for (const hour of [23.999, 0.001]) closeSolar(evaluateTodBlend(hour, window), evaluateTodBlend(0, window), 0.001);
+    for (let minute = 0; minute <= 1440; minute++) {
+      const state = evaluateTodBlend(minute / 60, window);
+      for (const value of [state.t, state.sunElevationDeg, state.nightFactor, ...Object.values(state.palette).flat()])
+        assert.ok(Number.isFinite(value));
+    }
+    const sunrise = new Date(2024, 0, 15, Math.floor(sunriseHour), (sunriseHour % 1) * 60);
+    const runtime = evaluateRuntimeBlend(sunrise, 0, window);
+    close(runtime.sunElevationDeg, TOD_MODES.dawn!.sunElevationDeg);
+    assert.equal(runtime.todLabel, 'dawn');
+  }
+  const winter = { sunriseHour: 8.5, sunsetHour: 16 }, summer = { sunriseHour: 4.5, sunsetHour: 21 };
+  for (const hour of [6, 8.5, 16, 19, 21])
+    assert.notDeepEqual(evaluateTodBlend(hour, winter).palette, evaluateTodBlend(hour, summer).palette);
+});
+
+test('partial, non-finite, inverted and out-of-range sun windows exactly retain fixed anchors', () => {
+  const invalid: [number | undefined, number | undefined][] = [
+    [undefined, undefined], [8, undefined], [undefined, 16], [NaN, 16], [8, NaN],
+    [Infinity, 16], [8, Infinity], [-Infinity, 16], [8, -Infinity],
+    [0, 16], [-1, 16], [24, 23], [25, 23], [8, 0], [8, -1], [8, 24], [8, 25], [16, 8], [12, 12],
+  ];
+  for (const [sunriseHour, sunsetHour] of invalid) {
+    assert.deepEqual(buildTodAnchors(sunriseHour, sunsetHour), buildTodAnchors());
+    for (const hour of [0, 5, 5.75, 6.5, 8.5, 12, 17.5, 18.25, 19, 20.5, 23.999, 24])
+      assert.deepEqual(evaluateTodBlend(hour, { sunriseHour, sunsetHour }), evaluateTodBlend(hour));
+  }
+});
+
+test('WMO conversion preserves astronomy, explicit tod wins and reset restores fixed anchors and reseeded seed', () => {
+  const window = { sunriseHour: 11.5, sunsetHour: 12.5 };
+  const payload = wmoToWeatherState(3, window);
+  assert.equal(payload.sunriseHour, window.sunriseHour);
+  assert.equal(payload.sunsetHour, window.sunsetHour);
+  for (const tod of ['blue', 'dawn', 'day', 'golden'] as const) {
+    const pinned = evaluateRuntimeBlend(date, 0, { ...payload, tod });
+    const fixed = evaluateRuntimeBlend(date, 0, { wmoCode: 3, tod });
+    assert.deepEqual(pinned.palette, fixed.palette);
+    assert.equal(pinned.sunElevationDeg, fixed.sunElevationDeg);
+    assert.equal(pinned.todLabel, tod);
+  }
+  const controller = createRuntimeBlendController(42);
+  controller.applyWeatherState(payload);
+  const seed = controller.reseed();
+  const morning = new Date(2024, 6, 15, 8, 30);
+  assert.notEqual(controller.evaluate(morning).sunElevationDeg, evaluateRuntimeBlend(morning, 0).sunElevationDeg);
+  controller.applyWeatherState(null);
+  assert.deepEqual(controller.evaluate(morning), evaluateRuntimeBlend(morning, 0, null, seed));
+  assert.equal(controller.evaluate(morning).weatherState.sunriseHour, undefined);
+  assert.equal(controller.evaluate(morning).weatherState.sunsetHour, undefined);
 });
