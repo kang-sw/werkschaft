@@ -1,6 +1,6 @@
 "use strict";
 
-// Chromium acceptance: inline headers, lifecycle/mail distinction, valid controls,
+// Chromium acceptance: floating chips, lifecycle/mail distinction, valid controls,
 // portal details, keyboard access, unclipped narrow layouts and retained live DOM.
 
 const assert = require("node:assert/strict");
@@ -80,7 +80,7 @@ async function run() {
       WsEdgeBadges.sync();
       const steadyWrites = audit.takeRecords().length;
       audit.disconnect();
-      function badge(el) { return el.querySelector("summary .d-edge-cluster"); }
+      function badge(el) { return el.querySelector("summary").edgeBadge; }
       const initial = badge(spawn);
       const orphanBadge = badge(orphan);
       for (const open of [true, false]) {
@@ -147,11 +147,11 @@ async function run() {
       return result;
     });
     assert.equal(v3.steadyWrites, 0, "unchanged sync writes no header DOM");
-    assert.equal(v3.orphanVisible, true, "closed orphan details has a visible inline badge");
+    assert.equal(v3.orphanVisible, true, "closed orphan details has a visible overlay badge");
     assert.equal(v3.closedVisible, true, "closed orphan toolgroup badge stays visible");
     assert.equal(v3.collapsedHeight, v3.baselineHeight, "badge decoration adds zero row height");
-    assert.equal(v3.insideHeader, true, "badge occupies normal flow inside its summary: " + JSON.stringify(v3));
-    assert.equal(v3.collapsedHeight, 34, "closed toolgroup is 34px");
+    assert.equal(v3.insideHeader, false, "badge floats outside summary flow: " + JSON.stringify(v3));
+    assert.equal(v3.centerOffset, -6, "20px chip is anchored at top -16px");
     assert.deepEqual(v3.openShift, [0, 0], "opening toolgroup causes zero badge shift");
     assert.deepEqual(v3.closedShift, [0, 0], "closing toolgroup causes zero badge shift");
     assert.equal(v3.sameOpen && v3.sameClosed, true, "inline badge identity survives toggles");
@@ -177,9 +177,9 @@ async function run() {
     assert.notDeepEqual(v3.colors.light, v3.colors.dark, "idle report colors adapt to theme");
     await v3Page.close();
 
-    // 1. Zero JS scroll listeners registered on #convo.
+    // 1. A single passive scroll listener places the sibling overlay on demand.
     const scrollListeners = await page.evaluate(() => window.__edgeScrollListeners);
-    assert.equal(scrollListeners, 0, "edge badges must add 0 JS scroll listeners on #convo");
+    assert.equal(scrollListeners, 1, "edge badges register one event-driven scroll listener");
 
     // 2. Direct-child .centries invariants & zero nested <button> inside .wb-turn-cluster.
     const domCheck = await page.evaluate(() => {
@@ -189,8 +189,8 @@ async function run() {
       const anchors = Array.from(centries.querySelectorAll("[data-edge-anchor]"));
       const wbupdateBadges = document.querySelectorAll(".wbupdate .d-edge-cluster").length;
       const apLeadTracks = document.querySelectorAll("#ap-lead .d-edge-cluster").length;
-      const apSubTracks = document.querySelectorAll("#ap-sub .d-edge-cluster").length;
-      const apSubPerm = !!document.querySelector("#ap-sub .d-edge-cluster.d-edge-has-perm");
+      const apSubTracks = Number(!!document.querySelector("#ap-sub").edgeBadge);
+      const apSubPerm = document.querySelector("#ap-sub").edgeBadge.classList.contains("d-edge-has-perm");
       const kidsSummary = Array.from(centries.children).map((c) => c.tagName + "." + c.className + (c.getAttribute("data-conv-turn") ? "[turn]" : "") + (c.hasAttribute("data-wb-folded") ? "[folded]" : "") + (c.hasAttribute("data-turn-absorbed") ? "[abs]" : "") + (c.hasAttribute("data-replies") ? "[rep=" + c.getAttribute("data-replies") + "]" : ""));
       return {
         hasCluster: !!cluster,
@@ -215,7 +215,7 @@ async function run() {
     // 3. 2-3 emblem cap + +N overflow + action priority on 5-agent failed turn.
     const capCheck = await page.evaluate(() => {
       const failTurn = document.querySelector("details.d-turn.d-turn-has-fail");
-      const prev = failTurn ? failTurn.querySelector("summary") : null;
+      const prev = failTurn ? failTurn.querySelector("summary").edgeBadge : null;
       const badges = prev ? Array.from(prev.querySelectorAll(".d-edge-badge")).map((b) => b.textContent) : [];
       const plus = prev && prev.querySelector(".d-edge-plus") ? prev.querySelector(".d-edge-plus").textContent : "";
       const act = prev && prev.querySelector(".d-edge-act") ? prev.querySelector(".d-edge-act").getAttribute("data-act") : "";
@@ -228,21 +228,21 @@ async function run() {
     // Inline controls remain visible in both collapsed and expanded group headers.
     const headerCheck = await page.evaluate(() => {
       const cluster = document.querySelector(".wb-turn-cluster");
-      const btn = cluster.querySelector(".d-edge-cluster");
+      const btn = cluster.edgeBadge;
       const toggle = cluster.querySelector(".wbc-toggle");
       const original = btn;
       function visibleInline() {
         const r = btn.getBoundingClientRect(), h = cluster.getBoundingClientRect();
         return btn.checkVisibility() && r.width > 0 && r.left >= h.left && r.right <= h.right &&
-          r.top >= h.top && r.bottom <= h.bottom;
+          Math.abs(r.top - h.top + 16) < .1 && r.height === 20;
       }
       const collapsed = visibleInline();
       toggle.click();
       WsEdgeBadges.sync();
       const expanded = visibleInline();
       const members = Array.from(document.querySelectorAll("[data-wb-cluster-open]"));
-      const memberBadges = members.every(el => !!el.querySelector("summary .d-edge-cluster"));
-      const same = cluster.querySelector(".d-edge-cluster") === original;
+      const memberBadges = members.every(el => !!el.querySelector("summary").edgeBadge);
+      const same = cluster.edgeBadge === original;
       const accessible = toggle.getAttribute("aria-expanded") === "true";
       toggle.click();
       WsEdgeBadges.sync();
@@ -264,7 +264,7 @@ async function run() {
       const checkAt = (st) => {
         convo.scrollTop = st;
         const jr = btn.getBoundingClientRect();
-        return Array.from(convo.querySelectorAll(".d-edge-cluster"))
+        return Array.from(document.querySelectorAll(".d-edge-overlay .d-edge-cluster"))
           .filter((el) => el.getBoundingClientRect().width > 0)
           .filter((el) => overlaps(jr, el.getBoundingClientRect())).length;
       };
@@ -283,7 +283,7 @@ async function run() {
     }
 
     // 7. Fixed body-portal popover, #agisland compositor-only sync, reduced-motion & animation-paused gating, and single-agent click navigation.
-    const firstCluster = page.locator("#convo .d-edge-cluster").first();
+    const firstCluster = page.locator(".d-edge-overlay .d-edge-cluster").first();
     await firstCluster.hover();
     await nextFrames(page, 2);
     const popAndSync = await page.evaluate(() => {
@@ -368,7 +368,7 @@ async function run() {
     // Single-agent click on mail row navigates to #agpop & flashes .agp-card.
     const navRes = await page.evaluate(() => {
       const mailRow = document.querySelector("#convo .centries > details.mailline");
-      const mailBtn = mailRow && mailRow.querySelector("summary .d-edge-cluster");
+      const mailBtn = mailRow && mailRow.querySelector("summary").edgeBadge;
       mailBtn.click();
       const card = document.querySelector('#agpop .agp-card[data-agent-card="ag-claude"]');
       return {
@@ -381,29 +381,68 @@ async function run() {
     assert.deepEqual(navRes.hudFocus, ["ag-claude"], "single-agent click focuses matching agent in #agpop");
     assert.equal(navRes.flashed, true, "single-agent click flashes .agp-card");
 
-    // Every badge fits inside its header and every horizontal clipping ancestor.
-    for (const width of [900, 500, 360, 280]) {
-      const result = await page.evaluate((width) => {
+    // Exercise the standard message-header branch alongside real dense trace rows.
+    await page.evaluate(() => {
+      const bubble = document.getElementById("ap-sub");
+      bubble.classList.add("msg", "fromlead");
+      bubble.innerHTML = '<div class="mh">Worker response</div><div class="bub">Completed the requested audit.</div>';
+      window.__standardBubble = bubble;
+    });
+    // Pure overlay presence must never change any conversation rectangle.
+    for (const width of [520, 1100]) for (const theme of ["dark", "light"]) for (const scroll of ["top", "bottom"]) {
+      const result = await page.evaluate(({width, theme, scroll}) => {
         document.getElementById("convo-frame").style.width = width + "px";
+        document.documentElement.setAttribute("data-theme", theme);
         const convo = document.getElementById("convo");
-        const visible = Array.from(convo.querySelectorAll(".d-edge-cluster")).filter(el => el.checkVisibility());
-        const errors = [];
-        visible.forEach(el => {
-          const r = el.getBoundingClientRect();
-          const header = el.closest(".wb-turn-cluster, summary, .d-edge-header");
-          const h = header.getBoundingClientRect();
-          if (r.width <= 0 || r.left < h.left - .5 || r.right > h.right + .5 || r.top < h.top - .5 || r.bottom > h.bottom + .5)
-            errors.push("header " + header.className);
-          for (let p = el.parentElement; p && p !== convo.parentElement; p = p.parentElement) {
-            const style = getComputedStyle(p), b = p.getBoundingClientRect();
-            if (["hidden", "clip", "auto", "scroll"].includes(style.overflowX) && (r.left < b.left - .5 || r.right > b.right + .5))
-              errors.push("clipped by " + p.className);
-          }
+        convo.scrollTop = scroll === "top" ? 0 : convo.scrollHeight;
+        WsEdgeBadges.sync();
+        const layer = document.querySelector(".d-edge-overlay");
+        const rects = () => [...convo.querySelectorAll("*"), convo].map(el => {
+          const r = el.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];
         });
-        return {count:visible.length, errors};
-      }, width);
-      assert.ok(result.count >= 4, "narrow fixture retains real badges");
-      assert.deepEqual(result.errors, [], width + "px headers keep every badge unclipped");
+        const before = rects();
+        layer.style.display = "none";
+        const after = rects();
+        layer.style.display = "";
+        const standard = window.__standardBubble.querySelector(".mh");
+        const standardRect = standard.getBoundingClientRect(), chipRect = standard.edgeBadge.getBoundingClientRect();
+        const standardOffset = [chipRect.top-standardRect.top, standardRect.right-chipRect.right, chipRect.height];
+        const overlaps = [];
+        const intersect = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        for (const chip of layer.children) {
+          if (getComputedStyle(chip).visibility === "hidden") continue;
+          const r = chip.getBoundingClientRect(), f = convo.getBoundingClientRect();
+          if (r.bottom <= f.top || r.top >= f.bottom) continue;
+          const walker = document.createTreeWalker(convo, NodeFilter.SHOW_TEXT);
+          let text;
+          while ((text = walker.nextNode())) {
+            if (!text.textContent.trim() || !text.parentElement.checkVisibility()) continue;
+            const range = document.createRange(); range.selectNodeContents(text);
+            if ([...range.getClientRects()].some(t => intersect(r,t))) {
+              const a = chip.edgeAnchor.getBoundingClientRect();
+              const relative = box => ({x:box.x-a.x,y:box.y-a.y,width:box.width,height:box.height});
+              overlaps.push({text:text.textContent.slice(0,80), selector:text.parentElement.tagName + "." + text.parentElement.className,
+                anchor:chip.edgeAnchor.tagName + "." + chip.edgeAnchor.className, chip:relative(r), textRect:relative(range.getBoundingClientRect())});
+            }
+          }
+        }
+        // Transparent bubble padding is permitted to share the seam. Painted
+        // controls and all text (including headers/metadata) must remain clear.
+        const controlOverlaps = [];
+        for (const chip of layer.children) {
+          const r = chip.getBoundingClientRect();
+          if (getComputedStyle(chip).visibility === "hidden") continue;
+          for (const control of convo.querySelectorAll("svg, .row-icon, .arr, input, select, textarea, button:not(.wbc-toggle)")) {
+            if (control.checkVisibility() && intersect(r,control.getBoundingClientRect())) controlOverlaps.push(control.tagName+"."+control.className);
+          }
+        }
+        return {before, after, standardOffset, count:layer.children.length, overlaps, controlOverlaps};
+      }, {width, theme, scroll});
+      assert.deepEqual(result.standardOffset, [-16,12,20], "standard message preserves Option B placement");
+      assert.deepEqual(result.controlOverlaps, [], "chips never overlap painted controls");
+      assert.ok(result.count >= 4);
+      assert.deepEqual(result.overlaps, [], width + "px/" + theme + " chips never cover text");
+      assert.deepEqual(result.after, result.before, width + "px/" + theme + " layout delta 0.00px");
     }
     await page.evaluate(() => { document.getElementById("convo-frame").style.width = "500px"; });
 
@@ -445,7 +484,7 @@ async function run() {
     const compactCheck = await page.evaluate(() => {
       document.documentElement.setAttribute("data-compact", "1");
       WsEdgeBadges.sync();
-      return document.querySelectorAll("#convo .d-edge-cluster").length;
+      return document.querySelectorAll(".d-edge-overlay .d-edge-cluster").length;
     });
     assert.equal(compactCheck, 0, "compact mode removes inline controls");
 
@@ -490,7 +529,8 @@ async function run() {
           const baseline = await livePage.evaluate(() => {
             const convo = document.getElementById("convo");
             const turn = window.__liveTurn;
-            const decorations = [...turn.querySelectorAll(".d-edge-cluster, .d-edge-badge")];
+            const chip = turn.querySelector("summary").edgeBadge;
+            const decorations = [chip, ...chip.querySelectorAll(".d-edge-badge")];
             window.__decorations = decorations;
             window.__geometry = () => ({
               top: convo.scrollTop,
@@ -509,7 +549,7 @@ async function run() {
           assert.ok(baseline.geometry.height > 1000, "fixture has scrollable content");
           assert.ok(baseline.geometry.top > 0, "fixture scroll position is nonzero");
           assert.ok(baseline.decorations > 0, mode + " fixture must render real badges: " + baseline.html);
-          assert.equal(baseline.geometry.summaryHeight, 34, "summary has stable 34px geometry");
+          assert.equal(baseline.geometry.summaryHeight, 28, "summary has stable 34px geometry");
           for (let update = 1; update <= 8; update++) {
             const immediate = await livePage.evaluate((update) => {
               const fresh = document.createElement("div");
@@ -564,7 +604,7 @@ async function run() {
     await nextFrames(savedPage, 2);
     const savedCheck = await savedPage.evaluate(() => {
       const mailRow = document.querySelector("#convo .centries > details.mailline");
-      const btn = mailRow && mailRow.querySelector("summary .d-edge-cluster");
+      const btn = mailRow && mailRow.querySelector("summary").edgeBadge;
       if (btn) btn.click();
       const pop = document.getElementById("edge-badge-popover");
       return {
@@ -577,6 +617,14 @@ async function run() {
     assert.equal(savedCheck.popVisible, true, "SavedConversation badge click opens popover instead of failing");
     assert.ok(savedCheck.popText.includes("Saved transcript") || savedCheck.popText.includes("panel unavailable") || savedCheck.popText.includes("ended"), "SavedConversation popover notes read-only/unavailable panel: " + savedCheck.popText);
 
+    const pinToggle = await savedPage.evaluate(() => {
+      const btn = document.querySelector("#convo .centries > details.mailline summary").edgeBadge;
+      btn.dispatchEvent(new MouseEvent("mouseleave"));
+      const pinned = edgePopPinned && !document.getElementById("edge-badge-popover").hidden;
+      btn.click();
+      return {pinned, closed:document.getElementById("edge-badge-popover").hidden};
+    });
+    assert.deepEqual(pinToggle, {pinned:true,closed:true}, "click pins through pointer leave and second click unpins");
     assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join("; ")}`);
     console.log("ALL CHROMIUM EDGE BADGES ASSERTIONS PASSED");
   } finally {

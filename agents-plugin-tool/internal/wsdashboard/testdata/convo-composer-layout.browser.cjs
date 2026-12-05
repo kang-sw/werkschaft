@@ -26,7 +26,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
        document.querySelector('#convo .centries').appendChild(turn);
       }
      }, withBadges);
-     if (withBadges) await page.locator('#layout-agent-turn > summary .d-edge-cluster').waitFor();
+     if (withBadges) await page.waitForFunction(() => !!document.querySelector('#layout-agent-turn > summary').edgeBadge);
 
      await page.evaluate(shown => {
       const row = document.querySelector('#convo-shell > .cbadges');
@@ -75,8 +75,9 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
      assert.equal(p.ticks, 0, label);
      assert.equal(p.soft, 1, label);
      if (withBadges) {
-      const badge = page.locator('#layout-agent-turn > summary .d-edge-cluster');
-      await badge.scrollIntoViewIfNeeded();
+      await page.locator('#layout-agent-turn > summary').scrollIntoViewIfNeeded();
+      await page.evaluate(() => { WsEdgeBadges.sync(); document.querySelector('#layout-agent-turn > summary').edgeBadge.dataset.layoutBadge = '1'; });
+      const badge = page.locator('.d-edge-overlay [data-layout-badge]');
       const b = await badge.boundingBox();
       const cv = await page.locator('#convo').boundingBox();
       assert.ok(b.x >= cv.x && b.x + b.width <= cv.x + cv.width, label);
