@@ -66,6 +66,8 @@
         nextHint = tr("js.companion.rig_studio.hint.readonly_vrma");
       } else if (item.kind === "clip") {
         nextHint = tr("js.companion.rig_studio.hint.readonly_v1");
+      } else if (state.mode === "bone") {
+        nextHint = tr("js.companion.rig_studio.hint.bone");
       } else {
         nextHint = tr("js.companion.rig_studio.hint." + (state.mode || "ik"));
       }

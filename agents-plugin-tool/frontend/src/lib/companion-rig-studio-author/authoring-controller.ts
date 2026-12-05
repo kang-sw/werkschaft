@@ -33,7 +33,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
   const item = () => S.getSelectedItem();
   const at = () => Math.max(0, Math.min(600, Math.round(S.state.playTime * 1000) / 1000));
   const document = () => item()?.kind === "clip-v2" ? draft.getOverlayDocument() ?? item()?.clip ?? null : null;
-  const writable = () => !!item()?.v2Asset && !item()?.readOnly && S.state.drawerMode !== "calibration" && S.state.drawerMode !== "sm";
+  const writable = () => item()?.kind === "clip-v2" && !!item()?.v2Asset && !item()?.readOnly && S.isPackAuthorable(S.state.packInfo).ok && S.state.drawerMode !== "calibration" && S.state.drawerMode !== "sm";
   function notify(error: unknown) {
     panel?.notice(studioText(error instanceof LockedKeyframeError ? AUTHORING_TEXT.locked_notice : AUTHORING_TEXT.invalid_operation));
   }
@@ -94,7 +94,12 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     return insertKeyframe(cleaned, at(), cues);
   }
   function cue(step: readonly unknown[], base = document()) {
-    return !!base && edit(writeCues(base, [step]));
+    const lengths: Record<string, number> = { bone: 5, pose: 2, hips: 2, ik: 3, ik_off: 2, prop: 3, look: 2, expr: 3 };
+    const minimum = lengths[String(step[0])];
+    const last = step.at(-1);
+    const instantaneous = minimum === undefined ? step : step.length > minimum && last && typeof last === "object" && !Array.isArray(last)
+      ? [...step.slice(0, -1), { ...last, dur: 0 }] : [...step, { dur: 0 }];
+    return !!base && edit(writeCues(base, [instantaneous]));
   }
   function poseAction(action: PoseAction) {
     const pose = S.stage?.getHumanoidPose?.() ?? {};
@@ -270,7 +275,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       const patched = patchNumericLiteral(base, chip.path, value);
       const step = patched.steps[chip.stepIndex];
       if (!step) return;
-      if (step[0] === "at") { mutate(() => patched); return; }
+      if (step[0] === "at" || chip.path.at(-1) === "dur") { mutate(() => patched); return; }
       cue(step, base);
     },
     previewCueDocument(next: ClipV2Document, step: number) {
