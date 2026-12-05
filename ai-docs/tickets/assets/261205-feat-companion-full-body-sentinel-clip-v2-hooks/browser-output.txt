@@ -1,0 +1,9 @@
+=== RUN   TestCompanionSentinelComparisonBrowser
+    companion_sentinel_browser_test.go:28: phone_typing: sentinel/std ref and procedural fallback rendered; visible pixels 12479,13152
+        dizzy: sentinel/std ref and procedural fallback rendered; visible pixels 11893,11650
+        sleepy: sentinel/std ref and procedural fallback rendered; visible pixels 12411,12466
+        annoyed_tap: sentinel/std ref and procedural fallback rendered; visible pixels 13020,13021
+        
+--- PASS: TestCompanionSentinelComparisonBrowser (48.40s)
+PASS
+ok  	github.com/kang-sw/devenv/internal/wsdashboard	49.253s

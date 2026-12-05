@@ -1,0 +1,247 @@
+{
+  "source": "TestCompanionSentinelComparisonBrowser",
+  "candidate": "67ea37230dd4d254eed1bb2bd196408a78ff8253",
+  "source_evidence_sha256": "34af9f452b32870335f0f1bfd236de01da7a40395b7d7be108a11047752c2e5f",
+  "pairs": {
+    "phone_typing": {
+      "visiblePixels": [
+        12479,
+        13152
+      ],
+      "std": {
+        "image": "phone_typing-std.png",
+        "sha256": "1dcbcba9a5f0caaca2b61aa8876c8f8b0d5cdc375f51facf48b7d67bcb692af9",
+        "sentinel": "phone_typing",
+        "refs": [
+          "std:motion/phone_typing"
+        ],
+        "errors": [],
+        "framesRendered": 24,
+        "drawCalls": 54,
+        "triangles": 97113,
+        "activeClip": {
+          "key": "phone_typing",
+          "duration": 2.5,
+          "time": 0.7417999999999993,
+          "loop": true,
+          "weight": 1,
+          "holding": false,
+          "fadingOut": false,
+          "isSentinel": true,
+          "schema": "ws-companion-clip/v2"
+        },
+        "projectedBounds": {
+          "x": 70,
+          "y": 49,
+          "width": 149,
+          "height": 196,
+          "viewportX": 70,
+          "viewportY": 738
+        },
+        "contextLost": false,
+        "paused": false
+      },
+      "procedural": {
+        "image": "phone_typing-procedural.png",
+        "sha256": "2aaddd5a06e3db04f869eaf3a6b31374a3b4a149bab3f36186a40d127c3db268",
+        "sentinel": "phone_typing",
+        "refs": [],
+        "errors": [],
+        "framesRendered": 23,
+        "drawCalls": 54,
+        "triangles": 97113,
+        "activeClip": null,
+        "projectedBounds": {
+          "x": 63,
+          "y": 47,
+          "width": 147,
+          "height": 198,
+          "viewportX": 63,
+          "viewportY": 736
+        },
+        "contextLost": false,
+        "paused": false
+      }
+    },
+    "dizzy": {
+      "visiblePixels": [
+        11893,
+        11650
+      ],
+      "std": {
+        "image": "dizzy-std.png",
+        "sha256": "13bc1cc52c5ec36ccd8478b78c8466744b8209788caf6e06c8e601f7b74e62b9",
+        "sentinel": "dizzy",
+        "refs": [
+          "std:motion/dizzy"
+        ],
+        "errors": [],
+        "framesRendered": 47,
+        "drawCalls": 29,
+        "triangles": 95543,
+        "activeClip": {
+          "key": "dizzy",
+          "duration": 1.745,
+          "time": 0.8000000000000003,
+          "loop": true,
+          "weight": 1,
+          "holding": false,
+          "fadingOut": false,
+          "isSentinel": true,
+          "schema": "ws-companion-clip/v2"
+        },
+        "projectedBounds": {
+          "x": 61,
+          "y": 42,
+          "width": 162,
+          "height": 203,
+          "viewportX": 61,
+          "viewportY": 731
+        },
+        "contextLost": false,
+        "paused": false
+      },
+      "procedural": {
+        "image": "dizzy-procedural.png",
+        "sha256": "2afa85926e55e65c100bfd60bb6ce97422983ae9cbba3d24c1ceab9c78d4d0da",
+        "sentinel": "dizzy",
+        "refs": [],
+        "errors": [],
+        "framesRendered": 46,
+        "drawCalls": 29,
+        "triangles": 95543,
+        "activeClip": null,
+        "projectedBounds": {
+          "x": 61,
+          "y": 45,
+          "width": 160,
+          "height": 200,
+          "viewportX": 61,
+          "viewportY": 734
+        },
+        "contextLost": false,
+        "paused": false
+      }
+    },
+    "sleepy": {
+      "visiblePixels": [
+        12411,
+        12466
+      ],
+      "std": {
+        "image": "sleepy-std.png",
+        "sha256": "9d7c521513166f83b0229874397c14972dfa13f2c7c8ed9d56d24c3df964d25c",
+        "sentinel": "sleepy",
+        "refs": [
+          "std:motion/sleepy"
+        ],
+        "errors": [],
+        "framesRendered": 71,
+        "drawCalls": 29,
+        "triangles": 95543,
+        "activeClip": {
+          "key": "sleepy",
+          "duration": 7.662,
+          "time": 0.7999999999999998,
+          "loop": true,
+          "weight": 1,
+          "holding": false,
+          "fadingOut": false,
+          "isSentinel": true,
+          "schema": "ws-companion-clip/v2"
+        },
+        "projectedBounds": {
+          "x": 62,
+          "y": 47,
+          "width": 156,
+          "height": 198,
+          "viewportX": 62,
+          "viewportY": 736
+        },
+        "contextLost": false,
+        "paused": false
+      },
+      "procedural": {
+        "image": "sleepy-procedural.png",
+        "sha256": "f6416b17405d1f2acccfa656a49fe66f0903e2e894c3e0a38587a8c207c92179",
+        "sentinel": "sleepy",
+        "refs": [],
+        "errors": [],
+        "framesRendered": 68,
+        "drawCalls": 29,
+        "triangles": 95543,
+        "activeClip": null,
+        "projectedBounds": {
+          "x": 62,
+          "y": 48,
+          "width": 156,
+          "height": 197,
+          "viewportX": 62,
+          "viewportY": 737
+        },
+        "contextLost": false,
+        "paused": false
+      }
+    },
+    "annoyed_tap": {
+      "visiblePixels": [
+        13020,
+        13021
+      ],
+      "std": {
+        "image": "annoyed_tap-std.png",
+        "sha256": "70132425e798f811deb8b930bceaa9fc5a200615f538437aadd0ebf30f661521",
+        "sentinel": "annoyed_tap",
+        "refs": [
+          "std:motion/annoyed_tap"
+        ],
+        "errors": [],
+        "framesRendered": 94,
+        "drawCalls": 29,
+        "triangles": 95543,
+        "activeClip": {
+          "key": "annoyed_tap",
+          "duration": 1.85,
+          "time": 0.7999999999999998,
+          "loop": false,
+          "weight": 1,
+          "holding": false,
+          "fadingOut": false,
+          "isSentinel": true,
+          "schema": "ws-companion-clip/v2"
+        },
+        "projectedBounds": {
+          "x": 54,
+          "y": 44,
+          "width": 194,
+          "height": 201,
+          "viewportX": 54,
+          "viewportY": 733
+        },
+        "contextLost": false,
+        "paused": false
+      },
+      "procedural": {
+        "image": "annoyed_tap-procedural.png",
+        "sha256": "644742a01705a59d92564e1c273c578831adec37ab3c69e4c03f40e7b5c5f303",
+        "sentinel": "annoyed_tap",
+        "refs": [],
+        "errors": [],
+        "framesRendered": 92,
+        "drawCalls": 29,
+        "triangles": 95543,
+        "activeClip": null,
+        "projectedBounds": {
+          "x": 54,
+          "y": 43,
+          "width": 195,
+          "height": 202,
+          "viewportX": 54,
+          "viewportY": 732
+        },
+        "contextLost": false,
+        "paused": false
+      }
+    }
+  }
+}
