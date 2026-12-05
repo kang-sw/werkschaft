@@ -172,6 +172,7 @@
   [data-st="stopping"] .xring,
   .xp-dot[data-st="running"],
   .xbtn .xspinr,
-  .xout.live::after,
   .xp-foot .xlive::before { animation-play-state: paused !important; }
 }
+
+@media (prefers-reduced-motion: reduce) { .xout.live::after { animation: none !important; } }

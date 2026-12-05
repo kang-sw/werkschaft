@@ -227,7 +227,7 @@
 
 
 @media (prefers-reduced-motion: reduce) {
-  .caret { animation-play-state: paused !important; }
+  .caret { animation: none !important; }
 }
 
 /* Display-only conversation projections; board/composer component rules stay with their owners. */
