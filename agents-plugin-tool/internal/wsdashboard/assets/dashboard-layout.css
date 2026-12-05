@@ -91,7 +91,7 @@
   grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .dgrid.live > * { min-width: 0; min-height: 0; }
 .dgrid .convo-shell > .convo { grid-area: convo; overflow: auto; contain: layout style; overflow-anchor: none; }
-.dgrid .convo-shell > .composer { grid-area: composer; margin: 8px var(--conv-pad, 12px) 0; z-index: 6; }
+.dgrid .convo-shell > .composer { grid-area: composer; margin: 8px 0 0; z-index: 6; }
 /* The board column anchors natively, scoped to the current card (dashboard-board.css); inner owned scrollers use manual anchoring (wbHistory.keep).
    One column: the board takes the row under the conversation gallery's strip
    (dashboard-convo-gallery.css), under the board tab only. */

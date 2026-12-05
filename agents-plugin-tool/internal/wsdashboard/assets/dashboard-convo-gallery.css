@@ -29,7 +29,7 @@
    composer's popovers overflow Page 0. */
 .conv-viewport { flex: 1 1 0; min-width: 0; min-height: 0; position: relative; }
 .convo-shell { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(96px, 1fr) auto auto; grid-template-areas: "convo" "badges" "composer"; }
+  grid-template-rows: minmax(96px, 1fr) auto; grid-template-areas: "convo" "composer"; }
 .convo-shell > * { min-width: 0; min-height: 0; }
 .conv-pages { position: absolute; inset: 0; pointer-events: none; }
 .conv-page-panel { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; pointer-events: auto; }
