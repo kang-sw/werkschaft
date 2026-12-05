@@ -6682,5 +6682,9 @@
   "js.companion.remote.cancel": "取消",
   "js.companion.remote.hint": "開啟遠端聊天 → Serve 以連線並配對裝置。",
   "js.companion.remote.error": "無法更新遠端聊天。請重試。",
-  "js.companion.remote.dismiss": "關閉"
+  "js.companion.remote.dismiss": "關閉",
+  "js.remote.text.연결됨": "已連線",
+  "js.remote.text.재연결 중": "正在重新連線",
+  "js.remote.text.연결 끊김": "連線已中斷",
+  "js.remote.text.재연결": "重新連線"
 }

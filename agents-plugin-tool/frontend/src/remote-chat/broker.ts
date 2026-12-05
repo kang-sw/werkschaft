@@ -487,7 +487,8 @@ export class RemoteChatBroker {
       const adapter = this.adapters.get(member.host_id);
       if (!adapter) throw new Error("Host unavailable");
       await adapter.send(envelope);
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === "Host is disconnected") this.adapters.get(member.host_id)?.reconnectNow?.();
       const receipt = message.receipts.find((r) => sameMember(r, member));
       if (receipt) { receipt.status = "rejected"; receipt.reason = "transport_unavailable"; receipt.updated_at = this.stamp(); }
       await this.store.putMessage(message);

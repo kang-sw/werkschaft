@@ -6682,5 +6682,9 @@
   "js.companion.remote.cancel": "Cancelar",
   "js.companion.remote.hint": "Abra Chat remoto → Serve para conectar e parear um dispositivo.",
   "js.companion.remote.error": "Não foi possível atualizar o chat remoto. Tente novamente.",
-  "js.companion.remote.dismiss": "Fechar"
+  "js.companion.remote.dismiss": "Fechar",
+  "js.remote.text.연결됨": "Conectado",
+  "js.remote.text.재연결 중": "Reconectando",
+  "js.remote.text.연결 끊김": "Desconectado",
+  "js.remote.text.재연결": "Reconectar"
 }
