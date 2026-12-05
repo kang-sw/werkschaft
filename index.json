@@ -512,7 +512,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-05T15:06:15Z"
+        "touched_at": "2026-12-05T15:06:56Z",
+        "impl": {
+          "branch": "impl/develop/roman-wharf-deuce"
+        }
       }
     },
     "261205-feat-companion-full-body-sentinel-clip-v2-hooks": {
