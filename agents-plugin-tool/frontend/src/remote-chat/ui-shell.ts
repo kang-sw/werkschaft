@@ -293,7 +293,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       const after = adapter instanceof RemoteRelayHostAdapter ? adapter.hostRecord.last_seq : broker.listHosts().find((h) => h.host_id === change.hostId)?.last_seq ?? 0;
       if (after > 0 && change.event.earliestSeq > after + 1) gaps.set(change.hostId, change.event.earliestSeq);
     }
-    if (change.type === "adapter" && change.event.type === "flush_complete") gaps.delete(change.hostId);
+    // flush_complete ends retained replay; it cannot recover evicted messages.
     if (change.type === "adapter" && change.event.type === "state" && change.event.state === "connected"
       && !broker.getAdapter(change.hostId)?.isLocal && capabilities.pushNotifications && options.pushController && !options.swRegistrationError) {
       run(async () => { if (await options.pushController!.isEnabled()) await options.pushController!.sync?.(); });

@@ -179,8 +179,13 @@ test("retention gap follows affected hosts, dismisses current sequence, and retu
   labeled(gap, "이력 누락 배너 닫기").click(); assert.equal(gap.hidden, true);
   await f.broker.receive("pc", { type: "gap_detected", earliestSeq: 20 }); await drain(f.broker);
   assert.equal(gap.hidden, false);
+  await f.broker.receive("pc", { v: 1, type: "reply", event_id: "retained", conv_id: room.conv_id,
+    session_reply_id: "agent", handle: "", text: "retained suffix", ts: "2026-12-05T00:00:00Z", fromFlush: true, relaySeq: 20 });
+  await drain(f.broker);
+  assert.equal(gap.hidden, false);
   await f.broker.receive("pc", { type: "flush_complete", headSeq: 20 }); await drain(f.broker);
-  assert.equal(gap.hidden, true);
+  assert.equal(gap.hidden, false);
+  labeled(gap, "이력 누락 배너 닫기").click(); assert.equal(gap.hidden, true);
 });
 
 test("PWA theme restores and persists theme, overrides media meta colors and deduplicates chrome tags", async (t) => {

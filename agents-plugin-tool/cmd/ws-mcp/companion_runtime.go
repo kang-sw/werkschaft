@@ -235,7 +235,10 @@ func (r *companionRuntime) OnCompanionClose(role, replyID, wsKey, reason string)
 		r.closedWorkKeys[wsKey] = struct{}{}
 	}
 	clearDaemonID := ""
-	if replyID != "" && replyID == r.workReplyID {
+	// A crashed Brain remains the pending predecessor until replaced or reset.
+	// Stale closes must never reset a replacement Brain.
+	if replyID != "" && (replyID == r.workReplyID ||
+		(reason == "close" && r.workReplyID == "" && replyID == r.workPrevID)) {
 		switch reason {
 		case "crash":
 			r.workPrevID = replyID
@@ -335,6 +338,12 @@ func (r *companionRuntime) reattachWorkLocked(d *wsdashboard.Daemon) (string, st
 		_, closedKey := r.closedWorkKeys[rec.WSKey]
 		if chosenID == "" && rec.WSKey != "" && !closedKey {
 			chosenID, chosenKey = rec.ReplyID, rec.WSKey
+			continue
+		}
+		// Keep the crash predecessor until launchWorkLocked has copied its
+		// history and published the replacement. Closing it here would invoke
+		// the explicit-reset callback before recovery can consume it.
+		if rec.ReplyID == r.workPrevID {
 			continue
 		}
 		stale = append(stale, rec)
