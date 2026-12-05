@@ -173,6 +173,14 @@ func TestCompanionRestartWithUnchangedSpecReattaches(t *testing.T) {
 }
 
 func TestCompanionBrainExplicitCloseStartsFresh(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crash=%v", crash), func(t *testing.T) {
+			testCompanionBrainExplicitCloseStartsFresh(t, crash)
+		})
+	}
+}
+
+func testCompanionBrainExplicitCloseStartsFresh(t *testing.T, crash bool) {
 	f := newCompanionFixture(t, "rules")
 	if _, _, err := f.daemon.CompanionPhone().EnqueueUserMessage("legacy crimson kite"); err != nil {
 		t.Fatal(err)
@@ -182,6 +190,17 @@ func TestCompanionBrainExplicitCloseStartsFresh(t *testing.T) {
 		t.Fatalf("initial legacy seed: %+v %v", a, err)
 	}
 	brainChat(t, f, a.ReplyID, "closed-history", 4)
+	if crash {
+		f.rt.OnCompanionClose(mcp.CompanionRoleWork, a.ReplyID, a.WSKey, "crash")
+		// An unrelated close cannot discard the pending crash recovery.
+		f.rt.OnCompanionClose(mcp.CompanionRoleWork, "unrelated", "", "close")
+		f.rt.mu.Lock()
+		prev, skip := f.rt.workPrevID, f.rt.workSkipLegacySeed
+		f.rt.mu.Unlock()
+		if prev != a.ReplyID || skip || f.daemon.CompanionBrainReplyID() != a.ReplyID {
+			t.Fatal("unrelated close changed crash recovery")
+		}
+	}
 	if _, err := f.agents.CloseConversation(a.ReplyID); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +208,12 @@ func TestCompanionBrainExplicitCloseStartsFresh(t *testing.T) {
 	// before a following Brain handshake can run.
 	if got := f.daemon.CompanionBrainReplyID(); got != "" {
 		t.Fatalf("closed Brain still registered: %q", got)
+	}
+	f.rt.mu.Lock()
+	prev, skipReset := f.rt.workPrevID, f.rt.workSkipLegacySeed
+	f.rt.mu.Unlock()
+	if prev != "" || !skipReset {
+		t.Fatalf("reset state: prev=%q skip=%v", prev, skipReset)
 	}
 	b, err := f.rt.EnsureBrainSession(f.daemon)
 	if err != nil || b.ReplyID == a.ReplyID || b.SeededFromLegacy {
