@@ -16,7 +16,9 @@ assert(listener.includes('e.detail.removed'));
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<div class="composer"><textarea id="ctext"></textarea><button id="other">other</button><div id="board"><div class="card" data-id="51"><button class="opt" data-opt="a" aria-pressed="false">a</button><button class="opt" data-opt="b" aria-pressed="false">b</button></div><section class="topic" data-topic="topic-a"></section></div></div>');
+    const pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.setContent('<div class="composer"><textarea id="ctext"></textarea><button id="other">other</button><div id="board"><section class="topic" data-topic="topic-a"><div class="card policy" data-id="51"><button class="opt" data-opt="a" aria-pressed="false">a</button><button class="opt" data-opt="b" aria-pressed="false">b</button></div></section></div><div class="reply"><textarea id="reply-text"></textarea><span id="reply-hint"></span></div></div>');
     await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
     await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'board-popup-composer.js') });
     const setup = `
@@ -45,6 +47,14 @@ assert(listener.includes('e.detail.removed'));
       ${fn('addTicketMention')}
     `;
     await page.addScriptTag({ content: setup });
+    await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'answers.js') });
+    await page.addScriptTag({ content: '(function(){' + readAssetSource('wswhiteboard', 'form.js') + '})();' });
+    await page.evaluate(() => {
+      window.noteChanges = [];
+      document.addEventListener('wb:note-change', event => noteChanges.push({
+        detail: event.detail, tag: event.target.tagName
+      }));
+    });
     await page.evaluate(() => {
       ctext.value = 'before after'; ctext.focus(); ctext.setSelectionRange(7, 7);
       document.getElementById('other').focus();
@@ -86,18 +96,33 @@ assert(listener.includes('e.detail.removed'));
       const at = ctext.value.indexOf('after');
       ctext.focus(); ctext.setSelectionRange(at, at);
       document.getElementById('other').focus();
-      WsBoardNotes.set('topic:topic-a', {note:'note text'}); syncInlineTopics();
+      WsBoardNotes.set('topic:topic-a', {note:'note text'}); syncBoardNote(null, {topic:'topic-a'}); syncInlineTopics();
     });
     state = await page.evaluate(() => ({ text: ctext.value, note: ctext.wsc.ordered().find(r => r.kind === 'topic-note'), focus: document.activeElement.id }));
     assert(state.text.includes('[note:topic-a] after'));
     assert.equal(state.note.payload.note, 'note text');
     assert.equal(state.focus, 'other', 'board note editing does not steal focus');
+    assert.equal(await page.locator('#reply-text').inputValue(), '<wb:answers>\n[topic-a]^note text\n</wb:answers>', 'actual form listener rebuilds stored topic notes');
+    assert.deepEqual(await page.evaluate(() => noteChanges.at(-1)), {
+      detail: {key:'topic:topic-a',topic:'topic-a',itemId:'',reason:'change'},tag:'SECTION'
+    });
     await page.evaluate(() => { ctext.focus(); ctext.setSelectionRange(stateNote().end, stateNote().end); function stateNote() { return ctext.wsc.ordered().find(r => r.kind === 'topic-note'); } });
     await page.keyboard.press('Backspace');
     assert.equal(await page.evaluate(() => topicNote('topic-a')), null, 'atomic deletion clears the board topic note');
+    assert.equal(await page.locator('#reply-text').inputValue(), '', 'actual form listener clears the serialized reply');
+    assert.deepEqual(await page.evaluate(() => noteChanges.at(-1)), {
+      detail: {key:'topic:topic-a',topic:'topic-a',itemId:'',reason:'clear'},tag:'SECTION'
+    });
+    await page.evaluate(() => setItem('51', {id:'51',answer:'',note:'card note'}));
+    assert.equal(await page.locator('#reply-text').inputValue(), '<wb:answers>\n51=^card note\n</wb:answers>');
+    assert.deepEqual(await page.evaluate(() => noteChanges.at(-1)), {
+      detail: {key:'item:51',topic:'topic-a',itemId:'51',reason:'change'},tag:'DIV'
+    });
+    await page.evaluate(() => setItem('51', null));
     await page.evaluate(() => { const ticket = ctext.wsc.ordered().find(r => r.kind === 'ticket'); ctext.focus(); ctext.setSelectionRange(ticket.start, ticket.start); });
     await page.keyboard.press('Delete');
     assert.equal(await page.evaluate(() => ctext.wsc.ordered().some(r => r.kind === 'ticket')), false, 'forward Delete removes a ticket atomically');
+    assert.deepEqual(pageErrors, [], 'real board note listeners never throw');
     console.log('composer inline browser: saved caret, board answer/note update and deletion, panel/ticket, cut/paste metadata passed');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

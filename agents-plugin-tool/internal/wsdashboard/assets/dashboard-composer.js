@@ -183,7 +183,7 @@
         if (r.kind === "topic-note" && r.payload && r.payload.note) {
           if (window.WsBoardNotes) {
             window.WsBoardNotes.set("topic:" + r.key, { note: r.payload.note });
-            syncBoardNote();
+            syncBoardNote(null, { topic: r.key });
           }
         }
         if (r.kind === "mention" && r.payload && r.payload.selection && !bselections.some(function (s) { return s.key === r.key; })) {
@@ -234,7 +234,7 @@
       if (c && c.note) window.WsBoardNotes.set("item:" + id, { note: c.note });
       else window.WsBoardNotes.delete("item:" + id);
     }
-    if (!item) { syncBoardNote(); return null; }
+    if (!item) { syncBoardNote(null, { itemId: id }); return null; }
     q(".opt[data-opt], .btn[data-v]", item).forEach(function (b) {
       var v = b.getAttribute("data-opt") || b.getAttribute("data-v");
       b.setAttribute("aria-pressed", String(!!c && v === c.answer));

@@ -158,7 +158,7 @@ const boundary=fixture.indexOf("vm.runInContext(fs.readFileSync(path.join(root, 
 if(boundary<0)throw new Error('missing shared DOM/module boundary');
 const prefix=fixture.slice(0,boundary);
 const host=new Function('require','__dirname',prefix+'\nreturn {context,doc,El,Evt,advance,selection};')(localRequire,path.resolve('testdata'));
-Object.assign(host.context,{require,process,TextEncoder,El:host.El,Event:host.Evt,setImmediate,advance:host.advance});
+Object.assign(host.context,{require,process,TextEncoder,El:host.El,Event:host.Evt,CustomEvent:host.Evt,setImmediate,advance:host.advance});
 host.context.window.WsTextFile = require(path.resolve('../../frontend/src/textfile.ts'));
 vm.runInContext(`+quoted(selectionRuntimeEnvironment)+`,host.context);
 ['toast.js','mention.js','capsules.js','ws-input.js','rail.js'].forEach(n=>vm.runInContext(fs.readFileSync(path.join('assets',n),'utf8'),host.context));

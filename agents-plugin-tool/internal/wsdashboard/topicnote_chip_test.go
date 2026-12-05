@@ -10,13 +10,16 @@ function topic(name) {
   el.className = "topic"; el.setAttribute("data-topic", name);
   var pen = element("button", null, el); pen.className = "tnote-toggle";
   pen.click = function(){ focused.push(name); };
+  el.addEventListener("wb:note-change", function(e){
+    changed++;
+    check("topic event identity",[e.detail.key,e.detail.topic,e.detail.itemId],["topic:"+name,name,""]);
+  });
   return el;
 }
 var focused = [], changed = 0, builds = 0;
 live = false;
 window.wbBuildReply = function(){ builds++; };
 var board = document.getElementById("r-board");
-board.addEventListener("wb:note-change", function(){ changed++; });
 topic('Plan "x"'); topic("Empty"); topic("Later"); topic("Keep");
 window.WsBoardNotes.set('topic:Plan "x"', {note:"  first note  ",voiceInput:true});
 window.WsBoardNotes.set("topic:Later", {note:"closed text"});

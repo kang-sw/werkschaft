@@ -61,11 +61,18 @@
   function topicNote(name) {
     return window.WsBoardNotes ? window.WsBoardNotes.get("topic:" + name) : null;
   }
-  function syncBoardNote(target) {
-    var board = region("board");
+  function syncBoardNote(target, change) {
+    change = change || {};
+    var board = region("board"), section = target && target.closest("section.topic[data-topic]");
+    var item = target && target.closest(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
+    var topic = change.topic || section && section.getAttribute("data-topic") || "";
+    var itemId = change.itemId || item && item.getAttribute("data-id") || "";
+    var key = change.key || (itemId ? "item:" + itemId : topic ? "topic:" + topic : "");
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(board);
-    var fire = target || board;
-    if (fire) fire.dispatchEvent(new Event("wb:note-change", { bubbles: true }));
+    var fire = target || (topic && boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === topic; })[0]) || board;
+    if (fire) fire.dispatchEvent(new CustomEvent("wb:note-change", {
+      bubbles: true, detail: { key: key, topic: topic, itemId: itemId, reason: change.reason || "change" }
+    }));
     if (window.wbBuildReply) window.wbBuildReply();
   }
   function clearTopicNote(name) {
@@ -73,7 +80,7 @@
     var target = popup && popup.currentTarget();
     if (target && target.key === "topic:" + name) popup.close("removed");
     if (window.WsBoardNotes) window.WsBoardNotes.delete("topic:" + name);
-    syncBoardNote();
+    syncBoardNote(null, { topic: name, reason: "clear" });
   }
   // Closing preserves the topic draft and releases deferred board replacement.
   function closeTopicNotes() {
