@@ -223,6 +223,11 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			if refusal != "" {
 				return errorResponse(req.ID, -32601, refusal)
 			}
+			// The same gate runs in ws/do preflight and runtime dispatch. Direct
+			// deletes keep their native per-call approval boundary.
+			if opts.doInner && entry.companionRole == CompanionRoleRigStudio && params.Name == studioFileDeleteTool {
+				return toolErrorTextResponse(req.ID, "studio.file_delete is destructive; invoke studio.file_delete as a direct MCP tool call, outside ws/do.")
+			}
 			if sublead != nil {
 				onBoard := make(map[string]any, len(params.Arguments))
 				for name, value := range params.Arguments {

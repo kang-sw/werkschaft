@@ -113,3 +113,15 @@ Wire `ws/do` and `ws/doc` into `RigStudioToolset`, render `studio.*`-inclusive `
      - `studio.file_delete` inside `ws/do` refused with the direct-call guidance error, while direct `studio.file_delete` still works per existing rules.
      - Disallowed non-Rig-Studio tools (e.g. `git.commit`, `exec.shell`) inside `ws/do` refused for Rig Studio sessions.
    - Run `go test -race ./internal/mcp/... ./internal/wsagent/... ./cmd/ws-mcp/...` and `GOOS=windows go vet ./...`.
+
+## Execution Checkpoint - 2026-12-05
+
+- Implementation branch: `impl/develop/idiom-work-apply`; base `8d22ded71b4e499c8721137d0cadf846f668f844`.
+- Phase 1 remains incomplete: do/doc exposure, Studio canonical catalogs, shared static/runtime inner-delete guard, prompt guidance, and regression tests are authored, but verification and review have not completed. No Result is recorded and the ticket remains ready.
+- Pre-edit read-only contract audit covered allowlist/fingerprint consumers, native harness approvals, bypass/catalog readers, dispatch policy, aliases and prompt refresh. Preserve the explicit Rig Studio web-research exclusion when removing its code-mode bypass.
+- `node frontend/build.mjs --install` and `python3 scripts/generate-package-assets.py` succeeded. `npm run --prefix frontend verify`: 1,130 pass, 2 existing skips, 0 failures. The initial Go compile-only check passed for MCP/wsagent/cmd.
+- Focused command from `agents-plugin-tool/`: `WS_MCP_NAMESPACE= go test -count=1 -run 'Test(RigStudio|DocRigStudio|CodeModeCatalog|CompanionStudioRuntime|WebResearchVisibility)' ./internal/mcp ./internal/wsagent ./cmd/ws-mcp`.
+- This command failed twice in `TestRigStudioCodeModeDeleteRequiresDirectCall`: static validator reports `unknown tool: studio_file_delete`. The first diagnosis was a test fixture lacking the authenticated Agy naming descriptor. Adding runner/callerBinding setup did not make that alias visible; the same root cause repeated, requiring worker non-convergence stop (`blocked`, `next: retry`). Canonical delete static refusal passed before the alias assertion; the runtime/direct-delete assertions later in that function remain unverified.
+- The focused wsagent and cmd suites passed on both runs. Full requested race suites, dashboard/i18n suites, Windows vet, code-review-lite, ticket verification and closure remain pending.
+- Temporary frontend node_modules and all 30 untracked generated .mjs bundles were removed. A retry must rebuild embedded frontend assets and package assets before broad verification. Edited sources are below 40,960 bytes, LF-only; go.mod remains go 1.23.0; git diff --check passed.
+- omitted: independent review and final suite/closure work because the mandatory repeated-failure stop was reached.
