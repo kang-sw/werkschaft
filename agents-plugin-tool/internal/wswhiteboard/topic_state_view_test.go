@@ -100,7 +100,7 @@ func TestTopicStateViewOperationalStates(t *testing.T) {
 							}
 						}
 						classes := map[string]string{StateAwaitingConfirmation: "confirm", StateWaiting: "wait", StateDiscussing: "discuss", StateImplementing: "impl", StateResearching: "research"}
-						wantAll(t, out, `<span class="topic-state dw"><span class="wb-state-pill `+classes[value], `tabindex="0" role="img" aria-label="`+labels[value], `<use href="#i-st-`+classes[value]+`"/>`, `<span class="tname" title="Work">Work</span>`)
+						wantAll(t, out, `<span class="wb-state-pill `+classes[value], `tabindex="0" aria-expanded="true" aria-label="`+labels[value], `<use href="#i-st-`+classes[value]+`"/>`, `<span class="tname" title="Work">Work</span>`)
 						wantNone(t, out, `<span class="stb `, `<span class="eta`, `<span class="state-estimate">`, `aria-live=`)
 						if value == StateImplementing {
 							wantAll(t, out, `<small>/10m</small>`, `<span class="who">executor &#34;&lt;&amp;&gt;&#39;</span>`)
@@ -147,7 +147,7 @@ func TestTopicStateViewResearchingBadgeMetadata(t *testing.T) {
 					if lang == "ko" {
 						label, estimate = "연구 중", fmt.Sprintf("예상 %d분", current.ETAMinutes)
 					}
-					wantAll(t, out, `<span class="topic-state dw"><span class="wb-state-pill research`, `aria-label="`+label, `<use href="#i-st-research"/>`)
+					wantAll(t, out, `<span class="wb-state-pill research`, `aria-label="`+label, `<use href="#i-st-research"/>`)
 					if current.Owner == "" {
 						wantNone(t, tag, "data-state-owner")
 						wantNone(t, out, `<span class="who">`)

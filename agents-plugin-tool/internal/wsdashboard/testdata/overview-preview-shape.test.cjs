@@ -247,7 +247,9 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
     new El('div', { class: 'tophead', id: 'th-alpha' }, [
       new El('div', { class: 'tbar', id: 'tb-alpha' }, [
         new El('span', { class: 'tname', id: 'tn-alpha', _text: 'Alpha Topic' }),
-        new El('span', { class: 'wb-state-pill discuss', id: 'pill-alpha', _text: 'Discussing' }),
+        new El('span', { class: 'topic-state dw', role: 'button', tabindex: '0', 'aria-expanded': 'true', 'aria-label': 'Discussing' }, [
+          new El('span', { class: 'wb-state-pill discuss', id: 'pill-alpha', _text: 'Discussing' }),
+        ]),
       ]),
       new El('div', { class: 'trecap', id: 'rc-alpha' }, [
         new El('div', { class: 'rtext', _text: 'Formatted recap text' }),
@@ -479,7 +481,7 @@ test('folded topic placeholder keeps <section> selector match and overlay card r
     new El('div', { class: 'tophead', id: 'th-folded' }, [
       new El('div', { class: 'tbar', id: 'tb-folded' }, [
         new El('span', { class: 'tname', _text: 'Folded Spec Topic' }),
-        new El('button', { class: 't-fold', _text: 'Fold' }),
+        new El('button', { class: 'topic-state wb-topic-fold', 'aria-expanded': 'true', 'aria-label': 'Fold', _text: 'Fold' }),
       ]),
       new El('div', { class: 'tsub' }, [
         new El('div', { class: 'trecap' }, [

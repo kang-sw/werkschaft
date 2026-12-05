@@ -270,9 +270,9 @@ var store = {}, A, B, C;
 function served() { A = topic("a", 300); B = topic("b", 200); C = topic("c", 200); return [A, B, C, topic("x", 0, true), topic("y", 0, true), reply()]; }
 boot(store, served);
 var c = page.W.open("k", {name: "preview"}, undefined, C);
-var topicRaise = A.querySelector(".t-raise"), cardRaise = c.raiseBtn;
-check("topic and generic raise icons use the upward top-line icon", [topicRaise.html.indexOf("#l-arrow-up-to-line") >= 0, cardRaise.html.indexOf("#l-arrow-up-to-line") >= 0], [true, true]);
-check("topic and generic raise labels remain accessible", [topicRaise.getAttribute("aria-label"), cardRaise.getAttribute("aria-label")], ["js.card.raise", "js.card.raise"]);
+var topicState = A.querySelector(".topic-state"), cardRaise = c.raiseBtn;
+check("topic state and generic raise controls remain present", [!!topicState, !!cardRaise], [true, true]);
+check("topic fold and generic raise labels remain accessible", [topicState.getAttribute("aria-label"), cardRaise.getAttribute("aria-label")], ["js.card.fold", "js.card.raise"]);
 check("new card immediately above a tied origin", names(page.board), ["TOOLBAR", "a", "b", "preview", "c", "x/c", "y/c", "reply"]);
 c.bump(B);
 check("reused slot moves above its new origin", names(page.board), ["TOOLBAR", "a", "preview", "b", "c", "x/c", "y/c", "reply"]);
@@ -284,8 +284,8 @@ c = page.W.list()[0]; clickPin(B); c.bump(B);
 check("pinned origin sends ordinary preview to ordinary head", names(page.board), ["TOOLBAR", "preview", "a", "c", "x/c", "y/c", "reply"]);
 var detached = topic("a", 300); c.bump(detached);
 check("detached origin falls back to head", names(page.board)[1], "preview");
-var fold = A.querySelector(".t-fold");
-page.board.fire("click", {target: fold});
+var fold = A.querySelector(".topic-state");
+page.board.fire("click", {target: fold, preventDefault: function () {}});
 check("topic whole fold is independent state", [A.getAttribute("data-size"), fold.getAttribute("aria-expanded")], ["fold", "false"]);
 swap([topic("a", 400), B, C, reply()]);
 check("topic update retains whole fold", page.board.querySelector('section[data-topic="a"]').getAttribute("data-size"), "fold");
@@ -301,7 +301,7 @@ check("non-topic origin falls back safely", names(page.board)[1], "preview");
 check("no origin identity persists", JSON.stringify(store).indexOf("origin"), -1);
 var current = page.board.querySelector('section[data-topic="a"]');
 page.W.decorate(); page.W.decorate();
-page.board.fire("click", {target: current.querySelector(".t-fold")});
+page.board.fire("click", {target: current.querySelector(".topic-state"), preventDefault: function () {}});
 check("redecoration adds no duplicate fold handler", current.getAttribute("data-size"), "base");
 check("topic fold is stored in f", JSON.parse(store.cards).topics.filter(function (r) { return r.n === "a"; }).map(function (r) { return !!r.f; }), []);
 store = {};
@@ -337,7 +337,7 @@ func TestTopicHeaderActions(t *testing.T) {
     if (wrapped) [A, B].forEach(function (sec) {
       var bar = sec.querySelector(".tbar"), actions = mk("span.wb-tbar-actions");
       // The server renders these controls before cards.js decorates the topic.
-      ["tpin", "t-fold", "t-raise", "d-max", "d-min"].forEach(function (cls) {
+      ["tpin", "d-max", "d-min"].forEach(function (cls) {
         actions.appendChild(mk("button.ibtn." + cls));
       });
       actions.appendChild(bar.querySelector(".tnote-toggle"));
@@ -351,16 +351,19 @@ func TestTopicHeaderActions(t *testing.T) {
   }
   function action(sec, cls) { click(sec.querySelector(".tophead ." + cls)); }
   page.W.decorate(); page.W.decorate();
-  ["tpin", "t-fold", "t-raise", "d-max", "d-min"].forEach(function (cls) {
+  ["tpin", "topic-state", "d-max", "d-min"].forEach(function (cls) {
     check(mode + " repeated decoration keeps one " + cls, B.querySelectorAll(".tophead ." + cls).length, 1);
   });
-  action(B, "t-fold");
+  action(B, "topic-state");
   check(mode + " fold changes the whole topic", B.getAttribute("data-size"), "fold");
-  action(B, "t-fold");
+  action(B, "topic-state");
   check(mode + " unfold restores the topic", B.getAttribute("data-size"), "base");
-  now += 1000;
-  action(B, "t-raise");
-  check(mode + " raise moves the topic to the ordinary head", names(page.board).slice(1, 3), ["b", "a"]);
+  var foldIcon = B.querySelector(".topic-state");
+  foldIcon.click = function () { click(foldIcon); };
+  ["Enter", " "].forEach(function (key, i) {
+    page.board.fire("keydown", {target: foldIcon, key: key, preventDefault: function () {}});
+    check(mode + " keyboard fold " + key, [B.getAttribute("data-size"), foldIcon.getAttribute("aria-expanded")], i ? ["base", "true"] : ["fold", "false"]);
+  });
   action(B, "d-max");
   check(mode + " maximize uses the topic sheet", B.hasAttribute("data-max"), true);
   action(B, "d-min");
@@ -375,7 +378,7 @@ func TestTopicHeaderActions(t *testing.T) {
   var fake = mk("div.tbar"), body = mk("div.doc-body", {}, [fake]);
   A.appendChild(body);
   var order = names(page.board);
-  ["tpin", "t-fold", "t-raise", "d-max", "d-min"].forEach(function (cls) {
+  ["tpin", "topic-state", "d-max", "d-min"].forEach(function (cls) {
     var button = mk("button." + cls);
     fake.appendChild(button);
     click(button);
@@ -407,7 +410,7 @@ function withDisclosures(name, at) {
 }
 function served() { A = withDisclosures("a", 300); B = withDisclosures("b", 200); return [A, B]; }
 function records() { return store.cards ? JSON.parse(store.cards).topics : []; }
-function fold(t) { page.board.fire("click", {target: t.querySelector(".t-fold")}); }
+function fold(t) { page.board.fire("click", {target: t.querySelector(".topic-state"), preventDefault: function () {}}); }
 boot(store, served, {wide: true});
 page.W.unfoldTopic(A);
 check("an unfolded no-op creates no topic record", records(), []);
@@ -423,7 +426,7 @@ var body = A.querySelector(".tdoc"), versions = A.querySelector(".panel-versions
 El.prototype.focus = function () { focusMoves++; this.ownerDocument.activeElement = this; };
 page.doc.activeElement = focused;
 page.W.unfoldTopic(focused);
-check("reveal decorates through the fold owner", [A.getAttribute("data-size"), A.querySelector(".t-fold").getAttribute("aria-expanded")], ["base", "true"]);
+check("reveal decorates through the fold owner", [A.getAttribute("data-size"), A.querySelector(".topic-state").getAttribute("aria-expanded")], ["base", "true"]);
 check("reveal removes a fold-only record, not another topic's fold", records().map(function (r) { return [r.n, r.f]; }), [["b", true]]);
 check("reveal preserves independent disclosures and focus", [body.open, versions.open, B.getAttribute("data-size"), page.doc.activeElement === focused, focusMoves], [true, false, "fold", true, 0]);
 saved = store.cards;
@@ -579,7 +582,7 @@ function mk(spec, attrs, kids) {
 // topic builds a topic section as the board serves it, its bar in its head:
 // open with its bar time, or closed.
 function topic(name, at, closed) {
-  var bar = mk("div.tbar", {}, [mk("span.tlead", {}, [mk("span.tname")])].concat(closed ? [] : [mk("time.tago", { "data-at": at })]).concat([mk("button.btn.mini.tnote-toggle")]));
+  var bar = mk("div.tbar", {}, [mk("button.btn.mini.topic-state.wb-topic-fold", { "aria-expanded": "true", "aria-label": "js.card.fold" }), mk("span.tlead", {}, [mk("span.tname")])].concat(closed ? [] : [mk("time.tago", { "data-at": at })]).concat([mk("button.btn.mini.tnote-toggle")]));
   var t = mk("section.topic" + (closed ? ".closed" : ""), { "data-topic": name }, [mk("div.tophead", {}, [bar])]);
   t.label = name + (closed ? "/c" : "");
   return t;
@@ -697,7 +700,7 @@ function served1() { A = topic("a", 300); B = topic("b", 200); C = topic("c", 10
 boot(store, served1);
 check("every topic bar has a pin button, then the maximize and back buttons, before its note pen, unpressed",
   [A, B, C].map(function (t) { var b = pinBtn(t); return [!!b, b && b.parentNode.children.slice(b.parentNode.children.indexOf(b)).map(function (x) { return x.className; }), b && b.getAttribute("aria-pressed")]; }),
-  [A, B, C].map(function () { return [true, ["ibtn tpin", "ibtn t-fold", "ibtn t-raise", "ibtn d-max", "ibtn d-min", "btn mini tnote-toggle"], "false"]; }));
+  [A, B, C].map(function () { return [true, ["ibtn tpin", "ibtn d-max", "ibtn d-min", "btn mini tnote-toggle"], "false"]; }));
 check("the toolbar heads the board, which holds no pin list", names(page.board), ["TOOLBAR", "a", "b", "c", "x/c", "more31", "reply"]);
 check("the gallery joins the page body, always visible even with nothing docked", [page.W.gallery().parentNode === page.dbody, page.W.gallery().id, page.W.gallery().hidden], [true, "bgal", false]);
 

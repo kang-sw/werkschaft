@@ -330,13 +330,21 @@
           }
           var b = e.target.closest && e.target.closest(".tpin");
           if (topicActionBar(b)) pinTopic(b.closest("section.topic"), b.getAttribute("aria-pressed") !== "true");
-          var action = e.target.closest && e.target.closest(".t-fold, .t-raise");
-          if (topicActionBar(action)) {
+          var action = e.target.closest && e.target.closest(".topic-state");
+          if (action && action.closest("section.topic") && action.closest(".tbar") === action.closest("section.topic").querySelector(".tophead > .tbar")) {
             var u = topicUnit(action.closest("section.topic"));
-            if (action.classList.contains("t-fold")) foldUnit(u, !u.folded); else raise(u);
+            e.preventDefault();
+            foldUnit(u, !u.folded);
+            return;
           }
           sheetClick(e);
           titleClick(e);
+        });
+        box.addEventListener("keydown", function (e) {
+          var icon = e.target.closest && e.target.closest(".topic-state");
+          if (icon && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault(); icon.click();
+          }
         });
         box.addEventListener("contextmenu", function (e) { if (dg && dg.touch) e.preventDefault(); });
       });

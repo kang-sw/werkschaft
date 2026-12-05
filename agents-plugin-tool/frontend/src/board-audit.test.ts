@@ -111,7 +111,7 @@ test("transport errors allow a scoped retry and malformed responses fail visibly
 test("all eleven locales supply the audit strings with matching interpolation fields", () => {
   const read = (lang: string): Record<string, string> => JSON.parse(readFileSync(new URL(`../../internal/wsi18n/tables/${lang}.json`, import.meta.url), "utf8"));
   const en = read("en"), keys = Object.keys(en).filter(k => k.startsWith("js.board.audit."));
-  assert.equal(keys.length, 23);
+  assert.equal(keys.length, 21);
   for (const lang of ["ko", "ja", "de", "es", "fr", "it", "pt-BR", "ru", "zh-Hans", "zh-Hant"]) {
     const table = read(lang);
     for (const key of keys) {

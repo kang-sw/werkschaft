@@ -119,6 +119,7 @@ function buildTopicHtml(i, opts = {}) {
   return `<section class="${cls}" id="topic-${i}" data-topic="topic-${i}" data-th="${rev}" data-state="${st}" data-open-asks="false">
     <div class="tophead">
       <div class="tbar">
+        <button type="button" class="topic-state wb-topic-fold" aria-expanded="true" aria-label="Fold">⌄</button>
         <span class="tdot"></span>
         <span class="tname">Topic ${i} — ${['Snap Deck', 'Virtualizer', 'Quick Look', 'Frame Bands', 'History Stream', 'PTY Bridge'][(i - 1) % 6]}${titleSuffix}</span>
         <span class="tstate">${st}</span>

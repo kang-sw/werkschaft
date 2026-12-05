@@ -2,6 +2,12 @@
     function decorateTopic(sec, inGallery) {
       var head = child(sec, "tophead"), bar = head && child(head, "tbar");
       if (!bar) return;
+      sec.setAttribute("data-wb-fold-owner", "dashboard");
+      var foldIcon = bar.querySelector(".topic-state");
+      if (!foldIcon) {
+        foldIcon = ibtn("topic-state wb-topic-fold", "chevron-down", wsT("js.card.fold"));
+        bar.insertBefore(foldIcon, bar.firstChild);
+      }
       var actions = child(bar, "wb-tbar-actions") || bar;
       var r = topics[sec.getAttribute("data-topic")], on = !!(r && docked(r) && r.el === sec);
       var b = child(actions, "tpin");
@@ -9,15 +15,11 @@
         b = ibtn("tpin", "pin", wsT("js.card.pin"));
         actions.insertBefore(b, child(actions, "tnote-toggle"));
       }
-      [["t-fold", "chevron-down", "js.card.fold"], ["t-raise", "arrow-up-to-line", "js.card.raise"], ["d-max", "maximize-2", "js.card.max"], ["d-min", "minimize-2", "js.card.back"]].forEach(function (a) {
+      [["d-max", "maximize-2", "js.card.max"], ["d-min", "minimize-2", "js.card.back"]].forEach(function (a) {
         if (!child(actions, a[0])) actions.insertBefore(ibtn(a[0], a[1], wsT(a[2])), child(actions, "tnote-toggle"));
       });
-      // Keep the audit refresh immediately left of the pencil after decoration.
-      var audit = child(actions, "wb-topic-audit"), pencil = child(actions, "tnote-toggle");
-      if (audit && pencil && audit.nextElementSibling !== pencil) actions.insertBefore(audit, pencil);
-      if (auditUI) auditUI.decorate(sec);
       sec.setAttribute("data-size", r && r.folded ? "fold" : "base");
-      child(actions, "t-fold").setAttribute("aria-expanded", String(!(r && r.folded)));
+      bar.querySelector(".topic-state").setAttribute("aria-expanded", String(!(r && r.folded)));
       b.setAttribute("aria-pressed", String(on));
       if (on) sec.setAttribute("data-docked", ""); else sec.removeAttribute("data-docked");
       if (inGallery) filtered(sec, false);
@@ -176,7 +178,7 @@
     var head = isCard(u.el) ? child(child(u.el, "bc-in"), "bc-hd") : child(child(u.el, "tophead"), "tbar");
     var active = doc.activeElement;
     for (var n = active; n; n = n.parentNode) if (n === u.el) {
-      if (on && head && (!active.closest || !active.closest(".bc-hd, .tbar"))) child(head, isCard(u.el) ? "bc-fold" : "t-fold").focus({ preventScroll: true });
+      if (on && head && (!active.closest || !active.closest(".bc-hd, .tbar"))) (isCard(u.el) ? child(head, "bc-fold") : head.querySelector(".topic-state")).focus({ preventScroll: true });
       break;
     }
     if (isCard(u.el)) { u.paint(); if (!on) u.sized(); }

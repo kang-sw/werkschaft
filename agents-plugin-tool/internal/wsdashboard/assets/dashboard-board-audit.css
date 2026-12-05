@@ -6,7 +6,7 @@
 .board-audit-clock { flex: none; min-width: 4ch; font-family: var(--wb-mono); font-variant-numeric: tabular-nums; contain: layout style; }
 .board-audit .li { flex: none; }
 .board-acts .board-audit[data-state="running"] { opacity: 1; cursor: progress; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
-.board-audit[data-state="running"] .li, .wb-topic-audit[data-active] .i { animation: ws-step-rot var(--T6) steps(6, end) infinite; }
+.board-audit[data-state="running"] .li { animation: ws-step-rot var(--T6) steps(6, end) infinite; }
 .board-acts .board-audit[data-state="clean"] { color: var(--wb-ok); }
 .board-acts .board-audit[data-state="proposals"] { color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); }
 .board-acts .board-audit[data-state="error"] { color: var(--wb-fail); }
@@ -30,12 +30,11 @@
 .board-toolbar[data-toolbar-fit="dropdown"] .board-audit-topic, .board-toolbar[data-toolbar-fit="tight"] .board-audit-topic { display: none; }
 .board-toolbar[data-toolbar-fit="tight"] .board-acts .board-audit { max-width: 115px; gap: 3px; }
 .board-toolbar[data-toolbar-fit="tight"] .board-audit-label { max-width: 65px; }
-:root[data-board-audit-paused] :is(.board-audit .li, .wb-topic-audit .i), .topic[data-wb-offwindow] .wb-topic-audit .i { animation-play-state: paused; }
-:root[data-overview] .r-board .wb-topic-audit { display: none; }
-@media (prefers-reduced-motion: reduce) { .board-audit[data-state="running"] .li, .wb-topic-audit[data-active] .i { animation-play-state: paused; } }
+:root[data-board-audit-paused] .board-audit .li { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .board-audit[data-state="running"] .li { animation-play-state: paused; } }
 
 
 
 @media (prefers-reduced-motion: reduce) {
-  .board-audit[data-state="running"] .li, .wb-topic-audit[data-active] .i { animation-play-state: paused !important; }
+  .board-audit[data-state="running"] .li { animation-play-state: paused !important; }
 }

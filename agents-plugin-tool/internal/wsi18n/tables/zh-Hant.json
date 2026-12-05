@@ -493,8 +493,6 @@
   "js.board.audit.seconds": "{0}秒",
   "js.board.audit.start": "檢查白板一致性",
   "js.board.audit.suggestion": "建議操作：{0}",
-  "js.board.audit.topic": "檢查此主題",
-  "js.board.audit.topic_running": "正在檢查…",
   "js.board.dial.asks": "待回答問題",
   "js.board.dial.held": "有更新",
   "js.board.dial.label": "面板導覽",

@@ -43,7 +43,7 @@ const tip = name => `${topic(name)} .sb-tip`;
       window.wbAgo(document);
     });
     assert.equal(await p.locator(`${badge('impl')} b`).innerText(), '61');
-    assert.equal(await p.locator(badge('impl')).getAttribute('aria-label'), '구현 중 · pi 작업자 5 · ETA 60분 중 61분 경과 · 1분 초과');
+    assert.equal(await p.locator(topic('impl') + ' .topic-state').getAttribute('aria-label'), '구현 중 · pi 작업자 5 · ETA 60분 중 61분 경과 · 1분 초과');
     assert((await p.locator(badge('impl')).getAttribute('class')).includes('wb-state-over'));
     assert(await p.evaluate(() => window.__pill === document.querySelector('[data-topic="impl"] .wb-state-pill') && window.__number === window.__pill.querySelector('b') && window.__icon === window.__pill.querySelector('svg')));
     await p.evaluate(n => { window.__stateNow = n; window.wbAgo(document); }, now);
@@ -55,14 +55,14 @@ const tip = name => `${topic(name)} .sb-tip`;
     assert((await p.locator(tip('over')).innerText()).includes('12분 초과'));
     await p.mouse.move(1278, 998);
     await p.waitForFunction(sel => document.querySelector(sel).hidden, tip('over'));
-    await p.locator(badge('over')).focus();
+    await p.locator(topic('over') + ' .topic-state').focus();
     await p.waitForFunction(sel => document.querySelector(sel).matches(':popover-open'), tip('over'));
     await p.keyboard.press('Escape');
     await p.waitForFunction(sel => document.querySelector(sel).hidden, tip('over'));
-    assert(await p.locator(badge('over')).evaluate(n => n === document.activeElement));
-    await p.locator(badge('research')).focus();
+    assert(await p.locator(topic('over') + ' .topic-state').evaluate(n => n === document.activeElement));
+    await p.locator(topic('research') + ' .topic-state').focus();
     await p.waitForFunction(sel => document.querySelector(sel).matches(':popover-open'), tip('research'));
-    await p.locator(badge('research')).evaluate(n => n.blur());
+    await p.locator(topic('research') + ' .topic-state').evaluate(n => n.blur());
     await p.waitForFunction(sel => document.querySelector(sel).hidden, tip('research'));
     // A dependency still uses click-to-pin and its original dialog semantics.
     // Scroll closes popovers by design; settle Playwright's automatic scroll
@@ -94,14 +94,14 @@ const tip = name => `${topic(name)} .sb-tip`;
       assert(fit.ellipsis && fit.title === fit.text);
       await capture.screenshot({ path: path.join(shots, `topic-state-${theme}.png`), fullPage: true });
       await capture.waitForTimeout(200);
-      await capture.locator(badge('over')).focus();
+      await capture.locator(topic('over') + ' .topic-state').focus();
       await capture.waitForFunction(sel => document.querySelector(sel).matches(':popover-open'), tip('over'));
       // A full-page capture can resize/scroll the viewport, which correctly
       // dismisses popovers. The open-tip capture keeps the viewport unchanged.
       await capture.screenshot({ path: path.join(shots, `topic-state-tip-${theme}.png`) });
       assert(await capture.locator(tip('over')).evaluate(n => n.matches(':popover-open')));
       await capture.keyboard.press('Escape');
-      await capture.locator(badge('over')).evaluate(n => n.blur());
+      await capture.locator(topic('over') + ' .topic-state').evaluate(n => n.blur());
       await capture.locator(`${topic('narrow')} .dbtn`).first().scrollIntoViewIfNeeded();
       await capture.waitForTimeout(200);
       await capture.locator(`${topic('narrow')} .dbtn`).first().click();

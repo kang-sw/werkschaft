@@ -31,7 +31,7 @@ func TestTopicStateCompactTemplateTimes(t *testing.T) {
 		}
 		for _, topic := range []TopicView{{Closed: true, State: &TopicState{Value: StateWaiting}}, {State: &TopicState{Value: StateWaiting}, StateDiagnostic: &StateDiagnostic{Code: "malformed"}}, {}} {
 			for _, out := range stateViewOutputs(t, View{Layout: layout, Topics: []TopicView{topic}}) {
-				wantNone(t, out, `<span class="topic-state dw">`, `<span class="wb-state-pill `)
+				wantNone(t, out, `<span class="topic-state dw"`, `<span class="wb-state-pill `)
 			}
 		}
 	}

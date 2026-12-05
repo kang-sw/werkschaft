@@ -493,8 +493,6 @@
   "js.board.audit.seconds": "{0}秒",
   "js.board.audit.start": "ボードの整合性を確認",
   "js.board.audit.suggestion": "提案: {0}",
-  "js.board.audit.topic": "このトピックを確認",
-  "js.board.audit.topic_running": "確認中…",
   "js.board.dial.asks": "未解決の質問",
   "js.board.dial.held": "更新あり",
   "js.board.dial.label": "ボードパネル",

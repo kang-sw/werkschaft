@@ -42,7 +42,7 @@ var n=topic();
 function pill(){return n.querySelector('.wb-state-pill');}
 function elapsed(){return pill().querySelector('b');}
 function tick(at){now=at;timers[0].fn();}
-function expected(minutes,over){assert.equal(elapsed().textContent,String(minutes));assert.equal(pill().classList.contains('wb-state-over'),!!over);assert.equal(pill().getAttribute('aria-label'),'구현 중 · <img src=x onerror=attack()> · ETA 30분 중 '+minutes+'분 경과'+(over?' · '+over+'분 초과':''));}
+function expected(minutes,over){assert.equal(elapsed().textContent,String(minutes));assert.equal(pill().classList.contains('wb-state-over'),!!over);assert.equal(n.querySelector('.topic-state').getAttribute('aria-label'),'구현 중 · <img src=x onerror=attack()> · ETA 30분 중 '+minutes+'분 경과'+(over?' · '+over+'분 초과':''));}
 `
 
 func badgeNode(t *testing.T, body string) {
@@ -89,7 +89,7 @@ for(const [owner,minutes] of [['next owner','7'],['','7'],['owner only',''],['',
  if(minutes)n.setAttribute('data-state-eta-minutes',minutes);else delete n.attrs['data-state-eta-minutes'];
  window.wbAgo(n);
  assert.equal(pill().textContent,minutes?'~'+minutes+'m':'');
- assert.equal(pill().getAttribute('aria-label'),'연구 중'+(owner?' · '+owner:'')+(minutes?' · 예상 '+minutes+'분':''));
+ assert.equal(n.querySelector('.topic-state').getAttribute('aria-label'),'연구 중'+(owner?' · '+owner:'')+(minutes?' · 예상 '+minutes+'분':''));
  assert.equal(pill().classList.contains('solo'),!minutes);
 }
 for(const bad of ['0','-1','1.5','NaN','9007199254740992']) {
@@ -105,7 +105,7 @@ for(const mode of ['closed','diagnostic','absence']) {
  if(mode==='closed')n.classList.toggle('closed',true);
  if(mode==='diagnostic')n.setAttribute('data-state-diagnostic','malformed');
  if(mode==='absence')delete n.attrs['data-state'];
- window.wbAgo(n);assert.equal(n.querySelector('.topic-state'),null);
+ window.wbAgo(n);assert.equal(pill(),null);assert(n.querySelector('.topic-state').classList.contains('wb-topic-fold'));assert.equal(n.querySelector('.topic-state').getAttribute('role'),'button');
  n.classList.toggle('closed',false);delete n.attrs['data-state-diagnostic'];
 }
 console.log('PASS research metadata, compact estimates, transitions and clearing');`)
@@ -119,20 +119,21 @@ func TestTopicStateBadgeClockAndReconciliation(t *testing.T) {
 	badgeNode(t, `
 expected(0,0);
 const original=pill(),number=elapsed(),icon=pill().querySelector('svg');
-assert.equal(pill().getAttribute('tabindex'),'0');assert.equal(pill().getAttribute('role'),'img');
+assert.equal(n.querySelector('.topic-state').getAttribute('tabindex'),'0');assert.equal(n.querySelector('.topic-state').getAttribute('role'),'button');
+assert.equal(n.querySelector('.topic-state').getAttribute('aria-expanded'),'true');
 assert.equal(pill().getAttribute('aria-live'),null);
 for(const [delta,min,over] of [[-1,0,0],[0,0,0],[30*60000-1,29,0],[30*60000,30,0],[31*60000-1,30,0],[31*60000,31,1],[47*60000,47,17]]) {tick(start+delta);expected(min,over);assert.equal(pill(),original);assert.equal(elapsed(),number);assert.equal(pill().querySelector('svg'),icon);}
 const run=n.getAttribute('data-state-run'),started=n.getAttribute('data-state-started-at');
 n.setAttribute('data-state-eta-minutes','60');n.setAttribute('data-state-extensions','1');n.setAttribute('data-state-deadline-at',new Date(start+60*60000).toISOString());window.wbAgo(n);
 assert.equal(pill().textContent,'47/60m');assert.equal(pill().classList.contains('wb-state-over'),false);
-assert(pill().getAttribute('aria-label').endsWith('연장 1회 · 최초 30분'));
+assert(n.querySelector('.topic-state').getAttribute('aria-label').endsWith('연장 1회 · 최초 30분'));
 assert.equal(n.querySelector('.ext').textContent,'연장 1회 · 최초 30분');
 assert.equal(n.getAttribute('data-state-run'),run);assert.equal(n.getAttribute('data-state-started-at'),started);
 const deps=n.querySelector('.tlead').appendChild(new E('dw'));
 for(const [state,cls] of [['awaiting-confirmation','confirm'],['waiting','wait'],['discussing','discuss']]) {
  n.setAttribute('data-state',state);window.wbAgo(document);
  assert.equal(pill().className,'wb-state-pill '+cls+' solo');assert.equal(pill().querySelector('use').getAttribute('href'),'#i-st-'+cls);
- assert.equal(pill().getAttribute('aria-label'),wsT('js.wb.state.'+state));
+ assert.equal(n.querySelector('.topic-state').getAttribute('aria-label'),wsT('js.wb.state.'+state));
 }
 assert.equal(n.querySelector('.tlead').querySelector('.dw'),deps,'transitions preserve dependency wrapper');
 assert.equal(n.querySelector('.tbar').children[0].className,'topic-state dw','the badge leads the bar, before the title lead');
