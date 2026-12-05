@@ -103,7 +103,13 @@ async function controllerFixture() {
     if (current.clip) { current.v2Asset = recompileStudioAsset(current.v2Asset ?? first, current.clip); current.clip = current.v2Asset.document; }
     controller.sync(); return result;
   }
-  return { controller, actions: controller.actions, bridge, state, history, get, install, undo,
+  function redo() {
+    const result = history.redo();
+    const current = get();
+    if (current.clip) { current.v2Asset = recompileStudioAsset(current.v2Asset ?? first, current.clip); current.clip = current.v2Asset.document; }
+    controller.sync(); return result;
+  }
+  return { controller, actions: controller.actions, bridge, state, history, get, install, undo, redo,
     expectNotice, clearNotices, restoreButton, seeks, nodes,
     counters: () => ({ installs, releases, previews }),
     boneRotation(value: readonly [number, number, number]) { boneRotation = value; },
@@ -246,17 +252,40 @@ test("scrub, playback and clip selection clear uncommitted controller drafts wit
   }
 });
 
-test("local retime retains stable key ID, preserves partial loop and uses classic undo", async () => {
+test("local retime retains stable key ID, preserves partial loop and reconciles sidecar across classic undo/redo", async () => {
   const f = await controllerFixture();
+  f.state.playTime = 0; f.controller.sync();
+  const zeroId = f.controller.selected_key_id;
   f.state.playTime = 1; f.controller.sync();
   const id = f.controller.selected_key_id;
+  assert.notEqual(id, zeroId);
   f.actions.retime(1.5);
   assert.equal(f.state.playTime, 1.5);
   assert.equal(f.controller.selected_key_id, id);
   assert.deepEqual(f.get().clip!.loop, [.75, 2.75]);
   assert.equal(f.history.getDebugState().undoCount, 1);
-  f.undo(); assert.equal(readKeyframes(f.get().clip!).some(frame => frame.atS === 1), true);
+
+  // Undo retime: sidecar reconciles back to 1s with the same stable ID so edits target 1s, not 0s.
+  f.undo();
+  assert.equal(readKeyframes(f.get().clip!).some(frame => frame.atS === 1), true);
   assert.deepEqual(f.get().clip!.loop, [.75, 2.75]);
+  f.state.playTime = 1; f.controller.sync();
+  assert.equal(f.controller.selected_key_id, id, "undo must reconcile keyframe sidecar back to 1s with stable ID");
+  f.actions.easing("ease_out_back");
+  const afterEase = readKeyframes(f.get().clip!);
+  const zeroAfterEase = afterEase.find(frame => frame.atS === 0)!;
+  const oneAfterEase = afterEase.find(frame => frame.atS === 1)!;
+  assert.equal((oneAfterEase.steps[0]!.at(-1) as { ease?: string }).ease, "ease_out_back");
+  assert.equal((zeroAfterEase.steps[0]!.at(-1) as { ease?: string }).ease, undefined, "0s key must not be modified");
+
+  // Undo easing, redo retime back to 1.5s, and verify delete removes 1.5s rather than 0s.
+  f.undo();
+  f.redo();
+  f.state.playTime = 1.5; f.controller.sync();
+  assert.equal(f.controller.selected_key_id, id, "redo must reconcile keyframe sidecar back to 1.5s with stable ID");
+  f.actions.delete();
+  const afterDelete = readKeyframes(f.get().clip!).map(frame => frame.atS);
+  assert.deepEqual(afterDelete, [0, 3], "delete after redo must remove 1.5s and preserve 0s");
 });
 
 test("rejected retime into an occupied timestamp preserves selection, dirty draft, history and playhead", async () => {

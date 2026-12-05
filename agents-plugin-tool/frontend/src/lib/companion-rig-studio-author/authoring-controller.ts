@@ -28,6 +28,8 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
   let previewAsset: StudioAsset | undefined;
   let clipboard: HumanoidPose | undefined, clipboardHips: [number, number, number] | undefined;
   let locks: KeyframeLocks | undefined, identity = "";
+  let lastSyncedClip: ClipV2Document | undefined;
+  const retimeEdges: KeyframeRetime[] = [];
   let editing = false, autoAfterEdit = false;
   let draggingBone = false;
   let panel: ReturnType<typeof mountAuthoringPanel> | undefined;
@@ -38,15 +40,40 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
   function notify(error: unknown) {
     panel?.notice(studioText(error instanceof LockedKeyframeError ? AUTHORING_TEXT.locked_notice : AUTHORING_TEXT.invalid_operation));
   }
-  function ensureLocks() {
+  function inferRestoreRetimes(clip: ClipV2Document): KeyframeRetime[] | undefined {
+    if (!locks || !retimeEdges.length) return undefined;
+    const frames = new Set(readKeyframes(clip).map(frame => frame.atS));
+    const currentEntries = locks.list();
+    const present = new Set(currentEntries.map(entry => entry.atS));
+    const removed = currentEntries.filter(entry => !entry.locked && !frames.has(entry.atS)).map(entry => entry.atS);
+    const added = [...frames].filter(atS => !present.has(atS));
+    if (removed.length !== 1 || added.length !== 1) return undefined;
+    const [fromS, toS] = [removed[0]!, added[0]!];
+    for (let i = retimeEdges.length - 1; i >= 0; i--) {
+      const edge = retimeEdges[i]!;
+      if ((edge.fromS === fromS && edge.toS === toS) || (edge.fromS === toS && edge.toS === fromS)) {
+        return [{ fromS, toS }];
+      }
+    }
+    return undefined;
+  }
+  function ensureLocks(reconcile = true) {
     const current = item(), next = JSON.stringify([S.state.packInfo?.id ?? "", current?.key ?? ""]);
-    if (!current?.clip || current.kind !== "clip-v2") { locks = undefined; identity = ""; return; }
+    if (!current?.clip || current.kind !== "clip-v2") {
+      locks = undefined; identity = ""; lastSyncedClip = undefined; retimeEdges.length = 0; return;
+    }
     if (next !== identity) {
-      identity = next; locks = createKeyframeLocks(S.state.packInfo?.id ?? "", current.key);
+      identity = next; retimeEdges.length = 0;
+      locks = createKeyframeLocks(S.state.packInfo?.id ?? "", current.key);
       locks.sync(current.clip);
+      lastSyncedClip = current.clip;
+    } else if (reconcile && locks && current.clip !== lastSyncedClip) {
+      locks.sync(current.clip, inferRestoreRetimes(current.clip));
+      lastSyncedClip = current.clip;
     }
   }
   function selectedKey() {
+    ensureLocks();
     const time = at();
     return locks?.list().findLast(key => key.atS <= time);
   }
@@ -59,7 +86,12 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       const apply = () => options.install(current, next);
       if (editing) apply();
       else S.history.runTx({ kind: "item", key: current.key }, apply);
+      if (retimes?.length) {
+        retimeEdges.push(...retimes);
+        if (retimeEdges.length > 64) retimeEdges.splice(0, retimeEdges.length - 64);
+      }
       locks?.sync(current.clip!, retimes);
+      lastSyncedClip = current.clip;
       options.release();
       return true;
     } catch (error) { notify(error); return false; }
@@ -258,7 +290,8 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     external(key: string) {
       if (key !== item()?.key) return;
       draft.discard("external");
-      ensureLocks(); if (item()?.clip) locks?.sync(item()!.clip!);
+      ensureLocks(false);
+      if (item()?.clip) { locks?.sync(item()!.clip!); lastSyncedClip = item()!.clip ?? undefined; }
       if (item()?.clip && locks?.detectDrift(item()!.clip!).length) panel?.notice(studioText(AUTHORING_TEXT.lock_drift), restoreLocks);
     },
     guard(next: ClipV2Document) {
