@@ -512,7 +512,7 @@ async function run(browser, { lang, scheme, full }) {
   await v.waitForSelector('.xpeek', { state: 'hidden' });
 
   // 11. reduced motion and the motion it removes.
-  const motion = await v.evaluate(() => { const r = document.querySelector('.xring'); return r ? getComputedStyle(r.querySelector('.ws-ring-head')).animationName : 'none'; });
+  const motion = await v.evaluate(() => { const h = document.querySelector('.xring .ws-ring-head'); return h ? getComputedStyle(h).animationName : 'none'; });
   await post('/jobs', [J('exec_m', 'sleep 100')]);
   await post('/bump');
   await v.waitForSelector('.xchip[data-xid="exec_m"]');

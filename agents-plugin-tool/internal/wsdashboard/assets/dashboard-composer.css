@@ -173,7 +173,6 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .tt-ctx .tt-cmp-inline { flex: none; margin-left: 4px; padding-left: 7px; border-left: 1px solid var(--wb-line); }
 .tt-cmp .d-now { flex: none; height: 16px; padding: 0 6px; border-radius: 999px; line-height: 16px; font-weight: 800; background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); }
 .tt-cmp .d-now::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: ws-led-blink var(--Tslow) step-end infinite; }
-@media (prefers-reduced-motion: reduce) { .tt-cmp .d-now::before { animation: none; } }
 :root[data-animation-paused] .tt-cmp .d-now::before { animation-play-state: paused; }
 .tt-cmp .cnt { font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tt-ctx.d-unknown .tok { font-weight: 500; }

@@ -420,7 +420,7 @@ const assertObservationGlass = async (frame, scheme) => {
           probe.style.color = 'var(--wb-muted-fg)'; badge.appendChild(probe);
           const muted = getComputedStyle(probe).color; probe.remove();
           return { visible: !badge.hidden && badge.getClientRects().length > 0, idle: badge.classList.contains('idle'),
-            count: badge.querySelector('.slabel').textContent, spinner: getComputedStyle(badge.querySelector('.spin')).display,
+            count: badge.querySelector('.slabel').textContent, spinner: getComputedStyle(badge.querySelector('.ws-spin-blocks, .spin')).display,
             color: getComputedStyle(badge).color, muted };
         });
         assert.deepEqual([idle.visible, idle.idle, idle.count, idle.spinner], [true, true, '0', 'none'], `${what}: zero badge stays visible and quiet`);

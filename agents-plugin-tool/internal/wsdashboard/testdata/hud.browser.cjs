@@ -278,7 +278,11 @@ async function checkKeyedRebuild(frame) {
           const ctxBox = await row.boundingBox(), cmpBox = await cmp.boundingBox(), tipBox = await tip.boundingBox();
           assert(Math.abs(cmpBox.y - ctxBox.y) < ctxBox.height + 4, 'compaction folds inline on the context row');
           assert(cmpBox.x >= tipBox.x && cmpBox.x + cmpBox.width <= tipBox.x + tipBox.width + 1, 'line stays inside the card');
-          assert.equal(await cmp.locator('.d-now').evaluate(el => getComputedStyle(el, '::before').animationName), 'none', 'the ambient dot stays static');
+          assert.deepEqual(
+            await cmp.locator('.d-now').evaluate(el => { const cs = getComputedStyle(el, '::before'); return [cs.animationName, cs.animationTimingFunction]; }),
+            ['ws-led-blink', 'steps(1)'],
+            'the active compaction dot uses the 2Hz stepped LED heartbeat'
+          );
           if (shots) await tip.screenshot({ path: `${shots}/hud-cmp-D-${scheme}.png` });
           await fetch(`${switcher}?s=heavy&cmp=done`);
           await frame.waitForFunction(() => !document.querySelector('#hud-tooltip .tt-cmp .d-now'));
