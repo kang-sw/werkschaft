@@ -95,6 +95,10 @@ func TestGalleryCloseControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	drag, err := dashboardTestAsset("assets/cards-drag.js")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(string(gallery), "gal-dot-close") || strings.Contains(string(global), "gal-dot-close") || strings.Contains(string(css), "gal-dot-close") {
 		t.Error("the pinned gallery strip must not render or style gal-dot-close")
 	}
@@ -103,6 +107,9 @@ func TestGalleryCloseControls(t *testing.T) {
 	}
 	if !strings.Contains(string(conversation), `ibtn("conv-dot-close", "x", wsT("js.card.close"))`) || !strings.Contains(string(css), `.conv-dot-close`) {
 		t.Error("the conversation strip must retain conv-dot-close")
+	}
+	if strings.Contains(string(drag), "gal-dot-close") || !strings.Contains(string(drag), "conv-dot-close") {
+		t.Error("drag guards must retain only conv-dot-close after removing gallery strip close")
 	}
 	for _, want := range []string{
 		`ibtn("bc-close", "x", wsT("js.gal.global.remove"))`,

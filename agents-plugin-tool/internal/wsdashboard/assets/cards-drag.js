@@ -264,7 +264,7 @@
   // header, or a page dot (tab id or page metadata, carrying the whole tree).
   function dragFrom(e, el, head, u, tab) {
     if (!opt || overviewOn || dg || !u || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
-    if (e.target && e.target.closest && e.target.closest(".gal-dot-close, .conv-dot-close")) return;
+    if (e.target && e.target.closest && e.target.closest(".conv-dot-close")) return;
     var page = tab && typeof tab === "object" ? tab : null;
     if (typeof tab === "string") {
       var i = cv ? G.cvTabIndex(cv, tab) : -1;
