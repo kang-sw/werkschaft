@@ -204,11 +204,12 @@ html, body {
 .rs-banner {
   display: flex; align-items: center; gap: 8px;
   padding: 7px 14px; font-size: 12px;
-  background: var(--rs-warn-bg); color: var(--rs-warn);
-  border-bottom: 1px solid var(--rs-hair);
+  align-self: flex-start; max-width: min(560px, 100%); pointer-events: auto;
+  border-radius: var(--rs-radius); box-shadow: var(--wb-shadow-hi);
+  background: color-mix(in srgb, var(--rs-warn) 14%, var(--rs-panel)); color: var(--rs-fg);
 }
-.rs-banner.rs-err { background: var(--rs-err-bg); color: var(--rs-err); }
-.rs-banner > span { flex: 1 1 auto; min-width: 0; }
+.rs-banner.rs-err { background: color-mix(in srgb, var(--rs-err) 14%, var(--rs-panel)); }
+#studioBannerText { flex: 1 1 auto; min-width: 0; max-height: 140px; overflow-y: auto; word-break: break-word; }
 
 .rs-err-box {
   flex: 1 1 auto; display: flex; align-items: center; justify-content: center;
