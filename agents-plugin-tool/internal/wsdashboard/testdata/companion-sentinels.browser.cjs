@@ -1,4 +1,4 @@
-// Real VRM in the isolated live dashboard; a second page suppresses clip selection only.
+// Compare sequential real-VRM sessions; the reference suppresses clip selection only.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -65,21 +65,29 @@ async function capture(page, beat, procedural) {
   fs.mkdirSync(shots, { recursive: true });
   const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   try {
-    const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: 'dark' });
-    await context.route(base + '/tracker/stores', route => route.fulfill({ json: { rev: 1, stores: [] } }));
-    await context.route(base + '/favicon.ico', route => route.fulfill({ status: 204 }));
-    await context.addInitScript(() => {
-      if (self !== top) return;
-      if (navigator.serviceWorker) Object.getPrototypeOf(navigator.serviceWorker).register = async () => { throw new Error('No service workers in fixture'); };
-    });
-    const std = await setup(context, false);
-    const procContext = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: "dark" });
-    await procContext.route(base + "/tracker/stores", route => route.fulfill({ json: { rev: 1, stores: [] } }));
-    await procContext.route(base + "/favicon.ico", route => route.fulfill({ status: 204 }));
-    const proc = await setup(procContext, true), compare = await context.newPage();
+    const beats = ['phone_typing', 'dizzy', 'sleepy', 'annoyed_tap'];
+    const captures = { std: {}, procedural: {} };
+    // Headless software rendering can starve a second live VRM context. Dispose
+    // the first session before loading the reference, retaining only PNG bytes.
+    for (const procedural of [false, true]) {
+      const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: 'dark' });
+      try {
+        await context.route(base + '/tracker/stores', route => route.fulfill({ json: { rev: 1, stores: [] } }));
+        await context.route(base + '/favicon.ico', route => route.fulfill({ status: 204 }));
+        await context.addInitScript(() => {
+          if (self !== top) return;
+          if (navigator.serviceWorker) Object.getPrototypeOf(navigator.serviceWorker).register = async () => { throw new Error('No service workers in fixture'); };
+        });
+        const page = await setup(context, procedural);
+        for (const beat of beats) {
+          captures[procedural ? 'procedural' : 'std'][beat] = await capture(page, beat, procedural);
+        }
+      } finally { await context.close(); }
+    }
+    const compare = await browser.newPage({ viewport: { width: 800, height: 400 } });
     const summary = {};
-    for (const beat of ['phone_typing', 'dizzy', 'sleepy', 'annoyed_tap']) {
-      const actual = await capture(std, beat, false), reference = await capture(proc, beat, true);
+    for (const beat of beats) {
+      const actual = captures.std[beat], reference = captures.procedural[beat];
       await compare.setContent(`<body style="margin:20px;background:#171a20;color:#e4e7ec;font:18px system-ui"><h2>${beat}</h2><div style="display:flex;gap:24px;width:max-content"><div>Clip V2 std<br><img src="data:image/png;base64,${actual.buffer.toString('base64')}"></div><div>Procedural reference<br><img src="data:image/png;base64,${reference.buffer.toString('base64')}"></div></div></body>`);
       const visible = await compare.evaluate(async () => {
         const counts = [];
