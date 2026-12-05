@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: edd57afc3a0f9a16
 sage-review-completeness-reviewed: edd57afc3a0f9a16
+completed: 2026-12-05
 ---
 
 # Pinned Gallery (`+`) Launcher Terrace Dock UI Redesign
@@ -135,3 +136,35 @@ Implement the approved Terrace Dock UI across `gal-launch.js`, `gal-launch-weath
   - `go -C agents-plugin-tool test -race -count=1 ./internal/wsdashboard -run 'GalleryLaunch|GalleryGlobalPanels|ConvoCrossZone|Weather|Launch|PageAssets|DashboardAssets'`
   - Playwright Chromium browser tests (`TestGalleryLaunchBrowser`, `TestGalleryGlobalPanelsBrowser`, `TestConvoCrossZoneBrowser`, `TestWeatherBrowser` + Terrace Dock acceptance coverage across Dark & Light, wide/`680px`/`460px`, `#conv-plus`, scenery ON/OFF, `ko`/`en`/`de` localized layout no-wrap/no-overlap checks, active pointer-drag `:root[data-bdrag]`/`.gal-plus.drop` highlight, and idle-CPU quiescence + active-scenery `backdrop-filter` ON vs blur-off comparison recorded in `### Result`) with side-by-side screenshot comparison against `ai-docs/assets/mockups/261205/gallery-launch-dock-v1/index.html`.
   - `GOOS=windows go -C agents-plugin-tool vet ./...` and file-size (`< 40,960 B`) / LF-only verification.
+
+### Result (17897d369) - 2026-12-05
+
+- **Landed:**
+  - Redesigned the `.gal-plus` Pinned Gallery and `#conv-plus` Conversation launcher into the bottom-anchored frosted-glass 4-column single-row Terrace Dock (`max-width: 720px`) across `agents-plugin-tool/internal/wsdashboard/assets/gal-launch.js` (`30,754 B`), `gal-launch-weather.js` (`5,145 B`), and `dashboard-gallery-launch.css` (`13,713 B`), using canonical `--wb-*` tokens only (zero hex/`rgb()`/`hsl()` literals, zero `will-change`, zero infinite animations).
+  - Implemented variable-count column generalization (`--gl-cols = Math.max(1, Math.min(visibleCount, 4))` at `>= 520px`, stepping down via `@container gl-launch (max-width: 519px)` to `--gl-cols-narrow = Math.max(1, Math.min(visibleCount, 2))` — `2×2` for 4 cards, never `3+1`) and solid centered `--wb-card` presentation when scenery is OFF. Preserved `#conv-plus` and `#conv-plus > .gl-wrap` full-viewport height (`>= 95%`).
+  - Integrated the `현재 세션 | 전역` segmented toggle and single-line scope note into the dock's top lip; preserved `터미널` in `전역` scope (when ready in Session) as a dimmed 4th slot (`aria-disabled="true"`, `data-session-only=""`, no HTML `disabled`) showing the session-only toast on click while excluded from `[data-launch]` and `focus()` initial focus.
+  - Relocated scenery controls (`풍경 끄기`/`풍경 활성화`, `새 하늘`, and the `261203` Appearance/Weather link) into the bottom-right subtle frosted micro-chip (`0.72` resting opacity, `1.0` on hover) with hairline dividers; added a scenery-scoped `ResizeObserver` (`data-chip-above`) in `gal-launch.js` so widths `< 1200px` and verbose locales whose micro-chip exceeds the right gutter (e.g. `de` at `1240px`) lift cleanly above the dock's right edge with zero overlap.
+  - Deleted saved-preset UI rendering and the resting drag-hint pill/border from `gal-launch.js` while keeping T0 preset options, `setGlobalState({presets})` no-op, `cards-gallery-global.js` callbacks, and backend `/api/gallery/global-panels` + `wsmeta` storage untouched. Kept pointer-driven drag-to-pin active via `:root[data-bdrag]` (dimming dock/chip) and `.gal-plus.drop` (frosted dashed perimeter rim + centered drop prompt).
+  - Updated all 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/*.json` (added scope-note, session-only badge/toast, and hover keys; removed the 14 orphaned preset/hint keys while retaining `js.pins.drop`).
+  - Updated unit and Chromium acceptance tests (`gallery-launch.test.cjs`, `gallery-launch.browser.cjs`, `gallery-dock.browser.cjs`, `gallery-global-panels.browser.cjs`, `convo-cross-zone.browser.cjs`, `weather.browser.cjs`).
+- **Active-scenery `backdrop-filter` ON vs OFF benchmark & idle quiescence (`TestGalleryLaunchBrowser`):**
+  - Matched-build 1s active WebGL2 window (`en`, Dark, `680px`, Day, `reducedMotion: no-preference`, software Chromium):
+    - `backdrop-filter` ON: `wallSeconds: 1.126s`, `taskSeconds: 1.115s`, `frames: 2`
+    - `backdrop-filter` OFF (`none`): `wallSeconds: 1.103s`, `taskSeconds: 1.101s`, `frames: 2` (`+0.014s` / `+1.3%` task delta)
+  - Settled scenery-OFF state: `canvas` count `0`, `sceneryRafCalls: 0`, `offCallbacks: 0`, computed `backdrop-filter: none`.
+- **Visual comparison vs `ai-docs/assets/mockups/261205/gallery-launch-dock-v1/index.html`:**
+  - Side-by-side Chromium screenshot inspection across Dark & Light themes, `1240px` / `680px` / `460px` (`2×2`), Day / Dusk / Night / OFF, `현재 세션` vs `전역` scope, active pointer-drag highlight, `en`/`de` `1240px`, and `#conv-plus` (`460px`): **match** (concentric 16px/10px glass geometry, open central panorama, crisp Dark/Light frosted contrast, zero wrapped/truncated labels, zero dock/chip overlap).
+- **Verification:**
+  - `node --test agents-plugin-tool/internal/wsdashboard/testdata/gallery-launch.test.cjs` — PASS (32/32)
+  - `go -C agents-plugin-tool test -race -count=1 ./internal/wsi18n/...` — PASS
+  - `go -C agents-plugin-tool test -race -count=1 ./internal/wsdashboard -run 'GalleryLaunch|GalleryGlobalPanels|ConvoCrossZone|Weather|Launch|PageAssets|DashboardAssets'` — PASS
+  - `go -C agents-plugin-tool test -v -count=1 ./internal/wsdashboard -run '^(TestCSSInfiniteAnimationBudget|TestCSSInfiniteAnimationBudgetRejectsRegressions|TestCSSClassesDoNotCollideAcrossModules|TestGallerySceneryAsset|TestConvoGalleryAssets)$'` — PASS
+  - `WS_PLAYWRIGHT_MODULE=... go -C agents-plugin-tool test -v -count=1 ./internal/wsdashboard -run '^TestGalleryLaunchBrowser$'` — PASS (`178.99s`; 72 `lang × theme × width × bg` states, scopes, filtered tools, hover, idle/blur benchmark, wide/narrow/mobile/drag flows)
+  - `WS_PLAYWRIGHT_MODULE=... go -C agents-plugin-tool test -v -count=1 ./internal/wsdashboard -run '^TestConvoCrossZoneBrowser$'` — PASS (`6.99s`; `#conv-plus` full height + `2×2` at `460px`)
+  - `WS_PLAYWRIGHT_MODULE=... go -C agents-plugin-tool test -v -count=1 ./internal/wsdashboard -run '^(TestGalleryGlobalPanelsBrowser|TestWeatherBrowser)$'` — PASS (`26.66s` / `26.74s`)
+  - `GOOS=windows go -C agents-plugin-tool vet ./...` — PASS
+  - Size & hygiene check: all non-exempt touched files `< 40,960 B`, LF-only, zero `time.Sleep`, zero 0B `ai-docs/.plans/`.
+  - Independent `code-review-lite:medium`: clean (0 Critical, 0 Important, 0 Minor).
+- **Decisions & forward notes:**
+  - Scenery-scoped `ResizeObserver` (`data-chip-above`) was added in `gal-launch.js` after live `de` `1240px` testing caught the localized micro-chip (`305px`) overflowing the `244px` right gutter.
+  - Pre-existing out-of-scope observation: `agents-plugin-tool/internal/wswhiteboard/assets/rail.js#L128` calls `observeLayoutTargets()` (`ro.disconnect(); ro.observe(...)`) inside `readPanels()`, creating an every-frame `ResizeObserver -> reflow -> kick` loop on `#bcol`; the isolated probe harness calls `window.wbRail?.off?.()` when hiding `#bcol`, and the pre-existing whiteboard loop is reported to the lead for separate follow-up.
