@@ -316,7 +316,7 @@ function setup(p) {
   var changed = [], off = page.W.convo.onChange(function(id){changed.push(id);});
   page.W.convo.activate("main");
   check("main reveal callback", page.revealed, 1);
-  check("main selected, not closable or draggable", [page.cvMain.getAttribute("aria-selected"),page.cvMain.classList.contains("active"),page.cvMain.querySelector(".conv-dot-close"),page.cvMain.draggable === true], ["true",true,null,false]);
+  check("main selected and not draggable", [page.cvMain.getAttribute("aria-selected"),page.cvMain.classList.contains("active"),page.cvMain.draggable === true], ["true",true,false]);
   check("main shell retained and visible", [shell === page.cvShell,composer === page.cvShell.querySelector("#composer"),shell.hasAttribute("data-cv-off"),shell.style.display === "none"], [true,true,false,false]);
   check("step clamps at main", page.W.convo.step(-1), false);
   check("invalid activate ignored", page.W.convo.activate("missing"), false);
@@ -389,9 +389,9 @@ function setup(p) {
 
   check("kind pin lifecycle follows docking across both zones",pinHooks,[true,false,true,false]);
 
-  // Close uses the ordinary Card.close lifecycle and returns topic leaves.
-  var aClose=page.cvDots.children[0].querySelector(".conv-dot-close");
-  aClose.fire("click",{stopPropagation:function(){}});
+  // User dots remain circular tab controls; card close lifecycle stays available through the API.
+  check("user dots and mirrored dots have no close controls", [page.cvDots.querySelectorAll(".conv-dot-close").length,page.cvRight.querySelectorAll(".conv-dot-close").length], [0,0]);
+  page.win.cvTest.close("a");
   check("closing tab closes cards and returns topic", [page.closedPanels,page.W.list("panel").length,page.board.contains(T2),page.W.convo.tabs().some(function(t){return t.id==="a";})], [1,0,true,false]);
   var roundTrip=store["cards.convo"];
   boot(store,empty,{convo:true,setup:setup});
@@ -519,104 +519,6 @@ function setup(p) {
   page.dbody.setAttribute("data-tab", "board"); page.W.convo.mirror(); uShows = [];
   var fk2 = await page.W.convo.focusKind("web", true, { url: "https://example.org" });
   check("focusKind new on unified board reveals convo", [typeof fk2, uShows, page.dbody.getAttribute("data-tab"), cvDot(fk2).classList.contains("active")], ["string", ["convo"], "convo", true]);
-
-  // cvCloseDot confirms split tabs holding 2+ closing-guarded cards sequentially (never concurrently), and aborts on cancel.
-  var inFlight = 0, maxConcurrent = 0, promptOrder = [], decisions = [];
-  function flushMicrotasks() { return new Promise(function (r) { setTimeout(r, 0); }); }
-  store = { "cards.convo": convRecord([{ id: "split-terms", root: { axis: "row", ratio: 0.5, a: { card: "t1" }, b: { card: "t2" } } }],
-    [{ id: "t1", kind: "guarded", data: {} }, { id: "t2", kind: "guarded", data: {} }], "split-terms") };
-  boot(store, empty, { convo: true, setup: function (p) {
-    p.W.register("guarded", {
-      open: function (c) { c.title({ icon: "terminal", name: c.id }); },
-      closing: function (c) {
-        inFlight++; if (inFlight > maxConcurrent) maxConcurrent = inFlight;
-        promptOrder.push(c.id);
-        return new Promise(function (resolve) { decisions.push(function (ans) { inFlight--; resolve(ans); }); });
-      }
-    });
-  }});
-  var closeBtn = page.cvDots.querySelector('[data-tab-id="split-terms"]').parentNode.querySelector(".conv-dot-close");
-  closeBtn.fire("click", { stopPropagation: function () {} });
-  await flushMicrotasks();
-  check("cancel stops before second confirm", [promptOrder, maxConcurrent, decisions.length], [["t1"], 1, 1]);
-  decisions.shift()(false);
-  await flushMicrotasks();
-  check("after cancel both guarded cards remain", [promptOrder, page.W.list("guarded").length, page.W.convo.tabs().length], [["t1"], 2, 2]);
-  promptOrder = []; maxConcurrent = 0; decisions = [];
-  closeBtn.fire("click", { stopPropagation: function () {} });
-  await flushMicrotasks();
-  check("confirm-all starts first confirm only", [promptOrder, maxConcurrent, decisions.length], [["t1"], 1, 1]);
-  decisions.shift()(true);
-  await flushMicrotasks();
-  check("confirming first closes it and opens second confirm sequentially", [promptOrder, maxConcurrent, page.W.list("guarded").map(function (c) { return c.id; }), decisions.length], [["t1", "t2"], 1, ["t2"], 1]);
-  decisions.shift()(true);
-  await flushMicrotasks();
-  check("confirming second closes remaining card and removes tab", [page.W.list("guarded").length, page.W.convo.tabs().length, page.W.convo.active()], [0, 1, "main"]);
-
-  // F1: cvCloseDot with terminal.js's real async-"pending" contract: confirming
-  // the first terminal dispatches async close and returns "pending" (never closing
-  // synchronously), then sequentially prompts the second; exited shells also return
-  // "pending" without prompting and continue to the next terminal.
-  var asyncPrompts = [], asyncConfirm = [], asyncPosts = [];
-  store = { "cards.convo": convRecord([{ id: "split-async", root: { axis: "row", ratio: 0.5, a: { card: "at1" }, b: { card: "at2" } } }],
-    [{ id: "at1", kind: "asyncterm", data: { exited: false } }, { id: "at2", kind: "asyncterm", data: { exited: false } }], "split-async") };
-  boot(store, empty, { convo: true, setup: function (p) {
-    p.W.register("asyncterm", {
-      open: function (c) { c.title({ icon: "terminal", name: c.id }); },
-      closing: async function (c) {
-        if (!c.data.exited) {
-          asyncPrompts.push(c.id);
-          var ok = await new Promise(function (resolve) { asyncConfirm.push(resolve); });
-          if (!ok) return false;
-        }
-        asyncPosts.push({ id: c.id, finish: function () { c.close(); } });
-        return "pending";
-      }
-    });
-  }});
-  var asyncCloseBtn = page.cvDots.querySelector('[data-tab-id="split-async"]').parentNode.querySelector(".conv-dot-close");
-  asyncCloseBtn.fire("click", { stopPropagation: function () {} });
-  await flushMicrotasks();
-  check("async confirm starts on first terminal only", [asyncPrompts, asyncConfirm.length, asyncPosts.length], [["at1"], 1, 0]);
-  asyncConfirm.shift()(true);
-  await flushMicrotasks();
-  check("confirming first returns pending (not sync-closed) and prompts second", [asyncPrompts, asyncPosts.map(function (x) { return x.id; }), page.W.list("asyncterm").length, asyncConfirm.length], [["at1", "at2"], ["at1"], 2, 1]);
-  asyncConfirm.shift()(true);
-  await flushMicrotasks();
-  check("confirming second posts both async closes", [asyncPosts.map(function (x) { return x.id; }), page.W.list("asyncterm").length], [["at1", "at2"], 2]);
-  asyncPosts.shift().finish();
-  asyncPosts.shift().finish();
-  await flushMicrotasks();
-  check("daemon close callbacks remove both cards and close tab", [page.W.list("asyncterm").length, page.W.convo.tabs().length, page.W.convo.active()], [0, 1, "main"]);
-
-  // Exited first terminal + running second terminal on split tab.
-  asyncPrompts = []; asyncConfirm = []; asyncPosts = [];
-  store = { "cards.convo": convRecord([{ id: "split-mix", root: { axis: "row", ratio: 0.5, a: { card: "ex1" }, b: { card: "run2" } } }],
-    [{ id: "ex1", kind: "asyncterm", data: { exited: true } }, { id: "run2", kind: "asyncterm", data: { exited: false } }], "split-mix") };
-  boot(store, empty, { convo: true, setup: function (p) {
-    p.W.register("asyncterm", {
-      open: function (c) { c.title({ icon: "terminal", name: c.id }); },
-      closing: async function (c) {
-        if (!c.data.exited) {
-          asyncPrompts.push(c.id);
-          var ok = await new Promise(function (resolve) { asyncConfirm.push(resolve); });
-          if (!ok) return false;
-        }
-        asyncPosts.push({ id: c.id, finish: function () { c.close(); } });
-        return "pending";
-      }
-    });
-  }});
-  var mixCloseBtn = page.cvDots.querySelector('[data-tab-id="split-mix"]').parentNode.querySelector(".conv-dot-close");
-  mixCloseBtn.fire("click", { stopPropagation: function () {} });
-  await flushMicrotasks();
-  check("exited first terminal posts pending and prompts second running terminal", [asyncPosts.map(function (x) { return x.id; }), asyncPrompts, asyncConfirm.length], [["ex1"], ["run2"], 1]);
-  asyncConfirm.shift()(true);
-  await flushMicrotasks();
-  check("confirming second posts both", asyncPosts.map(function (x) { return x.id; }), ["ex1", "run2"]);
-  asyncPosts.shift().finish(); asyncPosts.shift().finish();
-  await flushMicrotasks();
-  check("mixed split closes cleanly", [page.W.list("asyncterm").length, page.W.convo.tabs().length], [0, 1]);
 
   // M1: absent #conv-right-group must never throw in cvMirrorClick / cvDotOf / cvStripKey.
   if (page.cvRight && page.cvRight.parentNode) page.cvRight.parentNode.removeChild(page.cvRight);
