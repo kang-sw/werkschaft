@@ -494,6 +494,9 @@
     "261205-feat-retention-180d-usage-rollup-and-compaction-native-discard": {
       "registered_at": "2026-12-05T10:27:38Z"
     },
+    "261205-feat-rig-studio-code-mode-ws-do-exposure": {
+      "registered_at": "2026-12-05T12:43:31Z"
+    },
     "261205-feat-rig-studio-multiframe-sequence-capture": {
       "registered_at": "2026-12-05T11:48:08Z",
       "lease": {
