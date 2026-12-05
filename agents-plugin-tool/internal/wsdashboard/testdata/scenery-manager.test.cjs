@@ -1,0 +1,183 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const {create} = require('../assets/dashboard-scenery-manager.js');
+
+class El {
+  constructor(tag = 'div') {
+    this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.style = {}; this.hidden = false;
+    this.className = ''; this.listeners = {}; this._html = '';
+    this.classList = {contains:c => this.className.split(' ').includes(c),
+      toggle:(c,on) => {this.className = this.className.split(' ').filter(x => x && x !== c).concat(on ? [c] : []).join(' ');}};
+  }
+  setAttribute(k,v) {this.attrs[k] = String(v);}
+  getAttribute(k) {return this.attrs[k] ?? null;}
+  hasAttribute(k) {return k in this.attrs;}
+  removeAttribute(k) {delete this.attrs[k];}
+  appendChild(el) {if (el.parentNode) el.remove(); this.children.push(el); el.parentNode=this; return el;}
+  insertBefore(el,before) {if (el.parentNode) el.remove(); const i = this.children.indexOf(before); this.children.splice(i < 0 ? this.children.length : i,0,el); el.parentNode=this;}
+  remove() {if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this),1); this.parentNode=null;}
+  addEventListener(k,fn) {(this.listeners[k] ||= []).push(fn);}
+  removeEventListener(k,fn) {this.listeners[k] = (this.listeners[k] || []).filter(x => x !== fn);}
+  fire(k,e={}) {(this.listeners[k] || []).slice().forEach(fn => fn(e));}
+  querySelector() {return null;}
+  contains(el) {return this === el || this.children.some(x => x.contains(el));}
+  get innerHTML() {return this._html;}
+  set innerHTML(v) {this._html=v;}
+}
+function fixture({browser=false,portal=true}={}) {
+  const body = new El('body'), frames = new El(); frames.id = 'frames'; body.appendChild(frames);
+  const doc = new El('document');
+  doc.createElement = tag => new El(tag); doc.documentElement = new El('html'); doc.getElementById = id => id === 'frames' ? frames : null;
+  const win = new El('window'), raf = [], tasks = [], events = [], active = [], presentations = [], pointers = [], weather = [], notices = [];
+  if (browser) {win.requestAnimationFrame = fn => raf.push(fn); win.setTimeout = fn => tasks.push(fn);}
+  win.performance = {now:()=>100}; win.WsJank = {begin:(k,m)=>(events.push(['begin',k,m]),{}), end:()=>events.push(['end']), stage:(...v)=>events.push(['stage',...v])};
+  let mounts=0, imports=0, disposed=0, options, ready=false;
+  const handle = {setActive:v=>active.push(v), setPresentation:v=>presentations.push(v), setPointer:(...p)=>pointers.push(p),
+    applyWeatherState:v=>weather.push(v), dispose:()=>disposed++, reseed:()=>{}, isReady:()=>ready,
+    getInitStats:()=>({maxTaskMs:12, parallelCompile:true, taskCount:2, stages:[{name:'ground',ms:12}]})};
+  const loadScenery = async()=>{imports++; return {mount:o=>(options=o,mounts++,handle)};};
+  const manager = create({window:win,document:doc,portal});
+  function publish(slotId='board-gallery',patch={}) {
+    manager.setPresentation({rid:'r1',slotId,on:true,visible:true,rect:{left:30,top:80,width:600,height:400},
+      clip:{left:50,top:90,width:550,height:360},dockHtml:'',barHtml:'',dropHtml:'',theme:'dark', ...patch},
+      {options:{loadScenery},notify:s=>notices.push(s)});
+  }
+  function resolveReady() {ready=true; options.onReady(handle.getInitStats());}
+  return {manager,doc,win,body,frames,raf,tasks,events,active,presentations,pointers,weather,notices,publish,resolveReady,
+    get options(){return options;}, counts:()=>({mounts,imports,disposed}), portal:()=>body.children.find(e=>e.id==='ws-scenery-portal')};
+}
+const flush = ()=>new Promise(resolve=>setImmediate(resolve));
+
+test('one context and mounted promise survive OFF/ON, swap, handover, hide and overlay yield',async()=>{
+  const f=fixture(); f.publish(); const promise=f.manager.ensureMounted(); await promise; f.resolveReady();
+  assert.equal(f.manager.ensureMounted(),promise);
+  assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0});
+  assert.equal(f.portal().hidden,false);
+  assert.equal(f.body.children[1],f.portal(),'portal follows #frames');
+  assert.deepEqual([f.portal().style.left,f.portal().style.top,f.portal().style.width,f.portal().style.height],['50px','90px','550px','360px']);
+  f.publish('board-gallery',{on:false});
+  assert.equal(f.portal().hidden,true); assert.equal(f.active.at(-1),false);
+  f.publish(); assert.equal(f.portal().hidden,false);
+  f.manager.beginSwap(); assert.equal(f.portal().hidden,true); assert.equal(f.active.at(-1),false);
+  f.publish('board-gallery',{rid:'r2'}); assert.equal(f.portal().hidden,false);
+  f.publish('conv-plus',{rid:'r2'}); assert.equal(f.manager.diagnostics().activeSlot,'conv-plus');
+  f.publish('board-gallery',{rid:'r2',activate:true}); assert.equal(f.manager.diagnostics().activeSlot,'board-gallery');
+  assert.equal(f.notices.at(-1).portalOwner,'board-gallery');
+  f.manager.setOverlayYield(true); assert.equal(f.portal().hidden,true); assert.equal(f.active.at(-1),false);
+  assert.equal(f.notices.at(-1).portalOwner,''); assert.equal(f.notices.at(-1).yielded,true);
+  f.manager.setOverlayYield(false); assert.equal(f.portal().hidden,false);
+  f.doc.hidden=true; f.doc.fire('visibilitychange'); assert.equal(f.active.at(-1),false);
+  f.doc.hidden=false; f.doc.fire('visibilitychange'); assert.equal(f.active.at(-1),true);
+  assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0});
+  f.manager.dispose(); assert.equal(f.counts().disposed,1); assert.equal(f.portal(),undefined);
+});
+
+test('cold mount waits for rAF and a subsequent macrotask, keeping the static fallback until ready',async()=>{
+  const f=fixture({browser:true}); f.publish();
+  const pending=f.manager.ensureMounted();
+  assert.equal(f.counts().mounts,0,'no synchronous mount');
+  await flush(); assert.equal(f.counts().mounts,0,'no promise-microtask mount');
+  assert.equal(f.raf.length,1); f.raf.shift()(); await flush();
+  assert.equal(f.counts().mounts,0,'rAF alone has not mounted');
+  assert.equal(f.tasks.length,1); f.tasks.shift()(); await pending;
+  assert.equal(f.counts().mounts,1); assert.equal(f.portal().hidden,true,'fallback during shader init');
+  assert.equal(f.options.externalPresentation,true); assert.equal(f.options.asyncInit,true);
+  f.options.onInitStage('sky compile',12); f.resolveReady();
+  assert.equal(f.portal().hidden,false);
+  assert.equal(f.events.filter(e=>e[0]==='stage').length,1);
+  const stats=f.manager.getDiagnostics().initStats;
+  assert.deepEqual([stats.maxTaskMs,stats.parallelCompile,stats.taskCount,stats.contextCreations],[12,true,2,1]);
+  assert.deepEqual(stats.stages,[{name:'ground',ms:12}]);
+  f.manager.dispose();
+});
+
+test('genuine context loss keeps the ON presentation and restores without fallback or re-mount',async()=>{
+  const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+  f.options.onContextLost();
+  assert.equal(f.active.at(-1),false); assert.equal(f.portal().hidden,true);
+  assert.equal(f.notices.at(-1).state,'context-lost');
+  assert.equal(f.manager.diagnostics().failed,false);
+  f.options.onContextRestored({maxTaskMs:8,parallelCompile:true,stages:[],taskCount:1});
+  assert.equal(f.active.at(-1),true); assert.equal(f.notices.at(-1).state,'ready');
+  assert.equal(f.portal().hidden,false); assert.equal(f.counts().disposed,0); assert.equal(f.counts().mounts,1);
+  f.options.onFallback('unrecoverable');
+  assert.equal(f.counts().disposed,1); assert.equal(f.portal(),undefined);
+  f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+  assert.equal(f.counts().mounts,2,'manual retry after unrecoverable failure');
+  f.manager.dispose();
+});
+
+test('drag state disables only portal controls; pointers never change rendering activation',async()=>{
+  const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+  const before=f.active.length;
+  f.manager.setPointer(.4,-.2); f.win.fire('blur');
+  assert.deepEqual(f.pointers,[[.4,-.2],[null,null]]); assert.equal(f.active.length,before);
+  f.manager.setDrag(true,'board-gallery','r1');
+  assert.equal(f.portal().hasAttribute('data-bdrag'),true); assert.equal(f.portal().classList.contains('drop'),true);
+  assert.equal(f.presentations.at(-1).dragging,true);
+  f.manager.setDrag(false,'board-gallery','r1'); assert.equal(f.portal().hasAttribute('data-bdrag'),false);
+  const css=fs.readFileSync(require.resolve('../assets/dashboard-gallery-launch.css'),'utf8');
+  assert.match(css,/#ws-scenery-portal, #ws-scenery-portal \.gl-wrap, #ws-scenery-portal \.gl-scenery-bg, #ws-scenery-portal \.gl-scenery-canvas, #ws-scenery-portal \.gl-drop \{ pointer-events: none; \}/);
+  assert.match(css,/#ws-scenery-portal \.gl-dock, #ws-scenery-portal \.gl-scenery-bar \{ pointer-events: auto; \}/);
+  assert.match(css,/#ws-scenery-portal\[data-bdrag\] \.gl-dock,[^}]*pointer-events: none/);
+  f.manager.dispose();
+});
+
+test('shell contract validates scenery payloads and rejects malformed coordinates and actions',()=>{
+  const window={}; vm.runInNewContext(fs.readFileSync(require.resolve('../assets/shell.js'),'utf8'),{window});
+  const message=window.WsShell.message;
+  const pointer={wsShell:'scenery',rid:'r1',slotId:'conv-plus',op:'pointer',payload:{nx:.3,ny:0}};
+  assert.ok(message(pointer));
+  assert.equal(message({...pointer,payload:{nx:Infinity,ny:0}}),null);
+  assert.equal(message({...pointer,payload:{nx:2,ny:0}}),null);
+  assert.equal(message({...pointer,slotId:'../bad'}),null);
+  assert.equal(message({...pointer,op:'dispose'}),null);
+  assert.ok(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'form-input',form:'web',value:'https://example.com'}}));
+  assert.equal(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'eval'}}),null);
+  assert.equal(message({wsShell:'layout',pincol:false,dim:0,toastOverlap:'true'}),null);
+});
+
+test('shell presentation clips frame coordinates and ignores inactive, stale and swapping frames',()=>{
+  const src=fs.readFileSync(require.resolve('../assets/dashboard-shell-host.js'),'utf8');
+  const start=src.indexOf('  function shSceneryMessage('), end=src.indexOf('  if (shell && window.MutationObserver)',start);
+  const calls=[], sends=[], root={getAttribute:()=>'/s/scenery.mjs'}, doc={querySelector:()=>null};
+  const manager={setPresentation:(...v)=>calls.push(v),setOverlayYield:v=>calls.push(['yield',v])};
+  const window={WsSceneryManager:manager,innerWidth:900,innerHeight:700};
+  const ent={f:{rid:'r1'},loaded:true,el:{getBoundingClientRect:()=>({left:10,top:20,right:810,bottom:620})}};
+  const ctx={window,doc,root,shell:true,shOn:ent,wsT:k=>k,shSend:(...v)=>sends.push(v)};
+  vm.createContext(ctx); vm.runInContext(src.slice(start,end),ctx);
+  const m={rid:'r1',slotId:'board-gallery',op:'presentation',payload:{on:true,visible:true,rect:{left:0,top:0,width:800,height:600},clip:{left:750,top:550,width:100,height:100}}};
+  ctx.shSceneryMessage({...ent},m); ctx.shSceneryMessage(ent,{...m,rid:'old'});
+  ent.swapping='r1'; ctx.shSceneryMessage(ent,m); ent.swapping=null;
+  assert.equal(calls.length,0);
+  ctx.shSceneryMessage(ent,m); assert.equal(calls.length,1);
+  assert.deepEqual({...calls[0][0].rect},{left:10,top:20,width:800,height:600});
+  assert.deepEqual({...calls[0][0].clip},{left:760,top:570,width:50,height:50});
+  calls[0][1].action({action:'toggle'}); assert.equal(sends.at(-1)[1],'scenery-action');
+  ent.f.rid='next'; calls[0][1].action({action:'toggle'}); assert.equal(sends.length,1);
+  ent.dim=.5; ctx.shSceneryYield(ent); assert.equal(calls.at(-1)[1],true);
+  ent.dim=0; ent.toastOverlap=true; ctx.shSceneryYield(ent); assert.equal(calls.at(-1)[1],true);
+  ent.toastOverlap=false; ctx.shSceneryYield(ent); assert.equal(calls.at(-1)[1],false);
+});
+
+test('standalone launchers hand over one retained canvas within their own document',async()=>{
+  const f=fixture({portal:false}), board=new El(), conv=new El();
+  f.body.appendChild(board); f.body.appendChild(conv);
+  const state={rid:'',on:true,visible:true,rect:{left:0,top:0,width:600,height:400},theme:'dark'};
+  // Use the cached loader configured by the first presentation.
+  f.publish('board-gallery',{rid:''});
+  f.manager.setPresentation({...state,slotId:'board-gallery'},{host:board});
+  await f.manager.ensureMounted(); f.resolveReady();
+  const bg=board.children[0], canvas=bg.children[0];
+  f.manager.setPresentation({...state,slotId:'conv-plus'},{host:conv});
+  assert.equal(board.children.length,0); assert.equal(conv.children[0],bg); assert.equal(bg.children[0],canvas);
+  f.manager.setPresentation({...state,slotId:'conv-plus',on:false});
+  assert.equal(board.children[0],bg,'visible board reclaims the renderer');
+  assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0});
+  f.manager.setPresentation({...state,slotId:'board-gallery',on:false});
+  assert.equal(f.active.at(-1),false); assert.equal(bg.hidden,true);
+  f.manager.dispose(); assert.equal(f.counts().disposed,1);
+});

@@ -1,0 +1,294 @@
+// One renderer per owning document. Session frames publish presentation only.
+;(function () {
+  function create(env) {
+    var W = env.window, D = env.document, shellPortal = !!env.portal;
+    var slots = new Map(), sequence = 0, selected = null, modulePromise = null, mountedPromise = null, handle = null;
+    var portal = null, surface = null, bg = null, wrap = null, localParent = null, mountOptions = {};
+    var active = true, swapping = false, yielded = false, ready = false, lost = false, failed = false, dead = false;
+    var pendingFocus = null;
+    var contextCreations = 0, mountCount = 0, generation = 0, lastNotice = "", coldSpan = null, stats = null;
+    function element(tag, cls) { var e = D.createElement(tag); e.className = cls; return e; }
+    function attr(e, name, value) { if (value) e.setAttribute(name, ""); else e.removeAttribute(name); }
+    function jank() { return W && W.WsJank || (typeof WsJank !== "undefined" ? WsJank : null); }
+    function finishSpan() { var j = jank(); if (coldSpan && j) j.end(coldSpan, { count: contextCreations }); coldSpan = null; }
+    function initStats() {
+      var v = handle && handle.getInitStats ? handle.getInitStats() : stats;
+      return Object.assign({ maxTaskMs: 0, parallelCompile: false, stages: [], taskCount: 0 }, v, { ready:ready, failed:failed, contextLost:lost, contextCreations:contextCreations });
+    }
+    function visible() { return !!(selected && selected.on && selected.visible && active && !swapping && !yielded && ready && !lost && !failed && !dead && !D.hidden); }
+    function diagnostics() {
+      return {contextCreations: contextCreations, mountCount: mountCount, ready: ready, active: visible(),
+        contextLost: lost, failed: failed, portalVisible: visible(), portalYielded: yielded,
+        activeSlot: selected && selected.slotId || null, activeRid: selected && selected.rid || null,
+        initStats: initStats(), suspended: !visible()};
+    }
+    function notify() {
+      var state = {state: lost ? "context-lost" : failed ? "fallback" : ready ? "ready" : "loading",
+        portalOwner: visible() && selected ? selected.slotId : "", ready: ready, contextLost: lost,
+        yielded: yielded, seed: bg && bg.getAttribute("data-scenery-seed"),
+        archetype: bg && bg.getAttribute("data-scenery-archetype")};
+      var key = JSON.stringify(state);
+      if (key === lastNotice) return;
+      lastNotice = key;
+      slots.forEach(function (s) { if (s.notify) s.notify(Object.assign({slotId:s.slotId, rid:s.rid}, state)); });
+    }
+    function action(payload) {
+      if (!selected || !visible() || selected.dragging || selected.dropOver) return;
+      if (payload.action === "form-submit" || payload.action === "form-cancel") pendingFocus = payload;
+      if (selected.action) selected.action(Object.assign({rid:selected.rid, slotId:selected.slotId}, payload));
+    }
+    function formOf(el) { return el.closest(".gl-files-form") ? "files" : "web"; }
+    function bindPortal() {
+      portal.addEventListener("click", function (e) {
+        var el = e.target.closest("button, a");
+        if (!el || !portal.contains(el)) return;
+        e.preventDefault();
+        if (el.disabled) return;
+        if (el.classList.contains("gl-scenery-toggle")) action({action:"toggle"});
+        else if (el.classList.contains("gl-scenery-reseed")) action({action:"reseed"});
+        else if (el.classList.contains("gl-weather-hint")) action({action:"weather-hint"});
+        else if (el.classList.contains("gl-target-btn")) action({action:"target", target:el.getAttribute("data-target")});
+        else if (el.classList.contains("gl-go")) action({action:"form-submit", form:formOf(el)});
+        else if (el.hasAttribute("data-tool")) action({action:"launch", tool:el.getAttribute("data-tool")});
+      });
+      portal.addEventListener("input", function (e) {
+        if (e.target.matches(".gl-in")) action({action:"form-input", form:formOf(e.target), value:e.target.value});
+      });
+      portal.addEventListener("keydown", function (e) {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.target.matches(".gl-in") && (e.key === "Enter" || e.key === "Escape")) {
+          e.preventDefault(); e.stopPropagation();
+          action({action:e.key === "Enter" ? "form-submit" : "form-cancel", form:formOf(e.target), value:e.target.value});
+        } else if (e.target.matches(".gl-target-btn") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          e.preventDefault(); action({action:"target", target:e.target.getAttribute("data-target") === "global" ? "session" : "global"});
+        }
+      });
+      portal.addEventListener("dragover", function () { if (selected) setDrag(true,selected.slotId,selected.rid); });
+
+      ["pointerdown", "focusin"].forEach(function (name) {
+        portal.addEventListener(name, function () { if (selected) selected.order = ++sequence; });
+      });
+    }
+    function makeBackground() {
+      if (bg) return;
+      bg = element("div", "gl-scenery-bg"); bg.setAttribute("aria-hidden", "true");
+      var canvas = element("canvas", "gl-scenery-canvas"); canvas.setAttribute("aria-hidden", "true"); bg.appendChild(canvas);
+      if (shellPortal) {
+        portal = element("div", "gal-plus"); portal.id = "ws-scenery-portal"; portal.hidden = true;
+        portal.setAttribute("data-scenery", ""); portal.setAttribute("data-active", "");
+        surface = element("div", "gal-plus ws-scenery-surface");
+        surface.setAttribute("data-scenery", ""); surface.setAttribute("data-active", "");
+        wrap = element("div", "gl-wrap"); surface.appendChild(bg); surface.appendChild(wrap); portal.appendChild(surface);
+        var frames = D.getElementById("frames"); frames.parentNode.insertBefore(portal, frames.nextSibling);
+        bindPortal();
+      }
+    }
+    // rAF runs before paint; a subsequent task lets that paint complete before WebGL acquisition.
+    function afterPaint() {
+      if (!W || !W.requestAnimationFrame) return Promise.resolve();
+      return new Promise(function (resolve) {
+        W.requestAnimationFrame(function () {
+          if (W.MessageChannel) {
+            var channel = new W.MessageChannel();
+            channel.port1.onmessage = function () { channel.port1.close(); channel.port2.close(); resolve(); };
+            channel.port2.postMessage(null);
+          } else W.setTimeout(resolve, 0);
+        });
+      });
+    }
+    function removeSurface() {
+      if (portal) portal.remove();
+      else if (bg) {
+        if (bg.remove) bg.remove();
+        else if (localParent && localParent.children) localParent.children.splice(localParent.children.indexOf(bg), 1);
+      }
+      portal = surface = wrap = bg = localParent = null;
+    }
+    function fail(reason) {
+      failed = true; ready = false; lost = false; generation++; finishSpan();
+      slots.forEach(function (s) {s.on = false;}); selected = null;
+      if (handle) handle.dispose(); handle = null; mountedPromise = null; modulePromise = null;
+      sync(); removeSurface(); notify();
+      slots.forEach(function (s) { if (s.fallback) s.fallback(reason); });
+    }
+    function ensureMounted(opts) {
+      if (dead) return Promise.resolve(null);
+      mountOptions = Object.assign({}, mountOptions, opts);
+      if (mountedPromise) return mountedPromise;
+      makeBackground(); failed = false;
+      var epoch = ++generation, options = mountOptions;
+      if (!modulePromise) modulePromise = Promise.resolve().then(function () {
+        return options.loadScenery ? options.loadScenery(options.url) : import(options.url);
+      });
+      mountedPromise = modulePromise.then(function (mod) {
+        return afterPaint().then(function () {
+          if (dead || epoch !== generation) return null;
+          if (!mod || typeof mod.mount !== "function") throw new Error("scenery-module-unavailable");
+          var j = jank(); if (j) coldSpan = j.begin("scenery", {op:"cold mount", event:options.reason || "launcher"});
+          mountCount++; contextCreations++;
+          var mounted = mod.mount({host:bg, t:options.t, reduced:!!(W && W.matchMedia && W.matchMedia("(prefers-reduced-motion: reduce)").matches),
+            externalPresentation:true, asyncInit:true,
+            onInitStage:function (stage, ms) {
+              if (epoch !== generation || dead) return;
+              var j = jank(), now = W && W.performance ? W.performance.now() : 0;
+              if (j && j.stage) j.stage("scenery", {op:stage, count:contextCreations}, now - ms, ms);
+            },
+            onReady:function (value) { if (epoch !== generation || dead) return; stats = value; ready = true; lost = false; finishSpan(); sync(); },
+            onContextLost:function () { if (epoch !== generation || dead) return; lost = true; ready = false; sync(); },
+            onContextRestored:function (value) { if (epoch !== generation || dead) return; stats = value; lost = false; ready = true; sync(); },
+            onFallback:function (reason) {if (epoch === generation && !dead) fail(reason);}});
+          // A synchronous init refusal may have already invalidated this generation.
+          if (!mounted) throw new Error("scenery-mount-failed");
+          if (dead || epoch !== generation) { mounted.dispose(); return null; }
+          handle = mounted;
+          if (!mounted.isReady || mounted.isReady()) ready = true;
+          if (selected && Object.prototype.hasOwnProperty.call(selected, "weather")) handle.applyWeatherState(selected.weather);
+          sync(); return handle;
+        });
+      }).catch(function (error) { if (epoch === generation && !dead) fail(error.message); return null; });
+      return mountedPromise;
+    }
+    function mirror() {
+      if (!portal || !selected) return;
+      var s = selected, r = s.rect, c = s.clip || r;
+      Object.assign(portal.style, {left:c.left+"px", top:c.top+"px", width:c.width+"px", height:c.height+"px"});
+      Object.assign(surface.style, {left:(r.left-c.left)+"px", top:(r.top-c.top)+"px", width:r.width+"px", height:r.height+"px"});
+      [portal, surface].forEach(function (el) {
+        el.setAttribute("data-theme", s.theme || "dark");
+        attr(el, "data-chip-above", s.chipAbove); attr(el, "data-launch", s.launch);
+        attr(el, "data-scenery-paused", !visible()); attr(el, "data-bdrag", s.dragging);
+        el.classList.toggle("drop", !!(s.dropOver || s.dragging));
+      });
+      var html = (s.dockHtml || "") + (s.barHtml || "") + (s.dropHtml || "");
+      var replaced = surface._slot !== s.slotId || surface._html !== html;
+      var focused = D.activeElement && wrap.contains(D.activeElement) && D.activeElement.matches(".gl-in") ? formOf(D.activeElement) : null;
+      if (replaced) {
+        // Keep portal ids distinct from shell-owned controls and session form ids.
+        wrap.innerHTML = html.replace(/\bid="([^"]*)"/g, 'id="ws-scenery-$1"').replace(/aria-controls="([^"]*)"/g, 'aria-controls="ws-scenery-$1"');
+        surface._html = html; surface._slot = s.slotId;
+      }
+      ["web", "files"].forEach(function (kind) {
+        var input = wrap.querySelector(kind === "files" ? ".gl-files-form .gl-in" : ".gl-form:not(.gl-files-form) .gl-in");
+        if (input && (replaced || D.activeElement !== input)) input.value = s[kind + "Value"] || "";
+      });
+      var openForm = wrap.querySelector(".gl-form:not([hidden]) .gl-in");
+      if (openForm && (focused || !surface._formOpen || pendingFocus)) openForm.focus({preventScroll:true});
+      if (pendingFocus && pendingFocus.action === "form-cancel") {
+        var button = wrap.querySelector('[data-tool="' + pendingFocus.form + '"]');
+        if (button) button.focus({preventScroll:true});
+      }
+      surface._formOpen = !!openForm; pendingFocus = null;
+    }
+
+    function sync() {
+      var live = visible();
+      if (handle) {
+        if (!live) handle.setActive(false);
+        if (selected && handle.setPresentation) handle.setPresentation({visible:live, width:selected.rect.width, height:selected.rect.height,
+          theme:selected.theme, dragging:!!(selected.dragging || selected.dropOver), paused:!live});
+        if (live) handle.setActive(true);
+      }
+      if (shellPortal) { mirror(); if (portal) portal.hidden = !live; }
+      else if (bg) {
+        if (selected && selected.host && localParent !== selected.host) {
+          if (localParent && !bg.parentNode && localParent.children) localParent.children.splice(localParent.children.indexOf(bg), 1);
+          localParent = selected.host;
+          selected.host.insertBefore ? selected.host.insertBefore(bg, selected.host.firstChild || selected.host.children[0] || null) : selected.host.appendChild(bg);
+        }
+        bg.hidden = !live;
+      }
+      notify();
+    }
+    function choose() {
+      var previous = selected;
+      selected = null;
+      slots.forEach(function (s) { if (s.visible && s.on && (!selected || s.order > selected.order)) selected = s; });
+      if ((selected && selected.slotId) !== (previous && previous.slotId) || (selected && selected.rid) !== (previous && previous.rid)) {
+        lastNotice = "";
+        if (handle) handle.setActive(false);
+        if (selected && handle && handle.applyWeatherState) handle.applyWeatherState(selected.weather || null);
+      }
+      if (selected) ensureMounted(selected.options || {});
+      sync();
+    }
+    function setPresentation(state, opts) {
+      if (dead) return;
+      var key = state.rid + ":" + state.slotId, old = slots.get(key);
+      var next = Object.assign({}, old, state, opts);
+      next.order = old ? old.order : 0;
+      if (state.activate || state.visible && (!old || !old.visible) || state.on && (!old || !old.on)) next.order = ++sequence;
+      slots.set(key, next); swapping = false; choose();
+    }
+    function unregister(rid, slotId) { slots.delete(rid + ":" + slotId); choose(); }
+    function beginSwap() { swapping = true; slots.clear(); selected = null; lastNotice = ""; sync(); }
+    function setWeatherState(payload, slotId, rid) {
+      var s = slots.get((rid || "") + ":" + slotId);
+      if (!s) return;
+      s.weather = payload;
+      if (s === selected && handle) { handle.applyWeatherState(payload); notify(); }
+    }
+    function setPointer(nx, ny) { if (handle && handle.setPointer) handle.setPointer(nx, ny); }
+    function pointer(e) {
+      if (!selected || !selected.rect) return;
+      var r = selected.rect;
+      if (e.clientX < r.left || e.clientX > r.left+r.width || e.clientY < r.top || e.clientY > r.top+r.height) setPointer(null, null);
+      else setPointer((e.clientX-r.left)/r.width*2-1, 1-(e.clientY-r.top)/r.height*2);
+    }
+    function setDrag(value, slotId, rid) {
+      var s = slots.get((rid || "") + ":" + slotId);
+      if (s) {s.dragging = !!value; sync();}
+    }
+    function finishDrag() {if (selected) setDrag(false,selected.slotId,selected.rid);}
+    function resetPointer() { setPointer(null, null); }
+    function visibility() { sync(); }
+    function dispose() {
+      if (dead) return; dead = true; generation++; ready = false; finishSpan();
+      if (handle) handle.dispose(); handle = null; mountedPromise = modulePromise = null;
+      slots.clear(); removeSurface();
+      selected = null;
+      if (W && W.removeEventListener) { W.removeEventListener("pagehide", dispose); W.removeEventListener("blur", resetPointer); }
+      if (D.removeEventListener) { D.removeEventListener("visibilitychange", visibility); D.removeEventListener("pointermove", pointer); D.removeEventListener("pointerleave", resetPointer); D.removeEventListener("dragend", finishDrag); D.removeEventListener("drop", finishDrag); }
+    }
+    if (W && W.addEventListener) { W.addEventListener("pagehide", dispose); W.addEventListener("blur", resetPointer); }
+    if (D.addEventListener) { D.addEventListener("visibilitychange", visibility); D.addEventListener("pointermove", pointer); D.addEventListener("pointerleave", resetPointer); D.addEventListener("dragend", finishDrag); D.addEventListener("drop", finishDrag); }
+    return {ensureMounted:ensureMounted, setPresentation:setPresentation, setActive:function (v) {active = !!v; sync();},
+      setWeatherState:setWeatherState, setPointer:setPointer, setDrag:setDrag, reseed:function () {if (handle) {handle.reseed(); notify();}},
+      beginSwap:beginSwap, unregister:unregister, setOverlayYield:function (v) {yielded = !!v; sync();},
+      dispose:dispose, getDiagnostics:diagnostics, diagnostics:diagnostics};
+  }
+  var W = typeof window !== "undefined" ? window : null, D = typeof document !== "undefined" ? document : null;
+  var api = {create:create};
+  if (W && D && !(typeof module !== "undefined" && module.exports)) {
+    api = create({window:W, document:D, portal:D.documentElement.hasAttribute("data-shell")});
+    api.create = create; W.WsSceneryManager = api;
+  }
+
+  if (W && D && D.documentElement.hasAttribute("data-frame") && W.parent && W.parent !== W) {
+    var supported = false;
+    try { supported = !!(W.parent.WsSceneryManager && W.parent.document.documentElement.hasAttribute("data-shell")); } catch (_) {}
+    if (supported) {
+      var clients = new Map();
+      W.WsShellBridgeScenery = {
+        attach:function (slotId, receive, action, refresh) {
+          var client = {receive:receive, action:action, refresh:refresh}; clients.set(slotId, client);
+          function send(op, payload) {
+            W.parent.postMessage(Object.assign({wsShell:"scenery", rid:D.documentElement.getAttribute("data-rid") || "", slotId:slotId, op:op, payload:payload || {} }), W.location.origin);
+          }
+          return {send:send, drop:function () {send("unregister"); if (clients.get(slotId) === client) clients.delete(slotId);}};
+        }
+      };
+      W.addEventListener("message", function (e) {
+        if (e.source !== W.parent || e.origin !== W.location.origin || !W.WsShell) return;
+        var m = W.WsShell.message(e.data);
+        if (m && (m.wsShell === "sync" || m.wsShell === "shown" && m.shown)) {
+          clients.forEach(function (c) {c.refresh();}); return;
+        }
+        if (!m || m.rid !== (D.documentElement.getAttribute("data-rid") || "")) return;
+        var c = clients.get(m.slotId);
+        if (c && m.wsShell === "scenery-state") c.receive(m.payload);
+        else if (c && m.wsShell === "scenery-action") c.action(m.payload);
+      });
+    }
+  }
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})();
