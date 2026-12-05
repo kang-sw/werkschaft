@@ -534,7 +534,17 @@
       }
     },
     "261205-feat-two-bone-ik-continuity-and-deterministic-hysteresis": {
-      "registered_at": "2026-12-05T12:54:57Z"
+      "registered_at": "2026-12-05T12:54:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T13:25:57Z",
+        "impl": {
+          "branch": "impl/develop/twins-comma-santa"
+        }
+      }
     },
     "261205-feat-unified-composer-harness-model-popover": {
       "registered_at": "2026-12-05T12:51:23Z"
