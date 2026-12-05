@@ -420,7 +420,7 @@
     var act = doc.activeElement;
     if (!act || !root || !root.contains || !root.contains(act)) return null;
     var info = null;
-    if (act.matches && act.matches(".bpc-pending-pill[data-bpc-key], .tnote-toggle[data-topic], .note-toggle[data-bpc-key]")) {
+    if (act.matches && act.matches(".bpc-pending-pill[data-bpc-key], .tnote-toggle[data-bpc-key], .tnote-toggle[data-topic], .note-toggle[data-bpc-key]")) {
       info = { kind: "board-note", key: act.getAttribute("data-bpc-key") || "topic:" + act.getAttribute("data-topic"), pill: act.matches(".bpc-pending-pill") };
     } else {
       var item = act.closest && act.closest(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
@@ -452,7 +452,7 @@
     if (!root || !info) return;
     var el = null;
     if (info.kind === "board-note") {
-      var candidates = q(".bpc-pending-pill[data-bpc-key], .tnote-toggle[data-topic], .note-toggle[data-bpc-key]", root).filter(function (n) {
+      var candidates = q(".bpc-pending-pill[data-bpc-key], .tnote-toggle[data-bpc-key], .tnote-toggle[data-topic], .note-toggle[data-bpc-key]", root).filter(function (n) {
         return (n.getAttribute("data-bpc-key") || "topic:" + n.getAttribute("data-topic")) === info.key;
       });
       el = candidates.filter(function (n) { return n.matches(".bpc-pending-pill") === info.pill; })[0] || candidates[0] || null;

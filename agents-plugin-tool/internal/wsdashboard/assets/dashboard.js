@@ -768,6 +768,14 @@
   // acknowledgements carry over by item number to the items still on the new
   // board, and the whiteboard form script rebuilds the reply line from them.
   function pickKey(b) { return (b.getAttribute("data-opt") || "") + "|" + (b.getAttribute("data-v") || ""); }
+  function triggerTopic(el) {
+    var topic = el.getAttribute("data-topic");
+    if (topic) return topic;
+    var key = el.getAttribute("data-bpc-key") || "";
+    if (key.indexOf("topic:") === 0) return key.slice(6);
+    var sec = el.closest && el.closest("section.topic[data-topic]");
+    return sec ? sec.getAttribute("data-topic") : "";
+  }
   function readAnswers(el) {
     var out = {}, notes = window.WsBoardNotes;
     q(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]", el).forEach(function (item) {
@@ -785,8 +793,8 @@
       if (s.pick || s.note || s.checked || s.no) out[id] = s;
     });
     // Topic notes keep the existing answer-map namespace for old drafts.
-    q(".tnote-toggle[data-topic]", el).forEach(function (trigger) {
-      var topic = trigger.getAttribute("data-topic"), note = notes && notes.get("topic:" + topic);
+    q(".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]", el).forEach(function (trigger) {
+      var topic = triggerTopic(trigger), note = topic && notes && notes.get("topic:" + topic);
       if (!note || !note.text) return;
       var saved = { note: note.text };
       if (note.capsules && note.capsules.length) saved.capsules = note.capsules;
@@ -824,8 +832,8 @@
           hints[id] = { openEl: item, skipVirtual: true };
         }
       });
-      q(".tnote-toggle[data-topic]", el).forEach(function (trigger) {
-        var topic = trigger.getAttribute("data-topic"), s = saved["t:" + topic];
+      q(".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]", el).forEach(function (trigger) {
+        var topic = triggerTopic(trigger), s = topic && saved["t:" + topic];
         if (notes && s) notes.set("topic:" + topic, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput });
       });
       if (notes) notes.syncPills(el);
