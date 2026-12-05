@@ -811,8 +811,8 @@ func normalizeVoicePrimaryLanguage(raw string) string {
 		terms []string
 	}{
 		{"en", []string{"en", "english", "inglés", "ingles", "anglais", "inglese", "englisch", "英語", "英语", "英文"}},
-		{"ko", []string{"ko", "korean", "한국어", "한국어"}},
-		{"ja", []string{"ja", "japanese", "日本語", "japonais", "japonês", "japonês"}},
+		{"ko", []string{"ko", "korean", "한국어"}},
+		{"ja", []string{"ja", "japanese", "日本語", "japonais", "japonês"}},
 		{"zh", []string{"zh", "chinese", "中文", "汉语", "漢語"}},
 		{"de", []string{"de", "german", "deutsch", "allemand", "alemão"}},
 		{"es", []string{"es", "spanish", "español", "espagnol", "spagnolo", "spanisch"}},

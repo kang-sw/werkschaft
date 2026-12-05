@@ -19,6 +19,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
 const (
@@ -461,6 +462,101 @@ func TestVoiceTranscribeSmartDefaultUsesWorkflowBeforeEnglishFallback(t *testing
 	}
 	if !reflect.DeepEqual(gotLanguage, []string{"en"}) {
 		t.Fatalf("explicit English UI language=%v, want [en]", gotLanguage)
+	}
+}
+
+func TestVoiceTranscribeSmartDefaultUsesActiveUILocale(t *testing.T) {
+	var gotLanguages, gotLanguage []string
+	var gotModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotLanguages, gotLanguage = nil, nil
+		gotModel = ""
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		for {
+			part, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			data, _ := io.ReadAll(part)
+			switch part.FormName() {
+			case "model":
+				gotModel = string(data)
+			case "languages":
+				gotLanguages = append(gotLanguages, string(data))
+			case "language":
+				gotLanguage = append(gotLanguage, string(data))
+			}
+		}
+		if gotModel == "gpt-transcribe" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"transcript.text.done\",\"text\":\"ok\"}\n\ndata: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"ok"}`)
+	}))
+	defer srv.Close()
+
+	d := authFixture(t)
+	store := wscred.NewStore(filepath.Join(t.TempDir(), "auth", wscred.FileName))
+	if _, err := store.Apply(wscred.Change{Op: wscred.OpSet, Provider: wscred.ProviderOpenAIAPI, APIKey: wscred.NewSecret(voiceFixtureOpenAIKey)}); err != nil {
+		t.Fatal(err)
+	}
+	d.credentials = store
+	d.voiceBaseURLs = map[wscred.ProviderID]string{wscred.ProviderOpenAIAPI: srv.URL}
+	d.voiceConfig = func() voiceSettings {
+		return voiceSettings{Backend: "openai_api", WorkflowLang: "ko"}
+	}
+
+	cases := []struct {
+		name, cookie, accept string
+		wantLanguages        []string
+		wantLanguage         []string
+		wantMatched          bool
+	}{
+		{"Japanese cookie", "ja", "", []string{"ja", "en"}, []string{"ja"}, true},
+		{"English cookie", "en", "", []string{"en"}, []string{"en"}, true},
+		{"Japanese browser", "", "ja-JP,en;q=0.8", []string{"ja", "en"}, []string{"ja"}, true},
+		{"English browser", "", "en-US", []string{"en"}, []string{"en"}, true},
+		{"unsupported browser falls back to workflow", "", "sv-SE", []string{"ko", "en"}, []string{"ko"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, model := range []string{"gpt-transcribe", "gpt-4o-transcribe"} {
+				req := voiceMultipartRequest(t, voicePrefix+"transcribe", map[string]string{
+					"backend": "openai_api",
+					"model":   model,
+				}, "clip.wav", "audio/wav", []byte("RIFF"))
+				req.AddCookie(authCookie(t, d))
+				if tc.cookie != "" {
+					req.AddCookie(&http.Cookie{Name: wsi18n.CookieName, Value: tc.cookie})
+				}
+				if tc.accept != "" {
+					req.Header.Set("Accept-Language", tc.accept)
+				}
+				if _, _, matched := requestLangWithMatch(req); matched != tc.wantMatched {
+					t.Fatalf("requestLangWithMatch(%q, %q) matched=%t, want %t", tc.cookie, tc.accept, matched, tc.wantMatched)
+				}
+				w := authServe(d, req)
+				if w.Code != http.StatusOK {
+					t.Fatalf("%s status=%d body=%s", model, w.Code, w.Body.String())
+				}
+				if model == "gpt-transcribe" && !reflect.DeepEqual(gotLanguages, tc.wantLanguages) {
+					t.Fatalf("%s languages=%v, want %v", model, gotLanguages, tc.wantLanguages)
+				}
+				if model == "gpt-4o-transcribe" && !reflect.DeepEqual(gotLanguage, tc.wantLanguage) {
+					t.Fatalf("%s language=%v, want %v", model, gotLanguage, tc.wantLanguage)
+				}
+			}
+		})
 	}
 }
 

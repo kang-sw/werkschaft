@@ -96,6 +96,29 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestResolveWithMatch(t *testing.T) {
+	cases := []struct {
+		name, cookie, accept, want string
+		matched                    bool
+	}{
+		{"supported cookie Japanese", "ja", "en-US", "ja", true},
+		{"supported cookie English", "en", "ja-JP", "en", true},
+		{"supported Japanese browser", "", "ja-JP,en;q=0.8", "ja", true},
+		{"supported English browser", "", "en-US", "en", true},
+		{"unsupported cookie", "sv-SE", "", "en", false},
+		{"unsupported browser", "", "sv-SE", "en", false},
+		{"empty inputs", "", "", "en", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, matched := ResolveWithMatch(tc.cookie, tc.accept)
+			if got != tc.want || matched != tc.matched {
+				t.Fatalf("ResolveWithMatch(%q, %q) = (%q, %t), want (%q, %t)", tc.cookie, tc.accept, got, matched, tc.want, tc.matched)
+			}
+		})
+	}
+}
+
 func TestClientTableHoldsOnlyClientKeysWithEnglishFallback(t *testing.T) {
 	const key = ClientPrefix + "test.only.english"
 	tables[Default][key] = "x"
