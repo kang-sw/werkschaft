@@ -5790,6 +5790,7 @@
   "js.usage.stale": "已過時",
   "js.usage.stale_min": "{0}分鐘前 · 延遲",
   "js.usage.sub_progress": "視窗進度 % → 用量 %",
+  "js.usage.sub_progress_7d": "本地午夜 7D 進度 → 用量 %",
   "js.usage.sub_timeline": "實際時間 · 重置甘特",
   "js.usage.switch_boundary": "於下次壓縮或 /clear 時套用",
   "js.usage.switch_confirm": "將 {0} 套用至 {1}：",

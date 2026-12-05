@@ -5790,6 +5790,7 @@
   "js.usage.stale": "stale",
   "js.usage.stale_min": "{0}m ago · stale",
   "js.usage.sub_progress": "elapsed % → usage %",
+  "js.usage.sub_progress_7d": "local-midnight 7D pace → usage %",
   "js.usage.sub_timeline": "wall-clock · reset Gantt",
   "js.usage.switch_boundary": "At next compaction or /clear",
   "js.usage.switch_confirm": "Apply {0} to {1}:",

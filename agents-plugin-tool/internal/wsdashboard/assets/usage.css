@@ -180,6 +180,7 @@
 .usage-point { stroke: var(--wb-card); stroke-width: 1.5; }
 .usage-point-current { stroke-width: 1.6; }
 .up-wash { fill: var(--wb-fail); opacity: .06; }
+.usage-pace-corridor { fill: color-mix(in srgb, var(--wb-primary) 11%, transparent); opacity: .55; }
 .up-fut { fill: var(--wb-fg); opacity: .035; }
 .up-clayer-focus { opacity: 0; }
 .up-clayer-focus.is-focus { opacity: 1; }

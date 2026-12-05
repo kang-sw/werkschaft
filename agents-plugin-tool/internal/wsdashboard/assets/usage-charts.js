@@ -59,6 +59,7 @@
     }
     function buildSeriesFromWindow(def, entry, w, history, now, extra) {
       var geom = trend(entry, w, history);
+      var progressAxis = w.kind === "seven_day" && geom.knownReset ? sevenDayProgressAxis(geom.start, geom.reset) : null;
       var at = geom.at, old = stale(at, now), noRecent = unreported(at, now);
       var dur = DUR[w.kind] || 7 * 86400000;
       var elapsedNow = geom.knownReset ? Math.max(0, Math.min(1, (now - geom.start) / dur)) : null;
@@ -82,7 +83,9 @@
         points: geom.points, runs: runs,
         slotId: extra && extra.slotId || "",
         slotLabel: extra && extra.slotLabel || "",
-        isPreview: !!(extra && extra.isPreview)
+        isPreview: !!(extra && extra.isPreview),
+        progressAxis: progressAxis,
+        offsetDays: progressAxis ? progressAxis.offsetDays : null
       };
     }
     function activeSeries(def, kind, now) {
@@ -339,7 +342,8 @@
     // ---- Mode A: Normalized Progress % (x = window elapsed %, y = usage %) ----
     function drawModeA(kind, W, list, previewItems, now) {
       var H = 210, x0 = 30, x1 = W - 46, y0 = 14, y1 = H - 24;
-      var X = function (e) { return x0 + Math.max(0, Math.min(1, e)) * (x1 - x0); };
+      var isSevenDay = kind === "seven_day", axisDays = isSevenDay ? 8 : 1;
+      var X = function (e) { return x0 + Math.max(0, Math.min(axisDays, e)) / axisDays * (x1 - x0); };
       var Y = function (p) { return y1 - (p / 100) * (y1 - y0); };
       var hasKnown = list.some(function (s) { return s.knownReset; });
       var stage = el("div", "up-cstage usage-chart");
@@ -347,18 +351,32 @@
       stage.setAttribute("aria-label", t("chart", windowLabel(kind), t(hasKnown ? "baseline" : "unknownReset")));
 
       var baseSvg = layerSvg(W, H, "up-clayer-base", { "aria-hidden": "true" });
-      if (hasKnown) {
+      if (hasKnown && isSevenDay) {
+        baseSvg.appendChild(svgNode("polygon", {
+          "class": "usage-pace-corridor",
+          points: X(0) + "," + Y(0) + " " + X(1) + "," + Y(0) + " " + X(8) + "," + Y(100) + " " + X(7) + "," + Y(100)
+        }));
+      } else if (hasKnown) {
         baseSvg.appendChild(svgNode("polygon", { "class": "up-wash", points: x0 + "," + y1 + " " + x1 + "," + y0 + " " + x0 + "," + y0 }));
       }
       [0, 50, 100].forEach(function (p) {
         baseSvg.appendChild(svgNode("line", { "class": "usage-grid", x1: x0, x2: x1, y1: Y(p), y2: Y(p) }));
         baseSvg.appendChild(svgNode("text", { x: p === 0 ? 20 : p === 50 ? 14 : 4, y: Y(p) + 3 }, String(p)));
       });
-      [0, 50, 100].forEach(function (p, i) {
-        if (i) baseSvg.appendChild(svgNode("line", { "class": "usage-day-grid", x1: X(p / 100), x2: X(p / 100), y1: y0, y2: y1 }));
-        baseSvg.appendChild(svgNode("text", { x: X(p / 100), y: H - 9, "text-anchor": i === 0 ? "start" : i === 2 ? "end" : "middle" }, p + "%"));
-      });
-      if (hasKnown) {
+      if (isSevenDay) {
+        for (var day = 1; day <= 7; day++) {
+          baseSvg.appendChild(svgNode("line", { "class": "usage-day-grid", x1: X(day), x2: X(day), y1: y0, y2: y1 }));
+        }
+        for (var labelDay = 1; labelDay <= 8; labelDay++) {
+          baseSvg.appendChild(svgNode("text", { "class": "usage-day-label", x: X(labelDay - 0.5), y: H - 9, "text-anchor": "middle" }, labelDay + "D"));
+        }
+      } else {
+        [0, 50, 100].forEach(function (p, i) {
+          if (i) baseSvg.appendChild(svgNode("line", { "class": "usage-day-grid", x1: X(p / 100), x2: X(p / 100), y1: y0, y2: y1 }));
+          baseSvg.appendChild(svgNode("text", { x: X(p / 100), y: H - 9, "text-anchor": i === 0 ? "start" : i === 2 ? "end" : "middle" }, p + "%"));
+        });
+      }
+      if (hasKnown && !isSevenDay) {
         var ideal = svgNode("path", { "class": "usage-ideal", d: "M" + x0 + " " + y1 + "L" + x1 + " " + y0, "stroke-dasharray": "4 4" });
         ideal.appendChild(svgNode("title", {}, t("idealTitle")));
         baseSvg.appendChild(ideal);
@@ -371,7 +389,8 @@
       list.forEach(function (s) {
         var map = function (ts, p) {
           if (ts === null || !s.knownReset) return { x: (x0 + x1) / 2, y: Y(p) };
-          return { x: X((ts - s.start) / s.dur), y: Y(p) };
+          var xDays = isSevenDay ? s.progressAxis.xDays(ts) : (ts - s.start) / s.dur;
+          return { x: X(xDays), y: Y(p) };
         };
         var geom = computeSeriesRuns(s, map);
         var pw = pinWidth(s.def.short);
@@ -388,7 +407,10 @@
       items.forEach(function (it) {
         var s = it.s, p = it.pin, geom = it.geom;
         var focusSvg = layerSvg(W, H, "up-clayer up-clayer-focus", { "data-k": s.def.k, "aria-hidden": "true" });
-        appendFocusVisuals(focusSvg, s, geom, s.knownReset ? poly : "", y1, p, null);
+        var paceGuide = isSevenDay && s.knownReset ? {
+          idealD: "M" + X(s.progressAxis.pace.start).toFixed(1) + " " + Y(0) + "L" + X(s.progressAxis.pace.end).toFixed(1) + " " + Y(100)
+        } : null;
+        appendFocusVisuals(focusSvg, s, geom, s.knownReset ? poly : "", y1, p, paceGuide);
         focusSvgs.push(focusSvg);
         cache.focusLayers.push({ k: s.def.k, el: focusSvg });
 
@@ -413,7 +435,8 @@
         var pmap = function (ts, p) {
           var ps = item.series;
           if (ts === null || !ps.knownReset) return { x: (x0 + x1) / 2, y: Y(p) };
-          return { x: X((ts - ps.start) / ps.dur), y: Y(p) };
+          var xDays = isSevenDay ? ps.progressAxis.xDays(ts) : (ts - ps.start) / ps.dur;
+          return { x: X(xDays), y: Y(p) };
         };
         appendPreviewLayers(stage, cache, item, W, H, pmap, x0, y0, y1, now, null);
       });
@@ -601,7 +624,7 @@
         panel.setAttribute("data-kind", kind);
         var head = el("div", "up-cp-h");
         head.appendChild(el("span", "up-cp-t", windowLabel(kind) + " (" + shortKind + ")"));
-        head.appendChild(el("span", "up-cp-s", t(mode === "progress" ? "subProgress" : "subTimeline")));
+        head.appendChild(el("span", "up-cp-s", t(mode === "progress" ? (kind === "seven_day" ? "subProgressSevenDay" : "subProgress") : "subTimeline")));
         panel.appendChild(head);
         var body = el("div", "up-cp-body");
         panel.appendChild(body);

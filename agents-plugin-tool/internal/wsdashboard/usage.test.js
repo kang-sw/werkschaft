@@ -29,10 +29,21 @@ test('unified 5H and 7D charts draw Mode A progress and switch to Mode B timelin
   assert.equal(chart5.attributes.role, 'img');
   assert.match(chart5.attributes['aria-label'], /not prediction/);
   assert.equal(nodes(chart5, '.usage-ideal')[0].attributes['stroke-dasharray'], '4 4');
+  assert.equal(nodes(chart5, '.usage-pace-corridor').length, 0);
   assert.ok(nodes(chart5, '.usage-actual').length >= 1);
   assert.equal(nodes(chart5, '.usage-point-current')[0].attributes.r, '4');
   assert.equal(nodes(chart5, '.up-pin').length, 1);
   assert.equal(nodes(chart5, '.up-pin')[0].textContent, 'Cl');
+  const chart7 = panels[1].querySelector('.usage-chart');
+  assert.equal(nodes(chart7, '.usage-pace-corridor').length, 1);
+  assert.equal(nodes(chart7, '.usage-day-grid').length, 7);
+  assert.deepEqual(nodes(chart7, '.usage-day-label').map(label => label.textContent), ['1D', '2D', '3D', '4D', '5D', '6D', '7D', '8D']);
+  assert.equal(nodes(chart7, '.usage-ideal').length, 0);
+  assert.equal(panels[1].querySelector('.up-cp-s').textContent, 'local-midnight 7D pace → usage %');
+  const weeklySeries = nodes(pop.el, '.up-hr').find(row => row.attributes['data-k'] === 'claude');
+  pop.el.emit('mouseover', { target: weeklySeries });
+  assert.equal(nodes(chart7, '.up-fxd').length, 1);
+  assert.match(nodes(chart7, '.up-fxd')[0].attributes.d, /^M\d+(?:\.\d+)? \d+(?:\.\d+)?L\d+(?:\.\d+)? \d+(?:\.\d+)?$/);
   assert.ok(!pop.el.textContent.includes('<safe-source>'));
 
   // Timeline repositions the popover and draws date labels and Gantt lanes.
@@ -54,6 +65,23 @@ test('unified 5H and 7D charts draw Mode A progress and switch to Mode B timelin
   assert.match(nodes(chart7B, '.usage-day-label')[0].textContent, /\d+\/\d+\s+\S+/);
   // Group 2 placeholder is present.
   assert.ok(pop.el.querySelector('.up-ph'));
+});
+
+test('7D progress dots align distinct reset hours while 5H remains normalized', async () => {
+  const env = environment(Date.UTC(2026, 10, 15, 12, 0), 'en');
+  const windows = [
+    { harness: 'claude', source: 'Claude push', asOf: Date.UTC(2026, 10, 9, 3), percent: 20, resetsAt: Date.UTC(2026, 10, 16, 3), kind: 'seven_day' },
+    { harness: 'codex', source: 'via Codex CLI', asOf: Date.UTC(2026, 10, 9, 17), percent: 40, resetsAt: Date.UTC(2026, 10, 16, 17), kind: 'seven_day' }
+  ];
+  const fiveHourWindows = windows.map((w, i) => ({ ...w, kind: 'five_hour', resetsAt: Date.UTC(2026, 10, 16, 3 + i * 5) }));
+  env.set({ entries: windows.map((w, i) => ({ harness: w.harness, source: w.source, asOf: w.asOf, windows: [w, fiveHourWindows[i]] })), history: { schema_version: 1, status: 'ok', samples: [...windows, ...fiveHourWindows] } });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top); await flush();
+  const pop = mounted.makePopover(() => {}, () => {}); pop.open(); await flush();
+  const chart7 = nodes(pop.el, '.up-cpanel')[1].querySelector('.usage-chart');
+  const dots = nodes(chart7, '.usage-point-current').map(dot => Number(dot.attributes.cx));
+  assert.equal(dots.length, 2);
+  assert.notEqual(dots[0], dots[1], 'different local reset hours produce distinct start-of-day offsets');
+  assert.equal(nodes(pop.el, '.up-cpanel')[0].querySelector('.usage-ideal').attributes['stroke-dasharray'], '4 4');
 });
 
 test('Mode B anchors stale pin at X(s.at) rather than Now and keeps legend collapsible', async () => {
