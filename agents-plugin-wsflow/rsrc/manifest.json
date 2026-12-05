@@ -7,7 +7,7 @@
     "code-review-test/code-review-test.md": "c3c05c4b0095af5d40ade9492f06ad493acd850d6008acaf45b639961d9d6e56",
     "code-reviewer.md": "99116b5a9dfdd3fd22fdd904e2f85f4dc704e21031bcfd64758ea23826885902",
     "compaction-summary/compaction-summary.md": "c7e123ce4df907b24ae6df3a1bda3bf17db0dfb56020aeb15e8055b48f1bdb90",
-    "delegate-implementer/delegate-implementer.md": "d20b6135ba70acc65f827e3e694f9b1e5af6bfc4b8b80cda66df574bcd413c19",
+    "delegate-implementer/delegate-implementer.md": "82af02e88de8090b1ab32e03cf9ac7579227e1228d44d1c0dc6361db5852246c",
     "delegate-report.md": "5e65dbae4e07b002152cdd16829dee616652a561c9df82e57ab6ae2c4c0e1f00",
     "delegate-sample/delegate-sample.md": "b727304ac2039a36ed742d9867de4885602abdc2014a2732e25ede64d3c14b9d",
     "executor-wrapup.md": "c4e5a8db074933e89bbdff8fd1162bd45c9650dbe075f7b602189ab7ec1342d5",
@@ -46,7 +46,7 @@
     "sample-playbook/sample-playbook.md": "f813e57e9c3af21a911072c992f19afa7e8fd63b085d7527c315665543762673",
     "ship-config/ship-config.md": "174f0bb41025ab84bc91e50a72f8d44b7b27f36b14c98dc643738fc5a0004422",
     "ship-handler/ship-handler.md": "aad5155f3a7f60c72e419fd32e4604fd13f044548786360ce0963bf1bbbd8d8b",
-    "subagent-rules.md": "40cebfb13d129829835a006fc9159251f2e896060660cb30a154861f2acebdac",
+    "subagent-rules.md": "2fed4242e8c16e8d2c5e3c5b3609a34242262f13a50e33fdd139bb8360c5f5c1",
     "ticket-batch-selector/ticket-batch-selector.md": "6594d1efc968e9535420630e5d5c6e6a983e34273e22ad3d65666b30bef20333",
     "ticket-classifier/ticket-classifier.md": "0c408babc693dffad9b33aca243559604a5ceeb497cb1d62d5395434564c4f20",
     "ticket-fact-populator/ticket-fact-populator.md": "fcb88e2912c5de6644242f9968665f93533db7dc4838d8aca7ebf168e0e85978",
@@ -62,7 +62,7 @@
     "tracker/tracker.md": "5860dae79f27761fb517b809e646f53262f632055580389ce52cf394f51f5150",
     "web-research/web-research.md": "40219836bf967a457c0dcae95360096ddad0a66bf2fc0c4f3be39b31001ae57c",
     "whiteboard/whiteboard.md": "6da2a845669725faadfeb4c72b1962364096100f2e880eae912682c3c8ccb3e7",
-    "worker-stop-protocol.md": "4ea013fb25f0afcec6f10a3b0f3c73b18b6044650f57dc7b5489d85e3c2e0cb5",
+    "worker-stop-protocol.md": "bc4b91c68a63605147d84ccfd3e669168ab6c5a2438324b01c08e603953671e3",
     "worker-supervisor-alert/worker-supervisor-alert.md": "aece3a99052e0f39bfecf5d426607c65306645ebfa5dc9026618369f6a730b78",
     "worker-supervisor-triage/worker-supervisor-triage.md": "9fd1c00a767dcc59693166d05feaee742a1b82e6f38fa394ccc061a5f554772f"
   }

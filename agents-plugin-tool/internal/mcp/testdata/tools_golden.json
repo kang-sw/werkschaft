@@ -84,7 +84,7 @@
         },
         "summary": {
           "additionalProperties": false,
-          "description": "Self-compaction prose and reread paths. Omitted or empty sections carry nothing forward.",
+          "description": "Self-compaction summary: omit/null keeps prior carried fields, \"\" clears a field, non-empty updates it; reread paths.",
           "properties": {
             "current_work": {
               "type": "string"
@@ -96,7 +96,7 @@
               "type": "string"
             },
             "reread": {
-              "description": "Worktree text files to inline within the byte budget.",
+              "description": "Worktree text files to inline. Single-shot on delta compactions; kept on zero-delta reuse unless set ([] clears).",
               "items": {
                 "type": "string"
               },
@@ -5470,7 +5470,7 @@
           "type": "string"
         },
         "tier": {
-          "description": "Tier or alias; see agent.tiers.",
+          "description": "Role tier (explore:*, triage:*, implement:*, orchestrate:*, review:*, critique:*, design:*), playbook role/bundle from agent.tiers, or explicit <harness>.<size> / @lead.<size>. Bare sizes may be rejected by agent.reject_bare_spawn_tier.",
           "type": "string"
         },
         "worktree": {
@@ -5584,7 +5584,7 @@
     "name": "agent.list"
   },
   {
-    "description": "List tiers agent.spawn accepts now: native bare tiers on your harness, ext harness.tier names, and user aliases. Unavailable harnesses and aliases say why they cannot spawn. Text by default; format=json for structured output.",
+    "description": "Discover role tiers, bundles, aliases, bare tiers, and explicit <harness>.<size> / @lead.<size> for agent.spawn. Bare sizes may be rejected by agent.reject_bare_spawn_tier. Unavailable routes say why. Text by default; format=json for structured output.",
     "inputSchema": {
       "properties": {
         "format": {
