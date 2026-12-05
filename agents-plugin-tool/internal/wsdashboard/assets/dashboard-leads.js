@@ -1,5 +1,7 @@
   var compactAgentStateKey = "";
-  // Both head and convlive swaps feed this relay; no timer or DOM observer.
+  var compactLeadWorking = false, compactProcessSeen = false, compactProcessRunning = null, compactLeadStale = false;
+  // Both head and convlive swaps feed this relay; refreshes are edge-triggered,
+  // so streaming token swaps do not poll or burst duplicate reads.
   function compactRelayAgentState() {
     if (!(typeof compact !== "undefined" && compact && window.parent && window.parent !== window)) return;
     if (typeof hostedPage !== "undefined" && !hostedPage && !(typeof handedPage !== "undefined" && handedPage)) return;
@@ -33,7 +35,9 @@
     lead.busy = true;
     var live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
     tkFetch("/agents/" + encodeURIComponent(rid), undefined, function (status, v) {
-      if (live && !live()) return;
+      if (live && !live()) {
+        return;
+      }
       lead.busy = false;
       // A daemon that no longer runs the session answers 404: the page then
       // shows it as any session it only watches.
@@ -447,28 +451,46 @@
     ];
     return parts.join("\n");
   }
+  function leadStateChanged() {
+    var working = typeof leadWorking === "function" && leadWorking();
+    var headEl = doc.querySelector("#r-head .tph-id[data-process-running]");
+    var process = headEl ? headEl.getAttribute("data-process-running") === "1" : null;
+    var workingChanged = working !== compactLeadWorking;
+    var processChanged = compactProcessSeen && process !== compactProcessRunning;
+    var stale = !!(working && lead.st && !lead.st.process);
+    var staleChanged = stale && !compactLeadStale;
+    compactLeadWorking = working;
+    compactProcessSeen = true;
+    compactProcessRunning = process;
+    compactLeadStale = stale;
+    var refresh = workingChanged || processChanged || staleChanged;
+    compactRelayAgentState();
+    if (refresh) leadFetch();
+    return refresh;
+  }
   // leadSwapped runs after an update of a region the state follows.
   function leadSwapped(name) {
+    var refresh = false;
     if (name === "head") {
-      compactRelayAgentState();
       document.querySelectorAll("[data-child-close]").forEach(function (b) {
         if (subagentClosing[b.getAttribute("data-reply-id")] === "closed") markChildCloseButton(b);
       });
     }
+    if (name === "head" || name === "convlive") refresh = leadStateChanged();
     if (handedPage && !hostedPage) {
-      if (name === "head") leadFetch();
+      if (name === "head" && !refresh) leadFetch();
       return;
     }
     if (!hostedPage) return;
     if (name === "head") {
       if (rp.P && rp.kind === "sess") railPopSync();
-      leadFetch();
+      if (!refresh) leadFetch();
       return;
     }
     var key = leadKey();
     if (key === lead.key) return;
     lead.key = key;
-    leadFetch();
+    if (!refresh) leadFetch();
   }
 
   // --- composer footer 2-control strip (Model + Effort only, decision (38)) --
@@ -644,6 +666,10 @@
   }
   if (typeof onSessionReset === "function") onSessionReset(function () {
     compactAgentStateKey = "";
+    compactLeadWorking = false;
+    compactProcessSeen = false;
+    compactProcessRunning = null;
+    compactLeadStale = false;
     composerPop.busy = false;
     composerClosePop(false);
     var apbox = $("apbox");
