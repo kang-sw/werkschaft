@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 //go:embed assets/companion-rig-studio.tmpl
@@ -81,6 +82,7 @@ type companionRigStudioPageData struct {
 	BootJSON     template.JS
 	I18nJS       template.JS
 	StudioJS     template.JS
+	ViewerSprite template.HTML
 }
 
 func readCompanionRigStudioAsset(name string) ([]byte, error) {
@@ -97,7 +99,7 @@ func companionRigStudioCSP(nonce string) string {
 	return "default-src 'none'; " +
 		"script-src 'nonce-" + nonce + "' 'self'; " +
 		"style-src 'nonce-" + nonce + "'; " +
-		"connect-src 'self' blob:; " +
+		"connect-src 'self' blob: data:; " +
 		"frame-src 'self'; " +
 		"img-src 'self' blob: data:; " +
 		"base-uri 'none'; " +
@@ -131,13 +133,27 @@ func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, 
 	}
 	cssBytes = append(append(cssBytes, '\n'), authorCSS...)
 
+	// The clean-v2 shell layer (topbar, viewport toolbar, popover layer) wins over both.
+	layoutCSS, err := readCompanionRigStudioAsset("dashboard-companion-rig-studio-layout.css")
+	if err != nil {
+		return "", "", fmt.Errorf("read studio layout css: %w", err)
+	}
+	cssBytes = append(append(cssBytes, '\n'), layoutCSS...)
+
 	titlebarCSS, err := readCompanionRigStudioAsset("dashboard-titlebar.css")
 	if err != nil {
 		return "", "", fmt.Errorf("read studio titlebar css: %w", err)
 	}
 	cssBytes = append(append(cssBytes, '\n'), titlebarCSS...)
 
+	viewerAssets, err := wswhiteboard.ImageViewerAssets()
+	if err != nil {
+		return "", "", err
+	}
+	cssBytes = append(append(cssBytes, '\n'), []byte(viewerAssets.CSS)...)
 	var jsBuf strings.Builder
+	jsBuf.WriteString(string(viewerAssets.ViewerScript))
+	jsBuf.WriteString("\n;\n")
 	for i, name := range companionRigStudioScriptFiles {
 		raw, rerr := readCompanionRigStudioAsset(name)
 		if rerr != nil {
@@ -176,6 +192,7 @@ func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, 
 
 	logo, _ := dashboardFS.ReadFile("assets/brand/werkschaft-light.svg")
 	data := companionRigStudioPageData{
+		ViewerSprite: viewerAssets.Sprite,
 		TitlebarLogo: desktopTitlebarLogo(string(logo)),
 		Lang:         lang,
 		Theme:        theme,

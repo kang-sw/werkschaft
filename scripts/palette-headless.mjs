@@ -453,6 +453,30 @@ async function main() {
 // seedTracker registers two local stores through the page (same origin):
 // alpha with an item in progress and a comment, beta with one item.
 async function seedTracker(f) {
+  const registrations = await f.evaluate(async () => {
+    const jobs = [];
+    for (const [id, label] of [["alpha", "Alpha"], ["beta", "Beta"]]) {
+      const r = await fetch("/tracker/register", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, label, remote: "", member: "ada", profile: { given: "Ada" } }) });
+      const text = await r.text();
+      if (r.status !== 202) throw new Error("tracker registration: " + r.status + " " + text);
+      jobs.push(JSON.parse(text));
+    }
+    return jobs;
+  });
+  // Admission precedes a ready store. Dispatch only after the snapshot publishes it.
+  for (const job of registrations) {
+    await f.waitForFunction(async ({ job_id, store_id }) => {
+      const r = await fetch("/tracker/stores", { cache: "no-store" });
+      if (!r.ok) throw new Error("tracker stores: " + r.status);
+      const list = await r.json();
+      const current = (list.jobs || []).find(j => j.job_id === job_id);
+      if (current && (current.state === "failed" || current.state === "cancelled")) {
+        throw new Error("tracker registration " + store_id + ": " + (current.error || current.state));
+      }
+      return (list.stores || []).some(s => s.id === store_id);
+    }, job, { polling: 100, timeout: 120000 });
+  }
   const res = await f.evaluate(async () => {
     async function call(p, body) {
       const r = await fetch(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -461,9 +485,6 @@ async function seedTracker(f) {
       return t ? JSON.parse(t) : {};
     }
     const out = [];
-    for (const [id, label] of [["alpha", "Alpha"], ["beta", "Beta"]]) {
-      out.push(await call("/tracker/register", { id, label, remote: "", member: "ada", profile: { given: "Ada" } }));
-    }
     const a = await call("/tracker/stores/alpha/dispatch", { events: [{ type: "item.create", payload: { kind: "task", title: "Palette tracker task", body: "Track the palette rollout." } }] });
     out.push(a);
     const item = (a.ids || [])[0];

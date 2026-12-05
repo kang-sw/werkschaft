@@ -83,6 +83,7 @@ func trackerBusy(w http.ResponseWriter, err error) {
 // returns already has credentials redacted. Its methods may run
 // concurrently.
 type TrackerHost interface {
+	TrackerRegistrationHost
 	// Stores lists the registered stores in handle order. An error is the
 	// host's own failure (for example, it could not be created).
 	Stores() ([]TrackerStore, error)

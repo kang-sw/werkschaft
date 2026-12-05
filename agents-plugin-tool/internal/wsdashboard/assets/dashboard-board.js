@@ -276,6 +276,7 @@
         if (board) {
           anchorSettle(anchored);
           boardRecordPending(); boardPendingBadge(); boardHoldIndicators();
+          if (window.WsCards && window.WsCards.syncUnheldAsks) window.WsCards.syncUnheldAsks();
           if (typeof boardDialSync === "function") boardDialSync();
           if (window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
           if (!boardRelease) boardReturnApply();

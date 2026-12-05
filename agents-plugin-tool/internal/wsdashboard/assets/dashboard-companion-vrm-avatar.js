@@ -149,7 +149,7 @@
     let vrmaSyncGen = 0, wantedVrmaKey = "", wantedVrmaCacheKey = "";
     let vrmBasePos = { x: 0, y: 0, z: 0 }, vrmBaseRot = { x: 0, y: 0, z: 0 };
     const smoothedLook = { yaw: 0, pitch: 0, microYaw: 0, microPitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
-    let forcedEyes;
+    let forcedEyes, poseOwnership;
     const boneRotations = new Map();
     let clipFollowQ, clipFollowEuler, clipFollowCur;
     let phoneGaze = null;
@@ -602,16 +602,11 @@
         }
 
         const afterPose = pose => {
-          let leftOwned = false, rightOwned = false;
-          if (pose) {
-            for (const name of pose.touched) {
-              const arm = /^(left|right)(?:Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/.exec(name);
-              if (arm?.[1] === "left") leftOwned = true;
-              if (arm?.[1] === "right") rightOwned = true;
-            }
-          }
+          poseOwnership ||= S.clipRt?.mixerEngine?.()?.createPoseOwnership?.(setBoneEuler);
+          poseOwnership?.update(pose);
+          const leftOwned = poseOwnership?.left || false, rightOwned = poseOwnership?.right || false;
           const deskAvailable = !steppedClip && !pose?.full && !(leftOwned && rightOwned);
-          const allowArm = leftOwned || rightOwned ? name => name === "hand_l" ? !leftOwned : !rightOwned : undefined;
+          const allowArm = poseOwnership?.allowArm;
           if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && deskAvailable) {
             keyboardReach?.apply(S.coLead, avatarSinkY, coState.keyboardW, allowArm);
           }
@@ -626,7 +621,7 @@
             deskArmLock?.reset();
           }
           // Phone-typing right arm: world-space quaternion IK over the FK pose.
-          S.coLead?.applyArmIK?.(S.vrm, THREE, dt);
+          if (!rightOwned) S.coLead?.applyArmIK?.(S.vrm, THREE, dt);
 
           const gestureHandler = S.activeGesture ? vrmGestures.get(S.activeGesture) : null;
           if (gestureHandler) {
@@ -640,7 +635,7 @@
               expression: S.activeExpression,
               physics,
               extra,
-              setBoneEuler
+              setBoneEuler: poseOwnership?.setBoneEuler || setBoneEuler
             };
             if (typeof gestureHandler === "function") gestureHandler(ctx);
             else gestureHandler.update(ctx);

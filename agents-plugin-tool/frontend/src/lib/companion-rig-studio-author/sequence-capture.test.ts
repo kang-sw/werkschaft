@@ -52,7 +52,7 @@ import { createCaptureEvaluator } from "./capture-evaluator.ts";
 import type { StudioBridge, StudioItem } from "./bridge.ts";
 test("adapter evaluates committed v2, VRMA and v1 and restores through workspace hook", () => {
   for (const kind of ["clip-v2", "vrma", "clip"]) {
-    const committed = { duration: 5, loop: [1, 4] }, draft = { dirty: true };
+    const committed = { duration: 5, loop: [1000, 4000] }, draft = { dirty: true };
     const calls: unknown[][] = []; let restored = false;
     const item = { kind, vrmaLoaded: true, v2Asset: committed, clip: { duration_s: 3, keyframes: ["key"] }, loop: true } as unknown as StudioItem;
     const bridge = { state: { playing: true, playTime: 2, v2Total: 8, selectedKfIdx: 0, vrmaPreviewLoop: true },
@@ -89,4 +89,17 @@ test("adapter refuses absent, unsupported and unloaded clips", () => {
     const bridge = { getSelectedItem: () => item, stage: { seekVrma() {}, getVrmaDuration: () => 0 } } as unknown as StudioBridge;
     assert.equal(createCaptureEvaluator(bridge, () => {}), undefined);
   }
+});
+
+test("partial v2 loop milliseconds clamp capture times before the loop endpoint", async () => {
+  const f = fixture(), sampled: number[] = [];
+  const bridge = { state: { playing: false, playTime: 0, v2Total: 0 },
+    getSelectedItem: () => ({ kind: "clip-v2", v2Asset: { duration: 10, loop: [1000, 4000] } }),
+    setPlaying() {}, stage: { applyClipV2(_asset: unknown, time: number) { sampled.push(time); } },
+  } as unknown as StudioBridge;
+  const result = await captureSequence(f.input, { ...options, timesSec: [1, 4, 9], document: f.doc,
+    evaluator: createCaptureEvaluator(bridge, () => {})! });
+  assert.deepEqual(result.frameTimesS, [1, 3.999, 3.999]);
+  assert.deepEqual(sampled, result.frameTimesS);
+  assert.match(result.note!, /loop/i);
 });

@@ -113,6 +113,9 @@
     press: {},
     activity: {},
     layout: { pincol: "boolean", dim: "number" },
+    scenery: { rid:"string", slotId:"string", op:"string", payload:"record" },
+    "scenery-state": { rid:"string", slotId:"string", payload:"record" },
+    "scenery-action": { rid:"string", slotId:"string", payload:"record" },
     scroll: { y: "number" },
     hash: { hash: "string" },
     theme: { theme: "string" },
@@ -166,7 +169,35 @@
       else if (t === "record") { if (!v || typeof v !== "object" || Array.isArray(v)) return null; }
       else if (typeof v !== t) return null;
     }
+    if (m.wsShell === "layout" && ("toastOverlap" in m && typeof m.toastOverlap !== "boolean" || "popover" in m && typeof m.popover !== "boolean")) return null;
+    if (m.wsShell === "scenery" || m.wsShell === "scenery-state" || m.wsShell === "scenery-action") {
+      if (m.rid.length > 64 || !/^[a-zA-Z0-9_-]{1,96}$/.test(m.slotId)) return null;
+      var p = m.payload;
+      if (m.wsShell === "scenery") {
+        if (!["presentation","weather","pointer","reseed","unregister","drag"].includes(m.op)) return null;
+        if (m.op === "presentation") {
+          if (typeof p.on !== "boolean" || typeof p.visible !== "boolean" || !sceneryRect(p.rect) || !sceneryRect(p.clip)) return null;
+          if (p.theme !== "dark" && p.theme !== "light") return null;
+          for (var key of ["dockHtml","barHtml","dropHtml","webValue","filesValue"]) if (typeof p[key] !== "string" || p[key].length > 131072) return null;
+          for (var flag of ["dragging","dropOver","chipAbove","launch","activate"]) if (typeof p[flag] !== "boolean") return null;
+        } else if (m.op === "pointer") {
+          if (![p.nx,p.ny].every(function (v) {return v === null || typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1;})) return null;
+        } else if (m.op === "weather" && p.weather !== null && (!p.weather || typeof p.weather !== "object" || Array.isArray(p.weather))) return null;
+        else if (m.op === "drag" && typeof p.dragging !== "boolean") return null;
+      } else if (m.wsShell === "scenery-action") {
+        if (!["launch","toggle","reseed","target","form-open","form-submit","form-cancel","form-input","weather-hint"].includes(p.action)) return null;
+        if (["launch","form-open"].includes(p.action) && (typeof p.tool !== "string" || p.tool.length > 128)) return null;
+        if (p.action === "target" && !["session","global"].includes(p.target)) return null;
+        if (/^form-(submit|cancel|input)$/.test(p.action) && !["web","files"].includes(p.form)) return null;
+        if ("value" in p && (typeof p.value !== "string" || p.value.length > 131072)) return null;
+      } else if (!["loading","ready","context-lost","fallback"].includes(p.state) || typeof p.portalOwner !== "string" ||
+        typeof p.ready !== "boolean" || typeof p.contextLost !== "boolean" || typeof p.yielded !== "boolean") return null;
+    }
     return m;
+  }
+  function sceneryRect(r) {
+    return !!r && ["left","top","width","height"].every(function (k) {return typeof r[k] === "number" && Number.isFinite(r[k]);}) &&
+      r.width >= 0 && r.height >= 0 && r.width <= 32768 && r.height <= 32768;
   }
 
   // sessionInactive is true only on a session page whose session is no longer

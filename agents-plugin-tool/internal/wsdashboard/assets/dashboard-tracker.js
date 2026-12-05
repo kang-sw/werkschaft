@@ -55,6 +55,7 @@
   // unchanged store is a 304 with no body. tkDirty records that a reload
   // changed the cache (tkReload tells the renderer only then).
   var tkAnswers = {}, tkList = null, tkDirty = false;
+  var tkJobs = [], tkJobEpoch = 0;
   // tkHeld: the stores whose views the first show still has to read (shStage).
   var tkHeld = null;
   // tkLent is another session frame's answer for store id, so a frame the
@@ -300,8 +301,8 @@
   // done's caller to announce.
   // A 304 for the list held reads as that list's 200.
   function tkReadAll(listed, done) {
-    var held = tkList;
-    function sig(v) { return JSON.stringify([v.stores, !!v.support]); }
+    var held = tkList, jobEpoch = tkJobEpoch;
+    function sig(v) { return JSON.stringify([v.stores, !!v.support, v.jobs || []]); }
     tkFetch("/tracker/stores", undefined, function (status, v, tag) {
       if (status === 304 && held) { status = 200; v = held.v; }
       else {
@@ -316,6 +317,13 @@
         tkSupport = !!v.support;
         if (typeof v.rev === "number") tkLastRev = v.rev;
         tkOrder = []; tkHidden = []; tkInfo = {};
+        // An older in-flight snapshot must not erase an accepted local job.
+        if (jobEpoch === tkJobEpoch) {
+          var jobs = Array.isArray(v.jobs) ? v.jobs : [];
+          var jobsChanged = JSON.stringify(jobs) !== JSON.stringify(tkJobs);
+          tkJobs = jobs;
+          if (jobsChanged && tkApi) tkNotify();
+        } else tkQueued = true;
         (Array.isArray(v.stores) ? v.stores : []).forEach(function (s) {
           var id = String(s.id);
           tkInfo[id] = { id: id, label: String(s.label || ""), remote: String(s.remote || ""), hidden: !!s.hidden };
@@ -394,6 +402,26 @@
   }
   var tkAdapter = {
     stores: function () { return tkOrder.slice(); },
+    // Registration jobs are transient handles, never store ids or projections.
+    jobs: function () { return tkJobs.slice(); },
+    jobAction: function (id, action, done) {
+      tkFetch("/tracker/register/jobs/" + encodeURIComponent(id) + "/" + action, {}, function (status, v) {
+        if (status === 204 && action === "dismiss") {
+          tkJobs = tkJobs.filter(function (j) { return j.job_id !== id; });
+        } else if ((status === 200 || status === 202) && v.job_id) {
+          tkJobs = tkJobs.filter(function (j) { return j.job_id !== id && j.job_id !== v.job_id; });
+          tkJobs.push(v);
+        } else {
+          done({ ok: false, error: tkErrText(status, v) });
+          tkReload(); return;
+        }
+        tkJobEpoch++;
+        tkList = null; // a local job write invalidates the conditional snapshot
+        done({ ok: true });
+        tkNotify();
+        tkReload();
+      });
+    },
     view: function (id) { return tkViews[id] || null; },
     detail: tkNeedDetails,
     detailReady: tkDetailReady,
@@ -561,10 +589,17 @@
         });
       }, function () { done({ ok: false, error: tkErrText(0, {}) }); });
     },
-    // done comes after the reload, so the store list already holds the new store.
+    // Accept locally before any all-store reload: the modal closes on admission.
     register: function (req, done) {
       tkFetch("/tracker/register", req, function (status, v) {
-        if (status === 200) tkReload(function () { done({ ok: true, store: v.store, creator: !!v.creator }); });
+        if (status === 202 && v.job_id) {
+          tkJobs = tkJobs.filter(function (j) { return j.job_id !== v.job_id; });
+          tkJobs.push(v); tkJobEpoch++;
+          tkList = null;
+          done({ ok: true, job: v });
+          tkNotify();
+          tkReload();
+        }
         else done({ ok: false, error: tkErrText(status, v) });
       });
     },

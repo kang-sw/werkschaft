@@ -16,6 +16,8 @@ function readAssetSource(pkg, name) {
     'wswhiteboard/page.css': ['render.go', 'pageStyleFiles'],
     'wswhiteboard/stream.js': ['render.go', 'pageStreamFiles'],
   };
+  const fragments = {"tracker-render.js": ["tracker-render.js", "tracker-search.js"], "tracker-forms.js": ["tracker-forms.js", "tracker-dialogs.js", "tracker-org-dialog.js"], "dashboard-rail-popovers.js": ["dashboard-rail-popovers.js", "dashboard-rail-popover-actions.js", "dashboard-rail-row-menu.js", "dashboard-rail-worktree-actions.js"]};
+  if (pkg === 'wsdashboard' && fragments[name]) return fragments[name].map(n => fs.readFileSync(path.join(root, 'assets', n), 'utf8').replace(/\r\n/g, '\n')).join('');
   const declaration = declarations[pkg + '/' + name];
   if (!declaration) return fs.readFileSync(path.join(root, 'assets', name), 'utf8').replace(/\r\n/g, '\n');
   const [file, variable] = declaration;

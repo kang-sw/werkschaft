@@ -14,6 +14,7 @@ import { LocalDaemonHostAdapter, LocalRemoteAPI, RemoteRelayHostAdapter } from "
 import { RemoteChatBroker } from "./remote-chat/broker.ts";
 import { decodeBase64URL } from "./remote-chat/crypto.ts";
 import { IndexedDBStore } from "./remote-chat/storage.ts";
+import { watchConnectionRecovery } from "./remote-chat/recovery.ts";
 import { mountRemoteChat } from "./remote-chat/ui-shell.ts";
 
 export function mountDesktopDrawer(element: HTMLElement, options: MountOptions): MountedRemoteChat {
@@ -98,24 +99,14 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
     }
     cleanups.push(broker.subscribe(() => { if (focusRequested && broker.listConversations().length) focus(); }));
     const serviceWorker = element.ownerDocument.defaultView?.navigator?.serviceWorker;
-    const disconnected = new Set<string>();
-    cleanups.push(broker.subscribe((event) => {
-      if (event.type === "adapter" && event.event.type === "state") {
-        if (event.event.state === "connected" || event.event.state === "connecting") disconnected.delete(event.hostId);
-        else disconnected.add(event.hostId);
-      }
-    }));
     const reconnect = () => {
       for (const host of broker.listHosts()) {
         const adapter = broker.getAdapter(host.host_id);
-        if (adapter && !adapter.isLocal && disconnected.has(host.host_id)) adapter.disconnect();
+        if (host.status !== "revoked" && adapter instanceof RemoteRelayHostAdapter) adapter.probeOrReconnect();
       }
-      void broker.connect().catch(() => { /* Adapter state exposes reconnect failures. */ });
     };
     const onMessage = (event: MessageEvent) => { if (event.data?.type === "remote_focus_latest") { reconnect(); focus(); } };
-    const onVisible = () => { if (element.ownerDocument.visibilityState === "visible") reconnect(); };
-    element.ownerDocument.addEventListener("visibilitychange", onVisible);
-    cleanups.push(() => element.ownerDocument.removeEventListener("visibilitychange", onVisible));
+    cleanups.push(watchConnectionRecovery(element.ownerDocument, win, reconnect));
     serviceWorker?.addEventListener("message", onMessage);
     cleanups.push(() => serviceWorker?.removeEventListener("message", onMessage));
     if (focusRequested) focus();

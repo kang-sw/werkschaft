@@ -637,3 +637,31 @@ test("startup drops stale local contacts while retaining remote offline contacts
   assert.equal(broker.listContacts().some((c) => c.host_id === "remote"), false);
   assert.equal((await f.store.listContacts()).some((c) => c.host_id === "remote"), false);
 });
+
+test("disconnected send stays terminal after reconnect and timeline reload", async (t) => {
+  const f = await fixture(); t.after(() => f.broker.close()); let retries = 0;
+  const adapter = Object.assign(f.remote, { connectionState: "disconnected", reconnectNow() { retries++; } });
+  const send = f.remote.send.bind(f.remote);
+  f.remote.send = async (envelope) => {
+    if (adapter.connectionState !== "connected") throw new Error("Host is disconnected");
+    await send(envelope);
+  };
+  const message = await f.broker.sendHumanMessage(f.room.conv_id, "offline");
+  assert.equal(retries, 1);
+  const { receiptText } = await import("./ui-chat.ts");
+  const { translator } = await import("./ui-strings.ts");
+  const check = (item: typeof message) => {
+    const receipt = item.receipts.find((r) => r.host_id === "remote")!;
+    assert.equal(receipt.status, "rejected");
+    assert.equal(receipt.reason, "transport_unavailable");
+    assert.equal(receiptText(item, [], translator({ locale: "ko" })), "전달 거부됨 · 연결 끊김 · 다시 시도");
+    assert.equal(receiptText(item, [], translator({ locale: "en" })), "Delivery rejected · Disconnected · Try again");
+  };
+  check(message);
+  adapter.connectionState = "connected";
+  await f.remote.emit({ type: "state", state: "connected" });
+  check((await f.broker.getTimeline(f.room.conv_id)).find((m) => m.event_id === message.event_id)!);
+  await f.broker.reloadFromStore();
+  check((await f.broker.getTimeline(f.room.conv_id)).find((m) => m.event_id === message.event_id)!);
+  assert.equal(f.remote.messages().length, 0, "reconnect must not imply the failed message was resent");
+});

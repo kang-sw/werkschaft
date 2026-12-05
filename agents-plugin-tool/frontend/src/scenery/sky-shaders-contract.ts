@@ -48,6 +48,8 @@ uniform sampler2D uCloudLayer3;   // near puffs
 uniform sampler2D uCloudShadowMap;
 
 uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
+uniform vec3 uMoonDir;
+uniform vec3 uMoonColor;
 uniform vec3 uSunDir;             // normalized sun direction (+Y up, -Z forward)
 uniform vec4 uWindVec;            // xy: world XZ wind velocity (m/s), z: speed (m/s), w: sim time (s)
 uniform vec4 uGroundFog;          // rgb: linear fog/haze color, w: base aerial density
@@ -55,6 +57,7 @@ uniform vec4 uSkyTint;            // rgb: sky ambient tint, w: exposure
 uniform float uHaze;              // atmospheric haze multiplier (0.2..2.2, default 1.0)
 uniform vec3 uStyleWeights;       // x: realistic, y: dramatic, z: painterly (sum = 1)
 uniform float uCloudsEnabled;     // 1.0 active, 0.0 hidden
+uniform float uCloudDeckEnabled;  // 1.0 ground low-cloud deck active, 0.0 cirrus-only above-cloud-sea
 
 uniform vec3 uCloudZenith;
 uniform vec3 uCloudMid;
@@ -125,6 +128,16 @@ vec3 cloudSkyGradient(vec3 d, float mu) {
 
   float ang = length(d - uSunDir);
   col += uCloudSunGlow * (uCloudLook.w * (1.0 - smoothstep(0.0036, 0.0072, ang)));
+
+  // This radiance is composited before the baked layers, so clouds occlude the moon.
+  if (uAtmosphereExt.z > 0.05 && d.y > 0.0) {
+    float moonAng = length(d - uMoonDir);
+    float disc = 1.0 - smoothstep(0.0055, 0.0080, moonAng);
+    float halo = exp(-moonAng * moonAng * 160.0);
+    float visibility = (1.0 - 0.8 * clamp(uAtmosphereExt.y, 0.0, 1.0))
+      * exp(-1.2 * max(uAtmosphereExt.x, 0.0));
+    col += uMoonColor * (2.0 * disc + 0.18 * halo) * visibility;
+  }
 
   // Subtle pinpoint starfield during blue-hour / night (occluded naturally by clouds & horizon mist).
   if (uAtmosphereExt.z > 0.02 && y > 0.03) {
@@ -231,7 +244,7 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
   // - Low coverage: transparent (pure azure + sculpted isolated clouds).
   // - High coverage (0.75-1.0) or sky_sea_deck/overcast: broad billowing cloud continents with bright silver-lined crevices & sunlit breaks.
   float covDeck = smoothstep(0.42, 0.96, cov);
-  float deckPresence = clamp(covDeck * 0.96 + deckBoost * (0.28 + 0.58 * cov) + ovc * 0.92, 0.0, 1.0);
+  float deckPresence = uCloudDeckEnabled * clamp(covDeck * 0.96 + deckBoost * (0.28 + 0.58 * cov) + ovc * 0.92, 0.0, 1.0);
   if (deckPresence > 0.01 && d.y > -0.02) {
     float dy = max(d.y, 0.042);
     vec2 domeP = d.xz / (dy + 0.15) * 1.24 - uWindVec.xy * (uWindVec.w * 0.0014) + uCloudMacro.zw;
@@ -295,7 +308,7 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
     vec4 s = cloudLayerSample(i, az, el);
     if (s.a <= 1e-4) continue;
     // Soften discrete cumulus lobes into the continuous stratocumulus ceiling during heavy overcast/rain/snow.
-    float layerFade = mix(1.0, i == 0 ? 0.25 : 0.62, ovc);
+    float layerFade = mix(1.0, i == 0 ? mix(0.85, 0.25, uCloudDeckEnabled) : 0.62, ovc);
     s *= layerFade;
     vec3 cs = cloudShade(s, phase, silver, CLOUD_LAYER_PHASE[i]);
     if (uWeatherEnv.w > 0.001) {
@@ -411,8 +424,8 @@ vec3 skyGrade(vec3 hdr) {
 
 export const SNIPPET_UNIFORMS = [
   'uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap',
-  'uLayerShift', 'uSunDir', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
-  'uStyleWeights', 'uCloudsEnabled',
+  'uLayerShift', 'uSunDir', 'uMoonDir', 'uMoonColor', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
+  'uStyleWeights', 'uCloudsEnabled', 'uCloudDeckEnabled',
   'uCloudZenith', 'uCloudMid', 'uCloudHorizon', 'uCloudHaze', 'uCloudSunColor',
   'uCloudAmbTop', 'uCloudAmbBottom', 'uCloudBounce', 'uCloudSunGlow', 'uCloudLook',
   'uCloudShadowShift', 'uWeatherEnv', 'uAtmosphereExt', 'uSeasonTint', 'uCloudMacro',

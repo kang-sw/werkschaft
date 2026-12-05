@@ -1,3 +1,6 @@
+import { evaluateRuntimeBlend } from "./scenery/runtime-blend.ts";
+import type { WeatherStatePayload } from "./scenery/types.ts";
+import { skyProfileKey } from "./companion-stage/sky-adapter.ts";
 import { palette } from "./companion-stage/palette.ts";
 import { createRenderer, type Frame, type Preset } from "./companion-stage/renderer.ts";
 import { dueSlot } from "./companion-stage/cadence.ts";
@@ -10,15 +13,26 @@ interface Options {
   isIdle: () => boolean;
   activity: () => void;
   mode?: WindowMode;
+  onVisibility?: (visible: boolean) => void;
 }
 
-export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode }: Options, initial: Preset) {
+export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onVisibility }: Options, initial: Preset) {
   const doc = bay.ownerDocument;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const wide = matchMedia("(min-width: 1600px)");
   const lifetime = new AbortController();
   const options = { signal: lifetime.signal };
   let preset = initial;
+  let weatherPayload: WeatherStatePayload | null = null;
+  let weatherDirty = true, appliedSeed: number | undefined;
+  let frames = 0;
+  const activeFPS = () => renderer?.needsActiveCadence?.() ? 30 : isIdle() ? 6 : 30;
+  Object.defineProperty(canvas, "__wsCompanionStageStats", {
+    configurable: true,
+    get: () => ({ frames, fpsMode: !lifetime.signal.aborted && visible && !lost && !unavailable && !motion.matches ? activeFPS() : 0,
+      idle: isIdle(), preset, profileKey: renderer?.getProfileKey() ?? null,
+      weatherActive: skyProfileKey(preset) !== null && weatherPayload !== null, width: state.w, height: state.h }),
+  });
   let list: HTMLElement | null = null;
   let listListeners: AbortController | null = null;
   let intersection: IntersectionObserver | null = null;
@@ -29,6 +43,12 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
   let frame = 0;
   let timer = 0;
   let visible = false;
+  let reportedVisible = false;
+  function reportVisibility(next: boolean) {
+    if (next === reportedVisible) return;
+    reportedVisible = next;
+    onVisibility?.(next);
+  }
   let lastD = -1, lastElev = -1, lastScrollTop = 0;
   let lastDraw = -Infinity, slot = -Infinity, lastTimeBucket = -1, time = 0;
   let mode = toWindowMode(initialMode), fixed = isFixedWindowMode(mode);
@@ -55,34 +75,39 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
 
   function measure() {
     visible = false;
-    if (!list || doc.hidden || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
-    const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
-    if (!pane.width || !pane.height || !viewport.height) return false;
-    const dpr = Math.min(devicePixelRatio || 1, 1.25);
-    const w = Math.max(1, Math.round(pane.width * dpr)), h = Math.max(1, Math.round(pane.height * dpr));
-    const bottom = Math.min(pane.bottom, fixed ? viewport.bottom : viewport.top + list.clientHeight);
-    const top = Math.max(pane.top, viewport.top);
-    if (bottom <= top) return false;
-    const y = Math.max(0, Math.ceil((pane.bottom - bottom) * dpr));
-    const rows = Math.min(h, Math.floor((pane.bottom - top) * dpr + 0.001)) - y;
-    visible = rows > 0;
-    if (!visible) return false;
+    try {
+      if (!list || doc.hidden || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
+      const pane = bay.getBoundingClientRect(), viewport = clipHost(list).getBoundingClientRect();
+      if (!pane.width || !pane.height || !viewport.height) return false;
+      let dpr = Math.min(devicePixelRatio || 1, 1.25);
+      dpr *= Math.min(1, Math.sqrt(2_100_000 / (pane.width * pane.height * dpr * dpr)));
+      const w = Math.max(1, Math.round(pane.width * dpr)), h = Math.max(1, Math.round(pane.height * dpr));
+      const bottom = Math.min(pane.bottom, fixed ? viewport.bottom : viewport.top + list.clientHeight);
+      const top = Math.max(pane.top, viewport.top);
+      if (bottom <= top) return false;
+      const y = Math.max(0, Math.ceil((pane.bottom - bottom) * dpr));
+      const rows = Math.min(h, Math.floor((pane.bottom - top) * dpr + 0.001)) - y;
+      visible = rows > 0;
+      if (!visible) return false;
 
-    const { offset: distance, elevation } = scrollElevation(list.scrollHeight, list.clientHeight, list.scrollTop, pane.height, fixed, scroll);
-    const changed = w !== state.w || h !== state.h || y !== state.y || rows !== state.rows ||
-      Math.abs(distance - lastD) > 0.05 || Math.abs(elevation - lastElev) > 0.0001;
-    state.w = w;
-    state.h = h;
-    state.dpr = dpr;
-    state.y = y;
-    state.rows = rows;
-    state.win[0] = pane.width;
-    const scale = frameHeight(pane.width, pane.height, fixed);
-    state.win[1] = scale;
-    state.win[2] = distance;
-    state.win[3] = elevation;
-    state.projection = projection(w / dpr, h / dpr, pane.width, scale, distance);
-    return changed;
+      const { offset: distance, elevation } = scrollElevation(list.scrollHeight, list.clientHeight, list.scrollTop, pane.height, fixed, scroll);
+      const changed = w !== state.w || h !== state.h || y !== state.y || rows !== state.rows ||
+        Math.abs(distance - lastD) > 0.05 || Math.abs(elevation - lastElev) > 0.0001;
+      state.w = w;
+      state.h = h;
+      state.dpr = dpr;
+      state.y = y;
+      state.rows = rows;
+      state.win[0] = pane.width;
+      const scale = frameHeight(pane.width, pane.height, fixed);
+      state.win[1] = scale;
+      state.win[2] = distance;
+      state.win[3] = elevation;
+      state.projection = projection(w / dpr, h / dpr, pane.width, scale, distance);
+      return changed;
+    } finally {
+      reportVisibility(visible);
+    }
   }
 
   function render(now: number) {
@@ -92,21 +117,33 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
         gl ??= canvas.getContext("webgl2", { alpha: false, antialias: true, depth: true });
         if (!gl) throw new Error("WebGL2 unavailable");
         renderer = createRenderer(gl);
+        lastTimeBucket = -1;
+        weatherDirty = true;
         fallback(false);
       }
       if (canvas.width !== state.w) canvas.width = state.w;
       if (canvas.height !== state.h) canvas.height = state.h;
       const interval = motion.matches ? 60000 : 1000;
       const bucket = Math.floor(Date.now() / interval) * interval;
-      if (bucket !== lastTimeBucket) {
+      if (bucket !== lastTimeBucket || weatherDirty) {
         const local = new Date(bucket);
         state.timeOfDay = local.getHours() + local.getMinutes() / 60 + local.getSeconds() / 3600;
-        state.tp = palette(state.timeOfDay);
+        if (skyProfileKey(preset) === null) state.tp = palette(state.timeOfDay);
+        else {
+          const blend = evaluateRuntimeBlend(local, time, weatherPayload);
+          if (weatherDirty || appliedSeed !== blend.seed) {
+            renderer.applyWeatherState({ ...blend.weatherState, seed: blend.seed, archetype: blend.archetype });
+            appliedSeed = blend.seed;
+          }
+          renderer.setRuntimeBlend(blend);
+        }
+        weatherDirty = false;
         lastTimeBucket = bucket;
       }
       if (Number.isFinite(lastDraw)) time += Math.min(200, Math.max(0, now - lastDraw)) / 1000;
       state.time = motion.matches ? 0 : time;
       renderer.render(preset, state);
+      frames++;
       lastDraw = now;
       lastD = state.win[2];
       lastElev = state.win[3];
@@ -122,7 +159,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
 
   function tick(now: number) {
     frame = 0;
-    const due = dueSlot(slot, now, 1000 / (isIdle() ? 6 : 30));
+    const due = dueSlot(slot, now, 1000 / activeFPS());
     if (due !== null) { slot = due; render(now); }
     schedule();
   }
@@ -136,7 +173,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
         schedule();
       }, 60000 - Date.now() % 60000);
     } else {
-      const remaining = 1000 / (isIdle() ? 6 : 30) - (performance.now() - slot);
+      const remaining = 1000 / activeFPS() - (performance.now() - slot);
       if (remaining <= 0) frame = requestAnimationFrame(tick);
       else timer = window.setTimeout(() => {
         timer = 0;
@@ -200,6 +237,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
   canvas.addEventListener("webglcontextlost", (event) => {
     event.preventDefault();
     lost = true;
+    renderer?.dispose();
     renderer = null;
     stop();
     fallback(true);
@@ -251,17 +289,31 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     bind,
     refresh,
     setOptions,
+    isVisible: () => visible,
     wake() {
       if (!visible || motion.matches || lost || unavailable) return;
       stop();
       refresh(true);
     },
+    applyWeatherState(payload: WeatherStatePayload | null): void {
+      if (lifetime.signal.aborted) return;
+      weatherPayload = payload === null ? null : { ...payload };
+      weatherDirty = true;
+      stop();
+      refresh(true);
+    },
     setPreset(next: Preset) {
-      if (next === preset) return;
+      if (lifetime.signal.aborted || next === preset) return;
       preset = next;
+      renderer?.setPreset(next);
+      weatherDirty = true;
+      lastTimeBucket = -1;
+      stop();
       refresh(true);
     },
     dispose() {
+      visible = false;
+      reportVisibility(false);
       stop();
       lifetime.abort();
       listListeners?.abort();

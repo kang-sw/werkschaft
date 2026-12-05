@@ -317,6 +317,7 @@ func (h *Host) Close() error {
 	h.stores, h.closed = map[string]*store{}, true
 	h.mu.Unlock()
 	h.cancel()
+	h.jobsWG.Wait()
 	h.wg.Wait()
 	var first error
 	for _, st := range stores {

@@ -10,7 +10,8 @@ class Element {
   id = ""; className = ""; textContent = ""; hidden = false; disabled = false; checked = false; type = "";
   min = ""; max = ""; step = ""; title = ""; htmlFor = "";
   dataset: Record<string, string> = {}; attributes = new Map<string, string>();
-  listeners = new Map<string, Set<() => void>>(); writes = 0; private current = "";
+  listeners = new Map<string, Set<() => void>>(); writes = 0; private current = ""; classes = new Set<string>();
+  classList = { toggle: (name: string, on: boolean) => { if (on) this.classes.add(name); else this.classes.delete(name); return on; } };
   get value() { return this.current; }
   set value(value: string) { this.writes++; this.current = value; }
   get valueAsNumber() { return this.value.trim() ? Number(this.value) : NaN; }
@@ -27,8 +28,10 @@ class Element {
 }
 function fixture(shell = true) {
   const root = new Element(), pane = new Element(), properties = new Element(), drawer = new Element(), tabs = new Element();
+  const bar = new Element(), keyButton = new Element(), lockButton = new Element();
   pane.id = "studioInspectorPane"; properties.id = "studioInspectorProperties"; drawer.id = "studioDrawer";
-  root.append(pane, drawer); pane.append(properties); drawer.append(tabs);
+  keyButton.id = "btnAddKey"; lockButton.id = "btnLockKey"; keyButton.hidden = lockButton.hidden = true;
+  root.append(pane, drawer); pane.append(properties); drawer.append(tabs, bar); bar.append(keyButton, lockButton);
   const state: AuthoringPanelState = { bone: "hips", bones: ["hips", "head"], rotation: [10, 20, 30], position: [0, 1, 0],
     autoKey: false, dirty: false, locked: false, selectedKeyId: "key-1", easing: "linear", readOnly: false, atS: 1.25, duration: 4 };
   const calls: unknown[][] = [];
@@ -41,22 +44,23 @@ function fixture(shell = true) {
     previous: () => calls.push(["previous"]), next: () => calls.push(["next"]), easing: value => calls.push(["easing", value]), seam: () => calls.push(["seam"]),
   };
   const doc = { activeElement: null as Element | null, getElementById: (id: string) => shell ? root.all().find(node => node.id === id) ?? null : null,
-    createElement: () => new Element() };
+    createElement: () => new Element(), createElementNS: () => new Element() };
   const studio = { state: { drawerMode: "timeline-v2", packInfo: { id: "pack-a" }, selectedKey: "clip-a", playTime: 1 }, getSelectedItem: () => ({ kind: "clip-v2" }) };
   const panel = mountAuthoringPanel(studio as unknown as StudioBridge, actions, doc as unknown as Document);
   const byId = (id: string) => root.all().find(node => node.id === id)!;
   const buttons = (action: string) => root.all().filter(node => node.dataset.action === action);
-  return { root, pane, properties, drawer, tabs, state, actions, calls, doc, studio, panel, byId, buttons };
+  return { root, pane, properties, drawer, tabs, bar, keyButton, lockButton, state, actions, calls, doc, studio, panel, byId, buttons };
 }
 
-test("mount preserves existing tabs, exposes all 55 canonical bones, and disables absent optional bones", () => {
+test("mount leaves the drawer untouched, exposes all 55 canonical bones, and disables absent optional bones", () => {
   const f = fixture(), select = f.byId("studioAuthoringBone");
-  assert.equal(f.drawer.children[1], f.tabs);
+  assert.deepEqual(f.drawer.children, [f.tabs, f.bar], "no second drawer row is injected");
   assert.equal(f.properties.children[0], f.byId("studioAuthoringInspector"));
   assert.equal(select.children.length, 56);
   assert.deepEqual(select.children.slice(1).map(option => option.value), [...HUMANOID_BONES]);
   assert.deepEqual(select.children.slice(1).filter(option => !option.disabled).map(option => option.value), ["hips", "head"]);
-  assert.equal(f.byId("studioAuthoringAutoKey").checked, false);
+  const autoKey = f.byId("studioAuthoringAutoKey");
+  assert.equal(autoKey.attributes.get("role"), "switch"); assert.equal(autoKey.attributes.get("aria-checked"), "false");
   select.value = ""; select.fire("change"); assert.deepEqual(f.calls.at(-1), ["bone", null]);
   assert.equal(f.root.all().find(node => node.className === "rsa-authoring-vector")!.hidden, true);
   const count = f.calls.length; select.value = "leftLittleDistal"; select.fire("change"); assert.equal(f.calls.length, count);
@@ -78,20 +82,28 @@ test("sync keeps nodes, focused numeric drafts and listeners while patching othe
   assert.deepEqual(f.calls.at(-1), ["rotation", 2, 45]);
 });
 
-test("Key and Lock stay independent in Inspector and Timeline; locks guard mutation and allow unlocking", () => {
-  const f = fixture(); assert.equal(f.buttons("key").length, 2); assert.equal(f.buttons("lock").length, 2);
-  for (const button of f.buttons("key")) button.fire("click");
-  assert.deepEqual(f.calls, [["key"], ["key"]]); f.calls.length = 0;
-  f.buttons("lock")[0]!.fire("click"); assert.deepEqual(f.calls, [["lock"]]);
+test("exactly one Key and one Lock exist, both in the drawer header; the Inspector mirrors lock state as a read-only badge", () => {
+  const f = fixture();
+  assert.deepEqual(f.buttons("key"), [f.keyButton]); assert.deepEqual(f.buttons("lock"), [f.lockButton]);
+  assert.equal(f.keyButton.hidden, false); assert.equal(f.lockButton.hidden, false);
+  const badge = f.byId("studioLockBadge");
+  assert.ok(f.byId("studioAuthoringInspector").all().includes(badge)); assert.equal(badge.dataset.action, undefined);
+  assert.equal(badge.textContent, AUTHORING_TEXT.lock_open); assert.equal(badge.classes.has("rs-locked"), false);
+  f.keyButton.fire("click"); assert.deepEqual(f.calls, [["key"]]); f.calls.length = 0;
+  f.lockButton.fire("click"); assert.deepEqual(f.calls, [["lock"]]);
   assert.equal(f.state.locked, true);
+  assert.equal(badge.textContent, AUTHORING_TEXT.lock_closed); assert.equal(badge.classes.has("rs-locked"), true);
+  badge.fire("click"); assert.deepEqual(f.calls, [["lock"]], "the badge is not a control");
   for (const action of ["key", "duplicate", "delete", "seam"]) {
     const button = f.buttons(action)[0]!; assert.equal(button.disabled, true); button.fire("click");
   }
   assert.deepEqual(f.calls, [["lock"]]);
   assert.ok(f.root.all().some(node => node.textContent === AUTHORING_TEXT.locked_notice));
-  assert.equal(f.buttons("lock")[1]!.attributes.get("aria-pressed"), "true");
-  assert.equal(f.buttons("lock")[1]!.disabled, false); f.buttons("lock")[1]!.fire("click");
+  assert.equal(f.lockButton.attributes.get("aria-pressed"), "true"); assert.equal(f.lockButton.classes.has("rs-on"), true);
+  assert.equal(f.lockButton.title, AUTHORING_TEXT.unlock);
+  assert.equal(f.lockButton.disabled, false); f.lockButton.fire("click");
   assert.equal(f.state.locked, false); assert.deepEqual(f.calls, [["lock"], ["lock"]]);
+  assert.equal(f.lockButton.attributes.get("aria-pressed"), "false"); assert.equal(badge.textContent, AUTHORING_TEXT.lock_open);
 });
 
 test("retime displays selected timestamp, validates finite clip bounds and easing exposes exactly seven choices", () => {
@@ -110,32 +122,40 @@ test("read-only and no-key states disable edits; selection and navigation remain
   const f = fixture(); f.state.readOnly = true; f.panel.sync();
   for (const action of ["key", "lock", "delete", "duplicate", "seam"]) { assert.equal(f.buttons(action)[0]!.disabled, true); f.buttons(action)[0]!.fire("click"); }
   assert.deepEqual(f.calls, []); assert.equal(f.byId("studioAuthoring-rotation-0").disabled, true);
-  f.byId("studioAuthoringAutoKey").fire("change"); assert.deepEqual(f.calls, []);
+  f.byId("studioAuthoringAutoKey").fire("click"); assert.deepEqual(f.calls, []);
+  assert.equal(f.byId("studioAuthoringAutoKey").disabled, true);
   f.buttons("previous")[0]!.fire("click"); assert.deepEqual(f.calls, [["previous"]]);
+  const empty = f.root.all().find(node => node.className === "rs-insp-empty")!;
+  assert.equal(empty.hidden, true, "a selected key hides the empty-state line");
   f.state.readOnly = false; f.state.selectedKeyId = null; f.panel.sync();
+  assert.equal(empty.hidden, false);
   for (const action of ["lock", "duplicate", "delete"]) assert.equal(f.buttons(action)[0]!.disabled, true);
   f.state.dirty = true; f.panel.sync(); assert.equal(f.buttons("lock")[0]!.disabled, false);
   assert.ok(f.root.all().filter(node => node.className === "rsa-authoring-dirty").every(node => !node.hidden));
-  f.byId("studioAuthoringAutoKey").checked = true; f.byId("studioAuthoringAutoKey").fire("change");
+  f.byId("studioAuthoringAutoKey").fire("click");
   assert.deepEqual(f.calls.at(-1), ["autoKey", true]);
+  assert.equal(f.byId("studioAuthoringAutoKey").attributes.get("aria-checked"), "true");
 });
 
 test("notice is safe inline text with a one-click restore, and dispose removes only owned roots/listeners", () => {
   const f = fixture(); let restored = 0;
   f.panel.notice("<script>literal text</script>", () => restored++);
   const notices = f.root.all().filter(node => node.className === "rsa-authoring-notice");
-  assert.equal(notices.length, 2); assert.ok(notices.every(node => !node.hidden));
+  assert.equal(notices.length, 1); assert.equal(notices[0]!.hidden, false);
   assert.equal(notices[0]!.children[0]!.textContent, "<script>literal text</script>");
-  notices[1]!.children[1]!.fire("click"); assert.equal(restored, 1); assert.ok(notices.every(node => node.hidden));
-  const oldButton = f.buttons("key")[0]!; f.panel.dispose(); oldButton.fire("click");
-  assert.deepEqual(f.calls, []); assert.deepEqual(f.drawer.children, [f.tabs]); assert.deepEqual(f.properties.children, []);
+  notices[0]!.children[1]!.fire("click"); assert.equal(restored, 1); assert.equal(notices[0]!.hidden, true);
+  f.panel.dispose(); f.keyButton.fire("click"); f.lockButton.fire("click");
+  assert.deepEqual(f.calls, []); assert.deepEqual(f.drawer.children, [f.tabs, f.bar]); assert.deepEqual(f.properties.children, []);
+  assert.deepEqual(f.bar.children, [f.keyButton, f.lockButton], "header buttons are template-owned");
+  assert.equal(f.keyButton.hidden, true); assert.equal(f.lockButton.hidden, true);
 });
 
-test("inactive drawer modes hide tools and older hosts without roots are a no-op", () => {
+test("inactive drawer modes hide the Inspector tools and header Key/Lock; older hosts without roots are a no-op", () => {
   const f = fixture(); f.studio.state.drawerMode = "calibration"; f.panel.sync();
-  assert.equal(f.byId("studioAuthoringTimeline").hidden, true); assert.equal(f.byId("studioAuthoringInspector").hidden, true);
-  f.buttons("key")[0]!.fire("click"); assert.deepEqual(f.calls, []);
-  const old = fixture(false); old.panel.sync(); old.panel.notice("hello"); old.panel.dispose(); assert.deepEqual(old.drawer.children, [old.tabs]);
+  assert.equal(f.byId("studioAuthoringInspector").hidden, true);
+  assert.equal(f.keyButton.hidden, true); assert.equal(f.lockButton.hidden, true);
+  f.keyButton.fire("click"); f.lockButton.fire("click"); assert.deepEqual(f.calls, []);
+  const old = fixture(false); old.panel.sync(); old.panel.notice("hello"); old.panel.dispose(); assert.deepEqual(old.drawer.children, [old.tabs, old.bar]);
 });
 
 test("native pending numeric changes keep their exact pack, clip, playhead and bone origin through blur", () => {
@@ -163,18 +183,17 @@ test("native pending numeric changes keep their exact pack, clip, playhead and b
 test("pose editing uses the exact playhead lock while selected key CRUD keeps its earlier lock", () => {
   const f = fixture();
   f.state.locked = true; f.state.poseLocked = false; f.state.dirty = true; f.panel.sync();
-  for (const key of f.buttons("key")) { assert.equal(key.disabled, false); key.fire("click"); }
+  assert.equal(f.keyButton.disabled, false); f.keyButton.fire("click");
   const rotation = f.byId("studioAuthoring-rotation-0"), position = f.byId("studioAuthoring-position-1");
   for (const input of [rotation, position]) { assert.equal(input.disabled, false); input.value = "7"; input.fire("change"); }
-  assert.deepEqual(f.calls, [["key"], ["key"], ["rotation", 0, 7], ["position", 1, 7]]);
+  assert.deepEqual(f.calls, [["key"], ["rotation", 0, 7], ["position", 1, 7]]);
   for (const action of ["duplicate", "delete", "seam"]) { assert.equal(f.buttons(action)[0]!.disabled, true); f.buttons(action)[0]!.fire("click"); }
   for (const id of ["studioAuthoringRetime", "studioAuthoringEasing"]) assert.equal(f.byId(id).disabled, true);
-  assert.equal(f.calls.length, 4);
-  for (const lock of f.buttons("lock")) {
-    assert.equal(lock.textContent, AUTHORING_TEXT.lock);
-    assert.equal(lock.attributes.get("aria-pressed"), "false");
-  }
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.lockButton.title, AUTHORING_TEXT.lock);
+  assert.equal(f.lockButton.attributes.get("aria-pressed"), "false");
+  assert.equal(f.byId("studioLockBadge").textContent, AUTHORING_TEXT.lock_open, "the badge follows the header lock state");
   f.state.poseLocked = true; f.panel.sync();
-  for (const key of f.buttons("key")) { assert.equal(key.disabled, true); key.fire("click"); }
-  rotation.fire("change"); assert.equal(f.calls.length, 4);
+  assert.equal(f.keyButton.disabled, true); f.keyButton.fire("click");
+  rotation.fire("change"); assert.equal(f.calls.length, 3);
 });

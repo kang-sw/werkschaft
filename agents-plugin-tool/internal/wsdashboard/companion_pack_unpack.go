@@ -122,16 +122,9 @@ func (d *Daemon) companionStudioUnpackRef(id, ref, targetKey string, overwrite b
 	return d.companionStudioUnpackRefAs(id, ref, targetKey, overwrite, seen, false)
 }
 
-// companionSentinelStdSeed maps each sentinel that has a real built-in std
-// clip to the ref a sentinel override may be seeded from. Other sentinels are
-// procedural and have no seed.
-var companionSentinelStdSeed = map[string]string{
-	"idle":        "std:pose/idle-relaxed",
-	"laptop_work": "std:motion/laptop_work",
-}
-
+// Every sentinel can seed its matching bundled motion.
 func companionSentinelSeedValid(sentinel, ref string) bool {
-	return companionSentinelStdSeed[sentinel] == ref
+	return companionSentinelKey(sentinel) && ref == "std:motion/"+sentinel
 }
 
 // companionStudioUnpackRefAs is companionStudioUnpackRef; sentinel seeds the
@@ -183,7 +176,19 @@ func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite
 			}
 		}
 	}
-	if companionSentinelKey(key) != sentinel {
+	obj, err := companionManifestObject(pack)
+	if err != nil {
+		return key, err.Error(), false
+	}
+	v2, err := companionClipV2Object(obj)
+	if err != nil {
+		return key, err.Error(), false
+	}
+	isSentinel, err := companionEntrySentinel(v2, key)
+	if err != nil {
+		return key, err.Error(), false
+	}
+	if isSentinel != sentinel {
 		return key, "sentinel keys cannot be unpacked into actions", false
 	}
 	// Observe an explicitly overwritten uncatalogued file before invoking

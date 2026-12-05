@@ -2,18 +2,59 @@
   "schema": "ws-companion-clip/v2",
   "key": "point",
   "mask": "touched",
-  "dur": 1.15,
+  "dur": 2.38,
   "fade": [
-    0.15,
-    0.22
+    0.22,
+    0.32
   ],
   "steps": [
     ["at", 0],
-    ["ik", "hand_r", ["rel", "shoulder_r", -0.6, -0.04, 0.69], {"rot": [0, 48, 4], "arc": [0, 0.04, 0], "dur": 0.24, "ease": "ease_out"}],
-    ["blend", "std:hand/point", {"side": "right", "dur": 0.19}],
-    ["look", ["rel", "shoulder_r", -0.9, -0.04, 1.25], {"w": 0.5, "dur": 0.24}],
-    ["at", 0.82],
-    ["ik_off", "hand_r", {"dur": 0.28}],
-    ["blend_off", "std:hand/point", {"side": "right", "dur": 0.24}]
+    ["blend", "std:fx/breath-calm", {"id": "breath", "mode": "add"}],
+    ["blend", "std:hand/point", {"id": "point_hand", "side": "right", "dur": 0.38, "ease": "ease_in_out"}],
+    ["reflex", "blink", "auto"],
+    ["reflex", "saccade", "off"],
+    ["reflex", "spring", "auto"],
+    ["look", ["dir", -10, 0], {"w": 0.85, "dur": 0.44, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0.36, {"dur": 0.4, "ease": "ease_in_out"}],
+    ["at", 0.04],
+    ["pose", {
+      "spine": [1.2, -2.5, 0.8],
+      "chest": [1.2, -3.5, 1],
+      "neck": [0, -2, 0],
+      "head": [-1, -4, -2],
+      "rightShoulder": [0, 6, -1]
+    }, {"dur": 0.52, "ease": "ease_in_out"}],
+    ["at", 0.06],
+    ["ik", "hand_r", ["rel", "shoulder_r", -0.28, 0.04, 0.58], {
+      "rot_of": "chest",
+      "rot": [-18, 78, -6],
+      "pole": ["rel", "shoulder_r", -0.36, -0.34, 0.16],
+      "avoid": false,
+      "arc": [-0.03, 0.03, 0.02],
+      "dur": 0.56,
+      "ease": "ease_in_out"
+    }],
+    ["at", 0.62],
+    ["mark", "point"],
+    ["at", 0.94],
+    ["look", ["dir", 0, 0], {"w": 0.95, "dur": 0.44, "ease": "ease_in_out"}],
+    ["pose", {
+      "neck": [0, 0, 0],
+      "head": [-1, 0, -2]
+    }, {"dur": 0.46, "ease": "ease_in_out"}],
+    ["at", 1.64],
+    ["mark", "return"],
+    ["ik_off", "hand_r", {"dur": 0.68, "ease": "ease_in_out"}],
+    ["blend_off", "point_hand", {"dur": 0.5, "ease": "ease_in_out"}],
+    ["pose", {
+      "spine": [0, 0, 0],
+      "chest": [0, 0, 0],
+      "neck": [0, 0, 0],
+      "head": [0, 0, 0],
+      "rightShoulder": [0, 0, 0]
+    }, {"dur": 0.68, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0, {"dur": 0.58, "ease": "ease_in_out"}],
+    ["look", ["dir", 0, 0], {"w": 0, "dur": 0.58, "ease": "ease_in_out"}],
+    ["reflex", "saccade", "auto"]
   ]
 }

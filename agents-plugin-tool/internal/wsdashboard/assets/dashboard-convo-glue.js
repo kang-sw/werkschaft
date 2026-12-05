@@ -60,12 +60,41 @@
   }
   // The main dot reads as selected while Page 0 is the active page and in
   // view; the board dot while the one-column board tab is.
+  function glueBoardUnheld(btn) {
+    if (!btn || !btn.classList) return;
+    var secs = q("section.topic[data-topic]");
+    if ((!secs || !secs.length) && doc.querySelectorAll) secs = doc.querySelectorAll("section.topic[data-topic]");
+    var on = false;
+    if (secs && secs.length) {
+      for (var i = 0; i < secs.length; i++) {
+        var sec = secs[i];
+        if (!sec || (sec.classList && sec.classList.contains("closed"))) continue;
+        var chip = sec.querySelector ? sec.querySelector('[data-tbar-ask="open"][data-status-count]') : null;
+        if (!chip || chip.hidden || (chip.hasAttribute && chip.hasAttribute("hidden"))) continue;
+        var n = parseInt(chip.getAttribute("data-status-count"), 10);
+        if (!isNaN(n) && n > 0) { on = true; break; }
+      }
+    }
+    if (btn.classList.contains("has-unheld-asks") !== on) btn.classList.toggle("has-unheld-asks", on);
+    var base = btn.__wsUnheldBase;
+    if (base === undefined || base === null) {
+      base = btn.getAttribute("aria-label") || "";
+      btn.__wsUnheldBase = base;
+    }
+    if (!base) return;
+    var suffix = typeof wsT === "function" ? wsT("js.board.dial.asks") : (window.wsT ? window.wsT("js.board.dial.asks") : "Open asks");
+    var want = on ? base + " \u00b7 " + (suffix || "Open asks") : base;
+    if (btn.getAttribute("aria-label") !== want) btn.setAttribute("aria-label", want);
+    if (btn.hasAttribute && btn.hasAttribute("title") && !window.WsGalPreview && btn.title !== want) btn.title = want;
+  }
   function cvSyncDots() {
     var gal = $("conv-gal");
     if (!gal || !grid) return;
     var board = grid.hasAttribute("data-cv-unified") && grid.getAttribute("data-tab") === "board";
     var main = !board && (gal.getAttribute("data-cv-active") || "main") === "main";
-    [[doc.querySelector('#conv-sys-group [data-tab-id="main"]'), main], [doc.querySelector('#conv-right-group [data-cv-right="board"]'), board]].forEach(function (p) {
+    var mainDotBtn = doc.querySelector('#conv-sys-group [data-tab-id="main"]');
+    var boardDotBtn = doc.querySelector('#conv-right-group [data-cv-right="board"]');
+    [[mainDotBtn, main], [boardDotBtn, board]].forEach(function (p) {
       if (!p[0]) return;
       p[0].classList.toggle("active", p[1]);
       p[0].setAttribute("aria-selected", String(p[1]));
@@ -73,6 +102,8 @@
     // The runtime's strip (user dots, the rail's mirror) follows the side.
     var api = cvApi();
     if (api && api.mirror) api.mirror();
+    else if (window.WsCards && window.WsCards.syncUnheldAsks) window.WsCards.syncUnheldAsks();
+    else glueBoardUnheld(boardDotBtn);
   }
   // cvShowTab shows side t ("convo" | "board") where one column shows one
   // at a time; two columns show both (the cards runtime's opt.convo.show).

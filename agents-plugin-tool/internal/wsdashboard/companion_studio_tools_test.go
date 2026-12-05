@@ -91,13 +91,8 @@ func TestCompanionStudioToolUnpackBoundPackOnly(t *testing.T) {
 func TestCompanionStudioToolUnpackSentinelSeedsAndPreviews(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
 	session := companionStudioBind(t, f)
-	for _, test := range []struct {
-		sentinel string
-		ref      string
-	}{
-		{sentinel: "laptop_work", ref: "std:motion/laptop_work"},
-		{sentinel: "idle", ref: "std:pose/idle-relaxed"},
-	} {
+	for _, sentinel := range companionSentinelKeys {
+		test := struct{ sentinel, ref string }{sentinel, "std:motion/" + sentinel}
 		result, err := f.d.CompanionStudioUnpack(session.ReplyID, test.ref, "", test.sentinel, false)
 		if err != nil || result.Key != test.sentinel || result.Path != "clips-v2/"+test.sentinel+".clip2.json" {
 			t.Fatalf("%s result=%+v err=%v", test.sentinel, result, err)

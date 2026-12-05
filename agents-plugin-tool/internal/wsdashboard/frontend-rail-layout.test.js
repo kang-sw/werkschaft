@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const asset = name => fs.readFileSync(path.join(__dirname, 'assets', name), 'utf8');
+const asset = name => name === 'dashboard-rail-popovers.js' ? require('./testdata/asset-source.cjs').readAssetSource('wsdashboard', name) : fs.readFileSync(path.join(__dirname, 'assets', name), 'utf8');
 function fn(file, name) {
   const source = asset(file), start = source.indexOf('  function ' + name + '(');
   assert.ok(start >= 0, name);

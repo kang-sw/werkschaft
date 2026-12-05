@@ -294,7 +294,6 @@
         pose: bones => S.clipBase.follow(bones),
         afterPose(pose) {
           S.clipBase.afterPose(pose);
-          S.coLead?.syncPhoneToHand?.(S.palmSampler);
         },
         expressions(amounts, reflexes) {
           exprCtrl.setClipTargets(amounts.size ? Object.fromEntries(amounts) : null);
@@ -325,6 +324,7 @@
           S.vrm.lookAt.update(clipContext.dt);
         },
         convergence(target, ownsPhone) {
+          if (!ownsPhone) S.coLead?.syncPhoneToHand?.(S.palmSampler);
           if (ownsPhone && target) avatar.convergePhoneEyes(1);
           else if (!target && clipContext.coState?.phoneHoldW > 0.01) avatar.convergePhoneEyes(clipContext.coState.phoneGazeW);
           S.vrm.lookAt?.applier?.expressions?.update();
@@ -332,9 +332,8 @@
         eyeSmile: () => exprCtrl.applyEyeSmile()
       });
       try {
-        clipRig.frame(inputs => clipRt.frame(dt, inputs, {
-          onMark: options.onClipMark, legacy: { resolveFingers: C.vrmIk?.resolveFingerSpec }
-        }), {
+        const legacy = { resolveFingers: C.vrmIk?.resolveFingerSpec };
+        const config = {
           targets: S.clipBase.targets, total: S.elapsed, dt,
           signals: {
             "mood.energy": Number.isFinite(coState?.mood?.energy) ? coState.mood.energy : 0,
@@ -344,7 +343,15 @@
             "rail.vel.smooth": extra?.railVelocitySmooth || velocity,
             "working.weight": coState?.keyboardW || 0
           }
-        });
+        };
+        clipRig.frame(inputs => {
+          const sources = clipRt.frame(dt, inputs, { onMark: options.onClipMark, legacy });
+          const continuity = clipRt.continuity();
+          config.continuity = continuity && {
+            ...continuity, at: (t, frameInputs) => continuity.at(t, frameInputs, legacy)
+          };
+          return sources;
+        }, config);
         return true;
       } catch (error) {
         options.onClipError?.(error);

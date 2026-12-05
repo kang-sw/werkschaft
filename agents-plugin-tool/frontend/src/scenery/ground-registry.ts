@@ -1,23 +1,35 @@
+import { runInitAsync } from './init-tasks.ts';
+import type { InitTasks } from './init-tasks.ts';
 import type { GroundAdapter, GroundAdapterFactory } from './types.ts';
-import { createMeadowGround } from './ground-meadow.ts';
+import { createMeadowGround, createMeadowGroundAsync } from './ground-meadow.ts';
 import { createNeutralGround } from './ground-neutral.ts';
 
+export type AsyncGroundAdapterFactory = (gl: WebGL2RenderingContext, tasks: InitTasks) => Promise<GroundAdapter>;
+
 export interface GroundRegistry {
-  register(id: string, factory: GroundAdapterFactory): void;
+  register(id: string, factory: GroundAdapterFactory, createAsync?: AsyncGroundAdapterFactory): void;
   has(id: string): boolean;
   list(): readonly string[];
   create(id: string, gl: WebGL2RenderingContext): GroundAdapter;
+  createAsync?(id: string, gl: WebGL2RenderingContext, tasks: InitTasks): Promise<GroundAdapter>;
 }
 
 export function createGroundRegistry(initial: Readonly<Record<string, GroundAdapterFactory>> = {}): GroundRegistry {
+  const asyncFactories = new Map<string, AsyncGroundAdapterFactory>();
   const factories = new Map<string, GroundAdapterFactory>();
   const registry: GroundRegistry = {
-    register(id, factory) {
+    register(id, factory, createAsync) {
       if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(id)) {
         throw new Error('Invalid ground id: expected a lowercase letter followed by lowercase letters, digits or hyphens');
       }
       if (factories.has(id)) throw new Error(`Ground id already registered: ${id}`);
       factories.set(id, factory);
+      if (createAsync) asyncFactories.set(id, createAsync);
+    },
+    createAsync(id, gl, tasks) {
+      const asyncFactory = asyncFactories.get(id);
+      if (asyncFactory) return asyncFactory(gl, tasks);
+      return runInitAsync((function* () { return registry.create(id, gl); })(), tasks);
     },
     has: id => factories.has(id),
     list: () => Object.freeze([...factories.keys()]),
@@ -33,6 +45,9 @@ export function createGroundRegistry(initial: Readonly<Record<string, GroundAdap
 
 export const DEFAULT_GROUND_ID = 'meadow';
 export function createDefaultGroundRegistry(): GroundRegistry {
-  return createGroundRegistry({ meadow: createMeadowGround, neutral: createNeutralGround });
+  const registry = createGroundRegistry();
+  registry.register('meadow', createMeadowGround, (gl, tasks) => createMeadowGroundAsync(gl, {}, tasks));
+  registry.register('neutral', createNeutralGround);
+  return registry;
 }
 export const defaultGroundRegistry = createDefaultGroundRegistry();

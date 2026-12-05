@@ -360,12 +360,14 @@ func TestCompanionRemoteIdleTimeoutDirectory(t *testing.T) {
 			if err := f.d.refreshCompanion(); err != nil {
 				t.Fatal(err)
 			}
+			h.recordsMu.Lock()
 			rec := h.records["brain"]
 			rec.ClosedAt = ""
 			if tc.closed {
 				rec.ClosedAt = "closed"
 			}
 			h.records["brain"] = rec
+			h.recordsMu.Unlock()
 			if err := f.mail.SetBinding("brain", tc.mode); err != nil {
 				t.Fatal(err)
 			}
@@ -380,7 +382,6 @@ func TestCompanionRemoteIdleTimeoutDirectory(t *testing.T) {
 			if err := json.Unmarshal(raw, &snapshot); err != nil {
 				t.Fatal(err)
 			}
-			rows := snapshot.Entries
 			var httpRows struct {
 				Entries []wsremote.SessionDirectoryEntry `json:"entries"`
 			}
@@ -391,10 +392,22 @@ func TestCompanionRemoteIdleTimeoutDirectory(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &httpRows); err != nil {
 				t.Fatal(err)
 			}
-			rows = append(rows, httpRows.Entries...)
-			for _, row := range rows {
-				if row.SessionReplyID == "brain" && (row.SessionLabel != "Companion Brain" || row.RemoteWakeable != tc.want) {
-					t.Fatalf("directory=%+v", row)
+			for publication, rows := range map[string][]wsremote.SessionDirectoryEntry{"bridge": snapshot.Entries, "HTTP": httpRows.Entries} {
+				found := false
+				for _, row := range rows {
+					if row.SessionReplyID != "brain" {
+						continue
+					}
+					found = true
+					if row.SessionLabel != "Companion Brain" || row.RemoteWakeable != tc.want {
+						t.Fatalf("%s directory=%+v", publication, row)
+					}
+					if tc.want && row.DeliveryMode != wsremote.AutoWake {
+						t.Fatalf("%s delivery mode=%s want AutoWake", publication, row.DeliveryMode)
+					}
+				}
+				if tc.want && !found {
+					t.Fatalf("%s missing idle-timeout session", publication)
 				}
 			}
 		})
@@ -404,9 +417,11 @@ func TestCompanionRemoteIdleTimeoutDirectory(t *testing.T) {
 func TestRemoteSessionLeadIdleTimeoutDirectory(t *testing.T) {
 	f, h, cfg := companionRemoteFixture(t)
 	putRemoteBrain(f, h, "brain", "")
+	h.recordsMu.Lock()
 	rec := h.records["brain"]
 	rec.CompanionRole = ""
 	h.records["brain"] = rec
+	h.recordsMu.Unlock()
 	f.d.SetCompanionBrainReplyID("brain")
 	base, _ := f.d.index.Session("brain")
 	base.Unlisted = false
@@ -444,12 +459,14 @@ func TestRemoteSessionLeadIdleTimeoutDirectory(t *testing.T) {
 			if err := f.d.refreshCompanion(); err != nil {
 				t.Fatal(err)
 			}
+			h.recordsMu.Lock()
 			rec := h.records["brain"]
 			rec.ClosedAt = ""
 			if tc.closed {
 				rec.ClosedAt = "closed"
 			}
 			h.records["brain"] = rec
+			h.recordsMu.Unlock()
 			if err := f.mail.SetBinding("brain", tc.mode); err != nil {
 				t.Fatal(err)
 			}
@@ -464,7 +481,6 @@ func TestRemoteSessionLeadIdleTimeoutDirectory(t *testing.T) {
 			if err := json.Unmarshal(raw, &snapshot); err != nil {
 				t.Fatal(err)
 			}
-			rows := snapshot.Entries
 			var httpRows struct {
 				Entries []wsremote.SessionDirectoryEntry `json:"entries"`
 			}
@@ -475,10 +491,22 @@ func TestRemoteSessionLeadIdleTimeoutDirectory(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &httpRows); err != nil {
 				t.Fatal(err)
 			}
-			rows = append(rows, httpRows.Entries...)
-			for _, row := range rows {
-				if row.SessionReplyID == "brain" && (row.SessionLabel != base.Label || row.RemoteWakeable != tc.want) {
-					t.Fatalf("directory=%+v", row)
+			for publication, rows := range map[string][]wsremote.SessionDirectoryEntry{"bridge": snapshot.Entries, "HTTP": httpRows.Entries} {
+				found := false
+				for _, row := range rows {
+					if row.SessionReplyID != "brain" {
+						continue
+					}
+					found = true
+					if row.SessionLabel != base.Label || row.RemoteWakeable != tc.want {
+						t.Fatalf("%s directory=%+v", publication, row)
+					}
+					if tc.want && row.DeliveryMode != wsremote.AutoWake {
+						t.Fatalf("%s delivery mode=%s want AutoWake", publication, row.DeliveryMode)
+					}
+				}
+				if tc.want && !found {
+					t.Fatalf("%s missing idle-timeout session", publication)
 				}
 			}
 		})

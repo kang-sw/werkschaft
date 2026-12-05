@@ -82,19 +82,10 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 	case studioInspectTool:
 		value, err = s.studio.CompanionStudioInspect(replyID)
 	case studioCaptureTool:
-		hideProps := false
-		if raw, ok := args["hide_props"]; ok {
-			var valid bool
-			hideProps, valid = raw.(bool)
-			if !valid {
-				return toolTextResponse(id, "", fmt.Errorf("%s: hide_props must be a boolean", name))
-			}
-		}
 		opts, parseErr := parseStudioCaptureOptions(args)
 		if parseErr != nil {
-			return toolTextResponse(id, "", fmt.Errorf("%s: %s", name, strings.TrimPrefix(parseErr.Error(), name+": ")))
+			return toolTextResponse(id, "", parseErr)
 		}
-		opts.HideProps = hideProps
 		value, err = s.studio.CompanionStudioCapture(ctx, replyID, opts)
 	case studioPreviewTool:
 		cmd := wsdashboard.CompanionStudioPreviewCommand{Action: str("action"), ClipKey: str("clip_key"), StdRef: str("std_ref")}
@@ -131,8 +122,19 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 	return toolTextResponse(id, text, nil)
 }
 
-func parseStudioCaptureOptions(args map[string]any) (wsdashboard.CompanionStudioCaptureOptions, error) {
-	var opts wsdashboard.CompanionStudioCaptureOptions
+func parseStudioCaptureOptions(args map[string]any) (opts wsdashboard.CompanionStudioCaptureOptions, err error) {
+	defer func() {
+		if err != nil && !strings.HasPrefix(err.Error(), "studio.capture: ") {
+			err = fmt.Errorf("studio.capture: %w", err)
+		}
+	}()
+	if raw, ok := args["hide_props"]; ok {
+		var valid bool
+		opts.HideProps, valid = raw.(bool)
+		if !valid {
+			return opts, fmt.Errorf("hide_props must be a boolean")
+		}
+	}
 	number := func(key string) (*float64, error) {
 		raw, ok := args[key]
 		if !ok {

@@ -348,6 +348,7 @@
     try { return !!(ent.el.contentWindow.wsCanSwapSession && ent.el.contentWindow.wsCanSwapSession()); } catch (e) { return false; }
   }
   function shSwap(ent, f, push) {
+    window.WsSceneryManager?.beginSwap();
     if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "dispatch");
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();
@@ -364,6 +365,7 @@
   }
   // shLoadIn loads f in the frame ent, which shows a safe page (no draft).
   function shLoadIn(ent, f, push, anchor) {
+    window.WsSceneryManager?.beginSwap();
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();
     if (anchor === undefined) anchor = window.WsShell.srcAnchor && window.WsShell.srcAnchor(f);
@@ -399,6 +401,7 @@
     ent.swapTimer = null; ent.swapping = null;
     if (ent !== shOn) return;
     shCompanionTarget(ent, true, true);
+    shSend(ent,"sync");
     hdNavigated();
   }
   var shShowGen = 0, shHandoff = null, SH_HIDE_ACK_MS = 80;
@@ -594,6 +597,7 @@
     shStart(f, push);
   }
   function shStart(f, push, from) {
+    window.WsSceneryManager?.beginSwap();
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();
     var cached = window.WsShell.cacheLimit && shFrames.filter(function (x) { return (x.loaded || x.ready) && x.f.rid && x.f.path === f.path; })[0];
@@ -672,6 +676,7 @@
     var sn = region("head") && region("head").querySelector(".sname");
     if (sn && labelEditing()) labelEnd(sn);
     headHeld = null;
+    window.WsSceneryManager?.beginSwap();
     shOn = ent;
     shFrames.splice(shFrames.indexOf(ent), 1); shFrames.push(ent);
     hdNavigated();
@@ -737,6 +742,7 @@
     shSend(ent, "settings", settings);
   }
   function shReload() {
+    window.WsSceneryManager?.beginSwap();
     if (!shOn) return;
     shOn.loaded = false;
     shOn.ready = false;
@@ -767,6 +773,7 @@
   }
   // shLayout takes the shown frame's pinned column and its backdrop's dim.
   function shLayout(ent) {
+    shScenery?.yieldOverlay(ent);
     if (ent.pincol !== root.hasAttribute("data-pincol")) {
       if (ent.pincol) root.setAttribute("data-pincol", ""); else root.removeAttribute("data-pincol");
       railOpen(false);
@@ -800,3 +807,8 @@
     try { shOn.el.focus(); } catch (x) { /* unloading */ }
     shSend(shOn, "search");
   }
+
+  var shScenery = shell && window.WsSceneryManager ? window.WsSceneryManager.bindShell({
+    window:window, document:doc, current:function () {return shOn;}, send:shSend, t:wsT
+  }) : null;
+  function shSceneryMessage(ent, m) { shScenery?.message(ent, m); }
