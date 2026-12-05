@@ -74,7 +74,7 @@ test('app menu: developer tools items and F12 only when devTools is allowed', ()
       assert.ok(!accelerators(off).includes(tm.devtoolsItem(platform).accelerator));
       const offView = off.find(m => m.label === 'View').submenu;
       assert.notEqual(offView[platform === 'darwin' ? 2 : 0].type, 'separator', 'no dangling separator');
-      assert.equal(offView.filter(i => i.id).length, 4);
+      assert.equal(offView.filter(i => i.id).length, 6);
     }
   }
 });
@@ -168,4 +168,15 @@ test('partially created Linux tray is disposed and unavailable, while app menu r
 test('menuLabel', () => {
   assert.equal(tm.menuLabel(null), 'Check for Updates…');
   assert.equal(tm.menuLabel('1.2.3'), 'Restart to Update (v1.2.3)');
+});
+
+
+test('reload accelerators belong to View and Retry stays explicit', () => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const menu = tm.appMenuTemplate({ platform, click() {} });
+    const view = menu.find(m => m.label === 'View').submenu;
+    assert.equal(view.find(i => i.id === tm.MENU.RELOAD).accelerator, 'CmdOrCtrl+R');
+    assert.equal(view.find(i => i.id === tm.MENU.FORCE_RELOAD).accelerator, 'CmdOrCtrl+Shift+R');
+    assert.equal(menu.find(m => m.label === 'Connection').submenu.find(i => i.id === tm.MENU.RETRY).accelerator, undefined);
+  }
 });

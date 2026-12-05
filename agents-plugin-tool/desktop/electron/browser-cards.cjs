@@ -197,6 +197,15 @@ class BrowserCards {
     this._zoom = Number.isFinite(level) && level > 0 ? level : null;
   }
 
+  /** Menu accelerators target the focused native view, including on macOS. */
+  focusedContents() {
+    for (const [, child] of this._pool.entries()) {
+      const wc = child.wc;
+      if (child.shown && wc && !wc.isDestroyed() && wc.isFocused()) return wc;
+    }
+    return null;
+  }
+
   /** Ids of the live cards, least recently used first. */
   ids() {
     return this._pool.ids();
