@@ -48,13 +48,15 @@
       headY: 1.45, chestY: 1.18, waistY: 0.90, topY: 1.72, centerX: 0, headZ: 0,
       bustSpan: 0.27, targetY: 1.36, frameHeight: 0.9, headroomRatio: 0.12, cameraZ: 1.9
     };
+    let calibFrames = 0, calibPasses = 0, bustAnchors = null;
+    let pipCollapsed = false;
     let armChains = { left: null, right: null };
     let calibration = { props: {} };
     let activeMode = "ik"; // "ik" | "pole" | "look" | "prop"
     let activeSide = "right"; // "left" | "right"
     let activePropId = "none"; // "none" | "smartphone" | "laptop" | "both"
     let calibrationPropId = "";
-    let slotPx = 280;
+    let slotPx = 240;
     let theme = "dark";
     let currentSample = null;
     let currentKeyframe = null;
@@ -300,15 +302,17 @@
       if (mgr.customExpressionMap) for (const k of Object.keys(mgr.customExpressionMap)) exprAvailable.add(k);
     }
 
-    function computeBustFraming(loaded) {
+    function computeBustFraming(loaded, remeasure = true) {
       const { THREE } = runtime;
       loaded.scene.updateMatrixWorld(true);
-      const anchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, renderer) || C.vrmStudio.measureBust(THREE, loaded);
-      const fr = C.vrmStudio.solveBustFraming({ ...anchors, aspect: SLOT_ASPECT, fov: BASE_FOV });
+      if (remeasure || !bustAnchors) bustAnchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, renderer) || C.vrmStudio.measureBust(THREE, loaded);
+      const anchors = bustAnchors;
+      const fr = C.vrmStudio.solveBustFraming({ ...anchors, aspect: slotPx / 280, fov: BASE_FOV });
       framing = {
         ...anchors, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
-        cameraZ: anchors.headZ + fr.dist, fov: fr.fov, limitedBy: fr.limitedBy
+        cameraZ: anchors.headZ + fr.dist, fov: fr.fov, limitedBy: fr.limitedBy, keyboardCrop: fr.keyboardCrop, silhouetteTopY: anchors.topY, avatarSinkY: 0
       };
+      calibFrames = 6; calibPasses = 0;
       pip?.updateFraming(framing, slotPx);
       resetCamera();
     }
@@ -344,15 +348,10 @@
 
     function layoutProps() {
       if (!props || !camera) return;
-      // Bust-aspect camera clone = dashboard slot prop layout.
-      const savedAspect = camera.aspect;
-      camera.aspect = SLOT_ASPECT;
-      camera.updateProjectionMatrix();
-      props.layoutProp(framing, camera, { accentHex: "#7aa2ff" });
+      const referenceCamera = pip?.getCamera?.() || camera;
+      props.layoutProp(framing, referenceCamera, { accentHex: "#7aa2ff" });
       props.setCalibration(calibration);
       studioLighting?.attachPropEnvironment(props.getPropObjects());
-      camera.aspect = savedAspect;
-      camera.updateProjectionMatrix();
       updatePropVisibility();
     }
 
@@ -394,6 +393,11 @@
           targetGlow: 0.2,
           emblemTarget: 0.92
         });
+      }
+      // Visual damping may unpark the rest phone; the selector owns this preview.
+      if (activePropId === "none" || (activePropId === "laptop" && !clipPreview?.ownsPhone?.())) {
+        const phone = objs.find(o => o.name === "ws-colead-phone");
+        if (phone) phone.visible = false;
       }
       syncGizmoPositions();
       markActive();
@@ -564,8 +568,12 @@
       });
       if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);
-      // Clip prop steps can show objects again; explicit None remains authoritative.
+      // Preserve clip-owned transforms; only selector-hidden, unowned phones are masked.
       if (activePropId === "none") updatePropVisibility();
+      else if (activePropId === "laptop" && !clipPreview?.ownsPhone?.()) {
+        const phone = props?.getPropObjects().find(o => o.name === "ws-colead-phone");
+        if (phone) phone.visible = false;
+      }
       requestRender();
     }
 
@@ -677,6 +685,7 @@
       rafId = 0;
       if (disposed || !renderer || !scene || !camera) return;
       inLoop = true;
+      let referenceRendered = false;
       try {
         const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameAt) / 1000));
         lastFrameAt = now;
@@ -722,15 +731,34 @@
         }
         renderRequested = false;
         renderer.render(scene, camera);
-        pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot());
+        referenceRendered = !!pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0);
         if (viewportEl) overlay?.(vpWidth, vpHeight, slotPx, theme, framing.headroomRatio, camera, scratchVec.b, lastTethers);
+        if (referenceRendered && calibFrames > 0 && --calibFrames === 0) {
+          const rect = pip.getDebugState().rect;
+          const probe = rect && C.vrmStudio.measureAlphaTopRow?.(renderer.getContext?.(),
+            { left: rect.x, top: vpHeight - rect.y - rect.h, width: rect.w, height: rect.h },
+            vpHeight, renderer.getPixelRatio?.() || 1);
+          if (!probe || probe.ratio < 0) {
+            if (++calibPasses <= 2) calibFrames = 4;
+          } else if (C.vrmStudio.calibrateBustHeadroom(framing, pip.getCamera(), probe, calibPasses)) {
+            calibPasses++; calibFrames = 2;
+            layoutProps();
+          }
+          if (calibFrames === 0 && framing.keyboardCrop) {
+            const sink = C.vrmCoLeadProps.solveBustSink(framing);
+            vrm.scene.position.y += framing.avatarSinkY - sink;
+            framing.avatarSinkY = sink;
+            layoutProps();
+            badge?.fitDockedClearance?.(pip.getCamera(), props?.getCoLeadState?.().laptopTopViewportPct);
+          }
+        }
         renderCount++;
       } finally {
         inLoop = false;
       }
 
       if (!rafId && !disposed && !(typeof document !== "undefined" && document.hidden) &&
-          (isPlaying || gizmoCtrl.isDragging() || orbitActive || orbitDamping || renderRequested)) {
+          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || gizmoCtrl.isDragging() || orbitActive || orbitDamping || renderRequested)) {
         rafId = requestAnimationFrame(loop);
       }
     }
@@ -754,14 +782,17 @@
       },
       setMode(mode) { activeMode = mode; syncGizmoAttachment(); },
       setSide(side) { activeSide = side === "left" ? "left" : "right"; syncGizmoAttachment(); },
-      setSlot(px) { slotPx = Number(px) || 280; pip?.setSlot(slotPx, framing); markActive(); },
+      setSlot(px) { slotPx = Number(px) || 240;
+        if (vrm) { vrm.scene.position.y += framing.avatarSinkY || 0; computeBustFraming(vrm, false); }
+        else pip?.setSlot(slotPx, framing);
+        markActive(); },
       setTheme(next) {
         theme = next === "light" ? "light" : "dark";
         studioLighting?.applyTheme(theme);
         pip?.setTheme(theme);
         markActive();
       },
-      setPipCollapsed(flag) { pip?.setCollapsed(flag); markActive(); },
+      setPipCollapsed(flag) { pipCollapsed = !!flag; pip?.setCollapsed(pipCollapsed); markActive(); },
       setProp(propId) {
         activePropId = propId === "laptop" || propId === "smartphone" || propId === "both" ? propId : "none";
         updatePropVisibility();
@@ -814,6 +845,7 @@
           isVrm0,
           metaVersion: vrm ? String(vrm.meta?.metaVersion ?? "1") : "",
           framing,
+          calibration: { framesPending: calibFrames, passes: calibPasses },
           chains: armChains,
           activeMode,
           activeSide,

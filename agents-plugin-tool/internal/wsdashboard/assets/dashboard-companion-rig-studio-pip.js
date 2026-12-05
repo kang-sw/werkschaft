@@ -6,7 +6,7 @@
   // scissor/viewport pass with zero per-frame allocations or layout reads.
 
   const BASE_FOV = 26;
-  const LIVE_SLOT_HEIGHT = 240;
+  const LIVE_SLOT_HEIGHT = 280;
   const DARK_BG_HEX = 0x111216;
   const LIGHT_BG_HEX = 0xe7e7e2;
 
@@ -16,7 +16,7 @@
     let pipCamera = null;
     let resizeObserver = null;
     let collapsed = false;
-    let slotPx = Number(opts.slotPx) || 280;
+    let slotPx = Number(opts.slotPx) || 240;
     let theme = opts.theme === "light" ? "light" : "dark";
     let vpWidth = 640;
     let vpHeight = 480;
@@ -45,21 +45,21 @@
     }
 
     function updateFraming(framing, nextSlotPx) {
-      if (nextSlotPx !== undefined) slotPx = Number(nextSlotPx) || 280;
-      if (!pipCamera || !framing || !C.vrmStudio?.solveBustFraming) return;
+      if (nextSlotPx !== undefined) slotPx = Number(nextSlotPx) || 240;
+      if (!pipCamera || !framing) return;
       const slotAspect = Math.max(0.45, slotPx / LIVE_SLOT_HEIGHT);
-      const fr = C.vrmStudio.solveBustFraming({ ...framing, aspect: slotAspect, fov: BASE_FOV });
+      const fr = framing;
       const cx = framing.centerX || 0;
       const hz = framing.headZ || 0;
       pipCamera.fov = fr.fov ?? BASE_FOV;
       pipCamera.aspect = slotAspect;
-      pipCamera.position.set(cx, fr.targetY, hz + fr.dist);
+      pipCamera.position.set(cx, fr.targetY, fr.cameraZ ?? (hz + fr.dist));
       pipCamera.lookAt(cx, fr.targetY, hz);
       pipCamera.updateProjectionMatrix();
     }
 
     function setSlot(px, framing) {
-      slotPx = Number(px) || 280;
+      slotPx = Number(px) || 240;
       rectDirty = true;
       updateFraming(framing, slotPx);
     }
@@ -115,7 +115,7 @@
       return true;
     }
 
-    function renderPass(renderer, scene, gizmosGroup, tcRoot) {
+    function renderPass(renderer, scene, gizmosGroup, tcRoot, transparent = false) {
       if (collapsed || !pipViewEl || !pipCamera || !renderer || !scene) return false;
       if (typeof renderer.setScissor !== "function" ||
           typeof renderer.setViewport !== "function" ||
@@ -144,7 +144,7 @@
         renderer.setScissor(cachedRect.x, cachedRect.y, cachedRect.w, cachedRect.h);
         renderer.setViewport(cachedRect.x, cachedRect.y, cachedRect.w, cachedRect.h);
         if (hasAutoClear) renderer.autoClear = false;
-        renderer.setClearColor?.(theme === "light" ? LIGHT_BG_HEX : DARK_BG_HEX, 1);
+        renderer.setClearColor?.(theme === "light" ? LIGHT_BG_HEX : DARK_BG_HEX, transparent ? 0 : 1);
         renderer.clear?.(true, true, false);
         renderer.render(scene, pipCamera);
       } finally {
@@ -186,6 +186,7 @@
     }
 
     return {
+      getCamera: () => pipCamera,
       init,
       updateFraming,
       setSlot,
