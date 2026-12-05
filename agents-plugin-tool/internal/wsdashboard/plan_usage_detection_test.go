@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestPlanUsageDetectionRetriesReadFailureAcrossForcedRefresh(t *testing.T) {
@@ -124,20 +125,34 @@ func TestPlanUsageForcedRefreshRejectsInFlightStaleDetection(t *testing.T) {
 
 	readCaptured := make(chan struct{})
 	releaseRead := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseRead) }) }
+	stopRead := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() { stopOnce.Do(func() { close(stopRead) }) }
 	var captured sync.Once
 	fk.afterRead = func(serviceName string) {
 		if serviceName != service {
 			return
 		}
 		captured.Do(func() { close(readCaptured) })
-		<-releaseRead
+		select {
+		case <-releaseRead:
+		case <-stopRead:
+		}
 	}
 	done := make(chan struct{})
+	t.Cleanup(func() {
+		release()
+		stop()
+		wstestutil.WaitSignal(t, "stale Claude detection joined", done)
+		s.probes.Wait()
+	})
 	go func() {
 		defer close(done)
 		_, _ = s.detect()
 	}()
-	<-readCaptured
+	wstestutil.WaitSignal(t, "stale Claude detection read captured", readCaptured)
 	if err := fk.Write(service, teamPayload); err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +160,8 @@ func TestPlanUsageForcedRefreshRejectsInFlightStaleDetection(t *testing.T) {
 	fk.mu.Lock()
 	fk.afterRead = nil
 	fk.mu.Unlock()
-	close(releaseRead)
-	<-done
+	release()
+	wstestutil.WaitSignal(t, "stale Claude detection joined", done)
 	s.probes.Wait()
 	if plan, _ := s.detect(); plan != "team" {
 		t.Fatalf("in-flight stale detection repopulated %q, want team", plan)
@@ -167,17 +182,30 @@ func TestPlanUsageForcedRefreshProbesCodexAfterPendingDetection(t *testing.T) {
 
 	readCaptured := make(chan struct{})
 	releaseRead := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseRead) }) }
+	stopRead := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() { stopOnce.Do(func() { close(stopRead) }) }
+	t.Cleanup(func() {
+		release()
+		stop()
+		s.probes.Wait()
+	})
 	var once sync.Once
 	fk.afterRead = func(string) {
 		once.Do(func() { close(readCaptured) })
-		<-releaseRead
+		select {
+		case <-releaseRead:
+		case <-stopRead:
+		}
 	}
 	s.refresh(context.Background(), true)
-	<-readCaptured
+	wstestutil.WaitSignal(t, "Codex detection read captured", readCaptured)
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("Codex probe started before fresh detection published: %d calls", got)
 	}
-	close(releaseRead)
+	release()
 	s.probes.Wait()
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("Codex probe calls after fresh detection = %d, want 1", got)
@@ -198,15 +226,28 @@ func TestPlanUsageForcedRefreshProbesCodexLoginAppearingWithCachedValue(t *testi
 
 	readCaptured := make(chan struct{})
 	releaseRead := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseRead) }) }
+	stopRead := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() { stopOnce.Do(func() { close(stopRead) }) }
+	t.Cleanup(func() {
+		release()
+		stop()
+		s.probes.Wait()
+	})
 	var once sync.Once
 	fk.afterRead = func(string) {
 		once.Do(func() { close(readCaptured) })
-		<-releaseRead
+		select {
+		case <-releaseRead:
+		case <-stopRead:
+		}
 	}
 	s.refresh(context.Background(), true)
-	<-readCaptured
+	wstestutil.WaitSignal(t, "Codex login detection read captured", readCaptured)
 	setCodexUsageAuth(t, s, fixtureCodexLogin)
-	close(releaseRead)
+	release()
 	s.probes.Wait()
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("Codex probe calls after login appeared = %d, want 1", got)
@@ -228,17 +269,30 @@ func TestPlanUsageForcedRefreshDefersCachedCodexProbeUntilDetectionPublishes(t *
 
 	readCaptured := make(chan struct{})
 	releaseRead := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseRead) }) }
+	stopRead := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() { stopOnce.Do(func() { close(stopRead) }) }
+	t.Cleanup(func() {
+		release()
+		stop()
+		s.probes.Wait()
+	})
 	var once sync.Once
 	fk.afterRead = func(string) {
 		once.Do(func() { close(readCaptured) })
-		<-releaseRead
+		select {
+		case <-releaseRead:
+		case <-stopRead:
+		}
 	}
 	s.refresh(context.Background(), true)
-	<-readCaptured
+	wstestutil.WaitSignal(t, "cached Codex detection read captured", readCaptured)
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("cached Codex probe started before fresh detection published: %d calls", got)
 	}
-	close(releaseRead)
+	release()
 	s.probes.Wait()
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("cached Codex probe calls after fresh detection = %d, want 1", got)

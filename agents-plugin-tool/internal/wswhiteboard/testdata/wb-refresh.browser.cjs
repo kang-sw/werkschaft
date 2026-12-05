@@ -40,6 +40,38 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
       <section class="topic" data-topic="second"><div class="tophead">Second topic</div><div class="tbody">More board</div></section>
     </div></body></html>`);
     await page.evaluate(() => {
+      const nativeRAF = window.requestAnimationFrame.bind(window);
+      const metrics = {rafCallbacks: 0, resizeCallbacks: 0, observeCalls: 0, unobserveCalls: 0};
+      window.__wbRailMetrics = metrics;
+      window.__wbNativeRAF = nativeRAF;
+      window.requestAnimationFrame = callback => nativeRAF(timestamp => {
+        metrics.rafCallbacks++;
+        callback(timestamp);
+      });
+      window.__wbWaitFrames = count => new Promise(resolve => {
+        const wait = () => count-- > 0 ? nativeRAF(wait) : resolve();
+        wait();
+      });
+      const NativeResizeObserver = window.ResizeObserver;
+      window.ResizeObserver = class {
+        constructor(callback) {
+          this.observer = new NativeResizeObserver(entries => {
+            metrics.resizeCallbacks++;
+            callback(entries);
+          });
+        }
+        observe(element) {
+          metrics.observeCalls++;
+          this.observer.observe(element);
+        }
+        unobserve(element) {
+          metrics.unobserveCalls++;
+          this.observer.unobserve(element);
+        }
+        disconnect() { this.observer.disconnect(); }
+      };
+    });
+    await page.evaluate(() => {
       window.wsT = key => key;
       window.wbForm = function () {
         eval(window.__wbPillSource);
@@ -54,6 +86,15 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
       document.getElementById('bcol').scrollTop = 130;
     }, {pill, rail});
     await page.waitForTimeout(120);
+
+    const initialIdle = await page.evaluate(async () => {
+      const before = {...window.__wbRailMetrics};
+      await window.__wbWaitFrames(8);
+      const after = window.__wbRailMetrics;
+      return {raf: after.rafCallbacks - before.rafCallbacks,
+        resize: after.resizeCallbacks - before.resizeCallbacks};
+    });
+    assert.deepEqual(initialIdle, {raf: 0, resize: 0}, `initial rail did not settle: ${JSON.stringify(initialIdle)}`);
 
     const initial = await page.evaluate(() => {
       const summary = document.querySelector('details.entry-panel > summary');
@@ -71,6 +112,7 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
       const summary = document.querySelector('details.entry-panel > summary');
       const pill = document.querySelector('.wb-oq-top > .oq-pill');
       const state = {panelDrops: 0, compDrops: 0, pillRemovals: 0, pillHides: 0};
+      const beforeMetrics = {...window.__wbRailMetrics};
       const observer = new MutationObserver(records => records.forEach(record => {
         if (record.type === 'attributes' && record.target === summary && record.attributeName === 'class' &&
             (record.oldValue || '').split(/\s+/).includes('wb-panel-stuck') && !summary.classList.contains('wb-panel-stuck')) state.panelDrops++;
@@ -81,7 +123,7 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
       }));
       observer.observe(board, {subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['class', 'style', 'hidden']});
       const before = {summary, pill, comp: summary.parentElement.style.getPropertyValue('--wb-stuck-comp')};
-      document.querySelector('.tbody').insertAdjacentHTML('beforeend', '<p data-incremental="1">Incremental SSE update</p>');
+      document.querySelector('.tbody').insertAdjacentHTML('beforeend', '<details class="entry-panel" data-incremental="1"><summary>Incremental SSE panel</summary><div>Incremental SSE body</div></details>');
       window.wbForm();
       const sync = {sameSummary: document.querySelector('details.entry-panel > summary') === before.summary,
         samePill: document.querySelector('.wb-oq-top > .oq-pill') === before.pill,
@@ -89,10 +131,18 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
         comp: before.summary.parentElement.style.getPropertyValue('--wb-stuck-comp'),
         pillVisible: !before.pill.hidden, pillConnected: before.pill.isConnected};
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await window.__wbWaitFrames(4);
+      const afterUpdate = {...window.__wbRailMetrics};
+      await window.__wbWaitFrames(8);
+      const idle = window.__wbRailMetrics;
       observer.disconnect();
-      return {sync, state, after: {stuck: before.summary.classList.contains('wb-panel-stuck'),
+      return {sync, state, delivery: {observe: afterUpdate.observeCalls - beforeMetrics.observeCalls,
+          resize: afterUpdate.resizeCallbacks - beforeMetrics.resizeCallbacks},
+        idle: {raf: idle.rafCallbacks - afterUpdate.rafCallbacks,
+          resize: idle.resizeCallbacks - afterUpdate.resizeCallbacks}, after: {stuck: before.summary.classList.contains('wb-panel-stuck'),
         comp: before.summary.parentElement.style.getPropertyValue('--wb-stuck-comp'),
-        pillVisible: !before.pill.hidden, pillConnected: before.pill.isConnected}};
+        pillVisible: !before.pill.hidden, pillConnected: before.pill.isConnected,
+        incrementalPanel: !!document.querySelector('[data-incremental="1"]')}};
     });
     assert.equal(refreshResult.sync.sameSummary, true, JSON.stringify(refreshResult));
     assert.equal(refreshResult.sync.samePill, true, JSON.stringify(refreshResult));
@@ -105,9 +155,37 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
     assert.notEqual(refreshResult.after.comp, '', JSON.stringify(refreshResult));
     assert.equal(refreshResult.after.pillVisible, true, JSON.stringify(refreshResult));
     assert.equal(refreshResult.after.pillConnected, true, JSON.stringify(refreshResult));
+    assert.equal(refreshResult.after.incrementalPanel, true, JSON.stringify(refreshResult));
+    assert.ok(refreshResult.delivery.observe > 0, JSON.stringify(refreshResult));
+    assert.deepEqual({raf: refreshResult.idle.raf, resize: refreshResult.idle.resize}, {raf: 0, resize: 0}, JSON.stringify(refreshResult));
+
+    const resizeResult = await page.evaluate(async () => {
+      const panel = document.querySelector('details.entry-panel');
+      const body = panel.querySelector(':scope > div');
+      const beforeHeight = body.getBoundingClientRect().height;
+      const before = {...window.__wbRailMetrics};
+      body.style.height = '900px';
+      await window.__wbWaitFrames(4);
+      const afterHeight = body.getBoundingClientRect().height;
+      const delivered = {...window.__wbRailMetrics};
+      await window.__wbWaitFrames(8);
+      const after = window.__wbRailMetrics;
+      return {beforeHeight, afterHeight,
+        delivery: delivered.resizeCallbacks - before.resizeCallbacks,
+        idle: {resize: after.resizeCallbacks - delivered.resizeCallbacks,
+          raf: after.rafCallbacks - delivered.rafCallbacks}};
+    });
+    assert.ok(resizeResult.afterHeight > resizeResult.beforeHeight, JSON.stringify(resizeResult));
+    assert.ok(resizeResult.delivery > 0, JSON.stringify(resizeResult));
+    assert.deepEqual(resizeResult.idle, {raf: 0, resize: 0}, JSON.stringify(resizeResult));
 
     const cleanup = await page.evaluate(async () => {
       const oldBoard = document.getElementById('bcol');
+      const incrementalPanel = oldBoard.querySelector('[data-incremental="1"]');
+      incrementalPanel.remove();
+      window.wbForm();
+      await window.__wbWaitFrames(4);
+      const removedIncrementalPanel = !incrementalPanel.isConnected;
       const oldPill = oldBoard.querySelector('.wb-oq-top > .oq-pill');
       const oldSummary = oldBoard.querySelector('details.entry-panel > summary');
       oldSummary.remove();
@@ -120,10 +198,11 @@ const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
       document.documentElement.setAttribute('data-rid', 'refresh-b');
       window.wbForm();
       await new Promise(requestAnimationFrame);
-      return {removedPanelClean, oldPillConnected: oldPill.isConnected,
+      return {removedPanelClean, removedIncrementalPanel, oldPillConnected: oldPill.isConnected,
         newPillCount: nextBoard.querySelectorAll('.wb-oq-top > .oq-pill').length};
     });
     assert.equal(cleanup.removedPanelClean, true, JSON.stringify(cleanup));
+    assert.equal(cleanup.removedIncrementalPanel, true, JSON.stringify(cleanup));
     assert.equal(cleanup.oldPillConnected, false, JSON.stringify(cleanup));
     assert.equal(cleanup.newPillCount, 1, JSON.stringify(cleanup));
     assert.deepEqual(errors, [], errors.join('\n'));
