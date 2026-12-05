@@ -255,8 +255,6 @@
           label: t("js.onboarding.routing.editor_title"),
           description: t("js.onboarding.routing.editor_desc"),
           lockText: "",
-          sessionHarness: snap.session_harness || "",
-          callerState: {},
           canOpenScope: function (sc) { return sc === "global" || (sc === "project" && Boolean(wsInfo.target)); },
           openScope: function (sc) {
             if (sc === "project") {

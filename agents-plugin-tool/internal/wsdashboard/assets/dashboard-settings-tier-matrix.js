@@ -477,7 +477,6 @@
       var snapshot = getSnapshot();
       var open = (entry.editable || entry.disabled_reason === "global_only") && (pageScope === "global" || pageScope === "project") && ctx.enabledWhenMet(spec);
       return window.WsSettingsTierRouting.render({
-        sessionHarness: currentSessionHarness(), callerState: ctx.callerState,
         openTransfer: ctx.openTransfer,
         entry: entry, editable: open, scope: pageScope, selection: sel,
         workspaceName: ctx.workspaceName ? ctx.workspaceName() : "",

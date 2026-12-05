@@ -39,7 +39,7 @@
     const hasDefaultPtr = Boolean(node.pointers["*"] || (node.defaults && (node.defaults["*"] || node.defaults[selector])));
     // "No pointer" is only expressible on "*" where the packaged graph has none.
     const noneOk = node.kind === "user" || !(node.defaults && node.defaults[selector]);
-    if (primary) { if (noneOk) target.append(option("none:", tr("js.settings.tier_routing.none", view.harness))); }
+    if (primary) target.append(option("caller:", tr("js.settings.tier_routing.caller.title")));
     else target.append(option("inherit:", tr(hasDefaultPtr ? "js.settings.tier_routing.insp.follow" : "js.settings.tier_routing.insp.none")));
     const nodes = document.createElement("optgroup");
     nodes.label = tr("js.settings.tier_routing.group.nodes");
@@ -61,7 +61,7 @@
       .concat(d.kind === "harness" && d.name === RETIRED ? [RETIRED] : [])
       .filter(function (h, i, all) { return all.indexOf(h) === i; })
       .forEach(function (h) { harnesses.append(option("harness:" + h, h === RETIRED ? retiredLabel() : h)); });
-    ["caller", "lead"].forEach(function (kind) {
+    (primary ? ["lead"] : ["caller", "lead"]).forEach(function (kind) {
       harnesses.append(option(kind + ":@" + kind, tr("js.settings.tier_routing.dynamic." + kind)));
     });
     target.append(harnesses);
@@ -75,17 +75,17 @@
     size.setAttribute("aria-label", tr("js.settings.tier_routing.insp.size_mode"));
     size.append(option("*", tr("js.settings.tier_routing.size.pass")));
     M.SIZES.forEach(function (s) { size.append(option(s, s)); });
-    const want = d.kind === "inherit" ? "inherit:" : d.kind === "none" ? "none:" : d.kind + ":" + d.name;
+    const want = primary && (d.kind === "none" || d.kind === "caller") ? "caller:" : d.kind === "inherit" ? "inherit:" : d.kind === "none" ? "none:" : d.kind + ":" + d.name;
     if (!Array.from(target.options).some(function (o) { return o.value === want; })) target.append(option(want, current || want));
     target.value = want;
     size.value = d.size ? d.size : "*";
     function sync() {
       const [kind, name] = target.value.split(":");
       const bundle = kind === "bundle" && M.findBundle(view, name);
-      size.disabled = kind === "none" || kind === "inherit" || (kind === "bundle" && !bundle?.slots);
+      size.disabled = kind === "none" || kind === "inherit" || (kind === "caller" && name === "" && d.kind !== "caller") || (kind === "bundle" && !bundle?.slots);
     }
     sync();
-    function commit() {
+    function commit(sizeChanged) {
       sync();
       const kind = target.value.split(":")[0], name = target.value.slice(kind.length + 1);
       const label = node.name + (selector === "*" ? "" : " " + M.sh(selector));
@@ -94,6 +94,9 @@
           ? tr("js.settings.tier_routing.edit.follow", label)
           : tr("js.settings.tier_routing.edit.pointer", label, tr("js.settings.tier_routing.chip.caller"));
         host.edit(editLabel, function (r) { M.clearSel(r, node.name, selector); });
+      } else if (primary && target.value === "caller:") {
+        const pointer = sizeChanged ? M.encode({ kind: "caller", name: "@caller", size: size.value }) : noneOk ? "" : "@caller.*";
+        host.edit(tr("js.settings.tier_routing.edit.pointer", label, pointer || tr("js.settings.tier_routing.caller.title")), function (r) { M.setPtr(r, node.name, "*", pointer); });
       } else if (kind === "none") host.edit(tr("js.settings.tier_routing.edit.pointer", label, tr("js.settings.tier_routing.chip.caller")), function (r) { M.setPtr(r, node.name, selector, ""); });
       else {
         const pointer = M.encode({ kind: kind, name: name, size: kind === "bundle" && size.disabled ? "" : size.value });
@@ -101,7 +104,7 @@
       }
     }
     target.addEventListener("change", function () { if (size.disabled) size.value = "*"; commit(); });
-    size.addEventListener("change", commit);
+    size.addEventListener("change", function () { commit(true); });
     row.append(target, size);
     const edge = node.edges.find(function (e) { return e.selector === selector && e.dangling; });
     if (edge) {
@@ -126,7 +129,25 @@
     if (node.defaults && node.defaults["*"]) body.append(el("p", "hint", tr("js.settings.tier_routing.default_was", node.defaults["*"])));
     body.append(el("div", "sect-lbl", tr("js.settings.tier_routing.target")));
     body.append(pointerRow(host, node, "*", true));
-    body.append(el("p", "hint tr-explicit-hint", tr("js.settings.tier_routing.dynamic.bare_hint")));
+    const starDec = M.decode(node.pointers["*"] || "", view);
+    const noneOk = node.kind === "user" || !(node.defaults && node.defaults["*"]);
+    if (starDec.kind === "none" || starDec.kind === "caller") {
+      const bypass = el("div", "tr-bare-bypass"), row = el("label", "tr-bare-bypass-row");
+      const check = el("input", "tr-bare-bypass-chk");
+      check.type = "checkbox";
+      check.dataset.tierBareBypass = "1";
+      check.checked = !noneOk || starDec.kind === "caller";
+      check.disabled = !noneOk || !host.editable;
+      check.addEventListener("change", function () {
+        const pointer = check.checked ? "@caller.*" : "";
+        host.edit(tr("js.settings.tier_routing.edit.pointer", node.name, pointer || tr("js.settings.tier_routing.caller.title")), function (r) { M.setPtr(r, node.name, "*", pointer); });
+      });
+      row.append(check, el("span", "", tr("js.settings.tier_routing.bare_bypass.label")));
+      bypass.append(row, el("p", "hint tr-bare-bypass-hint", noneOk
+        ? tr("js.settings.tier_routing.dynamic.bare_hint")
+        : tr("js.settings.tier_routing.bare_bypass.locked_hint", node.defaults["*"])));
+      body.append(bypass);
+    } else body.append(el("p", "hint tr-explicit-hint", tr("js.settings.tier_routing.dynamic.bare_hint")));
     const fallbackSize = node.size && !node.pointers[node.size]
       ? node.size
       : M.SIZES.find(function (s) { return !node.pointers[s]; });
@@ -135,14 +156,12 @@
       : null;
     if (!node.pointers["*"]) {
       body.append(el("p", "hint tr-caller-hint", tr(
-        host.S.scope === "project" ? "js.settings.tier_routing.caller_node_project_hint" : "js.settings.tier_routing.caller_node_hint",
-        view.harness
+        host.S.scope === "project" ? "js.settings.tier_routing.caller_node_project_hint" : "js.settings.tier_routing.caller_node_hint"
       )));
     } else if (starRoute && starRoute.caller_fallthrough) {
       body.append(el("p", "hint tr-caller-hint", tr(
         "js.settings.tier_routing.caller_parent_hint",
-        node.pointers["*"],
-        view.harness
+        node.pointers["*"]
       )));
     }
     const sect = el("div", "sect-hd");
@@ -155,7 +174,7 @@
       body.append(row);
     });
     const trace = el("div", "itrace");
-    trace.append(el("b", "", tr("js.settings.tier_routing.live_trace", view.harness)));
+    trace.append(el("b", "", tr("js.settings.tier_routing.live_trace")));
     const lines = el("div", "tlines");
     (node.size ? node.routes.filter(function (r) { return r.size === node.size; }) : node.routes).forEach(function (route) {
       const line = el("div", "tline");
@@ -295,6 +314,7 @@
 
   function bundlePanel(host, box, head, close, isNew) {
     const S = host.S, view = S.view, selected = S.selected;
+    const seedHarness = (view.harnesses && view.harnesses[0]) || M.PALETTE[0];
     const legacyProject = Boolean(selected.legacy);
     const bundle = isNew ? S.bundleDraft : legacyProject ? M.findBundle(view, selected.name) : M.findGlobalBundle(view, selected.name);
     if (!bundle) return;
@@ -351,7 +371,7 @@
     }
     function singleSlot() {
       const { harness, model, provider, effort } = bundle;
-      const value = { harness: harness || view.harness, model: model || "" };
+      const value = { harness: harness || seedHarness, model: model || "" };
       if (provider) value.provider = provider;
       if (effort) value.effort = effort;
       return value;
@@ -364,7 +384,7 @@
           if (nextMulti) {
             const slot = singleSlot();
             store({ slots: slot.model ? { large: slot } : {} }, true);
-          } else store(bundle.slots.large || M.SIZES.map(function (size) { return bundle.slots[size]; }).find(Boolean) || { harness: view.harness, model: "" }, true);
+          } else store(bundle.slots.large || M.SIZES.map(function (size) { return bundle.slots[size]; }).find(Boolean) || { harness: seedHarness, model: "" }, true);
         });
         mode.setAttribute("aria-pressed", String(nextMulti === multi));
         modes.append(mode);
@@ -388,7 +408,7 @@
     });
     table.append(columns, thead, tbody);
     (multi ? M.SIZES : [""]).forEach(function (size) {
-      tbody.append(slotRow(size, multi ? bundle.slots[size] : singleSlot(), view.harness, readOnly,
+      tbody.append(slotRow(size, multi ? bundle.slots[size] : singleSlot(), seedHarness, readOnly,
         isNew || !multi || Object.keys(bundle.slots).length > 1, function (slot) {
           if (!multi) { store(slot); return; }
           function setSlot(current) {
@@ -409,7 +429,7 @@
       M.SIZES.forEach(function (size) {
         const slot = multi ? bundle.slots[size] : singleSlot();
         const route = isNew ? (slot?.model ? slot : {}) : (bundle.routes || []).find(function (r) { return r.size === size; }) || bundle.route || {};
-        const sink = route.caller_sink || (multi && !slot);
+        const sink = route.caller_sink || (multi && !slot) || M.isDynamicRoute(route);
         const cell = el("div", "bm-preview-cell" + (sink ? " bm-preview-sink" : ""));
         cell.append(el("b", "sz", M.sh(size)));
         if (sink) {
@@ -417,8 +437,8 @@
           caller.title = caller.textContent;
           cell.append(caller);
         }
-        if (route.harness) cell.append(G.slotChip(route));
-        const summary = route.error || route.binding_error || G.slotSummary(route);
+        if (!sink && route.harness) cell.append(G.slotChip(route));
+        const summary = route.error || route.binding_error || (sink ? "" : G.slotSummary(route));
         if (summary) {
           const result = el("span", "bm-cell-txt mono", summary);
           result.title = summary;
@@ -465,7 +485,7 @@
     input.setAttribute("aria-label", tr("js.settings.tier_routing.group.placeholder"));
     const targetSel = el("select", "sel mono grp-target");
     targetSel.setAttribute("aria-label", tr("js.settings.tier_routing.group.initial_target"));
-    const callerOpt = el("option", "", tr("js.settings.tier_routing.group.target_caller", host.S.view ? host.S.view.harness : ""));
+    const callerOpt = el("option", "", tr("js.settings.tier_routing.group.target_caller"));
     callerOpt.value = "";
     targetSel.append(callerOpt);
     const hGroup = document.createElement("optgroup");
@@ -491,8 +511,8 @@
     }
     const hint = el("p", "grp-hint");
     function syncHint() {
-      const v = targetSel.value, h = host.S.view ? host.S.view.harness : "";
-      if (!v) hint.textContent = tr(host.S.scope === "project" ? "js.settings.tier_routing.group.caller_project_hint" : "js.settings.tier_routing.group.caller_hint", h);
+      const v = targetSel.value;
+      if (!v) hint.textContent = tr(host.S.scope === "project" ? "js.settings.tier_routing.group.caller_project_hint" : "js.settings.tier_routing.group.caller_hint");
       else hint.textContent = tr("js.settings.tier_routing.group.target_hint", v);
     }
     targetSel.addEventListener("change", syncHint);
