@@ -515,7 +515,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-05T15:01:38Z"
+        "touched_at": "2026-12-05T15:02:09Z",
+        "impl": {
+          "branch": "impl/develop/squad-aging-speak"
+        }
       }
     },
     "261205-feat-ops-role-group-and-ops-runner-playbook": {
