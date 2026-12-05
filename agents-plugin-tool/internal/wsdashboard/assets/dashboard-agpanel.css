@@ -9,7 +9,7 @@
 .agisland[data-mode="full"] > .agcompact { width: max-content; max-width: 100%; border-radius: 12px; }
 .agisland[data-mode="full"] > .agidle { border-radius: 999px; }
 .agpop { position: absolute; top: 0; right: 0; box-sizing: border-box; display: none; }
-.agisland[data-mode="full"] > .agpop:not([hidden]) { position: relative; flex: 0 1 auto; display: flex; flex-direction: column; width: 100%; min-height: 0; max-height: 700px; overflow: hidden; pointer-events: auto; color: var(--wb-fg); background: var(--wb-card); border-radius: 12px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); animation: agp-in .14s ease-out; }
+.agisland[data-mode="full"] > .agpop:not([hidden]) { position: relative; flex: 0 1 auto; display: flex; flex-direction: column; width: 100%; min-height: 0; max-height: 700px; overflow: hidden; pointer-events: auto; color: var(--wb-fg); background: var(--hud-glass); -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); border-radius: 12px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); animation: agp-in .14s ease-out; }
 @keyframes agp-in { from { opacity: 0; transform: translateY(-4px); } }
 /* The full column's display: flex must not outrank the tab rules that hide
    the island with its conversation cell (dashboard-composer.css), nor the
@@ -33,7 +33,7 @@
 .agp-grip { position: absolute; left: 0; top: 0; bottom: 0; z-index: 5; width: 6px; cursor: ew-resize; touch-action: none; background: transparent; border-radius: 12px 0 0 12px; transition: background-color 140ms ease; }
 .agp-grip:hover, .agp-grip.is-dragging { background: color-mix(in srgb, var(--wb-primary) 42%, transparent); }
 .agpop > .r-tree { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.agp-hd { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 72px 9px 13px; background: var(--wb-card); box-shadow: 0 1px 0 var(--agp-line); }
+.agp-hd { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 72px 9px 13px; background: var(--hud-glass); -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); box-shadow: 0 1px 0 var(--agp-line); }
 .agp-title { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; white-space: nowrap; }
 .agp-title .i { width: 14px; height: 14px; color: var(--wb-primary); }
 .agp-chips { margin-left: auto; display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 5px; min-width: 0; }
@@ -53,7 +53,7 @@
 .agctl .li { width: 14px; height: 14px; transform: rotate(45deg); }
 .agctl .agpin[aria-pressed="true"] .li { fill: currentColor; }
 .agctl .i { width: 14px; height: 14px; }
-.agfoot { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 11px; color: var(--wb-muted-fg); background: var(--wb-card); box-shadow: 0 -1px 0 var(--agp-line); }
+.agfoot { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 11px; color: var(--wb-muted-fg); background: var(--hud-glass); -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); box-shadow: 0 -1px 0 var(--agp-line); }
 .agfoot .agp-fp { display: none; color: var(--wb-primary); font-weight: 600; }
 .agpop:has(#agpin[aria-pressed="true"]) .agfoot .agp-fu { display: none; }
 .agpop:has(#agpin[aria-pressed="true"]) .agfoot .agp-fp { display: inline; }

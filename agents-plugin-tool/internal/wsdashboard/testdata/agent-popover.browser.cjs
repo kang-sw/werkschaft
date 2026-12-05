@@ -73,6 +73,30 @@ const fits = (s, what) => {
   assert(i.left >= c.left - 1 && i.right <= c.right + 1 && i.top >= c.top - 1, `${what}: island leaves the conversation cell ${JSON.stringify(s)}`);
   assert(c.right - i.right <= 12 && i.top - c.top <= 12, `${what}: island sits away from the cell's top-right corner ${JSON.stringify(s)}`);
 };
+const alpha = (color) => {
+  const slash = color.match(/\/\s*([0-9.]+)\s*\)?$/);
+  if (slash) return Number(slash[1]);
+  const rgba = color.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)$/);
+  return rgba ? Number(rgba[1]) : 1;
+};
+const assertGlass = async (frame, scheme, stage) => {
+  const surfaces = await frame.evaluate(stageName => {
+    const read = selector => {
+      const el = document.querySelector(selector);
+      if (!el) return null;
+      const style = getComputedStyle(el);
+      return { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter || style.webkitBackdropFilter };
+    };
+    const surfaces = { island: read('#agisland') };
+    if (stageName === 'expanded') Object.assign(surfaces, { pop: read('#agpop'), header: read('#agpop .agp-hd'), footer: read('#agpop .agfoot') });
+    return surfaces;
+  }, stage);
+  for (const [name, surface] of Object.entries(surfaces)) {
+    assert(surface, `${scheme} ${stage}: missing ${name} glass surface`);
+    assert(alpha(surface.backgroundColor) < 1, `${scheme} ${stage}: ${name} is opaque: ${surface.backgroundColor}`);
+    if (name === 'island' || name === 'pop') assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: ${name} lacks blur: ${surface.backdropFilter}`);
+  }
+};
 
 (async () => {
   const b = await chromium.launch();
@@ -94,10 +118,12 @@ const fits = (s, what) => {
         return { count: nodes.length, hasPath: svgPath.includes('M') };
       });
       assert.deepEqual(compactHud, { count: 4, hasPath: true }, 'compact HUD renders visible forest, 완료 count, and SVG connectors');
+      await assertGlass(frame, scheme, 'compact');
       // Clicking the compact background opens the full popover. The left edge
       // at mid height: the (2,2) corner lies outside the island's rounded clip.
       await frame.click('#agcompact', { position: { x: 3, y: 20 } });
       await frame.locator('#agpop .agp-hd').waitFor(); // the first open brings the list in
+      await assertGlass(frame, scheme, 'expanded');
       assert.equal((await state(frame)).open, true);
       assert.equal(await frame.getAttribute('#agcompact', 'aria-expanded'), 'true');
       await frame.click('#agclose');
