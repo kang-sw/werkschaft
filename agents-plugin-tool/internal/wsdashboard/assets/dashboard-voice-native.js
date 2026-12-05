@@ -808,12 +808,12 @@
     function getBridge() { return !duckGated() && win.werkschaftAudioDuck; }
     function clearOwner() {
       owner = null;
-      if (observer) observer.disconnect();
+      if (observer) observer.forEach(function (item) { item.disconnect(); });
       observer = null;
     }
     function alive(record) {
       var iframe = record.iframe;
-      try { return !!(iframe.isConnected && iframe.parentNode && iframe.contentWindow === record.source && !record.source.closed); }
+      try { return !!(record.frames.every(function (frame) { return frame.isConnected && frame.parentNode; }) && iframe.contentWindow === record.source && !record.source.closed); }
       catch (e) { return false; }
     }
     function checkOwner() {
@@ -823,18 +823,37 @@
       if (dead.token !== null) duckCall(dead.bridge, "restore", dead.token);
     }
     function watchOwningFrame(record) {
-      var target = doc && (doc.body || doc.documentElement) || record.iframe.parentNode;
-      if (!target || typeof win.MutationObserver !== "function") return;
-      observer = new win.MutationObserver(checkOwner);
-      observer.observe(target, { childList: true, subtree: true });
+      if (typeof win.MutationObserver !== "function") return;
+      observer = [];
+      record.documents.forEach(function (document) {
+        var target = document.body || document.documentElement;
+        if (!target) return;
+        var item = new win.MutationObserver(checkOwner);
+        item.observe(target, { childList: true, subtree: true });
+        observer.push(item);
+      });
     }
     function findChildFrame(source) {
       if (!source || source === win || !doc || !doc.querySelectorAll) return null;
-      var frames = doc.querySelectorAll("iframe");
-      for (var i = 0; i < frames.length; i++) {
-        try { if (frames[i].contentWindow === source) return frames[i]; } catch (e) {}
+      function search(document, ancestors, documents) {
+        var frames = document.querySelectorAll("iframe");
+        for (var i = 0; i < frames.length; i++) {
+          try {
+            var chain = ancestors.concat([frames[i]]);
+            if (frames[i].contentWindow === source) {
+              return { iframe: frames[i], frames: chain, documents: documents };
+            }
+            // Cross-origin documents are inaccessible and never traversed.
+            var child = frames[i].contentDocument;
+            if (child && child.querySelectorAll) {
+              var found = search(child, chain, documents.concat([child]));
+              if (found) return found;
+            }
+          } catch (e) {}
+        }
+        return null;
       }
-      return null;
+      return search(doc, [], [doc]);
     }
     function invoke(op, value, record) {
       var bridge = getBridge();
@@ -895,12 +914,21 @@
       }
       var iframe = findChildFrame(ev.source);
       if (!iframe || ["duck", "heartbeat", "restore"].indexOf(msg.op) < 0) return;
-      var record = msg.op === "duck" ? { source: ev.source, iframe: iframe } : null;
+      var record = msg.op === "duck" ? iframe : null;
+      if (record) record.source = ev.source;
       invoke(msg.op, msg.op === "duck" ? msg.percent : msg.token, record).then(function (result) {
         try { ev.source.postMessage({ wsAudioDuckRelay: true, type: "reply", reqId: msg.reqId, result: result }, origin || "*"); } catch (e) {}
       });
     }
-    if (win.addEventListener) win.addEventListener("message", onMessage);
+    function releaseOwner() {
+      serial++;
+      if (owner && owner.token !== null) duckCall(owner.bridge, "restore", owner.token);
+      clearOwner();
+    }
+    if (win.addEventListener) {
+      win.addEventListener("message", onMessage);
+      ["pagehide", "beforeunload", "blur"].forEach(function (name) { win.addEventListener(name, releaseOwner); });
+    }
     return {
       available: function () { return !destroyed && (isTop ? !!getBridge() : !!win.top); },
       duck: function (percent) { return request("duck", percent); },
@@ -911,7 +939,10 @@
         destroyed = true;
         if (owner && owner.token !== null) duckCall(owner.bridge, "restore", owner.token);
         clearOwner();
-        if (win.removeEventListener) win.removeEventListener("message", onMessage);
+        if (win.removeEventListener) {
+          win.removeEventListener("message", onMessage);
+          ["pagehide", "beforeunload", "blur"].forEach(function (name) { win.removeEventListener(name, releaseOwner); });
+        }
         pending.forEach(function (entry, id) { settle(id, duckNoop()); });
       }
     };
