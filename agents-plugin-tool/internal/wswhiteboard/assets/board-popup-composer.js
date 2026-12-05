@@ -1526,12 +1526,22 @@
   };
 
   BoardPopupComposer.prototype.getEditorElement = function () {
+    // WsCapsules keeps the textarea as the value-bearing backing field and
+    // mounts the editable surface as its sibling. The popup's pointer guard
+    // must test containment against that visible surface so native caret and
+    // drag selection events are allowed through.
+    var ta = this._textarea;
+    if (ta && ta.wsc && ta.wsc.editor) return ta.wsc.editor;
+    if (this._flowEl && typeof this._flowEl.querySelector === "function") {
+      var capsuleEditor = this._flowEl.querySelector(".wsc-editor");
+      if (capsuleEditor) return capsuleEditor;
+    }
     if (this._editorHandle && this._editorHandle.el) return this._editorHandle.el;
     if (this._flowEl && typeof this._flowEl.querySelector === "function") {
       var ce = this._flowEl.querySelector("[contenteditable]");
       if (ce) return ce;
     }
-    return this._textarea;
+    return ta;
   };
 
   BoardPopupComposer.prototype.getValue = function () {

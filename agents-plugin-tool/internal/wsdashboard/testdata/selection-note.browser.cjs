@@ -56,6 +56,42 @@ async function select(page, start, end = start) {
       await memo();
       await input.waitFor({ state: 'visible' });
       await input.fill('first note');
+      // Exercise the visible contenteditable with real pointer events. The
+      // backing textarea is hidden, so a mousedown guard that checks it would
+      // prevent both native caret placement and drag selection.
+      const nativeText = await input.evaluate(el => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const node = walker.nextNode();
+        if (!node) throw new Error('expected note text node');
+        const text = node.nodeValue;
+        function charBox(index) {
+          const r = document.createRange();
+          r.setStart(node, index); r.setEnd(node, index + 1);
+          const box = r.getBoundingClientRect();
+          return { left: box.left, right: box.right, y: box.top + box.height / 2 };
+        }
+        return { text, chars: Array.from({ length: text.length }, (_, i) => charBox(i)) };
+      });
+      assert.equal(nativeText.text, 'first note');
+      const caretPoint = nativeText.chars[5];
+      await tab.mouse.click((caretPoint.left + caretPoint.right) / 2, caretPoint.y);
+      const caret = await input.evaluate(el => {
+        const sel = getSelection();
+        if (!sel || !sel.rangeCount || !sel.isCollapsed || !el.contains(sel.anchorNode)) return null;
+        const r = document.createRange(); r.selectNodeContents(el); r.setEnd(sel.anchorNode, sel.anchorOffset);
+        return { offset: r.toString().length };
+      });
+      assert(caret && caret.offset > 0 && caret.offset < nativeText.text.length, 'mouse click moves the native caret');
+      const dragStart = nativeText.chars[1], dragEnd = nativeText.chars[7];
+      await tab.mouse.move(dragStart.left + 1, dragStart.y);
+      await tab.mouse.down();
+      await tab.mouse.move(dragEnd.right - 1, dragEnd.y, { steps: 6 });
+      await tab.mouse.up();
+      const dragged = await input.evaluate(el => {
+        const sel = getSelection();
+        return sel && el.contains(sel.anchorNode) && el.contains(sel.focusNode) ? sel.toString() : '';
+      });
+      assert.equal(dragged, 'irst no', 'mouse drag selects a note substring');
       const rect = await pop.boundingBox();
       assert(rect.x >= 0 && rect.x + rect.width <= width && rect.y >= 0 && rect.y + rect.height <= 900, 'popover fits viewport');
       // IME Enter/Escape, Safari's post-composition 229, and a pointer click
