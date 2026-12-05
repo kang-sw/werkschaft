@@ -358,7 +358,7 @@ func TestCompanionClickOnlyGesturesNeverDirected(t *testing.T) {
 			t.Fatalf("click-only gesture %q is directable: %v", id, allowed["gesture"])
 		}
 	}
-	if !slices.Contains(allowed["gesture"], "bow_deep") || !slices.Contains(allowed["gesture"], "wave") {
+	if !slices.Contains(allowed["gesture"], "bow_deep") || !slices.Contains(allowed["gesture"], "cup_hands") {
 		t.Fatalf("allowed gestures lost directable ids: %v", allowed["gesture"])
 	}
 	if cmd, ok := parseCompanionReply(`{"gesture":"knock_startle","quip":"hi"}`, allowed); ok && cmd.Gesture == "knock_startle" {

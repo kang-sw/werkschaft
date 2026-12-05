@@ -54,7 +54,7 @@ test("phone-grip clip2: schema, exactly 30 finger bones, finite Euler triples, l
   }
 });
 
-test("phone_check clip2: ordered steps, left-only IK and grip blend, prop handoff desk -> palm -> desk", () => {
+test("phone_check clip2: ordered steps, left-only IK and finger poses, prop handoff keyboard -> world -> keyboard", () => {
   assert.equal(check.schema, "ws-companion-clip/v2");
   assert.equal(check.key, "phone_check");
   assert.equal(check.mask, "touched");
@@ -73,26 +73,28 @@ test("phone_check clip2: ordered steps, left-only IK and grip blend, prop handof
   assert.deepEqual(ikOn.args[1], ["pos_of", "phone#grip"], "IK targets the phone grip");
 
   const grab = find(e => e.kind === "mark" && e.args[0] === "grab", "grab mark")[0];
-  const palm = find(e => e.kind === "prop" && e.args[0] === "phone" && e.args[1][1] === "palm_l", "phone attaches to palm_l")[0];
-  assert.equal(palm.at, grab.at, "palm attach happens on the grab mark");
+  const carry = find(e => e.kind === "prop" && e.args[0] === "phone" && e.args[1][0] === "world", "phone moves in world space")[0];
+  assert.equal(carry.at, grab.at, "carry starts on the grab mark");
   assert.ok(ikOn.at < grab.at, "the left-hand IK starts before the grab");
-
-  const blendOn = find(e => e.kind === "blend" && e.args[0] === "std:hand/phone-grip", "phone-grip blend")[0];
-  const blendOff = find(e => e.kind === "blend_off" && e.args[0] === "std:hand/phone-grip", "phone-grip blend release")[0];
-  assert.equal(blendOn.args[1].side, "left");
-  assert.equal(blendOff.args[1].side, "left", "the grip blend releases on the side it started");
-  assert.ok(blendOff.at > blendOn.at && blendOff.at <= check.dur);
+  const follow = find(e => e.kind === "ik" && e.args[0] === "hand_l" && e.at === grab.at, "left hand follows the carried phone")[0];
+  assert.deepEqual(follow.args[1][1], ["pos_of", "phone#grip"]);
 
   const putdown = find(e => e.kind === "mark" && e.args[0] === "putdown", "putdown mark")[0];
-  const desk = find(e => e.kind === "prop" && e.args[0] === "phone" && e.args[1][1] === "desk#spot" && e.at === putdown.at, "phone returns to desk#spot")[0];
-  assert.ok(desk.at > palm.at, "desk handoff follows the palm handoff");
+  const desk = find(e => e.kind === "prop" && e.args[0] === "phone" && e.args[1][1] === "laptop#keyboard" && e.at === putdown.at, "phone returns to laptop#keyboard")[0];
+  assert.ok(desk.at > carry.at, "keyboard handoff follows the world carry");
   assert.ok(find(e => e.kind === "mark" && e.args[0] === "tap_loop", "tap_loop mark")[0].at >= check.loop[0]);
   assert.equal(putdown.at, check.loop[1], "the loop closes on the putdown");
 
-  // The FK left arm carries the phone to the palm: every arm bone is set once, with finite angles.
-  for (const bone of ["leftUpperArm", "leftLowerArm", "leftHand"]) {
-    const step = find(e => e.kind === "bone" && e.args[0] === bone && e.at === grab.at, "FK " + bone)[0];
-    assert.ok(step.args.slice(1, 4).every(Number.isFinite), bone + " finite");
+  // Authored left-finger poses establish the grip and release it after putdown.
+  const poses = find(e => e.kind === "pose", "finger poses");
+  assert.equal(poses.length, 2);
+  assert.ok(poses[0].at < grab.at && poses[1].at > putdown.at);
+  for (const pose of poses) {
+    assert.deepEqual(Object.keys(pose.args[0]).sort(), FINGER_BONES.map(b => "left" + b).sort());
+    for (const angles of Object.values(pose.args[0])) {
+      assert.equal(angles.length, 3);
+      assert.ok(angles.every(Number.isFinite));
+    }
   }
 });
 
