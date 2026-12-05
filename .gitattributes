@@ -19,6 +19,8 @@ agents-plugin-wsflow/native-pi/closure.zip binary linguist-generated=true
 # Small generated first-party text keeps ordinary text diff/delta behavior.
 agents-plugin*/native-pi/first-party/** linguist-generated=true
 agents-plugin*/native-pi/first-party-manifest.json linguist-generated=true
+# Generated tool catalog; review toolsot sources instead.
+/agents-plugin-tool/internal/mcp/tools_generated.go linguist-generated=true -ws-size-guard-bytes
 # Owner (1209)=c 2026-11-16: byte-identical launcher copies are exempt from the size guard.
 /agents-plugin/bin/ws-mcp-launcher.py -ws-size-guard
 /agents-plugin-pi/bin/ws-mcp-launcher.py -ws-size-guard
@@ -70,3 +72,4 @@ agents-plugin-tool/internal/wsdashboard/assets/xterm/xterm.js linguist-vendored
 /agents-plugin-tool/internal/wsholder/holder.py ws-size-guard-bytes=120K
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-vrm-colead.js ws-size-guard-bytes=52K
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js ws-size-guard-bytes=50K
+/agents-plugin-tool/internal/wsdashboard/testdata/pre_convo/cards.js -ws-size-guard-bytes
