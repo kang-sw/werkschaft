@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createCaptureCommandGuard, uploadStudioCapture, studioChatAvailable, showCapturePreview } from './capture-controller.ts';
+import { mountStudioCapture, createCaptureCommandGuard, uploadStudioCapture, studioChatAvailable, showCapturePreview } from './capture-controller.ts';
 import { STUDIO_PREVIEW_MAX_AGE_MS } from './preview.ts';
 const result = { blob: new Blob(['raw PNG'], { type: 'image/png' }), width: 1024, height: 1024, hideProps: true, focusSource: 'raycast' as const };
 test('guard validates freshness, malformed commands, defaults and capture ID dedupe before async work', () => {
@@ -12,7 +12,7 @@ test('guard validates freshness, malformed commands, defaults and capture ID ded
   assert.deepEqual(guard(raw({ capture_id: 'second', hide_props: true }), now), { captureId: 'second', hideProps: true });
   assert.ok(guard(raw({ issued_ms: now + STUDIO_PREVIEW_MAX_AGE_MS + 1 }), now + STUDIO_PREVIEW_MAX_AGE_MS + 1));
 });
-test('upload sends exact raw PNG query contract and manual upload omits capture_id', async t => {
+test('upload sends multipart PNG metadata contract and manual upload omits capture_id', async t => {
   const metadata = { captured: true, filename: '0123456789abcdef-1.png', attachment_url: '/attachment' };
   const requests: { url: string; init: RequestInit }[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => { requests.push({ url, init }); return { ok: true, json: async () => metadata }; });
@@ -22,7 +22,11 @@ test('upload sends exact raw PNG query contract and manual upload omits capture_
     const url = new URL(request.url, 'https://studio.test');
     assert.equal(url.pathname, '/api/companion/studio/capture');
     assert.deepEqual(Object.fromEntries(url.searchParams), { pack_id: 'pack & id', reply_id: 'id:reply', hide_props: 'true', focus_source: 'raycast', ...(index === 0 ? { capture_id: 'capture_1' } : {}) });
-    assert.deepEqual(request.init, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'image/png' }, body: result.blob });
+    assert.equal(request.init.method, "POST"); assert.equal(request.init.credentials, "same-origin");
+    const form = request.init.body as FormData;
+    assert.equal(await (form.get("image") as Blob).text(), await result.blob.text());
+    assert.equal(form.get("mode"), "single"); assert.equal(form.get("view"), "quad");
+    assert.equal(form.get("frame_count"), "1"); assert.equal(form.get("frame_times_s"), "[]");
   }
 });
 test('upload rejects HTTP failures and malformed server metadata', async t => {
@@ -76,4 +80,49 @@ test('chat requires live same-origin frame, composer, reply and expanded running
   collapsed = false; composer = false; assert.equal(studioChatAvailable(doc, 'reply'), undefined);
   composer = true; frame.hidden = true; assert.equal(studioChatAvailable(doc, 'reply'), undefined);
   frame.hidden = false; frame.src = 'https://other.test/chat'; assert.equal(studioChatAvailable(doc, 'reply'), undefined);
+});
+
+test("sequence guard validates optional fields and view caps before claiming IDs", () => {
+  const now = 1000;
+  const raw = (extra: object) => JSON.stringify({ capture_id: "seq", issued_ms: now, ...extra });
+  for (const extra of [{ frames: 1 }, { frames: 2.5 }, { frames: 7 }, { frames: 5, view: "quad" }, { frames: 2, times_sec: [0, 1] }, { times_sec: [0] }, { times_sec: [0, 601] }, { start_sec: 0 }, { frames: 2, start_sec: 1, end_sec: 1 }, { view: "bad" }]) {
+    const guard = createCaptureCommandGuard();
+    assert.equal(guard(raw(extra), now), undefined); assert.ok(guard(raw({ frames: 2 }), now));
+  }
+  assert.deepEqual(createCaptureCommandGuard()(raw({ times_sec: [2, 0], view: "top" }), now), { captureId: "seq", hideProps: false, timesSec: [2, 0], view: "top" });
+});
+test("multipart includes actual sequence or fallback metadata", async t => {
+  const sent: FormData[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent.push(init.body as FormData); return { ok: true, json: async () => ({ captured: true, filename: "0123456789abcdef-1.png" }) };
+  });
+  await uploadStudioCapture({ ...result, mode: "sequence", view: "front_side", frameCount: 3, frameTimesS: [0, 1, 2], note: "clamped" }, "p", "r");
+  assert.deepEqual(["mode", "view", "frame_count", "frame_times_s", "note"].map(key => sent[0]!.get(key)), ["sequence", "front_side", "3", "[0,1,2]", "clamped"]);
+});
+
+import { captureFixture } from "./capture-fixture.test.ts";
+import type { StudioBridge } from "./bridge.ts";
+for (const request of [{}, { view: "front" }, { frames: 2 }, { frames: 2, view: "quad" }]) test("SSE routes actual capture and upload: " + JSON.stringify(request), async t => {
+  const f = captureFixture();
+  let resolve!: () => void, reject!: (error: unknown) => void;
+  const promise = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
+  const forms: FormData[] = [], sampled: number[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    forms.push(init.body as FormData); return { ok: true, json: async () => ({ captured: true, filename: "0123456789abcdef-1.png" }) };
+  });
+  const doc = Object.assign(new EventTarget(), f.doc, { getElementById: () => null }) as unknown as Document;
+  const bridge = { state: { packInfo: { id: "p" }, playTime: .5 }, getSelectedItem: () => null,
+    stage: { getCaptureInputs: () => f.input } } as unknown as StudioBridge;
+  const controller = mountStudioCapture(bridge, { replyId: () => "r", prepare: async () => {},
+    captured: () => resolve(), error: error => reject(error),
+    evaluator: () => ({ durationSec: 2, begin: () => () => {}, evaluate: time => { sampled.push(time); } }),
+  }, doc);
+  const events = new EventTarget(); controller.listen(events as EventSource, () => true);
+  events.dispatchEvent(new MessageEvent("studio-capture", { data: JSON.stringify({ capture_id: "route", issued_ms: Date.now(), hide_props: true, ...request }) }));
+  await promise;
+  const multi = "frames" in request, view = "view" in request ? request.view : multi ? "front_side" : "quad";
+  assert.equal(forms[0]!.get("mode"), multi ? "sequence" : "single");
+  assert.equal(forms[0]!.get("view"), view); assert.equal(forms[0]!.get("frame_count"), multi ? "2" : "1");
+  assert.deepEqual(sampled, multi ? [0, 2] : []);
+  f.restored();
 });

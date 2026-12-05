@@ -1,5 +1,6 @@
 import type { StudioBridge } from "./bridge.ts";
-import { captureQuad } from "./quad-capture.ts";
+import { captureSequence } from "./sequence-capture.ts";
+import type { SequenceRequest, SequenceEvaluator, SequenceResult, SequenceView } from "./sequence-capture.ts";
 import type { QuadCaptureResult } from "./quad-capture.ts";
 import type { StudioCaptureMetadata } from "./studio-context-chip.ts";
 import { studioText } from "./inspector.ts";
@@ -21,7 +22,7 @@ export const CAPTURE_TEXT = {
   failed: "js.companion.rig_studio.capture.failed",
 } as const;
 
-export interface StudioCaptureCommand { captureId: string; hideProps: boolean }
+export interface StudioCaptureCommand extends SequenceRequest { captureId: string; hideProps: boolean }
 /** The SSE stream is pack-scoped. Claim locally before queueing any asynchronous work. */
 export function createCaptureCommandGuard() {
   const seen = new Map<string, number>();
@@ -32,10 +33,25 @@ export function createCaptureCommandGuard() {
       !/^[A-Za-z0-9_-]{1,64}$/.test(data.capture_id) || typeof data.issued_ms !== "number" ||
       !Number.isFinite(data.issued_ms) || Math.abs(now - data.issued_ms) > STUDIO_PREVIEW_MAX_AGE_MS ||
       (data.hide_props !== undefined && typeof data.hide_props !== "boolean")) return;
+    const views = ["quad", "front_side", "current", "front", "side", "top"];
+    if (data.view !== undefined && !views.includes(String(data.view))) return;
+    const multi = data.frames !== undefined || data.times_sec !== undefined;
+    const view = (data.view ?? (multi ? "front_side" : "quad")) as SequenceView;
+    const cap = view === "quad" ? 4 : view === "front_side" ? 6 : 12;
+    const seconds = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 600;
+    if (data.frames !== undefined && (!Number.isInteger(data.frames) || Number(data.frames) < 2 || Number(data.frames) > cap || data.times_sec !== undefined)) return;
+    if (data.times_sec !== undefined && (!Array.isArray(data.times_sec) || data.times_sec.length < 2 || data.times_sec.length > cap || !data.times_sec.every(seconds))) return;
+    if ([data.start_sec, data.end_sec].some(v => v !== undefined && (!seconds(v) || data.frames === undefined))) return;
+    if (data.start_sec !== undefined && data.end_sec !== undefined && Number(data.end_sec) <= Number(data.start_sec)) return;
     for (const [id, issued] of seen) if (Math.abs(now - issued) > STUDIO_PREVIEW_MAX_AGE_MS) seen.delete(id);
     if (seen.has(data.capture_id)) return;
     seen.set(data.capture_id, data.issued_ms);
-    return { captureId: data.capture_id, hideProps: data.hide_props === true };
+    return { captureId: data.capture_id, hideProps: data.hide_props === true,
+      ...(data.view !== undefined ? { view } : {}),
+      ...(data.frames !== undefined ? { frames: Number(data.frames) } : {}),
+      ...(data.times_sec !== undefined ? { timesSec: data.times_sec as number[] } : {}),
+      ...(data.start_sec !== undefined ? { startSec: Number(data.start_sec) } : {}),
+      ...(data.end_sec !== undefined ? { endSec: Number(data.end_sec) } : {}) };
   };
 }
 
@@ -51,12 +67,19 @@ export function studioChatAvailable(doc: Document, replyId: string): HTMLIFrameE
   return frame;
 }
 
-export async function uploadStudioCapture(result: QuadCaptureResult, packId: string, replyId: string, captureId?: string): Promise<StudioCaptureMetadata> {
+export async function uploadStudioCapture(result: QuadCaptureResult & Partial<SequenceResult>, packId: string, replyId: string, captureId?: string): Promise<StudioCaptureMetadata> {
   const query = new URLSearchParams({ pack_id: packId, reply_id: replyId,
     hide_props: String(result.hideProps), focus_source: result.focusSource });
   if (captureId) query.set("capture_id", captureId);
+  const form = new FormData();
+  for (const [key, value] of query) form.set(key, value);
+  form.set("image", result.blob, "capture.png");
+  form.set("mode", result.mode ?? "single"); form.set("view", result.view ?? "quad");
+  form.set("frame_count", String(result.frameCount ?? 1));
+  form.set("frame_times_s", JSON.stringify(result.frameTimesS ?? []));
+  if (result.note) form.set("note", result.note);
   const response = await fetch("/api/companion/studio/capture?" + query, {
-    method: "POST", credentials: "same-origin", headers: { "Content-Type": "image/png" }, body: result.blob,
+    method: "POST", credentials: "same-origin", body: form,
   });
   if (!response.ok) throw Object.assign(new Error(studioText(CAPTURE_TEXT.failed) + " (" + response.status + ")"), { status: response.status });
   const metadata = await response.json() as StudioCaptureMetadata & { captured?: boolean };
@@ -88,6 +111,7 @@ export function showCapturePreview(result: QuadCaptureResult, doc: Document = do
 export function mountStudioCapture(S: StudioBridge, options: {
   replyId(): string;
   prepare(): Promise<void>;
+  evaluator?(): SequenceEvaluator | undefined;
   captured(metadata: StudioCaptureMetadata): void;
   error(error: unknown): void;
 }, doc: Document = document) {
@@ -127,7 +151,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
         if (!valid()) return;
         const input = S.stage?.getCaptureInputs?.();
         if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
-        const result = await captureQuad(input, { hideProps, clipKey: S.getSelectedItem()?.clip?.key,
+        const result = await captureSequence(input, { ...command, evaluator: options.evaluator?.(), packId, hideProps, document: doc, clipKey: S.getSelectedItem()?.clip?.key,
           playheadS: S.state.playTime, labels: [CAPTURE_TEXT.current, CAPTURE_TEXT.front, CAPTURE_TEXT.side, CAPTURE_TEXT.top, CAPTURE_TEXT.no_props].map(key => studioText(key)) as [string, string, string, string, string] });
         if (!valid()) return;
         if (!manual || studioChatAvailable(doc, replyId)) {

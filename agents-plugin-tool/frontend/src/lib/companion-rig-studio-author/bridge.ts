@@ -29,6 +29,7 @@ export interface StudioCalibration {
 export interface StudioItem {
   key: string;
   kind: string;
+  vrmaLoaded?: boolean;
   clip: ClipV2Document | null;
   v2Asset: StudioAsset | null;
   rawEntry?: Record<string, unknown>;
@@ -72,6 +73,7 @@ export interface StudioBridge {
     playTime: number;
     v2Total: number;
     playing: boolean;
+    vrmaPreviewLoop?: boolean;
     saving: boolean;
     calibrationDirty: boolean;
     inspectorTab?: string;
@@ -104,6 +106,10 @@ export interface StudioBridge {
     recordSavedCalibration?(cal: StudioCalibration): void;
   };
   stage?: {
+    getVrmaDuration?(): number;
+    seekVrma?(time: number): void;
+    applyClipV2?(asset: StudioAsset, time: number, dt: number): void;
+    applyClipSample?(sample: unknown, keyframe: unknown, editable: boolean): void;
     getCaptureInputs?(): QuadCaptureInputs | undefined;
     getHumanoidPose?(): HumanoidPose;
     selectAuthorBone?(name: string | null): boolean;

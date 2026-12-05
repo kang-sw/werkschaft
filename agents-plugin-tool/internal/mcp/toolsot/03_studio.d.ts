@@ -143,13 +143,23 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Capture the bound pack's live Rig Studio as a four-view PNG attachment. Read-only inspection; preserves the live camera, pose, and playhead. Waits up to 15 seconds; returns connected:false when no tab is open.
+     * Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.
      * @tier 2
-     * @brief Capture a four-view PNG attachment from the open Rig Studio tab.
+     * @brief Capture a single-frame or multi-frame Contact Sheet PNG from the open Rig Studio tab.
      */
     function capture(args: {
       /** Hide props for unobstructed pose inspection. Defaults to false. */
       hide_props?: boolean;
+      /** Uniform sample count, 2..12 capped by view; excludes times_sec. */
+      frames?: number;
+      /** Range start, 0..600 seconds; requires frames. */
+      start_sec?: number;
+      /** Range end, greater than start_sec and at most 600; requires frames. */
+      end_sec?: number;
+      /** Explicit timestamps, 2..12 capped by view, each 0..600; preserves order. */
+      times_sec?: Array<number>;
+      /** Default quad for single capture, front_side for sequences. */
+      view?: "quad" | "front_side" | "current" | "front" | "side" | "top";
       /** "json" for structured output. */
       format?: string;
     }): Record<string, unknown>;

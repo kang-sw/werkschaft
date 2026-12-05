@@ -143,30 +143,12 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
   const scratch = doc.createElement("canvas"); scratch.width = tile; scratch.height = imageHeight;
   const pixels2d = scratch.getContext("2d");
   if (!context || !pixels2d) throw new Error("2D capture canvas unavailable");
-  const previous = {
-    target: renderer.getRenderTarget(), face: renderer.getActiveCubeFace?.(), level: renderer.getActiveMipmapLevel?.(),
-    viewport: renderer.getViewport(new THREE.Vector4()), scissor: renderer.getScissor(new THREE.Vector4()),
-    scissorTest: renderer.getScissorTest(), clear: renderer.getClearColor(new THREE.Color()),
-    alpha: renderer.getClearAlpha(), autoClear: renderer.autoClear,
-  };
-  const visibility = new Map([...input.helpers, ...(options.hideProps ? input.props : [])].map(object => [object, object.visible]));
+  const restoreCapture = saveCaptureState(input, !!options.hideProps);
   let target: Target | undefined;
   let focusSource: QuadCaptureResult["focusSource"] = "fallback";
   try {
-    for (const object of visibility.keys()) object.visible = false;
     const focus = captureFocus(input); focusSource = focus.source;
-    const perspective = camera.clone();
-    // Keep the exact camera pose and field of view; letterbox its live aspect below.
-    perspective.updateMatrixWorld(true);
-    const distance = Math.max(3, focus.fullModelHalfExtent * 6);
-    const orthographic = [[0, 0, distance], [distance, 0, 0], [0, distance, 0]].map((offset, index) => {
-      const halfWidth = focus.halfHeight * tile / imageHeight;
-      const view = new THREE.OrthographicCamera(-halfWidth, halfWidth, focus.halfHeight, -focus.halfHeight, .01, distance * 4);
-      view.position.set(focus.point.x + offset[0]!, focus.point.y + offset[1]!, focus.point.z + offset[2]!);
-      if (index === 2) view.up.set(0, 0, -1);
-      view.lookAt(focus.point); view.updateProjectionMatrix(); view.updateMatrixWorld(true);
-      return view;
-    });
+    const [perspective, ...orthographic] = captureCameras(input, focus, tile, imageHeight);
     context.fillStyle = "#16181d"; context.fillRect(0, 0, size, size);
     context.fillStyle = "#e7e7e4"; context.font = "600 18px system-ui";
     context.fillText((options.clipKey || "—") + " · " + (options.playheadS ?? 0).toFixed(2) + "s" +
@@ -187,16 +169,48 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
         renderer.setRenderTarget(target);
       }
       renderer.render(scene, view);
-      renderer.readRenderTargetPixels(target, 0, 0, tile, imageHeight, pixels);
-      const stride = tile * 4;
-      for (let y = 0; y < imageHeight; y++) image.data.set(pixels.subarray(y * stride, (y + 1) * stride), (imageHeight - y - 1) * stride);
-      pixels2d.putImageData(image, 0, 0);
+      readCaptureTile(renderer, target, tile, imageHeight, pixels, image, pixels2d);
       const x = index % 2 * tile, y = header + Math.floor(index / 2) * 488;
       context.fillStyle = "#a2a6ad"; context.font = "500 14px system-ui";
       context.fillText(options.labels[index]!, x + 12, y + 17);
       context.drawImage(scratch, x, y + 24);
     }
   } finally {
+    restoreCapture();
+    target?.dispose();
+  }
+  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("PNG encoding failed")), "image/png"));
+  return { blob, width: size, height: size, hideProps: !!options.hideProps, focusSource };
+}
+
+export function captureCameras(input: QuadCaptureInputs, focus: ReturnType<typeof captureFocus>, tile: number, imageHeight: number): [CaptureCamera, ...CaptureCamera[]] {
+  const { camera, THREE } = input;
+  const perspective = camera.clone();
+  // Keep the exact camera pose and field of view; letterbox its live aspect below.
+  perspective.updateMatrixWorld(true);
+  const distance = Math.max(3, focus.fullModelHalfExtent * 6);
+  const orthographic = [[0, 0, distance], [distance, 0, 0], [0, distance, 0]].map((offset, index) => {
+    const halfWidth = focus.halfHeight * tile / imageHeight;
+    const view = new THREE.OrthographicCamera(-halfWidth, halfWidth, focus.halfHeight, -focus.halfHeight, .01, distance * 4);
+    view.position.set(focus.point.x + offset[0]!, focus.point.y + offset[1]!, focus.point.z + offset[2]!);
+    if (index === 2) view.up.set(0, 0, -1);
+    view.lookAt(focus.point); view.updateProjectionMatrix(); view.updateMatrixWorld(true);
+    return view;
+  });
+  return [perspective, ...orthographic];
+}
+
+export function saveCaptureState(input: QuadCaptureInputs, hideProps: boolean) {
+  const { THREE, renderer } = input;
+  const previous = {
+    target: renderer.getRenderTarget(), face: renderer.getActiveCubeFace?.(), level: renderer.getActiveMipmapLevel?.(),
+    viewport: renderer.getViewport(new THREE.Vector4()), scissor: renderer.getScissor(new THREE.Vector4()),
+    scissorTest: renderer.getScissorTest(), clear: renderer.getClearColor(new THREE.Color()),
+    alpha: renderer.getClearAlpha(), autoClear: renderer.autoClear,
+  };
+  const visibility = new Map([...input.helpers, ...input.props].map(object => [object, object.visible]));
+  for (const object of [...input.helpers, ...(hideProps ? input.props : [])]) object.visible = false;
+  return () => {
     for (const [object, wasVisible] of visibility) object.visible = wasVisible;
     renderer.setRenderTarget(previous.target, previous.face, previous.level);
     renderer.setViewport(previous.viewport.x, previous.viewport.y, previous.viewport.z, previous.viewport.w);
@@ -204,8 +218,17 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
     renderer.setScissorTest(previous.scissorTest);
     renderer.setClearColor(previous.clear, previous.alpha);
     renderer.autoClear = previous.autoClear;
-    target?.dispose();
-  }
-  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("PNG encoding failed")), "image/png"));
-  return { blob, width: size, height: size, hideProps: !!options.hideProps, focusSource };
+  };
+}
+
+export function flipCaptureRows(pixels: Uint8Array, image: ImageData, width: number, height: number) {
+  const stride = width * 4;
+  for (let y = 0; y < height; y++) image.data.set(pixels.subarray(y * stride, (y + 1) * stride), (height - y - 1) * stride);
+}
+
+export function readCaptureTile(renderer: CaptureRenderer, target: Target, width: number, height: number,
+  pixels: Uint8Array, image: ImageData, context: CanvasRenderingContext2D) {
+  renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
+  flipCaptureRows(pixels, image, width, height);
+  context.putImageData(image, 0, 0);
 }

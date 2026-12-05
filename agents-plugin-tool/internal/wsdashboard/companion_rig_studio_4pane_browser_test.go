@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -94,7 +95,17 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		result, err := fx.d.CompanionStudioCapture(r.Context(), "alpha02", r.URL.Query().Get("hide_props") == "true")
+		q := r.URL.Query()
+		opts := CompanionStudioCaptureOptions{HideProps: q.Get("hide_props") == "true", View: q.Get("view")}
+		for key, target := range map[string]any{"frames": &opts.Frames, "start_sec": &opts.StartSec, "end_sec": &opts.EndSec, "times_sec": &opts.TimesSec} {
+			if q.Has(key) {
+				if err := json.Unmarshal([]byte(q.Get(key)), target); err != nil {
+					http.Error(w, key+": "+err.Error(), 400)
+					return
+				}
+			}
+		}
+		result, err := fx.d.CompanionStudioCapture(r.Context(), "alpha02", opts)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
@@ -109,6 +120,41 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 			if err != nil || image.Bounds().Dx() != result.Width || image.Bounds().Dy() != result.Height {
 				http.Error(w, "capture PNG did not decode at reported dimensions", 500)
 				return
+			}
+			if result.Mode == "sequence" && result.FrameCount >= 2 {
+				if result.Width > 2048 || result.Height > 2048 {
+					http.Error(w, "sequence exceeds 2048px", 500)
+					return
+				}
+				blockWidth := 512
+				if result.View == "front_side" || result.View == "quad" {
+					blockWidth = 1024
+				}
+				cols := result.Width / blockWidth
+				digests := map[[32]byte]bool{}
+				for frame := 0; frame < result.FrameCount; frame++ {
+					x, y := frame%cols*blockWidth, 48+frame/cols*480+24
+					hash := sha256.New()
+					colors := map[[4]uint32]bool{}
+					for py := y; py < y+456; py++ {
+						for px := x; px < x+blockWidth; px++ {
+							r, g, b, a := image.At(px, py).RGBA()
+							colors[[4]uint32{r, g, b, a}] = true
+							hash.Write([]byte{byte(r >> 8), byte(g >> 8), byte(b >> 8), byte(a >> 8)})
+						}
+					}
+					if len(colors) < 2 {
+						http.Error(w, "empty frame "+strconv.Itoa(frame), 500)
+						return
+					}
+					var digest [32]byte
+					copy(digest[:], hash.Sum(nil))
+					digests[digest] = true
+				}
+				if len(digests) < 2 {
+					http.Error(w, "sequence frame pixels do not vary", 500)
+					return
+				}
 			}
 		}
 		writeJSON(w, http.StatusOK, result)
@@ -132,7 +178,7 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 		n := fx.d.companionStudioClients(fx.vrm1ID)
 		return n == 0, fmt.Sprintf("connected clients: %d", n)
 	})
-	unavailable, captureErr := fx.d.CompanionStudioCapture(ctx, "alpha02", false)
+	unavailable, captureErr := fx.d.CompanionStudioCapture(ctx, "alpha02", CompanionStudioCaptureOptions{})
 	if captureErr != nil || unavailable.Connected || unavailable.Captured || unavailable.AttachmentURL != "" || unavailable.Note == "" {
 		t.Fatalf("closed Studio capture = %+v, err=%v", unavailable, captureErr)
 	}
