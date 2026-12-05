@@ -83,6 +83,7 @@
     }
     function resetVisuals() {
       clearTimer(); hold = null; disconnectDisabled();
+      if (ownerDocument) ownerDocument.removeEventListener("pointermove", pointerMove);
       button.classList.remove("ws-csend-hold-active", "ws-csend-hold-armed");
       button.removeAttribute("data-ws-csend-hold");
     }
@@ -107,6 +108,7 @@
       hold = { pointerId: event.pointerId, armed: false };
       button.classList.add("ws-csend-hold-active"); button.setAttribute("data-ws-csend-hold", "progress");
       watchDisabled();
+      if (ownerDocument) ownerDocument.addEventListener("pointermove", pointerMove);
       timer = setTimeout(arm, duration);
     }
     function pointerUp(event) {
@@ -117,6 +119,10 @@
       resetVisuals(); armClickGuard(pointerId); gesture = null;
       if (!canSend) return;
       if (armed) opts.onSteer(); else opts.onFollowUp();
+    }
+    function pointerMove(event) {
+      // Implicit touch/pen capture suppresses pointerleave while dragging.
+      if (hold && event.pointerId === hold.pointerId && !inside(event)) cancel(true);
     }
     function pointerLeave() { cancel(true); }
     function pointerCancel(event) {

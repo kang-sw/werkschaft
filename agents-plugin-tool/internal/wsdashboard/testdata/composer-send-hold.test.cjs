@@ -188,3 +188,20 @@ test('idle pointer click is immediate and keyboard Space/Enter click activation 
   assert.equal(clicks, 3);
   assert.deepEqual(h.counts(), { followUps: 0, steers: 0 });
 });
+
+test('captured pointermove exit cancels immediately and cannot re-arm on return', () => {
+  const h = makeHarness();
+  h.fire(h.button, 'pointerdown', { button: 0, isPrimary: true, pointerId: 8 });
+  h.advance(300);
+  h.fire(h.document, 'pointermove', { pointerId: 9, clientX: 500, clientY: 500 });
+  assert.equal(h.button.classList.contains('ws-csend-hold-active'), true);
+  h.fire(h.document, 'pointermove', { pointerId: 8, clientX: 500, clientY: 500 });
+  assert.equal(h.button.classList.contains('ws-csend-hold-active'), false);
+  assert.equal(h.button.getAttribute('data-ws-csend-hold'), null);
+  h.advance(750);
+  h.fire(h.document, 'pointermove', { pointerId: 8, clientX: 50, clientY: 30 });
+  assert.equal(h.button.classList.contains('ws-csend-hold-armed'), false);
+  h.fire(h.document, 'pointerup', { pointerId: 8, clientX: 50, clientY: 30 });
+  assert.deepEqual(h.counts(), { followUps: 0, steers: 0 });
+  h.detach();
+});
