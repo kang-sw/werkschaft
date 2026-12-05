@@ -498,6 +498,9 @@
         }
       }
     },
+    "261205-feat-ops-role-group-and-ops-runner-playbook": {
+      "registered_at": "2026-12-05T11:05:11Z"
+    },
     "261205-feat-retention-180d-usage-rollup-and-compaction-native-discard": {
       "registered_at": "2026-12-05T10:27:38Z"
     },
