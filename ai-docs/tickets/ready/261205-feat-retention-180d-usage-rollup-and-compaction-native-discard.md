@@ -359,6 +359,28 @@ The three phases are independent. Each one can land and be reviewed alone.
 - Run targeted `go test ./internal/mcp/... ./internal/wsdashboard/...` and the
   settings/manifest consistency tests.
 
+### Result (75b940d) - 2026-12-06
+
+- Landed: `RegistryRetention = 180 * 24 * time.Hour` with an updated doc
+  comment. `dashboard.session_retention_days` now defaults to `180`, with the
+  description unchanged. `RingHistoryCap` and the MCP prune callers are
+  unchanged. Retention tests cover the 180-day default, explicit `45` and `1`
+  overrides, and the `0` and overflow fallbacks. The daemon prune test now
+  keeps a 365-day override when a client sends the 180-day constant.
+- Verification (local Mac): `go test ./internal/mcp ./internal/wsdashboard -run 'TestSessionRetentionSetting|TestSessionRetentionPruneAndRail'`,
+  the settings/manifest tests (`TestDashboardSettingsCatalog`,
+  `TestDashboardSettingsUICatalog`, `TestShippedAdapterManifestsLoad`,
+  `TestShippedClaudePackageDefaults`), and
+  `python3 scripts/generate-package-assets.py --check` all PASS.
+  `GOOS=windows go vet` PASS.
+- Integrated run at `311ea57`:
+  - `go test ./internal/mcp/ -count=1 -timeout 30m -skip '^TestToolsGoldenParity$'`
+    PASS (741s). The default 10-minute timeout is too short for this package
+    on this Mac.
+  - `TestToolsGoldenParity` (golden 162 vs current 163 tools) fails
+    identically at base `c945b71`.
+  - `go test ./cmd/ws-mcp/... ./internal/wsi18n/... -count=1` PASS.
+
 ### Phase 2: Daily Usage/Token Rollup Tables
 
 **Changes:**
@@ -450,6 +472,77 @@ The three phases are independent. Each one can land and be reviewed alone.
 - Run targeted `go test -race ./internal/wsmeta/... ./internal/wsdashboard/...`
   on w5090.
 
+### Result (311ea57) - 2026-12-06
+
+- Landed in three commits:
+  - `68b2049` (wsmeta): adds `harness_token_usage_daily`,
+    `werk_model_usage_daily`, and `usage_project_workspaces` as T0 additive
+    tables (`SchemaVersion` stays 1). Also adds `UsageDayMs`,
+    `FloorUTCDayStart`, and the daily row, key, and workspace types.
+    `AddHarnessTokenUsageBuckets` and `AddWerkModelUsageAndBucketDeltas` now
+    take `(daily, dailyPruneBeforeMs, workspaces)`. They fold additively and
+    prune daily rows in the same transaction as the source writes. They also
+    delete workspace map rows that neither daily table references. Other
+    additions: `ReconcileUsageDaily` (unattributed rows only),
+    `Load{HarnessTokenUsageDaily,WerkModelUsageDaily,UsageProjectWorkspaces}`,
+    and the three new `Snapshot` maps.
+  - `25b82ad` (plumbing and store): adds `ProjectRoot` on
+    `wsagent.TokenUsageDelta`, `wsdashboard.HarnessTokenUsageDelta`, and
+    `wsdashboard.WerkUsageDelta`. It is filled from `c.rec.Root` and from the
+    werk loop's `spec.Root`, and carried through the `cmd/ws-mcp/dashboard.go`
+    adapter. The store normalizes it with `filepath.Clean`, lower-cased on
+    Windows, without file I/O.
+    - `planUsageStore` keeps in-memory daily and workspace maps hydrated from
+      the snapshot, plus daily pending maps. A failed flush restores them by
+      additive fold.
+    - The daily cutoff is `FloorUTCDayStart(now - max(180d, Daemon.sessionRetention()))`.
+    - Startup reconciliation covers only full days. It ceils the source cutoff
+      to the next UTC day, never lowers a value, compares integers exactly,
+      and counts a `cost_usd` shortfall only above `1e-9`.
+    - `Daemon.usageProjectWorkspace` is a memory-only resolver:
+      `GitCommonDir` parent, then a non-empty `railFallbacks` entry, then
+      `peerRepositoryWorkspace`, then `''`.
+    - Adds copy-returning daily accessors and no HTTP route.
+  - `311ea57` (review fix): a startup reconciliation failure is now
+    non-fatal. The store is returned with the error, the daemon logs
+    "daily usage reconciliation deferred", and the next start retries. This
+    removes a new early return that left the bound listener open.
+- Verification (local Mac; no w5090 remote is configured for this worktree):
+  - `go test ./internal/wsmeta/... ./internal/wsagent/... ./cmd/ws-mcp/... -count=1`
+    PASS.
+  - `go test ./internal/wsdashboard/... -count=1`: PASS except nine asset/UI
+    tests that fail identically at base `c945b71` (checked against a
+    `git archive` of the base): `TestLucideIconsAreVendoredWithTheirLicense`,
+    `TestCompanionClickOnlyGesturesNeverDirected`,
+    `TestCompanionPackForRendererAndPersona`,
+    `TestConversationSendRearmsBottomFollow`, `TestRailHarnessIcon`,
+    `TestSessionPagesCarryScriptHooks`, `TestTopicUserCloseUnderNode`,
+    `TestOutboxBubbleHydratesUserCommandCard`, and
+    `TestWhiteboardOnlyClientContracts`.
+  - `go test -race ./internal/wsmeta/... ./internal/wsdashboard/... -run 'Usage|Werk|Token|Daily|Reconcil|Retention'`
+    PASS.
+  - `go vet` and `GOOS=windows go vet ./...` PASS.
+- Coverage:
+  - wsmeta: daily round-trip with `SchemaVersion == 1`; 1-hour and 3-hour
+    folds on each side of a UTC midnight; source and daily prunes leave each
+    other's tables alone; workspace map fill, no-overwrite, and prune;
+    `ReconcileUsageDaily` attribution; no commit for empty or invalid
+    batches.
+  - wsdashboard: 35-day and 14-day backfill; frozen days and attributed rows
+    untouched; downgrade-gap fill; no commit for a consistent store or for
+    werk float sums that differ only by rounding; a linked worktree and its
+    main worktree in separate roots that map to one workspace; late
+    `GitCommonDir` resolution; daily totals equal to source totals;
+    200-day and 180-day cutoffs; failed-flush retry without double counting;
+    a single transaction per flush; memory-only reads.
+- Decisions:
+  - The daily batch is a separate argument on the existing write methods
+    (per the "Daily write API shape" note).
+  - Workspace rows are resolve-once: an empty row may be filled later, and a
+    resolved row is never overwritten.
+  - `RecordHarnessTokenUsage` also folds into the unattributed daily row.
+  - Reconciliation failure is non-fatal (see `311ea57`).
+
 ### Phase 3: Compaction-Time Immediate Native Discard
 
 **Changes:**
@@ -492,3 +585,44 @@ The three phases are independent. Each one can land and be reviewed alone.
   - Shutdown (`r.closing`) skips scheduling without leaking goroutines.
 - Run targeted `go test -race ./internal/wsagent/...` on w5090 and a
   `GOOS=windows go vet` of the changed packages.
+
+### Result (9f757f7) - 2026-12-06
+
+- Landed in `finishExternalSessionRotation`:
+  - Inside the `sendStandalonePrompt` callback, the replaced `Backend`,
+    `SessionID`, and `AccountSlotID` are captured from `c.record()`
+    immediately before `retireCompactionProcess`.
+  - Only when the callback returns nil and the captured ID is non-empty and
+    differs from the current `SessionID`, the new Runner helper in
+    `native_discard_lifecycle.go` schedules the discard:
+    - It checks `r.closing` and `r.wg` like `expireLater`.
+    - Off the conv loop, it guards with `managedSlotsRoot() != ""`,
+      `nativeDiscarder(oldBackend)`, and `hasOtherBackendSessionRef`.
+    - It discards through `nativeDiscardSpec` with all-slot search and logs
+      failures through `logNativeDiscardWarning`.
+    - It never stamps `NativeDiscardedAt`.
+  - The five post-rotation `cleanupMigratedSlotCopy` calls at the three
+    `account_slots.go` sites are removed. The 2a source-copy cleanup is kept.
+- Tests (new `native_discard_compaction_test.go`, updated
+  `native_discard_migration_test.go`, event-driven):
+  - Direct and pooled success, including an old process that reports its
+    `SessionID` late.
+  - Failed, rolled-back, released, cancelled, and superseded rotations keep
+    the files.
+  - A cross-harness switch discards with the old backend.
+  - Protected cross-slot references keep every copy, per the (2479)
+    refinement of (48).
+  - A discard error is logged and the files are left for the orphan sweep.
+  - Shutdown skips scheduling.
+  - The replacement session's files stay intact.
+  - The Werkschaft ring, session dir, agent record, and wsmeta rows are
+    unchanged.
+- Verification (local Mac; no w5090 remote is configured):
+  - `go test ./internal/wsagent/... -count=1` PASS (308s).
+  - `go test -race ./internal/wsagent/... -run 'Discard|Compaction|Compact|AccountSlot|HarnessSwitch|Pooled|Failover' -count=1`
+    PASS.
+  - `go vet` and `GOOS=windows go vet ./internal/wsagent/... ./cmd/ws-mcp/...`
+    PASS.
+  - `go build ./...` PASS.
+- Known unrelated failure: `TestTestwaitRatchet` reports three unused
+  `wsawake` baseline entries. Those files are unchanged on this branch.
