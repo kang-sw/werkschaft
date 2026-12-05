@@ -217,6 +217,7 @@ func dashboardCommand(args []string) {
 	execLink := &hostedExecLink{}
 	cron := &cronHost{}
 	alarmsHost := &userAlarmsHost{}
+	meetingsHost := &meetingHost{}
 	holders := newDashboardHolders(dir, logw, execLink)
 	// Mail sender labels read the runner and the daemon once each exists.
 	labels := &mailLabels{}
@@ -258,7 +259,7 @@ func dashboardCommand(args []string) {
 	remoteMail := newRemoteMailbox(logw)
 	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, meetingsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -367,11 +368,14 @@ func dashboardCommand(args []string) {
 			wsagent.InvalidatePiRPCEphemeral(ephemeralPool)
 			support.InvalidateChoices("")
 		},
-		LeadNudges:     nudges,
-		Tracker:        &dashboardTracker{h: tracker, err: trackerErr, unregistered: func() { support.CloseUnregistered() }},
-		Holders:        holders,
-		Support:        support,
-		ScratchCapture: os.Getenv("WS_MCP_DASHBOARD_SCRATCH_CAPTURE") == "1",
+		// Meeting errors are adapted here; dashboard never imports the runner.
+		MeetingDeliver:      meetingDelivery(agents.DeliverMeetingTranscript),
+		MeetingAlarmPending: alarmsHost.meetingAlarmPending,
+		LeadNudges:          nudges,
+		Tracker:             &dashboardTracker{h: tracker, err: trackerErr, unregistered: func() { support.CloseUnregistered() }},
+		Holders:             holders,
+		Support:             support,
+		ScratchCapture:      os.Getenv("WS_MCP_DASHBOARD_SCRATCH_CAPTURE") == "1",
 		// The servers this daemon hosts for launcher sessions run their exec
 		// jobs in this process, so its own job set is what the rail counts.
 		ExecJobs: execjob.ActiveRoots,
@@ -395,6 +399,7 @@ func dashboardCommand(args []string) {
 			agents.SweepOrphanNativeSessions(ctx)
 		},
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			meetingsHost.live.Store(d)
 			if err := remoteMail.open(dir, d, agents); err != nil {
 				fmt.Fprintf(logw, "dashboard: remote mailbox unavailable: %v\n", err)
 			}

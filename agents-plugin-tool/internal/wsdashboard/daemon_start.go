@@ -176,6 +176,8 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		listener:                   listener,
 		log:                        logw,
 		agents:                     opts.Agents,
+		meetingDeliver:             opts.MeetingDeliver,
+		meetingAlarmPending:        opts.MeetingAlarmPending,
 		credentials:                credentials,
 		accountSlots:               opts.AccountSlots,
 		slotAuthPreflight:          opts.SlotAuthPreflight,
@@ -245,6 +247,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		},
 	}
 	d.SetAlarmDisarmer(opts.AlarmDisarmer)
+	d.initMeetingsLocked()
 	d.initUserAlerts()
 	d.piLogin.daemon = d
 	if d.accountSlots != nil {
