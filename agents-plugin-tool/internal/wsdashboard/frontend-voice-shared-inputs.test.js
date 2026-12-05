@@ -670,6 +670,29 @@ test("field options report state and commit provenance before the input event", 
   assert.equal(env.win.count("ws-native-speech-status"), 0);
 });
 
+test("field mic button uses pointer hold, stops on window release, and consumes the trailing click", async () => {
+  const env = makeEnv(), el = env.field(), button = env.doc.createElement("button");
+  const handle = env.attach(el, { button });
+  await flush();
+  const down = { type: "pointerdown", button: 0, pointerId: 3, isPrimary: true, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; } };
+  button.dispatchEvent(down);
+  assert.equal(down.defaultPrevented, true);
+  await flush();
+  assert.equal(env.backend.starts, 1);
+  assert.equal(handle.getState(), "recording");
+  env.win.dispatchEvent({ type: "pointerup", pointerId: 3 });
+  assert.equal(handle.consumeClick({ detail: 1 }), true);
+  assert.equal(handle.consumeClick({ detail: 0 }), false);
+  await flush();
+  assert.equal(env.backend.stops, 1);
+  assert.equal(handle.getState(), "transcribing");
+  env.backend.resolveStop({ text: "held" });
+  await flush();
+  assert.equal(el.value, "held");
+  handle.destroy();
+});
+
 test("field cancel owns only its take and toggle cancels transcription", async () => {
   const env = makeEnv(), a = env.field(), b = env.field();
   const [ha, hb] = await ready(env, a, b);

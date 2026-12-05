@@ -866,10 +866,20 @@
   // behaviour (stop, cancel, open settings). The synthetic click that follows a
   // handled press is swallowed by consumeClick; a keyboard click (detail 0) never is.
   function attachMicPointerPTT(opts) {
-    var btn = opts.button, win = opts.window;
+    var btn = opts.button, win = opts.window, doc = opts.document || (win && win.document);
     var held = null, swallow = false, swallowTimer = null;
     var setT = opts.setTimeout || function (fn, ms) { return setTimeout(fn, ms); };
     var clearT = opts.clearTimeout || function (id) { clearTimeout(id); };
+    function consumeClickEvent(e) {
+      if (!swallow || !e || e.detail === 0) return false;
+      swallow = false;
+      clearT(swallowTimer);
+      swallowTimer = null;
+      if (typeof e.preventDefault === "function") e.preventDefault();
+      if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+      else if (typeof e.stopPropagation === "function") e.stopPropagation();
+      return true;
+    }
     function release() {
       if (!held) return;
       var h = held;
@@ -903,15 +913,17 @@
     btn.addEventListener("pointerdown", onDown);
     btn.addEventListener("mousedown", onSuppressed);
     btn.addEventListener("contextmenu", onSuppressed);
+    if (doc && doc.addEventListener) doc.addEventListener("click", consumeClickEvent, true);
     return {
       isHeld: function () { return !!held; },
-      consumeClick: function (e) { return swallow && !!e && e.detail !== 0; },
+      consumeClick: consumeClickEvent,
       destroy: function () {
         release();
         clearT(swallowTimer);
         btn.removeEventListener("pointerdown", onDown);
         btn.removeEventListener("mousedown", onSuppressed);
         btn.removeEventListener("contextmenu", onSuppressed);
+        if (doc && doc.removeEventListener) doc.removeEventListener("click", consumeClickEvent, true);
       }
     };
   }

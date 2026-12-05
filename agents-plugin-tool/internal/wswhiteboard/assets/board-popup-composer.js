@@ -864,6 +864,7 @@
     this._flowEl.addEventListener("mousedown", this._onFlowMouseDown);
 
     this._onMicClick = function (e) {
+      if (self._voiceHandle && typeof self._voiceHandle.consumeClick === "function" && self._voiceHandle.consumeClick(e)) return;
       if (e) {
         if (typeof e.preventDefault === "function") e.preventDefault();
         if (typeof e.stopPropagation === "function") e.stopPropagation();
@@ -903,6 +904,7 @@
 
     this._onDocPointerDown = function (e) {
       if (!self._isOpen) return;
+      if (self._voiceHandle && typeof self._voiceHandle.isPointerHeld === "function" && self._voiceHandle.isPointerHeld()) return;
       var t = e && e.target;
       if (t && self._el.contains && self._el.contains(t)) return;
       if (t && matchesOutsideAllow(t)) return;

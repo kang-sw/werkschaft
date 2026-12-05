@@ -705,7 +705,7 @@
     function bindMicPTT() {
       if (!has("attachMicPointerPTT") || !win.addEventListener) return;
       micPTT = pttMod.attachMicPointerPTT({
-        button: btn, window: win, setTimeout: opts.setTimeout, clearTimeout: opts.clearTimeout,
+        button: btn, document: doc, window: win, setTimeout: opts.setTimeout, clearTimeout: opts.clearTimeout,
         canStart: function () { var st = controller.getState(); return (st === "idle" || st === "error") && !!controller.getResolvedBackend(); },
         onStart: startDictation, onStop: stopNow
       });

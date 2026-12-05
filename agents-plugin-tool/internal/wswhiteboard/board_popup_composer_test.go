@@ -1,7 +1,10 @@
 package wswhiteboard
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -64,7 +67,10 @@ func TestBoardPopupComposerNodeBehavior(t *testing.T) {
 		t.Fatalf("PageAssets: %v", err)
 	}
 
-	script := boardPopupNodeHarness + "\n" + string(assets.AnswersScript) + "\n" + boardPopupNodeCases
+	voicePTT := readDashboardVoiceAsset(t, "dashboard-voice-ptt.js")
+	voice := readDashboardVoiceAsset(t, "dashboard-voice.js")
+	voiceField := readDashboardVoiceAsset(t, "dashboard-voice-field.js")
+	script := boardPopupNodeHarness + "\n" + voicePTT + "\n" + voice + "\n" + voiceField + "\n" + string(assets.AnswersScript) + "\n" + boardPopupNodeCases
 	cmd := nodeScript(node, script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -73,6 +79,20 @@ func TestBoardPopupComposerNodeBehavior(t *testing.T) {
 	if s := strings.TrimSpace(string(out)); s != "" {
 		t.Fatalf("BoardPopupComposer Node failures:\n%s", s)
 	}
+}
+
+func readDashboardVoiceAsset(t *testing.T, name string) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatalf("runtime.Caller: locate board_popup_composer_test.go")
+	}
+	path := filepath.Join(filepath.Dir(file), "..", "wsdashboard", "assets", name)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(b)
 }
 
 const boardPopupNodeHarness = `
@@ -91,6 +111,24 @@ function makeFakeDom() {
   var nextRafId = 1;
   var winListeners = {};
   var docListeners = {};
+  var timerQueue = [];
+  var timerNow = 0;
+  var nextTimerId = 1;
+
+  function fakeSetTimeout(fn, ms) {
+    var id = nextTimerId++;
+    timerQueue.push({ id: id, fn: fn, due: timerNow + (Number(ms) || 0) });
+    return id;
+  }
+  function fakeClearTimeout(id) {
+    timerQueue = timerQueue.filter(function (item) { return item.id !== id; });
+  }
+  function advanceTimers(ms) {
+    timerNow += Number(ms) || 0;
+    var ready = timerQueue.filter(function (item) { return item.due <= timerNow; });
+    timerQueue = timerQueue.filter(function (item) { return item.due > timerNow; });
+    ready.forEach(function (item) { item.fn(); });
+  }
 
   function addL(map, type, fn, opts) {
     if (!map[type]) map[type] = [];
@@ -149,6 +187,8 @@ function makeFakeDom() {
     this._appendCount = 0;
     this._rect = { left: 40, top: 60, right: 120, bottom: 84, width: 80, height: 24 };
     this.classList = new FakeClassList(this);
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
     Object.defineProperty(this, "className", {
       get: function () { return self._attrs["class"] || ""; },
       set: function (v) { self._attrs["class"] = String(v || ""); self.classList._syncFromAttr(); }
@@ -210,17 +250,49 @@ function makeFakeDom() {
   };
   FakeNode.prototype.addEventListener = function (t, fn, opts) { addL(this._listeners, t, fn, opts); };
   FakeNode.prototype.removeEventListener = function (t, fn) { remL(this._listeners, t, fn); };
+  FakeNode.prototype.listenerCount = function (t) { return (this._listeners[t] || []).length; };
+  function captureOf(opts) { return opts === true || !!(opts && opts.capture); }
+  function invokeListeners(list, capture, ev) {
+    for (var i = 0; i < list.length; i++) {
+      if (capture !== null && captureOf(list[i].opts) !== capture) continue;
+      list[i].fn(ev);
+      if (ev.immediatePropagationStopped) return false;
+    }
+    return true;
+  }
+  function invokeMap(map, type, capture, ev) {
+    return invokeListeners((map[type] || []).slice(), capture, ev);
+  }
+  function dispatchNode(node, type, ev) {
+    var path = [], cur = node;
+    while (cur) { path.push(cur); cur = cur.parentNode; }
+    if (!invokeMap(winListeners, type, true, ev) || ev.propagationStopped) return;
+    if (!invokeMap(docListeners, type, true, ev) || ev.propagationStopped) return;
+    for (var i = path.length - 1; i > 0; i--) {
+      if (!invokeListeners((path[i]._listeners[type] || []).slice(), true, ev) || ev.propagationStopped) return;
+    }
+    if (!invokeListeners((path[0]._listeners[type] || []).slice(), null, ev)) return;
+    if (ev.propagationStopped) return;
+    for (var j = 1; j < path.length; j++) {
+      if (!invokeListeners((path[j]._listeners[type] || []).slice(), false, ev) || ev.propagationStopped) return;
+    }
+    if (!invokeMap(docListeners, type, false, ev) || ev.propagationStopped) return;
+    invokeMap(winListeners, type, false, ev);
+  }
   FakeNode.prototype.dispatch = function (t, ev) {
     ev = ev || {};
     ev.type = t;
     if (!ev.target) ev.target = this;
     if (!ev.preventDefault) ev.preventDefault = function () { ev.defaultPrevented = true; };
     if (!ev.stopPropagation) ev.stopPropagation = function () { ev.propagationStopped = true; };
-    fireL(this._listeners, t, ev);
-    if (this.parentNode) this.parentNode.dispatch(t, ev);
+    if (!ev.stopImmediatePropagation) ev.stopImmediatePropagation = function () {
+      ev.immediatePropagationStopped = true;
+      ev.propagationStopped = true;
+    };
+    dispatchNode(this, t, ev);
   };
   FakeNode.prototype.focus = function () { this.ownerDocument.activeElement = this; };
-  FakeNode.prototype.setSelectionRange = function (a, b) { this._sel = [a, b]; };
+  FakeNode.prototype.setSelectionRange = function (a, b) { this.selectionStart = a; this.selectionEnd = b; this._sel = [a, b]; };
   FakeNode.prototype.getBoundingClientRect = function () { return this._rect; };
   FakeNode.prototype.matchesSimple = function (part) {
     part = part.trim();
@@ -315,7 +387,7 @@ function makeFakeDom() {
     innerHeight: 768,
     addEventListener: function (t, fn, opts) { addL(winListeners, t, fn, opts); },
     removeEventListener: function (t, fn) { remL(winListeners, t, fn); },
-    dispatchWin: function (t, ev) { fireL(winListeners, t, ev || { type: t }); },
+    dispatchWin: function (t, ev) { ev = ev || {}; ev.type = t; fireL(winListeners, t, ev); },
     listenerCount: function (t) { return (winListeners[t] || []).length; },
     requestAnimationFrame: function (fn) { var id = nextRafId++; rafQueue.push({ id: id, fn: fn }); return id; },
     cancelAnimationFrame: function (id) { rafQueue = rafQueue.filter(function (x) { return x.id !== id; }); },
@@ -324,15 +396,23 @@ function makeFakeDom() {
       rafQueue = [];
       for (var i = 0; i < q.length; i++) q[i].fn();
     },
-    setTimeout: function () { return 1; },
-    clearTimeout: function () {}
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
   };
-  return { doc: doc, win: win };
+  doc.defaultView = win;
+  win.fetch = function () {
+    return Promise.resolve({ ok: true, json: function () { return Promise.resolve({}); } });
+  };
+  win.navigator = { language: "en-US" };
+  win.window = win;
+  return { doc: doc, win: win, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, advanceTimers: advanceTimers };
 }
 
 var dom = makeFakeDom();
 var window = dom.win;
 var document = dom.doc;
+var setTimeout = dom.setTimeout;
+var clearTimeout = dom.clearTimeout;
 `
 
 const boardPopupNodeCases = `
@@ -445,6 +525,8 @@ const boardPopupNodeCases = `
   // 4. Outside-click protection & exemptions
   var outsideEl = doc.createElement("div");
   outsideEl.className = "board-bg";
+  var outsideClicks = 0;
+  outsideEl.addEventListener("click", function () { outsideClicks++; });
   doc.body.appendChild(outsideEl);
   doc.dispatchDoc("pointerdown", { target: outsideEl });
   assertEq("outside click keeps open", a.isOpen(), true);
@@ -476,29 +558,46 @@ const boardPopupNodeCases = `
   var mockVoiceEligible = true;
   var voiceCallbacks;
   var steerCalls = [];
+  var boardBackend = {
+    id: "board-test",
+    kind: "native",
+    available: function () { return true; },
+    start: function () { return Promise.resolve(); },
+    stop: function () { return Promise.resolve({ text: "" }); },
+    cancel: function () {}
+  };
+  window.WsVoiceInput.registerBackend(boardBackend);
   a.close("test");
   assertEq("scroll+resize detached on close", win.listenerCount("scroll") === 0 && win.listenerCount("resize") === 0, true);
 
   a.setHooks({
-    attachVoice: function (_ta, _mic, cb) {
+    attachVoice: function (ta, mic, cb) {
       voiceCallbacks = cb;
-      return {
-        isEligible: function () { return mockVoiceEligible; },
-        getState: function () { return mockVoiceState; },
-        toggle: function () {
-          if (mockVoiceState === "idle") {
-            mockVoiceState = "recording";
-            cb.onStateChange("recording");
-          } else {
-            mockVoiceState = "idle";
-            cb.onStateChange("idle");
-          }
+      var handle = window.WsVoiceInput.attachField(ta, {
+        button: mic,
+        onStateChange: function (state, detail) {
+          mockVoiceState = state;
+          cb.onStateChange(state, detail);
         },
+        onEligibilityChange: cb.onEligibilityChange,
+        onVoiceCommitted: function (text) { cb.onTranscript({ text: text }); }
+      });
+      document.__wsVoiceFieldHub.controller.setCapabilities({
+        order: ["board-test"],
+        backends: [{ id: "board-test", available: true }],
+        selected: { backend: "board-test" }
+      });
+      return {
+        isEligible: function () { return mockVoiceEligible && handle.isEligible(); },
+        getState: handle.getState,
+        isPointerHeld: handle.isPointerHeld,
+        consumeClick: handle.consumeClick,
+        toggle: handle.toggle,
         cancel: function (opts) {
           voiceEvents.push({ key: cb.target.key, opts: opts });
-          mockVoiceState = "idle";
+          handle.cancel(opts);
         },
-        destroy: function () {}
+        destroy: handle.destroy
       };
     },
     onSendAndSteer: function (target, st) { steerCalls.push({ key: target.key, text: st.text, voiceInput: st.voiceInput }); }
@@ -513,6 +612,38 @@ const boardPopupNodeCases = `
   a.cancelVoice({ discardLast: true });
   assertEq("cancelled recording does not set voiceInput", a.getVoiceInput(), false);
   assertEq("cancel restores editor focus", doc.activeElement === a.getTextarea(), true);
+
+  // A pointer hold must stop on the window even when release lands outside the
+  // popup, without letting the away-click handler disturb the draft.
+  var pointerMic = a.getElement().querySelector(".bpc-mic");
+  pointerMic.dispatch("pointerdown", { button: 0, pointerId: 7, isPrimary: true });
+  assertEq("pointer hold starts voice", mockVoiceState, "recording");
+  a.setValue("pointer draft");
+  a.getElement().querySelector(".bpc-close").classList.remove("is-nudge");
+  outsideEl.dispatch("pointerdown");
+  assertEq("away pointerdown is ignored while mic is held", a.getElement().querySelector(".bpc-close").classList.contains("is-nudge"), false);
+  win.dispatchWin("pointerup", { pointerId: 7 });
+  outsideEl.dispatch("click", { detail: 1 });
+  assertEq("outside release keeps popup and draft", a.isOpen() && a.currentTarget().key === "topic:One" && a.getValue() === "pointer draft", true);
+  assertEq("outside trailing click is swallowed", outsideClicks, 0);
+  pointerMic.dispatch("click", { detail: 1 });
+  assertEq("pointer trailing click does not toggle", mockVoiceState === "transcribing" || mockVoiceState === "idle", true);
+  a.cancelVoice({ discardLast: false });
+
+  // The shared helper also stops on pointercancel and window blur.
+  pointerMic.dispatch("pointerdown", { button: 0, pointerId: 8, isPrimary: true });
+  assertEq("pointercancel starts a real take", mockVoiceState, "recording");
+  win.dispatchWin("pointercancel", { pointerId: 8 });
+  assertEq("pointercancel stops the real take", mockVoiceState === "transcribing" || mockVoiceState === "idle", true);
+  a.cancelVoice({ discardLast: true });
+  dom.advanceTimers(0);
+  pointerMic.dispatch("pointerdown", { button: 0, pointerId: 9, isPrimary: true });
+  assertEq("blur starts a real take", mockVoiceState, "recording");
+  win.dispatchWin("blur");
+  assertEq("blur stops the real take", mockVoiceState === "transcribing" || mockVoiceState === "idle", true);
+  a.cancelVoice({ discardLast: true });
+  dom.advanceTimers(0);
+
   voiceEvents = [];
   mockVoiceEligible = false;
   voiceCallbacks.onEligibilityChange(false);
@@ -681,6 +812,12 @@ const boardPopupNodeCases = `
   hasAtt = false;
   a.refreshAttachments();
   assertEq("removing final attachment drops provenance", a.getVoiceInput() === false && inputState.voiceInput === false, true);
+
+  var teardownMic = a.getElement().querySelector(".bpc-mic");
+  teardownMic.dispatch("pointerdown", { button: 0, pointerId: 10, isPrimary: true });
+  assertEq("held take installs the window release listener", win.listenerCount("pointerup") > 0, true);
+  a.close("teardown");
+  assertEq("popup teardown removes pointer listeners", win.listenerCount("pointerup") === 0 && teardownMic.listenerCount("pointerdown") === 0, true);
   a.reset();
 
   process.stdout.write(errors.join("\n"));
