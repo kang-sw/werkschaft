@@ -70,7 +70,7 @@
       const index = node.morphTargetDictionary?.Fcl_EYE_Joy;
       if (Number.isInteger(index) && node.morphTargetInfluences) eyeSmile.push([node.morphTargetInfluences, index]);
     });
-    let joy = 0, phoneGaze;
+    let joy = 0, phoneGaze, phoneOwned = false;
     return {
       sample(asset, total, dt) {
         if (!asset || asset.document.schema !== C.clipV2.schema) return;
@@ -118,6 +118,7 @@
               vrm.lookAt.applier?.expressions?.update();
             },
             convergence: (_target, ownsPhone) => {
+              phoneOwned = ownsPhone;
               if (!ownsPhone || !options.lookTarget) return;
               phoneGaze ||= C.vrmPhoneTap?.createPhoneGaze(THREE);
               phoneGaze?.convergeEyes(vrm, options.lookTarget, 1);
@@ -132,6 +133,7 @@
         }).sources, { total, dt, scrub: true, targets: getNeutralBaseTargets() });
         vrm.scene.updateMatrixWorld(true);
       },
+      ownsPhone: () => phoneOwned,
       authorFrame() { return rig?.authorFrame(); },
       dispose() { rig?.dispose(); rig = null; loaded = undefined; playback = null; eyeSmile.length = 0; }
     };

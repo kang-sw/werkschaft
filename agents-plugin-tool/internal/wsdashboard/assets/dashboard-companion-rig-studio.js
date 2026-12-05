@@ -113,7 +113,7 @@
     mode: "ik",
     side: "right",
     propId: "laptop",
-    slotPx: 280,
+    slotPx: 240,
     theme: boot.theme === "light" ? "light" : "dark",
     playTime: 0,
     v2Total: 0,
@@ -297,13 +297,14 @@
   }
 
   function setSlot(px) {
-    state.slotPx = Number(px) || 280;
+    state.slotPx = Number(px) || 240;
     if (ui.segSlot) {
       for (const b of ui.segSlot.querySelectorAll("button[data-slot]")) {
         b.classList.toggle("rs-on", Number(b.dataset.slot) === state.slotPx);
       }
     }
-    if (ui.pipCaption) ui.pipCaption.textContent = state.slotPx + "×240";
+    if (ui.pipCaption) ui.pipCaption.textContent = state.slotPx + "×280";
+    if (ui.pipView) ui.pipView.style.aspectRatio = state.slotPx + " / 280";
     stage?.setSlot?.(state.slotPx);
   }
 

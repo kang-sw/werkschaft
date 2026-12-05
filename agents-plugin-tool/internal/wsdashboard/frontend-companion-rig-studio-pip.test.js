@@ -103,7 +103,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
         },
         vrmCoLeadProps: {
           createCoLeadProps: () => ({
-            layoutProp() {}, setCalibration() {}, getPropObjects: () => deskProps, updateVisuals() {},
+            layoutProp() {}, setCalibration() {}, getPropObjects: () => deskProps, updateVisuals() { deskProps.find(o => o.name === "ws-colead-phone").visible = true; },
             getPropAnchorWorld: () => ({ x: 0.1, y: 1.1, z: 0.2 }), dispose() {}
           })
         },
@@ -205,6 +205,10 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
   assert.deepEqual([createdTransform._positionStart.x, createdTransform._positionStart.y, createdTransform._positionStart.z], [0.25, -0.35, 0.15]);
   createdTransform.dispatchEvent({ type: "dragging-changed", value: false });
 
+  for (let tick = 0; tick < 60; tick++) {
+    stage.setProp("laptop");
+    assert.equal(stage.getDebugState().propsVisible["ws-colead-phone"], false);
+  }
   stage.dispose();
 });
 
@@ -246,10 +250,12 @@ test("rigStudioPip caches layout rect, hides editor helpers in scissor pass, res
   const pip = context.window.WsCompanion.rigStudioPip.createPipController({ canvas, pipViewEl });
   const pipCam = pip.init({ PerspectiveCamera, Color });
   pip.setViewportSize(800, 600);
-  const framing = { topY: 1.7, waistY: 0.9, bustSpan: 0.27, upperWidth: 0.6, frontOffset: 0.1, centerX: 0, headZ: 0 };
-  pip.setSlot(280, framing);
+  const framing = { targetY: 1.32, cameraZ: 2.1, fov: 26, topY: 1.7, waistY: 0.9, bustSpan: 0.27, upperWidth: 0.6, frontOffset: 0.1, centerX: 0, headZ: 0 };
+  pip.setSlot(240, framing);
   pip.setTheme("light");
-  assert.ok(Math.abs(pipCam.aspect - 280 / 240) < 1e-6);
+  assert.equal(pipCam.position.z, framing.cameraZ);
+  assert.equal(pipCam.position.y, framing.targetY);
+  assert.ok(Math.abs(pipCam.aspect - 240 / 280) < 1e-6);
 
   let curClearColor = new Color(0.2, 0.4, 0.6);
   let curClearAlpha = 0.75;
@@ -325,7 +331,7 @@ test("rigStudioPip caches layout rect, hides editor helpers in scissor pass, res
 
   // Slot change updates pipCamera aspect & marks rect dirty once.
   pip.setSlot(220, framing);
-  assert.ok(Math.abs(pipCam.aspect - 220 / 240) < 1e-6);
+  assert.ok(Math.abs(pipCam.aspect - 220 / 280) < 1e-6);
   pip.renderPass(renderer, scene, gizmosGroup, tcRoot);
   assert.equal(pipRectReads, 3);
 
@@ -530,4 +536,30 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
       assert.ok(tbl[k].trim().length > 0, `${lf} empty ${k}`);
     }
   }
+});
+
+
+test("shared Live and PiP headroom correction keeps camera and prop sink inputs coupled", () => {
+  const context = vm.createContext({window:{WsCompanion:{}}, console});
+  for (const file of ["dashboard-companion-vrm-studio.js", "dashboard-companion-vrm-props-math.js"])
+    vm.runInContext(fs.readFileSync(path.join(__dirname,"assets",file),"utf8"),context);
+  const C = context.window.WsCompanion;
+  const anchors = {headY:1.5,chestY:1.2,bustSpan:0.3,topY:1.75,waistY:0.9,headZ:0,centerX:0,
+    elbowY:1.05,elbowZ:0,handY:0.95,handZ:0.25,armChainLen:0.4,upperWidth:0.6};
+  const solved = C.vrmStudio.solveBustFraming({...anchors,aspect:240/280,fov:26});
+  const initial = {...anchors,...solved,cameraZ:solved.dist,silhouetteTopY:anchors.topY};
+  function calibrate() {
+    const fr = {...initial};
+    const camera = {aspect:240/280,position:{y:fr.targetY,set(x,y,z){this.x=x;this.y=y;this.z=z;}},
+      lookAt(){},updateProjectionMatrix(){},updateMatrixWorld(){}};
+    assert.equal(C.vrmStudio.calibrateBustHeadroom(fr,camera,{ratio:0.2},0),true);
+    assert.equal(camera.position.y,fr.targetY);
+    fr.avatarSinkY = C.vrmCoLeadPropsMath.solveBustSink(fr);
+    return fr;
+  }
+  const fr = calibrate();
+  assert.ok(fr.avatarSinkY >= 0 && fr.avatarSinkY <= anchors.bustSpan * 0.4);
+  assert.notEqual(fr.targetY, initial.targetY);
+  assert.equal(fr.qa.pixelHeadroomPct, 20);
+  assert.equal(C.vrmStudio.calibrateBustHeadroom(fr, {}, {ratio:fr.headroomRatio}, 1), false);
 });
