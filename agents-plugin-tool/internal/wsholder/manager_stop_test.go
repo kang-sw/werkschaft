@@ -853,6 +853,14 @@ func TestManagerStopPIDAndStartTimeGuards(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), DirName)
 		srv := startFakeHolderServer(t, dir, "guard-reuse", 45302, nil, false)
 		srv.closeAll()
+		srv.desc.StartTicks = 10
+		raw, err := json.Marshal(srv.desc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(srv.dir, descriptorName), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
 
 		var reused atomic.Bool
 		start := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
@@ -862,11 +870,11 @@ func TestManagerStopPIDAndStartTimeGuards(t *testing.T) {
 			RescanInterval: time.Hour,
 			clock:          clock,
 			alive:          func(int) bool { return true },
-			procStart: func(int) (time.Time, error) {
+			procTicks: func(int) (uint64, error) {
 				if reused.Load() {
-					return time.Unix(int64(srv.desc.StartedAt), 0).Add(10 * time.Minute), nil
+					return 11, nil
 				}
-				return time.Unix(int64(srv.desc.StartedAt), 0), nil
+				return 10, nil
 			},
 			kill: func(int) error {
 				// Holder died from kill and OS immediately handed its PID to another process.
