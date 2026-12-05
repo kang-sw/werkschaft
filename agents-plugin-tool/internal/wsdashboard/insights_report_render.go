@@ -152,6 +152,11 @@ func renderInsightsReport(doc insightsReportDocument, privacy insightsReportPriv
 			}
 		}
 		for _, f := range doc.Snapshot.Friction {
+			if f.Kind == "keyword" && f.Count != nil && *f.Count == 0 {
+				// Every locale's regression keyword is counted; an unmatched one
+				// is noise in the report and stays in the frozen snapshot below.
+				continue
+			}
 			label := t("friction." + f.Kind)
 			if f.Kind == "keyword" {
 				label = t("friction.keyword", f.Keyword)

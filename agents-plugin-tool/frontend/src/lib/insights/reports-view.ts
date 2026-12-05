@@ -105,8 +105,8 @@ function reportCard(r: Report, s: ReportsState, t: Translate, f: Fmt): VNode {
       r.llm
         ? h("span", { class: "d-ins-chip", "data-tone": "think" }, t("js.insights.gallery.llm"))
         : h("span", { class: "d-ins-chip" }, t("js.insights.gallery.static"))),
-    r.persona ? h("div", { class: "d-ins-persona" }, r.persona) : null,
-    r.teaser ? h("div", { class: "d-ins-teaser" }, r.teaser) : null,
+    r.persona ? h("div", { class: "d-ins-persona", title: r.persona }, r.persona) : null,
+    r.teaser ? h("div", { class: "d-ins-teaser", title: r.teaser }, r.teaser) : null,
     h("div", { class: "d-ins-ms" },
       r.metrics.slice(0, 3).map((m, i) => h("div", { key: "m" + i + ":" + m.metric_key },
         h("div", { class: "d-ins-a", title: m.label }, m.label),

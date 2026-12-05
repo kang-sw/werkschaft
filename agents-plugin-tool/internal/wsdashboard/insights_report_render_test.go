@@ -200,6 +200,49 @@ func TestInsightsReportShareableStructuralRemovalAndMasking(t *testing.T) {
 		t.Fatalf("prose changed: %q", got)
 	}
 }
+func TestInsightsReportSkipsUnmatchedKeywordRows(t *testing.T) {
+	doc := reportTestDocument()
+	doc.Snapshot.Friction = append(doc.Snapshot.Friction,
+		InsightsFriction{Kind: "keyword", Keyword: "matchedkw", Count: insightsPtr(int64(4))},
+		InsightsFriction{Kind: "keyword", Keyword: "silentkw", Count: insightsPtr(int64(0))})
+	raw, _, _, err := renderInsightsReport(doc, insightsReportPrivacy{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := html.Parse(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	var inspect func(*html.Node)
+	inspect = func(n *html.Node) {
+		if n.Type == html.ElementNode && insightsNodeAttr(n, "class") == "d-ir-friction" {
+			var b strings.Builder
+			var text func(*html.Node)
+			text = func(c *html.Node) {
+				if c.Type == html.TextNode {
+					b.WriteString(c.Data)
+				}
+				for k := c.FirstChild; k != nil; k = k.NextSibling {
+					text(k)
+				}
+			}
+			text(n)
+			rows = append(rows, b.String())
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			inspect(c)
+		}
+	}
+	inspect(root)
+	joined := strings.Join(rows, "|")
+	if len(rows) != 2 || !strings.Contains(joined, "matchedkw") || strings.Contains(joined, "silentkw") {
+		t.Fatalf("friction rows = %q", rows)
+	}
+	if !bytes.Contains(raw, []byte(`&#34;silentkw&#34;`)) && !bytes.Contains(raw, []byte(`"silentkw"`)) {
+		t.Fatal("the frozen snapshot must keep the unmatched keyword")
+	}
+}
 func TestInsightsReportRuntimeDevRoot(t *testing.T) {
 	src := t.TempDir()
 	for _, dir := range wsdevassets.AssetDirs {

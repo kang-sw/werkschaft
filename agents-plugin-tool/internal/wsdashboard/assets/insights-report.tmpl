@@ -18,7 +18,7 @@
 <div class="d-ir-editorial-grid d-ir-section-{{.ID}}">{{range .Items}}{{template "editorial-item" (.)}}{{end}}</div>
 {{if .Style}}<div class="d-ir-pair">
 <div class="d-ir-card"><h3>{{$.SessionsTitle}}</h3>{{range $.Roles}}<p>{{.Label}} <b>{{.Value}}</b></p>{{end}}<p>{{$.FanoutUnavailable}}</p></div>
-<div class="d-ir-card"><h3>{{$.HoursTitle}}</h3><div class="d-ir-hours"><svg viewBox="0 0 288 100" role="img" aria-label="{{$.HoursTitle}}"><g fill="var(--wb-primary)">{{range $.Hours}}<rect x="{{.X}}" y="{{.Y}}" width="9" height="{{.Height}}" rx="2"><title>{{.Label}}: {{.Value}}</title></rect>{{end}}</g></svg><div class="d-ir-hourticks">{{range $.Hours}}<span>{{.Label}}</span>{{end}}</div></div><p>{{$.Timezone}}</p></div></div>
+<div class="d-ir-card"><h3>{{$.HoursTitle}}</h3><div class="d-ir-hours"><svg viewBox="0 0 288 100" preserveAspectRatio="none" role="img" aria-label="{{$.HoursTitle}}"><g fill="var(--wb-primary)">{{range $.Hours}}<rect x="{{.X}}" y="{{.Y}}" width="9" height="{{.Height}}" rx="2"><title>{{.Label}}: {{.Value}}</title></rect>{{end}}</g></svg><div class="d-ir-hourticks">{{range $.Hours}}<span>{{.Label}}</span>{{end}}</div></div><p>{{$.Timezone}}</p></div></div>
 <div class="d-ir-loop">{{range .Loop}}{{template "passage" .}}{{end}}</div>{{end}}
 {{if .Friction}}<div class="d-ir-card">{{range $.Friction}}<div class="d-ir-friction"><span>{{.Label}}</span><meter min="0" max="{{.Max}}" value="{{.Numeric}}"></meter><b>{{.Value}}</b></div>{{end}}</div>{{end}}
 {{if .Underused}}<h3>{{$.Underused}}</h3><div class="d-ir-editorial-grid">{{range .Underused}}{{template "editorial-item" .}}{{end}}</div>{{end}}
@@ -27,7 +27,7 @@
 {{else}}
 {{if .Metrics}}<section data-section="01"><h2><span>01</span> {{.Glance}}</h2><div class="d-ir-strip">{{range .Metrics}}<div><span>{{.Label}}</span><strong>{{.Value}}</strong></div>{{end}}</div></section>{{end}}
 {{if .Activity}}<section data-section="03"><h2><span>03</span> {{.Work}}</h2><div class="d-ir-pair">
-<div class="d-ir-card"><h3>{{.HoursTitle}}</h3><div class="d-ir-hours"><svg viewBox="0 0 288 100" role="img" aria-label="{{.HoursTitle}}"><g fill="var(--wb-primary)">{{range .Hours}}<rect x="{{.X}}" y="{{.Y}}" width="9" height="{{.Height}}" rx="2"><title>{{.Label}}: {{.Value}}</title></rect>{{end}}</g></svg><div class="d-ir-hourticks">{{range .Hours}}<span>{{.Label}}</span>{{end}}</div></div><p>{{.Timezone}}</p></div>
+<div class="d-ir-card"><h3>{{.HoursTitle}}</h3><div class="d-ir-hours"><svg viewBox="0 0 288 100" preserveAspectRatio="none" role="img" aria-label="{{.HoursTitle}}"><g fill="var(--wb-primary)">{{range .Hours}}<rect x="{{.X}}" y="{{.Y}}" width="9" height="{{.Height}}" rx="2"><title>{{.Label}}: {{.Value}}</title></rect>{{end}}</g></svg><div class="d-ir-hourticks">{{range .Hours}}<span>{{.Label}}</span>{{end}}</div></div><p>{{.Timezone}}</p></div>
 <div class="d-ir-card"><h3>{{.SessionsTitle}}</h3>{{range .Roles}}<p>{{.Label}} <b>{{.Value}}</b></p>{{end}}<p>{{.FanoutUnavailable}}</p></div></div></section>{{end}}
 {{if .Friction}}<section data-section="05"><h2><span>05</span> {{.FrictionTitle}}</h2><div class="d-ir-card">{{range .Friction}}<div class="d-ir-friction"><span>{{.Label}}</span><meter min="0" max="{{.Max}}" value="{{.Numeric}}"></meter><b>{{.Value}}</b></div>{{end}}</div></section>{{end}}
 {{end}}

@@ -196,6 +196,8 @@
 .d-ins-tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .d-ins-persona { font-size: 13px; font-weight: 800; color: var(--d-ins-think); }
 .d-ins-teaser { font-size: 12px; color: var(--wb-muted-fg); }
+/* Editorial persona and teaser are free-length prose; the card shows a lead. */
+.d-ins-persona, .d-ins-teaser { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .d-ins-ms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .d-ins-ms > div { background: var(--wb-muted); border-radius: 8px; padding: 12px 18px; min-width: 0; }
 .d-ins-ms .d-ins-b { margin-top: 12px; }
