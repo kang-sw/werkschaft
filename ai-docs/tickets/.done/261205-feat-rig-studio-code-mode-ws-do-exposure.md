@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: c8b970ce5716ec3c
 sage-review-design-reviewed: c8b970ce5716ec3c
+completed: 2026-12-06
 ---
 
 # Expose `ws/do`, `ws/doc`, and `studio.*` Code-Mode Catalog to Rig Studio Sessions
@@ -113,3 +114,31 @@ Wire `ws/do` and `ws/doc` into `RigStudioToolset`, render `studio.*`-inclusive `
      - `studio.file_delete` inside `ws/do` refused with the direct-call guidance error, while direct `studio.file_delete` still works per existing rules.
      - Disallowed non-Rig-Studio tools (e.g. `git.commit`, `exec.shell`) inside `ws/do` refused for Rig Studio sessions.
    - Run `go test -race ./internal/mcp/... ./internal/wsagent/... ./cmd/ws-mcp/...` and `GOOS=windows go vet ./...`.
+
+### Result (7aa87001e) - 2026-12-06
+
+- Enabled Rig Studio `ws/do` and `ws/doc` discovery and native preapproval. Initial and restore catalogs now include the visible canonical `ws.studio.*` and pack-confined `ws.fs.*` signatures; ordinary session catalogs retain their existing tier filtering. The separate Rig Studio web-research exclusion remains enforced.
+- All inner calls retain shared visibility, trusted session identity and pack confinement. Pack-confined batch reads, writes, rename, unpack, inspect, preview and capture succeed. Destructive `studio.file_delete` is refused in both static preflight and runtime dispatch with direct-call guidance; direct deletion remains available under the existing native approval policy. Prompt guidance describes this boundary.
+- Retry corrections: `c5d9a357` supplies the authenticated Agy agent record needed to select sanitized aliases, and tests canonical plus alias delete refusal; `a7a7240f` updates the legacy companion bypass expectation. Tests assert actual filesystem transitions, host-boundary calls, path escape and foreign-key/tool refusal, catalog rendering and ordinary-lead isolation.
+- Integrated the lead-directed parent `develop @ 62fa891dab42318cd3403c28c347c81725b23620` in true merge `7aa87001ef67e63d9973748ab66498b69423afa9`, with no conflicts or source adjustments. `server_dispatch.go` preserves the Studio inner-delete guard alongside grant/revoke routing; `codex.go` preserves Rig Studio lead approvals alongside worker-only per-turn write grants. The lead explicitly authorized preserving the exact inherited upstream review ledger, with zero worker-authored edits.
+
+Verification on the merged tree (`exec_armless-venus-unraveled`, all PASS):
+
+- `WS_MCP_NAMESPACE= go test -count=1 -race ./internal/mcp -run 'Test.*Golden|Test.*Catalog|Test.*Do|Test.*Doc|Test.*Studio|Test.*Rig|Test.*CodeMode|Test.*Tool|Test.*Permission|Test.*Agent'` (125.896s).
+- `WS_MCP_NAMESPACE= go test -count=1 -race ./internal/wsagent -run 'Test.*Codex|Test.*Studio|Test.*Rig|Test.*CodeMode|TestCommonCodeHasNoHarnessNameBranch'` (30.281s).
+- `WS_MCP_NAMESPACE= GOOS=windows go vet ./...`.
+- Embedded inputs rebuilt with frontend `npm ci`, `npm run build` and `python3 scripts/generate-package-assets.py` before verification. Temporary node_modules and all 30 untracked generated `.mjs` bundles were removed afterward.
+
+Additional passing evidence before parent integration:
+
+- Expanded focused race tests for RigStudio, DocRigStudio, CodeModeCatalog, CodeModeCompanionBypass, CompanionStudioRuntime and WebResearchVisibility across MCP/wsagent/cmd (`exec_affluent-monopoly-voyage`).
+- Full wsagent race suite (527.119s, `exec_stylishly-decimeter-kindred`) and full cmd/ws-mcp race suite (333.015s, `exec_clammy-velcro-wool`; the skip pattern matches no cmd tests).
+- Dashboard Studio/CodeMode race tests, wsi18n, Windows vet (`exec_vocally-evidence-overgrown`); frontend verification: 1,130 passed, 2 existing skips.
+- Independent `code-review-lite`: CLEAN, 0 findings over exact fork base `8d22ded71b4e499c8721137d0cadf846f668f844..c5d9a3571a63ee384f3314e4b895a1f0af723636`. Full report: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@45c37606/review-paths/2fbb05a2-01-findings.md`. The later one-line test correction and parent integration were verified by the affected race suites; no second lite review per allocation.
+
+Limitations and disposition:
+
+- Broad MCP race runs timed out at 20m and 40m. The second emitted no assertion failures but left parallel merge/worktree fixtures blocked for about 19m, including `TestProvisionWorktreeAdoptsLegacyIntoBuiltinsOnly`, through `reserveWorktreeRelease` (`worktree_release_lock.go:50`). The lead explicitly replaced this unrelated hanging broad gate with the passing affected selectors above and directed closure; the full MCP suite is not claimed passing.
+- The old fork base's golden expected 162 tools while base and HEAD generated 163; this mismatch reproduced on an isolated untouched base checkout. The incoming parent supplies the updated golden, and the merged-tree golden tests now pass. The first full cmd run's Werk held-report timeout did not repeat in the later full cmd run. The temporary baseline checkout was cleaned and released.
+- Task-authored sources are LF-only, below 40,960 bytes, with zero `time.Sleep`; go.mod remains unchanged at `go 1.23.0`. The task-only diff passes whitespace checks. An incoming-only trailing blank line in `workspace-sync.test.ts` remains unchanged.
+- omitted: another full MCP hang retry, per explicit lead direction; a second lite review, per allocation; visual comparison, because no approved visual reference is linked. No forward merge, push, or implementation-worktree release was performed.

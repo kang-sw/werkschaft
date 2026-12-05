@@ -24,12 +24,12 @@ func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 
 // RigStudioPreapprovedTools are the ws tools a Rig Studio harness
 // runs without a per-call approval prompt.
-var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect", "studio.capture", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user"}
+var RigStudioPreapprovedTools = []string{"do", "doc", "convention.read", "studio.std_list", "studio.std_read", "studio.inspect", "studio.capture", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user"}
 
 // RigStudioToolset names the ws tools a Rig Studio session lists. A held
 // process whose MCP binding predates this list is recycled at attach.
 var RigStudioToolset = []string{
-	"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
+	"do", "doc", "convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
 	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.capture", "studio.preview", "studio.file_delete", "studio.file_rename",
 	"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients",
 	"compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user",
