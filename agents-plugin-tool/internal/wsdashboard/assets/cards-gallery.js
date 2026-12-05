@@ -322,32 +322,6 @@
 
     G.SYS.forEach(function (id) { viewEl.appendChild(sysPageEls[id]); });
   }
-  function unitForRef(ref) {
-    if (!ref) return null;
-    if (ref.slice(0, 2) === "t:") return topics[ref.slice(2)] || topicRec(ref.slice(2));
-    return cards.filter(function (c) { return refOf(c) === ref; })[0] || null;
-  }
-  function closeBoardRefs(refs) {
-    if (!gal || !refs || !refs.length) return;
-    var moved = [], undocked = false;
-    refs.forEach(function (r) {
-      var c = cards.filter(function (x) { return refOf(x) === r; })[0];
-      if (c && !c.disposed) c.close();
-      else if (G.pageOf(gal, r) >= 0) {
-        var u = unitForRef(r);
-        if (u) moved.push(u);
-        gal = G.undock(gal, r);
-        undocked = true;
-      }
-    });
-    if (undocked) galSet(gal, moved);
-  }
-  function closeBoardPageDot(pageId, opener) {
-    var i = gal ? G.pageIndex(gal, pageId) : -1;
-    if (i < 0) return;
-    var refs = G.leaves(gal.pages[i].root);
-    closePageWithConfirm(refs, opener, function () { closeBoardRefs(refs); }, closeBoardRefs);
-  }
   function boardDotPress(e, dot, pageId) {
     var i = gal ? G.pageIndex(gal, pageId) : -1;
     if (i < 0) return;
@@ -378,15 +352,7 @@
         b.type = "button";
         if (isPage) {
           wrap = dotWrapEls[k] = mk("span", "gal-dot-wrap");
-          var close = ibtn("gal-dot-close", "x", wsT("js.card.close"));
-          close.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
-          close.addEventListener("click", function (e) {
-            e.stopPropagation();
-            if (window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide();
-            closeBoardPageDot(k, close);
-          });
           wrap.appendChild(b);
-          wrap.appendChild(close);
         }
       }
       seen[k] = true;
@@ -622,7 +588,6 @@
     edgeHandle();
     host.appendChild(galEl);
     dotsEl.addEventListener("click", function (e) {
-      if (e.target.closest && e.target.closest(".gal-dot-close")) return;
       var b = e.target.closest && e.target.closest(".gal-dot");
       if (b && !railMoved) show(+b.getAttribute("data-pos"));
     });
@@ -646,7 +611,6 @@
     viewEl.addEventListener("wheel", function (e) { gateWheel(e, false); }, { passive: false });
     railEl.addEventListener("pointerdown", function (e) {
       if (rg || dg || (e.button !== undefined && e.button !== 0)) return;
-      if (e.target.closest && e.target.closest(".gal-dot-close")) return;
       var b = e.target.closest && e.target.closest(".gal-dot"), p = b ? +b.getAttribute("data-pos") : NaN;
       var gid = b ? b.getAttribute("data-global") : null;
       if (gid) {

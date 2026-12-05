@@ -285,6 +285,7 @@ async function capture(tab, name) {
       const { tab: hTab, page, errors } = await openShell(hCtx, base, 'histsession');
       assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-mode')), 'history', '4a history mode');
       await waitCount(gDot(page), 4, '4a 4 global dots on history');
+      assert.equal(await page.locator('#bgal .gal-dot-close').count(), 0, '4a pinned gallery dots have no close badge');
       for (const id of [webId, expId, prevId]) {
         await gDot(page, id).click();
         await gPage(page, id).locator('.gal-global-unavail[data-reason="history"]').waitFor({ state: 'visible', timeout: 5000 });
@@ -310,11 +311,12 @@ async function capture(tab, name) {
       const { page: lp, errors: lErr } = await openShell(lCtx, lanBase, 'livesession');
       assert.equal(await lp.evaluate(() => document.documentElement.hasAttribute('data-sysopen')), false, '4b no data-sysopen');
       await waitCount(gDot(lp), 4, '4b 4 global dots on remote');
-      assert.equal(await lp.locator('#bgal .gal-dot-wrap:has(.gal-dot.global) .gal-dot-close:visible').count(), 0, 'remote global dots have no writable close badge');
+      assert.equal(await lp.locator('#bgal .gal-dot-close').count(), 0, '4b pinned gallery dots have no close badge');
       for (const id of [webId, expId, prevId]) {
         await gDot(lp, id).click();
         await gPage(lp, id).locator('.gal-global-unavail[data-reason="remote"]').waitFor({ state: 'visible', timeout: 5000 });
         assert.equal(await gPage(lp, id).locator('button.bc-menu').isVisible(), false, '4b menu hidden on remote');
+        assert.equal(await gPage(lp, id).locator('button.bc-close').isVisible(), false, '4b close hidden on remote');
       }
       await gDot(lp, spId).click();
       assert.equal(await gPage(lp, spId).locator('textarea.sp-body').inputValue(), 'edited on history page');
@@ -434,18 +436,24 @@ async function capture(tab, name) {
       await waitCount(gDot(t2.page), 0, '7 global deleted in Tab 2 via SSE');
       await waitCount(sDots(t1.page), 1, '7 demoted card docked in Tab 1');
       assert.equal(await t1.page.locator('#bgal .gal-page[data-active] textarea.sp-body').inputValue(), 'roundtrip content', '7 demoted kept content');
-      const added = await apiPost(t1.page, { action: 'add', kind: 'scratchpad', title: 'Close via dot', data: { text: 'global close sentinel' } });
+      const menuRemoved = await apiPost(t1.page, { action: 'add', kind: 'scratchpad', title: 'Remove via menu', data: { text: 'global menu remove sentinel' } });
+      assert.equal(menuRemoved.status, 200);
+      const menuRemoveId = menuRemoved.body.panel.id;
+      await waitCount(gDot(t2.page, menuRemoveId), 1, 'global menu-remove sentinel reaches second tab');
+      await gPage(t1.page, menuRemoveId).locator('button.bc-menu').click();
+      await t1.page.locator('.lmenu.gal-card-menu [data-act="remove"]').click();
+      await waitCount(gDot(t1.page, menuRemoveId), 0, 'global menu remove removes panel locally');
+      await waitCount(gDot(t2.page, menuRemoveId), 0, 'global menu remove reaches second tab');
+
+      const added = await apiPost(t1.page, { action: 'add', kind: 'scratchpad', title: 'Close via card', data: { text: 'global card close sentinel' } });
       assert.equal(added.status, 200);
       const closeId = added.body.panel.id;
-      await waitCount(gDot(t2.page, closeId), 1, 'global close sentinel reaches second tab');
-      const dot = gDot(t1.page, closeId);
-      const close = t1.page.locator(`#bgal .gal-dot-wrap:has(.gal-dot[data-global="${closeId}"]) .gal-dot-close`);
-      await dot.focus();
-      await until(() => close.evaluate(el => +getComputedStyle(el).opacity === 1), 'global focus exposes x');
-      await dot.hover();
+      await waitCount(gDot(t2.page, closeId), 1, 'global card-close sentinel reaches second tab');
+      const close = gPage(t1.page, closeId).locator('button.bc-close');
+      assert.equal(await close.isVisible(), true, 'writable global card has an in-card close button');
       await close.click();
-      await waitCount(gDot(t1.page, closeId), 0, 'global dot x removes panel locally');
-      await waitCount(gDot(t2.page, closeId), 0, 'global dot x removal reaches second tab');
+      await waitCount(gDot(t1.page, closeId), 0, 'global card x removes panel locally');
+      await waitCount(gDot(t2.page, closeId), 0, 'global card x removal reaches second tab');
       assert.equal((await apiGet(t1.page)).body.panels.some(p => p.id === closeId), false);
       assert.deepEqual(t1.errors, [], 'scenario 7 t1 zero errors');
       assert.deepEqual(t2.errors, [], 'scenario 7 t2 zero errors');
