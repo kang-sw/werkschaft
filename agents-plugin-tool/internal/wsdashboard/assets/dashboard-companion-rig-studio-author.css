@@ -331,3 +331,55 @@
   fill: none; stroke: var(--wb-fg); stroke-width: 1px; opacity: .65;
   filter: drop-shadow(0 0 1px var(--wb-card));
 }
+
+/* Explicit pose drafts and independent keyframe tools. */
+.rsa-authoring {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding: 10px; border: 0; border-radius: 10px;
+  background: var(--wb-card); color: var(--wb-fg); font: 11px/1.4 var(--wb-sans);
+  font-variant-numeric: tabular-nums;
+}
+.rsa-authoring-timeline { flex: 0 0 auto; margin: 6px 8px; background: var(--wb-bg); }
+.rsa-authoring[hidden], .rsa-authoring [hidden] { display: none; }
+.rsa-authoring-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.rsa-authoring-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.rsa-authoring-field > span { color: var(--wb-muted-fg); }
+.rsa-authoring-field > select { flex: 1 1 120px; min-width: 0; }
+.rsa-authoring-button {
+  border: 0; border-radius: 7px; padding: 5px 8px; min-height: 26px;
+  background: var(--wb-muted); color: var(--wb-fg); font: inherit; cursor: pointer;
+}
+.rsa-authoring-button:hover:not(:disabled) { background: var(--wb-wash); }
+.rsa-authoring-button[aria-pressed="true"] {
+  color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+}
+.rsa-authoring-button:disabled, .rsa-authoring input:disabled, .rsa-authoring select:disabled { opacity: .5; cursor: default; }
+.rsa-authoring-vector { margin: 0; padding: 6px 0; border: 0; min-width: 0; }
+.rsa-authoring-vector legend { color: var(--wb-muted-fg); }
+.rsa-authoring-axis { display: grid; grid-template-columns: 14px minmax(40px, 1fr) 64px; align-items: center; gap: 6px; margin: 4px 0; }
+.rsa-authoring input[type="range"] { width: 100%; min-width: 0; accent-color: var(--wb-primary); }
+.rsa-authoring input[type="checkbox"] { accent-color: var(--wb-primary); }
+.rsa-authoring input[type="number"], .rsa-authoring select {
+  box-sizing: border-box; max-width: 100%; min-width: 0; padding: 5px 6px;
+  border: 0; border-radius: 6px; background: var(--wb-muted); color: var(--wb-fg); font: inherit;
+}
+.rsa-authoring input[type="number"] { width: 76px; font-family: var(--wb-mono); }
+.rsa-authoring-axis input[type="number"] { width: 64px; }
+.rsa-authoring :is(button, input, select):focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.rsa-authoring-dirty { padding: 3px 7px; border-radius: 999px; color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); }
+.rsa-authoring-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 7px; color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 10%, var(--wb-card)); overflow-wrap: anywhere; }
+
+/* Wrap groups and individual controls when the Inspector reduces the viewport. */
+.rs-vp-toolbar, .rs-viewport-toolbar .rs-toolbar-row { flex-wrap: wrap; min-width: 0; overflow: visible; }
+.rs-viewport-toolbar .rs-toolbar-group { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; border-radius: 8px; }
+.rs-vp-row .rs-f-tl { flex-wrap: wrap; min-width: 0; overflow: visible; }
+.rs-vp-row .rs-f-tl > * { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.rs-vp-row .rs-f-tl .rs-seg { flex-wrap: wrap; height: auto; }
+
+/* Keep the floating rows below wrapped toolbar content without changing stage size.
+ * Engines without anchors retain the existing fixed offsets above. */
+@supports (anchor-name: --rs-authoring-toolbar) {
+  .rs-vp-row .rs-viewport-toolbar { anchor-name: --rs-authoring-toolbar; }
+  .rs-vp-row .rs-f-tl { top: calc(anchor(--rs-authoring-toolbar bottom) + 8px); anchor-name: --rs-authoring-focus; }
+  .rs-vp-row .rs-f-tr { top: calc(anchor(--rs-authoring-focus bottom) + 8px); }
+}
