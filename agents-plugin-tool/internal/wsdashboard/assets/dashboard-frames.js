@@ -19,6 +19,9 @@
   function trackMockup(f) {
     if (mockupObserver) mockupObserver.observe(f);
   }
+  function isMockupFrame(f) {
+    return !!(f && ((f.hasAttribute && f.hasAttribute("data-mockup-src")) || (f.matches && f.matches(".mockup-frame"))));
+  }
   function observeMockupTree(node) {
     if (!mockupObserver || !node || node.nodeType !== 1 || !node.isConnected) return;
     var observe = function (f) {
@@ -28,8 +31,8 @@
       }
       trackMockup(f);
     };
-    if (node.matches(".mockup-frame")) observe(node);
-    q(".mockup-frame", node).forEach(observe);
+    if (isMockupFrame(node)) observe(node);
+    q(".mockup-frame, [data-mockup-src]", node).forEach(observe);
   }
   function syncMockupFrames() {
     q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(function (f) {
@@ -48,8 +51,8 @@
         // releases both frame and placeholder targets even without an IO edge.
         if (node.isConnected || node.nodeType !== 1 || !mockupObserver) return;
         var detach = function (f) { f.wbMockupDetached = true; mockupObserver.unobserve(f); };
-        if (node.matches(".mockup-frame")) detach(node);
-        q(".mockup-frame", node).forEach(detach);
+        if (isMockupFrame(node)) detach(node);
+        q(".mockup-frame, [data-mockup-src]", node).forEach(detach);
       });
       Array.prototype.forEach.call(record.addedNodes || [], observeMockupTree);
     });

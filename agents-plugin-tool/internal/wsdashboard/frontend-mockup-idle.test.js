@@ -74,9 +74,9 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   let callback, current, serial = 0, mutations;
   const observed = new Set();
   const parent = { replaceChild(next, previous) { previous.isConnected = false; current = next; next.parentNode = parent; next.isConnected = true; } };
-  function node(tag) {
+  function node(tag, mockup = true) {
     const attrs = new Map();
-    return { nodeType: 1, isConnected: true, className: 'doc-frame mockup-frame', classList: { contains: c => c === 'mockup-frame' }, matches: s => s === "[data-mockup-src]" || s === ".mockup-frame", tagName: tag.toUpperCase(), style: {}, contentWindow: tag === 'iframe' ? { runtime: ++serial } : null,
+    return { nodeType: 1, isConnected: true, className: mockup ? 'doc-frame mockup-frame' : 'doc-frame', classList: { contains: c => mockup && c === 'mockup-frame' }, matches: s => s.includes("[data-mockup-src]") ? attrs.has('data-mockup-src') : s.includes(".mockup-frame") ? mockup : false, tagName: tag.toUpperCase(), style: {}, contentWindow: tag === 'iframe' ? { runtime: ++serial } : null,
       get attributes() { return [...attrs].map(([name, value]) => ({ name, value })); },
       setAttribute(k, v) { attrs.set(k, v); },
       getAttribute(k) { return attrs.get(k) ?? null; },
@@ -161,6 +161,21 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   callback([{ target: srcOnlyPlaceholder, isIntersecting: true }]);
   assert.equal(current.tagName, 'IFRAME', 'src-only mockup remounts when visible');
   assert.equal(current.getAttribute('src'), '/snapshot/src-only.html');
+  const srcOnlyRemounted = current;
+  const dataOnly = node('div', false);
+  dataOnly.parentNode = parent;
+  dataOnly.setAttribute('data-mockup-src', '/snapshot/data-only.html');
+  dataOnly.wbMockupVisible = false;
+  mutations([{ type: 'childList', removedNodes: [], addedNodes: [dataOnly] }]);
+  const dataDetached = { nodeType: 1, isConnected: false, matches: () => false, children: [dataOnly] };
+  dataOnly.isConnected = false;
+  mutations([{ type: 'childList', removedNodes: [dataDetached], addedNodes: [] }]);
+  assert.equal(observed.size, 2, 'data-only detach releases its observer target');
+  dataOnly.isConnected = true;
+  mutations([{ type: 'childList', removedNodes: [], addedNodes: [dataOnly] }]);
+  assert.equal(dataOnly.wbMockupVisible, undefined, 'data-only reattach clears stale visibility');
+  callback([{ target: dataOnly, isIntersecting: true }]);
+  assert.equal(current.getAttribute('src'), '/snapshot/data-only.html', 'data-only mockup remounts when visible');
   const sync = node('div');
   sync.parentNode = parent;
   sync.isConnected = true;
@@ -169,8 +184,8 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   sync.wbMockupDetached = true;
   assert.equal(ctx.mountFrame(sync), sync, 'hydrate does not synchronously restart an offscreen placeholder');
   assert.equal(sync.wbMockupVisible, undefined, 'hydrate refreshes stale visibility state');
-  assert.equal(observed.size, 3, 'hydrate observes a placeholder before the mutation microtask');
-  const detachedAgain = { nodeType: 1, isConnected: false, matches: () => false, children: [current, reattached] };
+  assert.equal(observed.size, 4, 'hydrate observes a placeholder before the mutation microtask');
+  const detachedAgain = { nodeType: 1, isConnected: false, matches: () => false, children: [current, reattached, srcOnlyRemounted] };
   active.isConnected = false;
   current.isConnected = false;
   mutations([{ type: 'childList', removedNodes: [detachedAgain], addedNodes: [] }]);
