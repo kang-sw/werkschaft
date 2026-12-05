@@ -161,13 +161,70 @@ export function validateRelayURL(raw: string): string {
 
 export const DEFAULT_PWA_ORIGIN = "https://kang-sw.github.io/werkschaft/remote/";
 
+function parseStrictIPv4Octets(raw: string): number[] | null {
+  const parts = raw.split(".");
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^(?:0|[1-9][0-9]{0,2})$/.test(part)) return null;
+    const value = Number(part);
+    if (value > 255) return null;
+    octets.push(value);
+  }
+  return octets;
+}
+
+function isIPv6LoopbackLiteral(raw: string): boolean {
+  if (!raw || raw.includes("%")) return false;
+  const halves = raw.split("::");
+  if (halves.length > 2) return false;
+  const parseSide = (side: string, allowIPv4Tail: boolean): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const groups: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i]!;
+      if (allowIPv4Tail && i === tokens.length - 1 && token.includes(".")) {
+        const octets = parseStrictIPv4Octets(token);
+        if (!octets) return null;
+        groups.push((octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!);
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(token)) return null;
+        groups.push(parseInt(token, 16));
+      }
+    }
+    return groups;
+  };
+  const left = parseSide(halves[0]!, halves.length === 1);
+  const right = halves.length === 2 ? parseSide(halves[1]!, true) : [];
+  if (!left || !right) return false;
+  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
+  if ((halves.length === 1 && left.length !== 8) || (halves.length === 2 && missing < 1)) return false;
+  const groups = [...left, ...Array<number>(missing).fill(0), ...right];
+  if (groups.length !== 8) return false;
+  const isV6Loopback = groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1;
+  const isV4MappedLoopback = groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff && (groups[6]! >> 8) === 127;
+  return isV6Loopback || isV4MappedLoopback;
+}
+
+// Mirror Go netip.ParseAddr(...).IsLoopback() on the raw authority before WHATWG
+// URL parsing normalizes shorthand IPv4 spellings like 127.1 or numeric integers.
+function isLiteralLoopbackAuthority(authority: string): boolean {
+  const v6 = /^\[([^\]]+)\](?::[0-9]+)?$/.exec(authority);
+  if (v6) return isIPv6LoopbackLiteral(v6[1]!);
+  const v4 = /^([^:[\]]+)(?::[0-9]+)?$/.exec(authority);
+  if (!v4) return false;
+  const octets = parseStrictIPv4Octets(v4[1]!);
+  return octets !== null && octets[0] === 127;
+}
+
 export function validatePWAOrigin(raw: string): string {
   raw = raw.trim();
   if (!raw) return "";
   const match = /^(https|http):\/\/([^/?#]+)(?:\/[^?#]*)?$/i.exec(raw);
   if (!match || /[\\\s\u0000-\u001f\u007f]/.test(raw) || match[2]!.includes("@")) throw new Error("Invalid PWA origin");
-  if (match[1]!.toLowerCase() === "http" && !/^(127\.0\.0\.1|\[::1\])(?::[0-9]+)?$/.test(match[2]!)) {
-    throw new Error("Plaintext PWA origin requires literal 127.0.0.1 or ::1");
+  if (match[1]!.toLowerCase() === "http" && !isLiteralLoopbackAuthority(match[2]!)) {
+    throw new Error("Plaintext PWA origin requires a literal loopback address");
   }
   const url = new URL(raw);
   if (!url.hostname || url.username || url.password || url.search || url.hash) throw new Error("Invalid PWA origin");

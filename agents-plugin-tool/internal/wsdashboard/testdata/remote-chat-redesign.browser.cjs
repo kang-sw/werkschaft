@@ -170,23 +170,52 @@ async function run(h) {
     scanContext = await browser.newContext({ viewport: dimensions.mobile, locale: 'ko-KR', colorScheme: 'dark', permissions: ['clipboard-read', 'clipboard-write'] });
     const scan = await scanContext.newPage(); monitor(scan);
     // Observe the real boot boundary without intercepting a single request:
-    // hash scrubbing must precede both service-worker registration and app import.
+    // the synchronous head script must scrub #pair= before manifest, icon, app,
+    // and service-worker requests, and clear the temporary handoff property.
+    const resourceRequests = [];
+    scan.on('request', req => {
+      const p = new URL(req.url()).pathname;
+      if (['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/app.mjs', '/sw.js'].includes(p)) {
+        resourceRequests.push({ path: p, frameUrl: req.frame().url() });
+      }
+    });
     await scan.addInitScript(() => {
-      window.bootHashes = [];
+      window.bootEvents = [];
+      const replaceState = History.prototype.replaceState;
+      History.prototype.replaceState = function (...args) {
+        const result = replaceState.apply(this, args);
+        window.bootEvents.push({ kind: 'scrub', hash: location.hash });
+        return result;
+      };
       const register = ServiceWorkerContainer.prototype.register;
-      ServiceWorkerContainer.prototype.register = function (...args) { window.bootHashes.push(location.hash); return register.apply(this, args); };
-      new PerformanceObserver(list => { for (const entry of list.getEntries()) if (entry.name.endsWith('/app.mjs')) window.bootHashes.push(location.hash); }).observe({ type: 'resource', buffered: true });
+      ServiceWorkerContainer.prototype.register = function (...args) {
+        window.bootEvents.push({ kind: 'sw', hash: location.hash });
+        return register.apply(this, args);
+      };
+      new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          if (/\/(manifest\.webmanifest|icon\.svg|icon-192\.png|app\.mjs)$/.test(entry.name)) {
+            window.bootEvents.push({ kind: 'resource:' + new URL(entry.name).pathname, hash: location.hash });
+          }
+        }
+      }).observe({ type: 'resource', buffered: true });
     });
     await scan.goto(scanned.pwa_pair_url);
     assert.equal(await scan.evaluate(() => location.hash), '');
+    assert.equal(await scan.evaluate(() => '__wsInitialPairPayload' in window), false, 'temporary handoff slot deleted after boot');
     const dialog = scan.getByRole('dialog'); await dialog.waitFor();
     assert.equal(await dialog.locator('.rc-pair-host').innerText(), '작업 PC');
     assert.ok((await dialog.innerText()).includes(new URL(cfg.relay).origin));
     assert.match(await dialog.locator('.rc-guidance').innerText(), /홈 화면/);
     await dialog.getByRole('button', { name: '설치된 앱용 페어링 링크 복사', exact: true }).click();
     assert.equal(await scan.evaluate(() => navigator.clipboard.readText()), scanned.pwa_pair_url);
-    assert.ok((await scan.evaluate(() => window.bootHashes)).length >= 1);
-    assert.deepEqual(await scan.evaluate(() => window.bootHashes), (await scan.evaluate(() => window.bootHashes)).map(() => ''));
+    const bootEvents = await scan.evaluate(() => window.bootEvents);
+    assert.equal(bootEvents[0]?.kind, 'scrub', 'head script scrubs #pair= before initial resource requests: ' + JSON.stringify(bootEvents));
+    assert.ok(bootEvents.some(e => e.kind === 'resource:/manifest.webmanifest' || e.kind === 'resource:/icon.svg' || e.kind === 'resource:/app.mjs'), JSON.stringify(bootEvents));
+    assert.ok(bootEvents.some(e => e.kind === 'sw'), JSON.stringify(bootEvents));
+    for (const ev of bootEvents) assert.equal(ev.hash, '', JSON.stringify(ev));
+    assert.ok(resourceRequests.some(r => r.path === '/manifest.webmanifest' || r.path === '/app.mjs'), JSON.stringify(resourceRequests));
+    for (const req of resourceRequests) assert.equal(new URL(req.frameUrl).hash, '', 'initial resource request must not see #pair=: ' + JSON.stringify(req));
     await dialog.getByRole('button', { name: '승인', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     await address(scan, '설계');

@@ -16,14 +16,17 @@ func TestRemotePWAOriginValidation(t *testing.T) {
 		"HTTP://127.0.0.1":              "http://127.0.0.1/",
 		"https://example.com/remote///": "https://example.com/remote/",
 		"http://127.0.0.1:8080/app":     "http://127.0.0.1:8080/app/",
+		"http://127.0.0.2:8080/app":     "http://127.0.0.2:8080/app/",
+		"http://127.255.255.254/app":    "http://127.255.255.254/app/",
 		"http://[::1]:8080":             "http://[::1]:8080/",
+		"http://[::ffff:127.0.0.2]:8080": "http://[::ffff:127.0.0.2]:8080/",
 	} {
 		got, err := ValidatePWAOrigin(raw)
 		if err != nil || got != want {
 			t.Errorf("%q: %q %v", raw, got, err)
 		}
 	}
-	for _, raw := range []string{"https://example.com?", "https://example.com/#", "http://127.0.0.1?", "http://localhost", "http://example.com", "http://192.168.1.1", "ftp://example.com", "ws://127.0.0.1", "https://user@example.com", "https://example.com?q=x", "https://example.com/#x", "https:opaque", "/relative", "https://"} {
+	for _, raw := range []string{"https://example.com?", "https://example.com/#", "http://127.0.0.1?", "http://localhost", "http://127.1", "http://127.01.0.1", "http://0177.0.0.1", "http://[::ffff:192.168.1.1]:8080", "http://[::2]:8080", "http://example.com", "http://192.168.1.1", "ftp://example.com", "ws://127.0.0.1", "https://user@example.com", "https://example.com?q=x", "https://example.com/#x", "https:opaque", "/relative", "https://"} {
 		if _, err := ValidatePWAOrigin(raw); err == nil {
 			t.Errorf("accepted %q", raw)
 		}
@@ -37,7 +40,7 @@ func TestPairingPWARoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, origin := range []string{"", "https://example.com/remote///", "http://127.0.0.1:8080", "http://[::1]:8080"} {
+	for _, origin := range []string{"", "https://example.com/remote///", "http://127.0.0.1:8080", "http://127.0.0.2:8080", "http://[::1]:8080"} {
 		wrapped, err := FormatPWAPairURL(origin, " "+uri+" ")
 		if err != nil {
 			t.Fatal(err)

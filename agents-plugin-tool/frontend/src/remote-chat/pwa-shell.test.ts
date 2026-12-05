@@ -112,10 +112,15 @@ test("mobile bootstrap clears loading content before mounting, reconnects on foc
 
 test("shell scrubs pairing before network work and preserves it for localized retries", () => {
   const html = read("index.html");
-  const capture = html.indexOf("const initialPairPayload = location.hash.startsWith('#pair=')");
+  const headEnd = html.indexOf("</head>");
+  const syncScript = html.indexOf("<script>");
+  const capture = html.indexOf("window.__wsInitialPairPayload = location.origin + location.pathname + location.hash;");
   const scrub = html.indexOf("history.replaceState");
-  assert.ok(capture > 0 && scrub > capture);
-  for (const operation of ["import('./app.mjs')", "navigator.serviceWorker.register"]) assert.ok(scrub < html.indexOf(operation));
+  assert.ok(syncScript > 0 && capture > syncScript && scrub > capture && scrub < headEnd);
+  for (const resource of ['rel="apple-touch-icon"', 'rel="icon"', 'rel="manifest"', "import('./app.mjs')", "navigator.serviceWorker.register"]) {
+    assert.ok(scrub < html.indexOf(resource), "scrub must precede " + resource);
+  }
+  assert.ok(html.includes("delete window.__wsInitialPairPayload;"));
   assert.match(html, /bootstrapMobileRemoteChat\(root, \{ registration, initialPairPayload, swRegistrationError, locale: navigator.language/);
   assert.doesNotMatch(html, /localStorage\.setItem\([^;]*initialPairPayload/);
   for (const key of ["en:", "ko:", "storage:", "network:", "init:", "retry:", "loading:"]) assert.ok(html.includes(key), key);

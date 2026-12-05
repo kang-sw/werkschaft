@@ -9,6 +9,12 @@
 <meta name="apple-mobile-web-app-title" content="Werkschaft Remote">
 <meta name="theme-color" content="#111216" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#e7e7e2" media="(prefers-color-scheme: light)">
+<script>
+if (location.hash.startsWith('#pair=')) {
+  window.__wsInitialPairPayload = location.origin + location.pathname + location.hash;
+  history.replaceState(null, '', location.pathname + location.search);
+}
+</script>
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="icon" type="image/svg+xml" href="./icon.svg">
 <link rel="manifest" href="./manifest.webmanifest">
@@ -39,8 +45,10 @@ button:focus-visible { outline:2px solid var(--wb-primary);outline-offset:3px; }
 <body>
 <div id="rc-pwa-root"><div class="fallback" role="status">Loading Werkschaft Remote…</div></div>
 <script type="module">
-const initialPairPayload = location.hash.startsWith('#pair=') ? location.origin + location.pathname + location.hash : undefined;
-if (initialPairPayload) history.replaceState(null, '', location.pathname + location.search);
+const initialPairPayload = window.__wsInitialPairPayload
+  ?? (location.hash.startsWith('#pair=') ? location.origin + location.pathname + location.hash : undefined);
+delete window.__wsInitialPairPayload;
+if (location.hash.startsWith('#pair=')) history.replaceState(null, '', location.pathname + location.search);
 const root = document.getElementById('rc-pwa-root');
 const messages = {
   en: { loading: 'Loading Werkschaft Remote…', storage: 'Storage is unavailable. Check your browser storage settings and retry.', network: 'Unable to load the app. Check your internet connection and retry.', init: 'The app could not initialize. Please retry.', retry: 'Retry' },

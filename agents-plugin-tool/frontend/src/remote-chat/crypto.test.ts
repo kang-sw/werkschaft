@@ -204,11 +204,16 @@ test("PWA origins normalize paths and restrict plaintext authorities", () => {
     ["  ", ""], [" HTTPS://example.com ", "https://example.com/"],
     ["https://example.com/remote///", "https://example.com/remote/"],
     ["http://127.0.0.1:8080", "http://127.0.0.1:8080/"],
+    ["http://127.0.0.2:8080", "http://127.0.0.2:8080/"],
+    ["http://127.255.255.254/app", "http://127.255.255.254/app/"],
     ["http://[::1]:8080/", "http://[::1]:8080/"],
+    ["http://[0:0:0:0:0:0:0:1]:8080/", "http://[::1]:8080/"],
+    ["http://[::ffff:127.0.0.2]:8080/", "http://[::ffff:7f00:2]:8080/"],
   ]) assert.equal(validatePWAOrigin(raw!), expected);
   for (const raw of [
     "http://localhost", "http://example.com", "http://127.1", "http://2130706433",
-    "http://0x7f000001", "http://127.0.0.2", "ws://127.0.0.1", "ftp://example.com",
+    "http://0x7f000001", "http://0177.0.0.1", "http://127.01.0.1", "http://127.0.0.256",
+    "http://[::ffff:192.168.1.1]:8080", "http://[::2]:8080", "ws://127.0.0.1", "ftp://example.com",
     "https:example.com", "https:///example.com", "https://user:pass@example.com",
     "https://@example.com", "https://example.com?", "https://example.com#",
     "https://example.com/a b", "https://example.com/\\x", "https://exa\nmple.com",
@@ -222,7 +227,8 @@ test("Scan-to-Open round trips raw pairing URIs and rejects hostile wrappers", (
   const payload = encodeBase64URL(new TextEncoder().encode(raw));
   assert.equal(formatPWAPairURL("", "  " + raw + "  "), DEFAULT_PWA_ORIGIN + "#pair=" + payload);
   assert.equal(formatPWAPairURL("https://example.com/remote///", raw), "https://example.com/remote/#pair=" + payload);
-  for (const origin of ["https://example.com/", "http://127.0.0.1:8080/", "http://[::1]:8080/"]) {
+  for (const origin of ["https://example.com/", "http://127.0.0.1:8080/", "http://127.0.0.2:8080/", "http://[::1]:8080/"]) {
+    assert.equal(formatPWAPairURL(origin, raw), origin + "#pair=" + payload);
     assert.deepEqual(parsePairURI(" \n" + origin + "#pair=" + payload + " \n"), parsePairURI(raw));
   }
   assert.deepEqual(parsePairURI(" " + raw + " "), parsePairURI(raw));
