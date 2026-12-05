@@ -129,6 +129,6 @@
 :root[data-animation-paused] .d-ov-status-dot::after { animation-play-state: paused; }
 :root[data-animation-paused] .d-ov-echip-expand { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  .d-ov-status-dot::after { animation: none; }
+  .d-ov-status-dot[data-spinning="true"]::after { animation: none; }
   .d-ov-echip-expand, .d-ov-ribbon, .d-ov-child-chip { transition: none; }
 }
