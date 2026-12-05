@@ -472,17 +472,7 @@
       "registered_at": "2026-12-03T05:41:54Z"
     },
     "261203-feat-companion-weather-season-backdrop": {
-      "registered_at": "2026-12-03T03:04:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-04T23:52:42Z",
-        "impl": {
-          "branch": "impl/develop/theft-onto-lure"
-        }
-      }
+      "registered_at": "2026-12-03T03:04:19Z"
     },
     "261203-research-gotto-hando-computer-use": {
       "registered_at": "2026-12-03T07:42:48Z"
@@ -546,9 +536,6 @@
     },
     "261205-feat-settings-tier-routing-graph-visual-encoding-and-caller-unification": {
       "registered_at": "2026-12-05T01:16:53Z"
-    },
-    "261205-feat-strict-spawn-tier-routing-and-lead-prefix": {
-      "registered_at": "2026-12-05T00:05:01Z"
     }
   }
 }
