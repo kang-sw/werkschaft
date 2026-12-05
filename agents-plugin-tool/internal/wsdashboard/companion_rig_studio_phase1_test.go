@@ -78,6 +78,31 @@ func TestCompanionRigStudioPhase1LayoutAndToolbar(t *testing.T) {
 	if layer.Parent != nodes["studioApp"] {
 		t.Error("#studioPopLayer must be a direct child of .rs-app")
 	}
+	// Timeline drawer header: one row with the only Key/Lock, a speed menu, and a ⋯ menu
+	// whose panels share the layer instead of drawer-local popovers.
+	for _, id := range []string{"btnSpeed", "speedLabel", "btnAddKey", "btnLockKey", "btnDrawerMore", "drawerTransport"} {
+		if nodes[id] == nil {
+			t.Fatalf("missing drawer header #%s", id)
+		}
+	}
+	for _, id := range []string{"popSpeed", "popTimelineMore", "v2MetaPop", "v2SourcePop", "popClip"} {
+		if nodes[id] == nil || nodes[id].Parent != layer || !has(nodes[id], "hidden") || !strings.Contains(" "+attr(nodes[id], "class")+" ", " rs-pop ") {
+			t.Errorf("#%s must be a hidden .rs-pop inside #studioPopLayer", id)
+		}
+	}
+	for id, panel := range map[string]string{"v2ExposeBtn": "popTimelineMore", "v2MetaBtn": "popTimelineMore", "v2SourceBtn": "popTimelineMore", "v2RowsToggle": "popTimelineMore", "btnDrawerExpand": "popTimelineMore", "v2DeleteBtn": "popTimelineMore", "btnMenuConvertV1": "popTimelineMore", "popClipConvert": "popClip", "popClipDelete": "popClip"} {
+		if nodes[id] == nil || nodes[id].Parent != nodes[panel] {
+			t.Errorf("#%s must live in #%s", id, panel)
+		}
+	}
+	for _, id := range []string{"pSpeed", "vSpeed", "drawerV2Tools", "studioAuthoringTimeline"} {
+		if nodes[id] != nil {
+			t.Errorf("retired drawer control #%s must be absent", id)
+		}
+	}
+	if attr(nodes["btnLockKey"], "aria-pressed") != "false" || !has(nodes["btnAddKey"], "hidden") || !has(nodes["btnLockKey"], "hidden") {
+		t.Error("header Key/Lock start hidden with Lock unpressed until a v2 clip is authorable")
+	}
 	if nodes["studioViewportToolbar"].Parent != nodes["vp"] {
 		t.Error("viewport toolbar must sit at the top of #vp")
 	}

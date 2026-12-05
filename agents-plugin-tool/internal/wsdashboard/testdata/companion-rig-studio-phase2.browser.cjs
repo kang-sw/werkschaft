@@ -10,7 +10,11 @@ async function phase2Regressions(page, {capture}) {
     await page.locator("#" + id).press("Tab");
   };
   const inspector = page.locator("#studioAuthoringInspector");
-  const timeline = page.locator("#studioAuthoringTimeline");
+  // The drawer header owns the only Key and Lock; the Inspector shows a read-only badge.
+  const keyButton = page.locator("#btnAddKey"), lockButton = page.locator("#btnLockKey");
+  assert.equal(await page.locator('[data-action="key"]').count(), 1);
+  assert.equal(await page.locator('[data-action="lock"]').count(), 1);
+  assert.equal(await page.locator("#studioAuthoringTimeline").count(), 0);
   assert.equal((await draft()).auto_key, false, "Auto-Key starts OFF");
   await page.locator("#btnInspectorToggle").click();
   await inspector.waitFor();
@@ -27,7 +31,7 @@ async function phase2Regressions(page, {capture}) {
   assert.equal((await draft()).dirty, true);
   assert.equal(await json(), original, "XYZ edits preview without changing persisted clip under Auto-Key OFF");
   assert.equal(await inspector.locator(".rsa-authoring-dirty").isVisible(), true);
-  await inspector.locator('[data-action="key"]').click();
+  await keyButton.click();
   await page.waitForFunction(() => !window.WsCompanion._rigStudio.author.getDraftPoseState().dirty);
   const committed = await json();
   assert.notEqual(committed, original);
@@ -36,18 +40,19 @@ async function phase2Regressions(page, {capture}) {
   await page.locator("#btnRedo").click();
   await page.waitForFunction(after => JSON.stringify(window.WsCompanion._rigStudio.getSelectedItem().clip) === after, committed);
 
-  await inspector.locator('[data-action="lock"]').click();
-  assert.equal(await inspector.locator('[data-action="lock"]').getAttribute("aria-pressed"), "true");
-  assert.equal(await timeline.locator('[data-action="lock"]').getAttribute("aria-pressed"), "true");
-  for (const root of [inspector, timeline]) assert.equal(await root.locator('[data-action="key"]').isDisabled(), true);
-  for (const action of ["duplicate","delete"]) assert.equal(await timeline.locator('[data-action="'+action+'"]').isDisabled(), true);
+  await lockButton.click();
+  assert.equal(await lockButton.getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("#studioLockBadge").evaluate(el => el.classList.contains("rs-locked")), true);
+  assert.equal(await keyButton.isDisabled(), true);
+  for (const action of ["duplicate","delete"]) assert.equal(await inspector.locator('[data-action="'+action+'"]').isDisabled(), true);
   assert.equal(await page.locator("#studioAuthoring-rotation-0").isDisabled(), true);
   // Even an injected click at the listener boundary cannot bypass the lock guard.
-  await timeline.locator('[data-action="delete"]').dispatchEvent("click");
+  await inspector.locator('[data-action="delete"]').dispatchEvent("click");
   assert.equal(await json(), committed);
-  assert.equal(await timeline.locator(".rsa-authoring-notice").isVisible(), true);
-  await timeline.locator('[data-action="lock"]').click();
-  assert.equal(await inspector.locator('[data-action="lock"]').getAttribute("aria-pressed"), "false");
+  assert.equal(await inspector.locator(".rsa-authoring-notice").isVisible(), true);
+  await lockButton.click();
+  assert.equal(await lockButton.getAttribute("aria-pressed"), "false");
+  assert.equal(await page.locator("#studioLockBadge").evaluate(el => el.classList.contains("rs-locked")), false);
 
   await setNumber("studioAuthoring-rotation-0", 23);
   assert.equal((await draft()).dirty, true);
@@ -86,8 +91,21 @@ async function phase2Regressions(page, {capture}) {
           const r=button.getBoundingClientRect();
           return r.left < vp.left-1 || r.right > vp.right+1 || r.top < toolbar.top-1 || r.bottom > toolbar.bottom+1;
         }).map(button=>button.id || button.textContent);
-        return {clipped,toolbarHeight:toolbar.height,toolbarBottom:toolbar.bottom,pipTop:pip.top,overflow:document.documentElement.scrollWidth-innerWidth};
+        const bar=document.querySelector("#studioDrawer .rs-drawer-bar").getBoundingClientRect();
+        const barClipped=[...document.querySelectorAll("#studioDrawer .rs-drawer-bar button")].filter(button => {
+          const r=button.getBoundingClientRect();
+          return r.width && (r.left < bar.left-1 || r.right > bar.right+1 || r.top < bar.top-1 || r.bottom > bar.bottom+1);
+        }).map(button=>button.id || button.textContent);
+        const track=document.getElementById("track").getBoundingClientRect();
+        const markers=[...document.querySelectorAll("#lane .rsa-marker")].filter(m => {
+          const r=m.getBoundingClientRect(); return r.left < track.left-1 || r.right > track.right+1;
+        }).map(m=>m.dataset.at);
+        return {clipped,barClipped,markers,barHeight:bar.height,toolbarHeight:toolbar.height,toolbarBottom:toolbar.bottom,pipTop:pip.top,overflow:document.documentElement.scrollWidth-innerWidth};
       });
+      // Drawer header: one 40px row; keyframe labels stay inside the inset track.
+      assert.deepEqual(bounds.barClipped, [], JSON.stringify({theme,width,bounds}));
+      assert.ok(Math.abs(bounds.barHeight-40)<=1, JSON.stringify({theme,width,bounds}));
+      assert.deepEqual(bounds.markers, [], JSON.stringify({theme,width,bounds}));
       // Single 40px row: every control stays inside the bar and the viewport.
       assert.deepEqual(bounds.clipped, [], JSON.stringify({theme,width,bounds}));
       assert.ok(Math.abs(bounds.toolbarHeight-40)<=1, JSON.stringify({theme,width,bounds}));
@@ -96,6 +114,22 @@ async function phase2Regressions(page, {capture}) {
       await capture(page,"phase2-"+theme+"-"+width+"-expanded");
     }
   }
+  // A keyframe click reopens the closed Inspector without shrinking the drawer.
+  await page.setViewportSize({width:1280,height:800});
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme="dark"; window.WsCompanion._rigStudio.stage.setTheme("dark");
+  });
+  await page.locator("#btnInspectorClose").click();
+  await page.locator("#studioInspectorPane").waitFor({state:"hidden"});
+  const drawerHeight = (await page.locator("#studioDrawer").boundingBox()).height;
+  await page.locator('#lane [data-at="0"]').click();
+  await page.locator("#studioInspectorPane").waitFor();
+  assert.equal((await page.locator("#studioDrawer").boundingBox()).height, drawerHeight, "Inspector opens beside the viewport");
+  await page.locator("#btnDrawerMore").click();
+  await page.locator("#popTimelineMore").waitFor();
+  await capture(page,"phase2-dark-1280-keyframe-inspector-more");
+  await page.keyboard.press("Escape");
+  await page.locator("#popTimelineMore").waitFor({state:"hidden"});
   await page.setViewportSize({width:1440,height:900});
   await page.evaluate(() => {
     document.documentElement.dataset.theme="dark"; window.WsCompanion._rigStudio.stage.setTheme("dark");

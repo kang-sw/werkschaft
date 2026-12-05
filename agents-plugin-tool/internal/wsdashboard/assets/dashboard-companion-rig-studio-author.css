@@ -312,7 +312,6 @@
   background: var(--wb-card); color: var(--wb-fg); font: 11px/1.4 var(--wb-sans);
   font-variant-numeric: tabular-nums;
 }
-.rsa-authoring-timeline { flex: 0 0 auto; margin: 6px 8px; background: var(--wb-bg); }
 .rsa-authoring[hidden], .rsa-authoring [hidden] { display: none; }
 .rsa-authoring-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .rsa-authoring-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
@@ -342,17 +341,6 @@
 .rsa-authoring-dirty { padding: 3px 7px; border-radius: 999px; color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); }
 .rsa-authoring-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 7px; color: var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 10%, var(--wb-card)); overflow-wrap: anywhere; }
 
-/* Keep authoring actions compact while reserving the timeline's visible track. */
-.rsa-authoring-timeline {
-  flex-direction: row; flex-wrap: wrap; align-items: center; gap: 5px;
-  padding: 6px 8px; max-height: min(140px, 17vh); overflow-y: auto;
-}
-.rsa-authoring-timeline .rsa-authoring-actions { display: contents; }
-.rsa-authoring-timeline .rsa-authoring-notice { flex: 1 0 100%; }
-.rsa-authoring-timeline .rsa-authoring-field { flex-wrap: nowrap; }
-.rs-drawer[data-drawer-mode="timeline-v2"]:not(.rs-drawer-expanded) {
-  flex-basis: clamp(292px, 36vh, 340px); height: clamp(292px, 36vh, 340px);
-}
 .rs-drawer[data-drawer-mode="timeline-v2"] .rs-drawer-body { min-height: 64px; }
 
 /* Capture and ambient awareness share the editor's tonal surface ladder. */

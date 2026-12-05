@@ -392,7 +392,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
     "vp", "studioCanvas", "studioOverlay", "vpHint", "btnVpCreateOverride", "vpLoading", "toast",
     "pipCard", "pipSlotBadge", "btnPipToggle", "pipView",
     "segModes", "segSlot", "segProp", "btnThemeToggle", "btnCamReset",
-    "btnPlay", "btnLoop", "tlTime", "pSpeed", "vSpeed", "pDur", "vDur", "pEase", "vEase",
+    "btnPlay", "btnLoop", "tlTime", "pDur", "vDur", "pEase", "vEase",
     "btnSnap", "track", "ruler", "lane", "playhead",
     "inspHead", "inspBody", "expoStrip", "tabBadge",
     "exportScrim", "mdTitle", "mdPre", "mdDownload", "mdCopy", "mdClose",

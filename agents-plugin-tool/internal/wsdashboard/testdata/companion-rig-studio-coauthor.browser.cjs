@@ -173,6 +173,7 @@ async function shot(page, name) {
     assert.equal(avatar.length, avatarCount);
     await selected(page, "agent_new");
     const rawSource = page.locator("#v2SourceArea");
+    await page.locator("#btnDrawerMore").click();
     await page.locator("#v2SourceBtn").click();
     await rawSource.fill(JSON.stringify({ ...fresh, dur: 3, loop: [0, 3] }));
     await page.getByRole("button", { name: "Validate & Apply", exact: true }).click();

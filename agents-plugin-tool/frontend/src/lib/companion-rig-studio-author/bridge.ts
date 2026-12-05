@@ -73,6 +73,8 @@ export interface StudioBridge {
     playTime: number;
     v2Total: number;
     playing: boolean;
+    /** Playback rate, clamped 0.25–2.0; the drawer speed menu writes it. */
+    speed?: number;
     vrmaPreviewLoop?: boolean;
     saving: boolean;
     calibrationDirty: boolean;

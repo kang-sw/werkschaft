@@ -102,3 +102,33 @@ test("one popover is open at a time; outside pointerdown and Escape dismiss, Esc
   layer.closeAll(); assert.equal(h1.isOpen(), false);
   h1.dispose(); assert.equal(a1.listeners.has("click"), false);
 });
+
+test("trigger:false panels bind no anchor click and open at a per-call anchor", () => {
+  const f = fixture();
+  const layer = getStudioPopoverLayer(f.doc);
+  const more = f.make("btnDrawerMore"), meta = f.make("v2MetaPop"), row1 = f.make("row1"), row2 = f.make("row2"), clip = f.make("popClip"), outside = f.make("outside");
+  more.rect = rect(300, 200, 28, 28); row1.rect = rect(10, 40, 28, 28); row2.rect = rect(10, 80, 28, 28);
+  meta.width = clip.width = 160; meta.height = clip.height = 50;
+  const metaHandle = layer.register({ anchor: more as unknown as HTMLElement, panel: meta as unknown as HTMLElement, align: "end", trigger: false });
+  assert.equal(more.listeners.has("click"), false);
+  assert.equal(more.getAttribute("aria-controls"), null, "the shared anchor keeps its own menu's ARIA");
+  metaHandle.open();
+  assert.equal(meta.hidden, false); assert.deepEqual([meta.style.left, meta.style.top], ["168px", "234px"]);
+  const clipHandle = layer.register({ anchor: row1 as unknown as HTMLElement, panel: clip as unknown as HTMLElement, trigger: false });
+  clipHandle.toggle(row2 as unknown as HTMLElement);
+  assert.equal(metaHandle.isOpen(), false); assert.equal(clipHandle.isOpen(), true);
+  assert.equal(clip.style.top, "114px", "placed under the clicked row");
+  assert.equal(row2.getAttribute("aria-expanded"), "true");
+  f.docListeners.get("pointerdown")!({ target: row2 });
+  assert.equal(clipHandle.isOpen(), true, "the per-call anchor is exempt from outside dismissal");
+  clipHandle.toggle(row1 as unknown as HTMLElement);
+  assert.equal(clipHandle.isOpen(), true); assert.equal(clip.style.top, "74px", "another row re-anchors instead of closing");
+  assert.equal(row2.getAttribute("aria-expanded"), "false");
+  clipHandle.toggle(row1 as unknown as HTMLElement);
+  assert.equal(clipHandle.isOpen(), false, "the same row toggles closed");
+  clipHandle.open(row2 as unknown as HTMLElement); row2.focused = false;
+  f.docListeners.get("keydown")!({ key: "Escape", preventDefault() {} });
+  assert.equal(row2.focused, true, "Escape returns focus to the per-call anchor");
+  metaHandle.open(); f.docListeners.get("pointerdown")!({ target: outside });
+  assert.equal(metaHandle.isOpen(), false);
+});

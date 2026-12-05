@@ -101,8 +101,9 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
         const button = document.querySelector('#btnLoop');
         button.getAnimations().forEach(a => a.finish());
         const probe = document.createElement('span');
-        probe.style.background = 'color-mix(in srgb, var(--rs-accent) 14%, var(--wb-card))';
-        probe.style.color = 'var(--rs-accent)';
+        // #btnLoop is a drawer-header .rs-ib: its on state is the shared tonal toggle.
+        probe.style.background = 'var(--wb-tint)';
+        probe.style.color = 'var(--wb-primary)';
         button.parentElement.append(probe);
         const active = getComputedStyle(button), expected = getComputedStyle(probe);
         const result = {background:active.backgroundColor, color:active.color,
@@ -138,13 +139,18 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
     assert.equal(await page.evaluate(() => window.followupVrmaCalls.filter(c => c.kind === 'load').every(c => !c.loop)), true);
     console.log('PASS Q7 VRMA transient forwarding, immutable catalog/dirty/history, clip/reload reset');
 
-    // Q6: put the real source button near the viewport edge at each breakpoint
+    // Q6: put the real ⋯ anchor near the viewport edge at each breakpoint
     // so the old 280px clamp cannot pass just because its anchor was far left.
     for (const width of [1120, 720, 480]) {
       await page.setViewportSize({width, height:840});
-      await page.locator('#v2SourceBtn').evaluate(el => {
+      // Reparent to <body>: the drawer bar is a size container, which would
+      // otherwise become the fixed-position containing block.
+      await page.locator('#btnDrawerMore').evaluate(el => {
+        window.__moreHome ||= { parent: el.parentNode, next: el.nextSibling };
+        document.body.append(el);
         el.style.position = 'fixed'; el.style.right = '16px'; el.style.bottom = '240px'; el.style.zIndex = '65';
       });
+      await page.locator('#btnDrawerMore').click();
       await page.locator('#v2SourceBtn').click();
       const rect = await page.locator('#v2SourcePop').evaluate(el => {
         const r = el.getBoundingClientRect();
@@ -153,9 +159,12 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
       assert.equal(rect.hidden, false);
       assert.ok(rect.width > 280, 'Q6 exercises wide source popover: '+JSON.stringify(rect));
       assert.ok(rect.left >= 11 && rect.right <= rect.viewport-11, 'Q6 viewport clamp: '+JSON.stringify(rect));
-      await page.locator('#v2SourceBtn').click();
+      await page.keyboard.press('Escape');
     }
-    await page.locator('#v2SourceBtn').evaluate(el => el.removeAttribute('style'));
+    await page.locator('#btnDrawerMore').evaluate(el => {
+      el.removeAttribute('style');
+      window.__moreHome.parent.insertBefore(el, window.__moreHome.next);
+    });
     await page.setViewportSize({width:1440, height:900});
     console.log('PASS Q6 wide source popover clamped at 1120/720/480px');
 

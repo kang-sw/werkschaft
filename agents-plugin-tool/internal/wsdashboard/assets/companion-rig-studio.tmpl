@@ -171,42 +171,17 @@
             <button type="button" role="tab" data-drawer-tab="sm" aria-selected="false">{{t "js.companion.rig_studio.drawer.tab_sm"}}</button>
           </div>
 
+          <span class="rs-grow"></span>
           <div class="rs-drawer-transport" id="drawerTransport">
-            <button class="rs-play" id="btnPlay" type="button" title="{{t "js.companion.rig_studio.play_pause"}}" aria-label="{{t "js.companion.rig_studio.play_pause"}}">▶</button>
-            <button class="rs-tbtn rs-tbtn-icon" id="btnLoop" type="button" title="{{t "js.companion.rig_studio.loop"}}" aria-label="{{t "js.companion.rig_studio.loop"}}">↻</button>
+            <button class="rs-ib rs-play" id="btnPlay" type="button" title="{{t "js.companion.rig_studio.play_pause"}}" aria-label="{{t "js.companion.rig_studio.play_pause"}}">▶</button>
+            <button class="rs-ib" id="btnLoop" type="button" title="{{t "js.companion.rig_studio.loop"}}" aria-label="{{t "js.companion.rig_studio.loop"}}">↻</button>
             <span class="rs-tl-time" id="tlTime"><b>0.00</b> / 2.00s</span>
-            <label class="rs-speed-pill">
-              <span class="rs-speed-lbl">{{t "js.companion.rig_studio.drawer.speed"}}</span>
-              <input type="range" id="pSpeed" min="0.25" max="2.0" step="0.25" value="1">
-              <span class="rs-mono" id="vSpeed">1.0×</span>
-            </label>
+            <button class="rs-btn rs-tog" id="btnSpeed" type="button" title="{{t "js.companion.rig_studio.drawer.speed"}}" aria-label="{{t "js.companion.rig_studio.drawer.speed"}}"><span id="speedLabel">1.0×</span> ▾</button>
           </div>
-
-          <div class="rs-drawer-v2-tools" id="drawerV2Tools">
-            <button class="rs-tbtn rs-expose-pill" id="v2ExposeBtn" type="button" title="{{t "js.companion.rig_studio.author.expose"}}">{{t "js.companion.rig_studio.tag.private"}}</button>
-            <div class="rs-pop-anchor">
-              <button class="rs-tbtn" id="v2MetaBtn" type="button" aria-expanded="false">{{t "js.companion.rig_studio.author.metadata"}}</button>
-              <div class="rs-popover" id="v2MetaPop" hidden>
-                <label class="rs-pop-lbl" for="v2DescInp">{{t "js.companion.rig_studio.author.description"}}</label>
-                <input class="rs-inp" id="v2DescInp" type="text" maxlength="120">
-                <label class="rs-pop-chk"><input type="checkbox" id="v2ExposeChk"><span>{{t "js.companion.rig_studio.author.expose"}}</span></label>
-              </div>
-            </div>
-            <div class="rs-pop-anchor">
-              <button class="rs-tbtn" id="v2SourceBtn" type="button" aria-expanded="false">{{t "js.companion.rig_studio.author.json_source"}}</button>
-              <div class="rs-popover rs-popover-wide" id="v2SourcePop" hidden>
-                <textarea class="rsa-json" id="v2SourceArea" spellcheck="false" aria-label="{{t "js.companion.rig_studio.author.json_source"}}"></textarea>
-                <div class="rs-pop-foot">
-                  <button class="rs-tbtn rs-primary" id="v2SourceApply" type="button">{{t "js.companion.rig_studio.author.validate_apply"}}</button>
-                </div>
-              </div>
-            </div>
-            <button class="rs-tbtn" id="v2RowsToggle" type="button">{{t "js.companion.rig_studio.author.rows_chips"}}</button>
-            <button class="rs-tbtn rs-danger" id="v2DeleteBtn" type="button" hidden>{{t "js.companion.rig_studio.drawer.delete_clip"}}</button>
-          </div>
-
-          <div class="rs-grow"></div>
-          <button class="rs-tbtn rs-tbtn-icon" id="btnDrawerExpand" type="button" aria-pressed="false" title="{{t "js.companion.rig_studio.drawer.expand"}}" aria-label="{{t "js.companion.rig_studio.drawer.expand"}}">⤢</button>
+          <span class="rs-grow"></span>
+          <button class="rs-btn rs-accent" id="btnAddKey" type="button" hidden title="{{t "js.companion.rig_studio.authoring.key"}} (K)">＋ <span class="rs-lbl">{{t "js.companion.rig_studio.drawer.key_short"}}</span> <kbd>K</kbd></button>
+          <button class="rs-btn rs-tog" id="btnLockKey" type="button" hidden aria-pressed="false" title="{{t "js.companion.rig_studio.authoring.lock"}}"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><rect x="2.5" y="6" width="9" height="6" rx="1.5"/><path d="M4.5 6V4.5a2.5 2.5 0 015 0V6"/></svg><span class="rs-lbl">{{t "js.companion.rig_studio.authoring.lock"}}</span></button>
+          <button class="rs-ib" id="btnDrawerMore" type="button" title="{{t "js.companion.rig_studio.drawer.more"}}" aria-label="{{t "js.companion.rig_studio.drawer.more"}}">⋯</button>
         </div>
 
         <div class="rs-drawer-body">
@@ -332,6 +307,41 @@
     <div class="rs-pop" id="studioCaptureMenu" role="menu" aria-label="{{t "js.companion.rig_studio.capture.preview"}}" hidden>
       <button class="rs-mi" type="button" id="btnQuadCaptureWithProps" role="menuitem">{{t "js.companion.rig_studio.capture.with_props"}}</button>
       <button class="rs-mi" type="button" id="btnQuadCaptureNoProps" role="menuitem">{{t "js.companion.rig_studio.capture.avatar_only"}}</button>
+    </div>
+    <div class="rs-pop" id="popSpeed" role="menu" aria-label="{{t "js.companion.rig_studio.drawer.speed"}}" hidden>
+      <button class="rs-mi" type="button" role="menuitemradio" data-speed="0.25" aria-checked="false">0.25×</button>
+      <button class="rs-mi" type="button" role="menuitemradio" data-speed="0.5" aria-checked="false">0.5×</button>
+      <button class="rs-mi" type="button" role="menuitemradio" data-speed="0.75" aria-checked="false">0.75×</button>
+      <button class="rs-mi" type="button" role="menuitemradio" data-speed="1" aria-checked="true">1.0×</button>
+      <button class="rs-mi" type="button" role="menuitemradio" data-speed="1.25" aria-checked="false">1.25×</button>
+      <button class="rs-mi" type="button" role="menuitemradio" data-speed="1.5" aria-checked="false">1.5×</button>
+      <button class="rs-mi" type="button" role="menuitemradio" data-speed="2" aria-checked="false">2.0×</button>
+    </div>
+    <div class="rs-pop" id="popTimelineMore" role="menu" aria-label="{{t "js.companion.rig_studio.drawer.more"}}" hidden>
+      <button class="rs-mi" type="button" role="menuitem" id="v2ExposeBtn" title="{{t "js.companion.rig_studio.author.expose"}}">{{t "js.companion.rig_studio.drawer.make_private"}}</button>
+      <button class="rs-mi" type="button" role="menuitem" id="v2MetaBtn">{{t "js.companion.rig_studio.author.metadata"}}</button>
+      <button class="rs-mi" type="button" role="menuitem" id="v2SourceBtn">{{t "js.companion.rig_studio.author.json_source"}}</button>
+      <button class="rs-mi" type="button" role="menuitem" id="v2RowsToggle">{{t "js.companion.rig_studio.author.rows_chips"}}</button>
+      <button class="rs-mi" type="button" role="menuitem" id="btnMenuConvertV1" hidden>{{t "js.companion.rig_studio.convert_v1_btn"}}</button>
+      <button class="rs-mi" type="button" role="menuitemcheckbox" id="btnDrawerExpand" aria-checked="false">{{t "js.companion.rig_studio.drawer.expand"}}</button>
+      <div class="rs-pop-div" id="v2DeleteDiv" aria-hidden="true" hidden></div>
+      <button class="rs-mi rs-danger" type="button" role="menuitem" id="v2DeleteBtn" hidden>{{t "js.companion.rig_studio.drawer.delete_clip"}}</button>
+    </div>
+    <div class="rs-pop" id="v2MetaPop" role="dialog" aria-label="{{t "js.companion.rig_studio.author.metadata"}}" hidden>
+      <label class="rs-pop-t" for="v2DescInp">{{t "js.companion.rig_studio.author.description"}}</label>
+      <input class="rs-inp" id="v2DescInp" type="text" maxlength="120">
+      <label class="rs-row-sw"><span>{{t "js.companion.rig_studio.author.expose"}}</span><input type="checkbox" id="v2ExposeChk"></label>
+    </div>
+    <div class="rs-pop rs-pop-wide rs-pop-source" id="v2SourcePop" role="dialog" aria-label="{{t "js.companion.rig_studio.author.json_source"}}" hidden>
+      <textarea class="rsa-json" id="v2SourceArea" spellcheck="false" aria-label="{{t "js.companion.rig_studio.author.json_source"}}"></textarea>
+      <div class="rs-pop-foot">
+        <button class="rs-btn rs-accent" id="v2SourceApply" type="button">{{t "js.companion.rig_studio.author.validate_apply"}}</button>
+      </div>
+    </div>
+    <div class="rs-pop" id="popClip" role="menu" aria-label="{{t "js.companion.rig_studio.drawer.clip_actions"}}" hidden>
+      <button class="rs-mi" type="button" role="menuitem" id="popClipConvert">{{t "js.companion.rig_studio.convert_v1_short"}}</button>
+      <div class="rs-pop-div" id="popClipDiv" aria-hidden="true"></div>
+      <button class="rs-mi rs-danger" type="button" role="menuitem" id="popClipDelete">{{t "js.companion.rig_studio.drawer.delete_clip"}}</button>
     </div>
   </div>
 

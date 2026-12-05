@@ -197,17 +197,19 @@ async function saveShot(page, name) {
     await studioPage.locator('#railScroll input.rs-inp').fill('wave_qa');
     await studioPage.locator('#railScroll input.rs-inp').press('Enter');
     await studioPage.waitForFunction(() => window.WsRigStudio.getState().selectedKey === 'wave_qa');
+    await studioPage.locator('#btnDrawerMore').click();
     await studioPage.locator('#v2SourceBtn').click();
     await studioPage.locator('#v2SourceArea').fill(JSON.stringify({
       schema: 'ws-companion-clip/v2', key: 'wave_qa', dur: 2,
       steps: [['at', 0], ['expr', 'happy', 0.7], ['at', 1], ['expr', 'happy', 0.2]]
     }));
     await studioPage.locator('#v2SourceApply').click();
+    await studioPage.locator('#btnDrawerMore').click();
     await studioPage.locator('#v2MetaBtn').click();
     await studioPage.locator('#v2DescInp').fill('Cheerful wave QA');
     await studioPage.locator('#v2DescInp').dispatchEvent('change');
     await studioPage.locator('#v2ExposeChk').check();
-    await studioPage.locator('#v2MetaBtn').click();
+    await studioPage.keyboard.press('Escape');
     await studioPage.evaluate(() => window.WsRigStudio.saveAllDirty());
     assert.equal(await studioPage.evaluate(() => window.WsRigStudio.getState().dirtyCount), 0);
     const saved = await studioPage.evaluate(async () => {

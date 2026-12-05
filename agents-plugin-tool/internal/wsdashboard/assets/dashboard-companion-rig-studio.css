@@ -306,20 +306,6 @@ html, body {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .rs-deck-dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--rs-warn); flex: 0 0 6px; }
-.rs-deck-act {
-  padding: 2px 6px; border-radius: 5px; border: 0;
-  background: var(--rs-accent-bg); color: var(--rs-accent);
-  font: 600 10px/1.2 var(--rs-sans); cursor: pointer; flex: 0 0 auto;
-}
-.rs-deck-act:hover { background: var(--rs-accent); color: var(--wb-primary-fg, #ffffff); }
-.rs-deck-del {
-  width: 20px; height: 20px; padding: 0; border-radius: 5px; border: 0;
-  background: transparent; color: var(--rs-fg3); cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
-}
-.rs-deck-del:hover { background: var(--rs-err-bg); color: var(--rs-err); }
-.rs-deck-item.rs-roadmap { opacity: .55; cursor: default; }
-.rs-deck-item.rs-roadmap:hover { background: var(--rs-well); }
 .rs-deck-empty { padding: 8px 6px; font-size: 11px; color: var(--rs-fg3); }
 
 /* Format Badges */
@@ -460,62 +446,7 @@ html[data-theme="light"] .rs-pip-body { border-color: rgba(244, 244, 240, .9); }
 .rs-drawer.rs-drawer-expanded {
   flex: 0 0 46vh; height: 46vh;
 }
-.rs-drawer-bar {
-  flex: 0 0 auto;
-  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
-  padding: 5px 8px; min-height: 36px;
-  border-bottom: 1px solid var(--rs-hair);
-}
-.rs-drawer-bar .rs-tbtn { height: 26px; padding: 0 7px; font-size: 11px; }
-.rs-drawer-bar .rs-tbtn-icon { width: 26px; padding: 0; }
-.rs-drawer-tabs button { padding: 0 7px; }
-.rs-drawer-transport, .rs-drawer-v2-tools {
-  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
-}
-.rs-drawer[data-drawer-mode="calibration"] .rs-drawer-transport,
-.rs-drawer[data-drawer-mode="sm"] .rs-drawer-transport,
-.rs-drawer[data-drawer-mode="calibration"] .rs-drawer-v2-tools,
-.rs-drawer[data-drawer-mode="sm"] .rs-drawer-v2-tools,
-.rs-drawer[data-drawer-mode="timeline-v1"] .rs-drawer-v2-tools {
-  display: none;
-}
-
-.rs-play {
-  width: 28px; height: 28px; border-radius: 8px; border: 0;
-  background: var(--rs-accent); color: var(--wb-primary-fg, #ffffff);
-  font-size: 12px; font-weight: 700; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.rs-play:disabled { opacity: .4; cursor: default; }
-.rs-tl-time { font: 500 11px/1 var(--rs-mono); color: var(--rs-fg2); white-space: nowrap; }
-.rs-tl-time b { color: var(--rs-fg); font-weight: 600; }
-.rs-speed-pill {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 0 6px; height: 26px; border-radius: 7px;
-  background: var(--rs-well); font-size: 11px; color: var(--rs-fg2);
-}
-.rs-speed-lbl {
-  position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip-path: inset(50%); white-space: nowrap;
-}
-.rs-speed-pill input[type="range"] { width: 44px; accent-color: var(--rs-accent); }
 .rs-mono { font-family: var(--rs-mono); font-size: 11px; }
-
-.rs-expose-pill.rs-exposed { background: var(--rs-ok-bg); color: var(--rs-ok); }
-
-/* Popovers inside drawer bar */
-.rs-pop-anchor { position: relative; }
-.rs-popover {
-  position: fixed; z-index: 70;
-  width: 260px; padding: 10px; border-radius: var(--rs-radius-sm);
-  background: var(--rs-panel); border: 1px solid var(--rs-hair);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, .48);
-  display: flex; flex-direction: column; gap: 8px;
-}
-.rs-popover-wide { width: min(440px, 86vw); }
-.rs-pop-lbl { font: 600 11px/1 var(--rs-sans); color: var(--rs-fg2); }
-.rs-pop-chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--rs-fg); cursor: pointer; }
-.rs-pop-foot { display: flex; justify-content: flex-end; gap: 6px; }
 
 .rs-drawer-body {
   flex: 1 1 auto; min-height: 0;
@@ -535,8 +466,6 @@ html[data-theme="light"] .rs-pip-body { border-color: rgba(244, 244, 240, .9); }
   position: absolute; top: 2px; transform: translateX(-50%);
   font: 500 9px/1 var(--rs-mono); color: var(--rs-fg3);
 }
-.rs-tick:first-child { transform: translateX(0); left: 4px !important; }
-.rs-tick:last-child { transform: translateX(calc(-100% - 4px)); }
 .rs-lane { position: absolute; top: 18px; left: 0; right: 0; bottom: 0; }
 .rs-kfc {
   position: absolute; height: 18px; padding: 0 6px; border: 0; border-radius: 5px;

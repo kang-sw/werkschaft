@@ -144,3 +144,76 @@ html[data-theme="light"], .rs-app[data-theme="light"] {
 .rs-chips button.rs-on { background: var(--wb-tint); color: var(--wb-primary); }
 .rs-pop .rs-seg { margin: 2px 0 4px; }
 .rs-pop .rs-pack-menu-list { max-height: 220px; overflow: auto; }
+.rs-mi[aria-checked="true"], .rs-mi.rs-exposed { color: var(--wb-primary); }
+.rs-mi.rs-danger:hover:not(:disabled), .rs-ib.rs-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--rs-err) 16%, transparent); color: var(--rs-err); }
+.rs-btn.rs-accent { background: var(--wb-tint); color: var(--wb-primary); font-weight: 600; }
+.rs-btn.rs-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 26%, var(--wb-card)); }
+.rs-btn.rs-tog.rs-on, .rs-btn.rs-tog[aria-pressed="true"] { background: var(--wb-tint); color: var(--wb-primary); }
+.rs-pop.rs-pop-source { width: min(440px, calc(100vw - 32px)); max-width: none; }
+.rs-pop-source textarea {
+  width: 100%; min-height: 220px; resize: vertical; border: 0; border-radius: 8px; padding: 8px;
+  background: var(--wb-well); color: var(--wb-fg); font: 11.5px/1.45 var(--wb-mono);
+}
+.rs-pop-foot { display: flex; justify-content: flex-end; gap: 6px; padding-top: 8px; }
+.rs-pop .rs-inp {
+  width: 100%; height: 28px; border: 0; border-radius: 8px; padding: 0 8px; margin: 2px 0 4px;
+  background: var(--wb-well); color: var(--wb-fg); font: inherit;
+}
+
+/* Timeline drawer header: the viewport toolbar's 40px single row. */
+.rs-drawer-bar {
+  height: 40px; flex: 0 0 40px; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+  padding: 0 8px; container-type: inline-size; overflow: hidden;
+}
+.rs-drawer-bar .rs-grow { flex: 1 1 0; min-width: 0; }
+/* The mode tabs are the only shrinkable item: a narrow drawer ellipsizes tab labels
+ * instead of pushing Key/Lock/⋯ out of the row. */
+.rs-drawer-bar .rs-drawer-tabs { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.rs-drawer-bar .rs-drawer-tabs button { flex: 0 1 auto; min-width: 24px; overflow: hidden; text-overflow: ellipsis; }
+.rs-drawer-transport { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.rs-ib.rs-play { border-radius: 50%; background: var(--wb-primary); color: var(--wb-primary-fg); font-size: 12px; }
+.rs-ib.rs-play:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 85%, var(--wb-fg)); }
+.rs-tl-time {
+  min-width: 84px; text-align: center; white-space: nowrap;
+  font: 12.5px/1 var(--wb-mono); color: var(--wb-muted-fg); font-variant-numeric: tabular-nums;
+}
+.rs-tl-time b { color: var(--wb-fg); font-weight: 600; }
+@container (max-width: 700px) {
+  .rs-drawer-bar .rs-lbl, .rs-drawer-bar kbd { display: none; }
+  .rs-drawer-bar .rs-seg button { padding: 0 8px; }
+}
+@container (max-width: 520px) {
+  .rs-drawer-bar { gap: 2px; padding: 0 4px; }
+  .rs-drawer-bar .rs-seg button, .rs-drawer-bar .rs-btn { padding: 0 6px; }
+  .rs-tl-time { min-width: 0; font-size: 11.5px; }
+}
+
+/* Track inset: ruler ticks, keyframe markers and the playhead share one lane box,
+ * leaving room for edge labels (mirrors STUDIO_TRACK_INSET_PX in authoring-timeline.ts). */
+.rs-track { --rs-track-inset: 44px; }
+.rs-track .rs-ruler, .rs-track .rs-lane { left: var(--rs-track-inset); right: var(--rs-track-inset); }
+.rs-track .rs-ruler { border-bottom: 0; }
+.rs-track .rs-tick { padding-left: 0; }
+.rs-track .rs-kfc { max-width: calc(2 * var(--rs-track-inset)); }
+
+/* Inspector sections */
+.rs-insp-sec { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: var(--rs-shell); }
+html[data-theme="light"] .rs-insp-sec { background: var(--wb-muted); }
+.rs-insp-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.rs-sec-t { color: var(--wb-dim); font: 800 11px/1.3 var(--wb-sans); letter-spacing: .04em; text-transform: uppercase; }
+.rs-lock-badge {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px;
+  background: var(--wb-wash); color: var(--wb-muted-fg); font: 600 11px/1.5 var(--wb-sans);
+}
+.rs-lock-badge.rs-locked { background: color-mix(in srgb, var(--rs-warn) 16%, transparent); color: var(--rs-warn); }
+.rs-insp-empty { color: var(--wb-dim); font-size: 12px; }
+.rsa-kf-nav { display: flex; align-items: center; gap: 6px; }
+.rsa-kf-nav input[type="number"] { flex: 1 1 auto; width: auto; }
+.rsa-kf-acts { display: flex; align-items: center; gap: 4px; }
+.rsa-kf-acts .rs-btn { padding: 0 8px; background: var(--wb-wash); font-size: 12px; }
+.rsa-kf-acts .rs-btn:hover:not(:disabled) { background: var(--wb-muted); }
+.rsa-kf-acts .rs-danger { margin-left: auto; }
+
+/* Deck row ⋯: revealed on hover like the mockup's clip rows. */
+.rs-deck-more { width: 22px; height: 22px; opacity: 0; }
+.rs-deck-item:hover .rs-deck-more, .rs-deck-more:focus-visible, .rs-deck-more[aria-expanded="true"] { opacity: 1; }

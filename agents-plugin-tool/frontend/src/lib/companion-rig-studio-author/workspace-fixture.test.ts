@@ -128,6 +128,7 @@ export async function fixture() {
   };
   const timers = new Map<number, () => void>(); let timer = 0;
   const doc = { body: new Element("body"), activeElement: null as Element | null, getElementById: node, createElement: (tag: string) => new Element(tag),
+    createElementNS: (_ns: string, tag: string) => new Element(tag),
     querySelectorAll: (selector: string) => allNodes().filter(element => element.matches(selector)),
     querySelector: (selector: string) => allNodes().find(element => element.matches(selector)) ?? null,
     addEventListener() {}, removeEventListener() {} };

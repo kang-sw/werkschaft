@@ -85,8 +85,6 @@
     btnPlay: byId("btnPlay"),
     btnLoop: byId("btnLoop"),
     tlTime: byId("tlTime"),
-    pSpeed: byId("pSpeed"),
-    vSpeed: byId("vSpeed"),
     track: byId("track"),
     ruler: byId("ruler"),
     lane: byId("lane"),
@@ -837,14 +835,12 @@
     }
   });
 
-  ui.pSpeed?.addEventListener("input", () => {
-    state.speed = clamp(Number(ui.pSpeed.value) || 1, 0.25, 2.0);
-    if (ui.vSpeed) ui.vSpeed.textContent = state.speed.toFixed(2).replace(/0$/, "") + "×";
-  });
-
+  // The lane is inset inside the track so endpoint markers never clip; seek maps
+  // against the lane, the same box ticks, markers, and the playhead use.
   function scrubToClientX(clientX) {
-    if (!ui.track) return;
-    const rect = ui.track.getBoundingClientRect();
+    const box = ui.lane || ui.track;
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
     const ratio = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
     const dur = getItemDuration(getSelectedItem());
     state.playTime = ratio * dur;
