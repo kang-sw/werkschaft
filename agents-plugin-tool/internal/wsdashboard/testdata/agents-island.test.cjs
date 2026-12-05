@@ -5,7 +5,10 @@ const { readAssetSource } = require('./asset-source.cjs');
 const phaseSrc = readAssetSource('wsdashboard', 'dashboard-animation.js');
 const hudSrc = readAssetSource('wsdashboard', 'dashboard-hud.js');
 const compSrc = readAssetSource('wsdashboard', 'dashboard.js');
-const code = phaseSrc + '\n' + hudSrc + '\n' + compSrc.slice(compSrc.indexOf('  // --- agents island'), compSrc.indexOf('  function interruptTurn()'));
+const start = compSrc.indexOf('  // --- agents island');
+const end = compSrc.indexOf('  function interruptTurn(', start);
+assert(start >= 0 && end > start, 'agents island slice markers missing');
+const code = phaseSrc + '\n' + hudSrc + '\n' + compSrc.slice(start, end);
 assert(code.includes('function hudProject(') && code.includes('function agProject()'));
 // The contract runs twice: without a ResizeObserver (every update measures, the
 // fallback) and with one (an update reads no layout; the observer measures).

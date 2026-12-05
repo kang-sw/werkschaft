@@ -1,3 +1,26 @@
+  var compactAgentStateKey = "";
+  // Both head and convlive swaps feed this relay; no timer or DOM observer.
+  function compactRelayAgentState() {
+    if (!(typeof compact !== "undefined" && compact && window.parent && window.parent !== window)) return;
+    if (typeof hostedPage !== "undefined" && !hostedPage && !(typeof handedPage !== "undefined" && handedPage)) return;
+    var st = typeof lead !== "undefined" && lead ? lead.st : null;
+    var gone = !!(typeof lead !== "undefined" && lead && lead.gone);
+    var running = !!((st && st.status === "running") || (typeof leadWorking === "function" && leadWorking()));
+    var headEl = doc.querySelector("#r-head .tph-id[data-process-running]");
+    var status = st ? String(st.status || "") : gone ? "closed" : running ? "running" : "idle";
+    var process = st ? !!st.process : headEl ? headEl.getAttribute("data-process-running") === "1" : running;
+    if (status === "closed" || status === "handed_off") { running = false; process = false; }
+    var payload = {
+      wsCompanionCompact: "agent-state", rid: String(rid || ""), status: status,
+      process: process, running: running,
+      canControl: st ? !!st.can_control : !!(root && root.hasAttribute("data-can-edit-settings")),
+      safeStop: st ? !!st.safe_stop : false
+    };
+    var key = JSON.stringify(payload);
+    if (key === compactAgentStateKey) return;
+    compactAgentStateKey = key;
+    window.parent.postMessage(payload, location.origin);
+  }
   // leadGone reports a state with no process to control: closed for good,
   // or handed to a terminal.
   function leadGone(st) { return !st || st.status === "closed" || st.status === "handed_off"; }
@@ -198,6 +221,7 @@
   // their place. While the box shows anything, the conversation's own
   // permission line (the same wait, as text) is hidden.
   function leadDraw() {
+    compactRelayAgentState();
     var st = lead.st, box = $("apbox");
     composerSync(st);
     if (rp.P && rp.kind === "sess") {
@@ -433,6 +457,7 @@
   // leadSwapped runs after an update of a region the state follows.
   function leadSwapped(name) {
     if (name === "head") {
+      compactRelayAgentState();
       document.querySelectorAll("[data-child-close]").forEach(function (b) {
         if (subagentClosing[b.getAttribute("data-reply-id")] === "closed") markChildCloseButton(b);
       });
@@ -625,6 +650,7 @@
     window.addEventListener("resize", composerPlacePop);
   }
   if (typeof onSessionReset === "function") onSessionReset(function () {
+    compactAgentStateKey = "";
     composerPop.busy = false;
     composerClosePop(false);
     var apbox = $("apbox");

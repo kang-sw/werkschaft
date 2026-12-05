@@ -272,13 +272,22 @@
       <div class="rsa-resize" id="studioChatResize" role="separator" aria-orientation="vertical" aria-label="{{t "js.companion.rig_studio.author.chat_resize"}}"></div>
       <div class="rsa-chat-head">
         <span class="rsa-chat-title">{{t "js.companion.rig_studio.author.agent"}}</span>
-        <span class="rsa-status" id="studioAgentStatus">{{t "js.companion.rig_studio.author.status_connecting"}}</span>
+        <span class="rsa-status" id="studioAgentStatus" data-state="connecting" role="status">{{t "js.companion.rig_studio.author.status_connecting"}}</span>
+        <div class="rsa-chat-actions">
+          <button class="rsa-agent-btn" id="studioAgentInterrupt" type="button" hidden title="{{t "js.companion.rig_studio.author.interrupt"}}" aria-label="{{t "js.companion.rig_studio.author.interrupt"}}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4v12M13 4v12"/></svg></button>
+          <button class="rsa-agent-btn" id="studioAgentStop" type="button" hidden title="{{t "js.companion.rig_studio.author.stop_process"}}" aria-label="{{t "js.companion.rig_studio.author.stop_process"}}"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1"/></svg></button>
+          <button class="rsa-agent-btn rsa-agent-danger" id="studioAgentClose" type="button" hidden title="{{t "js.companion.rig_studio.author.close_session"}}" aria-label="{{t "js.companion.rig_studio.author.close_session"}}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg><span class="rsa-agent-armed" id="studioAgentCloseArmed" hidden aria-hidden="true">!</span></button>
+        </div>
         <button class="rs-tbtn rs-tbtn-icon" id="studioChatCollapse" type="button" title="{{t "js.companion.rig_studio.author.chat_collapse"}}" aria-label="{{t "js.companion.rig_studio.author.chat_collapse"}}">▸</button>
       </div>
       <details class="rsa-ambient">
         <summary>{{t "js.companion.rig_studio.author.live_context"}}</summary>
         <div class="rsa-ambient-body" id="studioAmbient">{{t "js.companion.rig_studio.author.no_clip"}}</div>
       </details>
+      <div class="rsa-agent-closed" id="studioAgentClosed" hidden>
+        <p>{{t "js.companion.rig_studio.author.closed_notice"}}</p>
+        <button class="rs-tbtn rs-primary" id="studioAgentRestart" type="button">{{t "js.companion.rig_studio.author.start_session"}}</button>
+      </div>
       <iframe class="rsa-chat-frame" id="studioChat" title="{{t "js.companion.rig_studio.author.chat_frame"}}"></iframe>
     </aside>
   </div>

@@ -216,6 +216,11 @@ func (s *companionState) current() companionConfigSnapshot {
 	return companionConfigSnapshot{config: CompanionConfig{Level: CompanionLevelOff, Director: "rules", Pack: "", Preset: "werkschaft-d1", StageScene: "off", WindowMode: "bottom", MessengerTheme: "default", StageSceneTod: "auto", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20}}
 }
 
+// CompanionConfig returns the current global companion configuration from RAM.
+func (d *Daemon) CompanionConfig() CompanionConfig {
+	return d.companion.current().config
+}
+
 // refreshCompanion reads the persisted global layer after a write or at daemon
 // startup. Locking the reload keeps simultaneous notifications from publishing
 // an earlier read after a newer one. Shells read the published snapshot in RAM.
@@ -237,6 +242,7 @@ func (d *Daemon) refreshCompanion() error {
 		s.reloadMu.Unlock()
 		return err
 	}
+	levelOff := hadPrev && previous.config.MessengerActive() && !config.MessengerActive()
 	personaChanged := false
 	if config != previous.config {
 		s.snapshot.Store(&companionConfigSnapshot{config: config, wake: make(chan struct{})})
@@ -257,10 +263,32 @@ func (d *Daemon) refreshCompanion() error {
 		}
 	}
 	s.reloadMu.Unlock()
-	if personaChanged {
+	if levelOff {
+		d.notifyCompanionLevelOff()
+	}
+	if personaChanged && config.MessengerActive() {
 		d.notifyCompanionPersonaChanged()
 	}
 	return nil
+}
+
+// SetCompanionLevelOff installs a non-blocking hook for disabling Messenger.
+// Nil removes it. Hooks run after the config reload lock is released.
+func (d *Daemon) SetCompanionLevelOff(fn func()) {
+	if d == nil {
+		return
+	}
+	if fn == nil {
+		d.companionLevelOffHook.Store(nil)
+		return
+	}
+	d.companionLevelOffHook.Store(&fn)
+}
+
+func (d *Daemon) notifyCompanionLevelOff() {
+	if fn := d.companionLevelOffHook.Load(); fn != nil && *fn != nil {
+		(*fn)()
+	}
 }
 
 // CompanionConfigHost accepts a hosted MCP server's notification in process.

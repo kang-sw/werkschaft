@@ -21,6 +21,7 @@
     return (c && c.getAttribute("data-turn")) || "";
   }
   function syncBadge() {
+    compactRelayAgentState();
     // The session page's badge opens the agents island's full view, so it shows there
     // whether or not the session is live and anything runs.
     var popover = !!$("agpop");
@@ -563,18 +564,35 @@
   }
   if (typeof onSessionReset === "function") onSessionReset(agReset);
   if (typeof onSessionBoot === "function") onSessionBoot(agSwapped);
-  function interruptTurn() {
-    if (interrupting) return;
+  function interruptTurn(done) {
+    if (interrupting) { if (done) done(true, "", true); return; }
     interrupting = true;
     interruptedTurn = leadTurn();
     syncBadge();
     post("interrupt", {}, function (ok, res) {
-      if (!ok) { interrupting = false; syncBadge(); noteWarn(wsT("js.interrupt.fail", res)); return; }
-      var list = res.held || [];
-      if (!list.length) { noteOk(wsT("js.interrupt.ok")); return; }
-      restoreHeld(list);
-      noteOk(wsT("js.interrupt.restored"));
-      ctext.focus();
+      try {
+        if (!ok) { interrupting = false; syncBadge(); noteWarn(wsT("js.interrupt.fail", res)); return; }
+        var list = res.held || [];
+        if (!list.length) { noteOk(wsT("js.interrupt.ok")); return; }
+        restoreHeld(list);
+        noteOk(wsT("js.interrupt.restored"));
+        ctext.focus();
+      } finally {
+        if (done) done(ok, ok ? "" : String(res || wsT("js.interrupt.fail", "")));
+      }
+    });
+  }
+  if (typeof compact !== "undefined" && compact && window.parent && window.parent !== window) {
+    window.addEventListener("message", function (e) {
+      if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.wsCompanionCompact !== "interrupt") return;
+      function completed(ok, error, pending) {
+        var result = { wsCompanionCompact: "interrupt-result", rid: String(rid || ""), ok: !!ok, error: error || "" };
+        if (pending) result.pending = true;
+        window.parent.postMessage(result, location.origin);
+        compactRelayAgentState();
+      }
+      if (!interrupting && (!liveMode || !leadWorking())) { completed(true, ""); return; }
+      interruptTurn(completed);
     });
   }
   // steerHeld promotes a held message to steering: the session receives it

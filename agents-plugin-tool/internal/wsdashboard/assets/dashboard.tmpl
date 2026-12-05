@@ -116,7 +116,7 @@ against placeholders (railph, data-frame) and hand their head to the shell.
 Before first paint the inline rail.js marks pass restores state and removes
 data-premark to reveal the rows. */}}
 {{define "shell"}}<!DOCTYPE html>
-<html data-mode="shell" data-shell="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
+<html{{if .Agents}} data-agents="1"{{else}} data-agents="0"{{end}} data-mode="shell" data-shell="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="ws-unified-titlebar" content="1"><script>{{.Assets.CaptureScript}}</script>{{template "appearance-fonts" .}}{{firstPaint}}{{pwa .Theme}}
 <title>{{.Title}}</title>
 <style>{{.Assets.WhiteboardCSS}}</style>

@@ -318,13 +318,15 @@ type NudgeBody struct {
 // endpoint file.
 type Daemon struct {
 	// bootID is immutable after startup; package tests may supply a fixed identity.
-	bootID                 string
-	gitReads               gitReadCache
-	remoteBridge           atomic.Pointer[wsremote.Bridge]
-	remoteConnID           atomic.Uint64
-	companionPacks         CompanionPackStore
-	companionStudio        companionStudioState
-	companionStudioSession atomic.Pointer[func(string, string) (CompanionStudioSession, error)]
+	bootID                  string
+	gitReads                gitReadCache
+	remoteBridge            atomic.Pointer[wsremote.Bridge]
+	remoteConnID            atomic.Uint64
+	companionPacks          CompanionPackStore
+	companionStudio         companionStudioState
+	companionStudioStopHook atomic.Pointer[func(replyID string)]
+	studioStopGrace         time.Duration
+	companionStudioSession  atomic.Pointer[func(string, string) (CompanionStudioSession, error)]
 	// companionFetch downloads pack sources, only on a user's click.
 	companionFetch companionFetcher
 	// companionSources holds the last fetched source zip for its install.
@@ -453,13 +455,21 @@ type Daemon struct {
 	// companionBrain, when bound by cmd/ws-mcp, lazily ensures/attaches the
 	// Mobile Full Lead Brain session (companion_brain_route.go).
 	companionBrain atomic.Pointer[func() (CompanionBrainInfo, error)]
+	// companionBrainReplyMu serializes SetCompanionBrainReplyID and
+	// ClearCompanionBrainReplyIDIf across pointer publication, director reset,
+	// and unread reset so an interleaved clear cannot clobber a newer Brain.
+	companionBrainReplyMu sync.Mutex
 	// companionBrainReplyID holds the active Brain replyID atomically for
 	// lock-free Puppeteer direct observation (companion_director.go).
 	companionBrainReplyID atomic.Pointer[string]
+	// companionBrainReplyAfterStore is a nil-in-production test hook invoked
+	// under companionBrainReplyMu right after updating companionBrainReplyID.
+	companionBrainReplyAfterStore func(next string)
 	// companionPersonaHook is notified (non-blocking) whenever a Soul
 	// persona/preset/import write, persona approval, or companion config change
 	// may alter the Brain's resolved persona head (SetCompanionPersonaChanged).
-	companionPersonaHook atomic.Pointer[func()]
+	companionPersonaHook  atomic.Pointer[func()]
+	companionLevelOffHook atomic.Pointer[func()]
 	// companionPuppeteerTier, when bound by cmd/ws-mcp, resolves Puppeteer's
 	// harness/model/effort/provider from dashboard.companion_body_tier.
 	companionPuppeteerTier atomic.Pointer[func() (CompanionPuppeteerTier, error)]

@@ -17,6 +17,12 @@
   }
 
   const ICONS = {
+    interrupt: [
+      { tag: "circle", attrs: { cx: "12", cy: "12", r: "9" } },
+      { tag: "path", attrs: { d: "M9 8v8M15 8v8" } }
+    ],
+    stopProcess: [{ tag: "path", attrs: { d: "M12 2v10M6.3 5.7a9 9 0 1 0 11.4 0" } }],
+    resetSession: [{ tag: "path", attrs: { d: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" } }],
     pin: [
       { tag: "path", attrs: { d: "M12 17v5" } },
       { tag: "path", attrs: { d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 1-1V4a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1z" } }

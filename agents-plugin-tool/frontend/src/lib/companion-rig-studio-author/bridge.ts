@@ -72,6 +72,7 @@ export interface StudioBridge {
     calibrationDirty: boolean;
     inspectorTab?: string;
     boot: {
+      agents?: boolean;
       stdRefs?: string[];
       packId?: string;
       initialTab?: string;

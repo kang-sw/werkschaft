@@ -1804,3 +1804,242 @@ test('queued compact shown and focus messages cannot revive a closed messenger',
   ctx.compact = true; delete ctx.window.parent.WsCompanionMessenger;
   assert.equal(ctx.shCompactHostClosed(), false, 'standalone compact frames need no messenger host');
 });
+
+
+const settleMessenger = () => new Promise(resolve => setImmediate(resolve));
+
+function lifecycleHarness({ iframe = true, confirm, state = {}, request, agents } = {}) {
+  const listeners = {}, timers = new Map(), posted = [], calls = [];
+  let nextTimer = 0, nextRid = "brain-one";
+  const doc = {
+    documentElement: { getAttribute: () => agents ?? null },
+    body: null,
+    createElement(tag) {
+      const el = makeFakeElement(tag, doc);
+      if (tag === "iframe" && iframe) el.contentWindow = { postMessage(payload, origin) { posted.push({ payload, origin }); } };
+      return el;
+    },
+    createElementNS: (_, tag) => makeFakeElement(tag, doc),
+    addEventListener() {}
+  };
+  doc.body = makeFakeElement("body", doc);
+  const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
+  const { M, context } = loadCompanionWithMessenger({
+    document: doc,
+    setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    window: {
+      location: { origin: "http://localhost:1234" }, wsConfirm: confirm,
+      addEventListener(type, fn, options) {
+        (listeners[type] ||= []).push(fn);
+        options?.signal?.addEventListener("abort", () => { listeners[type] = listeners[type].filter(f => f !== fn); });
+      }
+    }
+  });
+  M.mount({ document: doc, openSettings() {}, fetch: async (url, init) => {
+    calls.push({ url, init });
+    const custom = request && await request(url, init, response);
+    if (custom) return custom;
+    if (url === "/api/companion/brain") return response({ ready: true, replyId: nextRid });
+    if (url.endsWith("/stop")) return response({ id: nextRid, status: "idle", process: false, can_control: true });
+    if (url.endsWith("/close")) return response({ id: nextRid, status: "closed", process: false, can_control: true });
+    if (url.endsWith("/interrupt")) return response({ id: nextRid, status: "idle", process: true, can_control: true, returned: ["<ws:user>envelope</ws:user>"] });
+    return response({ id: nextRid, status: "running", process: true, can_control: true, safe_stop: false, ...state });
+  } });
+  const popup = doc.body.children.find(el => el.id === "companion-messenger");
+  const find = cls => popup.all().find(el => el.classList?.contains(cls));
+  const button = name => popup.all().find(el => el.dataset?.action === name);
+  const frame = () => find("ws-cm-brain-wrap").children.find(el => !el.removed);
+  const dispatch = (type, data) => (listeners[type] || []).forEach(fn => fn(data));
+  const message = (data, extra = {}) => dispatch("message", { origin: "http://localhost:1234", source: frame()?.contentWindow, data: { rid: nextRid, ...data }, ...extra });
+  return { M, context, timers, calls, posted, popup, find, button, frame, message, dispatch,
+    click: name => button(name).dispatchEvent({ type: "click" }),
+    setRid: rid => { nextRid = rid; },
+    fireTimer(ms) { const [id, timer] = [...timers].find(([, v]) => v.ms === ms) || []; assert.ok(timer, `timer ${ms}`); timers.delete(id); timer.fn(); }
+  };
+}
+
+test("Messenger process badge stays separate from persona presence and gates every authority/terminal state", async () => {
+  const h = lifecycleHarness();
+  assert.equal(h.find("ws-cm-proc-badge").hidden, true);
+  h.M.open(); await settleMessenger();
+  h.M.applySnapshot(snapshotWith([], { seq: 2, state: "phone_active" }));
+  const persona = h.find("ws-cm-status-dot");
+  assert.equal(persona.dataset.state, "phone");
+  for (const [status, process, running, canControl, label, actions] of [
+    ["running", true, true, true, "running", [false, false, false]],
+    ["idle", true, false, true, "idle", [true, false, false]],
+    ["idle", false, false, true, "stopped", [true, true, false]],
+    ["running", true, true, false, "running", [false, true, true]],
+    ["closed", true, true, true, "closed", [true, true, true]],
+    ["handed_off", true, true, true, "handed-off", [true, true, true]]
+  ]) {
+    h.message({ wsCompanionCompact: "agent-state", status, process, running, canControl });
+    assert.equal(h.find("ws-cm-proc-badge").dataset.procState, label);
+    assert.equal(h.find("ws-cm-proc-badge").hidden, false);
+    assert.deepEqual(["interrupt-brain", "stop-brain", "close-brain"].map(a => h.button(a).hidden), actions);
+    assert.equal(persona.dataset.state, "phone", "process updates never write persona presence");
+  }
+  h.M.dispose();
+  assert.equal(h.timers.size, 0);
+});
+
+test("Messenger delegates Interrupt, validates source/origin/rid, and clears bounded busy state on result, idle, timeout and dispose", async () => {
+  const h = lifecycleHarness(); h.M.open(); await settleMessenger();
+  const running = { wsCompanionCompact: "agent-state", status: "running", process: true, running: true, canControl: true };
+  assert.equal(h.timers.size, 0, "no idle timers");
+  h.click("interrupt-brain");
+  assert.equal(h.button("stop-brain").disabled, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.posted.at(-1))), { payload: { wsCompanionCompact: "interrupt" }, origin: "http://localhost:1234" });
+  for (const extra of [{ origin: "https://other" }, { source: {} }, { data: { wsCompanionCompact: "interrupt-result", rid: "old", ok: true } }]) {
+    h.message({ wsCompanionCompact: "interrupt-result", ok: true }, extra);
+    assert.equal(h.button("interrupt-brain").disabled, true);
+  }
+  h.message({ wsCompanionCompact: "interrupt-result", ok: true, pending: true });
+  assert.equal(h.button("interrupt-brain").disabled, false);
+  assert.equal(h.timers.size, 0);
+  h.click("interrupt-brain");
+  h.message({ ...running, status: "idle", running: false });
+  assert.equal(h.button("close-brain").disabled, false);
+  assert.equal(h.timers.size, 0);
+  h.message(running); h.click("interrupt-brain");
+  h.message({ wsCompanionCompact: "interrupt-result", ok: false, error: "Interrupt refused" });
+  assert.equal(h.find("ws-cm-action-error").textContent, "Interrupt refused");
+  h.click("interrupt-brain"); h.fireTimer(10000);
+  assert.equal(h.button("interrupt-brain").disabled, false);
+  assert.match(h.find("ws-cm-action-error").textContent, /did not respond/);
+  await settleMessenger();
+  h.click("interrupt-brain"); h.M.dispose();
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.calls.some(c => c.url.endsWith("/interrupt")), false);
+});
+
+test("Messenger no-frame Interrupt fallback uses agent route; Stop retains the iframe and history", async () => {
+  const fallback = lifecycleHarness({ iframe: false }); fallback.M.open(); await settleMessenger();
+  fallback.click("interrupt-brain"); await settleMessenger();
+  const call = fallback.calls.find(c => c.url === "/agents/brain-one/interrupt");
+  assert.equal(call.init.body, "{}"); assert.equal(call.init.method, "POST");
+  assert.equal(fallback.button("close-brain").disabled, false);
+  assert.equal(fallback.find("ws-cm-proc-badge").dataset.procState, "idle");
+  fallback.M.dispose();
+  const h = lifecycleHarness(); h.M.open(); await settleMessenger();
+  const frame = h.frame(); h.click("stop-brain"); await settleMessenger();
+  assert.equal(h.frame(), frame); assert.equal(frame.removed, undefined);
+  assert.equal(h.find("ws-cm-proc-badge").dataset.procState, "stopped");
+  const stop = h.calls.find(c => c.url.endsWith("/stop"));
+  assert.equal(stop.init.body, "{}"); assert.equal(stop.init.credentials, "same-origin");
+  assert.equal(stop.init.headers["Content-Type"], "application/json");
+  h.M.dispose();
+});
+
+test("Messenger modal Reset cancels without teardown, closes on confirmation, and starts fresh only on CTA or reopening", async () => {
+  let accepted = false; const confirms = [];
+  const h = lifecycleHarness({ confirm: async (message, options) => { confirms.push({ message, options }); return accepted; } });
+  h.M.open(); await settleMessenger(); const frame = h.frame();
+  h.click("close-brain"); await settleMessenger();
+  assert.equal(frame.removed, undefined); assert.equal(h.calls.some(c => c.url.endsWith("/close")), false);
+  assert.equal(confirms[0].options.opener, h.button("close-brain")); assert.equal(confirms[0].options.tone, "danger");
+  accepted = true; h.click("close-brain"); await settleMessenger();
+  assert.equal(frame.removed, true); assert.equal(h.M.getState().brainMode, false); assert.equal(h.M.getState().brainInfo, null);
+  assert.equal(h.find("ws-cm-brain-fallback").hidden, false);
+  assert.match(h.find("ws-cm-brain-fallback-msg").textContent, /Session closed/);
+  assert.equal(h.button("retry-brain").textContent, "Start new session");
+  assert.equal(h.find("ws-cm-proc-badge").hidden, true);
+  assert.equal(h.calls.filter(c => c.url === "/api/companion/brain").length, 1, "no automatic replacement");
+  h.setRid("brain-two"); h.click("retry-brain"); await settleMessenger();
+  assert.equal(h.frame().getAttribute("src"), "/s/brain-two?frame=1&compact=1");
+  h.click("close-brain"); await settleMessenger();
+  h.M.close(); h.setRid("brain-three"); h.M.open(); await settleMessenger();
+  assert.equal(h.frame().getAttribute("src"), "/s/brain-three?frame=1&compact=1");
+  h.M.dispose(); assert.equal(h.timers.size, 0);
+});
+
+test("Messenger inline Reset arms twice and clears on blur, popup close, timeout, handoff and dispose", async () => {
+  const h = lifecycleHarness(); h.M.open(); await settleMessenger();
+  const reset = h.button("close-brain");
+  h.click("close-brain"); assert.equal(reset.hasAttribute("data-armed"), true);
+  reset.dispatchEvent({ type: "blur" }); assert.equal(h.timers.size, 0);
+  h.click("close-brain"); h.dispatch("blur", {}); assert.equal(h.timers.size, 0);
+  h.click("close-brain"); h.fireTimer(3500); assert.equal(reset.hasAttribute("data-armed"), false);
+  h.click("close-brain"); h.M.close(); assert.equal(h.timers.size, 0);
+  h.M.open(); await settleMessenger(); h.click("close-brain");
+  h.setRid("brain-two"); h.M.onBrainChanged({ replyId: "brain-two" }); await settleMessenger();
+  assert.equal(h.timers.size, 0);
+  h.click("close-brain"); h.click("close-brain"); await settleMessenger();
+  assert.equal(h.calls.filter(c => c.url.endsWith("/close")).length, 1);
+  assert.equal(h.find("ws-cm-brain-fallback").hidden, false);
+  h.click("retry-brain"); await settleMessenger(); h.click("close-brain"); h.M.dispose(); assert.equal(h.timers.size, 0);
+});
+
+for (const status of [404, 409]) test(`Messenger action ${status} surfaces error, re-syncs GET and keeps the iframe`, async () => {
+  let fail = false;
+  const h = lifecycleHarness({ request: async (url, init, response) => {
+    if (url.endsWith("/stop")) { fail = true; return response({ error: "State changed" }, status); }
+    if (fail && url === "/agents/brain-one") return status === 404 ? response({}, 404) : response({ id: "brain-one", status: "idle", process: false, can_control: true });
+  } });
+  h.M.open(); await settleMessenger(); const frame = h.frame();
+  h.click("stop-brain"); await settleMessenger();
+  assert.equal(frame.removed, undefined);
+  assert.equal(h.find("ws-cm-action-error").hidden, false);
+  assert.equal(h.find("ws-cm-action-error").textContent, "State changed");
+  assert.equal(h.find("ws-cm-proc-badge").dataset.procState, status === 404 ? "closed" : "stopped");
+  assert.equal(h.calls.filter(c => c.url === "/agents/brain-one").length, 2);
+  assert.equal(h.button("close-brain").disabled, false);
+  h.find("ws-cm-action-error").dispatchEvent({ type: "click" }); assert.equal(h.find("ws-cm-action-error").hidden, true);
+  h.M.dispose();
+});
+
+test("Messenger ignores stale state reads after a live relay, handoff and dispose", async () => {
+  const reads = [];
+  const h = lifecycleHarness({ request: (url, init, response) => {
+    if (/^\/agents\/[^/]+$/.test(url)) return new Promise(resolve => reads.push(data => resolve(response(data))));
+  } });
+  h.M.open(); await settleMessenger();
+  h.message({ wsCompanionCompact: "agent-state", status: "idle", running: false, process: false, canControl: true });
+  reads[0]({ id: "brain-one", status: "running", process: true, can_control: true }); await settleMessenger();
+  assert.equal(h.find("ws-cm-proc-badge").dataset.procState, "stopped");
+  h.setRid("brain-two"); h.M.onBrainChanged({ replyId: "brain-two" });
+  h.setRid("brain-three"); h.M.onBrainChanged({ replyId: "brain-three" });
+  reads[1]({ id: "brain-two", status: "running", process: true, can_control: true }); await settleMessenger();
+  assert.equal(h.find("ws-cm-proc-badge").hidden, true);
+  h.M.dispose(); reads[2]({ id: "brain-three", status: "running", process: true }); await settleMessenger();
+  assert.equal(h.M.isMounted(), false); assert.equal(h.timers.size, 0);
+});
+
+
+test("Messenger clears transport failures without removing chat or retaining a timer", async () => {
+  const h = lifecycleHarness({ request(url) { if (url.endsWith("/stop")) throw new Error("offline"); } });
+  h.M.open(); await settleMessenger(); const frame = h.frame();
+  h.click("stop-brain"); await settleMessenger();
+  assert.equal(frame.removed, undefined); assert.equal(h.button("stop-brain").disabled, false);
+  assert.match(h.find("ws-cm-action-error").textContent, /Could not update/);
+  frame.contentWindow.postMessage = () => { throw new Error("navigated"); };
+  h.click("interrupt-brain"); await settleMessenger();
+  assert.equal(h.button("interrupt-brain").disabled, false); assert.equal(h.timers.size, 0);
+  h.M.dispose();
+});
+
+test("Messenger invalidates a pending Brain handshake on explicit close before starting fresh", async () => {
+  let oldHandshake, handshakes = 0;
+  const h = lifecycleHarness({ confirm: async () => true, request(url, init, response) {
+    if (url === "/api/companion/brain" && ++handshakes === 2) return new Promise(resolve => { oldHandshake = data => resolve(response(data)); });
+  } });
+  h.M.open(); await settleMessenger();
+  h.M.close(); h.M.open();
+  assert.equal(typeof oldHandshake, "function");
+  h.click("close-brain"); await settleMessenger();
+  h.setRid("brain-two"); h.click("retry-brain"); await settleMessenger();
+  assert.equal(h.frame().getAttribute("src"), "/s/brain-two?frame=1&compact=1");
+  oldHandshake({ ready: true, replyId: "brain-one" }); await settleMessenger();
+  assert.equal(h.frame().getAttribute("src"), "/s/brain-two?frame=1&compact=1");
+  h.M.dispose();
+});
+
+
+test("agent route capability gates attach and SSE handoff with legacy fallback", async () => {
+  for (const agents of ["0", "1", undefined]) {
+    const h = lifecycleHarness({ agents }); h.M.open(); await settleMessenger();
+    h.setRid("brain-two"); h.M.onBrainChanged({ replyId: "brain-two" }); await settleMessenger();
+    assert.equal(h.calls.filter(c => c.url.startsWith("/agents/")).length, agents === "0" ? 0 : 2);
+  }
+});

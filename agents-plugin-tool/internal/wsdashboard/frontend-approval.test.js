@@ -129,6 +129,7 @@ test('document reconciliation fires only for keyed changes and batches answered 
     leadGone: () => false, pinned: () => false, pinConvo() {},
     apCard() { return { el: new h.Element('div', 'apcard'), n: new h.Element('span') }; } });
   h.convo.classList = { toggle() {} };
+  vm.runInContext(src.slice(0, src.indexOf('  // leadGone')), c);
   vm.runInContext(src.slice(src.indexOf('  function leadDraw()'), src.indexOf('  // handedDraw shows')), c);
   c.leadDraw();
   assert.equal(h.counts().events, 0);

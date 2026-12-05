@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 8b5737c114451e70
 sage-review-design-reviewed: 8b5737c114451e70
+completed: 2026-12-05
 ---
 
 # Compact-View Agent Shutdown Controls and Automatic Process Stop
@@ -144,3 +145,38 @@ Implement all five deliverables (items 1–5 below) cleanly across backend runti
   - `agents-plugin-tool/internal/wsdashboard`: Node `vm` tests in `frontend-companion-messenger.test.js` covering dedicated process-state badge (`running` / `idle` / `stopped` / `closed` / `handed-off`, without touching `.ws-cm-status-dot`), `canControl` gating (local vs LAN), Interrupt delegation via `{ wsCompanionCompact: "interrupt" }` -> iframe `interruptTurn()` (`POST /s/<id>/interrupt`) restoring raw user text (not `<ws:user>` XML envelopes), Stop, confirmed Reset-Close flows, post-close reconnect, and compact iframe `agent-state` relay.
 - **Browser / visual check (where Playwright/browser suite runs):**
   - Verify Companion Messenger header layout at default 360px and narrow widths and Rig Studio Pane 4 header layout (no clipping/overlap, light & dark themes, tonal surface compliance per `ai-docs/manuals/dashboard-style.md`).
+
+### Result (1b0c3d9bd) - 2026-12-05
+
+Implemented all five Phase 1 deliverables on `impl/develop/elk-boots-trash` across five logical commits (`16cdaa90f`, `620060ba7`, `a97150c6a`, `1bfaec7e0`, `1b0c3d9bd`):
+
+- **Backend lifecycle & auto-stop (`16cdaa90f`, `1b0c3d9bd`):**
+  - Added `Daemon.ClearCompanionBrainReplyIDIf`, `Daemon.SetCompanionLevelOff`, `Daemon.SetCompanionStudioStop`, `Daemon.CompanionConfig`, and `Daemon.companionBrainReplyMu` so Brain reply-ID swaps/clears, `director.resetBrainFor`, and `companionBrainUnread.reset` serialize indivisibly while `CompanionBrainReplyID()` stays lock-free and `PublishCompanionBrainState("handoff", ...)` stays outside the lock.
+  - Updated `companionRuntime.OnCompanionClose` for `CompanionRoleWork` to update `r.mu` state synchronously: explicit `"close"` clears `workReplyID`/`workWSKey`/`workPrevID`, sets `workSkipLegacySeed`, and clears only the matching Brain ID; `"crash"` preserves `workPrevID` carryover; spec-change handoffs preserve carryover.
+  - Wired `dashboard.companion_level = off` (`refreshCompanion()` + startup survivor check) to history-preserving `OnCompanionDisabled` (`r.agents.Stop`), guarding rapid `off -> messenger/avatar` toggles and skipping persona rotation when off.
+  - Added per-pack Rig Studio SSE disconnect generation + 5s grace timer (`studioStopGrace`, injectable in tests) cancelled on reconnect or `Daemon.Close()`, wired to `StopStudioSession`.
+- **Compact iframe bridge, Companion Messenger & 11-locale i18n (`620060ba7`, `1bfaec7e0`, `1b0c3d9bd`):**
+  - Added deduplicated `wsCompanionCompact: "agent-state"` relay (suppressed on watched non-hosted/non-handed frames, reset on session switch) and same-origin/parent-checked `wsCompanionCompact: "interrupt"` -> `interruptTurn(done)` -> `interrupt-result` delegation preserving raw `restoreHeld(res.held)` state (`dashboard-leads.js`, `dashboard-composer-status.js`).
+  - Added dedicated static process-state badge (`.ws-cm-proc-badge`, keeping `.ws-cm-status-dot` owned by persona presence), authority-gated Interrupt/Stop/Reset controls (`wsConfirm` + 3.5s inline arm fallback), closed-state panel with 1-click restart, and 17 `js.companion.messenger.*` keys across all 11 locale tables.
+- **Rig Studio Pane 4 controls, TS module, `pagehide`/`pageshow` reconnect & 11-locale i18n (`a97150c6a`, `1bfaec7e0`):**
+  - Added `frontend/src/lib/companion-rig-studio-author/agent-controls.ts` (+ unit tests) and wired `workspace.ts`, `companion-rig-studio.tmpl`, `dashboard-companion-rig-studio-author.css`, and 13 `js.companion.rig_studio.author.*` keys across all 11 locales.
+  - Implemented `#studioAgentStatus`, authority-gated Interrupt (delegated with active-only timeout & HTTP fallback), Stop (history-preserving), 3.5s armed Reset/Close with explicit restart bar, and `pagehide` SSE close + `pageshow` bfcache/closed reconnect & re-hydration.
+  - Kept passive `GET /agents/<id>` 404 non-destructive (no iframe teardown; only user-confirmed `POST /agents/<id>/close` removes `src`).
+  - Added T0-transparent agent-route capability advertisement (`data-agents="1"|"0"` on shell `<html>`, `"agents": true|false` in Rig Studio boot JSON; omitted defaults enabled for older daemons) so agentless daemons skip unnecessary `/agents/<id>` 404 fetches.
+- **Independent review (`code-review-lite`) & harness fixes (`1b0c3d9bd`):**
+  - Resolved both Important findings from the Lite review (`companionBrainReplyMu` serialization with sleep-free interleaving/race tests; `testdata/agents-island.test.cjs` slice marker update for `interruptTurn(done)`), plus updated `testdata/session-switch-stale-hud.test.cjs` and `testdata/settings-side-chat.test.cjs` harnesses.
+
+**Verification:**
+- `go -C agents-plugin-tool test -race -count=1 ./cmd/ws-mcp -run 'TestCompanion'` — PASS (`14.113s`)
+- `go -C agents-plugin-tool test -v -race -count=1 ./internal/wsdashboard -run 'Test(ClearCompanionBrain|SettingsSideChatNode|RefreshCompanion|CompanionStudio|CSSInfiniteAnimationBudget|CSSClassesDoNotCollideAcrossModules|DashboardAssetSourceAssembly|ComposerOutcomesToast)'` — PASS (`9.304s`)
+- `go -C agents-plugin-tool test -v -tags heavy -race -count=1 ./internal/wsdashboard -run TestAgentsIslandBehavior` — PASS (`2.322s`)
+- `go -C agents-plugin-tool test -race -count=1 ./internal/wsagent -run 'Test(HTTP|Stop|Close|Interrupt|Companion|Lifecycle|SleepIdle)'` — PASS (`7.359s`)
+- `go -C agents-plugin-tool test -count=1 ./internal/wsi18n` — PASS (`5.108s`)
+- `go -C agents-plugin-tool test -count=1 ./internal/wstestutil -run TestTestwaitRatchet` — PASS (`1.149s`)
+- `GOOS=windows go -C agents-plugin-tool vet ./...` — PASS
+- `npm run --prefix agents-plugin-tool/frontend verify` — PASS (`tsc` browser+test clean; 923 pass, 0 fail, 2 skipped)
+- `node agents-plugin-tool/frontend/build.mjs` — PASS (`built 29 bundle(s) in 53ms`; generated bundles kept untracked)
+- `node --test agents-plugin-tool/internal/wsdashboard/{frontend-companion-messenger,frontend-compact-agent-state,frontend-approval,frontend-compact-composer}.test.js` — PASS (92 pass, 0 fail)
+- `node agents-plugin-tool/internal/wsdashboard/testdata/{agents-island,session-switch-stale-hud,settings-side-chat}.test.cjs` — PASS (contract ok, 4/4, 13/13)
+- Chromium Playwright acceptance (`-race`, at `1bfaec7e0` prior to Go-lock/testdata-only commit `1b0c3d9bd`): 12 impacted suites passed (`TestCompanionBodyClickMessengerKnockBrowser`, `TestCompanionMessengerLevelBrowser/{messenger,avatar-nopack}`, `TestCompanionNarrowEntryBrowser`, `TestCompanionPuppeteerCompactMessengerBrowser`, `TestCompanionRailSeamlessOverlayBrowser`, `TestCompanionEmptyStateBrowser`, `TestCompanionVrmRailDockBrowser`, `TestCompanionClipV2Browser`, `TestCompanionRigStudio4PaneBrowser`, `TestCompanionRigStudioBrowser`, `TestCompanionRigStudioCoauthorBrowser`), plus Messenger (396-case) and Rig Studio (462-case) light/dark header geometry sweeps.
+- `git diff --check c072bfab36d72c1970e755fe6f4fba1e9f18ed96..HEAD` — clean, LF-only, zero disallowed files.

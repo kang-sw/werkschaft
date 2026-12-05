@@ -65,7 +65,9 @@ type companionRuntime struct {
 	workPrevID           string
 	workHandoffs         int
 	workSeededFromLegacy bool
-	closedWorkKeys       map[string]struct{}
+	// Explicit reset suppresses legacy Messenger seed on the next successful launch.
+	workSkipLegacySeed bool
+	closedWorkKeys     map[string]struct{}
 
 	// Counter for observability/testing.
 	workLaunches int
@@ -128,14 +130,16 @@ func (r *companionRuntime) spawn(fn func()) {
 	}()
 }
 
-// Start reattaches any surviving persistent Brain session (closing duplicates)
-// and gracefully closes any surviving pre-upgrade companion-body sessions.
+// Start reattaches surviving Brains when enabled, or stops their processes
+// with history intact when disabled, and closes pre-upgrade companion bodies.
 func (r *companionRuntime) Start() {
 	r.spawn(func() {
 		if d := r.liveDaemon(); d != nil && r.agents != nil {
 			r.installLiveHook(d)
 			r.workLaunchMu.Lock()
-			if id, _ := r.reattachWorkLocked(d); id != "" && (r.brainPromptObsolete(id) || r.brainMisplaced(id)) {
+			if !d.CompanionConfig().MessengerActive() {
+				r.stopWorkSessionsLocked()
+			} else if id, _ := r.reattachWorkLocked(d); id != "" && (r.brainPromptObsolete(id) || r.brainMisplaced(id)) {
 				// A surviving Brain from before the persona-first prompt, or
 				// one launched in a project root before the global companion
 				// workspace, is replaced by a clean handoff (its checkpoint
@@ -226,20 +230,63 @@ func (r *companionRuntime) OnCompanionClose(role, replyID, wsKey, reason string)
 	if role != mcp.CompanionRoleWork {
 		return
 	}
-	r.spawn(func() { r.handleWorkClose(replyID, wsKey, reason) })
-}
-
-func (r *companionRuntime) handleWorkClose(replyID, wsKey, reason string) {
 	r.mu.Lock()
 	if wsKey != "" && (reason == "close" || reason == "crash") {
 		r.closedWorkKeys[wsKey] = struct{}{}
 	}
+	clearDaemonID := ""
 	if replyID != "" && replyID == r.workReplyID {
-		r.workPrevID = replyID
-		r.workReplyID = ""
-		r.workWSKey = ""
+		switch reason {
+		case "crash":
+			r.workPrevID = replyID
+			r.workReplyID, r.workWSKey = "", ""
+		case "close":
+			r.workReplyID, r.workWSKey, r.workPrevID = "", "", ""
+			r.workSeededFromLegacy = false
+			r.workSkipLegacySeed = true
+			clearDaemonID = replyID
+		}
 	}
 	r.mu.Unlock()
+	if clearDaemonID != "" {
+		if d := r.liveDaemon(); d != nil {
+			d.ClearCompanionBrainReplyIDIf(clearDaemonID)
+		}
+	}
+}
+
+// OnCompanionDisabled schedules a history-preserving stop after config reload.
+func (r *companionRuntime) OnCompanionDisabled() {
+	if r == nil || r.agents == nil {
+		return
+	}
+	r.spawn(func() {
+		r.workLaunchMu.Lock()
+		defer r.workLaunchMu.Unlock()
+		if d := r.liveDaemon(); d != nil && d.CompanionConfig().MessengerActive() {
+			return
+		}
+		r.stopWorkSessionsLocked()
+	})
+}
+
+// stopWorkSessionsLocked retains every open Brain's history, including stale
+// duplicates at disabled startup. The caller holds workLaunchMu.
+func (r *companionRuntime) stopWorkSessionsLocked() {
+	ids := map[string]struct{}{}
+	r.mu.Lock()
+	if r.workReplyID != "" {
+		ids[r.workReplyID] = struct{}{}
+	}
+	r.mu.Unlock()
+	for _, rec := range r.agents.CompanionSessions(mcp.CompanionRoleWork) {
+		ids[rec.ReplyID] = struct{}{}
+	}
+	for id := range ids {
+		if _, err := r.agents.Stop(id); err != nil {
+			fmt.Fprintf(r.logw, "companion runtime: stop companion-work %s: %v\n", id, err)
+		}
+	}
 }
 
 // companionSpecMatches reports whether rec runs on spec. An empty spec field
@@ -417,8 +464,11 @@ func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard
 // companion-messenger/seg-*.jsonl to preserve recent conversational continuity.
 // The caller holds workLaunchMu.
 func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companionLaunchSpec, tierLabel, personaName, prevID, prevKey string) (wsdashboard.CompanionBrainInfo, error) {
+	r.mu.Lock()
+	skipLegacySeed := r.workSkipLegacySeed
+	r.mu.Unlock()
 	var legacySeed string
-	if d != nil && prevID == "" {
+	if d != nil && prevID == "" && !skipLegacySeed {
 		legacySeed = d.CompanionLegacyMessengerSeed(10, 4096)
 	}
 	seeded := legacySeed != ""
@@ -472,6 +522,7 @@ func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companio
 	r.workWSKey = rec.WSKey
 	r.workPrevID = ""
 	r.workSeededFromLegacy = seeded
+	r.workSkipLegacySeed = false
 	r.workLaunches++
 	if prevKey != "" {
 		r.closedWorkKeys[prevKey] = struct{}{}

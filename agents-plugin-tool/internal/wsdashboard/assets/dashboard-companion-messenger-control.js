@@ -192,6 +192,192 @@
       if (shown) { syncTheme(currentTheme()); syncAppearance(); }
     }
 
+    function clearCloseArm() {
+      if (S.brainCloseArmTimer !== null) clearTimeout(S.brainCloseArmTimer);
+      S.brainCloseArmTimer = null;
+      S.brainCloseBtn?.removeAttribute("data-armed");
+      if (S.brainCloseBtn) {
+        S.brainCloseBtn.title = t("js.companion.messenger.reset_session", "Reset / close session");
+        S.brainCloseBtn.setAttribute("aria-label", S.brainCloseBtn.title);
+      }
+    }
+
+    function finishBrainAction() {
+      if (S.brainInterruptTimer !== null) clearTimeout(S.brainInterruptTimer);
+      S.brainInterruptTimer = null;
+      S.brainActionBusy = "";
+      S.brainAction = null;
+    }
+
+    function clearBrainControls() {
+      clearCloseArm();
+      finishBrainAction();
+      S.brainActionError = "";
+      S.brainStateVersion++;
+      S.brainGeneration++;
+      brainPending = null;
+      S.brainLoading = false;
+    }
+
+    function syncBrainControls() {
+      const st = S.brainAgentState;
+      const visible = isBrainActive() && !!S.mountedBrainRid && !!st;
+      const gone = st?.status === "closed" || st?.status === "handed_off";
+      let state = "stopped";
+      if (st?.status === "closed") state = "closed";
+      else if (st?.status === "handed_off") state = "handed-off";
+      else if (st?.running) state = "running";
+      else if (st?.process) state = "idle";
+      const labels = {
+        running: t("js.companion.messenger.process.running", "Running"),
+        idle: t("js.companion.messenger.process.idle", "Idle"),
+        stopped: t("js.companion.messenger.process.stopped", "Stopped"),
+        closed: t("js.companion.messenger.process.closed", "Closed"),
+        "handed-off": t("js.companion.messenger.process.handed_off", "Handed off")
+      };
+      if (S.brainProcBadge) {
+        S.brainProcBadge.hidden = !visible;
+        S.brainProcBadge.dataset.procState = state;
+        S.brainProcBadge.title = labels[state];
+        S.brainProcLabel.textContent = labels[state];
+      }
+      [
+        [S.brainInterruptBtn, st?.running],
+        [S.brainStopBtn, st?.canControl && st?.process],
+        [S.brainCloseBtn, st?.canControl]
+      ].forEach(([btn, allowed]) => {
+        if (!btn) return;
+        btn.hidden = !visible || gone || !allowed;
+        btn.disabled = !!S.brainActionBusy;
+      });
+      if (!visible || gone) clearCloseArm();
+      if (S.brainActionErrorEl) {
+        S.brainActionErrorEl.hidden = !S.brainActionError;
+        S.brainActionErrorEl.textContent = S.brainActionError;
+        S.brainActionErrorEl.title = t("js.companion.messenger.dismiss_error", "Dismiss error");
+        S.brainActionErrorEl.setAttribute("aria-label", S.brainActionError + " — " + S.brainActionErrorEl.title);
+      }
+    }
+
+    function applyBrainAgentState(data, rid) {
+      if (!data || S.mountedBrainRid !== rid || (data.id || data.rid) !== rid) return;
+      const relay = data.wsCompanionCompact === "agent-state";
+      const status = String(data.status || "");
+      const gone = status === "closed" || status === "handed_off";
+      S.brainAgentState = {
+        rid, status, process: !gone && !!data.process,
+        running: !gone && (status === "running" || (relay && !!data.running)),
+        canControl: relay ? !!data.canControl : !!data.can_control,
+        safeStop: relay ? !!data.safeStop : !!data.safe_stop
+      };
+      S.brainStateVersion++;
+      if (S.brainActionBusy === "interrupt" && !S.brainAgentState.running) finishBrainAction();
+      syncBrainControls();
+    }
+
+    function hasAgentRoutes() { return docRef()?.documentElement?.getAttribute?.("data-agents") !== "0"; }
+    async function refreshBrainAgentState(rid) {
+      const f = fetchImpl(), cancel = S.cancel, version = S.brainStateVersion;
+      if (!f || !rid || !hasAgentRoutes()) return;
+      try {
+        const res = await f("/agents/" + encodeURIComponent(rid), { credentials: "same-origin" });
+        const data = res.status === 404 ? { id: rid, status: "closed" } : await res.json();
+        if (!S.mounted || S.cancel !== cancel || S.mountedBrainRid !== rid || S.brainStateVersion !== version) return;
+        if (res.ok || res.status === 404) applyBrainAgentState(data, rid);
+      } catch (_) { /* The iframe relay remains the live source after a failed read. */ }
+    }
+
+    function showBrainClosed() {
+      clearBrainControls();
+      S.brainFrame?.remove();
+      S.brainFrame = null;
+      S.mountedBrainRid = "";
+      S.brainInfo = null;
+      S.brainMode = false;
+      S.brainAgentState = null;
+      S.brainClosed = true;
+      S.brainError = "";
+      applyBrainView();
+    }
+
+    async function runBrainAction(kind) {
+      const st = S.brainAgentState, rid = S.mountedBrainRid;
+      if (!isBrainActive() || !st || S.brainActionBusy || st.status === "closed" || st.status === "handed_off") return;
+      if (kind === "interrupt" ? !st.running : !st.canControl || (kind === "stop" && !st.process)) return;
+      clearCloseArm();
+      S.brainActionError = "";
+      S.brainActionBusy = kind;
+      const action = S.brainAction = { rid, cancel: S.cancel };
+      const current = () => S.mounted && S.cancel === action.cancel && S.mountedBrainRid === rid && S.brainAction === action;
+      syncBrainControls();
+      try {
+        if (kind === "interrupt" && S.brainFrame?.contentWindow) {
+          // Bounded only while awaiting the mounted composer's interrupt reply.
+          S.brainInterruptTimer = setTimeout(() => {
+            if (!current()) return;
+            finishBrainAction();
+            S.brainActionError = t("js.companion.messenger.action_timeout", "The session did not respond. Try again.");
+            syncBrainControls();
+            refreshBrainAgentState(rid);
+          }, 10000);
+          S.brainFrame.contentWindow.postMessage({ wsCompanionCompact: "interrupt" }, currentOrigin());
+          return;
+        }
+        // No mounted composer exists to restore into. The fallback's `returned`
+        // strings are model envelopes and are intentionally unused.
+        const res = await fetchImpl()("/agents/" + encodeURIComponent(rid) + "/" + kind, {
+          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}"
+        });
+        let data = null;
+        try { data = await res.json(); } catch (_) { /* Non-JSON HTTP refusal. */ }
+        if (!current()) return;
+        if (!res.ok) {
+          S.brainActionError = data?.error || t("js.companion.messenger.action_error", "Could not update the session. Try again.");
+          if (res.status === 404 || res.status === 409) await refreshBrainAgentState(rid);
+        } else if (kind === "close") {
+          applyBrainAgentState(data, rid);
+          showBrainClosed();
+        } else applyBrainAgentState(data, rid);
+      } catch (_) {
+        if (current()) {
+          finishBrainAction();
+          S.brainActionError = t("js.companion.messenger.action_error", "Could not update the session. Try again.");
+          syncBrainControls();
+        }
+      } finally {
+        // A delegated interrupt finishes on reply, idle state, timeout or dispose.
+        if (current() && S.brainInterruptTimer === null) { finishBrainAction(); syncBrainControls(); }
+      }
+    }
+
+    async function confirmBrainClose() {
+      if (S.brainActionBusy || S.brainCloseBtn?.hidden) return;
+      const btn = S.brainCloseBtn, rid = S.mountedBrainRid, cancel = S.cancel;
+      if (typeof global.wsConfirm === "function") {
+        S.brainActionBusy = "confirm";
+        syncBrainControls();
+        let accepted = false;
+        try {
+          accepted = await global.wsConfirm(t("js.companion.messenger.reset_confirm", "Close this session and clear its chat history?"), {
+            accept: t("js.companion.messenger.reset_accept", "Close session"),
+            cancel: t("js.companion.messenger.reset_cancel", "Cancel"), opener: btn, tone: "danger"
+          });
+        } catch (_) {
+          if (S.cancel === cancel && S.mountedBrainRid === rid) S.brainActionError = t("js.companion.messenger.action_error", "Could not update the session. Try again.");
+        } finally {
+          if (S.cancel === cancel && S.mountedBrainRid === rid) { S.brainActionBusy = ""; syncBrainControls(); }
+        }
+        if (!accepted || !S.mounted || S.cancel !== cancel || S.mountedBrainRid !== rid) return;
+      } else if (S.brainCloseArmTimer === null) {
+        btn.setAttribute("data-armed", "");
+        btn.title = t("js.companion.messenger.reset_armed", "Click again to close this session");
+        btn.setAttribute("aria-label", btn.title);
+        S.brainCloseArmTimer = setTimeout(clearCloseArm, 3500);
+        return;
+      }
+      runBrainAction("close");
+    }
+
     function mountBrainFrame(replyId) {
       const doc = docRef();
       if (!doc || !S.brainWrap || !replyId) return;
@@ -209,9 +395,13 @@
         S.brainWrap.replaceChildren(S.brainFrame);
       }
       if (S.mountedBrainRid !== replyId || S.brainFrame.getAttribute("src") !== src) {
+        clearBrainControls();
+        S.brainAgentState = null;
+        S.brainClosed = false;
         S.mountedBrainRid = replyId;
         S.brainFrame.src = src;
         S.brainFrame.setAttribute("src", src);
+        refreshBrainAgentState(replyId);
       }
     }
 
@@ -223,7 +413,9 @@
       if (S.brainWrap) S.brainWrap.hidden = !activeBrain;
       if (S.popoutBtn) S.popoutBtn.hidden = !activeBrain;
       if (S.brainFallbackEl) {
-        S.brainFallbackEl.hidden = activeBrain || !S.brainError;
+        S.brainFallbackEl.hidden = activeBrain || (!S.brainError && !S.brainClosed);
+        if (S.brainClosed) S.brainFallbackMsg.textContent = t("js.companion.messenger.session_closed", "Session closed. Start a new session when you are ready.");
+        S.brainRetryBtn.textContent = S.brainClosed ? t("js.companion.messenger.start_session", "Start new session") : t("js.companion.messenger.brain_retry", "Retry");
         if (S.brainFallbackMsg && S.brainError) S.brainFallbackMsg.textContent = S.brainError;
       }
       if (S.nameEl) {
@@ -240,13 +432,17 @@
           S.subtitleEl.textContent = legacyStatus.subtitle;
         }
       }
+      syncBrainControls();
     }
 
     // ensureBrain shares one in-flight handshake; callers may await it.
     let brainPending = null;
     const BRAIN_UNAVAILABLE = () => t("js.companion.messenger.brain_unavailable", "Companion Lead is unavailable — retry to reconnect.");
     function ensureBrain() {
-      if (!brainPending) brainPending = fetchBrain().finally(() => { brainPending = null; });
+      if (!brainPending) {
+        const pending = fetchBrain().finally(() => { if (brainPending === pending) brainPending = null; });
+        brainPending = pending;
+      }
       return brainPending;
     }
 
@@ -254,8 +450,11 @@
       const f = fetchImpl();
       if (!f || S.brainLoading) return;
       S.brainLoading = true;
+      const cancel = S.cancel, generation = S.brainGeneration;
+      const current = () => S.mounted && S.cancel === cancel && S.brainGeneration === generation;
       try {
         const res = await f("/api/companion/brain", { credentials: "same-origin" });
+        if (!current()) return;
         S.brainDenied = !!res && (res.status === 401 || res.status === 403);
         if (!res || S.brainDenied) {
           // An unauthenticated or refused viewer sees the retry panel, never a
@@ -267,6 +466,7 @@
         }
         let data = null;
         try { data = await res.json(); } catch (_) { data = null; }
+        if (!current()) return;
         if (res.ok && data && data.ready && data.replyId) {
           const changed = S.mountedBrainRid && S.mountedBrainRid !== data.replyId;
           S.brainInfo = data;
@@ -283,13 +483,14 @@
         S.brainError = (data && data.error) || BRAIN_UNAVAILABLE();
         applyBrainView();
       } catch (_) {
+        if (!current()) return;
         // A network error is a Brain error, not a legacy daemon.
         S.brainDenied = false;
         S.brainMode = false;
         S.brainError = BRAIN_UNAVAILABLE();
         applyBrainView();
       } finally {
-        S.brainLoading = false;
+        if (S.cancel === cancel) S.brainLoading = false;
       }
     }
 
@@ -353,6 +554,7 @@
     }
 
     function close(options) {
+      clearCloseArm();
       if (!S.mounted || !S.popup || !S.openState) return false;
       if (settingsSession && isSettingsDocked() && !options?.settings) {
         settingsSession.dismissed = true;
@@ -383,6 +585,12 @@
       const sig = { signal: S.cancel.signal };
       buildDom(doc);
       applyMessengerTheme();
+      S.brainInterruptBtn.addEventListener("click", () => runBrainAction("interrupt"), sig);
+      S.brainStopBtn.addEventListener("click", () => runBrainAction("stop"), sig);
+      S.brainCloseBtn.addEventListener("click", confirmBrainClose, sig);
+      S.brainCloseBtn.addEventListener("blur", clearCloseArm, sig);
+      global.addEventListener?.("blur", clearCloseArm, sig);
+      S.brainActionErrorEl.addEventListener("click", () => { S.brainActionError = ""; syncBrainControls(); }, sig);
 
       S.popoutBtn.addEventListener("click", () => {
         if (!S.brainInfo || !S.brainInfo.replyId) return;
@@ -446,10 +654,18 @@
       global.addEventListener?.("message", event => {
         if (!event || !S.brainFrame || !S.brainFrame.contentWindow) return;
         const origin = currentOrigin();
-        if (origin && event.origin !== origin) return;
+        if (event.origin !== origin) return;
         if (event.source !== S.brainFrame.contentWindow) return;
         const data = event.data;
         if (!data || typeof data !== "object") return;
+        if (data.rid === S.mountedBrainRid) {
+          if (data.wsCompanionCompact === "agent-state") applyBrainAgentState(data, data.rid);
+          if (data.wsCompanionCompact === "interrupt-result" && S.brainActionBusy === "interrupt") {
+            finishBrainAction();
+            S.brainActionError = data.ok ? "" : (data.error || t("js.companion.messenger.action_error", "Could not update the session. Try again."));
+            syncBrainControls();
+          }
+        }
         if (data.wsShell === "ready") syncAppearance();
         // The compact frame is outside the shell bridge's entry map: its press,
         // activity and key posts (and a send) count as presence for the away timer.
@@ -485,7 +701,7 @@
     }
 
     return {
-      mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged,
+      clearBrainControls, mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged,
       beginSettings, endSettings, syncSettings, settingsShortcut, settingsFocus, releaseSettingsPopup
     };
   }
