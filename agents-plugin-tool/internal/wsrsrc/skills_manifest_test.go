@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +26,13 @@ func TestStagedSkillsManifestMatchesCanonicalTree(t *testing.T) {
 	want, err := GenerateManifest(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Reports are browser initiated; the shipped skill inventory must not
+	// expose a report-generation entry.
+	for name := range want.Files {
+		if strings.Contains(strings.ToLower(name), "insights") {
+			t.Fatalf("insights entry in shipped skills: %s", name)
+		}
 	}
 	python, err := exec.LookPath("python3")
 	if err != nil {

@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 49e0c00670500c51
 sage-review-completeness-reviewed: 49e0c00670500c51
+completed: 2026-12-06
 ---
 
 # Two-layer insights: zero-token static dashboard and on-demand personal HTML report gallery
@@ -509,6 +510,86 @@ Verification boundary:
 - Browser captures of Tab 1 side by side with the mockup Tab 1 in dark and
   light at 1280 px and a narrow width.
 
+### Result (2431d0a40) - 2026-12-06
+
+Landed in three serial leaves on `impl/develop/empty-worst-sedan`:
+
+- `a3c5d68e6`: data plane. New pure `internal/wsinsights` package (hourly
+  bucket × workspace × harness × role counters, day × tool counters, log-scale
+  latency bins with interpolated p50/p95, the background_exit classifier, the
+  reviewer-verdict grammar on a spawned child's last turn reply). Three additive
+  `wsmeta` tables (`CREATE TABLE IF NOT EXISTS`, no schema bump; T0) with
+  atomic delta + cursor + prune writes and a once-at-startup load.
+  `wsdashboard/insights_host.go` registers its own ring observer, so ingest
+  works without the conversation index. It backfills each retained ring once
+  under its own cursor, flushes on a 30 s debounce and at shutdown, and prunes
+  at the day floor of `now - max(180d, sessionRetention())`.
+- `e0e474f94`: `GET /api/insights/overview` (range/role/workspace),
+  served from RAM. It covers worktree-collapsed workspace identity, installed
+  before backfill, and labels disambiguated by a parent segment. Background
+  project refresh runs at most 2 workspaces at a time and at most every 5 min,
+  using one `git cat-file --batch` process per workspace for the git window
+  and the ledger read at its review-track ref. Ticket directory counts are
+  kept with stale marking. Friction keyword counts come from the conversation
+  index full-text (FTS) search at refresh. Token and cost use the Telemetry
+  View D pricing path (parity test). The optional copy-returning daily-usage
+  source interface is nil until the retention ticket lands; it is tested with
+  a fake for workspace narrowing and the machine-wide-only unattributed row.
+  Metrics without a durable source are `null`.
+- `2431d0a40`: framed `/insights` page with a per-response nonce CSP and the
+  shell cached in RAM. TypeScript entry `frontend/src/insights-page.ts` and
+  `src/lib/insights/*` use a keyed DOM patcher and inline SVG charts. Three
+  tabs: Gallery and Viewer show empty states, and the generate button is
+  disabled with a tooltip. Also landed: `dashboard-insights.css`, a rail entry
+  next to the usage meter, and 150 `js.insights.*` keys in all 11 locale
+  tables.
+
+Verification (from `agents-plugin-tool/`):
+
+- Passing:
+  - `go test ./internal/wsinsights ./internal/wsmeta ./internal/wsconvidx ./internal/wsi18n`
+  - focused and `-race` `TestInsights*` selections
+  - `GOOS=windows go vet ./...`
+  - `npm run --prefix frontend verify` (1116 pass / 0 fail / 2 skip)
+  - `TestInsightsPageBrowser` (Chromium, dark/light × 1280/760)
+  - `TestCSSInfiniteAnimationBudget`, `TestCSSClassesDoNotCollideAcrossModules`
+- `go test ./internal/wsdashboard` fails only the nine tests that fail
+  identically on fork base `8f4ff7e96`, checked with a Go source overlay:
+  Lucide vendoring, two companion gesture tests, conversation follow, rail
+  icon, session script hooks, topic close, outbox, whiteboard-only.
+  `TestTestwaitRatchet` also fails on three pre-existing unused `wsawake`
+  baseline entries; that tree is unchanged from base.
+- T0 evidence: base `wsmeta/store.go:222-254` creates only known tables and
+  `snapshot.go:206` reads only named tables. The new tables are at
+  `store.go:264-277`, the writer and loader at `wsmeta/insights.go:43,108`.
+  `TestInsightsPriorSchemaWriterPreservesRowsAndCursor` runs old → new → old
+  usage write → new reopen with no loss.
+- Measured file operations (macOS fixture seams, supporting evidence):
+  - a steady ingest tick: 0 wrapper file operations + 1 WAL commit per dirty
+    flush
+  - an unchanged flush plus 30 reads: 0 operations, 0 commits
+  - 9 overview requests: 0 reads/stats/writes/spawns
+  - a framed `/insights` page: 4 operations, equal to the authenticated-404
+    baseline of the cookie guard itself
+- Visual comparison, captures in `/tmp/insights-captures/phase1/`:
+  - compared tab1-dark-1280 vs mock-tab1-dark-1280: match
+  - compared tab1-light-1280 vs mock-tab1-light-1280: match
+  - compared tab1-dark-760 vs mock-tab1-dark-760: match
+  - compared tab1-light-760 vs mock-tab1-light-760: match
+
+Decisions and deviations:
+
+- Tool hotspots and project cards are role-agnostic (`tool_role_scope="all"`,
+  `role_scope="all"`), because durable tool rows and git/ticket/ledger data
+  have no role dimension. Other ring counters filter by role.
+- Harness attribution is the backend at ingest time.
+- The verdict state persists only the pending classification until `RingTurn`,
+  never reply prose.
+- The tool KPI shows a failure-ratio bar instead of a sparkline, because the
+  API has no per-day tool series. The hour chart has one series and the harness
+  trend plots daily turns. TPS shows `—`.
+- Mockup review instruments are omitted (T8).
+
 ### Phase 2: Static report generation, storage, Gallery and Viewer
 
 Depends on Phase 1's landed Result. Implement T10 (steps 1, 2 and 4 for
@@ -538,6 +619,79 @@ Verification boundary:
 - Browser captures of Tab 2 (with the drawer open) and Tab 3 side by side with
   the mockup tabs, both themes; the stored report opened standalone offline.
 
+### Result (3cd6dbada) - 2026-12-06
+
+Landed in two serial leaves:
+
+- `81ee45521`: report backend.
+  - Static generation jobs (job state in RAM) freeze the RAM overview at job
+    start.
+  - Strict v1 report schema: figures hold snapshot metric keys, and unknown
+    keys, over-long fields and untied numbers are rejected.
+  - Embedded `html/template` renderer with escaped text, inlined CSS, a CSP
+    meta tag plus a matching header on the frame route, the frozen snapshot
+    in `<details>`, and a footer with sha256 and schema version. The hash
+    covers the canonical validated, redacted document JSON.
+  - Independent TypeScript runtime `frontend/src/insights-report-runtime.ts`
+    for variant toggle, copy with a select-and-hint fallback, and print. It is
+    inlined into the report; without the bundle, native checkbox and CSS
+    variants remain.
+  - Storage: write-once Type 5 files at `<daemon dir>/insights/reports/<id>.html`
+    and an additive Type 2 `wsmeta` index loaded into RAM.
+  - Server-side Shareable download: full-only nodes are removed, session and
+    reply ids become ordinals, roots and home become labels or `~`, and any
+    remaining absolute path becomes its basename.
+  - Routes `POST /api/insights/jobs`, `GET /api/insights/jobs/{id}`,
+    `GET /api/insights/reports`, `GET .../{id}/frame`,
+    `GET .../{id}/download?variant=`, `DELETE .../{id}`, documented in
+    `internal/wsdashboard/insights_reports_contract.go`.
+  - `daemon.curl` now refuses `/insights` and `/api/insights/*` for every
+    method (owner `(2481)`).
+- `f2abde2`, `3cd6dbada`: Gallery tab with machine-wide cards and scope
+  labels, Full download, and a 1.5 s hold-to-confirm delete. Generate drawer
+  with range, workspace scope, presets, sections, size estimate and file name;
+  the LLM switch is disabled with a tooltip. The Viewer embeds the report in
+  `sandbox="allow-scripts"` (no same-origin) with `allow="clipboard-write"`,
+  switches variants by postMessage, offers Full and Shareable server
+  downloads, and prints in a new tab. URL state is
+  `/insights#tab=gallery&drawer=1` and `#tab=viewer&report=<id>`, and the
+  query form is forwarded. The Layer 1 generate button is now enabled. Leaf 5
+  also fixed `lib/insights/vdom.ts`, which dropped `false` DOM properties.
+
+Verification (from `agents-plugin-tool/`):
+
+- Passing:
+  - `go test ./internal/wsi18n ./internal/wsmeta`
+  - `TestInsights*` and `-race` selections
+  - `TestDaemonCurlRefusesInsights`
+  - `TestInsightsReportPriorSchemaWriteAndReopen` (T0: old → new report → old
+    usage write → new reopen; base `store.go:225`, new
+    `wsmeta/insights_reports.go:52,56,75`, schema version unchanged)
+  - `npm run --prefix frontend verify` (1133 pass / 0 fail / 2 skip)
+  - `TestInsightsPageBrowser` (Chromium, dark/light × 1280/760)
+  - CSS budget and collision tests
+  - `GOOS=windows go vet ./...`
+- Full `go test ./internal/wsdashboard` fails only the nine fork-base tests.
+- Measured file operations (macOS fixtures): 10 gallery lists = 0; opening a
+  report = 1 read; generation = one file create/write/close + 1 index WAL
+  commit. No write under any workspace root.
+- Visual comparison, captures in `/tmp/insights-captures/phase2/`:
+  - compared tab2-{dark,light}-{1280,760} vs mock-tab2-*: match, after
+    taller metric tiles and a 720 px drawer breakpoint
+  - compared tab3-{dark,light}-{1280,760} vs mock-tab3-*: match for the
+    viewer chrome. The report body differs in renderer width and the
+    in-document action row, and the LLM sections are absent until Phase 3.
+  - The stored report opened standalone over `file://` offline with zero
+    network requests (`standalone-*.png`).
+
+Carried into Phase 3:
+
+- The report `<meta>` CSP repeats `frame-ancestors`, which browsers ignore
+  and log.
+- Section 05 prints a literal `{0}` when no keyword is present.
+- The created line shows a raw ISO timestamp.
+- The report body width and in-document action row differ from mockup Tab 3.
+
 ### Phase 3: LLM editorial sections and the `/insights` composer command
 
 Depends on Phase 2's landed Result. Implement T10 step 3, T11 and T15: the
@@ -564,3 +718,142 @@ Verification boundary:
   entry (tokens) recorded in the Result, and browser captures of the
   generated report side by side with mockup Tab 3 in Personal Full and
   Shareable variants.
+
+### Result (943ee4f49) - 2026-12-06
+
+Landed in three serial leaves plus one review-fix leaf:
+
+- `7cbf7172a`, `549274c4a`: grounded editorial backend.
+  - Bounded evidence pack held in RAM, built on the existing ring
+    backfill/ingest. Quotes pass through `wsredact` before the cap. Each
+    item carries an evidence id, source ref, workspace label and time.
+  - Caps: 12 excerpts per kind, 480 runes per quote, 256 KiB pack, 64 KiB
+    reply, 8000 output tokens, 4096 cached excerpts.
+  - One-shot call on the existing ephemeral pool, role `insights`, with the
+    harness's cached `medium` slot. The runner interface is unchanged: the
+    raw reply is validated in the daemon.
+  - Strict v2 eight-section schema plus snapshot, with the T10 citation
+    validator. A rejected reply fails the job with a readable reason, writes
+    no file and no index row, and is not retried. v1 static reports still
+    render and reopen.
+  - Index row and footer record harness, model and token usage through the
+    existing additive JSON index fields (T0, no schema bump, reopen test
+    extended).
+  - Report-writer prompt is embedded and downstream-neutral; the existing
+    neutral-text classifier passes.
+  - `GET /api/insights/llm/options`: harnesses, default (latest active
+    lead's harness), and the token/time estimate. RAM only.
+  - `llm:true` is accepted only on the user POST, and `daemon.curl` still
+    refuses `/api/insights/*`. Surface tests: `tools/list` and the staged
+    skill inventory gain no insights entry.
+  - Phase 2 follow-ups fixed:
+    - the meta CSP no longer repeats `frame-ancestors` (the frame route
+      header keeps it), and the browser test's tolerance was removed;
+    - section 05 no longer shows a literal `{0}`;
+    - the created line is localized;
+    - the report body matches the mockup width and action row.
+- `5fb81bd80`: drawer LLM switch and `/insights`.
+  - Drawer: harness picker; estimate shown before Generate; Personal Full
+    turns the LLM on, Shareable turns it off; running and readable failure
+    states; disabled with a tooltip when unavailable.
+  - `/insights` added to the classic composer scripts next to `/alarm`. It
+    navigates to `/insights#tab=gallery&drawer=1`, posts nothing to the
+    session, and drops a same-named host command.
+- `09ee4cb51`: renderer and gallery fixes found in the dogfood: hour-chart
+  alignment, persona spacing, the section 03 loop strip, zero-count keyword
+  rows skipped, and the gallery teaser clamped to two lines.
+- `943ee4f49`: lite-review fixes (all five Important findings, each with a
+  test that failed first) plus three dogfood gaps:
+  - F-01: quoted figure captions are rejected.
+  - F-02: paired ASCII single quotes are grounded and marked full-only;
+    prose apostrophes are kept.
+  - F-03: a signed, fractional or exponent number is validated as one
+    claim.
+  - F-04: Shareable masks backtick- and bracket-delimited POSIX, Windows
+    and UNC paths.
+  - F-05: the masking manifest freezes current native session ids from live
+    RAM agent records, through the optional in-process
+    `AgentPrivateIdentityHost`. No HTTP field and no storage read.
+  - G-1: the editorial timeout and the estimate come from shared constants.
+    The timeout is the worst-case estimate plus 60 s (about 349 s); the
+    frontend poll ceiling is 420.
+  - G-2: the prompt no longer lets summaries start with section names.
+  - G-3: the drawer shows whole minutes at 60 s and above (two literal keys
+    in all 11 locales).
+
+Verification (from `agents-plugin-tool/`):
+
+- Passing:
+  - `TestInsights*` with `-race`, including the fake-runner suite:
+    - a valid reply renders all eight sections in order;
+    - unknown id, invented, scientific or signed number, ungrounded quote,
+      unknown key and exceeded caps each fail before any write, with one
+      runner call;
+    - Shareable drops section 08, raw quotes, delimited paths and live
+      session ids;
+    - a static job makes no runner call.
+  - `TestInsightsComposerCommand` and the updated sleep/alarm composer
+    contracts.
+  - Targeted `TestInsightsPageBrowser` (Chromium, dark/light × 1280/760,
+    saved-file CSP).
+  - `go test ./internal/wsi18n ./internal/wsmeta ./internal/wsinsights
+    ./internal/wsrsrc` and the `cmd/ws-mcp` inventory test.
+  - CSS budget and collision tests.
+  - `npm run --prefix frontend verify`
+  - `GOOS=windows go vet ./...`
+- Full `go test ./internal/wsdashboard` fails only the nine fork-base
+  tests. `TestTestwaitRatchet` fails only on its three fork-base wsawake
+  entries.
+- Measured file operations:
+  - Options: 0 per request, 0 runner calls.
+  - Rejected reply: 0 report file operations and 0 index writes.
+  - Successful LLM report: one file create/write/close and 1 index WAL
+    commit.
+- Real generation, on an isolated probe daemon built from this branch with
+  real HOME and scratch cache/config roots; the live daemon was untouched:
+  - Report `33cb76ef036d4d9403a67deef33152ad`: Personal Full, 7d,
+    machine-wide (16 workspaces), codex / gpt-6.1-sol / medium.
+  - Ephemeral log `ep_37ff86fa0b4981f5`: succeeded, `pure_one_shot`, role
+    `insights`, input 78,479 / output 4,023 tokens, 110.1 s.
+  - The index row records the same tokens (cache read/write 0) and 433,058
+    bytes.
+  - The drawer's estimate before spending was 74.7K input tokens with an
+    8K output cap.
+  - Its Shareable download has 0 session refs, 0 quotes and 0 username
+    hits.
+  - A first claude attempt (`ep_3bca07ad7d017abd`) failed after 1.7 s on
+    the account's weekly quota, and the drawer showed the readable failure.
+- Visual comparison (`/tmp/insights-captures/phase3/`):
+  - compared report-{full,shareable}-{dark,light}-{1280,760} vs
+    mockup-tab3-*: match. The report captures are the real LLM document
+    with the `09ee4cb51` CSS/template applied to a copy, because stored
+    reports are frozen. Static reports from the rebuilt binary confirm the
+    same rendering.
+  - compared drawer-llm-{dark,light}-{1280,760} vs mockup-tab2-drawer-*:
+    match.
+- Lite review: `review-paths/3a09708b-01-findings.md` reported 0 Critical
+  and 5 Important findings; all five were fixed in `943ee4f49`.
+
+Decisions:
+
+- The private identity bridge is an optional in-process interface. It does
+  not widen the HTTP agent snapshot.
+- Quoted figure captions are rejected rather than grounded.
+- Zero-count keyword rows are skipped only in the rendered report; the
+  frozen snapshot keeps them.
+
+Not done (minor, outside this ticket's decisions):
+
+- Numbers render without thousands separators. The formatter is shared
+  with the grounding validator.
+- The narrative follows `workflow.lang` as T11 requires. When it is unset,
+  the narrative was English inside a Korean UI.
+- Mockup-only affordances are not built: keep/hold/cut chips, the cost
+  tile, and a headline/body persona split.
+- In a Full file, the in-page Shareable checkbox only previews. The
+  server-side Shareable download is clean.
+
+
+## Resolution (2026-12-06)
+
+Two-layer Insights landed: Layer 1 RAM dashboard, static + grounded LLM HTML reports with gallery/viewer, /insights composer command; lite review findings fixed.

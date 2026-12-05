@@ -43,7 +43,8 @@ function setup(){
 test('local picker works without host commands and obeys session gates',()=>{
  const {c}=setup(); assert.equal(c.commandList()[0].name,'sleep');assert.ok(c.slashToken('/sl',3));
  for(const change of [()=>c.hostedPage=false,()=>c.lead.st.process=false,()=>c.lead.st.can_control=false,()=>c.root.hasAttribute=()=>false,()=>c.lead.st.id='other']){
-  const x=setup();change.call(null);assert.equal(c.commandList().length,0);
+  // /insights only navigates, so it stays listed past the sleep gates.
+  const x=setup();change.call(null);assert.deepEqual(Array.from(c.commandList(),y=>y.name),['insights']);
   c.hostedPage=x.c.hostedPage;c.lead=x.c.lead;c.root=x.c.root;
  }
  assert.equal(c.hostCommandList().length,0);

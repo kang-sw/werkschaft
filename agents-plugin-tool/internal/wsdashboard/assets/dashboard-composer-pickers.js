@@ -143,8 +143,11 @@
       root.hasAttribute("data-sysopen") &&
       (typeof liveMode === "undefined" || liveMode));
   }
+  // Dashboard-local commands take precedence: a host command of the same name
+  // is dropped from this list (it stays available in the harness terminal).
   function commandList() {
-    var list = hostCommandList().filter(function (c) { return c.name !== "sleep" && c.name !== "alarm"; });
+    var list = hostCommandList().filter(function (c) { return c.name !== "sleep" && c.name !== "alarm" && c.name !== "insights"; });
+    if (rid) list.unshift({ name: "insights", description: wsT("js.insights.command.description"), source: "", layer: "" });
     if (typeof composerCanAlarm === "function" && composerCanAlarm()) {
       list.unshift({ name: "alarm", description: wsT("js.alarm.description"), source: "", layer: "" });
     }
@@ -201,6 +204,16 @@
     if (typeof resetAutoMultiline === "function") resetAutoMultiline();
     saveDraft();
     composerSleepPost(rid, false);
+  }
+  // /insights opens the Insights page's Gallery tab with the generate drawer
+  // open and the machine-wide scope selected. It posts nothing to the
+  // session: only the user's Generate press in that drawer spends tokens.
+  function composerInsightsInvoke() {
+    if (cmdSel) clearCommand();
+    ctext.value = ""; grow(); clearMentions();
+    if (typeof resetAutoMultiline === "function") resetAutoMultiline();
+    saveDraft();
+    if (typeof go === "function") go("/insights#tab=gallery&drawer=1");
   }
   var userAlarmApi = null, userAlarmLoading = null, userAlarmQueue = [], userAlarmBridgeGen = 0;
   function clearComposerForAlarm(targetRid, targetGen) {

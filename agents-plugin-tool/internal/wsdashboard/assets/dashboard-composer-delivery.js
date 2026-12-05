@@ -130,6 +130,11 @@
         (sleepInline && sleepInline.name === "sleep" && !sendText().slice(sleepInline.end).trim())) {
       composerSleepInvoke(); return;
     }
+    // /insights never reaches the agent, with or without trailing text.
+    if ((cmdSel && cmdSel.name === "insights") || (sleepInline && sleepInline.name === "insights") ||
+        (!cmdSel && /^\s*\/insights(?:\s[\s\S]*)?$/i.test(ctext.value))) {
+      composerInsightsInvoke(); return;
+    }
     if (typeof composerAlarmInvoke === "function") {
       if (cmdSel && cmdSel.name === "alarm") {
         var alarmCmdArgs = typeof cmdSel.args === "string" && cmdSel.args ? cmdSel.args + (ctext.value ? " " + ctext.value : "") : ctext.value;

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="{{.Lang}}" data-theme="{{.Theme}}" data-frame>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}}</title>
+<style nonce="{{.Nonce}}">{{.CSS}}</style>
+</head>
+<body>
+<main id="insights" class="d-ins-scroll" aria-busy="true">{{if not .ModuleURL}}<p class="d-ins-state">{{.Unavailable}}</p>{{end}}</main>
+<script nonce="{{.Nonce}}">{{.I18nJS}}</script>
+{{if .ModuleURL}}<script nonce="{{.Nonce}}" type="module" src="{{.ModuleURL}}"></script>{{end}}
+</body>
+</html>

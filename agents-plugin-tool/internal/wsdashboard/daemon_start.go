@@ -423,6 +423,11 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.index = NewIndex(idxOpts)
 	}
 	d.loadSessionRetention()
+	d.openInsights()
+	if d.planUsage != nil {
+		d.SetInsightsDailyUsageSource(d.planUsage)
+	}
+	d.openInsightsReports()
 	d.loadBootstrapAlarm()
 	phaseopenAudit := wsstate.BeginStartupPhase()
 	d.openAudit(logw)
@@ -483,6 +488,8 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		}
 		d.closeAudit()
 		d.closeConvIndex()
+		d.closeInsightsReports()
+		d.closeInsights()
 		d.closeExtensions()
 		_ = wslive.UnpinRingsUnder(filepath.Join(d.dir, sessionsDirName))
 		if metaStore != nil {

@@ -208,6 +208,7 @@ func (d *Daemon) poll(interval time.Duration) {
 	}
 	phase.Log(d.log, "dashboard", "initial_index_refresh")
 	d.scheduleConvBackfill()
+	d.startInsightsBackfill()
 	d.auditFirstSweep()
 	d.pokeHires()
 	ticker := time.NewTicker(interval)
@@ -385,6 +386,8 @@ func (d *Daemon) Close() {
 		// so a successor never overlaps a live writer (2122).
 		d.closeExtensions()
 		d.closeConvIndex()
+		d.closeInsightsReports()
+		d.closeInsights()
 		if d.meta != nil {
 			if err := d.meta.Close(); err != nil {
 				fmt.Fprintf(d.log, "dashboard: metadata store close: %v\n", err)

@@ -18,6 +18,8 @@ const defaultClosedColdCap = 256
 // closedSummary retains routing and presentation, never a prompt, definition,
 // native session payload, or delivery queue. All access is under r.mu.
 type closedSummary struct {
+	// The identifier alone supports privacy masking after the full record cools.
+	privacySessionID                      string
 	nativeDiscardedAt                     string
 	rootLeadHarness                       string
 	lastReport                            string
@@ -103,7 +105,7 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	if !hadPrev {
 		rev = r.nextClosedRevLocked()
 	}
-	s := closedSummary{nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole,
+	s := closedSummary{privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
 		queuedCount: len(rec.Queued), hasPendingReports: len(rec.PendingReports) != 0,
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,

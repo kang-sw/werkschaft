@@ -225,6 +225,7 @@ func (d *Daemon) CompanionConfig() CompanionConfig {
 // startup. Locking the reload keeps simultaneous notifications from publishing
 // an earlier read after a newer one. Shells read the published snapshot in RAM.
 func (d *Daemon) refreshCompanion() error {
+	defer d.refreshInsightsLLMTiers() // configuration I/O stays off options requests
 	s := &d.companion
 	s.reloadMu.Lock()
 	hadPrev := s.snapshot.Load() != nil

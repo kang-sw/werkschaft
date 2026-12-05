@@ -250,6 +250,12 @@ type AgentMetadataHost interface {
 	AgentRecord(replyID string) (AgentRecordSnapshot, bool)
 }
 
+// AgentPrivateIdentityHost snapshots identifiers from RAM-owned records for
+// local privacy masking. These values are never added to metadata HTTP JSON.
+type AgentPrivateIdentityHost interface {
+	AgentPrivateIDs() []string
+}
+
 // AgentExtChatHost supplies live external-chat grants without file or SQLite reads.
 type AgentExtChatHost interface {
 	ExtChatAccess(replyID string) []string

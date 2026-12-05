@@ -173,7 +173,7 @@ test("commandList advertises alarm after sleep when enabled and filters duplicat
   const sleepingOff = setup({ leadProcess: false });
   assert.deepEqual(
     Array.from(sleepingOff.c.commandList(), (x) => x.name),
-    ["alarm"],
+    ["alarm", "insights"],
   );
 });
 
