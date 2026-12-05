@@ -11,9 +11,21 @@
   // host carries the rail class and holds the topics. The rail's offsets go
   // on the elements that read them, not on host (offsets, below).
   var host = d.getElementById("bcol"), box = host;
-  if (!box) return;
+  var sessionID = d.documentElement && d.documentElement.getAttribute ?
+    (d.documentElement.getAttribute("data-rid") || d.documentElement.getAttribute("data-wb-reply") || "") : "";
   var st = window.wbRail || (window.wbRail = {});
-  if (st.off) st.off();
+  if (!box) {
+    if (st.host && st.host.isConnected === false && st.off) st.off();
+    return;
+  }
+  if (st.host && (st.host !== host || st.sessionID !== sessionID)) {
+    if (st.off) st.off();
+  } else if (st.host === host && st.sessionID === sessionID && st.refresh) {
+    st.refresh();
+    return;
+  } else if (st.off) st.off();
+  st.host = host;
+  st.sessionID = sessionID;
   host.classList.add("wb-rail");
 
   // The box scrolls on its own in the dashboard's board column; otherwise
@@ -113,6 +125,7 @@
         comp: sizes.comp, compact: sizes.compact, end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 };
     }).filter(function (r) { return r.sum && r.end > r.start; });
     panelRows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
+    observeLayoutTargets();
   }
   function drawPanels() {
     var publishOffsets = panelDirty;
@@ -322,16 +335,39 @@
     reflow();
   }
   var ro = window.ResizeObserver ? new ResizeObserver(onResize) : null;
-  if (ro) {
+  function observeLayoutTargets() {
+    if (!ro) return;
+    ro.disconnect();
     ro.observe(box);
     host.querySelectorAll('details.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
     Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) ro.observe(c); });
   }
+  observeLayoutTargets();
 
   host.addEventListener('toggle', reflow, true);
   kick();
 
-  st.refresh = function () { last = null; reflow(); };
+  st.refresh = function () {
+    if (stopped) return;
+    if (st.host !== host || host.isConnected === false || st.sessionID !== sessionID) {
+      st.off();
+      return;
+    }
+    if (panelStuck && (panelStuck.isConnected === false || (host.contains && !host.contains(panelStuck)))) {
+      clearPanel(panelStuck);
+      panelStuck = null;
+    }
+    found = [];
+    topics = [];
+    panelRows = [];
+    dirty = true;
+    fresh = true;
+    panelDirty = true;
+    insetDirty = true;
+    last = null;
+    observeLayoutTargets();
+    reflow();
+  };
   st.off = function () {
     if (stopped) return;
     stopped = true;
@@ -341,6 +377,8 @@
     if (ro) ro.disconnect();
     if (mo) mo.disconnect();
     host.removeEventListener("toggle", reflow, true);
+    st.host = null;
+    st.sessionID = null;
     clearPanel(panelStuck);
     scroller.removeEventListener("scroll", kick);
     window.removeEventListener("resize", reflow);
