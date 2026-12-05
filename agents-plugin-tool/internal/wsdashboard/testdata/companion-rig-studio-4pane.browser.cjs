@@ -342,6 +342,8 @@ async function checklist(page) {
       return s.mode==='prop' && s.calibrationTarget==='smartphone' && d.propId==='smartphone' && d.propsVisible['ws-colead-phone']===true && d.attachedGizmo==='prop';
     });
     await action('studio.tab.open','Calibrate laptop'); await mode(page,'calibration');
+    // ACK precedes deferred dispatch; calibration was already open for the phone.
+    await page.waitForFunction(() => window.WsRigStudio.getState().calibrationTarget==='laptop');
     assert.equal(await page.evaluate(() => window.WsRigStudio.getState().calibrationTarget),'laptop');
     await action('studio.sm.focus','Approval event'); await mode(page,'sm');
     await page.waitForFunction(() => document.querySelector('#studioSim').dataset.playback!=='idle');
