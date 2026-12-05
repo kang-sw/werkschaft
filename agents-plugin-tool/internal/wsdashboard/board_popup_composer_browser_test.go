@@ -38,7 +38,7 @@ func TestBoardPopupComposerBrowser(t *testing.T) {
 	}
 	f := startPageFixture(t, func(o *DaemonOptions) { o.Sessions = incarnationSource{SessionSource: o.Sessions, folder: folder} })
 	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000})
-	regions, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(loaded, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+	regions, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
 	if err != nil {
 		t.Fatal(err)
 	}
