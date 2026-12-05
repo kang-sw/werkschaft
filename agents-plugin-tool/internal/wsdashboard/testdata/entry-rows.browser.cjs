@@ -49,8 +49,8 @@ for (const address of [base, updates]) {
       const doc = document;
       const root = doc.createElement('div'), formatted = [];
       let resets = 0, parses = 0;
-      const region = () => root, restoreOpen = () => {}, fmtTimes = n => formatted.push(n), sweepOutImgs = () => {}, mermaid = () => {}, histReset = () => resets++;
-      const api = new Function('doc', 'region', 'restoreOpen', 'fmtTimes', 'sweepOutImgs', 'mermaid', 'histReset', source + ';return {entryInputFull,entryInputPatch,entryInputHTML,mergeEntriesRegion,entryKeys};')(doc, region, restoreOpen, fmtTimes, sweepOutImgs, mermaid, histReset);
+      const region = () => root, restoreOpen = () => {}, fmtTimes = n => formatted.push(n), sweepOutImgs = () => {}, mermaid = () => {}, math = () => {}, histReset = () => resets++;
+      const api = new Function('doc', 'region', 'restoreOpen', 'fmtTimes', 'sweepOutImgs', 'mermaid', 'math', 'histReset', source + ';return {entryInputFull,entryInputPatch,entryInputHTML,mergeEntriesRegion,entryKeys};')(doc, region, restoreOpen, fmtTimes, sweepOutImgs, mermaid, math, histReset);
       // Count actual template parsing without changing the parser's behavior.
       const create = doc.createElement;
       doc.createElement = function(name, ...args) { if (name === 'template') parses++; return create.call(doc, name, ...args); };
@@ -137,9 +137,12 @@ for (const address of [base, updates]) {
 
     // Real Older paging: the initial server window excludes fixture mail.
     assert.equal(await frame.getByText('from the board', { exact: true }).count(), 0);
-    const olderResponse = page.waitForResponse(r => new URL(r.url()).pathname === '/s/livesession/history' && r.status() === 200);
-    await frame.locator('#convo').evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
-    await olderResponse;
+    for (let pages = 0; pages < 8 && !(await frame.getByText('from the board', { exact: true }).count()); pages++) {
+      const olderResponse = page.waitForResponse(r => new URL(r.url()).pathname === '/s/livesession/history' && r.status() === 200);
+      await frame.locator('#convo').evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+      await olderResponse;
+      await frame.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
     await frame.getByText('from the board', { exact: true }).waitFor({ state: 'attached' });
     await frame.evaluate(() => {
       const box = document.querySelector('#r-entries .centries');
@@ -208,18 +211,14 @@ for (const address of [base, updates]) {
     assert.deepEqual(deltaKeys(await update('b', 'on')), [keys.b]); await waitHash(oldHash);
     assert.deepEqual(await frame.evaluate(id => ({ focus: document.activeElement?.id, top: document.getElementById('bcol').scrollTop, y: document.getElementById(id).getBoundingClientRect().top }), target), { focus: target, ...boardState }, 'entry update retains effect deep-link focus and board anchor');
 
-    // Model history uses full regions, without replacing loaded keyed history.
-    oldHash = await hash();
-    assert.equal((await update('model', 'entry-model-one'))[0].event, 'region'); await waitHash(oldHash);
-    const modelTrigger = frame.locator('.modelhistory-trigger');
-    await modelTrigger.click();
-    const models = frame.locator('.modelhistory-popover');
-    await models.waitFor({ state: 'visible' });
-    oldHash = await hash();
-    assert.equal((await update('model', 'entry-model-two'))[0].event, 'region'); await waitHash(oldHash);
-    assert(await models.isVisible(), 'full shell preserves open model popover');
-    assert((await models.textContent()).includes('entry-model-two'));
-    assert(await frame.evaluate(() => entryRefs.older.isConnected && entryRefs.disclosure.isConnected && entryRefs.effect.isConnected), 'full shell retains loaded history and effect nodes');
+    // Model changes update the header without disturbing loaded keyed history.
+    for (const model of ['entry-model-one', 'entry-model-two']) {
+      const headHash = await frame.locator('#r-head').getAttribute('data-h');
+      assert.equal((await fetch(updates + '?' + new URLSearchParams({ op: 'model', value: model }))).status, 204);
+      await frame.waitForFunction(h => document.querySelector('#r-head').getAttribute('data-h') !== h, headHash);
+      assert.equal(await frame.locator('.modelhistory-trigger, .modelhistory-popover, template.modelhistory-source').count(), 0, 'model history entry point stays removed');
+      assert(await frame.evaluate(() => entryRefs.older.isConnected && entryRefs.disclosure.isConnected && entryRefs.effect.isConnected), 'model changes retain loaded history and effect nodes');
+    }
 
     // The actual stream lifecycle rejects a malformed delta, closes its native
     // socket and reconnects for full, even with the current held hash.
