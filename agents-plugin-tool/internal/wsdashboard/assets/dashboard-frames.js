@@ -349,13 +349,15 @@
   function unmountFrame(f) {
     var conversation = convoFrame(f), tok = conversation ? ConvoScroll.captureAnchor() : null;
     var w = window.wbHistory, kept = !conversation && frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
-    if (mockupObserver && f.hasAttribute("data-mockup-src")) mockupObserver.unobserve(f);
+    var isMockup = f.hasAttribute("data-mockup-src") || f.classList && f.classList.contains("mockup-frame");
+    if (mockupObserver && isMockup) mockupObserver.unobserve(f);
     var p = doc.createElement("div");
     p.wbMockupVisible = f.wbMockupVisible;
     p.wbUnmounted = true;
     if (f.wbKeep) p.wbKeep = true;
     if (f.wbGrow) p.wbGrow = true;
     Array.prototype.forEach.call(f.attributes, function (a) { if (a.name !== "srcdoc" && a.name !== "src" && a.name !== "sandbox") p.setAttribute(a.name, a.value); });
+    if (isMockup && !p.hasAttribute("data-mockup-src") && f.getAttribute("src") != null) p.setAttribute("data-mockup-src", f.getAttribute("src"));
     p.setAttribute("data-sandbox", f.getAttribute("sandbox") || "");
     if (frameSizes.has(f)) { p.style.height = Math.ceil(frameSizes.get(f)) + "px"; frameSizes.delete(f); }
     if (f.contentWindow) frameWins.delete(f.contentWindow);
