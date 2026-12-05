@@ -1,5 +1,6 @@
 import type { ConversationView, RemoteChatBroker } from "./broker.ts";
-import type { ChatMessage, ContactSession, ConversationRecord, HostRecord, MemberRef } from "./types.ts";
+import type { ChatMessage, ContactSession, ConversationRecord, HostRecord, MemberRef, RemoteLayoutMode, RemoteHostCapabilities } from "./types.ts";
+import { icon, iconButton } from "./ui-icons.ts";
 import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { harnessShort, memberContact, memberContext, memberKey, roomTitle } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
@@ -41,7 +42,7 @@ export function createTimeline(doc: Document, t: Translate) {
   };
 }
 
-export function createConversationList(doc: Document, broker: RemoteChatBroker, t: Translate, select: (id: string) => void) {
+export function createConversationList(doc: Document, broker: RemoteChatBroker, t: Translate, select: (id: string) => void, railDragDrop = true) {
   const element = el(doc, "div", "rc-stack");
   const active = el(doc, "div", "rc-stack"); const archived = el(doc, "div", "rc-stack");
   const label = el(doc, "div", "rc-section-label", t("종료됨 (읽기 전용)")); element.append(active, label, archived);
@@ -50,7 +51,11 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
     const row = button(doc, "", () => select(room.conv_id), "rc-conv-item");
     const top = el(doc, "span", "rc-conv-top"); const title = el(doc, "span", "rc-conv-name"); const badge = el(doc, "span", "rc-badge");
     const context = el(doc, "span", "rc-conv-context"); const preview = el(doc, "span", "rc-conv-preview");
-    top.append(title, badge); row.append(top, context, preview, el(doc, "span", "rc-conv-drop-cue", t("이 채팅방에 추가")));
+    top.append(title, badge); const body = el(doc, "span", "rc-conv-body");
+    body.append(top, context, preview);
+    if (railDragDrop) body.append(el(doc, "span", "rc-conv-drop-cue", t("이 채팅방에 추가")));
+    const avatar = el(doc, "span", "rc-avatar", room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, broker.listContacts(), t).slice(0, 1));
+    row.append(avatar, body);
     views.set(row, { title, context, badge, preview }); return row;
   }
   return { element, update(rooms: ConversationView[], selected: string | undefined, data: ChatData, previews: Map<string, string>) {
@@ -65,8 +70,8 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
       setText(v.title, item.title); setText(v.context, item.context); setText(v.preview, item.preview);
       setText(v.badge, [item.count, item.unread ? String(item.unread) : "", item.room.muted ? t("음소거") : ""].filter(Boolean).join(" · "));
       v.badge.hidden = !v.badge.textContent;
-      row.setAttribute("aria-current", String(item.selected)); row.classList.toggle("rc-stopped", item.room.read_only);
-      if (!item.room.read_only) row.dataset.dropConv = item.room.conv_id; else delete row.dataset.dropConv;
+      row.setAttribute("aria-current", String(item.selected)); row.classList?.toggle("rc-stopped", item.room.read_only);
+      if (railDragDrop && !item.room.read_only) row.dataset.dropConv = item.room.conv_id; else delete row.dataset.dropConv;
     }
     reconcileKeyedChildren(active, items.filter((x) => !x.room.read_only), (x) => x.room.conv_id, (x) => create(x.room), update);
     reconcileKeyedChildren(archived, items.filter((x) => x.room.read_only), (x) => x.room.conv_id, (x) => create(x.room), update);
@@ -76,16 +81,32 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
 
 export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate, actions: {
   back(): void; add(id: string): void; run(task: () => Promise<unknown>): void;
+  pair?(): void; addressbook?(): void; serve?(): void; options?(id: string): void;
+  dismissGap?(): void; syncGap?(): void;
+  capabilities?: Pick<RemoteHostCapabilities, "serve" | "railDragDrop">;
 }) {
   const element = el(doc, "section", "rc-chat-col"); element.setAttribute("aria-label", t("채팅"));
   const header = el(doc, "header", "rc-chat-header"); const titleBox = el(doc, "div", "rc-chat-heading");
   const title = el(doc, "h3", "rc-chat-title"); const subtitle = el(doc, "div", "rc-chat-subtitle"); titleBox.append(title, subtitle);
   const pills = el(doc, "div", "rc-member-bar");
   let current: ConversationView | undefined;
-  const mute = button(doc, t("음소거"), () => { if (current) actions.run(() => broker.setMuted(current!.conv_id, !current!.muted)); });
-  const auto = button(doc, "Auto-Flush: OFF", () => { if (current) actions.run(() => broker.setAutoFlush(current!.conv_id, !current!.auto_flush)); });
-  const add = button(doc, t("+ 멤버 추가"), () => { if (current) actions.add(current.conv_id); });
-  header.append(button(doc, t("← 목록"), actions.back, "rc-chip-btn rc-mobile-back"), titleBox, mute, auto, add, pills);
+  const mute = iconButton(doc, "bell", t("음소거"), () => { if (current) actions.run(() => broker.setMuted(current!.conv_id, !current!.muted)); });
+  const auto = iconButton(doc, "hold", "Auto-Flush: OFF", () => { if (current) actions.run(() => broker.setAutoFlush(current!.conv_id, !current!.auto_flush)); });
+  const add = iconButton(doc, "member", t("+ 멤버 추가"), () => { if (current) actions.add(current.conv_id); });
+  const back = iconButton(doc, "back", t("← 목록"), actions.back, "rc-ibtn rc-mobile-back");
+  const more = iconButton(doc, "more", t("대화 옵션"), () => { if (current) actions.options?.(current.conv_id); }, "rc-ibtn rc-chat-more");
+  const headerRow = el(doc, "div", "rc-chat-hd-row");
+  const avatar = el(doc, "span", "rc-avatar sm");
+  const headerActions = el(doc, "div", "rc-chat-hd-actions"); headerActions.append(mute, auto, add);
+  headerRow.append(back, avatar, titleBox, headerActions, more);
+  header.append(headerRow, pills);
+  const gap = el(doc, "div", "rc-gap-banner"); gap.hidden = true; gap.setAttribute("role", "status");
+  const gapText = el(doc, "div", "rc-gap-text");
+  gapText.append(el(doc, "strong", "", t("이력 누락")), el(doc, "span", "", t("릴레이 보관 기간이 지나 일부 메시지가 만료되었습니다. 다시 동기화하거나 백업을 확인하세요.")));
+  const gapActions = el(doc, "div", "rc-gap-actions");
+  gapActions.append(iconButton(doc, "refresh", t("다시 동기화"), () => actions.syncGap?.()),
+    iconButton(doc, "close", t("이력 누락 배너 닫기"), () => actions.dismissGap?.()));
+  gap.append(icon(doc, "warning"), gapText, gapActions);
   const flush = el(doc, "div", "rc-flush-bar"); const flushText = el(doc, "span");
   flush.append(flushText, button(doc, t("전달하기"), () => { if (current) actions.run(() => broker.flushPendingGroupReplies(current!.conv_id)); }, "rc-primary"),
     button(doc, t("건너뛰기"), () => { if (current) actions.run(() => broker.skipPendingGroupReplies(current!.conv_id)); }));
@@ -96,7 +117,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const composer = el(doc, "form", "rc-composer"); const input = el(doc, "textarea", "rc-input rc-composer-input");
   input.rows = 1; input.placeholder = t("메시지를 입력하세요"); input.setAttribute("aria-label", input.placeholder);
   const drafts = new Map<string, string>();
-  const send = button(doc, t("전송"), () => submit(), "rc-send-btn");
+  const send = iconButton(doc, "send", t("전송"), () => submit(), "rc-send-btn");
   let sending = false;
   function submit() {
     if (!current || current.read_only || !input.value.trim() || sending) return;
@@ -106,27 +127,46 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
       try {
         await broker.sendHumanMessage(id, text);
         if (drafts.get(id) === text) drafts.delete(id);
-        if (current?.conv_id === id && input.value === text) input.value = "";
+        if (current?.conv_id === id && input.value === text) { input.value = ""; grow(); }
       } finally { sending = false; send.disabled = !current || current.read_only; }
     });
   }
-  input.addEventListener("input", () => { if (current) drafts.set(current.conv_id, input.value); });
+  function grow() {
+    if (!input.style) return;
+    input.style.height = "auto";
+    input.style.height = Math.min(108, Math.max(24, input.scrollHeight)) + "px";
+  }
+  input.addEventListener("input", () => { if (current) drafts.set(current.conv_id, input.value); grow(); });
   input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); } });
-  composer.addEventListener("submit", (event) => { event.preventDefault(); submit(); }); composer.append(input, send);
-  const empty = el(doc, "div", "rc-empty", t("표시할 대화가 없습니다"));
-  element.append(header, flush, loop, empty, timeline.element, composer);
+  composer.addEventListener("submit", (event) => { event.preventDefault(); submit(); }); const well = el(doc, "div", "rc-composer-well"); well.append(input, send); composer.append(well);
+  const empty = el(doc, "div", "rc-empty");
+  const emptyCard = el(doc, "div", "rc-empty-card");
+  const emblem = el(doc, "div", "rc-empty-emblem"); emblem.append(icon(doc, "chat"));
+  const emptyActions = el(doc, "div", "rc-empty-actions");
+  emptyActions.append(button(doc, t("PC 추가"), () => actions.pair?.(), "rc-primary"),
+    button(doc, t("주소록에서 세션 선택"), () => actions.addressbook?.()));
+  if (actions.capabilities?.serve) emptyActions.append(button(doc, t("모바일 연결 (Serve)"), () => actions.serve?.()));
+  emptyCard.append(emblem, el(doc, "h3", "", t("에이전트와 대화를 시작해 보세요")),
+    el(doc, "p", "", t("PC를 페어링하거나 주소록에서 세션을 선택해 첫 대화를 여세요.")), emptyActions);
+  if (actions.capabilities?.railDragDrop) emptyCard.append(el(doc, "p", "rc-empty-footnote", t("왼쪽 세션 레일에서 세션을 끌어와 대화를 열 수 있습니다.")));
+  empty.append(emptyCard);
+  element.append(header, gap, flush, loop, empty, timeline.element, composer);
   const pillViews = new WeakMap<HTMLElement, { badge: HTMLElement; label: HTMLElement; remove: HTMLButtonElement }>();
-  return { element, input, update(room: ConversationView | undefined, messages: ChatMessage[], data: ChatData) {
-    if (current?.conv_id !== room?.conv_id) { if (current) drafts.set(current.conv_id, input.value); input.value = room ? drafts.get(room.conv_id) ?? "" : ""; }
+  return { element, input,
+    setLayout(layout: RemoteLayoutMode) { element.dataset.layout = layout; grow(); },
+    setGap(value: boolean) { gap.hidden = !value || !current; },
+    update(room: ConversationView | undefined, messages: ChatMessage[], data: ChatData) {
+    if (current?.conv_id !== room?.conv_id) { if (current) drafts.set(current.conv_id, input.value); input.value = room ? drafts.get(room.conv_id) ?? "" : ""; grow(); }
     current = room;
     header.hidden = !room; composer.hidden = !room; timeline.element.hidden = !room; empty.hidden = !!room;
     flush.hidden = !room?.pending_flush_event_ids.length; loop.hidden = !room || room.conv_kind !== "group" || !room.hop_paused;
-    if (!room) { delete element.dataset.dropConv; return; }
-    if (!room.read_only) element.dataset.dropConv = room.conv_id; else delete element.dataset.dropConv;
+    if (!room) { gap.hidden = true; delete element.dataset.dropConv; return; }
+    if (actions.capabilities?.railDragDrop && !room.read_only) element.dataset.dropConv = room.conv_id; else delete element.dataset.dropConv;
     setText(title, `${roomTitle(room, data.contacts, t)}${room.conv_kind === "group" ? ` · ${room.members.length}${t("명")}` : ""}`);
     setText(subtitle, room.read_only ? t("종료됨 (읽기 전용)") : room.conv_kind === "dm" && room.members[0] ? memberContext(room.members[0], data.contacts, data.hosts) : "");
-    setText(mute, t(room.muted ? "음소거 해제" : "음소거")); mute.setAttribute("aria-pressed", String(room.muted));
-    auto.hidden = room.conv_kind !== "group"; setText(auto, `Auto-Flush: ${room.auto_flush ? "ON" : "OFF"}`); auto.setAttribute("aria-pressed", String(room.auto_flush));
+    setText(avatar, room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, data.contacts, t).slice(0, 1));
+    mute.title = t(room.muted ? "음소거 해제" : "음소거"); mute.setAttribute("aria-label", mute.title); mute.setAttribute("aria-pressed", String(room.muted));
+    auto.hidden = room.conv_kind !== "group"; auto.title = `Auto-Flush: ${room.auto_flush ? "ON" : "OFF"}`; auto.setAttribute("aria-label", auto.title); auto.setAttribute("aria-pressed", String(room.auto_flush));
     add.disabled = room.read_only; pills.hidden = room.conv_kind !== "group";
     const members = room.conv_kind === "group" ? room.members.map((member) => ({ member,
       label: [memberContact(member, data.contacts)?.session_label, memberContext(member, data.contacts, data.hosts, true)].filter(Boolean).join(" · "),

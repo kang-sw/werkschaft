@@ -1,11 +1,12 @@
 import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { harnessShort, memberKey, stopped } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
-import type { ContactSession, HostRecord } from "./types.ts";
+import type { ContactSession, HostRecord, RemoteLayoutMode } from "./types.ts";
 
 export function repoBranch(doc: Document): { element: HTMLElement; update(entry: ContactSession): void } {
   const element = el(doc, "span", "rc-ab-line2");
-  function icon(path: string): SVGSVGElement {
+  function icon(path: string): SVGSVGElement | HTMLSpanElement {
+    if (typeof doc.createElementNS !== "function") return el(doc, "span", "rc-icon-fallback");
     const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "rc-meta-icon"); svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true");
     const shape = doc.createElementNS(svg.namespaceURI, "path"); shape.setAttribute("d", path); svg.append(shape); return svg;
@@ -17,9 +18,9 @@ export function repoBranch(doc: Document): { element: HTMLElement; update(entry:
   return { element, update(entry) { setText(dir, entry.dir_name); setText(branch, entry.branch_name); element.title = `${entry.dir_name} · ${entry.branch_name}`; } };
 }
 
-export function createDirectory(doc: Document, mode: "desktop" | "mobile", t: Translate, open: (contact: ContactSession) => void) {
+export function createDirectory(doc: Document, layout: RemoteLayoutMode, t: Translate, open: (contact: ContactSession) => void) {
   const element = el(doc, "div", "rc-stack");
-  const hosts = new WeakMap<HTMLElement, { header: HTMLButtonElement; list: HTMLElement; update: (host: HostRecord, entries: ContactSession[]) => void }>();
+  const hosts = new WeakMap<HTMLElement, { header: HTMLButtonElement; list: HTMLElement; update: (host: HostRecord, entries: ContactSession[]) => void; setExpanded(value: boolean): void }>();
   const rows = new WeakMap<HTMLElement, (contact: ContactSession, local: boolean) => void>();
   function createRow(): HTMLButtonElement {
     const row = button(doc, "", () => { const contact = current; if (contact) open(contact); }, "rc-ab-session-row");
@@ -37,24 +38,32 @@ export function createDirectory(doc: Document, mode: "desktop" | "mobile", t: Tr
       setText(name, contact.session_label);
       const labels = [contact.delivery_mode === "manual-poll" ? "CLI" : "", local && contact.binding_mode === "local_only" ? t("로컬전용") : "", stopped(contact) ? t("종료됨") : ""].filter(Boolean);
       setText(tags, labels.join(" · ")); tags.hidden = !labels.length;
-      meta.update(contact); row.classList.toggle("rc-stopped", stopped(contact));
+      meta.update(contact); row.classList?.toggle("rc-stopped", stopped(contact));
     });
     return row;
   }
   return {
     element,
+    setLayout(next: RemoteLayoutMode) {
+      if (layout === next) return;
+      layout = next;
+      for (const section of Array.from(element.children)) {
+        const view = hosts.get(section as HTMLElement);
+        view?.setExpanded(next === "tablet");
+      }
+    },
     update(records: HostRecord[], contacts: ContactSession[]) {
       const items = records.map((host) => ({ host, entries: contacts.filter((c) => c.host_id === host.host_id) }));
       reconcileKeyedChildren(element, items, ({ host }) => host.host_id, ({ host }) => {
         const section = el(doc, "section", "rc-ab-host");
         const list = el(doc, "div", "rc-ab-list");
-        let expanded = mode === "mobile" || !host.is_local;
+        let expanded = layout === "tablet";
         let label = "", warning = "";
         const renderHeader = () => setText(header, `${label} ${expanded ? "▾" : "▸"}${warning}`);
         const header = button(doc, "", () => { expanded = !expanded; list.hidden = !expanded; header.setAttribute("aria-expanded", String(expanded)); renderHeader(); }, "rc-ab-toggle");
         header.setAttribute("aria-expanded", String(expanded)); list.hidden = !expanded;
         section.append(header, list);
-        hosts.set(section, { header, list, update(h, entries) {
+        hosts.set(section, { header, list, setExpanded(value) { expanded = value; list.hidden = !value; header.setAttribute("aria-expanded", String(value)); renderHeader(); }, update(h, entries) {
           label = `${h.is_local ? t("이 PC") : h.host_name} · ${entries.length}`;
           warning = h.status === "unpaired" || h.status === "revoked" ? ` · ${t("재페어링 필요")}` : "";
           renderHeader();

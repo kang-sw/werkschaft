@@ -1,3 +1,4 @@
+import { DEFAULT_PWA_ORIGIN, validatePWAOrigin } from "./crypto.ts";
 import { RemoteRequestError } from "./adapters.ts";
 import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { attachHoldConfirm } from "./ui-hold.ts";
@@ -42,7 +43,11 @@ function safeHTTPSURL(raw?: string): { href: string; label: string } | null {
 export function createServe(root: HTMLElement, options: MountOptions, t: Translate, run: (task: () => Promise<unknown>) => void,
   onStatus: (status: ServeStatusView) => void) {
   const doc = root.ownerDocument; const broker = options.broker; const adapter = options.localAdapter; const api = adapter?.api;
-  const element = el(doc, "div", "rc-stack");
+  const element = el(doc, "section", "rc-serve-main");
+  const sidebarElement = el(doc, "div", "rc-serve-sidebar");
+  const heading = el(doc, "header", "rc-serve-header");
+  heading.append(el(doc, "h3", "", t("원격 연결 (Serve)")));
+  const scroll = el(doc, "div", "rc-serve-scroll"); element.append(heading, scroll);
   const controller = new AbortController(); const signal = controller.signal;
   let visible = false; let destroyed = false; let pair: PairCreateResult | undefined; let tick: ReturnType<typeof globalThis.setTimeout> | undefined;
   let deployRevision = 0;
@@ -60,7 +65,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     }, className); return btn;
   }
   function card(title: string) {
-    const section = el(doc, "section", "rc-serve-card"); section.append(el(doc, "h3", "", title)); element.append(section); return section;
+    const section = el(doc, "section", "rc-serve-card"); section.append(el(doc, "h3", "", title)); scroll.append(section); return section;
   }
   const primary = card(t("Cloudflare 자동 연결"));
   const start = button(doc, t("Cloudflare로 로그인 & 자동 연결"), () => {
@@ -134,11 +139,12 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     const result = await api.checkHealth(url.value.trim(), token.value, signal);
     if (!destroyed) setText(health, result.health_ok && result.auth_ok ? "200 OK" : result.error?.message ?? result.error?.code ?? t("연결 실패"));
   }), health); primary.append(advanced);
-  const pairing = card(t("1회용 기기 페어링"));
+  const pairing = card(t("1회용 기기 페어링")); pairing.className += " rc-pairing-card";
   const countdown = el(doc, "span", "rc-badge", "00:00");
   const qr = el(doc, "div", "rc-serve-qr"); qr.hidden = true;
-  const uri = el(doc, "textarea", "rc-input rc-serve-uri"); uri.readOnly = true; uri.setAttribute("aria-label", "ws-pair://v1 URI"); uri.hidden = true;
+  const uri = el(doc, "textarea", "rc-input rc-serve-uri"); uri.readOnly = true; uri.setAttribute("aria-label", t("페어링 링크 또는 URI")); uri.hidden = true;
   const copy = action(t("URI 복사"), () => doc.defaultView!.navigator.clipboard.writeText(uri.value)); copy.hidden = true;
+  const legacyCopy = action(t("레거시 URI 복사"), () => doc.defaultView!.navigator.clipboard.writeText(pair!.pair_uri)); legacyCopy.hidden = true;
   const issue = button(doc, t("QR 발급 / 재발급"), () => {
     if (!api || issue.disabled) return;
     pairingBusy = true; syncControls();
@@ -147,14 +153,44 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
         const result = await api.createPairing(signal); if (destroyed) return;
         const svg = safePairingSVG(doc, result.qr_svg);
         qr.firstChild?.remove(); qr.append(svg); pair = result;
-        uri.value = result.pair_uri; uri.hidden = false; copy.hidden = false; qr.hidden = false; countdownTick();
+        uri.value = result.pwa_pair_url || result.pair_uri; uri.hidden = false; copy.hidden = false; legacyCopy.hidden = !result.pwa_pair_url; qr.hidden = false; countdownTick();
       } finally { pairingBusy = false; if (!destroyed) syncControls(); }
     });
   }, "rc-primary");
   const pairHint = el(doc, "p", "rc-serve-hint", t("먼저 Cloudflare 자동 연결 또는 직접 연결을 완료하세요"));
-  pairing.append(countdown, qr, uri, copy, issue, pairHint);
-  const devicesCard = card(t("페어링된 기기")); const devices = el(doc, "div", "rc-serve-devices"); devicesCard.append(devices);
-  const sessionCard = card(t("이 PC 세션 원격 노출")); const sessions = el(doc, "div", "rc-serve-sessions"); sessionCard.append(sessions);
+  pairing.append(countdown, qr, uri, copy, legacyCopy, issue, pairHint);
+  pairing.append(el(doc, "p", "rc-serve-hint", t("카메라로 QR을 스캔하면 PWA가 열립니다. 연결할 PC를 확인하고 승인하세요.")));
+  // Move the pairing card first without changing OAuth's position among links.
+  scroll.insertBefore(pairing, primary);
+  const originCard = card(t("사용자 지정 PWA Host URL"));
+  originCard.className += " rc-pwa-origin";
+  originCard.hidden = options.capabilities?.pwaOriginOverride === false;
+  const originLabel = el(doc, "label", "", t("PWA Host URL"));
+  const origin = field(doc, t("PWA Host URL")) as HTMLInputElement;
+  origin.className += " rc-pwa-origin-input"; origin.type = "url"; origin.placeholder = DEFAULT_PWA_ORIGIN;
+  const effective = el(doc, "p", "rc-pwa-effective");
+  const originError = el(doc, "p", "rc-pwa-error"); originError.setAttribute("role", "alert");
+  let originDirty = false;
+  origin.addEventListener("input", () => { originDirty = true; setText(originError, ""); });
+  async function saveOrigin(raw: string) {
+    if (!api) return;
+    let normalized: string;
+    try { normalized = validatePWAOrigin(raw); }
+    catch { setText(originError, t("HTTPS URL 또는 루프백 IP의 HTTP URL을 입력하세요. 쿼리와 프래그먼트는 사용할 수 없습니다.")); return; }
+    setText(originError, "");
+    try {
+      const status = await api.updatePWAOrigin(normalized, signal);
+      if (destroyed) return;
+      originDirty = false; applyServeStatus(status); onStatus(status);
+    } catch (cause) { if (!destroyed) setText(originError, formatRemoteError(cause, t)); }
+  }
+  const originRow = el(doc, "div", "rc-pwa-origin-row");
+  originRow.append(origin, action(t("적용"), () => saveOrigin(origin.value), "rc-primary"),
+    action(t("기본값 복원"), () => saveOrigin("")));
+  originCard.append(originLabel, originRow, effective, originError);
+  scroll.insertBefore(originCard, primary);
+  const devicesCard = card(t("페어링된 기기")); sidebarElement.append(devicesCard); const devices = el(doc, "div", "rc-serve-devices"); devicesCard.append(devices);
+  const sessionCard = card(t("이 PC 세션 원격 노출")); sidebarElement.append(sessionCard); const sessions = el(doc, "div", "rc-serve-sessions"); sessionCard.append(sessions);
   if (!api) setText(progress, t("이 PC 연결을 사용할 수 없습니다"));
   function stopTick() { if (tick !== undefined) globalThis.clearTimeout(tick); tick = undefined; }
   function clearPairing() {
@@ -165,7 +201,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     qr.hidden = true;
     uri.value = "";
     uri.hidden = true;
-    copy.hidden = true;
+    copy.hidden = true; legacyCopy.hidden = true;
   }
   function syncControls() {
     const deployRunning = deployState?.state === "running";
@@ -192,6 +228,8 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   }
   function applyServeStatus(status: ServeStatusView) {
     serveState = status;
+    if (!originDirty) origin.value = status.pwa_origin_override || "";
+    setText(effective, t("현재 PWA 주소") + ": " + (status.pwa_origin || DEFAULT_PWA_ORIGIN));
     if (typeof status.can_verify_only === "boolean") canVerifyOnly = status.can_verify_only;
     syncControls();
   }
@@ -221,7 +259,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     const modalError = el(doc, "p", "rc-modal-error"); modalError.setAttribute("role", "alert");
     const workerName = serveState?.worker_name || deployState?.worker_name || "";
     const notice = el(doc, "p", "rc-modal-notice",
-      t("이 Cloudflare Worker가 삭제되고 페어링된 모바일 기기 연결이 모두 해제됩니다. 이 PC의 로컬 에이전트 세션 기록은 그대로 유지됩니다."));
+      t("이 Cloudflare Worker가 삭제되고 페어링된 모바일 기기 연결이 모두 해제됩니다. 이 PC의 에이전트 세션 기록은 그대로 유지됩니다."));
     const modalAccounts = el(doc, "div", "rc-stack");
     const actionsRow = el(doc, "div", "rc-modal-actions");
     const cancelBtn = button(doc, t("취소"), closeModal, "rc-chip-btn");
@@ -285,7 +323,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     const seconds = Math.max(0, Math.ceil((Date.parse(pair.expires_at) - Date.now()) / 1000));
     setText(countdown, `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`);
     if (seconds > 0) tick = globalThis.setTimeout(countdownTick, 1000);
-    else { qr.hidden = true; uri.hidden = true; copy.hidden = true; }
+    else { qr.hidden = true; uri.hidden = true; copy.hidden = true; legacyCopy.hidden = true; }
   }
   doc.addEventListener("visibilitychange", countdownTick, { signal });
   function deploy(status: CFDeployStatus) {
@@ -355,7 +393,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     const entries = broker.listContacts().filter((c) => c.host_id === adapter?.hostId && !stopped(c));
     reconcileKeyedChildren(sessions, entries, (c) => c.session_reply_id, (contact) => {
       const row = el(doc, "div", "rc-serve-session"); const label = el(doc, "label"); const badge = el(doc, "span", "rc-hb"); const text = el(doc, "span", "rc-ab-label");
-      const meta = el(doc, "div", "rc-serve-meta"); const toggle = el(doc, "input"); toggle.type = "checkbox"; toggle.setAttribute("role", "switch");
+      const meta = el(doc, "div", "rc-serve-meta"); const toggle = el(doc, "input", "rc-switch"); toggle.type = "checkbox"; toggle.setAttribute("role", "switch");
       const view = { badge, label: text, meta, toggle, current: contact }; sessionViews.set(row, view);
       toggle.addEventListener("change", () => {
         const entry = view.current; const enabled = toggle.checked; toggle.checked = entry.binding_mode === "remote_bound"; toggle.disabled = true;
@@ -385,7 +423,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     await broker.receive(adapter!.hostId, { v: 1, type: "directory_snapshot", entries: directory.entries, ts: new Date().toISOString() });
     updateSessions();
   }
-  return { element, refresh, updateSessions,
+  return { element, sidebarElement, refresh, updateSessions,
     setVisible(value: boolean) { visible = value; countdownTick(); if (!value) { closeTeardownModal?.(); for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); } },
     destroy() { destroyed = true; closeTeardownModal?.(); stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
   };

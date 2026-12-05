@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { icon } from "./ui-icons.ts";
 import { reconcileKeyedChildren } from "./ui-dom.ts";
 import { createChat, createTimeline, receiptText } from "./ui-chat.ts";
 import type { ConversationView, RemoteChatBroker } from "./broker.ts";
@@ -171,4 +172,13 @@ test("switching between groups that share a member removes from the currently se
   assert.equal(removeButtons.length, 2);
   removeButtons[0]!.click();
   assert.deepEqual(removed, [{ convId: "group-b", member: "desk::a" }]);
+});
+
+test("SVG icon fallback works without SVG, classList, style or other optional DOM methods", () => {
+  let tag = "";
+  const doc = { createElement(value: string) { tag = value; return new StubNode(); } } as unknown as Document;
+  const fallback = icon(doc, "chat") as unknown as StubNode;
+  assert.equal(tag, "span"); assert.equal(fallback.className, "rc-icon-fallback");
+  assert.equal(fallback.attributes["aria-hidden"], "true");
+  assert.equal(fallback.children.length, 0);
 });

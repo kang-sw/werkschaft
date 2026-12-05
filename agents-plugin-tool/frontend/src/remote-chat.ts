@@ -4,6 +4,7 @@ export * from "./remote-chat/qr.ts";
 export * from "./remote-chat/storage.ts";
 export * from "./remote-chat/adapters.ts";
 export * from "./remote-chat/broker.ts";
+export { classifyBootstrapError } from "./remote-chat/ui-strings.ts";
 
 import type { MountedRemoteChat, MountOptions } from "./remote-chat/types.ts";
 import type { PushController } from "./remote-chat/types.ts";
@@ -54,7 +55,18 @@ export function createBrowserPushController(broker: RemoteChatBroker, registrati
   };
 }
 
+const capturedPairPayloads = new WeakMap<Document, string>();
+
 async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig, mode: MountedRemoteChat["mode"]): Promise<MountedRemoteChat> {
+  const win = element.ownerDocument.defaultView;
+  const loc = win?.location ?? element.ownerDocument.location;
+  let initialPairPayload = config.initialPairPayload;
+  if (initialPairPayload == null && loc?.hash?.startsWith("#pair=")) {
+    initialPairPayload = loc.origin + loc.pathname + loc.hash;
+    capturedPairPayloads.set(element.ownerDocument, initialPairPayload);
+    win?.history?.replaceState?.(null, "", loc.pathname + loc.search);
+  }
+  initialPairPayload ??= capturedPairPayloads.get(element.ownerDocument);
   const store = config.store ?? new IndexedDBStore(config.databaseName);
   const broker = new RemoteChatBroker({ store });
   let mounted: MountedRemoteChat | undefined;
@@ -62,13 +74,13 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
   try {
     await broker.ready;
     let local = config.localAdapter;
-    if (mode === "desktop") {
+    if (config.capabilities?.localDaemon ?? (mode === "desktop")) {
       const status = await (local?.api ?? new LocalRemoteAPI(config.localOptions)).serveStatus();
       local ??= new LocalDaemonHostAdapter(status.host_id, config.localOptions);
       await store.putHost({ host_id: local.hostId, host_name: status.host_name, relay_url: status.relay_url, is_local: true, status: "local", last_seq: 0, updated_at: new Date().toISOString() });
       await broker.addAdapter(local);
     }
-    const pushController = config.pushController ?? (mode === "mobile" && "serviceWorker" in navigator
+    const pushController = config.pushController ?? (mode === "mobile" && !config.swRegistrationError && typeof navigator !== "undefined" && "serviceWorker" in navigator
       ? createBrowserPushController(broker, config.registration ?? navigator.serviceWorker.ready) : undefined);
     for (const host of await store.listHosts()) {
       if (host.is_local || host.status !== "paired") continue;
@@ -76,7 +88,7 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
       const adapter = new RemoteRelayHostAdapter(host, adapterOptions);
       await broker.addAdapter(adapter);
     }
-    mounted = mountRemoteChat(element, { ...config, broker, localAdapter: local, pushController }, mode);
+    mounted = mountRemoteChat(element, { ...config, initialPairPayload, broker, localAdapter: local, pushController }, mode);
     const view = mounted;
     let focusRequested = new URL(element.ownerDocument.location.href).searchParams.get("focus") === "latest";
     function focus() {
@@ -84,7 +96,7 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
       if (broker.listConversations().length) { focusRequested = false; view.focusLatestUnread(); }
     }
     cleanups.push(broker.subscribe(() => { if (focusRequested && broker.listConversations().length) focus(); }));
-    const serviceWorker = element.ownerDocument.defaultView?.navigator.serviceWorker;
+    const serviceWorker = element.ownerDocument.defaultView?.navigator?.serviceWorker;
     const disconnected = new Set<string>();
     cleanups.push(broker.subscribe((event) => {
       if (event.type === "adapter" && event.event.type === "state") {
@@ -107,7 +119,7 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
     cleanups.push(() => serviceWorker?.removeEventListener("message", onMessage));
     if (focusRequested) focus();
     await broker.connect();
-    return { ...view, destroy() { cleanups.forEach((fn) => fn()); view.destroy(); broker.close(); if (!config.store) store.close(); } };
+    return { ...view, get layout() { return view.layout; }, destroy() { cleanups.forEach((fn) => fn()); view.destroy(); broker.close(); if (!config.store) store.close(); } };
   } catch (error) {
     cleanups.forEach((fn) => fn()); mounted?.destroy(); broker.close(); if (!config.store) store.close(); throw error;
   }
