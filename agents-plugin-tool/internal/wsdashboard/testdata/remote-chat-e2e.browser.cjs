@@ -46,7 +46,12 @@ async function healthy(page) {
 }
 async function tab(page, name) {
   if (await page.locator('#rc-drawer').count() && !await page.locator('#rc-drawer').isVisible()) await page.locator('#rc-trigger-btn').click();
-  await page.locator('.rc-icon-rail').getByRole('button', { name, exact: true }).click(); }
+  const mobile = await page.locator('.rc-root').getAttribute('data-layout') === 'mobile';
+  if (mobile && await page.locator('.rc-mobile-back').isVisible()) await page.locator('.rc-mobile-back').click();
+  if (mobile && ['PC 추가', '백업/가져오기'].includes(name)) {
+    await page.locator('[data-rc-tab="settings"]').click();
+    await page.locator('.rc-settings').getByRole('button', { name, exact: true }).click();
+  } else await page.locator(mobile ? '.rc-mob-tabbar' : '.rc-icon-rail').getByRole('button', { name, exact: true }).click(); }
 async function api(page, method, route, data) {
   return page.evaluate(async ({ method, route, data }) => {
     const response = await fetch('/api/remote/' + route, { method, headers: { 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data) });
@@ -183,7 +188,7 @@ async function backup(page) {
       window.dispatchEvent(new CustomEvent('ws-titlebar-change', { detail: { inset: 138 } }));
       document.querySelector('.dwrap > .top').style.setProperty('--sh-right-w', '140px');
       const slot = document.querySelector('#slot-top-right'), btn = document.querySelector('#rc-trigger-btn');
-      return { slot: getComputedStyle(slot).pointerEvents, trigger: getComputedStyle(btn).pointerEvents,
+      return { frameInset: getComputedStyle(document.querySelector('.tb-frame-inset')).pointerEvents, slot: getComputedStyle(slot).pointerEvents, trigger: getComputedStyle(btn).pointerEvents,
         captionClearance: innerWidth - btn.getBoundingClientRect().right,
         drag: getComputedStyle(btn).webkitAppRegion, clearance: slot.getBoundingClientRect().right - btn.getBoundingClientRect().right };
     });
@@ -203,7 +208,7 @@ async function backup(page) {
     }
     assert.ok(handlesChecked > 0, 'real iframe tracker handles were checked');
     assert.ok(geometry.captionClearance >= 138, 'trigger clears native caption controls');
-    assert.equal(geometry.slot, 'none'); assert.equal(geometry.trigger, 'auto'); assert.equal(geometry.drag, 'no-drag'); assert.ok(Math.abs(geometry.clearance) < 1);
+    assert.equal(geometry.frameInset, 'none'); assert.equal(geometry.slot, 'auto'); assert.equal(geometry.trigger, 'auto'); assert.equal(geometry.drag, 'no-drag'); assert.ok(Math.abs(geometry.clearance) < 1);
     await pc.locator('#rc-trigger-btn').click(); assert.equal(await pc.locator('#rc-drawer').isVisible(), false);
     await pc.locator('#rc-trigger-btn').click();
     await tab(pc, '주소록');
