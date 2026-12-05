@@ -83,7 +83,17 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
         captureInputs:!!window.WsCompanion._rigStudio.stage?.getCaptureInputs?.(),
         banner:document.querySelector('#studioBanner')?.textContent,
         preview:!!document.querySelector('#studioCapturePreview'),
-        disabled:document.querySelector('#btnQuadCapture')?.disabled};
+        disabled:document.querySelector('#btnQuadCapture')?.disabled,
+        buttons:['btnQuadCapture','btnQuadCaptureMenu','btnQuadCaptureNoProps'].map(id=>{
+          const node=document.getElementById(id);
+          if (!node) return {id,missing:true};
+          const r=node.getBoundingClientRect(), style=getComputedStyle(node);
+          const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+          return {id,count:document.querySelectorAll('#'+id).length,disabled:node.disabled,
+            bounds:{x:r.x,y:r.y,width:r.width,height:r.height},display:style.display,
+            visibility:style.visibility,pointerEvents:style.pointerEvents,
+            hit:hit?.outerHTML.slice(0,1200),receivesClick:!!hit && (hit===node || node.contains(hit))};
+        })};
     });
     console.log('Phase3 pre-capture fixture',JSON.stringify(await captureDiagnostic()));
     // The retained fixture has no real agent process. Supply its active idle
@@ -97,15 +107,27 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
       const upload = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/studio/capture') && r.request().method()==='POST');
       const fallback = page.waitForFunction(oldBanner => !!document.querySelector('#studioCapturePreview') ||
         document.querySelector('#studioBanner')?.textContent !== oldBanner, oldBanner).then(()=>null);
-      const completion=Promise.race([upload,fallback]);
-      if (hide) {
-        await page.locator('#btnQuadCaptureMenu').click();
-        await page.locator('#btnQuadCaptureNoProps').click();
-      } else await page.locator('#btnQuadCapture').click();
+      // Consume completion rejection before awaiting actionability: a blocked
+      // click must not leave the response waiter rejected without a handler.
+      const completion=Promise.race([upload,fallback]).then(response=>({response}),error=>({error}));
       let response;
-      try { response=await completion; }
-      catch(error) { throw new Error('manual capture did not complete: '+JSON.stringify(await captureDiagnostic())+'; '+error.message); }
-      assert.ok(response,'expected upload, got preview/error: '+JSON.stringify(await captureDiagnostic()));
+      try {
+        if (hide) {
+          await page.locator('#btnQuadCaptureMenu').click({timeout:8000});
+          await page.locator('#btnQuadCaptureNoProps').click({timeout:8000});
+        } else await page.locator('#btnQuadCapture').click({timeout:8000});
+        const outcome=await completion;
+        if (outcome.error) throw outcome.error;
+        response=outcome.response;
+        assert.ok(response,'expected upload, got preview/error');
+      } catch(error) {
+        const diagnostic=await captureDiagnostic();
+        if (shots) {
+          fs.mkdirSync(shots,{recursive:true});
+          await page.screenshot({path:path.join(shots,'phase3-capture-failure.png'),animations:'disabled',timeout:8000}).catch(()=>{});
+        }
+        throw new Error('manual capture did not complete: '+JSON.stringify(diagnostic)+'; '+error.message);
+      }
       assert.equal(response.status(), 200);
       const result=await response.json();
       assert.equal(result.hide_props, hide);
