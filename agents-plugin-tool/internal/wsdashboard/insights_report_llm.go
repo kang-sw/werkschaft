@@ -350,7 +350,10 @@ func (d *Daemon) writeInsightsEditorial(doc *insightsReportDocument, pack insigh
 		Language string               `json:"language"`
 		Pack     insightsEvidencePack `json:"pack"`
 	}{Language: language, Pack: pack}
-	raw, _ := json.Marshal(payload)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal editorial payload: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), insightsReportTimeout)
 	defer cancel()
 	// Shutdown already joins accepted jobs. Cancellation also releases a call
@@ -369,7 +372,7 @@ func (d *Daemon) writeInsightsEditorial(doc *insightsReportDocument, pack insigh
 		Role: "insights", Tier: "medium", Session: doc.ID,
 	})
 	if err != nil {
-		return fmt.Errorf("editorial call failed")
+		return fmt.Errorf("editorial call failed: %w", err)
 	}
 	editorial, err := decodeInsightsEditorial(reply, pack)
 	if err != nil {

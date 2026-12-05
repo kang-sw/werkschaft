@@ -326,7 +326,7 @@ func (d *Daemon) queueInsightsReport(req insightsReportRequest, lang, theme stri
 			if req.LLM {
 				job.Reason += " " + wsredact.Secrets(err.Error())
 			}
-			d.logInsights("report generation: %v", err)
+			d.logInsights("report generation: %s", wsredact.Secrets(err.Error()))
 		} else {
 			job.Status = "done"
 			job.ReportID = row.ID

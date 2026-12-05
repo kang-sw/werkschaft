@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinsights"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsredact"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"golang.org/x/net/html"
 )
@@ -553,5 +554,47 @@ func TestInsightsEditorialQuotationPrivacyClassification(t *testing.T) {
 				t.Errorf("full-only=%v; want %v", got, tc.fullOnly)
 			}
 		})
+	}
+}
+
+func TestInsightsEditorialCallFailurePreservesRedactedCause(t *testing.T) {
+	d, _, _ := seedEditorialHost(t)
+	var log syncBuffer
+	d.log = &log
+	const secret = "sk-ant-fixturesecret12345"
+	d.director.pool = fakeCompanionPool{exec: func(_ context.Context, _ CompanionEphemeralRequest) (string, error) {
+		return "", fmt.Errorf("Authentication required: token=%s", secret)
+	}}
+	response := reportRequest(t, d, "POST", "/api/insights/jobs", `{"llm":true,"harness":"codex"}`)
+	if response.Code != 202 {
+		t.Fatalf("POST %d %s", response.Code, response.Body.String())
+	}
+	var started map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	job := waitReportJob(t, d, started["job_id"])
+	getResp := reportRequest(t, d, "GET", "/api/insights/jobs/"+started["job_id"], "")
+	if getResp.Code != 200 {
+		t.Fatalf("GET %d %s", getResp.Code, getResp.Body.String())
+	}
+	var returned insightsReportJob
+	if err := json.Unmarshal(getResp.Body.Bytes(), &returned); err != nil {
+		t.Fatal(err)
+	}
+	logged := log.String()
+	if !strings.Contains(logged, "Authentication required") || strings.Contains(logged, secret) || !strings.Contains(logged, wsredact.Mask) {
+		t.Fatalf("log cause missing or not redacted: %q", logged)
+	}
+	for _, got := range []insightsReportJob{job, returned} {
+		if got.Status != "failed" || got.ReportID != "" {
+			t.Fatalf("unexpected job status: %+v", got)
+		}
+		if !strings.Contains(got.Reason, "editorial call failed:") || !strings.Contains(got.Reason, "Authentication required") {
+			t.Fatalf("missing wrapped cause in reason: %q", got.Reason)
+		}
+		if strings.Contains(got.Reason, secret) || !strings.Contains(got.Reason, wsredact.Mask) {
+			t.Fatalf("secret not redacted in reason: %q", got.Reason)
+		}
 	}
 }

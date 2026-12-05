@@ -2,6 +2,9 @@ package wsagent
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -60,8 +63,15 @@ func TestEphemeralPoolActiveAccountSlot(t *testing.T) {
 				case BackendCodex:
 					env = codexEnv(spec)
 				case BackendAgy:
-					if agySlotHome(spec) != "" {
-						t.Fatal("ephemeral AGY lost isolated state")
+					if agySlotHome(spec) != spec.AccountConfigDir || spec.ephemeralStateDir == "" {
+						t.Fatal("ephemeral AGY lost named auth or isolated state")
+					}
+					args := agyLaunchArgs(nil, spec)
+					if !slices.Equal(args, []string{"acp", "--gemini-dir", spec.ephemeralStateDir}) {
+						t.Fatalf("ephemeral args = %v", args)
+					}
+					if got := envValues(agyEnv(spec), agyFileTokenStorageEnv, false); !slices.Equal(got, []string{"1"}) {
+						t.Fatalf("ephemeral token storage = %v", got)
 					}
 					continue
 				}
@@ -110,5 +120,96 @@ func TestEphemeralPoolActiveAccountSlot(t *testing.T) {
 				t.Fatal(last.AccountSlotID)
 			}
 		})
+	}
+}
+
+// This pool integration uses the real AgyBackend.Start and a synthetic ACP
+// executable that refuses session/new unless the isolated token and env arrive.
+func TestEphemeralPoolAgyNamedSlotAuthAndCleanup(t *testing.T) {
+	home, files := agySlotFixture(t)
+	script := writeFakeCLIScript(t, `
+if [ "$1" != "acp" ] || [ "$2" != "--gemini-dir" ] || [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" != "1" ]; then exit 41; fi
+state=$3
+if [ "$(cat "$state/antigravity-cli/antigravity-oauth-token")" != "synthetic-slot-token" ]; then exit 42; fi
+if [ -e "$state/antigravity-cli/brain" ] || [ -e "$state/config" ]; then exit 43; fi
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":"%s","result":{"protocolVersion":1}}
+' "$id" ;;
+    *'"method":"session/new"'*)
+      mkdir -p "$state/antigravity-cli/brain/ephemeral"
+      printf 'synthetic-refreshed-token' > "$state/antigravity-cli/antigravity-oauth-token"
+      printf '{"jsonrpc":"2.0","id":"%s","result":{"sessionId":"ephemeral"}}
+' "$id" ;;
+    *'"method":"session/set_mode"'*) printf '{"jsonrpc":"2.0","id":"%s","result":{}}\n' "$id" ;;
+    *'"method":"session/prompt"'*)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ephemeral","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"authenticated"}}}}
+'
+      printf '{"jsonrpc":"2.0","id":"%s","result":{"stopReason":"end_turn"}}
+' "$id" ;;
+  esac
+done
+`)
+	scratch := t.TempDir()
+	pool := NewEphemeralPool(EphemeralPoolOptions{
+		Backends:    map[string]Backend{BackendAgy: AgyBackend{Command: script}},
+		ScratchRoot: scratch, SweepInterval: -1,
+		ActiveAccountSlotID: func(string) string { return "named" },
+		ResolveAccountSlot: func(_, slot string) (string, error) {
+			if slot != "named" {
+				t.Errorf("resolved slot = %q", slot)
+			}
+			return home, nil
+		},
+	})
+	t.Cleanup(func() { _ = pool.Close() })
+	for _, cleanup := range []string{"invalidate", "close"} {
+		reply, err := pool.Execute(context.Background(), EphemeralRequest{
+			Acquire: AcquireSpec{Harness: BackendAgy, Mode: BoundedRotation}, Prompt: "test",
+		})
+		if err != nil || reply != "authenticated" {
+			t.Fatalf("named call = (%q, %v)", reply, err)
+		}
+		states, err := filepath.Glob(filepath.Join(scratch, "ws-ephemeral-state-*"))
+		if err != nil || len(states) != 1 {
+			t.Fatalf("state dirs = %v, err %v", states, err)
+		}
+		if _, err := os.Stat(filepath.Join(states[0], "antigravity-cli", "brain", "ephemeral")); err != nil {
+			t.Fatal(err)
+		}
+		checkAgySlotFixture(t, home, files)
+		if cleanup == "invalidate" {
+			if got := pool.InvalidateHarness(BackendAgy); got != 1 {
+				t.Fatalf("evictions = %d", got)
+			}
+		} else if err := pool.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(states[0]); !os.IsNotExist(err) {
+			t.Fatalf("state retained after %s: %v", cleanup, err)
+		}
+		checkAgySlotFixture(t, home, files)
+	}
+}
+
+func TestEphemeralPoolAgyNamedSlotAuthFailureCleanup(t *testing.T) {
+	scratch := t.TempDir()
+	pool := NewEphemeralPool(EphemeralPoolOptions{
+		Backends:    map[string]Backend{BackendAgy: AgyBackend{}},
+		ScratchRoot: scratch, SweepInterval: -1,
+		ActiveAccountSlotID: func(string) string { return "missing-auth" },
+		ResolveAccountSlot:  func(_, _ string) (string, error) { return t.TempDir(), nil },
+	})
+	t.Cleanup(func() { _ = pool.Close() })
+	_, err := pool.Execute(context.Background(), EphemeralRequest{
+		Acquire: AcquireSpec{Harness: BackendAgy, Mode: BoundedRotation}, Prompt: "test",
+	})
+	if err == nil || !strings.Contains(err.Error(), "read named account token") {
+		t.Fatalf("error = %v", err)
+	}
+	states, err := filepath.Glob(filepath.Join(scratch, "ws-ephemeral-state-*"))
+	if err != nil || len(states) != 0 {
+		t.Fatalf("failed start left state dirs = %v, err %v", states, err)
 	}
 }
