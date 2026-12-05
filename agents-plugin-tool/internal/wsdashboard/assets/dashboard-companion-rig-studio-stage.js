@@ -11,13 +11,15 @@
   const SLOT_ASPECT = 240 / 280;
   const ORBIT_DAMP_EPS_SQ = 1e-8;
   const ZERO_EULER = Object.freeze([0, 0, 0]);
-  const BASE_BONES = [
-    "hips", "spine", "chest", "upperChest", "neck", "head",
-    "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand",
-    "rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand"
+  const POSE_BONES = [
+    "hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw",
+    ...["left", "right"].flatMap(side => [
+      "UpperLeg", "LowerLeg", "Foot", "Toes", "Shoulder", "UpperArm", "LowerArm", "Hand",
+      "ThumbMetacarpal", "ThumbProximal", "ThumbDistal",
+      ...["Index", "Middle", "Ring", "Little"].flatMap(finger =>
+        ["Proximal", "Intermediate", "Distal"].map(segment => finger + segment)),
+    ].map(part => side + part))
   ];
-  const FINGER_BONES = C.vrmCoLeadPose?.FINGER_BONES ? Array.from(C.vrmCoLeadPose.FINGER_BONES) : [];
-  const POSE_BONES = BASE_BONES.concat(FINGER_BONES);
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -109,6 +111,7 @@
     const overlay = C.rigStudioPip?.createTetherOverlay?.(overlaySvg);
     const gizmoCtrl = C.rigStudioStageGizmos.createController({
       getVrm: () => vrm,
+      getBoneNames: () => POSE_BONES,
       getRuntime: () => runtime,
       getProps: () => props,
       getFraming: () => framing,
@@ -509,7 +512,7 @@
         isVrm0,
         metaVersion: String(loaded.meta?.metaVersion ?? "1"),
         name: String(loaded.meta?.name ?? loaded.meta?.title ?? ""),
-        bones: Object.keys(loaded.humanoid?.humanBones ?? {}).sort(),
+        bones: POSE_BONES.filter(name => loaded.humanoid?.getNormalizedBoneNode(name)).sort(),
         chains: armChains,
         expressions: Array.from(exprAvailable).sort()
       };
@@ -621,6 +624,7 @@
       });
       if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);
+      if (!gizmoCtrl.isDragging()) gizmoCtrl.syncGizmoAttachment(false);
       // Preserve clip-owned transforms; only selector-hidden, unowned phones are masked.
       if (activePropId === "none") updatePropVisibility();
       else if (activePropId === "laptop" && !clipPreview?.ownsPhone?.()) {
@@ -631,6 +635,7 @@
     }
 
     function clearClipPreview() {
+      authorAsset = null;
       if (!clipPreview) return;
       clipPreview.dispose();
       clipPreview = null;
@@ -823,6 +828,12 @@
     return {
       init,
       setAuthorGizmo: gizmoCtrl.setAuthorGizmo,
+      selectAuthorBone: gizmoCtrl.selectAuthorBone,
+      getSelectedAuthorBone: gizmoCtrl.getSelectedAuthorBone,
+      setAuthorBoneEditable: gizmoCtrl.setAuthorBoneEditable,
+      setAuthorTransform: gizmoCtrl.setAuthorTransform,
+      getHumanoidPose: gizmoCtrl.getHumanoidPose,
+      getAuthorBoneEdit: gizmoCtrl.getAuthorBoneEdit,
       getAuthorBasis: gizmoCtrl.getAuthorBasis,
       getAuthorEdit: gizmoCtrl.getAuthorEdit,
       loadVrm,
@@ -926,6 +937,7 @@
           vrmaLoop: activeVrmaLoop,
           clipEditable,
           attachedGizmo: gizmoCtrl.getAttachedGizmo(),
+          selectedBone: gizmoCtrl.getSelectedAuthorBone(),
           pip: pip?.getDebugState?.() || null,
           tetherCount: lastTethers.length,
           badge: badge?.getDiagnostics() || null

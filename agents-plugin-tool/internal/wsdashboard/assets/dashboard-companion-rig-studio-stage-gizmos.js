@@ -25,6 +25,117 @@
     let boundCanvas = null;
     let boundCamera = null;
     let getOrbit = () => null;
+    let selectedBone = null, transformMode = null, transformSpace = "local", boneEditable = false;
+    let boneProxy = null, parentRotation = null, boneVrm = null;
+    const boneMarkers = new Map();
+    let boneMaterial = null, selectedMaterial = null, boneContext = null;
+
+    function ensureAuthorStage() {
+      if (!gizmos.look || !transform) return;
+      authorStage ||= C.createStudioStageAuthoring?.({
+        mesh: gizmos.look, transform, getFrame: () => opts.getClipPreview()?.authorFrame(),
+        asset: () => opts.getAuthorAsset(), active: opts.markActive,
+        humanoid: () => opts.getVrm()?.humanoid,
+        vrm0: () => String(opts.getVrm()?.meta?.metaVersion) === "0",
+        hipsWorld: () => opts.boneWorld("hips") || undefined
+      });
+      return authorStage;
+    }
+
+    function boneNode() {
+      return selectedBone && opts.getVrm()?.humanoid?.getNormalizedBoneNode(selectedBone);
+    }
+
+    function canEditBone() {
+      return boneEditable && !!opts.getAuthorAsset() && opts.getPlayingKind() !== "vrma" && !opts.isPlaying();
+    }
+
+    function ensureBoneGizmos() {
+      if (boneProxy || !boneContext || !C.createStudioStageAuthoring) return;
+      const { THREE, disposables } = boneContext;
+      boneProxy = new THREE.Object3D();
+      boneProxy.name = "ws-rig-studio-bone-proxy";
+      boneProxy.userData = { gizmo: "bone" };
+      parentRotation = new THREE.Quaternion();
+      gizmos.group.add(boneProxy);
+      const boneGeometry = new THREE.SphereGeometry(0.009, 8, 6);
+      boneMaterial = new THREE.MeshBasicMaterial({ color: 0x93a4b8, transparent: true, opacity: 0.65, depthTest: false });
+      selectedMaterial = new THREE.MeshBasicMaterial({ color: 0x7aa2ff, depthTest: false });
+      disposables.push(boneGeometry, boneMaterial, selectedMaterial);
+      for (const name of opts.getBoneNames()) {
+        const marker = new THREE.Mesh(boneGeometry, boneMaterial);
+        marker.userData = { gizmo: "bone", bone: name };
+        marker.renderOrder = 19;
+        marker.visible = false;
+        if (/Thumb|Index|Middle|Ring|Little/.test(name)) marker.scale.setScalar(0.5);
+        boneMarkers.set(name, marker);
+        gizmos.group.add(marker);
+        gizmos.pickables.push(marker);
+      }
+    }
+
+    function syncBonePositions() {
+      ensureBoneGizmos();
+      const vrm = opts.getVrm();
+      if (vrm !== boneVrm) { selectedBone = null; boneVrm = vrm; }
+      const visible = canEditBone();
+      for (const [name, marker] of boneMarkers) {
+        const node = vrm?.humanoid?.getNormalizedBoneNode(name);
+        marker.visible = visible && !!node;
+        if (!marker.visible) continue;
+        node.getWorldPosition(marker.position);
+        marker.material = name === selectedBone ? selectedMaterial : boneMaterial;
+      }
+      const node = boneNode();
+      if (node && boneProxy && !gizmoDragging) {
+        node.getWorldPosition(boneProxy.position);
+        node.getWorldQuaternion(boneProxy.quaternion);
+        boneProxy.updateMatrixWorld(true);
+      }
+    }
+
+    function setAuthorTransform(mode, space) {
+      if (mode === "rotate" || mode === "translate") transformMode = mode;
+      if (space === "local" || space === "world") transformSpace = space;
+      if (!transform || gizmoDragging) return;
+      // General FK only rotates. Hips and spatial helpers also support translation.
+      transform.setMode(selectedBone && selectedBone !== "hips" ? "rotate"
+        : selectedBone ? transformMode || "translate" : "translate");
+      transform.setSpace(transformSpace);
+      opts.requestRender();
+    }
+
+    function selectAuthorBone(name) {
+      const node = name && opts.getVrm()?.humanoid?.getNormalizedBoneNode(name);
+      if (name && (!opts.getBoneNames().includes(name) || !node)) return false;
+      if (gizmoDragging) return false;
+      syncBonePositions();
+      ensureAuthorStage()?.set(null);
+      if (name !== selectedBone) transformMode = name === "hips" ? "translate" : "rotate";
+      selectedBone = name || null;
+      opts.setActiveMode(selectedBone ? "bone" : "ik");
+      syncGizmoAttachment();
+      opts.onGizmoSelect?.({ mode: selectedBone ? "bone" : "ik", bone: selectedBone });
+      opts.requestRender();
+      return true;
+    }
+
+    function handleBoneDrag() {
+      const node = boneNode();
+      if (!node || !boneProxy || !canEditBone() || !ensureAuthorStage()) return;
+      if (transform.mode === "translate" && selectedBone === "hips") {
+        node.position.copy(boneProxy.position);
+        node.parent?.worldToLocal(node.position);
+      } else {
+        if (node.parent) node.parent.getWorldQuaternion(parentRotation);
+        else parentRotation.set(0, 0, 0, 1);
+        node.quaternion.fromArray(authorStage.boneQuaternion(boneProxy.quaternion.toArray(), parentRotation.toArray()));
+      }
+      node.updateWorldMatrix(false, true);
+      opts.getVrm()?.update(0);
+      syncBonePositions();
+      opts.onGizmoDrag?.({ kind: "v2", bone: selectedBone });
+    }
 
     const gizmos = {
       group: null,
@@ -73,6 +184,7 @@
 
     function onCanvasPointerDown(ev) {
       if (!gizmos.raycaster || !boundCamera || !boundCanvas || gizmoDragging || ev.button !== 0) return;
+      if (transform?.axis) return;
       const rect = boundCanvas.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       gizmos.pointer.set(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
@@ -83,8 +195,13 @@
       const meta = hits[0].object.userData;
       const clipEditable = opts.getClipEditable();
       const playingKind = opts.getPlayingKind();
+      if (meta.gizmo === "bone") {
+        if (canEditBone()) selectAuthorBone(meta.bone);
+        return;
+      }
       if (meta.gizmo !== "prop" && (!clipEditable || playingKind === "vrma")) return;
       if (meta.gizmo === "ik" || meta.gizmo === "pole" || meta.gizmo === "look" || meta.gizmo === "prop") {
+        selectedBone = null;
         opts.setActiveMode(meta.gizmo);
         if (meta.side) opts.setActiveSide(meta.side);
         syncGizmoAttachment();
@@ -102,6 +219,13 @@
     }
 
     function syncGizmoPositions() {
+      syncBonePositions();
+      if (selectedBone) {
+        for (const mesh of [gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop]) {
+          if (mesh) mesh.visible = false;
+        }
+        return;
+      }
       if (authorStage?.enabled()) return;
       C.rigStudioPreview.syncLegacyGizmoPositions({
         gizmos,
@@ -123,8 +247,17 @@
     }
 
     function syncGizmoAttachment(triggerActive = true) {
-      if (!transform || authorStage?.enabled()) return;
+      if (!transform) return;
       syncGizmoPositions();
+      if (selectedBone) {
+        setAuthorTransform(null, transformSpace);
+        if (canEditBone() && boneNode()) transform.attach(boneProxy);
+        else transform.detach();
+        if (triggerActive !== false) opts.markActive();
+        return;
+      }
+      if (authorStage?.enabled()) return;
+      transform.setMode("translate");
       const activeMode = opts.getActiveMode();
       const activeSide = opts.getActiveSide();
       const propTarget = resolvePropTarget();
@@ -206,11 +339,13 @@
           gizmoDragging = true;
           if (transform.object) transform._positionStart?.copy?.(transform.object.position);
         }
+        if (!d) syncGizmoAttachment(false);
         opts.requestRender();
       });
       transform.addEventListener("objectChange", () => {
         if (!gizmoDragging) return;
-        if (authorStage?.enabled()) opts.onGizmoDrag?.({ kind: "v2" });
+        if (selectedBone) handleBoneDrag();
+        else if (authorStage?.enabled()) opts.onGizmoDrag?.({ kind: "v2" });
         else handleTransformDrag();
         opts.requestRender();
       });
@@ -238,6 +373,7 @@
       gizmos.prop.userData = { gizmo: "prop" };
       gizmos.group.add(gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop);
       gizmos.pickables = [gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop];
+      boneContext = ctx;
       gizmos.raycaster = new THREE.Raycaster();
       gizmos.pointer = new THREE.Vector2();
       scene.add(gizmos.group);
@@ -250,10 +386,11 @@
 
     function setAuthorGizmo(binding, target) {
       if (!gizmos.look || !transform) return;
-      authorStage ||= C.createStudioStageAuthoring?.({
-        mesh: gizmos.look, transform, getFrame: () => opts.getClipPreview()?.authorFrame(),
-        asset: () => opts.getAuthorAsset(), active: opts.markActive
-      });
+      ensureAuthorStage();
+      if (binding) selectedBone = null;
+      if (!binding && selectedBone) { syncGizmoAttachment(false); return; }
+      transform.setMode("translate");
+      transform.setSpace(transformSpace);
       authorStage?.set(binding, target);
     }
 
@@ -269,6 +406,15 @@
       syncGizmoPositions,
       syncGizmoAttachment,
       setAuthorGizmo,
+      selectAuthorBone,
+      getSelectedAuthorBone: () => selectedBone,
+      setAuthorBoneEditable(flag) {
+        if (boneEditable === !!flag) return;
+        boneEditable = !!flag; syncGizmoAttachment(false); opts.requestRender();
+      },
+      setAuthorTransform,
+      getHumanoidPose: () => ensureAuthorStage()?.humanoidPose() || {},
+      getAuthorBoneEdit: () => selectedBone ? ensureAuthorStage()?.boneEdit(selectedBone, transform?.mode === "translate") : undefined,
       getAuthorBasis: binding => authorStage?.basis(binding),
       getAuthorEdit: () => authorStage?.edit(),
       isDragging: () => gizmoDragging,
