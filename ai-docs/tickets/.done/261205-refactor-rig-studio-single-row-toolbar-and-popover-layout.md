@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e2d8b832fc08105f
 sage-review-completeness-reviewed: e2d8b832fc08105f
+completed: 2026-12-06
 ---
 
 # Rig Studio Single-Row Minimal Toolbar & Popover Layout Refactor (`clean-v2`)
@@ -155,3 +156,8 @@ Visual comparison: 16 implementation/mockup pairs at 960×720, 1280×800, 1440×
 Decisions: middle slot stays 240 (phone parity / PiP 240×280) rather than the mockup's 280; PiP keeps its existing default-visible state; gizmo chips stay single-select; speed menu offers 0.25–2.0. i18n (all 11 locales): added `toolbar.{camera_menu,chat_toggle,joint_dots,pose_menu,rotate_short,scene,theme_toggle,translate_short,view,view_title}`, `drawer.{more,clip_actions,make_public,make_private,key_short}`, `authoring.{sec_bone,sec_keyframe,no_key,lock_open,lock_closed}`; removed phase2/theme-segment/chat_expand, deck systems/roadmap, and `tag.private` keys.
 
 Known pre-existing failures (not introduced here): `TestCompanionRigStudioBrowser` stale PiP height expectation at `companion-rig-studio.browser.cjs:278` (aspect-ratio since `ea5299914`); full `./internal/wsdashboard/...` has unrelated failures (lucide vendoring, gesture lists, conversation send, rail icon, session hooks, shell stream timeout) in files this branch does not touch.
+
+
+## Resolution (2026-12-06)
+
+Single-row topbar/viewport toolbar/drawer header, shared popover layer, consolidated Inspector, joint dots default OFF, chat auto-collapse, 4-View card; verified in Chromium across 3 viewports x Dark/Light (e9bdaec2d..6be850228).
