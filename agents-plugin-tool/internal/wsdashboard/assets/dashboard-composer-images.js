@@ -320,6 +320,17 @@
       im.alt = it.name;
       el.title = wsT("js.img.title", it.n, it.name);
       el.appendChild(im);
+      if (it.views) {
+        // Tiles crop the composite in its compositor order; captions sit below each image.
+        el.className = "ichip iquad";
+        it.views.forEach(function (label, v) {
+          var tile = doc.createElement("span"), pic = doc.createElement("span"), cap = doc.createElement("span");
+          tile.className = "iq"; pic.className = "iq-im iq-" + v; cap.className = "iq-cap";
+          pic.style.setProperty("background-image", "url(\"" + it.url + "\")");
+          cap.textContent = label; tile.title = label;
+          tile.appendChild(pic); tile.appendChild(cap); el.appendChild(tile);
+        });
+      }
       num.className = "inum";
       num.textContent = "#" + it.n;
       el.appendChild(num);
@@ -462,6 +473,9 @@
       var count = typeof sharedAttachmentCount === "function" ? sharedAttachmentCount() : imgs.length;
       if (count >= IMG_MAX) { noteWarn(wsT("js.img.max", IMG_MAX)); return; }
       var it = { name: filename, url: url, data: null, ref: filename, n: nextNum() };
+      // A Studio 4-View composite names its four tiles; anything else stays a plain thumbnail.
+      var views = data.views;
+      if (Array.isArray(views) && views.length === 4 && views.every(function (v) { return typeof v === "string" && v && v.length <= 64; })) it.views = views.slice();
       imgs.push(it);
       insertMarkers([it.n]);
       renderImgs();

@@ -137,8 +137,9 @@ export function mountStudioCapture(S: StudioBridge, options: {
         if (!valid()) return;
         const input = S.stage?.getCaptureInputs?.();
         if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
+        const labels = [CAPTURE_TEXT.current, CAPTURE_TEXT.front, CAPTURE_TEXT.side, CAPTURE_TEXT.top, CAPTURE_TEXT.no_props].map(key => studioText(key)) as [string, string, string, string, string];
         const result = await captureSequence(input, { ...command, evaluator: options.evaluator?.(), packId, hideProps, document: doc, clipKey: S.getSelectedItem()?.clip?.key,
-          playheadS: S.state.playTime, labels: [CAPTURE_TEXT.current, CAPTURE_TEXT.front, CAPTURE_TEXT.side, CAPTURE_TEXT.top, CAPTURE_TEXT.no_props].map(key => studioText(key)) as [string, string, string, string, string] });
+          playheadS: S.state.playTime, labels });
         if (!valid()) return;
         if (!manual || studioChatAvailable(doc, replyId)) {
           try {
@@ -147,7 +148,9 @@ export function mountStudioCapture(S: StudioBridge, options: {
             options.captured(metadata);
             if (!manual) return;
             const frame = studioChatAvailable(doc, replyId);
-            if (frame) { frame.contentWindow!.postMessage({ wsCompanionCompact: "attach-ref", filename: metadata.filename, url: metadata.attachment_url }, location.origin); return; }
+            // A single 4-View composite carries its tile captions so the composer can show it as a captioned card.
+            const views = result.mode === "single" && result.view === "quad" ? labels.slice(0, 4) : undefined;
+            if (frame) { frame.contentWindow!.postMessage({ wsCompanionCompact: "attach-ref", filename: metadata.filename, url: metadata.attachment_url, views }, location.origin); return; }
           } catch (error) {
             if (!manual) {
               // A different connected tab may have claimed this broadcast first.
