@@ -141,26 +141,25 @@ test('shell contract validates scenery payloads and rejects malformed coordinate
 });
 
 test('shell presentation clips frame coordinates and ignores inactive, stale and swapping frames',()=>{
-  const src=fs.readFileSync(require.resolve('../assets/dashboard-shell-host.js'),'utf8');
-  const start=src.indexOf('  function shSceneryMessage('), end=src.indexOf('  if (shell && window.MutationObserver)',start);
+  const {bindShell}=require('../assets/dashboard-scenery-manager.js');
   const calls=[], sends=[], root={getAttribute:()=>'/s/scenery.mjs'}, doc={querySelector:()=>null};
   const manager={setPresentation:(...v)=>calls.push(v),setOverlayYield:v=>calls.push(['yield',v])};
   const window={WsSceneryManager:manager,innerWidth:900,innerHeight:700};
   const ent={f:{rid:'r1'},loaded:true,el:{getBoundingClientRect:()=>({left:10,top:20,right:810,bottom:620})}};
-  const ctx={window,doc,root,shell:true,shOn:ent,wsT:k=>k,shSend:(...v)=>sends.push(v)};
-  vm.createContext(ctx); vm.runInContext(src.slice(start,end),ctx);
+  doc.documentElement=root;
+  const bridge=bindShell({window,document:doc,current:()=>ent,t:k=>k,send:(...v)=>sends.push(v)});
   const m={rid:'r1',slotId:'board-gallery',op:'presentation',payload:{on:true,visible:true,rect:{left:0,top:0,width:800,height:600},clip:{left:750,top:550,width:100,height:100}}};
-  ctx.shSceneryMessage({...ent},m); ctx.shSceneryMessage(ent,{...m,rid:'old'});
-  ent.swapping='r1'; ctx.shSceneryMessage(ent,m); ent.swapping=null;
+  bridge.message({...ent},m); bridge.message(ent,{...m,rid:'old'});
+  ent.swapping='r1'; bridge.message(ent,m); ent.swapping=null;
   assert.equal(calls.length,0);
-  ctx.shSceneryMessage(ent,m); assert.equal(calls.length,1);
+  bridge.message(ent,m); assert.equal(calls.length,1);
   assert.deepEqual({...calls[0][0].rect},{left:10,top:20,width:800,height:600});
   assert.deepEqual({...calls[0][0].clip},{left:760,top:570,width:50,height:50});
   calls[0][1].action({action:'toggle'}); assert.equal(sends.at(-1)[1],'scenery-action');
   ent.f.rid='next'; calls[0][1].action({action:'toggle'}); assert.equal(sends.length,1);
-  ent.dim=.5; ctx.shSceneryYield(ent); assert.equal(calls.at(-1)[1],true);
-  ent.dim=0; ent.toastOverlap=true; ctx.shSceneryYield(ent); assert.equal(calls.at(-1)[1],true);
-  ent.toastOverlap=false; ctx.shSceneryYield(ent); assert.equal(calls.at(-1)[1],false);
+  ent.dim=.5; bridge.yieldOverlay(ent); assert.equal(calls.at(-1)[1],true);
+  ent.dim=0; ent.toastOverlap=true; bridge.yieldOverlay(ent); assert.equal(calls.at(-1)[1],true);
+  ent.toastOverlap=false; bridge.yieldOverlay(ent); assert.equal(calls.at(-1)[1],false);
 });
 
 test('standalone launchers hand over one retained canvas within their own document',async()=>{

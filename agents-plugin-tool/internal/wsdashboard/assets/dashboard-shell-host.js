@@ -773,7 +773,7 @@
   }
   // shLayout takes the shown frame's pinned column and its backdrop's dim.
   function shLayout(ent) {
-    shSceneryYield(ent);
+    shScenery?.yieldOverlay(ent);
     if (ent.pincol !== root.hasAttribute("data-pincol")) {
       if (ent.pincol) root.setAttribute("data-pincol", ""); else root.removeAttribute("data-pincol");
       railOpen(false);
@@ -808,45 +808,7 @@
     shSend(shOn, "search");
   }
 
-  // Only a settled presentation from the currently shown session may own the portal.
-  function shSceneryMessage(ent, m) {
-    var manager = window.WsSceneryManager;
-    if (!manager || ent !== shOn || m.rid !== ent.f.rid || ent.swapping || !(ent.loaded || ent.ready)) return;
-    var p = m.payload;
-    if (m.op === "presentation") {
-      var fr = ent.el.getBoundingClientRect(), r = p.rect, c = p.clip;
-      var left = Math.max(fr.left, fr.left+c.left, 0), top = Math.max(fr.top, fr.top+c.top, 0);
-      var right = Math.min(fr.right, fr.left+c.left+c.width, window.innerWidth), bottom = Math.min(fr.bottom, fr.top+c.top+c.height, window.innerHeight);
-      var rect = {left:fr.left+r.left, top:fr.top+r.top, width:r.width, height:r.height};
-      var clip = {left:left, top:top, width:Math.max(0,right-left), height:Math.max(0,bottom-top)};
-      manager.setPresentation(Object.assign({},p,{rid:m.rid,slotId:m.slotId,rect:rect,clip:clip,visible:p.visible && clip.width>0 && clip.height>0}), {
-        options:{url:root.getAttribute("data-gallery-scenery-module"), t:wsT, reason:"session presentation"},
-        notify:function (state) {if (ent === shOn && ent.f.rid === m.rid) shSend(ent,"scenery-state",{rid:m.rid,slotId:m.slotId,payload:state});},
-        action:function (action) {if (ent === shOn && ent.f.rid === m.rid && !ent.swapping) shSend(ent,"scenery-action",{rid:m.rid,slotId:m.slotId,payload:action});}
-      });
-    } else if (m.op === "weather") manager.setWeatherState(p.weather,m.slotId,m.rid);
-    else if (m.op === "pointer") {if (manager.getDiagnostics().activeSlot === m.slotId) manager.setPointer(p.nx,p.ny);}
-    else if (m.op === "reseed") {if (manager.getDiagnostics().activeSlot === m.slotId) manager.reseed();}
-    else if (m.op === "unregister") manager.unregister(m.rid,m.slotId);
-    else if (m.op === "drag") {
-      // The next settled snapshot carries native drag state too. Hide controls
-      // immediately so a native drop keeps its original DataTransfer in the frame.
-      manager.setDrag(p.dragging,m.slotId,m.rid);
-    }
-  }
-  function shSceneryYield(ent) {
-    if (!shell || !window.WsSceneryManager) return;
-    var local = !!doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), .rpop:not([hidden]), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim');
-    window.WsSceneryManager.setOverlayYield(local || !!(ent && (ent.dim > 0 || ent.popover || ent.toastOverlap)));
-  }
-  if (shell && window.MutationObserver) {
-    var sceneryOverlayObserver = new MutationObserver(function (records) {
-      if (records.some(function (record) {return !record.target.closest?.("#ws-scenery-portal");})) shSceneryYield(shOn);
-    });
-    sceneryOverlayObserver.observe(doc.body, {subtree:true, childList:true, attributes:true, attributeFilter:["open","hidden","class"]});
-    sceneryOverlayObserver.observe(root, {attributes:true, attributeFilter:["class"]});
-    window.addEventListener("resize", function () {
-      window.WsSceneryManager?.beginSwap();
-      if (shOn) shSend(shOn,"sync");
-    });
-  }
+  var shScenery = shell && window.WsSceneryManager ? window.WsSceneryManager.bindShell({
+    window:window, document:doc, current:function () {return shOn;}, send:shSend, t:wsT
+  }) : null;
+  function shSceneryMessage(ent, m) { shScenery?.message(ent, m); }
