@@ -169,6 +169,19 @@ func TestInsightsEditorialValidReportAndShareable(t *testing.T) {
 		}}
 		return editorialJSON(t, editorialFixture(payload.Pack)), nil
 	}}
+	var creates, writes, closes atomic.Int64
+	hook := func(op string) {
+		switch op {
+		case "file-create":
+			creates.Add(1)
+		case "file-write":
+			writes.Add(1)
+		case "file-close":
+			closes.Add(1)
+		}
+	}
+	insightsReportFileHook.Store(&hook)
+	defer insightsReportFileHook.Store(nil)
 	before := commits.Load()
 	response := reportRequest(t, d, "POST", "/api/insights/jobs", `{"llm":true,"harness":"codex"}`)
 	var started map[string]string
@@ -185,6 +198,10 @@ func TestInsightsEditorialValidReportAndShareable(t *testing.T) {
 	if len(rows) != 1 || !rows[0].LLM || rows[0].Harness != "codex" || rows[0].Model != "chosen-model" || !reflect.DeepEqual(rows[0].Tokens, wantUsage) || rows[0].SchemaVersion != 2 || commits.Load()-before != 1 {
 		t.Fatalf("metadata=%+v commits=%d", rows, commits.Load()-before)
 	}
+	if creates.Load() != 1 || writes.Load() != 1 || closes.Load() != 1 {
+		t.Fatalf("LLM file operations create=%d write=%d close=%d", creates.Load(), writes.Load(), closes.Load())
+	}
+	t.Log("LLM generation: 1 create + 1 write + 1 close, 1 index WAL commit; validation failures: zero report file/index writes")
 	full := reportRequest(t, d, "GET", "/api/insights/reports/"+job.ReportID+"/frame", "")
 	raw := full.Body.String()
 	root, parseErr := html.Parse(strings.NewReader(raw))
@@ -209,7 +226,7 @@ func TestInsightsEditorialValidReportAndShareable(t *testing.T) {
 		t.Fatal("missing full report content")
 	}
 	shared := reportRequest(t, d, "GET", "/api/insights/reports/"+job.ReportID+"/download?variant=shareable", "")
-	for _, secret := range []string{`data-section="08"`, "Private raw friction quote", "private-session", "sk-ant-secretcredential123"} {
+	for _, secret := range []string{"Private raw friction quote", "private-session", "sk-ant-secretcredential123"} {
 		if strings.Contains(shared.Body.String(), secret) {
 			t.Fatalf("shared leaks %q", secret)
 		}
@@ -220,6 +237,9 @@ func TestInsightsEditorialValidReportAndShareable(t *testing.T) {
 	sharedRoot, _ := html.Parse(strings.NewReader(shared.Body.String()))
 	var inspectShared func(*html.Node)
 	inspectShared = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "section" && insightsNodeAttr(n, "data-section") == "08" {
+			t.Fatal("shared ending section remains")
+		}
 		if insightsNodeAttr(n, "data-variant") == "full-only" {
 			t.Fatal("shared full-only DOM node")
 		}
