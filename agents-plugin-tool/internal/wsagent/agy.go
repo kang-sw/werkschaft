@@ -274,6 +274,9 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	if !attach && !spec.Ephemeral && !spec.WebResearchOnly && spec.MCPSession == nil {
 		return nil, errors.New("agy backend: agy reaches ws tools only over the daemon's HTTP MCP route, and none is available; no process was started without ws tools")
 	}
+	if err := agySeedEphemeralSlotAuth(spec); err != nil {
+		return nil, err
+	}
 	command, pre, err := harnessCommand(b.Command, "agy")
 	if err != nil {
 		return nil, fmt.Errorf("agy backend: %w", err)

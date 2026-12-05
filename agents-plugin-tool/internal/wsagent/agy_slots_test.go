@@ -1,8 +1,11 @@
 package wsagent
 
 import (
+	"context"
 	"io"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -37,7 +40,7 @@ func TestAgyLaunchArgsDefaultVsNamedSlot(t *testing.T) {
 	if pre[0] != "node" || len(pre) != 2 {
 		t.Fatalf("resolver args mutated: %v", pre)
 	}
-	// An ephemeral launch stays on its own isolated state dir and default account.
+	// An ephemeral launch uses its own state directory even with named auth.
 	eph := agyLaunchArgs(nil, StartSpec{Ephemeral: true, AccountConfigDir: home, ephemeralStateDir: "/state"})
 	if want := []string{"acp", "--gemini-dir", "/state"}; !slices.Equal(eph, want) {
 		t.Fatalf("ephemeral args = %v, want %v", eph, want)
@@ -63,9 +66,18 @@ func TestAgyEnvDefaultVsNamedSlot(t *testing.T) {
 		}
 	}
 
-	eph := agyEnv(StartSpec{Env: base, AccountConfigDir: home, Ephemeral: true})
-	if got := envValues(eph, agyFileTokenStorageEnv, true); slices.Contains(got, "1") {
-		t.Fatalf("ephemeral launch must stay on the default account, got %v", got)
+	eph := agyEnv(StartSpec{Env: base, AccountConfigDir: home, Ephemeral: true, ephemeralStateDir: t.TempDir()})
+	if got := envValues(eph, agyFileTokenStorageEnv, false); !slices.Equal(got, []string{"1"}) {
+		t.Fatalf("named ephemeral launch must use file token storage, got %v", got)
+	}
+	for _, name := range []string{"HOME", "USERPROFILE"} {
+		if got := envValues(eph, name, true); !slices.Equal(got, []string{"/home/u"}) {
+			t.Fatalf("ephemeral launch changed %s: %v", name, got)
+		}
+	}
+	anonymous := agyEnv(StartSpec{Env: base, Ephemeral: true})
+	if got := envValues(anonymous, agyFileTokenStorageEnv, true); !slices.Equal(got, []string{"0"}) {
+		t.Fatalf("anonymous ephemeral env changed token storage: %v", got)
 	}
 }
 
@@ -151,5 +163,150 @@ func TestAgyLaunchArgsStripsWindowsExtendedPrefix(t *testing.T) {
 	}
 	if strings.HasPrefix(uncArgs[uncIdx+1], `\\?\`) || !strings.HasPrefix(uncArgs[uncIdx+1], `\\srv\share\`) {
 		t.Fatalf("UNC --gemini-dir = %q", uncArgs[uncIdx+1])
+	}
+}
+
+// agySlotFixture uses only synthetic bytes; live credential contents are never
+// inspected by these tests.
+func agySlotFixture(t *testing.T) (string, map[string]string) {
+	t.Helper()
+	home := t.TempDir()
+	files := map[string]string{
+		"antigravity-cli/antigravity-oauth-token":   "synthetic-slot-token",
+		"antigravity-cli/brain/persist/task.md":     "persistent brain",
+		"antigravity-cli/conversations/persist.pb":  "persistent conversation",
+		"antigravity-cli/log/persist.log":           "persistent log",
+		"antigravity-cli/conversation_summaries.db": "persistent database",
+		"antigravity-cli/installation_id":           "persistent installation",
+		"antigravity-cli/jetski_state.pbtxt":        "persistent state",
+		"config/config.json":                        "persistent settings",
+		"config/mcp_config.json":                    "persistent MCP settings",
+	}
+	for name, body := range files {
+		path := filepath.Join(wscred.AgyGeminiDir(home), filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home, files
+}
+
+func checkAgySlotFixture(t *testing.T, home string, files map[string]string) {
+	t.Helper()
+	var count int
+	err := filepath.WalkDir(wscred.AgyGeminiDir(home), func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		count++
+		rel, err := filepath.Rel(wscred.AgyGeminiDir(home), path)
+		if err != nil {
+			return err
+		}
+		want, exists := files[filepath.ToSlash(rel)]
+		if !exists {
+			t.Errorf("unexpected persistent slot file: %s", rel)
+			return nil
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if string(body) != want {
+			t.Errorf("persistent fixture changed: %s", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != len(files) {
+		t.Fatalf("persistent files = %d, want %d", count, len(files))
+	}
+}
+
+func TestAgyEphemeralSlotAuthSeedIsolation(t *testing.T) {
+	home, files := agySlotFixture(t)
+	state := t.TempDir()
+	spec := StartSpec{Ephemeral: true, AccountConfigDir: home, ephemeralStateDir: state}
+	if err := agySeedEphemeralSlotAuth(spec); err != nil {
+		t.Fatal(err)
+	}
+	var copied []string
+	err := filepath.WalkDir(state, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(state, path)
+		if err == nil {
+			copied = append(copied, filepath.ToSlash(rel))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(copied, []string{"antigravity-cli/antigravity-oauth-token"}) {
+		t.Fatalf("copied files = %v, want only the token", copied)
+	}
+	tokenPath := filepath.Join(state, "antigravity-cli", "antigravity-oauth-token")
+	info, err := os.Lstat(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Fatal("copied token is not a regular file")
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("token permissions = %o", info.Mode().Perm())
+	}
+	body, err := os.ReadFile(tokenPath)
+	if err != nil || string(body) != files["antigravity-cli/antigravity-oauth-token"] {
+		t.Fatal("synthetic token not copied intact", err)
+	}
+	// A refresh or session write in the temporary directory cannot reach home.
+	if err := os.WriteFile(tokenPath, []byte("synthetic-refreshed-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(state, "antigravity-cli", "brain", "ephemeral"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	checkAgySlotFixture(t, home, files)
+}
+
+func TestAgyEphemeralSlotAuthSeedGuards(t *testing.T) {
+	home, files := agySlotFixture(t)
+	for _, spec := range []StartSpec{
+		{AccountConfigDir: home},
+		{Ephemeral: true},
+		{Ephemeral: true, AccountConfigDir: "  "},
+	} {
+		if err := agySeedEphemeralSlotAuth(spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := agySeedEphemeralSlotAuth(StartSpec{Ephemeral: true, AccountConfigDir: home}); err == nil {
+		t.Fatal("named ephemeral auth accepted missing state directory")
+	}
+	// A mistakenly reused slot directory must never truncate its token.
+	if err := agySeedEphemeralSlotAuth(StartSpec{Ephemeral: true, AccountConfigDir: home, ephemeralStateDir: wscred.AgyGeminiDir(home)}); err == nil {
+		t.Fatal("accepted existing destination token")
+	}
+	checkAgySlotFixture(t, home, files)
+	// Exercise the actual backend Start path: missing named credentials fail
+	// before any command is resolved or an unauthenticated session is opened.
+	_, err := (AgyBackend{Command: filepath.Join(t.TempDir(), "missing-command")}).Start(context.Background(),
+		StartSpec{Ephemeral: true, AccountConfigDir: t.TempDir(), ephemeralStateDir: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "read named account token") {
+		t.Fatalf("Start error = %v, want named token failure", err)
 	}
 }
