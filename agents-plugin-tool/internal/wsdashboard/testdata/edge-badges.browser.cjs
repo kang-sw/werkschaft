@@ -387,6 +387,112 @@ async function run() {
     assert.equal(compactCheck.anchors, 0, "compact mode removes all left-edge anchors/tracks");
     assert.ok(compactCheck.paddingLeft < 30, `compact mode removes left-edge gutter padding (got ${compactCheck.paddingLeft}px)`);
 
+    // Real keyed live-turn patches must preserve client decorations and geometry
+    // across paints, both while following and while reading older content.
+    for (const wbOnly of [false, true]) {
+      for (const mode of ["follow", "reading"]) {
+        for (const open of [false, true]) {
+          const livePage = await context.newPage();
+          livePage.on("pageerror", (e) => pageErrors.push("live: " + e.message));
+          await livePage.goto(base + "/", { waitUntil: "domcontentloaded" });
+          await livePage.evaluate(({ mode, open, wbOnly }) => {
+            document.documentElement.removeAttribute("data-wb-only");
+            wbFoldSync();
+            const spacer = document.createElement("div");
+            spacer.style.height = "1000px";
+            document.getElementById("r-convlive").before(spacer);
+            const live = document.querySelector("#r-convlive .clive");
+            const source = document.querySelector("details.d-turn:not(.d-turn-has-fail)");
+            const turn = source.cloneNode(true);
+            turn.querySelectorAll("[data-edge-anchor], [data-edge-track], .d-optb-inline-strip, [data-wb-clone]").forEach((el) => el.remove());
+            turn.querySelectorAll("[data-wb-folded], [data-turn-absorbed]").forEach((el) => { el.removeAttribute("data-wb-folded"); el.removeAttribute("data-turn-absorbed"); });
+            for (const attr of ["data-wb-folded", "data-wb-clustered", "data-turn-absorbed", "hidden", "style"]) turn.removeAttribute(attr);
+            turn.classList.add("d-turn-live");
+            turn.setAttribute("data-turn-key", "regression-turn");
+            turn.setAttribute("data-key", "live-regression");
+            turn.open = open;
+            live.appendChild(turn);
+            // Save undecorated server markup; each update changes real content.
+            window.__turnHTML = turn.outerHTML;
+            if (wbOnly) document.documentElement.setAttribute("data-wb-only", "1");
+            WsEdgeBadges.sync();
+            ConvoScroll = createConvoScroll();
+            ConvoScroll.follow();
+            if (mode === "reading") {
+              document.getElementById("convo").dispatchEvent(new WheelEvent("wheel", { deltaY: -200 }));
+              ConvoScroll.set(100);
+            }
+            window.__liveTurn = turn;
+          }, { mode, open, wbOnly });
+          await nextFrames(livePage, 3);
+          const baseline = await livePage.evaluate(() => {
+            const convo = document.getElementById("convo");
+            const turn = window.__liveTurn;
+            const anchor = turn.previousElementSibling?.matches("[data-edge-anchor]") ? turn.previousElementSibling : null;
+            const decorations = [...(anchor ? [anchor] : []), ...turn.querySelectorAll("[data-edge-track], .d-edge-cluster, .d-edge-badge")];
+            if (anchor) decorations.push(...anchor.querySelectorAll(".d-edge-cluster, .d-edge-badge"));
+            window.__decorations = decorations;
+            window.__geometry = () => ({
+              top: convo.scrollTop,
+              height: convo.scrollHeight,
+              turnTop: turn.getBoundingClientRect().top - convo.getBoundingClientRect().top,
+              summaryHeight: turn.querySelector("summary").getBoundingClientRect().height,
+              badgeOffsets: decorations.map((el) => {
+                const rect = el.getBoundingClientRect();
+                const frame = convo.getBoundingClientRect();
+                return [rect.left - frame.left, rect.top - frame.top];
+              }),
+            });
+            return { mode: ConvoScroll.mode(), decorations: decorations.length, html: turn.outerHTML, geometry: window.__geometry() };
+          });
+          assert.equal(baseline.mode, mode);
+          assert.ok(baseline.geometry.height > 1000, "fixture has scrollable content");
+          assert.ok(baseline.geometry.top > 0, "fixture scroll position is nonzero");
+          assert.ok(baseline.decorations > 0, mode + " fixture must render real badges: " + baseline.html);
+          assert.equal(baseline.geometry.summaryHeight, 28, "summary has stable 28px geometry");
+          for (let update = 1; update <= 8; update++) {
+            const immediate = await livePage.evaluate((update) => {
+              const fresh = document.createElement("div");
+              fresh.className = "conv clive";
+              fresh.setAttribute("data-wbonly", "1");
+              fresh.innerHTML = window.__turnHTML;
+              const turn = fresh.querySelector(".d-turn");
+              turn.querySelector("summary").setAttribute("data-regression-update", String(update));
+              const walker = document.createTreeWalker(turn.querySelector("summary"), NodeFilter.SHOW_TEXT);
+              let text;
+              while ((text = walker.nextNode()) && !text.textContent.trim()) {}
+              if (text) text.textContent = "Update " + update;
+              if (update === 8) {
+                turn.classList.remove("d-turn-live");
+                turn.setAttribute("data-key", "completed-regression");
+              }
+              const live = document.querySelector("#r-convlive .clive");
+              if (!patchLiveReply(live, fresh)) throw new Error("real patchLiveReply rejected fixture");
+              const retainedBeforeSync = window.__decorations.every((el) => el.isConnected);
+              WsEdgeBadges.sync();
+              return {
+                retainedBeforeSync,
+                sameTurn: live.querySelector(".d-turn") === window.__liveTurn,
+                sameBadges: window.__decorations.every((el) => el.isConnected),
+                geometry: window.__geometry(),
+              };
+            }, update);
+            const label = (wbOnly ? "wbonly/" : "normal/") + mode + "/" + (open ? "open" : "closed") + "/update-" + update;
+            assert.equal(immediate.sameTurn, true, label + " preserves keyed turn identity");
+            assert.equal(immediate.retainedBeforeSync, true, label + " patch preserves decorations before sync");
+            assert.equal(immediate.sameBadges, true, label + " sync preserves badge DOM identity");
+            assert.deepEqual(immediate.geometry, baseline.geometry, label + " has zero synchronous scroll/offset jitter");
+            await nextFrames(livePage, 3);
+            const painted = await livePage.evaluate(() => ({ mode: ConvoScroll.mode(), geometry: window.__geometry() }));
+            assert.equal(painted.mode, mode, label + " preserves scroll mode");
+            assert.deepEqual(painted.geometry, baseline.geometry, label + " has zero painted scroll/offset jitter");
+          }
+          await livePage.close();
+        }
+      }
+
+    }
+
     // 11. SavedConversation route (/saved, no #agisland/#agpop) degrades cleanly.
     const savedPage = await context.newPage();
     savedPage.on("pageerror", (e) => pageErrors.push("saved: " + e.message));

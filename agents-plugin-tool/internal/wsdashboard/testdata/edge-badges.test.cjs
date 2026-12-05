@@ -489,3 +489,15 @@ test(":root[data-compact='1'] suppresses all edge badges, tracks, and Option B s
   const strip = t1.querySelector(".d-optb-inline-strip");
   if (strip) assert.equal(strip.hidden, true);
 });
+
+test("agent sender prefix resolves harness and popover label", () => {
+  const h = loadHarness({withAgPanel: false, hudRegistry: {child: {data: {id: "child", replyId: "rid-child", harness: "codex", label: "Child Worker"}}}});
+  const turn = makeTurn("alias", [{id: "c-alias", action: "recv", agentId: "agent:rid-child", tool: "mailbox.recv"}]);
+  h.centries.appendChild(turn);
+  h.ctx.testApi.edgeBadgesSync();
+  const badge = h.convo.querySelector('.d-edge-badge');
+  assert.equal(badge.getAttribute("data-h"), "codex");
+  const btn = h.convo.querySelector('.d-edge-cluster');
+  btn.dispatchEvent({type: "mouseenter"});
+  assert.ok(h.body.textContent.includes("Child Worker"));
+  });
