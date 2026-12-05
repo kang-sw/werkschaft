@@ -37,13 +37,16 @@ type insightsReportBar struct {
 	Numeric           int64
 }
 type insightsReportView struct {
+	Standalone                                                            string
+	Editorial                                                             []insightsEditorialSectionView
+	Copy, Underused, PDF, Save, Audit, TokensUnavailable, SaveShareable   string
 	Copied, Manual                                                        string
 	SnapshotPersonal                                                      bool
 	Doc                                                                   insightsReportDocument
 	CSS                                                                   template.CSS
 	Runtime                                                               template.JS
 	HasRuntime, Shareable, Activity                                       bool
-	Nonce, CSP, SHA256, SnapshotJSON, PrivacyJSON                         string
+	Nonce, CSP, MetaCSP, SHA256, SnapshotJSON, PrivacyJSON                string
 	Full, Share, Print, Static, Range, Created, Offline, Glance, Work     string
 	HoursTitle, Timezone, SessionsTitle, FanoutUnavailable, FrictionTitle string
 	SnapshotTitle, HashLabel, SchemaLabel                                 string
@@ -84,15 +87,34 @@ func renderInsightsReport(doc insightsReportDocument, privacy insightsReportPriv
 		return wsi18n.T(doc.Locale, fullKey, args...)
 	}
 	v := insightsReportView{Doc: doc, CSS: template.CSS(css), Runtime: template.JS(runtime), HasRuntime: len(runtime) > 0,
-		Nonce: nonce, CSP: insightsReportCSP(nonce), SHA256: hash, Shareable: doc.Preset == "shareable",
+		Nonce: nonce, CSP: insightsReportCSP(nonce), MetaCSP: strings.Split(insightsReportCSP(nonce), "; frame-ancestors")[0], SHA256: hash, Shareable: doc.Preset == "shareable",
 		Copied: wsi18n.T(doc.Locale, "js.insights.report.copied"),
 		Manual: wsi18n.T(doc.Locale, "js.insights.report.manual"),
 		Full:   wsi18n.T(doc.Locale, "js.insights.report.full"), Share: wsi18n.T(doc.Locale, "js.insights.report.shareable"), Print: wsi18n.T(doc.Locale, "js.insights.report.print"), Static: wsi18n.T(doc.Locale, "js.insights.report.static"),
-		Range: t("range." + doc.Snapshot.Range), Created: time.UnixMilli(doc.CreatedMs).UTC().Format(time.RFC3339),
+		Range: t("range." + doc.Snapshot.Range), Created: time.UnixMilli(doc.CreatedMs).In(time.Local).Format(wsi18n.T(doc.Locale, "js.insights.report.created_layout")),
 		Offline: wsi18n.T(doc.Locale, "js.insights.report.offline"), Glance: wsi18n.T(doc.Locale, "js.insights.report.glance"), Work: wsi18n.T(doc.Locale, "js.insights.report.work"),
 		HoursTitle: t("hours.title"), Timezone: t("hours.tz", doc.Snapshot.Timezone), SessionsTitle: t("kpi.sessions"),
 		FanoutUnavailable: wsi18n.T(doc.Locale, "js.insights.report.fanout_unavailable"), FrictionTitle: t("friction.title"),
 		SnapshotTitle: wsi18n.T(doc.Locale, "js.insights.report.snapshot"), HashLabel: wsi18n.T(doc.Locale, "js.insights.report.source_hash"), SchemaLabel: wsi18n.T(doc.Locale, "js.insights.report.schema")}
+	v.Editorial = insightsEditorialViews(doc, len(runtime) > 0)
+	v.Standalone = wsi18n.T(doc.Locale, "js.insights.report.standalone")
+	v.SaveShareable = wsi18n.T(doc.Locale, "js.insights.report.save_shareable")
+	v.Copy = wsi18n.T(doc.Locale, "js.insights.report.copy")
+	v.Underused = wsi18n.T(doc.Locale, "js.insights.report.underused")
+	v.PDF = wsi18n.T(doc.Locale, "js.insights.report.pdf")
+	v.Save = wsi18n.T(doc.Locale, "js.insights.report.save")
+	v.TokensUnavailable = wsi18n.T(doc.Locale, "js.insights.report.tokens_unavailable")
+	if doc.Generation != nil {
+		v.Static = wsi18n.T(doc.Locale, "js.insights.report.editorial")
+		g := doc.Generation
+		v.Audit = g.Harness + " · " + g.Model
+		if g.Tokens != nil {
+			u := g.Tokens
+			v.Audit += " · " + wsi18n.T(doc.Locale, "js.insights.report.tokens", u.Input, u.Output, u.CacheRead, u.CacheWrite)
+		} else {
+			v.Audit += " · " + v.TokensUnavailable
+		}
+	}
 	selected := map[string]bool{}
 	for _, s := range doc.Sections {
 		selected[s] = true
@@ -131,7 +153,7 @@ func renderInsightsReport(doc insightsReportDocument, privacy insightsReportPriv
 		}
 		for _, f := range doc.Snapshot.Friction {
 			label := t("friction." + f.Kind)
-			if f.Keyword != "" {
+			if f.Kind == "keyword" {
 				label = t("friction.keyword", f.Keyword)
 			}
 			value := "—"

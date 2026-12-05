@@ -1,7 +1,6 @@
 package wsdashboard
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,6 +65,8 @@ func reportRequest(t *testing.T, d *Daemon, method, target, body string) *httpte
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	w := httptest.NewRecorder()
 	switch {
+	case req.URL.Path == "/api/insights/llm/options":
+		d.handleInsightsLLMOptions(w, req)
 	case req.URL.Path == "/api/insights/jobs":
 		d.handleInsightsJobs(w, req)
 	case strings.HasPrefix(req.URL.Path, "/api/insights/jobs/"):
@@ -190,7 +191,7 @@ func TestInsightsReportJobsStorageRestartDeleteAndCounts(t *testing.T) {
 		t.Fatalf("rows=%v err=%v", persisted, err)
 	}
 }
-func TestInsightsReportInvalidJobsAndNoRunnerWiring(t *testing.T) {
+func TestInsightsReportInvalidJobs(t *testing.T) {
 	d, _, _ := reportTestHost(t)
 	for _, body := range []string{`{"llm":true}`, `{"unknown":1}`, `{"range":"bad"}`, `{"preset":"bad"}`, `{"workspace":"/unknown"}`, `{"sections":["wat"]}`, `{} {}`} {
 		response := reportRequest(t, d, "POST", "/api/insights/jobs", body)
@@ -204,19 +205,11 @@ func TestInsightsReportInvalidJobsAndNoRunnerWiring(t *testing.T) {
 	if len(d.insightsReports.list()) != 0 {
 		t.Fatal("invalid job saved report")
 	}
-	raw, err := os.ReadFile("insights_reports.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, call := range []string{"CompanionEphemeral", "EphemeralRunner", "ephemeralPool", "CallEphemeral"} {
-		if bytes.Contains(raw, []byte(call)) {
-			t.Fatalf("static pipeline wired %s", call)
-		}
-	}
+
 }
 func TestInsightsReportRoutesRequireDashboardAccess(t *testing.T) {
 	f := startPageFixture(t)
-	for _, path := range []string{"/api/insights/jobs", "/api/insights/jobs/abc", "/api/insights/reports", "/api/insights/reports/" + strings.Repeat("a", 32) + "/frame"} {
+	for _, path := range []string{"/api/insights/llm/options", "/api/insights/jobs", "/api/insights/jobs/abc", "/api/insights/reports", "/api/insights/reports/" + strings.Repeat("a", 32) + "/frame"} {
 		req := authRequest("GET", path, "")
 		req.Header.Set("Sec-Fetch-Mode", "cors")
 		response := authServe(f.d, req)

@@ -25,17 +25,20 @@ type insightsReportFigure struct {
 }
 
 type insightsReportDocument struct {
-	SchemaVersion int                    `json:"schema_version"`
-	ID            string                 `json:"id"`
-	Title         string                 `json:"title"`
-	CreatedMs     int64                  `json:"created_ms"`
-	Locale        string                 `json:"locale"`
-	Theme         string                 `json:"theme"`
-	ScopeLabel    string                 `json:"scope_label"`
-	Preset        string                 `json:"preset"`
-	Sections      []string               `json:"sections"`
-	Snapshot      InsightsOverview       `json:"snapshot"`
-	Figures       []insightsReportFigure `json:"figures"`
+	SchemaVersion int                       `json:"schema_version"`
+	ID            string                    `json:"id"`
+	Title         string                    `json:"title"`
+	CreatedMs     int64                     `json:"created_ms"`
+	Locale        string                    `json:"locale"`
+	Theme         string                    `json:"theme"`
+	ScopeLabel    string                    `json:"scope_label"`
+	Preset        string                    `json:"preset"`
+	Sections      []string                  `json:"sections"`
+	Snapshot      InsightsOverview          `json:"snapshot"`
+	Figures       []insightsReportFigure    `json:"figures"`
+	Editorial     *insightsEditorial        `json:"editorial,omitempty"`
+	Evidence      []insightsEvidence        `json:"evidence,omitempty"`
+	Generation    *insightsReportGeneration `json:"generation,omitempty"`
 }
 
 func decodeInsightsReport(raw []byte) (insightsReportDocument, error) {
@@ -55,7 +58,7 @@ func decodeInsightsReport(raw []byte) (insightsReportDocument, error) {
 }
 
 func (doc insightsReportDocument) validate() error {
-	if doc.SchemaVersion != insightsReportSchemaVersion {
+	if doc.SchemaVersion != insightsReportSchemaVersion && doc.SchemaVersion != insightsEditorialVersion {
 		return fmt.Errorf("unsupported report schema version")
 	}
 	if !wsi18n.Supported(doc.Locale) || (doc.Theme != "light" && doc.Theme != "dark") {
@@ -97,6 +100,25 @@ func (doc insightsReportDocument) validate() error {
 	}
 	if err := validateInsightsReportSource(reflect.ValueOf(doc.Snapshot)); err != nil {
 		return err
+	}
+	if doc.SchemaVersion == insightsReportSchemaVersion {
+		if doc.Editorial != nil || len(doc.Evidence) > 0 || doc.Generation != nil {
+			return fmt.Errorf("editorial fields require schema version 2")
+		}
+	} else {
+		if doc.Editorial == nil || doc.Generation == nil {
+			return fmt.Errorf("editorial and generation metadata required for schema version 2")
+		}
+		g := doc.Generation
+		if g.Harness == "" || g.Model == "" || len(g.Harness) > 128 || len(g.Model) > 256 || len(g.Effort) > 64 || len(g.Language) > 128 {
+			return fmt.Errorf("invalid generation metadata")
+		}
+		if g.Tokens != nil && (g.Tokens.Input < 0 || g.Tokens.Output < 0 || g.Tokens.CacheRead < 0 || g.Tokens.CacheWrite < 0) {
+			return fmt.Errorf("invalid token usage")
+		}
+		if err := doc.Editorial.validate(insightsEvidencePack{Snapshot: doc.Snapshot, Evidence: doc.Evidence}); err != nil {
+			return err
+		}
 	}
 	return validateInsightsReportSections(doc.Sections)
 }

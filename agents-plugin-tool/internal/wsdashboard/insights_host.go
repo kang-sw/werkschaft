@@ -34,8 +34,10 @@ type insightsDelta struct {
 type insightsFlushRequest struct{ done chan error }
 
 type insightsHost struct {
-	aggregate *wsinsights.Aggregate
-	projects  *insightsProjects
+	aggregate  *wsinsights.Aggregate
+	evidenceMu sync.RWMutex
+	evidence   map[string]insightsEvidenceCandidate
+	projects   *insightsProjects
 	// Called off the ring observer's goroutine. The workspace refresh layer
 	// installs the worktree-to-main-root resolver here before backfill starts.
 	resolveWorkspace func(string) string
@@ -217,7 +219,9 @@ func (d *Daemon) insightsBackfill(h *insightsHost, id string) {
 	}
 	h.backfilled[id] = true
 	h.known[id] = true
-	h.aggregate.Ingest(d.insightsSession(h, id), records)
+	session := d.insightsSession(h, id)
+	h.aggregate.Ingest(session, records)
+	rememberInsightsEvidence(h, session, records)
 }
 
 func (d *Daemon) insightsStartup(h *insightsHost) {
@@ -263,7 +267,9 @@ func (d *Daemon) insightsDrain(h *insightsHost) {
 				continue
 			}
 			h.known[v.id] = true
-			h.aggregate.Ingest(d.insightsSession(h, v.id), v.records)
+			session := d.insightsSession(h, v.id)
+			h.aggregate.Ingest(session, v.records)
+			rememberInsightsEvidence(h, session, v.records)
 		}
 	}
 	h.metaMu.Lock()

@@ -19,11 +19,31 @@ export async function copyReportText(
   return "manual";
 }
 
+// Browsers hide nonce attributes in outerHTML. Preserve them on a detached
+// clone so a saved standalone report retains its own CSP-authorized runtime.
+export function serializeFullReport(doc: Document): string {
+  const clone = doc.documentElement.cloneNode(true) as HTMLElement;
+  const originals = doc.querySelectorAll<HTMLElement>("[nonce]");
+  const copies = clone.querySelectorAll<HTMLElement>("[nonce]");
+  originals.forEach((node, i) => copies[i]?.setAttribute("nonce", node.nonce));
+  clone.querySelector("#d-report-shareable")?.removeAttribute("checked");
+  return "<!doctype html>\n" + clone.outerHTML;
+}
+
 export function mountReport(doc: Document, win: Window): void {
+  const embedded = win.parent !== win;
+  const standalone = doc.body.dataset.reportStandalone ?? "";
   const toggle = doc.querySelector<HTMLInputElement>("#d-report-shareable");
+  const save = doc.querySelector<HTMLButtonElement>("[data-report-save]");
   const apply = (variant: ReportVariant) => {
     if (toggle) toggle.checked = variant === "shareable";
     applyReportVariant(doc, variant);
+    // Shareable files require the server masking pass; the viewer supplies
+    // that download. A local DOM save is available only for Personal Full.
+    if (save) {
+      save.disabled = embedded || variant === "shareable";
+      save.title = embedded ? standalone : variant === "shareable" ? doc.body.dataset.reportSaveShareable ?? "" : "";
+    }
   };
   toggle?.addEventListener("change", () => apply(toggle.checked ? "shareable" : "full"));
   apply(toggle?.checked ? "shareable" : "full");
@@ -31,7 +51,21 @@ export function mountReport(doc: Document, win: Window): void {
     const data = event.data as { type?: string; variant?: string } | null;
     if (data?.type === "insights-variant" && (data.variant === "full" || data.variant === "shareable")) apply(data.variant);
   });
-  doc.querySelector("[data-report-print]")?.addEventListener("click", () => win.print());
+  for (const button of doc.querySelectorAll<HTMLButtonElement>("[data-report-print]")) {
+    // The viewer's sandbox deliberately grants neither modals nor downloads.
+    button.disabled = embedded;
+    if (embedded) button.title = standalone;
+    button.addEventListener("click", () => { if (!embedded) win.print(); });
+  }
+  save?.addEventListener("click", () => {
+    if (embedded || toggle?.checked) return;
+    const url = URL.createObjectURL(new Blob([serializeFullReport(doc)], { type: "text/html" }));
+    const link = doc.createElement("a");
+    link.href = url;
+    link.download = "insights-full.html";
+    link.click();
+    URL.revokeObjectURL(url);
+  });
   for (const button of doc.querySelectorAll<HTMLButtonElement>("[data-report-copy]")) {
     button.addEventListener("click", async () => {
       const block = doc.getElementById(button.dataset.reportCopy ?? "");

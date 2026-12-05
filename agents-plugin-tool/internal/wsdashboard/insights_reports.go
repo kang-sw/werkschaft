@@ -28,6 +28,7 @@ type insightsReportRequest struct {
 	Preset    string   `json:"preset"`
 	Sections  []string `json:"sections"`
 	LLM       bool     `json:"llm"`
+	Harness   string   `json:"harness"`
 }
 type insightsReportJob struct {
 	JobID    string `json:"job_id"`
@@ -44,6 +45,7 @@ type insightsReportsHost struct {
 	dir          string
 	home         string
 	runtime      []byte
+	harnesses    []insightsLLMHarness
 	closing      bool
 	active       bool
 	wg           sync.WaitGroup
@@ -100,6 +102,7 @@ func (d *Daemon) openInsightsReports() {
 		}
 	}
 	d.insightsReports = h
+	d.refreshInsightsLLMTiers()
 }
 func (d *Daemon) closeInsightsReports() {
 	h := d.insightsReports
@@ -163,7 +166,13 @@ func (d *Daemon) reportPrivacy(o InsightsOverview) insightsReportPrivacy {
 	}
 	return p
 }
+
+// Internal callers retain the static-only contract. Only the browser POST
+// handler supplies userInitiated=true to the queue.
 func (d *Daemon) startInsightsReport(req insightsReportRequest, lang, theme string) (string, error) {
+	return d.queueInsightsReport(req, lang, theme, false)
+}
+func (d *Daemon) queueInsightsReport(req insightsReportRequest, lang, theme string, userInitiated bool) (string, error) {
 	h := d.insightsReports
 	if h == nil {
 		return "", fmt.Errorf("storage unavailable")
@@ -180,11 +189,32 @@ func (d *Daemon) startInsightsReport(req insightsReportRequest, lang, theme stri
 	if req.Preset != "personal_full" && req.Preset != "shareable" {
 		return "", fmt.Errorf("invalid preset")
 	}
+	var choice insightsLLMHarness
 	if req.LLM {
-		return "", fmt.Errorf("llm unavailable")
+		if !userInitiated {
+			return "", fmt.Errorf("llm unavailable")
+		}
+		options := d.insightsLLMChoices()
+		if req.Harness == "" {
+			req.Harness = options.Default
+		}
+		for _, option := range options.Harnesses {
+			if option.ID == req.Harness {
+				choice = option
+			}
+		}
+		if choice.ID == "" {
+			return "", fmt.Errorf("llm unavailable")
+		}
+		// CompanionConfig.Lang projects workflow.lang into RAM. Freeze it with
+		// the routing and snapshot so settings changes cannot alter queued work.
+		choice.language = d.companion.current().config.Lang
 	}
 	if req.Sections == nil {
 		req.Sections = []string{"01", "03", "05"}
+		if req.LLM {
+			req.Sections = []string{"01", "02", "03", "04", "05", "06", "07", "08"}
+		}
 		if req.Preset == "personal_full" {
 			req.Sections = append(req.Sections, "snapshot")
 		}
@@ -200,7 +230,7 @@ func (d *Daemon) startInsightsReport(req insightsReportRequest, lang, theme stri
 	}
 	now := time.Now()
 	// Freeze from RAM synchronously at start, BEFORE queued/running work. No
-	// refresh, runner or ephemeral pool is reachable from this static pipeline.
+	// refresh, runner or ephemeral pool runs while freezing the snapshot.
 	snapshot := d.insightsOverview(req.Range, "all", req.Workspace, now)
 	keys := []string{}
 	label := wsi18n.T(lang, "js.insights.workspace.all") + " · " + fmt.Sprint(len(snapshot.Workspaces))
@@ -234,6 +264,18 @@ func (d *Daemon) startInsightsReport(req insightsReportRequest, lang, theme stri
 	doc := insightsReportDocument{SchemaVersion: insightsReportSchemaVersion, ID: id, Title: wsi18n.T(lang, "js.insights.report.title"),
 		CreatedMs: now.UnixMilli(), Locale: lang, Theme: theme, ScopeLabel: wsredact.Secrets(label), Preset: req.Preset, Sections: req.Sections,
 		Snapshot: redactInsightsReportSnapshot(snapshot), Figures: insightsReportFigures(lang)}
+	var pack insightsEvidencePack
+	if req.LLM {
+		pack, err = d.insightsEvidencePack(doc.Snapshot)
+		if err != nil {
+			return "", err
+		}
+		for _, ev := range pack.Evidence {
+			if session, _, ok := strings.Cut(ev.SourceRef, "/"); ok {
+				privacy.IDs = append(privacy.IDs, session)
+			}
+		}
+	}
 	h.mu.Lock()
 	if h.closing || h.active {
 		h.mu.Unlock()
@@ -262,7 +304,14 @@ func (d *Daemon) startInsightsReport(req insightsReportRequest, lang, theme stri
 		if h.beforeRender != nil {
 			h.beforeRender()
 		}
-		row, err := d.generateStaticInsightsReport(doc, privacy, keys)
+		var row wsmeta.InsightsReport
+		var err error
+		if req.LLM {
+			err = d.writeInsightsEditorial(&doc, pack, choice)
+		}
+		if err == nil {
+			row, err = d.generateStaticInsightsReport(doc, privacy, keys)
+		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.active = false
@@ -270,6 +319,9 @@ func (d *Daemon) startInsightsReport(req insightsReportRequest, lang, theme stri
 		if err != nil {
 			job.Status = "failed"
 			job.Reason = wsi18n.T(lang, "js.insights.report.failed")
+			if req.LLM {
+				job.Reason += " " + wsredact.Secrets(err.Error())
+			}
 			d.logInsights("report generation: %v", err)
 		} else {
 			job.Status = "done"
@@ -293,6 +345,14 @@ func (d *Daemon) generateStaticInsightsReport(doc insightsReportDocument, privac
 	}
 	row = wsmeta.InsightsReport{ID: doc.ID, Title: doc.Title, CreatedMs: doc.CreatedMs, Range: doc.Snapshot.Range, ScopeLabel: doc.ScopeLabel,
 		WorkspaceKeys: keys, Preset: doc.Preset, Metrics: []wsmeta.InsightsReportTile{}, Size: len(raw), SHA256: hash, SchemaVersion: doc.SchemaVersion, CSP: csp}
+	if doc.Generation != nil {
+		row.LLM = true
+		row.Harness = doc.Generation.Harness
+		row.Model = doc.Generation.Model
+		row.Tokens = doc.Generation.Tokens
+		row.Persona = doc.Editorial.Sections[0].Summary.Text
+		row.Teaser = doc.Editorial.Sections[1].Summary.Text
+	}
 	for _, figure := range doc.Figures[:min(3, len(doc.Figures))] {
 		value, _ := insightsReportMetric(doc.Snapshot, figure.MetricKey)
 		row.Metrics = append(row.Metrics, wsmeta.InsightsReportTile{MetricKey: figure.MetricKey, Label: figure.Label, Value: value})
@@ -396,13 +456,13 @@ func (d *Daemon) handleInsightsJobs(w http.ResponseWriter, r *http.Request) {
 		insightsReportError(w, r, 400, "invalid_request", "invalid_request")
 		return
 	}
-	if req.LLM {
-		insightsReportError(w, r, 400, "llm_unavailable", "llm_unavailable")
-		return
-	}
 	lang, _ := requestLang(r)
-	id, err := d.startInsightsReport(req, lang, requestTheme(r))
+	id, err := d.queueInsightsReport(req, lang, requestTheme(r), true)
 	if err != nil {
+		if err.Error() == "llm unavailable" {
+			insightsReportError(w, r, 400, "llm_unavailable", "llm_unavailable")
+			return
+		}
 		insightsReportError(w, r, 400, "invalid_request", "invalid_request")
 		return
 	}

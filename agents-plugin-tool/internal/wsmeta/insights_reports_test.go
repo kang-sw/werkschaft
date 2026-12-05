@@ -44,7 +44,7 @@ func TestInsightsReportPriorSchemaWriteAndReopen(t *testing.T) {
 	}
 	schema = current
 	s = open()
-	row := InsightsReport{ID: "report", Title: "title", ScopeLabel: "scope", WorkspaceKeys: []string{"/workspace"}, Metrics: []InsightsReportTile{{MetricKey: "metrics.sessions", Value: "3"}}, CSP: "default-src 'none'"}
+	row := InsightsReport{ID: "report", LLM: true, Harness: "codex", Model: "reported-model", Tokens: &InsightsReportTokens{Input: 123, Output: 45, CacheRead: 67, CacheWrite: 8}, SchemaVersion: 2, Persona: "persona", Teaser: "teaser", Title: "title", ScopeLabel: "scope", WorkspaceKeys: []string{"/workspace"}, Metrics: []InsightsReportTile{{MetricKey: "metrics.sessions", Value: "3"}}, CSP: "default-src 'none'"}
 	if err := s.InsertInsightsReport(ctx, row); err != nil {
 		t.Fatal(err)
 	}

@@ -185,7 +185,7 @@ func TestInsightsReportShareableStructuralRemovalAndMasking(t *testing.T) {
 		if insightsNodeAttr(n, "data-variant") == "full-only" {
 			t.Fatal("personal node retained")
 		}
-		if n.Data == "meta" && insightsNodeAttr(n, "http-equiv") == "Content-Security-Policy" && insightsNodeAttr(n, "content") != csp {
+		if n.Data == "meta" && insightsNodeAttr(n, "http-equiv") == "Content-Security-Policy" && insightsNodeAttr(n, "content") != strings.Split(csp, "; frame-ancestors")[0] {
 			t.Fatal("CSP changed")
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {

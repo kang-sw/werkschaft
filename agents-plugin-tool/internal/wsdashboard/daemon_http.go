@@ -111,6 +111,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/rail/usage", d.handlePlanUsage)
 	mux.HandleFunc("/api/insights/overview", d.handleInsightsOverview)
 	mux.HandleFunc("/api/insights/jobs", d.handleInsightsJobs)
+	mux.HandleFunc("/api/insights/llm/options", d.handleInsightsLLMOptions)
 	mux.HandleFunc("/api/insights/jobs/", d.handleInsightsJob)
 	mux.HandleFunc("/api/insights/reports", d.handleInsightsReports)
 	mux.HandleFunc("/api/insights/reports/", d.handleInsightsReport)

@@ -11,6 +11,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [login, shots] = process.argv.slice(2);
@@ -109,11 +110,7 @@ async function run(browser, { width, theme, shot }) {
   const page = await context.newPage();
   const errors = [];
   const queries = [];
-  // A stored report repeats its CSP in a <meta> (insights_reports_contract.go);
-  // Chromium notes the meta copy's frame-ancestors is ignored, while the
-  // response header copy enforces it. That note is the one tolerated message.
-  const metaNote = "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element.";
-  page.on('console', (m) => { if (m.type() === 'error' && m.text() !== metaNote) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.route('**/api/insights/overview?*', async (route) => {
     const q = new URL(route.request().url()).searchParams;
@@ -236,6 +233,33 @@ async function phase2(page, { width, theme, shot }) {
   await report.waitForSelector('[data-section="01"]');
   assert.equal(await report.evaluate(() => { try { return String(window.parent.document.title); } catch (e) { return 'blocked'; } }), 'blocked', 'the report cannot reach the page');
   assert.equal(await report.isChecked('#d-report-shareable'), false);
+  assert.equal(await report.locator('[data-report-print]').first().isDisabled(), true);
+  assert.ok(await report.locator('[data-report-print]').first().getAttribute('title'));
+  assert.equal(await report.locator('[data-report-save]').isDisabled(), true);
+
+  if (width === 1280 && theme === 'dark') {
+    const solo = await page.context().newPage();
+    const soloErrors = [];
+    solo.on('console', (m) => { if (m.type() === 'error') soloErrors.push(m.text()); });
+    solo.on('pageerror', (e) => soloErrors.push(String(e)));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'insights-save-'));
+    try {
+      await solo.goto(origin + `/api/insights/reports/${id}/frame`);
+      await solo.waitForSelector('[data-report-save]:not(:disabled)');
+      const download = solo.waitForEvent('download');
+      await solo.click('[data-report-save]');
+      const saved = path.join(dir, 'report.html');
+      await (await download).saveAs(saved);
+      await solo.goto('file://' + saved);
+      await solo.waitForSelector('[data-report-save]:not(:disabled)');
+      await solo.check('#d-report-shareable');
+      await solo.waitForFunction(() => document.querySelector('[data-report-save]').disabled);
+      assert.deepEqual(soloErrors, [], 'standalone saved report preserves its CSP runtime');
+    } finally {
+      await solo.close();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
   if (shot) await page.screenshot({ path: name('tab3') });
 
   // The variant toggle reaches the sandboxed report by postMessage.
