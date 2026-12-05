@@ -152,6 +152,17 @@ func (f *Files) writable(path string, protection FileProtection) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("resolve the worktree root: %v", err)
 	}
+	if within(realRoot, realTarget) {
+		return realTarget, nil
+	}
+	for _, root := range f.ExtraWriteRoots {
+		if real, err := realPath(root); err == nil && within(real, realTarget) {
+			return realTarget, nil
+		}
+	}
+	if len(f.ExtraWriteRoots) > 0 {
+		return "", fmt.Errorf("%s is outside the session worktree and granted write roots", path)
+	}
 	if !within(realRoot, realTarget) {
 		return "", fmt.Errorf("%s is outside the session's worktree; workdir-write may write inside it only", path)
 	}

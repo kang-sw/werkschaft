@@ -57,7 +57,9 @@ var readOnlySedScript = regexp.MustCompile(`^(\d+|\$)(,(\d+|\$))?p$`)
 
 // checkReadOnlyArgv refuses argv (argv[0] a bare program name) unless it is
 // an allowlisted read command with no option that writes or runs a program.
-func checkReadOnlyArgv(argv []string) error {
+func checkReadOnlyArgv(argv []string) error { return checkReadOnlyArgvReach(argv, nil) }
+
+func checkReadOnlyArgvReach(argv []string, programs []string) error {
 	if len(argv) == 0 || argv[0] == "" {
 		return refuse("no program")
 	}
@@ -65,7 +67,11 @@ func checkReadOnlyArgv(argv []string) error {
 	if strings.ContainsAny(name, `/\`) {
 		return refuse("program %q: the program must be a bare name, not a path", name)
 	}
-	if !readOnlyPrograms[name] {
+	granted := false
+	for _, program := range programs {
+		granted = granted || program == name
+	}
+	if !readOnlyPrograms[name] && !granted {
 		return refuse("program %q is not an allowed read command", name)
 	}
 	if goruntime.GOOS == "windows" {
@@ -526,10 +532,15 @@ func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) 
 // parsed and checked, and the launched line is re-serialized from the
 // checked words. An environment override is refused.
 func ReadOnlyShellLaunch(owner, tool, root, cwdArg, line string, environ []string, overlay map[string]string) (HostedLaunch, error) {
+	return ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line, environ, overlay, Reach{})
+}
+
+// ReadOnlyShellLaunchReach applies parent-granted roots and programs to the checked launch.
+func ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line string, environ []string, overlay map[string]string, reach Reach) (HostedLaunch, error) {
 	if len(overlay) > 0 {
 		return HostedLaunch{}, refuse("an environment override (env) can run programs")
 	}
-	cwd, err := ResolveWorkingDir(root, cwdArg)
+	cwd, err := ResolveWorkingDirRoots(root, reach.Roots, cwdArg)
 	if err != nil {
 		return HostedLaunch{}, err
 	}
@@ -550,7 +561,7 @@ func ReadOnlyShellLaunch(owner, tool, root, cwdArg, line string, environ []strin
 		if assignmentWord.MatchString(argv[0]) {
 			return HostedLaunch{}, refuse("variable assignment before the command: %q", argv[0])
 		}
-		if err := checkReadOnlyArgv(argv); err != nil {
+		if err := checkReadOnlyArgvReach(argv, reach.Programs); err != nil {
 			return HostedLaunch{}, err
 		}
 		bin, err := resolveReadOnly(argv[0], env)
@@ -577,17 +588,26 @@ func ReadOnlyShellLaunch(owner, tool, root, cwdArg, line string, environ []strin
 	if base := strings.ToLower(filepath.Base(shellArgv[0])); strings.HasPrefix(base, "bash") {
 		shellArgv = append([]string{shellArgv[0], "--noprofile", "--norc"}, shellArgv[1:]...)
 	}
-	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, ReadOnly: true, Environ: env, Argv: shellArgv, Display: line, Command: line, Shell: shellArgv[0]}, nil
+	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, ExtraRoots: reach.Roots, ReadOnly: true, Environ: env, Argv: shellArgv, Display: line, Command: line, Shell: shellArgv[0]}, nil
 }
 
 // ReadOnlyArgvLaunch is the exec.run launch of a read-only worker: argv's
 // program is checked and resolved, and the process starts under the
 // allowlisted environment.
 func ReadOnlyArgvLaunch(owner, tool, root, cwd string, argv []string, environ []string, overlay map[string]string) (HostedLaunch, error) {
+	return ReadOnlyArgvLaunchReach(owner, tool, root, cwd, argv, environ, overlay, Reach{})
+}
+
+// ReadOnlyArgvLaunchReach applies parent-granted roots and programs to the checked launch.
+func ReadOnlyArgvLaunchReach(owner, tool, root, cwd string, argv []string, environ []string, overlay map[string]string, reach Reach) (HostedLaunch, error) {
 	if len(overlay) > 0 {
 		return HostedLaunch{}, refuse("an environment override (env) can run programs")
 	}
-	if err := checkReadOnlyArgv(argv); err != nil {
+	if err := checkReadOnlyArgvReach(argv, reach.Programs); err != nil {
+		return HostedLaunch{}, err
+	}
+	cwd, err := ResolveWorkingDirRoots(root, reach.Roots, cwd)
+	if err != nil {
 		return HostedLaunch{}, err
 	}
 	env := readOnlyEnvironment(environ)
@@ -596,5 +616,5 @@ func ReadOnlyArgvLaunch(owner, tool, root, cwd string, argv []string, environ []
 		return HostedLaunch{}, err
 	}
 	run := append([]string{bin}, argv[1:]...)
-	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, ReadOnly: true, Environ: env, Argv: run}, nil
+	return HostedLaunch{Owner: owner, Tool: tool, Root: root, Cwd: cwd, ExtraRoots: reach.Roots, ReadOnly: true, Environ: env, Argv: run}, nil
 }
