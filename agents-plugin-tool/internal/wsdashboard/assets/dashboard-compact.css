@@ -200,8 +200,22 @@
 :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) > .bub,
 :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-mount,
 :root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view {
-  width: 100%;
   min-width: 0;
+}
+
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) {
+  width: 100%;
+}
+
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) > .bub {
+  /* Keep theme gutters (Channel's 37px avatar margin) in the block's
+     auto-width calculation instead of adding 100% on top of the margin. */
+  width: auto;
+}
+
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-mount,
+:root[data-compact="1"] .msg.fromlead:has(.wsv-mount) .wsv-view {
+  width: 100%;
 }
 
 :root[data-compact="1"] .msg.fromlead .mh.conv-row {

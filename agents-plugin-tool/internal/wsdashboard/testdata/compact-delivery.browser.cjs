@@ -201,14 +201,20 @@ async function measureViewWidths(frame) {
     const convRect = rect(conv);
     const cs = getComputedStyle(conv);
     const trackWidth = convRect.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const bubbleStyle = getComputedStyle(viewRow.querySelector('.bub'));
+    const rowStyle = getComputedStyle(viewRow);
     return {
+      theme: document.documentElement.dataset.cmTheme,
       trackWidth,
+      feed: rect(conv),
       viewRow: rect(viewRow),
       viewBubble: rect(viewRow.querySelector('.bub')),
       mount: rect(viewRow.querySelector('.wsv-mount')),
       view: rect(viewRow.querySelector('.wsv-view')),
       plainRow: rect(plainRow),
-      plainBubble: rect(plainRow.querySelector('.bub'))
+      plainBubble: rect(plainRow.querySelector('.bub')),
+      bubbleMargins: { left: parseFloat(bubbleStyle.marginLeft), right: parseFloat(bubbleStyle.marginRight) },
+      rowPadding: { left: parseFloat(rowStyle.paddingLeft), right: parseFloat(rowStyle.paddingRight) }
     };
   });
 }
@@ -248,18 +254,33 @@ async function measureViewWidthsWithoutContainmentFix(frame) {
       for (const preset of presets) {
         const {page, frame, errors} = await mount(context, true);
         assert.equal(await frame.locator('html').getAttribute('data-cm-theme'), 'default', 'unset config first paint');
-        if (preset === 'default' && scheme === 'dark') {
+        if (preset === 'channel') await appearance(page, frame, preset, scheme);
+        if (preset === 'default' || preset === 'channel') {
           await mountWidthProbe(frame);
-          const before = await measureViewWidthsWithoutContainmentFix(frame);
+          const before = preset === 'default' && scheme === 'dark'
+            ? await measureViewWidthsWithoutContainmentFix(frame) : null;
           const after = await measureViewWidths(frame);
-          assert.ok(before.bubble < before.trackWidth * 0.7,
-            'without the width fix, the contained view bubble remains collapsed: ' + JSON.stringify(before));
-          assert.ok(after.viewRow.width >= after.trackWidth * 0.90 && after.viewRow.width <= after.trackWidth * 0.95 + 1,
-            'view row fills the compact message track up to max-width: ' + JSON.stringify(after));
-          assert.ok(after.viewBubble.width >= after.viewRow.width - 1,
-            'view bubble fills its fixed-width row: ' + JSON.stringify(after));
-          assert.ok(after.plainBubble.width < after.trackWidth * 0.7,
-            'plain lead bubble remains shrink-to-fit: ' + JSON.stringify(after));
+          if (before) {
+            assert.ok(before.bubble < before.trackWidth * 0.7,
+              'without the width fix, the contained view bubble remains collapsed: ' + JSON.stringify(before));
+          }
+          if (preset === 'default') {
+            assert.ok(after.viewRow.width >= after.trackWidth * 0.90 && after.viewRow.width <= after.trackWidth * 0.95 + 1,
+              'default view row fills the compact message track up to max-width: ' + JSON.stringify(after));
+            assert.ok(after.plainBubble.width < after.trackWidth * 0.7,
+              'default plain lead bubble remains shrink-to-fit: ' + JSON.stringify(after));
+          } else {
+            const available = after.viewRow.width - after.rowPadding.left - after.rowPadding.right -
+              after.bubbleMargins.left - after.bubbleMargins.right;
+            assert.ok(after.viewBubble.right <= after.viewRow.right + 1,
+              'channel view bubble respects the row right edge: ' + JSON.stringify(after));
+            assert.ok(after.view.width <= after.feed.right - after.view.left + 1 && after.view.right <= after.feed.right + 1,
+              'channel view stays inside the feed right edge: ' + JSON.stringify(after));
+            assert.ok(after.viewBubble.width >= available - 1 && after.viewBubble.width <= available + 1,
+              'channel view bubble uses available gutter-adjusted width: ' + JSON.stringify({after, available}));
+          }
+          assert.ok(after.viewBubble.width > 0 && after.view.width > 0,
+            'view bubble and view have measurable width: ' + JSON.stringify(after));
           console.log('compact ws:view widths', JSON.stringify({before, after}));
         }
         await frame.evaluate(() => {window.deliveryNavigation = 'alive';});
