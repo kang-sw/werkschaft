@@ -282,9 +282,13 @@ async function ready(env, ...els) {
 // ---- WsInput integration (static wiring that cannot run without the full bundle) ----
 
 test("current shared WsInput surfaces opt into voice and the bundle loads the hub after the voice engine", () => {
-  ["dashboard-composer-pickers.js", "dashboard-composer-selections.js", "dashboard-composer.js",
+  ["dashboard-composer-pickers.js", "dashboard-composer.js",
     "memo.js", "dashboard-tracker-support.js"
   ].forEach(name => assert.match(read(name), /voice: true/));
+  const selections = read("dashboard-composer-selections.js");
+  assert.match(selections, /BoardPopupComposer\.shared\(/);
+  assert.match(selections, /attachEditor:[\s\S]*?voice: false/);
+  assert.match(selections, /attachVoice:[\s\S]*?WsVoiceInput\.attachField\(ta, \{/);
   const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
   assert.ok(pages.indexOf('"dashboard-voice.js"') < pages.indexOf('"dashboard-voice-field.js"'));
 });
@@ -439,36 +443,22 @@ test("floating capsule CSS: token-relative z-index, whisper edge, no border", ()
 
 // ---- Selection popover (mnote) ----
 
-test("locking mnote does not trigger the selection popover focusout dismissal", async () => {
+test("selection popup has no focusout autoclose and voice locking restores its editor", async () => {
   const src = read("dashboard-composer-selections.js");
-  const m = /mbtn\.addEventListener\("focusout", (function \(e\) \{[\s\S]*?\n      \})\);/.exec(src);
-  assert.ok(m, "focusout handler found");
+  assert.doesNotMatch(src, /addEventListener\(["']focusout["']/);
   const env = makeEnv();
   const mnote = env.field(true);
-  let addMentionCalls = 0;
-  const mbtn = { contains: () => false };
-  const handler = new Function("mnote", "mpend", "mbtn", "addMention", "return (" + m[1] + ");")(
-    mnote, { edit: true }, mbtn, () => { addMentionCalls++; });
-  // A disabled textarea blurs synchronously in browsers.
-  Object.defineProperty(mnote, "disabled", {
-    get() { return this._d; },
-    set(v) { this._d = !!v; if (v) handler({ relatedTarget: null }); }
-  });
   await ready(env, mnote);
   env.startHold(mnote);
   assert.equal(mnote.disabled, true);
   assert.equal(mnote.getAttribute("data-voice-locked"), "1");
   assert.equal(mnote.wsc.editor.getAttribute("contenteditable"), "false");
   assert.equal(mnote.wsc.editor.getAttribute("aria-disabled"), "true");
-  assert.equal(addMentionCalls, 0, "voice lock must not dismiss the popover");
   env.hub().cancelActive();
   assert.equal(mnote.getAttribute("data-voice-locked"), null);
   assert.equal(mnote.wsc.editor.getAttribute("contenteditable"), "true");
   assert.equal(mnote.wsc.editor.getAttribute("aria-disabled"), "false");
 
-  // Control: a genuine blur still saves the note.
-  handler({ relatedTarget: null });
-  assert.equal(addMentionCalls, 1);
 });
 
 // ---- Window blur / lifecycle ----
