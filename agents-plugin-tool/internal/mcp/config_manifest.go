@@ -390,6 +390,11 @@ func (k declaredConfigKey) normalize(value string) (string, error) {
 		return strconv.FormatInt(v, 10), nil
 	case bool:
 		return strconv.FormatBool(v), nil
+	case string:
+		if k.Key == "dashboard.voice_language" {
+			return strings.TrimSpace(v), nil
+		}
+		return v, nil
 	default:
 		return v.(string), nil
 	}

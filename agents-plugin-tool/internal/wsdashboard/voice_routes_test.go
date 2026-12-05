@@ -379,6 +379,91 @@ func TestVoiceSmartDefaultLanguageHint(t *testing.T) {
 	}
 }
 
+func TestVoiceTranscribeSmartDefaultUsesWorkflowBeforeEnglishFallback(t *testing.T) {
+	var gotLanguages, gotLanguage []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotLanguages, gotLanguage = nil, nil
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		model := ""
+		for {
+			part, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			data, _ := io.ReadAll(part)
+			switch part.FormName() {
+			case "model":
+				model = string(data)
+			case "languages":
+				gotLanguages = append(gotLanguages, string(data))
+			case "language":
+				gotLanguage = append(gotLanguage, string(data))
+			}
+		}
+		if model == "gpt-transcribe" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"transcript.text.done\",\"text\":\"ok\"}\n\ndata: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"ok"}`)
+	}))
+	defer srv.Close()
+
+	d := authFixture(t)
+	store := wscred.NewStore(filepath.Join(t.TempDir(), "auth", wscred.FileName))
+	if _, err := store.Apply(wscred.Change{Op: wscred.OpSet, Provider: wscred.ProviderOpenAIAPI, APIKey: wscred.NewSecret(voiceFixtureOpenAIKey)}); err != nil {
+		t.Fatal(err)
+	}
+	d.credentials = store
+	d.voiceBaseURLs = map[wscred.ProviderID]string{wscred.ProviderOpenAIAPI: srv.URL}
+
+	// No cookie or Accept-Language means there is no active UI locale. The
+	// workflow language must therefore supply Korean for both provider shapes.
+	d.voiceConfig = func() voiceSettings { return voiceSettings{Backend: "openai_api", WorkflowLang: "한국어"} }
+	for _, model := range []string{"gpt-transcribe", "gpt-4o-transcribe"} {
+		req := voiceMultipartRequest(t, voicePrefix+"transcribe", map[string]string{
+			"backend": "openai_api",
+			"model":   model,
+		}, "clip.wav", "audio/wav", []byte("RIFF"))
+		req.AddCookie(authCookie(t, d))
+		if w := authServe(d, req); w.Code != http.StatusOK {
+			t.Fatalf("workflow fallback %s status=%d body=%s", model, w.Code, w.Body.String())
+		}
+		if model == "gpt-transcribe" && !reflect.DeepEqual(gotLanguages, []string{"ko", "en"}) {
+			t.Fatalf("workflow fallback languages=%v, want [ko en]", gotLanguages)
+		}
+		if model == "gpt-4o-transcribe" && !reflect.DeepEqual(gotLanguage, []string{"ko"}) {
+			t.Fatalf("workflow fallback language=%v, want [ko]", gotLanguage)
+		}
+	}
+
+	// An explicit English UI setting wins over workflow.lang, even when the
+	// request itself carries no locale information.
+	d.voiceConfig = func() voiceSettings {
+		return voiceSettings{Backend: "openai_api", DashboardUILanguage: "en", WorkflowLang: "한국어"}
+	}
+	req := voiceMultipartRequest(t, voicePrefix+"transcribe", map[string]string{
+		"backend": "openai_api",
+		"model":   "gpt-4o-transcribe",
+	}, "clip.wav", "audio/wav", []byte("RIFF"))
+	req.AddCookie(authCookie(t, d))
+	if w := authServe(d, req); w.Code != http.StatusOK {
+		t.Fatalf("explicit English UI status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !reflect.DeepEqual(gotLanguage, []string{"en"}) {
+		t.Fatalf("explicit English UI language=%v, want [en]", gotLanguage)
+	}
+}
+
 func TestVoiceAutoOmitsLanguageFieldsAndPrompt(t *testing.T) {
 	for _, field := range []string{"languages", "language"} {
 		t.Run(field, func(t *testing.T) {
@@ -453,6 +538,7 @@ func TestVoiceTranscribeGroqOpenRouterAndLocalEndpoint(t *testing.T) {
 	defer srv.Close()
 
 	d := authFixture(t)
+	d.voiceConfig = func() voiceSettings { return voiceSettings{WorkflowLang: "English"} }
 	configHome := t.TempDir()
 	store := wscred.NewStore(filepath.Join(t.TempDir(), "auth", wscred.FileName))
 	if _, err := store.Apply(wscred.Change{Op: wscred.OpSet, Provider: wscred.ProviderGroq, APIKey: wscred.NewSecret(voiceFixtureGroqKey)}); err != nil {

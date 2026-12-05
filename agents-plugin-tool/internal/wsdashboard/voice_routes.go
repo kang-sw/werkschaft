@@ -857,7 +857,10 @@ func (d *Daemon) handleVoiceTranscribe(w http.ResponseWriter, r *http.Request) {
 	if up.language == "" {
 		uiLanguage := settings.DashboardUILanguage
 		if uiLanguage == "" {
-			uiLanguage, _ = requestLang(r)
+			resolved, _, matched := requestLangWithMatch(r)
+			if matched {
+				uiLanguage = resolved
+			}
 		}
 		up.language = strings.Join(resolveVoiceLanguageHint(settings.Language, uiLanguage, settings.WorkflowLang), ",")
 	}

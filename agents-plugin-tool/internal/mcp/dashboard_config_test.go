@@ -29,7 +29,7 @@ var dashboardPackages = []struct {
 // a bare tier, alias, bundle or <node>:<size>, optionally .<tier>.
 const companionTierPattern = `^([a-z0-9][a-z0-9_:-]{0,63}(\.[a-z0-9][a-z0-9_-]{0,15})?)?$`
 
-const voiceLanguagePattern = `^(?:(?i:auto)|[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*(,[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*){0,7})?$`
+const voiceLanguagePattern = `^[ \t]*(?:(?i:auto)|[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*(,[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*){0,7})?[ \t]*$`
 
 // dashboardOffManifest writes a copy of the retained dashboard manifest whose
 // dashboard.enabled defaults off, for fixtures that need the opt-out path
@@ -130,9 +130,18 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 			if !ok {
 				t.Fatal("dashboard.voice_language is not declared")
 			}
-			for _, value := range []string{"auto", "AUTO"} {
-				if _, err := voiceLanguage.parse(value); err != nil {
-					t.Errorf("dashboard.voice_language rejected %q: %v", value, err)
+			for _, tc := range []struct{ raw, want string }{
+				{"auto", "auto"},
+				{"AUTO", "AUTO"},
+				{" AUTO ", "AUTO"},
+				{" ko,en ", "ko,en"},
+			} {
+				if _, err := voiceLanguage.parse(tc.raw); err != nil {
+					t.Errorf("dashboard.voice_language rejected %q: %v", tc.raw, err)
+				}
+				got, err := voiceLanguage.normalize(tc.raw)
+				if err != nil || got != tc.want {
+					t.Errorf("dashboard.voice_language normalize(%q) = %q, %v; want %q", tc.raw, got, err, tc.want)
 				}
 			}
 			// Companion keys are global-only: registered with wsconfig,

@@ -367,7 +367,7 @@
     {
       "key": "dashboard.voice_language",
       "type": "string",
-      "pattern": "^(?:(?i:auto)|[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*(,[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*){0,7})?$",
+      "pattern": "^[ \\t]*(?:(?i:auto)|[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*(,[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*){0,7})?[ \\t]*$",
       "default": "",
       "default_scope": "global",
       "description": "Language hint for voice transcription (ISO-639-1/BCP-47 code, or comma-separated codes for OpenAI gpt-transcribe). Empty uses the dashboard UI language plus English as a smart default; set auto for unconstrained detection. Only the global value applies."
