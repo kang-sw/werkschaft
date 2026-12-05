@@ -110,6 +110,14 @@
         return { position: [(framing.centerX ?? x) + span * 0.67, (framing.chestY ?? y) - span * 0.52, (framing.headZ ?? z) + span * 0.91],
           rotation: q.setFromEuler(e.set(-0.7, -0.18, -0.08, "XYZ")).toArray() };
       }
+      if (name === "desk#surface") {
+        const framing = options.framing?.() || {};
+        const span = framing.bustSpan || 0.3;
+        const chest = transform(bones.get("chest") || bones.get("spine") || hips);
+        const [x, y, z] = chest?.position || zero;
+        return { position: [(framing.centerX ?? x) + span * 0.67, (framing.chestY ?? y) - span * 0.52, (framing.headZ ?? z) + span * 0.91],
+          rotation: identity.slice() };
+      }
       if (name === "camera") return transform(camera);
       const [part, sub] = name.split("#");
       const match = /^(hand|palm|shoulder)_([lr])$/.exec(part);

@@ -196,6 +196,61 @@ test("a gizmo drag keeps writing to the clip it began on, even if the selection 
   assert.equal(JSON.stringify(f.state.items.get("other")!.clip), otherBefore, "the newly selected clip is untouched");
 });
 
+test("gizmo edits preserve a partial loop in the submitted clip payload", async () => {
+  const f = await fixture();
+  const item = f.get();
+  const doc = { ...item.clip!, dur: 2.74, loop: [.85, 2.2] as [number, number] };
+  item.v2Asset = recompileStudioAsset(item.v2Asset!, doc);
+  item.clip = item.v2Asset.document;
+  f.workspace.pose(); f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false);
+  const body = f.workspace.buildPayload(item);
+  assert.deepEqual(body.clip.loop, [.85, 2.2]);
+  assert.equal(body.entry.loop, true);
+});
+
+test("toggleLoop remembers partial ranges, clamps them after duration shrink, and falls back without one", async () => {
+  const f = await fixture();
+  const item = f.get();
+  const install = (doc: unknown) => {
+    item.v2Asset = recompileStudioAsset(item.v2Asset!, engine.validateClipV2(JSON.stringify(doc)).document);
+    item.clip = item.v2Asset.document;
+  };
+  install({ ...item.clip, dur: 2.74, loop: [.85, 2.2] });
+  f.workspace.toggleLoop!();
+  assert.equal(item.clip!.loop, false);
+  f.workspace.toggleLoop!();
+  assert.deepEqual(item.clip!.loop, [.85, 2.2], "OFF -> ON restores the authored partial range");
+  install({ ...item.clip, dur: .5, loop: false });
+  f.workspace.toggleLoop!();
+  assert.deepEqual(item.clip!.loop, [0, .5], "a duration below the remembered start uses the safe fallback");
+  await f.workspace.pack();
+  install({ ...item.clip, dur: 2.74, loop: false });
+  f.workspace.toggleLoop!();
+  assert.deepEqual(item.clip!.loop, [0, 2.74], "a cleared remembered range uses the full duration");
+});
+
+test("saved OFF -> unchanged catalog reload clears the remembered partial range", async () => {
+  const f = await fixture();
+  const item = f.get();
+  const install = (doc: unknown) => {
+    item.v2Asset = recompileStudioAsset(item.v2Asset!, engine.validateClipV2(JSON.stringify(doc)).document);
+    item.clip = item.v2Asset.document;
+  };
+  install({ ...item.clip, dur: 2.74, loop: [.85, 2.2] });
+  f.workspace.toggleLoop!();
+  f.workspace.toggleLoop!();
+  assert.deepEqual(item.clip!.loop, [.85, 2.2], "an unsaved OFF -> ON still restores the partial range");
+  f.workspace.toggleLoop!();
+  await f.workspace.flush();
+  const saved = recompileStudioAsset(await asset("hips"), item.clip!);
+  f.open(async () => saved);
+  f.manifest(async () => ({ clips_v2: { actions: [{ key: "hips" }] } }));
+  f.event().emit("open");
+  await f.workspace.flush();
+  f.workspace.toggleLoop!();
+  assert.deepEqual(item.clip!.loop, [0, 2.74], "unchanged saved loop:false reload uses the full duration");
+});
+
 test("keyless pack.json event advances the ETag and adopts agent catalog metadata without touching dirty items", async () => {
   const f = await fixture();
   f.state.items.get("hips")!.rawEntry = { key: "hips", description: "", expose: false };

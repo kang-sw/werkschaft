@@ -150,6 +150,24 @@ test("world rig evaluates a published IK target and follows a moving chest on bo
   }
 });
 
+test("desk#surface shares desk#spot position and uses the identity rotation", engineReady, async () => {
+  const C = loadModules();
+  const engine = await import(pathToFileURL(generated).href);
+  const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets/companion-vrm-runtime.mjs")).href);
+  const scene = new THREE.Scene(), root = new THREE.Group(), chest = new THREE.Bone();
+  chest.position.set(.2, 1.1, -.3); root.add(chest); scene.add(root); scene.updateMatrixWorld(true);
+  const vrm = { scene: root, meta: { metaVersion: "1" }, humanoid: {
+    humanBones: { chest }, getNormalizedBoneNode: key => key === "chest" ? chest : undefined
+  } };
+  const rig = C.createClipRig(engine, { THREE, scene, vrm, framing: () => ({ bustSpan: .4, centerX: .3, chestY: 1.2, headZ: -.1 }) });
+  const spot = rig.authorFrame().host.anchor("desk#spot");
+  const surface = rig.authorFrame().host.anchor("desk#surface");
+  assert.deepEqual(surface.position, spot.position);
+  assert.deepEqual(Array.from(surface.rotation), [0, 0, 0, 1]);
+  assert.notDeepEqual(spot.rotation, surface.rotation);
+  rig.dispose();
+});
+
 test("pose-selected VRMA takes precedence over the built-in laptop_work overlay", engineReady, async () => {
   const engine = await import(pathToFileURL(generated).href);
   const requests = [];

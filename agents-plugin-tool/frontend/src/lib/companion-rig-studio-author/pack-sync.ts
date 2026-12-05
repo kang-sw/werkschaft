@@ -68,6 +68,8 @@ export interface ReconcileContext {
   getGeneration: () => number;
   applyEvent: (data: Record<string, unknown>, invalid?: boolean) => Promise<void>;
   refresh: () => void;
+  onReload?: (key: string) => void;
+  onDelete?: (key: string) => void;
 }
 
 // (1994) Reconcile inspects BOTH clips_v2.actions AND clips_v2.sentinels,
@@ -107,6 +109,7 @@ export async function reconcilePackManifest(ctx: ReconcileContext): Promise<void
       cur.expose_to_agent = !!entry.expose;
       cur.isSentinel = isSentinel;
       history.recordSavedItem(cur);
+      ctx.onReload?.(key);
       changedAny = true;
       continue;
     }
@@ -116,6 +119,7 @@ export async function reconcilePackManifest(ctx: ReconcileContext): Promise<void
       if (!valid()) return;
       changedAny = true;
     }
+    ctx.onReload?.(key);
     const item = state.items.get(key);
     if (item && !item.dirty && (bytesChanged || JSON.stringify(item.rawEntry) !== JSON.stringify(entry) || (!!item.isSentinel !== isSentinel))) {
       item.rawEntry = entry;
@@ -146,6 +150,7 @@ export async function reconcilePackManifest(ctx: ReconcileContext): Promise<void
       state.items.delete(k);
       changedAny = true;
     }
+    if (!legacyDeclared.has(k) && !v2Keys.has(k)) ctx.onDelete?.(k);
   }
   if (changedAny) ctx.refresh();
 }
