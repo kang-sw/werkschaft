@@ -71,18 +71,18 @@ const [login, s1, w1] = process.argv.slice(2);
         await tab('adapters').click();
         await frame().locator('[data-config-key^="dashboard."]').first().waitFor();
         await tab('tier_routing').click();
-        await frame().locator('[data-tier-caller][aria-pressed=true]').waitFor();
-        const caller = frame().locator('[data-tier-caller][aria-pressed=true]');
-        const available = harness && await frame().locator('[data-tier-caller="' + harness + '"]').count();
-        assert.equal(await caller.getAttribute('data-tier-caller'), available ? harness : 'codex');
-        const manual = frame().locator('[data-tier-caller="claude"]');
-        await manual.click();
+        await frame().locator('[data-tier-routing] .node').first().waitFor();
+        assert.equal(await frame().locator('[data-tier-caller], [data-tier-lead]').count(), 0, 'simulation selectors stay absent');
+        const callerSub = await frame().locator('[data-tier-routing] [data-id="caller"] .tsub').textContent();
+        assert.match(callerSub, /dynamic/i);
+        assert.doesNotMatch(callerSub, /codex|claude|agy|werk|pi-rpc/i);
         await tab('workflow').click();
         await tab('tier_routing').click();
-        await until(() => caller.getAttribute('data-tier-caller'), 'claude', 'caller manual choice');
+        await frame().locator('[data-tier-routing] .node').first().waitFor();
+        assert.equal(await frame().locator('[data-tier-caller], [data-tier-lead]').count(), 0, 'simulation selectors remain absent after tab switch');
       }
     }
     assert.deepEqual(errors, []);
-    console.log('Session harness defaults: caller, adapters, generic and shared Compaction buckets, tier matrix and manual persistence passed.');
+    console.log('Session harness defaults: harness-neutral tier routing, adapters, generic and shared Compaction buckets, tier matrix and manual persistence passed.');
   } finally { await browser.close(); }
 })().catch(error => {console.error(error); process.exit(1);});

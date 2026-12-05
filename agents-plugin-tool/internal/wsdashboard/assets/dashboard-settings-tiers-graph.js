@@ -323,12 +323,9 @@
       if (why) { term.classList.add("unavail"); term.dataset.tierUnavailable = b.harness; term.title = why; }
       col.append(term);
     });
-    if (host.editable) col.append(btn("btn ghost addb", tr("js.settings.tier_routing.add_bundle"), host.newBundle));
     col.querySelectorAll(".term").forEach(function (term) {
       term.classList.toggle("pinned", !!S.pinDest && M.destOfTerminal(term.dataset.id) === S.pinDest);
     });
-
-
   }
 
   const matrixKeys = {
