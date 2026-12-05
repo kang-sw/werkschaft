@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: faeaa367fe6f20fd
 sage-review-completeness-reviewed: faeaa367fe6f20fd
+completed: 2026-12-05
 ---
 
 # Rig Studio Phase 1 Authoring Workflow & AI Studio Awareness Packet
@@ -247,3 +248,14 @@ Wire end-to-end human↔AI spatial and pose awareness across browser, daemon, an
   - Real Chromium `TestCompanionRigStudio4PaneBrowser`: PASS (54.04s, zero `console.error` / `pageerror`), covering Phase 1/2/3 + `studio.capture` SSE (`hide_props` false/true) + manual `4-View` (with Props / No Props) + `attach-ref` staging + unavailable-chat preview/download fallback + `🧠 Studio Context` + all legacy suites.
   - Visual comparison: compared `/private/tmp/rig-phase3-captures/phase3-{dark,light}-{collapsed,expanded}.png` vs `/private/tmp/rig-phase3-captures/mockup-{dark,light}.png` (`ai-docs/assets/mockups/261205/rig-studio-workflow-v1/index.html`): **match** (with approved owner overrides `(2344)` collapsible right-viewport Inspector / full-width Timeline, `(2353)` decoupled primitives without compound handoff button, centered `#vp` crosshair, and removed dashed safe-frame overlay).
   - All edited non-exempt source files are `< 40,960B`, LF-only, zero added `time.Sleep`, `go.mod` remains `go 1.23.0`.
+
+#### Edition (2b2e5adff) - 2026-12-05
+
+- Resolved the single Important finding from independent `code-review-lite` (`b7068124f`): reconciled the keyframe lock sidecar in `authoring-controller.ts` across classic history undo/redo while preserving stable keyframe IDs across retime undo/redo, and extended `authoring-controller.test.ts` to cover post-undo easing and post-redo deletion.
+- Fixed a real-browser Q1 `stdRef` preview lock-store mismatch exposed by the reconciliation (`2b2e5adff`): guarded `ensureLocks()` so read-only `std:*` preview items whose namespaced `item.key` differs from `clip.key` do not attach a pack keyframe lock store.
+- Post-fix verification: `npm run verify && node build.mjs` (1,024 pass, 2 skip, 0 fail; 29 bundles), targeted Go + `-race` (`internal/wsi18n`, `internal/mcp`, `internal/wsagent`, `cmd/ws-mcp`, `internal/wsdashboard`) + `GOOS=windows go vet ./...` PASS, and real Chromium `TestCompanionRigStudio4PaneBrowser` PASS (52.91s, zero `console.error`/`pageerror`).
+
+
+## Resolution (2026-12-05)
+
+Implemented all 3 phases (collapsible right-viewport Inspector & toolbar, 55-bone FK / Draft Pose / Timeline CRUD & Locks, AI Studio Awareness Packet & studio.capture 4-View offscreen compositor with center-screen raycast and hide_props), resolved code-review-lite finding, and passed full verification including real Chromium E2E.
