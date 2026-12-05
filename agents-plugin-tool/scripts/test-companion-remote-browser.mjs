@@ -65,6 +65,56 @@ for (const theme of ['dark','light']) {
  await page.setViewportSize({width:1000,height:900});await page.waitForFunction(()=>entry.place()==='top');assert.equal(await twin.isVisible(),false);
  await page.setViewportSize({width:1700,height:900});await page.evaluate(()=>document.documentElement.setAttribute('data-rail-collapsed','true'));await page.waitForFunction(()=>entry.place()==='top');assert.equal(await twin.isVisible(),false);
  await page.evaluate(()=>document.documentElement.setAttribute('data-home-rail',''));await page.waitForFunction(()=>entry.place()==='rail');assert.equal(await twin.isVisible(),true);
- console.log(theme+': confirmation/cancel/Escape, immediate/forwarded disable, shared directory sync, clear/lazy resolution, handoff, hint, twins and geometry PASS');await page.close();
+ await page.close();
+
+ // Reload scenarios with persisted remote_bound Brain and Messenger unopened.
+ for (const mode of ['passive-sse', 'shell-init', 'click-before-sse']) {
+  const reload = await browser.newPage({viewport:{width:1700,height:900},colorScheme:theme});
+  reload.setDefaultTimeout(5000);
+  const reloadWrites=[]; let brainFetches=0; const activeId='brain-'+mode;
+  await reload.route('http://fixture/**', async route => {
+   const url=new URL(route.request().url());
+   if(url.pathname==='/') return route.fulfill({contentType:'text/html',body:'<html data-shell><body><div id="rail"><div id="rail-companion-slot"></div></div></body></html>'});
+   let body={};
+   if(url.pathname==='/api/companion/brain') { brainFetches++; body={replyId:activeId}; }
+   if(url.pathname==='/api/remote/sessions') body={entries:[{session_reply_id:activeId,binding_mode:'remote_bound'}]};
+   if(url.pathname.endsWith('/binding')) { const bmode=route.request().postDataJSON().binding_mode; const rid=url.pathname.split('/')[4]; reloadWrites.push({rid,mode:bmode}); body={entry:{session_reply_id:rid,binding_mode:bmode}}; }
+   return route.fulfill({json:body});
+  });
+  await reload.goto('http://fixture/');
+  await reload.evaluate(([t,m,rid])=>{
+   document.documentElement.dataset.theme=t;
+   window.WsCompanion={}; window.shell=false; window.$=()=>null; window.q=()=>[]; window.railEl=null; window.rp=null; window.toast=()=>{};
+   if(m==='shell-init') window.wsCompanionRemoteInit={replyId:rid,enabled:true};
+  },[theme,mode,activeId]);
+  await reload.evaluate(strings=>{ window.wsT=k=>strings[k]||k; },JSON.parse(read('internal/wsi18n/tables/en.json')));
+  await reload.addScriptTag({content:read('internal/wsdashboard/assets/confirm.js')});
+  await reload.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-remote-chat.js')});
+  await reload.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-remote-toggle.mjs')});
+  await reload.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-companion-messenger-host.js')});
+  await reload.evaluate(()=>{WsCompanion.stageInternals={tOr:window.wsT};});
+  await reload.addScriptTag({content:stageSource.slice(0,stageSource.indexOf('  function mount(config'))+' C.testCreateStage = createStageDom; })(window.WsCompanion);'});
+  await reload.evaluate(()=>{ window.entry=WsCompanion.messengerEntry({openSettings(){}}); entry.refresh(); const abort=new AbortController(); window.stage=WsCompanion.testCreateStage(document,{signal:abort.signal},{openSettings(){},onOpenSettings(){}}); document.querySelector('#rail-companion-slot').append(stage.node); stage.dock.hidden=false; });
+  const rt=reload.locator('.ws-companion-entry .ws-companion-remote'), rd=reload.locator('.ws-companion-dock .ws-companion-remote');
+  if(mode==='passive-sse') {
+   await reload.evaluate(async rid=>{ document.dispatchEvent(new CustomEvent('ws-companion-brain-unread',{detail:{replyId:rid,unread:0}})); await wsRemoteBinding.refresh(); },activeId);
+   assert.equal(brainFetches,0);
+   assert.equal(await rt.getAttribute('aria-pressed'),'true');
+   assert.equal(await rd.getAttribute('aria-pressed'),'true');
+  } else if(mode==='shell-init') {
+   assert.equal(brainFetches,0);
+   assert.equal(await rt.getAttribute('aria-pressed'),'true');
+   assert.equal(await rd.getAttribute('aria-pressed'),'true');
+  }
+  await rt.click();
+  await reload.waitForFunction(()=>!document.querySelector('.ws-companion-remote').disabled);
+  assert.equal(await reload.locator('dialog').count(),0);
+  assert.deepEqual(reloadWrites,[{rid:activeId,mode:'unbound'}]);
+  assert.equal(await rt.getAttribute('aria-pressed'),'false');
+  assert.equal(await rd.getAttribute('aria-pressed'),'false');
+  assert.equal(brainFetches,mode==='click-before-sse'?1:0);
+  await reload.close();
+ }
+ console.log(theme+': confirmation/cancel/Escape, immediate/forwarded disable, reload hydration, shared directory sync, clear/lazy resolution, handoff, hint, twins and geometry PASS');
 }
 } finally { await browser.close(); }

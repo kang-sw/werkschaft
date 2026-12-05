@@ -37,8 +37,22 @@
     applyRailRemoteMarks();
     rcNotify();
   }
-  var rcObservers = new Set();
+  var rcObservers = new Set(), rcRefreshPromise = null;
   function rcNotify() { rcObservers.forEach(function (fn) { fn(); }); }
+  function rcRefreshDirectory(force) {
+    if (!force && rcRefreshPromise) return rcRefreshPromise;
+    var startRev = remoteBindingRevision;
+    var pending = fetch("/api/remote/sessions", { credentials: "same-origin", cache: "no-store" }).then(function (response) {
+      if (!response.ok) throw new Error("Directory request refused");
+      return response.json();
+    }).then(function (body) {
+      if (Array.isArray(body && body.entries) && remoteBindingRevision === startRev) rcDirectory(body.entries);
+    }).catch(function () {}).finally(function () {
+      if (rcRefreshPromise === pending) rcRefreshPromise = null;
+    });
+    rcRefreshPromise = pending;
+    return pending;
+  }
   window.wsRemoteBinding = {
     get: function (id) { return remoteBindingByRid.get(id); },
     observe: function (fn, signal) {
@@ -46,6 +60,7 @@
       signal?.addEventListener("abort", function () { rcObservers.delete(fn); }, { once: true });
       return function () { rcObservers.delete(fn); };
     },
+    refresh: rcRefreshDirectory,
     set: rcSetBinding
   };
   function rcReport() { toast(wsT("js.remote.error")); }
@@ -204,11 +219,5 @@
       }
     });
     // Initial marks do not load IndexedDB, crypto, or a WebSocket.
-    var rcInitialRevision = remoteBindingRevision;
-    if (doc.getElementById("rc-trigger-wrap")?.dataset.remoteBridge === "1") fetch("/api/remote/sessions", { credentials: "same-origin", cache: "no-store" }).then(function (response) {
-      if (!response.ok) throw new Error("Directory request refused");
-      return response.json();
-    }).then(function (body) {
-      if (remoteBindingRevision === rcInitialRevision) rcDirectory(body.entries);
-    }).catch(function () {});
+    if (doc.getElementById("rc-trigger-wrap")?.dataset.remoteBridge === "1") rcRefreshDirectory();
   }

@@ -162,7 +162,8 @@ data-premark to reveal the rows. */}}
 <script>{{.Assets.MentionScript}}</script>
 <script>{{.Assets.MemoScript}}</script>
 <script>{{.Assets.UsageScript}}</script>
-<script>window.wsCompanionConfig = {{.Companion}};
+<script>window.wsCompanionConfig = {{.Companion}};{{if .CompanionRemoteInit}}
+window.wsCompanionRemoteInit = {{.CompanionRemoteInit}};{{end}}
 window.wsCompanionVrmRuntime = "/s/{{.Assets.CompanionVrmFile}}";{{if .Assets.StageWindowFile}}
 window.wsCompanionStageWindow = "/s/{{.Assets.StageWindowFile}}";{{end}}{{if .Assets.SceneFiles}}
 window.wsCompanionSceneModules = { {{range $id, $file := .Assets.SceneFiles}}{{$id}}: "/s/{{$file}}", {{end}}};{{end}}{{if .Assets.EphemeralAuditFile}}

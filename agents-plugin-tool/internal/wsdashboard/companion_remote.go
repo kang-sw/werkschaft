@@ -35,6 +35,58 @@ func (d *Daemon) remoteCompanionRole(id string) string {
 	return ""
 }
 
+// CompanionRemoteInit is the passive, RAM-only initial Companion Remote state
+// embedded in the local shell page so reload hydrates an active remote_bound
+// Brain (or pending post-reset carry-over) without launching Brain.
+type CompanionRemoteInit struct {
+	ReplyID string `json:"replyId"`
+	Enabled bool   `json:"enabled"`
+}
+
+// CompanionRemoteInit returns the current in-memory Companion Brain identity
+// and remote-bound state without starting a Brain or reading disk.
+func (d *Daemon) CompanionRemoteInit() *CompanionRemoteInit {
+	if d == nil || d.remoteBridge.Load() == nil {
+		return nil
+	}
+	s := d.companionRemoteBindings.Load()
+	if s == nil {
+		return nil
+	}
+	rid := d.CompanionBrainReplyID()
+	enabled := false
+	if rid != "" {
+		mode, err := s.GetBinding(rid)
+		enabled = err == nil && mode == wsremote.RemoteBound
+	} else {
+		source, err := d.companionRemoteCarryOverSource(s)
+		enabled = err == nil && source != ""
+	}
+	return &CompanionRemoteInit{ReplyID: rid, Enabled: enabled}
+}
+
+func (d *Daemon) companionRemoteCarryOverSource(s *wsremote.Store) (string, error) {
+	// Explicit close clears runtime identity. Find its durable opt-in using
+	// the runner's startup-loaded closed summaries rather than another file.
+	bindings, err := s.ListBindings()
+	if err != nil {
+		return "", err
+	}
+	var prior string
+	var newest time.Time
+	if host, ok := d.agents.(AgentMetadataHost); ok {
+		for _, row := range bindings {
+			rec, found := host.AgentRecord(row.SessionReplyID)
+			closed, parseErr := time.Parse(time.RFC3339Nano, rec.ClosedAt)
+			if found && parseErr == nil && rec.CompanionRole == "companion-work" && row.Mode == wsremote.RemoteBound &&
+				(closed.After(newest) || closed.Equal(newest) && row.SessionReplyID > prior) {
+				prior, newest = row.SessionReplyID, closed
+			}
+		}
+	}
+	return prior, nil
+}
+
 // BeginCompanionBrainRemoteHandoff prepares the index and durable binding
 // before publication. The caller releases the returned fence only after
 // updating runtime identity and SetCompanionBrainReplyID. HTTP OFF writes use
@@ -46,23 +98,11 @@ func (d *Daemon) BeginCompanionBrainRemoteHandoff(prior, next string) (func(), e
 	}
 	if s := d.companionRemoteBindings.Load(); s != nil {
 		if prior == "" {
-			// Explicit close clears runtime identity. Find its durable opt-in using
-			// the runner's startup-loaded closed summaries rather than another file.
-			bindings, err := s.ListBindings()
+			var err error
+			prior, err = d.companionRemoteCarryOverSource(s)
 			if err != nil {
 				d.companionRemoteMu.Unlock()
 				return nil, err
-			}
-			var newest time.Time
-			if host, ok := d.agents.(AgentMetadataHost); ok {
-				for _, row := range bindings {
-					rec, found := host.AgentRecord(row.SessionReplyID)
-					closed, parseErr := time.Parse(time.RFC3339Nano, rec.ClosedAt)
-					if found && parseErr == nil && rec.CompanionRole == "companion-work" && row.Mode == wsremote.RemoteBound &&
-						(closed.After(newest) || closed.Equal(newest) && row.SessionReplyID > prior) {
-						prior, newest = row.SessionReplyID, closed
-					}
-				}
 			}
 		}
 		if prior != "" && prior != next {

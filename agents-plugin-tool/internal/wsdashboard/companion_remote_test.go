@@ -279,3 +279,44 @@ func TestCompanionRemoteResetUsesNewestClosedInstant(t *testing.T) {
 		t.Fatal(mode)
 	}
 }
+
+func TestCompanionRemoteInitAndShellHydration(t *testing.T) {
+	f, h, _ := companionRemoteFixtureWithClosed(t, map[string]string{"prior": "2026-12-05T09:00:00Z"})
+	putRemoteBrain(f, h, "brain", "companion-work")
+	f.d.SetCompanionBrainReplyID("brain")
+	if got := f.d.CompanionRemoteInit(); got == nil || got.ReplyID != "brain" || got.Enabled {
+		t.Fatalf("unbound init=%+v", got)
+	}
+	if err := f.mail.SetBinding("brain", wsremote.RemoteBound); err != nil {
+		t.Fatal(err)
+	}
+	init := f.d.CompanionRemoteInit()
+	if init == nil || init.ReplyID != "brain" || !init.Enabled {
+		t.Fatalf("bound init=%+v", init)
+	}
+	html, err := renderShellPage(shellPageData{Lang: "en", SysOpen: true, Src: "/?frame=1", CompanionRemoteInit: init}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, `window.wsCompanionRemoteInit = {"replyId":"brain","enabled":true};`) {
+		t.Fatalf("missing shell init hydration in HTML")
+	}
+	lanHTML, err := renderShellPage(shellPageData{Lang: "en", SysOpen: false, Src: "/?frame=1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(lanHTML, "window.wsCompanionRemoteInit") {
+		t.Fatalf("unexpected remote init on non-local shell")
+	}
+	// Post-reset pending carry-over reports enabled=true with empty replyId.
+	f.d.ClearCompanionBrainReplyIDIf("brain")
+	if err := f.mail.SetBinding("brain", wsremote.Unbound); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.mail.SetBinding("prior", wsremote.RemoteBound); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.d.CompanionRemoteInit(); got == nil || got.ReplyID != "" || !got.Enabled {
+		t.Fatalf("carry-over init=%+v", got)
+	}
+}
