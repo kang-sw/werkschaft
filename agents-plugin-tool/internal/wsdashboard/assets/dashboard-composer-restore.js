@@ -181,8 +181,9 @@
     wconsoles = hc.concat(wconsoles);
     // Any restored voice-dictated message marks the merged draft; a restored
     // command (never voice-marked) leaves no marker behind.
-    if (cmd) voiceInput = false;
-    else if (list.some(function (res) { return !!res.voiceInput; })) voiceInput = true;
+    if (cmd) composerVoiceInput = voiceInputDismissed = voiceInput = false;
+    else if (list.some(function (res) { return !!res.voiceInput; })) { composerVoiceInput = true; voiceInputDismissed = false; }
+    if (!cmd) recomputeVoiceInput({ skipRender: true, skipDraft: true });
     renderChips();
     if (cmd) {
       if (ctext.value.trim()) setCommand(cmd.name, cmd.args || "");

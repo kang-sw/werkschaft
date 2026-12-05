@@ -18,7 +18,7 @@
     var out = [];
     (Array.isArray(list) ? list : []).forEach(function (r) {
       if (!r || typeof r.topic !== "string" || !r.topic.trim() || /[\r\n\x00]/.test(r.topic) || typeof r.reason !== "string") return;
-      var next = { topic: r.topic.trim(), reason: r.reason }, i = out.findIndex(function (v) { return v.topic === next.topic; });
+      var next = { topic: r.topic.trim(), reason: r.reason, voiceInput: !!r.voiceInput }, i = out.findIndex(function (v) { return v.topic === next.topic; });
       if (i < 0) out.push(next); else out[i] = next;
     });
     return out;
@@ -39,20 +39,39 @@
   }
   function removeCloseRequest(topic) {
     closeRequests = closeRequests.filter(function (r) { return r.topic !== topic; });
+    recomputeVoiceInput({ skipRender: true, skipDraft: true });
     renderChips();
     queueDraft();
   }
-  // voiceInput marks the draft as voice-dictated. Only a committed composer
-  // transcription sets it (dashboard-voice.js attachComposer onFinal, through
-  // window.WsComposer since that script runs outside this closure); the
-  // badge's remove button, a send, or a command clears it, and typing never
-  // re-attaches it.
+  // Keep explicit composer provenance separate from the sources still staged
+  // on the board. Dismissal suppresses their union until dictation commits.
+  var composerVoiceInput = false, voiceInputDismissed = false, resettingVoiceInput = false;
   var voiceInput = false, voiceChipEl = null;
+  function hasDerivedVoiceInput() {
+    var store = window.WsBoardNotes;
+    var popup = window.BoardPopupComposer && typeof window.BoardPopupComposer.shared === "function" && window.BoardPopupComposer.shared();
+    return !!((store && typeof store.hasAnyVoiceInput === "function" && store.hasAnyVoiceInput()) ||
+      (popup && typeof popup.isOpen === "function" && popup.isOpen() && typeof popup.getVoiceInput === "function" && popup.getVoiceInput()) ||
+      bselections.some(function (s) { return !!s.voiceInput; }) ||
+      closeRequests.some(function (r) { return !!r.voiceInput; }));
+  }
+  function recomputeVoiceInput(opts) {
+    if (resettingVoiceInput) return;
+    opts = opts || {};
+    var next = !voiceInputDismissed && (composerVoiceInput || hasDerivedVoiceInput());
+    if (next === voiceInput) return;
+    voiceInput = next;
+    if (!opts.skipRender) renderChips();
+    if (!opts.skipDraft && !(typeof restoring !== "undefined" && restoring)) queueDraft();
+  }
   function setVoiceInput(on) {
-    if (!!on === voiceInput) return;
-    voiceInput = !!on;
-    renderChips();
-    queueDraft();
+    composerVoiceInput = !!on;
+    voiceInputDismissed = !on;
+    recomputeVoiceInput();
+  }
+  function noteVoiceInputCommitted() {
+    voiceInputDismissed = false;
+    recomputeVoiceInput();
   }
   function getVoiceInput() { return !!voiceInput; }
   function clearVoiceInput() { setVoiceInput(false); }
@@ -87,7 +106,8 @@
     }
     return true;
   }
-  window.WsComposer = Object.assign(window.WsComposer || {}, { setVoiceInput: setVoiceInput, getVoiceInput: getVoiceInput });
+  window.WsComposer = Object.assign(window.WsComposer || {}, { setVoiceInput: setVoiceInput, getVoiceInput: getVoiceInput, hasDerivedVoiceInput: hasDerivedVoiceInput, recomputeVoiceInput: recomputeVoiceInput, noteVoiceInputCommitted: noteVoiceInputCommitted });
+  if (window.WsBoardNotes && typeof window.WsBoardNotes.subscribe === "function") window.WsBoardNotes.subscribe(function () { recomputeVoiceInput(); });
   // voiceBadge is the red circular mic badge shared by the composer chip and
   // the optimistic held bubble; dashboard.tmpl renders the same markup.
   function voiceBadge() {
@@ -380,6 +400,7 @@
         var reasonInst = win.WsInput.attach(input, {
           keymap: "newline-only",
           voice: true,
+          onVoiceCommitted: function () { r.voiceInput = true; noteVoiceInputCommitted(); },
           features: {
             markdown: true,
             capsules: true,
@@ -491,7 +512,11 @@
     if (!s) return;
     bselections.splice(index, 1);
     if (inlineEditor() && !fromEditor) inlineEditor().remove("mention", s.key);
-    if (mpend && mpend.edit === s) hideMention();
+    if (mpend && mpend.edit === s) {
+      if (window.BoardPopupComposer) window.BoardPopupComposer.shared().close("removed");
+      hideMention();
+    }
+    recomputeVoiceInput({ skipRender: true, skipDraft: true });
     s.images.slice().forEach(function (n) {
       var it = imgs.filter(function (p) { return p.n === n; })[0];
       if (it) unattach(it);
@@ -506,6 +531,5 @@
     if (!row && inlineEditor()) row = q(".wsc-mention", inlineEditor().editor).filter(function (n) { return n.getAttribute("data-wsc-key") === s.key; })[0];
     var rect = row ? row.getBoundingClientRect() : { left: 4, bottom: 4 };
     placeMention({ ms: s.mentions, x: rect.left, y: rect.bottom, edit: s, comment: s.comment, commentMentions: s.commentMentions, images: s.images.slice() });
-    lockMention(); mnote.focus();
-    mnote.setSelectionRange(mnote.value.length, mnote.value.length);
+    openSelectionMemo();
   }

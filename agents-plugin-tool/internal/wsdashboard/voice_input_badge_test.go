@@ -351,3 +351,46 @@ func TestVoiceInputInlineBadgeBrowser(t *testing.T) {
 		t.Fatalf("Chromium inline voice badge: %v", err)
 	}
 }
+
+func TestVoiceInputBoardOnlyRendersBadges(t *testing.T) {
+	for _, tc := range []struct{ name, payload string }{
+		{"chip", `{"text":"","chips":[{"id":"01","answer":"ok","note":"dictated note"}],"voiceInput":true}`},
+		{"topic", `{"text":"","topics":[{"topic":"work","note":"dictated note"}],"voiceInput":true}`},
+		{"selection", `{"text":"","mentions":[{"topic":"work","text":"selected quote"}],"voiceInput":true}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := startPageFixture(t)
+			id, _ := f.send(t, tc.payload)
+			held := f.held(t)
+			if len(held) != 1 || held[0].ID() != id || !held[0].Entry.VoiceInput {
+				t.Fatalf("board voice entry = %+v", held)
+			}
+			text := held[0].Entry.Text()
+			markup := "<wb:answers>"
+			if tc.name == "selection" {
+				markup = "<wb:mention "
+			}
+			if !strings.HasPrefix(inboxBody(t, held[0].Entry), wsinbox.VoiceInputTag) || !strings.Contains(text, markup) {
+				t.Fatalf("board-only voice envelope = %q", text)
+			}
+			for _, delivered := range []bool{false, true} {
+				in := pageInputs{Session: liveSession("self", "/proj", testNow), Snapshot: liveSnap(testNow, wslive.Lead{}), Now: testNow}
+				region := regionConvLive
+				if delivered {
+					in.Ring = []wslive.RingRecord{ringRecord(1, wslive.RingEntry{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: text})}
+					region = regionEntries
+				} else {
+					in.Held = held
+				}
+				rendered, err := renderSessionRegions(buildSessionView(in), newEntryCache())
+				if err != nil {
+					t.Fatal(err)
+				}
+				html := string(rendered[region].HTML)
+				if !strings.Contains(html, "vox-badge") || strings.Contains(html, "ws:voice-input") {
+					t.Fatalf("delivered=%v board-only voice bubble: %s", delivered, html)
+				}
+			}
+		})
+	}
+}

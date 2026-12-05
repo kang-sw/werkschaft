@@ -121,7 +121,11 @@
     if (typeof textFiles !== "undefined") textFiles = [];
     bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = [];
     chips = {}; chipOrder = [];
-    if (typeof voiceInput !== "undefined") voiceInput = false;
+    resettingVoiceInput = true;
+    if (window.BoardPopupComposer) window.BoardPopupComposer.shared().reset();
+    if (window.WsBoardNotes) window.WsBoardNotes.clear();
+    if (typeof voiceInput !== "undefined") composerVoiceInput = voiceInputDismissed = voiceInput = false;
+    resettingVoiceInput = false;
     if (typeof ctext !== "undefined" && ctext && ctext.wsc && typeof ctext.wsc.setPin === "function") ctext.wsc.setPin(null);
     if (typeof cchips !== "undefined" && cchips) cchips.textContent = "";
     if (typeof outbox !== "undefined") { outbox = []; outboxPosting = false; outboxRows = recoveredRows = null; }

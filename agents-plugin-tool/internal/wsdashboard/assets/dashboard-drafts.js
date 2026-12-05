@@ -172,16 +172,18 @@
       boardIncarnation: typeof boardIncarnation === "string" ? boardIncarnation : null,
       text: prefix + (ctext ? ctext.value : ""),
       capsules: ctext && ctext.wsc ? ctext.wsc.snapshot().map(shift) : [],
-      selections: inlineEditor() ? bselections.map(function (s) { return { key: s.key, mentions: s.mentions, comment: s.comment, images: s.images }; }) : [],
+      selections: bselections.map(function (s) { return { key: s.key, mentions: s.mentions, comment: s.comment, images: s.images, voiceInput: !!s.voiceInput }; }),
       cmd: cmdSel ? { name: cmdSel.name, args: cmdSel.args } : null,
       mentions: mentions.map(function (m) { return shift({ start: m.start, end: m.end, text: m.text }); }),
       answers: b ? boardRead(readAnswers) : {},
       chips: chipList(),
       bmentions: bmentions.slice(),
-      closeRequests: closeRequests.map(function (r) { return { topic: r.topic, reason: r.reason }; }),
+      closeRequests: closeRequests.map(function (r) { return { topic: r.topic, reason: r.reason, voiceInput: !!r.voiceInput }; }),
       wpicks: wpicks.slice(),
       wconsoles: wconsoles.slice(),
       voiceInput: !!voiceInput,
+      composerVoiceInput: !!composerVoiceInput,
+      voiceInputDismissed: !!voiceInputDismissed,
       refs: imgs.filter(function (p) { return !!p.ref; }).map(function (p) { return { ref: p.ref, name: p.name, n: p.n }; }),
       textRefs: typeof textRefs !== "undefined" ? textRefs.map(function (r) { return { n: r.n, body: r.body }; }) : [],
       textFiles: typeof textFiles !== "undefined" ? textFiles.map(function (f) {
@@ -556,13 +558,11 @@
       var availableTF = new Set(recoveredTextFiles.filter(function (f) { return f && f.blob; }).map(function (f) { return f.n; }));
       var lostTF = (Array.isArray(d.lostTextFiles) ? d.lostTextFiles : []).filter(function (n) { return !availableTF.has(n); });
       var named = "";
-      // Keep bundles in existing text storage. Extract before stripping lost
-      // markers so quoted source and memo markers are never touched.
       var split = splitSelectionText(typeof d.text === "string" ? d.text : "");
       d.text = split.text;
       d.mentions = selectionRanges(d.mentions, split.cuts);
       d.capsules = selectionRanges(d.capsules, split.cuts);
-      if (inlineEditor() && Array.isArray(d.selections)) bselections = d.selections.filter(function (s) { return s && s.key && Array.isArray(s.mentions) && Array.isArray(s.images); });
+      if (Array.isArray(d.selections)) bselections = d.selections.filter(function (s) { return s && s.key && Array.isArray(s.mentions) && Array.isArray(s.images); });
       if (Array.isArray(d.sel)) {
         var caret = selectionRanges([{ start: d.sel[0], end: d.sel[1] }], split.cuts)[0];
         d.sel = caret ? [caret.start, caret.end] : [0, 0];
@@ -580,10 +580,10 @@
         ctext.value = stripLostTxt(imgStripped0, [], lostTF).text;
         ctext.wsc.restore(stripLostTxtCap(imgStripped0, capStripped0, lostTF));
       }
-      voiceInput = !!d.voiceInput;
+      composerVoiceInput = typeof d.composerVoiceInput === "boolean" ? d.composerVoiceInput : !!d.voiceInput;
+      voiceInputDismissed = typeof d.composerVoiceInput === "boolean" && !!d.voiceInputDismissed;
+      recomputeVoiceInput({ skipRender: true, skipDraft: true });
       if (cchips) renderChips();
-      // A lost image's marker leaves the notes as it leaves the text; what
-      // the restored notes still name may bring a reference image back.
       var unlost = function (note) { return typeof note === "string" && note ? WsRail.stripMarkers(note, [], lost).text : note; };
       if (d.answers && typeof d.answers === "object") Object.keys(d.answers).forEach(function (k) {
         var a = d.answers[k];
@@ -609,6 +609,7 @@
       }
       if (cchips && !closeRequests.length && validCloseRequests(d.closeRequests).length) {
         closeRequests = validCloseRequests(d.closeRequests);
+        recomputeVoiceInput({ skipRender: true, skipDraft: true });
         renderChips();
       }
       if (cchips && !bmentions.length && validMentions(d.bmentions).length) {

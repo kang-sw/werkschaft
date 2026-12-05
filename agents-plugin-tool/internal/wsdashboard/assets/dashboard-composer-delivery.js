@@ -206,6 +206,7 @@
     if (wp.length) body.picks = wp;
     if (wc.length) body.consoles = wc;
     // The voice marker rides only with real content; alone it never sends.
+    recomputeVoiceInput({ skipRender: true, skipDraft: true });
     var hadVoiceInput = !!voiceInput;
     if (hadVoiceInput) body.voiceInput = true;
     var refs = pics.filter(function (p) { return !!p.ref; });
@@ -229,7 +230,7 @@
     // Save the active draft before handing it off. Its recovery record
     // commits before the POST can start.
     saveDraft();
-    var inlineBack = inlineEditor() ? { text: ctext.value, capsules: inlineEditor().snapshot(), selections: bselections.map(function (s) { return { key: s.key, mentions: s.mentions, comment: s.comment, images: s.images }; }) } : null;
+    var inlineBack = inlineEditor() ? { text: ctext.value, capsules: inlineEditor().snapshot(), selections: bselections.map(function (s) { return { key: s.key, mentions: s.mentions, comment: s.comment, images: s.images, voiceInput: !!s.voiceInput }; }) } : null;
     pics.forEach(dropImg);
     if (typeof textRefs !== "undefined") textRefs = [];
     if (typeof textFiles !== "undefined") textFiles = [];
@@ -243,7 +244,7 @@
       sentHints[c.id] = { openEl: itemEl, staged: null, skipVirtual: true };
     });
     if (sentIds.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(sentIds, sentHints);
-    bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = []; voiceInput = false;
+    bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = []; composerVoiceInput = voiceInputDismissed = voiceInput = false;
     notes.forEach(function (n) {
       if (n.el) { n.el.value = ""; n.el.dispatchEvent(new Event("input", { bubbles: true })); }
     });
