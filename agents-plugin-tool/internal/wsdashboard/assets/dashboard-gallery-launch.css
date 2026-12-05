@@ -1,105 +1,69 @@
-/* Quick-launch cards on the empty pinned page (.gal-plus, gal-launch.js).
-   Borderless Material tonal cards (--wb-card over the page's --wb-bg, lifted
-   by --wb-shadow and a quiet primary wash on hover/focus); the drag hint
-   stays below them and the page's dashed drop outline (dashboard-gallery.css)
-   is untouched. Nothing animates but one background/shadow transition. */
-.gal-plus .gl-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(100%, 560px); min-width: 0; }
-.gal-plus .gl-drop { font-weight: 700; font-size: 13px; }
-.gal-plus .gl-target { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; background: var(--wb-muted); }
-.gal-plus .gl-target-btn { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--wb-muted-fg); font: 600 12px/1 var(--wb-sans); cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s; }
-.gal-plus .gl-target-btn:hover:not(:disabled) { color: var(--wb-fg); background: color-mix(in srgb, var(--wb-fg) 6%, transparent); }
-.gal-plus .gl-target-btn[aria-checked="true"] { background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
-.gal-plus .gl-target-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.gal-plus .gl-target-btn:disabled { opacity: .45; cursor: not-allowed; }
-.gal-plus .gl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; width: 100%; }
-.gal-plus .gl-cards[hidden], .gal-plus .gl-card[hidden], .gal-plus .gl-form[hidden], .gal-plus .gl-err[hidden], .gal-plus .gl-presets[hidden], .gal-plus .gl-preset-form[hidden], .gal-plus .gl-preset-list[hidden], .gal-plus .gl-preset-empty[hidden], .gal-plus .gl-preset-add[hidden], .gal-plus .gl-scenery-pill[hidden] { display: none; }
-.gal-plus .gl-card { box-sizing: border-box; display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-areas: "ic t" "ic d"; align-items: center; column-gap: 12px; row-gap: 1px; margin: 0; padding: 12px 14px; border: 0; border-radius: var(--wb-radius); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); font: inherit; text-align: left; cursor: pointer; transition: background-color .15s, box-shadow .15s; }
-.gal-plus .gl-card:hover { background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); box-shadow: var(--wb-shadow-hi); }
-.gal-plus .gl-card:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); }
-.gal-plus .gl-card:active { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
-.gal-plus .gl-card:disabled { cursor: progress; opacity: .6; }
-.gal-plus .gl-ic { grid-area: ic; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 14%, transparent); color: var(--wb-primary); }
-.gal-plus .gl-ic .li { width: 18px; height: 18px; }
-.gal-plus .gl-t { grid-area: t; font-size: 13px; font-weight: 700; line-height: 1.3; }
-.gal-plus .gl-d { grid-area: d; font-size: 11.5px; font-weight: 400; line-height: 1.35; color: var(--wb-muted-fg); }
-.gal-plus .gl-form { display: flex; gap: 8px; width: 100%; }
-.gal-plus .gl-in { flex: 1 1 auto; min-width: 0; box-sizing: border-box; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: 400 13px/1 var(--wb-sans); -webkit-user-select: text; user-select: text; }
-.gal-plus .gl-in:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 0; }
-.gal-plus .gl-go { flex: none; height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--wb-primary); color: var(--wb-primary-fg); font: 700 12.5px/1 var(--wb-sans); cursor: pointer; }
-.gal-plus .gl-go:hover { background: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg)); }
-.gal-plus .gl-go:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
-.gal-plus .gl-go:disabled { opacity: .6; cursor: progress; }
-.gal-plus .gl-cancel { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: 600 12.5px/1 var(--wb-sans); cursor: pointer; }
-.gal-plus .gl-cancel:hover { background: color-mix(in srgb, var(--wb-fg) 10%, var(--wb-muted)); }
-.gal-plus .gl-cancel:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
-.gal-plus .gl-err { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); color: var(--wb-fail); font: 500 12px/1.35 var(--wb-sans); text-align: left; overflow-wrap: anywhere; }
-.gal-plus .gl-presets { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.gal-plus .gl-presets-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
-.gal-plus .gl-presets-t { font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: var(--wb-muted-fg); }
-.gal-plus .gl-preset-add { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: 600 11.5px/1 var(--wb-sans); cursor: pointer; transition: background-color .15s; }
-.gal-plus .gl-preset-add:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-muted)); color: var(--wb-primary); }
-.gal-plus .gl-preset-add:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.gal-plus .gl-preset-add-ic { display: grid; place-items: center; width: 14px; height: 14px; }
-.gal-plus .gl-preset-add-ic .li { width: 14px; height: 14px; }
-.gal-plus .gl-preset-form { display: flex; flex-direction: column; gap: 8px; width: 100%; box-sizing: border-box; padding: 12px; border-radius: var(--wb-radius); background: var(--wb-card); box-shadow: var(--wb-shadow); }
-.gal-plus .gl-preset-kinds { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 3px; border-radius: 8px; background: var(--wb-muted); }
-.gal-plus .gl-preset-kind { height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font: 600 11.5px/1 var(--wb-sans); cursor: pointer; }
-.gal-plus .gl-preset-kind:hover { color: var(--wb-fg); }
-.gal-plus .gl-preset-kind[aria-checked="true"] { background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
-.gal-plus .gl-preset-kind:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.gal-plus .gl-preset-acts { display: flex; justify-content: flex-end; gap: 8px; }
-.gal-plus .gl-preset-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-.gal-plus .gl-preset-row { display: flex; align-items: center; gap: 6px; width: 100%; border-radius: var(--wb-radius); background: var(--wb-card); box-shadow: var(--wb-shadow); transition: background-color .15s, box-shadow .15s; }
-.gal-plus .gl-preset-row:hover { background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); box-shadow: var(--wb-shadow-hi); }
-.gal-plus .gl-preset-btn { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: var(--wb-radius); background: transparent; color: var(--wb-fg); font: inherit; text-align: left; cursor: pointer; }
-.gal-plus .gl-preset-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
-.gal-plus .gl-preset-btn:disabled { opacity: .6; cursor: progress; }
-.gal-plus .gl-preset-ic { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in srgb, var(--wb-primary) 12%, transparent); color: var(--wb-primary); }
-.gal-plus .gl-preset-ic .li { width: 15px; height: 15px; }
-.gal-plus .gl-preset-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.gal-plus .gl-preset-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.gal-plus .gl-preset-name { font-size: 12.5px; font-weight: 700; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gal-plus .gl-preset-badge { flex: none; padding: 2px 6px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); font: 600 10px/1.2 var(--wb-sans); }
-.gal-plus .gl-preset-sub { font-size: 11px; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gal-plus .gl-preset-rm { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-right: 6px; border: 0; border-radius: 8px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; transition: background-color .15s, color .15s; }
-.gal-plus .gl-preset-rm:hover { background: color-mix(in srgb, var(--wb-fail) 14%, transparent); color: var(--wb-fail); }
-.gal-plus .gl-preset-rm:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.gal-plus .gl-preset-rm .li { width: 14px; height: 14px; }
-.gal-plus .gl-preset-empty { font-size: 11.5px; color: var(--wb-muted-fg); text-align: left; }
-.gal-plus .gl-hint { font-size: 11.5px; font-weight: 400; color: var(--wb-muted-fg); }
-/* one drag hint at a time: with cards the quiet hint, while a drag is in
-   flight the drop line (its words say what the pointer is over), and with no
-   cards the drop line alone */
-.gal-plus:not([data-launch]) .gl-hint, .gal-plus[data-launch] .gl-drop { display: none; }
-:root[data-bdrag] .gal-plus .gl-hint, .gal-plus.drop .gl-hint { display: none; }
-:root[data-bdrag] .gal-plus[data-launch] .gl-drop, .gal-plus.drop[data-launch] .gl-drop { display: block; }
-/* a drag in flight: the page is a drop target, not a launcher */
-:root[data-bdrag] .gal-plus .gl-card, .gal-plus.drop .gl-card, :root[data-bdrag] .gal-plus .gl-presets, .gal-plus.drop .gl-presets, :root[data-bdrag] .gal-plus .gl-target, .gal-plus.drop .gl-target, :root[data-bdrag] .gal-plus .gl-scenery-bar, .gal-plus.drop .gl-scenery-bar { opacity: .45; pointer-events: none; }
-/* optional lazy WebGL2 scenery stage (.gal-plus only, default OFF) */
+/* Terrace Dock: one local glass surface, four equal tracks, no ambient motion. */
+.gal-plus { container: gl-launch / inline-size; --gl-sub: var(--wb-muted-fg); --gl-tile: color-mix(in srgb, var(--wb-fg) 4%, transparent); --gl-glass: var(--wb-card); --gl-sheen: transparent; --gl-rim: transparent; }
 .gal-plus:not(.gal-page) { position: relative; }
-.gal-plus .gl-scenery-bg { position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: inherit; overflow: hidden; overflow: clip; transition: opacity .18s ease; }
-.gal-plus .gl-scenery-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
-.gal-plus[data-scenery] > .gl-wrap { position: relative; z-index: 1; }
+.gal-plus[data-launch], .gal-plus[data-scenery], :root[data-gal="empty"]:not([data-bdrag]) .gal-plus[data-launch] { border: 0; background: var(--wb-bg); }
+.gal-plus > .gl-wrap { position: absolute; inset: 0; z-index: 1; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto 1fr; align-items: center; justify-items: center; width: 100%; height: 100%; min-width: 0; padding: 18px 16px; pointer-events: none; }
+.gal-plus .gl-dock { grid-area: 2 / 1; position: relative; box-sizing: border-box; width: min(100%, 720px); min-width: 0; padding: 6px 7px 7px; border-radius: 16px; pointer-events: auto; background: linear-gradient(180deg, var(--gl-sheen), transparent 46%), var(--gl-glass); color: var(--wb-fg); box-shadow: inset 0 1px 0 var(--gl-rim), var(--wb-shadow-hi); transition: background-color .2s, opacity .2s; }
+.gal-plus .gl-lip { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 0 4px 5px 1px; box-sizing: border-box; }
+.gal-plus .gl-target { display: inline-flex; flex: none; gap: 2px; padding: 2px; border-radius: 999px; background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
+.gal-plus .gl-target-btn { height: 24px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--gl-sub); font: 600 11.5px/1 var(--wb-sans); white-space: nowrap; cursor: pointer; }
+.gal-plus .gl-target-btn[aria-checked="true"] { background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
+.gal-plus .gl-target-btn:disabled { opacity: .45; cursor: not-allowed; }
+.gal-plus .gl-scope-note { min-width: 0; color: var(--gl-sub); font: 11px/1.3 var(--wb-sans); white-space: nowrap; }
+.gal-plus .gl-scope-note::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--wb-ok); }
+.gal-plus [data-target="global"] .gl-scope-note::before { background: var(--wb-primary); }
+.gal-plus .gl-cards { display: grid; grid-template-columns: repeat(var(--gl-cols, 4), minmax(0, 1fr)); gap: 6px; width: 100%; }
+.gal-plus .gl-cards[hidden], .gal-plus .gl-card[hidden], .gal-plus .gl-form[hidden], .gal-plus .gl-err[hidden], .gal-plus .gl-scenery-pill[hidden], .gal-plus .gl-weather-hint[hidden] { display: none; }
+.gal-plus .gl-card { position: relative; box-sizing: border-box; display: grid; grid-template-columns: 34px minmax(0, 1fr); grid-template-areas: "ic t" "ic d"; align-content: center; align-items: center; column-gap: 10px; row-gap: 1px; height: 56px; min-width: 0; margin: 0; padding: 0 10px; border: 0; border-radius: 10px; background: var(--gl-tile); color: var(--wb-fg); font: inherit; text-align: left; cursor: pointer; transition: transform .2s, background-color .2s, box-shadow .2s; }
+.gal-plus .gl-card:hover:not([aria-disabled="true"]), .gal-plus .gl-card:focus-visible:not([aria-disabled="true"]) { transform: translateY(-2px); background: color-mix(in srgb, var(--wb-primary) 15%, var(--gl-glass)); box-shadow: var(--wb-shadow-hi); }
+.gal-plus .gl-card:active:not([aria-disabled="true"]) { transform: translateY(0) scale(.985); }
+.gal-plus .gl-card:disabled { cursor: progress; opacity: .6; }
+.gal-plus .gl-card[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.gal-plus .gl-ic { grid-area: ic; position: relative; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); }
+.gal-plus .gl-ic .li { width: 18px; height: 18px; }
+.gal-plus .gl-card:hover:not([aria-disabled="true"]) .gl-ic { box-shadow: 0 0 14px color-mix(in srgb, var(--wb-primary) 30%, transparent); }
+.gal-plus .gl-plusb { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--wb-primary); color: var(--wb-primary-fg); font: 700 13px/1 var(--wb-sans); opacity: 0; transform: scale(.5); transition: opacity .18s, transform .18s; }
+.gal-plus .gl-card:hover:not([aria-disabled="true"]) .gl-plusb, .gal-plus .gl-card:focus-visible:not([aria-disabled="true"]) .gl-plusb { opacity: 1; transform: scale(1); }
+.gal-plus .gl-t { grid-area: t; min-width: 0; font: 700 13px/1.25 var(--wb-sans); white-space: nowrap; }
+.gal-plus .gl-d { grid-area: d; display: grid; min-width: 0; font: 400 11.5px/1.3 var(--wb-sans); color: var(--gl-sub); }
+.gal-plus .gl-d > span { grid-area: 1 / 1; min-width: 0; white-space: nowrap; transition: opacity .16s, transform .2s; }
+.gal-plus .gl-on { opacity: 0; transform: translateY(4px); color: color-mix(in srgb, var(--wb-primary) 82%, var(--wb-fg)); font-weight: 600; }
+.gal-plus .gl-card:hover:not([aria-disabled="true"]) .gl-off, .gal-plus .gl-card:focus-visible:not([aria-disabled="true"]) .gl-off { opacity: 0; transform: translateY(-4px); }
+.gal-plus .gl-card:hover:not([aria-disabled="true"]) .gl-on, .gal-plus .gl-card:focus-visible:not([aria-disabled="true"]) .gl-on { opacity: 1; transform: none; }
+.gal-plus .gl-form { position: absolute; bottom: calc(100% + 10px); left: 0; z-index: 3; box-sizing: border-box; display: flex; gap: 8px; width: 100%; padding: 10px; border-radius: 12px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi); }
+.gal-plus .gl-in { flex: 1 1 auto; min-width: 0; box-sizing: border-box; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: 400 13px/1 var(--wb-sans); user-select: text; }
+.gal-plus .gl-go { flex: none; height: 32px; padding: 0 13px; border: 0; border-radius: 8px; background: var(--wb-primary); color: var(--wb-primary-fg); font: 700 12.5px/1 var(--wb-sans); cursor: pointer; }
+.gal-plus .gl-go:disabled { opacity: .6; cursor: progress; }
+.gal-plus .gl-card:focus-visible, .gal-plus .gl-target-btn:focus-visible, .gal-plus .gl-in:focus-visible, .gal-plus .gl-go:focus-visible, .gal-plus .gl-scenery-pill:focus-visible, .gal-plus .gl-weather-hint:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.gal-plus .gl-err { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); color: var(--wb-fail); font: 500 12px/1.35 var(--wb-sans); text-align: left; overflow-wrap: anywhere; }
+.gal-plus .gl-scenery-bg { position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: inherit; overflow: clip; transition: opacity .18s; }
+.gal-plus .gl-scenery-canvas { display: block; width: 100%; height: 100%; }
+.gal-plus .gl-scenery-bar { position: absolute; right: 16px; bottom: 18px; z-index: 2; display: flex; align-items: center; gap: 1px; padding: 3px; border-radius: 999px; background: var(--gl-glass); color: var(--wb-fg); box-shadow: inset 0 1px 0 var(--gl-rim), var(--wb-shadow); opacity: .72; pointer-events: auto; transition: opacity .2s; }
+.gal-plus .gl-scenery-bar:hover, .gal-plus .gl-scenery-bar:focus-within { opacity: 1; }
+.gal-plus .gl-scenery-pill, .gal-plus .gl-weather-hint { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 9px; border: 0; border-radius: 999px; background: transparent; color: var(--wb-fg); font: 600 11.5px/1 var(--wb-sans); white-space: nowrap; text-decoration: none; cursor: pointer; }
+.gal-plus .gl-scenery-pill:hover, .gal-plus .gl-weather-hint:hover { background: var(--wb-wash); }
+.gal-plus .gl-weather-hint { width: 26px; padding: 0; }
+.gal-plus .gl-drop { position: absolute; inset: 12px; z-index: 4; display: grid; place-items: center; border-radius: 18px; pointer-events: none; color: var(--wb-fg); font: 700 14px/1.4 var(--wb-sans); }
+.gal-plus .gl-drop > span { padding: 16px 22px; border-radius: 14px; background: var(--gl-glass); box-shadow: var(--wb-shadow-hi); }
+.gal-plus[data-launch] .gl-drop { display: none; }
+:root[data-bdrag] .gal-plus .gl-dock, .gal-plus.drop .gl-dock, :root[data-bdrag] .gal-plus .gl-scenery-bar, .gal-plus.drop .gl-scenery-bar { opacity: .45; pointer-events: none; }
+:root[data-bdrag] .gal-plus .gl-card, .gal-plus.drop .gl-card { pointer-events: none; }
 :root[data-bdrag] .gal-plus .gl-scenery-bg, .gal-plus.drop .gl-scenery-bg { opacity: .35; }
-.gal-plus .gl-scenery-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
-.gal-plus .gl-scenery-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 11px; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-muted-fg); box-shadow: var(--wb-shadow); font: 600 11.5px/1 var(--wb-sans); cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s, opacity .15s; }
-.gal-plus .gl-scenery-pill:hover { color: var(--wb-fg); background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); box-shadow: var(--wb-shadow-hi); }
-.gal-plus .gl-scenery-pill:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; color: var(--wb-fg); }
-.gal-plus .gl-scenery-pill[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 42%, transparent); }
-.gal-plus[data-scenery] { --gl-scrim: color-mix(in srgb, var(--wb-card) 86%, transparent); --gl-scrim-soft: color-mix(in srgb, var(--wb-card) 80%, transparent); }
-[data-theme="light"] .gal-plus[data-scenery] { --gl-scrim: color-mix(in srgb, var(--wb-card) 90%, transparent); --gl-scrim-soft: color-mix(in srgb, var(--wb-card) 86%, transparent); }
-.gal-plus[data-scenery] .gl-card, .gal-plus[data-scenery] .gl-preset-row, .gal-plus[data-scenery] .gl-preset-form { background: var(--gl-scrim); box-shadow: var(--wb-shadow-hi); }
-.gal-plus[data-scenery] .gl-card:hover, .gal-plus[data-scenery] .gl-card:focus-visible { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
-.gal-plus[data-scenery] .gl-preset-row:hover { background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-card)); }
-.gal-plus[data-scenery] .gl-target { background: var(--gl-scrim-soft); box-shadow: var(--wb-shadow); }
-.gal-plus[data-scenery] .gl-form { padding: 6px; box-sizing: border-box; border-radius: var(--wb-radius); background: var(--gl-scrim); box-shadow: var(--wb-shadow-hi); }
-.gal-plus[data-scenery] .gl-in { background: color-mix(in srgb, var(--wb-muted) 92%, transparent); }
-.gal-plus[data-scenery] .gl-hint, .gal-plus[data-scenery] .gl-drop, .gal-plus[data-scenery] .gl-presets-t, .gal-plus[data-scenery] .gl-preset-empty { padding: 3px 10px; border-radius: 999px; background: var(--gl-scrim-soft); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
-.gal-plus[data-scenery] .gl-scenery-pill { background: var(--gl-scrim-soft); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); }
-.gal-plus[data-scenery] .gl-scenery-pill:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
-.gal-plus[data-scenery] .gl-scenery-pill[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
-
-.gal-plus .gl-weather-hint { color: var(--wb-muted-fg); font: 11px/1.4 var(--wb-sans); text-decoration: none; padding: 3px 6px; border-radius: 999px; }
-.gal-plus .gl-weather-hint:hover { color: var(--wb-fg); background: var(--wb-muted); }
-.gal-plus .gl-weather-hint:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.gal-plus .gl-weather-hint[hidden] { display: none; }
+.gal-plus.drop .gl-drop { display: grid; outline: 1.6px dashed var(--wb-primary); outline-offset: -1px; background: radial-gradient(ellipse at 50% 46%, color-mix(in srgb, var(--wb-primary) 18%, transparent), color-mix(in srgb, var(--wb-primary) 5%, transparent) 72%); box-shadow: inset 0 0 60px color-mix(in srgb, var(--wb-primary) 22%, transparent); }
+/* Blur exists only on visible scenery; OFF/paused documents keep solid tonal surfaces. */
+.gal-plus[data-scenery] { --gl-glass: color-mix(in srgb, var(--wb-card) 72%, transparent); --gl-sub: color-mix(in srgb, var(--wb-fg) 78%, transparent); --gl-tile: color-mix(in srgb, var(--wb-fg) 6%, transparent); --gl-sheen: color-mix(in srgb, var(--wb-fg) 6%, transparent); --gl-rim: color-mix(in srgb, var(--wb-fg) 10%, transparent); --gl-brightness: .78; }
+[data-theme="light"] .gal-plus[data-scenery] { --gl-glass: color-mix(in srgb, var(--wb-card) 84%, transparent); --gl-sub: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-card)); --gl-tile: color-mix(in srgb, var(--wb-card) 46%, transparent); --gl-brightness: 1.04; }
+.gal-plus[data-scenery] > .gl-wrap { grid-template-rows: 1fr auto; align-items: end; }
+.gal-plus[data-scenery] .gl-dock, .gal-plus[data-scenery] .gl-scenery-bar, .gal-plus[data-scenery].drop .gl-drop > span { backdrop-filter: blur(22px) saturate(1.45) brightness(var(--gl-brightness)); -webkit-backdrop-filter: blur(22px) saturate(1.45) brightness(var(--gl-brightness)); }
+.gal-plus[data-scenery-paused] .gl-dock, .gal-plus[data-scenery-paused] .gl-scenery-bar, .gal-plus:not([data-active]) .gl-dock, .gal-plus:not([data-active]) .gl-scenery-bar, .gal-plus[inert] .gl-dock, .gal-plus[inert] .gl-scenery-bar, :root[data-animation-paused] .gal-plus .gl-dock, :root[data-animation-paused] .gal-plus .gl-scenery-bar { backdrop-filter: none; -webkit-backdrop-filter: none; }
+@container gl-launch (max-width: 1199px) {
+  .gal-plus[data-scenery] .gl-scenery-bar { position: static; grid-area: 1 / 1; justify-self: end; align-self: end; margin-bottom: 10px; margin-right: max(0px, calc((100cqw - 752px) / 2)); }
+}
+@container gl-launch (max-width: 519px) {
+  .gal-plus .gl-cards { grid-template-columns: repeat(var(--gl-cols-narrow, 2), minmax(0, 1fr)); }
+  .gal-plus .gl-lip { gap: 6px; }
+  .gal-plus .gl-scope-note { font-size: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gal-plus .gl-card, .gal-plus .gl-d > span, .gal-plus .gl-plusb, .gal-plus .gl-dock, .gal-plus .gl-scenery-bg, .gal-plus .gl-scenery-bar { transition: none; }
+}

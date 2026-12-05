@@ -11,7 +11,7 @@ class El {
   constructor(tag) {
     this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {};
     this.className = ''; this.hidden = false; this.disabled = false; this.value = ''; this._tc = '';
-    this.innerHTML = '';
+    this.innerHTML = ''; this.style = {setProperty: (k,v) => {this.style[k] = String(v);}};
   }
   get textContent() { return this._tc; }
   set textContent(v) { this._tc = String(v == null ? '' : v); this.children = []; }
@@ -43,16 +43,16 @@ function setup(ready, extra = {}) {
   const tools = L.TOOLS.map(t => Object.assign({}, t, { ready: () => ready[t.id] !== false }));
   const ui = L.attach(Object.assign({ host, t: T, icon: n => '<svg ' + n + '>', tools,
     pin: c => pinned.push(c), toast: s => toasts.push(s) }, extra));
-  return { L, host, ui, pinned, toasts, log, card: id => ui.cards.find(c => c.attrs['data-launch'] === id) };
+  return { L, host, ui, pinned, toasts, log, card: id => ui.cards.find(c => c.attrs['data-tool'] === id) };
 }
 
-test('cards show only for ready kinds and the hint stays', () => {
+test('cards show only for ready kinds without a resting hint', () => {
   const s = setup({ term: true, files: false, web: false });
   assert.deepEqual(s.ui.cards.map(c => [c.attrs['data-launch'], c.hidden]), [['term', false], ['files', true], ['web', true]]);
   assert.equal(s.host.hasAttribute('data-launch'), true);
   const drop = s.host.find(e => e.className === 'gl-drop')[0], hint = s.host.find(e => e.className === 'gl-hint')[0];
-  assert.equal(drop.textContent, T('js.pins.drop'));
-  assert.equal(hint.textContent, T('js.pins.launch.hint'));
+  assert.equal(drop.children[0].textContent, T('js.pins.drop'));
+  assert.equal(hint, undefined);
 });
 
 test('no ready kind: no dead buttons, launch marker off, drop text kept', () => {
@@ -60,7 +60,7 @@ test('no ready kind: no dead buttons, launch marker off, drop text kept', () => 
   assert.ok(s.ui.cards.every(c => c.hidden), 'every card hidden');
   assert.equal(s.host.find(e => e.className === 'gl-cards')[0].hidden, true);
   assert.equal(s.host.hasAttribute('data-launch'), false);
-  assert.equal(s.host.find(e => e.className === 'gl-drop')[0].textContent, T('js.pins.drop'));
+  assert.equal(s.host.find(e => e.className === 'gl-drop')[0].children[0].textContent, T('js.pins.drop'));
 });
 
 test('refresh follows a kind mounting later, and hides it again', () => {
@@ -344,7 +344,7 @@ test('launch stylesheet is borderless, tokenised, and uses no :has()', () => {
   assert.ok(!/#[0-9a-f]{3,8}\b/i.test(css), 'canonical tokens, no hex colours');
   assert.ok(!/\b(rgba?|hsla?)\(/i.test(css), 'canonical tokens, no rgb()/hsl() colours');
   assert.match(css, /\.gal-plus\[data-launch\] \.gl-drop \{ display: none; \}/, 'one drag hint: the drop line hides while cards show');
-  assert.match(css, /\.gal-plus\.drop\[data-launch\] \.gl-drop \{ display: block; \}/, 'the drop line returns during a drag');
+  assert.match(css, /\.gal-plus\.drop \.gl-drop \{ display: grid;/, 'the drop line returns during a drag');
   assert.match(css, /var\(--wb-card\)/);
   assert.match(css, /focus-visible/);
 });
@@ -383,7 +383,7 @@ test('WsGalLaunch.register / unregister / tools re-render active launchers immed
   ui.destroy();
 });
 
-test('target switch hides session-only tools in Global mode and respects globalWritable', () => {
+test('target switch preserves a session-only slot in Global and respects globalWritable', () => {
   const L = load();
   const host = new El('div');
   const launched = [];
@@ -399,7 +399,7 @@ test('target switch hides session-only tools in Global mode and respects globalW
     onScratchpad: payload => { launched.push(payload); return { id: 'sp1' }; }
   });
   assert.equal(ui.getTarget(), 'session');
-  const card = id => ui.cards.find(c => c.attrs['data-launch'] === id);
+  const card = id => ui.cards.find(c => c.attrs['data-tool'] === id);
   assert.equal(card('term').hidden, false);
   assert.equal(card('scratchpad').hidden, false);
 
@@ -411,7 +411,14 @@ test('target switch hides session-only tools in Global mode and respects globalW
   const globalBtn = host.find(e => e.attrs['data-target'] === 'global')[0];
   globalBtn.fire('click');
   assert.equal(ui.getTarget(), 'global');
-  assert.equal(card('term').hidden, true, 'terminal hidden in Global target');
+  assert.equal(card('term').hidden, false, 'terminal keeps its slot in Global');
+  assert.equal(card('term').getAttribute('aria-disabled'), 'true');
+  assert.equal(card('term').hasAttribute('data-session-only'), true);
+  assert.equal(card('term').disabled, false, 'click can explain session-only scope');
+  ui.focus(); assert.notEqual(El.focused, card('term'), 'focus skips session-only');
+  const beforeTermClick = launched.length;
+  card('term').fire('click');
+  assert.equal(launched.length, beforeTermClick, 'session-only slot launches nothing');
   assert.equal(card('files').hidden, false);
   assert.equal(card('web').hidden, false);
   assert.equal(card('scratchpad').hidden, false);
@@ -462,94 +469,18 @@ test('target switch hides session-only tools in Global mode and respects globalW
   ui.destroy();
 });
 
-test('saved url/file/folder presets launch into active target and support inline save/remove', async () => {
-  const L = load();
-  const host = new El('div');
-  const presetLaunches = [], saved = [], removed = [];
-  let failSave = true;
-  const presets = [
-    { id: 'p1', kind: 'url', label: 'Docs', data: { url: 'https://example.com/docs' } },
-    { id: 'p2', kind: 'file', label: 'README', data: { root: '/repo', path: 'README.md' } },
-    { id: 'p3', kind: 'folder', label: 'Repo', data: { root: '/repo', dir: 'src' } }
-  ];
-  const ui = L.attach({
-    host, t: T, icon: n => '<svg ' + n + '>',
-    globalEnabled: true, globalWritable: true, presets,
-    onPresetLaunch: (preset, target, mapped) => { presetLaunches.push({ id: preset.id, target, mapped }); },
-    onSavePreset: payload => failSave ? Promise.reject(new Error('cap reached')) : (saved.push(payload), Promise.resolve({ ok: true })),
-    onRemovePreset: id => { removed.push(id); return Promise.resolve({ ok: true }); }
-  });
-
-  // Launch each preset in session target, then switch to global target and launch file preset.
-  const rows = () => host.find(e => e.className === 'gl-preset-row');
-  assert.equal(rows().length, 3);
-  rows()[0].find(e => e.className === 'gl-preset-btn')[0].fire('click');
-  rows()[1].find(e => e.className === 'gl-preset-btn')[0].fire('click');
-  rows()[2].find(e => e.className === 'gl-preset-btn')[0].fire('click');
-  ui.setTarget('global');
-  rows()[1].find(e => e.className === 'gl-preset-btn')[0].fire('click');
-  assert.deepEqual(presetLaunches, [
-    { id: 'p1', target: 'session', mapped: { kind: 'web', data: { url: 'https://example.com/docs' } } },
-    { id: 'p2', target: 'session', mapped: { kind: 'preview', data: { root: '/repo', path: 'README.md' } } },
-    { id: 'p3', target: 'session', mapped: { kind: 'explorer', data: { root: '/repo', dir: 'src' } } },
-    { id: 'p2', target: 'global', mapped: { kind: 'preview', data: { root: '/repo', path: 'README.md' } } }
-  ]);
-
-  // Remove preset button triggers onRemovePreset.
-  rows()[0].find(e => e.className === 'gl-preset-rm')[0].fire('click');
-  assert.deepEqual(removed, ['p1']);
-
-  // Open Save Preset form, test client validation + async rejection error + success reset.
-  host.find(e => e.hasAttribute('data-preset-add'))[0].fire('click');
-  const pForm = host.find(e => e.className === 'gl-preset-form')[0];
-  const pErr = host.find(e => e.className === 'gl-err gl-preset-err')[0];
-  const pVal = host.find(e => e.className === 'gl-in gl-preset-val')[0];
-  const pLab = host.find(e => e.className === 'gl-in gl-preset-label')[0];
-  const pSave = host.find(e => e.hasAttribute('data-preset-save'))[0];
-  assert.equal(pForm.hidden, false);
-
-  // Invalid URL rejected client-side.
-  pVal.value = 'not-a-url';
-  pSave.fire('click');
-  assert.equal(pErr.hidden, false);
-  assert.equal(pErr.textContent, T('js.pins.launch.web.url_only'));
-
-  // File kind rejects trailing-slash / relative path, accepts abs file path, surfaces async error.
-  host.find(e => e.attrs['data-preset-kind'] === 'file')[0].fire('click');
-  pVal.value = '/repo/';
-  pSave.fire('click');
-  assert.equal(pErr.textContent, T('js.pins.launch.preset.file_abs'));
-
-  pVal.value = '/repo/notes.md';
-  pLab.value = '';
-  pSave.fire('click');
-  await new Promise(r => setImmediate(r));
-  assert.equal(pErr.hidden, false);
-  assert.equal(pErr.textContent, 'cap reached');
-  assert.equal(pForm.hidden, false);
-
-  // Retry succeeds with auto-derived basename label and closes form.
-  failSave = false;
-  pSave.fire('click');
-  await new Promise(r => setImmediate(r));
-  assert.deepEqual(saved, [{ kind: 'file', label: 'notes.md', data: { abs_path: '/repo/notes.md' } }]);
-  assert.equal(pForm.hidden, true);
-  assert.equal(pVal.value, '');
-
-  // Folder kind saves abs_path.
-  host.find(e => e.hasAttribute('data-preset-add'))[0].fire('click');
-  host.find(e => e.attrs['data-preset-kind'] === 'folder')[0].fire('click');
-  pLab.value = 'Main Repo';
-  pVal.value = '/Users/dev/main';
-  pSave.fire('click');
-  await new Promise(r => setImmediate(r));
-  assert.deepEqual(saved[1], { kind: 'folder', label: 'Main Repo', data: { abs_path: '/Users/dev/main' } });
-
-  // Read-only state hides add/remove buttons.
-  ui.setGlobalState({ writable: false });
-  assert.equal(host.find(e => e.hasAttribute('data-preset-add'))[0].hidden, true);
-  assert.equal(host.find(e => e.className === 'gl-preset-rm').length, 0);
-  ui.destroy();
+test('legacy preset options enable Global while preset state is a harmless no-op', () => {
+  for (const option of ['presets', 'onPresetLaunch', 'onSavePreset', 'onRemovePreset']) {
+    const L = load(), host = new El('div'); let calls = 0;
+    const ui = L.attach({host, t:T, icon:()=>'', tools:[],
+      [option]: option === 'presets' ? [{id:'p',kind:'url',data:{url:'https://example.com'}}] : () => {calls++;}});
+    assert.equal(ui.setTarget('global'), 'global', option + ' keeps Global capability');
+    ui.setGlobalState({presets:[{id:'p2', kind:'folder', data:{root:'/repo'}}]});
+    assert.equal(host.find(e=>/gl-preset/.test(e.className)).length, 0);
+    assert.equal(host.hasAttribute('data-launch'), false, 'presets create no dead launcher');
+    ui.reset(); ui.refresh(); ui.destroy();
+    assert.equal(calls, 0, 'callbacks accepted without invocation');
+  }
 });
 
 // Scenery fixtures model listener removal and observer delivery explicitly.
@@ -697,7 +628,7 @@ test('weather bridge is lazy, plus-only and driven by visibility and config even
   assert.equal(channels[0].name,'ws-weather-config'); assert.equal(s.applied.at(-1),null);
   const hint = s.find('gl-weather-hint');
   assert.equal(hint.getAttribute('href'),'/settings?section=appearance#settings-weather-card');
-  assert.equal(hint.textContent,T('js.weather.hint')); assert.equal(hint.hidden,false);
+  assert.equal(hint.getAttribute('aria-label'),T('js.weather.hint')); assert.equal(hint.hidden,false);
   state={enabled:true,locationUnset:false,source:'fallback',wmoCode:63};
   channels[0].onmessage(); await s.flush(); assert.equal(s.applied.at(-1).wmoCode,63); assert.equal(hint.hidden,true);
   global.document.hidden=true; global.document.fire('visibilitychange');

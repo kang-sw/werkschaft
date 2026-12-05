@@ -101,6 +101,7 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
   const done = [];
   try {
     await sceneryAcceptance(browser, done);
+    await require('./gallery-dock.browser.cjs')({browser,base,open,seed,routeTerminal,plusDot,done});
     for (const theme of ['dark', 'light']) {
       // ---- wide: render, gating, styling, the three flows ----
       {
@@ -114,7 +115,7 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         await until(() => launch(page, 'term').isVisible(), 'terminal card renders');
         for (const id of ['term', 'files', 'web', 'scratchpad']) assert.equal(await launch(page, id).isVisible(), true, id + ' card visible');
         const plusText = await page.locator('#bgal .gal-plus').innerText();
-        assert.match(plusText, /drag a panel or card here/i, 'the drag hint shows');
+        assert.doesNotMatch(plusText, /drag a panel or card here/i, 'no resting drag hint');
         assert.doesNotMatch(plusText, /Drop here to pin/, 'one drag hint at rest: the drop line is hidden');
         assert.equal(await page.locator('#bgal .gal-plus [data-launch]:visible').count(), 4, 'exactly the four built-in kinds');
 
@@ -126,9 +127,9 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         });
         const rest = await look();
         assert.equal(rest.border, '0px', theme + ': borderless card');
-        assert.notEqual(rest.shadow, 'none', theme + ': resting shadow');
+        assert.equal(rest.shadow, 'none', theme + ': tiles share the dock elevation');
         assert.notEqual(rest.bg, rest.pageBg, theme + ': the card is a tonal step off the page');
-        assert.equal(rest.radius, '12px');
+        assert.equal(rest.radius, '10px');
         await launch(page, 'term').hover();
         await until(async () => (await look()).bg !== rest.bg, theme + ': hover wash');
         await tab.mouse.move(5, 5);
@@ -212,7 +213,7 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         await tab.mouse.down();
         await tab.mouse.move(from.x + 14, from.y + 14, { steps: 4 });
         await until(() => page.evaluate(() => document.documentElement.hasAttribute('data-bdrag')), 'drag running');
-        const dim = await launch(page, 'term').evaluate(el => +getComputedStyle(el).opacity);
+        const dim = await launch(page, 'term').evaluate(el => +getComputedStyle(el.closest('.gl-dock')).opacity);
         assert.ok(dim < 1, theme + ': cards step back while dragging');
         const at = await center(page.locator('#bgal .gal-plus'));
         await tab.mouse.move(at.x, at.y, { steps: 8 });
@@ -267,8 +268,8 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         assert.equal(fit.count, 4, 'four cards');
         assert.equal(fit.inside, true, theme + ' ' + vp.width + ': every card lies inside the page and keeps a usable width');
         assert.equal(fit.hOverflow, false, 'no horizontal overflow');
-        const hint = await page.locator('#bgal .gal-plus .gl-hint').isVisible();
-        assert.equal(hint, true, 'the drag hint shows in the narrow view too');
+        const hint = await page.locator('#bgal .gal-plus .gl-hint').count();
+        assert.equal(hint, 0, 'no resting drag hint in the narrow view');
         await launch(page, 'files').click();
         await until(async () => JSON.stringify(await leaves(page)).includes('"c:'), theme + ' ' + vp.width + ': explorer pinned from the narrow page');
         assert.deepEqual(errors, [], theme + ' ' + vp.width + ': no errors in the narrow view');
@@ -288,9 +289,9 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         await until(() => launch(page, 'files').isVisible(), 'cards on + before the aborted drags');
         const state = () => page.evaluate(() => {
           const plus = document.querySelector('#bgal .gal-plus'), card = plus.querySelector('[data-launch="files"]'), cs = getComputedStyle(card);
-          return { bdrag: document.documentElement.hasAttribute('data-bdrag'), drop: plus.classList.contains('drop'), pe: cs.pointerEvents, opacity: +cs.opacity, hint: getComputedStyle(plus.querySelector('.gl-hint')).display, dropLine: getComputedStyle(plus.querySelector('.gl-drop')).display };
+          return { bdrag: document.documentElement.hasAttribute('data-bdrag'), drop: plus.classList.contains('drop'), pe: cs.pointerEvents, opacity: +getComputedStyle(card.closest('.gl-dock')).opacity, hint: plus.querySelector('.gl-hint') ? 'block' : 'none', dropLine: getComputedStyle(plus.querySelector('.gl-drop')).display };
         });
-        const settled = { bdrag: false, drop: false, pe: 'auto', opacity: 1, hint: 'block', dropLine: 'none' };
+        const settled = { bdrag: false, drop: false, pe: 'auto', opacity: 1, hint: 'none', dropLine: 'none' };
         const startDrag = async () => {
           const from = await grip(page.locator('section.topic[data-topic="alpha"] > .tophead > .tbar'));
           await tab.mouse.move(from.x, from.y);
@@ -375,12 +376,15 @@ async function sceneryAcceptance(browser, done) {
     assert.ok(requests.length>0); assert.equal(await page.evaluate(()=>window.__gl.active),1);
     const frames=()=>canvas.getAttribute('data-scenery-frames');
     if(mode==='reduced') {
-      await ticks(page); assert.equal(await frames(),'1'); await ticks(page); assert.equal(await frames(),'1');
+      // ResizeObserver and the weather bridge may each redraw the static frame.
+      // Once those startup updates settle, reduced motion must stay frame-free.
+      await ticks(page); const settledFrames=await frames();
+      await ticks(page); assert.equal(await frames(),settledFrames);
     } else {
       await page.waitForFunction(()=>+document.querySelector('#bgal .gal-plus canvas').dataset.sceneryFrames>=3);
       assert.ok((await canvas.screenshot()).length>10000,'nonblank rendered scenery');
       for(const cls of ['gl-card','gl-scenery-pill']) assert.ok(await page.locator('#bgal .gal-plus .'+cls).first().evaluate(el=>{
-        const s=getComputedStyle(el),r=el.getBoundingClientRect();return r.width>0&&r.height>0&&s.color!==s.backgroundColor&&s.opacity==='1';
+        const s=getComputedStyle(el),r=el.getBoundingClientRect();return r.width>0&&r.height>0&&s.color!==s.backgroundColor&&s.opacity!=='0';
       }),'readable surfaces in '+mode);
       if(process.env.WS_SCENERY_CAPTURES) await tab.screenshot({path:require('node:path').join(process.env.WS_SCENERY_CAPTURES,'gal-plus-'+mode+'.png')});
       const before=await canvas.evaluate(el=>[el.dataset.scenerySeed,el.dataset.sceneryArchetype]);

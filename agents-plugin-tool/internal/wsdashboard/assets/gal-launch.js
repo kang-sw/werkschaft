@@ -21,7 +21,7 @@
       return !!(!doc.hidden&&!has(R(),"data-animation-paused")&&has(host,"data-active")&&!host.inert&&!has(host,"inert")&&(!f||/^\s*(0|0px|0%)\s*$/.test(f))&&!(b&&(b.inert||GA.some(a=>has(b,a))))&&see);
     };
     var weather=win("WsGalLaunchWeather"),bridge=weather&&weather.attach({host,bar,t});
-    var sync=()=>{if(bridge)bridge.sync(!!on&&!dead&&vis(),h);if(h&&!dead){if(!gal&&mo)ob(gal=bgal(),GA);h.setActive(vis());}};
+    var sync=()=>{var active=vis();if(on&&!dead){if(active)host.removeAttribute("data-scenery-paused");else host.setAttribute("data-scenery-paused","");}if(bridge)bridge.sync(!!on&&!dead&&active,h);if(h&&!dead){if(!gal&&mo)ob(gal=bgal(),GA);h.setActive(active);}};
     function watch(v){
       if(!obs!==v)return;obs=v;
       var m=v?"addEventListener":"removeEventListener",ev=(x,n,f)=>x&&x[m]&&x[m](n,f);
@@ -34,7 +34,7 @@
     function clear(u){
       bridge&&bridge.sync(false,null);watch(false);if(h){try{h.dispose&&h.dispose();}catch(e){}h=null;}
       if(bg){bg.remove?bg.remove():host.children&&host.children.splice(host.children.indexOf(bg),1);bg=null;}
-      host.removeAttribute("data-scenery");if(u){on=0;ui(0);}
+      host.removeAttribute("data-scenery");host.removeAttribute("data-scenery-paused");if(u){on=0;ui(0);}
     }
     function set(v,save){
       if(dead)return;if(save)ls(v);on=!!v;var my=++ep,ok=()=>on&&!dead&&my===ep,fail=()=>{(o.loadScenery?loc:scC).p=null;ep++;clear(1);};
@@ -72,20 +72,6 @@
     var v = s.trim();
     return !!v && (v.charAt(0) === "/" || /^[A-Za-z]:[\\/]/.test(v) || /^\\\\[^\\]/.test(v));
   }
-  function isAbsFilePath(s) {
-    if (!isAbsPath(s)) return false;
-    var v = s.trim();
-    if (v === "/" || /[\\/]$/.test(v)) return false;
-    var slash = Math.max(v.lastIndexOf("/"), v.lastIndexOf("\\"));
-    return slash >= 0 && slash < v.length - 1;
-  }
-  function splitAbsFile(abs) {
-    var v = String(abs || "").trim(), slash = Math.max(v.lastIndexOf("/"), v.lastIndexOf("\\"));
-    if (slash <= 0) return { root: "/", path: v.replace(/^\/+/, "") };
-    var root = v.slice(0, slash);
-    if (/^[A-Za-z]:$/.test(root)) root += v.charAt(slash);
-    return { root: root, path: v.slice(slash + 1) };
-  }
   function parseGlobalUrl(raw) {
     var s = String(raw || "").trim();
     if (!s || /[\r\n\t]/.test(s)) return "";
@@ -95,36 +81,6 @@
       return rest && !/^\s/.test(rest) ? s : "";
     }
     return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/.*)?$/i.test(s) ? "http://" + s : "";
-  }
-  function defaultPresetLabel(kind, data) {
-    if (kind === "url") return String((data && data.url) || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "") || "URL";
-    var p = (data && data.abs_path) ? String(data.abs_path)
-      : (data && data.root && data.path) ? String(data.root) + "/" + String(data.path)
-      : (data && data.root) ? String(data.root) + (data.dir ? "/" + String(data.dir) : "") : "";
-    p = p.replace(/[\\/]+$/, "");
-    var idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
-    return (idx >= 0 ? p.slice(idx + 1) : p) || p;
-  }
-  function presetSubtitle(preset) {
-    var d = (preset && preset.data) || {};
-    if (preset.kind === "url") return String(d.url || "");
-    if (d.abs_path) return String(d.abs_path);
-    var tail = preset.kind === "file" ? d.path : d.dir;
-    return d.root ? (tail ? String(d.root).replace(/[\\/]+$/, "") + "/" + String(tail) : String(d.root)) : String(tail || "");
-  }
-  function mapPresetLaunch(preset) {
-    var d = (preset && preset.data) || {};
-    if (preset.kind === "url") return { kind: "web", data: { url: String(d.url || "") } };
-    if (preset.kind === "file") {
-      return { kind: "preview", data: (d.root || d.path) ? { root: String(d.root || ""), path: String(d.path || "") } : splitAbsFile(d.abs_path || "") };
-    }
-    return { kind: "explorer", data: { root: String(d.root || d.abs_path || ""), dir: String(d.dir || "") } };
-  }
-  function presetIcon(kind) { return kind === "url" ? "globe" : (kind === "file" ? "file" : "folder-open"); }
-  function presetKindLabel(t, kind) {
-    if (kind === "url") return t("js.pins.launch.preset.kind.url");
-    if (kind === "file") return t("js.pins.launch.preset.kind.file");
-    return t("js.pins.launch.preset.kind.folder");
   }
   function errText(err, fallback) {
     if (!err) return fallback;
@@ -238,16 +194,18 @@
     var state = {
       target: (globalUI && o.initialTarget === "global" && o.globalWritable !== false) ? "global" : "session",
       writable: o.globalWritable !== false,
-      presets: Array.isArray(o.presets) ? o.presets.slice() : [],
       defaultRoot: typeof o.defaultRoot === "string" ? o.defaultRoot : "",
-      browseReady: o.globalBrowseReady !== false,
-      presetKind: "url"
+      browseReady: o.globalBrowseReady !== false
     };
 
     host.textContent = "";
     var wrap = mk("div", "gl-wrap");
     wrap.setAttribute("data-target", state.target);
-    wrap.appendChild(mk("div", "gl-drop", t("js.pins.drop")));
+    var drop = mk("div", "gl-drop");
+    drop.appendChild(mk("span", "", t("js.pins.drop"))); wrap.appendChild(drop);
+    var dock = mk("div", "gl-dock"), lip = mk("div", "gl-lip");
+    var scopeNote = mk("span", "gl-scope-note");
+    wrap.appendChild(dock);
 
     var targetWrap = null, sessionBtn = null, globalBtn = null;
     if (globalUI) {
@@ -256,7 +214,7 @@
       targetWrap.setAttribute("aria-label", t("js.pins.launch.target"));
       sessionBtn = mkBtn("gl-target-btn", t("js.pins.launch.target.session"), { role: "radio", "data-target": "session" });
       globalBtn = mkBtn("gl-target-btn", t("js.pins.launch.target.global"), { role: "radio", "data-target": "global" });
-      targetWrap.appendChild(sessionBtn); targetWrap.appendChild(globalBtn); wrap.appendChild(targetWrap);
+      targetWrap.appendChild(sessionBtn); targetWrap.appendChild(globalBtn); lip.appendChild(targetWrap); lip.appendChild(scopeNote); dock.appendChild(lip);
       sessionBtn.addEventListener("click", function () { setTarget("session"); });
       globalBtn.addEventListener("click", function () { setTarget("global"); });
       targetWrap.addEventListener("keydown", function (e) {
@@ -283,51 +241,12 @@
     var formErr = mk("div", "gl-err");
     formErr.setAttribute("role", "alert"); formErr.hidden = true;
 
-    wrap.appendChild(group);
+    dock.appendChild(group);
     var sc = isPlus ? attachSc(host, wrap, t, o, destroy) : null;
-    wrap.appendChild(form);
-    if (globalUI) wrap.appendChild(filesForm);
-    wrap.appendChild(formErr);
+    dock.appendChild(form);
+    if (globalUI) dock.appendChild(filesForm);
+    dock.appendChild(formErr);
 
-    var presetsWrap = null, presetAddBtn = null, presetForm = null, presetKindBtns = [];
-    var presetLabelIn = null, presetValIn = null, presetErr = null, presetSaveBtn = null, presetCancelBtn = null;
-    var presetList = null, presetEmpty = null;
-    if (globalUI) {
-      presetsWrap = mk("div", "gl-presets");
-      var presetsHd = mk("div", "gl-presets-hd");
-      presetsHd.appendChild(mk("span", "gl-presets-t", t("js.pins.launch.presets")));
-      presetAddBtn = mkBtn("gl-preset-add", null, { "data-preset-add": "" });
-      var addIc = mk("span", "gl-preset-add-ic"); addIc.setAttribute("aria-hidden", "true"); addIc.innerHTML = o.icon("plus");
-      presetAddBtn.appendChild(addIc); presetAddBtn.appendChild(mk("span", "", t("js.pins.launch.preset.add")));
-      presetsHd.appendChild(presetAddBtn); presetsWrap.appendChild(presetsHd);
-
-      presetForm = mk("div", "gl-preset-form"); presetForm.hidden = true;
-      var kindBar = mk("div", "gl-preset-kinds");
-      kindBar.setAttribute("role", "radiogroup"); kindBar.setAttribute("aria-label", t("js.pins.launch.preset.kind"));
-      ["url", "file", "folder"].forEach(function (k) {
-        var kb = mkBtn("gl-preset-kind", presetKindLabel(t, k), { role: "radio", "data-preset-kind": k });
-        kb.addEventListener("click", function () { setPresetKind(k); });
-        kindBar.appendChild(kb); presetKindBtns.push({ kind: k, el: kb });
-      });
-      presetForm.appendChild(kindBar);
-      presetLabelIn = mkInput("gl-in gl-preset-label", t("js.pins.launch.preset.label_ph"));
-      presetValIn = mkInput("gl-in gl-preset-val", "");
-      presetErr = mk("div", "gl-err gl-preset-err"); presetErr.setAttribute("role", "alert"); presetErr.hidden = true;
-      var presetActs = mk("div", "gl-preset-acts");
-      presetSaveBtn = mkBtn("gl-go", t("js.pins.launch.preset.save"), { "data-preset-save": "" });
-      presetCancelBtn = mkBtn("gl-cancel", t("js.pins.launch.preset.cancel"), { "data-preset-cancel": "" });
-      presetActs.appendChild(presetSaveBtn); presetActs.appendChild(presetCancelBtn);
-      presetForm.appendChild(presetLabelIn); presetForm.appendChild(presetValIn);
-      presetForm.appendChild(presetErr); presetForm.appendChild(presetActs);
-      presetsWrap.appendChild(presetForm);
-
-      presetList = mk("div", "gl-preset-list");
-      presetEmpty = mk("div", "gl-preset-empty", t("js.pins.launch.presets.empty"));
-      presetsWrap.appendChild(presetList); presetsWrap.appendChild(presetEmpty);
-      wrap.appendChild(presetsWrap);
-    }
-
-    wrap.appendChild(mk("div", "gl-hint", t("js.pins.launch.hint")));
     host.appendChild(wrap);
 
     var els = [], cardsOut = [], webBtn = null, filesBtn = null;
@@ -353,23 +272,6 @@
       } else {
         filesBtn.removeAttribute("aria-controls"); filesBtn.removeAttribute("aria-expanded");
       }
-    }
-    function setPresetKind(k) {
-      state.presetKind = k;
-      presetKindBtns.forEach(function (x) { x.el.setAttribute("aria-checked", x.kind === k ? "true" : "false"); });
-      if (!presetValIn) return;
-      var ph = k === "url" ? t("js.pins.launch.web.url_placeholder")
-        : (k === "file" ? t("js.pins.launch.preset.file_ph") : t("js.files.root.placeholder"));
-      presetValIn.placeholder = ph; presetValIn.setAttribute("aria-label", ph);
-      if (k === "folder" && !presetValIn.value && state.defaultRoot) presetValIn.value = state.defaultRoot;
-      showErr(presetErr, "");
-    }
-    function setPresetForm(open) {
-      if (!presetForm) return;
-      presetForm.hidden = !open;
-      if (presetAddBtn) presetAddBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      if (open) { setPresetKind(state.presetKind || "url"); if (presetValIn) presetValIn.focus(); }
-      else showErr(presetErr, "");
     }
     function fail(text) { if (o.toast) o.toast(text); }
     function finish(err, card, btn) {
@@ -410,10 +312,11 @@
       return true;
     }
 
-    function toolReady(tool) {
-      if (state.target === "global" ? !(tool.global && !tool.sessionOnly) : tool.globalOnly) return false;
-      var ctx = { target: state.target, writable: state.writable, browseReady: state.browseReady, onScratchpad: o.onScratchpad, onLaunch: o.onLaunch };
-      if (state.target === "global") {
+    function toolReady(tool, target) {
+      target = target || state.target;
+      if (target === "global" ? !(tool.global && !tool.sessionOnly) : tool.globalOnly) return false;
+      var ctx = { target: target, writable: state.writable, browseReady: state.browseReady, onScratchpad: o.onScratchpad, onLaunch: o.onLaunch };
+      if (target === "global") {
         if (!state.writable || ((tool.id === "web" || tool.id === "files") && !state.browseReady)) return false;
         if (tool.id === "web" || tool.id === "files" || tool.id === "scratchpad") {
           return !!(o.onGlobalLaunch || o.onLaunch || (tool.id === "web" && o.onWeb) ||
@@ -431,17 +334,20 @@
     function buildCards() {
       group.textContent = ""; els = []; cardsOut.length = 0; webBtn = null; filesBtn = null;
       snapshotTools(customTools ? o.tools : BUILTIN_TOOLS).forEach(function (tool) {
-        var b = mkBtn("gl-card", null, { "data-launch": tool.id });
+        var b = mkBtn("gl-card", null, { "data-tool": tool.id, "data-launch": tool.id });
         var ic = mk("span", "gl-ic"); ic.setAttribute("aria-hidden", "true"); ic.innerHTML = o.icon(tool.icon || "file-text");
+        var plus = mk("span", "gl-plusb", "+"); plus.setAttribute("aria-hidden", "true"); ic.appendChild(plus);
         b.appendChild(ic);
         b.appendChild(mk("span", "gl-t", tool.label || (tool.title ? t(tool.title) : tool.id)));
-        b.appendChild(mk("span", "gl-d", tool.descText || (tool.desc ? t(tool.desc) : "")));
+        var sub = mk("span", "gl-d"), off = mk("span", "gl-off", tool.descText || (tool.desc ? t(tool.desc) : ""));
+        sub.appendChild(off); sub.appendChild(mk("span", "gl-on")); b.appendChild(sub);
         b.hidden = true;
         if (tool.id === "web") {
           webBtn = b; b.setAttribute("aria-controls", form.id); b.setAttribute("aria-expanded", form.hidden ? "false" : "true");
         } else if (tool.id === "files") { filesBtn = b; }
 
         b.addEventListener("click", function () {
+          if (b.hasAttribute("data-session-only")) { fail(t("js.pins.launch.session_only.toast")); return; }
           if (b.disabled || !toolReady(tool)) return;
           if (tool.id !== "web") setForm(false);
           if (tool.id !== "files") setFilesForm(false);
@@ -499,7 +405,7 @@
             }
           } catch (e) { if (!settled) { settled = true; finish(t("js.pins.launch.failed"), null, b); } }
         });
-        group.appendChild(b); els.push({ tool: tool, el: b }); cardsOut.push(b);
+        group.appendChild(b); els.push({ tool: tool, el: b, off: off, on: sub.children[1] }); cardsOut.push(b);
       });
     }
 
@@ -561,124 +467,10 @@
     filesGo.addEventListener("click", submitFiles);
     bindKey(filesInput, submitFiles, function () { setFilesForm(false); if (filesBtn && !filesBtn.hidden) filesBtn.focus(); }, formErr);
 
-    function launchPreset(preset, btn) {
-      var mapped = mapPresetLaunch(preset), target = state.target;
-      if (o.onPresetLaunch) {
-        if (btn) { btn.disabled = true; btn.setAttribute("data-busy", ""); }
-        var current = epoch, settled = false;
-        function done(err, res) {
-          if (settled || current !== epoch) return;
-          settled = true;
-          if (btn) { btn.disabled = false; btn.removeAttribute("data-busy"); }
-          if (err || (res && typeof res === "object" && res.ok === false)) {
-            fail(errText(err || res.error, t("js.pins.launch.failed"))); return;
-          }
-          if (target === "session" && res && o.pin) o.pin(res);
-        }
-        try {
-          var ret = o.onPresetLaunch(preset, target, mapped, done);
-          if (ret && typeof ret.then === "function") ret.then(function (v) { done(null, v); }, function (e) { done(e, null); });
-          else if (ret !== undefined || o.onPresetLaunch.length < 4) done(null, ret);
-        } catch (e) { done(t("js.pins.launch.failed"), null); }
-        return;
-      }
-      if (btn) { btn.disabled = true; btn.setAttribute("data-busy", ""); }
-      if (runStructuredLaunch({ kind: mapped.kind, data: mapped.data, preset: preset }, { btn: btn })) return;
-      if (target === "session") {
-        var card = mapped.kind === "web" && win("WsWeb") && win("WsWeb").open ? win("WsWeb").open(mapped.data)
-          : mapped.kind === "explorer" && win("WsFiles") && win("WsFiles").open ? win("WsFiles").open(mapped.data)
-          : mapped.kind === "preview" && win("WsCards") && win("WsCards").open ? win("WsCards").open("preview", mapped.data) : null;
-        finish(null, card, btn); return;
-      }
-      finish(t("js.pins.launch.failed"), null, btn);
-    }
-
-    function submitPreset() {
-      if (!o.onSavePreset || !state.writable) return;
-      showErr(presetErr, "");
-      var kind = state.presetKind || "url", rawVal = String(presetValIn.value || "").trim(), data;
-      if (kind === "url") {
-        var url = parseGlobalUrl(rawVal);
-        if (!url) { showErr(presetErr, t("js.pins.launch.web.url_only")); presetValIn.focus(); return; }
-        data = { url: url };
-      } else if (kind === "file") {
-        if (!isAbsFilePath(rawVal)) { showErr(presetErr, t("js.pins.launch.preset.file_abs")); presetValIn.focus(); return; }
-        data = { abs_path: rawVal };
-      } else {
-        if (!isAbsPath(rawVal)) { showErr(presetErr, t("js.pins.launch.path_abs")); presetValIn.focus(); return; }
-        data = { abs_path: rawVal };
-      }
-      var label = String(presetLabelIn.value || "").trim() || defaultPresetLabel(kind, data);
-      presetSaveBtn.disabled = true;
-      dispatchLaunch(o.onSavePreset, { kind: kind, label: label, data: data }, {
-        btn: presetSaveBtn,
-        onOk: function () { presetLabelIn.value = ""; presetValIn.value = ""; setPresetForm(false); },
-        onErr: function (msg) { showErr(presetErr, msg); presetValIn.focus(); }
-      });
-    }
-
-    function renderPresets() {
-      if (!presetsWrap) return;
-      var canSave = !!(state.writable && o.onSavePreset), canRemove = !!(state.writable && o.onRemovePreset);
-      if (presetAddBtn) presetAddBtn.hidden = !canSave;
-      if (!canSave && presetForm && !presetForm.hidden) setPresetForm(false);
-      presetList.textContent = "";
-      var list = state.presets || [];
-      presetsWrap.hidden = !(list.length > 0 || canSave);
-      presetEmpty.hidden = list.length > 0;
-      presetList.hidden = list.length === 0;
-      list.forEach(function (preset) {
-        if (!preset || !preset.kind) return;
-        var row = mk("div", "gl-preset-row");
-        if (preset.id) row.setAttribute("data-preset-id", preset.id);
-        row.setAttribute("data-preset-kind", preset.kind);
-        var btn = mkBtn("gl-preset-btn");
-        var ic = mk("span", "gl-preset-ic"); ic.setAttribute("aria-hidden", "true"); ic.innerHTML = o.icon(presetIcon(preset.kind));
-        btn.appendChild(ic);
-        var body = mk("span", "gl-preset-body"), top = mk("span", "gl-preset-top");
-        top.appendChild(mk("span", "gl-preset-name", preset.label || defaultPresetLabel(preset.kind, preset.data)));
-        top.appendChild(mk("span", "gl-preset-badge", presetKindLabel(t, preset.kind)));
-        body.appendChild(top);
-        var sub = presetSubtitle(preset);
-        if (sub) body.appendChild(mk("span", "gl-preset-sub", sub));
-        btn.appendChild(body);
-        btn.addEventListener("click", function () { if (!btn.disabled) launchPreset(preset, btn); });
-        row.appendChild(btn);
-        if (canRemove && preset.id) {
-          var rm = mkBtn("gl-preset-rm", null, { "data-preset-remove": preset.id, "aria-label": t("js.pins.launch.preset.remove") });
-          rm.title = t("js.pins.launch.preset.remove"); rm.innerHTML = o.icon("x");
-          rm.addEventListener("click", function (e) {
-            e.stopPropagation();
-            if (rm.disabled) return;
-            rm.disabled = true;
-            var done = function (err) { rm.disabled = false; if (err) fail(errText(err, t("js.pins.launch.failed"))); };
-            try {
-              var ret = o.onRemovePreset(preset.id, preset, done);
-              if (ret && typeof ret.then === "function") {
-                ret.then(function (r) { done(r && r.ok === false ? (r.error || t("js.pins.launch.failed")) : null); }, done);
-              } else if (o.onRemovePreset.length < 3) {
-                done(ret && ret.ok === false ? (ret.error || t("js.pins.launch.failed")) : null);
-              }
-            } catch (ex) { done(t("js.pins.launch.failed")); }
-          });
-          row.appendChild(rm);
-        }
-        presetList.appendChild(row);
-      });
-    }
-
-    if (globalUI) {
-      presetAddBtn.addEventListener("click", function () { if (state.writable && o.onSavePreset) setPresetForm(presetForm.hidden); });
-      presetCancelBtn.addEventListener("click", function () { setPresetForm(false); });
-      presetSaveBtn.addEventListener("click", submitPreset);
-      bindKey(presetLabelIn, submitPreset, function () { setPresetForm(false); }, presetErr);
-      bindKey(presetValIn, submitPreset, function () { setPresetForm(false); }, presetErr);
-      setPresetKind("url");
-    }
-
     function syncTargetUI() {
       if (state.target === "global" && !state.writable) state.target = "session";
       wrap.setAttribute("data-target", state.target);
+      scopeNote.textContent = t(state.target === "global" ? "js.pins.launch.scope.global" : "js.pins.launch.scope.session");
       syncWebPlaceholder();
       if (!targetWrap) return;
       sessionBtn.setAttribute("aria-checked", state.target === "session" ? "true" : "false");
@@ -696,25 +488,32 @@
     }
     function refresh() {
       syncTargetUI();
-      var any = false, web = false, files = false;
+      var any = false, web = false, files = false, visibleCount = 0;
       els.forEach(function (x) {
-        var ok = toolReady(x.tool);
-        if (x.el.hidden === ok) x.el.hidden = !ok;
+        var ok = toolReady(x.tool), sessionOnly = state.target === "global" && x.tool.id === "term" && toolReady(x.tool, "session");
+        var visible = ok || sessionOnly;
+        if (x.el.hidden === visible) x.el.hidden = !visible;
+        if (sessionOnly) { x.el.setAttribute("aria-disabled", "true"); x.el.setAttribute("data-session-only", ""); x.el.removeAttribute("data-launch"); }
+        else { x.el.removeAttribute("aria-disabled"); x.el.removeAttribute("data-session-only"); x.el.setAttribute("data-launch", x.tool.id); }
+        x.off.textContent = sessionOnly ? t("js.pins.launch.session_only") : (x.tool.descText || (x.tool.desc ? t(x.tool.desc) : ""));
+        x.on.textContent = x.tool.id === "web" ? t("js.pins.launch.enter_url") : t(state.target === "global" ? "js.pins.launch.add.global" : "js.pins.launch.add.session");
+        x.el.title = sessionOnly ? t("js.pins.launch.session_only.toast") : "";
+        if (visible) visibleCount++;
         if (ok) any = true;
         if (ok && x.tool.id === "web") web = true;
         if (ok && x.tool.id === "files") files = true;
       });
-      if (group.hidden === any) group.hidden = !any;
+      group.style.setProperty("--gl-cols", Math.max(1, Math.min(visibleCount, 4)));
+      group.style.setProperty("--gl-cols-narrow", Math.max(1, Math.min(visibleCount, 2)));
+      if (group.hidden === !!visibleCount) group.hidden = !visibleCount;
       if (!web && !form.hidden) setForm(false);
       if ((!files || state.target !== "global") && !filesForm.hidden) setFilesForm(false);
-      if (globalUI) renderPresets();
-      var hasPresets = !!(presetsWrap && !presetsWrap.hidden && state.presets.length > 0);
-      if (any || hasPresets) host.setAttribute("data-launch", ""); else host.removeAttribute("data-launch");
+      if (any) host.setAttribute("data-launch", ""); else host.removeAttribute("data-launch");
     }
     function rebuild() { buildCards(); refresh(); }
     function setGlobalState(patch) {
       if (!patch || typeof patch !== "object") return;
-      if (Array.isArray(patch.presets)) state.presets = patch.presets.slice();
+      // Legacy preset snapshots remain accepted; the default launcher has no preset UI.
       if (typeof patch.writable === "boolean") state.writable = patch.writable;
       if (typeof patch.defaultRoot === "string") state.defaultRoot = patch.defaultRoot;
       if (typeof patch.browseReady === "boolean") state.browseReady = patch.browseReady;
@@ -723,15 +522,14 @@
     }
     function reset() {
       epoch++; input.value = ""; filesInput.value = "";
-      setForm(false); setFilesForm(false); setPresetForm(false);
-      showErr(formErr, ""); showErr(presetErr, "");
+      setForm(false); setFilesForm(false);
+      showErr(formErr, "");
       go.disabled = false; filesGo.disabled = false;
-      if (presetSaveBtn) presetSaveBtn.disabled = false;
       els.forEach(function (x) { x.el.disabled = false; x.el.removeAttribute("data-busy"); });
       sc && sc.sync();
     }
     function focus() {
-      for (var i = 0; i < els.length; i++) if (!els[i].el.hidden && !els[i].el.disabled) { els[i].el.focus(); return; }
+      for (var i = 0; i < els.length; i++) if (!els[i].el.hidden && !els[i].el.disabled && !els[i].el.hasAttribute("data-session-only")) { els[i].el.focus(); return; }
       if (sessionBtn) sessionBtn.focus();
     }
 
