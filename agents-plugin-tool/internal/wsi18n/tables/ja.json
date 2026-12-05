@@ -1025,8 +1025,6 @@
   "js.edge.cluster.aria": "サブエージェント活動: {0}、{1}",
   "js.edge.events.one": "1件のイベント",
   "js.edge.events.other": "{0}件のイベント",
-  "js.edge.optb.agents.one": "エージェント 1",
-  "js.edge.optb.agents.other": "エージェント {0}",
   "js.edge.pending": "起動待ち",
   "js.edge.pop.hint.expand": "バッジをクリックしてターンを展開",
   "js.edge.pop.hint.jump": "エージェントをクリックしてHUDで開く",

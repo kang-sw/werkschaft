@@ -706,7 +706,7 @@
   // --- trigger badge & popup UI -------------------------------------------
   function histEnsureBadge() {
     if (!cexecEnabled || histBadge) return histBadge;
-    var wrap = composer && composer.querySelector(".sbwrap");
+    var wrap = composer && ((composer.parentNode && composer.parentNode.querySelector(".sbwrap")) || composer.querySelector(".sbwrap"));
     if (!wrap) return null;
     histBadge = doc.createElement("button");
     histBadge.type = "button";

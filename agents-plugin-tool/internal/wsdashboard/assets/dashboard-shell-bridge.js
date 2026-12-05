@@ -568,11 +568,6 @@
       } else if (m.wsShell === "companion-gate") {
         if (typeof compact !== "undefined" && compact) return;
         companionRelayGate(m.active);
-      } else if (m.wsShell === "companion-entry") {
-        // The shell's companion entry floats over the composer's lower-left
-        // corner: the composer insets its left edge clear of it (CSS).
-        if (m.float) root.setAttribute("data-companion-entry-float", "");
-        else root.removeAttribute("data-companion-entry-float");
       } else if (m.wsShell === "companion-focus") {
         if (!shHidden && !shCompactHostClosed() && typeof compact !== "undefined" && compact && typeof ctext !== "undefined") ctext?.focus?.();
       } else if (m.wsShell === "search") {

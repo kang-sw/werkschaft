@@ -34,8 +34,8 @@
   }
   function wbNodeTouchesFold(node) {
     if (!node || (node.nodeType !== undefined && node.nodeType !== 1)) return false;
-    if (node.hasAttribute && (node.hasAttribute("data-wb-clone") || node.hasAttribute("data-edge-anchor"))) return false;
-    if (node.classList && (node.classList.contains("d-edge-track") || node.classList.contains("d-optb-inline-strip"))) return false;
+    if (node.hasAttribute && node.hasAttribute("data-wb-clone")) return false;
+    if (node.classList && node.classList.contains("d-edge-cluster")) return false;
     if (node.matches) {
       // The cluster header is this script's own node: never a reason to sync.
       if (node.matches("." + WB_CLUSTER + ", [data-wb-merged-card]")) return false;
@@ -91,7 +91,7 @@
   // generated visibility must not feed back into the exemption decision.
   // Tail probes happen before the fold writes.
   function wbTailHidden(row) {
-    if (row.hasAttribute("data-wb-merged-card") || row.hasAttribute("data-edge-anchor")) return true;
+    if (row.hasAttribute("data-wb-merged-card")) return true;
     if (row.hidden || row.hasAttribute("data-absorbed") || row.hasAttribute("data-turn-absorbed") ||
         row.hasAttribute("data-turn-live-absorbed") || row.getAttribute("data-mail-wake") === "suppressed") return true;
     if (row.hasAttribute("data-wb-folded") || row.hasAttribute("data-wb-clustered") || row.hasAttribute("data-wb-merged")) return false;
@@ -318,7 +318,6 @@
   // transparent to a run), "break", or a member descriptor.
   function wbClusterRole(c) {
     if (!c || c.nodeType !== 1) return "skip";
-    if (c.hasAttribute("data-edge-anchor")) return "skip";
     if (c.hasAttribute("data-wb-merged-card")) return "break";
     if (c.hasAttribute("data-wb-merged")) return "skip";
     if (c.matches("." + WB_CLUSTER)) return "header";
@@ -355,12 +354,14 @@
     else parent.textContent = glyph;
   }
   function wbClusterBuild(key) {
-    var h = wbEl("button", WB_CLUSTER), ico = wbEl("span", "wbc-ico"), main = wbEl("span", "wbc-main"), chev = wbEl("span", "wbc-chev");
+    var h = wbEl("div", WB_CLUSTER), toggle = wbEl("button", "wbc-toggle"), ico = wbEl("span", "wbc-ico"), main = wbEl("span", "wbc-main"), chev = wbEl("span", "wbc-chev");
     var label = typeof wsT === "function" ? wsT("js.conv.cluster.toggle") : "";
-    h.setAttribute("type", "button");
+    toggle.setAttribute("type", "button");
+    toggle.setAttribute("aria-expanded", "false");
+    h.wbToggle = toggle;
     h.setAttribute("data-wb-cluster-key", key);
     h.setAttribute("aria-expanded", "false");
-    if (label) { h.setAttribute("title", label); h.setAttribute("aria-label", label); }
+    if (label) { toggle.setAttribute("title", label); toggle.setAttribute("aria-label", label); }
     ico.setAttribute("aria-hidden", "true");
     chev.setAttribute("aria-hidden", "true");
     wbIcon(ico, "check", "✓");
@@ -370,10 +371,11 @@
     h.wbMails = main.appendChild(wbEl("span", "wbc-chip wbc-mails"));
     h.wbTok = main.appendChild(wbEl("span", "wbc-chip wbc-tok"));
     h.wbTime = wbEl("span", "wbc-time");
-    h.appendChild(ico);
-    h.appendChild(main);
-    h.appendChild(h.wbTime);
-    h.appendChild(chev);
+    toggle.appendChild(ico);
+    toggle.appendChild(main);
+    toggle.appendChild(h.wbTime);
+    toggle.appendChild(chev);
+    h.appendChild(toggle);
     h.addEventListener("click", function () { wbClusterToggle(h); });
     return h;
   }
@@ -387,6 +389,7 @@
     wbSetText(h.wbTime, a && b && a !== b ? a + ".." + b : (a || b));
     var ex = open ? "true" : "false";
     if (h.getAttribute("aria-expanded") !== ex) h.setAttribute("aria-expanded", ex);
+    if (h.wbToggle.getAttribute("aria-expanded") !== ex) h.wbToggle.setAttribute("aria-expanded", ex);
   }
   // Originals remain keyed siblings. Only this disposable presentation is moved.
   function wbMergeOff(box) {
@@ -398,7 +401,7 @@
     var old = box.querySelectorAll("[data-wb-merged-card]"), used = new Set(), merged = new Set();
     function close() { if (run.length > 1) groups.push(run); run = []; signature = ""; }
     kids.forEach(function (c) {
-      if (c.hasAttribute("data-wb-merged-card") || c.hasAttribute("data-edge-anchor") || c.matches("." + WB_CLUSTER)) return;
+      if (c.hasAttribute("data-wb-merged-card") || c.matches("." + WB_CLUSTER)) return;
       if (c.matches(".wbupdate")) {
         var topics = Array.prototype.slice.call(c.querySelectorAll(".wbupdate-topic"));
         var sig = JSON.stringify(topics.map(function (t) { return t.getAttribute("data-wb-topic"); }));
@@ -419,7 +422,7 @@
       // card. This includes mail-woken summaries that precede their first card.
       for (var i = idx - 1; i >= 0; i--) {
         var c = kids[i];
-        if (c.matches("." + WB_CLUSTER) || c.hasAttribute("data-wb-merged-card") || c.hasAttribute("data-edge-anchor")) continue;
+        if (c.matches("." + WB_CLUSTER) || c.hasAttribute("data-wb-merged-card")) continue;
         if (c.matches(".wbupdate")) break;
         var role = wbClusterRole(c);
         if (role === "break") break;
@@ -459,10 +462,10 @@
         if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(h);
       }
       used.add(h);
-      // Ignore existing cluster headers and edge anchors when checking placement.
+      // Ignore existing cluster headers when checking placement.
       var bIdx = Array.prototype.indexOf.call(box.children, anchor) - 1;
       var before = bIdx >= 0 ? box.children[bIdx] : null;
-      while (before && (before.matches("." + WB_CLUSTER) || before.hasAttribute("data-edge-anchor"))) {
+      while (before && before.matches("." + WB_CLUSTER)) {
         bIdx--;
         before = bIdx >= 0 ? box.children[bIdx] : null;
       }
@@ -510,7 +513,6 @@
         box.insertBefore(h, first.el);
       } else {
         var prevIdx = first.idx - 1;
-        while (prevIdx >= 0 && kids[prevIdx] && kids[prevIdx].hasAttribute("data-edge-anchor")) prevIdx--;
         if (kids[prevIdx] !== h) box.insertBefore(h, first.el);
       }
       var st = { turns: 0, calls: 0, mails: 0, tok: 0, est: false, t0: 0, t1: 0 }, keys = [];

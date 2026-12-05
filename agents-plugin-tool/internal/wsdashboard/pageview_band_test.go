@@ -65,7 +65,7 @@ func TestBandContextStates(t *testing.T) {
 		AdvisoryEnabled: true,
 	}
 
-	// Normal (28%, no floating icon, ticks present, native parenthetical shown).
+	// Normal (28%, no floating icon, soft marker present, native parenthetical shown).
 	ctx, _ := bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{
 		Tokens: i64p(51_293), Window: 1_000_000, CacheHit: f64p(92.4), Compaction: comp,
 	}}, nil)
@@ -73,10 +73,10 @@ func TestBandContextStates(t *testing.T) {
 		`class="sb-ctx"`, `<span class="sb-pct">28%</span>`, `width: 28.5%`, `aria-valuenow="28"`,
 		"51,293 / 180K", `<span class="sb-native"> (1.0M)</span>`,
 		`<u class="m-soft" style="left: 61.1%">`,
-		`<u class="m-tick" style="left: 74.1%">`,
-		`<u class="m-tick" style="left: 87.0%">`,
+		"Nudge 1/3", "133,333",
+		"Nudge 2/3", "156,667",
 		`class="ctx-tip"`, `CH 92%`)
-	lacks(t, "normal compaction", ctx, "sb-float", "sb-flag", "t80", "t95", "warn", "d-hot", "crit")
+	lacks(t, "normal compaction", ctx, "m-tick", "sb-float", "sb-flag", "t80", "t95", "warn", "d-hot", "crit")
 
 	// Soft crossed (info icon over Soft).
 	ctx, _ = bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{
@@ -112,11 +112,11 @@ func TestBandContextStates(t *testing.T) {
 	contains(t, "hard==native", ctx, `<span class="sb-pct">45%</span>`, "90,000 / 200K")
 	lacks(t, "hard==native", ctx, "sb-native")
 
-	// Unknown context retains ticks when Compaction is present and shows no floating icon.
+	// Unknown context retains the soft marker when Compaction is present and shows no floating icon.
 	ctx, _ = bandRegions(t, &wslive.Usage{Context: &wslive.UsageContext{
 		Tokens: nil, Window: 1_000_000, Compaction: comp,
 	}}, nil)
-	contains(t, "unknown compaction", ctx, `class="sb-ctx d-unknown"`, `<span class="sb-pct">?</span>`, `width: 0.0%`, "? / 180K", `<span class="sb-native"> (1.0M)</span>`, `m-soft`, `m-tick`)
+	contains(t, "unknown compaction", ctx, `class="sb-ctx d-unknown"`, `<span class="sb-pct">?</span>`, `width: 0.0%`, "? / 180K", `<span class="sb-native"> (1.0M)</span>`, `m-soft`)
 	lacks(t, "unknown compaction", ctx, "aria-valuenow", "sb-float")
 
 	// Non-hosted / native fallback (Compaction == nil) shows no compaction ticks and no floating icon.

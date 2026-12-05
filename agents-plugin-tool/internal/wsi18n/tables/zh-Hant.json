@@ -1025,8 +1025,6 @@
   "js.edge.cluster.aria": "子代理活動：{0}，{1}",
   "js.edge.events.one": "1 筆事件",
   "js.edge.events.other": "{0} 筆事件",
-  "js.edge.optb.agents.one": "1 個代理",
-  "js.edge.optb.agents.other": "{0} 個代理",
   "js.edge.pending": "等待啟動",
   "js.edge.pop.hint.expand": "點擊徽章展開輪次",
   "js.edge.pop.hint.jump": "點擊代理在 HUD 中開啟",

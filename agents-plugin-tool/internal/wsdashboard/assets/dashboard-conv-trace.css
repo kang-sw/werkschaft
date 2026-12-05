@@ -92,9 +92,9 @@
 .sb-bar { position: relative; display: block; height: 10px; border-radius: 999px; background: var(--wb-muted); overflow: hidden; }
 .sb-bar .fill { position: absolute; inset: 0 auto 0 0; background: var(--wb-primary); border-radius: 999px; overflow: hidden; display: flex; }
 .sb-segment { min-width: 0; background: var(--k); }
-.sb-bar .m-soft, .sb-bar .m-tick { position: absolute; pointer-events: none; z-index: 2; transform: translateX(-50%); }
+.sb-bar .m-soft { position: absolute; pointer-events: none; z-index: 2; transform: translateX(-50%); }
 .sb-bar .m-soft { top: 0; bottom: 0; width: 2px; background: var(--wb-card); box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-fg) 26%, transparent); }
-.sb-bar .m-tick { top: 2px; bottom: 2px; width: 1.5px; background: color-mix(in srgb, var(--wb-card) 85%, var(--wb-fg) 15%); opacity: .82; }
+/* Secondary compaction milestones remain in the context tooltip. */
 .sb-ctx.warn .sb-bar, .sb-ctx.d-hot .sb-bar, .sb-ctx.crit .sb-bar { box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 85%, transparent), 0 0 4px color-mix(in srgb, var(--c) 65%, transparent), 0 0 9px color-mix(in srgb, var(--c) 35%, transparent); }
 .sb-tok, .sb-cache { flex: none; font: 600 11.5px/1 var(--wb-mono); color: var(--wb-muted-fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sb-native { opacity: .82; }

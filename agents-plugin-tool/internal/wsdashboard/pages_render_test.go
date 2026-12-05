@@ -117,7 +117,7 @@ func TestSessionPagesCarryScriptHooks(t *testing.T) {
 		`<div id="bcol" class="bcol"><div id="r-board" class="region r-board" data-region="board"`,
 		`id="conv-strip"`, `data-tab-id="main"`, `data-cv-right="board"`, `<span class="tdot"></span>`,
 		`id="ctext"`, `id="csend"`, `aria-label="send"`, `id="sse"`, `id="dash-banner"`,
-		`<div id="composer" class="composer"><div class="cbadges"><button type="button" class="ibadge" id="ibadge"`, `<span class="ilabel">Interrupt</span>`,
+		`<div class="cbadges"><button type="button" class="ibadge" id="ibadge"`, `<span class="ilabel">Interrupt</span>`,
 		`</button><span class="sbwrap"><button type="button" class="sbadge" id="sbadge" title="running subagents: the lead&#39;s own, and (&#43;) those they started" aria-haspopup="dialog" aria-expanded="false" aria-controls="agpop" hidden><span class="spin"></span><svg class="i" aria-hidden="true"><use href="#i-agents"/></svg><span class="slabel"></span><span class="sword">running</span></button><button type="button" class="bgbadge" id="bgbadge" title="background tasks the harness runs: shells, monitors, and background subagents" aria-haspopup="dialog" aria-expanded="false" aria-controls="bgpop" hidden><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="blabel"></span></button><span class="bgbadge" id="monbadge" title="running monitors" hidden><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span class="blabel"></span></span></span></div>`,
 		`<div class="conv clive" data-phase="replying" data-sub="0" data-subdeep="0" data-bg="0" data-monitors="0" data-activity-at="`,
 		`<div class="cfield"><div class="chl" id="chl" aria-hidden="true"></div><textarea id="ctext"`,
@@ -131,14 +131,13 @@ func TestSessionPagesCarryScriptHooks(t *testing.T) {
 	}
 	// The composer sends on a key or the thin icon-only send button; the
 	// copy button and the lead strip are gone, and the agents tree lives in
-	// the popover the running-agent badge opens, after the badges and inside
-	// the composer, with no splitter over the conversation.
+	// the popover the running-agent badge opens, before the status row and composer, with no splitter over the conversation.
 	for _, gone := range []string{`id="ccopy"`, `data-region="lead"`} {
 		if strings.Contains(live, gone) {
 			t.Errorf("live session page still carries %q", gone)
 		}
 	}
-	if i, j, k := strings.Index(live, `<div class="agpop" id="agpop" role="dialog" aria-label="Agents" hidden><div class="agp-grip" id="agpgrip" role="separator"`), strings.Index(live, `<div id="r-tree" class="region r-tree" data-region="tree"`), strings.Index(live, `<div id="composer" class="composer">`); i < 0 || j < i || k < j || strings.Index(live, `id="sbadge"`) < k {
+	if i, j, k := strings.Index(live, `<div class="agpop" id="agpop" role="dialog" aria-label="Agents" hidden><div class="agp-grip" id="agpgrip" role="separator"`), strings.Index(live, `<div id="r-tree" class="region r-tree" data-region="tree"`), strings.Index(live, `<div id="composer" class="composer">`); i < 0 || j < i || k < j || strings.Index(live, `id="sbadge"`) < j || strings.Index(live, `id="sbadge"`) > k {
 		t.Errorf("the agents tree is not in the island above the composer badge")
 	}
 	for _, want := range []string{

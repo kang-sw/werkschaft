@@ -420,7 +420,7 @@ html:root .daemon-confirm-banner[data-dc-mode="bundle"] {
   padding: 0;
 }
 
-/* Active-TTL Grant Pill (.composer > .cbadges), Slim Strip (Companion Messenger)
+/* Active-TTL Grant Pill (.convo-shell > .cbadges), Slim Strip (Companion Messenger)
    and Shell Fallback Dock */
 @keyframes dc-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }

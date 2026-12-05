@@ -1025,8 +1025,6 @@
   "js.edge.cluster.aria": "Subagent-Aktivität: {0}, {1}",
   "js.edge.events.one": "1 Ereignis",
   "js.edge.events.other": "{0} Ereignisse",
-  "js.edge.optb.agents.one": "1 Agent",
-  "js.edge.optb.agents.other": "{0} Agenten",
   "js.edge.pending": "Start ausstehend",
   "js.edge.pop.hint.expand": "Klicken, um den Zug zu öffnen",
   "js.edge.pop.hint.jump": "Agent anklicken, um im HUD zu öffnen",

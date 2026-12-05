@@ -1025,8 +1025,6 @@
   "js.edge.cluster.aria": "Attività sottoagenti: {0}, {1}",
   "js.edge.events.one": "1 evento",
   "js.edge.events.other": "{0} eventi",
-  "js.edge.optb.agents.one": "1 agente",
-  "js.edge.optb.agents.other": "{0} agenti",
   "js.edge.pending": "Avvio in attesa",
   "js.edge.pop.hint.expand": "Fai clic sul badge per espandere il turno",
   "js.edge.pop.hint.jump": "Fai clic su un agente per aprirlo nell'HUD",

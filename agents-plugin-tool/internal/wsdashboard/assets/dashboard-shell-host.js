@@ -55,18 +55,7 @@
   // frame: relay, focus, reflex); shCompanionHost is the messenger level's
   // Messenger-only host, which never sends companion-gate active.
   var shCompanion = null, shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = null;
-  // shCompanionFloat: the companion entry floats bottom-left (Mid, or a
-  // collapsed rail from 1100px), over where a session frame's composer
-  // starts; every frame hears it (companion-entry) and insets its composer.
-  // Any other place, level off, and teardown clear it.
-  var shCompanionFloat = false;
-  function shCompanionEntrySend(ent) { shSend(ent, "companion-entry", { float: shCompanionFloat }); }
-  function shCompanionEntryPlace(place) {
-    var float = place === "float";
-    if (float === shCompanionFloat) return;
-    shCompanionFloat = float;
-    shFrames.forEach(shCompanionEntrySend);
-  }
+
   function shCompanionTarget(ent, refreshed, switched) {
     if (!shCompanion || shCompanionFrame === ent && !refreshed) return;
     if (shCompanionFrame && shCompanionFrame !== ent) shSend(shCompanionFrame, "companion-gate", { active: false });
@@ -81,13 +70,11 @@
     shCompanionFrame = null;
     shCompanion.dispose();
     shCompanion = null;
-    shCompanionEntryPlace("hidden");
   }
   function shCompanionHostStop() {
     if (!shCompanionHost) return;
     shCompanionHost.dispose();
     shCompanionHost = null;
-    shCompanionEntryPlace("hidden");
   }
   function shCompanionSettings(opener) {
     shOpenSettings(new URL("/settings?section=companion", location.origin), opener);
@@ -110,7 +97,7 @@
     if (level !== "messenger") shCompanionHostStop();
     if (level === "messenger") {
       if (shCompanionHost) shCompanionHost.apply(config);
-      else shCompanionHost = window.WsCompanion.mountMessengerHost(config, shCompanionSettings, shCompanionEntryPlace);
+      else shCompanionHost = window.WsCompanion.mountMessengerHost(config, shCompanionSettings);
       window.WsCompanionMessenger?.syncMessengerTheme?.(config.messengerTheme);
       return;
     }
@@ -120,7 +107,7 @@
       shCompanion = window.WsCompanion.mount(config, function () {
         shCompanionMuted = true;
         shCompanionStop();
-      }, shCompanionSettings, shCompanionEntryPlace);
+      }, shCompanionSettings);
       if (!shWant && shOn?.loaded) shCompanionTarget(shOn);
     }
     window.WsCompanionMessenger?.syncMessengerTheme?.(config.messengerTheme);
@@ -744,15 +731,10 @@
     }
   }
   // Private UI state only: no daemon protocol or persistence contract changes.
-  // shSettings also tells a frame the companion entry floats, so a frame that
-  // (re)loads mid-float insets its composer. Only while floating: a fresh
-  // document starts without the inset, and every float change already
-  // reaches each frame in shFrames (shCompanionEntryPlace), cached ones too.
   function shSettings(ent) {
     var settings = { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion };
     if (root.hasAttribute("data-desktop-titlebar")) settings.titlebarInset = shCaptionInset;
     shSend(ent, "settings", settings);
-    if (shCompanionFloat) shCompanionEntrySend(ent);
   }
   function shReload() {
     if (!shOn) return;
