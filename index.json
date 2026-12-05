@@ -543,19 +543,6 @@
         }
       }
     },
-    "261205-feat-shared-sky-weather-shader-module-and-left-backdrop": {
-      "registered_at": "2026-12-05T08:16:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-05T12:23:34Z",
-        "impl": {
-          "branch": "impl/develop/knelt-crimp-hunk"
-        }
-      }
-    },
     "261205-feat-two-bone-ik-continuity-and-deterministic-hysteresis": {
       "registered_at": "2026-12-05T12:54:57Z",
       "lease": {
@@ -573,7 +560,17 @@
       "registered_at": "2026-12-05T12:51:23Z"
     },
     "261205-feat-ws-insights-two-layer-and-personal-report": {
-      "registered_at": "2026-12-05T10:29:13Z"
+      "registered_at": "2026-12-05T10:29:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T13:35:03Z",
+        "impl": {
+          "branch": "impl/develop/empty-worst-sedan"
+        }
+      }
     },
     "261205-refactor-rig-studio-single-row-toolbar-and-popover-layout": {
       "registered_at": "2026-12-05T12:35:13Z",
