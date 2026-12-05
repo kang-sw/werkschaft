@@ -104,3 +104,25 @@ func TestFsMkdirDeniedPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestFsMkdirRequestLimits(t *testing.T) {
+	rig := newWriteRig(t)
+	for _, rid := range []string{LocalBrowseAnchor, "livesession"} {
+		for _, tc := range []struct {
+			method, body string
+			status       int
+		}{
+			{http.MethodGet, `{}`, http.StatusMethodNotAllowed},
+			{http.MethodPost, `{"name":"x","padding":"` + strings.Repeat("a", 17<<10) + `"}`, http.StatusBadRequest},
+		} {
+			r := httptest.NewRequest(tc.method, "http://"+rig.local+"/s/"+rid+"/fs/mkdir", strings.NewReader(tc.body))
+			r.RemoteAddr = "127.0.0.1:50000"
+			r.Header.Set("Origin", "http://"+rig.local)
+			w := httptest.NewRecorder()
+			rig.f.d.handleFSMkdir(w, r, rid)
+			if w.Code != tc.status {
+				t.Errorf("%s %s = %d %s", rid, tc.method, w.Code, w.Body.String())
+			}
+		}
+	}
+}

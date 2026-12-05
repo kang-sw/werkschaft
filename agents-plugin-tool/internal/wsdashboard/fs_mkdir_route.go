@@ -11,6 +11,11 @@ import (
 	"unicode"
 )
 
+type mkdirRoot interface {
+	Mkdir(string, os.FileMode) error
+	Close() error
+}
+
 type fsMkdirRequest struct {
 	Root string `json:"root"`
 	Dir  string `json:"dir"`
@@ -87,7 +92,23 @@ func (d *Daemon) handleFSMkdir(w http.ResponseWriter, r *http.Request, replyID s
 		fail(400, "denied", "folder path is protected")
 		return
 	}
-	if err := os.Mkdir(target, 0o755); err != nil {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		fail(400, "invalid_root", "root could not be resolved")
+		return
+	}
+	rootFS, err := openMkdirRoot(realRoot)
+	if err != nil {
+		fail(400, "invalid_root", "root could not be opened")
+		return
+	}
+	defer rootFS.Close()
+	rel, err := filepath.Rel(realRoot, target)
+	if err != nil || !insideRel(rel) {
+		fail(400, "invalid_dir", "folder must be inside root")
+		return
+	}
+	if err := rootFS.Mkdir(rel, 0o755); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			fail(409, "exists", "a file or folder with this name already exists")
 		} else {
@@ -95,7 +116,5 @@ func (d *Daemon) handleFSMkdir(w http.ResponseWriter, r *http.Request, replyID s
 		}
 		return
 	}
-	realRoot, _ := filepath.EvalSymlinks(root)
-	rel, _ := filepath.Rel(realRoot, target)
 	writeJSON(w, http.StatusCreated, map[string]any{"name": req.Name, "path": target, "rel": filepath.ToSlash(rel), "dir": true})
 }
