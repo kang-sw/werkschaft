@@ -23,7 +23,7 @@ class Target extends EventTarget {
   get disabled() { return this._disabled; }
   set disabled(value) {
     this._disabled = !!value;
-    for (const observer of this.mutationObservers) observer.callback([{ attributeName: 'disabled' }]);
+    for (const observer of this.mutationObservers) observer.enqueue({ attributeName: 'disabled' });
   }
   get classList() {
     return {
@@ -36,12 +36,20 @@ class Target extends EventTarget {
   getAttribute(key) { return this.attributes.get(key) ?? null; }
   removeAttribute(key) { this.attributes.delete(key); }
   contains(node) { return node === this; }
+  flushMutations() { for (const observer of [...this.mutationObservers]) observer.flush(); }
   getBoundingClientRect() { return { left: 10, top: 10, right: 110, bottom: 50 }; }
 }
 
 class FakeMutationObserver {
-  constructor(callback) { this.callback = callback; this.target = null; }
+  constructor(callback) { this.callback = callback; this.target = null; this.records = []; }
   observe(target) { this.target = target; target.mutationObservers.add(this); }
+  enqueue(record) { this.records.push(record); }
+  flush() {
+    if (!this.records.length) return;
+    const records = this.records;
+    this.records = [];
+    this.callback(records);
+  }
   disconnect() {
     if (this.target) this.target.mutationObservers.delete(this);
     this.target = null;
@@ -88,7 +96,7 @@ function makeHarness(busy = true) {
       due[1].fn();
     }
   }
-  return { button, document, window, fire, advance, detach, counts: () => ({ followUps, steers }) };
+  return { button, document, window, fire, advance, flushMutations: () => button.flushMutations(), detach, counts: () => ({ followUps, steers }) };
 }
 
 test('busy short pointer release sends Follow-up and suppresses synthetic click', () => {
@@ -124,7 +132,7 @@ test('pointer leave, outside release, pointercancel, blur, and disabled hold can
     if (cancelAction === 'outside') h.fire(h.document, 'pointerup', { pointerId: 3, clientX: 500, clientY: 500 });
     if (cancelAction === 'cancel') h.fire(h.document, 'pointercancel', { pointerId: 3 });
     if (cancelAction === 'blur') h.fire(h.window, 'blur');
-    if (cancelAction === 'disabled') { h.button.disabled = true; h.advance(500); }
+    if (cancelAction === 'disabled') { h.button.disabled = true; h.flushMutations(); h.advance(500); }
     assert.deepEqual(h.counts(), { followUps: 0, steers: 0 }, cancelAction);
     assert.equal(h.button.classList.contains('ws-csend-hold-active'), false, cancelAction);
   }
@@ -136,9 +144,10 @@ test('disabling an armed hold cancels it irreversibly, even after re-enable', ()
   h.advance(750);
   assert.equal(h.button.classList.contains('ws-csend-hold-armed'), true);
   h.button.disabled = true;
+  h.button.disabled = false;
+  h.flushMutations();
   assert.equal(h.button.classList.contains('ws-csend-hold-active'), false);
   assert.equal(h.button.classList.contains('ws-csend-hold-armed'), false);
-  h.button.disabled = false;
   h.fire(h.document, 'pointerup', { pointerId: 5, clientX: 50, clientY: 30 });
   assert.deepEqual(h.counts(), { followUps: 0, steers: 0 });
 });

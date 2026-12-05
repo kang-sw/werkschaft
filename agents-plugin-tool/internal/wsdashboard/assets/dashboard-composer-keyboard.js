@@ -72,8 +72,10 @@
     }
     function watchDisabled() {
       if (disabledObserver || typeof MutationObserver === "undefined") return;
-      disabledObserver = new MutationObserver(function () { if (button.disabled) cancel(true); });
-      disabledObserver.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+      disabledObserver = new MutationObserver(function (records) {
+        if (button.disabled || records.some(function (record) { return record.attributeName === "disabled"; })) cancel(true);
+      });
+      disabledObserver.observe(button, { attributes: true, attributeFilter: ["disabled"], attributeOldValue: true });
     }
     function disconnectDisabled() {
       if (!disabledObserver) return;
