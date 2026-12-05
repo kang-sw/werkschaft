@@ -56,7 +56,7 @@ class FakeMutationObserver {
   }
 }
 
-function makeHarness(busy = true) {
+function makeHarness(busy = true, withSteer = true) {
   let clock = 1000;
   let nextTimer = 1;
   const timers = new Map();
@@ -76,11 +76,12 @@ function makeHarness(busy = true) {
   vm.runInContext(source.slice(start, end), context);
   let followUps = 0;
   let steers = 0;
-  const detach = context.attachComposerSendHold(button, {
+  const holdOptions = {
     isBusy: () => busy,
     onFollowUp: () => followUps++,
-    onSteer: () => steers++,
-  });
+  };
+  if (withSteer) holdOptions.onSteer = () => steers++;
+  const detach = context.attachComposerSendHold(button, holdOptions);
   function fire(target, type, props = {}) {
     const event = new Event(type, { bubbles: true, cancelable: true });
     for (const [key, value] of Object.entries({ ...props, target })) Object.defineProperty(event, key, { configurable: true, value });
@@ -175,18 +176,22 @@ test('cancelled pointer gestures suppress delayed pointer clicks but not keyboar
   keyboard.fire(keyboard.document, 'pointerup', { pointerId: 7, clientX: 500, clientY: 500 });
 });
 
-test('idle pointer click is immediate and keyboard Space/Enter click activation remains ordinary', () => {
+test('idle and follow-up-only armed holds use the ordinary send path', () => {
   const h = makeHarness(false);
-  let clicks = 0;
-  h.button.addEventListener('click', () => clicks++);
   h.fire(h.button, 'pointerdown', { button: 0, isPrimary: true, pointerId: 4 });
-  const pointerClick = h.fire(h.button, 'click');
-  const spaceClick = h.fire(h.button, 'click', { detail: 0 });
-  const enterClick = h.fire(h.button, 'click', { detail: 0 });
-  assert.equal(pointerClick.defaultPrevented, false);
-  assert.equal(h.button.classList.contains('ws-csend-hold-active'), false);
-  assert.equal(clicks, 3);
-  assert.deepEqual(h.counts(), { followUps: 0, steers: 0 });
+  assert.equal(h.button.classList.contains('ws-csend-hold-active'), true);
+  h.advance(750);
+  assert.equal(h.button.classList.contains('ws-csend-hold-armed'), true);
+  h.fire(h.document, 'pointerup', { pointerId: 4, clientX: 50, clientY: 30 });
+  assert.deepEqual(h.counts(), { followUps: 1, steers: 0 });
+
+  const followOnly = makeHarness(true, false);
+  followOnly.fire(followOnly.button, 'pointerdown', { button: 0, isPrimary: true, pointerId: 5 });
+  assert.equal(followOnly.button.classList.contains('ws-csend-hold-active'), true);
+  followOnly.advance(750);
+  assert.equal(followOnly.button.classList.contains('ws-csend-hold-armed'), true);
+  followOnly.fire(followOnly.document, 'pointerup', { pointerId: 5, clientX: 50, clientY: 30 });
+  assert.deepEqual(followOnly.counts(), { followUps: 1, steers: 0 });
 });
 
 test('captured pointermove exit cancels immediately and cannot re-arm on return', () => {

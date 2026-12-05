@@ -30,8 +30,8 @@
   };
 
   // Pointer dual-action shared by session and standalone composer Send buttons. Keyboard
-  // activation remains the button's native click path; this helper only starts
-  // when a primary pointer press finds the lead in a working phase.
+  // activation remains the button's native click path; a primary pointer press
+  // starts the visual whenever Send is clickable, including idle sessions.
   function attachComposerSendHold(button, opts) {
     opts = opts || {};
     var duration = Number(opts.duration) > 0 ? Number(opts.duration) : 750;
@@ -85,7 +85,8 @@
       hold.armed = true; button.classList.add("ws-csend-hold-armed"); button.setAttribute("data-ws-csend-hold", "armed");
     }
     function pointerDown(event) {
-      if (event.button !== 0 || event.isPrimary === false || button.disabled || !opts.isBusy || !opts.isBusy()) return;
+      var busy = opts.isBusy && opts.isBusy();
+      if (event.button !== 0 || event.isPrimary === false || button.disabled || (busy && opts.sendWhileRunning === false)) return;
       clearClickGuard();
       gesture = { pointerId: event.pointerId, cancelled: false };
       hold = { pointerId: event.pointerId, armed: false };
@@ -101,7 +102,8 @@
       var pointerId = gesture.pointerId;
       resetVisuals(); armClickGuard(pointerId); gesture = null;
       if (!canSend) return;
-      if (armed) opts.onSteer(); else opts.onFollowUp();
+      if (armed && opts.isBusy && opts.isBusy() && typeof opts.onSteer === "function") opts.onSteer();
+      else if (typeof opts.onFollowUp === "function") opts.onFollowUp();
     }
     function pointerMove(event) {
       // Implicit touch/pen capture suppresses pointerleave while dragging.
@@ -367,7 +369,7 @@
         win.parent.postMessage({ wsCompanionCompact: "studio-state", busy: st.running }, win.location.origin);
       }
       if (tb.stop) stop.hidden = !st.running;
-      var label = canHold() && isBusy() ? tr("js.composer.send.busy", "Follow-up · hold 0.75s to Steer") : sendLabel;
+      var label = typeof o.onSteer === "function" && isBusy() && o.sendWhileRunning !== false ? tr("js.composer.send.busy", "Follow-up · hold 0.75s to Steer") : sendLabel;
       send.title = label; send.setAttribute("aria-label", label);
       if (el.dataset.running !== String(st.running)) el.dataset.running = String(st.running);
       syncBadges();
@@ -508,16 +510,16 @@
 
     // --- events -----------------------------------------------------------
     function isBusy() { return o.isBusy ? !!o.isBusy(inst) : st.running; }
-    function canHold() { return typeof o.onSteer === "function" && o.sendWhileRunning !== false; }
     function followUp() {
-      if (send.disabled || (isBusy() && tb.stop && o.sendWhileRunning === false)) return;
+      if (send.disabled || (isBusy() && o.sendWhileRunning === false)) return;
       var fn = isBusy() && o.onFollowUp ? o.onFollowUp : o.onSend;
       if (fn) fn(inst);
     }
     off.push(attachComposerSendHold(send, {
-      isBusy: function () { return canHold() && isBusy(); },
+      isBusy: function () { return isBusy(); },
+      sendWhileRunning: o.sendWhileRunning,
       onFollowUp: followUp,
-      onSteer: function () { if (o.onSteer) o.onSteer(inst); }
+      onSteer: typeof o.onSteer === "function" ? function () { o.onSteer(inst); } : null
     }));
     on(send, "click", followUp);
     on(stop, "click", function () { if (o.onStop) o.onStop(inst); });
