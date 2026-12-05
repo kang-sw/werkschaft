@@ -54,6 +54,35 @@
     return !!(node && node.nodeType === 1 && node.hasAttribute && node.hasAttribute("data-voice-span"));
   }
 
+  function isPinned(node) {
+    return !!(node && node.nodeType === 1 && node.hasAttribute && node.hasAttribute("data-wsc-pin"));
+  }
+
+  function isIgnored(node) {
+    return isVoiceSpan(node) || isPinned(node);
+  }
+
+  function findPinNode(root) {
+    if (!root) return null;
+    if (typeof root.querySelector === "function") return root.querySelector("[data-wsc-pin]");
+    var kids = root.childNodes || [];
+    for (var i = 0; i < kids.length; i++) {
+      if (isPinned(kids[i])) return kids[i];
+    }
+    return null;
+  }
+
+  function setEditorBody(editorEl, frag, pinNode) {
+    if (pinNode && editorEl.firstChild === pinNode) {
+      while (pinNode.nextSibling) editorEl.removeChild(pinNode.nextSibling);
+      if (frag) editorEl.appendChild(frag);
+      return;
+    }
+    editorEl.textContent = "";
+    if (pinNode) editorEl.appendChild(pinNode);
+    if (frag) editorEl.appendChild(frag);
+  }
+
   function hasVoiceSpan(root) {
     if (!root) return false;
     if (typeof root.querySelector === "function") return !!root.querySelector("[data-voice-span]");
@@ -65,7 +94,7 @@
   }
 
   function isMeaningful(node) {
-    return (node.nodeType === 1 && !isVoiceSpan(node)) || (node.nodeType === 3 && node.nodeValue.length > 0);
+    return (node.nodeType === 1 && !isIgnored(node)) || (node.nodeType === 3 && node.nodeValue.length > 0);
   }
 
   function prevMeaningful(node) {
@@ -91,7 +120,7 @@
         return;
       }
       if (n.nodeType !== 1 && n !== root) return;
-      if (isVoiceSpan(n)) {
+      if (isIgnored(n)) {
         if (endpoint && n.contains && n.contains(endpoint.node)) position = start;
         return;
       }
@@ -152,6 +181,8 @@
       return [parent, idx + (at > u.start ? 1 : 0)];
     }
     var count = root.childNodes ? root.childNodes.length : 0;
+    var pin = findPinNode(root);
+    if (!units.length && pin && root.firstChild === pin) return [root, 1];
     // If the last child is our trailing caret-filler <br>, place caret right before it.
     if (count > 0 && root.childNodes[count - 1].nodeName === "BR") return [root, count - 1];
     return [root, count];
@@ -368,8 +399,7 @@
           }
           var tail = snap.text.slice(at);
           if (tail || snap.capsules.length) frag.appendChild(doc.createTextNode(tail));
-          editorEl.textContent = "";
-          editorEl.appendChild(frag);
+          setEditorBody(editorEl, frag, findPinNode(editorEl));
           restoreSelectionOffsets([lo, hi]);
           editorEl.dispatchEvent(new Event("input", { bubbles: true }));
         }
@@ -421,7 +451,7 @@
       return createCapsuleNode(doc, range);
     }
 
-    function renderFlat(text, capsules, existingNodes) {
+    function renderFlat(text, capsules, existingNodes, pinNode) {
       var frag = doc.createDocumentFragment();
       var at = 0;
       for (var i = 0; i < capsules.length; i++) {
@@ -432,8 +462,7 @@
       }
       var tail = text.slice(at);
       if (tail || capsules.length) frag.appendChild(doc.createTextNode(tail));
-      editorEl.textContent = "";
-      editorEl.appendChild(frag);
+      setEditorBody(editorEl, frag, pinNode);
     }
 
     function appendRangeWithCapsules(parent, text, segStart, segEnd, cls, capsules, existingNodes) {
@@ -471,14 +500,14 @@
       }
     }
 
-    function renderMarkdown(text, capsules, mentions, existingNodes) {
+    function renderMarkdown(text, capsules, mentions, existingNodes, pinNode) {
       if (!text.length) {
-        if (editorEl.childNodes.length) editorEl.textContent = "";
+        setEditorBody(editorEl, null, pinNode);
         return;
       }
       var parser = win.WsMdParser || window.WsMdParser;
       if (!parser || typeof parser.parse !== "function") {
-        renderFlat(text, capsules, existingNodes);
+        renderFlat(text, capsules, existingNodes, pinNode);
         return;
       }
       var parsed = parser.parse(text, mentions, capsules);
@@ -514,8 +543,7 @@
         // Keep an empty trailing text node after an ending capsule so the caret can sit after it.
         frag.appendChild(doc.createTextNode(""));
       }
-      editorEl.textContent = "";
-      editorEl.appendChild(frag);
+      setEditorBody(editorEl, frag, pinNode);
     }
 
     function reconcile(force, initialSelection) {
@@ -539,10 +567,14 @@
         // Clearing a persistent composer can queue reconciliation while the
         // next session mounts. An already empty DOM needs no replacement or
         // caret restoration, so do not probe native selection for this no-op.
-        if (!st.text && !st.capsules.length && !editorEl.childNodes.length) {
+        var pinNode = findPinNode(editorEl);
+        var hasOtherChildren = pinNode ? editorEl.childNodes.length > 1 || editorEl.firstChild !== pinNode : editorEl.childNodes.length > 0;
+        if (!st.text && !st.capsules.length && !hasOtherChildren) {
           lastSig = sig;
           lastWasBang = bang;
           domDirty = false;
+          var emptyWsc = getWsc();
+          if (emptyWsc && typeof emptyWsc.syncEmpty === "function") emptyWsc.syncEmpty();
           if (typeof opts.onReconciled === "function") opts.onReconciled();
           return;
         }
@@ -555,9 +587,9 @@
         var existingNodes = collectCapsuleNodes(editorEl);
 
         if (bang) {
-          renderFlat(st.text, st.capsules, existingNodes);
+          renderFlat(st.text, st.capsules, existingNodes, pinNode);
         } else {
-          renderMarkdown(st.text, st.capsules, mentions, existingNodes);
+          renderMarkdown(st.text, st.capsules, mentions, existingNodes, pinNode);
         }
 
         lastSig = sig;
@@ -569,6 +601,8 @@
           var wsc = getWsc();
           if (wsc && typeof wsc.rememberCaret === "function") wsc.rememberCaret();
         }
+        var postWsc = getWsc();
+        if (postWsc && typeof postWsc.syncEmpty === "function") postWsc.syncEmpty();
         if (typeof opts.onReconciled === "function") opts.onReconciled();
       } finally {
         reconciling = false;

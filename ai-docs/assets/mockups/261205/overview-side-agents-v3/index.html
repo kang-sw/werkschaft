@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-overview="1" data-tone="a1">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overview 좌측 스크림 에이전트 베이 v3 — 정돈 톤 인터랙티브 목업 (261205)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Inline SVG sprite matching wsdashboard/wswhiteboard assets (zero external requests) -->
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
+    <defs>
+      <symbol id="i-st-impl" viewBox="0 0 16 16"><circle cx="8" cy="9.1" r="4.9"/><path d="M8 6.6v2.5l1.7 1.1M6.3 2.2h3.4M8 2.2v2"/></symbol>
+      <symbol id="i-st-research" viewBox="0 0 16 16"><circle cx="7.1" cy="7.1" r="4.3"/><path d="M10.3 10.3l3.2 3.2"/></symbol>
+      <symbol id="i-st-discuss" viewBox="0 0 16 16"><path d="M13.2 7.5c0 2.6-2.3 4.5-5.2 4.5-.7 0-1.4-.1-2-.3L3 12.9l.8-2.5c-.6-.8-1-1.8-1-2.9C2.8 4.9 5.1 3 8 3s5.2 1.9 5.2 4.5z"/></symbol>
+      <symbol id="i-st-wait" viewBox="0 0 16 16"><path d="M4.6 2.5h6.8M4.6 13.5h6.8M5.5 2.5c0 2.7 2.5 3.4 2.5 5.5s-2.5 2.8-2.5 5.5M10.5 2.5c0 2.7-2.5 3.4-2.5 5.5s2.5 2.8 2.5 5.5"/></symbol>
+      <symbol id="i-st-confirm" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.7" stroke-dasharray="2.6 1.9"/><path d="M5.6 8.2l1.7 1.6 3.1-3.3"/></symbol>
+      <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.1L13 4.6"/></symbol>
+      <symbol id="i-board" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.6"/><path d="M6 2.5v11M10 2.5v11"/></symbol>
+      <symbol id="i-ask" viewBox="0 0 16 16"><path d="M6 6.2a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.3v.4"/><circle cx="8" cy="12.3" r=".6" fill="currentColor"/></symbol>
+      <symbol id="i-box-done" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.2 8.2l1.9 1.8 3.7-3.8"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.4L14 13H2z"/><path d="M8 6.3v3.3"/><circle cx="8" cy="11.4" r=".6" fill="currentColor"/></symbol>
+      <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
+      <symbol id="i-commit" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.6"/><path d="M2 8h3.4M10.6 8H14"/></symbol>
+      <symbol id="i-diff" viewBox="0 0 16 16"><path d="M3.2 2.6h6.4l3.2 3.2v7.6H3.2z"/><path d="M9.6 2.6v3.2h3.2M6 8.3h4M8 6.3v4M6 11.4h4"/></symbol>
+      <symbol id="i-ram" viewBox="0 0 16 16"><rect x="3.4" y="3.4" width="9.2" height="9.2" rx="1.6"/><path d="M6 1.8v1.6M10 1.8v1.6M6 12.6v1.6M10 12.6v1.6M1.8 6h1.6M1.8 10h1.6M12.6 6h1.6M12.6 10h1.6"/></symbol>
+      <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.2h4l1.4 1.6H14v6.7H2z"/></symbol>
+      <symbol id="i-send" viewBox="0 0 16 16"><path d="M2.5 8L13.5 2.8 10.6 13.4 7.6 9.1z"/><path d="M7.6 9.1l5.9-6.3"/></symbol>
+      <symbol id="i-mail" viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1.6"/><path d="M2.5 4.2L8 8.7l5.5-4.5"/></symbol>
+      <symbol id="i-term" viewBox="0 0 16 16"><rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M4.8 6.2l2.1 1.8-2.1 1.8M8.3 9.8h3"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></symbol>
+      <symbol id="i-ext" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h3"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.8 4.2h10.4M2.8 8h10.4M2.8 11.8h10.4"/></symbol>
+      <symbol id="l-chevrons-down-up" viewBox="0 0 24 24"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></symbol>
+      <symbol id="l-square-terminal" viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></symbol>
+      <symbol id="l-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+      <symbol id="l-layers" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></symbol>
+      <symbol id="l-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="mk-root">
+    <!-- Top Interactive Comparison Toolbar -->
+    <header class="mk-harness" aria-label="목업 비교 제어">
+      <span class="mk-brand">MOCKUP v3 · 261205</span>
+
+      <div class="mk-group">
+        <span class="mk-lbl">톤 비교</span>
+        <div class="mk-seg" role="group" aria-label="톤 비교 모드">
+          <button type="button" data-tone-btn="a1" aria-pressed="true" title="Session Rail 톤 매칭 · 라이브 상태 도트와 컨텍스트 링만 포인트 컬러 사용">A1: 정돈 톤 (추천)</button>
+          <button type="button" data-tone-btn="a2" aria-pressed="false" title="완전 저채도 모노크롬 · 라이브 상태 점과 컨텍스트 링 외 무채색">A2: 초절제 모노</button>
+          <button type="button" data-tone-btn="v2a" aria-pressed="false" title="v2 원안 Layout A (다색 알약·배경 틴트 비교용)">비교: v2 원안 A</button>
+        </div>
+      </div>
+
+      <div class="mk-group">
+        <span class="mk-lbl">뷰포트</span>
+        <div class="mk-seg" role="group" aria-label="뷰포트 컬럼">
+          <button type="button" data-cols-btn="auto" aria-pressed="true" title="현재 브라우저 창 크기에 자동 맞춤">반응형</button>
+          <button type="button" data-cols-btn="4" aria-pressed="false">4열 (1680px)</button>
+          <button type="button" data-cols-btn="3" aria-pressed="false">3열 (1360px)</button>
+          <button type="button" data-cols-btn="2" aria-pressed="false">2열 (1040px)</button>
+          <button type="button" data-cols-btn="1" aria-pressed="false">1열 (640px)</button>
+        </div>
+      </div>
+
+      <div class="mk-group">
+        <span class="mk-lbl">종료</span>
+        <div class="mk-seg" role="group" aria-label="종료된 에이전트 표시">
+          <button type="button" data-closed-mode="include" aria-pressed="true">최근 종료 포함</button>
+          <button type="button" data-closed-mode="active" aria-pressed="false">활성만</button>
+        </div>
+      </div>
+
+      <div class="mk-group">
+        <span class="mk-lbl">테마</span>
+        <div class="mk-seg" role="group" aria-label="테마">
+          <button type="button" data-theme-btn="dark" aria-pressed="true">다크</button>
+          <button type="button" data-theme-btn="light" aria-pressed="false">라이트</button>
+        </div>
+      </div>
+
+      <div class="mk-actions">
+        <span class="mk-dim-pill" id="mk-bay-measure" title="현재 뷰포트에서 좌측 스크림 대비 에이전트 베이 점유 폭">좌측 베이 780px</span>
+        <button type="button" class="mk-btn mk-btn-primary" id="mk-ov-toggle" aria-pressed="true">한눈에 보기 닫기</button>
+      </div>
+    </header>
+
+    <!-- Stage Viewport Wrapper -->
+    <div class="mk-stage-scroll">
+      <div class="mk-dash-viewport" id="mk-dash-viewport" data-cols="3" data-cols-mode="auto">
+        <div class="stage-well-bg" aria-hidden="true"></div>
+
+        <!-- Simulated Child Session Jump Banner -->
+        <div class="mk-child-banner" id="mk-child-banner" hidden>
+          <div class="mk-child-banner-info">
+            <span class="hb sm" id="mk-child-hb" data-h="agy"></span>
+            <strong id="mk-child-role">갤러리 폭 버그수정 워커</strong>
+            <code class="mk-child-id" id="mk-child-id">ch-fix-81c4</code>
+            <span class="mk-child-desc" id="mk-child-desc">세션 대화로 전환됨</span>
+          </div>
+          <button type="button" class="mk-btn mk-btn-primary" id="mk-child-back">Overview로 복귀</button>
+        </div>
+
+        <!-- Shell Top Bar -->
+        <div class="top">
+          <button type="button" class="back" id="mk-rail-btn" title="세션 레일" aria-label="세션 레일">
+            <svg class="i" viewBox="0 0 16 16"><use href="#i-menu"/></svg>
+          </button>
+          <div class="tph tph-id">
+            <div class="tph-c">
+              <span class="tph-r1">devenv · develop · 5 topics</span>
+              <span class="sname"><span class="snm lbl">Werkschaft 통합 리드</span></span>
+            </div>
+          </div>
+          <div class="tph tph-chips">
+            <span class="hb" data-h="agy" title="Antigravity"></span>
+            <span class="phase tool"><span class="spin" aria-hidden="true"></span><span>하위 에이전트 4 실행 중</span></span>
+          </div>
+          <span class="sse" title="SSE 연결됨"><span class="dot"></span></span>
+          <span class="tcen">
+            <button type="button" class="usage-toggle">
+              <span class="mk-usage-dot"></span>
+              <span>5h 28% · 7d 44%</span>
+            </button>
+          </span>
+          <span class="qsslot">
+            <button type="button" class="tkqs-btn" title="빠른 검색 (Ctrl+K)">
+              <svg class="li" viewBox="0 0 24 24"><use href="#l-search"/></svg>
+            </button>
+          </span>
+        </div>
+
+        <!-- Main Body -->
+        <div class="dbody" id="mk-dbody">
+          <!-- Col 1: Left Session Rail (real Werkschaft Session Rail tone) -->
+          <aside id="rail" class="rail" aria-label="세션 레일">
+            <div class="rhd">
+              <span>세션</span>
+              <span class="rsp"></span>
+              <span class="chip" id="mk-rail-run-chip">실행 4</span>
+            </div>
+            <div class="rlist" id="mk-rail-list"></div>
+          </aside>
+
+          <!-- Col 2 & 3: Conversation + Board -->
+          <main id="grid" class="dgrid live" data-tab="board">
+            <nav id="tabbar" class="tabbar" aria-label="보기 전환">
+              <button type="button" data-tab="convo" aria-pressed="false">
+                <svg class="i" viewBox="0 0 16 16"><use href="#i-chat"/></svg>
+                <span>대화</span>
+              </button>
+              <button type="button" data-tab="board" aria-pressed="true">
+                <svg class="i" viewBox="0 0 16 16"><use href="#i-board"/></svg>
+                <span>보드</span>
+              </button>
+            </nav>
+
+            <div id="chead" class="thead chead">
+              <nav id="ctabs" class="ctabs">
+                <button type="button" aria-pressed="true">
+                  <svg class="i" viewBox="0 0 16 16"><use href="#i-chat"/></svg>
+                  <span>대화</span>
+                </button>
+                <button type="button" aria-pressed="false">
+                  <svg class="i" viewBox="0 0 16 16"><use href="#i-folder"/></svg>
+                  <span>파일</span>
+                </button>
+              </nav>
+              <span class="csum"><span class="chip">메시지 3</span></span>
+            </div>
+
+            <div id="convo" class="convo" aria-label="대화 내용">
+              <div class="conv clive" id="mk-conv-list"></div>
+            </div>
+
+            <div id="composer" class="composer">
+              <div class="crow">
+                <div class="cfield">
+                  <div class="mk-cplaceholder">메시지 입력 (Enter로 전송, ! 로 셸 실행)…</div>
+                </div>
+                <button type="button" class="csend" aria-label="전송">
+                  <svg class="i" viewBox="0 0 16 16"><use href="#i-send"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Board Column (#bcol) -->
+            <div id="bcol" class="bcol" aria-label="보드">
+              <div class="board-toolbar" id="mk-board-toolbar">
+                <div class="board-toolbar-face">
+                  <div class="board-tools">
+                    <button type="button" class="board-action board-overview" id="mk-toolbar-ov-btn" aria-pressed="true" title="한눈에 보기 (Overview)">
+                      <svg class="li" viewBox="0 0 24 24"><use href="#l-chevrons-down-up"/></svg>
+                    </button>
+                    <div class="board-stack">
+                      <div class="board-acts">
+                        <button type="button" class="board-action" title="새 터미널">
+                          <svg class="li" viewBox="0 0 24 24"><use href="#l-square-terminal"/></svg>
+                        </button>
+                        <button type="button" class="board-action" title="전체 보류">
+                          <svg class="i" viewBox="0 0 16 16"><use href="#i-pause"/></svg>
+                        </button>
+                        <span class="board-acts-vdiv" aria-hidden="true"></span>
+                      </div>
+                      <div class="board-state-filter" role="radiogroup" aria-label="보드 상태 필터">
+                        <div class="board-state-meta">
+                          <button type="button" class="board-state-chip" data-filter="all" aria-checked="true">
+                            <span class="board-state-label">전체</span>
+                            <span class="board-state-count">5</span>
+                          </button>
+                          <button type="button" class="board-state-chip" data-filter="asks" aria-checked="false">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">질문</span>
+                            <span class="board-state-count">4</span>
+                          </button>
+                        </div>
+                        <div class="board-state-pipeline">
+                          <button type="button" class="board-state-seg" data-filter="researching" aria-checked="false">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">조사</span>
+                            <span class="board-state-count">0</span>
+                          </button>
+                          <button type="button" class="board-state-seg" data-filter="discussing" aria-checked="false">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">논의</span>
+                            <span class="board-state-count">1</span>
+                          </button>
+                          <button type="button" class="board-state-seg" data-filter="implementing" aria-checked="false">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">구현</span>
+                            <span class="board-state-count">2</span>
+                          </button>
+                          <button type="button" class="board-state-seg" data-filter="awaiting-confirmation" aria-checked="false">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">확인</span>
+                            <span class="board-state-count">1</span>
+                          </button>
+                          <button type="button" class="board-state-seg" data-filter="closed" aria-checked="false">
+                            <span class="board-state-dot"></span>
+                            <span class="board-state-label">닫힘</span>
+                            <span class="board-state-count">0</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="r-board" id="mk-board-list"></div>
+            </div>
+          </main>
+
+          <!-- Col 4: Gallery / Quick Look Preview (4-col only) -->
+          <aside id="bgal" class="bgal" aria-label="미리보기 패널">
+            <div class="overview-preview" role="region" aria-label="한눈에 보기 미리보기">
+              <div class="overview-preview-stage" id="mk-preview-stage"></div>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Shell Bottom Bar -->
+        <footer class="shell-bottom" aria-label="상태 표시줄">
+          <div class="bot-left">
+            <button type="button" class="bot-btn"><svg class="li" viewBox="0 0 24 24"><use href="#l-house"/></svg><span>홈</span></button>
+            <button type="button" class="bot-btn"><svg class="li" viewBox="0 0 24 24"><use href="#l-layers"/></svg><span>메모</span></button>
+          </div>
+          <div class="bot-center">
+            <span class="mk-bot-hint" id="mk-bot-hint">좌측 스크림 빈 여백 클릭 시 Overview 닫힘 · 리본 클릭 시 퀵 인스펙터 열림</span>
+          </div>
+          <div class="bot-right">
+            <span class="mk-bot-ram" id="mk-bot-ram">0-IO 데몬 RAM 322 MB</span>
+            <span class="mk-bot-stat" id="mk-bot-stat">실행 중 4 · 실패 1</span>
+          </div>
+        </footer>
+
+        <!-- Overview Translucent Overlay -->
+        <div class="d-ov-layer" id="d-ov-layer" role="presentation">
+          <div class="d-ov-scrim" id="d-ov-scrim" aria-hidden="true"></div>
+          <div class="d-ov-panel" id="d-ov-panel" role="region" aria-label="한눈에 보기">
+            <!-- Frosted panel backdrop strictly covers ONLY #bcol on the right -->
+            <div class="d-ov-panel-bg" id="d-ov-panel-bg" aria-hidden="true"></div>
+            <!-- Shared scroller claims wide left scrim space for 0-frame locked row sync -->
+            <div class="d-ov-scroll" id="d-ov-scroll">
+              <div class="d-ov-list" id="d-ov-list" role="list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Agent Quick Inspector Popover -->
+        <div class="d-ov-agent-pop" id="d-ov-agent-pop" role="dialog" aria-label="에이전트 퀵 인스펙터" hidden>
+          <div class="d-ov-ap-head">
+            <span class="hb" id="ap-hb" data-h="codex"></span>
+            <div class="d-ov-ap-title-wrap">
+              <div class="d-ov-ap-title-line">
+                <span class="d-ov-role-tag" id="ap-role-tag">worker</span>
+                <span class="d-ov-ap-role" id="ap-role">갤러리 폭 버그수정 워커</span>
+              </div>
+              <div class="d-ov-ap-meta">
+                <span id="ap-harness-tier">codex.large · high</span>
+                <span aria-hidden="true">·</span>
+                <code id="ap-cid">ch-fix-81c4</code>
+              </div>
+            </div>
+            <button type="button" class="d-ov-ap-close" id="ap-close" aria-label="닫기">
+              <svg class="i" viewBox="0 0 16 16"><use href="#i-x"/></svg>
+            </button>
+          </div>
+
+          <div class="d-ov-ap-state-row">
+            <span class="d-ov-ap-state-inline" id="ap-state-pill">
+              <span class="d-ov-ag-dot" aria-hidden="true"></span>
+              <span id="ap-state-txt">작업 중</span>
+            </span>
+            <div class="d-ov-ap-right-meta">
+              <span class="d-ov-ap-turns" id="ap-turns">턴 18</span>
+              <span class="d-ov-ap-elapsed" id="ap-elapsed">2m 14s</span>
+            </div>
+          </div>
+
+          <!-- Context Window Ring + Compaction Count -->
+          <div class="d-ov-ap-ctx">
+            <div class="d-ov-ap-ctx-top">
+              <span>컨텍스트 윈도우</span>
+              <span class="d-ov-ap-ctx-ring-wrap">
+                <span id="ap-ctx-ring-host"></span>
+                <span class="d-ov-ap-ctx-val" id="ap-ctx-val">78% · 4회 압축 · 156k / 200k</span>
+              </span>
+            </div>
+            <div class="d-ov-ctx-track" aria-hidden="true">
+              <div class="d-ov-ctx-fill" id="ap-ctx-fill" style="width:78%"></div>
+            </div>
+          </div>
+
+          <div class="d-ov-ap-info-grid">
+            <div class="d-ov-ap-kv">
+              <span class="d-ov-ap-k">워크트리</span>
+              <code class="d-ov-ap-v" id="ap-worktree">cedar-prism-latch</code>
+            </div>
+            <div class="d-ov-ap-kv">
+              <span class="d-ov-ap-k">브랜치·변경</span>
+              <code class="d-ov-ap-v" id="ap-branch">impl/develop/fix-gallery-width · 수정 3 · 커밋 5</code>
+            </div>
+            <div class="d-ov-ap-kv">
+              <span class="d-ov-ap-k">데몬 RAM</span>
+              <code class="d-ov-ap-v" id="ap-ram">62 MB (0-IO 스냅샷)</code>
+            </div>
+            <div class="d-ov-ap-kv">
+              <span class="d-ov-ap-k">모델</span>
+              <code class="d-ov-ap-v" id="ap-model">gpt-5-codex (high)</code>
+            </div>
+            <div class="d-ov-ap-kv" id="ap-exec-row">
+              <span class="d-ov-ap-k">백그라운드</span>
+              <span class="d-ov-ap-v" id="ap-exec">exec 1 running · go test</span>
+            </div>
+            <div class="d-ov-ap-kv" id="ap-mail-row">
+              <span class="d-ov-ap-k">메일박스</span>
+              <span class="d-ov-ap-v" id="ap-mail">읽지 않음 0</span>
+            </div>
+            <div class="d-ov-ap-kv" id="ap-rel-row">
+              <span class="d-ov-ap-k">계층 관계</span>
+              <span class="d-ov-ap-v" id="ap-rel">독립 워커</span>
+            </div>
+          </div>
+
+          <div class="d-ov-ap-status-well">
+            <div class="d-ov-ap-status-lbl" id="ap-well-lbl">현재 활동</div>
+            <div class="d-ov-ap-status-tx" id="ap-tool">exec_shell · go test ./internal/wsdashboard -run TestGalleryWidth</div>
+            <div class="d-ov-ap-snippet" id="ap-snippet" hidden></div>
+          </div>
+
+          <div class="d-ov-ap-acts">
+            <button type="button" class="d-ov-ap-btn d-ov-ap-btn-danger" id="ap-interrupt">
+              <svg class="i" viewBox="0 0 16 16"><use href="#i-stop"/></svg>
+              <span id="ap-interrupt-lbl">턴 중단</span>
+            </button>
+            <button type="button" class="d-ov-ap-btn d-ov-ap-btn-subtle" id="ap-jump-topic">토픽 이동</button>
+            <button type="button" class="d-ov-ap-btn d-ov-ap-btn-primary" id="ap-jump-convo">
+              <span>대화 이동</span>
+              <svg class="i" viewBox="0 0 16 16"><use href="#i-ext"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Scrim Click-Through / Action Toast -->
+        <div class="mk-toast" id="mk-toast" role="status" aria-live="polite" hidden>
+          <span class="mk-toast-bar" aria-hidden="true"></span>
+          <div class="mk-toast-body">
+            <strong class="mk-toast-title" id="mk-toast-title">한눈에 보기 닫힘</strong>
+            <span class="mk-toast-msg" id="mk-toast-msg">좌측 스크림 빈 여백 클릭-스루로 Overview가 닫혔습니다.</span>
+          </div>
+          <button type="button" class="mk-toast-act" id="mk-toast-reopen">Overview 다시 열기</button>
+          <button type="button" class="mk-toast-x" id="mk-toast-close" aria-label="알림 닫기">×</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -2,6 +2,7 @@
 .wsc-backing { display: none !important; }
 .wsc-editor { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .wsc-editor:empty::before { content: attr(data-placeholder); color: var(--wb-muted-fg); pointer-events: none; }
+.wsc-editor[data-empty="1"]:not(:empty)::after { content: attr(data-placeholder); color: var(--wb-muted-fg); pointer-events: none; }
 .wsc-editor:focus { outline: 1.5px solid var(--wb-primary); }
 .wsc-backing[hidden] + .wsc-editor { display: none; }
 .wsc-editor[aria-disabled="true"] { opacity: .6; cursor: default; }

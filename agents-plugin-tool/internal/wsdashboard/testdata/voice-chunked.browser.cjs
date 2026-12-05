@@ -192,18 +192,95 @@ async function checkBubbles(page, theme, compact) {
 }
 
 async function checkChip(page, theme, compact) {
-  const label = `${theme}${compact ? ' compact' : ''} #cchips`;
+  const label = `${theme}${compact ? ' compact' : ''} inline pin`;
+  const ed = page.locator('#ctext + .wsc-editor');
+  const pin = page.locator('#ctext + .wsc-editor > .vox-input-chip.wsc-voice-pin');
   await page.evaluate(() => window.WsComposer.setVoiceInput(true));
-  const chip = page.locator('#cchips > .vox-input-chip');
-  await chip.waitFor({ state: 'visible' });
-  assert.equal(await page.evaluate(() => document.querySelector('#cchips').firstElementChild.classList.contains('vox-input-chip')), true, label + ': first chip');
-  assertBadge(await badgeMetrics(page, '#cchips > .vox-input-chip > .vox-badge'), theme, label);
-  const remove = chip.locator('.vox-input-remove');
+  await pin.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#cchips > .vox-input-chip').count(), 0, label + ': #cchips has no voice chip');
+  const geom = await page.evaluate(() => {
+    const editor = document.querySelector('#ctext + .wsc-editor');
+    const cchips = document.getElementById('cchips');
+    const chip = editor.firstElementChild;
+    const afterStyle = getComputedStyle(editor, '::after');
+    return {
+      isFirstChild: editor.firstChild === chip,
+      hasPinClass: chip.classList.contains('wsc-voice-pin'),
+      pinAttr: chip.getAttribute('data-wsc-pin'),
+      ce: chip.getAttribute('contenteditable'),
+      dataEmpty: editor.getAttribute('data-empty'),
+      cchipsHeight: cchips ? cchips.getBoundingClientRect().height : 0,
+      afterContent: afterStyle.content,
+      edTop: editor.getBoundingClientRect().top,
+      chipTop: chip.getBoundingClientRect().top,
+      chipBottom: chip.getBoundingClientRect().bottom,
+      edHeight: editor.getBoundingClientRect().height
+    };
+  });
+  assert.equal(geom.isFirstChild, true, label + ': badge is child 0 in .wsc-editor');
+  assert.equal(geom.hasPinClass, true, label + ': has wsc-voice-pin class');
+  assert.equal(geom.pinAttr, 'voice', label + ': data-wsc-pin=voice');
+  assert.equal(geom.ce, 'false', label + ': contenteditable=false');
+  assert.equal(geom.dataEmpty, '1', label + ': empty placeholder attribute set');
+  assert.equal(geom.cchipsHeight, 0, label + ': #cchips collapses to 0 height');
+  assert.ok(geom.afterContent && geom.afterContent !== 'none', label + ': ::after placeholder renders inline');
+  assertBadge(await badgeMetrics(page, '#ctext + .wsc-editor > .wsc-voice-pin > .vox-badge'), theme, label);
+  const remove = pin.locator('.vox-input-remove');
   const box = await remove.boundingBox();
-  assert.equal(Math.round(box.width), compact ? 16 : 18, label + ': remove button size');
+  assert.equal(Math.round(box.width), 16, label + ': inline remove button size');
+
+  // Clicking on the badge body places the caret at logical offset 0 (right after the pin).
+  const badgeBox = await pin.locator('.vox-badge').boundingBox();
+  await page.mouse.click(badgeBox.x + badgeBox.width / 2, badgeBox.y + badgeBox.height / 2);
+  const selAfterClick = await page.evaluate(() => {
+    const sel = window.getSelection();
+    const ed = document.querySelector('#ctext + .wsc-editor');
+    return {
+      activeIsEd: document.activeElement === ed,
+      start: document.getElementById('ctext').selectionStart,
+      end: document.getElementById('ctext').selectionEnd,
+      notBeforePin: !(sel.anchorNode === ed && sel.anchorOffset === 0)
+    };
+  });
+  assert.equal(selAfterClick.activeIsEd, true, label + ': click on pin focuses editor');
+  assert.equal(selAfterClick.start, 0, label + ': logical caret at 0');
+  assert.equal(selAfterClick.notBeforePin, true, label + ': caret never before child 0');
+
+  // Typing inserts strictly after the pinned badge on line 1.
+  await page.keyboard.type('hello');
+  const afterType = await page.evaluate(() => {
+    const ed = document.querySelector('#ctext + .wsc-editor');
+    const pinEl = ed.firstElementChild;
+    const textRange = document.createRange();
+    textRange.selectNodeContents(ed.lastChild);
+    const lineRect = textRange.getBoundingClientRect();
+    const pinRect = pinEl.getBoundingClientRect();
+    return {
+      val: document.getElementById('ctext').value,
+      firstIsPin: ed.firstChild === pinEl && pinEl.classList.contains('wsc-voice-pin'),
+      pinMidY: pinRect.top + pinRect.height / 2,
+      lineMidY: lineRect.top + lineRect.height / 2,
+      edHeight: ed.getBoundingClientRect().height
+    };
+  });
+  assert.equal(afterType.val, 'hello', label + ': typed text matches');
+  assert.equal(afterType.firstIsPin, true, label + ': badge remains child 0 while typing');
+  assert.ok(Math.abs(afterType.pinMidY - afterType.lineMidY) <= 3, `${label}: inline badge aligned on line 1 (pin=${afterType.pinMidY}, line=${afterType.lineMidY})`);
+
+  // Pressing Backspace at logical offset 0 removes ONLY the voice pin.
+  await ed.evaluate(() => document.getElementById('ctext').setSelectionRange(0, 0));
+  await page.keyboard.press('Backspace');
+  await pin.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.WsComposer.getVoiceInput()), false, label + ': Backspace@0 removes voiceInput');
+  assert.equal(await page.evaluate(() => document.getElementById('ctext').value), 'hello', label + ': Backspace@0 preserves text after badge');
+
+  // Re-enable voice input and verify × button removal too.
+  await page.evaluate(() => window.WsComposer.setVoiceInput(true));
+  await pin.waitFor({ state: 'visible' });
   await remove.click();
-  await chip.waitFor({ state: 'detached' });
-  assert.equal(await page.evaluate(() => window.WsComposer.getVoiceInput()), false, label + ': removed');
+  await pin.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.WsComposer.getVoiceInput()), false, label + ': × button removes pin');
+  await page.evaluate(() => { document.getElementById('ctext').value = ''; });
 }
 
 const capActions = (page) => page.locator('#cvox-cap [data-voice-action]').evaluateAll((ns) => ns.map((n) => n.getAttribute('data-voice-action')));
@@ -248,7 +325,8 @@ async function partialFailure(page, voice, theme) {
   await page.locator('#cvox-cap').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('[data-voice-span]').count(), 0);
   assert.equal(voice.uploads.length, 2, 'keep settled uploads nothing more');
-  await page.locator('#cchips > .vox-input-chip').waitFor({ state: 'visible' });
+  await page.locator('#ctext + .wsc-editor > .vox-input-chip.wsc-voice-pin').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#cchips > .vox-input-chip').count(), 0);
 }
 
 // Saturation: the queue fills while every upload is held, the mic stops and a
@@ -324,7 +402,7 @@ async function optimisticOutbox(host, page, theme, compact, marker = 'w15.') {
   assertBadge(outboxMetrics, theme, tag + ' optimistic outbox');
   await assertNoRawEnvelope(page, tag + ' optimistic outbox');
   await page.waitForFunction(() => !window.WsComposer.getVoiceInput());
-  assert.equal(await page.locator('#cchips > .vox-input-chip').count(), 0, tag + ': send clears the composer marker');
+  assert.equal(await page.locator('.vox-input-chip').count(), 0, tag + ': send clears the composer marker');
   await assertNoRawEnvelope(page, tag + ' after send');
 }
 
@@ -395,7 +473,8 @@ async function settings(browser) {
             ta.dispatchEvent(new Event('input', { bubbles: true }));
             window.WsComposer.setVoiceInput(true);
           });
-          await page.locator('#cchips > .vox-input-chip').waitFor({ state: 'visible' });
+          await page.locator('#ctext + .wsc-editor > .vox-input-chip.wsc-voice-pin').waitFor({ state: 'visible' });
+          assert.equal(await page.locator('#cchips > .vox-input-chip').count(), 0);
           await optimisticOutbox(host, page, theme, true, 'compact voice outbox');
         }
         await context.close();

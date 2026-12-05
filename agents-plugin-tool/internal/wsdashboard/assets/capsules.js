@@ -367,7 +367,7 @@
   }
   function attach(field) {
     if (!field || field.wsc) return field && field.wsc;
-    var editor = doc.createElement("div"), text = field.value, ranges = [], selection = [0, 0], seenCaret = false, programmaticFocus = false, composing = false, nextKey = 0, revealFrame = 0, mounted = false;
+    var editor = doc.createElement("div"), text = field.value, ranges = [], selection = [0, 0], seenCaret = false, programmaticFocus = false, composing = false, nextKey = 0, revealFrame = 0, mounted = false, pinEl = null, onPinRemove = null;
     var nativeValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value");
     // Board snapshots clone DOM, not expando properties or event handlers.
     if (field.nextElementSibling && field.nextElementSibling.classList.contains("wsc-editor")) field.nextElementSibling.remove();
@@ -396,7 +396,7 @@
     new MutationObserver(attrs).observe(field, { attributes: true });
     // Reading the editable DOM emits canonical text, never the displayed label.
     // Block boundaries also handle native IME/undo mutations without rewriting them.
-    function isMeaningful(node) { return (node.nodeType === 1 && !node.hasAttribute("data-voice-span")) || (node.nodeType === 3 && node.nodeValue.length > 0); }
+    function isMeaningful(node) { return (node.nodeType === 1 && !node.hasAttribute("data-voice-span") && !node.hasAttribute("data-wsc-pin")) || (node.nodeType === 3 && node.nodeValue.length > 0); }
     function prevMeaningful(node) { for (var s = node.previousSibling; s; s = s.previousSibling) if (isMeaningful(s)) return s; return null; }
     function nextMeaningful(node) { for (var s = node.nextSibling; s; s = s.nextSibling) if (isMeaningful(s)) return s; return null; }
     function read(root, endpoint) {
@@ -409,7 +409,7 @@
           units.push({ node: n, start: start, end: out.length }); return;
         }
         if (n.nodeType !== 1 && n !== root) return;
-        if (n.nodeType === 1 && n.hasAttribute("data-voice-span")) {
+        if (n.nodeType === 1 && (n.hasAttribute("data-voice-span") || n.hasAttribute("data-wsc-pin"))) {
           if (endpoint && n.contains(endpoint.node)) position = start;
           return;
         }
@@ -464,7 +464,31 @@
         var index = Array.prototype.indexOf.call(u.node.parentNode.childNodes, u.node);
         return [u.node.parentNode, index + (at > u.start ? 1 : 0)];
       }
+      if (!units.length && pinEl && editor.firstChild === pinEl) return [editor, 1];
       return [editor, editor.childNodes.length];
+    }
+    function syncPin() {
+      var existing = editor.querySelectorAll ? editor.querySelectorAll("[data-wsc-pin]") : [];
+      Array.prototype.forEach.call(existing, function (node) { if (node !== pinEl && node.parentNode) node.parentNode.removeChild(node); });
+      if (pinEl && (pinEl.parentNode !== editor || editor.firstChild !== pinEl)) editor.insertBefore(pinEl, editor.firstChild || null);
+    }
+    function syncEmpty() {
+      var liveVoice = editor.querySelector ? !!editor.querySelector("[data-voice-span]") : false;
+      setAttrIf(editor, "data-empty", pinEl && !text && !ranges.length && !liveVoice ? "1" : null);
+    }
+    function normalizePinSelection(target) {
+      if (!pinEl || editor.firstChild !== pinEl) return;
+      if (target && target.closest && target.closest("[data-unvoice-input]")) return;
+      var sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+      if (!sel || !sel.rangeCount || !editor.contains(sel.anchorNode) || !editor.contains(sel.focusNode)) {
+        if (target && pinEl.contains && pinEl.contains(target)) { seenCaret = true; if (!focused(field) && editor.focus) editor.focus(); select(0, 0); }
+        return;
+      }
+      var r = sel.getRangeAt(0);
+      function beforePin(node, off) { return (node === editor && off === 0) || !!(pinEl.contains && pinEl.contains(node)); }
+      if (!beforePin(r.startContainer, r.startOffset) && !beforePin(r.endContainer, r.endOffset)) return;
+      var s = offsets();
+      select(s[0], s[1]);
     }
     function select(a, b) {
       selection = [Math.max(0, Math.min(text.length, a)), Math.max(0, Math.min(text.length, b))];
@@ -493,12 +517,15 @@
         if (live && live.rangeCount && (editor.contains(live.anchorNode) || editor.contains(live.focusNode))) live.removeAllRanges();
       }
       editor.textContent = ""; var at = 0;
+      if (pinEl) editor.appendChild(pinEl);
       ranges.forEach(function (r) {
         editor.appendChild(doc.createTextNode(text.slice(at, r.start)));
         editor.appendChild(capsule(r.kind, r.id, r.label, r.key, r.payload)); at = r.end;
       });
       var tail = text.slice(at);
       if (tail || ranges.length) editor.appendChild(doc.createTextNode(tail));
+      syncPin();
+      syncEmpty();
       select(selection[0], selection[1]);
       if (typeof editor._wsmdRenderHook === "function") editor._wsmdRenderHook();
     }
@@ -598,10 +625,16 @@
       if (!field.dispatchEvent(forward)) e.preventDefault();
     });
     editor.addEventListener("input", function (e) {
-      e.stopPropagation(); var before = valid(text, ranges), state = read(editor); text = state.text; ranges = state.ranges;
+      e.stopPropagation(); syncPin(); var before = valid(text, ranges), state = read(editor); text = state.text; ranges = state.ranges;
       var meaningful = Array.prototype.filter.call(editor.childNodes, isMeaningful);
-      if (meaningful.length === 1 && meaningful[0].nodeName === "BR") text = "";
-      offsets(); notify(before);
+      if (meaningful.length === 1 && meaningful[0].nodeName === "BR") {
+        text = "";
+        if (pinEl && meaningful[0].parentNode) {
+          meaningful[0].parentNode.removeChild(meaningful[0]);
+          if (mounted && focused(field)) select(0, 0);
+        }
+      }
+      syncEmpty(); offsets(); notify(before);
     });
     editor.addEventListener("compositionstart", function () { composing = true; field.dispatchEvent(new Event("compositionstart")); });
     // compositionupdate fires before the DOM shows the new text, and an IME
@@ -609,16 +642,19 @@
     editor.addEventListener("compositionupdate", function () {
       setTimeout(function () {
         if (!composing) return;
-        var state = read(editor); text = state.text; ranges = state.ranges; offsets();
+        syncPin();
+        var state = read(editor); text = state.text; ranges = state.ranges; syncEmpty(); offsets();
         field.dispatchEvent(new Event("compositionupdate"));
       }, 0);
     });
     editor.addEventListener("compositionend", function () {
       composing = false;
+      syncPin();
       var state = read(editor);
       if (state.text !== text || state.ranges.length !== ranges.length) {
         text = state.text; ranges = state.ranges; cache(); offsets();
       }
+      syncEmpty();
       field.dispatchEvent(new Event("compositionend"));
     });
     ["keydown", "keyup"].forEach(function (type) {
@@ -644,13 +680,18 @@
             select(a, b);
             var before = valid(text, ranges);
             if (!doc.execCommand("delete", false)) { replace("", a, b); notify(before, "remove"); }
+          } else if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && a === 0 && b === 0 && pinEl && typeof onPinRemove === "function") {
+            e.preventDefault(); onPinRemove();
           }
         } else if (e.key === "Enter") {
           e.preventDefault(); insertPlain("\n"); revealCaret();
         }
       });
     });
-    ["focus", "blur", "click", "mouseup", "scroll"].forEach(function (type) { editor.addEventListener(type, function () { if (type === "focus") seenCaret = true; if (type === "blur") { rawPasteArmed = false; rawPasteActive = false; } if (!(type === "focus" && programmaticFocus)) offsets(); field.dispatchEvent(new Event(type)); }); });
+    ["focus", "blur", "click", "mouseup", "scroll"].forEach(function (type) { editor.addEventListener(type, function (e) { if (type === "focus") seenCaret = true; if (type === "blur") { rawPasteArmed = false; rawPasteActive = false; } if (!(type === "focus" && programmaticFocus)) { if (type === "click" || type === "mouseup" || type === "focus") normalizePinSelection(e && e.target); offsets(); } field.dispatchEvent(new Event(type)); }); });
+    if (typeof doc.addEventListener === "function") {
+      doc.addEventListener("selectionchange", function () { if (mounted && !composing && focused(field)) normalizePinSelection(); });
+    }
     editor.addEventListener("paste", function (e) {
       e.stopPropagation();
       var bypass = rawPasteArmed;
@@ -748,6 +789,21 @@
       point: point,
       readDom: function () { return read(editor); },
       ordered: function () { return valid(text, ranges); },
+      setPin: function (el, onRemove) {
+        var nextPin = el || null;
+        var nextRemove = typeof onRemove === "function" ? onRemove : null;
+        if (pinEl === nextPin && onPinRemove === nextRemove && (!pinEl || editor.firstChild === pinEl)) {
+          syncEmpty();
+          return;
+        }
+        pinEl = nextPin;
+        onPinRemove = nextRemove;
+        syncPin();
+        syncEmpty();
+        if (mounted && focused(field)) select(selection[0], selection[1]);
+        else if (typeof editor._wsmdRenderHook === "function") editor._wsmdRenderHook();
+      },
+      syncEmpty: syncEmpty,
       restore: function (saved) { var before = valid(text, ranges); ranges = valid(text, saved); render(); changed(before, "restore"); },
       applyState: function (nextText, nextRanges, nextSel, action) {
         var before = valid(text, ranges);
