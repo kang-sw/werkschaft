@@ -181,6 +181,7 @@ async function addTerm(p) {
     const cancelClose = dialog.getByRole('button', { name: '취소', exact: true });
     const acceptClose = dialog.getByRole('button', { name: '확인', exact: true });
     assert.equal(await page2.locator('#conv-user-dots .conv-dot-close').count(), 0);
+    await page2.locator(`${DOTS}[data-tab-id="${tabId2}"]`).click();
     const closeSecond = page2.locator(`#conv-pages [data-cv-tab="${tabId2}"] .bcard[data-kind="terminal"] .bc-close`);
     await closeSecond.click();
     await cancelClose.waitFor({ state: 'visible' });
