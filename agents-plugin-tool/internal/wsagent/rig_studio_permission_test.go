@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -202,6 +203,10 @@ func TestRigStudioApprovalAttachmentsContainment(t *testing.T) {
 	if err := os.WriteFile(outsideSecret, []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	outsideChild := filepath.Join(outsideSubdir, "child.txt")
+	if err := os.WriteFile(outsideChild, []byte("child"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(attachmentsDir, "link")
 	if err := os.Symlink(outsideSubdir, link); err != nil {
 		t.Skip(err)
@@ -210,6 +215,8 @@ func TestRigStudioApprovalAttachmentsContainment(t *testing.T) {
 	for _, tc := range []struct {
 		name, tool, path string
 	}{
+		{"symlink-only-directory", "Read", link},
+		{"symlink-only-child", "read_file", link + string(filepath.Separator) + "child.txt"},
 		{"symlink-parent-existing-leaf", "Read", link + string(filepath.Separator) + ".." + string(filepath.Separator) + "secret.txt"},
 		{"symlink-parent-missing-leaf", "read_file", link + string(filepath.Separator) + ".." + string(filepath.Separator) + "nonexistent.txt"},
 	} {
@@ -261,7 +268,7 @@ func (p *rigStudioApprovalProcess) AnswerApproval(_ ApprovalRequest, allow bool,
 	return nil
 }
 
-func TestSettleCompanionApprovalWiresConversationAttachments(t *testing.T) {
+func TestRigStudioSettleCompanionApprovalWiresConversationAttachments(t *testing.T) {
 	sessionDir := t.TempDir()
 	attachmentsDir := wsinbox.AttachmentsDir(wsinbox.Dir(sessionDir))
 	if err := os.MkdirAll(attachmentsDir, 0o755); err != nil {
@@ -280,7 +287,7 @@ func TestSettleCompanionApprovalWiresConversationAttachments(t *testing.T) {
 		sent:   make(chan string, 1),
 	}}
 	c := &conv{
-		r:    &Runner{opts: Options{Backends: BuiltinBackendRegistrations()}},
+		r:    &Runner{opts: Options{Backends: BuiltinBackendRegistrations(), Log: io.Discard}},
 		dir:  sessionDir,
 		proc: proc,
 		rec: Record{
