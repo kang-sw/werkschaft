@@ -382,3 +382,18 @@ func TestConversationAgentProjectionInvalidatesEntryCacheAndTurnRev(t *testing.T
 		t.Fatalf("pass 2 served stale entryCache HTML after spawn resolution:\n%s", html2)
 	}
 }
+
+func TestConversationAgentProjectionAgentSenderAlias(t *testing.T) {
+	idx := newAgentIdentityIndex(nil, nil, sessionLookup{})
+	idx.byReplyID["child"] = agentIdentity{ID: "child-agent", ReplyID: "child", Harness: "codex", Role: "Worker"}
+	for _, address := range []string{"id:child", "agent:child"} {
+		got, ok := idx.resolveReplyOrAddress(address)
+		if !ok || got.ID != "child-agent" || got.Harness != "codex" || got.Role != "Worker" {
+			t.Fatalf("%s: %+v, %v", address, got, ok)
+		}
+		meta, ok := idx.resolveToolCall("mailbox.send", "", address+" status", false)
+		if !ok || meta.ID != "child-agent" || meta.Harness != "codex" || meta.Role != "Worker" {
+			t.Fatalf("tool %s: %+v, %v", address, meta, ok)
+		}
+	}
+}

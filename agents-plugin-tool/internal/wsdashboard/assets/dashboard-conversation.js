@@ -243,8 +243,10 @@
     Array.from(fresh.attributes).forEach(function (a) {
       if (cur.getAttribute(a.name) !== a.value) cur.setAttribute(a.name, a.value);
     });
-    var old = Array.from(cur.childNodes), next = Array.from(fresh.childNodes);
-    var unused = new Set(old), cursor = cur.firstChild;
+    // Edge decorations belong to the client, not the incoming snapshot.
+    function decoration(n) { return n.nodeType === 1 && (n.hasAttribute("data-edge-track") || n.hasAttribute("data-edge-anchor") || n.classList.contains("d-optb-inline-strip")); }
+    var old = Array.from(cur.childNodes).filter(function (n) { return !decoration(n); }), next = Array.from(fresh.childNodes);
+    var unused = new Set(old), cursor = old[0] || null;
     var reserved = new Set(old.filter(function (o) { return next.some(function (n) { return o.isEqualNode(n); }); }));
     next.forEach(function (n, i) {
       var match = old.find(function (o) { return unused.has(o) && o.isEqualNode(n); });
@@ -254,10 +256,12 @@
       if (match !== cursor) cur.insertBefore(match, cursor);
       patchHeldNode(match, n);
       cursor = (match.parentNode === cur ? match : n).nextSibling;
+      while (cursor && decoration(cursor)) cursor = cursor.nextSibling;
     });
     unused.forEach(function (n) { n.remove(); });
   }
   function liveReplyKey(node) {
+    if (node.hasAttribute("data-conv-turn")) return "turn:" + (node.getAttribute("data-turn-key") || node.getAttribute("data-key"));
     var seg = node.getAttribute("data-live-seg");
     if (seg !== null) return "seg:" + seg;
     if (node.classList.contains("held") && node.hasAttribute("data-entry")) return "held:" + node.getAttribute("data-entry");
@@ -281,6 +285,7 @@
       cur.querySelector('[data-live-seg="0"]')?.getAttribute("data-live-start");
     var kept = new Map();
     Array.from(cur.children).forEach(function (node) {
+      if (node.hasAttribute("data-edge-anchor")) return;
       var key = liveReplyKey(node);
       var id = key && key.indexOf("held:") === 0 ? key.slice(5) : "";
       if (id && steeredFrom.has(id) && clientOutboxNode(node)) {
@@ -303,6 +308,8 @@
           outboxDrop(pending);
         }
       }
+      // Keep the sibling anchor adjacent when the keyed turn stays in place.
+      if (cursor && cursor.hasAttribute("data-edge-anchor") && cursor.nextElementSibling === live) cursor = live;
       if (live !== cursor) cur.insertBefore(live, cursor);
       cursor = live.nextElementSibling;
     });
