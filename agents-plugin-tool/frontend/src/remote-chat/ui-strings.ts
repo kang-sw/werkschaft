@@ -2,6 +2,7 @@ import { RemoteRequestError } from "./adapters.ts";
 import type { BootstrapErrorKind, ContactSession, ConversationRecord, HostRecord, MemberRef, MountOptions, SessionDirectoryEntry } from "./types.ts";
 
 const english: Record<string, string> = {
+  "연결됨": "Connected", "재연결 중": "Reconnecting", "연결 끊김": "Disconnected", "재연결": "Reconnect",
   "채팅": "Chats", "주소록": "Address book", "PC 추가": "Add PC", "이 PC": "This PC", "새 단톡방": "New group",
   "+ 새 단톡방": "+ New group", "+ 멤버 추가": "+ Add members", "백업/가져오기": "Backup / import", "전송": "Send",
   "← 목록": "← List", "닫기": "Close", "취소": "Cancel", "음소거": "Mute", "음소거 해제": "Unmute",
@@ -131,8 +132,24 @@ const english: Record<string, string> = {
   "현재 PWA 주소": "Effective PWA URL",
   "화면 테마": "Appearance",
 };
+// Remote-chat's standalone strings also serve installations without daemon tables.
+const connectionStrings: Record<string, string[]> = {
+  ko: ["연결됨", "재연결 중", "연결 끊김", "재연결"],
+  en: ["Connected", "Reconnecting", "Disconnected", "Reconnect"],
+  de: ["Verbunden", "Verbindung wird wiederhergestellt", "Getrennt", "Neu verbinden"],
+  es: ["Conectado", "Reconectando", "Desconectado", "Reconectar"],
+  fr: ["Connecté", "Reconnexion en cours", "Déconnecté", "Reconnecter"],
+  it: ["Connesso", "Riconnessione in corso", "Disconnesso", "Riconnetti"],
+  ja: ["接続済み", "再接続中", "切断", "再接続"],
+  "pt-br": ["Conectado", "Reconectando", "Desconectado", "Reconectar"],
+  ru: ["Подключено", "Переподключение", "Отключено", "Переподключить"],
+  "zh-hans": ["已连接", "正在重新连接", "连接已断开", "重新连接"],
+  "zh-hant": ["已連線", "正在重新連線", "連線已中斷", "重新連線"],
+};
 export function translator(options: Pick<MountOptions, "locale" | "strings">): (key: string) => string {
-  return (key) => options.strings?.[key] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? english[key] : undefined) ?? key;
+  const locale = options.locale?.toLowerCase() ?? "ko";
+  const connection = connectionStrings[locale] ?? connectionStrings[locale.split("-")[0]!] ?? connectionStrings.en!;
+  return (key) => options.strings?.[key] ?? connection[connectionStrings.ko!.indexOf(key)] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? english[key] : undefined) ?? key;
 }
 export type Translate = ReturnType<typeof translator>;
 export function formatRemoteError(cause: unknown, t: Translate): string {

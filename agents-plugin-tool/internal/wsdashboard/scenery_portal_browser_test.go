@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // TestSceneryPortalBrowser verifies persistent shell GPU ownership, bridge input,
@@ -26,6 +28,8 @@ func TestSceneryPortalBrowser(t *testing.T) {
 	if err := WriteRegistration(f.dir, peer.Registration); err != nil {
 		t.Fatal(err)
 	}
+	// Keep livepeer live across the full SwiftShader run, matching startGalleryFixture's livesession TTL.
+	writeSnapshot(t, f.dir, "livepeer", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000})
 	f.d.Index().Refresh()
 	// Render the supported unframed session variant directly. The normal
 	// ?frame=1 route intentionally redirects a top-level window to its shell.

@@ -111,6 +111,18 @@ func TestRemoteMailDaemonHostedAndWorkerRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			req := wsremote.InboundRequest{ClientID: "dev-test", ConvID: "chat", EventID: "hello", SessionReplyID: id, ConvKind: wsremote.DirectMessage, Content: "remote input"}
+			// Children now remain outside remote admission even with a persisted opt-in.
+			if worker {
+				_, err := s.AdmitInbound(context.Background(), req)
+				var remoteErr *wsremote.Error
+				if !errors.As(err, &remoteErr) || remoteErr.Code != wsremote.SessionIneligible {
+					t.Fatalf("child admission: %v", err)
+				}
+				if class, _ := runner.RemoteSessionClass(id); class != wsremote.Ineligible {
+					t.Fatal(class)
+				}
+				return
+			}
 			admitted, err := s.AdmitInbound(context.Background(), req)
 			if err != nil {
 				t.Fatal(err)
@@ -501,15 +513,23 @@ func TestRemoteMailClassifyBranches(t *testing.T) {
 		name    string
 		session wsdashboard.Session
 		indexed bool
+		owned   bool
 		want    wsremote.SessionClass
 	}{
-		{"hidden", wsdashboard.Session{Hidden: true, Live: true}, true, wsremote.Ineligible},
-		{"unindexed", wsdashboard.Session{Live: true}, false, wsremote.Ineligible},
-		{"not-live", wsdashboard.Session{}, true, wsremote.Stopped},
-		{"hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Live: true}, true, wsremote.Ineligible},
+		{"hidden", wsdashboard.Session{Hidden: true, Live: true}, true, false, wsremote.Ineligible},
+		{"archived", wsdashboard.Session{Lifecycle: wsdashboard.SessionArchived, Live: true}, true, true, wsremote.Ineligible},
+		{"unindexed", wsdashboard.Session{Live: true}, false, false, wsremote.Ineligible},
+		{"not-live", wsdashboard.Session{}, true, false, wsremote.Stopped},
+		{"pending-deletion-hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Lifecycle: wsdashboard.SessionPendingDeletion}, true, true, wsremote.Stopped},
+		{"hosted", wsdashboard.Session{Registration: wsdashboard.Registration{Hosted: true}, Live: true}, true, false, wsremote.Ineligible},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := classifyRemoteSession(tc.session, tc.indexed, func() (wsremote.SessionClass, bool) { return "", false })
+			got := classifyRemoteSession(tc.session, tc.indexed, func() (wsremote.SessionClass, bool) {
+				if tc.owned {
+					return wsremote.AutoWake, true
+				}
+				return "", false
+			})
 			if got != tc.want {
 				t.Fatalf("got %s want %s", got, tc.want)
 			}

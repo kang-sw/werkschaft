@@ -104,6 +104,7 @@ type shellPageData struct {
 	Version               string
 	LAN                   *LANAccess
 	Companion             CompanionConfig
+	CompanionRemoteInit   *CompanionRemoteInit
 	MemoCount             int
 	regions               regionSet
 }

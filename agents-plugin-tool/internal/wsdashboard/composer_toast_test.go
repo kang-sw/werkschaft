@@ -86,8 +86,8 @@ function btn() { return { disabled: false, getAttribute: function () { return "h
 
 // TestComposerOutcomesToast runs the composer's outcome paths from
 // dashboard.js under node: a failure or warning shows a "warn" toast, a
-// success of cancel, steer, or interrupt shows a default (info) toast, and a
-// successful send shows none. The cases execute under node when it is
+// success of cancel or interrupt shows a default (info) toast, steer success
+// shows none, and a successful send shows none. The cases execute under node when it is
 // installed.
 func TestComposerOutcomesToast(t *testing.T) {
 	if testing.Short() {
@@ -119,7 +119,7 @@ toasts = []; answer = [false, "gone"]; cancelHeld(btn()); steerHeld(btn()); inte
 check("cancel, steer and interrupt failures warn", toasts, [["js.cancel.fail:gone", "warn"], ["js.steer.fail:gone", "warn"], ["js.interrupt.fail:gone", "warn"]]);
 toasts = []; interrupting = false; answer = [true, {}]; steerHeld(btn()); interruptTurn();
 interrupting = false; answer = [true, { held: [{ id: "h1" }] }]; interruptTurn();
-check("steer and interrupt successes are info toasts", toasts, [["js.steer.ok", "info"], ["js.interrupt.ok", "info"], ["js.interrupt.restored", "info"]]);
+check("steer success is silent and interrupt successes are info toasts", toasts, [["js.interrupt.ok", "info"], ["js.interrupt.restored", "info"]]);
 toasts = []; answer = [true, { id: "h1" }]; cancelHeld(btn());
 check("a cancel success is an info toast", toasts, [["js.cancel.ok", "info"]]);
 process.stdout.write(bad.join("\n"));

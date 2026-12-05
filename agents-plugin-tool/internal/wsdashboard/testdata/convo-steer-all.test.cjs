@@ -23,7 +23,6 @@ function extractSteerAllSection(src) {
 function createHarness(opts) {
   const options = opts || {};
   const posts = [];
-  const okNotes = [];
   const warnNotes = [];
   let mutationCb = null;
   let heldNodes = [];
@@ -48,7 +47,6 @@ function createHarness(opts) {
   const i18n = options.table || {
     "js.steer_all": "전부 즉시 보내기",
     "js.steer_all.count": "전부 즉시 보내기 ({0})",
-    "js.steer_all.ok": "전부 전환됨: 세션이 다음 도구 호출 시점에 모두 받습니다.",
     "js.steer_all.fail": "전부 전환하지 못함: {0}",
   };
   function wsT(key) {
@@ -80,7 +78,6 @@ function createHarness(opts) {
     post(route, body, done) {
       posts.push({ route, body, done });
     },
-    noteOk(msg) { okNotes.push(msg); },
     noteWarn(msg) { warnNotes.push(msg); },
     Array,
     String,
@@ -98,7 +95,6 @@ function createHarness(opts) {
     kbd,
     attrs,
     posts,
-    okNotes,
     warnNotes,
     setHeldButtons(arr) { heldNodes = arr; },
     triggerMutation() { if (mutationCb) mutationCb([]); },
@@ -137,7 +133,7 @@ test("syncSteerAll toggles visibility, count label, and ignores exec notices / a
   assert.equal(h.layoutReads, 0, "syncSteerAll must never force layout reads");
 });
 
-test("steerAllHeld disables buttons, posts steer-all, handles success, idempotent 0, and failure", () => {
+test("steerAllHeld disables buttons, posts steer-all, handles silent success, idempotent 0, and failure", () => {
   const h = createHarness();
   const b1 = { disabled: false };
   const b2 = { disabled: false };
@@ -159,12 +155,11 @@ test("steerAllHeld disables buttons, posts steer-all, handles success, idempoten
   assert.equal(b2.disabled, false);
   assert.deepEqual(h.warnNotes, ["전부 전환하지 못함: board-replaced"]);
 
-  // Success with count > 0 -> ok toast.
+  // Success with count > 0 -> no success toast.
   h.api.steerAllHeld(h.btn);
   assert.equal(h.posts.length, 2);
   h.setHeldButtons([]);
   h.posts[1].done(true, { ok: true, count: 2 });
-  assert.deepEqual(h.okNotes, ["전부 전환됨: 세션이 다음 도구 호출 시점에 모두 받습니다."]);
   assert.equal(h.btn.hidden, true);
   assert.equal(h.btn.disabled, false);
 
@@ -174,7 +169,6 @@ test("steerAllHeld disables buttons, posts steer-all, handles success, idempoten
   h.api.steerAllHeld(h.btn);
   h.setHeldButtons([]);
   h.posts[2].done(true, { ok: true, count: 0 });
-  assert.equal(h.okNotes.length, 1);
   assert.equal(h.btn.hidden, true);
 });
 

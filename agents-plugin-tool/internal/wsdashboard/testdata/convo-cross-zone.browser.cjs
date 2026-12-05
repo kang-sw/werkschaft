@@ -358,16 +358,17 @@ const convo = page => page.evaluate(() => {
     await rail.locator('.gal-dot:focus').press('Home');
     await until(() => visibleInside('#bgal .gal-dot:focus', '#bgal .gal-dots'), 'vertical Home auto-revealed');
     await rail.locator('.gal-dots').evaluate(el => el.removeAttribute('style'));
-    // The conversation strip retains its x; the pinned board strip no longer
-    // renders a second, misclick-prone close control.
+    // Conversation dots and their mirrored board dots are navigation-only;
+    // card close remains available on the card itself.
     const userClose = page.locator('#conv-user-dots .conv-dot-close');
+    const mirrorClose = page.locator('#conv-right-group .conv-dot-close');
     await userDot.focus();
-    assert.equal(await userClose.evaluate(el => +getComputedStyle(el).opacity), 1, 'conversation focus exposes close');
     await userDot.hover();
-    assert.equal(await userClose.evaluate(el => +getComputedStyle(el).opacity), 1, 'conversation hover exposes close');
+    assert.equal(await userClose.count(), 0, 'conversation user dots have no close control');
+    assert.equal(await mirrorClose.count(), 0, 'mirrored dots have no close control');
     assert.equal(await rail.locator('.gal-dot-close').count(), 0, 'pinned board strip has no close control');
     await userDot.click();
-    done.push('both strips: dominant-axis wheel, orientation keys, Home/End/Enter and hover/focus close');
+    done.push('both strips: dominant-axis wheel, orientation keys, Home/End/Enter and navigation-only dots');
 
     // 4. Page 0 refuses: the main dot is no target, the toast says why.
     await drag(await grip(page.locator(tbar('#conv-pages', 'beta'))), await center(page.locator('#conv-sys-group [data-tab-id="main"]')));
@@ -444,12 +445,8 @@ const convo = page => page.evaluate(() => {
         }
       }
     }
-    // x closes a whole topic page and returns its topic to the Main Board.
-    await page.locator('#conv-user-dots button[data-tab-id]').first().hover();
-    await page.locator('#conv-user-dots .conv-dot-close').first().click();
-    await until(async () => (await convo(page)).tabs.length === 1, 'Conversation x removes user page');
-    assert.equal(await page.locator('#bcol section.topic[data-topic="beta"]').count(), 1);
-    assert.equal(await page.locator('#bcol section.topic[data-topic="beta"]').evaluate(el => !!el.closest('#bgal')), false);
+    // The seeded board card remains available for the preserved in-card close
+    // assertion after the strip navigation checks above.
     await page.locator('#bcol .bcard[data-card="convo-cross-zone-card"] .bc-pin').evaluate(b => b.click());
     await until(async () => (await page.locator('#bgal .bcard[data-card="convo-cross-zone-card"] .bc-close').count()) === 1,
       'pinned card shows its in-card close');
@@ -461,7 +458,7 @@ const convo = page => page.evaluate(() => {
       'in-card close removes the pinned card');
     assert.equal(await page.locator('section.topic[data-topic="alpha"]').count(), 1,
       'closing the pinned card preserves its topic');
-    done.push('mirrored pinned-gallery cards close through their in-card button while user conversation tabs retain x');
+    done.push('mirrored pinned-gallery cards close through their in-card button while strip dots remain navigation-only');
     assert.deepEqual(errors, [], 'no page or console errors');
     await context.close();
   } finally {

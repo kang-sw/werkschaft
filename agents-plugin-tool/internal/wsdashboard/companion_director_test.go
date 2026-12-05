@@ -872,3 +872,22 @@ func TestCompanionDirectorWerkSmallTierResolvesOpenRouterSlug(t *testing.T) {
 		t.Fatalf("werk CompanionEphemeralRequest = %+v, want harness=werk model=anthropic/claude-haiku-4.5 effort=low provider=openrouter", gotReq)
 	}
 }
+
+func TestCompanionDirectorArmGesturesRequirePackExposure(t *testing.T) {
+	pack := companionPackData{dicts: map[string][]string{"gestures": companionVrmGestures}}
+	defaults := companionAllowedIDs(pack)
+	for _, key := range []string{"wave", "point", "headrub", "coffee", "cheer"} {
+		if slices.Contains(defaults["gesture"], key) {
+			t.Fatalf("default director exposes %s", key)
+		}
+		catalog := &CompanionActionCatalog{Actions: []CompanionAction{{Key: key}}}
+		allowed := companionAllowedIDs(pack, catalog)
+		if !slices.Contains(allowed["gesture"], key) {
+			t.Fatalf("declared action %s missing", key)
+		}
+		cmd, ok := parseCompanionReply(`{"gesture":"`+key+`"}`, allowed)
+		if !ok || cmd.Gesture != key {
+			t.Fatalf("declared action %s rejected: %+v", key, cmd)
+		}
+	}
+}

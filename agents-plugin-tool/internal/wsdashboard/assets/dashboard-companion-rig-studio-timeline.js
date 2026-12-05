@@ -66,6 +66,8 @@
         nextHint = tr("js.companion.rig_studio.hint.readonly_vrma");
       } else if (item.kind === "clip") {
         nextHint = tr("js.companion.rig_studio.hint.readonly_v1");
+      } else if (state.mode === "bone") {
+        nextHint = tr("js.companion.rig_studio.hint.bone");
       } else {
         nextHint = tr("js.companion.rig_studio.hint." + (state.mode || "ik"));
       }
@@ -257,7 +259,7 @@
       if (!item || !S.stage) return;
       if (item.kind === "clip-v2") {
         if (item.v2Asset) {
-          S.stage.applyClipV2?.(item.v2Asset, state.v2Total, 0);
+          S.stage.applyClipV2?.(S.author?.getPreviewAsset?.(item) || item.v2Asset, state.v2Total, 0);
         }
         return;
       }
@@ -284,6 +286,7 @@
         (item.kind === "vrma" && !!item.vrmaLoaded)
       );
       state.playing = next;
+      S.author?.time?.();
       if (ui.btnPlay) ui.btnPlay.textContent = next ? "⏸" : "▶";
       S.stage?.setPlaying?.(next, item?.kind === "vrma" ? "vrma" : "clip");
     }

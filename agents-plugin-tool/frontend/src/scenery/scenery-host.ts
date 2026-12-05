@@ -6,7 +6,7 @@ import { defaultGroundRegistry, DEFAULT_GROUND_ID } from './ground-registry.ts';
 import type { GroundRegistry } from './ground-registry.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import { resolveArchetype } from './sky-presets.ts';
-import type { SceneryMountOptions, SceneryHostHandle, WeatherStatePayload, SceneryPresentation, SceneryInitStats } from './types.ts';
+import type { SceneryMountOptions, SceneryHostHandle, SceneryHostStats, WeatherStatePayload, SceneryPresentation, SceneryInitStats } from './types.ts';
 
 export interface HostOptions extends SceneryMountOptions {
   registry?: GroundRegistry;
@@ -50,6 +50,8 @@ export function mount(options: HostOptions): SceneryHostHandle {
     if (reduced || dragging() || nx === null || ny === null) { center(); return; }
     targetYaw = clamp(Number.isNaN(nx) ? 0 : nx, -1, 1) * 3 * DEG;
     targetPitch = clamp(Number.isNaN(ny) ? 0 : ny, -1, 1) * 1.8 * DEG;
+    // Mark recent pointer interaction for active 30/6fps pacing without waking a suspended loop.
+    lastActivityMs = clock; idle = false; lastSlot = -1;
   }
   function detachPointer() {
     if (!pointerAttached) return;
@@ -67,12 +69,16 @@ export function mount(options: HostOptions): SceneryHostHandle {
       pointerAttached = true;
     }
   }
-  let timer: number | null = null;
+  let started = false;
+  let clock = 0, lastActivityMs = 0, idle = false, lastSlot = -1, lastMode = 0;
+  let drewLastTick = false, lastDrawWallMs = 0;
+  const activity = () => { lastActivityMs = clock; idle = false; lastSlot = -1; drewLastTick = false; wake(); };
   let active = true, disposed = false, lost = false, ready = false, initEpoch = 0, pending: number | null = null;
   let override = retained === null ? null : { ...retained }, userSeed: number | undefined;
   let weatherDirty = true, appliedSeed: number | undefined;
   let frames = 0, elapsed = 0, previous: number | null = null, visibleBefore = false;
-  const rect = external ? null : page.getBoundingClientRect?.();
+  const rect = external ? null : host.getBoundingClientRect?.();
+  let width = Math.max(1, rect?.width ?? 1), height = Math.max(1, rect?.height ?? 1);
   let intersecting = !rect || rect.width > 0 && rect.height > 0;
   let gl: WebGL2RenderingContext | null = null;
   try {
@@ -83,20 +89,12 @@ export function mount(options: HostOptions): SceneryHostHandle {
   let ground: ReturnType<GroundRegistry['create']> | undefined;
   const cleanup: (() => void)[] = [];
   function stop() {
-    if (timer !== null) win?.clearTimeout(timer);
-    timer = null;
     if (pending !== null) cancel?.(pending);
-    pending = null; previous = null;
+    pending = null; previous = null; lastSlot = -1; drewLastTick = false;
   }
   function schedule() {
-    if (timer !== null || pending !== null) return;
-    // Leave a little room for vsync alignment: about 30fps on 60/120Hz
-    // displays, without waking JavaScript on every display frame.
-    timer = win?.setTimeout(() => {
-      timer = null;
-      if (!visible() || reduced) { stop(); return; }
-      pending = raf?.(tick) ?? null;
-    }, 1000 / 30 - 2) ?? null;
+    if (pending !== null) return;
+    pending = raf?.(tick) ?? null;
   }
   function initAllowed() {
     if (!active || disposed || lost || !gl || doc.hidden) return false;
@@ -121,13 +119,22 @@ export function mount(options: HostOptions): SceneryHostHandle {
   function state() { return evaluateRuntimeBlend(now(), elapsed, override, userSeed); }
   function attributes() {
     const s = state();
-    const archetype = resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy');
+    const values = {
+      'data-scenery-seed': String(s.seed),
+      'data-scenery-archetype': resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'),
+    };
     for (const target of host === canvas ? [canvas] : [host, canvas]) {
-      target.setAttribute?.('data-scenery-seed', String(s.seed));
-      target.setAttribute?.('data-scenery-archetype', archetype);
+      for (const [key, value] of Object.entries(values)) {
+        if (target.getAttribute?.(key) !== value) target.setAttribute?.(key, value);
+      }
     }
-    canvas.setAttribute?.('data-scenery-frames', String(frames));
   }
+  function getStats(): SceneryHostStats {
+    const s = state();
+    return { frames, fpsMode: visible() && !reduced ? (idle ? 6 : 30) : 0, idle, seed: s.seed,
+      archetype: resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'), width, height };
+  }
+  Object.defineProperty(canvas, '__wsSceneryStats', { configurable: true, get: getStats });
   let stats: SceneryInitStats = emptyStats();
   function emptyStats(): SceneryInitStats {
     return { ready: false, failed: false, contextLost: lost, parallelCompile: false, taskCount: 0, maxTaskMs: 0, totalInitMs: 0, stages: [] };
@@ -144,7 +151,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   }
   function initialize(restoring = false) {
     if (!gl || disposed) return;
-    const context = gl, epoch = ++initEpoch, started = performance.now();
+    const context = gl, epoch = ++initEpoch, startedAt = performance.now();
     const current = stats = emptyStats();
     ready = false; weatherDirty = true; visibleBefore = false; stop();
     const cancelled = () => disposed || lost || epoch !== initEpoch;
@@ -157,7 +164,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
         if (cancelled()) return;
         current.stages.push(stage); current.taskCount++;
         current.maxTaskMs = Math.max(current.maxTaskMs, stage.ms);
-        current.totalInitMs = performance.now() - started;
+        current.totalInitMs = performance.now() - startedAt;
         options.onInitStage?.(stage.name, stage.ms);
       },
     };
@@ -167,7 +174,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       const s = state();
       sky.applyWeatherState({ ...s.weatherState, seed: s.seed, archetype: s.archetype });
       sky.setRuntimeBlend(s); appliedSeed = s.seed; weatherDirty = false;
-      ready = true; current.ready = true; current.totalInitMs = performance.now() - started;
+      ready = true; current.ready = true; current.totalInitMs = performance.now() - startedAt;
       attributes();
       if (restoring) options.onContextRestored?.(getInitStats());
       options.onReady?.(getInitStats());
@@ -194,7 +201,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
         } catch (error) {
           nextGround?.dispose(); nextSky?.dispose();
           if (cancelled() || error instanceof InitCancelled) return;
-          current.totalInitMs = performance.now() - started;
+          current.totalInitMs = performance.now() - startedAt;
           fail('webgl2-init-failed');
         }
       })();
@@ -206,15 +213,13 @@ export function mount(options: HostOptions): SceneryHostHandle {
         tasks.onStage?.({ name: 'ground adapter', ms: performance.now() - start });
         finish(sky, ground);
       } catch {
-        current.totalInitMs = performance.now() - started;
+        current.totalInitMs = performance.now() - startedAt;
         if (!cancelled()) fail('webgl2-init-failed');
       }
     }
   }
   function render(dt: number) {
     if (!gl || !sky || !ground) return;
-    const r = external ? presentation : host.getBoundingClientRect?.();
-    const width = Math.max(1, r?.width ?? 1), height = Math.max(1, r?.height ?? 1);
     let dpr = Math.min(win?.devicePixelRatio || 1, 1.25);
     dpr *= Math.min(1, Math.sqrt(2_100_000 / (width * height * dpr * dpr)));
     const w = Math.max(1, Math.floor(width * dpr)), h = Math.max(1, Math.floor(height * dpr));
@@ -244,16 +249,35 @@ export function mount(options: HostOptions): SceneryHostHandle {
   function tick(time: number) {
     pending = null;
     if (!visible() || reduced) { visibleBefore = visible(); stop(); return; }
-    const dt = previous === null ? 0 : Math.min(.1, Math.max(0, (time - previous) / 1000)); previous = time;
-    render(dt); schedule();
+    if (!started) { started = true; lastActivityMs = time; }
+    clock = time;
+    const env = sky?.getEnvironmentFrame();
+    const held = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky?.isTransitioning() ||
+      !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > .01);
+    idle = !held && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5000));
+    const mode = idle ? 6 : 30, slot = Math.floor(time * mode / 1000 + 1e-7);
+    const wall = performance.now();
+    // After a frame that stalled past 50ms wall time (e.g. software WebGL /
+    // SwiftShader), yield one lightweight rAF so browser input, clicks, and DOM
+    // commits are never starved by back-to-back draws.
+    if (drewLastTick && wall - lastDrawWallMs >= 50) {
+      drewLastTick = false;
+    } else if (mode !== lastMode || slot !== lastSlot) {
+      const dt = previous === null ? 0 : Math.min(.2, Math.max(0, (time - previous) / 1000)); previous = time;
+      lastMode = mode; lastSlot = slot; lastDrawWallMs = wall; drewLastTick = true; render(dt);
+    } else {
+      drewLastTick = false;
+    }
+    schedule();
   }
+
   function wake(force = false) {
     flushInitWaiters();
     if (restorePending && initAllowed()) { restorePending = false; initialize(true); return; }
     const v = visible();
     if (!v) stop();
     else if (reduced) { stop(); if (!visibleBefore || force || frames === 0) render(0); }
-    else if (pending === null && timer === null) pending = raf?.(tick) ?? null;
+    else if (pending === null) pending = raf?.(tick) ?? null;
     visibleBefore = v;
   }
   const handle: SceneryHostHandle = {
@@ -262,14 +286,18 @@ export function mount(options: HostOptions): SceneryHostHandle {
       const resized = value.width !== undefined && value.width !== presentation.width || value.height !== undefined && value.height !== presentation.height;
       const themed = value.theme !== undefined && value.theme !== presentation.theme;
       presentationSet = true; presentation = { ...presentation, ...value };
+      if (value.width !== undefined) width = Math.max(1, value.width);
+      if (value.height !== undefined) height = Math.max(1, value.height);
       if (dragging()) center();
+      if (resized || themed) { lastActivityMs = clock; idle = false; lastSlot = -1; drewLastTick = false; }
       wake(resized || themed);
     },
     setPointer,
     getInitStats,
+    getStats,
     isReady: () => ready,
     isContextLost: () => lost,
-    setActive(value) { active = value; wake(); },
+    setActive(value) { active = value; if (value) activity(); else wake(); },
     reseed() {
       const s = state(), weather = s.weatherState.weather ?? 'partly_cloudy';
       const arch = resolveArchetype(s.seed, s.archetype, weather);
@@ -277,9 +305,9 @@ export function mount(options: HostOptions): SceneryHostHandle {
       do { next = (next + 1) % 2147483647; } while (next === s.seed || s.archetype === 'auto' && resolveArchetype(next, 'auto', weather) === arch);
       userSeed = next;
       if (override?.seed !== undefined) override = { ...override, seed: next };
-      weatherDirty = true; attributes(); wake(true); return next;
+      weatherDirty = true; attributes(); activity(); wake(true); return next;
     },
-    applyWeatherState(payload) { if (disposed) return; override = payload === null ? null : { ...payload }; weatherDirty = true; attributes(); wake(true); },
+    applyWeatherState(payload) { if (disposed) return; override = payload === null ? null : { ...payload }; weatherDirty = true; attributes(); activity(); wake(true); },
     dispose() {
       if (disposed) return; disposed = true; ready = false; initEpoch++; mounts.delete(handle); stop(); flushInitWaiters();
       for (const fn of cleanup) fn(); cleanup.length = 0;
@@ -292,6 +320,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   mounts.add(handle);
   syncPointer(); cleanup.push(detachPointer);
   function listen(target: EventTarget, name: string, fn: EventListener) { target.addEventListener(name, fn); cleanup.push(() => target.removeEventListener(name, fn)); }
+  if (!external) for (const target of new Set([host, page])) for (const name of ['pointermove', 'pointerdown', 'wheel', 'keydown']) listen(target, name, activity);
   listen(doc, 'visibilitychange', () => wake()); listen(doc, 'ws-page-visibility', () => wake());
   listen(canvas, 'webglcontextlost', e => {
     e.preventDefault(); lost = true; ready = false; initEpoch++; visibleBefore = false; restorePending = false; stop(); flushInitWaiters();
@@ -320,7 +349,17 @@ export function mount(options: HostOptions): SceneryHostHandle {
     observer.observe(page); cleanup.push(() => observer.disconnect());
   }
   if (!external && typeof ResizeObserver !== 'undefined') {
-    const observer = new ResizeObserver(() => wake(true)); observer.observe(host); if (canvas !== host) observer.observe(canvas); cleanup.push(() => observer.disconnect());
-  }
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) if (entry.target === host) {
+        const box = entry.borderBoxSize?.[0];
+        width = Math.max(1, box?.inlineSize ?? entry.contentRect.width);
+        height = Math.max(1, box?.blockSize ?? entry.contentRect.height);
+      }
+      activity(); wake(true);
+    });
+    observer.observe(host); cleanup.push(() => observer.disconnect());
+  } else if (!external && win) listen(win, 'resize', () => {
+    const r = host.getBoundingClientRect(); width = Math.max(1, r.width); height = Math.max(1, r.height); activity(); wake(true);
+  });
   initialize(); return handle;
 }

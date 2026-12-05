@@ -11,7 +11,6 @@ const CONV_TERM = '#conv-pages .bcard[data-kind="terminal"]';
 const ACTIVE_TERM = '#conv-pages .conv-page-panel:not([data-cv-off]) .bcard[data-kind="terminal"]';
 const BOARD_TERM = '.bcard[data-kind="terminal"]:not(#conv-pages *)';
 const DOTS = '#conv-user-dots .gal-dot.page';
-const CLOSES = '#conv-user-dots .conv-dot-close';
 const MAIN_DOT = '#conv-sys-group [data-tab-id="main"]';
 
 async function until(fn, what, ms = 10000) {
@@ -177,15 +176,13 @@ async function addTerm(p) {
     await page2.locator(`${DOTS}[data-tab-id="${tabId1}"]`).click();
     await until(() => page2.evaluate(sel => (document.querySelector(sel)?.textContent || '').includes('TAB1-OK'), ACTIVE_TERM), 'reloaded tab 1 replays scrollback');
 
-    // 5. Close tabs via x (tab 2, then tab 1 -> back to the conversation)
+    // 5. Close tabs through their in-card buttons (tab 2, then tab 1 -> back to the conversation)
     const dialog = page2.locator('dialog.ws-confirm');
     const cancelClose = dialog.getByRole('button', { name: '취소', exact: true });
     const acceptClose = dialog.getByRole('button', { name: '확인', exact: true });
-    const closeSecond = page2.locator(`#conv-user-dots .conv-dot-wrap:has([data-tab-id="${tabId2}"]) .conv-dot-close`);
-    await page2.locator(`${DOTS}[data-tab-id="${tabId2}"]`).focus();
-    await until(() => closeSecond.evaluate(el => +getComputedStyle(el).opacity === 1), 'focus exposes terminal close');
-    await page2.locator(`${DOTS}[data-tab-id="${tabId2}"]`).hover();
-    await until(() => closeSecond.evaluate(el => +getComputedStyle(el).opacity === 1), 'hover exposes terminal close');
+    assert.equal(await page2.locator('#conv-user-dots .conv-dot-close').count(), 0);
+    await page2.locator(`${DOTS}[data-tab-id="${tabId2}"]`).click();
+    const closeSecond = page2.locator(`#conv-pages [data-cv-tab="${tabId2}"] .bcard[data-kind="terminal"] .bc-close`);
     await closeSecond.click();
     await cancelClose.waitFor({ state: 'visible' });
     assert.equal(await cancelClose.evaluate(b => b === document.activeElement), true);
@@ -204,7 +201,7 @@ async function addTerm(p) {
     await acceptClose.press('Enter');
     await until(() => page2.evaluate(sel => document.querySelectorAll(sel).length === 1, DOTS), 'tab 2 closed');
     assert.equal(await page2.locator('#conv-gal').getAttribute('data-cv-active'), tabId1);
-    await page2.locator(CLOSES).first().click();
+    await page2.locator(`#conv-pages [data-cv-tab="${tabId1}"] .bcard[data-kind="terminal"] .bc-close`).click();
     await acceptClose.click();
     await until(() => page2.evaluate(sel => document.querySelectorAll(sel).length === 0, DOTS), 'tab 1 closed');
     assert.equal(await page2.locator('#conv-gal').getAttribute('data-cv-active'), 'main');
@@ -240,7 +237,7 @@ async function addTerm(p) {
       await other.locator(selector).waitFor({ state: 'attached' });
       if (kind === 'tab') await other.locator(DOTS).click();
       await other.locator(selector + ' textarea').waitFor();
-      await page2.locator(kind === 'tab' ? CLOSES : selector + ' .bc-close').click();
+      await page2.locator(selector + ' .bc-close').click();
       await acceptClose.click();
       await until(async () => await other.locator(selector).count() === 0 && await page2.locator(selector).count() === 0, kind + ' explicit close removes both viewers');
       await peer.close();

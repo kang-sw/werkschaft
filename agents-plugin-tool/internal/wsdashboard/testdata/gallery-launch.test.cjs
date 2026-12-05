@@ -32,6 +32,7 @@ class El {
 function load() {
   global.document = { createElement: t => new El(t), querySelector: sel => (global.document.mounted || []).includes(sel) ? new El('button') : null };
   global.window = {};
+  delete require.cache[require.resolve("../assets/dashboard-weather-feed.js")];
   delete require.cache[require.resolve("../assets/gal-launch-weather.js")];
   global.window.WsGalLaunchWeather = require("../assets/gal-launch-weather.js");
   delete require.cache[require.resolve('../assets/gal-launch.js')];
@@ -636,7 +637,7 @@ test('weather adapter preserves units, solar local clocks and precipitation defa
     windDirection:130,snowCover:.2,visibilityKm:8,precipitation:0,season:'winter',
     sunrise:'2026-12-05T07:30:00+09:00',sunset:'2026-12-05T16:45:00+09:00',tod:'day'};
   const before = JSON.stringify(src), p = adaptState(src);
-  assert.deepEqual(p, {wmoCode:63,weather:'rain',coverage:.8,windSpeed:30,windAngleDeg:130,
+  assert.deepEqual(p, {tod:'day',wmoCode:63,weather:'rain',coverage:.8,windSpeed:30,windAngleDeg:130,
     snowCover:.2,visibilityKm:8,season:'winter',sunriseHour:7.5,sunsetHour:16.75,utcOffsetMin:540});
   assert.equal(adaptState({sunrise:'2026-12-05T07:00:00-05:00',sunset:'2026-12-05T17:00:00-05:00'}).utcOffsetMin,-300);
   assert.equal(adaptState({sunrise:'2026-12-05T07:00:00Z',sunset:'2026-12-05T17:00:00Z'}).utcOffsetMin,0);
@@ -666,7 +667,7 @@ test('weather bridge is lazy, plus-only and driven by visibility and config even
   const ordinary = scenery(false,'1',null,wire);
   await ordinary.flush(); assert.equal(calls.length,0); assert.equal(channels.length,0); ordinary.ui.dispose();
   const s = scenery(true,null,null,wire);
-  channels[0].onmessage(); global.window.fire('storage',{key:'ws.weather.config.changed.v1'});
+  global.window.fire('storage',{key:'ws.weather.config.changed.v1'});
   await s.flush(); assert.equal(calls.length,0); assert.equal(s.counts()[0],0);
   s.toggle(); await s.flush(); assert.equal(calls.length,1); assert.match(calls[0], /weather\/state\?tz=/);
   assert.equal(channels[0].name,'ws-weather-config'); assert.equal(s.applied.at(-1),null);
@@ -698,7 +699,6 @@ test('weather received before lazy mount is applied once mounted and stale reque
   s.toggle(); reply({ok:true,json:async()=>({enabled:false})}); await s.flush();
   assert.equal(applied.length,1); s.ui.dispose(); delete global.localStorage;
 });
-
 test('framed launcher publishes through shell and forwards inline forms without local mount',()=>{
   const L=load(), host=new El('div'), root=new El('html'), sends=[], launched=[], writes=[];
   root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
@@ -737,4 +737,39 @@ test('framed launcher publishes through shell and forwards inline forms without 
   action({action:'launch',tool:'web'}); action({action:'form-cancel',form:'web'});
   assert.equal(ui.form.hidden,true);
   ui.destroy(); assert.equal(dropped,true); delete global.localStorage;
+});
+
+test('weather feed shares one flight, replays cache, invalidates and stops at zero subscribers', async () => {
+  const vm = require('node:vm'), channels = [], events = new Map();
+  let calls = 0, raw = {enabled:true,wmoCode:63};
+  const w = { addEventListener:(k,f)=>events.set(k,f), removeEventListener:k=>events.delete(k),
+    fetch:async()=>{ calls++; return {ok:true,json:async()=>raw}; },
+    BroadcastChannel:class { constructor(name) { this.name=name; channels.push(this); } close() { this.closed=true; } } };
+  const code = fs.readFileSync(path.join(__dirname,'../assets/dashboard-weather-feed.js'),'utf8');
+  vm.runInNewContext(code, {window:w,Intl});
+  const feed = w.WsWeatherFeed, left = [], right = [];
+  await feed.refresh(); assert.equal(calls,0);
+  const a = feed.subscribe(s=>left.push(s)), b = feed.subscribe(s=>right.push(s));
+  await new Promise(setImmediate);
+  assert.equal(calls,1); assert.equal(feed.subscriberCount(),2); assert.equal(left.at(-1),right.at(-1));
+  const before = calls, c = feed.subscribe(()=>{}); assert.equal(calls,before);
+  channels[0].onmessage(); await new Promise(setImmediate); assert.equal(calls,before+1);
+  raw={enabled:false}; events.get('storage')({key:'ws.weather.config.changed.v1'});
+  await new Promise(setImmediate); assert.equal(feed.getSnapshot().adapted,null);
+  const disabledCalls = calls; const d = feed.subscribe(()=>{}); await new Promise(setImmediate); assert.equal(calls,disabledCalls);
+  a(); b(); c(); d(); assert.equal(feed.subscriberCount(),0); assert.equal(events.size,0); assert.equal(channels[0].closed,true);
+  await feed.refresh(); assert.equal(calls,disabledCalls); assert.equal(feed.getSnapshot(),null);
+  const top = {WsWeatherFeed:feed}, frame = {top}; vm.runInNewContext(code,{window:frame}); assert.equal(frame.WsWeatherFeed,feed);
+  vm.runInNewContext(code,{window:frame}); assert.equal(frame.WsWeatherFeed,feed);
+  // HTTP non-ok and network errors emit a null/error fallback snapshot so subscribers reset stale weather.
+  let mode = 'ok';
+  w.fetch = async () => { calls++; if (mode === 'reject') throw new Error('offline'); return mode === 'http500' ? {ok:false} : {ok:true,json:async()=>({enabled:true,wmoCode:63})}; };
+  const errs = []; const u = feed.subscribe(s=>errs.push(s)); await new Promise(setImmediate);
+  assert.equal(errs.at(-1).adapted.wmoCode, 63);
+  mode = 'http500'; await feed.refresh(); await new Promise(setImmediate);
+  assert.equal(errs.at(-1).adapted, null); assert.equal(errs.at(-1).error, true); assert.equal(feed.getSnapshot(), null);
+  mode = 'reject'; await feed.refresh(); await new Promise(setImmediate);
+  assert.equal(errs.at(-1).adapted, null); assert.equal(errs.at(-1).error, true);
+  u();
+  feed._resetForTest();
 });

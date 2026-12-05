@@ -18,7 +18,25 @@ import (
 // master ref when no origin remote exists) with one seed commit.
 func reviewNudgeTestRepo(t *testing.T, root string) {
 	t.Helper()
+	if entries, err := os.ReadDir(root); err == nil && len(entries) == 0 {
+		if envKey, ok := testGitEnvKey("reviewNudgeTestRepo"); ok {
+			tplRoot := cachedTestFixture(t, envKey, func(t *testing.T) string {
+				tpl := newTestTemplateDir(t, "ws-mcp-review-nudge-tpl-")
+				initGitDirect(t, tpl)
+				seedReviewNudgeTestRepo(t, tpl)
+				return tpl
+			})
+			copyTestTree(t, tplRoot, root)
+			refreshCopiedGitIndex(t, root)
+			return
+		}
+	}
 	initGit(t, root)
+	seedReviewNudgeTestRepo(t, root)
+}
+
+func seedReviewNudgeTestRepo(t *testing.T, root string) {
+	t.Helper()
 	runGit(t, root, "checkout", "-b", "main")
 	mustWrite(t, root, "README.md", "root\n")
 	runGit(t, root, "add", "README.md")

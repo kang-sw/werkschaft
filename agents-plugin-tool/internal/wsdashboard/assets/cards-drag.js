@@ -253,7 +253,7 @@
   }
   function dragStart(e) {
     var t = e.target;
-    if (!t.closest || t.closest("button, a, input, textarea, select, summary, label")) return;
+    if (!t.closest || t.closest("button, a, input, textarea, select, summary, label, [role=\"button\"]")) return;
     var head = t.closest(".tbar, .bc-hd");
     if (!head) return;
     var el = head.classList.contains("bc-hd") ? head.closest(".bcard") : head.closest("section.topic");
@@ -264,7 +264,6 @@
   // header, or a page dot (tab id or page metadata, carrying the whole tree).
   function dragFrom(e, el, head, u, tab) {
     if (!opt || overviewOn || dg || !u || rg || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
-    if (e.target && e.target.closest && e.target.closest(".conv-dot-close")) return;
     var page = tab && typeof tab === "object" ? tab : null;
     if (typeof tab === "string") {
       var i = cv ? G.cvTabIndex(cv, tab) : -1;

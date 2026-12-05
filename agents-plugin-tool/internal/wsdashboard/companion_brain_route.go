@@ -132,7 +132,7 @@ func (d *Daemon) SetCompanionBrain(fn func() (CompanionBrainInfo, error)) {
 // SetCompanionBrainReplyID records the active Companion Brain (companion-work)
 // replyID atomically (zero lock contention on read) so the Puppeteer director
 // observes it directly regardless of tab focus. When rid changes to a new
-// non-empty ID, it publishes a "companion-brain-state" { kind: "handoff" }
+// ID, including an empty identity after close, it publishes a "companion-brain-state" { kind: "handoff" }
 // rail SSE event so open Messenger popups reload onto the new Brain session.
 func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 	if d == nil {
@@ -156,10 +156,12 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 		d.director.resetBrainFor(rid)
 		d.companionBrainUnread.reset(d.companionEpoch(), rid)
 	}
-	d.companionBrainReplyMu.Unlock()
-	if rid != "" && rid != prev {
-		d.PublishCompanionBrainState("handoff", rid)
+	if rid != prev {
+		d.notifyRemoteDirectory()
+		// Empty identity is significant to remote controls during explicit Reset.
+		d.companionBrainStates.publish(d.companionEpoch(), "handoff", rid, "", d.companionMoodPayload())
 	}
+	d.companionBrainReplyMu.Unlock()
 }
 
 // ClearCompanionBrainReplyIDIf clears only the closed Brain, leaving a newer
@@ -184,6 +186,8 @@ func (d *Daemon) ClearCompanionBrainReplyIDIf(expected string) bool {
 	}
 	d.director.resetBrainFor("")
 	d.companionBrainUnread.reset(d.companionEpoch(), "")
+	d.notifyRemoteDirectory()
+	d.companionBrainStates.publish(d.companionEpoch(), "handoff", "", "", d.companionMoodPayload())
 	return true
 }
 

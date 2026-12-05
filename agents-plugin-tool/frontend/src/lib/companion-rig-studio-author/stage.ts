@@ -1,3 +1,5 @@
+import { HUMANOID_BONES, discoverHumanoidBones, normalizedBoneRotation, localBoneQuaternion } from "./bone-gizmo.ts";
+import type { HumanoidPose, BoneGizmoEdit, NormalizedHumanoid } from "./bone-gizmo.ts";
 import { compileClip } from "../companion-clip-v2/compile.ts";
 import { sampleTrack } from "../companion-clip-v2/track.ts";
 import type { CaptureInputs } from "../companion-clip-v2/track.ts";
@@ -16,6 +18,9 @@ interface StageOptions {
   getFrame(): { host: ValueInputs & CaptureInputs & { base?(): { hips?: Vec3; hipsHeightRatio?: number } }; total: number } | undefined;
   asset(): StudioAsset | undefined;
   active(): void;
+  humanoid?(): NormalizedHumanoid<{ quaternion: { toArray(): number[] } }> | undefined;
+  vrm0?(): boolean;
+  hipsWorld?(): [number, number, number] | undefined;
 }
 /** Uses the playback host and the engine's own cue sampler; no parallel coordinate model. */
 export function createStudioStageAuthoring(options: StageOptions) {
@@ -60,8 +65,32 @@ export function createStudioStageAuthoring(options: StageOptions) {
     else options.transform.detach();
     options.active();
   }
+  function hipsPosition(): [number, number, number] | undefined {
+    const world = options.hipsWorld?.(), base = options.getFrame()?.host.base?.();
+    if (!world || !base?.hips) return;
+    const ratio = base.hipsHeightRatio ?? 1;
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    return world.map((value, i) => (value - base.hips![i]!) / ratio) as [number, number, number];
+  }
   return {
     set,
+    hipsPosition,
+    boneNames: HUMANOID_BONES,
+    boneQuaternion: localBoneQuaternion,
+    humanoidPose(): HumanoidPose {
+      const pose: HumanoidPose = {};
+      for (const [name, node] of discoverHumanoidBones(options.humanoid?.())) {
+        pose[name] = normalizedBoneRotation(node.quaternion.toArray(), options.vrm0?.());
+      }
+      return pose;
+    },
+    boneEdit(bone: string, translated = false): BoneGizmoEdit | undefined {
+      const node = discoverHumanoidBones(options.humanoid?.()).get(bone);
+      if (!node) return;
+      const rotation = normalizedBoneRotation(node.quaternion.toArray(), options.vrm0?.());
+      const position = bone === "hips" && translated ? hipsPosition() : undefined;
+      return { bone, rotation, ...(position ? { position } : {}) };
+    },
     enabled: () => binding !== null,
     drag(value: boolean) { dragging = value; if (value) start = options.mesh.position.toArray() as unknown as Vec3; },
     basis(next: GizmoBinding): GizmoTransform | undefined {

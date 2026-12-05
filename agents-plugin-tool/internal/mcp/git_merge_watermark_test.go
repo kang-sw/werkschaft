@@ -13,9 +13,33 @@ import (
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
+type watermarkTemplate struct {
+	root     string
+	frontier string
+}
+
 func watermarkFixture(t *testing.T, target string) (root, branch, frontier string) {
 	t.Helper()
+	branch = "impl/" + target + "/watermark"
+	if envKey, ok := testGitEnvKey("watermarkFixture:" + target); ok {
+		tpl := cachedTestFixture(t, envKey, func(t *testing.T) watermarkTemplate {
+			tplRoot := newTestTemplateDir(t, "ws-mcp-watermark-tpl-")
+			initGitRepoAt(t, tplRoot)
+			tplFrontier := seedWatermarkFixtureRepo(t, tplRoot, target, branch)
+			return watermarkTemplate{root: tplRoot, frontier: tplFrontier}
+		})
+		root = t.TempDir()
+		copyTestTree(t, tpl.root, root)
+		refreshCopiedGitIndex(t, root)
+		return root, branch, tpl.frontier
+	}
 	root = initGitRepo(t)
+	frontier = seedWatermarkFixtureRepo(t, root, target, branch)
+	return root, branch, frontier
+}
+
+func seedWatermarkFixtureRepo(t *testing.T, root, target, branch string) (frontier string) {
+	t.Helper()
 	runGit(t, root, "switch", "-C", target)
 	mustWrite(t, root, "AGENTS.md", "### Review Policy\nreview-track: "+target+"\n")
 	mustWrite(t, root, "base.txt", "base\n")
@@ -28,13 +52,12 @@ func watermarkFixture(t *testing.T, target string) (root, branch, frontier strin
 	runGit(t, root, "add", "ai-docs/.review-ledger.md")
 	runGit(t, root, "commit", "-m", "ledger baseline")
 	reviewNudgeMergeCommit(t, root, target, "landed-feature", "feature.txt", "one\ntwo\n")
-	branch = "impl/" + target + "/watermark"
 	runGit(t, root, "switch", "-c", branch)
 	mustWrite(t, root, "candidate.txt", "candidate\n")
 	runGit(t, root, "add", "candidate.txt")
 	runGit(t, root, "commit", "-m", "candidate")
 	mustWrite(t, root, "ai-docs/_review.local.md", "## Checkpoint Nudge\nmerges: 1\nlines: 5000\n")
-	return
+	return frontier
 }
 
 func watermarkLookup(mode string) wsreview.PolicyLookup {
@@ -47,6 +70,7 @@ func watermarkMerge(t *testing.T, root, branch string, ack implMergeAcknowledgem
 }
 
 func TestWatermarkMergeBoundariesAndModes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, mode, file string
 		blocked          bool
@@ -60,6 +84,7 @@ func TestWatermarkMergeBoundariesAndModes(t *testing.T) {
 		{"off", "off", "merges: 1\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, branch, frontier := watermarkFixture(t, "develop")
 			mustWrite(t, root, "ai-docs/_review.local.md", "## Checkpoint Nudge\n"+tc.file)
 			source := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch)))
@@ -95,8 +120,10 @@ func TestWatermarkMergeBoundariesAndModes(t *testing.T) {
 }
 
 func TestWatermarkMergeUsesCommittedTargetLedger(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"stale checkout", "uncommitted stamp", "missing target ledger", "non-track"} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			root, branch, _ := watermarkFixture(t, "develop")
 			target := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "develop")))
 			switch state {
@@ -137,9 +164,11 @@ func TestWatermarkMergeUsesCommittedTargetLedger(t *testing.T) {
 }
 
 func TestWatermarkOverrideStrictValidation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"require", "nudge", "non-track"} {
 		for _, kind := range []string{"missing reason", "blank reason", "missing pins", "source moved", "target moved"} {
 			t.Run(mode+"/"+kind, func(t *testing.T) {
+				t.Parallel()
 				root, branch, _ := watermarkFixture(t, "develop")
 				source := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch)))
 				target := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "develop")))
@@ -174,8 +203,10 @@ func TestWatermarkOverrideStrictValidation(t *testing.T) {
 }
 
 func TestWatermarkOverrideAuditAndUnused(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"require", "nudge"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root, branch, _ := watermarkFixture(t, "develop")
 			source := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch)))
 			target := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "develop")))
@@ -202,6 +233,7 @@ func TestWatermarkOverrideAuditAndUnused(t *testing.T) {
 }
 
 func TestWatermarkAndReleaseOverridesAreIndependent(t *testing.T) {
+	t.Parallel()
 	root, branch, _ := watermarkFixture(t, "main")
 	source := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch)))
 	target := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "main")))
@@ -251,6 +283,7 @@ func TestWatermarkMCPMergeStructuredRefusal(t *testing.T) {
 // A caller without layered policy still gets require mode inside the merge
 // inspection. MCP authentication is independently required before this path.
 func TestWatermarkNilPolicyLookupRequiresReview(t *testing.T) {
+	t.Parallel()
 	root, branch, _ := watermarkFixture(t, "develop")
 	r, err := watermarkMerge(t, root, branch, implMergeAcknowledgement{}, nil)
 	if err != nil || r.Status != "policy_blocked" {

@@ -42,7 +42,7 @@ const probe = () => {
 };
 const frameOf = async tab => (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
 const diag = tab => tab.evaluate(() => WsSceneryManager.getDiagnostics());
-const frames = tab => tab.evaluate(() => +document.querySelector('.gl-scenery-canvas').dataset.sceneryFrames);
+const frames = tab => tab.evaluate(() => +document.querySelector('.gl-scenery-canvas')?.__wsSceneryStats?.frames || 0);
 async function paint(tab) {
   await tab.evaluate(() => new Promise(resolve => window.__nativeRaf(() => window.__nativeRaf(() => setTimeout(resolve,0)))));
 }
@@ -58,7 +58,7 @@ async function quiet(tab, label) {
 async function live(tab) {
   await tab.waitForFunction(() => window.WsSceneryManager?.getDiagnostics().active);
   const n = await frames(tab);
-  await tab.waitForFunction(n => +document.querySelector('.gl-scenery-canvas').dataset.sceneryFrames > n, n);
+  await tab.waitForFunction(n => (+document.querySelector('.gl-scenery-canvas')?.__wsSceneryStats?.frames || 0) > n, n);
 }
 async function showLauncher(page) {
   await page.waitForFunction(() => !!window.WsCards?.gallery?.());
@@ -285,7 +285,7 @@ async function fallback(page, selector='#bgal .gal-plus') {
     await local.goto(standaloneBase+'/s/livesession');
     assert.equal(await local.locator('html[data-frame], html[data-shell]').count(),0);
     await showLauncher(local);
-    await local.waitForFunction(() => +document.querySelector('#bgal .gal-plus canvas')?.dataset.sceneryFrames>=3);
+    await local.waitForFunction(() => (+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames || 0) >= 3);
     assert.equal(await local.locator('#ws-scenery-portal').count(),0);
     const localCanvas=await local.locator('#bgal .gal-plus canvas').elementHandle();
     assert.ok(await local.evaluate(() => window.__sc.ticks>0 && window.__sc.draws>0));

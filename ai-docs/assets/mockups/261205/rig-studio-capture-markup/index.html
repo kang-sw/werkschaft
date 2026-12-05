@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rig Studio — Snapshot Markup</title>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="app" id="app">
+  <svg class="defs" aria-hidden="true"><defs><g id="fig"></g></defs></svg>
+
+  <header class="top">
+    <button class="btn" data-pop="pack" title="팩 전환">AvatarSample M2 ▾</button>
+    <span class="ctx">coffee · clip/v2</span>
+    <span class="sp"></span>
+    <button class="ib" data-act="undo" title="실행 취소 (Ctrl+Z)">↶</button>
+    <button class="ib" data-act="redo" title="다시 실행 (Ctrl+Shift+Z)">↷</button>
+    <button class="ib" data-act="theme" id="themeBtn" title="테마 전환 (다크/라이트)">◐</button>
+    <span class="save" id="saveSt" data-s="ok">저장됨</span>
+    <button class="ib on" data-act="ai" id="aiBtn" title="AI 채팅 패널 접기/펼치기">✦</button>
+  </header>
+
+  <div class="body" id="body">
+    <aside class="rail" id="rail">
+      <div class="rail-h">클립</div>
+      <div class="clips" id="clipList"></div>
+      <button class="btn wide" data-act="newClip">＋ 새 v2 클립</button>
+      <button class="sec-h" data-act="lib" id="libBtn"><span id="libCar">▸</span> 표준 라이브러리</button>
+      <div class="lib" id="libList" hidden></div>
+      <div class="sp"></div>
+    </aside>
+
+    <main class="rs-center">
+      <div class="rs-vp-row">
+        <section id="vp">
+          <div class="vp-bar" id="vpBar">
+            <button class="btn" data-pop="camera" id="camBtn" title="카메라 시점"><svg class="ic" viewBox="0 0 14 14"><path d="M1.5 4.5h2l1-1.5h3l1 1.5h2v6h-9z"/><circle cx="7" cy="7.5" r="2"/></svg><span class="lbl" id="camLbl">전신</span> ▾</button>
+            <div class="seg" title="변환 도구">
+              <button data-act="tool" data-v="rot" class="on" title="회전 (E)">회전 <kbd>E</kbd></button>
+              <button data-act="tool" data-v="mov" title="이동 (W)">이동 <kbd>W</kbd></button>
+            </div>
+            <button class="btn" data-act="space" id="spaceBtn" title="좌표계 전환: 로컬 ↔ 월드">로컬</button>
+            <span class="sp"></span>
+            <button class="btn" data-pop="pose" title="포즈 도구"><svg class="ic" viewBox="0 0 14 14"><circle cx="7" cy="2.8" r="1.5"/><path d="M7 4.5v4M3.5 6l3.5-1 3.5 1M7 8.5l-2 4M7 8.5l2 4"/></svg><span class="lbl">포즈</span> ▾</button>
+            <button class="btn" data-pop="view" id="viewBtn" title="보기 · 씬 · 오버레이"><svg class="ic" viewBox="0 0 14 14"><path d="M1 7s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z"/><circle cx="7" cy="7" r="1.8"/></svg><span class="lbl">보기</span> ▾</button>
+            <span class="sp"></span>
+            <div class="split" title="4분할 이미지를 채팅에 첨부">
+              <button class="btn" data-act="stage4">▦ <span class="lbl">4분할</span></button>
+              <button class="btn chev" data-pop="split" title="4분할 옵션">▾</button>
+            </div>
+            <button class="btn" data-act="markup" title="고정 4-View에 마킹"><span>▧✎</span><span class="lbl">마킹</span></button>
+            <button class="btn tog" data-act="insp" id="inspBtn" title="인스펙터 열기/닫기 (I)">▤ <span class="lbl">인스펙터</span></button>
+          </div>
+          <div class="stage-wrap" id="stageWrap">
+            <div id="markup" hidden>
+              <div class="markup-actions"><span>마킹 모드 · 4-View 고정</span><button class="ib" data-act="zoomOut" title="축소 (-)" aria-label="축소">−</button><button class="ib" data-act="zoomIn" title="확대 (+)" aria-label="확대">+</button><button class="btn accent zoom-reset" id="zoomReset" data-act="zoomReset" title="원래 줌(100%)으로 돌아가기 · 단축키 0" hidden>100% ↺</button><button class="btn" data-act="cancelMarkup">취소</button><button class="btn accent" data-act="attachMarkup" id="attachMarkup">첨부 ↵</button></div>
+              <div class="markup-tools" role="toolbar" aria-label="마킹 도구">
+                <button class="ib on" data-act="inkTool" data-v="pencil" title="연필 (P / B)" aria-pressed="true">✎</button>
+                <div class="swatches" aria-label="펜 색상">
+                  <button data-act="inkColor" data-v="#18181b" style="--swatch:#18181b" title="검정" aria-label="검정"></button>
+                  <button class="on" data-act="inkColor" data-v="#ef4444" style="--swatch:#ef4444" title="빨강" aria-label="빨강" aria-pressed="true"></button>
+                  <button data-act="inkColor" data-v="#22c55e" style="--swatch:#22c55e" title="초록" aria-label="초록"></button>
+                  <button data-act="inkColor" data-v="#3b82f6" style="--swatch:#3b82f6" title="파랑" aria-label="파랑"></button>
+                </div>
+                <button class="ib" data-act="inkTool" data-v="eraser" title="지우개 (E)" aria-label="지우개">▱</button>
+                <button class="ib" data-act="inkUndo" title="실행 취소 (Ctrl/Cmd+Z)">↶</button>
+                <button class="ib" data-act="inkClear" title="모든 마킹 지우기" aria-label="전체 지우기">⌫</button>
+              </div>
+              <div id="markupStage"><div class="sheet"><canvas id="snapshot" width="1024" height="1024"></canvas><canvas id="ink" width="1024" height="1024" aria-label="고정 캡처 위에 그리기"></canvas></div></div>
+              <div class="markup-help" id="markupHelp" role="status">P 연필 · E 지우개 · ⌘/Ctrl Z 취소 · Enter 첨부 · Esc 닫기 · 휠/핀치 확대 · Space+드래그 이동 · 0 원래 크기</div>
+            </div>
+            <svg id="stage"  viewBox="0 0 600 400" preserveAspectRatio="xMidYMid meet"></svg>
+            <div class="frame" id="frame"></div>
+            <div class="pip" id="pip"><svg viewBox="200 60 200 133"><use href="#fig"/></svg><i>PiP</i></div>
+            <div class="vp-hint">좌클릭 회전 · 휠 줌 · 선택 본에 기즈모</div>
+          </div>
+        </section>
+
+        <aside class="insp" id="inspector">
+          <div class="insp-in">
+            <div class="insp-sec">
+              <div class="sec-t">선택 본 / 소품</div>
+              <select class="field" id="boneSel"></select>
+              <div class="xyz" id="xyz"></div>
+              <div class="row-sw"><span>Auto-Key</span><button class="sw on" data-act="autokey" id="autoKey" role="switch" aria-checked="true"></button></div>
+            </div>
+            <div class="insp-sec" id="kfSec">
+              <div class="sec-t"><span id="kfTitle">선택 키프레임</span><span class="badge" id="lockBadge">열림</span></div>
+              <div class="kf-empty" id="kfEmpty">타임라인에서 키프레임을 선택하세요.</div>
+              <div id="kfBody" hidden>
+                <div class="kf-nav">
+                  <button class="ib" data-act="kfPrev" title="이전 키">‹</button>
+                  <label class="num"><input type="number" id="kfT" step="0.01" min="0"><u>s</u></label>
+                  <button class="ib" data-act="kfNext" title="다음 키">›</button>
+                </div>
+                <select class="field" id="kfEase">
+                  <option value="linear">선형</option>
+                  <option value="in">서서히 시작</option>
+                  <option value="out">서서히 종료</option>
+                  <option value="inout">서서히 시작/종료</option>
+                </select>
+                <div class="kf-acts">
+                  <button class="btn" data-act="kfDup" title="키 복제">복제</button>
+                  <button class="btn" data-act="kfLoop" title="루프 경계에 값 맞추기">루프 맞추기</button>
+                  <button class="ib danger" data-act="kfDel" title="키 삭제"><svg class="ic" viewBox="0 0 14 14"><path d="M2.5 4h9M5.5 4V2.5h3V4M3.8 4l.5 8h5.4l.5-8M6 6v4M8 6v4"/></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <section id="studioDrawer">
+        <div class="tl-head" id="tlHead">
+          <div class="seg" id="modeTabs">
+            <button data-act="mode" data-mode="timeline" class="on">타임라인</button>
+            <button data-act="mode" data-mode="calib">캘리브레이션</button>
+            <button data-act="mode" data-mode="sm">상태 머신</button>
+          </div>
+          <span class="sp"></span>
+          <div class="play">
+            <button class="ib primary" data-act="play" id="playBtn" title="재생/정지 (Space)">▶</button>
+            <button class="ib on" data-act="loop" id="loopBtn" title="반복">↻</button>
+            <span class="time" id="timeLbl">1.14 / 3.35s</span>
+            <button class="btn" data-pop="speed" id="speedBtn" title="재생 속도">1.0× ▾</button>
+          </div>
+          <span class="sp"></span>
+          <button class="btn accent" data-act="addKey" id="addKeyBtn" title="현재 시간에 키 추가 (K)">＋ <span class="lbl">키</span> <kbd>K</kbd></button>
+          <button class="btn tog" data-act="lock" id="lockBtn" title="클립 잠금"><svg class="ic" viewBox="0 0 14 14"><rect x="2.5" y="6" width="9" height="6" rx="1.5"/><path d="M4.5 6V4.5a2.5 2.5 0 015 0V6"/></svg><span class="lbl">잠금</span></button>
+          <button class="ib" data-pop="more" title="더 보기">⋯</button>
+        </div>
+        <div class="tl-body" id="tlBody"></div>
+      </section>
+    </main>
+
+    <aside class="chat" id="chat">
+      <div class="rail-h">AI 스튜디오 <span class="ctxchip" title="현재 팩·클립·선택 정보가 대화에 포함됩니다"><svg class="ic" viewBox="0 0 14 14"><path d="M5 2.5a2 2 0 00-2 2 2 2 0 00-1 3.5 2 2 0 002 2.5 2 2 0 004 0 2 2 0 002-2.5 2 2 0 00-1-3.5 2 2 0 00-2-2A2 2 0 007 3.5 2 2 0 005 2.5zM7 3.5v8"/></svg> 스튜디오 컨텍스트</span></div>
+      <div class="msgs" id="msgs">
+        <div class="msg ai">커피 컵을 드는 동작이네요. 3.35초 구간에서 어디를 다듬을까요?</div>
+      </div>
+      <div class="composer">
+        <div class="attach" id="attach" hidden></div>
+        <textarea id="cin" rows="2" placeholder="메시지 입력 · Enter 전송"></textarea>
+        <div class="c-row"><span class="hint" id="cHint">첨부 없음</span><span class="sp"></span><button class="btn accent" data-act="send">보내기</button></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div id="popLayer">
+  <div class="pop" id="pop-pack" hidden>
+    <div class="pop-t">팩</div>
+    <button class="mi" data-act="packSw">AvatarSample M2 <em>현재</em></button>
+    <button class="mi" data-act="packSw">AvatarSample M1</button>
+    <div class="div"></div>
+    <button class="mi" data-act="toast" data-m="팩을 포크했습니다">포크</button>
+    <button class="mi" data-act="toast" data-m="내보내기 준비 중…">내보내기</button>
+    <button class="mi" data-act="toast" data-m="VRM 파일 선택…">VRM 가져오기</button>
+  </div>
+  <div class="pop" id="pop-camera" hidden>
+    <button class="mi" data-act="cam" data-v="full">전신</button>
+    <button class="mi" data-act="cam" data-v="upper">상반신</button>
+    <button class="mi" data-act="cam" data-v="face">얼굴</button>
+    <button class="mi" data-act="cam" data-v="lh">왼손</button>
+    <button class="mi" data-act="cam" data-v="rh">오른손</button>
+    <div class="div"></div>
+    <button class="mi" data-act="cam" data-v="full">카메라 초기화 <kbd>R</kbd></button>
+  </div>
+  <div class="pop" id="pop-pose" hidden>
+    <button class="mi" data-act="toast" data-m="포즈를 초기화했습니다">포즈 초기화</button>
+    <button class="mi" data-act="toast" data-m="좌우 반전 적용">좌우 반전 L↔R</button>
+    <div class="div"></div>
+    <button class="mi" data-act="toast" data-m="포즈 복사됨">포즈 복사</button>
+    <button class="mi" data-act="toast" data-m="포즈 붙여넣음">포즈 붙여넣기</button>
+  </div>
+  <div class="pop wide" id="pop-view" hidden>
+    <div class="pop-t">씬</div>
+    <div class="row-sw"><span>바닥 그리드</span><button class="sw on" data-act="opt" data-k="grid" role="switch" aria-checked="true"></button></div>
+    <div class="row-sw"><span>55본 조인트 점</span><button class="sw" data-act="opt" data-k="bones" role="switch" aria-checked="false"></button></div>
+    <div class="pop-t">기즈모 표시</div>
+    <div class="chips" id="gizChips">
+      <button class="chip on" data-act="giz" data-k="ik">손 IK</button>
+      <button class="chip on" data-act="giz" data-k="pole">폴</button>
+      <button class="chip on" data-act="giz" data-k="look">시선</button>
+      <button class="chip on" data-act="giz" data-k="prop">소품</button>
+    </div>
+    <div class="pop-t">소품 프리뷰</div>
+    <div class="seg full" id="propSeg">
+      <button data-act="prop" data-v="none">없음</button>
+      <button data-act="prop" data-v="laptop" class="on">노트북</button>
+      <button data-act="prop" data-v="phone">스마트폰</button>
+      <button data-act="prop" data-v="both">둘 다</button>
+    </div>
+    <div class="pop-t">프레임 / 미리보기</div>
+    <div class="seg full" id="slotSeg">
+      <button data-act="slot" data-v="220">220</button>
+      <button data-act="slot" data-v="280" class="on">280</button>
+      <button data-act="slot" data-v="360">360</button>
+    </div>
+    <div class="row-sw"><span>PiP 미리보기</span><button class="sw" data-act="opt" data-k="pip" role="switch" aria-checked="false"></button></div>
+  </div>
+  <div class="pop" id="pop-split" hidden>
+    <button class="mi" data-act="stage4" data-v="noprop">소품 숨기고 4분할</button>
+    <button class="mi" data-act="opt" data-k="pip" data-flip="1">미리보기 열기</button>
+  </div>
+  <div class="pop" id="pop-speed" hidden>
+    <button class="mi" data-act="speed" data-v="0.25">0.25×</button>
+    <button class="mi" data-act="speed" data-v="0.5">0.5×</button>
+    <button class="mi" data-act="speed" data-v="1">1.0×</button>
+    <button class="mi" data-act="speed" data-v="2">2.0×</button>
+  </div>
+  <div class="pop" id="pop-more" hidden>
+    <button class="mi" data-act="vis" id="visItem">비공개로 전환</button>
+    <button class="mi" data-act="toast" data-m="액션 메타데이터 편집기를 엽니다">액션 메타데이터</button>
+    <button class="mi" data-act="toast" data-m="JSON 소스 보기">JSON 소스 보기</button>
+    <button class="mi" data-act="vmode" id="vmodeItem">행 보기로 전환</button>
+    <div class="div"></div>
+    <button class="mi danger" data-act="delClip">클립 삭제</button>
+  </div>
+  <div class="pop" id="pop-clip" hidden>
+    <button class="mi" data-act="clipConv">v2로 변환</button>
+    <button class="mi" data-act="toast" data-m="클립을 복제했습니다">복제</button>
+    <div class="div"></div>
+    <button class="mi danger" data-act="clipDel">삭제</button>
+  </div>
+</div>
+<dialog id="capturePreview"><div class="preview-head"><span>4-View · 1024 × 1024</span><button class="ib" data-act="closePreview" title="미리보기 닫기">✕</button></div><img id="previewImage" alt="첨부된 4-View 원본 이미지"></dialog>
+<div id="toast"  class="toast" hidden></div>
+
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

@@ -74,6 +74,7 @@ func runTestMain(m *testing.M) int {
 	}
 	defer os.RemoveAll(configHome)
 	_ = os.Setenv("WS_CONFIG_HOME", configHome)
+	defer cleanupTestTemplates()
 	return m.Run()
 }
 
@@ -579,6 +580,22 @@ func snapshotTreeForTest(t *testing.T, root string) map[string]string {
 }
 
 func initGit(t *testing.T, root string) {
+	t.Helper()
+	if !testTreeExists(filepath.Join(root, ".git")) {
+		if envKey, ok := testGitEnvKey("initGit"); ok {
+			tplDir := cachedTestFixture(t, envKey, func(t *testing.T) string {
+				dir := newTestTemplateDir(t, "ws-mcp-git-init-")
+				initGitDirect(t, dir)
+				return dir
+			})
+			copyTestTree(t, filepath.Join(tplDir, ".git"), filepath.Join(root, ".git"))
+			return
+		}
+	}
+	initGitDirect(t, root)
+}
+
+func initGitDirect(t *testing.T, root string) {
 	t.Helper()
 	cmd := exec.Command("git", "init")
 	cmd.Dir = root

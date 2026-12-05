@@ -20,6 +20,7 @@ type SessionDirectoryEntry struct {
 	IsRoot         bool         `json:"is_root,omitempty"`
 	IsPlainFolder  bool         `json:"is_plain_folder,omitempty"`
 	SessionReplyID string       `json:"session_reply_id"`
+	RemoteWakeable bool         `json:"remote_wakeable"`
 	SessionLabel   string       `json:"session_label"`
 	DirName        string       `json:"dir_name"`
 	BranchName     string       `json:"branch_name"`

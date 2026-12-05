@@ -421,6 +421,9 @@ function buildComposerFixture() {
   const popSrc = readAssetSource('wsdashboard', 'dashboard-icapsule-pop.js');
   vm.runInContext(popSrc, ctx);
 
+  // Delivery rows use the shared spinner builder from this sibling fragment.
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-animation.js'), ctx);
+
   // Load images + textrefs + delivery + restore + actions click block
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-images.js'), ctx);
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-textrefs.js'), ctx);

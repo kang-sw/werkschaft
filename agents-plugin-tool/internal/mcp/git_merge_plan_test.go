@@ -192,6 +192,7 @@ func TestGitMergePlanSerialIntegrationAndBatches(t *testing.T) {
 		branches = append(branches, name)
 	}
 	f.git("switch", "-q", "develop")
+	var firstBatch mergePlanResult
 	for _, n := range []int{10, 32} {
 		before := f.snapshot()
 		plan := f.plan(mergePlanRequest{branches: branches[:n], overlaps: true})
@@ -204,8 +205,10 @@ func TestGitMergePlanSerialIntegrationAndBatches(t *testing.T) {
 			t.Fatalf("%d branches: %+v (%d lines)", n, plan, lines)
 		}
 		t.Logf("%d branches: %d merge-tree calls, %d ms, %d text lines, 0 changed repository files", n, plan.Diagnostics.MergeTreeCalls, plan.Diagnostics.ElapsedMS, lines)
+		if n == 32 {
+			firstBatch = plan
+		}
 	}
-	firstBatch := f.plan(mergePlanRequest{branches: branches[:32]})
 	for _, branch := range firstBatch.Plan.CleanWave {
 		f.git("-c", "merge.directoryRenames=false", "merge", "-q", "--no-ff", branch)
 	}

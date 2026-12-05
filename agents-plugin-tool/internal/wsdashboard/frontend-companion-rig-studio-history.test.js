@@ -203,6 +203,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
   }
   class Box3 {
     constructor() { this.min = new Vector3(0, 0, 0); this.max = new Vector3(0, 1.6, 0); }
+    setFromObject() { return this; }
     isEmpty() { return false; }
     union() { return this; }
   }
@@ -235,6 +236,9 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
   const fakeRuntime = {
     THREE: {
       LoopOnce: 2200, LoopRepeat: 2201, Vector3, Vector2, Object3D, Scene: Object3D, Group: Object3D, Box3,
+      GridHelper: class extends Object3D {
+        constructor() { super(); this.material = { dispose() {} }; this.geometry = { dispose() {} }; }
+      },
       PerspectiveCamera: class extends Object3D { constructor() { super(); this.fov = 26; this.aspect = 1; } updateProjectionMatrix() {} },
       WebGLRenderer: class {
         constructor(o) { webglOpts = o; this.shadowMap = {}; }
@@ -354,6 +358,23 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
 
   await stage.loadVrm("model.vrm");
   assert.equal(webglOpts?.powerPreference, "high-performance");
+  assert.equal(stage.isGridVisible(), true);
+  stage.setGridVisible(false);
+  assert.equal(stage.getDebugState().gridVisible, false);
+  stage.setTheme("light");
+  stage.setGridVisible(true);
+  const points = stage.getHumanoidFramingPoints();
+  assert.deepEqual(Array.from(points.head), [0, 1.48, 0]);
+  assert.deepEqual(Array.from(points.min), [0, 0, 0]);
+  assert.equal(points.leftHand, undefined, "optional missing bones are omitted");
+  stage.setCameraView({ preset: "face", position: [0.123456, 1.6, 2.1], target: [0, 1.5, 0] });
+  const cameraState = JSON.parse(JSON.stringify(stage.getCameraState()));
+  assert.deepEqual(cameraState, { preset: "face", position: [0.1235, 1.6, 2.1], target: [0, 1.5, 0] });
+  stage.setCameraView({ position: [NaN, 0, 0], target: [0, 0, 0] });
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getCameraState())), cameraState);
+  stage.resetCamera();
+  assert.equal(stage.getCameraState().preset, "reset");
+
 
   assert.equal(rafQueue.length, 1);
   nowMs += 16;
@@ -388,7 +409,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
   assert.equal(maxConcurrentRaf, 1);
   assert.equal(vpRectCalls, rectCallsBeforePlay);
   assert.equal(svgReplaceCalls, 0);
-  assert.equal(svgChildren.length, 3);
+  assert.equal(svgChildren.length, 0, "main viewport creates no safe-frame guide nodes");
 
   stage.setPlaying(false, "clip");
   while (rafQueue.length > 0) {

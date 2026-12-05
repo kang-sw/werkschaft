@@ -758,11 +758,12 @@ func (d *Daemon) companionRing(sessionID string) []wslive.RingRecord {
 }
 
 // Built-in VRM director vocabulary: IDs the pure-VRM adapter renders directly.
+// Unpolished stock arm clips are opt-in through exposed pack actions.
 // Glass-knock reactions (companionClickOnlyGestures) answer real clicks only.
 var (
 	companionTimingID       = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 	companionVrmExpressions = []string{"idle", "idle_doze", "focused", "half_lid", "oo", "cry", "happy", "wink", "merong", "startled", "annoyed"}
-	companionVrmGestures    = []string{"wave", "point", "headrub", "cup_hands", "coffee", "perched", "dangle", "phone_buzz", "phone_pickup", "phone_typing", "phone_putdown", "phone_merong_facedown"}
+	companionVrmGestures    = []string{"cup_hands", "perched", "dangle", "phone_buzz", "phone_pickup", "phone_typing", "phone_putdown", "phone_merong_facedown"}
 	companionVrmProps       = []string{"smartphone", "drone", "coffee", "mail"}
 )
 

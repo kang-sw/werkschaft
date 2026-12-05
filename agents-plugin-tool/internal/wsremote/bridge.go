@@ -448,6 +448,7 @@ func (b *Bridge) ListSessions() []SessionDirectoryEntry {
 				entry.UpdatedAt = binding.UpdatedAt
 			}
 		}
+		entry.RemoteWakeable = entry.RemoteWakeable && entry.BindingMode == RemoteBound
 		if turn, ok := b.turns[entry.SessionReplyID]; ok {
 			entry.TurnState = turn
 		}

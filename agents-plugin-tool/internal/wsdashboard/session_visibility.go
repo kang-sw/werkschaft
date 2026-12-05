@@ -94,7 +94,7 @@ func DeriveSessionLifecycle(reg Registration, hidden bool, now time.Time) Sessio
 		return SessionActiveOn
 	}
 	switch reg.HostExitReason {
-	case "stop", "killed":
+	case "stop", "killed", "idle_timeout":
 		return SessionAsleep
 	case "":
 		// A hosted lead can have no process before its first launch.

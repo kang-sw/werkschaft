@@ -367,7 +367,8 @@ async function sceneryAcceptance(browser, done) {
     } else {
       const portal = tab.locator('#ws-scenery-portal'), canvas = portal.locator('canvas');
       await portal.waitFor({state:'visible'});
-      await tab.waitForFunction(() => +document.querySelector('#ws-scenery-portal canvas')?.dataset.sceneryFrames >= 1);
+      await tab.waitForFunction(() => +document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.frames >= 1);
+      assert.equal(await canvas.getAttribute('data-scenery-frames'), null, 'frame attribute must be absent');
       assert.equal(await tab.evaluate(() => window.__contexts), 1);
       assert.equal(await page.evaluate(() => window.__contexts), 0, 'framed sessions create no context');
       assert.equal(await page.locator('.gal-plus canvas').count(), 0);
@@ -376,7 +377,7 @@ async function sceneryAcceptance(browser, done) {
         return r.width > 0 && r.height > 0 && s.color !== s.backgroundColor && s.opacity !== '0';
       }), 'readable shell surfaces in '+mode);
       if (mode !== 'reduced') {
-        await tab.waitForFunction(() => +document.querySelector('#ws-scenery-portal canvas').dataset.sceneryFrames >= 3);
+        await tab.waitForFunction(() => +document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.frames >= 3);
         assert.ok((await canvas.screenshot()).length > 10000, 'nonblank rendered scenery');
         const before = await canvas.getAttribute('data-scenery-seed');
         await portal.locator('.gl-scenery-reseed').click();

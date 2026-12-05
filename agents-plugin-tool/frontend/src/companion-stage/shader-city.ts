@@ -1,3 +1,4 @@
+import { TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS, STAGE_WEATHER_UNIFORMS, STAGE_WEATHER_HELPERS } from "./sky-adapter.ts";
 import { GL3_COMMON_HEADER, GL3_FRAG_HELPERS } from "./shader-common.ts";
 
 export const CITY_CAM_GLSL = [
@@ -6,7 +7,7 @@ export const CITY_CAM_GLSL = [
   ""
 ].join("\n");
 
-export const CITY_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + CITY_CAM_GLSL + [
+export const CITY_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + CITY_CAM_GLSL + [
   "out vec4 outColor;",
   "const float ZNEAR = 0.4;",
   "const float ZFAR = 220.0;",
@@ -19,14 +20,11 @@ export const CITY_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + CITY_CAM_GL
   "  float night = uMisc.y;",
   "  vec3 cityGlow = mix(vec3(0.08, 0.09, 0.12), vec3(0.20, 0.12, 0.22), night) + uGlow * 0.25;",
   "  if (rd.y >= 0.0) {",
-  "    vec3 col = skyCol(rd) + vec3(0.75, 0.82, 1.0) * starField(rd) * uMisc.x * 0.85;",
-  "    vec4 cl = skyClouds(ro, rd, 48.0, 0.56);",
-  "    col += sunMoon(rd) * (1.0 - cl.a);",
-  "    col = mix(col, cl.rgb + cityGlow * 0.30 * night, cl.a * 0.78);",
+  "    vec3 col = sampleStageSkyLinear(rd);",
   "    // warm urban light dome rising above the horizon",
   "    col += cityGlow * exp(-rd.y * 7.5) * mix(0.18, 0.92, night);",
   "    gl_FragDepth = 0.99999;",
-  "    outColor = finish(col);",
+  "    outColor = finish(stageWeather(col, 0.0));",
   "  } else {",
   "    float t = min(ZFAR - 1.0, ro.y / max(-rd.y, 1e-4));",
   "    vec3 p = ro + rd * t;",
@@ -34,7 +32,7 @@ export const CITY_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + CITY_CAM_GL
   "    float riverMask = 1.0 - ss(5.6, 6.4, abs(p.x));",
   "    float curb = ss(6.8, 6.2, abs(p.x)) * ss(5.5, 6.1, abs(p.x));",
   "    vec3 rDir = normalize(vec3(rd.x, abs(rd.y), rd.z));",
-  "    vec3 skyR = skyCol(rDir) + cityGlow * exp(-rDir.y * 5.0) * mix(0.15, 0.8, night);",
+  "    vec3 skyR = sampleStageSkyLinear(rDir) + cityGlow * exp(-rDir.y * 5.0) * mix(0.15, 0.8, night);",
   "    // subtle water ripples & reflected skyscraper shimmer in the central boulevard/river",
   "    float rip = sin(p.z * 2.2 - uTime * 2.4 + vn(p.xz * 0.9) * 5.0) * 0.5 + 0.5;",
   "    float shimmer = ss(0.46, 0.94, vn(vec2(p.x * 1.15, p.z * 0.16 + rip * 0.35))) * mix(0.22, 1.0, night);",
@@ -43,16 +41,16 @@ export const CITY_BASE_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + CITY_CAM_GL
   "    vec3 river = mix(vec3(0.012, 0.018, 0.032), skyR * 0.78, fres) + shimmerCol * shimmer * 0.44 * (0.5 + 0.5 * rip);",
   "    // street grid & dashed lane lines",
   "    float roadGrid = ss(0.06, 0.0, abs(fract(p.x * 0.14) - 0.5)) + ss(0.05, 0.0, abs(fract(p.z * 0.08) - 0.5));",
-  "    vec3 street = vec3(0.025, 0.028, 0.036) * (uAmb * 1.1 + 0.35) + skyR * 0.14 * fres;",
+  "    vec3 street = stageSurface(vec3(0.025, 0.028, 0.036), 1.0) * (uAmb * 1.1 + 0.35) + skyR * 0.14 * fres * (1.0 - 0.35 * uWeatherEnv.x);",
   "    street += vec3(0.85, 0.68, 0.35) * roadGrid * 0.08 * (0.4 + 0.6 * night);",
   "    // glowing boulevard edge lamps",
   "    float lampZ = ss(0.16, 0.02, abs(fract(p.z * 0.18) - 0.5));",
   "    vec3 col = mix(street, river, riverMask) + vec3(1.0, 0.74, 0.42) * curb * (0.28 + 0.8 * lampZ) * mix(0.15, 0.9, night);",
-  "    float fog = 1.0 - exp(-t * 0.0085);",
-  "    vec3 hz = haze(rd) + cityGlow * mix(0.20, 0.88, night);",
+  "    float fog = 1.0 - exp(-t * (0.0085 + 0.012 * uAtmosphereExt.x));",
+  "    vec3 hz = stageHaze(rd) + cityGlow * mix(0.20, 0.88, night);",
   "    col = mix(col, hz, fog);",
   "    gl_FragDepth = depthFromVz(rd.z * t + 0.05, ZNEAR, ZFAR);",
-  "    outColor = finish(col);",
+  "    outColor = finish(stageWeather(col, 0.0));",
   "  }",
   "}"
 ].join("\n");
@@ -88,7 +86,7 @@ export const CITY_BLDG_VERT = GL3_COMMON_HEADER + CITY_CAM_GLSL + [
   "}"
 ].join("\n");
 
-export const CITY_BLDG_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
+export const CITY_BLDG_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
   "in vec3 vWorldPos;",
   "in vec3 vLocal;",
   "in vec3 vNormal;",
@@ -113,8 +111,9 @@ export const CITY_BLDG_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
   "  reflDir.y = max(reflDir.y, 0.04);",
   "  float fres = 0.06 + 0.72 * pow(1.0 - max(dot(-rd, n), 0.0), 4.0);",
   "  vec3 skyRefl = skyCol(reflDir) * (vStyle < 1.0 ? 0.85 : 0.40);",
+  "  baseMat = stageSurface(baseMat, max(n.y, 0.0));",
   "  vec3 col = baseMat * (uKeyCol * dif * 1.05 + uAmb * (0.42 + 0.32 * max(n.y, 0.0)));",
-  "  col = mix(col, skyRefl, fres * (1.0 - 0.55 * night));",
+  "  col = mix(col, skyRefl, fres * (1.0 - 0.55 * night) * (1.0 - 0.35 * uWeatherEnv.x));",
   "  // rooftop vs vertical facades",
   "  if (n.y > 0.5) {",
   "    float edge = max(abs(vLocal.x), abs(vLocal.z));",
@@ -164,8 +163,8 @@ export const CITY_BLDG_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
   "  col += vec3(0.24, 0.14, 0.08) * exp(-vWorldPos.y * 0.18) * night * 0.55;",
   "  vec3 cityGlow = mix(vec3(0.08, 0.09, 0.12), vec3(0.20, 0.12, 0.22), night) + uGlow * 0.25;",
   "  float fog = 1.0 - exp(-dist * 0.0085);",
-  "  col = mix(col, haze(rd) + cityGlow * mix(0.20, 0.88, night), fog);",
-  "  outColor = finish(col);",
+  "  col = mix(col, stageHaze(rd) + cityGlow * mix(0.20, 0.88, night), fog);",
+  "  outColor = finish(stageWeather(col, dist));",
   "}"
 ].join("\n");
 

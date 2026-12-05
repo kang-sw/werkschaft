@@ -69,6 +69,7 @@ export interface BlendInstance extends BlendControl {
 
 export interface CompiledClip {
   key: string;
+  reactive: boolean;
   duration: number;
   loop: Loop | null;
   mask: Mask;
@@ -81,12 +82,36 @@ export interface CompiledClip {
 
 export interface Program {
   closure: ClipClosure;
+  reactive: boolean;
   clips: ReadonlyMap<string, CompiledClip>;
   expandedInstances: number;
 }
 
 type Options = Record<string, unknown>;
 const empty: Options = Object.create(null);
+
+function reactiveCue(cue: Cue): boolean {
+  const values = [cue.weight, cue.rotation, cue.aim, cue.arc, cue.via, cue.offset];
+  switch (cue.kind) {
+    case "bone": values.push(cue.angles); break;
+    case "hips": values.push(cue.position); break;
+    case "ik":
+      values.push(cue.target === "pin" ? undefined : cue.target, cue.pole, cue.split);
+      break;
+    case "prop":
+      if (cue.placement.kind === "attach") values.push(cue.placement.position);
+      else if (cue.placement.kind === "world") values.push(cue.placement.point);
+      break;
+    case "look":
+      if (cue.target !== "camera") {
+        if ("yaw" in cue.target) values.push(cue.target.yaw, cue.target.pitch);
+        else values.push(cue.target);
+      }
+      break;
+    case "expr": values.push(cue.amount); break;
+  }
+  return values.some(value => value?.dynamic);
+}
 
 function optionValue(options: Options, name: string): ValueProgram | undefined {
   return Object.hasOwn(options, name) ? compileValue(options[name]) : undefined;
@@ -291,6 +316,7 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
   }
   return {
     key: document.key, duration, loop: bounds(document.loop, duration), mask: document.mask ?? "touched",
+    reactive: [...tracks.values()].some(track => track.some(reactiveCue)) || blends.some(blend => blend.weight?.dynamic),
     mode: document.blend ?? "override", fade: fade(document), tracks, marks, blends,
   };
 }
@@ -318,5 +344,5 @@ export function compileClosure(closure: ClipClosure): Program {
     const children = clips.get(ref)?.blends ?? [];
     return children.reduce((sum, child) => sum + 1 + count(child.ref), 0);
   }
-  return { closure, clips, expandedInstances: count(closure.root) };
+  return { closure, clips, reactive: [...clips.values()].some(clip => clip.reactive), expandedInstances: count(closure.root) };
 }
