@@ -28,7 +28,7 @@ const (
 type StudioHost interface {
 	CompanionStudioStdList() []wsdashboard.CompanionStudioStdClip
 	CompanionStudioStdRead(ref string) ([]byte, error)
-	CompanionStudioUnpack(replyID, ref, targetKey string, overwrite bool) (wsdashboard.CompanionStudioUnpackResult, error)
+	CompanionStudioUnpack(replyID, ref, targetKey, sentinel string, overwrite bool) (wsdashboard.CompanionStudioUnpackResult, error)
 	CompanionStudioInspect(replyID string) (wsdashboard.CompanionStudioInspect, error)
 	CompanionStudioPreview(ctx context.Context, replyID string, cmd wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error)
 }
@@ -72,7 +72,7 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 		return toolTextResponse(id, string(data), nil)
 	case studioUnpackTool:
 		overwrite, _ := args["overwrite"].(bool)
-		value, err = s.studio.CompanionStudioUnpack(replyID, str("ref"), str("target_key"), overwrite)
+		value, err = s.studio.CompanionStudioUnpack(replyID, str("ref"), str("target_key"), str("sentinel"), overwrite)
 	case studioInspectTool:
 		value, err = s.studio.CompanionStudioInspect(replyID)
 	case studioPreviewTool:

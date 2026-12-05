@@ -3,6 +3,8 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,27 +47,27 @@ func TestCompanionStudioStdListAndRead(t *testing.T) {
 
 func TestCompanionStudioToolUnpackBoundPackOnly(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
-	if _, err := f.d.CompanionStudioUnpack("unbound", "std:motion/nod", "", false); err == nil {
+	if _, err := f.d.CompanionStudioUnpack("unbound", "std:motion/nod", "", "", false); err == nil {
 		t.Fatal("unbound unpack")
 	}
 	session := companionStudioBind(t, f)
-	result, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", false)
+	result, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", "", false)
 	if err != nil || result.Key != "nod" || result.Path != "clips-v2/nod.clip2.json" || result.Overwritten || result.PackRev == "" {
 		t.Fatalf("unpack %+v %v", result, err)
 	}
 	if string(f.file(t, companionClipV2File("nod"))) != string(companionClipV2Std()["std:motion/nod"]) {
 		t.Fatal("verbatim bytes")
 	}
-	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", false); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", "", false); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("collision %v", err)
 	}
-	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/missing", "", false); err == nil || strings.Contains(err.Error(), "already exists") {
+	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/missing", "", "", false); err == nil || strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("non-collision refusal masked: %v", err)
 	}
-	if result, err = f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", true); err != nil || !result.Overwritten {
+	if result, err = f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", "", true); err != nil || !result.Overwritten {
 		t.Fatalf("overwrite %+v %v", result, err)
 	}
-	if result, err = f.d.CompanionStudioUnpack(session.ReplyID, "std:hand/phone-grip", "my_grip", false); err != nil || result.Key != "my_grip" {
+	if result, err = f.d.CompanionStudioUnpack(session.ReplyID, "std:hand/phone-grip", "my_grip", "", false); err != nil || result.Key != "my_grip" {
 		t.Fatalf("target key %+v %v", result, err)
 	}
 	var doc struct{ Key string }
@@ -75,7 +77,7 @@ func TestCompanionStudioToolUnpackBoundPackOnly(t *testing.T) {
 	for _, tc := range []struct{ ref, key string }{
 		{"std:motion/missing", ""}, {"../pack.json", ""}, {"std:motion/nod", "../escape"}, {"std:motion/nod", "Bad Key"}, {"std:motion/nod", "idle"},
 	} {
-		if _, err := f.d.CompanionStudioUnpack(session.ReplyID, tc.ref, tc.key, true); err == nil {
+		if _, err := f.d.CompanionStudioUnpack(session.ReplyID, tc.ref, tc.key, "", true); err == nil {
 			t.Fatalf("unpack %+v accepted", tc)
 		}
 	}
@@ -83,6 +85,66 @@ func TestCompanionStudioToolUnpackBoundPackOnly(t *testing.T) {
 	events := companionStudioRecords(t, f.d, 0)
 	if len(events) == 0 || events[len(events)-1].Source != "unpack" || events[len(events)-1].Key != "my_grip" {
 		t.Fatalf("unpack SSE %+v", events)
+	}
+}
+
+func TestCompanionStudioToolUnpackSentinelSeedsAndPreviews(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	session := companionStudioBind(t, f)
+	for _, test := range []struct {
+		sentinel string
+		ref      string
+	}{
+		{sentinel: "laptop_work", ref: "std:motion/laptop_work"},
+		{sentinel: "idle", ref: "std:pose/idle-relaxed"},
+	} {
+		result, err := f.d.CompanionStudioUnpack(session.ReplyID, test.ref, "", test.sentinel, false)
+		if err != nil || result.Key != test.sentinel || result.Path != "clips-v2/"+test.sentinel+".clip2.json" {
+			t.Fatalf("%s result=%+v err=%v", test.sentinel, result, err)
+		}
+		pack := f.pack(t, companionClipTestPack)
+		if _, ok := pack.catalog.v2.sentinels[test.sentinel]; !ok || companionTestHasAction(pack, test.sentinel) {
+			t.Fatalf("%s was not bound as a sentinel", test.sentinel)
+		}
+		preview, err := f.d.CompanionStudioPreview(context.Background(), session.ReplyID, CompanionStudioPreviewCommand{Action: "select", ClipKey: test.sentinel})
+		if err != nil || preview.Connected || preview.Acked {
+			t.Fatalf("%s preview=%+v err=%v", test.sentinel, preview, err)
+		}
+	}
+	plain := newCompanionClipFixture(t, "")
+	plainSession := companionStudioBind(t, plain)
+	if _, err := plain.d.CompanionStudioUnpack(plainSession.ReplyID, "std:motion/laptop_work", "", "", false); err == nil || !strings.Contains(err.Error(), "sentinel keys cannot be unpacked into actions") {
+		t.Fatalf("ordinary sentinel unpack error=%v", err)
+	}
+	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/laptop_work", "other", "laptop_work", false); err == nil || !strings.Contains(err.Error(), "target_key cannot be combined with sentinel") {
+		t.Fatalf("conflicting target_key/sentinel error=%v", err)
+	}
+	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/laptop_work", "", "idle", false); err == nil || !strings.Contains(err.Error(), companionSentinelSeedError) {
+		t.Fatalf("invalid sentinel/ref error=%v", err)
+	}
+}
+
+func TestCompanionStudioToolUnpackSentinelOverwriteOrphan(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	session := companionStudioBind(t, f)
+	if err := os.MkdirAll(filepath.Join(f.dir, companionClipsV2DirName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orphan := []byte(companionTestClipV2("laptop_work", `["expr","happy",0.8]`))
+	path := filepath.Join(f.dir, companionClipsV2DirName, "laptop_work"+companionClipV2Ext)
+	if err := os.WriteFile(path, orphan, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.d.companionPacks.reload(f.opts())
+	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/laptop_work", "", "laptop_work", false); err == nil {
+		t.Fatal("orphan was accepted without overwrite")
+	}
+	result, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/laptop_work", "", "laptop_work", true)
+	if err != nil || !result.Overwritten || result.Key != "laptop_work" || result.Path != "clips-v2/laptop_work.clip2.json" {
+		t.Fatalf("overwrite result=%+v err=%v", result, err)
+	}
+	if got := string(f.file(t, companionClipV2File("laptop_work"))); got != string(companionClipV2Std()["std:motion/laptop_work"]) {
+		t.Fatal("overwrite did not replace orphan bytes")
 	}
 }
 
@@ -113,7 +175,7 @@ func TestCompanionStudioContextSelectionNoneAndDeselect(t *testing.T) {
 	if text = f.d.CompanionStudioContext(session.ReplyID); strings.Contains(text, "Alicia") || !strings.Contains(text, "vrm: (not loaded)") {
 		t.Fatalf("unload kept VRM: %s", text)
 	}
-	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/wave", "", false); err != nil {
+	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/wave", "", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if text = f.d.CompanionStudioContext(session.ReplyID); !strings.Contains(text, "local_clips_v2: wave") {
@@ -134,7 +196,7 @@ func TestCompanionStudioContextSelectionNoneAndDeselect(t *testing.T) {
 func TestCompanionStudioInspectMemoryOnly(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
 	session := companionStudioBind(t, f)
-	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", false); err != nil {
+	if _, err := f.d.CompanionStudioUnpack(session.ReplyID, "std:motion/nod", "", "", false); err != nil {
 		t.Fatal(err)
 	}
 	companionStudioPostContext(t, f, `{"pack_id":"studio","clip_key":"nod","source_kind":"pack","playhead_s":0.25,"vrm":{"name":"m","spec_version":"1.0","bones":["hips"],"expressions":["happy"]}}`)

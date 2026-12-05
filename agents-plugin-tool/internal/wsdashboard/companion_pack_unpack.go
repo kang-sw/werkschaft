@@ -56,8 +56,8 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 		companionWriteError(w, 400, "provide refs or all:true")
 		return
 	}
-	if req.Sentinel != "" && (req.All || len(req.Refs) != 1 || companionSentinelStdSeed[req.Sentinel] != req.Refs[0]) {
-		companionWriteError(w, 400, "sentinel requires its single std seed ref")
+	if req.Sentinel != "" && (req.All || len(req.Refs) != 1 || !companionSentinelSeedValid(req.Sentinel, req.Refs[0])) {
+		companionWriteError(w, 400, companionSentinelSeedError)
 		return
 	}
 	id := r.PathValue("id")
@@ -113,6 +113,8 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 // companionUnpackExistsReason is the refusal for an owned key without overwrite.
 const companionUnpackExistsReason = "existing clips-v2 file or catalog entry; overwrite is false"
 
+const companionSentinelSeedError = "sentinel requires its single std seed ref"
+
 // companionStudioUnpackRef copies one validated embedded ref into the pack. A
 // non-empty targetKey renames the local key; reason reports a refused ref and
 // gone a pack that disappeared mid-transaction.
@@ -128,12 +130,16 @@ var companionSentinelStdSeed = map[string]string{
 	"laptop_work": "std:motion/laptop_work",
 }
 
+func companionSentinelSeedValid(sentinel, ref string) bool {
+	return companionSentinelStdSeed[sentinel] == ref
+}
+
 // companionStudioUnpackRefAs is companionStudioUnpackRef; sentinel seeds the
 // override clips-v2/<sentinel>.clip2.json (targetKey) and binds
 // clips_v2.sentinels[<sentinel>] instead of an action.
 func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite bool, seen map[string]bool, sentinel bool) (key, reason string, gone bool) {
-	if sentinel && (companionSentinelStdSeed[targetKey] != ref) {
-		return targetKey, "ref is not the std seed for this sentinel", false
+	if sentinel && !companionSentinelSeedValid(targetKey, ref) {
+		return targetKey, companionSentinelSeedError, false
 	}
 	_, key, _ = strings.Cut(strings.TrimPrefix(ref, "std:"), "/")
 	data := companionClipV2Std()[ref]
