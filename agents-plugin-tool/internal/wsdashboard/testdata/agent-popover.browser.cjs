@@ -87,15 +87,44 @@ const assertGlass = async (frame, scheme, stage) => {
       const style = getComputedStyle(el);
       return { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter || style.webkitBackdropFilter };
     };
+    const island = document.getElementById('agisland');
     const surfaces = { island: read('#agisland') };
-    if (stageName === 'expanded') Object.assign(surfaces, { pop: read('#agpop'), header: read('#agpop .agp-hd'), footer: read('#agpop .agfoot') });
+    if (stageName === 'expanded') {
+      const strip = island.classList.contains('agp-has-run') ? '#agcompact' : '#agidle';
+      Object.assign(surfaces, { strip: read(strip), pop: read('#agpop'), header: read('#agpop .agp-hd'), footer: read('#agpop .agfoot') });
+    }
     return surfaces;
   }, stage);
   for (const [name, surface] of Object.entries(surfaces)) {
     assert(surface, `${scheme} ${stage}: missing ${name} glass surface`);
     assert(alpha(surface.backgroundColor) < 1, `${scheme} ${stage}: ${name} is opaque: ${surface.backgroundColor}`);
-    if (name === 'island' || name === 'pop') assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: ${name} lacks blur: ${surface.backdropFilter}`);
+    if (name === 'island' || name === 'strip' || name === 'pop') assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${stage}: ${name} lacks blur: ${surface.backdropFilter}`);
   }
+};
+const assertModeGlass = async (frame, scheme, mode) => {
+  const surface = await frame.evaluate(modeName => {
+    const island = document.getElementById('agisland'), previous = island.getAttribute('data-mode');
+    island.setAttribute('data-mode', modeName);
+    const style = getComputedStyle(island);
+    const result = { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter || style.webkitBackdropFilter };
+    island.setAttribute('data-mode', previous);
+    return result;
+  }, mode);
+  assert(alpha(surface.backgroundColor) < 1, `${scheme} ${mode}: island is opaque: ${surface.backgroundColor}`);
+  assert.match(surface.backdropFilter, /blur\(/, `${scheme} ${mode}: island lacks blur: ${surface.backdropFilter}`);
+};
+const assertObservationGlass = async (frame, scheme) => {
+  const surface = await frame.evaluate(() => {
+    const island = document.getElementById('agisland'), marker = document.createElement('span');
+    marker.className = 'hud-obs';
+    document.getElementById('agcompact').appendChild(marker);
+    const style = getComputedStyle(island);
+    const result = { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter || style.webkitBackdropFilter };
+    marker.remove();
+    return result;
+  });
+  assert(alpha(surface.backgroundColor) < 1, `${scheme} observation: island is opaque: ${surface.backgroundColor}`);
+  assert.match(surface.backdropFilter, /blur\(/, `${scheme} observation: island lacks blur: ${surface.backdropFilter}`);
 };
 
 (async () => {
@@ -119,6 +148,9 @@ const assertGlass = async (frame, scheme, stage) => {
       });
       assert.deepEqual(compactHud, { count: 4, hasPath: true }, 'compact HUD renders visible forest, 완료 count, and SVG connectors');
       await assertGlass(frame, scheme, 'compact');
+      await assertModeGlass(frame, scheme, 'loading');
+      await assertModeGlass(frame, scheme, 'idle');
+      await assertObservationGlass(frame, scheme);
       // Clicking the compact background opens the full popover. The left edge
       // at mid height: the (2,2) corner lies outside the island's rounded clip.
       await frame.click('#agcompact', { position: { x: 3, y: 20 } });

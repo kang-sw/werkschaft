@@ -5,7 +5,7 @@
    the panel at the user width --agp-w (dashboard-composer-status.js). The
    column passes pointer events through; only its two surfaces take them. */
 .dgrid .convo-shell > .agisland[data-mode="full"] { width: var(--agp-w, 560px); height: auto; max-width: calc(100% - 16px); min-height: 0; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; overflow: visible; background: transparent; box-shadow: none; border-radius: 0; pointer-events: none; transition: none; }
-.agisland[data-mode="full"].agp-has-run > .agcompact, .agisland[data-mode="full"]:not(.agp-has-run) > .agidle { position: relative; flex: none; opacity: 1; visibility: visible; pointer-events: auto; background: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); transition: opacity .12s ease, visibility 0s; }
+.agisland[data-mode="full"].agp-has-run > .agcompact, .agisland[data-mode="full"]:not(.agp-has-run) > .agidle { position: relative; flex: none; opacity: 1; visibility: visible; pointer-events: auto; background: var(--hud-glass); -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); transition: opacity .12s ease, visibility 0s; }
 .agisland[data-mode="full"] > .agcompact { width: max-content; max-width: 100%; border-radius: 12px; }
 .agisland[data-mode="full"] > .agidle { border-radius: 999px; }
 .agpop { position: absolute; top: 0; right: 0; box-sizing: border-box; display: none; }
