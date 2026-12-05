@@ -1,5 +1,5 @@
 import { createSkyBase } from './sky-base.ts';
-import { buildCamera } from './math-utils.ts';
+import { buildCamera, clamp, DEG, dampAngle } from './math-utils.ts';
 import { defaultGroundRegistry, DEFAULT_GROUND_ID } from './ground-registry.ts';
 import type { GroundRegistry } from './ground-registry.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
@@ -31,6 +31,32 @@ export function mount(options: HostOptions): SceneryHostHandle {
   const cancel = options.cancelRaf ?? win?.cancelAnimationFrame?.bind(win);
   const mql = win?.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   let reduced = options.reduced ?? mql?.matches ?? false;
+  let yaw = 0, pitch = 0, targetYaw = 0, targetPitch = 0;
+  let pointerAttached = false;
+  const center = () => { targetYaw = 0; targetPitch = 0; };
+  const dragging = () => doc.documentElement.hasAttribute('data-bdrag');
+  const pointerMove = (event: Event) => {
+    if (reduced || !visible() || dragging()) { center(); return; }
+    const r = page.getBoundingClientRect(), e = event as PointerEvent;
+    if (r.width <= 0 || r.height <= 0) return;
+    targetYaw = clamp((e.clientX - r.left) / r.width * 2 - 1, -1, 1) * 3 * DEG;
+    targetPitch = clamp(1 - (e.clientY - r.top) / r.height * 2, -1, 1) * 1.8 * DEG;
+  };
+  function detachPointer() {
+    page.removeEventListener('pointermove', pointerMove);
+    page.removeEventListener('pointerleave', center);
+    win?.removeEventListener?.('blur', center);
+    pointerAttached = false;
+  }
+  function syncPointer() {
+    if (reduced) { detachPointer(); center(); yaw = 0; pitch = 0; }
+    else if (!pointerAttached) {
+      page.addEventListener('pointermove', pointerMove);
+      page.addEventListener('pointerleave', center);
+      win?.addEventListener?.('blur', center);
+      pointerAttached = true;
+    }
+  }
   let timer: number | null = null;
   let active = true, disposed = false, lost = false, pending: number | null = null;
   let override = retained === null ? null : { ...retained }, userSeed: number | undefined;
@@ -108,8 +134,11 @@ export function mount(options: HostOptions): SceneryHostHandle {
     }
     sky.setRuntimeBlend(s);
     sky.stepBake(dt, elapsed);
+    if (dragging()) center();
+    if (yaw !== targetYaw) yaw = dampAngle(yaw, targetYaw, dt);
+    if (pitch !== targetPitch) pitch = dampAngle(pitch, targetPitch, dt);
     const base = ground.getCameraDefaults();
-    const camera = buildCamera({ ...base, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * .42) * .025), base.eye[2]], width: canvas.width, height: canvas.height, near: .35, far: 20000 });
+    const camera = buildCamera({ ...base, yaw: (base.yaw ?? 0) + yaw, pitch: (base.pitch ?? 0) + pitch, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * .42) * .025), base.eye[2]], width: canvas.width, height: canvas.height, near: .35, far: 20000 });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(.05, .07, .11, 1); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     ground.resize?.(canvas.width, canvas.height); ground.update?.(elapsed, dt, sky.getEnvironmentState());
@@ -151,6 +180,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   if (!gl) { options.onFallback?.('webgl2-unavailable'); return handle; }
   if (!initialize()) return handle;
   mounts.add(handle);
+  syncPointer(); cleanup.push(detachPointer);
   function listen(target: EventTarget, name: string, fn: EventListener) { target.addEventListener(name, fn); cleanup.push(() => target.removeEventListener(name, fn)); }
   listen(doc, 'visibilitychange', () => wake()); listen(doc, 'ws-page-visibility', () => wake());
   listen(canvas, 'webglcontextlost', e => { e.preventDefault(); lost = true; stop(); ground?.onContextLost?.(); options.onFallback?.('webglcontextlost'); });
@@ -161,15 +191,15 @@ export function mount(options: HostOptions): SceneryHostHandle {
     visibleBefore = false; wake();
   });
   if (mql) {
-    const onMotion = (e?: MediaQueryListEvent) => { reduced = e ? !!e.matches : !!mql.matches; wake(); };
+    const onMotion = (e?: MediaQueryListEvent) => { reduced = e ? !!e.matches : !!mql.matches; syncPointer(); wake(true); };
     if (typeof mql.addEventListener === 'function') { mql.addEventListener('change', onMotion); cleanup.push(() => mql.removeEventListener('change', onMotion)); }
     else if (typeof mql.addListener === 'function') { mql.addListener(onMotion); cleanup.push(() => mql.removeListener(onMotion)); }
   }
   if (typeof MutationObserver !== 'undefined') {
-    const observer = new MutationObserver(() => wake());
+    const observer = new MutationObserver(() => { if (dragging()) center(); wake(); });
     observer.observe(page, { attributes: true, attributeFilter: ['data-active', 'inert', 'style'] });
     if (gallery) observer.observe(gallery, { attributes: true, attributeFilter: ['inert', 'hidden', 'data-away', 'data-session-hold'] });
-    observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-animation-paused'] }); cleanup.push(() => observer.disconnect());
+    observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-animation-paused', 'data-bdrag'] }); cleanup.push(() => observer.disconnect());
   }
   if (typeof IntersectionObserver !== 'undefined') {
     intersecting = false;
