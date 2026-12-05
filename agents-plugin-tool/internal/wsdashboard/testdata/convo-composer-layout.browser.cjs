@@ -17,7 +17,6 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
     await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
     for (const withBadges of [false, true]) {
      await page.evaluate(shown => {
-      document.getElementById('layout-agent-turn')?.remove();
      }, withBadges);
 
      await page.evaluate(shown => {

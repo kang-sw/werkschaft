@@ -146,7 +146,6 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
   const rail = readAssetSource('wsdashboard', 'dashboard.css');
   const newSession = readAsset('dashboard-new-session.css');
   const establishedGlass = css => css
-    .replace(/\.d-edge-cluster\s*\{[^}]*\}/, '')
     .replace(/\.d-ov-scrim\s*\{[^}]*\}/, '')
     .replace(/\.d-ov-panel\s*\{[^}]*\}/, '')
     .replace(/\.d-ov-panel\[data-ov-gutter="side"\]\s*\{[^}]*\}/, '')

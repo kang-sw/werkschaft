@@ -35,7 +35,6 @@
   function wbNodeTouchesFold(node) {
     if (!node || (node.nodeType !== undefined && node.nodeType !== 1)) return false;
     if (node.hasAttribute && node.hasAttribute("data-wb-clone")) return false;
-    if (node.classList && node.classList.contains("d-edge-cluster")) return false;
     if (node.matches) {
       // The cluster header is this script's own node: never a reason to sync.
       if (node.matches("." + WB_CLUSTER + ", [data-wb-merged-card]")) return false;
@@ -124,7 +123,6 @@
         if (wbTurnState) wbTurnState = new WeakMap();
         wbMergeOff(box);
         wbClusterOff(box);
-        if (typeof edgeBadgesSchedule === "function") edgeBadgesSchedule();
         return;
       }
       var replies = Object.create(null), closings = Object.create(null);
@@ -269,7 +267,6 @@
       }
       wbMergeSync(box);
       wbClusterSync(box);
-      if (typeof edgeBadgesSchedule === "function") edgeBadgesSchedule();
     } finally {
       // Drain mutations we just performed (and any preceding merge already folded) so Observer won't rerun synchronously later.
       if (wbObserver && typeof wbObserver.takeRecords === "function") wbObserver.takeRecords();
@@ -545,7 +542,6 @@
     keys.forEach(function (k) { if (open) delete wbClusterOpen[k]; else wbClusterOpen[k] = true; });
     var tok = ConvoScroll.captureAnchor();
     wbClusterSync(box);
-    if (typeof edgeBadgesSchedule === "function") edgeBadgesSchedule();
     ConvoScroll.restoreAnchor(tok, true);
   }
   // wbRevealClustered opens the cluster that hides node (an entry jump target).

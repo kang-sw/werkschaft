@@ -15,7 +15,7 @@ const clip = {
 };
 const times = (process.env.WS_PHONE_TIMES || '0.55,1.05').split(',').map(Number);
 
-async function stage(page, id) {
+async function stage(page, id, clipDocument = clip) {
   await page.evaluate(async ({ id, clip }) => {
     const root = '/api/companion/packs/' + id;
     const { packs } = await (await fetch('/api/companion/packs')).json();
@@ -26,7 +26,7 @@ async function stage(page, id) {
       body: JSON.stringify({ clip, entry: { key: clip.key, expose: true } }),
     });
     if (!res.ok) throw new Error(res.status + ' ' + await res.text());
-  }, { id, clip });
+  }, { id, clip: clipDocument });
 }
 
 (async () => {
@@ -43,6 +43,8 @@ async function stage(page, id) {
     await page.frameLocator('.sframe.on').locator('#grid').waitFor();
     for (const id of ids) {
       await stage(page, id);
+      await stage(page, id, { schema:'ws-companion-clip/v2', key:'idle_parity_qa', dur:1,
+        steps:[['at',0],['blend','std:pose/idle-relaxed',{dur:1}]] });
       const studio = await context.newPage();
       studio.on('pageerror', error => errors.push(id + ' studio: ' + error.message));
       // Optional probe fetches (404/503) log "Failed to load resource"; script errors are real.
@@ -76,6 +78,42 @@ async function stage(page, id) {
           await studio.locator('#studioCanvas').screenshot({ path: path.join(dir, id + '-' + time.toFixed(2) + 's.png') });
         }
       }
+      await studio.locator('#segProp button[data-prop="laptop"]').click();
+      await studio.locator('[data-deck-key="idle_parity_qa"]').click();
+      await studio.waitForFunction(() => !!window.WsCompanion._rigStudio.getSelectedItem()?.v2Asset);
+      await studio.evaluate(() => {
+        const S = window.WsCompanion._rigStudio;
+        const item = S.getSelectedItem();
+        for (let i=0;i<60;i++) S.stage.applyClipV2(item.v2Asset, i/60, 1/60);
+      });
+      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      const debug = await studio.evaluate(() => window.WsRigStudio.getStageDebug());
+      assert.equal(debug.propsVisible['ws-colead-phone'], false, 'idle ticks preserve laptop-only phone visibility');
+      assert.ok(Math.abs(debug.pip.camera.aspect - 240/280) < 0.0001);
+      assert.ok(Number.isFinite(debug.framing.avatarSinkY));
+      assert.ok(debug.framing.qa.pixelHeadroomPct > 0, 'transparent reference pass measures avatar headroom');
+      assert.ok(Math.abs(debug.pip.camera.y - debug.framing.targetY) < 0.0001);
+      // Reframe the same stationary avatar both visibly and while collapsed.
+      // The hidden interval must consume no alpha probes or calibration budget.
+      await studio.locator('#segSlot button[data-slot="240"]').click();
+      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      const reference = await studio.evaluate(() => window.WsRigStudio.getStageDebug().framing);
+      await studio.locator('#btnPipToggle').click();
+      await studio.locator('#segSlot button[data-slot="220"]').click();
+      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      await studio.locator('#segSlot button[data-slot="240"]').click();
+      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      const suspended = await studio.evaluate(() => window.WsRigStudio.getStageDebug());
+      assert.equal(suspended.calibration.framesPending, 6);
+      assert.equal(suspended.calibration.passes, 0);
+      assert.equal(suspended.framing.qa, undefined);
+      await studio.locator('#btnPipToggle').click();
+      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      const resumed = await studio.evaluate(() => window.WsRigStudio.getStageDebug());
+      assert.equal(resumed.calibration.framesPending, 0);
+      assert.ok(resumed.framing.qa.pixelHeadroomPct > 0);
+      assert.ok(Math.abs(resumed.framing.targetY - reference.targetY) < 0.0001);
+      assert.ok(Math.abs(resumed.framing.avatarSinkY - reference.avatarSinkY) < 0.0001);
       await studio.close();
     }
     assert.deepEqual(errors, []);

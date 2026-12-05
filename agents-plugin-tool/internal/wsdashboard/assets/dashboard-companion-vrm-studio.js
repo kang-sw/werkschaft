@@ -769,6 +769,37 @@
     return stats;
   }
 
+  // Shared pixel headroom correction for the live rail and Studio reference camera.
+  function calibrateBustHeadroom(fr, camera, probe, passes) {
+    const err = probe.ratio - fr.headroomRatio;
+    fr.qa = { ...(fr.qa || {}), pixelHeadroomPct: Number((probe.ratio * 100).toFixed(2)), calibPasses: passes };
+    if (fr.fixedLaptopProjection && fr.limitedBy === "height" &&
+        probe.ratio >= C.vrmStudio.HEADROOM_MIN && probe.ratio <= C.vrmStudio.HEADROOM_MAX) return false;
+    if (Math.abs(err) < 0.006 || passes >= 2) return false;
+    // Clamp so a mis-read can never throw the avatar out of frame.
+    const dy = clamp(err, -0.06, 0.08) * fr.frameHeight;
+    if (fr.keyboardCrop) {
+      fr.silhouetteTopY -= dy;
+      // Out-of-band geometry gets the same calibrated framing fallback as
+      // models whose avatar scale hit a safety bound.
+      if (fr.limitedBy === "height") fr.fixedLaptopProjection = false;
+      const solved = C.vrmStudio.solveBustFraming({ ...fr, topY: fr.silhouetteTopY, aspect: camera.aspect });
+      camera.fov = solved.fov;
+      camera.position.set(fr.centerX, solved.targetY, fr.headZ + solved.dist);
+      camera.lookAt(fr.centerX, solved.targetY, fr.headZ);
+      camera.updateProjectionMatrix();
+      fr.targetY = solved.targetY;
+      fr.frameHeight = solved.frameHeight;
+      fr.cameraZ = fr.headZ + solved.dist;
+      fr.limitedBy = solved.limitedBy;
+    } else {
+      camera.position.y -= dy;
+      fr.targetY -= dy;
+    }
+    camera.updateMatrixWorld?.(true);
+    return true;
+  }
+
   Object.assign(C, {
     vrmStudio: {
       HEADROOM_RATIO,
@@ -780,6 +811,7 @@
       normalizeAvatar,
       typingFramingTargets,
       solveBustFraming,
+      calibrateBustHeadroom,
       measureFraming,
       measureAlphaTopRow,
       resolveThemeMode,

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -23,15 +24,15 @@ func (r *Runner) RigStudioPermissionMode(backend string) (string, error) {
 
 // RigStudioPreapprovedTools are the ws tools a Rig Studio harness
 // runs without a per-call approval prompt.
-var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact"}
+var RigStudioPreapprovedTools = []string{"convention.read", "studio.std_list", "studio.std_read", "studio.inspect", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user"}
 
 // RigStudioToolset names the ws tools a Rig Studio session lists. A held
 // process whose MCP binding predates this list is recycled at attach.
 var RigStudioToolset = []string{
 	"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
-	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview",
+	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.preview", "studio.file_delete", "studio.file_rename",
 	"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients",
-	"compact",
+	"compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user",
 }
 
 func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
@@ -59,7 +60,7 @@ func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
 		name = strings.TrimPrefix(name, "mcp_wsflow_")
 	}
 	for _, tool := range RigStudioPreapprovedTools {
-		if strings.HasPrefix(tool, "mailbox.") && (name == tool || name == strings.ReplaceAll(tool, ".", "_")) {
+		if name == tool || name == strings.ReplaceAll(tool, ".", "_") {
 			return tool, false, true
 		}
 	}
@@ -82,6 +83,10 @@ func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
 		return "studio.std_read", false, true
 	case "studio.inspect", "studio_inspect":
 		return "studio.inspect", false, true
+	case "studio.file_delete", "studio_file_delete":
+		return "studio.file_delete", true, true
+	case "studio.file_rename", "studio_file_rename":
+		return "studio.file_rename", true, true
 	case "studio.unpack", "studio_unpack":
 		return "studio.unpack", true, true
 	case "studio.preview", "studio_preview":
@@ -136,11 +141,14 @@ func rigStudioApprovalAllows(policy PermissionPolicy, rec Record, a ApprovalRequ
 			rawInput = parsedInput
 		}
 	}
-	if canonical, _, ok := rigStudioWSMCPTool(toolName); ok && strings.HasPrefix(canonical, "mailbox.") {
-		return true
-	}
-	if canonical, _, ok := rigStudioWSMCPTool(toolName); ok && canonical == "compact" {
-		return true
+	if canonical, _, ok := rigStudioWSMCPTool(toolName); ok {
+		// These mutations require the user's native approval even within the pack.
+		if canonical == "studio.file_delete" || canonical == "studio.file_rename" {
+			return false
+		}
+		if slices.Contains(RigStudioPreapprovedTools, canonical) {
+			return true
+		}
 	}
 	if rigStudioConvention(toolName) || rigStudioPackBound(toolName) {
 		return true

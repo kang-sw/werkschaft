@@ -111,3 +111,30 @@ declare namespace ws {
   }
 }
 
+
+declare namespace ws {
+  namespace studio {
+    /**
+     * Delete one regular file inside the bound pack. Refuses directories and symlinks. Requires user approval.
+     * @tier 2
+     * @brief Delete one regular file inside the bound pack.
+     */
+    function file_delete(args: {
+      /** Pack-relative file path. */
+      path: string;
+    }): string;
+    /**
+     * Rename one regular file inside the bound pack. Both parent directories must already exist. Refuses directories and symlinks. Requires user approval.
+     * @tier 2
+     * @brief Rename one regular file inside the bound pack; destination parent must exist.
+     */
+    function file_rename(args: {
+      /** Pack-relative source file path. */
+      from: string;
+      /** Pack-relative destination file path; parent must exist. */
+      to: string;
+      /** Replace an existing regular file. Defaults to false. */
+      overwrite?: boolean;
+    }): string;
+  }
+}

@@ -272,14 +272,14 @@ async function saveShot(page, name) {
       assert.equal(pipStyles.viewRect.height, pipStyles.bodyRect.clientHeight);
       assert.equal(pipStyles.bodyBoxSizing, 'border-box');
       assert.equal(pipStyles.cardOverflow, 'hidden');
-      for (const slot of ['220', '280', '360']) {
+      for (const slot of ['220', '240', '360']) {
         await studioPage.locator('#segSlot button[data-slot="' + slot + '"]').click();
         await studioPage.waitForFunction(px => {
           const p = window.WsRigStudio.getStageDebug()?.pip;
           return p && p.slotPx === Number(px) && !p.rectDirty && p.rect?.w > 0;
         }, slot);
         const pip = await studioPage.evaluate(() => window.WsRigStudio.getStageDebug().pip);
-        assert.ok(Math.abs(pip.camera.aspect - Number(slot) / 240) < 0.01);
+        assert.ok(Math.abs(pip.camera.aspect - Number(slot) / 280) < 0.01);
         await saveShot(studioPage, 'vrm1-' + theme + '-' + slot);
       }
     }

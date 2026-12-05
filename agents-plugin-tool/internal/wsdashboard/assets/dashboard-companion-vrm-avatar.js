@@ -265,29 +265,7 @@
         if (++calibPasses <= 2) calibFrames = 4;
         return;
       }
-      const err = probe.ratio - fr.headroomRatio;
-      fr.qa = { ...(fr.qa || {}), pixelHeadroomPct: Number((probe.ratio * 100).toFixed(2)), calibPasses };
-      if (fr.fixedLaptopProjection && fr.limitedBy === "height" &&
-          probe.ratio >= C.vrmStudio.HEADROOM_MIN && probe.ratio <= C.vrmStudio.HEADROOM_MAX) return;
-      if (Math.abs(err) < 0.006 || calibPasses >= 2) return;
-      // Clamp so a mis-read can never throw the avatar out of frame.
-      const dy = C.clamp(err, -0.06, 0.08) * fr.frameHeight;
-      if (fr.keyboardCrop) {
-        fr.silhouetteTopY -= dy;
-        // Out-of-band geometry gets the same calibrated framing fallback as
-        // models whose avatar scale hit a safety bound.
-        if (fr.limitedBy === "height") fr.fixedLaptopProjection = false;
-        const solved = C.vrmStudio.solveBustFraming({ ...fr, topY: fr.silhouetteTopY, aspect: S.camera.aspect });
-        setBustCamera(solved, fr.centerX, fr.headZ);
-        fr.targetY = solved.targetY;
-        fr.frameHeight = solved.frameHeight;
-        fr.cameraZ = fr.headZ + solved.dist;
-        fr.limitedBy = solved.limitedBy;
-      } else {
-        S.camera.position.y -= dy;
-        fr.targetY -= dy;
-      }
-      S.camera.updateMatrixWorld?.(true);
+      if (!C.vrmStudio.calibrateBustHeadroom(fr, S.camera, probe, calibPasses)) return;
       calibPasses++;
       calibFrames = 2;
       S.coLead?.layoutProp(fr, S.camera);

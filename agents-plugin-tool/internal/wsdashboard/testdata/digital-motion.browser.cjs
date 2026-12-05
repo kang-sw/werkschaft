@@ -215,7 +215,7 @@ async function buildPanel(page, railHTML) {
     row('3D · Digital rings').innerHTML += '<span class="spin"></span><span class="sess"><span class="spin"></span></span><span class="agp-act"><span class="spin"></span></span><span class="tk"><i class="tk-qspin"></i></span><span class="xbtn"><i class="xspinr"></i></span><span class="wb-history-placeholder"><i class="wb-history-spin"></i></span><span class="d-ov-status-dot" data-spinning="true"></span><span class="ws-spin-blocks"><i></i><i></i><i></i></span>';
     row('4 · Active states').innerHTML += '<i class="pulse"></i><i class="caret"></i><span class="xout live">stream</span><button class="cvox" data-state="recording">●</button><button class="cvox" data-state="transcribing">T</button><span data-voice-span="listening" data-label="listening">voice</span><button class="cvox" data-state="idle">idle</button><button class="cvox" data-state="saturated">full</button><span data-voice-span="idle">idle</span>';
     row('4 · Scan / skeleton').innerHTML += '<div class="gp-scan" data-scan="busy" style="width:100px"><i class="gp-scan-prog"></i></div><div class="dskel" style="width:100px"><i></i></div><span class="entry-body" data-lazy data-loading style="width:80px;height:15px"></span><span class="oq-pill board-updated">board updated</span>';
-    row('4 · Ambient static').innerHTML += '<i class="dc-grant-dot"></i><span class="ep-trigger" data-state="on"><i class="ep-dot"></i></span><span class="ep-st ep-st-on"></span><i class="b-dot"></i><button class="hud-node d-edge-hud-sync" data-state="idle">sync</button><button class="hud-folded d-edge-hud-sync">+1</button>';
+    row('4 · Ambient static').innerHTML += '<i class="dc-grant-dot"></i><span class="ep-trigger" data-state="on"><i class="ep-dot"></i></span><span class="ep-st ep-st-on"></span><i class="b-dot"></i>';
     document.body.append(panel);
     // Keep the original served page intact behind the focused review panel.
   }, railHTML);
@@ -295,7 +295,6 @@ async function verifyActive(page, theme) {
     ['.cvox[data-state="idle"]', '::after'], ['.cvox[data-state="saturated"]', '::after'],
     ['[data-voice-span="idle"]', '::before'], ['.dc-grant-dot'],
     ['.ep-trigger .ep-dot'], ['.ep-st.ep-st-on', '::before'], ['.b-dot'],
-    ['.hud-node.d-edge-hud-sync', '::after'], ['.hud-folded.d-edge-hud-sync', '::after'],
   ]) await staticIndicator(page, '#motion-panel ' + sel, pseudo);
   for (const state of ['recording', 'transcribing']) {
     const geometry = await page.locator('#motion-panel .cvox[data-state="' + state + '"]').evaluate(el => {
@@ -489,7 +488,7 @@ async function traceWindow(page, cdp, label) {
   }
   // These callbacks update wall-clock labels, poll/read data, or reconcile
   // geometry. None advances opacity, transform, stroke, or --ws-phase.
-  const unrelated = /tickDurations|xhTickElapsed|xhUpdateElapsed|xhSchedule|tickClock|shTick|updateDurations|relativeTime|refreshRelative|status-clock|WebSocket|ping|heartbeat|xhRender|tickTimes|syncTimer|dcTickGrants|wbAgo|wsLayoutFlush|scrollSnap|scrollRestore|hudDrawConnectors|edgeBadgesSync/;
+  const unrelated = /tickDurations|xhTickElapsed|xhUpdateElapsed|xhSchedule|tickClock|shTick|updateDurations|relativeTime|refreshRelative|status-clock|WebSocket|ping|heartbeat|xhRender|tickTimes|syncTimer|dcTickGrants|wbAgo|wsLayoutFlush|scrollSnap|scrollRestore|hudDrawConnectors/;
   const indicator = [];
   for (const cb of callbacks) {
     const writesMotion = /(?:style\.(?:opacity|transform|animation|stroke)|setProperty\(["']--ws-phase|animationPhaseDelay|syncSpinnerPhases)/.test(cb.source);
