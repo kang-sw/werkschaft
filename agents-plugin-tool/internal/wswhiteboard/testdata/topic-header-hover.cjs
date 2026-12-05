@@ -6,7 +6,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 (async () => {
  const browser = await chromium.launch({headless:true});
  try {
-  for (const narrow of [false,true]) for (const decorated of [false,true]) for (const touch of [false,true]) {
+  for (const width of [1000,420,245]) for (const decorated of [false,true]) for (const touch of [false,true]) {
    const page = await browser.newPage({viewport:{width:1000,height:800},hasTouch:touch,isMobile:touch});
    await page.setContent(fs.readFileSync(process.argv[2],'utf8'));
    await page.evaluate(() => { window.wsT = k => k; document.documentElement.setAttribute('data-board-incarnation','1'); });
@@ -32,9 +32,9 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
     assert.equal(await page.locator('.wb-tbar-actions > button').count(), 9, 'eight visible actions plus hidden minimize alternative; decoration is idempotent');
     assert.equal(await page.locator('.d-min').isVisible(), false);
    }
-   if (narrow) await page.evaluate(() => {
-    const topic = document.querySelector('.topic'); topic.classList.add('quiet'); topic.style.width = '420px';
-   });
+   if (width < 1000) await page.evaluate(width => {
+    const topic = document.querySelector('.topic'); topic.classList.add('quiet'); topic.style.width = `${width}px`;
+   }, width);
    const head = page.locator('.tophead').first(), actions = head.locator('.wb-tbar-actions'), toggle = head.locator('.wb-tbar-toggle');
    await page.mouse.move(990,790);
    const height = (await head.boundingBox()).height;
@@ -44,7 +44,23 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
     await page.waitForFunction(() => document.querySelector('.wb-tbar-actions').getBoundingClientRect().width > 30);
     await actions.evaluate(el => Promise.all(el.getAnimations().map(a=>a.finished)));
     assert.equal((await head.boundingBox()).height,height);
-    if (decorated) assert((await actions.boundingBox()).width >= 220);
+    if (decorated && width >= 420) assert((await actions.boundingBox()).width >= 220);
+    const geometry = await head.evaluate(h => {
+     const bar = h.querySelector('.tbar'), actionTray = h.querySelector('.wb-tbar-actions');
+     const r = bar.getBoundingClientRect(), ar = actionTray.getBoundingClientRect();
+     const buttons = [...actionTray.querySelectorAll('button')].filter(b => b.getBoundingClientRect().width && getComputedStyle(b).display !== 'none');
+     actionTray.scrollLeft = 0;
+     const first = buttons[0].getBoundingClientRect();
+     actionTray.scrollLeft = actionTray.scrollWidth;
+     const last = buttons[buttons.length - 1].getBoundingClientRect();
+     return {barRight:r.right, actionLeft:ar.left, actionRight:ar.right, clientWidth:actionTray.clientWidth, scrollWidth:actionTray.scrollWidth, firstLeft:first.left, firstRight:first.right, lastLeft:last.left, lastRight:last.right};
+    });
+    assert(geometry.actionRight <= geometry.barRight + 0.5, 'action tray stays inside the header right edge');
+    assert(geometry.firstLeft >= geometry.actionLeft - 0.5 && geometry.firstRight <= geometry.actionRight + 0.5, 'first visible action is reachable');
+    if (width <= 245 && decorated) {
+     assert(geometry.scrollWidth > geometry.clientWidth, 'narrow decorated action tray has a scrollable overflow range');
+     assert(geometry.lastLeft >= geometry.actionLeft - 0.5 && geometry.lastRight <= geometry.actionRight + 0.5, 'last visible action is reachable after scrolling');
+    }
     const rows = await head.evaluate(h => {
      const bar = h.querySelector('.tbar'), r = bar.getBoundingClientRect();
      return [...bar.querySelectorAll('button')].filter(b => b.getBoundingClientRect().width && getComputedStyle(b).display !== 'none').every(b => {
@@ -65,10 +81,11 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
     await page.mouse.move(990,790);
     await toggle.focus(); await expanded();
    }
-   await head.locator('.wb-topic-close').click();
-   await page.mouse.move(990,790);
-   await expanded();
-   assert.equal(await head.locator('.wb-topic-close').getAttribute('aria-expanded'),'true');
+   const close = head.locator('.wb-topic-close');
+   await close.scrollIntoViewIfNeeded();
+   await close.click({force:true});
+   assert.equal(await close.getAttribute('aria-expanded'),'true', `close confirmation did not open at ${width}px decorated=${decorated} touch=${touch}`);
+   assert.equal((await head.boundingBox()).height,height);
    await page.close();
   }
   console.log('topic header: collapsed, hover, focus, confirmation, touch, zero height delta passed');
