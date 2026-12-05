@@ -6,14 +6,98 @@ import type { StudioAsset } from "./asset.ts";
 import type { StudioBridge, StudioItem } from "./bridge.ts";
 
 export class Element {
-  children: Element[] = []; hidden = false; textContent = ""; value = ""; className = ""; disabled = false; src = "";
-  dataset = {}; style = { setProperty() {} }; classList = { toggle() {}, add() {}, remove() {}, contains() { return false; } };
+  children: Element[] = []; parentNode: Element | null = null;
+  hidden = false; textContent = ""; value = ""; className = ""; disabled = false; src = "";
+  id = ""; type = ""; checked = false; min = ""; max = ""; step = ""; htmlFor = ""; title = "";
+  tagName: string; attributes = new Map<string, string>();
+  dataset: Record<string, string> = {};
+  style = { setProperty() {} };
+  classList = {
+    contains: (name: string) => this.className.split(/\s+/).includes(name),
+    add: (...names: string[]) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...names])].join(" "); },
+    remove: (...names: string[]) => { this.className = this.className.split(/\s+/).filter(name => !names.includes(name)).join(" "); },
+    toggle: (name: string, force?: boolean) => {
+      const on = force ?? !this.classList.contains(name);
+      if (on) this.classList.add(name); else this.classList.remove(name);
+      return on;
+    },
+  };
   listeners = new Map<string, (event: unknown) => void>();
+  private handlers = new Map<string, Set<(event: unknown) => void>>();
   contentWindow = { postMessage: (data: unknown) => { this.messages.push(data); } }; messages: unknown[] = [];
-  querySelectorAll() { return []; }
-  append(...nodes: Element[]) { this.children.push(...nodes); }
-  replaceChildren(...nodes: Element[]) { this.children = nodes; }
-  setAttribute() {} removeAttribute(name: string) { if (name === "src") this.src = ""; } addEventListener(name: string, fn: (event: unknown) => void) { this.listeners.set(name, fn); }
+  constructor(tag = "div") { this.tagName = tag.toUpperCase(); }
+  get valueAsNumber() { return this.value.trim() ? Number(this.value) : NaN; }
+  get firstChild(): Element | null { return this.children[0] ?? null; }
+  get nextSibling(): Element | null { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] ?? null; }
+  get parentElement() { return this.parentNode; }
+  matches(selector: string): boolean {
+    return selector.split(",").some(part => {
+      const value = part.trim(), simple = value.replace(/\[[^\]]*\]/g, "");
+      const tag = /^[a-z][a-z0-9-]*/i.exec(simple)?.[0];
+      if (tag && tag.toUpperCase() !== this.tagName) return false;
+      const id = /#([\w-]+)/.exec(simple)?.[1];
+      if (id && this.id !== id) return false;
+      for (const match of simple.matchAll(/\.([\w-]+)/g)) if (!this.classList.contains(match[1]!)) return false;
+      for (const match of value.matchAll(/\[([\w-]+)(?:=["']?([^\]"']+)["']?)?\]/g)) {
+        const actual = this.getAttribute(match[1]!);
+        if (actual === null || (match[2] !== undefined && actual !== match[2])) return false;
+      }
+      return true;
+    });
+  }
+  querySelectorAll(selector = "*"): Element[] {
+    const parts = selector.trim().split(/\s+/);
+    const matches = (node: Element, index: number): boolean => {
+      if (!node.matches(parts[index]!)) return false;
+      if (!index) return true;
+      for (let parent = node.parentNode; parent && parent !== this; parent = parent.parentNode) {
+        if (matches(parent, index - 1)) return true;
+      }
+      return false;
+    };
+    return this.children.flatMap(child => [child, ...child.querySelectorAll("*")]).filter(child => matches(child, parts.length - 1));
+  }
+  querySelector(selector: string): Element | null { return this.querySelectorAll(selector)[0] ?? null; }
+  closest(selector: string): Element | null {
+    for (let current: Element | null = this; current; current = current.parentNode) if (current.matches(selector)) return current;
+    return null;
+  }
+  append(...nodes: Element[]) { for (const node of nodes) this.insertBefore(node, null); }
+  prepend(...nodes: Element[]) { const next = this.firstChild; for (const node of nodes) this.insertBefore(node, next); }
+  insertBefore(node: Element, next: Element | null) {
+    if (node === next) return node;
+    node.remove();
+    this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, node); node.parentNode = this;
+    return node;
+  }
+  after(...nodes: Element[]) { const next = this.nextSibling; for (const node of nodes) this.parentNode?.insertBefore(node, next); }
+  remove() {
+    if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
+    this.parentNode = null;
+  }
+  replaceChildren(...nodes: Element[]) { for (const child of [...this.children]) child.remove(); this.append(...nodes); }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+    if (name === "id") this.id = value;
+    if (name === "class") this.className = value;
+    if (name.startsWith("data-")) this.dataset[name.slice(5).replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())] = value;
+  }
+  getAttribute(name: string): string | null {
+    if (name === "id") return this.id || null;
+    if (name === "class") return this.className || null;
+    if (name.startsWith("data-")) return this.dataset[name.slice(5).replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())] ?? null;
+    return this.attributes.get(name) ?? null;
+  }
+  removeAttribute(name: string) { this.attributes.delete(name); if (name === "src") this.src = ""; }
+  addEventListener(name: string, fn: (event: unknown) => void) {
+    if (!this.handlers.has(name)) this.handlers.set(name, new Set());
+    this.handlers.get(name)!.add(fn);
+    this.listeners.set(name, event => this.handlers.get(name)?.forEach(handler => handler(event)));
+  }
+  removeEventListener(name: string, fn: (event: unknown) => void) {
+    this.handlers.get(name)?.delete(fn);
+    if (!this.handlers.get(name)?.size) this.listeners.delete(name);
+  }
 }
 export class Events {
   static all: Events[] = [];
@@ -35,10 +119,20 @@ export async function asset(key = "hips", amount = 0): Promise<StudioAsset> {
 type History = StudioBridge["history"] & { undo(): unknown; redo(): unknown; getDebugState(): { undoCount: number }; cloneItemSlice(item: StudioItem): StudioItem };
 export async function fixture() {
   const nodes = new Map<string, Element>(), messages = new Map<string, (event: unknown) => void>();
-  const node = (id: string) => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id)!; };
+  const allNodes = () => [...new Set([...nodes.values()].flatMap(root => [root, ...root.querySelectorAll("*")]))];
+  const node = (id: string) => {
+    const existing = allNodes().find(element => element.id === id);
+    if (existing) { nodes.set(id, existing); return existing; }
+    if (!nodes.has(id)) { const element = new Element(); element.id = id; nodes.set(id, element); }
+    return nodes.get(id)!;
+  };
   const timers = new Map<number, () => void>(); let timer = 0;
-  const doc = { getElementById: node, createElement: () => new Element(), querySelectorAll: () => [], addEventListener() {} };
+  const doc = { activeElement: null as Element | null, getElementById: node, createElement: (tag: string) => new Element(tag),
+    querySelectorAll: (selector: string) => allNodes().filter(element => element.matches(selector)),
+    querySelector: (selector: string) => allNodes().find(element => element.matches(selector)) ?? null,
+    addEventListener() {}, removeEventListener() {} };
   Object.assign(globalThis, { requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 0; }, document: doc, location: { origin: "http://studio.test" }, EventSource: Events,
+    CSS: { escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, char => "\\" + char.codePointAt(0)!.toString(16) + " ") },
     clearTimeout: (id: number) => timers.delete(id),
     window: { addEventListener: (name: string, fn: (event: unknown) => void) => messages.set(name, fn), setTimeout: (fn: () => void) => { timers.set(++timer, fn); return timer; } } });
   const first = await asset();
