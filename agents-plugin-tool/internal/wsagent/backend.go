@@ -599,14 +599,15 @@ type Event struct {
 // TokenUsageDelta carries one normalized per-turn or per-message token usage
 // delta from any harness. Input is always raw non-cached input tokens (>= 0).
 type TokenUsageDelta struct {
-	At         time.Time
-	Harness    string
-	AccountKey string
-	Model      string
-	Input      int64
-	Output     int64
-	CacheRead  int64
-	CacheWrite int64
+	ProjectRoot string
+	At          time.Time
+	Harness     string
+	AccountKey  string
+	Model       string
+	Input       int64
+	Output      int64
+	CacheRead   int64
+	CacheWrite  int64
 }
 
 func normalizeTokenUsageDelta(d TokenUsageDelta) (TokenUsageDelta, bool) {

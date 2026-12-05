@@ -59,7 +59,7 @@ func TestHarnessTokenUsageBucketsUpsertPruneReloadAndSchemaVersion(t *testing.T)
 			Turns:            2,
 			UpdatedAt:        edge34d,
 		},
-	}, 0); err != nil {
+	}, 0, nil, 0, nil); err != nil {
 		t.Fatalf("seed old/edge buckets: %v", err)
 	}
 

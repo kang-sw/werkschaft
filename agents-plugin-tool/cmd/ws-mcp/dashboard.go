@@ -189,15 +189,16 @@ func dashboardCommand(args []string) {
 			atMs = delta.At.UnixMilli()
 		}
 		(*fn)(wsdashboard.HarnessTokenUsageDelta{
-			AtMs:       atMs,
-			Harness:    delta.Harness,
-			AccountKey: delta.AccountKey,
-			Model:      delta.Model,
-			Input:      delta.Input,
-			Output:     delta.Output,
-			CacheRead:  delta.CacheRead,
-			CacheWrite: delta.CacheWrite,
-			Turns:      1,
+			ProjectRoot: delta.ProjectRoot,
+			AtMs:        atMs,
+			Harness:     delta.Harness,
+			AccountKey:  delta.AccountKey,
+			Model:       delta.Model,
+			Input:       delta.Input,
+			Output:      delta.Output,
+			CacheRead:   delta.CacheRead,
+			CacheWrite:  delta.CacheWrite,
+			Turns:       1,
 		})
 	}
 	// Bound once the mailbox sweep and tracker hooks start; Close calls them

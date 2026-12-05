@@ -121,20 +121,28 @@ func (s *Store) RecordHarnessTokenUsage(
 	if pruneBeforeMs <= 0 && bucket.BucketStart > HarnessUsageRetentionMs {
 		pruneBeforeMs = bucket.BucketStart - HarnessUsageRetentionMs
 	}
-	return s.AddHarnessTokenUsageBuckets(ctx, []HarnessTokenUsageBucket{bucket}, pruneBeforeMs)
+	daily := HarnessTokenUsageDaily{
+		DayStart: FloorUTCDayStart(atMs), Harness: harness, AccountKey: accountKey, Model: model,
+		InputTokens: inputTokens, OutputTokens: outputTokens,
+		CacheReadTokens: cacheReadTokens, CacheWriteTokens: cacheWriteTokens, Turns: turns, UpdatedAt: atMs,
+	}
+	return s.AddHarnessTokenUsageBuckets(ctx, []HarnessTokenUsageBucket{bucket}, pruneBeforeMs, []HarnessTokenUsageDaily{daily}, 0, nil)
 }
 
 // AddHarnessTokenUsageBuckets atomically upserts batched 1-hour token usage
 // bucket deltas in one relaxed WAL transaction and optionally deletes buckets
-// strictly older than pruneBeforeMs (when > 0).
-func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []HarnessTokenUsageBucket, pruneBeforeMs int64) error {
+// strictly older than pruneBeforeMs (when > 0). Daily deltas and workspace
+// mappings share that transaction; dailyPruneBeforeMs prunes only daily history.
+func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []HarnessTokenUsageBucket, pruneBeforeMs int64, daily []HarnessTokenUsageDaily, dailyPruneBeforeMs int64, workspaces []UsageProjectWorkspace) error {
 	clean := make([]HarnessTokenUsageBucket, 0, len(buckets))
 	for _, b := range buckets {
 		if sb, ok := sanitizeHarnessTokenUsageBucket(b); ok {
 			clean = append(clean, sb)
 		}
 	}
-	if len(clean) == 0 && pruneBeforeMs <= 0 {
+	cleanDaily := sanitizeHarnessTokenUsageDaily(daily, dailyPruneBeforeMs)
+	cleanWorkspaces := sanitizeUsageProjectWorkspaces(workspaces)
+	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 {
 		return nil
 	}
 	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
@@ -167,6 +175,20 @@ func (s *Store) AddHarnessTokenUsageBuckets(ctx context.Context, buckets []Harne
 		}
 		if pruneBeforeMs > 0 {
 			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_token_usage_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
+				return err
+			}
+		}
+		if err := addHarnessTokenUsageDaily(ctx, tx, cleanDaily); err != nil {
+			return err
+		}
+		if err := upsertUsageProjectWorkspaces(ctx, tx, cleanWorkspaces); err != nil {
+			return err
+		}
+		if dailyPruneBeforeMs > 0 {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_token_usage_daily WHERE day_start < ?`, dailyPruneBeforeMs); err != nil {
+				return err
+			}
+			if err := pruneUsageProjectWorkspaces(ctx, tx); err != nil {
 				return err
 			}
 		}

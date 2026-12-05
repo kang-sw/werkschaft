@@ -193,14 +193,15 @@ func sanitizeOpenRouterBalanceBucket(b OpenRouterBalanceBucket) (OpenRouterBalan
 // werk_model_usage in a single relaxed-durability WAL transaction. Empty or
 // malformed entries are skipped; a batch with no valid entries commits nothing.
 func (s *Store) AddWerkModelUsageDeltas(ctx context.Context, deltas []WerkModelUsage) error {
-	return s.AddWerkModelUsageAndBucketDeltas(ctx, deltas, nil, 0)
+	return s.AddWerkModelUsageAndBucketDeltas(ctx, deltas, nil, 0, nil, 0, nil)
 }
 
 // AddWerkModelUsageAndBucketDeltas folds lifetime per-model usage deltas into
 // werk_model_usage, folds 3-hour UTC bucket deltas into
 // werk_model_usage_buckets, and prunes buckets older than pruneBeforeMs inside
-// one relaxed-durability WAL transaction.
-func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []WerkModelUsage, buckets []WerkModelUsageBucket, pruneBeforeMs int64) error {
+// one relaxed-durability WAL transaction. Daily deltas and workspace mappings
+// share that transaction; dailyPruneBeforeMs prunes only daily history.
+func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []WerkModelUsage, buckets []WerkModelUsageBucket, pruneBeforeMs int64, daily []WerkModelUsageDaily, dailyPruneBeforeMs int64, workspaces []UsageProjectWorkspace) error {
 	cleanDeltas := make([]WerkModelUsage, 0, len(deltas))
 	for _, raw := range deltas {
 		if d, ok := sanitizeWerkUsageDelta(raw); ok {
@@ -216,7 +217,9 @@ func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []W
 			cleanBuckets = append(cleanBuckets, b)
 		}
 	}
-	if len(cleanDeltas) == 0 && len(cleanBuckets) == 0 {
+	cleanDaily := sanitizeWerkModelUsageDaily(daily, dailyPruneBeforeMs)
+	cleanWorkspaces := sanitizeUsageProjectWorkspaces(workspaces)
+	if len(cleanDeltas) == 0 && len(cleanBuckets) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 {
 		return nil
 	}
 	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
@@ -283,6 +286,20 @@ func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []W
 		}
 		if pruneBeforeMs > 0 {
 			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM werk_model_usage_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
+				return err
+			}
+		}
+		if err := addWerkModelUsageDaily(ctx, tx, cleanDaily); err != nil {
+			return err
+		}
+		if err := upsertUsageProjectWorkspaces(ctx, tx, cleanWorkspaces); err != nil {
+			return err
+		}
+		if dailyPruneBeforeMs > 0 {
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM werk_model_usage_daily WHERE day_start < ?`, dailyPruneBeforeMs); err != nil {
+				return err
+			}
+			if err := pruneUsageProjectWorkspaces(ctx, tx); err != nil {
 				return err
 			}
 		}

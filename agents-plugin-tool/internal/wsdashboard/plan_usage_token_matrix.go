@@ -37,15 +37,16 @@ var tokenMatrixCanonicalHarnesses = []string{
 // delta from a wsagent backend into the dashboard's RAM cache and debounced
 // wsmeta WAL store. Input is raw non-cached input tokens.
 type HarnessTokenUsageDelta struct {
-	AtMs       int64
-	Harness    string
-	AccountKey string
-	Model      string
-	Input      int64
-	Output     int64
-	CacheRead  int64
-	CacheWrite int64
-	Turns      int64
+	ProjectRoot string
+	AtMs        int64
+	Harness     string
+	AccountKey  string
+	Model       string
+	Input       int64
+	Output      int64
+	CacheRead   int64
+	CacheWrite  int64
+	Turns       int64
 }
 
 type tokenMatrixTotals struct {
@@ -256,6 +257,7 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 	if s == nil {
 		return
 	}
+	d.ProjectRoot = normalizeUsageProjectRoot(d.ProjectRoot)
 	delta, ok := sanitizeHarnessTokenUsageDelta(d, s.nowTime().UnixMilli())
 	if !ok {
 		return
@@ -271,9 +273,23 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 	foldHarnessTokenBucket(&cur, delta)
 	s.tokenBuckets[key] = cur
 
+	daily := harnessDailyFromBucket(delta, d.ProjectRoot)
+	if daily.DayStart > 0 {
+		if s.harnessDaily == nil {
+			s.harnessDaily = map[wsmeta.HarnessTokenUsageDailyKey]wsmeta.HarnessTokenUsageDaily{}
+		}
+		addHarnessDaily(s.harnessDaily, daily)
+	}
 	if s.meta == nil {
 		return
 	}
+	if daily.DayStart > 0 {
+		if s.harnessDailyPending == nil {
+			s.harnessDailyPending = map[wsmeta.HarnessTokenUsageDailyKey]wsmeta.HarnessTokenUsageDaily{}
+		}
+		addHarnessDaily(s.harnessDailyPending, daily)
+	}
+
 	if s.tokenPending == nil {
 		s.tokenPending = map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}
 	}
@@ -317,6 +333,8 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	s.usageFlushMu.Lock()
+	defer s.usageFlushMu.Unlock()
 	s.mu.Lock()
 	s.stopTokenFlushLocked()
 	meta := s.meta
@@ -329,14 +347,24 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 		batch = append(batch, v)
 	}
 	s.tokenPending = nil
-	pruneBefore := harnessTokenRetentionCutoffMs(s.nowTime().UnixMilli())
+	dailyBatch := make([]wsmeta.HarnessTokenUsageDaily, 0, len(s.harnessDailyPending))
+	roots := map[string]bool{}
+	for _, v := range s.harnessDailyPending {
+		dailyBatch = append(dailyBatch, v)
+		roots[v.ProjectRoot] = true
+	}
+	s.harnessDailyPending = nil
+	now := s.nowTime()
+	pruneBefore := harnessTokenRetentionCutoffMs(now.UnixMilli())
+	dailyPruneBefore := s.dailyRetentionCutoffMs(now)
+	workspaces := s.usageWorkspaceBatchLocked(roots, now.UnixMilli())
 	s.mu.Unlock()
 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := meta.AddHarnessTokenUsageBuckets(ctx, batch, pruneBefore)
-	if err != nil && !errors.Is(err, wsmeta.ErrClosed) {
+	err := meta.AddHarnessTokenUsageBuckets(ctx, batch, pruneBefore, dailyBatch, dailyPruneBefore, workspaces)
+	if err != nil {
 		s.mu.Lock()
 		if len(batch) > 0 {
 			if s.tokenPending == nil {
@@ -349,14 +377,29 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 				s.tokenPending[k] = cur
 			}
 		}
-		if !s.closed && s.tokenFlushTimer == nil {
+		if len(dailyBatch) > 0 {
+			if s.harnessDailyPending == nil {
+				s.harnessDailyPending = map[wsmeta.HarnessTokenUsageDailyKey]wsmeta.HarnessTokenUsageDaily{}
+			}
+			for _, v := range dailyBatch {
+				addHarnessDaily(s.harnessDailyPending, v)
+			}
+		}
+		if !s.closed && !errors.Is(err, wsmeta.ErrClosed) && s.tokenFlushTimer == nil {
 			s.tokenFlushTimer = time.AfterFunc(s.tokenDebounce(), s.flushTokenUsageFromTimer)
 		}
 		s.mu.Unlock()
 		return err
 	}
-	if err == nil && pruneBefore > 0 {
+	if err == nil {
 		s.mu.Lock()
+		s.applyUsageWorkspacesLocked(workspaces)
+		for k := range s.harnessDaily {
+			if k.DayStart < dailyPruneBefore {
+				delete(s.harnessDaily, k)
+			}
+		}
+		s.pruneUsageWorkspacesLocked()
 		for k := range s.tokenBuckets {
 			if k.BucketStart < pruneBefore {
 				delete(s.tokenBuckets, k)

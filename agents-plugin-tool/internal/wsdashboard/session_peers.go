@@ -146,10 +146,9 @@ func (d *Daemon) WorkspacePeers(replyID string) ([]SessionPeer, error) {
 	return rows, nil
 }
 
-// peerWorkspace uses the rail's workspace identities without its filesystem
-// fallback. Registrations without repository evidence can still find peers in
-// the same folder, or in a stored plain-folder workspace.
-func peerWorkspace(reg Registration, repos map[string]railRepo, stored []storedWorkspace) (string, string, bool) {
+// peerRepositoryWorkspace returns only repository-backed rail evidence.
+// Its cold path stays in memory; unresolved projects return an empty root.
+func peerRepositoryWorkspace(reg Registration, repos map[string]railRepo) (string, string, bool) {
 	project := filepath.Clean(reg.Project)
 	root := ""
 	if common := reg.GitCommonDir; common != "" && filepath.Base(filepath.Clean(common)) == ".git" {
@@ -180,7 +179,18 @@ func peerWorkspace(reg Registration, repos map[string]railRepo, stored []storedW
 	if root != "" {
 		return admissionPathKey(root), branch, best != ""
 	}
-	best = ""
+	return "", branch, false
+}
+
+// peerWorkspace also groups registrations without repository evidence by their
+// stored plain-folder workspace or project root.
+func peerWorkspace(reg Registration, repos map[string]railRepo, stored []storedWorkspace) (string, string, bool) {
+	root, branch, known := peerRepositoryWorkspace(reg, repos)
+	if root != "" {
+		return root, branch, known
+	}
+	project := filepath.Clean(reg.Project)
+	best := ""
 	for _, folder := range stored {
 		path := filepath.Clean(folder.Path)
 		if !folder.Repo && railPathUnder(admissionPathKey(path), admissionPathKey(project)) && len(path) > len(best) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestTokenMatrixRollingWindowsAndSparseHourly(t *testing.T) {
@@ -124,7 +125,10 @@ func TestTokenMatrixDebouncedFlushCloseAndReload(t *testing.T) {
 	}
 
 	now := time.Date(2026, 11, 30, 14, 25, 0, 0, time.UTC)
-	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.now = func() time.Time { return now }
 	s.tokenFlushDebounce = time.Hour
 
@@ -175,7 +179,10 @@ func TestTokenMatrixDebouncedFlushCloseAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2 := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, reopened, snap2)
+	s2, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, reopened, snap2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s2.now = func() time.Time { return now }
 	defer s2.close(ctx)
 
@@ -194,8 +201,18 @@ func TestTokenMatrixTimerFlushAndTransientRetry(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "dashboard")
 	var failWrites atomic.Bool
+	var watch atomic.Bool
+	committing := make(chan struct{}, 1)
 	meta, err := wsmeta.Open(dir, wsmeta.Options{
 		CheckpointIdle: -1,
+		Observe: func(stage string) {
+			if stage == "before-commit" && watch.Load() && !failWrites.Load() {
+				select {
+				case committing <- struct{}{}:
+				default:
+				}
+			}
+		},
 		Fault: func(stage string) error {
 			if stage == "before-commit" && failWrites.Load() {
 				return errors.New("busy fault")
@@ -218,7 +235,10 @@ func TestTokenMatrixTimerFlushAndTransientRetry(t *testing.T) {
 
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
-	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.now = func() time.Time { return now }
 	s.tokenFlushDebounce = 25 * time.Millisecond
 	defer s.close(ctx)
@@ -232,17 +252,14 @@ func TestTokenMatrixTimerFlushAndTransientRetry(t *testing.T) {
 	if err := s.flushTokenUsage(ctx); err == nil {
 		t.Fatal("expected transient fault on flushTokenUsage")
 	}
+	watch.Store(true)
 	failWrites.Store(false)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		loaded, err := meta.Load(ctx)
-		if err == nil && len(loaded.HarnessTokenUsageBuckets) == 1 {
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
+	wstestutil.WaitSignal(t, "retried token transaction entered", committing)
+	loaded := usageDailyMetaSnapshot(t, meta)
+	if len(loaded.HarnessTokenUsageBuckets) != 1 {
+		t.Fatalf("retried rows = %+v", loaded.HarnessTokenUsageBuckets)
 	}
-	t.Fatal("pending token batch was not retried and persisted after transient fault")
 }
 
 func TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP(t *testing.T) {
@@ -259,7 +276,10 @@ func TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP(t *testing.T) {
 
 	// Seed Claude live seven_day reset at Wednesday Dec 2 10:00 UTC.
 	claudeResetMs := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC).UnixMilli()
-	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.now = func() time.Time { return now }
 	s.tokenFlushDebounce = time.Hour
 	defer s.close(ctx)

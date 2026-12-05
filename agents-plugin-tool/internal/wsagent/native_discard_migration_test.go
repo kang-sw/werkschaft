@@ -106,7 +106,7 @@ type nativeDiscardMigrationFixture struct {
 	log     *logBuffer
 }
 
-func newNativeDiscardMigrationFixture(t *testing.T, harness string) *nativeDiscardMigrationFixture {
+func newNativeDiscardMigrationFixture(t *testing.T, harness string, extra ...func(*Options)) *nativeDiscardMigrationFixture {
 	t.Helper()
 	workspace := t.TempDir()
 	runnerRoot := t.TempDir()
@@ -148,6 +148,9 @@ func newNativeDiscardMigrationFixture(t *testing.T, harness string) *nativeDisca
 	runner, _ := newMultiHarnessSlotRunner(t, workspace, reg, t.TempDir(), map[string]Backend{harness: b}, func(opts *Options) {
 		opts.Dir = runnerRoot
 		opts.Log = log
+		for _, configure := range extra {
+			configure(opts)
+		}
 	})
 	st, err := runner.CreateLead(harness, workspace, LeadOptions{})
 	if err != nil {
@@ -260,6 +263,7 @@ func TestNativeDiscardMigration2bDeletesCopiesOnlyAfterSuccessfulRotation(t *tes
 				f.backend.failResumeStart = true
 				f.backend.failFreshStart = fail
 				_, err := f.runner.SwitchConversationAccountSlotNow(f.id, "slot-b")
+				f.runner.Close() // Join the rotation's asynchronous discard before inspecting copies.
 				if fail {
 					if err == nil {
 						t.Fatal("failed 2b rotation unexpectedly succeeded")
@@ -298,6 +302,7 @@ func TestNativeDiscardMigrationPendingStart2bCleansCopies(t *testing.T) {
 			if starts[2].SessionID != "" || starts[2].AccountConfigDir != f.target {
 				t.Fatalf("pending-start fallback = %+v", starts[2])
 			}
+			f.runner.Close()
 			f.assertSourceAndTarget(t, false, false)
 		})
 	}
@@ -321,6 +326,7 @@ func TestNativeDiscardMigrationFallbackSlot2aTo2bCallbackCleansTargetCopy(t *tes
 				c.do(func() { committed = c.rec.SessionID != f.session })
 				return committed
 			})
+			f.runner.Close()
 			f.assertSourceAndTarget(t, false, false)
 		})
 	}
