@@ -506,7 +506,14 @@
       }
     },
     "261205-feat-async-tracker-registration-and-drawer-spinner": {
-      "registered_at": "2026-12-05T08:46:55Z"
+      "registered_at": "2026-12-05T08:46:55Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-05T15:06:15Z"
+      }
     },
     "261205-feat-companion-full-body-sentinel-clip-v2-hooks": {
       "registered_at": "2026-12-05T13:42:18Z",
