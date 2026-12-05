@@ -12,8 +12,10 @@ import (
 )
 
 // TestInsightsPageBrowser drives /insights in cached Chromium through the
-// real shell, with a fixture overview (testdata/insights.browser.cjs).
-// WS_INSIGHTS_SHOTS (absolute) also writes Tab 1 in both themes at two widths.
+// real shell, with a fixture overview (testdata/insights.browser.cjs); report
+// generation, the Viewer frame and deletion run against this daemon's own
+// report store. WS_INSIGHTS_SHOTS (absolute) also writes Tabs 1–3 in both
+// themes at two widths and the stored report opened standalone.
 func TestInsightsPageBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")

@@ -186,5 +186,53 @@ export interface Overview {
   refresh_pending: boolean;
 }
 
+// The static report routes (insights_reports_contract.go): the gallery's
+// RAM-only index rows and a generation job's status.
+
+export type Preset = "personal_full" | "shareable";
+export type Variant = "full" | "shareable";
+
+export interface ReportTile {
+  metric_key: string;
+  label: string;
+  value: string;
+}
+
+export interface ReportTokens {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+}
+
+export interface Report {
+  id: string;
+  title: string;
+  created_ms: number;
+  range: string;
+  scope_label: string;
+  workspace_keys: string[];
+  preset: string;
+  llm: boolean;
+  harness: string;
+  model: string;
+  tokens: ReportTokens | null;
+  persona: string;
+  teaser: string;
+  metrics: ReportTile[];
+  size: number;
+  sha256: string;
+  schema_version: number;
+}
+
+export type JobStatus = "queued" | "running" | "failed" | "done";
+
+export interface Job {
+  job_id: string;
+  status: JobStatus;
+  reason?: string;
+  report_id?: string;
+}
+
 // Translate looks a key up in the page's inlined table and fills {0}, {1}…
 export type Translate = (key: string, ...args: (string | number)[]) => string;

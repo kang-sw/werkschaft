@@ -1,9 +1,13 @@
 // Chromium acceptance for the global /insights page (insights_browser_test.go):
 // the shell frames the page, the page draws Tab 1 from a fixture
 // /api/insights/overview under its own nonce CSP with no console error, the
-// controls re-query, a breakdown row selects its workspace, the report CTA
-// stays disabled, and Gallery/Viewer show their empty states. With a shots
-// directory it also writes Tab 1 in both themes at 1280px and 760px.
+// controls re-query, and a breakdown row selects its workspace. Phase 2: the
+// Gallery and Viewer start empty, a deep link opens the generate drawer, a
+// static report generates end to end against the test daemon and opens in the
+// sandboxed Viewer frame, the variant toggle reaches it, the Gallery lists it,
+// and a 1.5 s hold deletes it (a short press and Escape cancel). With a shots
+// directory it also writes Tab 1, Tab 2 (drawer open) and Tab 3 in both themes
+// at 1280px and 760px, and the stored report opened standalone from file://.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -105,7 +109,11 @@ async function run(browser, { width, theme, shot }) {
   const page = await context.newPage();
   const errors = [];
   const queries = [];
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  // A stored report repeats its CSP in a <meta> (insights_reports_contract.go);
+  // Chromium notes the meta copy's frame-ancestors is ignored, while the
+  // response header copy enforces it. That note is the one tolerated message.
+  const metaNote = "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element.";
+  page.on('console', (m) => { if (m.type() === 'error' && m.text() !== metaNote) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.route('**/api/insights/overview?*', async (route) => {
     const q = new URL(route.request().url()).searchParams;
@@ -130,8 +138,9 @@ async function run(browser, { width, theme, shot }) {
 
   assert.equal(await frame.getAttribute('html', 'data-theme'), theme);
   assert.equal(await frame.locator('.d-ins-sec').count(), 4, 'Tab 1 draws sections A–D');
-  assert.equal(await frame.locator('.d-ins-cta').isDisabled(), true, 'the report CTA stays disabled');
-  assert.ok(await frame.locator('.d-ins-cta').locator('xpath=..').getAttribute('title'), 'the disabled CTA carries a tooltip');
+  const cta = frame.locator('.d-ins-hdr [data-act="new"]');
+  assert.equal(await cta.isEnabled(), true, 'the report CTA is enabled');
+  assert.equal(await cta.getAttribute('aria-expanded'), 'false');
   assert.ok((await frame.locator('.d-ins-est').count()) >= 3, 'cost figures carry the estimate badge');
   assert.ok(await frame.locator('[data-act="ws"] option[value="w-devenv"]').getAttribute('title'), 'workspace options carry their path');
   const external = await frame.evaluate(() => [...document.querySelectorAll('[src],[href]')].map((e) => e.getAttribute('src') || e.getAttribute('href')).filter((u) => /^(https?:)?\/\//.test(u)));
@@ -167,17 +176,135 @@ async function run(browser, { width, theme, shot }) {
   await frame.selectOption('select[data-act="ws"]', '');
   await frame.waitForSelector('#insights[aria-busy="false"] tr.d-ins-row');
 
-  // Gallery and Viewer are empty states.
+  // Gallery and Viewer start empty: every run deletes the report it makes.
   for (const tab of ['gallery', 'viewer']) {
     await frame.click(`[data-act="tab"][data-v="${tab}"]`);
     await frame.waitForSelector(`#d-ins-p-${tab}:not([hidden]) .d-ins-empty`);
     assert.equal(await frame.locator('#d-ins-p-insights').isHidden(), true);
-    if (shot && width === 1280 && theme === 'dark') await page.screenshot({ path: path.join(shots, `tab-${tab}-${theme}-${width}.png`) });
   }
-  await frame.click('[data-act="tab"][data-v="insights"]');
-  await frame.waitForSelector('#d-ins-p-insights:not([hidden])');
+  await phase2(page, { width, theme, shot });
   assert.deepEqual(errors, [], 'no console or page error');
   await context.close();
+}
+
+async function insightsFrame(page) {
+  const el = page.locator('iframe[src^="/insights?frame=1"]');
+  await el.waitFor({ state: 'attached' });
+  const frame = await (await el.elementHandle()).contentFrame();
+  await frame.waitForSelector('#insights[aria-busy="false"]');
+  return frame;
+}
+
+const hashIs = (want) => (u) => u.pathname === '/insights' && u.search === '' && u.hash === want;
+
+async function phase2(page, { width, theme, shot }) {
+  const name = (kind) => path.join(shots, `${kind}-${theme}-${width}.png`);
+
+  // A top-level deep link reaches the frame, which moves its state to the hash.
+  await page.goto(origin + '/insights?tab=gallery&drawer=1');
+  const frame = await insightsFrame(page);
+  await frame.waitForSelector('#d-ins-p-gallery:not([hidden]) #d-ins-drawer');
+  await page.waitForURL(hashIs('#tab=gallery&drawer=1'));
+  assert.equal(await frame.getAttribute('.d-ins-hdr [data-act="new"]', 'aria-expanded'), 'true');
+  const toggle = frame.locator('#d-ins-drawer [role="switch"]');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false', 'the LLM switch is off');
+  assert.equal(await toggle.getAttribute('aria-disabled'), 'true', 'the LLM switch is unavailable');
+  assert.ok(await toggle.getAttribute('title'), 'the unavailable LLM switch says why');
+  assert.deepEqual(await frame.$$eval('#d-ins-drawer [data-act="d-sec"]', (els) => els.map((e) => e.checked)), [true, true, true, true]);
+  assert.match(await frame.textContent('#d-ins-drawer .d-ins-size'), /insights-\d{4}-\d{2}-\d{2}-.*-full\.html/);
+
+  // Shareable drops the snapshot section; Personal Full restores it.
+  await frame.click('[data-act="d-preset"][data-v="shareable"]');
+  await frame.waitForSelector('[data-act="d-sec"][data-v="snapshot"]:not(:checked)');
+  await frame.click('[data-act="d-preset"][data-v="personal_full"]');
+  await frame.waitForSelector('[data-act="d-sec"][data-v="snapshot"]:checked');
+
+  // Generate a static report end to end (the daemon's own overview, machine-wide).
+  await frame.click('#d-ins-drawer [data-act="generate"]');
+  await frame.waitForSelector('#d-ins-p-viewer:not([hidden]) iframe.d-ins-frame', { timeout: 20000 });
+  await page.waitForURL((u) => /^#tab=viewer&report=[0-9a-f]{32}$/.test(u.hash));
+  const id = new URL(page.url()).hash.slice('#tab=viewer&report='.length);
+  const ifr = frame.locator('iframe.d-ins-frame');
+  assert.equal(await ifr.getAttribute('src'), `/api/insights/reports/${id}/frame`);
+  assert.equal(await ifr.getAttribute('sandbox'), 'allow-scripts', 'the report frame runs scripts only, with no same-origin');
+  assert.equal(await ifr.getAttribute('allow'), 'clipboard-write');
+  assert.equal(await ifr.getAttribute('referrerpolicy'), 'no-referrer');
+  assert.equal(await frame.getAttribute('#d-ins-p-viewer a[target="_blank"]', 'href'), `/api/insights/reports/${id}/frame`, 'print opens the report on its own');
+  assert.deepEqual(await frame.$$eval('#d-ins-p-viewer a[download]', (els) => els.map((e) => e.getAttribute('href'))),
+    [`/api/insights/reports/${id}/download?variant=full`, `/api/insights/reports/${id}/download?variant=shareable`]);
+  const report = await (await ifr.elementHandle()).contentFrame();
+  await report.waitForSelector('[data-section="01"]');
+  assert.equal(await report.evaluate(() => { try { return String(window.parent.document.title); } catch (e) { return 'blocked'; } }), 'blocked', 'the report cannot reach the page');
+  assert.equal(await report.isChecked('#d-report-shareable'), false);
+  if (shot) await page.screenshot({ path: name('tab3') });
+
+  // The variant toggle reaches the sandboxed report by postMessage.
+  await frame.click('[data-act="variant"][data-v="shareable"]');
+  await report.waitForFunction(() => document.querySelector('#d-report-shareable').checked &&
+    [...document.querySelectorAll('[data-variant="full-only"]')].every((n) => n.hidden));
+  await frame.click('[data-act="variant"][data-v="full"]');
+  await report.waitForFunction(() => !document.querySelector('#d-report-shareable').checked);
+
+  // The Gallery lists it; its card opens it again.
+  await frame.click('#d-ins-p-viewer [data-act="tab"][data-v="gallery"]');
+  const card = frame.locator(`.d-ins-rc[data-report="${id}"]`);
+  await card.waitFor();
+  assert.equal(await frame.locator('.d-ins-rc').count(), 1);
+  assert.equal(await card.locator('a[download]').getAttribute('href'), `/api/insights/reports/${id}/download?variant=full`);
+  await card.locator('[data-act="open"]').click();
+  await page.waitForURL(hashIs(`#tab=viewer&report=${id}`));
+  await frame.click('#d-ins-p-viewer [data-act="tab"][data-v="gallery"]');
+  await card.waitFor();
+
+  // The header CTA opens the drawer beside the gallery; its close button shuts it.
+  await frame.click('.d-ins-hdr [data-act="new"]');
+  await frame.waitForSelector('#d-ins-drawer');
+  await page.waitForURL(hashIs('#tab=gallery&drawer=1'));
+  if (shot) await page.screenshot({ path: name('tab2') });
+  await frame.click('[data-act="drawer-close"]');
+  await frame.waitForSelector('#d-ins-drawer', { state: 'detached' });
+  await page.waitForURL(hashIs('#tab=gallery'));
+
+  if (shot) {
+    // The stored report, downloaded and opened standalone from file://.
+    const res = await page.request.get(`${origin}/api/insights/reports/${id}/download?variant=full`);
+    assert.equal(res.status(), 200);
+    const file = path.join(shots, `report-${theme}-${width}.html`);
+    await fs.writeFile(file, await res.body());
+    const solo = await page.context().newPage();
+    await solo.goto('file://' + file);
+    await solo.waitForSelector('[data-section="01"]');
+    await solo.screenshot({ path: name('standalone'), fullPage: true });
+    await solo.close();
+  }
+
+  // Delete holds for 1.5 s: a short press and Escape cancel, a full hold deletes.
+  const del = card.locator('[data-hold]');
+  const held = (state) => frame.waitForSelector(state ? `[data-hold="${id}"][data-hold-state="${state}"]` : `[data-hold="${id}"]:not([data-hold-state])`);
+  const box = await del.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await held('holding');
+  await page.mouse.up();
+  await held(null);
+  await del.focus();
+  await page.keyboard.down('Space');
+  await held('holding');
+  await page.keyboard.press('Escape');
+  await held(null);
+  await page.keyboard.up('Space');
+  assert.equal(await card.count(), 1, 'a cancelled hold keeps the report');
+  if (width === 760) {
+    await page.keyboard.down('Enter');
+    await held('ready');
+    await page.keyboard.up('Enter');
+  } else {
+    await page.mouse.down();
+    await held('ready');
+    await page.mouse.up();
+  }
+  await card.waitFor({ state: 'detached' });
+  await frame.waitForSelector('#d-ins-p-gallery .d-ins-empty');
 }
 
 (async () => {

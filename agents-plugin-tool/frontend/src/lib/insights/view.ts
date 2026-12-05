@@ -11,9 +11,11 @@ import { barWidth, cols, hbars, hours, latbars, peakIndex, spark } from "./chart
 import type { BarItem, LatItem } from "./charts.ts";
 import { DASH, harnessColor, harnessName, ratio, tone } from "./format.ts";
 import type { Fmt, Parts } from "./format.ts";
+import { galleryPanel, viewerPanel } from "./reports-view.ts";
+import type { ReportsState } from "./reports-view.ts";
 import type { Friction, Metrics, Overview, Range, Role, Span, Tab, Tool, Translate, Usage, VerdictCounts } from "./types.ts";
 
-export interface ViewState {
+export interface ViewState extends ReportsState {
   tab: Tab;
   range: Range;
   role: Role;
@@ -110,15 +112,11 @@ export function view(s: ViewState, t: Translate, f: Fmt): VNode[] {
       header(s, t),
       h("section", { key: "p-insights", class: "d-ins-panel", id: "d-ins-p-insights", role: "tabpanel", "aria-labelledby": "d-ins-t-insights", hidden: s.tab !== "insights" }, insightsPanel(s, t, f)),
       h("section", { key: "p-gallery", class: "d-ins-panel", id: "d-ins-p-gallery", role: "tabpanel", "aria-labelledby": "d-ins-t-gallery", hidden: s.tab !== "gallery" },
-        empty(t("js.insights.gallery.empty.title"), t("js.insights.gallery.empty.body"))),
+        galleryPanel(s, s.data?.workspaces ?? [], t, f)),
       h("section", { key: "p-viewer", class: "d-ins-panel", id: "d-ins-p-viewer", role: "tabpanel", "aria-labelledby": "d-ins-t-viewer", hidden: s.tab !== "viewer" },
-        empty(t("js.insights.viewer.empty.title"), t("js.insights.viewer.empty.body"))),
+        viewerPanel(s, t)),
     ),
   ];
-}
-
-function empty(title: string, body: string): VNode {
-  return h("div", { key: "empty", class: "d-ins-empty" }, h("div", null, h("b", null, title), h("p", null, body)));
 }
 
 function header(s: ViewState, t: Translate): VNode {
@@ -131,9 +129,10 @@ function header(s: ViewState, t: Translate): VNode {
         "data-act": "tab", "data-v": tab,
       }, t(TAB_KEYS[tab])))),
     h("div", { class: "d-ins-sp" }),
-    // A disabled button gets no pointer events, so its wrapper carries the tooltip.
-    h("span", { title: t("js.insights.generate_soon") },
-      h("button", { type: "button", class: "d-ins-btn d-ins-cta", disabled: true, "aria-disabled": "true" }, t("js.insights.generate"))),
+    h("button", {
+      type: "button", class: "d-ins-btn d-ins-cta", "data-act": "new",
+      "aria-controls": "d-ins-drawer", "aria-expanded": String(s.tab === "gallery" && s.drawer.open),
+    }, t("js.insights.generate")),
   );
 }
 

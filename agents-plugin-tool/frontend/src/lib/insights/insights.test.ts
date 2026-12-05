@@ -7,7 +7,13 @@ import { createFormat, makeTranslate, ratio, tone } from "./format.ts";
 import { nextQuery, parseControl, shellMessage } from "./controller.ts";
 import { view } from "./view.ts";
 import type { ViewState } from "./view.ts";
-import type { Metrics, Overview, Translate, Usage } from "./types.ts";
+import { PRESET_SECTIONS, canGenerate, closedDrawer, estimateSize, fileName, jobRequest, openDrawer, setPreset, toggleSection } from "./drawer.ts";
+import { POLL_MAX, nextPoll, pollDelay, startPoll } from "./jobs.ts";
+import type { PollEnd } from "./jobs.ts";
+import { HOLD_MS, createHold } from "./hold.ts";
+import type { Holding } from "./hold.ts";
+import { formatUrlState, parseUrlState, stripUrlState } from "./urlstate.ts";
+import type { Job, Metrics, Overview, Report, Translate, Usage } from "./types.ts";
 
 // ---------- a counting fake DOM ----------
 // Just wide enough for render(): every write the patcher can issue bumps a
@@ -121,6 +127,14 @@ class FakeEl extends FakeNode {
     this.ops.bump("prop");
     this.valueProp = v;
     this.kidsWhenValueSet = this.childNodes.length;
+  }
+  checkedProp = false;
+  get checked(): boolean {
+    return this.checkedProp;
+  }
+  set checked(v: boolean) {
+    this.ops.bump("prop");
+    this.checkedProp = v;
   }
   get children(): FakeEl[] {
     return this.childNodes.filter((c): c is FakeEl => c instanceof FakeEl);
@@ -343,6 +357,7 @@ test("controller", () => {
   assert.deepEqual(shellMessage({ wsShell: "rail-layout", width: 300.4, collapsed: false }), { kind: "rail", width: 300, collapsed: false });
   assert.equal(shellMessage({ wsShell: "rail-layout", width: "300", collapsed: false }), null);
   assert.equal(shellMessage(null), null);
+  assert.deepEqual(shellMessage({ wsShell: "sync" }), { kind: "sync" });
 });
 
 // ---------- view ----------
@@ -399,7 +414,11 @@ const t: Translate = (k, ...a) => (a.length ? k + "(" + a.join(",") + ")" : k);
 const f = createFormat("en", "UTC");
 
 function state(over: Partial<ViewState> = {}): ViewState {
-  return { tab: "insights", range: "7d", role: "all", workspace: "", data: overview(), loading: false, error: false, ...over };
+  return {
+    tab: "insights", range: "7d", role: "all", workspace: "", data: overview(), loading: false, error: false,
+    reports: [], reportsError: false, drawer: closedDrawer("7d"), viewer: { id: "", variant: "full" },
+    holding: null, deleting: [], notice: "", now: Date.UTC(2026, 11, 5, 12), ...over,
+  };
 }
 
 test("re-rendering the same overview costs zero DOM operations", () => {
@@ -479,8 +498,9 @@ test("nulls render a muted dash and cost cells carry the estimate badge", () => 
   assert.ok(badges.length >= 4);
   assert.ok(badges.every((b) => b.textContent === "js.insights.estimate"));
   const cta = find(root, (e) => (e.getAttribute("class") ?? "").includes("d-ins-cta"))!;
-  assert.equal(cta.getAttribute("disabled"), "");
-  assert.equal(cta.parentNode instanceof FakeEl && (cta.parentNode as FakeEl).getAttribute("title"), "js.insights.generate_soon");
+  assert.equal(cta.getAttribute("disabled"), null);
+  assert.equal(cta.getAttribute("data-act"), "new");
+  assert.equal(cta.getAttribute("aria-expanded"), "false");
 });
 
 test("account-wide usage says so, verdicts and exec failures stay separate cards", () => {
@@ -500,4 +520,377 @@ test("before the first answer the panel shows loading, then the error with retry
   assert.ok(find(root, (e) => e.textContent === "js.insights.loading"));
   draw(view(state({ data: null, loading: false, error: true }), t, f));
   assert.ok(find(root, (e) => e.getAttribute("data-act") === "retry"));
+});
+
+// ---------- report tabs: gallery, drawer, viewer ----------
+
+const rid = (n: number): string => n.toString(16).padStart(32, "a");
+
+function report(n: number, over: Partial<Report> = {}): Report {
+  return {
+    id: rid(n), title: "My orchestration report", created_ms: Date.UTC(2026, 11, 5, 10, n), range: "7d",
+    scope_label: "All workspaces · 2", workspace_keys: ["/w/a", "/w/b"], preset: "personal_full", llm: false,
+    harness: "", model: "", tokens: null, persona: "", teaser: "",
+    metrics: [
+      { metric_key: "metrics.sessions", label: "Sessions", value: String(10 + n) },
+      { metric_key: "metrics.tool_calls", label: "Tool calls", value: "1.2K" },
+      { metric_key: "metrics.tool_failure_rate", label: "Failure rate", value: "3.0%" },
+    ],
+    size: 14000 + n * 100, sha256: "", schema_version: 1, ...over,
+  };
+}
+
+function size(n: FakeNode): number {
+  return 1 + n.childNodes.reduce((a, c) => a + size(c), 0);
+}
+
+const galleryOf = (root: FakeEl): FakeEl => find(root, (e) => e.getAttribute("class") === "d-ins-gal")!;
+const cardOf = (root: FakeEl, id: string): FakeEl | null => find(root, (e) => e.getAttribute("data-report") === id);
+
+test("deleting a report removes exactly its card and patches the totals", () => {
+  const { doc, root, draw } = setup();
+  const three = [report(3), report(2), report(1)];
+  draw(view(state({ tab: "gallery", reports: three }), t, f));
+  assert.equal(galleryOf(root).children.length, 4); // three cards and the new-report card
+  const keep = [cardOf(root, rid(3)), cardOf(root, rid(1))];
+  doc.ops.reset();
+  draw(view(state({ tab: "gallery", reports: [three[0]!, three[2]!] }), t, f));
+  // one card out; the count chip and the total-size pill rewrite their text
+  assert.deepEqual(doc.ops.counts, { remove: 1, text: 2 });
+  assert.equal(cardOf(root, rid(2)), null);
+  assert.equal(cardOf(root, rid(3)), keep[0]);
+  assert.equal(cardOf(root, rid(1)), keep[1]);
+});
+
+test("a new report inserts one card at the head and touches no other card", () => {
+  const { doc, root, draw } = setup();
+  draw(view(state({ tab: "gallery", reports: [report(2), report(1)] }), t, f));
+  const old = [cardOf(root, rid(2)), cardOf(root, rid(1))];
+  doc.ops.reset();
+  draw(view(state({ tab: "gallery", reports: [report(3), report(2), report(1)] }), t, f));
+  const fresh = cardOf(root, rid(3))!;
+  assert.equal(galleryOf(root).children[0], fresh);
+  assert.equal(doc.ops.counts.remove ?? 0, 0);
+  // every created node is the new card's own; each is inserted exactly once
+  assert.equal(doc.ops.counts.create, size(fresh));
+  assert.equal(doc.ops.counts.insert, size(fresh));
+  assert.equal(doc.ops.counts.text, 2);
+  assert.equal(cardOf(root, rid(2)), old[0]);
+  assert.equal(cardOf(root, rid(1)), old[1]);
+});
+
+test("a gallery card shows scope, preset, static flag, three tiles, size and a hold-only delete", () => {
+  const { root, draw } = setup();
+  draw(view(state({ tab: "gallery", reports: [report(1, { preset: "shareable", scope_label: "devenv" })] }), t, f));
+  const card = cardOf(root, rid(1))!;
+  assert.match(card.textContent, /devenv · js\.insights\.range\.7d · /);
+  assert.ok(find(card, (e) => e.getAttribute("data-tone") === "ok" && e.textContent === "js.insights.report.shareable"));
+  assert.ok(find(card, (e) => e.textContent === "js.insights.gallery.static"));
+  assert.equal(findAll(card, (e) => e.getAttribute("class") === "d-ins-b").length, 3);
+  assert.ok(find(card, (e) => e.textContent === "14 KiB"));
+  const open = find(card, (e) => e.getAttribute("data-act") === "open")!;
+  assert.equal(open.getAttribute("data-v"), rid(1));
+  const dl = find(card, (e) => e.nodeName === "A")!;
+  assert.equal(dl.getAttribute("href"), "/api/insights/reports/" + rid(1) + "/download?variant=full");
+  assert.equal(dl.getAttribute("download"), "");
+  const del = find(card, (e) => e.getAttribute("data-hold") === rid(1))!;
+  assert.equal(del.getAttribute("data-act"), null); // a click never reaches the action delegate
+  assert.equal(del.getAttribute("title"), "js.insights.gallery.delete_hold");
+  // no persona or teaser line for a static report
+  assert.equal(find(card, (e) => e.getAttribute("class") === "d-ins-persona"), null);
+});
+
+test("the hold phases cost one attribute write each on the held button", () => {
+  const { doc, root, draw } = setup();
+  const reports = [report(2), report(1)];
+  draw(view(state({ tab: "gallery", reports }), t, f));
+  const del = find(root, (e) => e.getAttribute("data-hold") === rid(1))!;
+  doc.ops.reset();
+  draw(view(state({ tab: "gallery", reports, holding: { id: rid(1), phase: "holding" } }), t, f));
+  assert.deepEqual(doc.ops.counts, { attr: 1 });
+  assert.equal(del.getAttribute("data-hold-state"), "holding");
+  doc.ops.reset();
+  draw(view(state({ tab: "gallery", reports, holding: { id: rid(1), phase: "ready" } }), t, f));
+  assert.deepEqual(doc.ops.counts, { attr: 1 });
+  doc.ops.reset();
+  draw(view(state({ tab: "gallery", reports, deleting: [rid(1)] }), t, f));
+  assert.equal(del.getAttribute("data-hold-state"), null);
+  assert.equal(del.getAttribute("disabled"), "");
+  assert.equal(del.textContent, "js.insights.gallery.deleting");
+});
+
+test("an empty gallery offers generation; a failed list offers retry", () => {
+  const { root, draw } = setup();
+  draw(view(state({ tab: "gallery", reports: [] }), t, f));
+  const gallery = find(root, (e) => e.getAttribute("id") === "d-ins-p-gallery")!;
+  assert.match(gallery.textContent, /js\.insights\.gallery\.empty\.title/);
+  assert.ok(find(gallery, (e) => e.getAttribute("data-act") === "new"));
+  draw(view(state({ tab: "gallery", reports: null, reportsError: true }), t, f));
+  assert.ok(find(gallery, (e) => e.getAttribute("data-act") === "reports"));
+});
+
+test("the open drawer sits beside the gallery with the LLM switch disabled", () => {
+  const { doc, root, draw } = setup();
+  const reports = [report(1)];
+  draw(view(state({ tab: "gallery", reports }), t, f));
+  const gal = galleryOf(root);
+  doc.ops.reset();
+  draw(view(state({ tab: "gallery", reports, drawer: openDrawer("30d") }), t, f));
+  assert.equal(doc.ops.counts.remove ?? 0, 0);
+  assert.equal(galleryOf(root), gal);
+  assert.equal(find(root, (e) => e.getAttribute("class") === "d-ins-gwrap")!.getAttribute("data-open"), "true");
+  const drawer = find(root, (e) => e.getAttribute("id") === "d-ins-drawer")!;
+  assert.equal(find(root, (e) => (e.getAttribute("class") ?? "").includes("d-ins-cta") && e.getAttribute("data-act") === "new")!.getAttribute("aria-expanded"), "true");
+  const pressed = findAll(drawer, (e) => e.getAttribute("aria-pressed") === "true").map((e) => e.getAttribute("data-v"));
+  assert.deepEqual(pressed, ["30d", "personal_full"]);
+  const llm = find(drawer, (e) => e.getAttribute("role") === "switch")!;
+  assert.equal(llm.getAttribute("aria-checked"), "false");
+  assert.equal(llm.getAttribute("aria-disabled"), "true");
+  assert.equal(llm.getAttribute("title"), "js.insights.report.llm_unavailable");
+  const boxes = findAll(drawer, (e) => e.getAttribute("data-act") === "d-sec");
+  assert.deepEqual(boxes.map((e) => e.getAttribute("data-v")), ["01", "03", "05", "snapshot"]);
+  assert.ok(find(drawer, (e) => e.nodeName === "INPUT" && e.getAttribute("disabled") === ""));
+  assert.match(drawer.textContent, /insights-2026-12-05-…-full\.html/);
+  assert.match(drawer.textContent, /~14 KiB/);
+  const go = find(drawer, (e) => e.getAttribute("data-act") === "generate")!;
+  assert.equal(go.getAttribute("disabled"), null);
+  // switching to Shareable unchecks only the snapshot box, one property write
+  const snap = boxes[3] as unknown as { checked: boolean };
+  assert.equal(snap.checked, true);
+  doc.ops.reset();
+  draw(view(state({ tab: "gallery", reports, drawer: setPreset(openDrawer("30d"), "shareable") }), t, f));
+  assert.equal(snap.checked, false);
+  assert.equal(doc.ops.counts.prop, 1);
+  assert.equal((boxes[0] as unknown as { checked: boolean }).checked, true);
+  // with no section the generate button disables and says why
+  draw(view(state({ tab: "gallery", reports, drawer: { ...openDrawer("30d"), sections: [] } }), t, f));
+  assert.equal(go.getAttribute("disabled"), "");
+  assert.ok(find(drawer, (e) => e.textContent === "js.insights.drawer.no_sections"));
+  // a failure reads out as an alert
+  draw(view(state({ tab: "gallery", reports, drawer: { ...openDrawer("30d"), error: "busy" } }), t, f));
+  assert.equal(find(drawer, (e) => e.getAttribute("role") === "alert")!.textContent, "busy");
+});
+
+test("presets pick sections, toggles keep report order, requests never ask for LLM", () => {
+  const d = openDrawer("30d");
+  assert.deepEqual(d, { open: true, range: "30d", workspace: "", preset: "personal_full", sections: ["01", "03", "05", "snapshot"], submitting: false, error: "" });
+  const share = setPreset(d, "shareable");
+  assert.deepEqual(share.sections, ["01", "03", "05"]);
+  assert.deepEqual(setPreset(share, "personal_full").sections, PRESET_SECTIONS.personal_full);
+  const off = toggleSection(toggleSection(d, "01", false), "03", false);
+  assert.deepEqual(off.sections, ["05", "snapshot"]);
+  assert.deepEqual(toggleSection(off, "01", true).sections, ["01", "05", "snapshot"]);
+  assert.equal(canGenerate(d), true);
+  assert.equal(canGenerate({ ...d, sections: [] }), false);
+  assert.equal(canGenerate({ ...d, submitting: true }), false);
+  assert.equal(canGenerate(closedDrawer("7d")), false);
+  assert.deepEqual(jobRequest({ ...share, workspace: "/w/a" }), { range: "30d", workspace: "/w/a", preset: "shareable", sections: ["01", "03", "05"], llm: false });
+  // the size estimate prefers a stored static report of the same preset
+  assert.equal(estimateSize(d, []), 7000 + 1500 + 2500 + 1200 + 2000);
+  assert.equal(estimateSize(d, [report(1, { preset: "shareable" }), report(2)]), report(2).size);
+  assert.equal(estimateSize(toggleSection(d, "snapshot", false), [report(2)]), 7000 + 1500 + 2500 + 1200);
+  assert.equal(fileName(share, Date.UTC(2026, 0, 2, 23, 30)), "insights-2026-01-02-…-shareable.html");
+});
+
+function fakeClock(): { setTimer: (fn: () => void, ms: number) => number; clearTimer: (id: number) => void; timers: Map<number, { fn: () => void; ms: number }>; fire: () => void } {
+  let next = 0;
+  const timers = new Map<number, { fn: () => void; ms: number }>();
+  return {
+    setTimer: (fn, ms) => {
+      timers.set(++next, { fn, ms });
+      return next;
+    },
+    clearTimer: (id) => void timers.delete(id),
+    timers,
+    fire(): void {
+      const first = timers.entries().next().value;
+      assert.ok(first, "no timer pending");
+      timers.delete(first[0]);
+      first[1].fn();
+    },
+  };
+}
+
+const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+test("nextPoll stops on done, failed, a vanished job and the try cap; pauses while hidden", () => {
+  const job = (status: Job["status"], extra: Partial<Job> = {}): Job => ({ job_id: "j", status, ...extra });
+  assert.deepEqual(nextPoll(job("done", { report_id: rid(1) }), 1, true), { kind: "done", reportId: rid(1) });
+  assert.deepEqual(nextPoll(job("failed", { reason: "no data" }), 1, true), { kind: "failed", reason: "no data" });
+  assert.deepEqual(nextPoll(job("done"), 1, true), { kind: "failed", reason: "" });
+  assert.deepEqual(nextPoll(null, 1, true), { kind: "failed", reason: "" });
+  assert.deepEqual(nextPoll(job("running"), POLL_MAX, true), { kind: "timeout" });
+  assert.deepEqual(nextPoll(job("running"), 3, false), { kind: "pause" });
+  assert.deepEqual(nextPoll(job("queued"), 1, true), { kind: "wait", delay: 400 });
+  assert.equal(pollDelay(4), 400);
+  assert.equal(pollDelay(5), 1000);
+});
+
+test("the poller runs one timer at a time, pauses while hidden and ends on done", async () => {
+  const clock = fakeClock();
+  let visible = true;
+  const answers: (Job | null)[] = [
+    { job_id: "j", status: "queued" },
+    { job_id: "j", status: "running" },
+    { job_id: "j", status: "done", report_id: rid(7) },
+  ];
+  let fetches = 0;
+  const ends: PollEnd[] = [];
+  const p = startPoll("j", {
+    fetchJob: async () => {
+      fetches++;
+      return answers.shift() ?? null;
+    },
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, visible: () => visible,
+  }, (e) => ends.push(e));
+  assert.equal(clock.timers.size, 1);
+  clock.fire();
+  await flush();
+  assert.equal(fetches, 1);
+  assert.equal(clock.timers.size, 1);
+  // hidden: the next answer schedules nothing
+  visible = false;
+  clock.fire();
+  await flush();
+  assert.equal(fetches, 1);
+  assert.equal(clock.timers.size, 0);
+  assert.equal(p.active, true);
+  visible = true;
+  p.resume();
+  await flush();
+  assert.equal(fetches, 2);
+  clock.fire();
+  await flush();
+  assert.equal(fetches, 3);
+  assert.deepEqual(ends, [{ kind: "done", reportId: rid(7) }]);
+  assert.equal(clock.timers.size, 0);
+  assert.equal(p.active, false);
+  p.resume();
+  await flush();
+  assert.equal(fetches, 3);
+});
+
+test("the poller ends on a vanished job, on the try cap, and stop cancels its timer", async () => {
+  const clock = fakeClock();
+  const ends: PollEnd[] = [];
+  startPoll("gone", { fetchJob: async () => null, setTimer: clock.setTimer, clearTimer: clock.clearTimer, visible: () => true }, (e) => ends.push(e));
+  clock.fire();
+  await flush();
+  assert.deepEqual(ends, [{ kind: "failed", reason: "" }]);
+  assert.equal(clock.timers.size, 0);
+
+  ends.length = 0;
+  let fetches = 0;
+  startPoll("slow", {
+    fetchJob: async () => {
+      fetches++;
+      if (fetches % 2) throw new Error("offline");
+      return { job_id: "slow", status: "running" };
+    },
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, visible: () => true,
+  }, (e) => ends.push(e));
+  while (clock.timers.size > 0) {
+    clock.fire();
+    await flush();
+  }
+  assert.equal(fetches, POLL_MAX);
+  assert.deepEqual(ends, [{ kind: "timeout" }]);
+
+  const p = startPoll("x", { fetchJob: async () => null, setTimer: clock.setTimer, clearTimer: clock.clearTimer, visible: () => true }, (e) => ends.push(e));
+  p.stop();
+  assert.equal(clock.timers.size, 0);
+  assert.equal(p.active, false);
+});
+
+test("the hold confirms only a full hold released on the button", () => {
+  const clock = fakeClock();
+  const phases: (Holding | null)[] = [];
+  const confirmed: string[] = [];
+  const m = createHold({ setTimer: clock.setTimer, clearTimer: clock.clearTimer, onChange: (x) => phases.push(x), onConfirm: (id) => confirmed.push(id) });
+  // early release cancels
+  m.start("a", "pointer", 1);
+  assert.equal([...clock.timers.values()][0]!.ms, HOLD_MS);
+  m.release(true);
+  assert.equal(clock.timers.size, 0);
+  assert.deepEqual(confirmed, []);
+  // a full hold released outside cancels
+  m.start("a", "pointer", 1);
+  clock.fire();
+  assert.equal(m.current?.phase, "ready");
+  m.release(false);
+  assert.deepEqual(confirmed, []);
+  // Escape/blur/hidden cancel mid-hold
+  m.start("a", "key", -1, "Enter");
+  m.cancel();
+  assert.equal(m.current, null);
+  assert.equal(clock.timers.size, 0);
+  // a full hold released on the button confirms once
+  m.start("b", "key", -1, " ");
+  clock.fire();
+  m.release(true);
+  m.release(true);
+  assert.deepEqual(confirmed, ["b"]);
+  assert.deepEqual(phases.map((x) => x && x.id + ":" + x.phase), ["a:holding", null, "a:holding", "a:ready", null, "a:holding", null, "b:holding", "b:ready", null]);
+});
+
+test("URL state: the hash wins, values are validated, and the frame query is stripped", () => {
+  const id = rid(9);
+  assert.deepEqual(parseUrlState("?frame=1&tab=gallery&drawer=1", ""), { tab: "gallery", drawer: true, report: "" });
+  assert.deepEqual(parseUrlState("?frame=1&tab=gallery&drawer=1", "#tab=viewer&report=" + id), { tab: "viewer", drawer: false, report: id });
+  assert.deepEqual(parseUrlState("", "#report=" + id), { tab: "viewer", drawer: false, report: id });
+  assert.deepEqual(parseUrlState("?drawer=1", ""), { tab: "gallery", drawer: true, report: "" });
+  assert.deepEqual(parseUrlState("?tab=bogus&report=../x&drawer=yes", ""), { tab: "insights", drawer: false, report: "" });
+  assert.deepEqual(parseUrlState("?frame=1", "#unrelated"), { tab: "insights", drawer: false, report: "" });
+  assert.equal(formatUrlState({ tab: "insights", drawer: true, report: id }), "");
+  assert.equal(formatUrlState({ tab: "gallery", drawer: true, report: id }), "#tab=gallery&drawer=1");
+  assert.equal(formatUrlState({ tab: "gallery", drawer: false, report: "" }), "#tab=gallery");
+  assert.equal(formatUrlState({ tab: "viewer", drawer: true, report: id }), "#tab=viewer&report=" + id);
+  assert.equal(stripUrlState("?frame=1&tab=gallery&drawer=1&report=" + id), "?frame=1");
+  assert.equal(stripUrlState("?tab=gallery"), "");
+  for (const s of [{ tab: "gallery", drawer: true, report: "" }, { tab: "viewer", drawer: false, report: id }] as const) {
+    assert.deepEqual(parseUrlState("", formatUrlState(s)), s);
+  }
+});
+
+test("the viewer frames the report sandboxed and a variant flip keeps the frame", () => {
+  const { doc, root, draw } = setup();
+  const reports = [report(1, { preset: "shareable" })];
+  draw(view(state({ tab: "viewer", reports, viewer: { id: rid(1), variant: "shareable" } }), t, f));
+  const frame = find(root, (e) => e.nodeName === "IFRAME")!;
+  assert.equal(frame.getAttribute("src"), "/api/insights/reports/" + rid(1) + "/frame");
+  assert.equal(frame.getAttribute("sandbox"), "allow-scripts");
+  assert.equal(frame.getAttribute("allow"), "clipboard-write");
+  assert.equal(frame.getAttribute("title"), "My orchestration report");
+  const viewerPanel = find(root, (e) => e.getAttribute("id") === "d-ins-p-viewer")!;
+  const hrefs = findAll(viewerPanel, (e) => e.nodeName === "A" && (e.getAttribute("href") ?? "").includes(rid(1))).map((e) => e.getAttribute("href"));
+  assert.deepEqual(hrefs, [
+    "/api/insights/reports/" + rid(1) + "/download?variant=full",
+    "/api/insights/reports/" + rid(1) + "/download?variant=shareable",
+    "/api/insights/reports/" + rid(1) + "/frame",
+  ]);
+  assert.equal(frame.getAttribute("sandbox")!.includes("allow-same-origin"), false);
+  const print = find(root, (e) => e.nodeName === "A" && e.getAttribute("target") === "_blank")!;
+  assert.equal(print.getAttribute("rel"), "noopener noreferrer");
+  doc.ops.reset();
+  draw(view(state({ tab: "viewer", reports, viewer: { id: rid(1), variant: "full" } }), t, f));
+  // two pressed states, the note chip text, the frame's data-variant
+  assert.deepEqual(doc.ops.counts, { attr: 3, text: 1 });
+  assert.equal(find(root, (e) => e.nodeName === "IFRAME"), frame);
+  // a deleted report leaves a not-found state instead of a dead frame
+  draw(view(state({ tab: "viewer", reports: [], viewer: { id: rid(1), variant: "full" } }), t, f));
+  assert.equal(find(root, (e) => e.nodeName === "IFRAME"), null);
+  assert.match(root.textContent, /js\.insights\.viewer\.missing/);
+});
+
+test("report controls parse to validated changes", () => {
+  assert.deepEqual(parseControl("new", ""), { kind: "new" });
+  assert.deepEqual(parseControl("d-preset", "shareable"), { kind: "d-preset", preset: "shareable" });
+  assert.equal(parseControl("d-preset", "llm"), null);
+  assert.deepEqual(parseControl("d-sec", "05:0"), { kind: "d-sec", section: "05", on: false });
+  assert.equal(parseControl("d-sec", "02:1"), null);
+  assert.deepEqual(parseControl("open", rid(4)), { kind: "open", id: rid(4) });
+  assert.equal(parseControl("open", "../etc"), null);
+  assert.deepEqual(parseControl("variant", "shareable"), { kind: "variant", variant: "shareable" });
+  assert.equal(parseControl("variant", "raw"), null);
+  assert.deepEqual(parseControl("d-range", "all"), { kind: "d-range", range: "all" });
 });

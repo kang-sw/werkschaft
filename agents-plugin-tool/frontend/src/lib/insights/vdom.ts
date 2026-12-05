@@ -42,12 +42,16 @@ export function h(tag: string, attrs?: Attrs | null, ...kids: (Child | Child[])[
   const v: VNode = { tag };
   if (attrs) {
     for (const [name, value] of Object.entries(attrs)) {
+      // A false DOM property is a value to write (an unchecked box), not an
+      // omission: keep it so a true-to-false change patches the node.
+      if (name.startsWith(".")) {
+        if (value !== null && value !== undefined && typeof value !== "object") (v.props ??= {})[name.slice(1)] = typeof value === "boolean" ? value : String(value);
+        continue;
+      }
       if (value === null || value === undefined || value === false) continue;
       if (name === "key") v.key = String(value);
       else if (name === "style") {
         if (typeof value === "object") v.style = value;
-      } else if (name.startsWith(".")) {
-        if (typeof value !== "object") (v.props ??= {})[name.slice(1)] = typeof value === "boolean" ? value : String(value);
       } else if (typeof value !== "object") {
         (v.attrs ??= {})[name] = value === true ? "" : String(value);
       }
