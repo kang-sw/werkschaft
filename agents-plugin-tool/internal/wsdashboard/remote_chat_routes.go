@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -81,9 +82,10 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 		mode = wsremote.AutoWake
 	}
 	stopped = stopped || mode == wsremote.Stopped
-	dir, branch, ok := p.d.rail.cachedWorktreeInfo(s.Project)
+	workspace, worktree, plain := p.workspace(s.Registration)
+	dir, branch, ok := p.d.rail.cachedWorktreeInfo(worktree)
 	if !ok {
-		dir = filepath.Base(filepath.Clean(s.Project))
+		dir = filepath.Base(filepath.Clean(worktree))
 	}
 	state, status := "stopped", "stopped"
 	if !stopped {
@@ -99,10 +101,86 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 		}
 	}
 	return wsremote.SessionDirectoryEntry{
+		WorkspaceKey: remoteDirectoryKey(workspace), WorkspaceName: remoteDirectoryName(workspace),
+		WorktreeKey: remoteDirectoryKey(worktree), IsRoot: !plain && samePath(workspace, worktree), IsPlainFolder: plain,
 		SessionReplyID: s.ReplyID, SessionLabel: s.Label, DirName: dir, BranchName: branch,
 		Harness: s.Harness, Hosted: s.Hosted, BindingMode: wsremote.Unbound,
 		DeliveryMode: mode, TurnState: state, Status: status, UpdatedAt: updated,
 	}
+}
+
+// Use the rail's repository identity without its cold filesystem fallback.
+// Directory refreshes neither probe metadata nor enqueue a rail read.
+func (p remoteSessionDirectory) workspace(reg Registration) (string, string, bool) {
+	root := ""
+	if reg.GitCommonDir != "" {
+		root = railRepoRoot(reg)
+		if root == "" {
+			return reg.Project, reg.Project, true
+		}
+	}
+	project := admissionPathKey(reg.Project)
+	bestRoot, bestPath, bestKey := "", "", ""
+	consider := func(repo, path string) {
+		if root != "" && !samePath(repo, root) {
+			return
+		}
+		key := admissionPathKey(path)
+		if reg.Project == "" || path == "" || !railPathUnder(key, project) {
+			return
+		}
+		if len(key) > len(bestKey) || len(key) == len(bestKey) && (repo < bestRoot || repo == bestRoot && path < bestPath) {
+			bestRoot, bestPath, bestKey = repo, path, key
+		}
+	}
+	if l := p.d.rail; l != nil {
+		l.mu.Lock()
+		for repoRoot, repo := range l.repos {
+			if !repo.Read {
+				continue
+			}
+			consider(repoRoot, repoRoot)
+			for _, entry := range repo.Entries {
+				consider(repoRoot, entry.Path)
+			}
+		}
+		l.mu.Unlock()
+	}
+	if bestPath != "" {
+		return bestRoot, bestPath, false
+	}
+	if root == "" {
+		if cached, ok := railFallbacks.Load(reg.Project); ok {
+			root = cached.(string)
+		}
+	}
+	if root != "" {
+		worktree := reg.Project
+		if railPathUnder(admissionPathKey(root), project) {
+			worktree = root
+		}
+		return root, worktree, false
+	}
+	return reg.Project, reg.Project, true
+}
+
+func remoteDirectoryKey(path string) string {
+	if path == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(admissionPathKey(path)))
+	return fmt.Sprintf("%x", sum[:16])
+}
+
+func remoteDirectoryName(path string) string {
+	if path == "" {
+		return ""
+	}
+	name := filepath.Base(filepath.Clean(path))
+	if name == string(filepath.Separator) || name == "." || name == filepath.VolumeName(path)+string(filepath.Separator) {
+		return ""
+	}
+	return name
 }
 
 func remoteTurnState(snap *wslive.Snapshot) string {

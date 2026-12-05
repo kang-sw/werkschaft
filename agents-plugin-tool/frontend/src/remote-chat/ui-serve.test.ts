@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { RemoteRequestError } from "./adapters.ts";
-import { createServe, safePairingSVG } from "./ui-serve.ts";
-import type { CFDeployStatus, MountOptions, ServeStatusView } from "./types.ts";
+import { createServe, exposureGroups, safePairingSVG } from "./ui-serve.ts";
+import type { CFDeployStatus, ContactSession, MountOptions, ServeStatusView } from "./types.ts";
 
 const ns = "http://www.w3.org/2000/svg";
 class NodeFixture extends EventTarget {
@@ -155,9 +155,15 @@ function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = 
     listSessions: async () => ({ entries: [] }),
     createPairing: async () => { pairingCalls++; return { pair_uri: "ws-pair://v1?code=one-time", pwa_pair_url: pwaPairURL, qr_svg: "QR fixture", expires_at: new Date(Date.now() + 300_000).toISOString() }; },
   };
-  const options = { localAdapter: { hostId: "desk", api }, broker: {
+  let contacts: ContactSession[] = [];
+  const bindings: string[] = [];
+  const options = { localAdapter: { hostId: "desk", api, setSessionBinding: async (id: string, mode: ContactSession["binding_mode"]) => {
+    bindings.push(mode); const next = { ...contacts.find(c => c.session_reply_id === id)!, binding_mode: mode };
+    contacts = contacts.map(c => c.session_reply_id === id ? next : c); return next;
+  } }, broker: {
+    store: { listConversations: async () => [] },
     subscribe: (fn: typeof listener) => { listener = fn; return () => {}; },
-    receive: async () => {}, listContacts: () => [],
+    receive: async () => {}, listContacts: () => contacts,
   } } as unknown as MountOptions;
   const serve = createServe(root as unknown as HTMLElement, options, (text) => text,
     (task) => { tasks.push(task()); }, (value) => statuses.push(value));
@@ -165,7 +171,8 @@ function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = 
   const element = serve.element as unknown as NodeFixture;
   function find(selector: string, scope: NodeFixture = element) { const found = scope.querySelectorAll(selector)[0]; assert.ok(found, selector); return found; }
   function button(text: string, scope: NodeFixture = element) { const found = scope.querySelectorAll("button").find((btn) => btn.textContent === text); assert.ok(found, text); return found; }
-  return { serve, doc, root, element, find, button, starts, statuses, teardownCalls,
+  return { serve, doc, root, element, find, button, starts, statuses, teardownCalls, bindings,
+    setContacts(next: ContactSession[]) { contacts = next; },
     reads: () => reads, verifyCalls: () => verifyCalls, disconnectCalls: () => disconnectCalls, pairingCalls: () => pairingCalls,
     setStatus(next: Partial<ServeStatusView>) { status = { ...status, ...next }; },
     setDeploy(next: CFDeployStatus) { current = next; },
@@ -444,4 +451,102 @@ test("Scan-to-Open is the primary copy URI while legacy copy expires alongside i
   t.mock.timers.tick(300_000);
   assert.equal(f.button("URI 복사").hidden, true);
   assert.equal(f.button("레거시 URI 복사").hidden, true);
+});
+
+function contact(id: string, extra: Partial<ContactSession> = {}): ContactSession {
+  return { host_id: "desk", session_reply_id: id, session_label: "Agent", dir_name: "Repo", branch_name: "main",
+    harness: "codex", hosted: true, binding_mode: "unbound", delivery_mode: "auto-wake", turn_state: "idle",
+    status: "active", updated_at: "", ...extra };
+}
+test("exposure grouping falls back for legacy metadata and sorts keys, roots and sessions deterministically", () => {
+  const entries = [contact("b"), contact("a"), contact("z", { workspace_key: "other", workspace_name: "Alpha" }),
+    contact("c", { worktree_key: "linked", branch_name: "aaa" }),
+    contact("d", { worktree_key: "root", branch_name: "zzz", is_root: true })];
+  const groups = exposureGroups(entries);
+  assert.deepEqual(groups.map(g => g.name), ["Alpha", "Repo"]);
+  assert.deepEqual(groups[1]!.worktrees.map(w => w.name), ["zzz", "aaa", "main"]);
+  assert.deepEqual(groups[1]!.worktrees[2]!.entries.map(c => c.session_reply_id), ["a", "b"]);
+  assert.deepEqual(exposureGroups([...entries].reverse()), groups);
+});
+test("single worktree keeps compact rows, toggles and collapse through refresh; multi tree adds branch level", async (t) => {
+  const f = serveFixture(t);
+  const side = f.serve.sidebarElement as unknown as NodeFixture;
+  const all = (css: string) => side.querySelectorAll(css);
+  f.setContacts([contact("a"), contact("b", { binding_mode: "remote_bound" }), contact("stopped", { turn_state: "stopped" })]);
+  f.serve.updateSessions();
+  assert.equal(all(".rc-serve-workspace").length, 1);
+  assert.equal(all(".rc-serve-worktree").length, 0);
+  assert.equal(all(".rc-serve-session").length, 2);
+  assert.equal(all(".rc-serve-count")[0]!.textContent, "1/2");
+  assert.equal(all(".rc-serve-meta").length, 0);
+  const row = all(".rc-serve-session")[0]!;
+  const header = all(".rc-serve-workspace-header")[0]!;
+  header.click();
+  assert.equal(all(".rc-serve-workspace-children")[0]!.hidden, true);
+  f.setContacts([contact("a"), contact("b")]); f.serve.updateSessions();
+  assert.equal(all(".rc-serve-session")[0], row);
+  assert.equal(header.getAttribute("aria-expanded"), "false");
+  const toggle = row.querySelectorAll("input")[0]! as NodeFixture & { checked: boolean };
+  toggle.checked = true; toggle.dispatchEvent(new Event("change")); await f.flush();
+  assert.deepEqual(f.bindings, ["remote_bound"]);
+  f.serve.updateSessions();
+  assert.equal(all(".rc-serve-count")[0]!.textContent, "1/2");
+  f.setContacts([contact("a", { is_root: true }), contact("linked", { branch_name: "feature" })]);
+  f.serve.updateSessions();
+  assert.equal(all(".rc-serve-worktree").length, 2);
+  assert.match(all(".rc-serve-group-title")[1]!.textContent, /main · 루트/);
+  all(".rc-serve-worktree-header")[0]!.click();
+  f.setContacts([contact("a", { is_root: true }), contact("linked", { branch_name: "feature", binding_mode: "remote_bound" })]);
+  f.serve.updateSessions();
+  assert.equal(all(".rc-serve-worktree-children")[0]!.hidden, true);
+  f.setContacts([contact("folder", { is_plain_folder: true })]); f.serve.updateSessions();
+  assert.equal(all(".rc-serve-worktree").length, 0);
+  assert.equal(all(".rc-serve-group-title")[0]!.textContent, "▱ Repo");
+});
+
+test("workspace key and worktree directory break display-name ties independently of input order", () => {
+  const entries = [
+    contact("1", { workspace_key: "z", workspace_name: "Same" }),
+    contact("2", { workspace_key: "a", workspace_name: "Same", dir_name: "Zdir", worktree_key: "a" }),
+    contact("3", { workspace_key: "a", workspace_name: "Same", dir_name: "Adir", worktree_key: "z" }),
+  ];
+  const groups = exposureGroups(entries);
+  assert.deepEqual(groups.map(g => g.key), ["a", "z"]);
+  assert.deepEqual(groups[0]!.worktrees.map(w => w.dir), ["Adir", "Zdir"]);
+  assert.deepEqual(exposureGroups([...entries].reverse()), groups);
+});
+
+
+test("worktree representative prefers branch metadata over a first-sorted subfolder session", (t) => {
+  const members = [
+    contact("a", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "linked", dir_name: "src", branch_name: "" }),
+    contact("b", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "linked", dir_name: "Linked", branch_name: "feature" }),
+  ];
+  const group = exposureGroups(members)[0]!;
+  assert.equal(group.worktrees[0]!.name, "feature");
+  assert.equal(group.worktrees[0]!.dir, "Linked");
+  assert.deepEqual(exposureGroups([...members].reverse()), [group]);
+  const f = serveFixture(t);
+  const side = f.serve.sidebarElement as unknown as NodeFixture;
+  f.setContacts(members); f.serve.updateSessions();
+  assert.equal(side.querySelectorAll(".rc-serve-group-title")[0]!.textContent, "▣ Repo · feature");
+  f.setContacts([...members, contact("root", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "root", is_root: true })]);
+  f.serve.updateSessions();
+  assert.equal(side.querySelectorAll(".rc-serve-group-title")[2]!.textContent, "⎇ feature");
+});
+
+test("conflicting representative metadata resolves by values before session IDs", () => {
+  const members = [
+    contact("a", { workspace_key: "repo", workspace_name: "", worktree_key: "linked", dir_name: "Zdir", branch_name: "zulu" }),
+    contact("b", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "linked", dir_name: "Zdir", branch_name: "feature" }),
+    contact("c", { workspace_key: "repo", workspace_name: "Repo", worktree_key: "linked", dir_name: "Adir", branch_name: "feature", is_root: true }),
+  ];
+  const group = exposureGroups(members)[0]!;
+  assert.equal(group.name, "Repo");
+  assert.equal(group.worktrees[0]!.name, "feature");
+  assert.equal(group.worktrees[0]!.dir, "Adir");
+  assert.equal(group.worktrees[0]!.root, true);
+  assert.deepEqual(exposureGroups(members.map((c, i) => ({ ...c, session_reply_id: String(9 - i) }))).map(g => ({
+    name: g.name, trees: g.worktrees.map(w => ({ name: w.name, dir: w.dir, root: w.root })),
+  })), [{ name: "Repo", trees: [{ name: "feature", dir: "Adir", root: true }] }]);
 });

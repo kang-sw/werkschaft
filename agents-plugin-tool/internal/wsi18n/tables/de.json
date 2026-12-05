@@ -6614,5 +6614,6 @@
   "wt.cleanup.title": "die Sitzung bitten, unbenutzte Worktrees aufzuräumen",
   "wt.title": "Worktrees",
   "js.companion.messenger.process_stopped_asleep": "Prozess gestoppt (Ruhezustand)",
-  "js.companion.rig_studio.author.process_stopped_asleep": "Prozess gestoppt (Ruhezustand)"
+  "js.companion.rig_studio.author.process_stopped_asleep": "Prozess gestoppt (Ruhezustand)",
+  "js.remote.text.루트": "Stamm"
 }

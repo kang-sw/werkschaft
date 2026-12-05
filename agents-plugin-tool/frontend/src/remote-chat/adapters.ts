@@ -81,6 +81,12 @@ function directoryEntries(value: unknown): void {
   for (const item of value) {
     const entry = object(item);
     stringFields(entry, ["session_reply_id", "session_label", "dir_name", "branch_name", "harness", "status", "updated_at"]);
+    for (const key of ["workspace_key", "workspace_name", "worktree_key"]) {
+      if (entry[key] !== undefined && typeof entry[key] !== "string") throw new Error("Invalid directory metadata");
+    }
+    for (const key of ["is_root", "is_plain_folder"]) {
+      if (entry[key] !== undefined && typeof entry[key] !== "boolean") throw new Error("Invalid directory metadata");
+    }
     if (typeof entry.hosted !== "boolean"
       || !member(entry.binding_mode, ["unbound", "local_only", "remote_bound"])
       || !member(entry.delivery_mode, ["auto-wake", "manual-poll", "stopped", "ineligible"])

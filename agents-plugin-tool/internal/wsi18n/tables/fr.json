@@ -6614,5 +6614,6 @@
   "wt.cleanup.title": "demander à la session de nettoyer les worktrees inutilisés",
   "wt.title": "Worktrees",
   "js.companion.messenger.process_stopped_asleep": "Processus arrêté (en veille)",
-  "js.companion.rig_studio.author.process_stopped_asleep": "Processus arrêté (en veille)"
+  "js.companion.rig_studio.author.process_stopped_asleep": "Processus arrêté (en veille)",
+  "js.remote.text.루트": "Racine"
 }

@@ -6614,5 +6614,6 @@
   "wt.cleanup.title": "pedir à sessão que limpe os worktrees sem uso",
   "wt.title": "Worktrees",
   "js.companion.messenger.process_stopped_asleep": "Processo parado (em repouso)",
-  "js.companion.rig_studio.author.process_stopped_asleep": "Processo parado (em repouso)"
+  "js.companion.rig_studio.author.process_stopped_asleep": "Processo parado (em repouso)",
+  "js.remote.text.루트": "Raiz"
 }

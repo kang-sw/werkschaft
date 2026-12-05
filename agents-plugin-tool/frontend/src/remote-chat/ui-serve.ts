@@ -2,7 +2,7 @@ import { DEFAULT_PWA_ORIGIN, validatePWAOrigin } from "./crypto.ts";
 import { RemoteRequestError } from "./adapters.ts";
 import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { attachHoldConfirm } from "./ui-hold.ts";
-import { formatRemoteError, harnessShort, metadata, stopped } from "./ui-strings.ts";
+import { formatRemoteError, harnessShort, stopped } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 import type { CFDeployStatus, ContactSession, MountOptions, PairedDeviceView, PairCreateResult, ServeStatusView } from "./types.ts";
 
@@ -388,13 +388,12 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
       setText(view.meta, `${record.kind} · ${record.online ? t("온라인") : t("오프라인")} · Push ${record.push_enabled ? "ON" : "OFF"} · ${record.last_seen_at}`);
     });
   }
-  const sessionViews = new WeakMap<HTMLElement, { badge: HTMLElement; label: HTMLElement; meta: HTMLElement; toggle: HTMLInputElement; current: ContactSession }>();
-  function updateSessions() {
-    const entries = broker.listContacts().filter((c) => c.host_id === adapter?.hostId && !stopped(c));
-    reconcileKeyedChildren(sessions, entries, (c) => c.session_reply_id, (contact) => {
+  const sessionViews = new WeakMap<HTMLElement, { badge: HTMLElement; label: HTMLElement; toggle: HTMLInputElement; current: ContactSession }>();
+  function renderSessions(parent: HTMLElement, entries: ContactSession[]) {
+    reconcileKeyedChildren(parent, entries, (c) => c.session_reply_id, (contact) => {
       const row = el(doc, "div", "rc-serve-session"); const label = el(doc, "label"); const badge = el(doc, "span", "rc-hb"); const text = el(doc, "span", "rc-ab-label");
-      const meta = el(doc, "div", "rc-serve-meta"); const toggle = el(doc, "input", "rc-switch"); toggle.type = "checkbox"; toggle.setAttribute("role", "switch");
-      const view = { badge, label: text, meta, toggle, current: contact }; sessionViews.set(row, view);
+      const toggle = el(doc, "input", "rc-switch"); toggle.type = "checkbox"; toggle.setAttribute("role", "switch");
+      const view = { badge, label: text, toggle, current: contact }; sessionViews.set(row, view);
       toggle.addEventListener("change", () => {
         const entry = view.current; const enabled = toggle.checked; toggle.checked = entry.binding_mode === "remote_bound"; toggle.disabled = true;
         run(async () => {
@@ -406,12 +405,62 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
           } finally { toggle.disabled = false; }
         });
       });
-      label.append(badge, text, toggle); row.append(label, meta); return row;
+      label.append(badge, text, toggle); row.append(label); return row;
     }, (row, contact) => {
       const view = sessionViews.get(row)!; view.current = contact; setText(view.badge, harnessShort(contact.harness)); setText(view.label, contact.session_label);
-      setText(view.meta, metadata(contact)); view.toggle.checked = contact.binding_mode === "remote_bound";
+      view.toggle.checked = contact.binding_mode === "remote_bound";
       view.toggle.setAttribute("aria-label", `${contact.session_label} ${t("원격 노출")}`);
     });
+  }
+  const collapsed = new Set<string>();
+  type GroupView = { header: HTMLButtonElement; title: HTMLElement; count: HTMLElement; children: HTMLElement; key: string };
+  const groupViews = new WeakMap<HTMLElement, GroupView>();
+  function makeGroup(kind: "workspace" | "worktree", key: string): HTMLElement {
+    const group = el(doc, "div", "rc-serve-" + kind);
+    const header = el(doc, "button", "rc-serve-" + kind + "-header");
+    header.type = "button";
+    const title = el(doc, "span", "rc-serve-group-title");
+    const count = el(doc, "span", "rc-serve-count");
+    const children = el(doc, "div", "rc-serve-" + kind + "-children");
+    const view = { header, title, count, children, key }; groupViews.set(group, view);
+    header.append(title, count); group.append(header, children);
+    header.addEventListener("click", () => {
+      if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+      syncCollapse(view);
+    });
+    return group;
+  }
+  function syncCollapse(view: GroupView) {
+    view.children.hidden = collapsed.has(view.key);
+    view.header.setAttribute("aria-expanded", String(!view.children.hidden));
+  }
+  function updateGroup(group: HTMLElement, title: string, entries: ContactSession[]) {
+    const view = groupViews.get(group)!;
+    setText(view.title, title);
+    setText(view.count, entries.filter((c) => c.binding_mode === "remote_bound").length + "/" + entries.length);
+    syncCollapse(view);
+    return view.children;
+  }
+  const layouts = new WeakMap<HTMLElement, boolean>();
+  function updateSessions() {
+    const entries = broker.listContacts().filter((c) => c.host_id === adapter?.hostId && !stopped(c));
+    const groups = exposureGroups(entries);
+    reconcileKeyedChildren(sessions, groups, (g) => g.key,
+      (g) => makeGroup("workspace", JSON.stringify(["workspace", g.key])), (node, g) => {
+        const one = g.worktrees.length === 1 ? g.worktrees[0] : undefined;
+        const title = (g.plain ? "▱ " : "▣ ") + g.name + (one && !g.plain && one.name ? " · " + one.name : "");
+        const children = updateGroup(node, title, g.entries);
+        if (layouts.has(children) && layouts.get(children) !== !!one) {
+          reconcileKeyedChildren(children, [], () => "", () => el(doc, "div"), () => {});
+        }
+        layouts.set(children, !!one);
+        if (one) { renderSessions(children, one.entries); return; }
+        reconcileKeyedChildren(children, g.worktrees, (w) => w.key,
+          (w) => makeGroup("worktree", JSON.stringify(["worktree", g.key, w.key])), (tree, w) => {
+            const rows = updateGroup(tree, "⎇ " + w.name + (w.root ? " · " + t("루트") : ""), w.entries);
+            renderSessions(rows, w.entries);
+          });
+      });
   }
   async function refresh(): Promise<void> {
     if (!api || destroyed) return;
@@ -427,4 +476,44 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     setVisible(value: boolean) { visible = value; countdownTick(); if (!value) { closeTeardownModal?.(); for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); } },
     destroy() { destroyed = true; closeTeardownModal?.(); stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
   };
+}
+
+const compareExposure = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+export function exposureGroups(entries: ContactSession[]) {
+  const workspaces = new Map<string, { key: string; name: string; plain: boolean; entries: ContactSession[]; worktrees: { key: string; name: string; dir: string; root: boolean; entries: ContactSession[] }[] }>();
+  for (const c of [...entries].sort((a, b) => compareExposure(a.session_reply_id, b.session_reply_id))) {
+    const key = c.workspace_key || c.dir_name;
+    let group = workspaces.get(key);
+    if (!group) { group = { key, name: c.workspace_name || c.dir_name, plain: c.is_plain_folder ?? false, entries: [], worktrees: [] }; workspaces.set(key, group); }
+    group.entries.push(c);
+    const treeKey = c.worktree_key || JSON.stringify([c.dir_name, c.branch_name]);
+    let tree = group.worktrees.find((w) => w.key === treeKey);
+    if (!tree) { tree = { key: treeKey, name: c.branch_name || c.dir_name, dir: c.dir_name, root: c.is_root ?? false, entries: [] }; group.worktrees.push(tree); }
+    tree.entries.push(c);
+  }
+  const sessionSort = (a: ContactSession, b: ContactSession) => compareExposure(a.session_label, b.session_label) || compareExposure(a.session_reply_id, b.session_reply_id);
+  const representativeSort = (a: ContactSession, b: ContactSession) =>
+    Number(!!b.branch_name) - Number(!!a.branch_name)
+    || compareExposure(a.branch_name, b.branch_name)
+    || compareExposure(a.dir_name, b.dir_name)
+    || compareExposure(a.session_reply_id, b.session_reply_id);
+  const groups = [...workspaces.values()];
+  for (const g of groups) {
+    const names = g.entries.map((c) => c.workspace_name).filter((name): name is string => !!name).sort(compareExposure);
+    const representative = [...g.entries].sort(representativeSort)[0]!;
+    g.name = names[0] || representative.dir_name;
+    g.plain = g.entries.some((c) => c.is_plain_folder === true);
+    for (const w of g.worktrees) {
+      // A subfolder session can lack branch metadata; prefer a member that carries it.
+      const member = [...w.entries].sort(representativeSort)[0]!;
+      w.name = member.branch_name || member.dir_name;
+      w.dir = member.dir_name;
+      w.root = w.entries.some((c) => c.is_root === true);
+      w.entries.sort(sessionSort);
+    }
+  }
+  return groups.sort((a, b) => compareExposure(a.name.toLowerCase(), b.name.toLowerCase()) || compareExposure(a.name, b.name) || compareExposure(a.key, b.key)).map((g) => {
+    g.worktrees.sort((a, b) => Number(b.root) - Number(a.root) || compareExposure(a.name, b.name) || compareExposure(a.dir, b.dir) || compareExposure(a.key, b.key));
+    return g;
+  });
 }

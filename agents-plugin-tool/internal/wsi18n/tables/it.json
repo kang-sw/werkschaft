@@ -6614,5 +6614,6 @@
   "wt.cleanup.title": "chiedi alla sessione di ripulire i worktree inutilizzati",
   "wt.title": "Worktree",
   "js.companion.messenger.process_stopped_asleep": "Processo arrestato (in sospensione)",
-  "js.companion.rig_studio.author.process_stopped_asleep": "Processo arrestato (in sospensione)"
+  "js.companion.rig_studio.author.process_stopped_asleep": "Processo arrestato (in sospensione)",
+  "js.remote.text.루트": "Radice"
 }

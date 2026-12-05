@@ -6614,5 +6614,6 @@
   "wt.cleanup.title": "請工作階段清理未使用的 worktree",
   "wt.title": "Worktree",
   "js.companion.messenger.process_stopped_asleep": "程序已停止（休眠）",
-  "js.companion.rig_studio.author.process_stopped_asleep": "程序已停止（休眠）"
+  "js.companion.rig_studio.author.process_stopped_asleep": "程序已停止（休眠）",
+  "js.remote.text.루트": "根目錄"
 }

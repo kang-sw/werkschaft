@@ -14,6 +14,11 @@ type SessionDirectoryProvider interface {
 }
 
 type SessionDirectoryEntry struct {
+	WorkspaceKey   string       `json:"workspace_key,omitempty"`
+	WorkspaceName  string       `json:"workspace_name,omitempty"`
+	WorktreeKey    string       `json:"worktree_key,omitempty"`
+	IsRoot         bool         `json:"is_root,omitempty"`
+	IsPlainFolder  bool         `json:"is_plain_folder,omitempty"`
 	SessionReplyID string       `json:"session_reply_id"`
 	SessionLabel   string       `json:"session_label"`
 	DirName        string       `json:"dir_name"`

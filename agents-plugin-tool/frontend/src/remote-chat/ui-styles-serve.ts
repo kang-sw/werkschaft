@@ -503,8 +503,18 @@ export const serveCSS = `
 .rc-serve-link {color:var(--wb-primary);overflow-wrap:anywhere}
 .rc-serve-actions {display:flex;gap:6px;flex-wrap:wrap}
 .rc-serve-devices,.rc-serve-sessions {display:flex;flex-direction:column;gap:6px}
-.rc-serve-device,.rc-serve-session {padding:8px;border-radius:8px;background:var(--wb-surface-2);display:flex;flex-direction:column;gap:6px}
-.rc-serve-session label {display:flex;align-items:center;gap:6px}
+.rc-serve-device {padding:8px;border-radius:8px;background:var(--wb-surface-2);display:flex;flex-direction:column;gap:6px}
+.rc-serve-session {padding:3px 6px;border:0;border-radius:6px;background:transparent}
+.rc-serve-session:hover {background:var(--wb-surface-2)}
+.rc-serve-session label {display:flex;align-items:center;gap:6px;min-width:0;cursor:pointer}
+.rc-serve-session .rc-ab-label {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.rc-serve-workspace-children,.rc-serve-worktree-children {padding-left:12px}
+.rc-serve-workspace-children[hidden],.rc-serve-worktree-children[hidden] {display:none}
+.rc-root .rc-serve-card button.rc-serve-workspace-header,.rc-root .rc-serve-card button.rc-serve-worktree-header {display:flex;align-items:center;gap:6px;width:100%;border:0;background:transparent;padding:5px 6px;text-align:left}
+.rc-serve-workspace-header::before,.rc-serve-worktree-header::before {content:"▾";color:var(--wb-muted-fg)}
+.rc-serve-workspace-header[aria-expanded="false"]::before,.rc-serve-worktree-header[aria-expanded="false"]::before {content:"▸"}
+.rc-serve-group-title {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-serve-count {flex:none;font-size:10px;font-variant-numeric:tabular-nums;color:var(--wb-muted-fg);background:var(--wb-surface-2);border-radius:6px;padding:1px 5px}
 .rc-switch {appearance:none;-webkit-appearance:none;cursor:pointer;border:0;margin:0;width:34px!important;height:20px;min-width:34px;padding:0}
 .rc-switch::after {pointer-events:none}
 .rc-switch:focus-visible {outline:1.5px solid var(--wb-primary)}

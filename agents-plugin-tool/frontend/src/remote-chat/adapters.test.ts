@@ -430,6 +430,9 @@ test("malformed encrypted host fields are never delivered, persisted or ACKed an
   for (const field of ["binding_mode", "delivery_mode", "turn_state"]) {
     invalid.push(["directory unknown " + field, { v: 1, type: "directory_delta", upsert: [{ ...directoryEntry(), [field]: "unknown" }], remove: [], ts }]);
   }
+  for (const field of ["workspace_key", "workspace_name", "worktree_key", "is_root", "is_plain_folder"]) {
+    invalid.push(["directory bad optional " + field, { v: 1, type: "directory_snapshot", entries: [{ ...directoryEntry(), [field]: 42 }], ts }]);
+  }
   for (const [label, frame] of invalid) {
     const ws = sockets(), timers = new FakeTimers(), delivered: AdapterEvent[] = [], cursors: number[] = [];
     const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers,
@@ -467,7 +470,7 @@ test("valid directory metadata and global turn events retain Go fields and empty
   const adapter = new RemoteRelayHostAdapter(host(), { socketFactory: ws.factory, timers });
   adapter.subscribe((event) => { if (event.type !== "state") delivered.push(event); });
   adapter.connect(); ws.all[0]!.open();
-  const snapshot: HostEnvelope = { v: 1, type: "directory_snapshot", entries: [directoryEntry()], ts };
+  const snapshot: HostEnvelope = { v: 1, type: "directory_snapshot", entries: [{ ...directoryEntry(), workspace_key: "repo", workspace_name: "Repo", worktree_key: "tree", is_root: true, is_plain_folder: false }], ts };
   const global: HostEnvelope = { v: 1, type: "turn_status", event_id: "global-turn", conv_id: "", session_reply_id: "session-1", status: "turn_idle", ts };
   ws.all[0]!.message(await remoteFrame(snapshot, 1));
   ws.all[0]!.message(await remoteFrame(global, 2));
@@ -702,4 +705,16 @@ test("relay gap requires a stale nonzero cursor", async () => {
     assert.equal(events.some((event) => event.type === "gap_detected"), expected);
     adapter.disconnect();
   }
+});
+
+test("local directory accepts legacy entries and preserves optional tree metadata", async () => {
+  const ws = sockets(), timers = new FakeTimers();
+  const adapter = new LocalDaemonHostAdapter("desk", { socketFactory: ws.factory, timers });
+  const received = nextEvent(adapter, "directory_snapshot");
+  adapter.connect(); ws.all[0]!.open();
+  const entries = [directoryEntry(), { ...directoryEntry(), session_reply_id: "tree", workspace_key: "repo",
+    workspace_name: "Repo", worktree_key: "tree", is_root: false, is_plain_folder: true }];
+  ws.all[0]!.message({ v: 1, type: "directory_snapshot", entries, ts });
+  assert.deepEqual((await received as { entries: SessionDirectoryEntry[] }).entries, entries);
+  adapter.disconnect();
 });

@@ -6614,5 +6614,6 @@
   "wt.cleanup.title": "попросить сессию очистить неиспользуемые рабочие деревья",
   "wt.title": "Рабочие деревья",
   "js.companion.messenger.process_stopped_asleep": "Процесс остановлен (спящий режим)",
-  "js.companion.rig_studio.author.process_stopped_asleep": "Процесс остановлен (спящий режим)"
+  "js.companion.rig_studio.author.process_stopped_asleep": "Процесс остановлен (спящий режим)",
+  "js.remote.text.루트": "Корень"
 }
