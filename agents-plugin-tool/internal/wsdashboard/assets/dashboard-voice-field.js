@@ -220,10 +220,25 @@
       onStartPTT: startField,
       onStopPTT: function () { if (hub.active === field) hub.controller.stop(); }
     });
+    if (opts.button && typeof hub.win.WsVoicePTT.attachMicPointerPTT === "function") {
+      field.micPTT = hub.win.WsVoicePTT.attachMicPointerPTT({
+        button: opts.button, window: hub.win,
+        canStart: function () {
+          var state = hub.controller.getState();
+          return (state === "idle" || state === "error") && !!hub.controller.getResolvedBackend();
+        },
+        onStart: startField,
+        onStop: function () {
+          if (hub.active === field && hub.controller.getState() === "recording") hub.controller.stop();
+        }
+      });
+    }
     hub.fields.push(field);
     field.notify();
     return {
       cancel: cancel, getState: getState, isEligible: isEligible, syncButton: syncButton,
+      consumeClick: function (e) { return !!(field.micPTT && field.micPTT.consumeClick && field.micPTT.consumeClick(e)); },
+      isPointerHeld: function () { return !!(field.micPTT && field.micPTT.isHeld && field.micPTT.isHeld()); },
       // toggle is the mic button's click: it starts a take on this field, or
       // stops the take this field is recording (a click is not a spacebar hold).
       toggle: function () {
@@ -248,6 +263,7 @@
         }
         hub.setLock(field, false);
         if (field.ptt) field.ptt.destroy();
+        if (field.micPTT) field.micPTT.destroy();
         if (field.span) field.span.destroy();
         if (field.cap && field.cap.parentNode) field.cap.parentNode.removeChild(field.cap);
         field.cap = null;

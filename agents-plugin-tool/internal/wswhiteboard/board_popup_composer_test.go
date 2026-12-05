@@ -482,9 +482,36 @@ const boardPopupNodeCases = `
   a.setHooks({
     attachVoice: function (_ta, _mic, cb) {
       voiceCallbacks = cb;
+      var held = false;
+      var heldId = null;
+      var swallow = false;
+      var onPointerDown = function (e) {
+        if (!e || e.button !== 0 || e.isPrimary === false || mockVoiceState !== "idle") return;
+        if (e.preventDefault) e.preventDefault();
+        held = true;
+        heldId = e.pointerId;
+        swallow = true;
+        mockVoiceState = "recording";
+        cb.onStateChange("recording");
+      };
+      var onPointerUp = function (e) {
+        if (!held || (e && e.pointerId != null && e.pointerId !== heldId)) return;
+        held = false;
+        heldId = null;
+        mockVoiceState = "idle";
+        cb.onStateChange("idle");
+      };
+      _mic.addEventListener("pointerdown", onPointerDown);
+      win.addEventListener("pointerup", onPointerUp);
       return {
         isEligible: function () { return mockVoiceEligible; },
         getState: function () { return mockVoiceState; },
+        isPointerHeld: function () { return held; },
+        consumeClick: function (e) {
+          if (!swallow || !e || e.detail === 0) return false;
+          swallow = false;
+          return true;
+        },
         toggle: function () {
           if (mockVoiceState === "idle") {
             mockVoiceState = "recording";
@@ -498,7 +525,10 @@ const boardPopupNodeCases = `
           voiceEvents.push({ key: cb.target.key, opts: opts });
           mockVoiceState = "idle";
         },
-        destroy: function () {}
+        destroy: function () {
+          _mic.removeEventListener("pointerdown", onPointerDown);
+          win.removeEventListener("pointerup", onPointerUp);
+        }
       };
     },
     onSendAndSteer: function (target, st) { steerCalls.push({ key: target.key, text: st.text, voiceInput: st.voiceInput }); }
@@ -513,6 +543,21 @@ const boardPopupNodeCases = `
   a.cancelVoice({ discardLast: true });
   assertEq("cancelled recording does not set voiceInput", a.getVoiceInput(), false);
   assertEq("cancel restores editor focus", doc.activeElement === a.getTextarea(), true);
+
+  // A pointer hold must stop on the window even when release lands outside the
+  // popup, without letting the away-click handler disturb the draft.
+  var pointerMic = a.getElement().querySelector(".bpc-mic");
+  pointerMic.dispatch("pointerdown", { button: 0, pointerId: 7, isPrimary: true });
+  assertEq("pointer hold starts voice", mockVoiceState, "recording");
+  a.setValue("pointer draft");
+  a.getElement().querySelector(".bpc-close").classList.remove("is-nudge");
+  doc.dispatchDoc("pointerdown", { target: outsideEl });
+  assertEq("away pointerdown is ignored while mic is held", a.getElement().querySelector(".bpc-close").classList.contains("is-nudge"), false);
+  win.dispatchWin("pointerup", { pointerId: 7 });
+  assertEq("outside release keeps popup and draft", a.isOpen() && a.getValue() === "pointer draft", true);
+  pointerMic.dispatch("click", { detail: 1 });
+  assertEq("pointer trailing click does not toggle", mockVoiceState, "idle");
+
   voiceEvents = [];
   mockVoiceEligible = false;
   voiceCallbacks.onEligibilityChange(false);
