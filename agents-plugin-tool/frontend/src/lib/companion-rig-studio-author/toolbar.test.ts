@@ -79,7 +79,7 @@ test("loop memory restores an authored partial range after off/on and clamps it 
   assert.deepEqual(loops.toggle("b", false, 2), [0, 2], "pruned keys fall back to the full range");
 });
 
-test("the drawer header owns the only Key and Lock; a keyframe click seeks and opens the Inspector", async () => {
+test("the drawer header owns the only Key and Lock; a keyframe click seeks and only the toggle opens the Inspector", async () => {
   const f = await fixture();
   const keys = document.querySelectorAll("[data-action=key]") as unknown as Element[];
   const locks = document.querySelectorAll("[data-action=lock]") as unknown as Element[];
@@ -96,5 +96,18 @@ test("the drawer header owns the only Key and Lock; a keyframe click seeks and o
   f.state.playTime = 1;
   marker.listeners.get("click")?.({ target: marker });
   assert.equal(f.state.playTime, Number(marker.dataset.at));
-  assert.equal(pane.hidden, false, "keyframe click opens the Inspector");
+  assert.equal(pane.hidden, true, "keyframe click keeps the Inspector closed");
+  const toggle = document.getElementById("btnInspectorToggle") as unknown as Element;
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  const contents = f.S.ui.inspBody as unknown as Element;
+  assert.ok(contents.querySelector(".rsa-cue"), "selected keyframe contents are rendered");
+  toggle.listeners.get("click")?.({ target: toggle });
+  assert.equal(pane.hidden, false);
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.ok(contents.querySelector(".rsa-cue"), "opening preserves selected keyframe contents");
+  f.state.playTime = 1;
+  marker.listeners.get("click")?.({ target: marker });
+  assert.equal(f.state.playTime, Number(marker.dataset.at));
+  assert.equal(pane.hidden, false, "seeking keeps an open Inspector open");
+  assert.ok(contents.querySelector(".rsa-cue"), "seeking refreshes the open Inspector");
 });

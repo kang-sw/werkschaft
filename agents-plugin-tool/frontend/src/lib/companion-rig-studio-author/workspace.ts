@@ -284,8 +284,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   function timeline() {
     authoring.sync();
-    // A keyframe click selects it and opens the Inspector beside the viewport (the drawer keeps its height).
-    renderAuthoringTimeline(S, at => { seek(at); inspectorPanel.setOpen(true); }, authoring.retime, authoring.getLockedKeyframesSummary());
+    // A keyframe click seeks and refreshes Inspector contents without changing panel visibility.
+    renderAuthoringTimeline(S, at => { seek(at); }, authoring.retime, authoring.getLockedKeyframesSummary());
   }
 
   function time() {
