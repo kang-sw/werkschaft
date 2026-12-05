@@ -52,7 +52,7 @@ html, body { margin:0; height:100%; overflow:hidden; }
 <main id="grid" class="dgrid live" data-layout="grid">
 ${Array.from({ length: columns - 1 }, (_, i) => `<section class="fixture-pane"><h3>${i ? 'Conversation' : 'Sessions'}</h3><p>Overview gutter verification</p><p>Inspecting active and completed work across the board.</p></section>`).join('')}
 <div id="bcol"><div id="r-board" class="r-board">${titles.map((title, i) => `<section class="topic" id="topic-${i + 1}" data-topic="topic-${i + 1}" data-state="${i === 2 ? 'closed' : i % 2 ? 'researching' : 'implementing'}">
-<div class="tophead"><div class="tbar"><span class="tname">${title}</span><span class="chip policy"><span class="n">1</span></span></div><div class="trecap"><div class="rtext">Review live agents, session history and the next verification steps for ${title.toLowerCase()}.</div></div></div><div class="tbody"><p>Live board discussion and implementation notes.</p></div><div class="topic-stream"><div class="wb-history"><div class="history-live">${i === 0 ? '<article class="wb-entry log"><div class="entry-line"><span class="entry-text">Recent context: confirm the Overview card remains aligned.</span></div></article><article class="wb-entry log"><div class="entry-line"><span class="entry-text">Recent context: keep the agent gutter compact.</span></div></article>' : ''}</div></div></div></section>`).join('')}</div></div>
+<div class="tophead"><div class="tbar"><span class="tname">${title}</span><span class="chip policy"><span class="n">1</span></span></div><div class="trecap"><div class="rtext">Review live agents, session history and the next verification steps for ${title.toLowerCase()}.</div></div></div><div class="tbody"><p>Live board discussion and implementation notes.</p></div><div class="topic-stream"><div class="wb-history"><div class="history-live">${[0, 4, 5].includes(i) ? '<article class="wb-entry log"><div class="entry-line"><span class="entry-text">Recent context: confirm the Overview card remains aligned.</span></div></article><article class="wb-entry log"><div class="entry-line"><span class="entry-text">Recent context: keep the agent gutter compact.</span></div></article>' : ''}</div></div></div></section>`).join('')}</div></div>
 </main></div></body></html>`;
 }
 
@@ -265,23 +265,55 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
       const measure = topic => {
         const card = [...document.querySelectorAll('.d-ov-card')].find(n => n.dataset.ovTopic === topic);
         const gutter = card.parentElement.querySelector('.d-ov-gutter');
+        const slot = card.querySelector('.d-ov-context-slot');
         const r = n => n.getBoundingClientRect();
         const cr = r(card), gr = r(gutter);
         return { card: cr, gutter: gr, row: r(card.parentElement), context: [...card.querySelectorAll('.d-ov-context-item')].map(n => r(n)),
-          overflow: card.scrollHeight - card.clientHeight };
+          slot: r(slot), slotHidden: slot.hidden, overflow: card.scrollHeight - card.clientHeight };
       };
-      return { zero: measure('topic-6'), one: measure('topic-5'), tall: measure('topic-1') };
+      const withHistory = { zero: measure('topic-6'), one: measure('topic-5'), tall: measure('topic-1') };
+      for (const topic of ['topic-5', 'topic-6']) {
+        document.querySelector(`[data-topic="${topic}"] .wb-history`).textContent = '';
+      }
+      window.WsOverview.refresh({ focus: false });
+      const withoutHistory = { zero: measure('topic-6'), one: measure('topic-5') };
+
+      // Remove the tall gutter after measuring it, while topic-1's rendered
+      // history remains present. This models the gutter shrinking under a
+      // stable board card and catches a visible divider/gap in the 0px slot.
+      const tallGutter = document.querySelector('.d-ov-card[data-ov-topic="topic-1"]')
+        .parentElement.querySelector('.d-ov-gutter');
+      tallGutter.textContent = '';
+      const transitioned = measure('topic-1');
+      document.querySelector('[data-topic="topic-1"] .wb-history').textContent = '';
+      window.WsOverview.refresh({ focus: false });
+      const noContextGutter = document.querySelector('.d-ov-card[data-ov-topic="topic-1"]')
+        .parentElement.querySelector('.d-ov-gutter');
+      noContextGutter.textContent = '';
+      const noContext = measure('topic-1');
+      return { withHistory, withoutHistory, transitioned, noContext };
     });
-    assert.equal(metrics.zero.context.length, 0, 'zero-agent card has no intrinsic context slot');
-    assert.equal(metrics.one.context.length, 0, 'single-ribbon card has no intrinsic context slot');
-    assert.ok(Math.abs(metrics.zero.row.height - metrics.zero.card.height) <= 0.5, 'zero-agent row has no card inflation');
-    assert.ok(Math.abs(metrics.one.row.height - metrics.one.card.height) <= 0.5, 'single-ribbon row has no card inflation');
-    assert.ok(metrics.tall.gutter.height > metrics.zero.card.height + 20, 'multi-ribbon gutter is taller than a compact row');
-    assert.ok(Math.abs(metrics.tall.gutter.height - metrics.tall.card.height) <= 0.5, 'card stretches to the tall gutter');
-    assert.ok(metrics.tall.context.length >= 2, 'stretched card contains recent rendered board context');
-    assert.ok(metrics.tall.context.some(n => n.top < metrics.tall.card.bottom && n.bottom > metrics.tall.card.top), 'context is revealed inside the card');
-    assert.equal(metrics.tall.overflow, 0, 'stretched card clips no content outside its own bounds');
-    assert.ok(metrics.tall.gutter.right <= metrics.tall.card.left + 0.5, 'card left edge remains after the gutter');
+    for (const topic of ['zero', 'one']) {
+      assert.ok(metrics.withHistory[topic].context.length >= 2, `${topic} compact card has rendered context`);
+      assert.ok(Math.abs(metrics.withHistory[topic].row.height - metrics.withoutHistory[topic].row.height) <= 0.5,
+        `${topic} row has 0px intrinsic inflation from a populated context slot`);
+      assert.ok(Math.abs(metrics.withHistory[topic].card.height - metrics.withoutHistory[topic].card.height) <= 0.5,
+        `${topic} card keeps its exact compact height with context`);
+      assert.equal(metrics.withHistory[topic].slotHidden, false, `${topic} populated slot remains available to stretch`);
+      assert.equal(metrics.withHistory[topic].overflow, 0, `${topic} compact card has no overflow`);
+    }
+    assert.ok(metrics.withHistory.tall.gutter.height > metrics.withHistory.zero.card.height + 20, 'multi-ribbon gutter is taller than a compact row');
+    assert.ok(Math.abs(metrics.withHistory.tall.gutter.height - metrics.withHistory.tall.card.height) <= 0.5, 'card stretches to the tall gutter');
+    assert.ok(metrics.withHistory.tall.context.length >= 2, 'stretched card contains recent rendered board context');
+    assert.ok(metrics.withHistory.tall.context.some(n => n.top < metrics.withHistory.tall.card.bottom && n.bottom > metrics.withHistory.tall.card.top), 'context is revealed inside the card');
+    assert.equal(metrics.withHistory.tall.overflow, 0, 'stretched card clips no content outside its own bounds');
+    assert.ok(metrics.withHistory.tall.gutter.right <= metrics.withHistory.tall.card.left + 0.5, 'card left edge remains after the gutter');
+    assert.equal(metrics.transitioned.context.length, metrics.withHistory.tall.context.length, 'gutter transition retains rendered context');
+    assert.ok(metrics.transitioned.slot.height <= 0.5, 'collapsed context slot remains 0px after gutter shrink');
+    assert.equal(metrics.transitioned.slotHidden, false, 'context slot stays populated during gutter shrink');
+    assert.ok(Math.abs(metrics.transitioned.row.height - metrics.transitioned.card.height) <= 0.5, 'gutter shrink has no row/card gap inflation');
+    assert.ok(Math.abs(metrics.transitioned.card.height - metrics.noContext.card.height) <= 0.5, 'gutter shrink has no visible divider inflation');
+    assert.equal(metrics.transitioned.overflow, 0, 'gutter shrink keeps context clipped inside the card');
   });
 
   await t.test('V4-B fixed 28px strip: hover/focus expand with zero following-row jitter and exact +N overflow', async sub => {
