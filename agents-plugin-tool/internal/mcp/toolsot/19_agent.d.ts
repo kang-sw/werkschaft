@@ -64,7 +64,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * <stem>[:<group>][:<size>]; group explore|triage|implement|orchestrate|review|critique|design, size small|medium|large|xlarge. Tier-less playbooks need a size.
+       * <stem>[:<group>][:<size>]; group explore|triage|implement|orchestrate|review|critique|design|ops, size small|medium|large|xlarge. Tier-less playbooks need a size.
        */
       playbook: string;
       /**

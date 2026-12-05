@@ -110,6 +110,7 @@ var shippedTierRoleInventory = map[string][2]string{
 	"fresh-reader-audit":           {"critique:*", "large"},
 	"fresh-read-doc-auditor":       {"critique:*", "large"},
 	"mockup-writer":                {"design:*", "medium"},
+	"ops-runner":                   {"ops:*", "small"},
 	// Supervisor stages fall through to Caller with their own default sizes.
 	"worker-supervisor-triage": {"", "small"},
 	"worker-supervisor-alert":  {"", "medium"},
