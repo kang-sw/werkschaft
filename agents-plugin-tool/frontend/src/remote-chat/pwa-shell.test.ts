@@ -74,7 +74,7 @@ test("push payload never reaches lock screen and click focuses or opens scoped a
   assert.ok(focused); assert.equal(closed, 1); assert.equal(JSON.stringify(messages), '[{"type":"remote_focus_latest"}]'); assert.equal(w.opened.length, 0);
   w.setWindows([]); await w.dispatch("notificationclick", { notification: { close() {} } }); assert.deepEqual(w.opened, [new URL("./?focus=latest", w.scope).href]);
 });
-test("mobile bootstrap reconnects and focuses on URL and worker message, reconnects on visibility, and cleans up", async () => {
+test("mobile bootstrap clears loading content before mounting, reconnects on focus/visibility, and cleans up", async () => {
   const source = readFileSync(new URL("../remote-chat.ts", import.meta.url), "utf8");
   const code = transformSync(source, { loader: "ts", format: "esm", target: "es2022" }).code.replace(/^export \*.*$/gm, "").replace(/^import .*?;$/gms, "").replace(/export \{[^}]*\};?/gs, "").replace(/export /g, "");
   let connects = 0, focuses = 0, disconnects = 0;
@@ -92,11 +92,15 @@ test("mobile bootstrap reconnects and focuses on URL and worker message, reconne
     async connect() { connects++; }
     close() {}
   }
+  const container = { ownerDocument: document, textContent: "Loading Werkschaft Remote…" };
   const context = { URL, navigator: {}, RemoteChatBroker: Broker,
-    mountRemoteChat: () => ({ focusLatestUnread() { focuses++; }, destroy() {} }),
+    mountRemoteChat: (element: typeof container) => {
+      assert.equal(element, container); assert.equal(element.textContent, "", "the mounted shell replaces the loading text");
+      return { focusLatestUnread() { focuses++; }, destroy() {} };
+    },
   };
   const boot = runInNewContext(code + "\nbootstrapMobileRemoteChat", context);
-  const view = await boot({ ownerDocument: document }, { store: { listHosts: async () => [] } });
+  const view = await boot(container, { store: { listHosts: async () => [] } });
   assert.equal(connects, 1); assert.equal(focuses, 1);
   subscribers.forEach((fn) => fn({ type: "adapter", hostId: "remote", event: { type: "state", state: "reconnecting" } }));
   listeners.get("message")!({ data: { type: "remote_focus_latest" } });

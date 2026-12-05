@@ -88,6 +88,7 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
       const adapter = new RemoteRelayHostAdapter(host, adapterOptions);
       await broker.addAdapter(adapter);
     }
+    element.textContent = "";
     mounted = mountRemoteChat(element, { ...config, initialPairPayload, broker, localAdapter: local, pushController }, mode);
     const view = mounted;
     let focusRequested = new URL(element.ownerDocument.location.href).searchParams.get("focus") === "latest";

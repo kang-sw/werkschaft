@@ -90,20 +90,28 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       assert.equal(await page.locator('#rc-drawer-host').getAttribute('data-remote-chat-layout'), 'tablet');
       for (const width of [1680, 1100]) {
         await page.setViewportSize({ width, height: 1000 });
-        if (!await page.locator('#rail').isVisible()) await page.locator('#railbtn').click();
+        if (width === 1100 && !await page.evaluate(() => document.documentElement.classList.contains('rail-open'))) {
+          await page.locator('#railbtn').click();
+          await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
+        }
         await page.locator('#rail').evaluate(async e => { await Promise.all(e.getAnimations().map(a => a.finished)); });
         const rail = await page.locator('#rail').boundingBox();
         const scrim = await page.locator('#rc-scrim').boundingBox();
         const drawer = await page.locator('#rc-drawer').boundingBox();
+        assert.ok(rail.x >= 0, JSON.stringify({ width, rail }));
+        console.log(theme + ': rail geometry ' + JSON.stringify({ width, rail, scrim, drawer }));
         assert.ok(scrim.x >= rail.x + rail.width - 1, JSON.stringify({width,rail,scrim,drawer}));
         assert.ok(drawer.x >= rail.x + rail.width - 1);
         assert.equal(await page.locator(row('discuss')).evaluate(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), true);
       }
+      await page.keyboard.press('Control+Backquote');
+      await page.waitForFunction(() => !document.documentElement.classList.contains('rail-open'));
+      await page.locator('#rail').evaluate(async e => { await Promise.all(e.getAnimations().map(a => a.finished)); });
       await page.setViewportSize({ width: 1680, height: 1000 });
       await page.locator('#rc-scrim').click({ position: { x: 5, y: 80 } });
       await page.locator('#rc-drawer').waitFor({ state: 'hidden' });
       assert.equal(await page.locator('#rc-scrim').isVisible(), false);
-      for (const name of ['Chats', 'Address Book', 'Serve']) {
+      for (const name of ['Chats', 'Address book', 'Serve']) {
         await page.locator('#rc-trigger-btn').click();
         await page.locator('.rc-icon-rail').getByRole('button', { name, exact: true }).click();
         await page.locator('.rc-drawer-close').click();
@@ -184,6 +192,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       }, theme === 'dark' ? 'execfive' : 'sosterm');
       await page.waitForFunction(() => Array.from(document.querySelectorAll('#r-rail .rs[data-rid]'), el => el.dataset.rid).join(',') !== window.__railOrder);
       await page.waitForFunction(() => document.querySelector('#r-rail .rs[data-rid="discuss"]')?.dataset.remoteBinding === 'remote_bound');
+      await page.locator('.rc-icon-rail').getByRole('button', { name: 'Chats', exact: true }).click();
       // Multi-level payloads select only active rows, even under nested groups.
       await page.locator('#rc-trigger-btn').click();
       for (const [selector, kind] of [[row('cirow') + ' .rid', 'session'], ['#r-rail .wthd .br', 'branch'], ['#r-rail .wsbar .nm', 'workspace']]) {
