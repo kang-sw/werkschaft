@@ -121,6 +121,32 @@ test("perpendicular wrist half-turn carries the lift through the ill-conditioned
   assert.ok(max < .03, "conditioning ramp: " + max);
 });
 
+test("changing axial twist in the conditioning ramp exits continuously for clip and desk wrists", async () => {
+  for (const solverName of [undefined, "desk_lock"]) {
+    const { THREE, solver, target, reset, world, axis } = await fixture();
+    target.solver = solverName;
+    const state = solver.createArmState();
+    solver.arm(target, 1, undefined, state);
+    const base = new THREE.Quaternion().fromArray(state.lower);
+    const perpendicular = new THREE.Vector3().crossVectors(axis, new THREE.Vector3(0, 0, 1)).normalize();
+    let previous: any, max = 0;
+    for (let i = 0; i <= 500; i++) {
+      const m = i < 100 ? .2 - .12 * i / 100 : i < 300 ? .08 : .08 + .17 * (i - 300) / 200;
+      const axial = i < 100 ? 0 : Math.min(3, 3 * (i - 100) / 200);
+      reset();
+      target.rotation = base.clone()
+        .multiply(new THREE.Quaternion().setFromAxisAngle(perpendicular, 2 * Math.acos(m)))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(axis, axial)).toArray();
+      solver.arm(target, 1, undefined, state);
+      const lower = world("rightLowerArm");
+      if (previous) max = Math.max(max, lower.angleTo(previous));
+      previous = lower;
+      assert.ok(world("rightHand").angleTo(new THREE.Quaternion().fromArray(target.rotation)) < 1e-7);
+    }
+    assert.ok(max < .02, String(solverName) + " ramp exit delta: " + max);
+  }
+});
+
 test("reported chest-relative wave fixture and scaled head avoidance arc remain smooth on authored pole side", async () => {
   for (const scale of [.1, 1, 10]) {
     const { THREE, solver, nodes, target, shoulder, length, reset, world, finite } = await fixture(scale);

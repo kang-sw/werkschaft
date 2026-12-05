@@ -30,6 +30,7 @@
     if (residual.w < 0) residual.set(-residual.x, -residual.y, -residual.z, -residual.w);
     const p = residual.x * axis.x + residual.y * axis.y + residual.z * axis.z;
     const m = Math.hypot(residual.w, p);
+    const gain = smoothstep(0.05, 0.2, m);
     let principal = 2 * Math.atan2(p, residual.w);
     if (principal <= -Math.PI) principal += TAU;
     const previous = state?.hasTwist ? state.twist : 0;
@@ -45,12 +46,12 @@
       if (Math.abs(retained - previous) <= best + 0.15) branch = state.twistBranch;
       angle = principal + TAU * branch;
       // An undefined twist at a perpendicular half turn must not erase its lift.
-      if (m < 0.1) angle = previous;
+      if (gain === 0) angle = previous;
     }
-    if (state && m >= 0.1) {
+    if (state && gain > 0) {
       state.twist = angle; state.twistBranch = branch; state.hasTwist = true;
     }
-    const alpha = smoothstep(0.05, 0.2, m) * 0.5 * (angle - (state?.twistBias || 0));
+    const alpha = gain * 0.5 * (angle - (state?.twistBias || 0));
     lower.multiply(share.setFromAxisAngle(axis, alpha));
   }
 
