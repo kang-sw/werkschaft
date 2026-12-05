@@ -580,6 +580,23 @@ const boardPopupNodeCases = `
   a.reset();
   assertEq("reset closes popup cleanly", a.isOpen(), false);
 
+  var savedMentions;
+  var mentionsAtClose;
+  a.setHooks({
+    attachEditor: function () {
+      savedMentions = [{ path: "src/main.go", text: "main" }];
+      return {
+        getValue: function () { return "memo"; },
+        setValue: function () {},
+        getMentions: function () { return savedMentions; },
+        destroy: function () { savedMentions = []; }
+      };
+    }
+  });
+  a.open({ key: "selection:mentions", kind: "selection", onApply: function (st) { mentionsAtClose = st.commentMentions; } });
+  a.apply();
+  assertEq("mentions survive editor teardown", mentionsAtClose, [{ path: "src/main.go", text: "main" }]);
+
   process.stdout.write(errors.join("\n"));
 })();
 `

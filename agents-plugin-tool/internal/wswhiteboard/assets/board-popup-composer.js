@@ -1094,6 +1094,9 @@
       text: this.getValue(),
       voiceInput: !!this._voiceInput,
       capsules: capsules,
+      commentMentions: this._editorHandle && typeof this._editorHandle.getMentions === "function"
+        ? cloneCapsules(this._editorHandle.getMentions())
+        : cloneCapsules(this._target && this._target.commentMentions),
       hasAttachments: hasImgs || hasTargetAttach
     };
   };
