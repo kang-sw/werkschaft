@@ -682,11 +682,11 @@ test("field mic button uses pointer hold, stops on window release, and consumes 
   assert.equal(env.backend.starts, 1);
   assert.equal(handle.getState(), "recording");
   env.win.dispatchEvent({ type: "pointerup", pointerId: 3 });
+  assert.equal(handle.consumeClick({ detail: 1 }), true);
+  assert.equal(handle.consumeClick({ detail: 0 }), false);
   await flush();
   assert.equal(env.backend.stops, 1);
   assert.equal(handle.getState(), "transcribing");
-  assert.equal(handle.consumeClick({ detail: 1 }), true);
-  assert.equal(handle.consumeClick({ detail: 0 }), false);
   env.backend.resolveStop({ text: "held" });
   await flush();
   assert.equal(el.value, "held");
