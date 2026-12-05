@@ -211,7 +211,7 @@ section.selection-bundle > .thumbs { margin: 0; padding: 0 10px 8px; }
 .ichip.iquad { width: min(100%, 312px); height: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 0; overflow: visible; background: transparent; box-shadow: none; }
 .ichip.iquad > img { display: none; }
 .iq { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 3px; border-radius: 8px; background: var(--wb-muted); }
-.iq-im { display: block; aspect-ratio: 512 / 464; border-radius: 5px; background-color: #16181d; background-size: 200% auto; background-repeat: no-repeat; }
+.iq-im { display: block; aspect-ratio: 512 / 464; border-radius: 5px; background-color: var(--d-stage-bg); background-size: 200% auto; background-repeat: no-repeat; }
 .iq-0 { background-position: 0 12.857%; } .iq-1 { background-position: 100% 12.857%; }
 .iq-2 { background-position: 0 100%; } .iq-3 { background-position: 100% 100%; }
 .iq-cap { display: grid; place-items: center; min-height: 26px; font-size: 10.5px; line-height: 13px; text-align: center; color: var(--wb-muted-fg); overflow-wrap: anywhere; }

@@ -398,8 +398,7 @@ function mountCards(env, initialData, initialCv) {
 test('CSS defines static 5-6px amber indicator strictly for the 5 targets and moves board tdot bottom-right', () => {
   assert(convoGalleryCSS.length < 40960, `dashboard-convo-gallery.css size ${convoGalleryCSS.length} >= 40960`);
   assert(galleryCSS.length < 40960, `dashboard-gallery.css size ${galleryCSS.length} >= 40960`);
-  assert.match(convoGalleryCSS, /:root\s*\{\s*--wb-amber:/);
-  assert.match(convoGalleryCSS, /:root:not\(\[data-theme="light"\]\),\s*:root\[data-theme="dark"\]\s*\{\s*--wb-amber:/);
+  assert.doesNotMatch(convoGalleryCSS, /--wb-amber/);
   assert.match(convoGalleryCSS, /\.conv-strip\s+\.gal-dot\[data-cv-right="board"\]\s*>\s*\.tdot\s*\{\s*top:\s*auto;\s*bottom:\s*-2px;\s*\}/);
   assert.match(galleryCSS, /#bgal\s+\.gal-dots\s+\.gal-dot\.page,\s*\n#bgal\s+\.gal-dot\.main\s*\{\s*position:\s*relative;\s*\}/);
 
@@ -412,7 +411,7 @@ test('CSS defines static 5-6px amber indicator strictly for the 5 targets and mo
   assert.match(rule, /#conv-right-group\s+\[data-cv-right="board"\]\.has-unheld-asks::after/);
   assert.match(rule, /width:\s*6px;\s*\n\s*height:\s*6px;/);
   assert.match(rule, /top:\s*-2px;\s*\n\s*right:\s*-2px;/);
-  assert.match(rule, /background:\s*var\(--wb-amber\);/);
+  assert.match(rule, /background:\s*var\(--wb-warn\);/);
   assert.match(rule, /box-shadow:\s*0\s+0\s+0\s+1\.5px\s+var\(--wb-card\);/);
   assert.doesNotMatch(rule, /animation/i);
   assert.doesNotMatch(rule, /#conv-sys-group|\.gal-dot\.global|\.gal-dot\.sys/);

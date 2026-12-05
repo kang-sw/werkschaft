@@ -70,21 +70,23 @@ html[data-theme="light"], .rs-app[data-theme="light"] {
 .rs-tbtn.rs-save:not(:disabled) { color: var(--wb-primary); background: var(--wb-tint); font-weight: 600; }
 .rs-tbtn.rs-save:disabled { opacity: 1; }
 
+.rs-viewport { container: rs-viewport / inline-size; }
+.rs-drawer { container: rs-drawer / inline-size; }
+
 /* Viewport: canvas stays full-bleed; the opaque toolbar sits on top and camera
  * presets frame the figure below it. */
 .rs-vp-bar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 12;
   height: 40px; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
-  padding: 0 8px; background: var(--wb-card); container-type: inline-size; overflow: hidden;
+  padding: 0 8px; background: var(--wb-card); overflow: hidden;
 }
 .rs-vp-bar .rs-grow { flex: 1 1 0; min-width: 0; }
-@container (max-width: 700px) {
+@container rs-viewport (max-width: 700px) {
   .rs-vp-bar .rs-lbl, .rs-vp-bar kbd { display: none; }
   .rs-vp-bar .rs-seg button { padding: 0 8px; }
 }
-/* Chat + Inspector open on a ~1100px window leave ~300px: drop chevrons and show
- * the transform segment as its E/W shortcut keys so the row still never wraps. */
-@container (max-width: 440px) {
+/* Compact spacing belongs to the viewport ancestor, so it also styles the bar. */
+@container rs-viewport (max-width: 440px) {
   .rs-vp-bar { gap: 2px; padding: 0 4px; }
   .rs-vp-bar .rs-btn { padding: 0 6px; }
   .rs-vp-bar > .rs-btn .rs-chev { display: none; }
@@ -163,7 +165,7 @@ html[data-theme="light"], .rs-app[data-theme="light"] {
 /* Timeline drawer header: the viewport toolbar's 40px single row. */
 .rs-drawer-bar {
   height: 40px; flex: 0 0 40px; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
-  padding: 0 8px; container-type: inline-size; overflow: hidden;
+  padding: 0 8px; overflow: hidden;
 }
 .rs-drawer-bar .rs-grow { flex: 1 1 0; min-width: 0; }
 /* The mode tabs are the only shrinkable item: a narrow drawer ellipsizes tab labels
@@ -178,11 +180,11 @@ html[data-theme="light"], .rs-app[data-theme="light"] {
   font: 12.5px/1 var(--wb-mono); color: var(--wb-muted-fg); font-variant-numeric: tabular-nums;
 }
 .rs-tl-time b { color: var(--wb-fg); font-weight: 600; }
-@container (max-width: 700px) {
+@container rs-drawer (max-width: 700px) {
   .rs-drawer-bar .rs-lbl, .rs-drawer-bar kbd { display: none; }
   .rs-drawer-bar .rs-seg button { padding: 0 8px; }
 }
-@container (max-width: 520px) {
+@container rs-drawer (max-width: 520px) {
   .rs-drawer-bar { gap: 2px; padding: 0 4px; }
   .rs-drawer-bar .rs-seg button, .rs-drawer-bar .rs-btn { padding: 0 6px; }
   .rs-tl-time { min-width: 0; font-size: 11.5px; }

@@ -92,7 +92,16 @@ async function bars(page, label) {
     const bar = document.querySelector(selector), b = bar.getBoundingClientRect();
     const controls = [...bar.querySelectorAll('button, input, select, [role="tab"], .rs-tl-time')].map(node => {
       const r = node.getBoundingClientRect();
-      return { id: node.id || node.className, x: r.x, y: r.y, w: r.width, h: r.height, shown: r.width > 0 && r.height > 0 && getComputedStyle(node).visibility !== 'hidden' };
+      let clipped = r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight;
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent), box = parent.getBoundingClientRect();
+        if (/(hidden|clip|auto|scroll)/.test(style.overflowX) && (r.left < box.left - 1 || r.right > box.right + 1)) clipped = true;
+        if (/(hidden|clip|auto|scroll)/.test(style.overflowY) && (r.top < box.top - 1 || r.bottom > box.bottom + 1)) clipped = true;
+      }
+      const inset = Math.min(6, r.width / 4, r.height / 4);
+      const reachable = [[r.left + inset, r.top + inset], [r.right - inset, r.bottom - inset], [r.x + r.width / 2, r.y + r.height / 2]]
+        .every(([x, y]) => node.contains(document.elementFromPoint(x, y)));
+      return { clipped, reachable, id: node.id || node.className, x: r.x, y: r.y, w: r.width, h: r.height, shown: r.width > 0 && r.height > 0 && getComputedStyle(node).visibility !== 'hidden' };
     }).filter(c => c.shown);
     return { selector, x: b.x, y: b.y, w: b.width, h: b.height, controls };
   }));
@@ -101,6 +110,8 @@ async function bars(page, label) {
     assert.ok(bar.h > 0 && bar.h <= 44, where + ' height ' + bar.h);
     assert.ok(bar.controls.length > 0, where + ' has controls');
     for (const c of bar.controls) {
+      assert.equal(c.clipped, false, where + ' clipped control ' + c.id);
+      assert.equal(c.reachable, true, where + ' covered control ' + c.id);
       assert.ok(c.x >= bar.x - 1 && c.x + c.w <= bar.x + bar.w + 1 && c.y >= bar.y - 1 && c.y + c.h <= bar.y + bar.h + 1,
         where + ' control outside bar: ' + JSON.stringify({ c, bar: { x: bar.x, y: bar.y, w: bar.w, h: bar.h } }));
     }
@@ -116,6 +127,33 @@ async function bars(page, label) {
     });
   });
   if (compact) assert.deepEqual(compact, [{ text: 'E', visible: true }, { text: 'W', visible: true }], label + ' compact transform labels readable');
+}
+// Real pointer clicks must land on every enabled control. Suppress application
+// handlers during this probe so destructive buttons and transport do not mutate
+// the fixture; the menu checks below exercise their normal application handlers.
+async function clickBars(page, label) {
+  const controls = page.locator('.rs-top button, #studioViewportToolbar button, #studioDrawer .rs-drawer-bar button');
+  for (const control of await controls.all()) {
+    if (!await control.isVisible() || !await control.isEnabled()) continue;
+    await control.evaluate(node => {
+      node.dataset.reachabilityClicks = '0';
+      node._reachabilityProbe = event => {
+        event.preventDefault(); event.stopImmediatePropagation();
+        node.dataset.reachabilityClicks = String(Number(node.dataset.reachabilityClicks) + 1);
+      };
+      node.addEventListener('click', node._reachabilityProbe, true);
+    });
+    try {
+      await control.click({ timeout: 5000 });
+      assert.equal(await control.getAttribute('data-reachability-clicks'), '1', label + ' pointer click received');
+    } finally {
+      await control.evaluate(node => {
+        node.removeEventListener('click', node._reachabilityProbe, true);
+        delete node._reachabilityProbe;
+        delete node.dataset.reachabilityClicks;
+      });
+    }
+  }
 }
 async function popover(page, anchor, pop, label) {
   await page.locator(anchor).click();
@@ -215,7 +253,11 @@ async function card(page, value, label) {
         phase = label;
         await theme(page, value);
         await inspectorClosed(page);
+        // Restore chat even at 960px; retain a wide resized chat at 1280px.
+        if (await page.locator('#studioChatToggle').getAttribute('aria-pressed') !== 'true') await page.locator('#studioChatToggle').click();
+        await page.locator('#studioApp').evaluate((node, width) => node.style.setProperty('--chat-w', width === 1280 ? '480px' : '344px'), width);
         await settle(page);
+        if (width === 1280) assert.equal(await page.locator('.rsa-chat-pane').evaluate(n => n.getBoundingClientRect().width), 480, label + ' resized chat width');
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         assert.ok(overflow <= 0, label + ' horizontal overflow ' + overflow);
         await bars(page, label);
@@ -228,7 +270,8 @@ async function card(page, value, label) {
         assert.deepEqual(await drawer(), before, label + ' keyframe opens the Inspector without shrinking the drawer');
         await rotationFits(page, label);
         await shot(page, label);
-        await bars(page, label + ' inspector');
+        await bars(page, label + ' chat + inspector');
+        await clickBars(page, label + ' chat + inspector');
         for (const [anchor, pop] of [['#btnViewMenu', '#popView'], ['#btnQuadCaptureMenu', '#studioCaptureMenu'],
           ['#btnSpeed', '#popSpeed'], ['#btnDrawerMore', '#popTimelineMore']]) {
           await popover(page, anchor, pop, label);
