@@ -2,6 +2,9 @@ package wsdashboard
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"sync/atomic"
@@ -30,7 +33,7 @@ func TestWeatherBrowser(t *testing.T) {
 		t.Skip("Chromium subprocess acceptance")
 	}
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Fatal("set WS_PLAYWRIGHT_MODULE to an installed Playwright module")
+		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium weather acceptance")
 	}
 	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
@@ -55,11 +58,25 @@ func TestWeatherBrowser(t *testing.T) {
 	p := &weatherBrowserProvider{}
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.Config = backend
+		// Home probes harness availability even when this acceptance only
+		// exercises its optional weather card; this fixture has no harnesses.
+		o.Support = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/support/choices" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"harnesses":[]}`))
+		})
 		o.WeatherOptions = &wsweather.ServiceOptions{Provider: p, Geocoder: p, DetectHostTZ: func() string { return "Asia/Seoul" }}
 	})
+	counts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]int64{"fetches": p.fetches.Load(), "searches": p.searches.Load()})
+	}))
+	defer counts.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/weather.browser.cjs", f.base).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/weather.browser.cjs", f.base, counts.URL, "/s/"+gallerySceneryAssetName()).CombinedOutput()
 	t.Log(string(out))
 	t.Logf("mock provider fetches=%d geocoder searches=%d", p.fetches.Load(), p.searches.Load())
 	if err != nil {
