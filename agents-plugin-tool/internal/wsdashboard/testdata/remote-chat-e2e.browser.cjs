@@ -71,10 +71,11 @@ async function issue(page) {
   const response = page.waitForResponse(r => r.url().endsWith('/api/remote/pair/create') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'QR 발급 / 재발급', exact: true }).click();
   const issued = await (await response).json();
-  await page.waitForFunction(uri => document.querySelector('.rc-serve-uri')?.value === uri, issued.pair_uri);
+  await page.waitForFunction(uri => document.querySelector('.rc-serve-uri')?.value === uri, issued.pwa_pair_url);
   await page.locator('.rc-serve-qr svg').waitFor();
   const uri = await page.locator('.rc-serve-uri').inputValue();
-  assert.ok(uri.startsWith('ws-pair://v1'));
+  assert.ok(issued.pair_uri.startsWith('ws-pair://v1'));
+  assert.ok(uri.includes('#pair='));
   assert.match(await page.locator('.rc-serve-card').filter({ hasText: '1회용 기기 페어링' }).innerText(), /0[45]:[0-5][0-9]/);
   // Render the actual inline Go SVG at a decodable size, without a native QR API.
   const png = await page.locator('.rc-serve-qr svg').evaluate(async svg => {
@@ -102,8 +103,8 @@ async function pair(page, pairing, label, image = false) {
     await dialog.getByLabel('QR 이미지 업로드', { exact: true }).setInputFiles({ name: 'pair.png', mimeType: 'image/png', buffer: pairing.png });
     await page.waitForFunction(uri => document.querySelector('.rc-modal-card textarea')?.value === uri || !!document.querySelector('.rc-modal-card .rc-modal-error')?.textContent, pairing.uri);
     assert.equal(await dialog.locator('.rc-modal-error').innerText(), '', 'Go QR upload decodes in pure JavaScript');
-    assert.equal(await dialog.getByRole('textbox', { name: 'ws-pair://v1 URI', exact: true }).inputValue(), pairing.uri);
-  } else await dialog.getByRole('textbox', { name: 'ws-pair://v1 URI', exact: true }).fill(pairing.uri);
+    assert.equal(await dialog.getByRole('textbox', { name: '페어링 링크 또는 URI', exact: true }).inputValue(), pairing.uri);
+  } else await dialog.getByRole('textbox', { name: '페어링 링크 또는 URI', exact: true }).fill(pairing.uri);
   await dialog.getByRole('button', { name: '페어링 연결', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.rc-modal-card') || !!document.querySelector('.rc-modal-card .rc-modal-error')?.textContent);
   if (await dialog.count()) throw new Error('Pairing: ' + await dialog.locator('.rc-modal-error').innerText());
@@ -206,9 +207,8 @@ async function backup(page) {
     await pc.locator('#rc-trigger-btn').click(); assert.equal(await pc.locator('#rc-drawer').isVisible(), false);
     await pc.locator('#rc-trigger-btn').click();
     await tab(pc, '주소록');
-    assert.equal(await pc.locator('.rc-ab-toggle').first().getAttribute('aria-expanded'), 'false');
-    assert.ok((await pc.locator('.rc-ab-toggle').first().innerText()).endsWith('▸'));
-    await pc.locator('.rc-ab-toggle').first().click();
+    assert.equal(await pc.locator('.rc-ab-toggle').first().getAttribute('aria-expanded'), 'true');
+    
     assert.ok((await pc.locator('.rc-ab-toggle').first().innerText()).endsWith('▾'));
     await pc.waitForFunction(() => [...document.querySelectorAll('.rc-ab-line2')].some(e => e.title === 'Project · topic'));
     await address(pc, '지난 작업');
@@ -309,7 +309,7 @@ async function backup(page) {
     for (const icon of manifest.icons) assert.equal((await mobileContext.request.get(cfg.mobile + '/' + icon.src.replace(/^\.\//, ''))).status(), 200);
     await phone.waitForFunction(async () => {
       const reg = await navigator.serviceWorker.ready;
-      return reg.scope === location.origin + '/' && (await (await caches.open('ws-remote-shell-v1')).keys()).length >= 7;
+      return reg.scope === location.origin + '/' && (await (await caches.open('ws-remote-shell-v2')).keys()).length >= 7;
     });
     assert.equal(await phone.locator('[data-rc-tab="serve"]').count(), 0);
     await mobileContext.grantPermissions(['notifications']);

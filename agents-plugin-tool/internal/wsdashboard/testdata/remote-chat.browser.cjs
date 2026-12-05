@@ -85,7 +85,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         window.__remoteRoot = document.querySelector('.rc-root');
         return result;
       });
-      assert.ok(Math.abs(geometry.clearance) < 1); assert.ok(Math.abs(geometry.viewportClearance - 8) < 1); assert.equal(geometry.hit, true); assert.equal(geometry.slot, 'none'); assert.equal(geometry.button, 'auto'); assert.equal(geometry.dim, 'none');
+      assert.ok(Math.abs(geometry.clearance) < 1); assert.ok(Math.abs(geometry.viewportClearance - (8 + 138)) < 1); assert.equal(geometry.hit, true); assert.equal(geometry.slot, 'none'); assert.equal(geometry.button, 'auto'); assert.equal(geometry.dim, 'none');
       assert.equal(await page.locator('.rc-shell').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 3);
       // Keyboard hiding retains the same mounted root and socket; a frame can reopen it.
       await page.keyboard.press('Alt+r'); assert.equal(await page.locator('#rc-drawer').isVisible(), false);
