@@ -353,6 +353,57 @@
 
     const floating = window.WsTierInspector.floating(host);
 
+    // Keep the graph's native horizontal scroll contract while allowing a
+    // mouse to pan its background. Foreground controls retain their own
+    // pointer behavior, and touch remains the browser's native swipe path.
+    const panBlocked = ".node, .brow, .term, .tchip, .port, .pin, .whit, .dlg, button, select, option, input, textarea, a, .insp, [role=\"listbox\"], [role=\"option\"]";
+    let pan = null, suppressPanClickUntil = 0;
+    function clearPan(e) {
+      if (!pan || (e && e.pointerId !== pan.pointerId)) return;
+      const current = pan;
+      pan = null;
+      current.gscroll.classList.remove("tr-gscroll-panning");
+      if (current.moved) suppressPanClickUntil = Date.now() + 500;
+      if (e && typeof current.gscroll.hasPointerCapture === "function" && current.gscroll.hasPointerCapture(current.pointerId)) {
+        try { current.gscroll.releasePointerCapture(current.pointerId); } catch (error) { /* pointer already gone */ }
+      }
+    }
+    function cancelPan(e) { clearPan(e); }
+    function panMove(e) {
+      if (!pan || e.pointerId !== pan.pointerId) return;
+      const dx = e.clientX - pan.startX, dy = e.clientY - pan.startY;
+      if (!pan.active && (Math.abs(dx) >= 4 || Math.hypot(dx, dy) >= 4)) {
+        pan.active = true;
+        pan.moved = true;
+        pan.gscroll.classList.add("tr-gscroll-panning");
+        try { pan.gscroll.setPointerCapture(pan.pointerId); } catch (error) { /* synthetic pointer or pointer already gone */ }
+      }
+      if (pan.active) {
+        e.preventDefault();
+        pan.gscroll.scrollLeft = pan.startScrollLeft - dx;
+      }
+    }
+    function panDown(e) {
+      if (e.button !== 0 || e.pointerType !== "mouse") return;
+      const gscroll = e.target.closest && e.target.closest(".gscroll");
+      if (!gscroll || !body.contains(gscroll) || gscroll.scrollWidth <= gscroll.clientWidth || e.target.closest(panBlocked)) return;
+      pan = { gscroll: gscroll, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, startScrollLeft: gscroll.scrollLeft, active: false, moved: false };
+    }
+    function panClick(e) {
+      if (!suppressPanClickUntil) return;
+      if (Date.now() > suppressPanClickUntil) { suppressPanClickUntil = 0; return; }
+      suppressPanClickUntil = 0;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    function lostPanCapture(e) { clearPan(e); }
+    body.addEventListener("pointerdown", panDown);
+    window.addEventListener("pointermove", panMove);
+    window.addEventListener("pointerup", clearPan);
+    window.addEventListener("pointercancel", cancelPan);
+    body.addEventListener("click", panClick, true);
+    body.addEventListener("lostpointercapture", lostPanCapture);
+
     // ---- rendering
     function renderAll() { if (disposed) return; renderHeader(); renderLegend(); renderBody(); renderDock(); }
     function renderHeader() {
@@ -703,6 +754,12 @@
       tip.dispose();
       window.removeEventListener("scroll", hideTip, true);
       window.removeEventListener("resize", hideTip);
+      body.removeEventListener("pointerdown", panDown);
+      window.removeEventListener("pointermove", panMove);
+      window.removeEventListener("pointerup", clearPan);
+      window.removeEventListener("pointercancel", cancelPan);
+      body.removeEventListener("click", panClick, true);
+      body.removeEventListener("lostpointercapture", lostPanCapture);
       floating.close();
       if (observer) observer.disconnect();
       if (dockObserver) dockObserver.disconnect();

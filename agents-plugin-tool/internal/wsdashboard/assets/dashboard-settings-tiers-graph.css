@@ -25,7 +25,8 @@
 .tr-card .d-werk { --h: var(--tr-d-werk, #4b6b12); }
 .tr-card .d-bundle { --h: var(--tr-d-bundle, #a1309c); }
 .tr-card .d-other { --h: var(--tr-d-other, #5f646b); }
-.tr-card .gscroll { overflow-x: auto; overflow-y: hidden; border-radius: 10px; background: var(--tr-well); }
+.tr-card .gscroll { overflow-x: auto; overflow-y: hidden; border-radius: 10px; background: var(--tr-well); cursor: grab; }
+.tr-card .gscroll.tr-gscroll-panning { cursor: grabbing; user-select: none; }
 .tr-card .frame { position: relative; background-image: radial-gradient(color-mix(in srgb, var(--wb-muted-fg) 14%, transparent) 1px, transparent 1px); background-size: 14px 14px; }
 .tr-card .graph { position: relative; z-index: 1; display: grid; gap: 0 34px; padding: 8px 14px 12px; align-items: start; pointer-events: none; }
 .tr-card .graph .col > * { pointer-events: auto; }

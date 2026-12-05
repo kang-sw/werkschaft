@@ -77,6 +77,67 @@ const plain = value => JSON.parse(JSON.stringify(value));
       { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }], efforts: ['medium'] }
     ] } }));
     await openSettings();
+    // Force horizontal overflow so this interaction remains deterministic on
+    // wide Chromium runners, then exercise native scrollLeft panning and all
+    // pointer cleanup paths.
+    const gscroll = card.locator('.gscroll');
+    const forceOverflow = () => gscroll.evaluate(el => {
+      const frame = el.querySelector('.frame');
+      frame.style.width = Math.max(el.clientWidth + 800, 2000) + 'px';
+      el.scrollLeft = 0;
+      return { clientWidth: el.clientWidth, scrollWidth: el.scrollWidth };
+    });
+    const overflow = await forceOverflow();
+    assert.ok(overflow.scrollWidth > overflow.clientWidth, JSON.stringify(overflow));
+    const panState = () => gscroll.evaluate(el => ({ scrollLeft: el.scrollLeft, panning: el.classList.contains('tr-gscroll-panning') }));
+    const dispatchPan = async (type, pointerId, x, y) => gscroll.dispatchEvent(type, { button: 0, pointerType: 'mouse', pointerId, clientX: x, clientY: y, bubbles: true });
+    const blankX = 400, blankY = 400;
+    await dispatchPan('pointerdown', 701, blankX, blankY);
+    await dispatchPan('pointermove', 701, blankX - 120, blankY);
+    assert.equal((await panState()).panning, true, 'background drag enters pan mode');
+    assert.ok((await panState()).scrollLeft > 0, 'background drag updates native scrollLeft');
+    await gscroll.evaluate(el => el.addEventListener('click', () => { el.dataset.panClickSeen = '1'; }));
+    await dispatchPan('pointerup', 701, blankX - 120, blankY);
+    assert.equal((await panState()).panning, false, 'pointerup removes pan mode');
+    await gscroll.dispatchEvent('click', { bubbles: true });
+    assert.equal(await gscroll.getAttribute('data-pan-click-seen'), null, 'a completed pan suppresses its trailing click');
+    const assertCleanup = async (endType, pointerId) => {
+      await dispatchPan('pointerdown', pointerId, blankX, blankY);
+      await dispatchPan('pointermove', pointerId, blankX - 80, blankY);
+      assert.equal((await panState()).panning, true, endType + ' starts from a background drag');
+      await dispatchPan(endType, pointerId, blankX - 80, blankY);
+      const after = await panState();
+      assert.equal(after.panning, false, endType + ' removes pan mode');
+      const stopped = after.scrollLeft;
+      await dispatchPan('pointermove', pointerId, blankX - 140, blankY);
+      assert.equal((await panState()).scrollLeft, stopped, endType + ' stops panning');
+    };
+    await assertCleanup('pointercancel', 702);
+    await assertCleanup('lostpointercapture', 703);
+    await openEditor('[data-node=review]');
+    assert.ok((await forceOverflow()).scrollWidth > (await gscroll.evaluate(el => el.clientWidth)), 'foreground checks retain horizontal overflow');
+    const noPanTarget = async (target, label) => {
+      const before = await panState();
+      await target.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse', pointerId: 710, clientX: 400, clientY: 400, bubbles: true });
+      await target.dispatchEvent('pointermove', { button: 0, pointerType: 'mouse', pointerId: 710, clientX: 280, clientY: 400, bubbles: true });
+      await target.dispatchEvent('pointerup', { button: 0, pointerType: 'mouse', pointerId: 710, clientX: 280, clientY: 400, bubbles: true });
+      const after = await panState();
+      assert.equal(after.panning, false, label + ' is not hijacked');
+      assert.equal(after.scrollLeft, before.scrollLeft, label + ' leaves scrollLeft unchanged');
+    };
+    await noPanTarget(card.locator('[data-node=review]'), 'foreground node drag');
+    await noPanTarget(card.locator('.whit').first(), '.whit click');
+    await noPanTarget(panel.locator('select').first(), 'inspector select');
+    await noPanTarget(panel.locator('.insp'), 'floating inspector');
+    await panel.locator('.close').click();
+    await openEditor('[data-node=review]');
+    await forceOverflow();
+    await dispatchPan('pointerdown', 720, blankX, blankY);
+    await dispatchPan('pointerup', 720, blankX, blankY);
+    await gscroll.dispatchEvent('click', { bubbles: true });
+    assert.equal((await panState()).panning, false, 'sub-threshold background click does not enter pan mode');
+    assert.equal(await panel.count(), 0, 'sub-threshold background click still closes the floating inspector');
+    console.log('pan: native scrollLeft drag, pointerup/cancel/lost capture cleanup, foreground exclusions, click suppression');
     const visualTruncations = await checkVisualGraph({ page, frame, card, origin, view, theme, openSettings, openEditor, closePanel, captureComparison, shot });
     const roleHelp = card.locator('.node.kind-role').first();
     const roleTip = card.locator('.tr-tip');
