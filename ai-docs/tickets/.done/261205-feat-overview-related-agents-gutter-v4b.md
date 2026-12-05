@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 768a08800df5fca9
 sage-review-completeness-reviewed: 768a08800df5fca9
+completed: 2026-12-05
 ---
 
 # Overview Left-Gutter Related Agents: A1 Refined Wide Telemetry Ribbons and V4-B Fixed-Height Ended-Session Strip
@@ -167,6 +168,16 @@ Expose a memory-only, ETag-revalidated `GET /s/<reply-id>/board/overview-agents`
 1. `cd agents-plugin-tool && go test ./internal/wswhiteboard/... ./internal/mcp/... ./internal/wsdashboard/... ./internal/wsi18n/... -run 'Test.*(AgentRelation|OverviewAgents|BoardAgent|I18n|Locale)'` passes.
 2. Assert in unit test that `handleOverviewAgents` performs 0 `git` command executions and 0 `readGitBadge` / `wsproctree` calls even when related agents point to uncached worktrees or `gitPending` roots.
 
+### Result (73b4070e7) - 2026-12-05
+
+- **Landed:** `5f8769818` (resident `TopicAgentLink` / `BoardDB.TopicAgentRelations`, `WhiteboardStores.peekHeldByReplyID` + `DashboardSessionSource.BoardTopicAgents`, `wsdashboard.BoardTopicAgentSource` seam, additive `omitempty` fields on `AgentRecordSnapshot` populated in memory by `wsagent.Runner.AgentRecord`, passive `holderTrace.cachedRSS`, ETag-revalidated `GET/HEAD /s/<reply-id>/board/overview-agents` in `overview_agents_route.go` + `page_routes.go`, and unit tests across `wswhiteboard`, `mcp`, `wsdashboard`, and `wsagent`) and `73b4070e7` (45 `js.overview.agents.*` entries across all 11 `wsi18n` locale tables).
+- **Deviations / Decisions:** Extended `wsagent/runner_meta_test.go` to cover the additive `AgentRecordSnapshot` fields and added `BoardTopicAgentSource` as an optional interface on `wsdashboard` so `BoardAgentStamp` / `BoardAgents` remain untouched (T0 compatible).
+- **Verification:**
+  - `go test -count=1 ./internal/wswhiteboard/... ./internal/mcp/... ./internal/wsdashboard/... ./internal/wsagent/... -run 'Test.*(AgentRelation|OverviewAgents|BoardAgent|AgentRecord)'`: PASS (`wswhiteboard` 0.695s, `mcp` 1.284s, `wsdashboard` 3.716s, `wsagent` 2.287s), including 0 file-I/O, 0 `git` subprocess, 0 `readGitBadge`, 0 `wsproctree`, ETag `304`, `404`, and `BoardAgentStamp` invariance assertions.
+  - `go test -count=1 ./internal/wsi18n`: PASS (6.462s, 11-locale parity & placeholders).
+  - `go test -count=1 -short ./internal/wstestutil`: PASS (3.058s, zero `time.Sleep`).
+  - `GOOS=windows go vet ./...`: PASS.
+
 ### Phase 2: Overview Left-Gutter A1 Ribbons, V4-B 28px Ended Strip, 1-Column Fallback, Quick Inspector, and Browser + Visual Verification
 
 #### Goal
@@ -203,3 +214,22 @@ Implement the complete V4-B Overview related-agents experience in TypeScript + d
 1. `cd agents-plugin-tool/frontend && npm run verify && npm run build` passes with zero TypeScript or unit test errors.
 2. `cd agents-plugin-tool && go test ./internal/wsdashboard/... -run 'Test(CSSClassesDoNotCollide|Overview|OverviewRelatedAgents)'` passes (including `css_collision_test.go`, `overview_test.go`, `overview-translucent-overlay.browser.cjs`, and `overview-related-agents.browser.cjs`).
 3. Capture live Chromium screenshots of the implemented Overview (wide desktop dark & light themes + hover-expanded V4-B pill + Quick Inspector + 1-column narrow fallback) and compare side by side against `ai-docs/assets/mockups/261205/overview-side-agents-v4/index.html` (Variant V4-B) to confirm visual, tonal, spacing, and 28px single-row fidelity.
+
+### Result (5dfcafe6f) - 2026-12-05
+
+- **Landed:** `d246cb828` (`frontend/src/overview-agents.ts` + `overview-agents.test.ts`, `frontend/build.mjs` `overview-agents-classic.mjs` target, `dashboard-overview-agents.css` using `d-ov-` classes, thin `overview.js` / `dashboard-board-mount.js` / `dashboard-board.js` / `pages.go` / `frame_assets.go` wiring, `overview_test.go` `.d-ov-row` helper), `07ce454fc` (`overview_related_agents_browser_test.go`, `testdata/overview-related-agents.browser.cjs`, reduced-motion CSS specificity fix), and review-remediation commits `de925e181` & `5dfcafe6f` (non-starving coalesced SSE refresh via `pendingRefresh`, in-place nested button reconciliation + reorder/hide focus preservation, active-only gating for Quick Inspector Interrupt/Close controls, and delayed-SSE / changed-payload focus / ended-control browser regressions).
+- **Deviations / Decisions:**
+  - Passed `closeAgent` as a lazy closure in `dashboard-board-mount.js` (matching `openSession`) so unmodified `overview-translucent-overlay.browser.cjs` passes without loading `dashboard-lead-permissions.js`.
+  - Kept left-gutter sizing compatible with `data-stage-fill` both ON and OFF so the branch anchored on `7646653ce` integrates cleanly with `develop`'s stage-fill default change.
+  - Shipped depth-1 child chips as compact single-line rows matching the backend `overviewAgentChild` contract.
+- **Review:** Independent read-only `code-review-lite:medium` Round 1 (`3b47494e-01-findings.md`) flagged 3 Important frontend findings; all 3 were fixed in `de925e181` + `5dfcafe6f` and verified **clean** (`Remaining: none`) in Round 2 (`4a117c1d-01-findings.md`).
+- **Verification:**
+  - `WS_PLAYWRIGHT_MODULE=... npm run verify && npm run build`: PASS (865/865 tests, 0 failures, 0 skipped; 29 bundles built; only `assets/generated/PLACEHOLDER` tracked).
+  - `WS_PLAYWRIGHT_MODULE=... go test -count=1 -v ./internal/wsdashboard/... -run 'Test(OverviewRelatedAgentsBrowser|BoardOverviewTranslucentOverlayBrowser|CSSClassesDoNotCollide|Overview)'`: PASS (21.327s; `TestOverviewRelatedAgentsBrowser` 8/8 PASS; unmodified `TestBoardOverviewTranslucentOverlayBrowser` 9/9 PASS; `TestCSSClassesDoNotCollideAcrossModules` PASS).
+  - Visual comparison: compared `scratch/visual-parity/{live-wide-dark,live-wide-light,live-hover-v4b,live-inspector-detail,live-inspector-ended,live-inline-1col}.png` vs `ai-docs/assets/mockups/261205/overview-side-agents-v4/index.html` (`ref-v4b-dark.png`, `ref-v4b-light.png`, Variant V4-B): **match**.
+  - `git diff --check 7646653ce..HEAD`: clean (LF-only, 0 new 0B `ai-docs/.plans/` files).
+
+
+## Resolution (2026-12-05)
+
+Implemented Phases 1 and 2 on impl/develop/gizmo-amuck-dial (5f8769818..5dfcafe6f): zero-I/O GET/HEAD /s/<reply-id>/board/overview-agents endpoint, 11-locale wsi18n keys, A1 wide telemetry ribbons, V4-B fixed 28px single-row ended strip with inline hover expansion and +N overflow, 1-column inline fallback, unified Quick Inspector with active-only gated controls, Chromium browser tests, V4-B dark/light visual parity match, and clean Round 2 independent code-review-lite verification.
