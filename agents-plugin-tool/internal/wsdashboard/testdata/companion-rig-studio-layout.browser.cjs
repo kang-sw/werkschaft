@@ -107,6 +107,15 @@ async function bars(page, label) {
     const top = Math.max(...bar.controls.map(c => c.y)), bottom = Math.min(...bar.controls.map(c => c.y + c.h));
     assert.ok(top < bottom, where + ' controls wrap to a second row: ' + JSON.stringify(bar.controls));
   }
+  const compact = await page.evaluate(() => {
+    const bar = document.querySelector('#studioViewportToolbar');
+    if (bar.clientWidth > 440) return null;
+    return [...bar.querySelectorAll('[data-xform-mode] kbd')].map(kbd => {
+      const r = kbd.getBoundingClientRect(), style = getComputedStyle(kbd);
+      return { text: kbd.textContent, visible: r.width > 0 && r.height > 0 && style.display !== 'none' && parseFloat(style.fontSize) > 0 };
+    });
+  });
+  if (compact) assert.deepEqual(compact, [{ text: 'E', visible: true }, { text: 'W', visible: true }], label + ' compact transform labels readable');
 }
 async function popover(page, anchor, pop, label) {
   await page.locator(anchor).click();

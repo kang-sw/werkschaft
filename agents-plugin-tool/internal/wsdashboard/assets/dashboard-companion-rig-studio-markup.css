@@ -12,6 +12,7 @@
   #studioViewportToolbar .rs-btn { padding: 0 4px; }
   #studioViewportToolbar > .rs-btn .rs-chev { display: none; }
   #studioViewportToolbar .rs-seg button { padding: 0 4px; }
+  #studioViewportToolbar .rs-seg kbd { display: inline; }
   #studioViewportToolbar .rsa-capture-split > .rs-chev-btn { width: 16px; padding: 0; }
 }
 
