@@ -3,18 +3,22 @@ title: "Rig Studio 1단 미니멀 툴바·팝오버 레이아웃 리팩터 (clea
 related:
   261205-feat-rig-studio-workflow-phase1-editor-and-ai-awareness: "prerequisite: Phase 1 foundation whose additive controls caused 4-row toolbar wrapping and duplicate affordances"
   261205-feat-rig-studio-multiframe-sequence-capture: "sibling: agent-only studio.capture extension with no UI toolbar changes"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: e2d8b832fc08105f
+sage-review-completeness-reviewed: e2d8b832fc08105f
 ---
 
 # Rig Studio Single-Row Minimal Toolbar & Popover Layout Refactor (`clean-v2`)
 
 ## Background
 
-Live dogfooding of Rig Studio Phase 1 (`1485fc3ee`, screenshot `05782361c6db0977-1.png`) revealed severe visual and ergonomic clutter across the viewport and timeline areas:
+Live dogfooding of Rig Studio Phase 1 (`1485fc3ee`; `rg --files | rg '05782361c6db0977-1'` returned nothing for the cited screenshot) revealed severe visual and ergonomic clutter across the viewport and timeline areas:
 
 - The live template accumulated **83 static `<button>` elements** (versus 37 in the Phase 1 mockup), plus dynamically generated deck, authoring, inspector, and AST controls.
-- `dashboard-companion-rig-studio-author.css` applied wrapping rules that stacked controls into **4 top rows** (topbar, wrapped viewport toolbar, 3rd wrapped row with a permanently disabled `#btnPhase2Tools` "2단계 도구" placeholder, and a 4th floating canvas overlay row for gizmo modes, prop preview, and 220/280/360 slot framing) plus **2 bottom timeline rows**.
+- The owner reported **4 top rows** and **2 bottom timeline rows** in live dogfooding; the screenshot is unavailable in this checkout, so exact rendered counts remain historical observations. Source confirms wrapping rules in `dashboard-companion-rig-studio-author.css`, with the reported top rows (topbar, wrapped viewport toolbar, 3rd wrapped row with a permanently disabled `#btnPhase2Tools` "2단계 도구" placeholder, and a 4th floating canvas overlay row for gizmo modes, prop preview, and 220/280/360 slot framing) plus **2 bottom timeline rows**.
 - Controls were duplicated across surfaces: `authoring-panel.ts` mounted two separate Key/Lock button pairs (Inspector and Timeline), metadata/JSON/rows controls appeared in both the drawer header and Inspector, and `캘리브레이션` / `상태 머신` navigation appeared in both the left clip-rail footer and the bottom drawer tabs.
-- The 55-bone joint dot overlay rendered ON by default on top of the VRM viewport, creating a dense cloud of ~40+ dots obscuring the character silhouette and hand-to-prop contact.
+- The authoring stage currently creates 55-bone pick markers but initializes them hidden (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage-gizmos.js#L65-L84`); the default-OFF behavior is therefore already present in this checkout rather than an ON-by-default current behavior.
 
 To resolve this structurally rather than patching individual margins, the owner requested (`(2383)=a`) and approved (`(2387)=ok`) a 1:1 interactive redesign mockup at `ai-docs/assets/mockups/261205/rig-studio-clean-v2/index.html` (committed on `develop` at `d72e4000e`, headless Chromium verified at 960×720, 1280×800, and 1440×900 with 0 console errors and 0 horizontal overflow).
 
@@ -56,12 +60,14 @@ To resolve this structurally rather than patching individual margins, the owner 
 
 3. **AI Chat Panel Narrow-Viewport Auto-Collapse & 4-View Attachment Card Polish (technical, aligned with `rig-studio-clean-v2`):**
    - Below `1100px` viewport width, start the right AI Studio chat panel collapsed so the center 3D viewport + timeline stay usable; the topbar `✦` toggle opens/restores it at any time.
-   - Render 4-View capture attachment thumbnails inside the AI chat composer as clean tonal cards with non-overlapping captions (`정면`/`측면`/`후면`/`상단` localized via `wsi18n`) in both Dark and Light themes.
+   - Render 4-View capture attachment thumbnails inside the AI chat composer as clean tonal cards with non-overlapping captions (Current Perspective / Front / Side / Top, in the existing compositor order and localized via `wsi18n`) in both Dark and Light themes.
 
 4. **Compatibility Tier — T0 (Transparent Frontend Refactor):**
    - Pure dashboard frontend template, CSS, TypeScript/JS, and additive 11-locale `wsi18n` changes.
    - No MCP tool schema, SSE event, HTTP route, or on-disk clip/pack format changes. Existing `studio.*` tools (`studio.capture`, `studio.preview`, `studio.write`, etc.) and AI awareness packet contracts continue working identically.
    - All existing Rig Studio features (pack switching, v2/v1/VRMA playback, gizmo editing, prop preview, slot framing, calibration, state machine, PiP, export/import modals, AI chat & capture attachments) remain reachable through their consolidated homes without functional regression.
+
+5. **Capture caption accuracy (`(2390)`, technical, auto-confirmed autonomous design finding):** Preserve the existing Current Perspective / Front / Side / Top camera order and matching localized captions from `quad-capture.ts`. Rejected: Front / Side / Back / Top captions, which misidentify the existing tiles and contradict the unchanged capture contract in Decision 4.
 
 ## Constraints
 
@@ -81,6 +87,29 @@ To resolve this structurally rather than patching individual margins, the owner 
 - Live Rig Studio template, Go handler, CSS, and assets: `agents-plugin-tool/internal/wsdashboard/assets/companion-rig-studio.tmpl`, `agents-plugin-tool/internal/wsdashboard/companion_rig_studio.go`, `dashboard-companion-rig-studio*.css`, `dashboard-companion-rig-studio*.js`.
 - Phase 1 TypeScript authoring modules: `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/` (`workspace.ts`, `deck.ts`, `authoring-panel.ts`, `authoring-timeline.ts`, `inspector.ts`, `capture-controller.ts`).
 - Existing Chromium E2E tests: `agents-plugin-tool/internal/wsdashboard/companion_rig_studio_4pane_browser_test.go` and sibling Rig Studio browser tests.
+
+## Prior Decisions
+
+- 1485f32a6 (2026-12-05, commit): "Owner (2383)=a requested a 1:1 interactive redesign mockup before ticketing/implementing Rig Studio toolbar declutter after Phase 1 live screenshot showed 4 stacked top rows + 2 timeline rows + always-on 55-bone dots." — bearing: supports
+- d72e4000e (2026-12-05, commit): "Docs-only mockup handoff from Art Lead (impl/develop/mockup-rig-studio-clean-v2 @ 1485f32a6, 5 text files under ai-docs/assets/mockups/261205/rig-studio-clean-v2/, no raster binaries)." — bearing: supports
+- 261205-feat-rig-studio-workflow-phase1-editor-and-ai-awareness (2026-12-05, Decisions): "Three-phase roadmap — this ticket owns Phase 1 in full; Phase 2/3 defer Pin-and-Pull, Finger IK, Onion Skinning, curve/graph editing, and pose preset libraries." — bearing: constrains
+- 261205-feat-rig-studio-multiframe-sequence-capture (2026-12-05, Decisions): "Agent MCP scope only — no user-facing `Strip` UI button; user-facing multi-frame staging remains out of scope." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | companion-rig-studio.tmpl, dashboard-companion-rig-studio-author.css, dashboard-companion-rig-studio*.js, frontend/src/lib/companion-rig-studio-author/, internal/wsi18n/tables/*.json |
+| scope.surface | cross-module | The phase edits ws dashboard assets plus frontend authoring modules; no new external API surface is named |
+| scope.new_public_symbol | no | Decision 4 explicitly excludes MCP tool schema, SSE event, HTTP route, and on-disk format changes |
+| scope.new_type_contract | no | The ticket defines a T0 frontend refactor and preserves existing studio.* tool and AI-awareness contracts |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsdashboard/companion_rig_studio_4pane_browser_test.go and sibling Rig Studio browser tests are named for update |
+| complexity.reuse_points | confirmed | Reuses the existing template, .rs-vp-row/#studioDrawer layout, authoring-panel.ts/authoring-timeline.ts controls, and existing studio.* features |
+| complexity.side_effect_risk | high | Removing duplicate controls and overlay surfaces while changing responsive layout can hide existing authoring, capture, calibration, or state-machine paths |
+| risk.correctness | high | The phase must preserve all existing Rig Studio capabilities while changing toolbar, popover, Inspector, timeline, and joint-marker behavior |
+| risk.fit | moderate | The approved mockup must be mapped onto the existing legacy template/CSS/JS and TypeScript authoring modules |
+| risk.test | high | Verification spans npm/go gates, 11 locales, dark/light Chromium runs, three viewport sizes, overflow, clipping, and interaction invariants |
+| risk.security_or_contract | low | Decision 4 states there are no MCP schema, SSE event, HTTP route, or on-disk clip/pack format changes |
 
 ## Phases
 
@@ -102,6 +131,7 @@ Refactor the live Rig Studio frontend to match `ai-docs/assets/mockups/261205/ri
    - Recompile frontend bundles (`npm run verify` / build) and update all 11 `wsi18n` locale tables cleanly.
 
 3. **Verification:**
+   - Capture the implementation and approved mockup at matching viewport/theme settings and compare them side by side at all three viewport sizes in Dark and Light. Record captures and any justified differences in the Result.
    - **Frontend & Go unit/i18n gates:** `npm run verify` (typecheck + unit tests + build) in `agents-plugin-tool/frontend/`, `go test ./internal/wsi18n/...`, `go test -race ./internal/wsdashboard -run TestCompanionRigStudio`, and `GOOS=windows go vet ./...`.
    - **Real Chromium E2E layout & visual regression tests (`internal/wsdashboard`):** Update existing Rig Studio browser tests for the consolidated controls and add explicit layout invariant assertions across `960×720`, `1280×800`, and `1440×900` (Dark + Light):
      - Zero console/page/network errors and `scrollWidth <= innerWidth` (0px horizontal overflow).
