@@ -294,8 +294,13 @@ func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, lev
 	}
 	_, liveModes := proc.(liveLeadMode)
 	admission := &c.r.permissionSlot(rec.ReplyID, c.dir).admission
+	slot := c.r.permissionSlot(rec.ReplyID, c.dir)
+	slot.mu.Lock()
+	slot.grantLaunchLevel = level
+	slot.mu.Unlock()
 	files := &wsfs.FileWriteSession{
 		Root: rec.Root, Cwd: rec.workDir(), Authority: wsfs.Authority(level),
+		Grants:           func() wsfs.CapabilityGrants { return c.r.liveCapabilityGrants(rec.ReplyID, c.dir) },
 		CurrentAuthority: authority, LiveAuthority: rec.Lead && liveModes,
 		HoldAuthority: func() func() {
 			admission.RLock()

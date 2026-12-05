@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestMailboxWaitRequiresSessionKey(t *testing.T) {
@@ -142,14 +143,14 @@ func TestMailboxWaitListeningMarkerLifecycle(t *testing.T) {
 		t.Fatalf("start mailbox wait: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := wstestutil.Deadline(t, 2*time.Second)
 	for {
 		if armed() {
 			break
 		}
 		if time.Now().After(deadline) {
 			_ = cmd.Process.Kill()
-			t.Fatalf("listening marker not written within 2s")
+			t.Fatalf("listening marker not written before scaled startup deadline")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

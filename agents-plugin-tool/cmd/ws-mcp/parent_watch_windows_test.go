@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/sys/windows"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -41,7 +43,10 @@ func TestMailboxWaitParentHelperProcess(t *testing.T) {
 	// TestMain gives this re-executed test binary its own cache. The wait
 	// must still write its marker to the original test's mailbox cache.
 	child.Env = append(os.Environ(), "WS_CACHE_HOME="+os.Getenv(waitParentHelperCacheEnv))
+	child.Stdout = os.Stdout
+	child.Stderr = os.Stderr
 	if err := child.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "start mailbox wait: %v\n", err)
 		os.Exit(2)
 	}
 	time.Sleep(60 * time.Second)
@@ -72,6 +77,21 @@ func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
 	helper := exec.Command(os.Args[0], "-test.run=^TestMailboxWaitParentHelperProcess$")
 	helper.Env = append(env, waitParentHelperBinEnv+"="+bin, waitParentHelperKeyEnv+"="+sessionKey,
 		waitParentHelperCacheEnv+"="+cacheHomeFromEnv(t, env))
+	// Use a file so killing the helper does not leave a pipe-copy goroutine
+	// blocked on the orphaned child's inherited stdout handle.
+	outputPath := filepath.Join(t.TempDir(), "parent-child.log")
+	output, err := os.Create(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = output.Close() })
+	helper.Stdout, helper.Stderr = output, output
+	t.Cleanup(func() {
+		if t.Failed() {
+			raw, err := os.ReadFile(outputPath)
+			t.Logf("helper and mailbox child output (read error %v):\n%s", err, raw)
+		}
+	})
 	if err := helper.Start(); err != nil {
 		t.Fatalf("start helper parent: %v", err)
 	}
@@ -81,7 +101,7 @@ func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
 	}()
 
 	var waitPID int
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := wstestutil.Deadline(t, 10*time.Second)
 	for {
 		marker, ok, rerr := wsmailbox.ReadListeningMarker(sessionKey)
 		if rerr == nil && ok {
@@ -89,7 +109,7 @@ func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("listening marker not written within 10s (err=%v)", rerr)
+			t.Fatalf("listening marker not written by %s (err=%v)", deadline, rerr)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -115,7 +135,7 @@ func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
 	}
 	_ = helper.Wait()
 
-	if ev, werr := windows.WaitForSingleObject(h, 5000); werr != nil || ev != windows.WAIT_OBJECT_0 {
+	if ev, werr := windows.WaitForSingleObject(h, uint32(time.Until(wstestutil.Deadline(t, 5*time.Second)).Milliseconds())); werr != nil || ev != windows.WAIT_OBJECT_0 {
 		t.Fatalf("mailbox wait still running 5s after its parent exited (event=%#x err=%v)", ev, werr)
 	}
 	var code uint32

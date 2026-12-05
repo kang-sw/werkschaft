@@ -15,9 +15,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDashboardSubcommandHoldsTheLockUntilAnAuthenticatedShutdown(t *testing.T) {
@@ -93,7 +96,7 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 	ep := waitForEndpoint(t, dir, version, 10*time.Second)
-	for end := time.Now().Add(10 * time.Second); !host.PollerRunning(); time.Sleep(50 * time.Millisecond) {
+	for end := wstestutil.Deadline(t, 10*time.Second); !host.PollerRunning(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the daemon never took the tracker poll lock")
 		}
@@ -129,7 +132,11 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(string(body), `{"rev":`) || !strings.Contains(string(body), `"stores":[]`) {
+	var stores struct {
+		Rev    *int              `json:"rev"`
+		Stores []json.RawMessage `json:"stores"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &stores) != nil || stores.Rev == nil || stores.Stores == nil || len(stores.Stores) != 0 {
 		t.Fatalf("GET /tracker/stores = %d %s", resp.StatusCode, body)
 	}
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep); err != nil {
@@ -148,6 +155,10 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 // tools at once, asks the older daemon to stop, and starts a detached daemon
 // that writes its endpoint file and keeps serving after the serve exits.
 func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// This isolated fixture accepts the CI job lifetime when breakaway is denied.
+		t.Setenv("WS_MCP_DAEMON_JOB_LIFETIME", "1")
+	}
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -191,6 +202,10 @@ func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
 // and an older or equal-mtime binary with a different hash keeps the newer
 // build running without ping-pong.
 func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// This isolated fixture accepts the CI job lifetime when breakaway is denied.
+		t.Setenv("WS_MCP_DAEMON_JOB_LIFETIME", "1")
+	}
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -221,7 +236,7 @@ func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	serveEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
 	serve, stdin := startServe(t, newBin, serveEnv, nil)
 	var newEp wsdashboard.Endpoint
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := wstestutil.Deadline(t, 20*time.Second)
 	for time.Now().Before(deadline) {
 		ep, err := wsdashboard.ReadEndpoint(dir)
 		if err == nil && ep.PID != oldEp.PID && ep.Token != oldEp.Token {

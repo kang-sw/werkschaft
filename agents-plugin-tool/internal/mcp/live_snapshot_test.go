@@ -785,7 +785,9 @@ func gitCmd(t *testing.T, dir string, args ...string) {
 // the next mail line; a record that is gone does stop it.
 func TestLiveSessionSurvivesAnUnreadableRecord(t *testing.T) {
 	f := newLiveFixture(t, true)
-	fastLive(t, 20*time.Millisecond)
+	// Arm the timer explicitly after the unreadable fixture and baseline
+	// exist, so a fast initial firing cannot consume the observed write.
+	fastLive(t, time.Hour)
 	advance := intakeClock(f.server)
 	d, err := f.server.sessions.dirs()
 	if err != nil {
@@ -816,6 +818,10 @@ func TestLiveSessionSurvivesAnUnreadableRecord(t *testing.T) {
 	// At least one timer tick fires against the unreadable record and
 	// still writes the snapshot.
 	before := writes.Load()
+	ls := f.server.live.existing(f.keyA)
+	ls.mu.Lock()
+	ls.scheduleLocked(time.Millisecond)
+	ls.mu.Unlock()
 	waitFor(t, "a snapshot write while the record is unreadable", func() bool { return writes.Load() > before })
 	retryFS(t, func() error { return os.Remove(record) })
 	retryFS(t, func() error { return os.Rename(record+".aside", record) })

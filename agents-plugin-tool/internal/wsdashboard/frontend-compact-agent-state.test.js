@@ -45,10 +45,10 @@ function compactHarness({ compact = true, parent = true } = {}) {
     putChip(chip) { c.chips[chip.id] = chip; c.chipOrder.push(chip.id); },
     setCommand(name, args) { c.cmdSel = { name, args }; }, clearMentions() {}
   });
-  vm.runInContext(asset("dashboard-composer-status.js") + "\n" + asset("dashboard-leads.js"), c);
+  vm.runInContext(asset("dashboard-composer-status.js") + "\n" + asset("dashboard-harness-popover.js") + "\n" + asset("dashboard-leads.js"), c);
   vm.runInContext(functionSource("dashboard-composer-input.js", "post"), c);
   for (const name of ["validMentions", "restoreHeld", "restoreHeldNow"]) vm.runInContext(functionSource("dashboard-composer-restore.js", name), c);
-  Object.assign(c, { composerSync() {}, handedDraw() {}, harnessDraw() {}, quotaDraw() {} });
+  Object.assign(c, { composerSync() {}, harnessPopoverDraw() {}, handedDraw() {}, harnessDraw() {}, quotaDraw() {} });
   const send = (extra = {}) => messages.forEach(fn => fn({ origin: "http://localhost:1234", source: win.parent, data: { wsCompanionCompact: "interrupt" }, ...extra }));
   return { c, text, notices, posted, requests, leadRequests, resets, messages, send,
     setPhase: value => { phase = value; }, setProcess: value => { process = value; }, setHead: value => { head = value; }, setCan: value => { canControl = value; },
@@ -197,7 +197,7 @@ test("existing compact composer continues emitting deduplicated studio-state", (
   const src = asset("dashboard-compact-composer.js");
   const start = src.indexOf("    inst.setRunning = function"), end = src.indexOf("    // setSubagents", start);
   const posted = [], win = { location: { origin: "http://localhost:1234", search: "?compact=1&studio=1" }, parent: { postMessage: (payload, origin) => posted.push({ ...payload, origin }) } };
-  const context = vm.createContext({ win, inst: {}, st: { running: false }, tb: {}, sendLabel: "Send", canHold: () => false, send: { setAttribute() {} }, el: { dataset: {} }, syncBadges() {} });
+  const context = vm.createContext({ win, o: {}, inst: {}, st: { running: false }, tb: {}, sendLabel: "Send", canHold: () => false, send: { setAttribute() {} }, el: { dataset: {} }, syncBadges() {} });
   vm.runInContext(src.slice(start, end), context);
   context.inst.setRunning(true); context.inst.setRunning(true); context.inst.setRunning(false);
   assert.deepEqual(posted, [

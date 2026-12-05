@@ -1,27 +1,4 @@
-  // The session menu of a hosted session, shared by the rail row and quota
-  // card: model, permission mode, and effort (a pick is sent at once and
-  // applies from the next turn), stop (the process ends; the next message
-  // or mail starts it again), restart (shown while an MCP server stays
-  // broken: the process ends and a new one resumes the conversation), hand
-  // to terminal (the process ends and the page gives the command that
-  // resumes the conversation in a terminal), and close (the conversation
-  // ends for good, after a confirmation). Stop, restart, and hand to
-  // terminal confirm first while the harness runs background tasks, which
-  // they end, and close's confirmation then names their count too. A
-  // refused change shows in the menu's error line, and the rows return to
-  // what the session has.
-  // With inRow it is instead the section a hosted row's menu (the rail row
-  // menu) shows for that row's session, which may not be the viewed one:
-  // P.rid is that session, its state (P.st) is read from GET
-  // /agents/<P.rid> when the row menu opens, its actions post to that
-  // session's routes, and the section shows only while its state says
-  // this viewer holds the controls. A change to the viewed session updates
-  // the page's own state (lead.st) too.
-  // Its cards (the rail context menu's setup column): the hero (model and
-  // effort, or the harness switch; dashboard-lead-hero.js), permission (a
-  // level list and an "Advanced" tray with the state and native mode), and
-  // the MCP switches. Its session controls (P.life: stop, restart, archive,
-  // close) close the head's menu; inRow they are the row menu's to place.
+  // Session-menu actions operate on P.rid; viewed-session updates also sync lead.st.
   var leadActions = new Set();
   function rpSessMake(inRow) {
     var P = { gen: 0, busy: false, rid: rid, st: null };
@@ -37,7 +14,7 @@
     }
     function setText(node, t) { if (node.textContent !== t) node.textContent = t; }
     function tip(t) { return typeof lmenuTip === "function" ? lmenuTip(t).el : mk("span", "lmenu-tip"); }
-    var hero = typeof lmenuHero === "function" ? lmenuHero({
+    var hero = typeof lmenuHero === "function" ? lmenuHero(hostedHarnessAdapter({
       getState: state,
       getId: function () { return P.rid; },
       isBusy: function () { return P.busy; },
@@ -60,7 +37,7 @@
         else if (rid === target && (hostedPage || handedPage)) leadFetch();
       },
       onResize: function () { if (typeof railPopPlace === "function") railPopPlace(); }
-    }) : null;
+    })) : null;
     if (hero) el.appendChild(hero.el);
     var roNote = el.appendChild(mk("div", "lmenu-readonly-note"));
     roNote.appendChild(gIcon("lock"));

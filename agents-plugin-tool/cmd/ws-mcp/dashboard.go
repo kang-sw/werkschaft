@@ -218,6 +218,7 @@ func dashboardCommand(args []string) {
 	execLink := &hostedExecLink{}
 	cron := &cronHost{}
 	alarmsHost := &userAlarmsHost{}
+	meetingsHost := &meetingHost{}
 	holders := newDashboardHolders(dir, logw, execLink)
 	// Mail sender labels read the runner and the daemon once each exists.
 	labels := &mailLabels{}
@@ -259,7 +260,7 @@ func dashboardCommand(args []string) {
 	remoteMail := newRemoteMailbox(logw)
 	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, callHarnessTokenUsage, revokeDaemonGrants, alarmsHost, meetingsHost, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime, sessions.Notes, parentHarness)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -271,9 +272,10 @@ func dashboardCommand(args []string) {
 		}
 	}
 	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
-		Backends:           poolBackends,
-		ResolveAccountSlot: agents.ResolveEphemeralAccountSlot,
-		ScratchRoot:        companionScratchRoot(dir, logw),
+		Backends:            poolBackends,
+		ResolveAccountSlot:  agents.ResolveEphemeralAccountSlot,
+		ActiveAccountSlotID: func(harness string) string { id, _ := accountSlots.ActiveSlotState(harness); return id },
+		ScratchRoot:         companionScratchRoot(dir, logw),
 	})
 	if stage, err := mcp.PackagedCompactionSummaryStage(); err != nil {
 		fmt.Fprintf(logw, "dashboard: compaction summary resource unavailable: %v\n", err)
@@ -368,11 +370,14 @@ func dashboardCommand(args []string) {
 			wsagent.InvalidatePiRPCEphemeral(ephemeralPool)
 			support.InvalidateChoices("")
 		},
-		LeadNudges:     nudges,
-		Tracker:        &dashboardTracker{h: tracker, err: trackerErr, unregistered: func() { support.CloseUnregistered() }},
-		Holders:        holders,
-		Support:        support,
-		ScratchCapture: os.Getenv("WS_MCP_DASHBOARD_SCRATCH_CAPTURE") == "1",
+		// Meeting errors are adapted here; dashboard never imports the runner.
+		MeetingDeliver:      meetingDelivery(agents.DeliverMeetingTranscript),
+		MeetingAlarmPending: alarmsHost.meetingAlarmPending,
+		LeadNudges:          nudges,
+		Tracker:             &dashboardTracker{h: tracker, err: trackerErr, unregistered: func() { support.CloseUnregistered() }},
+		Holders:             holders,
+		Support:             support,
+		ScratchCapture:      os.Getenv("WS_MCP_DASHBOARD_SCRATCH_CAPTURE") == "1",
 		// The servers this daemon hosts for launcher sessions run their exec
 		// jobs in this process, so its own job set is what the rail counts.
 		ExecJobs: execjob.ActiveRoots,
@@ -390,12 +395,14 @@ func dashboardCommand(args []string) {
 		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
 		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
+		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
 		OnCacheGC: func(ctx context.Context) {
 			agents.SweepClosedNativeDiscards(ctx)
 			agents.SweepOrphanNativeSessions(ctx)
 		},
 		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			meetingsHost.live.Store(d)
 			if err := remoteMail.open(dir, d, agents); err != nil {
 				fmt.Fprintf(logw, "dashboard: remote mailbox unavailable: %v\n", err)
 			}
@@ -776,18 +783,6 @@ func adaptEphemeralBody(b *wsagent.EphemeralCallBody) *wsdashboard.EphemeralCall
 		Redactions:    b.Redactions,
 	}
 	return &cp
-}
-
-// lateFunc is a callback bound after the code that calls it is built; a
-// call before set does nothing. Safe from any goroutine.
-type lateFunc struct{ f atomic.Pointer[func()] }
-
-func (l *lateFunc) set(f func()) { l.f.Store(&f) }
-
-func (l *lateFunc) call() {
-	if f := l.f.Load(); f != nil {
-		(*f)()
-	}
 }
 
 // trackerWatchInterval is the daemon's tracker store watch period (a test

@@ -1606,11 +1606,18 @@ func TestEphemeralPoolResponseStartIgnoresMetadata(t *testing.T) {
 }
 
 func TestEphemeralPoolInferencePhaseHandoff(t *testing.T) {
-	for _, activity := range []Event{{TurnStart: true}, {ModelContent: true}, {Live: &wslive.Event{Kind: wslive.KindAgent}}} {
-		t.Run(fmt.Sprintf("%+v", activity), func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		activity Event
+	}{
+		{"turn-start", Event{TurnStart: true}},
+		{"model-content", Event{ModelContent: true}},
+		{"live-agent", Event{Live: &wslive.Event{Kind: wslive.KindAgent}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			backend := &fakeEphemeralBackend{newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
 				p := newFakeEphemeralProcess(idx, true)
-				p.onSend = func(p *fakeEphemeralProcess, _ string) { p.events <- activity }
+				p.onSend = func(p *fakeEphemeralProcess, _ string) { p.events <- tc.activity }
 				return p
 			}}
 			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})

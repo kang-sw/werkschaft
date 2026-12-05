@@ -341,7 +341,7 @@ func TestDocCompanionVisibilityAndPhonePiggyback(t *testing.T) {
 	}
 }
 
-func TestDocRigStudioRefusal(t *testing.T) {
+func TestDocRigStudioVisibility(t *testing.T) {
 	setupMailboxTestEnv(t)
 	root := t.TempDir()
 	base := NewServer(root, "test")
@@ -349,13 +349,17 @@ func TestDocRigStudioRefusal(t *testing.T) {
 	key := mintCompanionTestKey(t, base, root, CompanionRoleRigStudio)
 	s := hostedStudioServer(root, key, wsagent.BackendAgy, &fakeStudioHost{})
 	defer s.Close()
-	if listedToolNames(t, s)["doc"] {
-		t.Fatal("studio lists doc")
+	for _, tool := range []string{"do", "doc"} {
+		if !listedToolNames(t, s)[tool] {
+			t.Fatalf("studio omits %s", tool)
+		}
 	}
 	raw := callToolOnce(t, s, 1, "doc", map[string]any{"tool": "studio.inspect"})
-	if !callResponseIsError(t, raw) || !strings.Contains(raw, "rig-studio") {
-		t.Fatalf("studio doc gate bypassed: %s", raw)
+	if callResponseIsError(t, raw) || !strings.Contains(raw, "studio.inspect") {
+		t.Fatalf("studio doc unavailable: %s", raw)
 	}
+	assertDocVisibility(t, s, key, "fs.write", true)
+	assertDocVisibility(t, s, key, "git.commit", false)
 	ordinary := newCallTestServer(root)
 	defer ordinary.Close()
 	assertDocVisibility(t, ordinary, "", "studio.inspect", false)

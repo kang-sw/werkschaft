@@ -210,7 +210,8 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	r.mu.Lock()
 	r.nativeDiscardStartup = all
 	r.mu.Unlock()
-	defer func() { r.mu.Lock(); r.nativeDiscardStartup = nil; r.mu.Unlock() }()
+	defer func() { r.mu.Lock(); r.nativeDiscardStartup = nil; r.grantStartupRecords = nil; r.mu.Unlock() }()
+	r.recoverCapabilityGrants(all)
 	r.resolveSpawnerBackends(all)
 	dead := map[string]*admissionRefusal{}
 	bindings := map[string]resolvedAgentBinding{}

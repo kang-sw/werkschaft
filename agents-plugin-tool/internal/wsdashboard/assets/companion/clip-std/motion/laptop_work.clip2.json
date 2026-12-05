@@ -3,15 +3,49 @@
   "key": "laptop_work",
   "mask": "touched",
   "dur": 2.4,
-  "fade": [
-    0.24,
-    0.28
-  ],
+  "fade": [0.24, 0.28],
   "loop": true,
   "steps": [
     ["at", 0],
     ["blend", "std:fx/breath-calm", {"mode": "add", "w": 0.4}],
-    ["look", ["rel", "laptop#keyboard", 0, 0.07, 0.025], {"dur": 0.28, "w": 0.58}],
-    ["expr", "focused", 0.35, {"dur": 0.3}]
+    ["blend", "std:hand/open", {"w": 0.85}],
+    ["pose", {
+      "spine": [3.5, 0, 0],
+      "chest": [2.5, 0, 0],
+      "leftShoulder": [0, 0, ["add", -1.5, ["osc", 0.8, 2.5, 0.1]]],
+      "rightShoulder": [0, 0, ["add", 1.5, ["osc", 0.8, 2.5, 0.6]]],
+      "neck": [4.0, 0, 0],
+      "head": [["add", 6.0, ["osc", 0.7, 1.25]], ["osc", 1.8, 0.625, 0.2], ["osc", 0.6, 1.25, 0.4]]
+    }],
+    ["ik", "hand_l", [
+      "rel",
+      "laptop#keyboard",
+      ["add", 0.075, ["osc", 0.012, 2.5]],
+      ["add", 0.032, ["osc", 0.01, 5.0]],
+      ["add", 0.02, ["osc", 0.008, 2.5, 0.25]]
+    ], {
+      "tip": "index",
+      "solver": "desk_reach",
+      "rot_of": "laptop#keyboard",
+      "rot": [-18, 8, -6],
+      "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]
+    }],
+    ["ik", "hand_r", [
+      "rel",
+      "laptop#keyboard",
+      ["add", -0.075, ["osc", 0.012, 2.5, 0.4]],
+      ["add", 0.032, ["osc", 0.01, 5.0, 0.45]],
+      ["add", 0.02, ["osc", 0.008, 2.5, 0.65]]
+    ], {
+      "tip": "index",
+      "solver": "desk_reach",
+      "rot_of": "laptop#keyboard",
+      "rot": [-18, -8, 6],
+      "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]
+    }],
+    ["look", ["rel", "laptop#keyboard", ["osc", 0.03, 1.25], ["add", 0.07, ["osc", 0.012, 1.25, 0.25]], 0.025], {"w": 0.65}],
+    ["expr", "relaxed", 0.15],
+    ["reflex", "blink", "auto"],
+    ["reflex", "saccade", "auto"]
   ]
 }

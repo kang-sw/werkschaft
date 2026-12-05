@@ -70,6 +70,7 @@ function setupDOM() {
     activeElement: null as WorkspaceElement | null,
     getElementById: node,
     createElement: (tag: string) => new Element(tag),
+    createElementNS: (_ns: string, tag: string) => new Element(tag),
     querySelectorAll: (selector: string) => allNodes().filter(element => element.matches(selector)),
     querySelector: (selector: string) => allNodes().find(element => element.matches(selector)) ?? null,
     addEventListener() {},

@@ -265,7 +265,11 @@ func TestKeysAndClear(t *testing.T) {
 }
 
 func TestDurabilityPathsAndPermissions(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "project ?#% 状態")
+	name := "project #% 状態"
+	if runtime.GOOS != "windows" {
+		name += "?"
+	}
+	dir := filepath.Join(t.TempDir(), name)
 	now := time.UnixMilli(123456)
 	s := openTestStore(t, dir, Options{Now: func() time.Time { return now }})
 	if s.Path() != filepath.Join(dir, DBName) || s.Dir() != dir {

@@ -43,6 +43,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-time-format.js",
 	"dashboard-convo-scroll.js",
 	"dashboard-jank.js",
+	"dashboard-scenery-manager.js",
 	"dashboard-frontend-dump-zip.js",
 	"dashboard-frontend-dump-collect.js",
 	"dashboard-frontend-dump.js",
@@ -107,7 +108,6 @@ var dashboardScriptFiles = []string{
 	"dashboard-tracker.js",
 	"dashboard-tracker-palette.js",
 	"dashboard-tracker-support.js",
-	"dashboard-selection.js",
 	"dashboard-stream.js",
 	"dashboard-session-swap.js",
 	"dashboard-session-reset.js",
@@ -121,12 +121,16 @@ var dashboardScriptFiles = []string{
 	"dashboard-rail-interactions.js",
 	"dashboard-workspace-admission.js",
 	"dashboard-rail-popovers.js",
+	"dashboard-rail-popover-actions.js",
+	"dashboard-rail-row-menu.js",
+	"dashboard-rail-worktree-actions.js",
 	"dashboard-remote-chat.js",
 	"dashboard-rail-forget.js",
 	"dashboard-holders.js",
 	"dashboard-ephemeral.js",
 	"dashboard-lead-permissions.js",
 	"dashboard-lead-hero.js",
+	"dashboard-harness-popover.js",
 	"dashboard-lead-menu.js",
 	"dashboard-leads.js",
 	"dashboard-bootstrap-prompt.js",
@@ -152,6 +156,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
 	"dashboard-voice-native.js",
+	"dashboard-voice-meeting.js",
 	"dashboard-numeric-input.js",
 	"dashboard-compaction-widget.js",
 	"dashboard-onboarding-tiers.js",
@@ -217,6 +222,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-stage-geometry.js",
 	"dashboard-companion-stage-layout.js",
 	"dashboard-companion-stage-bay.js",
+	"dashboard-weather-feed.js",
 	"dashboard-companion-stage-window.js",
 	"dashboard-companion-stage.js",
 }
@@ -260,6 +266,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-ctx-breakdown.css",
 	"dashboard-rail-leads.css",
 	"dashboard-rail-menu.css",
+	"dashboard-harness-selector.css",
 	"dashboard-bootstrap-prompt.css",
 	"dashboard-gallery.css",
 	"dashboard-gallery-launch.css",
@@ -319,10 +326,14 @@ var trackerScriptFiles = []string{
 	"tracker-window-side.js",
 	"tracker-window.js",
 	"tracker-forms.js",
+	"tracker-dialogs.js",
+	"tracker-org-dialog.js",
 	"tracker-menu.js",
 	"tracker-picker.js",
 	"tracker-writes.js",
+	"tracker-registration.js",
 	"tracker-render.js",
+	"tracker-search.js",
 	"tracker-mount.js",
 }
 
@@ -709,7 +720,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if uErr != nil {
 		return nil, uErr
 	}
-	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js", "gal-launch-weather.js", "gal-launch.js"}, "\n;\n")
+	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "gal-launch-weather.js", "gal-launch.js"}, "\n;\n")
 	if cErr != nil {
 		return nil, cErr
 	}

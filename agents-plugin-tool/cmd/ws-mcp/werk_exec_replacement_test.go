@@ -465,9 +465,9 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 func (f *werkDaemonFixture) run0511(binary, id string, job execjob.HostedView) {
 	t := f.t
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout=15s")
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout="+time.Until(wstestutil.Deadline(t, 15*time.Second)).String())
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "WS_WERK_0511_") {
 			cmd.Env = append(cmd.Env, entry)

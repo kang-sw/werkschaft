@@ -1,0 +1,223 @@
+/* class prefix: rs */
+/* Rig Studio clean-v2 shell: 40px topbar, single-row viewport toolbar, the shared
+ * #studioPopLayer popovers, and the viewport-local inspector shell. Mirrors
+ * ai-docs/assets/mockups/261205/rig-studio-clean-v2 (borderless tonal surfaces;
+ * the only hairline is the popover edge). Appended after the author stylesheet. */
+
+/* Workbench tokens the studio page never received from the dashboard shell.
+ * They alias the --rs-* theme ladder so both themes follow the existing switch. */
+:root, .rs-app {
+  --wb-fg: var(--rs-fg);
+  --wb-muted-fg: var(--rs-fg2);
+  --wb-dim: var(--rs-fg3);
+  --wb-primary: var(--rs-accent);
+  --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  --wb-tint: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+  --wb-radius: var(--rs-radius);
+  --wb-sans: var(--rs-sans);
+  --wb-mono: var(--rs-mono);
+  --z-popovers: 60;
+}
+html[data-theme="light"], .rs-app[data-theme="light"] {
+  --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+  --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+}
+
+/* Shared controls */
+.rs-btn, .rs-ib {
+  height: 28px; border: 0; border-radius: 8px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  background: transparent; color: var(--wb-fg); font: 500 12px/1 var(--wb-sans);
+  white-space: nowrap; cursor: pointer; transition: background .12s;
+}
+.rs-btn { padding: 0 10px; }
+.rs-ib { width: 28px; padding: 0; color: var(--wb-muted-fg); font-size: 15px; }
+.rs-btn:hover:not(:disabled), .rs-ib:hover:not(:disabled), .rs-btn.rs-open { background: var(--wb-muted); }
+.rs-btn:disabled, .rs-ib:disabled { opacity: .42; cursor: default; }
+.rs-btn:focus-visible, .rs-ib:focus-visible, .rs-mi:focus-visible, .rs-switch:focus-visible,
+.rs-chips button:focus-visible, .rs-seg button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+.rs-ib.rs-on, .rs-ib[aria-pressed="true"], .rs-tog[aria-expanded="true"] { background: var(--wb-tint); color: var(--wb-primary); }
+.rs-ic {
+  width: 14px; height: 14px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+}
+.rs-app kbd {
+  font: 10.5px var(--wb-mono); color: var(--wb-dim); background: var(--wb-wash);
+  border-radius: 5px; padding: 0 5px; margin-left: 4px;
+}
+
+/* Topbar: one 40px row on the shell surface */
+.rs-top {
+  height: 40px; flex: 0 0 40px; position: relative; z-index: 30;
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 4px;
+  padding: 0 10px; background: var(--rs-shell); min-width: 0;
+}
+.rs-top .rs-pack-pill { border-radius: 8px; background: transparent; flex: none; }
+.rs-top .rs-pack-pill:hover, .rs-top .rs-pack-pill.rs-open { background: var(--wb-muted); }
+.rs-ctx {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: 6px;
+  color: var(--wb-muted-fg); font-size: 12.5px; white-space: nowrap; overflow: hidden;
+}
+.rs-ctx .rs-focus-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rs-hist-grp { display: inline-flex; align-items: center; gap: 0; flex: none; }
+.rs-tbtn.rs-save {
+  background: transparent; color: var(--wb-muted-fg); padding: 0 8px;
+  font-size: 11.5px; font-variant-numeric: tabular-nums; flex: none;
+}
+.rs-tbtn.rs-save:not(:disabled) { color: var(--wb-primary); background: var(--wb-tint); font-weight: 600; }
+.rs-tbtn.rs-save:disabled { opacity: 1; }
+
+.rs-viewport { container: rs-viewport / inline-size; }
+.rs-drawer { container: rs-drawer / inline-size; }
+
+/* Viewport: canvas stays full-bleed; the opaque toolbar sits on top and camera
+ * presets frame the figure below it. */
+.rs-vp-bar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 12;
+  height: 40px; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+  padding: 0 8px; background: var(--wb-card); overflow: hidden;
+}
+.rs-vp-bar .rs-grow { flex: 1 1 0; min-width: 0; }
+@container rs-viewport (max-width: 700px) {
+  .rs-vp-bar .rs-lbl, .rs-vp-bar kbd { display: none; }
+  .rs-vp-bar .rs-seg button { padding: 0 8px; }
+}
+/* Compact spacing belongs to the viewport ancestor, so it also styles the bar. */
+@container rs-viewport (max-width: 440px) {
+  .rs-vp-bar { gap: 2px; padding: 0 4px; }
+  .rs-vp-bar .rs-btn { padding: 0 6px; }
+  .rs-vp-bar > .rs-btn .rs-chev { display: none; }
+  .rs-vp-bar .rs-seg button { padding: 0 6px; font-size: 0; }
+  .rs-vp-bar .rs-seg kbd { display: inline; margin: 0; font-size: 11px; color: inherit; background: none; padding: 0; }
+  .rsa-capture-split > .rs-chev-btn { width: 18px; }
+}
+.rsa-capture-split { display: inline-flex; flex: none; }
+.rsa-capture-split > .rs-btn:first-child { border-radius: 8px 0 0 8px; }
+.rsa-capture-split > .rs-chev-btn { width: 22px; padding: 0; border-radius: 0 8px 8px 0; color: var(--wb-muted-fg); background: var(--wb-wash); }
+.rs-pip-card { position: absolute; right: 10px; bottom: 10px; z-index: 10; box-shadow: var(--wb-shadow-hi); }
+.rs-f-b { position: absolute; z-index: 10; bottom: 10px; left: 12px; right: 196px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.rs-f-b > * { pointer-events: auto; }
+.rs-inspector-pane { box-shadow: var(--wb-shadow); }
+
+/* Shared popover layer: fixed and top-level so no pane overflow clips it. */
+.rs-pop-layer { position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: var(--z-popovers); }
+.rs-pop {
+  position: fixed; z-index: var(--z-popovers); min-width: 168px; max-width: min(360px, calc(100vw - 16px));
+  display: flex; flex-direction: column; padding: 6px; border-radius: 10px;
+  background: var(--wb-card); color: var(--wb-fg); font: 13px/1.4 var(--wb-sans);
+  box-shadow: inset 0 0 0 1px var(--wb-line), var(--wb-shadow-hi);
+}
+.rs-pop[hidden] { display: none; }
+.rs-pop-wide { width: 264px; padding: 8px; }
+.rs-pop-t {
+  padding: 6px 4px 2px; color: var(--wb-dim);
+  font: 800 11px/1.3 var(--wb-sans); letter-spacing: .04em; text-transform: uppercase;
+}
+.rs-mi {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 30px; padding: 0 10px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--wb-fg); font: inherit; text-align: left; cursor: pointer;
+}
+.rs-mi:hover:not(:disabled) { background: var(--wb-muted); }
+.rs-mi[aria-pressed="true"] { color: var(--wb-primary); }
+.rs-mi:disabled { opacity: .45; cursor: default; }
+.rs-pop-div { position: relative; height: 6px; margin: 2px 0; }
+.rs-pop-div::after { content: ""; position: absolute; left: 8px; right: 8px; top: 2px; height: 2px; border-radius: 1px; background: var(--wb-wash); }
+.rs-row-sw { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 4px; cursor: pointer; }
+.rs-switch {
+  position: relative; flex: none; width: 32px; height: 18px; padding: 0; border: 0;
+  border-radius: 999px; background: var(--wb-muted); cursor: pointer; transition: background .15s;
+}
+.rs-switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--wb-muted-fg); transition: transform .15s, background .15s;
+}
+.rs-switch[aria-checked="true"] { background: color-mix(in srgb, var(--wb-primary) 45%, var(--wb-muted)); }
+.rs-switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--wb-primary); }
+.rs-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 4px; }
+.rs-chips button {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px;
+  border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-muted-fg);
+  font: 500 12px/1 var(--wb-sans); cursor: pointer;
+}
+.rs-chips button.rs-on { background: var(--wb-tint); color: var(--wb-primary); }
+.rs-pop .rs-seg { margin: 2px 0 4px; }
+.rs-pop .rs-pack-menu-list { max-height: 220px; overflow: auto; }
+.rs-mi[aria-checked="true"], .rs-mi.rs-exposed { color: var(--wb-primary); }
+.rs-mi.rs-danger:hover:not(:disabled), .rs-ib.rs-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--rs-err) 16%, transparent); color: var(--rs-err); }
+.rs-btn.rs-accent { background: var(--wb-tint); color: var(--wb-primary); font-weight: 600; }
+.rs-btn.rs-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 26%, var(--wb-card)); }
+.rs-btn.rs-tog.rs-on, .rs-btn.rs-tog[aria-pressed="true"] { background: var(--wb-tint); color: var(--wb-primary); }
+.rs-pop.rs-pop-source { width: min(440px, calc(100vw - 32px)); max-width: none; }
+.rs-pop-source textarea {
+  width: 100%; min-height: 220px; resize: vertical; border: 0; border-radius: 8px; padding: 8px;
+  background: var(--wb-well); color: var(--wb-fg); font: 11.5px/1.45 var(--wb-mono);
+}
+.rs-pop-foot { display: flex; justify-content: flex-end; gap: 6px; padding-top: 8px; }
+.rs-pop .rs-inp {
+  width: 100%; height: 28px; border: 0; border-radius: 8px; padding: 0 8px; margin: 2px 0 4px;
+  background: var(--wb-well); color: var(--wb-fg); font: inherit;
+}
+
+/* Timeline drawer header: the viewport toolbar's 40px single row. */
+.rs-drawer-bar {
+  height: 40px; flex: 0 0 40px; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+  padding: 0 8px; overflow: hidden;
+}
+.rs-drawer-bar .rs-grow { flex: 1 1 0; min-width: 0; }
+/* The mode tabs are the only shrinkable item: a narrow drawer ellipsizes tab labels
+ * instead of pushing Key/Lock/⋯ out of the row. */
+.rs-drawer-bar .rs-drawer-tabs { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.rs-drawer-bar .rs-drawer-tabs button { flex: 0 1 auto; min-width: 24px; overflow: hidden; text-overflow: ellipsis; }
+.rs-drawer-transport { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.rs-ib.rs-play { border-radius: 50%; background: var(--wb-primary); color: var(--wb-primary-fg); font-size: 12px; }
+.rs-ib.rs-play:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 85%, var(--wb-fg)); }
+.rs-tl-time {
+  min-width: 84px; text-align: center; white-space: nowrap;
+  font: 12.5px/1 var(--wb-mono); color: var(--wb-muted-fg); font-variant-numeric: tabular-nums;
+}
+.rs-tl-time b { color: var(--wb-fg); font-weight: 600; }
+@container rs-drawer (max-width: 700px) {
+  .rs-drawer-bar .rs-lbl, .rs-drawer-bar kbd { display: none; }
+  .rs-drawer-bar .rs-seg button { padding: 0 8px; }
+}
+@container rs-drawer (max-width: 520px) {
+  .rs-drawer-bar { gap: 2px; padding: 0 4px; }
+  .rs-drawer-bar .rs-seg button, .rs-drawer-bar .rs-btn { padding: 0 6px; }
+  .rs-tl-time { min-width: 0; font-size: 11.5px; }
+}
+
+/* Track inset: ruler ticks, keyframe markers and the playhead share one lane box,
+ * leaving room for edge labels (mirrors STUDIO_TRACK_INSET_PX in authoring-timeline.ts). */
+.rs-track { --rs-track-inset: 44px; }
+.rs-track .rs-ruler, .rs-track .rs-lane { left: var(--rs-track-inset); right: var(--rs-track-inset); }
+.rs-track .rs-ruler { border-bottom: 0; }
+.rs-track .rs-tick { padding-left: 0; }
+.rs-track .rs-kfc { max-width: calc(2 * var(--rs-track-inset)); }
+
+/* Inspector sections */
+.rs-insp-sec { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: var(--rs-shell); }
+html[data-theme="light"] .rs-insp-sec { background: var(--wb-muted); }
+/* An off track in --wb-muted vanishes on the light --wb-muted section. */
+.rs-insp-sec .rs-switch:not([aria-checked="true"]) { background: var(--wb-line); }
+.rs-insp-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.rs-sec-t { color: var(--wb-dim); font: 800 11px/1.3 var(--wb-sans); letter-spacing: .04em; text-transform: uppercase; }
+.rs-lock-badge {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px;
+  background: var(--wb-wash); color: var(--wb-muted-fg); font: 600 11px/1.5 var(--wb-sans);
+}
+.rs-lock-badge.rs-locked { background: color-mix(in srgb, var(--rs-warn) 16%, transparent); color: var(--rs-warn); }
+.rs-insp-empty { color: var(--wb-dim); font-size: 12px; }
+.rsa-kf-nav { display: flex; align-items: center; gap: 6px; }
+.rsa-kf-nav input[type="number"] { flex: 1 1 auto; width: auto; }
+.rsa-kf-acts { display: flex; align-items: center; gap: 4px; }
+.rsa-kf-acts .rs-btn { padding: 0 8px; background: var(--wb-wash); font-size: 12px; }
+.rsa-kf-acts .rs-btn:hover:not(:disabled) { background: var(--wb-muted); }
+.rsa-kf-acts .rs-danger { margin-left: auto; }
+
+/* Deck row ⋯: revealed on hover like the mockup's clip rows. */
+.rs-deck-more { width: 22px; height: 22px; opacity: 0; }
+.rs-deck-item:hover .rs-deck-more, .rs-deck-more:focus-visible, .rs-deck-more[aria-expanded="true"] { opacity: 1; }

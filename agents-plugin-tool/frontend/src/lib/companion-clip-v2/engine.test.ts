@@ -77,6 +77,47 @@ test("live oscillator integrates changes in frequency and scrub uses pinned freq
   approx([evalAt(0.375, true)], [-1]);
 });
 
+test("reactive metadata follows signal and clock operands through every cue and blend closure", async () => {
+  for (const value of [1, [1, 2, 3], ["osc", 1, 2], ["pulse", 1, 2], ["noise", 1, 2]]) {
+    assert.equal(compileValue(value).dynamic, false);
+  }
+  for (const value of [["sig", "mood.energy"], ["clock", "breath"],
+    ["osc", 1, ["add", 1, ["sig", "mood.energy"]]]]) {
+    assert.equal(compileValue(value).dynamic, true);
+  }
+  const scalar = ["sig", "mood.energy"], vector = [scalar, 0, 0];
+  const point = ["add", ["pos_of", "hips"], vector];
+  const steps: unknown[][] = [
+    ["bone", "head", scalar, 0, 0], ["pose", { head: vector }],
+    ["hips", vector], ["hips", [0, 0, 0], vector],
+    ["ik", "hand_r", point], ["look", point],
+    ["look", ["dir", scalar, 0]], ["look", ["dir", 0, scalar]],
+    ["expr", "happy", scalar],
+    ["prop", "phone", ["attach", "desk#spot"], { pos: vector }],
+    ["prop", "phone", ["world", point]],
+  ];
+  for (const [option, value] of Object.entries({ w: scalar, rot: vector, aim: point,
+    arc: vector, via: point, offset: vector, pole: point, split: scalar })) {
+    steps.push(["ik", "hand_r", ["pos_of", "hips"], { [option]: value }]);
+  }
+  for (const step of steps) {
+    const compiled = await program(raw("root", [step]));
+    assert.equal(compiled.clips.get("root")!.reactive, true, JSON.stringify(step));
+    assert.equal(compiled.reactive, true);
+    const player = createPlayer(); player.play(compiled);
+    assert.equal(player.continuity(), null);
+  }
+  const std = new Map([["std:fx/child", raw("child", [["bone", "head", ["clock", "breath"], 0, 0]])]]);
+  const nested = await program(raw("root", [["blend", "std:fx/child"]]), std);
+  assert.equal(nested.clips.get("root")!.reactive, false);
+  assert.equal(nested.clips.get("std:fx/child")!.reactive, true);
+  assert.equal(nested.reactive, true, "nested reactive cue affects the whole playback");
+  std.set("std:fx/child", raw("child", [["bone", "head", 0, 0, 0]]));
+  const weighted = await program(raw("root", [["blend", "std:fx/child", { w: scalar }]]), std);
+  assert.equal(weighted.clips.get("root")!.reactive, true, "blend weights are reactive too");
+  assert.equal(weighted.reactive, true);
+});
+
 test("runtime overflow falls through until a finite sample exists, then holds it", async () => {
   const playback = createPlayback(await program(raw("root", [
     ["ik", "hand_l", ["add", ["pos_of", "chest"], ["vec", ["mul", ["sig", "speech.amp"], 1e200], 0, 0]]],
@@ -396,14 +437,14 @@ test("phone_check and laptop_work retain their initial touched weights across wr
     return playback.eval(time, empty, { release }).sources[0]!.tracks;
   };
   const phone = (time: number) => trackWeights("phone_check", time).then(tracks =>
-    tracks.find(({ cue }) => cue.kind === "bone" && cue.name === "leftHand")?.maskWeight);
-  // The held-arm FK track starts before the loop and stays fully weighted across wraps.
+    tracks.find(({ cue }) => cue.kind === "bone" && cue.name === "leftIndexProximal")?.maskWeight);
+  // The held-phone finger track starts before the loop and stays fully weighted across wraps.
   assert.equal(await phone(0.85), 1);
   assert.equal(await phone(2.2), 1);
   assert.equal(await phone(3.55), 1);
   const laptop = async (time: number) => (await trackWeights("laptop_work", time))
     .filter(track => track.cue.kind === "expr" || track.cue.kind === "look").map(track => track.maskWeight);
-  assert.deepEqual(await laptop(0), [0, 0]);
+  assert.deepEqual(await laptop(0), [1, 1]);
   assert.deepEqual(await laptop(2.4), [1, 1]);
   assert.deepEqual(await laptop(4.8), [1, 1]);
 });

@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -108,6 +109,9 @@ type StartSpec struct {
 	// keeps legacy native settings. It does not grant tools; a backend reads
 	// it only where it maps the level to its own per-run controls (Codex).
 	PermissionLevel PermissionLevel
+	// CapabilityGrants reads the worker's current daemon-enforced reach from
+	// memory. A per-turn sandbox consumes it anew; nil grants no extra roots.
+	CapabilityGrants func() wsfs.CapabilityGrants
 	// RemoveSubagents removes the harness's native subagent tool from the
 	// launch whatever the profile or the user's settings allow, so the
 	// conversation delegates through agent.spawn (RemovesSubagents). A

@@ -85,6 +85,7 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		}
 		defer release()
 		files.Root, files.Cwd, files.Authority = binding.Root, binding.Cwd, call.Authority
+		files.ExtraWriteRoots = binding.CurrentGrants().WriteRoots
 		files.RecordMutation = func(ctx context.Context, intent wsfs.FileIntent) error {
 			call.Intent = intent
 			return binding.Record(ctx, call)

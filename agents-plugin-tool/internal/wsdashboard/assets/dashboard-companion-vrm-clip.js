@@ -2,8 +2,7 @@
   "use strict";
   // Procedural ws-companion-clip/v1 evaluator and crossfaded clip playback runtime.
   const DEG = Math.PI / 180, CROSSFADE_S = 0.22;
-  const SENTINEL_KEYS = Object.freeze(["idle", "laptop_work", "phone_hold", "phone_typing", "phone_putdown", "knock_startle", "wakeup_jolt"]);
-  const SENTINEL_LOOP_DEFAULT = Object.freeze({ idle: true, laptop_work: true, phone_hold: false, phone_typing: true, phone_putdown: false, knock_startle: false, wakeup_jolt: false });
+  const { SENTINEL_KEYS, SENTINEL_DEFAULTS, SENTINEL_LOOP_DEFAULT, SENTINEL_STD_SEED } = C.vrmSentinels;
   const SLOTS = ["gaze", "head", "hand_l", "hand_r"], SIDES = ["left", "right"], Z3 = [0, 0, 0];
   const _fs = { left: Object.create(null), right: Object.create(null) }, _ikT = [0, 0, 0], _aw = [0, 0, 0];
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v), lerp = (a, b, t) => a + (b - a) * t, fin = (v, fb) => (Number.isFinite(v) ? v : fb), has = Object.hasOwn;
@@ -239,5 +238,5 @@
     };
   }
 
-  Object.assign(C, { vrmClip: { SENTINEL_KEYS, SENTINEL_LOOP_DEFAULT, CROSSFADE_S, resolveEntry, sampleClip, applySampleToTargets, createClipPlayer, createPackClipRuntime } });
+  Object.assign(C, { vrmClip: { SENTINEL_KEYS, SENTINEL_DEFAULTS, SENTINEL_STD_SEED, SENTINEL_LOOP_DEFAULT, CROSSFADE_S, resolveEntry, sampleClip, applySampleToTargets, createClipPlayer, createPackClipRuntime } });
 })(window.WsCompanion);

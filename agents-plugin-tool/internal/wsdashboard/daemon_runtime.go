@@ -92,8 +92,17 @@ func (d *Daemon) agentChanged(replyID, _ string) {
 
 // accountChanged notifies connected local viewers and invalidates cached
 // per-slot plan usage detection whenever account credentials or active slots
-// change (D11/D13).
+// change (D11/D13). Only credential mutations invalidate pooled workers.
 func (d *Daemon) accountChanged() {
+	if d.accountChangedHook != nil {
+		d.accountChangedHook()
+	}
+	d.refreshAccountView()
+}
+
+// refreshAccountView updates usage detection and viewers without retiring warm
+// workers: completing an AGY usage probe does not mutate credentials.
+func (d *Daemon) refreshAccountView() {
 	if d.planUsage != nil {
 		d.planUsage.invalidateSlots()
 	}
@@ -255,6 +264,7 @@ func (d *Daemon) Done() <-chan struct{} { return d.done }
 func (d *Daemon) Close() {
 	d.closeOnce.Do(func() {
 		close(d.stop)
+		d.closeMeetings()
 		d.cancelCompanionStudioStops()
 		d.boardAudits.close()
 		// The companion director's coalesce and idle timers stop with it.

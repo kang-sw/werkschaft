@@ -260,6 +260,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		c.live.owner = c.lockSummaryWriter
 		c.live.ownerRAM = c.lockSummaryWriterRAM
 	}
+	c.rearmGrantLaunch()
 	if rec.Lead {
 		hidden, err := wsdashboard.ReadSessionHidden(r.opts.Dir, rec.ReplyID)
 		if err != nil {

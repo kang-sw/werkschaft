@@ -322,14 +322,46 @@ func companionOtherKind(kind string) string {
 	return companionClipKindVRMA
 }
 
+// companionEntrySentinel resolves the existing namespace before routing a new
+// key. Two declarations share a derived filename, so refuse ambiguous mutations.
+func companionEntrySentinel(obj *companionOrderedObject, key string) (bool, error) {
+	if !companionSentinelKey(key) {
+		return false, nil
+	}
+	if companionReservedSentinelKey(key) {
+		return true, nil
+	}
+	sentinels, err := companionSentinelObject(obj)
+	if err != nil {
+		return false, err
+	}
+	items, err := companionActionItems(obj)
+	if err != nil {
+		return false, err
+	}
+	action := len(companionActionIndices(items, key)) > 0
+	if action && sentinels.values[key] != nil {
+		return false, companionClipRefuse(http.StatusConflict, "clip key %s exists in both actions and sentinels; fix pack.json by hand", key)
+	}
+	return !action, nil
+}
+
 // companionSetEntry writes entry (already validated) for key into the
 // manifest. It reports false when the stored entry is already equal.
 func companionSetEntry(obj *companionOrderedObject, key string, entry []byte) (bool, error) {
+	sentinel, err := companionEntrySentinel(obj, key)
+	if err != nil {
+		return false, err
+	}
+	return companionSetEntryAs(obj, key, entry, sentinel)
+}
+
+func companionSetEntryAs(obj *companionOrderedObject, key string, entry []byte, sentinel bool) (bool, error) {
 	value, err := companionIndentValue(entry, "    ")
 	if err != nil {
 		return false, companionClipRefuse(http.StatusBadRequest, "entry must be JSON")
 	}
-	if companionSentinelKey(key) {
+	if sentinel {
 		sentinels, err := companionSentinelObject(obj)
 		if err != nil {
 			return false, err
@@ -363,7 +395,11 @@ func companionSetEntry(obj *companionOrderedObject, key string, entry []byte) (b
 
 // companionExistingEntry returns the raw stored entry for key, if any.
 func companionExistingEntry(obj *companionOrderedObject, key string) (json.RawMessage, error) {
-	if companionSentinelKey(key) {
+	sentinel, err := companionEntrySentinel(obj, key)
+	if err != nil {
+		return nil, err
+	}
+	if sentinel {
 		sentinels, err := companionSentinelObject(obj)
 		if err != nil {
 			return nil, err
@@ -444,6 +480,22 @@ func planCompanionClipPut(key string, body []byte) (func(*companionPack) (*compa
 		if err != nil {
 			return nil, err
 		}
+		isSentinel, err := companionEntrySentinel(obj, key)
+		if err != nil {
+			return nil, err
+		}
+		if !isSentinel {
+			action, err := parseCompanionClipEntry(entryRaw, "")
+			if err != nil {
+				return nil, companionClipRefuse(http.StatusBadRequest, "entry: %s", err)
+			}
+			if action.Key != key {
+				return nil, companionClipRefuse(http.StatusBadRequest, "entry.key must match the clip key in the URL")
+			}
+			if err := companionDescriptionText(action.Description); err != nil {
+				return nil, companionClipRefuse(http.StatusBadRequest, "entry: %s", err)
+			}
+		}
 		changed, err := companionSetEntry(obj, key, entryRaw)
 		if err != nil {
 			return nil, err
@@ -477,7 +529,11 @@ func planCompanionClipDelete(key string) func(*companionPack) (*companionClipCha
 }
 
 func companionDropClipEntry(obj *companionOrderedObject, key string) error {
-	if companionSentinelKey(key) {
+	sentinel, err := companionEntrySentinel(obj, key)
+	if err != nil {
+		return err
+	}
+	if sentinel {
 		sentinels, err := companionSentinelObject(obj)
 		if err != nil {
 			return err
@@ -509,16 +565,19 @@ func planCompanionClipImport(key string, data []byte, replace, expose, sentinel 
 		if pack.catalog.v2.owns(key) {
 			return nil, companionClipRefuse(http.StatusConflict, "clip key %s already exists in clips-v2", key)
 		}
-		isSentinel := companionSentinelKey(key)
+		obj, err := companionManifestObject(pack)
+		if err != nil {
+			return nil, err
+		}
+		isSentinel, err := companionEntrySentinel(obj, key)
+		if err != nil {
+			return nil, err
+		}
 		switch {
 		case isSentinel && !sentinel:
 			return nil, companionClipRefuse(http.StatusBadRequest, "%s is a sentinel key; set sentinel=1 to override it", key)
 		case !isSentinel && sentinel:
 			return nil, companionClipRefuse(http.StatusBadRequest, "%s is not a sentinel key", key)
-		}
-		obj, err := companionManifestObject(pack)
-		if err != nil {
-			return nil, err
 		}
 		old, err := companionExistingEntry(obj, key)
 		if err != nil {

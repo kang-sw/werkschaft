@@ -176,6 +176,8 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		listener:                   listener,
 		log:                        logw,
 		agents:                     opts.Agents,
+		meetingDeliver:             opts.MeetingDeliver,
+		meetingAlarmPending:        opts.MeetingAlarmPending,
 		credentials:                credentials,
 		accountSlots:               opts.AccountSlots,
 		slotAuthPreflight:          opts.SlotAuthPreflight,
@@ -225,6 +227,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		holders:                    opts.Holders,
 		boardAuditBackend:          opts.BoardAudit,
 		ephemeralCalls:             opts.EphemeralCalls,
+		accountChangedHook:         opts.AccountChanged,
 		hireNow:                    opts.hireNow,
 		auth:                       localhostAuth{now: opts.authNow},
 		clipboard:                  opts.clipboard,
@@ -245,6 +248,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		},
 	}
 	d.SetAlarmDisarmer(opts.AlarmDisarmer)
+	d.initMeetingsLocked()
 	d.initUserAlerts()
 	d.piLogin.daemon = d
 	if d.accountSlots != nil {
@@ -304,7 +308,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.planUsage.accountSlots = d.accountSlots
 		d.planUsage.credentials = d.credentials
 		d.planUsage.resolveAgy = opts.AgyCommand
-		d.planUsage.onAgyChange = d.accountChanged
+		d.planUsage.onAgyChange = d.refreshAccountView
 		d.planUsage.harnesses = opts.Harnesses
 		d.planUsage.seedSlots()
 		d.planUsage.startPricing()

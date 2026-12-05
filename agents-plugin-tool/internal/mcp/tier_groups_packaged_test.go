@@ -19,11 +19,12 @@ var packagedTierGroupMapping = map[string][]string{
 	"review":      {"reviewer", "code-review-correctness", "code-review-lite", "code-review-test", "ticket-fact-populator", "ticket-reviewer-completeness"},
 	"critique":    {"ticket-reviewer-design", "code-review-fit", "fresh-reader-audit", "fresh-read-doc-auditor"},
 	"design":      {"mockup-writer"},
+	"ops":         {"ops-runner"},
 }
 
-// The embedded package's roles land on exactly the seven built-in groups, and
+// The embedded package's roles land on exactly the eight built-in groups, and
 // each group's default chain is the bare size on the caller's harness.
-func TestPackagedTierRolesUseTheSevenGroups(t *testing.T) {
+func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 	rsrc, _ := dashboardTierFixture(t)
 	roles, err := packagedTierRoles(rsrc)
 	if err != nil {
@@ -46,8 +47,8 @@ func TestPackagedTierRolesUseTheSevenGroups(t *testing.T) {
 			}
 		}
 	}
-	if len(packagedTierGroupMapping) != 7 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 23 {
-		t.Fatalf("mapping covers %d groups and %d roles, want 7 and 23", len(packagedTierGroupMapping), routed)
+	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 24 {
+		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 24", len(packagedTierGroupMapping), routed)
 	}
 	for name, parent := range parents {
 		if parent == "" {
@@ -89,6 +90,7 @@ func TestPackagedTierGroupOverridesStayInTheirGroup(t *testing.T) {
 	}
 	for moved, groups := range map[string][]string{
 		`{"nodes":{"explore":{"*":"codex.*"}}}`:                                                         {"explore"},
+		`{"nodes":{"ops":{"*":"codex.*"}}}`:                                                             {"ops"},
 		`{"nodes":{"triage":{"*":"codex.*"}}}`:                                                          {"triage"},
 		`{"nodes":{"implement":{"*":"codex.*"}}}`:                                                       {"implement"},
 		`{"nodes":{"review":{"*":"codex.*"}}}`:                                                          {"review"},

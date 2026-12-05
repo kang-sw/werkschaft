@@ -50,11 +50,11 @@ const [base] = process.argv.slice(2);
       assert.equal(motion.overlayHidden, false, 'active motion overlay visible');
       assert.equal(motion.canvasHidden, false, 'active motion canvas visible');
 
-      // 3. Check Fix 3: #wbonly-hint removed & #wbonly ON keeps composer-pills un-truncated
+      // 3. Check Fix 3: #wbonly-hint removed & #wbonly ON keeps composer-harness un-truncated
       const wbOnly = await frame.evaluate(() => {
         const hint = document.getElementById('wbonly-hint');
         const btn = document.getElementById('wbonly');
-        const pills = document.getElementById('composer-pills');
+        const pills = document.getElementById('composer-harness');
         return { hasHint: !!hint, hasBtn: !!btn, hasPills: !!pills };
       });
       assert.equal(wbOnly.hasHint, false, '#wbonly-hint must be removed');
@@ -64,7 +64,7 @@ const [base] = process.argv.slice(2);
       const wbAfter = await frame.evaluate(() => {
         const btn = document.getElementById('wbonly');
         const cfoot = document.querySelector('#composer .cfoot');
-        const pills = document.getElementById('composer-pills');
+        const pills = document.getElementById('composer-harness');
         return {
           pressed: btn.getAttribute('aria-pressed'),
           cfootOverflow: cfoot ? cfoot.scrollWidth - cfoot.clientWidth : 0,
@@ -73,7 +73,7 @@ const [base] = process.argv.slice(2);
       });
       assert.equal(wbAfter.pressed, 'true', '#wbonly toggles on');
       assert(wbAfter.cfootOverflow <= 1, `cfoot must not overflow (${wbAfter.cfootOverflow}px)`);
-      assert(wbAfter.pillsOverflow <= 1, `composer-pills must not truncate (${wbAfter.pillsOverflow}px)`);
+      assert(wbAfter.pillsOverflow <= 1, `composer-harness must not truncate (${wbAfter.pillsOverflow}px)`);
       await frame.locator('#wbonly').click();
       await page.waitForTimeout(80);
 

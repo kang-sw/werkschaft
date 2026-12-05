@@ -176,10 +176,25 @@ func (r *Runner) buildProtectedNativeSessionCensus(ctx context.Context) (map[str
 		}
 	}
 	sessions := filepath.Join(r.opts.Dir, "sessions")
-	entries, err := os.ReadDir(sessions)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	var entries []os.DirEntry
+	info, err := os.Stat(sessions)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		// An absent sessions directory contributes no records.
+	case err != nil:
 		r.orphanSweepWarning("%s: %v", sessions, err)
 		return nil, false
+	case !info.IsDir():
+		r.orphanSweepWarning("%s: not a directory", sessions)
+		return nil, false
+	default:
+		entries, err = os.ReadDir(sessions)
+		if err != nil {
+			// Once present, any read failure makes the census incomplete.
+			// Windows can classify ReadDir on a regular file as not-exist.
+			r.orphanSweepWarning("%s: %v", sessions, err)
+			return nil, false
+		}
 	}
 	for _, entry := range entries {
 		if ctx.Err() != nil {

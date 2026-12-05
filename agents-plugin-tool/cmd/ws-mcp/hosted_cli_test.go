@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func cliHello(t *testing.T) wsdashboard.ProxyHello {
@@ -69,7 +70,7 @@ func hostedCLIResultWithHost(t *testing.T, host *proxyHost, hello wsdashboard.Pr
 	}
 	client, server := net.Pipe()
 	defer client.Close()
-	_ = client.SetDeadline(time.Now().Add(15 * time.Second))
+	_ = client.SetDeadline(wstestutil.Deadline(t, 15*time.Second))
 	go func() { defer server.Close(); session.Serve(context.Background(), server) }()
 	var stderr strings.Builder
 	scanner := bufio.NewScanner(client)

@@ -214,6 +214,8 @@ func TestCompanionRigStudioAuthorBoot(t *testing.T) {
 	writeAsset("dashboard-companion-rig-studio.css", []byte("/* test */"))
 	writeAsset("dashboard-titlebar.css", []byte("/* titlebar test */"))
 	writeAsset("dashboard-companion-rig-studio-author.css", []byte("/* author test */"))
+	writeAsset("dashboard-companion-rig-studio-layout.css", []byte("/* layout test */"))
+	writeAsset("dashboard-companion-rig-studio-markup.css", []byte("/* markup test */"))
 	for _, name := range companionRigStudioScriptFiles {
 		writeAsset(name, []byte("// test script"))
 	}

@@ -23,8 +23,10 @@ export type AdapterEvent =
 export interface HostAdapter {
   readonly hostId: string;
   readonly isLocal: boolean;
+  readonly connectionState?: AdapterState;
   connect(): void;
   disconnect(): void;
+  reconnectNow?(): void;
   send(envelope: DeviceEnvelope): Promise<void>;
   /** Fulfillment means the event is durable. A rejection prevents its ACK. */
   subscribe(listener: (event: AdapterEvent) => Promise<void> | void): () => void;
@@ -153,6 +155,8 @@ abstract class SocketHostAdapter implements HostAdapter {
   private readonly listeners = new Set<(event: AdapterEvent) => Promise<void> | void>();
   private receiving: Promise<void> = Promise.resolve();
   private reconnectTimer: unknown;
+  private probeTimer: unknown;
+  connectionState: AdapterState = "disconnected";
   private heartbeatTimer: unknown;
   private awaitingPong = false;
   private retryDelay: number;
@@ -182,6 +186,7 @@ abstract class SocketHostAdapter implements HostAdapter {
     if (failure?.status === "rejected") throw failure.reason;
   }
   private notify(event: AdapterEvent): void {
+    if (event.type === "state") this.connectionState = event.state;
     void this.emit(event).catch(() => { /* State observers cannot acknowledge data. */ });
   }
   connect(): void {
@@ -197,6 +202,23 @@ abstract class SocketHostAdapter implements HostAdapter {
     this.socket = undefined;
     socket?.close(1000);
     this.notify({ type: "state", state: "disconnected" });
+  }
+  reconnectNow(): void {
+    if (this.revoked) return;
+    this.disconnect();
+    this.connect();
+  }
+  probeOrReconnect(): void {
+    if (this.revoked || this.probeTimer !== undefined) return;
+    const socket = this.socket;
+    if (!socket || socket.readyState !== 1 || this.stopped) { this.reconnectNow(); return; }
+    this.stopHeartbeat();
+    this.awaitingPong = true;
+    this.probeTimer = this.timers.setTimeout(() => {
+      this.probeTimer = undefined;
+      if (this.socket === socket) this.reconnectNow();
+    }, 2500);
+    try { socket.send(this.ping()); } catch { this.reconnectNow(); }
   }
   protected abstract endpoint(): { url: string; protocols?: string[] };
   protected abstract receive(raw: string, socket: AdapterSocket): Promise<void>;
@@ -226,7 +248,14 @@ abstract class SocketHostAdapter implements HostAdapter {
         if (this.socket !== socket || this.stopped) return;
         if (typeof event.data !== "string") { this.fail(socket); return; }
         const raw = event.data;
-        if (this.isPong(raw)) { this.awaitingPong = false; return; }
+        if (this.isPong(raw)) {
+          this.awaitingPong = false;
+          if (this.probeTimer !== undefined) {
+            this.timers.clearTimeout(this.probeTimer); this.probeTimer = undefined;
+            this.heartbeat(socket);
+          }
+          return;
+        }
         if (this.isPing(raw)) { socket.send(this.pong()); return; }
         this.receiving = this.receiving.then(async () => {
           if (this.socket !== socket || this.stopped) return;
@@ -265,6 +294,8 @@ abstract class SocketHostAdapter implements HostAdapter {
     this.reconnectTimer = this.timers.setTimeout(() => this.open(true), delay);
   }
   private stopHeartbeat(): void {
+    if (this.probeTimer !== undefined) this.timers.clearTimeout(this.probeTimer);
+    this.probeTimer = undefined;
     if (this.heartbeatTimer !== undefined) this.timers.clearTimeout(this.heartbeatTimer);
     this.heartbeatTimer = undefined;
   }

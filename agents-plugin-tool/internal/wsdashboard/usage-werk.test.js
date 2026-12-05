@@ -7,7 +7,7 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 const { makeEnv, flush, nodes, hasClass, richWerkPayload } = require('./testdata/usage-werk-fixture.cjs');
 
 const RAIL_SOURCE = fs.readFileSync(path.join(__dirname, 'assets/rail.js'), 'utf8');
-const POP_SOURCE = fs.readFileSync(path.join(__dirname, 'assets/dashboard-rail-popovers.js'), 'utf8');
+const POP_SOURCE = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
 
 test('unified wide layout normalizes tabbed below 1240px without redraw; single and werk-only', async () => {
   const now = Date.UTC(2026, 10, 29, 12, 0);

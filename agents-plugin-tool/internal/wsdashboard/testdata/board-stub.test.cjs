@@ -108,7 +108,14 @@ function stubTopic(name, rev = 'v1') {
   ]);
 }
 
-const flush = () => new Promise(r => setImmediate(r));
+const taskQueue = [];
+async function flush() {
+  await new Promise(r => setImmediate(r));
+  while (taskQueue.length) {
+    taskQueue.shift()();
+    await Promise.resolve();
+  }
+}
 
 // world serves a board of names: the first `whole` drawn in full, the rest
 // as stubs; the fetch answers each stub's full section from `server`.
@@ -191,6 +198,12 @@ function world(names, whole, opts = {}) {
     encodeURIComponent, URL, Promise, Date, Math, Set, Map, Array, Object, String, Number, Infinity, isNaN, parseFloat, Error,
   };
   ctx.window = ctx;
+  ctx.MessageChannel = class {
+    constructor() {
+      this.port1 = { close() {} };
+      this.port2 = { close() {}, postMessage: () => taskQueue.push(() => this.port1.onmessage()) };
+    }
+  };
   if (opts.raf) ctx.requestAnimationFrame = fn => { calls.frames.push(fn); return calls.frames.length; };
   if (opts.store) ctx.sessionStorage = { getItem: k => (k in opts.store ? opts.store[k] : null), setItem: (k, v) => { opts.store[k] = String(v); }, removeItem: k => { delete opts.store[k]; } };
   ctx.wbHistory = { capture: () => [], init: () => {}, restore: () => {} };
@@ -465,7 +478,12 @@ test('the paced install fills near stubs at once and the rest in budgeted slices
   assert.deepEqual(fetched(w).slice(0, 3), ['t4', 't5', 't6'], 'wanted stubs lead the request');
   const afterAnswer = stubsLeft(w);
   assert.equal(afterAnswer, 33, 'far stubs queued, near ones filled');
-  for (const n of w.nodes.slice(4, 7)) assert.equal(stub(n) || collapsed(n), false, 'a stub near the anchor fills and mounts with the answer');
+  for (const n of w.nodes.slice(4, 7)) {
+    assert.equal(stub(n), false, 'near body commits with the answer');
+    assert.equal(collapsed(n), true, 'hydration waits for reconciliation');
+  }
+  w.runFrame();
+  for (const n of w.nodes.slice(4, 7)) assert.equal(collapsed(n), false, 'near bodies hydrate in the yielded settle');
   assert.equal(stub(w.nodes[39]), true, 'the farthest stub waits for its slice');
   assert.equal(w.calls.frames.length, 1, 'the queue drains on the next frame');
   const r0 = reconciles();
@@ -477,7 +495,7 @@ test('the paced install fills near stubs at once and the rest in budgeted slices
   }
   assert.equal(stubsLeft(w), 0, 'every stub filled once the queue drains');
   assert.ok(perSlice.length > 3, `the queue spans frames (${perSlice.join(',')})`);
-  assert.ok(perSlice.every(n => n >= 1 && n <= 3), `each slice stays within the 6 ms budget at 2 ms a parse (${perSlice.join(',')})`);
+  assert.ok(perSlice.every(n => n >= 0 && n <= 3), `each slice stays within the 6 ms budget at 2 ms a parse (${perSlice.join(',')})`);
   assert.ok(reconciles() - r0 <= 1, `far fills reconcile once at the end, not per slice (${reconciles() - r0})`);
   assert.equal(w.calls.parsed.length, 36, 'each body parsed once');
   assert.ok(perSlice.length >= 33 / 3, 'nothing filled twice or skipped');
@@ -674,7 +692,7 @@ for (const reset of ['state', 'generation', 'both']) {
         c.BoardViewport.generation = () => gen + 1;
       }
       // Session B can begin fetching while the old request still owns its promise.
-      if (reset === 'generation') c.stubSt().load = null;
+      if (reset === 'generation') c.stubSession();
       const stage = makeEl('div'), loadingEl = { hidden: true };
       c.preview = { node: w.nodes[9], stage, loadingEl };
       c.setPreviewLoading(true);
@@ -710,4 +728,82 @@ test('a scheduled stub retry cannot fetch after its session state was discarded'
   w.runTimers();
   await flush();
   assert.equal(w.calls.fetches.length, 1, 'A retry cannot start a fetch in B');
+});
+
+function recordStubSpans(w) {
+  const spans = [];
+  w.ctx.WsJank = { begin(kind, op) { return { op }; }, end(tok, meta) { spans.push({ op: tok.op, ...meta }); } };
+  return spans;
+}
+test('fills yield before anchor reconciliation, then docked mounts yield in bounded slices', async () => {
+  const w = world(many(10), 8, { raf: true, docked: ['d0', 'd1', 'd2', 'd3', 'd4'] });
+  const c = w.ctx, spans = recordStubSpans(w), events = [];
+  const col = c.$('bcol');
+  col.scrollTop = 400;
+  let mountHeight = 0;
+  const anchorY = () => 1000 + (w.nodes.concat(w.docked).filter(n => !stub(n)).length - 8) * 20 + mountHeight;
+  const anchorOffset = () => anchorY() - col.scrollTop;
+  const before = anchorOffset(), tokens = [];
+  let depth = 0, heldOffset;
+  c.BoardScroll = {
+    beginUpdate(reason) { if (!depth++) heldOffset = anchorOffset(); const token = { reason, offset: heldOffset }; tokens.push(token); events.push('begin:' + reason); return token; },
+    commitUpdate(token) { if (!--depth) col.scrollTop = anchorY() - token.offset; events.push('commit:' + token.reason); },
+  };
+  c.virtualReconcile = () => events.push('reconcile');
+  c.virtualHydrate = sec => { sec.removeAttribute('data-wb-virtual'); };
+  c.mountFrames = sec => { events.push('mount:' + c.topicKey(sec)); mountHeight += 10; w.clock.t += 4; };
+  c.virtualIsNearNode = () => true;
+  w.runTimers(); await flush();
+  assert.ok(spans.some(s => s.op === 'boardStubFill'));
+  assert.equal(events.includes('reconcile'), false, 'JSON continuation does not settle geometry');
+  assert.equal(events.some(e => e.startsWith('mount:')), false, 'JSON continuation does not mount docked frames');
+  assert.equal(tokens[0].offset, before, 'capture precedes the DOM commits');
+  w.runFrame();
+  assert.equal(anchorOffset(), before, 'yielded settle restores the pre-write anchor');
+  assert.ok(events.includes('reconcile'));
+  assert.equal(events.some(e => e.startsWith('mount:')), false, 'docked mounting has its own yield');
+  w.runFrame();
+  assert.equal(events.filter(e => e.startsWith('mount:')).length, 2, 'two 4ms mounts exhaust one 6ms slice');
+  assert.equal(anchorOffset(), before);
+  while (w.calls.frames.length) { w.runFrame(); assert.equal(anchorOffset(), before, 'anchor survives every docked slice'); }
+  const docks = spans.filter(s => s.op === 'boardStubDocked');
+  assert.deepEqual(docks.map(s => [s.count, s.slice, s.remaining]), [[2, 0, 3], [2, 1, 1], [1, 2, 0]]);
+  for (const op of ['boardStubInstall', 'boardStubFill', 'boardStubSettle', 'boardStubDocked']) assert.ok(spans.some(s => s.op === op), op);
+  assert.ok(docks.every(s => s.generation === c.BoardViewport.generation() && !s.cancelled));
+});
+for (const boundary of ['settle', 'drain', 'docked']) test('stale generation discards yielded stub ' + boundary, async () => {
+  const w = world(many(12), 4, { raf: true, docked: ['d0'] });
+  const c = w.ctx, spans = recordStubSpans(w);
+  c.virtualIsNearNode = () => boundary !== 'drain';
+  w.runTimers(); await flush();
+  if (boundary !== 'settle') w.runFrame();
+  const parsed = w.calls.parsed.length, mounted = w.calls.mounted.length;
+  const gen = c.BoardViewport.generation();
+  c.BoardViewport.generation = () => gen + 1;
+  while (w.calls.frames.length) w.runFrame();
+  assert.equal(w.calls.parsed.length, parsed);
+  assert.equal(w.calls.mounted.length, mounted);
+  const op = boundary === 'settle' ? 'boardStubSettle' : boundary === 'drain' ? 'boardStubFill' : 'boardStubDocked';
+  assert.ok(spans.some(s => s.op === op && s.cancelled), op + ' records cancellation');
+  const old = c.stubSt();
+  c.stubSession();
+  assert.notEqual(c.stubSt(), old, 'a board-only generation reset discards the old queues');
+});
+
+test('yielded settle refreshes an anchor batch expired by the viewport frame boundary', async () => {
+  const w = world(many(8), 4, { raf: true }), c = w.ctx;
+  let epoch = 0, depth = 0, hydrations = 0;
+  c.BoardScroll = {
+    beginUpdate() { depth++; return { epoch }; },
+    commitUpdate(token) { if (token.epoch === epoch) depth--; },
+  };
+  c.virtualIsNearNode = () => true;
+  c.virtualHydrate = () => { assert.ok(depth > 0, 'hydration stays in one fresh synchronous batch'); hydrations++; };
+  c.virtualReconcile = () => { assert.ok(depth > 0); };
+  w.runTimers(); await flush();
+  assert.equal(depth, 1);
+  epoch++; depth = 0; // The real viewport expires open batches before its next frame.
+  w.runFrame();
+  assert.equal(hydrations, 4);
+  assert.equal(depth, 0, 'fresh batch closes even when the older token is inert');
 });

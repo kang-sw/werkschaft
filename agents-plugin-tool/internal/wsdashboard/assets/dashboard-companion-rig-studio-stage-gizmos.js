@@ -29,6 +29,8 @@
     let boneProxy = null, parentRotation = null, boneVrm = null;
     const boneMarkers = new Map();
     let boneMaterial = null, selectedMaterial = null, boneContext = null;
+    // Joint dots are an opt-in View overlay; the selected bone keeps its marker and gizmo.
+    let jointDotsVisible = false;
 
     function ensureAuthorStage() {
       if (!gizmos.look || !transform) return;
@@ -81,7 +83,7 @@
       const visible = canEditBone();
       for (const [name, marker] of boneMarkers) {
         const node = vrm?.humanoid?.getNormalizedBoneNode(name);
-        marker.visible = visible && !!node;
+        marker.visible = visible && !!node && (jointDotsVisible || name === selectedBone);
         if (!marker.visible) continue;
         node.getWorldPosition(marker.position);
         marker.material = name === selectedBone ? selectedMaterial : boneMaterial;
@@ -413,6 +415,11 @@
         boneEditable = !!flag; syncGizmoAttachment(false); opts.requestRender();
       },
       setAuthorTransform,
+      setJointDotsVisible(flag) {
+        if (jointDotsVisible === !!flag) return;
+        jointDotsVisible = !!flag; syncGizmoPositions(); opts.requestRender();
+      },
+      isJointDotsVisible: () => jointDotsVisible,
       getHumanoidPose: () => ensureAuthorStage()?.humanoidPose() || {},
       getAuthorHipsPosition: () => ensureAuthorStage()?.hipsPosition(),
       getAuthorBoneEdit: () => selectedBone ? ensureAuthorStage()?.boneEdit(selectedBone, transform?.mode === "translate") : undefined,

@@ -216,20 +216,31 @@
     if (cards.normZoom) return cards.normZoom(z);
     var n = Number(z);
     if (!isFinite(n) || n <= 0) return 1;
-    var best = ZOOM_STEPS[0], bestDist = Math.abs(n - best);
-    for (var i = 1; i < ZOOM_STEPS.length; i++) {
-      var d = Math.abs(n - ZOOM_STEPS[i]);
-      if (d < bestDist) { best = ZOOM_STEPS[i]; bestDist = d; }
-    }
-    return best;
+    var clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, n));
+    return Math.round(clamped * 100) / 100;
   }
   function stepPreviewZoomVal(cur, dir) {
     if (cards.stepZoom) return cards.stepZoom(cur, dir);
     if (dir === 0) return 1;
     var z = normPreviewZoom(cur);
-    var idx = ZOOM_STEPS.indexOf(z);
-    if (idx < 0) idx = ZOOM_STEPS.indexOf(1);
-    return ZOOM_STEPS[dir > 0 ? Math.min(ZOOM_STEPS.length - 1, idx + 1) : Math.max(0, idx - 1)];
+    if (dir > 0) {
+      for (var i = 0; i < ZOOM_STEPS.length; i++) {
+        if (ZOOM_STEPS[i] > z + 1e-6) return ZOOM_STEPS[i];
+      }
+      return MAX_ZOOM;
+    }
+    for (var j = ZOOM_STEPS.length - 1; j >= 0; j--) {
+      if (ZOOM_STEPS[j] < z - 1e-6) return ZOOM_STEPS[j];
+    }
+    return MIN_ZOOM;
+  }
+  function wheelPreviewZoomVal(cur, deltaY, deltaMode) {
+    var n = Number(cur);
+    var base = isFinite(n) && n > 0 ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, n)) : 1;
+    var dy = Number(deltaY);
+    if (!isFinite(dy) || !dy) return base;
+    dy = Math.max(-320, Math.min(320, dy * (deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1)));
+    return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, base * Math.exp(-dy * 0.008)));
   }
   function previewZoomSvg(pathD) {
     return '<svg class="li" viewBox="0 0 24 24" aria-hidden="true"><path d="' + pathD + '"/></svg>';
@@ -300,7 +311,10 @@
     return (d.out ? "o:" : "r:") + (d.root || "") + "\n" + d.path + (d.line ? "#L" + d.line : "");
   }
   function clearPreviewFrame(owner) {
-    if (owner) owner._previewZoomStep = null;
+    if (owner) {
+      owner._previewZoomStep = null;
+      owner._previewZoomWheel = null;
+    }
     for (var i = previewFrames.length - 1; i >= 0; i--) {
       if (previewFrames[i].owner === owner) previewFrames.splice(i, 1);
     }
@@ -313,7 +327,16 @@
       var item = previewFrames[i];
       if (!item.frame || !item.step) { previewFrames.splice(i, 1); continue; }
       if (item.frame.contentWindow && e.source === item.frame.contentWindow) {
-        item.step(dir);
+        if (dir === 0) {
+          item.step(0);
+        } else if (typeof e.data.deltaY === "number" && isFinite(e.data.deltaY)) {
+          if (e.data.deltaY) {
+            if (item.wheel) item.wheel(e.data.deltaY, e.data.deltaMode);
+            else item.step(dir);
+          }
+        } else {
+          item.step(dir);
+        }
         return;
       }
     }
@@ -322,11 +345,12 @@
     if (!host || !host.addEventListener || owner._previewWheelBound) return;
     owner._previewWheelBound = true;
     function wheel(e) {
-      if (!e || e.defaultPrevented || e._wsZoomHandled || !(e.ctrlKey || e.metaKey) || !owner._previewZoomStep) return;
+      if (!e || e.defaultPrevented || e._wsZoomHandled || !(e.ctrlKey || e.metaKey) || (!owner._previewZoomStep && !owner._previewZoomWheel)) return;
       e._wsZoomHandled = true;
       if (e.preventDefault) e.preventDefault();
-      if (!e.deltaY) return;
-      owner._previewZoomStep(e.deltaY < 0 ? 1 : -1);
+      if (typeof e.deltaY !== "number" || !isFinite(e.deltaY) || !e.deltaY) return;
+      if (owner._previewZoomWheel) owner._previewZoomWheel(e.deltaY, e.deltaMode);
+      else owner._previewZoomStep(e.deltaY < 0 ? 1 : -1);
     }
     host.addEventListener("wheel", wheel, { passive: false });
     return function () { host.removeEventListener("wheel", wheel); owner._previewWheelBound = false; };
@@ -382,21 +406,31 @@
       fr.src = v.frame;
       stage.appendChild(fr);
       var pkey = previewKey(d);
-      var curZ = card._previewZoomKey === pkey && card._previewZoom ? normPreviewZoom(card._previewZoom) : 1;
+      var sameKey = card._previewZoomKey === pkey;
+      var curZ = sameKey && card._previewZoom ? normPreviewZoom(card._previewZoom) : 1;
+      var curRaw = sameKey && typeof card._previewZoomRaw === "number" && isFinite(card._previewZoomRaw) && card._previewZoomRaw > 0 ? card._previewZoomRaw : curZ;
       card._previewZoomKey = pkey;
       card._previewZoom = curZ;
+      card._previewZoomRaw = curRaw;
       var zoomGrp = buildPreviewZoom(function (dir) {
         if (card._previewZoomStep) card._previewZoomStep(dir);
       });
-      function setFrameZoom(nextZ) {
+      function setFrameZoom(nextZ, nextRaw) {
         curZ = card._previewZoom = normPreviewZoom(nextZ);
+        curRaw = card._previewZoomRaw = (typeof nextRaw === "number" && isFinite(nextRaw) && nextRaw > 0)
+          ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextRaw))
+          : curZ;
         applyPreviewZoomTarget(stage, curZ);
         applyPreviewZoomGroup(zoomGrp, curZ);
       }
       card._previewZoomStep = function (dir) {
         setFrameZoom(stepPreviewZoomVal(curZ, dir));
       };
-      setFrameZoom(curZ);
+      card._previewZoomWheel = function (deltaY, deltaMode) {
+        var rawNext = wheelPreviewZoomVal(curRaw, deltaY, deltaMode);
+        setFrameZoom(Math.round(rawNext * 100) / 100, rawNext);
+      };
+      setFrameZoom(curZ, curRaw);
       cap.appendChild(zoomGrp);
       box.appendChild(cap);
       box.appendChild(stage);
@@ -405,11 +439,11 @@
           if (!e || e.defaultPrevented || e._wsZoomHandled || !(e.ctrlKey || e.metaKey)) return;
           e._wsZoomHandled = true;
           if (e.preventDefault) e.preventDefault();
-          if (!e.deltaY) return;
-          if (card._previewZoomStep) card._previewZoomStep(e.deltaY < 0 ? 1 : -1);
+          if (typeof e.deltaY !== "number" || !isFinite(e.deltaY) || !e.deltaY) return;
+          if (card._previewZoomWheel) card._previewZoomWheel(e.deltaY, e.deltaMode);
         }, { passive: false });
       }
-      previewFrames.push({ owner: card, frame: fr, step: card._previewZoomStep });
+      previewFrames.push({ owner: card, frame: fr, step: card._previewZoomStep, wheel: card._previewZoomWheel });
       ensureZoomMsgListener();
     } else if (v.kind === "markdown") {
       box = mk("article", "md pv-md");
@@ -572,6 +606,7 @@
     if (card.data.zoom > 0) {
       card._previewZoomKey = previewKey(card.data);
       card._previewZoom = normPreviewZoom(card.data.zoom);
+      card._previewZoomRaw = card._previewZoom;
     }
     card._unbindGlobalWheel = bindPreviewHostWheel(card.el, card);
     globalPreviews.push(card);
@@ -652,6 +687,7 @@
           if (o && o.zoom > 0) {
             view._previewZoomKey = previewKey(view.data);
             view._previewZoom = normPreviewZoom(o.zoom);
+            view._previewZoomRaw = view._previewZoom;
           }
           view.mediaError = o && o.mediaError;
           if (o && o.answer) answers.set(view.data, o.answer);
@@ -675,6 +711,7 @@
           view.turn = (view.turn || 0) + 1;
           view.mediaError = null;
           view._previewZoom = null;
+          view._previewZoomRaw = null;
           view._previewZoomKey = null;
           clearPreviewFrame(view);
           clearBody(view);
@@ -755,6 +792,7 @@
       if (o.zoom > 0) {
         card._previewZoomKey = previewKey(data);
         card._previewZoom = normPreviewZoom(o.zoom);
+        card._previewZoomRaw = card._previewZoom;
       }
       changed(card);
       cards.relayout();

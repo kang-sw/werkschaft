@@ -1,3 +1,4 @@
+import type { StudioAsset } from "./asset.ts";
 import { studioText } from "./inspector.ts";
 import type { DrawerMode, StudioBridge, StudioClipAPI } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
@@ -66,7 +67,7 @@ export interface ReconcileContext {
   api: StudioClipAPI;
   packURL: () => string;
   getGeneration: () => number;
-  applyEvent: (data: Record<string, unknown>, invalid?: boolean) => Promise<void>;
+  applyEvent: (data: Record<string, unknown>, invalid?: boolean, asset?: StudioAsset) => Promise<void>;
   refresh: () => void;
   onReload?: (key: string) => void;
   onDelete?: (key: string) => void;
@@ -113,9 +114,10 @@ export async function reconcilePackManifest(ctx: ReconcileContext): Promise<void
       changedAny = true;
       continue;
     }
-    const bytesChanged = migratedLegacy || JSON.stringify(cur?.clip) !== JSON.stringify(asset.document);
+    const bytesChanged = migratedLegacy || JSON.stringify(cur?.clip) !== JSON.stringify(asset.document)
+      || !sameStudioClosure(cur?.v2Asset, asset);
     if (bytesChanged) {
-      await ctx.applyEvent({ key, clip: asset.document, source: "reconnect", isSentinel });
+      await ctx.applyEvent({ key, clip: asset.document, source: "reconnect", isSentinel }, false, asset);
       if (!valid()) return;
       changedAny = true;
     }
@@ -153,6 +155,42 @@ export async function reconcilePackManifest(ctx: ReconcileContext): Promise<void
     if (!legacyDeclared.has(k) && !v2Keys.has(k)) ctx.onDelete?.(k);
   }
   if (changedAny) ctx.refresh();
+}
+
+
+/** Map order is incidental; every resolved document participates in preview identity. */
+function sameStudioClosure(previous: StudioAsset | null | undefined, next: StudioAsset): boolean {
+  const clips = previous?.program.closure.clips;
+  return !!clips && clips.size === next.program.closure.clips.size
+    && [...next.program.closure.clips].every(([key, clip]) => JSON.stringify(clips.get(key)) === JSON.stringify(clip));
+}
+
+/** Refresh clean parents after a disk event, including transitive blend users. */
+export async function reloadStudioParents(S: StudioBridge, api: StudioClipAPI, key: string,
+  valid: () => boolean, onReload: (key: string, error?: unknown) => void): Promise<void> {
+  const { state, history } = S;
+  for (const [parentKey, item] of state.items) {
+    if (parentKey === key || item.dirty || !item.v2Asset?.program.closure.clips.has(key)) continue;
+    let asset: StudioAsset;
+    try {
+      asset = await api.open({ id: state.packInfo!.id, rev: state.rev, manifest: state.manifest }, parentKey);
+    } catch (error) {
+      if (!valid()) return;
+      if (state.items.get(parentKey) === item && !item.dirty) {
+        item.diskInvalid = true;
+        item.remoteEpoch = (item.remoteEpoch ?? 0) + 1;
+        history.recordSavedItem(item);
+        onReload(parentKey, error);
+      }
+      continue;
+    }
+    if (!valid()) return;
+    if (state.items.get(parentKey) !== item || item.dirty) continue;
+    item.clip = asset.document; item.v2Asset = asset; item.diskInvalid = false;
+    item.remoteEpoch = (item.remoteEpoch ?? 0) + 1;
+    history.recordSavedItem(item);
+    onReload(parentKey);
+  }
 }
 
 export interface ClipMutationContext {
