@@ -47,7 +47,7 @@
     topLiveLabel: byId("topLiveLabel"),
     btnUndo: byId("btnUndo"),
     btnRedo: byId("btnRedo"),
-    segTheme: byId("segTheme"),
+    btnThemeToggle: byId("btnThemeToggle"),
     btnSave: byId("btnSave"),
     savePulse: byId("savePulse"),
     saveCnt: byId("saveCnt"),
@@ -288,11 +288,7 @@
     state.theme = theme === "light" ? "light" : "dark";
     document.documentElement.dataset.theme = state.theme;
     if (ui.app) ui.app.dataset.theme = state.theme;
-    if (ui.segTheme) {
-      for (const b of ui.segTheme.querySelectorAll("button[data-theme]")) {
-        b.classList.toggle("rs-on", b.dataset.theme === state.theme);
-      }
-    }
+    ui.btnThemeToggle?.setAttribute("aria-pressed", String(state.theme === "light"));
     stage?.setTheme?.(state.theme);
   }
 
@@ -793,10 +789,7 @@
     if (item && S.seedSentinelFromStd) void S.seedSentinelFromStd(item);
   });
 
-  ui.segTheme?.addEventListener("click", ev => {
-    const btn = ev.target.closest?.("button[data-theme]");
-    if (btn) setTheme(btn.dataset.theme);
-  });
+  ui.btnThemeToggle?.addEventListener("click", () => setTheme(state.theme === "light" ? "dark" : "light"));
   ui.segModes?.addEventListener("click", ev => {
     const btn = ev.target.closest?.("button[data-mode]");
     if (btn && !btn.disabled) setGizmoMode(btn.dataset.mode);

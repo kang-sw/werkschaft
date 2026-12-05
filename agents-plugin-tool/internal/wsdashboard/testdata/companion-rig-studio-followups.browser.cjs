@@ -90,8 +90,13 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
     // Q2: compare actual computed colors against the tonal tokens in each theme.
     const backgrounds = [];
     await page.mouse.move(0, 0);
+    // The single topbar toggle flips the theme; aria-pressed mirrors light.
+    const pickTheme = async theme => {
+      if ((await page.locator('#btnThemeToggle').getAttribute('aria-pressed') === 'true') !== (theme === 'light')) await page.locator('#btnThemeToggle').click();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
+    };
     for (const theme of ['dark', 'light']) {
-      await page.locator('#segTheme [data-theme="'+theme+'"]').click();
+      await pickTheme(theme);
       const colors = await page.evaluate(() => {
         const button = document.querySelector('#btnLoop');
         button.getAnimations().forEach(a => a.finish());
@@ -117,7 +122,7 @@ async function followupRegressions(context, {base, packId, clipKey, ready}) {
       assert.notEqual(inactive.background, colors.background, 'Q2 '+theme+' visibly distinct on/off');
       await page.locator('#btnLoop').evaluate(el => el.click());
     }
-    await page.locator('#segTheme [data-theme="dark"]').click();
+    await pickTheme('dark');
     assert.notEqual(backgrounds[0], backgrounds[1], 'Q2 theme-specific wash');
     assert.deepEqual(await snapshot(), before, 'Q7 repeated toggles preserve dirty/history');
     console.log('PASS Q2 dark/light loop active styling');

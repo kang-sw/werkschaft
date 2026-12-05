@@ -80,16 +80,19 @@ async function phase2Regressions(page, {capture}) {
       const bounds = await page.evaluate(() => {
         const vp=document.getElementById("vp").getBoundingClientRect();
         const toolbar=document.getElementById("studioViewportToolbar").getBoundingClientRect();
-        const floating=document.querySelector(".rs-f-tl").getBoundingClientRect();
-        const clipped=[...document.querySelectorAll("#studioViewportToolbar button, .rs-f-tl button")].filter(button => {
+        const pip=document.getElementById("pipCard").getBoundingClientRect();
+        const buttons=[...document.querySelectorAll("#studioViewportToolbar button")].filter(button => button.getBoundingClientRect().width);
+        const clipped=buttons.filter(button => {
           const r=button.getBoundingClientRect();
-          return r.width && r.height && (r.left < vp.left-1 || r.right > vp.right+1);
+          return r.left < vp.left-1 || r.right > vp.right+1 || r.top < toolbar.top-1 || r.bottom > toolbar.bottom+1;
         }).map(button=>button.id || button.textContent);
-        return {clipped,toolbarBottom:toolbar.bottom,floatingTop:floating.top,overflow:document.documentElement.scrollWidth-innerWidth};
+        return {clipped,toolbarHeight:toolbar.height,toolbarBottom:toolbar.bottom,pipTop:pip.top,overflow:document.documentElement.scrollWidth-innerWidth};
       });
+      // Single 40px row: every control stays inside the bar and the viewport.
       assert.deepEqual(bounds.clipped, [], JSON.stringify({theme,width,bounds}));
+      assert.ok(Math.abs(bounds.toolbarHeight-40)<=1, JSON.stringify({theme,width,bounds}));
       assert.ok(bounds.overflow<=1, JSON.stringify({theme,width,bounds}));
-      assert.ok(bounds.floatingTop>=bounds.toolbarBottom, JSON.stringify({theme,width,bounds}));
+      assert.ok(bounds.pipTop>=bounds.toolbarBottom, JSON.stringify({theme,width,bounds}));
       await capture(page,"phase2-"+theme+"-"+width+"-expanded");
     }
   }

@@ -58,10 +58,45 @@ func TestCompanionRigStudioPhase1LayoutAndToolbar(t *testing.T) {
 		}
 	}
 	walk(doc)
-	for _, id := range []string{"vp", "studioViewportCrosshair", "studioInspectorPane", "studioDrawer", "btnGridToggle", "btnPhase2Tools", "btnInspectorToggle", "segXformMode", "segXformSpace", "btnPoseReset", "btnPoseMirror", "btnPoseCopy", "btnPosePaste", "btnQuadCapture", "drawerV1Body", "drawerCalBody", "drawerSmBody", "inspBody"} {
+	for _, id := range []string{"vp", "studioViewportCrosshair", "studioInspectorPane", "studioDrawer", "studioViewportToolbar", "btnCamMenu", "btnPoseMenu", "btnViewMenu", "btnGridToggle", "btnJointDots", "btnPipVisible", "btnInspectorToggle", "segXformMode", "btnXformSpace", "btnPoseReset", "btnPoseMirror", "btnPoseCopy", "btnPosePaste", "btnQuadCapture", "btnQuadCaptureMenu", "studioPopLayer", "packMenu", "popCamera", "popPose", "popView", "studioCaptureMenu", "btnThemeToggle", "studioChatToggle", "vpFocusName", "vpFocusBadge", "drawerV1Body", "drawerCalBody", "drawerSmBody", "inspBody"} {
 		if nodes[id] == nil {
 			t.Fatalf("missing #%s", id)
 		}
+	}
+	for _, id := range []string{"btnPhase2Tools", "segXformSpace", "segTheme", "studioChatExpand"} {
+		if nodes[id] != nil {
+			t.Errorf("retired #%s must be absent", id)
+		}
+	}
+	// Popover panels live in the top-level layer so no pane overflow clips them.
+	layer := nodes["studioPopLayer"]
+	for _, id := range []string{"packMenu", "popCamera", "popPose", "popView", "studioCaptureMenu"} {
+		if nodes[id].Parent != layer || !has(nodes[id], "hidden") || !strings.Contains(" "+attr(nodes[id], "class")+" ", " rs-pop ") {
+			t.Errorf("#%s must be a hidden .rs-pop inside #studioPopLayer", id)
+		}
+	}
+	if layer.Parent != nodes["studioApp"] {
+		t.Error("#studioPopLayer must be a direct child of .rs-app")
+	}
+	if nodes["studioViewportToolbar"].Parent != nodes["vp"] {
+		t.Error("viewport toolbar must sit at the top of #vp")
+	}
+	for id, panel := range map[string]string{"btnGridToggle": "popView", "btnJointDots": "popView", "btnPipVisible": "popView", "segModes": "popView", "segProp": "popView", "segSlot": "popView", "btnCamReset": "popCamera", "btnPoseReset": "popPose"} {
+		inside := false
+		for n := nodes[id]; n != nil; n = n.Parent {
+			if n == nodes[panel] {
+				inside = true
+			}
+		}
+		if !inside {
+			t.Errorf("#%s must live in #%s", id, panel)
+		}
+	}
+	if attr(nodes["btnJointDots"], "role") != "switch" || attr(nodes["btnJointDots"], "aria-checked") != "false" {
+		t.Error("joint dots switch must default off")
+	}
+	if attr(nodes["studioChatToggle"], "aria-controls") != "studioChatPane" {
+		t.Error("chat toggle must control the chat pane")
 	}
 	vp, pane, drawer := nodes["vp"], nodes["studioInspectorPane"], nodes["studioDrawer"]
 	crosshair := nodes["studioViewportCrosshair"]
@@ -85,11 +120,8 @@ func TestCompanionRigStudioPhase1LayoutAndToolbar(t *testing.T) {
 	if len(cameras) != 5 {
 		t.Errorf("camera presets: %v", cameras)
 	}
-	if attr(nodes["btnGridToggle"], "aria-pressed") != "true" {
+	if attr(nodes["btnGridToggle"], "role") != "switch" || attr(nodes["btnGridToggle"], "aria-checked") != "true" {
 		t.Fatal("grid initial state differs from stage")
-	}
-	if !has(nodes["btnPhase2Tools"], "disabled") || attr(nodes["btnPhase2Tools"], "title") == "" {
-		t.Fatal("Phase 2 slot must be disabled with a tooltip")
 	}
 	if strings.Contains(body, "Lock &amp; Continue with AI") || strings.Contains(body, "Lock & Continue with AI") || nodes["handoff"] != nil {
 		t.Fatal("compound AI action must be absent")

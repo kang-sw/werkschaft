@@ -4,6 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+// View-popover controls live in #studioPopLayer: open 보기 ▾, pick, then dismiss.
+const viewPick = async (page, selector) => {
+  const anchor = page.locator('#btnViewMenu');
+  if (await anchor.getAttribute('aria-expanded') !== 'true') await anchor.click();
+  await page.locator(selector).click();
+  await page.keyboard.press('Escape');
+};
 
 const [base, shots, vrm0ID, vrm1ID, vrmaPath] = process.argv.slice(2);
 
@@ -273,7 +280,7 @@ async function saveShot(page, name) {
       assert.equal(pipStyles.bodyBoxSizing, 'border-box');
       assert.equal(pipStyles.cardOverflow, 'hidden');
       for (const slot of ['220', '240', '360']) {
-        await studioPage.locator('#segSlot button[data-slot="' + slot + '"]').click();
+        await viewPick(studioPage, '#segSlot button[data-slot="' + slot + '"]');
         await studioPage.waitForFunction(px => {
           const p = window.WsRigStudio.getStageDebug()?.pip;
           return p && p.slotPx === Number(px) && !p.rectDirty && p.rect?.w > 0;

@@ -67,11 +67,21 @@ export function mountStudioAgentView(options: {
   return { agentControls, frame, interruptButton, stopButton, closeButton };
 }
 
-export function mountStudioChatPane() {
-  const byId = (id: string) => document.getElementById(id);
-  const toggleChat = () => byId("studioApp")?.classList.toggle("rsa-chat-collapsed");
+/** The chat starts collapsed below 1100px so the viewport keeps its width; the topbar
+ * ✦ toggle restores or collapses it at any width and mirrors the state. */
+export const STUDIO_CHAT_AUTO_COLLAPSE_PX = 1100;
+export function mountStudioChatPane(doc: Document = document, width = typeof innerWidth === "number" ? innerWidth : Infinity) {
+  const byId = (id: string) => doc.getElementById(id);
+  const app = byId("studioApp"), toggle = byId("studioChatToggle");
+  const sync = () => {
+    const open = !app?.classList.contains("rsa-chat-collapsed");
+    toggle?.setAttribute("aria-pressed", String(open)); toggle?.classList.toggle("rs-on", open);
+  };
+  const toggleChat = () => { app?.classList.toggle("rsa-chat-collapsed"); sync(); };
+  if (width < STUDIO_CHAT_AUTO_COLLAPSE_PX) app?.classList.add("rsa-chat-collapsed");
+  sync();
   byId("studioChatCollapse")?.addEventListener("click", toggleChat);
-  byId("studioChatExpand")?.addEventListener("click", toggleChat);
+  toggle?.addEventListener("click", toggleChat);
   const resize = byId("studioChatResize");
   resize?.addEventListener("pointerdown", event => {
     resize.setPointerCapture?.(event.pointerId);

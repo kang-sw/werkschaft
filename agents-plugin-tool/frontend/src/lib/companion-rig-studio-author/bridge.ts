@@ -120,6 +120,9 @@ export interface StudioBridge {
     getAuthorBoneEdit?(): BoneGizmoEdit | undefined;
     setGridVisible?(on: boolean): void;
     isGridVisible?(): boolean;
+    /** Joint-dot overlay for unselected bones; default off, never affects the selected bone or captures. */
+    setJointDotsVisible?(on: boolean): void;
+    isJointDotsVisible?(): boolean;
     setCameraView?(view: CameraView): void;
     getCameraState?(): CameraState;
     getHumanoidFramingPoints?(): HumanoidFramingPoints;

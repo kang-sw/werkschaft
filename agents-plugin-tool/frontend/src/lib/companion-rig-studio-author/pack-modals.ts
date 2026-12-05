@@ -3,6 +3,7 @@
 
 import { studioNode, studioText } from "./inspector.ts";
 import type { StudioBridge } from "./bridge.ts";
+import { getStudioPopoverLayer } from "./popover.ts";
 
 export interface StudioPackModals {
   syncPackMenu(): void;
@@ -70,11 +71,12 @@ export function mountPackModals(S: StudioBridge, onError: (error: unknown) => vo
   let selectedVrmFile: File | null = null;
   let exportCheckGen = 0;
 
+  // The shared popover layer owns placement, ARIA state, and outside/Escape dismissal.
+  const packPopover = packPill && packMenu
+    ? getStudioPopoverLayer(document).register({ anchor: packPill, panel: packMenu, onOpen: () => syncPackMenu() })
+    : null;
   function setMenuOpen(open: boolean) {
-    if (!packMenu) return;
-    packMenu.hidden = !open;
-    packPill?.setAttribute("aria-expanded", String(open));
-    if (open) syncPackMenu();
+    if (open) packPopover?.open(); else packPopover?.close();
   }
 
   function syncPackMenu() {
@@ -288,10 +290,6 @@ export function mountPackModals(S: StudioBridge, onError: (error: unknown) => vo
   }
 
   // ── Event Wiring ──
-  packPill?.addEventListener("click", ev => {
-    ev.stopPropagation();
-    setMenuOpen(packMenu?.hidden !== false);
-  });
   btnMenuSetLive?.addEventListener("click", () => { setMenuOpen(false); void activateLivePack(); });
   btnMenuImportVrm?.addEventListener("click", () => openVrmModal());
   btnMenuExportPack?.addEventListener("click", () => openExportModal());
@@ -319,14 +317,8 @@ export function mountPackModals(S: StudioBridge, onError: (error: unknown) => vo
   });
   vrmFileInput?.addEventListener("change", () => pickVrmFile(vrmFileInput.files?.[0] ?? null));
 
-  document.addEventListener?.("click", ev => {
-    if (packMenu && !packMenu.hidden && !packMenu.contains?.(ev.target as Node) && !packPill?.contains?.(ev.target as Node)) {
-      setMenuOpen(false);
-    }
-  });
   document.addEventListener?.("keydown", ev => {
     if (ev.key === "Escape") {
-      setMenuOpen(false);
       closeExportModal();
       closeVrmModal();
     }

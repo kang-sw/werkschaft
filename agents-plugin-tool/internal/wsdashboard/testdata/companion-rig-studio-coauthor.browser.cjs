@@ -196,7 +196,7 @@ async function shot(page, name) {
     await shot(page, "actual-1280-split");
     await page.locator("#studioChatCollapse").click();
     assert.equal(await page.locator("#studioChat").isVisible(), false);
-    await page.locator("#studioChatExpand").click();
+    await page.locator("#studioChatToggle").click();
     assert.equal(await page.locator("#studioChat").isVisible(), true);
     await page.goto(base + "/companion/studio?pack=coauthor0");
     await ready(page, "coauthor0");
