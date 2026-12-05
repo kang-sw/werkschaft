@@ -277,12 +277,24 @@
       return /^(https?:|blob:)$/.test(url.protocol) || /^data:image\//i.test(src) ? url.href : "";
     } catch (_) { return ""; }
   }
+  var imageRequest = 0, pendingImage = null;
   function requestImage(spec) {
     var src = spec && safeImage(spec.src);
     if (!src) return false;
     var image = { src: src, alt: typeof spec.alt === "string" ? spec.alt.slice(0, 500) : "" };
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ wsImageViewer: "open", image: image }, location.origin);
+      if (pendingImage) clearTimeout(pendingImage.timer);
+      var id = ++imageRequest;
+      var fallback = function () {
+        if (!pendingImage || pendingImage.id !== id) return;
+        pendingImage = null;
+        image.opener = spec.opener; image.href = spec.href;
+        open(image);
+      };
+      pendingImage = { id: id, timer: setTimeout(fallback, 150) };
+      try {
+        window.parent.postMessage({ wsImageViewer: "open", requestId: id, image: image }, location.origin);
+      } catch (_) { fallback(); }
     } else {
       image.opener = spec.opener;
       image.href = spec.href;
@@ -293,6 +305,17 @@
   function open(spec) {
     closeDiagram(false);
     build();
+    // A body overlay is inert behind showModal()'s top layer. Reparent on
+    // every open because Settings can open or close while the viewer is idle.
+    var host = d.body;
+    try {
+      var modals = d.querySelectorAll("dialog:modal");
+      if (modals.length) host = modals[modals.length - 1];
+    } catch (_) {
+      var dialogs = d.querySelectorAll("dialog[open]");
+      if (dialogs.length) host = dialogs[dialogs.length - 1];
+    }
+    if (ov.parentNode !== host) host.appendChild(ov);
     if (!ov.hidden) dropUrls();
     var my = ++token, src = spec.src, svg = false;
     prevFocus = d.activeElement; opener = spec.opener || null;
@@ -334,6 +357,7 @@
   function dropUrls() { token++; urls.forEach(function (u) { URL.revokeObjectURL(u); }); urls = []; }
 
   function close(refocus) {
+    if (pendingImage) { clearTimeout(pendingImage.timer); pendingImage = null; }
     var wasOpen = ov && !ov.hidden;
     dropUrls();
     var o = opener, p = prevFocus;
@@ -401,6 +425,9 @@
   window.addEventListener("message", function (e) {
     var m = e.data;
     if (!m || typeof m !== "object") return;
+    if (m.wsImageViewer === "ack" && e.origin === location.origin && e.source === window.parent && pendingImage && m.requestId === pendingImage.id) {
+      clearTimeout(pendingImage.timer); pendingImage = null; return;
+    }
     if (diagramModal && e.source === diagramModal.frame.contentWindow) {
       if (m.docKey !== diagramModal.key) return;
       if (m.wbDoc === "diagram-ready") initDiagram(diagramModal);

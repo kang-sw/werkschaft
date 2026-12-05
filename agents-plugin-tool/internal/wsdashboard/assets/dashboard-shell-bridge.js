@@ -193,7 +193,9 @@
     window.addEventListener("message", function (e) {
       if (e.origin !== location.origin) return;
       if (e.data && e.data.wsImageViewer === "open") {
-        if (shEnt(e.source)) window.WsWhiteboardViewer?.open(e.data.image);
+        if (shEnt(e.source) && window.WsWhiteboardViewer?.open(e.data.image)) {
+          if (Number.isInteger(e.data.requestId)) e.source.postMessage({ wsImageViewer: "ack", requestId: e.data.requestId }, location.origin);
+        }
         return;
       }
       var m = window.WsShell.message(e.data);

@@ -663,7 +663,9 @@
         const data = event.data;
         if (!data || typeof data !== "object") return;
         if (data.wsImageViewer === "open") {
-          global.WsWhiteboardViewer?.open(data.image);
+          if (global.WsWhiteboardViewer?.open(data.image)) {
+            if (Number.isInteger(data.requestId)) event.source.postMessage({ wsImageViewer: "ack", requestId: data.requestId }, origin);
+          }
           return;
         }
         if (data.rid === S.mountedBrainRid) {
