@@ -16,11 +16,10 @@ import (
 
 // TestRailRowMetaBrowser drives a rail row's badges and meta line in
 // Chromium over disposable fixture sessions, never an installed/shared
-// daemon: the own-subagent count and the question dot on the harness
-// icon, which keep the icon's x and shift the name only for counts;
+// daemon: the own-subagent count and the open-ask counter beside the other counters;
 // a parent's toggle and
 // working count opening its second line; child rows staying one line; no
-// robot badge or policy capsule in a row; no pulse under reduced motion.
+// policy capsule in a row; no pulse under reduced motion.
 // WS_RAIL_ROW_META_SHOTS, when set to an absolute directory, also takes
 // dark and light screenshots there (expanded and collapsed).
 func TestRailRowMetaBrowser(t *testing.T) {
@@ -69,7 +68,7 @@ func TestRailRowMetaBrowser(t *testing.T) {
 		{id: "idlethree", harness: "pi", label: "idle child three"},
 		{id: "idlefour", harness: "claude", label: "idle child four"},
 		{id: "idlefive", harness: "codex", label: "idle child five"},
-		{id: "agentsrow", harness: "codex", label: "dashboard i18n pass", msg: "Updating ko strings for the rail fold and the usage popover.", working: true, agents: 3, lastToolAgo: 2 * time.Minute},
+		{id: "agentsrow", harness: "codex", label: "dashboard i18n pass", msg: "Updating ko strings for the rail fold and the usage popover.", working: true, agents: 3, questions: 1, lastToolAgo: 2 * time.Minute},
 		{id: "fourrow", harness: "codex", label: "four", agents: 4},
 		{id: "plainrow", harness: "claude", label: "mailbox peer chat", msg: "ping me when the whiteboard topic settles.", user: true, lastToolAgo: 5 * time.Minute},
 		{id: "dotrow", harness: "claude", label: "ship notes draft", msg: "Release notes for the next patch: rail drag reorder, working-children count.", working: true, agents: 12, questions: 1},

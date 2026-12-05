@@ -73,7 +73,7 @@ function makeMiniDOM() {
       if (sel === '.rs[data-rid]') return this.classList.contains('rs') && this.hasAttribute('data-rid');
       if (sel === '.rs') return this.classList.contains('rs');
       if (sel === '.rl') return this.classList.contains('rl');
-      if (sel === '.qdot') return this.classList.contains('qdot');
+      if (sel === '.qbn') return this.classList.contains('qbn');
       if (sel === 'time.when.t') return this.tagName === 'TIME' && this.classList.contains('when') && this.classList.contains('t');
       if (sel === ':scope > template.shp-source') return this.tagName === 'TEMPLATE' && this.classList.contains('shp-source');
       return false;
@@ -149,7 +149,7 @@ function makeMiniDOM() {
 }
 
 function rowHTML(rid, asks, showDot) {
-  const dot = showDot ? '<span class="qdot"></span>' : '';
+  const dot = showDot ? '<span class="qbn"><svg class="i"><use href="#i-rail-ask"/></svg><span class="d-qbn-sub">×' + showDot + '</span></span>' : '';
   return `<div class="rs" data-rid="${rid}" data-asks="${asks}"><a class="rl" href="/s/${rid}">${dot}<span class="rid">${rid}</span></a><template class="shp-source">hover</template></div>`;
 }
 
@@ -158,12 +158,12 @@ function railHTML(headerCount, rowsHTML) {
   return `<div class="rhd">${chip}</div><div class="rlist">${rowsHTML}</div>`;
 }
 
-test('rail.js mergeRows hides .qdot on hold and raises no new-question attention or notice on unhold', () => {
+test('rail.js mergeRows hides .qbn on hold and raises no new-question attention or notice on unhold', () => {
   const window = {};
   vm.runInNewContext(railSource, { window });
   const { doc } = makeMiniDOM();
 
-  const initialHTML = railHTML(2, rowHTML('away', '1 2', true) + rowHTML('shown', '', false));
+  const initialHTML = railHTML(2, rowHTML('away', '1 2', 2) + rowHTML('shown', '', false));
   const root = doc.createElement('div');
   root.innerHTML = initialHTML;
 
@@ -175,9 +175,9 @@ test('rail.js mergeRows hides .qdot on hold and raises no new-question attention
   // Baseline first observation (away has open asks 1 and 2, dot visible).
   attn.sync(root.querySelectorAll('.rs[data-rid]'), 'shown', 'New question');
   assert.equal(notif.read(root.querySelectorAll('.rs[data-rid]'), true).length, 0);
-  assert.ok(root.querySelectorAll('.rs[data-rid]')[0].querySelector('.qdot'), 'initial away row shows .qdot');
+  assert.ok(root.querySelectorAll('.rs[data-rid]')[0].querySelector('.qbn'), 'initial away row shows .qbn');
 
-  // 1. All asks in away are held -> server patches away row with .qdot removed, data-asks="1 2" unchanged.
+  // 1. All asks in away are held -> server patches away row with .qbn removed, data-asks="1 2" unchanged.
   const heldInput = window.WsRail.rowInputPatch(base, {
     hash: 'h1',
     order: ['away', 'shown'],
@@ -185,28 +185,30 @@ test('rail.js mergeRows hides .qdot on hold and raises no new-question attention
   }, doc);
   assert.ok(heldInput, 'rowInputPatch accepts hold update');
   const mergedHeld = window.WsRail.mergeRows(root, base, heldInput);
-  assert.equal(mergedHeld, true, 'mergeRows patches visible row markup when .qdot hides');
+  assert.equal(mergedHeld, true, 'mergeRows patches visible row markup when .qbn hides');
   const awayAfterHold = root.querySelectorAll('.rs[data-rid]')[0];
   assert.equal(awayAfterHold.getAttribute('data-asks'), '1 2', 'data-asks unchanged on hold');
-  assert.equal(awayAfterHold.querySelector('.qdot'), null, '.qdot hidden when every open ask is held');
+  assert.equal(awayAfterHold.querySelector('.qbn'), null, '.qbn hidden when every open ask is held');
 
   attn.sync(root.querySelectorAll('.rs[data-rid]'), 'shown', 'New question');
   assert.equal(awayAfterHold.classList.contains('attn'), false, 'holding does not flag attention');
   assert.equal(notif.read(root.querySelectorAll('.rs[data-rid]')).length, 0, 'holding raises no notice');
 
-  // 2. Ask 1 is unheld -> server patches away row with .qdot back, data-asks="1 2" still unchanged.
+  // 2. Ask 1 is unheld -> server patches away row with .qbn back, data-asks="1 2" still unchanged.
   const unheldInput = window.WsRail.rowInputPatch(heldInput, {
     hash: 'h2',
     order: ['away', 'shown'],
-    rows: [{ key: 'away', hash: 'r2', html: rowHTML('away', '1 2', true) }]
+    rows: [{ key: 'away', hash: 'r2', html: rowHTML('away', '1 2', 1) }]
   }, doc);
   assert.ok(unheldInput, 'rowInputPatch accepts unhold update');
   const mergedUnheld = window.WsRail.mergeRows(root, heldInput, unheldInput);
-  assert.equal(mergedUnheld, true, 'mergeRows patches visible row markup when .qdot returns');
+  assert.equal(mergedUnheld, true, 'mergeRows patches visible row markup when .qbn returns');
   const awayAfterUnhold = root.querySelectorAll('.rs[data-rid]')[0];
   assert.equal(awayAfterUnhold.getAttribute('data-asks'), '1 2', 'data-asks unchanged on unhold');
-  assert.ok(awayAfterUnhold.querySelector('.qdot'), '.qdot reappears on unhold');
+  assert.ok(awayAfterUnhold.querySelector('.qbn'), '.qbn reappears on unhold');
 
+  assert.match(awayAfterUnhold.querySelector('.qbn').innerHTML, /×1/);
+  assert.match(awayAfterUnhold.querySelector('.qbn').innerHTML, /#i-rail-ask/);
   attn.sync(root.querySelectorAll('.rs[data-rid]'), 'shown', 'New question');
   assert.equal(awayAfterUnhold.classList.contains('attn'), false, 'unholding must not flag new-question attention');
   assert.equal(awayAfterUnhold.classList.contains('attn-flash'), false, 'unholding must not flash');
@@ -216,7 +218,7 @@ test('rail.js mergeRows hides .qdot on hold and raises no new-question attention
   const newAskInput = window.WsRail.rowInputPatch(unheldInput, {
     hash: 'h3',
     order: ['away', 'shown'],
-    rows: [{ key: 'away', hash: 'r3', html: rowHTML('away', '1 2 3', true) }]
+    rows: [{ key: 'away', hash: 'r3', html: rowHTML('away', '1 2 3', 2) }]
   }, doc);
   assert.equal(window.WsRail.mergeRows(root, unheldInput, newAskInput), true);
   const awayNewAsk = root.querySelectorAll('.rs[data-rid]')[0];

@@ -50,12 +50,12 @@ test('rail list prevents horizontal scroll and constrains descendant widths', ()
 test('session links leave badge overhang room while retaining their clipping boundary', () => {
   const rl = rule(railCSS, '.rail .rl');
   assert.match(rl, /overflow:\s*hidden;/, 'session link still clips its row contents');
-  assert.match(rl, /padding:\s*5px 0 5px 5px;/, 'left padding covers the qdot ring and hstar overhang');
+  assert.match(rl, /padding:\s*5px 0 5px 5px;/, 'left padding covers the qbn ring and hstar overhang');
   assert.match(rl, /margin-left:\s*-5px;/, 'negative margin preserves the row width after adding left room');
 
-  const qdot = rule(railCSS, '.rail .qdot');
-  assert.match(qdot, /left:\s*-3px;/);
-  assert.match(qdot, /box-shadow:\s*0 0 0 1\.5px/);
+  const qbn = rule(railCSS, '.rail .qbn');
+  assert.match(qbn, /left:\s*-3px;/);
+  assert.match(qbn, /box-shadow:\s*0 0 0 1\.5px/);
   assert.match(rule(railCSS, '.rail .hstar'), /left:\s*-4px;/);
 });
 

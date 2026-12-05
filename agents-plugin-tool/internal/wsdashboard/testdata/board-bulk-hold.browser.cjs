@@ -128,13 +128,13 @@ const [base, workBase, root] = process.argv.slice(2);
    });
    assert.equal(await page.evaluate(() => window.wbPill.visibleOpenAsks().length), 0);
    await button.evaluate(e => e.click()); assert.equal(await dialog.count(),0);
-   await tab.locator('.rs[data-rid="'+theme+'"] .qdot').waitFor();
+   await tab.locator('.rs[data-rid="'+theme+'"] .qbn').waitFor();
    // Clear the protected draft before the clean all-held rail sub-check; drafts automatically clear holds.
    await page.locator('#item-3 .opt[aria-pressed="true"]').click();
    // A clean second step holds the remaining server-open asks to prove rail SSE clears.
    const all = await context.request.post(base+'/s/'+theme+'/board/holds', {data:{ids:['3','5','6'],held:true},headers:{Origin:base}});
    assert.equal(all.status(),200);
-   await tab.locator('.rs[data-rid="'+theme+'"] .qdot').waitFor({state:'detached'});
+   await tab.locator('.rs[data-rid="'+theme+'"] .qbn').waitFor({state:'detached'});
    assert.deepEqual(errors,[]);
    console.log(theme + ': initial toolbar, gallery/fold/filter/draft, cancel/focus, one batch, persisted holds, chips, disabled and rail SSE passed');
    await tab.goto(workBase+'/w/'+root.replace(/\\/g,'/').replace(/^\//,'').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/,'$1:'));

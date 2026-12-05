@@ -212,6 +212,9 @@ async function captureRail(page, dir, filename) {
       assert.equal(await page.locator(alphaSel).evaluate(el => el.classList.contains('wtcol')), edge === 'top');
       assert.equal(page.url(), initialURL, 'gutter click must suppress navigation');
     }
+    // The chevron transitions when the fold changes; measure its settled geometry.
+    await page.locator(alphaSel + ' > .wthd .wthd-tog .i').evaluate(el =>
+      Promise.all(el.getAnimations().map(animation => animation.finished)));
     const boundaries = await page.evaluate(sel => {
       const hd = document.querySelector(sel + ' > .wthd');
       const toggle = hd.querySelector('.wthd-tog');
@@ -382,7 +385,7 @@ async function captureRail(page, dir, filename) {
     assert.ok(rot && Math.abs(rot.b + 1) < 0.02 && Math.abs(rot.c - 1) < 0.02, `expected -90deg chevron, got ${collapsedState.chevronTransform}`);
     assert.ok(JSON.parse(collapsedState.storage || '[]').includes(cfg.alphaPath), 'localStorage must persist collapsed worktree');
     assert.equal(collapsedState.rollupCnt, '2', 'roll-up count covers hidden rows');
-    assert.equal(collapsedState.hasDot, true, 'roll-up attention dot shown for qdot row');
+    assert.equal(collapsedState.hasDot, true, 'roll-up attention dot shown for qbn row');
     assert.equal(collapsedState.hasRun, false, 'working dot omitted when subagent badge or attention dot shown');
     assert.equal(collapsedState.sbnText, '2', 'roll-up subagent badge shows total running subagents');
     assert.equal(collapsedState.hasSbnSvg, true, 'roll-up subagent badge includes robot svg');

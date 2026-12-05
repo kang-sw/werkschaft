@@ -364,7 +364,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   .rail .rs.d-rfocus :is(.sbn, .ebn) { display: none; }
 }
 
-.rail :is(.sbn, .ebn) {
+.rail :is(.sbn, .ebn, .qbn) {
   position: relative;
   flex: none;
   display: inline-flex;
@@ -379,9 +379,9 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   padding: 1px 6px 0 0;
   cursor: default;
 }
-.rail :is(.sbn, .ebn)[data-digits="2"] { padding-right: 10px; }
-.rail :is(.sbn, .ebn)[data-digits="3"] { padding-right: 14px; }
-.rail :is(.sbn, .ebn) .i {
+.rail :is(.sbn, .ebn, .qbn)[data-digits="2"] { padding-right: 10px; }
+.rail :is(.sbn, .ebn, .qbn)[data-digits="3"] { padding-right: 14px; }
+.rail :is(.sbn, .ebn, .qbn) .i {
   display: block;
   flex: none;
   width: 13px;
@@ -390,7 +390,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   overflow: visible;
   color: var(--sbn-accent);
 }
-.rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {
+.rail :is(.sbn, .ebn, .qbn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub) {
   position: absolute;
   right: 0;
   bottom: 0;
@@ -459,3 +459,10 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 .rail .ebn .i { color: var(--ebn-accent); }
 .rail .wt-rollup-ebn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; color: var(--wb-fg); }
 .rail .wthd .wt-rollup-ebn .i { width: 11px; height: 11px; color: var(--ebn-accent); }
+
+/* Open asks retain the shared counter geometry and a distinct warm ink. */
+.rail { --rail-ask: #f58634; --rail-ask-glow: rgb(245 134 52 / .25); }
+:root[data-theme="light"] .rail { --rail-ask: #c45100; --rail-ask-glow: transparent; }
+.rail .qbn .i { color: var(--rail-ask); filter: drop-shadow(0 0 2px var(--rail-ask-glow)); }
+.rail .wt-rollup-qbn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--wb-fg); }
+.rail .wthd .wt-rollup-qbn .i { width: 11px; height: 11px; stroke-width: 1.45; color: var(--rail-ask); }

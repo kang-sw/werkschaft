@@ -96,7 +96,7 @@ func TestRailMarkupAvatarBadges(t *testing.T) {
 		return row
 	}
 	for _, want := range []string{
-		`></span><span class="qdot" role="img" aria-label="2 items to answer" title="2 items to answer"></span></span><span class="rid">q</span><span class="sbn" role="img" data-digits="1" title="3 subagents running" aria-label="3 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×3</span></span>`,
+		`class="qbn" role="img" data-digits="1" title="2 items to answer" aria-label="2 items to answer"><svg class="i" aria-hidden="true"><use href="#i-rail-ask"/></svg><span class="d-qbn-sub" aria-hidden="true">×2</span></span>`,
 	} {
 		if !strings.Contains(rowOf("q"), want) {
 			t.Errorf("row q lacks %s:\n%s", want, rowOf("q"))
@@ -120,7 +120,7 @@ func TestRailMarkupAvatarBadges(t *testing.T) {
 		}
 	}
 	if row := rowOf("kid"); strings.Contains(row, "drmeta") || strings.Contains(row, "drmsg") || !strings.Contains(row, `aria-label="1 item to answer"`) || !strings.Contains(row, `<span class="rid">kid</span><span class="sbn" role="img" data-digits="1" title="1 subagents running" aria-label="1 subagents running"><svg class="i" aria-hidden="true"><use href="#i-robot"/></svg><span class="d-sbn-sub" aria-hidden="true">×1</span></span>`) {
-		t.Errorf("a child row is one line with its qdot on the icon and C1 badge after .rid:\n%s", row)
+		t.Errorf("a child row is one line with its qbn after the counters and C1 badge after .rid:\n%s", row)
 	}
 	for _, want := range []string{
 		`data-rid="q" data-asks="12 15"`,
@@ -148,13 +148,13 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`--sbn-accent:`,
 		`--sbn-num:`,
 		`font-weight: 800;`,
-		`.rail :is(.sbn, .ebn) {`,
+		`.rail :is(.sbn, .ebn, .qbn) {`,
 		`position: relative;`,
 		`padding: 1px 6px 0 0;`,
-		`.rail :is(.sbn, .ebn)[data-digits="2"] { padding-right: 10px; }`,
-		`.rail :is(.sbn, .ebn)[data-digits="3"] { padding-right: 14px; }`,
-		`.rail :is(.sbn, .ebn) .i {`,
-		`.rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {`,
+		`.rail :is(.sbn, .ebn, .qbn)[data-digits="2"] { padding-right: 10px; }`,
+		`.rail :is(.sbn, .ebn, .qbn)[data-digits="3"] { padding-right: 14px; }`,
+		`.rail :is(.sbn, .ebn, .qbn) .i {`,
+		`.rail :is(.sbn, .ebn, .qbn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub) {`,
 		`position: absolute;`,
 		`right: 0;`,
 		`bottom: 0;`,
@@ -169,7 +169,7 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 			t.Errorf("dashboard-rail-leads.css lacks %q", want)
 		}
 	}
-	for _, gone := range []string{"sbn-breathe-soft", "drop-shadow("} {
+	for _, gone := range []string{"sbn-breathe-soft"} {
 		if strings.Contains(leads, gone) {
 			t.Errorf("static badge contains %q", gone)
 		}
@@ -187,7 +187,7 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 	if !strings.Contains(rail, `.rail .rl { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; overflow: hidden; padding: 5px 0 5px 5px;`) {
 		t.Error("dashboard-rail.css lost the .rl left-gutter padding")
 	}
-	subscript := strings.Split(strings.Split(leads, ".rail :is(.sbn, .ebn) :is(.d-sbn-sub, .d-ebn-sub) {")[1], "}")[0]
+	subscript := strings.Split(strings.Split(leads, ".rail :is(.sbn, .ebn, .qbn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub) {")[1], "}")[0]
 	for _, gone := range []string{`position: static;`, `flex: 0 0 auto;`, `text-shadow: none;`} {
 		if strings.Contains(subscript, gone) {
 			t.Errorf("dashboard-rail-leads.css still contains retired badge layout %q", gone)

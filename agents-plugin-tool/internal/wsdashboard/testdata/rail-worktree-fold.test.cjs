@@ -53,8 +53,8 @@ test('rollup counts live parents and children, caches builds, and refreshes afte
   a.classList.remove('cur'); rail.wtRollup(f.root); assert.equal(f.wt.classList.contains('wtcur'), false);
   a.children[0].classList.remove('kidorb'); rail.wtRollup(f.root); assert.equal(f.slot.children[1].className, 'wt-rollup-run');
   const first = f.slot.children[0]; rail.wtRollup(f.root); assert.equal(f.slot.children[0], first);
-  for (const kind of ['qdot','attn','approval']) {
-    if (kind === 'qdot') add(b, 'qdot'); if (kind === 'attn') b.classList.add('attn'); if (kind === 'approval') b.setAttribute('data-ap','1');
+  for (const kind of ['qbn','attn','approval']) {
+    if (kind === 'qbn') add(b, 'qbn'); if (kind === 'attn') b.classList.add('attn'); if (kind === 'approval') b.setAttribute('data-ap','1');
     rail.wtRollup(f.root); assert.deepEqual(f.slot.children.map(n => n.className), ['wt-rollup-cnt','wt-rollup-dot']);
     b.children = []; b.classList.remove('attn'); b.removeAttribute('data-ap'); rail.wtRollup(f.root);
   }
@@ -63,7 +63,7 @@ test('rollup counts live parents and children, caches builds, and refreshes afte
   f.wt.classList.remove('wtcol'); add(kids, 'rs'); rail.wtRollup(f.root); assert.equal(f.slot.children[0].textContent,'3'); f.wt.classList.add('wtcol'); rail.wtRollup(f.root); assert.equal(f.slot.children[0].textContent,'4');
   f.wt.classList.add('wtcur'); f.wt.classList.remove('wtcol'); rail.wtRollup(f.root); assert.equal(f.wt.classList.contains('wtcur'), false);
   f.wt.classList.add('wtcol'); rail.wtRollup(f.root);
-  window.wsT = key => key; window.wsTn = (key,n) => key + n; add(b,'qdot'); rail.wtRollup(f.root); assert.equal(f.slot.getAttribute('role'),'img'); assert.equal(f.slot.getAttribute('aria-label'),'js.rail.wt.hidden4'); assert.deepEqual(f.slot.children.map(n => n.className), ['wt-rollup-cnt','wt-rollup-dot','wt-rollup-sbn']);
+  window.wsT = key => key; window.wsTn = (key,n) => key + n; add(b,'qbn'); rail.wtRollup(f.root); assert.equal(f.slot.getAttribute('role'),'img'); assert.equal(f.slot.getAttribute('aria-label'),'js.rail.wt.hidden4'); assert.deepEqual(f.slot.children.map(n => n.className), ['wt-rollup-cnt','wt-rollup-dot','wt-rollup-sbn']);
   delete window.wsT; delete window.wsTn;
 });
 // The shell's pre-paint marks builds the roll-up before i18n loads; a later
@@ -80,4 +80,16 @@ test('rollup labels fill in once translators load after the pre-paint build', ()
   assert.equal(f.slot.children[1].className, 'wt-rollup-run'); assert.equal(f.slot.children[1].title, 'T:js.rail.wt.working');
   const first = f.slot.children[0]; rail.wtRollup(f.root); assert.equal(f.slot.children[0], first);
   delete window.wsT; delete window.wsTn;
+});
+
+test('open ask rollup refreshes the count when holds change without new IDs', () => {
+  const f = fixture(), row = add(f.box, 'rs'), q = add(row, 'qbn'), sub = add(q, 'd-qbn-sub');
+  sub.textContent = '×12';
+  const svg = add(q, ''); svg.tag = 'svg';
+  f.wt.classList.add('wtcol'); rail.wtRollup(f.root);
+  assert.equal(f.slot.querySelector('.wt-rollup-qbn').textContent, '×12');
+  sub.textContent = '×1'; rail.wtRollup(f.root);
+  assert.equal(f.slot.querySelector('.wt-rollup-qbn').textContent, '×1');
+  row.children = []; rail.wtRollup(f.root);
+  assert.equal(f.slot.querySelector('.wt-rollup-qbn'), null);
 });

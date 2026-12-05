@@ -294,9 +294,6 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .rs.cur { --rs-ground: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
 .rail .hstar { position: absolute; z-index: 2; left: -4px; bottom: -4px; width: 10px; height: 10px; color: var(--star); cursor: default; }
 .rail .hstar .i { width: 10px; height: 10px; fill: currentColor; stroke: var(--rs-ground); stroke-width: 4.5; stroke-linejoin: round; paint-order: stroke; }
-.rail .qdot { position: absolute; z-index: 2; top: -3px; left: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--ring-perm); box-shadow: 0 0 0 1.5px var(--wb-card); }
-.rail .rs:hover .qdot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); }
-.rail .rs.cur .qdot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
 /* Static unread wash and ring preserve attention without idle animation. */
 .rail .rs.attn::before {
   content: ""; position: absolute; inset: 0; border-radius: 6px; pointer-events: none;

@@ -970,7 +970,7 @@
       Array.prototype.forEach.call(box ? box.children : [], function (child) {
         if (hasClass(child, "rkids")) rows = rows.concat(rowsIn(child));
       });
-      var attn = false, working = false, sub = 0, exec = 0, cur = false, svg = null, execSVG = null;
+      var attn = false, working = false, sub = 0, exec = 0, cur = false, svg = null, execSVG = null, asks = 0, askSVG = null;
       // Listed runner descendants are already included in their ancestor badge.
       var covered = new Set();
       rows.forEach(function (row) {
@@ -978,9 +978,12 @@
         if (badge) (badge.getAttribute("data-exec-descendants") || "").split(/\s+/).forEach(function (id) { if (id) covered.add(id); });
       });
       rows.forEach(function (row) {
-        attn = attn || !!row.querySelector(".qdot") || hasClass(row, "attn") || row.hasAttribute("data-ap");
+        attn = attn || !!row.querySelector(".qbn") || hasClass(row, "attn") || row.hasAttribute("data-ap");
         working = working || !!row.querySelector(".hbr");
         cur = cur || hasClass(row, "cur");
+        var q = row.querySelector(".qbn .d-qbn-sub");
+        asks += q ? parseInt(q.textContent.replace(/[^0-9]/g, ""), 10) || 0 : 0;
+        if (!askSVG) askSVG = row.querySelector(".qbn svg");
         var n = row.querySelector(".sbn .d-sbn-sub");
         sub += n ? parseInt(n.textContent.replace(/[^0-9]/g, ""), 10) || 0 : 0;
         if (!svg) svg = row.querySelector(".sbn svg");
@@ -994,7 +997,7 @@
       // The shell's pre-paint marks runs before i18n loads; translator
       // readiness is part of the cache key so labels fill in once it does.
       var i18n = (typeof window.wsT === "function" ? "t" : "") + (typeof window.wsTn === "function" ? "n" : "");
-      var sig = [rows.length, attn, working, sub, exec, i18n].join("|");
+      var sig = [rows.length, attn, working, sub, exec, asks, i18n].join("|");
       if (slot.getAttribute("data-sig") === sig) return;
       var doc = slot.ownerDocument;
       slot.textContent = "";
@@ -1023,6 +1026,12 @@
         if (execSVG) execBadge.appendChild(execSVG.cloneNode(true));
         execBadge.appendChild(doc.createTextNode("×" + exec));
         if (typeof window.wsT === "function") execBadge.title = window.wsT("js.rail.exec.count", exec);
+      }
+      if (asks > 0) {
+        var askBadge = add("span", "wt-rollup-qbn");
+        if (askSVG) askBadge.appendChild(askSVG.cloneNode(true));
+        askBadge.appendChild(doc.createTextNode("×" + asks));
+        if (typeof window.wsTn === "function") askBadge.title = window.wsTn("js.rail.questions", asks);
       }
       if (typeof window.wsTn === "function") {
         var label = window.wsTn("js.rail.wt.hidden", rows.length);

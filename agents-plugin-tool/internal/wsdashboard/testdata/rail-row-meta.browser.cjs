@@ -70,10 +70,25 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       assert.equal(await page.locator(row('dotrow') + ' .sbn .d-sbn-sub').textContent(), '×12', scheme + ': ×12 subagent count');
       assert.equal(await page.locator(row('dotrow') + ' .sbn use').getAttribute('href'), '#i-robot', scheme + ': robot sprite icon');
       assert.equal(await page.locator(row('plainrow') + ' .sbn').count(), 0, scheme + ': no subagent icon at zero');
-      // The question dot carries its count to a reader.
-      assert.equal(await page.locator(row('metaparent') + ' .qdot').getAttribute('aria-label'), '2 items to answer', scheme + ': dot label');
-      assert.equal(await page.locator(row('kidone') + ' .qdot').getAttribute('aria-label'), '1 item to answer', scheme + ': child dot label');
-      assert.equal(await page.locator(row('plainrow') + ' .qdot').count(), 0, scheme + ': no dot without questions');
+      // Open asks share the counter geometry and remain visible in narrow rails.
+      assert.equal(await page.locator(row('metaparent') + ' .qbn').getAttribute('aria-label'), '2 items to answer', scheme + ': ask count label');
+      assert.equal(await page.locator(row('kidone') + ' .qbn').getAttribute('aria-label'), '1 item to answer', scheme + ': child ask count label');
+      assert.equal(await page.locator(row('plainrow') + ' .qbn').count(), 0, scheme + ': no badge without questions');
+      assert.equal(await page.locator(row('metaparent') + ' .qbn .d-qbn-sub').textContent(), '×2');
+      assert.equal(await page.locator(row('metaparent') + ' .qbn use').getAttribute('href'), '#i-rail-ask');
+      const askStyle = await page.locator(row('metaparent') + ' .qbn .i').evaluate(e => {
+        const s = getComputedStyle(e); return [s.width, s.height, s.strokeWidth, s.color];
+      });
+      assert.deepEqual(askStyle.slice(0, 3), ['13px', '13px', '1.45px']);
+      assert.equal(askStyle[3], scheme === 'light' ? 'rgb(196, 81, 0)' : 'rgb(245, 134, 52)');
+
+      const aligned = await page.locator(row('agentsrow')).evaluate(rs =>
+        ['.sbn', '.ebn', '.qbn'].map(sel => {
+          const e = rs.querySelector(sel), i = e.querySelector('.i'), r = e.getBoundingClientRect();
+          return [r.top, r.height, getComputedStyle(i).width, getComputedStyle(i).strokeWidth];
+        }));
+      assert.deepEqual(aligned[0], aligned[1]);
+      assert.deepEqual(aligned[1], aligned[2]);
       // .hiw-to-.rid gap stays 5px without overlaid .sbn expanding horizontal space.
       const gap = id => page.locator(row(id)).evaluate(r => r.querySelector('.rid').getBoundingClientRect().left - r.querySelector('.hb').getBoundingClientRect().right);
       assert.equal(await gap('plainrow'), 5, scheme + ': no-count gap matches the mockup');
@@ -189,7 +204,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         await page.evaluate(w => document.documentElement.style.setProperty('--rail-w', w + 'px'), railW);
         await page.mouse.move(1660, 990);
         await page.evaluate(() => document.activeElement && document.activeElement.blur());
-        // Check unclipped .qdot, .hstar, .remote-dot, .ract collapse & offset, Priority 1 items, and resting 28px / zero hover reservation.
+        // Check unclipped .qbn, .hstar, .remote-dot, .ract collapse & offset, Priority 1 items, and resting 28px / zero hover reservation.
         const restMetrics = await page.evaluate(() => {
           const rl = document.getElementById('rlist');
           const inspectRow = (id) => {
@@ -259,7 +274,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
               subRect: sbn ? sbn.querySelector('.d-sbn-sub').getBoundingClientRect().toJSON() : null,
               s1Rect: { left: s1r.left, top: s1r.top, right: s1r.right, bottom: s1r.bottom },
               hiwRect: hiw.getBoundingClientRect().toJSON(),
-              qdot: badgeBox('.qdot'),
+              qbn: badgeBox('.qbn'),
               hstar: badgeBox('.hstar'),
               remoteDot: badgeBox('.remote-dot'),
             };
@@ -362,13 +377,13 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         assert.ok(focusReply.rhoverDisp === 'inline-flex' || focusReply.rhoverDisp === 'flex', `${scheme}@${railW}px actreply: :focus-within shows .d-rhover`);
         assert.ok(Math.abs(focusReply.s1H - restMetrics.actreply.s1H) <= 0.1, `${scheme}@${railW}px actreply: :focus-within keeps 28px height (${restMetrics.actreply.s1H} -> ${focusReply.s1H})`);
         await page.evaluate(() => document.activeElement && document.activeElement.blur());
-        // Unclipped .qdot, .hstar, .remote-dot in metaparent (and .remote-dot color check).
+        // Unclipped .qbn, .hstar, .remote-dot in metaparent (and .remote-dot color check).
         const mp = restMetrics.metaparent;
-        assert.ok(mp.qdot && mp.qdot.w > 0 && mp.qdot.h > 0, `${scheme}@${railW}px: .qdot visible`);
+        assert.ok(mp.qbn && mp.qbn.w > 0 && mp.qbn.h > 0, `${scheme}@${railW}px: .qbn visible`);
         assert.ok(mp.hstar && mp.hstar.w > 0 && mp.hstar.h > 0, `${scheme}@${railW}px: .hstar visible`);
         assert.ok(mp.remoteDot && mp.remoteDot.w >= 6.5 && mp.remoteDot.h >= 6.5, `${scheme}@${railW}px: .remote-dot visible`);
         assert.equal(mp.remoteDot.bg, expectedRemoteRgb, `${scheme}@${railW}px: .remote-dot color`);
-        for (const [bname, b] of [['qdot', mp.qdot], ['hstar', mp.hstar], ['remote-dot', mp.remoteDot]]) {
+        for (const [bname, b] of [['qbn', mp.qbn], ['hstar', mp.hstar], ['remote-dot', mp.remoteDot]]) {
           assert.ok(
             b.left >= mp.rlRect.left - 0.5 && b.top >= mp.rlRect.top - 0.5 && b.right <= mp.rlRect.right + 0.5 && b.bottom <= mp.rlRect.bottom + 0.5,
             `${scheme}@${railW}px: .${bname} unclipped within .rl (${JSON.stringify(b)} vs ${JSON.stringify(mp.rlRect)})`
@@ -432,13 +447,16 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
         const hoverAgents = await page.locator(row('agentsrow')).evaluate(rs => ({
           s1W: rs.querySelector('.s1').getBoundingClientRect().width,
           sbnDisplay: getComputedStyle(rs.querySelector('.sbn')).display,
+          qbnDisplay: getComputedStyle(rs.querySelector('.qbn')).display,
         }));
+        assert.ok(['inline-flex', 'flex'].includes(hoverAgents.qbnDisplay), scheme + ': asks visible on hover at ' + railW);
         if (railW <= 200) {
           assert.ok(hoverAgents.s1W <= 186, `${scheme}@${railW}px: .s1 width (${hoverAgents.s1W}) <= 186px`);
           assert.equal(hoverAgents.sbnDisplay, 'none', `${scheme}@${railW}px: narrow hover hides .sbn`);
           await page.mouse.move(1660, 990);
           await page.locator(row('agentsrow') + ' .rl').focus();
           const focusSbn = await page.locator(row('agentsrow') + ' .sbn').evaluate(e => getComputedStyle(e).display);
+          assert.equal(await page.locator(row('agentsrow') + ' .qbn').evaluate(e => getComputedStyle(e).display !== 'none'), true);
           assert.equal(focusSbn, 'none', `${scheme}@${railW}px: narrow :focus-within hides .sbn`);
         } else if (railW >= 260) {
           assert.ok(hoverAgents.s1W > 186, `${scheme}@${railW}px: .s1 width (${hoverAgents.s1W}) > 186px`);
@@ -521,7 +539,7 @@ const row = id => `#r-rail .rs[data-rid="${id}"]`;
       await ctx.close();
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: rail rows carry the subagent count and question dot on the icon, the toggle on the second line, one-line children');
+    console.log('PASS: rail rows carry the subagent count and open-ask counter, the toggle on the second line, one-line children');
   } finally {
     await browser.close();
   }
