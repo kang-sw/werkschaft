@@ -66,6 +66,23 @@ const SIZE_KEY = 'ws.companion.messenger.size';
     };
     await openMessenger();
     let frame = await brainFrame();
+    const previousWidth = await page.locator("#companion-messenger").evaluate(el => { const width = el.style.width; el.style.width = "300px"; return width; });
+    for (const [process, canControl] of [[false, true], [true, true], [true, false]]) {
+      await frame.evaluate(({ process, canControl }) => parent.postMessage({ wsCompanionCompact: "agent-state", rid: location.pathname.split("/").pop(), status: "idle", process, running: false, canControl }, location.origin), { process, canControl });
+      await page.waitForFunction(({ process, canControl }) => {
+        const b = document.querySelector('[data-action="stop-brain"]');
+        return b.hidden === !canControl && (!canControl || b.disabled === !process);
+      }, { process, canControl });
+      const overflow = await page.locator('.ws-cm-header').evaluate(el => el.scrollWidth - el.clientWidth);
+      assert.ok(overflow <= 1, '300px header overflow: ' + overflow);
+      if (!process) {
+        const b = page.locator('[data-action="stop-brain"]');
+        assert.equal(await b.getAttribute('title'), 'Process stopped (asleep)');
+        assert.equal(await b.getAttribute('aria-label'), 'Process stopped (asleep)');
+      }
+    }
+
+    await page.locator("#companion-messenger").evaluate((el, width) => { el.style.width = width; }, previousWidth);
     await page.waitForTimeout(500);
 
     const popBox = () => page.locator('#companion-messenger').boundingBox();

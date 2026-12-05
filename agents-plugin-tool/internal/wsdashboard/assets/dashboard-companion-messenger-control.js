@@ -243,12 +243,16 @@
       }
       [
         [S.brainInterruptBtn, st?.running],
-        [S.brainStopBtn, st?.canControl && st?.process],
+        [S.brainStopBtn, st?.canControl],
         [S.brainCloseBtn, st?.canControl]
       ].forEach(([btn, allowed]) => {
         if (!btn) return;
         btn.hidden = !visible || gone || !allowed;
-        btn.disabled = !!S.brainActionBusy;
+        btn.disabled = !!S.brainActionBusy || (btn === S.brainStopBtn && !st?.process);
+        if (btn === S.brainStopBtn) {
+          btn.title = st?.process ? t("js.companion.messenger.stop_process", "Stop process") : t("js.companion.messenger.process_stopped_asleep", "Process stopped (asleep)");
+          btn.setAttribute("aria-label", btn.title);
+        }
       });
       if (!visible || gone) clearCloseArm();
       if (S.brainActionErrorEl) {

@@ -6602,5 +6602,7 @@
   "wt.cleanup": "Запросить очистку",
   "wt.cleanup.noadapter": "у этой сессии нет активного адаптера хоста для запроса",
   "wt.cleanup.title": "попросить сессию очистить неиспользуемые рабочие деревья",
-  "wt.title": "Рабочие деревья"
+  "wt.title": "Рабочие деревья",
+  "js.companion.messenger.process_stopped_asleep": "Процесс остановлен (спящий режим)",
+  "js.companion.rig_studio.author.process_stopped_asleep": "Процесс остановлен (спящий режим)"
 }

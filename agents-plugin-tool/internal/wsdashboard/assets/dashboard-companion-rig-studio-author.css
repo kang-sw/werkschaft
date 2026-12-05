@@ -260,3 +260,6 @@
 .rsa-sim-log-ok { color: var(--rs-ok); }
 .rsa-sim-details { border-radius: var(--rs-radius-sm); background: var(--rs-well); padding: 6px 8px; }
 .rsa-sim-details summary { cursor: pointer; font: 600 11px/1.3 var(--rs-sans); color: var(--rs-fg2); }
+
+.rsa-process-stop { background: var(--rs-muted); color: var(--wb-warn); }
+.rsa-process-stop:disabled { color: var(--rs-muted-fg); opacity: .65; }

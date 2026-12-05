@@ -125,6 +125,11 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       for (const [button, visible] of [[interruptButton, view.showInterrupt], [stopButton, view.showStop], [closeButton, view.showClose]] as const) {
         if (button) { button.hidden = !visible; button.disabled = view.disabled; }
       }
+      if (stopButton) {
+        stopButton.disabled = view.stopDisabled;
+        const label = studioText(view.stopDisabled && !view.disabled ? "js.companion.rig_studio.author.process_stopped_asleep" : "js.companion.rig_studio.author.stop_process");
+        stopButton.title = label; stopButton.setAttribute("aria-label", label);
+      }
       if (closeButton) {
         closeButton.classList.toggle("is-armed", view.armed);
         const label = studioText(view.armed ? "js.companion.rig_studio.author.close_armed" : "js.companion.rig_studio.author.close_session");

@@ -6602,5 +6602,7 @@
   "wt.cleanup": "Demander le nettoyage",
   "wt.cleanup.noadapter": "cette session n'a pas d'adaptateur d'hôte actif à solliciter",
   "wt.cleanup.title": "demander à la session de nettoyer les worktrees inutilisés",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.companion.messenger.process_stopped_asleep": "Processus arrêté (en veille)",
+  "js.companion.rig_studio.author.process_stopped_asleep": "Processus arrêté (en veille)"
 }
