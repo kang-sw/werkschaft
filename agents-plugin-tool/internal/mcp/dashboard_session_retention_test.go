@@ -12,7 +12,7 @@ func TestSessionRetentionSetting(t *testing.T) {
 	for _, pkg := range dashboardPackages {
 		declared := loadDeclaredConfig(pkg.own + ";" + pkg.dashboard)
 		key, ok := declared.lookup("dashboard.session_retention_days")
-		if !ok || key.Type != "integer" || key.DefaultValue != int64(30) || key.DefaultScope != wsconfig.ScopeGlobal {
+		if !ok || key.Type != "integer" || key.DefaultValue != int64(180) || key.DefaultScope != wsconfig.ScopeGlobal {
 			t.Fatalf("setting = %+v, declared %v", key, ok)
 		}
 		if _, err := key.parse("0"); err == nil {

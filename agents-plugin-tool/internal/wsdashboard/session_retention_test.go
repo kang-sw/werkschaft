@@ -11,15 +11,16 @@ import (
 )
 
 func TestSessionRetentionPruneAndRail(t *testing.T) {
-	if RegistryRetention != 30*24*time.Hour {
+	if RegistryRetention != 180*24*time.Hour {
 		t.Fatalf("default retention = %s", RegistryRetention)
 	}
-	for _, days := range []int{5, 30, 45} {
-		for _, requested := range []int{0, 7, 60} {
+	defaultDays := int(RegistryRetention / (24 * time.Hour))
+	for _, days := range []int{5, defaultDays, 365} {
+		for _, requested := range []int{0, 7, defaultDays} {
 			t.Run(fmt.Sprintf("policy%d/request%d", days, requested), func(t *testing.T) {
 				reads := 0
 				opts := DaemonOptions{Dir: t.TempDir(), Home: t.TempDir()}
-				if days != 30 {
+				if days != defaultDays {
 					opts.Config = &ConfigBackend{LoadSessionRetention: func() time.Duration { reads++; return time.Duration(days) * 24 * time.Hour }}
 				}
 				d, err := StartDaemon(opts)
@@ -28,13 +29,13 @@ func TestSessionRetentionPruneAndRail(t *testing.T) {
 				}
 				t.Cleanup(func() { d.Close() })
 				now := time.Now()
-				for _, age := range []int{10, 31, 46} {
+				for _, age := range []int{10, 31, 46, 181, 366} {
 					reg := Registration{ReplyID: fmt.Sprintf("ended%03d", age), Project: "/tmp/p", EndedAt: stampFor(now.Add(-time.Duration(age) * 24 * time.Hour))}
 					if err := WriteRegistration(d.dir, reg); err != nil {
 						t.Fatal(err)
 					}
 				}
-				// Omitted, old-client 7-day and longer requests all respect the floor.
+				// Omitted, old-client 7-day, and default-retention requests all respect the floor.
 				body := `{}`
 				if requested > 0 {
 					body = fmt.Sprintf(`{"retention_ns":%d}`, time.Duration(requested)*24*time.Hour)
@@ -47,7 +48,7 @@ func TestSessionRetentionPruneAndRail(t *testing.T) {
 				if res.Code != http.StatusOK {
 					t.Fatalf("prune status %d: %s", res.Code, res.Body.String())
 				}
-				for _, age := range []int{10, 31, 46} {
+				for _, age := range []int{10, 31, 46, 181, 366} {
 					_, err := os.Stat(SessionDir(d.dir, fmt.Sprintf("ended%03d", age)))
 					if (age > max(days, requested)) != os.IsNotExist(err) {
 						t.Errorf("age %d: stat %v (retention %d)", age, err, days)
@@ -59,20 +60,20 @@ func TestSessionRetentionPruneAndRail(t *testing.T) {
 					t.Fatalf("deadline %d, want %d", row.DeleteAt, want)
 				}
 				// Re-seed and exercise the hourly policy independently of client input.
-				for _, age := range []int{10, 31, 46} {
+				for _, age := range []int{10, 31, 46, 181, 366} {
 					reg := Registration{ReplyID: fmt.Sprintf("hourly%03d", age), Project: "/tmp/p", EndedAt: stampFor(now.Add(-time.Duration(age) * 24 * time.Hour))}
 					if err := WriteRegistration(d.dir, reg); err != nil {
 						t.Fatal(err)
 					}
 				}
 				d.pruneSessionsTick(now)
-				for _, age := range []int{10, 31, 46} {
+				for _, age := range []int{10, 31, 46, 181, 366} {
 					_, err := os.Stat(SessionDir(d.dir, fmt.Sprintf("hourly%03d", age)))
 					if (age > days) != os.IsNotExist(err) {
 						t.Errorf("hourly age %d: stat %v (retention %d)", age, err, days)
 					}
 				}
-				if days != 30 && reads != 1 {
+				if days != defaultDays && reads != 1 {
 					t.Fatalf("retention config read %d times, want startup only", reads)
 				}
 			})
