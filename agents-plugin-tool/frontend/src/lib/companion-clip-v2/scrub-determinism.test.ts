@@ -50,9 +50,9 @@ function createRig() {
   };
   const mixer = createMixer(host);
   return {
-    eval(playback: ReturnType<typeof createPlayback>, total: number, dt?: number): Snapshot {
-      if (dt === undefined) mixer.frame(playback.eval(total, host, { scrub: true }).sources, { total, dt: 0, scrub: true });
-      else mixer.frame(playback.eval(total, host).sources, { total, dt });
+    eval(playback: ReturnType<typeof createPlayback>, total: number, dt?: number, release?: number): Snapshot {
+      if (dt === undefined) mixer.frame(playback.eval(total, host, { scrub: true, release }).sources, { total, dt: 0, scrub: true });
+      else mixer.frame(playback.eval(total, host, { release }).sources, { total, dt });
       return { hand: [...hand.point], handRot: [...hand.rotation], phone: [...phone.position], phoneRot: [...phone.rotation], look: [...look] };
     },
   };
@@ -146,8 +146,11 @@ test("phone_check: live playback keeps the carried phone stable through its tap 
   rig.eval(playback, 0, 1e-3);
   const keyboard = rig.eval(playback, 0.15, 0.15);
   const carried = rig.eval(playback, 1.15, 1);
-  const throughPutdown = rig.eval(playback, 2.9, 1.75);
+  // Release the loop at 1.15 so the final sample traverses putdown and ik_off;
+  // without this option, 2.9 wraps back into the [1.15, 2.5] loop.
+  const throughPutdown = rig.eval(playback, 2.9, 1.75, 1.15);
   assert.notDeepEqual(keyboard.phone, [9, 9, 9]);
   assert.notDeepEqual(carried.phone, keyboard.phone);
-  assert.deepEqual(throughPutdown.phone, carried.phone);
+  assert.deepEqual(throughPutdown.hand, [0, 0, 0]);
+  assert.deepEqual(throughPutdown.phone, keyboard.phone);
 });
