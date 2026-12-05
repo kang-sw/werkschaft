@@ -36,6 +36,7 @@ assert(listener.includes('e.detail.removed'));
       ${fn('topicNotes')}
       ${fn('syncBoardNote')}
       ${fn('wbTopicTarget')}
+      ${source.match(/  var chipNavigation = new WeakMap\(\);/)[0]}
       ${fn('answerNav')}
       ${fn('answerCapsule')}
       ${fn('topicNoteCapsule')}
