@@ -39,12 +39,13 @@ function meterMarkup({ cur, soft, hard, native, cache }) {
   return `<div class="sb sb-top"><div class="sb-ctx${cls ? ' ' + cls : ''}" tabindex="0" role="meter" aria-label="context usage" aria-valuemin="0" aria-valuemax="100"${unknown ? '' : ` aria-valuenow="${Math.min(100, Math.max(0, pct))}"`}><span class="sb-pct">${unknown ? '?' : pct + '%'}</span><div class="sb-bar-wrap">${floatHtml}<div class="sb-bar" aria-hidden="true"><i class="fill" style="width: ${fillW}%"></i>${pSoft ? `<u class="m-soft" style="left: ${pSoft}%"></u>` : ''}</div></div><span class="sb-tok">${unknown ? '? / ' + fmtTok(denom) : cur.toLocaleString('en-US') + ' / ' + fmtTok(denom)}${natHtml}</span>${cacheHtml}</div><div class="ctx-tip" role="tooltip"><div class="ctx-tip-grid"><span>Current</span><span>${unknown ? 'Unknown' : cur.toLocaleString('en-US')}</span>${soft ? `<span>Soft advisory</span><span>${fmtTok(soft)}</span>` : ''}${m1 ? `<span>Nudge 1/3</span><span>${fmtTok(m1)}</span><span>Nudge 2/3</span><span>${fmtTok(m2)}</span>` : ''}${hard ? `<span>Hard compact</span><span>${fmtTok(hard)}</span>` : ''}<span>Native window</span><span>${fmtTok(native || denom)}</span></div></div></div>`;
 }
 
-function pillsMarkup({ model, effort, isChild, canEdit }) {
-  const tailIcon = isChild ? '<svg class="i li lock" aria-hidden="true"><use href="#l-lock"/></svg>' : '<svg class="i li chev" aria-hidden="true"><use href="#l-chevron-down"/></svg>';
-  const dis = !canEdit ? ' disabled' : '';
-  const mTip = isChild ? EN_TABLE['js.lead.controls.child'] : (!canEdit ? EN_TABLE['js.lead.controls.host'] : EN_TABLE['js.lead.controls.model']);
-  const eTip = isChild ? EN_TABLE['js.lead.controls.child'] : (!canEdit ? EN_TABLE['js.lead.controls.host'] : EN_TABLE['js.lead.controls.effort']);
-  return `<div class="fpills" id="composer-pills"><div class="fpill-wrap"><button type="button" class="fpill" data-pop="model" aria-haspopup="listbox" aria-expanded="false"${dis} title="${mTip}"><svg class="i li ico" aria-hidden="true"><use href="#l-cpu"/></svg><span class="pv">${model || 'default'}</span>${tailIcon}</button></div><div class="fpill-wrap"><button type="button" class="fpill" data-pop="effort" aria-haspopup="listbox" aria-expanded="false"${dis} title="${eTip}"><svg class="i li ico" aria-hidden="true"><use href="#l-gauge"/></svg><span class="pv">${effort || 'default'}</span>${tailIcon}</button></div></div>`;
+function pillsMarkup({ harness = 'claude', model, effort, isChild, canEdit }) {
+  const tail = isChild ? 'lock' : 'chevron-down';
+  const tip = EN_TABLE[isChild ? 'js.lead.controls.child' : !canEdit ? 'js.lead.controls.host' : 'js.lmenu.hero.model'];
+  return '<button type="button" class="harness-trigger" id="composer-harness" aria-haspopup="dialog" aria-expanded="false"' +
+    (!canEdit ? ' disabled' : '') + ' title="' + tip + '"><span class="hud-emblem" data-h="' + harness + '">' +
+    harness.slice(0, 1) + '</span><span class="harness-value">' + (model || 'default') + ' · ' + (effort || 'default') +
+    '</span><svg class="i li ' + (isChild ? 'lock' : 'chev') + '"><use href="#l-' + tail + '"/></svg></button>';
 }
 
 function assetBundle() {

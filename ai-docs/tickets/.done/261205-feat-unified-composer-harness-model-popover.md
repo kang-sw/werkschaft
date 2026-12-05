@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a5afa2cf94d4a473
 sage-review-completeness-reviewed: a5afa2cf94d4a473
+completed: 2026-12-06
 ---
 
 # Unified Harness / Model / Effort Popover for Every Composer (Reusing the Session Hero Card)
@@ -459,6 +460,45 @@ retirement.
   card (same header, pills, model field, effort track, footer), dark and
   light.
 
+### Result (967e31b3) - 2026-12-06
+
+- Landed the adapter-driven hero, shared stylesheet/body portal, single hosted
+  composer trigger, rail adapter, busy confirmation gate and effort contract.
+  Removed the split composer picker, duplicate compact emblem and unused icons.
+- Verification: harness/compact/approval Node cases passed (68 cases in the
+  combined run); compact-agent relay passed separately (9 cases). The portal
+  Chromium fixture passed Main 1280x800, Compact 360x640 and Companion iframe
+  320x640, including actual wire requests, focus, scrolling, role gates and
+  zero real-DOM mutations on an unchanged redraw. The existing composer and
+  Companion Chromium fixtures and affected Go source/fragment/band checks
+  passed within the focused race run; its sole failure was live-polish's
+  unrelated wbonly toggle, reproduced at exact fork base.
+- Compared /private/tmp/harness-popover-shots/comparison-dark.png and
+  comparison-light.png vs
+  ai-docs/assets/mockups/261201/rail-context-menu-redesign/index.html:
+  match in header, pills, stacked model/effort fields, reset and footer.
+  The reference is dark-only; light uses the project's canonical light tokens.
+  Choices, text language and the added default effort stop differ as designed.
+- Full race command attempted: i18n passed; dashboard has exact-base failures
+  in the missing folder-plus icon, companion gesture catalogs and obsolete
+  send-wiring assertion, then a 10-minute timeout in whiteboard sanitization.
+  The unrelated warm-session loading/compact assertion also reproduces at
+  the exact base. These baseline findings remain for the parent.
+- Decisions: retained template name composerpills to preserve render callers;
+  fragment slot now targets composer-harness. Added missing fixture siblings
+  rather than production defensive guards. T0 routes/payloads remain unchanged.
+- Independent review and Windows vet cover both phases after Phase 2.
+- omitted: none from Phase 1 implementation; full-suite green is blocked by
+  the baseline findings above.
+
+#### Edition (7ccdf0f0) - 2026-12-06
+
+- Kept unavailable hosted sources' model/effort controls disabled; the shared
+  portal uses an explicit fixed-width placement option while other floating
+  layers retain their anchor sizing. Added actual Shift-Tab-out, resize and
+  own-scroll coverage. Fixture extraction now names its source modules rather
+  than depending on a removed comment.
+
 ### Phase 2: Tracker adapter and retirement of the Tracker selector
 
 Depends on Phase 1's adapter card and popover host. Deliver decisions (2514)
@@ -498,3 +538,69 @@ and (2515):
   hero capture.
 - `go test -race -count=1 ./internal/wsdashboard/... ./internal/wsi18n/...`
   and `GOOS=windows go vet ./...` pass.
+
+
+### Result (7ccdf0f0) - 2026-12-06
+
+- Landed the Tracker adapter and shared popover on both toolbar buttons.
+  Same-harness picks retain field-only select requests; another harness with
+  a conversation stages a replacement warning and commits once, while an
+  empty conversation applies the harness immediately. Unavailable entries
+  remain disabled, effort support follows the selected model, and requests
+  disable the card until completion.
+- Moved supHarness beside supChoices; deleted dashboard-selection.js and its
+  asset entry, the compact-composer pop option/node/styles and retired Tracker
+  selector/knob CSS. Removed all retired keys in all 11 locales, including
+  js.sup.chip.tip discovered by the unused-key audit. New-session effort and
+  permission controls retain their independent implementations.
+- Verification: 87 selected Node cases passed across the hosted and Tracker
+  adapters, compact composer, approval/agent state, rail/permission controls
+  and session-switch fixtures. The independently reproduced baseline
+  resetSession loading assertion was excluded using --test-skip-pattern.
+  After extracting the oversized permission fixture, its suite passed again.
+  All touched authored JS/CJS/CSS/Go modules are below 40,960 bytes.
+- Focused dashboard race tests passed for asset assembly, session fragments,
+  frame/page bands, sline and support chat. Full wsi18n race tests passed:
+  go test -race -count=1 ./internal/wsi18n/.... Windows cross-vet passed:
+  GOOS=windows go vet ./.... Package-asset generation passed.
+- Five affected Chromium wrappers passed together under the race run:
+  TestHarnessPopoverBrowser, TestTrackerHarnessPopoverBrowser,
+  TestComposerControlsAndMeterBrowser, TestCompanionMessengerPolishBrowser
+  and TestCompactComposerBrowser. The shared portal covers Main 1280x800,
+  Compact 360x640 and Companion iframe 320x640 with cold choices, requests,
+  narrow placement/model scrolling, nested Escape, outside/Tab focus,
+  resize and unchanged-redraw mutation checks. Tracker covers its narrow
+  drawer, both anchors, unavailable pills and conversation replacement.
+- Compared /private/tmp/harness-popover-shots/tracker-comparison-dark.png
+  and tracker-comparison-light.png vs the rail-dark.png and rail-light.png
+  captures in that directory: match in shared card structure and styling.
+  Phase 1's reference comparison remains valid; the approved mockup itself
+  has only a dark palette.
+- Independent code-review-lite: clean, no actionable Critical or Important
+  findings, exact range 25bec9327ea333358f767b38d9e2929519fd5698..
+  7ccdf0f07a19801e0be1da3ba5b680e8e1335db6. Full report:
+  /Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5bc9667/review-paths/5016d6c2-01-findings.md.
+  The read-only reviewer inspected contracts and tests but could not execute
+  Node through its allowlist; no second review was allocated.
+- Final hygiene: changed files are LF-only; zero added time.Sleep calls;
+  agents-plugin-tool/go.mod remains go 1.23.0; git diff --check passes.
+  Removed temporary frontend/node_modules and all 30 untracked generated
+  .mjs bundles, preserving tracked assets.
+- Unresolved baseline findings: the full dashboard race suite is not green.
+  TestLucideIconsAreVendoredWithTheirLicense (folder-plus),
+  TestCompanionClickOnlyGesturesNeverDirected,
+  TestCompanionPackForRendererAndPersona and
+  TestConversationSendRearmsBottomFollow fail unchanged at the exact fork
+  base; the full run also timed out in whiteboard sanitization.
+  TestConvUXRestyleLivePolishBrowser's wbonly toggle and the warm-session
+  loading/compact assertion reproduce at that base too. Full-base export:
+  /private/tmp/composer-base-go; earlier warm-session reproduction:
+  /var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/composer-baseline-9p8mcyk5.
+  The legacy dashboard.tmpl remains 169,907 bytes (170,633 at the fork),
+  so the strict source-size check has this pre-existing template exception.
+- Decisions: retained existing T0 wire contracts; split legacy test fixture
+  support into sibling files to meet the source-module size limit. No
+  unrelated baseline behavior was changed to obtain a passing run.
+- omitted: full-suite green is unavailable due to the baseline findings;
+  independent reviewer execution/screenshot comparison was unavailable;
+  push, merge and worktree release were excluded by the task.

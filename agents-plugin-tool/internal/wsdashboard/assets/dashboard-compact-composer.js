@@ -223,12 +223,12 @@
   }
 
   // create builds one composer. o: { rootClass, wellClass, inputClass, sendClass,
-  // placeholder, label, toolbar:{mic,harness,model,effort,ctx,stop,agents,pop},
+  // placeholder, label, toolbar:{mic,harness,model,effort,ctx,stop,agents},
   // measure(text,font), raf(fn), onSend, onStop, onMic, onPick(kind), onCtx,
   // onAgents, isBusy(inst), onFollowUp(inst), onSteer(inst) }.
   function create(doc, o) {
     o = o || {};
-    var tb = { mic: true, harness: true, model: true, effort: true, ctx: true, stop: false, agents: false, pop: false };
+    var tb = { mic: true, harness: true, model: true, effort: true, ctx: true, stop: false, agents: false };
     Object.keys(o.toolbar || {}).forEach(function (k) { tb[k] = !!o.toolbar[k]; });
     var win = doc.defaultView || global;
     var st = { harness: "", model: "", effort: "", pct: undefined, running: false, sub: 0, deep: 0, sending: false, w: -1, lastKey: "" };
@@ -332,16 +332,8 @@
       ag.append(agb, agPop);
     }
 
-    var pop = null;
-    if (tb.pop) {
-      pop = inst.pop = mk(doc, "div", "cc-pop");
-      pop.hidden = true;
-      pop.setAttribute("role", "dialog");
-      pop.setAttribute("aria-label", tr("js.sup.chip.tip", "Harness, model, and effort"));
-    }
     el.append(badges);
     el.append(row, bar);
-    if (pop) el.append(pop);
 
     function on(node, type, fn) {
       if (!node || !node.addEventListener) return;
@@ -438,7 +430,6 @@
     inst.setPickerOpen = function (open) {
       open = !!open;
       [hb, mb].forEach(function (b) { b.setAttribute("aria-expanded", String(open)); });
-      if (pop) pop.hidden = !open;
     };
     // setAgents({harness, count, rows:[{name,state,harness,depth}]}) fills the
     // [Ag][+N] overlay; hidden when there is nothing running.
@@ -527,7 +518,6 @@
     function pick(kind) {
       return function () {
         if (o.onPick) o.onPick(kind, inst);
-        else if (pop) inst.setPickerOpen(pop.hidden);
       };
     }
     on(hb, "click", pick("harness"));
@@ -557,8 +547,8 @@
   }
 
   // adoptReal restyles the session page's own composer (the compact iframe) to
-  // the same v3 card: it mirrors the harness emblem of the page header into the
-  // footer and turns the real .sb-ctx meter into the 18px ring. The markup stays
+  // the same v3 card: the shared trigger carries the harness emblem, and
+  // the real .sb-ctx meter becomes the 18px ring. The markup stays
   // the server's; only data attributes and one mirrored ring are added.
   // Returns { sync, destroy }; destroy undoes everything adoptReal added.
   function adoptReal(doc) {
@@ -566,16 +556,7 @@
     if (!composer || composer.dataset.ccAdopted) return null;
     composer.dataset.ccAdopted = "1";
     composer.classList.add("ccomp-real");
-    var win = doc.defaultView || global, foot = composer.querySelector(".cfoot");
-    var hb = doc.querySelector("#r-head .tph-id[data-h]");
-    var emb = null;
-    if (foot && hb && hb.dataset.h) {
-      emb = mk(doc, "span", "hud-emblem cc-emblem cc-real-emblem", harnessCode(hb.dataset.h));
-      emb.dataset.h = hb.dataset.h;
-      emb.title = tr("js.cc.harness", "Harness: {0}", hb.dataset.h);
-      var slot = foot.querySelector(".cvox-slot");
-      if (slot && slot.nextSibling) foot.insertBefore(emb, slot.nextSibling); else foot.insertBefore(emb, foot.firstChild);
-    }
+    var win = doc.defaultView || global;
     var ringEl = null, arcEl = null, pctEl = null, meterEl = null, last = "", regionEl = null;
     function region() { return composer.querySelector('[data-region="ctx"]'); }
     function sync() {
@@ -643,9 +624,9 @@
       if (moHost) moHost.disconnect();
       if (ro) ro.disconnect();
       moRegion = moHost = ro = null;
-      rm(emb); rm(ringEl); rm(pctEl);
+      rm(ringEl); rm(pctEl);
       if (meterEl && meterEl.dataset) delete meterEl.dataset.tone;
-      emb = ringEl = arcEl = pctEl = meterEl = regionEl = null;
+      ringEl = arcEl = pctEl = meterEl = regionEl = null;
       composer.classList.remove("ccomp-real");
       delete composer.dataset.ccAdopted;
       delete composer.dataset.ccTier;

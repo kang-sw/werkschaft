@@ -233,7 +233,7 @@
   }
 
   // --- horizontal effort knob (new-session modal) --------------------------
-  // Reuses tracker chat's .knob/.ktrack/.kdot/.kthumb + supKnob pointer
+  // Reuses tracker chat's .lmenu-knob/.ktrack/.kdot/.kthumb + lmenuEffort pointer
   // capture and snap-to-nearest mechanics, plus Arrow/Home/End keyboard steps.
   function nsEffortKnob(el, onPick, onPreview) {
     el.setAttribute("role", "slider");

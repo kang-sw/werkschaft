@@ -140,4 +140,3 @@ test("gizmo edits preserve a partial loop in the submitted clip payload", async 
   assert.deepEqual(body.clip.loop, [.85, 2.2]);
   assert.equal(body.entry.loop, true);
 });
-

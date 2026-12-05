@@ -7,6 +7,7 @@ const leadPermSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-permissi
 const leadMenuSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-menu.js', 'utf8');
 const leadsSrc = fs.readFileSync(__dirname + '/assets/dashboard-leads.js', 'utf8');
 const switchSrc = fs.readFileSync(__dirname + '/assets/dashboard-harness-switch.js', 'utf8');
+const popoverSrc = fs.readFileSync(__dirname + '/assets/dashboard-harness-popover.js', 'utf8');
 const heroSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-hero.js', 'utf8');
 
 function extractSlice(src, startMarker, endMarker) {
@@ -195,7 +196,7 @@ function makeEnv(opts = {}) {
     extractSlice(leadPermSrc, '  var LEAD_MODES =', '  // lead is the viewed hosted session') +
     extractSlice(leadPermSrc, '  function leadErr(', '  // Shared by the child header') +
     leadPermSrc.slice(leadPermSrc.indexOf('  function leadChoices(')) +
-    heroSrc +
+    heroSrc + popoverSrc +
     leadMenuSrc.slice(leadMenuSrc.indexOf('  var leadActions = new Set();')) +
     extractSlice(leadsSrc, '  // leadGone reports', '  // leadFetch reads the viewed session') +
     extractSlice(leadsSrc, '  var quotaState = { busy: false, sig: "" };', '  // leadKey is the conversation');
@@ -268,6 +269,7 @@ test('dashboard-harness-switch.js and the hero card contain zero hardcoded harne
   for (const name of ['claude', 'codex', 'agy', 'werk', 'gemini', 'pi']) {
     const re = new RegExp(`['"\`]${name}['"\`]`, 'i');
     assert.equal(re.test(switchSrc), false, `must not hardcode harness name ${name}`);
+    assert.equal(re.test(popoverSrc), false, "shared host must not hardcode harness name " + name);
     assert.equal(re.test(heroSrc), false, `hero must not hardcode harness name ${name}`);
   }
 });
@@ -350,7 +352,7 @@ test('hero on the current harness applies model/effort picks at once and offers 
   assert.deepEqual(pillKeys(h), ['alpha', 'beta']);
   assert.equal(h.bar.children[0].classList.contains('is-current'), true, 'current harness pill tinted');
   assert.equal(checkedPill(h), 'alpha');
-  assert.deepEqual(h.stops.children.map(b => b.getAttribute('data-effort-stop')), ['low', 'high']);
+  assert.deepEqual(h.stops.children.map(b => b.getAttribute('data-effort-stop')), ['', 'low', 'high']);
   assert.equal(h.stops.querySelector('[data-effort-stop="low"]').classList.contains('is-active'), true);
 
   pickEffort(h, 'high');
@@ -534,8 +536,8 @@ test('submitting harness switch posts POST /agents/<id>/harness with omitted def
   assert.deepEqual(h.list.children.map(li => li.getAttribute('data-model-id')), ['', 'beta-pro', 'beta-fast']);
   h.trig.click();
   assert.equal(h.pop.hidden, true);
-  assert.deepEqual(h.stops.children.map(b => b.getAttribute('data-effort-stop')), ['medium', 'high']);
-  assert.equal(h.stops.children.some(b => b.classList.contains('is-active')), false, 'no effort preselected');
+  assert.deepEqual(h.stops.children.map(b => b.getAttribute('data-effort-stop')), ['', 'medium', 'high']);
+  assert.equal(h.stops.children[0].classList.contains('is-active'), true, 'default effort stop');
   assert.equal(env.posts.length, 0, 'picks for the target never post');
 
   submitBtn.click();
@@ -821,11 +823,72 @@ test('harness consumers follow session metadata through A/B/A without a topbar p
     return src.slice(match.index, end + match[1].length + 2);
   };
   vm.createContext(ctx);
-  vm.runInContext(fn(leadsSrc, 'composerHarness') + fn(fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8'), 'auSessionHarness') + fn(fs.readFileSync(__dirname + '/assets/dashboard-companion-relay.js', 'utf8'), 'sessionInactive'), ctx);
+  vm.runInContext(fn(fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8'), 'auSessionHarness') + fn(fs.readFileSync(__dirname + '/assets/dashboard-companion-relay.js', 'utf8'), 'sessionInactive'), ctx);
   for (const [harness, running] of [['alpha', '1'], ['beta', '0'], ['alpha', '1']]) {
     identity.harness = harness; identity.running = running;
-    assert.equal(ctx.composerHarness(), harness);
     assert.equal(ctx.auSessionHarness(), harness);
     assert.equal(ctx.sessionInactive(), running === '0');
+  }
+});
+
+test('running, compaction and viewed DOM activity gate only cross-harness confirmation', () => {
+  for (const signal of ['running', 'compacting', 'dom']) {
+    const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', status: 'idle' };
+    const env = makeEnv({ state: st, supChoices: SAMPLE_CHOICES });
+    env.ctx.leadWorking = () => signal === 'dom';
+    if (signal === 'running') st.status = 'running';
+    if (signal === 'compacting') st.compacting = true;
+    env.ctx.railPopOpen('sess', env.quotaAnchor);
+    const h = heroParts(env.ctx.rp.P);
+    assert.equal(h.trig.disabled, false);
+    pickTarget(h, 'beta');
+    assert.equal(h.submit.disabled, true, signal);
+    assert.equal(h.hero.querySelector('.lmenu-hs-busy').hidden, false);
+    assert.equal(h.trig.disabled, false, 'staged model stays pickable');
+    h.submit.click();
+    assert.equal(env.posts.length, 0);
+  }
+  const env = makeEnv({ rid: 'viewed', state: null, supChoices: SAMPLE_CHOICES });
+  env.ctx.leadWorking = () => false;
+  const row = env.ctx.rpSessMake(true);
+  env.ctx.rp = { P: { sess: row } };
+  row.rid = 'other';
+  row.st = { id: 'other', lead: true, can_control: true, backend: 'alpha', status: 'running' };
+  row.draw();
+  const h = heroParts(row);
+  pickTarget(h, 'beta');
+  assert.equal(h.submit.disabled, true, 'non-viewed rail row uses its own running state');
+});
+
+test('unsupported efforts hide track and staged model changes drop invalid effort, while live custom effort stays', () => {
+  const choices = JSON.parse(JSON.stringify(SAMPLE_CHOICES));
+  choices.harnesses[1].models[1].thinking = false;
+  choices.harnesses[1].models[0].efforts = ['medium'];
+  const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', model: 'alpha-1', effort: 'custom', status: 'idle' };
+  const env = makeEnv({ state: st, supChoices: choices });
+  env.ctx.railPopOpen('sess', env.quotaAnchor);
+  const h = heroParts(env.ctx.rp.P);
+  assert.ok(h.stops.children.some(b => b.getAttribute('data-effort-stop') === 'custom'));
+  pickTarget(h, 'beta');
+  pickEffort(h, 'high');
+  pickModel(h, 'beta-pro');
+  assert.equal(h.flow.title, 'alpha → beta · beta-pro', 'invalid effort resets');
+  pickModel(h, 'beta-fast');
+  assert.equal(h.hero.querySelector('.lmenu-knob').hidden, true);
+  assert.equal(h.hero.querySelector('.lmenu-eff-rst').hidden, true);
+  h.submit.click();
+  assert.deepEqual(env.posts[0].body, { harness: 'beta', model: 'beta-fast' });
+});
+
+test('empty effort catalog suppresses even a live current value and child/host gates disable model picks', () => {
+  const choices = JSON.parse(JSON.stringify(SAMPLE_CHOICES));
+  choices.harnesses[0].efforts = [];
+  for (const gates of [{ can_control: true }, { can_control: false }, { can_control: true, is_child: true }]) {
+    const st = { id: 'lead-1', lead: true, backend: 'alpha', effort: 'custom', status: 'idle', ...gates };
+    const env = makeEnv({ state: st, supChoices: choices });
+    env.ctx.railPopOpen('sess', env.quotaAnchor);
+    const h = heroParts(env.ctx.rp.P);
+    assert.equal(h.hero.querySelector('.lmenu-knob').hidden, true);
+    assert.equal(h.trig.disabled, !gates.can_control || !!gates.is_child);
   }
 });
