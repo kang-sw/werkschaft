@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -104,4 +105,16 @@ func (r *dashboardBoardAgents) stamp(ids []string) string {
 // Tokens, timestamps, tool activity and unrelated agents cannot move it.
 func (src *DashboardSessionSource) BoardAgentStamp(owner string, ids []string) string {
 	return src.boardAgents(owner).stamp(ids)
+}
+
+var _ wsdashboard.BoardTopicAgentSource = (*DashboardSessionSource)(nil)
+
+// BoardTopicAgents reads only the board currently held by the daemon.
+func (src *DashboardSessionSource) BoardTopicAgents(owner string) map[string][]wswhiteboard.TopicAgentLink {
+	if src.store == nil || src.store.boards == nil {
+		return nil
+	}
+	var links map[string][]wswhiteboard.TopicAgentLink
+	src.store.boards.peekHeldByReplyID(owner, func(b *wswhiteboard.BoardDB) { links = b.TopicAgentRelations() })
+	return links
 }

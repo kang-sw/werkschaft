@@ -167,6 +167,23 @@ func (t *holderTrace) sample(list []wsholder.Info) holderMetrics {
 	return ans
 }
 
+// cachedRSS returns the resident-set bytes for holderID/replyID from an
+// already-cached fresh sample without invoking wsproctree.Snapshot or
+// extending the trace's idle window. Returns 0 when unavailable or stale.
+func (t *holderTrace) cachedRSS(replyID string) uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now
+	if t.now != nil {
+		now = t.now
+	}
+	age := now().Sub(t.takenAt)
+	if t.last == nil || age < 0 || age > holderTraceIdle {
+		return 0
+	}
+	return t.last.Holders[replyID].RSS
+}
+
 func hasPID(ps []wsproctree.Proc, pid int) bool {
 	for _, p := range ps {
 		if p.PID == pid {

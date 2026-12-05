@@ -172,6 +172,36 @@ func (a AgentBadge) StateLabel() string {
 	return a.Status
 }
 
+// TopicAgentLink is one explicit <wb:relate> link attached to a topic.
+type TopicAgentLink struct {
+	ReplyID string
+	Role    string
+}
+
+// TopicAgentRelations projects the board's resident <wb:relate> links as
+// topic -> sorted []TopicAgentLink without reading SQLite. Returns nil when
+// the board is closed or has no links.
+func (b *BoardDB) TopicAgentRelations() map[string][]TopicAgentLink {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil
+	}
+	var out map[string][]TopicAgentLink
+	for id, topics := range b.agentRelationsLocked().topics {
+		for topic, role := range topics {
+			if out == nil {
+				out = map[string][]TopicAgentLink{}
+			}
+			out[topic] = append(out[topic], TopicAgentLink{ReplyID: id, Role: role})
+		}
+	}
+	for topic := range out {
+		slices.SortFunc(out[topic], func(a, b TopicAgentLink) int { return strings.Compare(a.ReplyID, b.ReplyID) })
+	}
+	return out
+}
+
 type agentRelationIndex struct {
 	topics map[string]map[string]string // reply -> topic -> role
 	seen   map[string]map[string]bool   // topic -> transition key

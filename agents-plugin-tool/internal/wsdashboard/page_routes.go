@@ -148,6 +148,11 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		d.handleWeb(w, r, replyID, strings.TrimPrefix(sub, "web"))
 		return
 	}
+	// The generic page read gate runs before session dispatch. Preserve this
+	// endpoint's method contract even when the handler is not reached.
+	if _, sub, _ := strings.Cut(rest, "/"); sub == "board/overview-agents" && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+	}
 	if !readMethod(w, r) {
 		return
 	}
@@ -334,6 +339,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		d.handleTopicHistory(w, r, replyID)
 	case sub == "board/ref":
 		d.handleBoardRef(w, r, replyID)
+	case sub == "board/overview-agents":
+		d.handleOverviewAgents(w, r, replyID)
 	case sub == "board/topics":
 		d.handleBoardTopics(w, r, replyID)
 	case sub == "board.zip":

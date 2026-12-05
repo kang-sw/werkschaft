@@ -1,0 +1,55 @@
+package wsagent
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+func TestAgentRecordResidentOverviewFields(t *testing.T) {
+	at := time.Date(2026, 12, 5, 1, 2, 3, 0, time.UTC)
+	rec := Record{ReplyID: "worker", WSKey: "never-serialize", Root: "/root", Cwd: "/worktree", CreatedAt: at.Format(time.RFC3339), LastActiveAt: at.Add(time.Minute).Format(time.RFC3339),
+		ActiveMs: 1234, Mail: []string{"one", "two"}, PendingReports: []PendingReport{{ID: "pending"}}, LastTurn: &PendingReport{Result: TurnResult{Status: TurnFailed, Message: "summary", Error: "failure"}}}
+	r := &Runner{closed: map[string]Record{"worker": rec}}
+	before := wsstate.FileIOCounters()["file_io_total"]
+	snap, ok := r.AgentRecord("worker")
+	if !ok || snap.Cwd != rec.Cwd || !snap.CreatedAt.Equal(at) || !snap.LastActiveAt.Equal(at.Add(time.Minute)) || snap.ActiveMs != 1234 || snap.UnreadMail != 2 || snap.PendingReports != 1 || snap.LastTurn == nil || snap.LastTurn.Status != "failed" || snap.LastTurn.Summary != "summary" || snap.LastTurn.Error != "failure" || snap.Status != "failed" {
+		t.Fatalf("snapshot=%+v", snap)
+	}
+	if _, ok := r.AgentRecord("missing"); ok {
+		t.Fatal("missing record found")
+	}
+	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
+		t.Fatalf("file operations=%d", delta)
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil || strings.Contains(string(raw), "never-serialize") {
+		t.Fatalf("JSON=%s err=%v", raw, err)
+	}
+	snap.LastTurn.Summary = "caller mutation"
+	if rec.LastTurn.Result.Message != "summary" {
+		t.Fatal("report alias")
+	}
+	c := &conv{r: r, rec: rec, turn: true}
+	r.convs = map[string]*conv{"worker": c}
+	snap, ok = r.AgentRecord("worker")
+	if !ok || snap.Status != StatusRunning || snap.Alive {
+		t.Fatalf("running=%+v", snap)
+	}
+	c.turn = false
+	c.closed = true
+	c.rec.ClosedAt = at.Format(time.RFC3339)
+	snap, _ = r.AgentRecord("worker")
+	if snap.Status != StatusClosed || snap.ClosedAt == "" || snap.Alive || snap.Holding {
+		t.Fatalf("closed=%+v", snap)
+	}
+	c.rec.ClosedAt = ""
+	c.rec.HandedOffAt = at.Format(time.RFC3339)
+	snap, _ = r.AgentRecord("worker")
+	if snap.Status != StatusHandedOff || snap.HandedOffAt == "" {
+		t.Fatalf("handoff=%+v", snap)
+	}
+}
