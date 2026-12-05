@@ -61,6 +61,7 @@
   if (window.MutationObserver) new window.MutationObserver(mockupMutations).observe(root, {
     subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "open", "data-wb-folded"]
   });
+  if (mockupObserver) q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(trackMockup);
   // mountFrame replaces placeholder p with its iframe and returns the
   // iframe. sandbox and srcdoc are set before the iframe is connected: a
   // sandbox set later applies only to the next navigation, and an iframe
