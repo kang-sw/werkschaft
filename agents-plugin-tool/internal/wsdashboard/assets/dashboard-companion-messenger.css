@@ -74,20 +74,13 @@
   box-sizing: border-box;
 }
 
-/* Floating elevation: a crisp contact shadow, a mid lift and a wide ambient
-   dark halo push the dashboard behind the popup into shadow. Static paint only. */
-.ws-cm-popup::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  padding: 1px;
-  border-radius: inherit;
-  background: linear-gradient(135deg, var(--ws-cm-rim-a), var(--ws-cm-rim-b) 45%, var(--ws-cm-rim-c));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  pointer-events: none;
-  z-index: 3;
+/* Owner-directed visibility exception: this floating window overlaps rail and
+   scenery surfaces, so use a crisp outer line instead of a tonal popover rim. */
+.ws-cm-popup:not([data-docked="settings"]):not([data-settings-docked]) {
+  border: 1px solid #000000;
+}
+:root:not([data-theme="light"]) .ws-cm-popup:not([data-docked="settings"]):not([data-settings-docked]) {
+  border-color: #ffffff;
 }
 
 .ws-cm-popup.is-closed {

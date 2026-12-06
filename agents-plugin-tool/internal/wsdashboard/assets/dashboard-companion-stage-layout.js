@@ -680,7 +680,16 @@
             const slotEl = S.rail?.querySelector("#rail-companion-slot");
             if (slotEl && !slotEl.hidden && typeof slotEl.getBoundingClientRect === "function") {
               const r = slotEl.getBoundingClientRect();
-              if (r && r.width > 0 && r.height > 0) return r;
+              if (r && r.width > 0 && r.height > 0) {
+                const laptop = isDockedVrm() ? S.laptopHit?.getBoundingClientRect?.() : null;
+                if (laptop && laptop.width > 0 && laptop.height > 0 &&
+                    laptop.left >= r.left && laptop.right <= r.right &&
+                    laptop.top >= r.top && laptop.bottom <= r.bottom) {
+                  return { left: r.left, right: laptop.right, top: r.top, bottom: r.bottom,
+                    width: laptop.right - r.left, height: r.height };
+                }
+                return r;
+              }
             }
             const narrow = narrowEntryRect();
             if (narrow) return narrow;

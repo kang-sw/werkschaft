@@ -523,6 +523,13 @@ test("Step 4 Phase 1: messenger popup anchoring, Variant D rail widths, viewport
   assert.equal(r1.top, 408, "popup bottom aligns cleanly 12px above viewport bottom");
   assert.equal(r1.caretSide, "left");
 
+  const laptopPopup = M.computePopupRect(
+    { left: 12, right: 200, top: 720, bottom: 948, width: 188, height: 228 },
+    { width: 1680, height: 960 }, { width: 360, height: 540 });
+  assert.equal(laptopPopup.left, 212, "beside laptop, overlapping the rail");
+  assert.ok(laptopPopup.left >= 200 + 8);
+  assert.equal(laptopPopup.top + laptopPopup.height, 948);
+
   // 2. Variant D resized narrow rail (220px) and wide rail (360px) never overlap rail or clip viewport.
   for (const railW of [220, 280, 360]) {
     const r = M.computePopupRect(
@@ -1519,10 +1526,9 @@ test("Messenger exposes a refused Brain (401/403) so companion write reports sto
 test("floating messenger popup uses canonical matte dark elevation", () => {
   const css = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-messenger.css"), "utf8");
   assert.match(css, /\.ws-cm-popup\s*\{[^}]*box-shadow:\s*var\(--ws-cm-elev\)/);
-  const rim = css.match(/\.ws-cm-popup::after\s*\{([^}]*)\}/);
-  assert.ok(rim, "rim pseudo-element exists");
-  assert.match(rim[1], /pointer-events:\s*none/);
-  assert.match(rim[1], /exclude/);
+  assert.match(css, /\.ws-cm-popup:not\(\[data-docked="settings"\]\):not\(\[data-settings-docked\]\)\s*\{\s*border: 1px solid #000000/);
+  assert.match(css, /:root:not\(\[data-theme="light"\]\) \.ws-cm-popup:not\(\[data-docked="settings"\]\):not\(\[data-settings-docked\]\)\s*\{\s*border-color: #ffffff/);
+  assert.doesNotMatch(css, /background: linear-gradient\(135deg/);
   assert.doesNotMatch(css, /backdrop-filter/);
   assert.doesNotMatch(css, /90px 12px|primary\) 75%/);
   assert.match(css, /--ws-cm-elev: var\(--wb-shadow-hi\)/);
