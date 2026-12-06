@@ -176,11 +176,16 @@ Endpoints are clamped and loop-pre-wrapped; sub-steps never cross the loop
 seam. `frame_times_s` reports tile end times. Sampling uses deterministic
 `vrm.update(0)` seeks and excludes spring-bone physics.
 
-Ribbons are thin and faint at the start and bold at the end. Cyan marks left
-limbs, amber right limbs, and mint the center. A magenta tick marks a sharp
-direction reversal: a single highlight at a motion extreme (a wave swing's
-end or a nod) is normal; repeated zigzag highlights along one ribbon indicate
-jitter.
+The trace uses neutral tapered armature bones, side-colored circular sockets,
+and separate green/rose/amber motion paths with growing frame beads. The
+compact bottom legend identifies bones, sockets, paths, start, end and reversal
+markers. Colors adapt to the resolved capture backdrop. Magenta rings mark
+direction reversals after a tile-scaled minimum swing (about 7 px at 512 px),
+suppressing micro-jitter. Key mode keeps body bones and 13 key paths; full mode
+adds miniature finger bones, sockets and subdued finger paths.
+
+The Capture popover offers Off, Trace: Body and Trace: Body + Fingers. It
+remembers the local browser choice and defaults to Off.
 
 Upload `mode` remains strictly `single|sequence`. The additive form/query
 `overlay` accepts absent, empty or `none`, or `skeletal_trace`; other values

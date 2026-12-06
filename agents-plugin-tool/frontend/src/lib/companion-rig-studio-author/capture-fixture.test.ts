@@ -20,7 +20,7 @@ export function recordingContext<T extends object>(extra: T) {
   const ops: DrawOp[] = [];
   let path: [number, number][] = [], radius: number | undefined;
   const ctx = { globalAlpha: 1, strokeStyle: "" as unknown, fillStyle: "" as unknown, lineWidth: 1, lineCap: "butt", lineJoin: "miter", font: "",
-    save() {}, restore() {},
+    save() {}, restore() {}, closePath() {}, setLineDash(_dash: number[]) {}, roundRect() {}, fillText(_text: string, _x: number, _y: number) {},
     beginPath() { path = []; radius = undefined; }, moveTo(x: number, y: number) { path.push([x, y]); }, lineTo(x: number, y: number) { path.push([x, y]); },
     arc(x: number, y: number, r: number) { path.push([x, y]); radius = r; }, rect() {},
     clip() { ops.push({ op: "clip", alpha: ctx.globalAlpha, points: [] }); },

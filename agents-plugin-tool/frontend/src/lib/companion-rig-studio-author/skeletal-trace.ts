@@ -50,22 +50,34 @@ export interface TraceSelection { bones: string[]; ribbons: string[]; edges: [st
 const BODY_PARENT: Record<string, string> = {
   spine: "hips", chest: "spine", upperChest: "chest", neck: "upperChest", head: "neck",
 };
+const FINGER_PARENT: Record<string, string> = {};
 for (const side of ["left", "right"]) {
   for (const [child, parent] of [
     ["Shoulder", "upperChest"], ["UpperArm", side + "Shoulder"], ["LowerArm", side + "UpperArm"],
     ["Hand", side + "LowerArm"], ["UpperLeg", "hips"], ["LowerLeg", side + "UpperLeg"],
     ["Foot", side + "LowerLeg"], ["Toes", side + "Foot"],
   ]) BODY_PARENT[side + child] = parent!;
+  for (const [child, parent] of [
+    ["ThumbMetacarpal", side + "Hand"],
+    ["ThumbProximal", side + "ThumbMetacarpal"],
+    ["ThumbDistal", side + "ThumbProximal"],
+    ...["Index", "Middle", "Ring", "Little"].flatMap(finger => [
+      [finger + "Proximal", side + "Hand"],
+      [finger + "Intermediate", side + finger + "Proximal"],
+      [finger + "Distal", side + finger + "Intermediate"],
+    ]),
+  ]) FINGER_PARENT[side + child] = parent!;
 }
 export function selectTraceBones(present: (name: string) => boolean, mode: TraceBones): TraceSelection {
   const available = new Set(TRACE_ALL_BONES.filter(present));
   const ribbons = (mode === "full" ? TRACE_ALL_BONES : TRACE_KEY_BONES).filter(name => available.has(name));
+  const parents = mode === "full" ? { ...BODY_PARENT, ...FINGER_PARENT } : BODY_PARENT;
   const edges: [string, string][] = [];
-  for (const child of Object.keys(BODY_PARENT)) {
+  for (const child of Object.keys(parents)) {
     if (!available.has(child)) continue;
     // Walk the anatomical chain so optional missing joints never create dangling sticks.
-    let parent = BODY_PARENT[child];
-    while (parent && !available.has(parent)) parent = BODY_PARENT[parent];
+    let parent = parents[child];
+    while (parent && !available.has(parent)) parent = parents[parent];
     if (parent) edges.push([child, parent]);
   }
   return { bones: [...new Set([...ribbons, ...edges.flat()])], ribbons, edges };
@@ -108,16 +120,43 @@ export function projectTracePoint(camera: TraceCamera, p: TraceVec, rect: TraceR
   const x = rect.x + (clip[0]! / w + 1) / 2 * rect.width, y = rect.y + (1 - clip[1]! / w) / 2 * rect.height;
   return { x, y, visible: Number.isFinite(x) && Number.isFinite(y), depth };
 }
-export function detectTraceReversals(points: readonly { x: number; y: number }[], floorPx = 1.5, dotLimit = -.25): number[] {
+function maxSpanFrom(points: readonly { x: number; y: number }[], from: number, to: number) {
+  const p = points[to]!;
+  let dist = 0, dx = 0, dy = 0;
+  for (let j = from; j < to; j++) {
+    const sx = p.x - points[j]!.x, sy = p.y - points[j]!.y, d = Math.hypot(sx, sy);
+    if (d > dist) { dist = d; dx = sx; dy = sy; }
+  }
+  return { dist, dx, dy };
+}
+/** Returns apex indices where cumulative net travel >= minSwingPx reverses (dot < dotLimit) against the prior swing. */
+export function detectTraceReversals(points: readonly { x: number; y: number }[], tileSize = 512, dotLimit = -.25): number[] {
+  const minSwingPx = Math.max(7, (Number.isFinite(tileSize) ? tileSize : 0) * .014);
   const reversals: number[] = [];
-  let previous: { x: number; y: number } | undefined;
+  let dir: { x: number; y: number } | undefined;
+  let apex = 0;
   for (let i = 1; i < points.length; i++) {
-    const x = points[i]!.x - points[i - 1]!.x, y = points[i]!.y - points[i - 1]!.y, length = Math.hypot(x, y);
-    // Sub-floor displacements do not reset the previous kept direction.
-    if (length < floorPx || length === 0) continue;
-    const next = { x: x / length, y: y / length };
-    if (previous && previous.x * next.x + previous.y * next.y < dotLimit) reversals.push(i - 1);
-    previous = next;
+    const p = points[i]!;
+    if (!dir) {
+      const span = maxSpanFrom(points, 0, i);
+      if (span.dist < minSwingPx || span.dist === 0) continue;
+      dir = { x: span.dx / span.dist, y: span.dy / span.dist };
+      apex = i;
+      continue;
+    }
+    const dx = p.x - points[apex]!.x, dy = p.y - points[apex]!.y, dist = Math.hypot(dx, dy);
+    if (dx * dir.x + dy * dir.y > 0) {
+      // Advance the true apex through sub-threshold wobble; re-aim only once net travel reaches minSwingPx.
+      if (dist >= minSwingPx) dir = { x: dx / dist, y: dy / dist };
+      apex = i;
+      continue;
+    }
+    const swing = dist >= minSwingPx ? { dist, dx, dy } : maxSpanFrom(points, apex + 1, i);
+    if (swing.dist < minSwingPx || swing.dist === 0) continue;
+    const next = { x: swing.dx / swing.dist, y: swing.dy / swing.dist };
+    if (dir.x * next.x + dir.y * next.y < dotLimit) reversals.push(apex);
+    dir = next;
+    apex = i;
   }
   return reversals;
 }

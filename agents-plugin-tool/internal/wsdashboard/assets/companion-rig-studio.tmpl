@@ -309,6 +309,13 @@
     <div class="rs-pop" id="studioCaptureMenu" role="menu" aria-label="{{t "js.companion.rig_studio.capture.preview"}}" hidden>
       <button class="rs-mi" type="button" id="btnQuadCaptureWithProps" role="menuitem">{{t "js.companion.rig_studio.capture.with_props"}}</button>
       <button class="rs-mi" type="button" id="btnQuadCaptureNoProps" role="menuitem">{{t "js.companion.rig_studio.capture.avatar_only"}}</button>
+      <div class="rs-pop-div" aria-hidden="true"></div>
+      <div class="rs-pop-t">{{t "js.companion.rig_studio.capture.trace_label"}}</div>
+      <div class="rs-seg" id="segCaptureTrace" role="group" aria-label="{{t "js.companion.rig_studio.capture.trace_label"}}">
+        <button type="button" data-capture-trace="off" class="rs-on" aria-pressed="true">{{t "js.companion.rig_studio.capture.trace_off"}}</button>
+        <button type="button" data-capture-trace="key" aria-pressed="false">{{t "js.companion.rig_studio.capture.trace_body"}}</button>
+        <button type="button" data-capture-trace="full" aria-pressed="false">{{t "js.companion.rig_studio.capture.trace_body_fingers"}}</button>
+      </div>
     </div>
     <div class="rs-pop" id="popSpeed" role="menu" aria-label="{{t "js.companion.rig_studio.drawer.speed"}}" hidden>
       <button class="rs-mi" type="button" role="menuitemradio" data-speed="0.25" aria-checked="false">0.25×</button>

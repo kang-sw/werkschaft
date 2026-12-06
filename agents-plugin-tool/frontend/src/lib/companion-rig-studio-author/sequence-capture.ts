@@ -113,7 +113,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
         ctx.fillStyle = background.ink; ctx.font = "500 14px system-ui";
         ctx.fillText(samples ? traceTileLabel(frame, samples.interval, options.labels[index]!)
           : "#" + String(frame + 1).padStart(2, "0") + " t=" + timing.frameTimesS[frame]!.toFixed(2) + "s · " + options.labels[index], x + 12, y + 17);
-        if (samples) drawTraceTile(ctx, { image: scratch, x, y: y + 24, width: tile, height, index, aspect: input.camera.aspect, camera: cameras[index]!, samples });
+        if (samples) drawTraceTile(ctx, { image: scratch, x, y: y + 24, width: tile, height, index, aspect: input.camera.aspect, camera: cameras[index]!, light: background.ink === "#1b1d22", samples });
         else ctx.drawImage(scratch, x, y + 24);
       }
     }

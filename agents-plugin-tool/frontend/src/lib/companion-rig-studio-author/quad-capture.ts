@@ -207,7 +207,7 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
       readCaptureTile(renderer, target, tile, imageHeight, pixels, image, pixels2d);
       const x = index % 2 * tile, y = header + Math.floor(index / 2) * 488;
       caption(options.labels[index]!, x + 12, y + 17, "500 14px system-ui");
-      if (samples) drawTraceTile(content, { image: scratch, x, y: y + 24, width: tile, height: imageHeight, index, aspect: camera.aspect, camera: view, samples });
+      if (samples) drawTraceTile(content, { image: scratch, x, y: y + 24, width: tile, height: imageHeight, index, aspect: camera.aspect, camera: view, light: background.ink === "#1b1d22", samples });
       else content.drawImage(scratch, x, y + 24);
     }
   } finally {
