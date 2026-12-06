@@ -485,19 +485,6 @@
     "261206-epic-werkschaft-extensibility-and-unified-marketplace": {
       "registered_at": "2026-12-06T03:36:58Z"
     },
-    "261206-feat-codex-rate-limit-reset-credits-plan-usage-modal": {
-      "registered_at": "2026-12-06T08:06:31Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T13:24:42Z",
-        "impl": {
-          "branch": "impl/develop/yoga-runt-uncle"
-        }
-      }
-    },
     "261206-feat-command-search-and-mini-assistant-chat": {
       "registered_at": "2026-12-06T10:38:34Z"
     },
@@ -534,7 +521,17 @@
       }
     },
     "261206-feat-prose-writer-playbook-and-design-group-expansion": {
-      "registered_at": "2026-12-06T09:28:36Z"
+      "registered_at": "2026-12-06T09:28:36Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T14:04:16Z",
+        "impl": {
+          "branch": "impl/develop/carve-clip-rack"
+        }
+      }
     },
     "261206-feat-rig-studio-active-channels-and-semantic-cue-editor-wave2": {
       "registered_at": "2026-12-06T05:43:02Z"
