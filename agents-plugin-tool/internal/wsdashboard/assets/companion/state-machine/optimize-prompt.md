@@ -78,6 +78,8 @@ export type CompanionIntent = {
   steps?: CompanionIntentStep[];
 };
 
+export type BrainPhase = "working" | "waiting_subagent" | "bg_job" | "idle";
+
 export type StateMachineContext = {
   apiVersion: 1;
   lead: {
@@ -113,11 +115,13 @@ export type StateMachineContext = {
     gestures: string[];
   };
   rngSeed: number;
+  brain?: { phase: BrainPhase; runningSubagents: number; runningExecJobs: number };
   input?: InputActivityContext;
   builtin?: StateMachineModule;
 };
 
 export type StateMachineEvent =
+  | { kind: "brain:phase"; atMs: number; payload: { prev: BrainPhase; next: BrainPhase; runningSubagents: number; runningExecJobs: number } }
   | { kind: "lead:state_change"; atMs: number; payload: { phase: LeadPhase; inactive: boolean } }
   | { kind: "lead:tool_activity"; atMs: number; payload: { toolKind: ToolKind; runningSubagents: number } }
   | { kind: "lead:turn_done"; atMs: number; payload: { phase: LeadPhase } }
@@ -133,3 +137,15 @@ export type StateMachineEvent =
   | { kind: "messenger:unread"; atMs: number; payload: { unreadCount: number } }
   | { kind: "timer:tick"; atMs: number; payload: { dtMs: number } };
 ```
+
+Brain activity is separate from the workspace lead. `working` means the Brain
+itself is thinking, calling a tool, or streaming, and takes precedence over
+child and exec counts. When its own turn stops, running children select
+`waiting_subagent`, otherwise running exec jobs select `bg_job`, otherwise
+`idle`. Closing or losing the Brain resets it to idle. `brain:phase` fires
+only when the phase changes; count changes remain available in `ctx.brain`.
+For Brain-priority phone choreography, check `ctx.brain?.phase` before laptop
+reactions: use phone_hold then phone_browse/phone_typing while working, and
+phone_putdown then return to the laptop for the other phases. Clip names
+must exist in the pack catalog. The reference script returns null for this
+event so packs can supply their own choreography.

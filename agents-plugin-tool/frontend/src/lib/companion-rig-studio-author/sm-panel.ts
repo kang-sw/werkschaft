@@ -1,7 +1,7 @@
 // Rig Studio Mode D Inline State Machine Simulator: DOM over a SimSession.
 //
 // Mounted inline inside Pane ③ Mode D (#studioSim). Standard labels use
-// js.companion.rig_studio.author.sim.* keys; input presets use technical labels. The root carries data-status /
+// js.companion.rig_studio.author.sim.* keys; input and brain presets use technical labels. The root carries data-status /
 // data-script / data-busy / data-etag / data-playback for tests and styling.
 
 import { createSandboxHost } from "../companion-state-machine/host.ts";
@@ -63,7 +63,11 @@ const STATUS_KEYS: { [status: string]: string } = {
   builtin: "js.companion.rig_studio.author.sim.status_builtin",
 };
 
-const QUICK_PRESET_IDS = ["approval", "lead_replying", "turn_done", "error", "unread_mail", "voice_on", "voice_transcribing", "voice_off", "typing_on", "typing_off"];
+export const QUICK_PRESET_IDS: readonly string[] = [
+  "approval", "lead_replying", "turn_done", "error", "unread_mail",
+  "voice_on", "voice_transcribing", "voice_off", "typing_on", "typing_off",
+  "brain_working", "brain_waiting_subagent", "brain_bg_job", "brain_idle",
+];
 const CUSTOM_EXAMPLE = JSON.stringify({ kind: "lead:state_change", payload: { phase: "replying" } }, null, 2);
 
 function section(titleKey: string, cls: string): { node: HTMLElement; body: HTMLElement } {

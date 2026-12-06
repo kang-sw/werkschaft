@@ -611,3 +611,51 @@ test("wrapper: classic user.typing passthrough stays isolated while user:voice_a
   assert.equal(S.runner.inject(voiceRes.intent!.steps!, 200, voiceRes.intent!.priority!, voiceRes.intent!.id!), true);
   assert.equal(playingOf(S.runner).id, "voice_listen");
 });
+
+test("wrapper: brain:phase and ctx.brain flow through moduleHost while built-in and reference ignore them", async () => {
+  const { C } = realm();
+  const S = stageOf(C);
+  const seen: Array<{ kind: string; payload: unknown; brain: unknown; leadPhase: string }> = [];
+  const host = moduleHost({
+    onEvent(event, ctx) {
+      if (event.kind === "brain:phase") {
+        seen.push({ kind: event.kind, payload: event.payload, brain: ctx.brain, leadPhase: ctx.lead.phase });
+        return { id: "brain_phone", priority: 25, steps: [{ ms: 400, pose: "stand", expression: "focused" }] };
+      }
+      return null;
+    },
+    tick() { return null; },
+  });
+  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host, table: TABLE });
+
+  const builtin = createBuiltinEngine(TABLE);
+  const reference = await loadReference();
+  const brainEvent = sanitizeEvent({
+    kind: "brain:phase",
+    atMs: 400,
+    payload: { prev: "idle", next: "working", runningSubagents: 0, runningExecJobs: 0, secret: "SECRET" },
+  })!;
+  assert.equal(builtin.onEvent(brainEvent, buildContext({ brain: { phase: "working", runningSubagents: 0, runningExecJobs: 0 } })), null);
+  assert.equal(reference.onEvent(brainEvent, buildContext({ brain: { phase: "working", runningSubagents: 0, runningExecJobs: 0 } })), null);
+
+  const res = await host.onEvent(
+    {
+      kind: "brain:phase",
+      atMs: 500,
+      payload: { prev: "working", next: "bg_job", runningSubagents: -1, runningExecJobs: 2.9, replyId: "SECRET" },
+    },
+    {
+      lead: { phase: "idle", runningSubagents: 0 },
+      brain: { phase: "bg_job", runningSubagents: -1, runningExecJobs: 2.9, title: "SECRET" },
+    },
+  );
+  assert.deepEqual(res.intent, { id: "brain_phone", priority: 25, steps: [{ ms: 400, pose: "stand", expression: "focused" }] });
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0], {
+    kind: "brain:phase",
+    payload: { prev: "working", next: "bg_job", runningSubagents: 0, runningExecJobs: 2 },
+    brain: { phase: "bg_job", runningSubagents: 0, runningExecJobs: 2 },
+    leadPhase: "idle",
+  });
+  assert.equal(JSON.stringify(seen).includes("SECRET"), false);
+});

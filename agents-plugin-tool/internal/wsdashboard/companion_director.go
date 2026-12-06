@@ -322,6 +322,7 @@ func (d *Daemon) directorActive() bool {
 func (d *Daemon) directorObserveSnapshot(replyID string, snap *wslive.Snapshot, changed bool) {
 	if brainID := d.CompanionBrainReplyID(); brainID != "" && replyID == brainID {
 		d.seedBrainUnread(replyID)
+		d.observeBrainActivitySnapshot(replyID, snap)
 		d.directorObserveBrainSnapshot(replyID, snap, changed)
 		return
 	}

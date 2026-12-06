@@ -214,3 +214,21 @@ retry without overlay arguments after an unknown-argument refusal. The
 embedded Studio Agent prompt and schema ship in the same binary. Older tabs
 ignore the additive SSE fields and return an ordinary PNG with the daemon's
 fallback note (T1 display degradation).
+
+## Brain activity in state machines
+
+`ctx.brain` optionally exposes only `phase`, `runningSubagents`, and
+`runningExecJobs`; `ctx.lead` continues to describe the workspace lead. Phase
+priority is the Brain’s own active turn (`working`), then running children
+(`waiting_subagent`), then background exec (`bg_job`), then `idle`. A close,
+dispose, Brain session handoff, or absent Brain clears activity. Viewed
+workspace navigation preserves the separate Brain snapshot.
+
+`brain:phase` uses the usual `{kind, atMs, payload}` event envelope; payload
+contains `prev`, `next`, and both counts. Only a phase change emits an edge.
+Pack authors can prioritize phone_hold followed by phone_browse/phone_typing
+while working, and phone_putdown followed by laptop clips otherwise. The
+reference script leaves this event to the pack. Rig Studio simulator presets
+`brain_working`, `brain_waiting_subagent`, `brain_bg_job`, and `brain_idle`
+exercise these transitions. These additive metadata fields are T0: older
+readers ignore them and existing packs continue loading.

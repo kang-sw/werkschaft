@@ -29,6 +29,101 @@
   const INPUT_SOURCES = new Set(["browser", "desktop", "none"]);
   const INPUT_SURFACES = new Set(["main-composer", "companion-messenger", "whiteboard", "none"]);
   const VOICE_STAGES = new Set(["idle", "recording", "transcribing", "refining"]);
+  const BRAIN_PHASES = new Set(["working", "waiting_subagent", "bg_job", "idle"]);
+  const BRAIN_COUNT_MAX = 9999;
+
+  let liveBrain = { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
+  const runnerByS = new WeakMap();
+  let activeRunnerEntry = null;
+
+  function clampBrainCount(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(BRAIN_COUNT_MAX, Math.floor(n));
+  }
+
+  function normalizeBrainPhase(raw) {
+    if (typeof raw !== "string") return "idle";
+    const phase = raw.trim().toLowerCase();
+    return BRAIN_PHASES.has(phase) ? phase : "idle";
+  }
+
+  function normalizeBrainState(raw) {
+    if (!raw || typeof raw !== "object") {
+      return { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
+    }
+    const phaseSource = raw.phase !== undefined ? raw.phase : raw.next;
+    return {
+      phase: normalizeBrainPhase(phaseSource),
+      runningSubagents: clampBrainCount(raw.runningSubagents),
+      runningExecJobs: clampBrainCount(raw.runningExecJobs)
+    };
+  }
+
+  function getBrainContext() {
+    return {
+      phase: liveBrain.phase,
+      runningSubagents: liveBrain.runningSubagents,
+      runningExecJobs: liveBrain.runningExecJobs
+    };
+  }
+
+  function sanitizeBrainPhasePayload(raw, fallbackBrain) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    return {
+      prev: normalizeBrainPhase(src.prev),
+      next: normalizeBrainPhase(src.next !== undefined ? src.next : (src.phase !== undefined ? src.phase : fallbackBrain?.phase)),
+      runningSubagents: src.runningSubagents !== undefined ? clampBrainCount(src.runningSubagents) : clampBrainCount(fallbackBrain?.runningSubagents),
+      runningExecJobs: src.runningExecJobs !== undefined ? clampBrainCount(src.runningExecJobs) : clampBrainCount(fallbackBrain?.runningExecJobs)
+    };
+  }
+
+  function resolveBrainTarget(opts) {
+    if (opts?.fireFn) {
+      return { S: opts.S || current?.S || null, fireFn: opts.fireFn, isLive: opts.isLive || (() => true) };
+    }
+    if (current?.wrap && current?.S) {
+      return { S: current.S, fireFn: (...a) => current.wrap.fire(...a), isLive: () => true };
+    }
+    if (opts?.S && runnerByS.has(opts.S)) {
+      return runnerByS.get(opts.S);
+    }
+    if (activeRunnerEntry && activeRunnerEntry.isLive()) {
+      return activeRunnerEntry;
+    }
+    return { S: opts?.S || current?.S || null, fireFn: null, isLive: () => false };
+  }
+
+  function commitBrainState(raw, opts) {
+    const prev = liveBrain;
+    const next = normalizeBrainState(raw);
+    liveBrain = next;
+    const target = resolveBrainTarget(opts);
+    if (target.S) target.S.brain = getBrainContext();
+    if (current?.S && current.S !== target.S) current.S.brain = getBrainContext();
+    if (opts?.silent === true || next.phase === prev.phase) return false;
+    if (target.fireFn && target.isLive()) {
+      const atMs = Number.isFinite(opts?.atMs) ? opts.atMs : Date.now();
+      const payload = {
+        prev: prev.phase,
+        next: next.phase,
+        runningSubagents: next.runningSubagents,
+        runningExecJobs: next.runningExecJobs
+      };
+      target.fireFn("brain:phase", atMs, target.S?.guards || {}, { kind: "brain:phase", atMs, __internal: true, payload });
+      C.wakeStage?.();
+      return true;
+    }
+    return false;
+  }
+
+  function reportBrain(raw, opts) {
+    return commitBrainState(raw, opts);
+  }
+
+  function resetBrain(opts) {
+    return commitBrainState({ phase: "idle", runningSubagents: 0, runningExecJobs: 0 }, opts);
+  }
   let modulePromise = null;
   let host = null;
   let current = null;
@@ -290,6 +385,10 @@
   function wrapRunner(S, runner, opts) {
     const { lib, host: sandbox } = opts;
     const orig = { fire: runner.fire, reset: runner.reset, clear: runner.clear, endReply: runner.endReply };
+    if (S && typeof S === "object" && !S.brain) S.brain = getBrainContext();
+    const runnerEntry = { S, fireFn: (...a) => fire(...a), isLive: () => live };
+    if (S && typeof S === "object") runnerByS.set(S, runnerEntry);
+    activeRunnerEntry = runnerEntry;
     const translator = lib.createClassicTranslator(() => liveCounts(S));
     const urgent = new Set([...lib.URGENT_CLASSIC_KINDS, ...lib.urgentClassicKinds(opts.table || {})]);
     const catalog = opts.catalog || { clips: [], expressions: [], gestures: [] };
@@ -315,6 +414,7 @@
         rail: { pendingApprovals: counts.pendingApprovals, failures: counts.failures, completions: counts.completions },
         ui: { windowMode: "docked", clockMs: Date.now(), composerTyping },
         messenger: { unreadCount: counts.unreadCount },
+        brain: getBrainContext(),
         input,
         catalog
       };
@@ -358,26 +458,50 @@
     }
 
     function fire(kind, now, guards, signal) {
+      if (kind === "brain.state") {
+        const atMs = Number.isFinite(signal?.atMs) ? signal.atMs : (Number.isFinite(now) ? now : Date.now());
+        return commitBrainState(signal?.brain || signal?.payload || signal, { S, fireFn: fire, isLive: () => live, atMs });
+      }
       if (!live) return orig.fire.call(runner, kind, now, guards, signal);
       const token = typeof signal?.token === "string" ? signal.token : undefined;
+      if (kind === "brain:phase" && signal?.__internal !== true) {
+        const next = normalizeBrainState(signal?.payload || signal);
+        const prevPhase = liveBrain.phase;
+        liveBrain = next;
+        S.brain = getBrainContext();
+        if (next.phase === prevPhase) return;
+        signal = {
+          kind: "brain:phase",
+          atMs: Number.isFinite(signal?.atMs) ? signal.atMs : (Number.isFinite(now) ? now : Date.now()),
+          payload: {
+            prev: prevPhase,
+            next: next.phase,
+            runningSubagents: next.runningSubagents,
+            runningExecJobs: next.runningExecJobs
+          }
+        };
+      }
       const isDirectInput = kind === "user:voice_activity" || kind === "user:typing_activity";
+      const isDirectBrain = kind === "brain:phase";
       let event = null;
       let context = null;
-      if (isDirectInput) {
+      if (isDirectInput || isDirectBrain) {
         context = ctx();
         event = {
           kind,
           atMs: cleanTimestamp(now),
-          payload: kind === "user:voice_activity"
-            ? (signal?.payload ? cleanVoiceState(signal.payload) : context.input.voice)
-            : (signal?.payload ? cleanTypingState(signal.payload) : context.input.typing)
+          payload: isDirectBrain
+            ? sanitizeBrainPhasePayload(signal?.payload, context.brain)
+            : (kind === "user:voice_activity"
+              ? (signal?.payload ? cleanVoiceState(signal.payload) : context.input.voice)
+              : (signal?.payload ? cleanTypingState(signal.payload) : context.input.typing))
         };
       } else {
         event = translator.translate(kind, now, { idleMs: guards?.idleMs, inactive: S.sessionInactive === true, token });
       }
       const active = sandbox.state().status === "active";
-      if (!event || !active || (!isDirectInput && urgent.has(kind))) {
-        orig.fire.call(runner, kind, now, guards, signal);
+      if (!event || !active || (!isDirectInput && !isDirectBrain && urgent.has(kind))) {
+        if (!isDirectBrain) orig.fire.call(runner, kind, now, guards, signal);
         // Urgent kinds still reach the script for its own state; the intent is discarded.
         if (event && active) sandbox.onEvent(event, context || ctx()).catch(() => {});
         return;
@@ -392,7 +516,7 @@
           apply(intent, now, kind, signal);
           return;
         }
-        orig.fire.call(runner, kind, now, snapshot, signal);
+        if (!isDirectBrain) orig.fire.call(runner, kind, now, snapshot, signal);
       };
       sandbox.onEvent(event, context || ctx()).then(settle, () => settle(null));
     }
@@ -538,11 +662,18 @@
     }
   }
 
-  function detach() {
+  function detachInternal(preserveBrain) {
+    const prevS = current?.S || activeRunnerEntry?.S || null;
     if (current) stop(current);
     current = null;
     dormant = null;
+    activeRunnerEntry = null;
     resetLiveInput();
+    if (!preserveBrain) resetBrain({ S: prevS, silent: true });
+  }
+
+  function detach() {
+    detachInternal(false);
   }
 
   // Studio announced a new script revision for packId: reload it in place.
@@ -575,7 +706,8 @@
   // attach is called by the stage each time a pack activates, right after it
   // builds the pack's runner. Without an eligible script it only detaches.
   function attach(S, pack) {
-    detach();
+    detachInternal(true);
+    if (S && typeof S === "object") S.brain = getBrainContext();
     ensureChannel();
     bindStage(S);
     if (!eligible(pack)) {
@@ -640,6 +772,8 @@
 
   C.stateMachine = {
     attach, detach, wrapRunner, retry, setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput,
+    reportBrain, resetBrain,
+    brain() { return getBrainContext(); },
     status() { return { ...last }; },
     CHANNEL, PREF
   };

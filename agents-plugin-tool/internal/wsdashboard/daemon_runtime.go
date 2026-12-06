@@ -49,6 +49,9 @@ func (d *Daemon) sessionChanged(replyID string) {
 	}
 	d.stats.WakeSession.Add(1)
 	d.broker.wake(replyID)
+	if replyID == d.CompanionBrainReplyID() {
+		d.refreshBrainActivity()
+	}
 	d.acks.poke(replyID)
 	d.pokeHires()
 }
@@ -128,6 +131,7 @@ func (d *Daemon) ExecJobsChanged() {
 		return
 	}
 	d.execRev.Add(1)
+	d.refreshBrainActivity()
 	d.broker.wake(railListRepoKey)
 	d.broker.signalAll()
 }

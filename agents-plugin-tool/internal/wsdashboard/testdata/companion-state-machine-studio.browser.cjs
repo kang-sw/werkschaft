@@ -191,7 +191,7 @@ async function shot(page, name) {
     assert.equal(first.status, 204);
     assert.equal(first.body.ok, true, "the reference passes its smoke run: " + JSON.stringify(first.body.errors));
     assert.equal(first.body.packId, packID);
-    assert.equal(first.body.steps.length, 20);
+    assert.equal(first.body.steps.length, 21);
     await waitSim(page, "script", "yes");
     await waitSim(page, "status", "active");
     assert.equal(await page.locator('[data-sim-action="start-builtin"]').isVisible(), false);

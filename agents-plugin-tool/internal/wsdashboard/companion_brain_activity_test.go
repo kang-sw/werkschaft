@@ -1,0 +1,465 @@
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+func TestCompanionBrainActivityPriorityAndOwnTurnClearedWhileAggregateBusy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses full page fixture")
+	}
+	now := time.Unix(1_700_000_000, 0)
+	var hostedJobs atomic.Int32
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.HostedExecJobs = func() map[string]int {
+			return map[string]int{"brainprio": int(hostedJobs.Load())}
+		}
+	})
+	d := f.d
+	d.SetCompanionBrainReplyID("brainprio")
+	defer d.SetCompanionBrainReplyID("")
+
+	slot, ok := d.OpenHostedSlot(SessionDir(d.dir, "brainprio"))
+	if !ok {
+		t.Fatal("OpenHostedSlot failed")
+	}
+	defer slot.Close()
+
+	// 1. Working turn beats subagent and bg_job priority.
+	hostedJobs.Store(2)
+	workingSnap := wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "pi",
+		UpdatedAt:     now.UnixMilli(),
+		InProcessLive: true,
+		Lead: wslive.Lead{
+			TurnStartedAt: now.Add(-5 * time.Second).UnixMilli(),
+			Activity:      wslive.Activity{Phase: wslive.PhaseThinking},
+		},
+		Agents: []wslive.Agent{
+			{ID: "child-1", Status: wslive.StatusRunning},
+			{ID: "child-done", Status: wslive.StatusDone},
+		},
+	}
+	slot.Publish(workingSnap)
+	act := d.computeBrainActivity("brainprio", nil)
+	if !act.ownWorking || act.phase != companionBrainPhaseWorking || act.runningSubagents != 1 || act.runningExecJobs != 2 {
+		t.Fatalf("working priority activity = %+v", act)
+	}
+
+	// 2. Own turn ends (TurnStartedAt clears to 0, Lead.Phase = PhaseIdle) while
+	// subagent and hosted exec job remain active: ownWorking must clear to false
+	// even though rail aggregate Busy/Active stays true.
+	waitingSubSnap := wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "pi",
+		UpdatedAt:     now.UnixMilli(),
+		InProcessLive: true,
+		Lead: wslive.Lead{
+			TurnStartedAt: 0,
+			Activity:      wslive.Activity{Phase: wslive.PhaseIdle},
+		},
+		Agents: []wslive.Agent{
+			{ID: "child-1", Status: wslive.StatusDone, Holding: true},
+		},
+	}
+	slot.Publish(waitingSubSnap)
+	act = d.computeBrainActivity("brainprio", nil)
+	if act.ownWorking || act.phase != companionBrainPhaseWaitingSubagent || act.runningSubagents != 1 || act.runningExecJobs != 2 {
+		t.Fatalf("waiting_subagent activity = %+v", act)
+	}
+	snapCopy := waitingSubSnap
+	row := railRow(railInput{
+		Session:     Session{Registration: Registration{ReplyID: "brainprio", Project: "/repo", Harness: "pi", Hosted: true, HeartbeatAt: now.Format(time.RFC3339)}},
+		Snapshot:    &snapCopy,
+		OwnExecJobs: 2,
+	}, true, now)
+	railSetBusy(&row)
+	if row.Working || !row.Active || !row.Busy {
+		t.Fatalf("rail aggregate busy mismatch while Brain waits: Working=%v Active=%v Busy=%v", row.Working, row.Active, row.Busy)
+	}
+
+	// 3. Subagent settles (no Holding) while bg exec remains -> bg_job.
+	bgOnlySnap := wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "pi",
+		UpdatedAt:     now.UnixMilli(),
+		InProcessLive: true,
+		Lead: wslive.Lead{
+			TurnStartedAt: 0,
+			Activity:      wslive.Activity{Phase: wslive.PhaseIdle},
+		},
+		Agents: []wslive.Agent{
+			{ID: "child-1", Status: wslive.StatusDone, Holding: false},
+		},
+	}
+	slot.Publish(bgOnlySnap)
+	act = d.computeBrainActivity("brainprio", nil)
+	if act.ownWorking || act.phase != companionBrainPhaseBgJob || act.runningSubagents != 0 || act.runningExecJobs != 2 {
+		t.Fatalf("bg_job activity = %+v", act)
+	}
+
+	// 4. Permission wait clears ownWorking so subagent/exec/idle takes precedence.
+	permSnap := bgOnlySnap
+	permSnap.Lead.TurnStartedAt = now.UnixMilli()
+	permSnap.Lead.Phase = wslive.PhasePermission
+	slot.Publish(permSnap)
+	act = d.computeBrainActivity("brainprio", nil)
+	if act.ownWorking || act.phase != companionBrainPhaseBgJob {
+		t.Fatalf("permission activity = %+v", act)
+	}
+
+	// 5. All work ends -> idle.
+	hostedJobs.Store(0)
+	slot.Publish(bgOnlySnap)
+	act = d.computeBrainActivity("brainprio", nil)
+	if act.ownWorking || act.phase != companionBrainPhaseIdle || act.runningSubagents != 0 || act.runningExecJobs != 0 {
+		t.Fatalf("idle activity = %+v", act)
+	}
+
+	// 6. Unassigned / absent Brain -> idle zeros.
+	if absent := d.computeBrainActivity("", nil); absent.ownWorking || absent.phase != companionBrainPhaseIdle || absent.runningSubagents != 0 || absent.runningExecJobs != 0 {
+		t.Fatalf("absent activity = %+v", absent)
+	}
+}
+
+func TestCompanionBrainActivityEndpointHydrationAndClear(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses full page fixture")
+	}
+	var hostedJobs atomic.Int32
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.HostedExecJobs = func() map[string]int {
+			return map[string]int{
+				"brainhttp": int(hostedJobs.Load()),
+				"otherlead": 9,
+			}
+		}
+	})
+	d := f.d
+	var brainID atomic.Value
+	brainID.Store("")
+	var brainErr atomic.Bool
+	d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
+		if brainErr.Load() {
+			return CompanionBrainInfo{ReplyID: brainID.Load().(string), Ready: false}, http.ErrServerClosed
+		}
+		id := brainID.Load().(string)
+		return CompanionBrainInfo{ReplyID: id, Ready: id != ""}, nil
+	})
+	defer d.SetCompanionBrain(nil)
+
+	client := &http.Client{Transport: localhostTestHTTPTransport()}
+	getBrainRaw := func(wantStatus int) (CompanionBrainInfo, map[string]any) {
+		t.Helper()
+		resp, err := client.Get(f.base + companionBrainRoute)
+		if err != nil {
+			t.Fatalf("GET %s: %v", companionBrainRoute, err)
+		}
+		defer resp.Body.Close()
+		var rawBytes []byte
+		rawBytes, err = io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read %s: %v", companionBrainRoute, err)
+		}
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("GET %s status = %d, want %d (%s)", companionBrainRoute, resp.StatusCode, wantStatus, rawBytes)
+		}
+		var info CompanionBrainInfo
+		if err := json.Unmarshal(rawBytes, &info); err != nil {
+			t.Fatalf("decode CompanionBrainInfo: %v", err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(rawBytes, &raw); err != nil {
+			t.Fatalf("decode raw CompanionBrainInfo: %v", err)
+		}
+		for _, k := range []string{"ownWorking", "phase", "runningSubagents", "runningExecJobs"} {
+			if _, ok := raw[k]; !ok {
+				t.Fatalf("CompanionBrainInfo JSON missing %q: %s", k, rawBytes)
+			}
+		}
+		return info, raw
+	}
+
+	// Empty replyId -> idle zeros explicitly serialized.
+	info, _ := getBrainRaw(http.StatusOK)
+	if info.OwnWorking || info.Phase != companionBrainPhaseIdle || info.RunningSubagents != 0 || info.RunningExecJobs != 0 {
+		t.Fatalf("empty brain GET = %+v", info)
+	}
+
+	// Non-brain activity must not leak into brainhttp.
+	otherSlot, ok := d.OpenHostedSlot(SessionDir(d.dir, "otherlead"))
+	if !ok {
+		t.Fatal("OpenHostedSlot other failed")
+	}
+	defer otherSlot.Close()
+	otherSlot.Publish(wslive.Snapshot{
+		SchemaVersion: 1,
+		UpdatedAt:     1,
+		Lead:          wslive.Lead{TurnStartedAt: 100, Activity: wslive.Activity{Phase: wslive.PhaseThinking}},
+		Agents:        []wslive.Agent{{ID: "o1", Status: wslive.StatusRunning}},
+	})
+
+	brainID.Store("brainhttp")
+	d.SetCompanionBrainReplyID("brainhttp")
+	defer d.SetCompanionBrainReplyID("")
+	slot, ok := d.OpenHostedSlot(SessionDir(d.dir, "brainhttp"))
+	if !ok {
+		t.Fatal("OpenHostedSlot brainhttp failed")
+	}
+	defer slot.Close()
+	hostedJobs.Store(1)
+	slot.Publish(wslive.Snapshot{
+		SchemaVersion: 1,
+		UpdatedAt:     2,
+		Lead:          wslive.Lead{TurnStartedAt: 0, Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+		Agents:        []wslive.Agent{{ID: "sub-a", Status: wslive.StatusRunning}},
+	})
+
+	info, _ = getBrainRaw(http.StatusOK)
+	if info.OwnWorking || info.Phase != companionBrainPhaseWaitingSubagent || info.RunningSubagents != 1 || info.RunningExecJobs != 1 {
+		t.Fatalf("mid-wait brain GET = %+v", info)
+	}
+
+	// Error response still clears activity to idle zeros.
+	brainErr.Store(true)
+	info, _ = getBrainRaw(http.StatusServiceUnavailable)
+	if info.OwnWorking || info.Phase != companionBrainPhaseIdle || info.RunningSubagents != 0 || info.RunningExecJobs != 0 {
+		t.Fatalf("error brain GET = %+v", info)
+	}
+}
+
+func TestCompanionBrainActivityRailSSEInitialHydrationLiveAndHandoffClear(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+	var hostedJobs atomic.Int32
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.HostedExecJobs = func() map[string]int {
+			return map[string]int{"brainsse1": int(hostedJobs.Load())}
+		}
+	})
+	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	setCompanionConfig(f.d, CompanionConfig{Enabled: true, Director: "off", Pack: "default"})
+
+	decodeBrainEvents := func(events []sseEvent) []CompanionBrainStateEvent {
+		t.Helper()
+		var out []CompanionBrainStateEvent
+		for _, ev := range events {
+			if ev.name != companionBrainEvent {
+				continue
+			}
+			var st CompanionBrainStateEvent
+			if err := json.Unmarshal([]byte(ev.data), &st); err != nil {
+				t.Fatalf("decode %s: %v (%s)", companionBrainEvent, err, ev.data)
+			}
+			out = append(out, st)
+		}
+		return out
+	}
+
+	// 1. Initial connect before any Brain exists sends idle brain_phase snapshot.
+	rail := openSSE(t, f.base+"/rail/events")
+	initEvs, _ := collect(rail)
+	initStates := decodeBrainEvents(initEvs)
+	if len(initStates) != 1 {
+		t.Fatalf("initial companion-brain-state count = %d, want 1 (%+v)", len(initStates), initStates)
+	}
+	if s := initStates[0]; s.Kind != companionBrainPhaseKind || s.ReplyID != "" || s.OwnWorking || s.Phase != companionBrainPhaseIdle || s.RunningSubagents != 0 || s.RunningExecJobs != 0 {
+		t.Fatalf("initial absent snapshot = %+v", s)
+	}
+
+	// 2. Bind brainsse1 and transition: working -> waiting_subagent -> bg_job -> idle.
+	f.d.SetCompanionBrainReplyID("brainsse1")
+	defer f.d.ClearCompanionBrainReplyIDIf("brainsse1")
+	slot, ok := f.d.OpenHostedSlot(SessionDir(f.dir, "brainsse1"))
+	if !ok {
+		t.Fatal("OpenHostedSlot failed")
+	}
+
+	// Turn starts while subagent + exec job are active.
+	hostedJobs.Store(1)
+	f.d.ExecJobsChanged()
+	slot.Publish(wslive.Snapshot{
+		SchemaVersion: 1,
+		UpdatedAt:     1,
+		Lead:          wslive.Lead{TurnStartedAt: 100, Activity: wslive.Activity{Phase: wslive.PhaseThinking}},
+		Agents:        []wslive.Agent{{ID: "k1", Status: wslive.StatusRunning}},
+	})
+
+	evs, _ := collect(rail)
+	states := decodeBrainEvents(evs)
+	if len(states) == 0 {
+		t.Fatal("expected live companion-brain-state events")
+	}
+	var lastSeq int64
+	for _, st := range states {
+		if st.Seq <= lastSeq {
+			t.Fatalf("non-monotonic companion-brain-state seq: %d <= %d (%+v)", st.Seq, lastSeq, states)
+		}
+		lastSeq = st.Seq
+	}
+	if last := states[len(states)-1]; !last.OwnWorking || last.Phase != companionBrainPhaseWorking || last.RunningSubagents != 1 || last.RunningExecJobs != 1 {
+		t.Fatalf("working transition = %+v", last)
+	}
+
+	// Own turn ends (TurnStartedAt cleared to 0, Lead.Phase = PhaseIdle) while k1 holds -> waiting_subagent.
+	slot.Publish(wslive.Snapshot{
+		SchemaVersion: 1,
+		UpdatedAt:     2,
+		Lead:          wslive.Lead{TurnStartedAt: 0, Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+		Agents:        []wslive.Agent{{ID: "k1", Status: wslive.StatusDone, Holding: true}},
+	})
+	evs, _ = collect(rail)
+	states = decodeBrainEvents(evs)
+	if len(states) == 0 {
+		t.Fatal("expected waiting_subagent companion-brain-state event")
+	}
+	if last := states[len(states)-1]; last.Seq <= lastSeq || last.OwnWorking || last.Phase != companionBrainPhaseWaitingSubagent || last.RunningSubagents != 1 || last.RunningExecJobs != 1 {
+		t.Fatalf("waiting_subagent transition = %+v (prev seq %d)", last, lastSeq)
+	}
+	lastSeq = states[len(states)-1].Seq
+
+	// 3. A second rail stream connecting mid-wait (Messenger closed) immediately hydrates waiting_subagent!
+	midWaitRail := openSSE(t, f.base+"/rail/events")
+	midEvs, _ := collect(midWaitRail)
+	midStates := decodeBrainEvents(midEvs)
+	if len(midStates) != 1 {
+		t.Fatalf("mid-wait initial states = %d, want 1", len(midStates))
+	}
+	if s := midStates[0]; s.Kind != companionBrainPhaseKind || s.ReplyID != "brainsse1" || s.OwnWorking || s.Phase != companionBrainPhaseWaitingSubagent || s.RunningSubagents != 1 || s.RunningExecJobs != 1 {
+		t.Fatalf("mid-wait initial hydration = %+v", s)
+	}
+
+	// Subagent finishes -> transitions to bg_job on BOTH open rail streams.
+	slot.Publish(wslive.Snapshot{
+		SchemaVersion: 1,
+		UpdatedAt:     3,
+		Lead:          wslive.Lead{TurnStartedAt: 0, Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+		Agents:        []wslive.Agent{{ID: "k1", Status: wslive.StatusDone, Holding: false}},
+	})
+	evs, _ = collect(midWaitRail)
+	states = decodeBrainEvents(evs)
+	if len(states) == 0 || states[len(states)-1].Phase != companionBrainPhaseBgJob || states[len(states)-1].RunningSubagents != 0 || states[len(states)-1].RunningExecJobs != 1 {
+		t.Fatalf("bg_job transition = %+v", states)
+	}
+	collect(rail)
+
+	// Re-connect mid-bg_job to verify bg_job initial hydration as well.
+	midBgRail := openSSE(t, f.base+"/rail/events")
+	bgEvs, _ := collect(midBgRail)
+	bgStates := decodeBrainEvents(bgEvs)
+	if len(bgStates) != 1 || bgStates[0].Phase != companionBrainPhaseBgJob || bgStates[0].RunningExecJobs != 1 {
+		t.Fatalf("mid-bg_job initial hydration = %+v", bgStates)
+	}
+
+	// Stop hosted exec job via ExecJobsChanged alone -> idle.
+	hostedJobs.Store(0)
+	f.d.ExecJobsChanged()
+	evs, _ = collect(midBgRail)
+	states = decodeBrainEvents(evs)
+	if len(states) == 0 || states[len(states)-1].Phase != companionBrainPhaseIdle || states[len(states)-1].RunningExecJobs != 0 {
+		t.Fatalf("ExecJobsChanged idle transition = %+v", states)
+	}
+
+	// Clear handoff while activity is still running must reset counts to zero on handoff event.
+	hostedJobs.Store(2)
+	f.d.ExecJobsChanged()
+	slot.Publish(wslive.Snapshot{
+		SchemaVersion: 1,
+		UpdatedAt:     4,
+		Lead:          wslive.Lead{TurnStartedAt: 200, Activity: wslive.Activity{Phase: wslive.PhaseThinking}},
+		Agents:        []wslive.Agent{{ID: "k2", Status: wslive.StatusRunning}},
+	})
+	collect(rail)
+	// Clear handoff while counts remain non-zero must reset to idle/0/0/false.
+	defer slot.Close()
+	defer hostedJobs.Store(0)
+	if !f.d.ClearCompanionBrainReplyIDIf("brainsse1") {
+		t.Fatal("ClearCompanionBrainReplyIDIf returned false")
+	}
+	evs, _ = collect(rail)
+	states = decodeBrainEvents(evs)
+	if len(states) == 0 {
+		t.Fatal("expected handoff event on ClearCompanionBrainReplyIDIf")
+	}
+	if last := states[len(states)-1]; last.Kind != "handoff" || last.ReplyID != "" || last.OwnWorking || last.Phase != companionBrainPhaseIdle || last.RunningSubagents != 0 || last.RunningExecJobs != 0 {
+		t.Fatalf("handoff clear = %+v", last)
+	}
+}
+
+func TestCompanionBrainActivityTracksMessengerLevelWithoutPuppeteer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+	var llm atomic.Int32
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.CompanionPool = fakeCompanionPool{
+			exec: func(_ context.Context, _ CompanionEphemeralRequest) (string, error) {
+				llm.Add(1)
+				return `{"quip":"ok","ttl_ms":2000}`, nil
+			},
+		}
+	})
+	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	setCompanionConfig(f.d, CompanionConfig{
+		Level:                CompanionLevelMessenger,
+		Enabled:              true,
+		Director:             "agent",
+		Pack:                 "default",
+		AgentCooldownSeconds: 10,
+		AgentHourlyCap:       30,
+	})
+
+	rail := openSSE(t, f.base+"/rail/events")
+	collect(rail)
+
+	seq0, _ := f.d.companionBrainStates.current()
+	f.d.SetCompanionBrainReplyID("msgbrain")
+	defer f.d.SetCompanionBrainReplyID("")
+	slot, ok := f.d.OpenHostedSlot(SessionDir(f.dir, "msgbrain"))
+	if !ok {
+		t.Fatal("OpenHostedSlot failed")
+	}
+	defer slot.Close()
+
+	slot.Publish(wslive.Snapshot{
+		SchemaVersion: 1,
+		UpdatedAt:     1,
+		Lead:          wslive.Lead{TurnStartedAt: 10, Activity: wslive.Activity{Phase: wslive.PhaseTool}},
+		Agents:        []wslive.Agent{{ID: "m1", Status: wslive.StatusRunning}},
+	})
+	evs, _ := collect(rail)
+	var gotPhase *CompanionBrainStateEvent
+	for _, ev := range evs {
+		if ev.name != companionBrainEvent {
+			continue
+		}
+		var st CompanionBrainStateEvent
+		if err := json.Unmarshal([]byte(ev.data), &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.Kind == companionBrainPhaseKind {
+			s := st
+			gotPhase = &s
+		}
+	}
+	if gotPhase == nil || !gotPhase.OwnWorking || gotPhase.Phase != companionBrainPhaseWorking || gotPhase.RunningSubagents != 1 {
+		t.Fatalf("messenger-level brain_phase SSE = %+v", gotPhase)
+	}
+	if _, ringPayloads, _ := f.d.companionBrainStates.since(seq0); len(ringPayloads) != 1 {
+		t.Fatalf("messenger-level ring events = %d, want only handoff", len(ringPayloads))
+	}
+	if llm.Load() != 0 {
+		t.Fatalf("messenger level triggered %d LLM calls", llm.Load())
+	}
+}

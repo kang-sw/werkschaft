@@ -8,11 +8,12 @@
 // only as enum members or as short identifier-shaped values.
 
 import {
-  API_VERSION, EVENT_PAYLOAD_KEYS, HOVER_ZONES, INPUT_SOURCES, INPUT_SURFACES, LEAD_PHASES, TOOL_KINDS, VOICE_STAGES,
+  API_VERSION, BRAIN_PHASES, EVENT_PAYLOAD_KEYS, HOVER_ZONES, INPUT_SOURCES, INPUT_SURFACES, LEAD_PHASES, TOOL_KINDS,
+  VOICE_STAGES,
 } from "./types.ts";
 import type {
-  HoverZone, InputActivityContext, InputSource, InputSurface, LeadPhase, StateMachineContext, StateMachineEvent,
-  StateMachineEventKind, TimeOfDay, ToolKind, VoiceStage,
+  BrainContext, BrainPhase, HoverZone, InputActivityContext, InputSource, InputSurface, LeadPhase,
+  StateMachineContext, StateMachineEvent, StateMachineEventKind, TimeOfDay, ToolKind, VoiceStage,
 } from "./types.ts";
 
 /** Upper bound for every count in ctx and event payloads. */
@@ -136,6 +137,15 @@ export function normalizeRelayTokens(tokens: unknown): { openAsks: number; pendi
   return { openAsks: count(asks), pendingApprovals: count(perms) };
 }
 
+function buildBrainContext(rawBrain: unknown): BrainContext | undefined {
+  if (!isRecord(rawBrain)) return undefined;
+  return {
+    phase: member<BrainPhase>(own(rawBrain, "phase"), BRAIN_PHASES, "idle"),
+    runningSubagents: count(own(rawBrain, "runningSubagents")),
+    runningExecJobs: count(own(rawBrain, "runningExecJobs")),
+  };
+}
+
 function buildInputContext(rawInput: unknown): InputActivityContext | undefined {
   if (!isRecord(rawInput)) return undefined;
   const voice = own(rawInput, "voice"), typing = own(rawInput, "typing");
@@ -162,16 +172,18 @@ function buildInputContext(rawInput: unknown): InputActivityContext | undefined 
  *   inactive, lastToolKind }, rail: { pendingApprovals, failures, completions,
  *   activeSessions }, ui: { composerTyping, scrollVelocity, windowMode,
  *   clockMs, hover }, messenger: { unreadCount }, catalog: { clips,
- *   expressions, gestures }, input: { voice: { active, stage, source, surface },
- *   typing: { active, lastTypedMs, source, surface } }, rngSeed, relayTokens }.
+ *   expressions, gestures }, brain: { phase, runningSubagents, runningExecJobs },
+ *   input: { voice: { active, stage, source, surface }, typing: { active,
+ *   lastTypedMs, source, surface } }, rngSeed, relayTokens }.
  * relayTokens, when present, supplies lead.openAsks and rail.pendingApprovals.
- * ui.timeOfDay derives from the local hour of ui.clockMs. input is emitted only
- * when raw.input is an object. Unknown keys and functions are never copied;
- * ctx.builtin is never set here.
+ * ui.timeOfDay derives from the local hour of ui.clockMs. brain and input are
+ * emitted only when raw.brain / raw.input is an object. Unknown keys and
+ * functions are never copied; ctx.builtin is never set here.
  */
 export function buildContext(raw: unknown): StateMachineContext {
   const lead = own(raw, "lead"), rail = own(raw, "rail"), ui = own(raw, "ui");
   const messenger = own(raw, "messenger"), catalog = own(raw, "catalog");
+  const brain = buildBrainContext(own(raw, "brain"));
   const input = buildInputContext(own(raw, "input"));
   const tokens = own(raw, "relayTokens");
   const relay = tokens === undefined ? null : normalizeRelayTokens(tokens);
@@ -210,6 +222,7 @@ export function buildContext(raw: unknown): StateMachineContext {
       gestures: catalogList(own(catalog, "gestures")),
     },
     rngSeed: typeof seed === "number" && Number.isFinite(seed) ? Math.floor(Math.abs(seed)) % 4294967296 : 0,
+    ...(brain ? { brain } : {}),
     ...(input ? { input } : {}),
   };
 }
@@ -230,9 +243,12 @@ const boolField: FieldCheck = value => typeof value === "boolean" ? okv(value) :
 /** Per-field type check and normalizer, keyed by payload field name. */
 const FIELD_CHECKS: { [field: string]: { check: FieldCheck; fallback: unknown } } = {
   phase: { check: enumField(LEAD_PHASES), fallback: "idle" },
+  prev: { check: enumField(BRAIN_PHASES), fallback: "idle" },
+  next: { check: enumField(BRAIN_PHASES), fallback: "idle" },
   inactive: { check: boolField, fallback: false },
   toolKind: { check: enumField(TOOL_KINDS), fallback: "none" },
   runningSubagents: { check: countField, fallback: 0 },
+  runningExecJobs: { check: countField, fallback: 0 },
   failures: { check: countField, fallback: 0 },
   openAsks: { check: countField, fallback: 0 },
   pendingApprovals: { check: countField, fallback: 0 },
