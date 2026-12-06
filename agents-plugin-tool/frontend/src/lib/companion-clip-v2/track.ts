@@ -23,6 +23,7 @@ export interface IKTarget {
 }
 
 export interface PropTarget {
+  authoredTransform?: boolean;
   kind: "prop";
   name: string;
   transform: Transform;
@@ -180,7 +181,7 @@ function evaluate(
       const position = shift(transform.position, cue, frame, transform.rotation);
       const rotation = orientation(cue, transform.position, frame, transform.rotation);
       return position && rotation ? {
-        kind: "prop", name: cue.name, socket, transform: { position, rotation },
+        kind: "prop", name: cue.name, socket, authoredTransform: cue.authoredTransform ?? false, transform: { position, rotation },
         visible: cue.show ?? false, weight,
       } : undefined;
     }
@@ -242,7 +243,8 @@ function transition(cue: Cue, a: Channel | undefined, b: Channel, u: number, fra
   if (a.kind === "prop" && b.kind === "prop") {
     const position = interpolatePoint(cue, a.transform.position, b.transform.position, u, frame);
     return position && {
-      ...b, weight, visible: a.visible || b.visible, transform: {
+      ...b, weight, authoredTransform: !!b.socket && !!(a.authoredTransform || b.authoredTransform),
+      visible: a.visible || b.visible, transform: {
         position, rotation: slerp(a.transform.rotation, b.transform.rotation, u),
       },
     };

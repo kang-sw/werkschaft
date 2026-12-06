@@ -244,15 +244,17 @@
         v.add(tmp.set(-0.043, 0, 0).applyQuaternion(q));
       }
       if (phone) {
-        // Same palm-fitted grip as Live: size and place the handset from the hand.
+        // Fit size to the palm; authored transforms already place the handset.
         const side = target.socket === "palm_l" ? "left" : "right";
         const wrist = target.socket?.startsWith("palm") && bones.get(side + "Hand");
         const held = !!(wrist && phoneGrip && palmFrame(side, wrist.getWorldPosition(wristAt)));
         let next = restScale;
         if (held) {
           next = phoneGrip.solve(palm, options.phoneScale?.() ?? 1, solved);
-          v.copy(solved.position);
-          q.copy(solved.quaternion);
+          if (!target.authoredTransform) {
+            v.copy(solved.position);
+            q.copy(solved.quaternion);
+          }
           if (!gripped) { restScale = object.scale.x; gripped = true; }
         }
         if (gripped) {
