@@ -357,7 +357,7 @@
   "js.alarm.usage": "Использование: /alarm <condition>, /alarm list, /alarm cancel <id> или /alarm cancel all",
   "js.alert.alarm_label": "Тревога",
   "js.alert.dismiss": "Закрыть",
-  "js.alert.go": "Перейти к сессии",
+  "js.alert.go": "Перейти к сеансу",
   "js.alert.normal_label": "Оповещение",
   "js.alert.topic": "Тема: {0}",
   "js.ap.agent": "субагент",

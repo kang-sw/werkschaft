@@ -357,7 +357,7 @@
   "js.alarm.usage": "사용법: /alarm <condition>, /alarm list, /alarm cancel <id>, 또는 /alarm cancel all",
   "js.alert.alarm_label": "알람",
   "js.alert.dismiss": "닫기",
-  "js.alert.go": "세션으로 이동",
+  "js.alert.go": "세션 바로가기",
   "js.alert.normal_label": "알림",
   "js.alert.topic": "주제: {0}",
   "js.ap.agent": "서브에이전트",

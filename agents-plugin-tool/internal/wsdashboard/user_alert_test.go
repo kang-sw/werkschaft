@@ -9,6 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+
+	"github.com/kang-sw/devenv/internal/wslive"
 	"strings"
 	"sync"
 	"testing"
@@ -494,5 +498,114 @@ func TestUserAlertStreamOwnership(t *testing.T) {
 	_ = json.Unmarshal([]byte(ev.data), &a)
 	if a.AlertID != "owner" {
 		t.Fatalf("owner event = %s", ev.data)
+	}
+}
+
+func TestUserAlertCachedAddressDispatchAndReplay(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "missing-worktree")
+	workspace := filepath.Join(t.TempDir(), "missing-repo")
+	d := &Daemon{log: io.Discard, labels: map[string]string{"cached": "Current label"}}
+	d.index = NewIndex(IndexOptions{})
+	// None of these callbacks may run on dispatch, even on a cache miss.
+	d.index.opts.ClosedAt = func(string) string { t.Fatal("lifecycle callback on alert path"); return "" }
+	d.index.sessions["cached"] = &indexEntry{session: Session{
+		Registration: Registration{ReplyID: "cached", Project: root, GitCommonDir: filepath.Join(workspace, ".git"), Harness: "codex", Branch: "registered"},
+		Label:        "Old label",
+	}}
+	d.git = newGitWatcher(func(string) GitBadge { t.Fatal("Git read on alert path"); return GitBadge{} }, nil, nil)
+	d.git.roots[gitKey(root)] = &gitRoot{badge: &GitBadge{State: gitOK, Repo: wslive.Repo{Branch: "cached-branch"}}}
+	if _, err := d.DispatchUserAlert(context.Background(), UserAlert{ReplyID: "cached", AlertID: "enriched"}); err != nil {
+		t.Fatal(err)
+	}
+	want := d.LocalAlertSink().Pending()[0]
+	if want.Workspace != filepath.Base(workspace) || want.Worktree != filepath.Base(root) || want.Branch != "cached-branch" || want.Harness != "codex" || want.SessionLabel != "Current label" || want.Title != "Current label" {
+		t.Fatalf("cached address = %+v", want)
+	}
+	// Live event bytes and reconnect replay retain the same enriched envelope.
+	_, events, _ := d.LocalAlertSink().since(0)
+	var live UserAlert
+	if len(events) != 1 {
+		t.Fatalf("events = %d", len(events))
+	}
+	if err := json.Unmarshal(events[0].payload, &live); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(live, want) {
+		t.Fatalf("live = %+v, want %+v", live, want)
+	}
+	_, replay, _, release := d.LocalAlertSink().subscribe()
+	defer release()
+	if len(replay) != 1 || !reflect.DeepEqual(replay[0], want) {
+		t.Fatalf("replay = %+v", replay)
+	}
+	supplied := UserAlert{ReplyID: "cached", AlertID: "caller", Title: "Title", Workspace: "workspace", Worktree: "worktree", Branch: "branch", Harness: "harness", SessionLabel: "label"}
+	if _, err := d.DispatchUserAlert(context.Background(), supplied); err != nil {
+		t.Fatal(err)
+	}
+	got := d.LocalAlertSink().Pending()[1]
+	supplied.CreatedAt, supplied.Urgency = got.CreatedAt, got.Urgency
+	if got != supplied {
+		t.Fatalf("caller fields changed: %+v, want %+v", got, supplied)
+	}
+	if len(d.git.roots) != 1 {
+		t.Fatalf("alert created watcher roots: %d", len(d.git.roots))
+	}
+}
+
+func TestUserAlertAddressCacheMissAndOptionalJSON(t *testing.T) {
+	d := &Daemon{log: io.Discard}
+	d.index = NewIndex(IndexOptions{})
+	d.git = newGitWatcher(func(string) GitBadge { t.Fatal("Git read on cache miss"); return GitBadge{} }, nil, nil)
+	for _, id := range []string{"unknown", ""} {
+		if _, err := d.DispatchUserAlert(context.Background(), UserAlert{ReplyID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range d.LocalAlertSink().Pending() {
+		if a.Title != a.ReplyID {
+			t.Fatalf("fallback = %+v", a)
+		}
+		raw, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"workspace", "worktree", "branch", "session_label", "harness"} {
+			if _, exists := fields[key]; exists {
+				t.Fatalf("empty optional field %s in %s", key, raw)
+			}
+		}
+	}
+	if len(d.git.roots) != 0 {
+		t.Fatal("cache miss started Git watcher")
+	}
+	// Registration evidence remains useful without a live badge or label cache.
+	d.index.sessions["registered"] = &indexEntry{session: Session{Registration: Registration{Project: "cached-project", Branch: "registered-branch", Harness: "claude"}, Label: "Indexed label"}}
+	got := d.enrichUserAlert(UserAlert{ReplyID: "registered"})
+	if got.Workspace != "cached-project" || got.Worktree != "" || got.Branch != "registered-branch" || got.SessionLabel != "Indexed label" {
+		t.Fatalf("registration fallback = %+v", got)
+	}
+}
+
+func TestUserAlertAddressFolderNames(t *testing.T) {
+	for _, tc := range []struct{ name, project, common, workspace, worktree string }{
+		{"root", "/projects/repo", "/projects/repo/.git", "repo", ""},
+		{"linked", "/worktrees/topic", "/projects/repo/.git", "repo", "topic"},
+		{"same folder name", "/worktrees/repo", "/projects/repo/.git", "repo", ""},
+		{"no git evidence", "/projects/repo", "", "repo", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &Daemon{index: NewIndex(IndexOptions{})}
+			d.index.sessions["session"] = &indexEntry{session: Session{Registration: Registration{
+				Project: filepath.FromSlash(tc.project), GitCommonDir: filepath.FromSlash(tc.common),
+			}}}
+			got := d.enrichUserAlert(UserAlert{ReplyID: "session"})
+			if got.Workspace != tc.workspace || got.Worktree != tc.worktree {
+				t.Fatalf("address = %+v, want workspace %q worktree %q", got, tc.workspace, tc.worktree)
+			}
+		})
 	}
 }
