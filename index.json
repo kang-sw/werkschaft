@@ -508,7 +508,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-06T20:19:02Z"
+        "touched_at": "2026-12-06T20:20:09Z",
+        "impl": {
+          "branch": "impl/develop/snout-alto-data"
+        }
       }
     },
     "261206-feat-rig-studio-fk-ik-snap-world-pin-and-surface-snap": {
