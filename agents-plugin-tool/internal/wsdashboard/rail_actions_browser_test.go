@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,9 +35,37 @@ func TestRailActionsBrowser(t *testing.T) {
 	if err := os.WriteFile(file, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
+	tables, err := filepath.Glob("../wsi18n/tables/*.json")
+	if err != nil || len(tables) != 11 {
+		t.Fatalf("locale tables: %v, %v", tables, err)
+	}
+	labels := make(map[string]string)
+	for _, table := range tables {
+		data, err := os.ReadFile(table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var values map[string]json.RawMessage
+		if err := json.Unmarshal(data, &values); err != nil {
+			t.Fatal(err)
+		}
+		var label string
+		if err := json.Unmarshal(values["rail.new.short"], &label); err != nil {
+			t.Fatal(err)
+		}
+		labels[filepath.Base(table)] = label
+	}
+	data, err := json.Marshal(labels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelsFile := filepath.Join(filepath.Dir(file), "labels.json")
+	if err := os.WriteFile(labelsFile, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/rail-actions.browser.cjs", file).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/rail-actions.browser.cjs", file, labelsFile).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatal(err)

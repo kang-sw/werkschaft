@@ -30,7 +30,7 @@ func TestRailActionLabelsAndCounts(t *testing.T) {
 		if tc.n > 0 && strings.Count(markup, `class="d-rfh-sub" aria-hidden="true">`+tc.want+`</span>`) != 2 {
 			t.Fatalf("count %d: missing badge text", tc.n)
 		}
-		for _, label := range []string{`class="lbl">New workspace</span>`, `class="lbl">New session</span>`} {
+		for _, label := range []string{`class="lbl">New workspace</span>`, `class="d-rnew-text">New session</span>`} {
 			if !strings.Contains(markup, label) {
 				t.Fatal("missing " + label)
 			}

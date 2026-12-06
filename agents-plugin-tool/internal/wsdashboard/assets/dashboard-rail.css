@@ -460,10 +460,11 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 
 .rail .wthd .d-wtspace { flex: 1 1 0; min-width: 0; }
 .rail .rnew { opacity: .7; }
-.rail .wthd .rnew { display:inline-flex; align-items:center; justify-content:flex-start; gap:3px; width:auto; max-width:18px; padding:0 2.5px; overflow:hidden; white-space:nowrap; font-size:11px; font-weight:700; opacity:.7; transition:max-width .22s cubic-bezier(.2,.7,.3,1), opacity .12s, background .12s; }
+.rail .wthd .rnew { display:inline-flex; align-items:center; justify-content:flex-start; gap:0; width:auto; padding:0 2.5px; overflow:hidden; white-space:nowrap; font-size:11px; font-weight:700; opacity:.7; transition:opacity .12s, background .12s, padding-right .22s cubic-bezier(.2,.7,.3,1); }
 .rail .wthd .rnew .i { flex:none; }
-.rail .wthd .rnew .lbl { opacity:0; transition:opacity .16s .04s; }
-.rail .wthd .rnew:hover, .rail .wthd .rnew:focus-visible { max-width:78px; opacity:1; background:rgb(127 127 127/.22); padding-right:7px; }
-.rail .wthd .rnew:hover .lbl, .rail .wthd .rnew:focus-visible .lbl { opacity:1; }
+.rail .wthd .rnew .lbl { display:inline-grid; grid-template-columns:0fr; margin-left:0; opacity:0; transition:grid-template-columns .22s cubic-bezier(.2,.7,.3,1), margin-left .22s cubic-bezier(.2,.7,.3,1), opacity .16s .04s; }
+.rail .wthd .rnew .d-rnew-text { min-width:0; overflow:hidden; }
+.rail .wthd .rnew:hover, .rail .wthd .rnew:focus-visible { opacity:1; background:rgb(127 127 127/.22); padding-right:7px; }
+.rail .wthd .rnew:hover .lbl, .rail .wthd .rnew:focus-visible .lbl { grid-template-columns:1fr; margin-left:3px; opacity:1; }
 .rail .wthd .rnew:focus-visible { outline:1.5px solid currentColor; outline-offset:1px; }
 @media (prefers-reduced-motion: reduce) { .rail .wthd .rnew, .rail .wthd .rnew .lbl { transition:none; } }

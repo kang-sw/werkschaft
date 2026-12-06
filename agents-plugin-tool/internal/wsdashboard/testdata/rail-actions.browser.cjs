@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 (async () => {
  const browser = await chromium.launch({headless:true});
@@ -28,6 +29,23 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
   assert(narrow.shrink);assert(narrow.wf<2, JSON.stringify(narrow));assert(narrow.br>10);
   await page.locator('.rail').evaluate(e=>e.style.width='500px');
   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.rhd .lbl')).display!=='none');
+  const labels = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+  assert.equal(Object.keys(labels).length, 11);
+  for (const [locale, label] of Object.entries(labels)) {
+   await button.locator('.d-rnew-text').evaluate((e,text)=>e.textContent=text,label);
+   for (const mode of ['hover', 'focus']) {
+    await page.mouse.move(900,500);
+    await button.evaluate(e=>e.blur());
+    await page.waitForFunction(()=>document.querySelector('.wthd .rnew .lbl').getBoundingClientRect().width<1);
+    if (mode==='hover') await button.hover();
+    else { await row.locator('.r-config-gear').focus(); await page.keyboard.press('Tab'); assert(await button.evaluate(e=>e===document.activeElement && e.matches(':focus-visible'))); }
+    await page.waitForFunction(()=>{
+     const b=document.querySelector('.wthd .rnew'), l=b.querySelector('.lbl'), t=l.firstElementChild;
+     return getComputedStyle(l).opacity==='1' && t.clientWidth>0 && t.scrollWidth<=t.clientWidth && l.scrollWidth<=l.clientWidth && b.scrollWidth<=b.clientWidth;
+    });
+    console.log(`PASS: ${locale} ${mode}: complete label "${label}"`);
+   }
+  }
   console.log('PASS: always-visible actions, hover expansion, left gear, shrink priority, 300px container collapse, 0/1/99/100/250 badges');
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1)});
