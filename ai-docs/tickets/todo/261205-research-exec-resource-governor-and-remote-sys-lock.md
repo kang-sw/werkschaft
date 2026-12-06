@@ -1,6 +1,7 @@
 ---
 title: "네이티브 sys_lock Exec 리소스 거버너(동시성·우선순위·원격 SSH 오프로드·대시보드 UI) 리서치"
 related:
+  261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui: Wave 1 actionable implementation ticket derived from confirmed decisions (2525)-(2692) and Stage 2 empirical proof
   261204-feat-daemon-review-patrol-two-stage-escalation: also raises daemon-level concurrency slot governance alongside external D:/sys_lock.sh test routing
   261111-bug-ws-dashboard-daemon-idle-cpu-windows: references external D:/sys_lock.sh and D:/sys_lock_remote.py Windows build/test tooling outside ws
 ---
@@ -89,9 +90,20 @@ When resuming at the office with access to the owner's actual `sys_lock` scripts
 - `wsproctree` + `internal/wsdashboard/holders_metrics.go:14-66` already collects subtree CPU% and RSS on Windows, macOS, and Linux.
 - Dashboard Exec HUD (`internal/wsdashboard/exec_hud.go`, `assets/dashboard-exec-hud.js`, `assets/dashboard-exec-hud-peek.js`) already runs on memory-only `/exec/jobs` with opaque `execjobs` SSE revision wakes (`sse.go:868-877`).
 - No per-job OS priority (`nice`/Win priority class) or CPU affinity (`sched_setaffinity`/`SetProcessAffinityMask`) hook currently exists in `agents-plugin-tool`.
+- **Stage 2 Empirical Verification (`impl/develop/wslock-stage2-prototype @ 400f0e3e4d`, 2026-12-06):**
+  - APFS 3,000,000 scans / 7,890,000 concurrent churn ops: `0` misses (Hard Stop PASS).
+  - NTFS 500,000 scans / 1,375,442 churn ops on real Windows 10.0.26300.9974 (ThinkPad): `0` misses (Hard Stop PASS).
+  - Handle-relative `FileRenameInformationEx` vs hostile non-`FILE_SHARE_DELETE` scanner: `2,000/2,000` PASS (`20,012` retries, `0` errors).
+  - Named `Global\wslock-*` Job (`KILL_ON_JOB_CLOSE`, no `BREAKAWAY_OK`): self-assign, child containment, `CREATE_BREAKAWAY_FROM_JOB` denial, and post-exit disappearance all PASS.
+  - Formal BFS model checker (`N=3`, 375,152 states, `genCapHits=0`): `0` safety violations; negative controls B/D/E/F/G all caught.
+  - 1,000-acquisition GC/IO budget: peak `2` directory entries, `0` steady-state opens.
+  - Real ThinkPad Windows `-test.v -test.count=5` after fixing Windows R4 `Fence()` dual-proof (`ActiveProcesses==0` + `d.proc` signaling) and normal-exit drain before `Release()`: `130/130` top-level + `220/220` subtests PASS (`0` FAIL, `0` SKIP); Mac→ThinkPad 2-way SSH contention `80/80` acquisitions, `0` overlaps.
 
 ### Confirmed Decisions
-- **`(2525)=a` — Unified `exec.*` `lock` parameter + auto-match + CLI wrapper + remote SSH lock/sync build scope:** Unify local and remote execution governance under `ws/exec.shell` / `ws/exec.run` (explicit `lock` parameter), configurable heavy-command auto-matching, a CLI wrapper sharing the daemon queue, and remote SSH lock + content-sync build offload (detailed field/protocol spec pending office `sys_lock.sh` audit). Owner's initial draft sketch preserved verbatim:
+- **`(2676)=a` (superseding `(2525)=a` entry point):** Dedicated `ws/exec.locked` MCP tool (preserving `exec.shell`/`exec.run` lean schemas and reusing `execjob` lifecycle); Wave 1 delivers folder-queue lock (`internal/wslock`), remote SSH offload profiles, and bottom-right Queue UI; Wave 2 defers OS process priority/affinity (`(2526)=a`).
+- **`(2674)=a` + `(2687)=a` + `(2688)=a` + `(2689)=a` + `(2692)=a`:** Shared-nothing folder-queue lock protocol upgraded with R1 Held Gate, R3/R4 OS containment domains (Windows named `Global\wslock-*` Job without `BREAKAWAY_OK` + dual-proof `Fence()` + normal-exit drain; Unix `Setsid` session leader + `PR_SET_CHILD_SUBREAPER`/`pidfd` / `kqueue`), R5 no auto-kill of live holders (OS-proven dead auto-fencing only; 1-click manual UI fencing for live hung holders), R6 safe suspect waiter bypass, R7 immediate identity + 0-open steady state (`v1_` filename + handle-relative rename), G2/G3 dead-attempt peer GC, same-user boundary with Medium→High UAC elevation guidance, OS-anchored lock roots (no env vars), and Stage 2 verified promotion to `261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui`.
+- **`(2675)=a`:** Single-SSH-session remote offload via built-in Go helper (no shell scripts, nonce framing without PTY) with `rsync`-first incremental `sync_dirs`, automatic SSH-piped `tar`/hash-delta fallback on bare/Windows hosts, and optional `fetch_paths` artifact retrieval.
+- **`(2525)=a` — Historical initial `lock` parameter sketch (entry point superseded by `(2676)=a`, field semantics carried into `ws/exec.locked`):**
   ```ts
   ws.exec.run(..., lock: {
     profile?: "remote-pc-3", // default = null = local
@@ -100,8 +112,8 @@ When resuming at the office with access to the owner's actual `sys_lock` scripts
     ...
   })
   ```
-- **`(2526)=a` — Bounded concurrency slots + OS priority demotion + core/build-parallelism cap:** Local resource governance combines bounded concurrency slots with OS-level throttling (Windows BelowNormal/Affinity/Job CPU%, macOS `nice` + E-core `taskpolicy -b`, Linux `nice`/`sched_setaffinity`) and optional tool parallelism env caps (`GOMAXPROCS`, `CARGO_BUILD_JOBS`).
-- **`(2527)=a` — Global Resource Drawer + Session Exec HUD badge integration:** Surface machine-global slot/preset controls and queue management (adjust slots live, `Quiet/Balanced/Full`, force-start, cancel) in a global drawer (or Holders drawer extension) paired with a compact status pill (`Lock 2/2 +3`), while each session's Exec HUD shows inline `Queued #N` status.
+- **`(2526)=a` — Bounded concurrency slots + OS priority demotion + core/build-parallelism cap (OS throttling deferred to Wave 2 per `(2676)=a`):** Local resource governance combines bounded concurrency slots with OS-level throttling (Windows BelowNormal/Affinity/Job CPU%, macOS `nice` + E-core `taskpolicy -b`, Linux `nice`/`sched_setaffinity`) and optional tool parallelism env caps (`GOMAXPROCS`, `CARGO_BUILD_JOBS`).
+- **`(2527)=a` — Global Resource Drawer + Session Exec HUD badge integration:** Surface machine-global lock/queue controls in `#slot-bot-right` (`[Lock N/K +Q]` pill + Lock Queue drawer with 1-click manual fencing and UAC guidance), while each session's Exec HUD shows inline `Queued #N` status.
 
 ### Proposals
 *(Non-authoritative candidates — not actionable until settled)*
