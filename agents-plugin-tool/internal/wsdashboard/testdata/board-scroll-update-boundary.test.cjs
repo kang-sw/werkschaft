@@ -178,14 +178,14 @@ for (const place of ['above', 'below']) {
   });
 }
 
-test('an RO delivery compensates above-anchor growth in its own callback, before paint, even during a live gesture', () => {
+test('an RO delivery queues above-anchor compensation outside its callback, even during a live gesture', () => {
   const w = reading(), above = w.c.anchorCards()[2], top = w.top;
   w.fire('wheel', { deltaY: 35 });
   above.h += 100; w.resize(above);
-  assert.equal(w.top, top + 100, 'the same-frame compensation lands inside the observer callback');
-  assert.equal(w.writes.length, 1, 'one scrollTop write');
+  assert.equal(w.top, top, 'observer delivery does not write scrollTop');
+  assert.equal(w.writes.length, 0, 'geometry is queued');
   w.drain();
-  assert.equal(w.top, top + 100); assert.equal(w.writes.length, 1, 'the next animation frame adds nothing');
+  assert.equal(w.top, top + 100); assert.equal(w.writes.length, 1, 'the next animation frame composes one correction');
   const count = w.writes.length; w.resize(above); w.drain();
   assert.equal(w.writes.length, count, 'identical RO cannot loop');
 });

@@ -226,11 +226,10 @@ function invalidate(flags, sync) {
   dirty |= flags || GEOMETRY;
   if (sync && !depth && !inFlush) runFrame(); else schedule();
 }
-// A ResizeObserver delivery lands after layout, before paint: the frame holds
-// the center anchor in it, and leaves mount changes to the next animation frame.
+// ResizeObserver records inputs only. Coalesce geometry writes in the next
+// animation frame, outside observer delivery, to avoid layout feedback loops.
 function settle() {
-  if (depth || inFlush) { schedule(); return; }
-  settling = true; runFrame();
+  settling = true; schedule();
 }
 function recordCardSizes(entries, g) {
   if (g !== gen || isDead(true) || !entries) return;

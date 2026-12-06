@@ -3,20 +3,19 @@
 /* Hide copy-answers bar when composer is active (composer still reads #reply-text). */
 .dgrid[data-has-composer] > .bcol .reply { display: none; }
 
-/* Staged-topic indicators change no flow geometry. The scroll owner ignores
-   animation transforms when measuring its reading reference. */
+/* Held updates pulse only the badge; sticky-containing cards never move. */
 .topic[data-board-held] { box-shadow: inset 3px 0 0 var(--wb-primary); }
 .board-hold-tag { display: inline-flex; flex: none; align-items: center; height: 17px; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card)); color: var(--wb-primary); font-size: 10.5px; font-weight: 700; line-height: 1; white-space: nowrap; }
 .board-hold-tag:empty { display: none; }
-.topic.board-hold-nudge { animation: board-hold-nudge .3s ease-out; }
-@keyframes board-hold-nudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+.topic.board-hold-nudge .board-hold-tag { animation: board-hold-nudge .3s ease-out; }
+@keyframes board-hold-nudge { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 .topic.board-fresh { outline: 0 solid transparent; outline-offset: 1px; animation: board-fresh .6s ease-out; }
 @keyframes board-fresh {
   from { outline-width: 2px; outline-color: color-mix(in srgb, var(--wb-primary) 55%, transparent); outline-offset: 1px; }
   to { outline-width: 0; outline-color: transparent; outline-offset: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .topic.board-hold-nudge, .topic.board-fresh { animation: none; }
+  .topic.board-hold-nudge .board-hold-tag, .topic.board-fresh { animation: none; }
   .topic.board-fresh { outline: none; }
 }
 

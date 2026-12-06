@@ -136,6 +136,19 @@
     });
     return moved;
   }
+  // Keep the sticky header and its rail-owned state through a topic morph.
+  // Server attributes still win except for the rail's live geometry.
+  function keepTopicHead(old, next) {
+    var head = old.querySelector(".tophead"), incoming = next.querySelector(".tophead");
+    if (!head || !incoming) return;
+    var stuck = head.classList.contains("wb-stuck"), top = head.style.getPropertyValue("--wb-rail-top");
+    Array.prototype.slice.call(head.attributes).forEach(function (a) { if (!incoming.hasAttribute(a.name)) head.removeAttribute(a.name); });
+    Array.prototype.forEach.call(incoming.attributes, function (a) { if (head.getAttribute(a.name) !== a.value) head.setAttribute(a.name, a.value); });
+    if (stuck) head.classList.add("wb-stuck");
+    if (top) head.style.setProperty("--wb-rail-top", top);
+    if (head.innerHTML !== incoming.innerHTML) head.innerHTML = incoming.innerHTML;
+    incoming.parentNode.replaceChild(head, incoming);
+  }
   // frameGraft moves g's new section content into its old section, level by
   // level down the frame's path: each kept element takes the new element's
   // attributes and children, except its child on the path, which stays.
@@ -164,6 +177,8 @@
       Array.prototype.forEach.call(na.attributes, function (a) { if (oa.getAttribute(a.name) !== a.value) oa.setAttribute(a.name, a.value); });
       if (keepOverviewLive) oa.setAttribute("data-overview-live", "");
       if (keepOverviewHere) oa.classList.add("overview-here");
+      var head = oa.querySelector(":scope > .tophead");
+      if (head && na.querySelector(":scope > .tophead")) keepTopicHead(oa, na);
       Array.prototype.slice.call(oa.childNodes).forEach(function (c) { if (c !== oc) oa.removeChild(c); });
       Array.prototype.slice.call(na.childNodes).forEach(function (c) {
         if (c === nc) { before = false; if (c === nf && !same) oa.appendChild(c); }
