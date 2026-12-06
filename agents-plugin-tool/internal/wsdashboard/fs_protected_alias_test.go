@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -193,6 +194,76 @@ func TestFSProtectedDanglingBaseAlias(t *testing.T) {
 	}
 	if commands := host.take(); len(commands) != 0 {
 		t.Fatalf("host commands: %q", commands)
+	}
+}
+
+// TestFSProtectedSymlinkChainBoundary pins the hop budget to filepath's: a
+// chain of up to 255 links resolves identically whether the protected target
+// exists or not, and a 256-link chain fails identically for both.
+func TestFSProtectedSymlinkChainBoundary(t *testing.T) {
+	for _, n := range []int{41, 255, 256} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			o := startOutsideFixture(t)
+			o.write(t, o.home, ".ssh/existing", "SECRET")
+			chains := filepath.Join(o.home, "chains")
+			if err := os.MkdirAll(chains, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, leaf := range []string{"existing", "missing"} {
+				dir := filepath.Join(chains, leaf)
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				for i := 0; i < n; i++ {
+					target := "l" + strconv.Itoa(i+1)
+					if i == n-1 {
+						target = "../../.ssh/" + leaf
+					}
+					if err := os.Symlink(target, filepath.Join(dir, "l"+strconv.Itoa(i))); err != nil {
+						t.Skipf("symlinks unavailable: %v", err)
+					}
+				}
+			}
+			host := &hostRecorder{}
+			o.d.hostFiles = host.host("linux", false)
+			for _, route := range []string{"fs/stat", "fs/outside", "fs/act"} {
+				codes := map[string]int{}
+				bodies := map[string]string{}
+				for _, leaf := range []string{"existing", "missing"} {
+					path := filepath.Join(chains, leaf, "l0")
+					method, body, target := http.MethodPost, "", "/s/livesession/"+route
+					switch route {
+					case "fs/stat":
+						method = http.MethodGet
+						target += "?" + url.Values{"root": {o.home}, "path": {path}}.Encode()
+					case "fs/act":
+						body = actBody(path, "open", o.home)
+					default:
+						raw, _ := json.Marshal(fsOutsideRequest{Path: path})
+						body = string(raw)
+					}
+					r := serve(o.d, o.local, method, target, body)
+					codes[leaf], bodies[leaf] = r.Code, r.Body.String()
+				}
+				if codes["existing"] != codes["missing"] {
+					t.Fatalf("%s: existence oracle: existing %d %s, missing %d %s", route,
+						codes["existing"], bodies["existing"], codes["missing"], bodies["missing"])
+				}
+				if n <= 255 {
+					if codes["existing"] != http.StatusForbidden || !strings.Contains(bodies["existing"], "root_protected") ||
+						!strings.Contains(bodies["missing"], "root_protected") {
+						t.Fatalf("%s: %d-link chain: %d %s / %d %s", route, n,
+							codes["existing"], bodies["existing"], codes["missing"], bodies["missing"])
+					}
+				} else if codes["existing"] == http.StatusForbidden || bodies["existing"] != bodies["missing"] {
+					t.Fatalf("%s: 256-link chain: %d %s / %d %s", route,
+						codes["existing"], bodies["existing"], codes["missing"], bodies["missing"])
+				}
+			}
+			if commands := host.take(); len(commands) != 0 {
+				t.Fatalf("host commands: %q", commands)
+			}
+		})
 	}
 }
 
