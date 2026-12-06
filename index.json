@@ -539,17 +539,7 @@
       "registered_at": "2026-12-06T06:29:37Z"
     },
     "261206-feat-rig-studio-unified-selection-gizmos-and-ux-wave1": {
-      "registered_at": "2026-12-06T05:42:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T06:09:46Z",
-        "impl": {
-          "branch": "impl/develop/whiny-take-roast"
-        }
-      }
+      "registered_at": "2026-12-06T05:42:56Z"
     },
     "261206-feat-shader-pack-v1-core-live-reload-and-midwater-v3": {
       "registered_at": "2026-12-06T02:38:34Z",
