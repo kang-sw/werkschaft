@@ -34,6 +34,7 @@ import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
 import { SIM_PRESETS } from "./sm-presets.ts";
 import { createStageDriver, openForStage } from "./sm-stage-driver.ts";
 import { createIntentPlayer } from "./sm-stage-player.ts";
+import { createSentinelSeeder } from "./sentinel-seeding.ts";
 import { mountStudioDeck } from "./deck.ts";
 import { mountCalibrationStrip } from "./calibration-strip.ts";
 import { mountPackModals } from "./pack-modals.ts";
@@ -615,61 +616,11 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
   byId("studioUnpack")?.addEventListener("click", () => { void unpack(false).catch(showError); });
   byId("studioUnpackAll")?.addEventListener("click", () => { void unpack(true).catch(showError); });
-  let seedingSentinel = false;
-  (S as unknown as { seedSentinelFromStd?: (item: StudioItem) => Promise<boolean> }).seedSentinelFromStd = async item => {
-    if (!item || !state.packInfo || !editable() || seedingSentinel) return false;
-    const packId = state.packInfo.id;
-    const url = packURL();
-    const gen = packGeneration;
-    const stale = () => gen !== packGeneration || state.packInfo?.id !== packId;
-    const seeds = (globalThis as { window?: { WsCompanion?: { rigStudio?: { SENTINEL_STD_SEED?: Record<string, string> } } } })
-      .window?.WsCompanion?.rigStudio?.SENTINEL_STD_SEED;
-    const stdRef = seeds?.[item.key];
-    seedingSentinel = true;
-    try {
-      if (stdRef) {
-        await flush();
-        if (stale() || !editable()) return false;
-        const epoch = state.revEpoch ?? 0;
-        const result = await jsonRequest(url + "/clips-v2/unpack", {
-          refs: [stdRef],
-          sentinel: item.key,
-          overwrite: false,
-        });
-        if (stale()) return false;
-        const skipped = Array.isArray(result.skipped)
-          ? result.skipped as Array<{ ref?: string; key?: string; reason?: string }>
-          : [];
-        const unpacked = Array.isArray(result.unpacked) ? result.unpacked.map(String) : [];
-        if (skipped.length > 0) {
-          throw new Error(String(skipped[0]?.reason || "Sentinel seed skipped"));
-        }
-        if (!unpacked.includes(item.key)) {
-          throw new Error("Sentinel override was not unpacked: " + item.key);
-        }
-        const nextRev = (result.pack as { rev?: string } | undefined)?.rev;
-        if (nextRev && (state.revEpoch ?? 0) === epoch) {
-          state.rev = nextRev;
-          state.revEpoch = epoch + 1;
-        }
-        await reconcile();
-        if (stale()) return false;
-        await S.selectClip(item.key, { focusTimeline: true });
-        if (stale()) return false;
-        setDrawerMode("timeline-v2");
-        deck.flashItem(item.key);
-        S.notifyBroadcast?.();
-        return true;
-      }
-      await createNewV2(item.key);
-      return !stale();
-    } catch (error) {
-      if (!stale()) showError(error);
-      return false;
-    } finally {
-      seedingSentinel = false;
-    }
-  };
+  const seedSentinelFromStd = createSentinelSeeder({
+    S, editable, packURL, getGeneration: () => packGeneration, flush, reconcile, setDrawerMode,
+    createNewV2: key => createNewV2(key), flashItem: key => deck.flashItem(key), onError: showError,
+  });
+  (S as unknown as { seedSentinelFromStd?: (item: StudioItem) => Promise<boolean> }).seedSentinelFromStd = seedSentinelFromStd;
 
   const hostAction = createStudioHostActions(S, {
     previewStd, drawer: setDrawerMode, seek,
