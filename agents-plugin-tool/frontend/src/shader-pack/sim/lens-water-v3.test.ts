@@ -205,3 +205,18 @@ test("rounded capture keys preserve replay identity, including entering hold dir
   sim.step(frame(0.800002, 0, true)); other.step(frame(0.800002, 0, true));
   assert.deepEqual(other.snapshot(), sim.snapshot());
 });
+
+test("capture poses discard live crossing seeds and replay the fresh reference", () => {
+  const sim = createLensWaterV3(recordingGL().gl), fresh = createLensWaterV3(recordingGL().gl);
+  sim.ensure(w, h); fresh.ensure(w, h);
+  sim.step(frame(-1.6, 0)); sim.step(frame(0.8)); sim.step(frame(-1.6));
+  assert.notEqual(sim.snapshot().breach.plungeSeed, 0);
+  for (const pose of [{ camY: -1.6, plungeAge: .3 }, { camY: 2.4, emergeAge: .4 }]) {
+    sim.pose(pose); fresh.pose(pose);
+    sim.step(frame(pose.camY, 0, true)); fresh.step(frame(pose.camY, 0, true));
+    assert.deepEqual(sim.uniforms, fresh.uniforms);
+    if (sim.uniforms.uWater[1]) assert.deepEqual(sim.snapshot().water, fresh.snapshot().water);
+    assert.equal(sim.snapshot().breach.emergeSeed, 0);
+    assert.equal(sim.snapshot().breach.plungeSeed, 0);
+  }
+});

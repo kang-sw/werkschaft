@@ -731,6 +731,10 @@ test("pack camera reads CSS scroll distance, range and aperture; pinned uses pan
     assert.deepEqual(uniform(r, "uScroll"), [Math.fround(.1), .5, 0, 100]);
     assert.deepEqual(uniform(r, "uWin"), [300, 200, 0, .5]);
     assert.deepEqual(uniform(r, "uResolution"), [300, 200]);
+    const compat = cameraPack();
+    compat.text["out.glsl"] = "#include <ws/stage-compat.glsl>\nout vec4 o; void main(){o=vec4(1);}";
+    await h.stage.setShaderPack(compat);
+    assert.deepEqual(uniform(r, "uProjection"), [1.6, 2.4, 0, 184 / 200 - 1]);
     h.bayRect.height = 600; h.bayRect.bottom = 600;
     h.stage.setOptions({ mode: "scene-front" });
     const scroll = uniform(r, "uScroll") as number[];
@@ -799,5 +803,21 @@ test("legacy mounts ignore the pack handle and capture hook and never construct 
     assert.equal(h.fake.calls.length, calls); assert.equal(h.draws(), draws);
     assert.equal(h.stats().pack, null); assert.equal(h.stats().shaderPack, null);
     assert.ok(!h.fake.calls.some(c => c.name === "getExtension" && c.args[0] === "EXT_disjoint_timer_query_webgl2"));
+  } finally { h.dispose(); }
+});
+
+test("pack capture clock also holds the runtime sky blend", async () => {
+  const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl });
+  try {
+    const source = cameraPack();
+    source.manifest.passes.unshift({ id: "sky", type: "ws-sky", profile: "rail-compact", layers: "ground" });
+    source.manifestText = JSON.stringify(source.manifest);
+    h.pose({ elevation: .4, time: 6 });
+    await h.stage.setShaderPack(source);
+    const wind = uniform(r, "uWindVec");
+    h.advance(2000); h.stage.applyWeatherState(null); h.refresh();
+    assert.deepEqual(uniform(r, "uWindVec"), wind);
+    h.pose(null); h.advance(2000); h.stage.applyWeatherState(null); h.refresh();
+    assert.notDeepEqual(uniform(r, "uWindVec"), wind);
   } finally { h.dispose(); }
 });

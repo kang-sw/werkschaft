@@ -31,6 +31,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
   let preset = initial;
   let weatherPayload: WeatherStatePayload | null = null;
   let weatherDirty = true, appliedSeed: number | undefined;
+  let captureTime: number | null = null;
   let frames = 0;
   const activeFPS = () => {
     if (!pack) return renderer?.needsActiveCadence?.() ? 30 : isIdle() ? 6 : 30;
@@ -77,6 +78,8 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     configurable: true,
     value: (pose: ShaderPackPose | null) => {
       if (!pack || lifetime.signal.aborted) return;
+      captureTime = pose ? Number.isFinite(pose.time) ? pose.time! : state.time : null;
+      weatherDirty = true;
       pack.pose(pose);
       stop();
       refresh(true);
@@ -129,7 +132,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
       state.win[1] = scale;
       state.win[2] = distance;
       state.win[3] = elevation;
-      state.projection = projection(w / dpr, h / dpr, pane.width, scale, distance);
+      state.projection = projection(w / dpr, h / dpr, pane.width, scale, pack ? 0 : distance);
       if (pack) {
         const camera = pack.frame.camera;
         camera.distancePx = scroll.distance;
@@ -158,7 +161,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
       if (pack || skyProfileKey(preset!) === null) state.tp = palette(state.timeOfDay);
       const weather = pack ? pack.usesWeather() ? pack.sky() : null : skyProfileKey(preset!) !== null ? renderer : null;
       if (weather) {
-        const blend = evaluateRuntimeBlend(local, time, weatherPayload);
+        const blend = evaluateRuntimeBlend(local, captureTime ?? time, weatherPayload);
         if (weatherDirty || appliedSeed !== blend.seed) {
           weather.applyWeatherState({ ...blend.weatherState, seed: blend.seed, archetype: blend.archetype });
           appliedSeed = blend.seed;
@@ -189,7 +192,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
       if (canvas.height !== state.h) canvas.height = state.h;
       updateEnvironment();
       if (Number.isFinite(lastDraw)) time += Math.min(200, Math.max(0, now - lastDraw)) / 1000;
-      state.time = motion.matches ? 0 : time;
+      state.time = captureTime ?? (motion.matches ? 0 : time);
       if (pack) pack.render();
       else renderer!.render(preset!, state);
       frames++;

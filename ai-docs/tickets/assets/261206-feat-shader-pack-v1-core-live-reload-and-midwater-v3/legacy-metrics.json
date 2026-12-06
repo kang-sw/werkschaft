@@ -1,0 +1,122 @@
+[
+  {
+    "scene": "ocean",
+    "size": "335x335",
+    "max": 0
+  },
+  {
+    "scene": "ocean",
+    "size": "500x320",
+    "max": 0
+  },
+  {
+    "scene": "ocean",
+    "size": "360x720",
+    "max": 0
+  },
+  {
+    "scene": "cloud",
+    "size": "335x335",
+    "max": 0
+  },
+  {
+    "scene": "cloud",
+    "size": "500x320",
+    "max": 0
+  },
+  {
+    "scene": "cloud",
+    "size": "360x720",
+    "max": 0
+  },
+  {
+    "scene": "meadow",
+    "size": "335x335",
+    "max": 0
+  },
+  {
+    "scene": "meadow",
+    "size": "500x320",
+    "max": 0
+  },
+  {
+    "scene": "meadow",
+    "size": "360x720",
+    "max": 0
+  },
+  {
+    "scene": "city",
+    "size": "335x335",
+    "max": 0
+  },
+  {
+    "scene": "city",
+    "size": "500x320",
+    "max": 0
+  },
+  {
+    "scene": "city",
+    "size": "360x720",
+    "max": 0
+  },
+  {
+    "scene": "forest",
+    "size": "335x335",
+    "max": 0
+  },
+  {
+    "scene": "forest",
+    "size": "500x320",
+    "max": 0
+  },
+  {
+    "scene": "forest",
+    "size": "360x720",
+    "max": 0
+  },
+  {
+    "scene": "earth",
+    "size": "335x335",
+    "max": 0
+  },
+  {
+    "scene": "earth",
+    "size": "500x320",
+    "max": 0
+  },
+  {
+    "scene": "earth",
+    "size": "360x720",
+    "max": 0
+  },
+  {
+    "scene": "colosseum",
+    "size": "335x335",
+    "max": 0
+  },
+  {
+    "scene": "colosseum",
+    "size": "500x320",
+    "max": 0
+  },
+  {
+    "scene": "colosseum",
+    "size": "360x720",
+    "max": 0
+  },
+  {
+    "scene": "moraine",
+    "size": "335x335",
+    "max": 0
+  },
+  {
+    "scene": "moraine",
+    "size": "500x320",
+    "max": 0
+  },
+  {
+    "scene": "moraine",
+    "size": "360x720",
+    "max": 0
+  }
+]

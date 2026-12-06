@@ -117,6 +117,8 @@ export function createBreachState(options: { emergeDecay?: number; plungeDecay?:
     // last breach without replaying the scroll.
     pose({ camY = s.camY, emergeAge, plungeAge, emergeAmp = 1, plungeAmp = 1, vel = 0 }: BreachPose = {}) {
       s.camY = camY;
+      // Capture poses must not inherit random seeds from preceding live crossings.
+      s.emergeSeed = s.plungeSeed = 0;
       s.vel = vel;
       s.primed = true;
       s.emergeAge = emergeAge ?? Infinity; s.emergeAmp = emergeAge === undefined ? 0 : emergeAmp;
