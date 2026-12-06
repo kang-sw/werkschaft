@@ -57,7 +57,8 @@ export function mountStudioWave2(S: StudioBridge, deps: StudioWave2Deps, doc: Do
     if (!enabled() || !timeline) return;
     const t = S.state.playing ? snap(S.state.playTime, duration()) : S.state.playTime;
     const selection = deps.getSelection();
-    timeline.draw(t, duration(), fps(), active(t), selection.kind === "cue" ? selection.stepIndex : -1, scope());
+    timeline.draw(t, duration(), fps(), active(t), selection.kind === "cue" ? selection.stepIndex : -1,
+      deps.simulatorActive() ? "all" : scope());
   }
   function sync(): void {
     const on = enabled();

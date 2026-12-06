@@ -129,7 +129,9 @@ test("simulator owns the pose: lanes stay visible but selected-clip activity is 
     getLockedKeyframesSummary: () => [], simulatorActive: () => simulator });
   const lanes = node(f, "w2Lanes");
   assert.ok(lanes.querySelectorAll(".act").length > 0);
+  node(f, "btnLaneScope").setAttribute("aria-pressed", "true"); mount.sync();
   simulator = true; mount.sync(); assert.equal(lanes.querySelectorAll(".act").length, 0);
+  assert.equal(lanes.children.filter(n => !n.classList.contains("w2-off")).length, 8, "simulator keeps lanes visible even with Active only selected");
   assert.equal(node(f, "w2Timeline").hidden, false);
   simulator = false; mount.sync(); assert.ok(lanes.querySelectorAll(".act").length > 0);
   for (const mode of ["calibration", "sm", "timeline-v1"] as const) {
