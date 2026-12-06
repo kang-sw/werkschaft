@@ -49,6 +49,7 @@ type Store struct {
 	lastStamp      int64
 	maintenance    uint64
 	inputs         map[inputKey]stagedInput
+	mesh           meshStore
 }
 
 func Open(dir string, opts Options) (*Store, error) {
@@ -102,6 +103,9 @@ func Open(dir string, opts Options) (*Store, error) {
 	}
 	if err == nil {
 		err = s.restoreInputs()
+	}
+	if err == nil {
+		err = s.restoreMesh()
 	}
 	if err != nil {
 		_ = s.Close()

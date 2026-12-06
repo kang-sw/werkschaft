@@ -557,10 +557,18 @@ func (s *Server) handleMailboxLookupPeers(id json.RawMessage, args map[string]an
 		}
 	}
 
+	meshPeers := s.remoteMeshPeers(sessionKey)
 	if wantsJSON(args) {
-		return toolJSONResponse(id, map[string]any{"self": self, "peers": peers, "correspondents": correspondents}, nil)
+		out := map[string]any{"self": self, "peers": peers, "correspondents": correspondents}
+		if len(meshPeers) > 0 {
+			out["remote_mesh"] = meshPeers
+		}
+		return toolJSONResponse(id, out, nil)
 	}
 	var b strings.Builder
+	for _, peer := range meshPeers {
+		fmt.Fprintf(&b, "remote_mesh: %s host_label=%q session_label=%q\n", peer.Address, peer.HostLabel, peer.SessionLabel)
+	}
 	if addr, ok := self["address"].(string); ok {
 		autoTag := ""
 		if v, _ := self["auto"].(bool); v {

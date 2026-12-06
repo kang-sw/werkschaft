@@ -174,6 +174,9 @@ func (m *remoteMailbox) Claimed(id string, mail []wsmailbox.Envelope) error {
 
 func (m *remoteMailbox) remember(del wsremote.Delivery) {
 	rel := "remote-owner"
+	if strings.HasPrefix(del.Envelope.Content, "[remote-mesh: ") {
+		rel = "remote"
+	}
 	if strings.HasPrefix(del.Envelope.Content, "[ws note: group room ") {
 		rel = "remote-room"
 	}
@@ -287,4 +290,11 @@ func (m *remoteMailbox) checkoutReleased() func(string, string, string, string) 
 			local(from, id, checkout, reason)
 		}
 	}
+}
+
+func (m *remoteMailbox) MeshPeers(owner string) []wsremote.MeshPeerView {
+	if s := m.store.Load(); s != nil {
+		return s.MeshPeers(owner)
+	}
+	return nil
 }
