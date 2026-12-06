@@ -142,7 +142,8 @@ type PageContent struct {
 	Contacts []Contact
 	// MailBodies maps a mailbox history entry name (a conversation ring mail
 	// line's HistoryKey) to the message body, for every entry the session's
-	// mailbox history still holds.
+	// mailbox history still holds. Sources may share this immutable map across
+	// concurrent renders; consumers must only read it.
 	MailBodies map[string]string
 	// Watch names every file and directory the read took page content from
 	// that a writer may change without a nudge, so no session fingerprint

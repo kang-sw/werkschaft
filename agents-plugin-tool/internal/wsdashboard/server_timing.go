@@ -26,6 +26,11 @@ func requestTiming(r *http.Request) *ServerTiming {
 	t, _ := r.Context().Value(timingKey{}).(*ServerTiming)
 	return t
 }
+const (
+	fragmentServerTimingNames    = "lock flight cadence stamp meta contacts mailbox board conv regions tree split theme window envelope compress render total"
+	boardTopicsServerTimingNames = "lock flight cadence stamp meta contacts mailbox board conv regions tree split theme select compress render total"
+)
+
 func (t *ServerTiming) Start() time.Time {
 	if t == nil {
 		return time.Time{}
@@ -33,7 +38,7 @@ func (t *ServerTiming) Start() time.Time {
 	return time.Now()
 }
 func (t *ServerTiming) End(name string, start time.Time, desc string) {
-	if t != nil {
+	if t != nil && !start.IsZero() {
 		t.Add(name, time.Since(start), desc)
 	}
 }
