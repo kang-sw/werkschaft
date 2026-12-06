@@ -154,7 +154,11 @@ func (m *Manager) Install(ctx context.Context, cacheRoot, mirrorURL string) (sta
 	parent := filepath.Join(cacheRoot, "tools", "gotto-hando")
 	final := filepath.Join(parent, PinnedVersion)
 	target := filepath.Join(final, asset)
-	if info, e := os.Stat(target); e == nil && info.Mode().IsRegular() {
+	valid, cacheErr := verifyCached(ctx, target, digest)
+	if cacheErr != nil {
+		return status, cacheErr
+	}
+	if valid {
 		return Status{Available: true, Path: target, Version: PinnedVersion, Source: "cache", PinnedVersion: PinnedVersion}, nil
 	}
 	client := httpsClient(cfg.client)
@@ -192,8 +196,8 @@ func (m *Manager) Install(ctx context.Context, cacheRoot, mirrorURL string) (sta
 	if err = context.Cause(ctx); err != nil {
 		return status, err
 	}
-	if err = os.Rename(stage, final); err != nil {
-		return status, fmt.Errorf("publish verified gotto-hando: %w", err)
+	if err = publishVerified(stage, final, os.Rename); err != nil {
+		return status, err
 	}
 	// Keep only complete version directories; never remove another install's stage.
 	entries, readErr := os.ReadDir(parent)
@@ -211,4 +215,77 @@ func isVersionDir(s string) bool {
 	var tail string
 	n, _ := fmt.Sscanf(s, "%d.%d.%d%s", &a, &b, &c, &tail)
 	return n == 3 && a >= 0 && b >= 0 && c >= 0
+}
+
+// verifyCached is an explicit-install check, not part of the per-run path.
+// Only pinned bytes may skip the network; permission repair never needs a
+// download. A failed read or a non-regular target goes through staged repair.
+func verifyCached(ctx context.Context, target, digest string) (bool, error) {
+	if err := context.Cause(ctx); err != nil {
+		return false, err
+	}
+	info, err := os.Lstat(target)
+	if err != nil || !info.Mode().IsRegular() {
+		return false, nil
+	}
+	file, err := os.Open(target)
+	if err != nil {
+		return false, nil
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return false, nil
+	}
+	hash := sha256.New()
+	n, readErr := io.Copy(hash, io.LimitReader(file, 256*1024*1024+1))
+	if err = context.Cause(ctx); err != nil {
+		return false, err
+	}
+	if readErr != nil || n > 256*1024*1024 || hex.EncodeToString(hash.Sum(nil)) != digest {
+		return false, nil
+	}
+	if runtime.GOOS != "windows" && opened.Mode().Perm()&0100 == 0 {
+		if err = file.Chmod(opened.Mode().Perm() | 0700); err != nil {
+			return false, fmt.Errorf("restore executable permission for cached gotto-hando %s: %w; fix file ownership or remove the cached version and retry Settings Install", target, err)
+		}
+	}
+	return true, nil
+}
+
+// publishVerified moves the old version aside only after both download checks
+// have passed. Two renames support Windows, where replacing a nonempty directory
+// fails. On publication failure the original directory is rolled back; if a
+// lock prevents rollback, its exact backup location stays available for repair.
+func publishVerified(stage, final string, rename func(string, string) error) error {
+	_, err := os.Lstat(final)
+	if os.IsNotExist(err) {
+		if err = rename(stage, final); err != nil {
+			return fmt.Errorf("publish verified gotto-hando: %w", err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect cached gotto-hando before replacement: %w", err)
+	}
+	backup, err := os.MkdirTemp(filepath.Dir(final), ".replaced-")
+	if err != nil {
+		return fmt.Errorf("reserve gotto-hando repair backup: %w", err)
+	}
+	if err = os.Remove(backup); err != nil {
+		return err
+	}
+	if err = rename(final, backup); err != nil {
+		return fmt.Errorf("replace cached gotto-hando: %w; close running gotto-hando processes and retry Settings Install", err)
+	}
+	if err = rename(stage, final); err != nil {
+		if rollbackErr := rename(backup, final); rollbackErr != nil {
+			return fmt.Errorf("publish repaired gotto-hando: %w; rollback failed: %v; original retained at %s; close running gotto-hando processes before restoring it", err, rollbackErr, backup)
+		}
+		return fmt.Errorf("publish repaired gotto-hando: %w; original cached version restored; close running gotto-hando processes and retry Settings Install", err)
+	}
+	if err = os.RemoveAll(backup); err != nil {
+		return fmt.Errorf("verified gotto-hando installed, but old cache cleanup failed at %s: %w; close running gotto-hando processes and retry cleanup", backup, err)
+	}
+	return nil
 }

@@ -3,11 +3,13 @@ package wscomputeruse
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -221,4 +223,205 @@ func TestResolveConfiguredCachePATHPrecedence(t *testing.T) {
 		t.Fatalf("%+v %v", b, err)
 	}
 	h.next("version")
+}
+
+func seedInstallCache(t *testing.T, root string, data []byte, mode os.FileMode) string {
+	t.Helper()
+	target := filepath.Join(root, "tools", "gotto-hando", PinnedVersion, "gotto-hando-darwin-arm64")
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, data, mode); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+func TestInstallerRepairsDamagedCacheBeforeReportingAvailable(t *testing.T) {
+	good := []byte("pinned executable fixture")
+	for _, damaged := range []struct {
+		name string
+		data []byte
+	}{
+		{"modified", []byte("replaced binary fixture!")},
+		{"truncated", good[:len(good)/2]},
+		{"empty", nil},
+	} {
+		t.Run(damaged.name, func(t *testing.T) {
+			root := t.TempDir()
+			target := seedInstallCache(t, root, damaged.data, 0700)
+			var requests atomic.Int32
+			var replacedBeforeVerification atomic.Bool
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				current, err := os.ReadFile(target)
+				if err != nil || string(current) != string(damaged.data) {
+					replacedBeforeVerification.Store(true)
+				}
+				if r.URL.Path == "/SHA256SUMS" {
+					fmt.Fprintf(w, "%x  gotto-hando-darwin-arm64\n", sha256.Sum256(good))
+				} else {
+					_, _ = w.Write(good)
+				}
+			}))
+			defer server.Close()
+			m := NewManager()
+			m.installer = testInstaller(server.Client(), good)
+			status, err := m.Install(context.Background(), root, server.URL)
+			if err != nil || !status.Available || status.Path != target {
+				t.Fatalf("repair=%+v err=%v", status, err)
+			}
+			actual, err := os.ReadFile(target)
+			if err != nil || string(actual) != string(good) {
+				t.Fatalf("repair bytes=%q err=%v", actual, err)
+			}
+			if replacedBeforeVerification.Load() {
+				t.Fatal("original cache changed during verification")
+			}
+			if requests.Load() != 2 {
+				t.Fatalf("repair requests=%d", requests.Load())
+			}
+			status, err = m.Install(context.Background(), root, server.URL)
+			if err != nil || !status.Available || requests.Load() != 2 {
+				t.Fatalf("valid cache redownloaded: requests=%d status=%+v err=%v", requests.Load(), status, err)
+			}
+			entries, err := os.ReadDir(filepath.Dir(filepath.Dir(target)))
+			if err != nil || len(entries) != 1 || entries[0].Name() != PinnedVersion {
+				t.Fatalf("repair staging/backup leaked: %v %v", entries, err)
+			}
+		})
+	}
+}
+func TestInstallerRestoresCachedExecutablePermissionWithoutDownload(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows execution does not use Unix execute permission bits")
+	}
+	good := []byte("pinned executable fixture")
+	root := t.TempDir()
+	target := seedInstallCache(t, root, good, 0600)
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unexpected download", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	m := NewManager()
+	m.installer = testInstaller(server.Client(), good)
+	status, err := m.Install(context.Background(), root, server.URL)
+	if err != nil || !status.Available || requests.Load() != 0 {
+		t.Fatalf("permission repair: %+v %v requests=%d", status, err, requests.Load())
+	}
+	info, err := os.Stat(target)
+	if err != nil || info.Mode().Perm()&0100 == 0 {
+		t.Fatalf("owner execute permission absent: %v %v", info, err)
+	}
+	actual, err := os.ReadFile(target)
+	if err != nil || string(actual) != string(good) {
+		t.Fatalf("permission repair altered bytes: %q %v", actual, err)
+	}
+}
+func TestInstallerFailedRepairPreservesOriginalDirectory(t *testing.T) {
+	for _, failure := range []string{"manifest", "binary", "truncated"} {
+		t.Run(failure, func(t *testing.T) {
+			good := []byte("pinned executable fixture")
+			bad := []byte("original damaged bytes")
+			root := t.TempDir()
+			target := seedInstallCache(t, root, bad, 0700)
+			sidecar := filepath.Join(filepath.Dir(target), "original-sidecar")
+			if err := os.WriteFile(sidecar, []byte("retained"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/SHA256SUMS" {
+					digest := fmt.Sprintf("%x", sha256.Sum256(good))
+					if failure == "manifest" {
+						digest = strings.Repeat("0", 64)
+					}
+					fmt.Fprintf(w, "%s  gotto-hando-darwin-arm64\n", digest)
+				} else if failure == "binary" {
+					fmt.Fprint(w, "malicious bytes")
+				} else {
+					w.Header().Set("Content-Length", "100")
+					fmt.Fprint(w, "truncated")
+				}
+			}))
+			defer server.Close()
+			m := NewManager()
+			m.installer = testInstaller(server.Client(), good)
+			status, err := m.Install(context.Background(), root, server.URL)
+			if err == nil || status.Available || status.Error == "" {
+				t.Fatalf("failed repair claimed success: %+v %v", status, err)
+			}
+			actual, readErr := os.ReadFile(target)
+			if readErr != nil || string(actual) != string(bad) {
+				t.Fatalf("original lost: %q %v", actual, readErr)
+			}
+			marker, readErr := os.ReadFile(sidecar)
+			if readErr != nil || string(marker) != "retained" {
+				t.Fatalf("sidecar lost: %q %v", marker, readErr)
+			}
+			entries, readErr := os.ReadDir(filepath.Dir(filepath.Dir(target)))
+			if readErr != nil || len(entries) != 1 || entries[0].Name() != PinnedVersion {
+				t.Fatalf("failed repair staging leaked: %v %v", entries, readErr)
+			}
+		})
+	}
+}
+func TestPublishVerifiedHandlesLockedReplacementAndRollback(t *testing.T) {
+	for _, failure := range []string{"original-locked", "publish-locked", "rollback-locked"} {
+		t.Run(failure, func(t *testing.T) {
+			parent := t.TempDir()
+			final := filepath.Join(parent, PinnedVersion)
+			stage := filepath.Join(parent, ".install-fixture")
+			if err := os.MkdirAll(final, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(stage, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(final, "binary"), []byte("original"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(stage, "binary"), []byte("verified replacement"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			renames := 0
+			err := publishVerified(stage, final, func(from, to string) error {
+				renames++
+				if renames == 1 && failure == "original-locked" || renames == 2 && failure != "original-locked" || renames == 3 && failure == "rollback-locked" {
+					return errors.New("file is locked")
+				}
+				return os.Rename(from, to)
+			})
+			if err == nil || !strings.Contains(err.Error(), "close running gotto-hando processes") {
+				t.Fatalf("no actionable locked-file error: %v", err)
+			}
+			original := final
+			entries, readErr := os.ReadDir(parent)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			backups := 0
+			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), ".replaced-") {
+					backups++
+					original = filepath.Join(parent, e.Name())
+				}
+			}
+			if failure == "rollback-locked" {
+				if backups != 1 || !strings.Contains(err.Error(), original) {
+					t.Fatalf("backup location missing: %v %v", entries, err)
+				}
+			} else if backups != 0 {
+				t.Fatalf("rolled-back backup leaked: %v", entries)
+			}
+			actual, readErr := os.ReadFile(filepath.Join(original, "binary"))
+			if readErr != nil || string(actual) != "original" {
+				t.Fatalf("original not preserved: %q %v", actual, readErr)
+			}
+			replacement, readErr := os.ReadFile(filepath.Join(stage, "binary"))
+			if readErr != nil || string(replacement) != "verified replacement" {
+				t.Fatalf("staging lost: %q %v", replacement, readErr)
+			}
+		})
+	}
 }
