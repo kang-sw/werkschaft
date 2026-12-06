@@ -4,6 +4,7 @@ import { cameraPresetView } from "./camera-presets.ts";
 import type { CameraPreset } from "./camera-presets.ts";
 import { studioText } from "./inspector.ts";
 import { getStudioPopoverLayer } from "./popover.ts";
+import { createTimelineMentionHandler } from "./timeline-mention.ts";
 
 export type PoseAction = "reset" | "mirror" | "copy" | "paste";
 export interface StudioToolbarCallbacks {
@@ -85,7 +86,9 @@ export function mountStudioToolbar(S: StudioBridge, callbacks: StudioToolbarCall
   }));
   if (callbacks.quadCapture) byId("btnQuadCapture")?.addEventListener("click", callbacks.quadCapture);
   // Do not intercept typing in the editor, chat, or browser shortcuts.
+  const timelineMention = createTimelineMentionHandler(S, doc);
   doc.addEventListener("keydown", event => {
+    timelineMention(event);
     if (!canUseStudioShortcut(event, doc)) return;
     const key = event.key.toLowerCase();
     if (key === "k" && callbacks.key) { event.preventDefault(); callbacks.key(); return; }

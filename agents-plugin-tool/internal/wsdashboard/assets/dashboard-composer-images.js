@@ -458,7 +458,15 @@
     window.addEventListener("message", function (event) {
       if (event.origin !== location.origin || event.source !== window.parent) return;
       var data = event.data;
-      if (!data || data.wsCompanionCompact !== "attach-ref" || !ctext || !cimgs) return;
+      if (!data || !ctext) return;
+      if (data.wsCompanionCompact === "studio-insert-text") {
+        if (typeof data.text !== "string" || !data.text) return;
+        var current = ctext.value || "";
+        ctext.value = current + (current && !/\s$/.test(current) ? " " : "") + data.text + " ";
+        ctext.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
+      }
+      if (data.wsCompanionCompact !== "attach-ref" || !cimgs) return;
       var filename = data.filename;
       // Keep the daemon's standard preuploaded image filename grammar.
       if (typeof filename !== "string" || !/^[0-9a-f]{16}-[1-9][0-9]?\.(png|jpg|gif|webp)$/.test(filename)) return;
