@@ -286,9 +286,11 @@ func (l *shapeLoader) extract(binding string) (result string, err error) {
 func atom(s string) *shapeType { return &shapeType{kind: "atom", text: s} }
 
 func nullable(t *shapeType) *shapeType {
-	if t.kind == "nullable" || t.kind == "atom" && t.text == "unknown" {
+	if t.kind == "atom" && t.text == "unknown" {
 		return t
 	}
+	// Keep each Go nil boundary until field omission has removed the outer
+	// one. A non-nil pointer can still refer to a nil slice, map or pointer.
 	return &shapeType{kind: "nullable", args: []*shapeType{t}}
 }
 
@@ -453,7 +455,11 @@ func renderShape(t *shapeType, names map[string]string) string {
 	case "ref":
 		return names[t.ref.id()]
 	case "nullable":
-		return renderShape(t.args[0], names) + " | null"
+		inner := t.args[0]
+		for inner.kind == "nullable" {
+			inner = inner.args[0]
+		}
+		return renderShape(inner, names) + " | null"
 	case "array":
 		s := renderShape(t.args[0], names)
 		if t.args[0].kind == "nullable" {

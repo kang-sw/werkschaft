@@ -87,6 +87,8 @@ func (x *shapeExtractor) fields(s *ast.StructType, file *shapeFile) []shapeField
 			}
 		}
 		if c.omitEmpty {
+			// Omission excludes only a nil outer value. A non-nil pointer to
+			// a nil referent remains present and still encodes as JSON null.
 			t = nonnull(t)
 		}
 		fields = append(fields, shapeField{c.name, c.optional, t})
