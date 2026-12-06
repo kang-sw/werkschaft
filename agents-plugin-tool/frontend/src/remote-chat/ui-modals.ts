@@ -141,6 +141,12 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
       });
       mute.setAttribute("aria-pressed", String(room.muted));
       view.card.append(add, mute, hold, forward);
+      const remoteHosts = () => [...new Set((broker.getConversation(convId)?.members ?? []).map((m) => m.host_id))]
+        .filter((id) => broker.listHosts().some((h) => h.host_id === id && !h.is_local && h.status !== "revoked"));
+      if (remoteHosts().length) view.card.append(button(doc, t("재연결"), () => {
+        close();
+        for (const id of remoteHosts()) broker.getAdapter(id)?.reconnectNow?.();
+      }));
       async function clear(removeRoom: boolean) {
         // Settle forwarding before deleting records so an outstanding wave cannot
         // resurrect a cleared message. Reload publishes the store snapshot.
