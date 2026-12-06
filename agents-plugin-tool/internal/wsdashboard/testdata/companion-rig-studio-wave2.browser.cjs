@@ -315,7 +315,14 @@ async function references(browser) {
             await localized.locator('#btnOnionMenu').click(); await capture(localized,'impl-options'); await localized.keyboard.press('Escape');
             await toggle(localized,'#btnOnion',false);
             await theme(localized,'light'); await capture(localized,'impl-light'); await theme(localized,'dark');
-          } else await capture(localized,'impl-'+(lang === 'ko' ? 'narrow'+width : lang+'-'+width));
+          } else {
+            await capture(localized,'impl-'+(lang === 'ko' ? 'narrow'+width : lang+'-'+width));
+            if (lang === 'ko') {
+              await theme(localized,'light');
+              await bars(localized,'light '+width); await timelineGeometry(localized,'light timeline '+width);
+              await capture(localized,'impl-narrow'+width+'-light'); await theme(localized,'dark');
+            }
+          }
         }
         await localized.setViewportSize({width:390,height:844});
         for (const value of ['dark','light']) {
