@@ -265,8 +265,12 @@ type Record struct {
 	// holder it attaches is this one, so a process an older daemon started
 	// since keeps its native tools.
 	ExecCutoverHolder string `json:"exec_cutover_holder_id,omitempty"`
-	Drained           uint64 `json:"drained,omitempty"`
-	TurnMark          uint64 `json:"turn_mark,omitempty"`
+	// NativeReadsRemovedHolder is the holder launched without native file
+	// reads. Holder matching prevents a later older-daemon launch from
+	// inheriting this discovery fact. Older writers preserve it as unknown.
+	NativeReadsRemovedHolder string `json:"native_reads_removed_holder_id,omitempty"`
+	Drained                  uint64 `json:"drained,omitempty"`
+	TurnMark                 uint64 `json:"turn_mark,omitempty"`
 	// An agy worker can also have a prompt outstanding with TurnOpen false:
 	// an internal compaction prompt has no result to report to its parent.
 	TurnStartedAt int64 `json:"turn_started_at,omitempty"`

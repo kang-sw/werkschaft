@@ -1,0 +1,309 @@
+package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/kang-sw/devenv/internal/wscred"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+type fsGlobTestResult struct {
+	Root       string        `json:"root"`
+	Entries    []fsGlobEntry `json:"entries"`
+	Truncated  bool          `json:"truncated"`
+	NextOffset *int          `json:"next_offset"`
+}
+
+func decodeGlob(t *testing.T, text string) fsGlobTestResult {
+	t.Helper()
+	var result fsGlobTestResult
+	if err := json.Unmarshal([]byte(text), &result); err != nil {
+		t.Fatalf("glob JSON: %v: %s", err, text)
+	}
+	return result
+}
+func decodeGrep(t *testing.T, text string) fsGrepResult {
+	t.Helper()
+	var result fsGrepResult
+	if err := json.Unmarshal([]byte(text), &result); err != nil {
+		t.Fatalf("grep JSON: %v: %s", err, text)
+	}
+	return result
+}
+
+func TestFSGlobTraversalPagingAndTypes(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	mustWrite(t, fx.root, ".gitignore", "ignored/\n*.tmp\n")
+	for _, name := range []string{"a.go", "z.go", "src/b.go", "src/c.ts", "src/a.tmp", "ignored/hide.go", ".git/never.go"} {
+		mustWrite(t, fx.root, name, "x")
+	}
+	text, failed := fx.call("fs.glob", map[string]any{"pattern": "**/*.go", "format": "json", "limit": 2})
+	if failed {
+		t.Fatal(text)
+	}
+	result := decodeGlob(t, text)
+	if result.Root != fsSearchFixtureRoot(t, fx.root) || !result.Truncated || result.NextOffset == nil || *result.NextOffset != 2 {
+		t.Fatalf("page: %s", text)
+	}
+	if got := []string{result.Entries[0].Path, result.Entries[1].Path}; !reflect.DeepEqual(got, []string{"a.go", "src/b.go"}) {
+		t.Fatalf("paths=%v", got)
+	}
+	text, failed = fx.call("fs.glob", map[string]any{"pattern": "**/*.go", "format": "json", "offset": 2, "limit": 2})
+	result = decodeGlob(t, text)
+	if failed || result.Truncated || result.NextOffset != nil || len(result.Entries) != 1 || result.Entries[0].Path != "z.go" {
+		t.Fatalf("last page: %v %s", failed, text)
+	}
+	text, failed = fx.call("fs.glob", map[string]any{"pattern": "**/*.go", "respect_gitignore": false})
+	if failed || text != "a.go\nignored/hide.go\nsrc/b.go\nz.go\n" {
+		t.Fatalf("ignore opt-out: %v %q", failed, text)
+	}
+	text, failed = fx.call("fs.glob", map[string]any{"pattern": "src/{b,c}.[gt][os]"})
+	if failed || text != "src/b.go\nsrc/c.ts\n" {
+		t.Fatalf("brace/class: %v %q", failed, text)
+	}
+	text, failed = fx.call("fs.glob", map[string]any{"path": "src", "pattern": "*.go"})
+	if failed || text != "b.go\n" {
+		t.Fatalf("base: %v %q", failed, text)
+	}
+	text, failed = fx.call("fs.glob", map[string]any{"pattern": "absent", "format": "json", "offset": 999})
+	result = decodeGlob(t, text)
+	if failed || result.Entries == nil || len(result.Entries) != 0 || result.Truncated {
+		t.Fatalf("empty: %v %s", failed, text)
+	}
+	text, failed = fx.call("fs.glob", map[string]any{"pattern": "absent"})
+	if failed || text != "no matches.\n" {
+		t.Fatalf("empty text: %v %q", failed, text)
+	}
+	if err := os.Symlink(filepath.Join(fx.root, "src"), filepath.Join(fx.root, "link")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	text, failed = fx.call("fs.glob", map[string]any{"pattern": "**", "format": "json"})
+	if failed {
+		t.Fatal(text)
+	}
+	result = decodeGlob(t, text)
+	sawDir, sawLink := false, false
+	for _, e := range result.Entries {
+		if e.Path == "src" {
+			sawDir = e.IsDir && !e.IsSymlink && e.Size == nil
+		}
+		if e.Path == "link" {
+			sawLink = !e.IsDir && e.IsSymlink && e.Size != nil
+		}
+		if strings.HasPrefix(e.Path, "link/") {
+			t.Fatalf("descended symlink: %s", text)
+		}
+	}
+	if !sawDir || !sawLink {
+		t.Fatalf("types: %s", text)
+	}
+}
+
+func TestFSGlobCapsAndTextContinuation(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	for i := range 90 {
+		mustWrite(t, fx.root, fmt.Sprintf("g/%03d-%s.txt", i, strings.Repeat("x", 90)), "x")
+	}
+	text, failed := fx.call("fs.glob", map[string]any{"path": "g", "pattern": "*"})
+	if failed || len(text) > fsResultBudget || !strings.Contains(text, "continue with offset=") {
+		t.Fatalf("text budget %d: %v %s", len(text), failed, text)
+	}
+	setCap(t, &fsGrepScanEntries, 2)
+	text, failed = fx.call("fs.glob", map[string]any{"path": "g", "pattern": "*", "respect_gitignore": false, "format": "json"})
+	result := decodeGlob(t, text)
+	if failed || len(result.Entries) != 2 || !result.Truncated || result.NextOffset != nil {
+		t.Fatalf("scan cap: %v %s", failed, text)
+	}
+}
+
+func TestFSGlobRigStudioConfinementAndOmittedKey(t *testing.T) {
+	s, _, _ := newRigStudioCodeModeFixture(t, "codex")
+	entry, ok := s.hostedSessionEntry()
+	if !ok {
+		t.Fatal("missing hosted binding")
+	}
+	mustWrite(t, entry.root, "inside.txt", "x")
+	text, failed := rigStudioCallTool(t, s, "fs.glob", map[string]any{"pattern": "*.txt"})
+	if failed || text != "inside.txt\n" {
+		t.Fatalf("omitted path/key: %v %s", failed, text)
+	}
+	for _, path := range []string{"..", filepath.Join(t.TempDir(), "outside")} {
+		text, failed = rigStudioCallTool(t, s, "fs.glob", map[string]any{"pattern": "**", "path": path})
+		if !failed || !strings.Contains(text, "escapes pack root") {
+			t.Fatalf("escape: %v %s", failed, text)
+		}
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(entry.root, "escape")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	text, failed = rigStudioCallTool(t, s, "fs.glob", map[string]any{"pattern": "**", "path": "escape"})
+	if !failed || !strings.Contains(text, "escapes pack root") {
+		t.Fatalf("symlink escape: %v %s", failed, text)
+	}
+}
+
+func TestFSGrepLegacyIgnoreDefaultAndOptIn(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	mustWrite(t, fx.root, "g/.gitignore", "hidden.txt\n")
+	mustWrite(t, fx.root, "g/hidden.txt", "needle\n")
+	mustWrite(t, fx.root, "g/visible.txt", "needle\n")
+	want := "g/hidden.txt:1:needle\ng/visible.txt:1:needle\n"
+	text, failed := fx.call("fs.grep", map[string]any{"path": "g", "pattern": "needle"})
+	if failed || text != want {
+		t.Fatalf("legacy changed: %v %q", failed, text)
+	}
+	text, failed = fx.call("fs.grep", map[string]any{"path": "g", "pattern": "needle", "respect_gitignore": false})
+	if failed || text != want {
+		t.Fatalf("explicit false: %v %q", failed, text)
+	}
+	text, failed = fx.call("fs.grep", map[string]any{"path": "g", "pattern": "needle", "respect_gitignore": true})
+	if failed || text != "g/visible.txt:1:needle\n" {
+		t.Fatalf("opt-in: %v %q", failed, text)
+	}
+}
+
+func TestFSGrepContextModesPagingAndJSON(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	mustWrite(t, fx.root, "a.txt", "zero\nHit.one\ntwo\nthree\nfour\nfive\nHIT.ONE\nseven\n")
+	mustWrite(t, fx.root, "b.txt", "Hit.one\nHit.one\n")
+	text, failed := fx.call("fs.grep", map[string]any{"path": "a.txt", "pattern": "hit.one", "literal": true, "case_insensitive": true, "before": 1, "after": 1})
+	want := "a.txt-1-zero\na.txt:2:Hit.one\na.txt-3-two\n--\na.txt-6-five\na.txt:7:HIT.ONE\na.txt-8-seven\n"
+	if failed || text != want {
+		t.Fatalf("context: %v %q want %q", failed, text, want)
+	}
+	text, failed = fx.call("fs.grep", map[string]any{"path": "b.txt", "pattern": "Hit", "before": 1, "after": 1})
+	if failed || text != "b.txt:1:Hit.one\nb.txt:2:Hit.one\n" {
+		t.Fatalf("adjacent contexts: %v %q", failed, text)
+	}
+	for _, mode := range []string{"files", "count"} {
+		text, failed = fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hit", "mode": mode, "offset": 1, "limit": 1, "format": "json"})
+		result := decodeGrep(t, text)
+		if failed || result.Mode != mode || result.Matches != nil || result.Files == nil || len(*result.Files) != 1 || (*result.Files)[0].Path != "b.txt" || result.Truncated {
+			t.Fatalf("%s JSON: %v %s", mode, failed, text)
+		}
+		if mode == "count" && ((*result.Files)[0].Count == nil || *(*result.Files)[0].Count != 2) {
+			t.Fatalf("count: %s", text)
+		}
+		text, failed = fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hit", "mode": mode, "limit": 1})
+		first := "a.txt"
+		if mode == "count" {
+			first += ":1"
+		}
+		if failed || text != first+"\n[truncated: continue with offset=1]\n" {
+			t.Fatalf("%s text: %v %q", mode, failed, text)
+		}
+	}
+	text, failed = fx.call("fs.grep", map[string]any{"path": "a.txt", "pattern": "hit.one", "literal": true, "case_insensitive": true, "before": 1, "after": 1, "limit": 1, "format": "json"})
+	result := decodeGrep(t, text)
+	if failed || result.Root != fsSearchFixtureRoot(t, fx.root) || result.Mode != "content" || result.Matches == nil || len(*result.Matches) != 1 || !result.Truncated || result.NextOffset == nil || *result.NextOffset != 1 {
+		t.Fatalf("content JSON: %v %s", failed, text)
+	}
+	m := (*result.Matches)[0]
+	if m.Line != 2 || m.Before[0].Text != "zero" || m.After[0].Text != "two" {
+		t.Fatalf("context JSON: %s", text)
+	}
+	text, failed = fx.call("fs.grep", map[string]any{"path": "a.txt", "pattern": "hit.one", "literal": true, "case_insensitive": true, "offset": 1, "limit": 1})
+	if failed || text != "a.txt:7:HIT.ONE\n" {
+		t.Fatalf("resume: %v %q", failed, text)
+	}
+	mustWrite(t, fx.root, "literal.txt", "a+b\naaab\n")
+	text, failed = fx.call("fs.grep", map[string]any{"path": "literal.txt", "pattern": "a+b", "literal": true})
+	if failed || text != "literal.txt:1:a+b\n" {
+		t.Fatalf("literal: %v %q", failed, text)
+	}
+}
+
+func TestFSGrepJSONBoundsAndNotes(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	mustWrite(t, fx.root, "wide.txt", "a"+strings.Repeat("é", 2500)+"\n")
+	text, failed := fx.call("fs.grep", map[string]any{"path": "wide.txt", "pattern": "a", "format": "json"})
+	result := decodeGrep(t, text)
+	if failed || !utf8.ValidString(text) || len((*result.Matches)[0].Text) > 4200 || len(result.Notes) == 0 || !strings.Contains((*result.Matches)[0].Text, "line cut at 4095") {
+		t.Fatalf("wide JSON: %v %s", failed, text)
+	}
+	mustWrite(t, fx.root, "many.txt", strings.Repeat("a\n", 1100))
+	text, failed = fx.call("fs.grep", map[string]any{"path": "many.txt", "pattern": "a", "format": "json", "limit": 2000})
+	result = decodeGrep(t, text)
+	if failed || len(*result.Matches) != 1000 || !result.Truncated || *result.NextOffset != 1000 {
+		t.Fatalf("JSON record bound: %v %d", failed, len(*result.Matches))
+	}
+	mustWrite(t, fx.root, "notes/a.bin", "a\x00b")
+	mustWrite(t, fx.root, "notes/b.txt", strings.Repeat("a", 100))
+	setCap(t, &fsGrepFileBytes, 50)
+	text, failed = fx.call("fs.grep", map[string]any{"path": "notes", "pattern": "a", "format": "json"})
+	result = decodeGrep(t, text)
+	if failed || len(*result.Matches) != 0 || len(result.Notes) != 2 {
+		t.Fatalf("notes: %v %s", failed, text)
+	}
+	setCap(t, &fsGrepScanEntries, 1)
+	text, failed = fx.call("fs.grep", map[string]any{"path": "notes", "pattern": "a", "format": "json"})
+	result = decodeGrep(t, text)
+	if failed || !result.Truncated || result.NextOffset != nil {
+		t.Fatalf("scan cap: %v %s", failed, text)
+	}
+}
+
+func fsSearchFixtureRoot(t *testing.T, path string) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestFSGrepWideContextMakesProgress(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	mustWrite(t, fx.root, "context.txt", strings.Repeat(strings.Repeat("x", 500)+"\n", 20)+"hit\n"+strings.Repeat(strings.Repeat("x", 500)+"\n", 20))
+	text, failed := fx.call("fs.grep", map[string]any{"path": "context.txt", "pattern": "hit", "before": 20, "after": 20})
+	if failed || len(text) > fsResultBudget || !strings.Contains(text, "context.txt:21:hit") || !strings.Contains(text, "context cut") {
+		t.Fatalf("context budget %d: %v %s", len(text), failed, text)
+	}
+}
+
+func TestFSGlobAndJSONGrepProtectCredentialAliases(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	credential, err := wscred.DefaultPath(os.Getenv("WS_CACHE_HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Dir(credential), filepath.Base(credential), "private-hit")
+	if err := os.Link(credential, filepath.Join(fx.root, "alias.txt")); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, fx.root, "public.txt", "public-hit")
+	text, failed := fx.call("fs.glob", map[string]any{"pattern": "*.txt", "format": "json"})
+	result := decodeGlob(t, text)
+	if failed || len(result.Entries) != 1 || result.Entries[0].Path != "public.txt" {
+		t.Fatalf("glob leaked credential alias: %v %s", failed, text)
+	}
+	text, failed = fx.call("fs.glob", map[string]any{"path": filepath.Dir(credential), "pattern": "**"})
+	if !failed || !strings.Contains(text, "provider credential store is protected") {
+		t.Fatalf("glob protected root: %v %s", failed, text)
+	}
+	text, failed = fx.call("fs.grep", map[string]any{"path": ".", "pattern": "hit", "format": "json"})
+	grep := decodeGrep(t, text)
+	if failed || len(*grep.Matches) != 1 || (*grep.Matches)[0].Path != "public.txt" || strings.Contains(text, "private-hit") {
+		t.Fatalf("grep leaked credential alias: %v %s", failed, text)
+	}
+}
+
+func TestFSGrepExplicitOptionsPreserveGitfileReads(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, root, ".git", "gitdir: elsewhere\n")
+	legacy, err := fsGrep(root, root, "gitdir", "")
+	if err != nil || legacy != ".git:1:gitdir: elsewhere\n" {
+		t.Fatalf("legacy gitfile %q %v", legacy, err)
+	}
+	text, err := fsGrepWithOptions(root, root, "gitdir", "", fsGrepOptions{jsonFormat: true})
+	result := decodeGrep(t, text)
+	if err != nil || len(*result.Matches) != 1 || (*result.Matches)[0].Path != ".git" {
+		t.Fatalf("options changed read set: %s %v", text, err)
+	}
+}

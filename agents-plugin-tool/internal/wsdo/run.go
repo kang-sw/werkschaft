@@ -37,6 +37,30 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 			result.Formatted = FormatSuccess(result.Value, result.HasValue, result.Trace, result.TotalMS, l)
 		}
 	}()
+	total := 0
+	var blobError string
+	if len(opts.Blobs) > l.MaxBlobEntries {
+		blobError = fmt.Sprintf("blob entry count exceeds %d limit", l.MaxBlobEntries)
+	}
+	for key, value := range opts.Blobs {
+		if len(key) == 0 || len(key) > l.MaxBlobKeyBytes {
+			blobError = fmt.Sprintf("blob key must be non-empty and at most %d bytes", l.MaxBlobKeyBytes)
+		}
+		if len(value) > l.MaxBlobBytes {
+			blobError = fmt.Sprintf("blob value exceeds %d byte limit", l.MaxBlobBytes)
+		}
+		total += len(key) + len(value)
+		if total > l.MaxBlobTotalBytes {
+			blobError = fmt.Sprintf("blob total exceeds %d byte limit", l.MaxBlobTotalBytes)
+			break
+		}
+	}
+	if blobError != "" {
+		result.StaticRefused = true
+		result.StaticDiagnostics = []Diagnostic{{Line: 1, Message: blobError}}
+		result.Err = validationError(result.StaticDiagnostics)
+		return
+	}
 	paths := make(map[string]bool, len(opts.ToolPaths))
 	for _, path := range opts.ToolPaths {
 		paths[path] = true
@@ -57,6 +81,12 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 	script, diagnostics, err := Validate(opts.Code, check, l)
 	if err == nil {
 		for _, site := range script.Calls {
+			if site.Path == "blob" && site.LiteralProps != nil {
+				key := site.LiteralProps["key"].(string)
+				if _, ok := opts.Blobs[key]; !ok {
+					diagnostics = append(diagnostics, Diagnostic{Line: site.Line, Message: "blob not found: " + key})
+				}
+			}
 			if isStatePath(site.Path) {
 				if message := statePermission(opts.StateBridge, site.Path); message != "" {
 					diagnostics = append(diagnostics, Diagnostic{Line: site.Line, Message: message})
@@ -80,7 +110,7 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 	}
 	s := newRunState(ctx, vm, l)
 	defer s.close()
-	bridge := &hostBridge{vm: vm, state: s, invoke: opts.Invoke, result: &result, stateBridge: opts.StateBridge}
+	bridge := &hostBridge{vm: vm, state: s, invoke: opts.Invoke, result: &result, stateBridge: opts.StateBridge, blobs: opts.Blobs}
 	if err := bridge.bind(opts.ToolPaths); err != nil {
 		result.Err = err
 		return
@@ -322,6 +352,7 @@ type hostFailure struct {
 }
 
 type hostBridge struct {
+	blobs                   map[string]string
 	stateBridge             StateBridge
 	inStateUpdate           int
 	objectProto, arrayProto *goja.Object
@@ -343,6 +374,20 @@ type completionError struct {
 
 func (b *hostBridge) bind(paths []string) error {
 	root := b.vm.NewObject()
+	getter := b.vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		key, ok := call.Argument(0).Export().(string)
+		if !ok {
+			panic(jsError(b.vm, "Error", "blob not found: key must be a string"))
+		}
+		value, found := b.blobs[key]
+		if !found {
+			panic(jsError(b.vm, "Error", "blob not found: "+key))
+		}
+		return b.vm.ToValue(value)
+	})
+	if err := root.DefineDataProperty("blob", getter, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE); err != nil {
+		return err
+	}
 	b.wsObject = root
 	namespaces := map[string]*goja.Object{"": root}
 	for _, path := range paths {

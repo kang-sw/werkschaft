@@ -138,6 +138,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	var spawned bool
 	// cutover is this start's exec cutover, settled below before the start.
 	var cutover bool
+	var nativeReadsRemoved bool
 	leadSubagent := c.r.leadSubagentPolicy(rec)
 	spec := StartSpec{
 		Root:             rec.Root,
@@ -214,6 +215,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 				c.update(func(rec *Record) {
 					rec.HolderID, rec.HostPID, rec.HolderSeq = holderID, pid, 0
 					rec.ExecCutoverHolder = cutoverHolder(cutover, holderID)
+					rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, holderID)
 				})
 				c.writeRegistration()
 			},
@@ -305,6 +307,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		}
 	}
 	if spec.MCPSession != nil {
+		if !durable {
+			c.bindExternalLeadMCP(spec.MCPSession, rec)
+		}
 		c.r.markMCPDashboardControl(rec.ReplyID, dashboardControlEffective)
 	}
 	extChatEffective := leadExtChatAccess(rec, attach, durable)
@@ -313,6 +318,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	var convHistoryEffective bool
 	if attach {
 		spec.ExecCutover = c.rejoinExecCutover(rec)
+		spec.FSCutover = c.rejoinFSCutover(rec)
 		if durable {
 			// Durable leads always mint a fresh in-daemon MCP session (never persist MCPToken).
 			convHistoryEffective = rec.Lead && rec.ConvHistoryAccess
@@ -360,6 +366,10 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 			spec.PermissionLevel = ""
 		}
 	}
+	if !attach {
+		c.decideFSCutover(rec, def, &spec, level)
+	}
+	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
 	proc, err := c.startBackend(spec)
 	if c.spawning {
 		c.spawning = false
@@ -429,6 +439,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
+		rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
 		rec.forgetMCP()
 		if s := spec.MCPSession; s != nil && !durable {

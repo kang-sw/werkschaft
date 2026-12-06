@@ -31,7 +31,7 @@ func (s *Server) fileWriteToolsForRole(entry sessionEntry) bool {
 		return !s.readOnlyAuthority()
 	}
 	binding := s.fileWrites
-	if s.conversation == "" || binding == nil || binding.Record == nil || s.readOnlyAuthority() {
+	if s.conversation == "" || binding == nil || s.readOnlyAuthority() {
 		return false
 	}
 	authority := binding.AuthorityForCall()
@@ -46,7 +46,7 @@ func (s *Server) fileWriteToolsForRole(entry sessionEntry) bool {
 	return s.lifecycleOf(backend).FileWriteTools
 }
 
-func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any) response {
+func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any, opts dispatchOptions) response {
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -73,22 +73,35 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		// confined to its pack Root.
 		files.Root, files.Cwd, files.Authority = entry.root, entry.root, wsfs.AuthorityWorkdirWrite
 	} else {
+		binding := s.fileWrites
 		callID, _ := meta[mcpframe.ToolCallIDMeta].(string)
 		if strings.TrimSpace(callID) == "" {
-			return toolTextResponse(id, "", fmt.Errorf("%s: the active model call identity is required", name))
+			if binding.Record != nil {
+				return toolTextResponse(id, "", fmt.Errorf("%s: the active model call identity is required", name))
+			}
+			if opts.doCall != nil {
+				callID = opts.doCall.id
+			} else {
+				callID = "mcp:" + string(id)
+			}
 		}
-		binding := s.fileWrites
 		call := FileWriteCall{ID: callID, Tool: name, Arguments: raw}
-		release, err := admitFileWrite(ctx, binding, &call)
+		if opts.doCall != nil {
+			call.ID = fmt.Sprintf("%s#%d", opts.doCall.id, opts.inner.Step)
+			call.Outer = &wsfs.FileCallOuter{ID: opts.doCall.id, Seq: opts.inner.Step, Script: opts.doCall.script}
+		}
+		release, err := admitFileWrite(ctx, binding, &call, opts)
 		if err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 		}
 		defer release()
 		files.Root, files.Cwd, files.Authority = binding.Root, binding.Cwd, call.Authority
 		files.ExtraWriteRoots = binding.CurrentGrants().WriteRoots
-		files.RecordMutation = func(ctx context.Context, intent wsfs.FileIntent) error {
-			call.Intent = intent
-			return binding.Record(ctx, call)
+		if binding.Record != nil {
+			files.RecordMutation = func(ctx context.Context, intent wsfs.FileIntent) error {
+				call.Intent = intent
+				return binding.Record(ctx, call)
+			}
 		}
 		if rigStudio {
 			files.Root, files.Cwd = entry.root, entry.root
@@ -106,21 +119,43 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 	return toolTextResponse(id, text, nil)
 }
 
-func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWriteCall) (func(), error) {
-	release := func() {}
-	if binding.HoldAuthority != nil {
-		release = binding.HoldAuthority()
-	}
-	call.Authority = binding.AuthorityForCall()
-	if call.Authority == wsfs.AuthorityWorkdirWrite && binding.Approve != nil {
-		release()
-		if err := binding.Approve(ctx, *call); err != nil {
-			return nil, err
+func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWriteCall, opts dispatchOptions) (func(), error) {
+	acquire := func() func() {
+		if binding.HoldAuthority == nil && binding.CurrentAuthority == nil && binding.PerCallAuthority != nil {
+			level, release := binding.PerCallAuthority(true)
+			call.Authority = level
+			return release
 		}
+		release := func() {}
 		if binding.HoldAuthority != nil {
 			release = binding.HoldAuthority()
 		}
 		call.Authority = binding.AuthorityForCall()
+		return release
+	}
+	release := acquire()
+	if opts.doCall != nil && opts.doCall.refusal != nil {
+		release()
+		return nil, opts.doCall.refusal
+	}
+	if call.Authority == wsfs.AuthorityWorkdirWrite && binding.Approve != nil &&
+		(opts.doCall == nil || !opts.doCall.approved) {
+		release()
+		approve := func() error {
+			if opts.inner != nil {
+				opts.inner.PauseTimer()
+				defer opts.inner.ResumeTimer()
+			}
+			return binding.Approve(ctx, *call)
+		}
+		err := approve()
+		if opts.doCall != nil {
+			opts.doCall.approved, opts.doCall.refusal = err == nil, err
+		}
+		if err != nil {
+			return nil, err
+		}
+		release = acquire()
 	}
 	if err := ctx.Err(); err != nil {
 		release()

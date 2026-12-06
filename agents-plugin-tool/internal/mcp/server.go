@@ -127,13 +127,14 @@ type Server struct {
 	userAlerts            UserAlertHost
 	// execCutover is the harness of the bound conversation when its
 	// process launched with native shell tools removed (wsagent's exec
-	// cutover): the exec tools are listed, and Codex's fs.* read tools
-	// exist, only then. Empty elsewhere.
-	execCutover      string
-	fileWrites       *FileWriteSession
-	webFetchOpts     wsweb.Options
-	webResearch      WebResearchHost
-	recordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error)
+	// cutover), which promotes exec tools and declared daemon file reads
+	// to direct discovery. Empty elsewhere.
+	execCutover        string
+	nativeReadsRemoved bool
+	fileWrites         *FileWriteSession
+	webFetchOpts       wsweb.Options
+	webResearch        WebResearchHost
+	recordExecLaunch   func(context.Context, execjob.ModelLaunch) (bool, error)
 	// agentBackendSource exposes the daemon's registered backend descriptors
 	// independently of the agent host, so token-forwarding workers resolve their
 	// harness descriptor without receiving a lead runner handle.

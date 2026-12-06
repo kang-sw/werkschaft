@@ -70,7 +70,7 @@ var workerWorkflowTools = append(append([]string{
 	"git.resolve_impl_branch", "tickets.create_empty", "tickets.verify", "compact", "agenda.set",
 }, ExecWSTools...),
 	"tickets.query", "tickets.acquire", "tickets.release", "tickets.close",
-	"tickets.move", "tickets.checklist", "note.query",
+	"tickets.move", "tickets.checklist", "note.query", "fs.edit", "fs.write",
 	"playbook.read", "playbook.render", "path.generate", "route.resolve_implement",
 )
 
@@ -82,6 +82,7 @@ var workerWorkflowTools = append(append([]string{
 // excluded; workdir-write children keep their existing behavior for those.
 var ChildSafeWSTools = []string{
 	"doc", "do",
+	"fs.read", "fs.grep", "fs.list", "fs.glob",
 	"path.generate",
 	"path.write",
 	"tickets.query",
@@ -153,7 +154,7 @@ var AgentWSTools = agentWSTools()
 
 func agentWSTools() []string {
 	out := slices.Clone(workerWorkflowTools)
-	extra := append([]string{"agent.spawn", AgentSpawnPlaybookTool, AgentSpawnBatchTool, AgentCollectionReleaseTool, "agent.interrupt", "agent.grant", "agent.revoke", "agent.list", "agent.tiers", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release"}, CodexReadWSTools...)
+	extra := append([]string{"agent.spawn", AgentSpawnPlaybookTool, AgentSpawnBatchTool, AgentCollectionReleaseTool, "agent.interrupt", "agent.grant", "agent.revoke", "agent.list", "agent.tiers", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release", "fs.glob"}, CodexReadWSTools...)
 	for _, name := range append(extra, ChildSafeWSTools...) {
 		if !slices.Contains(out, name) {
 			out = append(out, name)

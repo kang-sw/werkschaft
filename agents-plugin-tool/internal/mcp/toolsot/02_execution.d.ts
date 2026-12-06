@@ -234,8 +234,8 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Read a text file's lines, numbered from one. offset is how many lines to skip and limit how many to return (default 200, at most 2000). A binary file is refused. The reply holds at most 4 KiB and says where to continue when cut.
-     * @tier 0
+     * Read a text file. Default text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Binary files are refused in either format.
+     * @tier 2
      * @brief Read a text file's lines, numbered from one. offset is how many lines to skip and limit how many to return (default 200, at most 2000).
      */
     function read(args: {
@@ -248,13 +248,25 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * How many lines to return. Defaults to 200; at most 2000.
+       * How many lines to return. Text: default 200, at most 2000. JSON: no line limit by default; a positive value limits lines touched, without the 2000 clamp.
        */
       limit?: int;
       /**
        * How many lines to skip before the first returned line. Defaults to 0.
        */
       offset?: int;
+      /**
+       * Defaults to text. format: "json" returns a JSON object string { path: string, content: string, offset: number, byte_offset: number, lines_returned: number, total_lines: number, truncated: boolean, next_offset?: number, next_byte_offset?: number, sha256: string }. path is the resolved absolute path. A trailing newline adds no extra line. next_offset is present iff truncated; next_byte_offset is present only for an intra-line split and is relative to that line's start.
+       */
+      format?: "text" | "json";
+      /**
+       * JSON only. Chunk byte budget: default 65536, clamped to [1, 262144]. Chunks end at line boundaries unless their first line segment alone exceeds the budget; that segment splits at the largest UTF-8 rune boundary within the budget. A budget too small for the next rune is refused.
+       */
+      max_bytes?: int;
+      /**
+       * JSON only. Byte position within line offset; default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).
+       */
+      byte_offset?: int;
     }): string;
   }
 }
@@ -262,27 +274,37 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Search a file, or every text file under a directory, for lines matching a regular expression (RE2 syntax). Matches come back as path:line:text with one-based line numbers; binary files and .git directories are skipped, and glob filters file names. At most 100 matches and 4 KiB per reply, with the cut said.
-     * @tier 0
-     * @brief Search a file, or every text file under a directory, for lines matching a regular expression (RE2 syntax).
+     * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 64 MiB, 100000 entries, 8 MiB per file). respect_gitignore defaults to false; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
+     * @tier 2
+     * @brief Search text files with optional context, file/count modes, and structured paging.
      */
     function grep(args: {
-      /**
-       * The regular expression (RE2 syntax) a line must match.
-       */
+      /** Regular expression (RE2 syntax), or exact text when literal is true. */
       pattern: string;
-      /**
-       * The file or directory to search. A relative path resolves beneath the session's worktree root; an absolute path is read as given.
-       */
+      /** File or directory, absolute or relative to the session root. */
       path: string;
-      /**
-       * Your ws session key.
-       */
+      /** Your ws session key. */
       session_key: string;
-      /**
-       * Optional file-name pattern (for example *.go) a searched file's name must match.
-       */
+      /** File-name glob (for example *.go); filters basenames only. */
       glob?: string;
+      /** Defaults to content. files returns matching paths; count returns the number of matching lines per matching file. */
+      mode?: "content" | "files" | "count";
+      /** Context lines before each match in content mode; clamped to 0..20. */
+      before?: int;
+      /** Context lines after each match in content mode; clamped to 0..20. */
+      after?: int;
+      /** Case-insensitive matching; defaults to false. */
+      case_insensitive?: boolean;
+      /** Quote the pattern as literal text before matching; defaults to false. */
+      literal?: boolean;
+      /** Apply scoped Git ignore rules; defaults to false for legacy compatibility. Ignored directories are not descended; a negation cannot re-include their children. */
+      respect_gitignore?: boolean;
+      /** Records to skip (matching lines in content mode, matching files otherwise); default 0. */
+      offset?: int;
+      /** Records per page; default 100, maximum 1000. */
+      limit?: int;
+      /** Defaults to text (4 KiB). JSON returns an object string { root: string, mode: "content" | "files" | "count", matches?: Array<{ path: string, line: number, text: string, before?: Array<{ line: number, text: string }>, after?: Array<{ line: number, text: string }> }>, files?: Array<{ path: string, count?: number }>, truncated: boolean, next_offset?: number, notes?: string[] }. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation. */
+      format?: "text" | "json";
     }): string;
   }
 }
@@ -290,8 +312,34 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * List a directory's entries, sorted, with a trailing / on directories; glob filters names. At most 500 entries and 4 KiB per reply, with the cut said.
-     * @tier 0
+     * Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 100000 entries; ignore reads also consume the file/byte caps, and unreadable or >1 MiB ignore files are skipped.
+     * @tier 2
+     * @brief Find paths recursively with glob patterns, Git ignore rules and sorted paging.
+     */
+    function glob(args: {
+      /** Base-relative slash-separated pattern, with recursive ** segments and suffix alternatives such as {ts,js}. * and ? do not cross /; a whole ** segment matches zero or more segments; [...] classes and single-level {a,b} alternatives are supported (no nested braces). */
+      pattern: string;
+      /** Base directory; defaults to the session root. Relative paths resolve beneath that root; absolute paths are used as given. Rig Studio confines this directory to its pack root. */
+      path?: string;
+      /** Your ws session key. */
+      session_key: string;
+      /** Defaults to true. Set false to include ignored paths. */
+      respect_gitignore?: boolean;
+      /** Entries per page; default 200, maximum 2000. */
+      limit?: int;
+      /** Sorted entries to skip; default 0. */
+      offset?: int;
+      /** Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size uses Lstat semantics for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it. */
+      format?: "text" | "json";
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace fs {
+    /**
+     * List a directory's entries, sorted; glob filters names. Default text marks directories with / and symlinks with @, returning at most 500 entries and 4 KiB. Explicit JSON returns structured entries, bounded by the 10000-entry directory scan cap.
+     * @tier 2
      * @brief List a directory's entries, sorted, with a trailing / on directories; glob filters names.
      */
     function list(args: {
@@ -307,6 +355,10 @@ declare namespace ws {
        * Optional name pattern (for example *.md) an entry's name must match.
        */
       glob?: string;
+      /**
+       * Defaults to text. format: "json" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size uses Lstat semantics (symlink size describes the link). truncated indicates the scan cap; the text reply budget does not apply.
+       */
+      format?: "text" | "json";
     }): string;
   }
 }
@@ -335,7 +387,19 @@ declare namespace ws {
          * Replacement text.
          */
         newText: string;
+        /**
+         * Replace every non-overlapping occurrence; at least one is required. Defaults to false (exactly one match).
+         */
+        replace_all?: boolean;
       }>;
+      /**
+       * Expected SHA-256 of the existing full file bytes (case-insensitive hex); a missing target or mismatch fails with conflict and writes nothing.
+       */
+      expected_sha256?: string;
+      /**
+       * Defaults to text. format: "json" returns a JSON object string { path, changed, replacements, sha256, diff }.
+       */
+      format?: "text" | "json";
     }): string;
   }
 }
@@ -356,6 +420,14 @@ declare namespace ws {
        * Complete file contents.
        */
       content: string;
+      /**
+       * Expected SHA-256 of the existing full file bytes (case-insensitive hex); a missing target or mismatch fails with conflict and writes nothing.
+       */
+      expected_sha256?: string;
+      /**
+       * Defaults to text. format: "json" returns a JSON object string { path, created, bytes, sha256 }.
+       */
+      format?: "text" | "json";
     }): string;
   }
 }

@@ -21,6 +21,7 @@ type dispatchOptions struct {
 	doInner           bool
 	suppressPiggyback bool
 	inner             *wsdo.CallRequest
+	doCall            *doCallState
 }
 
 // preDispatchCheck never observes/registers a harness, asks for approval,
@@ -173,6 +174,16 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	}
 	if isFSWriteTool(params.Name) && !s.fileWriteToolsForArgs(params.Arguments) {
 		return toolTextResponse(req.ID, "", fmt.Errorf("%s: this session has no daemon file write authority", params.Name))
+	}
+	if isFSReadTool(params.Name) {
+		entry := s.sessionEntryForArgs(params.Arguments)
+		admitted := s.fsReadDirectForRole(entry)
+		if opts.doInner {
+			admitted = s.fsReadInnerForRole(entry)
+		}
+		if !admitted {
+			return toolTextResponse(req.ID, "", fmt.Errorf("%s: %w", params.Name, errNoFSReadTools))
+		}
 	}
 	if isWebResearchTool(params.Name) && !s.webResearchTools() {
 		return toolTextResponse(req.ID, "", fmt.Errorf("%s: this session does not allow isolated web research", params.Name))
@@ -421,13 +432,10 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
 		"exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
-	case "fs.read", "fs.grep", "fs.list":
-		if !s.fsReadToolsForArgs(params.Arguments) {
-			return toolTextResponse(req.ID, "", fmt.Errorf("%s: %w", params.Name, errNoFSReadTools))
-		}
+	case "fs.read", "fs.grep", "fs.list", "fs.glob":
 		return s.callFS(req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.edit", "fs.write":
-		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta)
+		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)
 	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool, studioCaptureTool, studioViewAttachmentTool:
 		return s.callStudio(ctx, req.ID, params.Name, params.Arguments)
 	case "web.fetch":

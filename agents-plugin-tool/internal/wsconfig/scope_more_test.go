@@ -615,3 +615,12 @@ func TestExecNativeToolRemovalWerkOffRejected(t *testing.T) {
 		t.Fatalf("Set(claude, off) failed: %v", err)
 	}
 }
+
+func TestFSNativeToolRemovalDefaultScopes(t *testing.T) {
+	for _, bucket := range []string{"", ".claude", ".codex", ".pi", ".pi-rpc", ".agy", ".werk", ".all"} {
+		key := ItemFSNativeToolRemoval + bucket
+		if got := DefaultScope(key); got != ScopeGlobal {
+			t.Errorf("DefaultScope(%q) = %q, want %q", key, got, ScopeGlobal)
+		}
+	}
+}

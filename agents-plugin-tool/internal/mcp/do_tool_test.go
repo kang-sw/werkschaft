@@ -469,7 +469,7 @@ func TestDoCleanupAuditAndApprovalTimerCallbacks(t *testing.T) {
 		Code: `try { ws.doc(); ws.doc(); } finally { ws.doc(); }`, ToolPaths: paths,
 		Limits: wsdo.Limits{MaxMainCalls: 1},
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
-			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 999, "doc", maps.Clone(req.Args), req)
+			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 999, "doc", maps.Clone(req.Args), req, nil)
 		},
 	})
 	if result.Err == nil || len(records) != 4 || records[2].Meta["finally"] != true || records[3].Meta["finally"] != true {
@@ -507,7 +507,7 @@ func TestDoApprovalWaitDoesNotConsumeWallDeadline(t *testing.T) {
 		ToolPaths: []string{"config.tune"}, Limits: wsdo.Limits{Now: now},
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
 			args := doArguments(req.Path, req.Args, key)
-			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 1000, req.Path, args, req)
+			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 1000, req.Path, args, req, nil)
 		},
 	})
 	if result.Err != nil || result.Value != float64(42) || confirm.confirmCalls != 1 {

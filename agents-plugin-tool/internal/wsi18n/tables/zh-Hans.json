@@ -3627,6 +3627,8 @@
   "js.settings.key.dashboard.weather_provider.label": "天气提供商",
   "js.settings.key.exec.native_tool_removal.description": "以不含原生 Shell 和后台进程工具的方式启动此 harness 的仪表板托管会话，命令改由 ws exec 工具执行。每次启动新进程时生效；关闭则保留原生工具。",
   "js.settings.key.exec.native_tool_removal.label": "替换原生 Shell 工具",
+  "js.settings.key.fs.native_tool_removal.description": "开启后，仪表板托管的 Claude 或 Pi 会话将在下次进程启动时以 ws fs.* 替换原生文件工具，仅适用于已验证的 harness 版本。Codex、AGY 和 Werk 不受影响。关闭（默认）保留原生工具。",
+  "js.settings.key.fs.native_tool_removal.label": "替换原生文件工具",
   "js.settings.key.git.merge_size_extensions.description": "以空格分隔的文件扩展名，供合并大小检查使用。",
   "js.settings.key.git.merge_size_extensions.label": "合并大小检查扩展名",
   "js.settings.key.git.merge_size_hard_bytes.description": "修改达到此字节数的文件时提醒 (81920 = 80 KiB)。0 表示禁用。",

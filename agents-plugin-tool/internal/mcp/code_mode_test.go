@@ -234,7 +234,18 @@ func TestCodeModeCutoverSchemas(t *testing.T) {
 			}
 			for _, tool := range wire.Result.Tools {
 				raw, err := json.Marshal(tool["inputSchema"])
-				if err != nil || len(raw) > 1450 {
+				// Optional structured reads and paged search carry documented
+				// parameters beyond the original compact read schemas.
+				budget := 1450
+				switch tool["name"] {
+				case "fs.read":
+					budget = 1800
+				case "fs.grep":
+					budget = 2400
+				case "fs.glob":
+					budget = 1600
+				}
+				if err != nil || len(raw) > budget {
 					t.Errorf("schema %s: %d bytes, %v", tool["name"], len(raw), err)
 				}
 			}

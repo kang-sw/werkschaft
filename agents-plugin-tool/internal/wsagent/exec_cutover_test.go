@@ -135,7 +135,7 @@ func TestClaudeExecCutoverRemovesTheNativeProcessTools(t *testing.T) {
 // included; outside it nothing changes.
 func TestCodexExecCutoverConfig(t *testing.T) {
 	session := &MCPSession{URL: "http://127.0.0.1:9/mcp/session"}
-	want := append(append([]string{}, ExecWSTools...), CodexReadWSTools...)
+	want := append(append(append([]string{}, ExecWSTools...), CodexReadWSTools...), "fs.glob")
 	for _, tc := range []struct {
 		name string
 		spec StartSpec
@@ -171,8 +171,11 @@ func TestCodexExecCutoverConfig(t *testing.T) {
 			}
 			tools, _ = cfg["mcp_servers"].(map[string]any)["ws"].(map[string]any)["tools"].(map[string]any)
 			for _, name := range want {
-				if _, ok := tools[name]; ok {
-					t.Fatalf("%s pre-approved outside the cutover", name)
+				// Workers retain child-safe read approvals outside cutover;
+				// the MCP server decides whether reads are direct or inner-only.
+				wantSafe := tc.spec.Lead == nil && slices.Contains(ChildSafeWSTools, name)
+				if _, ok := tools[name]; ok != wantSafe {
+					t.Fatalf("%s approval outside cutover = %v, want %v", name, ok, wantSafe)
 				}
 			}
 		})
@@ -210,7 +213,7 @@ func TestExecToolsOnWorkerAllowlists(t *testing.T) {
 			t.Fatalf("ChildSafeWSTools holds %s", name)
 		}
 	}
-	for _, name := range CodexReadWSTools {
+	for _, name := range append(append([]string{}, CodexReadWSTools...), "fs.glob") {
 		if !slices.Contains(AgentWSTools, name) {
 			t.Fatalf("AgentWSTools misses %s", name)
 		}

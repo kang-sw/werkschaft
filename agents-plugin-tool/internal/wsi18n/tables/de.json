@@ -3627,6 +3627,8 @@
   "js.settings.key.dashboard.weather_provider.label": "Wetteranbieter",
   "js.settings.key.exec.native_tool_removal.description": "Startet vom Dashboard gehostete Sitzungen dieses Harness ohne native Shell- und Hintergrundprozess-Werkzeuge; Befehle laufen stattdessen über die ws-exec-Werkzeuge. Gilt bei jedem neuen Prozessstart; ausschalten, um die nativen Werkzeuge zu behalten.",
   "js.settings.key.exec.native_tool_removal.label": "Native Shell-Werkzeuge ersetzen",
+  "js.settings.key.fs.native_tool_removal.description": "Ein ersetzt bei Dashboard-Sitzungen von Claude oder Pi ab dem nächsten Prozessstart native Dateiwerkzeuge durch ws fs.*, nur bei einer verifizierten Harness-Version. Codex, AGY und Werk bleiben unverändert. Aus (Standard) behält native Werkzeuge.",
+  "js.settings.key.fs.native_tool_removal.label": "Native Dateiwerkzeuge ersetzen",
   "js.settings.key.git.merge_size_extensions.description": "Durch Leerzeichen getrennte Endungen für die Prüfung der Merge-Größe.",
   "js.settings.key.git.merge_size_extensions.label": "Dateiendungen für Merge-Prüfung",
   "js.settings.key.git.merge_size_hard_bytes.description": "Warnt bei Änderungen an Dateien ab dieser Byte-Anzahl (81920 = 80 KiB). Null deaktiviert das Limit.",

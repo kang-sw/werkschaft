@@ -1,0 +1,325 @@
+package mcp
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"regexp/syntax"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+)
+
+// fsPathPattern compiles slash-separated globs. Only a whole ** segment
+// crosses directories; brace alternatives are deliberately single-level.
+func fsPathPattern(pattern string, braces bool) (*regexp.Regexp, error) {
+	var compile func(string, bool) (string, error)
+	compile = func(s string, allowBraces bool) (string, error) {
+		var b strings.Builder
+		for i := 0; i < len(s); {
+			switch s[i] {
+			case '\\':
+				if i+1 == len(s) {
+					return "", errors.New("trailing escape")
+				}
+				b.WriteString(regexp.QuoteMeta(s[i+1 : i+2]))
+				i += 2
+			case '*':
+				end := i + 1
+				for end < len(s) && s[end] == '*' {
+					end++
+				}
+				if end-i == 2 && (i == 0 || s[i-1] == '/') && (end == len(s) || s[end] == '/') {
+					if end < len(s) {
+						b.WriteString("(?:[^/]+/)*")
+						end++
+					} else {
+						b.WriteString("(?s:.*)")
+					}
+				} else {
+					b.WriteString("[^/]*")
+				}
+				i = end
+			case '?':
+				b.WriteString("[^/]")
+				i++
+			case '[':
+				end := i + 1
+				if end < len(s) && (s[end] == '!' || s[end] == '^') {
+					end++
+				}
+				if end < len(s) && s[end] == ']' {
+					end++
+				}
+				for end < len(s) && s[end] != ']' {
+					end++
+				}
+				if end == len(s) {
+					return "", errors.New("unclosed character class")
+				}
+				cls := s[i+1 : end]
+				if strings.Contains(cls, "/") {
+					return "", errors.New("slash in character class")
+				}
+				if strings.HasPrefix(cls, "!") {
+					cls = "^" + cls[1:]
+				}
+				// A negated class must still never cross a path separator.
+				if strings.HasPrefix(cls, "^") {
+					cls = "^/" + cls[1:]
+				}
+				if strings.HasPrefix(cls, "]") {
+					cls = "\\]" + cls[1:]
+				}
+				class, err := syntax.Parse("["+cls+"]", syntax.Perl)
+				if err != nil {
+					return "", err
+				}
+				if class.Op == syntax.OpCharClass {
+					var ranges []rune
+					for j := 0; j < len(class.Rune); j += 2 {
+						lo, hi := class.Rune[j], class.Rune[j+1]
+						if lo <= '/' && hi >= '/' {
+							if lo < '/' {
+								ranges = append(ranges, lo, '/'-1)
+							}
+							if hi > '/' {
+								ranges = append(ranges, '/'+1, hi)
+							}
+						} else {
+							ranges = append(ranges, lo, hi)
+						}
+					}
+					class.Rune = ranges
+				}
+				b.WriteString(class.String())
+				i = end + 1
+			case '{':
+				if !braces {
+					b.WriteString(regexp.QuoteMeta("{"))
+					i++
+					continue
+				}
+				if !allowBraces {
+					return "", errors.New("nested brace alternation is unsupported")
+				}
+				end := strings.IndexByte(s[i+1:], '}')
+				if end < 0 {
+					return "", errors.New("unclosed brace alternation")
+				}
+				end += i + 1
+				parts := strings.Split(s[i+1:end], ",")
+				if len(parts) < 2 {
+					return "", errors.New("brace alternation needs a comma")
+				}
+				b.WriteString("(?:")
+				for n, p := range parts {
+					if n > 0 {
+						b.WriteByte('|')
+					}
+					part, err := compile(p, false)
+					if err != nil {
+						return "", err
+					}
+					b.WriteString(part)
+				}
+				b.WriteByte(')')
+				i = end + 1
+			case '}':
+				if !braces {
+					b.WriteString(regexp.QuoteMeta("}"))
+					i++
+					continue
+				}
+				return "", errors.New("unexpected closing brace")
+			default:
+				b.WriteString(regexp.QuoteMeta(s[i : i+1]))
+				i++
+			}
+		}
+		return b.String(), nil
+	}
+	body, err := compile(pattern, braces)
+	if err != nil {
+		return nil, err
+	}
+	return regexp.Compile("^(?:" + body + ")$")
+}
+
+type fsIgnoreRule struct {
+	scope                       string
+	pattern                     *regexp.Regexp
+	basename, directory, negate bool
+}
+
+func fsIgnoreParse(scope, text string) []fsIgnoreRule {
+	var rules []fsIgnoreRule
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		// An escaped trailing space is significant. Keep its escape for the glob compiler.
+		for strings.HasSuffix(line, " ") {
+			n := len(line) - 2
+			for n >= 0 && line[n] == '\\' {
+				n--
+			}
+			if (len(line)-2-n)%2 == 1 {
+				break
+			}
+			line = line[:len(line)-1]
+		}
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		rule := fsIgnoreRule{scope: scope}
+		if line[0] == '!' {
+			rule.negate = true
+			line = line[1:]
+		}
+		rule.directory = strings.HasSuffix(line, "/")
+		line = strings.TrimSuffix(line, "/")
+		anchored := strings.HasPrefix(line, "/")
+		line = strings.TrimPrefix(line, "/")
+		rule.basename = !anchored && !strings.Contains(line, "/")
+		if line == "" {
+			continue
+		}
+		re, err := fsPathPattern(line, false)
+		if err != nil {
+			continue
+		}
+		rule.pattern = re
+		rules = append(rules, rule)
+	}
+	return rules
+}
+
+func fsIgnored(rules []fsIgnoreRule, path string, isDir bool) bool {
+	ignored := false
+	for _, r := range rules {
+		rel, err := filepath.Rel(r.scope, path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		if r.directory && !isDir {
+			continue
+		}
+		if r.basename {
+			rel = filepath.Base(path)
+		}
+		if r.pattern.MatchString(rel) {
+			ignored = !r.negate
+		}
+	}
+	return ignored
+}
+
+// Counters are shared with grep's content reads. Ignore inputs are type-5
+// project files, read at most once per visited scope during an action.
+type fsWalkOptions struct {
+	respectIgnore, directories bool
+	files                      int
+	bytes                      int64
+	entries                    int
+	stop                       string
+	protection                 *wsdashboard.ProviderCredentialProtection
+}
+
+func (o *fsWalkOptions) readIgnore(path string) []fsIgnoreRule {
+	data := o.readIgnoreInput(path, 1<<20)
+	return fsIgnoreParse(filepath.Dir(path), string(data))
+}
+
+func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
+	if o.stop != "" || o.protection.DeniesName(path) {
+		return nil
+	}
+	if o.files >= fsGrepMaxFiles {
+		o.stop = fmt.Sprintf("stopped after %d files", fsGrepMaxFiles)
+		return nil
+	}
+	if o.bytes >= fsGrepScanBytes {
+		o.stop = fmt.Sprintf("stopped after reading %s", fsSize(fsGrepScanBytes))
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	o.files++
+	o.entries++
+	if o.entries > fsGrepScanEntries {
+		o.stop = fmt.Sprintf("stopped after visiting %d directory entries", fsGrepScanEntries)
+		return nil
+	}
+	info, err = fsCheckOpened(f, o.protection)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return nil
+	}
+	remaining := fsGrepScanBytes - o.bytes
+	data, readErr := io.ReadAll(io.LimitReader(f, min(maxBytes+1, remaining)))
+	o.bytes += int64(len(data))
+	if o.bytes >= fsGrepScanBytes {
+		o.stop = fmt.Sprintf("stopped after reading %s", fsSize(fsGrepScanBytes))
+	}
+	if readErr != nil || int64(len(data)) > maxBytes || info.Size() > int64(len(data)) {
+		return nil
+	}
+	return data
+}
+
+func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
+	repo := ""
+	for dir := base; ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			repo = dir
+			break
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	if repo == "" {
+		return nil, false
+	}
+	gitPath := filepath.Join(repo, ".git")
+	info, _ := os.Lstat(gitPath)
+	exclude := ""
+	if info != nil && info.IsDir() {
+		exclude = filepath.Join(gitPath, "info", "exclude")
+	} else if info != nil {
+		text := strings.TrimSpace(string(o.readIgnoreInput(gitPath, 1<<20)))
+		if strings.HasPrefix(text, "gitdir:") {
+			gitDir := fsResolvePath(repo, strings.TrimSpace(strings.TrimPrefix(text, "gitdir:")))
+			common := strings.TrimSpace(string(o.readIgnoreInput(filepath.Join(gitDir, "commondir"), 1<<20)))
+			if common != "" {
+				exclude = filepath.Join(fsResolvePath(gitDir, common), "info", "exclude")
+			}
+		}
+	}
+	var rules []fsIgnoreRule
+	if exclude != "" {
+		rules = fsIgnoreParse(repo, string(o.readIgnoreInput(exclude, 1<<20)))
+	}
+	rel, _ := filepath.Rel(repo, base)
+	dir := repo
+	for _, segment := range strings.Split(rel, string(filepath.Separator)) {
+		if dir == base {
+			break
+		}
+		rules = append(rules, o.readIgnore(filepath.Join(dir, ".gitignore"))...)
+		dir = filepath.Join(dir, segment)
+		if fsIgnored(rules, dir, true) {
+			return rules, true
+		}
+	}
+	return rules, false
+}

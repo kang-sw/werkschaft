@@ -115,10 +115,12 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 		PlaybookCommands:  true,
 		ToolNameScheme:    ToolNameSchemeSanitize,
 		Lifecycle: LifecyclePolicy{
+			FileWriteTools:                true,
 			AsyncResumeErrors:             true,
 			ComposedLeadInstructions:      true,
 			LeadHTTPMCP:                   true,
 			ExecReadTools:                 true,
+			ReadOnlyRemovesNativeReads:    true,
 			RestartLeadOnPermissionChange: true,
 			// Ephemeral Pi runs in-memory (--no-session, read-only, no
 			// extensions), so it needs no scratch cwd (os.TempDir is the
@@ -135,8 +137,10 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 		// modes/print-mode.js), not by a paid call.
 		OneShot:     &OneShotSupport{Args: pirpcOneShotArgs, Env: pirpcOneShotEnv},
 		ExecCutover: &ExecCutoverSupport{},
-		Connection:  ConnectionPolicy{BridgeClientName: pirpcBridgeClientName},
-		Dashboard:   wsdashboard.HarnessTraits{ReplayClientName: pirpcBridgeClientName},
+		// Live active-tool probe: testdata/pi-1.5.2-native-fs-tools.jsonl.
+		FSCutover:  &FSCutoverSupport{Since: "1.5.2", Tools: pirpcNativeFSTools},
+		Connection: ConnectionPolicy{BridgeClientName: pirpcBridgeClientName},
+		Dashboard:  wsdashboard.HarnessTraits{ReplayClientName: pirpcBridgeClientName},
 		Profiles: []BuiltinProfileRegistration{
 			agentWorkerBuiltinProfile(BackendPiRPC, nil),
 			leadBuiltinProfile(LeadProfilePiRPC, BackendPiRPC, ""),

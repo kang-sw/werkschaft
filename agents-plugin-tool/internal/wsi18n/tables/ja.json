@@ -3627,6 +3627,8 @@
   "js.settings.key.dashboard.weather_provider.label": "天気プロバイダー",
   "js.settings.key.exec.native_tool_removal.description": "このハーネスのダッシュボード管理セッションを、ネイティブのシェルおよびバックグラウンドプロセスツールなしで起動し、コマンドは ws exec ツールで実行します。新しいプロセスの起動ごとに適用され、オフにするとネイティブツールを維持します。",
   "js.settings.key.exec.native_tool_removal.label": "ネイティブシェルツールの置き換え",
+  "js.settings.key.fs.native_tool_removal.description": "オンにすると、検証済みバージョンのダッシュボード管理 Claude・Pi セッションで、次のプロセス起動時にネイティブファイルツールを ws fs.* に置き換えます。Codex、AGY、Werk は影響を受けません。オフ（既定）はネイティブツールを維持します。",
+  "js.settings.key.fs.native_tool_removal.label": "ネイティブファイルツールの置き換え",
   "js.settings.key.git.merge_size_extensions.description": "検査対象の拡張子を空白で区切って指定します。",
   "js.settings.key.git.merge_size_extensions.label": "マージサイズを調べる拡張子",
   "js.settings.key.git.merge_size_hard_bytes.description": "このバイト数以上のファイルの変更を警告します (81920 = 80 KiB)。0 で無効です。",

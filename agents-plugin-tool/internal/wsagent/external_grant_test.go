@@ -129,10 +129,10 @@ func assertExternalGrantBinding(t *testing.T, hello wsdashboard.ProxyHello, rec 
 	if files == nil || files.Grants == nil {
 		t.Fatal("external binding has no live grant projection")
 	}
-	if files.Root != "" || files.Cwd != "" || files.Authority != "" ||
-		files.CurrentAuthority != nil || files.HoldAuthority != nil ||
+	if files.Root != rec.Root || files.Cwd != rec.workDir() || files.Authority != wsfs.Authority(level) ||
+		files.CurrentAuthority != nil || files.HoldAuthority != nil || files.PerCallAuthority != nil ||
 		files.LiveAuthority || files.Approve != nil || files.Record != nil || hello.RecordExecLaunch != nil {
-		t.Fatal("external worker gained durable scope, authority, recording or approval semantics")
+		t.Fatal("external worker lost launch scope/authority or gained durable recording/approval semantics")
 	}
 	if hello.Env[EnvPermissionLevel] != string(level) || hello.Conversation != rec.ReplyID {
 		t.Fatal("external worker lost its immutable launch authority or conversation")

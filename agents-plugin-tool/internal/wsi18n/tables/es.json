@@ -3627,6 +3627,8 @@
   "js.settings.key.dashboard.weather_provider.label": "Proveedor del tiempo",
   "js.settings.key.exec.native_tool_removal.description": "Inicia las sesiones alojadas en el panel de este arnés sin sus herramientas nativas de shell y de procesos en segundo plano; los comandos se ejecutan con las herramientas ws exec. Se aplica en cada nuevo inicio de proceso; desactívalo para conservar las herramientas nativas.",
   "js.settings.key.exec.native_tool_removal.label": "Reemplazar las herramientas de shell nativas",
+  "js.settings.key.fs.native_tool_removal.description": "Activado sustituye las herramientas de archivos nativas por ws fs.* al próximo inicio de sesiones Claude o Pi alojadas en el panel, solo con una versión verificada del arnés. Codex, AGY y Werk no cambian. Desactivado (predeterminado) conserva las herramientas nativas.",
+  "js.settings.key.fs.native_tool_removal.label": "Reemplazar las herramientas de archivos nativas",
   "js.settings.key.git.merge_size_extensions.description": "Extensiones separadas por espacios que se comprueban en una fusión.",
   "js.settings.key.git.merge_size_extensions.label": "Extensiones de control de fusiones",
   "js.settings.key.git.merge_size_hard_bytes.description": "Avisa al cambiar archivos que alcanzan este número de bytes (81920 = 80 KiB). Cero desactiva el límite.",
