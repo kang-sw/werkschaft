@@ -7041,5 +7041,22 @@
   "js.remote.text.연결됨": "已连接",
   "js.remote.text.재연결 중": "正在重新连接",
   "js.remote.text.연결 끊김": "连接已断开",
-  "js.remote.text.재연결": "重新连接"
+  "js.remote.text.재연결": "重新连接",
+  "js.computer_use.title": "计算机操作",
+  "js.computer_use.hint": "允许此主代理控制桌面。关闭后将取消正在进行的操作。",
+  "js.computer_use.read_only": "只读权限下不可用，但仍可更改开关。",
+  "js.computer_use.command": "启用桌面控制并发送后续消息",
+  "js.computer_use.lead_only": "计算机操作仅适用于顶层托管主代理。",
+  "js.computer_use.failed": "计算机操作请求失败",
+  "js.computer_use.available": "gotto-hando 已就绪",
+  "js.computer_use.missing": "gotto-hando 不可用",
+  "js.computer_use.install": "安装 gotto-hando",
+  "js.computer_use.installing": "处理中…",
+  "js.computer_use.refresh": "刷新状态",
+  "js.computer_use.override": "本地路径覆盖优先；托管安装已禁用。",
+  "js.computer_use.version": "版本：{0}",
+  "js.settings.key.computer_use.gotto_hando_path.label": "gotto-hando 本地路径",
+  "js.settings.key.computer_use.gotto_hando_path.description": "此计算机上可执行文件的绝对路径。仅限全局；优先于托管缓存和守护进程 PATH。",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.label": "gotto-hando 镜像 URL",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.description": "下载固定版本和 SHA256SUMS 的 HTTPS 基础 URL。仅限全局；留空则使用官方发布。"
 }

@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 93dbaeed8b835184
 sage-review-design-reviewed: 93dbaeed8b835184
+completed: 2026-12-06
 ---
 
 # gotto-hando Computer Use passthrough MCP, per-lead toggle, and hybrid distribution
@@ -376,8 +377,11 @@ auto-distribution.
 | risk.correctness | high | Start-time discovery and live authorization differ. agents-plugin-tool/internal/mcp/server_inventory.go#L364-L377 filters listing; server_dispatch.go#L280-L289 checks live chat/history access before execution. agents-plugin-tool/internal/mcp/conv_tools.go#L79-L106 permits live ON by name despite stale listing, with Companion exceptions; ext_chat_tools.go#L32-L65 requires an open top-level lead and live nonempty allowlist. daemon_tools.go#L60-L99 instead requires launch-effective AND persisted grants for ordinary leads and has role exceptions. Computer Use cannot copy the dashboard gate unchanged and satisfy live ON. |
 | risk.fit | moderate | Config declaration seam: agents-plugin-tool/internal/mcp/config_registry.go (core) or canonical agents-plugin-wsflow/config-manifest.json, agy-config-manifest.json, dashboard-config-manifest.json (adapter), plus agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings-catalog.json, matching selectors/control and 11-locale labels/descriptions per ai-docs/manuals/config-settings-ui.md. Key names and global-only scope are settled in Decisions (Binary resolution, Phase 2 version pin). agents-plugin-tool/internal/wsstate/paths.go#L19-L24 establishes WS_CACHE_HOME; existing download checkURL permits loopback HTTP as well as HTTPS (agents-plugin-tool/internal/wsruntimeupdate/download.go#L27-L62), so reuse alone does not enforce this ticket's HTTPS-only contract. |
 | risk.test | high | Needs live OFF/direct/do, live ON, child denial, UI request ordering, per-turn/steering ambient, process cancellation, readiness-diagnostic caching and platform GUI acceptance. Existing exec's 30-second HostedWindow converts to async rather than killing the process (agents-plugin-tool/internal/execjob/hosted_types.go#L257-L269); completion preview defaults to 4 KiB and caps at 64 KiB (agents-plugin-tool/internal/mcp/server_exec_hosted.go#L183-L191), with 1 MiB/job and 32 MiB total memory rings. Those are precedents, not selected Computer Use limits. |
-| external.gotto_hando | required `>=0.2.1` (contract locked with the gotto-hando lead, its owner decisions `(07..09)=a`; unreleased at promotion); verified baseline v0.2.0 (local binary and tag v0.2.0 = `d7169745`) | Locked 0.2.1 contract, enforced in direct `local` runs: `--timeout` (`<=0` or invalid gives `E_VALIDATE` exit 2; expiry gives the active op `err E_TIMEOUT`, remaining ops `skip`, `releaseAll` `warn` lines, `done`, exit 1). `--cancel-on-stdin-eof`: stdin EOF cancels with `err E_CANCELED` and the same `skip`/`releaseAll`/`done`/exit 1 sequence, or `abort ... (E_CANCELED)` exit 4 during preflight; combining it with a stdin sequence (`-f -` or no lines) is `E_VALIDATE` exit 2. Plain mode streams each op and flushes everything before exit. v0.2.0 baseline, help text versus code: `--timeout` is documented as the whole-run deadline, but for a direct `local` run it is inert. `cmd/gotto-hando/dispatch.go:53-59` states this, and the plain path calls `engine.Run(context.Background(), ...)` at `:215-228`; only the SSH wrapper enforces it. Plain mode prints every result only after the run ends (`:215-228`), so a killed plain run leaves stdout empty. `--jsonl` mode streams each result and cancels the run when a stdout write fails (`:180-208`). The engine then skips the remaining ops as `skip`, ctx-aware sleeps return (`internal/engine/timing.go:46`), and `releaseAll` still runs. Cancellation takes effect only at the next result write, after the current op finishes. Help: `gotto-hando --help` SYNOPSIS/OPTIONS: `--out`, `--timeout` (default 300s), `-f`, `--jsonl`, `--inline-captures`, `--bridge` (exit 2 if another bridge of the user runs), `--version`; plain output with `cap <path>` lines and a final `done` line. `--help-remote` SESSION BRIDGE: `local` hands a run to the bridge only when `SSH_CONNECTION`/`SSH_TTY` is set (Windows also outside the active console session); started from the GUI session it never uses the bridge; "a running bridge IS the user's consent to remote desktop control"; endpoint fixed per user (macOS `~/Library/Application Support/gotto-hando/bridge.sock`, Windows `\\.\pipe\gotto-hando-<username>`); one run at a time; no readiness/health endpoint besides running a `qinfo` through it. `--help-windows`: never wrap the bridge in a service / Session 0. Release workflow `.github/workflows/release.yml` publishes `gotto-hando-<goos>-<goarch>[.exe]` plus `SHA256SUMS`; `scripts/install.sh` fetches from `https://github.com/kang-sw/gotto-hando/releases/download/v<VER>/`. |
 | risk.security_or_contract | high | Desktop control and arbitrary passthrough argv require trusted top-level lead binding and live revocation. OFF cancellation, destination and flag restrictions, and screenshot limits are settled in Decisions. Record unknown-member preservation supports the additive field scenario (agents-plugin-tool/internal/wsagent/record.go#L310-L370); the entire T0 verdict still needs version-specific hello/config/tool scenarios, not just the Record field. |
+
+### Upstream Contract Evidence (gotto-hando >=0.2.1)
+
+| external.gotto_hando | required `>=0.2.1` (contract locked with the gotto-hando lead, its owner decisions `(07..09)=a`; unreleased at promotion); verified baseline v0.2.0 (local binary and tag v0.2.0 = `d7169745`) | Locked 0.2.1 contract, enforced in direct `local` runs: `--timeout` (`<=0` or invalid gives `E_VALIDATE` exit 2; expiry gives the active op `err E_TIMEOUT`, remaining ops `skip`, `releaseAll` `warn` lines, `done`, exit 1). `--cancel-on-stdin-eof`: stdin EOF cancels with `err E_CANCELED` and the same `skip`/`releaseAll`/`done`/exit 1 sequence, or `abort ... (E_CANCELED)` exit 4 during preflight; combining it with a stdin sequence (`-f -` or no lines) is `E_VALIDATE` exit 2. Plain mode streams each op and flushes everything before exit. v0.2.0 baseline, help text versus code: `--timeout` is documented as the whole-run deadline, but for a direct `local` run it is inert. `cmd/gotto-hando/dispatch.go:53-59` states this, and the plain path calls `engine.Run(context.Background(), ...)` at `:215-228`; only the SSH wrapper enforces it. Plain mode prints every result only after the run ends (`:215-228`), so a killed plain run leaves stdout empty. `--jsonl` mode streams each result and cancels the run when a stdout write fails (`:180-208`). The engine then skips the remaining ops as `skip`, ctx-aware sleeps return (`internal/engine/timing.go:46`), and `releaseAll` still runs. Cancellation takes effect only at the next result write, after the current op finishes. Help: `gotto-hando --help` SYNOPSIS/OPTIONS: `--out`, `--timeout` (default 300s), `-f`, `--jsonl`, `--inline-captures`, `--bridge` (exit 2 if another bridge of the user runs), `--version`; plain output with `cap <path>` lines and a final `done` line. `--help-remote` SESSION BRIDGE: `local` hands a run to the bridge only when `SSH_CONNECTION`/`SSH_TTY` is set (Windows also outside the active console session); started from the GUI session it never uses the bridge; "a running bridge IS the user's consent to remote desktop control"; endpoint fixed per user (macOS `~/Library/Application Support/gotto-hando/bridge.sock`, Windows `\\.\pipe\gotto-hando-<username>`); one run at a time; no readiness/health endpoint besides running a `qinfo` through it. `--help-windows`: never wrap the bridge in a service / Session 0. Release workflow `.github/workflows/release.yml` publishes `gotto-hando-<goos>-<goarch>[.exe]` plus `SHA256SUMS`; `scripts/install.sh` fetches from `https://github.com/kang-sw/gotto-hando/releases/download/v<VER>/`. |
 
 ## Phases
 
@@ -479,6 +483,81 @@ Deliver end-to-end Computer Use usable immediately on machines with a local
   `E_CANCELED` with `releaseAll` lines.
 - `wsi18n` locale parity tests across all 11 tables and `GOOS=windows go vet`.
 
+
+### Result (f4a8290a1) - 2026-12-06
+
+Implemented both authorized phases on `impl/develop/suds-hash-hardy`, based on
+`17b53ffde17c8bf4ff9bc9ab77630e9947f7130b`.
+
+- Added the persisted lead-only opt-in, trusted launch/rejoin snapshot, live
+  direct and Code Mode gates, external-host read-only refusal, OFF cancellation,
+  close cleanup, and live three-line ambient pointer. Child creation, malformed
+  child grants, and Codex worker preapproval never expose Computer Use.
+- Added the generated passthrough tool and direct discovery seam, local-only
+  argv validation, serialized process manager, stdin EOF cancellation with
+  bounded hard-kill fallback, deadline/budget handling, partial stream tails,
+  bounded PNG attachments, capture pruning, and cached readiness diagnostics.
+- Added the local composer command, read-only menu note, global path setting,
+  and translations across all 11 locales. Real Chromium acceptance caught and
+  verified the fix for lazy Settings module strings missing from its i18n
+  payload (`0c6a8a454`).
+- Kept the T0 design: existing unknown-member Record codec at
+  `internal/wsagent/record.go:319-370` retains desired/snapshot fields through
+  an older writer; `TestComputerUseT0OldWriterRetainsDesiredAndSnapshot`
+  proves recovery. The hello capability is trusted-only (`json:"-"`), and
+  generic `readOnlyAuthority()` is unchanged.
+- Moved existing registry/catalog/Record helpers unchanged into adjacent files
+  to keep touched authored code below 40,960 bytes. All authored code is LF-only;
+  existing large locale tables, generated tool code, and the existing wire
+  snapshot retain their established formats.
+
+Verification (all commands from `agents-plugin-tool/` unless noted):
+
+- PASS: complete affected MCP selectors
+  `Test(ToolCatalog|ToolsGolden|ToolsGenerated|ComputerUse|DashboardSettingsUICatalog|ConvHistory|ExtChat|CodeMode|CodeSurface|ExecDirect)`.
+- PASS: complete related session selectors
+  `Test(ComputerUse|ConvHistoryAccess|RecordConvHistoryAccess|ExtChat|DashboardControl|TurnInputAmbient|WorkflowLanguage|HostedLeadAmbient)`;
+  `TestCodexWorkerLaunchAuthorityAndApproval` also passes after correcting a
+  proven stale baseline assertion for the already-present `fs.edit/fs.write`
+  worker grants (`274924f6e`).
+- PASS: `go test -count=1 -race ./internal/mcp ./internal/wsagent -run '^TestComputerUse'`;
+  full `wscomputeruse` package and its full race suite.
+- PASS: targeted dashboard/config/Settings locale payload tests, and
+  `WS_PLAYWRIGHT_MODULE=/private/tmp/alarm-popup-browser/node_modules/playwright go test -count=1 -v ./internal/wsdashboard -run '^TestComputerUseBrowserAcceptance$'`
+  (six real UI/HTTP/module acceptance groups, no browser script errors).
+- PASS: frontend `npm run build && npm run verify && node build.mjs --check`
+  (33 bundles, 1,775 passed, 3 skipped); full
+  `go test -count=1 ./internal/wsi18n`; final
+  `GOOS=windows GOARCH=amd64 go vet ./...`.
+- Broad diagnostic sweeps were not claimed clean: the full MCP run reached its
+  existing 10-minute package timeout during unrelated tracker/merge work.
+  Its concrete stale tool/transfer inventories were corrected and their full
+  affected families passed. The broad wsagent run's sole stale worker assertion
+  was fixed and passed its focused rerun. No repeated broad sweep was needed.
+
+Published prerequisite evidence was checked against v0.2.1, commit
+`5565881ef7c2e232f9b0b942b36d4fe59a510990`: downloaded arm64 bytes matched
+`5728b3ca10d8952c79903d51b7c943b8e755c0cdd8e5fd688bd6262a85218b05`;
+release SHA256SUMS and the help's cancellation/deadline/streaming contract
+matched the supplied evidence. Native `local qinfo` reported
+`session=locked desktop=0,0 0x0 displays=0` with permissions present;
+`local cap` returned exit 4 `E_SESSION`. Unlocked macOS capture and
+mid-sleep GUI releaseAll acceptance are environment-unavailable, explicitly
+accepted for closure by the lead on 2026-12-06 at 12:13:48Z. Deterministic
+running/queued OFF, EOF cleanup, partial output, and image tests passed.
+
+Independent exact-base `code-review-lite` report:
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/6491dcad-01-findings.md`.
+It found no Critical or Minor findings and one Important cached-install issue,
+resolved in Phase 2 below. The review included the Windows guide and the
+Settings translation repair. The reviewer could not execute tests under its
+read-only tool policy; implementation verification above supplies execution
+evidence. No second review pass was run, per the lite one-pass protocol.
+
+Omitted: the unrelated full Chromium sweep; unlocked native desktop acceptance
+and corporate Windows AV dogfood (environment unavailable). No linked visual
+reference required comparison.
+
 ### Phase 2: Hybrid HTTPS + SHA256SUMS auto-download and mirror override
 
 Build on Phase 1's landed local-override and binary-resolution seam to enable
@@ -505,3 +584,56 @@ releases:
   succeed, embedded-digest and `SHA256SUMS` mismatch rejection, atomic cache staging under `<cache>/tools/gotto-hando/<ver>/`,
   custom mirror override, and local-path precedence over auto-download.
 - Settings UI & `wsi18n` 11-locale checks and `GOOS=windows go vet`.
+
+### Result (f4a8290a1) - 2026-12-06
+
+- Added the pinned 0.2.1 managed installer with all three supplied platform
+  digests, HTTPS checks on every redirect hop, fetched SHA256SUMS plus embedded
+  digest verification, same-filesystem staging, version pruning, bounded
+  first-enable preparation, and explicit install/status/version HTTP and UI.
+  Local override/cache/PATH precedence remains authoritative, including invalid
+  overrides. Default installers and release archives do not bundle gotto-hando.
+- Added the global-only mirror setting and all 11 locale strings. Both new
+  executable-selection settings are explicitly excluded from config transfer;
+  a separate read-only caller audit established that neither is exported or
+  importable (`f4a8290a1`).
+- Fixed the lite review's sole Important finding in `bcf0e61f0`: existing
+  cached bytes must match the embedded digest before Install reports success.
+  Verified bytes with lost execute permission are repaired without download.
+  Damaged caches use fully verified staging plus a Windows-safe directory swap
+  and rollback; lock failures retain the original and report a recovery path.
+- Added Windows operations guidance in
+  `ai-docs/manuals/gotto-hando-windows.md`, explicitly distinguishing suggested
+  corporate review steps from unperformed SmartScreen/AhnLab V3 validation.
+
+Verification:
+
+- PASS: `go test -count=1 ./internal/wsconfigservice ./internal/wscomputeruse ./internal/wsconfig ./internal/wsi18n ./internal/wstestutil`.
+- PASS: complete `Test(Transfer|ConfigTransfer|ComputerUse|ToolCatalog|ToolsGolden|ToolsGenerated|DashboardSettingsUICatalog)`
+  families across `wsconfigservice` and `mcp`.
+- PASS: full installer/package tests; affected installer/publication race tests,
+  including corrupt/truncated/empty cache repair, no-download permission repair,
+  failed-download preservation, publish failure rollback, and locked rollback.
+- PASS: `TestRuntimeCapabilitiesCommandReportsWsflowContractSurface` after
+  synchronizing the additive runtime inventory; the initial full command suite
+  had only that manifest mismatch. Full `wspackage` tests passed.
+- PASS (repository root): `python3 -m unittest discover -s agents-plugin-wsflow/tests -p test_wsflow_runtime_contract.py`
+  (3 tests); package asset generation and `--check`.
+- PASS: the frontend, all-locale, real Chromium Settings install/override
+  acceptance, and final full Windows vet checks listed in Phase 1.
+- PASS: final diff whitespace/LF/file-size audit and zero newly added
+  `time.Sleep`/`time.After` calls in Go tests.
+
+Review resolution: the sole Important finding in the Phase 1 linked report is
+fixed and regression-tested; no Critical/Important findings remain unresolved.
+No re-review was performed under the routed lite protocol.
+
+The Route Facts housekeeping retained the upstream evidence verbatim.
+`ws/tickets.verify` reports `OK=true` with no Findings and a nonblocking
+`sage-review-freshness` advisory. The lead accepted that advisory without a
+restamp on 2026-12-06 at 12:18:54Z because the pre-Result ticket diff was only
+the authorized mechanical evidence-row relocation.
+
+Omitted: corporate Windows native execution/SmartScreen/AhnLab validation and
+unlocked macOS GUI acceptance, as documented above. No implementation
+deliverable is omitted.

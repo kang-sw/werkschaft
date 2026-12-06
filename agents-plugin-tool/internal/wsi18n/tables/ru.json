@@ -7041,5 +7041,22 @@
   "js.remote.text.연결됨": "Подключено",
   "js.remote.text.재연결 중": "Переподключение",
   "js.remote.text.연결 끊김": "Отключено",
-  "js.remote.text.재연결": "Переподключить"
+  "js.remote.text.재연결": "Переподключить",
+  "js.computer_use.title": "Управление компьютером",
+  "js.computer_use.hint": "Разрешить этому ведущему агенту управлять рабочим столом. Выключение отменяет текущие задачи.",
+  "js.computer_use.read_only": "Недоступно с правами только для чтения. Переключатель можно изменять.",
+  "js.computer_use.command": "Включить управление рабочим столом и отправить следующее сообщение",
+  "js.computer_use.lead_only": "Управление компьютером доступно только размещённому ведущему агенту верхнего уровня.",
+  "js.computer_use.failed": "Запрос управления компьютером не выполнен",
+  "js.computer_use.available": "gotto-hando готов",
+  "js.computer_use.missing": "gotto-hando недоступен",
+  "js.computer_use.install": "Установить gotto-hando",
+  "js.computer_use.installing": "Обработка…",
+  "js.computer_use.refresh": "Обновить статус",
+  "js.computer_use.override": "Локальный путь имеет приоритет; управляемая установка отключена.",
+  "js.computer_use.version": "Версия: {0}",
+  "js.settings.key.computer_use.gotto_hando_path.label": "Локальный путь gotto-hando",
+  "js.settings.key.computer_use.gotto_hando_path.description": "Абсолютный путь к исполняемому файлу на этом компьютере. Только глобально; приоритетнее управляемого кеша и PATH демона.",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.label": "URL зеркала gotto-hando",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.description": "Базовый HTTPS URL для загрузки закреплённой версии и SHA256SUMS. Только глобально; пустое значение использует официальный выпуск."
 }

@@ -157,6 +157,9 @@ func transferExcludedKey(key string) bool {
 		return true
 	}
 	switch key {
+	case "computer_use.gotto_hando_path", "computer_use.gotto_hando_mirror_url":
+		// Executable selection and corporate mirrors belong to this machine.
+		return true
 	case "agent.werk_endpoints":
 		return true
 	case "agent.git_search_roots":

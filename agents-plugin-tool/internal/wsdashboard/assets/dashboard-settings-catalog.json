@@ -1,4 +1,6 @@
 [
+  {"key": "computer_use.gotto_hando_path", "section": "execution", "control": "text", "label": "js.settings.key.computer_use.gotto_hando_path.label", "description": "js.settings.key.computer_use.gotto_hando_path.description", "selectors": []},
+  {"key": "computer_use.gotto_hando_mirror_url", "section": "execution", "control": "text", "label": "js.settings.key.computer_use.gotto_hando_mirror_url.label", "description": "js.settings.key.computer_use.gotto_hando_mirror_url.description", "selectors": []},
   {"key": "review.watermark_mode", "section": "review", "control": "choice", "label": "js.settings.key.review.watermark_mode.label", "description": "js.settings.key.review.watermark_mode.description", "selectors": [], "subgroup": "review-policy"},
   {"key": "review.watermark_merges", "section": "review", "control": "number", "label": "js.settings.key.review.watermark_merges.label", "description": "js.settings.key.review.watermark_merges.description", "selectors": [], "subgroup": "review-policy"},
   {"key": "review.watermark_lines", "section": "review", "control": "number", "label": "js.settings.key.review.watermark_lines.label", "description": "js.settings.key.review.watermark_lines.description", "selectors": [], "subgroup": "review-policy"},

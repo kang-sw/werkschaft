@@ -620,6 +620,14 @@
           }
         }
       });
+      if (entry.key === "computer_use.gotto_hando_path") {
+        import("/computer-use.mjs").then(function (mod) {
+          mod.mountComputerUseSettings({ host: meta, tr: tr, override: function () {
+            var current = getSnapshot().entries.find(function (e) { return e.key === entry.key; });
+            return current && typeof current.value === "string" ? current.value : "";
+          } });
+        }).catch(function () { meta.append(el("p", "hint", tr("js.computer_use.failed"))); });
+      }
       return row;
     }
 

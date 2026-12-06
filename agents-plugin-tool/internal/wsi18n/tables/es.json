@@ -7041,5 +7041,22 @@
   "js.remote.text.연결됨": "Conectado",
   "js.remote.text.재연결 중": "Reconectando",
   "js.remote.text.연결 끊김": "Desconectado",
-  "js.remote.text.재연결": "Reconectar"
+  "js.remote.text.재연결": "Reconectar",
+  "js.computer_use.title": "Control del equipo",
+  "js.computer_use.hint": "Permitir que este líder controle el escritorio. Desactivarlo cancela las tareas en curso.",
+  "js.computer_use.read_only": "No disponible con permisos de solo lectura. El interruptor sigue siendo modificable.",
+  "js.computer_use.command": "Activar el control del escritorio y enviar el mensaje siguiente",
+  "js.computer_use.lead_only": "El control del equipo solo está disponible para un líder alojado de nivel superior.",
+  "js.computer_use.failed": "Falló la solicitud de control del equipo",
+  "js.computer_use.available": "gotto-hando está listo",
+  "js.computer_use.missing": "gotto-hando no está disponible",
+  "js.computer_use.install": "Instalar gotto-hando",
+  "js.computer_use.installing": "Procesando…",
+  "js.computer_use.refresh": "Actualizar estado",
+  "js.computer_use.override": "La ruta local tiene prioridad; la instalación administrada está desactivada.",
+  "js.computer_use.version": "Versión: {0}",
+  "js.settings.key.computer_use.gotto_hando_path.label": "Ruta local de gotto-hando",
+  "js.settings.key.computer_use.gotto_hando_path.description": "Ruta absoluta del ejecutable en este equipo. Solo global; tiene prioridad sobre la caché administrada y el PATH del demonio.",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.label": "URL del espejo de gotto-hando",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.description": "URL base HTTPS para descargas de versión fija y SHA256SUMS. Solo global; vacía usa la versión oficial."
 }

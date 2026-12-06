@@ -101,6 +101,8 @@ type ProxyHello struct {
 	// tool discovery on this hosted lead process; set with Conversation and
 	// never decoded from a launcher's hello.
 	ConvHistoryAccess bool `json:"-"`
+	// ComputerUseAccess is trusted process-start desktop-control discovery state.
+	ComputerUseAccess bool `json:"-"`
 	// ExtChatAccess is the trusted process-start external-chat discovery snapshot.
 	ExtChatAccess []string `json:"-"`
 	// FileWrites comes from trusted token resolution: durable processes supply

@@ -331,6 +331,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	c.setStatus(func() { c.convHistoryAccessEffective = convHistoryEffective })
 	c.r.markMCPConvHistoryAccess(rec.ReplyID, convHistoryEffective)
+	computerUseEffective := leadComputerUseAccess(rec, attach, durable)
+	c.setStatus(func() { c.computerUseAccessEffective = computerUseEffective })
+	c.r.markMCPComputerUseAccess(rec.ReplyID, computerUseEffective)
 	cutover = spec.ExecCutover
 	if durable || life.RestartLeadOnPermissionChange {
 		spec.PermissionLevel = level
@@ -444,6 +447,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		rec.forgetMCP()
 		if s := spec.MCPSession; s != nil && !durable {
 			rec.MCPExtChatAccess = slices.Clone(extChatEffective)
+			rec.MCPComputerUseAccess = computerUseEffective
 			rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = s.Token, s.URL, mcpEnv, id, convHistoryEffective, dashboardControlEffective
 			rec.MCPToolset = companionMCPToolset(rec.CompanionRole)
 		}

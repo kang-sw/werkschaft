@@ -7041,5 +7041,22 @@
   "js.remote.text.연결됨": "연결됨",
   "js.remote.text.재연결 중": "재연결 중",
   "js.remote.text.연결 끊김": "연결 끊김",
-  "js.remote.text.재연결": "재연결"
+  "js.remote.text.재연결": "재연결",
+  "js.computer_use.title": "컴퓨터 사용",
+  "js.computer_use.hint": "이 리드가 데스크톱을 제어하도록 허용합니다. 끄면 진행 중인 작업이 취소됩니다.",
+  "js.computer_use.read_only": "읽기 전용 권한에서는 사용할 수 없습니다. 토글은 변경할 수 있습니다.",
+  "js.computer_use.command": "데스크톱 제어를 켜고 다음 메시지 보내기",
+  "js.computer_use.lead_only": "컴퓨터 사용은 최상위 호스팅 리드만 사용할 수 있습니다.",
+  "js.computer_use.failed": "컴퓨터 사용 요청 실패",
+  "js.computer_use.available": "gotto-hando 사용 가능",
+  "js.computer_use.missing": "gotto-hando를 사용할 수 없음",
+  "js.computer_use.install": "gotto-hando 설치",
+  "js.computer_use.installing": "처리 중…",
+  "js.computer_use.refresh": "상태 새로고침",
+  "js.computer_use.override": "로컬 경로 재정의가 우선하므로 관리형 설치가 비활성화됩니다.",
+  "js.computer_use.version": "버전: {0}",
+  "js.settings.key.computer_use.gotto_hando_path.label": "gotto-hando 로컬 경로",
+  "js.settings.key.computer_use.gotto_hando_path.description": "이 컴퓨터의 실행 파일 절대 경로입니다. 전역 전용이며 관리형 캐시와 데몬 PATH보다 우선합니다.",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.label": "gotto-hando 미러 URL",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.description": "고정 버전과 SHA256SUMS를 내려받을 HTTPS 기본 URL입니다. 전역 전용이며 비우면 공식 릴리스를 사용합니다."
 }

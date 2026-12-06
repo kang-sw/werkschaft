@@ -127,6 +127,7 @@
     "daemon.request_permission": ">=0.55.1-dev <0.56.0",
     "daemon.highlight": ">=0.55.1-dev <0.56.0",
     "daemon.monitor": ">=0.55.1-dev <0.56.0",
+    "computer_use": ">=0.55.1-dev <0.56.0",
     "ext.chat.list_conversations": ">=0.55.1-dev <0.56.0",
     "ext.chat.get_messages": ">=0.55.1-dev <0.56.0",
     "ext.chat.search": ">=0.55.1-dev <0.56.0",

@@ -7041,5 +7041,22 @@
   "js.remote.text.연결됨": "Connecté",
   "js.remote.text.재연결 중": "Reconnexion en cours",
   "js.remote.text.연결 끊김": "Déconnecté",
-  "js.remote.text.재연결": "Reconnecter"
+  "js.remote.text.재연결": "Reconnecter",
+  "js.computer_use.title": "Contrôle de l’ordinateur",
+  "js.computer_use.hint": "Autoriser ce responsable à contrôler le bureau. Désactiver annule les tâches en cours.",
+  "js.computer_use.read_only": "Indisponible avec les droits de lecture seule. Le commutateur reste modifiable.",
+  "js.computer_use.command": "Activer le contrôle du bureau et envoyer le message suivant",
+  "js.computer_use.lead_only": "Le contrôle de l’ordinateur est réservé à un responsable hébergé de premier niveau.",
+  "js.computer_use.failed": "Échec de la demande de contrôle de l’ordinateur",
+  "js.computer_use.available": "gotto-hando est prêt",
+  "js.computer_use.missing": "gotto-hando est indisponible",
+  "js.computer_use.install": "Installer gotto-hando",
+  "js.computer_use.installing": "Traitement…",
+  "js.computer_use.refresh": "Actualiser l’état",
+  "js.computer_use.override": "Le chemin local est prioritaire ; l’installation gérée est désactivée.",
+  "js.computer_use.version": "Version : {0}",
+  "js.settings.key.computer_use.gotto_hando_path.label": "Chemin local de gotto-hando",
+  "js.settings.key.computer_use.gotto_hando_path.description": "Chemin absolu de l’exécutable sur cette machine. Global uniquement ; prioritaire sur le cache géré et le PATH du démon.",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.label": "URL du miroir gotto-hando",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.description": "URL HTTPS de base pour les téléchargements à version fixe et SHA256SUMS. Global uniquement ; vide utilise la version officielle."
 }

@@ -38,6 +38,7 @@ type codeSurfaceKey struct {
 	CatalogHash                                                                       string
 	WebResearch, WebFetch, ConvListed, ConvLive, CompanionWorkConv, ConvPeekAvailable bool
 	DaemonControlEffective, DaemonGuideEffective, DaemonControlLive                   bool
+	ComputerUseLive                                                                   bool
 	ExtChatLiveKey, TrackerSupportKey                                                 string
 }
 type codeCatalogValue struct{ block, hash string }
@@ -151,9 +152,10 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		ExplicitAllowedKey: stableCodeModeKey(s.explicitAllowedTools()), BuildVersion: catalogBuildVersion,
 	}
 	sk := codeSurfaceKey{
-		AuthorityKey: stableCodeModeKey(ck),
-		WebResearch:  s.webResearchListed.Load(),
-		WebFetch:     s.webFetchTools(), ConvListed: s.convToolsListed(),
+		AuthorityKey:    stableCodeModeKey(ck),
+		ComputerUseLive: s.computerUseAccessRefusal(computerUseTool) == "",
+		WebResearch:     s.webResearchListed.Load(),
+		WebFetch:        s.webFetchTools(), ConvListed: s.convToolsListed(),
 		ConvLive:          s.conv != nil && s.conversation != "" && s.conv.ConvHistoryAccess(s.conversation),
 		CompanionWorkConv: s.companionWorkConvCaller(), ConvPeekAvailable: s.convPeekAvailable(),
 		DaemonControlEffective: s.dashboardControlEffective, DaemonGuideEffective: s.dashboardGuideEffective,
@@ -196,6 +198,9 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 			continue
 		}
 		if isExtChatTool(name) && (sk.ExtChatLiveKey == "null" || sk.ExtChatLiveKey == "[]") {
+			continue
+		}
+		if name == computerUseTool && !sk.ComputerUseLive {
 			continue
 		}
 		if isConvTool(name) && s.convAccessRefusal(name) != "" {

@@ -100,6 +100,8 @@ type Server struct {
 	conv                    ConvHost
 	studio                  StudioHost
 	convHistoryListed       bool
+	computerUse             ComputerUseHost
+	computerUseListed       bool
 	extChat                 ExtChatHost
 	extChatListed           []string
 	ephemeralPool           *wsagent.EphemeralPool

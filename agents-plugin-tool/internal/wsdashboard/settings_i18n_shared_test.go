@@ -50,8 +50,28 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 		}
 		// Only the listed shared keys ride along: no other namespace leaks in.
 		for k := range table {
-			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && k != key {
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && k != key {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
+			}
+		}
+	}
+}
+
+func TestSettingsPageCarriesComputerUseModuleStrings(t *testing.T) {
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range wsi18n.Languages() {
+		table := settingsClientTable(t, a, lang.Code)
+		for key, want := range wsi18n.ClientTable(lang.Code) {
+			if strings.HasPrefix(key, "js.computer_use.") && (table[key] == "" || table[key] == key || table[key] != want) {
+				t.Errorf("%s: Computer Use module key %s = %q, want %q", lang.Code, key, table[key], want)
+			}
+		}
+		for _, key := range []string{"js.computer_use.missing", "js.computer_use.install", "js.computer_use.refresh"} {
+			if table[key] == "" {
+				t.Errorf("%s: missing Computer Use control %s", lang.Code, key)
 			}
 		}
 	}
