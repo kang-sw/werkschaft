@@ -137,6 +137,19 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
 
     await frame.locator('[data-cam="zoom"]').first().click();
     await page.locator('.wsv-fullscreen').waitFor();
+    await page.locator('.wsv-fullscreen-frame').contentFrame().locator('.wsv-focused-diagram').waitFor();
+    await page.evaluate(() => {
+      window.modalSamples = [];
+      window.sampleModal = true;
+      function sample() {
+        if (!window.sampleModal) return;
+        const f = document.querySelector('.wsv-fullscreen-frame:not([data-wsv-staged])');
+        const r = f && f.getBoundingClientRect();
+        window.modalSamples.push(!!r && r.width > 0 && r.height > 0);
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
     // A live board update replaces the fullscreen panel without waiting for
     // the update pill and keeps the Mermaid frame in its maximized size.
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
@@ -144,6 +157,12 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 && document.querySelector('#p1[data-max] iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e2');
     const updatedFrame = await (await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle()).contentFrame();
     await page.locator('.wsv-fullscreen-frame').contentFrame().locator('.wsv-focused-diagram').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.wsv-fullscreen-frame').length === 1);
+    assert(await page.evaluate(() => {
+      window.sampleModal = false;
+      return window.modalSamples.length > 0 && window.modalSamples.every(Boolean);
+    }), 'every animation frame retains a visible modal document box');
+    await page.locator('.wsv-fullscreen-frame').contentFrame().getByText('Updated', { exact: true }).first().waitFor();
     await page.locator('.wsv-fullscreen-close').click();
     // The old document remains available through the history row's own frame.
     assert.equal(await originalFrame.evaluate(f => f.isConnected), false, 'the superseded iframe is removed on reveal');
@@ -244,6 +263,36 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
       await page.evaluate(action => fetch('/s/wbfull/update?action=' + action, { method: 'POST' }), action);
       await page.waitForFunction(() => !!document.querySelector('details.entry-panel[data-max]'));
     }
+    const source = page.locator('#p1 iframe.doc-frame:not(.doc-frame-next)');
+    await source.contentFrame().locator('[data-cam="zoom"]').first().evaluate(b => b.click());
+    await page.locator('.wsv-fullscreen-frame').contentFrame().locator('.wsv-focused-diagram').waitFor();
+    // Real source replacement, with distinct document keys, exercises cancellation
+    // without depending on SSE coalescing of rapid fixture updates.
+    await source.evaluate(f => {
+      const original = f.srcdoc;
+      for (const label of ['IntermediateDiagram', 'LatestDiagram']) {
+        const n = f.cloneNode(false);
+        n.dataset.docKey = label;
+        n.srcdoc = original.replaceAll(f.dataset.docKey, label).replaceAll('Updated', label);
+        f.replaceWith(n);
+        f = n;
+      }
+    });
+    await page.locator('.wsv-fullscreen-frame:not([data-wsv-staged])').contentFrame().getByText('LatestDiagram', { exact: true }).first().waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.wsv-fullscreen-frame').length === 1);
+    await source.evaluate(f => {
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('[data-wsv-staged]')) return;
+        observer.disconnect();
+        document.querySelector('.wsv-fullscreen-close').click();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      const n = f.cloneNode(false);
+      n.dataset.docKey = 'ClosingDiagram';
+      n.srcdoc = f.srcdoc.replaceAll(f.dataset.docKey, 'ClosingDiagram');
+      f.replaceWith(n);
+    });
+    await page.waitForFunction(() => !document.querySelector('.wsv-fullscreen-frame'));
     await page.evaluate(() => fetch('/s/wbfull/update?action=remove', { method: 'POST' }));
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max'));
     assert.deepEqual(errors, [], 'unexpected console/page errors: ' + JSON.stringify(errors));

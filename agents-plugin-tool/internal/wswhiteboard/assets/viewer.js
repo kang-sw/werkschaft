@@ -17,8 +17,51 @@
   function viewerClosed() { d.dispatchEvent(new Event("wbviewerclose")); }
 
   function diagramPost(modal, message) {
-    message.docKey = modal.key;
+    message.docKey = modal.liveKey || modal.key;
     modal.frame.contentWindow.postMessage(message, "*");
+  }
+  function discardDiagramStage(modal) {
+    var pending = modal.pending;
+    if (!pending) return;
+    modal.pending = null;
+    clearTimeout(pending.timer);
+    pending.frame.remove();
+  }
+  function stageDiagram(modal, source) {
+    discardDiagramStage(modal);
+    var frame = d.createElement("iframe");
+    frame.className = "wsv-fullscreen-frame";
+    frame.title = modal.frame.title;
+    frame.setAttribute("data-wsv-staged", "");
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.setAttribute("sandbox", source.getAttribute("sandbox"));
+    frame.setAttribute("srcdoc", source.getAttribute("srcdoc"));
+    var pending = { frame: frame, key: modal.key, initialized: false };
+    modal.pending = pending;
+    pending.init = function () {
+      if (diagramModal !== modal || modal.pending !== pending || pending.initialized) return;
+      pending.initialized = true;
+      frame.contentWindow.postMessage({ wbDoc: "diagram-init", docKey: pending.key,
+        snapshot: modal.snapshot, theme: diagramTheme() }, "*");
+    };
+    pending.swap = function () {
+      if (diagramModal !== modal || modal.pending !== pending) return;
+      clearTimeout(pending.timer);
+      var old = modal.frame;
+      modal.frame = frame;
+      modal.liveKey = pending.key;
+      modal.initialized = pending.initialized;
+      modal.pending = null;
+      frame.removeAttribute("data-wsv-staged");
+      frame.removeAttribute("aria-hidden");
+      frame.removeAttribute("tabindex");
+      old.remove();
+      diagramPost(modal, { wbDoc: "theme", theme: diagramTheme() });
+    };
+    frame.addEventListener("load", pending.init);
+    pending.timer = setTimeout(pending.swap, 1500);
+    modal.sheet.appendChild(frame);
   }
   function diagramTheme() { return d.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"; }
   function initDiagram(modal) {
@@ -41,6 +84,7 @@
     var modal = diagramModal;
     if (!modal) return;
     diagramModal = null;
+    discardDiagramStage(modal);
     modal.themeObserver.disconnect();
     modal.sourceObserver.disconnect();
     modal.overlay.remove();
@@ -97,7 +141,7 @@
     frame.setAttribute("sandbox", source.getAttribute("sandbox"));
     frame.setAttribute("srcdoc", source.getAttribute("srcdoc"));
     sheet.appendChild(frame);
-    var modal = { overlay: overlay, sheet: sheet, widthBtn: widthBtn, extended: false, frame: frame, source: source, key: key,
+    var modal = { overlay: overlay, sheet: sheet, widthBtn: widthBtn, extended: false, frame: frame, source: source, key: key, liveKey: key,
       requestId: message.requestId, snapshot: snapshot, initialized: false, inert: [],
       bodyOverflow: d.body.style.overflow, rootOverflow: d.documentElement.style.overflow };
     modal.themeObserver = new MutationObserver(function () {
@@ -129,8 +173,7 @@
       modal.requestId = null;
       modal.source = replacement;
       modal.key = replacement.getAttribute("data-doc-key");
-      modal.initialized = false;
-      modal.frame.setAttribute("srcdoc", replacement.getAttribute("srcdoc"));
+      stageDiagram(modal, replacement);
     });
     modal.sourceObserver.observe(d.body, { childList: true, subtree: true });
     diagramModal = modal;
@@ -488,8 +531,18 @@
     if (m.wsImageViewer === "ack" && e.origin === location.origin && e.source === window.parent && pendingImage && m.requestId === pendingImage.id) {
       clearTimeout(pendingImage.timer); pendingImage = null; return;
     }
+    var pending = diagramModal && diagramModal.pending;
+    if (pending && e.source === pending.frame.contentWindow) {
+      if (m.docKey !== pending.key) return;
+      if (m.wbDoc === "diagram-ready") pending.init();
+      else if (m.wbDoc === "diagram-focused") requestAnimationFrame(function () {
+        requestAnimationFrame(pending.swap);
+      });
+      else if (m.wbDoc === "diagram-close") closeDiagram(false);
+      return;
+    }
     if (diagramModal && e.source === diagramModal.frame.contentWindow) {
-      if (m.docKey !== diagramModal.key) return;
+      if (m.docKey !== diagramModal.liveKey) return;
       if (m.wbDoc === "diagram-ready") initDiagram(diagramModal);
       else if (m.wbDoc === "diagram-close") closeDiagram();
       return;
