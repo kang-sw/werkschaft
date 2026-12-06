@@ -66,3 +66,49 @@ func TestDoTraceSchemaAndDoc(t *testing.T) {
 	}
 	t.Fatal("do missing from tools/list definitions")
 }
+
+func TestDoTraceRetainsConfigWarnings(t *testing.T) {
+	s, root, key := manifestServer(t)
+	t.Cleanup(s.Close)
+	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
+	for _, format := range []string{"json", "text"} {
+		for _, flag := range []any{nil, false} {
+			args := map[string]any{"session_key": key, "code": "ws.config.get({key:'acme.limit',format:'" + format + "'}); return 1;"}
+			if flag != nil {
+				args["trace"] = flag
+			}
+			resp := s.callTool(context.Background(), doRequest(json.RawMessage("1"), "do", args, nil))
+			text := doResponseText(resp)
+			if responseIsError(resp) || !strings.HasPrefix(text, "1\n\n--- trace (1 calls,") || !strings.Contains(text, "using the declared default") || !strings.Contains(text, "lots") {
+				t.Fatalf("format=%s trace=%v: %s", format, flag, text)
+			}
+		}
+	}
+}
+
+func TestDoWarningSummary(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{`{"mode":"resolved-v1","results":[{"warnings":["row fallback"]}]}`, true},
+		{`{"results":[{"warnings":["user data"]}]}`, false},
+		{`{"warnings":["fallback"],"value":1}`, true},
+		{`{"warning":"fallback"}`, true},
+		{`{"diagnostics":[{"message":"fallback"}]}`, true},
+		{"ordinary output\nWarning: fallback", true},
+		{strings.Repeat("ordinary", 100) + "\nwarning: fallback", true},
+		{`{"warnings":[],"warning":"","diagnostics":null}`, false},
+		{`{"value":{"warning":"user data"}}`, false},
+		{`{"value":"Warning: user data"}`, false},
+		{"ordinary warning: user data", false},
+	} {
+		if got := doWarningSummary(response{}, tc.text); (got != "") != tc.want {
+			t.Fatalf("%s: %q", tc.text, got)
+		}
+	}
+	resp := response{Result: map[string]any{"structuredContent": map[string]any{"warnings": []string{"structured warning"}}}}
+	if got := doWarningSummary(resp, "ordinary"); !strings.Contains(got, "structured warning") {
+		t.Fatal(got)
+	}
+}

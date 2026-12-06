@@ -163,7 +163,7 @@ func retainTrace(result Result, requested bool) bool {
 		return true
 	}
 	for _, entry := range result.Trace {
-		if !entry.OK || entry.Finally {
+		if !entry.OK || entry.Finally || entry.HasWarning {
 			return true
 		}
 	}

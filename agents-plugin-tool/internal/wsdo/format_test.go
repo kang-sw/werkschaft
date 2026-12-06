@@ -168,6 +168,7 @@ func TestFormatInvalidUTF8AndHugeTool(t *testing.T) {
 func TestRetainTraceDiagnostics(t *testing.T) {
 	for _, result := range []Result{
 		{HasValue: true, Trace: []TraceEntry{{OK: true, Finally: true}}},
+		{HasValue: true, Trace: []TraceEntry{{OK: true, HasWarning: true}}},
 		{HasValue: true, Trace: []TraceEntry{{OK: false}}},
 		{HasValue: true, PrimaryErr: errors.New("primary")},
 		{HasValue: true, SecondaryFinallyErr: errors.New("cleanup")},
