@@ -562,6 +562,8 @@ func withActions(panels []Panel, fileActions func(string) FileAction) []Panel {
 
 // ViewInput is what BuildView needs beyond the State.
 type ViewInput struct {
+	// Observe receives optional per-request render work counters.
+	Observe func(stage string)
 	Layout  Layout
 	ReplyID string
 	Panels  []Panel
@@ -597,6 +599,7 @@ type ClosedWindow struct {
 
 // BuildView derives a page view from state.
 func BuildView(state *State, in ViewInput) View {
+	observeView(in, "build-view/full")
 	return buildViewTail(state, in, DisplayTail)
 }
 
@@ -606,7 +609,7 @@ func buildViewTail(state *State, in ViewInput, tail int) View {
 
 // buildViewFacts consumes board metadata, selected entries, and complete-history
 // facts. Only the full-state adapter above performs history folds.
-func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, references ReferenceLookup) View {
+func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, references ReferenceLookup, context ...*State) View {
 	view := View{
 		References:   references,
 		Layout:       in.Layout,
@@ -623,6 +626,15 @@ func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, ref
 		MockupSrc:    in.MockupSrc,
 		LazyHistory:  in.LazyHistory,
 	}
+	global := state
+	if len(context) > 0 {
+		global = context[0]
+	}
+	for _, ref := range references {
+		if ref.Kind == "p" {
+			view.StoredPanels[ref.ID] = true
+		}
+	}
 	for _, f := range facts {
 		for id := range f.Stream.Panels {
 			view.StoredPanels[id] = true
@@ -631,11 +643,11 @@ func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, ref
 	if in.FileActions != nil && in.FileText != nil {
 		view.Panels = withActions(in.Panels, in.FileActions)
 	}
-	for _, item := range state.Items {
+	for _, item := range global.Items {
 		view.Stored[item.ID] = true
 	}
 	expanded := map[int]bool{}
-	for _, id := range recentSettled(state) {
+	for _, id := range recentSettled(global) {
 		expanded[id] = true
 	}
 

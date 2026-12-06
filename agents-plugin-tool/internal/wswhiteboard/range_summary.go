@@ -154,8 +154,13 @@ func (b *BoardDB) warmRangeFactsLocked() {
 	}
 	facts := collectTopicFacts(b.state)
 	for _, doc := range b.state.Topics {
-		if summary := b.display.Topics[doc.Name]; summary != nil && summary.Range == nil {
-			summary.Range = buildRangeFacts(facts[doc.Name], doc.Entries)
+		if summary := b.display.Topics[doc.Name]; summary != nil {
+			if summary.Range == nil {
+				summary.Range = buildRangeFacts(facts[doc.Name], doc.Entries)
+			}
+			if summary.TailRows == nil {
+				summary.TailRows = timelineShells(doc.Entries)
+			}
 		}
 	}
 }

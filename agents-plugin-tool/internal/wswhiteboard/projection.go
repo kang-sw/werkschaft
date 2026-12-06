@@ -77,6 +77,7 @@ type BoardDisplayProjection struct {
 	held       []int
 	tail       int
 	imagePaths []string
+	history    *historyContext
 }
 
 type displayTopic struct {
@@ -197,7 +198,7 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 // FirstBatch/Changed/Inputs restricted to selected rows; Spans retain every
 // exact gap shell. All inputs are owned or immutable after publication.
 func newDisplayProjection(metadata State, topics []displayTopic, references ReferenceLookup, lookup EntryLookup, held []int, tail int, imagePaths []string) *BoardDisplayProjection {
-	return &BoardDisplayProjection{metadata, topics, references, lookup, held, tail, imagePaths}
+	return &BoardDisplayProjection{board: metadata, topics: topics, references: references, lookup: lookup, held: held, tail: tail, imagePaths: imagePaths}
 }
 
 // BuildProjectedView uses the same fact-consuming builder as BuildView.
@@ -207,6 +208,10 @@ func BuildProjectedView(p *BoardDisplayProjection, in ViewInput) View {
 	if p == nil {
 		return View{}
 	}
+	if p.history != nil {
+		return p.historyView(in)
+	}
+	observeView(in, "build-projected-view/full")
 	board := p.board
 	board.Topics = make([]TopicDoc, 0, len(p.topics))
 	facts := make(map[string]topicFacts, len(p.topics))

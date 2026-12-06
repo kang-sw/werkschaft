@@ -13,7 +13,7 @@ import (
 const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir TEXT PRIMARY KEY, payload BLOB NOT NULL)`
 
 // Bump whenever the selected facts or their interpretation changes.
-const summaryFormat = 2
+const summaryFormat = 3
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection
@@ -23,7 +23,8 @@ type boardDisplayRead struct {
 
 type boardDisplayStamp struct{ Generation, Format int }
 type topicDisplaySummary struct {
-	Entries    []Entry `json:"-"`
+	TailRows   []timelineShell `json:"-"`
+	Entries    []Entry         `json:"-"`
 	Facts      topicFacts
 	Range      map[string]rangeEntryFact `json:"-"` // Warm-only; persisted as separate entry-keyed rows.
 	IDs        []string
@@ -104,7 +105,7 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 			if doc := folderDoc(state, name); doc != nil {
 				entries = doc.Entries
 			}
-			summary = &topicDisplaySummary{Entries: topic.Entries, Facts: f, Range: buildRangeFacts(full, entries), References: ReferenceLookup{}}
+			summary = &topicDisplaySummary{Entries: topic.Entries, Facts: f, Range: buildRangeFacts(full, entries), References: ReferenceLookup{}, TailRows: timelineShells(entries)}
 			for _, e := range topic.Entries {
 				summary.IDs = append(summary.IDs, e.ID)
 			}
@@ -139,10 +140,13 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 
 func writeBoardDisplay(tx *sql.Tx, next, prior *boardDisplayCache, dirs map[string]string, generation int) error {
 	// Removing stale keys also handles topic renames and archive replacement.
-	if _, err := tx.Exec(`DELETE FROM display_summary WHERE topic_dir NOT GLOB '$range:*' AND topic_dir NOT IN ('', '$stamp') AND topic_dir NOT IN (SELECT topic_dir FROM topics)`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM display_summary WHERE topic_dir NOT GLOB '$range:*' AND topic_dir NOT GLOB '$tail:*' AND topic_dir NOT IN ('', '$stamp') AND topic_dir NOT IN (SELECT topic_dir FROM topics)`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM display_summary WHERE topic_dir GLOB '$range:*' AND substr(topic_dir,8) NOT IN (SELECT entry_id FROM entries)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM display_summary WHERE topic_dir GLOB '$tail:*' AND substr(topic_dir,7) NOT IN (SELECT topic_dir FROM topics)`); err != nil {
 		return err
 	}
 	put := func(key string, value any) error {
@@ -163,6 +167,11 @@ func writeBoardDisplay(tx *sql.Tx, next, prior *boardDisplayCache, dirs map[stri
 		}
 		if err := writeRangeFacts(tx, summary.Range, old); err != nil {
 			return err
+		}
+		if prior == nil || prior.Topics[name] == nil || !reflect.DeepEqual(summary.TailRows, prior.Topics[name].TailRows) {
+			if err := put(tailShellPrefix+dirs[name], summary.TailRows); err != nil {
+				return err
+			}
 		}
 		if err := put(dirs[name], summary); err != nil {
 			return err
