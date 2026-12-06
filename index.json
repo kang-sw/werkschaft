@@ -552,7 +552,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-06T20:19:19Z"
+        "touched_at": "2026-12-06T20:20:11Z",
+        "impl": {
+          "branch": "impl/develop/heap-frail-antsy"
+        }
       }
     },
     "261207-research-companion-physics-secondary-inertia-springs": {
