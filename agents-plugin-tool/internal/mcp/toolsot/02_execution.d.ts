@@ -234,7 +234,7 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Read a text file's lines, numbered from one. offset is how many lines to skip and limit how many to return (default 200, at most 2000). A binary file is refused. The reply holds at most 4 KiB and says where to continue when cut.
+     * Read a text file. Default text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Binary files are refused in either format.
      * @tier 0
      * @brief Read a text file's lines, numbered from one. offset is how many lines to skip and limit how many to return (default 200, at most 2000).
      */
@@ -248,13 +248,25 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * How many lines to return. Defaults to 200; at most 2000.
+       * How many lines to return. Text: default 200, at most 2000. JSON: no line limit by default; a positive value limits lines touched, without the 2000 clamp.
        */
       limit?: int;
       /**
        * How many lines to skip before the first returned line. Defaults to 0.
        */
       offset?: int;
+      /**
+       * Defaults to text. format: "json" returns a JSON object string { path: string, content: string, offset: number, byte_offset: number, lines_returned: number, total_lines: number, truncated: boolean, next_offset?: number, next_byte_offset?: number, sha256: string }. path is the resolved absolute path. A trailing newline adds no extra line. next_offset is present iff truncated; next_byte_offset is present only for an intra-line split and is relative to that line's start.
+       */
+      format?: "text" | "json";
+      /**
+       * JSON only. Chunk byte budget: default 65536, clamped to [1, 262144]. Chunks end at line boundaries unless their first line segment alone exceeds the budget; that segment splits at the largest UTF-8 rune boundary within the budget. A budget too small for the next rune is refused.
+       */
+      max_bytes?: int;
+      /**
+       * JSON only. Byte position within line offset; default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).
+       */
+      byte_offset?: int;
     }): string;
   }
 }
@@ -290,7 +302,7 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * List a directory's entries, sorted, with a trailing / on directories; glob filters names. At most 500 entries and 4 KiB per reply, with the cut said.
+     * List a directory's entries, sorted; glob filters names. Default text marks directories with / and symlinks with @, returning at most 500 entries and 4 KiB. Explicit JSON returns structured entries, bounded by the 10000-entry directory scan cap.
      * @tier 0
      * @brief List a directory's entries, sorted, with a trailing / on directories; glob filters names.
      */
@@ -307,6 +319,10 @@ declare namespace ws {
        * Optional name pattern (for example *.md) an entry's name must match.
        */
       glob?: string;
+      /**
+       * Defaults to text. format: "json" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size uses Lstat semantics (symlink size describes the link). truncated indicates the scan cap; the text reply budget does not apply.
+       */
+      format?: "text" | "json";
     }): string;
   }
 }

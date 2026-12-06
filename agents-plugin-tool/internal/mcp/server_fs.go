@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
@@ -24,8 +26,8 @@ import (
 // path resolves beneath the session's root and an absolute path is read as
 // given. The provider credential store and its filesystem aliases are denied.
 //
-// Every reply is bounded: at most fsResultBudget bytes of text, with what
-// was cut said in the reply, and finite work behind it (the caps below).
+// Text replies are bounded by fsResultBudget, with what was cut said in
+// the reply. Opt-in JSON replies have their own bounds and the same scan caps.
 const (
 	// fsResultBudget bounds one reply's text.
 	fsResultBudget = 4096
@@ -110,12 +112,33 @@ func (s *Server) callFS(id json.RawMessage, name string, args, meta map[string]a
 	var text string
 	switch name {
 	case "fs.read":
-		text, err = fsRead(path, intFromArgument(args["offset"], 0), intFromArgument(args["limit"], fsReadDefaultLines))
+		if format, _ := args["format"].(string); format == "json" {
+			values := []int{0, 0, 0, 65536}
+			for i, key := range []string{"offset", "byte_offset", "limit", "max_bytes"} {
+				values[i], err = exactIntegerArgument(args, key, values[i])
+				if err != nil {
+					break
+				}
+			}
+			if err == nil {
+				text, err = fsReadJSON(path, values[0], values[1], values[2], values[3])
+			}
+		} else if _, hasByteOffset := args["byte_offset"]; hasByteOffset {
+			err = errors.New(`byte_offset and max_bytes require format: "json"`)
+		} else if _, hasMaxBytes := args["max_bytes"]; hasMaxBytes {
+			err = errors.New(`byte_offset and max_bytes require format: "json"`)
+		} else {
+			text, err = fsRead(path, intFromArgument(args["offset"], 0), intFromArgument(args["limit"], fsReadDefaultLines))
+		}
 	case "fs.grep":
 		pattern, _ := args["pattern"].(string)
 		text, err = fsGrep(grepRoot, path, pattern, glob)
 	case "fs.list":
-		text, err = fsList(path, glob)
+		if format, _ := args["format"].(string); format == "json" {
+			text, err = fsListJSON(path, glob)
+		} else {
+			text, err = fsList(path, glob)
+		}
 	default:
 		err = fmt.Errorf("unknown fs tool %s", name)
 	}
@@ -229,6 +252,154 @@ func fsIsBinary(head []byte) bool { return bytes.IndexByte(head, 0) >= 0 }
 
 // fsTruncNote is the reserve kept for a reply's closing truncation note.
 const fsTruncNote = 160
+
+// fsReadJSONResult carries exact bytes as UTF-8 text and line-relative cursors.
+type fsReadJSONResult struct {
+	Path           string `json:"path"`
+	Content        string `json:"content"`
+	Offset         int    `json:"offset"`
+	ByteOffset     int    `json:"byte_offset"`
+	LinesReturned  int    `json:"lines_returned"`
+	TotalLines     int    `json:"total_lines"`
+	Truncated      bool   `json:"truncated"`
+	NextOffset     *int   `json:"next_offset,omitempty"`
+	NextByteOffset *int   `json:"next_byte_offset,omitempty"`
+	SHA256         string `json:"sha256"`
+}
+
+// fsReadJSON hashes and counts the whole file in one streaming pass. Even an
+// oversized line retains only maxBytes+1 candidate bytes, not the whole line.
+func fsReadJSON(path string, offset, byteOffset, limit, maxBytes int) (string, error) {
+	if offset < 0 {
+		return "", errors.New("offset must not be negative")
+	}
+	if byteOffset < 0 {
+		return "", errors.New("byte_offset must not be negative")
+	}
+	maxBytes = max(1, min(maxBytes, 262144))
+	protection := wsdashboard.NewProviderCredentialProtection()
+	if err := protection.CheckPath(path); err != nil {
+		return "", err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%s is a directory; use fs.list", path)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err = fsCheckOpened(f, protection)
+	if err != nil {
+		return "", err
+	}
+	scanError := func() error {
+		return fmt.Errorf("JSON read requires the full file; exceeds the %s scan cap", fsSize(fsReadScanBytes))
+	}
+	if info.Size() > fsReadScanBytes {
+		return "", scanError()
+	}
+	hash := sha256.New()
+	// The extra byte detects growth beyond the cap after the opened-file stat.
+	bounded := &io.LimitedReader{R: f, N: fsReadScanBytes + 1}
+	reader := bufio.NewReaderSize(io.TeeReader(bounded, hash), 64<<10)
+	head, _ := reader.Peek(fsBinarySniff)
+	if fsIsBinary(head) {
+		return "", errFSBinary
+	}
+	result := fsReadJSONResult{Path: path, Offset: offset, ByteOffset: byteOffset}
+	var out strings.Builder
+	var candidate []byte
+	lineBytes := 0
+	stop := func(line int, resume *int) {
+		result.Truncated = true
+		result.NextOffset, result.NextByteOffset = &line, resume
+	}
+	for {
+		part, readErr := reader.ReadSlice('\n')
+		if bounded.N == 0 {
+			return "", scanError()
+		}
+		start := 0
+		if result.TotalLines == offset {
+			start = byteOffset
+		}
+		if result.TotalLines >= offset && !result.Truncated && len(candidate) < maxBytes+1 {
+			skip := max(0, start-lineBytes)
+			if skip < len(part) {
+				n := min(len(part)-skip, maxBytes+1-len(candidate))
+				candidate = append(candidate, part[skip:skip+n]...)
+			}
+		}
+		lineBytes += len(part)
+		if errors.Is(readErr, bufio.ErrBufferFull) {
+			continue
+		}
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return "", readErr
+		}
+		if lineBytes > 0 {
+			line := result.TotalLines
+			result.TotalLines++
+			if line == offset {
+				if byteOffset >= lineBytes {
+					return "", errors.New("byte_offset is outside the requested line")
+				}
+				if byteOffset > 0 && len(candidate) > 0 && !utf8.RuneStart(candidate[0]) {
+					return "", errors.New("byte_offset must be on a UTF-8 rune boundary")
+				}
+			}
+			if line >= offset && !result.Truncated {
+				segmentBytes := lineBytes - start
+				switch {
+				case limit > 0 && result.LinesReturned >= limit:
+					stop(line, nil)
+				case segmentBytes > maxBytes-out.Len():
+					if result.LinesReturned > 0 {
+						stop(line, nil)
+						break
+					}
+					cut := maxBytes
+					for cut > 0 && !utf8.RuneStart(candidate[cut]) {
+						cut--
+					}
+					if cut == 0 {
+						return "", errors.New("max_bytes is too small for the next UTF-8 rune")
+					}
+					out.Write(candidate[:cut])
+					result.LinesReturned++
+					resume := start + cut
+					stop(line, &resume)
+				default:
+					out.Write(candidate[:segmentBytes])
+					result.LinesReturned++
+				}
+			}
+		}
+		lineBytes = 0
+		candidate = candidate[:0]
+		if readErr != nil {
+			break
+		}
+	}
+	if offset >= result.TotalLines && byteOffset != 0 {
+		return "", errors.New("byte_offset must be 0 at EOF")
+	}
+	result.Content = out.String()
+	if !utf8.ValidString(result.Content) {
+		return "", errors.New("chunk is not valid UTF-8; JSON read requires lossless UTF-8 content")
+	}
+	result.SHA256 = fmt.Sprintf("%x", hash.Sum(nil))
+	encoded, err := json.Marshal(result)
+	return string(encoded), err
+}
 
 // fsRead returns the text lines of file path after skipping offset lines,
 // at most limit of them, each numbered from one.
@@ -618,4 +789,68 @@ func fsList(path, glob string) (string, error) {
 		fmt.Fprintf(&out.b, "[%s]\n", strings.Join(notes, "; "))
 	}
 	return out.b.String(), nil
+}
+
+// fsListJSON uses the text listing's filters and scan cap. DirEntry.Info
+// supplies Lstat metadata, so a symlink's size describes the link itself.
+func fsListJSON(path, glob string) (string, error) {
+	protection := wsdashboard.NewProviderCredentialProtection()
+	if err := protection.CheckPath(path); err != nil {
+		return "", err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory; use fs.read", path)
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	if _, err := fsCheckOpened(dir, protection); err != nil {
+		return "", err
+	}
+	entries, err := dir.ReadDir(fsListScanEntries)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	type entry struct {
+		Name      string `json:"name"`
+		IsDir     bool   `json:"is_dir"`
+		IsSymlink bool   `json:"is_symlink"`
+		Size      *int64 `json:"size,omitempty"`
+	}
+	result := struct {
+		Path      string  `json:"path"`
+		Entries   []entry `json:"entries"`
+		Truncated bool    `json:"truncated"`
+	}{Path: path, Entries: []entry{}}
+	if len(entries) == fsListScanEntries {
+		more, err := dir.ReadDir(1)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		result.Truncated = len(more) > 0
+	}
+	for _, e := range entries {
+		if !fsGlobMatch(glob, e.Name()) || protection.DeniesName(filepath.Join(path, e.Name())) {
+			continue
+		}
+		item := entry{Name: e.Name(), IsDir: e.IsDir(), IsSymlink: e.Type()&fs.ModeSymlink != 0}
+		if !item.IsDir {
+			info, err := e.Info()
+			if err != nil {
+				return "", err
+			}
+			size := info.Size()
+			item.Size = &size
+		}
+		result.Entries = append(result.Entries, item)
+	}
+	sort.Slice(result.Entries, func(i, j int) bool { return result.Entries[i].Name < result.Entries[j].Name })
+	encoded, err := json.Marshal(result)
+	return string(encoded), err
 }
