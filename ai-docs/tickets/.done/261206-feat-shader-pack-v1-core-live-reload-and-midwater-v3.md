@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2f374a8038655b51
 sage-review-completeness-reviewed: 2f374a8038655b51
+completed: 2026-12-06
 ---
 
 # ShaderPack v1 Declarative Scenery Engine, Local Dev Live Reload, and midwater v3 as the First Official Pack
@@ -228,3 +229,8 @@ Depends on Phases 1 and 2.
   - Hiding the avatar leaves the stage `isIdle` false, so it never drops to idle FPS. This predates the branch (`dashboard-companion-stage.js` at `0ac3a1b9b`).
   - Sparse wet-lens residual in the emerge pairs (1–4 pixels, max 18 between runs). It looks like GPU rounding; camera precision was ruled out.
   - Minor: the public `refresh()` still joins an in-flight catalog fetch that was started before the caller's write.
+
+
+## Resolution (2026-12-06)
+
+ShaderPack v1 core, live reload, and the official midwater v3 pack landed with Chromium behavior, visual reference, and legacy T0 acceptance.
