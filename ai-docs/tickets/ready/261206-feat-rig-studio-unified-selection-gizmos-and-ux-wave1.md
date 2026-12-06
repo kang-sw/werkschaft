@@ -238,3 +238,89 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
   - Verify live Rig Studio DOM + WebGL2 behavior: Eye popover has no dead `IK/Pole/Look/Prop` buttons; selecting `ik:hand_l` displays contextual strip + co-rendered pole handle + tether; clicking `[Pole]` or viewport pole handle switches slot cleanly; selecting `prop:phone` and pressing `E` switches TransformControls to `rotate` and mutates `rot`; pressing `ESC` clears selection (`none`) without discarding Draft edits; Inspector chips show semantic `X/Y/Z` & `Rx/Ry/Rz` labels.
 - **Byte-limit check**:
   - Verify `wc -c` of every modified/added source and test file is strictly `< 40,960` bytes and LF-only. New tests go into new files per Decision (2513).
+
+### Result (30e327cf5) - 2026-12-06
+
+Branch `impl/develop/whiny-take-roast`, range `7e5693152..30e327cf5`. The Decision (2511) pre-check passed: the P0 FK `+Key` fix 7e5693152 was already on base.
+
+**What landed (by commit)**
+- `ed08997fb`, `dab96bc79` — spine:
+  - `selection-controller.ts` types.
+  - Rotation `GizmoEdit` and `GizmoTransform.orientation` in `gizmo.ts`.
+  - In `bridge.ts`: `AuthorGizmoView`, `StageGizmoPick`, `setAuthorGizmo(binding, target, view)`, `setHelpersVisible`/`isHelpersVisible`, `focusSelection`, `StudioWorkspace.gizmoSelect`, `getSelection`.
+- `9728463aa` — Selection SoT (`createSelectionController`):
+  - Cue/bone/calibration/none states, `explicitNone`, slot reset on identity change.
+  - Sticky preferred transform mode clamped by capability; `editTarget` toggle.
+  - `rotation-writeback.ts`: `inverse(base) * desired` → literal `rot` Euler XYZ degrees, preserving `rot_of` and other options.
+  - `transform-capability.ts`, with `strip.reason.*` i18n keys in all 11 locales.
+- `641b1de74` — Eye-mode store and dead `IK/Pole/Look/Prop` buttons retired (Decision 2512 inventory). The forced `{mode:"ik"}` bone-clear side effect was removed. Classic `onGizmoSelect` now calls `S.author.gizmoSelect`.
+- `f944e368f` — stage handles:
+  - Co-rendered IK target and pole octahedron with a dashed elbow tether.
+  - View-driven TransformControls mode/space/editable; oriented basis for rotation edits.
+  - `H` hides helpers; `F` focuses the selection.
+- `3daa5ef94` — workspace wiring through the new `selection-sync.ts` projection:
+  - W/E toolbar driven by the SoT, blurring after pointer activation.
+  - Viewport hint derived from the selection.
+  - Host-action explicit gizmo filter.
+- `e214d8d8b` — edit-target unification (Decision 2504/2511):
+  - Numeric edits and gizmo drags share `selected()`/`editTarget()`: source edits in place at t0; playhead inserts at t.
+  - Inspector `readInspectorCue` and the `activeCue` cache removed.
+  - `K` with a clean Draft keys only the selected FK bone (hips writes rotation + position); no full-body `pose`.
+- `4416756f3`:
+  - Inspector highlight derived from the SoT; a bone row selects the FK bone.
+  - `cue-field-labels.ts`: semantic `X/Y/Z` (m), `Rx/Ry/Rz` (°), `Yaw/Pitch`, `dur`, etc., with the AST path as a tooltip.
+  - `Shift` 0.1× / `Alt` 10× scrubbing for drag, arrow and stepper.
+- `adc41c573`:
+  - `viewport-shortcuts.ts`: `,`/`.` frame seek, `Shift+,`/`Shift+.` previous/next key, `F`, `H`, Escape deselect.
+  - Numeric Escape stops propagation; the Inspector panel closes only when selection is `none`.
+  - Classic `Space` ignores `e.repeat`.
+- `090c2ff83` — `context-strip.ts`: selection identity, `[Target | Pole]` with readonly reason, capability-aware `[Move | Rotate]` with reasons, and a `Source @ t` / `New key @ t` pill that toggles `editTarget`. 12 `strip.*` keys added to all 11 locales.
+- `39a42a057` — Chromium E2E (`companion_rig_studio_selection_browser_test.go` + `testdata/companion-rig-studio-selection.browser.cjs`). It covers:
+  - No dead Eye buttons.
+  - `ik:hand_l` strip, pole handle and tether.
+  - `[Pole]` and viewport pole pick switch the slot.
+  - `prop:phone` + `E` → rotate ring pointer drag mutates `rot`.
+  - Escape → `none` with the Draft preserved.
+  - Semantic labels with units.
+
+  Adds read-only `targetScreen`/`tetherVisible` stage diagnostics. Three classic Node `Vector3` stubs gained `clone`.
+- `30e327cf5` — lite-review fixes:
+  - Escape has its own guard, so it deselects when focus is on an Inspector button; text inputs and modals keep ownership.
+  - The strip refreshes on every `rebindPlayhead`, so the `New key @ t` pill tracks in-group seeks.
+  - The context chip's Escape runs in the capture phase with `preventDefault` + `stopPropagation`, so the overlay closes before selection clears.
+  - Real-browser regressions added for all three.
+
+**Verification** (at `30e327cf5`, full output read)
+- `npm run verify`: 1393 pass, 0 fail, 2 skipped (1395 tests); `node build.mjs`: 32 bundles.
+- `go test ./internal/wsi18n/...`: ok.
+- `GOOS=windows go vet ./...`: clean.
+- `WS_PLAYWRIGHT_MODULE=… go test -v ./internal/wsdashboard -run 'TestCompanionRigStudio|TestRigStudio'`: every browser and Node suite passes, including 4Pane, Selection and Coauthor. The one exception is the pre-existing `frontend-companion-phone-grip.test.js` `leftUpperArm` assertion, which already fails at base (b67d50dd3 replaced its FK cues with IK); left untouched.
+- Byte/LF audit over `7e5693152..HEAD`:
+  - Every non-locale file is < 40,960 B with no CR; `git diff --check` is clean.
+  - Locale tables are LF-only and valid JSON.
+  - Largest files: `authoring-controller.test.ts` 40,630, `stage.js` 40,306, `workspace.test.ts` 40,052, `workspace.ts` 38,538, `dashboard-companion-rig-studio.js` 37,210.
+- Lite review (`code-review-lite`): 0 Critical, 2 Important. Both are fixed in `30e327cf5`, as is the extra context-chip Escape leak found during the fix audit.
+
+**Decisions**
+- Selection rules:
+  - `aim` present ⇒ rotation read-only (a valid `aim` is a Point).
+  - The transform-mode preference is sticky across selections, starts at translate, and is clamped by capability.
+  - `editTarget` changes only via the toggle or pill; clip-switch `reset()` keeps it.
+- Scope extensions:
+  - Eye retirement also touched `calibration-strip`, `host-actions`, `bone-gizmo.test` and `keys_test.go`; the hint key scanner now covers the hint family.
+  - The `host-actions` explicit gizmo request filters by opcode first (pole ⇒ `ik` + `pole` option).
+- Test changes:
+  - The 4Pane fixture seeds a real look cue. `legacy_wave` has none, and the old pass relied on the retired Eye store.
+  - Pre-(2504) always-insert-at-playhead assertions migrated to source-in-place; playhead-intent tests opt into `editTarget: "playhead"`.
+  - The Coauthor `data-selected` assertion moved to the `rsa-cue-active` class.
+- Implementation choices:
+  - The Inspector WeakMap is kept only for accordion UI state.
+  - The frame-seek clamp uses `asset.duration` (`v2Total` is elapsed time).
+  - The strip pole reason comes from `cueTransformCapability(doc, step, "pole")`.
+  - When `Shift` and `Alt` are both held, `Shift` (fine) wins.
+- Locale tables are exempt from the 40,960 B cap (LF-only and valid JSON still enforced).
+
+**Known / follow-up**
+- The 4Pane 150 ms ACK latency check failed once under daemon-swap load (284.8 ms) and passed on every rerun; it is load-sensitive.
+- Minor: the toolbar orders `Rotate | Move` while the strip orders `Move | Rotate`.
+- Only a dark-theme screenshot of the strip was reviewed; no light-theme capture was taken.
