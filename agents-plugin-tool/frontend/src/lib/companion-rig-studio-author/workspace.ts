@@ -468,7 +468,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     await reconcilePackManifest({
       S, api, packURL, getGeneration: () => packGeneration, applyEvent, refresh,
       onReload: key => loops.forget(key),
-      onDelete: key => loops.forget(key),
+      onDelete: key => { loops.forget(key); errors.delete(key); },
     });
     loops.prune(key => state.items.has(key));
   };
