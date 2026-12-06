@@ -531,19 +531,6 @@
     "261206-feat-rig-studio-multi-ik-4pt-palm-fingertip-and-declutter": {
       "registered_at": "2026-12-06T06:29:43Z"
     },
-    "261206-feat-rig-studio-quad-viewport-mode": {
-      "registered_at": "2026-12-06T06:29:37Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T10:40:12Z",
-        "impl": {
-          "branch": "impl/develop/tarot-hardy-latch"
-        }
-      }
-    },
     "261206-feat-shader-pack-v1-core-live-reload-and-midwater-v3": {
       "registered_at": "2026-12-06T02:38:34Z",
       "lease": {
