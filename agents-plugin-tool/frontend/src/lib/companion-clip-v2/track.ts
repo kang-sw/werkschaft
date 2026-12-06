@@ -17,6 +17,8 @@ export interface IKTarget {
   point: Vec3;
   rotation?: Quat;
   pole?: Vec3;
+  palmIndex?: Vec3;
+  palmLittle?: Vec3;
   split: number;
   tip: Tip;
   solver: Solver;
@@ -167,6 +169,8 @@ function evaluate(
       const target = pin ? pinned?.position : vector(cue.target as ValueProgram, frame);
       const split = scalar(cue.split, frame, 0.5);
       const pole = vector(cue.pole, frame);
+      const palmIndex = vector(cue.palmIndex, frame);
+      const palmLittle = vector(cue.palmLittle, frame);
       if (!target || split === undefined || (cue.pole && !pole)) return undefined;
       const reference = isPin(cue.target) ? undefined : cue.target.anchors[0];
       const basis = reference ? frame.inputs.anchor(anchorName(reference, frame.mirrorIK))?.rotation : pinned?.rotation;
@@ -174,6 +178,8 @@ function evaluate(
       const rotation = orientation(cue, target, frame, pinned?.rotation);
       return point && rotation !== null ? {
         kind: "ik", effector, point, rotation, pole, split: clamp(split),
+        palmIndex: palmIndex && palmLittle ? palmIndex : undefined,
+        palmLittle: palmIndex && palmLittle ? palmLittle : undefined,
         tip: cue.tip, solver: cue.solver, avoid: cue.avoid, pinned: pin || undefined, weight,
       } : undefined;
     }
@@ -241,6 +247,9 @@ function rotationBetween(a: Quat | undefined, b: Quat | undefined, u: number): Q
 
 function transition(cue: Cue, a: Channel | undefined, b: Channel, u: number, frame: ValueFrame): Channel | undefined {
   if (u === 1 || !a) return b;
+  // This also covers priorIK reconstruction and IK-off release sampling.
+  if (cue.kind === "ik" && (cue.palmIndex || cue.palmLittle) && a.kind === "ik" && b.kind === "ik"
+      && (!b.palmIndex || !b.palmLittle)) a = withoutPalm(a);
   if (a.kind === "bone" && b.kind === "bone") return { ...b, rotation: slerp(a.rotation, b.rotation, u) };
   if (a.kind === "hips" && b.kind === "hips") {
     if (a.relative !== b.relative) return b;
@@ -259,6 +268,8 @@ function transition(cue: Cue, a: Channel | undefined, b: Channel, u: number, fra
     return point && {
       ...b, point, weight, rotation: rotationBetween(a.rotation, b.rotation, u),
       pole: a.pole && b.pole ? mixVec(a.pole, b.pole, u) : b.pole ?? a.pole,
+      palmIndex: a.palmIndex && b.palmIndex ? mixVec(a.palmIndex, b.palmIndex, u) : b.palmIndex ?? a.palmIndex,
+      palmLittle: a.palmLittle && b.palmLittle ? mixVec(a.palmLittle, b.palmLittle, u) : b.palmLittle ?? a.palmLittle,
       split: clamp(lerp(a.split, b.split, u)),
     };
   }
@@ -284,7 +295,8 @@ function finiteChannel(channel: Channel | undefined): channel is Channel {
   switch (channel.kind) {
     case "bone": return valid(channel.rotation);
     case "hips": return valid(channel.position) && valid(channel.rotation);
-    case "ik": return valid(channel.point) && valid(channel.rotation) && valid(channel.pole) && Number.isFinite(channel.split);
+    case "ik": return valid(channel.point) && valid(channel.rotation) && valid(channel.pole)
+      && valid(channel.palmIndex) && valid(channel.palmLittle) && Number.isFinite(channel.split);
     case "prop": return valid(channel.transform.position) && valid(channel.transform.rotation);
     case "look": return "point" in channel ? valid(channel.point) : valid([channel.yaw, channel.pitch]);
     case "expr": return Number.isFinite(channel.amount);
@@ -322,7 +334,13 @@ function poseBoundary(cue: Cue, previous: Cue | undefined): boolean {
   return false;
 }
 
-export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: Effector, mirrorIK?: boolean): Channel | undefined {
+function withoutPalm<T extends IKTarget>(target: T): T {
+  if (!target.palmIndex && !target.palmLittle && !target.blendFrom) return target;
+  return { ...target, palmIndex: undefined, palmLittle: undefined,
+    ...(target.blendFrom ? { blendFrom: withoutPalm(target.blendFrom) } : {}) };
+}
+
+export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: Effector, mirrorIK?: boolean, omitPalm = false): Channel | undefined {
   const { cue, previous, memory, totalAtCue } = track;
   const frame = mirrorIK ? { ...track.frame, mirrorIK } : track.frame;
   const revision = host.captureRevision?.();
@@ -365,7 +383,8 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
     const target = evaluate(cue, frame, host, memory, totalAtCue, effector);
     if (target) next = transition(cue, memory.from, target, u, frame);
   }
-  const candidate = finiteChannel(next) ? next : frame.scrub ? undefined : memory.last;
+  let candidate = finiteChannel(next) ? next : frame.scrub ? undefined : memory.last;
+  if (omitPalm && candidate?.kind === "ik") candidate = withoutPalm(candidate);
   if (candidate && !frame.scrub) memory.last = candidate;
   return candidate && {
     ...candidate,

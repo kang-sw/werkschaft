@@ -8,6 +8,7 @@ export interface StageInput {
   previous?: Cue;
   name: string;
   mirrorIK?: boolean;
+  omitPalm?: boolean;
 }
 
 export interface StageNode<T> {
@@ -21,7 +22,33 @@ export interface StageNode<T> {
 // cue's anchors even though it declares none of its own.
 export function stageAnchors(item: StageInput): Cue["anchors"] {
   const { cue, previous } = item;
-  return cue.kind === "ik_off" ? (previous?.kind === "ik" ? previous.anchors : []) : cue.anchors;
+  const reader = cue.kind === "ik_off" ? (previous?.kind === "ik" ? previous : undefined) : cue;
+  const anchors = reader?.anchors ?? [];
+  // Compiled palm refs share identity with their entries in anchors; other
+  // options retain their own refs even when they read the same anchor name.
+  return item.omitPalm && reader?.kind === "ik" && reader.palmAnchors?.length
+    ? anchors.filter(anchor => !reader.palmAnchors!.includes(anchor)) : anchors;
+}
+
+class StageCycleError extends Error {}
+
+// Cross-source combinations can cycle even when each compiled clip is acyclic.
+// Retry only after a cycle; the ordinary frame retains one planning pass.
+export function planRuntimeStages<T extends StageInput>(inputs: readonly T[]) {
+  try {
+    return planStages(inputs);
+  } catch (error) {
+    if (!(error instanceof StageCycleError)) throw error;
+    let dropped = false;
+    const fallback = inputs.map(item => {
+      const reader = item.cue.kind === "ik_off" ? item.previous : item.cue;
+      if (reader?.kind !== "ik" || !reader.palmAnchors?.length) return item;
+      dropped = true;
+      return { ...item, omitPalm: true };
+    });
+    if (!dropped) throw error;
+    return planStages(fallback);
+  }
 }
 
 export function planStages<T extends StageInput>(inputs: readonly T[]): {
@@ -72,7 +99,7 @@ export function planStages<T extends StageInput>(inputs: readonly T[]): {
           handoffs = eligible;
           return true;
         });
-        if (index < 0) throw new Error(`cyclic IK/prop anchors at ${tasks[0]!.key}`);
+        if (index < 0) throw new StageCycleError(`cyclic IK/prop anchors at ${tasks[0]!.key}`);
       }
       const [node] = tasks.splice(index, 1);
       ordered.push({ node: node!, handoffs });
