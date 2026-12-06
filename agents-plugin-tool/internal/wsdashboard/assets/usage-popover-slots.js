@@ -192,6 +192,7 @@
     function buildResetModalDom(onRefresh, onClose) {
       var bd = el("div", "up-rm-backdrop"); bd.hidden = true;
       var dlg = bd.appendChild(el("div", "up-rm"));
+      dlg.hidden = true;
       dlg.setAttribute("role", "dialog"); dlg.setAttribute("aria-modal", "true");
       dlg.setAttribute("aria-labelledby", "up-rm-title"); dlg.setAttribute("tabindex", "-1");
       var hd = dlg.appendChild(el("div", "up-rm-hd")), titles = hd.appendChild(el("div", "up-rm-titles"));

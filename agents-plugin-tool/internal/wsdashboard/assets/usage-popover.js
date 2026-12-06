@@ -303,7 +303,10 @@
       var hc = wsHC(); if (hc && hc.cancelAll) hc.cancelAll();
       var sid = rmState.slotId, opener = rmState.opener;
       rmState.open = false; rmState.opener = null; rmState.fetchError = rmState.feedback = null;
-      if (rmUi && rmUi.backdrop) rmUi.backdrop.hidden = true;
+      if (rmUi && rmUi.backdrop) {
+        rmUi.backdrop.hidden = true;
+        rmUi.dialog.hidden = true;
+      }
       if (restoreFocus && popover) {
         var btns = queryAll(popover, "up-rst-btn").filter(function (b) { return b.getAttribute("data-resets-slot-id") === sid; });
         var target = (btns[0] && btns[0].isConnected !== false ? btns[0] : null) || opener;
@@ -375,7 +378,9 @@
       }
       rmState.open = true; rmState.slotId = slotId || "default"; rmState.slotLabel = slotName || "Codex";
       rmState.opener = openerEl || null; rmState.fetchError = rmState.feedback = null;
-      rmUi.backdrop.hidden = false; renderResetModal(rmUi, rmState);
+      rmUi.backdrop.hidden = false;
+      rmUi.dialog.hidden = false;
+      renderResetModal(rmUi, rmState);
       if (rmUi.dialog && rmUi.dialog.focus) rmUi.dialog.focus();
       fetchCodexResets(rmState.slotId, false);
     }

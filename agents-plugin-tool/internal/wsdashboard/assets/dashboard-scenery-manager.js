@@ -29,9 +29,20 @@
         manager.setDrag(p.dragging,m.slotId,m.rid);
       }
     }
+    function shVisibleOverlay(selector) {
+      if (doc.querySelectorAll) {
+        var nodes = doc.querySelectorAll(selector);
+        for (var i = 0; i < nodes.length; i++) {
+          if (!nodes[i].closest || !nodes[i].closest("[hidden]")) return true;
+        }
+        return false;
+      }
+      var node = doc.querySelector(selector);
+      return !!node && (!node.closest || !node.closest("[hidden]"));
+    }
     function shSceneryYield(ent) {
       if (!window.WsSceneryManager) return;
-      var local = !!doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), .rpop:not(.shp):not([hidden]), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim');
+      var local = shVisibleOverlay('dialog[open], [aria-modal="true"]:not([hidden]), .rpop:not(.shp):not([hidden]), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim');
       window.WsSceneryManager.setOverlayYield(local || !!(ent && (ent.dim > 0 || ent.popover || ent.toastOverlap)));
     }
     if (window.MutationObserver) {
