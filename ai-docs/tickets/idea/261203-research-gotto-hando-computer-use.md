@@ -1,5 +1,7 @@
 ---
 title: "gotto-hando 기반 Computer Use 통합 구상"
+related:
+  261206-feat-gotto-hando-computer-use-mcp-and-session-toggle: actionable two-phase todo ticket derived from updated outcome ledger
 ---
 
 # gotto-hando Computer Use integration concept
@@ -117,22 +119,39 @@ The current priority is to keep this ticket in `idea/`; do not create the
 
 ### Confirmed Decisions
 
-- Use hybrid distribution: do not bundle `gotto-hando` in the default
+- Use hybrid distribution (`(87)=a`): do not bundle `gotto-hando` in the default
   installer or release archive; download the version-pinned binary on first
   enable or explicit install into `<cache>/tools/gotto-hando/<ver>/` with
   HTTPS and `SHA256SUMS` verification, while supporting local-path and custom
   mirror overrides.
-- Integrate the capability by exposing a standalone binary path, injecting its
-  directory into `PATH`, and adding a concise usage manual. Do not implement it
-  as an MCP server or as an embedded `ws-mcp hando ...` subcommand.
-- Make Computer Use a per-lead opt-in. Do not propagate its environment,
-  binary path, or manual automatically to child workers.
-- Werkschaft owns the local GUI-session `--bridge` lifecycle: start and
-  health-check it while at least one lead is opted in, and stop or avoid
+- **Superseded `(87)=b` via `(2581)=a`:** Integrate Computer Use through a
+  **single passthrough MCP tool `ws/computer_use(args: string[])`** backed by
+  the daemon-resolved standalone `gotto-hando` binary (kept outside system
+  `PATH`), gated by the shared MCP live ON/OFF permission gate so toggling OFF
+  revokes calls immediately without restarting the agent process while preserving
+  `--help` as the single source of truth (no 30-subcommand MCP schema
+  duplication).
+- **Usage guidance (`(2577)=a`, `(2581)=a`):** Ship no standalone skill and do
+  not inject full `--help` permanently; inject a concise 3-line `<ws-ambient>`
+  pointer only while the session toggle is ON (removed immediately on OFF),
+  directing the lead to call `ws/computer_use(args: ["--help"])` on first use
+  and batch GUI actions.
+- **User-only `/computer-use` composer command (`(2577)=a`, `(2581)=a`):**
+  Expose `/computer-use` exclusively as a local dashboard composer command
+  (hidden from agent playbooks/skills, matching `/insights`, `/sleep`, and
+  `/alarm`) that auto-enables the session toggle ON and immediately submits any
+  trailing prompt.
+- Make Computer Use a per-lead opt-in (`(88)=a`). Do not propagate it
+  automatically to child workers.
+- Werkschaft owns the local GUI-session `--bridge` lifecycle (`(88)=a`): start
+  and health-check it while at least one lead is opted in, and stop or avoid
   starting it when the active count reaches zero.
-- Keep the work as an `idea/` research ticket for now. Defer actionable
-  `todo/`/`ready/` ticketing and implementation until the `chat-adapter` and
-  `local-file-indexer` work has progressed.
+- **Superseded `(89)=b` via `(2578)=a`:** Proceed immediately with an actionable
+  two-phase `todo/` ticket
+  (`261206-feat-gotto-hando-computer-use-mcp-and-session-toggle`): Phase 1 for
+  local detection/override + toggle + `ws/computer_use(args)` + `/computer-use`
+  + ON-only `<ws-ambient>` pointer + `--bridge` supervision; Phase 2 for HTTPS +
+  `SHA256SUMS` auto-download and mirror override.
 
 ### Proposals
 
